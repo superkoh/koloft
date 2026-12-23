@@ -12,6 +12,7 @@ import {
   Notification,
   webContents
 } from 'electron'
+import { stopsWhatRestsWithoutKoloftAfterMs } from './terminals/restsAfter'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
@@ -2640,8 +2641,6 @@ function hostPreload(): string {
 // PLATFORM§5
 const teardownKilledPtys = new Set<string>()
 
-// ADR-0062
-const STOPS_WHAT_RESTS_WITHOUT_KOLOFT_AFTER_MS = 30 * 60_000
 function followKeepAwake(on: boolean): void {
   applyKeepAwake(on)
   terminalHost.keepsTheMacAwake(on)
@@ -2876,10 +2875,7 @@ function rendererUrl(): string {
 }
 
 app.whenReady().then(() => {
-  terminalHost.settleIn(
-    terminalHostsFolder(),
-    envMs('KOLOFT_STOPS_WHAT_RESTS_MS', STOPS_WHAT_RESTS_WITHOUT_KOLOFT_AFTER_MS)
-  )
+  terminalHost.settleIn(terminalHostsFolder(), stopsWhatRestsWithoutKoloftAfterMs())
   terminalHost.start()
   void terminalsMayOutliveKoloft()
   ptyMgr.sessionScreen = restoredWindowGeometry().sessionScreen
@@ -4000,7 +3996,7 @@ function quitQuestionNow(): QuitQuestion | undefined {
       status: s.status,
       background: s.background,
       onAMachine: !!s.remote,
-      outlivesKoloft: !!ptyMgr.get(s.tabId)?.outlivesKoloft
+      outlivesKoloft: !!ptyMgr.get(s.tabId)?.outlivesKoloft || !!s.runsOnWithoutKoloft
     })),
     commandsRunIn(shells.flatMap((h) => h.proc.pid ?? []))
   )

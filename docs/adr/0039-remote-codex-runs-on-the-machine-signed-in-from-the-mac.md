@@ -19,19 +19,25 @@ the server in with `chatgptAuthTokens` read from the picked account's home on th
 holds the TUI's frames until `account/login/completed`, and answers every token refresh
 request itself. Closing the tab ends the server; when ssh is down then, the server is
 left, and its row reads running with no tab until Force Close, or a resume of that
-session, ends it, since no other server can resume a thread one still runs. Quitting Koloft ends it too, unless
-its tab's turn is still working: that server is left to finish the turn with no client,
-as a remote Claude tab's tmux is. The first launch or side question on a
-machine in each app run ends the servers a crash or a quit left behind, the side
-app-server too, so a turn still working when Koloft opens again is cut off then.
+session, ends it, since no other server can resume a thread one still runs. Quitting Koloft
+to keep the work running, an update and a crash leave every server; stopping them all at
+quit, and a logout, end them. Each server has a keeper beside it on the machine: a client
+of its own that follows every thread the server holds, so a background command outlives
+the tab's client, and that writes those threads' ids next to the server. While no Koloft
+client is there and every thread rests with no command running, the keeper ends the server
+after the same 30 minutes a terminal rests on the Mac (ADR-0062). Resuming a thread that a
+kept server still holds joins that server; the server's `KOLOFT_TAB_ID` and pass are the old
+tab's, so the tab writes its own to a file the server names, and the `koloft` command reads
+them from there. The first launch or side question on a machine in each app run ends the
+servers with no live keeper, the side app-server too.
 **Rejected**:
 - The TUI in tmux on the machine, like Claude: Koloft would need a relay and node on
   the machine to see the frames, and a second copy of everything CodexObservation does.
 - One shared app-server per machine: one process holds one login and one environment,
   so two tabs on two accounts, or the `koloft` command telling its tab, would clash.
 - `--stdio` over each ssh line: the server and its running turn die with the line.
-- Leaving every server at quit and joining the reopened tab to it: the server keeps the
-  old tab's `KOLOFT_TAB_ID`, finding it needs the thread id, not the tab id, and a
-  server whose tab never reopens stays on the machine.
+- Keeping the Mac's TUI in the terminal host (ADR-0062) to rejoin the same tab: the
+  host cannot tell from the Mac whether the machine's turn rests, so it would either hang
+  the screen up while the turn works or hold a screen whose server is gone.
 - Copying `auth.json` to the machine, or `codex login` there: a refresh token on the
   machine, and a sign-in per machine per account.

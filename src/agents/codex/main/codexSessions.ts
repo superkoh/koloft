@@ -18,6 +18,14 @@ import { barePath, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remot
 import { MAX_READ_TURNS, type Turn, type TurnInOrder, type TurnLog } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { record } from '@core/unknownValue'
+import { sleep } from '@core/sleep'
+import type { TabTakenBack } from '@core/agent/sessionBackends'
+import type { OpenShim } from '../../../main/openShimScript'
+import {
+  listeningToItsThread,
+  screenKeyThatReconnects,
+  screenThatEndsItsServer
+} from './codexListening'
 import { errorText } from '@core/errorText'
 import {
   CodexObservation,
@@ -31,8 +39,11 @@ import {
   codexEnvironment,
   createCodexTransport,
   DEFAULT_MAX_FRAME,
+  SERVER_PID_FILE,
   type CodexProcessOptions,
-  type CodexTransport
+  type CodexTransport,
+  type CodexTransportOptions,
+  type KeptServer
 } from './codexTransport'
 import {
   codexLaunchLine,
@@ -42,6 +53,7 @@ import {
   machineAppServerCmd,
   MachineCodexUpstream,
   proxyCmd,
+  serverOfThreadCmd,
   realDirAndConfigCmd,
   stopCodexServerCmd,
   sweepCodexServersCmd,
@@ -125,6 +137,8 @@ import { CODEX_SANDBOX_IS_READ_ONLY } from './codexShim'
 import { passOf, TAB_PASS_ENV } from '../../../main/tabPass'
 import { bashEnvFileIn, loginShellIsBash } from '../../../main/openShimScript'
 import { aboveItsTools } from '../../../main/agentLift'
+import { markAttached } from '../../../main/tabIds'
+import { stopsWhatRestsWithoutKoloftAfterMs } from '../../../main/terminals/restsAfter'
 import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import { knownEfforts, ownPickOf, type ListedModel } from '@shared/sessionPicks'
 import { isNewer, newestNamed, shortModelName } from '@shared/modelNames'
@@ -412,7 +426,10 @@ export interface CodexSessionDeps extends StoredSessionDeps {
   gitAccounts: StoredSessionDeps['gitAccounts'] & {
     ghWrapper: string
   }
+  screenLines(tabId: string): Promise<string[] | undefined>
 }
+
+type ServerOptions = Omit<CodexProcessOptions, 'started'> & { skillRoots?: string[] }
 
 interface CodexRun extends StoredRun {
   observer: CodexObservation
@@ -420,7 +437,29 @@ interface CodexRun extends StoredRun {
   account: string
   machine?: string
   home: string
+  shim?: OpenShim
+  agentTools?: boolean
+  serverOptions?: ServerOptions
 }
+
+interface CodexTabFacts {
+  kept: KeptServer
+  serverOptions: ServerOptions
+  cwd: string
+  workspace: string
+  resourceId?: string
+  sessionKey?: string
+  launchName?: string
+  account: string
+  permission: CodexRun['permission']
+  bypassing: boolean
+  home: string
+  shim: OpenShim
+  agentTools: boolean
+}
+
+const SCREEN_LOOKS_AFTER_TAKING_BACK = 30
+const SCREEN_LOOK_MS = 2000
 
 interface CodexLaunch {
   picked: { account: string; home: string }
@@ -445,6 +484,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   >()
   private machinesSwept = new Map<string, Promise<void>>()
   private serversLeftWithNoTab = new Map<string, Map<string, string>>()
+  private machineServersOutliveKoloft = false
   private outputBeforeTheThread = new WeakMap<CodexRun, string | typeof MODEL_SWITCHED>()
   protected readonly cli = {
     product: 'Codex CLI',
@@ -505,6 +545,202 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     } catch (error) {
       this.forgetProbe()
       throw error
+    }
+  }
+
+  private observing(run: () => CodexRun | undefined, machine: string | undefined) {
+    return (event: CodexEvent): void => {
+      const bound = run()
+      if (event.type === 'turn-failed') {
+        if (bound && !bound.explicitStop && !bound.stopping) this.deps.error(event.message)
+        return
+      }
+      if (event.type !== 'bound') {
+        if (machine && event.type === 'open') return
+        if (bound) this.deps.events(bound.tabId, machine ? keyedFiles(machine, event) : event)
+        else if (event.type === 'degraded') this.deps.error(event.message)
+        return
+      }
+      if (!bound || bound.explicitStop || bound.stopping) return
+      // CODEX§34
+      if (bound.info?.nativeSessionId === event.thread.id) {
+        this.rejoined(bound)
+        return
+      }
+      const name = bound.launchName
+      // CODEX§17
+      if (name)
+        bound.transport
+          .request('thread/name/set', { threadId: event.thread.id, name })
+          .catch((error) => this.deps.error(String(error)))
+      this.bind(
+        bound,
+        machine
+          ? { ...event.thread, cwd: this.machineDeps().keyed(machine, event.thread.cwd) }
+          : event.thread,
+        event.change
+      )
+    }
+  }
+
+  private shellWroteFile(tabId: string, machine: string | undefined): string | undefined {
+    const dir = machine ? this.machineDeps().mirrorDir(machine) : this.deps.hookRegDir
+    return dir && path.join(dir, tabId + SHELL_WROTE_SUFFIX)
+  }
+
+  private observerOf(
+    observe: (event: CodexEvent) => void,
+    shellWrote: string | undefined,
+    machine: string | undefined
+  ): CodexObservation {
+    return new CodexObservation(
+      observe,
+      shellWrote
+        ? shellWritesFrom(shellWrote, async () => {
+            if (machine) await this.machineDeps().nextPull(machine)
+          })
+        : undefined,
+      machine ? this.turnsLeftRunningOn(machine) : undefined
+    )
+  }
+
+  private transportOf(
+    observer: CodexObservation,
+    run: () => CodexRun | undefined,
+    options: Omit<CodexTransportOptions, 'onFrame'>
+  ): Promise<CodexTransport> {
+    return this.startTransport({
+      ...options,
+      onFrame: (direction, frame) => {
+        observer.receive(direction, frame)
+        // CODEX§47
+        if (direction === 'server' && frame.method === 'turn/started')
+          this.listenToItsThread(run(), record(frame.params).threadId)
+      },
+      observes: (direction, head) => observer.wants(direction, head),
+      onDisconnect: () => {
+        observer.screenLeft()
+        this.markDegraded(run())
+      },
+      onServerReplaced: () => observer.serverReplaced(),
+      onError: (error) => {
+        this.markDegraded(run())
+        this.deps.error(String(error))
+      }
+    })
+  }
+
+  // CODEX§47
+  private listenToItsThread(run: CodexRun | undefined, threadId: unknown): void {
+    const kept = run?.transport.kept()
+    if (!run || !kept || typeof threadId !== 'string' || threadId !== run.info?.nativeSessionId)
+      return
+    const { port, token } = kept.server
+    this.deps.pty.listenFor(
+      run.tabId,
+      listeningToItsThread(`ws://127.0.0.1:${port}`, token, threadId)
+    )
+  }
+
+  // ADR-0039 CODEX§47
+  private async serverStillRunning(
+    machine: string,
+    threadId: string,
+    tabId: string
+  ): Promise<string> {
+    const r = await this.machine(machine).run(
+      serverOfThreadCmd(this.machineDeps().instance, threadId)
+    )
+    const key = r.code === 0 ? r.stdout.toString('utf8').trim() : ''
+    if (!key) return tabId
+    markAttached(tabId, true)
+    return key
+  }
+
+  // ADR-0062
+  async takeBack({ tabId, facts }: TabTakenBack): Promise<void> {
+    const handle = this.deps.pty.get(tabId)
+    if (!handle) return
+    const known = facts as CodexTabFacts | undefined
+    if (!known) return handle.proc.hangUp()
+    let run: CodexRun | undefined
+    const observe = this.observing(() => run, undefined)
+    const agent = known.agentTools ? this.deps.agent : undefined
+    const tools = this.startOpenShim(
+      undefined,
+      (target) => observe({ type: 'open', target }),
+      agent && ((dir, name, raw) => agent.answer(tabId, dir, name, raw)),
+      known.shim
+    )
+    const observer = this.observerOf(observe, this.shellWroteFile(tabId, undefined), undefined)
+    let transport: CodexTransport
+    try {
+      transport = await this.transportOf(observer, () => run, {
+        ...known.serverOptions,
+        outlivesKoloft: known.kept
+      })
+    } catch (error) {
+      tools.release()
+      handle.proc.hangUp()
+      throw error
+    }
+    run = {
+      tabId,
+      cwd: known.cwd,
+      workspace: known.workspace,
+      resource: known.resourceId ? this.store.getResource(known.resourceId) : undefined,
+      observer,
+      transport,
+      explicitStop: false,
+      resumeKey: known.sessionKey,
+      launchName: known.launchName,
+      account: known.account,
+      permission: known.permission,
+      bypassing: known.bypassing,
+      home: known.home,
+      shim: known.shim,
+      agentTools: known.agentTools,
+      serverOptions: known.serverOptions,
+      releaseTools: tools.release
+    }
+    this.runs.set(tabId, run)
+    void this.bringBackTheScreen(run)
+  }
+
+  // CODEX§47
+  private async bringBackTheScreen(run: CodexRun): Promise<void> {
+    for (let look = 0; look < SCREEN_LOOKS_AFTER_TAKING_BACK; look++) {
+      await sleep(SCREEN_LOOK_MS)
+      if (this.runs.get(run.tabId) !== run || run.info) return
+      const key = screenKeyThatReconnects(await this.deps.screenLines(run.tabId))
+      if (key) this.deps.pty.write(run.tabId, key)
+    }
+  }
+
+  noteFactsForTheNextKoloft(): void {
+    for (const run of this.runs.values()) {
+      const facts = this.factsOf(run)
+      if (facts) this.deps.pty.noteAgentFacts(run.tabId, facts)
+    }
+  }
+
+  private factsOf(run: CodexRun): CodexTabFacts | undefined {
+    const kept = run.transport.kept()
+    if (!kept || !run.shim || !run.serverOptions || run.machine) return undefined
+    return {
+      kept,
+      serverOptions: run.serverOptions,
+      cwd: run.cwd,
+      workspace: run.workspace,
+      resourceId: run.resource?.id,
+      sessionKey: run.info?.sessionId ?? run.resumeKey,
+      launchName: run.launchName,
+      account: run.account,
+      permission: run.permission,
+      bypassing: run.bypassing,
+      home: run.home,
+      shim: run.shim,
+      agentTools: !!run.agentTools
     }
   }
 
@@ -743,7 +979,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return false
   }
 
-  async stopAll(whatOutlivesKoloftToo?: boolean, deadlineMs?: number): Promise<void> {
+  async stopAll(whatOutlivesKoloftToo = true, deadlineMs?: number): Promise<void> {
+    this.machineServersOutliveKoloft = !whatOutlivesKoloftToo
     await Promise.all([
       super.stopAll(whatOutlivesKoloftToo, deadlineMs),
       this.sideServers.closeAll(),
@@ -1229,39 +1466,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       ? await this.machineConfigAt(machine, barePath(cwd))
       : await this.configAt(home, cwd)
     const browser = endpoint && config ? this.browserOverrides(config) : []
+    const serverKey =
+      machine && opts.resumeSessionId
+        ? await this.serverStillRunning(machine, this.nativeId(opts.resumeSessionId), tabId)
+        : tabId
     this.assertStarting()
     let bound: CodexRun | undefined
-    const observe = (event: CodexEvent): void => {
-      if (event.type === 'turn-failed') {
-        if (bound && !bound.explicitStop && !bound.stopping) this.deps.error(event.message)
-        return
-      }
-      if (event.type !== 'bound') {
-        if (machine && event.type === 'open') return
-        if (bound) this.deps.events(bound.tabId, machine ? keyedFiles(machine, event) : event)
-        else if (event.type === 'degraded') this.deps.error(event.message)
-        return
-      }
-      if (!bound || bound.explicitStop || bound.stopping) return
-      // CODEX§34
-      if (bound.info?.nativeSessionId === event.thread.id) {
-        this.rejoined(bound)
-        return
-      }
-      const name = bound.launchName
-      // CODEX§17
-      if (name)
-        bound.transport
-          .request('thread/name/set', { threadId: event.thread.id, name })
-          .catch((error) => this.deps.error(String(error)))
-      this.bind(
-        bound,
-        machine
-          ? { ...event.thread, cwd: this.machineDeps().keyed(machine, event.thread.cwd) }
-          : event.thread,
-        event.change
-      )
-    }
+    const observe = this.observing(() => bound, machine)
     const openShim = machine
       ? undefined
       : this.startOpenShim(
@@ -1281,18 +1492,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       : this.envFor(home)
     const said = openShim && path.join(openShim.shimDir, 'said')
     if (said && opts.ownerWords) seedHandedOverOwnerWords(said, opts.ownerWords)
-    const shellWroteDir = machine ? this.machineDeps().mirrorDir(machine) : this.deps.hookRegDir
-    const shellWrote = shellWroteDir && path.join(shellWroteDir, tabId + SHELL_WROTE_SUFFIX)
+    const shellWrote = this.shellWroteFile(serverKey, machine)
     if (shellWrote) fs.rmSync(shellWrote, { force: true })
-    const observer = new CodexObservation(
-      observe,
-      shellWrote
-        ? shellWritesFrom(shellWrote, async () => {
-            if (machine) await this.machineDeps().nextPull(machine)
-          })
-        : undefined,
-      machine ? this.turnsLeftRunningOn(machine) : undefined
-    )
+    const observer = this.observerOf(observe, shellWrote, machine)
     const permission = this.permissionOf(opts)
     const permissions = PERMISSIONS[permission]
     const builtInStatusLine = this.deps.builtInStatusLine()
@@ -1360,29 +1562,23 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       const skillRoots = [agent?.skillsFolder(), this.deps.docsSkillsFolder()].filter(
         (root): root is string => !!root
       )
-      transport = await this.startTransport({
+      const serverOptions: ServerOptions = {
         ...processOptions,
-        ...(!machine && { skillRoots }),
-        ...(machine && {
-          upstream: (frame, failure) =>
-            new MachineCodexUpstream(
-              this.machineUpstream(machine, tabId, home, () => bound?.cwd ?? cwd),
-              frame,
-              failure
-            )
-        }),
         configOverrides: serverConfig,
-        onFrame: (direction, frame) => observer.receive(direction, frame),
-        observes: (direction, head) => observer.wants(direction, head),
-        onDisconnect: () => {
-          observer.screenLeft()
-          this.markDegraded(bound)
-        },
-        onServerReplaced: () => observer.serverReplaced(),
-        onError: (error) => {
-          this.markDegraded(bound)
-          this.deps.error(String(error))
-        }
+        ...(!machine && { skillRoots })
+      }
+      transport = await this.transportOf(observer, () => bound, {
+        ...serverOptions,
+        ...(machine
+          ? {
+              upstream: (frame, failure) =>
+                new MachineCodexUpstream(
+                  this.machineUpstream(machine, tabId, serverKey, home, () => bound?.cwd ?? cwd),
+                  frame,
+                  failure
+                )
+            }
+          : { outlivesKoloft: true })
       })
       this.assertStarting()
       const argv = [
@@ -1418,11 +1614,23 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 agentTools: !!agent,
                 docsSkill: this.deps.docsWritingOn(),
                 loginPath,
-                browserControl: !!this.deps.browserEndpoint(tabId)
+                browserControl: !!this.deps.browserEndpoint(tabId),
+                serverKey,
+                keeperRestMs: stopsWhatRestsWithoutKoloftAfterMs()
               })
             ]
           }
-        : { cwd, executable: binary, argv, aboveItsTools: true }
+        : {
+            cwd,
+            ...screenThatEndsItsServer(
+              path.join(transport.relayDir, SERVER_PID_FILE),
+              aboveItsTools([binary, ...argv])
+            ),
+            outlivesKoloft: () => ({
+              restsWhen: 'by-what-it-hears' as const,
+              agentFacts: undefined
+            })
+          }
       const handle = this.deps.pty.create({
         id: tabId,
         kind: 'codex',
@@ -1448,6 +1656,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         bypassing: permission === 'bypass',
         machine,
         home,
+        shim: openShim?.shim,
+        agentTools: !!agent,
+        serverOptions,
         releaseTools: openShim?.release ?? ((): void => {})
       }
       bound = run
@@ -1511,6 +1722,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private machineUpstream(
     machine: string,
     tabId: string,
+    serverKey: string,
     home: string,
     cwdNow: () => string
   ): MachineUpstreamOptions {
@@ -1518,7 +1730,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const { instance } = this.machineDeps()
     return {
       connect: () => {
-        const ssh = spawn('ssh', [...there.sshArgs(true), machine, proxyCmd(instance, tabId)], {
+        const ssh = spawn('ssh', [...there.sshArgs(true), machine, proxyCmd(instance, serverKey)], {
           stdio: 'pipe'
         })
         there.noteRoomWhenItEnds(ssh)
@@ -1529,14 +1741,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       machineCwd: () => barePath(cwdNow()),
       stopServer: async () => {
         const run = this.runs.get(tabId)
-        if (this.shuttingDown && run?.observer.turnRunning()) return
+        // ADR-0039
+        if (this.shuttingDown && this.machineServersOutliveKoloft) return
         const title = this.shownTitleOf(run?.info)
         const key = run?.info?.sessionId ?? run?.resumeKey
-        const r = await there.run(stopCodexServerCmd(instance, tabId))
+        const r = await there.run(stopCodexServerCmd(instance, serverKey))
         if (sshLinkBroke(r) && key && !this.shuttingDown) {
           this.stillRunningOn(machine, problemOf(r), title)
           const left = this.serversLeftWithNoTab.get(machine) ?? new Map<string, string>()
-          this.serversLeftWithNoTab.set(machine, left.set(key, tabId))
+          this.serversLeftWithNoTab.set(machine, left.set(key, serverKey))
           this.deps.rereadRows()
         }
       },
@@ -1577,8 +1790,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private startOpenShim(
     userZdotdir: string | undefined,
     open: (target: string) => void,
-    agent?: (dir: string, name: string, raw: unknown) => void
-  ): { shimDir: string; zdotDir: string; release(): void } {
+    agent?: (dir: string, name: string, raw: unknown) => void,
+    takesBack?: OpenShim
+  ): { shim: OpenShim; shimDir: string; zdotDir: string; release(): void } {
     const { shim, release } = this.deps.startToolShim(
       {
         openShimRoot: this.deps.openShimRoot,
@@ -1591,10 +1805,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         cannotWriteTheRequest: CODEX_SANDBOX_IS_READ_ONLY,
         userZdotdir,
         open,
-        agent
+        agent,
+        takesBack
       }
     )
-    return { shimDir: shim.shimDir, zdotDir: shim.zdotDir, release }
+    return { shim, shimDir: shim.shimDir, zdotDir: shim.zdotDir, release }
   }
 
   // CODEX§34
@@ -1686,9 +1901,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   protected runDetails(
     run: CodexRun
-  ): Pick<BackendSessionInfo, 'details' | 'pickedAccount' | 'pickedAccountKind'> {
+  ): Pick<
+    BackendSessionInfo,
+    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft'
+  > {
     return {
       details: { observation: 'live' },
+      // ADR-0039
+      ...(run.machine && { runsOnWithoutKoloft: true }),
       ...(run.account && { pickedAccount: run.account, pickedAccountKind: 'codex-home' })
     }
   }

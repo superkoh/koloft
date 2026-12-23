@@ -1,0 +1,107 @@
+import type { Listening } from '../../../main/terminals/wire'
+
+const KEEPS_ITS_THREAD = 'koloft-keeps-its-thread'
+
+// CODEX§47
+const NOTHING_THE_REST_RULE_READS = [
+  'item/agentMessage/delta',
+  'item/commandExecution/outputDelta',
+  'item/commandExecution/terminalInteraction',
+  'item/reasoning/textDelta',
+  'item/reasoning/summaryTextDelta',
+  'item/reasoning/summaryPartAdded',
+  'item/fileChange/outputDelta',
+  'item/fileChange/patchUpdated',
+  'item/plan/delta',
+  'item/mcpToolCall/progress',
+  'thread/tokenUsage/updated',
+  'account/rateLimits/updated',
+  'turn/diff/updated',
+  'turn/plan/updated',
+  'process/outputDelta',
+  'command/exec/outputDelta',
+  'mcpServer/startupStatus/updated',
+  'skills/changed'
+]
+
+const READS_ITS_STATE = 'koloft-keeper-reads-its-state'
+const LISTS_ITS_COMMANDS = 'koloft-keeper-lists-its-commands'
+
+// CODEX§47
+export function listeningToItsThread(url: string, token: string, threadId: string): Listening {
+  return {
+    url,
+    headers: { authorization: `Bearer ${token}` },
+    says: [
+      JSON.stringify({
+        id: 'koloft-keeper',
+        method: 'initialize',
+        params: {
+          clientInfo: { name: 'koloft-keeper', title: 'Koloft', version: '1' },
+          capabilities: {
+            experimentalApi: true,
+            optOutNotificationMethods: NOTHING_THE_REST_RULE_READS
+          }
+        }
+      }),
+      JSON.stringify({ method: 'initialized' }),
+      JSON.stringify({
+        id: KEEPS_ITS_THREAD,
+        method: 'thread/resume',
+        params: { threadId, excludeTurns: true }
+      })
+    ],
+    asks: [
+      JSON.stringify({ id: READS_ITS_STATE, method: 'thread/read', params: { threadId } }),
+      JSON.stringify({
+        id: LISTS_ITS_COMMANDS,
+        method: 'thread/backgroundTerminals/list',
+        params: { threadId }
+      })
+    ],
+    rests: [
+      {
+        heard: `^\{"id":"${READS_ITS_STATE}","result"`,
+        isAtRest: '"status":\{"type":"(?:idle|systemError|notLoaded)"'
+      },
+      { heard: `^\{"id":"${LISTS_ITS_COMMANDS}"`, isAtRest: '"result":\{"data":\[\]' }
+    ]
+  }
+}
+
+const SERVER_OUTLIVES_ITS_SCREEN_S = 10
+
+// PLATFORM§98
+const SERVER_ENDS_WITH_ITS_SCREEN = `f=$1; shift
+set -m
+( trap '' HUP INT TERM
+  while kill -0 $$ 2>/dev/null; do sleep 1; done
+  sleep ${SERVER_OUTLIVES_ITS_SCREEN_S}
+  p=$(cat "$f" 2>/dev/null) || exit 0
+  case "$(ps -p "$p" -o args= 2>/dev/null)" in *app-server*) kill -TERM -"$p" 2>/dev/null ;; esac
+) </dev/null >/dev/null 2>&1 &
+set +m
+exec "$@"`
+
+export function screenThatEndsItsServer(
+  serverPidFile: string,
+  screen: string[]
+): { executable: string; argv: string[] } {
+  return {
+    executable: '/bin/sh',
+    argv: ['-c', SERVER_ENDS_WITH_ITS_SCREEN, 'sh', serverPidFile, ...screen]
+  }
+}
+
+const TRY_AGAIN_ROW = /Couldn.t reconnect to the app server/
+const RETRY_WITH_CTRL_R = /press Ctrl\+R to retry/
+const ENTER = '\r'
+const CTRL_R = '\x12'
+
+// CODEX§47
+export function screenKeyThatReconnects(lines: string[] | undefined): string | undefined {
+  const screen = lines?.join('\n') ?? ''
+  if (TRY_AGAIN_ROW.test(screen)) return ENTER
+  if (RETRY_WITH_CTRL_R.test(screen)) return CTRL_R
+  return undefined
+}

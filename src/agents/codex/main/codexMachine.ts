@@ -51,6 +51,8 @@ import {
   remoteSentWordsFile
 } from '../../../main/hookFiles'
 import { OWNING_TAB_ENV } from '../../../main/owningTabEnv'
+import { KEEPER_FILE, KEEPER_JS } from './codexKeeper'
+import { CURRENT_TAB_FILE_ENV, TAB_PASS_ENV } from '../../../main/tabPass'
 
 export const ENSURE_CODEX_FILE = 'ensure-codex.sh'
 
@@ -109,6 +111,8 @@ const serversDir = (instance: string): string => `${REMOTE_HOME}/cx/${instance}`
 
 export interface CodexTabSpec {
   tabId: string
+  serverKey: string
+  keeperRestMs: number
   instance: string
   machineName: string
   version: string
@@ -198,6 +202,7 @@ export function replyLanguageFiles(script: string): Record<string, string> {
 export const codexMachinePackage: AgentMachinePackage = {
   filesForTheMachinePackage: () => ({
     [ENSURE_CODEX_FILE]: ENSURE_CODEX_SH,
+    [KEEPER_FILE]: KEEPER_JS,
     ...replyLanguageFiles(CODEX_REPLY_LANGUAGE_SCRIPT),
     [`${UTIL_BIN_DIR}${agent.command}`]: utilTerminalGuard(
       agent.command,
@@ -252,7 +257,7 @@ export function ownerWordsLines(ownerWords: string): string {
 
 // ADR-0039 CODEX§16 CODEX§17
 export function codexTabScript(s: CodexTabSpec): string {
-  assertSafeNames(s.tabId, s.instance, s.machineName, ...Object.keys(s.env))
+  assertSafeNames(s.tabId, s.serverKey, s.instance, s.machineName, ...Object.keys(s.env))
   const exports = Object.entries(s.env)
     .map(([k, v]) => `  ${k}=${shq(v)}; export ${k}\n`)
     .join('')
@@ -281,11 +286,14 @@ ${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}
 ${READ_THE_OWNERS_OWN_CODEX_FILES}
 ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
-${trustLines(s.trust, s.hookTrust)}S="${serversDir(s.instance)}/${s.tabId}"
+${trustLines(s.trust, s.hookTrust)}S="${serversDir(s.instance)}/${s.serverKey}"
+this_tab() { (umask 077; printf 'KOLOFT_TAB_ID=%s\\n${TAB_PASS_ENV}=%s\\n' ${s.tabId} "$${TAB_PASS_ENV}" > "$S.tab"); }
+[ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null && { this_tab; exit 0; }
 rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"
+this_tab
 ${ownerWords}${loginPathToo}
 (
-${exports}  CODEX_HOME="$H"; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export CODEX_HOME PATH
+${exports}  CODEX_HOME="$H"; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; ${CURRENT_TAB_FILE_ENV}="$S.tab"; export CODEX_HOME PATH ${CURRENT_TAB_FILE_ENV}
   ${CODEX_REPLY_LANGUAGE_ENV}="$M/${REPLY_LANGUAGE_FILE}"; ${CODEX_SAID_ENV}="$S.said"; ${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"
   ${CODEX_SHELL_WROTE_ENV}="${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"; ${CODEX_SENT_WORDS_ENV}="${remoteSentWordsFile(s.tabId)}"
   export ${CODEX_REPLY_LANGUAGE_ENV} ${CODEX_SAID_ENV} ${NOTICE_ENV} ${CODEX_SHELL_WROTE_ENV} ${CODEX_SENT_WORDS_ENV}
@@ -302,6 +310,7 @@ while [ ! -e "$S.sock" ]; do
   fi
   sleep 0.1
 done
+command -v node >/dev/null 2>&1 && (setsid nohup node "$M/${KEEPER_FILE}" "$S" ${s.keeperRestMs} </dev/null >/dev/null 2>&1 &)
 exit 0
 `
 }
@@ -363,7 +372,18 @@ export function sweepCodexServersCmd(instance: string): string {
   assertSafeNames(instance)
   return remoteShCommand(
     `D="${serversDir(instance)}"\n${STOP_SERVER_FN}\n` +
-      'for p in "$D"/*.pid; do [ -f "$p" ] && stop_one "$(basename "$p" .pid)"; done\nexit 0'
+      `for p in "$D"/*.pid; do [ -f "$p" ] || continue; k="$(basename "$p" .pid)"; ${KEPT_BY_ITS_KEEPER} || stop_one "$k"; done\nexit 0`
+  )
+}
+
+const KEPT_BY_ITS_KEEPER = `case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *${KEEPER_FILE}*) true ;; *) false ;; esac`
+
+// ADR-0039 CODEX§47
+export function serverOfThreadCmd(instance: string, threadId: string): string {
+  assertSafeNames(instance)
+  return remoteAnswerCommand(
+    `D="${serversDir(instance)}"\nfor t in "$D"/*.thread; do [ -f "$t" ] || continue; k="$(basename "$t" .thread)"; grep -qxF "$1" "$t" && [ -S "$D/$k.sock" ] && ${KEPT_BY_ITS_KEEPER} && { echo "$k"; exit 0; }; done\nexit 0`,
+    [threadId]
   )
 }
 

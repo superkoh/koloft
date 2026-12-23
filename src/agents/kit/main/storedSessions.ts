@@ -283,7 +283,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
 
   protected runDetails(
     _run: R
-  ): Pick<BackendSessionInfo, 'details' | 'pickedAccount' | 'pickedAccountKind'> {
+  ): Pick<
+    BackendSessionInfo,
+    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft'
+  > {
     return {}
   }
 

@@ -5605,3 +5605,26 @@ signals `-pgid` only while the check says the group is there.
   `before-quit`; ⌘Q fires no `shutdown`.** A quit held for 3 s and then let through still
   let the logout finish.
 - Measured 2026-12-21 on macOS 27.2 in a tart VM with a signed app on Electron 43.
+
+## §97 Node's own `WebSocket` sends request headers; its type says it cannot
+
+- **`new WebSocket(url, { headers: { authorization: 'Bearer <token>' } })` sends the
+  header.** Node 24.23.0 (the `vendor/node` Koloft ships): a Codex app-server that refuses
+  an upgrade without the right `Authorization` (CODEX§47) answered `initialize` on that
+  connection, and refused the same call without `headers`.
+- **`@types/node` gives that second argument as `string | string[] | WebSocketInit`, and
+  in the main-process build `WebSocketInit` has no `headers`**, so the call does not
+  typecheck as written.
+- Measured 2026-12-23 on macOS 27.2.
+
+## §98 A shell that outlives the program it `exec`s, in a terminal that may be killed
+
+- **`set -m` before `( … ) &` gives the background part a process group of its own in
+  `/bin/sh -c` on a terminal.** `/bin/sh -c 'set -m; ( trap "" HUP INT TERM; while kill -0
+  $$; do sleep 1; done; … ) </dev/null >/dev/null 2>&1 & set +m; exec "$@"'` run as a pty's
+  first process: the pty's pid stays the `exec`ed program's, and the part in brackets saw it
+  end and acted 1–3 s later after the program exited by itself, after SIGHUP to it, and
+  after SIGKILL to the pty's whole process group. `$$` there is the pid the program now has.
+- **`kill -0` counts a zombie as alive**: the part in brackets saw the program end only once
+  the pty's parent had reaped it (node-pty reaps at once).
+- Measured 2026-12-23 on macOS 27.2 (`/bin/sh`), a Python pty in place of node-pty.

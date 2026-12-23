@@ -6,7 +6,16 @@ export const THE_HOST_ITSELF = 0
 
 const HEADER_BYTES = 9
 
-export type RestsWhen = 'it-runs-nothing' | { log: string; saysItsState: string; isAtRest: string }
+export type RestsWhen =
+  'it-runs-nothing' | 'by-what-it-hears' | { log: string; saysItsState: string; isAtRest: string }
+
+export interface Listening {
+  url: string
+  headers: Record<string, string>
+  says: string[]
+  asks: string[]
+  rests: { heard: string; isAtRest: string }[]
+}
 
 export interface OutlivesKoloft {
   tabId: string
@@ -52,6 +61,7 @@ export type ToHost =
   | { flows: boolean }
   | { hangUp: true }
   | { note: string }
+  | { listen: Listening }
   | { settle: Settling }
   | { adoptableWith: { key: string } }
   | { takeBackBy: { koloftPid: number } }

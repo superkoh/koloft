@@ -1,6 +1,8 @@
 import type { Duplex } from 'stream'
 import * as pty from 'node-pty'
 import { errorText } from '@core/errorText'
+import { isDeepStrictEqual } from 'util'
+import { keepListening, type Listener } from './listening'
 import { bytesIn, isAtRest } from './rest'
 import type { Screens, ScreensHear } from './screens'
 import {
@@ -11,6 +13,7 @@ import {
   THE_HOST_ITSELF,
   told,
   type FromHost,
+  type Listening,
   type OutlivesKoloft,
   type TerminalEnd,
   type TerminalToOpen,
@@ -49,6 +52,8 @@ interface Served {
   spokeSinceTheLastLook: boolean
   atRestSince?: number
   ended?: TerminalEnd
+  listening?: Listening
+  listener?: Listener
 }
 
 export interface ServedTerminals {
@@ -230,6 +235,7 @@ export function serveTerminals(
       : undefined
     proc.onExit((ended) => {
       clearInterval(naming)
+      t.listener?.stop()
       if (outlivesKoloft) screens.tell(id, { close: true })
       t.ended = ended
       t.koloftTakesMore = true
@@ -255,6 +261,13 @@ export function serveTerminals(
       if (t.outlivesKoloft) t.outlivesKoloft.note = message.note
       return
     }
+    if ('listen' in message) {
+      if (!t.outlivesKoloft || isDeepStrictEqual(t.listening, message.listen)) return
+      t.listener?.stop()
+      t.listening = message.listen
+      t.listener = keepListening(message.listen)
+      return
+    }
     try {
       if ('size' in message) {
         t.proc.resize(message.size.cols, message.size.rows)
@@ -271,7 +284,7 @@ export function serveTerminals(
       if (!t.outlivesKoloft || t.ended) continue
       const spoke = t.spokeSinceTheLastLook
       t.spokeSinceTheLastLook = false
-      const rests = !spoke && (await isAtRest(t.proc.pid, t.outlivesKoloft.restsWhen))
+      const rests = !spoke && (await isAtRest(t.proc.pid, t.outlivesKoloft.restsWhen, t.listener))
       if (koloft) return
       if (!rests) t.atRestSince = undefined
       else {

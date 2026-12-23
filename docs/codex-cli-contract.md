@@ -7466,3 +7466,67 @@ probed: Linux (a remote tab), and other models.
 
 Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
 (11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §43).
+
+## 47. An app-server that outlives its client: a locked TCP listener, who holds a thread, and a TUI that waited too long
+
+2026-12-23, codex-cli 0.179.0 and 0.161.0 (`npm pack @openai/codex@<version>-darwin-arm64`,
+the binary under `vendor/aarch64-apple-darwin/bin/`), and 0.177.3 where named; a throwaway
+`HOME` and `CODEX_HOME` with a made-up API key in `auth.json`, a local fake Responses
+provider (`wire_api = "responses"`) that answers the first request with one
+`exec_command {cmd, yield_time_ms}` and the next with a message; Node 24.23.0 clients and
+the real TUI in a Python pty. One run of each unless counted.
+
+- **`--listen ws://127.0.0.1:0 --ws-auth capability-token --ws-token-sha256 <hex>` locks
+  the port.** Both builds wrote `listening on: ws://127.0.0.1:<port>` (and `readyz`,
+  `healthz` on the same port) to stderr within 3 s; a WebSocket upgrade with no
+  `Authorization` header or with `Bearer nope` was refused before `initialize`, one with
+  `Bearer <token>` (the token whose SHA-256 was given) answered `initialize`. `ps -o args`
+  shows the hash, never the token. With `RUST_LOG=debug` (0.9 MB of log for a turn and a
+  background command) the log held neither the token nor its hash.
+- **The same flags do nothing on `unix://`.** 0.179.0, `--listen unix://<path>` with
+  `--ws-auth capability-token --ws-token-sha256 <hex>`: a client with no header and one
+  with a wrong token were both answered.
+- **A thread with no turn yet cannot be resumed.** A second connection's `thread/resume
+  {threadId, excludeTurns: true}` right after the first connection's `thread/start` got
+  `{"code":-32600,"message":"no rollout found for thread id …"}` on both builds; the same
+  request right after that thread's `turn/start` was answered (0.179.0: `status {type:
+  "idle"}`; 0.161.0: `{"code":-32601,"message":"list_turns is not supported yet"}`, yet
+  that connection was sent the thread's events from then on).
+- **A connection that resumed the thread keeps its background terminals; one that did not,
+  does not.** The first connection started a turn whose command ran 75 s as a background
+  terminal (`yield_time_ms: 1000`), saw `turn/completed`, and closed. A second connection
+  that had resumed the thread after `turn/start`: 70 s later the command still ran and
+  wrote its file at 75 s (both builds). A second connection that only sent `initialize`
+  and `initialized`: the command was gone at 70 s, `thread/loaded/list` empty (0.179.0).
+  A connection that sent `initialize` with `capabilities.optOutNotificationMethods` (the
+  delta, token-usage, rate-limit, diff and plan methods) was answered on both builds and
+  got none of those.
+- **While a background terminal runs the thread reads idle.** 0.179.0: `thread/status/changed`
+  `active` at the turn's start, `idle` at its end, nothing when the background command
+  ended 7 s later; `thread/read` then answered `idle`. The command's `item/started` and
+  `item/completed` came to every connection that had resumed the thread.
+- **What tells a resting thread: `thread/read` and `thread/backgroundTerminals/list`.**
+  0.179.0 and 0.161.0, asked by the resumed connection (with `experimentalApi`) 0.6 s
+  into a 75 s background command and 1 s after it ended: `thread/read` answered
+  `"status":{"type":"active",…}` and then `"status":{"type":"idle"}`;
+  `thread/backgroundTerminals/list {threadId}` answered one entry (`osPid: null`, as in
+  section 4) and then `"result":{"data":[],"nextCursor":null}`.
+- **A server request goes to the connection that started the turn.** 0.179.0, two
+  connections on the thread, the second one resumed before the turn: the
+  `item/commandExecution/requestApproval` came only to the first, the second saw
+  `thread/status/changed` and `thread/readState/changed`. When the first closed while the
+  turn ran and a third connection resumed the thread, the next approval in that turn went
+  to the third, which approved it.
+- **SIGHUP or SIGTERM to the server's process group ends it and its background terminals.**
+  0.179.0, a background `sleep 300` (its own process group, a child of the server): after
+  SIGHUP the server exited 0 and the command was gone 1.6 s later; the same after SIGTERM
+  (0.179.0 and 0.161.0).
+- **A TUI that found no server for 120 s.** The real TUI on `--remote unix://<relay>`, the
+  relay gone for 130 s while the server ran on: 0.179.0 drew "Couldn't reconnect to the app
+  server", "1. Try again", "2. Exit", "enter select · esc back" and reconnected only when
+  Enter was pressed (0.1 s later, the next message reached the model); 0.177.3 drew
+  "Automatic reconnect failed. Check the server and press Ctrl+R to retry." and "⌃r
+  reconnect · ⌃c quit", and Ctrl+R brought it back the same way; 0.161.0 drew
+  "Automatic reconnect could not restore this session… then reconnect with the same
+  command." and "Reconnect failed — check the endpoint, then relaunch"; Enter there did not
+  bring it back (the next message never reached the model).

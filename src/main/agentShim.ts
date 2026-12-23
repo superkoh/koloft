@@ -14,7 +14,7 @@ import {
   NO_REPLY_ENV
 } from './openShimScript'
 import { REMOTE_HOOK_DIR } from './remote/paths'
-import { TAB_PASS_ENV } from './tabPass'
+import { CURRENT_TAB_FILE_ENV, TAB_PASS_ENV } from './tabPass'
 import { A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS } from '@plugins/sessions/main/dialog'
 import { AGENT_SHIM_WAITS_MS, COULD_NOT_REACH_KOLOFT, SECRET_VERB } from '@core/command'
 import { CONNECTOR_WRITE_ASK_WAIT_MS } from '@core/connector'
@@ -183,6 +183,7 @@ if [ -n "$TMUX" ]; then
     case "$kv" in "$v="*) export "$kv" ;; esac
   done
 fi
+[ -z "$tm" ] && [ -r "$${CURRENT_TAB_FILE_ENV}" ] && . "$${CURRENT_TAB_FILE_ENV}"
 tabfield="\\"tabId\\":\\"$(jstr "$KOLOFT_TAB_ID")\\",\\"tmux\\":\\"$(jstr "$tm")\\",${PASS_FIELD}"
 [ -n "$${NO_REPLY_ENV}" ] && tabfield="$tabfield\\"reply\\":false,"
 unwritable="${COULD_NOT_REACH_KOLOFT}"

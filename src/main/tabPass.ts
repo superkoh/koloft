@@ -3,6 +3,9 @@ import crypto from 'crypto'
 // ADR-0052 CC§35 CODEX§38 AGY§34 PLATFORM§74
 export const TAB_PASS_ENV = 'KOLOFT_TAB_PASS'
 
+// ADR-0039 ADR-0052
+export const CURRENT_TAB_FILE_ENV = 'KOLOFT_TAB_FILE'
+
 const passes = new Map<string, string>()
 const keylessTabs = new Set<string>()
 
