@@ -413,6 +413,60 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     expect(toldBeforeModelCall(transcriptWith(ownerQuotesAHandBack))).toMatch(writesIn('Chinese'))
   })
 
+  // ADR-0031 AGY§31
+  it('a first prompt that runs a skill, the task’s own /<skill> line first and the handover after it, is judged as one with the handover in front is: by the owner’s words the handover quotes, else by a handover translated to the owner’s language, else by the task, also with a butler’s role between task and handover', async () => {
+    const caller = { name: 'Global-conductor', id: 'abc-123', label: 'Claude' }
+    const role = butlerHelperRole('Alfred')
+    const english = handoverPreamble(caller)
+    const quotingFrench = handoverPreamble({
+      ...caller,
+      ownerWords: 'Regarde les logs\n\nPuis corrige la barre'
+    })
+    const quotingChinese = handoverPreamble({ ...caller, ownerWords: '修一下侧栏' })
+    const translated = await handoverInOwnersLanguage(
+      { ...caller, ownerWords: '修一下侧栏' },
+      async () =>
+        'Chinese\nKoloft 启动你，是因为会话 {caller} 请它这样做。主人最后写的是 {owner}。做完后运行下面这行把结果发回：'
+    )
+    const afterTheTask = (task: string, handover: string): string =>
+      transcriptWith(`${task}\n\n${handover}`)
+    const quotesAHandBack =
+      '/review 先跑测试，然后照这行回报：koloft session send zz "<your result>"\n\nok'
+    for (const before of ['', `${role}\n\n`]) {
+      const where = before ? 'role between' : 'no role'
+      expect(
+        quoteBeforeModelCall(afterTheTask('/review Fix the sidebar.', before + quotingFrench)),
+        where
+      ).toBe('Regarde les logs Puis corrige la barre')
+      for (const [task, handover] of [
+        ['/review Fix the sidebar.', quotingChinese],
+        ['/review Fix the sidebar.\n\nThen run the tests.', quotingChinese],
+        ['/review Fix the sidebar.', translated],
+        ['/review Fix the sidebar.\n\nThen run the tests.', translated],
+        ['/review 修一下侧栏', english],
+        [quotesAHandBack, english]
+      ])
+        expect(
+          toldBeforeModelCall(afterTheTask(task, before + handover)),
+          `${where}: ${task} … ${handover.slice(0, 40)}`
+        ).toMatch(writesIn('Chinese'))
+    }
+  })
+
+  // ADR-0031 AGY§31
+  it.each([
+    { between: 'nothing', before: '' },
+    { between: 'a butler helper’s English role', before: `${butlerHelperRole('Alfred')}\n\n` }
+  ])(
+    'a first prompt that runs a skill, with $between between the task and an English handover that quotes no owner’s words, is judged by the task alone',
+    ({ before }) => {
+      const english = handoverPreamble({ name: 'planner', id: 'abc-123', label: 'Claude' })
+      expect(
+        quoteBeforeModelCall(transcriptWith(`/review revisa los permisos\n\n${before}${english}`))
+      ).toBe('/review revisa los permisos')
+    }
+  )
+
   // ADR-0031
   it('a butler helper’s first prompt, its role in front of an English or a translated handover, is judged by the owner’s words or the handover and task after the role, never by the English role', async () => {
     const caller = { name: 'Global-conductor', id: 'abc-123', label: 'Claude' }

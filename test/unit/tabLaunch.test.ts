@@ -53,7 +53,10 @@ import { koloftPrompt } from '@plugins/sessions/api'
 import { docsWritingOn } from '@plugins/docs-writing/api'
 import { startToolShimAsKoloftDoes as startToolShim } from './helpers/agentShims'
 import { saidFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
-import { writeConductorMarker } from '../../src/agents/claude/main/claudeHooks'
+import {
+  leaveBesideFirstPrompt,
+  writeConductorMarker
+} from '../../src/agents/claude/main/claudeHooks'
 import type { CreateTabOptions, LayoutV6 } from '@shared/types'
 import { portOffset } from '@shared/worktreeName'
 import { ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE } from '../../src/main/agentLift'
@@ -175,6 +178,8 @@ async function claudeTab(
         writeConductorMarker(regDir, tabId, role),
       handOverOwnerWords: (tabId: string, words: string) =>
         seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
+      leaveBesideFirstPrompt: (tabId: string, text: string) =>
+        leaveBesideFirstPrompt(regDir, tabId, text),
       agentPlugin: () => (withPlugin ? '/koloft/agent-plugin' : undefined),
       docsPlugin: () => '/koloft/docs-plugin',
       assistOf: () => assist,
@@ -332,6 +337,11 @@ const CODEX_IS_NOT_TOLD_TO_ASK: Landing = {
   takesNothing: 'a Codex session is never told to end its turns asking'
 }
 
+// CODEX§17
+const CODEX_IS_TOLD_ITS_HANDOVER_AS_ITS_ROLE: Landing = {
+  takesNothing: 'a Codex session is told its handover as its role, never beside its first prompt'
+}
+
 const WORKTREE_OFFSET = String(portOffset('table-wt'))
 
 const FEATURES: Record<
@@ -392,6 +402,16 @@ const FEATURES: Record<
       'Claude Code over SSH': { handed: ['FIRST-PROMPT-TEXT'] },
       'Codex on this Mac': { handed: ['"FIRST-PROMPT-TEXT"'] },
       'Codex over SSH': { handed: ["'FIRST-PROMPT-TEXT'"] }
+    }
+  },
+  besideFirstPrompt: {
+    spec: { besideFirstPrompt: 'BESIDE-FIRST-TEXT' },
+    marker: 'BESIDE-FIRST-TEXT',
+    on: {
+      'Claude Code on this Mac': { handed: [`${TAB}.beside-first: BESIDE-FIRST-TEXT`] },
+      'Claude Code over SSH': { handed: [`${TAB}.beside-first: BESIDE-FIRST-TEXT`] },
+      'Codex on this Mac': CODEX_IS_TOLD_ITS_HANDOVER_AS_ITS_ROLE,
+      'Codex over SSH': CODEX_IS_TOLD_ITS_HANDOVER_AS_ITS_ROLE
     }
   },
   ownerWords: {

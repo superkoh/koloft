@@ -42,6 +42,7 @@ import {
   startRemoteTab
 } from './helpers/remoteTab'
 import { switchPlugin } from './helpers/extensions'
+import { itsSkillRunsAndItKnowsWhoStartedIt, TASK_THAT_RUNS_A_SKILL } from './helpers/handOver'
 import {
   REMOTE_WS_NAME,
   killFakeRemote,
@@ -502,7 +503,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
   })
 
   for (const backend of SESSION_BACKENDS)
-    test(`a ${backend} child on the machine, named by koloft session new --name and titled so on its row, reports to the ${backend} session on the machine that started it after that session’s tab was closed: koloft session send with the id from its first message starts the parent again on the machine and delivers the report marked with who sent it`, async ({
+    test(`a ${backend} child on the machine, named by koloft session new --name and titled so on its row,${backend === 'codex' ? '' : ' started on a /<skill> task that stays its first words and told once who started it,'} reports to the ${backend} session on the machine that started it after that session’s tab was closed: koloft session send with the id from its first message starts the parent again on the machine and delivers the report marked with who sent it`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -522,7 +523,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
           await koloftInSession(
             page,
             parentTab,
-            'session new --name "Kid on the machine" -- report back when done'
+            `session new --name "Kid on the machine" -- ${backend === 'codex' ? 'report back when done' : TASK_THAT_RUNS_A_SKILL}`
           )
         ).toBe('0')
         const kidRow = wsGroup(page, REMOTE_WS_NAME).locator(
@@ -534,6 +535,13 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         const kid = await sessionOf(page, kidTab)
         expect(kid?.backendId).toBe(backend)
         expect(kid?.host).toBe('ssh')
+        if (backend !== 'codex')
+          await itsSkillRunsAndItKnowsWhoStartedIt(page, env, {
+            backend,
+            tabId: kidTab,
+            parentId,
+            remote: true
+          })
 
         await page.evaluate((tab) => window.api.terminal.kill(tab), parentTab)
         await expect
