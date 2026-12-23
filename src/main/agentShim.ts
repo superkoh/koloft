@@ -101,7 +101,7 @@ const body = (
   waitVerbs: readonly string[] = [],
   koloftPidFile = ''
 ): string => `
-${NEWID_FN}
+${koloftPidFile && stopsOnceKoloftLeaves(koloftPidFile)}${NEWID_FN}
 id="$(newid)"
 [ -n "$id" ] || id="$$-$(date +%s)"
 args=""
@@ -122,7 +122,7 @@ limit=${waitsMs / pollMs}
 [ "$1" = discord ] && [ "$2" = shot ] && limit=${PAGE_PICTURES_REACH_DISCORD_WITHIN_MS / pollMs}
 [ "$1" = session ] && [ "$2" = answer ] && limit=${(waitsMs + A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS) / pollMs}
 [ "$1" = session ] && [ "$2" = new ] && limit=${Math.ceil(ASSIST_TITLES_AND_GIT_ADDS_THE_WORKTREE_WITHIN_MS / pollMs)}
-${waitsForOwnerBranch(pollMs, waitVerbs)}${koloftPidFile && stopsOnceKoloftLeaves(koloftPidFile)}while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ]${koloftPidFile && ' && same_koloft'}; do sleep ${pollMs / 1000}; waits=$((waits+1)); done
+${waitsForOwnerBranch(pollMs, waitVerbs)}while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ]${koloftPidFile && ' && same_koloft'}; do sleep ${pollMs / 1000}; waits=$((waits+1)); done
 if [ ! -f "$res" ]; then
   rm -f "$req" 2>/dev/null
   echo "koloft: Koloft did not answer." >&2
