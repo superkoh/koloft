@@ -103,6 +103,7 @@ export function leaveHalfMade(repo: string, tree: string, shape: HalfMadeShape):
   const expectNothingLostNorLeftBeside = (): void => {
     expect(fs.statSync(tree).ino).toBe(inode)
     expect(filesIn(tree)).toMatchObject(left)
+    expect(fs.readdirSync(tree)).not.toContain('.claude')
     expect(fs.readdirSync(path.dirname(tree)).sort()).toEqual(beside)
     expect(gitIn(repo, 'rev-parse', 'HEAD')).toBe(mainHead)
   }
@@ -199,19 +200,23 @@ exit $code
   return stopped
 }
 
-function killedAsTheGitFileIsPutBack(tmp: string, _repo: string, tree: string): string {
+function killedInsteadOfTheNextRunOf(
+  tmp: string,
+  program: { name: string; real: string },
+  when: string
+): string {
   const killed = path.join(tmp, 'the-refill-was-killed')
   programOnPath(
     tmp,
-    'mv',
+    program.name,
     `#!/bin/sh
-for target do :; done
-if [ ! -e "${killed}" ] && [ "$target" = "${fs.realpathSync(tree)}/.git" ]; then
+for last do :; done
+if [ ! -e "${killed}" ] && ${when}; then
   : > "${killed}"
   ${KILL_THE_SCRIPT_TOO}
   exit 137
 fi
-exec /bin/mv "$@"
+exec "${program.real}" "$@"
 `
   )
   return killed
@@ -228,5 +233,23 @@ export const KILLS_BEFORE_IT_COULD_TIDY_UP = [
         then: KILL_THE_SCRIPT_TOO
       })
   },
-  { killed: 'as its .git file was put back', kill: killedAsTheGitFileIsPutBack }
+  {
+    killed: 'as its .git file was put back',
+    kill: (tmp: string, _repo: string, tree: string): string =>
+      killedInsteadOfTheNextRunOf(
+        tmp,
+        { name: 'mv', real: '/bin/mv' },
+        `[ "$last" = "${fs.realpathSync(tree)}/.git" ]`
+      )
+  },
+  {
+    killed: 'before the .worktreeinclude files were in it',
+    onlyOnAnotherMachine: true,
+    kill: (tmp: string): string =>
+      killedInsteadOfTheNextRunOf(
+        tmp,
+        { name: 'git', real: realGit() },
+        'case "$*" in *.worktreeinclude*) ;; *) false ;; esac'
+      )
+  }
 ]

@@ -19,6 +19,8 @@ import {
   ENDED_ROW_NOTE,
   gitCommitAll,
   gitInit,
+  gitRepoWithAnIncludedEnv,
+  INCLUDED_ENV,
   newSessionInWith,
   openMenu,
   openWorktreeSession,
@@ -182,6 +184,12 @@ function gitRepoIgnoringNotes(dir: string): string {
   return dir
 }
 
+function gitRepoWhoseWorktreesGetAnEnv(dir: string): string {
+  fs.mkdirSync(dir, { recursive: true })
+  gitRepoWithAnIncludedEnv(dir)
+  return dir
+}
+
 async function startWorktreeSession(
   page: Page,
   env: E2EEnv,
@@ -231,12 +239,14 @@ async function lockAndDeleteTheWorktreeThenResumeInMain(
 
 const LOCAL_CLAUDE: TabKind = { backend: 'claude', remote: false, install: () => {} }
 
+type DotGitFile = 'gone' | 'gone though git still lists the worktree' | 'leading nowhere'
+
 async function closeAndLeaveItsWorktreeHalfMade(
   app: ElectronApplication,
   page: Page,
   row: Locator,
   wtDir: string,
-  dotGitFile: 'gone' | 'leading nowhere'
+  dotGitFile: DotGitFile
 ): Promise<void> {
   const inTree = (name: string): string => path.join(wtDir, name)
   fs.writeFileSync(inTree('edited.txt'), 'as committed\n')
@@ -253,10 +263,13 @@ async function closeItsTab(app: ElectronApplication, page: Page, row: Locator): 
   await expect(row).toHaveClass(/\bcold\b/, { timeout: 90_000 })
 }
 
-function leaveItsWorktreeHalfMade(wtDir: string, dotGitFile: 'gone' | 'leading nowhere'): void {
-  fs.rmSync(gitSays(wtDir, 'rev-parse', '--absolute-git-dir'), { recursive: true })
-  if (dotGitFile === 'gone') fs.rmSync(path.join(wtDir, '.git'))
+function leaveItsWorktreeHalfMade(wtDir: string, dotGitFile: DotGitFile): void {
+  const registration = gitSays(wtDir, 'rev-parse', '--absolute-git-dir')
+  if (dotGitFile !== 'gone though git still lists the worktree')
+    fs.rmSync(registration, { recursive: true })
+  if (dotGitFile !== 'leading nowhere') fs.rmSync(path.join(wtDir, '.git'))
   fs.rmSync(path.join(wtDir, 'missing.txt'))
+  fs.rmSync(path.join(wtDir, '.env'), { force: true })
 }
 
 function expectTheUncommittedWorkIsThere(wtDir: string): void {
@@ -268,6 +281,7 @@ function expectARealWorktreeWithItsWorkKept(wtDir: string): void {
   expect(gitSays(wtDir, 'rev-parse', '--show-toplevel')).toBe(fs.realpathSync(wtDir))
   expect(gitSays(wtDir, 'branch', '--show-current')).toBe(`worktree-${path.basename(wtDir)}`)
   expect(fs.readFileSync(path.join(wtDir, 'missing.txt'), 'utf8')).toBe('committed on the branch\n')
+  expect(fs.readFileSync(path.join(wtDir, '.env'), 'utf8')).toBe(INCLUDED_ENV)
   expectTheUncommittedWorkIsThere(wtDir)
   expect(fs.readdirSync(path.dirname(wtDir))).toEqual([path.basename(wtDir)])
 }
@@ -943,13 +957,13 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
     test.afterEach(({ env }) => killFakeRemote(env))
     for (const [i, kind] of [LOCAL_CLAUDE, ...EVERY_TAB_KIND_BUT_LOCAL_CLAUDE].entries()) {
       const dotGitFile = i % 2 ? 'leading nowhere' : 'gone'
-      test(`a click on a ${kindName(kind)} row whose worktree folder is half made, its .git file ${dotGitFile}, resumes the same session with that folder a real worktree on its branch again: the work left in it is kept, the missing file is back`, async ({
+      test(`a click on a ${kindName(kind)} row whose worktree folder is half made, its .git file ${dotGitFile}, resumes the same session with that folder a real worktree on its branch again: the work left in it is kept, the missing file and the .worktreeinclude file are back`, async ({
         env
       }) => {
         test.setTimeout(300_000)
         kind.install(env)
         seedSettings(env, { hintsOff: true })
-        const repo = gitRepoIgnoringNotes(kind.remote ? remoteDir(env) : env.workspaces.a)
+        const repo = gitRepoWhoseWorktreesGetAnEnv(kind.remote ? remoteDir(env) : env.workspaces.a)
         const { app, page } = kind.remote ? await launchWithRemote(env) : await launch(env)
         try {
           const { row, sessionId, wtDir } = await startWorktreeTabWithATranscript(
@@ -969,14 +983,16 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
       })
     }
 
-    for (const kind of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE.filter((k) => k.remote))
-      test(`a click on a ${kindName(kind)} row whose worktree folder is half made keeps the uncommitted work in it, whichever ${CALLS_IN_A_ROW_THAT_FAIL} calls in a row about that folder ssh fails to connect for, and once the link is back a click resumes the same session with the folder whole`, async ({
+    for (const kind of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE.filter((k) => k.remote)) {
+      const dotGitFile =
+        kind.backend === 'claude' ? 'gone' : 'gone though git still lists the worktree'
+      test(`a click on a ${kindName(kind)} row whose worktree folder is half made, its .git file ${dotGitFile}, keeps the uncommitted work in it and never runs the session in it before it is whole, whichever ${CALLS_IN_A_ROW_THAT_FAIL} calls in a row about that folder ssh fails to connect for, and once the link is back a click resumes the same session with the folder whole, its .worktreeinclude file in it`, async ({
         env
       }) => {
         test.setTimeout(900_000)
         kind.install(env)
         seedSettings(env, { hintsOff: true })
-        const repo = gitRepoIgnoringNotes(remoteDir(env))
+        const repo = gitRepoWhoseWorktreesGetAnEnv(remoteDir(env))
         const { app, page } = await launchWithRemote(env)
         try {
           const { row, sessionId, wtDir } = await startWorktreeTabWithATranscript(
@@ -986,7 +1002,7 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
             repo,
             'half-made'
           )
-          await closeAndLeaveItsWorktreeHalfMade(app, page, row, wtDir, 'gone')
+          await closeAndLeaveItsWorktreeHalfMade(app, page, row, wtDir, dotGitFile)
           const theFolder = '.claude/worktrees/half-made'
 
           for (let from = 1, reached = true; reached; from++) {
@@ -998,17 +1014,21 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
               healConnection(env)
               expectTheUncommittedWorkIsThere(wtDir)
 
-              if (ended === 'runs') await closeItsTab(app, page, row)
+              if (ended === 'runs') {
+                expectARealWorktreeWithItsWorkKept(wtDir)
+                await closeItsTab(app, page, row)
+              }
               await clickUntilItRuns(page, row, sessionId)
               expectARealWorktreeWithItsWorkKept(wtDir)
               await closeItsTab(app, page, row)
-              leaveItsWorktreeHalfMade(wtDir, 'gone')
+              leaveItsWorktreeHalfMade(wtDir, dotGitFile)
             })
           }
         } finally {
           await quitAndClose(app)
         }
       })
+    }
   })
 
   test.describe('fault tolerance', () => {

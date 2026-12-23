@@ -1744,6 +1744,9 @@ export interface SessionResumeRequest {
   firstPrompt?: string
 }
 
+export const UNREACHABLE_NOTICE =
+  "This session's machine cannot be reached — try again once it is back."
+
 export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed'
 
 export type SessionResumeResult =
