@@ -1492,7 +1492,7 @@ export function sessionVerb(
       return true
     }
     const turnForOwed = failedReply ? { ...turn, reply: failedReply } : turn
-    if (repliesOwed.turnEnded(tabId, turnForOwed, handTo)) return true
+    if (repliesOwed.turnEnded(tabId, turnForOwed, handTo, endedAfterTheNextBegan)) return true
     if (!starter || !forItsStarter || reported) return false
     const saidSomething = !!starterReply.trim()
     if (!saidSomething && endedAfterTheNextBegan) return false

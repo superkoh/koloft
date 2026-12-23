@@ -1033,7 +1033,7 @@ export class SessionTracker extends EventEmitter<{
       (failed !== undefined || !this.itsWordsMayStillBeOnTheirWay(t, turn))
     ) {
       this.markStopFailed(turn, failed)
-      this.endOpenTurn(t, turn)
+      this.endOpenTurn(t, turn, hasAPromptOfItsOwn)
     } else if (turn && !itsOwnStopCameAlready) {
       t.stopsBeforeTheirLines.push({ at: Date.now(), failed, itsTurn: turn })
     } else if (
@@ -1121,9 +1121,9 @@ export class SessionTracker extends EventEmitter<{
     return itsOwn ? openWhenTheNextCame : t.turns.open()
   }
 
-  private endOpenTurn(t: Tracked, turn: TalkTurn): void {
+  private endOpenTurn(t: Tracked, turn: TalkTurn, theStopHasAPromptOfItsOwn = false): void {
     if (t.replyDone || turn !== t.turns.open()) return this.finishTurn(t, turn)
-    const theNextStoppedToo = t.endingTurn?.turn === turn
+    const theNextStoppedToo = theStopHasAPromptOfItsOwn && t.endingTurn?.turn === turn
     clearTimeout(t.endingTurn?.deadline)
     t.endingTurn = {
       turn,
@@ -1164,8 +1164,11 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private finishTurn(t: Tracked, turn: TalkTurn): void {
+    const theNextPromptOpensATurnOfItsOwn = !!turn.reply
     const endedAfterTheNextBegan =
-      turn !== t.turns.open() || turn === t.openWhenTheNextPromptCame || t.promptSinceLastStop
+      turn !== t.turns.open() ||
+      (theNextPromptOpensATurnOfItsOwn &&
+        (turn === t.openWhenTheNextPromptCame || t.promptSinceLastStop))
     if (t.endingTurn?.turn === turn) {
       clearTimeout(t.endingTurn.deadline)
       t.endingTurn = undefined
