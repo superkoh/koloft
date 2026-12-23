@@ -427,6 +427,7 @@ import {
   pathWithInstallDir
 } from './toolInstall'
 import { forgetAnOuterKoloftsShell } from './openShimScript'
+import { renewStandingFile, standingText } from './standingInstructions'
 
 type SessionsStarted = PluginsStarted['sessions']
 type SessionVerbDeps = PluginStartDeps['sessions']['session']
@@ -2079,11 +2080,15 @@ const defaultsOfProjects = projectDefaults({
   now: Date.now
 })
 
+const connectorSetupFolder = (): string =>
+  path.join(app.getPath('userData'), 'conductors', 'connector-setup')
+
 async function instructionsOf(workspace: string): Promise<string[]> {
+  if (workspace === connectorSetupFolder()) return []
   const isButler = workspace === butlerFolderNow()
   const parts = ownerPartsOf(
     loadSettings().everyWorkspaceInstructions,
-    await defaultsOfProjects.of(workspace),
+    await defaultsOfProjects.onceItsMachineAnswers(workspace),
     isButler
   )
   if (!isButler && connectorRegistry && connectorAccounts) {
@@ -2710,12 +2715,25 @@ async function takeBackTerminal(back: TerminalBack): Promise<void> {
     await sessionBackends
       .get(backend)
       .takeBack({ tabId: id, facts: agentFacts, logBytesWhenKoloftLeft })
+    void renewWhatItsHooksTellIt(id, backend).catch((error) =>
+      console.error('[koloft] a session that ran on was not given its new instructions:', error)
+    )
   } catch (error) {
     console.error(
       '[koloft] what Koloft knew of a session that ran on did not all come back:',
       error
     )
   }
+}
+
+// ADR-0063
+async function renewWhatItsHooksTellIt(tabId: string, backend: BackendId): Promise<void> {
+  await workspaceMgr?.firstScan
+  const workspace = sessionBackends.workspaceOfTab(tabId)
+  if (!workspace || !hookRegDir) return
+  const quiet = sessionBackends.isToldToEndQuietly(sessionOfTab(tabId)?.sessionId)
+  const koloftsPart = agentToolsOn() && koloftPrompt(backend, quiet)
+  renewStandingFile(hookRegDir, tabId, standingText(koloftsPart, await instructionsOf(workspace)))
 }
 
 const opensLater = new Set<string>()
@@ -3553,7 +3571,7 @@ app.whenReady().then(() => {
     showTab: (tabId) => pushToSessions.activateTab(tabId),
     allocateTabId: () => ptyMgr.nextId(),
     launchSetupTab: async ({ tabId: reservedTabId, backend, title, firstPrompt }) => {
-      const cwd = path.join(userData, 'conductors', 'connector-setup')
+      const cwd = connectorSetupFolder()
       fs.mkdirSync(cwd, { recursive: true })
       const tabId = await launchQuietTab(
         {

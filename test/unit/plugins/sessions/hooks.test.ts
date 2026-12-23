@@ -35,6 +35,11 @@ import {
   seedHandedOverOwnerWords,
   seedOwnerWords
 } from '../../../../src/main/hookFiles'
+import {
+  LAUNCHED_WITH_SUFFIX,
+  STANDING_SUFFIX,
+  writeStandingFiles
+} from '../../../../src/main/standingInstructions'
 import { setupHookScripts } from '../../helpers/hookScripts'
 import { envOutsideATab } from '../../helpers/envOutsideATab'
 import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
@@ -1972,7 +1977,7 @@ describe('setupHooks at startup', () => {
     for (const f of files) expect(fs.existsSync(f), f).toBe(true)
   })
 
-  it('removes the answerable and conductor markers, the saved prompt, the typed-turn mark, the level last shown, the noted Discord message ids and the notice left for the tab a crash left behind, and keeps a live peer instance’s however old they are', () => {
+  it('removes the answerable and conductor markers, the saved prompt, the typed-turn mark, the level last shown, the noted Discord message ids, the instructions noted for it and the notice left for the tab a crash left behind, and keeps a live peer instance’s however old they are', () => {
     const peerTab = 'pty-peer-1'
     const crashedTab = 'pty-gone-1'
     const markers = (tab: string): string[] => [
@@ -1982,11 +1987,14 @@ describe('setupHooks at startup', () => {
       path.join(regDir, `${tab}.typed`),
       path.join(regDir, `${tab}.level`),
       path.join(regDir, `${tab}.discord-ids`),
+      path.join(regDir, tab + LAUNCHED_WITH_SUFFIX),
+      path.join(regDir, tab + STANDING_SUFFIX),
       noticeFile(regDir, tab)
     ]
     for (const tab of [peerTab, crashedTab]) {
       fs.writeFileSync(noticeFile(regDir, tab), noticeLine('main moved'))
       markAnswerable(regDir, tab, true)
+      writeStandingFiles(regDir, tab, { text: 'Answer in Chinese.' })
       writeConductorMarker(regDir, tab, 'role')
       fs.writeFileSync(path.join(regDir, `${tab}.said`), '你好')
       fs.writeFileSync(path.join(regDir, `${tab}.typed`), '')

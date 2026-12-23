@@ -62,6 +62,7 @@ import { Commands } from '../../../../src/core/commands'
 import { PLUGINS } from '../../../../src/plugins/list'
 import { PtyManager } from '../../../../src/main/ptyManager'
 import { sessionMessaging } from '../../../../src/main/sessionMessaging'
+import { LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX } from '../../../../src/main/standingInstructions'
 import { sessionVerb, type Target } from '../../../../src/plugins/sessions/main/sessionVerbs'
 import { HandOver, type Recipient } from '../../../../src/plugins/sessions/main/handOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
@@ -687,10 +688,11 @@ async function stage(kind: Kind): Promise<Stage> {
 
   const scripts = scriptsRunOnTheMachine()
 
+  const LEFT_BY_ITS_LAUNCH = [LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX].map((s) => TARGET_TAB + s)
   const sentNotes = (): string[] =>
     fs
       .readdirSync(world.regDir)
-      .filter((f) => f.startsWith(TARGET_TAB))
+      .filter((f) => f.startsWith(TARGET_TAB) && !LEFT_BY_ITS_LAUNCH.includes(f))
       .flatMap((f) => {
         const file = path.join(world.regDir, f)
         const text = fs.readFileSync(file, 'utf8')

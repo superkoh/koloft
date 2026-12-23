@@ -6560,6 +6560,16 @@ stdin/stdout shapes were also read from the binary, which embeds a JSON schema p
   tool calls ran `PreToolUse`/`PostToolUse` with the parent's `session_id` plus
   `agent_id`/`agent_type`; no `SessionStart`, `UserPromptSubmit` or `Stop` ran for the
   child.
+- **After every compaction `SessionStart` runs with `"source":"compact"` before the next
+  model request**, and what it hands over is in that request. 2026-12-23, codex-cli 0.177.3,
+  `codex app-server --stdio` in a throwaway `CODEX_HOME`, a local stand-in Responses server
+  that logged each request, one run each of three compactions: `thread/compact/start` (the
+  hook ran as the next turn began, before `UserPromptSubmit`), an automatic one as a turn
+  began (`PreCompact`, `PostCompact`, `SessionStart`, `UserPromptSubmit`, the request) and an
+  automatic one after a tool in the middle of a turn (`PostToolUse`, `PreCompact`,
+  `PostCompact`, `SessionStart`, the request). What hooks had handed over before the
+  compaction was in no request after it; `developer_instructions` were. With
+  `matcher="compact"` the hook did not run for a new thread (`"source":"startup"`).
 - **`hookSpecificOutput.additionalContext` reaches the model** from `SessionStart`,
   `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `SubagentStart`: "Always end your
   reply with the word X" made the reply end with X each time. It is saved in the rollout
@@ -6662,9 +6672,28 @@ stdin/stdout shapes were also read from the binary, which embeds a JSON schema p
   about 9 KB, cut with no notice. `project_doc_max_bytes = 65536` in the repo's
   `.codex/config.toml` (the folder trusted) let both, 53.5 KB together, through whole,
   from the main checkout and from a linked worktree's subfolder.
+- **A `UserPromptSubmit` hook's `additionalContext` is cut in the middle when long.**
+  2026-12-22, codex-cli 0.177.3 on macOS, a throwaway `CODEX_HOME`, a stand-in model
+  server saving each request, one run per length: 7,000 UTF-16 units (7,464 bytes) were
+  in the request whole; 12,000 and 26,000 units arrived as `Warning: truncated output
+  (original token count: 3199)` (6933 for the longer), the start, the end, and the path
+  of a file holding the whole text. Where between 7,464 bytes and 12,000 units the cut
+  begins was not probed. Given an 8,000-character owner's text cut this way, the model
+  (`gpt-6.3-astra`) still followed the new rules, 3 of 3.
+- **Told by that hook that its instructions changed, a resumed thread follows the new ones
+  though its old `developer_instructions` are still there.** 2026-12-22, codex-cli
+  0.177.3, `gpt-6.3-astra`, two turns under the owner's rules A, then the hook text with
+  the whole of rules B, then three turns. Told nothing, 0 of 2 followed B. With the
+  final words it followed B on all three turns, 14 of 14 runs, and 4 of 4 with a
+  14,000-character text cut as above.
+  A text that said only "this replaces your instructions" made the model drop the task its
+  old instructions gave it, to send its result to another session (2 of 4 kept it); a
+  text that names the parts it replaces and says that task still holds kept it, 6 of 6.
 
 Koloft dependents: the repo's own `.codex/config.toml` and
 `scripts/trust-codex-hooks.mjs` (ADR-0053).
+Koloft's hooks hand a conversation its new instructions this way (ADR-0063,
+`src/main/standingInstructions.ts`).
 
 - **Unchanged on 0.180.0, but the screen counts a slow hook's seconds** (2026-12-23, against
   0.179.0, one run each): Koloft's hook shapes (`UserPromptSubmit`, `Stop`, `PreToolUse` and

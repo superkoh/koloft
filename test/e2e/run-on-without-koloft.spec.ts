@@ -11,10 +11,13 @@ import {
   readExternalOpens
 } from './helpers/browser'
 import {
+  CODEX_HOOK_OUTPUT_LOG,
   codexAnswers,
   codexCalls,
+  codexPromptContexts,
   fakeCodexLog,
   startCodex,
+  type CodexHookOutput,
   type CodexWireLine
 } from './helpers/codex'
 import {
@@ -28,10 +31,13 @@ import {
   type E2EEnv
 } from './helpers/env'
 import { startEchoServer } from './helpers/fixtureServer'
+import { ownerWrites } from './helpers/instructions'
 import { startAgyInWsAAndEndItsFirstTurn } from './helpers/localAgents'
 import {
   closeActiveTab,
   gitInit,
+  gitWorktreeAdd,
+  hookContextsIn,
   oneStillRunning,
   openSessionTerminal,
   openWorktreeSession,
@@ -45,12 +51,17 @@ import {
   startSessionIn,
   switchToRow,
   terminalText,
+  transcriptFile,
   waitBooted,
   waitForCalls,
   waitStartupTurnOver
 } from './helpers/p1'
 import { launchWithRemote } from './helpers/remote'
 import { koloftInSession, startRemoteTab } from './helpers/remoteTab'
+import {
+  STANDING_SUFFIX,
+  THE_STANDING_INSTRUCTIONS_CHANGED
+} from '../../src/main/standingInstructions'
 
 const LONGER_THAN_ANY_ONE_TEST_MS = '1000000'
 const KOLOFT_ENDS_WITHIN_MS = 30_000
@@ -60,12 +71,13 @@ const AT_REST_LONG_ENOUGH_MS = 4000
 const SEVERAL_TIMES_THAT_REST_MS = 12_000
 const A_SECOND_COPY_WOULD_HAVE_STARTED_MS = 12_000
 const TWO_MINUTES_OF_STEPS_MS = 400_000
+const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
 const KEY_OF_THE_TERMINAL_HOSTS = 'koloft-dev-terminal-hosts'
 
 const row = (page: Page, tabId: string): Locator =>
   page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
 const activeTab = async (page: Page): Promise<string> =>
-  (await page.locator('.ws .ws-tab.active').getAttribute('data-tab-id'))!
+  (await page.locator('.ws .ws-tab.active[data-tab-id]').getAttribute('data-tab-id'))!
 const openNow = (page: Page) => page.evaluate(() => window.api.tabs.list())
 const type = (page: Page, tabId: string, keys: string): Promise<void> =>
   page.evaluate(([id, k]) => window.api.terminal.write(id, k), [tabId, keys])
@@ -360,6 +372,140 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
     } finally {
       await app.close().catch(() => {})
       await site.close()
+    }
+  })
+
+  // ADR-0062 ADR-0063
+  test('sessions that ran on through a crash of Koloft, Claude Code in a worktree that was already there, Codex, and an Antigravity a scheduled task started and so told to end its turns quietly, are told nothing at their next turn when nothing changed; instructions the owner saves while they are open reach each of them, still the same process, at its next turn after the next crash, once', async ({
+    env
+  }) => {
+    test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    installCodex(env)
+    codexTrustsWorkspaceA(env)
+    codexScreenReconnectsAsTheRealOne(env)
+    const WRITTEN = 'Answer in Chinese from now on.\n用 "$HOME" 和 \\ 也行。'
+    const PROMPT = 'go on'
+    gitInit(env.workspaces.b)
+    const worktree = gitWorktreeAdd(env.workspaces.b, 'oldwt')
+    let { app, page, pid } = await opens(env)
+    try {
+      const task = await page.evaluate(
+        (workspacePath) =>
+          window.api.cron.save({
+            workspacePath,
+            name: 'Nightly',
+            task: 'look around',
+            schedule: { kind: 'daily', at: '03:00' },
+            backend: 'agy',
+            permission: 'same',
+            enabled: false
+          }),
+        env.workspaces.a
+      )
+      if (!task.ok) throw new Error(task.errors.join())
+      await page.evaluate((id) => window.api.cron.runNow(id), task.job.id)
+      const agyTab = async (): Promise<string | undefined> =>
+        (await openNow(page)).tabs.find((t) => t.kind === 'agy')?.id
+      await expect.poll(agyTab, { timeout: WORK_SHOWS_ITSELF_WITHIN_MS }).toBeTruthy()
+      const agy = (await agyTab())!
+      await shows(page, agy, 'st-waiting')
+      const { tab: codex } = await codexTitled(page, env, 'Codes')
+      setNextSessionTitle(env, 'Ran on')
+      const dlg = await openWorktreeSession(page, 'ws-b')
+      await dlg.locator('.wt-list .cb-row', { hasText: 'oldwt' }).click()
+      await expect(dlg).toHaveCount(0)
+      await waitStartupTurnOver(page, 'ws-b', 'Ran on')
+      const [call] = readCalls(env)
+      expect(fs.realpathSync(call.cwd)).toBe(worktree)
+      const claude = await activeTab(page)
+
+      const transcript = transcriptFile(env.home, call.cwd, call.sessionId)
+      const codexPrompts = (): CodexHookOutput[] =>
+        fakeCodexLog<CodexHookOutput>(env, CODEX_HOOK_OUTPUT_LOG).filter(
+          (r) => r.event === 'UserPromptSubmit'
+        )
+      const agyRequests = (): { event: string; systemMessages: string[] }[] =>
+        fakeCodexLog<{ event: string; systemMessages: string[] }>(
+          env,
+          'fake-agy-injected.jsonl'
+        ).filter((r) => r.event === 'request')
+      const sessions = [
+        {
+          tab: claude,
+          prompts: () =>
+            fs.readFileSync(transcript, 'utf8').split(JSON.stringify(PROMPT)).length - 1,
+          handed: () => hookContextsIn(transcript)
+        },
+        {
+          tab: codex,
+          prompts: () => codexPrompts().length,
+          handed: () => codexPromptContexts(codexPrompts())
+        },
+        {
+          tab: agy,
+          prompts: () => agyRequests().length,
+          handed: () => agyRequests().at(-1)?.systemMessages ?? []
+        }
+      ]
+      const itsTellingIsAsOf = (tab: string): number =>
+        fs.statSync(path.join(env.userData, 'hook-sessions', tab + STANDING_SUFFIX)).mtimeMs
+      const processes = (): number[] => [
+        ...readCalls(env).map(({ pid }) => pid),
+        ...agySessionCalls(env).map(({ pid }) => pid),
+        ...codexCalls(env).map(({ pid }) => pid),
+        ...keptCodexServers(env)
+      ]
+      const startedOnce = processes()
+      expect(startedOnce).toHaveLength(4)
+
+      const crashesAndIsBack = async (): Promise<void> => {
+        await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+        const before = sessions.map(({ tab }) => itsTellingIsAsOf(tab))
+        const reconnects = codexScreenReconnects(env)
+        process.kill(pid, 'SIGKILL')
+        await ends(pid)
+        ;({ app, page, pid } = await opens(env))
+        for (const [i, { tab }] of sessions.entries()) {
+          await expect
+            .poll(() => itsTellingIsAsOf(tab), { timeout: RESUMED_WITHIN_MS })
+            .toBeGreaterThan(before[i])
+          await expect(row(page, tab)).toHaveClass(/\bst-(waiting|idle)\b/, {
+            timeout: RESUMED_WITHIN_MS
+          })
+        }
+        await expect
+          .poll(() => codexScreenReconnects(env), { timeout: RESUMED_WITHIN_MS })
+          .toBe(reconnects + 1)
+        expect(processes()).toEqual(startedOnce)
+        expect(startedOnce.map(processAlive)).toEqual([true, true, true, true])
+      }
+      const everyNextTurnLeavesThemTold = async (turn: string, told: unknown[]): Promise<void> => {
+        for (const { tab, prompts, handed } of sessions) {
+          const before = prompts()
+          await type(page, tab, `${PROMPT}\r`)
+          await expect
+            .poll(prompts, { timeout: WORK_SHOWS_ITSELF_WITHIN_MS, message: turn })
+            .toBeGreaterThan(before)
+          await shows(page, tab, 'st-waiting')
+          expect(
+            handed().filter((t) => t.includes(THE_STANDING_INSTRUCTIONS_CHANGED)),
+            `${turn}, ${tab}`
+          ).toEqual(told)
+        }
+      }
+
+      await crashesAndIsBack()
+      await everyNextTurnLeavesThemTold('the first turn after a crash, nothing changed', [])
+
+      for (const ws of ['ws-a', 'ws-b']) await ownerWrites(page, ws, WRITTEN)
+      await crashesAndIsBack()
+      const once = [expect.stringContaining(WRITTEN)]
+      await everyNextTurnLeavesThemTold('the first turn after the owner wrote and a crash', once)
+      await everyNextTurnLeavesThemTold('the turn after that', once)
+    } finally {
+      await app.close().catch(() => {})
     }
   })
 

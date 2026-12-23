@@ -51,6 +51,12 @@ import {
   remoteNoticeFile,
   remoteSentWordsFile
 } from '../../../main/hookFiles'
+import {
+  LAUNCHED_WITH_SUFFIX,
+  STANDING_SUFFIX,
+  standingFiles,
+  type StandingInstructions
+} from '../../../main/standingInstructions'
 import { OWNING_TAB_ENV } from '../../../main/owningTabEnv'
 import { KEEPER_FILE, KEEPER_JS } from './codexKeeper'
 import { TAB_ID_ENV, TAB_PASS_ENV } from '../../../main/tabPass'
@@ -123,6 +129,7 @@ export interface CodexTabSpec {
   config: readonly string[]
   hookTrust: { key: string; hash: string }[]
   ownerWords?: string
+  standing?: StandingInstructions
   agentTools: boolean
   docsSkill: boolean
   loginPath: string
@@ -258,6 +265,16 @@ export function ownerWordsLines(ownerWords: string): string {
     .join('')
 }
 
+// ADR-0063
+const standingLines = (tabId: string, standing: StandingInstructions): string =>
+  `mkdir -p "${REMOTE_HOOK_DIR}"\n${Object.entries(standingFiles(standing))
+    .map(([suffix, text]) => `printf '%s' ${shq(text)} > "${REMOTE_HOOK_DIR}/${tabId}${suffix}"\n`)
+    .join('')}`
+
+// ADR-0063 ADR-0039
+const renewTheStandingFileOfTheTabThatStartedTheServer = (standing: StandingInstructions): string =>
+  `h="${REMOTE_HOOK_DIR}/$(cat "$S.started-by" 2>/dev/null)"; [ -f "$h${LAUNCHED_WITH_SUFFIX}" ] && printf '%s' ${shq(standingFiles(standing)[STANDING_SUFFIX])} > "$h${STANDING_SUFFIX}.$$" && mv -f "$h${STANDING_SUFFIX}.$$" "$h${STANDING_SUFFIX}"\n`
+
 // ADR-0039 CODEX§16 CODEX§17
 export function codexTabScript(s: CodexTabSpec): string {
   assertSafeNames(s.tabId, s.serverKey, s.instance, s.machineName, ...Object.keys(s.env))
@@ -282,7 +299,9 @@ M="${remoteMachineDir(s.machineName)}"
 ${REMOTE_ENV_LINES}
 ${sourceTabPass(s.tabId)}
 S="${serversDir(s.instance)}/${s.serverKey}"
-[ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null && exit 0
+if [ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null; then
+${s.standing ? renewTheStandingFileOfTheTabThatStartedTheServer(s.standing) : ''}exit 0
+fi
 sh "$M/${ENSURE_CODEX_FILE}" ${shq(s.version)} || exit $?
 ${CODEX_FIRST_ON_PATH}
 H="${REMOTE_CODEX_HOME}"
@@ -292,7 +311,7 @@ ${READ_THE_OWNERS_OWN_CODEX_FILES}
 ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.serverKey}${SHELL_WROTE_SUFFIX}"
-${ownerWords}${loginPathToo}
+${ownerWords}${s.standing ? standingLines(s.tabId, s.standing) : ''}${loginPathToo}
 (
 ${exports}  CODEX_HOME="$H"; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export CODEX_HOME PATH
   ${CODEX_REPLY_LANGUAGE_ENV}="$M/${REPLY_LANGUAGE_FILE}"; ${CODEX_SAID_ENV}="$S.said"; ${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"
@@ -303,6 +322,7 @@ ${exports}  CODEX_HOME="$H"; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export CODEX_
   exec nohup ${serve}
 ) </dev/null >"$S.log" 2>&1 &
 echo $! > "$S.pid"
+printf %s ${s.tabId} > "$S.started-by"
 i=0
 while [ ! -e "$S.sock" ]; do
   i=$((i + 1))

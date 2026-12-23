@@ -188,6 +188,7 @@ import {
   type StoredSessionDeps
 } from '@agents/kit/main/storedSessions'
 import { promptParts, type LaunchIdentity } from '../../../main/launchPrompt'
+import { standingFor, writeStandingFiles } from '../../../main/standingInstructions'
 
 const exec = promisify(execFile)
 
@@ -1230,11 +1231,19 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const tabId = opts.tabId ?? this.deps.pty.nextId()
     const endpoint = this.deps.browserEndpoint(tabId)
     const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
+    const koloftPrompt = !!agent && this.deps.koloftPrompt(this.id, opts.quietTurnEnds)
     const instructions = promptParts(
-      !!agent && !conductor && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
+      !conductor && koloftPrompt,
       role,
       ownerTextFor(ctx, conductor, assist)
     ).join('\n\n')
+    const standing = standingFor({
+      koloftPrompt,
+      ownerText: opts.ownerText,
+      conductor,
+      workspaceParts: ctx.workspaceParts,
+      resumes: resumeId
+    })
     const scripts = writeAgyScripts(this.deps.scriptsDir)
     const gemini = this.gemini
     // AGY§4
@@ -1277,6 +1286,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     try {
       fs.writeFileSync(log, '')
       if (instructions) fs.writeFileSync(startFile, sessionStartOutput(instructions))
+      if (standing && this.deps.hookRegDir)
+        writeStandingFiles(this.deps.hookRegDir, tabId, standing)
       const token = randomBytes(24).toString('hex')
       const ownerTitle = ownersTitleCommand(gemini)
       const argv = [
@@ -1511,11 +1522,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       config.ownersHooks,
       koloftHookEntry(runMachineScript(m, AGY_HOOK_FILE))
     )
-    const instructions = promptParts(
-      agentTools && this.deps.koloftPrompt(this.id, ctx.opts.quietTurnEnds),
-      opts.role,
-      ownerTextFor(ctx, false)
-    ).join('\n\n')
+    const koloftPrompt = agentTools && this.deps.koloftPrompt(this.id, opts.quietTurnEnds)
+    const instructions = promptParts(koloftPrompt, opts.role, ownerTextFor(ctx, false)).join('\n\n')
     const ownerTitle = titleCommandIn(config.ownersSettings)
     const signIn = apiKey ? undefined : readText(agyTokenFile(pick.home))
     const plan = await launchAgy(machine, {
@@ -1543,7 +1551,14 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         koloftSkill: agentTools,
         docsSkill: this.deps.docsWritingOn()
       }),
-      portOffset: resource ? portOffset(resource.worktreeName) : undefined
+      portOffset: resource ? portOffset(resource.worktreeName) : undefined,
+      standing: standingFor({
+        koloftPrompt,
+        ownerText: opts.ownerText,
+        conductor: false,
+        workspaceParts: ctx.workspaceParts,
+        resumes: resumeId
+      })
     })
     const handle = this.deps.pty.create({
       id: tabId,

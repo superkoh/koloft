@@ -164,6 +164,7 @@ import {
   type StoredSessionDeps
 } from '@agents/kit/main/storedSessions'
 import { promptParts, type LaunchIdentity } from '../../../main/launchPrompt'
+import { standingFor, writeStandingFiles } from '../../../main/standingInstructions'
 import type { HistoryStore } from '../../../main/historyWatch'
 
 // CODEX§14
@@ -1558,11 +1559,19 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const tabId = opts.tabId ?? this.deps.pty.nextId()
     const endpoint = machine ? '' : this.deps.browserEndpoint(tabId)
     const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
+    const koloftPrompt = !!agent && this.deps.koloftPrompt(this.id, opts.quietTurnEnds)
     const instructions = promptParts(
-      !!agent && !conductor && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
+      !conductor && koloftPrompt,
       role,
       ownerTextFor(ctx, conductor, assist)
     )
+    const standing = standingFor({
+      koloftPrompt,
+      ownerText: opts.ownerText,
+      conductor,
+      workspaceParts: ctx.workspaceParts,
+      resumes: opts.resumeSessionId && this.nativeId(opts.resumeSessionId)
+    })
     // CODEX§16 CODEX§17 CODEX§38
     const config = machine
       ? await this.machineConfigAt(machine, barePath(cwd))
@@ -1594,6 +1603,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       : this.envFor(home)
     const said = openShim && path.join(openShim.shimDir, 'said')
     if (said && opts.ownerWords) seedHandedOverOwnerWords(said, opts.ownerWords)
+    if (!machine && standing && this.deps.hookRegDir)
+      writeStandingFiles(this.deps.hookRegDir, tabId, standing)
     const shellWrote = this.shellWroteFile(serverKey, machine)
     if (shellWrote) fs.rmSync(shellWrote, { force: true })
     const observer = this.observerOf(observe, shellWrote, machine, () => bound)
@@ -1713,6 +1724,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 config: serverConfig,
                 hookTrust: hookTrust.map((h) => ({ key: h.key, hash: h.currentHash })),
                 ownerWords: opts.ownerWords,
+                standing,
                 agentTools: !!agent,
                 docsSkill: this.deps.docsWritingOn(),
                 loginPath,

@@ -16,6 +16,7 @@ import {
   type ServerStartedAgain,
   machineAppServerCmd,
   ownerWordsLines,
+  replyLanguageFiles,
   trustLines
 } from '../../src/agents/codex/main/codexMachine'
 import {
@@ -25,6 +26,7 @@ import {
   projectHeader
 } from '../../src/agents/codex/main/codexConfigTables.mjs'
 import {
+  CODEX_REPLY_LANGUAGE_ENV,
   CODEX_REPLY_LANGUAGE_SCRIPT,
   CODEX_SENT_WORDS_ENV,
   CODEX_SHELL_WROTE_ENV,
@@ -33,6 +35,10 @@ import {
 import { KEEPER_FILE, KEEPER_JS } from '../../src/agents/codex/main/codexKeeper'
 import { REMOTE_HOOK_DIR } from '../../src/main/remote/paths'
 import { remoteSentWordsFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
+import {
+  THE_STANDING_INSTRUCTIONS_CHANGED,
+  type StandingInstructions
+} from '../../src/main/standingInstructions'
 import { DEFAULT_MAX_FRAME } from '../../src/agents/codex/main/codexTransport'
 import { processAlive } from '../e2e/helpers/processAlive'
 
@@ -339,7 +345,7 @@ const A_CODEX_WHOSE_TAB_SERVER_STAYS_UP =
 const A_CODEX_WHOSE_TAB_SERVER_STAYS_UP_AS_AN_APP_SERVER =
   '#!/bin/sh\n[ "$2" = --listen ] || exit 0\n: > "${3#unix://}"\nexec /bin/sh -c "sleep 600; :" codex "$@"\n'
 const A_CODEX_WHOSE_TAB_SERVER_LISTENS =
-  '#!/bin/sh\n[ "$2" = --listen ] || exit 0\nexec node -e "require(\'net\').createServer().listen(process.argv[1])" "${3#unix://}"\n'
+  '#!/bin/sh\n[ "$2" = --listen ] || exit 0\nenv > "${3#unix://}.env"\nexec node -e "require(\'net\').createServer().listen(process.argv[1])" "${3#unix://}"\n'
 
 interface Machine {
   home: string
@@ -386,7 +392,11 @@ function start(
   starter: Starter,
   tab = 'T',
   trust: { folders: string[]; hooks: { key: string; hash: string }[] } = { folders: [], hooks: [] },
-  { serverKey = tab, pathBefore = '' }: { serverKey?: string; pathBefore?: string } = {}
+  {
+    serverKey = tab,
+    pathBefore = '',
+    standing
+  }: { serverKey?: string; pathBefore?: string; standing?: StandingInstructions } = {}
 ): Promise<number | null> {
   const script =
     starter === 'a tab'
@@ -402,6 +412,7 @@ function start(
           env: {},
           config: [],
           hookTrust: trust.hooks,
+          standing,
           agentTools: false,
           browserControl: false,
           docsSkill: false,
@@ -702,6 +713,107 @@ describe('the Codex server a tab starts on a machine, which runs on there withou
     expect(wrote).toBe(
       `${REMOTE_HOOK_DIR.replace('$HOME', m.home)}/pty-earlier${SHELL_WROTE_SUFFIX}`
     )
+  })
+
+  // ADR-0063
+  describe('when a tab of a later Koloft joins it to go on with a conversation there', () => {
+    const SERVER = 'pty-first'
+    const C = '3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d'
+    const BEGUN_THERE_LATER = '7a2d4e6f-1b3c-4d5e-8f9a-0b1c2d3e4f5a'
+    const OLD = 'Written by the owner\nAnswer in English.'
+    const NEWER = 'Written by the owner\nAnswer in "French".'
+    const NEWEST = "Written by the owner\n用 `$HOME` 和 \\ 也行，it's fine."
+
+    function aMachineWhoseServerListens(): {
+      server(): number
+      opens(tab: string, text: string, resumes?: string): Promise<void>
+      told(conversation: string): string[]
+    } {
+      const m = aMachine()
+      withTheKeeper(m)
+      const files = {
+        'codex-cli/bin/codex': A_CODEX_WHOSE_TAB_SERVER_LISTENS,
+        ...Object.fromEntries(
+          Object.entries(replyLanguageFiles(CODEX_REPLY_LANGUAGE_SCRIPT)).map(([name, text]) => [
+            `m-1/${name}`,
+            text
+          ])
+        )
+      }
+      for (const [name, text] of Object.entries(files))
+        fs.writeFileSync(path.join(m.home, '.koloft', name), text, { mode: 0o755 })
+      const servers = path.join(m.home, '.koloft', 'cx', 'i')
+      const envOfItsHooks = (): Record<string, string> =>
+        Object.fromEntries(
+          read(servers, `${SERVER}.sock.env`)
+            .split('\n')
+            .filter((line) => line.startsWith('KOLOFT_'))
+            .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])
+        )
+      const nextTurn = (conversation: string): string => {
+        const env = envOfItsHooks()
+        const ran = spawnSync('/bin/sh', [env[CODEX_REPLY_LANGUAGE_ENV], 'prompt'], {
+          input: JSON.stringify({
+            session_id: conversation,
+            transcript_path: path.join(m.home, 'no-rollout.jsonl'),
+            hook_event_name: 'UserPromptSubmit',
+            prompt: 'go on'
+          }),
+          encoding: 'utf8',
+          env: { ...envOutsideATab(), HOME: m.home, ...env }
+        })
+        expect([ran.status, ran.stderr]).toEqual([0, ''])
+        return JSON.parse(ran.stdout).hookSpecificOutput.additionalContext as string
+      }
+      return {
+        server: () => Number(read(servers, `${SERVER}.pid`)),
+        opens: async (tab, text, resumes) => {
+          const standing = { text, resumes }
+          const opts = { serverKey: SERVER, pathBefore: NODE_DIR, standing }
+          expect(await start(m, 'a tab', tab, undefined, opts)).toBe(0)
+        },
+        told: (conversation) =>
+          [1, 2, 3]
+            .map(() => nextTurn(conversation).split(THE_STANDING_INSTRUCTIONS_CHANGED)[1] ?? '')
+            .map((text) => text.trim())
+      }
+    }
+
+    it('the conversation is told the instructions that stand now at its next turn, whole and once, and nothing when they are the ones it has; one begun on that server afterwards is told them too, as the server still has the ones it was started with', async () => {
+      const { server, opens, told } = aMachineWhoseServerListens()
+      await opens(SERVER, OLD)
+      const started = server()
+      expect(told(C)).toEqual(['', '', ''])
+
+      await opens('pty-second', OLD, C)
+      expect(told(C)).toEqual(['', '', ''])
+
+      await opens('pty-third', NEWEST, C)
+      expect(told(C)).toEqual([NEWEST, '', ''])
+      expect(told(BEGUN_THERE_LATER)).toEqual([NEWEST, '', ''])
+      expect(server()).toBe(started)
+      expect(processAlive(started)).toBe(true)
+    })
+
+    it('and that server is one a second tab started under the same name after the first one died, the conversation is told what the third tab brings, and a new one there is told nothing when that is what the second tab started it with', async () => {
+      const { server, opens, told } = aMachineWhoseServerListens()
+      await opens(SERVER, OLD)
+      expect(told(C)).toEqual(['', '', ''])
+      const died = server()
+      process.kill(died, 'SIGKILL')
+      await vi.waitFor(() => expect(processAlive(died)).toBe(false))
+
+      await opens('pty-second', NEWER, C)
+      const started = server()
+      expect(started).not.toBe(died)
+      expect(told(C)).toEqual([NEWER, '', ''])
+
+      await opens('pty-third', NEWER, C)
+      expect(told(BEGUN_THERE_LATER)).toEqual(['', '', ''])
+      await opens('pty-fourth', NEWEST, C)
+      expect(told(C)).toEqual([NEWEST, '', ''])
+      expect(server()).toBe(started)
+    })
   })
 })
 

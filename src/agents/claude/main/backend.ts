@@ -1832,7 +1832,7 @@ export class ClaudeBackend implements SessionBackend {
       ...spec,
       effort,
       fallbackCwd: ws && this.d.hosts.machineOf(ws) === onMachine ? ws : undefined,
-      workspaceParts: await this.d.workspaceInstructions?.(spec.root)
+      workspaceParts: await this.d.workspaceInstructions?.(ws ?? spec.root)
     }
     const plan = onMachine
       ? await launchClaudeOnMachine(

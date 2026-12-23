@@ -280,11 +280,12 @@ export class SessionBackends {
     )
   }
 
+  isToldToEndQuietly(sessionId: string | undefined): boolean {
+    return !this.ownerWantsWhatIsNextAsked() || (!!sessionId && this.endsItsTurnsQuietly(sessionId))
+  }
+
   resume(request: SessionResumeRequest): Promise<SessionResumeResult> {
-    const quietTurnEnds =
-      request.quietTurnEnds ||
-      !this.ownerWantsWhatIsNextAsked() ||
-      this.endsItsTurnsQuietly(request.sessionId)
+    const quietTurnEnds = request.quietTurnEnds || this.isToldToEndQuietly(request.sessionId)
     return (
       this.ownerOfSession(request.sessionId)?.resume({ ...request, quietTurnEnds }) ??
       Promise.resolve({ ok: false, code: 'invalid-args' })
@@ -576,10 +577,7 @@ export class SessionBackends {
       this.noUsableAccount(options.kind)
     if (refused) return Promise.reject(new Error(refused))
     const quietTurnEnds =
-      options.quietTurnEnds ||
-      options.scheduled ||
-      !this.ownerWantsWhatIsNextAsked() ||
-      (!!options.resumeSessionId && this.endsItsTurnsQuietly(options.resumeSessionId))
+      options.quietTurnEnds || options.scheduled || this.isToldToEndQuietly(options.resumeSessionId)
     const backend = this.get(options.kind)
     const launch = { ...options, quietTurnEnds }
     if (!options.worktree || options.resumeSessionId) return backend.create(launch)
