@@ -21,6 +21,7 @@ import { crossSessionLine } from '../../../../src/agents/claude/main/crossSessio
 import type { TranscriptPlaces } from '../../../../src/core/transcriptPlaces'
 import type { ModeClass, SentNote } from '../../../../src/core/agent/sessionBackends'
 import { everyAgentsMessages } from '../../helpers/agentMessages'
+import { testCommands } from '../../helpers/testCommands'
 import { opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
 import { butlersFolderClaim } from '../../../../src/plugins/butler/api'
 import { Moments, SESSION_STARTED, SESSION_STARTING } from '../../../../src/core/moment'
@@ -442,6 +443,10 @@ function harness(
       inner.tabMoved(oldTabId, newTabId)
     }
   }
+}
+
+function andItsNumberedCopies(name: string): string[] {
+  return [name, ...Array.from({ length: 99 }, (_, i) => `${name}-${i + 2}`)]
 }
 
 function row(id: string, over: Partial<SessionRow> = {}): SessionRow {
@@ -3628,6 +3633,28 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(launched.map((l) => l.worktree)).toEqual(['links-2', 'docs-3'])
   })
 
+  it('new -w with a name taken together with all its numbered copies answers with one line naming it and starts nothing, and another name then works', async () => {
+    const { verb, launched } = harness(
+      live,
+      {},
+      [],
+      conducting({ namesTakenOffTheList: andItsNumberedCopies('links') })
+    )
+    const commands = testCommands({ session: verb })
+    const start = (name: string) =>
+      commands.dispatch('session', ['new', ...PICKED, '-w', name, '--', 'go'], {
+        ...from('fix'),
+        session: live[1]
+      })
+    expect(await start('links')).toMatchObject({
+      exit: 1,
+      text: expect.stringMatching(/^koloft: No free .*"links".*$/)
+    })
+    expect(launched).toEqual([])
+    expect((await start('docs')).exit).toBe(0)
+    expect(launched.map((l) => l.worktree)).toEqual(['docs'])
+  })
+
   it.each([
     ['`fix-sidebar-title`\n', 'fix-sidebar-title'],
     ['Docs', 'docs-2'],
@@ -4146,5 +4173,21 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     })
     expect(h.launched).toEqual([])
     expect(h.launchedForTheOwner).toEqual([])
+  })
+
+  it('opens no session when the card’s worktree name and all its numbered copies are taken, and answers the card with one line naming it', async () => {
+    const h = harness([], {}, [], {
+      sidebar: sidebar([[WS, []]]),
+      namesTakenOffTheList: andItsNumberedCopies('pr-42')
+    })
+    const start = (worktree: string) =>
+      h.startFromInbox({ workspace: WS, worktree, task: 'Check PR' }, 'default')
+    expect(await start('pr-42')).toEqual({
+      ok: false,
+      why: expect.stringMatching(/^No free .*"pr-42".*$/)
+    })
+    expect(h.launchedForTheOwner).toEqual([])
+    expect(await start('pr-43')).toMatchObject({ ok: true })
+    expect(h.launchedForTheOwner.map((l) => l.worktree)).toEqual(['pr-43'])
   })
 })

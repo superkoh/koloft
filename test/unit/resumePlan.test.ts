@@ -148,6 +148,16 @@ describe('planResume: bound session whose worktree still exists', () => {
     )
     expect(plan).toMatchObject({ renamedName: 'session-tab-3' })
   })
+
+  it('still opens the dialog, offering no renamed worktree, when every numbered name is taken', async () => {
+    expect(await planResume(bound, probes({ ...occupied, dirExists: () => true }))).toEqual({
+      action: 'dialog',
+      worktreePath: WT,
+      worktreeName: 'session-tab',
+      occupiedBy: 'Refactor sessions',
+      resumeCwd: REPO
+    })
+  })
 })
 
 describe('planResume: bound session whose worktree is gone (rebuild)', () => {

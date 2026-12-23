@@ -266,6 +266,34 @@ describe('session backend boundary', () => {
     ])
   })
 
+  it.each(SESSION_BACKENDS)(
+    'a %s launch whose picked worktree name and all its numbered copies are taken is refused with one line naming it, starts nothing, and the next launch under another name works',
+    async (kind) => {
+      const registry = new SessionBackends(lifecycle())
+      const asked: (string | undefined)[] = []
+      registry.register({
+        ...stubBackend(kind),
+        hasTab: () => true,
+        create: async (o) => {
+          asked.push(o.worktree)
+          return { ok: true as const, id: `tab-${asked.length}`, cwd: '/repo' }
+        }
+      })
+      let looks = 0
+      registry.worktreeNameTakenAt = async (_root, name) => {
+        if (++looks > 1000) throw new Error('kept looking for a free name for ever')
+        return name.startsWith('issue-7')
+      }
+      const picked = (worktree: string) =>
+        registry.create({ kind, cwd: '/repo', worktree, anyFreeWorktreeName: true })
+      await registry.create({ kind, cwd: '/repo', worktree: 'issue-7-100' })
+      await expect(picked('issue-7')).rejects.toThrow(/^No free .*"issue-7".*$/)
+      expect(asked).toEqual(['issue-7-100'])
+      await expect(picked('issue-8')).resolves.toMatchObject({ ok: true })
+      expect(asked).toEqual(['issue-7-100', 'issue-8'])
+    }
+  )
+
   it('a session another session or a scheduled task started comes back without being told to end its turns asking, however it is resumed, and a scheduled one started in a worktree is not told either', async () => {
     const registry = new SessionBackends(lifecycle())
     const started = { ok: true as const, id: 'tab', cwd: '/repo' }
