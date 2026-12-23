@@ -286,7 +286,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     _run: R
   ): Pick<
     BackendSessionInfo,
-    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft'
+    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft' | 'unseen'
   > {
     return {}
   }
@@ -442,6 +442,14 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return pickedAccount && pickedAccountKind
       ? { name: pickedAccount, kind: pickedAccountKind }
       : undefined
+  }
+  worksUnseen(tabId: string): boolean {
+    return !!this.runs.get(tabId)?.info?.unseen
+  }
+  private worksUnseenInATab(key: string): boolean {
+    return [...this.runs.values()].some((run) =>
+      this.runDetails(run).unseen?.some((turn) => turn.sessionId === key)
+    )
   }
   sessionIdOf(tabId: string): string | undefined {
     return this.runs.get(tabId)?.info?.sessionId
@@ -800,7 +808,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   }
 
   archive(key: string): boolean {
-    if (this.aliveTabFor(key)) return false
+    if (this.aliveTabFor(key) || this.worksUnseenInATab(key)) return false
     const removed = this.removeMember(key)
     this.changed()
     return removed
@@ -1015,6 +1023,9 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         if (info.lastAction === event.what) return
         info.lastAction = event.what
         return this.changedSoon()
+      case 'unseen-turn':
+        info.unseen = this.runDetails(run).unseen
+        return this.changed()
       case 'model-busy':
         if (!!info.modelBusy === event.busy) return
         info.modelBusy = event.busy || undefined
@@ -1084,8 +1095,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       })
       if (change === 'replace' && old && old !== key) {
         this.deps.replaced(old, key)
-        if (![...this.runs.values()].some((r) => r !== run && r.info?.sessionId === old))
-          this.removeMember(old)
+        const stillShown = [...this.runs.values()].some(
+          (r) => r !== run && r.info?.sessionId === old
+        )
+        if (!stillShown && !this.worksUnseenInATab(old)) this.removeMember(old)
       }
     } catch (e) {
       this.deps.error(String(e))
@@ -1138,8 +1151,16 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return this.trackLaunch(req.sessionId, () => this.resumeRun(req))
   }
 
+  protected async openInTheTabThatHolds(
+    _key: string
+  ): Promise<{ id: string; cwd: string } | undefined> {
+    return undefined
+  }
+
   private async resumeRun(req: SessionResumeRequest): Promise<{ id: string; cwd: string }> {
     await this.waitForPrevious(req.sessionId)
+    const openedThere = await this.openInTheTabThatHolds(req.sessionId)
+    if (openedThere) return openedThere
     if (this.archivedIds.has(req.sessionId)) throw new Error(this.archivedNotice(req.sessionId))
     const m = this.store.getMember(req.sessionId)
     const t = this.history.get(req.sessionId)

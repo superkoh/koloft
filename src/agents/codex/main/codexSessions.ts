@@ -6,12 +6,14 @@ import { randomUUID } from 'crypto'
 import { spawn } from 'child_process'
 import {
   isPlaceholderSessionTitle,
+  PLACEHOLDER_TITLES,
   type BackendSessionInfo,
   type BackendSessionRow,
   type CreateTabOptions,
   type LaunchPermission,
   type ModelOnAccounts,
-  type OwnPick
+  type OwnPick,
+  type UnseenTurn
 } from '@shared/types'
 import { CODEX_RESET_OUTCOMES, type CodexResetOutcome } from '../shared/savedResets'
 import { barePath, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
@@ -154,7 +156,16 @@ import { PrivateRecordFile } from '@core/privateFile'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { portOffset } from '@shared/worktreeName'
 import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
-import type { StoredApproval, StoredAsk, StoredQuestion } from '@agents/kit/main/keyAnswers'
+import {
+  pendingAskOf,
+  type StoredApproval,
+  type StoredAsk,
+  type StoredQuestion
+} from '@agents/kit/main/keyAnswers'
+import { askLine } from '../../../main/rowActivity'
+import { EMPTY_THE_BOX } from '@shared/lineEditKeys'
+import { codexComposerDraft, codexShowsAPanel } from '../shared/inputBox'
+import type { UnseenTurnNews } from './unseenTurns'
 import {
   StoredSessions,
   hostOfKey,
@@ -354,7 +365,7 @@ async function listThreads(rpc: CodexRpc): Promise<ListedThread[]> {
   return threads
 }
 
-type UnboundEvent = Exclude<CodexEvent, { type: 'bound' | 'turn-failed' }>
+type UnboundEvent = Exclude<CodexEvent, { type: 'bound' | 'turn-failed' | 'left-turn' }>
 
 function keyedFiles(machine: string, event: UnboundEvent): UnboundEvent {
   if (event.type !== 'files-changed') return event
@@ -467,6 +478,12 @@ interface CodexTabFacts {
   shim: OpenShim
   agentTools: boolean
 }
+
+const ENTER = '\r'
+const SWITCH_LOOK_MS = 100
+const COMMAND_SHOWS_WITHIN_MS = 3000
+const A_REFUSED_COMMAND_IS_STILL_THERE_AFTER_MS = 2000
+const SWITCH_ENDS_WITHIN_MS = 15_000
 
 const SCREEN_LOOKS_AFTER_TAKING_BACK = 30
 const SCREEN_LOOK_MS = 2000
@@ -628,6 +645,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         if (bound && !bound.explicitStop && !bound.stopping) this.deps.error(event.message)
         return
       }
+      if (event.type === 'left-turn') {
+        if (bound && !this.shuttingDown) this.tellLeftTurn(bound, event.threadId, event.news)
+        return
+      }
       if (event.type !== 'bound') {
         if (machine && event.type === 'open') return
         if (bound) this.deps.events(bound.tabId, machine ? keyedFiles(machine, event) : event)
@@ -636,6 +657,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       }
       if (!bound || bound.explicitStop || bound.stopping) return
       void this.learnCommandsStillRunning(bound, event.thread.id)
+      const itsServerRanBefore = !bound.info || bound.info.nativeSessionId === event.thread.id
+      if (itsServerRanBefore) void this.learnTurnsStillRunningUnseen(bound)
       // CODEX§34
       if (bound.info?.nativeSessionId === event.thread.id) {
         this.rejoined(bound)
@@ -676,6 +699,80 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => undefined)
     const entries = record(listed).data
     if (Array.isArray(entries)) run.observer.commandsStillRunning(threadId, entries)
+  }
+
+  // CODEX§21
+  private async learnTurnsStillRunningUnseen(run: CodexRun): Promise<void> {
+    const ask = (method: string, params: object): Promise<Record<string, unknown> | undefined> =>
+      run.transport.request(method, params).then(record, () => undefined)
+    const loaded = (await ask('thread/loaded/list', {}))?.data
+    if (!Array.isArray(loaded)) return
+    run.observer.stillLoaded(loaded)
+    for (const threadId of loaded) {
+      if (threadId === run.info?.nativeSessionId) continue
+      const read = await ask('thread/read', { threadId, includeTurns: false })
+      if (run.observer.foundLoaded(read?.thread))
+        await ask('thread/resume', { threadId, excludeTurns: true })
+    }
+  }
+
+  private tellLeftTurn(run: CodexRun, threadId: string, news: UnseenTurnNews): void {
+    const key = this.keyOf(threadId, run.machine)
+    this.deps.events(run.tabId, {
+      type: 'unseen-turn',
+      key,
+      title: this.findRow(key)?.title,
+      turn: news.turn,
+      ...(news.turn === 'approval' && { asked: askLine(pendingAskOf(news.ask)) }),
+      ...(news.turn === 'ended' && news.failed !== undefined && { failed: news.failed })
+    })
+  }
+
+  // CODEX§21
+  protected async openInTheTabThatHolds(
+    key: string
+  ): Promise<{ id: string; cwd: string } | undefined> {
+    const threadId = this.nativeId(key)
+    const run = [...this.runs.values()].find(
+      (r) => r.info && r.machine === hostOfKey(key) && !r.stopping && r.observer.holds(threadId)
+    )
+    if (!run) return undefined
+    const itsTab = `the tab of “${this.shownTitleOf(run.info)}”`
+    const command = `/resume ${threadId}`
+    const commandInTheBox = async (): Promise<boolean> => {
+      const draft = codexComposerDraft((await this.deps.screenLines(run.tabId)) ?? [])
+      return !!draft && command.startsWith(draft)
+    }
+    const stillOurs = (): boolean => !run.observer.waitsForTheOwner() && !run.stopping
+    const press = (key: string): Promise<boolean> => this.deps.pty.type(run.tabId, [key], stillOurs)
+    const shown = (): boolean => run.info?.sessionId === key
+    const inTime = async (ms: number, done: () => boolean | Promise<boolean>): Promise<boolean> => {
+      for (const until = Date.now() + ms; Date.now() < until; await sleep(SWITCH_LOOK_MS))
+        if (await done()) return true
+      return false
+    }
+
+    const lines = await this.deps.screenLines(run.tabId)
+    const draft = lines && codexComposerDraft(lines)
+    if (!stillOurs())
+      throw new Error(`${itsTab} holds this session and is asking you something. Answer it first.`)
+    if (!lines || draft === undefined || codexShowsAPanel(lines))
+      throw new Error(`${itsTab} holds this session and shows a menu. Close that menu first.`)
+    if (draft && !command.startsWith(draft))
+      throw new Error(
+        `${itsTab} holds this session and has words you have not sent. Send or delete them first.`
+      )
+    const typed = !!draft || (await press(command))
+    if (typed && (await inTime(COMMAND_SHOWS_WITHIN_MS, commandInTheBox))) {
+      await press(ENTER)
+      if (await inTime(A_REFUSED_COMMAND_IS_STILL_THERE_AFTER_MS, shown))
+        return { id: run.tabId, cwd: run.cwd }
+      const refused = await commandInTheBox()
+      if (!refused && (await inTime(SWITCH_ENDS_WITHIN_MS, shown)))
+        return { id: run.tabId, cwd: run.cwd }
+    }
+    if (await commandInTheBox()) await press(EMPTY_THE_BOX)
+    throw new Error(`${itsTab} holds this session and is busy. Try again once it is done.`)
   }
 
   private shellWroteFile(tabId: string, machine: string | undefined): string | undefined {
@@ -1918,6 +2015,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       login: this.machineLogin(home),
       macCwd: os.homedir(),
       machineCwd: () => barePath(cwdNow()),
+      threadOnScreen: () => this.runs.get(tabId)?.info?.nativeSessionId,
+      rejoined: () => {
+        const run = this.runs.get(tabId)
+        if (run) void this.learnTurnsStillRunningUnseen(run)
+      },
       startServerAgain: async () => {
         const r = await there.run(startTheTabServerAgainCmd(tabId), {
           input: Buffer.from(`${passOf(tabId)}\n`),
@@ -2076,6 +2178,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected async endRun(run: CodexRun): Promise<void> {
+    run.observer.stillLoaded([])
     if (run.machine)
       try {
         fs.rmSync(this.machine(run.machine).tabFiles(run.tabId).dir, {
@@ -2096,10 +2199,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     run: CodexRun
   ): Pick<
     BackendSessionInfo,
-    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft'
+    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft' | 'unseen'
   > {
+    const unseen = run.observer.unseenNow().map(({ threadId, asks }): UnseenTurn => {
+      const sessionId = this.keyOf(threadId, run.machine)
+      const title = this.findRow(sessionId)?.title ?? PLACEHOLDER_TITLES[this.id]
+      return { sessionId, title, status: asks ? 'approval' : 'working' }
+    })
     return {
       details: { observation: 'live' },
+      unseen: unseen.length ? unseen : undefined,
       // ADR-0039
       ...(run.machine && { runsOnWithoutKoloft: true }),
       ...(run.account && { pickedAccount: run.account, pickedAccountKind: 'codex-home' })

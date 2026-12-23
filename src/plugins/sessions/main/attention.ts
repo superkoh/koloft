@@ -12,6 +12,7 @@ export type ReaskPayload =
   { kind: 'plan'; plan: string } | { kind: 'questions'; question?: string; itsOwn: boolean }
 
 const PARKED_WHILE_ITS_TAB_RESTARTS = ':restarting'
+const WORKS_WITH_NO_TAB_ON_IT = ':unseen'
 const STOPPED_BY_A_RESTART = { kind: 'turn-done', wasAsking: true, stoppedByRestart: true } as const
 const SEEN = { seen: true } as const
 const ITS_END_CAME_FIRST = 'its end came first'
@@ -223,6 +224,25 @@ export class AttentionTracker {
       return
     }
     this.raise(tabId, 'turn-failed', { ...subject, ...(error && { error }) })
+  }
+
+  // CODEX§21
+  unseenTurn(
+    turn: 'working' | 'approval' | 'ended' | 'gone',
+    subject: AttentionSubject & { sessionId: string },
+    failed?: string
+  ): void {
+    const mark = subject.sessionId + WORKS_WITH_NO_TAB_ON_IT
+    if (turn === 'approval') return this.asking(mark, true, subject)
+    this.asking(mark, false)
+    if (turn === 'working') return this.drop(mark)
+    if (turn === 'gone') return
+    if (failed === undefined) this.raise(mark, 'turn-done', subject)
+    else this.onTurnFailed(mark, failed || undefined, subject)
+  }
+
+  isOnNoTab(e: AttentionEvent): boolean {
+    return e.tabId.endsWith(WORKS_WITH_NO_TAB_ON_IT)
   }
 
   hasFailedTurn(tabId: string): boolean {

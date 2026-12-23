@@ -80,7 +80,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     occupantOf: (dir) => sessions.occupantOf(dir),
     workStillRunning: async (tabId) => {
       const sessionId = sessions.sessionIdOf(tabId)
-      return !!sessionId && leftBehind(sessionId)
+      return sessions.worksUnseen(tabId) || (!!sessionId && leftBehind(sessionId))
     },
     tabExited: ({ tabId, exitCode, signal }) => sessions.stop(tabId, signal ? -1 : exitCode),
     leftSomeRunningWithNoTab: () => sessions.leftSomeRunningWithNoTab(),

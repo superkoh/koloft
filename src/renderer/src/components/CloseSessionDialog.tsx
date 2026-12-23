@@ -147,7 +147,7 @@ export function FullCloseDialog(): JSX.Element | null {
         <div className="modal-header">{FULL_CLOSE_TITLE}</div>
         <div className="modal-body">
           <p className="field-hint">
-            {refused ? fullCloseRefusedBody(shown.title) : fullCloseBody(shown.title, shown.status)}
+            {refused ? fullCloseRefusedBody(shown.title) : fullCloseBody(shown)}
           </p>
           {left === null && <p className="field-hint">{FULL_CLOSE_CHECKING}</p>}
           {left?.map((what, i) => (

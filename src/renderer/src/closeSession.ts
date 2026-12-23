@@ -22,6 +22,8 @@ export function closeTabIntent(
   if (bound && (bound.status === 'working' || bound.status === 'approval')) {
     return { kind: 'confirm', status: bound.status, title: bound.title || tab.title }
   }
+  const [unseen] = bound?.unseen ?? []
+  if (unseen) return { kind: 'confirm', status: unseen.status, title: unseen.title }
   return { kind: 'close' }
 }
 
@@ -42,7 +44,7 @@ export interface FullCloseTarget {
   tabId: string
   sessionId: string
   title: string
-  status?: BusyStatus
+  busy?: Omit<Extract<CloseIntent, { kind: 'confirm' }>, 'kind'>
 }
 
 export function fullCloseTarget(
@@ -73,16 +75,16 @@ export function fullCloseTarget(
     tabId: tab.id,
     sessionId,
     title: bound?.title || tab.ended?.row?.title || tab.title,
-    ...(intent.kind === 'confirm' && { status: intent.status })
+    ...(intent.kind === 'confirm' && { busy: { status: intent.status, title: intent.title } })
   }
 }
 
 export const FULL_CLOSE_TITLE = 'Close session for good?'
 export const FULL_CLOSE_CHECKING = 'Checking what closing would lose…'
 
-export function fullCloseBody(title: string, status?: BusyStatus): string {
-  const busy = status ? `${busyLead(title, status)} ` : ''
-  return `${busy}Closing "${title}" for good ends it, takes its row out of the list and deletes its git worktree and branch if it has one. It cannot be resumed from the list afterwards.`
+export function fullCloseBody({ title, busy }: Pick<FullCloseTarget, 'title' | 'busy'>): string {
+  const lead = busy ? `${busyLead(busy.title, busy.status)} ` : ''
+  return `${lead}Closing "${title}" for good ends it, takes its row out of the list and deletes its git worktree and branch if it has one. It cannot be resumed from the list afterwards.`
 }
 
 export function fullCloseRefusedBody(title: string): string {
