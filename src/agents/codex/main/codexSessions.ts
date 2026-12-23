@@ -569,6 +569,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       // CODEX§34
       if (bound.info?.nativeSessionId === event.thread.id) {
         this.rejoined(bound)
+        this.listenToItsThread(bound, event.thread.id)
         return
       }
       const name = bound.launchName
@@ -584,6 +585,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           : event.thread,
         event.change
       )
+      this.listenToItsThread(bound, event.thread.id)
       if (machine && bound.serverKey)
         void this.machine(machine)
           .run(

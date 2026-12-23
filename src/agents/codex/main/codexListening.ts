@@ -29,6 +29,12 @@ const LISTS_ITS_COMMANDS = 'koloft-keeper-lists-its-commands'
 
 // CODEX§47
 export function listeningToItsThread(url: string, token: string, threadId: string): Listening {
+  // CODEX§47
+  const keepsItsThread = JSON.stringify({
+    id: KEEPS_ITS_THREAD,
+    method: 'thread/resume',
+    params: { threadId, excludeTurns: true }
+  })
   return {
     url,
     headers: { authorization: `Bearer ${token}` },
@@ -45,13 +51,10 @@ export function listeningToItsThread(url: string, token: string, threadId: strin
         }
       }),
       JSON.stringify({ method: 'initialized' }),
-      JSON.stringify({
-        id: KEEPS_ITS_THREAD,
-        method: 'thread/resume',
-        params: { threadId, excludeTurns: true }
-      })
+      keepsItsThread
     ],
     asks: [
+      keepsItsThread,
       JSON.stringify({ id: READS_ITS_STATE, method: 'thread/read', params: { threadId } }),
       JSON.stringify({
         id: LISTS_ITS_COMMANDS,

@@ -470,6 +470,7 @@ const RECONNECT_LONGEST_MS = 30_000
 const LOGIN_ANSWERS_WITHIN_MS = 20_000
 const OWN_REQUEST_ANSWERS_WITHIN_MS = 15_000
 const STDERR_KEPT_BYTES = 2000
+const AN_ENDED_LINE_EXITS_WITHIN_MS = 2000
 
 const isInitialized = (line: string | Buffer): boolean =>
   line.includes('"initialized"') && record(JSON.parse(line.toString())).method === 'initialized'
@@ -818,7 +819,10 @@ export class MachineCodexUpstream implements CodexUpstream {
       this.retryMs = Math.min(this.retryMs * 2, RECONNECT_LONGEST_MS)
       setTimeout(() => this.connect(), wait).unref?.()
     }
-    ws.on('close', () => gone(child.exitCode))
+    ws.on('close', () => {
+      if (child.exitCode !== null) gone(child.exitCode)
+      else setTimeout(() => gone(child.exitCode), AN_ENDED_LINE_EXITS_WITHIN_MS).unref?.()
+    })
     child.on('exit', (code) => gone(code))
     child.on('error', (error) => {
       this.o.report(error)
