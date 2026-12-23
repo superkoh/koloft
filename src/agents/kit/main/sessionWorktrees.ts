@@ -10,7 +10,6 @@ import {
   type WorktreeResource
 } from '@core/agent/worktreeRecords'
 import {
-  copyWorktreeIncludes,
   isAHalfMadeWorktree,
   makeOrRefillWorktree,
   TREE_IO_ON_THIS_MAC,
@@ -363,7 +362,6 @@ export class SessionWorktrees {
         this.store.putResource(ready)
         return ready
       }
-      await copyWorktreeIncludes(root, resource.worktreePath, io.machine)
       const ready: WorktreeResource = { ...pending, state: 'ready' }
       this.store.putResource(ready)
       return ready

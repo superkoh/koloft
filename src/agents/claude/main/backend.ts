@@ -159,7 +159,6 @@ import type {
 import type { ToolCall } from '@core/moment'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../../main/jsonDrops'
 import {
-  copyWorktreeIncludes,
   isAHalfMadeWorktree,
   makeOrRefillWorktree,
   type ScriptRunner
@@ -168,6 +167,7 @@ import { GIT_REF_RE } from '../../../main/gitSteps'
 import {
   dirExistsSync,
   gitProbes,
+  MachineOutOfReach,
   occupantName,
   planResume,
   rebuildsTheWorktree,
@@ -298,14 +298,15 @@ export async function rebuildWorktree(
 ): Promise<boolean> {
   const root = worktreeHomeRoot(spec.worktreePath)
   if (!root) return false
-  const outcome = await makeOrRefillWorktree(
+  return makeOrRefillWorktree(
     root,
     spec.worktreePath,
     { branch: spec.branch, base: spec.baseRef, rebuild: true },
     machine
-  ).catch(() => null)
-  if (outcome === 'made') await copyWorktreeIncludes(root, spec.worktreePath, machine)
-  return outcome !== null
+  ).then(
+    () => true,
+    () => false
+  )
 }
 
 interface RemoteExitDrop {
@@ -1613,6 +1614,8 @@ export class ClaudeBackend implements SessionBackend {
       const plan = home
         ? await this.machineResumePlan(host, sid)
         : await this.localWorktreePlan(sid)
+      if (plan.action === 'unavailable' && plan.reason === 'unreachable')
+        throw new MachineOutOfReach()
       if (plan.action === 'rebuild') {
         if (!(await rebuilt(plan))) return { ok: false, code: 'rebuild-failed' }
       } else if (req.mode === 'rebuild') {
