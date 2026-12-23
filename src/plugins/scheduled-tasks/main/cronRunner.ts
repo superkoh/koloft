@@ -1488,7 +1488,6 @@ export class CronRunner {
       if (!line && !isRunFolderOf(slugOf(job.name), name)) continue
       if (line && left.sessionId && !line.sessionId) {
         line.sessionId = left.sessionId
-        if (ranOnceItWasDue(job, line)) job.leftTheList = true
         this.saveJobs()
         this.push()
       }

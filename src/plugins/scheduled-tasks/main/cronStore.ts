@@ -154,7 +154,10 @@ export function sanitizeCron(
       Number.isFinite(item.waitFrom)
     )
       job.waitFrom = item.waitFrom
-    if (item.leftTheList === true || job.history.some((h) => ranOnceItWasDue(job, h)))
+    if (
+      item.leftTheList === true ||
+      job.history.some((h) => h.state !== 'failed' && ranOnceItWasDue(job, h))
+    )
       job.leftTheList = true
     if (item.backend !== undefined) job.backend = String(item.backend)
     if (!cronBackend(job)) {
