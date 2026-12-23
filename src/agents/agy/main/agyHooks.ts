@@ -158,6 +158,9 @@ case "$event" in
     if a_compaction_dropped_what_this_hook_said; then
       steps="$(start_step)"
       rebuilt_from_its_launch "$conversation"
+    elif has_no_note "$conversation" && [ -n "$(last_reply)" ]; then
+      # AGY§18
+      may_have_begun_under_older_instructions "$conversation"
     fi
     changed="$(changed_standing_instructions "$conversation")"
     # AGY§12

@@ -91,6 +91,10 @@ fi
 ${QUOTE_PROMPT_FN}
 ${QUOTE_THE_OWNER_OR_FLAG_A_FORGERY}
 conversation_in session_id "$input"
+# CODEX§27
+if has_no_note "$conversation" && [ -n "$(last_note)" ] && ! head -n 1 "$(transcript_of_this_hook)" | grep -qF '"forked_from_id"'; then
+  may_have_begun_under_older_instructions "$conversation"
+fi
 remind_reply_language UserPromptSubmit "$flag"
 exit 0
 `

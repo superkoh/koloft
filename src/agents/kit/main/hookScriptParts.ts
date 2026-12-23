@@ -86,6 +86,7 @@ export const hookField = (name: string): string =>
   `sed -n 's/.*"${name}"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p'`
 
 const NOT_OPENED_FOR_90_DAYS = '-mtime +90'
+const LEFT_BY_A_HOOK_THAT_WAS_KILLED = '-mmin +1'
 
 // ADR-0063
 export const STANDING_INSTRUCTIONS_FNS = `conversation_in() {
@@ -93,38 +94,52 @@ export const STANDING_INSTRUCTIONS_FNS = `conversation_in() {
   case "$2" in *"\\"$1\\""*) conversation="\${2#*\\"$1\\"*\\"}"; conversation="\${conversation%%\\"*}" ;; esac
   case "$conversation" in *[!A-Za-z0-9-]*) conversation="" ;; esac
 }
+told_note_of() {
+  told_note="\${tab_files%/*/*}/${TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER}/$1"
+  [ -n "$1" ] && [ -n "$tab_files" ] && [ -f "$tab_files${LAUNCHED_WITH_SUFFIX}" ]
+}
+has_no_note() (
+  told_note_of "$1" && [ ! -f "$told_note" ]
+)
 note_told() {
-  told="\${tab_files%/*/*}/${TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER}"
-  if [ ! -f "$told/$1" ]; then
-    mkdir -p "$told" 2>/dev/null
-    find "$told" -type f ${NOT_OPENED_FOR_90_DAYS} -exec rm -f {} + 2>/dev/null
-  else
-    IFS= read -r noted < "$told/$1"
-    [ "$noted" = "$2" ] && { printf '%s\\n' "$2" 1<> "$told/$1"; return; }
+  if [ ! -d "\${told_note%/*}" ]; then
+    mkdir -p "\${told_note%/*}" 2>/dev/null
+  elif [ ! -f "$told_note" ]; then
+    find "\${told_note%/*}" -type f ${NOT_OPENED_FOR_90_DAYS} -exec rm -f {} + 2>/dev/null
   fi
-  printf '%s\\n' "$2" > "$told/$1.$$" && mv -f "$told/$1.$$" "$told/$1"
+  printf '%s\\n' "$1" > "$told_note.$$" && mv -f "$told_note.$$" "$told_note"
 }
 rebuilt_from_its_launch() (
-  [ -n "$1" ] && [ -f "$tab_files${LAUNCHED_WITH_SUFFIX}" ] || exit 0
+  told_note_of "$1" || exit 0
   IFS= read -r launched < "$tab_files${LAUNCHED_WITH_SUFFIX}"
-  note_told "$1" "$launched"
+  note_told "$launched"
 )
 may_have_begun_under_older_instructions() (
-  [ -n "$1" ] && [ -f "$tab_files${LAUNCHED_WITH_SUFFIX}" ] || exit 0
-  [ -f "\${tab_files%/*/*}/${TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER}/$1" ] || note_told "$1" ""
+  told_note_of "$1" && note_told ""
 )
 changed_standing_instructions() {
-  [ -n "$1" ] && [ -n "$tab_files" ] && [ -f "$tab_files${STANDING_SUFFIX}" ] || return 0
-  was=""
-  if ! { IFS= read -r was < "\${tab_files%/*/*}/${TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER}/$1"; } 2>/dev/null; then
+  told_note_of "$1" && [ -f "$tab_files${STANDING_SUFFIX}" ] || return 0
+  if [ -f "$told_note" ]; then
+    IFS= read -r was < "$told_note"
+  else
     { IFS= read -r was; IFS= read -r resumed; } < "$tab_files${LAUNCHED_WITH_SUFFIX}"
     [ "$resumed" = "$1" ] && was=""
   fi
   {
     IFS= read -r version
-    [ "$was" = "$version" ] || { IFS= read -r changed; printf '%s' "$changed"; }
+    if [ "$was" = "$version" ]; then
+      if [ -f "$told_note" ]; then printf '%s\\n' "$version" 1<> "$told_note"; else note_told "$version"; fi
+      return 0
+    fi
+    IFS= read -r changed
   } < "$tab_files${STANDING_SUFFIX}"
-  note_told "$1" "$version"
+  mkdir -p "\${told_note%/*}" 2>/dev/null
+  find "$told_note.telling" -prune ${LEFT_BY_A_HOOK_THAT_WAS_KILLED} -exec rmdir {} + 2>/dev/null
+  mkdir "$told_note.telling" 2>/dev/null || return 0
+  was=""
+  [ -f "$told_note" ] && IFS= read -r was < "$told_note"
+  [ "$was" = "$version" ] || { note_told "$version"; printf '%s' "$changed"; }
+  rmdir "$told_note.telling"
 }`
 
 // CC§21 CODEX§27 AGY§12
@@ -139,8 +154,11 @@ export const KEEP_GOING_FOR_THE_NOTICE_FN = `keep_going_for_the_notice() {
 export const REMIND_REPLY_LANGUAGE_FN = `${TAKE_NOTICE_FN}
 ${STANDING_INSTRUCTIONS_FNS}
 ${KEEP_GOING_FOR_THE_NOTICE_FN}
+transcript_of_this_hook() {
+  printf '%s' "$input" | grep -o ${TRANSCRIPT_PATH_FIELD} | head -n 1 | sed 's/.*"\\([^"]*\\)"$/\\1/'
+}
 last_note() {
-  tp="$(printf '%s' "$input" | grep -o ${TRANSCRIPT_PATH_FIELD} | head -n 1 | sed 's/.*"\\([^"]*\\)"$/\\1/')"
+  tp="$(transcript_of_this_hook)"
   [ -f "$tp" ] || return 0
   tail -n ${TRANSCRIPT_LINES_SEARCHED_FOR_THE_LAST_NOTE} "$tp" |
     LC_ALL=C grep -E '${ASSISTANT_TEXT_RECORD}' |

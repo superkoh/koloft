@@ -146,7 +146,7 @@ case "$event" in
       # CC§23
       rebuilt_from_its_launch "$sid"
     fi
-    [ "$event" = "start" ] && [ "$src" = "resume" ] && may_have_begun_under_older_instructions "$sid"
+    [ "$event" = "start" ] && [ "$src" = "resume" ] && has_no_note "$sid" && may_have_begun_under_older_instructions "$sid"
     # CC§13
     if [ "$event" = "start" ] && [ -f "$reg/$tab.conductor" ]; then cat "$reg/$tab.conductor"; fi
     ;;

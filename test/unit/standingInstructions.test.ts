@@ -51,6 +51,7 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
 })
 
 import type { BackendId, CreateTabOptions } from '@shared/types'
+import { shq } from '@shared/shellQuote'
 import { SESSION_BACKENDS } from '@shared/sessionBackend'
 import { workspaceConnectorsPromptLine } from '@core/connector'
 import { koloftPrompt, workspaceInstructionsPart } from '../../src/plugins/sessions/api'
@@ -66,6 +67,7 @@ import {
   STANDING_SUFFIX,
   standingFiles,
   THE_STANDING_INSTRUCTIONS_CHANGED,
+  TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER,
   writeStandingFiles
 } from '../../src/main/standingInstructions'
 import {
@@ -93,6 +95,8 @@ const TAB = 'pty-t1'
 const C = '3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d'
 const D = '7a2d4e6f-1b3c-4d5e-8f9a-0b1c2d3e4f5a'
 const CHILD = 'c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f'
+const A_FORK = '22222222-3333-4444-8555-666666666666'
+const FROM_BEFORE_THE_NOTES = '11111111-2222-4333-8444-555555555555'
 const OLD = 'Written by the owner for this workspace\nAnswer in "English".'
 const NEW = 'Written by the owner for this workspace\nAnswer in Chinese.\n用 `$HOME` 和 \\ 也行。'
 const NOTICE = 'Another session changed notes.md: read it again.'
@@ -114,11 +118,13 @@ afterEach(async () => {
   }
 })
 
-function runHook(
-  argv: string[],
-  input: Record<string, unknown>,
+interface HookRun {
+  argv: string[]
+  input: Record<string, unknown>
   env: Record<string, string>
-): string {
+}
+
+function runHook({ argv, input, env }: HookRun): string {
   const ran = spawnSync(argv[0], argv.slice(1), {
     input: JSON.stringify(input),
     encoding: 'utf8',
@@ -134,26 +140,58 @@ interface HooksOfOneAgent {
   turn(tab: string, conversation: string, prompt?: string): string
   callsATool(tab: string, conversation: string): string
   subagentWorks(tab: string, itsParent: string): string
-  stopsAsAToolHookWritesItsNote?(tab: string, conversation: string): void
+  aToolHook?(tab: string, conversation: string): HookRun
+  answers?(conversation: string): void
   begins?(tab: string, conversation: string, source: string): void
   compacts?(tab: string, conversation: string): void
 }
 
-const stoppedAsItWritesAFile = (argv: string[]): string[] => [
-  'bash',
-  '-c',
-  'ulimit -f 0; "$@"; exit 0',
-  'bash',
-  ...argv
-]
+const stoppedAsItWritesAFile = (hook: HookRun): HookRun => ({
+  ...hook,
+  argv: ['bash', '-c', 'ulimit -f 0; "$@"; exit 0', 'bash', ...hook.argv]
+})
 
 const additionalContext = (out: string): string =>
   out ? (JSON.parse(out).hookSpecificOutput.additionalContext as string) : ''
 
+interface Spot {
+  side: 'before' | 'after'
+  nthCommandOnTheNote: number
+}
+
+const COMMANDS_THAT_CAN_TOUCH_A_NOTE = ['mv', 'ln', 'cp', 'rm', 'mkdir', 'rmdir', 'find']
+
+function whatTwoHooksSay(hook: HookRun, { side, nthCommandOnTheNote }: Spot): string[] | undefined {
+  const dir = fs.mkdtempSync(path.join(world.home, 'spot-'))
+  const at = (name: string): string => path.join(dir, name)
+  const realPath = envOutsideATab().PATH!
+  fs.writeFileSync(at('input'), JSON.stringify(hook.input))
+  const other = `${hook.argv.map(shq).join(' ')} < ${shq(at('input'))} > ${shq(at('said'))}`
+  fs.mkdirSync(at('bin'))
+  for (const command of COMMANDS_THAT_CAN_TOUCH_A_NOTE)
+    fs.writeFileSync(
+      at(`bin/${command}`),
+      `#!/bin/sh
+PATH=${shq(realPath)}; export PATH
+case "$*" in *${TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER}*) ;; *) exec ${command} "$@" ;; esac
+echo >> ${shq(at('count'))}
+[ "$(wc -l < ${shq(at('count'))})" -eq ${nthCommandOnTheNote} ] || exec ${command} "$@"
+${side === 'before' ? other : ''}
+${command} "$@"; code=$?
+${side === 'after' ? other : ''}
+exit $code
+`,
+      { mode: 0o755 }
+    )
+  const first = runHook({ ...hook, env: { ...hook.env, PATH: `${at('bin')}:${realPath}` } })
+  if (!fs.existsSync(at('said'))) return undefined
+  return [first, fs.readFileSync(at('said'), 'utf8')].map(additionalContext)
+}
+
 function claudeHooks(regDir: string): HooksOfOneAgent {
   const { hookScript } = setupHookScripts()
   const fire = (tab: string, event: string, input: Record<string, unknown>): string =>
-    additionalContext(runHook([hookScript, regDir, tab, event], input, {}))
+    additionalContext(runHook({ argv: [hookScript, regDir, tab, event], input, env: {} }))
   const callsATool = (tab: string, session_id: string, by = {}): string =>
     fire(tab, 'tool', { session_id, ...by, hook_event_name: 'PostToolUse', tool_name: 'Read' })
   const begins = (tab: string, session_id: string, source: string): void =>
@@ -163,16 +201,18 @@ function claudeHooks(regDir: string): HooksOfOneAgent {
       fire(tab, 'prompt', { session_id, hook_event_name: 'UserPromptSubmit', prompt }),
     callsATool,
     subagentWorks: (tab, itsParent) => callsATool(tab, itsParent, { agent_id: 'a1' }),
-    stopsAsAToolHookWritesItsNote: (tab, session_id) =>
-      void runHook(
-        stoppedAsItWritesAFile([hookScript, regDir, tab, 'tool']),
-        { session_id, tool_name: 'Read' },
-        {}
-      ),
+    aToolHook: (tab, session_id) => ({
+      argv: [hookScript, regDir, tab, 'tool'],
+      input: { session_id, tool_name: 'Read' },
+      env: {}
+    }),
     begins,
     compacts: (tab, session_id) => begins(tab, session_id, 'compact')
   }
 }
+
+const appendRecord = (file: string, record: unknown): void =>
+  fs.appendFileSync(file, `${JSON.stringify(record)}\n`)
 
 function codexHooks(regDir: string): HooksOfOneAgent {
   const { codexReplyLanguage } = setupHookScripts()
@@ -181,20 +221,47 @@ function codexHooks(regDir: string): HooksOfOneAgent {
     KOLOFT_NOTICE: noticeFile(regDir, tab)
   })
   const fire = (tab: string, event: string, input: Record<string, unknown>): string =>
-    additionalContext(runHook(['bash', codexReplyLanguage, event], input, envOf(tab)))
+    additionalContext(
+      runHook({ argv: ['bash', codexReplyLanguage, event], input, env: envOf(tab) })
+    )
+  const rolloutOf = (conversation: string): string =>
+    path.join(world.home, `rollout-${conversation}.jsonl`)
   const callsATool = (tab: string, session_id: string, by = {}): string =>
     fire(tab, 'tool', { session_id, ...by, hook_event_name: 'PostToolUse', tool_name: 'Bash' })
   return {
     turn: (tab, session_id, prompt = 'go on') =>
-      fire(tab, 'prompt', { session_id, hook_event_name: 'UserPromptSubmit', prompt }),
+      fire(tab, 'prompt', {
+        session_id,
+        transcript_path: rolloutOf(session_id),
+        hook_event_name: 'UserPromptSubmit',
+        prompt
+      }),
     callsATool,
     subagentWorks: (tab, itsParent) => callsATool(tab, itsParent, { agent_id: 'a1' }),
-    stopsAsAToolHookWritesItsNote: (tab, session_id) =>
-      void runHook(
-        stoppedAsItWritesAFile(['bash', codexReplyLanguage, 'tool']),
-        { session_id, tool_name: 'Bash' },
-        envOf(tab)
-      )
+    aToolHook: (tab, session_id) => ({
+      argv: ['bash', codexReplyLanguage, 'tool'],
+      input: { session_id, tool_name: 'Bash' },
+      env: envOf(tab)
+    }),
+    answers: (conversation) => {
+      const file = rolloutOf(conversation)
+      if (!fs.existsSync(file))
+        appendRecord(file, {
+          type: 'session_meta',
+          payload: {
+            id: conversation,
+            ...(conversation === A_FORK && { forked_from_id: C })
+          }
+        })
+      appendRecord(file, {
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: 'Done.' }]
+        }
+      })
+    }
   }
 }
 
@@ -216,14 +283,14 @@ function agyModelCalls(regDir: string, startedWith: string | null) {
     conversationId: string,
     invocationNum: number
   ): HandedToAgy => {
-    const out = runHook(
-      ['/bin/sh', hook, 'PreInvocation'],
-      { conversationId, transcriptPath: transcriptOf(conversationId), invocationNum },
-      {
+    const out = runHook({
+      argv: ['/bin/sh', hook, 'PreInvocation'],
+      input: { conversationId, transcriptPath: transcriptOf(conversationId), invocationNum },
+      env: {
         KOLOFT_NOTICE: noticeFile(regDir, tab),
         ...(startedWith !== null && { KOLOFT_AGY_START: startFile })
       }
-    )
+    })
     const steps = out ? (JSON.parse(out).injectSteps as AgyStep[]) : []
     const kept = steps.flatMap((step) => step.systemMessage?.systemMessage ?? [])
     appendTranscript(
@@ -247,6 +314,10 @@ function agyModelCalls(regDir: string, startedWith: string | null) {
     },
     callsTheModelAgain: (tab: string, conversation: string): HandedToAgy =>
       callsTheModel(tab, conversation, 1),
+    answers: (conversation: string): void =>
+      appendTranscript(transcriptOf(conversation), [
+        { type: 'PLANNER_RESPONSE', content: 'Done.' }
+      ]),
     compacts: (conversation: string): void =>
       appendTranscript(transcriptOf(conversation), [{ type: 'CHECKPOINT' }])
   }
@@ -260,6 +331,7 @@ function agyHooks(regDir: string): HooksOfOneAgent {
     turn: (tab, conversation, prompt) => all(agy.turn(tab, conversation, prompt)),
     callsATool: (tab, conversation) => all(agy.callsTheModelAgain(tab, conversation)),
     subagentWorks: (tab) => all(agy.turn(tab, CHILD)),
+    answers: agy.answers,
     compacts: (_tab, conversation) => agy.compacts(conversation)
   }
 }
@@ -343,8 +415,57 @@ describe.each(HOOKS.filter(([agent]) => agent !== 'Antigravity'))(
       hooks.turn(TAB, C)
       const whatAnyToolBrings = hooks.callsATool(TAB, C)
       expect(whatAnyToolBrings).not.toContain(THE_STANDING_INSTRUCTIONS_CHANGED)
-      hooks.stopsAsAToolHookWritesItsNote!(TAB, C)
+      runHook(stoppedAsItWritesAFile(hooks.aToolHook!(TAB, C)))
       expect(hooks.callsATool(TAB, C)).toBe(whatAnyToolBrings)
+    })
+
+    it.each([
+      ['opened again', () => writeStandingFiles(world.regDir, TAB, { text: NEW, resumes: C })],
+      ['in a process that ran on', () => renewStandingFile(world.regDir, TAB, NEW)]
+    ])(
+      'with changed text waiting for a conversation %s, two tool hooks at the same moment tell it once between them, wherever in taking the note the one is when the other runs',
+      (_how, theTextChanges) => {
+        const hooks = hooksOf(world.regDir)
+        const toldAt = (spot: Spot): number | undefined => {
+          fs.rmSync(path.join(path.dirname(world.regDir), TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER), {
+            recursive: true,
+            force: true
+          })
+          writeStandingFiles(world.regDir, TAB, { text: OLD })
+          hooks.turn(TAB, C)
+          theTextChanges()
+          const said = whatTwoHooksSay(hooks.aToolHook!(TAB, C), spot)
+          if (said) expect(hooks.callsATool(TAB, C)).not.toContain(TOLD_THE_NEW_TEXT)
+          return said?.filter((words) => words.includes(TOLD_THE_NEW_TEXT)).length
+        }
+        const told: Record<string, number> = {}
+        for (const side of ['before', 'after'] as const)
+          for (let nthCommandOnTheNote = 1; ; nthCommandOnTheNote++) {
+            const times = toldAt({ side, nthCommandOnTheNote })
+            if (times === undefined) break
+            told[`${side} command ${nthCommandOnTheNote}`] = times
+          }
+        expect(Object.keys(told).length).toBeGreaterThan(1)
+        expect(told).toEqual(Object.fromEntries(Object.keys(told).map((spot) => [spot, 1])))
+      }
+    )
+
+    it('while one hook is telling a conversation the new text, a second one says nothing; what a hook killed in the middle of telling left behind some minutes ago keeps nobody from being told', () => {
+      const hooks = hooksOf(world.regDir)
+      const told = (): boolean => hooks.callsATool(TAB, C).includes(TOLD_THE_NEW_TEXT)
+      writeStandingFiles(world.regDir, TAB, { text: OLD })
+      hooks.turn(TAB, C)
+      renewStandingFile(world.regDir, TAB, NEW)
+      const beingTold = path.join(
+        path.dirname(world.regDir),
+        TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER,
+        `${C}.telling`
+      )
+      fs.mkdirSync(beingTold)
+      expect(told()).toBe(false)
+      const someMinutesAgo = new Date(Date.now() - 3 * 60_000)
+      fs.utimesSync(beingTold, someMinutesAgo, someMinutesAgo)
+      expect([told(), told()]).toEqual([true, false])
     })
   }
 )
@@ -363,7 +484,6 @@ it('a conversation opened by /resume inside an open Claude Code tab is told the 
   writeStandingFiles(world.regDir, TAB, { text: NEW })
   begins(TAB, C, 'startup')
   expect(told(TAB, C)).toBe(false)
-  const FROM_BEFORE_THE_NOTES = '11111111-2222-4333-8444-555555555555'
   begins(TAB, FROM_BEFORE_THE_NOTES, 'resume')
   expect([1, 2].map(() => told(TAB, FROM_BEFORE_THE_NOTES))).toEqual([true, false])
   begins(TAB, FROM_BEFORE_THE_NOTES, 'resume')
@@ -372,6 +492,38 @@ it('a conversation opened by /resume inside an open Claude Code tab is told the 
   expect(told(TAB, D)).toBe(false)
   begins(TAB, CHILD, 'clear')
   expect(told(TAB, CHILD)).toBe(false)
+})
+
+// AGY§18 CODEX§27 ADR-0063
+it.each(HOOKS.filter(([agent]) => agent !== 'Claude Code'))(
+  'an older %s conversation Koloft kept no note about, opened with /resume inside a tab, is told the text once at its next prompt; a brand new one, one begun by /clear or as a fork that holds no reply yet, and one that was told this text elsewhere are told nothing',
+  (_agent, hooksOf) => {
+    const hooks = hooksOf(world.regDir)
+    const toldAtEachOf3Turns = (tab: string, conversation: string): boolean[] =>
+      [1, 2, 3].map(() => {
+        const told = hooks.turn(tab, conversation).includes(TOLD_THE_NEW_TEXT)
+        hooks.answers!(conversation)
+        return told
+      })
+    const NEVER = [false, false, false]
+    writeStandingFiles(world.regDir, 'elsewhere', { text: NEW })
+    expect(toldAtEachOf3Turns('elsewhere', D)).toEqual(NEVER)
+
+    writeStandingFiles(world.regDir, TAB, { text: NEW })
+    expect(toldAtEachOf3Turns(TAB, C)).toEqual(NEVER)
+    hooks.answers!(FROM_BEFORE_THE_NOTES)
+    expect(toldAtEachOf3Turns(TAB, FROM_BEFORE_THE_NOTES)).toEqual([true, false, false])
+    expect(toldAtEachOf3Turns(TAB, D)).toEqual(NEVER)
+    expect(toldAtEachOf3Turns(TAB, CHILD)).toEqual(NEVER)
+  }
+)
+
+// CODEX§27 ADR-0063
+it('a Codex fork, whose rollout names the conversation it was forked from, is told nothing even with a reply already in it', () => {
+  const hooks = codexHooks(world.regDir)
+  writeStandingFiles(world.regDir, TAB, { text: NEW })
+  hooks.answers!(A_FORK)
+  expect(hooks.turn(TAB, A_FORK)).not.toContain(TOLD_THE_NEW_TEXT)
 })
 
 // AGY§12 AGY§17

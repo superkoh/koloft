@@ -2079,11 +2079,15 @@ const defaultsOfProjects = projectDefaults({
   now: Date.now
 })
 
+const connectorSetupFolder = (): string =>
+  path.join(app.getPath('userData'), 'conductors', 'connector-setup')
+
 async function instructionsOf(workspace: string): Promise<string[]> {
+  if (workspace === connectorSetupFolder()) return []
   const isButler = workspace === butlerFolderNow()
   const parts = ownerPartsOf(
     loadSettings().everyWorkspaceInstructions,
-    await defaultsOfProjects.of(workspace),
+    await defaultsOfProjects.onceItsMachineAnswers(workspace),
     isButler
   )
   if (!isButler && connectorRegistry && connectorAccounts) {
@@ -3570,7 +3574,7 @@ app.whenReady().then(() => {
     showTab: (tabId) => pushToSessions.activateTab(tabId),
     allocateTabId: () => ptyMgr.nextId(),
     launchSetupTab: async ({ tabId: reservedTabId, backend, title, firstPrompt }) => {
-      const cwd = path.join(userData, 'conductors', 'connector-setup')
+      const cwd = connectorSetupFolder()
       fs.mkdirSync(cwd, { recursive: true })
       const tabId = await launchQuietTab(
         {
