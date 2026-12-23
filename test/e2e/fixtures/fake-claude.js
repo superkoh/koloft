@@ -272,6 +272,10 @@ function busyTicks() {
   return BUSY_TICKS_BY_DEFAULT
 }
 
+function itsBusyTurnIsToldToEnd() {
+  return fs.existsSync(path.join(home, `fake-claude-busy-over-${sessionId}`))
+}
+
 function nextFreshLaunchTitleFromFile() {
   if (argVal('--resume') || launchedInTheButlersFolder) return null
   const f = path.join(home, 'fake-claude-next-title')
@@ -2004,7 +2008,7 @@ function handleLine(line, peerMessage) {
     const busy = setInterval(() => {
       ticks += 1
       process.stdout.write(`[fake-claude] busy ${ticks}\r\n`)
-      if (ticks >= lastTick) {
+      if (ticks >= lastTick || itsBusyTurnIsToldToEnd()) {
         clearInterval(busy)
         const meta = usageMeta()
         append([

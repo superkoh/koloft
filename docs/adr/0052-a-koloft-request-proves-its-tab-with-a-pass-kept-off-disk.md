@@ -7,8 +7,11 @@ session pass for the butler; a session could also run another Codex or Antigravi
 the others cannot simply name, that it is never printed, logged or written to a plain file
 a person or agent can read, that a session already open when Koloft is updated keeps
 working until it closes, and that no "no pass, so go by the id" path stays open for good.
-**Decision**: every tab gets `KOLOFT_TAB_PASS`, an HMAC of its tab id under a random key
-that lives only in the memory of this Koloft run. Each `koloft` script sends it; Koloft
+**Decision**: every tab gets `KOLOFT_TAB_PASS`, random and its own, kept only in the memory
+of Koloft and forgotten when the tab closes. For a tab that may run on without
+Koloft, its terminal host holds the pass too, in memory only and only while the tab is
+open, and gives it to no program that has not proved to be Koloft (ADR-0062); the next
+Koloft goes on accepting it. Each `koloft` script sends it; Koloft
 answers only when it is that tab's pass. A session on another machine gets it through the
 0600 file the tab package already uses, read into the session and deleted as it starts, and
 keeps it in its tmux session's own environment; when a tab lands on a tmux session that is
@@ -22,8 +25,10 @@ removed by the next tab Koloft sends there.
 **Rejected**: finding the caller by its process tree (the pid in the request is the
 caller's to write, a check from the process table costs every request and, on another
 machine, one more ssh call, and a command that leaves its parent, as `nohup` does, would be
-refused); a pass or key stored on disk or in the Keychain, so a tab keeps it across restarts
-(the attach step hands out a new one instead, so nothing is stored); trusting the tmux name
+refused); a pass stored on disk or in the Keychain, so a
+tab keeps it across restarts (a tab on another machine is handed a new one as it attaches,
+and a host on this Mac remembers the old one, so nothing is stored; the key kept in the
+sealed store opens the host's socket, and makes no pass); trusting the tmux name
 again once a pass fails (the request writes that name too); setting the pass by value on
 Codex's command line when the owner's Codex config keeps it from commands (every user's `ps`
 shows a command line; Koloft lets the variable's name through instead).

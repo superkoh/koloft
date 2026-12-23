@@ -25,6 +25,7 @@ import {
   tabLabel,
   type WorkbenchTabSet
 } from '../../src/renderer/src/components/workbenchTabs'
+import { sanitizeTab } from '@shared/workbenchState'
 
 function webTabs(n: number, base = 'http://localhost:5173/t'): WorkbenchTabSet {
   let set = emptyTabSet()
@@ -911,6 +912,24 @@ describe('persistence round-trip (WB-P01)', () => {
     expect(set.tabs[2].view).toBe('source')
   })
 
+  it('gives the agent back the pages it opened itself, and no page the owner opened or one stored with no word of who did', () => {
+    let set = openTab(emptyTabSet(), {
+      kind: 'web',
+      url: 'http://x.test/agent',
+      source: 'agent',
+      openedByAgent: true
+    }).set
+    set = openTab(set, { kind: 'web', url: 'http://x.test/owner', source: 'user' }).set
+    const stored = [
+      ...persistTabs(set),
+      { kind: 'web', title: '', url: 'http://x.test/old' },
+      { kind: 'web', title: '', url: 'http://x.test/odd', openedByAgent: 'yes' }
+    ]
+    const back = restoreTabSet(stored.map((t) => sanitizeTab(t)!))
+    expect(urls(back)).toContain('http://x.test/odd')
+    expect(cdpVisibleTabs(back).map((t) => t.url)).toEqual(['http://x.test/agent'])
+  })
+
   it('WB-P01: lands on files with every unread mark and backlink gone', () => {
     const set = restoreTabSet(persistTabs(mixedSet()))
     expect(set.activeId).toBe(FILES_TAB_ID)
@@ -1390,7 +1409,7 @@ describe('the vanished-root notice (R4): the only sign a shell opened somewhere 
 })
 
 describe('what a CDP client is shown', () => {
-  it('lists only the web tabs the agent opened (its open command, or a page it created) — never one the user opened, one the user ⌘-clicked open in the background, or one restored from disk', () => {
+  it('lists only the web tabs the agent opened (its open command, or a page it created) — never one the user opened or one the user ⌘-clicked open in the background', () => {
     let set = openTab(emptyTabSet(), {
       kind: 'web',
       url: 'file:///tmp/mine.html',
@@ -1413,9 +1432,6 @@ describe('what a CDP client is shown', () => {
       'http://localhost:8000/a',
       'http://localhost:8000/b'
     ])
-
-    const restored = restoreTabSet(persistTabs(set))
-    expect(cdpVisibleTabs(restored)).toEqual([])
   })
 
   it('an agent open that lands on a tab the user already has keeps that tab the user’s', () => {

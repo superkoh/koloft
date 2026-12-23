@@ -2259,6 +2259,72 @@ describe('CronRunner — quitting', () => {
     expect(h.closeForGood).toHaveBeenCalledTimes(1)
   })
 
+  it('with "Close it" on, a run whose session ran on while Koloft was gone is done if its turn ended meanwhile, and else goes on until its turn ends', async () => {
+    const reopened = async (
+      turnUnderWay: boolean
+    ): Promise<Awaited<ReturnType<typeof relaunchedAfterQuittingOnARun>>> => {
+      const h = await relaunchedAfterQuittingOnARun(makeJob({ autoClose: true }))
+      h.tellToCarryOn.mockImplementation(async (): Promise<CarryOn> => 'ran-on')
+      h.flags.turnUnderWay = turnUnderWay
+      h.runner.expectReopened(['s1'])
+      h.runner.reopenedIn('s1', 'tab-back')
+      await flush()
+      return h
+    }
+    const ended = await reopened(false)
+    expect(ended.runner.state().live[0].state).toBe('done')
+    await ended.fireTimers(T0 + 1 * MIN)
+    expect(ended.closeForGood).toHaveBeenCalledTimes(1)
+
+    const stillWorking = await reopened(true)
+    await stillWorking.fireTimers(T0 + 1 * MIN)
+    expect(stillWorking.runner.state().live[0].state).toBe('running')
+    stillWorking.runner.onStatus('tab-back', 'working', 'waiting')
+    await flush()
+    expect(stillWorking.closeForGood).toHaveBeenCalledTimes(1)
+  })
+
+  it('has each open run on disk, at work or done, as a quit would leave it, so the next Koloft takes it back after a crash too, while History here has no line of it yet', async () => {
+    const h = makeHarness([makeJob()])
+    const onDisk = (): CronJob[] => structuredClone(h.save.mock.lastCall![0])
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 's1')
+    await flush()
+    expect(onDisk()[0].history).toMatchObject([{ sessionId: 's1', liveState: 'running' }])
+
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    const leftByACrash = onDisk()
+    expect(leftByACrash[0].history).toMatchObject([{ sessionId: 's1', liveState: 'done' }])
+    expect(h.runner.state().jobs[0].history).toEqual([])
+
+    h.runner.quitSweep()
+    expect(leftByACrash).toEqual(onDisk())
+  })
+
+  // ADR-0062
+  it('a run Koloft left as it started, before its session was known, goes on in the tab that ran on: its session is taken for it, no other run starts meanwhile, and with "Close it" on it closes once done', async () => {
+    const before = makeHarness([makeJob({ autoClose: true })])
+    await before.runner.runNow('j1')
+    before.runner.quitSweep()
+    const onDisk = JSON.parse(JSON.stringify({ version: 1, jobs: before.jobs }))
+    const h = makeHarness(sanitizeCron(onDisk, ['/ws/a']).jobs)
+    h.runner.startingTabIsBack('tab-of-the-owner')
+    expect(h.runner.state().live).toEqual([])
+
+    h.runner.startingTabIsBack('tab-1')
+    expect(h.runner.state().live).toMatchObject([{ tabId: 'tab-1', state: 'launching' }])
+    expect(h.jobs[0].history).toEqual([])
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+    expect(h.launch).not.toHaveBeenCalled()
+
+    h.runner.onBound('tab-1', 's1')
+    expect(h.runner.state().live).toMatchObject([{ sessionId: 's1', state: 'running' }])
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+  })
+
   it('never tells a run to carry on whose turn had ended before the quit', async () => {
     const finished = await relaunchedAfterQuittingOnARun(makeJob(), { turnOverBeforeQuit: true })
     finished.runner.expectReopened(['s1'])

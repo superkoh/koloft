@@ -2,7 +2,8 @@ import { BACKEND_LABEL } from '@shared/sessionBackend'
 import { SHIM_FOUND_NO_ACCOUNT_EXIT } from '@shared/accountUsage'
 import { agentUi } from '@agents/uis'
 import { isSessionKind, type SessionBackend } from './agentUi'
-import type { SessionInfo, TabKind, TerminalExit } from '@shared/types'
+import { plural } from './sessionRows'
+import type { QuitQuestion, SessionInfo, TabKind, TerminalExit, WorkInHand } from '@shared/types'
 
 export type BusyStatus = 'working' | 'approval'
 
@@ -86,6 +87,42 @@ export function fullCloseBody(title: string, status?: BusyStatus): string {
 
 export function fullCloseRefusedBody(title: string): string {
   return `Koloft cannot close "${title}" for good. You can still close just its tab: the session stays in the list.`
+}
+
+export const QUIT_TITLE = 'Quit Koloft?'
+
+const WORK_SAID: Record<WorkInHand, string> = {
+  working: 'working',
+  approval: 'waiting for approval',
+  background: 'background command running'
+}
+
+export function quitLead({ sessions, terminals }: QuitQuestion): string {
+  const have = sessions.length + terminals.length === 1 ? 'has' : 'have'
+  const who = [
+    ...(sessions.length ? [plural(sessions.length, 'session')] : []),
+    ...(terminals.length ? [plural(terminals.length, 'terminal')] : [])
+  ]
+  return `${who.join(' and ')} still ${have} work in hand:`
+}
+
+export function quitWorkLines({ sessions, terminals }: QuitQuestion): string {
+  return [
+    ...sessions.map(({ title, work }) => `${title} · ${WORK_SAID[work]}`),
+    ...terminals.map((command) => `${command} · terminal`)
+  ].join('\n')
+}
+
+export function quitNotes(question: QuitQuestion): string[] {
+  const { stopEitherWay, remoteSessionsOpen } = question
+  const agents = stopEitherWay.join(' and ')
+  return [
+    'Keep them running and the work goes on without Koloft. Open Koloft again and you are back in the same tabs. Until then Discord, scheduled tasks, the koloft command and git push with an account from Koloft do not work.',
+    ...(agents
+      ? [`${agents} sessions on this Mac stop either way. They resume when you open Koloft again.`]
+      : []),
+    ...(remoteSessionsOpen ? ['Sessions on remote machines are not stopped.'] : [])
+  ]
 }
 
 export const UNSAVED_TITLE = 'Unsaved changes'

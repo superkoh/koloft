@@ -1956,6 +1956,22 @@ describe('setupHooks at startup', () => {
     for (const f of old) expect(fs.existsSync(f), f).toBe(false)
   })
 
+  it('keeps the state log and the settings of a tab another Koloft or a terminal host still runs, however old they are', () => {
+    const { settingsDir } = setupHookScripts(noPeerInstance)
+    const keptTab = 'pty-kept-1'
+    const files = [
+      path.join(regDir, `${keptTab}.status.jsonl`),
+      path.join(settingsDir, `${keptTab}.json`)
+    ]
+    const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000)
+    for (const f of files) {
+      fs.writeFileSync(f, '{}\n')
+      fs.utimesSync(f, twoDaysAgo, twoDaysAgo)
+    }
+    setupHookScripts((tab) => tab === keptTab)
+    for (const f of files) expect(fs.existsSync(f), f).toBe(true)
+  })
+
   it('removes the answerable and conductor markers, the saved prompt, the typed-turn mark, the level last shown, the noted Discord message ids and the notice left for the tab a crash left behind, and keeps a live peer instance’s however old they are', () => {
     const peerTab = 'pty-peer-1'
     const crashedTab = 'pty-gone-1'
