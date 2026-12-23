@@ -13,7 +13,13 @@ import {
 
 export interface CdpOpsDeps extends Pick<
   RelayDeps,
-  'sessionForTab' | 'anotherLiveKoloftOwns' | 'cameThroughAForward' | 'pagesThatReachEachOther'
+  | 'sessionForTab'
+  | 'anotherLiveKoloftOwns'
+  | 'cameThroughAForward'
+  | 'addressItWasOpenedFrom'
+  | 'pagesThatReachEachOther'
+  | 'relayListensOn'
+  | 'addressThatOutlivesKoloft'
 > {
   push(channel: string, ...args: unknown[]): boolean
 }
@@ -25,6 +31,8 @@ export class CdpOps {
   constructor(private d: CdpOpsDeps) {
     this.relay = {
       anotherLiveKoloftOwns: d.anotherLiveKoloftOwns,
+      relayListensOn: d.relayListensOn,
+      addressThatOutlivesKoloft: d.addressThatOutlivesKoloft,
       sessionForTab: d.sessionForTab,
       mount: async (sessionId, targetId) => {
         const r = await this.op('mount', sessionId, { targetId })
@@ -50,6 +58,7 @@ export class CdpOps {
         d.push(CHANNELS.cdpAttached, payload)
       },
       cameThroughAForward: d.cameThroughAForward,
+      addressItWasOpenedFrom: d.addressItWasOpenedFrom,
       pagesThatReachEachOther: d.pagesThatReachEachOther
     }
   }

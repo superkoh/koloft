@@ -10,14 +10,29 @@ jstr() {
   printf '%s' "$s" | LC_ALL=C tr -d '\001-\037'
 }
 
-if [ -z "$KOLOFT_AGENT_DIR" ] || [ -z "$KOLOFT_TAB_ID" ] || [ -z "$KOLOFT_PID" ] || ! kill -0 "$KOLOFT_PID" 2>/dev/null; then
+if [ -z "$KOLOFT_AGENT_DIR" ] || [ -z "$KOLOFT_TAB_ID" ]; then
   echo "koloft: this works only in a Koloft session with agent tools turned on (Koloft Settings)." >&2
+  exit 1
+fi
+if ! kill -0 "$(cat "$KOLOFT_PID_FILE" 2>/dev/null)" 2>/dev/null; then
+  echo "koloft: Koloft is not running." >&2
   exit 1
 fi
 dir="$KOLOFT_AGENT_DIR"
 tabfield="\"tabId\":\"$(jstr "$KOLOFT_TAB_ID")\",\"pass\":\"$(jstr "$KOLOFT_TAB_PASS")\","
 unwritable="koloft: could not reach Koloft."
 
+koloft_now() { now=""; read -r now 2>/dev/null < "$KOLOFT_PID_FILE"; }
+koloft_now
+asked="$now"
+same_koloft() {
+  koloft_now
+  [ "$now" = "$asked" ] && return
+  sleep 0.05
+  [ -f "$res" ] && return 1
+  echo "koloft: Koloft quit before it answered. Ask again once it is open." >&2
+  exit 1
+}
 newid() {
   u="$(uuidgen 2>/dev/null | tr 'A-Z' 'a-z')"
   if [ -z "$u" ] && [ -r /proc/sys/kernel/random/uuid ]; then u="$(cat /proc/sys/kernel/random/uuid)"; fi
@@ -44,7 +59,7 @@ limit=200
 [ "$1" = session ] && [ "$2" = answer ] && limit=800
 [ "$1" = session ] && [ "$2" = new ] && limit=1800
 case "$1" in connector-setup) limit=13200 ;; esac
-while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ]; do sleep 0.05; waits=$((waits+1)); done
+while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ] && same_koloft; do sleep 0.05; waits=$((waits+1)); done
 if [ ! -f "$res" ]; then
   rm -f "$req" 2>/dev/null
   echo "koloft: Koloft did not answer." >&2

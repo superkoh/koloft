@@ -598,6 +598,13 @@ promise nobody handled to the same log, with no toast.
   window-open handler nor `activate`, `focus` or `show`; the popup only navigates, and its
   `did-start-navigation` names the opener's frame as `initiator`. Measured the same way,
   2026-12-21.
+- **A popup opened on a `blob:` address loads it by itself, HTML and PDF alike.** Answered
+  with `allow`, `window.open(blobUrl)` with or without a size, with `noopener`, a plain
+  `target=_blank` link, and an empty popup given the address after all show the file, also
+  when the page calls `URL.revokeObjectURL` in the next task. The popup keeps its maker's
+  origin: `getURL()` is `blob:http://host:port/<uuid>`, or `blob:file:///<uuid>` for a page
+  of a file (`mainFrame.origin` `file://`). A PDF's title is the uuid.
+  Measured 2026-12-22, Electron 43.9.1, in Koloft on `http://` and `file://` pages.
 - **A `WebContentsView` draws above all of the window's HTML.** Koloft's menus cannot cover
   it, so while something is over its tab it is moved until one pixel of it is left in the
   window's bottom right corner, and the tab shows a picture of it. That pixel keeps the
@@ -1396,6 +1403,10 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   made one run with the click before them. That run used the Playwright library as the
   client; through the playwright-cli daemon it is inferred, not checked. playwright-mcp's own action timeout is
   inferred, not checked, to be the same 5 s, as it reads the same `defaultConfig`.
+- **After its server went away, a client comes back only at the same address.** With the
+  relay stopped and started again at the same port and path, playwright MCP 0.0.88 connected
+  again by itself at its next call; `playwright-cli` 0.1.25 said the browser is not open,
+  "please run open first", and worked after one more `open`. Measured 2026-12-21.
 - **Playwright never lets a page's paused service worker go; it only detaches from it.**
   On each page session it sends `Target.setAutoAttach` with `waitForDebuggerOnStart:
   true`; for a `service_worker` announced there it sends `Target.detachFromTarget` and
@@ -5534,7 +5545,72 @@ signals `-pgid` only while the check says the group is there.
   `spawn-helper` though the hook listed them in an array `ignore`, and no `Skipped...`
   line at all; their signed bytes then differed from the digests taken before.
 
-## §95 curl and wget asking a web API with a token that no process list shows
+## §94 OrbStack: a published port already taken on the Mac fails without a word
+
+- **`docker run -p 127.0.0.1:<port>:22` exits 0 and `docker port` names the port, though
+  another Mac program listens on it.** The container runs, nothing on the Mac leads to it,
+  and a connection to the port reaches the other program (`ssh` said `Connection timed out
+  during banner exchange`). Only `~/.orbstack/log/vmgr.log` says so: `failed to add
+  forward … host: listen tcp4 127.0.0.1:<port>: bind: address already in use`.
+- **A port Docker picks itself (`-p 127.0.0.1::22`) has the same fault.** It is picked
+  inside OrbStack's Linux machine, from that machine's range (32768–60999), without a look
+  at the Mac, whose own programs are given ports from 49152 up. So the port has to be
+  picked on the Mac.
+- Measured 2026-12-22 on macOS 27.2 with OrbStack 2.2.5 (Docker 29.8.2): a Node server
+  held the port, then a container published it. The log had one such line at the moment of
+  each of the five `ssh lab never came up` failures of the 2026-12-21 and 2026-12-22 runs.
+
+## §95 What the terminal host relies on: xterm's snapshot, TLS with a shared key, Node's signals
+
+- **`@xterm/addon-serialize` leaves the cursor right relative to the text it wrote, not at
+  an absolute place.** Written into a terminal with as many, more or fewer rows, its output
+  followed by the next text gave the same buffer as the original stream, 399 of 400 random
+  streams at each of the three sizes (the odd one, the same at all three, differed in one
+  line below the cursor). An absolute `CSI row;col H` added after it is right only when both terminals have the
+  same number of rows: with fewer, the next text lands on the last line. It does not replay
+  a sequence that was cut in the middle, nor modes such as focus reports; writing the modes
+  between `ESC 7` and `ESC 8` keeps the cursor where the text left it.
+- **`@xterm/headless` points `module` at a file that is not in the package**, so a bundler
+  asked for the ES module has to be given `lib-headless/xterm-headless.mjs` by name.
+- **`Terminal.resize()` replays or drops what is queued.** It first runs the write buffer's
+  `flushSync`, which starts at the head of the batch again and stops at the first empty
+  chunk. Called in a `write` callback after `a` and `b`, the screen held `a b a b`; with
+  `write('')` queued ahead of more text, that text and its callbacks never came. So a
+  resize is only safe once every `write` has called back and that callback has returned.
+- **A headless xterm answers terminal queries** (`onData`), so with no window open it can
+  answer for the terminal; with one open, both would answer.
+- **TLS 1.2 with `ECDHE-PSK-CHACHA20-POLY1305` works between Electron's Node (BoringSSL)
+  and plain Node (OpenSSL)** over a Unix socket: right key connects, wrong key fails the
+  handshake on both sides with no application data, and a client that offers no PSK is
+  refused. Both ends were pinned to 1.2; 1.3 was not tried.
+- **`handshakeTimeout` on a Node TLS server only emits `tlsClientError`; it leaves the
+  connection open** (Node 24.23.0: still open after 25 s with a 10 s limit). The listener has
+  to destroy it.
+- **A Unix socket path longer than 103 bytes is refused** (§3); listening or connecting by a
+  bare name from inside the folder works for any folder.
+- **`SIGUSR1` opens Node's inspector on a running process**, on a loopback port any
+  program can use to run code in it. `node --disable-sigusr1` turns that off.
+- Measured 2026-12-21 and 2026-12-22 on macOS 27.2 with Electron 43 and Node 24.23.0,
+  `@xterm/headless` and `@xterm/addon-serialize` 0.15.0-beta.299, with scripts that ran both ends.
+
+## §96 macOS "Allow in the Background", and how a logout reaches an Electron app
+
+- **A child that outlives an app puts the app under System Settings ▸ General ▸ Login
+  Items ▸ "Allow in the Background"**, with one notification the first time. Nothing in the
+  app turns that notification off.
+- **With the app's switch off, such a child gets SIGTERM 1–2 s after the app quits.** While
+  the app is open, a child works as usual.
+- **An app cannot read the switch.** `/var/db/com.apple.backgroundtaskmanagement/` holds
+  `BackgroundItems-v<n>-<user UUID>.btm`, mode 0644, where the item `8192.<bundle id>` has a
+  `disposition` of 11 with the switch on and 9 with it off. The mode is no help: from a
+  signed app and from a shell inside it, listing the folder and opening the file both fail
+  with `Operation not permitted`. A shell over ssh, which has Full Disk Access, reads it.
+- **Shutdown, restart and logout fire `powerMonitor`'s `shutdown` 6–27 ms before
+  `before-quit`; ⌘Q fires no `shutdown`.** A quit held for 3 s and then let through still
+  let the logout finish.
+- Measured 2026-12-21 on macOS 27.2 in a tart VM with a signed app on Electron 43.
+
+## §103 curl and wget asking a web API with a token that no process list shows
 
 - **curl takes the header from a config on stdin**: `printf 'header = "Authorization:
   Bearer %s"\n' "$tok" | curl -K - …` sent it (7.88.1 and Alpine 3.13's 7.79.1), with the

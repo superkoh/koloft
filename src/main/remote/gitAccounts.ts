@@ -149,7 +149,7 @@ export interface MachineAnswer {
   reply: { status: number; body: unknown } | null
 }
 
-// PLATFORM§95 ADR-0036
+// PLATFORM§103 ADR-0036
 export const ASK_PLATFORMS = `umask 077
 if command -v curl >/dev/null 2>&1; then by=curl
 elif wget --version 2>/dev/null | grep -q '^GNU Wget [0-9]'; then by=wget

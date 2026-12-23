@@ -98,6 +98,10 @@ export const start: StartAgent = (koloft) => {
       const { machines } = k
       const built = new AgySessions(path.join(userData, 'agy-sessions.json'), {
         ...k.stored,
+        changed: () => {
+          k.stored.changed()
+          sessions?.noteFactsForTheNextKoloft()
+        },
         remote: {
           ...machines,
           mirrorGemini: (host) => mirrorAgyGemini(userData, host),

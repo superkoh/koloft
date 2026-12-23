@@ -43,6 +43,7 @@ import {
   dirExistsSync as dirExists,
   occupantName,
   rebuildsTheWorktree,
+  MachineOutOfReach,
   ResumeRefused,
   THE_SESSION_FOLDER_IS_MISSING
 } from '../../../main/resumePlan'
@@ -1153,8 +1154,8 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       ) {
         resource = await (
           resource ? this.worktrees.rebuild(resource.id) : this.worktrees.recover(cwd)
-        ).catch(() => {
-          throw new ResumeRefused('rebuild-failed')
+        ).catch((error) => {
+          throw error instanceof MachineOutOfReach ? error : new ResumeRefused('rebuild-failed')
         })
         cwd = resource.worktreePath
       } else if (req.mode === 'renamed') {
@@ -1233,11 +1234,13 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return run.stopping
   }
 
-  async stopAll(deadlineMs = 5000): Promise<void> {
+  async stopAll(whatOutlivesKoloftToo = true, deadlineMs = 5000): Promise<void> {
     this.shuttingDown = true
+    const stops = (id: string): boolean =>
+      whatOutlivesKoloftToo || !this.deps.pty.get(id)?.outlivesKoloft
     const stopped = (async () => {
       await Promise.allSettled([...this.pendingLaunches])
-      await Promise.all([...this.runs.keys()].map((id) => this.stop(id)))
+      await Promise.all([...this.runs.keys()].filter(stops).map((id) => this.stop(id)))
       if (this.refreshing) await this.refreshing
     })()
     stopped.catch(() => {})

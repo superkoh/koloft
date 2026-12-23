@@ -516,7 +516,7 @@ describe("whether a machine's accounts still work and can push, asked from the m
     }
   ]
   const NEEDED_BESIDES_A_WEB_TOOL = 'base64 cat grep mktemp rm sed sh tail tr'.split(' ')
-  // PLATFORM§95
+  // PLATFORM§103
   const GNU_WGET = `[ "$1" = --version ] && { echo 'GNU Wget 1.21.3 built on linux-gnu.'; exit 0; }
 while [ $# -gt 0 ]; do
   case "$1" in -O) out="$2"; shift ;; -U) shift ;; -*) ;; *) url="$1" ;; esac

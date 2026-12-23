@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import {
   DONE_KEPT_MS,
   INBOX_LIMIT,
@@ -10,12 +11,14 @@ import {
   type InboxAction,
   type InboxAnswers,
   type InboxCard,
+  type InboxCardBody,
   type InboxCardInput,
   type InboxLink,
   type InboxOutcomeKind,
   type InboxPress,
   type InboxSnapshot,
   type InboxState,
+  type PickedPlace,
   type SettledRecord
 } from '@shared/inbox'
 import { errorText } from '@core/errorText'
@@ -26,6 +29,7 @@ import type {
   InboxService,
   InboxSourceDef,
   InboxSourceHandle,
+  PlacesForHook,
   PostResult,
   StartSessionOutcome,
   StartSessionRequest
@@ -41,6 +45,7 @@ export interface InboxHost {
 
 interface RegisteredSource {
   name: string
+  placesFor?: PlacesForHook
   beforeStart?: BeforeStartHook
 }
 
@@ -51,6 +56,28 @@ function settledKey(source: string, key: string): string {
 function autoSessionOf(card: InboxCard): string | undefined {
   const auto = card.links.find((l) => l.auto && l.to.type === 'session')
   return auto && auto.to.type === 'session' ? auto.to.session : undefined
+}
+
+function whatAPressMeans(card: InboxCardBody, actionId: string): unknown {
+  const action = card.actions.find((a) => a.id === actionId)
+  return (
+    action && {
+      label: action.label,
+      run: action.run,
+      answers: card.blocks.filter((b) => 'id' in b && action.takes?.includes(b.id))
+    }
+  )
+}
+
+function asSavedToFile(value: unknown): unknown {
+  return JSON.parse(JSON.stringify(value ?? null))
+}
+
+function pressStillFits(before: InboxCardBody, after: InboxCardBody, actionId: string): boolean {
+  return isDeepStrictEqual(
+    asSavedToFile(whatAPressMeans(before, actionId)),
+    asSavedToFile(whatAPressMeans(after, actionId))
+  )
 }
 
 function cutStatus(text: string): string {
@@ -80,13 +107,13 @@ export class Inbox implements InboxService {
     for (const source of sources) this.trimSettledForSource(source)
     for (const c of saved.cards) {
       if (c.press) {
-        c.lastPress = { action: c.press.action, answers: c.press.answers, try: c.press.try }
         c.press = null
         c.note = {
-          text: 'Koloft restarted while starting the session — check your sidebar or try again',
-          retry: true
+          text: `Koloft restarted while starting the session — check your sidebar${c.lastPress ? ' or try again' : ''}`,
+          retry: !!c.lastPress
         }
       }
+      delete c.askingWhere
       this.cards.set(c.id, c)
       this.seq = Math.max(this.seq, Number(c.id.slice(1)) || 0)
     }
@@ -120,7 +147,11 @@ export class Inbox implements InboxService {
   register(def: InboxSourceDef): InboxSourceHandle {
     if (!def.id || !def.name) fail('a source needs an id and a name')
     const name = def.name.slice(0, INBOX_LIMIT.name)
-    this.sources.set(def.id, { name, beforeStart: def.beforeStart })
+    this.sources.set(def.id, {
+      name,
+      placesFor: def.placesFor,
+      beforeStart: def.beforeStart
+    })
     for (const c of this.cards.values()) if (c.source === def.id) c.sourceName = name
     this.host.changed()
     return {
@@ -195,6 +226,7 @@ export class Inbox implements InboxService {
     card.state = 'closed'
     card.stateSince = now
     card.closedAt = now
+    delete card.askingWhere
     card.closedBy = by
     card.outcome = outcome
     const ref = session ?? autoSessionOf(card)
@@ -219,6 +251,11 @@ export class Inbox implements InboxService {
       const warnings: string[] = []
       const body = checkCardBody(input, warnings)
       const becameHigh = existing.level !== 'high' && body.level === 'high'
+      if (existing.lastPress && !pressStillFits(existing, body, existing.lastPress.action)) {
+        existing.lastPress = null
+        existing.note = null
+        delete existing.askingWhere
+      }
       Object.assign(existing, body)
       this.host.changed()
       if (becameHigh) this.emitHighNotice(existing)
@@ -372,7 +409,7 @@ export class Inbox implements InboxService {
     cardId: string,
     actionId: string,
     answers: InboxAnswers,
-    opts: { retry?: boolean } = {}
+    opts: { retry?: boolean; picked?: PickedPlace } = {}
   ): void {
     const card = this.cards.get(cardId)
     if (!card) fail('no such card')
@@ -386,25 +423,51 @@ export class Inbox implements InboxService {
     for (const id of action.takes ?? []) if (answers[id] !== undefined) taken[id] = answers[id]
     if (!answersComplete(card, action, taken)) fail('answer every question first')
     const tries = opts.retry && card.lastPress?.action === actionId ? card.lastPress.try + 1 : 1
-    const press: InboxPress = { action: actionId, answers: taken, try: tries }
+    const press: InboxPress = {
+      action: actionId,
+      answers: taken,
+      try: tries,
+      picked: opts.picked
+    }
     card.note = null
+    delete card.askingWhere
     card.press = press
-    card.lastPress = { action: press.action, answers: press.answers, try: press.try }
+    card.lastPress = press
     this.host.changed()
-    void this.runPress(card, action, press, src.beforeStart)
+    void this.runPress(card, action, press, src)
+  }
+
+  startIn(cardId: string, workspace: string, ticked: boolean): void {
+    const card = this.cards.get(cardId)
+    if (!card?.askingWhere || !card.lastPress) fail('this card is not asking for a workspace')
+    const place = card.askingWhere.find((p) => p.workspace === workspace)
+    if (!place) fail('that workspace is not one this card offers')
+    this.press(cardId, card.lastPress.action, card.lastPress.answers, {
+      picked: { workspace, ticked: ticked && !!place.tick }
+    })
+  }
+
+  cancelWhere(cardId: string): void {
+    const card = this.cards.get(cardId)
+    if (!card?.askingWhere) return
+    delete card.askingWhere
+    this.host.changed()
   }
 
   retry(cardId: string): void {
     const card = this.cards.get(cardId)
     if (card?.lastPress)
-      this.press(cardId, card.lastPress.action, card.lastPress.answers, { retry: true })
+      this.press(cardId, card.lastPress.action, card.lastPress.answers, {
+        retry: true,
+        picked: card.lastPress.picked
+      })
   }
 
   private async runPress(
     card: InboxCard,
     action: InboxAction,
     press: InboxPress,
-    beforeStart?: BeforeStartHook
+    { placesFor, beforeStart }: RegisteredSource
   ): Promise<void> {
     const cardSnapshot: InboxCard = { ...card, blocks: structuredClone(card.blocks) }
     const stillActive = (): boolean =>
@@ -413,7 +476,7 @@ export class Inbox implements InboxService {
       `${envelopeHead(cardSnapshot, action)}\n${fillTemplate(template, cardSnapshot, press.answers)}`
     let request: StartSessionRequest = {
       task: formatTask(action.run.task),
-      workspace: action.run.workspace,
+      workspace: press.picked?.workspace ?? action.run.workspace,
       backend: action.run.backend,
       model: action.run.model,
       name: action.run.name,
@@ -421,8 +484,18 @@ export class Inbox implements InboxService {
     }
     let outcome: StartSessionOutcome
     try {
+      if (placesFor && !press.picked) {
+        const places = await placesFor(cardSnapshot, action)
+        if (!stillActive()) return
+        if (places.length) {
+          card.press = null
+          if (card.lastPress === press) card.askingWhere = places
+          this.host.changed()
+          return
+        }
+      }
       if (beforeStart) {
-        const pre = await beforeStart(cardSnapshot, action)
+        const pre = await beforeStart(cardSnapshot, action, press.picked)
         if (!stillActive()) return
         if (!pre.ok) {
           outcome = { ok: false, why: pre.why, retryHelps: true }
@@ -443,7 +516,7 @@ export class Inbox implements InboxService {
     if (!outcome.ok) {
       card.note = {
         text: outcome.why || 'Koloft could not start a session',
-        retry: outcome.retryHelps !== false
+        retry: outcome.retryHelps !== false && card.lastPress === press
       }
       this.host.changed()
       return

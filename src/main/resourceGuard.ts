@@ -86,6 +86,18 @@ export class ResourceGuard {
     }, undefined)
   }
 
+  // ADR-0062
+  liftWhatRanOnWithoutKoloft(tabs: string[]): void {
+    void this.inTurn(async () => {
+      const trees = treesByTab(await this.d.readTrees())
+      const tools = tabs.flatMap((tab) => toolsOf(trees.get(tab) ?? [], this.d.koloftPids()))
+      await this.setEach(
+        tools.map((p) => p.pid),
+        false
+      )
+    }, undefined)
+  }
+
   liftAllBeforeQuitting(): void {
     this.quitting = true
     clearInterval(this.timer)
