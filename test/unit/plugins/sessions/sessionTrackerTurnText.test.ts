@@ -1231,6 +1231,11 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     await theTypedLineIsRead(on)
   }
 
+  async function itsHookThenACommandThatIsNoLine(on: AClaudeTab): Promise<void> {
+    on.tracker.receive(on.tab, { type: 'prompt' })
+    appendLive(on.file, { type: 'user', message: { role: 'user', content: '/hold' } })
+  }
+
   const theOwnerPressesEsc = ({ file }: AClaudeTab): void =>
     appendLive(file, human('[Request interrupted by user]', 0))
 
@@ -1265,6 +1270,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       ends: 'stopped with Esc, is not reported',
       sid: '32800000-0001-4000-8222-222222222222',
       upToItsStop: onlyToolsUpToItsStop,
+      typed: itsHookThenItsLine,
       end: theOwnerPressesEsc,
       expected: [theWaitingTurn]
     },
@@ -1272,6 +1278,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       ends: 'ended at its own Stop, is reported once, with its own words and reply',
       sid: '32800000-0002-4000-8222-222222222222',
       upToItsStop: onlyToolsUpToItsStop,
+      typed: itsHookThenItsLine,
       end: itEndsAtItsOwnStop,
       expected: [theWaitingTurn, theTypedTurn]
     },
@@ -1279,12 +1286,21 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       ends: 'typed after a second Stop that came with no prompt before it, is reported once, with its own words and reply',
       sid: '32800000-0007-4000-8222-222222222222',
       upToItsStop: itsStopHookKeepsItGoingToASecondStop,
+      typed: itsHookThenItsLine,
       end: itEndsAtItsOwnStop,
       expected: [theWaitingTurn, theTypedTurn]
+    },
+    {
+      ends: 'a slash command whose record is no line of the owner’s, stopped with Esc, is not reported',
+      sid: '32800000-0008-4000-8222-222222222222',
+      upToItsStop: onlyToolsUpToItsStop,
+      typed: itsHookThenACommandThatIsNoLine,
+      end: theOwnerPressesEsc,
+      expected: [theWaitingTurn]
     }
   ])(
     'a turn that ran only tools and waits for its last words is reported alone, as ended after the next began, once the owner types a line, and the turn of that line, $ends',
-    async ({ sid, upToItsStop, end, expected }) => {
+    async ({ sid, upToItsStop, typed, end, expected }) => {
       const cwd = makeWorkspace({})
       const tracker = newTracker()
       const tab = 'tabOnlyTools'
@@ -1296,7 +1312,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       const reported = await reportedWhenALineIsTypedWhileOnlyToolsWait(
         { tracker, tab, sid, file },
         async (on) => {
-          await itsHookThenItsLine(on)
+          await typed(on)
           end(on)
         },
         upToItsStop

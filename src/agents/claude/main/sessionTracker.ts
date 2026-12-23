@@ -1132,9 +1132,9 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
-  private closeTheTurnItsStopEnded(t: Tracked): void {
+  private closeTheTurnItsStopEnded(t: Tracked, theNextBegan: boolean): void {
     const open = t.turns.open()
-    if (t.endingTurn && !t.remote) this.finishTurn(t, t.endingTurn.turn)
+    if (t.endingTurn && !t.remote) this.finishTurn(t, t.endingTurn.turn, theNextBegan)
     else if (open && (t.replyDone || this.itsWordsMayStillBeOnTheirWay(t, open))) {
       const stop = this.takeStopBeforeItsLines(t, open)
       if (stop) {
@@ -1163,9 +1163,10 @@ export class SessionTracker extends EventEmitter<{
     return oldest >= 0 ? t.stopsBeforeTheirLines.splice(oldest, 1)[0] : undefined
   }
 
-  private finishTurn(t: Tracked, turn: TalkTurn): void {
+  private finishTurn(t: Tracked, turn: TalkTurn, theNextBegan = false): void {
     const theNextPromptOpensATurnOfItsOwn = !!turn.reply
     const endedAfterTheNextBegan =
+      theNextBegan ||
       turn !== t.turns.open() ||
       (theNextPromptOpensATurnOfItsOwn &&
         (turn === t.openWhenTheNextPromptCame || t.promptSinceLastStop))
@@ -2255,7 +2256,8 @@ export class SessionTracker extends EventEmitter<{
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
     if (aPromptThatOpensNoLine(obj, pieces)) {
       t.stoppedBeforeTheLatestPrompt = t.endingTurn?.turn
-      this.closeTheTurnItsStopEnded(t)
+      const aCommandRunsATurn = t.promptSinceLastStop && !aTaskNotificationOpensATurn(obj)
+      this.closeTheTurnItsStopEnded(t, aCommandRunsATurn)
     }
     if (aTaskNotificationOpensATurn(obj)) {
       if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
