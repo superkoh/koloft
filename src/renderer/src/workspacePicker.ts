@@ -31,8 +31,9 @@ export function preselectIndex(
 }
 
 export function pullable(ws: WorkspaceRows): boolean {
-  const f = ws.workspace.freshness
-  return !!f && canPull(f)
+  const { freshness, remote } = ws.workspace
+  const machineAway = !!remote && !remote.connected
+  return !!freshness && !machineAway && canPull(freshness)
 }
 
 export function skipPicker(rows: WorkspaceRows[], mode: PickerMode): boolean {

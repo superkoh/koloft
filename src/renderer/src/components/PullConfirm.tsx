@@ -1,15 +1,21 @@
-import type { JSX } from 'react'
+import { useEffect, type JSX } from 'react'
 import { IconClose } from '../icons'
 
 export function PullConfirm({
   count,
+  pullStillApplies,
   onCancel,
   onConfirm
 }: {
   count: number
+  pullStillApplies: boolean
   onCancel: () => void
   onConfirm: () => void
 }): JSX.Element {
+  useEffect(() => {
+    if (!pullStillApplies) onCancel()
+  }, [pullStillApplies, onCancel])
+
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
