@@ -3157,6 +3157,70 @@ describe('CodexSessions', () => {
     expect(asking).not.toContain('-a')
   })
 
+  const THE_PERSON_APPROVES = 'approvals_reviewer="user"'
+
+  async function whoApprovesInATab(on: 'this Mac' | 'a machine'): Promise<string[]> {
+    if (on === 'a machine') {
+      deps.machine = fakeMachine()
+      deps.remoteDirExists = async () => true
+      deps.projectInfo = (p) => ({ root: p, treeRoot: p })
+      vi.mocked(sessions.availability).mockRestore()
+      await sessions.launch({ kind: 'codex', cwd: keyedOn('box', repo)! })
+      const tabScript = fs.readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')
+      const serverLine = tabScript.split('\n').find((l) => l.includes('codex app-server --listen'))!
+      return [...serverLine.matchAll(/-c '(approvals_reviewer=[^']*)'/g)].map((m) => m[1])
+    }
+    await sessions.launch({ kind: 'codex', cwd: repo })
+    return transports
+      .at(-1)!
+      .options.configOverrides!.filter((c) => c.startsWith('approvals_reviewer='))
+  }
+
+  // CODEX§11
+  it('a risky command is put to the person, not to a reviewer model, in a tab with default permissions, with accept-edits, and in a resumed one; only the app-server is told, since the Codex TUI quits when a resume carries a permission setting', async () => {
+    const first = await sessions.launch({ kind: 'codex', cwd: repo })
+    bind()
+    await sessions.stop(first.id)
+    await sessions.launch({ kind: 'codex', cwd: repo, permission: 'acceptEdits' })
+    await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })
+    expect(transports).toHaveLength(3)
+    for (const { options } of transports)
+      expect(options.configOverrides).toContain(THE_PERSON_APPROVES)
+    const tuis = vi.mocked(deps.pty.create).mock.calls.map(([c]) => c.argv!.join(' '))
+    expect(tuis[2]).toContain(`resume ${A}`)
+    for (const argv of tuis) expect(argv).not.toContain('approvals_reviewer')
+  })
+
+  // CODEX§11 CODEX§16
+  it.each([
+    { picked: 'this Mac', notPicked: 'a machine' },
+    { picked: 'a machine', notPicked: 'this Mac' }
+  ] as const)(
+    'an owner who set who approves in the Codex config on $picked keeps that choice in the tabs there, while in the tabs on $notPicked, whose config sets nothing, the person approves',
+    async ({ picked, notPicked }) => {
+      mocks.request.mockImplementation(async (method: string, _params: unknown, home?: string) => {
+        if (method !== 'config/read') return historyOrTrustedHooks(method)
+        const readOn = home === '/homes/work' ? 'this Mac' : 'a machine'
+        return { config: { approvals_reviewer: readOn === picked ? 'auto_review' : null } }
+      })
+      expect(await whoApprovesInATab(picked)).toEqual([])
+      expect(await whoApprovesInATab(notPicked)).toEqual([THE_PERSON_APPROVES])
+    }
+  )
+
+  // CODEX§11
+  it.each(['this Mac', 'a machine'] as const)(
+    'the person approves in a tab on %s when the Codex config there cannot be read',
+    async (on) => {
+      mocks.request.mockImplementation(async (method: string) => {
+        if (method === 'config/read') throw new Error('app-server exited')
+        return historyOrTrustedHooks(method)
+      })
+      expect(await whoApprovesInATab(on)).toEqual([THE_PERSON_APPROVES])
+      expect(mocks.request.mock.calls.some(([method]) => method === 'config/read')).toBe(true)
+    }
+  )
+
   // CODEX§27
   // ADR-0031
   it("every Codex tab's app-server, the butler's alike, carries a question tool that waits for the owner and Koloft's reply-language hooks once Codex trusts them, and no gate; before the TUI starts a second app-server started the same way is asked whether Codex trusts them", async () => {
