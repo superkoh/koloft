@@ -168,42 +168,80 @@ describe('SessionTracker — file extraction from tool_use', () => {
     message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] }
   })
   const wrote = (name: string, id = name) => [callsWrite(name, id), writeRan(id)]
+  const minutesFromTheBind = (minutes: number, lines: object[]): object[] =>
+    lines.map((line) => ({
+      ...line,
+      timestamp: new Date(Date.now() + minutes * 60_000).toISOString()
+    }))
+  const LAUNCHED_AT_MINUTE = -2
+  const beforeTheLaunch = (...lines: object[]) => minutesFromTheBind(-3, lines)
+  const betweenLaunchAndBind = (...lines: object[]) => minutesFromTheBind(-1, lines)
+  const afterTheBind = (...lines: object[]) => minutesFromTheBind(1, lines)
   it.each([
     {
       session:
         'a resumed session, only the files written after the bind: a new one, one its old lines wrote too, and one whose Write was waiting for approval at the bind; not the rest of its old files',
       source: 'resume',
-      stampedBeforeTheBind: [
-        ...wrote('old.md'),
-        ...wrote('again.md'),
-        callsWrite('approved.md', 'asked')
+      transcript: () => [
+        ...beforeTheLaunch(
+          ...wrote('old.md'),
+          ...wrote('again.md'),
+          callsWrite('approved.md', 'asked')
+        ),
+        ...afterTheBind(writeRan('asked'), ...wrote('again.md', 'again'), ...wrote('new.md'))
       ],
-      stampedAfterTheBind: [writeRan('asked'), ...wrote('again.md', 'again'), ...wrote('new.md')],
       files: ['again.md', 'approved.md', 'new.md', 'old.md'],
       told: ['again.md', 'approved.md', 'new.md']
     },
     {
       session:
-        'a brand-new session, every file, the one its transcript has stamped before the bind included',
+        'a brand-new session, every file, the one its transcript has stamped before the launch included',
       source: 'startup',
-      stampedBeforeTheBind: wrote('first.md'),
-      stampedAfterTheBind: wrote('later.md'),
+      transcript: () => [
+        ...beforeTheLaunch(...wrote('first.md')),
+        ...afterTheBind(...wrote('later.md'))
+      ],
       files: ['first.md', 'later.md'],
       told: ['first.md', 'later.md']
+    },
+    {
+      session:
+        'a session resumed in a new tab, the file it wrote between the launch and the bind too, not the one from before the launch',
+      source: 'resume',
+      transcript: () => [
+        ...beforeTheLaunch(...wrote('old.md')),
+        ...betweenLaunchAndBind(...wrote('early.md')),
+        ...afterTheBind(...wrote('new.md'))
+      ],
+      files: ['early.md', 'new.md', 'old.md'],
+      told: ['early.md', 'new.md']
+    },
+    {
+      session:
+        'a session a tab that already held another one is switched to, not the file it wrote between the launch of the tab and the switch',
+      source: 'resume',
+      tabHeldAnotherSession: true,
+      transcript: () => [
+        ...betweenLaunchAndBind(...wrote('elsewhere.md')),
+        ...afterTheBind(...wrote('new.md'))
+      ],
+      files: ['elsewhere.md', 'new.md'],
+      told: ['new.md']
     }
   ])(
     'another open session is told, when the lines from before and after the bind are read in one look, of $session',
-    async ({ source, stampedBeforeTheBind, stampedAfterTheBind, files, told }) => {
+    async ({ source, tabHeldAnotherSession, transcript, files, told }) => {
       const cwd = makeWorkspace(Object.fromEntries(files.map((name) => [name, 'a\n'])))
-      const A_MINUTE = 60_000
-      const stamped = (lines: object[], ms: number): object[] =>
-        lines.map((line) => ({ ...line, timestamp: new Date(ms).toISOString(), cwd }))
-      const file = writeJsonl(cwd, SID, [
-        ...stamped(stampedBeforeTheBind, Date.now() - A_MINUTE),
-        ...stamped(stampedAfterTheBind, Date.now() + A_MINUTE)
-      ])
+      const file = writeJsonl(cwd, SID, transcript())
       const tracker = newTracker()
+      const launchedAt = Date.now() + LAUNCHED_AT_MINUTE * 60_000
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(launchedAt)
       tracker.track('tabOld', cwd)
+      clock.mockRestore()
+      if (tabHeldAnotherSession) {
+        const held = '22222222-2222-4222-8222-222222222222'
+        tracker.bindSession('tabOld', writeJsonl(cwd, held, []), held, cwd, '', 'startup')
+      }
       tracker.bindSession('tabOld', file, SID, cwd, '', source)
       const s = await waitFor(
         tracker,
