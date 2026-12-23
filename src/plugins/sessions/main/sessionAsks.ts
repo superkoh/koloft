@@ -254,8 +254,9 @@ export class SessionAsks {
     const open = agent?.askNow(tab)
     if (agent && open && open.what.kind !== 'questions') {
       if (!reply.trim()) return { error: askHow(open) }
+      const wordsGoAsAMessage = !agent.waitsOnAnAnswerItsHookHolds(tab)
       const cannotHold = textItCannotHold(agent.id, reply)
-      if (cannotHold) return { error: cannotHoldRefusal(cannotHold) }
+      if (wordsGoAsAMessage && cannotHold) return { error: cannotHoldRefusal(cannotHold) }
     }
     const outcome: AnswerOutcome = agent
       ? await agent.answer(tab, askId ?? agent.askNow(tab)?.id, reply, s)
