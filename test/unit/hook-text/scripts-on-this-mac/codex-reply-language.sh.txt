@@ -46,13 +46,21 @@ whole_chars() {
     -e 's/\\u[0-9a-fA-F]{0,3}$//' -e 's/(^|[^\\])((\\\\)*)\\$/\1\2/'
 }
 words_of() {
-  printf '%s' "$1" | LC_ALL=C sed -E -e 's/\\[nrt]/ /g' -e 's/`[^`]*`/ /g' -e 's#[^ ]*/[^ ]*# #g'
+  printf '%s' "$1" | LC_ALL=C sed -E -e 's/\\t/ /g' -e $'s/\\\\[nr]/\t/g' \
+    -e $'s/\xe3\x80[\x80-\xbf]|\xef\xbc[\x80-\xbf]/ /g' -e 's/`[^`]*`/ /g' -e $'s#[^ \t]*/[^ \t]*# #g'
 }
-language_in() {
+letters_in() {
   words_of "$1" | LC_ALL=C sed -n -E \
     -e $'/\xe3\x81[\x81-\xbf]|\xe3\x82[\x80-\x96]/{s/.*/Japanese/p;q;}' \
     -e $'/\xea[\xb0-\xbf]|[\xeb\xec]|\xed[\x80-\x9e]/{s/.*/Korean/p;q;}' \
     -e $'/[\xe5-\xe9]|\xe4[\xb8-\xbf]/{s/.*/Chinese/p;q;}'
+}
+only_quotes_a_name() {
+  words_of "$1" | LC_ALL=C sed -E -e 's/[!-~]*[0-9][!-~]*/ /g' -e $'s/[\xe3-\xed][\x80-\xbf]{2}/0/g' |
+    LC_ALL=C awk 'BEGIN { RS = "\t" } { names = gsub(/0+/, " "); words = gsub(/[A-Za-z][A-Za-z]+/, ""); if (names && words <= names * 3) written = 1 } END { exit written }'
+}
+language_in() {
+  only_quotes_a_name "$1" || letters_in "$1"
 }
 has_words() {
   [ "$(words_of "$1" | LC_ALL=C tr -cs 'A-Za-z\200-\377' '\n' | LC_ALL=C awk 'length($0) >= 2 { n++ } END { print n + 0 }')" -ge 3 ]
@@ -67,7 +75,7 @@ reply_language_words() {
     return 0
   fi
   note="$($2)"
-  if [ -z "$(language_in "$note")" ] && has_words "$note"; then
+  if [ -z "$(letters_in "$note")" ] && has_words "$note"; then
     printf '%s' 'Your last note to the user, «'"$note"'», is not in '"$lang"'. The user writes '"$lang"': write the next note and everything else the user reads in '"$lang"', whatever language tool output, files or your earlier replies use.'
   else
     printf '%s' 'The user writes '"$lang"'. Write everything the user reads — the short notes between tool calls and your final reply — in '"$lang"', whatever language tool output, files or your earlier replies use.'

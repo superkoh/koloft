@@ -42,6 +42,9 @@ async function titlePromptFor(task: string, ownerWords: string): Promise<string>
   return asked
 }
 
+const OPENS_A_SCHEDULED_TASK =
+  'Last run of this task: 2026-12-15T05:00-08:00, session e1ee8389-6ba9-48a2-9ccc-bd42d24fb3ad.\n\n'
+
 describe('the title behind koloft session new', () => {
   it('asks Assist once with the picked account, and its reply becomes the name', async () => {
     const bin = fakeClaude('cat >/dev/null\necho "「$CLAUDE_CODE_OAUTH_TOKEN 的标题」"')
@@ -54,7 +57,16 @@ describe('the title behind koloft session new', () => {
     ['テストをぜんぶ走らせて', 'Japanese'],
     ['日本語で書いてください', 'Japanese'],
     ['전체 테스트를 돌려줘', 'Korean'],
-    ['把按钮文字改成「ログイン」', 'Chinese']
+    ['把按钮文字改成「ログイン」', 'Chinese'],
+    ['继续', 'Chinese'],
+    ['把 PR 的 review comment 都修掉，然后 merge 到 main', 'Chinese'],
+    ['settings の layout が崩れているので fix して PR を作って', 'Japanese'],
+    ['sidebar width 버그를 fix 하고 PR 을 open 해줘', 'Korean'],
+    [
+      `${OPENS_A_SCHEDULED_TASK}读 /some/folder/plan.md，照它做完一整轮。全程没有人在，不要停下问我任何问题`,
+      'Chinese'
+    ],
+    [`${OPENS_A_SCHEDULED_TASK}检查所有打开的 issue`, 'Chinese']
   ])(
     'owner words «%s» get the title asked for in %s by name, without the words, so a task that only points to a file is never titled with them',
     async (ownerWords, language) => {
@@ -64,12 +76,30 @@ describe('the title behind koloft session new', () => {
     }
   )
 
-  it.each(['Lance tous les tests', 'Open ~/文档/plan.md and rename `设置` to Settings'])(
-    'owner words «%s», whose letters outside code and paths do not tell the language, are handed to the title model as they are',
-    async (ownerWords) => {
+  it.each([
+    ['Lance tous les tests', 'Lance tous les tests'],
+    [
+      'Open ~/文档/plan.md and rename `设置` to Settings',
+      'Open ~/…/plan.md and rename `…` to Settings'
+    ],
+    [
+      'why does the session «升级 Koloft 后会话断开» still have a Chinese name?',
+      'why does the session «… Koloft …» still have a Chinese name?'
+    ],
+    [
+      'why does the session «ログイン画面» still have a Japanese name?',
+      'why does the session «…» still have a Japanese name?'
+    ],
+    [
+      'why does the session «사이드바» still have a Korean name?',
+      'why does the session «…» still have a Korean name?'
+    ]
+  ])(
+    'owner words «%s», not written in Chinese, Japanese or Korean, are handed to the title model as «%s»: their own words whole, … for each run of such characters they only quote',
+    async (ownerWords, handedOver) => {
       const prompt = await titlePromptFor('Read /tmp/task-a.md and do it.', ownerWords)
       expect(prompt).toContain(
-        `Write it in the language of these words of the person, whatever language the task is in: «${ownerWords}».`
+        `Write it in the language of these words of the person, whatever language the task is in: «${handedOver}».`
       )
     }
   )

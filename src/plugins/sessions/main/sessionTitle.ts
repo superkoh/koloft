@@ -7,21 +7,34 @@ const TASK_MAX_CHARS_SENT_FOR_A_TITLE = 4000
 
 export const TITLE_SYSTEM = 'You write short titles.'
 
+const FULL_WIDTH_PUNCTUATION = /[\u3000-\u303f\uff00-\uff3f]/g
 const CODE_AND_PATHS = /`[^`]*`|\S*\/\S*/g
 const LANGUAGE_THE_LETTERS_TELL: [RegExp, string][] = [
   [/\p{Script=Hiragana}/u, 'Japanese'],
   [/\p{Script=Hangul}/u, 'Korean'],
   [/\p{Script=Han}/u, 'Chinese']
 ]
+const QUOTED_NAME = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu
+const WORD_WITH_A_DIGIT = /[!-~]*[0-9][!-~]*/g
+const LATIN_WORD = /[A-Za-z]{2,}/g
+const LATIN_WORDS_THAT_OUTWEIGH_ONE_QUOTED_NAME = 3
+
+function onlyQuotesAName(line: string): boolean {
+  const names = line.match(QUOTED_NAME)?.length ?? 0
+  const latin = line.replace(WORD_WITH_A_DIGIT, ' ').match(LATIN_WORD)?.length ?? 0
+  return names === 0 || latin > names * LATIN_WORDS_THAT_OUTWEIGH_ONE_QUOTED_NAME
+}
 
 // ADR-0031
 function languageLine(ownerWords: string | undefined): string {
   if (!ownerWords) return 'Write it in the language of the task. '
-  const words = ownerWords.replace(CODE_AND_PATHS, ' ')
-  const language = LANGUAGE_THE_LETTERS_TELL.find(([letters]) => letters.test(words))?.[1]
+  const words = ownerWords.replace(FULL_WIDTH_PUNCTUATION, ' ').replace(CODE_AND_PATHS, ' ')
+  const language = words.split('\n').every(onlyQuotesAName)
+    ? undefined
+    : LANGUAGE_THE_LETTERS_TELL.find(([letters]) => letters.test(words))?.[1]
   return language
     ? `Write it in ${language}, whatever language the task is in. `
-    : `Write it in the language of these words of the person, whatever language the task is in: «${ownerWords}». `
+    : `Write it in the language of these words of the person, whatever language the task is in: «${ownerWords.replace(QUOTED_NAME, '…')}». `
 }
 
 const titleInstructions = (ownerWords: string | undefined): string =>
