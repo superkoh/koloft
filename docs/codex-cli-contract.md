@@ -7665,6 +7665,11 @@ the real TUI in a Python pty. One run of each unless counted.
   `Bearer <token>` (the token whose SHA-256 was given) answered `initialize`. `ps -o args`
   shows the hash, never the token. With `RUST_LOG=debug` (0.9 MB of log for a turn and a
   background command) the log held neither the token nor its hash.
+- **`FORCE_COLOR` or `CLICOLOR_FORCE` colours that line, also into a file.** 2026-12-23,
+  0.177.3 on macOS, stderr to a file: with `FORCE_COLOR=1` or `CLICOLOR_FORCE=1` in the
+  environment (`NO_COLOR=1` beside it changes nothing) it reads
+  `ESC[2mlistening on:ESC[0m ESC[32mws://127.0.0.1:<port>ESC[0m`; with neither,
+  `FORCE_COLOR=0`, `CLICOLOR=1` or `COLORTERM=truecolor` it is plain.
 - **The same flags do nothing on `unix://`.** 0.179.0, `--listen unix://<path>` with
   `--ws-auth capability-token --ws-token-sha256 <hex>`: a client with no header and one
   with a wrong token were both answered.

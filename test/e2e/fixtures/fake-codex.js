@@ -1349,8 +1349,13 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       }
       process.on('SIGTERM', endWithItsCommands)
       process.on('SIGHUP', endWithItsCommands)
+      // CODEX§47
+      const coloursItsLog = [process.env.FORCE_COLOR, process.env.CLICOLOR_FORCE].includes('1')
+      const inColour = (code, text) => (coloursItsLog ? `\x1b[${code}m${text}\x1b[0m` : text)
       server.listen(0, '127.0.0.1', () =>
-        console.error(`listening on: ws://127.0.0.1:${server.address().port}`)
+        console.error(
+          `${inColour(2, 'listening on:')} ${inColour(32, `ws://127.0.0.1:${server.address().port}`)}`
+        )
       )
     } else {
       const requested = listen.replace(/^unix:\/\//, '')

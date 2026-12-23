@@ -7,6 +7,7 @@ import http from 'http'
 import os from 'os'
 import path from 'path'
 import type { Duplex } from 'stream'
+import { stripVTControlCharacters } from 'util'
 import WebSocket, { WebSocketServer } from 'ws'
 import { BROWSER_TAB_ENV } from '@shared/browserTabEnv'
 import { SHORT_TMP_DIR, ownedByThisRun, pidAlive } from '../../../main/leftovers'
@@ -518,7 +519,7 @@ class ListeningCodexServer implements CodexUpstream {
     while (port === undefined) {
       if (this.exited) throw new CodexServerExited('Codex app-server exited as it started')
       const said = await fs.readFile(logFile, 'utf8').catch(() => '')
-      const found = LISTENING_LINE.exec(said)
+      const found = LISTENING_LINE.exec(stripVTControlCharacters(said))
       if (found) port = Number(found[1])
       else if (Date.now() > deadline) {
         signal(-pid, 'SIGKILL')
