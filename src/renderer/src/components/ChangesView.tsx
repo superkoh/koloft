@@ -73,6 +73,14 @@ export interface ChangesViewProps {
   onScrollRequest: (rel: string) => void
   commentTo: CommentTarget
   streamRef: RefObject<HTMLDivElement | null>
+  lastRead: RefObject<ChangesRead | null>
+}
+
+export interface ChangesRead {
+  root: string
+  agg: Record<string, DiffSection>
+  perFile: Record<string, DiffSection>
+  load: LoadState
 }
 
 const MSG = CHANGES_MSG
@@ -141,17 +149,19 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     onContextMenu,
     onScrollRequest,
     commentTo,
-    streamRef
+    streamRef,
+    lastRead
   } = props
 
-  const [agg, setAgg] = useState<Record<string, DiffSection>>({})
-  const [perFile, setPerFile] = useState<Record<string, DiffSection>>({})
+  const readBefore = lastRead.current?.root === root ? lastRead.current : null
+  const [agg, setAgg] = useState<Record<string, DiffSection>>(readBefore?.agg ?? {})
+  const [perFile, setPerFile] = useState<Record<string, DiffSection>>(readBefore?.perFile ?? {})
   const [expanded, setExpanded] = useState<Record<string, string>>({})
   const [expandCut, setExpandCut] = useState<Record<string, boolean>>({})
   const [opened, setOpened] = useState<Record<string, boolean>>({})
   const [blockView, setBlockView] = useState<Record<string, 'diff' | 'source'>>({})
   const [seen, setSeen] = useState<Record<string, true>>({})
-  const [load, setLoad] = useState<LoadState>(IDLE_LOAD)
+  const [load, setLoad] = useState<LoadState>(readBefore?.load ?? IDLE_LOAD)
   const [retryNonce, setRetryNonce] = useState(0)
   const [current, setCurrent] = useState<string | null>(null)
 
@@ -189,7 +199,12 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     setCurrent(null)
     setLoad(IDLE_LOAD)
   }, [])
-  useEffect(() => resetStream(), [root, resetStream])
+  const rootShown = useRef(root)
+  useEffect(() => {
+    if (rootShown.current === root) return
+    rootShown.current = root
+    resetStream()
+  }, [root, resetStream])
   useEffect(() => {
     if (baseUnresolved(base)) resetStream()
   }, [base, resetStream])
@@ -266,7 +281,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
       const listNotYetAskedForThem = unlisted.some((p) => !askedToList.current.has(p))
       askedToList.current = new Set(unlisted)
       if (listNotYetAskedForThem) onReread()
-      setLoad({
+      const read: LoadState = {
         done: true,
         failed: false,
         truncated,
@@ -274,13 +289,15 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         files: secs.length,
         pending: mine !== seq.current,
         backfill: wanted.length > 0
-      })
+      }
+      setLoad(read)
 
       const acc: Record<string, DiffSection> = {}
       for (const p of wanted) {
         const keep = perFileRef.current[p]
         if (keep) acc[p] = keep
       }
+      lastRead.current = { root, agg: map, perFile: acc, load: { ...read, pending: true } }
       for (let i = 0; i < wanted.length; i += FETCH_CHUNK) {
         const slice = wanted.slice(i, i + FETCH_CHUNK)
         const got = await Promise.all(
@@ -325,7 +342,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         })
       }
     })()
-  }, [active, root, base, refreshNonce, retryNonce, git, numstat])
+  }, [active, root, base, refreshNonce, retryNonce, git, numstat, lastRead])
   useEffect(
     () => () => {
       newestShown.current = ++seq.current
