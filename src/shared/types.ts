@@ -1462,6 +1462,7 @@ export interface CronJob {
   enabled: boolean
   createdAt: number
   waitFrom?: number
+  leftTheList?: true
   history: HistoryLine[]
 }
 

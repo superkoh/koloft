@@ -29,12 +29,11 @@ import {
 } from '@shared/schedule'
 import {
   askOnlyWhatTheOwnerMustDecide,
-  hasLeftTheList,
   holdsTheNextRun,
   lastRunLine,
-  liveRunsOf,
   oncePassed,
   openRunOf,
+  ranOnceItWasDue,
   sessionsItStartedStillOpen,
   stillWaitingOn,
   runsStillWaitingOnWorkTheyLeft
@@ -952,7 +951,9 @@ export class CronRunner {
     const run = this.live.get(tabId)
     if (!run) return
     run.sessionId = sessionId
-    const endpoint = this.byId(run.jobId)?.model && this.d.endpointAccountWithModelOf(tabId)
+    const job = this.byId(run.jobId)
+    if (job && ranOnceItWasDue(job, run)) job.leftTheList = true
+    const endpoint = job?.model && this.d.endpointAccountWithModelOf(tabId)
     if (endpoint) run.note = `model set by the endpoint account ${endpoint}`
     // CC§1
     if (run.state === 'launching') {
@@ -1487,6 +1488,7 @@ export class CronRunner {
       if (!line && !isRunFolderOf(slugOf(job.name), name)) continue
       if (line && left.sessionId && !line.sessionId) {
         line.sessionId = left.sessionId
+        if (ranOnceItWasDue(job, line)) job.leftTheList = true
         this.saveJobs()
         this.push()
       }
@@ -1592,6 +1594,7 @@ export class CronRunner {
       delete existing.effort
       delete existing.autoClose
       delete existing.waitFrom
+      if (schedule.kind !== 'once' || newOnceTime) delete existing.leftTheList
       Object.assign(existing, c, {
         workspacePath: input.workspacePath,
         schedule,
@@ -1701,8 +1704,7 @@ export class CronRunner {
   private refreshFolders(): void {
     const round = ++this.foldersRound
     const next: Record<string, number> = {}
-    const live = [...this.live.values()]
-    const listed = this.jobs.filter((job) => !hasLeftTheList(job, live))
+    const listed = this.jobs.filter((job) => !job.leftTheList)
     let pending = listed.length
     let counting = true
     const settled = (): void => {

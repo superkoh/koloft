@@ -1,6 +1,6 @@
 import path from 'path'
 import { isValidSchedule } from '@shared/schedule'
-import { HIST_WORDS } from '@shared/cronHistory'
+import { HIST_WORDS, ranOnceItWasDue } from '@shared/cronHistory'
 import { cronBackend, hasWordChar, isValidModelName, NEW_JOB_PERMISSION } from '@shared/cronNames'
 import { isValidWorktreeName } from '@shared/worktreeName'
 import { isAbsoluteOnHost } from '@shared/remoteKey'
@@ -154,6 +154,8 @@ export function sanitizeCron(
       Number.isFinite(item.waitFrom)
     )
       job.waitFrom = item.waitFrom
+    if (item.leftTheList === true || job.history.some((h) => ranOnceItWasDue(job, h)))
+      job.leftTheList = true
     if (item.backend !== undefined) job.backend = String(item.backend)
     if (!cronBackend(job)) {
       job.enabled = false

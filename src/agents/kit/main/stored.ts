@@ -3,7 +3,7 @@ import { hostOf, isRemoteKey } from '@shared/remoteKey'
 import { runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import type { SessionBackend } from '@core/agent/sessionBackends'
 import type { AgentAsks } from '@core/agent/ask'
-import type { HistoryEntry, StoredRun, StoredSessions } from './storedSessions'
+import { hostOfKey, type HistoryEntry, type StoredRun, type StoredSessions } from './storedSessions'
 import { planResume, ResumeRefused, type ResumeProbes } from '../../../main/resumePlan'
 import { errorText } from '@core/errorText'
 import { rowsKeptInMemory } from './rowsKeptInMemory'
@@ -54,6 +54,9 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     },
     resumePlan: async (key): Promise<ResumePlan> => {
       if (await own.runningElsewhere(key)) return { action: 'unavailable', reason: 'running' }
+      const host = hostOfKey(key)
+      if (host && !sessions.findRow(key) && !(await sessions.relistMachine(host)))
+        return { action: 'unavailable', reason: 'unreachable' }
       const row = sessions.findRow(key)
       const onMachine = !!row && isRemoteKey(row.cwd)
       const probes = onMachine ? machineProbes?.(row.cwd) : resumeProbes

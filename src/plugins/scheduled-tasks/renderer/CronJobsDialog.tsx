@@ -23,7 +23,6 @@ import {
 } from '@shared/sessionBackend'
 import { describeSchedule, describeWhen, isStepKind, nextRun, stepMs } from '@shared/schedule'
 import {
-  hasLeftTheList,
   histEnd,
   histFolder,
   histText,
@@ -146,7 +145,7 @@ export function CronJobsDialog({
   const settings = useStore((s) => s.settings)
 
   const jobs = cron.jobs
-    .filter((j) => j.workspacePath === wsPath && !hasLeftTheList(j, cron.live))
+    .filter((j) => j.workspacePath === wsPath && !j.leftTheList)
     .slice()
     .sort((a, b) => a.createdAt - b.createdAt)
 
@@ -162,7 +161,9 @@ export function CronJobsDialog({
   const [view, setView] = useState<View>('jobs')
   const [historyOf, setHistoryOf] = useState<{ wsPath?: string; jobId?: string }>({})
   const [confirmAt, setConfirmAt] = useState<string | null>(null)
-  const [form, setForm] = useState<{ mode: 'new' } | { mode: 'edit'; id: string } | null>(null)
+  const [form, setForm] = useState<
+    { mode: 'new' } | { mode: 'edit'; id: string; wsPath: string } | null
+  >(null)
   const [fields, setFields] = useState<JobFields>(emptyFields())
   const [touched, setTouched] = useState(false)
   const [autoCloseBeforeAfter, setAutoCloseBeforeAfter] = useState<boolean | null>(null)
@@ -175,7 +176,7 @@ export function CronJobsDialog({
   const efforts = modelChoices.effortsOf(fields.model || undefined)
   const nameRef = useRef<HTMLInputElement>(null)
   const editing = form?.mode === 'edit' ? cron.jobs.find((j) => j.id === form.id) : undefined
-  const formWs = editing?.workspacePath ?? wsPath
+  const formWs = form?.mode === 'edit' ? form.wsPath : wsPath
   const isGit = useStore(
     (s) => s.workspaceRows.find((w) => w.workspace.path === formWs)?.workspace.isGit === true
   )
@@ -257,7 +258,7 @@ export function CronJobsDialog({
     setTouched(false)
     setServerErrors([])
     setAutoCloseBeforeAfter(null)
-    setForm({ mode: 'edit', id: job.id })
+    setForm({ mode: 'edit', id: job.id, wsPath: job.workspacePath })
   }
 
   const editStillAsked = useRef(editAtOnce)
@@ -789,7 +790,7 @@ export function CronJobsDialog({
             {r.folder && <span className="hist-folder">{` · ${r.folder}`}</span>}
           </div>
         </div>
-        {hasLeftTheList(r.job, cron.live) && (
+        {r.job.leftTheList && (
           <div className="hist-acts" onClick={(e) => e.stopPropagation()}>
             {jobActs(
               r.job,
@@ -811,29 +812,28 @@ export function CronJobsDialog({
 
   const renderHistory = (): JSX.Element => {
     const now = new Date()
-    const inWorkspace = cron.jobs.filter(
-      (j) => !historyOf.wsPath || j.workspacePath === historyOf.wsPath
-    )
-    const rows = inWorkspace
-      .filter((j) => !historyOf.jobId || j.id === historyOf.jobId)
-      .map((j) => rowsOf(j, now))
+    const workspaces = [...new Set([wsPath, ...cron.jobs.map((j) => j.workspacePath)])]
+    const ofWs = workspaces.find((ws) => ws === historyOf.wsPath)
+    const inWorkspace = cron.jobs.filter((j) => !ofWs || j.workspacePath === ofWs)
+    const ofJob = inWorkspace.find((j) => j.id === historyOf.jobId)
+    const rows = (ofJob ? [ofJob] : inWorkspace).map((j) => rowsOf(j, now))
     const newestFirst = (a: RunRow, b: RunRow): number => b.at - a.at
     const shown = [
       ...rows.flatMap((r) => r.open).sort(newestFirst),
       ...rows.flatMap((r) => r.past).sort(newestFirst)
     ]
     const jobLabel = (j: CronJob): string =>
-      historyOf.wsPath ? j.name : `${j.name} · ${scopeName(j.workspacePath)}`
+      ofWs ? j.name : `${j.name} · ${scopeName(j.workspacePath)}`
     return (
       <div className="hist">
         <div className="inline">
           <select
             aria-label="Workspace"
-            value={historyOf.wsPath ?? ''}
+            value={ofWs ?? ''}
             onChange={(e) => setHistoryOf({ wsPath: e.target.value || undefined })}
           >
             <option value="">All workspaces</option>
-            {[...new Set([wsPath, ...cron.jobs.map((j) => j.workspacePath)])].map((ws) => (
+            {workspaces.map((ws) => (
               <option key={ws} value={ws}>
                 {scopeName(ws)}
               </option>
@@ -841,8 +841,8 @@ export function CronJobsDialog({
           </select>
           <select
             aria-label="Job"
-            value={historyOf.jobId ?? ''}
-            onChange={(e) => setHistoryOf({ ...historyOf, jobId: e.target.value || undefined })}
+            value={ofJob?.id ?? ''}
+            onChange={(e) => setHistoryOf({ wsPath: ofWs, jobId: e.target.value || undefined })}
           >
             <option value="">All jobs</option>
             {inWorkspace.map((j) => (
