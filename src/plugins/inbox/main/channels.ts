@@ -6,6 +6,8 @@ import { CHANNELS } from '../shared/ipc'
 export interface Cards {
   snapshot(): InboxSnapshot
   press(cardId: string, actionId: string, answers: InboxAnswers): void
+  startIn(cardId: string, workspace: string, ticked: boolean): void
+  cancelWhere(cardId: string): void
   retry(cardId: string): void
   dismiss(cardId: string): void
   clearNotes(): void
@@ -35,6 +37,16 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
       if (typeof action === 'string' && answers && typeof answers === 'object')
         cards.press(id, action, answers as InboxAnswers)
     })
+  )
+  ipc.on(
+    CHANNELS.startIn,
+    onCard((id, workspace, ticked) => {
+      if (typeof workspace === 'string') cards.startIn(id, workspace, ticked === true)
+    })
+  )
+  ipc.on(
+    CHANNELS.cancelWhere,
+    onCard((id) => cards.cancelWhere(id))
   )
   ipc.on(
     CHANNELS.retry,
