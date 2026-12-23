@@ -1,5 +1,3 @@
-import { codexStatusReportPage } from './statusReport'
-
 const CODEX_COMPOSER_MARK = '›'
 // CODEX§21
 const WHAT_AN_EMPTY_COMPOSER_SHOWS = 'Ask Codex to do anything'
@@ -23,15 +21,12 @@ export function codexRefusedTheCommandLeftInItsComposer(lines: string[], typed: 
   return withoutWrapsOrSpaces.startsWith(`•Unrecognizedcommand'${name}'`)
 }
 
-const CODEX_PANEL_KEY_HINT = /\b(esc (back|cancel|close|exit)|q close)\b/
+const CODEX_PANEL_KEY_HINT = /^\s*←\/?→|\b(esc (back|cancel|close|exit)|q close)\b/
 
 // CODEX§21
 export function codexShowsAPanel(lines: string[]): true | undefined {
   const lastMarkedRow = lines.findLastIndex((line) => line.startsWith(CODEX_COMPOSER_MARK))
-  const namesItsClosingKey = lines
-    .slice(lastMarkedRow + 1)
-    .some((line) => CODEX_PANEL_KEY_HINT.test(line))
-  return namesItsClosingKey || !!codexStatusReportPage(lines) || undefined
+  return lines.slice(lastMarkedRow + 1).some((line) => CODEX_PANEL_KEY_HINT.test(line)) || undefined
 }
 
 export function codexShowsAPanelOnItsScreen(

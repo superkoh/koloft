@@ -76,7 +76,7 @@ export interface InputBoxKeys {
 
 export interface ReportPage {
   title: string
-  fields: ReadonlyMap<string, string>
+  rowsByField: ReadonlyMap<string, string>
   cutOffByTheWindow: boolean
 }
 

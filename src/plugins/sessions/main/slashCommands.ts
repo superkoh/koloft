@@ -7,7 +7,7 @@ import { sleep } from '@core/sleep'
 import { A_COMMAND_WITH_ITS_CHOICE_AFTER_IT, agentManifest } from '@core/agent/registry'
 import { ESC } from '@shared/lineEditKeys'
 import { errorText } from '@core/errorText'
-import { withoutBlankEdges } from './messageText'
+import { codeBlock, withoutBlankEdges } from './messageText'
 
 export const WAITS_FOR_IDLE_MS = 10 * 60_000
 export const NOTHING_CAME_BACK_MS = 8000
@@ -23,7 +23,7 @@ const ESC_PRESSES_AT_MOST = 3
 export const SCREEN_SHOWS_THE_OUTPUT_MS = 1200
 export const AN_ENTER_LANDS_WITHIN_MS = 2000
 // CODEX§21
-export const A_PAGE_TURNS_WITHIN_MS = 3000
+const A_PAGE_TURNS_WITHIN_MS = 3000
 const A_TURNING_PAGE_IS_READ_EVERY_MS = 100
 
 export interface SlashTarget {
@@ -80,7 +80,7 @@ interface Pending {
   outputs: CommandOutput[]
   worked: boolean
   turnEnded: boolean
-  readAReport: boolean
+  report?: 'being read' | 'read'
   reply?: string
   newKey?: string
   pressedEsc: boolean
@@ -106,19 +106,20 @@ const SCREEN_LINES_IN_A_RESULT = 40
 
 const withoutSpaces = (text: string): string => text.replace(/\s/g, '')
 
-const codeBlock = (lines: string[]): string => `\`\`\`\n${lines.join('\n')}\n\`\`\``
-
 const screenBlock = (shown: string[]): string => codeBlock(shown.slice(-SCREEN_LINES_IN_A_RESULT))
 
 const holdTheSameFields = (a: ReportPage, b: ReportPage): boolean =>
-  a.fields.size === b.fields.size && [...a.fields.keys()].every((label) => b.fields.has(label))
-
-function joinedPages(pages: ReportPage[]): string {
-  const fields = new Map(pages.flatMap((page) => [...page.fields]))
-  return codeBlock([pages[0].title, '', ...fields.values()])
-}
+  a.rowsByField.size === b.rowsByField.size &&
+  [...a.rowsByField.keys()].every((field) => b.rowsByField.has(field))
 
 const MAYBE_NOT_ALL_OF_IT = 'Koloft may not have read every page of it in full.'
+
+function joinedPages(pages: ReportPage[], readEveryPage: boolean): string {
+  const rowsByField = new Map(pages.flatMap((page) => [...page.rowsByField]))
+  const report = codeBlock([pages[0].title, '', ...rowsByField.values()])
+  const readAllOfIt = readEveryPage && !pages.some((page) => page.cutOffByTheWindow)
+  return readAllOfIt ? report : `${report}\n${MAYBE_NOT_ALL_OF_IT}`
+}
 
 // CODEX§21
 function screenShot(lines: string[] | undefined): string | undefined {
@@ -141,7 +142,7 @@ function resultOf(
   const said = details.length && !p.worked ? details : printed
   const body: string[] = []
   if (p.newKey) body.push(`It is a new conversation now, with the id ${p.newKey}.`)
-  if (p.reply && !p.target.overseer && !p.readAReport) body.push(p.reply)
+  if (p.reply && !p.target.overseer && !p.report) body.push(p.reply)
   else if (said.length) body.push(said.join('\n\n'))
   if (!body.length && p.reply) return undefined
   if (!body.length && p.worked) body.push('Done.')
@@ -197,7 +198,7 @@ export class SlashCommands {
         if (panel) return false
         const screenNeeded =
           this.d.ownerHasUnsentWords(tab) || !this.itsTranscriptHoldsWhatItPrints(tab)
-        const lines = screenNeeded ? await this.d.screen(tab).catch(() => undefined) : undefined
+        const lines = screenNeeded ? await this.screenOf(tab) : undefined
         ownersWords = !!lines && this.holdsTheOwnersUnsentWords(tab, lines)
         if (ownersWords) return false
         const before = this.itsTranscriptHoldsWhatItPrints(tab) ? undefined : lines
@@ -247,7 +248,6 @@ export class SlashCommands {
       outputs: [],
       worked: false,
       turnEnded: false,
-      readAReport: false,
       pressedEsc: false,
       timers: []
     }
@@ -261,6 +261,10 @@ export class SlashCommands {
   private unanswered(tab: string, p: Pending): boolean {
     const switchedConversation = !!p.newKey && p.keyBefore !== undefined
     return this.pending.get(tab) === p && !p.outputs.length && !p.worked && !switchedConversation
+  }
+
+  private screenOf(tab: string): Promise<string[] | undefined> {
+    return this.d.screen(tab).catch(() => undefined)
   }
 
   private manifestOf(tab: string): AgentManifest | undefined {
@@ -281,7 +285,7 @@ export class SlashCommands {
   private checkTheEnterLanded(tab: string, p: Pending): void {
     const enterAgainIfStillTyped = async (): Promise<void> => {
       if (!this.unanswered(tab, p)) return
-      const lines = await this.d.screen(tab).catch(() => undefined)
+      const lines = await this.screenOf(tab)
       if (!lines || !this.unanswered(tab, p)) return
       const anotherEnterRunsIt =
         this.stillInTheBox(tab, p.text, lines) &&
@@ -307,17 +311,21 @@ export class SlashCommands {
   private async readTheScreen(tab: string, p: Pending, nothingCameBack: boolean): Promise<void> {
     const quiet = (): boolean => this.unanswered(tab, p) && this.noTurnRuns(tab)
     const report = this.manifestOf(tab)?.reportInPages
-    const aReportMayWait = (): boolean =>
-      !!report && this.pending.get(tab) === p && !p.outputs.length
-    if (!quiet() && !aReportMayWait()) return
-    const lines = await this.d.screen(tab).catch(() => undefined)
+    const aReportOnScreenIsItsAnswer = (): boolean =>
+      quiet() ||
+      (!!report &&
+        this.pending.get(tab) === p &&
+        !p.outputs.length &&
+        !this.d.ownerPressedAKeySince(tab, p.typedAt))
+    if (!aReportOnScreenIsItsAnswer()) return
+    const lines = await this.screenOf(tab)
     const shown = withoutBlankEdges(lines ?? [])
     const refused = !!this.manifestOf(tab)?.pureFunctions.refusedTheCommandLeftInItsBox(
       shown,
       p.text
     )
     const firstPage = report?.pageOn(shown)
-    if (report && firstPage && aReportMayWait())
+    if (report && firstPage && aReportOnScreenIsItsAnswer())
       return this.readEveryPage(tab, p, report, firstPage)
     if (!quiet()) return
     const output =
@@ -345,30 +353,22 @@ export class SlashCommands {
     report: ReportInPages,
     firstPage: ReportPage
   ): Promise<void> {
-    const printed: CommandOutput = { kind: 'printed', text: joinedPages([firstPage]) }
-    p.outputs.push(printed)
-    p.readAReport = true
-    const turnThePage = (): Promise<boolean> => this.press(tab, p, [report.nextPageKey])
     const pages = [firstPage]
-    let backAtAPageItRead = false
-    while (!backAtAPageItRead && (await turnThePage())) {
+    const printed: CommandOutput = { kind: 'printed', text: joinedPages(pages, false) }
+    p.outputs.push(printed)
+    p.report = 'being read'
+    while (await this.press(tab, p, [report.nextPageKey])) {
       const page = await this.pageAfter(tab, report, pages[pages.length - 1])
       if (!page) break
-      backAtAPageItRead = pages.some((read) => holdTheSameFields(read, page))
+      const backAtAPageItRead = pages.some((read) => holdTheSameFields(read, page))
       if (!backAtAPageItRead) pages.push(page)
-      printed.text = joinedPages(pages)
+      printed.text = joinedPages(pages, backAtAPageItRead)
+      if (backAtAPageItRead) break
     }
-    if (!backAtAPageItRead || pages.some((page) => page.cutOffByTheWindow))
-      printed.text += `\n${MAYBE_NOT_ALL_OF_IT}`
-    const lines = await this.d.screen(tab).catch(() => undefined)
-    const stillOpen = !!lines && !!report.pageOn(lines)
-    await this.press(
-      tab,
-      p,
-      [report.closeKey],
-      undefined,
-      () => !stillOpen && this.koloftReachedTheTabSince(tab, p)
-    )
+    const lines = await this.screenOf(tab)
+    const stillOpen = lines ? !!report.pageOn(lines) : !this.koloftReachedTheTabSince(tab, p)
+    if (stillOpen) await this.press(tab, p, [report.closeKey])
+    p.report = 'read'
     if (this.pending.get(tab) === p) this.settleSoon(tab, p)
   }
 
@@ -381,7 +381,7 @@ export class SlashCommands {
     let lastLook: ReportPage | undefined
     while (Date.now() < until) {
       await sleep(A_TURNING_PAGE_IS_READ_EVERY_MS)
-      const lines = await this.d.screen(tab).catch(() => undefined)
+      const lines = await this.screenOf(tab)
       const page = lines && report.pageOn(lines)
       const drawnInFull = !!page && !!lastLook && holdTheSameFields(page, lastLook)
       if (drawnInFull && !holdTheSameFields(page, before)) return page
@@ -454,7 +454,8 @@ export class SlashCommands {
   private settleSoon(tab: string, p: Pending, ms = MORE_OUTPUT_SETTLES_MS): void {
     clearTimeout(p.settle)
     p.settle = setTimeout(() => {
-      if (this.pending.get(tab) === p && !p.mirrorPull && this.noTurnRuns(tab)) this.finish(tab)
+      const allRead = !p.mirrorPull && p.report !== 'being read'
+      if (this.pending.get(tab) === p && allRead && this.noTurnRuns(tab)) this.finish(tab)
     }, ms)
   }
 
@@ -530,8 +531,7 @@ export class SlashCommands {
     const p = this.take(tab)
     if (!p) return
     const readable = p.outputs.length > 0 || p.worked || !!p.reply || !!p.newKey
-    const screen =
-      readable || p.screen ? Promise.resolve(p.screen) : this.d.screen(tab).catch(() => undefined)
+    const screen = readable || p.screen ? Promise.resolve(p.screen) : this.screenOf(tab)
     void screen.then((lines) => {
       const result = resultOf(p, lines)
       if (result) p.to.result(result)

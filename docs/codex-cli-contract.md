@@ -5445,6 +5445,9 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
     and no `Token usage`; Session also has `Account` and `ChatGPT workspace`; the hint adds
     `u usage settings`. The limits stood in the first draw, and nothing on the page changed
     in the 2–4 s after it, also with a usage endpoint that answered 2 s late.
+  - An account with a second limit (`additional_rate_limits` in the usage answer) gets, below
+    `Credits`, a row `Luna Reserve limit:` with no value and then `5h limit:` and `Weekly
+    limit:` again, so a label can stand twice on one page.
   - The key hint is `←/→ tabs · ↑/↓/j/k select · c copy all · esc close` from 54 columns,
     the same without the dots at 51–53, and `←→  ↑/↓/j/k  c all  esc`, which has no `esc
     close`, at 50 and below. A page taller than the window is cut off, with a `↓` at the
