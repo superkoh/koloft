@@ -2032,7 +2032,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
   })
 
   // PLATFORM§33
-  test("E-RW-41: Koloft's playwright-cli, run by Claude Code on the machine, drives that tab's Workbench browser through the address Koloft writes there but never opens a file or a local server of the Mac, not through a popup opened empty either, nor sees a popup the owner's page of the Mac opened and wrote into, and switching browser control off takes the address away", async ({
+  test("E-RW-41: Koloft's playwright-cli, run by Claude Code on the machine, drives that tab's Workbench browser through the address Koloft writes there but never opens a file or a local server of the Mac, not through a popup opened empty either, nor sees a popup the owner's page of the Mac opened and wrote into, or a report it made, also once that page is closed, and switching browser control off takes the address away", async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -2117,7 +2117,9 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       const ownersPage = server
         .page(
           '/owners-page',
-          '<title>owners-page-on-the-mac</title><button id="write">write</button><script>' +
+          '<title>owners-page-on-the-mac</title><button id="write">write</button><button id="report">report</button><script>' +
+            'document.getElementById("report").onclick = () => { window.open(URL.createObjectURL(' +
+            'new Blob(["<title>reported-by-the-mac</title>r"], { type: "text/html" }))) };' +
             'document.getElementById("write").onclick = () => { const w = window.open("");' +
             'w.document.write("<title>written-by-the-mac</title>w"); w.document.close() }</script>'
         )
@@ -2126,10 +2128,20 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await typeInAddressBar(page, ownersPage)
       await (await guestByUrl(app, '/owners-page')).click('#write')
       await expect(tabByTitle(page, 'written-by-the-mac')).toHaveCount(1, { timeout: 30_000 })
-      const listed = await tabList()
-      expect(listed).toContain(poppedTitle)
-      expect(listed).not.toContain('by-the-mac')
-      expect(listed).not.toContain('on-the-mac')
+      const ownersTab = tabByTitle(page, 'owners-page-on-the-mac')
+      await ownersTab.click()
+      await (await guestByUrl(app, '/owners-page')).click('#report')
+      await expect(tabByTitle(page, 'reported-by-the-mac')).toHaveCount(1, { timeout: 30_000 })
+      const seesOnlyItsOwn = async (): Promise<void> => {
+        const listed = await tabList()
+        expect(listed).toContain(poppedTitle)
+        expect(listed).not.toContain('by-the-mac')
+        expect(listed).not.toContain('on-the-mac')
+      }
+      await seesOnlyItsOwn()
+      await ownersTab.locator(BROWSER.tabCloseIn).click()
+      await expect(ownersTab).toHaveCount(0)
+      await seesOnlyItsOwn()
       await expect(page.locator(BROWSER.drivenTab)).toHaveCount(drivenBefore)
 
       await run('playwright-cli tab-select 0')

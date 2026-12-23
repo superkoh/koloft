@@ -1,6 +1,6 @@
 import type { BackendId } from '@shared/types'
 import { NO_USABLE_ACCOUNT, SHIM_FOUND_NO_ACCOUNT_EXIT } from '@shared/accountUsage'
-import { NEWID_FN } from '../../../main/openShimScript'
+import { KOLOFT_IS_RUNNING, NEWID_FN } from '../../../main/openShimScript'
 import { TAB_PASS_ENV } from '../../../main/tabPass'
 import { PICKED_SECRET_FILE_PREFIX } from '../../../main/pickRequests'
 
@@ -50,7 +50,7 @@ fi`
 export const PICK_ACCOUNT_FNS = `refuse() { echo "koloft: $1" >&2; exit ${SHIM_FOUND_NO_ACCOUNT_EXIT}; }
 pick_field() { printf '%s\\n' "$pjson" | sed -n 's/.*"'"$1"'":"\\([^"]*\\)".*/\\1/p'; }
 pick_account() {
-  [ -n "$KOLOFT_PICK_DIR" ] && [ -n "$KOLOFT_TAB_ID" ] && [ -n "$KOLOFT_PID" ] && kill -0 "$KOLOFT_PID" 2>/dev/null ||
+  [ -n "$KOLOFT_PICK_DIR" ] && [ -n "$KOLOFT_TAB_ID" ] && ${KOLOFT_IS_RUNNING} ||
     refuse "$1 runs here only inside a Koloft tab, on an account from Settings ▸ Accounts."
   pickid="$(newid)"
   [ -n "$pickid" ] || pickid="$$-$(date +%s)"

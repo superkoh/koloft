@@ -3,6 +3,12 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { shq } from '@shared/shellQuote'
+import {
+  LEVEL_CHANGED_EVENT,
+  LEVEL_SHOWN_SUFFIX,
+  READ_ITS_TMUX_SESSION_INTO_TM,
+  STATUS_LOG_SUFFIX
+} from './hookFiles'
 import { REMOTE_ENV_LINES } from './remote/install'
 import { REMOTE_COMPILE_CACHE } from './remote/paths'
 import { shippedNode } from './shippedFiles'
@@ -101,6 +107,22 @@ function perInstallWrapperName(): string {
   return `run-${perInstallHash()}.sh`
 }
 
+// CC§3 CC§6
+const REPORT_A_CHANGED_LEVEL_FN = `report_a_changed_level() {
+  [ -n "$2" ] || return
+  shown="$1/$2${LEVEL_SHOWN_SUFFIX}"
+  model='"model":\\{"id":"([^" ]+)"'; [[ $input =~ $model ]] || return; model="\${BASH_REMATCH[1]}"
+  level='"effort":\\{"level":"([a-z]+)"'; [[ $input =~ $level ]] || return; level="\${BASH_REMATCH[1]}"
+  before=""; [ -f "$shown" ] && read -r before < "$shown"
+  [ "$before" = "$model $level" ] && return
+  if [ "\${before% *}" = "$model" ]; then
+    session='"session_id":"([^"]+)"'; [[ $input =~ $session ]] || return; session="\${BASH_REMATCH[1]}"
+    ${READ_ITS_TMUX_SESSION_INTO_TM}
+    printf '{"tabId":"%s","event":"${LEVEL_CHANGED_EVENT}","sessionId":"%s","tmux":"%s","level":"%s","at":%s}\\n' "$2" "$session" "$tm" "$level" "$(date +%s)" >> "$1/$2${STATUS_LOG_SUFFIX}"
+  fi
+  printf '%s\\n' "$model $level" > "$shown"
+}`
+
 interface WrapperParts {
   head: string
   node: string
@@ -111,6 +133,10 @@ interface WrapperParts {
 
 function wrapperScript(p: WrapperParts): string {
   return `#!/usr/bin/env bash
+# PLATFORM§36
+IFS= read -r -t 10 input
+${REPORT_A_CHANGED_LEVEL_FN}
+report_a_changed_level "$1" "$2" 2>/dev/null
 ${p.head}
 # PLATFORM§36
 export NODE_COMPILE_CACHE=${p.cacheDir}
@@ -118,7 +144,7 @@ export NODE_COMPILE_CACHE=${p.cacheDir}
 # CC§6 PLATFORM§36
 [ -n "$COLUMNS" ] && export CCSTATUSLINE_WIDTH="$COLUMNS"
 # CC§6 PLATFORM§2 PLATFORM§36
-${p.node} ${p.bundle} --config ${p.config} <&0 &
+printf '%s' "$input" | ${p.node} ${p.bundle} --config ${p.config} &
 pid=$!
 ( sleep 10; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 & wd=$!
 wait "$pid"; rc=$?

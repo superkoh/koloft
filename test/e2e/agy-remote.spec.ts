@@ -55,6 +55,7 @@ import {
   untilTheRowHoldsANewSession,
   waitBooted,
   worktreeDialog,
+  worktreesGitMakesFromNowOn,
   wsMenuTexts,
   openMenu,
   closeMenu,
@@ -76,7 +77,6 @@ import {
   remoteDir,
   killLines,
   seedRemoteWorkspace,
-  sshCommands,
   tmuxName
 } from './helpers/remote'
 import { turnOffItsOnlyAccountRestartAndSeeWhy } from './helpers/restartNoAccount'
@@ -112,9 +112,6 @@ function setUp(env: E2EEnv): void {
   seedRemoteWorkspace(env)
   seedSettings(env, { hintsOff: true })
 }
-
-const worktreeAddsOnTheMachine = (env: E2EEnv): number =>
-  sshCommands(env).filter((c) => c.includes("'worktree' 'add'")).length
 
 const machineTranscriptOf = (env: E2EEnv, id: string): string =>
   agyTranscriptOf(env, id, path.join(machineHome(env), '.gemini'))
@@ -541,7 +538,12 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await agyReady(page)
       const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
       await agyRunsOnNeon(page, tabId!)
-      await agyStatusLineShowsTheSessionCostOnTheNextTurn(page, tabId!, machineHome(env))
+      await agyStatusLineShowsTheSessionCostOnTheNextTurn(
+        page,
+        tabId!,
+        machineHome(env),
+        machineAgyCalls(env)[0]
+      )
     } finally {
       await quitAndClose(app)
     }
@@ -578,10 +580,10 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       const { id, tree, row } = await coldRemoteAgyWorktreeRow(app, page, env, 'agy-gone')
       execFileSync('git', ['-C', remoteDir(env), 'worktree', 'remove', '--force', '--force', tree])
       expect(fs.existsSync(tree)).toBe(false)
-      const addsBefore = worktreeAddsOnTheMachine(env)
+      const madeByGit = worktreesGitMakesFromNowOn(remoteDir(env))
       await row.click()
       await resumedInTreeTakingFirstLineAsPrompt(page, env, id, tree)
-      expect(worktreeAddsOnTheMachine(env)).toBe(addsBefore + 1)
+      expect(madeByGit()).toEqual([fs.realpathSync(tree)])
       expect(fs.readFileSync(path.join(tree, 'kept.txt'), 'utf8')).toBe('committed on the branch')
     } finally {
       await quitAndClose(app)
@@ -1383,7 +1385,12 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect(row).toHaveClass(/st-working/, { timeout: 60_000 })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
       const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
-      await agyStatusLineShowsTheSessionCostOnTheNextTurn(page, tabId!, machineHome(env))
+      await agyStatusLineShowsTheSessionCostOnTheNextTurn(
+        page,
+        tabId!,
+        machineHome(env),
+        machineAgyCalls(env)[0]
+      )
     } finally {
       await quitAndClose(app)
     }

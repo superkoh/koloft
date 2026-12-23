@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { isPlaceholderSessionTitle } from '@shared/types'
+import { isPlaceholderSessionTitle, UNREACHABLE_NOTICE } from '@shared/types'
 import { firstFreeName, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { branchExists, type GitOut } from '@core/worktree'
 import type {
@@ -12,7 +12,11 @@ import type {
 
 export const THE_SESSION_FOLDER_IS_MISSING = 'The session folder is missing.'
 
-export class MachineOutOfReach extends Error {}
+export class MachineOutOfReach extends Error {
+  constructor(message: string = UNREACHABLE_NOTICE) {
+    super(message)
+  }
+}
 
 export class ResumeRefused extends Error {
   constructor(

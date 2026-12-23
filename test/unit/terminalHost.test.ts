@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { duplexPair } from 'stream'
 import type { IPty } from 'node-pty'
-import { serveTerminals } from '../../src/main/terminals/serveTerminals'
 import { TerminalHost } from '../../src/main/terminals/terminalHost'
 import { readFrames, SAID, said, told } from '../../src/main/terminals/wire'
 import {
@@ -11,6 +10,7 @@ import {
   saysAndStaysOpen,
   saysNumberedLines,
   saysNumberedLinesOnceEnterIsPressed,
+  serveTerminalsNobodyDraws,
   terminalsOfThisProcess,
   toOpen,
   whereNumberedLinesGoWrong,
@@ -207,9 +207,14 @@ describe('the link between Koloft and the terminal host', () => {
     const opened: number[] = []
     host.on(
       'data',
-      readFrames((_kind, terminal) => opened.push(terminal))
+      readFrames((_kind, terminal, body) => {
+        if ('open' in JSON.parse(body)) opened.push(terminal)
+      })
     )
-    const koloft = new TerminalHost(() => ({ pid: undefined, link }))
+    const koloft = new TerminalHost(
+      () => ({ pid: undefined, link }),
+      () => {}
+    )
     const failing = openAndHear(koloft, '/bin/cat', [])
     const other = openAndHear(koloft, '/bin/cat', [])
     failing.terminal.onData((text) => {
@@ -243,7 +248,7 @@ describe('the link between Koloft and the terminal host', () => {
         if (kind === SAID && terminal === 2) heardFromOther += body
       })
     )
-    serveTerminals(link, () => {})
+    serveTerminalsNobodyDraws(link)
     try {
       for (const id of [1, 2]) koloft.write(told(id, { open: toOpen('/bin/cat', []) }))
       await eventually(() => nodePty.opened).toHaveLength(2)
@@ -262,7 +267,7 @@ describe('the link between Koloft and the terminal host', () => {
 
   it('a terminal that floods a Koloft that is not reading is stopped once a little over one MB of it waits', async () => {
     const [koloft, link] = duplexPair()
-    serveTerminals(link, () => {})
+    serveTerminalsNobodyDraws(link)
     try {
       koloft.write(told(1, { open: toOpen('/usr/bin/yes', []) }))
       await eventually(() => nodePty.opened[0]?.unitsSaid).toBeGreaterThan(0)
@@ -275,7 +280,7 @@ describe('the link between Koloft and the terminal host', () => {
 
   it('once Koloft reads again, what was typed in one terminal is echoed among the first few hundred KB, though others flooded it all the while, and each of those gets its turns too', async () => {
     const [koloft, link] = duplexPair()
-    serveTerminals(link, () => {})
+    serveTerminalsNobodyDraws(link)
     try {
       const floods = [1, 2, 3]
       const typedIn = 4
@@ -310,7 +315,7 @@ describe('the link between Koloft and the terminal host', () => {
 
   it('a program that speaks its last words and exits while Koloft reads nothing of a flood from another terminal has every word arrive, and then its end', async () => {
     const [koloft, link] = duplexPair()
-    serveTerminals(link, () => {})
+    serveTerminalsNobodyDraws(link)
     try {
       koloft.write(told(1, { open: toOpen('/usr/bin/yes', []) }))
       await eventually(() => nodePty.opened[0]?.unitsSaid).toBeGreaterThan(0)
@@ -337,7 +342,7 @@ describe('the link between Koloft and the terminal host', () => {
 
   it('typing in, resizing, holding back and closing a terminal whose program ended but whose last words still wait for Koloft fails nothing: they all arrive, and then its end', async () => {
     const [koloft, link] = duplexPair()
-    serveTerminals(link, () => {})
+    serveTerminalsNobodyDraws(link)
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       koloft.write(
