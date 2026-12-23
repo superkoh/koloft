@@ -294,7 +294,7 @@ describe('the question an Inbox card asks when its source offers workspaces', ()
     expect(button('Write a reply').disabled).toBe(false)
   })
 
-  it('offers Try again after a failed start until an update changes a question that was answered', async () => {
+  it('offers Try again after a failed start until an update changes a question that was answered, which takes the failure line away too', async () => {
     places = [ACME, DOCS]
     startFails = true
     source.post(languageCard(['Say yes', 'Say no']))
@@ -313,6 +313,7 @@ describe('the question an Inbox card asks when its source offers workspaces', ()
     act(() => void source.post(languageCard(['Ask for a date', 'Ask for a place'])))
     expect(button('Ask for a date')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Try again ›' })).toBeNull()
+    expect(screen.queryByText(/No usable account/)).toBeNull()
   })
 
   it('takes no pick and no Start while the source is not ready', async () => {

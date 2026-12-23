@@ -69,8 +69,15 @@ function whatAPressMeans(card: InboxCardBody, actionId: string): unknown {
   )
 }
 
+function asSavedToFile(value: unknown): unknown {
+  return JSON.parse(JSON.stringify(value ?? null))
+}
+
 function pressStillFits(before: InboxCardBody, after: InboxCardBody, actionId: string): boolean {
-  return isDeepStrictEqual(whatAPressMeans(before, actionId), whatAPressMeans(after, actionId))
+  return isDeepStrictEqual(
+    asSavedToFile(whatAPressMeans(before, actionId)),
+    asSavedToFile(whatAPressMeans(after, actionId))
+  )
 }
 
 function cutStatus(text: string): string {
@@ -102,7 +109,7 @@ export class Inbox implements InboxService {
       if (c.press) {
         c.press = null
         c.note = {
-          text: 'Koloft restarted while starting the session — check your sidebar or try again',
+          text: `Koloft restarted while starting the session — check your sidebar${c.lastPress ? ' or try again' : ''}`,
           retry: !!c.lastPress
         }
       }

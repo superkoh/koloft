@@ -350,6 +350,7 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
     expect(restored.state).toBe('needs-you')
     expect(restored.note).toMatchObject({ retry: true })
     expect(restored.note?.text).toContain('Koloft restarted while starting the session')
+    expect(restored.note?.text).toMatch(/try again/i)
     expect(restored.lastPress).toEqual({ action: 'review', answers: { note: 'saved' }, try: 1 })
   })
 
@@ -707,14 +708,40 @@ describe('a source that offers workspaces for the new session', () => {
     await before.pressUntilAsked()
     before.inbox.startIn('c1', '/ws/acme', true)
     await vi.waitFor(() => expect(before.events).toHaveLength(2))
+    before.source.post(sampleCard({ title: 'Review PR #1 (updated)' }))
 
-    const after = mailCard({ saved: structuredClone(before.inbox.savedState()) })
+    const after = mailCard({ saved: JSON.parse(JSON.stringify(before.inbox.savedState())) })
+    after.source.post(sampleCard({ title: 'Review PR #1 (updated)' }))
     expect(after.card().note?.retry).toBe(true)
     after.inbox.retry('c1')
     await vi.waitFor(() => expect(after.card().state).toBe('closed'))
     expect(after.events).toEqual(before.events)
     expect(after.placesFor).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['', 'Optional note'],
+    [', also with an optional field left undefined', undefined]
+  ])(
+    'the same card posted again after a failed start and a restart keeps the failure note and Try again%s',
+    async (_also, placeholder) => {
+      const card = sampleCard({ blocks: [{ type: 'input', id: 'note', placeholder }] })
+      const before = mailCard({
+        card,
+        startSession: async () => ({ ok: false, why: 'No usable account' })
+      })
+      await before.pressUntilAsked()
+      before.inbox.startIn('c1', '/ws/acme', true)
+      await vi.waitFor(() => expect(before.card().note).not.toBeNull())
+
+      const after = mailCard({ saved: JSON.parse(JSON.stringify(before.inbox.savedState())) })
+      after.source.post(card)
+      expect(after.card().note).toEqual({ text: 'No usable account', retry: true })
+      after.inbox.retry('c1')
+      await vi.waitFor(() => expect(after.card().state).toBe('closed'))
+      expect(after.events).toEqual(before.events)
+    }
+  )
 
   it('when finding the workspaces fails the card says why, and Try again asks', async () => {
     let offline = true
@@ -773,6 +800,8 @@ describe('a source that offers workspaces for the new session', () => {
       ask?: string
       options?: string[]
       button?: string
+      label?: string
+      task?: string
     } = {}
   ): InboxCardInput => {
     const button = change.button ?? 'review'
@@ -800,16 +829,18 @@ describe('a source that offers workspaces for the new session', () => {
       actions: [
         {
           id: button,
-          label: 'Write a reply',
+          label: change.label ?? 'Write a reply',
           takes: ['tone'],
-          run: { type: 'new-session', task: 'Reply. {answer:tone}' }
+          run: { type: 'new-session', task: change.task ?? 'Reply. {answer:tone}' }
         }
       ]
     })
   }
 
-  const updatesThatOutdateTheAnswers: [string, InboxCardInput][] = [
+  const updatesThatOutdateThePress: [string, InboxCardInput][] = [
     ['takes the pressed button away', toneCard({ button: 'archive' })],
+    ['changes the words of the pressed button', toneCard({ label: 'Archive it' })],
+    ['changes what its session is told', toneCard({ task: 'Archive. {answer:tone}' })],
     ['changes the text of a question it takes', toneCard({ ask: 'Which language?' })],
     ['changes the options of a question it takes', toneCard({ options: ['English', 'Thai'] })]
   ]
@@ -849,13 +880,14 @@ describe('a source that offers workspaces for the new session', () => {
         expect(m.events[1]).toBe('started in /ws/acme: Reply. Which tone? «Warm»')
       })
 
-      it.each(updatesThatOutdateTheAnswers)(
+      it.each(updatesThatOutdateThePress)(
         'leaves no workspace question when it %s',
         async (_what, update) => {
           const m = await updatedWhile(moment, update)
           expect(m.card().askingWhere).toBeUndefined()
           expect(m.card().blocks).toEqual(update.blocks)
           expect(m.card().actions).toEqual(update.actions)
+          expect(() => m.inbox.startIn('c1', '/ws/acme', false)).toThrow(InboxError)
         }
       )
     }
@@ -888,15 +920,49 @@ describe('a source that offers workspaces for the new session', () => {
       expect(m.events).toEqual(firstTry)
     })
 
-    it.each(updatesThatOutdateTheAnswers)(
-      'leaves nothing to try again when it %s',
+    it.each(updatesThatOutdateThePress)(
+      'leaves nothing to try again and no failure line when it %s',
       async (_what, update) => {
         const { m } = await updatedAfterFailedStart(update)
         expect(m.events).toEqual([])
-        expect(m.card()).toMatchObject({ state: 'needs-you', press: null, lastPress: null })
+        expect(m.card()).toMatchObject({
+          state: 'needs-you',
+          press: null,
+          lastPress: null,
+          note: null
+        })
         expect(m.card().askingWhere).toBeUndefined()
       }
     )
+  })
+
+  it('when the pressed button changes while the session is starting, neither a failed start nor a restart offers Try again', async () => {
+    let finishStart!: (outcome: StartSessionOutcome) => void
+    const m = mailCard({
+      card: toneCard(),
+      startSession: () => new Promise((r) => (finishStart = r))
+    })
+    m.inbox.press('c1', 'review', { tone: { how: ['o0'] } })
+    await vi.waitFor(() => expect(m.card().askingWhere).toBeDefined())
+    m.inbox.startIn('c1', '/ws/acme', true)
+    await vi.waitFor(() => expect(m.events).toHaveLength(2))
+    m.source.post(toneCard({ task: 'Archive. {answer:tone}' }))
+
+    const restarted = mailCard({ saved: JSON.parse(JSON.stringify(m.inbox.savedState())) })
+    expect(restarted.card()).toMatchObject({ state: 'needs-you', press: null })
+    expect(restarted.card().note?.retry).toBeFalsy()
+    expect(restarted.card().note?.text).toContain('Koloft restarted while starting the session')
+    expect(restarted.card().note?.text).not.toMatch(/try again/i)
+    restarted.inbox.retry('c1')
+    await everythingPendingIsDone()
+    expect(restarted.events).toEqual([])
+
+    finishStart({ ok: false, why: 'No usable account' })
+    await vi.waitFor(() => expect(m.card().note?.text).toBe('No usable account'))
+    expect(m.card().note?.retry).toBeFalsy()
+    m.inbox.retry('c1')
+    await everythingPendingIsDone()
+    expect(m.events).toHaveLength(2)
   })
 
   it('after a restart a card that was asking has its ordinary buttons again, and pressing asks again', async () => {
