@@ -10,7 +10,13 @@ import {
   openViaAgent,
   readExternalOpens
 } from './helpers/browser'
-import { codexCalls, startCodex } from './helpers/codex'
+import {
+  codexAnswers,
+  codexCalls,
+  fakeCodexLog,
+  startCodex,
+  type CodexWireLine
+} from './helpers/codex'
 import {
   agySessionCalls,
   codexTrustsWorkspaceA,
@@ -24,6 +30,7 @@ import {
 import { startEchoServer } from './helpers/fixtureServer'
 import { startAgyInWsAAndEndItsFirstTurn } from './helpers/localAgents'
 import {
+  closeActiveTab,
   gitInit,
   oneStillRunning,
   openSessionTerminal,
@@ -66,6 +73,31 @@ const shows = (page: Page, tabId: string, state: string): Promise<void> =>
   expect(row(page, tabId)).toHaveClass(new RegExp(`\\b${state}\\b`), {
     timeout: WORK_SHOWS_ITSELF_WITHIN_MS
   })
+
+const A_TOAST_SHOWS_FOR_MS = 4000
+const TOASTS_SAMPLED_EVERY_MS = A_TOAST_SHOWS_FOR_MS / 8
+
+function toastsSeenOn(page: Page): { stop(): Promise<string[]> } {
+  const said = new Set<string>()
+  let watching = true
+  const sampling = (async () => {
+    while (watching && !page.isClosed()) {
+      for (const text of await page
+        .locator('.toast')
+        .allTextContents()
+        .catch(() => []))
+        said.add(text)
+      await page.waitForTimeout(TOASTS_SAMPLED_EVERY_MS).catch(() => {})
+    }
+  })()
+  return {
+    stop: async () => {
+      watching = false
+      await sampling
+      return [...said]
+    }
+  }
+}
 
 const quitQuestion = (page: Page): Locator =>
   page.locator('.modal').filter({ hasText: 'Quit Koloft?' })
@@ -137,6 +169,43 @@ async function everyLineOfItsWorkIsThereOnce(page: Page, tabId: string): Promise
     .toBeGreaterThan(counted.length)
 }
 
+const KEPT_CODEX_SERVER_LISTENS_ON = 'ws://127.0.0.1:0'
+const keptCodexServers = (env: E2EEnv): number[] =>
+  fakeCodexLog<{ pid: number; argv: string[] }>(env, 'fake-codex-server-calls.jsonl')
+    .filter(({ argv }) => argv.includes(KEPT_CODEX_SERVER_LISTENS_ON))
+    .map(({ pid }) => pid)
+const codexScreenReconnects = (env: E2EEnv): number =>
+  fakeCodexLog(env, 'fake-codex-reconnects.jsonl').length
+const codexCommandsLeftRunning = (env: E2EEnv): number[] =>
+  fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl').flatMap(({ direction, frame }) => {
+    const item = frame.params?.item as { processId?: string } | undefined
+    return direction === 'server' && frame.method === 'item/started' && item?.processId
+      ? [Number(item.processId)]
+      : []
+  })
+const parkedBadge = (page: Page, tabId: string): Locator =>
+  row(page, tabId).locator('.ws-tab-parked')
+
+function codexScreenReconnectsAsTheRealOne(env: E2EEnv): void {
+  fs.writeFileSync(path.join(env.home, 'fake-codex-reconnects'), '')
+}
+
+// CODEX§47
+function codexScreenGivesUpReconnecting(env: E2EEnv, untilPressed: 'enter' | 'ctrl-r' | 'never') {
+  const file = path.join(env.home, 'fake-codex-gives-up-reconnecting')
+  if (untilPressed === 'never') fs.rmSync(file, { force: true })
+  else fs.writeFileSync(file, untilPressed)
+}
+
+async function codexTitled(page: Page, env: E2EEnv, title: string) {
+  fs.writeFileSync(path.join(env.home, 'fake-codex-next-title'), title)
+  const call = await startCodex(page, env)
+  await expect(row(page, await activeTab(page))).toContainText(title, {
+    timeout: WORK_SHOWS_ITSELF_WITHIN_MS
+  })
+  return { tab: await activeTab(page), pid: call.pid, sessionId: call.sessionId }
+}
+
 const terminalHost = (env: E2EEnv): number =>
   Number.parseInt(
     fs
@@ -152,7 +221,8 @@ test.beforeEach(({ env }) => {
 
 test.describe('sessions and Workbench terminals on this Mac while Koloft is away', () => {
   // ADR-0062
-  test('⌘Q lists what has work in hand and Esc stays; kept running, they go on through that quit, a crash and an update’s restart, which asks nothing, and each time are back in the same tabs with every line, the right state, their web page and browser control, which opens another; a Codex session is resumed, with its terminal still at work', async ({
+  // CODEX§47
+  test('⌘Q lists what has work in hand, a Codex session too, and Esc stays; kept running, they go on through that quit, a crash and an update’s restart, which asks nothing, and each time are back in the same tabs with every line, the right state, their web page and browser control, which opens another; the Codex session goes on in its tab on the same server, with its terminal still at work, its screen brought back whether it gave up reconnecting or not, on screen again as the tab that was, and never started a second time', async ({
     env
   }) => {
     test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
@@ -167,8 +237,7 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
     try {
       const agy = await startAgyInWsAAndEndItsFirstTurn(page)
       await type(page, agy, '/busy\r')
-      await startCodex(page, env)
-      const codex = await activeTab(page)
+      const { tab: codex, pid: codexScreen } = await codexTitled(page, env, 'Codes')
       await openSessionTerminal(app, page)
       await runIn(page, panelTerm(page), `sh -c "while sleep 1; do echo tock >> '${tocks}'; done"`)
       await type(page, codex, '/busy\r')
@@ -185,18 +254,29 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
       const [shell] = (await openNow(page)).shells
       expect(shell.ownerTabId).toBe(codex)
       const agyPid = agySessionCalls(env).at(-1)!.pid
-      const launches = (): number[] => [readCalls(env).length, agySessionCalls(env).length]
+      const launches = (): number[] => [
+        readCalls(env).length,
+        agySessionCalls(env).length,
+        codexCalls(env).length
+      ]
       const launchedOnce = launches()
+      const codexServers = keptCodexServers(env)
+      expect(codexServers).toHaveLength(1)
+      codexScreenReconnectsAsTheRealOne(env)
+      codexScreenGivesUpReconnecting(env, 'enter')
+      await switchToRow(page, row(page, codex))
 
       await quitsLikeCmdQ(app)
       const question = quitQuestion(page)
       for (const line of [
         'Works · working',
         'Asks · waiting for approval',
-        '· terminal',
-        'Codex sessions on this Mac stop either way'
+        'Codes · working',
+        '· terminal'
       ])
         await expect(question).toContainText(line)
+      await expect(question).not.toContainText('stop either way')
+      await expect(question).not.toContainText('Sessions on remote machines are not stopped')
       await page.keyboard.press('Escape')
       await expect(question).toHaveCount(0)
       expect(processAlive(pid)).toBe(true)
@@ -217,18 +297,32 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
         })
         await ends(pid)
       }
-      for (const leaves of [async () => {}, crashes, restartsForAnUpdate]) {
+      const rounds = [
+        { leaves: async () => {}, nextTimeTheScreenWaitsFor: 'ctrl-r' as const },
+        { leaves: crashes, nextTimeTheScreenWaitsFor: 'never' as const },
+        { leaves: restartsForAnUpdate, nextTimeTheScreenWaitsFor: 'never' as const }
+      ]
+      for (const [round, { leaves, nextTimeTheScreenWaitsFor }] of rounds.entries()) {
         await leaves()
         await goesOnWriting(tocks)
-        expect([works.pid, asks.pid, agyPid].map(processAlive)).toEqual([true, true, true])
-        expect(processAlive(codexCalls(env).at(-1)!.pid)).toBe(false)
+        expect(
+          [works.pid, asks.pid, agyPid, codexScreen, ...codexServers].map(processAlive)
+        ).toEqual([true, true, true, true, true])
 
         ;({ app, page, pid } = await opens(env))
+        const toasts = toastsSeenOn(page)
         await expect
           .poll(async () => (await openNow(page)).tabs.map((t) => t.id), {
             timeout: RESUMED_WITHIN_MS
           })
-          .toEqual(expect.arrayContaining([agy, asks.tab, works.tab]))
+          .toEqual(expect.arrayContaining([agy, asks.tab, works.tab, codex]))
+        await expect.poll(() => activeTab(page), { timeout: RESUMED_WITHIN_MS }).toBe(codex)
+        await expect
+          .poll(() => codexScreenReconnects(env), { timeout: RESUMED_WITHIN_MS })
+          .toBe(round + 1)
+        await shows(page, codex, 'st-working')
+        expect(keptCodexServers(env)).toEqual(codexServers)
+        codexScreenGivesUpReconnecting(env, nextTimeTheScreenWaitsFor)
         await expect
           .poll(
             async () => {
@@ -253,6 +347,8 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
         expect(await another.evaluate(() => 6 * 7)).toBe(42)
         await another.close()
         await browser.close()
+        expect((await toasts.stop()).filter((said) => said.includes('Codes'))).toEqual([])
+        await switchToRow(page, row(page, codex))
       }
 
       await switchToRow(page, row(page, asks.tab))
@@ -304,25 +400,39 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
     }
   })
 
-  test('no question is asked when only a Codex session here and a session on another machine work: the first stops, the other goes on there; nor when the Mac shuts down, which stops all that works here', async ({
+  // CODEX§47
+  test('⌘Q asks when a Codex session here and a session on another machine work, saying sessions there are not stopped; kept running, both go on; and the Mac shutting down asks nothing and stops all that works here, the Codex session with its server too', async ({
     env
   }) => {
     test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
     installCodex(env)
     codexTrustsWorkspaceA(env)
+    codexScreenReconnectsAsTheRealOne(env)
     let { app, page, pid } = await opens(env, () => launchWithRemote(env))
     try {
-      const codex = await startCodex(page, env)
-      await type(page, await activeTab(page), '/busy\r')
+      const codex = await codexTitled(page, env, 'Codes')
+      await type(page, codex.tab, '/busy\r')
+      await shows(page, codex.tab, 'st-working')
+      const [codexServer] = keptCodexServers(env)
       const far = await startRemoteTab(page, env, 'claude')
       await type(page, far, '/busy\r')
       await shows(page, far, 'st-working')
       const [onTheMachine] = readCalls(env)
       await quitsLikeCmdQ(app)
+      const question = quitQuestion(page)
+      await expect(question).toContainText('Codes · working')
+      await expect(question).toContainText('Sessions on remote machines are not stopped.')
+      await expect(question).not.toContainText('stop either way')
+      await question.getByRole('button', { name: 'Keep running & quit' }).click()
       await ends(pid)
-      expect([codex.pid, onTheMachine.pid].map(processAlive)).toEqual([false, true])
+      expect([codex.pid, codexServer, onTheMachine.pid].map(processAlive)).toEqual([
+        true,
+        true,
+        true
+      ])
 
       ;({ app, page, pid } = await opens(env))
+      await shows(page, codex.tab, 'st-working')
       const works = await claudeTitled(page, env, 'ws-b', 'Works')
       await openSessionTerminal(app, page)
       const shell = await panelShellPid(page, 'shell')
@@ -334,7 +444,122 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
         setImmediate(() => app.quit())
       })
       await ends(pid)
-      await expect.poll(() => [works.pid, shell].map(processAlive)).toEqual([false, false])
+      await expect
+        .poll(() => [works.pid, shell, codex.pid, codexServer].map(processAlive), {
+          timeout: KOLOFT_ENDS_WITHIN_MS
+        })
+        .toEqual([false, false, false, false])
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
+  // CODEX§47
+  test('“Stop all & quit” ends a Codex session on this Mac with its server and the command it left running in the background, and leaves none of them', async ({
+    env
+  }) => {
+    test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
+    installCodex(env)
+    codexTrustsWorkspaceA(env)
+    const { app, page, pid } = await opens(env)
+    try {
+      const builds = await codexTitled(page, env, 'Builds')
+      await type(page, builds.tab, '/bg sleep 657\r')
+      await expect(parkedBadge(page, builds.tab)).toBeVisible({
+        timeout: WORK_SHOWS_ITSELF_WITHIN_MS
+      })
+      const left = [builds.pid, ...keptCodexServers(env), ...codexCommandsLeftRunning(env)]
+      expect(left).toHaveLength(3)
+      expect(left.map(processAlive)).toEqual([true, true, true])
+
+      await quitsLikeCmdQ(app)
+      await expect(quitQuestion(page)).toContainText('Builds')
+      await quitQuestion(page).getByRole('button', { name: 'Stop all & quit' }).click()
+      await ends(pid)
+      await expect
+        .poll(() => left.map(processAlive), { timeout: KOLOFT_ENDS_WITHIN_MS })
+        .toEqual([false, false, false])
+      await expect.poll(() => processesNaming('sleep 657')).toEqual([])
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
+  // ADR-0062 CODEX§47
+  test('a Codex session here that rests long enough without Koloft is stopped with its server, and resumed when Koloft opens; one that waits for an approval, which is answered once Koloft is back, or runs a command in the background, which its row still shows and ⌘Q still asks about, is kept on its server; closing that tab then ends its server and the command', async ({
+    env
+  }) => {
+    test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
+    env.launchEnv.KOLOFT_STOPS_WHAT_RESTS_MS = String(AT_REST_LONG_ENOUGH_MS)
+    installCodex(env)
+    codexTrustsWorkspaceA(env)
+    codexScreenReconnectsAsTheRealOne(env)
+    let { app, page, pid } = await opens(env)
+    try {
+      const rests = await codexTitled(page, env, 'Rests')
+      const restsServer = keptCodexServers(env).at(-1)!
+      const asks = await codexTitled(page, env, 'Asks')
+      const asksServer = keptCodexServers(env).at(-1)!
+      await type(page, asks.tab, 'please approve\r')
+      await shows(page, asks.tab, 'st-approval')
+      const builds = await codexTitled(page, env, 'Builds')
+      const buildsServer = keptCodexServers(env).at(-1)!
+      await type(page, builds.tab, '/bg sleep 658\r')
+      await expect(parkedBadge(page, builds.tab)).toBeVisible({
+        timeout: WORK_SHOWS_ITSELF_WITHIN_MS
+      })
+      const [command] = codexCommandsLeftRunning(env)
+      expect(new Set([restsServer, asksServer, buildsServer]).size).toBe(3)
+      const screensOpened = codexCalls(env).length
+
+      await keepsRunningAndQuits({ app, page, pid })
+      await expect
+        .poll(() => [rests.pid, restsServer].map(processAlive), {
+          timeout: WORK_SHOWS_ITSELF_WITHIN_MS + SEVERAL_TIMES_THAT_REST_MS
+        })
+        .toEqual([false, false])
+      await new Promise((resolve) => setTimeout(resolve, SEVERAL_TIMES_THAT_REST_MS))
+      expect([asks.pid, asksServer, builds.pid, buildsServer, command].map(processAlive)).toEqual([
+        true,
+        true,
+        true,
+        true,
+        true
+      ])
+
+      ;({ app, page, pid } = await opens(env))
+      await expect
+        .poll(() => codexCalls(env).slice(screensOpened), { timeout: RESUMED_WITHIN_MS })
+        .toEqual([expect.objectContaining({ method: 'thread/resume', sessionId: rests.sessionId })])
+      await expect
+        .poll(async () => (await openNow(page)).tabs.map((t) => t.id), {
+          timeout: RESUMED_WITHIN_MS
+        })
+        .toEqual(expect.arrayContaining([asks.tab, builds.tab]))
+      await shows(page, asks.tab, 'st-approval')
+      await expect(parkedBadge(page, builds.tab)).toBeVisible({ timeout: RESUMED_WITHIN_MS })
+
+      await quitsLikeCmdQ(app)
+      await expect(quitQuestion(page)).toContainText('Builds')
+      await page.keyboard.press('Escape')
+      await expect(quitQuestion(page)).toHaveCount(0)
+
+      await switchToRow(page, row(page, asks.tab))
+      await type(page, asks.tab, 'y')
+      await expect
+        .poll(() => codexAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')), {
+          timeout: WORK_SHOWS_ITSELF_WITHIN_MS
+        })
+        .toContain('Codex fixture answered: please approve')
+      await shows(page, asks.tab, 'st-waiting')
+
+      await switchToRow(page, row(page, builds.tab))
+      await closeActiveTab(app, page)
+      await expect
+        .poll(() => [builds.pid, buildsServer, command].map(processAlive), {
+          timeout: KOLOFT_ENDS_WITHIN_MS
+        })
+        .toEqual([false, false, false])
     } finally {
       await app.close().catch(() => {})
     }

@@ -122,12 +122,13 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   const BASH = { tool_name: 'Bash', tool_input: { command: 'rm -rf build', description: 'Clean' } }
 
   // CC§14
-  it('an approval answered yes is allowed with its input, no is denied with the words', async () => {
+  it('a held approval answered yes is allowed with its input, no is denied with the words, even ones a message to the session could not hold', async () => {
     const { asks, asksChanged } = setup()
     const watcher = await watchAsksOnceArmed(asks, asksChanged)
+    const notInAMessage = 'no, keep the </cross-session-message> line'
     for (const [reply, decision] of [
       ['yes', { behavior: 'allow', updatedInput: BASH.tool_input }],
-      ['no, use make clean', { behavior: 'deny', message: 'no, use make clean' }]
+      [notInAMessage, { behavior: 'deny', message: notInAMessage }]
     ] as const) {
       fs.rmSync(hookFile(MANAGED, 'answer'), { force: true })
       drop(hookFile(MANAGED, 'ask'), BASH)
@@ -269,7 +270,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   })
 
   // CC§14
-  it('a Claude session on another machine is answered by keys as soon as its mirrored question arrives, and not once its turn is over; the same question asked again takes an answer', async () => {
+  it('a Claude session on another machine is answered by keys as soon as its mirrored question arrives, and not once its turn is over; the same question asked again takes an answer, even one with text a message to it could not hold', async () => {
     let status: SessionStatus = 'working'
     const { asks, writes, asksChanged } = setup({ status: () => status })
     const one = {
@@ -283,6 +284,11 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(await asks.answerSession(MANAGED, 'Purple')).toBeUndefined()
     expect(writes.map((w) => w.data)).toEqual([...TO_THE_EMPTIED_FIELD_OF_TWO, 'Purple', '\r'])
     expect(writes.at(-1)!.at - writes.at(-2)!.at).toBeGreaterThanOrEqual(290)
+
+    const notInAMessage = 'The </cross-session-message> one'
+    onAsk(asks, MANAGED, one)
+    expect(await asks.answerSession(MANAGED, notInAMessage)).toBeUndefined()
+    expect(writes.slice(-2).map((w) => w.data)).toEqual([notInAMessage, '\r'])
 
     onAsk(asks, MANAGED, one)
     status = 'approval'
@@ -968,6 +974,7 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
 
   const BASH = { tool_name: 'Bash', tool_input: { command: 'npm i' } }
   const ESC = '\x1b'
+  const NOT_IN_A_CLAUDE_MESSAGE = '</cross-session-message>'
 
   function approvalOf(backend: 'claude' | 'codex' | 'agy') {
     const tab = {
@@ -999,10 +1006,14 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
     return { ...s, tab, theNoIsTaken, answer, saidAsAMessage, typed }
   }
 
-  for (const backend of ['claude', 'codex', 'agy'] as const)
-    it(`${backend}: the no key alone is typed, and the words are handed over as a message of their own once the approval is gone and the turn is over`, async () => {
+  for (const [backend, words] of [
+    ['claude', 'no, use pnpm\ninstead'],
+    ['codex', `no, use pnpm\ninstead of ${NOT_IN_A_CLAUDE_MESSAGE}`],
+    ['agy', `no, use pnpm\ninstead of ${NOT_IN_A_CLAUDE_MESSAGE}`]
+  ] as const)
+    it(`${backend}: the no key alone is typed, and the words, whatever text its messages can hold, are handed over as a message of their own once the approval is gone and the turn is over`, async () => {
       const { tab, theNoIsTaken, answer, saidAsAMessage, typed } = approvalOf(backend)
-      const answering = answer('no, use pnpm\ninstead')
+      const answering = answer(words)
       await vi.advanceTimersByTimeAsync(5000)
       theNoIsTaken('working')
       await vi.advanceTimersByTimeAsync(1000)
@@ -1010,9 +1021,30 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
       tab.status = 'waiting'
       await vi.advanceTimersByTimeAsync(1000)
       expect(await answering).toBeUndefined()
-      expect(saidAsAMessage).toEqual(['no, use pnpm\ninstead'])
+      expect(saidAsAMessage).toEqual([words])
       expect(typed()).toEqual([ESC])
     })
+
+  it('words a Claude message cannot hold are refused with why before any key is pressed: nothing is sent, and the approval stays open for the next answer', async () => {
+    const { asks, answered, theNoIsTaken, answer, saidAsAMessage, typed } = approvalOf('claude')
+    const refusing = answer(`no, drop the ${NOT_IN_A_CLAUDE_MESSAGE} line`)
+    await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
+    expect(await refusing).toMatch(
+      /^the message cannot hold the text < \/cross-session-message> \([^)]*\)\.$/
+    )
+    expect(typed()).toEqual([])
+    expect(answered).toEqual([])
+    expect(saidAsAMessage).toEqual([])
+    expect(asks.dialogOpen(TAB)).toBe(true)
+
+    const answering = answer('no, drop that line')
+    await vi.advanceTimersByTimeAsync(0)
+    theNoIsTaken('waiting')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await answering).toBeUndefined()
+    expect(typed()).toEqual([ESC])
+    expect(saidAsAMessage).toEqual(['no, drop that line'])
+  })
 
   it('a tab whose status still reads approval a moment after its ask went gets the words once it reads waiting, and never while it reads approval', async () => {
     const lags = approvalOf('claude')
