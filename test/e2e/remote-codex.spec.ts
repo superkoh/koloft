@@ -1388,7 +1388,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await first.app.evaluate(({ app }) => void setImmediate(() => app.quit()))
       const question = first.page.locator('.modal').filter({ hasText: 'Quit Koloft?' })
       await expect(question).toContainText('Codex fixture session')
-      await expect(question).toContainText(FAKE_SESSION_TITLE)
+      await expect(question).not.toContainText(FAKE_SESSION_TITLE)
       await expect(question).toContainText('sessions on this Mac stop either way')
       await first.page.keyboard.press('Escape')
       await expect(question).toHaveCount(0)

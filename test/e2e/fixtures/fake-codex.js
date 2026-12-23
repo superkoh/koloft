@@ -37,6 +37,12 @@ const TOOL_APPROVAL_ROWS = [
   }
 ]
 const TOOL_APPROVAL_CANCEL = TOOL_APPROVAL_ROWS[3]
+// CODEX§34
+const RECONNECTS_AFTER_MS = [0, 1000, 2000, 4000]
+const RECONNECTS_EVERY_MS_AFTER_THOSE = 8000
+const GIVES_UP_RECONNECTING_AFTER_MS = 120_000
+const COULD_NOT_RECONNECT_MENU =
+  "\r\nCouldn't reconnect to the app server\r\n› 1. Try again\r\n  2. Exit\r\n\r\n  enter select · esc back\r\n"
 
 const argv = process.argv.slice(2)
 const colsAtStart = process.stdout.columns ?? null
@@ -1596,12 +1602,14 @@ async function startTui() {
   }
   // CODEX§34
   const reconnects = () => !leaving && !!thread && flag('fake-codex-reconnects')
+  let reconnecting
   const reconnect = () => {
     ws = connectTo()
     attach(ws, async () => {
       try {
         await initialize()
         thread = (await send('thread/resume', { threadId: thread.id, excludeTurns: true })).thread
+        reconnecting = undefined
         append('fake-codex-reconnects.jsonl', { pid: process.pid, sessionId: thread.id })
         process.stdout.write('Codex fixture reconnected ' + thread.id + '\r\n> ')
       } catch (error) {
@@ -1633,12 +1641,25 @@ async function startTui() {
         process.stdout.write(
           withCtrlR
             ? '\r\nAutomatic reconnect failed. Check the server and press Ctrl+R to retry.\r\n⌃r reconnect · ⌃c quit\r\n'
-            : "\r\nCouldn't reconnect to the app server\r\n› 1. Try again\r\n  2. Exit\r\n\r\n  enter select · esc back\r\n"
+            : COULD_NOT_RECONNECT_MENU
         )
         return
       }
-      process.stdout.write('\r\nReconnecting to server…\r\n')
-      setTimeout(reconnect, 200)
+      // CODEX§34
+      if (!reconnecting) {
+        reconnecting = { since: Date.now(), tries: 0 }
+        process.stdout.write('\r\nReconnecting to server…\r\n')
+      }
+      if (Date.now() - reconnecting.since >= GIVES_UP_RECONNECTING_AFTER_MS) {
+        reconnecting = undefined
+        retriesOn = '\r'
+        process.stdout.write(COULD_NOT_RECONNECT_MENU)
+        return
+      }
+      setTimeout(
+        reconnect,
+        RECONNECTS_AFTER_MS[reconnecting.tries++] ?? RECONNECTS_EVERY_MS_AFTER_THOSE
+      )
     })
     socket.on('open', () => {
       reached = true
@@ -1695,6 +1716,7 @@ async function startTui() {
         if (retriesOn) {
           if (!part.includes(retriesOn)) return
           retriesOn = undefined
+          reconnecting = { since: Date.now(), tries: 0 }
           process.stdout.write('\r\nReconnecting to server…\r\n')
           return reconnect()
         }
