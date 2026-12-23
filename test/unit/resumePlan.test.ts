@@ -274,10 +274,15 @@ describe('worktreeHomeRoot', () => {
     expect(worktreeHomeRoot(path.join('/a/b', '.claude', 'worktrees', 'x'))).toBe('/a/b')
   })
 
+  it('names the repo root of a checkout on another machine as a folder of that machine', () => {
+    expect(worktreeHomeRoot(formatRemoteKey('lab', WT))).toBe(formatRemoteKey('lab', REPO))
+  })
+
   it('refuses any path that is not one level under a .claude/worktrees home', () => {
     expect(worktreeHomeRoot('/repo/src/thing')).toBeNull()
     expect(worktreeHomeRoot('/repo/.claude/worktrees/x/nested')).toBeNull()
     expect(worktreeHomeRoot('relative/.claude/worktrees/x')).toBeNull()
+    expect(worktreeHomeRoot(formatRemoteKey('lab', `${WT}/nested`))).toBeNull()
   })
 })
 
