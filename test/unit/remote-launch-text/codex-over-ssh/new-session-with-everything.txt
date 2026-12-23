@@ -192,8 +192,11 @@ apt_update() {
   apt_updated=1
   eval "$1 apt-get update"
 }
+installs_with_no_question() { [ "$pm" = brew ] || [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; }
 install_pkg() {
-  if [ -z "$pm" ]; then say "no package manager found; please install $1 yourself"; return 1; fi
+  names="$(printf %s "$1" | sed 's/ / and /g')"
+  case "$1" in *" "*) are=are ;; *) are=is ;; esac
+  if [ -z "$pm" ]; then say "no package manager found; please install $names yourself"; return 1; fi
   case "$pm" in
     brew) cmd="brew install $1" ;;
     apt-get) cmd="apt-get install -y $1" ;;
@@ -201,23 +204,41 @@ install_pkg() {
     apk) cmd="apk add $1" ;;
   esac
   if [ "$pm" = brew ] || [ "$(id -u)" = 0 ]; then
-    say "installing $1 ($pm)"
+    say "installing $names ($pm)"
     apt_update ""
     DEBIAN_FRONTEND=noninteractive $cmd
     return $?
   fi
   if sudo -n true >/dev/null 2>&1; then
-    say "installing $1 (sudo $pm)"
+    say "installing $names (sudo $pm)"
     apt_update "sudo -n"
     sudo -n env DEBIAN_FRONTEND=noninteractive $cmd
     return $?
   fi
-  say "installing $1 needs this machine's sudo password — type it below (sudo allows three tries)"
+  if ! have sudo; then
+    say "$names $are missing, and this machine has no sudo to install with. Run this on the machine as root, then start the session again:"
+    [ "$pm" = apt-get ] && cmd="apt-get update && $cmd"
+    printf '  %s\n' "$cmd"
+    return 1
+  fi
+  say "installing $names needs this machine's sudo password — type it below (sudo allows three tries)"
   sudo_p="sudo -p '[Koloft] sudo password for %u: '"
   apt_update "$sudo_p"
   if eval "$sudo_p env DEBIAN_FRONTEND=noninteractive $cmd"; then return 0; fi
-  say "$1 is missing and installing it needs your password. Run this on the machine, then start the session again:"
+  say "$names $are missing, and installing needs your password. Run this on the machine, then start the session again:"
   printf '  sudo %s\n' "$cmd"
+  return 1
+}
+have_a_fetcher() {
+  have curl || have wget && return 0
+  curl_failed="$HOME/.koloft/curl.failed"
+  if [ -z "$curl_tried" ] && installs_with_no_question &&
+    { [ "$3" = needed ] || [ -z "$(find "$curl_failed" -mmin -1440 2>/dev/null)" ]; }; then
+    curl_tried=1
+    install_pkg curl && return 0
+    : > "$curl_failed"
+  fi
+  say "no curl or wget on this machine to download $1 with: $2"
   return 1
 }
 have bash || install_pkg bash || exit 4
@@ -231,7 +252,8 @@ if ! ca_ok; then
     exit 4
   }
 fi
-if ! have bwrap && [ "$(uname -s)" = Linux ] && { [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; }; then
+have rsync || { installs_with_no_question && install_pkg rsync; } || say "this machine has no rsync, so a koloft command Codex runs here gets no answer. Install rsync here to change that."
+if ! have bwrap && [ "$(uname -s)" = Linux ] && installs_with_no_question; then
   install_pkg bubblewrap || :
 fi
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] && ! grep -rqs /usr/bin/bwrap /etc/apparmor.d; then
@@ -254,8 +276,7 @@ install_gh() {
   rm -rf "$tmp"
 }
 gh_failed="$HOME/.koloft/gh-$GH_VERSION.failed"
-if ! have gh && [ -z "$(find "$gh_failed" -mmin -1440 2>/dev/null)" ]; then
-  have curl || have wget || { { [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; } && install_pkg curl; } || :
+if ! have gh && [ -z "$(find "$gh_failed" -mmin -1440 2>/dev/null)" ] && have_a_fetcher gh "sessions on this machine have no gh" optional; then
   say "installing gh $GH_VERSION, the GitHub CLI (about 40 MB, once)"
   gh_platform && install_gh || {
     rm -rf "$HOME/.koloft/gh.tmp.$$"; : > "$gh_failed"
@@ -291,7 +312,7 @@ install_node() {
 }
 node_runs() { "$HOME/.koloft/node/bin/node" -v >/dev/null 2>&1; }
 no_build_runs="$HOME/.koloft/node-$NODE_VERSION.no-build-runs"
-if ! node_ok && [ ! -f "$no_build_runs" ]; then
+if ! node_ok && [ ! -f "$no_build_runs" ] && have_a_fetcher node "Codex cannot be installed on this machine" needed; then
   say "installing node $NODE_VERSION for Codex (about 30 MB, once)"
   if ! node_platform || ! install_node "https://nodejs.org/dist/v$NODE_VERSION" "node-v$NODE_VERSION-$os-$arch"; then
     rm -rf "$HOME/.koloft/node.tmp.$$"; say "node could not be installed: Codex cannot be installed on this machine"

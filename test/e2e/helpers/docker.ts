@@ -425,8 +425,56 @@ export function runOnBastion(lab: SshLab, user: string, script: string): string 
   return dk(asUserIn(lab.bastion, user, script))
 }
 
-export function runOnTargetAsRoot(lab: SshLab, script: string): string {
-  return dk(labExec(lab.target, ['sh', '-c', script]))
+export function runOnTargetAsRoot(lab: SshLab, script: string, container = lab.target): string {
+  return dk(labExec(container, ['sh', '-c', script]))
+}
+
+const LEAVE_THE_PACKAGE_LISTS_EMPTY = 'rm -rf /var/lib/apt/lists/*'
+
+export function letKuserInstallWithNoPassword(lab: SshLab, container = lab.target): void {
+  runOnTargetAsRoot(
+    lab,
+    [
+      'set -e',
+      'apt-get update -qq',
+      'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends sudo',
+      "printf 'kuser ALL=(ALL) NOPASSWD:ALL\\n' > /etc/sudoers.d/kuser",
+      LEAVE_THE_PACKAGE_LISTS_EMPTY
+    ].join('\n'),
+    container
+  )
+}
+
+export function takePackagesAway(lab: SshLab, packages: string[], container = lab.target): void {
+  runOnTargetAsRoot(
+    lab,
+    `DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq --autoremove ${packages.join(' ')} && ${LEAVE_THE_PACKAGE_LISTS_EMPTY}`,
+    container
+  )
+}
+
+export function leaveTheNoNodeMachineBare(lab: SshLab): void {
+  takePackagesAway(lab, ['tmux', 'rsync', 'git', 'curl', 'ca-certificates'], lab.noNode)
+  const psWhosePackageTheSshServerNeeds = '/usr/bin/ps'
+  runOnTargetAsRoot(lab, `rm ${psWhosePackageTheSshServerNeeds}`, lab.noNode)
+}
+
+export function fakeClaudeOnTheNoNodeMachineNeedsNoNodeAsTheRealOne(lab: SshLab): void {
+  const own = '/usr/local/lib/fake-claude'
+  const node = path.join(path.dirname(lab.config), 'node-of-the-fake-claude')
+  dk(['cp', `${lab.target}:/usr/local/bin/node`, node])
+  runOnTargetAsRoot(
+    lab,
+    `mkdir ${own} && mv /usr/local/bin/claude ${own}/fake-claude.js`,
+    lab.noNode
+  )
+  dk(['cp', node, `${lab.noNode}:${own}/node`])
+  fs.rmSync(node)
+  runOnTargetAsRoot(
+    lab,
+    `printf '#!/bin/sh\\nexec ${own}/node ${own}/fake-claude.js "$@"\\n' > /usr/local/bin/claude && chmod 755 /usr/local/bin/claude ${own}/node`,
+    lab.noNode
+  )
 }
 
 export function installCurlThatNeverAnswersOnTarget(lab: SshLab): void {

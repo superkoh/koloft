@@ -181,6 +181,14 @@ describe('AgySessions launch', () => {
     expect(sessions.showsPromptBeforeBind(id)).toBe(true)
   })
 
+  it('names a tab as starting in its workspace until its session binds', async () => {
+    const { id } = await launch()
+    expect(sessions.tabsStartingIn(repo)).toEqual([id])
+    const bound = await boundTab()
+    expect(sessions.list().find((s) => s.nativeSessionId)?.tabId).toBe(bound)
+    expect(sessions.tabsStartingIn(repo)).toEqual([id])
+  })
+
   it('asks before every action by default, "edit without asking" starts accept-edits mode, and a resume opens the stored conversation with the permission it had', async () => {
     await launch()
     await launch({ permission: 'acceptEdits' })

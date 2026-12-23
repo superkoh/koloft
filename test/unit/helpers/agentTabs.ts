@@ -252,6 +252,7 @@ export interface ClaudeSetup {
   withPlugin?: boolean
   remoteTab?: RemoteTab
   workspaceOfEverySession?: string
+  store?: ReturnType<ClaudeBackendDeps['store']>
   tracker?: Partial<ClaudeBackendDeps['tracker']>
   realTracker?: ClaudeBackendDeps['tracker']
   keptPickOf?: ClaudeBackendDeps['keptPickOf']
@@ -303,7 +304,8 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       hookSettings: c.machine.hookSettings ?? (() => ({}))
     },
     store: () =>
-      c.workspaceOfEverySession ? { workspaceOf: () => c.workspaceOfEverySession } : null,
+      c.store ??
+      (c.workspaceOfEverySession ? { workspaceOf: () => c.workspaceOfEverySession } : null),
     machines: {
       connected: () => false,
       alive: () => new Set(),
