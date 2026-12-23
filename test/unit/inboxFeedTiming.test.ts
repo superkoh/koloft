@@ -93,6 +93,23 @@ describe('several accounts', () => {
     expect(mac.outside.mostAtOnce).toBe(2)
   })
 
+  it('two accounts that are slow at every look do not keep the others from being looked at', async () => {
+    const mac = newMac()
+    const koloft = mac.openKoloft()
+    koloft.lookEvery(1)
+    const slow = ['slow-1@acme.test', 'slow-2@acme.test']
+    const others = ['c@acme.test', 'd@acme.test']
+    for (const who of [...slow, ...others]) koloft.letIn(koloft.connect(who))
+    mac.outside.onLook = (who) => (slow.includes(who) ? new Promise(() => {}) : undefined)
+    await pass(UNTIL_THE_FIRST_LOOK)
+
+    for (const news of ['first', 'second', 'third']) {
+      for (const who of others) mac.outside.box(who).arrives(`${news}-${who}`)
+      await pass(5 * MINUTE)
+      for (const who of others) expect(koloft.openAbout(`${news}-${who}`)).toHaveLength(1)
+    }
+  })
+
   it('one account never has two looks running, even when one takes longer than its pace', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()
     koloft.lookEvery(1)

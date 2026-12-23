@@ -248,6 +248,7 @@ export class Mac {
   readonly history: FilesAtOneMoment[] = []
   sidebar: { path: string; name: string }[] = []
   serviceOn = true
+  readsASignIn?: () => null
   recordsTheFiles = false
   private lastToSave: Inbox | null = null
   private inboxFile: string | null = null
@@ -329,7 +330,10 @@ export class Koloft {
       file: () => path.join(mac.folder, 'connectors.json')
     })
     const secrets = new ConnectorSecretStore({
-      read: async (connector, account) => mac.secrets.get(`${connector}:${account}`) ?? null,
+      read: async (connector, account) =>
+        mac.readsASignIn
+          ? mac.readsASignIn()
+          : (mac.secrets.get(`${connector}:${account}`) ?? null),
       write: async (connector, account, text) => {
         mac.secrets.set(`${connector}:${account}`, text)
         return true

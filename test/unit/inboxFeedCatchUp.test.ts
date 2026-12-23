@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { FeedSlowDown } from '@core/connector'
 import {
   DAY,
@@ -16,6 +16,10 @@ import {
 } from './helpers/inboxFeeds'
 
 const FROM_A_WEEK = 30
+
+beforeEach(() => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+})
 
 const beforeTheFirstLook = async (wish?: string): Promise<OneAccount & { ids: string[] }> => {
   const all = await koloftWithOneAccount({ on: false })
@@ -176,13 +180,30 @@ describe('after more than a day without a look', () => {
     expect(again.leftOut()).toMatchObject([{ title: expect.stringMatching(/\b5\b/) }])
   })
 
-  it('the card that counts what was left out is updated, not doubled, when the last one still waits', async () => {
+  it('the card that counts what was left out still waits: it now says the total of both, and no second one comes', async () => {
     const all = await beforeTheFirstLook()
     await letInAndLook(all)
-    expect(all.koloft.leftOut()).toHaveLength(1)
 
     const again = await awayFor(all, DAY + HOUR)
-    expect(again.leftOut()).toHaveLength(1)
+    expect(again.leftOut()).toMatchObject([{ title: expect.stringMatching(/\b15\b/) }])
+    await nextLook()
+    expect(again.leftOut()).toMatchObject([{ title: expect.stringMatching(/\b15\b/) }])
+  })
+
+  it('that total counts each thing once when the later catch-up takes several looks', async () => {
+    const all = await beforeTheFirstLook()
+    await letInAndLook(all)
+    let broken = true
+    all.mac.outside.onDescribe = (id) => {
+      if (broken && id === 'while-away-3') throw new Error('it cannot be read yet')
+    }
+
+    const again = await awayFor(all, DAY + HOUR)
+    expect(again.leftOut()).toMatchObject([{ title: expect.stringMatching(/\b14\b/) }])
+    broken = false
+    await nextLook()
+    await nextLook()
+    expect(again.leftOut()).toMatchObject([{ title: expect.stringMatching(/\b15\b/) }])
   })
 })
 

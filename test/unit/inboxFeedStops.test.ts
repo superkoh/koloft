@@ -3,6 +3,7 @@ import {
   DAY,
   HOUR,
   MINUTE,
+  SECOND,
   UNTIL_THE_FIRST_LOOK,
   WORK,
   heldBack,
@@ -13,8 +14,11 @@ import {
   refuse,
   titlesOf,
   wordsOn,
+  type Koloft,
   type OneAccount
 } from './helpers/inboxFeeds'
+
+const ABOUT_A_MINUTE = MINUTE + 15 * SECOND
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -40,7 +44,7 @@ const waysToStop: Record<string, (all: OneAccount) => Promise<OnAgain>> = {
 
 describe('T9: the owner stops an account', () => {
   it.each(Object.entries(waysToStop))(
-    '%s: waiting cards go without a trace in Done, and only what was not handled comes back',
+    '%s: waiting cards go without a trace in Done, and what was neither handled nor refused comes back',
     async (_, stop) => {
       const all = await koloftWithOneAccount({ wish: 'No ads' })
       const { mac, koloft, mail } = all
@@ -85,6 +89,22 @@ describe('T9: the owner stops an account', () => {
     koloft.letIn(work)
     await pass(0)
     expect(koloft.openTitles().sort()).toEqual(titlesOf(ids.slice(20)).sort())
+  })
+
+  it('let in again with other words: what the old words kept out is judged again, what was handled is not', async () => {
+    const { mac, koloft, work, mail } = await koloftWithOneAccount({ wish: 'No ads' })
+    mac.ai.answer = (id) => (id === 'ad' ? refuse('No ads') : keep())
+    for (const id of ['ad', 'dismissed', 'waiting']) mail.arrives(id)
+    await nextLook()
+    koloft.dismiss('dismissed')
+    koloft.keepOut(work)
+    const askedBefore = mac.ai.asked.length
+
+    mac.ai.answer = (id) => (id === 'waiting' ? refuse('Only ads') : keep('Only ads'))
+    koloft.letIn(work, 'Only ads')
+    await pass(0)
+    expect(koloft.openTitles()).toEqual(titlesOf(['ad']))
+    expect(mac.ai.askedAbout().slice(askedBefore).sort()).toEqual(['ad', 'waiting'])
   })
 
   it('stopping one account leaves the cards of the other alone', async () => {
@@ -160,7 +180,7 @@ describe('T10: the account or the network stops working by itself', () => {
     expect(koloft.openTitles()).toEqual(titlesOf(['offer']))
   })
 
-  it('offline: cards stay, nothing is reported, and one interval after the network is back they follow again', async () => {
+  it('offline: cards stay, nothing is reported, and within one interval after the network is back they follow again', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()
     mail.arrives('offer')
     await nextLook()
@@ -180,6 +200,64 @@ describe('T10: the account or the network stops working by itself', () => {
     expect(wordsOn(koloft.card('offer'))).toContain('The price went down')
     expect(koloft.openAbout('second')).toHaveLength(1)
   })
+
+  it.each<[string, (koloft: Koloft) => Promise<void>]>([
+    [
+      'the Mac wakes',
+      async (koloft) => {
+        await pass(10 * MINUTE)
+        koloft.macWakes()
+      }
+    ],
+    ['the look comes due', () => pass(HOUR)]
+  ])(
+    '%s without a network: about a minute after it is back the account is looked at, also at a pace of 60 minutes',
+    async (_, looksOffline) => {
+      const { mac, koloft, mail } = await koloftWithOneAccount()
+      koloft.lookEvery(60)
+      mac.health.set(WORK, 'offline')
+      mac.outside.breaks()
+      await looksOffline(koloft)
+      mail.arrives('offer')
+      await pass(20 * MINUTE)
+      expect(koloft.needsYou()).toEqual([])
+
+      mac.health.set(WORK, 'ok')
+      mac.outside.works()
+      await pass(ABOUT_A_MINUTE)
+      expect(koloft.openTitles()).toEqual(titlesOf(['offer']))
+    }
+  )
+
+  it.each<[string, () => null]>([
+    ['is not there', () => null],
+    [
+      'fails to open',
+      () => {
+        throw new Error('the Keychain is locked')
+      }
+    ]
+  ])(
+    'the saved sign-in %s: the service is not asked, and nothing that happened meanwhile is lost',
+    async (_, cannotRead) => {
+      const { mac, koloft, mail } = await koloftWithOneAccount()
+      mail.arrives('offer')
+      await nextLook()
+      const looks = mac.outside.looks.length
+
+      mac.readsASignIn = cannotRead
+      mail.othersMove('offer', { text: 'The price went down' })
+      mail.arrives('second')
+      await pass(2 * HOUR)
+      expect(mac.outside.looks).toHaveLength(looks)
+      expect(koloft.openTitles()).toEqual(titlesOf(['offer']))
+
+      mac.readsASignIn = undefined
+      await nextLook()
+      expect(wordsOn(koloft.card('offer'))).toContain('The price went down')
+      expect(koloft.openAbout('second')).toHaveLength(1)
+    }
+  )
 
   it('the service itself fails: nothing is lost and nothing is reported', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()

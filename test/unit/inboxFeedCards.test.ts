@@ -1,3 +1,4 @@
+import fs from 'fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DAY,
@@ -7,6 +8,7 @@ import {
   koloftWithOneAccount,
   nextLook,
   pass,
+  saysNotCheckedAgainstTheWords,
   titlesOf,
   wordsOn
 } from './helpers/inboxFeeds'
@@ -170,20 +172,20 @@ describe('T4: something is finished outside', () => {
   })
 })
 
+const WAITING = 5
+const ROUND_EVERY = 10 * MINUTE
+
+const fullInbox = async (): Promise<Awaited<ReturnType<typeof koloftWithOneAccount>>> => {
+  const all = await koloftWithOneAccount({ tickMs: ROUND_EVERY })
+  all.koloft.lookEvery(60)
+  await pass(HOUR)
+  for (let i = 1; i <= FULL + WAITING; i++) all.mail.arrives(`mail-${i}`)
+  await pass(HOUR + ROUND_EVERY)
+  expect(all.koloft.needsYou()).toHaveLength(FULL)
+  return all
+}
+
 describe('T14: 200 cards already wait for the owner', () => {
-  const WAITING = 5
-  const ROUND_EVERY = 10 * MINUTE
-
-  const fullInbox = async (): Promise<Awaited<ReturnType<typeof koloftWithOneAccount>>> => {
-    const all = await koloftWithOneAccount({ tickMs: ROUND_EVERY })
-    all.koloft.lookEvery(60)
-    await pass(HOUR)
-    for (let i = 1; i <= FULL + WAITING; i++) all.mail.arrives(`mail-${i}`)
-    await pass(HOUR + ROUND_EVERY)
-    expect(all.koloft.needsYou()).toHaveLength(FULL)
-    return all
-  }
-
   const openIds = (koloft: { openTitles(): string[] }): string[] =>
     koloft.openTitles().map((t) => t.replace('Title of ', ''))
 
@@ -222,6 +224,24 @@ describe('T14: 200 cards already wait for the owner', () => {
   })
 })
 
+describe('a look that finds nothing new', () => {
+  it('does not write the notes once per thing it knows', async () => {
+    const { mac, koloft } = await fullInbox()
+    const looks = mac.outside.looks.length
+    const writing = vi.spyOn(fs, 'writeFileSync')
+    await pass(HOUR + ROUND_EVERY)
+    const ofTheNotes = writing.mock.calls.filter(([file]) =>
+      String(file).startsWith(mac.ledgerFile)
+    )
+    writing.mockRestore()
+
+    expect(mac.outside.looks).toHaveLength(looks + 1)
+    expect(koloft.needsYou()).toHaveLength(FULL)
+    const A_HANDFUL = 5
+    expect(ofTheNotes.length).toBeLessThanOrEqual(A_HANDFUL)
+  })
+})
+
 describe('T16: one thing that cannot be read', () => {
   it('does not hold up the things after it, and gets its card once it can be read', async () => {
     const { koloft, mail } = await koloftWithOneAccount()
@@ -245,16 +265,19 @@ describe('T16: one thing that cannot be read', () => {
     expect(koloft.openTitles()).toEqual(titlesOf(['older']))
   })
 
-  it('is given up after three rounds, and comes in when somebody moves it again', async () => {
+  it('is given up after three rounds while others can be read, and comes in when somebody moves it again', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()
     mail.arrives('broken', { unreadable: true })
-    for (let round = 0; round < 6; round++) await nextLook()
-    expect(mac.outside.described).toEqual(['broken', 'broken', 'broken'])
-    expect(koloft.needsYou()).toEqual([])
+    for (let round = 1; round <= 6; round++) {
+      mail.arrives(`fine-${round}`)
+      await nextLook()
+    }
+    expect(mac.outside.described.filter((id) => id === 'broken')).toHaveLength(3)
+    expect(koloft.needsYou()).toHaveLength(6)
 
     mail.othersMove('broken', { unreadable: false })
     await nextLook()
-    expect(koloft.openTitles()).toEqual(titlesOf(['broken']))
+    expect(koloft.openAbout('broken')).toHaveLength(1)
   })
 
   it('keeps the card it already had when the news on it cannot be read', async () => {
@@ -267,6 +290,20 @@ describe('T16: one thing that cannot be read', () => {
     expect(mac.outside.described).toHaveLength(4)
   })
 
+  it('when nothing at all can be read, nothing is given up, however many rounds it takes', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    mac.outside.onDescribe = () => {
+      throw new Error('the service lists its news but does not hand them out')
+    }
+    const ids = mail.arriveMany(4)
+    for (let round = 0; round < 10; round++) await nextLook()
+    expect(koloft.needsYou()).toEqual([])
+
+    mac.outside.works()
+    await nextLook()
+    expect(koloft.openTitles().sort()).toEqual(titlesOf(ids))
+  })
+
   it('a card the Inbox cannot take does not hold up the others either', async () => {
     const { koloft, mail } = await koloftWithOneAccount()
     mail.arrives('older', { ago: MINUTE })
@@ -276,16 +313,24 @@ describe('T16: one thing that cannot be read', () => {
   })
 })
 
-it('a service may fill four blocks and the card still fits, also when no AI answered', async () => {
-  const { mac, koloft, mail } = await koloftWithOneAccount({ wish: 'only bills' })
-  mac.ai.answer = () => null
-  const line = { type: 'text' as const, text: 'more' }
-  mail.arrives('long', { blocks: [line, line, line] })
-  await nextLook()
-  expect(koloft.openTitles()).toEqual(titlesOf(['long']))
+it.each([4, 7])(
+  'a service hands %i blocks for a card: it comes in with its reason, whether or not the AI answered',
+  async (count) => {
+    const { mac, koloft, mail } = await koloftWithOneAccount({ wish: 'only bills' })
+    const besidesItsText = Array.from({ length: count - 1 }, () => ({
+      type: 'text' as const,
+      text: 'more'
+    }))
+    mac.ai.answer = () => null
+    mail.arrives('unanswered', { blocks: besidesItsText })
+    await nextLook()
+    mac.ai.answer = () => keep('bills')
+    mail.arrives('answered', { blocks: besidesItsText })
+    await nextLook()
 
-  mac.ai.answer = () => keep('bills')
-  mail.othersMove('long')
-  await nextLook()
-  expect(koloft.openTitles()).toEqual(titlesOf(['long']))
-})
+    expect(koloft.openTitles()).toEqual(titlesOf(['unanswered', 'answered']))
+    expect(saysNotCheckedAgainstTheWords(koloft.card('unanswered'))).toBe(true)
+    expect(wordsOn(koloft.card('unanswered'))).toContain(mail.get('unanswered').why)
+    expect(wordsOn(koloft.card('answered'))).toContain('bills')
+  }
+)
