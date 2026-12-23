@@ -348,7 +348,9 @@ export function codexLaunchLine(s: CodexLaunchLineSpec): string {
 }
 
 // CODEX§16
-const KEPT_BY_ITS_KEEPER = `case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *${KEEPER_FILE}*) true ;; *) false ;; esac`
+const KEPT_BY_ITS_KEEPER = `case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *"/${KEEPER_FILE} $D/$k "*) true ;; *) false ;; esac`
+
+const ITS_OWN_SERVER = `[ "$(ps -o uid= -p "$p" 2>/dev/null | tr -d ' ')" = "$(id -u)" ] && case "$(ps -o args= -p "$p" 2>/dev/null)" in *"app-server --listen unix://$D/$k.sock"*) true ;; *) false ;; esac`
 
 const STOP_SERVER_FN = `tree_of() {
   ps -eo pid=,ppid= | awk -v r="$1" '{ p[$1] = $2 } END { s[r] = 1; do { c = 0; for (x in p) if (!(x in s) && (p[x] in s)) { s[x] = 1; c = 1 } } while (c); for (x in s) print x }'
@@ -422,7 +424,7 @@ export function sweepCodexServersCmd(instance: string): string {
 export function serverOfThreadCmd(instance: string, threadId: string): string {
   assertSafeNames(instance)
   return remoteAnswerCommand(
-    `D="${serversDir(instance)}"\nfor t in "$D"/*.thread; do [ -f "$t" ] || continue; k="$(basename "$t" .thread)"; grep -qxF "$1" "$t" && [ -S "$D/$k.sock" ] && ${KEPT_BY_ITS_KEEPER} && { echo "$k"; p="$(cat "$D/$k.pid" 2>/dev/null)"; { [ -r "/proc/$p/environ" ] && tr '\\0' '\\n' < "/proc/$p/environ" || ps -E -ww -o command= -p "$p" 2>/dev/null | tr ' ' '\\n'; } | grep -E '^(${TAB_ID_ENV}|${TAB_PASS_ENV})='; exit 0; }; done\nexit 0`,
+    `D="${serversDir(instance)}"\nfor t in "$D"/*.thread; do [ -f "$t" ] || continue; k="$(basename "$t" .thread)"; grep -qxF "$1" "$t" && [ -S "$D/$k.sock" ] && ${KEPT_BY_ITS_KEEPER} && { echo "$k"; p="$(cat "$D/$k.pid" 2>/dev/null)"; ${ITS_OWN_SERVER} || exit 0; { [ -r "/proc/$p/environ" ] && tr '\\0' '\\n' < "/proc/$p/environ" || ps -E -ww -o command= -p "$p" 2>/dev/null | tr ' ' '\\n'; } | grep -E '^(${TAB_ID_ENV}|${TAB_PASS_ENV})='; exit 0; }; done\nexit 0`,
     [threadId]
   )
 }

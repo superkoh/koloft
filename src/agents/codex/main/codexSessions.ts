@@ -477,6 +477,9 @@ interface CodexLaunch {
 
 const MODEL_SWITCHED: unique symbol = Symbol('model switched')
 
+const LOOKS_LIKE_A_TAB_ID = /^[\w-]+$/
+const LOOKS_LIKE_A_TAB_PASS = /^[0-9a-f]{64}$/
+
 export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLaunch> {
   readonly id = 'codex'
   readonly historyStore = CODEX_HISTORY_STORE
@@ -707,7 +710,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       env.find((l) => l.startsWith(`${name}=`))?.slice(name.length + 1)
     const earlier = value(TAB_ID_ENV)
     const pass = value(TAB_PASS_ENV)
-    if (earlier && pass && earlier !== tabId) letSpeakFor(earlier, pass, tabId)
+    if (
+      earlier &&
+      pass &&
+      earlier !== tabId &&
+      LOOKS_LIKE_A_TAB_ID.test(earlier) &&
+      LOOKS_LIKE_A_TAB_PASS.test(pass)
+    )
+      letSpeakFor(earlier, pass, tabId)
     markAttached(tabId, true)
     return key
   }
