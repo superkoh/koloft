@@ -9,7 +9,7 @@ import { EventEmitter } from 'events'
 import type { Duplex } from 'stream'
 import { aboveItsTools } from '../agentLift'
 import { pidAlive } from '../leftovers'
-import { sharedProcessTable } from '../processTable'
+import { descendants, sharedProcessTable } from '../processTable'
 import { inFolder } from './inFolder'
 import { removeItsFiles } from './itsFiles'
 import {
@@ -480,15 +480,15 @@ async function endTheHostAndItsTerminals(folder: string, pid: number): Promise<b
   const running = await sharedProcessTable.fresh()
   if (!running) return false
   if (!running.byPid.get(pid)?.command.endsWith(` ${folder}`)) return true
-  const itsGroups = (running.childrenOf.get(pid) ?? []).map((child) => -child)
-  const kill = (pidOrGroup: number): void => {
+  const itsPrograms = descendants(running, pid).filter((program) => program !== pid)
+  const kill = (program: number): void => {
     try {
-      process.kill(pidOrGroup, 'SIGKILL')
+      process.kill(program, 'SIGKILL')
     } catch {}
   }
   kill(pid)
   const deadline = Date.now() + HANGUP_GRACE_MS
-  while (itsGroups.some(pidAlive) && Date.now() < deadline) await sleep(50)
-  itsGroups.forEach(kill)
+  while (itsPrograms.some(pidAlive) && Date.now() < deadline) await sleep(50)
+  itsPrograms.forEach(kill)
   return true
 }
