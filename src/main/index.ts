@@ -12,6 +12,7 @@ import {
   Notification,
   webContents
 } from 'electron'
+import { stopsWhatRestsWithoutKoloftAfterMs } from './terminals/restsAfter'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
@@ -2640,8 +2641,6 @@ function hostPreload(): string {
 // PLATFORM§5
 const teardownKilledPtys = new Set<string>()
 
-// ADR-0062
-const STOPS_WHAT_RESTS_WITHOUT_KOLOFT_AFTER_MS = 30 * 60_000
 function followKeepAwake(on: boolean): void {
   applyKeepAwake(on)
   terminalHost.keepsTheMacAwake(on)
@@ -2735,7 +2734,8 @@ function liveTabOfSession(sessionId: string | undefined): string | undefined {
   if (!sessionId) return undefined
   return (
     allSessions().find((s) => s.alive && s.sessionId === sessionId)?.tabId ??
-    ptyMgr.list().find((h) => h.alive && !h.util && h.resumeSessionId === sessionId)?.id
+    ptyMgr.list().find((h) => h.alive && !h.util && h.resumeSessionId === sessionId)?.id ??
+    sessionBackends.aliveTabFor(sessionId)
   )
 }
 
@@ -2876,10 +2876,7 @@ function rendererUrl(): string {
 }
 
 app.whenReady().then(() => {
-  terminalHost.settleIn(
-    terminalHostsFolder(),
-    envMs('KOLOFT_STOPS_WHAT_RESTS_MS', STOPS_WHAT_RESTS_WITHOUT_KOLOFT_AFTER_MS)
-  )
+  terminalHost.settleIn(terminalHostsFolder(), stopsWhatRestsWithoutKoloftAfterMs())
   terminalHost.start()
   void terminalsMayOutliveKoloft()
   ptyMgr.sessionScreen = restoredWindowGeometry().sessionScreen
@@ -3988,11 +3985,12 @@ const macIsShuttingDown = (): boolean =>
   Date.now() - macBeganToShutDownAt < A_SHUTDOWN_NOT_DONE_BY_THEN_WAS_CALLED_OFF_MS
 
 function quitQuestionNow(): QuitQuestion | undefined {
-  if (macIsShuttingDown() || quitsForAnUpdate() || !terminalHost.keepsTerminals) return undefined
+  if (macIsShuttingDown() || quitsForAnUpdate()) return undefined
+  const kept = terminalHost.keepsTerminals
   const tabs = allSessions().filter(
     (s) => s.alive && !sleepers.has(s.tabId) && !connectorSetupHost?.isSetupTab(s.tabId)
   )
-  const shells = ptyMgr.list().filter((h) => h.util && h.alive && h.outlivesKoloft)
+  const shells = kept ? ptyMgr.list().filter((h) => h.util && h.alive && h.outlivesKoloft) : []
   return quitQuestion(
     tabs.map((s) => ({
       title: s.title,
@@ -4000,7 +3998,7 @@ function quitQuestionNow(): QuitQuestion | undefined {
       status: s.status,
       background: s.background,
       onAMachine: !!s.remote,
-      outlivesKoloft: !!ptyMgr.get(s.tabId)?.outlivesKoloft
+      outlivesKoloft: (kept && !!ptyMgr.get(s.tabId)?.outlivesKoloft) || !!s.runsOnWithoutKoloft
     })),
     commandsRunIn(shells.flatMap((h) => h.proc.pid ?? []))
   )
@@ -4043,7 +4041,10 @@ app.on('before-quit', (e) => {
     () => app.quit(),
     (backend, error) =>
       console.error(`[koloft] ${BACKEND_LABEL[backend]} did not stop cleanly:`, error),
-    !terminalsRunOn
+    {
+      terminalsKeptHere: !terminalsRunOn,
+      serversKeptOnMachines: !(sessionsRunOnAfterThisQuit() && !macIsShuttingDown())
+    }
   )
   if (waitsForAnAgent) {
     e.preventDefault()
