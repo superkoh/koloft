@@ -403,6 +403,28 @@ export class CodexObservation {
       : undefined
   }
 
+  // CODEX§47
+  commandsStillRunning(threadId: string, entries: unknown[]): void {
+    let changed = false
+    for (const entry of entries.map(record)) {
+      const key = `command:${threadId}:${String(entry.itemId)}`
+      if (typeof entry.itemId !== 'string' || this.activities.has(key)) continue
+      this.activities.set(key, {
+        id: key,
+        kind: 'command',
+        label:
+          typeof entry.command === 'string' ? entry.command.slice(0, 160) : 'Background command',
+        state: 'unknown',
+        owner: threadId,
+        root: threadId,
+        visible: true,
+        processId: typeof entry.processId === 'string' ? entry.processId : undefined
+      })
+      changed = true
+    }
+    if (changed) this.publishActivity()
+  }
+
   processEnded(itemId: string): void {
     if (this.activities.delete(itemId)) this.publishActivity()
   }

@@ -61,10 +61,13 @@ export function listeningToItsThread(url: string, token: string, threadId: strin
     ],
     rests: [
       {
-        heard: `^\{"id":"${READS_ITS_STATE}","result"`,
-        isAtRest: '"status":\{"type":"(?:idle|systemError|notLoaded)"'
+        heard: String.raw`^\{"id":"${READS_ITS_STATE}","result"`,
+        isAtRest: String.raw`"status":\{"type":"(?:idle|systemError|notLoaded)"`
       },
-      { heard: `^\{"id":"${LISTS_ITS_COMMANDS}"`, isAtRest: '"result":\{"data":\[\]' }
+      {
+        heard: String.raw`^\{"id":"${LISTS_ITS_COMMANDS}"`,
+        isAtRest: String.raw`"result":\{"data":\[\]`
+      }
     ]
   }
 }

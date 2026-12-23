@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'child_process'
 import { createHash, randomBytes, randomUUID } from 'crypto'
+import { once } from 'events'
 import fs from 'fs/promises'
 import { sleep } from '@core/sleep'
 import http from 'http'
@@ -466,6 +467,7 @@ class ListeningCodexServer implements CodexUpstream {
     const logFile = path.join(this.dir, SERVER_LOG_FILE)
     const log = await fs.open(logFile, 'w', 0o600)
     let child: ChildProcess
+    let spawned: Promise<unknown>
     try {
       child = spawn(
         this.options.binary,
@@ -486,15 +488,13 @@ class ListeningCodexServer implements CodexUpstream {
           stdio: ['ignore', 'ignore', log.fd]
         }
       )
+      spawned = once(child, 'spawn')
+      child.on('error', (error) => this.fail(error))
+      child.on('exit', () => this.gone())
     } finally {
       await log.close()
     }
-    child.on('error', (error) => this.fail(error))
-    child.on('exit', () => this.gone())
-    await new Promise<void>((resolve, reject) => {
-      child.once('spawn', resolve)
-      child.once('error', reject)
-    })
+    await spawned
     const pid = child.pid!
     const deadline = Date.now() + (this.options.timeoutMs ?? DEFAULT_TIMEOUT)
     let port: number | undefined

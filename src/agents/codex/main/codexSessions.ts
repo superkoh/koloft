@@ -562,6 +562,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         return
       }
       if (!bound || bound.explicitStop || bound.stopping) return
+      void this.learnCommandsStillRunning(bound, event.thread.id)
       // CODEX§34
       if (bound.info?.nativeSessionId === event.thread.id) {
         this.rejoined(bound)
@@ -581,6 +582,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         event.change
       )
     }
+  }
+
+  // CODEX§47
+  private async learnCommandsStillRunning(run: CodexRun, threadId: string): Promise<void> {
+    const listed = await run.transport
+      .request('thread/backgroundTerminals/list', { threadId })
+      .catch(() => undefined)
+    const entries = record(listed).data
+    if (Array.isArray(entries)) run.observer.commandsStillRunning(threadId, entries)
   }
 
   private shellWroteFile(tabId: string, machine: string | undefined): string | undefined {
