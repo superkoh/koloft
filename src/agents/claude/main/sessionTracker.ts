@@ -663,7 +663,11 @@ interface Tracked {
   rootPinAwaitingCatchup: boolean
   turns: TurnLog
   replyDone: boolean
-  endingTurn?: { turn: TalkTurn; deadline: ReturnType<typeof setTimeout> }
+  endingTurn?: {
+    turn: TalkTurn
+    endsWithTheNext: boolean
+    deadline: ReturnType<typeof setTimeout>
+  }
   stopsBeforeTheirLines: KeptStop[]
   lastTurnError?: string
   promptSinceLastStop: boolean
@@ -1019,15 +1023,7 @@ export class SessionTracker extends EventEmitter<{
       t.turns.end(readAsHistory)
       return this.emitTurnEnded(t, readAsHistory, false)
     }
-    const stopped = itsSessionIsStillBound
-      ? this.turnItsStopEnds(t, openWhenItsPromptCame)
-      : undefined
-    const itsLinesAreStillToCome =
-      hasAPromptOfItsOwn &&
-      stopped === openWhenItsPromptCame &&
-      stopped === t.endingTurn?.turn &&
-      stopped !== t.turnStoppedWithEsc
-    const turn = itsLinesAreStillToCome ? undefined : stopped
+    const turn = itsSessionIsStillBound ? this.turnItsStopEnds(t, openWhenItsPromptCame) : undefined
     const itsTurnWasCaughtUpAsHistory = t.historyTurnAwaitsItsStop
     t.historyTurnAwaitsItsStop = false
     const itsOwnStopCameAlready = t.stopsBeforeTheirLines.some((s) => s.itsTurn === turn)
@@ -1127,9 +1123,11 @@ export class SessionTracker extends EventEmitter<{
 
   private endOpenTurn(t: Tracked, turn: TalkTurn): void {
     if (t.replyDone || turn !== t.turns.open()) return this.finishTurn(t, turn)
+    const theNextStoppedToo = t.endingTurn?.turn === turn
     clearTimeout(t.endingTurn?.deadline)
     t.endingTurn = {
       turn,
+      endsWithTheNext: theNextStoppedToo || turn === t.turnStoppedWithEsc,
       deadline: setTimeout(() => this.finishTurn(t, turn), TURN_TEXT_WAIT_MS)
     }
   }
@@ -1157,8 +1155,6 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private takeStopBeforeItsLines(t: Tracked, turn: TalkTurn): KeptStop | undefined {
-    const itsStopCameAlready = turn === t.endingTurn?.turn
-    if (itsStopCameAlready) return undefined
     const kept = t.stopsBeforeTheirLines
     const itsOwn = kept.findIndex((s) => s.itsTurn === turn)
     if (itsOwn >= 0) return kept.splice(itsOwn, 1)[0]
@@ -2220,9 +2216,8 @@ export class SessionTracker extends EventEmitter<{
       } else {
         if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
         const before = t.turns.open()
-        const ending = t.endingTurn?.turn
-        const overByItsOwnStop = ending === t.turnStoppedWithEsc ? undefined : ending
-        t.turns.add(piece.line, piece.midTurn, obj.isApiErrorMessage !== true, overByItsOwnStop)
+        const alreadyOver = t.endingTurn?.endsWithTheNext ? undefined : t.endingTurn?.turn
+        t.turns.add(piece.line, piece.midTurn, obj.isApiErrorMessage !== true, alreadyOver)
         if (t.turns.open() === t.turnStoppedWithEsc) t.turnStoppedWithEsc = undefined
         if (before && before !== t.turns.open()) {
           const stop = this.takeStopBeforeItsLines(t, before)
