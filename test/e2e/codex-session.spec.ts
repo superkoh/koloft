@@ -1641,7 +1641,8 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§34
-  test('a Codex screen whose connection drops mid-turn connects again to a new app-server for the same thread: the cut-off turn no longer shows as working, and the tab is live again and answers the next prompt', async ({
+  // CODEX§47
+  test('a Codex screen whose connection drops mid-turn connects again to the same app-server, which still runs that turn: the row goes on showing it working, no second server starts, and the tab is live again and answers the next prompt', async ({
     env
   }) => {
     installCodex(env)
@@ -1656,7 +1657,12 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(codexRows(page)).toHaveClass(/st-working/)
       await runIn(page, centerTerm(page), '/drop')
       await expect.poll(() => fakeCodexLog(env, 'fake-codex-reconnects.jsonl')).toHaveLength(1)
-      await expect(codexRows(page)).toHaveClass(/st-waiting/, { timeout: 30_000 })
+      await expect(codexRows(page)).toHaveClass(/st-working/)
+      expect(
+        fakeCodexLog<{ argv: string[] }>(env, 'fake-codex-server-calls.jsonl').filter(({ argv }) =>
+          argv.includes('--listen')
+        )
+      ).toHaveLength(1)
       await runIn(page, centerTerm(page), 'after the drop')
       const answers = (): string[] =>
         codexAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))

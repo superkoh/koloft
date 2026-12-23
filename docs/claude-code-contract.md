@@ -528,6 +528,26 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   no question waited, and neither wrote a registry file or a transcript.
 - 2.1.354 was not run in any 2026-12-22 bullet of this file that compares 2.1.353 with
   2.1.355, so a change named there may have come with either.
+- **2.1.357 does what 2.1.355 does in every case Koloft leans on.** 2026-12-23, CC 2.1.357
+  beside 2.1.355, darwin-arm64, the TUI in a python pty at 120×40, Koloft's own hook script
+  plus a logging hook on 22 events, `--model opus`, a stand-in Messages API, one run per case
+  unless said. The same: the session of this section's 2.1.355 bullet (23 events, 16 status
+  lines, 122 records, the registry keys); a sub-agent in front, in the background and
+  failing; failed, refused and `schema_enforcement_failed` turns (§34); a Stop block (§21);
+  worktree exits (§4); `/rewind`, `/compact`, `/clear` and the model and effort after a
+  resume (§3); `--bg`, `logs`, `stop`, `respawn` and `rm` (§5, two runs); the permission,
+  question, plan and trust boxes, 7501 frames and terminal modes (§12, §14, §39); a `Read`
+  rule and an @-mention (§33); Koloft's one-shot (§9); the requests of a TUI start, of `-p`
+  with each sign-in and model alias, and of `/code-review high` (§7, §20, §31); the 58
+  `--help` pages, byte for byte. No `CLAUDE_CODE_*`, `ANTHROPIC_*` or `*_MODEL` name came or
+  went. linux-arm64 (Docker `--network none`, user `node`, `node:22-bookworm`): a turn, a Bash
+  box, `/clear` and `/exit` gave the same hooks, 7501 frames, terminal modes, registry keys
+  and records. Fullscreen scrolling in a hidden Koloft window drew 0 torn frames with
+  Koloft's launch as it is. One thing is not settled: for a line queued during a turn,
+  2.1.357 wrote its `api-request-blob` and `api-request` before its `user` record in 3 of 41
+  tries, 2.1.355 in 0 of 41; no Koloft code reads the blob. The one new name is the flag
+  `tengu_russet_teasel`; what it gates cannot be read from the binary. 2.1.356 was not run,
+  so a change may have come with either.
 
 Evidence: live experiments E1–E8, 2026-08-10, claude 2.1.227; enums read from CC 2.1.238 source on 2026-08-22. Koloft dependents: the `EVICTING_END_REASONS` whitelist
 in `src/agents/claude/main/backend.ts` (marked `CC§1`); `sessionTracker.bindSession` (it takes
@@ -3642,6 +3662,17 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   `permission_prompt`; `Sign in with browser` started the sign-in (`/register`, then
   `BROWSER` with the address) and then fired no hook for the 75 s watched, 7501 `working`,
   the tool neither failed nor retried; Esc then showed "Interrupted" and no `Stop` in 15 s.
+- **With permission checks skipped that sign-in box never opens; once the browser sign-in is
+  done the tool is retried and the turn goes on.** 2026-12-23, CC 2.1.357 beside 2.1.355,
+  darwin-arm64, the setup of the bullet above (the 401 server), the same on both builds.
+  With `--dangerously-skip-permissions`, two runs each: no box and no `PermissionRequest`,
+  but `PostToolUseFailure` "MCP server "authsrv" needs you to sign in again (run /mcp to
+  re-authenticate)", then `Stop`, 7501 `done`. With `--permission-mode default` and an allow
+  rule for the server, three runs each: the box, its `PermissionRequest` and
+  `permission_prompt` as above. `Not now` (one run): `PostToolUseFailure`, `Stop`. `Sign in
+  with browser` left undone (one run): no hook for the 71 s watched, 7501 `working` (issue
+  #3661). The same with the sign-in finished (one run, the callback answered 200): the server
+  got `/token` and a second `tools/call`, then `PostToolUse`, `Stop` and 7501 `done`.
 
 **How a background task shows up in the transcript.** Checked "against real
 transcripts and the CLI's own result schemas" on claude 2.1.222; the forked-skill
@@ -7491,6 +7522,10 @@ one (`npm install -g @anthropic-ai/claude-code@2.1.250` into a user-writable pre
   not reach Koloft's own update: it runs only for a claude older than 2.1.293, whose own
   updater then does the work. The new npm 7 minimum is for plugins installed from npm;
   Koloft passes its plugins as folders with `--plugin-dir` (both read from the code).
+  Rechecked 2026-12-23 on CC 2.1.357: darwin-arm64 (beside 2.1.355, a throwaway `HOME`)
+  printed `2.1.357 (Claude Code)` for `--version` and `-v`, exit 0, stderr empty;
+  linux-arm64 (Docker `--network none`, user `node`, `node:22-bookworm`) printed the same
+  for `--version`. `claude update` was not run.
 
 ## §17 The UserPromptSubmit hook adds text beside every prompt
 

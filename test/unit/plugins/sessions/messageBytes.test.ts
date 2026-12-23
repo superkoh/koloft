@@ -43,6 +43,8 @@ vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOrigina
       appServer.transports.push(options)
       return {
         url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
         stop: async () => {},
         request: async (method: string, params: unknown) => {
           if (method !== 'thread/queue/add') return {}

@@ -403,6 +403,42 @@ export class CodexObservation {
       : undefined
   }
 
+  // CODEX§47
+  commandsStillRunning(threadId: string, entries: unknown[]): void {
+    let changed = false
+    const listedEntries = entries.map(record)
+    const keyOf = (itemId: unknown): string => `command:${threadId}:${String(itemId)}`
+    const listed = new Set(listedEntries.map((entry) => keyOf(entry.itemId)))
+    for (const [key, activity] of this.activities)
+      if (
+        activity.kind === 'command' &&
+        activity.owner === threadId &&
+        activity.visible &&
+        activity.state === 'unknown' &&
+        !listed.has(key)
+      ) {
+        this.activities.delete(key)
+        changed = true
+      }
+    for (const entry of listedEntries) {
+      const key = keyOf(entry.itemId)
+      if (typeof entry.itemId !== 'string' || this.activities.has(key)) continue
+      this.activities.set(key, {
+        id: key,
+        kind: 'command',
+        label:
+          typeof entry.command === 'string' ? entry.command.slice(0, 160) : 'Background command',
+        state: 'unknown',
+        owner: threadId,
+        root: threadId,
+        visible: true,
+        processId: typeof entry.processId === 'string' ? entry.processId : undefined
+      })
+      changed = true
+    }
+    if (changed) this.publishActivity()
+  }
+
   processEnded(itemId: string): void {
     if (this.activities.delete(itemId)) this.publishActivity()
   }
@@ -558,6 +594,9 @@ export class CodexObservation {
       }
       // CODEX§34
       const reopened = thread.id === this.threadId
+      const endedWhileTheScreenWasAway =
+        reopened && record(thread.status).type !== 'active' && this.liveTurns.size > 0
+      if (endedWhileTheScreenWasAway) this.liveTurns.clear()
       if (!reopened) {
         if (this.threadId && this.liveTurns.size) this.leftRunning?.turns.over(this.threadId)
         this.unanswered = false
@@ -588,10 +627,17 @@ export class CodexObservation {
       if (reopened) this.publishFiles()
       else {
         this.seedFilesFromHistory(record(result.thread))
-        this.turns = codexTurns(record(result.thread).turns)
+        const turns = record(result.thread).turns
+        this.turns = codexTurns(turns)
+        const running = (Array.isArray(turns) ? turns.map(record) : []).find(
+          (t) => t.status === 'inProgress' && typeof t.id === 'string'
+        )
+        const runningId = running ? String(running.id) : this.leftRunning?.turns.of(thread.id)
+        if (runningId && record(thread.status).type === 'active') this.liveTurns.add(runningId)
       }
       this.status(thread.status)
-      if (!reopened) void this.tellTheTurnThatEndedUnwatched(thread.id)
+      if (!reopened || endedWhileTheScreenWasAway)
+        void this.tellTheTurnThatEndedUnwatched(thread.id)
       return
     }
     this.observeActivity(method, p)

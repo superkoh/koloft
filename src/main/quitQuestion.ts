@@ -16,20 +16,19 @@ function workOf({ status, background }: TabAtQuit): WorkInHand | undefined {
 }
 
 export function quitQuestion(tabs: TabAtQuit[], terminals: string[]): QuitQuestion | undefined {
-  const here = tabs.filter((tab) => !tab.onAMachine)
-  const sessions = here
+  const sessions = tabs
     .filter((tab) => tab.outlivesKoloft)
     .flatMap((tab) => {
       const work = workOf(tab)
       return work ? [{ title: tab.title, work }] : []
     })
   if (!sessions.length && !terminals.length) return undefined
-  const stopEitherWay = here.filter((tab) => !tab.outlivesKoloft && workOf(tab))
+  const stopEitherWay = tabs.filter((tab) => !tab.onAMachine && !tab.outlivesKoloft && workOf(tab))
   return {
     sessions,
     terminals,
     stopEitherWay: [...new Set(stopEitherWay.map((tab) => tab.agent))],
-    remoteSessionsOpen: tabs.some((tab) => tab.onAMachine)
+    remoteSessionsOpen: tabs.some((tab) => tab.onAMachine && !tab.outlivesKoloft)
   }
 }
 

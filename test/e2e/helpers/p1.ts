@@ -9,6 +9,7 @@ import { assertFixtureDir } from './fixtureGuard'
 export { processAlive } from './processAlive'
 import type {
   BackendAvailability,
+  BackendId,
   ButlerSession,
   DiscordSettings,
   SessionWorkbenchState
@@ -22,6 +23,14 @@ export async function snap(page: Page, caseId: string): Promise<string> {
   const file = path.join(SCREEN_DIR, `${caseId}.png`)
   await page.screenshot({ path: file })
   return file
+}
+
+export function toolFolderOfTheOneTab(env: E2EEnv, backend: BackendId): string {
+  if (backend === 'claude') return path.join(env.userData, 'shim')
+  const root = path.join(env.userData, `${backend}-open`)
+  const folders = fs.readdirSync(root)
+  expect(folders).toHaveLength(1)
+  return path.join(root, folders[0])
 }
 
 export interface ClaudeCall {
