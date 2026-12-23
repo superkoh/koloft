@@ -112,10 +112,27 @@ export type InboxCardInput = Partial<Omit<InboxCardBody, 'title' | 'level'>> & {
 export type ChoiceAnswer = Record<string, string[] | { own: string }>
 export type InboxAnswers = Record<string, ChoiceAnswer | string>
 
+export interface InboxPlace {
+  workspace: string
+  name: string
+  tick?: { label: string; detail?: string }
+}
+
+export interface PickedPlace {
+  workspace: string
+  ticked: boolean
+}
+
 export interface InboxPress {
   action: string
   answers: InboxAnswers
   try: number
+  picked?: PickedPlace
+}
+
+export interface InboxAskingWhere {
+  press: InboxPress
+  places: InboxPlace[]
 }
 
 export interface InboxNote {
@@ -156,6 +173,7 @@ export interface InboxCard extends InboxCardBody {
   press: InboxPress | null
   note: InboxNote | null
   lastPress: InboxPress | null
+  askingWhere?: InboxAskingWhere
 }
 
 export interface InboxSnapshot {

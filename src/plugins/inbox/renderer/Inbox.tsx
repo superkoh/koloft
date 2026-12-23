@@ -19,11 +19,13 @@ import {
   type ChoiceAnswer,
   type InboxAction,
   type InboxAnswers,
+  type InboxAskingWhere,
   type InboxBlock,
   type InboxCard,
   type InboxCounts,
   type InboxLevel,
   type InboxLink,
+  type InboxOption,
   type InboxSort,
   type InboxState
 } from '@shared/inbox'
@@ -334,7 +336,12 @@ export function InboxPage(): JSX.Element {
     const i = list.indexOf(picked)
     if (e.key === 'ArrowDown' && list[i + 1]) setOpenId((o) => ({ ...o, [tab]: list[i + 1].id }))
     else if (e.key === 'ArrowUp' && list[i - 1]) setOpenId((o) => ({ ...o, [tab]: list[i - 1].id }))
-    else if (['1', '2', '3'].includes(e.key) && !picked.press && ready.has(picked.source)) {
+    else if (
+      ['1', '2', '3'].includes(e.key) &&
+      !picked.press &&
+      !picked.askingWhere &&
+      ready.has(picked.source)
+    ) {
       const n = Number(e.key) - 1
       const auto = pickToPress(picked)
       if (auto) {
@@ -604,6 +611,99 @@ function Note({ card, ready }: { card: InboxCard; ready: boolean }): JSX.Element
   )
 }
 
+function Choice({
+  option,
+  multi,
+  on,
+  recommended,
+  disabled,
+  onClick
+}: {
+  option: Omit<InboxOption, 'id'>
+  multi?: boolean
+  on: boolean
+  recommended?: boolean
+  disabled: boolean
+  onClick: () => void
+}): JSX.Element {
+  return (
+    <button
+      className={'ibx-choice' + (multi ? ' multi' : '') + (on ? ' on' : '')}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <span className="ibx-choice-text">
+        {option.label}
+        {option.detail && <i>{option.detail}</i>}
+      </span>
+      {recommended && <span className="rec">recommended</span>}
+    </button>
+  )
+}
+
+function AskWhere({
+  cardId,
+  asking: { places },
+  ready,
+  when
+}: {
+  cardId: string
+  asking: InboxAskingWhere
+  ready: boolean
+  when: JSX.Element
+}): JSX.Element {
+  const [workspace, setWorkspace] = useState(places.length === 1 ? places[0].workspace : null)
+  const [ticked, setTicked] = useState(false)
+  const place = places.find((p) => p.workspace === workspace)
+  return (
+    <>
+      <div className="ibx-blk">
+        <div className="ibx-q">Start the session in which workspace?</div>
+        <div className="ibx-opts ibx-places">
+          {places.map((p) => (
+            <Choice
+              key={p.workspace}
+              option={{ label: p.name }}
+              on={p === place}
+              disabled={!ready}
+              onClick={() => {
+                setWorkspace(p.workspace)
+                setTicked(false)
+              }}
+            />
+          ))}
+        </div>
+      </div>
+      {place?.tick && (
+        <div className="ibx-blk ibx-opts">
+          <Choice
+            option={place.tick}
+            multi
+            on={ticked}
+            disabled={!ready}
+            onClick={() => setTicked(!ticked)}
+          />
+        </div>
+      )}
+      <div className="ibx-foot">
+        {when}
+        <div className="ibx-acts">
+          <button className="ibx-btn" onClick={() => window.api.inbox.cancelWhere(cardId)}>
+            Cancel
+          </button>
+          <button
+            className="ibx-btn main"
+            disabled={!ready || !place}
+            onClick={() => place && window.api.inbox.startIn(cardId, place.workspace, ticked)}
+          >
+            Start
+          </button>
+        </div>
+      </div>
+    </>
+  )
+}
+
 function Block({
   card,
   b,
@@ -673,22 +773,15 @@ function Block({
             </div>
             <div className="ibx-opts">
               {q.options.map((o) => (
-                <button
+                <Choice
                   key={o.id}
-                  className={
-                    'ibx-choice' +
-                    (q.multi ? ' multi' : '') +
-                    (Array.isArray(a) && a.includes(o.id) ? ' on' : '')
-                  }
+                  option={o}
+                  multi={q.multi}
+                  on={Array.isArray(a) && a.includes(o.id)}
+                  recommended={q.recommended === o.id}
                   disabled={busy}
                   onClick={() => onPick(b.id, q.id, o.id, q.multi)}
-                >
-                  <span className="ibx-choice-text">
-                    {o.label}
-                    {o.detail && <i>{o.detail}</i>}
-                  </span>
-                  {q.recommended === o.id && <span className="rec">recommended</span>}
-                </button>
+                />
               ))}
               {q.ownAnswer && (
                 <input
@@ -773,7 +866,7 @@ function Card({
 
   if (!open) {
     const first = out[0]
-    const needsOpen = !first || !!first.takes?.length
+    const needsOpen = !first || !!first.takes?.length || !!card.askingWhere
     const openUnlessInActs = (e: MouseEvent): void => {
       if (!actsRow.current?.contains(e.target as Node)) onOpen()
     }
@@ -798,7 +891,7 @@ function Card({
     )
   }
 
-  const busy = !!p || !ready
+  const busy = !!p || !ready || !!card.askingWhere
   const links = card.links.length > 0 && (
     <span className="ibx-links">
       {card.links.map((l, i) => (
@@ -884,10 +977,14 @@ function Card({
           </div>
         )}
       </div>
-      <div className="ibx-foot">
-        {when}
-        {row}
-      </div>
+      {card.askingWhere ? (
+        <AskWhere cardId={card.id} asking={card.askingWhere} ready={ready} when={when} />
+      ) : (
+        <div className="ibx-foot">
+          {when}
+          {row}
+        </div>
+      )}
     </div>
   )
 }
