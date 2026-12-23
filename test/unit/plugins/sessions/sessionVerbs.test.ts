@@ -1480,7 +1480,7 @@ describe('koloft session send', () => {
     )
   })
 
-  it('the turns of a child are its open starter’s to ask the owner about, from the first on and the ones the child starts by itself too, and Koloft hands the starter each reply the child did not report, or a line saying it said nothing; once the owner sends the child words of their own its turns are the child’s own, until the starter speaks to it or it reports to the starter again; and so is every turn once the starter is closed', async () => {
+  it('the turns of a child are its open starter’s to ask the owner about, from the first on and the ones the child starts by itself too, and Koloft hands the starter each reply the child did not report, or a line saying it said nothing, but not for a wordless turn that ended after the next one began, whose next reply it gets alone; once the owner sends the child words of their own its turns are the child’s own, until the starter speaks to it or it reports to the starter again; and so is every turn once the starter is closed', async () => {
     const all = [
       session('me', 'claude', { title: 'Lead' }),
       session('new-tab', 'claude', { title: 'Check docs' })
@@ -1504,6 +1504,7 @@ describe('koloft session send', () => {
     await vi.waitFor(() => expect(handedTo()).toHaveLength(3))
     expect(handedTo()[2]).toContain('(It ended its turn without a reply.)')
 
+    expect(h.turnEnded('new-tab', '', undefined, { endedAfterTheNextBegan: true })).toBe(false)
     expect(
       h.turnEnded('new-tab', 'Looking into it first.', undefined, {
         cutShort: 'failed',

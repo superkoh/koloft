@@ -1210,7 +1210,6 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     appendLive(file, ...ONLY_TOOLS)
     await waitFor(tracker, (x) => x.tabId === tab && x.status === 'working')
     tracker.receive(tab, { type: 'stop' })
-    await waitFor(tracker, (x) => x.tabId === tab && x.status !== 'working')
   }
 
   async function theTypedLineIsRead({ tracker, sid, file }: AClaudeTab): Promise<void> {
@@ -1673,6 +1672,18 @@ describe('SessionTracker — what each turn said: the owner, another session, an
           itEndsAtItsOwnStop(on)
         },
         expected: [theWaitingTurn, theTypedTurn]
+      },
+      {
+        order: 'its wait runs out after the typed line’s prompt hook and before that line is read',
+        sid: '32800000-0007-4000-8222-222222222222',
+        upToItsStop: onlyToolsUpToItsStop,
+        typedTurn: async (on: AClaudeTab) => {
+          on.tracker.receive(on.tab, { type: 'prompt' })
+          await new Promise((r) => setTimeout(r, LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS))
+          await theTypedLineIsRead(on)
+          itEndsAtItsOwnStop(on)
+        },
+        expected: [theWaitingTurn, theTypedTurn]
       }
     ])(
       'a turn that ran only tools and waits for its last words is reported alone, and the line typed then is a turn of its own, when $order',
@@ -1686,6 +1697,37 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         expect(reported).toEqual(expected)
       }
     )
+
+    // CC§2
+    it('a line typed while a turn that ran only tools waits for its last words, whose prompt hook and Stop both come a mirror pull before its lines, is reported once with its reply, and the next turn the owner types ends once, at its own Stop, with all its words', async () => {
+      const sid = '32800000-0006-4000-8222-222222222222'
+      const tracker = await remoteTurnTab(sid)
+      await onlyToolsUpToItsStop({ tracker, tab: 'tabRT', sid, file })
+      await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
+      tracker.receive('tabRT', { type: 'prompt' })
+      tracker.receive('tabRT', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, ITS_LINES_REACH_THE_MIRROR_A_PULL_LATER_MS))
+      append(human('Tidy them', 0), said(text('Tidied.'), 0))
+      const theTypedLinesTurn = () => endedTurns().find((t) => t.said.includes('Tidy them'))
+      await expect
+        .poll(() => theTypedLinesTurn()?.reply, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toBe('Tidied.')
+
+      await aTurnThatGoesOnPastTheWaitForLastWords(
+        tracker,
+        'fix it',
+        'Looking.',
+        'Done.',
+        'toolu_fix'
+      )
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(endedTurns().flatMap((t) => t.said)).toEqual(['Read the notes', 'Tidy them', 'fix it'])
+      expect(endedTurns().at(-1)).toEqual({
+        said: ['fix it'],
+        reply: 'Looking.\n\nDone.',
+        endedAfterTheNextBegan: false
+      })
+    })
 
     // CC§14
     it('a question asked at once by a turn a slash command opened stands in one turn with its answer and the reply, not in the turn before, which ended on a tool call and is still waiting for its last words, even when the owner answers after that wait is over', async () => {
