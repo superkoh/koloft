@@ -62,6 +62,7 @@ import {
   startSessionIn,
   switchToRow,
   termIds,
+  toolFolderOfTheOneTab,
   turnOffSessionsAskingWhatIsNext,
   waitBooted,
   waitForCalls,
@@ -168,19 +169,6 @@ async function startAgentTab(page: Page, env: E2EEnv, backend: BackendId): Promi
   await runIn(page, centerTerm(page), 'warm up')
   await agyConversationOnceFirstTurnEnded(page)
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-}
-
-async function toolFolderOfTheOneTab(
-  app: ElectronApplication,
-  backend: BackendId
-): Promise<string> {
-  const userData = await app.evaluate(({ app: a }) => a.getPath('userData'))
-  if (backend === 'claude') return path.join(userData, 'shim')
-  const root = path.join(userData, `${backend}-open`)
-  const mainPid = await app.evaluate(() => process.pid)
-  const folders = fs.readdirSync(root).filter((n) => n.startsWith(`${mainPid}-`))
-  expect(folders).toHaveLength(1)
-  return path.join(root, folders[0])
 }
 
 function agentProcessOf(env: E2EEnv, backend: BackendId): number {
@@ -1510,7 +1498,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         const page = await app.firstWindow()
         await waitBooted(page)
         await startAgentTab(page, env, backend)
-        const folder = await toolFolderOfTheOneTab(app, backend)
+        const folder = toolFolderOfTheOneTab(env, backend)
         const sudoFiles = (): string[] =>
           fs
             .readdirSync(folder)
