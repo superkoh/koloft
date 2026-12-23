@@ -3,16 +3,20 @@ import { randomInt } from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { isDeepStrictEqual } from 'util'
 import type { ScreenSize, TabKind } from '@shared/types'
 import { BROWSER_TAB_ENV } from '@shared/browserTabEnv'
 import { shq } from '@shared/shellQuote'
 import { formatRemoteKey } from '@shared/remoteKey'
 import { misleadsWhatStartsInsideAnAgentsSession } from '@core/agent/registry'
 import { aboveItsTools } from './agentLift'
-import type { Terminal, Terminals } from './terminals/terminalHost'
+import { isThisKolofts, pidThatOutlivesThisRun } from './leftovers'
+import { KOLOFT_PID_FILE_ENV } from './openShimScript'
+import type { Terminal, TerminalBack, Terminals } from './terminals/terminalHost'
+import type { RestsWhen } from './terminals/wire'
 import { OWNING_TAB_ENV } from './owningTabEnv'
 import { OscCwdParser } from './oscCwd'
-import { passOf, TAB_PASS_ENV } from './tabPass'
+import { dropPass, passOf, TAB_PASS_ENV, takeBackPass } from './tabPass'
 import { userShell } from './userShell'
 import {
   onlyTheTerminalsOwnAnswers,
@@ -36,6 +40,41 @@ export interface PtyHandle {
   remoteHost?: string
   utilMachine?: string
   title?: string
+  outlivesKoloft?: boolean
+  waitsToTypeItsLaunch?: boolean
+  agentFacts?: unknown
+}
+
+type NotedHandle = Pick<
+  PtyHandle,
+  | 'id'
+  | 'kind'
+  | 'cwd'
+  | 'util'
+  | 'resumeSessionId'
+  | 'ownerTabId'
+  | 'startedAt'
+  | 'title'
+  | 'waitsToTypeItsLaunch'
+  | 'agentFacts'
+>
+
+function noteOf(h: Omit<PtyHandle, 'proc'>): string {
+  const { id, kind, cwd, util, resumeSessionId, ownerTabId, startedAt, title } = h
+  const { waitsToTypeItsLaunch, agentFacts } = h
+  const noted: NotedHandle = {
+    id,
+    kind,
+    cwd,
+    util,
+    resumeSessionId,
+    ownerTabId,
+    startedAt,
+    title,
+    waitsToTypeItsLaunch,
+    agentFacts
+  }
+  return JSON.stringify({ ...noted, pass: passOf(id) })
 }
 
 interface CreateArgs {
@@ -61,6 +100,7 @@ interface CreateArgs {
   resized?: (id: string, cols: number, rows: number) => void
   remoteHost?: string
   utilMachine?: string
+  outlivesKoloft?: (id: string) => { restsWhen: RestsWhen; agentFacts: unknown }
   banner?: string
   extraEnv?: {
     KOLOFT_FIRST_PROMPT?: string
@@ -176,14 +216,15 @@ export class PtyManager extends EventEmitter {
   private reachedAt = new WeakMap<PtyHandle, number>()
   private linesToType = new WeakMap<PtyHandle, LinesToType>()
   private counter = 0
-  private instanceTag = `${process.pid.toString(36)}-${randomRunPart()}`
+  private runPart = randomRunPart()
+  endsWithKoloft: (tabId: string) => boolean = () => false
 
   constructor(private readonly terminals: Terminals) {
     super()
   }
 
   nextId(): string {
-    return `pty-${this.instanceTag}-${++this.counter}`
+    return `pty-${pidThatOutlivesThisRun().toString(36)}-${this.runPart}-${++this.counter}`
   }
 
   create(args: CreateArgs): PtyHandle {
@@ -232,6 +273,7 @@ export class PtyManager extends EventEmitter {
         key === 'KOLOFT_DOCS_PLUGIN' ||
         key === 'KOLOFT_PORT_OFFSET' ||
         key === 'KOLOFT_SHELL_WROTE' ||
+        key === KOLOFT_PID_FILE_ENV ||
         key === OWNING_TAB_ENV ||
         key === 'ANT_ACCOUNT' ||
         (BROWSER_TAB_ENV as readonly string[]).includes(key)
@@ -248,7 +290,8 @@ export class PtyManager extends EventEmitter {
     if (this.cdpDir && !args.util) env.KOLOFT_CDP_DIR = this.cdpDir
     if (this.agentDir && args.koloftShim) env.KOLOFT_AGENT_DIR = this.agentDir
     if (process.env.KOLOFT_TEST_BACKGROUND !== '1') delete env.KOLOFT_KEYCHAIN_FILE
-    env.KOLOFT_PID = String(process.pid)
+    const koloftPidFile = this.terminals.holderFile()
+    if (koloftPidFile) env[KOLOFT_PID_FILE_ENV] = koloftPidFile
     env[TAB_PASS_ENV] = passOf(id)
     const hookSettings =
       args.util || !args.koloftShim ? undefined : args.koloftShim.hookSettings(id)
@@ -285,19 +328,14 @@ export class PtyManager extends EventEmitter {
     const [file, ...fileArgs] = args.aboveItsTools ? aboveItsTools(program) : program
     const screen = args.util ? undefined : this.sessionScreen
     const followsThisMac = args.util === true && !args.utilMachine
-    const proc = this.terminals.open({
-      file,
-      args: fileArgs,
-      cols: args.cols ?? screen?.cols ?? 80,
-      rows: args.rows ?? screen?.rows ?? 24,
-      cwd: args.cwd,
-      env,
-      namesItsProgram: followsThisMac
-    })
-
-    const handle: PtyHandle = {
+    const mayOutlive =
+      args.outlivesKoloft?.(id) ??
+      (followsThisMac && args.ownerTabId
+        ? { restsWhen: 'it-runs-nothing' as const, agentFacts: undefined }
+        : undefined)
+    const outlives = this.endsWithKoloft(id) ? undefined : mayOutlive
+    const about: Omit<PtyHandle, 'proc'> = {
       id,
-      proc,
       kind: args.kind,
       cwd: args.shownCwd ?? args.cwd,
       alive: true,
@@ -307,8 +345,25 @@ export class PtyManager extends EventEmitter {
       resized: args.resized,
       startedAt: Date.now(),
       remoteHost: args.remoteHost,
-      utilMachine: args.utilMachine
+      utilMachine: args.utilMachine,
+      outlivesKoloft: !!outlives,
+      waitsToTypeItsLaunch: !!(args.setupCommand || args.launchCommand),
+      agentFacts: outlives?.agentFacts
     }
+    const proc = this.terminals.open({
+      file,
+      args: fileArgs,
+      cols: args.cols ?? screen?.cols ?? 80,
+      rows: args.rows ?? screen?.rows ?? 24,
+      cwd: args.cwd,
+      env,
+      namesItsProgram: followsThisMac,
+      ...(outlives && {
+        outlivesKoloft: { tabId: id, restsWhen: outlives.restsWhen, note: noteOf(about) }
+      })
+    })
+
+    const handle: PtyHandle = { ...about, proc }
     this.ptys.set(id, handle)
 
     const sourcedFiles: string[] = []
@@ -332,29 +387,62 @@ export class PtyManager extends EventEmitter {
       for (const file of sourcedFiles) fs.rm(file, { force: true }, () => {})
       throw err
     }
-    const lines = typeOnceTheShellReads((text) => proc.write(text), toType)
+    const lines = typeOnceTheShellReads((text) => {
+      proc.write(text)
+      if (!handle.waitsToTypeItsLaunch) return
+      handle.waitsToTypeItsLaunch = false
+      this.noteAgain(handle)
+    }, toType)
     this.linesToType.set(handle, lines)
 
-    const cwdParser = followsThisMac ? new OscCwdParser() : undefined
-    let banner = args.banner ? `${args.banner}\r\n` : ''
+    this.follow(handle, lines, args.banner)
+    proc.onExit(() => {
+      for (const file of sourcedFiles) fs.rm(file, { force: true }, () => {})
+    })
+    return handle
+  }
+
+  // ADR-0062
+  takeBack({ terminal, note, program }: TerminalBack): PtyHandle | undefined {
+    const { pass, ...noted } = JSON.parse(note) as NotedHandle & { pass: string }
+    if (noted.waitsToTypeItsLaunch) return void terminal.hangUp()
+    takeBackPass(noted.id, pass)
+    const handle: PtyHandle = { ...noted, proc: terminal, alive: true, outlivesKoloft: true }
+    this.ptys.set(handle.id, handle)
+    this.follow(handle)
+    if (program) this.noticeTitle(handle, program)
+    return handle
+  }
+
+  noteAgentFacts(id: string, facts: unknown): void {
+    const handle = this.ptys.get(id)
+    if (!handle?.outlivesKoloft || isDeepStrictEqual(facts, handle.agentFacts)) return
+    handle.agentFacts = facts
+    this.noteAgain(handle)
+  }
+
+  private noteAgain(handle: PtyHandle): void {
+    if (handle.outlivesKoloft && handle.alive) handle.proc.noteIs(noteOf(handle))
+  }
+
+  private follow(handle: PtyHandle, lines?: LinesToType, firstLine?: string): void {
+    const { id, proc } = handle
+    const cwdParser = handle.util && !handle.utilMachine ? new OscCwdParser() : undefined
+    let banner = firstLine ? `${firstLine}\r\n` : ''
     proc.onData((output) => {
       const data = banner + output
       banner = ''
-      lines.shellSaid(data)
+      lines?.shellSaid(data)
       this.emit('data', { id, data })
       const cwd = cwdParser?.push(data)
       if (cwd) this.noticeCwd(handle, cwd)
     })
     proc.onExit(({ exitCode, signal }) => {
       handle.alive = false
-      for (const file of sourcedFiles) fs.rm(file, { force: true }, () => {})
       this.wakeReady(id)
       this.emit('exit', { id, exitCode, signal, endedByKoloft: this.ptys.get(id) !== handle })
     })
-
     proc.onProgram((name) => this.noticeTitle(handle, name))
-
-    return handle
   }
 
   shellOnMachineSaid(machine: string, id: string, reported: string, cwd: string): void {
@@ -374,6 +462,7 @@ export class PtyManager extends EventEmitter {
   private noticeCwd(handle: PtyHandle, cwd: string): void {
     if (cwd === handle.cwd) return
     handle.cwd = cwd
+    this.noteAgain(handle)
     this.emit('cwd', { id: handle.id, cwd })
   }
 
@@ -478,8 +567,13 @@ export class PtyManager extends EventEmitter {
     const h = this.ptys.get(id)
     if (h) {
       h.proc.hangUp()
-      this.ptys.delete(id)
+      this.forget(id)
     }
+  }
+
+  private forget(id: string): void {
+    this.ptys.delete(id)
+    dropPass(id)
   }
 
   get(id: string): PtyHandle | undefined {
@@ -496,15 +590,21 @@ export class PtyManager extends EventEmitter {
 
   clearResumeIntent(id: string): void {
     const h = this.ptys.get(id)
-    if (h) h.resumeSessionId = undefined
+    if (!h) return
+    h.resumeSessionId = undefined
+    this.noteAgain(h)
   }
 
   moveOwner(oldOwnerTabId: string, newOwnerTabId: string): void {
-    for (const h of this.list()) if (h.ownerTabId === oldOwnerTabId) h.ownerTabId = newOwnerTabId
+    for (const h of this.list()) {
+      if (h.ownerTabId !== oldOwnerTabId) continue
+      h.ownerTabId = newOwnerTabId
+      this.noteAgain(h)
+    }
   }
 
   reapDead(): void {
-    for (const h of this.list()) if (!h.alive) this.ptys.delete(h.id)
+    for (const h of this.list()) if (!h.alive) this.forget(h.id)
   }
 }
 
@@ -518,5 +618,5 @@ export function tabInstancePid(tabId: string): number | null {
 // ADR-0004
 export function anotherLiveInstanceOwns(tabId: string, alive: (pid: number) => boolean): boolean {
   const owner = tabInstancePid(tabId)
-  return owner !== null && owner !== process.pid && alive(owner)
+  return owner !== null && !isThisKolofts(owner) && alive(owner)
 }

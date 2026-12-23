@@ -78,11 +78,10 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   needs `env.launchEnv`, `env.extraArgs`, a seeder (`seedWorkbench*`, `seedJsonl`,
   `setupGitFixture`, `setGuestLimit`, …) or two launches on one home asks only for
   `env` and calls `launchApp` / `launchSettled` itself.
-- The `app` fixture ends its app with `quitAndClose`. A plain `app.close()` hangs once
-  any editor text is unsaved, because the renderer then holds the quit for the
-  unsaved-changes question — so an app you launched yourself that may have unsaved text
-  ends with `quitAndClose` (`closeDiscardingEdits` is the same call, named for that
-  case).
+- `app.close()` ends an app `launchApp` started as "Stop all & quit" does: no question,
+  and nothing runs on. `quitAndClose` (or `closeDiscardingEdits`, for unsaved text) lets a
+  failed close pass. A case about sessions that run on ends the app by ⌘Q's question, a
+  SIGKILL or an update's restart.
 
 ### Sessions, terminals and the fake claude
 
@@ -392,6 +391,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   proposed change to the Instructions waits for the owner), `KOLOFT_GIT_TIMEOUT_MS`, `KOLOFT_TEST_REAL_WINDOW`
   (real-window layer, which also writes `active` to the presence file, so the real
   window's focus alone says what the owner sees),
+  `KOLOFT_STOPS_WHAT_RESTS_MS`,
   `KOLOFT_AWAY_LOOK_MS` (how long after a session starts to need the away owner Koloft
   looks again, and only then opens its room on Discord), `KOLOFT_HELD_ASKS_CHECK_MS` (how
   often a Discord card held while the owner was at the Mac is checked again),

@@ -71,6 +71,7 @@ export interface DiscordStartDeps {
   syncAnswerable(): void
   rowsChanged(): void
   tabIds(): string[]
+  sessionsThatRanOnAreBack: Promise<void>
   askAHelper: (prompt: string, ownerWords: string) => ReturnType<ChannelDeps['setUpWithButler']>
   pages(tabId: string): GuestPage[]
   relayAttached(tabId: string): boolean
@@ -203,7 +204,7 @@ export const start: PluginStart<
     d.rowsChanged()
     d.syncAnswerable()
     if (discordRunning) {
-      void discordEnding.then(() => {
+      void Promise.all([discordEnding, d.sessionsThatRanOnAreBack]).then(() => {
         if (discordRunning) void link.connect()
       })
       return

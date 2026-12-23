@@ -49,6 +49,7 @@ import {
   resumedId,
   sendShortcut,
   startSessionIn,
+  transcriptFile,
   waitBooted,
   waitForCalls,
   wsRows,
@@ -532,6 +533,9 @@ function worktreeOf(call: ClaudeCall): string {
   return i >= 0 ? call.argv[i + 1] : ''
 }
 
+const LONGER_THAN_ANY_ONE_TEST_MS = '1000000'
+const endsItsBusyTurn = (env: E2EEnv, { sessionId }: ClaudeCall): void =>
+  fs.writeFileSync(path.join(env.home, `fake-claude-busy-over-${sessionId}`), '')
 const TOLD_TO_CARRY_ON = 'Koloft restarted while this scheduled run was working'
 
 test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', () => {
@@ -2356,6 +2360,116 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         .toBe('Done — closed itself')
     } finally {
       await app2.close().catch(() => {})
+    }
+  })
+
+  // ADR-0062
+  test('a scheduled run that goes on while Koloft is gone is never told to carry on: one that ended meanwhile is done when Koloft opens again, and one still at work reads working, through a crash too, lets no second run start, and with "Close it" closes for good once its turn ends', async ({
+    env
+  }) => {
+    test.setTimeout(400_000)
+    gitInit(env.workspaces.a)
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+    const opens = async (): Promise<{ app: ElectronApplication; page: Page; pid: number }> => {
+      const app = await launchApp(env)
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      return { app, page, pid: app.process().pid! }
+    }
+    const lastRunIs = (page: Page, job: string, words: string): Promise<void> =>
+      expect(card(page, job).locator('.job-last')).toContainText(words, { timeout: 150_000 })
+    fs.writeFileSync(path.join(env.home, 'fake-claude-busy-ms'), LONGER_THAN_ANY_ONE_TEST_MS)
+    let { app, page, pid } = await opens()
+    try {
+      for (const name of ['Long report', 'Short report']) {
+        const dlg = await openCron(page, 'ws-a')
+        await dlg.locator('button.mini', { hasText: 'New job' }).click()
+        await fillForm(dlg, { name, task: '/busy' })
+        if (name === 'Long report') await dlg.locator('.chip', { hasText: 'Close it' }).click()
+        await dlg.locator('.modal-foot .btn-primary').click()
+        const before = readCalls(env).length
+        await clickRunNow(page, name)
+        await waitNewCall(env, before)
+        await closeCron(page)
+        await expect(cronRows(page, 'ws-a').and(page.locator('.st-working'))).toHaveCount(
+          before + 1,
+          { timeout: 60_000 }
+        )
+      }
+      const [long, short] = readCalls(env)
+
+      await app.evaluate(({ app: electronApp }) => void setImmediate(() => electronApp.quit()))
+      await page.getByRole('button', { name: 'Keep running & quit' }).click()
+      await expect.poll(() => processAlive(pid), { timeout: 30_000 }).toBe(false)
+      endsItsBusyTurn(env, short)
+      await expect
+        .poll(() => fs.readFileSync(transcriptFile(env.home, short.cwd, short.sessionId), 'utf8'), {
+          timeout: 60_000
+        })
+        .toContain('Busy turn finished.')
+
+      ;({ app, page, pid } = await opens())
+      await openCron(page, 'ws-a')
+      await lastRunIs(page, 'Short report', 'done — waiting for you')
+      await lastRunIs(page, 'Long report', 'working')
+
+      process.kill(pid, 'SIGKILL')
+      await expect.poll(() => processAlive(pid), { timeout: 30_000 }).toBe(false)
+      ;({ app, page, pid } = await opens())
+      await openCron(page, 'ws-a')
+      await lastRunIs(page, 'Long report', 'working')
+      await lastRunIs(page, 'Short report', 'done — waiting for you')
+      await clickRunNow(page, 'Long report')
+      await expect(toastMsg(page)).toHaveText('⏰ Long report skipped: the last run is still open')
+      endsItsBusyTurn(env, long)
+      await lastRunIs(page, 'Long report', 'done — closed itself')
+      expect(readCalls(env)).toHaveLength(2)
+      expect(fs.existsSync(path.join(env.home, 'fake-claude-peer.jsonl'))).toBe(false)
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
+  // ADR-0062
+  test('a scheduled run that ended while Koloft was gone, and was then stopped as it rested long enough, is resumed when Koloft opens again, reads done and is never told to carry on', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    gitInit(env.workspaces.a)
+    env.launchEnv.KOLOFT_STOPS_WHAT_RESTS_MS = '3000'
+    fs.writeFileSync(path.join(env.home, 'fake-claude-busy-ms'), LONGER_THAN_ANY_ONE_TEST_MS)
+    let app = await launchApp(env)
+    try {
+      let page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openCron(page, 'ws-a')
+      await dlg.locator('button.mini', { hasText: 'New job' }).click()
+      await fillForm(dlg, { name: 'Short report', task: '/busy' })
+      await dlg.locator('.modal-foot .btn-primary').click()
+      await clickRunNow(page, 'Short report')
+      const run = await waitNewCall(env, 0)
+      await closeCron(page)
+      await expect(cronRows(page, 'ws-a')).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
+      const koloft = app.process().pid!
+      await app.evaluate(({ app: electronApp }) => void setImmediate(() => electronApp.quit()))
+      await page.getByRole('button', { name: 'Keep running & quit' }).click()
+      await expect.poll(() => processAlive(koloft), { timeout: 30_000 }).toBe(false)
+      expect(processAlive(run.pid)).toBe(true)
+      endsItsBusyTurn(env, run)
+      await expect.poll(() => processAlive(run.pid), { timeout: 60_000 }).toBe(false)
+
+      app = await launchApp(env)
+      page = await app.firstWindow()
+      await waitBooted(page)
+      expect(resumedId(await waitNewCall(env, 1))).toBe(run.sessionId)
+      await openCron(page, 'ws-a')
+      await expect(card(page, 'Short report').locator('.job-last')).toContainText(
+        'done — waiting for you',
+        { timeout: 60_000 }
+      )
+      expect(fs.existsSync(path.join(env.home, 'fake-claude-peer.jsonl'))).toBe(false)
+    } finally {
+      await app.close().catch(() => {})
     }
   })
 

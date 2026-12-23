@@ -17,7 +17,12 @@ export interface HookDirs {
   regDir: string
 }
 
-export function pruneStale(dir: string, maxAgeMs = 12 * 60 * 60 * 1000, everyEntry = false): void {
+export function pruneStale(
+  dir: string,
+  maxAgeMs = 12 * 60 * 60 * 1000,
+  everyEntry = false,
+  stillNeeded: (name: string) => boolean = () => false
+): void {
   let names: string[]
   try {
     names = fs.readdirSync(dir)
@@ -27,6 +32,7 @@ export function pruneStale(dir: string, maxAgeMs = 12 * 60 * 60 * 1000, everyEnt
   const now = Date.now()
   for (const name of names) {
     if (!everyEntry && !name.endsWith('.json') && !name.endsWith('.jsonl')) continue
+    if (stillNeeded(name)) continue
     const full = path.join(dir, name)
     try {
       if (now - fs.statSync(full).mtimeMs > maxAgeMs)
@@ -60,8 +66,8 @@ export function setupHooks(peerOwnsTab: (tabId: string) => boolean): HookDirs {
 
   fs.mkdirSync(settingsDir, { recursive: true })
   fs.mkdirSync(regDir, { recursive: true })
-  pruneStale(regDir)
-  pruneStale(settingsDir)
+  const ofAPeersTab = (name: string): boolean => peerOwnsTab(name.split('.')[0])
+  for (const dir of [regDir, settingsDir]) pruneStale(dir, undefined, false, ofAPeersTab)
   pruneMarkersOfDeadTabs(regDir, peerOwnsTab)
 
   return { hookDir, settingsDir, regDir }

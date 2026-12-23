@@ -1234,11 +1234,13 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return run.stopping
   }
 
-  async stopAll(deadlineMs = 5000): Promise<void> {
+  async stopAll(whatOutlivesKoloftToo = true, deadlineMs = 5000): Promise<void> {
     this.shuttingDown = true
+    const stops = (id: string): boolean =>
+      whatOutlivesKoloftToo || !this.deps.pty.get(id)?.outlivesKoloft
     const stopped = (async () => {
       await Promise.allSettled([...this.pendingLaunches])
-      await Promise.all([...this.runs.keys()].map((id) => this.stop(id)))
+      await Promise.all([...this.runs.keys()].filter(stops).map((id) => this.stop(id)))
       if (this.refreshing) await this.refreshing
     })()
     stopped.catch(() => {})
