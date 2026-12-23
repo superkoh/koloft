@@ -5664,3 +5664,14 @@ signals `-pgid` only while the check says the group is there.
   shell.
 - Measured 2026-12-23 in the Docker SSH lab (Debian, OpenSSH, `/usr/bin/setsid`, node
   22.23), real Codex 0.179.0 for Linux; three runs without the redirect, two with it.
+
+## §102 Node does not keep an ignored SIGHUP it was started with
+
+- **A `node` started from `(trap '' HUP; node <script> &)` dies at the first SIGHUP; a
+  `sleep` started the same way lives on.** A script that sets `process.on('SIGHUP', …)`
+  itself lives on. So a shell's `trap '' HUP` (and `nohup`) does not keep a node program
+  alive once the login it was started from hangs up, on a machine without `setsid` to
+  move it out of that session — macOS has none.
+- Measured 2026-12-23 on macOS 27.2.1, node 24.22.3: each of the three started as above,
+  then `kill -HUP` to its pid, alive checked 1 s later; one run. Seen first as a Codex
+  keeper gone after a quit in the e2e test VM, whose fake remote machine is macOS.

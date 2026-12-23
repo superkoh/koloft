@@ -92,8 +92,8 @@ if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
   say "this machine's AppArmor blocks the sandbox Codex runs commands in (kernel.apparmor_restrict_unprivileged_userns = 1 and no AppArmor profile for /usr/bin/bwrap), so each command Codex runs there fails with \\"bwrap: loopback\\". To fix it, load an AppArmor profile that allows userns for /usr/bin/bwrap on the machine (needs root), then start the session again."
 fi
 ${INSTALL_GH}
-[ "$(codex --version 2>/dev/null)" = "codex-cli $want" ] && exit 0
 ${installNode('Codex', 'Codex cannot be installed on this machine')}
+[ "$(codex --version 2>/dev/null)" = "codex-cli $want" ] && exit 0
 have npm || { say "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"; exit 4; }
 say "installing Codex $want on this machine (once per Codex version)"
 npm install -g --prefix "${CODEX_CLI_DIR}" "@openai/codex@$want" </dev/null || { say "Codex $want did not install; see the output above"; exit 4; }
@@ -389,6 +389,17 @@ export function noteThreadBesideTheServerCmd(
   return remoteShCommand(
     `f="${serversDir(instance)}/$1.thread"; [ -S "${serversDir(instance)}/$1.sock" ] || exit 0; grep -qxF "$2" "$f" 2>/dev/null || printf '%s\\n' "$2" >> "$f"`,
     [serverKey, threadId]
+  )
+}
+
+export function stopCodexServerNobodyKeepsCmd(instance: string, tabId: string): string {
+  assertSafeNames(instance, tabId)
+  return remoteShCommand(
+    `D="${serversDir(instance)}"
+${STOP_SERVER_FN}
+k="$1"; ${KEPT_BY_ITS_KEEPER} || stop_one "$1"
+exit 0`,
+    [tabId]
   )
 }
 

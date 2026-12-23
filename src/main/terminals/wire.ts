@@ -9,12 +9,29 @@ const HEADER_BYTES = 9
 export type RestsWhen =
   'it-runs-nothing' | 'by-what-it-hears' | { log: string; saysItsState: string; isAtRest: string }
 
+export interface HeardRule {
+  heard: string
+  isAtRest: string
+}
+
+export const EACH_ID = '{id}'
+
+export interface ListeningToEach {
+  heard: string
+  idsIn: string
+  id: string
+  noneWhen: string
+  asks: string[]
+  rests: HeardRule[]
+}
+
 export interface Listening {
   url: string
   headers: Record<string, string>
   says: string[]
   asks: string[]
-  rests: { heard: string; isAtRest: string }[]
+  rests: HeardRule[]
+  eachOf?: ListeningToEach
 }
 
 export interface OutlivesKoloft {

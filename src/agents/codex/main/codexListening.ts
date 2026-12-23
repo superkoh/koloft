@@ -1,4 +1,4 @@
-import type { Listening } from '../../../main/terminals/wire'
+import { EACH_ID, type Listening } from '../../../main/terminals/wire'
 
 const KEEPS_ITS_THREAD = 'koloft-keeps-its-thread'
 export const THREAD_STATUSES_AT_REST = ['idle', 'systemError', 'notLoaded']
@@ -27,6 +27,11 @@ const NOTHING_THE_REST_RULE_READS = [
 
 const READS_ITS_STATE = 'koloft-keeper-reads-its-state'
 const LISTS_ITS_COMMANDS = 'koloft-keeper-lists-its-commands'
+const LISTS_THE_LOADED = 'koloft-keeper-lists-the-loaded'
+const KEEPS_ONE = 'koloft-keeps-one-'
+const READS_ONE = 'koloft-reads-one-'
+const LISTS_ONES_COMMANDS = 'koloft-lists-ones-commands-'
+const AT_REST = String.raw`"status":\{"type":"(?:${THREAD_STATUSES_AT_REST.join('|')})"`
 
 // CODEX§47
 export function listeningToItsThread(url: string, token: string, threadId: string): Listening {
@@ -61,8 +66,40 @@ export function listeningToItsThread(url: string, token: string, threadId: strin
         id: LISTS_ITS_COMMANDS,
         method: 'thread/backgroundTerminals/list',
         params: { threadId }
-      })
+      }),
+      JSON.stringify({ id: LISTS_THE_LOADED, method: 'thread/loaded/list', params: {} })
     ],
+    // CODEX§4
+    eachOf: {
+      heard: String.raw`^\{"id":"${LISTS_THE_LOADED}"`,
+      idsIn: String.raw`"result":\{"data":\[([^\]]*)\]`,
+      id: '"([^"]+)"',
+      noneWhen: '"code":-32601',
+      asks: [
+        JSON.stringify({
+          id: `${KEEPS_ONE}${EACH_ID}`,
+          method: 'thread/resume',
+          params: { threadId: EACH_ID, excludeTurns: true }
+        }),
+        JSON.stringify({
+          id: `${READS_ONE}${EACH_ID}`,
+          method: 'thread/read',
+          params: { threadId: EACH_ID }
+        }),
+        JSON.stringify({
+          id: `${LISTS_ONES_COMMANDS}${EACH_ID}`,
+          method: 'thread/backgroundTerminals/list',
+          params: { threadId: EACH_ID }
+        })
+      ],
+      rests: [
+        { heard: String.raw`^\{"id":"${READS_ONE}${EACH_ID}","result"`, isAtRest: AT_REST },
+        {
+          heard: String.raw`^\{"id":"${LISTS_ONES_COMMANDS}${EACH_ID}"`,
+          isAtRest: String.raw`"result":\{"data":\[\]`
+        }
+      ]
+    },
     rests: [
       {
         heard: String.raw`"id":"${KEEPS_ITS_THREAD}"`,
@@ -70,7 +107,7 @@ export function listeningToItsThread(url: string, token: string, threadId: strin
       },
       {
         heard: String.raw`^\{"id":"${READS_ITS_STATE}","result"`,
-        isAtRest: String.raw`"status":\{"type":"(?:${THREAD_STATUSES_AT_REST.join('|')})"`
+        isAtRest: AT_REST
       },
       {
         heard: String.raw`^\{"id":"${LISTS_ITS_COMMANDS}"`,

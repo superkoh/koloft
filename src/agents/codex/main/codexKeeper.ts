@@ -9,12 +9,13 @@ const STOP_GRACE_MS = 1200
 const SUBSCRIBES_EVERY_MS = 2000
 const SUBSCRIBING = 'k-s-sub-'
 
-// ADR-0039 CODEX§47
+// ADR-0039 CODEX§47 PLATFORM§102
 export const KEEPER_JS = `const net = require('net')
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const { execFileSync } = require('child_process')
+process.on('SIGHUP', () => {})
 const [S, restArg] = process.argv.slice(2)
 const REST_MS = Number(restArg)
 const SOCK = S + '.sock'

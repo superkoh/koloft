@@ -62,6 +62,7 @@ import {
   startTheTabServerAgainCmd,
   realDirAndConfigCmd,
   stopCodexServerCmd,
+  stopCodexServerNobodyKeepsCmd,
   sweepCodexServersCmd,
   type CodexTabSpec,
   type LoginParams,
@@ -1816,7 +1817,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       stopServer: async () => {
         const run = this.runs.get(tabId)
         // ADR-0039
-        if (this.machineServersOutliveKoloft) return
+        if (this.machineServersOutliveKoloft) {
+          await there.run(stopCodexServerNobodyKeepsCmd(instance, serverKey))
+          return
+        }
         const title = this.shownTitleOf(run?.info)
         const key = run?.info?.sessionId ?? run?.resumeKey
         const r = await there.run(stopCodexServerCmd(instance, serverKey))
