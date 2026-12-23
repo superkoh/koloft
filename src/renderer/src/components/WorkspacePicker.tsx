@@ -94,7 +94,6 @@ export function WorkspacePicker({
     const f = ws.workspace.freshness
     if (!f) return
     setConfirm(null)
-    setConfirmPath(null)
     setPullingAs(backend)
     setPhase('pulling')
     const r = await window.api.workspace
@@ -322,10 +321,7 @@ export function WorkspacePicker({
         <PullConfirm
           count={confirm}
           pullStillApplies={!!confirmWs && pullable(confirmWs)}
-          onCancel={() => {
-            setConfirm(null)
-            setConfirmPath(null)
-          }}
+          onCancel={() => setConfirm(null)}
           onConfirm={() => void (confirmWs && doPull(confirmWs, confirmBackend.current))}
         />
       )}

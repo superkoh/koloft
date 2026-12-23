@@ -144,7 +144,7 @@ import { repairAllWebgl, scheduleWebglRepair } from './webglRepair'
 import { WorkspaceSidebar } from './components/WorkspaceSidebar'
 import { NotesIsland } from './components/NotesIsland'
 import { someAccountCanRunAssist } from './assistInputs'
-import { pickerRows, pullable, skipPicker, type PickerMode } from './workspacePicker'
+import { fastForwards, pickerRows, pullable, skipPicker, type PickerMode } from './workspacePicker'
 import { RestoreDialog } from './components/RestoreDialog'
 import { PastSessions } from './components/PastSessions'
 import { SessionDefaultsDialog } from './components/SessionDefaultsDialog'
@@ -443,22 +443,14 @@ export default function App(): JSX.Element {
   )
 
   const startNow = useCallback(
-    (
-      host: HostId,
-      backend: SessionBackend,
-      options: () => Promise<SessionLaunchOptions>,
-      onFailed?: () => void
-    ): void => {
+    (host: HostId, backend: SessionBackend, options: () => Promise<SessionLaunchOptions>): void => {
       if (newSessionLocked.current) return
       newSessionLocked.current = true
       void options()
         .then((opts) => startSession(opts, backend))
+        .catch((e) => showToast(launchErrorMessage(e)))
         .finally(() => {
           newSessionLocked.current = false
-        })
-        .catch((e) => {
-          showToast(launchErrorMessage(e))
-          onFailed?.()
         })
     },
     [showToast, startSession]
@@ -1297,17 +1289,11 @@ export default function App(): JSX.Element {
       path: route.path,
       worktree: route.worktree
     }
-    const askWithThePromptKept = (): void => requestNew('main', ws.workspace.path, pending, backend)
-    if (pullable(ws)) {
-      askWithThePromptKept()
+    if (fastForwards(ws)) {
+      requestNew('main', ws.workspace.path, pending, backend)
       return
     }
-    startNow(
-      hostOf(ws.workspace.path),
-      backend,
-      () => pendingOptions(ws.workspace, pending),
-      askWithThePromptKept
-    )
+    startNow(hostOf(ws.workspace.path), backend, () => pendingOptions(ws.workspace, pending))
   }
 
   const pickWorkspaceForTyped = (typed: TypedStart, chosen?: SessionBackend): void => {
