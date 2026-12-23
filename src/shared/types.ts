@@ -893,6 +893,7 @@ export interface BackendSessionInfo {
   alive: boolean
   // ADR-0025
   remote?: { host: string }
+  runsOnWithoutKoloft?: boolean
   status?: SessionStatus
   usage?: SessionUsage
   updatedAt: number

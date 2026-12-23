@@ -40,6 +40,16 @@ an approval or an answer, or has a command running, stays. The host leaves a fil
 tab it stopped this way, so that a scheduled run that had finished is not told to carry on. As
 long as anything is kept and "Keep Mac awake" is on, the host holds off idle sleep. How an agent's log
 says "at rest" comes from the agent's own folder as two patterns, so the host names no agent.
+An agent whose rest only its own protocol can tell hands the host a listening instead: an
+address, a header, what to say once and what to ask at each look, and which answer to each
+question means rest. The host holds that connection while the tab lives, so the agent's
+server keeps what it would drop once no client follows it, and the tab rests only while
+every answer says so.
+
+Codex on this Mac runs its app-server apart from Koloft, on `127.0.0.1` behind a token that
+lives only in Koloft's memory and in the host's note of the tab, never in an argument or a
+file. The shell that starts its screen ends that server ten seconds after the screen ends,
+whoever ended it, so a tab the host stops or hangs up leaves no server behind.
 
 Folders and files in `/tmp` and userData that belong to a tab carry the pid of its host,
 not of the Koloft that made them: that is the process whose end makes them left over
@@ -52,12 +62,13 @@ signature has none. A key in a 0600 file: every program of the owner's can read 
 Version numbers in the handshake: with only additions there is nothing to compare.
 Keeping the local `ssh` of a tab on another machine: its agent runs in that machine's tmux and
 goes on anyway, and a kept `ssh` would hold a connection nobody looks at, through sleep and
-a change of network, to save the reconnect that reopening does today. Codex on this Mac: its
-app-server is Koloft's own child, so its tab still ends with Koloft and is resumed.
+a change of network, to save the reconnect that reopening does today. Codex's app-server on
+a Unix socket: on that transport Codex lets any client in, token or not (CODEX§47).
 A guided connector setup: what it was setting up is known to its Koloft only, so its tab ends
 with Koloft. Git credentials while no Koloft is there: the host would have to hold secrets.
 **Cost taken**: macOS lists Koloft under "Allow in the Background", shows one notification of
 its own the first time, and ends the host when the owner turns that switch off (PLATFORM§96).
 macOS does not let Koloft read the switch, so quitting asks the same question either way; a
 host told to end within seconds of Koloft leaving writes that down, and the next Koloft says
-so and offers the settings page. The update that brings this in still ends every session once.
+so and offers the settings page. The update that brings this in still ends every session once,
+and the one that brings in Codex on this Mac ends every Codex session once more.

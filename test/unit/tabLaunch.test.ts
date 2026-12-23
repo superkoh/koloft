@@ -27,9 +27,16 @@ vi.mock('../../src/agents/codex/main/codexRuntime', () => ({
   updateCodex: async () => {}
 }))
 vi.mock('../../src/agents/codex/main/codexTransport', () => ({
+  SERVER_PID_FILE: 'server.pid',
   createCodexTransport: async (options: (typeof codex.transports)[number]) => {
     codex.transports.push(options)
-    return { url: 'unix:///test/rpc.sock', stop: async () => {}, request: async () => ({}) }
+    return {
+      url: 'unix:///test/rpc.sock',
+      relayDir: '/test',
+      kept: () => undefined,
+      stop: async () => {},
+      request: async () => ({})
+    }
   },
   CodexRpc: class {
     request = async (method: string, params: { cwds?: string[] }) =>
@@ -277,6 +284,7 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     homeOf: () => undefined,
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
+    screenLines: async () => undefined,
     builtInStatusLine: () => true,
     browserEndpoint: () => '',
     openShimRoot: path.join(home, 'codex-open'),
@@ -608,8 +616,8 @@ it('starts the agent program above its tools wherever that program runs — Clau
   expect(claudeThere.split('\n')[0]).not.toContain(lift)
   expect(claudeThere).toContain(ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE)
   const codexHere = await codexTab(repo, {})
-  expect(codexHere).toContain('"aboveItsTools":[true]')
-  expect(codexHere).not.toContain(lift)
+  expect(codexHere).toContain(`"${lift}","-a","/fixture/codex","--remote"`)
+  expect(codexHere.split(lift)).toHaveLength(2)
   const codexThere = await codexTab(`ssh://${MACHINE}${repo}`, {})
   expect(codexThere).toContain('"aboveItsTools":[false]')
   expect(codexThere).toContain(`clear; exec '${lift}' '-a' '/fixture/codex'`)

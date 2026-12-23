@@ -28,6 +28,7 @@ import {
   told,
   type FromHost,
   type HeldTerminal,
+  type Listening,
   type TerminalEnd,
   type TerminalToOpen,
   type ToHost
@@ -46,6 +47,7 @@ export interface Terminal {
   resume(): void
   hangUp(): void
   noteIs(note: string): void
+  listenFor(listening: Listening): void
   browserControlPort(): number | undefined
 }
 
@@ -149,6 +151,10 @@ export class HostedTerminal implements Terminal {
 
   noteIs(note: string): void {
     this.tell({ note })
+  }
+
+  listenFor(listening: Listening): void {
+    this.tell({ listen: listening })
   }
 
   opened(pid: number): void {

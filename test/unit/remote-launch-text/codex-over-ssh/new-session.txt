@@ -29,6 +29,8 @@ if [ -z "$LC_ALL$LC_CTYPE" ]; then
 fi
 koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
 [ -f "$HOME/.koloft/tabs/pty-t1.pass" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.pass"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.pass"; }
+S="$HOME/.koloft/cx/table-instance/pty-t1"
+[ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null && exit 0
 sh "$M/ensure-codex.sh" '999.0.0' || exit $?
 PATH="$HOME/.koloft/codex-cli/bin:$PATH"; export PATH
 H="$HOME/.koloft/codex-home"
@@ -59,7 +61,6 @@ fi
 rm -f "$H/rules/koloft-browser.rules"
 mkdir -p "$H/skills"; { diff -r "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft-docs.new-$$" && cp -R "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs.new-$$" && rm -rf "$H/skills/koloft-docs" && mv "$H/skills/koloft-docs.new-$$" "$H/skills/koloft-docs"; }; }; { diff -r "$M/agent-plugin/skills/koloft" "$H/skills/koloft" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft.new-$$" && cp -R "$M/agent-plugin/skills/koloft" "$H/skills/koloft.new-$$" && rm -rf "$H/skills/koloft" && mv "$H/skills/koloft.new-$$" "$H/skills/koloft"; }; }
 cd '/home/me/proj' || exit 3
-S="$HOME/.koloft/cx/table-instance/pty-t1"
 rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
 PATH="$PATH":'/opt/login-shell/bin:/home/linuxbrew/.linuxbrew/bin'
 (
@@ -81,6 +82,11 @@ while [ ! -e "$S.sock" ]; do
   fi
   sleep 0.1
 done
+keeper() { node "$M/codex-keeper.js" "$S" 1800000; }
+command -v setsid >/dev/null 2>&1 && keeper() { setsid node "$M/codex-keeper.js" "$S" 1800000; }
+command -v node >/dev/null 2>&1 && (trap '' HUP; keeper </dev/null >/dev/null 2>&1 &)
+i=0
+while command -v node >/dev/null 2>&1 && [ ! -s "$S.keeper" ] && [ "$i" -lt 30 ]; do i=$((i + 1)); sleep 0.1; done
 exit 0
 
 === run over ssh, in this order ===
@@ -241,7 +247,6 @@ if ! have gh && [ -z "$(find "$gh_failed" -mmin -1440 2>/dev/null)" ]; then
     say "gh could not be installed: sessions on this machine have no gh (Koloft tries again in a day)"
   }
 fi
-[ "$(codex --version 2>/dev/null)" = "codex-cli $want" ] && exit 0
 NODE_VERSION=22.12.0
 node_ok() {
   have node || return 1
@@ -286,6 +291,7 @@ if ! node_ok && [ ! -f "$no_build_runs" ]; then
     say "node $NODE_VERSION does not run on this machine (its C library is too old): Codex cannot be installed on this machine"
   fi
 fi
+[ "$(codex --version 2>/dev/null)" = "codex-cli $want" ] && exit 0
 have npm || { say "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"; exit 4; }
 say "installing Codex $want on this machine (once per Codex version)"
 npm install -g --prefix "$HOME/.koloft/codex-cli" "@openai/codex@$want" </dev/null || { say "Codex $want did not install; see the output above"; exit 4; }
@@ -340,9 +346,10 @@ stop_one() {
         signal_and_wait KILL 10 ;;
     esac
   fi
+  k="$1"; case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *"/codex-keeper.js $D/$k "*) true ;; *) false ;; esac && kill "$(cat "$D/$k.keeper")" 2>/dev/null
   rm -f "$D/$1".*
 }
-for p in "$D"/*.pid; do [ -f "$p" ] && stop_one "$(basename "$p" .pid)"; done
+for p in "$D"/*.pid; do [ -f "$p" ] || continue; k="$(basename "$p" .pid)"; case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *"/codex-keeper.js $D/$k "*) true ;; *) false ;; esac || stop_one "$k"; done
 exit 0
 --- the next one ---
 sh -c 'echo koloft-answer-starts-here; eval "$(printf %s "$0" | base64 -d)"' <base64 of the script below>

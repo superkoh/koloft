@@ -84,7 +84,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     },
     tabExited: ({ tabId, exitCode, signal }) => sessions.stop(tabId, signal ? -1 : exitCode),
     quitWaitsForIt: () => sessions.hasProcesses(),
-    endBeforeQuit: (whatOutlivesKoloftToo) => sessions.stopAll(whatOutlivesKoloftToo),
+    endBeforeQuit: (endsToo) => sessions.stopAll(endsToo),
     flushSync: () => sessions.store.flushSync(),
     beforeWorkspaceRemoved: async (workspace) => {
       const tabs = new Set(
