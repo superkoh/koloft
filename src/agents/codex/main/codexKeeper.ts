@@ -29,6 +29,7 @@ const subscribed = new Set()
 let socket
 let restSince
 let round = 0
+let stopping = false
 
 function send(frame) {
   if (!socket) return
@@ -98,7 +99,7 @@ function connect() {
     if (socket === c) socket = undefined
     subscribed.clear()
     if (alive(server)) setTimeout(connect, ${RECONNECT_MS})
-    else process.exit(0)
+    else if (!stopping) process.exit(0)
   })
 }
 
@@ -131,6 +132,7 @@ function treeOf(root) {
 }
 
 async function stopTheServer() {
+  stopping = true
   const tree = treeOf(server)
   for (const pid of tree) try { process.kill(pid, 'SIGTERM') } catch {}
   await wait(${STOP_GRACE_MS})
