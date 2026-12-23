@@ -451,7 +451,7 @@ class ListeningCodexServer implements CodexUpstream {
     this.facts = facts
     this.tree = new OwnedTree(
       facts.pid,
-      () => this.exited,
+      () => this.exited || !pidAlive(facts.pid),
       facts.owned,
       (rows) => {
         const row = rows.find((r) => r.pid === facts.pid)
