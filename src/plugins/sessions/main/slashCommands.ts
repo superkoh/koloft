@@ -25,6 +25,7 @@ export const AN_ENTER_LANDS_WITHIN_MS = 2000
 // CODEX§21
 const A_PAGE_TURNS_WITHIN_MS = 3000
 const A_TURNING_PAGE_IS_READ_EVERY_MS = 100
+const THE_REPORT_IS_BACK_AFTER_A_QUESTION_WITHIN_MS = 500
 
 export interface SlashTarget {
   name: string
@@ -111,6 +112,10 @@ const screenBlock = (shown: string[]): string => codeBlock(shown.slice(-SCREEN_L
 const holdTheSameFields = (a: ReportPage, b: ReportPage): boolean =>
   a.rowsByField.size === b.rowsByField.size &&
   [...a.rowsByField.keys()].every((field) => b.rowsByField.has(field))
+
+const holdTheSameRows = (a: ReportPage, b: ReportPage): boolean =>
+  holdTheSameFields(a, b) &&
+  [...a.rowsByField].every(([field, rows]) => b.rowsByField.get(field) === rows)
 
 const MAYBE_NOT_ALL_OF_IT = 'Koloft may not have read every page of it in full.'
 
@@ -311,9 +316,11 @@ export class SlashCommands {
   private async readTheScreen(tab: string, p: Pending, nothingCameBack: boolean): Promise<void> {
     const quiet = (): boolean => this.unanswered(tab, p) && this.noTurnRuns(tab)
     const report = this.manifestOf(tab)?.reportInPages
+    const opensAReport = p.text === report?.openedBy
+    if (opensAReport) await this.afterTheQuestionOnScreen(tab)
     const aReportOnScreenIsItsAnswer = (): boolean =>
       quiet() ||
-      (!!report &&
+      (opensAReport &&
         this.pending.get(tab) === p &&
         !p.outputs.length &&
         !this.d.ownerPressedAKeySince(tab, p.typedAt))
@@ -357,7 +364,8 @@ export class SlashCommands {
     const printed: CommandOutput = { kind: 'printed', text: joinedPages(pages, false) }
     p.outputs.push(printed)
     p.report = 'being read'
-    while (await this.press(tab, p, [report.nextPageKey])) {
+    const asking = (): boolean => this.d.asking(tab)
+    while (await this.press(tab, p, [report.nextPageKey], undefined, asking)) {
       const page = await this.pageAfter(tab, report, pages[pages.length - 1])
       if (!page) break
       const backAtAPageItRead = pages.some((read) => holdTheSameFields(read, page))
@@ -365,11 +373,19 @@ export class SlashCommands {
       printed.text = joinedPages(pages, backAtAPageItRead)
       if (backAtAPageItRead) break
     }
-    const lines = await this.screenOf(tab)
-    const stillOpen = lines ? !!report.pageOn(lines) : !this.koloftReachedTheTabSince(tab, p)
-    if (stillOpen) await this.press(tab, p, [report.closeKey])
     p.report = 'read'
     if (this.pending.get(tab) === p) this.settleSoon(tab, p)
+    await this.afterTheQuestionOnScreen(tab)
+    const lines = await this.screenOf(tab)
+    const stillOpen = lines ? !!report.pageOn(lines) : !this.koloftReachedTheTabSince(tab, p)
+    if (stillOpen) await this.press(tab, p, [report.closeKey], undefined, asking)
+  }
+
+  private async afterTheQuestionOnScreen(tab: string): Promise<void> {
+    const asking = (): boolean => this.d.asking(tab)
+    if (!asking()) return
+    await this.d.ready(tab, () => !asking(), WAITS_FOR_IDLE_MS)
+    await sleep(THE_REPORT_IS_BACK_AFTER_A_QUESTION_WITHIN_MS)
   }
 
   private async pageAfter(
@@ -383,7 +399,7 @@ export class SlashCommands {
       await sleep(A_TURNING_PAGE_IS_READ_EVERY_MS)
       const lines = await this.screenOf(tab)
       const page = lines && report.pageOn(lines)
-      const drawnInFull = !!page && !!lastLook && holdTheSameFields(page, lastLook)
+      const drawnInFull = !!page && !!lastLook && holdTheSameRows(page, lastLook)
       if (drawnInFull && !holdTheSameFields(page, before)) return page
       lastLook = page
     }

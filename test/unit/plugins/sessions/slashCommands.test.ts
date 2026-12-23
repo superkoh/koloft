@@ -900,7 +900,7 @@ describe('a slash command typed into a session', () => {
       expect(posts[0]).toContain(withASecondLimit.join('\n'))
     })
 
-    it('when a question takes the place of the report while its pages are read, no Esc is pressed into the question, and the pages read so far are handed back, saying maybe not every page was read', async () => {
+    describe('when an approval question takes the place of the report until it is answered', () => {
       const QUESTION = [
         ...CHAT,
         '',
@@ -909,39 +909,121 @@ describe('a slash command typed into a session', () => {
         '  2. No',
         '  enter select · esc cancel'
       ]
+
+      function codexThatAsks(asksOnKey?: (key: string) => boolean, koloftIsTold = true) {
+        let questionIsUp = false
+        let ownerPressed = false
+        const codex = codexWithAReport({
+          onKey: (key) => {
+            questionIsUp ||= !!asksOnKey?.(key)
+          },
+          drawnInItsPlace: () => (questionIsUp ? QUESTION : undefined),
+          over: {
+            asking: () => questionIsUp && koloftIsTold,
+            ownerPressedAKeySince: () => ownerPressed,
+            ready: (_t, isReady) =>
+              new Promise((resolve) => {
+                const look = (): void =>
+                  isReady() ? resolve(true) : void setTimeout(look, MORE_OUTPUT_SETTLES_MS)
+                look()
+              })
+          }
+        })
+        return {
+          ...codex,
+          ask: () => (questionIsUp = true),
+          answer: (withTheOwnersKey: boolean) => {
+            ownerPressed = withTheOwnersKey
+            questionIsUp = false
+          }
+        }
+      }
+
+      it.each([
+        ['from elsewhere, one Esc closes the report that is back', false, ['\x1b']],
+        ['with the owner’s key in the tab, no key is pressed after it either', true, []]
+      ])(
+        'no key is pressed while it is up, and the pages read so far are handed back, saying maybe not every page was read; once it is answered %s',
+        async (_case, withTheOwnersKey, keysAfterTheAnswer) => {
+          let turned = 0
+          const codex = codexThatAsks((key) => key === NEXT_PAGE && ++turned === 2)
+          await codex.slash.typeWhenIdle(child, '/status', CALLER)
+          await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+          expect(codex.keysAfterTheCommand()).toEqual([NEXT_PAGE, NEXT_PAGE])
+          expect(posts).toHaveLength(1)
+          holdsEachRowOnce(posts[0], [...OVERVIEW, ...CONFIGURATION])
+          expect(posts[0]).toMatch(MAYBE_NOT_ALL)
+          codex.answer(withTheOwnersKey)
+          await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+          expect(codex.keysAfterTheCommand().slice(2)).toEqual(keysAfterTheAnswer)
+        }
+      )
+
+      it('one Koloft has not been told of gets no Esc either', async () => {
+        const codex = codexThatAsks((key) => key === NEXT_PAGE, false)
+        await codex.slash.typeWhenIdle(child, '/status', CALLER)
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+        expect(codex.keysAfterTheCommand()).toEqual([NEXT_PAGE])
+      })
+
+      it('one that comes before the first look at the report gets no key either, and the report that is back once it is answered from elsewhere is closed', async () => {
+        const codex = codexThatAsks()
+        await codex.slash.typeWhenIdle(child, '/status', CALLER)
+        await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS / 2)
+        codex.ask()
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+        expect(codex.keysAfterTheCommand()).toEqual([])
+        codex.answer(false)
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+        expect(codex.isOpen()).toBe(false)
+      })
+    })
+
+    it.each([
+      ['the owner opens by hand', true],
+      ['another session opens with koloft session keys', false]
+    ])(
+      'a report %s while the turn of a command Koloft typed runs is not that command’s answer, and no key is pressed in it',
+      async (_case, withTheOwnersKeys) => {
+        let opened = false
+        const typed: string[] = []
+        const { slash, posts, setStatus } = setup({
+          backendOf: () => 'codex',
+          typeNow: recordInto(typed),
+          ownerPressedAKeySince: () => opened && withTheOwnersKeys,
+          ownerPressedEnterSince: () => opened && withTheOwnersKeys,
+          screen: async () => (opened ? reportScreen(OVERVIEW) : SCREEN_BEFORE_TYPING)
+        })
+        await slash.typeWhenIdle(child, '/compact', CALLER)
+        setStatus('working')
+        opened = true
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+        setStatus('waiting')
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+        expect(typed).toEqual(commandKeys('/compact', 'codex'))
+        expect(posts).toEqual(['⌨️ **fix-login** ran /compact:\nDone.'])
+      }
+    )
+
+    it('a page that shows every label while the second rows of its values still come in is not taken as finished: the answer holds the whole values', async () => {
+      const secondRowsToCome = CONFIGURATION.filter((row) => row.startsWith('   '))
+      expect(secondRowsToCome).toHaveLength(2)
       let turned = 0
       const codex = codexWithAReport({
         onKey: (key) => {
           if (key === NEXT_PAGE) turned++
         },
-        drawnInItsPlace: () => (turned === 2 ? QUESTION : undefined)
+        drawnInItsPlace: () => {
+          if (turned !== 1 || !secondRowsToCome.length) return undefined
+          const drawn = CONFIGURATION.filter((row) => !secondRowsToCome.includes(row))
+          secondRowsToCome.shift()
+          return reportScreen(drawn)
+        }
       })
       await codex.slash.typeWhenIdle(child, '/status', CALLER)
       await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
-      expect(codex.keysAfterTheCommand()).toEqual([NEXT_PAGE, NEXT_PAGE])
       expect(posts).toHaveLength(1)
-      holdsEachRowOnce(posts[0], [...OVERVIEW, ...CONFIGURATION])
-      expect(posts[0]).toMatch(MAYBE_NOT_ALL)
-    })
-
-    it('a report the owner opens by hand while the turn of a command Koloft typed runs is not that command’s answer, and no key is pressed in it', async () => {
-      let ownerOpenedIt = false
-      const typed: string[] = []
-      const { slash, posts, setStatus } = setup({
-        backendOf: () => 'codex',
-        typeNow: recordInto(typed),
-        ownerPressedAKeySince: () => ownerOpenedIt,
-        ownerPressedEnterSince: () => ownerOpenedIt,
-        screen: async () => (ownerOpenedIt ? reportScreen(OVERVIEW) : SCREEN_BEFORE_TYPING)
-      })
-      await slash.typeWhenIdle(child, '/compact', CALLER)
-      setStatus('working')
-      ownerOpenedIt = true
-      await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
-      setStatus('waiting')
-      await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
-      expect(typed).toEqual(commandKeys('/compact', 'codex'))
-      expect(posts).toEqual(['⌨️ **fix-login** ran /compact:\nDone.'])
+      holdsEachRowOnce(posts[0], [...OVERVIEW, ...CONFIGURATION, ...SESSION])
     })
 
     it('a turn that ends while a slow page is still waited for does not send a half-read answer: the one answer holds every page', async () => {

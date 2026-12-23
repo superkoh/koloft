@@ -5459,6 +5459,9 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
     Escs closed it and drew "esc again …"; three opened "Browsing transcript".
   - Typed while a turn ran, `/status` opened the report over it; one Esc closed the report
     and did not interrupt the turn, whose reply came.
+  - An approval question that came while the report was open took its place on the screen;
+    once it was answered with Esc or `n` (one run each) the report was back over the
+    composer, at the page it had shown.
 - **From 0.175.0 `/diff` shows staged changes, and the whole worktree from a subfolder**
   (openai/codex#65094, #65211; 2026-12-09, 0.175.0 and 0.174.0, Koloft's launch shape
   with `-c features.tui_workspace=false`, 120×40, a repository with one staged, one

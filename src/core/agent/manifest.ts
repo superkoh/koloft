@@ -81,6 +81,7 @@ export interface ReportPage {
 }
 
 export interface ReportInPages {
+  openedBy: string
   nextPageKey: string
   closeKey: string
   pageOn(screen: string[]): ReportPage | undefined

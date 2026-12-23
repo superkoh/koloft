@@ -101,6 +101,7 @@ export const agent = {
   },
   // CODEX§21
   reportInPages: {
+    openedBy: '/status',
     nextPageKey: ARROW_RIGHT,
     closeKey: ESC,
     pageOn: codexStatusReportPage
