@@ -5,6 +5,7 @@ event="$1"
 input="$(cat)"
 log="$KOLOFT_AGY_LOG"
 notice="$KOLOFT_NOTICE"
+tab_files="${notice%.notice}"
 turn=""; [ -n "$notice" ] && turn="$notice.turn"
 left="$notice.left"
 if [ -n "$notice" ] && [ -s "$left" ]; then
@@ -100,6 +101,30 @@ start_step_once_compacted() {
   st="${st#'{"injectSteps":['}"
   printf '%s' "${st%']}'}"
 }
+note_told() {
+  told="${tab_files%/*/*}/standing-told"
+  if [ ! -f "$told/$1" ]; then
+    mkdir -p "$told" 2>/dev/null
+    find "$told" -type f -mtime +90 -exec rm -f {} + 2>/dev/null
+  fi
+  printf '%s\n' "$2" > "$told/$1"
+}
+rebuilt_from_its_launch() {
+  [ -n "$1" ] && [ -f "$tab_files.launched" ] || return 0
+  IFS= read -r launched < "$tab_files.launched"
+  note_told "$1" "$launched"
+}
+changed_standing_instructions() {
+  [ -n "$1" ] && [ -n "$tab_files" ] && [ -f "$tab_files.standing" ] || return 0
+  { IFS= read -r version; IFS= read -r changed; } < "$tab_files.standing"
+  was=""
+  if ! { IFS= read -r was < "${tab_files%/*/*}/standing-told/$1"; } 2>/dev/null; then
+    { IFS= read -r was; IFS= read -r resumed; } < "$tab_files.launched"
+    [ "$resumed" = "$1" ] && was=""
+  fi
+  note_told "$1" "$version"
+  [ "$was" = "$version" ] || printf '%s' "$changed"
+}
 case "$event:$input" in
   PreToolUse:*'"name":"run_command"'*|PostToolUse:*'"name":"run_command"'*)
     where="$(printf '%s' "$input" | tr -d '\n' | sed -n 's/.*"Cwd"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
@@ -136,6 +161,11 @@ case "$event" in
     fi
     told="$([ -n "$turn" ] && cat "$turn" 2>/dev/null)$said"
     steps="$(start_step_once_compacted)"
+    conversation="$(printf '%s' "$input" | tr -d '\n' | sed -n 's/.*"conversationId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | tr -cd 'A-Za-z0-9-')"
+    [ -n "$steps" ] && rebuilt_from_its_launch "$conversation"
+    changed="$(changed_standing_instructions "$conversation")"
+    # AGY§12
+    [ -n "$changed" ] && steps="${steps:+$steps,}{\"systemMessage\":{\"systemMessage\":\"$changed\"}}"
     [ -n "$told" ] && steps="${steps:+$steps,}{\"ephemeralMessage\":\"$told\"}"
     [ -n "$steps" ] && printf '{"injectSteps":[%s]}' "$steps"
     ;;

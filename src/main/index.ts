@@ -426,6 +426,7 @@ import {
   pathWithInstallDir
 } from './toolInstall'
 import { forgetAnOuterKoloftsShell } from './openShimScript'
+import { renewStandingFile, standingText } from './standingInstructions'
 
 type SessionsStarted = PluginsStarted['sessions']
 type SessionVerbDeps = PluginStartDeps['sessions']['session']
@@ -2711,12 +2712,26 @@ async function takeBackTerminal(back: TerminalBack): Promise<void> {
     await sessionBackends
       .get(backend)
       .takeBack({ tabId: id, facts: agentFacts, logBytesWhenKoloftLeft })
+    await renewWhatItsHooksTellIt(id, backend)
   } catch (error) {
     console.error(
       '[koloft] what Koloft knew of a session that ran on did not all come back:',
       error
     )
   }
+}
+
+// ADR-0063
+async function renewWhatItsHooksTellIt(tabId: string, backend: BackendId): Promise<void> {
+  const workspace = sessionBackends.workspaceOfTab(tabId)
+  if (!workspace || !hookRegDir) return
+  const quiet = sessionBackends.isToldToEndQuietly(sessionOfTab(tabId)?.sessionId)
+  const ownerText = (await instructionsOf(workspace)).join('\n\n')
+  renewStandingFile(
+    hookRegDir,
+    tabId,
+    standingText(agentToolsOn() && koloftPrompt(backend, quiet), ownerText)
+  )
 }
 
 const opensLater = new Set<string>()

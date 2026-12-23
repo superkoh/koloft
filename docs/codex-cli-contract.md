@@ -6534,9 +6534,27 @@ stdin/stdout shapes were also read from the binary, which embeds a JSON schema p
   about 9 KB, cut with no notice. `project_doc_max_bytes = 65536` in the repo's
   `.codex/config.toml` (the folder trusted) let both, 53.5 KB together, through whole,
   from the main checkout and from a linked worktree's subfolder.
+- **A `UserPromptSubmit` hook's `additionalContext` is cut in the middle when long.**
+  2026-12-22, codex-cli 0.177.3 on macOS, a throwaway `CODEX_HOME`, a stand-in model
+  server saving each request, one run per length: 7,000 UTF-16 units (7,464 bytes) were
+  in the request whole; 12,000 and 26,000 units arrived as `Warning: truncated output
+  (original token count: 3199)` (6933 for the longer), the start, the end, and the path
+  of a file holding the whole text. Where between 7,464 bytes and 12,000 units the cut
+  begins was not probed. Given an 8,000-character owner's text cut this way, the model
+  (`gpt-6.3-astra`) still followed the new rules, 3 of 3.
+- **Told by that hook that its instructions changed, a resumed thread follows the new ones
+  though its old `developer_instructions` are still there.** 2026-12-22, codex-cli
+  0.177.3, `gpt-6.3-astra`, two turns under the owner's rules A, then the hook text with
+  the whole of rules B, then three turns. Told nothing, 0 of 2 followed B. With the
+  final words it followed B on all three turns, 8 of 8 runs.
+  A text that said only "this replaces your instructions" made the model drop the task its
+  old instructions gave it, to send its result to another session (2 of 4 kept it); a
+  text that names the two parts it replaces and says that task still holds kept it, 6 of 6.
 
 Koloft dependents: the repo's own `.codex/config.toml` and
 `scripts/trust-codex-hooks.mjs` (ADR-0053).
+Koloft's hooks hand a conversation its new instructions this way (ADR-0063,
+`src/main/standingInstructions.ts`).
 
 ## 28. Two app-servers starting at once in a home no app-server has used
 

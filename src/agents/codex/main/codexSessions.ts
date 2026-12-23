@@ -143,6 +143,7 @@ import {
   type StoredSessionDeps
 } from '@agents/kit/main/storedSessions'
 import { promptParts, type LaunchIdentity } from '../../../main/launchPrompt'
+import { standingFor, writeStandingFiles } from '../../../main/standingInstructions'
 import type { HistoryStore } from '../../../main/historyWatch'
 
 // CODEX§14
@@ -1224,6 +1225,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       role,
       ownerTextFor(ctx, conductor, assist)
     )
+    const standing = standingFor({
+      koloftPrompt: !!agent && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
+      ownerText: opts.ownerText,
+      conductor,
+      workspaceParts: ctx.workspaceParts,
+      resumes: opts.resumeSessionId && this.nativeId(opts.resumeSessionId)
+    })
     // CODEX§16 CODEX§17 CODEX§38
     const config = machine
       ? await this.machineConfigAt(machine, barePath(cwd))
@@ -1281,6 +1289,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       : this.envFor(home)
     const said = openShim && path.join(openShim.shimDir, 'said')
     if (said && opts.ownerWords) seedHandedOverOwnerWords(said, opts.ownerWords)
+    if (!machine && standing && this.deps.hookRegDir)
+      writeStandingFiles(this.deps.hookRegDir, tabId, standing)
     const shellWroteDir = machine ? this.machineDeps().mirrorDir(machine) : this.deps.hookRegDir
     const shellWrote = shellWroteDir && path.join(shellWroteDir, tabId + SHELL_WROTE_SUFFIX)
     if (shellWrote) fs.rmSync(shellWrote, { force: true })
@@ -1415,6 +1425,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 config: serverConfig,
                 hookTrust: hookTrust.map((h) => ({ key: h.key, hash: h.currentHash })),
                 ownerWords: opts.ownerWords,
+                standing,
                 agentTools: !!agent,
                 docsSkill: this.deps.docsWritingOn(),
                 loginPath,

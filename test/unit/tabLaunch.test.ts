@@ -74,6 +74,7 @@ import { butlersFolderClaim } from '@plugins/butler/api'
 import { Hosts } from '../../src/main/host/hosts'
 import { localHost } from '../../src/main/host/localHost'
 import type { LaunchIdentity } from '../../src/main/launchPrompt'
+import { writeStandingFiles, type StandingInstructions } from '../../src/main/standingInstructions'
 import { SshHost } from '../../src/main/host/sshHost'
 import { tabPushed } from '../../src/main/remote/launch'
 import { standInMachine } from './helpers/standInMachine'
@@ -175,6 +176,9 @@ async function claudeTab(
         writeConductorMarker(regDir, tabId, role),
       handOverOwnerWords: (tabId: string, words: string) =>
         seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
+      writeStandingFiles: (tabId: string, standing: StandingInstructions) =>
+        writeStandingFiles(regDir, tabId, standing),
+      koloftPrompt: (quiet?: boolean) => koloftPrompt('claude', quiet),
       agentPlugin: () => (withPlugin ? '/koloft/agent-plugin' : undefined),
       docsPlugin: () => '/koloft/docs-plugin',
       assistOf: () => assist,
@@ -184,6 +188,7 @@ async function claudeTab(
       realPath: (_machine: string, p: string) => p,
       settings: () => ({ skipPermissions: false }),
       agentTools: () => true,
+      koloftPrompt: (quiet?: boolean) => koloftPrompt('claude', quiet),
       docsWritingOn,
       pickAccount: async () => ({ env: {}, banner: '' }),
       noAccountMessage: () => NO_USABLE_ACCOUNT.claude,
@@ -359,7 +364,7 @@ const FEATURES: Record<
     marker: 'table-model',
     on: {
       'Claude Code on this Mac': { handed: ['--model table-model'] },
-      'Claude Code over SSH': { handed: ['--model', 'table-model'] },
+      'Claude Code over SSH': { handed: ["'--model' 'table-model'"] },
       'Codex on this Mac': { handed: ['"-m","table-model"'] },
       'Codex over SSH': { handed: ["'-m' 'table-model'"] }
     }
@@ -369,7 +374,7 @@ const FEATURES: Record<
     marker: 'xhigh',
     on: {
       'Claude Code on this Mac': { handed: ['--effort xhigh'] },
-      'Claude Code over SSH': { handed: ['--effort', 'xhigh'] },
+      'Claude Code over SSH': { handed: ["'--effort' 'xhigh'"] },
       'Codex on this Mac': { handed: ['model_reasoning_effort=\\"xhigh\\"'] },
       'Codex over SSH': { handed: ['model_reasoning_effort=\\"xhigh\\"'] }
     }

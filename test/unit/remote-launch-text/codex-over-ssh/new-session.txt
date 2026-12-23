@@ -61,6 +61,13 @@ mkdir -p "$H/skills"; { diff -r "$M/docs-plugin/skills/koloft-docs" "$H/skills/k
 cd '/home/me/proj' || exit 3
 S="$HOME/.koloft/cx/table-instance/pty-t1"
 rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
+mkdir -p "$HOME/.koloft/hook-sessions"
+printf '%s' 'c85bb58c14205ee8798b8b8c2b4e18f959fe868c88042838add49bae37429170
+
+' > "$HOME/.koloft/hook-sessions/pty-t1.launched"
+printf '%s' 'c85bb58c14205ee8798b8b8c2b4e18f959fe868c88042838add49bae37429170
+Your standing instructions from Koloft and the owner changed since this conversation began. The text below replaces two parts of them: the part that starts with \"You are running inside Koloft\" and the parts that start with \"Written by the owner\". A task Koloft started you for, and how to send its result back, still hold. Follow the new text from this reply on, also where your earlier replies did otherwise.\n\n<Koloft'\''s \"prompt\" for codex>\n\n
+' > "$HOME/.koloft/hook-sessions/pty-t1.standing"
 PATH="$PATH":'/opt/login-shell/bin:/home/linuxbrew/.linuxbrew/bin'
 (
   KOLOFT_TAB_ID='pty-t1'; export KOLOFT_TAB_ID

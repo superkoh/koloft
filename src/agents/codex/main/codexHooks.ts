@@ -3,6 +3,7 @@ import path from 'path'
 import { shq } from '@shared/shellQuote'
 import type { KoloftHook } from './codexLaunchConfig'
 import {
+  CONVERSATION_OF_THIS_HOOK,
   CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII,
   LANGUAGE_FNS,
   type ArmBodies,
@@ -15,7 +16,7 @@ import {
   SHELL_WROTE_EVENT,
   shellCall
 } from '@agents/kit/main/hookScriptParts'
-import { NOTICE_ENV } from '../../../main/hookFiles'
+import { NOTICE_ENV, NOTICE_SUFFIX } from '../../../main/hookFiles'
 
 const ARMS: ArmBodies = {
   notTheOwnersWords: (flag) => ` sent_by_koloft || ${flag} ;;`,
@@ -75,6 +76,7 @@ esac
 said="$${CODEX_SAID_ENV}"
 [ -n "$said" ] || exit 0
 notice="$${NOTICE_ENV}"
+tab_files="\${notice%${NOTICE_SUFFIX}}"
 sent_words="$${CODEX_SENT_WORDS_ENV}"
 ${LANGUAGE_FNS}
 ${REMIND_REPLY_LANGUAGE_FN}
@@ -89,6 +91,7 @@ if [ "$1" = "stop" ]; then
 fi
 ${QUOTE_PROMPT_FN}
 ${QUOTE_THE_OWNER_OR_FLAG_A_FORGERY}
+conversation="$(printf '%s' "$input" | ${CONVERSATION_OF_THIS_HOOK})"
 remind_reply_language UserPromptSubmit "$flag"
 exit 0
 `

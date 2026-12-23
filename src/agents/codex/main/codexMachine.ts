@@ -50,6 +50,7 @@ import {
   remoteNoticeFile,
   remoteSentWordsFile
 } from '../../../main/hookFiles'
+import { standingFiles, type StandingInstructions } from '../../../main/standingInstructions'
 import { OWNING_TAB_ENV } from '../../../main/owningTabEnv'
 
 export const ENSURE_CODEX_FILE = 'ensure-codex.sh'
@@ -118,6 +119,7 @@ export interface CodexTabSpec {
   config: readonly string[]
   hookTrust: { key: string; hash: string }[]
   ownerWords?: string
+  standing?: StandingInstructions
   agentTools: boolean
   docsSkill: boolean
   loginPath: string
@@ -250,6 +252,12 @@ export function ownerWordsLines(ownerWords: string): string {
     .join('')
 }
 
+// ADR-0063
+const standingLines = (tabId: string, standing: StandingInstructions): string =>
+  `mkdir -p "${REMOTE_HOOK_DIR}"\n${Object.entries(standingFiles(standing))
+    .map(([suffix, text]) => `printf '%s' ${shq(text)} > "${REMOTE_HOOK_DIR}/${tabId}${suffix}"\n`)
+    .join('')}`
+
 // ADR-0039 CODEX§16 CODEX§17
 export function codexTabScript(s: CodexTabSpec): string {
   assertSafeNames(s.tabId, s.instance, s.machineName, ...Object.keys(s.env))
@@ -283,7 +291,7 @@ ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}S="${serversDir(s.instance)}/${s.tabId}"
 rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"
-${ownerWords}${loginPathToo}
+${ownerWords}${s.standing ? standingLines(s.tabId, s.standing) : ''}${loginPathToo}
 (
 ${exports}  CODEX_HOME="$H"; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export CODEX_HOME PATH
   ${CODEX_REPLY_LANGUAGE_ENV}="$M/${REPLY_LANGUAGE_FILE}"; ${CODEX_SAID_ENV}="$S.said"; ${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"

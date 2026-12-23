@@ -39,6 +39,7 @@ esac
 said="$KOLOFT_CODEX_SAID"
 [ -n "$said" ] || exit 0
 notice="$KOLOFT_NOTICE"
+tab_files="${notice%.notice}"
 sent_words="$KOLOFT_CODEX_DISCORD_SAID"
 whole_chars() {
   LC_ALL=C sed -E -e $'s/([\xc0-\xdf]|[\xe0-\xef][\x80-\xbf]?|[\xf0-\xf7][\x80-\xbf]{0,2})$//' \
@@ -77,6 +78,30 @@ take_notice() {
   cat "$notice.$$"
   rm -f "$notice.$$"
 }
+note_told() {
+  told="${tab_files%/*/*}/standing-told"
+  if [ ! -f "$told/$1" ]; then
+    mkdir -p "$told" 2>/dev/null
+    find "$told" -type f -mtime +90 -exec rm -f {} + 2>/dev/null
+  fi
+  printf '%s\n' "$2" > "$told/$1"
+}
+rebuilt_from_its_launch() {
+  [ -n "$1" ] && [ -f "$tab_files.launched" ] || return 0
+  IFS= read -r launched < "$tab_files.launched"
+  note_told "$1" "$launched"
+}
+changed_standing_instructions() {
+  [ -n "$1" ] && [ -n "$tab_files" ] && [ -f "$tab_files.standing" ] || return 0
+  { IFS= read -r version; IFS= read -r changed; } < "$tab_files.standing"
+  was=""
+  if ! { IFS= read -r was < "${tab_files%/*/*}/standing-told/$1"; } 2>/dev/null; then
+    { IFS= read -r was; IFS= read -r resumed; } < "$tab_files.launched"
+    [ "$resumed" = "$1" ] && was=""
+  fi
+  note_told "$1" "$version"
+  [ "$was" = "$version" ] || printf '%s' "$changed"
+}
 keep_going_for_the_notice() {
   case "$input" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) return 1 ;; esac
   told="$(take_notice)"
@@ -94,15 +119,16 @@ last_note() {
 }
 remind_reply_language() {
   quote="$(cat "$said" 2>/dev/null)"
-  context="$(take_notice)$2"
+  context="$(changed_standing_instructions "$conversation")$(take_notice)$2"
   [ -n "$quote" ] && context="$context$(reply_language_words "$quote" last_note)"
   [ -n "$context" ] || return 0
   printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$1" "$context"
 }
 if [ "$1" = "tool" ]; then
-  fields="$(grep -o -E '"(transcript_path|agent_id)"[[:space:]]*:[[:space:]]*"[^"]*"')"
+  fields="$(grep -o -E '"(transcript_path|session_id|agent_id)"[[:space:]]*:[[:space:]]*"[^"]*"')"
   input="$(printf '%s\n' "$fields" | grep -F '"transcript_path"' | head -n 1)"
-  case "$fields" in *'"agent_id"'*) notice="" ;; esac
+  conversation="$(printf '%s\n' "$fields" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | tr -cd 'A-Za-z0-9-')"
+  case "$fields" in *'"agent_id"'*) notice=""; tab_files="" ;; esac
   remind_reply_language PostToolUse
   exit 0
 fi
@@ -155,5 +181,6 @@ case "$(prompt_body | LC_ALL=C sed -E 's/^([^!-~]|\\[nrtfb]|\\u[0-9a-fA-F]{4})+/
        save_quote
      fi ;;
 esac
+conversation="$(printf '%s' "$input" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | tr -cd 'A-Za-z0-9-')"
 remind_reply_language UserPromptSubmit "$flag"
 exit 0

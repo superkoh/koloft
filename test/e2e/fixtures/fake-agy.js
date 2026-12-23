@@ -1071,13 +1071,14 @@ function beginUserTurn(turn, text) {
 async function modelCall(turn, response = {}) {
   const c = turn.conv
   const meta = { initialNumSteps: c.nextStep, invocationNum: turn.invocation }
-  const ephemeral = injectedTexts(fireHook('PreInvocation', c.id, meta), 'ephemeral')
+  const injected = fireHook('PreInvocation', c.id, meta)
+  c.systemMessages.push(...injectedTexts(injected, 'system'))
   appendJsonl(sentinel('fake-agy-injected.jsonl'), {
     event: 'request',
     conversationId: c.id,
     invocationNum: turn.invocation,
     systemMessages: c.systemMessages,
-    ephemeralMessages: ephemeral
+    ephemeralMessages: injectedTexts(injected, 'ephemeral')
   })
   if (!printMode) await pause(turn.modelAnswersAfterMs ?? turnDelayMs())
   fireHook('PostInvocation', c.id, meta)

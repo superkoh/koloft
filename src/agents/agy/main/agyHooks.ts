@@ -21,10 +21,11 @@ import {
   RESULT_GOES_BACK_ERE,
   SHELL_WRITES_FNS,
   STALE_PR_STATUS_FN,
+  STANDING_INSTRUCTIONS_FNS,
   TAKE_NOTICE_FN,
   TRANSCRIPT_LINES_SEARCHED_FOR_THE_LAST_NOTE
 } from '@agents/kit/main/hookScriptParts'
-import { NOTICE_ENV, NOTICE_THIS_TURN } from '../../../main/hookFiles'
+import { NOTICE_ENV, NOTICE_SUFFIX, NOTICE_THIS_TURN } from '../../../main/hookFiles'
 import { UUID } from '@agents/kit/main/sessionStore'
 import { OWNER_QUOTE_CLOSES, OWNER_QUOTE_OPENS } from '@core/ownerWords'
 import {
@@ -101,6 +102,7 @@ event="$1"
 input="$(cat)"
 log="$${AGY_LOG_ENV}"
 notice="$${NOTICE_ENV}"
+tab_files="\${notice%${NOTICE_SUFFIX}}"
 turn=""; [ -n "$notice" ] && turn="$notice${NOTICE_THIS_TURN}"
 left="$notice${LEFT_CONVERSATIONS_SUFFIX}"
 if [ -n "$notice" ] && [ -s "$left" ]; then
@@ -114,6 +116,7 @@ ${LAST_REPLY_FN}
 ${STALE_PR_STATUS_FN}
 ${SHELL_WRITES_FNS}
 ${START_STEP_ONCE_COMPACTED_FN}
+${STANDING_INSTRUCTIONS_FNS}
 case "$event:$input" in
   PreToolUse:*'"name":"run_command"'*|PostToolUse:*'"name":"run_command"'*)
     where="$(printf '%s' "$input" | tr -d '\\n' | ${hookField('Cwd')})"
@@ -149,6 +152,11 @@ case "$event" in
     fi
     told="$([ -n "$turn" ] && cat "$turn" 2>/dev/null)$said"
     steps="$(start_step_once_compacted)"
+    conversation="$(printf '%s' "$input" | tr -d '\\n' | ${hookField('conversationId')} | tr -cd 'A-Za-z0-9-')"
+    [ -n "$steps" ] && rebuilt_from_its_launch "$conversation"
+    changed="$(changed_standing_instructions "$conversation")"
+    # AGY§12
+    [ -n "$changed" ] && steps="\${steps:+$steps,}{\\"systemMessage\\":{\\"systemMessage\\":\\"$changed\\"}}"
     [ -n "$told" ] && steps="\${steps:+$steps,}{\\"ephemeralMessage\\":\\"$told\\"}"
     [ -n "$steps" ] && printf '${INJECT_STEPS_OPEN}%s${INJECT_STEPS_CLOSE}' "$steps"
     ;;

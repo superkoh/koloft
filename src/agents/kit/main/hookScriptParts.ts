@@ -7,6 +7,11 @@ import {
   type HookMomentRule
 } from '@core/hookMoments'
 import { HANDED_OVER_TASK_COMES_FIRST } from '../../../main/hookFiles'
+import {
+  LAUNCHED_WITH_SUFFIX,
+  STANDING_SUFFIX,
+  TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER
+} from '../../../main/standingInstructions'
 
 // ADR-0031
 export const REPLY_LANGUAGE_BEFORE_QUOTE = "The user's latest message begins: «"
@@ -77,6 +82,39 @@ export const TAKE_NOTICE_FN = `take_notice() {
   rm -f "$notice.$$"
 }`
 
+export const hookField = (name: string): string =>
+  `sed -n 's/.*"${name}"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p'`
+
+export const CONVERSATION_OF_THIS_HOOK = `${hookField('session_id')} | head -n 1 | tr -cd 'A-Za-z0-9-'`
+
+const NOT_OPENED_FOR_90_DAYS = '-mtime +90'
+
+// ADR-0063
+export const STANDING_INSTRUCTIONS_FNS = `note_told() {
+  told="\${tab_files%/*/*}/${TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER}"
+  if [ ! -f "$told/$1" ]; then
+    mkdir -p "$told" 2>/dev/null
+    find "$told" -type f ${NOT_OPENED_FOR_90_DAYS} -exec rm -f {} + 2>/dev/null
+  fi
+  printf '%s\\n' "$2" > "$told/$1"
+}
+rebuilt_from_its_launch() {
+  [ -n "$1" ] && [ -f "$tab_files${LAUNCHED_WITH_SUFFIX}" ] || return 0
+  IFS= read -r launched < "$tab_files${LAUNCHED_WITH_SUFFIX}"
+  note_told "$1" "$launched"
+}
+changed_standing_instructions() {
+  [ -n "$1" ] && [ -n "$tab_files" ] && [ -f "$tab_files${STANDING_SUFFIX}" ] || return 0
+  { IFS= read -r version; IFS= read -r changed; } < "$tab_files${STANDING_SUFFIX}"
+  was=""
+  if ! { IFS= read -r was < "\${tab_files%/*/*}/${TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER}/$1"; } 2>/dev/null; then
+    { IFS= read -r was; IFS= read -r resumed; } < "$tab_files${LAUNCHED_WITH_SUFFIX}"
+    [ "$resumed" = "$1" ] && was=""
+  fi
+  note_told "$1" "$version"
+  [ "$was" = "$version" ] || printf '%s' "$changed"
+}`
+
 // CC§21 CODEX§27 AGY§12
 export const KEEP_GOING_FOR_THE_NOTICE_FN = `keep_going_for_the_notice() {
   case "$input" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) return 1 ;; esac
@@ -87,6 +125,7 @@ export const KEEP_GOING_FOR_THE_NOTICE_FN = `keep_going_for_the_notice() {
 
 // CC§17 CC§19 CODEX§27
 export const REMIND_REPLY_LANGUAGE_FN = `${TAKE_NOTICE_FN}
+${STANDING_INSTRUCTIONS_FNS}
 ${KEEP_GOING_FOR_THE_NOTICE_FN}
 last_note() {
   tp="$(printf '%s' "$input" | grep -o ${TRANSCRIPT_PATH_FIELD} | head -n 1 | sed 's/.*"\\([^"]*\\)"$/\\1/')"
@@ -99,7 +138,7 @@ last_note() {
 }
 remind_reply_language() {
   quote="$(cat "$said" 2>/dev/null)"
-  context="$(take_notice)$2"
+  context="$(changed_standing_instructions "$conversation")$(take_notice)$2"
   [ -n "$quote" ] && context="$context$(reply_language_words "$quote" last_note)"
   [ -n "$context" ] || return 0
   printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\\n' "$1" "$context"
@@ -119,9 +158,10 @@ export const NAME_THE_TMUX_SESSION_FN = `name_tmux_session() {
 }`
 
 // CC§15 CODEX§27
-export const REMIND_AFTER_A_TOOL = `fields="$(grep -o -E '"(transcript_path|agent_id)"[[:space:]]*:[[:space:]]*"[^"]*"')"
+export const REMIND_AFTER_A_TOOL = `fields="$(grep -o -E '"(transcript_path|session_id|agent_id)"[[:space:]]*:[[:space:]]*"[^"]*"')"
   input="$(printf '%s\\n' "$fields" | grep -F '"transcript_path"' | head -n 1)"
-  case "$fields" in *'"agent_id"'*) notice="" ;; esac
+  conversation="$(printf '%s\\n' "$fields" | ${CONVERSATION_OF_THIS_HOOK})"
+  case "$fields" in *'"agent_id"'*) notice=""; tab_files="" ;; esac
   remind_reply_language PostToolUse`
 
 export const insideAJsonString = (text: string): string => JSON.stringify(text).slice(1, -1)
@@ -214,9 +254,6 @@ save_quote() {
   [ -n "$q" ] || return 0
   if [ ! -s "$said" ] || shows_language "$q"; then printf '%s\\n' "$q" > "$said"; fi
 }`
-
-export const hookField = (name: string): string =>
-  `sed -n 's/.*"${name}"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p'`
 
 export const shellCall = (keyField: string): string =>
   `where="$(printf '%s' "$input" | ${hookField('cwd')})"; key="$(shell_key "$(printf '%s' "$input" | ${hookField(keyField)})")"`

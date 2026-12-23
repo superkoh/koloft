@@ -38,6 +38,11 @@ import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claud
 import { passOf } from '../../src/main/tabPass'
 import { STATUS_RELAY_FILE, STATUS_RELAY_PY } from '../../src/main/remote/statusRelay'
 import {
+  LAUNCHED_WITH_SUFFIX,
+  STANDING_SUFFIX,
+  standingFiles
+} from '../../src/main/standingInstructions'
+import {
   AGY_KEY_FROM_KOLOFT,
   AGY_SIGN_IN_FROM_KOLOFT,
   agyTab
@@ -559,7 +564,9 @@ describe('the Workbench shell of a remote session', () => {
         '.conductor',
         '.typed',
         '.shell-wrote.jsonl',
-        '.agy.jsonl'
+        '.agy.jsonl',
+        LAUNCHED_WITH_SUFFIX,
+        STANDING_SUFFIX
       ].map((suffix) => leave(hooks, `${id}${suffix}`))
     ]
     const ended = everyFileOf(tab(1))
@@ -1660,6 +1667,48 @@ ${meanwhile}
     const reconnected = b.runTab('NEW', 'attach')
     expect(reconnected.status).toBe(3)
     expect(reconnected.stdout).toMatch(/the last screen\n$/)
+  })
+
+  // ADR-0063
+  it('a tab taken back after a Koloft restart puts the newest instructions where the hooks of the agent still running there read them, under the tab that started it, with what that agent was started with left as it was; an agent started with no such files, as a tab with a text of its own is, gets none; nothing is left beside the scripts either way', () => {
+    const hooksOf = (b: Box): string => path.join(b.home, '.koloft', 'hook-sessions')
+    const there = (b: Box): Record<string, string> =>
+      Object.fromEntries(
+        fs
+          .readdirSync(hooksOf(b))
+          .map((name) => [name, fs.readFileSync(path.join(hooksOf(b), name), 'utf8')])
+      )
+    const leftBesideTheScripts = (b: Box): string[] =>
+      fs
+        .readdirSync(b.tabs)
+        .filter((n) => n.endsWith(LAUNCHED_WITH_SUFFIX) || n.endsWith(STANDING_SUFFIX))
+    const takenBackWith = (b: Box, text: string): void => {
+      startedByOld(b)
+      writeTabPackage(b.tabs, spec({ tabId: 'NEW', standing: { text, resumes: 'sess1' } }))
+      expect(b.runTab('NEW', 'attach').status).toBe(0)
+    }
+    const before = standingFiles({ text: 'the old text' })
+    const now = standingFiles({ text: 'the new text' })
+
+    const told = box(spec({ tabId: 'OLD', standing: { text: 'the old text' } }))
+    expect(told.run().status).toBe(0)
+    expect(there(told)).toEqual({
+      [`OLD${LAUNCHED_WITH_SUFFIX}`]: before[LAUNCHED_WITH_SUFFIX],
+      [`OLD${STANDING_SUFFIX}`]: before[STANDING_SUFFIX]
+    })
+    takenBackWith(told, 'the new text')
+    expect(there(told)).toEqual({
+      [`OLD${LAUNCHED_WITH_SUFFIX}`]: before[LAUNCHED_WITH_SUFFIX],
+      [`OLD${STANDING_SUFFIX}`]: now[STANDING_SUFFIX]
+    })
+    expect(leftBesideTheScripts(told)).toEqual([])
+
+    const ownText = box(spec({ tabId: 'OLD' }))
+    fs.mkdirSync(hooksOf(ownText), { recursive: true })
+    expect(ownText.run().status).toBe(0)
+    takenBackWith(ownText, 'the new text')
+    expect(there(ownText)).toEqual({})
+    expect(leftBesideTheScripts(ownText)).toEqual([])
   })
 
   const liveThere = (b: Box, ...names: string[]): void =>

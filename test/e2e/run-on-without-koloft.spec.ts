@@ -10,7 +10,14 @@ import {
   openViaAgent,
   readExternalOpens
 } from './helpers/browser'
-import { codexCalls, startCodex } from './helpers/codex'
+import {
+  CODEX_HOOK_OUTPUT_LOG,
+  codexCalls,
+  codexPromptContexts,
+  fakeCodexLog,
+  startCodex,
+  type CodexHookOutput
+} from './helpers/codex'
 import {
   agySessionCalls,
   codexTrustsWorkspaceA,
@@ -22,9 +29,11 @@ import {
   type E2EEnv
 } from './helpers/env'
 import { startEchoServer } from './helpers/fixtureServer'
+import { ownerWrites } from './helpers/instructions'
 import { startAgyInWsAAndEndItsFirstTurn } from './helpers/localAgents'
 import {
   gitInit,
+  hookContextsIn,
   oneStillRunning,
   openSessionTerminal,
   openWorktreeSession,
@@ -38,12 +47,14 @@ import {
   startSessionIn,
   switchToRow,
   terminalText,
+  transcriptFile,
   waitBooted,
   waitForCalls,
   waitStartupTurnOver
 } from './helpers/p1'
 import { launchWithRemote } from './helpers/remote'
 import { koloftInSession, startRemoteTab } from './helpers/remoteTab'
+import { THE_STANDING_INSTRUCTIONS_CHANGED } from '../../src/main/standingInstructions'
 
 const LONGER_THAN_ANY_ONE_TEST_MS = '1000000'
 const KOLOFT_ENDS_WITHIN_MS = 30_000
@@ -53,6 +64,7 @@ const AT_REST_LONG_ENOUGH_MS = 4000
 const SEVERAL_TIMES_THAT_REST_MS = 12_000
 const A_SECOND_COPY_WOULD_HAVE_STARTED_MS = 12_000
 const TWO_MINUTES_OF_STEPS_MS = 400_000
+const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
 const KEY_OF_THE_TERMINAL_HOSTS = 'koloft-dev-terminal-hosts'
 
 const row = (page: Page, tabId: string): Locator =>
@@ -264,6 +276,88 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
     } finally {
       await app.close().catch(() => {})
       await site.close()
+    }
+  })
+
+  // ADR-0063
+  test('instructions the owner saves while sessions are open reach each of them at its next turn once Koloft is back after a crash, once: Claude Code and Antigravity, which ran on, and Codex, which is resumed', async ({
+    env
+  }) => {
+    test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    installCodex(env)
+    codexTrustsWorkspaceA(env)
+    const WRITTEN = 'Answer in Chinese from now on.\n用 "$HOME" 和 \\ 也行。'
+    const PROMPT = 'go on'
+    let { app, page, pid } = await opens(env)
+    try {
+      const agy = await startAgyInWsAAndEndItsFirstTurn(page)
+      await startCodex(page, env)
+      const claude = await claudeTitled(page, env, 'ws-b', 'Ran on')
+      for (const ws of ['ws-a', 'ws-b']) await ownerWrites(page, ws, WRITTEN)
+      await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+      const agyPid = agySessionCalls(env).at(-1)!.pid
+      process.kill(pid, 'SIGKILL')
+      await ends(pid)
+
+      ;({ app, page, pid } = await opens(env))
+      await expect
+        .poll(() => codexCalls(env).length, { timeout: RESUMED_WITHIN_MS })
+        .toBeGreaterThan(1)
+      await expect
+        .poll(async () => (await openNow(page)).tabs.map((t) => t.id), {
+          timeout: RESUMED_WITHIN_MS
+        })
+        .toEqual(expect.arrayContaining([agy, claude.tab]))
+      expect([claude.pid, agyPid].map(processAlive)).toEqual([true, true])
+      const codex = (await openNow(page)).tabs.find((t) => t.kind === 'codex')!.id
+
+      const transcript = transcriptFile(env.home, env.workspaces.b, claude.sessionId)
+      const codexPrompts = (): CodexHookOutput[] =>
+        fakeCodexLog<CodexHookOutput>(env, CODEX_HOOK_OUTPUT_LOG).filter(
+          (r) => r.event === 'UserPromptSubmit'
+        )
+      const agyRequests = (): { event: string; systemMessages: string[] }[] =>
+        fakeCodexLog<{ event: string; systemMessages: string[] }>(
+          env,
+          'fake-agy-injected.jsonl'
+        ).filter((r) => r.event === 'request')
+      const sessions = [
+        {
+          tab: claude.tab,
+          prompts: () =>
+            fs.readFileSync(transcript, 'utf8').split(JSON.stringify(PROMPT)).length - 1,
+          handed: () => hookContextsIn(transcript)
+        },
+        {
+          tab: codex,
+          prompts: () => codexPrompts().length,
+          handed: () => codexPromptContexts(codexPrompts())
+        },
+        {
+          tab: agy,
+          prompts: () => agyRequests().length,
+          handed: () => agyRequests().at(-1)?.systemMessages ?? []
+        }
+      ]
+      for (const { tab, prompts, handed } of sessions) {
+        await expect(row(page, tab)).toHaveClass(/\bst-(waiting|idle)\b/, {
+          timeout: RESUMED_WITHIN_MS
+        })
+        for (const turn of ['the first turn after', 'the turn after that']) {
+          const before = prompts()
+          await type(page, tab, `${PROMPT}\r`)
+          await expect
+            .poll(prompts, { timeout: WORK_SHOWS_ITSELF_WITHIN_MS, message: turn })
+            .toBeGreaterThan(before)
+          await shows(page, tab, 'st-waiting')
+          const told = handed().filter((t) => t.includes(THE_STANDING_INSTRUCTIONS_CHANGED))
+          expect(told, turn).toEqual([expect.stringContaining(WRITTEN)])
+        }
+      }
+    } finally {
+      await app.close().catch(() => {})
     }
   })
 
