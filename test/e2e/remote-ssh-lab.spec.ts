@@ -43,6 +43,7 @@ import {
 import { rowsWithSub } from './helpers/blackbox'
 import { startFakeDiscord, type FakePost, type FakeThread } from './helpers/fakeDiscord'
 import { codexCalls } from './helpers/codex'
+import { showRunHistory } from './helpers/cron'
 import { defaultControlDir } from '../../src/main/remote/ssh'
 import {
   BROWSER,
@@ -1820,6 +1821,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
 
       await openMenu(page, page.locator('.ws-head', { hasText: 'kt-key' }))
       await page.locator('.menu .mi', { hasText: 'Scheduled jobs' }).click()
+      await showRunHistory(dlg)
       await expect
         .poll(() => dlg.locator('.hist-row .hist-folder').first().textContent(), {
           timeout: 30_000

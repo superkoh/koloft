@@ -833,6 +833,7 @@ export interface QuitQuestion {
   terminals: string[]
   stopEitherWay: string[]
   remoteSessionsOpen: boolean
+  someNotBackYet: boolean
 }
 
 export interface SessionUsage {
@@ -893,6 +894,7 @@ export interface BackendSessionInfo {
   alive: boolean
   // ADR-0025
   remote?: { host: string }
+  runsOnWithoutKoloft?: boolean
   status?: SessionStatus
   usage?: SessionUsage
   updatedAt: number
@@ -1462,6 +1464,7 @@ export interface CronJob {
   enabled: boolean
   createdAt: number
   waitFrom?: number
+  leftTheList?: true
   history: HistoryLine[]
 }
 

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  A_QUIT_ENDS_EVERYTHING,
   SessionBackends,
   type SessionBackend,
-  type TabExit
+  type TabExit,
+  type WhatAQuitEndsToo
 } from '../../../../src/core/agent/sessionBackends'
 import {
   KEEPS_NO_WORKTREE_RECORDS,
@@ -20,8 +22,9 @@ interface SessionsKeptInAStore {
   worktrees: { records: WorktreeRecords }
   rows(workspace: string): BackendSessionRow[]
   threadGone(key: string): boolean
+  leftSomeRunningWithNoTab(): boolean
   hasProcesses(): boolean
-  stopAll(whatOutlivesKoloftToo: boolean): Promise<void>
+  stopAll(endsToo: WhatAQuitEndsToo): Promise<void>
   hasTab(tabId: string): boolean
   aliveTabFor(key: string): string | undefined
   stop(tabId: string, nativeExitCode?: number): Promise<void>
@@ -35,6 +38,7 @@ function sessionsOf(id: BackendId, over: Partial<SessionsKeptInAStore> = {}): Se
     worktrees: { records: KEEPS_NO_WORKTREE_RECORDS },
     rows: () => [],
     threadGone: () => false,
+    leftSomeRunningWithNoTab: () => false,
     hasProcesses: () => false,
     stopAll: async () => {},
     hasTab: () => false,
@@ -194,7 +198,7 @@ describe('quitting Koloft, as the agents are asked about it', () => {
     const waits = backends.holdsQuitUntilAgentsEnded(
       () => said.push('quit again'),
       () => said.push('failed'),
-      true
+      A_QUIT_ENDS_EVERYTHING
     )
     expect(waits).toBe(false)
     expect(said).toEqual([])
@@ -223,8 +227,8 @@ describe('quitting Koloft, as the agents are asked about it', () => {
     const failed = (backend: BackendId, error: unknown): void =>
       void said.push(`${backend} failed: ${String(error)}`)
 
-    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, failed, true)).toBe(true)
-    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, failed, true)).toBe(true)
+    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, failed, A_QUIT_ENDS_EVERYTHING)).toBe(true)
+    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, failed, A_QUIT_ENDS_EVERYTHING)).toBe(true)
     expect(said).toEqual(['codex ends', 'agy ends'])
 
     agyEnded.reject(new Error('its tmux would not answer'))
@@ -235,7 +239,9 @@ describe('quitting Koloft, as the agents are asked about it', () => {
     await everyPromiseStepRan()
     expect(said.slice(3)).toEqual(['quit again'])
 
-    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, failed, true)).toBe(false)
+    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, failed, A_QUIT_ENDS_EVERYTHING)).toBe(
+      false
+    )
     expect(said).toHaveLength(4)
   })
 
@@ -247,7 +253,9 @@ describe('quitting Koloft, as the agents are asked about it', () => {
       sessionsOf('agy', { stopAll: () => agyEnded.promise })
     ])
     const quitAgain = (): void => void said.push('quit again')
-    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, () => {}, true)).toBe(true)
+    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, () => {}, A_QUIT_ENDS_EVERYTHING)).toBe(
+      true
+    )
     await everyPromiseStepRan()
     expect(said).toEqual([])
     agyEnded.resolve()
@@ -265,16 +273,20 @@ describe('quitting Koloft, as the agents are asked about it', () => {
       })
     ])
     const quitAgain = (): void => void said.push('quit again')
-    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, () => {}, true)).toBe(false)
+    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, () => {}, A_QUIT_ENDS_EVERYTHING)).toBe(
+      false
+    )
     codexHasWork = true
-    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, () => {}, true)).toBe(true)
+    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, () => {}, A_QUIT_ENDS_EVERYTHING)).toBe(
+      true
+    )
     await everyPromiseStepRan()
     expect(said).toEqual(['codex ends', 'quit again'])
   })
 
-  it('each agent is told whether its sessions that can run on without Koloft end too, so a quit that keeps them ends only the others', async () => {
+  it('each agent is told, kind by kind, whether its sessions that can run on without Koloft end too: those kept in a terminal here, and the servers kept on machines, so a quit that keeps one kind ends only the others', async () => {
     const asked: unknown[] = []
-    const quitThatEnds = (whatOutlivesKoloftToo: boolean): boolean =>
+    const quitThatEnds = (endsToo: WhatAQuitEndsToo): boolean =>
       backendsOf([
         sessionsOf('codex', {
           hasProcesses: () => true,
@@ -283,12 +295,29 @@ describe('quitting Koloft, as the agents are asked about it', () => {
       ]).holdsQuitUntilAgentsEnded(
         () => {},
         () => {},
-        whatOutlivesKoloftToo
+        endsToo
       )
-    quitThatEnds(false)
-    quitThatEnds(true)
+    const keepsNothing = {
+      terminalsKeptHere: false,
+      serversKeptOnMachines: false,
+      whatIsNotBackYet: false
+    }
+    const endsWhatIsHereOnly = { ...keepsNothing, terminalsKeptHere: true }
+    quitThatEnds(keepsNothing)
+    quitThatEnds(endsWhatIsHereOnly)
+    quitThatEnds(A_QUIT_ENDS_EVERYTHING)
     await everyPromiseStepRan()
-    expect(asked).toEqual([false, true])
+    expect(asked).toEqual([keepsNothing, endsWhatIsHereOnly, A_QUIT_ENDS_EVERYTHING])
+  })
+
+  it('some are left running with no tab as soon as one agent, whichever it is, says so of its own', () => {
+    const saidBy = (...ids: BackendId[]): boolean =>
+      backendsOf(
+        (['codex', 'agy'] as const).map((id) =>
+          sessionsOf(id, { leftSomeRunningWithNoTab: () => ids.includes(id) })
+        )
+      ).someLeftRunningWithNoTab()
+    expect([saidBy(), saidBy('codex'), saidBy('agy')]).toEqual([false, true, true])
   })
 
   it('every agent that is there writes down what it still holds in memory, in the order of the list of agents; one that was not built is passed over', () => {

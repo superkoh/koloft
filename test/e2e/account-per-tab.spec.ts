@@ -59,6 +59,7 @@ const KEYCHAIN_OF_A_DEV_BUILD = {
   custom: 'koloft-dev-custom-endpoint',
   'agy-home': 'koloft-dev-agy-home'
 } as const
+const KEYCHAIN_THAT_HOLDS_NO_ACCOUNT = 'koloft-dev-terminal-hosts'
 
 type Kind = 'oauth' | 'apikey' | 'custom' | 'codex-home' | 'agy-home'
 
@@ -725,6 +726,7 @@ test.describe('what each kind of account leaves in the Keychain (the test keycha
         Record<string, string>
       >
       return Object.keys(all)
+        .filter((svc) => svc !== KEYCHAIN_THAT_HOLDS_NO_ACCOUNT)
         .sort()
         .flatMap((svc) =>
           Object.keys(all[svc])

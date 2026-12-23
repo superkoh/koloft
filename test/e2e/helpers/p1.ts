@@ -9,6 +9,7 @@ import { assertFixtureDir } from './fixtureGuard'
 export { processAlive } from './processAlive'
 import type {
   BackendAvailability,
+  BackendId,
   ButlerSession,
   DiscordSettings,
   SessionWorkbenchState
@@ -22,6 +23,14 @@ export async function snap(page: Page, caseId: string): Promise<string> {
   const file = path.join(SCREEN_DIR, `${caseId}.png`)
   await page.screenshot({ path: file })
   return file
+}
+
+export function toolFolderOfTheOneTab(env: E2EEnv, backend: BackendId): string {
+  if (backend === 'claude') return path.join(env.userData, 'shim')
+  const root = path.join(env.userData, `${backend}-open`)
+  const folders = fs.readdirSync(root)
+  expect(folders).toHaveLength(1)
+  return path.join(root, folders[0])
 }
 
 export interface ClaudeCall {
@@ -803,7 +812,8 @@ export async function waitStartupTurnOver(
   title = FAKE_SESSION_TITLE
 ): Promise<void> {
   const titled = wsRows(page, wsName).filter({ hasText: title })
-  const tabId = await titled.getAttribute('data-tab-id', { timeout: 60_000 })
+  const tiedToItsTab = titled.and(page.locator('[data-tab-id]'))
+  const tabId = await tiedToItsTab.getAttribute('data-tab-id', { timeout: 60_000 })
   await expect
     .poll(async () => (await pendingAttention(page)).some((e) => e.tabId === tabId), {
       timeout: 60_000

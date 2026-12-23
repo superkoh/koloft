@@ -7,4 +7,5 @@ features.default_mode_request_user_input=true
 hooks.UserPromptSubmit=[{hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" prompt"}]}]
 hooks.PostToolUse=[{hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" tool"}]},{matcher="Bash",hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" shell-after"}]}]
 hooks.Stop=[{hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" stop"}]}]
+hooks.SessionStart=[{matcher="compact",hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" compacted"}]}]
 hooks.PreToolUse=[{matcher="Bash",hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" shell-before"}]}]

@@ -441,7 +441,7 @@ async function evaluate(webSocketDebuggerUrl: string, expression: string): Promi
 
 async function approveQuit(port: string): Promise<void> {
   const page = await koloftPage(port)
-  if (page) await evaluate(page.webSocketDebuggerUrl, 'window.api.app.approveQuit()')
+  if (page) await evaluate(page.webSocketDebuggerUrl, 'window.api.app.approveQuit(false)')
 }
 
 function readState(home: string): State | undefined {

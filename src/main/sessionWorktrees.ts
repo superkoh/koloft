@@ -9,7 +9,7 @@ import { GIT_TIMEOUT_MS } from './gitStatus'
 import { GIT_STEP_TIMEOUT_MS } from './gitSteps'
 import type { Machine } from './host/machine'
 import { realpathSafe } from './projectInfo'
-import { needsSignIn, sshLinkBroke } from './remote/ssh'
+import { gaveNoAnswer } from './remote/ssh'
 import { dirExistsSync, MachineOutOfReach } from './resumePlan'
 
 const execFileAsync = promisify(execFile)
@@ -80,7 +80,7 @@ export async function isAHalfMadeWorktree(
   const tree = barePath(worktreePath)
   if (!machine) return dirExistsSync(tree) && isNoWorktree(tree)
   const r = await machine.sh(IS_A_HALF_MADE_WORKTREE_SH, [tree], { timeoutMs: GIT_TIMEOUT_MS })
-  if (sshLinkBroke(r) && !needsSignIn(r)) throw new MachineOutOfReach()
+  if (gaveNoAnswer(r)) throw new MachineOutOfReach()
   return r.code === 0
 }
 
