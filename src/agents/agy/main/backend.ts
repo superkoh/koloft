@@ -29,6 +29,15 @@ export const AGY_ANSWER_KEYS: AnswerKeys = {
   words: ownWordsAfterTheLastOption
 }
 
+// AGY§31
+const COMMANDS_THAT_BEGIN_NO_TURN: ReadonlySet<string> = new Set(
+  (
+    'add-dir agents artifact btw changelog clear config context copy diff effort exit feedback ' +
+    'fork help hooks keybindings logout mcp model new open permissions quit quota rename resume ' +
+    'rewind settings skills statusline tasks theme title undo usage'
+  ).split(' ')
+)
+
 export function agyBackend(
   sessions: AgySessions,
   resumeProbes: ResumeProbes,
@@ -46,7 +55,7 @@ export function agyBackend(
       runningElsewhere: () => false,
       // AGY§31
       handOverLaunch: (handOver, task) => ({
-        firstPrompt: startsWithACommand(task)
+        firstPrompt: startsWithACommand(task, COMMANDS_THAT_BEGIN_NO_TURN)
           ? `${task}\n\n${handOver}`
           : withHandover(handOver, task)
       }),

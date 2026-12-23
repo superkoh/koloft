@@ -231,6 +231,15 @@ export interface ClaudeBackendDeps {
 }
 
 // PLATFORM§28
+// CC§17
+const COMMANDS_THAT_BEGIN_NO_TURN: ReadonlySet<string> = new Set(
+  (
+    'add-dir agents btw bug clear color compact config context copy cost diff effort exit export ' +
+    'fast feedback help hooks ide login logout mcp memory model permissions plugin ' +
+    'privacy-settings quit release-notes rename resume rewind skills stats status tasks theme ' +
+    'upgrade usage'
+  ).split(' ')
+)
 const MIRROR_STATUS_LOG_POLL_MS = 2000
 export const A_TURN_A_COMMAND_BEGAN_SHOWS_HERE_WITHIN_MS = 10_000
 // PLATFORM§28
@@ -525,7 +534,8 @@ export class ClaudeBackend implements SessionBackend {
 
   // CC§17
   handOverLaunch(handOver: string, task: string): HandOverLaunch {
-    return startsWithACommand(task) && handOver.length <= HANDOVER_CHARS_A_HOOK_PASSES_WHOLE
+    return startsWithACommand(task, COMMANDS_THAT_BEGIN_NO_TURN) &&
+      handOver.length <= HANDOVER_CHARS_A_HOOK_PASSES_WHOLE
       ? { firstPrompt: task, besideFirstPrompt: handOver }
       : { firstPrompt: withHandover(handOver, task) }
   }

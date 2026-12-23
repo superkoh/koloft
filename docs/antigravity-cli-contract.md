@@ -3254,6 +3254,13 @@ model_invocable}]`); `agy -p "hi"` showed what the model gets.
   so no later text can get into them. The handover first, then the `/<skill>` line, given with
   `-i`: plain text, no body. `-i "/<skill> …"` with the handover after it sent the body, unlike
   1.5.3 above; Koloft still types such a line, as older builds need.
+  Typed the same way with `is wrong, find out why and fix it` and the handover after the name,
+  these sent nothing to the model: `add-dir`, `agents`, `artifact`, `btw`, `changelog`, `clear`,
+  `config`, `context`, `copy`, `diff`, `effort`, `exit`, `feedback`, `fork`, `help`, `hooks`,
+  `keybindings`, `logout`, `mcp`, `model`, `new`, `open`, `permissions`, `quit`, `quota`,
+  `rename`, `resume`, `rewind`, `settings`, `skills`, `statusline`, `tasks`, `theme`, `title`,
+  `undo`, `usage`. `/compact`, `/export`, `/goal`, `/init`, `/login`, `/memory`, `/plan`,
+  `/status` and an unknown `/nosuch` sent the words and the handover.
 
 ## §32 The folder's AGENTS.md as a memory
 
