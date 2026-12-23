@@ -143,8 +143,12 @@ export function buildSharedFolderAgentShim(
   plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
 ): string {
   return `${HEAD}
-if [ -z "$KOLOFT_AGENT_DIR" ] || [ -z "$KOLOFT_TAB_ID" ] || ! ${KOLOFT_IS_RUNNING}; then
+if [ -z "$KOLOFT_AGENT_DIR" ] || [ -z "$KOLOFT_TAB_ID" ]; then
   echo "koloft: this works only in a Koloft session with agent tools turned on (Koloft Settings)." >&2
+  exit 1
+fi
+if ! ${KOLOFT_IS_RUNNING}; then
+  echo "koloft: Koloft is not running." >&2
   exit 1
 fi
 dir="$KOLOFT_AGENT_DIR"
