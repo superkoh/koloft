@@ -1019,7 +1019,15 @@ export class SessionTracker extends EventEmitter<{
       t.turns.end(readAsHistory)
       return this.emitTurnEnded(t, readAsHistory, false)
     }
-    const turn = itsSessionIsStillBound ? this.turnItsStopEnds(t, openWhenItsPromptCame) : undefined
+    const stopped = itsSessionIsStillBound
+      ? this.turnItsStopEnds(t, openWhenItsPromptCame)
+      : undefined
+    const itsLinesAreStillToCome =
+      hasAPromptOfItsOwn &&
+      stopped === openWhenItsPromptCame &&
+      stopped === t.endingTurn?.turn &&
+      stopped !== t.turnStoppedWithEsc
+    const turn = itsLinesAreStillToCome ? undefined : stopped
     const itsTurnWasCaughtUpAsHistory = t.historyTurnAwaitsItsStop
     t.historyTurnAwaitsItsStop = false
     const itsOwnStopCameAlready = t.stopsBeforeTheirLines.some((s) => s.itsTurn === turn)
@@ -1149,6 +1157,8 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private takeStopBeforeItsLines(t: Tracked, turn: TalkTurn): KeptStop | undefined {
+    const itsStopCameAlready = turn === t.endingTurn?.turn
+    if (itsStopCameAlready) return undefined
     const kept = t.stopsBeforeTheirLines
     const itsOwn = kept.findIndex((s) => s.itsTurn === turn)
     if (itsOwn >= 0) return kept.splice(itsOwn, 1)[0]
@@ -1158,11 +1168,8 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private finishTurn(t: Tracked, turn: TalkTurn): void {
-    const theNextPromptOpensATurnOfItsOwn = !!turn.reply
     const endedAfterTheNextBegan =
-      turn !== t.turns.open() ||
-      (theNextPromptOpensATurnOfItsOwn &&
-        (turn === t.openWhenTheNextPromptCame || t.promptSinceLastStop))
+      turn !== t.turns.open() || turn === t.openWhenTheNextPromptCame || t.promptSinceLastStop
     if (t.endingTurn?.turn === turn) {
       clearTimeout(t.endingTurn.deadline)
       t.endingTurn = undefined
@@ -2213,13 +2220,9 @@ export class SessionTracker extends EventEmitter<{
       } else {
         if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
         const before = t.turns.open()
-        const stoppedBeforeThePrompt = t.promptSinceLastStop ? t.endingTurn?.turn : undefined
-        t.turns.add(
-          piece.line,
-          piece.midTurn,
-          obj.isApiErrorMessage !== true,
-          stoppedBeforeThePrompt
-        )
+        const ending = t.endingTurn?.turn
+        const overByItsOwnStop = ending === t.turnStoppedWithEsc ? undefined : ending
+        t.turns.add(piece.line, piece.midTurn, obj.isApiErrorMessage !== true, overByItsOwnStop)
         if (t.turns.open() === t.turnStoppedWithEsc) t.turnStoppedWithEsc = undefined
         if (before && before !== t.turns.open()) {
           const stop = this.takeStopBeforeItsLines(t, before)

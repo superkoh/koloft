@@ -1195,6 +1195,100 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     expect(ended).toEqual([{ said: ['fix it'], reply: 'Looking.\n\nDone.' }])
   })
 
+  interface AClaudeTab {
+    tracker: SessionTracker
+    tab: string
+    sid: string
+    file: string
+  }
+  const ONLY_TOOLS = [human('Read the notes', 0), ...toolCallAndItsResult('toolu_read')]
+  const theWaitingTurn = { said: ['Read the notes'], reply: '', endedAfterTheNextBegan: true }
+  const theTypedTurn = { said: ['Tidy them'], reply: 'Tidied.', endedAfterTheNextBegan: false }
+
+  async function onlyToolsUpToItsStop({ tracker, tab, file }: AClaudeTab): Promise<void> {
+    tracker.receive(tab, { type: 'prompt' })
+    appendLive(file, ...ONLY_TOOLS)
+    await waitFor(tracker, (x) => x.tabId === tab && x.status === 'working')
+    tracker.receive(tab, { type: 'stop' })
+    await waitFor(tracker, (x) => x.tabId === tab && x.status !== 'working')
+  }
+
+  async function theTypedLineIsRead({ tracker, sid, file }: AClaudeTab): Promise<void> {
+    appendLive(file, human('Tidy them', 0))
+    await expect
+      .poll(() => tracker.turnsOf(sid, 5)?.some((t) => t.said.some((l) => l.text === 'Tidy them')))
+      .toBe(true)
+  }
+
+  async function itsHookThenItsLine(on: AClaudeTab): Promise<void> {
+    on.tracker.receive(on.tab, { type: 'prompt' })
+    await theTypedLineIsRead(on)
+  }
+
+  const theOwnerPressesEsc = ({ file }: AClaudeTab): void =>
+    appendLive(file, human('[Request interrupted by user]', 0))
+
+  const itEndsAtItsOwnStop = ({ tracker, tab, file }: AClaudeTab): void => {
+    appendLive(file, said(text('Tidied.'), 0))
+    tracker.receive(tab, { type: 'stop' })
+  }
+
+  async function reportedWhenALineIsTypedWhileOnlyToolsWait(
+    on: AClaudeTab,
+    typedTurn: (on: AClaudeTab) => Promise<void>,
+    upToItsStop = onlyToolsUpToItsStop
+  ): Promise<unknown[]> {
+    const reported: unknown[] = []
+    on.tracker.on('turn-ended', (e) =>
+      reported.push({
+        said: e.turn.said.map((l) => l.text),
+        reply: e.turn.reply,
+        endedAfterTheNextBegan: !!e.endedAfterTheNextBegan
+      })
+    )
+    await upToItsStop(on)
+    await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
+    await typedTurn(on)
+    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 2))
+    return reported
+  }
+
+  // CC§2
+  it.each([
+    {
+      ends: 'stopped with Esc, is not reported',
+      sid: '32800000-0001-4000-8222-222222222222',
+      end: theOwnerPressesEsc,
+      expected: [theWaitingTurn]
+    },
+    {
+      ends: 'ended at its own Stop, is reported once, with its own words and reply',
+      sid: '32800000-0002-4000-8222-222222222222',
+      end: itEndsAtItsOwnStop,
+      expected: [theWaitingTurn, theTypedTurn]
+    }
+  ])(
+    'a turn that ran only tools and waits for its last words is reported alone, as ended after the next began, once the owner types a line, and the turn of that line, $ends',
+    async ({ sid, end, expected }) => {
+      const cwd = makeWorkspace({})
+      const tracker = newTracker()
+      const tab = 'tabOnlyTools'
+      tracker.track(tab, cwd)
+      const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+      tracker.bindSession(tab, file, sid, cwd)
+      await waitFor(tracker, (x) => x.tabId === tab && x.title === 'earlier question')
+
+      const reported = await reportedWhenALineIsTypedWhileOnlyToolsWait(
+        { tracker, tab, sid, file },
+        async (on) => {
+          await itsHookThenItsLine(on)
+          end(on)
+        }
+      )
+      expect(reported).toEqual(expected)
+    }
+  )
+
   describe('a remote tab, whose Stop can come one mirror pull before its turn’s lines', () => {
     const RCWD = '/home/koh/app'
     const ended: {
@@ -1541,6 +1635,57 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       ])
       expect(endedTurns()[1].endedAfterTheNextBegan).toBe(false)
     })
+
+    // CC§2
+    it.each([
+      {
+        order: 'the waiting turn’s Stop comes a mirror pull before its lines',
+        sid: '32800000-0003-4000-8222-222222222222',
+        upToItsStop: async ({ tracker, file }: AClaudeTab) => {
+          await stopBeforeAnyLine(tracker)
+          await new Promise((r) => setTimeout(r, ITS_LINES_REACH_THE_MIRROR_A_PULL_LATER_MS))
+          appendLive(file, ...ONLY_TOOLS)
+        },
+        typedTurn: async (on: AClaudeTab) => {
+          await itsHookThenItsLine(on)
+          theOwnerPressesEsc(on)
+        },
+        expected: [theWaitingTurn]
+      },
+      {
+        order: 'the typed line is read before its prompt hook, and the owner stops it with Esc',
+        sid: '32800000-0004-4000-8222-222222222222',
+        upToItsStop: onlyToolsUpToItsStop,
+        typedTurn: async (on: AClaudeTab) => {
+          await theTypedLineIsRead(on)
+          on.tracker.receive(on.tab, { type: 'prompt' })
+          theOwnerPressesEsc(on)
+        },
+        expected: [theWaitingTurn]
+      },
+      {
+        order: 'the typed line, its reply and its Stop come in one mirror pull',
+        sid: '32800000-0005-4000-8222-222222222222',
+        upToItsStop: onlyToolsUpToItsStop,
+        typedTurn: async (on: AClaudeTab) => {
+          on.tracker.receive(on.tab, { type: 'prompt' })
+          appendLive(on.file, human('Tidy them', 0))
+          itEndsAtItsOwnStop(on)
+        },
+        expected: [theWaitingTurn, theTypedTurn]
+      }
+    ])(
+      'a turn that ran only tools and waits for its last words is reported alone, and the line typed then is a turn of its own, when $order',
+      async ({ sid, upToItsStop, typedTurn, expected }) => {
+        const tracker = await remoteTurnTab(sid)
+        const reported = await reportedWhenALineIsTypedWhileOnlyToolsWait(
+          { tracker, tab: 'tabRT', sid, file },
+          typedTurn,
+          upToItsStop
+        )
+        expect(reported).toEqual(expected)
+      }
+    )
 
     // CC§14
     it('a question asked at once by a turn a slash command opened stands in one turn with its answer and the reply, not in the turn before, which ended on a tool call and is still waiting for its last words, even when the owner answers after that wait is over', async () => {

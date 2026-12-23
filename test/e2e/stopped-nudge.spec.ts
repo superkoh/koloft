@@ -467,7 +467,7 @@ interface CutShort {
   lengthMs?: string
   line: string
   endKey?: string
-  typedWhileTheTurnBeforeWaitsForItsLastWords?: boolean
+  typedWhileTheTurnBeforeWaitsForItsLastWords?: { line: string; shows: string; waitsMs?: number }
   ended: string
 }
 
@@ -493,7 +493,21 @@ const CUT_SHORT: Record<BackendId, CutShort[]> = {
       how: 'the owner interrupts with Esc, typed while the turn before still waited for its last words,',
       line: '/hold',
       endKey: '\x1b',
-      typedWhileTheTurnBeforeWaitsForItsLastWords: true,
+      typedWhileTheTurnBeforeWaitsForItsLastWords: {
+        line: `/write ${A_FILE_THE_TURN_BEFORE_WRITES}`,
+        shows: `wrote ${A_FILE_THE_TURN_BEFORE_WRITES}`,
+        waitsMs: A_TURN_WAITS_FOR_ITS_LAST_WORDS_MS
+      },
+      ended: 'What should Claude do instead?'
+    },
+    {
+      how: 'the owner interrupts with Esc, typed while the turn before, which ran only a tool, still waited for its last words,',
+      line: '/hold',
+      endKey: '\x1b',
+      typedWhileTheTurnBeforeWaitsForItsLastWords: {
+        line: 'read my notes',
+        shows: 'handled: read my notes'
+      },
       ended: 'What should Claude do instead?'
     }
   ],
@@ -547,11 +561,12 @@ async function isCutShortThenCarriesOn(
   if (lengthFile)
     fs.writeFileSync(lengthFile, cut.lengthMs ?? A_TURN_EVEN_A_REMOTE_ROW_SHOWS_WORKING_MS)
 
-  if (cut.typedWhileTheTurnBeforeWaitsForItsLastWords) {
-    await typeInto(page, tabId, `/write ${A_FILE_THE_TURN_BEFORE_WRITES}\r`)
+  const turnBefore = cut.typedWhileTheTurnBeforeWaitsForItsLastWords
+  if (turnBefore) {
+    await typeInto(page, tabId, `${turnBefore.line}\r`)
     await expect
       .poll(() => terminalText(page, tabId), { timeout: 30_000 })
-      .toContain(`wrote ${A_FILE_THE_TURN_BEFORE_WRITES}`)
+      .toContain(turnBefore.shows)
   }
   await typeInto(page, tabId, `${cut.line}\r`)
   await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
@@ -578,8 +593,8 @@ test.describe(() => {
         env
       }) => {
         nudgesAfter(env)
-        if (cut.typedWhileTheTurnBeforeWaitsForItsLastWords)
-          env.launchEnv.KOLOFT_TURN_TEXT_WAIT_MS = String(A_TURN_WAITS_FOR_ITS_LAST_WORDS_MS)
+        const turnBeforeWaitsMs = cut.typedWhileTheTurnBeforeWaitsForItsLastWords?.waitsMs
+        if (turnBeforeWaitsMs) env.launchEnv.KOLOFT_TURN_TEXT_WAIT_MS = String(turnBeforeWaitsMs)
         if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
         const app = await launchApp(env)
         try {
