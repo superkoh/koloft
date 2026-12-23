@@ -533,8 +533,9 @@ function worktreeOf(call: ClaudeCall): string {
   return i >= 0 ? call.argv[i + 1] : ''
 }
 
-const ENDS_WHILE_KOLOFT_IS_GONE_MS = 15_000
-const ENDS_AFTER_THE_SECOND_RETURN_MS = 100_000
+const LONGER_THAN_ANY_ONE_TEST_MS = '1000000'
+const endsItsBusyTurn = (env: E2EEnv, { sessionId }: ClaudeCall): void =>
+  fs.writeFileSync(path.join(env.home, `fake-claude-busy-over-${sessionId}`), '')
 const TOLD_TO_CARRY_ON = 'Koloft restarted while this scheduled run was working'
 
 test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', () => {
@@ -2377,13 +2378,10 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
     const lastRunIs = (page: Page, job: string, words: string): Promise<void> =>
       expect(card(page, job).locator('.job-last')).toContainText(words, { timeout: 150_000 })
+    fs.writeFileSync(path.join(env.home, 'fake-claude-busy-ms'), LONGER_THAN_ANY_ONE_TEST_MS)
     let { app, page, pid } = await opens()
     try {
-      for (const [name, busyMs] of [
-        ['Long report', ENDS_AFTER_THE_SECOND_RETURN_MS],
-        ['Short report', ENDS_WHILE_KOLOFT_IS_GONE_MS]
-      ] as const) {
-        fs.writeFileSync(path.join(env.home, 'fake-claude-busy-ms'), String(busyMs))
+      for (const name of ['Long report', 'Short report']) {
         const dlg = await openCron(page, 'ws-a')
         await dlg.locator('button.mini', { hasText: 'New job' }).click()
         await fillForm(dlg, { name, task: '/busy' })
@@ -2398,11 +2396,12 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           { timeout: 60_000 }
         )
       }
-      const [, short] = readCalls(env)
+      const [long, short] = readCalls(env)
 
       await app.evaluate(({ app: electronApp }) => void setImmediate(() => electronApp.quit()))
       await page.getByRole('button', { name: 'Keep running & quit' }).click()
       await expect.poll(() => processAlive(pid), { timeout: 30_000 }).toBe(false)
+      endsItsBusyTurn(env, short)
       await expect
         .poll(() => fs.readFileSync(transcriptFile(env.home, short.cwd, short.sessionId), 'utf8'), {
           timeout: 60_000
@@ -2422,6 +2421,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await lastRunIs(page, 'Short report', 'done — waiting for you')
       await clickRunNow(page, 'Long report')
       await expect(toastMsg(page)).toHaveText('⏰ Long report skipped: the last run is still open')
+      endsItsBusyTurn(env, long)
       await lastRunIs(page, 'Long report', 'done — closed itself')
       expect(readCalls(env)).toHaveLength(2)
       expect(fs.existsSync(path.join(env.home, 'fake-claude-peer.jsonl'))).toBe(false)
@@ -2437,10 +2437,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     test.setTimeout(240_000)
     gitInit(env.workspaces.a)
     env.launchEnv.KOLOFT_STOPS_WHAT_RESTS_MS = '3000'
-    fs.writeFileSync(
-      path.join(env.home, 'fake-claude-busy-ms'),
-      String(ENDS_WHILE_KOLOFT_IS_GONE_MS)
-    )
+    fs.writeFileSync(path.join(env.home, 'fake-claude-busy-ms'), LONGER_THAN_ANY_ONE_TEST_MS)
     let app = await launchApp(env)
     try {
       let page = await app.firstWindow()
@@ -2458,6 +2455,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await page.getByRole('button', { name: 'Keep running & quit' }).click()
       await expect.poll(() => processAlive(koloft), { timeout: 30_000 }).toBe(false)
       expect(processAlive(run.pid)).toBe(true)
+      endsItsBusyTurn(env, run)
       await expect.poll(() => processAlive(run.pid), { timeout: 60_000 }).toBe(false)
 
       app = await launchApp(env)
