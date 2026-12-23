@@ -833,6 +833,7 @@ export interface QuitQuestion {
   terminals: string[]
   stopEitherWay: string[]
   remoteSessionsOpen: boolean
+  someNotBackYet: boolean
 }
 
 export interface SessionUsage {

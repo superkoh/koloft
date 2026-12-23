@@ -392,7 +392,7 @@ describe('what Koloft sends to another machine for a tab of each agent and types
       const { ran, sessions } = codexWith()
       await sessions.launch({ kind: 'codex', cwd: ON_THE_MACHINE, tabId: TAB })
       await sessions.stop(TAB)
-      const stoppedTheServer = ran.filter((cmd) => cmd.endsWith('stop_one "$1"\nexit 0'))
+      const stoppedTheServer = ran.filter((cmd) => cmd.includes('stop_one "$each"'))
       expect(stoppedTheServer).toHaveLength(1)
       await pin(ranOverSsh(stoppedTheServer), 'codex-over-ssh/tab-closed')
     })

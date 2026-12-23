@@ -22,6 +22,7 @@ interface SessionsKeptInAStore {
   worktrees: { records: WorktreeRecords }
   rows(workspace: string): BackendSessionRow[]
   threadGone(key: string): boolean
+  leftSomeRunningWithNoTab(): boolean
   hasProcesses(): boolean
   stopAll(endsToo: WhatAQuitEndsToo): Promise<void>
   hasTab(tabId: string): boolean
@@ -37,6 +38,7 @@ function sessionsOf(id: BackendId, over: Partial<SessionsKeptInAStore> = {}): Se
     worktrees: { records: KEEPS_NO_WORKTREE_RECORDS },
     rows: () => [],
     threadGone: () => false,
+    leftSomeRunningWithNoTab: () => false,
     hasProcesses: () => false,
     stopAll: async () => {},
     hasTab: () => false,
@@ -295,13 +297,27 @@ describe('quitting Koloft, as the agents are asked about it', () => {
         () => {},
         endsToo
       )
-    const keepsNothing = { terminalsKeptHere: false, serversKeptOnMachines: false }
-    const endsWhatIsHereOnly = { terminalsKeptHere: true, serversKeptOnMachines: false }
+    const keepsNothing = {
+      terminalsKeptHere: false,
+      serversKeptOnMachines: false,
+      whatIsNotBackYet: false
+    }
+    const endsWhatIsHereOnly = { ...keepsNothing, terminalsKeptHere: true }
     quitThatEnds(keepsNothing)
     quitThatEnds(endsWhatIsHereOnly)
     quitThatEnds(A_QUIT_ENDS_EVERYTHING)
     await everyPromiseStepRan()
     expect(asked).toEqual([keepsNothing, endsWhatIsHereOnly, A_QUIT_ENDS_EVERYTHING])
+  })
+
+  it('some are left running with no tab as soon as one agent, whichever it is, says so of its own', () => {
+    const saidBy = (...ids: BackendId[]): boolean =>
+      backendsOf(
+        (['codex', 'agy'] as const).map((id) =>
+          sessionsOf(id, { leftSomeRunningWithNoTab: () => ids.includes(id) })
+        )
+      ).someLeftRunningWithNoTab()
+    expect([saidBy(), saidBy('codex'), saidBy('agy')]).toEqual([false, true, true])
   })
 
   it('every agent that is there writes down what it still holds in memory, in the order of the list of agents; one that was not built is passed over', () => {
