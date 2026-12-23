@@ -82,7 +82,7 @@ if ! ca_ok; then
     exit 4
   }
 fi
-have rsync || install_pkg rsync || say "without rsync Koloft hears nothing from this machine: a koloft command Codex runs there gets no answer"
+have rsync || { installs_with_no_question && install_pkg rsync; } || say "this machine has no rsync, so a koloft command Codex runs here gets no answer. Install rsync here to change that."
 if ! have bwrap && [ "$(uname -s)" = Linux ] && installs_with_no_question; then
   install_pkg bubblewrap || :
 fi

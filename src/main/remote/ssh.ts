@@ -86,7 +86,7 @@ export function machineOutOfReach(r: { code: number | null; stderr: string }): b
   return r.code === SSH_LINK_BROKE_EXIT && !needsSignIn(r) && !refusedByAFullMaster(r)
 }
 
-const NO_RSYNC_THERE = /\brsync: (command )?not found|unknown command:? rsync\b/i
+const NO_RSYNC_THERE = /\brsync: (command )?not found|(command not found|unknown command): rsync\b/i
 
 export function problemOf(r: { code: number | null; stderr: string }): string {
   if (refusedByAFullMaster(r))

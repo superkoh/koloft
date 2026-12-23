@@ -1347,6 +1347,17 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     if (confirmOrphan && !rowStillOrphaned(confirmOrphan)) setConfirmOrphan(null)
   }, [confirmOrphan, listedRows, listedClaimed, sessions, storeTabs])
 
+  const askBeforeRemoving = (path: string, r: { running: number; jobs: number }): void => {
+    setRemoving(false)
+    setConfirmRemove({ path, running: r.running, lost: r.jobs, dirty: [] })
+  }
+
+  const removeOnceTextIsSettled = async (path: string): Promise<void> => {
+    const r = await window.api.workspace.remove(path)
+    if (r.running > 0) askBeforeRemoving(path, r)
+    else if (!r.removed) await removeWorkspaceForGood(path)
+  }
+
   const removeWorkspace = async (path: string): Promise<void> => {
     const dirty = dirtyInWorkspace(path)
     const running = (rows.find((w) => w.workspace.path === path)?.rows ?? []).filter(
@@ -1356,10 +1367,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     const plan = removePlan(running, dirty.length)
     if (plan === 'remove') {
       const r = await window.api.workspace.remove(path)
-      if (!r.removed) {
-        setRemoving(false)
-        setConfirmRemove({ path, running: r.running, lost: r.jobs, dirty: [] })
-      }
+      if (!r.removed) askBeforeRemoving(path, r)
       return
     }
     if (plan === 'confirm-running') {
@@ -1373,12 +1381,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       onCancel: () => {},
       onDiscard: () => {
         discardAll(dirty)
-        void removeWorkspaceForGood(path)
+        void removeOnceTextIsSettled(path)
       },
       onSave: async () => {
         const ok = await saveAll(dirty)
         useStore.getState().setUnsavedPrompt(null)
-        if (ok) void removeWorkspaceForGood(path)
+        if (ok) void removeOnceTextIsSettled(path)
       }
     })
   }

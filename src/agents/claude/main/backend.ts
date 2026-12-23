@@ -942,6 +942,13 @@ export class ClaudeBackend implements SessionBackend {
     )
   }
 
+  tabsStartingIn(workspace: string): string[] {
+    return this.d.tracker
+      .list()
+      .filter((s) => s.alive && !s.sessionId && this.workspaceOfTab(s.tabId) === workspace)
+      .map((s) => s.tabId)
+  }
+
   private titleOf(tabId: string): string | undefined {
     return this.d.tracker.infoOf(tabId)?.title
   }

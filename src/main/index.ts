@@ -3312,13 +3312,7 @@ app.whenReady().then(() => {
     saveLayout,
     projectInfo: projectInfoFor,
     runningBindings,
-    tabsStartingIn: (wsPath) =>
-      sessionBackends
-        .list()
-        .filter(
-          (s) => s.alive && !s.sessionId && sessionBackends.workspaceOfTab(s.tabId) === wsPath
-        )
-        .map((s) => s.tabId),
+    tabsStartingIn: (wsPath) => sessionBackends.tabsStartingIn(wsPath),
     killTab: (tabId) => void killTabPty(tabId),
     pushRows: (payload) => {
       sendToRenderer(CH.workspace.rows, payload)

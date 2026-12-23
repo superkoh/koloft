@@ -87,6 +87,8 @@ export function remoteAnswerCommand(script: string, args: string[] = []): string
   return remoteShCommand(script, args, ECHO_THE_MARK)
 }
 
+const TRIES_AGAIN_AFTER_MINUTES = 24 * 60
+
 export const INSTALL_PKG = `say() { printf '[Koloft] %s\\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 ${FETCH_FN}
@@ -147,10 +149,14 @@ install_pkg() {
   return 1
 }
 have_a_fetcher() {
-  have curl || have wget || { installs_with_no_question && install_pkg curl; } || {
-    say "no curl or wget on this machine to download $1 with: $2"
-    return 1
-  }
+  have curl || have wget && return 0
+  curl_failed="$HOME/.koloft/curl.failed"
+  if installs_with_no_question && [ -z "$(find "$curl_failed" -mmin -${TRIES_AGAIN_AFTER_MINUTES} 2>/dev/null)" ]; then
+    install_pkg curl && return 0
+    : > "$curl_failed"
+  fi
+  say "no curl or wget on this machine to download $1 with: $2"
+  return 1
 }`
 
 export const installNode = (
@@ -203,8 +209,6 @@ if ! node_ok && [ ! -f "$no_build_runs" ] && have_a_fetcher node "${without}"; t
 fi`
 
 const NO_GH = 'sessions on this machine have no gh'
-const GH_TRIES_AGAIN_AFTER_MINUTES = 24 * 60
-
 // PLATFORM§44
 export const INSTALL_GH = `GH_VERSION=${VENDOR_RELEASE.gh.version}
 gh_platform() {
@@ -223,7 +227,7 @@ install_gh() {
   rm -rf "$tmp"
 }
 gh_failed="$HOME/.koloft/gh-$GH_VERSION.failed"
-if ! have gh && [ -z "$(find "$gh_failed" -mmin -${GH_TRIES_AGAIN_AFTER_MINUTES} 2>/dev/null)" ] && have_a_fetcher gh "${NO_GH}"; then
+if ! have gh && [ -z "$(find "$gh_failed" -mmin -${TRIES_AGAIN_AFTER_MINUTES} 2>/dev/null)" ] && have_a_fetcher gh "${NO_GH}"; then
   say "installing gh $GH_VERSION, the GitHub CLI (about 40 MB, once)"
   gh_platform && install_gh || {
     rm -rf "$HOME/.koloft/gh.tmp.$$"; : > "$gh_failed"
