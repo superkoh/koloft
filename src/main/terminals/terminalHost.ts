@@ -378,7 +378,7 @@ export class TerminalHost implements Terminals {
 
   // PLATFORM§41
   endAllAndWait({ andThoseNotBackYet = false } = {}): void {
-    const pids = [...new Set([...this.pids, ...(andThoseNotBackYet ? this.notBackYet() : [])])]
+    const pids = [...this.pids, ...(andThoseNotBackYet ? this.notBackYet() : [])]
     this.own = undefined
     for (const link of this.links) {
       link.host.isToldToEnd = true
@@ -401,7 +401,10 @@ export class TerminalHost implements Terminals {
   private notBackYet(): number[] {
     if (!this.settling) return []
     const { folder } = this.settling
-    const left = this.leftIn(folder).filter((pid) => !heldByAnotherLiveKoloft(folder, pid))
+    const back = this.pids
+    const left = this.leftIn(folder).filter(
+      (pid) => !back.includes(pid) && pidAlive(pid) && !heldByAnotherLiveKoloft(folder, pid)
+    )
     const running = left.length ? processTableNow() : null
     return left.filter((pid) => isTheHostOf(folder, running?.byPid.get(pid)))
   }

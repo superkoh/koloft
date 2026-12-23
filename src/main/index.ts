@@ -4030,7 +4030,7 @@ function askQuit(): boolean {
   clearQuitFallback()
   quitFallback = setTimeout(() => {
     quitFallback = null
-    approveAndRun(() => app.quit(), question && true)
+    approveAndRun(() => app.quit(), question ? true : undefined)
   }, QUIT_ANSWER_GRACE_MS)
   return true
 }
@@ -4046,7 +4046,7 @@ app.on('before-quit', (e) => {
     e.preventDefault()
     return
   }
-  if (decision !== 'allow') approveQuit(quitsForAnUpdate() || (quitQuestionNow() && true))
+  if (decision !== 'allow') approveQuit(quitsForAnUpdate() || quitQuestionNow() ? true : undefined)
   clearQuitFallback()
   if (!quitCommitted) {
     terminalsRunOn =

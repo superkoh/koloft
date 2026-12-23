@@ -398,7 +398,7 @@ stop_one() {
   if [ -f "$p" ]; then
     pid=$(cat "$p")
     case "$(ps -p "$pid" -o args= 2>/dev/null)" in
-      *app-server*|*/.koloft/tabs/*)
+      *app-server*|*/.koloft/tabs/*".sh start")
         all=$(tree_of "$pid")
         signal_and_wait TERM 6
         signal_and_wait KILL 10 ;;
@@ -435,7 +435,7 @@ exit 0`,
 export function stopCodexServerCmd(instance: string, ...serverKeys: string[]): string {
   assertSafeNames(instance, ...serverKeys)
   return remoteShCommand(
-    `trap '' HUP PIPE\nD="${serversDir(instance)}"\n${STOP_SERVER_FN}\nmkdir -p "$D"\nfor each; do : > "$D/${STOPPED_FOR_GOOD_PREFIX}$each"; stop_one "$each" & done\nwait\nexit 0`,
+    `trap '' HUP PIPE\nD="${serversDir(instance)}"\n${STOP_SERVER_FN}\nmkdir -p "$D"\nfor each; do (: > "$D/${STOPPED_FOR_GOOD_PREFIX}$each") 2>/dev/null; stop_one "$each" & done\nwait\nexit 0`,
     serverKeys
   )
 }

@@ -1,4 +1,4 @@
-import { A_QUIT_ENDS_EVERYTHING } from '@core/agent/sessionBackends'
+import { A_QUIT_ENDS_EVERYTHING, type WhatAQuitEndsToo } from '@core/agent/sessionBackends'
 import path from 'path'
 import { modelOnTheAccount } from './homeAccountPicker'
 import type {
@@ -412,7 +412,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.deps.error(this.untestedNotice(available.version))
   }
 
-  hasProcesses(): boolean {
+  hasProcesses(_endsToo?: WhatAQuitEndsToo): boolean {
     return this.runs.size > 0 || this.pendingLaunches.size > 0
   }
 

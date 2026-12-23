@@ -122,7 +122,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   worktreeRecords: WorktreeRecords
   worktreeExitWatch(tabId: string, hostOfTab: () => HostId): WorktreeExitWatch | undefined
   tabExited(exit: TabExit): void | Promise<void>
-  quitWaitsForIt(): boolean
+  quitWaitsForIt(endsToo: WhatAQuitEndsToo): boolean
   endBeforeQuit(endsToo: WhatAQuitEndsToo): Promise<void>
   flushSync(): void
   beforeWorkspaceRemoved(workspace: string): Promise<void>
@@ -434,7 +434,8 @@ export class SessionBackends {
     endsToo: WhatAQuitEndsToo
   ): boolean {
     const backends = this.builtInListOrder()
-    if (this.agentsAtQuit === 'ended' || !backends.some((b) => b.quitWaitsForIt())) return false
+    if (this.agentsAtQuit === 'ended' || !backends.some((b) => b.quitWaitsForIt(endsToo)))
+      return false
     if (this.agentsAtQuit === 'not asked to end') {
       this.agentsAtQuit = 'ending'
       void Promise.all(
