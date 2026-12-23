@@ -63,6 +63,7 @@ let codexReplyLanguage: string
 let regDir: string
 let base: string
 const noPeerInstance = (): boolean => false
+const PRINTS_ITS_ARGUMENTS = '#!/bin/sh\nprintf "%s\\n" "$@"\n'
 
 beforeAll(() => {
   ;({ hookScript, codexReplyLanguage, regDir } = setupHookScripts(noPeerInstance))
@@ -1595,11 +1596,17 @@ esac
     }
   })
 
-  it('carries a statusLine next to the hooks when the built-in statusline is on', () => {
-    const sl = { type: 'command' as const, command: "'/x/statusline/run.sh'", padding: 0 }
-    const file = writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabSL', sl)
+  it('carries a statusLine next to the hooks when the built-in statusline is on, told the hook folder and the tab it draws for', () => {
+    const wrapper = path.join(base, 'prints-its-arguments.sh')
+    fs.writeFileSync(wrapper, PRINTS_ITS_ARGUMENTS, { mode: 0o755 })
+    const sl = { type: 'command' as const, command: `'${wrapper}'`, padding: 0 }
+    const paths = setupHookScripts(noPeerInstance)
+    const inAFolderWithASpace = { ...paths, regDir: path.join(base, 'Application Support') }
+    const file = writeTabHookSettings(inAFolderWithASpace, 'tabSL', sl)
     const settings = JSON.parse(fs.readFileSync(file, 'utf8'))
-    expect(settings.statusLine).toEqual(sl)
+    expect(settings.statusLine).toEqual({ ...sl, command: expect.any(String) })
+    const ran = spawnSync('/bin/sh', ['-c', settings.statusLine.command], { encoding: 'utf8' })
+    expect(ran.stdout).toBe(`${inAFolderWithASpace.regDir}\ntabSL\n`)
     expect(settings.hooks.SessionStart).toBeTruthy()
   })
 
@@ -1947,9 +1954,15 @@ esac
       for (const c of cmds) expect(c).not.toContain("'$HOME")
     })
 
-    it('points the statusline at the machine’s copy of the wrapper', () => {
-      const sl = build().statusLine as { command: string }
-      expect(sl.command).toBe('"$HOME/.koloft/m-abc123/run.sh"')
+    it('points the statusline at the machine’s copy of the wrapper, told the machine’s own hook folder and the tab', () => {
+      const HOME = fs.mkdtempSync(path.join(base, 'a home-'))
+      const wrapper = path.join(HOME, '.koloft', 'm-abc123', 'run.sh')
+      fs.mkdirSync(path.dirname(wrapper), { recursive: true })
+      fs.writeFileSync(wrapper, PRINTS_ITS_ARGUMENTS, { mode: 0o755 })
+      const { command } = build().statusLine as { command: string }
+      const env = { HOME, PATH: '/usr/bin:/bin' }
+      const ran = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8', env })
+      expect(ran.stdout).toBe(`${path.join(HOME, '.koloft', 'hook-sessions')}\ntabR\n`)
     })
 
     it('writes nothing here — a same-named local tab keeps its status log', () => {
@@ -1991,7 +2004,23 @@ describe('setupHooks at startup', () => {
     for (const f of old) expect(fs.existsSync(f), f).toBe(false)
   })
 
-  it('removes the answerable and conductor markers, the saved prompt, the typed-turn mark, the noted Discord message ids and the notice left for the tab a crash left behind, and keeps a live peer instance’s however old they are', () => {
+  it('keeps the state log and the settings of a tab another Koloft or a terminal host still runs, however old they are', () => {
+    const { settingsDir } = setupHookScripts(noPeerInstance)
+    const keptTab = 'pty-kept-1'
+    const files = [
+      path.join(regDir, `${keptTab}.status.jsonl`),
+      path.join(settingsDir, `${keptTab}.json`)
+    ]
+    const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000)
+    for (const f of files) {
+      fs.writeFileSync(f, '{}\n')
+      fs.utimesSync(f, twoDaysAgo, twoDaysAgo)
+    }
+    setupHookScripts((tab) => tab === keptTab)
+    for (const f of files) expect(fs.existsSync(f), f).toBe(true)
+  })
+
+  it('removes the answerable and conductor markers, the saved prompt, the typed-turn mark, the level last shown, the noted Discord message ids and the notice left for the tab a crash left behind, and keeps a live peer instance’s however old they are', () => {
     const peerTab = 'pty-peer-1'
     const crashedTab = 'pty-gone-1'
     const markers = (tab: string): string[] => [
@@ -1999,6 +2028,7 @@ describe('setupHooks at startup', () => {
       path.join(regDir, `${tab}.conductor`),
       path.join(regDir, `${tab}.said`),
       path.join(regDir, `${tab}.typed`),
+      path.join(regDir, `${tab}.level`),
       path.join(regDir, `${tab}.discord-ids`),
       noticeFile(regDir, tab)
     ]
@@ -2008,6 +2038,7 @@ describe('setupHooks at startup', () => {
       writeConductorMarker(regDir, tab, 'role')
       fs.writeFileSync(path.join(regDir, `${tab}.said`), '你好')
       fs.writeFileSync(path.join(regDir, `${tab}.typed`), '')
+      fs.writeFileSync(path.join(regDir, `${tab}.level`), 'claude-opus-5-6 high\n')
       fs.writeFileSync(path.join(regDir, `${tab}.discord-ids`), 'koloft-discord-1\n')
     }
     const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000)

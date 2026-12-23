@@ -105,6 +105,24 @@ function scriptSentAsBase64() {
   return encoded ? Buffer.from(encoded[1], 'base64').toString('utf8') : remoteCmd
 }
 
+function linkBreaksOnThisCall() {
+  let cut
+  try {
+    cut = JSON.parse(fs.readFileSync(path.join(STATE, 'link-breaks'), 'utf8'))
+  } catch {
+    return false
+  }
+  if (!scriptSentAsBase64().includes(cut.onCallsNaming)) return false
+  const counted = path.join(STATE, 'link-breaks-counted')
+  fs.appendFileSync(counted, '.')
+  const n = fs.statSync(counted).size
+  return n >= cut.from && n < cut.from + cut.long
+}
+if (linkBreaksOnThisCall()) {
+  process.stderr.write('ssh: connect to host devbox port 22: Connection refused\n')
+  done(SSH_UNREACHABLE_EXIT)
+}
+
 const fileLookupsHeld = path.join(STATE, 'file-lookups-held')
 function heldLookup() {
   let heldText

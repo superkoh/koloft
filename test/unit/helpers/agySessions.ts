@@ -195,6 +195,31 @@ export const FLASH_HIGH_AS_AGY_REPORTS_IT = {
 }
 
 // AGY§21
+export function callsAroundTheFlashPriceRise(model?: string): {
+  lastSecondBefore: StepFixture
+  atMidnight: StepFixture
+  oldUsd: number
+  newUsd: number
+} {
+  const localMidnight = new Date(2027, 0, 1).getTime()
+  const callAt = (ms: number): StepFixture => ({
+    type: 'PLANNER_RESPONSE',
+    content: 'Done.',
+    created_at: new Date(ms).toISOString().replace('.000Z', 'Z'),
+    ...(model ? { model } : {}),
+    input_tokens: 1000,
+    output_tokens: 200,
+    cache_read_tokens: 500
+  })
+  return {
+    lastSecondBefore: callAt(localMidnight - 1000),
+    atMidnight: callAt(localMidnight),
+    oldUsd: (1000 * 0.75 + 200 * 3.75 + 500 * 0.075) / 1e6,
+    newUsd: (1000 * 1.5 + 200 * 7.5 + 500 * 0.15) / 1e6
+  }
+}
+
+// AGY§21
 export function namedWithNoVersion(
   family: string,
   effort: string

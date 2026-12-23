@@ -166,6 +166,7 @@ export interface ToolShimAsk {
   userZdotdir: string | undefined
   open(target: string): void
   agent: ((dir: string, name: string, raw: unknown) => void) | undefined
+  takesBack?: OpenShim
 }
 
 export interface ToolShim {
