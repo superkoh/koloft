@@ -46,6 +46,23 @@ describe('the key Koloft presses on a Codex screen that gave up finding its serv
       expect(screenKeyThatReconnects(other)).toBeUndefined()
     expect(screenKeyThatReconnects(undefined)).toBeUndefined()
   })
+
+  // CODEX§47
+  it('is the key of the newest prompt, the one lowest on the screen, when an older one is still drawn above it', () => {
+    const menu = [
+      "Couldn't reconnect to the app server",
+      '› 1. Try again',
+      '  2. Exit',
+      'enter select · esc back'
+    ]
+    const ctrlR = [
+      'Automatic reconnect failed. Check the server and press Ctrl+R to retry.',
+      '⌃r reconnect · ⌃c quit'
+    ]
+    const between = ['Reconnecting to server…', 'Codex fixture reconnected 1234', '>']
+    expect(screenKeyThatReconnects([...menu, ...between, ...ctrlR])).toBe(CTRL_R)
+    expect(screenKeyThatReconnects([...ctrlR, ...between, ...menu])).toBe(ENTER)
+  })
 })
 
 describe('the Codex screen of a tab on this Mac and the server behind it', () => {
