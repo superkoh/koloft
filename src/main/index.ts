@@ -823,7 +823,7 @@ const worktreesBeingPrepared: WorktreesBeingPrepared = new Map()
 
 const attentionDeps: PluginStartDeps['sessions']['attention'] = {
   onChange: (pending, event) => {
-    if (!quitCommitted) saveAttention(pending)
+    if (!quitCommitted) saveAttention(attention.whatOutlivesAQuit())
     updateDockBadge(pending)
     pushToSessions.attention(pending)
     retractStaleOsNotifications(pending)
@@ -1052,6 +1052,7 @@ function waitsOnTheOwnerNow(tabId: string): boolean {
   return runtime.statusOf(tabId) === 'approval' || asksThroughKoloft(tabId)
 }
 function followItsAsk(tabId: string): void {
+  if (attention.waitsOnApproval(tabId) && !waitsOnTheOwnerNow(tabId)) withdrawOsNotification(tabId)
   if (!waitsOnTheOwnerNow(tabId)) return attention.asking(tabId, false)
   attention.asking(
     tabId,
@@ -1065,7 +1066,8 @@ function followItsAsk(tabId: string): void {
       questionInFull: questionInFullOf(tabId),
       planInFull: planInFullOf(tabId)
     },
-    whetherItAsksTheQuestionOfANudge(tabId)
+    whetherItAsksTheQuestionOfANudge(tabId),
+    runtime.statusOf(tabId) !== 'approval'
   )
 }
 function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
