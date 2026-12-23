@@ -1212,6 +1212,13 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     tracker.receive(tab, { type: 'stop' })
   }
 
+  async function itsStopHookKeepsItGoingToASecondStop(on: AClaudeTab): Promise<void> {
+    await onlyToolsUpToItsStop(on)
+    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 5))
+    appendLive(on.file, ...toolCallAndItsResult('toolu_again'))
+    on.tracker.receive(on.tab, { type: 'stop' })
+  }
+
   async function theTypedLineIsRead({ tracker, sid, file }: AClaudeTab): Promise<void> {
     appendLive(file, human('Tidy them', 0))
     await expect
@@ -1257,18 +1264,27 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     {
       ends: 'stopped with Esc, is not reported',
       sid: '32800000-0001-4000-8222-222222222222',
+      upToItsStop: onlyToolsUpToItsStop,
       end: theOwnerPressesEsc,
       expected: [theWaitingTurn]
     },
     {
       ends: 'ended at its own Stop, is reported once, with its own words and reply',
       sid: '32800000-0002-4000-8222-222222222222',
+      upToItsStop: onlyToolsUpToItsStop,
+      end: itEndsAtItsOwnStop,
+      expected: [theWaitingTurn, theTypedTurn]
+    },
+    {
+      ends: 'typed after a second Stop that came with no prompt before it, is reported once, with its own words and reply',
+      sid: '32800000-0007-4000-8222-222222222222',
+      upToItsStop: itsStopHookKeepsItGoingToASecondStop,
       end: itEndsAtItsOwnStop,
       expected: [theWaitingTurn, theTypedTurn]
     }
   ])(
     'a turn that ran only tools and waits for its last words is reported alone, as ended after the next began, once the owner types a line, and the turn of that line, $ends',
-    async ({ sid, end, expected }) => {
+    async ({ sid, upToItsStop, end, expected }) => {
       const cwd = makeWorkspace({})
       const tracker = newTracker()
       const tab = 'tabOnlyTools'
@@ -1282,7 +1298,8 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         async (on) => {
           await itsHookThenItsLine(on)
           end(on)
-        }
+        },
+        upToItsStop
       )
       expect(reported).toEqual(expected)
     }
@@ -1669,18 +1686,6 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         typedTurn: async (on: AClaudeTab) => {
           on.tracker.receive(on.tab, { type: 'prompt' })
           appendLive(on.file, human('Tidy them', 0))
-          itEndsAtItsOwnStop(on)
-        },
-        expected: [theWaitingTurn, theTypedTurn]
-      },
-      {
-        order: 'its wait runs out after the typed line’s prompt hook and before that line is read',
-        sid: '32800000-0007-4000-8222-222222222222',
-        upToItsStop: onlyToolsUpToItsStop,
-        typedTurn: async (on: AClaudeTab) => {
-          on.tracker.receive(on.tab, { type: 'prompt' })
-          await new Promise((r) => setTimeout(r, LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS))
-          await theTypedLineIsRead(on)
           itEndsAtItsOwnStop(on)
         },
         expected: [theWaitingTurn, theTypedTurn]

@@ -3205,6 +3205,22 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     )
   })
 
+  it('a wordless turn that ended after the next one began leaves the reply a session owes the butler to that next turn, handed over once; one that no turn followed settles it with nothing', async () => {
+    const h = harness(live, {}, [], conducting())
+    const toButler = (): string[] => h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)
+
+    expect((await h.verb(['send', 'fix-login', 'run', 'the tests'], from('butler'))).exit).toBe(0)
+    expect(h.turnEnded('fix', '', undefined, { endedAfterTheNextBegan: true })).toBe(false)
+    expect(h.turnEnded('fix', 'All green.')).toBe(true)
+    expect(h.turnEnded('fix', 'Something later.')).toBe(false)
+    await vi.waitFor(() => expect(toButler()).toEqual([expect.stringContaining('All green.')]))
+
+    expect((await h.verb(['send', 'fix-login', 'run', 'them again'], from('butler'))).exit).toBe(0)
+    expect(h.turnEnded('fix', '')).toBe(false)
+    expect(h.turnEnded('fix', 'Something else.')).toBe(false)
+    expect(toButler()).toHaveLength(1)
+  })
+
   it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {
     const h = harness(live, {}, [], conducting())
     expect(
