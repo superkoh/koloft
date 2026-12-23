@@ -88,6 +88,7 @@ import {
   playwrightMcpOverrides,
   SANDBOX_NETWORK,
   STATUS_LINE_CONFIG,
+  thePersonApprovesUnlessTheOwnerPicked,
   TUI_FEATURES,
   trustedInPlace,
   type KoloftHook
@@ -1690,6 +1691,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...browser,
         ...commandsKeepKoloftsVariables(config?.shell_environment_policy),
         SANDBOX_NETWORK,
+        ...thePersonApprovesUnlessTheOwnerPicked(config?.approvals_reviewer),
         ...(instructions.length
           ? [developerInstructions(instructions, config?.developer_instructions)]
           : []),

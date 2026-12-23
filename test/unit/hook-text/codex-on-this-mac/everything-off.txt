@@ -1,5 +1,6 @@
 === the config overrides its server is started with, one per line ===
 sandbox_workspace_write.network_access=true
+approvals_reviewer="user"
 features.default_mode_request_user_input=true
 hooks.UserPromptSubmit=[{hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" prompt"}]}]
 hooks.PostToolUse=[{hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" tool"}]},{matcher="Bash",hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" shell-after"}]}]
