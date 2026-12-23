@@ -232,6 +232,7 @@ export interface ClaudeBackendDeps {
 
 // PLATFORM§28
 const MIRROR_STATUS_LOG_POLL_MS = 2000
+export const A_TURN_A_COMMAND_BEGAN_SHOWS_HERE_WITHIN_MS = 10_000
 // PLATFORM§28
 const LOCAL_STATUS_LOG_POLL_MS = 1000
 // CC§1
@@ -500,16 +501,19 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   // CC§17
-  commandWasUnknown(tabId: string, command: string): void {
-    const task = this.commandsNotTakenYet.get(tabId)
-    if (task?.split(/\s/, 1)[0] !== command) return
-    this.commandsNotTakenYet.delete(tabId)
-    void this.send(tabId, {
-      text: task,
-      senderPermission: this.permissionClass(tabId),
-      koloftWroteTheOpening: false,
-      handedOverAs: `first-task-${tabId}`
-    }).catch((error: unknown) => this.d.error(errorText(error)))
+  sendItsTaskAgainUnlessATurnBegan(tabId: string): void {
+    if (!this.commandsNotTakenYet.has(tabId)) return
+    setTimeout(() => {
+      const task = this.commandsNotTakenYet.get(tabId)
+      if (task === undefined) return
+      this.commandsNotTakenYet.delete(tabId)
+      this.send(tabId, {
+        text: task,
+        senderPermission: this.permissionClass(tabId),
+        koloftWroteTheOpening: false,
+        handedOverAs: `first-task-${tabId}`
+      }).catch((error: unknown) => this.d.error(errorText(error)))
+    }, A_TURN_A_COMMAND_BEGAN_SHOWS_HERE_WITHIN_MS)
   }
 
   mightNotTakeAMessageNow(

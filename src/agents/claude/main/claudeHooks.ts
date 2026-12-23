@@ -22,6 +22,7 @@ import {
   type WhatTheUserReads
 } from '@agents/kit/main/hookScriptParts'
 import {
+  HANDED_OVER_TASK_COMES_FIRST,
   levelShownFile,
   noticeLine,
   NOTICE_SUFFIX,
@@ -336,7 +337,7 @@ ${messageArms('        ', ARMS)}
       esac
       # CC§17
       beside="$reg/$tab${BESIDE_FIRST_PROMPT_SUFFIX}"
-      [ -f "$beside" ] && { flag="$(cat "$beside")$flag"; rm -f "$beside"; }
+      [ -f "$beside" ] && { flag="$(cat "$beside")$flag"; rm -f "$beside" "$said${HANDED_OVER_TASK_COMES_FIRST}"; }
       remind_reply_language UserPromptSubmit "$flag"
     fi
     # CC§13 CC§14

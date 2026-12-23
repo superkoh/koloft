@@ -45,7 +45,11 @@ import type { MachineTmp } from './machineTmp'
 import { REMOTE_CLAUDE_PROJECTS } from './claudeMirror'
 import type { RemoteTab } from '../../../main/host/host'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
-import { claudeWroteIt, commandItDoesNotKnow, commandOutputOf } from './claudeCommandOutput'
+import {
+  aCommandRanLocallyOrIsUnknown,
+  claudeWroteIt,
+  commandOutputOf
+} from './claudeCommandOutput'
 import { levelNamedBy, levelSetLast, modelAfterCommand, type LevelSet } from './claudeOwnPick'
 import { MAY_TELL_THE_MODEL } from './transcriptModelPatterns'
 import type { CommandOutput } from '@core/agent/commandOutput'
@@ -694,7 +698,7 @@ export class SessionTracker extends EventEmitter<{
   'tool-done': [ToolCall & { tabId: string }]
   did: [{ tabId: string; what: string }]
   'command-output': [CommandOutput & { tabId: string }]
-  'command-unknown': [{ tabId: string; command: string }]
+  'command-ran-locally-or-unknown': [{ tabId: string }]
   'turn-ended': [
     { tabId: string; turn: TalkTurn; lastReply?: string; endedAfterTheNextBegan?: boolean }
   ]
@@ -2266,8 +2270,8 @@ export class SessionTracker extends EventEmitter<{
     const output = commandOutputOf(obj)
     this.followOwnPick(t, obj, output?.text, live)
     if (output && t.caughtUp) this.emit('command-output', { tabId: t.info.tabId, ...output })
-    const unknown = output && commandItDoesNotKnow(output)
-    if (unknown) this.emit('command-unknown', { tabId: t.info.tabId, command: unknown })
+    if (aCommandRanLocallyOrIsUnknown(obj))
+      this.emit('command-ran-locally-or-unknown', { tabId: t.info.tabId })
     if (obj.type === 'user' && !obj.isMeta && !compactionSummary(obj)) {
       const c = obj.message?.content
       let raw: string | null = null

@@ -7607,6 +7607,13 @@ unset), its prompt both typed and given as the launch argument.
     `Unknown command: /foo. Did you mean /loop?`) and `Args from unknown skill: do X`. The same
     words then written to its messaging socket (§13) began a turn as plain text, and that
     prompt's hook gave the handover beside them.
+  - Built-ins with words after them, as a first prompt: `/clear`, `/config`, `/model`,
+    `/context`, `/compact`, `/resume` and a `user-invocable: false` skill began no turn and
+    each left a `<local-command-stdout>` (empty for `/clear`) or `<local-command-stderr>`
+    (`/compact`) record; the same words over the socket then reached the model. `/status`,
+    `/help`, `/cost`, `/fast` and `/btw` fired no hook and left no such record. `/plan
+    <words>`, `/goal <words>`, `/code-review high` and `/security-review` leave one too, but
+    0.07-0.17 s after their `UserPromptSubmit`; `/loop`, `/init` and `/simplify` leave none.
   - That text too is cut past 10,000 characters: 10,000 went whole, 10,001 became the
     `<persisted-output>` note of §13.
   - Whether a model then sends its result back was not run on the real CLI. Copied by hand into

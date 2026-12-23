@@ -245,8 +245,8 @@ export const start: StartAgent = (koloft) => {
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))
           tracker.on('did', ({ tabId, what }) => k.stored.events(tabId, { type: 'did', what }))
           tracker.on('command-output', ({ tabId, ...output }) => k.commandOutput(tabId, output))
-          tracker.on('command-unknown', ({ tabId, command }) =>
-            built.commandWasUnknown(tabId, command)
+          tracker.on('command-ran-locally-or-unknown', ({ tabId }) =>
+            built.sendItsTaskAgainUnlessATurnBegan(tabId)
           )
           built.watchShimRegistrations(shimRegDir)
           built.watchLocalHooks(regDir)
