@@ -9,6 +9,7 @@ import { assertFixtureDir } from './fixtureGuard'
 export { processAlive } from './processAlive'
 import type {
   BackendAvailability,
+  BackendId,
   ButlerSession,
   DiscordSettings,
   SessionWorkbenchState
@@ -22,6 +23,14 @@ export async function snap(page: Page, caseId: string): Promise<string> {
   const file = path.join(SCREEN_DIR, `${caseId}.png`)
   await page.screenshot({ path: file })
   return file
+}
+
+export function toolFolderOfTheOneTab(env: E2EEnv, backend: BackendId): string {
+  if (backend === 'claude') return path.join(env.userData, 'shim')
+  const root = path.join(env.userData, `${backend}-open`)
+  const folders = fs.readdirSync(root)
+  expect(folders).toHaveLength(1)
+  return path.join(root, folders[0])
 }
 
 export interface ClaudeCall {
@@ -237,6 +246,22 @@ export function gitWorktreeAdd(repo: string, name: string): string {
   fs.mkdirSync(path.dirname(wt), { recursive: true })
   execFileSync('git', ['worktree', 'add', '-q', wt, '-b', `worktree-${name}`], { cwd: repo })
   return fs.realpathSync(wt)
+}
+
+export function worktreesGitMakesFromNowOn(repo: string): () => string[] {
+  assertFixtureDir('worktreesGitMakesFromNowOn', repo)
+  const made = path.join(repo, '.git', 'worktrees-made')
+  fs.mkdirSync(path.join(repo, '.git', 'hooks'), { recursive: true })
+  fs.writeFileSync(
+    path.join(repo, '.git', 'hooks', 'post-checkout'),
+    `#!/bin/sh
+head_before=$1
+case "$head_before" in *[!0]*) ;; *) pwd -P >> "${made}" ;; esac
+`,
+    { mode: 0o755 }
+  )
+  return () =>
+    fs.existsSync(made) ? fs.readFileSync(made, 'utf8').split('\n').filter(Boolean) : []
 }
 
 export function worktreeBranchLeftWithACommit(repo: string, name: string): string {

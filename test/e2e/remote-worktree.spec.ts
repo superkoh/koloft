@@ -31,6 +31,7 @@ import {
   terminalText,
   waitForCalls,
   worktreeBranchLeftWithACommit,
+  worktreesGitMakesFromNowOn,
   wsGroup,
   wsMenuTexts,
   wsRows
@@ -188,13 +189,15 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 90_000 })
       execFileSync('git', ['-C', remoteDir(env), 'worktree', 'remove', '--force', wtDir])
       expect(fs.existsSync(wtDir)).toBe(false)
+      const madeByGit = worktreesGitMakesFromNowOn(remoteDir(env))
 
       await row.click()
 
       const calls = await waitForCalls(env, 2, 90_000)
       const resume = calls[calls.length - 1]
       expect(resumedId(resume)).toBe(first.sessionId)
-      expect(sshCommands(env).some((c) => c.includes("'worktree' 'add'"))).toBe(true)
+      expect(resume.argv).not.toContain('-w')
+      expect(madeByGit()).toEqual([fs.realpathSync(wtDir)])
       expect(fs.statSync(wtDir).isDirectory()).toBe(true)
       expect(
         execFileSync('git', ['-C', wtDir, 'branch', '--show-current'], { encoding: 'utf8' })
@@ -234,13 +237,16 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
 
       execFileSync('git', ['-C', remoteDir(env), 'worktree', 'remove', '--force', '--force', wtDir])
       expect(fs.existsSync(wtDir)).toBe(false)
+      const madeByGit = worktreesGitMakesFromNowOn(remoteDir(env))
       await app.evaluate(({ Menu }) =>
         Menu.getApplicationMenu()?.getMenuItemById('restart-session')?.click()
       )
 
       const calls = await waitForCalls(env, 2, 90_000)
-      expect(resumedId(calls[calls.length - 1])).toBe(first.sessionId)
-      expect(sshCommands(env).some((c) => c.includes("'worktree' 'add'"))).toBe(true)
+      const resume = calls[calls.length - 1]
+      expect(resumedId(resume)).toBe(first.sessionId)
+      expect(resume.argv).not.toContain('-w')
+      expect(madeByGit()).toEqual([fs.realpathSync(wtDir)])
       expect(
         execFileSync('git', ['-C', wtDir, 'branch', '--show-current'], { encoding: 'utf8' })
       ).toBe('worktree-gone\n')

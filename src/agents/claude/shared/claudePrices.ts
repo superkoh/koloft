@@ -26,6 +26,7 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   'claude-fable-5-1': tier(10, 50, M, 0.25),
   'claude-fable-5': tier(10, 50, M),
   'claude-mythos-5': tier(10, 50, M),
+  'claude-opus-5-6': tier(4, 20, M, 0.2),
   'claude-opus-5-5': tier(4, 20, M, 0.2),
   'claude-opus-5': tier(5, 25, M),
   'claude-opus-4-8': tier(5, 25, M),
@@ -36,6 +37,7 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   'claude-opus-4-0': tier(15, 75, K200),
   // CC§2
   'claude-opus-4-20250514': tier(15, 75, K200),
+  'claude-sonnet-5-6': tier(2, 10, M, 0.1),
   'claude-sonnet-5-5': tier(2, 10, M, 0.1),
   'claude-sonnet-5': tier(2, 10, M),
   'claude-sonnet-4-6': tier(3, 15, M),

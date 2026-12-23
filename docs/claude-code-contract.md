@@ -528,6 +528,26 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   no question waited, and neither wrote a registry file or a transcript.
 - 2.1.354 was not run in any 2026-12-22 bullet of this file that compares 2.1.353 with
   2.1.355, so a change named there may have come with either.
+- **2.1.357 does what 2.1.355 does in every case Koloft leans on.** 2026-12-23, CC 2.1.357
+  beside 2.1.355, darwin-arm64, the TUI in a python pty at 120×40, Koloft's own hook script
+  plus a logging hook on 22 events, `--model opus`, a stand-in Messages API, one run per case
+  unless said. The same: the session of this section's 2.1.355 bullet (23 events, 16 status
+  lines, 122 records, the registry keys); a sub-agent in front, in the background and
+  failing; failed, refused and `schema_enforcement_failed` turns (§34); a Stop block (§21);
+  worktree exits (§4); `/rewind`, `/compact`, `/clear` and the model and effort after a
+  resume (§3); `--bg`, `logs`, `stop`, `respawn` and `rm` (§5, two runs); the permission,
+  question, plan and trust boxes, 7501 frames and terminal modes (§12, §14, §39); a `Read`
+  rule and an @-mention (§33); Koloft's one-shot (§9); the requests of a TUI start, of `-p`
+  with each sign-in and model alias, and of `/code-review high` (§7, §20, §31); the 58
+  `--help` pages, byte for byte. No `CLAUDE_CODE_*`, `ANTHROPIC_*` or `*_MODEL` name came or
+  went. linux-arm64 (Docker `--network none`, user `node`, `node:22-bookworm`): a turn, a Bash
+  box, `/clear` and `/exit` gave the same hooks, 7501 frames, terminal modes, registry keys
+  and records. Fullscreen scrolling in a hidden Koloft window drew 0 torn frames with
+  Koloft's launch as it is. One thing is not settled: for a line queued during a turn,
+  2.1.357 wrote its `api-request-blob` and `api-request` before its `user` record in 3 of 41
+  tries, 2.1.355 in 0 of 41; no Koloft code reads the blob. The one new name is the flag
+  `tengu_russet_teasel`; what it gates cannot be read from the binary. 2.1.356 was not run,
+  so a change may have come with either.
 
 Evidence: live experiments E1–E8, 2026-08-10, claude 2.1.227; enums read from CC 2.1.238 source on 2026-08-22. Koloft dependents: the `EVICTING_END_REASONS` whitelist
 in `src/agents/claude/main/backend.ts` (marked `CC§1`); `sessionTracker.bindSession` (it takes
@@ -1732,9 +1752,10 @@ key, a stand-in Messages API that logged each request's model, one run per case:
   - Run by the model through the `Skill` tool, the same skill writes the same
     `command_permissions` attachment but the turn stays on Opus, on both builds.
 
-Koloft dependent: a resume with no model named passes the alias of the family the last
-reply names, unless the user's settings say `opusplan` or name one version
-(`src/agents/claude/main/resumeModel.ts`).
+Koloft dependent: a resume with no model named passes the alias of the family of the last
+reply outside a turn whose `command_permissions` names a model (or of the `modelId` told
+just before that attachment, when it is newer), unless the user's settings say `opusplan`
+or name one version (`src/agents/claude/main/resumeModel.ts`).
 
 **A session's own thinking level lives only in the running process: a bare resume takes the
 user's setting for that exact model, else the default.** 2026-12-21, CC 2.1.354
@@ -1788,12 +1809,32 @@ levels read from each request's `output_config.effort`:
   `model.id`. The `Stop` hook's `effort.level` and the `assistant` record's `effort` take
   the skill's level in its turn; that turn has a `command_permissions` attachment, which
   names no level.
+- **While `model.id` stays the same, `effort.level` there moves only when the person moves
+  it.** 2026-12-22, CC 2.1.356 darwin-arm64, the same setup, one run per case:
+  - Each of the keys ran the command 0.35 to 0.4 s later with the new level. `/effort high`
+    and `/effort auto` did too, 0.33 to 0.35 s after the time on their transcript record;
+    after `auto` it shows the default, so that run looks like a key press. A second
+    `/effort auto`, which changed nothing, ran it not at all.
+  - `/effort medium` typed while a turn ran was not in the transcript at all, not after the
+    turn's end, the next prompt or `/exit` either (two plain turns and one skill's turn);
+    the status line had the level within a second. Haiku 5.5 has an `effort.level` too.
+  - Another writer putting a `modelSettings` level for the running model in
+    `settings.json`, twice, changed neither `effort.level` nor the level of the next
+    request, with or without a key pressed before.
+  - `/model` ran it within 0.1 s of its record, with the new `model.id`. `xhigh` set with
+    the keys on Opus stayed `xhigh` on Sonnet.
+  - After `/clear` it came with the new `session_id` and the same level. `/effort
+    ultracode` left the level at `medium` and ran nothing.
+  - The JSON was one line ending in a newline, stdin was closed at once, and the command
+    had the variables of Claude Code's own environment (`TMUX`, `TMUX_PANE` and one of
+    Koloft's were read back).
 - The `/effort` and `/model` lines above read the same on 2.1.355 as on 2.1.353
   (2026-12-22, one run each: `/effort high`, `max` and `auto`, `/model sonnet` and `haiku`,
   `s` and Enter in the `/model` picker, `s` in the `/effort` one).
 
 Koloft dependents: Koloft keeps the level each session was launched with, follows the lines
-above (`src/agents/claude/main/claudeOwnPick.ts`) and passes the last one on a resume.
+above (`src/agents/claude/main/claudeOwnPick.ts`) and the level its own status line is given
+(`report_a_changed_level` in `src/main/statusline.ts`), and passes the last one on a resume.
 
 **Up to 2.1.329 a transcript whose last assistant record has no `timestamp` cannot be
 resumed by id; 2.1.330 opens it.** 2026-11-21, a scratch `HOME`, a fake Messages API, a
@@ -3208,6 +3249,16 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   prices every token at the short-prompt rate (Codex's long-context tier, CODEX§13, is
   applied per request; this one is not). Both bare ids were in transcripts on the dev Mac on 2026-10-11
   (17 and 5 records).
+  **Opus 5.6 (`claude-opus-5-6`) $4/$20, 1M, cache read $0.20, and Sonnet 5.6
+  (`claude-sonnet-5-6`) $2/$10, 1M, cache read $0.10** — the default `opus` and `sonnet`
+  on most plans since CC 2.1.354. Input, output and window: the 2.1.354 changelog ("Added
+  Claude Opus 5.6 (`claude-opus-5-6`) … 1M context, $4/$20 per Mtok"; "Added Claude Sonnet
+  5.6 (`claude-sonnet-5-6`) … 1M context, $2/$10 per Mtok"). Anthropic's pricing page gives
+  the same input and output, the cache reads (0.05× input on both, as on the 5.5 models),
+  the usual 1.25× and 2× cache writes ($5 and $8; $2.50 and $4) and no long-prompt tier;
+  the claude-api skill's catalog (cached 2026-12-10) agrees on the cache reads. All read
+  2026-12-22. The bare Opus id was in transcripts on the dev Mac that day; the Sonnet one
+  was not yet.
 
 Evidence: probe edge shapes curl-verified 2026-08-17; latency measured 2026-08-19–20;
 classifier fallback seen 2026-08-20. Koloft dependents:
@@ -3611,6 +3662,17 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   `permission_prompt`; `Sign in with browser` started the sign-in (`/register`, then
   `BROWSER` with the address) and then fired no hook for the 75 s watched, 7501 `working`,
   the tool neither failed nor retried; Esc then showed "Interrupted" and no `Stop` in 15 s.
+- **With permission checks skipped that sign-in box never opens; once the browser sign-in is
+  done the tool is retried and the turn goes on.** 2026-12-23, CC 2.1.357 beside 2.1.355,
+  darwin-arm64, the setup of the bullet above (the 401 server), the same on both builds.
+  With `--dangerously-skip-permissions`, two runs each: no box and no `PermissionRequest`,
+  but `PostToolUseFailure` "MCP server "authsrv" needs you to sign in again (run /mcp to
+  re-authenticate)", then `Stop`, 7501 `done`. With `--permission-mode default` and an allow
+  rule for the server, three runs each: the box, its `PermissionRequest` and
+  `permission_prompt` as above. `Not now` (one run): `PostToolUseFailure`, `Stop`. `Sign in
+  with browser` left undone (one run): no hook for the 71 s watched, 7501 `working` (issue
+  #3661). The same with the sign-in finished (one run, the callback answered 200): the server
+  got `/token` and a second `tools/call`, then `PostToolUse`, `Stop` and 7501 `done`.
 
 **How a background task shows up in the transcript.** Checked "against real
 transcripts and the CLI's own result schemas" on claude 2.1.222; the forked-skill
@@ -6628,6 +6690,28 @@ below was one run.
   per build). The 2.1.337 changelog's "Fixed some menus, dialogs and surveys ignoring keys
   pressed just after they open" did not change these two dialogs; a plan dialog and a
   review page were not tried this early.
+- **Esc is not dropped that early; a digit is, when the dialog comes within about a second
+  of the prompt.** That a key typed just before is the cause, not the fast answer, is
+  inferred, not checked. 2026-12-22, CC 2.1.337 and 2.1.355, darwin-arm64, the same kind of setup
+  (a python pty 120×40 drawn through `pyte`, scratch `HOME` and `CLAUDE_CONFIG_DIR`,
+  `--permission-mode default`, no hook, a stand-in Messages API), a one-pick
+  `AskUserQuestion` asked right after a prompt was typed (`go`, CR 0.6 s later):
+  - With the API answering at once the `blocked` frame came 0.52–0.59 s before the rows drew.
+    Esc written at the `blocked` frame, 50 or 300 ms after it, at first paint, and 50, 100 or
+    300 ms after it closed the question every time (19 of 19 on 2.1.355, 11 of 11 on
+    2.1.337; not every moment was tried on 2.1.337): the transcript got `interrupted by
+    user`, the next frame was `idle`, and before first paint the rows never drew. `2` at the
+    `blocked` frame, at first paint or 50 ms after it did nothing (8 of 8 on 2.1.355, 6 of 6
+    on 2.1.337); 200 ms after first paint it answered (2 of 2, 2.1.355).
+  - With the API answering 0.7 s after the prompt (2.1.355), `blocked` and the rows came
+    together; `2` written then did nothing (3 of 3) and Esc closed it (3 of 3).
+  - With the API answering 1.5 s after the prompt, `blocked` and the rows came together and
+    both keys worked from the first moment on: on 2.1.355 at 0, 50, 100, 200, 400 and 700 ms
+    (18 of 18 each), on 2.1.337 at 0 and 50 ms (2 of 2 each; Esc also at 300 ms).
+
+  So the Esc Koloft presses to close a question for a message
+  (`closeItsQuestionsForAMessage`) needs no wait. Bash and plan dialogs were not tried with an
+  early Esc.
 - **`AskUserQuestion` takes a description for each option.** 2026-11-24, CC 2.1.331, macOS,
   read from the tool's definition as the model of a live interactive session is given it (a
   Koloft worktree session): each entry of a question's `options` is `{label, description,
@@ -7438,6 +7522,10 @@ one (`npm install -g @anthropic-ai/claude-code@2.1.250` into a user-writable pre
   not reach Koloft's own update: it runs only for a claude older than 2.1.293, whose own
   updater then does the work. The new npm 7 minimum is for plugins installed from npm;
   Koloft passes its plugins as folders with `--plugin-dir` (both read from the code).
+  Rechecked 2026-12-23 on CC 2.1.357: darwin-arm64 (beside 2.1.355, a throwaway `HOME`)
+  printed `2.1.357 (Claude Code)` for `--version` and `-v`, exit 0, stderr empty;
+  linux-arm64 (Docker `--network none`, user `node`, `node:22-bookworm`) printed the same
+  for `--version`. `claude update` was not run.
 
 ## §17 The UserPromptSubmit hook adds text beside every prompt
 
@@ -8013,9 +8101,8 @@ read from the 2.1.302 binary, and the test-file rule again from 2.1.303 (2026-10
   manage approvals")" and a `branch` key in the `ReportFindings` schema. `scripts/code-review.mjs` itself, run as it is with `PATH`
   leading to each build, said "2 of 2 reviews finished" for three findings, a `nit` alone
   and `[]`, on both builds with cached flags; its report then lists `important` findings
-  only. That each real run now spends at least one more model turn, with tool calls, and
-  that a slow one may reach the script's 25-minute limit (`RUN_TIME_LIMIT_MINUTES`), is
-  inferred, not checked.
+  only. Real runs do make the second pass, and the slowest of 16 took 7.0 of the script's 25
+  minutes (2.1.356, below).
 - **The `-p` fix for answers cut to their last part (§9) does not reach `/code-review`.**
   Same setup, cached flags: when the review's reply held the findings, then thinking, then
   `Review done.`, `result` was `Review done.` on both builds (and on 2.1.352 with the two
@@ -8051,12 +8138,36 @@ read from the 2.1.302 binary, and the test-file rule again from 2.1.303 (2026-10
   then thinking: the `NOTE: this skill ended without a final reply…` text and the findings.
   Findings inside a `thinking` block alone (2.1.355, both models): `NOTE: this skill ended
   without a final reply. No report is included.`, which the script counts as a failed review
-  (read from the code; the script itself was not rerun). How many bugs Opus 5.6 catches was
-  not measured. The changelog's "Fixed `/code-review --base <branch>` often reviewing that
+  (read from the code; the script itself was not rerun). How many bugs Opus 5.6 catches is
+  measured below. The changelog's "Fixed `/code-review --base <branch>` often reviewing that
   branch instead of your own changes (regression in 2.1.349)" does not reach the script: it
   passes a range, which both builds hand the model as "Review target:
   `origin/main...HEAD`". With `--base origin/main` both builds wrote "Review target: `--base
   origin/main`" and sent the same request, so the fault did not show here.
+- **On 2.1.356 two `high` runs on Opus 5.6 caught 6 of the 12, 2 of them only in the second
+  pass.** Measured 2026-12-22 with the command in "How established" but `high` and
+  `--model claude-opus-5-6`, through the claude shim, at most 3 at a time, on the same 8 PRs
+  and 12 bugs (counted over all 8 PRs, not per PR), 2 fresh runs per PR; all 16 finished.
+  The same Fable 5.2 judge read these findings mixed with those of 2.1.329's three `high`
+  runs on Opus 5.5, not told which was which, and gave the old runs 3.3 again. An
+  agent that took no part recomputed the numbers and graded every catch again, with the same
+  result.
+
+  | PRs with bugs, `high` ×2 | bugs caught, of 12 | per PR, list price | median / slowest run |
+  |---|---|---|---|
+  | Opus 5.5, 2.1.329 (one pass) | 3.3 | $4.91 | 6.7 / 13.4 min |
+  | Opus 5.6, 2.1.356, first pass alone | 4 | $3.28 | not split out |
+  | Opus 5.6, 2.1.356, as handed back | 6 | $5.21 | 5.7 / 7.0 min |
+
+  Every run made the second pass described for 2.1.352. Opus 5.5 was not measured on a
+  build that makes it, so the gain cannot be put down to the model. One 5.6 run per PR
+  caught 4 (5.5: 2.3), and 4 of the 6 were handed back by one run of the two. 5.6 caught four
+  bugs that no 5.5 `high` run had (fixed later by #241, #262, #421 and #610; 5.5 at `xhigh`
+  had caught #262 and #610) and missed two that some had (#297 and #374). Leaving out `nit`
+  findings cost one catch: a first pass named #262's bug as a `nit`, and `result` did not
+  hold it. In a blind sample of 24 findings from each side, checked against the code, 1 of
+  5.5's was wrong and none of 5.6's; 5 and 18 were worth fixing. The two runs merged gave 21
+  separate findings a PR beside the known bugs, 12.7 before.
 
 Koloft dependents: `scripts/code-review.mjs` and ADR-0040.
 
@@ -8539,7 +8650,8 @@ precedence of a project's `settings.json` `model`.
 
 Koloft dependents: the claude shim on the Mac and the `bin/claude` wrapper on a
 remote machine turn the advisor off for each Fable launch and back on for each other one,
-tab or nested, and read a resumed session's model from its transcript
+tab or nested, and read a resumed session's model from its transcript, leaving out what
+follows a `command_permissions` that names a model until the next turn
 (`src/agents/claude/main/advisorOnFable.ts`).
 
 ## §30 Which of a folder's instruction files CC reads

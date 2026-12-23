@@ -559,6 +559,11 @@
   gap: 8px;
 }
 
+.ibx-places {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
 .ibx-choice {
   all: unset;
   position: relative;

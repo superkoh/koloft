@@ -1,8 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { execFile, execFileSync } from 'child_process'
-import { promisify } from 'util'
+import { execFileSync } from 'child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', async () => {
@@ -20,18 +19,33 @@ import {
   SessionWorktrees,
   type WorktreesOfEveryAgent
 } from '../../src/agents/kit/main/sessionWorktrees'
-import { isAHalfMadeWorktree, type TreeIo } from '../../src/main/sessionWorktrees'
+import { isAHalfMadeWorktree } from '../../src/main/sessionWorktrees'
 import { worktreeRecordsOfEveryAgent } from '../../src/core/agent/worktreeRecords'
 import { TreeRemovals } from '../../src/main/treeRemovals'
-import { localGitOut, localGitRun, localHost } from '../../src/main/host/localHost'
+import { localGitOut, localHost } from '../../src/main/host/localHost'
 import { GithubRepos } from '../../src/main/githubRepos'
 import { removeTree } from '../../src/plugins/sessions/main/sessionClose'
 import { preparedKeyOf, removingTheWorktree } from '../../src/main/worktreesBeingPrepared'
 import { dirExistsSync, gitProbes } from '../../src/main/resumePlan'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
-import { barePath, formatRemoteKey, isRemoteKey } from '../../src/shared/remoteKey'
-import type { BackendId } from '../../src/shared/types'
-import { restorePath } from './helpers/gitShim'
+import { LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH } from '../../src/agents/claude/main/claudeSessionRegistry'
+import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
+import { UNREACHABLE_NOTICE, type BackendId } from '../../src/shared/types'
+import {
+  anotherMachineWhoseLinkBreaks,
+  EVERY_STRETCH_TAKES_UP_TO_MS,
+  MACHINE,
+  machineHost,
+  machineIo,
+  machineThatAnswers
+} from './helpers/anotherMachine'
+import {
+  gitOnPath,
+  gitThatDoesNotSpeakEnglish,
+  realGit,
+  recordArgv,
+  restorePath
+} from './helpers/gitShim'
 import {
   commitIncludeRules,
   filesIn,
@@ -48,34 +62,10 @@ import {
 
 const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
 
-const MACHINE = 'lab'
 const SID = '5b0c7a52-3f1e-4d2a-9c8b-7e6f5d4c3b2a'
 const OTHER = 'other-agent' as unknown as BackendId
 const LONG_ENOUGH_TO_TAKE_A_FOLDER_MS = 1000
 const ROUNDS = 4
-
-function shOnMachine(script: string, args: string[]): Promise<string | null> {
-  return new Promise((resolve) =>
-    execFile('sh', ['-c', script, 'sh', ...args], (error, stdout) => resolve(error ? null : stdout))
-  )
-}
-
-const machineIo: TreeIo = {
-  git: async (dir, args) =>
-    (await promisify(execFile)('git', ['-C', barePath(dir), ...args])).stdout.trimEnd(),
-  exists: async (p) => fs.existsSync(barePath(p)),
-  real: (p) => p,
-  keyed: (listed) => formatRemoteKey(MACHINE, listed),
-  machine: { runScript: shOnMachine }
-}
-
-const machineHost = {
-  keyed: (p: string) => (isRemoteKey(p) ? p : formatRemoteKey(MACHINE, p)),
-  dirExists: async (p: string) => fs.existsSync(barePath(p)),
-  dirExistsOrThrow: async (p: string) => fs.existsSync(barePath(p)),
-  gitOut: (dir: string, args: string[]) => localGitOut(barePath(dir), args),
-  gitRun: (dir: string, args: string[]) => localGitRun(barePath(dir), args)
-}
 
 const SIDES = [
   {
@@ -92,9 +82,17 @@ const SIDES = [
     at: (p: string) => formatRemoteKey(MACHINE, p),
     workspaceOf: (repo: string) => formatRemoteKey(MACHINE, repo),
     host: () => machineHost,
-    machine: { runScript: shOnMachine }
+    machine: machineThatAnswers
   }
 ]
+
+type Side = (typeof SIDES)[number]
+
+function onAMachineWhoseLinkBreaks() {
+  const { io, host, machine, ...link } = anotherMachineWhoseLinkBreaks()
+  const side: Side = { ...SIDES[1], io: () => io, host: () => host, machine }
+  return { side, ...link }
+}
 
 let directory: string
 let repo: string
@@ -125,7 +123,7 @@ afterEach(async () => {
 })
 
 function sharedFolder(
-  side: (typeof SIDES)[number],
+  side: Side,
   unboundIn?: string,
   anotherAgentIn: (dir: string) => string | null = () => null,
   recordedBase?: string
@@ -167,15 +165,7 @@ function sharedFolder(
   })
   const aMachineTabIsTrackedBeforeItsSessionIsKnown = (): { sessionId: string } | undefined =>
     side.machine && launched.length ? { sessionId: '' } : undefined
-  const claudeGit: string[] = []
-  const realHost = side.host()
-  const host = {
-    ...realHost,
-    gitRun: (dir: string, args: string[]) => {
-      claudeGit.push(args.slice(0, 2).join(' '))
-      return realHost.gitRun(dir, args)
-    }
-  }
+  const host = side.host()
   const claude: ClaudeBackend = new ClaudeBackend({
     tracker: {
       list: () => [],
@@ -206,9 +196,12 @@ function sharedFolder(
       of: () => host,
       machineOf: () =>
         side.machine && {
+          ...side.machine,
           name: MACHINE,
-          sh: async () => ({ code: 0, stdout: Buffer.from('') }),
-          ...side.machine
+          sh: async (script: string, args: string[]) =>
+            script === LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH
+              ? { code: 0, stdout: Buffer.from(''), stderr: '' }
+              : side.machine.sh(script, args)
         }
     },
     machines: { connected: () => true, alive: () => new Set() },
@@ -226,7 +219,6 @@ function sharedFolder(
     preparing,
     tree,
     launched,
-    claudeGit,
     claudePlan: () => claude.resumePlan(SID),
     claudeResumes: () =>
       claude.resume({ sessionId: SID, cwd: side.at(path.join(tree, unboundIn ?? '')) }),
@@ -419,6 +411,18 @@ async function onTheListBefore(
 describe.each(SIDES)(
   'Claude Code and another agent rebuilding one missing worktree, $where',
   (side) => {
+    afterEach(restorePath)
+
+    function countingWorktreesMade(): () => number {
+      const log = path.join(directory, 'git-calls')
+      gitOnPath(directory, `#!/bin/sh\n${recordArgv(log)}exec "${realGit()}" "$@"\n`)
+      return () =>
+        fs
+          .readFileSync(log, 'utf8')
+          .split('\n')
+          .filter((argv) => argv.includes('worktree\tadd')).length
+    }
+
     async function missingFolder(): Promise<{
       s: ReturnType<typeof sharedFolder>
       id: string
@@ -456,21 +460,22 @@ describe.each(SIDES)(
 
     it('when the other agent is already rebuilding it, Claude Code waits and resumes in the folder that agent made, without removing or making it again', async () => {
       const { s, id, at } = await missingFolder()
+      const worktreesMade = countingWorktreesMade()
       const other = s.theirs.rebuild(id)
       expect(await onTheListBefore(s.preparing, other)).toBe(true)
       const claude = s.claudeResumes()
       bothEndInTheFolder(s, at, ...(await Promise.allSettled([claude, other])))
-      expect(s.claudeGit).not.toContain('worktree add')
-      expect(s.claudeGit).not.toContain('worktree remove')
+      expect(worktreesMade()).toBe(1)
     })
 
     it('when Claude Code is already rebuilding it, the other agent waits and takes the folder Claude Code made, recording it ready', async () => {
       const { s, id, at } = await missingFolder()
+      const worktreesMade = countingWorktreesMade()
       const claude = s.claudeResumes()
       expect(await onTheListBefore(s.preparing, claude)).toBe(true)
       const other = s.theirs.rebuild(id)
       bothEndInTheFolder(s, at, ...(await Promise.allSettled([claude, other])))
-      expect(s.claudeGit).toContain('worktree add')
+      expect(worktreesMade()).toBe(1)
     })
   }
 )
@@ -617,7 +622,7 @@ const HOW_RESUMED = Object.keys(RESUMES) as HowResumed[]
 const IN_USE_AND_RESUMED_THERE: HowResumed = '"resume here" on a busy Claude Code row'
 const A_WORKTREE_NO_AGENT_RECORDED_IS_REBUILT_ONLY_ON_THIS_MAC: HowResumed =
   'another agent, with no record'
-const howResumedOn = (side: (typeof SIDES)[number]): HowResumed[] =>
+const howResumedOn = (side: Side): HowResumed[] =>
   HOW_RESUMED.filter(
     (how) => !side.machine || how !== A_WORKTREE_NO_AGENT_RECORDED_IS_REBUILT_ONLY_ON_THIS_MAC
   )
@@ -663,8 +668,36 @@ const WHAT_STOPS_IT: { why: string; stop(tree: string): () => void }[] = [
 function rebuiltOrNot(rebuilding: Promise<unknown>): Promise<unknown> {
   return rebuilding.then(
     () => ({ ok: true }),
-    (error) => ({ ok: false, code: 'rebuild-failed', error: String(error) })
+    (error: Error) => ({ ok: false, code: 'rebuild-failed', message: error.message })
   )
+}
+
+async function halfMadeFooOn(
+  side: Side,
+  shape: HalfMadeShape,
+  how: HowResumed,
+  more: { recordedOnNoBranch?: boolean; relativePaths?: boolean } = {}
+): Promise<{
+  s: ReturnType<typeof sharedFolder>
+  tree: string
+  base: string
+  half: HalfMadeWorktree
+  resume: () => Promise<unknown>
+}> {
+  commitIncludeRules(repo)
+  if (more.relativePaths) git('config', 'worktree.useRelativePaths', 'true')
+  const base = git('rev-parse', 'HEAD')
+  const inUse = how === IN_USE_AND_RESUMED_THERE ? 'A Codex session at work' : null
+  const s = sharedFolder(side, undefined, () => inUse, base)
+  const made = await s.theirs.create(side.at(repo), 'foo')
+  const tree = barePath(made.worktreePath)
+  if (more.recordedOnNoBranch) {
+    gitIn(tree, 'checkout', '-q', '--detach')
+    await s.theirs.adopt(side.at(repo), made.worktreePath)
+  }
+  git('commit', '--allow-empty', '-m', 'The main checkout moved on')
+  const half = leaveHalfMade(repo, tree, shape)
+  return { s, tree, base, half, resume: () => RESUMES[how](s, made.id, made.worktreePath) }
 }
 
 describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $where', (side) => {
@@ -672,39 +705,17 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
 
   const onThisSide = SIDES.indexOf(side)
   const oneOf = <T>(all: readonly T[], i = 0): T => all[(i + onThisSide) % all.length]
-
-  async function halfMadeFoo(
+  const halfMadeFoo = (
     shape: HalfMadeShape,
     how: HowResumed,
-    more: { recordedOnNoBranch?: boolean; relativePaths?: boolean } = {}
-  ): Promise<{
-    s: ReturnType<typeof sharedFolder>
-    tree: string
-    base: string
-    half: HalfMadeWorktree
-    resume: () => Promise<unknown>
-  }> {
-    commitIncludeRules(repo)
-    if (more.relativePaths) git('config', 'worktree.useRelativePaths', 'true')
-    const base = git('rev-parse', 'HEAD')
-    const inUse = how === IN_USE_AND_RESUMED_THERE ? 'A Codex session at work' : null
-    const s = sharedFolder(side, undefined, () => inUse, base)
-    const made = await s.theirs.create(side.at(repo), 'foo')
-    const tree = barePath(made.worktreePath)
-    if (more.recordedOnNoBranch) {
-      gitIn(tree, 'checkout', '-q', '--detach')
-      await s.theirs.adopt(side.at(repo), made.worktreePath)
-    }
-    git('commit', '--allow-empty', '-m', 'The main checkout moved on')
-    const half = leaveHalfMade(repo, tree, shape)
-    return { s, tree, base, half, resume: () => RESUMES[how](s, made.id, made.worktreePath) }
-  }
+    more?: Parameters<typeof halfMadeFooOn>[3]
+  ): ReturnType<typeof halfMadeFooOn> => halfMadeFooOn(side, shape, how, more)
 
   const agentStarts = (how: HowResumed): unknown[] =>
     how.includes('Claude Code') ? [WHOLE_AT_LAUNCH] : []
 
   it.each(howResumedOn(side).map((how, i) => ({ how, shape: oneOf(HALF_MADE_SHAPES, i) })))(
-    '$shape, is made whole again in place, before the agent starts, by $how: every file in it stays as it is, only the missing ones and the .worktreeinclude ones come back, on the branch of the session',
+    '$shape, is made whole again in place, before the agent starts, by $how: every file in it stays as it is, only the missing ones and the .worktreeinclude ones of the main checkout come back, on the branch of the session',
     async ({ how, shape }) => {
       const { s, half, resume } = await halfMadeFoo(shape, how)
       expect(await resume()).toMatchObject({ ok: true })
@@ -766,7 +777,9 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
   )
 
   it.each(
-    KILLS_BEFORE_IT_COULD_TIDY_UP.map((moment, i) => ({
+    KILLS_BEFORE_IT_COULD_TIDY_UP.filter(
+      (moment) => side.machine || !moment.onlyOnAnotherMachine
+    ).map((moment, i) => ({
       ...moment,
       ...oneOf(BOUND_RESUMES, i),
       shape: oneOf(HALF_MADE_SHAPES, i)
@@ -781,6 +794,22 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
       restorePath()
       expect(await resume()).toMatchObject({ ok: true })
       half.expectFinishedInPlace({ branch: 'worktree-foo' })
+    }
+  )
+
+  it.each([oneOf(BOUND_RESUMES)])(
+    'whose .worktreeinclude file cannot be read in the main checkout, is made whole and resumed in without it by $how, and only the log of Koloft says so',
+    async ({ how }) => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { s, tree, half, resume } = await halfMadeFoo(HALF_MADE_SHAPES[0], how)
+      fs.chmodSync(path.join(repo, '.env'), 0o000)
+      expect(await resume()).toMatchObject({ ok: true })
+      half.expectItsCommittedFilesBackInPlace({ branch: 'worktree-foo' })
+      expect(fs.existsSync(path.join(tree, '.env'))).toBe(false)
+      expect(s.launched).toHaveLength(agentStarts(how).length)
+      expect(logged.mock.calls.map((said) => said.join(' '))).toEqual([
+        expect.stringMatching(/\.worktreeinclude.*foo/s)
+      ])
     }
   )
 
@@ -841,6 +870,91 @@ describe.each(SIDES)('a folder that is no half-made worktree, $where', (side) =>
       expect(s.launched.map((l) => barePath(l.cwd))).toEqual([s.tree])
       expect(filesIn(s.tree)).toEqual({ 'work.txt': 'kept by the other tool\n' })
       expect(git('worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1)
+    }
+  )
+})
+
+describe('a worktree folder on another machine whose git does not speak English, while some calls to that machine fail to connect', () => {
+  afterEach(restorePath)
+
+  it.each([
+    { how: 'a click on a Claude Code row', shape: HALF_MADE_SHAPES[0] },
+    { how: 'a Claude Code resume with no mode', shape: HALF_MADE_SHAPES[1] },
+    { how: IN_USE_AND_RESUMED_THERE, shape: NO_GIT_FILE_BUT_STILL_LISTED },
+    { how: 'another agent, from its record', shape: HALF_MADE_SHAPES[0] }
+  ] as const)(
+    'half made, $shape, loses nothing by $how whichever call fails, or whichever two in a row: Claude Code starts in it only once it is whole, or the owner is told the machine did not answer, and the next resume puts back in place only the missing files of the branch of the session and the .worktreeinclude ones',
+    async ({ how, shape }) => {
+      const machine = onAMachineWhoseLinkBreaks()
+      const { s, half, resume } = await halfMadeFooOn(machine.side, shape, how)
+      gitThatDoesNotSpeakEnglish(directory)
+      const answers = await machine.inEveryStretchOfCallsThatFails(resume, async () => {
+        expect(await resume()).toMatchObject({ ok: true })
+        half.expectFinishedInPlace({ branch: 'worktree-foo' })
+        expect(s.launched).toEqual(s.launched.map(() => WHOLE_AT_LAUNCH))
+        half.leaveHalfMadeAgain()
+      })
+      expect(answers).toContainEqual(
+        expect.objectContaining({ ok: false, message: UNREACHABLE_NOTICE })
+      )
+    },
+    EVERY_STRETCH_TAKES_UP_TO_MS
+  )
+
+  it.each(['a click on a Claude Code row', 'another agent, from its record'] as const)(
+    'gone, is made again by %s with the .worktreeinclude files in it, whichever call fails, or whichever two in a row',
+    async (how) => {
+      commitIncludeRules(repo)
+      const machine = onAMachineWhoseLinkBreaks()
+      const s = sharedFolder(machine.side)
+      const made = await s.theirs.create(machine.side.at(repo), 'foo')
+      const tree = barePath(made.worktreePath)
+      const goesAway = (): string => git('worktree', 'remove', '--force', tree)
+      goesAway()
+      const resume = (): Promise<unknown> => RESUMES[how](s, made.id, made.worktreePath)
+      await machine.inEveryStretchOfCallsThatFails(resume, async () => {
+        expect(await resume()).toMatchObject({ ok: true })
+        expect(filesIn(tree)).toMatchObject({ 'file.txt': 'initial\n', '.env': 'PORT=3000\n' })
+        goesAway()
+      })
+    },
+    EVERY_STRETCH_TAKES_UP_TO_MS
+  )
+
+  it('half made, is refused to a new worktree of its name though every earlier look said that name was free, and nothing in it changes', async () => {
+    const machine = onAMachineWhoseLinkBreaks()
+    const { s, tree } = await halfMadeFooOn(machine.side, HALF_MADE_SHAPES[0], HOW_RESUMED[0])
+    git('branch', '-D', 'worktree-foo')
+    s.theirs.records.forgetUnusedAt(machine.side.at(tree))
+    const before = filesIn(tree)
+    gitThatDoesNotSpeakEnglish(directory)
+    machine.lookAsIfFoldersWereGone()
+    const [created] = await Promise.allSettled([s.theirs.create(machine.side.at(repo), 'foo')])
+    expect(filesIn(tree)).toEqual(before)
+    expect(created).toMatchObject({
+      status: 'rejected',
+      reason: new Error('Worktree directory already exists')
+    })
+  })
+
+  it.each([
+    'a click on a Claude Code row',
+    'a Claude Code resume with no mode',
+    'another agent, from its record'
+  ] as const)(
+    'a whole worktree that every earlier look said was not there is where the session resumes, and nothing in it changes, a file git ignores included, by %s',
+    async (how) => {
+      commitIncludeRules(repo)
+      const machine = onAMachineWhoseLinkBreaks()
+      const s = sharedFolder(machine.side)
+      const made = await s.theirs.create(machine.side.at(repo), 'foo')
+      const tree = barePath(made.worktreePath)
+      fs.writeFileSync(path.join(tree, 'ignored.log'), 'only here\n')
+      const before = filesIn(tree)
+      machine.lookAsIfFoldersWereGone()
+      expect(await RESUMES[how](s, made.id, made.worktreePath)).toMatchObject({ ok: true })
+      expect(filesIn(tree)).toEqual(before)
+      expect(gitIn(tree, 'branch', '--show-current')).toBe('worktree-foo')
     }
   )
 })
