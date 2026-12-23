@@ -1,3 +1,5 @@
+import { THREAD_STATUSES_AT_REST } from './codexListening'
+
 export const KEEPER_FILE = 'codex-keeper.js'
 
 const LOOK_MS = 10_000
@@ -168,7 +170,7 @@ async function look() {
   for (const thread of loaded) {
     const status = said.get('k-' + r + '-read-' + thread)?.result?.thread?.status?.type
     const bg = said.get('k-' + r + '-bg-' + thread)?.result?.data
-    if (!['idle', 'systemError', 'notLoaded'].includes(status) || !Array.isArray(bg) || bg.length) rests = false
+    if (!${JSON.stringify(THREAD_STATUSES_AT_REST)}.includes(status) || !Array.isArray(bg) || bg.length) rests = false
     for (const end of ['read', 'bg']) said.delete('k-' + r + '-' + end + '-' + thread)
   }
   return rests

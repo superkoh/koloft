@@ -18,6 +18,7 @@ import {
   REMOTE_HOME,
   REMOTE_HOOK_DIR,
   remoteMachineDir,
+  remoteTabPath,
   SESSION_TAB_BIN_DIRS,
   UTIL_BIN_DIR
 } from '../../../main/remote/paths'
@@ -333,7 +334,7 @@ export interface CodexLaunchLineSpec {
 export function startTheTabServerAgainCmd(tabId: string): string {
   assertSafeNames(tabId)
   return remoteShCommand(
-    `IFS= read -r p; ${TAB_PASS_ENV}="$p"; export ${TAB_PASS_ENV}; exec sh "$HOME/.koloft/tabs/$1.sh" start </dev/null >/dev/null 2>&1`,
+    `IFS= read -r p; ${TAB_PASS_ENV}="$p"; export ${TAB_PASS_ENV}; exec sh "${remoteTabPath('$1')}.sh" start </dev/null >/dev/null 2>&1`,
     [tabId]
   )
 }
@@ -527,8 +528,8 @@ export class MachineCodexUpstream implements CodexUpstream {
   private queuedBytes = 0
   private connecting = false
   private tuiJoined = false
-  private everOpened = false
-  private startedAgain = false
+  private mayStartTheServerAgain: 'not before it opened' | 'yes' | 'already tried' =
+    'not before it opened'
   private signedIn = false
   private stopping?: Promise<void>
   private threadId?: string
@@ -779,13 +780,14 @@ export class MachineCodexUpstream implements CodexUpstream {
     ws.on('open', () => {
       opened = true
       this.ws = ws
-      this.everOpened = true
+      if (this.mayStartTheServerAgain === 'not before it opened')
+        this.mayStartTheServerAgain = 'yes'
       this.connecting = false
       this.retryMs = RECONNECT_FIRST_MS
       const join = this.tuiJoined ? this.rejoin() : Promise.resolve().then(() => this.release())
       void join.then(
         () => {
-          this.startedAgain = false
+          this.mayStartTheServerAgain = 'yes'
         },
         (error) => {
           if (this.ws === ws) this.failure(asError(error))
@@ -809,8 +811,8 @@ export class MachineCodexUpstream implements CodexUpstream {
       if (this.stopping) return
       const machineAnswered = code !== null && code !== SSH_LINK_BROKE_EXIT
       // ADR-0039
-      if (!opened && machineAnswered && this.everOpened && !this.startedAgain) {
-        this.startedAgain = true
+      if (!opened && machineAnswered && this.mayStartTheServerAgain === 'yes') {
+        this.mayStartTheServerAgain = 'already tried'
         this.connecting = true
         void this.o.startServerAgain().then(
           (started) => {
@@ -819,7 +821,7 @@ export class MachineCodexUpstream implements CodexUpstream {
             if (started === 'started') return this.connect()
             if (started === 'failed')
               return this.failure(new Error('Codex on the machine is no longer running'))
-            this.startedAgain = false
+            this.mayStartTheServerAgain = 'yes'
             this.connectAfterAWhile()
           },
           (error) => {

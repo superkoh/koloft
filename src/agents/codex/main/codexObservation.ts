@@ -406,9 +406,9 @@ export class CodexObservation {
   // CODEX§47
   commandsStillRunning(threadId: string, entries: unknown[]): void {
     let changed = false
-    const listed = new Set(
-      entries.map((entry) => `command:${threadId}:${String(record(entry).itemId)}`)
-    )
+    const listedEntries = entries.map(record)
+    const keyOf = (itemId: unknown): string => `command:${threadId}:${String(itemId)}`
+    const listed = new Set(listedEntries.map((entry) => keyOf(entry.itemId)))
     for (const [key, activity] of this.activities)
       if (
         activity.kind === 'command' &&
@@ -420,8 +420,8 @@ export class CodexObservation {
         this.activities.delete(key)
         changed = true
       }
-    for (const entry of entries.map(record)) {
-      const key = `command:${threadId}:${String(entry.itemId)}`
+    for (const entry of listedEntries) {
+      const key = keyOf(entry.itemId)
       if (typeof entry.itemId !== 'string' || this.activities.has(key)) continue
       this.activities.set(key, {
         id: key,
@@ -627,8 +627,8 @@ export class CodexObservation {
       if (reopened) this.publishFiles()
       else {
         this.seedFilesFromHistory(record(result.thread))
-        this.turns = codexTurns(record(result.thread).turns)
         const turns = record(result.thread).turns
+        this.turns = codexTurns(turns)
         const running = (Array.isArray(turns) ? turns.map(record) : []).find(
           (t) => t.status === 'inProgress' && typeof t.id === 'string'
         )

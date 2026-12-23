@@ -1816,7 +1816,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       stopServer: async () => {
         const run = this.runs.get(tabId)
         // ADR-0039
-        if (this.shuttingDown && this.machineServersOutliveKoloft) return
+        if (this.machineServersOutliveKoloft) return
         const title = this.shownTitleOf(run?.info)
         const key = run?.info?.sessionId ?? run?.resumeKey
         const r = await there.run(stopCodexServerCmd(instance, serverKey))

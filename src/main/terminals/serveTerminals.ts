@@ -266,7 +266,7 @@ export function serveTerminals(
       if (isDeepStrictEqual(t.listening, message.listen)) return t.listener?.askNow()
       t.listener?.stop()
       t.listening = message.listen
-      t.listener = keepListening(message.listen)
+      t.listener = keepListening(message.listen, () => koloft !== undefined)
       return
     }
     try {
@@ -308,6 +308,7 @@ export function serveTerminals(
       t.koloftTakesMore = true
       t.atRestSince = undefined
       t.logBytesWhenKoloftLeft = bytesIn(t.outlivesKoloft!.restsWhen)
+      t.listener?.askNow()
       forgetUnsent(t)
     }
     if (stopsWhatRestsForMs !== undefined)

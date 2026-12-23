@@ -1,6 +1,7 @@
 import type { Listening } from '../../../main/terminals/wire'
 
 const KEEPS_ITS_THREAD = 'koloft-keeps-its-thread'
+export const THREAD_STATUSES_AT_REST = ['idle', 'systemError', 'notLoaded']
 
 // CODEX§47
 const NOTHING_THE_REST_RULE_READS = [
@@ -69,7 +70,7 @@ export function listeningToItsThread(url: string, token: string, threadId: strin
       },
       {
         heard: String.raw`^\{"id":"${READS_ITS_STATE}","result"`,
-        isAtRest: String.raw`"status":\{"type":"(?:idle|systemError|notLoaded)"`
+        isAtRest: String.raw`"status":\{"type":"(?:${THREAD_STATUSES_AT_REST.join('|')})"`
       },
       {
         heard: String.raw`^\{"id":"${LISTS_ITS_COMMANDS}"`,

@@ -16,7 +16,7 @@ export interface Listener {
 }
 
 // ADR-0062
-export function keepListening(l: Listening): Listener {
+export function keepListening(l: Listening, koloftIsThere: () => boolean): Listener {
   const rules = l.rests.map((rule) => ({
     heard: new RegExp(rule.heard),
     isAtRest: new RegExp(rule.isAtRest),
@@ -45,7 +45,7 @@ export function keepListening(l: Listening): Listener {
       retryMs = RECONNECT_FIRST_MS
       for (const text of l.says) ws.send(text)
       clearInterval(asking)
-      asking = setInterval(askNow, ASKS_EVERY_MS)
+      asking = setInterval(() => koloftIsThere() || askNow(), ASKS_EVERY_MS)
     }
     ws.onmessage = (event) => {
       if (typeof event.data !== 'string') return

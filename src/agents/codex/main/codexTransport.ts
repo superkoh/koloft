@@ -276,10 +276,11 @@ class OwnedTree {
     for (const [pid, started] of this.owned) {
       if (current.get(pid)?.started !== started) this.owned.delete(pid)
     }
+    const exited = this.exited()
     for (const row of rows) {
       if (
         (takesInItsGroup && this.takesItsGroup && row.pgid === root) ||
-        (!this.exited() && row.pid === root)
+        (!exited && row.pid === root)
       )
         this.owned.set(row.pid, row.started)
     }
