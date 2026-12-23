@@ -5,7 +5,9 @@ import type {
   InboxCardInput,
   InboxLevel,
   InboxOutcomeKind,
-  InboxState
+  InboxPlace,
+  InboxState,
+  PickedPlace
 } from '@shared/inbox'
 
 export type BeforeStartResult =
@@ -13,8 +15,14 @@ export type BeforeStartResult =
 
 export type BeforeStartHook = (
   card: Readonly<InboxCard>,
-  action: Readonly<InboxAction>
+  action: Readonly<InboxAction>,
+  picked?: Readonly<PickedPlace>
 ) => Promise<BeforeStartResult>
+
+export type PlacesForHook = (
+  card: Readonly<InboxCard>,
+  action: Readonly<InboxAction>
+) => Promise<InboxPlace[]>
 
 export type PostResult =
   | { status: 'created' | 'updated'; id: string; warnings: string[] }
@@ -44,6 +52,7 @@ export interface InboxSourceHandle {
 export interface InboxSourceDef {
   id: string
   name: string
+  placesFor?: PlacesForHook
   beforeStart?: BeforeStartHook
 }
 
