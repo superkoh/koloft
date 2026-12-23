@@ -1,6 +1,7 @@
 export const SLOT_FILLS = {
   'session-send-left-to-its-own-tool': '',
   'session-started-reached-by-its-own-tool': '',
+  'butler-questions': '',
   'discord-setup-question-tool-note': '',
   'session-helper-rules': `1. {{helper-rule-own-worktree}}. {{helper-rule-shared-checkout}}
 2. {{helper-rule-watched-session}}

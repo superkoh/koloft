@@ -10,10 +10,12 @@ import {
 import {
   conductorFolder,
   GUIDE_MOVED_NEWS,
+  HOW_TO_ASK_NEWS,
   pluginsChangedNews
 } from '../../../../src/plugins/butler/api'
 import {
   butlerLinesGained,
+  butlerRole,
   linesCameNews,
   linesGoneNews
 } from '../../../../src/plugins/butler/prompts/role'
@@ -239,26 +241,29 @@ describe('the butler', () => {
     )
   })
 
-  it('the owner’s instructions go beside its role, both when it starts and when Codex or Antigravity resume it; with none written, nothing is added', async () => {
+  it('the owner’s instructions go beside its role, both when it starts and when Codex or Antigravity resume it with the role written for that agent; with none written, nothing is added', async () => {
     instructions = [
       { text: 'Old words.', at: 1, by: 'owner' },
       { text: 'Answer in Chinese.', at: 2, by: 'owner' }
     ]
-    const others = ['codex:local:t1', 'agy:local:t3']
-    session = { sessionIds: others }
+    const others = [
+      ['codex', 'codex:local:t1'],
+      ['agy', 'agy:local:t3']
+    ] as const
+    session = { sessionIds: others.map(([, key]) => key) }
     const c = make()
     await opened(c)
     expect(started[0].role).toMatch(/^Who you are/)
     expect(started[0].role).not.toContain('Answer in Chinese.')
     expect(started[0].ownerText).toBe('Written by the owner\nAnswer in Chinese.')
-    for (const key of others)
+    for (const [agent, key] of others)
       expect(c.identityOfLaunch(conductorFolder(userData), key)).toEqual({
-        role: started[0].role,
+        role: butlerRole(name, agent),
         ownerText: 'Written by the owner\nAnswer in Chinese.'
       })
     instructions = [...instructions, { text: '', at: 3, by: 'owner' }]
     expect(c.identityOfLaunch(conductorFolder(userData), 'codex:local:t1')).toEqual({
-      role: started[0].role
+      role: butlerRole(name, 'codex')
     })
   })
 
@@ -394,6 +399,44 @@ describe('the butler', () => {
       transcripts.add(`${oldKey}-new`)
       await fresh.open()
       expect(notices).toHaveLength(1)
+    }
+  )
+
+  // CODEX§17 CODEX§20
+  it.each([
+    ['codex', 'codex:local:old-thread', [`${FROM_KOLOFT}${HOW_TO_ASK_NEWS.text('codex')}`]],
+    ['claude', 'old-claude', []],
+    ['agy', 'agy:local:old-conv', []]
+  ] as const)(
+    'a %s conversation from before the butler was told how to ask the owner is told it when resumed only on Codex, and once; one started since is told nothing',
+    async (backend, oldKey, told) => {
+      news = [HOW_TO_ASK_NEWS]
+      session = { sessionIds: [oldKey], lastSessionKey: oldKey }
+      transcripts.add(oldKey)
+      choice = { backend }
+      const c = make()
+      const back = await c.open()
+      if (!back.ok) throw new Error(back.error)
+      c.onBound(back.tabId, oldKey)
+      await everyNoticeSettled()
+      expect(notices).toEqual(told)
+      c.onPtyExit(back.tabId)
+      await c.open()
+      await everyNoticeSettled()
+      expect(resumed).toEqual([oldKey, oldKey])
+      expect(notices).toEqual(told)
+
+      const newKey = `${oldKey}-new`
+      session = { sessionIds: [] }
+      const fresh = make()
+      const freshTab = await opened(fresh)
+      fresh.onBound(freshTab, newKey)
+      fresh.onPtyExit(freshTab)
+      transcripts.add(newKey)
+      await fresh.open()
+      await everyNoticeSettled()
+      expect(resumed).toEqual([oldKey, oldKey, newKey])
+      expect(notices).toEqual(told)
     }
   )
 

@@ -332,9 +332,9 @@ export class Butler {
     const factsDropped = was.facts.filter((fact) => !now.facts.includes(fact))
     const linesGone = butlerLinesGained(name, agent, now, { on: now.on, facts: was.facts })
     const untoldNews = this.d.news.filter(
-      ({ knownBy, on }) => on() && !this.session[knownBy]?.includes(key)
+      ({ knownBy, on }) => on(agent) && !this.session[knownBy]?.includes(key)
     )
-    const newsTexts = untoldNews.map(({ text }) => text())
+    const newsTexts = untoldNews.map(({ text }) => text(agent))
     const lines = butlerLinesGained(name, agent, was, now).filter(
       (line) => !newsTexts.some((text) => text.includes(line.trim()))
     )
@@ -443,6 +443,7 @@ export class Butler {
       this.launchedWith = undefined
     }
     this.forgetTab(tabId)
+    const agent = identityOf(key)!.backendId
     this.changeSession((s) => {
       const pluginsSeen =
         s.pluginsSeen?.key === key
@@ -457,7 +458,7 @@ export class Butler {
             pluginsSeen,
             ...knowing(
               s,
-              this.d.news.filter(({ on }) => on()),
+              this.d.news.filter(({ on }) => on(agent)),
               key
             )
           }

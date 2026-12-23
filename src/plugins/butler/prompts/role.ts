@@ -1,4 +1,5 @@
-import { composePrompt, fillsGained, type PromptState } from '@core/prompt'
+import { agentManifest } from '@core/agent/registry'
+import { composePrompt, fillSlots, fillsGained, type PromptState } from '@core/prompt'
 import type { BackendId } from '@shared/types'
 import type { ButlerSetting, OldConversationNews } from '../shared/types'
 import { instructionsOf } from '../shared/instructions'
@@ -14,13 +15,21 @@ const withOwnerInstructions = (role: string, instructions: string): string =>
 
 const BUTLER_NAME = 'butler-name'
 
+const questionToolOf = (agent: BackendId): Record<string, string> => ({
+  'question-tool': agentManifest(agent).questionToolName
+})
+
 export const butlerRole = (name: string, agent: BackendId, facts: readonly string[] = []): string =>
-  composePrompt('butler', { agent, values: { [BUTLER_NAME]: name }, facts })
+  composePrompt('butler', {
+    agent,
+    values: { [BUTLER_NAME]: name, ...questionToolOf(agent) },
+    facts
+  })
 
 export const butlerHelperRole = (name: string, instructions = ''): string =>
   withOwnerInstructions(
     composePrompt('butler-helper', {
-      values: { [BUTLER_NAME]: name, 'owners-ai-itself-koloft': '' }
+      values: { [BUTLER_NAME]: name, 'owners-ai-itself-koloft': '', 'butler-questions': '' }
     }),
     instructions
   )
@@ -63,10 +72,20 @@ export const linesCameNews = (lines: readonly string[]): string =>
 export const linesGoneNews = (lines: readonly string[]): string =>
   linesIn('butler-lines-gone', lines)
 
-export const GUIDE_MOVED_NEWS: OldConversationNews = {
+export const GUIDE_MOVED_NEWS = {
   knownBy: 'knowsAllItsOwnLines',
   text: () => composePrompt('butler-guide-moved'),
   on: () => true
+} satisfies OldConversationNews
+
+const howToAsk = (agent: BackendId): string =>
+  fillSlots('{{butler-questions}}', { agent, values: questionToolOf(agent) })
+
+// CODEX§17 CODEX§20
+export const HOW_TO_ASK_NEWS: OldConversationNews = {
+  knownBy: 'knowsHowToAsk',
+  text: (agent) => linesCameNews([howToAsk(agent)]),
+  on: (agent) => howToAsk(agent) !== ''
 }
 
 export const helperRoleOf = (butler: ButlerSetting): string =>

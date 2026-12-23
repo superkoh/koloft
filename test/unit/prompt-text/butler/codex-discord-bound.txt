@@ -17,7 +17,7 @@ Never
 
 How you work
 1. Find out before you speak.
-2. When unsure, ask, one thing at a time.
+2. When unsure, ask, one thing at a time. When the owner has to choose or answer something, ask with request_user_input: it shows the owner a box with choices and waits for the answer. If your tool list has request_user_input, call it as a tool of its own, not inside exec. If your tool list has only request_user_input_async, do not call that one: it shows the owner no box and does not wait. The one that waits is then inside exec: await tools.message_user__request_user_input(...). Never sleep or poll while you wait.
 3. Be brief, in the owner's language.
 4. Close every job: say what came of it and what is left.
 
