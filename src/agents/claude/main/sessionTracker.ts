@@ -2324,7 +2324,7 @@ export class SessionTracker extends EventEmitter<{
         const noteIt = (result?: ToolResultBlock, record?: TranscriptRecord): void => {
           if (shellWrites && !(result && record && neverRan(b.name, result, record))) t.liveWrites++
           if (result?.is_error === true || !fp) return
-          if (t.touched.noteToolCall(b.name, b.input, fp, at) && liveNow) t.liveWrites++
+          if (t.touched.noteToolCall(b.name, b.input, fp, at, !liveNow) && liveNow) t.liveWrites++
         }
         if (typeof b.id !== 'string') noteIt()
         else {
