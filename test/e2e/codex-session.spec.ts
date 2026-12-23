@@ -59,6 +59,7 @@ import {
 import { setupChangeFixture } from './helpers/filesFixture'
 import { expectBranchGone } from './helpers/gitFixture'
 import { koloftInSession } from './helpers/remoteTab'
+import { showRunHistory } from './helpers/cron'
 import {
   ASKS_TO_RUN_AN_MCP_TOOL,
   claudeRows,
@@ -2483,6 +2484,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
 
       await expect.poll(() => codexCalls(env).length, { timeout: 30_000 }).toBe(1)
+      await showRunHistory(dlg)
       await expect(dlg.locator('.hist-row').first()).toContainText('Done — closed itself', {
         timeout: 30_000
       })
@@ -2578,6 +2580,7 @@ test.describe('Codex sessions through the real method chooser, process transport
 
       await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
       await page.locator('.menu .mi', { hasText: 'Scheduled jobs' }).click()
+      await showRunHistory(dlg)
       await expect(dlg.locator('.hist-row').first().locator('.hist-folder')).toHaveText(
         ' · folder removed',
         { timeout: 30_000 }

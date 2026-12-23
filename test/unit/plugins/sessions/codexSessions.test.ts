@@ -717,6 +717,31 @@ describe('CodexSessions', () => {
     await expect(sessions.refreshMachineHistory('box', true)).rejects.toThrow('timed out')
   })
 
+  it('opening a remote session by its id before Koloft has read that machine’s list reads it and finds the session; a machine out of reach is said to be so, and only a machine that answered without the session makes it one that can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
+    let linkUp = false
+    deps.machine = fakeMachine({
+      run: () =>
+        linkUp
+          ? { code: 0 }
+          : { code: 255, stdout: '', stderr: 'ssh: connect to host box: timed out' }
+    })
+    mocks.request.mockImplementation(async (_method, params) => ({
+      data: params.archived ? [] : [{ id: A, cwd: '/srv/repo' }]
+    }))
+    const backend = storedBackend(
+      sessions,
+      ON_DISK,
+      { runningElsewhere: async () => false } as never,
+      () => false,
+      () => ({ ...ON_DISK, dirExists: async () => true, halfMade: async () => false })
+    )
+    const planFor = (id: string) => backend.resumePlan(codexSessionKey(id, 'box'))
+    expect(await planFor(A)).toEqual({ action: 'unavailable', reason: 'unreachable' })
+    linkUp = true
+    expect(await planFor(A)).toEqual({ action: 'direct', cwd: keyedOn('box', '/srv/repo') })
+    expect(await planFor(B)).toEqual({ action: 'unavailable', reason: 'not-found' })
+  })
+
   it('offers the welcome one folder use per thread on this Mac, leaving out archived threads and a remote machine’s', async () => {
     const C = '33333333-3333-4333-8333-333333333333'
     const D = '44444444-4444-4444-8444-444444444444'

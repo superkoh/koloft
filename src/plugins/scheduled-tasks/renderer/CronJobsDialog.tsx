@@ -812,7 +812,7 @@ export function CronJobsDialog({
 
   const renderHistory = (): JSX.Element => {
     const now = new Date()
-    const workspaces = [...new Set([wsPath, ...cron.jobs.map((j) => j.workspacePath)])]
+    const workspaces = [...new Set(cron.jobs.map((j) => j.workspacePath))]
     const ofWs = workspaces.find((ws) => ws === historyOf.wsPath)
     const inWorkspace = cron.jobs.filter((j) => !ofWs || j.workspacePath === ofWs)
     const ofJob = inWorkspace.find((j) => j.id === historyOf.jobId)

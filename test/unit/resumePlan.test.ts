@@ -92,6 +92,31 @@ describe('planResume: unbound session whose cwd WAS a claude worktree (§4 left 
     })
   })
 
+  it('rebuilds it on another machine too, where the recorded folder carries the machine’s name', async () => {
+    const repo = formatRemoteKey('devbox', REPO)
+    const tree = formatRemoteKey('devbox', WT)
+    const branchAskedIn: string[] = []
+    const plan = await planResume(
+      row({ cwd: tree, worktree: 'session-tab', host: 'ssh' }),
+      probes({
+        dirExists: (p) => p === repo,
+        branchExists: async (at) => {
+          branchAskedIn.push(at)
+          return false
+        }
+      })
+    )
+    expect(plan).toEqual({
+      action: 'rebuild',
+      worktreeName: 'session-tab',
+      worktreePath: tree,
+      branch: 'worktree-session-tab',
+      baseRef: 'head9876',
+      resumeCwd: tree
+    })
+    expect(branchAskedIn).toEqual([repo])
+  })
+
   it('stays unavailable when the repo can supply no baseline at all', async () => {
     const plan = await planResume(
       inWorktree,

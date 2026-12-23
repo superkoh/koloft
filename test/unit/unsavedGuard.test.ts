@@ -23,7 +23,7 @@ import {
   setText
 } from '../../src/renderer/src/editRegistry'
 import { useStore, type Tab } from '../../src/renderer/src/store'
-import { jobsLost } from '../../src/plugins/scheduled-tasks/renderer/state'
+import { jobsLost, setCron } from '../../src/plugins/scheduled-tasks/renderer/state'
 
 const write =
   vi.fn<
@@ -59,13 +59,38 @@ describe('removalLossNote: one sentence both removal routes read, so a removal t
     expect(removalLossNote(0, jobsLost)).toBe('')
   })
 
-  it('warns that the jobs go for good, agreeing with the count', () => {
+  it('warns that the jobs and their history go for good, agreeing with the count', () => {
     expect(removalLossNote(1, jobsLost)).toBe(
-      '1 scheduled job will be deleted. Jobs do not come back.'
+      '1 scheduled job will be deleted with all history, one-time jobs that already ran included. Jobs do not come back.'
     )
     expect(removalLossNote(2, jobsLost)).toBe(
-      '2 scheduled jobs will be deleted. Jobs do not come back.'
+      '2 scheduled jobs will be deleted with all history, one-time jobs that already ran included. Jobs do not come back.'
     )
+  })
+
+  it('counts a one-time job that already ran, so a workspace with only such jobs still asks', () => {
+    setCron({
+      jobs: [
+        {
+          id: 'ran',
+          workspacePath: '/repo/proj',
+          name: 'Once',
+          task: 'go',
+          schedule: { kind: 'once', date: '2026-09-02', at: '10:00' },
+          permission: 'same',
+          enabled: false,
+          createdAt: 0,
+          history: [
+            { dueAt: new Date(2026, 8, 2, 10, 0).getTime(), state: 'finished', sessionId: 's1' }
+          ]
+        }
+      ],
+      live: [],
+      folders: {},
+      notes: {}
+    })
+    expect(jobsLost.countIn('/repo/proj')).toBe(1)
+    expect(jobsLost.countIn('/repo/other')).toBe(0)
   })
 })
 
