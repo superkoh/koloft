@@ -82,7 +82,8 @@ if ! ca_ok; then
     exit 4
   }
 fi
-if ! have bwrap && [ "$(uname -s)" = Linux ] && { [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; }; then
+have rsync || install_pkg rsync || say "without rsync Koloft hears nothing from this machine: a koloft command Codex runs there gets no answer"
+if ! have bwrap && [ "$(uname -s)" = Linux ] && installs_with_no_question; then
   install_pkg bubblewrap || :
 fi
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] && ! grep -rqs /usr/bin/bwrap /etc/apparmor.d; then

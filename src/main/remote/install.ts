@@ -109,8 +109,11 @@ apt_update() {
   apt_updated=1
   eval "$1 apt-get update"
 }
+installs_with_no_question() { [ "$pm" = brew ] || [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; }
 install_pkg() {
-  if [ -z "$pm" ]; then say "no package manager found; please install $1 yourself"; return 1; fi
+  names="$(printf %s "$1" | sed 's/ / and /g')"
+  case "$1" in *" "*) are=are ;; *) are=is ;; esac
+  if [ -z "$pm" ]; then say "no package manager found; please install $names yourself"; return 1; fi
   case "$pm" in
     brew) cmd="brew install $1" ;;
     apt-get) cmd="apt-get install -y $1" ;;
@@ -118,24 +121,36 @@ install_pkg() {
     apk) cmd="apk add $1" ;;
   esac
   if [ "$pm" = brew ] || [ "$(id -u)" = 0 ]; then
-    say "installing $1 ($pm)"
+    say "installing $names ($pm)"
     apt_update ""
     DEBIAN_FRONTEND=noninteractive $cmd
     return $?
   fi
   if sudo -n true >/dev/null 2>&1; then
-    say "installing $1 (sudo $pm)"
+    say "installing $names (sudo $pm)"
     apt_update "sudo -n"
     sudo -n env DEBIAN_FRONTEND=noninteractive $cmd
     return $?
   fi
-  say "installing $1 needs this machine's sudo password — type it below (sudo allows three tries)"
+  if ! have sudo; then
+    say "$names $are missing, and this machine has no sudo to install with. Run this on the machine as root, then start the session again:"
+    [ "$pm" = apt-get ] && cmd="apt-get update && $cmd"
+    printf '  %s\\n' "$cmd"
+    return 1
+  fi
+  say "installing $names needs this machine's sudo password — type it below (sudo allows three tries)"
   sudo_p="sudo -p '[Koloft] sudo password for %u: '"
   apt_update "$sudo_p"
   if eval "$sudo_p env DEBIAN_FRONTEND=noninteractive $cmd"; then return 0; fi
-  say "$1 is missing and installing it needs your password. Run this on the machine, then start the session again:"
+  say "$names $are missing, and installing needs your password. Run this on the machine, then start the session again:"
   printf '  sudo %s\\n' "$cmd"
   return 1
+}
+have_a_fetcher() {
+  have curl || have wget || { installs_with_no_question && install_pkg curl; } || {
+    say "no curl or wget on this machine to download $1 with: $2"
+    return 1
+  }
 }`
 
 export const installNode = (
@@ -170,7 +185,7 @@ install_node() {
 }
 node_runs() { "$HOME/.koloft/node/bin/node" -v >/dev/null 2>&1; }
 no_build_runs="$HOME/.koloft/node-$NODE_VERSION.no-build-runs"
-if ! node_ok && [ ! -f "$no_build_runs" ]; then
+if ! node_ok && [ ! -f "$no_build_runs" ] && have_a_fetcher node "${without}"; then
   say "installing node $NODE_VERSION for ${forWhat} (about 30 MB, once)"
   if ! node_platform || ! install_node "https://nodejs.org/dist/v$NODE_VERSION" "node-v$NODE_VERSION-$os-$arch"; then
     rm -rf "$HOME/.koloft/node.tmp.$$"; say "node could not be installed: ${without}"
@@ -187,6 +202,7 @@ if ! node_ok && [ ! -f "$no_build_runs" ]; then
   fi
 fi`
 
+const NO_GH = 'sessions on this machine have no gh'
 const GH_TRIES_AGAIN_AFTER_MINUTES = 24 * 60
 
 // PLATFORM§44
@@ -207,12 +223,11 @@ install_gh() {
   rm -rf "$tmp"
 }
 gh_failed="$HOME/.koloft/gh-$GH_VERSION.failed"
-if ! have gh && [ -z "$(find "$gh_failed" -mmin -${GH_TRIES_AGAIN_AFTER_MINUTES} 2>/dev/null)" ]; then
-  have curl || have wget || { { [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; } && install_pkg curl; } || :
+if ! have gh && [ -z "$(find "$gh_failed" -mmin -${GH_TRIES_AGAIN_AFTER_MINUTES} 2>/dev/null)" ] && have_a_fetcher gh "${NO_GH}"; then
   say "installing gh $GH_VERSION, the GitHub CLI (about 40 MB, once)"
   gh_platform && install_gh || {
     rm -rf "$HOME/.koloft/gh.tmp.$$"; : > "$gh_failed"
-    say "gh could not be installed: sessions on this machine have no gh (Koloft tries again in a day)"
+    say "gh could not be installed: ${NO_GH} (Koloft tries again in a day)"
   }
 fi`
 
@@ -242,6 +257,10 @@ ${ensures.map((ensure) => `${ensure.functions}\n`).join('')}official_install() {
 case "$program" in
 ${[...named, ...takenWithNoWord].map(caseArm).join('')}esac
 
+needed=
+for tool in tmux rsync; do have "$tool" || needed="\${needed:+$needed }$tool"; done
+[ -z "$needed" ] || install_pkg "$needed" || exit 4
+
 ${installNode(
   'the statusline',
   'this machine gets no statusline',
@@ -249,9 +268,6 @@ ${installNode(
 )}
 
 ${INSTALL_GH}
-
-have tmux || install_pkg tmux || exit 4
-have rsync || install_pkg rsync || exit 4
 exit 0
 `
 }
