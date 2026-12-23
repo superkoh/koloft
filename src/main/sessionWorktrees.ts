@@ -5,6 +5,7 @@ import { promisify } from 'util'
 import { barePath } from '@shared/remoteKey'
 import { SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { gitIgnoredAmong } from './gitIgnored'
+import { GIT_TIMEOUT_MS } from './gitStatus'
 import { GIT_STEP_TIMEOUT_MS } from './gitSteps'
 import type { Machine } from './host/machine'
 import { realpathSafe } from './projectInfo'
@@ -78,7 +79,7 @@ export async function isAHalfMadeWorktree(
 ): Promise<boolean> {
   const tree = barePath(worktreePath)
   if (!machine) return dirExistsSync(tree) && isNoWorktree(tree)
-  const r = await machine.sh(IS_A_HALF_MADE_WORKTREE_SH, [tree])
+  const r = await machine.sh(IS_A_HALF_MADE_WORKTREE_SH, [tree], { timeoutMs: GIT_TIMEOUT_MS })
   if (sshLinkBroke(r) && !needsSignIn(r)) throw new MachineOutOfReach()
   return r.code === 0
 }
@@ -179,6 +180,7 @@ elif said=$(git -C "$root" worktree add "$tree" "$@" 2>&1); then
   printf '${MADE}\\n%s' "$(copy_the_includes "$root" "$tree" 2>&1)"
 else drop_what_the_stopped_add_left; printf '${FAILED}\\n%s' "$said"; fi`
 const CHECKOUT_OF_A_HUGE_REPO_FITS_IN_MS = 5 * GIT_STEP_TIMEOUT_MS
+const COPY_OF_HUGE_INCLUDES_FITS_IN_MS = 5 * GIT_STEP_TIMEOUT_MS
 
 const THIS_MAC: ScriptRunner = {
   runScript: (script, args, timeoutMs) =>
@@ -204,7 +206,7 @@ export async function makeOrRefillWorktree(
       on.rebuild ? '1' : '',
       machine ? '1' : ''
     ],
-    CHECKOUT_OF_A_HUGE_REPO_FITS_IN_MS
+    CHECKOUT_OF_A_HUGE_REPO_FITS_IN_MS + (machine ? COPY_OF_HUGE_INCLUDES_FITS_IN_MS : 0)
   )
   if (answer === null) throw new Error('No answer came back while the worktree was being made')
   const [outcome, ...rest] = answer.split('\n')
