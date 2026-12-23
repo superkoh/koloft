@@ -644,6 +644,8 @@ interface Tracked {
   teammateActiveMs: number
   lastBgActivityTs: number
   lastMainActivityTs: number
+  lastTalkAt: number
+  lastStopAt?: number
   bindMs: number
   resetMs: number
   reported: ReportedTask[]
@@ -786,6 +788,7 @@ export class SessionTracker extends EventEmitter<{
       teammateActiveMs: 0,
       lastBgActivityTs: 0,
       lastMainActivityTs: 0,
+      lastTalkAt: 0,
       bindMs: Date.now(),
       resetMs: Date.now(),
       reported: [],
@@ -834,6 +837,11 @@ export class SessionTracker extends EventEmitter<{
       t.info.updatedAt = Date.now()
       this.updateSoon()
     }
+  }
+
+  noteWhenItStopped(tabId: string, atSeconds: unknown): void {
+    const t = this.tracked.get(tabId)
+    if (t && typeof atSeconds === 'number') t.lastStopAt = atSeconds * 1000
   }
 
   receive(tabId: string, event: SessionEvent): void {
@@ -2019,9 +2027,18 @@ export class SessionTracker extends EventEmitter<{
     const linesOfATurnItsStopEnded =
       aStopHadComeBeforeTheseLines && (!t.turns.open() || this.aStopCameBeforeItsLines(t))
     if (sawInterrupt) await this.interruptTurn(t)
-    else if (caughtUpBeforeTheseLines && !linesOfATurnItsStopEnded)
+    else if (
+      caughtUpBeforeTheseLines &&
+      !linesOfATurnItsStopEnded &&
+      !this.isFromBeforeItsLastStop(t, t.lastTalkAt)
+    )
       this.resumeWorkingIfStale(t, sawUserPrompt, sawAssistant)
     return true
+  }
+
+  // CC§2
+  private isFromBeforeItsLastStop(t: Tracked, at: number): boolean {
+    return t.lastStopAt !== undefined && at <= t.lastStopAt + RESUME_AFTER_STOP_MS
   }
 
   private aStopCameBeforeItsLines(t: Tracked): boolean {
@@ -2291,7 +2308,8 @@ export class SessionTracker extends EventEmitter<{
         activity = 'user'
         if (
           (t.caughtUp || (isFinite(recTs) && recTs >= t.resetMs)) &&
-          this.runtime.isHeldByBackground(t.info.tabId)
+          this.runtime.isHeldByBackground(t.info.tabId) &&
+          !this.isFromBeforeItsLastStop(t, recordTime(obj))
         ) {
           this.applyStatus(t, 'working')
         }
@@ -2334,6 +2352,7 @@ export class SessionTracker extends EventEmitter<{
         }
       }
     }
+    if (activity) t.lastTalkAt = recordTime(obj)
     return activity
   }
 

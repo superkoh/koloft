@@ -1113,6 +1113,17 @@ Unless a bullet below says more, it is inferred, not checked.
   blocks and PreToolUse/PostToolUse hooks) had the record there at the hook's start in
   22 of 22 turns, so the stand-in does not reach this late write. 2.1.352 sends a
   PostToolUse hook's `additionalContext` to the model as a message of role `system`.
+- **Every `user` and `assistant` record has a `timestamp`, and the Stop hook runs after the
+  last one's, by the same machine's clock.** 2026-12-23, CC 2.1.357, macOS, `claude -p`, a
+  scratch `HOME`, a stand-in Messages API, a Stop hook writing its own clock, 8 turns
+  (text and a Bash call, then text): all 40 `user` and `assistant` records had one, and
+  the hook's clock read 0.05-0.18 s past the turn's last. `date +%s`, whole seconds, read
+  up to 0.75 s before it. One interactive session with the real model on the same version:
+  54 `user` and 69 `assistant` records, all with one. So whether a late-copied line is
+  from before a Stop can be told from the two times, whatever order the files arrive in.
+  Koloft dependents: `at` on the status log's lines (`HOOK_SCRIPT` in
+  `src/agents/claude/main/claudeHooks.ts`) and `isFromBeforeItsLastStop` in
+  `src/agents/claude/main/sessionTracker.ts`.
 - **A reply that ends in an `AskUserQuestion` can stay off the jsonl until the question
   closes.** The screen shows the reply and the question, but the message's `assistant`
   records (its `thinking`, its `text` and the `AskUserQuestion` call) are not in the file;

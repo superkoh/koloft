@@ -326,9 +326,30 @@ esac
   it('Stop writes a run-state report to <tab>.status.jsonl', () => {
     fire('tabH', 'stop', { hook_event_name: 'Stop' })
     expect(readStatusLog('tabH')).toEqual([
-      { tabId: 'tabH', event: 'stop', message: '', sessionId: '', tmux: '' }
+      {
+        tabId: 'tabH',
+        event: 'stop',
+        message: '',
+        sessionId: '',
+        tmux: '',
+        at: expect.any(Number)
+      }
     ])
   })
+
+  // CC§2
+  it.each(['prompt', 'stop', 'stop-failed', 'notify'])(
+    'a %s report says when it was written, in whole seconds by the clock of the machine the hook ran on',
+    (event) => {
+      const before = Math.floor(Date.now() / 1000)
+      fire('tabAt', event, { session_id: 'sess-abc', message: 'x', background_tasks: [] })
+      const after = Math.floor(Date.now() / 1000)
+      const at = readStatusLog('tabAt')[0].at as unknown
+      expect(at).toSatisfy(Number.isInteger)
+      expect(at).toBeGreaterThanOrEqual(before)
+      expect(at).toBeLessThanOrEqual(after)
+    }
+  )
 
   // CC§11 CC§13
   describe('sessions messaging each other with SendMessage', () => {
