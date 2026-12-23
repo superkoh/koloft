@@ -230,6 +230,12 @@ describe('getting a slowed tab back to full speed', () => {
     expect(ways).toEqual(['-B 11'])
   })
 
+  it('tools slowed by a Koloft that has gone are lifted by the next one that takes their tabs back, which never slowed them itself', async () => {
+    const { guard, ways } = setup(TWO_TABS_EACH_RUNNING_A_TOOL())
+    guard.liftWhatRanOnWithoutKoloft(['away'])
+    await vi.waitFor(() => expect(ways).toEqual(['-B 11']))
+  })
+
   it('a slowed tab that comes on screen is lifted at once, without waiting for the next look', async () => {
     const { guard, ways, world, critical } = setup(TWO_TABS_EACH_RUNNING_A_TOOL())
     await critical()

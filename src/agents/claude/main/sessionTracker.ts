@@ -15,6 +15,7 @@ import {
   type TurnInOrder
 } from '@shared/turns'
 import { encodeCwd } from '@shared/cwdKey'
+import { isCronEffort } from '@shared/efforts'
 import { shortModelName } from '@shared/modelNames'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
@@ -45,7 +46,8 @@ import { REMOTE_CLAUDE_PROJECTS } from './claudeMirror'
 import type { RemoteTab } from '../../../main/host/host'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
-import { pickAfterCommand } from './claudeOwnPick'
+import { levelNamedBy, levelSetLast, modelAfterCommand, type LevelSet } from './claudeOwnPick'
+import { MAY_TELL_THE_MODEL } from './transcriptModelPatterns'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import { withoutHandover } from './handoverCut'
 import { messageText, thinkingIsWrittenToTheOwner } from './messageText'
@@ -515,9 +517,6 @@ export async function transcriptTurnsInOrder(file: string, n: number): Promise<T
   return (await readBack(file, n))?.inOrder ?? []
 }
 
-export const modelThatAnswered = (line: string): string | undefined =>
-  line.includes('"assistant"') ? modelThatWrote(parseRecord(line)) : undefined
-
 function modelThatWrote(obj: TranscriptRecord | null): string | undefined {
   const model = obj?.type === 'assistant' && obj.isSidechain !== true && obj.message?.model
   return typeof model === 'string' && model !== '<synthetic>' ? model : undefined
@@ -527,13 +526,48 @@ const ranOnTheFamily = (family: string, model: string | undefined): boolean =>
   !!model && shortModelName(agent.id, model) === shortModelName(agent.id, family)
 
 // CC§3
-export function lastModelThatAnswered(file: string): Promise<string | undefined> {
-  return readFromTheEnd(file, (lines) => {
+const modelToldToTheAgent = (obj: TranscriptRecord | null): string | undefined =>
+  obj?.attachment?.type === 'model' ? obj.attachment.identity?.modelId : undefined
+
+export const modelNamedIn = (obj: TranscriptRecord | null): string | undefined =>
+  modelThatWrote(obj) ?? modelToldToTheAgent(obj)
+
+const MAY_TELL = new RegExp(MAY_TELL_THE_MODEL)
+const HOLDS_A_TOOL_RESULT = '"type":"tool_result"'
+const IS_A_REPLY = '"type":"assistant"'
+
+// CC§3
+const aSkillNamesTheModelOfItsTurn = (obj: TranscriptRecord): boolean =>
+  obj.attachment?.type === 'command_permissions' && !!obj.attachment.model
+
+// CC§3 CC§13
+const opensATurn = (obj: TranscriptRecord): boolean =>
+  aMainThreadUserRecordThatIsNoToolResult(obj) &&
+  !compactionSummary(obj) &&
+  (!obj.isMeta || !!obj.turnOrigin)
+
+// CC§3
+export function modelOutsideSkillTurns(file: string): Promise<string | undefined> {
+  return readFromTheEnd(file, (lines, wholeFile) => {
+    let model: string | undefined
+    let beforeTheSkillInItsTurn = false
     for (let i = lines.length - 1; i >= 0; i--) {
-      const model = modelThatAnswered(lines[i]!)
-      if (model) return model
+      const line = lines[i]!
+      if (!MAY_TELL.test(line) || line.includes(HOLDS_A_TOOL_RESULT)) continue
+      if (model && line.includes(IS_A_REPLY)) continue
+      const obj = parseRecord(line)
+      if (!obj || obj.isSidechain === true) continue
+      if (aSkillNamesTheModelOfItsTurn(obj)) {
+        model = undefined
+        beforeTheSkillInItsTurn = true
+      } else if (opensATurn(obj)) {
+        if (model) return model
+        beforeTheSkillInItsTurn = false
+      } else {
+        model ??= beforeTheSkillInItsTurn ? modelNamedIn(obj) : modelThatWrote(obj)
+      }
     }
-    return undefined
+    return wholeFile ? model : undefined
   })
 }
 
@@ -624,6 +658,8 @@ interface Tracked {
   toolShellsOnMachine?: string[]
   machineAnsweredAt: number
   lastInterruptTs: number
+  levelsShown: LevelSet[]
+  levelTyped?: LevelSet
   rootPinAwaitingCatchup: boolean
   turns: TurnLog
   replyDone: boolean
@@ -648,6 +684,7 @@ interface Tracked {
   lastWorktreeStateInBatch?: string
   landTimer?: ReturnType<typeof setTimeout>
   remote?: RemoteTab
+  ranWithoutKoloft?: true
   subagentTimer?: ReturnType<typeof setInterval>
 }
 
@@ -761,6 +798,7 @@ export class SessionTracker extends EventEmitter<{
       procsAt: 0,
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
+      levelsShown: [],
       rootPinAwaitingCatchup: false,
       turns: new TurnLog(),
       replyDone: false,
@@ -777,6 +815,11 @@ export class SessionTracker extends EventEmitter<{
     this.updateSoon()
     // ADR-0025
     if (!remote) this.resolveWorktree(t)
+  }
+
+  itRanWithoutKoloft(tabId: string): void {
+    const t = this.tracked.get(tabId)
+    if (t) t.ranWithoutKoloft = true
   }
 
   setAlive(tabId: string, alive: boolean): void {
@@ -1420,14 +1463,33 @@ export class SessionTracker extends EventEmitter<{
     this.updateSoon()
   }
 
-  private followOwnPick(t: Tracked, obj: TranscriptRecord, printed: string | undefined): void {
+  private followOwnPick(
+    t: Tracked,
+    obj: TranscriptRecord,
+    printed: string | undefined,
+    live: boolean
+  ): void {
     const before = t.info.ownPick
-    const now = printed
-      ? pickAfterCommand(printed, before)
-      : before?.model && ranOnTheFamily(before.model, modelThatWrote(obj))
-        ? { ...before, model: undefined }
-        : before
+    let now = before
+    if (live && printed) now = modelAfterCommand(printed, before)
+    else if (live && before?.model && ranOnTheFamily(before.model, modelThatWrote(obj)))
+      now = { ...before, model: undefined }
+    const typed = printed && levelNamedBy(printed)
+    if (typed) {
+      t.levelTyped = { ...typed, atMs: recordTime(obj) }
+      if (live || t.levelsShown.length)
+        now = { ...now, effort: levelSetLast(t.levelsShown, t.levelTyped)?.effort }
+    }
     if (now && now !== before) this.setOwnPick(t.info.tabId, now)
+  }
+
+  // CC§3
+  noteLevelChanged(tabId: string, { level, at }: { level?: unknown; at?: unknown }): void {
+    const t = this.tracked.get(tabId)
+    if (!t || !isCronEffort(level) || typeof at !== 'number') return
+    t.levelsShown.push({ effort: level, atMs: at * 1000 })
+    const effort = levelSetLast(t.levelsShown, t.levelTyped)?.effort
+    this.setOwnPick(tabId, { ...t.info.ownPick, effort })
   }
 
   movePick(from: string, to: string): void {
@@ -1707,7 +1769,12 @@ export class SessionTracker extends EventEmitter<{
 
   private bind(t: Tracked, file: string, fresh = false): void {
     this.watchTranscript(t, file)
-    t.info.sessionId = path.basename(file, '.jsonl')
+    const sessionId = path.basename(file, '.jsonl')
+    if (t.info.sessionId && t.info.sessionId !== sessionId) {
+      t.levelsShown = []
+      t.levelTyped = undefined
+    }
+    t.info.sessionId = sessionId
     if (t.landTimer) clearTimeout(t.landTimer)
     t.landTimer = undefined
     t.info.relocated = undefined
@@ -1933,7 +2000,7 @@ export class SessionTracker extends EventEmitter<{
       if (history && history.at < t.bindMs && !(t.remote && t.fresh)) {
         t.turns.end(history)
         t.historyTurnAwaitsItsStop = t.promptedSinceBind
-        if (t.remote && history !== t.historyTurnEnded) {
+        if ((t.remote || t.ranWithoutKoloft) && history !== t.historyTurnEnded) {
           t.openAtTheCatchUpAndEndedAsHistory = history
           t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = true
         }
@@ -2195,8 +2262,8 @@ export class SessionTracker extends EventEmitter<{
     }
     this.ingestTaskNotification(t, obj)
     const live = t.caughtUp || t.fresh || recTs >= t.bindMs
-    const output = live ? commandOutputOf(obj) : null
-    if (live) this.followOwnPick(t, obj, output?.text)
+    const output = commandOutputOf(obj)
+    this.followOwnPick(t, obj, output?.text, live)
     if (output && t.caughtUp) this.emit('command-output', { tabId: t.info.tabId, ...output })
     if (obj.type === 'user' && !obj.isMeta && !compactionSummary(obj)) {
       const c = obj.message?.content

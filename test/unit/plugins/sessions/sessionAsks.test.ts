@@ -1171,6 +1171,25 @@ describe('Claude Code: an ask its hook holds for an answer from Discord', () => 
     }
   })
 
+  // ADR-0062
+  it('the ask of a tab that ran on without Koloft is open again, though files beside it are half written or went away as Koloft came to read them', () => {
+    const wentAway = (file: string): void => fs.symlinkSync(path.join(dir, 'gone'), file)
+    const halfWritten = (file: string): void => fs.writeFileSync(file, '{"tool_name"')
+    for (const [cannotBeRead, its, beside] of [
+      [wentAway, LIVE_HOOK, NEXT_LIVE_HOOK],
+      [halfWritten, NEXT_LIVE_HOOK, LIVE_HOOK]
+    ] as const) {
+      cannotBeRead(hookFile('here', 'ask', beside))
+      const { claude } = heldAsks()
+      claude.takeBack('here')
+      expect(claude.askNow('here')).toBeUndefined()
+      drop(hookFile('here', 'ask', its), QUESTION)
+      claude.takeBack('here')
+      expect(claude.askNow('here')).toBeDefined()
+      for (const hook of [its, beside]) fs.rmSync(hookFile('here', 'ask', hook))
+    }
+  })
+
   // PLATFORM§28
   it('an ask file read again by the sweep is never a new ask: one answered while its hook has not yet removed its file is not asked again, and does not push aside the next ask of the same tab', async () => {
     const { claude, asked } = heldAsks()

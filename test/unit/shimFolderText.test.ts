@@ -16,12 +16,14 @@ vi.mock('electron', async () => {
 
 import { app } from 'electron'
 import type { ShimPaths } from '../../src/main/shim'
+import { followTerminalHosts } from '../../src/main/leftovers'
 import {
   CANNOT_WRITE_THE_REQUEST,
   everyAgentsShimScripts,
   setupShimAsKoloftDoes as setupShim,
   startToolShimAsKoloftDoes as startToolShim
 } from './helpers/agentShims'
+import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import type { ToolShim } from '../../src/main/agentServices'
 import { knowPluginStates } from '../../src/core/switches'
 
@@ -31,6 +33,7 @@ const BUTLER_FOLDER = '/fixture/butler-folder'
 const PLAYWRIGHT_BIN = '/fixture/playwright-bin'
 const GIT_BIN = '/fixture/git-bin'
 const GH_WRAPPER = '/fixture/shim/gh'
+const HOLDER_FILE = '/fixture/the-koloft-there-is'
 const USER_ZDOTDIR = '/fixture/users-zdotdir'
 const TAB = 'tab-pinned'
 const ACCOUNT_TOKEN_KOLOFT_HANDS_OVER = 'secret-koloft-hands-over'
@@ -118,6 +121,7 @@ exit 44
 `
 
 beforeAll(() => {
+  followTerminalHosts({ own: () => undefined, all: () => [], holderFile: () => HOLDER_FILE })
   shared = setupShim(GIT_REQUEST_DIR, BUTLER_FOLDER, everyAgentsShimScripts())
   scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-shim-folder-runs-')))
   fakeBin = path.join(scratch, 'bin')
@@ -319,7 +323,12 @@ async function runShim(run: Run): Promise<string> {
     KOLOFT_FAKE_DIR: dir,
     KOLOFT_TAB_ID: TAB,
     KOLOFT_SESSION_DIR: sessions,
-    ...(run.inATab === false ? {} : { KOLOFT_PICK_DIR: pickDir, KOLOFT_PID: String(process.pid) }),
+    ...(run.inATab === false
+      ? {}
+      : {
+          KOLOFT_PICK_DIR: pickDir,
+          KOLOFT_PID_FILE: fileNamingTheRunningKoloft(scratch, process.pid)
+        }),
     ...run.env
   }
   let asked: string | undefined

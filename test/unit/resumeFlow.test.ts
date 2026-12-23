@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ResumePlan } from '@shared/types'
+import { UNREACHABLE_NOTICE, type ResumePlan } from '@shared/types'
 import { BACKEND_LABEL, SESSION_BACKENDS } from '@shared/sessionBackend'
 import {
   existingRequest,
@@ -13,8 +13,7 @@ import {
   resumeInFlight,
   resumeSession,
   runResume,
-  UNAVAILABLE_NOTICE,
-  UNREACHABLE_NOTICE
+  UNAVAILABLE_NOTICE
 } from '../../src/renderer/src/resumeFlow'
 import { resumeFailureMessage } from '../../src/renderer/src/agentUi'
 import { useStore } from '../../src/renderer/src/store'

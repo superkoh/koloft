@@ -1819,6 +1819,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   value was in `ps -A -ww -o args=` for agy's own user, `nobody` and the second user alike
   (2 lines: agy and the `expect` that started it). Not probed on macOS: whether a model
   command or a hook gets the variable.
+- **A client that went away can come back to a running agy on macOS.** agy 1.6.1 in a pty
+  whose owner outlived the client, a fake Gemini server, a macOS 27.2 tart VM, 2026-12-21:
+  the port (`lsof`) and token (`ps eww`) were found again and unchanged, in each of four states
+  (turn done, turn working, waiting for approval, waiting for an answer); the approval and the
+  answer given after coming back took effect, and the next message was answered.
 - **A Koloft remote tab on macOS, in tmux, with the token in the environment** (agy 1.5.24
   as above, tmux 3.8 built from source, the same VM, the tab package Koloft's own code
   wrote run as `tmux -L koloft new-session -d -s <name> 'sh <tab>.sh run'`, a fake Gemini
@@ -2360,6 +2365,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   as no Helium or Sonnet session was run: that a Helium call is recorded as
   `gemini-helium`, alone or with an ending the other Gemini models have had (an effort,
   `-tiered`, `-d`), and a Sonnet one as `claude-sonnet-5-5-<effort>`.
+- **3.8 and 3.6 Flash cost twice as much from 2027-01-01, in no named time zone**
+  (2026-12-22, the same price page read again, Standard paid tier, USD per 1M tokens, input
+  / cached input / output). Both rows still read 0.75 / 0.075 / 3.75 "through December 31,
+  2026" and 1.50 / 0.15 / 7.50 "starting January 1, 2027". The page does not say in which
+  time zone the day starts.
 
 ## §22 Errors and retries
 

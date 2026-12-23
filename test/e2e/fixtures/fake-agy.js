@@ -1079,7 +1079,7 @@ async function modelCall(turn, response = {}) {
     systemMessages: c.systemMessages,
     ephemeralMessages: ephemeral
   })
-  if (!printMode) await pause(turnDelayMs())
+  if (!printMode) await pause(turn.modelAnswersAfterMs ?? turnDelayMs())
   fireHook('PostInvocation', c.id, meta)
   turn.invocation++
   return writeStep(c, {
@@ -1827,7 +1827,7 @@ async function planScenario(turn) {
   say('1 artifact · /artifact to review')
 }
 async function busyScenario(turn) {
-  await pause(Number(readSentinel('fake-agy-busy-ms', '30000')))
+  turn.modelAnswersAfterMs = Number(readSentinel('fake-agy-busy-ms', '30000'))
   return finishTurn(turn, 'Done being busy')
 }
 async function compactScenario(turn) {

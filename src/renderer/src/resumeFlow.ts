@@ -1,5 +1,5 @@
 import { isSessionKind, resumeFailureMessage, type SessionBackend } from './agentUi'
-import type { ResumePlan, SessionResumeRequest } from '@shared/types'
+import { UNREACHABLE_NOTICE, type ResumePlan, type SessionResumeRequest } from '@shared/types'
 import { basename } from '@shared/preview'
 import { notLoadedLine } from '@shared/sessionBackend'
 import { markRestoreLaunch, useStore, type Tab } from './store'
@@ -26,8 +26,6 @@ export type ResumeStep =
   | { kind: 'notice'; message: string }
 
 export const UNAVAILABLE_NOTICE = "This session's directory no longer exists — transcript only."
-export const UNREACHABLE_NOTICE =
-  "This session's machine cannot be reached — try again once it is back."
 export function stillRunningNotice(backend: SessionBackend): string {
   return `This session is still running in another ${backend} process — resuming it would start a second copy.`
 }

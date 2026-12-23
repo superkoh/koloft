@@ -16,6 +16,7 @@ export const CH = {
     processTitle: 'terminal:processTitle',
     cwd: 'terminal:cwd',
     spawned: 'terminal:spawned',
+    shellBack: 'terminal:shell-back',
     screen: 'terminal:screen',
     screenDone: 'terminal:screen-done',
     unexpectedExit: 'terminal:unexpected-exit'
@@ -27,6 +28,7 @@ export const CH = {
     quitApproved: 'app:quit-approved',
     quitHeld: 'app:quit-held',
     quitDeclined: 'app:quit-declined',
+    openLoginItems: 'app:open-login-items',
     version: 'app:version'
   },
   tabs: {
