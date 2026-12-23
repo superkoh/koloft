@@ -839,7 +839,7 @@ export class MachineCodexUpstream implements CodexUpstream {
       this.connectAfterAWhile()
     }
     ws.on('close', () => {
-      if (child.exitCode !== null) return gone(child.exitCode)
+      if (lost || child.exitCode !== null) return gone(child.exitCode)
       if (this.ws === ws) this.ws = undefined
       this.queue ??= []
       this.connecting = true
