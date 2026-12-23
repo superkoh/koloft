@@ -632,8 +632,8 @@ export class CodexObservation {
         const running = (Array.isArray(turns) ? turns.map(record) : []).find(
           (t) => t.status === 'inProgress' && typeof t.id === 'string'
         )
-        if (running && record(thread.status).type === 'active')
-          this.liveTurns.add(String(running.id))
+        const runningId = running ? String(running.id) : this.leftRunning?.turns.of(thread.id)
+        if (runningId && record(thread.status).type === 'active') this.liveTurns.add(runningId)
       }
       this.status(thread.status)
       if (!reopened || endedWhileTheScreenWasAway)

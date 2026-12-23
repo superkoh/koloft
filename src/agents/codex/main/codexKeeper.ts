@@ -176,7 +176,10 @@ async function look() {
 
 async function main() {
   connect()
-  setInterval(() => send({ id: 'k-s-loaded', method: 'thread/loaded/list', params: {} }), ${SUBSCRIBES_EVERY_MS})
+  setInterval(() => {
+    if (!koloftIsHere()) return send({ id: 'k-s-loaded', method: 'thread/loaded/list', params: {} })
+    if (subscribed.size) socket?.destroy()
+  }, ${SUBSCRIBES_EVERY_MS})
   for (;;) {
     await wait(${LOOK_MS})
     if (!alive(server)) process.exit(0)

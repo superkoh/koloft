@@ -280,6 +280,8 @@ export function codexTabScript(s: CodexTabSpec): string {
 M="${remoteMachineDir(s.machineName)}"
 ${REMOTE_ENV_LINES}
 ${sourceTabPass(s.tabId)}
+S="${serversDir(s.instance)}/${s.serverKey}"
+[ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null && exit 0
 sh "$M/${ENSURE_CODEX_FILE}" ${shq(s.version)} || exit $?
 ${CODEX_FIRST_ON_PATH}
 H="${REMOTE_CODEX_HOME}"
@@ -288,9 +290,7 @@ ${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}
 ${READ_THE_OWNERS_OWN_CODEX_FILES}
 ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
-${trustLines(s.trust, s.hookTrust)}S="${serversDir(s.instance)}/${s.serverKey}"
-[ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null && exit 0
-rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.serverKey}${SHELL_WROTE_SUFFIX}"
+${trustLines(s.trust, s.hookTrust)}rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.serverKey}${SHELL_WROTE_SUFFIX}"
 ${ownerWords}${loginPathToo}
 (
 ${exports}  CODEX_HOME="$H"; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export CODEX_HOME PATH
@@ -454,13 +454,15 @@ export interface MachineLogin {
   refreshed(stale: string | undefined): Promise<LoginParams>
 }
 
+export type ServerStartedAgain = 'started' | 'failed' | 'machine-unreached'
+
 export interface MachineUpstreamOptions {
   connect(): ChildProcessWithoutNullStreams
   login: MachineLogin
   macCwd: string
   machineCwd(): string
   stopServer(): Promise<void>
-  startServerAgain(): Promise<boolean>
+  startServerAgain(): Promise<ServerStartedAgain>
   maxFrameBytes: number
   report(error: Error): void
 }
@@ -742,6 +744,12 @@ export class MachineCodexUpstream implements CodexUpstream {
     }
   }
 
+  private connectAfterAWhile(): void {
+    const wait = this.retryMs
+    this.retryMs = Math.min(this.retryMs * 2, RECONNECT_LONGEST_MS)
+    setTimeout(() => this.connect(), wait).unref?.()
+  }
+
   private connect(): void {
     if (this.connecting || this.ws || this.stopping) return
     this.connecting = true
@@ -772,13 +780,17 @@ export class MachineCodexUpstream implements CodexUpstream {
       opened = true
       this.ws = ws
       this.everOpened = true
-      this.startedAgain = false
       this.connecting = false
       this.retryMs = RECONNECT_FIRST_MS
       const join = this.tuiJoined ? this.rejoin() : Promise.resolve().then(() => this.release())
-      void join.catch((error) => {
-        if (this.ws === ws) this.failure(asError(error))
-      })
+      void join.then(
+        () => {
+          this.startedAgain = false
+        },
+        (error) => {
+          if (this.ws === ws) this.failure(asError(error))
+        }
+      )
     })
     ws.on('message', (data) => this.received(data as Buffer))
     ws.on('error', () => {})
@@ -799,13 +811,21 @@ export class MachineCodexUpstream implements CodexUpstream {
       // ADR-0039
       if (!opened && machineAnswered && this.everOpened && !this.startedAgain) {
         this.startedAgain = true
+        this.connecting = true
         void this.o.startServerAgain().then(
           (started) => {
+            this.connecting = false
             if (this.stopping) return
-            if (started) this.connect()
-            else this.failure(new Error('Codex on the machine is no longer running'))
+            if (started === 'started') return this.connect()
+            if (started === 'failed')
+              return this.failure(new Error('Codex on the machine is no longer running'))
+            this.startedAgain = false
+            this.connectAfterAWhile()
           },
-          (error) => this.failure(asError(error))
+          (error) => {
+            this.connecting = false
+            this.failure(asError(error))
+          }
         )
         return
       }
@@ -816,13 +836,14 @@ export class MachineCodexUpstream implements CodexUpstream {
         )
         return
       }
-      const wait = this.retryMs
-      this.retryMs = Math.min(this.retryMs * 2, RECONNECT_LONGEST_MS)
-      setTimeout(() => this.connect(), wait).unref?.()
+      this.connectAfterAWhile()
     }
     ws.on('close', () => {
-      if (child.exitCode !== null) gone(child.exitCode)
-      else setTimeout(() => gone(child.exitCode), AN_ENDED_LINE_EXITS_WITHIN_MS).unref?.()
+      if (child.exitCode !== null) return gone(child.exitCode)
+      if (this.ws === ws) this.ws = undefined
+      this.queue ??= []
+      this.connecting = true
+      setTimeout(() => gone(child.exitCode), AN_ENDED_LINE_EXITS_WITHIN_MS).unref?.()
     })
     child.on('exit', (code) => gone(code))
     child.on('error', (error) => {

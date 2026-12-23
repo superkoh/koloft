@@ -29,7 +29,7 @@ export function dropPass(tabId: string): void {
 
 // ADR-0039 ADR-0052
 export function letSpeakFor(earlierTabId: string, pass: string, tabId: string): void {
-  if (passes.has(earlierTabId)) return
+  if (passes.has(earlierTabId) && !joinedBy.has(earlierTabId)) return
   passes.set(earlierTabId, pass)
   joinedBy.set(earlierTabId, tabId)
 }

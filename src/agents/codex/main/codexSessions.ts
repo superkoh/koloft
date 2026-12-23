@@ -19,7 +19,11 @@ import { MAX_READ_TURNS, type Turn, type TurnInOrder, type TurnLog } from '@shar
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { record } from '@core/unknownValue'
 import { sleep } from '@core/sleep'
-import type { TabTakenBack } from '@core/agent/sessionBackends'
+import {
+  A_QUIT_ENDS_EVERYTHING,
+  type TabTakenBack,
+  type WhatAQuitEndsToo
+} from '@core/agent/sessionBackends'
 import type { OpenShim } from '../../../main/openShimScript'
 import {
   listeningToItsThread,
@@ -1035,10 +1039,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return false
   }
 
-  async stopAll(whatOutlivesKoloftToo = true, deadlineMs?: number): Promise<void> {
-    this.machineServersOutliveKoloft = !whatOutlivesKoloftToo
+  async stopAll(
+    endsToo: WhatAQuitEndsToo = A_QUIT_ENDS_EVERYTHING,
+    deadlineMs?: number
+  ): Promise<void> {
+    this.machineServersOutliveKoloft = !endsToo.serversKeptOnMachines
     await Promise.all([
-      super.stopAll(whatOutlivesKoloftToo, deadlineMs),
+      super.stopAll(endsToo, deadlineMs),
       this.sideServers.closeAll(),
       this.machineSideServers.closeAll()
     ])
@@ -1796,12 +1803,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       login: this.machineLogin(home),
       macCwd: os.homedir(),
       machineCwd: () => barePath(cwdNow()),
-      startServerAgain: async () =>
-        (
-          await there.run(startTheTabServerAgainCmd(tabId), {
-            input: Buffer.from(`${passOf(tabId)}\n`)
-          })
-        ).code === 0,
+      startServerAgain: async () => {
+        const r = await there.run(startTheTabServerAgainCmd(tabId), {
+          input: Buffer.from(`${passOf(tabId)}\n`),
+          timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
+        })
+        if (sshLinkBroke(r)) return 'machine-unreached'
+        if (r.code !== 0) return 'failed'
+        markAttached(tabId, false)
+        return 'started'
+      },
       stopServer: async () => {
         const run = this.runs.get(tabId)
         // ADR-0039
