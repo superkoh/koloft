@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest'
+import { describe, it, expect, afterEach, beforeAll, beforeEach, vi, type Mock } from 'vitest'
 import type { JSX } from 'react'
 import type {
   BackendId,
@@ -34,6 +34,7 @@ let creates = 0
 let pulls: { path: string; head: string }[] = []
 
 beforeAll(() => {
+  Element.prototype.scrollIntoView = () => {}
   Object.assign(window, {
     api: {
       home: '/home',
@@ -261,17 +262,20 @@ const machineWsIn = (rows: WorkspaceRows[]): WorkspaceRows =>
 const launchLock = { current: false }
 const nothing = (): void => {}
 
-type PlaceThatPulls = [string, (rows: WorkspaceRows[], started: () => void) => JSX.Element]
+type PlaceThatPulls = [
+  string,
+  (rows: WorkspaceRows[], started: () => void, closed: () => void) => JSX.Element
+]
 
 const dialogsThatPull: PlaceThatPulls[] = [
   [
     'C10 New Session picker',
-    (rows, started) => (
+    (rows, started, closed) => (
       <WorkspacePicker
         mode="main"
         rows={rows}
         lastWsPath={null}
-        onClose={nothing}
+        onClose={closed}
         onConfirm={async () => started()}
         launchLock={launchLock}
       />
@@ -279,11 +283,11 @@ const dialogsThatPull: PlaceThatPulls[] = [
   ],
   [
     'C8 New Worktree Session',
-    (rows, started) => (
+    (rows, started, closed) => (
       <WorktreeSessionDialog
         ws={machineWsIn(rows)}
         launchLock={launchLock}
-        onClose={nothing}
+        onClose={closed}
         onStart={async () => started()}
       />
     )
@@ -316,7 +320,7 @@ const enabledPullButtons = (): HTMLButtonElement[] =>
 
 const askWhileASessionIsBusy = async (
   place: PlaceThatPulls[1]
-): Promise<{ started: () => void; show: (rows: WorkspaceRows[]) => void }> => {
+): Promise<{ started: Mock; closed: Mock; show: (rows: WorkspaceRows[]) => void }> => {
   useStore.setState((s) => ({
     settings: { ...s.settings, gitAutoFetch: false },
     sessions: [
@@ -324,14 +328,15 @@ const askWhileASessionIsBusy = async (
     ]
   }))
   const started = vi.fn()
-  const { rerender } = render(place([onMachine(true)], started))
+  const closed = vi.fn()
+  const { rerender } = render(place([onMachine(true)], started, closed))
   const name = screen.queryByRole('textbox')
   if (name) fireEvent.change(name, { target: { value: 'feat' } })
   await waitFor(() => expect(enabledPullButtons()).toHaveLength(1))
   fireEvent.click(enabledPullButtons()[0])
   screen.getByText('Pull into main?')
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  return { started, show: (rows) => rerender(place(rows, started)) }
+  return { started, closed, show: (rows) => rerender(place(rows, started, closed)) }
 }
 
 const letNoTimerReachTheNextTest = (): void => {
@@ -339,23 +344,62 @@ const letNoTimerReachTheNextTest = (): void => {
   vi.useRealTimers()
 }
 
+const pressKey = (key: string) => (): void => {
+  fireEvent.keyDown(document.activeElement ?? document.body, { key })
+}
+const clickOn = (selector: string) => (): void => {
+  fireEvent.click(document.querySelector(selector)!)
+}
+
+interface WhatThePressDid {
+  started: number
+  closed: number
+  typedName: string | undefined
+}
+
+const startsASession = (): Partial<WhatThePressDid> => ({ started: 1 })
+const closesTheDialog = (): Partial<WhatThePressDid> => ({ closed: 1 })
+const clearsTheTypedNameElseCloses = (typedName?: string): Partial<WhatThePressDid> =>
+  typedName ? { typedName: '' } : { closed: 1 }
+
 describe.each(dialogsThatPull)(
-  'Enter in %s after its pull question closed by itself',
+  '%s just after its pull question closed by itself',
   (_name, dialog) => {
-    afterEach(letNoTimerReachTheNextTest)
-
-    it('starts nothing when it was still meant for Pull anyway, and starts the session as usual a second later', async () => {
-      const { started, show } = await askWhileASessionIsBusy(dialog)
-      const pressEnter = (): boolean =>
-        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Enter' })
-      show([onMachine(false)])
-      pressEnter()
-      expect(started).not.toHaveBeenCalled()
-
-      act(() => vi.advanceTimersByTime(1000))
-      pressEnter()
-      expect(started).toHaveBeenCalledOnce()
+    beforeEach(() => {
+      vi.spyOn(window.api.sessions, 'worktrees').mockResolvedValue([
+        { name: 'listed', dir: '/srv/repo/.claude/worktrees/listed' }
+      ])
     })
+    afterEach(() => {
+      letNoTimerReachTheNextTest()
+      vi.mocked(window.api.sessions.worktrees).mockRestore()
+    })
+
+    it.each([
+      ['Enter', pressKey('Enter'), startsASession],
+      ['a click on a row', clickOn('.cb-row'), startsASession],
+      ['a click on the start button', clickOn('button[data-default]'), startsASession],
+      ['a click on the backdrop', clickOn('.modal-backdrop'), closesTheDialog],
+      ['Escape', pressKey('Escape'), clearsTheTypedNameElseCloses]
+    ])(
+      '%s still meant for the question does nothing, and works as usual a second later',
+      async (_press, press, asUsual) => {
+        const { started, closed, show } = await askWhileASessionIsBusy(dialog)
+        const did = (): WhatThePressDid => ({
+          started: started.mock.calls.length,
+          closed: closed.mock.calls.length,
+          typedName: screen.queryByRole<HTMLInputElement>('textbox')?.value
+        })
+        show([onMachine(false)])
+        const before = did()
+        press()
+        expect(did()).toEqual(before)
+
+        act(() => vi.advanceTimersByTime(1000))
+        press()
+        expect(did()).toEqual({ ...before, ...asUsual(before.typedName) })
+      }
+    )
   }
 )
 
