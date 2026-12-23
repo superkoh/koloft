@@ -5651,3 +5651,16 @@ signals `-pgid` only while the check says the group is there.
   command line followed by its environment, space-separated, for a process of the same
   user: it printed a stand-in `KOLOFT_TAB_PASS` of the Codex CLI's own signed
   `codex app-server`. For `/bin/sleep`, a platform binary, it showed no variable. Measured 2026-12-22 on macOS 27.2, `/bin/ps`.
+
+## §101 An ssh command does not end while what its script started still holds its output
+
+- **Koloft's ssh exec of a tab's start script (stdin a pipe Koloft wrote one line to and
+  closed) did not end for 10 s, until Koloft's run timeout killed it, though the script
+  itself ended within a second**: the script had started a Codex app-server and its keeper
+  in the background, each with its own `</dev/null` and output redirected, and both kept
+  running. Which process still held the channel's output was not found. The same script
+  run as `sh <script> start </dev/null >/dev/null 2>&1` inside that ssh command ended at
+  once and left both running. A launch of the same script under `ssh -tt` ends with its
+  shell.
+- Measured 2026-12-23 in the Docker SSH lab (Debian, OpenSSH, `/usr/bin/setsid`, node
+  22.23), real Codex 0.179.0 for Linux; three runs without the redirect, two with it.

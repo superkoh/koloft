@@ -19,6 +19,7 @@ const ONE_LOOK_AND_ITS_ANSWERS_MS = KEEPER_LOOKS_EVERY_MS + 4000 + 1200
 const A_CROWDED_MAC_GETS_THERE_WITHIN_MS = 8000
 const SOONER_THAN_ITS_FIRST_LOOK_MS = KEEPER_LOOKS_EVERY_MS - 1500
 const SEVERAL_SUBSCRIBING_ROUNDS_MS = 6000
+const AN_SSH_RUN_ENDS_WITHIN_MS = 5000
 const TWO_LOOKS_AND_MORE_MS = 3 * ONE_LOOK_AND_ITS_ANSWERS_MS + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
 const INSTANCE = 'test-instance'
 const FAKE_SERVER = path.join(__dirname, 'helpers', 'fakeMachineCodexServer.cjs')
@@ -362,22 +363,37 @@ describe('what the first connect of a new Koloft run does with the Codex servers
   })
 
   // ADR-0039 ADR-0052
-  it('starting a tab’s server again runs that tab’s script to start, with the pass read from stdin in its environment', () => {
+  it('starting a tab’s server again runs that tab’s script to start, with the pass read from stdin in its environment, and is over once the script is, while what the script started runs on', async () => {
     const lab = aLab(onTestFinished, expect)
     const { home } = aMachineHome(lab)
     const tabs = path.join(home, '.koloft', 'tabs')
     fs.mkdirSync(tabs, { recursive: true })
     fs.writeFileSync(
       path.join(tabs, 'pty-t.sh'),
-      'printf "%s|%s\\n" "$1" "$KOLOFT_TAB_PASS" > "$HOME/ran"\n'
+      [
+        'printf "%s|%s\\n" "$1" "$KOLOFT_TAB_PASS" > "$HOME/ran"',
+        '/bin/sleep 600 &',
+        'echo $! > "$HOME/the-server-it-started"',
+        'echo started'
+      ].join('\n') + '\n'
     )
-    const r = spawnSync('/bin/sh', ['-c', startTheTabServerAgainCmd('pty-t')], {
-      encoding: 'utf8',
-      input: 'the-tab-pass\n',
+    const run = spawn('/bin/sh', ['-c', startTheTabServerAgainCmd('pty-t')], {
       env: { ...process.env, HOME: home, KOLOFT_TAB_PASS: '' }
     })
-    expect(r.status).toBe(0)
+    run.stdin.end('the-tab-pass\n')
+    const startedServer = (): number => readNumber(path.join(home, 'the-server-it-started'))
+    onTestFinished(() => {
+      try {
+        process.kill(startedServer(), 'SIGKILL')
+      } catch {}
+    })
+    const over = await Promise.race([
+      new Promise<number | null>((closed) => run.on('close', (code) => closed(code))),
+      pause(AN_SSH_RUN_ENDS_WITHIN_MS).then(() => 'still waiting on its output' as const)
+    ])
+    expect(over).toBe(0)
     expect(fs.readFileSync(path.join(home, 'ran'), 'utf8')).toBe('start|the-tab-pass\n')
+    expect(processAlive(startedServer())).toBe(true)
   })
 
   const answerOf = (home: string, thread: string): string[] => {

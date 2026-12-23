@@ -68,6 +68,31 @@ const shows = (page: Page, tabId: string, state: string): Promise<void> =>
     timeout: WORK_SHOWS_ITSELF_WITHIN_MS
   })
 
+const A_TOAST_SHOWS_FOR_MS = 4000
+const TOASTS_SAMPLED_EVERY_MS = A_TOAST_SHOWS_FOR_MS / 8
+
+function toastsSeenOn(page: Page): { stop(): Promise<string[]> } {
+  const said = new Set<string>()
+  let watching = true
+  const sampling = (async () => {
+    while (watching && !page.isClosed()) {
+      for (const text of await page
+        .locator('.toast')
+        .allTextContents()
+        .catch(() => []))
+        said.add(text)
+      await page.waitForTimeout(TOASTS_SAMPLED_EVERY_MS).catch(() => {})
+    }
+  })()
+  return {
+    stop: async () => {
+      watching = false
+      await sampling
+      return [...said]
+    }
+  }
+}
+
 const quitQuestion = (page: Page): Locator =>
   page.locator('.modal').filter({ hasText: 'Quit Koloft?' })
 
@@ -191,7 +216,7 @@ test.beforeEach(({ env }) => {
 test.describe('sessions and Workbench terminals on this Mac while Koloft is away', () => {
   // ADR-0062
   // CODEX§47
-  test('⌘Q lists what has work in hand, a Codex session too, and Esc stays; kept running, they go on through that quit, a crash and an update’s restart, which asks nothing, and each time are back in the same tabs with every line, the right state, their web page and browser control, which opens another; the Codex session goes on in its tab on the same server, with its terminal still at work, its screen brought back whether it gave up reconnecting or not', async ({
+  test('⌘Q lists what has work in hand, a Codex session too, and Esc stays; kept running, they go on through that quit, a crash and an update’s restart, which asks nothing, and each time are back in the same tabs with every line, the right state, their web page and browser control, which opens another; the Codex session goes on in its tab on the same server, with its terminal still at work, its screen brought back whether it gave up reconnecting or not, on screen again as the tab that was, and never started a second time', async ({
     env
   }) => {
     test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
@@ -233,6 +258,7 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
       expect(codexServers).toHaveLength(1)
       codexScreenReconnectsAsTheRealOne(env)
       codexScreenGivesUpReconnecting(env, 'enter')
+      await switchToRow(page, row(page, codex))
 
       await quitsLikeCmdQ(app)
       const question = quitQuestion(page)
@@ -278,11 +304,13 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
         ).toEqual([true, true, true, true, true])
 
         ;({ app, page, pid } = await opens(env))
+        const toasts = toastsSeenOn(page)
         await expect
           .poll(async () => (await openNow(page)).tabs.map((t) => t.id), {
             timeout: RESUMED_WITHIN_MS
           })
           .toEqual(expect.arrayContaining([agy, asks.tab, works.tab, codex]))
+        await expect.poll(() => activeTab(page), { timeout: RESUMED_WITHIN_MS }).toBe(codex)
         await expect
           .poll(() => codexScreenReconnects(env), { timeout: RESUMED_WITHIN_MS })
           .toBe(round + 1)
@@ -313,6 +341,8 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
         expect(await another.evaluate(() => 6 * 7)).toBe(42)
         await another.close()
         await browser.close()
+        expect((await toasts.stop()).filter((said) => said.includes('Codes'))).toEqual([])
+        await switchToRow(page, row(page, codex))
       }
 
       await switchToRow(page, row(page, asks.tab))
