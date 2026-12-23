@@ -71,11 +71,13 @@ export interface WorktreeExitWatch {
 export interface WhatAQuitEndsToo {
   terminalsKeptHere: boolean
   serversKeptOnMachines: boolean
+  whatIsNotBackYet: boolean
 }
 
 export const A_QUIT_ENDS_EVERYTHING: WhatAQuitEndsToo = {
   terminalsKeptHere: true,
-  serversKeptOnMachines: true
+  serversKeptOnMachines: true,
+  whatIsNotBackYet: true
 }
 
 export interface TabTakenBack {

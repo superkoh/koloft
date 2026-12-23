@@ -176,6 +176,7 @@ import {
   approve as approveQuit,
   quitsForAnUpdate,
   sessionsRunOnAfterThisQuit,
+  ownerChoseToStopAll,
   approveAndRun,
   declineQuit,
   QUIT_ANSWER_GRACE_MS,
@@ -812,6 +813,7 @@ if (process.platform !== 'win32') {
 }
 let quitCommitted = false
 let terminalsRunOn = false
+let whatIsNotBackYetStopsToo = false
 
 const worktreeExits = worktreeExitFollow({
   ptyMgr,
@@ -4028,7 +4030,7 @@ function askQuit(): boolean {
   clearQuitFallback()
   quitFallback = setTimeout(() => {
     quitFallback = null
-    approveAndRun(() => app.quit(), !!question)
+    approveAndRun(() => app.quit(), question && true)
   }, QUIT_ANSWER_GRACE_MS)
   return true
 }
@@ -4044,11 +4046,12 @@ app.on('before-quit', (e) => {
     e.preventDefault()
     return
   }
-  if (decision !== 'allow') approveQuit(quitsForAnUpdate() || !!quitQuestionNow())
+  if (decision !== 'allow') approveQuit(quitsForAnUpdate() || (quitQuestionNow() && true))
   clearQuitFallback()
   if (!quitCommitted) {
     terminalsRunOn =
       sessionsRunOnAfterThisQuit() && !macIsShuttingDown() && terminalHost.keepsTerminals
+    whatIsNotBackYetStopsToo = ownerChoseToStopAll() || macIsShuttingDown()
     rememberOpenTabs()
     browserTunnels.cancelOnQuit()
     pageForwards.cancelOnQuit()
@@ -4061,7 +4064,8 @@ app.on('before-quit', (e) => {
       console.error(`[koloft] ${BACKEND_LABEL[backend]} did not stop cleanly:`, error),
     {
       terminalsKeptHere: !terminalsRunOn,
-      serversKeptOnMachines: !(sessionsRunOnAfterThisQuit() && !macIsShuttingDown())
+      serversKeptOnMachines: !(sessionsRunOnAfterThisQuit() && !macIsShuttingDown()),
+      whatIsNotBackYet: whatIsNotBackYetStopsToo
     }
   )
   if (waitsForAnAgent) {
@@ -4096,7 +4100,11 @@ app.on('before-quit', (e) => {
 })
 
 // ADR-0062
-app.on('quit', () => (terminalsRunOn ? terminalHost.leaveRunning() : terminalHost.endAllAndWait()))
+app.on('quit', () =>
+  terminalsRunOn
+    ? terminalHost.leaveRunning()
+    : terminalHost.endAllAndWait({ andThoseNotBackYet: whatIsNotBackYetStopsToo })
+)
 
 function setupLine(playwrightBin?: string): string | undefined {
   if (!ptyMgr.shimDir) return undefined
@@ -5866,7 +5874,7 @@ function registerIpc(): void {
 
   ipcMain.on(CH.app.quitApproved, (_e, sessionsRunOn: unknown) => {
     clearQuitFallback()
-    approveAndRun(() => app.quit(), sessionsRunOn === true)
+    approveAndRun(() => app.quit(), typeof sessionsRunOn === 'boolean' ? sessionsRunOn : undefined)
   })
   ipcMain.on(CH.app.openLoginItems, () => void leaveForOS(LOGIN_ITEMS_PAGE, 'url'))
   ipcMain.on(CH.app.quitHeld, () => {
