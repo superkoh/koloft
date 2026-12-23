@@ -38,15 +38,20 @@ import {
   CODEX_SHELL_WRITES_HOOKS
 } from '../../../../src/agents/codex/main/codexHooks'
 import { execFileSync, spawnSync } from 'child_process'
-import { dirExistsSync, gitProbes, type ResumeProbes } from '../../../../src/main/resumePlan'
+import {
+  dirExistsSync,
+  gitProbes,
+  MachineOutOfReach,
+  type ResumeProbes
+} from '../../../../src/main/resumePlan'
 import { isAHalfMadeWorktree } from '../../../../src/main/sessionWorktrees'
 import { localGitOut } from '../../../../src/main/host/localHost'
 import { projectInfoFor } from '../../../../src/main/projectInfo'
 import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/shared/codexMinimum'
 import { portOffset } from '@shared/worktreeName'
-import { keyedOn } from '@shared/remoteKey'
+import { barePath, keyedOn } from '@shared/remoteKey'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
-import { PLACEHOLDER_TITLES } from '@shared/types'
+import { PLACEHOLDER_TITLES, UNREACHABLE_NOTICE } from '@shared/types'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { passOf } from '../../../../src/main/tabPass'
 import { startToolShimAsKoloftDoes as startToolShim } from '../../helpers/agentShims'
@@ -54,7 +59,17 @@ import { whatCodexCommandsSee, type CodexVariableLimits } from '../../helpers/co
 import { standInMachine, type StandInSetup } from '../../helpers/standInMachine'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
 import { seedRepo } from '../../helpers/gitShim'
-import { commitIncludeRules, HALF_MADE_SHAPES, leaveHalfMade } from '../../helpers/halfMadeWorktree'
+import {
+  commitIncludeRules,
+  HALF_MADE_SHAPES,
+  leaveHalfMade,
+  NO_GIT_FILE_BUT_STILL_LISTED
+} from '../../helpers/halfMadeWorktree'
+import {
+  anotherMachineWhoseLinkBreaks,
+  EVERY_STRETCH_TAKES_UP_TO_MS,
+  MACHINE as LAB
+} from '../../helpers/anotherMachine'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
 import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
 
@@ -2097,6 +2112,87 @@ describe('CodexSessions', () => {
       ])
       half.expectFinishedInPlace({ branch: 'worktree-half' })
     }
+  )
+
+  it.each([
+    { how: 'a click', shape: NO_GIT_FILE_BUT_STILL_LISTED },
+    { how: 'a resume with no mode', shape: HALF_MADE_SHAPES[0] }
+  ] as const)(
+    'a session on another machine whose worktree folder is half made, $shape, never starts in it by $how before it is whole, whichever call to that machine fails to connect, or whichever two in a row: the owner is told the machine did not answer, and the next resume starts it in the folder made whole (the shared stored-sessions resume, so Antigravity too)',
+    async ({ how, shape }) => {
+      seedRepo(repo)
+      commitIncludeRules(repo)
+      const { io, host, machine, inEveryStretchOfCallsThatFails } = anotherMachineWhoseLinkBreaks()
+      deps.machine = fakeMachine({
+        tabFiles: (tabId) => ({ dir: path.join(directory, 'tabs', tabId), pushedLine: () => '' }),
+        run: (command) => ({ code: command === HAS_CODEX_HOME_CMD ? 1 : 0 })
+      })
+      deps.remoteTreeIo = () => io
+      deps.remoteDirExists = host.dirExistsOrThrow
+      sessions = new CodexSessions(path.join(directory, 'sessions-there.json'), deps)
+      const workspace = keyedOn(LAB, repo)!
+      const { id, worktreePath } = await sessions.worktrees.create(workspace, 'half')
+      const key = codexSessionKey(A, LAB)
+      sessions.store.upsertMember({
+        id: A,
+        key,
+        workspacePath: workspace,
+        cwd: worktreePath,
+        title: 'Saved',
+        createdAt: 1,
+        updatedAt: 1,
+        worktreeResourceId: id
+      })
+      const tree = barePath(worktreePath)
+      const half = leaveHalfMade(repo, tree, shape)
+      const probesThere: ResumeProbes = {
+        dirExists: (dir) =>
+          host.dirExistsOrThrow(dir).catch((error: Error) => {
+            throw new MachineOutOfReach(error.message)
+          }),
+        halfMade: (dir) => isAHalfMadeWorktree(dir, machine),
+        occupantOf: () => null,
+        ...gitProbes(host.gitOut)
+      }
+      const backend = storedBackend(
+        sessions,
+        ON_DISK,
+        { runningElsewhere: async () => false } as never,
+        () => false,
+        () => probesThere
+      )
+      const heldAtEachStart: string[][] = []
+      let tabs = 0
+      vi.mocked(deps.pty.nextId).mockImplementation(() => `pty-there-${++tabs}`)
+      vi.mocked(deps.pty.create).mockImplementation((options) => {
+        heldAtEachStart.push(fs.readdirSync(tree))
+        return { id: options.id } as ReturnType<typeof deps.pty.create>
+      })
+      const resume = async () => {
+        let mode: 'rebuild' | 'direct' | undefined
+        if (how === 'a click') {
+          const plan = await backend.resumePlan(key)
+          if (plan.action !== 'rebuild' && plan.action !== 'direct') return plan
+          mode = plan.action
+        }
+        const resumed = await backend.resume({ sessionId: key, cwd: worktreePath, mode })
+        if (resumed.ok) await sessions.stop(resumed.id)
+        return resumed
+      }
+
+      const answers = await inEveryStretchOfCallsThatFails(resume, async () => {
+        expect(await resume()).toMatchObject({ ok: true, cwd: worktreePath })
+        half.expectFinishedInPlace({ branch: 'worktree-half' })
+        half.leaveHalfMadeAgain()
+      })
+      expect(heldAtEachStart).toEqual(
+        heldAtEachStart.map(() => expect.arrayContaining(['.git', 'missing.txt', 'folder', '.env']))
+      )
+      expect(answers).toContainEqual({ ok: false, code: 'backend', message: UNREACHABLE_NOTICE })
+      if (how === 'a click')
+        expect(answers).toContainEqual({ action: 'unavailable', reason: 'unreachable' })
+    },
+    EVERY_STRETCH_TAKES_UP_TO_MS
   )
 
   it('a restarting session reads as running from the old run stopping until the new one starts, and cold again, with the sidebar told, when the new one fails', async () => {

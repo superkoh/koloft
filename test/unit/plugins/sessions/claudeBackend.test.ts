@@ -1037,6 +1037,7 @@ describe('ClaudeBackend: a message one Claude Code session sent another with its
 describe('ClaudeBackend: resuming a session on a remote machine into a worktree another Claude Code tab there works in', () => {
   const SID = '0d7c1f40-1a5e-4b8e-9a51-6f0d2c3e4b5a'
   const TREE = '/srv/repo/.claude/worktrees/w1'
+  const NOT_HALF_MADE = 'no\n'
 
   function planWith(other: { cwd: string; treeRoot: string; alive: boolean }) {
     const backend: ClaudeBackend = new ClaudeBackend({
@@ -1078,7 +1079,7 @@ describe('ClaudeBackend: resuming a session on a remote machine into a worktree 
         machineOf: () => ({
           name: 'lab',
           sh: async () => ({ code: 0, stdout: Buffer.from('') }),
-          runScript: async () => null
+          runScript: async () => NOT_HALF_MADE
         })
       },
       machines: { connected: () => true, alive: () => new Set() }
