@@ -30,19 +30,30 @@ function onMergeSignal(): void {
   armRepair(false)
 }
 
-type SharedAtlas = { pages: { currentRow: { x: number } }[] }
+type SharedAtlas = { pages: { currentRow: { x: number }; canvas: { width: number } }[] }
 
 function sharedAtlasOf(addon: WebglAddon): SharedAtlas | undefined {
   return (addon as unknown as { _renderer?: { _charAtlas?: SharedAtlas } })._renderer?._charAtlas
 }
 
-type LinkLayer = { _refreshCharAtlas?: () => void }
+type LinkLayer = { _refreshCharAtlas: (...args: unknown[]) => void }
 
 // PLATFORM§23
-export function keepAtlasWhenTheLinkLayerResizes(addon: WebglAddon): void {
+const WIDEST_PAGE_OF_AN_ATLAS_WORTH_KEEPING_PX = 2048
+
+// PLATFORM§23
+export function keepAtlasThroughResizesUntilItIsHuge(addon: WebglAddon): void {
   const layers = (addon as unknown as { _renderer?: { _renderLayers?: LinkLayer[] } })._renderer
     ?._renderLayers
-  for (const layer of layers ?? []) layer._refreshCharAtlas = () => {}
+  for (const layer of layers ?? []) {
+    const leaveTheAtlas = layer._refreshCharAtlas.bind(layer)
+    layer._refreshCharAtlas = (...args) => {
+      const huge = sharedAtlasOf(addon)?.pages.some(
+        (p) => p.canvas.width > WIDEST_PAGE_OF_AN_ATLAS_WORTH_KEEPING_PX
+      )
+      if (huge) leaveTheAtlas(...args)
+    }
+  }
 }
 
 // PLATFORM§20

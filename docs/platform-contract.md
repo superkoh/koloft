@@ -1841,13 +1841,27 @@ inferred, not checked.
   | no clear, link layer asks for no atlas | 1 ms | 1-2 ms | 1-2 ms | 2 ms |
 
   In the last row of each group no glyph was drawn again (a first press that shows new
-  text draws that text once, and is left out). With one and with two session tabs, 137 `screencapture`
-  grabs each, over 12 opens and closes, 12 full widths, 12 presses undone within 40 ms, 5
-  window hides and 2 minimizes, some with 19k new glyph keys in between, matched the same
-  screen redrawn from an empty atlas. One grab, 0.45 s after such a burst, still showed the
-  screen before it; that happens with the clears in place too (5 of 28 at 0.3 s, none of
-  28 at 0.9 s). Measured 2026-12-23, a shown 1920×1080 window at devicePixelRatio 2 in a
-  tart VM, macOS 27.2, Electron 43.9.1, addon 0.20.0-beta.298.
+  text draws that text once, and is left out). Measured 2026-12-23, a shown 1920×1080
+  window at devicePixelRatio 2 in a tart VM, macOS 27.2, Electron 43.9.1, addon
+  0.20.0-beta.298. A `screencapture` 0.3 s after a burst of 19k new glyph keys sometimes
+  still shows the screen before it (5 of 28 with every atlas clear in place, none of 28 at
+  0.9 s).
+- **An atlas that is never thrown away can take gigabytes.** One session tab, about 200k
+  distinct glyph and colour keys painted in two halves with six Workbench presses after
+  each: the GPU process's `footprint` read 1.6 GB when each press threw the atlas away,
+  4.6 GB when none did (one 8192-px page), 5.0 GB when only an atlas with a page over
+  4096 px was thrown away (what an 8192-px page took had not come back 3 s after it went),
+  1.8 GB when the limit was a page over 2048 px. With the atlas kept, a press still held
+  no frame longer than 51 ms, against 98-233 ms with it thrown away. One run each, same
+  day, same VM.
+
+- **With no clear on a Workbench press and the lone atlas kept, a shown window kept its
+  glyphs.** With one and with two session tabs, 70 `screencapture` grabs each of the
+  session terminal and a Workbench shell, every one compared with the same screen right
+  after a full repair, differed in no pixel: opens and closes, full width and back, both
+  presses within 0 to 80 ms with the main thread held up to 320 ms between them, the
+  window hidden and shown (the Workbench pressed meanwhile too), minimized and restored,
+  bursts of 19k new glyph keys in between. Same day, same VM.
 
 ## §24 DOM, CSS and form controls in Chromium
 

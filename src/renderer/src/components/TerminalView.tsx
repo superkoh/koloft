@@ -14,7 +14,7 @@ import { enrollWebgl, hideWebgl, releaseWebgl, showWebgl } from '../webglPool'
 import {
   disposeThenReturnGpuMemory,
   forgetWebglThatLeftItsAtlasAsItWas,
-  keepAtlasWhenTheLinkLayerResizes,
+  keepAtlasThroughResizesUntilItIsHuge,
   registerWebglRepair,
   unregisterWebglRepair
 } from '../webglRepair'
@@ -162,7 +162,8 @@ function LiveTerminal({
   const forceRepaint = useCallback((): void => {
     const term = termRef.current
     if (!term || repaintedRef.current) return
-    repaintedRef.current = true
+    const laidOut = !!ref.current?.clientWidth
+    repaintedRef.current = laidOut
     if (!isSyncWindowOpen(term)) {
       repaint()
       return
@@ -282,7 +283,7 @@ function LiveTerminal({
             releaseWebgl(id)
           })
           t.loadAddon(webgl)
-          keepAtlasWhenTheLinkLayerResizes(webgl)
+          keepAtlasThroughResizesUntilItIsHuge(webgl)
           webglRef.current = webgl
           registerWebglRepair(id, webgl, () => {
             const t2 = termRef.current
@@ -485,13 +486,12 @@ function LiveTerminal({
       (entries) => {
         const visible = entries[entries.length - 1].isIntersecting
         window.api.terminal.onScreen(id, visible)
-        if (!visible) {
+        if (entries.some((e) => !e.isIntersecting)) {
           wasHidden = true
           repaintedRef.current = false
           stopWaitingForSyncFrame()
-          return
         }
-        if (!wasHidden) return
+        if (!visible || !wasHidden) return
         wasHidden = false
         fitWhenSettled()
         forceRepaint()
