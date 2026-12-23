@@ -1055,7 +1055,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private async listMachine(host: string): Promise<boolean> {
     await this.refreshing
     const { remote } = this.deps
-    if (this.shuttingDown || !remote.connected(host)) return false
+    if (this.shuttingDown) return false
     const startedAt = Date.now()
     let rows: SummaryRow[]
     try {

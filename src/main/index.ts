@@ -4613,10 +4613,24 @@ function tellTheOwner(text: string): void {
     void handOver.tell(butlerRecipient(), `[Koloft] ${text}`, discordMarks('plain'))
 }
 
-async function closeSessionFully(
+const closingNow = new Map<string, Promise<boolean>>()
+
+function closeSessionFully(
   target: ClosableSession,
   info?: ProjectInfo,
   tell = tellTheOwner
+): Promise<boolean> {
+  const closing = endItAndItsFolder(target, info, tell).finally(() => {
+    if (closingNow.get(target.sessionId) === closing) closingNow.delete(target.sessionId)
+  })
+  closingNow.set(target.sessionId, closing)
+  return closing
+}
+
+async function endItAndItsFolder(
+  target: ClosableSession,
+  info: ProjectInfo | undefined,
+  tell: (text: string) => void
 ): Promise<boolean> {
   workspaceMgr?.hideWhileClosing(target.sessionId)
   try {
@@ -5985,6 +5999,10 @@ const startedPlugins: PluginsStarted = startPlugins(
       },
       channels: {
         noteActivity: (tabId) => runtime.noteActivity(tabId),
+        listedAndNotClosing: async (id) => {
+          await workspaceMgr?.firstScan
+          await closingNow.get(id)?.catch(() => false)
+        },
         installed: installedBackends,
         installTool,
         list: allSessions,
