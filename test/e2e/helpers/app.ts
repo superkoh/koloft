@@ -73,7 +73,7 @@ async function stopAllAndQuit(app: ElectronApplication): Promise<void> {
       .waitForEvent('close', { timeout: 15_000 })
       .catch(() => {})
     const approved = await win
-      .evaluate(() => window.api.app.approveQuit())
+      .evaluate(() => window.api.app.approveQuit(false))
       .then(() => true)
       .catch(() => false)
     // ADR-0021

@@ -374,7 +374,8 @@ describe('what the first connect of a new Koloft run does with the Codex servers
       String(programNamed(lab, 'node', path.join(home, KEEPER_FILE)))
     )
 
-    onTheMachine(home, sweepCodexServersCmd(INSTANCE))
+    const leftRunning = onTheMachine(home, sweepCodexServersCmd(INSTANCE))
+    expect(leftRunning.split('\n').filter(Boolean)).toEqual(['kept'])
     await expect
       .poll(() =>
         Object.fromEntries(Object.entries(servers).map(([key, pid]) => [key, processAlive(pid)]))
@@ -409,7 +410,57 @@ describe('what the first connect of a new Koloft run does with the Codex servers
       })
       .toEqual([false, false, true])
     expect(filesOfTheServer(`${D}/k`)).toEqual([])
-    expect(fs.readdirSync(D).sort()).toEqual(['other.keeper', 'other.pid'])
+    expect(filesOfTheServer(`${D}/other`).sort()).toEqual(['other.keeper', 'other.pid'])
+  })
+
+  // ADR-0039
+  it('Koloft stopping several servers there at once ends each of them, one that is still the tab’s script about to become the server too', async () => {
+    const lab = aLab(onTestFinished, expect)
+    const { home, D } = aMachineHome(lab)
+    const itsScript = path.join(home, '.koloft', 'tabs', 'about-to-start.sh')
+    const servers = {
+      one: aServerOf(lab, D, 'one'),
+      two: aServerOf(lab, D, 'two'),
+      aboutToStart: programNamed(lab, 'sh', itsScript, 'start'),
+      notAskedFor: aServerOf(lab, D, 'notAskedFor')
+    }
+    for (const [key, pid] of Object.entries(servers)) fs.writeFileSync(`${D}/${key}.pid`, `${pid}`)
+
+    onTheMachine(home, stopCodexServerCmd(INSTANCE, 'one', 'two', 'aboutToStart'))
+    expect(Object.values(servers).map(processAlive)).toEqual([false, false, false, true])
+  })
+
+  // ADR-0039 PLATFORM§3
+  it('neither a stop nor the sweep ends the tab of another agent there whose script got the pid in a leftover file of a server', async () => {
+    const lab = aLab(onTestFinished, expect)
+    const { home, D } = aMachineHome(lab)
+    const tabOfAnotherAgent = programNamed(
+      lab,
+      'sh',
+      path.join(home, '.koloft', 'tabs', 'of-another-agent.sh'),
+      'run'
+    )
+    for (const cmd of [sweepCodexServersCmd(INSTANCE), stopCodexServerCmd(INSTANCE, 'k')]) {
+      fs.writeFileSync(`${D}/k.pid`, String(tabOfAnotherAgent))
+      onTheMachine(home, cmd)
+      expect(filesOfTheServer(`${D}/k`)).toEqual([])
+      expect(processAlive(tabOfAnotherAgent)).toBe(true)
+    }
+  })
+
+  // ADR-0039
+  it('Koloft stopping a server there ends it also where nothing can be written beside it', async () => {
+    const lab = aLab(onTestFinished, expect)
+    const { home, D } = aMachineHome(lab)
+    const server = aServerOf(lab, D, 'k')
+    fs.writeFileSync(`${D}/k.pid`, String(server))
+    fs.chmodSync(D, 0o500)
+    try {
+      onTheMachine(home, stopCodexServerCmd(INSTANCE, 'k'))
+      expect(processAlive(server)).toBe(false)
+    } finally {
+      fs.chmodSync(D, 0o700)
+    }
   })
 
   // ADR-0039

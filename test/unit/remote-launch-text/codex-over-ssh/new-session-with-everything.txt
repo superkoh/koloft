@@ -86,6 +86,9 @@ rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
 printf '%s' 'The owner'\''s own words, with a '\'' in them' > "$S.said"
 printf '%s' '' > "$S.said.task-first"
 PATH="$PATH":'/opt/login-shell/bin:/home/linuxbrew/.linuxbrew/bin'
+stopped_for_good() { [ -e "$HOME/.koloft/cx/table-instance/stopped-pty-t1" ]; }
+stopped_for_good && exit 6
+trap '' HUP
 (
   KOLOFT_TAB_ID='pty-t1'; export KOLOFT_TAB_ID
   CODEX_HOME="$H"; PATH="$M/browser-bin/:$M/bin/:$PATH"; export CODEX_HOME PATH
@@ -97,6 +100,8 @@ PATH="$PATH":'/opt/login-shell/bin:/home/linuxbrew/.linuxbrew/bin'
   exec nohup codex app-server --listen "unix://$S.sock" -c 'tui.status_line=["context-used","five-hour-limit","weekly-limit","git-branch","codex-version","model-with-reasoning","estimated-thread-cost","pull-request-number","current-dir"]' -c 'sandbox_workspace_write.network_access=true' -c 'developer_instructions="OWNER TEXT"' -c 'features.default_mode_request_user_input=true' -c 'allow_login_shell=false' -c 'cli_auth_credentials_store="ephemeral"'
 ) </dev/null >"$S.log" 2>&1 &
 echo $! > "$S.pid"
+if stopped_for_good; then kill -s KILL $! 2>/dev/null; rm -f "$S".*; exit 6; fi
+trap - HUP
 printf %s pty-t1 > "$S.started-by"
 i=0
 while [ ! -e "$S.sock" ]; do
@@ -364,7 +369,7 @@ stop_one() {
   if [ -f "$p" ]; then
     pid=$(cat "$p")
     case "$(ps -p "$pid" -o args= 2>/dev/null)" in
-      *app-server*)
+      *app-server*|*/.koloft/tabs/*".sh start")
         all=$(tree_of "$pid")
         signal_and_wait TERM 6
         signal_and_wait KILL 10 ;;
@@ -373,5 +378,6 @@ stop_one() {
   k="$1"; case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *"/codex-keeper.js $D/$k "*) true ;; *) false ;; esac && kill "$(cat "$D/$k.keeper")" 2>/dev/null
   rm -f "$D/$1".*
 }
-for p in "$D"/*.pid; do [ -f "$p" ] || continue; k="$(basename "$p" .pid)"; case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *"/codex-keeper.js $D/$k "*) true ;; *) false ;; esac || stop_one "$k"; done
+for p in "$D"/*.pid; do [ -f "$p" ] || continue; k="$(basename "$p" .pid)"; if case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *"/codex-keeper.js $D/$k "*) true ;; *) false ;; esac; then echo "$k"; else stop_one "$k"; fi; done
+find "$D" -name 'stopped-*' -mmin +60 -delete 2>/dev/null
 exit 0

@@ -295,8 +295,12 @@ describe('quitting Koloft, as the agents are asked about it', () => {
         () => {},
         endsToo
       )
-    const keepsNothing = { terminalsKeptHere: false, serversKeptOnMachines: false }
-    const endsWhatIsHereOnly = { terminalsKeptHere: true, serversKeptOnMachines: false }
+    const keepsNothing = {
+      terminalsKeptHere: false,
+      serversKeptOnMachines: false,
+      whatIsNotBackYet: false
+    }
+    const endsWhatIsHereOnly = { ...keepsNothing, terminalsKeptHere: true }
     quitThatEnds(keepsNothing)
     quitThatEnds(endsWhatIsHereOnly)
     quitThatEnds(A_QUIT_ENDS_EVERYTHING)
