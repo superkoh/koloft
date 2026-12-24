@@ -4,17 +4,19 @@ import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 import type {
+  AccountInboxSetting,
   ConnectorPasteAskView,
   ConnectorSecretSubmitResult,
   ConnectorSetupMeta,
   ConnectorSetupMode,
   ConnectorSetupStartResult,
   ConnectorsSnapshot,
+  InboxEveryMin,
   WriteAskView
 } from '@core/connector'
 import type { CronEffort } from './efforts'
 import type { ModelChoices } from './modelNames'
-import type { LaunchNotice } from './pickAgain'
+import type { LaunchNotice, Notice } from './pickAgain'
 import {
   ACCOUNT_KIND_IDS,
   AGENT_IDS,
@@ -826,6 +828,16 @@ export interface BackgroundItem {
   stoppable?: boolean
 }
 
+export type WorkInHand = 'working' | 'approval' | 'background'
+
+export interface QuitQuestion {
+  sessions: { title: string; work: WorkInHand }[]
+  terminals: string[]
+  stopEitherWay: string[]
+  remoteSessionsOpen: boolean
+  someNotBackYet: boolean
+}
+
 export interface SessionUsage {
   inTok: number
   outTok: number
@@ -884,6 +896,7 @@ export interface BackendSessionInfo {
   alive: boolean
   // ADR-0025
   remote?: { host: string }
+  runsOnWithoutKoloft?: boolean
   status?: SessionStatus
   usage?: SessionUsage
   updatedAt: number
@@ -1225,10 +1238,11 @@ export interface CoreApi {
   home: string
   // PLATFORM§5
   app: {
-    onQuitRequested(cb: () => void): () => void
-    approveQuit(): void
+    onQuitRequested(cb: (question?: QuitQuestion) => void): () => void
+    approveQuit(sessionsRunOn?: boolean): void
     holdQuit(): void
     declineQuit(): void
+    openLoginItems(): void
   }
   terminal: {
     create(opts: CreateTabOptions): Promise<TabCreateAnswer>
@@ -1246,6 +1260,7 @@ export interface CoreApi {
     onProcessTitle(cb: (t: TerminalProcessTitle) => void): () => void
     onCwd(cb: (c: TerminalCwd) => void): () => void
     onSpawned(cb: (t: SpawnedTab) => void): () => void
+    onShellBack(cb: (shell: ShellTabBack) => void): () => void
     onScreenRequest(cb: (r: ScreenRequest) => void): () => void
     answerScreen(a: ScreenAnswer): void
     logUnexpectedExit(s: UnexpectedExitScreen): void
@@ -1383,7 +1398,7 @@ export interface CoreApi {
   }
   toast: {
     onShow(cb: (text: string) => void): () => void
-    onNotice(cb: (notice: LaunchNotice) => void): () => void
+    onNotice(cb: (notice: Notice) => void): () => void
   }
   machine: {
     onState(cb: (s: MachineState) => void): () => void
@@ -1407,6 +1422,8 @@ export interface CoreApi {
     check(): Promise<void>
     setBinding(workspace: string, connectorId: string, accountId: string | null): Promise<boolean>
     workspaceBindings(workspace: string): Promise<Record<string, string>>
+    setInbox(accountId: string, setting: Partial<AccountInboxSetting>): Promise<boolean>
+    setInboxEveryMin(connectorId: string, everyMin: InboxEveryMin): Promise<void>
     startSetup(input: {
       connectorId: string
       mode: ConnectorSetupMode
@@ -1451,6 +1468,7 @@ export interface CronJob {
   enabled: boolean
   createdAt: number
   waitFrom?: number
+  leftTheList?: true
   history: HistoryLine[]
 }
 
@@ -1469,6 +1487,7 @@ export interface HistoryLine {
   removed?: true
   kept?: string
   liveState?: 'running' | 'done' | 'failed'
+  startingInTab?: string
   error?: string
   letTheNextRunGo?: true
   sessionsItStartedOpen?: number
@@ -1560,6 +1579,7 @@ export interface PersistedTab {
   url?: string
   path?: string
   view?: ArtifactView
+  openedByAgent?: true
 }
 
 export interface SessionWorkbenchState {
@@ -1730,6 +1750,9 @@ export interface SessionResumeRequest {
   effort?: CronEffort
   firstPrompt?: string
 }
+
+export const UNREACHABLE_NOTICE =
+  "This session's machine cannot be reached — try again once it is back."
 
 export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed'
 

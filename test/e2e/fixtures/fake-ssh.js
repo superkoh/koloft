@@ -45,22 +45,55 @@ function runSh(cmd, stdin, extraEnv) {
   return r.status == null ? 1 : r.status
 }
 
+const callsHeld = path.join(STATE, 'calls-held')
+function thisCallIsHeld() {
+  let held
+  try {
+    held = JSON.parse(fs.readFileSync(callsHeld, 'utf8'))
+  } catch {
+    return false
+  }
+  const sent = `${remoteCmd}\n${scriptSentAsBase64()}`
+  const isHeld = held.some((texts) => texts.every((text) => sent.includes(text)))
+  if (isHeld) log({ argv, phase: 'held' })
+  return isHeld
+}
+
 if (remoteCmd.includes('tar xmf -')) {
   done(runSh(remoteCmd, 'inherit'))
 }
+
+const RUNS_ON_THERE_THOUGH_ITS_LINE_IS_GONE =
+  'while [ -e "$1" ]; do sleep 0.05; done; sh "$2" "$3"; echo $? > "$4"'
 
 if (argv.includes('-tt')) {
   const m = /tabs\/([^"/]+)\.sh"?\s+(\w+)/.exec(remoteCmd)
   if (!m) done(2)
   const script = path.join(cfg.machine, '.koloft', 'tabs', `${m[1]}.sh`)
-  const r = cp.spawnSync('sh', [script, m[2]], {
-    stdio: 'inherit',
+  const onTheMachine = {
     cwd: cfg.machine,
     env: machineEnvWithFakeBinsFirst({
       KOLOFT_FAKE_CLAUDE_LOG: cfg.claudeCalls,
       KOLOFT_SCRATCHPAD_BASE: cfg.scratchpadBase
     })
-  })
+  }
+  if (thisCallIsHeld()) {
+    const over = path.join(STATE, 'held-tab-script-over')
+    const args = [
+      '-c',
+      RUNS_ON_THERE_THOUGH_ITS_LINE_IS_GONE,
+      'held',
+      callsHeld,
+      script,
+      m[2],
+      over
+    ]
+    cp.spawn('sh', args, { ...onTheMachine, stdio: 'ignore', detached: true }).on('close', () =>
+      done(Number(fs.readFileSync(over, 'utf8')))
+    )
+    return
+  }
+  const r = cp.spawnSync('sh', [script, m[2]], { ...onTheMachine, stdio: 'inherit' })
   const linkDrop = path.join(STATE, 'tab-link-drop')
   if (fs.existsSync(linkDrop)) {
     fs.rmSync(linkDrop, { force: true })
@@ -105,20 +138,26 @@ function scriptSentAsBase64() {
   return encoded ? Buffer.from(encoded[1], 'base64').toString('utf8') : remoteCmd
 }
 
-const fileLookupsHeld = path.join(STATE, 'file-lookups-held')
-function heldLookup() {
-  let heldText
+function linkBreaksOnThisCall() {
+  let cut
   try {
-    heldText = fs.readFileSync(fileLookupsHeld, 'utf8')
+    cut = JSON.parse(fs.readFileSync(path.join(STATE, 'link-breaks'), 'utf8'))
   } catch {
     return false
   }
-  const script = scriptSentAsBase64()
-  return script.includes('test -f "$1"') && script.includes(heldText)
+  if (!scriptSentAsBase64().includes(cut.onCallsNaming)) return false
+  const counted = path.join(STATE, 'link-breaks-counted')
+  fs.appendFileSync(counted, '.')
+  const n = fs.statSync(counted).size
+  return n >= cut.from && n < cut.from + cut.long
+}
+if (linkBreaksOnThisCall()) {
+  process.stderr.write('ssh: connect to host devbox port 22: Connection refused\n')
+  done(SSH_UNREACHABLE_EXIT)
 }
 
-if (heldLookup()) {
+if (thisCallIsHeld()) {
   const nap = new Int32Array(new SharedArrayBuffer(4))
-  while (fs.existsSync(fileLookupsHeld)) Atomics.wait(nap, 0, 0, 50)
+  while (fs.existsSync(callsHeld)) Atomics.wait(nap, 0, 0, 50)
 }
 done(runSh(remoteCmd, argv.includes('-n') ? 'ignore' : 'inherit'))

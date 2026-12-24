@@ -7,10 +7,11 @@ wants that (every kind of local tab, and shells).
 **Decision**: Koloft starts one terminal host (`src/main/terminals/hostProgram.ts`), run
 by the shipped Node (ADR-0059), and asks it over a socket pair to open every terminal on
 this Mac. The host only opens, reads, writes, resizes and hangs up; what a terminal's
-text means stays in Koloft. Today the host still ends with Koloft: when the socket
-closes, for a quit or a crash, it hangs up every terminal, kills what ignores that after
-the grace, and exits; at a quit Koloft waits for it, since a session reopened while its
-old agent still lives is refused. The host sits at Koloft's own priority (ADR-0042):
+text means stays in Koloft. When the link to Koloft closes, the host keeps the terminals
+that may run on without it (ADR-0062) and hangs up the others. Told to end, it hangs up
+every terminal, kills what ignores that after the grace, and exits; Koloft waits for that
+at a quit that stops all, since a session reopened while its old agent still lives is
+refused. The host sits at Koloft's own priority (ADR-0042):
 every key and every line of output goes through it. When
 Koloft is too busy to read, the host keeps each terminal's output in a line of its own
 and sends from them in turns: one line for all would make a key typed in one tab wait for
@@ -23,5 +24,4 @@ because the shipped Node cannot read inside `app.asar`, and it stays out of
 there (PLATFORM§29).
 **Rejected**: a tmux on this Mac — a second terminal emulator between the agent and the
 screen, which today's local tabs do not have. Electron's `utilityProcess` — it ends with
-the main process (PLATFORM§70), so it could never outlive Koloft. A socket file any
-program could connect to — not needed until a second Koloft has to find the host.
+the main process (PLATFORM§70), so it could never outlive Koloft.

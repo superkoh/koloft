@@ -30,6 +30,7 @@ import type { Machine } from './host/machine'
 import type { LaunchIdentity } from './launchPrompt'
 import type { StatuslinePaths } from './statuslineParts'
 import type { SavedHomeUsageOf } from './savedHomeUsage'
+import type { RanOn } from './sessionAccounts'
 import type { OpenShim } from './openShimScript'
 import type { InstallTab, RunningInstall } from './toolInstall'
 
@@ -50,7 +51,7 @@ export interface HomeAccountsDeps {
   usageViews: Map<string, Omit<AccountView, keyof AccountMeta>>
   viewKey(name: string, kind: AccountKind): string
   sessionAccounts():
-    { of(backend: BackendId, sessionId: string | undefined): string | undefined } | undefined
+    { of(backend: BackendId, sessionId: string | undefined): RanOn | undefined } | undefined
   signInInATab(
     kind: SignInFolderKind,
     name: string,
@@ -166,6 +167,7 @@ export interface ToolShimAsk {
   userZdotdir: string | undefined
   open(target: string): void
   agent: ((dir: string, name: string, raw: unknown) => void) | undefined
+  takesBack?: OpenShim
 }
 
 export interface ToolShim {

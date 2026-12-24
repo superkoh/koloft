@@ -1819,6 +1819,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   value was in `ps -A -ww -o args=` for agy's own user, `nobody` and the second user alike
   (2 lines: agy and the `expect` that started it). Not probed on macOS: whether a model
   command or a hook gets the variable.
+- **A client that went away can come back to a running agy on macOS.** agy 1.6.1 in a pty
+  whose owner outlived the client, a fake Gemini server, a macOS 27.2 tart VM, 2026-12-21:
+  the port (`lsof`) and token (`ps eww`) were found again and unchanged, in each of four states
+  (turn done, turn working, waiting for approval, waiting for an answer); the approval and the
+  answer given after coming back took effect, and the next message was answered.
 - **A Koloft remote tab on macOS, in tmux, with the token in the environment** (agy 1.5.24
   as above, tmux 3.8 built from source, the same VM, the tab package Koloft's own code
   wrote run as `tmux -L koloft new-session -d -s <name> 'sh <tab>.sh run'`, a fake Gemini
@@ -2064,6 +2069,12 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     requests held it twice. A 1.26 MB injected text or a 1 MB pasted prompt did not get
     there (the first arrived cut, the second was never sent).
   - The Mac build was not run.
+- **Told by a `PreInvocation` `systemMessage` that its instructions changed, the model
+  follows the new ones though the old `SessionStart` text is still in the conversation.**
+  2026-12-22, agy 1.6.2 on macOS, a real Google sign-in and the account's default model,
+  two turns under the owner's rules A, then the message with the whole of rules B, then
+  three turns. Told nothing, 0 of 2 followed B. With the final words it
+  followed B on all three turns, 14 of 14 runs.
 
 ## §18 Fork
 
@@ -2360,6 +2371,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   as no Helium or Sonnet session was run: that a Helium call is recorded as
   `gemini-helium`, alone or with an ending the other Gemini models have had (an effort,
   `-tiered`, `-d`), and a Sonnet one as `claude-sonnet-5-5-<effort>`.
+- **3.8 and 3.6 Flash cost twice as much from 2027-01-01, in no named time zone**
+  (2026-12-22, the same price page read again, Standard paid tier, USD per 1M tokens, input
+  / cached input / output). Both rows still read 0.75 / 0.075 / 3.75 "through December 31,
+  2026" and 1.50 / 0.15 / 7.50 "starting January 1, 2027". The page does not say in which
+  time zone the day starts.
 
 ## §22 Errors and retries
 
@@ -3500,3 +3516,29 @@ handles `run_command` in its own code on both, so the same is inferred, not chec
 
 Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
 (11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §43).
+
+## §42 A one-shot with every tool turned off
+
+2026-12-22, agy 1.6.2 Linux arm64 (from the manifest, sha512 checked), Docker with no
+network, the API-key route against a fake Gemini server that writes down each request's
+tools and can answer with a tool call; one run per cell.
+
+- **Assist's plain argv (§20) offers the model 15 tools**, among them `run_command`,
+  `read_file`, `write_file` and `search_web`.
+- **What turns them off:** a custom agent at `<gemini_dir>/config/agents/<name>/agent.md`,
+  its frontmatter `name`, `description`, `excludeDefaultComponents: true` and `tools: []`,
+  then a heading and a prompt, picked with `--agent <name>`. The model is then offered only
+  `manage_task` (lists and stops agy's own background tasks), and agy's own system prompt
+  is gone. Either line alone also left only `manage_task`; `tools: []` alone keeps about
+  6,600 characters of agy's own prompt, and with `excludeDefaultComponents` only the
+  agent's own text is sent.
+- Calls the server forced: `run_command` (both lines), and `run_command`, `read_file`,
+  `read_url_content` and `write_to_file` (`excludeDefaultComponents` alone) each answered
+  "unknown tool". No file was written.
+- From its changelog, not run: `excludeDefaultComponents` came with 1.2.1, and `-p` with an
+  `--agent` it does not know exits 1 since 1.3.4.
+
+Not observed: the Google login route and macOS (inferred to be the same).
+
+Koloft dependents: `AGENT_WITH_NO_TOOLS` in `src/agents/agy/main/agyAccounts.ts`, written
+into every one-shot folder; `koloftAssist` adds `--agent` for a job that asks for no tools.

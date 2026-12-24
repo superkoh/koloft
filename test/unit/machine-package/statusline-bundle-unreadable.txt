@@ -12,6 +12,7 @@ bin/koloft-askpass
 bin/open
 bin/sudo
 browser-bin/playwright-cli
+codex-keeper.js
 codex-reply-language.bash
 codex-reply-language.sh
 docs-plugin/.claude-plugin/plugin.json

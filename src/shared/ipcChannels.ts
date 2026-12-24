@@ -16,6 +16,7 @@ export const CH = {
     processTitle: 'terminal:processTitle',
     cwd: 'terminal:cwd',
     spawned: 'terminal:spawned',
+    shellBack: 'terminal:shell-back',
     screen: 'terminal:screen',
     screenDone: 'terminal:screen-done',
     unexpectedExit: 'terminal:unexpected-exit'
@@ -27,6 +28,7 @@ export const CH = {
     quitApproved: 'app:quit-approved',
     quitHeld: 'app:quit-held',
     quitDeclined: 'app:quit-declined',
+    openLoginItems: 'app:open-login-items',
     version: 'app:version'
   },
   tabs: {
@@ -172,6 +174,8 @@ export const CH = {
     check: 'connectors:check',
     setBinding: 'connectors:set-binding',
     workspaceBindings: 'connectors:workspace-bindings',
+    setInbox: 'connectors:set-inbox',
+    setInboxEveryMin: 'connectors:set-inbox-every-min',
     startSetup: 'connectors:start-setup',
     submitSecret: 'connectors:submit-secret',
     listSetupSessions: 'connectors:setup-sessions-list',

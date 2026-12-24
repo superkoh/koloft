@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -19,6 +19,7 @@ import { writeAgentToolsSudoShims } from '../../src/plugins/passwords/main/sudoS
 import { AGENT_SHIM_WAITS_MS, answered, refused } from '../../src/core/command'
 import { AgentRequests, replyJson, REQUEST_NAME } from '../../src/main/agentRequests'
 import { passOf } from '../../src/main/tabPass'
+import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import { testCommands } from './helpers/testCommands'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../src/main/jsonDrops'
 import type { SessionInfo } from '../../src/shared/types'
@@ -57,14 +58,17 @@ const session = (tabId: string): SessionInfo => ({
   updatedAt: 1
 })
 
-function listen(dir: string): void {
-  watcher = new AgentRequests({
+const koloftsSide = (): AgentRequests =>
+  new AgentRequests({
     commands,
     tab: () => ({ util: false }),
     session,
     enabled: () => true,
     alive: () => true
-  }).watch(dir)
+  })
+
+function listen(dir: string): void {
+  watcher = koloftsSide().watch(dir)
 }
 
 function run(
@@ -105,7 +109,68 @@ const claudeEnv = (): Record<string, string> => ({
   KOLOFT_AGENT_DIR: agentDir,
   KOLOFT_TAB_ID: TAB,
   KOLOFT_TAB_PASS: passOf(TAB),
-  KOLOFT_PID: String(process.pid)
+  KOLOFT_PID_FILE: fileNamingTheRunningKoloft(base, process.pid)
+})
+
+describe('koloft command while Koloft is away and its tab goes on', () => {
+  // ADR-0062
+  it('says at once that Koloft is not running, in a tab with a folder of its own or the shared one, leaving no request behind, and works again once the next Koloft is there', async () => {
+    const pidFile = path.join(base, 'the-koloft-there-is')
+    const shim = path.join(shimDir, 'koloft-own')
+    const itsText = folderAgentShim('agy', agentDir, '/tmp/guide.txt', 'cannot write', pidFile)
+    fs.writeFileSync(shim, itsText, { mode: 0o755 })
+    const from = Date.now()
+    const inTheSharedOne = { ...claudeEnv(), KOLOFT_PID_FILE: pidFile }
+    for (const asked of [
+      run(shim, ['echo', 'hi'], {}),
+      run(path.join(shimDir, 'koloft'), ['echo', 'hi'], inTheSharedOne)
+    ])
+      expect(await asked).toEqual({
+        status: 1,
+        stdout: '',
+        stderr: 'koloft: Koloft is not running.\n'
+      })
+    expect(Date.now() - from).toBeLessThan(AGENT_SHIM_WAITS_MS)
+    expect(fs.readdirSync(agentDir)).toEqual([])
+
+    fs.writeFileSync(pidFile, String(process.pid))
+    const asked = run(shim, ['echo', 'hi'], { KOLOFT_TAB_PASS: passOf(TAB) })
+    const [request] = await vi.waitUntil(() => {
+      const names = fs.readdirSync(agentDir).filter((name) => /^req-.*\.json$/.test(name))
+      return names.length && names
+    })
+    const raw = JSON.parse(fs.readFileSync(path.join(agentDir, request), 'utf8'))
+    await koloftsSide().answerFor(TAB, agentDir, request, raw)
+    expect(await asked).toMatchObject({ status: 0, stdout: 'hi\n' })
+  })
+})
+
+describe('koloft command still waiting for an answer when Koloft leaves', () => {
+  // ADR-0062
+  it.each(['quits', 'restarts'])(
+    'ends at once and says so when Koloft %s, in a tab with a folder of its own or the shared one',
+    async (how) => {
+      const pidFile = path.join(base, 'the-koloft-there-is')
+      const itsOwn = path.join(shimDir, 'koloft-own')
+      const itsText = folderAgentShim('agy', agentDir, '/tmp/guide.txt', 'cannot write', pidFile)
+      fs.writeFileSync(itsOwn, itsText, { mode: 0o755 })
+      for (const shim of [itsOwn, path.join(shimDir, 'koloft')]) {
+        fs.writeFileSync(pidFile, String(process.pid))
+        const asked = run(shim, ['session', 'answer'], { ...claudeEnv(), KOLOFT_PID_FILE: pidFile })
+        await vi.waitUntil(() => fs.readdirSync(agentDir).length)
+        const from = Date.now()
+        if (how === 'quits') fs.rmSync(pidFile)
+        else fs.writeFileSync(pidFile, String(process.ppid))
+        expect(await asked).toEqual({
+          status: 1,
+          stdout: '',
+          stderr: 'koloft: Koloft quit before it answered. Ask again once it is open.\n'
+        })
+        expect(Date.now() - from).toBeLessThan(AGENT_SHIM_WAITS_MS)
+        for (const left of fs.readdirSync(agentDir)) fs.rmSync(path.join(agentDir, left))
+      }
+    }
+  )
 })
 
 describe('koloft command in a Claude session', () => {
@@ -230,6 +295,20 @@ exit 0
     expect(r.stdout).toBe('hi\n')
     expect(r.raws).toEqual([
       expect.objectContaining({ tabId: 'now-id', pass: 'now-pass', tmux: 'k-mine' })
+    ])
+  })
+
+  // ADR-0039 ADR-0052
+  it('run by a Codex server an earlier tab started, outside tmux, sends the tab id and pass that server started with', async () => {
+    const r = await runOnTheMachine('', {
+      KOLOFT_TAB_ID: 'first-tab',
+      KOLOFT_TAB_PASS: 'first-pass',
+      TMUX: '',
+      TMUX_PANE: ''
+    })
+    expect(r.stdout).toBe('hi\n')
+    expect(r.raws).toEqual([
+      expect.objectContaining({ tabId: 'first-tab', pass: 'first-pass', tmux: '' })
     ])
   })
 
@@ -449,6 +528,7 @@ describe('dynamic waitsForOwner long-wait branches in local and remote shims', (
       agentDir,
       '/tmp/guide.txt',
       'cannot write',
+      undefined,
       samplePlugins
     )
 

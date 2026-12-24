@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import WebSocket from 'ws'
 import type { RelayTarget } from '../../../../src/plugins/browser-control/main/cdpProtocol'
 import type { RelayDeps } from '../../../../src/plugins/browser-control/main/cdpRelay'
-import { machinePageUrl } from '../../../../src/shared/browserRoute'
+import { loopbackPortOf, machinePageUrl } from '../../../../src/shared/browserRoute'
 
 let userData = ''
 const guests = new Map<number, FakeGuest>()
@@ -118,6 +118,7 @@ interface Harness extends RelayDeps {
   session: string | null
   strip: RelayTarget[]
   popupFamily: number[]
+  openedFrom: Record<number, string>
 }
 
 function makeDeps(): Harness {
@@ -125,6 +126,8 @@ function makeDeps(): Harness {
     session: SESSION,
     strip: [{ targetId: 'bt1', url: 'http://x/a', title: 'A', guestId: 11 }],
     popupFamily: [],
+    openedFrom: {},
+    addressItWasOpenedFrom: (guestId: number) => h.openedFrom[guestId],
     sessionForTab: () => h.session,
     mount: vi.fn(async (_s: string, tabId: string) => Number(tabId.replace('bt', '1'))),
     create: vi.fn(async (_s: string, url: string) => ({
@@ -136,8 +139,13 @@ function makeDeps(): Harness {
     close: vi.fn(async () => {}),
     stage: vi.fn(async () => {}),
     setAttached: vi.fn(),
-    cameThroughAForward: vi.fn((guestId: number) => guestId === GUEST_ON_A_FORWARD),
+    cameThroughAForward: vi.fn(
+      (guestId: number, url: string) =>
+        loopbackPortOf(url) !== null && guestId === GUEST_ON_A_FORWARD
+    ),
     anotherLiveKoloftOwns: () => false,
+    relayListensOn: vi.fn(),
+    addressThatOutlivesKoloft: () => undefined,
     pagesThatReachEachOther: (guestId: number) =>
       h.popupFamily.includes(guestId) ? h.popupFamily : [guestId]
   } as unknown as Harness
@@ -255,6 +263,34 @@ describe('the file each tab reads its relay address from', () => {
   })
 })
 
+describe('the address of a tab that may run on without Koloft', () => {
+  // ADR-0008 ADR-0062
+  it('is the one its terminal host keeps, in place of the relay’s own port, which stands in only until the host has named its own, and the relay answers at its path; a tab on another machine keeps the relay’s own', async () => {
+    expect(deps.relayListensOn).toHaveBeenLastCalledWith(expect.any(Number))
+    const [relayPort] = vi.mocked(deps.relayListensOn).mock.lastCall!
+    const lastingPath = 'ab'.repeat(16)
+    deps.addressThatOutlivesKoloft = () => ({ path: lastingPath })
+    expect(relay.relayEndpoint(TAB)).toBe(`ws://127.0.0.1:${relayPort}/cdp/${lastingPath}`)
+    deps.addressThatOutlivesKoloft = () => ({ port: 4321, path: lastingPath })
+    expect(relay.relayEndpoint(TAB)).toBe(`ws://127.0.0.1:4321/cdp/${lastingPath}`)
+
+    const throughTheHost = new WebSocket(`ws://127.0.0.1:${relayPort}/cdp/${lastingPath}`)
+    sockets.push(throughTheHost)
+    const answered = await new Promise<string>((resolve) => {
+      throughTheHost.on('message', (raw) => resolve(String(raw)))
+      throughTheHost.on('close', (_code, reason) => resolve(`closed: ${String(reason)}`))
+      throughTheHost.on('open', () =>
+        throughTheHost.send(JSON.stringify({ id: 1, method: 'Browser.getVersion' }))
+      )
+    })
+    expect(JSON.parse(answered)).toHaveProperty('result')
+
+    expect(relay.relayEndpointOnMachine('pty-far-1')).toContain(`:${relayPort}/`)
+    relay.setRelayEnabled(false, [])
+    expect(deps.relayListensOn).toHaveBeenLastCalledWith(null)
+  })
+})
+
 describe('one client per endpoint (D8)', () => {
   it('a refused second connection does not take the first client down with it', async () => {
     const a = await registered()
@@ -357,8 +393,30 @@ describe("a session on another machine never reaches this Mac's files or servers
   }
 
   const NOTES = 'file:///Users/me/notes.html'
+  const REPORT = '0b8a3c52-9d1f-4c55-8a53-3f1f2b7f6f10'
+  const NOT_LISTED = 'not listed'
 
-  it('refuses to open, navigate to, upload or drag in a Mac file, or open a server on the Mac, however the address is written, and only an address it opens or goes to is answered with the addresses that do mean the machine; web pages still work', async () => {
+  async function attachingToPopupsLeftOpen(
+    popups: { id: number; url: string; origin?: string }[]
+  ): Promise<(id: number) => Promise<string>> {
+    for (const { id, ...page } of popups) fakeGuest(id, page)
+    deps.mount = async (_session, tabId) => Number(tabId.replace('bt', ''))
+    relay.relayStripChanged(
+      SESSION,
+      popups.map(({ id, url }) => ({ targetId: `bt${id}`, url, title: '', guestId: id }))
+    )
+    const c = await registered()
+    const { targetInfos } = (await c.cmd('Target.getTargets')).result as {
+      targetInfos: { targetId: string; url: string }[]
+    }
+    return async (id) => {
+      const { url } = popups.find((p) => p.id === id)!
+      const targetId = targetInfos.find((t) => t.url === url)?.targetId
+      return targetId ? errorOf(await c.cmd('Target.attachToTarget', { targetId })) : NOT_LISTED
+    }
+  }
+
+  it('refuses to open, navigate to, upload or drag in a Mac file, or open a server on the Mac, however the address is written, or a blob: address whoever made it, and only an address it opens or goes to is answered with the addresses that do mean the machine; web pages still work', async () => {
     relay.relayEndpointOnMachine(TAB)
     const guest = fakeGuest(11)
     const c = await registered()
@@ -370,7 +428,11 @@ describe("a session on another machine never reaches this Mac's files or servers
       'FILE:/etc/hosts',
       'http://127.0.0.2:8888/tree',
       'http://dev.localhost:3000/',
-      NAME_FOR_THE_MAC
+      NAME_FOR_THE_MAC,
+      `blob:file:///${REPORT}`,
+      `blob:http://localhost:5173/${REPORT}`,
+      `blob:https://example.com/${REPORT}`,
+      `blob:null/${REPORT}`
     ]) {
       const refusal = errorOf(await c.cmd('Target.createTarget', { url }))
       expect(refusal, url).toContain(REFUSED)
@@ -384,6 +446,8 @@ describe("a session on another machine never reaches this Mac's files or servers
       ['Page.navigate', { url: MAC_FILE }],
       ['Page.navigate', { url: 'fi\nle:///etc/hosts' }],
       ['Page.navigate', { url: `view-source:${MAC_FILE}` }],
+      ['Page.navigate', { url: `blob:file:///${REPORT}` }],
+      ['Page.navigate', { url: `blob:https://example.com/${REPORT}` }],
       ['Page.navigate', { url: 'http://[::ffff:127.0.0.1]:5173/' }],
       ['Page.navigate', { url: NAME_FOR_THE_MAC }],
       ['Network.loadNetworkResource', { url: MAC_FILE, frameId: 'f', options: {} }],
@@ -512,6 +576,57 @@ describe("a session on another machine never reaches this Mac's files or servers
     await c.cmd('Browser.getVersion')
     expect(JSON.stringify(c.events)).not.toContain('file:')
     expect(c.events.map((e) => e.method)).toContain('Target.targetDestroyed')
+  })
+
+  it('a report shown at a blob: address counts by the page that made it, also once that page is closed: made by a page of a Mac file or of a server on the Mac it cannot be attached to, nor is it listed when its address says so; made by a web page, or by the machine’s own localhost page, it is listed and can be driven', async () => {
+    relay.relayEndpointOnMachine(TAB)
+    const [OF_A_FILE, OF_A_LOCAL_SERVER, OF_A_NAMED_SERVER, OF_THE_WEB] = [31, 32, 33, 34]
+    const attach = await attachingToPopupsLeftOpen([
+      { id: OF_A_FILE, url: `blob:file:///${REPORT}`, origin: 'file://' },
+      { id: OF_A_LOCAL_SERVER, url: `blob:http://localhost:3000/${REPORT}` },
+      { id: OF_A_NAMED_SERVER, url: `blob:${NAME_FOR_THE_MAC}${REPORT}` },
+      { id: OF_THE_WEB, url: `blob:https://example.com/${REPORT}` },
+      { id: GUEST_ON_A_FORWARD, url: `blob:http://localhost:5173/${REPORT}` }
+    ])
+
+    expect(await attach(OF_A_FILE)).toBe(NOT_LISTED)
+    expect(await attach(OF_A_LOCAL_SERVER)).toBe(NOT_LISTED)
+    expect(await attach(OF_A_NAMED_SERVER)).toContain(REFUSED)
+    expect(await attach(OF_THE_WEB)).toBe('')
+    expect(await attach(GUEST_ON_A_FORWARD)).toBe('')
+  })
+
+  it('a report, or an empty popup written into, of a sandboxed page, whose own origin says nothing, counts by the address of the page that opened it, also once that page is closed', async () => {
+    relay.relayEndpointOnMachine(TAB)
+    const [OF_A_FILE, OF_A_LOCAL_SERVER, OF_AN_SSH_MACHINES_PAGE] = [31, 32, 33]
+    const [OF_A_NAMED_SERVER, OF_THE_WEB, WRITTEN_BY_A_LOCAL_SERVER] = [34, 35, 36]
+    deps.openedFrom = {
+      [OF_A_FILE]: NOTES,
+      [OF_A_LOCAL_SERVER]: 'http://localhost:3000/',
+      [OF_AN_SSH_MACHINES_PAGE]: machinePageUrl('devbox', '/home/u/report.html'),
+      [OF_A_NAMED_SERVER]: NAME_FOR_THE_MAC,
+      [OF_THE_WEB]: 'https://example.com/',
+      [GUEST_ON_A_FORWARD]: 'http://localhost:5173/',
+      [WRITTEN_BY_A_LOCAL_SERVER]: 'http://localhost:3000/'
+    }
+    const attach = await attachingToPopupsLeftOpen(
+      Object.keys(deps.openedFrom).map((id) => ({
+        id: Number(id),
+        url: Number(id) === WRITTEN_BY_A_LOCAL_SERVER ? 'about:blank' : `blob:null/${id}`,
+        origin: 'null'
+      }))
+    )
+
+    for (const hidden of [
+      OF_A_FILE,
+      OF_A_LOCAL_SERVER,
+      OF_AN_SSH_MACHINES_PAGE,
+      WRITTEN_BY_A_LOCAL_SERVER
+    ])
+      expect(await attach(hidden), deps.openedFrom[hidden]).toBe(NOT_LISTED)
+    expect(await attach(OF_A_NAMED_SERVER)).toContain(REFUSED)
+    expect(await attach(OF_THE_WEB)).toBe('')
+    expect(await attach(GUEST_ON_A_FORWARD)).toBe('')
   })
 
   describe('a page and the popups it opened can read each other, so they count as one', () => {
@@ -660,6 +775,18 @@ describe("a session on another machine never reaches this Mac's files or servers
       expect(await relay.machineMayHavePopup(OTHER_POPUP, MAC_FILE)).toBe(false)
       expect(await relay.machineMayHavePopup(OTHER_POPUP, ON_THE_WEB)).toBe(true)
       expect(await relay.machineMayHavePopup(OTHER_POPUP, 'about:blank')).toBe(true)
+    })
+
+    it('a report (a blob: address) that a page it drives pops up is judged by its maker: refused when made on a Mac file or a server on the Mac, by loopback address or by name, let through when made by a web page, a page with no address, or the machine’s own localhost page', async () => {
+      familyInTheStrip(ON_THE_WEB)
+      fakeGuest(GUEST_ON_A_FORWARD)
+      const mayShow = (popup: number, maker: string): Promise<boolean> =>
+        relay.machineMayHavePopup(popup, `blob:${maker}${REPORT}`)
+      for (const onTheMac of ['file:///', 'http://localhost:5173/', NAME_FOR_THE_MAC])
+        expect(await mayShow(OTHER_POPUP, onTheMac), onTheMac).toBe(false)
+      for (const maker of [ON_THE_WEB, 'null/'])
+        expect(await mayShow(OTHER_POPUP, maker), maker).toBe(true)
+      expect(await mayShow(GUEST_ON_A_FORWARD, 'http://localhost:5173/')).toBe(true)
     })
   })
 

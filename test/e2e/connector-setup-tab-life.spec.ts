@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import type { E2EEnv } from './helpers/env'
+import { seedSettings, type E2EEnv } from './helpers/env'
 import {
   processAlive,
   readAllCalls,
@@ -12,6 +12,7 @@ import {
   startSessionIn,
   switchToRow,
   termIds,
+  terminalText,
   waitBooted,
   wsRows
 } from './helpers/p1'
@@ -31,6 +32,7 @@ import {
   whatTheTabAsksTheOwner
 } from './helpers/connectorSetup'
 import { connectorPasteModalTitle } from '../../src/core/connector'
+import { OWNER } from '../../src/core/ownerInstructions'
 import { connectorKeyAskSummary } from '../../src/main/connectors/connectorSetupHost'
 
 test.setTimeout(300_000)
@@ -74,14 +76,20 @@ function savedOpenTabs(env: E2EEnv): { sessionId: string }[] {
 }
 
 test.describe('A connector setup tab’s life: restart, staying awake, crash, close and relaunch', () => {
-  test('Restart Session keeps it a setup tab: the same conversation resumes under a new tab id, the banner stays and connector-setup works there; Cancel in the banner closes the tab and forgets the setup', async ({
+  test('Restart Session keeps it a setup tab: the same conversation resumes under a new tab id, the banner stays, connector-setup works there, and it is not given the owner’s instructions for every workspace, which a plain session gets; Cancel in the banner closes the tab and forgets the setup', async ({
     env
   }) => {
     useTestConnector(env)
+    const FOR_EVERY_WORKSPACE = 'Never touch the release branch.'
+    seedSettings(env, {
+      everyWorkspaceInstructions: [{ text: FOR_EVERY_WORKSPACE, at: 1, by: OWNER }]
+    })
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      expect(launchesElsewhere(env)[0].argv.join('\n')).toContain(FOR_EVERY_WORKSPACE)
       const first = await connectAccountFromSettings(page)
       const firstLaunch = setupLaunches(env)
       expect(firstLaunch).toHaveLength(1)
@@ -90,6 +98,8 @@ test.describe('A connector setup tab’s life: restart, staying awake, crash, cl
       const restarted = await theOneSetupTabOtherThan(page, first)
       await expect.poll(() => setupLaunches(env).length, { timeout: SETUP_STEP_MS }).toBe(2)
       expect(resumedId(setupLaunches(env)[1])).toBe(firstLaunch[0].sessionId)
+      for (const { argv } of setupLaunches(env))
+        expect(argv.join('\n')).not.toContain(FOR_EVERY_WORKSPACE)
       await expect(setupBanner(page)).toBeVisible()
       expect(await koloftIn(page, restarted, 'connector-setup status')).toContain('koloft exit=0')
 
@@ -242,6 +252,71 @@ test.describe('A connector setup tab’s life: restart, staying awake, crash, cl
       expect(resumedId(setupLaunches(env)[1])).toBeUndefined()
       await expect(setupBanner(page)).toBeVisible()
       expect(await koloftIn(page, fresh, 'connector-setup status')).toContain('koloft exit=0')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0062
+  test('a setup tab at work is stopped by a quit that keeps the others running, which does not name it, and by a crash that leaves them running, and does not come back', async ({
+    env
+  }) => {
+    useTestConnector(env)
+    fs.writeFileSync(path.join(env.home, 'fake-claude-busy-ms'), '1000000')
+    let app = await launchApp(env)
+    try {
+      let page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      const own = wsRows(page, 'ws-a').first()
+      await expect(own).toHaveClass(/\bst-waiting\b/, { timeout: SETUP_STEP_MS })
+      await typeInTab(page, (await own.getAttribute('data-tab-id'))!, '/busy')
+      await expect(own).toHaveClass(/\bst-working\b/, { timeout: SETUP_STEP_MS })
+      const setupTab = await connectAccountFromSettings(page)
+      await typeInTab(page, setupTab, '/busy')
+      await expect
+        .poll(() => terminalText(page, setupTab), { timeout: SETUP_STEP_MS })
+        .toContain('busy 1')
+
+      const koloft = app.process().pid!
+      await app.evaluate(({ app: electronApp }) => void setImmediate(() => electronApp.quit()))
+      const question = page.locator('.modal', { hasText: 'Quit Koloft?' })
+      await expect(question).toContainText('1 session still has work in hand')
+      await question.getByRole('button', { name: 'Keep running & quit' }).click()
+      await expect.poll(() => processAlive(koloft), { timeout: SETUP_STEP_MS }).toBe(false)
+      await expect.poll(() => processAlive(setupLaunches(env)[0].pid)).toBe(false)
+      expect(processAlive(launchesElsewhere(env)[0].pid)).toBe(true)
+
+      app = await launchApp(env)
+      page = await app.firstWindow()
+      await waitBooted(page)
+      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-working\b/, {
+        timeout: SETUP_STEP_MS
+      })
+      expect(await setupTabIds(page)).toEqual([])
+      expect(await page.evaluate(async () => (await window.api.tabs.list()).tabs.length)).toBe(1)
+      expect(setupLaunches(env)).toHaveLength(1)
+
+      const another = await connectAccountFromSettings(page)
+      await typeInTab(page, another, '/busy')
+      await expect
+        .poll(() => terminalText(page, another), { timeout: SETUP_STEP_MS })
+        .toContain('busy 1')
+      const crashes = app.process().pid!
+      process.kill(crashes, 'SIGKILL')
+      await expect.poll(() => processAlive(crashes), { timeout: SETUP_STEP_MS }).toBe(false)
+      await expect
+        .poll(() => processAlive(setupLaunches(env)[1].pid), { timeout: SETUP_STEP_MS })
+        .toBe(false)
+      expect(processAlive(launchesElsewhere(env)[0].pid)).toBe(true)
+      app = await launchApp(env)
+      page = await app.firstWindow()
+      await waitBooted(page)
+      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-working\b/, {
+        timeout: SETUP_STEP_MS
+      })
+      expect(await setupTabIds(page)).toEqual([])
+      expect(setupLaunches(env)).toHaveLength(2)
     } finally {
       await quitAndClose(app)
     }

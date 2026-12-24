@@ -22,7 +22,9 @@ import {
   type WhatTheUserReads
 } from '@agents/kit/main/hookScriptParts'
 import {
+  levelShownFile,
   NOTICE_SUFFIX,
+  READ_ITS_TMUX_SESSION_INTO_TM,
   SENT_IDS_SUFFIX,
   STATUS_LOG_SUFFIX,
   statusLogOf
@@ -66,6 +68,7 @@ reg="$1"; tab="$2"; event="$3"
 [ "$event" = "ask" ] && { [ ! -f "$reg/$tab.answerable" ] || [ -f "$reg/$tab.typed" ]; } && event="asked"
 said="$reg/$tab.said"
 notice="$reg/$tab${NOTICE_SUFFIX}"
+tab_files="$reg/$tab"
 log="$reg/$tab${STATUS_LOG_SUFFIX}"
 ${languageFns(NOTES_COMMAND_TITLES_AND_REPLY)}
 ${REMIND_REPLY_LANGUAGE_FN}
@@ -75,10 +78,7 @@ if [ "$event" = "tool" ]; then
 fi
 input="$(cat | tr -d '\\n')"
 mkdir -p "$reg" 2>/dev/null
-tm=""
-if [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ]; then
-  tm="$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null | tr -d '"\\\\[:cntrl:]')"
-fi
+${READ_ITS_TMUX_SESSION_INTO_TM}
 session_id() {
   printf '%s' "$input" |
     grep -o '"session_id"[[:space:]]*:[[:space:]]*"[^"]*"' |
@@ -143,7 +143,10 @@ case "$event" in
     # CC§1
     if [ "$event" = "start" ] && [ "$src" = "compact" ]; then
       printf '{"tabId":"%s","event":"compacted","sessionId":"%s","tmux":"%s"}\\n' "$tab" "$sid" "$tm" >> "$log"
+      # CC§23
+      rebuilt_from_its_launch "$sid"
     fi
+    [ "$event" = "start" ] && [ "$src" = "resume" ] && has_no_note "$sid" && may_have_begun_under_older_instructions "$sid"
     # CC§13
     if [ "$event" = "start" ] && [ -f "$reg/$tab.conductor" ]; then cat "$reg/$tab.conductor"; fi
     ;;
@@ -327,6 +330,7 @@ ${messageArms('        ', ARMS)}
               ;;
           esac ;;
       esac
+      conversation="$sid"
       remind_reply_language UserPromptSubmit "$flag"
     fi
     # CC§13 CC§14
@@ -415,7 +419,11 @@ export function hookSettings(
       PostToolUseFailure: [shellAfter]
     }
   }
-  if (statusLine) settings.statusLine = statusLine
+  if (statusLine)
+    settings.statusLine = {
+      ...statusLine,
+      command: `${statusLine.command} ${quote(regDir)} ${quote(tabId)}`
+    }
   return settings
 }
 
@@ -455,6 +463,7 @@ export function writeTabHookSettings(
 ): string {
   fs.rmSync(statusLogOf(paths.regDir, tabId), { force: true })
   fs.rmSync(path.join(paths.regDir, `${tabId}.json`), { force: true })
+  fs.rmSync(levelShownFile(paths.regDir, tabId), { force: true })
   const settings = hookSettings(paths.hookScript, paths.regDir, tabId, { statusLine })
   // CC§13 ADR-0048 CC§24 CC§33
   settings.permissions = {
