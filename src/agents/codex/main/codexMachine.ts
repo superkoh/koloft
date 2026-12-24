@@ -40,6 +40,7 @@ import {
   type TurnOfAReplacedServer
 } from './codexTransport'
 import { FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF } from './codexLaunchConfig'
+import type { Permissions } from '../shared/permissions'
 import { record } from '@core/unknownValue'
 import { hookStateHeader, trustedHashLine } from './codexConfigTables.mjs'
 import {
@@ -544,6 +545,7 @@ export interface MachineUpstreamOptions {
   macCwd: string
   machineCwd(): string
   threadOnScreen(): string | undefined
+  newThreadsRunWith: Partial<Permissions>
   rejoined(): void
   stopServer(): Promise<void>
   startServerAgain(): Promise<ServerStartedAgain>
@@ -569,6 +571,18 @@ const noLongerRunning = (said: string): Error => {
 
 const isInitialized = (line: string | Buffer): boolean =>
   line.includes('"initialized"') && record(JSON.parse(line.toString())).method === 'initialized'
+
+const withParams = (
+  raw: string | Buffer,
+  method: string,
+  changed: (params: Record<string, unknown>) => Record<string, unknown>
+): string | Buffer => {
+  if (!raw.includes(`"${method}"`)) return raw
+  const frame = record(JSON.parse(raw.toString()))
+  if (frame.method !== method) return raw
+  const params = record(frame.params)
+  return JSON.stringify({ ...frame, params: { ...params, ...changed(params) } })
+}
 
 const PROMPT_METHODS: unknown[] = ['turn/start', 'turn/steer']
 
@@ -653,7 +667,7 @@ export class MachineCodexUpstream implements CodexUpstream {
 
   write(raw: string | Buffer): void {
     if (this.stopping) throw new Error('Codex connection is closed')
-    const line = this.withMachineCwd(raw)
+    const line = this.withPermissionsANewThreadLeavesOut(this.withMachineCwd(raw))
     if (this.queue) {
       this.queuedBytes += Buffer.byteLength(line)
       if (this.queuedBytes > this.limit * 2)
@@ -706,11 +720,22 @@ export class MachineCodexUpstream implements CodexUpstream {
 
   // CODEX§16
   private withMachineCwd(raw: string | Buffer): string | Buffer {
-    if (!raw.includes('"command/exec"')) return raw
-    const frame = record(JSON.parse(raw.toString()))
-    const params = record(frame.params)
-    if (frame.method !== 'command/exec' || params.cwd !== this.o.macCwd) return raw
-    return JSON.stringify({ ...frame, params: { ...params, cwd: this.o.machineCwd() } })
+    return withParams(raw, 'command/exec', ({ cwd }) =>
+      cwd === this.o.macCwd ? { cwd: this.o.machineCwd() } : {}
+    )
+  }
+
+  // ADR-0065 CODEX§11
+  private withPermissionsANewThreadLeavesOut(raw: string | Buffer): string | Buffer {
+    const { approval, sandbox } = this.o.newThreadsRunWith
+    return withParams(raw, 'thread/start', (named) =>
+      named.ephemeral === true
+        ? {}
+        : {
+            ...(approval && named.approvalPolicy == null && { approvalPolicy: approval }),
+            ...(sandbox && named.sandbox == null && named.permissions == null && { sandbox })
+          }
+    )
   }
 
   private send(line: string | Buffer): void {
