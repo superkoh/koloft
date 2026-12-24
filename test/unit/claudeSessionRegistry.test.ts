@@ -7,6 +7,8 @@ import { envOutsideATab } from './helpers/envOutsideATab'
 import {
   LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH,
   claudePeerNames,
+  heldByOneClaudeOnMachineSince,
+  heldByOneClaudeSince,
   heldOnMachineOutsideKoloft,
   claudeShowsAPanel,
   claudeShowsAPanelOnMachine,
@@ -155,6 +157,26 @@ describe("claude's own session registry: the socket a session takes messages on"
   })
 })
 
+// CC§11
+describe("claude's own session registry: since when one claude alone runs a session on this Mac", () => {
+  it('is since that claude started, or since it moved to the session by /resume or /clear; an entry a hard-killed claude left does not count, and there is no answer while two run it', async () => {
+    const write = (pid: number, more: object): void =>
+      fs.writeFileSync(
+        path.join(dir, `${pid}.json`),
+        JSON.stringify({ pid, sessionId: SID, procStart: START, ...more })
+      )
+    const startOf = async (pid: number): Promise<string | null> => (pid === 12345 ? null : START)
+    write(12345, { startedAt: 1000 })
+    expect(await heldByOneClaudeSince(SID, dir, startOf)).toBeNull()
+    write(29948, { startedAt: 5000 })
+    expect(await heldByOneClaudeSince(SID, dir, startOf)).toBe(5000)
+    write(29948, { startedAt: 5000, sessionSince: 9000 })
+    expect(await heldByOneClaudeSince(SID, dir, startOf)).toBe(9000)
+    write(30001, { startedAt: 7000 })
+    expect(await heldByOneClaudeSince(SID, dir, startOf)).toBeNull()
+  })
+})
+
 // CC§5 CC§11
 describe('the registry of a claude on another machine, read through ssh', () => {
   const listOnMachine = (home: string, locale: Record<string, string> = {}): string =>
@@ -172,7 +194,7 @@ describe('the registry of a claude on another machine, read through ssh', () => 
     const text = fs.readFileSync(stat, 'utf8')
     return text.slice(text.lastIndexOf(')') + 2).split(' ')[19]
   }
-  const write = (pid: number | undefined, fields: Record<string, string>): void => {
+  const write = (pid: number | undefined, fields: Record<string, string | number>): void => {
     const sessions = path.join(dir, '.claude', 'sessions')
     fs.mkdirSync(sessions, { recursive: true })
     fs.writeFileSync(
@@ -240,6 +262,19 @@ describe('the registry of a claude on another machine, read through ssh', () => 
     it('finds nothing on a machine where claude never ran', () => {
       expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(false)
     })
+  })
+
+  it('says since when one claude alone runs the session: since it started, or since it moved to the session by /resume or /clear, whatever a hard-killed one left; there is no answer while two run it', () => {
+    const since = (): number | null => heldByOneClaudeOnMachineSince(listOnMachine(dir), SID)
+    const procStart = startAsTheMachineReportsIt(process.pid)
+    write(spawnSync('true').pid, { procStart: START, startedAt: 1000 })
+    expect(since()).toBeNull()
+    write(process.pid, { procStart, startedAt: 5000 })
+    expect(since()).toBe(5000)
+    write(process.pid, { procStart, startedAt: 5000, sessionSince: 9000 })
+    expect(since()).toBe(9000)
+    write(process.ppid, { procStart: startAsTheMachineReportsIt(process.ppid), startedAt: 7000 })
+    expect(since()).toBeNull()
   })
 
   it('says a panel is open while the claude running in the tab reads waiting, not while the entry of a hard-killed one or of one whose pid another process now has still does, and cannot say without an entry', () => {

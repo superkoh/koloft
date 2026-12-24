@@ -157,6 +157,8 @@ const MACHINE_TABS = {
   'pty-c': { host: 'otherbox', tmuxName: 'k-sc' }
 } as Record<string, { host: string; tmuxName: string }>
 
+const NO_CLAUDE_LISTED_THERE = ''
+
 function machineBackend(attachedToARunningClaude: string[] = []): {
   boundTo: Map<string, string>
   binds: [string, string][]
@@ -223,6 +225,11 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       dropOwnership: () => {}
     }),
     userData: () => userData,
+    liveRegistryOn: async () => NO_CLAUDE_LISTED_THERE,
+    messages: {
+      sessionOfTab: (id: string) => ({ sessionId: boundTo.get(id) }),
+      whenMessagingSocketOnMachine: async () => '/its.sock'
+    },
     events: (id: string, event: unknown) => events.push([id, event])
   } as unknown as ClaudeBackendDeps)
   backend.watchRemoteHookMirrors()

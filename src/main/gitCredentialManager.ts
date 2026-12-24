@@ -147,12 +147,16 @@ export class CredentialManager {
     })
     child.stdin.on('error', () => {})
     child.stdin.end(input)
-    const timer = setTimeout(() => child.kill(), timeoutMs)
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill()
+    }, timeoutMs)
     const ran = new Promise<Ran>((resolve) => {
       child.on('error', () => resolve({ code: null, stdout, stderr }))
       child.on('close', (code) => {
         clearTimeout(timer)
-        resolve({ code, stdout, stderr })
+        resolve({ code: timedOut ? null : code, stdout, stderr })
       })
     })
     return { ran, kill: () => child.kill() }
@@ -188,9 +192,16 @@ export class CredentialManager {
     )
   }
 
-  async get(a: GcmAccount): Promise<GitCredential | null> {
+  async look(a: GcmAccount): Promise<{ cred: GitCredential | null; answered: boolean }> {
     const r = await this.quiet('get', a)
-    return r?.code === 0 ? parseCredentialOutput(r.stdout) : null
+    return {
+      cred: r?.code === 0 ? parseCredentialOutput(r.stdout) : null,
+      answered: typeof r?.code === 'number'
+    }
+  }
+
+  async get(a: GcmAccount): Promise<GitCredential | null> {
+    return (await this.look(a)).cred
   }
 
   async erase(a: GcmAccount): Promise<boolean> {

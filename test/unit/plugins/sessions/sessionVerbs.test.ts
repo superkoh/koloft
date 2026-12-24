@@ -169,6 +169,8 @@ function harness(
   ownerTookOver: (tabId: string) => void
   messaged: (tabId: string, fromSessionId: string) => void
   sentItself: (toTabId: string, fromSessionId: string) => void
+  handedOverAgain: ReturnType<typeof sessionVerb>['handedOverAgain']
+  mayNotHaveArrived: ReturnType<typeof sessionVerb>['mayNotHaveArrived']
   startFromInbox: ReturnType<typeof sessionVerb>['startFromInbox']
   startHelper: ReturnType<typeof sessionVerb>['startHelper']
   launched: Launch[]
@@ -229,7 +231,7 @@ function harness(
   const inner = sessionVerb(
     {
       workspaceOf: (tabId) => sessions.find((s) => s.tabId === tabId)?.cwd,
-      allSessions: () => sessions,
+      allSessions: () => sessions.filter((s) => !conducting.scopes?.[s.tabId]),
       tabOpen: (tabId) => openTabs.has(tabId) || sessions.some((s) => s.tabId === tabId),
       pinnedWorkspaces: async () => conducting.pinnedWorkspaces ?? PINNED,
       peerNames:
@@ -297,7 +299,8 @@ function harness(
       },
       overseer: {
         is: (tabId) => !!conducting.scopes?.[tabId],
-        target: (ref) => conducting.conductors?.[ref],
+        peerName: () => 'Alfred',
+        target: (ref) => conducting.conductors?.[ref === 'Alfred' ? 'cond-id' : ref],
         folder: () => BUTLER_FOLDER,
         ...butlersWords
       },
@@ -407,6 +410,8 @@ function harness(
     ownerTookOver: inner.ownerTookOver,
     messaged: inner.messaged,
     sentItself: inner.sentItself,
+    handedOverAgain: inner.handedOverAgain,
+    mayNotHaveArrived: inner.mayNotHaveArrived,
     startFromInbox: inner.startFromInbox,
     startHelper: inner.startHelper,
     launched,
@@ -546,6 +551,91 @@ describe('the handover put before the first message', () => {
       expect(text).not.toContain('SendMessage')
     }
   )
+})
+
+describe('a message handed over again, or lost, once its receiver was open again', () => {
+  const lead = session('lead', 'claude', { title: 'Lead' })
+  const docs = session('docs', 'claude', { title: 'Docs', status: 'working' })
+  const butler = session('butler', 'claude', {
+    sessionId: 'cond-id',
+    title: 'Alfred',
+    cwd: BUTLER_FOLDER
+  })
+  const withTheButler = (): ReturnType<typeof harness> =>
+    harness([docs, lead, butler], {}, [], {
+      scopes: { butler: 'global' },
+      conductors: {
+        'cond-id': {
+          key: 'butler',
+          name: 'Alfred',
+          backend: 'claude',
+          remote: false,
+          overseer: true,
+          tabId: 'butler',
+          open: async () => 'butler'
+        }
+      }
+    })
+  const WHY = 'it did not start taking messages in time.'
+  const MESSAGE = sessionSays(lead, 'check the links')
+
+  it('gives the butler the answer of the turn that read its message, once, and not that of a turn before', async () => {
+    const h = withTheButler()
+    h.handedOverAgain('docs', ownerSays('check the links'))
+    expect(h.turnEnded('docs', 'The tests pass.', 'run the tests')).toBe(false)
+    expect(h.turnEnded('docs', 'All links work.', ownerSays('check the links'))).toBe(true)
+    expect(h.turnEnded('docs', 'Shipped.', 'ship it')).toBe(false)
+    await vi.waitFor(() => expect(h.lines).toHaveLength(1))
+    expect(h.lines).toEqual([
+      { tabId: 'butler', line: expect.stringContaining('All links work.') as string }
+    ])
+  })
+
+  it('counts the session that sent it as waiting on the one that was handed it again', () => {
+    const h = harness([docs, lead])
+    expect(h.waitsOnAnother('lead-session')).toBe(false)
+    h.handedOverAgain('docs', MESSAGE)
+    expect(h.waitsOnAnother('lead-session')).toBe(true)
+  })
+
+  it('is told, once lost, to the session that sent it, naming the receiver, why, and how the message started', async () => {
+    const h = harness([docs, session('other', 'claude'), lead])
+    h.mayNotHaveArrived('docs', MESSAGE, WHY)
+    await vi.waitFor(() => expect(h.lines).toHaveLength(1))
+    const [{ tabId, line }] = h.lines
+    expect(tabId).toBe('lead')
+    const told = JSON.parse(line).message.content
+    for (const said of ['(From Koloft:) ', 'Docs', WHY, 'may not have arrived', MESSAGE])
+      expect(told).toContain(said)
+    expect(h.undelivered).toEqual([])
+  })
+
+  it('is told, once lost, to the butler as one of its own that could not be delivered when the butler sent it', () => {
+    const h = withTheButler()
+    h.mayNotHaveArrived('docs', ownerSays('check the links'), WHY)
+    expect(h.undelivered).toEqual([{ callerTab: 'butler', name: 'Docs', why: WHY }])
+    expect(h.lines).toEqual([])
+  })
+
+  it('is told, once lost, to its sender, or to the owner when no session sent it, also when it was for the butler', async () => {
+    const h = withTheButler()
+    h.mayNotHaveArrived('butler', MESSAGE, WHY)
+    h.mayNotHaveArrived('butler', '(From Koloft:) A task is due.', WHY)
+    expect(h.undelivered).toEqual([{ callerTab: 'butler', name: 'Alfred', why: WHY }])
+    await vi.waitFor(() => expect(h.lines).toHaveLength(1))
+    expect(h.lines).toEqual([
+      { tabId: 'lead', line: expect.stringContaining('Alfred was stopped') as string }
+    ])
+  })
+
+  it('is told, once lost, to the owner as one that could not be delivered when that session is no longer open, or when no session sent it', async () => {
+    const h = harness([docs, { ...lead, alive: false }])
+    h.mayNotHaveArrived('docs', MESSAGE, WHY)
+    h.mayNotHaveArrived('docs', '(From Koloft:) Ask the owner.', WHY)
+    const notice = { callerTab: 'docs', name: 'Docs', why: WHY }
+    expect(h.undelivered).toEqual([notice, notice])
+    expect(h.lines).toEqual([])
+  })
 })
 
 describe('how each agent gets its task and the handover from koloft session new', () => {
@@ -1366,7 +1456,8 @@ describe('koloft session send', () => {
         sessionId: 'new-id',
         title: 'helper',
         status: 'working'
-      })
+      }),
+      session('lead', 'claude')
     ]
     const h = harness(all, {}, [], {
       scopes: { butler: 'global' },
@@ -1417,13 +1508,13 @@ describe('koloft session send', () => {
     expect(h.turnEnded('cx', 'Result of second queued.', ownerSays('second queued'))).toBe(true)
     await vi.waitFor(() => expect(toButler()).toHaveLength(2))
 
-    await h.verb(['new', ...PICKED, '--workspace', WS, '--', 'help'], from('butler'))
+    await h.verb(['new', ...PICKED, '--', 'help'], from('lead'))
     h.startedSessions.bound('new-tab', 'new-id')
-    h.sentItself('butler', 'new-id')
+    h.sentItself('lead', 'new-id')
     h.turnStopped('new-tab')
-    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.waitsOnAnother('lead-session')).toBe(false)
     expect(h.turnEnded('new-tab', 'Closing words after SendMessage.')).toBe(false)
-    expect(toButler()).toHaveLength(2)
+    expect(h.lines.filter((l) => l.tabId === 'lead')).toEqual([])
 
     await h.verb(['send', 'fix-login', 'before sleep'], from('butler'))
     expect(h.waitsOnAnother('cond-id')).toBe(true)
@@ -3117,12 +3208,12 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
 
   it('a message one Claude session sent another itself closes the question a nudge had the receiver ask, saying the sender’s permission class, which decides whether the receiver takes it', async () => {
     const h = harness(
-      live,
+      [...live, session('lead', 'claude')],
       {},
       [],
-      conducting({ bypass: ['butler'], asksANudgesQuestion: ['fix', 'api'] })
+      conducting({ bypass: ['lead'], asksANudgesQuestion: ['fix', 'api'] })
     )
-    h.sentItself('fix', 'cond-id')
+    h.sentItself('fix', 'lead-session')
     h.sentItself('api', 'fix-id')
     await vi.waitFor(() => expect(h.questionsClosed).toEqual(['fix', 'api']))
     expect(h.closedFrom).toEqual(['bypass', 'prompting'])

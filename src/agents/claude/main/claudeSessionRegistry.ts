@@ -30,6 +30,8 @@ interface RegistryEntry {
   name?: string
   messagingSocketPath?: string
   status?: string
+  startedAt?: unknown
+  sessionSince?: unknown
 }
 
 // CC§11
@@ -51,6 +53,8 @@ function readRegistry(dir: string): Map<string, RegistryEntry[]> {
       name?: unknown
       messagingSocketPath?: unknown
       status?: unknown
+      startedAt?: unknown
+      sessionSince?: unknown
     }
     try {
       entry = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))
@@ -69,7 +73,9 @@ function readRegistry(dir: string): Map<string, RegistryEntry[]> {
         typeof entry.messagingSocketPath === 'string' && entry.messagingSocketPath
           ? entry.messagingSocketPath
           : undefined,
-      status: typeof entry.status === 'string' ? entry.status : undefined
+      status: typeof entry.status === 'string' ? entry.status : undefined,
+      startedAt: entry.startedAt,
+      sessionSince: entry.sessionSince
     })
     bySession.set(entry.sessionId, entries)
   }
@@ -77,14 +83,16 @@ function readRegistry(dir: string): Map<string, RegistryEntry[]> {
 }
 
 // CC§11
+async function isLive(entry: RegistryEntry, startOf: typeof processStartUtc): Promise<boolean> {
+  const started = await startOf(entry.pid)
+  return !!started && sameStart(started, entry.procStart)
+}
+
 async function liveEntry(
   entries: RegistryEntry[] | undefined,
   startOf: typeof processStartUtc
 ): Promise<RegistryEntry | null> {
-  for (const entry of entries ?? []) {
-    const started = await startOf(entry.pid)
-    if (started && sameStart(started, entry.procStart)) return entry
-  }
+  for (const entry of entries ?? []) if (await isLive(entry, startOf)) return entry
   return null
 }
 
@@ -146,6 +154,27 @@ export async function messagingSocketOf(
 }
 
 // CC§11
+function theOnlyOneTookOverAt(
+  live: { startedAt?: unknown; sessionSince?: unknown }[]
+): number | null {
+  const [only, another] = live
+  if (!only || another) return null
+  const at = only.sessionSince ?? only.startedAt
+  return typeof at === 'number' ? at : null
+}
+
+export async function heldByOneClaudeSince(
+  sessionId: string,
+  dir = REGISTRY_DIR,
+  startOf = processStartUtc
+): Promise<number | null> {
+  const live: RegistryEntry[] = []
+  for (const entry of readRegistry(dir).get(sessionId) ?? [])
+    if (await isLive(entry, startOf)) live.push(entry)
+  return theOnlyOneTookOverAt(live)
+}
+
+// CC§11
 function panelFromStatus(status: string | undefined): boolean | undefined {
   return status === undefined ? undefined : status === 'waiting'
 }
@@ -175,16 +204,16 @@ export async function claudeShowsAPanelInTab(
   return registry === undefined ? undefined : claudeShowsAPanelOnMachine(registry, sessionId)
 }
 
-async function socketWithin(
+async function readWithin<T>(
   ms: number,
   everyMs: number,
-  read: () => Promise<string | null>
-): Promise<string | null> {
+  read: () => Promise<T | null>
+): Promise<T | null> {
   const deadline = Date.now() + ms
   for (;;) {
-    const socket = await read()
+    const found = await read()
     const left = deadline - Date.now()
-    if (socket || left <= 0) return socket
+    if (found || left <= 0) return found
     await sleep(Math.min(everyMs, left))
   }
 }
@@ -196,7 +225,7 @@ export function whenMessagingSocket(
   dir = REGISTRY_DIR,
   startOf = processStartUtc
 ): Promise<string | null> {
-  return socketWithin(ms, REGISTRY_IS_READ_AGAIN_AFTER_MS, () =>
+  return readWithin(ms, REGISTRY_IS_READ_AGAIN_AFTER_MS, () =>
     messagingSocketOf(sessionId, dir, startOf)
   )
 }
@@ -214,6 +243,8 @@ interface EntryOnMachine {
   tmux?: unknown
   messagingSocketPath?: unknown
   status?: unknown
+  startedAt?: unknown
+  sessionSince?: unknown
 }
 
 // CC§11
@@ -263,6 +294,17 @@ export function claudeShowsAPanelOnMachine(
   )
 }
 
+export function onceOneClaudeHoldsIt(
+  ms: number,
+  since: () => Promise<number | null>
+): Promise<number | null> {
+  return readWithin(ms, REGISTRY_IS_READ_AGAIN_AFTER_MS, since)
+}
+
+export function heldByOneClaudeOnMachineSince(listing: string, sessionId: string): number | null {
+  return theOnlyOneTookOverAt(liveEntriesOnMachine(listing, sessionId))
+}
+
 const REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS = 1000
 
 export function whenMessagingSocketOnMachine(
@@ -270,7 +312,7 @@ export function whenMessagingSocketOnMachine(
   ms: number,
   readListing: () => Promise<string>
 ): Promise<string | null> {
-  return socketWithin(ms, REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS, async () =>
+  return readWithin(ms, REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS, async () =>
     tabSocketOnMachine(await readListing(), sessionId)
   )
 }

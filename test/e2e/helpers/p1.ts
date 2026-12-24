@@ -310,6 +310,27 @@ export function hookContextsIn(transcript: string): string[] {
     })
 }
 
+const KOLOFTS_ENVELOPE =
+  /<cross-session-message [^>]*>\n([\s\S]*)\n\(Koloft message \S+\)\n<\/cross-session-message>/
+
+// CC§13
+export function koloftMessagesIn(transcript: string): { queued: string[]; read: string[] } {
+  const queued: string[] = []
+  const read: string[] = []
+  if (!fs.existsSync(transcript)) return { queued, read }
+  for (const line of fs.readFileSync(transcript, 'utf8').split('\n').filter(Boolean)) {
+    const r = JSON.parse(line) as {
+      operation?: string
+      content?: string
+      origin?: { kind: string }
+      message?: { content: string }
+    }
+    if (r.operation === 'enqueue') queued.push(KOLOFTS_ENVELOPE.exec(r.content!)?.[1] ?? '')
+    if (r.origin?.kind === 'peer') read.push(KOLOFTS_ENVELOPE.exec(r.message!.content)?.[1] ?? '')
+  }
+  return { queued, read }
+}
+
 // CC§11
 export function messagingSocketIn(home: string, sessionId: string): string | undefined {
   const dir = path.join(home, '.claude', 'sessions')

@@ -6262,6 +6262,62 @@ sessions.
     with the same text (`save_quote` writes with `>`); nothing is sent twice (read from
     the code, not run in Koloft). Not run: linux-arm64.
 
+- **What waits in claude's queue is lost when claude stops, and only the transcript tells
+  what it was.** 2026-12-23, CC 2.1.357, darwin-arm64, a throwaway `HOME`, a stand-in
+  Messages API, a python pty, one run of each unless said. Three messages were written to
+  the socket while claude waited for a yes, showed a question, ran a command or was
+  thinking, then claude got SIGHUP or SIGKILL (8 runs), then `--resume`: the resumed
+  model was sent none of the three.
+  - Each message that arrives writes `{"type":"queue-operation","operation":"enqueue",
+    "timestamp":…,"content":"<the whole envelope>"}` 0.10–0.13 s after the write, idle or
+    busy, whole at 60,000 characters too. A SIGHUP right after the write still wrote it;
+    a SIGKILL right after the write (under about 0.1 s) left no trace.
+  - Read when idle: `enqueue`, `dequeue` with no `content`, then the `user` record
+    (`origin.kind: "peer"`) that holds the envelope. Read in the middle of a turn:
+    `remove` with `content` and `reason: "absorbed_mid_turn"`, and an `attachment`
+    record of type `queued_command` whose `prompt` is the envelope. A claude killed while
+    it thinks about a message it read has that record, and the resumed conversation holds it.
+  - A line typed while claude is busy is written and lost the same way, `content` the
+    bare words, `origin.kind: "human"` once read. Up at the input box takes every typed
+    line back and writes `popAll` with its `content`; messages from sessions stay queued.
+    Esc during a turn sends the first message queued at once.
+  - The queue is read first in, first out, not always emptied when a turn ends: of 6,523
+    Koloft messages read in the transcripts of one Mac's last 20 days (2026-12-23,
+    counted, not run), none was read after one that arrived later, and at 515 turn ends one
+    or more still waited and was read next. A prompt typed at an idle claude is a `user`
+    record with `promptSource` `typed` (`suggestion_accepted` for an accepted suggestion,
+    `queued` for a line that waited), so nothing waits when one is written.
+  - `/clear` typed during a turn is an `enqueue` with `content` `/clear`. Messages from
+    sessions are read before it, those queued behind it too; typed lines are read one a
+    turn, in their place. What still waits when it runs goes on in the new conversation:
+    the old file keeps those `enqueue`s and ends with a bare `dequeue` and the
+    `turn_duration`, with no prompt after them.
+  - A `--fork-session` file and a `/fork` copy hold none of the old queue records.
+  - `/resume <id>` typed in a running claude hands over nothing either. Its registry entry
+    (§11) then has the new `sessionId` and `sessionSince`, the time it moved, beside its
+    own older `startedAt`. It also opens a conversation another live claude runs, with a
+    line saying so, and both entries then carry that `sessionId`.
+  - A held message writes no queue record, only a `system` / `informational` line with
+    the start of its words, so one nobody answered cannot be told from one the owner
+    refused.
+
+  - A message sent with SendMessage is lost the same way (5 of 5 runs, HUP, TERM, KILL).
+    Its `enqueue` holds the whole envelope: the sender's socket path, which ends with the
+    sender's process, and its `from-name`, but no session id and no `msg_id`. A closing
+    tag in its words is written `<\/cross-session-message>`.
+  - **Claude tells the sender of a SendMessage when the receiver stops in the usual way.**
+    Receiver ended with SIGHUP or SIGTERM, sender open (4 of 4): within about 0.1 s the
+    sender got "[Cross-session delivery notice] Do not resend now: 2 of your messages …
+    were dropped at that session's inbox (recipient: uds:…; msg_id: …) and NOT delivered.
+    Treat them as unsent. … fold it into ONE later message". No notice came when the
+    receiver got SIGKILL (2 of 2), nor when both got SIGHUP at once or the sender 0.5 s
+    earlier (one run each), and none once both were resumed. So handing such a message
+    over again after a usual stop would have the work done twice, and the receiver's
+    transcript does not say whether the sender was told.
+
+  Koloft dependents: `src/agents/claude/main/unreadMessages.ts`, which reads what was not
+  read and writes it to the resumed claude's socket.
+
 ## §14 The PermissionRequest hook: answering a dialog from outside
 
 How established: 2026-10-03, CC 2.1.288, interactive claude in a pty with a scratch

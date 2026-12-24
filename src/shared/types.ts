@@ -115,6 +115,7 @@ export interface GitAccount {
   gcmNamespace?: string
   default: boolean
   status: AccountStatus
+  expiredAt?: number
   addedAt: number
 }
 
@@ -160,6 +161,7 @@ export interface GitTokenAdd {
   token: string
   username?: string
   machine?: string
+  again?: string
 }
 
 export type GitTokenAddResult =
@@ -169,7 +171,7 @@ export type GitTokenAddResult =
       error: 'rejected' | 'offline' | 'failed' | 'missing-scope' | 'bad-url'
       scope?: string
     }
-  | { ok: false; error: 'machine'; message: string }
+  | { ok: false; error: 'machine' | 'other-account'; message: string }
 
 export type GitAccountRemoveResult = { ok: true } | { ok: false; problem: string }
 
@@ -1356,7 +1358,12 @@ export interface CoreApi {
   gitAccounts: {
     list(): Promise<GitAccountView[]>
     onUpdate(cb: (accounts: GitAccountView[]) => void): () => void
-    loginStart(platform: GitPlatform, url: string, machine?: string): Promise<GitLoginStart>
+    loginStart(
+      platform: GitPlatform,
+      url: string,
+      machine?: string,
+      again?: string
+    ): Promise<GitLoginStart>
     loginCancel(): void
     loginBrowser(): void
     onLoginProgress(cb: (p: GitLoginProgress) => void): () => void
