@@ -1,5 +1,6 @@
 import { app, webContents, type WebContents } from 'electron'
 import { isWorkspaceWorkbenchKey, workspaceOfWorkbenchKey } from '@shared/workbenchState'
+import { madeInsideAPage } from '@shared/browserRoute'
 import { parseRemoteKey } from '@shared/remoteKey'
 import { gestureFresh } from './pageRules'
 
@@ -9,6 +10,11 @@ const CHROMIUM_USER_ACTIVATION_INPUTS = new Set(['mouseDown', 'keyDown'])
 export interface WebPagesDeps {
   activeTab(): string | null
   machineOfTab(tabId: string): string | undefined
+  popupSharesForwards(popupId: number, openerId: number): void
+}
+
+function hasNoAddressOfItsOwn(url: string): boolean {
+  return ['', 'about:blank'].includes(url) || madeInsideAPage(url)
 }
 
 export class WebPages {
@@ -18,6 +24,7 @@ export class WebPages {
   private overlay = new Set<number>()
   private gestures = new WeakMap<WebContents, number>()
   private openers = new WeakMap<WebContents, WebContents>()
+  private openedFrom = new Map<number, string>()
   private popups = new Set<WebContents>()
   private popupTabs = new Set<WebContents>()
 
@@ -51,8 +58,17 @@ export class WebPages {
   popupOpened(popup: WebContents, opener: WebContents): void {
     const popupId = popup.id
     this.openers.set(popup, opener)
+    this.d.popupSharesForwards(popupId, opener.id)
+    const from = opener.getURL()
+    this.openedFrom.set(
+      popupId,
+      hasNoAddressOfItsOwn(from) ? (this.openedFrom.get(opener.id) ?? from) : from
+    )
     this.popups.add(popup)
-    popup.once('destroyed', () => this.popups.delete(popup))
+    popup.once('destroyed', () => {
+      this.popups.delete(popup)
+      this.openedFrom.delete(popupId)
+    })
     void this.reportedOwner(opener.id).then((owner) => {
       if (owner) this.recordOwner(popupId, owner)
     })
@@ -88,8 +104,12 @@ export class WebPages {
     return [...this.popupTabs].flatMap((popup) => {
       const opener = this.openers.get(popup)
       if (opener && !opener.isDestroyed()) return [popup.id, opener.id]
-      return ['', 'about:blank'].includes(popup.getURL()) ? [popup.id] : []
+      return hasNoAddressOfItsOwn(popup.getURL()) ? [popup.id] : []
     })
+  }
+
+  addressItWasOpenedFrom(guestId: number): string | undefined {
+    return this.openedFrom.get(guestId)
   }
 
   ownerOf(page: WebContents): string | undefined {

@@ -18,6 +18,7 @@ import {
   setAgyApiKeyRoute,
   type AgyHomeAccountsDeps
 } from '../../src/agents/agy/main/agyAccounts'
+import { agyOneShot } from '../../src/agents/agy/main/agyCatalog'
 import type { AccountMeta, AccountView } from '../../src/shared/types'
 import { FAILED_READ_RETRY_MS } from '../../src/shared/accountUsage'
 import type { AgentAccounts } from '../../src/core/agent/agentsMain'
@@ -362,6 +363,31 @@ describe('oneShotAgyHome (a throwaway folder for one agy -p run, AGY§6 AGY§20)
     shot.done()
   })
 
+  // AGY§42
+  it.each([
+    ['a Google sign-in', false],
+    ['an API key', true]
+  ])(
+    'on %s, holds the custom agent with no tools that a job asking for no tools is started with',
+    (_account, apiKey) => {
+      const [flag, name, ...more] = agyOneShot.argsThatTurnEveryToolOff
+      expect([flag, more]).toEqual(['--agent', []])
+      const { dir } = oneShotAgyHome(home, tmpRoot(), apiKey)
+      const [, frontmatter, prompt] = fs
+        .readFileSync(path.join(dir, 'config', 'agents', name, 'agent.md'), 'utf8')
+        .split(/^---$/m)
+      expect(frontmatter.trim().split('\n')).toEqual(
+        expect.arrayContaining([
+          `name: ${name}`,
+          expect.stringMatching(/^description: \S/),
+          'excludeDefaultComponents: true',
+          'tools: []'
+        ])
+      )
+      expect(prompt.trim()).toMatch(/^# .+\n+\S/)
+    }
+  )
+
   it('removes the folder it made when a later step fails, so no part of a token copy is left', () => {
     fs.mkdirSync(agyTokenFile(home), { recursive: true })
     expect(() => oneShotAgyHome(home, tmpRoot(), false)).toThrow()
@@ -681,6 +707,11 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
     ...over
   })
 
+  const LAST_RAN_ON_BUSY = 'session-last-on-busy'
+  const RAN_ON = new Map([
+    [LAST_RAN_ON_BUSY, 'busy'],
+    [RAN_ON_BLOCKED, 'blocked']
+  ])
   const launcher = (...accts: AccountView[]) => {
     const keychainRead = vi.fn(async (_kind: string, _name: string) => null)
     const deps: AgyHomeAccountsDeps = {
@@ -696,7 +727,10 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
       usageViews: new Map(),
       viewKey: (name, kind) => `${kind}:${name}`,
       sessionAccounts: () => ({
-        of: (_agent, sessionId) => (sessionId === RAN_ON_BLOCKED ? 'blocked' : undefined)
+        of: (backend, id) => {
+          const name = backend === 'agy' && id ? RAN_ON.get(id) : undefined
+          return name ? { name, kind: 'agy-home' } : undefined
+        }
       }),
       keychainRead,
       keychainWrite: async () => true,
@@ -730,6 +764,20 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
       expect(pickAgyHome(undefined, false, model)?.account).toBe('gemini-full')
     for (const model of ['gemini-4-neon', 'neon', undefined])
       expect(pickAgyHome(undefined, false, model)?.account).toBe('other-full')
+    await roundEnds()
+  })
+
+  it('a resumed session goes back to the account it ran on, though another has more room', async () => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600
+    const quota = (used: number) => [
+      { id: 'gemini-5h', label: 'Gemini', used, minutes: 300, resetsAt }
+    ]
+    const { pickAgyHome } = launcher(
+      agyAccount('roomy', { quota: quota(0.1) }),
+      agyAccount('busy', { quota: quota(0.7) })
+    )
+    expect(pickAgyHome(LAST_RAN_ON_BUSY)?.account).toBe('busy')
+    expect(pickAgyHome()?.account).toBe('roomy')
     await roundEnds()
   })
 

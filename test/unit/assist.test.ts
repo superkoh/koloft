@@ -3,7 +3,13 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { koloftAssist, type AssistDeps } from '../../src/main/assist'
-import { agyTokenFile, oneShotAgyHome } from '../../src/agents/agy/main/agyAccounts'
+import type { FeedCard, FeedItem } from '../../src/core/connector'
+import { feedJudge } from '../../src/main/connectors'
+import {
+  AGENT_WITH_NO_TOOLS,
+  agyTokenFile,
+  oneShotAgyHome
+} from '../../src/agents/agy/main/agyAccounts'
 import type { BackendId } from '../../src/shared/types'
 import { EVERY_AGENTS_ONE_SHOT } from './helpers/agentOneShots'
 import { everyAccountHasTheJobsModel } from './helpers/assistModels'
@@ -253,6 +259,70 @@ describe('Koloft Assist', () => {
     expect(argv[argv.length - 1]).toBe('-')
     expect(read(codex.log + '.stdin')).toBe(`${JOB.system}\n\n${JOB.prompt}`)
     expect(read(codex.log + '.home')?.trim()).toBe('/homes/work')
+  })
+
+  describe('judging a piece of news from outside leaves the model no working tool', () => {
+    const NEWS: FeedItem = {
+      id: 'thread-1',
+      othersMark: '1',
+      anyMark: '1',
+      at: 1,
+      why: 'it was sent to you',
+      level: 'normal'
+    }
+    const CARD: FeedCard = {
+      card: { title: 'Mail from Ann' },
+      facts: { from: 'ann@acme.test' },
+      forJudge: 'Can you look at this?'
+    }
+
+    async function argvOfTheJudgeOn(
+      backend: BackendId,
+      reply: (text: string) => string
+    ): Promise<string[]> {
+      const { bin, log } = recordingBinary(backend, reply('{"keep":true}'))
+      const judge = feedJudge(assistWith({ [backend]: bin }))
+      const verdict = await judge('No newsletters', NEWS, CARD, new AbortController().signal)
+      expect(verdict).toEqual({ keep: true })
+      return read(log + '.argv')!.split('\n')
+    }
+    const valuesOf = (argv: string[], flag: string): string[] =>
+      argv.flatMap((a, i) => (argv[i - 1] === flag ? [a] : []))
+
+    // CC§9
+    it('on Claude, with an empty list of tools', async () => {
+      const argv = await argvOfTheJudgeOn('claude', (text) => text)
+      expect(valuesOf(argv, '--tools')).toEqual([''])
+    })
+
+    // CODEX§48
+    it('on Codex, with every feature that brings a tool turned off', async () => {
+      const argv = await argvOfTheJudgeOn('codex', codexAnswers)
+      expect(valuesOf(argv, '--disable').sort()).toEqual([
+        'apps',
+        'code_mode_host',
+        'goals',
+        'image_generation',
+        'plugins',
+        'shell_tool',
+        'sleep_tool',
+        'view_image'
+      ])
+      expect(valuesOf(argv, '-c')).toEqual(
+        expect.arrayContaining([
+          'web_search="disabled"',
+          'agents.enabled=false',
+          'features.multi_agent_v2.disable_native_tools=true',
+          'tools.experimental_request_user_input.enabled=false'
+        ])
+      )
+    })
+
+    // AGY§42
+    it('on Antigravity, as the custom agent that has no tools', async () => {
+      const argv = await argvOfTheJudgeOn('agy', AGY_ANSWERS)
+      expect(valuesOf(argv, '--agent')).toEqual([AGENT_WITH_NO_TOOLS])
+    })
   })
 
   // AGY§21

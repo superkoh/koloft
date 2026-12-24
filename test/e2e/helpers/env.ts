@@ -245,13 +245,17 @@ export function setupE2EEnv(): E2EEnv {
   }
 }
 
-function thisProcessAndItsParents(): Set<number> {
-  const parentOf = new Map(
+function parentsByPid(): Map<number, number> {
+  return new Map(
     execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' })
       .trim()
       .split('\n')
       .map((line) => line.trim().split(/\s+/).map(Number) as [number, number])
   )
+}
+
+function thisProcessAndItsParents(): Set<number> {
+  const parentOf = parentsByPid()
   const chain = new Set<number>()
   for (let pid: number | undefined = process.pid; pid && !chain.has(pid); pid = parentOf.get(pid))
     chain.add(pid)
@@ -273,8 +277,15 @@ export function processesNaming(pathFragment: string): number[] {
   }
 }
 
+function withWhatTheyStarted(pids: number[]): Set<number> {
+  const all = new Set(pids)
+  const parents = [...parentsByPid()]
+  for (const parent of all) for (const [pid, ppid] of parents) if (ppid === parent) all.add(pid)
+  return all
+}
+
 export function killEveryProcessNaming(pathFragment: string): void {
-  for (const pid of processesNaming(pathFragment)) {
+  for (const pid of withWhatTheyStarted(processesNaming(pathFragment))) {
     try {
       process.kill(pid, 'SIGKILL')
     } catch {}

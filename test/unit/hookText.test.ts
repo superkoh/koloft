@@ -43,6 +43,8 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
       )
       return {
         url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
         stop: async () => {
           await upstream?.stop()
         },

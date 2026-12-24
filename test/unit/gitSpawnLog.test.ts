@@ -6,6 +6,7 @@ import { execFileSync } from 'child_process'
 import {
   filterGitSpawns,
   installGitSpawnLog,
+  installStallingGit,
   isAggregateDiff,
   parseGitSpawns,
   WORKBENCH_GIT
@@ -33,6 +34,14 @@ describe('parseGitSpawns', () => {
 
   it('skips leading flags when there is no `-C`, so `git --no-pager diff` is still a diff', () => {
     const [call] = parseGitSpawns(line('--no-pager', 'diff'))
+    expect(call.subcommand).toBe('diff')
+  })
+
+  it('reads past git’s own options after `-C <root>`, values included, to the subcommand', () => {
+    const [call] = parseGitSpawns(
+      line('-C', ROOT, '-c', 'core.quotePath=false', '--no-pager', 'diff', SHA, '--')
+    )
+    expect(call.root).toBe(ROOT)
     expect(call.subcommand).toBe('diff')
   })
 
@@ -173,10 +182,55 @@ describe('WORKBENCH_GIT against the freshness engine’s real spawns', () => {
   })
 })
 
+describe('installStallingGit', () => {
+  let tmp = ''
+  afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }))
+
+  it.each([
+    ['a plain subcommand', ['ls-files'], 'ls-files', undefined, true],
+    [
+      'a subcommand after git’s own `-c`',
+      ['-c', 'core.quotePath=false', 'diff', '--'],
+      'diff',
+      undefined,
+      true
+    ],
+    ['a subcommand with its verb', ['worktree', 'list'], 'worktree', 'list', true],
+    ['another verb', ['worktree', 'list'], 'worktree', 'remove', false]
+  ])('knows the git it holds back by %s', (_what, args, subcommand, verb, held) => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-stallgit-')))
+    execFileSync('git', ['init', '-q', tmp])
+    const env = { fakeBin: tmp, home: tmp, launchEnv: { PATH: process.env.PATH } }
+    const heldBack = installStallingGit(env as unknown as E2EEnv, {
+      root: tmp,
+      subcommand,
+      verb,
+      ms: 0
+    })
+    execFileSync(path.join(tmp, 'git'), ['-C', tmp, ...args])
+    expect(fs.existsSync(heldBack)).toBe(held)
+  })
+})
+
 describe('isAggregateDiff', () => {
   it('accepts the Workbench’s own shape: `-C <root> diff <rev> --`', () => {
     expect(isAggregateDiff(['-C', ROOT, 'diff', SHA, '--'])).toBe(true)
     expect(isAggregateDiff(['-C', ROOT, 'diff', 'HEAD', '--'])).toBe(true)
+  })
+
+  it('looks past the options that only say how names are written, for the stream and for a file alike', () => {
+    const named = [
+      '-C',
+      ROOT,
+      '-c',
+      'core.quotePath=false',
+      'diff',
+      '--src-prefix=a/',
+      '--dst-prefix=b/'
+    ]
+    expect(isAggregateDiff([...named, SHA, '--'])).toBe(true)
+    expect(isAggregateDiff([...named, SHA, '--', `${ROOT}/src/a.ts`])).toBe(false)
+    expect(isAggregateDiff([...named, '--cached', '--'])).toBe(false)
   })
 
   it('rejects the sidebar tree’s reads — those are the calls WB-K08 must not count', () => {
