@@ -99,14 +99,11 @@ import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
 const A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS = 200
 const A_RESUME_THAT_HANGS_IS_GIVEN_UP_ON_MS = 30_000
 
-const TOO_OLD = { binary: '/fixture/codex', env: {}, version: '0.150.0', verified: false }
-
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   request: vi.fn(),
   close: vi.fn(),
   runtime: vi.fn(),
-  update: vi.fn(),
   rpcHomes: [] as (string | undefined)[],
   rpcOptions: [] as CodexProcessOptions[],
   crashLeftoverMarkers: [] as string[]
@@ -121,10 +118,10 @@ vi.mock('../../../../src/agents/codex/main/codexTrust', async (importOriginal) =
   ...(await importOriginal<typeof import('../../../../src/agents/codex/main/codexTrust')>()),
   trustCodexFolder: vi.fn()
 }))
-vi.mock('../../../../src/agents/codex/main/codexRuntime', async (importOriginal) => ({
-  resolveCodexRuntime: mocks.runtime,
-  updateCodex: mocks.update
-}))
+vi.mock('../../../../src/agents/codex/main/codexRuntime', async () => {
+  const { cliThatNeedsNoUpdate } = await import('../../helpers/cliRuntimeStandIn')
+  return { codexOwnCopy: () => cliThatNeedsNoUpdate(mocks.runtime) }
+})
 vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../../../src/agents/codex/main/codexTransport')>()
@@ -192,6 +189,59 @@ function bind(index = 0, id = A, cwd = repo, requestId = 1, method = 'thread/sta
     result: { thread: { id, cwd, name: 'A session', createdAt: 1, status: { type: 'idle' } } }
   })
 }
+
+// CODEX§11
+function opensWithAnApprover(
+  id: string,
+  approver: 'user' | 'auto_review',
+  {
+    method = 'thread/resume',
+    status = { type: 'idle' },
+    forkedFromId = null,
+    theScreenNamesIt = false
+  }: {
+    method?: string
+    status?: object
+    forkedFromId?: string | null
+    theScreenNamesIt?: boolean
+  } = {}
+): void {
+  const { onFrame } = transports.at(-1)!.options
+  const requestId = `open-${randomUUID()}`
+  const thread = { id, cwd: repo, createdAt: 1, status, forkedFromId }
+  const approvalsReviewer = theScreenNamesIt ? approver : null
+  onFrame('client', { id: requestId, method, params: { threadId: id, approvalsReviewer } })
+  onFrame('server', { id: requestId, result: { thread, approvalsReviewer: approver } })
+}
+
+const thePersonPicksTheModelIn = (threadId: string): void =>
+  transports.at(-1)!.options.onFrame('client', {
+    id: `pick-${randomUUID()}`,
+    method: 'thread/settings/update',
+    params: { threadId, approvalsReviewer: 'auto_review' }
+  })
+
+const settingsKoloftSent = (threadId?: string): unknown[] =>
+  transports
+    .flatMap(({ request }) => request.mock.calls)
+    .flatMap(([method, params]) =>
+      method === 'thread/settings/update' && (!threadId || params.threadId === threadId)
+        ? [params]
+        : []
+    )
+
+function theAccountSays(config: { approvals_reviewer?: string }): void {
+  const name = { type: 'user', file: '/homes/work/config.toml', profile: null }
+  mocks.request.mockImplementation(async (method: string) =>
+    method === 'config/read'
+      ? { config, layers: [{ name, version: 'sha256:2', config }] }
+      : historyOrTrustedHooks(method)
+  )
+}
+
+const everyMockHasAnswered = (): Promise<void> => new Promise((done) => setImmediate(done))
+
+const toThePerson = (threadId: string): object => ({ threadId, approvalsReviewer: 'user' })
 
 interface QueueParams {
   clientUserMessageId?: string
@@ -381,6 +431,7 @@ beforeEach(() => {
     builtInStatusLine: vi.fn(() => true),
     browserEndpoint: vi.fn(() => ''),
     openShimRoot: path.join(directory, 'codex-open'),
+    userData: path.join(directory, 'userData'),
     playwrightBin: path.join(directory, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
@@ -3943,6 +3994,41 @@ chmod 755 '${codexThere}'`
     expect(permissionFlagsOfTheLastScreen()).toEqual(['-a never', '-s read-only'])
   })
 
+  // ADR-0065 CODEX§11
+  it.each([
+    { on: 'this Mac', own: 'auto_review', there: 'nothing', project: 'user', sent: 'nothing' },
+    { on: 'this Mac', own: 'nothing', there: 'nothing', project: 'auto_review', sent: 'user' },
+    { on: 'a machine', own: 'auto_review', there: 'nothing', project: 'user', sent: 'nothing' },
+    { on: 'a machine', own: 'nothing', there: 'auto_review', project: 'user', sent: 'nothing' },
+    { on: 'a machine', own: 'nothing', there: 'nothing', project: 'auto_review', sent: 'user' }
+  ] as const)(
+    'an old conversation where a model approves, resumed on $on, goes by the person’s own word, never the project’s: the account says $own, the person’s config on the machine $there, the project $project; Koloft sends $sent',
+    async ({ on, own, there: theirsThere, project, sent }) => {
+      const there = anAccountAndAProjectOnAMachineSay(
+        whoApprovesSetTo(own),
+        whoApprovesSetTo(project),
+        true,
+        repo,
+        whoApprovesSetTo(theirsThere)
+      )
+      const cwd = on === 'a machine' ? there : repo
+      const key = codexSessionKey(A, on === 'a machine' ? 'box' : undefined)
+      sessions.store.upsertMember({
+        id: A,
+        key,
+        workspacePath: cwd,
+        cwd,
+        title: 'Saved',
+        createdAt: 1,
+        updatedAt: 1
+      })
+      await sessions.resume({ sessionId: key, cwd })
+      opensWithAnApprover(A, 'auto_review')
+      expect(askedOf(transports.at(-1)!)).toContain('thread/backgroundTerminals/list')
+      expect(settingsKoloftSent()).toEqual(sent === 'user' ? [toThePerson(A)] : [])
+    }
+  )
+
   // CODEX§11 CODEX§16
   it("the account's and the project's own sandbox and approval setting give way to a permission picked for a tab on a machine, and are not handed to a session resumed there, which keeps what it had, nor to a tab on this Mac, whose Codex reads them itself", async () => {
     const strict = { sandbox_mode: 'read-only', approval_policy: 'never' }
@@ -4275,32 +4361,6 @@ chmod 755 '${codexThere}'`
     vi.advanceTimersByTime(2_000)
     await fresh.availability()
     expect(mocks.runtime).toHaveBeenCalledTimes(2)
-  })
-
-  it('a Codex older than the minimum is updated once, even when two checks ask at the same moment, and is then offered', async () => {
-    const fresh = new CodexSessions(path.join(directory, 'probe.json'), deps)
-    mocks.runtime.mockResolvedValueOnce(TOO_OLD)
-    const [first, second] = await Promise.all([fresh.availability(), fresh.availability()])
-    expect(first).toMatchObject({ available: true, version: MIN_CODEX_VERSION })
-    expect(second).toBe(first)
-    expect(mocks.update).toHaveBeenCalledOnce()
-    expect(mocks.update).toHaveBeenCalledWith(TOO_OLD)
-    expect(vi.mocked(deps.error).mock.calls[0][0]).toContain(`older than ${MIN_CODEX_VERSION}`)
-  })
-
-  it('a Codex the update cannot lift stays unavailable, says to run codex update, and is not updated again', async () => {
-    vi.useFakeTimers()
-    const fresh = new CodexSessions(path.join(directory, 'probe.json'), deps)
-    mocks.runtime.mockResolvedValue(TOO_OLD)
-    const reply = await fresh.availability()
-    expect(reply).toMatchObject({ available: false })
-    expect(reply.reason).toContain('codex update')
-    expect(vi.mocked(deps.error).mock.lastCall?.[0]).toContain('codex update')
-    vi.advanceTimersByTime(61_000)
-    await fresh.availability()
-    expect(mocks.runtime).toHaveBeenCalledTimes(3)
-    expect(mocks.update).toHaveBeenCalledOnce()
-    expect(deps.error).toHaveBeenCalledTimes(2)
   })
 
   it('gives up on a run that never finishes stopping so the app can quit', async () => {
@@ -4813,6 +4873,182 @@ describe('a Codex conversation the tab moved away from with /new', () => {
   })
 })
 
+// ADR-0065 CODEX§11
+describe('who approves in a Codex conversation opened again', () => {
+  let tab: string | undefined
+
+  beforeEach(() => {
+    tab = undefined
+  })
+
+  async function inATabResumedOn(id: string): Promise<void> {
+    if (tab) await sessions.stop(tab)
+    addMember(id)
+    tab = (await sessions.resume({ sessionId: codexSessionKey(id), cwd: repo })).id
+  }
+
+  async function resumesWithAModelAsItsApprover(id: string): Promise<void> {
+    await inATabResumedOn(id)
+    opensWithAnApprover(id, 'auto_review')
+  }
+
+  it.each([
+    ['resumed in a tab of its own', () => resumesWithAModelAsItsApprover(A)],
+    [
+      'resumed with a turn still running',
+      async () => {
+        await inATabResumedOn(A)
+        opensWithAnApprover(A, 'auto_review', { status: { type: 'active', activeFlags: [] } })
+      }
+    ],
+    [
+      'opened with /resume in the tab of another',
+      async () => {
+        await inATabResumedOn(B)
+        opensWithAnApprover(B, 'user')
+        opensWithAnApprover(A, 'auto_review')
+      }
+    ],
+    [
+      'forked long ago from one that asks the person by now',
+      async () => {
+        await inATabResumedOn(B)
+        opensWithAnApprover(B, 'user')
+        await inATabResumedOn(A)
+        opensWithAnApprover(A, 'auto_review', { forkedFromId: B })
+      }
+    ],
+    [
+      'still working off screen in a tab, where Koloft joins it by itself',
+      async () => {
+        await inATabResumedOn(B)
+        const status = { type: 'active', activeFlags: [] }
+        const thread = { id: A, cwd: repo, createdAt: 1, status }
+        transports.at(-1)!.request.mockImplementation(async (method) => {
+          if (method === 'thread/loaded/list') return { data: [A, B] }
+          if (method === 'thread/read') return { thread }
+          return method === 'thread/resume' ? { thread, approvalsReviewer: 'auto_review' } : {}
+        })
+        opensWithAnApprover(B, 'user')
+        await everyMockHasAnswered()
+      }
+    ],
+    [
+      'started with /new in a resumed tab whose screen names the model though nobody picked it there, as screens before 0.179 do when the project’s file says so',
+      async () => {
+        await inATabResumedOn(B)
+        opensWithAnApprover(B, 'user')
+        opensWithAnApprover(A, 'auto_review', { method: 'thread/start', theScreenNamesIt: true })
+      }
+    ]
+  ])(
+    'a conversation where a model the person never picked approves, %s, goes back to the person',
+    async (_, opens) => {
+      await opens()
+      expect(settingsKoloftSent()).toEqual([toThePerson(A)])
+    }
+  )
+
+  it('Koloft sends nothing about who approves for a conversation that asks the person already', async () => {
+    await inATabResumedOn(A)
+    opensWithAnApprover(A, 'user')
+    expect(askedOf(transports.at(-1)!)).toContain('thread/backgroundTerminals/list')
+    expect(settingsKoloftSent()).toEqual([])
+  })
+
+  it('a conversation goes back to the person only once: the model picked in it after that stays when it is resumed in a new tab, and again after Koloft was closed and opened', async () => {
+    await resumesWithAModelAsItsApprover(A)
+    await resumesWithAModelAsItsApprover(A)
+    await sessions.stopAll()
+    await BackgroundFile.whenAllWritten()
+    sessions = new CodexSessions(path.join(directory, 'sessions.json'), deps)
+    vi.spyOn(sessions, 'availability').mockResolvedValue({ id: 'codex', available: true })
+    tab = undefined
+    await resumesWithAModelAsItsApprover(A)
+    expect(transports).toHaveLength(3)
+    expect(settingsKoloftSent()).toEqual([toThePerson(A)])
+  })
+
+  it.each([
+    [
+      'started in a new tab',
+      async () => {
+        tab = (await sessions.launch({ kind: 'codex', cwd: repo })).id
+        opensWithAnApprover(A, 'user', { method: 'thread/start' })
+      }
+    ],
+    [
+      'started in a new tab by an account that said auto_review then and no longer does',
+      async () => {
+        theAccountSays({ approvals_reviewer: 'auto_review' })
+        tab = (await sessions.launch({ kind: 'codex', cwd: repo })).id
+        opensWithAnApprover(A, 'auto_review', { method: 'thread/start' })
+        theAccountSays({})
+      }
+    ],
+    [
+      'started with /new',
+      async () => {
+        await inATabResumedOn(B)
+        opensWithAnApprover(B, 'user')
+        opensWithAnApprover(A, 'user', { method: 'thread/start' })
+      }
+    ],
+    [
+      'started with /new after the person picked the model in the tab, which its screen then names',
+      async () => {
+        await inATabResumedOn(B)
+        opensWithAnApprover(B, 'user')
+        thePersonPicksTheModelIn(B)
+        opensWithAnApprover(A, 'auto_review', { method: 'thread/start', theScreenNamesIt: true })
+      }
+    ],
+    [
+      'that asked the person when it was resumed before',
+      async () => {
+        await inATabResumedOn(A)
+        opensWithAnApprover(A, 'user')
+      }
+    ],
+    [
+      'forked from one that had gone back to the person and got the model picked again',
+      async () => {
+        await resumesWithAModelAsItsApprover(B)
+        await resumesWithAModelAsItsApprover(B)
+        opensWithAnApprover(A, 'auto_review', { method: 'thread/fork', forkedFromId: B })
+      }
+    ]
+  ])(
+    'a model that approves in a conversation %s stays when that one is resumed',
+    async (_, comesToBe) => {
+      await comesToBe()
+      await resumesWithAModelAsItsApprover(A)
+      expect(settingsKoloftSent(A)).toEqual([])
+    }
+  )
+
+  it('when Codex refuses to give a conversation back to the person, the person is told what to pick, a fork of it goes back in its place, and the next resume tries again', async () => {
+    await inATabResumedOn(A)
+    transports.at(-1)!.request.mockImplementation(async (method, params) => {
+      if (method === 'thread/settings/update' && params.threadId === A)
+        throw codexRefuses('no such thread')
+      return {}
+    })
+    opensWithAnApprover(A, 'auto_review')
+    await vi.waitFor(() =>
+      expect(deps.error).toHaveBeenCalledWith(
+        expect.stringMatching(/\/permissions.*Ask for approval.*no such thread/)
+      )
+    )
+    opensWithAnApprover(B, 'auto_review', { method: 'thread/fork', forkedFromId: A })
+    expect(settingsKoloftSent(B)).toEqual([toThePerson(B)])
+
+    await resumesWithAModelAsItsApprover(A)
+    expect(settingsKoloftSent(A)).toEqual([toThePerson(A), toThePerson(A)])
+    expect(deps.error).toHaveBeenCalledTimes(1)
+  })
+})
+
 // ADR-0062 CODEX§47
 describe('a Codex tab on this Mac that runs on without Koloft', () => {
   const KEPT = {
@@ -4820,6 +5056,7 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
     server: { pid: 4242, started: 'Mon Dec 21 10:00:00 2026', port: 4321, token: 'tok', owned: [] }
   }
   const MENU = ["Couldn't reconnect to the app server", '› 1. Try again', '  2. Exit']
+  const NEW_ONE = '33333333-3333-4333-8333-333333333333'
 
   beforeEach(() => {
     mocks.create.mockImplementation(async (options: CodexTransportOptions) => {
@@ -4907,11 +5144,86 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
     }
   })
 
+  // ADR-0065 CODEX§11
+  it.each([
+    { leftBy: 'this Koloft', account: 'nothing', sent: 'user' },
+    { leftBy: 'an older Koloft', account: 'nothing', sent: 'user' },
+    { leftBy: 'an older Koloft', account: 'auto_review', sent: 'nothing' }
+  ] as const)(
+    'in a tab $leftBy left running, whose account says $account about who approves, the next Koloft sends $sent, once, the moment the screen shows an old conversation where a model approves or /new starts one',
+    async ({ leftBy, account, sent }) => {
+      theAccountSays(account === 'nothing' ? {} : { approvals_reviewer: account })
+      const { next } = await keepQuitThenTakeBack(undefined, {
+        byAnOlderKoloft: leftBy === 'an older Koloft'
+      })
+      try {
+        for (let time = 0; time < 2; time++) {
+          opensWithAnApprover(B, 'auto_review')
+          opensWithAnApprover(NEW_ONE, 'auto_review', { method: 'thread/start' })
+          expect(settingsKoloftSent()).toEqual(
+            sent === 'user' ? [toThePerson(B), toThePerson(NEW_ONE)] : []
+          )
+          await everyMockHasAnswered()
+        }
+      } finally {
+        await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+      }
+    }
+  )
+
+  // ADR-0065 CODEX§11
+  it('“Approve for me” picked in a tab before Koloft restarts under it still counts after: the model its screen names for a /new there stays, also when that conversation is resumed later', async () => {
+    const { next, tabId } = await keepQuitThenTakeBack(() => thePersonPicksTheModelIn(A))
+    try {
+      opensWithAnApprover(A, 'auto_review')
+      opensWithAnApprover(NEW_ONE, 'auto_review', {
+        method: 'thread/start',
+        theScreenNamesIt: true
+      })
+      expect(settingsKoloftSent()).toEqual([])
+
+      await next.stop(tabId)
+      vi.spyOn(next, 'availability').mockResolvedValue({ id: 'codex', available: true })
+      await next.resume({ sessionId: codexSessionKey(NEW_ONE), cwd: repo })
+      opensWithAnApprover(NEW_ONE, 'auto_review')
+      expect(askedOf(transports.at(-1)!)).toContain('thread/backgroundTerminals/list')
+      expect(settingsKoloftSent()).toEqual([])
+    } finally {
+      await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+    }
+  })
+
+  // ADR-0065
+  it('a tab an older Koloft left running comes back within 5 s though its account’s config never answers, and an old conversation in it goes back to the person', async () => {
+    const configAsked = deferred<void>()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const comesBack = keepQuitThenTakeBack(
+        () =>
+          mocks.request.mockImplementation((method: string) => {
+            if (method !== 'config/read') return historyOrTrustedHooks(method)
+            configAsked.resolve()
+            return new Promise(() => {})
+          }),
+        { byAnOlderKoloft: true }
+      )
+      await configAsked.promise
+      await vi.advanceTimersByTimeAsync(THE_CONFIG_IS_WAITED_FOR_MS)
+      const { next } = await comesBack
+      opensWithAnApprover(B, 'auto_review')
+      expect(settingsKoloftSent()).toEqual([toThePerson(B)])
+      await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  const THE_CONFIG_IS_WAITED_FOR_MS = 5000
   const SCREEN_LOOKS_THE_NEXT_KOLOFT_TAKES_MS = 30 * 2000 + 2000
 
   async function keepQuitThenTakeBack(
     whileItRuns: (receive: CodexTransportOptions['onFrame']) => void = () => {},
-    { takingBackFails = false } = {}
+    { takingBackFails = false, byAnOlderKoloft = false } = {}
   ): Promise<{
     next: CodexSessions
     tabId: string
@@ -4923,7 +5235,11 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
     bind()
     whileItRuns(transports[0].options.onFrame)
     sessions.noteFactsForTheNextKoloft()
-    const [[tabId, facts]] = vi.mocked(deps.pty.noteAgentFacts).mock.calls
+    const [[tabId, noted]] = vi.mocked(deps.pty.noteAgentFacts).mock.calls
+    const facts = {
+      ...(noted as object),
+      ...(byAnOlderKoloft && { thePersonLetsApprove: undefined })
+    }
     await BackgroundFile.whenAllWritten()
     const hangUp = vi.fn()
     const events = vi.fn()

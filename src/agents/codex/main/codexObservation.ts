@@ -66,6 +66,7 @@ export interface CodexThread {
   preview?: string
   createdAt?: number
   updatedAt?: number
+  forkedFromId?: string | null
   path?: string | null
   ephemeral?: boolean
   parentThreadId?: string | null
@@ -100,9 +101,18 @@ export function userThread(value: unknown): CodexThread | null {
   return t as unknown as CodexThread
 }
 
+export interface ThreadOpened {
+  type: 'bound'
+  thread: CodexThread
+  change: 'replace' | 'switch'
+  approver?: string
+  approverIsTheirPick: boolean
+  forkedNowFrom?: string | null
+}
+
 export type CodexEvent =
   | Exclude<SessionEvent, { type: 'bound' | 'unseen-turn' }>
-  | { type: 'bound'; thread: CodexThread; change: 'replace' | 'switch' }
+  | ThreadOpened
   | { type: 'turn-failed'; message: string }
   | { type: 'left-turn'; threadId: string; news: UnseenTurnNews }
 
@@ -243,7 +253,12 @@ function openTarget(command: string, cwd: unknown): string | null {
 }
 
 const THREAD_OPENERS = ['thread/start', 'thread/resume', 'thread/fork']
-const CLIENT_METHODS_OBSERVED = [...THREAD_OPENERS, 'thread/unsubscribe', 'turn/start']
+const CLIENT_METHODS_OBSERVED = [
+  ...THREAD_OPENERS,
+  'thread/unsubscribe',
+  'thread/settings/update',
+  'turn/start'
+]
 const SERVER_METHODS_OBSERVED = [
   'item/started',
   'item/completed',
@@ -341,7 +356,13 @@ interface Activity extends BackgroundItem {
 export class CodexObservation {
   private requests = new Map<
     string | number,
-    { method: string; generation: number; threadId?: string; cwd?: string }
+    {
+      method: string
+      generation: number
+      threadId?: string
+      cwd?: string
+      namesTheirPick?: boolean
+    }
   >()
   private approvals = new Map<string | number, string>()
   private approvalThreads = new Map<string | number, string>()
@@ -380,6 +401,7 @@ export class CodexObservation {
     this.emit({ type: 'left-turn', threadId, news })
   )
   unsubscribed = false
+  approverPickedInThisTab?: string
   turns = new TurnLog()
 
   constructor(
@@ -643,7 +665,9 @@ export class CodexObservation {
         this.requests.set(id, {
           method,
           generation: ++this.generation,
-          cwd: typeof p.cwd === 'string' && path.isAbsolute(p.cwd) ? p.cwd : undefined
+          cwd: typeof p.cwd === 'string' && path.isAbsolute(p.cwd) ? p.cwd : undefined,
+          namesTheirPick:
+            p.approvalsReviewer != null && p.approvalsReviewer === this.approverPickedInThisTab
         })
       }
       if (id !== undefined && method === 'thread/unsubscribe' && p.threadId === this.threadId) {
@@ -651,6 +675,10 @@ export class CodexObservation {
         this.requests.set(id, { method, generation: this.generation, threadId: this.threadId })
       }
       if (method === 'turn/start' && p.threadId === this.threadId) this.unsubscribed = false
+      // CODEX§11
+      if (method === 'thread/settings/update')
+        this.approverPickedInThisTab =
+          nonEmptyString(p.approvalsReviewer) ?? this.approverPickedInThisTab
       if (id !== undefined && !method) {
         // CODEX§20
         if (this.approvals.get(id) === 'item/tool/requestUserInput')
@@ -720,7 +748,10 @@ export class CodexObservation {
       this.emit({
         type: 'bound',
         thread: { ...thread, cwd, model: this.model },
-        change: req.method === 'thread/start' ? 'replace' : 'switch'
+        change: req.method === 'thread/start' ? 'replace' : 'switch',
+        approver: nonEmptyString(result.approvalsReviewer),
+        approverIsTheirPick: !!req.namesTheirPick,
+        forkedNowFrom: req.method === 'thread/fork' ? thread.forkedFromId : undefined
       })
       if (leftAtWork) this.unseen.tellNow(leftAtWork)
       if (reopened) this.publishFiles()
