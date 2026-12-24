@@ -291,6 +291,7 @@ import {
   keepsSecretInKeychain,
   takesAnEndpoint,
   BACKEND_OF_SIGN_IN_FOLDER,
+  unseenTurnOf,
   isAccountKind,
   type SignInFolderKind,
   type GitPlatform,
@@ -597,6 +598,8 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   },
   asked: (tabId, id) => announceNow(QUESTION_ASKED, { tabId, id }),
   promptBeforeBind: (tabId, shown) => sendToRenderer(CH.tab.promptBeforeBind, tabId, shown),
+  unseenTurn: ({ key, title, turn, asked, failed }) =>
+    attention.unseenTurn(turn, { sessionId: key, title, asked }, failed),
   clearAttention: (tabId, boundTo) => attention.clear(tabId, boundTo),
   open: (tabId, target) => {
     if (path.isAbsolute(target) && !fs.existsSync(target)) return
@@ -1251,19 +1254,32 @@ function showMainWindow(win: BrowserWindow): void {
   hiddenFromFullScreen = false
 }
 
-function activateTabFromNotification(tabId: string): void {
+function activateTabFromNotification(tabId: string | undefined): void {
   const win = mainWindow
   if (win && !win.isDestroyed()) {
-    uiActiveTabId = tabId
-    runtime.noteActivity(tabId)
+    if (tabId) {
+      uiActiveTabId = tabId
+      runtime.noteActivity(tabId)
+    }
     showMainWindow(win)
     win.focus()
     app.focus({ steal: true })
-    pushToSessions.activateTab(tabId)
+    if (tabId) pushToSessions.activateTab(tabId)
     return
   }
   createWindow()
   app.focus({ steal: true })
+}
+
+function openWhatTheNotificationIsAbout(event: AttentionEvent): void {
+  if (!attention.isOnNoTab(event)) return activateTabFromNotification(event.tabId)
+  activateTabFromNotification(undefined)
+  const row = rowOfKey(event.sessionId)
+  if (!row) return
+  void resumeRow(row, { rebuildGoneWorktree: false }).then((opened) => {
+    if (opened.ok) pushToSessions.activateTab(opened.tabId)
+    else sendToRenderer(CH.toast.show, opened.error)
+  })
 }
 
 interface OsNotification {
@@ -1417,7 +1433,7 @@ function showOsNotification(event: AttentionEvent): void {
   if (!n) return
   n.on('click', () => {
     osNotifications.delete(event.tabId)
-    activateTabFromNotification(event.tabId)
+    openWhatTheNotificationIsAbout(event)
   })
   withdrawOsNotification(event.tabId)
   osNotifications.set(event.tabId, n)
@@ -2226,7 +2242,14 @@ const sessionDeps: SessionVerbDeps = {
     return startedSessions
   },
   closable: closableSessions,
-  whatIsLeft: (target, waitUntil) => whatClosingWouldLose(target, undefined, waitUntil),
+  whatIsLeft: async (target, waitUntil) => {
+    const [held] = (target.tabId && sessionOfTab(target.tabId)?.unseen) || []
+    return held
+      ? [
+          `its tab also holds “${held.title}”, which still works and would stop too: wait until it is done`
+        ]
+      : whatClosingWouldLose(target, undefined, waitUntil)
+  },
   closeSoon: (inOrder, tellStarter) =>
     setTimeout(async () => {
       for (const target of inOrder) {
@@ -3840,7 +3863,9 @@ app.whenReady().then(() => {
       const busy = new Set(
         allSessions().flatMap((s) => {
           const host = s.alive && machineOfTab(s.tabId)
-          return host && (s.status === 'working' || s.status === 'approval') ? [host] : []
+          return host && (s.status === 'working' || s.status === 'approval' || s.unseen)
+            ? [host]
+            : []
         })
       )
       return (workspaceMgr?.remoteTargets() ?? []).map((t) => ({
@@ -4062,14 +4087,17 @@ function quitQuestionNow(): QuitQuestion | undefined {
   )
   const shells = kept ? ptyMgr.list().filter((h) => h.util && h.alive && h.outlivesKoloft) : []
   return quitQuestion(
-    tabs.map((s) => ({
-      title: s.title,
-      agent: BACKEND_LABEL[s.backendId],
-      status: s.status,
-      background: s.background,
-      onAMachine: !!s.remote,
-      outlivesKoloft: (kept && !!ptyMgr.get(s.tabId)?.outlivesKoloft) || !!s.runsOnWithoutKoloft
-    })),
+    tabs.flatMap((s) => {
+      const where = {
+        agent: BACKEND_LABEL[s.backendId],
+        onAMachine: !!s.remote,
+        outlivesKoloft: (kept && !!ptyMgr.get(s.tabId)?.outlivesKoloft) || !!s.runsOnWithoutKoloft
+      }
+      return [
+        { ...where, title: s.title, status: s.status, background: s.background },
+        ...(s.unseen ?? []).map(({ title, status }) => ({ ...where, title, status }))
+      ]
+    }),
     commandsRunIn(shells.flatMap((h) => h.proc.pid ?? [])),
     (!everySessionThatRanOnIsBack && terminalHost.anotherIsLeft) ||
       sessionBackends.someLeftRunningWithNoTab()
@@ -4621,6 +4649,8 @@ function aliveSessionsIn(treeRoot: string, exceptTabId?: string): SessionInfo[] 
 }
 
 const TAB_HAS_UNSAVED_EDITS = 'its Workbench has unsaved edits'
+const WORKS_IN_A_TAB_SHOWING_ANOTHER =
+  'it still works in a tab that shows another session now: resume it first, then close it'
 const TAB_ASKED_A_QUESTION_NOBODY_ANSWERED = 'it asked you a question nobody answered'
 
 async function whatClosingWouldLose(
@@ -4629,6 +4659,7 @@ async function whatClosingWouldLose(
   waitUntil: number
 ): Promise<string[]> {
   if (target.tabId && dirtyTabIds.has(target.tabId)) return [TAB_HAS_UNSAVED_EDITS]
+  if (unseenTurnOf(allSessions(), target.sessionId)) return [WORKS_IN_A_TAB_SHOWING_ANOTHER]
   // CODEX§20
   const asked =
     target.tabId && sessionBackends.ownerOfTab(target.tabId)?.askWentUnanswered(target.tabId)

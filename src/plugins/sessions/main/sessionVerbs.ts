@@ -279,12 +279,16 @@ function rowLines(
   noteOf: (key: string) => string | undefined = () => undefined,
   failedTurn?: (tabId: string) => string | undefined
 ): string[] {
-  return placed.map(({ workspace, shownAs, row, title, live: info }, i) => {
+  return placed.map(({ workspace, shownAs, row, title, live: info, unseen }, i) => {
     const parts = [
       title,
       BACKEND_LABEL[row.backendId],
       parseRemoteKey(workspace)?.host ?? 'local',
-      info || row.running ? stateWords(info, asking, failedTurn) : 'closed',
+      unseen
+        ? STATE_WORDS[unseen.status]
+        : info || row.running
+          ? stateWords(info, asking, failedTurn)
+          : 'closed',
       `last active ${ageLabel(row.mtime, now)}`,
       `id: ${row.nativeSessionId ?? row.id}`
     ]
@@ -512,6 +516,7 @@ export interface Target {
   remote: boolean
   workspace?: string
   tabId?: string
+  asksUnseen?: boolean
   overseer?: true
   open(): Promise<string>
 }
@@ -879,6 +884,7 @@ function rowTarget(d: SessionVerbDeps, p: PlacedRow): Target {
     remote: isRemoteKey(p.workspace),
     workspace: p.workspace,
     tabId: p.live?.tabId,
+    asksUnseen: p.unseen?.status === 'approval',
     open: () => d.resume(p.row)
   }
 }
@@ -1043,6 +1049,8 @@ const ANSWER_USAGE =
 export const WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS = 10 * 60_000
 const FIRST_PROMPT_BINDS_WITHIN_MS = 10_000
 const SHOWS_NOTHING_WHILE_CLOSED = 'it is not open, so it shows no question.'
+const asksWhereItsTabDoesNotShowIt = (ref: string): string =>
+  `it is asking the owner a question, but its tab shows another session now. Bring it back with koloft session resume ${asArgument(ref)}, then answer.`
 const NO_WORKTREE_IN_OWN_FOLDER =
   'koloft session new: your own folder is no git repository, so -w needs --workspace <workspace>; "koloft workspace list" shows them.'
 
@@ -1613,7 +1621,9 @@ export function sessionVerb(
           : deliver(sub, t, sessionSays(caller.session, words), caller, false)
     if (sub === 'answer') {
       if (!t.tabId)
-        return refused(`koloft session answer: ${t.name}: ${SHOWS_NOTHING_WHILE_CLOSED}`)
+        return refused(
+          `koloft session answer: ${t.name}: ${t.asksUnseen ? asksWhereItsTabDoesNotShowIt(ref) : SHOWS_NOTHING_WHILE_CLOSED}`
+        )
       const tab = t.tabId
       const sayAsTheCallersMessage: SaysWords = async (words) => {
         const sent = await repliesOwed

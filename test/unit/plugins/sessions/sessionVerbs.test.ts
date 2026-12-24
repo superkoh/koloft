@@ -3214,6 +3214,36 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     ])
   })
 
+  // CODEX§21
+  it('a conversation a tab moved away from while it works is listed as working or asking, never as closed, and an answer to it is refused, saying its tab shows another session, and reaches no dialog', async () => {
+    const LEFT = 'codex:local:left'
+    const listed = [
+      ...rows,
+      ...sidebar([[OTHER_WS, [row(LEFT, { backendId: 'codex', title: 'left-fix' })]]])
+    ]
+    const withLeft = (status: 'working' | 'approval') =>
+      harness(
+        live.map((s) =>
+          s.tabId === 'cx' ? { ...s, unseen: [{ sessionId: LEFT, title: 'left-fix', status }] } : s
+        ),
+        {},
+        [],
+        conducting({ sidebar: listed })
+      )
+    const lineOf = async (status: 'working' | 'approval') =>
+      (await withLeft(status).verb(['list'], from('butler'))).text
+        .split('\n')
+        .find((line) => line.startsWith('left-fix'))
+    expect(await lineOf('working')).toContain('· working ·')
+    expect(await lineOf('approval')).toContain('· asking the owner a question ·')
+
+    const h = withLeft('approval')
+    const refused = await h.verb(['answer', 'left-fix', 'yes'], from('butler'))
+    expect(refused.exit).not.toBe(0)
+    expect(refused.text).toContain('its tab shows another session now')
+    expect(h.answers).toEqual([])
+  })
+
   it('answer with other words to an approval sends them as the caller’s own message once Koloft says the no is in; when they did not go, the refusal says the no went in and names no keys to press', async () => {
     const h = harness(
       live,
