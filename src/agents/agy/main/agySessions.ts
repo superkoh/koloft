@@ -44,6 +44,7 @@ import {
   AGY_OWNER_TITLE_ENV,
   AGY_START_ENV,
   agyLogLine,
+  tmuxNameTold,
   koloftHookEntry,
   NO_CONVERSATION_YET,
   runWithSh,
@@ -1637,7 +1638,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       this.deps.error(`Could not remove the files of an Antigravity tab on ${host}: ${error}`)
     }
     if (this.shuttingDown) {
-      const noConversationSeenYet = !sessionIdOfTmux(tmuxName)
+      const noConversationSeenYet = !run.info && !sessionIdOfTmux(tmuxName)
       // ADR-0044
       if (noConversationSeenYet && this.deps.remote.connected(host))
         await this.endTmuxThere(host, tmuxName, title)
@@ -2095,10 +2096,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   noticeRemoteExits(host: string, sessionIds: string[]): void {
     for (const run of this.runs.values()) {
-      const sid = run.info?.nativeSessionId
-      if (run.remote?.host !== host || !sid || !sessionIds.includes(sid)) continue
+      const { remote } = run
+      const sid = remote && sessionIdOfTmux(remote.tmuxName)
+      if (remote?.host !== host || !sid || !sessionIds.includes(sid)) continue
       setTimeout(() => {
-        const still = this.runs.get(run.tabId) === run && run.info?.nativeSessionId === sid
+        const still = this.runs.get(run.tabId) === run && sessionIdOfTmux(remote.tmuxName) === sid
         if (!still || !this.goneThere(host, sid)) return
         void this.stop(run.tabId, 1).catch((error) => this.deps.error(String(error)))
       }, A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS).unref()
@@ -2328,6 +2330,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   // AGY§11 AGY§12
   private onLogLine(run: AgyRun, line: string): void {
+    const tmuxName = tmuxNameTold(line)
+    if (run.remote && tmuxName) run.remote.tmuxName = tmuxName
     const read = agyLogLine(line)
     if (!read) return
     if ('hook' in read) this.learnBrain(run, read.hook.input.artifactDirectoryPath)
@@ -2448,6 +2452,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.leftForTheResumePicker = !!run.info && state.conversationId === NO_CONVERSATION_YET
     if (state.conversationId && run.info?.nativeSessionId !== state.conversationId)
       this.bindTo(run, state.conversationId, picked)
+    // ADR-0044
+    if (run.remote && state.conversationId && state.conversationId !== before?.conversationId)
+      run.remote.tmuxName = tmuxSessionName(state.conversationId)
     // AGY§31
     if (!run.info)
       return this.deps.events(run.tabId, {
@@ -2619,7 +2626,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     this.endCompaction(run)
     run.stream?.close()
     run.stream = undefined
-    if (run.remote) run.remote.tmuxName = tmuxSessionName(conversationId)
     const resumed =
       switched || !!known || (!!run.resumeKey && this.nativeId(run.resumeKey) === conversationId)
     const historyReadable = !resumed

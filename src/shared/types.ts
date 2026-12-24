@@ -1779,7 +1779,7 @@ export type ResumePlan =
       worktreeName: string
       occupiedBy: string
       resumeCwd: string
-      renamedName: string
+      renamedName?: string
     }
   | {
       action: 'unavailable'
