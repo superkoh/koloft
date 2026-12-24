@@ -16,6 +16,7 @@ export interface RelayDeps {
   create(sessionId: string, url: string): Promise<RelayTarget>
   close(sessionId: string, targetId: string): Promise<void>
   stage(sessionId: string, targetId: string): Promise<void>
+  askForStrip(sessionId: string): void
   setAttached(sessionId: string, targetIds: string[]): void
   cameThroughAForward(guestId: number, url: string): boolean
   addressItWasOpenedFrom(guestId: number): string | undefined
@@ -619,6 +620,22 @@ async function waitForSession(d: RelayDeps, tabId: string): Promise<string | nul
   }
 }
 
+const STRIP_ASKED_AGAIN_EVERY_MS = 1000
+
+async function stripReported(d: RelayDeps, sessionId: string): Promise<boolean> {
+  const deadline = Date.now() + SESSION_BIND_WAIT_MS
+  let askAt = 0
+  while (!snapshots.has(sessionId)) {
+    if (Date.now() > deadline) return false
+    if (Date.now() >= askAt) {
+      d.askForStrip(sessionId)
+      askAt = Date.now() + STRIP_ASKED_AGAIN_EVERY_MS
+    }
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  return true
+}
+
 // ADR-0008
 function tabForPath(url: string): string | null {
   const m = /^\/cdp\/([a-f0-9]{32})$/.exec(url.split('?')[0] ?? '')
@@ -649,9 +666,11 @@ async function onConnection(ws: WebSocket, url: string): Promise<void> {
   ws.on('close', drop)
   ws.on('error', drop)
   const sessionId = await waitForSession(d, tabId)
+  const pagesKnown = sessionId !== null && (await stripReported(d, sessionId))
   if (closed || ws.readyState !== ws.OPEN) return
   if (!enabled) return refuse(ws, 'the Koloft browser endpoint is off')
   if (!sessionId) return refuse(ws, 'that tab has no session')
+  if (!pagesKnown) return refuse(ws, 'the Koloft window did not say which pages this session has')
   if (clients.has(tabId)) return refuse(ws, 'this endpoint already has a client')
 
   const client: Client = {

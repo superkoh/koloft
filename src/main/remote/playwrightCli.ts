@@ -1,4 +1,8 @@
 import { PLAYWRIGHT_CLI_SESSION_PREFIX } from '@shared/browserTabEnv'
+import {
+  WHAT_PLAYWRIGHT_CLI_IS_ASKED,
+  runPlaywrightCliOnThePagesItHad
+} from '../playwrightCliReconnect'
 import { dependencies } from '../../../package.json'
 import {
   KOLOFT_FOLDER_IN_HOME,
@@ -48,8 +52,11 @@ export const exportTheAddressIn = (
 export const MACHINE_PLAYWRIGHT_CLI = `#!/bin/sh
 writable() { mkdir -p "$1" 2>/dev/null && touch "$1/.koloft-writable.$$" 2>/dev/null && rm -f "$1/.koloft-writable.$$"; }
 refuse_unwritable() {
-  echo "koloft: playwright-cli did not run: this command cannot write $1, which it needs to start a browser. Run playwright-cli open as a command of its own, with nothing else in the same command." >&2
+  echo "koloft: playwright-cli did not run: this command cannot write $1, which it needs to reach a browser. Run this playwright-cli command as a command of its own, with nothing else in the same command." >&2
   exit 1
+}
+can_start_a_daemon() {
+  for d in ${CLI_DAEMON_CACHE} "${REMOTE_HOME}"; do writable "$d" || refuse_unwritable "$d"; done
 }
 [ -f "${CLI_JS}" ] || writable "${REMOTE_HOME}" || refuse_unwritable "${REMOTE_HOME}"
 if [ ! -f "${CLI_JS}" ] && command -v npm >/dev/null 2>&1; then
@@ -62,19 +69,9 @@ if [ ! -f "${CLI_JS}" ] && command -v npm >/dev/null 2>&1; then
   fi
 fi
 [ -f "${CLI_JS}" ] || { echo "koloft: playwright-cli could not be installed on this machine (it needs npm and the npm registry)" >&2; exit 1; }
-subcommand=""; value_next=""
-for arg in "$@"; do
-  if [ -n "$value_next" ]; then value_next=""; continue; fi
-  case "$arg" in
-  -h|--help|-v|--version) subcommand=""; break ;;
-  -s|--session) value_next=1 ;;
-  -*) ;;
-  *) [ -z "$subcommand" ] && subcommand="$arg" ;;
-  esac
-done
+${WHAT_PLAYWRIGHT_CLI_IS_ASKED}
 case "$subcommand" in
-open|attach)
-  for d in ${CLI_DAEMON_CACHE} "${REMOTE_HOME}"; do writable "$d" || refuse_unwritable "$d"; done ;;
+open|attach) can_start_a_daemon ;;
 esac
 NO_UPDATE_NOTIFIER=1; export NO_UPDATE_NOTIFIER
 ${THIS_TABS_PLAYWRIGHT_OUTPUT}
@@ -95,5 +92,11 @@ if [ -n "$a" ]; then
 elif [ -z "$told" ]; then
   echo "koloft: this session has no way to the Workbench browser right now: ${WHY_THERE_IS_NO_ADDRESS}" >&2
 fi
+cli() { node "${CLI_JS}" "$@"; }
+${runPlaywrightCliOnThePagesItHad({
+  cliCache: CLI_DAEMON_CACHE,
+  beforeConnecting: 'can_start_a_daemon',
+  koloftIsAway: '[ -n "$told$PLAYWRIGHT_MCP_CDP_ENDPOINT" ]'
+})}
 exec node "${CLI_JS}" "$@"
 `

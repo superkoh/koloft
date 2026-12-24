@@ -1407,6 +1407,27 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   relay stopped and started again at the same port and path, playwright MCP 0.0.88 connected
   again by itself at its next call; `playwright-cli` 0.1.25 said the browser is not open,
   "please run open first", and worked after one more `open`. Measured 2026-12-21.
+- **When its server goes away, `playwright-cli`'s daemon ends at once and leaves no trace
+  that a page was open**: 50 ms after the connection was cut its `<session>.session` file
+  was gone, as after `close`; only `<session>.err` stays, after both. To go on, what the
+  command does to the pages differs:
+  - `open` with no address is `goto about:blank` on the first page it is shown, so it
+    takes the agent off its page. `attach --cdp=<address>` opens, reloads and navigates
+    nothing (a value set in the page was still there); it takes a snapshot of the first
+    page, which is then the current one, whichever was current before.
+  - So after `attach` the refs `e2`, `e3`, … are counted anew, and a ref from before can
+    name another element.
+  - With no page shown, the next command makes one (`about:blank`).
+  - The output of `tab-new`, `tab-select`, `tab-close` and `tab-list` lists the pages, one
+    `- <index>: [<title>](<address>)` a line with `(current) ` before the current one's
+    title; `open` and `attach` list them only when there is more than one.
+  - With nothing behind the address, `attach` and `open` end with an error in the time the
+    tool takes to start (0.7 s in a VM), and no browser of its own is started. A refusal's
+    WebSocket close reason is in the error's text.
+
+  (Measured 2026-12-24, @playwright/cli 0.1.25 on Node 24, macOS: a headless Chrome behind
+  a small TCP forwarder that was cut and opened again, and Koloft killed and opened again
+  in a VM. That a page is made when none is shown was read in `ensureTab`, `coreBundle.js`.)
 - **Playwright never lets a page's paused service worker go; it only detaches from it.**
   On each page session it sends `Target.setAutoAttach` with `waitForDebuggerOnStart:
   true`; for a `service_worker` announced there it sends `Target.detachFromTarget` and

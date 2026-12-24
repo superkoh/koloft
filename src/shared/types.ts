@@ -1149,7 +1149,7 @@ export interface BrowserStripTarget {
 
 export interface BrowserCdpOp {
   opId: string
-  kind: 'mount' | 'create' | 'close' | 'stage'
+  kind: 'mount' | 'create' | 'close' | 'stage' | 'report'
   sessionId: string
   targetId?: string
   url?: string
