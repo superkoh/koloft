@@ -82,6 +82,10 @@ export function needsSignIn(r: { code: number | null; stderr: string }): boolean
   return r.code === SSH_LINK_BROKE_EXIT && NEEDS_SOMEONE_TO_SIGN_IN.test(r.stderr)
 }
 
+export function gaveNoAnswer(r: { code: number | null; stderr: string }): boolean {
+  return sshLinkBroke(r) && !needsSignIn(r)
+}
+
 export function machineOutOfReach(r: { code: number | null; stderr: string }): boolean {
   return r.code === SSH_LINK_BROKE_EXIT && !needsSignIn(r) && !refusedByAFullMaster(r)
 }

@@ -14,6 +14,7 @@ import {
 import { AGENT_PLUGIN_DIR, DOCS_PLUGIN_DIR } from './launch'
 import { BROWSER_BIN_DIR, SESSION_BIN_DIR, STATUS_LINE_DIR, UTIL_BIN_DIR } from './paths'
 import { MACHINE_PLAYWRIGHT_CLI } from './playwrightCli'
+import { BROWSER_RELAY_FILE, BROWSER_RELAY_JS } from './browserRelay'
 import { machineGhWrapperScript } from '../gitCredentialScripts'
 import { buildRemoteAgentShim } from '../agentShim'
 import { REMOTE_OPEN_SHIM } from '../openShimScript'
@@ -34,7 +35,8 @@ export function machinePackageFiles(
     [`${SESSION_BIN_DIR}gh`]: machineGhWrapperScript(),
     [`${UTIL_BIN_DIR}gh`]: machineGhWrapperScript(),
     [`${BROWSER_BIN_DIR}playwright-cli`]: MACHINE_PLAYWRIGHT_CLI,
-    [STATUS_RELAY_FILE]: STATUS_RELAY_PY
+    [STATUS_RELAY_FILE]: STATUS_RELAY_PY,
+    [BROWSER_RELAY_FILE]: BROWSER_RELAY_JS
   }
   for (const [name, text] of Object.entries(sudoShimFiles))
     pkgFiles[`${SESSION_BIN_DIR}${name}`] = text

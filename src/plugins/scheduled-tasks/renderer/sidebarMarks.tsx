@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useMemo, useState, type JSX } from 'react'
 import { IconScheduled } from '@renderer/icons'
 import type { MarkOf } from '@renderer/slots'
 import { forecastFor, type Forecast } from './cronForm'
@@ -56,7 +56,8 @@ export function startedByAJob(
 }
 
 export function useJobMarkOf(): MarkOf {
-  const started = startedByAJob(useCron())
+  const cron = useCron()
+  const started = useMemo(() => startedByAJob(cron), [cron])
   return (wsPath, row, tabId) => (started(wsPath, row, tabId) ? A_JOB_STARTED_IT : undefined)
 }
 

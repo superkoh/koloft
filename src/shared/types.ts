@@ -4,12 +4,14 @@ import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 import type {
+  AccountInboxSetting,
   ConnectorPasteAskView,
   ConnectorSecretSubmitResult,
   ConnectorSetupMeta,
   ConnectorSetupMode,
   ConnectorSetupStartResult,
   ConnectorsSnapshot,
+  InboxEveryMin,
   WriteAskView
 } from '@core/connector'
 import type { CronEffort } from './efforts'
@@ -183,7 +185,7 @@ export type GitAccountSuggestion =
       reason: GitClueReason
     }
   | { kind: 'only-one-can-push' | 'default-can-push'; host: string; login: string }
-  | { kind: 'org-blocked'; host: string; login: string; org: string }
+  | { kind: 'org-blocked'; host: string; login: string; org: string; sso?: true }
 
 export interface WorkspaceGitAccount {
   id: string
@@ -194,6 +196,7 @@ export interface WorkspaceGitAccount {
   status: AccountStatus
   sharedWith: string[]
   pushBlockedByOrg?: string
+  pushNeedsSso?: true
   ssh?: WorkspaceGitSsh
 }
 
@@ -568,6 +571,7 @@ export interface CreateTabOptions {
   effort?: CronEffort
   modelOnAccounts?: ModelOnAccounts
   firstPrompt?: string
+  besideFirstPrompt?: string
   name?: string
   // ADR-0026
   scheduled?: boolean
@@ -636,6 +640,7 @@ export interface PreviewItem {
   added?: number
   removed?: number
   wroteAt?: number
+  onlyInHistory?: true
 }
 
 export type GitFileStatus = 'modified' | 'added' | 'deleted' | 'untracked' | 'renamed' | 'conflict'
@@ -833,6 +838,7 @@ export interface QuitQuestion {
   terminals: string[]
   stopEitherWay: string[]
   remoteSessionsOpen: boolean
+  someNotBackYet: boolean
 }
 
 export interface SessionUsage {
@@ -893,9 +899,26 @@ export interface BackendSessionInfo {
   alive: boolean
   // ADR-0025
   remote?: { host: string }
+  runsOnWithoutKoloft?: boolean
   status?: SessionStatus
+  unseen?: UnseenTurn[]
   usage?: SessionUsage
   updatedAt: number
+}
+
+export interface UnseenTurn {
+  sessionId: string
+  title: string
+  status: 'working' | 'approval'
+}
+
+export function unseenTurnOf(
+  sessions: readonly Pick<BackendSessionInfo, 'unseen'>[],
+  sessionId: string
+): UnseenTurn | undefined {
+  for (const s of sessions)
+    for (const turn of s.unseen ?? []) if (turn.sessionId === sessionId) return turn
+  return undefined
 }
 
 export interface DocVerdict {
@@ -1418,6 +1441,8 @@ export interface CoreApi {
     check(): Promise<void>
     setBinding(workspace: string, connectorId: string, accountId: string | null): Promise<boolean>
     workspaceBindings(workspace: string): Promise<Record<string, string>>
+    setInbox(accountId: string, setting: Partial<AccountInboxSetting>): Promise<boolean>
+    setInboxEveryMin(connectorId: string, everyMin: InboxEveryMin): Promise<void>
     startSetup(input: {
       connectorId: string
       mode: ConnectorSetupMode
@@ -1462,6 +1487,7 @@ export interface CronJob {
   enabled: boolean
   createdAt: number
   waitFrom?: number
+  leftTheList?: true
   history: HistoryLine[]
 }
 
@@ -1770,6 +1796,9 @@ export type ResumePlan =
       worktreeName: string
       occupiedBy: string
       resumeCwd: string
-      renamedName: string
+      renamedName?: string
     }
-  | { action: 'unavailable'; reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' }
+  | {
+      action: 'unavailable'
+      reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'agent-not-loaded'
+    }

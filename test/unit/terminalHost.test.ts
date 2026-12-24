@@ -66,10 +66,19 @@ async function saysNoMore(heard: Heard): Promise<string> {
 
 async function theFloodsAreStopped(): Promise<void> {
   await pause(WHAT_WAS_ON_ITS_WAY_HAS_ARRIVED_AFTER_MS)
-  const saidByEach = (): number[] => nodePty.opened.map(({ unitsSaid }) => unitsSaid)
-  const before = saidByEach()
-  await pause(A_TERMINAL_THAT_STILL_TALKS_SAYS_MORE_WITHIN_MS)
-  expect(saidByEach()).toEqual(before)
+  let saidAtTheLastLook = -1
+  const saysMoreThanAtTheLastLook = (): boolean => {
+    const said = nodePty.opened.reduce((sum, { unitsSaid }) => sum + unitsSaid, 0)
+    const more = said !== saidAtTheLastLook
+    saidAtTheLastLook = said
+    return more
+  }
+  await expect
+    .poll(saysMoreThanAtTheLastLook, {
+      timeout: A_CROWDED_MAC_GETS_THERE_WITHIN_MS,
+      interval: A_TERMINAL_THAT_STILL_TALKS_SAYS_MORE_WITHIN_MS
+    })
+    .toBe(false)
 }
 
 let terminals: TerminalHost

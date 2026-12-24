@@ -1,3 +1,4 @@
+import { A_QUIT_ENDS_EVERYTHING, type WhatAQuitEndsToo } from '@core/agent/sessionBackends'
 import path from 'path'
 import { modelOnTheAccount } from './homeAccountPicker'
 import type {
@@ -12,7 +13,7 @@ import type {
   ProjectInfo,
   SessionResumeRequest
 } from '@shared/types'
-import { isPlaceholderSessionTitle, PLACEHOLDER_TITLES } from '@shared/types'
+import { isPlaceholderSessionTitle, PLACEHOLDER_TITLES, unseenTurnOf } from '@shared/types'
 import {
   BACKEND_LABEL,
   identityOf,
@@ -283,7 +284,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
 
   protected runDetails(
     _run: R
-  ): Pick<BackendSessionInfo, 'details' | 'pickedAccount' | 'pickedAccountKind'> {
+  ): Pick<
+    BackendSessionInfo,
+    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft' | 'unseen'
+  > {
     return {}
   }
 
@@ -345,6 +349,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   abstract machineOfTab(tabId: string): string | undefined
   abstract machinesWithTabs(): string[]
   abstract sessionsRunningOnTheMachine(workspace: string): string[]
+  abstract relistMachine(host: string): Promise<boolean>
   abstract endOnTheMachine(host: string, key: string): Promise<boolean>
   abstract goneFromTheMachine(host: string, key: string): boolean
   abstract deliver(tabId: string, text: string): Promise<boolean>
@@ -407,7 +412,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.deps.error(this.untestedNotice(available.version))
   }
 
-  hasProcesses(): boolean {
+  leftSomeRunningWithNoTab(): boolean {
+    return false
+  }
+
+  hasProcesses(_endsToo?: WhatAQuitEndsToo): boolean {
     return this.runs.size > 0 || this.pendingLaunches.size > 0
   }
 
@@ -433,6 +442,15 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return pickedAccount && pickedAccountKind
       ? { name: pickedAccount, kind: pickedAccountKind }
       : undefined
+  }
+  worksUnseen(tabId: string): boolean {
+    return !!this.runs.get(tabId)?.info?.unseen
+  }
+  private worksUnseenInATab(key: string): boolean {
+    return !!unseenTurnOf(
+      [...this.runs.values()].map((run) => this.runDetails(run)),
+      key
+    )
   }
   sessionIdOf(tabId: string): string | undefined {
     return this.runs.get(tabId)?.info?.sessionId
@@ -464,6 +482,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       if (samePlace(info.treeRoot, dir)) return occupantName(info)
       const bound = this.findRow(info.sessionId)?.worktreeState
       if (bound && samePlace(bound.worktreePath, dir)) return occupantName(info)
+      for (const { sessionId, title } of info.unseen ?? []) {
+        const row = this.findRow(sessionId)
+        if (row && samePlace(this.deps.projectInfo(row.cwd).treeRoot, dir)) return title
+      }
     }
     for (const { folder } of this.startingIn)
       if (folder && samePlace(folder, dir)) return this.startingSessionName()
@@ -524,6 +546,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       return workspace && title !== undefined ? { workspace, title } : undefined
     }
   }
+  protected titleOfKey(key: string): string | undefined {
+    const entry = this.history.get(key)
+    return entry ? this.titleOf(key, entry) : this.store.getMember(key)?.title
+  }
+
   private titleOf(key: string, t: H, member = this.store.getMember(key)): string {
     return (
       t.name ||
@@ -796,7 +823,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   }
 
   archive(key: string): boolean {
-    if (this.aliveTabFor(key)) return false
+    if (this.aliveTabFor(key) || this.worksUnseenInATab(key)) return false
     const removed = this.removeMember(key)
     this.changed()
     return removed
@@ -1011,6 +1038,9 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         if (info.lastAction === event.what) return
         info.lastAction = event.what
         return this.changedSoon()
+      case 'unseen-turn':
+        info.unseen = this.runDetails(run).unseen
+        return this.changed()
       case 'model-busy':
         if (!!info.modelBusy === event.busy) return
         info.modelBusy = event.busy || undefined
@@ -1080,7 +1110,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       })
       if (change === 'replace' && old && old !== key) {
         this.deps.replaced(old, key)
-        if (![...this.runs.values()].some((r) => r !== run && r.info?.sessionId === old))
+        const stillShown = [...this.runs.values()].some(
+          (r) => r !== run && r.info?.sessionId === old
+        )
+        if (!stillShown && !this.worksUnseenInATab(old) && !this.mayStillAsk(run, old))
           this.removeMember(old)
       }
     } catch (e) {
@@ -1134,8 +1167,24 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return this.trackLaunch(req.sessionId, () => this.resumeRun(req))
   }
 
+  protected mayStillAsk(_run: R, _key: string): boolean {
+    return false
+  }
+  protected async runHolding(_key: string): Promise<R | undefined> {
+    return undefined
+  }
+  protected async bringOnScreen(_run: R, _key: string): Promise<void> {}
+  async cwdOfTheTabHolding(key: string): Promise<string | undefined> {
+    return (await this.runHolding(key))?.cwd
+  }
+
   private async resumeRun(req: SessionResumeRequest): Promise<{ id: string; cwd: string }> {
     await this.waitForPrevious(req.sessionId)
+    const holding = await this.runHolding(req.sessionId)
+    if (holding) {
+      await this.bringOnScreen(holding, req.sessionId)
+      return { id: holding.tabId, cwd: holding.cwd }
+    }
     if (this.archivedIds.has(req.sessionId)) throw new Error(this.archivedNotice(req.sessionId))
     const m = this.store.getMember(req.sessionId)
     const t = this.history.get(req.sessionId)
@@ -1239,10 +1288,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return run.stopping
   }
 
-  async stopAll(whatOutlivesKoloftToo = true, deadlineMs = 5000): Promise<void> {
+  async stopAll(endsToo = A_QUIT_ENDS_EVERYTHING, deadlineMs = 5000): Promise<void> {
     this.shuttingDown = true
     const stops = (id: string): boolean =>
-      whatOutlivesKoloftToo || !this.deps.pty.get(id)?.outlivesKoloft
+      endsToo.terminalsKeptHere || !this.deps.pty.get(id)?.outlivesKoloft
     const stopped = (async () => {
       await Promise.allSettled([...this.pendingLaunches])
       await Promise.all([...this.runs.keys()].filter(stops).map((id) => this.stop(id)))

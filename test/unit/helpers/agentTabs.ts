@@ -6,8 +6,15 @@ import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import type { SessionEvent } from '@shared/sessionEvent'
 import { docsWritingOn } from '@plugins/docs-writing/api'
 import { saidFile, seedHandedOverOwnerWords } from '../../../src/main/hookFiles'
-import { writeConductorMarker } from '../../../src/agents/claude/main/claudeHooks'
+import {
+  leaveBesideFirstPrompt,
+  writeConductorMarker
+} from '../../../src/agents/claude/main/claudeHooks'
 import type { StatuslinePaths } from '../../../src/main/statuslineParts'
+import {
+  writeStandingFiles,
+  type StandingInstructions
+} from '../../../src/main/standingInstructions'
 import { AgySessions, type AgySessionDeps } from '../../../src/agents/agy/main/agySessions'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../../src/agents/claude/main/backend'
 import type { MachineAccount } from '../../../src/agents/claude/main/claudeLaunch'
@@ -40,6 +47,7 @@ export interface World {
   regDir: string
   userData: string
   controlDir: string
+  instructionsOf?: (workspace: string) => string[]
   gone(): Promise<void>
 }
 
@@ -218,16 +226,19 @@ export interface MachineSetup {
   loginPath?: () => Promise<string>
   agentTools?: boolean
   skipPermissions?: boolean
+  browserControl?: boolean
   machinePackageName?: () => string
   hookSettings?: (
     tabId: string,
     machineDir: string,
-    allowKoloft: boolean
+    allowKoloft: boolean,
+    playwrightServers: string[]
   ) => Record<string, unknown>
 }
 
 export function machineIn(world: World, name: string, m: MachineSetup): SshHost {
   return new SshHost(name, {
+    moreSkillFoldersInTheHome: () => [],
     run: m.run,
     shell: () => ({ spawnCwd: '/' }),
     watch: () => {},
@@ -271,6 +282,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       track: () => {},
       movePick: () => {},
       setOwnPick: () => {},
+      ranOnOf: () => undefined,
       bindSession: () => {},
       untrack: () => {},
       list: () => [],
@@ -288,6 +300,11 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
         writeConductorMarker(world.regDir, tabId, role),
       handOverOwnerWords: (tabId: string, words: string) =>
         seedHandedOverOwnerWords(saidFile(world.regDir, tabId), words),
+      leaveBesideFirstPrompt: (tabId: string, text: string) =>
+        leaveBesideFirstPrompt(world.regDir, tabId, text),
+      writeStandingFiles: (tabId: string, standing: StandingInstructions) =>
+        writeStandingFiles(world.regDir, tabId, standing),
+      koloftPrompt: () => standInForKoloftsPrompt('claude'),
       agentPlugin: () =>
         c.withPlugin === false ? undefined : path.join(world.home, 'koloft', 'agent-plugin'),
       docsPlugin: () => path.join(world.home, 'koloft', 'docs-plugin'),
@@ -296,8 +313,12 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     },
     launchOnMachine: {
       realPath: (_machine: string, p: string) => p,
-      settings: () => ({ skipPermissions: c.machine.skipPermissions ?? false }),
+      settings: () => ({
+        skipPermissions: c.machine.skipPermissions ?? false,
+        browserControl: c.machine.browserControl ?? false
+      }),
       agentTools: () => c.machine.agentTools ?? true,
+      koloftPrompt: () => standInForKoloftsPrompt('claude'),
       docsWritingOn,
       pickAccount: c.machine.pickAccount ?? (async () => ({ env: {}, banner: '' })),
       noAccountMessage: c.machine.noAccountMessage ?? (() => NO_USABLE_ACCOUNT.claude),
@@ -305,7 +326,9 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     },
     store: () =>
       c.store ??
-      (c.workspaceOfEverySession ? { workspaceOf: () => c.workspaceOfEverySession } : null),
+      (c.workspaceOfEverySession
+        ? { workspaceOf: () => c.workspaceOfEverySession, isMember: () => true }
+        : null),
     machines: {
       connected: () => false,
       alive: () => new Set(),
@@ -319,11 +342,13 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     worktreesBeingPrepared: new Map(),
     userData: () => world.userData,
     remoteTargets: c.remoteTargets ?? (() => []),
+    workspaceInstructions: async (workspace: string) => world.instructionsOf?.(workspace),
     setupLine: () => undefined,
     hookSettings: c.hookSettings ?? (() => undefined),
     playwrightMcp: async () => [],
     ptysChanged: () => {},
     events: c.events ?? (() => {}),
+    sessionRebound: () => {},
     error: () => {},
     liveRegistryOn: c.liveRegistryOn,
     showsDialogsClosing: () => false,
@@ -373,6 +398,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
   let sessions: AgySessions | undefined
   const deps: AgySessionDeps = {
     ...STORED_SESSIONS_UNWIRED,
+    workspaceInstructions: async (workspace) => world.instructionsOf?.(workspace) ?? [],
     pty: pty as AgySessionDeps['pty'],
     runtime: a.runtime ?? new SessionRuntime(),
     projectInfo: (p) => ({
@@ -452,6 +478,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     ].filter(Boolean)
   const sessions: CodexSessions = new CodexSessions(path.join(world.home, 'sessions.json'), {
     ...STORED_SESSIONS_UNWIRED,
+    workspaceInstructions: async (workspace) => world.instructionsOf?.(workspace) ?? [],
     pty: pty as CodexSessionDeps['pty'],
     runtime: c.runtime ?? new SessionRuntime(),
     projectInfo: (p) => ({
@@ -505,6 +532,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     homeOf: () => undefined,
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
+    screenLines: async () => undefined,
     builtInStatusLine: () => c.builtInStatusLine ?? true,
     browserEndpoint: () => c.browserEndpoint ?? '',
     openShimRoot: path.join(world.home, 'codex-open'),

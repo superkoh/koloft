@@ -8,7 +8,9 @@ import type { QuitQuestion, SessionInfo, TabKind, TerminalExit, WorkInHand } fro
 export type BusyStatus = 'working' | 'approval'
 
 export type CloseIntent =
-  { kind: 'none' } | { kind: 'close' } | { kind: 'confirm'; status: BusyStatus; title: string }
+  | { kind: 'none' }
+  | { kind: 'close' }
+  | { kind: 'confirm'; status: BusyStatus; title: string; also?: string[] }
 
 export const CLOSE_CONFIRM_TITLE = 'Close running session?'
 
@@ -19,30 +21,47 @@ export function closeTabIntent(
   if (!tab) return { kind: 'none' }
   if (tab.ended) return { kind: 'close' }
   const bound = sessions.find((s) => s.tabId === tab.id && s.alive && !!s.sessionId)
-  if (bound && (bound.status === 'working' || bound.status === 'approval')) {
-    return { kind: 'confirm', status: bound.status, title: bound.title || tab.title }
+  const unseen = bound?.unseen ?? []
+  const [first, ...others] =
+    bound && (bound.status === 'working' || bound.status === 'approval')
+      ? [{ status: bound.status, title: bound.title || tab.title }, ...unseen]
+      : unseen
+  if (!first) return { kind: 'close' }
+  return {
+    kind: 'confirm',
+    status: first.status,
+    title: first.title,
+    ...(others.length && { also: others.map((o) => o.title) })
   }
-  return { kind: 'close' }
 }
 
-function busyLead(title: string, status: BusyStatus): string {
-  return status === 'approval'
-    ? `"${title}" has a pending permission prompt. Closing will discard it.`
-    : `"${title}" is still working on a task. Closing will interrupt the current turn.`
+type BusyTab = Omit<Extract<CloseIntent, { kind: 'confirm' }>, 'kind'>
+
+function busyLead(title: string, status: BusyStatus, also: string[] = []): string {
+  const lead =
+    status === 'approval'
+      ? `"${title}" has a pending permission prompt. Closing will discard it.`
+      : `"${title}" is still working on a task. Closing will interrupt the current turn.`
+  return also.length ? `${lead} It also stops ${also.map((t) => `"${t}"`).join(', ')}.` : lead
 }
 
-export function closeConfirmBody(title: string, status: BusyStatus, dirty: string[] = []): string {
+export function closeConfirmBody(
+  title: string,
+  status: BusyStatus,
+  dirty: string[] = [],
+  also?: string[]
+): string {
   const files = dirty.length
     ? ` It also has unsaved changes in ${unsavedFilesPhrase(dirty)}, which closing will lose.`
     : ''
-  return `${busyLead(title, status)}${files} The session stays in the list and can be resumed anytime.`
+  return `${busyLead(title, status, also)}${files} The session stays in the list and can be resumed anytime.`
 }
 
 export interface FullCloseTarget {
   tabId: string
   sessionId: string
   title: string
-  status?: BusyStatus
+  busy?: BusyTab
 }
 
 export function fullCloseTarget(
@@ -73,16 +92,18 @@ export function fullCloseTarget(
     tabId: tab.id,
     sessionId,
     title: bound?.title || tab.ended?.row?.title || tab.title,
-    ...(intent.kind === 'confirm' && { status: intent.status })
+    ...(intent.kind === 'confirm' && {
+      busy: { status: intent.status, title: intent.title, also: intent.also }
+    })
   }
 }
 
 export const FULL_CLOSE_TITLE = 'Close session for good?'
 export const FULL_CLOSE_CHECKING = 'Checking what closing would lose…'
 
-export function fullCloseBody(title: string, status?: BusyStatus): string {
-  const busy = status ? `${busyLead(title, status)} ` : ''
-  return `${busy}Closing "${title}" for good ends it, takes its row out of the list and deletes its git worktree and branch if it has one. It cannot be resumed from the list afterwards.`
+export function fullCloseBody({ title, busy }: Pick<FullCloseTarget, 'title' | 'busy'>): string {
+  const lead = busy ? `${busyLead(busy.title, busy.status, busy.also)} ` : ''
+  return `${lead}Closing "${title}" for good ends it, takes its row out of the list and deletes its git worktree and branch if it has one. It cannot be resumed from the list afterwards.`
 }
 
 export function fullCloseRefusedBody(title: string): string {
@@ -114,14 +135,17 @@ export function quitWorkLines({ sessions, terminals }: QuitQuestion): string {
 }
 
 export function quitNotes(question: QuitQuestion): string[] {
-  const { stopEitherWay, remoteSessionsOpen } = question
+  const { stopEitherWay, remoteSessionsOpen, someNotBackYet } = question
   const agents = stopEitherWay.join(' and ')
   return [
     'Keep them running and the work goes on without Koloft. Open Koloft again and you are back in the same tabs. Until then Discord, scheduled tasks, the koloft command and git push with an account from Koloft do not work.',
     ...(agents
       ? [`${agents} sessions on this Mac stop either way. They resume when you open Koloft again.`]
       : []),
-    ...(remoteSessionsOpen ? ['Sessions on remote machines are not stopped.'] : [])
+    ...(remoteSessionsOpen ? ['Sessions on remote machines are not stopped.'] : []),
+    ...(someNotBackYet
+      ? ['Stop all also stops sessions you left running that are not back in a tab yet.']
+      : [])
   ]
 }
 

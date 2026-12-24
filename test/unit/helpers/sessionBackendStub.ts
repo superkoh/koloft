@@ -60,6 +60,7 @@ export function stubBackend(
     runningElsewhere: () => false,
     workStillRunning: async () => false,
     tabExited: () => {},
+    leftSomeRunningWithNoTab: () => false,
     quitWaitsForIt: () => false,
     endBeforeQuit: async () => {},
     flushSync: () => {},
@@ -103,5 +104,6 @@ export const lifecycle = () => ({
   open: vi.fn(),
   turnEnded: vi.fn(),
   asked: vi.fn(),
-  promptBeforeBind: vi.fn()
+  promptBeforeBind: vi.fn(),
+  unseenTurn: vi.fn()
 })

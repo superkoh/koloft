@@ -61,6 +61,7 @@ afterAll(() => fs.rmSync(home, { recursive: true, force: true }))
 describe('a remote Changes refresh on a slow machine', () => {
   it('still answers when each git walk takes most of the git timeout, as it did when each walk was its own ssh', async () => {
     const host = new SshHost('slowbox', {
+      moreSkillFoldersInTheHome: () => [],
       run: runOnSlowMachine,
       shell: () => ({ spawnCwd: '/' }),
       watch: () => {},

@@ -1113,6 +1113,24 @@ Unless a bullet below says more, it is inferred, not checked.
   blocks and PreToolUse/PostToolUse hooks) had the record there at the hook's start in
   22 of 22 turns, so the stand-in does not reach this late write. 2.1.352 sends a
   PostToolUse hook's `additionalContext` to the model as a message of role `system`.
+- **Every `user` and `assistant` record has a `timestamp`, and the Stop hook runs after the
+  last one's, by the same machine's clock.** 2026-12-23, CC 2.1.357, macOS, `claude -p`, a
+  scratch `HOME`, a stand-in Messages API, a Stop hook writing its own clock, 8 turns
+  (text and a Bash call, then text): all 40 `user` and `assistant` records had one, and
+  the hook's clock read 0.05-0.18 s past the turn's last. `date +%s`, whole seconds, read
+  up to 0.75 s before it. One interactive session with the real model on the same version:
+  54 `user` and 69 `assistant` records, all with one. So whether a late-copied line is
+  from before a Stop can be told from the two times, whatever order the files arrive in:
+  an answer stamped under 1 s after the Stop's whole second may still be its turn's. A
+  prompt so stamped is taken as the next turn's, since a line typed while text streamed
+  starts its own turn after the Stop with no hook of its own (above).
+  Its record is stamped when it starts, not when Enter was pressed: typed 4 s before the
+  Stop, it read 12-13 ms after the Stop's own clock (same day, the TUI in a python pty,
+  the stand-in API holding a reply for 6 s, 2 runs on 2.1.357 and 1 on 2.1.351; 2.1.293
+  not run).
+  Koloft dependents: `at` on the status log's lines (`HOOK_SCRIPT` in
+  `src/agents/claude/main/claudeHooks.ts`) and `answeredBeforeItsLastStop` in
+  `src/agents/claude/main/sessionTracker.ts`.
 - **A reply that ends in an `AskUserQuestion` can stay off the jsonl until the question
   closes.** The screen shows the reply and the question, but the message's `assistant`
   records (its `thinking`, its `text` and the `AskUserQuestion` call) are not in the file;
@@ -7585,6 +7603,53 @@ unset), its prompt both typed and given as the launch argument.
   `attachments` and writes no copy. Koloft's hook script (`writeClaudeHookScript`), fed
   the captured input of each build, and the 2.1.348 input with `attachments` taken out or
   put first, quoted the same prompt and wrote the same status line each time.
+- **Text after a `/<skill>` line in a first prompt is argument text and breaks skills that
+  read their arguments; the same text from the hook does not.** 2026-12-23, CC 2.1.357
+  linux-arm64 (npm), Docker `--network none`, a plain user, interactive in a python pty, a
+  scratch `HOME`, a stand-in Messages API logging each request, `--dangerously-skip-permissions
+  -- "<prompt>"`, one run each. "Handover" is Koloft's text for a session another one started.
+  - `/<skill> …`, blank line, handover: the body was sent, with the handover in
+    `<command-args>`, `$ARGUMENTS`, and any `$N` or named argument past the words given
+    (`$target` read `Koloft`). `/code-review high` and `/simplify` sent ``Review target:
+    `Koloft started you because …` ``. A body line `` !`echo got $ARGUMENTS` `` ran the handover
+    as shell: a syntax error on screen, and no request at all.
+  - `/<skill> …` alone, the handover as `UserPromptSubmit` `additionalContext`: the arguments
+    held only the words given for every one of these, also for `/init`, `/plan <words>` and a
+    skill with `disable-model-invocation: true`; the handover came right after the skill's
+    body, in a `system` message. The same through Koloft's own hook script (3 prompts).
+  - Handover, blank line, `/<skill> …`: as text, no body, plus a system line telling the model
+    to call the Skill tool if it is asked to; a `disable-model-invocation` skill gets that line too.
+  - A first word that is a path (`/etc/hostname …`, `/tmp/no/such.txt …`) went as plain text.
+    `/nosuch do X` as a first prompt started no turn: no request, no `UserPromptSubmit`, and
+    two `system`/`informational` records, `Unknown command: /nosuch` (`/foo is broken` gave
+    `Unknown command: /foo. Did you mean /loop?`) and `Args from unknown skill: do X`. The same
+    words then written to its messaging socket (§13) began a turn as plain text, and that
+    prompt's hook gave the handover beside them.
+  - Built-ins with words after them (`/status is wrong, find out why and fix it`), as a first
+    prompt: `add-dir`, `agents`, `bug`, `clear`, `color`, `compact`, `config`, `context`,
+    `copy`, `diff`, `effort`, `export`, `feedback`, `mcp`, `model`, `rename` and `resume` began
+    no turn and left a `<local-command-stdout>` (empty for `/clear`) or
+    `<local-command-stderr>` (`/compact`) record; so did a `user-invocable: false` skill. The
+    same words over the socket then reached the model (tried for seven of them and the skill).
+    `/model <words>` also saved the words as the default model. `btw`, `cost`, `exit`, `fast`,
+    `help`, `hooks`, `ide`, `login`, `logout`, `memory`, `permissions`, `plugin`,
+    `privacy-settings`, `release-notes`, `rewind`, `skills`, `stats`, `status`, `tasks`,
+    `theme`, `upgrade` and `usage` fired no hook and left no such record. `/doctor` began a turn.
+  - `/plan <words>`, `/goal <words>`, `/code-review high` and `/security-review` leave such a
+    record too, but 0.07-0.17 s after their `UserPromptSubmit`; `/loop`, `/init` and
+    `/simplify` leave none.
+  - That text too is cut past 10,000 characters: 10,000 went whole, 10,001 became the
+    `<persisted-output>` note of §13.
+  - Whether a model then sends its result back was not run on the real CLI. Copied by hand into
+    the prompt of a Claude Code subagent: the handover after the skill's body, 3 of 3 ran
+    `koloft session send`; before it, as a `SessionStart` hook's text lands, 1 of 2. On 2.1.322
+    with real models, the `SessionStart` place gave 0 of 2.
+- **`additionalContext` from `UserPromptSubmit` reaches the model whole up to 10,000
+  UTF-16 units**, the limit of a `SessionStart` hook (§13). 2026-12-22, CC 2.1.356
+  darwin-arm64, `claude -p` with a scratch `HOME` and a stand-in Messages API saving each
+  request, texts with marker words at both ends: 9,999 and 10,000 units were in the
+  request whole; from 10,001 on the request held a preview and the path of a file CC had
+  saved the whole text in. One run per length.
 
 ## §18 A bracketed paste lands in the input box unsent
 
@@ -8345,6 +8410,21 @@ with no claude.ai connector, and `claudeProjectKey` in `src/agents/claude/main/c
   - What the first turn after the compaction sends is kept from then on (2.1.328): a
     resume with A after the compaction, then one with no flag, held A on both. A resume
     with no flag right after a `/compact` given A held nothing.
+- **Told by a `UserPromptSubmit` hook that its instructions changed, the model follows the
+  new ones though the old system prompt is still there.** 2026-12-22, CC 2.1.356
+  darwin-arm64, `claude -p`, `claude-opus-5-6`, the real API: two turns under owner's
+  rules A (a signature, a form of address, an opening word), then a resume with the old
+  system prompt and a hook text that says the instructions changed followed by the whole
+  of rules B (each rule changed, or one dropped), then three turns. Told nothing,
+  0 of 2 followed B. With the final words it followed B on all three turns, 14 of 14 runs,
+  and 4 of 4 with a text past the 10,000 units of §17, which CC saved to a file. An
+  earlier wording that also said whatever else it was given still holds let one dropped
+  rule through on the first turn of 1 of 8. One that did not name the connectors part
+  among what it replaces left a removed connector in use in 2 of 3; the final words name
+  it, 4 of 4 (among the 14). In the interactive TUI too, on this Mac and on
+  Linux arm64 in Docker over SSH, each driven by Koloft once: the text reached the running
+  process at its next prompt, with no relaunch, and after `/compact` it followed the new
+  rules still.
 
 Koloft dependents: the butler's one-line notice about `koloft todo` on a resumed old
 conversation (`src/plugins/butler/main/butler.ts`), since a resume shows the old
@@ -8353,11 +8433,11 @@ Claude Code butler on this Mac go on every launch, a resume too
 (`src/main/host/localHost.ts`): a resume sends the instructions it started with, and
 from its next compaction on the ones of the launch it compacts in, kept until the
 compaction after that. The butler's instructions editor says so
-(`src/plugins/butler/renderer/InstructionsStrip.tsx`). The same holds for the
-workspace's and every workspace's instructions, which every Claude Code launch hands
-too, and for Koloft's prompt file, which every launch but the butler's hands; the two
-instructions editors say so (`src/renderer/src/components/SessionDefaultsDialog.tsx`,
-`src/renderer/src/components/settings/SessionsPane.tsx`).
+(`src/plugins/butler/renderer/InstructionsStrip.tsx`). Every other session's hooks hand
+it Koloft's prompt and the owner's instructions again when they are no longer the ones
+the conversation was told (ADR-0063, `src/main/standingInstructions.ts`,
+`src/agents/kit/main/hookScriptParts.ts`), and count a compaction as going back to the
+ones the running process was started with.
 
 ## §24 An MCP tool asks before every call; an allow rule in `--settings` stops it
 
@@ -8406,14 +8486,16 @@ listed in the result's `permission_denials`. One interactive claude in a pty (py
   allows them.** Not probed (2026-12-09): it needs the real safety check. It touches the
   owner's own Playwright MCP servers in a Claude tab: Koloft points them at the Workbench
   page with `PLAYWRIGHT_MCP_CDP_ENDPOINT` (set by the Claude shim, `claudeShim.ts`, and
-  on another machine by `src/main/remote/playwrightCli.ts`) and allows them with `mcp__<server>` in the tab's
-  `--settings` (`allowEveryToolOf` in `writeTabHookSettings`, ADR-0048). In an auto-mode
+  on another machine by `src/main/remote/browserRelay.ts`) and allows them with `mcp__<server>` in the tab's
+  `--settings` (`allowEveryToolOf` in `writeTabHookSettings` and `machineHookSettings`, ADR-0048). In an auto-mode
   tab such a call may now be refused even with that rule (inferred from the changelog,
   not checked). That the `playwright-cli` Bash route (`PLAYWRIGHT_CLI_SESSION`) does not
   count as "from MCP servers" is inferred, not checked.
 
-Koloft dependents: `ownersClaudePlaywrightMcp` in `src/agents/claude/main/claudeCatalog.ts` and
-`writeTabHookSettings` in `src/plugins/sessions/main/hooks.ts`.
+Koloft dependents: `ownersClaudePlaywrightMcp` in `src/agents/claude/main/claudeCatalog.ts`,
+`writeTabHookSettings` in `src/agents/claude/main/claudeHooks.ts`, and for a tab on another
+machine `ownersPlaywrightMcpOnMachine` in `src/agents/claude/main/claudeLaunch.ts` and
+`machineHookSettings` in `src/agents/claude/main/backend.ts`.
 
 ## §25 A Bash call's `description` is its title on screen
 

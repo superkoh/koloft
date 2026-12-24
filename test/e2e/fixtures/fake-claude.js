@@ -56,11 +56,17 @@ if (argv[0] === '-p' && !typedInATerminal) {
     JSON.stringify({ argv, account: accountEnv() }) + '\n'
   )
   const assistReply = path.join(sentinelHome, 'fake-claude-assist-reply')
-  if (fs.existsSync(assistReply)) {
+  const assistReplies = path.join(sentinelHome, 'fake-claude-assist-replies.json')
+  if (fs.existsSync(assistReply) || fs.existsSync(assistReplies)) {
     fs.appendFileSync(path.join(sentinelHome, 'fake-claude-assist-asked.txt'), input + '\n')
     const waitMsFile = path.join(sentinelHome, 'fake-claude-assist-ms')
     if (fs.existsSync(waitMsFile)) sleepBlockingMs(Number(fs.readFileSync(waitMsFile, 'utf8')))
-    process.stdout.write(fs.readFileSync(assistReply, 'utf8'))
+    const replyToThis = fs.existsSync(assistReplies)
+      ? Object.entries(JSON.parse(fs.readFileSync(assistReplies, 'utf8'))).find(([words]) =>
+          input.includes(words)
+        )?.[1]
+      : fs.readFileSync(assistReply, 'utf8')
+    process.stdout.write(replyToThis ?? '')
     process.exit(0)
   }
   const WRITTEN_LIST = 'Files the agent wrote this turn:\n'
@@ -1407,6 +1413,24 @@ function handleLine(line, peerMessage) {
     ])
     setLevel(asked === 'auto' ? LEVEL_WHEN_NONE_IS_NAMED : asked)
     process.stdout.write(`\r\n[fake-claude] ${said}\r\n> `)
+    return
+  }
+  // CC§2 CC§17
+  if (/^\/nosuch(\s|$)/.test(text)) {
+    const refused = [
+      'Unknown command: /nosuch',
+      `Args from unknown skill: ${text.slice('/nosuch'.length).trim()}`
+    ]
+    append(
+      refused.map((content) => ({
+        type: 'system',
+        subtype: 'informational',
+        level: 'warning',
+        content,
+        cwd
+      }))
+    )
+    process.stdout.write(`[fake-claude] ${refused[0]}\r\n> `)
     return
   }
   // CC§2

@@ -281,6 +281,29 @@ describe('koloft todo', () => {
     expect([...checked].sort()).toEqual(['asking', 'asleep', 'clean', 'dirty', 'done', 'rested'])
   })
 
+  // CODEX§21
+  it('leaves out a conversation that works on in a tab showing another one, and lists one that asks there as asking the owner', async () => {
+    const shown = row('shown', { running: true, backendId: 'codex' })
+    const works = row('works', { backendId: 'codex' })
+    const asks = row('asks', { backendId: 'codex' })
+    const { run } = harness({
+      sidebar: sidebarOf([[SHOP, [shown, works, asks]]]),
+      sessions: [
+        {
+          ...live(shown, 'idle'),
+          unseen: [
+            { sessionId: 'works', title: works.title, status: 'working' },
+            { sessionId: 'asks', title: asks.title, status: 'approval' }
+          ]
+        }
+      ]
+    })
+    const sessions = section((await run([])).text, 'SESSIONS')
+    expect(sessions).toContain('Asking the owner a question:\n- "asks title" · Codex')
+    expect(sessions).not.toContain('works title')
+    expect(sessions).not.toContain('Closed')
+  })
+
   it('never calls a worktree clean, or a closed session’s worktree empty, when Koloft could not check it', async () => {
     const stuck = row('stuck', { running: true, cwd: `${SHOP}/.claude/worktrees/stuck` })
     const gone = row('gone', { cwd: `${SHOP}/.claude/worktrees/gone` })

@@ -2069,6 +2069,12 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     requests held it twice. A 1.26 MB injected text or a 1 MB pasted prompt did not get
     there (the first arrived cut, the second was never sent).
   - The Mac build was not run.
+- **Told by a `PreInvocation` `systemMessage` that its instructions changed, the model
+  follows the new ones though the old `SessionStart` text is still in the conversation.**
+  2026-12-22, agy 1.6.2 on macOS, a real Google sign-in and the account's default model,
+  two turns under the owner's rules A, then the message with the whole of rules B, then
+  three turns. Told nothing, 0 of 2 followed B. With the final words it
+  followed B on all three turns, 14 of 14 runs.
 
 ## §18 Fork
 
@@ -3244,6 +3250,23 @@ model_invocable}]`); `agy -p "hi"` showed what the model gets.
   skill with no `skills.json`, and listed it once `skills.json` named that folder; the read
   was not run there. Only `read_file` was probed, not other tools reading a skill's other
   files.
+- **Text after a `/<skill>` line leaves the skill alone, and on 1.6.3 `-i` sends the skill
+  too.** 2026-12-23, agy 1.6.3 (build `6436761342181376`, `linux_arm64.json`, sha512 checked),
+  Docker `--network none`, a fake Gemini server, the TUI in a python pty, one run each. Typed as
+  one bracketed paste plus `\r` on the first OSC 7501 `idle`: `/<skill> say hi`, blank line,
+  Koloft's handover text (one paragraph with quotes and `«»`) sent all of it in
+  `<USER_REQUEST>` and the skill's body in its `<SKILL>` block, also with a task of several
+  lines and with `disable-model-invocation: true`; `$ARGUMENTS`, `$0` and `$1` stay as written,
+  so no later text can get into them. The handover first, then the `/<skill>` line, given with
+  `-i`: plain text, no body. `-i "/<skill> …"` with the handover after it sent the body, unlike
+  1.5.3 above; Koloft still types such a line, as older builds need.
+  Typed the same way with `is wrong, find out why and fix it` and the handover after the name,
+  these sent nothing to the model: `add-dir`, `agents`, `artifact`, `btw`, `changelog`, `clear`,
+  `config`, `context`, `copy`, `diff`, `effort`, `exit`, `feedback`, `fork`, `help`, `hooks`,
+  `keybindings`, `logout`, `mcp`, `model`, `new`, `open`, `permissions`, `quit`, `quota`,
+  `rename`, `resume`, `rewind`, `settings`, `skills`, `statusline`, `tasks`, `theme`, `title`,
+  `undo`, `usage`. `/compact`, `/export`, `/goal`, `/init`, `/login`, `/memory`, `/plan`,
+  `/status` and an unknown `/nosuch` sent the words and the handover.
 
 ## §32 The folder's AGENTS.md as a memory
 
@@ -3510,3 +3533,29 @@ handles `run_command` in its own code on both, so the same is inferred, not chec
 
 Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
 (11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §43).
+
+## §42 A one-shot with every tool turned off
+
+2026-12-22, agy 1.6.2 Linux arm64 (from the manifest, sha512 checked), Docker with no
+network, the API-key route against a fake Gemini server that writes down each request's
+tools and can answer with a tool call; one run per cell.
+
+- **Assist's plain argv (§20) offers the model 15 tools**, among them `run_command`,
+  `read_file`, `write_file` and `search_web`.
+- **What turns them off:** a custom agent at `<gemini_dir>/config/agents/<name>/agent.md`,
+  its frontmatter `name`, `description`, `excludeDefaultComponents: true` and `tools: []`,
+  then a heading and a prompt, picked with `--agent <name>`. The model is then offered only
+  `manage_task` (lists and stops agy's own background tasks), and agy's own system prompt
+  is gone. Either line alone also left only `manage_task`; `tools: []` alone keeps about
+  6,600 characters of agy's own prompt, and with `excludeDefaultComponents` only the
+  agent's own text is sent.
+- Calls the server forced: `run_command` (both lines), and `run_command`, `read_file`,
+  `read_url_content` and `write_to_file` (`excludeDefaultComponents` alone) each answered
+  "unknown tool". No file was written.
+- From its changelog, not run: `excludeDefaultComponents` came with 1.2.1, and `-p` with an
+  `--agent` it does not know exits 1 since 1.3.4.
+
+Not observed: the Google login route and macOS (inferred to be the same).
+
+Koloft dependents: `AGENT_WITH_NO_TOOLS` in `src/agents/agy/main/agyAccounts.ts`, written
+into every one-shot folder; `koloftAssist` adds `--agent` for a job that asks for no tools.

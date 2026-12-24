@@ -46,8 +46,21 @@ export const EVERY_KEY_SHOWS_AT_ONCE = 'disable_paste_burst=true'
 // CODEX§35
 export const NO_FILE_SIDE_PANEL = 'features.tui_workspace=false'
 
-// CODEX§20 CODEX§35
-export const TUI_FEATURES = ['-c', NO_FILE_SIDE_PANEL, '-c', CODEX_ASKS_AND_WAITS]
+// CODEX§17
+const SKILLS_KEEP_THEIR_DESCRIPTIONS = 'features.omit_skill_descriptions=false'
+
+// CODEX§17 CODEX§20 CODEX§35
+export const TUI_FEATURES = [
+  NO_FILE_SIDE_PANEL,
+  CODEX_ASKS_AND_WAITS,
+  SKILLS_KEEP_THEIR_DESCRIPTIONS
+].flatMap((feature) => ['-c', feature])
+
+// CODEX§17 CODEX§20
+export const FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF = {
+  default_mode_request_user_input: true,
+  omit_skill_descriptions: false
+}
 
 const stringList = (raw: unknown): string[] =>
   (Array.isArray(raw) ? raw : []).filter((v): v is string => typeof v === 'string')
@@ -166,12 +179,74 @@ export const hookOverrides = (hooks: KoloftHook[]): string[] =>
         .join(',')}]`
   )
 
-// CODEX§11 CODEX§16
-export function machineTrustedFolderFlags(ownConfig: Record<string, unknown>): string[] {
-  return [
-    ...(ownConfig.approval_policy ? [] : ['-a', 'on-request']),
-    ...(ownConfig.sandbox_mode ? [] : ['-s', 'workspace-write'])
-  ]
+const STRICTEST_FIRST: {
+  approval_policy: Permissions['approval'][]
+  sandbox_mode: Permissions['sandbox'][]
+} = {
+  approval_policy: ['on-request', 'never'],
+  sandbox_mode: ['read-only', 'workspace-write', 'danger-full-access']
+}
+
+// ADR-0065
+export const AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS = {
+  approval_policy: 'on-request',
+  sandbox_mode: 'workspace-write'
+}
+
+export interface ProjectSettings {
+  trusted: Record<string, unknown>
+  trustedOrNot: Record<string, unknown>
+}
+
+const FROM_KOLOFTS_CONFIG_FILE_TO_THE_MACHINE_USERS_CODEX_FOLDER = '../../../.codex'
+
+// CODEX§11
+export function projectSettings(configLayers: unknown, trustedJustNow: string[]): ProjectSettings {
+  const farthestFirst = (Array.isArray(configLayers) ? configLayers : [])
+    .map(record)
+    .map(({ name, config, disabledReason }) => ({ ...record(name), config, disabledReason }))
+    .reverse() as Record<string, unknown>[]
+  const koloftsFile = farthestFirst.find(({ type }) => type === 'user')?.file
+  const machineUsersOwn =
+    koloftsFile &&
+    path.resolve(String(koloftsFile), FROM_KOLOFTS_CONFIG_FILE_TO_THE_MACHINE_USERS_CODEX_FOLDER)
+  const trusted = {}
+  const trustedOrNot = {}
+  for (const { type, dotCodexFolder, config, disabledReason } of farthestFirst) {
+    if (type !== 'project' || dotCodexFolder === machineUsersOwn) continue
+    Object.assign(trustedOrNot, config)
+    if (!disabledReason || trustedJustNow.includes(path.dirname(String(dotCodexFolder))))
+      Object.assign(trusted, config)
+  }
+  return { trusted, trustedOrNot }
+}
+
+// ADR-0065 CODEX§11 CODEX§16
+export function permissionsWithNonePicked(
+  account: Record<string, unknown>,
+  project: ProjectSettings,
+  trustedThere: boolean
+): Partial<Permissions> {
+  const settled = (key: keyof typeof STRICTEST_FIRST, accountValue: unknown): unknown => {
+    if (accountValue == null) return project.trusted[key]
+    if (project.trustedOrNot[key] == null) return accountValue
+    const order: unknown[] = STRICTEST_FIRST[key]
+    const said = [accountValue, project.trusted[key], project.trustedOrNot[key]]
+    return order.includes(accountValue) ? order.find((v) => said.includes(v)) : order[0]
+  }
+  const accountSandbox =
+    account.sandbox_mode ??
+    (account.default_permissions && project.trustedOrNot.sandbox_mode
+      ? 'workspace-write'
+      : undefined)
+  const sandbox =
+    settled('sandbox_mode', accountSandbox) ?? (trustedThere ? 'workspace-write' : undefined)
+  const approval =
+    settled('approval_policy', account.approval_policy) ?? (sandbox ? 'on-request' : undefined)
+  return {
+    approval: STRICTEST_FIRST.approval_policy.find((v) => v === approval),
+    sandbox: STRICTEST_FIRST.sandbox_mode.find((v) => v === sandbox)
+  }
 }
 
 // CODEX§11
@@ -179,6 +254,11 @@ export function permissionConfig(p: Permissions | undefined): string[] {
   return p
     ? [`approval_policy=${JSON.stringify(p.approval)}`, `sandbox_mode=${JSON.stringify(p.sandbox)}`]
     : []
+}
+
+// CODEX§11
+export function thePersonApprovesUnlessTheOwnerPicked(ownersReviewer: unknown): string[] {
+  return ownersReviewer ? [] : ['approvals_reviewer="user"']
 }
 
 // CODEX§14

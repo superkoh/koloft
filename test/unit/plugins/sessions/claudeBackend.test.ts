@@ -18,7 +18,8 @@ import {
   rebuildWorktree,
   type ClaudeBackendDeps
 } from '../../../../src/agents/claude/main/backend'
-import { GIT_CALL_TIMEOUT_MS } from '../../../../src/main/host/localHost'
+import { GIT_CALL_TIMEOUT_MS, localHost } from '../../../../src/main/host/localHost'
+import { GithubRepos } from '../../../../src/main/githubRepos'
 import {
   gitOnPath,
   gitWhoseNextWorktreeAddIsStoppedMidCheckout,
@@ -71,6 +72,7 @@ function fakeTracker(): ClaudeBackendDeps['tracker'] {
   const tracked = new Map<string, { sessionId: string }>()
   return {
     track: (tabId: string) => void tracked.set(tabId, { sessionId: '' }),
+    noteWhenItStopped: () => {},
     infoOf: (tabId: string) => tracked.get(tabId),
     bindSession: (tabId: string, _transcript: string, sessionId: string) => {
       const t = tracked.get(tabId)
@@ -199,6 +201,7 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       },
       remoteOf: (id: string) => tabs[id],
       setRemoteTmuxName: () => {},
+      noteWhenItStopped: () => {},
       setSessionCrons: heard('setSessionCrons'),
       noteShellWrites: heard('noteShellWrites'),
       rememberTasksItsLastTurnLeft: heard('rememberTasksItsLastTurnLeft'),
@@ -836,6 +839,7 @@ async function attachThroughItsBackend(
         bindSession: (_id: string, _transcript: string, sid: string) => void (bound = sid),
         infoOf: (id: string) => (id === 'pty-a' && bound ? { sessionId: bound } : undefined),
         remoteOf: (id: string) => (id === 'pty-a' ? remote : undefined),
+        noteWhenItStopped: () => {},
         list: () => (remote ? [{ tabId: 'pty-a', alive: true }] : [])
       } as unknown as Partial<ClaudeBackendDeps['tracker']>,
       events: (id: string, event: unknown) => void events.push([id, event])
@@ -1046,6 +1050,62 @@ describe('ClaudeBackend: a local tab binds once both of its start notes are on d
   })
 })
 
+describe('ClaudeBackend: a session started with -w, resumed on this Mac from the main folder', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('counts as working in its worktree after its tab is registered and before Claude says which session runs in it, and from then on only while that session is in the worktree', async () => {
+    const repo = path.join(tempFolderGoneAfterTheTest('koloft-resumed-worktree-'), 'repo')
+    seedRepo(repo)
+    const tree = path.join(repo, '.claude', 'worktrees', 'w1')
+    gitIn(repo, 'worktree', 'add', '-q', '-b', 'worktree-w1', tree)
+    let worktreeState: object | undefined = {
+      worktreePath: tree,
+      worktreeName: 'w1',
+      originalCwd: repo,
+      worktreeBranch: 'worktree-w1'
+    }
+    const tracker = fakeTracker()
+    tracker.list = () => {
+      const info = tracker.infoOf(tabId)
+      return info ? [{ ...info, tabId, title: '', cwd: repo, treeRoot: repo, alive: true }] : []
+    }
+    vi.spyOn(
+      ClaudeBackend.prototype as unknown as { createTab(): Promise<unknown> },
+      'createTab'
+    ).mockResolvedValue({ ok: true, id: tabId, cwd: repo })
+    const t = backendWithDirs([], {
+      tracker,
+      store: () => ({
+        findRow: () => ({ id: sessionId, cwd: tree, worktreeState }),
+        workspaceOf: () => undefined,
+        onSessionStart: () => {},
+        onSessionBound: () => {}
+      }),
+      hosts: {
+        of: () => localHost(new GithubRepos({}), {} as never),
+        machineOf: () => undefined
+      },
+      worktreesBeingPrepared: new Map()
+    } as unknown as Partial<ClaudeBackendDeps>)
+    t.watch()
+    await expect(t.backend.resume({ sessionId, cwd: repo, mode: 'direct' })).resolves.toMatchObject(
+      { ok: true }
+    )
+
+    t.writeShimRegistration()
+    await vi.waitFor(() => expect(tracker.infoOf(tabId)).toMatchObject({ sessionId: '' }))
+    expect(t.backend.occupantOf(tree)).not.toBeNull()
+
+    t.writeHookStart()
+    await vi.waitFor(() => expect(t.events).toEqual([[tabId, { type: 'bound', key: sessionId }]]), {
+      timeout: 5000
+    })
+    expect(t.backend.occupantOf(tree)).toBe(sessionId)
+    worktreeState = undefined
+    expect(t.backend.occupantOf(tree)).toBeNull()
+  })
+})
+
 // CC§13
 describe('ClaudeBackend: a message one Claude Code session sent another with its own tool', () => {
   it('is passed on as sent by that session to the running tab it went to, not as taken by that tab; a tab’s prompt hook naming the session a message came from passes it on as taken by that tab; one sent to a session no running tab holds is passed on nowhere', async () => {
@@ -1151,7 +1211,8 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
       tracker: { list: () => [], remoteOf: () => undefined },
       store: () => ({
         findRow: (id: string) => (id === SID ? { id: SID, cwd: '/srv/repo' } : undefined),
-        workspaceOf: () => 'ssh://lab/srv/repo'
+        workspaceOf: () => 'ssh://lab/srv/repo',
+        bucketDirOf: () => undefined
       }),
       hosts: {
         of: () => ({ keyed: (p: string) => `ssh://lab${p}` }),

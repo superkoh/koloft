@@ -101,7 +101,7 @@ export async function agyConversationTitle(
 export class AgyMachineOutOfReach extends Error {}
 
 export async function agyConversations(machine: Machine): Promise<SummaryRow[]> {
-  const r = await machine.run(listAgyCmd(machine.packageName()))
+  const r = await machine.run(listAgyCmd())
   if (sshLinkBroke(r)) throw new AgyMachineOutOfReach(problemOf(r))
   if (r.code !== 0) throw new Error(problemOf(r))
   const rows: unknown = JSON.parse(r.stdout.toString('utf8') || '[]')
@@ -126,6 +126,7 @@ export async function launchAgy(machine: Machine, spec: AgyMachineLaunch): Promi
         cwd: machine.bare(spec.cwd),
         env: attach ? undefined : spec.env,
         portOffset: spec.portOffset,
+        standing: spec.standing,
         loginPath,
         program: attach ? { ...spec.program, files: {} } : spec.program
       })

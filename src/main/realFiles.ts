@@ -82,6 +82,7 @@ export class RealFiles {
       ex.added = (ex.added ?? 0) + (item.added ?? 0) || undefined
       ex.removed = (ex.removed ?? 0) + (item.removed ?? 0) || undefined
       if (item.access === 'wrote') {
+        if (ex.access !== 'wrote' || !item.onlyInHistory) ex.onlyInHistory = item.onlyInHistory
         ex.access = 'wrote'
         ex.wroteAt = Math.max(ex.wroteAt ?? 0, item.wroteAt ?? 0)
       }

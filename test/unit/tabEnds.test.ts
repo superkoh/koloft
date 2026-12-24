@@ -39,6 +39,8 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
       )
       return {
         url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
         stop: async () => {
           await upstream?.stop()
         },
@@ -241,7 +243,7 @@ async function aTabOfEveryAgent() {
   )
   for (const backend of [claude, agyAsABackend, codexAsABackend]) backends.register(backend)
   subscribeTabSubsystems(lifecycle, {
-    attention: { clear: () => {}, tabStopping: () => {} },
+    attention: { asking: () => {}, clear: () => {}, tabStopping: () => {} },
     backends,
     toast: (message) => void toasts.push(message),
     workspaces: () => null,
