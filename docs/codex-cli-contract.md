@@ -8140,6 +8140,37 @@ about every 100 ms, the spinner cycling. It kept doing so after the 120 s reconn
 the TUI shows for a client that was idle. Koloft's host therefore does not count a write that
 only sets the title as the screen speaking.
 
+**One thread open in two account homes: both run it, no line is lost from the rollout, but
+one side's turns drop out of the conversation when it is opened again.** 2026-12-24,
+codex-cli 0.180.0, throwaway `HOME`, a made-up API key, a stand-in model; a default home D
+and an account home B whose `sessions/`, `archived_sessions/` and `config.toml` link into
+D's, as Koloft makes them (section 15).
+
+- **The guard is one lock per home.** Two `codex app-server`s on macOS, 3 runs, the same each
+  time: with D's server holding the thread, a second server on D got `-32600` "already has an
+  active writer" on `thread/resume`; one on B was answered. Each home then had its own
+  `thread-writer-locks/<id>.lock`, and `lsof -t` on it named that home's server alone; both
+  files were gone once the servers had closed (the locks were read in 2 of the 3 runs).
+- **Neither side sees the other.** Turns 2, 4 and 6 from B, 3 and 5 from D (5 and 6 at once)
+  all completed. The model got turns 1 and 3 with D's third, and 1, 2 and 4 with B's fourth.
+- **Opened again, the thread lacks D's turns.** The rollout held all six user messages, every
+  line valid JSON. A new server on D, then one on B, answered `thread/resume`, and
+  `thread/read` with `includeTurns: true` gave turns 1, 2, 4 and 6; in one of the three runs
+  B's list also lacked the turn D's new server had just taken. The model was still sent all
+  six on the next turn. The real TUI (linux-arm64, tmux in Docker with no network, one run) drew the same:
+  after a turn from B's TUI and then one from D's, `codex resume <id>` on D showed B's turn
+  and not D's.
+- **In one home the plain TUI shares.** Same Docker run: `codex` starts a server for its home
+  (`<CODEX_HOME>/packages/app-server-daemon/releases/<version>/bin/codex app-server --listen
+  unix:// … --managed-daemon`), and a second `codex resume <id>` there joined it: the first
+  screen drew the second's turn. A separate `codex app-server` on that home, which is how a
+  Koloft tab runs, was refused as above. The server holds the lock, outlives the TUIs, and
+  let go 60 s after both had quit; a free lock therefore says nobody has had the thread open
+  in that home for a minute. That the macOS TUI starts the same server is inferred, not
+  checked.
+- On another machine Koloft's tabs all use one home with its own `sessions/`
+  (`REMOTE_CODEX_HOME`), so there Codex refuses the second itself.
+
 ## 48. A one-shot with every tool turned off
 
 2026-12-22, codex-cli 0.177.3 (linux-arm64 npm package), Docker with no network, a
