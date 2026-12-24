@@ -31,7 +31,8 @@ interface Tab {
   kind: string
   host: HostId
   pid: number
-  session?: { sessionId: string; treeRoot: string }
+  ended?: boolean
+  session?: { sessionId: string; treeRoot: string; cwd?: string }
 }
 
 function everyAgent(
@@ -40,8 +41,19 @@ function everyAgent(
 ): Record<BackendId, SessionBackend> {
   const claude = new ClaudeBackend({
     pty: { pidOf: (id: string) => tabs[id]?.pid },
-    tracker: { infoOf: (id: string) => tabs[id]?.session },
+    tracker: {
+      infoOf: (id: string) => tabs[id]?.session,
+      list: () =>
+        Object.entries(tabs).map(([tabId, { host, ended, session }]) => ({
+          tabId,
+          alive: !ended,
+          cwd: session?.treeRoot,
+          ...session,
+          ...(host === 'ssh' && { remote: { host: 'box' } })
+        }))
+    },
     store: () => ({
+      findRow: () => undefined,
       leavingWorktree: (...args: unknown[]) => void store.push(['leaving', ...args]),
       leftWorktree: (...args: unknown[]) => void store.push(['left', ...args])
     })
@@ -172,5 +184,34 @@ describe('following an agent as it removes its own worktree at /exit', () => {
     expect(finished).toEqual([[4242, '/r/.claude/worktrees/x']])
     f.koloftQuits()
     expect(finished).toHaveLength(1)
+  })
+
+  it('when Koloft quits mid-removal it leaves the worktree alone if another live Claude Code tab on this Mac works in it, its folder or one inside, but not for a tab in another worktree, on a machine or already ended', () => {
+    const finishesBeside = (other: Tab): boolean => {
+      const { f } = follow({ leaving: claudeTab('local', 'a'), other })
+      f.watchForWorktreeRemoval('leaving', STARTS_REMOVING)
+      f.koloftQuits()
+      return finished.length === 1
+    }
+    const inTheSameWorktree = claudeTab('local', 'b')
+    const workingIn = (treeRoot: string, cwd = treeRoot): Tab => ({
+      ...inTheSameWorktree,
+      session: { sessionId: 'b', treeRoot, cwd }
+    })
+    expect({
+      sameWorktree: finishesBeside(inTheSameWorktree),
+      folderInside: finishesBeside(workingIn('/r', '/r/.claude/worktrees/x/src')),
+      mainCheckout: finishesBeside(workingIn('/r')),
+      neighbourWorktree: finishesBeside(workingIn('/r/.claude/worktrees/x-2')),
+      onAMachine: finishesBeside(claudeTab('ssh', 'b')),
+      ended: finishesBeside({ ...inTheSameWorktree, ended: true })
+    }).toEqual({
+      sameWorktree: false,
+      folderInside: false,
+      mainCheckout: true,
+      neighbourWorktree: true,
+      onAMachine: true,
+      ended: true
+    })
   })
 })
