@@ -77,6 +77,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     worktreeRecords: sessions.worktrees.records,
     transcriptExists: (key) => sessions.transcriptExists(key),
     transcriptPlaces: (key) => sessions.transcriptPlaces(key),
+    permissionAResumeKeeps: (key) => sessions.permissionAResumeKeeps(key),
     observe: (tabId, event) => sessions.observe(tabId, event),
     occupantOf: (dir) => sessions.occupantOf(dir),
     workStillRunning: async (tabId) => {

@@ -2826,6 +2826,26 @@ function liveTabOfSession(sessionId: string | undefined): string | undefined {
   )
 }
 
+const tabStopsUnderWay = new Map<string, Promise<boolean>>()
+
+function noteTabStop(sessionId: string | undefined, stopping: Promise<boolean>): Promise<boolean> {
+  if (!sessionId) return stopping
+  const underWay = stopping.finally(() => {
+    if (tabStopsUnderWay.get(sessionId) === underWay) tabStopsUnderWay.delete(sessionId)
+  })
+  tabStopsUnderWay.set(sessionId, underWay)
+  return underWay
+}
+
+async function tabStopEnded(sessionId: string): Promise<void> {
+  await tabStopsUnderWay.get(sessionId)?.catch(() => false)
+}
+
+async function staysOpenInATab(sessionId: string): Promise<boolean> {
+  await tabStopEnded(sessionId)
+  return !!(sleepers.tabOf(sessionId) ?? liveTabOfSession(sessionId))
+}
+
 function endShellsNobodyShows(ids: string[]): void {
   for (const id of ids) {
     teardownKilledPtys.add(id)
@@ -3474,7 +3494,8 @@ app.whenReady().then(() => {
   turnTakenOtherThanByAHandOver = (tabId) =>
     turnTakenOnDiscord(tabId) || sessionCommand.owesItsReply(tabId)
   attention.turnTakenElsewhere = (tabId) =>
-    turnTakenOnDiscord(tabId) || startedPlugins.sessions.tookTheTurn(tabId)
+    (turnTakenOnDiscord(tabId) && !discordRelay()?.lostAReply(tabId)) ||
+    startedPlugins.sessions.tookTheTurn(tabId)
   attention.owesItsReply = (tabId) => sessionCommand.owesItsReply(tabId)
   butler = buildButler({
     userData,
@@ -3488,6 +3509,8 @@ app.whenReady().then(() => {
     liveTabFor: (_backend, key) => sessionBackends.aliveTabFor(key),
     runningElsewhere: (backend, key) => sessionBackends.runningElsewhere(backend, key),
     transcriptExists: async (_backend, key) => sessionBackends.transcriptExists(key),
+    keepsOldPermission: (key) =>
+      (sessionBackends.permissionAResumeKeeps(key) ?? ownersPermission()) !== ownersPermission(),
     start: (l) =>
       launchQuietTab(
         {
@@ -3836,6 +3859,8 @@ app.whenReady().then(() => {
     turnOver: (tabId) => runtime.turnOver(tabId),
     ownerTookOver: (tabId) => sessionCommand.ownerTookOver(tabId),
     ownerSpoke: (tabId) => void attention.askedAgain(tabId),
+    replyNotTaken: (tabId) =>
+      attention.turnNotTakenElsewhereAfterAll(tabId, attentionSubjectOf(tabId)),
     link,
     download: async (url) => {
       const res = await fetch(url)
@@ -4616,14 +4641,20 @@ function killTabPty(tabId: string, restarting = false): Promise<boolean> {
     const tree = projectInfoFor(sleeper.cwd).treeRoot
     const resource = restarting ? undefined : sessionBackends.worktreeRecords.at(sleeper.kind, tree)
     if (!restarting) cronRunner?.onTabGone({ treeRoot: tree, sessionId: sleeper.sessionId })
-    return (
-      resource ? removeUntouchedWorktree({ id: sleeper.kind }, resource) : Promise.resolve()
-    ).then(() => true)
+    const removed = resource
+      ? removeUntouchedWorktree({ id: sleeper.kind }, resource)
+      : Promise.resolve()
+    return noteTabStop(
+      sleeper.sessionId,
+      removed.then(() => true)
+    )
   }
-  return stopTabProcess(tabId, restarting).then((stopped) => {
+  const sessionId = sessionOfTab(tabId)?.sessionId || ptyMgr.get(tabId)?.resumeSessionId
+  const stopping = stopTabProcess(tabId, restarting).then((stopped) => {
     if (stopped && !restarting) sessionCommand.tabClosed(tabId)
     return stopped
   })
+  return restarting ? stopping : noteTabStop(sessionId, stopping)
 }
 
 function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
@@ -6155,10 +6186,12 @@ const startedPlugins: PluginsStarted = startPlugins(
         listedAndNotClosing: async (id) => {
           await workspaceMgr?.firstScan
           await closingNow.get(id)?.catch(() => false)
+          await tabStopEnded(id)
         },
         installed: installedBackends,
         installTool,
         list: allSessions,
+        staysOpenInATab,
         archive: archiveSession,
         setResident: (id, on) => workspaceMgr?.setResident(id, on),
         killTab: (tabId) => killTabPty(tabId),

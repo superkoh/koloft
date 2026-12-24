@@ -126,11 +126,30 @@ export async function launchApp(
   return app
 }
 
-export async function expectNoToastAtAnyMomentOfAWindow(page: Page): Promise<void> {
+export async function expectNoToastAtAnyMomentOfAWindow(
+  page: Page,
+  toast: Locator = page.locator('.toast')
+): Promise<void> {
   for (let i = 0; i < 8; i++) {
-    expect(await page.locator('.toast').count()).toBe(0)
+    expect(await toast.count()).toBe(0)
     await page.waitForTimeout(200)
   }
+}
+
+export async function everyDialogAndToastFromNowOn(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const shown = new Set<string>()
+    const w = window as unknown as { dialogsAndToastsShown: Set<string> }
+    w.dialogsAndToastsShown = shown
+    new MutationObserver(() => {
+      for (const el of document.querySelectorAll('.modal, .toast-msg'))
+        shown.add(el.textContent ?? '')
+    }).observe(document.body, { childList: true, subtree: true, characterData: true })
+  })
+  return () =>
+    page.evaluate(() => [
+      ...(window as unknown as { dialogsAndToastsShown: Set<string> }).dialogsAndToastsShown
+    ])
 }
 
 export async function fillsItsTrack(bar: Locator): Promise<boolean> {

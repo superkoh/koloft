@@ -1,7 +1,13 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import {
+  test,
+  expect,
+  expectNoToastAtAnyMomentOfAWindow,
+  launchApp,
+  quitAndClose
+} from './helpers/app'
 import {
   agyCalls,
   agySessionCalls,
@@ -15,13 +21,17 @@ import { codexCalls, fakeCodexLog, type CodexWireLine } from './helpers/codex'
 import {
   butlerHelperRows,
   butlerRow,
+  centerTerm,
   gitInit,
+  landsOnTheWorkspaceRow,
   readAllCalls,
+  runIn,
   sendShortcut,
   setNextSessionTitle,
   settingsOnDisk,
   startSessionIn,
   terminalText,
+  transcriptFile,
   waitBooted,
   waitForAllCalls,
   wsMenuTexts,
@@ -55,6 +65,8 @@ const BUSY_ROW = /\bst-(working|approval)\b/
 
 const palette = (page: Page): Locator => page.locator('.modal.palette')
 const askBox = (page: Page): Locator => palette(page).getByRole('textbox', { name: 'Ask or jump' })
+const pictureNotSentToast = (page: Page): Locator =>
+  page.locator('.toast', { hasText: /\bpictures?\b.*\bnot sent\b/i })
 
 function assistAnswers(env: E2EEnv, answer: object | string, waitMs?: number): void {
   fs.writeFileSync(
@@ -728,7 +740,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
     })
   }
 
-  test('the AI can name a Koloft feature, which opens at once on its own Settings page, or one existing session, which ⌘P jumps to without starting anything', async ({
+  test('the AI can name a Koloft feature, which opens at once on its own Settings page, or one existing session, which ⌘P jumps to without starting anything; with no picture pasted, nothing is said of one', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -744,6 +756,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
       await expect(settings.getByRole('tab', { selected: true })).toHaveText('Shortcuts', {
         timeout: 30_000
       })
+      await expectNoToastAtAnyMomentOfAWindow(page, pictureNotSentToast(page))
       await page.keyboard.press('Escape')
       await expect(settings).toHaveCount(0)
       expect(readAllCalls(env)).toHaveLength(0)
@@ -1115,7 +1128,7 @@ const picturesOnTheMachine = (env: E2EEnv): string =>
   path.join(machineHome(env), '.koloft', 'element-picks')
 
 test.describe('a picture pasted in ⌘P goes with the words to the session that takes them', () => {
-  test('local Claude: each pasted picture shows under the words, also one copied with a browser’s Copy Image, while cells copied with their text stay a text paste; × takes one away; a picture with no words cannot start; ⏎ sends the words with a "Picture:" line naming the saved file and lets Claude read that folder without asking, and Assist is asked about the words only', async ({
+  test('local Claude: each pasted picture shows under the words, also one copied with a browser’s Copy Image, while cells copied with their text stay a text paste; × takes one away; a picture with no words cannot start; ⏎ sends the words with a "Picture:" line naming the saved file and lets Claude read that folder without asking, Assist is asked about the words only, and no toast says a picture was not sent', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -1139,6 +1152,8 @@ test.describe('a picture pasted in ⌘P goes with the words to the session that 
 
       await askBox(page).fill(PROMPT)
       await page.keyboard.press('Enter')
+      await expect(palette(page)).toHaveCount(0, { timeout: 30_000 })
+      await expectNoToastAtAnyMomentOfAWindow(page, pictureNotSentToast(page))
       const [call] = await waitForAllCalls(env, 1, 30_000)
       const sent = textAfterDashes(call)
       expect(sent.startsWith(`${PROMPT}\n\n${PICTURE_LINE}`)).toBe(true)
@@ -1182,7 +1197,9 @@ test.describe('a picture pasted in ⌘P goes with the words to the session that 
     })
   }
 
-  test('the butler’s helper gets the picture with the words it is handed', async ({ env }) => {
+  test('the butler’s helper gets the picture with the words it is handed, and no toast says it was not sent', async ({
+    env
+  }) => {
     test.setTimeout(240_000)
     assistAnswers(env, { hand: 'koloft', title: 'Dark mode', why: 'A Koloft setting.' })
     const app = await launchApp(env)
@@ -1191,6 +1208,8 @@ test.describe('a picture pasted in ⌘P goes with the words to the session that 
       await waitBooted(page)
       await askWithPicture(app, page, 'make it look like this')
       await page.keyboard.press('Enter')
+      await expect(palette(page)).toHaveCount(0, { timeout: 30_000 })
+      await expectNoToastAtAnyMomentOfAWindow(page, pictureNotSentToast(page))
       const handed = (): string =>
         readAllCalls(env)
           .map(textAfterDashes)
@@ -1276,6 +1295,111 @@ test.describe('a picture pasted in ⌘P goes with the words to the session that 
           await quitAndClose(app)
         }
       })
+    }
+  })
+})
+
+test.describe('a picture pasted in ⌘P that nothing can take is not dropped without a word', () => {
+  test('a toast says the picture was not sent each time ⌘P does something else than hand over the words: the owner picks an action, a workspace, a session, or a conversation that mentions the words, or the AI picks a feature, a session or setting up Discord; the same pick with no picture says nothing', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      const [session] = await waitForAllCalls(env, 1)
+      await runIn(page, centerTerm(page), '/answer where is the yak-needle-42')
+      const said = transcriptFile(env.home, env.workspaces.a, session.sessionId)
+      await expect
+        .poll(
+          () => fs.existsSync(said) && fs.readFileSync(said, 'utf8').includes('yak-needle-42'),
+          { timeout: 30_000 }
+        )
+        .toBe(true)
+
+      const settings = page.getByRole('dialog', { name: 'Settings' })
+      const listed = (group: string, name: string): Locator =>
+        palette(page).getByRole('group', { name: group }).locator('.cb-row', { hasText: name })
+      const landsOnTheSession = (): Promise<void> =>
+        expect(wsRows(page, 'ws-a')).toHaveClass(/\bactive\b/, { timeout: 30_000 })
+      const leaveForWsBWithNoPicture = async (): Promise<void> => {
+        await ask(app, page, 'ws-b')
+        await listed('Workspaces', 'ws-b').click()
+        await landsOnTheWorkspaceRow(page, 'ws-b')
+        await expect(wsRows(page, 'ws-a')).not.toHaveClass(/\bactive\b/)
+      }
+      const saysThePictureStayed = async (
+        words: string,
+        choose: () => Promise<void>
+      ): Promise<void> => {
+        await askWithPicture(app, page, words)
+        await expect(pictureNotSentToast(page)).toHaveCount(0, { timeout: 10_000 })
+        await choose()
+        await expect(pictureNotSentToast(page)).toBeVisible({ timeout: 30_000 })
+        await expect(palette(page)).toHaveCount(0)
+      }
+      const theAiAnswers = (answer: object) => async (): Promise<void> => {
+        assistAnswers(env, answer)
+        await page.keyboard.press('Enter')
+      }
+
+      await leaveForWsBWithNoPicture()
+      await expectNoToastAtAnyMomentOfAWindow(page, pictureNotSentToast(page))
+
+      await saysThePictureStayed('ws-a', () => listed('Sessions', 'ws-a').click())
+      await landsOnTheSession()
+
+      await saysThePictureStayed('ws-b', () => listed('Workspaces', 'ws-b').click())
+      await landsOnTheWorkspaceRow(page, 'ws-b')
+
+      await saysThePictureStayed('yak-needle-42', () =>
+        listed('In conversations', 'yak-needle-42').click()
+      )
+      await landsOnTheSession()
+
+      await leaveForWsBWithNoPicture()
+      await saysThePictureStayed('yak-needle-42', async () => {
+        await page.keyboard.press('Alt+Enter')
+        await expect(palette(page).locator('.restore-row.hot')).toBeVisible({ timeout: 30_000 })
+        await page.keyboard.press('Enter')
+      })
+      await landsOnTheSession()
+
+      await saysThePictureStayed('settings', () => listed('Actions', 'Settings…').click())
+      await expect(settings).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(settings).toHaveCount(0)
+
+      await saysThePictureStayed(
+        '我想改快捷键',
+        theAiAnswers({ hand: 'feature', feature: 'settings-shortcuts', title: 'Keys' })
+      )
+      await expect(settings).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(settings).toHaveCount(0)
+
+      await leaveForWsBWithNoPicture()
+      await saysThePictureStayed(
+        'take me to the yak work',
+        theAiAnswers({ hand: 'session', session: '1.1', title: 'Yak' })
+      )
+      await landsOnTheSession()
+      expect(readAllCalls(env)).toHaveLength(1)
+
+      await saysThePictureStayed(
+        'set up Discord',
+        theAiAnswers({ hand: 'discord', title: 'Discord' })
+      )
+      const handed = (): string =>
+        readAllCalls(env)
+          .map(textAfterDashes)
+          .find((text) => text.includes('The owner asked: set up Discord')) ?? ''
+      await expect.poll(handed, { timeout: 60_000 }).not.toBe('')
+      expect(picturesNamedIn(handed())).toHaveLength(0)
+    } finally {
+      await quitAndClose(app)
     }
   })
 })

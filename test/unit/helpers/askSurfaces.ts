@@ -251,6 +251,7 @@ export class AskSurfaces {
       turnOver: (tabId) => this.runtime.turnOver(tabId),
       ownerTookOver: () => {},
       ownerSpoke: () => {},
+      replyNotTaken: () => {},
       attachmentsDir: path.join(world.home, 'discord-attachments')
     })
     discordFollowsEachTurn(this.moments, {

@@ -9,6 +9,9 @@ import { claudeCallKeys, recordsOfClaudeCalls, type ClaudeCalls } from './usageW
 import type { TranscriptFile } from './transcriptSearch'
 
 const FILES_AT_ONCE = 16
+const COUNTS_IN_ONE_GO_UP_TO_MS = 10
+
+const everyoneElseHadATurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
 export interface ClaudeUsageStore {
   transcriptFiles(): { file: string; workspace: string }[]
@@ -35,7 +38,10 @@ class CallsCountedOnce {
   }
 
   // CC§5
-  recordsOf(files: CachedUsageFile[], unchangedSince: object): Map<string, UsageRecord[]> {
+  async recordsOf(
+    files: CachedUsageFile[],
+    unchangedSince: object
+  ): Promise<Map<string, UsageRecord[]>> {
     if (this.claudeOnce?.unchangedSince === unchangedSince) return this.claudeOnce.recordsByFile
     const startOf = (e: CachedUsageFile): number => Date.parse(e.bornAt ?? '') || Infinity
     const oldestFirst = files
@@ -43,7 +49,12 @@ class CallsCountedOnce {
       .sort((a, b) => startOf(a) - startOf(b) || (a.file < b.file ? -1 : 1))
     const counted = new Set<string>()
     const recordsByFile = new Map<string, UsageRecord[]>()
+    let countingSince = performance.now()
     for (const e of oldestFirst) {
+      if (performance.now() - countingSince > COUNTS_IN_ONE_GO_UP_TO_MS) {
+        await everyoneElseHadATurn()
+        countingSince = performance.now()
+      }
       const { keys, records } = this.unpacked(e.claudeCalls!)
       const copies = new Set(keys.filter((k) => counted.has(k)))
       for (const k of keys) counted.add(k)
@@ -58,21 +69,34 @@ class CallsCountedOnce {
 }
 
 // CC§2
-export function claudeUsage(store: () => ClaudeUsageStore | null): AgentUsage {
+export function claudeUsage(
+  store: () => ClaudeUsageStore | null,
+  projectsRoot: string
+): AgentUsage {
   const once = new CallsCountedOnce()
   return {
     filesIn: async (machine) => {
       if (machine) return []
       const transcripts = store()?.transcriptFiles() ?? []
-      const claude = await mapAtMost(transcripts, FILES_AT_ONCE, async ({ file, workspace }) => {
-        const subagents = path.join(file.slice(0, -'.jsonl'.length), 'subagents')
-        return [file, ...(await jsonlUnder(subagents, ''))].map((f) => ({
-          file: f,
-          backend: 'claude' as const,
-          workspace
-        }))
+      const workspaceOfSession = new Map(
+        transcripts.map(({ file, workspace }) => [path.basename(file, '.jsonl'), workspace])
+      )
+      const eachSessionBeforeItsSubagents = (await jsonlUnder(projectsRoot, '')).sort()
+      const onThisMac = eachSessionBeforeItsSubagents.map((file) => {
+        const [, session = ''] = path.relative(projectsRoot, file).split(path.sep)
+        const workspace = workspaceOfSession.get(path.basename(session, '.jsonl')) ?? ''
+        return { file, workspace }
       })
-      return claude.flat()
+      const walked = new Set(onThisMac.map(({ file }) => file))
+      const mirrored = await mapAtMost(
+        transcripts.filter(({ file }) => !walked.has(file)),
+        FILES_AT_ONCE,
+        async ({ file, workspace }) => {
+          const subagents = path.join(file.slice(0, -'.jsonl'.length), 'subagents')
+          return [file, ...(await jsonlUnder(subagents, ''))].map((f) => ({ file: f, workspace }))
+        }
+      )
+      return [...onThisMac, ...mirrored.flat()].map((f) => ({ ...f, backend: 'claude' as const }))
     },
     placesNow: () => {
       const places = store()?.sessionPlaces()

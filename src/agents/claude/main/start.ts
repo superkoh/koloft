@@ -1,4 +1,3 @@
-import os from 'os'
 import path from 'path'
 import type { SearchSnippet } from '@shared/types'
 import type { StartAgent } from '../../../main/agentServices'
@@ -34,7 +33,7 @@ import {
 } from './claudeHooks'
 import { writeLineInTurn } from './crossSessionMessage'
 import { ClaudeSessionStore, liveSessionsOf } from './claudeSessionStore'
-import { SessionTracker } from './sessionTracker'
+import { PROJECTS_ROOT, SessionTracker } from './sessionTracker'
 import createTranscriptSearchWorker from './transcriptSearchWorker?nodeWorker'
 
 const leavesNothingToCleanUp = (): void => {}
@@ -119,7 +118,7 @@ export const start: StartAgent = (koloft) => {
       machinePackage: claudeMachinePackage,
       heartbeat: claudeHeartbeat,
       accounts,
-      usage: claudeUsage(() => store),
+      usage: claudeUsage(() => store, PROJECTS_ROOT),
       search: claudeSearch(
         () => store,
         (files, term, found) => {
@@ -268,7 +267,7 @@ export const start: StartAgent = (koloft) => {
     },
     workspacesBuilt: (w) => {
       store = new ClaudeSessionStore({
-        projectsRoot: path.join(os.homedir(), '.claude', 'projects'),
+        projectsRoot: PROJECTS_ROOT,
         headCache: {
           file: path.join(userData, 'transcript-heads.json'),
           version: koloft.appVersion

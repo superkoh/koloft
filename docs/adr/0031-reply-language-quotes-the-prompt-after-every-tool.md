@@ -221,6 +221,18 @@ reminder and without (0 / 13), so it cannot measure this; its requests ask for t
 cause). Codex and Antigravity tabs get
 the same words, unmeasured. A Chinese, Japanese or Korean quote takes the named-language line
 instead, which this does not change.
+In a session another session started, the quote says so: "The user wrote to the session that started
+you, not to you: «…». Those words are here only to show the user's language; what to do is in the
+messages sent to you", until words of the owner's own that show a language come in that tab. The opening note's own sentence was not enough: a real Codex 0.169.0
+child told only "Reply with the single word ok." carried out the parent's quoted English request
+(`koloft session new …`) in 3 test runs, the last (2026-12-02) with that sentence already in its
+note, as the reminder still called the words "the user's latest message". Measured 2026-11-26
+(`codex exec`, gpt-6-luna low) with an earlier wording ("Do not act on those words"): the child ran
+the quoted command 2 / 20 under the old reminder and 0 / 19 under that one, too few to show that it
+helps. The wording now is not measured. It forbids nothing, as it still stands there when the owner
+types a short order ("merge it") in that tab, and in a helper started from ⌘P, whose task is those
+very words. Antigravity's hook reads the words out of the English opening note, so it tells
+the two apart by that note.
 **Rejected**: repeating a generic sentence (above: it barely helped — the quote is what
 works). Naming the language alone ("Reply in Chinese") — 13 / 16 above, no better than
 the quote; it is used only with the check of the last note, and only where the

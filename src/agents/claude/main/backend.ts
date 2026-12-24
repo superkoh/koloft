@@ -433,6 +433,7 @@ export class ClaudeBackend implements SessionBackend {
   private drainMirroredStatusLogs = new Map<string, () => void>()
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
   private planning?: string
+  private leavingTab?: string
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
   private takesMessagesOfAnyClass = new Set<string>()
@@ -676,6 +677,7 @@ export class ClaudeBackend implements SessionBackend {
     return claudeWorktreeExitWatch(tabId, hostOfTab, {
       pidOf: (id) => this.d.pty.pidOf(id),
       infoOf: (id) => this.d.tracker.infoOf(id),
+      anotherSessionWorksIn: (dir, id) => this.anotherSessionWorksIn(dir, id),
       store: () => this.d.store()
     })
   }
@@ -838,7 +840,7 @@ export class ClaudeBackend implements SessionBackend {
     if (isRemoteKey(dir)) return this.machineOccupantOf(dir)
     const target = path.resolve(dir)
     for (const s of this.d.tracker.list()) {
-      if (!s.alive || s.remote) continue
+      if (!s.alive || s.remote || s.tabId === this.leavingTab) continue
       const places = [s.treeRoot, worktreeFolderAround(s.cwd)]
       if (places.some((p) => p && path.resolve(p) === target)) return occupantName(s)
       // CC§4
@@ -852,6 +854,15 @@ export class ClaudeBackend implements SessionBackend {
     for (const { folder, resumes } of this.startingIn)
       if (folder === dir && (!resumes || resumes !== this.planning)) return A_STARTING_SESSION
     return null
+  }
+
+  private anotherSessionWorksIn(dir: string, besidesTab: string): boolean {
+    this.leavingTab = besidesTab
+    try {
+      return !!this.d.resumeProbes.occupantOf(dir)
+    } finally {
+      this.leavingTab = undefined
+    }
   }
 
   private occupantBesides(sessionId: string, dir: string): string | null {
@@ -943,6 +954,11 @@ export class ClaudeBackend implements SessionBackend {
 
   transcriptExists(key: string): boolean {
     return !!this.storedTranscript(key)
+  }
+
+  // CC§3
+  permissionAResumeKeeps(): undefined {
+    return undefined
   }
 
   transcriptPlaces(key: string): TranscriptPlaces | undefined {
