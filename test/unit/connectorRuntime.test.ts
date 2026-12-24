@@ -717,10 +717,10 @@ describe('ConnectorCommandRouter', () => {
     let confirmDecision: 'approved' | 'declined' = 'declined'
     let duringConfirmWait: (() => Promise<void> | void) | undefined
     const confirmSpy = vi.fn(
-      async (_req: ExternalWriteRequest, execute: () => Promise<ConnectorRunResult>) => {
+      async (_req: ExternalWriteRequest, execute?: () => Promise<ConnectorRunResult>) => {
         if (duringConfirmWait) await duringConfirmWait()
         if (confirmDecision !== 'approved') return { decision: confirmDecision } as const
-        return { decision: 'approved' as const, result: await execute() }
+        return { decision: 'approved' as const, result: await execute!() }
       }
     )
 

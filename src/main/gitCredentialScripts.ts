@@ -1,4 +1,9 @@
 import { shq } from '@shared/shellQuote'
+import {
+  ASK_THE_OWNER_FIRST,
+  GH_ASK_WITHOUT_SENDING_VALUES_FN,
+  GH_ROUGH_LOOK_FN
+} from './ghAskFirst'
 import { NEWID_FN } from './openShimScript'
 
 export const GIT_AUTH_WAITS_MS = 10_000
@@ -115,7 +120,7 @@ function ghWrapper(fetchToken: string, beforeAll = ''): string {
   return `#!/bin/sh
 : koloft gh wrapper
 self="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
-${beforeAll}real=""
+${GH_ROUGH_LOOK_FN}${GH_ASK_WITHOUT_SENDING_VALUES_FN}${beforeAll}real=""
 IFS=:
 set -f
 for d in $PATH; do
@@ -135,7 +140,7 @@ if [ "$KOLOFT_GH_HANDED_OFF_PID" = "$$" ] && [ "$KOLOFT_GH_HANDED_OFF_TO" = "$re
   echo "koloft: the gh wrapper came back to itself through $real; that gh runs this one again, so take it off PATH or let it run the real gh." >&2
   exit 1
 fi
-export KOLOFT_GH_HANDED_OFF_PID="$$" KOLOFT_GH_HANDED_OFF_TO="$real"
+${ASK_THE_OWNER_FIRST}export KOLOFT_GH_HANDED_OFF_PID="$$" KOLOFT_GH_HANDED_OFF_TO="$real"
 acct="$(git config --get koloft.account 2>/dev/null)"
 plat="$(git config --get koloft.platform 2>/dev/null)"
 case "$plat" in

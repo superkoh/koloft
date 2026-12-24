@@ -59,7 +59,85 @@ limit=200
 [ "$1" = discord ] && [ "$2" = shot ] && limit=12000
 [ "$1" = session ] && [ "$2" = answer ] && limit=800
 [ "$1" = session ] && [ "$2" = new ] && limit=1800
-case "$1" in connector-setup) limit=13200 ;; esac
+case "$1" in connector-setup|gh-ask|gh) limit=13200 ;; esac
+gh_may_need_a_yes() {
+  words="" skip=""
+  for a in "$@"; do
+    if [ -n "$skip" ]; then skip=""; continue; fi
+    case "$a" in
+      --*=*) ;;
+      --*|-?) skip=1 ;;
+      -*) ;;
+      *) words="$words $a"
+        case "$words" in " repo deploy-key") ;; " api"|" "*" "*) break ;; esac ;;
+    esac
+  done
+  case "$words" in
+    " api") ;;
+    " repo edit")
+      for a in "$@"; do [ "$a" = --help ] && return 1; done
+      for a in "$@"; do case "$a" in --visibility|--visibility=*) return 0 ;; esac; done
+      return 1 ;;
+    " repo delete"|" repo deploy-key add"|" repo deploy-key delete"|\
+    " secret set"|" secret delete"|" secret remove"|" variable set"|" variable delete"|" variable remove"|\
+    " ssh-key add"|" ssh-key delete"|" gpg-key add"|" gpg-key delete"|\
+    " issue delete"|" release delete"|" release delete-asset"|" project delete")
+      for a in "$@"; do case "$a" in -h|--help) return 1 ;; esac; done
+      return 0 ;;
+    *) return 1 ;;
+  esac
+  flag="" method="" endpoint="" fields="" visibility="" deletes=""
+  for a in "$@"; do
+    value="$a"
+    if [ -z "$flag" ]; then
+      case "$a" in -i?*) a="-${a#-i}" ;; esac
+      case "$a" in
+        -[XFfHqtp]|--method|--field|--raw-field|--header|--jq|--template|--preview|--input|--cache|--hostname) flag="$a"; continue ;;
+        --*=*) flag="${a%%=*}" value="${a#*=}" ;;
+        -X=*|-[Ff]=*) flag="${a%%=*}" value="${a#-?=}" ;;
+        -X*) flag=-X value="${a#-X}" ;;
+        -[Ff]*) flag=-f value="${a#-?}" ;;
+        -h|--help) return 1 ;;
+        -*) continue ;;
+        *) [ -n "$endpoint" ] || [ "$a" = api ] || endpoint="$a"; continue ;;
+      esac
+    fi
+    case "$flag" in
+      -X|--method) method="$value" ;;
+      --input) fields=1 ;;
+      -[Ff]|--field|--raw-field)
+        fields=1
+        case "$value" in
+          private=*|visibility=*) visibility=1 ;;
+          query=*deleteIssue[!A-Za-z0-9_]*|query=*deleteProjectV2[!A-Za-z0-9_]*) deletes=1 ;;
+        esac ;;
+    esac
+    flag=""
+  done
+  [ -n "$method" ] || method="${fields:+POST}"
+  case "$method" in *[a-z]*) method="$(printf %s "$method" | tr a-z A-Z)" ;; esac
+  endpoint="${endpoint%%\?*}"
+  case "$endpoint" in *://*) endpoint="${endpoint#*://*/}"; endpoint="${endpoint#api/v3/}" ;; esac
+  endpoint="${endpoint#/}"
+  endpoint="${endpoint%/}"
+  [ "$endpoint" = graphql ] && { [ -n "$deletes" ]; return; }
+  case "$method" in ''|GET|HEAD) return 1 ;; esac
+  case "$endpoint" in
+    repos/*/*/*) under="${endpoint#repos/*/*/}" ;;
+    repositories/*/*|orgs/*/*) under="${endpoint#*/*/}" ;;
+    user/*) under="${endpoint#user/}" ;;
+    repos/*/*|repositories/*) [ "$method" = DELETE ] || [ -n "$visibility" ]; return ;;
+    *) return 1 ;;
+  esac
+  case "$under" in
+    actions/secrets/*|agents/secrets/*|codespaces/secrets/*|dependabot/secrets/*|environments/*/secrets/*) return 0 ;;
+    actions/variables|actions/variables/*|agents/variables|agents/variables/*|environments/*/variables|environments/*/variables/*) return 0 ;;
+    keys|keys/*|gpg_keys|gpg_keys/*|ssh_signing_keys|ssh_signing_keys/*) return 0 ;;
+    releases/*) [ "$method" = DELETE ] ;;
+    *) return 1 ;;
+  esac
+}
+[ "$1" = gh ] && ! ( shift; gh_may_need_a_yes "$@" ) && limit=200
 while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ] && same_koloft; do sleep 0.05; waits=$((waits+1)); done
 if [ ! -f "$res" ]; then
   rm -f "$req" 2>/dev/null

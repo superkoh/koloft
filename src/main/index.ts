@@ -2453,11 +2453,13 @@ const githubMain: PluginStartDeps['github']['main'] = {
   accounts: {
     ready: loginEnvReady,
     picked: (root) => gitAccounts?.pickedAccount(root),
-    ghEnv: async (root) => gitAccounts?.ghEnv(root),
-    ghEnvForRepo: async (repo, pinned) => gitAccounts?.ghEnvForRepo(repo, pinned),
+    ghSignIn: async (root) => gitAccounts?.ghSignIn(root),
+    ghSignInForRepo: async (repo, pinned) => gitAccounts?.ghSignInForRepo(repo, pinned),
+    ghLoginOfFolder: async (root) => gitAccounts?.ghLoginOfFolder(root),
     machineGh: async (root, args) => (await gitAccounts?.machineGh(root, args)) ?? null
   },
   ghOnThisMac: ghRead,
+  confirmExternalWrite: (request, execute) => connectorWriteAsks!.confirm(request, execute),
   butlerSide,
   workspaceOfTab: (tabId) => sessionBackends.workspaceOfTab(tabId),
   pinnedPaths: () => workspaceMgr?.pinnedPathList() ?? []

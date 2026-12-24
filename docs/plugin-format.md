@@ -106,7 +106,7 @@ hears are in [Moments](#moments).
 | Plugin | `commands` (`koloft …`) | `channels` | `settings` keys | `ui` entries | `assistJobs` |
 |---|---|---|---|---|---|
 | Inbox | — | yes | — | 2 | — |
-| Sessions core | `help`, `session`, `workspace`, `instructions`, `inbox`, `connector-setup` | yes | — | — | `title`, `handover`, `turn` |
+| Sessions core | `help`, `session`, `workspace`, `instructions`, `inbox`, `connector-setup`, `gh-ask` | yes | — | — | `title`, `handover`, `turn` |
 | Workbench | `open`, `diff`, `note` | yes | — | — | `docs` |
 | Browser control | — | yes | `browserControl`, with a page | 1 | — |
 | Butler | — | yes | `butler`, `butlerSession`, with a page | 7 | `route` |
@@ -564,7 +564,8 @@ These are the slots, values, facts and agent flags in use today:
 
 A plugin lists each `koloft <verb>` command it owns in `commands`, as `{ verb }` (or
 `{ verb, waitsForOwner: true }` when the command may wait on the owner, which gives local and
-remote agent shims an 11-minute wait window). No two plugins list the same verb
+remote agent shims an 11-minute wait window; `gh` gets it only when its words look like one
+of the actions the owner is asked about). No two plugins list the same verb
 (`test/unit/commands.test.ts`).
 
 The code that answers a command is not in the manifest. It registers itself with the one
