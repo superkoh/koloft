@@ -206,7 +206,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     const views = accountViews()
     const picked = codexPicker.pick(
       views,
-      sessionAccounts?.of('codex', resumeSessionId),
+      sessionAccounts?.of('codex', resumeSessionId)?.name,
       codexSessions?.launchedSessions(),
       undefined,
       accountsWithItsModel(onAccounts)

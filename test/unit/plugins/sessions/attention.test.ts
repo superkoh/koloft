@@ -539,7 +539,7 @@ describe('attention — marks outlive a Koloft restart', () => {
     expect(approval.asksAgainOnceOpened('tab-new')).toBe(false)
   })
 
-  it('a question still to be asked again when Koloft quits once more is still to be asked again, and the owner typing in its session first drops it', () => {
+  it('a question still to be asked again when Koloft quits once more is still to be asked again, and the owner speaking to its session first drops it', () => {
     const question = 'Which fix?\n- The small one'
     const { t } = makeTracker([{ ...lastRun[1], questionInFull: question }])
     const { t: next } = makeTracker(t.list() as SavedMark[])
@@ -549,6 +549,7 @@ describe('attention — marks outlive a Koloft restart', () => {
       question,
       itsOwn: true
     })
+    next.askedAgain('tab-new')
     next.onStatusChange('tab-new', 'waiting', 'working')
     expect(next.asksAgainOnceOpened('tab-new')).toBe(false)
   })
@@ -594,6 +595,32 @@ describe('attention — marks outlive a Koloft restart', () => {
       expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
     })
 
+    for (const [howTheyEnd, end] of [
+      ['finish', (t) => t.onStatusChange('tab-new', 'working', 'waiting', { sessionId: 'sid-2' })],
+      ['stop on an error', (t) => t.onTurnFailed('tab-new', 'overloaded', { sessionId: 'sid-2' })]
+    ] satisfies [string, (t: AttentionTracker) => void][])
+      it(`${whose} still to be asked again stays marked, and is still asked again, through turns other sessions’ messages start that ${howTheyEnd}, however many, until the owner speaks to it, even in the middle of such a turn`, () => {
+        const { t } = makeTracker([{ ...lastRun[1], ...mark }])
+        t.bound('tab-new', 'sid-2')
+        const reask = t.questionToAskAgain('tab-new')
+        for (let turn = 0; turn < 2; turn++) {
+          t.onStatusChange('tab-new', 'waiting', 'working')
+          end(t)
+          expect(t.list()).toEqual([
+            expect.objectContaining({ tabId: 'tab-new', wasAsking: true, asked: 'Which fix?' })
+          ])
+          expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
+          expect(t.questionToAskAgain('tab-new')).toEqual(reask)
+        }
+
+        t.onStatusChange('tab-new', 'waiting', 'working')
+        const theOwnerSpeaks = t.askedAgain('tab-new')
+        expect(theOwnerSpeaks).toBe(true)
+        end(t)
+        expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
+        expect(sessionsAskingTheOwner(t.list())).toEqual([])
+      })
+
     it(`${whose} of a session that outlives Koloft keeps its mark when its tab binds to it again`, () => {
       const { t } = makeTracker([{ ...lastRun[1], ...mark }])
       t.outlivesKoloft = () => true
@@ -617,6 +644,24 @@ describe('attention — marks outlive a Koloft restart', () => {
         expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
       })
   }
+
+  it('what was heard of a turn another session’s message started while a question was still to be asked again never speaks for the turn after it, which the owner spoke in: that one leaves its finished mark', () => {
+    const { t } = makeTracker([{ ...lastRun[1], questionInFull: 'Which fix?' }])
+    t.bound('tab-new', 'sid-2')
+    t.onStatusChange('tab-new', 'waiting', 'working')
+    const itsReplyWentToThatSession = true
+    t.turnTextArrived('tab-new', itsReplyWentToThatSession)
+    t.onStatusChange('tab-new', 'working', 'waiting', { sessionId: 'sid-2' })
+    expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
+
+    t.onStatusChange('tab-new', 'waiting', 'working')
+    t.askedAgain('tab-new')
+    t.onStatusChange('tab-new', 'working', 'waiting', { sessionId: 'sid-2' })
+    expect(t.list()).toEqual([
+      expect.objectContaining({ tabId: 'tab-new', kind: 'turn-done', sessionId: 'sid-2' })
+    ])
+    expect(sessionsAskingTheOwner(t.list())).toEqual([])
+  })
 
   it('a question or plan stopped by its own tab restarting is not asked again', () => {
     const { t } = makeTracker()
