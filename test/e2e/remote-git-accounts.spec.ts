@@ -40,6 +40,8 @@ const FAKE_LOGIN = path.join(__dirname, 'fixtures', 'fake-gh-login.js')
 const LOCAL_BOB_TOKEN = 'gho_e2e_local_bob_never_leaves_the_mac'
 const REMOTE_CAROL_TOKEN = 'remote_e2e_carol_token'
 const REMOTE_GITEA_TOKEN = 'gitea_e2e_remote_dan_token'
+const REMOTE_ERIN_TOKEN = 'glpat-remote-e2e-erin-first'
+const REMOTE_ERIN_NEW_TOKEN = 'glpat-remote-e2e-erin-second'
 const REMOTE_GH_TOKEN = 'gho_fake_bob'
 const THE_MAC_REACHED_FROM_A_LAB_MACHINE = 'host.docker.internal'
 const GIT_ACCOUNTS_ON_THE_MACHINE = '.koloft/git-accounts'
@@ -52,9 +54,9 @@ test.beforeAll(() =>
 async function withLab(
   env: E2EEnv,
   body: (ctx: { app: ElectronApplication; page: Page; lab: SshLab }) => Promise<void>,
-  opts: { oldGit?: boolean; beforeLaunch?: (lab: SshLab) => void } = {}
+  opts: { oldGit?: boolean; noNode?: boolean; beforeLaunch?: (lab: SshLab) => void } = {}
 ): Promise<void> {
-  const lab = await startSshLab(env, { oldGit: opts.oldGit })
+  const lab = await startSshLab(env, { oldGit: opts.oldGit, noNode: opts.noNode })
   let app: ElectronApplication | null = null
   try {
     installLabSsh(env, lab)
@@ -192,6 +194,16 @@ function forwardOnTheMachine(lab: SshLab, port: string): ChildProcess {
       `require('net').createServer((c)=>{const u=require('net').connect(${port},'${THE_MAC_REACHED_FROM_A_LAB_MACHINE}');c.pipe(u);u.pipe(c);u.on('error',()=>c.destroy());c.on('error',()=>u.destroy())}).listen(${port},'127.0.0.1')`
     ],
     { stdio: 'ignore' }
+  )
+}
+
+function curlOnTheMachineReachesTheMacAt(lab: SshLab, container: string, url: string): void {
+  const { host, port } = new URL(url)
+  runOnTarget(
+    lab,
+    'kuser',
+    `printf '%s\\n' 'connect-to = "${host}:${THE_MAC_REACHED_FROM_A_LAB_MACHINE}:${port}"' > .curlrc`,
+    container
   )
 }
 
@@ -465,6 +477,59 @@ test.describe('Git accounts on a remote machine (Docker SSH lab)', () => {
               'muser',
               'mkdir -p .local/bin && printf \'#!/bin/sh\\n[ "$1" = --version ] && { echo "git version 2.12.0"; exit 0; }\\nexec /usr/bin/git "$@"\\n\' > .local/bin/git && chmod 755 .local/bin/git'
             )
+        }
+      )
+    } finally {
+      await forge.close()
+    }
+  })
+
+  test('RGA-06: an account on the machine whose token the server no longer takes is marked to sign in again the next time Settings opens, and Sign in again with a new token puts it back to normal; neither token is kept on the Mac', async ({
+    env
+  }) => {
+    const forge = await startFakeForge('gitlab')
+    forge.addUser(REMOTE_ERIN_TOKEN, { login: 'erin' })
+    seedSettings(env, { gitAutoFetch: false })
+    const savesTheToken = async (page: Page, token: string): Promise<void> => {
+      await page.getByPlaceholder('Paste a token (glpat-…)').fill(token)
+      await page.getByRole('button', { name: 'Save', exact: true }).click()
+    }
+    try {
+      await withLab(
+        env,
+        async ({ page, lab }) => {
+          expect((await addWorkspace(page, remoteKeyFor('kt-nonode', 'kuser'))).code).toBe('added')
+          await onMachineInSettings(page, 'kt-nonode')
+          await page.getByRole('button', { name: 'Add account', exact: true }).click()
+          await page.getByRole('button', { name: 'GitLab', exact: true }).click()
+          await page.getByPlaceholder('Server URL — leave empty for gitlab.com').fill(forge.url)
+          await page.getByRole('button', { name: 'Next', exact: true }).click()
+          await savesTheToken(page, REMOTE_ERIN_TOKEN)
+          const erin = accountRow(page, 'erin')
+          await expect(erin).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
+          await expect(erin.locator('.acct-status')).toHaveCount(0)
+          await page.keyboard.press('Escape')
+
+          forge.removeToken(REMOTE_ERIN_TOKEN)
+          await onMachineInSettings(page, 'kt-nonode')
+          await expect(erin.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN', {
+            timeout: A_REMOTE_SHELL_STEP_FINISHES_WITHIN_MS
+          })
+
+          forge.addUser(REMOTE_ERIN_NEW_TOKEN, { login: 'erin' })
+          await erin.getByRole('button', { name: 'Sign in again' }).click()
+          await savesTheToken(page, REMOTE_ERIN_NEW_TOKEN)
+          await expect(erin.locator('.acct-status')).toHaveCount(0, {
+            timeout: ACCOUNT_SHOWS_WITHIN_MS
+          })
+          await expect(erin).toHaveCount(1)
+          expect(machineFiles(lab, lab.noNode)).toContain(REMOTE_ERIN_NEW_TOKEN)
+          for (const token of [REMOTE_ERIN_TOKEN, REMOTE_ERIN_NEW_TOKEN])
+            expect(filesHolding(env.home, token)).toEqual([])
+        },
+        {
+          noNode: true,
+          beforeLaunch: (lab) => curlOnTheMachineReachesTheMacAt(lab, lab.noNode, forge.url)
         }
       )
     } finally {

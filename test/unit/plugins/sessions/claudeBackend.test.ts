@@ -18,7 +18,8 @@ import {
   rebuildWorktree,
   type ClaudeBackendDeps
 } from '../../../../src/agents/claude/main/backend'
-import { GIT_CALL_TIMEOUT_MS } from '../../../../src/main/host/localHost'
+import { GIT_CALL_TIMEOUT_MS, localHost } from '../../../../src/main/host/localHost'
+import { GithubRepos } from '../../../../src/main/githubRepos'
 import {
   gitOnPath,
   gitWhoseNextWorktreeAddIsStoppedMidCheckout,
@@ -1010,6 +1011,62 @@ describe('ClaudeBackend: a local tab binds once both of its start notes are on d
     await vi.waitFor(() => expect(t.events).toEqual([[tabId, { type: 'bound', key: sessionId }]]), {
       timeout: 5000
     })
+  })
+})
+
+describe('ClaudeBackend: a session started with -w, resumed on this Mac from the main folder', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('counts as working in its worktree after its tab is registered and before Claude says which session runs in it, and from then on only while that session is in the worktree', async () => {
+    const repo = path.join(tempFolderGoneAfterTheTest('koloft-resumed-worktree-'), 'repo')
+    seedRepo(repo)
+    const tree = path.join(repo, '.claude', 'worktrees', 'w1')
+    gitIn(repo, 'worktree', 'add', '-q', '-b', 'worktree-w1', tree)
+    let worktreeState: object | undefined = {
+      worktreePath: tree,
+      worktreeName: 'w1',
+      originalCwd: repo,
+      worktreeBranch: 'worktree-w1'
+    }
+    const tracker = fakeTracker()
+    tracker.list = () => {
+      const info = tracker.infoOf(tabId)
+      return info ? [{ ...info, tabId, title: '', cwd: repo, treeRoot: repo, alive: true }] : []
+    }
+    vi.spyOn(
+      ClaudeBackend.prototype as unknown as { createTab(): Promise<unknown> },
+      'createTab'
+    ).mockResolvedValue({ ok: true, id: tabId, cwd: repo })
+    const t = backendWithDirs([], {
+      tracker,
+      store: () => ({
+        findRow: () => ({ id: sessionId, cwd: tree, worktreeState }),
+        workspaceOf: () => undefined,
+        onSessionStart: () => {},
+        onSessionBound: () => {}
+      }),
+      hosts: {
+        of: () => localHost(new GithubRepos({}), {} as never),
+        machineOf: () => undefined
+      },
+      worktreesBeingPrepared: new Map()
+    } as unknown as Partial<ClaudeBackendDeps>)
+    t.watch()
+    await expect(t.backend.resume({ sessionId, cwd: repo, mode: 'direct' })).resolves.toMatchObject(
+      { ok: true }
+    )
+
+    t.writeShimRegistration()
+    await vi.waitFor(() => expect(tracker.infoOf(tabId)).toMatchObject({ sessionId: '' }))
+    expect(t.backend.occupantOf(tree)).not.toBeNull()
+
+    t.writeHookStart()
+    await vi.waitFor(() => expect(t.events).toEqual([[tabId, { type: 'bound', key: sessionId }]]), {
+      timeout: 5000
+    })
+    expect(t.backend.occupantOf(tree)).toBe(sessionId)
+    worktreeState = undefined
+    expect(t.backend.occupantOf(tree)).toBeNull()
   })
 })
 

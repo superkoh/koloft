@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
-import { spawnSync } from 'child_process'
+import { spawn } from 'child_process'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -17,14 +17,23 @@ import { GitAccountService } from '../../src/main/gitAccountService'
 import { listGitAccounts } from '../../src/main/gitAccounts'
 import { fileNameOf } from '../../src/main/gitConfigFile'
 import type { MachineRun } from '../../src/main/gitMachineAccounts'
+import {
+  ASK_PLATFORMS,
+  FORGET_SECRETS,
+  machineHelperScript,
+  machinePaths,
+  type MachinePaths
+} from '../../src/main/remote/gitAccounts'
 import { REMOTE_GIT_DIR, remoteShCommand } from '../../src/main/remote/install'
 import type { RunResult } from '../../src/main/remote/ssh'
 import { rereadSettingsOnNextLoad, saveSettings } from '../../src/main/settings'
 import { BackgroundFile } from '../../src/main/backgroundFile'
+import { startFakeForge, type FakeForge } from '../e2e/helpers/fakeForge'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
-import type { GitAccount } from '../../src/shared/types'
+import type { GitAccount, GitLoginProgress } from '../../src/shared/types'
 
 const MACHINE = 'devbox'
+const A_CHECK_IS_DONE_WITHIN_MS = 10_000
 const SSH_REFUSED = 'ssh: connect to host devbox port 22: Connection refused'
 
 const carol: GitAccount = {
@@ -54,6 +63,8 @@ const FAKE_GCM = path.join(__dirname, '..', 'e2e', 'fixtures', 'fake-gcm.js')
 
 let machineHome: string
 let machine: 'up' | 'down' | 'silent'
+let linkBreaksDuringACheck: Promise<void> | undefined
+let beforeForgetting: (() => Promise<void>) | undefined
 
 function tokenFile(): string {
   return path.join(machineHome, REMOTE_GIT_DIR, 'secrets', fileNameOf(carol.id))
@@ -62,16 +73,25 @@ function tokenFile(): string {
 const runOnMachine: MachineRun = async (_m, script, args = [], opts = {}) => {
   if (machine === 'silent') return new Promise<RunResult>(() => {})
   if (machine === 'down') return { code: 255, stdout: '', stderr: `${SSH_REFUSED}\n` }
-  const r = spawnSync('sh', ['-c', remoteShCommand(script, args)], {
-    env: { PATH: '/usr/bin:/bin', HOME: machineHome, GIT_CONFIG_NOSYSTEM: '1' },
-    input: opts.input ?? '',
-    encoding: 'utf8',
-    cwd: machineHome
+  if (linkBreaksDuringACheck && script === ASK_PLATFORMS) {
+    await linkBreaksDuringACheck
+    return { code: 255, stdout: '', stderr: 'Connection closed\n' }
+  }
+  if (script === FORGET_SECRETS) await beforeForgetting?.()
+  return new Promise<RunResult>((done) => {
+    const child = spawn('sh', ['-c', remoteShCommand(script, args)], {
+      env: { PATH: '/usr/bin:/bin', HOME: machineHome, GIT_CONFIG_NOSYSTEM: '1' },
+      cwd: machineHome
+    })
+    const said = { stdout: '', stderr: '' }
+    child.stdout.on('data', (d) => (said.stdout += d))
+    child.stderr.on('data', (d) => (said.stderr += d))
+    child.on('close', (code) => done({ code, ...said }))
+    child.stdin.end(opts.input ?? '')
   })
-  return { code: r.status, stdout: r.stdout, stderr: r.stderr }
 }
 
-function service(): GitAccountService {
+function service(progress: (p: GitLoginProgress) => void = () => {}): GitAccountService {
   const userData = app.getPath('userData')
   return new GitAccountService({
     userData,
@@ -83,7 +103,7 @@ function service(): GitAccountService {
     baseEnv: async () => ({}),
     repoOf: async () => null,
     openInBrowser: () => {},
-    progress: () => {},
+    progress,
     accountsChanged: () => {},
     picksChanged: () => {},
     runOnMachine
@@ -102,9 +122,37 @@ beforeEach(async () => {
     gitMachines: { [MACHINE]: { accounts: [carol], picks: [], dismissed: [] } }
   })
   machine = 'up'
+  linkBreaksDuringACheck = undefined
+  beforeForgetting = undefined
 })
 
 const listedOnMachine = (): string[] => listGitAccounts(MACHINE).map((a) => a.login)
+
+const keychainFile = path.join(app.getPath('userData'), 'keychain-fixture.json')
+
+function eachCaseHasAnEmptyKeychain(): void {
+  const savedEnv = {
+    background: process.env.KOLOFT_TEST_BACKGROUND,
+    keychain: process.env.KOLOFT_KEYCHAIN_FILE
+  }
+
+  beforeEach(() => {
+    process.env.KOLOFT_TEST_BACKGROUND = '1'
+    process.env.KOLOFT_KEYCHAIN_FILE = keychainFile
+    fs.rmSync(keychainFile, { force: true })
+  })
+
+  afterEach(() => {
+    fs.rmSync(keychainFile, { force: true })
+    for (const [k, v] of [
+      ['KOLOFT_TEST_BACKGROUND', savedEnv.background],
+      ['KOLOFT_KEYCHAIN_FILE', savedEnv.keychain]
+    ] as const) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+}
 
 describe('removing a git account kept on a machine', () => {
   it('keeps the account listed and says what ssh said when the machine cannot be reached (ssh exits 255), and a try once the machine is back removes it', async () => {
@@ -129,29 +177,8 @@ describe('removing a git account kept on a machine', () => {
 })
 
 describe('removing a git account kept on this Mac', () => {
-  const keychainFile = path.join(app.getPath('userData'), 'keychain-fixture.json')
-  const savedEnv = {
-    background: process.env.KOLOFT_TEST_BACKGROUND,
-    keychain: process.env.KOLOFT_KEYCHAIN_FILE
-  }
-
-  beforeEach(() => {
-    process.env.KOLOFT_TEST_BACKGROUND = '1'
-    process.env.KOLOFT_KEYCHAIN_FILE = keychainFile
-    fs.rmSync(keychainFile, { force: true })
-    saveSettings({ gitAccounts: [carol] })
-  })
-
-  afterEach(() => {
-    fs.rmSync(keychainFile, { force: true })
-    for (const [k, v] of [
-      ['KOLOFT_TEST_BACKGROUND', savedEnv.background],
-      ['KOLOFT_KEYCHAIN_FILE', savedEnv.keychain]
-    ] as const) {
-      if (v === undefined) delete process.env[k]
-      else process.env[k] = v
-    }
-  })
+  eachCaseHasAnEmptyKeychain()
+  beforeEach(() => saveSettings({ gitAccounts: [carol] }))
 
   const listedHere = (): string[] => listGitAccounts().map((a) => a.login)
 
@@ -215,4 +242,208 @@ describe('removing a git account kept on this Mac', () => {
     expect(await service().remove(carol.id)).toEqual({ ok: true })
     expect(listedHere()).toEqual([])
   })
+})
+
+describe('checking the same account kept on this Mac and on a machine', () => {
+  const FOUR_CHECKS_MS = 4 * A_CHECK_IS_DONE_WITHIN_MS
+  const SAME_CHECK_GAP_MS = 60_000
+  let forge: FakeForge
+
+  eachCaseHasAnEmptyKeychain()
+  beforeEach(async () => {
+    forge = await startFakeForge('gitea')
+  })
+  afterEach(() => forge.close())
+
+  function onTheForge(login: string): GitAccount {
+    const { host } = new URL(forge.url)
+    return { ...carol, id: `${host}/${login}`, platform: 'gitea', url: forge.url, host, login }
+  }
+
+  const onDevbox = (): MachinePaths => machinePaths(machineHome, fileNameOf)
+
+  function putHelperOnTheMachine(a: GitAccount): void {
+    const helper = onDevbox().helper(a)
+    fs.mkdirSync(path.dirname(helper), { recursive: true })
+    fs.writeFileSync(helper, machineHelperScript(a, onDevbox()))
+  }
+
+  async function keepTokens(a: GitAccount, here: string, there: string): Promise<void> {
+    putHelperOnTheMachine(a)
+    fs.writeFileSync(onDevbox().secret(a), there)
+    await gitTokenWrite(a.host, a.login, here)
+  }
+
+  const shownBy = (s: GitAccountService): string[] =>
+    s
+      .views()
+      .map((v) =>
+        [v.login, 'on', v.machine ?? 'this Mac', v.status, v.checkError ?? ''].join(' ').trim()
+      )
+
+  it(
+    'marks each by its own token only: turned down there it expires there, working again it goes back to normal, and a machine out of reach shows it offline and keeps it expired; an account on a server with no API stays as it was',
+    async () => {
+      const erin = onTheForge('erin')
+      await keepTokens(erin, 'token-here', 'token-there')
+      saveSettings({
+        gitAccounts: [{ ...erin, status: 'expired' }],
+        gitMachines: { [MACHINE]: { accounts: [erin, carol], picks: [], dismissed: [] } }
+      })
+      const aCheckAfterARestartShows = async (rows: string[]): Promise<void> => {
+        await BackgroundFile.whenAllWritten()
+        const s = service()
+        s.checkAll()
+        await expect.poll(() => shownBy(s), { timeout: A_CHECK_IS_DONE_WITHIN_MS }).toEqual(rows)
+      }
+
+      forge.addUser('token-here', { login: 'erin' })
+      await aCheckAfterARestartShows([
+        'erin on this Mac ok',
+        'erin on devbox expired',
+        'carol on devbox ok'
+      ])
+
+      machine = 'down'
+      await aCheckAfterARestartShows([
+        'erin on this Mac ok',
+        'erin on devbox expired offline',
+        'carol on devbox ok'
+      ])
+
+      machine = 'up'
+      forge.removeToken('token-here')
+      forge.addUser('token-there', { login: 'erin' })
+      await aCheckAfterARestartShows([
+        'erin on this Mac expired',
+        'erin on devbox ok',
+        'carol on devbox ok'
+      ])
+    },
+    FOUR_CHECKS_MS
+  )
+
+  it(
+    'a sign-in saved while a check still waits for its answer wins over that late answer, expired or offline, on this Mac and on the machine, and the next check counts again',
+    async () => {
+      const [erin, frank] = [onTheForge('erin'), onTheForge('frank')]
+      await keepTokens(erin, 'old-here', 'old-there')
+      await keepTokens(frank, 'old-frank-here', 'old-frank-there')
+      saveSettings({
+        gitAccounts: [erin, frank],
+        gitMachines: { [MACHINE]: { accounts: [erin, frank], picks: [], dismissed: [] } }
+      })
+      let answersArrive = (): void => {}
+      const heldBack = new Promise<void>((r) => (answersArrive = r))
+      linkBreaksDuringACheck = heldBack
+      let answersOnTheWay = 0
+      const realFetch = globalThis.fetch
+      const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+        const answer = await realFetch(url, init)
+        if (/ old-/.test(new Headers(init?.headers).get('authorization') ?? '')) {
+          answersOnTheWay++
+          await heldBack
+        }
+        return answer
+      })
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        const s = service()
+        s.checkAll()
+        await expect
+          .poll(() => answersOnTheWay, { timeout: A_CHECK_IS_DONE_WITHIN_MS })
+          .toBe([erin, frank].length)
+        for (const [token, where] of [
+          ['new-here', undefined],
+          ['new-there', MACHINE]
+        ] as const) {
+          forge.addUser(token, { login: 'erin' })
+          expect(
+            await s.addToken({ platform: 'gitea', url: forge.url, token, machine: where })
+          ).toEqual({ ok: true, login: 'erin' })
+        }
+
+        answersArrive()
+        await expect
+          .poll(() => shownBy(s), { timeout: A_CHECK_IS_DONE_WITHIN_MS })
+          .toEqual(
+            expect.arrayContaining(['frank on this Mac expired', 'frank on devbox ok offline'])
+          )
+        expect(shownBy(s)).toEqual(
+          expect.arrayContaining(['erin on this Mac ok', 'erin on devbox ok'])
+        )
+
+        linkBreaksDuringACheck = undefined
+        forge.removeToken('new-here')
+        forge.removeToken('new-there')
+        vi.setSystemTime(Date.now() + SAME_CHECK_GAP_MS)
+        s.checkAll()
+        await expect
+          .poll(() => shownBy(s), { timeout: A_CHECK_IS_DONE_WITHIN_MS })
+          .toEqual(expect.arrayContaining(['erin on this Mac expired', 'erin on devbox expired']))
+      } finally {
+        vi.useRealTimers()
+        fetching.mockRestore()
+      }
+    },
+    FOUR_CHECKS_MS
+  )
+
+  it(
+    'a browser sign-in that replaces an older one on the machine keeps the account there, signed in and with the new sign-in, though a check starts and answers while it is still being put there',
+    async () => {
+      const erin = { ...onTheForge('erin'), gcmNamespace: 'koloft-test-older' }
+      const frank = onTheForge('frank')
+      putHelperOnTheMachine(erin)
+      await keepTokens(frank, 'revoked', 'revoked')
+      const { gcmBin } = onDevbox()
+      fs.mkdirSync(path.dirname(gcmBin), { recursive: true })
+      fs.writeFileSync(gcmBin, `#!/bin/sh\nexec '${process.execPath}' '${FAKE_GCM}' "$@"\n`, {
+        mode: 0o755
+      })
+      saveSettings({
+        gitAccounts: [],
+        gitMachines: { [MACHINE]: { accounts: [erin, frank], picks: [], dismissed: [] } }
+      })
+      forge.addUser('new-oauth-token', { login: 'erin' })
+      const gcmHome = tempFolderGoneAfterTheTest('koloft-gcm-home-')
+      fs.writeFileSync(
+        path.join(gcmHome, 'approve-gcm-login'),
+        JSON.stringify({ username: 'oauth2', password: 'new-oauth-token' })
+      )
+      process.env.KOLOFT_TEST_GCM = FAKE_GCM
+      process.env.KOLOFT_FAKE_GCM_HOME = gcmHome
+      try {
+        const said: GitLoginProgress[] = []
+        const s = service((p) => said.push(p))
+        let answeredMidway = false
+        beforeForgetting = async () => {
+          beforeForgetting = undefined
+          s.checkAll()
+          await expect
+            .poll(() => shownBy(s), { timeout: A_CHECK_IS_DONE_WITHIN_MS })
+            .toContain('frank on devbox expired')
+          answeredMidway = true
+        }
+
+        expect(await s.loginStart('gitea', forge.url, MACHINE)).toEqual({ ok: true })
+        await expect
+          .poll(() => said.at(-1)?.phase, { timeout: 2 * A_CHECK_IS_DONE_WITHIN_MS })
+          .not.toBe('browser')
+
+        expect(said.at(-1)).toEqual({ phase: 'saved', login: 'erin' })
+        expect(answeredMidway).toBe(true)
+        expect(shownBy(s)).toContain('erin on devbox ok')
+        const kept = listGitAccounts(MACHINE).find((a) => a.login === 'erin')
+        expect(kept?.gcmNamespace).toMatch(/^koloft-test-/)
+        expect(kept?.gcmNamespace).not.toBe(erin.gcmNamespace)
+        const answer = await runOnMachine(MACHINE, `sh '${onDevbox().helper(erin)}' x get`)
+        expect(answer.stdout).toBe('username=erin\npassword=new-oauth-token\n')
+      } finally {
+        delete process.env.KOLOFT_TEST_GCM
+        delete process.env.KOLOFT_FAKE_GCM_HOME
+      }
+    },
+    FOUR_CHECKS_MS
+  )
 })

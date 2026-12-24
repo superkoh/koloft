@@ -936,6 +936,36 @@ export async function launchWithWebGL(
   return { app, page }
 }
 
+// PLATFORM§20
+export async function wipeGlyphTexturesTheWayTheGpuLosesThem(
+  page: Page,
+  id: string
+): Promise<void> {
+  await page.evaluate((id) => {
+    const t = (window as unknown as { __koloftTerms: Record<string, any> }).__koloftTerms[id]
+    const renderer = t._core._renderService._renderer.value
+    const gl = renderer._gl as WebGL2RenderingContext
+    renderer._glyphRenderer.value._atlasTextures.forEach(
+      (tex: { texture: WebGLTexture }, unit: number) => {
+        gl.activeTexture(gl.TEXTURE0 + unit)
+        gl.bindTexture(gl.TEXTURE_2D, tex.texture)
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA,
+          1,
+          1,
+          0,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          new Uint8Array(4)
+        )
+      }
+    )
+    t.refresh(0, t.rows - 1)
+  }, id)
+}
+
 export async function writeTo(page: Page, tabId: string, text: string): Promise<void> {
   await page.evaluate(
     ({ id, text }) =>
