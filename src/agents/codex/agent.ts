@@ -3,7 +3,6 @@ import { CRON_EFFORTS } from '@shared/efforts'
 import { ARROW_RIGHT, EMPTY_THE_BOX, ESC } from '@shared/lineEditKeys'
 import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
 import { codexComposerDraft, codexRefusedTheCommandLeftInItsComposer } from './shared/inputBox'
-import { codexInstallCommand, TESTED_CODEX_VERSION } from './shared/codexMinimum'
 import { codexPriceOf } from './shared/codexPrices'
 import { permissionFlags, PERMISSIONS } from './shared/permissions'
 import { codexStatusReportPage } from './shared/statusReport'
@@ -20,8 +19,6 @@ export const agent = {
   command: 'codex',
   // CODEX§15
   signInCommand: 'codex login',
-  // CODEX§22
-  installCommand: codexInstallCommand(TESTED_CODEX_VERSION),
   nodePackageFolderNames: ['codex'],
   wordsThatNameMe: {
     anyCase: ['codex', 'openai', 'gpt'],

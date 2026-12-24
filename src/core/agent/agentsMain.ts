@@ -120,6 +120,7 @@ type SignInListener = (news: SignInNews, heldFailureChanged: boolean) => void
 
 export interface AgentMain {
   id: AgentId
+  installCommand(): string
   oneShotTarget(
     model: string | undefined,
     onAccounts: ModelOnAccounts
@@ -191,6 +192,12 @@ export class AgentsMain {
     onAccounts: ModelOnAccounts
   ): Promise<OneShotTarget | null> {
     return (await this.built.get(id)?.oneShotTarget(model, onAccounts)) ?? null
+  }
+
+  installCommand(id: AgentId): string {
+    const agent = this.built.get(id)
+    if (!agent) throw new Error(`No agent ${id} is running here.`)
+    return agent.installCommand()
   }
 
   oneShot(id: AgentId): AgentOneShot | undefined {

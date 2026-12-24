@@ -249,6 +249,7 @@ import { signInThroughATabThatCanAskFirst, SshHost } from './host/sshHost'
 import { isGitCheckoutAsync, projectInfoFor, realpathSafe } from './projectInfo'
 import { checkForUpdates, downloadAndInstall, releasePageUrl, restartApp } from './updater'
 import { currentOffer, startUpdateNotifier } from './updateNotifier'
+import { LIST_IS_READ_EVERY_MS, TestedVersions, whereTheListIs } from './testedVersions'
 import { basename, extOf, previewProblemOf, type PreviewProblem } from '@shared/preview'
 import { waitedOnItemName } from '@shared/backgroundItem'
 import { busyInCheckout } from '@shared/freshnessOps'
@@ -2588,6 +2589,7 @@ const { signInPtys, endHomeSignIn, signInToHome } = terminalSignInsOf({
   forgetAccount,
   noteHomeAccount,
   homeShellTab,
+  installCommand: (backend) => agentsMain.installCommand(backend),
   installStarted,
   installTabOf,
   signInChanged: (progress) => agentsMain.signInChanged(progress),
@@ -2640,7 +2642,12 @@ function installTool(backend: BackendId): InstallTab | null {
   const running = runningInstallOf(backend)
   if (running) return running.shown ? running.tab : null
   const tab = homeShellTab(
-    installThen(backend, () => 'exit', process.env.KOLOFT_TEST_TOOL_INSTALLER)
+    installThen(
+      backend,
+      agentsMain.installCommand(backend),
+      () => 'exit',
+      process.env.KOLOFT_TEST_TOOL_INSTALLER
+    )
   )
   installStarted(backend, { tab, shown: true })
   return tab
@@ -4125,6 +4132,11 @@ app.whenReady().then(() => {
   createWindow()
   takeErrorsNobodyCaught()
   startUpdateNotifier((offer) => sendToRenderer(CH.update.offer, offer))
+  void testedVersions.read()
+  setInterval(
+    () => void testedVersions.read(),
+    cronTestMs('KOLOFT_AGENT_VERSIONS_EVERY_MS', LIST_IS_READ_EVERY_MS)
+  )
 
   probeOnceTheRendererIsUp = launchUsageProbe(listAccounts())
 
@@ -6557,10 +6569,17 @@ const {
 } = startedPlugins.discord
 hasDiscordButlerChannel = hasButlerChannel
 postDiscordInboxHighCard = postInboxHighCard
+const testedVersions = new TestedVersions({
+  ...whereTheListIs(app.isPackaged),
+  savedIn: path.join(app.getPath('userData'), 'agent-versions.txt'),
+  koloftVersion: app.getVersion()
+})
 const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
   start({
     userData: app.getPath('userData'),
     appVersion: app.getVersion(),
+    testedVersions,
+    isTurnedOn: (backend) => loadSettings().sessionMethods.enabled[backend],
     homeAccounts: homeAccountsDeps,
     keychainRead,
     keychainWrite,

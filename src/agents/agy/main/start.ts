@@ -20,6 +20,7 @@ import { agyMachinePackage } from './agyMachinePackage'
 import { agySearch, agyUsage } from './agyUsage'
 import { AgySessions } from './agySessions'
 import { agyBackend } from './backend'
+import { AGY_INSTALLER_URL } from '../shared/agyInstaller'
 
 export const start: StartAgent = (koloft) => {
   const { userData } = koloft
@@ -71,6 +72,8 @@ export const start: StartAgent = (koloft) => {
   return {
     main: {
       id: 'agy',
+      // AGY§3
+      installCommand: () => `curl -fsSL ${AGY_INSTALLER_URL} | bash`,
       oneShotTarget,
       catalog: agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTargetOn),
       tools: agyTools,

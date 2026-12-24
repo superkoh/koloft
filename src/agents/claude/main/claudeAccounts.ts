@@ -115,11 +115,19 @@ export interface ClaudeAccountDeps {
   cronTestMs(name: string, dflt: number): number
   setupLine(): string | undefined
   PLAIN_KOLOFT_SHIM: Parameters<PtyManager['create']>[0]['koloftShim']
-  installThen(backend: 'claude', then: (binary: string) => string, testInstaller?: string): string
+  installThen(
+    backend: 'claude',
+    installCommand: string,
+    then: (binary: string) => string,
+    testInstaller?: string
+  ): string
   installStarted(backend: 'claude', install: RunningInstall): void
   installTabOf(backend: 'claude'): InstallTab | null
   signInsWithoutATab: OpensSignInsWithoutATab
 }
+
+// CC§10
+export const CLAUDE_INSTALL_COMMAND = 'curl -fsSL https://claude.ai/install.sh | bash'
 
 export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   const {
@@ -406,6 +414,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     const launchCommand = installFirst
       ? `${MARK_LAUNCHED}; ${installThen(
           'claude',
+          CLAUDE_INSTALL_COMMAND,
           (claude) => `${MARK_OUTPUT_START}; exec ${claude} setup-token`,
           process.env.KOLOFT_TEST_TOOL_INSTALLER
         )}`
