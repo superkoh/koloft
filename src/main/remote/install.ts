@@ -1,5 +1,5 @@
 import { shq } from '@shared/shellQuote'
-import { parseWorktreeEntries, type WorktreeEntry } from '../workspaceOps'
+import { FOLDER_GONE_LINE, parseWorktreeEntries, type WorktreeEntry } from '../workspaceOps'
 import {
   REMOTE_HOOK_DIR,
   REMOTE_LAST_LOOK_FILE,
@@ -354,7 +354,9 @@ export function heartbeatCmd(
       'for p in "$@"; do echo "== $p"; echo "real $(cd "$p" 2>/dev/null && pwd -P)"; ' +
       '[ -e "$p/.git" ] && echo git; ' +
       'git -C "$p" worktree list --porcelain 2>/dev/null | while IFS= read -r l; do ' +
-      'printf "%s\\n" "$l"; case $l in "worktree "*) [ -d "${l#worktree }" ] || echo prunable;; esac; ' +
+      'printf "%s\\n" "$l"; case $l in "worktree "*) [ -d "${l#worktree }" ] || echo "' +
+      FOLDER_GONE_LINE +
+      '";; esac; ' +
       'done; done; exit 0',
     [
       String(watched.length),

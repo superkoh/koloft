@@ -344,7 +344,7 @@ import type {
   HostId,
   WorkspaceAddResult
 } from '@shared/types'
-import { copyWorktreeIncludes, isAHalfMadeWorktree, reopenLeftBranch } from './sessionWorktrees'
+import { copyWorktreeIncludes, isAHalfMadeWorktree, reopenLeftWorktree } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
 import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
@@ -648,19 +648,18 @@ backendHooks.worktreeNameTakenAt = (root, name) =>
     root,
     name
   )
+const reopenedThisRun = new Set<string>()
 backendHooks.reopenLeftWorktree = async (root, name) => {
   const tree = `${worktreeHomeOf(root)}/${name}`
+  const dirExists = (dir: string): Promise<boolean> => hosts.of(dir).dirExistsOrThrow(dir)
+  if (reopenedThisRun.has(tree) && (await dirExists(tree))) return tree
   if (worktreeHeld(tree)) return undefined
   const reopened = await holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(tree), () =>
-    reopenLeftBranch(
-      { git: hostGitOut, dirExists: (dir) => hosts.of(dir).dirExistsOrThrow(dir) },
-      root,
-      tree,
-      hosts.machineOf(root)
-    )
+    reopenLeftWorktree({ git: hostGitOut, dirExists }, root, tree, hosts.machineOf(root))
   )
   if (!reopened) return undefined
-  sendToRenderer(CH.toast.show, `Worktree ${name} is back on its old branch worktree-${name}`)
+  reopenedThisRun.add(tree)
+  sendToRenderer(CH.toast.show, `Worktree ${name} is back on ${reopened.on}`)
   return tree
 }
 function allSessions(): SessionInfo[] {

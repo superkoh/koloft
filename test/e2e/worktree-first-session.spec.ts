@@ -1,4 +1,3 @@
-import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
@@ -9,9 +8,11 @@ import {
   FAKE_SESSION_TITLE,
   gitInit,
   gitRepoWithAnIncludedEnv,
+  howTheAgentLeftItsFolder,
   INCLUDED_ENV,
   newSessionInWith,
   openWorktreeSession,
+  pickAgent,
   readCalls,
   resumedId,
   runIn,
@@ -23,8 +24,7 @@ import {
   wsGroup,
   worktreeBranchLeftWithACommit,
   wsRows,
-  type AgentName,
-  type FolderGone
+  type AgentName
 } from './helpers/p1'
 import {
   agySessionCalls,
@@ -33,7 +33,7 @@ import {
   seedSettings,
   type E2EEnv
 } from './helpers/env'
-import { expectBranchGone } from './helpers/gitFixture'
+import { expectBranchGone, runGit } from './helpers/gitFixture'
 import { codexCalls, startCodex } from './helpers/codex'
 import { koloftInSession } from './helpers/remoteTab'
 import type { Page } from '@playwright/test'
@@ -131,7 +131,7 @@ test.describe('the first session in a newly added repo is a worktree session', (
       await closeActiveTab(app, page)
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
       const wtDir = path.join(ws, '.claude', 'worktrees', 'feat2')
-      execFileSync('git', ['-C', ws, 'worktree', 'remove', '--force', '--force', wtDir])
+      runGit(ws, 'worktree', 'remove', '--force', '--force', wtDir)
       expect(fs.existsSync(wtDir)).toBe(false)
 
       await row.click()
@@ -147,8 +147,7 @@ test.describe('the first session in a newly added repo is a worktree session', (
 // CC§3 PLATFORM§30
 test.describe('typing in C8 the name of a worktree whose folder is gone but whose branch is still there', () => {
   for (const backend of SESSION_BACKENDS) {
-    const folder: FolderGone =
-      backend === 'claude' ? 'deleted while git holds it locked' : 'removed with git'
+    const folder = howTheAgentLeftItsFolder(backend)
     test(`with the folder ${folder}, ${backend} starts in that folder, made again on its old branch with the commit left there, past any trust question, and a toast says the worktree is back`, async ({
       env
     }) => {
@@ -168,12 +167,7 @@ test.describe('typing in C8 the name of a worktree whose folder is gone but whos
       try {
         const page = await app.firstWindow()
         await waitBooted(page)
-        await typedWorktreeNameReopensItsOldBranch(
-          page,
-          'ws-a',
-          'left',
-          backend === 'claude' ? 'default' : (BACKEND_LABEL[backend] as AgentName)
-        )
+        await typedWorktreeNameReopensItsOldBranch(page, 'ws-a', 'left', backend)
         await expect.poll(startedInTheTree, { timeout: 60_000 }).toBe(true)
         if (backend === 'agy') await runIn(page, centerTerm(page), 'warm up')
         await expect(wsRows(page, 'ws-a')).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
@@ -187,19 +181,47 @@ test.describe('typing in C8 the name of a worktree whose folder is gone but whos
     })
   }
 
+  test('when Codex fails to start after its worktree was made again, C8 stays open with the reason, and starting it once more from there runs it in that same folder with the commit still in it', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const ws = env.workspaces.a
+    gitInit(ws)
+    const work = worktreeBranchLeftWithACommit(ws, 'left')
+    installAgentFor(env, 'Codex', ws)
+    seedSettings(env, { hintsOff: true })
+    const failsToStart = path.join(env.home, 'fake-codex-server-fails-to-start')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openWorktreeSession(page, 'ws-a')
+      await dlg.getByRole('textbox').fill('left')
+      fs.writeFileSync(failsToStart, '')
+      await pickAgent(page, dlg, 'Codex')
+      await expect(dlg.getByRole('alert')).toContainText('Codex app-server exited as it started')
+      expectOldBranchCheckedOutWithItsCommit(ws, 'left', work)
+      expect(codexCalls(env)).toEqual([])
+
+      fs.rmSync(failsToStart)
+      await pickAgent(page, dlg, 'Codex')
+      await expect(dlg).toHaveCount(0)
+      const tree = path.join(ws, '.claude', 'worktrees', 'left')
+      await expect.poll(() => AGENTS_BUT_CLAUDE.codex.launchedIn(env, tree)).toBe(true)
+      await expect(wsRows(page, 'ws-a')).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      expectOldBranchCheckedOutWithItsCommit(ws, 'left', work)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('when another worktree has that branch checked out, C8 stays open with git’s reason, and no session starts', async ({
     env
   }) => {
     const ws = env.workspaces.a
     gitInit(ws)
     worktreeBranchLeftWithACommit(ws, 'left')
-    execFileSync(
-      'git',
-      ['worktree', 'add', '-q', path.join(env.home, 'elsewhere'), 'worktree-left'],
-      {
-        cwd: ws
-      }
-    )
+    runGit(ws, 'worktree', 'add', '-q', path.join(env.home, 'elsewhere'), 'worktree-left')
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -226,24 +248,7 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
     test.setTimeout(180_000)
     const ws = env.workspaces.a
     gitInit(ws)
-    const leftTree = path.join(ws, '.claude', 'worktrees', 'kid')
-    const git = (cwd: string, ...args: string[]): string =>
-      execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
-    git(ws, 'worktree', 'add', '-q', '-b', 'worktree-kid', leftTree)
-    git(
-      leftTree,
-      '-c',
-      'user.name=e2e',
-      '-c',
-      'user.email=e2e@koloft.test',
-      'commit',
-      '-q',
-      '--allow-empty',
-      '-m',
-      'work left on the branch'
-    )
-    const work = git(ws, 'rev-parse', 'worktree-kid')
-    git(ws, 'worktree', 'remove', '--force', leftTree)
+    const work = worktreeBranchLeftWithACommit(ws, 'kid')
     seedSettings(env, { hintsOff: true })
     const app = await launchApp(env)
     try {
@@ -264,8 +269,8 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
       await expect.poll(() => fs.existsSync(kidTree), { timeout: 60_000 }).toBe(true)
       const calls = await waitForCalls(env, 2, 60_000)
       expect(calls.some((c) => !!c.effectiveCwd && same(c.effectiveCwd, kidTree))).toBe(true)
-      expect(fs.existsSync(leftTree)).toBe(false)
-      expect(git(ws, 'rev-parse', 'worktree-kid')).toBe(work)
+      expect(fs.existsSync(path.join(ws, '.claude', 'worktrees', 'kid'))).toBe(false)
+      expect(runGit(ws, 'rev-parse', 'worktree-kid')).toBe(work)
     } finally {
       await quitAndClose(app)
     }
@@ -306,9 +311,7 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
         expect(kid?.backendId).toBe(backend)
         expect(same(kid!.cwd, tree)).toBe(true)
         expect(agent.launchedIn(env, tree)).toBe(true)
-        expect(
-          execFileSync('git', ['-C', tree, 'branch', '--show-current'], { encoding: 'utf8' })
-        ).toBe('worktree-kid\n')
+        expect(runGit(tree, 'branch', '--show-current')).toBe('worktree-kid\n')
 
         fs.writeFileSync(path.join(tree, 'left-behind.txt'), 'not committed')
         expect(await koloftInSession(page, parentTab, `session close ${kidTab}`)).toBe('1')
@@ -363,13 +366,9 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
         expect(kid?.backendId).toBe(backend)
         expect(same(kid!.cwd, kidTree)).toBe(true)
         expect(agent.launchedIn(env, kidTree)).toBe(true)
-        expect(
-          execFileSync('git', ['-C', kidTree, 'branch', '--show-current'], { encoding: 'utf8' })
-        ).toBe('worktree-kid-2\n')
+        expect(runGit(kidTree, 'branch', '--show-current')).toBe('worktree-kid-2\n')
         expect(fs.existsSync(path.join(ws, '.claude', 'worktrees', 'kid'))).toBe(false)
-        expect(
-          execFileSync('git', ['-C', ws, 'rev-parse', 'worktree-kid'], { encoding: 'utf8' })
-        ).toBe(work)
+        expect(runGit(ws, 'rev-parse', 'worktree-kid')).toBe(work)
       } finally {
         await quitAndClose(app)
       }

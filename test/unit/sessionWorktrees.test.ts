@@ -19,7 +19,7 @@ import {
 } from './helpers/gitShim'
 import { MACHINE, machineHost, machineIo, machineThatAnswers } from './helpers/anotherMachine'
 import { filesIn } from './helpers/halfMadeWorktree'
-import { reopenLeftBranch, type TreeIo } from '../../src/main/sessionWorktrees'
+import { reopenLeftWorktree, type ScriptRunner, type TreeIo } from '../../src/main/sessionWorktrees'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
 
 const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
@@ -484,7 +484,7 @@ it('an agent that found the folder missing just before another agent finished re
 
 // CC§3 PLATFORM§30
 describe.each(SIDES)(
-  'reopening the branch worktree-left of a worktree folder that is gone, in a workspace $where',
+  'reopening the worktree left whose folder is gone, in a workspace $where',
   (side) => {
     let tree: string
     const inTree = (...args: string[]): string => git('-C', tree, ...args)
@@ -498,12 +498,12 @@ describe.each(SIDES)(
       git('worktree', 'lock', tree)
       fs.rmSync(tree, { recursive: true })
     }
-    const reopen = (): Promise<boolean> =>
-      reopenLeftBranch(
+    const reopen = (machine: ScriptRunner | undefined = side.machine) =>
+      reopenLeftWorktree(
         { git: machineHost.gitOut, dirExists: machineHost.dirExistsOrThrow },
         side.at(repo),
         side.at(tree),
-        side.machine
+        machine
       )
 
     beforeEach(() => {
@@ -511,24 +511,68 @@ describe.each(SIDES)(
       git('worktree', 'add', '-b', 'worktree-left', tree)
     })
 
-    it('a folder deleted while git still had it registered and locked is there again on that branch at its own last commit, though the main checkout moved on', async () => {
+    it.each([
+      {
+        was: 'on its own branch worktree-left',
+        move: () => {},
+        branch: 'worktree-left',
+        on: () => 'its old branch worktree-left'
+      },
+      {
+        was: 'on fix/abc, to which its branch was renamed',
+        move: () => git('branch', '-m', 'worktree-left', 'fix/abc'),
+        branch: 'fix/abc',
+        on: () => 'its old branch fix/abc'
+      },
+      {
+        was: 'on no branch at all',
+        move: () => inTree('switch', '--detach'),
+        branch: '',
+        on: (work: string) => `the commit it was on, ${work.slice(0, 7)}`
+      }
+    ])(
+      'a folder deleted while git held it locked, $was, is there again as git has it registered, at its own last commit, and says so',
+      async ({ move, branch, on }) => {
+        move()
+        const work = commit(tree, 'left-work.txt')
+        deletedWhileLocked()
+        commit(repo, 'later.txt')
+        expect(await reopen()).toEqual({ on: on(work) })
+        expect(inTree('branch', '--show-current')).toBe(branch)
+        expect(inTree('rev-parse', 'HEAD')).toBe(work)
+        expect(inTree('status', '--porcelain')).toBe('')
+      }
+    )
+
+    it.each([
+      { where: 'the main checkout', elsewhere: () => {} },
+      {
+        where: 'the default branch of origin',
+        elsewhere: () => {
+          git('update-ref', 'refs/remotes/origin/main', commit(tree, 'merged.txt'))
+          git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        }
+      }
+    ])(
+      'a branch worktree-left whose every commit is on $where too is not reopened but deleted, so the name makes a new worktree at the current commit',
+      async ({ elsewhere }) => {
+        elsewhere()
+        deletedWhileLocked()
+        const now = commit(repo, 'later.txt')
+        expect(await reopen()).toBeUndefined()
+        expect(git('branch', '--list', 'worktree-left')).toBe('')
+        await side.make().create(side.at(repo), 'left')
+        expect(inTree('rev-parse', 'HEAD')).toBe(now)
+      }
+    )
+
+    it('when making the folder got no answer, the next try still finds the commit a worktree on no branch was on', async () => {
+      inTree('switch', '--detach')
       const work = commit(tree, 'left-work.txt')
       deletedWhileLocked()
-      commit(repo, 'later.txt')
-      expect(await reopen()).toBe(true)
-      expect(inTree('branch', '--show-current')).toBe('worktree-left')
+      await expect(reopen({ runScript: async () => null })).rejects.toThrow('No answer')
+      expect(await reopen()).toEqual({ on: `the commit it was on, ${work.slice(0, 7)}` })
       expect(inTree('rev-parse', 'HEAD')).toBe(work)
-      expect(inTree('status', '--porcelain')).toBe('')
-      expect(fs.existsSync(path.join(tree, 'left-work.txt'))).toBe(true)
-    })
-
-    it('a branch with no commit of its own comes back at the main checkout’s current commit, not at the old one it was left on', async () => {
-      deletedWhileLocked()
-      const now = commit(repo, 'later.txt')
-      expect(await reopen()).toBe(true)
-      expect(inTree('branch', '--show-current')).toBe('worktree-left')
-      expect(inTree('rev-parse', 'HEAD')).toBe(now)
-      expect(inTree('status', '--porcelain')).toBe('')
     })
 
     it('a branch another worktree has checked out is refused with git’s reason; it stays at its commit though it has none of its own, and no folder is made', async () => {
@@ -549,13 +593,13 @@ describe.each(SIDES)(
       const before = git('rev-parse', 'worktree-left')
       commit(repo, 'later.txt')
       fs.writeFileSync(path.join(tree, 'file.txt'), 'unfinished edit')
-      expect(await reopen()).toBe(false)
+      expect(await reopen()).toBeUndefined()
       expect(git('rev-parse', 'worktree-left')).toBe(before)
       expect(fs.readFileSync(path.join(tree, 'file.txt'), 'utf8')).toBe('unfinished edit')
 
       git('worktree', 'remove', '--force', tree)
       git('branch', '-D', 'worktree-left')
-      expect(await reopen()).toBe(false)
+      expect(await reopen()).toBeUndefined()
       expect(fs.existsSync(tree)).toBe(false)
       expect(git('branch', '--list', 'worktree-left')).toBe('')
     })

@@ -1324,6 +1324,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     process.exit(0)
   }
   const listen = argValue('--listen')
+  if (listen && flag('fake-codex-server-fails-to-start')) process.exit(1)
   if (listen) {
     const http = require('http')
     const { WebSocketServer } = require('ws')

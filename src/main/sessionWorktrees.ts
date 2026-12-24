@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import type { GitOut } from '@core/worktree'
+import { worktreeRegisteredAt, type GitOut } from '@core/worktree'
 import { barePath } from '@shared/remoteKey'
 import { SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { gitIgnoredAmong } from './gitIgnored'
@@ -218,23 +218,34 @@ export async function makeOrRefillWorktree(
   return outcome
 }
 
+async function holdsCommitsOfItsOwn(git: GitOut, root: string, branch: string): Promise<boolean> {
+  const alsoOn = ['HEAD', 'refs/remotes/origin/HEAD']
+  const own = ['rev-list', '--ignore-missing', '-n', '1', branch, '--not', ...alsoOn, '--']
+  return (await git(root, own)) !== ''
+}
+
 // CC§3 PLATFORM§30
-export async function reopenLeftBranch(
+export async function reopenLeftWorktree(
   d: { git: GitOut; dirExists(dir: string): Promise<boolean> },
   root: string,
   tree: string,
   machine?: ScriptRunner
-): Promise<boolean> {
-  const branch = `worktree-${path.posix.basename(tree)}`
-  if ((await d.dirExists(tree)) || !(await gitProbes(d.git).branchExists(root, branch)))
-    return false
-  await d.git(root, ['worktree', 'unlock', barePath(tree)])
-  await d.git(root, ['worktree', 'remove', barePath(tree)])
-  const holdsNoCommitOfItsOwn =
-    (await d.git(root, ['merge-base', '--is-ancestor', branch, 'HEAD'])) !== null
-  if (holdsNoCommitOfItsOwn) await d.git(root, ['branch', '-f', branch, 'HEAD'])
-  await makeOrRefillWorktree(root, tree, { branch, base: 'HEAD', rebuild: true }, machine)
-  return true
+): Promise<{ on: string } | undefined> {
+  const ownBranch = `worktree-${path.posix.basename(tree)}`
+  if (await d.dirExists(tree)) return undefined
+  const [registered, ownBranchLeft] = await Promise.all([
+    worktreeRegisteredAt(d.git, root, tree),
+    gitProbes(d.git).branchExists(root, ownBranch)
+  ])
+  if (!registered && !ownBranchLeft) return undefined
+  const { branch, head } = registered ?? { branch: ownBranch, head: 'HEAD' }
+  if (registered?.locked) await d.git(root, ['worktree', 'unlock', barePath(tree)])
+  if (branch === ownBranch && !(await holdsCommitsOfItsOwn(d.git, root, ownBranch))) {
+    if (registered) await d.git(root, ['worktree', 'remove', barePath(tree)])
+    if ((await d.git(root, ['branch', '-D', ownBranch])) !== null) return undefined
+  }
+  await makeOrRefillWorktree(root, tree, { branch, base: head, rebuild: true }, machine)
+  return { on: branch ? `its old branch ${branch}` : `the commit it was on, ${head.slice(0, 7)}` }
 }
 
 // CC§3

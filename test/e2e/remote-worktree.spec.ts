@@ -2,9 +2,14 @@ import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import { test, expect, quitAndClose } from './helpers/app'
-import { BACKEND_LABEL, SESSION_BACKENDS } from '../../src/shared/sessionBackend'
+import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { portOffset } from '../../src/shared/worktreeName'
-import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/remoteTab'
+import {
+  installOnTheMachine,
+  koloftInSession,
+  onTheMachine,
+  startRemoteTab
+} from './helpers/remoteTab'
 import {
   addRemoteWorkspace,
   breakConnection,
@@ -14,7 +19,6 @@ import {
   launchWithRemote,
   liveTmuxSessions,
   machineHome,
-  OTHER_AGENTS_ON_THE_MACHINE,
   REMOTE_WS_NAME,
   remoteDir,
   sshCommands
@@ -26,6 +30,7 @@ import {
   gitInit,
   gitRepoWithAnIncludedEnv,
   gitWorktreeAdd,
+  howTheAgentLeftItsFolder,
   INCLUDED_ENV,
   openWorktreeSession,
   resumedId,
@@ -37,8 +42,7 @@ import {
   worktreesGitMakesFromNowOn,
   wsGroup,
   wsMenuTexts,
-  wsRows,
-  type FolderGone
+  wsRows
 } from './helpers/p1'
 import { claudeStatusLineDrawnAgainAfterItsFolderIsRemoved } from './helpers/statusline'
 
@@ -362,8 +366,7 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
 
   // CC§3 PLATFORM§30
   for (const backend of SESSION_BACKENDS) {
-    const folder: FolderGone =
-      backend === 'claude' ? 'deleted while git holds it locked' : 'removed with git'
+    const folder = howTheAgentLeftItsFolder(backend)
     test(`typing in C8 the name of a worktree on the machine whose folder is gone, ${folder}, but whose branch is still there starts ${backend} in that folder there, made again on its old branch with the commit left there, and a toast says the worktree is back`, async ({
       env
     }) => {
@@ -380,14 +383,8 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
             timeout: 60_000
           })
           .toContain('New worktree session')
-        const other = OTHER_AGENTS_ON_THE_MACHINE.find((a) => a.label === BACKEND_LABEL[backend])
-        await typedWorktreeNameReopensItsOldBranch(
-          page,
-          REMOTE_WS_NAME,
-          'left',
-          other?.label ?? 'default'
-        )
-        await other?.bound?.(page)
+        await typedWorktreeNameReopensItsOldBranch(page, REMOTE_WS_NAME, 'left', backend)
+        if (backend !== 'claude') await onTheMachine(backend).bound?.(page)
         await expect(wsRows(page, REMOTE_WS_NAME)).toHaveClass(/\bst-waiting\b/, {
           timeout: 120_000
         })

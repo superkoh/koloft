@@ -2098,6 +2098,23 @@ describe('remote workspace: reading the mirror', () => {
     ).toEqual(['feature', 'main'])
   })
 
+  // PLATFORM§30
+  it('keeps the row of a session whose worktree folder is gone while git on the machine still lists it, as when its disk is unplugged, but does not offer that worktree', async () => {
+    const wtPath = `${RPATH}/.claude/worktrees/unplugged`
+    writeMirrorJsonl('wt1', wtPath)
+    layout.workspaces = [{ path: RKEY }]
+    own('wt1')
+    mgr = remoteMgr({
+      remoteGit: () => ({
+        isGit: true,
+        worktrees: [{ dir: RPATH }, { dir: wtPath, branch: 'worktree-unplugged', gone: true }]
+      })
+    })
+    startRows()
+    await vi.waitFor(() => expect(latest(RKEY).rows.map((r) => r.worktree)).toEqual(['unplugged']))
+    expect(await mgr.worktrees(RKEY)).toEqual([])
+  })
+
   it('reports which workspace a session belongs to, and what to mirror', async () => {
     writeMirrorJsonl('abc')
     writeJsonl(repo, 'local1')
