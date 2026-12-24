@@ -38,6 +38,10 @@ $ koloft gh pr list  (a session, its account expired)
   exit 1: koloft: GitHub account "bob" has expired. Reconnect it in Settings ▸ Connectors.
 $ koloft gh pr list  (a session, its key cannot be read)
   exit 1: koloft: gh did not run: the key of the GitHub account "bob" could not be read from the Keychain. Ask the owner to reconnect it in Settings ▸ Connectors.
+$ koloft gh pr list  (a session on a machine, its key cannot be read there)
+  exit 1: koloft: gh did not run: the key of the GitHub account "bob" could not be read on box. Ask the owner to reconnect it in Settings ▸ Connectors.
+$ koloft gh pr list  (a session on a machine without gh)
+  exit 1: koloft: gh did not run: gh is not installed on box.
 $ koloft gh pr list  (a session, a GitLab account picked)
   exit 1: koloft: gh did not run: this repository does not use a GitHub account. The one picked for it is frank on GitLab.
 $ koloft gh api --hostname ghe.example.com user  (a session, a command for another server)

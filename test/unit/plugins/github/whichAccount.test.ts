@@ -5,9 +5,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { formatRemoteKey } from '../../../../src/shared/remoteKey'
 import {
   account,
+  ACCOUNT_GONE_THERE,
   git,
+  KEY_NOT_READABLE_THERE,
   koloftWithGithub,
   MACHINE,
+  NO_GH_THERE,
   ON_A_MACHINE,
   type KoloftWithGithub,
   type Setup
@@ -160,6 +163,47 @@ describe('koloft gh in an ordinary session', () => {
         PR_LIST
       )
     ).toBe('koloft: GitHub account "carol" has expired. Reconnect it in Settings ▸ Connectors.')
+  })
+
+  const onTheMachine = {
+    ...ON_A_MACHINE,
+    known: [BOB],
+    picked: { [ON_A_MACHINE.workspace]: CAROL }
+  }
+  it.each([
+    [
+      'the key of its account cannot be read there',
+      KEY_NOT_READABLE_THERE,
+      new RegExp(
+        `^koloft: gh did not run: .*"carol" could not be read on ${MACHINE}\\. .*Settings ▸ Connectors\\.$`
+      )
+    ],
+    [
+      'gh is not installed there',
+      NO_GH_THERE,
+      new RegExp(`^koloft: gh did not run: gh is not installed on ${MACHINE}\\.$`)
+    ],
+    [
+      'its account was removed there after Koloft looked it up',
+      ACCOUNT_GONE_THERE,
+      /^koloft: gh did not run: no GitHub account is picked for this workspace\./
+    ]
+  ])(
+    'in a workspace on a machine says in Koloft’s own words, not marked as written by others, that %s, for a read and for a command the owner allowed',
+    async (_what, machineAnswers, why) => {
+      for (const args of [PR_LIST, ['repo', 'delete', 'acme/app', '--yes']]) {
+        const said = await refusal(koloft({ ...onTheMachine, machineAnswers }), args)
+        expect(said).toMatch(why)
+        expect(said).not.toContain('KOLOFT-UNTRUSTED')
+      }
+    }
+  )
+
+  it('in a workspace on a machine passes on, marked as written by others, what gh itself said when the server turned the key down', async () => {
+    const machineAnswers = { ...KEY_NOT_READABLE_THERE, stderr: 'HTTP 401: Bad credentials' }
+    const said = await refusal(koloft({ ...onTheMachine, machineAnswers }), PR_LIST)
+    expect(said).toMatch(/KOLOFT-UNTRUSTED-START[^]*HTTP 401: Bad credentials/)
+    expect(said).not.toContain('could not be read')
   })
 })
 

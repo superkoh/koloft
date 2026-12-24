@@ -4,7 +4,14 @@ import type { SessionInfo } from '../../../../src/shared/types'
 import { githubVerb } from '../../../../src/plugins/github/main/ghVerb'
 import type { GhResult } from '../../../../src/core/gh'
 import { failingChecksText } from '../../../../src/plugins/github/main/prChecks'
-import { account, koloftWithGithub, type Setup } from '../../helpers/githubPlugin'
+import {
+  account,
+  KEY_NOT_READABLE_THERE,
+  koloftWithGithub,
+  NO_GH_THERE,
+  ON_A_MACHINE,
+  type Setup
+} from '../../helpers/githubPlugin'
 
 const A_RANDOM_MARK = /(?<=KOLOFT-UNTRUSTED-(?:START|END)-)\w+/g
 const BOB = account('bob', { default: true })
@@ -66,6 +73,16 @@ describe('the full text of koloft gh and of a failing check, pinned so that movi
       await withAccounts('a session, its key cannot be read', {
         login: 'bob',
         keyNotReadable: [BOB]
+      }),
+      await withAccounts('a session on a machine, its key cannot be read there', {
+        ...ON_A_MACHINE,
+        picked: { [ON_A_MACHINE.workspace]: BOB },
+        machineAnswers: KEY_NOT_READABLE_THERE
+      }),
+      await withAccounts('a session on a machine without gh', {
+        ...ON_A_MACHINE,
+        picked: { [ON_A_MACHINE.workspace]: BOB },
+        machineAnswers: NO_GH_THERE
       }),
       await withAccounts('a session, a GitLab account picked', {
         picked: { '/': FRANK_ON_GITLAB }

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import type { AgentReply } from '../../../src/core/command'
 import { Commands } from '../../../src/core/commands'
 import type { WriteAsk, WriteAskEnd } from '../../../src/core/connector'
+import { GH_SIGNED_OUT, type GhResult } from '../../../src/core/gh'
 import { isUnderAnyRoot } from '../../../src/core/isUnderAnyRoot'
 import { WriteAsks } from '../../../src/main/connectors'
 import { accountKey } from '../../../src/main/gitAccountChecks'
@@ -17,6 +18,10 @@ export const ON_A_MACHINE = {
   workspace: formatRemoteKey(MACHINE, '/srv/app'),
   cwd: '/srv/app/sub'
 }
+const silent = { stdout: '', stderr: '' }
+export const KEY_NOT_READABLE_THERE: GhResult = { ...silent, code: GH_SIGNED_OUT, missing: false }
+export const NO_GH_THERE: GhResult = { ...silent, code: 127, missing: true }
+export const ACCOUNT_GONE_THERE = null
 
 export const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-C', cwd, ...args], {
@@ -60,6 +65,7 @@ export interface Setup {
   owner?: 'allows' | 'declines'
   whileItWaits?: (accounts: Accounts) => void
   gh?: { ok: boolean; out: string }
+  machineAnswers?: GhResult | null
 }
 
 export interface GhRun {
@@ -146,6 +152,7 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
       machineGh: async (where, args) => {
         const a = pickedIn(where)
         if (!a) return null
+        if (setup.machineAnswers !== undefined) return setup.machineAnswers
         ran.push({ on: 'a machine', where, args, signedInAs: a.login })
         return said.ok
           ? { code: 0, stdout: said.out, stderr: '', missing: false }
