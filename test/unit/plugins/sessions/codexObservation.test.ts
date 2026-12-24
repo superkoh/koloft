@@ -292,6 +292,30 @@ describe('CodexObservation: a conversation the tab moved away from while it work
     expect(f.observer.unseenNow()).toEqual([])
   })
 
+  it('keeps asking what a sub-agent of it asked, though its own turn ends or its next one starts first, until that is answered', () => {
+    const f = leftWorking((onScreen) =>
+      onScreen.server('item/started', {
+        item: {
+          type: 'subAgentActivity',
+          id: 'call',
+          kind: 'started',
+          agentThreadId: CHILD,
+          agentPath: '/root/x'
+        }
+      })
+    )
+    const asks = () => f.observer.unseenNow().map((left) => left.asks)
+    f.server('item/commandExecution/requestApproval', { threadId: CHILD, command: 'ls' }, 7)
+    f.server('turn/completed', { turn: { id: 'left', status: 'completed' } })
+    expect(asks()).toEqual([true])
+    f.server('turn/started', { turn: { id: 'next' } })
+    expect(asks()).toEqual([true])
+    f.server('serverRequest/resolved', { threadId: CHILD, requestId: 7 })
+    expect(asks()).toEqual([false])
+    f.server('turn/completed', { turn: { id: 'next', status: 'completed' } })
+    expect(asks()).toEqual([])
+  })
+
   it('is held by the tab, left working or idle, until its server closes it or is replaced', () => {
     const f = leftWorking()
     expect([A, B, CHILD].map((id) => f.observer.holds(id))).toEqual([true, true, false])
@@ -2029,6 +2053,28 @@ describe('CodexObservation: a turn on a machine that ended while Koloft was clos
       await settled()
       expect(told(f)).toHaveLength(toldBefore + 1)
     }
+  })
+
+  // CODEX§21
+  it('a queued turn that started unseen, after the one the tab moved away from had ended, is seen to end once the tab is back on its thread', async () => {
+    const m = machineFor(sessionStore())
+    const f = workWhenKoloftQuits(m)
+    f.bind(B, 2)
+    f.server('turn/completed', { turn: { id: 'left', status: 'completed' } })
+    f.server('turn/started', { turn: { id: 'later' } })
+    m.holds([earlier, leftRunning('completed'), { ...later, status: 'inProgress' }])
+    const status = { type: 'active', activeFlags: [] }
+    f.observer.receive('client', { id: 3, method: 'thread/resume', params: { threadId: A } })
+    f.observer.receive('server', {
+      id: 3,
+      result: { thread: { ...thread(), status, turns: [] } }
+    })
+    await settled()
+    expect(f.status()).toBe('working')
+    const doneBefore = f.turnDone()
+    f.server('turn/completed', { turn: { id: 'later', status: 'completed' } })
+    expect(f.status()).toBe('waiting')
+    expect(f.turnDone()).toBe(doneBefore + 1)
   })
 
   it('with two turns live, the one still working after the other ended is the one told after the quit', async () => {

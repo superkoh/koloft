@@ -761,6 +761,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (draft) throw notNow('has words you have not sent. Send or delete them first.')
 
     const command = `/resume ${this.nativeId(key)}`
+    const refusalsOn = (screen: string[]): number =>
+      screen.filter((line) => REFUSED_DURING_A_TURN.test(line)).length
+    const refusalsBefore = refusalsOn(lines)
     const until = Date.now() + SWITCH_ENDS_WITHIN_MS
     let entered = await this.deps.pty.type(run.tabId, [command, ENTER], canBeTyped)
     while (entered && canBeTyped()) {
@@ -768,7 +771,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       const now = (await this.deps.screenLines(run.tabId)) ?? []
       const box = codexComposerDraft(now)
       const stillInTheBox = !!box && command.startsWith(box)
-      const refused = stillInTheBox && now.some((line) => REFUSED_DURING_A_TURN.test(line))
+      const refused = stillInTheBox && refusalsOn(now) > refusalsBefore
       entered = !refused && Date.now() < until
       if (entered) await sleep(SWITCH_LOOK_MS)
       else if (stillInTheBox) await this.deps.pty.type(run.tabId, [EMPTY_THE_BOX], canBeTyped)

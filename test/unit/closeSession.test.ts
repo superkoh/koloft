@@ -129,6 +129,19 @@ describe('closeTabIntent (D3 ⌘W gate)', () => {
     expect(body).toContain('Closing "Refactor session management" for good')
   })
 
+  // CODEX§21
+  it('names the busy conversation on screen first, then each one left working in that tab that closing also stops', () => {
+    const left = (title: string) => ({ sessionId: title, title, status: 'working' as const })
+    const unseen = [left('Fix login'), left('Write docs')]
+    const holdsThem = [sess('t1', { status: 'approval', unseen })]
+    const intent = closeTabIntent(tab('t1'), holdsThem)
+    if (intent.kind !== 'confirm') throw new Error('it did not ask')
+    const inOrder =
+      /^"Refactor session management" has a pending permission prompt\..*also stops "Fix login", "Write docs"\./
+    expect(closeConfirmBody(intent.title, intent.status, [], intent.also)).toMatch(inOrder)
+    expect(fullCloseBody(fullCloseTarget(tab('t1'), holdsThem)!)).toMatch(inOrder)
+  })
+
   it('does nothing with no active tab', () => {
     expect(closeTabIntent(undefined, [sess('t1', { status: 'working' })])).toEqual({ kind: 'none' })
   })

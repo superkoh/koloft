@@ -3930,10 +3930,12 @@ describe('a Codex conversation the tab moved away from with /new', () => {
   const ENTER = '\r'
   const EMPTY_THE_BOX = '\x05\x15'
   const RESUME_IT = `/resume ${A}`
+  const REFUSAL = "■ '/resume' is disabled while a task is in progress."
   let typed: string[]
   let box: string
+  let aboveTheBox: string[]
   let belowTheBox: string[]
-  let whenTyped: (key: string) => void
+  let whenTyped: (key: string) => unknown
 
   const server = (method: string, params: Record<string, unknown>, id?: number): void =>
     transports[0].options.onFrame('server', {
@@ -3973,6 +3975,7 @@ describe('a Codex conversation the tab moved away from with /new', () => {
   beforeEach(() => {
     typed = []
     box = ''
+    aboveTheBox = []
     belowTheBox = []
     whenTyped = () => {}
     const type: CodexSessionDeps['pty']['type'] = async (_tab, keys, stillWanted = () => true) => {
@@ -3986,7 +3989,11 @@ describe('a Codex conversation the tab moved away from with /new', () => {
       return true
     }
     Object.assign(deps.pty, { type })
-    deps.screenLines = async () => [`› ${box || 'Ask Codex to do anything'}`, ...belowTheBox]
+    deps.screenLines = async () => [
+      ...aboveTheBox,
+      `› ${box || 'Ask Codex to do anything'}`,
+      ...belowTheBox
+    ]
   })
 
   it.each([
@@ -4039,6 +4046,39 @@ describe('a Codex conversation the tab moved away from with /new', () => {
     }
   )
 
+  it('keeps its git worktree taken while it works there, also when the tab shows a conversation of another folder, and yet its own resume plan goes straight back, with no question about who works there', async () => {
+    const worktree = path.join(repo, '.claude', 'worktrees', 'w1')
+    fs.mkdirSync(worktree, { recursive: true })
+    const resource: WorktreeResource = {
+      id: randomUUID(),
+      originalCwd: repo,
+      worktreePath: worktree,
+      worktreeName: 'w1',
+      worktreeBranch: 'worktree-w1',
+      originalHeadCommit: 'a'.repeat(40),
+      state: 'ready',
+      managed: true
+    }
+    sessions.store.putResource(resource)
+    addMember(A, worktree, resource.id)
+    await sessions.launch({ kind: 'codex', cwd: worktree })
+    bind(0, A, worktree)
+    turnStarts()
+    bind(0, B, other, 2)
+    expect(sessions.list()[0].treeRoot).toBe(other)
+    expect(sessions.occupantOf(worktree)).toBe('A session')
+    const asClicked = storedBackend(
+      sessions,
+      { ...ON_DISK, halfMade: async () => false, occupantOf: (dir) => sessions.occupantOf(dir) },
+      { runningElsewhere: async () => false } as never,
+      () => false
+    )
+    expect(await asClicked.resumePlan(codexSessionKey(A))).toMatchObject({ action: 'direct' })
+
+    server('turn/completed', { turn: { id: `turn of ${A}`, status: 'completed' } })
+    expect(sessions.occupantOf(worktree)).toBeNull()
+  })
+
   it('comes back in the same tab when it was left idle too, until Codex lets it go: from then on a resume opens a tab of its own', async () => {
     const tabId = await aTabOn()
     bind(0, B, repo, 2)
@@ -4061,7 +4101,12 @@ describe('a Codex conversation the tab moved away from with /new', () => {
       /is asking you something/
     ],
     ['shows a menu', () => belowTheBox.push('  enter select · esc close'), /shows a menu/],
-    ['holds words not sent yet', () => (box = 'half a thought'), /words you have not sent/]
+    ['holds words not sent yet', () => (box = 'half a thought'), /words you have not sent/],
+    [
+      'holds an unsent start of the very command Koloft would type',
+      () => (box = '/re'),
+      /words you have not sent/
+    ]
   ])('types nothing and says why while the tab %s', async (_what, happens, why) => {
     await aTabOn()
     turnStarts()
@@ -4079,7 +4124,10 @@ describe('a Codex conversation the tab moved away from with /new', () => {
     turnStarts(B)
     whenTyped = () =>
       server('item/commandExecution/requestApproval', { threadId: B, command: 'ls' }, 8)
-    expect(await resumeIt()).toMatchObject({ ok: false })
+    expect(await resumeIt()).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/is asking you something/)
+    })
     expect(typed).toEqual([RESUME_IT])
   })
 
@@ -4087,11 +4135,24 @@ describe('a Codex conversation the tab moved away from with /new', () => {
     await aTabOn()
     turnStarts()
     bind(0, B, repo, 2)
+    whenTyped = (key) => key === ENTER && aboveTheBox.push(REFUSAL)
     expect(await resumeIt()).toMatchObject({
       ok: false,
       message: expect.stringMatching(/is busy/)
     })
     expect(typed).toEqual([RESUME_IT, ENTER, EMPTY_THE_BOX])
+  })
+
+  it('comes back on a second try while the refusal of the first still shows on the screen, though Codex takes a moment to act on Enter', async () => {
+    const tabId = await aTabOn()
+    turnStarts()
+    bind(0, B, repo, 2)
+    aboveTheBox.push(REFUSAL)
+    codexTakesTheCommand()
+    const takesIt = whenTyped
+    whenTyped = (key) => key === ENTER && setTimeout(() => takesIt(key), 50)
+    expect(await resumeIt()).toMatchObject({ ok: true, id: tabId })
+    expect(typed).toEqual([RESUME_IT, ENTER])
   })
 
   it('is told as gone when its tab ends, so what it asked no longer waits for the owner', async () => {
@@ -4522,16 +4583,18 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
   })
 
   // CODEX§21
-  it('the next Koloft, and any later return of the screen, asks which conversations the server still runs, joins the ones at work without their turns, and tells one that ended meanwhile', async () => {
+  it('the next Koloft, and any later return of the screen, asks which conversations the server still runs, joins the ones at work without their turns, and tells one that ended meanwhile, even between being read and being joined', async () => {
     const IDLE = '33333333-3333-4333-8333-333333333333'
     const back = await keepQuitThenTakeBack()
     try {
       const { request } = back.taken()
       let statusOfB = 'active'
+      let statusOnceJoined = 'active'
       request.mockImplementation(async (method: string, params: { threadId: string }) => {
         if (method === 'thread/loaded/list') return { data: [A, B, IDLE] }
-        if (method !== 'thread/read') return {}
-        const status = { type: params.threadId === B ? statusOfB : 'idle', activeFlags: [] }
+        if (method !== 'thread/read' && method !== 'thread/resume') return {}
+        const ofB = method === 'thread/read' ? statusOfB : statusOnceJoined
+        const status = { type: params.threadId === B ? ofB : 'idle', activeFlags: [] }
         return { thread: { id: params.threadId, cwd: repo, createdAt: 1, status } }
       })
       const joined = (): unknown[] =>
@@ -4550,6 +4613,11 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
       screenIsBack(2)
       await vi.waitFor(() => expect(toldOfB()).toEqual(['working', 'ended']))
       expect(joined()).toHaveLength(1)
+      statusOfB = 'active'
+      statusOnceJoined = 'idle'
+      screenIsBack(3)
+      await vi.waitFor(() => expect(joined()).toHaveLength(2))
+      await vi.waitFor(() => expect(toldOfB()).toEqual(['working', 'ended', 'working', 'ended']))
     } finally {
       await back.next.stopAll(A_QUIT_THAT_KEEPS_THEM)
     }

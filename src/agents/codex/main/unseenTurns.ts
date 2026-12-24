@@ -14,6 +14,7 @@ export interface AskOfThread {
 
 interface LeftWork {
   itsTurnRuns: boolean
+  toldOnceAnswered: UnseenTurnNews
   asks: Map<string | number, AskOfThread>
 }
 
@@ -24,7 +25,11 @@ export class UnseenTurns {
   constructor(private tell: (rootThreadId: string, news: UnseenTurnNews) => void) {}
 
   leftBehind(root: string, asks: AskOfThread[]): void {
-    this.left.set(root, { itsTurnRuns: true, asks: new Map(asks.map((a) => [a.ask.id, a])) })
+    this.left.set(root, {
+      itsTurnRuns: true,
+      toldOnceAnswered: { turn: 'gone' },
+      asks: new Map(asks.map((a) => [a.ask.id, a]))
+    })
   }
 
   started(root: string): void {
@@ -49,7 +54,11 @@ export class UnseenTurns {
   }
 
   asked(root: string, threadId: string, ask: StoredAsk): void {
-    const work = this.left.get(root) ?? { itsTurnRuns: false, asks: new Map() }
+    const work = this.left.get(root) ?? {
+      itsTurnRuns: false,
+      toldOnceAnswered: { turn: 'gone' },
+      asks: new Map()
+    }
     work.asks.set(ask.id, { threadId, ask })
     this.left.set(root, work)
     this.tellNow(root)
@@ -59,10 +68,10 @@ export class UnseenTurns {
     const work = this.left.get(root)
     if (!work) return
     work.itsTurnRuns = false
+    work.toldOnceAnswered = { turn: 'ended', failed }
     for (const [id, a] of work.asks) if (a.threadId === root) work.asks.delete(id)
     if (work.asks.size) return this.tellNow(root)
-    this.left.delete(root)
-    this.tell(root, { turn: 'ended', failed })
+    this.over(root, work)
   }
 
   gone(root: string): void {
@@ -90,14 +99,19 @@ export class UnseenTurns {
     )
   }
 
-  private forgetAsks(root: string, over: (a: AskOfThread) => boolean): void {
+  private forgetAsks(root: string, answered: (a: AskOfThread) => boolean): void {
     const work = this.left.get(root)
     if (!work) return
     const before = work.asks.size
-    for (const [id, a] of work.asks) if (over(a)) work.asks.delete(id)
+    for (const [id, a] of work.asks) if (answered(a)) work.asks.delete(id)
     if (work.asks.size === before) return
     if (work.itsTurnRuns || work.asks.size) this.tellNow(root)
-    else this.gone(root)
+    else this.over(root, work)
+  }
+
+  private over(root: string, work: LeftWork): void {
+    this.left.delete(root)
+    this.tell(root, work.toldOnceAnswered)
   }
 
   tellNow(root: string): void {
