@@ -396,12 +396,12 @@ export class CodexObservation {
   private startedToolItems = new Set<string>()
   private queuedByKoloft = new Map<string, QueuedByKoloft>()
   private serverWasReplaced = false
-  private approverPickedInThisTab?: unknown
   private endedUnseen = new Map<string, string>()
   private unseen = new UnseenTurns((threadId, news) =>
     this.emit({ type: 'left-turn', threadId, news })
   )
   unsubscribed = false
+  approverPickedInThisTab?: string
   turns = new TurnLog()
 
   constructor(
@@ -676,8 +676,9 @@ export class CodexObservation {
       }
       if (method === 'turn/start' && p.threadId === this.threadId) this.unsubscribed = false
       // CODEX§11
-      if (method === 'thread/settings/update' && p.approvalsReviewer != null)
-        this.approverPickedInThisTab = p.approvalsReviewer
+      if (method === 'thread/settings/update')
+        this.approverPickedInThisTab =
+          nonEmptyString(p.approvalsReviewer) ?? this.approverPickedInThisTab
       if (id !== undefined && !method) {
         // CODEX§20
         if (this.approvals.get(id) === 'item/tool/requestUserInput')

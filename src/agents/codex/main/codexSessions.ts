@@ -481,6 +481,7 @@ interface CodexTabFacts {
   kept: KeptServer
   serverOptions: ServerOptions
   thePersonLetsApprove?: string
+  approverPickedInThisTab?: string
   cwd: string
   workspace: string
   resourceId?: string
@@ -1031,6 +1032,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       undefined,
       () => run
     )
+    observer.approverPickedInThisTab = known.approverPickedInThisTab
     const thePersonLetsApprove =
       known.thePersonLetsApprove ?? (await this.whoThePersonLetsApproveHere(known))
     let transport: CodexTransport
@@ -1093,6 +1095,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       kept,
       serverOptions: run.serverOptions,
       thePersonLetsApprove: run.thePersonLetsApprove,
+      approverPickedInThisTab: run.observer.approverPickedInThisTab,
       cwd: run.cwd,
       workspace: run.workspace,
       resourceId: run.resource?.id,
