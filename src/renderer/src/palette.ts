@@ -7,15 +7,8 @@ import type {
 } from '@shared/types'
 import { remoteCopyText } from '@shared/remoteKey'
 import { shortenHome } from './browseModel'
-import {
-  unreadMarkClass,
-  rowLookups,
-  rowsUnder,
-  sessionTree,
-  shownTitle,
-  workspaceName,
-  workspacePlace
-} from './sessionRows'
+import { unreadMarkClass, rowLookups, rowsUnder, sessionTree, shownTitle } from './sessionRows'
+import { workspaceName, workspacePlace } from '@shared/workspaceName'
 
 export interface PaletteSession {
   kind: 'session'

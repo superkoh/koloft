@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { releaseLock, takeLock } from '../../../../src/plugins/discord/main/instanceLock'
+import { releaseLock, takeLock } from '../../src/core/instanceLock'
 
 const OTHER_PID = 424242
 const BOOT_BEFORE_A_REBOOT_S = 1_000_000
@@ -11,8 +11,8 @@ let dir: string
 let file: string
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-discord-lock-'))
-  file = path.join(dir, 'discord.lock')
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-instance-lock-'))
+  file = path.join(dir, 'one-koloft.lock')
 })
 
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -21,7 +21,7 @@ function bootNow(): number {
   return Math.round(Date.now() / 1000 - os.uptime())
 }
 
-describe('Discord instance lock', () => {
+describe('the lock that lets one Koloft at a time do a job', () => {
   it('only one Koloft per userData holds it while the holder lives, and it frees on release', () => {
     fs.writeFileSync(file, JSON.stringify({ pid: OTHER_PID, boot: bootNow() }))
     expect(takeLock(file, () => true)).toBe(false)

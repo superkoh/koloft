@@ -16,6 +16,7 @@ const PINNED = './assist-one-shot-text'
 const ONE_SHOT_FOLDER_ARG = '--gemini_dir=/fixture/one-shot'
 const SYSTEM = 'You write short titles.\nOne line only.'
 const PROMPT = 'Task:\nfix the login crash\n\nand the logout one'
+const JOBS_THAT_ASK_FOR_NO_TOOLS: AssistRowId[] = ['inbox-feed']
 const ENV_KEYS = ['PIN_ACCOUNT', 'PIN_KEPT']
 
 const envOf = (id: AgentId): NodeJS.ProcessEnv => ({
@@ -128,7 +129,12 @@ async function assistOn(
             done: () => {}
           }
         : null
-  })({ row, system: SYSTEM, prompt: PROMPT })
+  })({
+    row,
+    system: SYSTEM,
+    prompt: PROMPT,
+    ...(JOBS_THAT_ASK_FOR_NO_TOOLS.includes(row) && { noTools: true })
+  })
   return shown(fake.runs(), answer)
 }
 

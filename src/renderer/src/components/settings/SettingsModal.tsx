@@ -138,7 +138,8 @@ export function SettingsModal(): JSX.Element | null {
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
+      // PLATFORM§18
+      if (e.key !== 'Escape' || e.isComposing) return
       if (useStore.getState().update.open) return
       if (useStore.getState().overlay?.open) return
       for (const consume of escConsumers.current) if (consume()) return

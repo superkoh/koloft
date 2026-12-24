@@ -92,6 +92,31 @@ describe('planResume: unbound session whose cwd WAS a claude worktree (§4 left 
     })
   })
 
+  it('rebuilds it on another machine too, where the recorded folder carries the machine’s name', async () => {
+    const repo = formatRemoteKey('devbox', REPO)
+    const tree = formatRemoteKey('devbox', WT)
+    const branchAskedIn: string[] = []
+    const plan = await planResume(
+      row({ cwd: tree, worktree: 'session-tab', host: 'ssh' }),
+      probes({
+        dirExists: (p) => p === repo,
+        branchExists: async (at) => {
+          branchAskedIn.push(at)
+          return false
+        }
+      })
+    )
+    expect(plan).toEqual({
+      action: 'rebuild',
+      worktreeName: 'session-tab',
+      worktreePath: tree,
+      branch: 'worktree-session-tab',
+      baseRef: 'head9876',
+      resumeCwd: tree
+    })
+    expect(branchAskedIn).toEqual([repo])
+  })
+
   it('stays unavailable when the repo can supply no baseline at all', async () => {
     const plan = await planResume(
       inWorktree,
@@ -284,10 +309,15 @@ describe('worktreeHomeRoot', () => {
     expect(worktreeHomeRoot(path.join('/a/b', '.claude', 'worktrees', 'x'))).toBe('/a/b')
   })
 
+  it('names the repo root of a checkout on another machine as a folder of that machine', () => {
+    expect(worktreeHomeRoot(formatRemoteKey('lab', WT))).toBe(formatRemoteKey('lab', REPO))
+  })
+
   it('refuses any path that is not one level under a .claude/worktrees home', () => {
     expect(worktreeHomeRoot('/repo/src/thing')).toBeNull()
     expect(worktreeHomeRoot('/repo/.claude/worktrees/x/nested')).toBeNull()
     expect(worktreeHomeRoot('relative/.claude/worktrees/x')).toBeNull()
+    expect(worktreeHomeRoot(formatRemoteKey('lab', `${WT}/nested`))).toBeNull()
   })
 })
 

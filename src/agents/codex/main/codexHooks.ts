@@ -15,7 +15,7 @@ import {
   SHELL_WROTE_EVENT,
   shellCall
 } from '@agents/kit/main/hookScriptParts'
-import { NOTICE_ENV } from '../../../main/hookFiles'
+import { NOTICE_ENV, NOTICE_SUFFIX } from '../../../main/hookFiles'
 
 const ARMS: ArmBodies = {
   notTheOwnersWords: (flag) => ` sent_by_koloft || ${flag} ;;`,
@@ -49,7 +49,9 @@ const codexReplyLanguageHook = (event: string): string =>
 export const CODEX_REPLY_LANGUAGE_HOOKS = [
   { event: 'UserPromptSubmit', command: codexReplyLanguageHook('prompt') },
   { event: 'PostToolUse', command: codexReplyLanguageHook('tool') },
-  { event: 'Stop', command: codexReplyLanguageHook('stop') }
+  { event: 'Stop', command: codexReplyLanguageHook('stop') },
+  // CODEX§17 CODEX§27
+  { event: 'SessionStart', matcher: 'compact', command: codexReplyLanguageHook('compacted') }
 ]
 
 export const CODEX_SHELL_WROTE_ENV = 'KOLOFT_SHELL_WROTE'
@@ -75,6 +77,7 @@ esac
 said="$${CODEX_SAID_ENV}"
 [ -n "$said" ] || exit 0
 notice="$${NOTICE_ENV}"
+tab_files="\${notice%${NOTICE_SUFFIX}}"
 sent_words="$${CODEX_SENT_WORDS_ENV}"
 ${LANGUAGE_FNS}
 ${REMIND_REPLY_LANGUAGE_FN}
@@ -87,8 +90,19 @@ if [ "$1" = "stop" ]; then
   keep_going_for_the_notice
   exit 0
 fi
+if [ "$1" = "compacted" ]; then
+  conversation_in session_id "$input"
+  rebuilt_from_its_launch "$conversation"
+  tell_the_model SessionStart "$(changed_standing_instructions "$conversation")"
+  exit 0
+fi
 ${QUOTE_PROMPT_FN}
 ${QUOTE_THE_OWNER_OR_FLAG_A_FORGERY}
+conversation_in session_id "$input"
+# CODEX§27
+if has_no_note "$conversation" && [ -n "$(last_note)" ] && ! head -n 1 "$(transcript_of_this_hook)" | grep -qF '"forked_from_id"'; then
+  may_have_begun_under_older_instructions "$conversation"
+fi
 remind_reply_language UserPromptSubmit "$flag"
 exit 0
 `

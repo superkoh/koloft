@@ -15,6 +15,7 @@ import {
   PLAYWRIGHT_CLI_VERSION
 } from '../../src/main/remote/playwrightCli'
 import type { RunResult } from '../../src/main/remote/ssh'
+import { dropPass, letSpeakFor } from '../../src/main/tabPass'
 
 const HOST = 'devbox'
 const PATH_A = 'a'.repeat(32)
@@ -163,6 +164,24 @@ describe("the browser tunnel to a machine: one ssh -R per master, each Claude Co
     expect(m.live).toEqual([{ spec: '0:127.0.0.1:5000', port: 40002 }])
     expect(filesOnMachine()).toEqual({ 'tab1.cdp': onMachinePort(40002, 'tab1') })
     expect(new URL(onMachinePort(40002, 'tab1')).pathname).not.toBe(new URL(beforeTheDrop).pathname)
+  })
+
+  // ADR-0039
+  it('a Codex tab that joined a server an earlier tab started there has its address written under that earlier tab id too, which the commands that server runs name, and both go once the tab ends', async () => {
+    const t = new BrowserTunnels(deps)
+    letSpeakFor('cx-earlier', 'the-servers-pass', 'cx-joined')
+    try {
+      await t.sync(HOST, [tab('tab1'), tab('cx-joined')])
+      expect(filesOnMachine()).toEqual({
+        'tab1.cdp': onMachinePort(40001, 'tab1'),
+        'cx-joined.cdp': onMachinePort(40001, 'cx-joined'),
+        'cx-earlier.cdp': onMachinePort(40001, 'cx-joined')
+      })
+      await t.sync(HOST, [tab('tab1')])
+      expect(filesOnMachine()).toEqual({ 'tab1.cdp': onMachinePort(40001, 'tab1') })
+    } finally {
+      dropPass('cx-joined')
+    }
   })
 
   it('a Claude Code tab opened while the forward is already up is handed its address as a tab on the machine too, so the Mac-file fence covers it', async () => {

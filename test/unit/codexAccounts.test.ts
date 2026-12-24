@@ -606,6 +606,7 @@ describe('pickCodexHome (starting a Codex session)', () => {
       ...over
     })
 
+  const LAST_RAN_ON_BUSY = 'session-last-on-busy'
   const launcher = (...accts: AccountView[]) => {
     const readAccount = vi.fn(async (_home: string) => {
       throw new Error('offline')
@@ -622,7 +623,12 @@ describe('pickCodexHome (starting a Codex session)', () => {
       savedHomeUsageOf: () => undefined,
       usageViews: new Map(),
       viewKey: (name, kind) => `${kind}:${name}`,
-      sessionAccounts: () => undefined,
+      sessionAccounts: () => ({
+        of: (backend, id) =>
+          backend === 'codex' && id === LAST_RAN_ON_BUSY
+            ? { name: 'busy', kind: 'codex-home' }
+            : undefined
+      }),
       codexSharedConfig: () => path.join(dir, 'config.toml'),
       codexSessions: () =>
         ({
@@ -638,6 +644,17 @@ describe('pickCodexHome (starting a Codex session)', () => {
   }
 
   const roundEnds = () => new Promise((resolve) => setImmediate(resolve))
+
+  it('a resumed session goes back to the account it ran on, though another has more room', () => {
+    const { pickCodexHome } = launcher(
+      readJustNow('roomy'),
+      readJustNow('busy', {
+        limits: { windows: [{ minutes: 10080, used: 0.7, resetsAt: 0 }], at: Date.now() }
+      })
+    )
+    expect(pickCodexHome(LAST_RAN_ON_BUSY)?.account).toBe('busy')
+    expect(pickCodexHome()?.account).toBe('roomy')
+  })
 
   it('starting a session reads again an account whose last read failed, even while the usage from the read before it is under 5 minutes old, and leaves an account whose last read worked', () => {
     const { pickCodexHome, readAccount } = launcher(

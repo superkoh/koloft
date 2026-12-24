@@ -2,6 +2,7 @@ import fs from 'fs'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { barePath, formatRemoteKey, isRemoteKey } from '@shared/remoteKey'
+import type { GitOut } from '@core/worktree'
 import type { TreeIo } from '../../../src/main/sessionWorktrees'
 import type { BytesResult } from '../../../src/main/remote/ssh'
 import { localGitOut, localGitRun } from '../../../src/main/host/localHost'
@@ -49,15 +50,18 @@ export const machineHost = {
   keyed: (p: string) => (isRemoteKey(p) ? p : formatRemoteKey(MACHINE, p)),
   dirExists: async (p: string) => fs.existsSync(barePath(p)),
   dirExistsOrThrow: async (p: string) => fs.existsSync(barePath(p)),
-  gitOut: (dir: string, args: string[]) => localGitOut(barePath(dir), args),
+  gitOut: ((dir, args, timeoutMs, onFailure) =>
+    localGitOut(barePath(dir), args, timeoutMs, (stderr) => onFailure?.(stderr, false))) as GitOut,
   gitRun: (dir: string, args: string[]) => localGitRun(barePath(dir), args)
+}
+
+const failedCall = (r: { code: number; stderr: string }): never => {
+  throw Object.assign(new Error(r.stderr), { code: r.code })
 }
 
 export const machineIoThatWantsASignIn: TreeIo = {
   ...machineIo,
-  git: async () => {
-    throw new Error(WANTS_A_SIGN_IN.stderr)
-  },
+  git: async () => failedCall(WANTS_A_SIGN_IN),
   exists: async () => false,
   machine: asking(async () => ({ ...WANTS_A_SIGN_IN, stdout: Buffer.from('') }))
 }
@@ -75,9 +79,7 @@ export function anotherMachineWhoseLinkBreaks() {
     return calls < broken.from || calls >= broken.from + broken.long
   }
   const DID_NOT_CONNECT = { code: 255, stdout: '', stderr: 'ssh: connect refused' }
-  const linkBroke = (): never => {
-    throw new Error(DID_NOT_CONNECT.stderr)
-  }
+  const linkBroke = (): never => failedCall(DID_NOT_CONNECT)
   const machine = asking(async (script, args) =>
     connects() ? shOnMachine(script, args) : { ...DID_NOT_CONNECT, stdout: Buffer.from('') }
   )
@@ -91,7 +93,11 @@ export function anotherMachineWhoseLinkBreaks() {
     ...machineHost,
     dirExists: async (p) => connects() && !foldersLookGone && machineHost.dirExists(p),
     dirExistsOrThrow: async (p) => (connects() ? machineHost.dirExistsOrThrow(p) : linkBroke()),
-    gitOut: async (dir, args) => (connects() ? machineHost.gitOut(dir, args) : null),
+    gitOut: async (dir, args, timeoutMs, onFailure) => {
+      if (connects()) return machineHost.gitOut(dir, args, timeoutMs, onFailure)
+      onFailure?.(DID_NOT_CONNECT.stderr, true)
+      return null
+    },
     gitRun: async (dir, args) => (connects() ? machineHost.gitRun(dir, args) : DID_NOT_CONNECT)
   }
   return {
@@ -99,6 +105,7 @@ export function anotherMachineWhoseLinkBreaks() {
     host,
     machine,
     lookAsIfFoldersWereGone: () => void (foldersLookGone = true),
+    callsMadeSoFar: () => calls,
     async inEveryStretchOfCallsThatFails(
       whileItIsBroken: () => Promise<unknown>,
       onceItIsBack: () => Promise<void>
