@@ -45,17 +45,25 @@ function realGitPath(env: E2EEnv): string {
   return execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
 }
 
+const GIT_OPTIONS_WITH_A_SEPARATE_VALUE = ['-C', '-c']
+
+function subcommandIndex(argv: string[]): number {
+  let at = 0
+  while (argv[at]?.startsWith('-'))
+    at += GIT_OPTIONS_WITH_A_SEPARATE_VALUE.includes(argv[at]) ? 2 : 1
+  return at
+}
+
 export function parseGitSpawns(text: string): GitSpawn[] {
   return text
     .split('\n')
     .filter(Boolean)
     .map((line) => {
       const argv = line.split('\t')
-      const dashC = argv[0] === '-C'
       return {
         argv,
-        root: dashC ? (argv[1] ?? null) : null,
-        subcommand: dashC ? (argv[2] ?? null) : (argv.find((a) => !a.startsWith('-')) ?? null)
+        root: argv[0] === '-C' ? (argv[1] ?? null) : null,
+        subcommand: argv[subcommandIndex(argv)] ?? null
       }
     })
 }
@@ -82,8 +90,9 @@ export function countGitSpawns(env: E2EEnv, filter: GitSpawnFilter = {}): number
 }
 
 export function isAggregateDiff(argv: string[]): boolean {
-  if (argv[0] !== '-C' || argv[2] !== 'diff') return false
-  const rest = argv.slice(3)
+  const at = subcommandIndex(argv)
+  if (argv[0] !== '-C' || argv[at] !== 'diff') return false
+  const rest = argv.slice(at + 1).filter((a) => !/^--(src|dst)-prefix=/.test(a))
   return rest.length === 2 && !rest[0].startsWith('-') && rest[1] === '--'
 }
 
@@ -148,13 +157,15 @@ export function installStallingGit(
   env: E2EEnv,
   stall: { root: string; subcommand: string; verb?: string; lastArg?: string; ms: number }
 ): string {
-  const verbTest = stall.verb ? ` && [ "$4" = "${stall.verb}" ]` : ''
+  const verbTest = stall.verb ? ` && [ "\${argv[at+1]}" = "${stall.verb}" ]` : ''
   const lastArgTest = stall.lastArg ? ` && [ "\${@: -1}" = "${stall.lastArg}" ]` : ''
   return installGitThatFirst(
     env,
     'git-stall-done',
     (_real, marker) =>
-      `if [ "$1" = "-C" ] && [ "$2" = "${stall.root}" ] && [ "$3" = "${stall.subcommand}" ]${verbTest}${lastArgTest}; then\n` +
+      `argv=("$@"); at=2\n` +
+      `while [ "\${argv[at]}" = "-c" ]; do at=$((at + 2)); done\n` +
+      `if [ "$1" = "-C" ] && [ "$2" = "${stall.root}" ] && [ "\${argv[at]}" = "${stall.subcommand}" ]${verbTest}${lastArgTest}; then\n` +
       `  sleep ${stall.ms / 1000}\n` +
       `  : > "${marker}"\n` +
       `fi\n`
