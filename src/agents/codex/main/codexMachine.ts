@@ -115,7 +115,9 @@ if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
   say "this machine's AppArmor blocks the sandbox Codex runs commands in (kernel.apparmor_restrict_unprivileged_userns = 1 and no AppArmor profile for /usr/bin/bwrap), so each command Codex runs there fails with \\"bwrap: loopback\\". To fix it, load an AppArmor profile that allows userns for /usr/bin/bwrap on the machine (needs root), then start the session again."
 fi
 ${INSTALL_GH}
-${installNode('Codex', 'Codex cannot be installed on this machine')}
+without_node="Codex cannot be installed on this machine"
+codex_ok && without_node="a Codex session here ends when Koloft quits"
+${installNode('Codex', '$without_node')}
 codex_ok && exit 0
 have npm || { say "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"; exit 4; }
 say "installing Codex $want on this machine (once per Codex version)"

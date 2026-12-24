@@ -326,6 +326,8 @@ if ! have gh && ! failed_lately "$gh_failed" && have_a_fetcher gh "sessions on t
     say "gh could not be installed: sessions on this machine have no gh (Koloft tries again in a day)"
   }
 fi
+without_node="Codex cannot be installed on this machine"
+codex_ok && without_node="a Codex session here ends when Koloft quits"
 NODE_VERSION=22.12.0
 node_ok() {
   have node || return 1
@@ -354,10 +356,10 @@ install_node() {
 }
 node_runs() { "$HOME/.koloft/node/bin/node" -v >/dev/null 2>&1; }
 no_build_runs="$HOME/.koloft/node-$NODE_VERSION.no-build-runs"
-if ! node_ok && [ ! -f "$no_build_runs" ] && have_a_fetcher node "Codex cannot be installed on this machine"; then
+if ! node_ok && [ ! -f "$no_build_runs" ] && have_a_fetcher node "$without_node"; then
   say "installing node $NODE_VERSION for Codex (about 30 MB, once)"
   if ! node_platform || ! install_node "https://nodejs.org/dist/v$NODE_VERSION" "node-v$NODE_VERSION-$os-$arch"; then
-    rm -rf "$HOME/.koloft/node.tmp.$$"; say "node could not be installed: Codex cannot be installed on this machine"
+    rm -rf "$HOME/.koloft/node.tmp.$$"; say "node could not be installed: $without_node"
   elif node_runs; then
     :
   elif [ "$os-$arch" = linux-x64 ] \
@@ -367,7 +369,7 @@ if ! node_ok && [ ! -f "$no_build_runs" ] && have_a_fetcher node "Codex cannot b
     :
   else
     rm -rf "$HOME/.koloft/node" "$HOME/.koloft/node.tmp.$$"; : > "$no_build_runs"
-    say "node $NODE_VERSION does not run on this machine (its C library is too old): Codex cannot be installed on this machine"
+    say "node $NODE_VERSION does not run on this machine (its C library is too old): $without_node"
   fi
 fi
 codex_ok && exit 0

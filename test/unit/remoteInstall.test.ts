@@ -595,6 +595,31 @@ describe('ensure-codex.sh on a machine without rsync, which carries every koloft
 })
 
 // CODEX§16
+describe('ensure-codex.sh on a machine that has the right Codex, but no node and nothing to download it with', () => {
+  it.each([
+    { where: 'sudo wants a password', without: ['node', 'curl'] },
+    { where: 'there is no sudo', without: ['node', 'curl', 'sudo'] }
+  ])(
+    'where $where, the Codex session starts all the same, asking for no password and installing no Codex, and one line in its tab says why node is not there',
+    ({ without }) => {
+      const m = machine(ENSURE_CODEX_SH)
+      complete(m)
+      takeAway(m, ...without)
+      m.give('id', NOT_ROOT)
+      m.give('codex', 'echo codex-cli 1.2.3')
+      const res = m.run('1.2.3')
+      expect(res.status).toBe(0)
+      const said = res.stdout.split('\n').filter(Boolean)
+      expect(said).toHaveLength(1)
+      expect(said[0]).toMatch(/no curl or wget.*node/)
+      expect(said[0]).not.toMatch(/password/i)
+      expect(m.calls('sudo').filter((call) => call !== '-n true')).toEqual([])
+      expect(m.calls('apt-get')).toEqual([])
+    }
+  )
+})
+
+// CODEX§16
 describe('ensure-codex.sh on a machine with no bash, no CA certificates, and nothing to download Codex with', () => {
   const CERTIFICATES = 'etc/ssl/certs/ca-certificates.crt'
   const ALL_CODEX_CANNOT_DO_WITHOUT = 'install -y bash ca-certificates curl'
