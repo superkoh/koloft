@@ -32,7 +32,7 @@ export const EVERY_TAB_KIND_BUT_LOCAL_CLAUDE: TabKind[] = [
 export const kindName = (kind: TabKind): string =>
   `${kind.remote ? 'remote' : 'local'} ${BACKEND_LABEL[kind.backend]}`
 
-function onTheMachine(backend: Exclude<BackendId, 'claude'>) {
+export function onTheMachine(backend: Exclude<BackendId, 'claude'>) {
   return OTHER_AGENTS_ON_THE_MACHINE.find((a) => a.label === BACKEND_LABEL[backend])!
 }
 

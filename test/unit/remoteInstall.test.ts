@@ -27,6 +27,7 @@ import { AGY_VERSION_FILE, MIN_AGY_VERSION } from '../../src/agents/agy/main/agy
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import { envOutsideATab } from './helpers/envOutsideATab'
+import { gitIn } from './helpers/halfMadeWorktree'
 import { ENSURE_CODEX_SH } from '../../src/agents/codex/main/codexMachine'
 import { machineTmpFrom, type MachineTmp } from '../../src/agents/claude/main/machineTmp'
 import {
@@ -876,6 +877,25 @@ describe('the heartbeat question', () => {
       worktrees: [],
       real: fs.realpathSync(plain)
     })
+  })
+
+  // PLATFORM§30
+  it('marks a worktree whose folder was deleted while git holds it locked as gone, and not a locked one that is there', () => {
+    const home = path.join(dir, 'locked trees')
+    fs.mkdirSync(home)
+    gitIn(home, 'init', '-q', '-b', 'main')
+    gitIn(home, 'commit', '-q', '--allow-empty', '-m', 'one')
+    for (const name of ['killed', 'running']) {
+      gitIn(home, 'worktree', 'add', '-q', '-b', `worktree-${name}`, `trees/${name}`)
+      gitIn(home, 'worktree', 'lock', `trees/${name}`)
+    }
+    fs.rmSync(path.join(home, 'trees', 'killed'), { recursive: true })
+    const real = fs.realpathSync(home)
+    expect(ask([home]).git.get(home)?.worktrees).toEqual([
+      { dir: real, branch: 'main' },
+      { dir: path.join(real, 'trees', 'killed'), branch: 'worktree-killed', gone: true },
+      { dir: path.join(real, 'trees', 'running'), branch: 'worktree-running' }
+    ])
   })
 
   // CC§2

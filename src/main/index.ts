@@ -344,7 +344,7 @@ import type {
   HostId,
   WorkspaceAddResult
 } from '@shared/types'
-import { copyWorktreeIncludes, isAHalfMadeWorktree } from './sessionWorktrees'
+import { copyWorktreeIncludes, isAHalfMadeWorktree, reopenLeftWorktree } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
 import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
@@ -415,6 +415,7 @@ import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
 import { removeUntouchedWorktreeWith } from './untouchedWorktreeRemoval'
 import {
+  holdingTheFolder,
   preparedKeyOf,
   removingTheWorktree,
   type WorktreesBeingPrepared
@@ -635,18 +636,42 @@ backendHooks.worktreeRootOf = async (workspace) => {
   const first = (await host.gitOut(workspace, ['worktree', 'list', '--porcelain']))?.split('\n')[0]
   return first?.startsWith('worktree ') ? host.keyed(first.slice('worktree '.length)) : workspace
 }
+const worktreeHeld = (tree: string): boolean =>
+  sessionBackends.worktreeRecords.recorded(tree) || worktreesBeingPrepared.has(preparedKeyOf(tree))
 backendHooks.worktreeNameTakenAt = (root, name) =>
   worktreeNameTaken(
     {
       git: hostGitOut,
-      held: (tree) =>
-        sessionBackends.worktreeRecords.recorded(tree) ||
-        worktreesBeingPrepared.has(preparedKeyOf(tree)),
+      held: worktreeHeld,
       dirExists: (dir) => hosts.of(dir).dirExists(dir)
     },
     root,
     name
   )
+const reopenedThisRun = new Map<string, string>()
+backendHooks.reopenLeftWorktree = async (root, name) => {
+  const asked = `${worktreeHomeOf(root)}/${name}`
+  const dirExists = (dir: string): Promise<boolean> => hosts.of(dir).dirExistsOrThrow(dir)
+  const before = reopenedThisRun.get(asked)
+  if (before && (await dirExists(before))) return before
+  if (worktreeHeld(asked)) return undefined
+  const reopened = await holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(asked), () =>
+    reopenLeftWorktree(
+      { git: hostGitOut, dirExists, held: worktreeHeld },
+      root,
+      name,
+      hosts.machineOf(root)
+    )
+  )
+  if (!reopened) return undefined
+  const { tree, branch } = reopened
+  reopenedThisRun.set(asked, tree)
+  sendToRenderer(
+    CH.toast.show,
+    `Worktree ${path.posix.basename(tree)} is back on its old branch ${branch}`
+  )
+  return tree
+}
 function allSessions(): SessionInfo[] {
   return sessionBackends.list()
 }

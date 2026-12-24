@@ -25,7 +25,7 @@ import {
 } from './worktreeRecords'
 import { identityOf, notLoadedLine, sourceOf, SESSION_BACKENDS } from '@shared/sessionBackend'
 import { hostOf } from '@shared/remoteKey'
-import { firstFreeName } from '@shared/worktreeName'
+import { firstFreeName, isValidWorktreeName } from '@shared/worktreeName'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import type { TabEnded } from '../moment'
 import type { TranscriptPlaces } from '../transcriptPlaces'
@@ -186,6 +186,8 @@ export class SessionBackends {
   turnedOff: (backend: BackendId) => string | null = () => null
   worktreeRootOf: (workspace: string) => Promise<string> = async (workspace) => workspace
   worktreeNameTakenAt: (root: string, name: string) => Promise<boolean> = async () => false
+  reopenLeftWorktree: (root: string, name: string) => Promise<string | undefined> = async () =>
+    undefined
   private worktreesStarting = new Set<{ root: string; name: string; tabId?: string }>()
   readonly rows: RowsOfEveryAgent = rowsOfEveryAgent(() =>
     this.builtInListOrder().map((backend) => ({ id: backend.id, rows: backend }))
@@ -636,7 +638,16 @@ export class SessionBackends {
     const starting: { root: string; name: string; tabId?: string } = { root, name }
     this.worktreesStarting.add(starting)
     try {
-      const made = await backend.create({ ...options, worktree: name })
+      const typedByThePerson = !options.anyFreeWorktreeName && !options.scheduled
+      const reopened =
+        typedByThePerson && isValidWorktreeName(name)
+          ? await this.reopenLeftWorktree(root, name)
+          : undefined
+      const made = await backend.create(
+        reopened
+          ? { ...options, cwd: reopened, worktree: undefined, trustFolder: true }
+          : { ...options, worktree: name }
+      )
       if (made.ok) starting.tabId = made.id
       return made.ok && name !== wished ? { ...made, worktree: name } : made
     } finally {
