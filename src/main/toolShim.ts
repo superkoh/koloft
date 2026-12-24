@@ -42,7 +42,8 @@ export function startToolShim(
   const token = ownedByThisRun(randomUUID())
   const koloftPidFile = fileNamingTheKoloftThatRuns()
   const shim =
-    opts.takesBack ?? writeOpenShim(deps.openShimRoot, token, opts.userZdotdir, koloftPidFile)
+    opts.takesBack ??
+    writeOpenShim(deps.openShimRoot, token, opts.userZdotdir, opts.userBashEnv, koloftPidFile)
   try {
     if (opts.takesBack) onlyOursAfterKoloftWasGone(shim.requestDir)
     else linkShippedTools(shim.shimDir, deps)
