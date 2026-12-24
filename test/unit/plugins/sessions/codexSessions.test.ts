@@ -36,6 +36,7 @@ import {
   stopCodexServerCmd,
   stopCodexServerNobodyKeepsCmd,
   sweepCodexServersCmd,
+  THE_SERVER_STILL_RUNS_EXIT,
   type MachineLogin,
   type ServerStartedAgain
 } from '../../../../src/agents/codex/main/codexMachine'
@@ -913,6 +914,18 @@ describe('CodexSessions', () => {
       id: codexSessionKey(A),
       cwd: repo
     })
+  })
+
+  it('names a tab as one of its workspace, and of no other, while it starts and once its session is bound, until it is being stopped', async () => {
+    const first = await sessions.launch({ kind: 'codex', cwd: repo })
+    const second = await sessions.launch({ kind: 'codex', cwd: repo })
+    expect(sessions.tabsIn(repo)).toEqual([first.id, second.id])
+    expect(sessions.tabsIn(other)).toEqual([])
+    bind()
+    expect(sessions.tabsIn(repo)).toEqual([first.id, second.id])
+    const stopping = [sessions.stop(first.id), sessions.stop(second.id)]
+    expect(sessions.tabsIn(repo)).toEqual([])
+    await Promise.all(stopping)
   })
 
   it('waits for confirmed stop before clearing a run and retains membership on stop failure', async () => {
@@ -2919,7 +2932,7 @@ describe('CodexSessions', () => {
           item: { type: 'userMessage', id: 'u1', clientId, content: [] }
         }
       })
-      onServerReplaced!()
+      onServerReplaced!('cut off')
       bind(0, A, repo, 2, 'thread/resume')
       await vi.waitFor(() => expect(queue.waiting.map((m) => m.input[0].text)).toEqual([PASSED_ON]))
       await send(WRITTEN[0], true)
@@ -3138,7 +3151,7 @@ describe('CodexSessions', () => {
         const script = fs.readFileSync(scriptFile, 'utf8')
         fs.rmSync(scriptFile)
         const from = script.search(/^cd .* \|\| exit 3$/m)
-        const to = script.indexOf('\nrm -f "$S".*', from)
+        const to = script.indexOf('\nif [ "$2" = again ]; then', from)
         expect(from).toBeGreaterThanOrEqual(0)
         expect(to).toBeGreaterThan(from)
         const machineHome = fs.mkdtempSync(path.join(directory, 'machine-codex-home-'))
@@ -4249,6 +4262,7 @@ describe('a remote Codex tab closed while its ssh link is down', () => {
   async function closeTab(index: number): Promise<void> {
     const upstream = transports[index].options.upstream!(
       () => {},
+      () => {},
       () => {}
     )
     transports[index].stop.mockImplementation(() => upstream.stop())
@@ -5204,7 +5218,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
   let ran: string[]
   let fedIn: Map<string, string>
   let timeoutsOf: Map<string, number | undefined>
-  let answersOf: Map<string, number | null>
+  let answersOf: Map<string, { code: number | null; stdout?: string; stderr?: string }>
   let remoteRepo: string
   let stillRunningAs: string
   let sweepLeavesThere: string[]
@@ -5271,7 +5285,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
               }
             if (cmd === serverOfThreadCmd('test', A) || cmd === serverOfThreadCmd('test', B))
               return { code: 0, stdout: stillRunningAs }
-            return { code: answersOf.has(cmd) ? answersOf.get(cmd)! : 0 }
+            return answersOf.get(cmd) ?? { code: 0 }
           }
         })
     }
@@ -5306,6 +5320,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
   const wireStops = (): void => {
     for (const t of transports) {
       const upstream = t.options.upstream!(
+        () => {},
         () => {},
         () => {}
       )
@@ -5508,6 +5523,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     mocks.create.mockImplementationOnce(async (options: CodexTransportOptions) => {
       const upstream = options.upstream!(
         () => {},
+        () => {},
         () => {}
       )
       joining.resolve()
@@ -5538,6 +5554,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
       get: (id: string) => ({ id, alive: true, outlivesKoloft: id === here.id })
     })
     const upstream = transports[0].options.upstream!(
+      () => {},
       () => {},
       () => {}
     )
@@ -5686,12 +5703,13 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     (
       transports[transport].options.upstream!(
         () => {},
+        () => {},
         () => {}
       ) as unknown as { o: { startServerAgain(): Promise<ServerStartedAgain> } }
     ).o.startServerAgain()
 
   // ADR-0039 ADR-0052
-  it('starts the server of an open tab again by running its tab script on the machine, handing it the tab pass on stdin and never in the command, given as long as a first Codex install there is, and says whether that start worked, failed, or never reached the machine', async () => {
+  it('starts the server of an open tab again by running its tab script on the machine, handing it the tab pass on stdin and never in the command, given as long as a first Codex install there is, and says whether that start worked, failed and with what words of the script there rather than a stray warning of the shell, or never reached the machine', async () => {
     const launched = await sessions.launch({ kind: 'codex', cwd: remoteRepo })
     bind(0, A, repo)
     const again = startTheTabServerAgainCmd(launched.id)
@@ -5704,10 +5722,11 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     expect(firstInstall?.[1]).toBeGreaterThan(0)
     expect(timeoutsOf.get(again)).toBe(firstInstall?.[1])
 
-    answersOf.set(again, 1)
-    expect(await startsAgain()).toBe('failed')
+    const stderr = 'bash: warning: setlocale: LC_ALL: cannot change locale\n'
+    answersOf.set(again, { code: 5, stdout: 'starting\ndisk is full\n', stderr })
+    expect(await startsAgain()).toEqual({ failed: 'starting\ndisk is full' })
     for (const linkBroke of [SSH_LINK_BROKE_EXIT, null]) {
-      answersOf.set(again, linkBroke)
+      answersOf.set(again, { code: linkBroke })
       expect(await startsAgain()).toBe('machine-unreached')
     }
   })
@@ -5718,9 +5737,14 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     const launched = await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
     bind(0, A, repo, 1, 'thread/resume')
     expect(attachedToAnAgentThatKeptRunning(launched.id)).toBe(true)
-    answersOf.set(startTheTabServerAgainCmd(launched.id), SSH_LINK_BROKE_EXIT)
-    expect(await startsAgain()).toBe('machine-unreached')
-    expect(attachedToAnAgentThatKeptRunning(launched.id)).toBe(true)
+    for (const [code, said] of [
+      [SSH_LINK_BROKE_EXIT, 'machine-unreached'],
+      [THE_SERVER_STILL_RUNS_EXIT, 'still-runs']
+    ] as const) {
+      answersOf.set(startTheTabServerAgainCmd(launched.id), { code })
+      expect(await startsAgain()).toBe(said)
+      expect(attachedToAnAgentThatKeptRunning(launched.id)).toBe(true)
+    }
     answersOf.delete(startTheTabServerAgainCmd(launched.id))
     expect(await startsAgain()).toBe('started')
     expect(attachedToAnAgentThatKeptRunning(launched.id)).toBe(false)

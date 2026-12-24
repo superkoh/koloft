@@ -122,7 +122,7 @@ describe('CodexObservation: messages Koloft queued', () => {
     f.server('turn/started', { turn: { id: 't3' } })
     f.server('item/started', { ...userMessage('koloft-cut'), turnId: 't3' })
     expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
-    f.observer.serverReplaced()
+    f.observer.serverReplaced('cut off')
     expect(f.observer.takeQueuedCutOffByAReplacedServer().map((cut) => cut.text)).toEqual([
       'the report'
     ])
@@ -137,9 +137,25 @@ describe('CodexObservation: messages Koloft queued', () => {
     f.observer.queuedMessage('koloft-again', 'the report', true)
     f.server('turn/started', { turn: { id: 't1' } })
     f.server('item/started', { ...userMessage('koloft-again'), turnId: 't1' })
-    f.observer.serverReplaced()
+    f.observer.serverReplaced('cut off')
     expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([
       expect.objectContaining({ text: 'the report', sentAgain: true })
+    ])
+  })
+
+  // CODEX§34
+  it('of two messages whose turns were never seen to end, only the one that started the turn the app-server died in is handed back, as the turn before it was over by then', () => {
+    const f = fixture()
+    f.bind()
+    f.observer.queuedMessage('koloft-over', 'the first report')
+    f.observer.queuedMessage('koloft-cut', 'the second report')
+    f.server('turn/started', { turn: { id: 't1' } })
+    f.server('item/started', { ...userMessage('koloft-over'), turnId: 't1' })
+    f.server('turn/started', { turn: { id: 't2' } })
+    f.server('item/started', { ...userMessage('koloft-cut'), turnId: 't2' })
+    f.observer.serverReplaced('cut off')
+    expect(f.observer.takeQueuedCutOffByAReplacedServer().map((cut) => cut.text)).toEqual([
+      'the second report'
     ])
   })
 
@@ -150,9 +166,40 @@ describe('CodexObservation: messages Koloft queued', () => {
     f.observer.queuedMessage('koloft-cut', 'the report')
     f.server('turn/started', { turn: { id: 't1' } })
     f.server('item/started', { ...userMessage('koloft-cut'), turnId: 't1' })
-    f.observer.serverReplaced()
+    f.observer.serverReplaced('cut off')
     f.bind(B, 2)
     expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
+  })
+})
+
+// CODEX§34
+describe('CodexObservation: an app-server replaced under a tab with no turn running', () => {
+  const taken = (f: ReturnType<typeof fixture>) => {
+    f.observer.queuedMessage('koloft-a', 'the report')
+    f.server('turn/started', { turn: { id: 't1' } })
+    f.server('item/started', {
+      item: { type: 'userMessage', id: 'u1', clientId: 'koloft-a', content: [] },
+      turnId: 't1'
+    })
+  }
+
+  it('does not have a message the new server is working on sent a second time', () => {
+    const f = fixture()
+    f.bind()
+    f.observer.serverReplaced('none')
+    taken(f)
+    expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
+  })
+
+  it('still has the message sent again that an earlier server was working on when it died', () => {
+    const f = fixture()
+    f.bind()
+    taken(f)
+    f.observer.serverReplaced('cut off')
+    f.observer.serverReplaced('none')
+    expect(f.observer.takeQueuedCutOffByAReplacedServer().map((cut) => cut.text)).toEqual([
+      'the report'
+    ])
   })
 })
 
@@ -186,9 +233,44 @@ describe('CodexObservation: a TUI that reconnects', () => {
     f.bind()
     f.server('turn/started', { turn: { id: 't1' } })
     expect(f.status()).toBe('working')
-    f.observer.serverReplaced()
+    f.observer.serverReplaced('cut off')
     expect(f.status()).toBe('waiting')
   })
+
+  it.each([
+    [
+      'an approval',
+      'waitingOnApproval',
+      'item/commandExecution/requestApproval',
+      { command: 'npm test' }
+    ],
+    [
+      'an answer',
+      'waitingOnUserInput',
+      'item/tool/requestUserInput',
+      { questions: [{ id: 'colour', question: 'Which?', options: [{ label: 'Red' }] }] }
+    ]
+  ])(
+    'once a new app-server took over from one lost while the line to its machine was broken, %s the old one waited for is no longer asked, and the row ends rather than asks again when the screen is back on the idle thread',
+    (_what, flag, method, params) => {
+      const f = fixture()
+      f.bind()
+      f.server('turn/started', { turn: { id: 't1' } })
+      f.server(method, params, 7)
+      f.server('thread/status/changed', { status: { type: 'active', activeFlags: [flag] } })
+      expect(f.status()).toBe('approval')
+      expect(f.observer.asksStill('7')).toBe(true)
+
+      f.observer.serverReplaced('may have ended')
+      expect(f.observer.asksStill('7')).toBe(false)
+      expect(f.observer.openApproval()).toBeUndefined()
+      expect(f.observer.openQuestion()).toBeUndefined()
+      expect(f.status()).toBe('working')
+
+      f.bind(A, 2, 'thread/resume')
+      expect(f.status()).toBe('waiting')
+    }
+  )
 })
 
 // CODEX§21
@@ -346,9 +428,20 @@ describe('CodexObservation: a conversation the tab moved away from while it work
 
     f.bind(CHILD, 3)
     expect(f.observer.holds(B)).toBe(true)
-    f.observer.serverReplaced()
+    f.observer.serverReplaced('none')
     expect([B, CHILD].map((id) => f.observer.holds(id))).toEqual([false, true])
   })
+
+  // CODEX§34
+  it.each(['none', 'cut off', 'may have ended'] as const)(
+    'left at work is told as gone and no longer held once its server is replaced, when what is said of the turn on screen is “%s”',
+    (itsTurn) => {
+      const f = leftWorking()
+      f.observer.serverReplaced(itsTurn)
+      expect(newsOf(f).at(-1)).toEqual([A, { turn: 'gone' }])
+      expect(f.observer.holds(A)).toBe(false)
+    }
+  )
 })
 
 describe('CodexObservation', () => {
@@ -2109,6 +2202,29 @@ describe('CodexObservation: a turn on a machine that ended while Koloft was clos
     f.server('turn/completed', { turn: { id: 'later', status: 'completed' } })
     expect(f.status()).toBe('waiting')
     expect(f.turnDone()).toBe(doneBefore + 1)
+  })
+
+  // CODEX§34
+  it('a turn that may have ended while the line to its machine was broken, before its server was replaced, keeps the tab working until the screen is back on an idle thread and is told then, and the message from Koloft that started it is never sent again, not even once a later server is cut off', async () => {
+    const m = machineFor(sessionStore())
+    m.holds([leftRunning('completed')])
+    const f = m.start()
+    f.bind()
+    f.observer.queuedMessage('koloft-a', 'check the logs')
+    f.server('turn/started', { turn: { id: 'left' } })
+    f.server('item/started', {
+      item: { type: 'userMessage', id: 'u1', clientId: 'koloft-a', content: [] },
+      turnId: 'left'
+    })
+    f.observer.serverReplaced('may have ended')
+    expect(f.status()).toBe('working')
+    f.bind(A, 2, 'thread/resume')
+    expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
+    await settled()
+    expect(told(f).map((turn) => turn.said)).toEqual([[['owner', 'check the logs']]])
+    expect(f.status()).toBe('waiting')
+    f.observer.serverReplaced('cut off')
+    expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
   })
 
   it('with two turns live, the one still working after the other ended is the one told after the quit', async () => {

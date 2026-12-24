@@ -34,6 +34,7 @@ if [ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null; then
 h="$HOME/.koloft/hook-sessions/$(cat "$S.started-by" 2>/dev/null)"; [ -f "$h.launched" ] && printf '%s' 'c85bb58c14205ee8798b8b8c2b4e18f959fe868c88042838add49bae37429170
 Your standing instructions from Koloft and the owner changed since this conversation began. The text below replaces every part of them that starts with \"You are running inside Koloft\", \"Written by the owner\" or \"Connectors assigned to this workspace\". A task Koloft started you for, and how to send its result back, still hold. Follow the new text from this reply on, also where your earlier replies did otherwise.\n\n<Koloft'\''s \"prompt\" for codex>\n\n
 ' > "$h.standing.$$" && mv -f "$h.standing.$$" "$h.standing"
+[ "$2" = again ] && exit 7
 exit 0
 fi
 sh "$M/ensure-codex.sh" '999.0.0' || exit $?
@@ -51,8 +52,13 @@ if [ -f "$o/config.toml" ] && [ -w "$o/config.toml" ] && [ -w "$o" ] && [ ! -L "
   if [ -L "$m" ]; then
     rm -f "$m"
   elif [ -f "$m" ]; then
-    if awk 'FILENAME == ARGV[1] { t = $0; gsub(/^[ \t]+|[ \t\r]+$/, "", t); have[t] = 1; next }
-{ t = $0; gsub(/^[ \t]+|[ \t\r]+$/, "", t) }
+    if awk 'function without_header_comment(t) {
+  gsub(/^[ \t]+|[ \t\r]+$/, "", t)
+  if (match(t, /^\[("([^"\\]|\\.)*"|\047[^\047]*\047|[A-Za-z0-9_. \t-])*\]/) && substr(t, RLENGTH + 1) ~ /^[ \t]*#/) return substr(t, 1, RLENGTH)
+  return t
+}
+{ t = without_header_comment($0) }
+FILENAME == ARGV[1] { have[t] = 1; next }
 t ~ /^\[/ { keep = t ~ /^\[projects\./ && !(t in have); if (keep) have[t] = 1 }
 keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { echo; cat "$m.projects"; } >> "$o/config.toml"; }; then
       mv "$m" "$k/config.toml.before-shared"
@@ -65,8 +71,21 @@ keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { ech
 fi
 rm -f "$H/rules/koloft-browser.rules"
 mkdir -p "$H/skills"; { diff -r "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft-docs.new-$$" && cp -R "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs.new-$$" && rm -rf "$H/skills/koloft-docs" && mv "$H/skills/koloft-docs.new-$$" "$H/skills/koloft-docs"; }; }; { diff -r "$M/agent-plugin/skills/koloft" "$H/skills/koloft" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft.new-$$" && cp -R "$M/agent-plugin/skills/koloft" "$H/skills/koloft.new-$$" && rm -rf "$H/skills/koloft" && mv "$H/skills/koloft.new-$$" "$H/skills/koloft"; }; }
+also_in_agents() { [ -e "$HOME/.agents/skills/$1" ]; }
+for f in "$H/skills"/*; do
+  [ -L "$f" ] && { [ ! -e "$f" ] || also_in_agents "${f##*/}"; } && rm -f "$f"
+done
+for f in "$HOME/.codex/skills"/*; do
+  n="${f##*/}"
+  case "$n" in koloft | koloft-docs) continue ;; esac
+  [ -d "$f" ] && ! also_in_agents "$n" && [ ! -e "$H/skills/$n" ] && ln -sn "$f" "$H/skills/$n" 2>/dev/null
+done
 cd '/home/me/proj' || exit 3
-rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
+if [ "$2" = again ]; then
+  rm -f "$S.sock" "$S.pid" "$S.log" "$S.keeper" "$S.thread" "$S.started-by"
+else
+  rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
+fi
 mkdir -p "$HOME/.koloft/hook-sessions"
 printf '%s' 'c85bb58c14205ee8798b8b8c2b4e18f959fe868c88042838add49bae37429170
 
@@ -198,46 +217,69 @@ apt_update() {
   apt_updated=1
   eval "$1 apt-get update"
 }
+installs_with_no_question() { [ "$pm" = brew ] || [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; }
 install_pkg() {
-  if [ -z "$pm" ]; then say "no package manager found; please install $1 yourself"; return 1; fi
+  names="$(printf %s "$1" | sed 's/ / and /g')"
+  case "$1" in *" "*) are=are ;; *) are=is ;; esac
+  if [ -z "$pm" ]; then say "no package manager found; please install $names yourself"; return 1; fi
   case "$pm" in
     brew) cmd="brew install $1" ;;
     apt-get) cmd="apt-get install -y $1" ;;
     dnf|yum) cmd="$pm install -y $1" ;;
     apk) cmd="apk add $1" ;;
   esac
-  if [ "$pm" = brew ] || [ "$(id -u)" = 0 ]; then
-    say "installing $1 ($pm)"
-    apt_update ""
-    DEBIAN_FRONTEND=noninteractive $cmd
+  if installs_with_no_question; then
+    as_root="sudo -n"
+    if [ "$pm" = brew ] || [ "$(id -u)" = 0 ]; then as_root=; fi
+    say "installing $names (${as_root:+sudo }$pm)"
+    apt_update "$as_root"
+    $as_root env DEBIAN_FRONTEND=noninteractive $cmd
     return $?
   fi
-  if sudo -n true >/dev/null 2>&1; then
-    say "installing $1 (sudo $pm)"
-    apt_update "sudo -n"
-    sudo -n env DEBIAN_FRONTEND=noninteractive $cmd
-    return $?
+  if ! have sudo; then
+    say "$names $are missing, and this machine has no sudo to install with. Run this on the machine as root, then start the session again:"
+    [ "$pm" = apt-get ] && cmd="apt-get update && $cmd"
+    printf '  %s\n' "$cmd"
+    return 1
   fi
-  say "installing $1 needs this machine's sudo password — type it below (sudo allows three tries)"
+  say "installing $names needs this machine's sudo password — type it below (sudo allows three tries)"
   sudo_p="sudo -p '[Koloft] sudo password for %u: '"
   apt_update "$sudo_p"
   if eval "$sudo_p env DEBIAN_FRONTEND=noninteractive $cmd"; then return 0; fi
-  say "$1 is missing and installing it needs your password. Run this on the machine, then start the session again:"
+  say "$names $are missing, and installing needs your password. Run this on the machine, then start the session again:"
   printf '  sudo %s\n' "$cmd"
   return 1
 }
-have bash || install_pkg bash || exit 4
+failed_lately() { [ -n "$(find "$1" -mmin -1440 2>/dev/null)" ]; }
+have_a_fetcher() {
+  have curl || have wget && return 0
+  curl_failed="$HOME/.koloft/curl.failed"
+  if ! failed_lately "$curl_failed" && installs_with_no_question; then
+    install_pkg curl && return 0
+    : > "$curl_failed"
+  fi
+  say "no curl or wget on this machine to download $1 with: $2"
+  return 1
+}
 ca_ok() {
   for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem /etc/ssl/ca-bundle.pem; do [ -s "$f" ] && return 0; done
   return 1
 }
-if ! ca_ok; then
-  install_pkg ca-certificates && ca_ok || {
+codex_ok() { [ "$(codex --version 2>/dev/null)" = "codex-cli $want" ]; }
+needed=
+have bash || needed=bash
+ca_ok || needed="${needed:+$needed }ca-certificates"
+have curl || have wget || have npm || codex_ok || needed="${needed:+$needed }curl"
+if [ -n "$needed" ]; then
+  install_pkg "$needed" || install_failed=1
+  ca_ok || {
     say "this machine has no CA certificates (the ca-certificates package), so Codex cannot reach OpenAI from here — it would only say \"workspace routing discovery failed\". Install ca-certificates there, then start the session again."
     exit 4
   }
+  [ -z "$install_failed" ] || exit 4
 fi
-if ! have bwrap && [ "$(uname -s)" = Linux ] && { [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; }; then
+have rsync || { installs_with_no_question && install_pkg rsync; } || say "this machine has no rsync, so a koloft command Codex runs here gets no answer. Install rsync here to change that."
+if ! have bwrap && [ "$(uname -s)" = Linux ] && installs_with_no_question; then
   install_pkg bubblewrap || :
 fi
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] && ! grep -rqs /usr/bin/bwrap /etc/apparmor.d; then
@@ -260,14 +302,15 @@ install_gh() {
   rm -rf "$tmp"
 }
 gh_failed="$HOME/.koloft/gh-$GH_VERSION.failed"
-if ! have gh && [ -z "$(find "$gh_failed" -mmin -1440 2>/dev/null)" ]; then
-  have curl || have wget || { { [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; } && install_pkg curl; } || :
+if ! have gh && ! failed_lately "$gh_failed" && have_a_fetcher gh "sessions on this machine have no gh"; then
   say "installing gh $GH_VERSION, the GitHub CLI (about 40 MB, once)"
   gh_platform && install_gh || {
     rm -rf "$HOME/.koloft/gh.tmp.$$"; : > "$gh_failed"
     say "gh could not be installed: sessions on this machine have no gh (Koloft tries again in a day)"
   }
 fi
+without_node="Codex cannot be installed on this machine"
+codex_ok && without_node="a Codex session here ends when Koloft quits"
 NODE_VERSION=22.12.0
 node_ok() {
   have node || return 1
@@ -296,10 +339,10 @@ install_node() {
 }
 node_runs() { "$HOME/.koloft/node/bin/node" -v >/dev/null 2>&1; }
 no_build_runs="$HOME/.koloft/node-$NODE_VERSION.no-build-runs"
-if ! node_ok && [ ! -f "$no_build_runs" ]; then
+if ! node_ok && [ ! -f "$no_build_runs" ] && have_a_fetcher node "$without_node"; then
   say "installing node $NODE_VERSION for Codex (about 30 MB, once)"
   if ! node_platform || ! install_node "https://nodejs.org/dist/v$NODE_VERSION" "node-v$NODE_VERSION-$os-$arch"; then
-    rm -rf "$HOME/.koloft/node.tmp.$$"; say "node could not be installed: Codex cannot be installed on this machine"
+    rm -rf "$HOME/.koloft/node.tmp.$$"; say "node could not be installed: $without_node"
   elif node_runs; then
     :
   elif [ "$os-$arch" = linux-x64 ] \
@@ -309,14 +352,14 @@ if ! node_ok && [ ! -f "$no_build_runs" ]; then
     :
   else
     rm -rf "$HOME/.koloft/node" "$HOME/.koloft/node.tmp.$$"; : > "$no_build_runs"
-    say "node $NODE_VERSION does not run on this machine (its C library is too old): Codex cannot be installed on this machine"
+    say "node $NODE_VERSION does not run on this machine (its C library is too old): $without_node"
   fi
 fi
-[ "$(codex --version 2>/dev/null)" = "codex-cli $want" ] && exit 0
+codex_ok && exit 0
 have npm || { say "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"; exit 4; }
 say "installing Codex $want on this machine (once per Codex version)"
 npm install -g --prefix "$HOME/.koloft/codex-cli" "@openai/codex@$want" </dev/null || { say "Codex $want did not install; see the output above"; exit 4; }
-[ "$(codex --version 2>/dev/null)" = "codex-cli $want" ] || { say "Codex $want did not install; see the output above"; exit 4; }
+codex_ok || { say "Codex $want did not install; see the output above"; exit 4; }
 exit 0
 
 --- the next one ---
@@ -361,7 +404,7 @@ stop_one() {
   if [ -f "$p" ]; then
     pid=$(cat "$p")
     case "$(ps -p "$pid" -o args= 2>/dev/null)" in
-      *app-server*|*/.koloft/tabs/*".sh start")
+      *app-server*|*/.koloft/tabs/*".sh start"*)
         all=$(tree_of "$pid")
         signal_and_wait TERM 6
         signal_and_wait KILL 10 ;;

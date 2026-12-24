@@ -40,7 +40,7 @@ const OLDER_A_HELPER_HAS_IT =
 import { ownerSays } from '../../../../src/shared/agentGuide'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
 import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
-import { withHandover } from '../../../../src/core/handOver'
+import { everyAgentsHandOver } from '../../helpers/agentHandOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
 import { textItCannotHold } from '../../../../src/plugins/sessions/main/messageText'
 import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionBackend'
@@ -279,10 +279,7 @@ function harness(
         openTabs.add('new-tab')
         return 'new-tab'
       },
-      handOverLaunch: (backend, handOver, task) =>
-        backend === 'codex'
-          ? { role: handOver, firstPrompt: task }
-          : { firstPrompt: withHandover(handOver, task) },
+      handOverLaunch: everyAgentsHandOver,
       assist: async (job) =>
         (job.system === 'You translate.'
           ? conducting.translation
@@ -639,6 +636,55 @@ describe('a message handed over again, or lost, once its receiver was open again
     expect(h.undelivered).toEqual([notice, notice])
     expect(h.lines).toEqual([])
   })
+})
+
+describe('how each agent gets its task and the handover from koloft session new', () => {
+  const HANDOVER = handoverPreamble({ name: 'planner', id: 'me-session', label: 'Claude' })
+  const handedOver = async (
+    backend: BackendId,
+    task: string
+  ): Promise<Pick<Launch, 'role' | 'firstPrompt' | 'besideFirstPrompt'>> => {
+    const { verb, launched } = harness([session('me', 'claude')], { 'me-session': 'planner' })
+    const { exit } = await verb(['new', ...PICKED, '--backend', backend, '--', task], from('me'))
+    expect(exit).toBe(0)
+    const { role, firstPrompt, besideFirstPrompt } = launched[0]
+    return { role, firstPrompt, besideFirstPrompt }
+  }
+
+  // CC§17 AGY§31 CODEX§17
+  it.each([
+    '/review the sidebar',
+    '/koloft-docs:koloft-docs write it up\n\nKeep it short.',
+    '/review\nthe sidebar',
+    '/simplify'
+  ])(
+    'a task that starts with a command, %j, stays the start of the first prompt so its skill runs, and the whole handover is told once: beside it to Claude, after it to Antigravity, as its role to Codex',
+    async (task) => {
+      expect(await handedOver('claude', task)).toEqual({
+        firstPrompt: task,
+        besideFirstPrompt: HANDOVER
+      })
+      expect(await handedOver('agy', task)).toEqual({ firstPrompt: `${task}\n\n\n${HANDOVER}` })
+      expect(await handedOver('codex', task)).toEqual({ role: HANDOVER, firstPrompt: task })
+    }
+  )
+
+  it.each([
+    'Fix the sidebar.',
+    'Run /review on the sidebar',
+    '/logout is broken, fix it',
+    '/tmp/notes.txt says what to do',
+    '/Users/me/brief.md'
+  ])(
+    'a task that starts with no command, or with a built-in one that never begins a turn and would only run there, %j, comes after the handover and a blank line in the first prompt of Claude and Antigravity, and Codex gets the handover as its role',
+    async (task) => {
+      for (const backend of ['claude', 'agy'] as const)
+        expect(await handedOver(backend, task), backend).toEqual({
+          firstPrompt: `${HANDOVER}\n\n${task}`
+        })
+      expect(await handedOver('codex', task)).toEqual({ role: HANDOVER, firstPrompt: task })
+    }
+  )
 })
 
 describe('koloft session list', () => {

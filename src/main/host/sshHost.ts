@@ -110,6 +110,7 @@ export interface SshHostDeps {
   unwatch(path: string): void
   github: GithubReposOptions
   tabs: TabsOnMachineDeps
+  moreSkillFoldersInTheHome(backend: BackendId): readonly string[]
 }
 
 const NETWORK_GIT_TIMEOUT_MS = 20_000
@@ -397,10 +398,8 @@ function parseChanges(stdout: Buffer): GitChanges | null {
   }
 }
 
-const ON_THE_MACHINE: SkillPlaces = { workspace: '$1', home: '$HOME' }
-
-function skillFilesScript(backend: BackendId): string {
-  const folders = Object.values(skillFolders(backend, ON_THE_MACHINE))
+function skillFilesScript(backend: BackendId, places: SkillPlaces): string {
+  const folders = Object.values(skillFolders(backend, places))
   const skills = folders.flatMap((f) => f.skills)
   const commands = folders.flatMap((f) => f.commands ?? [])
   return [
@@ -1012,7 +1011,7 @@ export class SshHost implements Host, Machine {
   ): Promise<RequestCallerState | undefined> {
     const r = await this.sh(
       `[ -f "${REMOTE_HOOK_DIR}/req-$1.json" ] || exit ${REQUEST_TAKEN_BACK_EXIT}
-case "$(ps -o args= -p "$2" 2>/dev/null)" in */koloft[[:space:]]*) exit 0 ;; esac
+case "$(ps -o args= -p "$2" 2>/dev/null || tr '\\000' ' ' < "/proc/$2/cmdline" 2>/dev/null)" in */koloft[[:space:]]*) exit 0 ;; esac
 exit ${CALLER_GONE_EXIT}`,
       [requestId, String(pid)],
       { timeoutMs: A_CALLER_CHECK_ANSWERS_WITHIN_MS }
@@ -1144,13 +1143,20 @@ exit ${CALLER_GONE_EXIT}`,
 
   async listSkills(root: string, backend: BackendId): Promise<SkillSuggestion[]> {
     const workspace = this.bare(root)
-    const r = await this.sh(skillFilesScript(backend), [workspace])
+    const places = (inFolder: string, home: string): SkillPlaces => ({
+      workspace: inFolder,
+      home,
+      moreInTheHome: this.deps
+        .moreSkillFoldersInTheHome(backend)
+        .map((folder) => path.posix.join(home, folder))
+    })
+    const r = await this.sh(skillFilesScript(backend, places('$1', '$HOME')), [workspace])
     if (r.code !== 0) return []
     const [home, ...rest] = r.stdout.toString('utf8').split('\0')
     const files = new Map<string, string>()
     for (let i = 0; i + 1 < rest.length; i += 2)
       files.set(path.posix.normalize(rest[i]), rest[i + 1])
-    return listSkills(skillFsOf(files), backend, { workspace, home })
+    return listSkills(skillFsOf(files), backend, places(workspace, home))
   }
 
   // PLATFORM§35 ADR-0044 ADR-0052

@@ -36,12 +36,14 @@ import {
 import { koloftOpensAgainWithNoTabToTakeBack } from './helpers/restartTabs'
 import {
   dockerAvailable,
+  freezeMachine,
   installFakeCodexOnTarget,
   installLabSsh,
   remoteKeyFor,
   runOnTarget,
   startSshLab,
   stopSshLab,
+  thawMachine,
   type LabAlias,
   type SshLab
 } from './helpers/docker'
@@ -50,6 +52,8 @@ const BACKGROUND_CONNECT_MS = 45_000
 const A_TURN_THROUGH_THE_MIRROR_MS = 60_000
 const A_TAB_THAT_COULD_NOT_START_SAYS_SO_MS = 90_000
 const KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS = 45_000
+const SSH_GIVES_UP_A_SILENT_MACHINE_AFTER_60S_PLUS_ROOM_MS = 120_000
+const CONNECTION_LOST = '[Koloft] connection lost, reconnecting'
 const COULD_NOT_PUSH = '[Koloft] could not connect or push files'
 const LAB_CODEX_TOKEN = 'mac-token-for-the-lab'
 const SESSIONS_ON_KOLOFTS_TMUX =
@@ -329,6 +333,42 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
       expect(textFilesOfTabOn(lab, 'kuser', tabId)).toEqual(ONLY_ITS_SETTINGS(tabId))
 
       await claudeAnswersOnScreen(page, tabId, 'after the drop')
+    })
+  })
+
+  // PLATFORM§33 PLATFORM§35
+  test('E-SSH-E20: when the machine freezes until ssh gives the silent connection up, a Claude Code tab says the connection was lost and it is reconnecting and the dot goes off; once the machine runs again the tab attaches by itself to the same claude, the dot comes back on, and the next prompt is answered', async ({
+    env
+  }) => {
+    await withLab(env, async ({ page, lab }) => {
+      const { tabId, sessionId } = await claudeTabOnKtKey(page)
+      const dot = wsGroup(page, 'kt-key').locator('.ws-conn')
+      const panes = tmuxPanesOn(lab, 'kuser')
+      expect(panes).toHaveLength(1)
+
+      freezeMachine(lab)
+      try {
+        await screenOf(page, tabId, SSH_GIVES_UP_A_SILENT_MACHINE_AFTER_60S_PLUS_ROOM_MS).toContain(
+          CONNECTION_LOST
+        )
+        await expect(dot).not.toHaveClass(/\bon\b/, {
+          timeout: SSH_GIVES_UP_A_SILENT_MACHINE_AFTER_60S_PLUS_ROOM_MS
+        })
+      } finally {
+        thawMachine(lab)
+      }
+
+      await expect
+        .poll(() => runOnTarget(lab, 'kuser', TAB_SCRIPTS_ATTACHING).trim(), {
+          timeout: SSH_GIVES_UP_A_SILENT_MACHINE_AFTER_60S_PLUS_ROOM_MS
+        })
+        .toBe('1')
+      await expect(dot).toHaveClass(/\bon\b/, {
+        timeout: SSH_GIVES_UP_A_SILENT_MACHINE_AFTER_60S_PLUS_ROOM_MS
+      })
+      expect(tmuxSessionsOn(lab, 'kuser')).toEqual([`k-${sessionId}`])
+      expect(tmuxPanesOn(lab, 'kuser')).toEqual(panes)
+      await claudeAnswersOnScreen(page, tabId, 'after the freeze')
     })
   })
 

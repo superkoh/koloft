@@ -189,6 +189,17 @@ describe('AgySessions launch', () => {
     expect(sessions.showsPromptBeforeBind(id)).toBe(true)
   })
 
+  it('names a tab as one of its workspace while it starts and once its session is bound, until it is being stopped', async () => {
+    const { id } = await launch()
+    expect(sessions.tabsIn(repo)).toEqual([id])
+    const bound = await boundTab()
+    expect(sessions.list().find((s) => s.nativeSessionId)?.tabId).toBe(bound)
+    expect(sessions.tabsIn(repo)).toEqual([id, bound])
+    const stopping = sessions.stop(bound)
+    expect(sessions.tabsIn(repo)).toEqual([id])
+    await stopping
+  })
+
   it('asks before every action by default, "edit without asking" starts accept-edits mode, and a resume opens the stored conversation with the permission it had', async () => {
     await launch()
     await launch({ permission: 'acceptEdits' })

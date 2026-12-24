@@ -1443,6 +1443,24 @@ function handleLine(line, peerMessage) {
     process.stdout.write(`\r\n[fake-claude] ${said}\r\n> `)
     return
   }
+  // CC§2 CC§17
+  if (/^\/nosuch(\s|$)/.test(text)) {
+    const refused = [
+      'Unknown command: /nosuch',
+      `Args from unknown skill: ${text.slice('/nosuch'.length).trim()}`
+    ]
+    append(
+      refused.map((content) => ({
+        type: 'system',
+        subtype: 'informational',
+        level: 'warning',
+        content,
+        cwd
+      }))
+    )
+    process.stdout.write(`[fake-claude] ${refused[0]}\r\n> `)
+    return
+  }
   // CC§2
   if (text === '/context') {
     append([

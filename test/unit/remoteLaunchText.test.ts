@@ -95,6 +95,7 @@ const EVERYTHING_A_LAUNCH_CARRIES: Partial<CreateTabOptions> = {
   effort: 'xhigh',
   permission: 'acceptEdits',
   firstPrompt: 'FIRST PROMPT',
+  besideFirstPrompt: 'TOLD BESIDE THE FIRST PROMPT',
   ownerWords: "The owner's own words, with a ' in them",
   name: 'PinnedName',
   ownerText: 'OWNER TEXT',

@@ -10,6 +10,8 @@ import { agentPromptFile } from './claudePlugin'
 import type { RemoteTab } from '../../../main/host/host'
 import type { Machine, TabProgram } from '../../../main/host/machine'
 import { ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
+import { BESIDE_FIRST_PROMPT_SUFFIX } from './claudeHooks'
+import { noticeLine } from '../../../main/hookFiles'
 import { standingFor, type StandingInstructions } from '../../../main/standingInstructions'
 import { resolveSpawnCwd } from '../../../main/projectInfo'
 import {
@@ -25,6 +27,7 @@ import {
   remoteMachineDir,
   remoteTabPath
 } from '../../../main/remote/paths'
+import { workbenchBrowserForMcp } from '../../../main/remote/browserRelay'
 import { mirrorProjectsRoot } from './claudeMirror'
 import { worktreeNameAround } from '../../../main/resumePlan'
 import { claudeArgv } from './claudeArgs'
@@ -36,7 +39,9 @@ import {
   claudeTrustsFolder,
   markClaudeOnboarded
 } from './claudeTrust'
-import { TRUST_CWD_JS, TRUSTED_JS } from './claudeTrustJs'
+import { MCP_ENTRIES_CLAUDE_LOADS_JS, TRUST_CWD_JS, TRUSTED_JS } from './claudeTrustJs'
+import { playwrightServersIn } from './claudeCatalog'
+import { parsed } from '../../../main/mcpServers'
 
 export interface ClaudeLaunch {
   root: string
@@ -48,6 +53,7 @@ export interface ClaudeLaunch {
   effort?: CronEffort
   permission?: LaunchPermission
   firstPrompt?: string
+  besideFirstPrompt?: string
   ownerWords?: string
   name?: string
   role?: string
@@ -100,6 +106,7 @@ export interface MachineAccount {
 export interface ClaudeHereDeps {
   writeConductorMarker(tabId: string, role: string): void
   handOverOwnerWords(tabId: string, words: string): void
+  leaveBesideFirstPrompt(tabId: string, text: string): void
   writeStandingFiles(tabId: string, standing: StandingInstructions): void
   koloftPrompt(quietTurnEnds?: boolean): string
   agentPlugin(): string | undefined
@@ -110,13 +117,18 @@ export interface ClaudeHereDeps {
 
 export interface ClaudeOnMachineDeps {
   realPath(machine: string, p: string): string
-  settings(): { skipPermissions: boolean }
+  settings(): { skipPermissions: boolean; browserControl: boolean }
   agentTools(): boolean
   koloftPrompt(quietTurnEnds?: boolean): string
   docsWritingOn(): boolean
   pickAccount(launchKey: string, resumeSessionId?: string): Promise<MachineAccount | undefined>
   noAccountMessage(): string
-  hookSettings(tabId: string, machineDir: string, allowKoloft: boolean): Record<string, unknown>
+  hookSettings(
+    tabId: string,
+    machineDir: string,
+    allowKoloft: boolean,
+    playwrightServers: string[]
+  ): Record<string, unknown>
 }
 
 async function onTheNewestOfItsModel(
@@ -187,6 +199,7 @@ export async function launchClaudeHere(
     launchCommand: (tabId) => {
       if (role) d.writeConductorMarker(tabId, role)
       if (spec.ownerWords) d.handOverOwnerWords(tabId, spec.ownerWords)
+      if (spec.besideFirstPrompt) d.leaveBesideFirstPrompt(tabId, spec.besideFirstPrompt)
       if (standing) d.writeStandingFiles(tabId, standing)
       return launchCommand
     },
@@ -243,6 +256,22 @@ export async function claudeTrustsFolderOnMachine(machine: Machine, dir: string)
   return r.code !== NOT_TRUSTED
 }
 
+const A_LAUNCH_WAITS_FOR_THE_MCP_ENTRIES_MS = 5000
+
+// ADR-0048 CC§22 CC§24
+export async function ownersPlaywrightMcpOnMachine(
+  machine: Machine,
+  dir: string
+): Promise<string[]> {
+  const said = await machine.runScript(
+    WITH_NODE_IN_REAL_DIR,
+    [dir, MCP_ENTRIES_CLAUDE_LOADS_JS],
+    A_LAUNCH_WAITS_FOR_THE_MCP_ENTRIES_MS
+  )
+  const { weakestFirst } = parsed(said)
+  return Array.isArray(weakestFirst) ? playwrightServersIn(weakestFirst) : []
+}
+
 function machinePermission(
   spec: ClaudeLaunch,
   skipPermissions: boolean
@@ -296,6 +325,7 @@ export interface ClaudeTab {
   claudeArgs: string[]
   trustFolder?: boolean
   pictureFolder?: string
+  workbenchBrowser?: boolean
 }
 
 interface ClaudeTabPlace {
@@ -303,6 +333,7 @@ interface ClaudeTabPlace {
   tmuxName: string
   cwd: string
   ownerWords?: string
+  besideFirstPrompt?: string
   attaches?: boolean
 }
 
@@ -319,7 +350,10 @@ export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram 
     [`${tab.tabId}.tmux`]: tab.tmuxName,
     ...(!tab.attaches && {
       [`${tab.tabId}.json`]: JSON.stringify(c.settings),
-      ...(c.ownerText && { [`${tab.tabId}${OWNER_TEXT_SUFFIX}`]: c.ownerText })
+      ...(c.ownerText && { [`${tab.tabId}${OWNER_TEXT_SUFFIX}`]: c.ownerText }),
+      ...(tab.besideFirstPrompt && {
+        [`${tab.tabId}${BESIDE_FIRST_PROMPT_SUFFIX}`]: noticeLine(tab.besideFirstPrompt)
+      })
     })
   }
 })
@@ -330,7 +364,7 @@ function claudeRun(tabId: string, c: ClaudeTab): string {
   const ownerFile = `"${T}${OWNER_TEXT_SUFFIX}"`
   const prompt = `"$M/${AGENT_PLUGIN_DIR}${agentPromptFile(c.quietTurnEnds)}"`
   const ownerText = c.ownerText ? ` --append-system-prompt "$${OWNER_TEXT_VAR}"` : ''
-  return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}  set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
+  return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${c.workbenchBrowser ? workbenchBrowserForMcp(tabId) : ''}  set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
   ${EXEC_ARGS_THROUGH_THE_STATUS_RELAY.join('\n  ')}\n`
 }
 
@@ -341,7 +375,11 @@ const trustOnTheMachine = (folder: string): string =>
 // CC§7
 function claudeFirstRun(tab: ClaudeTabPlace): string {
   const T = remoteTabPath(tab.tabId)
-  return `${tab.ownerWords ? `mkdir -p "${REMOTE_HOOK_DIR}" && mv -f "${T}".said* "${REMOTE_HOOK_DIR}/"\n` : ''}# CC§10
+  const forItsHooks = [
+    ...(tab.ownerWords ? [`"${T}".said*`] : []),
+    ...(tab.besideFirstPrompt ? [`"${T}${BESIDE_FIRST_PROMPT_SUFFIX}"`] : [])
+  ].join(' ')
+  return `${forItsHooks ? `mkdir -p "${REMOTE_HOOK_DIR}" && mv -f ${forItsHooks} "${REMOTE_HOOK_DIR}/"\n` : ''}# CC§10
 CJ="$HOME/.claude.json"
 if [ -n "$${ACCOUNT_ENV_HELD_IN_MEMORY}" ]; then
   if [ ! -f "$CJ" ]; then printf '{"hasCompletedOnboarding":true}\\n' > "$CJ"
@@ -382,7 +420,11 @@ export async function launchClaudeOnMachine(
   const worktree = spec.worktree ?? worktreeNameAround(cwd)
   const machineDir = remoteMachineDir(opened.packageName)
   const pickKey = starts ? `launch-${sid}` : undefined
-  const account = pickKey ? await d.pickAccount(pickKey, spec.resumeSessionId) : undefined
+  const workbenchBrowser = starts && settings.browserControl
+  const [account, playwrightServers] = await Promise.all([
+    pickKey ? d.pickAccount(pickKey, spec.resumeSessionId) : undefined,
+    workbenchBrowser ? ownersPlaywrightMcpOnMachine(machine, cwd) : []
+  ])
   // ADR-0030
   if (pickKey && !account) throw new Error(d.noAccountMessage())
   const loginPath = starts ? await opened.loginPath : ''
@@ -416,10 +458,11 @@ export async function launchClaudeOnMachine(
             tmuxName: opened.tmuxName,
             cwd,
             ownerWords: spec.ownerWords,
+            besideFirstPrompt: spec.besideFirstPrompt,
             attaches: !starts
           },
           {
-            settings: d.hookSettings(tabId, machineDir, agentTools),
+            settings: d.hookSettings(tabId, machineDir, agentTools, playwrightServers),
             accountLine: account?.banner,
             agentPlugin: agentTools,
             docsPlugin: d.docsWritingOn(),
@@ -427,7 +470,8 @@ export async function launchClaudeOnMachine(
             ownerText: ownerTextOver(spec.ownerText, !!spec.conductor, spec.workspaceParts),
             claudeArgs,
             trustFolder: spec.trustFolder,
-            pictureFolder: args.pictures
+            pictureFolder: args.pictures,
+            workbenchBrowser
           }
         )
       }),

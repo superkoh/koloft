@@ -219,14 +219,41 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
   try {
     target = fs.realpathSync(requested)
   } catch {}
+  // CODEX§34
+  const endStdoutThenExitOne = (why) => {
+    fs.writeSync(2, `Error: ${why}\n`)
+    fs.closeSync(1)
+    setTimeout(() => process.exit(1), 1)
+  }
+  const refusals = {
+    ECONNREFUSED: 'Connection refused (os error 61)',
+    ENOENT: 'No such file or directory (os error 2)'
+  }
+  const nextWriteFindsTheServerGone = () =>
+    endStdoutThenExitOne(
+      'failed to relay data between stdio and socket\n\nCaused by:\n    Broken pipe (os error 32)'
+    )
   const socket = net.connect(target)
+  let aWriteFailed = false
   socket.on('error', (error) => {
-    console.error(`failed to connect to ${requested}: ${error.message}`)
-    process.exit(1)
+    aWriteFailed ||= error.syscall === 'write'
+    if (error.syscall === 'connect')
+      endStdoutThenExitOne(
+        `failed to connect to socket at ${requested}\n\nCaused by:\n    ${refusals[error.code] ?? error.message}`
+      )
   })
-  process.stdin.pipe(socket)
-  socket.pipe(process.stdout)
-  socket.on('close', () => process.exit(0))
+  socket.on('connect', () => {
+    process.stdin.pipe(socket)
+    socket.pipe(process.stdout)
+    socket.on('close', () => {
+      if (process.stdin.readableEnded) process.exit(0)
+      if (aWriteFailed) return nextWriteFindsTheServerGone()
+      process.stdin.unpipe(socket)
+      process.stdin.once('data', nextWriteFindsTheServerGone)
+      process.stdin.on('end', () => process.exit(0))
+      process.stdin.resume()
+    })
+  })
 } else if (argv[0] === 'app-server') {
   append('fake-codex-server-calls.jsonl', {
     pid: process.pid,
@@ -975,6 +1002,12 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           error(id, 'Thread not found')
           return
         }
+        // CODEX§34
+        if (method === 'thread/resume' && !previous.preview && !fs.existsSync(previous.path)) {
+          const message = `no rollout found for thread id ${previous.id}`
+          emit({ id, error: { code: -32600, message } })
+          return
+        }
         active = method === 'thread/resume' ? previous : newThread(p.cwd || process.cwd(), previous)
         live.set(active.id, active)
         loadedHere.add(active.id)
@@ -999,8 +1032,9 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
               sandbox: { type: 'workspaceWrite' },
               reasoningEffort: 'medium'
             })
-            event('thread/started', { thread: opened })
-            if (method === 'thread/resume') startWaitingMessage(opened)
+            // CODEX§34
+            if (method !== 'thread/resume') event('thread/started', { thread: opened })
+            else startWaitingMessage(opened)
           },
           Number(read('fake-codex-delay', '0')) || 0
         )
@@ -1759,6 +1793,11 @@ async function startTui() {
         reconnecting = undefined
         append('fake-codex-reconnects.jsonl', { pid: process.pid, sessionId: thread.id })
         process.stdout.write('Codex fixture reconnected ' + thread.id + '\r\n> ')
+        // CODEX§34
+        if (working && thread.status.type === 'idle') {
+          working = false
+          process.stdout.write('\r\n■ Conversation interrupted\r\n> ')
+        }
       } catch (error) {
         process.stdout.write(error.message + '\r\n')
         ws.terminate()

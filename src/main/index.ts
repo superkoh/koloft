@@ -3379,6 +3379,7 @@ app.whenReady().then(() => {
     saveLayout,
     projectInfo: projectInfoFor,
     runningBindings,
+    tabsIn: (wsPath) => sessionBackends.tabsIn(wsPath),
     killTab: (tabId) => void killTabPty(tabId),
     pushRows: (payload) => {
       sendToRenderer(CH.workspace.rows, payload)
@@ -5430,6 +5431,8 @@ const hosts = new Hosts(
   ),
   (machine) =>
     new SshHost(machine, {
+      moreSkillFoldersInTheHome: (backend) =>
+        agentsMain.moreSkillFoldersInTheHomeOfAMachine(backend),
       run: (cmd, opts) =>
         loginEnvReady().then(() =>
           runSshBytes(machine, cmd, { controlDir: remoteControlDir, ...opts })

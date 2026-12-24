@@ -37,12 +37,18 @@ import {
 } from './helpers/koloftSkills'
 import { DISCORD_PREFIX } from '../../src/plugins/discord/api'
 import { switchPlugin } from './helpers/extensions'
+import {
+  claudeIsToldTheHandoverOnce,
+  itsSkillRunsAndItKnowsWhoStartedIt,
+  TASK_THAT_RUNS_A_SKILL
+} from './helpers/handOver'
 import { WORKBENCH } from './helpers/workbench'
 import { aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered } from './helpers/remoteTab'
 import { guestByUrl, guestContents, newWebTab, typeInAddressBar } from './helpers/browser'
 import { startEchoServer } from './helpers/fixtureServer'
 import {
   agyConversationOnceFirstTurnEnded,
+  boundSessionId,
   centerTerm,
   chooseBackend,
   closeActiveTab,
@@ -63,6 +69,7 @@ import {
   switchToRow,
   termIds,
   toolFolderOfTheOneTab,
+  transcriptFile,
   turnOffSessionsAskingWhatIsNext,
   waitBooted,
   waitForCalls,
@@ -221,7 +228,8 @@ function parentStartedAgain(env: E2EEnv, backend: BackendId, parentId: string): 
 async function aChildWhoseParentTabWasClosed(
   page: Page,
   env: E2EEnv,
-  backend: BackendId
+  backend: BackendId,
+  task = 'report back when done'
 ): Promise<{ parentId: string; kidTab: string }> {
   await startAgentTab(page, env, backend)
   const parentTab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
@@ -236,7 +244,7 @@ async function aChildWhoseParentTabWasClosed(
       ? undefined
       : processOf(env, backend, backend === 'claude' ? parent.sessionId : parentId)
   if (backend !== 'codex') expect(parentPid).toBeDefined()
-  expect(await koloftInSession(page, 'session new -- report back when done')).toBe('0')
+  expect(await koloftInSession(page, `session new -- ${task}`)).toBe('0')
   const kidRow = wsGroup(page, 'ws-a').locator(
     `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
   )
@@ -608,6 +616,37 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     expect(saidFiles()).toEqual([ownerWords, ownerWords])
   })
 
+  // CC§17
+  test('a Claude child whose task starts with a command Claude Code does not know works on it all the same: Koloft sends it the whole task once more as a message, with the handover beside it', async ({
+    page,
+    env
+  }) => {
+    test.setTimeout(120_000)
+    const TASK = '/nosuch the docs'
+    const sentAgain = (): string[] => {
+      const taken = path.join(env.home, 'fake-claude-peer.jsonl')
+      if (!fs.existsSync(taken)) return []
+      return fs
+        .readFileSync(taken, 'utf8')
+        .split('\n')
+        .filter((l) => l.includes(TASK))
+        .map((l) => (JSON.parse(l) as { message: { content: string } }).message.content)
+    }
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    const callerTabId = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
+    const callerId = (await boundSessionId(page, callerTabId))!
+    expect(await koloftInSession(page, `session new -- ${TASK}`)).toBe('0')
+    await expect.poll(sentAgain, { timeout: 60_000 }).toHaveLength(1)
+    expect(sentAgain()[0]).toContain(`>\n${TASK}\n`)
+
+    const kid = readCalls(env).find((c) => c.firstPrompt === TASK)!
+    await claudeIsToldTheHandoverOnce(
+      transcriptFile(env.home, env.workspaces.a, kid.sessionId),
+      callerId
+    )
+  })
+
   // CODEX§17
   test('a Codex session started by koloft session new --name in a Codex session is nested under it, titled by that name, which Koloft gives its thread with thread/name/set, and the reply that ends its first turn, which it never sent back itself, is handed to its starter, so that turn leaves no mark on its row; a turn the owner types into it leaves one', async ({
     env
@@ -656,7 +695,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
   })
 
   for (const backend of SESSION_BACKENDS)
-    test(`a ${backend} child reports to the ${backend} session that started it after that session’s tab was closed: koloft session send with the id from its first message starts the parent again and delivers the report marked with who sent it`, async ({
+    test(`a ${backend} child${backend === 'codex' ? '' : ', started on a /<skill> task that stays its first words and told once who started it,'} reports to the ${backend} session that started it after that session’s tab was closed: koloft session send with the id from its first message starts the parent again and delivers the report marked with who sent it`, async ({
       env
     }) => {
       test.setTimeout(120_000)
@@ -666,7 +705,19 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       try {
         const page = await app.firstWindow()
         await waitBooted(page)
-        const { parentId, kidTab } = await aChildWhoseParentTabWasClosed(page, env, backend)
+        const { parentId, kidTab } = await aChildWhoseParentTabWasClosed(
+          page,
+          env,
+          backend,
+          backend === 'codex' ? undefined : TASK_THAT_RUNS_A_SKILL
+        )
+        if (backend !== 'codex')
+          await itsSkillRunsAndItKnowsWhoStartedIt(page, env, {
+            backend,
+            tabId: kidTab,
+            parentId,
+            remote: false
+          })
         await page.evaluate(
           ([tab, line]) => window.api.terminal.write(tab, line + '\r'),
           [kidTab, `/koloft session send ${parentId} all done`]

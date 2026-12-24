@@ -1833,6 +1833,34 @@ hand, MCP task progress (#68972), the credential masking of #68680, the symlink 
 sends no sandbox (§11). Issues #3333 (§20) and #3334 (§17) still
 reproduce, so `TESTED_CODEX_LINE` stays 0.173.
 
+On 0.180.0 again (2026-12-23, later the same day, Koloft's `main` with the fixes for
+#2926, #3333, #3334, #3730, #3954, #3907, #3952 and #3221 in, npm packages on this Mac and
+on the Linux lab machine): each of the eight is gone, seen in the built app with the real
+Codex, on this Mac and over SSH, one run each.
+
+| Issue | On this Mac | Over SSH |
+| --- | --- | --- |
+| #3221, a reviewer model decides unseen | the row waits, the file comes only after the yes | the same, a ChatGPT login |
+| #2926, `/status` gives one page | all three pages, twice | all three pages |
+| #3333, a question never reaches Koloft | a session tab and the butler: it waits, the answer is used | a session tab: the same |
+| #3334, no skill descriptions | both skills' descriptions are in the first request | the same (E-SSH-63) |
+| #3907, a conversation left with `/new` | its row asks, a click brings it back, the yes counts | the same |
+| #3730, #3954, #3952, the account's and the project's permissions | not this Mac's | E-SSH-64, E-SSH-65 |
+
+The other real-Codex cases of `agent-tools-real-smoke` and `remote-ssh-lab` passed too.
+Of what the entry above had not reached: an SSH tab is covered by those cases. MCP task
+progress (#68972) comes as `item/mcpToolCall/progress`, which nothing in `src` acts on;
+#68680 is for the standalone `codex sandbox` command, which Koloft never runs; and no
+line of `src/agents/codex` reads an image out of a rollout (`rollout_image_blobs`, #68704).
+These three were read, not run. Still open: an MCP tool that runs as a task in a real tab,
+the symlink and bind-mount denials of #68907 as a difference between builds (E-SSH-58, 64
+and 65 ran in the Linux sandbox and passed), the organization message of #68916, which no
+login here received, and a resume on 0.180.0 of a thread that began with `auto_review`
+before the fix, which keeps it (§11, issue #3986). One bug 0.180.0 shares with older versions stays open:
+a trusted project can name the reviewer on a remote tab (issue #3962, §11), the same on
+0.173.0. Nothing seen here breaks a Koloft tab that 0.173.0 does not, so
+`TESTED_CODEX_LINE` moves to 0.180.
+
 Still only on 0.153.4 or 0.159.3, and so inferred for 0.161+: section
 1's update-notice key (0.164.0 accepts the key, its effect was not watched), 2, 3 (the
 approval keys `1`, Enter and `3`; `y` and Esc were rechecked on 0.167.0), 4 (but how
@@ -2453,6 +2481,16 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   - With a remote tab's two extra keys (`allow_login_shell=false`,
     `cli_auth_credentials_store="ephemeral"`) and no login, on this Mac, 0.180.0 answered
     the same. A real remote machine was not run.
+- **A trusted project's `approvals_reviewer` beats the account's, on every build.**
+  2026-12-23, 0.161.0, 0.173.0 and 0.180.0, npm packages on this Mac, `app-server --stdio`, a
+  made-up API key, `thread/start` with `on-request` / `workspace-write`, one run per cell: a
+  project saying `auto_review` gave `auto_review`, also when the home said `user`, and one
+  saying `user` beat a home's `auto_review`; `config/read` names the `project` as its origin.
+  `-c approvals_reviewer="user"` on the app-server beat both. In a folder not trusted yet
+  `config/read` said `null`, and the thread still got the project's `auto_review`. In a Koloft
+  tab over SSH (0.173.0 and 0.180.0, a stand-in model) a command then left the sandbox with
+  nobody asked, as Koloft leaves its own `-c` out once `config/read` names a reviewer (issue
+  #3962).
 - **The account's `sandbox_mode` and `approval_policy` reach a remote thread only as `-s` /
   `-a`, and every plain string Codex reads back is one those flags take.** 2026-12-23,
   0.161.0 and 0.180.0, the native binary of each darwin-arm64 npm package on this Mac:
@@ -2526,6 +2564,44 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   - With `-s read-only` and no `-a`, a project's `{ granular = … }` table reached the thread on
     0.180.0; 0.161.0 sent `on-request` and got that. A project's `on-failure` came out as
     `on-request` on both. A project's `untrusted` stopped an app-server started in that folder.
+- **What `thread/start` names after `/new` and `/clear`: 0.180.0 names no permission in a
+  resumed tab, 0.161.0 always does.** 2026-12-23, 0.161.0 and 0.180.0, the native binary of
+  each darwin-arm64 npm package on this Mac, the real TUI on a home saying `sandbox_mode =
+  "read-only"`, the app-server on another that trusts the folder, a logging relay between
+  them, a stand-in model, one run per cell:
+  - A tab started with `-a` / `-s`: `/new` and `/clear` name both values on both builds, also
+    after `/resume <id>` of another conversation in that tab.
+  - A resumed tab (no flags): on 0.180.0 `approvalPolicy`, `sandbox` and `permissions` are all
+    `null`, after `/new`, `/clear`, a second `/new` and `/new` during a turn, and the thread
+    got `workspaceWrite` / `on-request`. 0.161.0 names `on-request` and its own home's
+    `read-only`.
+  - After a pick in `/permissions` (`thread/settings/update` with `permissions: ":read-only"`,
+    `":workspace"` or `":danger-full-access"`), 0.180.0's next `/new` and `/clear` name
+    `approvalPolicy`, `approvalsReviewer` and `permissions`, with `sandbox: null`; 0.161.0
+    names `approvalPolicy` and `sandbox`. Back in an older conversation through `/resume <id>`,
+    0.180.0's `/new` in a resumed tab names nothing again.
+  - A `thread/start` with both `permissions` and `sandbox` is refused on 0.180.0:
+    "`permissions` cannot be combined with `sandbox`".
+  - With `approvalPolicy: "on-request"` and `sandbox: "read-only"` added by the relay, the new
+    thread got them, `/fork` from it kept them, and the resumed thread answered its own
+    values before and after (`dangerFullAccess` / `never` in one run).
+  - The title thread is `ephemeral: true` with `permissions: ":read-only"` on 0.180.0, and with
+    `sandbox: "read-only"` and no `approvalPolicy` on 0.161.0.
+  - `/cd <folder>` in a `--remote` tab is refused on both builds ("Changing directories is not
+    supported for remote workspaces or remote execution environments."). A resume in a folder
+    whose trust table is gone from the app-server's home asks "Trust this folder?" on both,
+    before any `thread/resume`; `/new` typed there reaches nothing. `/resume <id>` of a
+    conversation in another folder is refused on 0.180.0 ("Cannot verify saved permissions when
+    resuming in a different remote directory."); 0.161.0 opens it with the tab's own folder as
+    `cwd`. So `/new` in a remote tab names the folder the tab was opened in.
+- **A project's `default_permissions` counts per file, the nearest folder first.** 2026-12-23,
+  0.161.0 and 0.180.0, the same build source, `app-server --stdio`, `thread/start` with no
+  settings, one run per cell, the same on both: in a trusted project `:read-only`,
+  `:workspace` and `:danger-full-access` gave `readOnly`, `workspaceWrite` and
+  `dangerFullAccess`, also against a home saying `read-only`. In one file the key beat
+  `sandbox_mode`. Between two folders the nearer file won, whichever of the two keys it held.
+  An explicit `sandbox: "workspace-write"` beat a project's `:read-only`. Each layer of
+  `config/read` holds the key in its `config`, an untrusted project's too.
 
 ## 12. Files a turn touched, and a command that opens a file
 
@@ -4436,6 +4512,21 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
     `skills/list` listed each name twice (scope `repo` and `user`). Then `turn/start`
     sent no body for any `$<name>`, the control included (2 runs), while the TUI sent the
     `$CODEX_HOME` copy's body for each (2 runs).
+- **A skill folder that is a link in `$CODEX_HOME/skills` counts like a real one.**
+  2026-12-22, codex-cli 0.177.3 (macOS), `app-server --stdio`, a throwaway `HOME`, a
+  stand-in Responses server, one run. `$CODEX_HOME/skills` held a real `koloft` folder and
+  four links into `$HOME/.codex/skills`: a skill, a folder with a skill one level deeper, a
+  link to a skill elsewhere in `$HOME`, and one whose target was gone. `skills/list` gave
+  the first three and `koloft`, all scope `user`, `errors: []`, the path resolved to the
+  real folder; the broken link gave neither a skill nor an error. `$<name> go` sent each of
+  the four bodies to the model, and the `<skills_instructions>` list named each by its path
+  through the link.
+- **Two different user skills of one name: `turn/start` sends neither.** Same day, build
+  and set-up, one run each. `two-copies` as a folder of its own in both
+  `$HOME/.agents/skills` and `$HOME/.codex/skills`, the second linked into
+  `$CODEX_HOME/skills`: `skills/list` gave both, and `$two-copies go` by `turn/start` sent
+  no body; without the link it sent the `.agents` one. When the `.codex` folder was itself
+  a link to the `.agents` one, the skill was listed once and its body was sent.
 - **`skills/extraRoots/set {extraRoots: [<folder>]}` adds a skills folder for that one
   app-server, and the model gets it.** 2026-10-27, Codex CLI 0.162.0 (model turns, a
   throwaway `CODEX_HOME` holding a copy of this Mac's login, deleted afterwards) and
@@ -7293,6 +7384,39 @@ trusted. One run of each.
   "Conversation interrupted", and a follow-up queued in the TUI went out as a new
   `turn/start`. Koloft reads none of these words; the menu's `esc back` matches
   `codexShowsAPanel`, so Koloft types no command into it.
+- **`codex app-server proxy` does not notice that its server died.** 2026-12-22, codex-cli
+  0.177.3 (Homebrew, macOS arm64), a throwaway `HOME` and `CODEX_HOME`, `app-server
+  --listen unix://…`, a WebSocket over the proxy's stdin and stdout, the server's process
+  group sent SIGKILL (as on 0.166.0 on 2026-11-08). 8 s later the proxy still ran and the
+  WebSocket was open. The next write, a frame in one run and a WebSocket ping in the
+  other, made the proxy end its stdout and exit 1 within 6 ms ("failed to relay data
+  between stdio and socket … Broken pipe (os error 32)"). A live server answers the ping
+  with a pong. A new proxy on the dead socket exited 1 within 15 ms, its last stderr line
+  "Connection refused (os error 61)" with the socket file there and "No such file or
+  directory (os error 2)" without it. In each case stdout ended first, so at the
+  WebSocket's `close` the child's `exitCode` was still `null`; `exit` came within 1 ms.
+- **A TUI cut off with a prompt not yet answered never sends it again.** The same day and
+  build, a real TUI (110×30 pty, Koloft's flags, `-a never -s danger-full-access`) behind
+  a relay, a stand-in Responses server, one run of each. The server was killed and a
+  prompt typed, then a new server started on the same home:
+  - The relay cut the TUI's connection: it reconnected within 3 ms, sent `initialize`,
+    `initialized`, `thread/read` and `thread/resume` (every setting `null`,
+    `excludeTurns: true`), drew "Couldn't confirm whether “…” was sent. It hasn't been
+    resent." and kept the words under "Queued follow-up inputs"; it did not send them
+    after the next turn either. A `turn/steer` typed into a dead turn ended the same way.
+  - The relay kept the TUI's connection, sent `initialize`, `initialized` and
+    `thread/resume {threadId}` to the new server itself, then the held `turn/start`
+    unchanged: the prompt was answered on the same screen, and so was the next one. The
+    resumed thread still had `dangerFullAccess` and `never`, though `config.toml` said
+    `read-only`.
+  - Nothing typed, a turn running, the connection cut: the TUI drew "Conversation
+    interrupted" and the next prompt was answered.
+  - A thread with no turn yet: `thread/resume` was refused "no rollout found for thread
+    id <id>", and the cut-off TUI drew "This conversation is unavailable … input is
+    paused". Nothing brings such a thread back.
+- **`thread/resume` sends no `thread/started`** (the same day and build, a Node client):
+  only `thread/status/changed` came before the reply, so the reply is what names the
+  thread a TUI opened with `resume <id>`.
 
 ## 35. Links in a reply
 

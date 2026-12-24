@@ -154,6 +154,13 @@ describe('the permission flags of a new Codex tab on a machine when the person p
       project: { approval_policy: 'never' },
       trusted: '-a on-request -s read-only',
       notTrusted: '-a on-request -s read-only'
+    },
+    {
+      rule: 'default_permissions beats sandbox_mode in one project file, as in Codex',
+      account: { sandbox_mode: 'danger-full-access', approval_policy: 'never' },
+      project: { default_permissions: ':read-only', sandbox_mode: 'danger-full-access' },
+      trusted: '-a never -s read-only',
+      notTrusted: '-a never -s read-only'
     }
   ])('$rule', ({ account, project, trusted, notTrusted }) => {
     expect(flagsBesideAProject(account, project, true)).toBe(trusted)
@@ -173,6 +180,30 @@ describe('the permission flags of a new Codex tab on a machine when the person p
     }
   )
 
+  it.each([
+    [':read-only', 'read-only'],
+    [':workspace', 'workspace-write'],
+    [':danger-full-access', 'danger-full-access']
+  ])(
+    'a project’s default_permissions %s counts as the sandbox %s: a full-access account gets it even before the folder is trusted, an account that sets nothing once it is, and a read-only account stays read-only',
+    (default_permissions, sandbox) => {
+      const project = { default_permissions }
+      const fullAccess = { sandbox_mode: 'danger-full-access', approval_policy: 'never' }
+      expect(flagsBesideAProject(fullAccess, project, true)).toBe(`-a never -s ${sandbox}`)
+      expect(flagsBesideAProject(fullAccess, project, false)).toBe(`-a never -s ${sandbox}`)
+      expect(flagsBesideAProject({}, project, true)).toBe(`-a on-request -s ${sandbox}`)
+      const readOnly = { sandbox_mode: 'read-only', approval_policy: 'never' }
+      expect(flagsBesideAProject(readOnly, project, true)).toBe('-a never -s read-only')
+    }
+  )
+
+  it('when a project’s default_permissions names a profile the person wrote, which no flag can carry, the sandbox the account sets counts, and an account that sets none leaves that flag out, so Codex reads the project’s file', () => {
+    const project = { default_permissions: 'my-own-profile' }
+    const account = { sandbox_mode: 'workspace-write', approval_policy: 'never' }
+    expect(flagsBesideAProject(account, project, true)).toBe('-a never -s workspace-write')
+    expect(flagsBesideAProject({}, project, true)).toBe('-a on-request')
+  })
+
   it.each([{ folder: 'trusts' }, { folder: 'does not trust yet' }])(
     'an account limited by default_permissions, which reads back with no sandbox_mode, is not lifted above workspace-write by a project asking for full access in a folder the machine $folder; left without a sandbox flag, Codex would follow the project once the folder is trusted',
     ({ folder }) => {
@@ -188,13 +219,17 @@ describe('the permission flags of a new Codex tab on a machine when the person p
     }
   )
 
-  it('where a repository and a folder inside it each have a project file, the nearer trusted one counts, as in Codex', () => {
-    const layers = [
-      projectLayer(`${REPO}/pkg`, { sandbox_mode: 'workspace-write' }, true),
-      projectLayer(REPO, { sandbox_mode: 'read-only', approval_policy: 'never' }, true)
-    ]
-    expect(flags({}, layers, true)).toBe('-a never -s workspace-write')
-  })
+  it.each(['sandbox_mode = read-only', 'default_permissions = :read-only'])(
+    'where a repository and a folder inside it each have a project file, the nearer trusted one counts, as in Codex, also when the farther one says %s',
+    (farther) => {
+      const [key, value] = farther.split(' = ')
+      const layers = [
+        projectLayer(`${REPO}/pkg`, { sandbox_mode: 'workspace-write' }, true),
+        projectLayer(REPO, { [key]: value, approval_policy: 'never' }, true)
+      ]
+      expect(flags({}, layers, true)).toBe('-a never -s workspace-write')
+    }
+  )
 
   it('the machine user’s own ~/.codex, which Codex lists as a project’s in their home folder, counts as no project’s, while a project file in a folder of a repository rooted there does', () => {
     const machineUsersOwn = projectLayer(
