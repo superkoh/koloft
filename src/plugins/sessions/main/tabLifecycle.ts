@@ -22,7 +22,7 @@ export class TabLifecycle extends EventEmitter<{
 }> {}
 
 export interface TabSubsystems {
-  attention: Pick<AttentionTracker, 'clear' | 'tabStopping'>
+  attention: Pick<AttentionTracker, 'asking' | 'clear' | 'tabStopping'>
   backends: Pick<SessionBackends, 'tabExited'>
   toast: (message: string) => void
   workspaces: MadeLater<Pick<WorkspaceManager, 'sessionsChanged'>>
@@ -38,6 +38,7 @@ export function subscribeTabSubsystems(lifecycle: TabLifecycle, s: TabSubsystems
   lifecycle.on('exit', (exit) => s.announce(TAB_EXITED, exit))
 
   lifecycle.on('teardown', (exit) => {
+    s.attention.asking(exit.tabId, false)
     s.attention.clear(exit.tabId)
     s.backends.tabExited(exit, (error) => s.toast(String(error)))
     s.announce(TAB_TORN_DOWN, exit)

@@ -3227,8 +3227,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (run.transcript !== boundTo) return
       if (diff) counts = diffCounts(diff)
     }
-    if (listedFirstTime(run, input.stepIdx))
-      noteWrite(run.touched, file, counts.added, counts.removed, Date.now())
+    if (!listedFirstTime(run, input.stepIdx)) counts = { added: 0, removed: 0 }
+    noteWrite(run.touched, file, counts.added, counts.removed, Date.now())
     this.publishWrite(run, file)
   }
 
@@ -3253,7 +3253,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         writtenFile(run.cwd, target).file,
         counts.added,
         counts.removed,
-        call.at
+        call.at,
+        true
       )
       listed = true
     }

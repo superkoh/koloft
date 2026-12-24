@@ -126,7 +126,7 @@ export class SessionSync {
       }
       if (liveWrites > was.liveWrites) {
         const wrote = files
-          .filter((f) => (f.wroteAt ?? 0) > (was.stamps.get(f.src) ?? -1))
+          .filter((f) => !f.onlyInHistory && (f.wroteAt ?? 0) > (was.stamps.get(f.src) ?? -1))
           .map((f) => f.src)
         for (const src of wrote) was.live.add(src)
         if (wrote.length) fresh.push([s, wrote])
