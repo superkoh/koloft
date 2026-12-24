@@ -600,67 +600,88 @@ describe('dynamic waitsForOwner long-wait branches in local and remote shims', (
 })
 
 describe('how long koloft waits for an answer to a gh command', () => {
-  const ON_THE_LIST = [
+  const ON_THE_LIST = ['gh', 'repo', 'delete', 'o/r']
+  const OTHERS_ON_THE_LIST = [
     ['gh-ask', 'repo', 'delete', 'o/r'],
-    ['gh', 'repo', 'delete', 'o/r'],
     ['gh', 'api', '-XDELETE', 'repos/o/r/keys/7']
   ]
   const EVERYDAY = [
     ['gh', 'pr', 'view', '5'],
     ['gh', 'issue', 'comment', '5', '--body', 'delete the keys']
   ]
-  let slept: string
-  let env: Record<string, string>
+  const GIVES_UP = { status: 1, stdout: '', stderr: 'koloft: Koloft did not answer.\n' }
+  const THE_OWNER_HAS_S = CONNECTOR_WRITE_ASK_WAIT_MS / 1000
 
-  beforeEach(() => {
-    const sleepsNoTime = path.join(base, 'sleeps-no-time')
-    slept = path.join(base, 'slept')
-    fs.mkdirSync(sleepsNoTime)
-    fs.writeFileSync(slept, '')
-    fs.writeFileSync(path.join(sleepsNoTime, 'sleep'), `#!/bin/sh\necho "$1" >> '${slept}'\n`, {
-      mode: 0o755
-    })
-    env = { PATH: `${sleepsNoTime}:/usr/bin:/bin` }
-  })
-
-  const secondsSlept = (): number =>
-    fs
-      .readFileSync(slept, 'utf8')
-      .split('\n')
-      .reduce((sum, seconds) => sum + Number(seconds), 0)
-
-  async function secondsUntilItGivesUp(shim: string, words: string[]): Promise<number> {
-    fs.writeFileSync(slept, '')
-    const r = await run(shim, words, env)
-    expect(r.stderr).toBe('koloft: Koloft did not answer.\n')
-    return secondsSlept()
+  async function waits(
+    shim: string,
+    words: string[],
+    env: Record<string, string>,
+    requestsIn: string,
+    answerAfterS = Infinity
+  ): Promise<{ status: number; stdout: string; stderr: string; seconds: number }> {
+    const slept = path.join(base, 'slept')
+    const sleepThatStartsNoProcess = path.join(base, 'sleep-that-starts-no-process')
+    const answer = replyJson(answered('allowed'))
+    fs.writeFileSync(
+      sleepThatStartsNoProcess,
+      `exec 9>'${slept}'
+slept_ms=0
+sleep() {
+  local s req
+  printf -v s %.3f "$1"
+  slept_ms=$((slept_ms + 10#\${s/./}))
+  echo "$slept_ms" >&9
+  [ "$slept_ms" = ${answerAfterS * 1000} ] || return 0
+  for req in '${requestsIn}'/req-*.json; do
+    printf %s '${answer}' > '${requestsIn}'/res-"\${req##*/req-}"
+  done
+}
+`
+    )
+    const r = await run(shim, words, { ...env, BASH_ENV: sleepThatStartsNoProcess })
+    const seconds = Number(fs.readFileSync(slept, 'utf8').trim().split('\n').at(-1)) / 1000
+    return { ...r, seconds }
   }
 
-  it('on this Mac the usual 10 seconds for an everyday one, while one the owner is asked about still takes an answer after twice that', async () => {
-    const shim = path.join(shimDir, 'koloft')
-    env = { ...claudeEnv(), ...env }
+  async function expectWaits(
+    shim: string,
+    env: Record<string, string>,
+    requestsIn: string,
+    everydayS: number
+  ): Promise<void> {
     for (const words of EVERYDAY)
-      expect(await secondsUntilItGivesUp(shim, words)).toBeCloseTo(AGENT_SHIM_WAITS_MS / 1000)
+      expect(await waits(shim, words, env, requestsIn), words.join(' ')).toEqual({
+        ...GIVES_UP,
+        seconds: everydayS
+      })
 
-    for (const words of ON_THE_LIST) {
-      fs.writeFileSync(slept, '')
-      const waiting = run(shim, words, env)
-      await vi.waitUntil(() => secondsSlept() > (2 * AGENT_SHIM_WAITS_MS) / 1000, 20_000)
-      const id = REQUEST_NAME.exec(fs.readdirSync(agentDir).find((n) => REQUEST_NAME.test(n))!)![1]
-      fs.writeFileSync(path.join(agentDir, `res-${id}.json`), replyJson(answered('allowed')))
-      expect(await waiting).toMatchObject({ status: 0, stdout: 'allowed\n' })
-    }
-  }, 60_000)
+    const answeredLate: [string[], number][] = [
+      [ON_THE_LIST, THE_OWNER_HAS_S + 1],
+      ...OTHERS_ON_THE_LIST.map((words): [string[], number] => [words, 2 * everydayS])
+    ]
+    for (const [words, late] of answeredLate)
+      expect(await waits(shim, words, env, requestsIn, late), words.join(' ')).toEqual({
+        status: 0,
+        stdout: 'allowed\n',
+        stderr: '',
+        seconds: late
+      })
+  }
 
-  it('on a remote machine 60 seconds for an everyday one, and longer than the 10 minutes the owner has for one the owner is asked about', async () => {
+  it('on this Mac the usual 10 seconds for an everyday one, while one the owner is asked about still takes an answer that comes after the 10 minutes the owner has', async () => {
+    await expectWaits(path.join(shimDir, 'koloft'), claudeEnv(), agentDir, 10)
+  })
+
+  it('on a remote machine 60 seconds for an everyday one, while one the owner is asked about still takes an answer that comes after the 10 minutes the owner has, and gives up soon after', async () => {
     const shim = path.join(base, 'koloft-on-the-machine')
     fs.writeFileSync(shim, REMOTE_AGENT_SHIM, { mode: 0o755 })
-    env = { ...env, HOME: base, KOLOFT_TAB_ID: TAB }
-    for (const words of EVERYDAY) expect(await secondsUntilItGivesUp(shim, words)).toBeCloseTo(60)
+    const requestsIn = path.join(base, '.koloft', 'hook-sessions')
+    const env = { HOME: base, KOLOFT_TAB_ID: TAB }
+    await expectWaits(shim, env, requestsIn, 60)
 
-    const theOwnerHas = CONNECTOR_WRITE_ASK_WAIT_MS / 1000
-    const waited = await secondsUntilItGivesUp(shim, ON_THE_LIST[1])
-    expect(waited).toBeGreaterThan(theOwnerHas)
-    expect(waited).toBeLessThan(theOwnerHas + 120)
-  }, 60_000)
+    const { seconds, ...unanswered } = await waits(shim, ON_THE_LIST, env, requestsIn)
+    expect(unanswered).toEqual(GIVES_UP)
+    expect(seconds).toBeGreaterThan(THE_OWNER_HAS_S)
+    expect(seconds).toBeLessThan(THE_OWNER_HAS_S + 120)
+  })
 })
