@@ -593,7 +593,10 @@ describe('which e2e specs a batch runs', () => {
     )
   })
 
-  function playwrightReadingTheCheckout(ran: string[][]): Run {
+  function playwrightReadingTheCheckout(
+    ran: string[][],
+    statuses: { [title: string]: string } = {}
+  ): Run {
     const ok = { status: 0, stdout: '', stderr: '' }
     const suiteOf = (cwd: string, file: string, keep: (title: string) => boolean) => ({
       title: file,
@@ -602,7 +605,11 @@ describe('which e2e specs a batch runs', () => {
       specs: fs
         .readFileSync(path.join(cwd, 'test/e2e', file), 'utf8')
         .split('\n')
-        .map((title, i) => ({ title, line: i + 1, tests: [{ status: 'expected' }] }))
+        .map((title, i) => ({
+          title,
+          line: i + 1,
+          tests: [{ status: statuses[title] ?? 'expected' }]
+        }))
         .filter((s) => s.title !== '' && keep(`${file} › ${s.title}`))
     })
     const there = (cwd: string, file: string): boolean =>
@@ -669,6 +676,64 @@ describe('which e2e specs a batch runs', () => {
       expect(result).toMatchObject({ merged: [2], rejected: [1] })
       expect(ran).toEqual(hasOwnCase ? [['two.spec.ts › two case']] : [])
       expect(r.logs.some((l) => /skipped/.test(l) && l.includes(inheritedId))).toBe(true)
+    }
+  )
+
+  const AGENT_CASE = 'asks a real agent'
+
+  async function rigWithAgentCaseOnMain(status: string) {
+    const r = rig()
+    r.pushToMain({ 'test/e2e/agent.spec.ts': `${AGENT_CASE}\n` })
+    r.runsTheRealE2eWith(playwrightReadingTheCheckout([], { [AGENT_CASE]: status }))
+    return { r, agentCase: await caseId('agent.spec.ts', AGENT_CASE) }
+  }
+
+  async function batchOfTwoWhoseCountingRecordsShareTheAgentCase(
+    status: string,
+    alsoRecorded: string[] = []
+  ) {
+    const { r, agentCase } = await rigWithAgentCaseOnMain(status)
+    const specs = [agentCase, ...alsoRecorded]
+    r.records.set(1, { head: r.openPr(1, { 'a.txt': 'a\n' }), specs })
+    r.records.set(2, { head: r.openPr(2, { 'b.txt': 'b\n' }), specs })
+    return { r, result: await r.runBatch() }
+  }
+
+  it('merges the PRs whose records still count when a case they recorded is only skipped in the batch, and names it as skipped in the log', async () => {
+    const { r, result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase('skipped')
+    expect(result).toMatchObject({ merged: [1, 2], rejected: [] })
+    expect(r.logs.some((l) => /skipped/.test(l) && l.includes(AGENT_CASE))).toBe(true)
+  })
+
+  it('sends back the PRs whose records still count when a case they recorded fails in the batch', async () => {
+    const { result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase('unexpected')
+    expect(result).toMatchObject({ merged: [], rejected: [1, 2] })
+  })
+
+  it('sends back the PRs whose records still count when a whole spec file they recorded has no test in the batch', async () => {
+    const gone = 'test/e2e/gone.spec.ts'
+    const { r, result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase('expected', [gone])
+    expect(result).toMatchObject({ merged: [], rejected: [1, 2] })
+    for (const c of r.comments) expect(c.body).toContain(`no test ran in ${gone}`)
+  })
+
+  it.each([
+    ['was handed in with that case', true],
+    ['got a commit after its record of that case', false]
+  ])(
+    'sends back a PR that %s when the case is only skipped, and merges the PR that inherited it in the split',
+    async (_, handedIn) => {
+      const { r, agentCase } = await rigWithAgentCaseOnMain('skipped')
+      const head = r.openPr(1, { 'a.txt': 'a\n' })
+      if (handedIn) lv.writeHanded(r.folder, { pr: 1, head, specs: [agentCase] })
+      else {
+        r.records.set(1, { head, specs: [agentCase] })
+        r.commitOn('pr-1', 'origin/pr-1', { 'a.txt': 'a, changed after the record\n' })
+      }
+      r.openPr(2, { 'b.txt': 'b\n' })
+      const result = await r.runBatch()
+      expect(result).toMatchObject({ merged: [2], rejected: [1] })
+      expect(r.comments.find((c) => c.pr === 1)!.body).toContain(AGENT_CASE)
     }
   )
 

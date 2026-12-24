@@ -89,12 +89,19 @@ export class RepliesOwed {
     if (owed) owed.waiting = false
   }
 
-  turnEnded(tab: string, turn: EndedTurn, payOwner: (owner: string) => boolean): boolean {
+  turnEnded(
+    tab: string,
+    turn: EndedTurn,
+    payOwner: (owner: string) => boolean,
+    theNextBegan = false
+  ): boolean {
     const reply = turn.reply.trim()
     const owed = this.toSessions.get(tab)
     if (!owed) return false
     const { owner, asked } = owed
     if (asked !== undefined && !turn.said.some((l) => l.text.includes(asked))) return false
+    const theNextTurnPays = asked === undefined && !reply && theNextBegan
+    if (theNextTurnPays) return false
     this.toSessions.delete(tab)
     if (owed.suppressedBy?.size) return false
     return !!reply && payOwner(owner)

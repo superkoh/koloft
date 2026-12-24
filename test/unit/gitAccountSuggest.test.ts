@@ -56,6 +56,8 @@ describe('suggestFor', () => {
   let accounts: GitAccount[]
   let access: Record<string, PushAccess>
   let pushAsked: { platform: string; url: string; path: string }[]
+  let pushTrips: number
+  let someoneCanAsk: boolean
   let sshCalls: string[][]
   let sshGreeting: string
   let d: SuggestDeps
@@ -74,6 +76,8 @@ describe('suggestFor', () => {
     accounts = [account('bob', 42)]
     access = {}
     pushAsked = []
+    pushTrips = 0
+    someoneCanAsk = true
     sshCalls = []
     sshGreeting = ''
     d = {
@@ -96,10 +100,11 @@ describe('suggestFor', () => {
       githubUrl: 'https://github.com',
       accounts: () => accounts,
       serverOf: (a) => new URL(a.url).origin,
-      token: async (a) => `tok-${a.login}`,
-      pushAccess: async (t, token, repoPath) => {
-        pushAsked.push({ platform: t.platform, url: t.url, path: repoPath })
-        return access[token] ?? { kind: 'none' }
+      pushAccess: async (asked, repoPath) => {
+        pushTrips++
+        if (!someoneCanAsk) return null
+        for (const a of asked) pushAsked.push({ platform: a.platform, url: a.url, path: repoPath })
+        return asked.map((a) => access[`tok-${a.login}`] ?? { kind: 'none' })
       }
     }
     git('init', '-q', '-b', 'main')
@@ -144,6 +149,26 @@ describe('suggestFor', () => {
       login: 'bob',
       org: 'o'
     })
+    access['tok-bob'] = { kind: 'org-blocked', org: 'o', sso: true }
+    expect(await suggestFor(repo, { network: true }, d)).toMatchObject({
+      kind: 'org-blocked',
+      org: 'o',
+      sso: true
+    })
+  })
+
+  it('where nobody can ask the platform who may push, the clues alone give the suggestion', async () => {
+    someoneCanAsk = false
+    git('remote', 'add', 'origin', 'https://bob@github.com/o/r.git')
+    expect(await suggestFor(repo, { network: true }, d)).toEqual({
+      kind: 'use',
+      host: GH,
+      login: 'bob',
+      reason: 'url-user'
+    })
+    git('remote', 'set-url', 'origin', 'https://github.com/o/r.git')
+    expect(await suggestFor(repo, { network: true }, d)).toEqual({ kind: 'none', host: GH })
+    expect(pushTrips).toBe(2)
   })
 
   it('offline, a recognised account is not picked yet', async () => {
@@ -184,12 +209,17 @@ describe('suggestFor', () => {
     })
   })
 
-  it('asks GitHub over ssh who the key is only when the network is allowed', async () => {
+  it('asks GitHub over ssh who the key is only when the network and that greeting are allowed; without the greeting it still asks who can push', async () => {
     git('remote', 'add', 'origin', 'git@github.com:o/r.git')
     sshGreeting =
       "Hi bob! You've successfully authenticated, but GitHub does not provide shell access.\n"
     access['tok-bob'] = { kind: 'push', allowed: true }
     expect(await suggestFor(repo, { network: false }, d)).toEqual({ kind: 'none', host: GH })
+    expect(await suggestFor(repo, { network: true, sshGreeting: false }, d)).toEqual({
+      kind: 'only-one-can-push',
+      host: GH,
+      login: 'bob'
+    })
     expect(sshCalls.every((a) => a[0] === '-G')).toBe(true)
     expect(await suggestFor(repo, { network: true }, d)).toEqual({
       kind: 'use',
@@ -209,7 +239,7 @@ describe('suggestFor', () => {
     expect(sshCalls.every((a) => a[0] === '-G')).toBe(true)
   })
 
-  it('with no clue, the one account that can push is offered', async () => {
+  it('with no clue, the one account that can push is offered, all accounts asked about in one go', async () => {
     git('remote', 'add', 'origin', 'https://github.com/o/r.git')
     accounts = [account('bob', 42), account('alice', 7)]
     access['tok-alice'] = { kind: 'push', allowed: true }
@@ -219,6 +249,7 @@ describe('suggestFor', () => {
       host: GH,
       login: 'alice'
     })
+    expect(pushTrips).toBe(1)
   })
 
   it('with no clue and several accounts that can push, the default account is offered', async () => {

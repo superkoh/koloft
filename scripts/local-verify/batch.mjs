@@ -73,7 +73,7 @@ export function makeBatch({
   github,
   run = exec,
   verifyDir = (d) => verify(d, { run }),
-  runE2e = (d, specs, own) => runE2eSpecs(d, specs, { run, own }),
+  runE2e = (d, specs, own, mustRun) => runE2eSpecs(d, specs, { run, own, mustRun }),
   ensureDeps = async () => {},
   log = console.log,
   now = () => new Date(),
@@ -286,10 +286,11 @@ export function makeBatch({
         ]
       }
     const own = pickE2eSpecs(steps)
+    const mustRun = steps.filter((s) => s.e2e.mustRun).flatMap((s) => s.e2e.specs)
     const specs = [...new Set([...own, ...inherited])].sort()
     if (result.ok && specs.length > 0) {
       log(`Running e2e: ${specs.join(' ')}`)
-      const e2e = await withHeartbeat(log, 'running e2e', () => runE2e(dir, specs, own))
+      const e2e = await withHeartbeat(log, 'running e2e', () => runE2e(dir, specs, own, mustRun))
       for (const s of e2e.skipped ?? []) log(`  skipped: ${s}`)
       result = {
         ...result,
