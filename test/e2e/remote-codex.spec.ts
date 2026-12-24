@@ -1966,14 +1966,16 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   }) => {
     installCodexOnFakeRemote(env)
     seedSettings(env, { hintsOff: true, skipPermissions: false })
-    fs.mkdirSync(remoteDir(env), { recursive: true })
-    seedAnOldCodexSessionWhereAModelApproves(
-      path.join(machineHome(env), '.koloft', 'codex-home'),
-      remoteDir(env)
-    )
     const { app, page } = await launchWithRemote(env)
     try {
       await addRemoteWorkspace(page, env)
+      await expect
+        .poll(() => heartbeatsAnsweredAsking(env, codexThreadNamesHeartbeat), { timeout: 60_000 })
+        .toBeGreaterThan(0)
+      seedAnOldCodexSessionWhereAModelApproves(
+        path.join(machineHome(env), '.koloft', 'codex-home'),
+        remoteDir(env)
+      )
       await anOldSessionAsksAgainUntilThePersonPicksTheModel(
         { app, page },
         REMOTE_WS_NAME,

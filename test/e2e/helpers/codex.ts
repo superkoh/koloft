@@ -168,15 +168,24 @@ export interface RealCodexTabs {
   rollout: (thread: string) => string
 }
 
+const THE_DIALOG_HAS_READ_ITS_ROWS_MS = 5_000
+
 async function restoreFrom(page: Page, wsName: string, title: string): Promise<void> {
-  await expect.poll(() => restoreOffered(page, wsName), { timeout: 60_000 }).toBe(true)
-  await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
-  await page.locator('.menu .mi', { hasText: 'Restore session' }).click()
-  await page
-    .getByRole('dialog', { name: `Restore session · ${wsName}`, exact: true })
-    .getByRole('button')
-    .filter({ hasText: title })
-    .click({ timeout: 60_000 })
+  const dialog = page.getByRole('dialog', { name: /^Restore session · / })
+  const row = dialog.getByRole('button').filter({ hasText: title })
+  const showsItWhenOpenedAnew = async (): Promise<boolean> => {
+    if (await dialog.isVisible()) await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    if (!(await restoreOffered(page, wsName))) return false
+    await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
+    await page.locator('.menu .mi', { hasText: 'Restore session' }).click()
+    return row.waitFor({ timeout: THE_DIALOG_HAS_READ_ITS_ROWS_MS }).then(
+      () => true,
+      () => false
+    )
+  }
+  await expect.poll(showsItWhenOpenedAnew, { timeout: 90_000 }).toBe(true)
+  await row.click()
 }
 
 export async function pickApproveForMe(page: Page, tabId: string): Promise<void> {
@@ -293,8 +302,12 @@ export async function anOldSessionAsksAgainUntilThePersonPicksTheModel(
   const timesAsked = (): number =>
     wire().filter(({ frame }) => frame.method === 'item/commandExecution/requestApproval').length
 
+  const itsScreenTakesKeys = (): Promise<void> =>
+    expect.poll(screen, within).toContain('Codex fixture ready')
+
   await restoreFrom(page, wsName, AN_OLD_SESSION)
-  await expect(row).toHaveClass(/st-waiting|st-idle/, within)
+  await expect(row).not.toHaveClass(/cold/, within)
+  await itsScreenTakesKeys()
 
   await runsARiskyCommand()
   await expect(row).toHaveClass(/st-approval/, within)
@@ -313,7 +326,7 @@ export async function anOldSessionAsksAgainUntilThePersonPicksTheModel(
   await expect(row).toHaveClass(/cold/, within)
   await row.click()
   await expect(row).not.toHaveClass(/cold/, within)
-  await expect(row).toHaveClass(/st-waiting|st-idle/, within)
+  await itsScreenTakesKeys()
 
   await runsARiskyCommand()
   await expect.poll(() => fs.existsSync(written), within).toBe(true)
