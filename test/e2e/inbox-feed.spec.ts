@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { codexCalls } from './helpers/codex'
+import { codexCalls, fakeCodexLog } from './helpers/codex'
 import { useTestConnector } from './helpers/connectorSetup'
 import { agySessionCalls, installAgentFor, type E2EEnv } from './helpers/env'
 import { closeSettings, openConnectorsPane } from './helpers/extensions'
@@ -142,11 +142,8 @@ const newsTheAiWasAskedAbout = (env: E2EEnv): string[] =>
   ].map(([, from]) => from)
 
 const wordsTheAiSortedBy = (env: E2EEnv): string[] =>
-  fs
-    .readFileSync(path.join(env.home, 'fake-claude-print-calls.jsonl'), 'utf8')
-    .trim()
-    .split('\n')
-    .flatMap((line) => (JSON.parse(line) as { argv: string[] }).argv)
+  fakeCodexLog<{ argv: string[] }>(env, 'fake-claude-print-calls.jsonl')
+    .flatMap((call) => call.argv)
     .flatMap((arg) => /<owner-words>\n(.*)\n<\/owner-words>/.exec(arg)?.[1] ?? [])
 
 async function recordEveryCardShown(page: Page): Promise<() => Promise<string[]>> {

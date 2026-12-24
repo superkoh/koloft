@@ -439,7 +439,11 @@ describe('ConnectorsPane: what an account brings into the Inbox', () => {
   it.each<[string, (field: HTMLInputElement) => Promise<void>]>([
     ['presses Enter', (field) => doing(() => void fireEvent.keyDown(field, { key: 'Enter' }))],
     ['clicks elsewhere', (field) => doing(() => field.blur())],
-    ['closes Settings with Esc', (field) => pressEsc(field)]
+    ['closes Settings with Esc', (field) => pressEsc(field)],
+    [
+      'quits Koloft with the caret still there',
+      () => doing(() => void window.dispatchEvent(new Event('pagehide')))
+    ]
   ])(
     'the words for an account are saved once, when the owner %s, not while they type or pause, and are there the next time',
     async (_how, leave) => {
@@ -464,6 +468,46 @@ describe('ConnectorsPane: what an account brings into the Inbox', () => {
       expect(wordsField('personal@acme.test').value).toBe('No ads')
     }
   )
+
+  it('words typed on after Enter stay when the save of the first part comes back late, and leaving the field saves them all', async () => {
+    const api = installMockApi(mailThatBringsNews({ on: true, wish: '' }, { on: true, wish: '' }))
+    render(<ConnectorsPane />)
+    await screen.findByText('work@acme.test')
+    const field = wordsField('work@acme.test')
+    act(() => field.focus())
+    fireEvent.change(field, { target: { value: 'Only mail' } })
+    await doing(() => void fireEvent.keyDown(field, { key: 'Enter' }))
+    fireEvent.change(field, { target: { value: WORDS } })
+    await doing(() =>
+      api.push(mailThatBringsNews({ on: true, wish: 'Only mail' }, { on: true, wish: '' }))
+    )
+    expect(field.value).toBe(WORDS)
+
+    await doing(() => field.blur())
+    expect(api.setInbox.mock.calls).toEqual([
+      ['m1', { wish: 'Only mail' }],
+      ['m1', { wish: WORDS }]
+    ])
+  })
+
+  it('switching to another app in the middle of a sentence saves nothing; the whole sentence is saved once the owner is back and leaves the field', async () => {
+    const api = installApiThatKeepsWhatItIsTold(
+      mailThatBringsNews({ on: true, wish: '' }, { on: true, wish: '' })
+    )
+    render(<ConnectorsPane />)
+    await screen.findByText('work@acme.test')
+    const field = wordsField('work@acme.test')
+    act(() => field.focus())
+    fireEvent.change(field, { target: { value: 'Only mail' } })
+    const theWindowLosesFocusButTheFieldStaysActive = (): void => void fireEvent.blur(field)
+    await doing(theWindowLosesFocusButTheFieldStaysActive)
+    expect(document.activeElement).toBe(field)
+    expect(api.setInbox).not.toHaveBeenCalled()
+
+    fireEvent.change(field, { target: { value: WORDS } })
+    await doing(() => field.blur())
+    expect(api.setInbox.mock.calls).toEqual([['m1', { wish: WORDS }]])
+  })
 
   it.each([
     { key: 'Enter', keyCode: 13, leavesSettingsOpen: true },

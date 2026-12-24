@@ -111,7 +111,7 @@ function InboxEveryRow({
   )
 }
 
-function InboxWish({
+function AccountInbox({
   account,
   inbox: { on, wish }
 }: {
@@ -119,19 +119,33 @@ function InboxWish({
   inbox: AccountInboxSetting
 }): JSX.Element {
   const [draft, setDraft] = useState(wish)
-  useEffect(() => setDraft(wish), [wish])
 
-  const save = (): void => {
+  const saveWish = (): void => {
     const next = draft.trim()
-    setDraft(next)
     if (next !== wish) void window.api.connectors.setInbox(account.id, { wish: next })
   }
-  const saveRef = useRef(save)
-  saveRef.current = save
-  useEffect(() => () => saveRef.current(), [])
+  const saveWishRef = useRef(saveWish)
+  saveWishRef.current = saveWish
+  useEffect(() => {
+    const saveUnfinished = (): void => saveWishRef.current()
+    window.addEventListener('pagehide', saveUnfinished)
+    return () => {
+      window.removeEventListener('pagehide', saveUnfinished)
+      saveUnfinished()
+    }
+  }, [])
 
   return (
-    <>
+    <div className="acct-inbox">
+      <label className="acct-main">
+        <Switch
+          small
+          checked={on}
+          ariaLabel={`Show in Inbox: ${account.label}`}
+          onChange={(next) => void window.api.connectors.setInbox(account.id, { on: next })}
+        />
+        <span className="acct-note">Show in Inbox</span>
+      </label>
       <input
         className="set-input"
         type="text"
@@ -140,9 +154,12 @@ function InboxWish({
         maxLength={INBOX_WISH_MAX_CHARS}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={save}
+        onBlur={(e) => {
+          const onlyTheWindowLostFocus = document.activeElement === e.currentTarget
+          if (!onlyTheWindowLostFocus) saveWish()
+        }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !isComposing(e)) save()
+          if (e.key === 'Enter' && !isComposing(e)) saveWish()
         }}
         spellCheck={false}
       />
@@ -150,29 +167,6 @@ function InboxWish({
         {on ? 'With words here' : 'Once this is on, with words here'}, what passes the rules is also
         sent to your signed-in AI tools, which decide what comes in and how high.
       </span>
-    </>
-  )
-}
-
-function AccountInbox({
-  account,
-  inbox
-}: {
-  account: ConnectorAccountView
-  inbox: AccountInboxSetting
-}): JSX.Element {
-  return (
-    <div className="acct-inbox">
-      <label className="acct-main">
-        <Switch
-          small
-          checked={inbox.on}
-          ariaLabel={`Show in Inbox: ${account.label}`}
-          onChange={(on) => void window.api.connectors.setInbox(account.id, { on })}
-        />
-        <span className="acct-note">Show in Inbox</span>
-      </label>
-      <InboxWish account={account} inbox={inbox} />
     </div>
   )
 }
