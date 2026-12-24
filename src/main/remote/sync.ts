@@ -9,7 +9,6 @@ import {
   HOOKS_CHANGED,
   parseHeartbeat,
   NO_FILES_THERE,
-  requestInBellLine,
   type MirrorStamps,
   type RemoteGitInfo,
   type ShellReport
@@ -64,7 +63,8 @@ export interface RemoteSyncDeps {
   onChange(host: string): void
   onLeft?(host: string, sessionIds: string[]): void
   onHooksPulled?(host: string): void
-  onRequest?(host: string, name: string, json: string): void
+  onBellSaid?(host: string, line: string): void
+  onBellSilent?(host: string): void
   onConnected?(host: string): void
   onConnectedRound?(host: string): void
   onShells?(host: string, shells: ShellReport[]): void
@@ -139,9 +139,9 @@ export class RemoteSync {
 
   stop(): void {
     this.stopped = true
-    for (const st of this.hosts.values()) {
+    for (const [host, st] of this.hosts) {
       if (st.timer) clearTimeout(st.timer)
-      this.silenceBell(st)
+      this.silenceBell(host, st)
       this.roundOver(st)
       letGo(st.waitingForGit.splice(0))
     }
@@ -317,13 +317,13 @@ export class RemoteSync {
       hookBellCmd(),
       (line) => {
         if (st.stopBell !== stop) return
-        const request = requestInBellLine(line)
-        if (request) this.deps.onRequest?.(host, request.name, request.json)
-        else if (line === HOOKS_CHANGED) this.rung(host, st)
+        if (line === HOOKS_CHANGED) this.rung(host, st)
+        else this.deps.onBellSaid?.(host, line)
       },
       () => {
         if (st.stopBell !== stop) return
         st.stopBell = undefined
+        this.deps.onBellSilent?.(host)
         if (Date.now() - startedAt < A_WORKING_BELL_LIVES_AT_LEAST_MS)
           st.bellAfter = Date.now() + BELL_TRIED_AGAIN_AFTER_A_QUICK_END_MS
       }
@@ -331,10 +331,12 @@ export class RemoteSync {
     st.stopBell = stop
   }
 
-  private silenceBell(st: HostState): void {
+  private silenceBell(host: string, st: HostState): void {
     const stop = st.stopBell
+    if (!stop) return
     st.stopBell = undefined
-    stop?.()
+    stop()
+    this.deps.onBellSilent?.(host)
   }
 
   private next(host: string, st: HostState, delay: number): void {
@@ -384,7 +386,7 @@ export class RemoteSync {
       for (const [host, st] of this.hosts) {
         if (hosts.has(host)) continue
         if (st.timer) clearTimeout(st.timer)
-        this.silenceBell(st)
+        this.silenceBell(host, st)
         this.roundOver(st)
         letGo(st.waitingForGit.splice(0))
         this.hosts.delete(host)
@@ -410,6 +412,8 @@ export class RemoteSync {
     }
     this.noteTheMirrorAsThisRunFoundIt(host, target.mirrorHookDir)
     st.running = true
+    let copiesBehind = false
+    let heartbeatRanOutOfTime = false
     const waiting = st.waitingForNextPull.splice(0)
     const gitWanted = st.waitingForGit.splice(0)
     try {
@@ -464,6 +468,7 @@ export class RemoteSync {
         st.connected = false
         st.failures++
         st.problem = problemOf(hb)
+        heartbeatRanOutOfTime = hb.code === null
       }
       letGo(gitWanted.splice(0))
       if (st.connected) {
@@ -525,6 +530,7 @@ export class RemoteSync {
         ]
         const failed = pulls.find((r) => r && r.code !== 0)
         st.problem = failed && problemOf(failed)
+        copiesBehind = !!failed
         if (
           !hooks ||
           (hooks.code !== null && RSYNC_CODES_THAT_STILL_COPIED_THE_OTHER_FILES.has(hooks.code))
@@ -557,8 +563,8 @@ export class RemoteSync {
       st.rang = false
       if (target.busy) st.fastUntil = Date.now() + STAY_FAST_AFTER_WORK_OR_INPUT_MS
       const fast = Date.now() < st.fastUntil
-      if (st.connected && target.agentTabs && fast) this.startBell(host, st)
-      else this.silenceBell(st)
+      if (st.connected && target.agentTabs && (fast || copiesBehind)) this.startBell(host, st)
+      else if (!heartbeatRanOutOfTime || !target.agentTabs) this.silenceBell(host, st)
       const steady = fast
         ? FAST_INTERVAL_MS
         : target.hasTabs

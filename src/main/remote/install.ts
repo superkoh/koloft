@@ -358,25 +358,46 @@ const SAYS_STILL_HERE_EVERY_N_LOOKS = 25
 const ENDS_AFTER_N_LOOKS_SO_A_LOST_LINK_LEAVES_NO_LOOP_FOR_LONG = 3000
 
 const REQUEST_LINE = 'request '
-const REQUESTS_NOT_SAID_YET =
-  `for r in "${REMOTE_HOOK_DIR}"/req-*.json; do f=\${r##*/}; ` +
-  'case "$said" in *" $f "*) continue ;; esac; ' +
-  `[ -f "$r" ] && b="$(tr '\\n' ' ' < "$r")" && said="$said $f " && ` +
-  `printf '${REQUEST_LINE}%s %s\\n' "$f" "$b"; done`
+const REQUEST_TAKEN_BACK_LINE = 'request-taken-back '
+const SAY_THE_REQUESTS = `still=
+for r in "${REMOTE_HOOK_DIR}"/req-*.json; do
+  f=\${r##*/}
+  asked="$(tr '\\n' ' ' 2>/dev/null < "$r")"
+  [ -n "$asked" ] || continue
+  still="$still $f "
+  case "$said" in *" $f "*) continue ;; esac
+  tab="$(printf '%s' "$asked" | LC_ALL=C sed -n 's/^{"tabId":"\\([A-Za-z0-9-]*\\)".*/\\1/p')"
+  note="$(tr '\\n' ' ' 2>/dev/null < "${REMOTE_HOOK_DIR}/$tab.json")"
+  printf '%s%s {"request":%s,"tabNote":%s}\\n' '${REQUEST_LINE}' "$f" "$asked" "\${note:-null}"
+done
+for f in $said; do
+  case "$still" in *" $f "*) ;; *) echo "${REQUEST_TAKEN_BACK_LINE}$f" ;; esac
+done
+said="$still"`
 
-export function requestInBellLine(line: string): { name: string; json: string } | undefined {
+export type RequestOnTheBell =
+  { name: string; takenBack: true } | { name: string; request: unknown; tabNote: unknown }
+
+export function requestOnTheBell(line: string): RequestOnTheBell | undefined {
+  if (line.startsWith(REQUEST_TAKEN_BACK_LINE))
+    return { name: line.slice(REQUEST_TAKEN_BACK_LINE.length), takenBack: true }
   if (!line.startsWith(REQUEST_LINE)) return undefined
-  const [name, ...json] = line.slice(REQUEST_LINE.length).split(' ')
-  return { name, json: json.join(' ') }
+  const [name] = line.slice(REQUEST_LINE.length).split(' ', 1)
+  try {
+    const said = JSON.parse(line.slice(REQUEST_LINE.length + name.length))
+    return { name, request: said.request, tabNote: said.tabNote }
+  } catch {
+    return undefined
+  }
 }
 
-// PLATFORM§37
+// PLATFORM§33 PLATFORM§37
 export function hookBellCmd(): string {
   return remoteShCommand(
     `${EVERY_FILE_STAMPED}; mkdir -p "${REMOTE_HOOK_DIR}" 2>/dev/null; was=; said=; n=0; i=0; ` +
       `while [ "$i" -lt ${ENDS_AFTER_N_LOOKS_SO_A_LOST_LINK_LEAVES_NO_LOOP_FOR_LONG} ]; do i=$((i + 1)); ` +
       `now="$(${HOOK_DIR_SUM})"; ` +
-      `if [ "$now" != "$was" ]; then was="$now"; n=0; ${REQUESTS_NOT_SAID_YET}; echo "${HOOKS_CHANGED}"; ` +
+      `if [ "$now" != "$was" ]; then was="$now"; n=0; ${SAY_THE_REQUESTS}; echo "${HOOKS_CHANGED}"; ` +
       `else n=$((n + 1)); [ "$n" -ge ${SAYS_STILL_HERE_EVERY_N_LOOKS} ] && n=0 && echo "${STILL_HERE}"; fi; ` +
       `sleep ${HOOK_DIR_LOOKED_AT_EVERY_S} || exit 1; done`
   )

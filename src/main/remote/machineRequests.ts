@@ -7,6 +7,7 @@ import { withAsyncLivenessCheck } from '../callerLiveness'
 import { holdsPass, isStartedBeforeTabPasses, tabSpeakingAs } from '../tabPass'
 import { oncePerName, watchAndSweepJsonDrops, type DropHandlerFor } from '../jsonDrops'
 import { hookMirrorWatches } from './hookMirrorWatches'
+import { requestOnTheBell } from './install'
 
 export interface MachineRequestDeps {
   pty: Pick<PtyManager, 'get'>
@@ -15,6 +16,7 @@ export interface MachineRequestDeps {
   userData(): string
   machineOfTab(tabId: string): string | undefined
   tabOfTmuxSession(host: string, name: string): string | undefined
+  sessionIdOf(tabId: string): string | undefined
   agentReply(
     tabId: string | undefined,
     raw: unknown,
@@ -70,6 +72,7 @@ const A_PULL_USUALLY_BRINGS_A_REQUEST_WITHIN_MS = 2000
 
 export class MachineRequests {
   private requestsFrom = new Map<string, DropHandlerFor>()
+  private saidByTheBell = new Map<string, Map<string, ReturnType<typeof setTimeout>>>()
   private watchedHookMirrors = hookMirrorWatches(
     () => this.d.userData(),
     () => this.d.remoteTargets(),
@@ -97,17 +100,38 @@ export class MachineRequests {
     return watchAndSweepJsonDrops(dir, agentRequest, agentRequest)
   }
 
-  answerUnlessAPullBringsIt(machine: string, name: string, json: string): void {
-    let raw: unknown
-    try {
-      raw = JSON.parse(json)
-    } catch {
-      return
+  bellSaid(machine: string, line: string): void {
+    const said = requestOnTheBell(line)
+    if (!said) return
+    const waiting = this.saidByTheBell.get(machine) ?? new Map()
+    this.saidByTheBell.set(machine, waiting)
+    clearTimeout(waiting.get(said.name))
+    waiting.delete(said.name)
+    if ('takenBack' in said) return
+    const answerUnlessAPullBroughtIt = (): void => {
+      const answer = this.requestsFrom.get(machine)?.(said.name)
+      if (answer && !this.knowsTheSessionOf(said.request, said.tabNote)) return lookAgainSoon()
+      waiting.delete(said.name)
+      answer?.(said.request, said.name)
     }
-    setTimeout(
-      () => this.requestsFrom.get(machine)?.(name)?.(raw, name),
-      A_PULL_USUALLY_BRINGS_A_REQUEST_WITHIN_MS
-    ).unref()
+    const lookAgainSoon = (): void =>
+      void waiting.set(
+        said.name,
+        setTimeout(answerUnlessAPullBroughtIt, A_PULL_USUALLY_BRINGS_A_REQUEST_WITHIN_MS).unref()
+      )
+    lookAgainSoon()
+  }
+
+  bellSilent(machine: string): void {
+    for (const timer of this.saidByTheBell.get(machine)?.values() ?? []) clearTimeout(timer)
+    this.saidByTheBell.delete(machine)
+  }
+
+  private knowsTheSessionOf(request: unknown, tabNote: unknown): boolean {
+    const { tabId } = (request ?? {}) as { tabId?: unknown }
+    const note = (tabNote ?? {}) as { event?: unknown; sessionId?: unknown }
+    if (note.event !== 'start' || typeof tabId !== 'string') return true
+    return this.d.sessionIdOf(tabSpeakingAs(tabId)) === note.sessionId
   }
 
   // ADR-0052

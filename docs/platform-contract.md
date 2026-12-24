@@ -2687,14 +2687,17 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   opened with Koloft's own ssh options, a scratch node script; the `-W` rows ran once,
   with `LogLevel=ERROR` added, the SIGTERM rows twice without it.)
 - **While an rsync fills a slow line, every new command on the same ControlMaster waits
-  behind it, for each of its round trips.** With 2 Mbit/s and 200 ms added delay from
-  the machine to the Mac, five 20 MB transcripts and twenty 300 KB status logs still to
-  copy: a heartbeat that took 0.4 s on a free line took 8.3–8.5 s, and a command that
-  writes its stdin to a file on the machine took 18.6–18.7 s. A line printed by an ssh
-  command already open there came through 8–9 s late. The rsyncs were each killed at
-  12 s, the transcripts gaining 2–3 MB a round. Koloft's `koloft` command on the machine,
-  whose request waited for those copies, got its answer within 30 s in 0 of 3 tries;
-  with the request said on the open command, in 10 of 10, after 11–28 s.
+  behind it, for each of its round trips; a command already open there does not wait for
+  a new session, only for the bytes ahead of it.** With 200 ms added delay and 2 Mbit/s
+  from the machine to the Mac, five 20 MB transcripts and twenty 300 KB status logs still
+  to copy, each rsync killed at 12 s (the transcripts gained 2–3 MB a round): a heartbeat
+  that took 0.4 s on a free line took 8.3–8.5 s, a command that writes its stdin to a
+  file on the machine took up to 18.7 s (27.8 s at 1 Mbit/s), and an rsync of only the
+  small `.json` files of the hook folder mostly ran past its 12 s. A line printed by a
+  command already open came through 2–9 s late. A `koloft` command on the machine got its
+  answer in 0 of 3 tries within 30 s when its request waited for the copies, in 3 of 15
+  within 60 s when that small rsync brought it (2 and 1 Mbit/s), and in 12 of 12, after
+  12–40 s, when the open command said it.
   (2026-12-23, OpenSSH_10.5p1 and openrsync on macOS 27.2 to OpenSSH_9.2p1 on Debian
   bookworm, the e2e Docker ssh lab image reached on a published port, `tc … netem delay
   200ms rate 2mbit limit 2000` in the container, a scratch script running Koloft's own

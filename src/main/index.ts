@@ -3015,6 +3015,7 @@ app.whenReady().then(() => {
     userData: () => app.getPath('userData'),
     machineOfTab,
     tabOfTmuxSession: (host, name) => sessionBackends.tabOfTmuxSession(host, name),
+    sessionIdOf: (tabId) => sessionOfTab(tabId)?.sessionId,
     agentReply: (tabId, raw, stillWaiting) => agentRequests.replyFor(tabId, raw, stillWaiting)
   })
   if (watchOpenRequests(openDir)) ptyMgr.openDir = openDir
@@ -3856,7 +3857,8 @@ app.whenReady().then(() => {
     },
     onLeft: (host, ids) => sessionBackends.noticeRemoteExits(host, ids),
     onHooksPulled: (host) => sessionBackends.mirrorPulled(host),
-    onRequest: (host, name, json) => machineRequests.answerUnlessAPullBringsIt(host, name, json),
+    onBellSaid: (host, line) => machineRequests.bellSaid(host, line),
+    onBellSilent: (host) => machineRequests.bellSilent(host),
     onShells: (host, shells) => {
       for (const s of shells) ptyMgr.shellOnMachineSaid(host, s.tabId, s.name, s.cwd)
     },

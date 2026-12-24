@@ -504,7 +504,7 @@ const ANSWER_AGENT_REQUEST = `d="${REMOTE_HOOK_DIR}"
 [ -f "$d/req-$1.json" ] || exit 0
 cat > "$d/res-$1.json.tmp" && [ -s "$d/res-$1.json.tmp" ] && mv -f "$d/res-$1.json.tmp" "$d/res-$1.json" && rm -f "$d/req-$1.json"`
 // PLATFORM§33
-const AN_ANSWER_ARRIVES_WITHIN_MS = 30_000
+const AN_ANSWER_ARRIVES_WITHIN_MS = 60_000
 const TAKE_AWAY_AGENT_REQUEST = `rm -f "${REMOTE_HOOK_DIR}/req-$1.json"`
 const NOTE_LOCK_GIVEN_UP_AFTER_TENTHS_OF_A_SECOND = 30
 const appendToTheFileOfEveryTab = (fileOf: (tabId: string) => string): string =>
