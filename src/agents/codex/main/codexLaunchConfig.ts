@@ -285,24 +285,22 @@ export function permissionConfig(p: Permissions | undefined): string[] {
     : []
 }
 
-const setOutsideEveryProject = (configLayers: unknown, key: string): unknown =>
-  (Array.isArray(configLayers) ? configLayers : [])
-    .map(record)
-    .filter(({ name }) => record(name).type !== 'project')
-    .map(({ config }) => record(config)[key])
-    .find((value) => value != null)
-
 // ADR-0065 CODEX§11
 export function whoApproves(
   account: Record<string, unknown>,
   configLayers: unknown,
   project: ProjectSettings
 ): string {
+  const outsideEveryProject = Array.isArray(configLayers)
+    ? configLayers.map(record).filter(({ name }) => record(name).type !== 'project')
+    : undefined
   const thePersonsOwnChoice =
-    account.approvals_reviewer ??
-    setOutsideEveryProject(configLayers, 'approvals_reviewer') ??
-    'user'
-  return `approvals_reviewer=${JSON.stringify(settled('approvals_reviewer', thePersonsOwnChoice, project))}`
+    outsideEveryProject &&
+    [account, ...outsideEveryProject.map(({ config }) => record(config))].find(
+      (config) => config.approvals_reviewer != null
+    )?.approvals_reviewer
+  const approver = settled('approvals_reviewer', thePersonsOwnChoice ?? 'user', project)
+  return `approvals_reviewer=${JSON.stringify(approver)}`
 }
 
 // CODEX§14

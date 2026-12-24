@@ -24,9 +24,11 @@ these two keys.
 Who answers when Codex asks (`approvals_reviewer`) is settled the same way, for a tab on
 this Mac too, but a key the person set nowhere counts as `user`: a project can make the
 person be asked, and never put a model in their place. The person's own word is the
-account's, or else what their own config on the machine says. Koloft always names the result
-to Codex's server, and to its screen in a new tab: before 0.179 the screen reads the
-project's file itself and names what it says.
+account's, or else what their own config on the machine says; when that machine's config
+cannot be read, a project's `user` may be hidden, so the person is asked. Koloft always
+names the result to Codex's server, and to its screen in a new tab: before 0.179 the screen
+reads the project's file itself and names what it says. A resumed conversation keeps the one
+it was made with.
 Codex takes no flags on a remote resume, and from 0.180 its `/new` there names no permission,
 so Koloft's relay writes the same result into a `thread/start` that names none. One the
 person picked in the tab is named, and stays.
