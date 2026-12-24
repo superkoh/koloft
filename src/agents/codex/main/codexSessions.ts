@@ -81,10 +81,11 @@ import {
   hookOverrides,
   EVERY_KEY_SHOWS_AT_ONCE,
   launchChoiceArgs,
-  flagsWithNoPermissionPicked,
   NO_UPDATE_NOTICE_AT_START,
   permissionConfig,
+  permissionsWithNonePicked,
   playwrightCacheRootOverride,
+  projectSettings,
   playwrightMcpOverrides,
   SANDBOX_NETWORK,
   STATUS_LINE_CONFIG,
@@ -489,6 +490,11 @@ type ServersOfAMachine = Record<string, MachineServer>
 
 // CODEX§11
 const OUTSIDE_EVERY_PROJECT = '/'
+
+interface ConfigRead {
+  config?: Record<string, unknown>
+  layers?: unknown
+}
 
 export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLaunch> {
   readonly id = 'codex'
@@ -1151,10 +1157,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // CODEX§16 CODEX§28
-  private async machineConfigAt(
-    machine: string,
-    cwd: string
-  ): Promise<Record<string, unknown> | undefined> {
+  private async machineConfigAt(machine: string, cwd: string): Promise<ConfigRead> {
     const there = this.machine(machine)
     await there.ready()
     await there
@@ -1167,11 +1170,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       )
       .catch(() => undefined)
     const readConfig = (): Promise<unknown> =>
-      this.withMachineRpc(machine, (rpc) => rpc.request('config/read', { cwd }))
+      this.withMachineRpc(machine, (rpc) =>
+        rpc.request('config/read', { cwd, includeLayers: true })
+      )
     return readConfig()
       .catch(readConfig)
-      .then((read) => record(record(read).config))
-      .catch(() => undefined)
+      .then((read) => ({ config: record(record(read).config), layers: record(read).layers }))
+      .catch(() => ({}))
   }
 
   private async configAt(home: string, cwd: string): Promise<Record<string, unknown> | undefined> {
@@ -1625,9 +1630,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       resumes: opts.resumeSessionId && this.nativeId(opts.resumeSessionId)
     })
     // CODEX§16 CODEX§17 CODEX§38
-    const config = machine
+    const { config, layers }: ConfigRead = machine
       ? await this.machineConfigAt(machine, barePath(cwd))
-      : await this.configAt(home, cwd)
+      : { config: await this.configAt(home, cwd) }
     const browser = endpoint && config ? this.browserOverrides(config) : []
     const serverKey =
       machine && opts.resumeSessionId
@@ -1713,9 +1718,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           ])
         : [[], undefined, false, undefined, '']
       // CODEX§16
-      const launchFlags = noPermissionPickedThere
-        ? flagsWithNoPermissionPicked(accountConfig ?? {}, trustedThere)
-        : permissionFlags(permissions)
+      const launchFlags = permissionFlags(
+        noPermissionPickedThere
+          ? permissionsWithNonePicked(
+              accountConfig ?? {},
+              projectSettings(layers, trustedOnMachine),
+              trustedThere
+            )
+          : permissions
+      )
       // ADR-0031
       const trusted = machine
         ? new Set(hookTrust.map((h) => h.command))

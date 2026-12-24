@@ -179,17 +179,62 @@ export const hookOverrides = (hooks: KoloftHook[]): string[] =>
         .join(',')}]`
   )
 
-// CODEX§11 CODEX§16
-export function flagsWithNoPermissionPicked(
-  { approval_policy, sandbox_mode }: Record<string, unknown>,
+const STRICTEST_FIRST = {
+  approval_policy: ['on-request', 'never'],
+  sandbox_mode: ['read-only', 'workspace-write', 'danger-full-access']
+}
+
+export interface ProjectSettings {
+  trusted: Record<string, unknown>
+  trustedOrNot: Record<string, unknown>
+}
+
+// CODEX§11
+export function projectSettings(configLayers: unknown, trustedJustNow: string[]): ProjectSettings {
+  const farthestFirst = (Array.isArray(configLayers) ? configLayers : [])
+    .map((raw) => {
+      const { name, config, disabledReason } = record(raw)
+      const { type, dotCodexFolder } = record(name)
+      return { type, folder: path.dirname(String(dotCodexFolder)), config, disabledReason }
+    })
+    .filter(({ type }) => type === 'project')
+    .reverse()
+  const merged = (layers: typeof farthestFirst): Record<string, unknown> =>
+    Object.assign({}, ...layers.map(({ config }) => config))
+  return {
+    trusted: merged(
+      farthestFirst.filter((l) => !l.disabledReason || trustedJustNow.includes(l.folder))
+    ),
+    trustedOrNot: merged(farthestFirst)
+  }
+}
+
+// ADR-0064 CODEX§11 CODEX§16
+export function permissionsWithNonePicked(
+  account: Record<string, unknown>,
+  project: ProjectSettings,
   trustedThere: boolean
-): string[] {
-  const approval = approval_policy ?? ((trustedThere || !!sandbox_mode) && 'on-request')
-  const sandbox = sandbox_mode ?? (trustedThere && 'workspace-write')
-  return [
-    ...(typeof approval === 'string' ? ['-a', approval] : []),
-    ...(typeof sandbox === 'string' ? ['-s', sandbox] : [])
-  ]
+): { approval?: string; sandbox?: string } {
+  const settled = (key: keyof typeof STRICTEST_FIRST, accounts: unknown): unknown => {
+    const order = STRICTEST_FIRST[key]
+    if (accounts == null) return project.trusted[key]
+    const projects = project.trustedOrNot[key]
+    if (projects == null) return accounts
+    return order.some((v) => v === accounts)
+      ? order.find((v) => v === accounts || v === projects)
+      : order[0]
+  }
+  const limitedByAPermissionProfile = account.default_permissions && project.trusted.sandbox_mode
+  const accountsSandbox =
+    account.sandbox_mode ?? (limitedByAPermissionProfile ? 'workspace-write' : undefined)
+  const sandbox =
+    settled('sandbox_mode', accountsSandbox) ?? (trustedThere ? 'workspace-write' : undefined)
+  const approval =
+    settled('approval_policy', account.approval_policy) ?? (sandbox ? 'on-request' : undefined)
+  return {
+    approval: STRICTEST_FIRST.approval_policy.find((v) => v === approval),
+    sandbox: STRICTEST_FIRST.sandbox_mode.find((v) => v === sandbox)
+  }
 }
 
 // CODEX§11

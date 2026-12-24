@@ -13,6 +13,6 @@ export const PERMISSIONS: Record<LaunchPermission, Permissions | undefined> = {
 }
 
 // CODEX§11
-export function permissionFlags(p: Permissions | undefined): string[] {
-  return p ? ['-a', p.approval, '-s', p.sandbox] : []
+export function permissionFlags(p: { approval?: string; sandbox?: string } = {}): string[] {
+  return [...(p.approval ? ['-a', p.approval] : []), ...(p.sandbox ? ['-s', p.sandbox] : [])]
 }
