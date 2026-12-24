@@ -249,7 +249,7 @@ export class Butler {
     const last = this.session.lastSessionKey
     const sameAgent = last !== undefined && identityOf(last)?.backendId === launch.backend
     const live = sameAgent ? this.d.liveTabFor(launch.backend, last) : undefined
-    if (live && last) {
+    if (live && last && this.d.tabAlive(live)) {
       this.takeOver(live, last)
       return { ok: true, tabId: live }
     }

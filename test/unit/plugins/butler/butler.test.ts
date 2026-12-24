@@ -1106,7 +1106,7 @@ describe('the butler', () => {
   })
 
   // CODEX§11
-  it('a Codex butler still running on the old permission is taken over by the next open, with no second one started and nothing said; only once it is closed does an open start a new conversation', async () => {
+  it('a Codex butler still running on the old permission is taken over by the next open, with no second one started and nothing said; only once it has ended, even while it is still being stopped, does an open start a new conversation', async () => {
     choice = { backend: 'codex' }
     session = { sessionIds: [CODEX_KEY], lastSessionKey: CODEX_KEY }
     transcripts.add(CODEX_KEY)
@@ -1116,9 +1116,8 @@ describe('the butler', () => {
     expect(await c.open()).toEqual({ ok: true, tabId: stillRunning })
     expect([started, resumed, toasts]).toEqual([[], [], []])
 
-    c.onPtyExit(stillRunning)
-    stillRunning = undefined
-    await opened(c)
+    killed.push(stillRunning)
+    expect(await opened(c)).not.toBe(stillRunning)
     expect(resumed).toEqual([])
     expect(toasts).toHaveLength(1)
   })

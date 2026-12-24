@@ -4171,7 +4171,13 @@ chmod 755 '${codexThere}'`
   })
 
   // CODEX§11
-  it('still knows which permission a conversation keeps after its owner ended it with /quit, since the butler can be opened on it again', async () => {
+  it('still knows which permission the butler’s conversation keeps after its owner ended it with /quit, also in a tab brought back with no word that it is the butler, since the butler can be opened on it again', async () => {
+    const quit = async (tabId: string, index: number): Promise<void> => {
+      const { onFrame } = transports[index].options
+      onFrame('client', { id: 2, method: 'thread/unsubscribe', params: { threadId: A } })
+      onFrame('server', { id: 2, result: { status: 'unsubscribed' } })
+      await sessions.stop(tabId, 0)
+    }
     const { id } = await sessions.launch({
       kind: 'codex',
       cwd: repo,
@@ -4179,10 +4185,14 @@ chmod 755 '${codexThere}'`
       permission: 'bypass'
     })
     bind(0, A)
-    const { onFrame } = transports[0].options
-    onFrame('client', { id: 2, method: 'thread/unsubscribe', params: { threadId: A } })
-    onFrame('server', { id: 2, result: { status: 'unsubscribed' } })
-    await sessions.stop(id, 0)
+    await quit(id, 0)
+    expect(sessions.permissionAResumeKeeps(codexSessionKey(A))).toBe('bypass')
+
+    deps.assistOf = (_cwd, key) =>
+      key === codexSessionKey(A) ? { role: 'You are the butler.' } : undefined
+    const back = await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })
+    bind(1, A, repo, 1, 'thread/resume')
+    await quit(back.id, 1)
     expect(sessions.permissionAResumeKeeps(codexSessionKey(A))).toBe('bypass')
   })
 

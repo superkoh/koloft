@@ -2013,7 +2013,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         account: picked.account,
         permission,
         bypassing: permission === 'bypass',
-        conductor: opts.conductor,
+        conductor,
         machine,
         serverKey: machine && serverKey,
         home,
