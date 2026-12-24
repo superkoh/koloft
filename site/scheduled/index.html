@@ -222,9 +222,11 @@
                 <td>Once</td>
                 <td>
                   Pick a day and a time. At that time one run starts and the job turns itself off.
-                  It stays in the list; give it a new time and it is on again. If that time is
-                  missed or skipped (see History below), no run happens, and the job still turns
-                  itself off.
+                  Once that run's session has started, the job leaves the list. Its run stays in
+                  <a href="#history">History</a>, where you can run the job again, edit it or delete
+                  it; give it a new time and it is back in the list. If that time is missed or
+                  skipped, or the run could not start, the job turns itself off too, but stays in
+                  the list.
                 </td>
               </tr>
               <tr>
@@ -358,13 +360,19 @@
             you close it, its agent quits, or a later turn in it goes well and it closes as usual
           </li>
         </ul>
+        <p id="history">
+          The window has two pages: <code>Jobs</code> and <code>History</code>. History shows the
+          runs of every folder: the runs still open first, then the rest, newest first. Two pickers,
+          <code>All workspaces</code> and <code>All jobs</code>, narrow it to one folder or one job.
+          Click a job on the Jobs page, and History opens on that job alone. Each run shows when it
+          ran, the job's name and what happened, with its folder in small print below.
+        </p>
         <p>
-          History, at the bottom of the window, lists every job's runs, newest first (<code
-            >History · all jobs</code
-          >). Each line shows when it ran, then the job's name, then what happened. Click a job's
-          name on its card: the card is highlighted and History shows that job alone (<code
-            >History · &lt;job&gt;</code
-          >). Click it again to see all jobs. A line there reads one of:
+          Click a run that had a session, and that session opens: its tab when it is still open, or
+          the same conversation again when it has closed. When the run closed itself and its copy of
+          the folder is gone, Koloft makes the copy again. This works for all three agents, on your
+          Mac and in a <a href="../remote/">remote folder</a>. Delete a job, or remove its folder
+          from Koloft, and its history goes too. A line reads one of:
         </p>
         <div class="typed-table">
           <table>
@@ -435,7 +443,7 @@
               <tr>
                 <td>Closed by you</td>
                 <td>
-                  You closed the run yourself. The line then ends with
+                  You closed the run yourself. The small print below it then ends with
                   <code>· folder removed</code>, or <code>· folder kept: …</code> and what is left
                   in it.
                 </td>
@@ -549,8 +557,8 @@
             start again what was cut off, and finish it.</code
           >
           It goes on, then closes or stays open as its job says. If the message cannot reach it, the
-          run counts as finished. A Claude or Antigravity run that kept working while Koloft was
-          closed, <a href="../sessions/#quit-koloft">on your Mac</a> or on the machine of a
+          run counts as finished. A run that kept working while Koloft was closed,
+          <a href="../sessions/#quit-koloft">on your Mac</a> or on the machine of a
           <a href="../remote/">remote folder</a>, is not told: it goes on and ends its turn on its
           own. If the agent of a run in a remote folder died there meanwhile, that run is told.
         </p>
