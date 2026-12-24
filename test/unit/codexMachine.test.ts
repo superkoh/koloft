@@ -1212,12 +1212,16 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     gone(): void
   }
 
+  type AnswersAResume = (id: unknown, sayInOneChunk: (...frames: Frame[]) => void) => void
+
+  const opened = (id: unknown, threadId: string, status: 'active' | 'idle'): Frame => ({
+    id,
+    result: { thread: { id: threadId, status: { type: status }, turns: [] } }
+  })
+
   async function listenAt(
     sock: string,
-    {
-      goneAt,
-      aTurnStartsRightBehindTheResume = false
-    }: { goneAt?: string; aTurnStartsRightBehindTheResume?: boolean } = {}
+    { goneAt, answersAResume }: { goneAt?: string; answersAResume?: AnswersAResume } = {}
   ): Promise<ListeningServer> {
     const got: Frame[] = []
     const server = http.createServer()
@@ -1231,20 +1235,20 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       server.close()
       fs.rmSync(sock, { force: true })
     }
-    const answersIdleAndStartsATurnInOneChunk = (ws: WebSocket, socket: Socket, id: unknown) => {
-      const thread = { id: 'thread-1', status: { type: 'idle' }, turns: [] }
-      socket.cork()
-      ws.send(JSON.stringify({ id, result: { thread } }))
-      ws.send(JSON.stringify({ method: 'turn/started', params: { threadId: 'thread-1' } }))
-      socket.uncork()
-    }
+    const inOneChunk =
+      (ws: WebSocket, socket: Socket) =>
+      (...frames: Frame[]): void => {
+        socket.cork()
+        for (const frame of frames) ws.send(JSON.stringify(frame))
+        socket.uncork()
+      }
     wss.on('connection', (ws, { socket }) =>
       ws.on('message', (data) => {
         const frame = JSON.parse(String(data)) as Frame
         got.push(frame)
         if (goneAt && frame.method === goneAt) return gone()
-        if (aTurnStartsRightBehindTheResume && frame.method === 'thread/resume')
-          return answersIdleAndStartsATurnInOneChunk(ws, socket, frame.id)
+        if (answersAResume && frame.method === 'thread/resume')
+          return answersAResume(frame.id, inOneChunk(ws, socket))
         if (frame.id !== undefined && frame.method)
           ws.send(JSON.stringify({ id: frame.id, result: {} }))
       })
@@ -1289,19 +1293,19 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     startServerAgain = noServerDiesHere,
     screenJoined = false,
     openThreadId,
-    aTurnStartsRightBehindTheResume,
+    answersAResume,
     line
   }: {
     startServerAgain?: (sock: string) => Promise<ServerStartedAgain>
     screenJoined?: boolean
     openThreadId?: string
-    aTurnStartsRightBehindTheResume?: boolean
+    answersAResume?: AnswersAResume
     line?: (sock: string) => ChildProcessWithoutNullStreams
   } = {}): Promise<ARelay> {
     pingsComeWithoutTheirWait()
     const sock = path.join(tempFolderGoneAfterTheTest('kcm-again-'), 's.sock')
     const opensALine = line ?? aFakeCodexProxyTo(tempFolderGoneAfterTheTest('kcm-home-'))
-    const first = await listenAt(sock, { aTurnStartsRightBehindTheResume })
+    const first = await listenAt(sock, { answersAResume })
     const errors: Error[] = []
     const replaced: TurnOfAReplacedServer[] = []
     const toTui: Frame[] = []
@@ -1559,7 +1563,11 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       },
       screenJoined: true,
       openThreadId: 'thread-1',
-      aTurnStartsRightBehindTheResume: true
+      answersAResume: (id, sayInOneChunk) =>
+        sayInOneChunk(opened(id, 'thread-1', 'idle'), {
+          method: 'turn/started',
+          params: { threadId: 'thread-1' }
+        })
     })
     tab.lines()[0].kill('SIGKILL')
     await vi.waitFor(
@@ -1572,6 +1580,82 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     })
     expect(tab.errors).toEqual([])
   }, 20_000)
+
+  const LEFT_AT_WORK = 'thread-left-at-work'
+  const ON_SCREEN = 'thread-on-screen'
+  const aTabThatLeftAThreadAtWork = async (
+    statusOnScreen: 'active' | 'idle',
+    answeredLast: typeof LEFT_AT_WORK | typeof ON_SCREEN
+  ): Promise<{ tab: ARelay; again: () => ListeningServer | undefined }> => {
+    let again: ListeningServer | undefined
+    const asked: unknown[] = []
+    const tab = await aRelayToAServerOnTheMachine({
+      startServerAgain: async (sock) => {
+        again = await listenAt(sock, {
+          answersAResume: (id, sayInOneChunk) => sayInOneChunk(opened(id, ON_SCREEN, 'idle'))
+        })
+        return 'started'
+      },
+      screenJoined: true,
+      openThreadId: ON_SCREEN,
+      answersAResume: (id, sayInOneChunk) => {
+        if (asked.push(id) < 2) return
+        const answers = [
+          opened(asked[0], ON_SCREEN, statusOnScreen),
+          opened(asked[1], LEFT_AT_WORK, 'active')
+        ]
+        sayInOneChunk(...(answeredLast === ON_SCREEN ? answers.reverse() : answers))
+      }
+    })
+    tab.write({ id: 2, method: 'thread/resume', params: { threadId: ON_SCREEN } })
+    tab.write({
+      id: 3,
+      method: 'thread/resume',
+      params: { threadId: LEFT_AT_WORK, excludeTurns: true }
+    })
+    await vi.waitFor(() =>
+      expect(tab.toTui.map((frame) => frame.id)).toEqual(expect.arrayContaining([2, 3]))
+    )
+    return { tab, again: () => again }
+  }
+
+  // CODEX§21 CODEX§34
+  it('says no turn ran when the server dies under an idle thread on screen while one the tab left with /new was still at work, so the prompt typed then is answered once on the same screen', async () => {
+    const { tab, again } = await aTabThatLeftAThreadAtWork('idle', LEFT_AT_WORK)
+    tab.first.gone()
+    tab.write({
+      id: 4,
+      method: 'turn/start',
+      params: {
+        threadId: ON_SCREEN,
+        clientUserMessageId: 'typed-after',
+        input: [{ type: 'text', text: 'after' }]
+      }
+    })
+    await vi.waitFor(() => expect(tab.toTui.filter((frame) => frame.id === 4)).toHaveLength(1), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(again()?.got.filter((frame) => frame.method === 'turn/start')).toHaveLength(1)
+    expect(tab.replaced).toEqual(['none'])
+    expect(tab.errors).toEqual([])
+  }, 20_000)
+
+  // CODEX§21 CODEX§34
+  it.each([
+    ['before', LEFT_AT_WORK],
+    ['after', ON_SCREEN]
+  ] as const)(
+    'says a turn was cut off when the server dies in a turn of the thread on screen, though the screen’s answer that it runs came %s the one that a thread the tab left with /new is at work too',
+    async (_when, answeredLast) => {
+      const { tab } = await aTabThatLeftAThreadAtWork('active', answeredLast)
+      tab.first.gone()
+      await vi.waitFor(() => expect(tab.replaced).toEqual(['cut off']), {
+        timeout: A_RECONNECT_AND_ITS_START_MS
+      })
+      expect(tab.errors).toEqual([])
+    },
+    20_000
+  )
 })
 
 interface TabThere {

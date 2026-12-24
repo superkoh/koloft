@@ -380,6 +380,17 @@ describe('CodexObservation: a conversation the tab moved away from while it work
     f.observer.serverReplaced('none')
     expect([B, CHILD].map((id) => f.observer.holds(id))).toEqual([false, true])
   })
+
+  // CODEX§34
+  it.each(['none', 'cut off', 'may have ended'] as const)(
+    'left at work is told as gone and no longer held once its server is replaced, when what is said of the turn on screen is “%s”',
+    (itsTurn) => {
+      const f = leftWorking()
+      f.observer.serverReplaced(itsTurn)
+      expect(newsOf(f).at(-1)).toEqual([A, { turn: 'gone' }])
+      expect(f.observer.holds(A)).toBe(false)
+    }
+  )
 })
 
 describe('CodexObservation', () => {
