@@ -90,11 +90,16 @@ export function machineOutOfReach(r: { code: number | null; stderr: string }): b
   return r.code === SSH_LINK_BROKE_EXIT && !needsSignIn(r) && !refusedByAFullMaster(r)
 }
 
+const NO_RSYNC_THERE =
+  /\brsync: (command |inaccessible or )?not found|(command not found|unknown command): rsync\b/i
+
 export function problemOf(r: { code: number | null; stderr: string }): string {
   if (refusedByAFullMaster(r))
     return 'Too many tabs share one connection to this machine (its sshd MaxSessions) — close some, or raise MaxSessions there'
   if (SHELL_PRINTS_AT_LOGIN.test(r.stderr))
     return "This machine's shell prints text when it starts (see ~/.bashrc there); session sync needs it to print nothing"
+  if (NO_RSYNC_THERE.test(r.stderr))
+    return 'This machine has no rsync; start a session there to install it, or install it there yourself'
   const last = r.stderr
     .split('\n')
     .map((l) => l.trim())

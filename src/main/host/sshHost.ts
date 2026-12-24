@@ -1011,7 +1011,7 @@ export class SshHost implements Host, Machine {
   ): Promise<RequestCallerState | undefined> {
     const r = await this.sh(
       `[ -f "${REMOTE_HOOK_DIR}/req-$1.json" ] || exit ${REQUEST_TAKEN_BACK_EXIT}
-case "$(ps -o args= -p "$2" 2>/dev/null)" in */koloft[[:space:]]*) exit 0 ;; esac
+case "$(ps -o args= -p "$2" 2>/dev/null || tr '\\000' ' ' < "/proc/$2/cmdline" 2>/dev/null)" in */koloft[[:space:]]*) exit 0 ;; esac
 exit ${CALLER_GONE_EXIT}`,
       [requestId, String(pid)],
       { timeoutMs: A_CALLER_CHECK_ANSWERS_WITHIN_MS }

@@ -91,30 +91,39 @@ ${REMOTE_ENV_LINES}
 ${CODEX_FIRST_ON_PATH}
 want="$1"
 ${INSTALL_PKG}
-have bash || install_pkg bash || exit 4
 ca_ok() {
   for f in ${CA_BUNDLES.join(' ')}; do [ -s "$f" ] && return 0; done
   return 1
 }
-if ! ca_ok; then
-  install_pkg ca-certificates && ca_ok || {
+codex_ok() { [ "$(codex --version 2>/dev/null)" = "codex-cli $want" ]; }
+needed=
+have bash || needed=bash
+ca_ok || needed="\${needed:+$needed }ca-certificates"
+have curl || have wget || have npm || codex_ok || needed="\${needed:+$needed }curl"
+if [ -n "$needed" ]; then
+  install_pkg "$needed" || install_failed=1
+  ca_ok || {
     say "this machine has no CA certificates (the ca-certificates package), so Codex cannot reach OpenAI from here — it would only say \\"workspace routing discovery failed\\". Install ca-certificates there, then start the session again."
     exit 4
   }
+  [ -z "$install_failed" ] || exit 4
 fi
-if ! have bwrap && [ "$(uname -s)" = Linux ] && { [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; }; then
+have rsync || { installs_with_no_question && install_pkg rsync; } || say "this machine has no rsync, so a koloft command Codex runs here gets no answer. Install rsync here to change that."
+if ! have bwrap && [ "$(uname -s)" = Linux ] && installs_with_no_question; then
   install_pkg bubblewrap || :
 fi
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] && ! grep -rqs /usr/bin/bwrap /etc/apparmor.d; then
   say "this machine's AppArmor blocks the sandbox Codex runs commands in (kernel.apparmor_restrict_unprivileged_userns = 1 and no AppArmor profile for /usr/bin/bwrap), so each command Codex runs there fails with \\"bwrap: loopback\\". To fix it, load an AppArmor profile that allows userns for /usr/bin/bwrap on the machine (needs root), then start the session again."
 fi
 ${INSTALL_GH}
-${installNode('Codex', 'Codex cannot be installed on this machine')}
-[ "$(codex --version 2>/dev/null)" = "codex-cli $want" ] && exit 0
+without_node="Codex cannot be installed on this machine"
+codex_ok && without_node="a Codex session here ends when Koloft quits"
+${installNode('Codex', '$without_node')}
+codex_ok && exit 0
 have npm || { say "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"; exit 4; }
 say "installing Codex $want on this machine (once per Codex version)"
 npm install -g --prefix "${CODEX_CLI_DIR}" "@openai/codex@$want" </dev/null || { say "Codex $want did not install; see the output above"; exit 4; }
-[ "$(codex --version 2>/dev/null)" = "codex-cli $want" ] || { say "Codex $want did not install; see the output above"; exit 4; }
+codex_ok || { say "Codex $want did not install; see the output above"; exit 4; }
 exit 0
 `
 
@@ -179,6 +188,12 @@ const REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT = `rm -f "${REMOTE_CODEX_HOME}/auth.
 
 const OWNERS_CODEX_HOME = '$HOME/.codex'
 
+const AWK_WITHOUT_HEADER_COMMENT = `function without_header_comment(t) {
+  gsub(/^[ \\t]+|[ \\t\\r]+$/, "", t)
+  if (match(t, /^\\[("([^"\\\\]|\\\\.)*"|\\047[^\\047]*\\047|[A-Za-z0-9_. \\t-])*\\]/) && substr(t, RLENGTH + 1) ~ /^[ \\t]*#/) return substr(t, 1, RLENGTH)
+  return t
+}`
+
 // CODEX§15 CODEX§16
 const READ_THE_OWNERS_OWN_CODEX_FILES = `o="${OWNERS_CODEX_HOME}" k="${REMOTE_CODEX_HOME}"
 for f in "$k/AGENTS.md" "$k/config.toml"; do [ -L "$f" ] && [ ! -e "$f" ] && rm -f "$f"; done
@@ -190,8 +205,9 @@ if [ -f "$o/config.toml" ] && [ -w "$o/config.toml" ] && [ -w "$o" ] && [ ! -L "
   if [ -L "$m" ]; then
     rm -f "$m"
   elif [ -f "$m" ]; then
-    if awk 'FILENAME == ARGV[1] { t = $0; gsub(/^[ \\t]+|[ \\t\\r]+$/, "", t); have[t] = 1; next }
-{ t = $0; gsub(/^[ \\t]+|[ \\t\\r]+$/, "", t) }
+    if awk '${AWK_WITHOUT_HEADER_COMMENT}
+{ t = without_header_comment($0) }
+FILENAME == ARGV[1] { have[t] = 1; next }
 t ~ /^\\[/ { keep = t ~ /^\\[projects\\./ && !(t in have); if (keep) have[t] = 1 }
 keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { echo; cat "$m.projects"; } >> "$o/config.toml"; }; then
       mv "$m" "$k/config.toml.before-shared"
@@ -257,14 +273,14 @@ const SET_CONFIG_TABLE_LINE = `set_table_line() (
   koloft_config="$H/config.toml"
   [ -L "$koloft_config" ] && koloft_config=$(realpath "$koloft_config" 2>/dev/null || readlink -f "$koloft_config" 2>/dev/null || readlink "$koloft_config")
   koloft_tmp="$koloft_config.koloft.$$"
-  touch "$koloft_config" && h="$1" l="$2" k="$3" awk '
+  touch "$koloft_config" && h="$1" l="$2" k="$3" awk '${AWK_WITHOUT_HEADER_COMMENT}
 NR == 1 && /\\r$/ { e = "\\r" }
-{ t = $0; sub(/^[ \\t]+/, "", t); sub(/[ \\t\\r]+$/, "", t) }
+{ t = without_header_comment($0) }
 t ~ /^\\[/ { s = 0; d = 0 }
 d { next }
 t == ENVIRON["h"] && f { d = 1; next }
 t == ENVIRON["h"] && ENVIRON["k"] == "" { f = 1; print; next }
-t == ENVIRON["h"] { print ENVIRON["h"] e; print ENVIRON["l"] e; s = 1; f = 1; next }
+t == ENVIRON["h"] { sub(/\\r$/, ""); print $0 e; print ENVIRON["l"] e; s = 1; f = 1; next }
 s && t ~ ENVIRON["k"] { next }
 { print }
 END { if (!f) printf "%s\\n%s\\n%s\\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$koloft_config" > "$koloft_tmp" && { cmp -s "$koloft_tmp" "$koloft_config" || mv "$koloft_tmp" "$koloft_config"; }

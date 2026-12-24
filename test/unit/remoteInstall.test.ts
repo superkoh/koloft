@@ -27,6 +27,7 @@ import { AGY_VERSION_FILE, MIN_AGY_VERSION } from '../../src/agents/agy/main/agy
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import { envOutsideATab } from './helpers/envOutsideATab'
+import { ENSURE_CODEX_SH } from '../../src/agents/codex/main/codexMachine'
 import { machineTmpFrom, type MachineTmp } from '../../src/agents/claude/main/machineTmp'
 import {
   toolShellsSaid,
@@ -42,6 +43,12 @@ const claudesTmp = (parsed: ReturnType<typeof parseHeartbeat>): MachineTmp | und
 const claudesToolShells = (parsed: ReturnType<typeof parseHeartbeat>): ToolShellsOnMachine | null =>
   toolShellsSaid(parsed.saidByAgent.get('claude') ?? [])
 const ENSURE_SH = ensureSh(EVERY_AGENTS_ENSURE)
+
+const HOMEBREW_OF_THIS_MAC_ON_THE_SCRIPTS_PATH = '/opt/homebrew/bin:/usr/local/bin:'
+const withNoHomebrewOfThisMac = (script: string): string => {
+  expect(script).toContain(HOMEBREW_OF_THIS_MAC_ON_THE_SCRIPTS_PATH)
+  return script.replaceAll(HOMEBREW_OF_THIS_MAC_ON_THE_SCRIPTS_PATH, '')
+}
 
 const CLAUDE_CODE_CUTS_A_FOLDER_NAME_TO_ITS_FIRST_CHARS = 200
 
@@ -68,13 +75,15 @@ const REAL_TOOLS = [
   'sleep',
   'shasum',
   'env',
-  'printf'
+  'printf',
+  'find',
+  'true'
 ]
 
 let onlyRealUnixToolsDir: string
 let fixtures: string
-let ext: 'tar.gz' | 'tar.xz'
 let nodeName: string
+const ext = 'tar.gz'
 
 function which(tool: string): string | null {
   const r = spawnSync('/usr/bin/which', [tool], { encoding: 'utf8' })
@@ -93,7 +102,6 @@ beforeAll(() => {
   const uarch = spawnSync('uname', ['-m'], { encoding: 'utf8' }).stdout.trim()
   const arch = uarch === 'x86_64' || uarch === 'amd64' ? 'x64' : 'arm64'
   nodeName = `node-v${NODE_VERSION}-${uos}-${arch}`
-  ext = which('xz') || fs.existsSync('/opt/homebrew/bin/xz') ? 'tar.xz' : 'tar.gz'
   buildNodeDist(fixtures, { [nodeName]: 'runs' })
 })
 
@@ -105,8 +113,7 @@ function buildNodeDist(dist: string, builds: Record<string, 'runs' | 'will not r
     const body = outcome === 'runs' ? `echo v${NODE_VERSION}` : 'exit 1'
     fs.writeFileSync(path.join(stage, 'node'), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
     const file = path.join(dist, `${name}.${ext}`)
-    const flag = ext === 'tar.xz' ? '-cJf' : '-czf'
-    spawnSync('tar', [flag, file, '-C', path.join(dist, 'stage'), name])
+    spawnSync('tar', ['-czf', file, '-C', path.join(dist, 'stage'), name])
     const sum = spawnSync('shasum', ['-a', '256', file], { encoding: 'utf8' }).stdout.split(' ')[0]
     sums.push(`${sum}  ${name}.${ext}`)
   }
@@ -126,14 +133,15 @@ interface Machine {
   run(arg?: string): { status: number | null; stdout: string; stderr: string }
 }
 
-function machine(): Machine {
+function machine(ensure = ENSURE_SH): Machine {
   const home = tempFolderGoneAfterTheTest('koloft-ens-home-')
   const bin = path.join(home, '.local', 'bin')
   const logs = path.join(home, 'logs')
   fs.mkdirSync(bin, { recursive: true })
   fs.mkdirSync(logs)
+  fs.mkdirSync(path.join(home, '.koloft'))
   const script = path.join(home, 'ensure.sh')
-  fs.writeFileSync(script, ENSURE_SH, { mode: 0o755 })
+  fs.writeFileSync(script, withNoHomebrewOfThisMac(ensure), { mode: 0o755 })
   const give = (name: string, body: string): void =>
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   return {
@@ -165,15 +173,6 @@ name=\${url##*/}
 cat "$FIXTURES/$name" > "$out"
 exit 0`
 
-const homebrewCopiesThePathCannotHide = (...tools: string[]): string[] =>
-  ['/opt/homebrew/bin', '/usr/local/bin']
-    .flatMap((dir) => tools.map((tool) => path.join(dir, tool)))
-    .filter((f) => fs.existsSync(f))
-
-const HOMEBREW_RSYNC_THE_PATH_CANNOT_HIDE = homebrewCopiesThePathCannotHide('rsync')
-
-const HOMEBREW_FETCHERS_THE_PATH_CANNOT_HIDE = homebrewCopiesThePathCannotHide('curl', 'wget')
-
 const NODE = (version: string) => `[ "$1" = -v ] && echo v${version}\nexit 0`
 
 const complete = (m: Machine, opts: { node?: string; curlExit?: number } = {}): void => {
@@ -182,10 +181,63 @@ const complete = (m: Machine, opts: { node?: string; curlExit?: number } = {}): 
   m.give('node', NODE(opts.node ?? '22.12.0'))
   m.give('tmux', 'exit 0')
   m.give('rsync', 'exit 0')
+  m.give('gh', 'exit 0')
   m.give('curl', `LOGS=${JSON.stringify(m.logs)}\n${CURL(opts.curlExit ?? 0)}`)
   m.giveLogger('sudo', 1)
   m.giveLogger('apt-get')
 }
+
+const takeAway = (m: Machine, ...tools: string[]): void => {
+  for (const tool of tools) fs.rmSync(path.join(m.home, '.local', 'bin', tool))
+}
+
+const NOT_ROOT = 'echo 501'
+const ROOT = 'echo 0'
+
+const aptWithEmptyListsThatHas = (m: Machine, bodies: Record<string, string>): void => {
+  const inThePackages = path.join(m.home, 'packages')
+  fs.mkdirSync(inThePackages)
+  for (const [name, body] of Object.entries(bodies))
+    fs.writeFileSync(path.join(inThePackages, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  m.give(
+    'apt-get',
+    `printf '%s\\n' "$*" >> ${JSON.stringify(path.join(m.logs, 'apt-get.log'))}
+cd ${JSON.stringify(inThePackages)} || exit 1
+[ "$1" = update ] && { : > lists; exit 0; }
+[ -f lists ] || { echo "E: Unable to locate package"; exit 100; }
+shift 2
+for p in "$@"; do cat "$p" > "$HOME/.local/bin/$p" && chmod +x "$HOME/.local/bin/$p" || exit 100; done`
+  )
+}
+
+const PRINTS_THE_CLAUDE_INSTALLER = `case "$*" in *claude.ai*)
+  printf '%s\\n' "$*" >> "$LOGS/curl.log"
+  printf '%s\\n' 'printf "#!/bin/sh\\necho 99.0.0\\n" > "$HOME/.local/bin/claude"; chmod +x "$HOME/.local/bin/claude"'
+  exit 0 ;;
+esac`
+
+const everythingABareMachineLacks = (m: Machine): Record<string, string> => ({
+  bash: 'exec /bin/bash "$@"',
+  tmux: 'exit 0',
+  rsync: 'exit 0',
+  curl: `LOGS=${JSON.stringify(m.logs)}\n${PRINTS_THE_CLAUDE_INSTALLER}\n${CURL()}`
+})
+
+const sudoAsksForItsPasswordOnce = (m: Machine): void =>
+  m.give(
+    'sudo',
+    `typed="$HOME/password-typed"
+if [ "$1" = -n ]; then [ -f "$typed" ] || exit 1; shift
+elif [ ! -f "$typed" ]; then printf '%s\\n' "$2" >> ${JSON.stringify(path.join(m.logs, 'asked.log'))}; : > "$typed"; fi
+[ "$1" = -p ] && shift 2
+while [ $# -gt 0 ]; do case "$1" in env|*=*) shift ;; *) break ;; esac; done
+exec "$@"`
+  )
+
+const runAsPastedByRoot = (m: Machine, command: string): number | null =>
+  spawnSync('/bin/sh', ['-c', command], {
+    env: { HOME: m.home, PATH: `${path.join(m.home, '.local', 'bin')}:${onlyRealUnixToolsDir}` }
+  }).status
 
 describe('U-ENS-1..4: ensure.sh on a remote machine never sits on a hidden password prompt nor blocks a session over the statusline node', () => {
   it('a machine that already has everything installs nothing', () => {
@@ -299,64 +351,126 @@ describe('U-ENS-1..4: ensure.sh on a remote machine never sits on a hidden passw
     expect(m.calls('curl')).toHaveLength(fetches)
   })
 
-  const itWithoutHomebrewRsync = it.skipIf(HOMEBREW_RSYNC_THE_PATH_CANNOT_HIDE.length > 0)
-
-  itWithoutHomebrewRsync(
-    'refreshes apt\u2019s package lists once, right before the first install: a bare Debian/Ubuntu container has none',
-    () => {
-      const m = machine()
-      complete(m)
-      fs.rmSync(path.join(m.home, '.local', 'bin', 'rsync'))
-      m.give('id', 'echo 0')
-      m.run()
-      expect(m.calls('apt-get')).toEqual(['update', 'install -y rsync'])
-      expect(m.calls('sudo')).toEqual([])
-    }
-  )
-
-  itWithoutHomebrewRsync(
-    'asks for the lists through the same passwordless sudo as the install',
-    () => {
-      const m = machine()
-      complete(m)
-      fs.rmSync(path.join(m.home, '.local', 'bin', 'rsync'))
-      m.giveLogger('sudo', 0)
-      m.run()
-      expect(m.calls('sudo')).toEqual([
-        '-n true',
-        '-n apt-get update',
-        '-n env DEBIAN_FRONTEND=noninteractive apt-get install -y rsync'
-      ])
-    }
-  )
-
-  itWithoutHomebrewRsync(
-    'with no passwordless sudo the password is asked for in the tab, and the install runs',
-    () => {
-      const m = machine()
-      complete(m)
-      fs.rmSync(path.join(m.home, '.local', 'bin', 'rsync'))
-      m.give(
-        'sudo',
-        `printf '%s\\n' "$*" >> ${JSON.stringify(path.join(m.logs, 'sudo.log'))}
-[ "$1" = -n ] && exit 1
-[ "$1" = -p ] && shift 2
-while [ $# -gt 0 ]; do case "$1" in env|*=*) shift ;; *) break ;; esac; done
-exec "$@"`
-      )
-      const res = m.run()
-      expect(res.status).toBe(0)
-      expect(m.calls('sudo').join('\n')).toContain('sudo password')
-      expect(m.calls('apt-get')).toEqual(['update', 'install -y rsync'])
-      expect(res.stdout).toContain('type it below')
-      expect(res.stdout).not.toContain('Run this on the machine')
-    }
-  )
-
-  itWithoutHomebrewRsync('only when the password sudo fails too is the command handed over', () => {
+  it('refreshes apt\u2019s package lists once, right before the first install: a bare Debian/Ubuntu container has none', () => {
     const m = machine()
     complete(m)
-    fs.rmSync(path.join(m.home, '.local', 'bin', 'rsync'))
+    takeAway(m, 'tmux', 'rsync')
+    m.give('id', ROOT)
+    m.run()
+    expect(m.calls('apt-get')).toEqual(['update', 'install -y tmux rsync'])
+    expect(m.calls('sudo')).toEqual([])
+  })
+
+  it('asks for the lists through the same passwordless sudo as the install', () => {
+    const m = machine()
+    complete(m)
+    takeAway(m, 'rsync')
+    m.giveLogger('sudo', 0)
+    m.run()
+    expect(m.calls('sudo')).toEqual([
+      '-n true',
+      '-n apt-get update',
+      '-n env DEBIAN_FRONTEND=noninteractive apt-get install -y rsync'
+    ])
+  })
+
+  it('with no passwordless sudo the password is asked for in the tab, once for everything missing, and curl, node and gh follow on it with no second question', () => {
+    const m = machine()
+    complete(m)
+    takeAway(m, 'tmux', 'rsync', 'curl', 'node', 'gh')
+    m.give('id', NOT_ROOT)
+    aptWithEmptyListsThatHas(m, everythingABareMachineLacks(m))
+    sudoAsksForItsPasswordOnce(m)
+    const res = m.run()
+    expect(res.status).toBe(0)
+    expect(m.calls('asked')).toHaveLength(1)
+    expect(m.calls('asked')[0]).toContain('sudo password')
+    expect(m.calls('apt-get')).toEqual(['update', 'install -y tmux rsync', 'install -y curl'])
+    expect(res.stdout.split('type it below')).toHaveLength(2)
+    expect(res.stdout).not.toContain('Run this on the machine')
+    expect(fs.existsSync(path.join(m.home, '.koloft', 'node', 'bin', 'node'))).toBe(true)
+    expect(m.calls('curl').join('\n')).toContain('https://github.com/cli/cli/releases/')
+  })
+
+  it.each([
+    {
+      claude: 'has claude',
+      bare: ['tmux', 'rsync', 'curl', 'node', 'gh'],
+      cannotDoWithout: ['tmux', 'rsync']
+    },
+    {
+      claude: 'has no claude either, which curl fetches,',
+      bare: ['bash', 'tmux', 'rsync', 'curl', 'node', 'gh', 'claude'],
+      cannotDoWithout: ['bash', 'tmux', 'rsync', 'curl']
+    }
+  ])(
+    'a machine with no sudo at all that $claude is told once what is missing, with no word of a password and nothing downloaded, and the one command it prints, run as root on empty package lists, is all the next start needs',
+    ({ bare, cannotDoWithout }) => {
+      const m = machine()
+      complete(m)
+      takeAway(m, ...bare, 'sudo')
+      m.give('id', NOT_ROOT)
+      aptWithEmptyListsThatHas(m, everythingABareMachineLacks(m))
+
+      const told = m.run()
+      expect(told.status).toBe(4)
+      const said = told.stdout.split('\n').filter((line) => line.includes('missing'))
+      expect(said).toHaveLength(1)
+      for (const word of [...cannotDoWithout, 'no sudo']) expect(said[0]).toContain(word)
+      expect(told.stdout).not.toMatch(/password/i)
+      expect(m.calls('apt-get')).toEqual([])
+      expect(fs.existsSync(path.join(m.home, '.koloft', 'node'))).toBe(false)
+
+      const commands = told.stdout.split('\n').filter((line) => line.startsWith('  '))
+      expect(commands).toHaveLength(1)
+      expect(runAsPastedByRoot(m, commands[0])).toBe(0)
+      expect(m.run().status).toBe(0)
+    }
+  )
+
+  it('with nothing to download with and no install without a question, a machine that has tmux and rsync starts with one line each on node and gh, asks for no password, and gets gh on the first start after curl appears', () => {
+    const m = machine()
+    complete(m)
+    const curl = fs.readFileSync(path.join(m.home, '.local', 'bin', 'curl'), 'utf8')
+    takeAway(m, 'curl', 'node', 'gh')
+    m.give('id', NOT_ROOT)
+    const res = m.run()
+    expect(res.status).toBe(0)
+    expect(res.stdout).not.toMatch(/password/i)
+    const said = res.stdout.split('\n').filter(Boolean)
+    expect(said).toHaveLength(2)
+    expect(said[0]).toMatch(/no curl or wget.*node/)
+    expect(said[1]).toMatch(/no curl or wget.*gh/)
+
+    m.give('curl', curl)
+    expect(m.run().status).toBe(0)
+    expect(m.calls('curl').join('\n')).toContain('https://github.com/cli/cli/releases/')
+  })
+
+  it('a curl Koloft could not install is tried once in a start and not again the next, both of which still say why node and gh are not there, and gh comes on the first start after curl is there by other means', () => {
+    const m = machine()
+    complete(m)
+    const curl = fs.readFileSync(path.join(m.home, '.local', 'bin', 'curl'), 'utf8')
+    takeAway(m, 'curl', 'node', 'gh')
+    m.give('id', ROOT)
+    m.giveLogger('apt-get', 100)
+    for (const start of ['first', 'second']) {
+      const res = m.run()
+      expect(res.status, start).toBe(0)
+      expect(res.stdout, start).toMatch(/no curl or wget.*node/)
+      expect(res.stdout, start).toMatch(/no curl or wget.*gh/)
+      expect(m.calls('apt-get'), start).toEqual(['update', 'install -y curl'])
+    }
+
+    m.give('curl', curl)
+    expect(m.run().status).toBe(0)
+    expect(m.calls('curl').join('\n')).toContain('https://github.com/cli/cli/releases/')
+  })
+
+  it('only when the password sudo fails too is the command handed over', () => {
+    const m = machine()
+    complete(m)
+    takeAway(m, 'rsync')
     const res = m.run()
     expect(res.status).not.toBe(0)
     expect(res.stdout).toContain('type it below')
@@ -445,34 +559,148 @@ describe('the agents ensure.sh installs', () => {
 })
 
 describe('ensure.sh when neither curl nor wget is present', () => {
-  it.skipIf(HOMEBREW_FETCHERS_THE_PATH_CANNOT_HIDE.length > 0)(
-    'on a machine with neither curl nor wget, as a bare container is, curl is installed with the package manager before the installer runs',
-    () => {
-      const m = machine()
-      m.give('bash', 'exec /bin/bash "$@"')
-      m.give('tmux', 'exit 0')
-      m.give('rsync', 'exit 0')
-      m.give('gh', 'exit 0')
-      m.give('node', 'echo v22.12.0')
-      const installer = `printf '%s\\n' "$*" >> "$LOGS/curl.log"\nprintf '%s\\n' 'printf "#!/bin/sh\\necho 2.1.293\\n" > "$HOME/.local/bin/claude"; chmod +x "$HOME/.local/bin/claude"'`
-      m.give('curl', `LOGS=${JSON.stringify(m.logs)}\n${installer}`)
-      m.giveLogger('sudo', 1)
-      const curl = path.join(m.home, '.local', 'bin', 'curl')
-      const packaged = path.join(m.home, 'curl-from-the-package')
-      fs.renameSync(curl, packaged)
-      m.give('id', 'echo 0')
-      m.give(
-        'apt-get',
-        `printf '%s\\n' "$*" >> ${JSON.stringify(path.join(m.logs, 'apt-get.log'))}
-[ "$*" = "install -y curl" ] && cat ${JSON.stringify(packaged)} > ${JSON.stringify(curl)} && chmod +x ${JSON.stringify(curl)}
-exit 0`
-      )
-      const res = m.run()
+  it('on a machine as bare as a container, with no claude either, everything the session cannot do without, curl included, is installed in one go before the installer of claude runs', () => {
+    const m = machine()
+    complete(m)
+    takeAway(m, 'bash', 'tmux', 'rsync', 'curl', 'claude')
+    m.give('id', ROOT)
+    aptWithEmptyListsThatHas(m, everythingABareMachineLacks(m))
+    const res = m.run()
+    expect(res.status).toBe(0)
+    expect(m.calls('apt-get')).toEqual(['update', 'install -y bash tmux rsync curl'])
+    expect(m.calls('curl')).toEqual(['-fsSL https://claude.ai/install.sh'])
+  })
+})
+
+describe('ensure-codex.sh on a machine without rsync, which carries every koloft command from there to Koloft', () => {
+  it.each([
+    { where: 'sudo wants a password', without: ['rsync'] },
+    { where: 'there is no sudo', without: ['rsync', 'sudo'] }
+  ])(
+    'where $where, the Codex session starts all the same, asking for nothing, and one line in its tab says rsync is missing and a koloft command there gets no answer',
+    ({ without }) => {
+      const m = machine(ENSURE_CODEX_SH)
+      complete(m)
+      takeAway(m, ...without)
+      m.give('id', NOT_ROOT)
+      m.give('codex', 'echo codex-cli 1.2.3')
+      const res = m.run('1.2.3')
       expect(res.status).toBe(0)
-      expect(m.calls('apt-get')).toEqual(['update', 'install -y curl'])
-      expect(m.calls('curl')).toEqual(['-fsSL https://claude.ai/install.sh'])
+      const said = res.stdout.split('\n').filter(Boolean)
+      expect(said).toHaveLength(1)
+      expect(said[0]).toMatch(/no rsync.*koloft command.*no answer/)
+      expect(m.calls('sudo').filter((call) => call !== '-n true')).toEqual([])
     }
   )
+})
+
+// CODEX§16
+describe('ensure-codex.sh on a machine that has the right Codex, but no node and nothing to download it with', () => {
+  it.each([
+    { where: 'sudo wants a password', without: ['node', 'curl'] },
+    { where: 'there is no sudo', without: ['node', 'curl', 'sudo'] }
+  ])(
+    'where $where, the Codex session starts all the same, asking for no password and installing no Codex, and one line in its tab says why node is not there',
+    ({ without }) => {
+      const m = machine(ENSURE_CODEX_SH)
+      complete(m)
+      takeAway(m, ...without)
+      m.give('id', NOT_ROOT)
+      m.give('codex', 'echo codex-cli 1.2.3')
+      const res = m.run('1.2.3')
+      expect(res.status).toBe(0)
+      const said = res.stdout.split('\n').filter(Boolean)
+      expect(said).toHaveLength(1)
+      expect(said[0]).toMatch(/no curl or wget.*node/)
+      expect(said[0]).not.toMatch(/password/i)
+      expect(m.calls('sudo').filter((call) => call !== '-n true')).toEqual([])
+      expect(m.calls('apt-get')).toEqual([])
+    }
+  )
+})
+
+// CODEX§16
+describe('ensure-codex.sh on a machine with no bash, no CA certificates, and nothing to download Codex with', () => {
+  const CERTIFICATES = 'etc/ssl/certs/ca-certificates.crt'
+  const ALL_CODEX_CANNOT_DO_WITHOUT = 'install -y bash ca-certificates curl'
+
+  function bareMachine(): Machine {
+    const m = machine(ENSURE_CODEX_SH.replaceAll('/etc/ssl/', '$HOME/etc/ssl/'))
+    complete(m)
+    takeAway(m, 'bash', 'curl', 'node', 'gh')
+    return m
+  }
+
+  const aptHasItAll = (m: Machine): void => {
+    aptWithEmptyListsThatHas(m, { ...everythingABareMachineLacks(m), 'ca-certificates': 'exit 0' })
+    const apt = path.join(m.home, '.local', 'bin', 'apt-get')
+    const putsTheCertificatesInPlace = `case " $* " in *" ca-certificates "*) mkdir -p "$HOME/etc/ssl/certs" && echo pem > "$HOME/${CERTIFICATES}" ;; esac`
+    fs.appendFileSync(apt, `${putsTheCertificatesInPlace}\n`)
+  }
+
+  const gotNode = (m: Machine): boolean =>
+    fs.existsSync(path.join(m.home, '.koloft', 'node', 'bin', 'node'))
+
+  const anEarlierStartCouldNotInstallCurl = (m: Machine): void =>
+    fs.writeFileSync(path.join(m.home, '.koloft', 'curl.failed'), '')
+
+  it('as root, all of it is installed in one go before node is downloaded, though an earlier start could not install curl', () => {
+    const m = bareMachine()
+    m.give('id', ROOT)
+    aptHasItAll(m)
+    anEarlierStartCouldNotInstallCurl(m)
+    m.run('1.2.3')
+    expect(m.calls('apt-get')).toEqual(['update', ALL_CODEX_CANNOT_DO_WITHOUT])
+    expect(gotNode(m)).toBe(true)
+  })
+
+  it('where sudo wants a password, it is asked for once for all of it, though an earlier start could not install curl', () => {
+    const m = bareMachine()
+    m.give('id', NOT_ROOT)
+    aptHasItAll(m)
+    sudoAsksForItsPasswordOnce(m)
+    anEarlierStartCouldNotInstallCurl(m)
+    m.run('1.2.3')
+    expect(m.calls('asked')).toHaveLength(1)
+    expect(m.calls('apt-get')).toEqual(['update', ALL_CODEX_CANNOT_DO_WITHOUT])
+    expect(gotNode(m)).toBe(true)
+  })
+
+  it('where there is no sudo, all of it is named in one message with one command, next to what missing certificates mean for Codex, and that command run as root is all the next start needs', () => {
+    const m = bareMachine()
+    takeAway(m, 'sudo')
+    m.give('id', NOT_ROOT)
+    aptHasItAll(m)
+    const told = m.run('1.2.3')
+    expect(told.status).toBe(4)
+    const said = told.stdout.split('\n').filter((line) => line.includes('missing'))
+    expect(said).toHaveLength(1)
+    for (const word of ['bash', 'ca-certificates', 'curl', 'no sudo'])
+      expect(said[0]).toContain(word)
+    expect(told.stdout).toMatch(/no CA certificates.*Codex cannot reach OpenAI/)
+    expect(told.stdout).not.toMatch(/password/i)
+    expect(m.calls('apt-get')).toEqual([])
+
+    const commands = told.stdout.split('\n').filter((line) => line.startsWith('  '))
+    expect(commands).toHaveLength(1)
+    expect(runAsPastedByRoot(m, commands[0])).toBe(0)
+    m.run('1.2.3')
+    expect(gotNode(m)).toBe(true)
+  })
+
+  it('every start tries once more for what an earlier one could not install, and says what the missing certificates mean each time', () => {
+    const m = bareMachine()
+    m.give('id', ROOT)
+    m.giveLogger('apt-get', 100)
+    for (const start of [1, 2]) {
+      const res = m.run('1.2.3')
+      expect(res.status).toBe(4)
+      expect(res.stdout).toMatch(/no CA certificates.*Codex cannot reach OpenAI/)
+      expect(
+        m.calls('apt-get').filter((call) => call === ALL_CODEX_CANNOT_DO_WITHOUT)
+      ).toHaveLength(start)
+    }
+  })
 })
 
 describe('the hook bell on the machine', () => {
