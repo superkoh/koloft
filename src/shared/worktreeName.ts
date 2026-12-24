@@ -1,5 +1,5 @@
 const WORKTREE_NAME_MAX_CHARS = 64
-const FREE_NAME_TRIES = 100
+const LAST_NUMBERED_COPY = 99
 
 export function isValidWorktreeName(name: string): boolean {
   if (!new RegExp(`^[A-Za-z0-9._-]{1,${WORKTREE_NAME_MAX_CHARS}}$`).test(name)) return false
@@ -11,16 +11,27 @@ export function isValidWorktreeName(name: string): boolean {
 
 export const NEW_WORKTREE_NAME_MAX_CHARS = 30
 
-export async function firstFreeName(
+export async function firstFreeNameIfAny(
   name: string,
   taken: (name: string) => boolean | Promise<boolean>
-): Promise<string> {
+): Promise<string | undefined> {
   if (!(await taken(name))) return name
   const numbered = (n: number): string =>
     `${name.slice(0, WORKTREE_NAME_MAX_CHARS - `-${n}`.length).replace(/\.+$/, '')}-${n}`
   let n = 2
-  while (n < FREE_NAME_TRIES && (await taken(numbered(n)))) n++
-  return numbered(n)
+  while (n <= LAST_NUMBERED_COPY && (await taken(numbered(n)))) n++
+  return n <= LAST_NUMBERED_COPY ? numbered(n) : undefined
+}
+
+export async function firstFreeName(
+  name: string,
+  taken: (name: string) => boolean | Promise<boolean>
+): Promise<string> {
+  const free = await firstFreeNameIfAny(name, taken)
+  if (free) return free
+  throw new Error(
+    `No free worktree name is left for "${name}": it and its copies up to -${LAST_NUMBERED_COPY} are all taken.`
+  )
 }
 
 // CC§3

@@ -9,7 +9,8 @@ import {
   runIn,
   startSessionIn,
   termIds,
-  waitBooted
+  waitBooted,
+  wipeGlyphTexturesTheWayTheGpuLosesThem
 } from './helpers/p1'
 
 const MERGE_SIGNAL_REFRESH_SETTLE_MS = 500
@@ -86,33 +87,6 @@ async function inkedPixels(page: Page, id: string): Promise<number> {
     },
     { b64: png.toString('base64'), luminance: INK_LUMINANCE_ABOVE_THE_DARK_BACKGROUND }
   )
-}
-
-// PLATFORM§20
-async function wipeGlyphTexturesTheWayTheGpuLosesThem(page: Page, id: string): Promise<void> {
-  await page.evaluate((id) => {
-    const t = (window as unknown as { __koloftTerms: Record<string, any> }).__koloftTerms[id]
-    const renderer = t._core._renderService._renderer.value
-    const gl = renderer._gl as WebGL2RenderingContext
-    renderer._glyphRenderer.value._atlasTextures.forEach(
-      (tex: { texture: WebGLTexture }, unit: number) => {
-        gl.activeTexture(gl.TEXTURE0 + unit)
-        gl.bindTexture(gl.TEXTURE_2D, tex.texture)
-        gl.texImage2D(
-          gl.TEXTURE_2D,
-          0,
-          gl.RGBA,
-          1,
-          1,
-          0,
-          gl.RGBA,
-          gl.UNSIGNED_BYTE,
-          new Uint8Array(4)
-        )
-      }
-    )
-    t.refresh(0, t.rows - 1)
-  }, id)
 }
 
 async function sendWebglRepair(app: ElectronApplication): Promise<void> {

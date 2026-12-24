@@ -828,6 +828,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const agent = known.agentTools ? this.deps.agent : undefined
     const tools = this.startOpenShim(
       undefined,
+      undefined,
       (target) => observe({ type: 'open', target }),
       agent && ((dir, name, raw) => agent.answer(tabId, dir, name, raw)),
       known.shim
@@ -1682,6 +1683,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       ? undefined
       : this.startOpenShim(
           process.env.ZDOTDIR,
+          processEnv?.BASH_ENV,
           (target) => observe({ type: 'open', target }),
           agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw))
         )
@@ -1689,10 +1691,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       ? {
           ...this.envFor(home),
           ZDOTDIR: openShim.zdotDir,
-          ...(loginShellIsBash() &&
-            !processEnv?.BASH_ENV && {
-              BASH_ENV: bashEnvFileIn(openShim.shimDir)
-            })
+          ...(loginShellIsBash() && { BASH_ENV: bashEnvFileIn(openShim.shimDir) })
         }
       : this.envFor(home)
     const said = openShim && path.join(openShim.shimDir, 'said')
@@ -2032,6 +2031,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   private startOpenShim(
     userZdotdir: string | undefined,
+    userBashEnv: string | undefined,
     open: (target: string) => void,
     agent?: (dir: string, name: string, raw: unknown) => void,
     takesBack?: OpenShim
@@ -2047,6 +2047,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         backend: 'codex',
         cannotWriteTheRequest: CODEX_SANDBOX_IS_READ_ONLY,
         userZdotdir,
+        userBashEnv,
         open,
         agent,
         takesBack

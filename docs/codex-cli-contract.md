@@ -2656,8 +2656,9 @@ was not shipped: `unset BASH_ENV` lets a `~/.bashrc` that rebuilds `PATH` win, a
 bash script that starts codex (an asdf-style launcher) would use the file up before the
 app-server starts. Koloft sets `BASH_ENV` only when the account's login shell
 (`os.userInfo().shell`, the passwd entry Codex reads too) is bash, so a zsh user's bash
-scripts, MCP servers and hooks see no change, and only when the login environment holds
-no `BASH_ENV` of its own. With the shell snapshot off, a bash user's `bash -lc` now loads
+scripts, MCP servers and hooks see no change. When the login environment holds a
+`BASH_ENV` of its own, Koloft's file reads that one in place of `~/.bashrc`, then puts the
+folder first (the runs below). With the shell snapshot off, a bash user's `bash -lc` now loads
 `~/.bashrc` once more than without Koloft. Koloft hands Codex the environment its login
 shell exports (`readLoginShell`), which holds a `ZDOTDIR` that `~/.zshenv` exports; the
 wrapper starts from Koloft's own process `ZDOTDIR` instead (unset when Koloft starts from
@@ -2671,6 +2672,19 @@ in `bash -lc` ran `~/.bash_profile` and `~/.bashrc` once each, and `bash -c '. <
 exec bash -c "command -v open"'` found the shim, kept a variable `~/.bashrc` exported, and
 ran neither file again. A login shell of `/bin/sh` maps to `sh -lc`, which reads
 neither `ZDOTDIR` nor `BASH_ENV`: not handled.
+
+A bash login user who exports a `BASH_ENV` of their own, run 2026-12-22 with codex-cli
+0.177.3 (the `linux-arm64` build in Docker, `node:22-bookworm-slim`, a user whose passwd
+shell is `/bin/bash`, `codex exec -s danger-full-access`, a fake Responses server, a
+stand-in system `open` at `/usr/bin/open`). Their file sets a variable and puts
+`/usr/bin:/bin` in front of `PATH`:
+
+| `BASH_ENV` Codex is started with | `open ./report.md` | the variable their file sets | a variable `~/.bashrc` exports |
+| --- | --- | --- | --- |
+| their own file | system `open` ran | set | unset |
+| Koloft's file, which reads theirs first | `koloft-open:sent` | set | unset |
+| the same, and their file also runs `unset BASH_ENV` | `koloft-open:sent` | set | set |
+| Koloft's file, theirs does not exist | `koloft-open:sent` | unset | unset |
 
 So Koloft handles an `open` three ways. Under `workspace-write` and `danger-full-access`
 its own shim (put first through `ZDOTDIR` for zsh and `BASH_ENV` for bash) writes the

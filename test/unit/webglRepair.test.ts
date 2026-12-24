@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { WebglAddon } from '@xterm/addon-webgl'
 import {
   forgetWebglThatLeftItsAtlasAsItWas,
+  keepAtlasThroughResizesUntilItIsHuge,
   registerWebglRepair,
   unregisterWebglRepair,
   repairAllWebgl
@@ -157,6 +158,36 @@ describe('webglRepair: a terminal joining or leaving churns the shared atlas', (
     vi.advanceTimersByTime(60)
     expect(a.cleared).toBe(1)
     expect(refreshed).toEqual(['a'])
+  })
+})
+
+// PLATFORM§23
+describe('webglRepair: a resize of a terminal that has its atlas to itself', () => {
+  it.each([
+    { pagesPx: [512, 2048], letGo: false, title: 'keeps an atlas whose widest page is 2048 px' },
+    {
+      pagesPx: [512, 4096],
+      letGo: true,
+      title: 'lets go of an atlas grown to a page wider than 2048 px'
+    }
+  ])('$title', ({ pagesPx, letGo }) => {
+    const linkLayer = {
+      leftTheAtlas: false,
+      _refreshCharAtlas() {
+        this.leftTheAtlas = true
+      }
+    }
+    keepAtlasThroughResizesUntilItIsHuge(
+      asAddon({
+        _renderer: {
+          _charAtlas: { pages: pagesPx.map((width) => ({ canvas: { width } })) },
+          _renderLayers: [linkLayer]
+        }
+      })
+    )
+
+    linkLayer._refreshCharAtlas()
+    expect(linkLayer.leftTheAtlas).toBe(letGo)
   })
 })
 

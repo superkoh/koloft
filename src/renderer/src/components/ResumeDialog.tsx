@@ -85,7 +85,7 @@ export function ResumeDialog(): JSX.Element | null {
       </div>
     </>,
     <>
-      <button className="mini" onClick={dismiss}>
+      <button ref={plan.renamedName ? undefined : safeRef} className="mini" onClick={dismiss}>
         Cancel
       </button>
       <button
@@ -95,13 +95,15 @@ export function ResumeDialog(): JSX.Element | null {
       >
         Resume in the same worktree
       </button>
-      <button
-        ref={safeRef}
-        className="btn-primary"
-        onClick={() => void runResume(target, renamedRequest(target, plan))}
-      >
-        {`Resume in new worktree "${plan.renamedName}"`}
-      </button>
+      {plan.renamedName && (
+        <button
+          ref={safeRef}
+          className="btn-primary"
+          onClick={() => void runResume(target, renamedRequest(target, plan))}
+        >
+          {`Resume in new worktree "${plan.renamedName}"`}
+        </button>
+      )}
     </>
   )
 }
