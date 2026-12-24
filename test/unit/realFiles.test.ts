@@ -34,6 +34,26 @@ describe('RealFiles', () => {
     expect(real.merge(given)).toEqual([expect.objectContaining({ src: '/home/koh/a.md' })])
   })
 
+  it('a file the agent gave under two paths, one written before it was resumed and one now, counts as written now, whichever path comes first', async () => {
+    const found = vi.fn()
+    const real = new RealFiles(async (files) => new Map(files.map((f) => [f, '/srv/a.md'])), found)
+    const before = { ...item('/srv/a.md'), onlyInHistory: true as const }
+    const now = { ...item('/link/a.md'), wroteAt: 2 }
+    real.merge([before, now])
+    await vi.waitFor(() => expect(found).toHaveBeenCalled())
+    for (const given of [
+      [before, now],
+      [now, before]
+    ]) {
+      const [merged, ...others] = real.merge(given)
+      expect(others).toEqual([])
+      expect(merged).toMatchObject({ src: '/srv/a.md', wroteAt: 2 })
+      expect(merged.onlyInHistory).toBeUndefined()
+    }
+    const bothBefore = [before, { ...before, src: '/link/a.md' }]
+    expect(real.merge(bothBefore)[0].onlyInHistory).toBe(true)
+  })
+
   it('is finding a write until every written file has had its first answer, and that answer is passed on even when the file is not there, but a later one saying the same is not', async () => {
     const found = vi.fn()
     const real = new RealFiles(async () => new Map(), found)

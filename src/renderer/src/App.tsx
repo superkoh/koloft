@@ -144,7 +144,7 @@ import { repairAllWebgl } from './webglRepair'
 import { WorkspaceSidebar } from './components/WorkspaceSidebar'
 import { NotesIsland } from './components/NotesIsland'
 import { someAccountCanRunAssist } from './assistInputs'
-import { pickerRows, pullable, skipPicker, type PickerMode } from './workspacePicker'
+import { fastForwards, pickerRows, pullable, skipPicker, type PickerMode } from './workspacePicker'
 import { RestoreDialog } from './components/RestoreDialog'
 import { PastSessions } from './components/PastSessions'
 import { SessionDefaultsDialog } from './components/SessionDefaultsDialog'
@@ -1289,7 +1289,7 @@ export default function App(): JSX.Element {
       path: route.path,
       worktree: route.worktree
     }
-    if (pullable(ws)) {
+    if (fastForwards(ws)) {
       requestNew('main', ws.workspace.path, pending, backend)
       return
     }
