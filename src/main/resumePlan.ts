@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { isPlaceholderSessionTitle, UNREACHABLE_NOTICE } from '@shared/types'
 import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
+import { turnErrorLine } from '@shared/turns'
 import { firstFreeNameIfAny, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { errorText } from '@core/errorText'
 import { branchExists, type GitOut } from '@core/worktree'
@@ -31,14 +32,13 @@ export class ResumeRefused extends Error {
   }
 }
 
-const LONGEST_REASON_SHOWN = 400
 const WHERE_GIT_SAYS_WHAT_WENT_WRONG = /^(?:fatal|error): /m
 
 export function rebuildRefused(error: unknown): ResumeRefused {
   const said = errorText(error)
   const from = Math.max(0, said.search(WHERE_GIT_SAYS_WHAT_WENT_WRONG))
-  const reason = said.slice(from).trim().slice(0, LONGEST_REASON_SHOWN)
-  return new ResumeRefused('rebuild-failed', undefined, reason || undefined)
+  const reason = turnErrorLine(said.slice(from)) || undefined
+  return new ResumeRefused('rebuild-failed', undefined, reason)
 }
 
 export function resumeFailed(error: unknown): Extract<SessionResumeResult, { ok: false }> {

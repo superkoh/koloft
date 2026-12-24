@@ -327,7 +327,8 @@ export async function rebuildWorktree(
   machine: ScriptRunner | undefined
 ): Promise<void> {
   const root = worktreeHomeRoot(spec.worktreePath)
-  if (!root) throw new ResumeRefused('rebuild-failed')
+  if (!root || !GIT_REF_RE.test(spec.branch) || !GIT_REF_RE.test(spec.baseRef))
+    throw new ResumeRefused('rebuild-failed')
   await makeOrRefillWorktree(
     root,
     spec.worktreePath,
@@ -1815,19 +1816,10 @@ export class ClaudeBackend implements SessionBackend {
       (await host.dirExists(tree)) && !(await isAHalfMadeWorktree(tree, machine))
     const folderThere = (dir: string): Promise<boolean> =>
       worktreeHomeRoot(barePath(dir)) ? treeThere(dir) : host.dirExists(dir)
-    const rebuild = async (spec: {
-      worktreePath: string
-      branch: string
-      baseRef: string
-    }): Promise<void> => {
-      if (!GIT_REF_RE.test(spec.branch) || !GIT_REF_RE.test(spec.baseRef))
-        throw new ResumeRefused('rebuild-failed')
-      await holdingTheFolder(
-        worktreesBeingPrepared,
-        preparedKeyOf(host.keyed(spec.worktreePath)),
-        () => rebuildWorktree(spec, machine)
+    const rebuild = (spec: Parameters<typeof rebuildWorktree>[0]): Promise<void> =>
+      holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(host.keyed(spec.worktreePath)), () =>
+        rebuildWorktree(spec, machine)
       )
-    }
     if (mode === 'direct' && bound && (await isAHalfMadeWorktree(bound.worktreePath, machine))) {
       const { worktreePath, worktreeBranch, originalHeadCommit } = bound
       await rebuild({ worktreePath, branch: worktreeBranch, baseRef: originalHeadCommit })

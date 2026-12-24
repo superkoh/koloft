@@ -1474,8 +1474,11 @@ describe.each([
 ])('ClaudeBackend: a rebuild of a worktree, $where', ({ reach }) => {
   let world: World
   let worktreePath: string
-  const rebuild = (): Promise<void> =>
-    rebuildWorktree({ worktreePath, branch: 'worktree-wt', baseRef: 'main' }, reach(world))
+  const rebuild = (names: { branch?: string; baseRef?: string } = {}): Promise<void> =>
+    rebuildWorktree(
+      { worktreePath, branch: 'worktree-wt', baseRef: 'main', ...names },
+      reach(world)
+    )
 
   beforeEach(() => {
     world = makeWorld()
@@ -1583,8 +1586,19 @@ describe.each([
     })
   })
 
-  it('of a folder that is not under .claude/worktrees fails with no reason to give', async () => {
-    worktreePath = path.join(world.repo, 'elsewhere', 'wt')
-    await expect(rebuild()).rejects.toMatchObject({ code: 'rebuild-failed', reason: undefined })
-  })
+  it.each([
+    { what: 'a folder that is not under .claude/worktrees', home: 'elsewhere' },
+    { what: 'a recorded branch git would read as an option', branch: '--force' },
+    { what: 'a recorded base commit git would read as an option', baseRef: '--force' }
+  ])(
+    'of $what fails with no reason to give, and makes nothing',
+    async ({ what: _what, home = '.claude/worktrees', ...names }) => {
+      worktreePath = path.join(world.repo, home, 'wt')
+      await expect(rebuild(names)).rejects.toMatchObject({
+        code: 'rebuild-failed',
+        reason: undefined
+      })
+      expect(fs.existsSync(worktreePath)).toBe(false)
+    }
+  )
 })

@@ -329,26 +329,29 @@ describe('the reason a worktree could not be rebuilt', () => {
     {
       which: 'the progress line of git',
       before: "Preparing worktree (checking out 'worktree-wt')\n",
-      kept: "fatal: '/repo/wt' is a missing but locked worktree;\nuse 'add -f -f' to override"
+      kept: "fatal: '/repo/wt' is a missing but locked worktree;\nuse 'add -f -f' to override",
+      shown: "fatal: '/repo/wt' is a missing but locked worktree; use 'add -f -f' to override"
     },
     {
       which: 'the line Node puts before what git said',
       before: 'Command failed: git -C /repo rev-parse HEAD\n',
-      kept: 'error: object file is empty\nfatal: bad object HEAD'
+      kept: 'error: object file is empty\nfatal: bad object HEAD',
+      shown: 'error: object file is empty fatal: bad object HEAD'
     }
-  ])('is every error line git printed, without $which', ({ before, kept }) => {
-    expect(reasonOf(`${before}${kept}\n`)).toBe(kept)
+  ])('is every error line git printed, on one line, without $which', ({ before, kept, shown }) => {
+    expect(reasonOf(`${before}${kept}\n`)).toBe(shown)
   })
 
-  it('is the whole text when git printed no error line, and nothing at all when there is no text', () => {
-    const said = 'The recorded repository has changed\nNot a fatal: line'
-    expect(reasonOf(said)).toBe(said)
+  it('is the whole text on one line when git printed no error line, and nothing at all when there is no text', () => {
+    expect(reasonOf('The recorded repository has changed\nNot a  fatal: line')).toBe(
+      'The recorded repository has changed Not a fatal: line'
+    )
     expect(reasonOf('')).toBeUndefined()
   })
 
-  it('is cut at 400 characters, counted from the error line', () => {
+  it('is cut at 400 characters, counted from the error line, and then ends in …', () => {
     const long = `fatal: ${'x'.repeat(500)}`
-    expect(reasonOf(`Preparing worktree\n${long}`)).toBe(long.slice(0, 400))
+    expect(reasonOf(`Preparing worktree\n${long}`)).toBe(`${long.slice(0, 400)}…`)
   })
 })
 
