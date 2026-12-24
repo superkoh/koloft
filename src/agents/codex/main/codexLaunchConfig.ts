@@ -210,13 +210,12 @@ export function projectSettings(configLayers: unknown, trustedJustNow: string[])
   const machineUsersOwn =
     koloftsFile &&
     path.resolve(String(koloftsFile), FROM_KOLOFTS_CONFIG_FILE_TO_THE_MACHINE_USERS_CODEX_FOLDER)
-  const foldersTrustedJustNow = trustedJustNow.map((dir) => path.resolve(dir))
   const trusted = {}
   const trustedOrNot = {}
   for (const { type, dotCodexFolder, config, disabledReason } of farthestFirst) {
     if (type !== 'project' || dotCodexFolder === machineUsersOwn) continue
     Object.assign(trustedOrNot, config)
-    if (!disabledReason || foldersTrustedJustNow.includes(path.dirname(String(dotCodexFolder))))
+    if (!disabledReason || trustedJustNow.includes(path.dirname(String(dotCodexFolder))))
       Object.assign(trusted, config)
   }
   return { trusted, trustedOrNot }
