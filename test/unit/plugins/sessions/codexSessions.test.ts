@@ -4207,20 +4207,32 @@ describe('a Codex conversation the tab moved away from with /new', () => {
     expect(sessions.occupantOf(worktree)).toBeNull()
   })
 
-  it('comes back in the same tab when it was left idle too, until Codex lets it go: from then on a resume opens a tab of its own', async () => {
-    const tabId = await aTabOn()
-    bind(0, B, repo, 2)
-    codexTakesTheCommand()
-    expect(await resumeIt()).toMatchObject({ ok: true, id: tabId })
-    bind(0, B, repo, 10, 'thread/resume')
-    server('thread/closed', {})
-    addMember()
-    typed = []
-    const opened = await resumeIt()
-    expect(opened).toMatchObject({ ok: true })
-    expect(opened.ok && opened.id).not.toBe(tabId)
-    expect(typed).toEqual([])
-  })
+  const serverHolds = (...loaded: string[]): unknown =>
+    transports[0].request.mockImplementation(async (method: string) =>
+      method === 'thread/loaded/list' ? { data: loaded } : {}
+    )
+
+  it.each([
+    ['says so', () => server('thread/closed', {})],
+    ['no longer lists it, though the tab never heard it close', () => serverHolds(B)]
+  ])(
+    'comes back in the same tab when it was left idle too, while its server lists it, until Codex lets it go and %s: from then on a resume opens a tab of its own',
+    async (_how, codexLetsItGo) => {
+      const tabId = await aTabOn()
+      serverHolds(A, B)
+      bind(0, B, repo, 2)
+      codexTakesTheCommand()
+      expect(await resumeIt()).toMatchObject({ ok: true, id: tabId })
+      bind(0, B, repo, 10, 'thread/resume')
+      codexLetsItGo()
+      addMember()
+      typed = []
+      const opened = await resumeIt()
+      expect(opened).toMatchObject({ ok: true })
+      expect(opened.ok && opened.id).not.toBe(tabId)
+      expect(typed).toEqual([])
+    }
+  )
 
   it.each([
     [
