@@ -237,6 +237,7 @@ export interface ClaudeBackendDeps {
   sentItself(toTabId: string, fromSessionId: string): void
   error(message: string): void
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
+  isKoloftsOwnSession(sessionId: string): boolean
   liveRegistryOn(host: string): Promise<string>
   messages: Omit<MessageSocketDeps, 'tracker'> &
     Pick<ClaudeMessageDeps, 'noteKoloftSent'> &
@@ -443,10 +444,8 @@ export class ClaudeBackend implements SessionBackend {
     this.neverRead = new NeverReadMessages({
       file: () => path.join(d.userData(), 'claude-sends.json'),
       openTabOf: (sessionId) => this.aliveTabFor(sessionId),
-      canBeTold: (sessionId) => {
-        const tabId = this.aliveTabFor(sessionId)
-        return tabId ? !this.takesMessagesOfAnyClass.has(tabId) : !!d.store()?.isMember(sessionId)
-      },
+      canBeTold: (sessionId) =>
+        !!d.store()?.isMember(sessionId) && !d.isKoloftsOwnSession(sessionId),
       tellFromKoloft: (tabId, text) => d.tellFromKoloft(tabId, text),
       tellOwner: (text) => d.error(text)
     })
@@ -783,7 +782,6 @@ export class ClaudeBackend implements SessionBackend {
       tracker.bindSession(tabId, transcript, sessionId, cwd, account?.name)
       this.d.store()?.onSessionBound(known.sessionId)
       this.emit(tabId, { type: 'bound', key: known.sessionId })
-      void this.neverRead.tell(known.sessionId)
     }
     const statusLog = statusLogOf(this.hookRegDir, tabId)
     this.statusLogSizeWhenKoloftLeft.set(statusLog, logBytesWhenKoloftLeft)
@@ -1505,6 +1503,8 @@ export class ClaudeBackend implements SessionBackend {
       return
     }
     if (part !== 'itsEvent') {
+      this.noteSend(obj.tabId, obj)
+      void this.neverRead.tell(this.sessionIdOf(obj.tabId) ?? '')
       if (obj.event === 'stop' || obj.event === 'stop-failed')
         this.d.tracker.noteWhenItStopped(obj.tabId, obj.at)
       // CC§8
@@ -1513,7 +1513,6 @@ export class ClaudeBackend implements SessionBackend {
         return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
       if (obj.event === LEVEL_CHANGED_EVENT) return this.d.tracker.noteLevelChanged(obj.tabId, obj)
     }
-    if (part !== 'itsEvent') this.noteSend(obj.tabId, obj)
     if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
     if (event?.type === 'prompt') this.commandsNotTakenYet.delete(obj.tabId)
@@ -2068,7 +2067,6 @@ export class ClaudeBackend implements SessionBackend {
         tracker.bindSession(handle.id, '', machine.attachTo, machine.cwd)
         store?.onSessionBound(machine.attachTo)
         this.emit(handle.id, { type: 'bound', key: machine.attachTo })
-        void this.neverRead.tell(machine.attachTo)
       } else if (!spec.resumeSessionId) {
         store?.launchStarted(
           handle.id,

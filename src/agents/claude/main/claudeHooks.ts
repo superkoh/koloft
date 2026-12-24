@@ -199,11 +199,11 @@ case "$event" in
     to="$(printf '%s' "$input" | LC_ALL=C sed -n -E 's/.*"tool_input":\\{([^{}]*,)?"to":"([^"\\\\]*)".*/\\2/p')"
     to="\${to% \\[*\\]}"
     case "$to" in
-      '') exit 0 ;;
+      '') key='' ;;
       uds:*) key="\\"messagingSocketPath\\":\\"\${to#uds:}\\"" ;;
       *) key="\\"name\\":\\"$to\\"" ;;
     esac
-    target="$(session_taking_messages "$key")"
+    target="$([ -n "$key" ] && session_taking_messages "$key")"
     printf '{"tabId":"%s","event":"${SENT_TO_A_SESSION_EVENT}","sessionId":"%s","tmux":"%s","${TO_SESSION_FIELD}":"%s","fromSocket":"%s","at":%s}\\n' "$tab" "$(session_id)" "$tm" "$target" "$CLAUDE_CODE_MESSAGING_SOCKET" "$(date +%s)" >> "$log"
     ;;
   shell-before) ${shellCall('tool_use_id')}; shell_before "$where" "$key" ;;

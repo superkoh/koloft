@@ -3351,6 +3351,7 @@ app.whenReady().then(() => {
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
     tellFromKoloft: (tabId, text) => sessionCommand.tellFromKoloft(tabId, text),
+    isKoloftsOwnSession: (sessionId) => sessionBackends.isKoloftsOwnSession(sessionId),
     handedOverAgain: (tabId, message) => sessionCommand.handedOverAgain(tabId, message),
     mayNotHaveArrived: (tabId, message, why) =>
       sessionCommand.mayNotHaveArrived(tabId, message, why),

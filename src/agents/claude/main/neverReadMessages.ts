@@ -5,7 +5,7 @@ interface Send {
   sender?: string
   fromSocket: string
   at: number
-  neverRead?: true
+  neverRead?: string
   stillToTell?: string
 }
 
@@ -59,7 +59,7 @@ export class NeverReadMessages {
 
   noteSend(send: Required<Pick<Send, 'sender' | 'fromSocket' | 'at'>>): void {
     const noted = this.log.sends.some((s) => s.sender === send.sender && s.at === send.at)
-    if (!noted) this.keep(send)
+    if (!noted && send.at >= this.log.since) this.keep(send)
   }
 
   found(receiverName: string, unread: ClaudeMessage[]): void {
@@ -69,7 +69,8 @@ export class NeverReadMessages {
       const near = this.log.sends.filter(
         (s) => s.fromSocket === fromSocket && Math.abs(s.at - at) < A_SEND_IS_NOTED_WITHIN_MS
       )
-      if (near.some((s) => s.neverRead && s.at === at)) continue
+      const start = startOf(said)
+      if (near.some((s) => s.neverRead === start && s.at === at)) continue
       const [only, another] = new Set(near.flatMap((s) => s.sender ?? []))
       const sender = !another && only && this.d.canBeTold(only) ? only : undefined
       if (!sender && at < this.log.since) continue
@@ -78,8 +79,8 @@ export class NeverReadMessages {
       this.keep({
         fromSocket,
         at,
-        neverRead: true,
-        ...(sender && { sender, stillToTell: `- to "${receiverName}": ${startOf(said)}` })
+        neverRead: start,
+        ...(sender && { sender, stillToTell: `- to "${receiverName}": ${start}` })
       })
     }
     for (const sender of senders) void this.tell(sender)
