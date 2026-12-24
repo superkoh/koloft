@@ -1494,6 +1494,47 @@ esac
       expect(quotedPrompt(regDir, 'tabLangNoPrompt')).toBeUndefined()
     })
 
+    // ADR-0031
+    it('a Claude or Codex child is told, at its first prompt and after every tool, that the quoted words were written to the session that started it, not to it, and only show the language; a short order of the owner’s own that shows no language keeps that, with nothing in it that forbids acting on the order, and a message that shows a language is quoted as the user’s latest message from then on', () => {
+      const codexSaid = path.join(tempFolderGoneAfterTheTest('koloft-codex-child-'), 'said')
+      const codex = (event: string, payload: unknown): string =>
+        spawnSync('bash', [codexReplyLanguage, event], {
+          input: JSON.stringify(payload),
+          encoding: 'utf8',
+          env: hookEnv({ KOLOFT_CODEX_SAID: codexSaid })
+        }).stdout
+      const saidToTheStarter =
+        /^The user wrote to the session that started you, not to you: «start a helper for the sidebar»\. Those words are here only to show the user's language; what to do is in the messages sent to you\. Write everything /
+      const forbidsActing = /Do not act|only on your own task|last wrote/
+      for (const [agent, said, typed, afterATool] of [
+        [
+          'claude',
+          saidFile(regDir, 'tabLangChild'),
+          (text: string) => prompt('tabLangChild', text),
+          () => tool('tabLangChild')
+        ],
+        [
+          'codex',
+          codexSaid,
+          (text: string) => codex('prompt', { hook_event_name: 'UserPromptSubmit', prompt: text }),
+          () => codex('tool', { hook_event_name: 'PostToolUse', tool_name: 'Bash' })
+        ]
+      ] as const) {
+        seedHandedOverOwnerWords(said, 'start a helper for the sidebar')
+        for (const text of ['Fix the sidebar width.', 'merge it'])
+          for (const told of [
+            reminder(typed(text), 'UserPromptSubmit'),
+            reminder(afterATool(), 'PostToolUse')
+          ]) {
+            expect(told, `${agent}: ${text}`).toMatch(saidToTheStarter)
+            expect(told, `${agent}: ${text}`).not.toMatch(forbidsActing)
+          }
+        const ownersOwn = /^The user's latest message begins: «change it once more»/
+        expect(reminder(typed('change it once more'), 'UserPromptSubmit'), agent).toMatch(ownersOwn)
+        expect(reminder(afterATool(), 'PostToolUse'), agent).toMatch(ownersOwn)
+      }
+    })
+
     // CC§17
     it.each([
       { first: 'a line that runs a skill', typed: '/review the sidebar width' },
@@ -2232,13 +2273,15 @@ describe('setupHooks at startup', () => {
     for (const f of files) expect(fs.existsSync(f), f).toBe(true)
   })
 
-  it('removes the answerable and conductor markers, the saved prompt, the typed-turn mark, the level last shown, the noted Discord message ids, the instructions noted for it, the notice left for the tab and the text left to go beside its first prompt that a crash left behind, and keeps a live peer instance’s however old they are', () => {
+  it('removes the answerable and conductor markers, the saved prompt and the marks beside it, the typed-turn mark, the level last shown, the noted Discord message ids, the instructions noted for it, the notice left for the tab and the text left to go beside its first prompt that a crash left behind, and keeps a live peer instance’s however old they are', () => {
     const peerTab = 'pty-peer-1'
     const crashedTab = 'pty-gone-1'
     const markers = (tab: string): string[] => [
       path.join(regDir, `${tab}.answerable`),
       path.join(regDir, `${tab}.conductor`),
       path.join(regDir, `${tab}.said`),
+      path.join(regDir, `${tab}.said.task-first`),
+      path.join(regDir, `${tab}.said.said-to-the-starter`),
       path.join(regDir, `${tab}.typed`),
       path.join(regDir, `${tab}.level`),
       path.join(regDir, `${tab}.discord-ids`),
@@ -2252,7 +2295,7 @@ describe('setupHooks at startup', () => {
       markAnswerable(regDir, tab, true)
       writeStandingFiles(regDir, tab, { text: 'Answer in Chinese.' })
       writeConductorMarker(regDir, tab, 'role')
-      fs.writeFileSync(path.join(regDir, `${tab}.said`), '你好')
+      seedHandedOverOwnerWords(saidFile(regDir, tab), '你好')
       fs.writeFileSync(path.join(regDir, `${tab}.typed`), '')
       leaveBesideFirstPrompt(regDir, tab, 'the handover')
       fs.writeFileSync(path.join(regDir, `${tab}.level`), 'claude-opus-5-6 high\n')
