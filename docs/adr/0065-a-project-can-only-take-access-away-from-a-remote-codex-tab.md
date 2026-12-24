@@ -12,7 +12,9 @@ the folder. A project not trusted yet can still take access away, so the tab in 
 person says yes already keeps to it. Koloft passes the result as `-s` and `-a` on every
 supported Codex. A value no flag takes cannot be compared: the account's is passed when only
 the project's is such a value, the strictest one when the account's is. When only the
-project sets the key, the flag is left out and Codex reads the project's file. An account
+project sets the key, the flag is left out and Codex reads the project's file. A project's
+`default_permissions` counts as the sandbox it names, and one the person wrote themselves as
+such a value. An account
 limited by `default_permissions`, which no flag takes, counts as `workspace-write` next to a
 project's sandbox. An account that cannot be read counts as `workspace-write` and
 `on-request`, never as one that sets nothing. The machine user's own `~/.codex` is no

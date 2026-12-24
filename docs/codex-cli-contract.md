@@ -2552,7 +2552,18 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   - `/cd <folder>` in a `--remote` tab is refused on both builds ("Changing directories is not
     supported for remote workspaces or remote execution environments."). A resume in a folder
     whose trust table is gone from the app-server's home asks "Trust this folder?" on both,
-    before any `thread/resume`; `/new` typed there reaches nothing.
+    before any `thread/resume`; `/new` typed there reaches nothing. `/resume <id>` of a
+    conversation in another folder is refused on 0.180.0 ("Cannot verify saved permissions when
+    resuming in a different remote directory."); 0.161.0 opens it with the tab's own folder as
+    `cwd`. So `/new` in a remote tab names the folder the tab was opened in.
+- **A project's `default_permissions` counts per file, the nearest folder first.** 2026-12-23,
+  0.161.0 and 0.180.0, the same build source, `app-server --stdio`, `thread/start` with no
+  settings, one run per cell, the same on both: in a trusted project `:read-only`,
+  `:workspace` and `:danger-full-access` gave `readOnly`, `workspaceWrite` and
+  `dangerFullAccess`, also against a home saying `read-only`. In one file the key beat
+  `sandbox_mode`. Between two folders the nearer file won, whichever of the two keys it held.
+  An explicit `sandbox: "workspace-write"` beat a project's `:read-only`. Each layer of
+  `config/read` holds the key in its `config`, an untrusted project's too.
 
 ## 12. Files a turn touched, and a command that opens a file
 
