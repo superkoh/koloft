@@ -62,6 +62,7 @@ export interface AgentShimScript {
 
 export interface EnsureOnTheMachine {
   word: string | undefined
+  command: string
   functions: string
   install: string
   whichNodeWillDo: string

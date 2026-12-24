@@ -102,6 +102,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   takeBack(tab: TabTakenBack): Promise<void>
   hasTab(tabId: string): boolean
   workspaceOfTab(tabId: string): string | undefined
+  tabsIn(workspace: string): string[]
   aliveTabFor(key: string): string | undefined
   stop(tabId: string, restarting?: boolean): void | Promise<void>
   archive(key: string): boolean
@@ -331,6 +332,10 @@ export class SessionBackends {
 
   workspaceOfTab(tabId: string): string | undefined {
     return this.ownerOfTab(tabId)?.workspaceOfTab(tabId)
+  }
+
+  tabsIn(workspace: string): string[] {
+    return this.everyAgent().flatMap((backend) => backend.tabsIn(workspace))
   }
 
   showsAPanel(tabId: string, screen?: string[]): Promise<boolean | undefined> {
