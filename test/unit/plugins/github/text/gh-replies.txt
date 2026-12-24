@@ -10,6 +10,14 @@ $ koloft gh pr checkout 1 -- --depth=1
   exit 1: koloft: koloft gh takes no --: gh hands what follows it to git, ssh or scp, which run with the GitHub sign-in.
 $ koloft gh issue create --title 修好登录  (butler)
   exit 1: koloft: the butler opens a GitHub issue or pull request in English: write its title and body in English and run it again.
+$ koloft gh secret set NPM_TOKEN --body hunter2
+  exit 1: koloft: koloft gh cannot take the value of a secret, typed or piped. In a session of that repository's workspace, run plain gh secret set instead; the owner is asked there too.
+$ koloft gh variable set REGION
+  exit 1: koloft: koloft gh cannot take the value of a variable, typed or piped. In a session of that repository's workspace, run plain gh variable set instead; the owner is asked there too.
+$ koloft gh repo delete o/r --yes  (the owner declines it)
+  exit 1: The owner declined (or did not answer in time). Nothing was done. Do not retry on your own, and do not bypass this using another shell command.
+$ koloft gh repo delete o/r --yes  (the owner allows it)
+  exit 1: koloft: gh repo delete: HTTP 403: Must have admin rights to Repository.
 $ koloft gh pr view 389
   exit 1: koloft: gh pr view: no pull requests found
 $ koloft gh pr view 389

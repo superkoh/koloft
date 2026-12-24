@@ -45,6 +45,12 @@ import {
   wsRows
 } from './helpers/p1'
 import {
+  DELETE_DOOMED,
+  KOLOFTS_GH_ON_A_MACHINE,
+  TOLD_NOT_TO_RETRY_OR_GO_AROUND,
+  ownerDeclinesDeletingDoomed
+} from './helpers/writeAsks'
+import {
   FAKE_GEMINI_PORT,
   agyTrustsTheProjectAndFindsKoloftsNode,
   dockerAvailable,
@@ -53,6 +59,7 @@ import {
   installCurlThatNeverAnswersOnTarget,
   installLabSsh,
   installOnTarget,
+  installRecordingGhOnTarget,
   remoteKeyFor,
   runOnTarget,
   startFakeGeminiOnTarget,
@@ -1060,7 +1067,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
   })
 
   // AGY§25 PLATFORM§33
-  test('E-SSH-A16: a REAL agy on the Linux machine, through its own shell tool, drives its Workbench browser with the playwright-cli Koloft fetched there, even with its open written together with another command, as agy runs it outside any sandbox, through an ssh -R on the tab’s connection, whose page snapshot lands under ~/.koloft there, where agy reads it, and not in the project; and the address goes once browser control is switched off (downloads agy and playwright-cli, spends nothing)', async ({
+  test('E-SSH-A16: a REAL agy on the Linux machine, through its own shell tool, drives its Workbench browser with the playwright-cli Koloft fetched there, even with its open written together with another command, as agy runs it outside any sandbox, through an ssh -R on the tab’s connection, whose page snapshot lands under ~/.koloft there, where agy reads it, and not in the project; and the address goes once browser control is switched off; the same shell tool finds Koloft’s gh first, and its gh repo delete waits for the owner, whose no it hears while the machine’s gh never ran (downloads agy and playwright-cli, spends nothing)', async ({
     env
   }) => {
     test.setTimeout(A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
@@ -1104,8 +1111,22 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
 
           await page.evaluate(() => window.api.settings.set({ browserControl: false }))
           await expect.poll(address, { timeout: BACKGROUND_CONNECT_MS }).toBe('')
+
+          await runIn(page, centerTerm(page), 'run_command: command -v gh')
+          await expect
+            .poll(() => commandOutputsOn(lab), { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+            .toContainEqual(expect.stringMatching(KOLOFTS_GH_ON_A_MACHINE))
+          await runIn(page, centerTerm(page), `run_command: ${DELETE_DOOMED}`)
+          await ownerDeclinesDeletingDoomed(page, A_TURN_THROUGH_THE_MIRROR_MS)
+          await expect
+            .poll(() => commandOutputsOn(lab), { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+            .toContainEqual(expect.stringMatching(TOLD_NOT_TO_RETRY_OR_GO_AROUND))
+          expect(
+            runOnTarget(lab, 'kuser', 'cat /tmp/gh-calls.txt 2>/dev/null; true')
+          ).not.toContain('[repo][delete]')
         },
         (lab) => {
+          installRecordingGhOnTarget(env, lab)
           installCurlOnTarget(lab)
           startFakeGeminiOnTarget(
             lab,

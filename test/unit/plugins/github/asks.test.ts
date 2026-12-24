@@ -1,0 +1,468 @@
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import type { AgentReply } from '../../../../src/core/command'
+import { Commands } from '../../../../src/core/commands'
+import type { WriteAsk, WriteAskEnd } from '../../../../src/core/connector'
+import type { GhSignIn } from '../../../../src/core/gh'
+import { knowPluginStates } from '../../../../src/core/switches'
+import { WriteAsks } from '../../../../src/main/connectors'
+import { startGithubMain } from '../../../../src/plugins/github/main/githubMain'
+import { PLUGINS } from '../../../../src/plugins/list'
+import { formatRemoteKey, parseRemoteKey } from '../../../../src/shared/remoteKey'
+import type { SessionInfo } from '../../../../src/shared/types'
+import {
+  ASKED_COMMANDS,
+  NEVER_ASKED_COMMANDS,
+  REPO_OF_THE_FOLDER,
+  THE_VALUE
+} from '../../helpers/ghHardToUndo'
+
+const DELETE_REPO = ['repo', 'delete', 'o/r', '--yes']
+const OWN_SIGN_IN_HERE = "this Mac's own gh sign-in"
+
+let root: string
+let folder: string
+
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+  })
+
+function clone(name: string, config: Record<string, string>): string {
+  const dir = path.join(root, name)
+  fs.mkdirSync(dir)
+  git(dir, 'init', '-q')
+  for (const [key, value] of Object.entries(config)) git(dir, 'config', key, value)
+  return dir
+}
+
+beforeAll(() => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-gh-asks-')))
+  folder = clone('app', { 'remote.origin.url': `git@github.com:${REPO_OF_THE_FOLDER}.git` })
+})
+
+afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+
+afterEach(() => knowPluginStates({}))
+
+interface Setup {
+  cwd?: string
+  workspace?: string
+  butler?: boolean
+  login?: string
+  owner?: 'allows' | 'declines'
+  whileItWaits?: (accounts: { login?: string }) => void
+  gh?: { ok: boolean; out: string }
+}
+
+function koloft(setup: Setup = {}): {
+  call(verb: string, args: string[]): Promise<AgentReply>
+  dialogs: WriteAsk[]
+  ends: WriteAskEnd[]
+  ran: { where: string; args: string[]; signedInAs?: string }[]
+} {
+  const cwd = setup.cwd ?? folder
+  const workspace = setup.workspace ?? cwd
+  const accounts = { login: setup.login }
+  const said = setup.gh ?? { ok: true, out: 'done' }
+  const dialogs: WriteAsk[] = []
+  const ends: WriteAskEnd[] = []
+  const ran: { where: string; args: string[]; signedInAs?: string }[] = []
+  const signIn = (): GhSignIn | undefined =>
+    accounts.login ? { login: accounts.login, env: { GH_TOKEN: accounts.login } } : undefined
+
+  const writeAsks = new WriteAsks({
+    show: () => {},
+    owner: { waitsOnTheOwner: () => {}, ownerAnswered: () => {} }
+  })
+  writeAsks.listen({
+    asked: (id, ask) => {
+      dialogs.push(ask)
+      setup.whileItWaits?.(accounts)
+      setTimeout(() => writeAsks.answer(id, setup.owner !== 'declines'))
+    },
+    running: () => {},
+    ended: (_id, end) => ends.push(end)
+  })
+
+  const commands = new Commands(PLUGINS)
+  startGithubMain({
+    commands,
+    repos: () => ({
+      fixture: null,
+      repoOf: async () => null,
+      ghFor: () => null,
+      ghOfRepo: async () => null,
+      git: async (where, args) => {
+        try {
+          return git(parseRemoteKey(where)?.path ?? where, ...args)
+        } catch {
+          return null
+        }
+      }
+    }),
+    pinnedWorkspaces: async () => [],
+    restampRows: () => {},
+    browserCookies: async () => [],
+    accounts: {
+      ready: async () => {},
+      picked: () => undefined,
+      ghSignIn: async () => signIn(),
+      ghSignInForRepo: async () => signIn(),
+      ghLoginOfFolder: async () => accounts.login,
+      machineGh: async (where, args) => {
+        if (!accounts.login) return null
+        ran.push({ where, args, signedInAs: accounts.login })
+        return said.ok
+          ? { code: 0, stdout: said.out, stderr: '', missing: false }
+          : { code: 1, stdout: '', stderr: said.out, missing: false }
+      }
+    },
+    ghOnThisMac: async (args, env, where) => {
+      ran.push({ where, args, signedInAs: env?.GH_TOKEN })
+      return said
+    },
+    confirmExternalWrite: writeAsks.confirm,
+    butlerSide: () => setup.butler ?? false,
+    workspaceOfTab: () => workspace,
+    pinnedPaths: () => []
+  })
+  const session = { title: 'Fix login' } as SessionInfo
+  return {
+    call: (verb, args) => commands.dispatch(verb, args, { tabId: 'tab-1', cwd, session }),
+    dialogs,
+    ends,
+    ran
+  }
+}
+
+function expectDialog(shown: WriteAsk | undefined, dialogNames: string, target?: string): void {
+  const action = shown?.preview.actionSummary.toLowerCase() ?? '(no dialog)'
+  for (const word of dialogNames.toLowerCase().split(' ')) expect(action).toContain(word)
+  if (target) expect(shown?.preview.target).toBe(target)
+  expect(JSON.stringify(shown)).not.toContain(THE_VALUE)
+}
+
+const shownAs = (words: string[]): string => words.join(' ')
+
+describe('a session that runs one of the few hard-to-undo gh commands', () => {
+  it.each(ASKED_COMMANDS.map((c) => ({ ...c, typed: shownAs(c.words) })))(
+    'gh $typed: the owner sees what it does, on what, and never the value being set',
+    async ({ words, dialogNames, target }) => {
+      const k = koloft({ owner: 'declines' })
+      expect((await k.call('gh-ask', words)).exit).toBe(3)
+      expect(k.dialogs).toHaveLength(1)
+      expectDialog(k.dialogs[0], dialogNames, target)
+    }
+  )
+
+  it('koloft gh shows the same dialog for each of them, or refuses the command before any dialog, and runs nothing the owner did not allow', async () => {
+    for (const { words, dialogNames, target } of ASKED_COMMANDS) {
+      const k = koloft({ owner: 'declines' })
+      expect((await k.call('gh', words)).exit, shownAs(words)).not.toBe(0)
+      expect(k.ran, shownAs(words)).toEqual([])
+      const mustNotReachTheDialog =
+        words[0].startsWith('-') ||
+        (['secret', 'variable'].includes(words[0]) &&
+          words.includes('set') &&
+          !words.some((w) => w.includes('.env')))
+      if (mustNotReachTheDialog) expect(k.dialogs, shownAs(words)).toEqual([])
+      else expectDialog(k.dialogs[0], dialogNames, target)
+    }
+  })
+
+  it.each(NEVER_ASKED_COMMANDS.map((words) => ({ words, typed: shownAs(words) })))(
+    'gh $typed: goes through with no dialog, run as plain gh or as koloft gh',
+    async ({ words }) => {
+      const k = koloft()
+      expect((await k.call('gh-ask', words)).exit).toBe(0)
+      await k.call('gh', words)
+      expect(k.dialogs).toEqual([])
+    }
+  )
+
+  it('the dialog says it in the words the owner chose', async () => {
+    const k = koloft()
+    await k.call('gh-ask', DELETE_REPO)
+    await k.call('gh-ask', ['secret', 'set', 'NPM_TOKEN'])
+    await k.call('gh-ask', ['issue', 'delete', '12'])
+    expect(k.dialogs.map((d) => d.preview.actionSummary)).toEqual([
+      'Delete the repository',
+      'Set the secret NPM_TOKEN',
+      'Delete issue #12'
+    ])
+  })
+
+  it('one graphql query that deletes several things names how many of each, and their ids up to five', async () => {
+    const deleting = (issues: number, boards: number): string => {
+      const each = (n: number, line: (i: number) => string): string =>
+        Array.from({ length: n }, (_, i) => line(i + 1)).join(' ')
+      return `query=mutation { ${each(issues, (i) => `i${i}: deleteIssue(input:{issueId:"I_${i}"}){clientMutationId}`)} ${each(boards, (i) => `p${i}: deleteProjectV2(input:{projectId:"P_${i}"}){clientMutationId}`)} }`
+    }
+    const k = koloft()
+    await k.call('gh-ask', ['api', 'graphql', '-f', deleting(2, 1)])
+    await k.call('gh-ask', ['api', 'graphql', '-f', deleting(7, 0)])
+    expect(k.dialogs.map((d) => [d.preview.actionSummary, d.preview.target])).toEqual([
+      ['Delete 2 issues and a project board', 'GitHub id I_1, I_2, P_1'],
+      ['Delete 7 issues', 'GitHub id I_1, I_2, I_3, I_4, I_5 and 2 more']
+    ])
+  })
+})
+
+describe('the repository in the dialog when the command names none', () => {
+  // PLATFORM§32
+  const UPSTREAM_AND_ORIGIN = {
+    'remote.origin.url': 'https://github.com/me/fork.git',
+    'remote.upstream.url': 'https://github.com/acme/parent.git'
+  }
+  const SET = ['secret', 'set', 'NPM_TOKEN']
+  const DELETE_THIS_REPO = ['repo', 'delete']
+
+  it.each([
+    [
+      'in a fork’s clone, the parent, as gh takes upstream first',
+      UPSTREAM_AND_ORIGIN,
+      SET,
+      'acme/parent'
+    ],
+    [
+      'the remote named github before origin',
+      {
+        'remote.origin.url': 'git@github.com:a/one.git',
+        'remote.github.url': 'git@github.com:b/two'
+      },
+      SET,
+      'b/two'
+    ],
+    [
+      'the remote gh repo set-default picked',
+      { ...UPSTREAM_AND_ORIGIN, 'remote.origin.gh-resolved': 'base' },
+      SET,
+      'me/fork'
+    ],
+    [
+      'the repository gh repo set-default picked by its name',
+      { ...UPSTREAM_AND_ORIGIN, 'remote.origin.gh-resolved': 'else/where' },
+      SET,
+      'else/where'
+    ],
+    [
+      'the first remote for gh repo delete, which does not read gh repo set-default',
+      { ...UPSTREAM_AND_ORIGIN, 'remote.origin.gh-resolved': 'base' },
+      DELETE_THIS_REPO,
+      'acme/parent'
+    ],
+    [
+      'the first remote for gh repo delete, which does not read -R',
+      UPSTREAM_AND_ORIGIN,
+      ['repo', 'delete', '-R', 'o/r'],
+      'acme/parent'
+    ],
+    [
+      'a repository on a GitHub Enterprise server',
+      { 'remote.origin.url': 'https://ghe.example.com/acme/inner.git' },
+      SET,
+      'acme/inner'
+    ]
+  ] as [string, Record<string, string>, string[], string][])(
+    'is %s',
+    async (title, config, words, repo) => {
+      const k = koloft({ cwd: clone(title.replace(/\W+/g, '-'), config) })
+      await k.call('gh-ask', words)
+      expect(k.dialogs[0].preview.target).toContain(repo)
+    }
+  )
+
+  it('is the folder’s path when the first remote is not on GitHub and another one is, as it is not certain which gh takes', async () => {
+    const mixed = clone('mixed-remotes', {
+      ...UPSTREAM_AND_ORIGIN,
+      'remote.upstream.url': 'https://gitlab.com/acme/parent.git'
+    })
+    const k = koloft({ cwd: mixed })
+    await k.call('gh-ask', SET)
+    expect(k.dialogs[0].preview.target).toBe(mixed)
+  })
+
+  it('is the folder’s path in a folder with no remote, on this Mac and on a machine', async () => {
+    const plain = clone('no-remote', {})
+    const here = koloft({ cwd: plain })
+    await here.call('gh-ask', SET)
+    expect(here.dialogs[0].preview.target).toBe(plain)
+
+    const there = koloft({ cwd: plain, workspace: formatRemoteKey('box', plain) })
+    await there.call('gh-ask', SET)
+    expect(there.dialogs[0].preview.target).toBe(plain)
+  })
+})
+
+describe('the account in the dialog of a plain gh', () => {
+  it.each([
+    ['the Koloft account of the folder', { login: 'bob' }, 'bob'],
+    ['this Mac’s own sign-in when no account is picked', {}, OWN_SIGN_IN_HERE],
+    [
+      'the machine’s own sign-in when no account is picked there',
+      { workspace: formatRemoteKey('box', '/srv/app'), cwd: '/srv/app' },
+      "the machine's own gh sign-in"
+    ]
+  ] as [string, Setup, string][])('is %s', async (_title, setup, label) => {
+    const k = koloft(setup)
+    await k.call('gh-ask', DELETE_REPO)
+    expect(k.dialogs[0].accountLabel).toBe(label)
+  })
+})
+
+describe('the answer a plain gh gets', () => {
+  it('Allow lets the session run it, and Koloft runs nothing itself', async () => {
+    const k = koloft({ owner: 'allows' })
+    expect(await k.call('gh-ask', DELETE_REPO)).toEqual({ exit: 0, text: '' })
+    expect(k.ran).toEqual([])
+    expect(k.ends).toEqual([{ how: 'left-to-the-session', at: 'computer' }])
+  })
+
+  it('Decline tells the session not to retry and not to go around it', async () => {
+    const reply = await koloft({ owner: 'declines' }).call('gh-ask', DELETE_REPO)
+    expect(reply.exit).toBe(3)
+    expect(reply.text).toMatch(/do not retry/i)
+    expect(reply.text).toMatch(/do not bypass/i)
+  })
+
+  it('with the GitHub switch off it goes through with no dialog, while koloft gh is refused', async () => {
+    knowPluginStates({ github: { on: false } })
+    const k = koloft({ owner: 'declines' })
+    expect(await k.call('gh-ask', DELETE_REPO)).toEqual({ exit: 0, text: '' })
+    expect((await k.call('gh', DELETE_REPO)).exit).not.toBe(0)
+    expect(k.dialogs).toEqual([])
+    expect(k.ran).toEqual([])
+  })
+})
+
+describe('koloft gh with one of the hard-to-undo commands', () => {
+  const ON_A_MACHINE = { workspace: formatRemoteKey('box', '/srv/app'), cwd: '/srv/app/sub' }
+
+  it.each([
+    ['this Mac', { login: 'bob' }, 'bob'],
+    ['this Mac with no account picked', {}, undefined],
+    ['a machine', { ...ON_A_MACHINE, login: 'bob' }, 'bob'],
+    ['the butler’s folder', { butler: true, login: 'bob' }, 'bob']
+  ] as [string, Setup, string | undefined][])(
+    'on %s runs once, after Allow, as the account the dialog named, and hands back what gh said',
+    async (_where, setup, signedInAs) => {
+      let ranBeforeTheAnswer = -1
+      const k = koloft({
+        ...setup,
+        gh: { ok: true, out: '✓ Deleted repository o/r' },
+        whileItWaits: () => (ranBeforeTheAnswer = k.ran.length)
+      })
+      expect(await k.call('gh', DELETE_REPO)).toEqual({ exit: 0, text: '✓ Deleted repository o/r' })
+      expect(ranBeforeTheAnswer).toBe(0)
+      expect(k.dialogs.map((d) => d.accountLabel)).toEqual([signedInAs ?? OWN_SIGN_IN_HERE])
+      expect(k.ran).toMatchObject([{ args: DELETE_REPO, signedInAs }])
+      expect(k.ends).toEqual([{ how: 'sent', at: 'computer' }])
+    }
+  )
+
+  it.each([
+    ['this Mac', {}],
+    ['a machine', { ...ON_A_MACHINE, login: 'bob' }],
+    ['the butler’s folder', { butler: true }]
+  ] as [string, Setup][])(
+    'on %s runs nothing after Decline, and tells the session not to retry and not to go around it',
+    async (_where, setup) => {
+      const k = koloft({ ...setup, owner: 'declines' })
+      const reply = await k.call('gh', DELETE_REPO)
+      expect(reply.exit).toBe(1)
+      expect(reply.text).toMatch(/do not retry/i)
+      expect(reply.text).toMatch(/do not bypass/i)
+      expect(k.dialogs).toHaveLength(1)
+      expect(k.ran).toEqual([])
+    }
+  )
+
+  it.each([
+    [
+      'the GitHub switch was turned off',
+      {},
+      () => knowPluginStates({ github: { on: false } }),
+      /turned off/
+    ],
+    [
+      'the account changed',
+      { login: 'bob' },
+      (accounts: { login?: string }) => (accounts.login = 'carol'),
+      /account .*changed/
+    ],
+    [
+      'the account changed on a machine',
+      { ...ON_A_MACHINE, login: 'bob' },
+      (accounts: { login?: string }) => (accounts.login = 'carol'),
+      /account .*changed/
+    ]
+  ] as [string, Setup, Setup['whileItWaits'], RegExp][])(
+    'does nothing after Allow when %s while the owner was reading, and says why',
+    async (_what, setup, whileItWaits, why) => {
+      const k = koloft({ ...setup, whileItWaits })
+      const reply = await k.call('gh', DELETE_REPO)
+      expect(reply.exit).toBe(1)
+      expect(reply.text).toMatch(why)
+      expect(k.ran).toEqual([])
+      expect(k.ends).toMatchObject([{ how: 'failed', error: expect.stringMatching(why) }])
+    }
+  )
+
+  it.each([
+    ['this Mac', { login: 'bob' }],
+    ['a machine', { ...ON_A_MACHINE, login: 'bob' }]
+  ] as [string, Setup][])(
+    'on %s shows GitHub’s own refusal in the dialog and hands it to the session',
+    async (_where, setup) => {
+      const refusal = 'HTTP 403: Must have admin rights to Repository.'
+      const k = koloft({ ...setup, gh: { ok: false, out: refusal } })
+      const reply = await k.call('gh', DELETE_REPO)
+      expect(reply.exit).toBe(1)
+      expect(reply.text).toContain(refusal)
+      expect(k.ends).toEqual([{ how: 'failed', at: 'computer', error: refusal }])
+    }
+  )
+
+  it('on a machine with no account picked is refused before any dialog', async () => {
+    const k = koloft(ON_A_MACHINE)
+    const reply = await k.call('gh', DELETE_REPO)
+    expect(reply.exit).toBe(1)
+    expect(reply.text).toContain('no GitHub account')
+    expect(k.dialogs).toEqual([])
+  })
+
+  it.each([
+    ['a typed secret', ['secret', 'set', 'NPM_TOKEN', '--body', THE_VALUE]],
+    ['a piped secret', ['secret', 'set', 'NPM_TOKEN']],
+    ['secrets from a piped file', ['secret', 'set', '-f', '-']],
+    ['a typed variable', ['variable', 'set', 'REGION', `-b${THE_VALUE}`]],
+    ['variables from a piped file', ['variable', 'set', '--env-file=-']]
+  ])(
+    'refuses %s before any dialog, and points to plain gh without repeating the value',
+    async (_what, words) => {
+      const k = koloft()
+      const reply = await k.call('gh', words)
+      expect(reply.exit).toBe(1)
+      expect(reply.text).toContain(`plain gh ${words[0]} set`)
+      expect(reply.text).not.toContain(THE_VALUE)
+      expect(k.dialogs).toEqual([])
+      expect(k.ran).toEqual([])
+    }
+  )
+
+  it.each([[['secret', 'set', '-f', '.env']], [['variable', 'set', '--env-file', 'vars.env']]])(
+    'asks, then runs %j, as the values are in a file gh reads itself',
+    async (words) => {
+      const k = koloft()
+      expect((await k.call('gh', words)).exit).toBe(0)
+      expect(k.dialogs).toHaveLength(1)
+      expect(k.ran.map((r) => r.args)).toEqual([words])
+    }
+  )
+})
