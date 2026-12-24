@@ -52,6 +52,7 @@ import { human, said, text } from '../../helpers/sessionTracker'
 import { SessionTracker } from '../../../../src/agents/claude/main/sessionTracker'
 import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
 import { tmuxSessionName } from '../../../../src/main/remote/launch'
+import type { SessionEvent } from '../../../../src/shared/sessionEvent'
 import type { RemoteTab } from '../../../../src/main/host/host'
 import {
   claudeBackendIn,
@@ -335,7 +336,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop'])
   })
 
-  it('still reports the turn and the question that were open when Koloft quit once it attaches to the claude still running there', async () => {
+  it('still reports the turn and the question that were open when Koloft quit once it attaches to the claude still running there, that turn as one begun before Koloft opened, and a turn after it as a new one', async () => {
     const m = machineBackend(['pty-a'])
     m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
@@ -348,6 +349,12 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     })
     expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked'])
     expect(m.events).toContainEqual(['pty-a', { type: 'asked', ask: AN_OPEN_QUESTION }])
+    m.appendLog('pty-gone.status.jsonl', anOpenQuestion('sid-of-pty-a'))
+    await vi.waitFor(
+      () => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked', 'prompt', 'asked']),
+      { timeout: 5000 }
+    )
+    expect(turnsBegunBeforeThisRun(m.events, 'pty-a')).toEqual([true, false])
   })
 
   it('reports once, as just ended, the turn that was open when Koloft quit and ended while it was closed, once it attaches to the claude still running there, and then what that claude does as it comes', async () => {
@@ -404,7 +411,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     expect(stopsOf(m.events, 'pty-a')).toEqual([{ type: 'stop' }])
   })
 
-  it('reports the end of the turn open when Koloft quit and leaves the turn the claude still running there started after it while Koloft was closed running, until its own stop comes', async () => {
+  it('reports the end of the turn open when Koloft quit and leaves the turn the claude still running there started after it while Koloft was closed running, as a new one, until its own stop comes', async () => {
     const m = machineBackend(['pty-a'])
     m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
@@ -418,6 +425,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       () => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop', 'prompt']),
       { timeout: 5000 }
     )
+    expect(turnsBegunBeforeThisRun(m.events, 'pty-a').at(-1)).toBe(false)
     m.appendLog('pty-gone.status.jsonl', [lastRun('stop', 'sid-of-pty-a')])
     await vi.waitFor(
       () => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop', 'prompt', 'stop']),
@@ -872,6 +880,12 @@ function stopsOf(events: unknown[], tab: string): unknown[] {
   return (events as [string, { type: string }][])
     .filter(([id, e]) => id === tab && e.type === 'stop')
     .map(([, e]) => e)
+}
+
+function turnsBegunBeforeThisRun(events: unknown[], tab: string): boolean[] {
+  return (events as [string, SessionEvent][]).flatMap(([id, e]) =>
+    id === tab && e.type === 'prompt' ? [!!e.beganBeforeThisRun] : []
+  )
 }
 
 function turnsOf(events: unknown[], tab: string): string[] {

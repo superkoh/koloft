@@ -570,9 +570,9 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     if (!endedAfterTheNextBegan) attention.turnTextArrived(tabId, owedAsItsTextCame)
     nudge.settleOwed(tabId)
   },
-  prompted: (tabId) => {
+  prompted: (tabId, beganBeforeThisRun) => {
     consumeOutletDedupe(tabId)
-    nudge.turnStarted(tabId)
+    nudge.turnStarted(tabId, beganBeforeThisRun)
     announceNow(TURN_STARTED, tabId)
   },
   didSomething: (tabId) => nudge.didSomething(tabId),

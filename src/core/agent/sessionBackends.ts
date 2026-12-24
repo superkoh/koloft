@@ -156,7 +156,7 @@ export type LeftTheMachine = 'gone' | 'alive' | 'unreachable'
 const MACHINE_LOOKED_AT_AGAIN_EVERY_MS = 500
 
 export interface SessionLifecycle {
-  prompted(tabId: string): void
+  prompted(tabId: string, beganBeforeThisRun: boolean): void
   didSomething(tabId: string): void
   bound(tabId: string, key: string, idleCompaction: boolean, startedOver: boolean): void
   exited(tabId: string, subject: AttentionSubject): void
@@ -225,7 +225,7 @@ export class SessionBackends {
       case 'prompt-before-bind':
         return this.lifecycle.promptBeforeBind(tabId, event.shown)
       case 'prompt':
-        this.lifecycle.prompted(tabId)
+        this.lifecycle.prompted(tabId, !!event.beganBeforeThisRun)
         break
       case 'did':
         if (event.what !== undefined) this.lifecycle.didSomething(tabId)

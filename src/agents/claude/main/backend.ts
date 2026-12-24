@@ -275,7 +275,13 @@ const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 const A_STARTING_SESSION = 'a starting Claude Code session'
 
-type StatusLine = HookReport & { tabId?: string; tmux?: string; crons?: unknown; bgl?: string }
+type StatusLine = HookReport & {
+  tabId?: string
+  tmux?: string
+  crons?: unknown
+  bgl?: string
+  fromBeforeThisRun?: boolean
+}
 type PartOfAStatusLine = 'all' | 'itsState' | 'itsEvent'
 
 const endsATurn = (line: StatusLine): boolean =>
@@ -1455,7 +1461,11 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (openTurnFrom >= 0) {
       this.d.tracker.theTurnOpenAtTheCatchUpGoesOn(tabId)
-      for (const line of itsSession.slice(openTurnFrom)) this.handleStatusLine(line, 'itsEvent')
+      for (const line of itsSession.slice(openTurnFrom))
+        this.handleStatusLine(
+          { ...line, fromBeforeThisRun: fromBeforeThisRun.has(line) },
+          'itsEvent'
+        )
       return
     }
     const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
@@ -1518,7 +1528,10 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
-    if (event?.type === 'prompt') this.commandsNotTakenYet.delete(obj.tabId)
+    if (event?.type === 'prompt') {
+      this.commandsNotTakenYet.delete(obj.tabId)
+      if (obj.fromBeforeThisRun) event.beganBeforeThisRun = true
+    }
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
   }
