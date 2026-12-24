@@ -155,6 +155,33 @@ describe('attention — a finished turn or an unexpected exit is news until the 
     expect(t.list()).toEqual([expect.objectContaining({ tabId: 'tab-B', kind: 'approval' })])
   })
 
+  it('a finished turn whose reply turns out, once it is over, not to have been taken elsewhere leaves its mark, with an event the first time it is told', () => {
+    const { t, changes } = makeTracker()
+    let taken = true
+    t.turnTakenElsewhere = () => taken
+    t.onStatusChange('tab-A', 'working', 'waiting', { sessionId: 'sid-A' })
+    expect(changes).toEqual([])
+    taken = false
+    t.turnNotTakenElsewhereAfterAll('tab-A', { sessionId: 'sid-A' })
+    t.turnNotTakenElsewhereAfterAll('tab-A', { sessionId: 'sid-A' })
+    const mark = expect.objectContaining({ tabId: 'tab-A', kind: 'turn-done', sessionId: 'sid-A' })
+    expect(t.list()).toEqual([mark])
+    expect(changes.flatMap((c) => c.event ?? [])).toEqual([mark])
+  })
+
+  it('a reply that was not taken elsewhere after all leaves a question the session asks meanwhile as it is, and marks no turn that waits on other work or is its starter’s', () => {
+    const { t, changes } = makeTracker()
+    t.waitsOnAnother = (tabId) => tabId === 'tab-B'
+    t.turnIsItsStarters = (tabId) => tabId === 'tab-C'
+    t.asking('tab-A', true, { asked: 'Which fix?' })
+    const said = changes.length
+    for (const tab of ['tab-A', 'tab-B', 'tab-C']) t.turnNotTakenElsewhereAfterAll(tab, {})
+    expect(t.list()).toEqual([
+      expect.objectContaining({ tabId: 'tab-A', kind: 'approval', asked: 'Which fix?' })
+    ])
+    expect(changes).toHaveLength(said)
+  })
+
   it('a first report of waiting, or waiting going idle, is no finished turn', () => {
     const { t, changes } = makeTracker()
     t.onStatusChange('tab-A', undefined, 'waiting')
