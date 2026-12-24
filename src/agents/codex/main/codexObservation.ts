@@ -106,7 +106,7 @@ export interface ThreadOpened {
   thread: CodexThread
   change: 'replace' | 'switch'
   approver?: string
-  approverWasNamed: boolean
+  approverIsTheirPick: boolean
   forkedNowFrom?: string | null
 }
 
@@ -253,7 +253,12 @@ function openTarget(command: string, cwd: unknown): string | null {
 }
 
 const THREAD_OPENERS = ['thread/start', 'thread/resume', 'thread/fork']
-const CLIENT_METHODS_OBSERVED = [...THREAD_OPENERS, 'thread/unsubscribe', 'turn/start']
+const CLIENT_METHODS_OBSERVED = [
+  ...THREAD_OPENERS,
+  'thread/unsubscribe',
+  'thread/settings/update',
+  'turn/start'
+]
 const SERVER_METHODS_OBSERVED = [
   'item/started',
   'item/completed',
@@ -356,7 +361,7 @@ export class CodexObservation {
       generation: number
       threadId?: string
       cwd?: string
-      namesApprover?: boolean
+      namesTheirPick?: boolean
     }
   >()
   private approvals = new Map<string | number, string>()
@@ -391,6 +396,7 @@ export class CodexObservation {
   private startedToolItems = new Set<string>()
   private queuedByKoloft = new Map<string, QueuedByKoloft>()
   private serverWasReplaced = false
+  private approverPickedInThisTab?: unknown
   private endedUnseen = new Map<string, string>()
   private unseen = new UnseenTurns((threadId, news) =>
     this.emit({ type: 'left-turn', threadId, news })
@@ -660,7 +666,8 @@ export class CodexObservation {
           method,
           generation: ++this.generation,
           cwd: typeof p.cwd === 'string' && path.isAbsolute(p.cwd) ? p.cwd : undefined,
-          namesApprover: p.approvalsReviewer != null
+          namesTheirPick:
+            p.approvalsReviewer != null && p.approvalsReviewer === this.approverPickedInThisTab
         })
       }
       if (id !== undefined && method === 'thread/unsubscribe' && p.threadId === this.threadId) {
@@ -668,6 +675,9 @@ export class CodexObservation {
         this.requests.set(id, { method, generation: this.generation, threadId: this.threadId })
       }
       if (method === 'turn/start' && p.threadId === this.threadId) this.unsubscribed = false
+      // CODEX§11
+      if (method === 'thread/settings/update' && p.approvalsReviewer != null)
+        this.approverPickedInThisTab = p.approvalsReviewer
       if (id !== undefined && !method) {
         // CODEX§20
         if (this.approvals.get(id) === 'item/tool/requestUserInput')
@@ -739,7 +749,7 @@ export class CodexObservation {
         thread: { ...thread, cwd, model: this.model },
         change: req.method === 'thread/start' ? 'replace' : 'switch',
         approver: nonEmptyString(result.approvalsReviewer),
-        approverWasNamed: !!req.namesApprover,
+        approverIsTheirPick: !!req.namesTheirPick,
         forkedNowFrom: req.method === 'thread/fork' ? thread.forkedFromId : undefined
       })
       if (leftAtWork) this.unseen.tellNow(leftAtWork)
