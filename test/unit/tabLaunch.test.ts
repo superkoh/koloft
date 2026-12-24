@@ -18,13 +18,17 @@ const codex = vi.hoisted(() => ({
   transports: [] as { sessionEnv?: Record<string, string>; configOverrides?: string[] }[]
 }))
 vi.mock('../../src/agents/codex/main/codexRuntime', () => ({
-  resolveCodexRuntime: async () => ({
-    binary: '/fixture/codex',
-    env: {},
-    version: '999.0.0',
-    verified: true
-  }),
-  updateCodex: async () => {}
+  codexOwnCopy: () => ({
+    minVersion: '0.0.0',
+    find: async () => ({
+      binary: '/fixture/codex',
+      env: {},
+      version: '999.0.0',
+      verified: true,
+      isKoloftsCopy: false
+    }),
+    runsAnotherThanWanted: () => false
+  })
 }))
 vi.mock('../../src/agents/codex/main/codexTransport', () => ({
   SERVER_PID_FILE: 'server.pid',
@@ -293,6 +297,7 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     builtInStatusLine: () => true,
     browserEndpoint: () => '',
     openShimRoot: path.join(home, 'codex-open'),
+    ownCodexFolder: path.join(home, 'codex-cli'),
     playwrightBin: path.join(home, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',

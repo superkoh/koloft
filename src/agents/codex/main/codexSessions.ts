@@ -140,8 +140,10 @@ import {
 } from './codexQuestions'
 import { PICK_THE_NEW_MODEL, readForModelRetirement } from './modelRetirement'
 import { TurnsLeftRunning } from './turnsLeftRunning'
-import { resolveCodexRuntime, updateCodex } from './codexRuntime'
-import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from '../shared/codexMinimum'
+import { codexOwnCopy } from './codexRuntime'
+import type { AgentCli } from '@agents/kit/main/ownCopy'
+import { testedCodexVersion } from '../shared/codexMinimum'
+import { minorLineOf } from '../../../main/cliRuntime'
 import type { KoloftSessions } from '../../../main/agentServices'
 import { CODEX_SANDBOX_IS_READ_ONLY } from './codexShim'
 import { letSpeakFor, passOf, TAB_ID_ENV, TAB_PASS_ENV } from '../../../main/tabPass'
@@ -428,6 +430,7 @@ export interface CodexSessionDeps extends StoredSessionDeps {
   builtInStatusLine(): boolean
   browserEndpoint(tabId: string): string
   openShimRoot: string
+  ownCodexFolder: string
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
   docsSkillsFolder(): string | undefined
@@ -480,6 +483,7 @@ const SCREEN_LOOK_MS = 2000
 interface CodexLaunch {
   picked: { account: string; home: string }
   binary: string
+  version: string
   processEnv: NodeJS.ProcessEnv | undefined
 }
 
@@ -512,13 +516,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private serversLeftWithNoTab = new Map<string, Map<string, string>>()
   private machineServersOutliveKoloft = false
   private outputBeforeTheThread = new WeakMap<CodexRun, string | typeof MODEL_SWITCHED>()
-  protected readonly cli = {
-    product: 'Codex CLI',
-    minVersion: MIN_CODEX_VERSION,
-    howToUpdate: 'Run "codex update"',
-    find: () => resolveCodexRuntime(),
-    update: updateCodex
-  }
+  protected readonly cli: AgentCli
 
   private readonly machineServers: PrivateRecordFile<ServersOfAMachine>
 
@@ -527,6 +525,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     protected deps: CodexSessionDeps
   ) {
     super(file, codexSessionKey, deps)
+    this.cli = codexOwnCopy(deps.ownCodexFolder)
     this.machineServers = new PrivateRecordFile(() =>
       path.join(path.dirname(file), MACHINE_SERVERS_FILE)
     )
@@ -595,7 +594,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected untestedNotice(version: string): string {
-    return `Codex ${version} is newer than the version Koloft was tested with (${TESTED_CODEX_LINE}.x). It may misbehave.`
+    return `Codex ${version} is newer than the version Koloft was tested with (${minorLineOf(testedCodexVersion())}.x). It may misbehave.`
   }
 
   private machineDeps(): CodexMachineDeps {
@@ -907,8 +906,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // CODEX§15
-  private envFor(home: string | undefined): NodeJS.ProcessEnv | undefined {
-    return home ? { ...this.processEnv, CODEX_HOME: home } : this.processEnv
+  private envFor(
+    home: string | undefined,
+    processEnv = this.processEnv
+  ): NodeJS.ProcessEnv | undefined {
+    return home ? { ...processEnv, CODEX_HOME: home } : processEnv
   }
 
   // CODEX§27
@@ -952,12 +954,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // ADR-0039 CODEX§27
-  private async koloftHookStates(wanted: KoloftHook[]): Promise<ListedHook[]> {
+  private async koloftHookStates(
+    wanted: KoloftHook[],
+    binary: string,
+    env: NodeJS.ProcessEnv | undefined
+  ): Promise<ListedHook[]> {
     const known = wanted.flatMap((w) => this.listedHooks.get(w.command) ?? [])
     if (known.length === wanted.length) return known
     const rpc = new CodexRpc({
-      binary: this.binary!,
-      env: this.processEnv,
+      binary,
+      env,
       cwd: os.homedir(),
       configOverrides: hookOverrides(wanted)
     })
@@ -1164,18 +1170,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   // CODEX§16 CODEX§28
   private async machineConfigAt(
     machine: string,
-    cwd: string
+    cwd: string,
+    version: string
   ): Promise<Record<string, unknown> | undefined> {
     const there = this.machine(machine)
     await there.ready()
     await there
-      .sh(
-        CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
-        [(await this.availability()).version ?? ''],
-        {
-          timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
-        }
-      )
+      .sh(CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ, [version], {
+        timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
+      })
       .catch(() => undefined)
     const readConfig = (): Promise<unknown> =>
       this.withMachineRpc(machine, (rpc) => rpc.request('config/read', { cwd }))
@@ -1594,7 +1597,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const picked = this.deps.pickHome(opts.resumeSessionId, opts.modelOnAccounts)
     if (!picked) throw new Error(this.deps.noAccountMessage('codex'))
     if (picked.notice) this.deps.error(picked.notice)
-    return { picked, binary: this.binary!, processEnv: this.processEnv }
+    return {
+      picked,
+      binary: this.binary!,
+      version: this.binaryVersion!,
+      processEnv: this.processEnv
+    }
   }
 
   protected launchAccount({ picked }: CodexLaunch): string {
@@ -1603,7 +1611,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   protected async startRun(
     ctx: StartContext,
-    { picked, binary, processEnv }: CodexLaunch
+    { picked, binary, version, processEnv }: CodexLaunch
   ): Promise<CodexRun> {
     const { cwd, resource, freshWorktree, workspace } = ctx
     const home = picked.home
@@ -1633,7 +1641,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const assist = machine ? undefined : this.deps.assistOf(cwd, opts.resumeSessionId)
     const conductor = !machine && (opts.conductor || !!assist)
     const role = opts.role ?? assist?.role
-    if (opts.trustFolder || assist) trust(cwd, this.envFor(home))
+    if (opts.trustFolder || assist) trust(cwd, this.envFor(home, processEnv))
     if (conductor && (opts.trustFolder || assist)) seedAssistMemory(cwd)
     const tabId = opts.tabId ?? this.deps.pty.nextId()
     const endpoint = machine ? '' : this.deps.browserEndpoint(tabId)
@@ -1653,7 +1661,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     })
     // CODEX§16 CODEX§17 CODEX§38
     const config = machine
-      ? await this.machineConfigAt(machine, barePath(cwd))
+      ? await this.machineConfigAt(machine, barePath(cwd), version)
       : await this.configAt(home, cwd)
     const browser = endpoint && config ? this.browserOverrides(config) : []
     const stillWaiting =
@@ -1675,14 +1683,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         )
     const env = openShim
       ? {
-          ...this.envFor(home),
+          ...this.envFor(home, processEnv),
           ZDOTDIR: openShim.zdotDir,
           ...(loginShellIsBash() &&
             !processEnv?.BASH_ENV && {
               BASH_ENV: bashEnvFileIn(openShim.shimDir)
             })
         }
-      : this.envFor(home)
+      : this.envFor(home, processEnv)
     const said = openShim && path.join(openShim.shimDir, 'said')
     if (said && opts.ownerWords) seedHandedOverOwnerWords(said, opts.ownerWords)
     if (!machine && standing && this.deps.hookRegDir)
@@ -1734,7 +1742,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       const noPermissionPickedThere = !!machine && !permissions && !opts.resumeSessionId
       const [hookTrust, , trustedThere, accountConfig, loginPath] = machine
         ? await Promise.all([
-            this.koloftHookStates(hooks),
+            this.koloftHookStates(hooks, binary, processEnv),
             this.sweptOnce(machine),
             noPermissionPickedThere &&
               (trustedOnMachine.includes(barePath(cwd)) ||
@@ -1752,8 +1760,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       // ADR-0031
       const trusted = machine
         ? new Set(hookTrust.map((h) => h.command))
-        : await this.trustKoloftHooks(processOptions, codexConfigFile(this.envFor(home)), hooks)
-      const version = machine ? ((await this.availability()).version ?? '') : ''
+        : await this.trustKoloftHooks(
+            processOptions,
+            codexConfigFile(this.envFor(home, processEnv)),
+            hooks
+          )
       this.assertStarting()
       const serverConfig = [
         ...processOptions.configOverrides!,

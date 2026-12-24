@@ -1,0 +1,23 @@
+# 0064 Koloft runs its own copy of an agent's tested version
+
+**Constraint**: Koloft depends on what each agent release does, and an agent changes many
+times a week. The owner wants every Mac to run the newest version Koloft was tested with.
+A person installs Codex with Homebrew, npm or its own installer. Homebrew offers one
+version only, most days newer than the tested one; npm and Homebrew leave no Codex at all
+when they are killed half-way, and swap the files a running Codex still uses (CODEX§22).
+**Decision**: Koloft keeps the tested version in a folder of its own in userData and every
+new local tab runs it, also when the person's own Codex is newer, so what a tab does does
+not depend on what else is on that Mac. The one exception is a Codex of the person's that is
+exactly the tested version: nothing is downloaded then. The person's own install is never
+touched, and `codex` in a terminal stays theirs. The first tab starts on what is there while
+the download runs behind it; only a Codex below the minimum makes a session wait. A tab
+keeps the program it started on. A machine reached over SSH gets the version the tab on the
+Mac runs (ADR-0039). The code is shared by all agents (`OwnCopy`): an agent gives the
+command that fetches one version and where that version then lies, since not every agent has
+an installer that takes a version. The tested version is asked for each time, never kept.
+**Rejected**:
+- Updating the person's own install: Homebrew cannot give the tested version, the three ways
+  each need their own code, and a killed npm or Homebrew run leaves the person without Codex.
+- Running the newer of the two: then the tested version is not what most people run, since
+  Homebrew's is newer on most days.
+- Waiting for the download before the first tab starts: 171 MB on a slow line is minutes.

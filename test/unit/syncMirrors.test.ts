@@ -14,7 +14,9 @@ afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true
 
 const machineThreads = vi.hoisted(() => ({ listed: [] as unknown[] }))
 
-vi.mock('../../src/main/cliRuntime', () => ({
+vi.mock('../../src/main/cliRuntime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/main/cliRuntime')>()),
+  standInOf: () => 'a stand-in CLI turns the download off',
   resolveCliRuntime: async (spec: {
     command: string
     environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv

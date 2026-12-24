@@ -49,10 +49,10 @@ import {
   THE_SESSION_FOLDER_IS_MISSING
 } from '../../../main/resumePlan'
 import type { CliRuntime } from '../../../main/cliRuntime'
+import { atLeastTheMinimum, type AgentCli } from './ownCopy'
 import { ownerPartsOver, ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
 import { forgetAgentsInLoginShell } from '../../../main/loginShell'
 import type { LaunchedSession } from '../../../main/accountPicker'
-import { isNewer } from '../../../main/releaseNotes'
 import { pathWithDirFirst, pathWithDirLast } from '../../../main/toolInstall'
 import {
   turnOf,
@@ -240,33 +240,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     })
   }
 
-  protected abstract readonly cli: {
-    product: string
-    minVersion: string
-    howToUpdate: string
-    find(): Promise<CliRuntime>
-    update(runtime: CliRuntime): Promise<void>
-  }
-  private updateTried = false
-
-  private async resolveRuntime(): Promise<CliRuntime> {
-    const { product, minVersion, howToUpdate } = this.cli
-    let runtime = await this.cli.find()
-    if (!isNewer(minVersion, runtime.version)) return runtime
-    const updating = !this.updateTried
-    if (updating) {
-      this.updateTried = true
-      this.deps.error(
-        `${product} ${runtime.version} is older than ${minVersion}, the oldest this Koloft supports. Updating it now…`
-      )
-      await this.cli.update(runtime)
-      runtime = await this.cli.find()
-      if (!isNewer(minVersion, runtime.version)) return runtime
-    }
-    const stillOld = `Koloft needs ${product} ${minVersion} or newer, and this Mac has ${runtime.version}. ${howToUpdate}, then try again.`
-    if (updating) this.deps.error(stillOld)
-    throw new Error(stillOld)
-  }
+  protected abstract readonly cli: AgentCli
 
   protected abstract listHistory(): Promise<HistoryListing<H>>
   protected abstract startRun(ctx: StartContext, prepared: P): Promise<R>
@@ -305,13 +279,22 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return `This ${this.label} session is archived.`
   }
 
+  private runFromNowOn({
+    binary,
+    env,
+    version,
+    verified,
+    isKoloftsCopy
+  }: CliRuntime): BackendAvailability {
+    this.binary = binary
+    this.binaryVersion = version
+    this.processEnv = this.withShippedTools(env)
+    return { id: this.id, available: true, version, verified, isKoloftsCopy }
+  }
+
   private async probe(): Promise<BackendAvailability> {
     try {
-      const runtime = await this.resolveRuntime()
-      this.binary = runtime.binary
-      this.binaryVersion = runtime.version
-      this.processEnv = this.withShippedTools(runtime.env)
-      return { id: this.id, available: true, version: runtime.version, verified: runtime.verified }
+      return this.runFromNowOn(await atLeastTheMinimum(this.cli, this.deps.error))
     } catch (error) {
       this.binary = undefined
       this.binaryVersion = undefined
@@ -389,6 +372,22 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return this.probing
   }
 
+  // ADR-0064
+  private async updateBehindThisTab(): Promise<void> {
+    const due = (): boolean =>
+      this.cli.runsAnotherThanWanted(this.binaryVersion) && this.cli.updateIsDue()
+    if (!due()) return
+    const look = (): Promise<CliRuntime | undefined> => this.cli.find().catch(() => undefined)
+    let there = await look()
+    if (!there || !due()) return
+    if (this.cli.runsAnotherThanWanted(there.version)) {
+      if (!(await this.cli.update(there.env))) return
+      there = await look()
+    }
+    await this.probing
+    if (there) this.probed = { at: Date.now(), reply: this.runFromNowOn(there) }
+  }
+
   forgetAvailability(): void {
     this.probed = undefined
     forgetAgentsInLoginShell()
@@ -405,11 +404,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     if (binaryGone(error)) this.forgetProbe()
   }
 
-  private warnUntestedVersion(available: BackendAvailability): void {
-    if (available.verified !== false || !available.version) return
-    if (this.warnedVersion === available.version) return
-    this.warnedVersion = available.version
-    this.deps.error(this.untestedNotice(available.version))
+  private warnUntestedVersion(version: string | undefined): void {
+    if (!version || this.warnedVersion === version) return
+    this.warnedVersion = version
+    this.deps.error(this.untestedNotice(version))
   }
 
   leftSomeRunningWithNoTab(): boolean {
@@ -916,6 +914,9 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     if (opts.resumeSessionId && this.aliveTabFor(opts.resumeSessionId))
       throw new Error(`This ${this.label} session is already open.`)
     const prepared = this.prepare(opts)
+    const version = this.binaryVersion
+    const untested = version && this.cli.isNewerThanTested(version) ? version : undefined
+    void this.updateBehindThisTab()
     const starting = { tabId: '', account: this.launchAccount(prepared) }
     if (starting.account && opts.modelOnAccounts)
       opts = {
@@ -959,7 +960,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       this.starting.delete(starting)
     }
     this.changed()
-    this.warnUntestedVersion(available)
+    this.warnUntestedVersion(untested)
     return { id: run.tabId, cwd }
   }
 

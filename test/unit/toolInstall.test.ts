@@ -5,6 +5,7 @@ import { envOutsideATab } from './helpers/envOutsideATab'
 import { execFileSync } from 'child_process'
 import { describe, it, expect } from 'vitest'
 import { RunningInstalls, installThen, pathWithInstallDir } from '../../src/main/toolInstall'
+import { TESTED_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 
 function runInstallThen(installerScript: string, then: (binary: string) => string): string {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'install-ended-'))
@@ -58,14 +59,14 @@ describe('RunningInstalls', () => {
 
 // CC§10 CODEX§22 AGY§3
 describe('installThen', () => {
-  it('runs each agent’s official installer, then its program from the folder that installer fills', () => {
+  it('runs each agent’s official installer, Codex’s asked for the version Koloft was tested with, then its program from the folder that installer fills', () => {
     const then = (binary: string): string => `exec ${binary} login`
     const mark = `printf '\\033]7600;koloft-install-ended\\007'`
     expect(installThen('claude', then)).toBe(
       `sh -c 'trap '\\''exit 130'\\'' INT QUIT; curl -fsSL https://claude.ai/install.sh | bash'; ${mark}; [ -x "$HOME/.local/bin/claude" ] && exec "$HOME/.local/bin/claude" login`
     )
     expect(installThen('codex', then)).toBe(
-      `sh -c 'trap '\\''exit 130'\\'' INT QUIT; curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh'; ${mark}; [ -x "$HOME/.local/bin/codex" ] && exec "$HOME/.local/bin/codex" login`
+      `sh -c 'trap '\\''exit 130'\\'' INT QUIT; curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_RELEASE=${TESTED_CODEX_VERSION} CODEX_NON_INTERACTIVE=1 sh'; ${mark}; [ -x "$HOME/.local/bin/codex" ] && exec "$HOME/.local/bin/codex" login`
     )
     expect(installThen('agy', then)).toBe(
       `sh -c 'trap '\\''exit 130'\\'' INT QUIT; curl -fsSL https://antigravity.google/cli/install.sh | bash'; ${mark}; [ -x "$HOME/.local/bin/agy" ] && exec "$HOME/.local/bin/agy" login`

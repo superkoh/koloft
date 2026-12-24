@@ -6,6 +6,10 @@ const readline = require('readline')
 const { execFile, spawn, spawnSync } = require('child_process')
 
 const VERSION_AT_KOLOFTS_MINIMUM = '0.161.0'
+const versionFileBesideMe = path.join(path.dirname(process.argv[1]), 'fake-codex-version')
+const MY_VERSION = fs.existsSync(versionFileBesideMe)
+  ? fs.readFileSync(versionFileBesideMe, 'utf8').trim()
+  : VERSION_AT_KOLOFTS_MINIMUM
 const FLAGS_FOLLOWED_BY_A_VALUE = ['--remote', '-C', '-c', '-m', '-a', '-s']
 const ASK_LATER_CHECKED_EVERY_MS = 200
 const LOGIN_HOLD_CHECKED_EVERY_MS = 50
@@ -136,7 +140,7 @@ const newThread = (cwd, predecessor) => {
     preview: predecessor?.preview || '',
     createdAt: now,
     updatedAt: now,
-    cliVersion: VERSION_AT_KOLOFTS_MINIMUM,
+    cliVersion: MY_VERSION,
     model: 'gpt-5.5',
     modelProvider: 'openai',
     source: 'cli',
@@ -152,7 +156,7 @@ if (argv.includes('--version')) {
   const versionProbeBlockingDelayMs = Number(read('fake-codex-version-delay')) || 0
   if (versionProbeBlockingDelayMs > 0)
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, versionProbeBlockingDelayMs)
-  console.log(`codex-cli ${VERSION_AT_KOLOFTS_MINIMUM}`)
+  console.log(`codex-cli ${MY_VERSION}`)
   process.exit(0)
 }
 
@@ -867,7 +871,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       }
       if (method === 'initialize') {
         result(id, {
-          userAgent: `fake-codex/${VERSION_AT_KOLOFTS_MINIMUM}`,
+          userAgent: `fake-codex/${MY_VERSION}`,
           platformFamily: 'unix'
         })
         return
@@ -1360,7 +1364,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         connection.optOut = new Set(p.capabilities?.optOutNotificationMethods ?? [])
         say(connection, {
           id,
-          result: { userAgent: `fake-codex/${VERSION_AT_KOLOFTS_MINIMUM}`, platformFamily: 'unix' }
+          result: { userAgent: `fake-codex/${MY_VERSION}`, platformFamily: 'unix' }
         })
         return
       }
@@ -1566,6 +1570,7 @@ async function startTui() {
     thread = response.thread
     append('fake-codex-calls.jsonl', {
       pid: process.pid,
+      program: process.argv[1],
       argv,
       cwd,
       effectiveCwd: thread.cwd,
@@ -1710,7 +1715,7 @@ async function startTui() {
   }
   const initialize = async () => {
     await send('initialize', {
-      clientInfo: { name: 'codex_cli_rs', version: VERSION_AT_KOLOFTS_MINIMUM },
+      clientInfo: { name: 'codex_cli_rs', version: MY_VERSION },
       capabilities: { experimentalApi: true }
     })
     ws.send(JSON.stringify({ method: 'initialized' }))
