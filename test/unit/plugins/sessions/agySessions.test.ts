@@ -30,7 +30,9 @@ import { runWithATimeLimit } from '../../helpers/childWithATimeLimit'
 import { mocks } from '../../helpers/cliRuntimeStandIn'
 
 const overSsh = vi.hoisted(() => ({
-  send: vi.fn(async (..._args: unknown[]): Promise<void> => undefined)
+  send: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
+  linkUp: true,
+  OutOfReach: class extends Error {}
 }))
 
 vi.mock('../../../../src/main/cliRuntime', async () => ({
@@ -60,7 +62,11 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
       )?.title
     )
   },
-  agyConversations: async () => machine.rows as SummaryRow[],
+  AgyMachineOutOfReach: overSsh.OutOfReach,
+  agyConversations: async () => {
+    if (!overSsh.linkUp) throw new overSsh.OutOfReach()
+    return machine.rows as SummaryRow[]
+  },
   agySend: (...args: unknown[]) => overSsh.send(...args),
   agyBackgroundTasks: async () => {
     throw new Error('agy API not found')
@@ -107,6 +113,7 @@ import {
   FLASH_HIGH_AS_AGY_REPORTS_IT,
   callsAroundTheFlashPriceRise,
   namedWithNoVersion,
+  MADE_AT_STEP,
   writesBeforeTheResume,
   storedMember,
   server,
@@ -114,6 +121,7 @@ import {
   koloftRelaunchedWithWhatItRemembered,
   useAgySessions
 } from '../../helpers/agySessions'
+import { filesToldToASessionThatWroteThemAll } from '../../helpers/toldToAnotherSession'
 
 useAgySessions()
 
@@ -2817,6 +2825,55 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(sessions.list()[0].liveWrites ?? 0).toBe(0)
   })
 
+  // AGY§8 AGY§12
+  it.each(['before', 'after'] as const)(
+    'another open session is told of the file a conversation resumed there writes now, its lines counted once, and not of the files it wrote before, when the write is seen %s the mirrored transcript that already has it is read',
+    async (seen) => {
+      let transcriptIsMirrored = (): void => {}
+      const pull = new Promise<void>((resolve) => (transcriptIsMirrored = resolve))
+      sessions['deps'].remote.nextPull = () => pull
+      machine.attach = true
+      machine.alive.add(A)
+      machine.held = true
+      remoteMember(A)
+      const log = path.join(mirror, 'pty-old.agy.jsonl')
+      fs.writeFileSync(path.join(mirror, `k-${A}.agy-log`), 'pty-old.agy.jsonl')
+      fs.writeFileSync(log, '')
+      const made = '/home/me/proj/made.txt'
+      appendConversation(
+        path.join(home, 'mirror-gemini'),
+        A,
+        writesBeforeTheResume(made, '/home/me/proj/edited.md', '/home/me/gone')
+      )
+      await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
+      await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
+
+      const now = () =>
+        events('files-changed').at(-1) as Extract<SessionEvent, { type: 'files-changed' }>
+      const theTranscriptIsRead = async (): Promise<void> => {
+        transcriptIsMirrored()
+        await vi.waitFor(() => expect(now().files).toHaveLength(2))
+      }
+      const theWriteIsSeen = async (): Promise<void> => {
+        const input = {
+          conversationId: A,
+          stepIdx: MADE_AT_STEP,
+          error: '',
+          toolCall: { name: 'write_file', args: { Path: made, Content: 'one\ntwo\n' } }
+        }
+        fs.appendFileSync(log, JSON.stringify({ event: 'PostToolUse', input }) + '\n')
+        sessions.mirrorPulled('devbox')
+        await vi.waitFor(() => expect(now().liveWrites).toBe(1))
+      }
+      if (seen === 'before') await theWriteIsSeen()
+      await theTranscriptIsRead()
+      if (seen === 'after') await theWriteIsSeen()
+
+      expect(await filesToldToASessionThatWroteThemAll(REMOTE_WS, now())).toEqual(['made.txt'])
+      expect(now().files.find((f) => f.label === 'made.txt')).toMatchObject({ added: 2 })
+    }
+  )
+
   // AGY§13
   it('attaching to a conversation tmux still runs there shows a background command started before the restart when the next command of that reply was declined', async () => {
     machine.attach = true
@@ -3060,6 +3117,39 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       })
     ])
     expect(sessions.rows(repo)).toEqual([])
+  })
+
+  it('opening a remote conversation by its id before the background sync has reached the machine asks the machine itself and finds it; a machine out of reach is said to be so', async () => {
+    machine.connected = false
+    machine.rows = [
+      {
+        conversation_id: B,
+        title: 'Remote work',
+        preview: '',
+        workspace_uris: JSON.stringify(['file:///home/me/proj']),
+        last_modified_time: '2026-10-16 08:00:00+00:00',
+        step_count: 2,
+        born: 1_700_000_000_000
+      }
+    ]
+    const probes = {
+      dirExists: async () => true,
+      halfMade: async () => false,
+      occupantOf: () => null,
+      ...gitProbes(localGitOut)
+    }
+    const backend = agyBackend(
+      sessions,
+      probes,
+      () => probes,
+      () => false
+    )
+    const plan = () => backend.resumePlan(agySessionKey(B, 'devbox'))
+    onTestFinished(() => void (overSsh.linkUp = true))
+    overSsh.linkUp = false
+    expect(await plan()).toEqual({ action: 'unavailable', reason: 'unreachable' })
+    overSsh.linkUp = true
+    expect(await plan()).toEqual({ action: 'direct', cwd: REMOTE_WS })
   })
 
   it("with no agy on this Mac, the machine's conversations are still listed under its remote workspace, and this Mac's own are not", async () => {

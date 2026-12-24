@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import type { E2EEnv } from './helpers/env'
+import { seedSettings, type E2EEnv } from './helpers/env'
 import {
   processAlive,
   readAllCalls,
@@ -32,6 +32,7 @@ import {
   whatTheTabAsksTheOwner
 } from './helpers/connectorSetup'
 import { connectorPasteModalTitle } from '../../src/core/connector'
+import { OWNER } from '../../src/core/ownerInstructions'
 import { connectorKeyAskSummary } from '../../src/main/connectors/connectorSetupHost'
 
 test.setTimeout(300_000)
@@ -75,14 +76,20 @@ function savedOpenTabs(env: E2EEnv): { sessionId: string }[] {
 }
 
 test.describe('A connector setup tab’s life: restart, staying awake, crash, close and relaunch', () => {
-  test('Restart Session keeps it a setup tab: the same conversation resumes under a new tab id, the banner stays and connector-setup works there; Cancel in the banner closes the tab and forgets the setup', async ({
+  test('Restart Session keeps it a setup tab: the same conversation resumes under a new tab id, the banner stays, connector-setup works there, and it is not given the owner’s instructions for every workspace, which a plain session gets; Cancel in the banner closes the tab and forgets the setup', async ({
     env
   }) => {
     useTestConnector(env)
+    const FOR_EVERY_WORKSPACE = 'Never touch the release branch.'
+    seedSettings(env, {
+      everyWorkspaceInstructions: [{ text: FOR_EVERY_WORKSPACE, at: 1, by: OWNER }]
+    })
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      expect(launchesElsewhere(env)[0].argv.join('\n')).toContain(FOR_EVERY_WORKSPACE)
       const first = await connectAccountFromSettings(page)
       const firstLaunch = setupLaunches(env)
       expect(firstLaunch).toHaveLength(1)
@@ -91,6 +98,8 @@ test.describe('A connector setup tab’s life: restart, staying awake, crash, cl
       const restarted = await theOneSetupTabOtherThan(page, first)
       await expect.poll(() => setupLaunches(env).length, { timeout: SETUP_STEP_MS }).toBe(2)
       expect(resumedId(setupLaunches(env)[1])).toBe(firstLaunch[0].sessionId)
+      for (const { argv } of setupLaunches(env))
+        expect(argv.join('\n')).not.toContain(FOR_EVERY_WORKSPACE)
       await expect(setupBanner(page)).toBeVisible()
       expect(await koloftIn(page, restarted, 'connector-setup status')).toContain('koloft exit=0')
 

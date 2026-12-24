@@ -136,9 +136,7 @@ async function linkBack(page: Page, env: E2EEnv): Promise<void> {
 function serverStopOf(env: E2EEnv, tabId: string): SshCall | undefined {
   return sshCalls(env).find((c) => {
     const said = remoteCommandText(c.argv)
-    return (
-      c.phase === 'end' && c.exit === 0 && said.includes('stop_one "$1"') && said.includes(tabId)
-    )
+    return c.phase === 'end' && c.exit === 0 && said.includes('stop_one()') && said.includes(tabId)
   })
 }
 

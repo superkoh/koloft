@@ -573,6 +573,10 @@ export class ClaudeBackend implements SessionBackend {
     this.launchedInWorkspace.delete(tabId)
   }
 
+  leftSomeRunningWithNoTab(): boolean {
+    return false
+  }
+
   quitWaitsForIt(): boolean {
     return this.liveRemoteTabsWithNoTranscriptHere().length > 0
   }
@@ -1723,7 +1727,7 @@ export class ClaudeBackend implements SessionBackend {
       const { worktreePath, worktreeBranch, originalHeadCommit } = bound
       if (!(await rebuilt({ worktreePath, branch: worktreeBranch, baseRef: originalHeadCommit })))
         return { ok: false, code: 'rebuild-failed' }
-    } else if (await rebuildsTheWorktree(req.mode, async () => !rebuildable || folderThere(cwd))) {
+    } else if (await rebuildsTheWorktree(req.mode, async () => rebuildable && folderThere(cwd))) {
       const plan = home
         ? await this.machineResumePlan(host, sid)
         : await this.localWorktreePlan(sid)
@@ -1810,11 +1814,11 @@ export class ClaudeBackend implements SessionBackend {
   private async machineResumePlan(host: Host, sessionId: string): Promise<ResumePlan> {
     const row = this.d.store()?.findRow(sessionId)
     if (!row) return { action: 'unavailable', reason: 'not-found' }
-    if (!row.worktreeState) return { action: 'direct', cwd: row.cwd }
+    const startsInTheWorkspaceWhenGone = !row.worktreeState
     return planResume(
       row,
       {
-        dirExists: (p) => host.dirExists(host.keyed(p)),
+        dirExists: (p) => startsInTheWorkspaceWhenGone || host.dirExists(host.keyed(p)),
         halfMade: (tree) => isAHalfMadeWorktree(tree, this.d.hosts.machineOf(host.keyed(tree))),
         occupantOf: (dir) => this.occupantBesides(sessionId, host.keyed(dir)),
         recorded: (dir) => !!this.d.resumeProbes.recorded?.(host.keyed(dir)),
@@ -1859,7 +1863,7 @@ export class ClaudeBackend implements SessionBackend {
       ...spec,
       effort,
       fallbackCwd: ws && this.d.hosts.machineOf(ws) === onMachine ? ws : undefined,
-      workspaceParts: await this.d.workspaceInstructions?.(spec.root)
+      workspaceParts: await this.d.workspaceInstructions?.(ws ?? spec.root)
     }
     const plan = onMachine
       ? await launchClaudeOnMachine(
@@ -1916,6 +1920,8 @@ export class ClaudeBackend implements SessionBackend {
         if (this.d.machines.mirrorPulledThisRun(machine.tracking.host))
           this.noteWhereTheStatusLogsStandAsATabAttaches(machine.hookMirror)
         else this.mirrorsAwaitingTheirFirstPull.add(machine.hookMirror)
+        const ranOn = tracker.ranOnOf(machine.attachTo)
+        if (ranOn?.kind) tracker.setPickedAccount(handle.id, ranOn.name, ranOn.kind)
         tracker.bindSession(handle.id, '', machine.attachTo, machine.cwd)
         store?.onSessionBound(machine.attachTo)
         this.emit(handle.id, { type: 'bound', key: machine.attachTo })
@@ -1968,7 +1974,7 @@ function transcriptEnding(file: string): { exists: boolean; continuedIn?: string
 }
 
 function hostGit(host: Host): GitOut {
-  return (dir, args) => host.gitOut(host.keyed(dir), args)
+  return (dir, ...rest) => host.gitOut(host.keyed(dir), ...rest)
 }
 
 export function machineHookSettings(

@@ -39,6 +39,7 @@ import {
 import type { PtyManager } from '../../../main/ptyManager'
 import type { OpensSignInsWithoutATab } from '../../../main/agentServices'
 import type { LaunchedSession } from '../../../main/accountPicker'
+import type { RanOn } from '../../../main/sessionAccounts'
 import type { InstallTab, RunningInstall } from '../../../main/toolInstall'
 import { probeAccount, shouldSkipFable } from './claudeAccountProbe'
 import {
@@ -104,7 +105,7 @@ export interface ClaudeAccountDeps {
     launchedSessions(): LaunchedSession[]
     setPickedAccount(tabId: string, account: string, kind: AccountKind): void
   }
-  sessionAccounts: { of(backend: 'claude', sessionId: string | undefined): string | undefined }
+  sessionAccounts: { of(backend: 'claude', sessionId: string | undefined): RanOn | undefined }
   claudeBackend: {
     picked(tabId: string, skipFlag: boolean): void
     forgetAvailability(): void
@@ -168,6 +169,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     pushAccounts()
   }
 
+  const onASignIn = (on?: Partial<RanOn>): boolean => (on?.kind ?? 'oauth') === 'oauth'
   const picker = new AccountPicker(
     {
       listAccounts,
@@ -179,7 +181,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
           skipFable: shouldSkipFable(a, Date.now())
         }),
       onProbeOutcome: foldProbeResult,
-      launchedSessions: () => tracker.launchedSessions(),
+      launchedSessions: () => tracker.launchedSessions().filter((s) => onASignIn(s)),
       recordPick: (tabId, account, kind) => tracker.setPickedAccount(tabId, account, kind),
       now: () => Date.now()
     },
@@ -195,7 +197,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   }> {
     let res: PickResponse
     try {
-      res = await picker.pick(tabId, sessionAccounts?.of('claude', resumeSessionId))
+      const ranOn = sessionAccounts?.of('claude', resumeSessionId)
+      res = await picker.pick(tabId, onASignIn(ranOn) ? ranOn?.name : undefined)
     } catch {
       res = { account: null, reason: 'no-usable' }
     }
@@ -500,29 +503,32 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     cancelsSeen: number
   ): Promise<void> {
     const result = await probeAccount('oauth', token, { timeoutMs: ACCOUNT_PROBE_TIMEOUT_MS })
-    if (cancelledSince(name, cancelsSeen)) {
+    const closedAsCancelled = (): boolean => {
+      if (!cancelledSince(name, cancelsSeen)) return false
       try {
         ptyMgr.kill(tabId)
       } catch {}
-      return
+      return true
     }
-    if (!result.ok && result.error === 'expired') {
+    if (closedAsCancelled()) return
+    const failedWithItsTerminalKept = (tail: string): void => {
       const kept = ptyMgr.get(tabId)
       sendLoginProgress(
-        {
-          phase: 'failed',
-          name,
-          tail:
-            'The captured token was rejected — usually that means the capture was incomplete. ' +
-            'Use “Paste token” instead, or “Show terminal” to see the raw output.',
-          ...(kept?.alive && { tabId, cwd: kept.cwd })
-        },
+        { phase: 'failed', name, tail, ...(kept?.alive && { tabId, cwd: kept.cwd }) },
         again
       )
-      return
     }
-    const stored = await keychainWrite('oauth', name, token)
-    if (!stored) return
+    if (!result.ok && result.error === 'expired')
+      return failedWithItsTerminalKept(
+        'The captured token was rejected — usually that means the capture was incomplete. ' +
+          'Use “Paste token” instead, or “Show terminal” to see the raw output.'
+      )
+    if (!(await keychainWrite('oauth', name, token))) {
+      if (closedAsCancelled()) return
+      return failedWithItsTerminalKept(
+        'Koloft could not save the token to your Keychain. Unlock the Keychain, then sign in again.'
+      )
+    }
     const prev = findAccount(name, 'oauth')
     upsertAccountMeta({
       name,

@@ -62,6 +62,7 @@ export function feedCron(adopted: Promise<void>): () => void {
 
 export const jobsLost: WorkspaceRemovalLoss = {
   countIn: (wsPath) => useCron.getState().jobs.filter((j) => j.workspacePath === wsPath).length,
-  willGo: (n) => `${n} scheduled job${n === 1 ? '' : 's'} will be deleted`,
+  willGo: (n) =>
+    `${n} scheduled job${n === 1 ? '' : 's'} will be deleted with all history, one-time jobs that already ran included`,
   goneForGood: 'Jobs do not come back.'
 }

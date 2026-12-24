@@ -4,12 +4,14 @@ import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 import type {
+  AccountInboxSetting,
   ConnectorPasteAskView,
   ConnectorSecretSubmitResult,
   ConnectorSetupMeta,
   ConnectorSetupMode,
   ConnectorSetupStartResult,
   ConnectorsSnapshot,
+  InboxEveryMin,
   WriteAskView
 } from '@core/connector'
 import type { CronEffort } from './efforts'
@@ -636,6 +638,7 @@ export interface PreviewItem {
   added?: number
   removed?: number
   wroteAt?: number
+  onlyInHistory?: true
 }
 
 export type GitFileStatus = 'modified' | 'added' | 'deleted' | 'untracked' | 'renamed' | 'conflict'
@@ -833,6 +836,7 @@ export interface QuitQuestion {
   terminals: string[]
   stopEitherWay: string[]
   remoteSessionsOpen: boolean
+  someNotBackYet: boolean
 }
 
 export interface SessionUsage {
@@ -893,6 +897,7 @@ export interface BackendSessionInfo {
   alive: boolean
   // ADR-0025
   remote?: { host: string }
+  runsOnWithoutKoloft?: boolean
   status?: SessionStatus
   usage?: SessionUsage
   updatedAt: number
@@ -1418,6 +1423,8 @@ export interface CoreApi {
     check(): Promise<void>
     setBinding(workspace: string, connectorId: string, accountId: string | null): Promise<boolean>
     workspaceBindings(workspace: string): Promise<Record<string, string>>
+    setInbox(accountId: string, setting: Partial<AccountInboxSetting>): Promise<boolean>
+    setInboxEveryMin(connectorId: string, everyMin: InboxEveryMin): Promise<void>
     startSetup(input: {
       connectorId: string
       mode: ConnectorSetupMode
@@ -1462,6 +1469,7 @@ export interface CronJob {
   enabled: boolean
   createdAt: number
   waitFrom?: number
+  leftTheList?: true
   history: HistoryLine[]
 }
 

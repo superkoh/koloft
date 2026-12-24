@@ -1168,7 +1168,8 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
       tracker: { list: () => [], remoteOf: () => undefined },
       store: () => ({
         findRow: (id: string) => (id === SID ? { id: SID, cwd: '/srv/repo' } : undefined),
-        workspaceOf: () => 'ssh://lab/srv/repo'
+        workspaceOf: () => 'ssh://lab/srv/repo',
+        bucketDirOf: () => undefined
       }),
       hosts: {
         of: () => ({ keyed: (p: string) => `ssh://lab${p}` }),
