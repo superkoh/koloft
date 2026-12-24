@@ -42,7 +42,7 @@ export function pruneStale(
 }
 
 const TAB_MARKER =
-  /^(.+)\.(answerable|conductor|said|said\.task-first|typed|level|discord-ids|discord-said|allow|beside-first|notice(\.\w+)*)$/
+  /^(.+)\.(answerable|conductor|said|said\.task-first|typed|level|discord-ids|discord-said|allow|beside-first|launched|standing|notice(\.\w+)*)$/
 
 // ADR-0004
 function pruneMarkersOfDeadTabs(regDir: string, peerOwnsTab: (tabId: string) => boolean): void {

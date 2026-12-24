@@ -5,6 +5,7 @@ event="$1"
 input="$(cat)"
 log="$KOLOFT_AGY_LOG"
 notice="$KOLOFT_NOTICE"
+tab_files="${notice%.notice}"
 turn=""; [ -n "$notice" ] && turn="$notice.turn"
 left="$notice.left"
 if [ -n "$notice" ] && [ -s "$left" ]; then
@@ -27,13 +28,21 @@ whole_chars() {
     -e 's/\\u[0-9a-fA-F]{0,3}$//' -e 's/(^|[^\\])((\\\\)*)\\$/\1\2/'
 }
 words_of() {
-  printf '%s' "$1" | LC_ALL=C sed -E -e 's/\\[nrt]/ /g' -e 's/`[^`]*`/ /g' -e 's#[^ ]*/[^ ]*# #g'
+  printf '%s' "$1" | LC_ALL=C sed -E -e 's/\\t/ /g' -e $'s/\\\\[nr]/\t/g' -e 's/`[^`]*`/ /g' -e $'s#[^ \t]*/[^ \t]*# #g'
 }
-language_in() {
+letters_in() {
   words_of "$1" | LC_ALL=C sed -n -E \
     -e $'/\xe3\x81[\x81-\xbf]|\xe3\x82[\x80-\x96]/{s/.*/Japanese/p;q;}' \
     -e $'/\xea[\xb0-\xbf]|[\xeb\xec]|\xed[\x80-\x9e]/{s/.*/Korean/p;q;}' \
     -e $'/[\xe5-\xe9]|\xe4[\xb8-\xbf]/{s/.*/Chinese/p;q;}'
+}
+only_quotes_a_name() {
+  words_of "$1" | LC_ALL=C sed -E -e 's/[!#-&(-~]*[0-9][!#-&(-~]*/ /g' \
+    -e $'s/\xe3\x80[\x81\x82]|\xef\xbc[\x81\x8c\x9a\x9b\x9f]/,/g' -e $'s/\xe3[\x81-\xbf][\x80-\xbf]|[\xe4-\xed][\x80-\xbf]{2}/0/g' |
+    LC_ALL=C awk 'BEGIN { RS = "\t" } { bare = /^[ ,.:;!?()*#>-]*0/ || /0[ ,.:;!?()*#>-]*$/; names = gsub(/0+( +0+)*/, " "); words = gsub(/[A-Za-z][A-Za-z]+/, ""); if (bare || words < names * 3) written = 1 } END { exit written }'
+}
+language_in() {
+  only_quotes_a_name "$1" || letters_in "$1"
 }
 has_words() {
   [ "$(words_of "$1" | LC_ALL=C tr -cs 'A-Za-z\200-\377' '\n' | LC_ALL=C awk 'length($0) >= 2 { n++ } END { print n + 0 }')" -ge 3 ]
@@ -44,11 +53,11 @@ shows_language() {
 reply_language_words() {
   lang="$(language_in "$1")"
   if [ -z "$lang" ]; then
-    printf '%s' 'The user'\''s latest message begins: «'"$1"'». Write everything the user reads — the short notes between tool calls and your final reply — in the language of that message (if it is English, in English), whatever language tool output, files or your earlier replies use.'
+    printf '%s' 'The user'\''s latest message begins: «'"${3-$1}"'». Write everything the user reads — the short notes between tool calls and your final reply — in the language of that message (if it is English, in English), whatever language tool output, files or your earlier replies use.'
     return 0
   fi
   note="$($2)"
-  if [ -z "$(language_in "$note")" ] && has_words "$note"; then
+  if [ -z "$(letters_in "$note")" ] && has_words "$note"; then
     printf '%s' 'Your last note to the user, «'"$note"'», is not in '"$lang"'. The user writes '"$lang"': write the next note and everything else the user reads in '"$lang"', whatever language tool output, files or your earlier replies use.'
   else
     printf '%s' 'The user writes '"$lang"'. Write everything the user reads — the short notes between tool calls and your final reply — in '"$lang"', whatever language tool output, files or your earlier replies use.'
@@ -93,12 +102,66 @@ shell_wrote() {
   fi
   if [ -n "$3" ]; then mv -f "$was.now" "$was"; else rm -f "$was" "$was.now"; fi
 }
-start_step_once_compacted() {
+a_compaction_dropped_what_this_hook_said() {
+  LC_ALL=C grep -F -e '"type":"CHECKPOINT"' -e 'injected by a PreInvocation hook:' "$tp" 2>/dev/null | awk '/"type":"SYSTEM_MESSAGE"/ && index($0, "injected by a PreInvocation hook:") { put = 1 } /"type":"CHECKPOINT"/ { compacted = 1; put = 0 } END { exit !(compacted && !put) }'
+}
+start_step() {
   [ -f "$KOLOFT_AGY_START" ] || return 0
-  LC_ALL=C grep -F -e '"type":"CHECKPOINT"' -e 'injected by a PreInvocation hook:' "$tp" 2>/dev/null | awk '/"type":"SYSTEM_MESSAGE"/ && index($0, "injected by a PreInvocation hook:") { put = 1 } /"type":"CHECKPOINT"/ { compacted = 1; put = 0 } END { exit !(compacted && !put) }' || return 0
   st="$(cat "$KOLOFT_AGY_START")"
   st="${st#'{"injectSteps":['}"
   printf '%s' "${st%']}'}"
+}
+conversation_in() {
+  conversation=""
+  case "$2" in *"\"$1\""*) conversation="${2#*\"$1\"*\"}"; conversation="${conversation%%\"*}" ;; esac
+  case "$conversation" in *[!A-Za-z0-9-]*) conversation="" ;; esac
+}
+told_note_of() {
+  told_note="${tab_files%/*/*}/standing-told/$1"
+  [ -n "$1" ] && [ -n "$tab_files" ] && [ -f "$tab_files.launched" ]
+}
+has_no_note() (
+  told_note_of "$1" && [ ! -f "$told_note" ]
+)
+note_told() {
+  if [ ! -d "${told_note%/*}" ]; then
+    mkdir -p "${told_note%/*}" 2>/dev/null
+  elif [ ! -f "$told_note" ]; then
+    find "${told_note%/*}" -type f -mtime +90 -exec rm -f {} + 2>/dev/null
+  fi
+  printf '%s\n' "$1" > "$told_note.$$" && mv -f "$told_note.$$" "$told_note"
+}
+rebuilt_from_its_launch() (
+  told_note_of "$1" || exit 0
+  IFS= read -r launched < "$tab_files.launched"
+  note_told "$launched"
+)
+may_have_begun_under_older_instructions() (
+  told_note_of "$1" && note_told ""
+)
+changed_standing_instructions() {
+  told_note_of "$1" && [ -f "$tab_files.standing" ] || return 0
+  if [ -f "$told_note" ]; then
+    IFS= read -r was < "$told_note"
+  else
+    { IFS= read -r was; IFS= read -r resumed; } < "$tab_files.launched"
+    [ "$resumed" = "$1" ] && was=""
+  fi
+  {
+    IFS= read -r version
+    if [ "$was" = "$version" ]; then
+      if [ -f "$told_note" ]; then printf '%s\n' "$version" 1<> "$told_note"; else note_told "$version"; fi
+      return 0
+    fi
+    IFS= read -r changed
+  } < "$tab_files.standing"
+  mkdir -p "${told_note%/*}" 2>/dev/null
+  find "$told_note.telling" -prune -mmin +1 -exec rmdir {} + 2>/dev/null
+  mkdir "$told_note.telling" 2>/dev/null || return 0
+  was=""
+  [ -f "$told_note" ] && IFS= read -r was < "$told_note"
+  [ "$was" = "$version" ] || { note_told "$version"; printf '%s' "$changed"; }
+  rmdir "$told_note.telling"
 }
 case "$event:$input" in
   PreToolUse:*'"name":"run_command"'*|PostToolUse:*'"name":"run_command"'*)
@@ -122,20 +185,31 @@ case "$event" in
       oldest=""
       while IFS= read -r line; do
         q="$(printf '%s\n' "$line" | sed -n 's/.*"content":"<USER_REQUEST>\\n//p' | sed -E 's/\\n<\/USER_REQUEST>.*//; s/^\[Discord\] //; s/^\[Discord\]$//; /^\//s/(koloft session send [^ ]+ \\"<your result>\\")$/\1\\n\\n/; s/^.*Koloft started you because .*The owner last wrote to that session, not to you: «(.*)»\. Do not act on those words.*send the result back by running: koloft session send [^ ]+ \\"<your result>\\"\\n\\n.*/\1/; /^\/.*Koloft started you because .*send the result back by running: koloft session send [^ ]+ \\"<your result>\\"\\n\\n$/s/\\n\\n\\n.*//; s/koloft session send [^ ]+ \\"<your result>\\"\\n\\n/\
-&/; s/^.*\\n\\n(.*\n)/\1/; s/\n//; s/^Koloft started you because .*send the result back by running: koloft session send [^ ]+ \\"<your result>\\"\\n\\n//; s/\\[nrt]/ /g; s/ +/ /g; s/^ //' | head -c 300 | ( iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat ) | sed -E 's/\\u[0-9a-fA-F]{0,3}$//; s/\\+$//')"
+&/; s/^.*\\n\\n(.*\n)/\1/; s/\n//; s/^Koloft started you because .*send the result back by running: koloft session send [^ ]+ \\"<your result>\\"\\n\\n//; s/(\\t| )+/ /g; s/( ?\\[nr] ?)+/\\n/g; s/^( |\\n)+//' | head -c 300 | ( iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat ) | sed -E 's/\\u[0-9a-fA-F]{0,3}$//; s/\\+$//')"
         [ -n "$q" ] || continue
         shows_language "$q" && { printf '%s' "$q"; exit 0; }
         oldest="$q"
       done
       printf '%s' "$oldest"
     })"
-    [ -n "$said" ] && said="$(reply_language_words "$said" last_reply)"
+    [ -n "$said" ] && said="$(reply_language_words "$said" last_reply "$(printf '%s' "$said" | sed 's/\\n/ /g')")"
     if [ -n "$turn" ]; then
       case "$(printf '%s' "$input" | tr -d ' \n')" in *'"invocationNum":0'[,}]*) rm -f "$turn" ;; esac
       [ -f "$notice" ] && take_notice >> "$turn"
     fi
     told="$([ -n "$turn" ] && cat "$turn" 2>/dev/null)$said"
-    steps="$(start_step_once_compacted)"
+    conversation_in conversationId "$input"
+    steps=""
+    if a_compaction_dropped_what_this_hook_said; then
+      steps="$(start_step)"
+      rebuilt_from_its_launch "$conversation"
+    elif has_no_note "$conversation" && [ -n "$(last_reply)" ]; then
+      # AGY§18
+      may_have_begun_under_older_instructions "$conversation"
+    fi
+    changed="$(changed_standing_instructions "$conversation")"
+    # AGY§12
+    [ -n "$changed" ] && steps="${steps:+$steps,}{\"systemMessage\":{\"systemMessage\":\"$changed\"}}"
     [ -n "$told" ] && steps="${steps:+$steps,}{\"ephemeralMessage\":\"$told\"}"
     [ -n "$steps" ] && printf '{"injectSteps":[%s]}' "$steps"
     ;;

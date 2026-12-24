@@ -1,12 +1,16 @@
 import fs from 'fs'
 import { splitAtDashes } from '@core/command'
-import type {
-  ConnectorActionClassification,
-  ConnectorDefinition,
-  ConnectorHealthResult,
-  ConnectorRunContext,
-  ConnectorRunResult,
-  ConnectorVerifyResult
+import {
+  FeedSlowDown,
+  type ConnectorActionClassification,
+  type ConnectorDefinition,
+  type ConnectorHealthResult,
+  type ConnectorRunContext,
+  type ConnectorRunResult,
+  type ConnectorVerifyResult,
+  type FeedCard,
+  type FeedItem,
+  type InboxFeed
 } from '@core/connector'
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 
@@ -99,6 +103,40 @@ function readTestHealth(healthFile: string | undefined, accountId: string): Conn
   return 'ok'
 }
 
+type TestFeedItem = FeedItem & FeedCard & { settled?: string; unreadable?: boolean }
+
+interface TestFeedFile {
+  items: TestFeedItem[]
+  slowDownMs?: number
+  broken?: boolean
+}
+
+function testConnectorFeed(feedFile: string): InboxFeed {
+  const read = (identityKey: string): TestFeedFile => {
+    const byAccount = JSON.parse(fs.readFileSync(feedFile, 'utf8')) as Record<string, TestFeedFile>
+    return byAccount[identityKey] ?? { items: [] }
+  }
+  return {
+    look: async ({ account }, since, openIds) => {
+      const { items, slowDownMs, broken } = read(account.identityKey)
+      if (slowDownMs !== undefined) throw new FeedSlowDown(slowDownMs)
+      if (broken) throw new Error('Test Service is down.')
+      return {
+        items: items.filter((i) => !i.settled && i.at >= since),
+        settled: items.flatMap(({ id, othersMark, settled }) =>
+          settled && openIds.includes(id) ? [{ id, othersMark, reason: settled }] : []
+        )
+      }
+    },
+    describe: async ({ account }, { id }) => {
+      const found = read(account.identityKey).items.find((i) => i.id === id)
+      if (!found || found.unreadable) throw new Error('Test Service could not read this thing.')
+      const { card, facts, forJudge, workspaces } = found
+      return { card, facts, forJudge, workspaces }
+    }
+  }
+}
+
 function verifyTestConnectorSecret(rawSecret: string): ConnectorVerifyResult {
   const trimmed = rawSecret.trim()
   if (trimmed.startsWith('{')) {
@@ -137,7 +175,8 @@ function verifyTestConnectorSecret(rawSecret: string): ConnectorVerifyResult {
 
 export function createTestConnectorDefinition(
   logFile?: string,
-  healthFile?: string
+  healthFile?: string,
+  feedFile?: string
 ): ConnectorDefinition {
   return {
     id: TEST_CONNECTOR_ID,
@@ -145,6 +184,7 @@ export function createTestConnectorDefinition(
     verb: TEST_CONNECTOR_VERB,
     help: 'Usage: koloft test-connector read | send <target> [--attach <file>] [--fail <msg>] [--delay <ms>] -- <body>',
     requiresSecret: false,
+    ...(feedFile && { inboxFeed: testConnectorFeed(feedFile) }),
     setup: {
       steps:
         '1. Run "koloft connector-setup status".\n2. Capture a credential using "koloft connector-setup capture", "koloft connector-setup oauth", or "koloft connector-setup ask-paste".\n3. Run "koloft connector-setup done".',

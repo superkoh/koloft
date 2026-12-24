@@ -167,9 +167,9 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
   })
 
   // ADR-0031
-  it("before each model call quotes the owner's newest message from the transcript agy names, already this turn's", () => {
+  it("before each model call quotes the owner's newest message from the transcript agy names, already this turn's, on one line", () => {
     expect(
-      quoteBeforeModelCall(transcriptWith('first words', 'la segunda "quoted"\n\nnext line'))
+      quoteBeforeModelCall(transcriptWith('first words', 'la segunda "quoted"\n\n\t  next line'))
     ).toBe('la segunda "quoted" next line')
   })
 
@@ -178,6 +178,12 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     expect(toldBeforeModelCall(transcriptWith('先别改代码'))).toMatch(writesIn('Chinese'))
     expect(toldBeforeModelCall(transcriptWith('まだ変えないで'))).toMatch(writesIn('Japanese'))
     expect(toldBeforeModelCall(transcriptWith('아직 바꾸지 마'))).toMatch(writesIn('Korean'))
+    const indentedCode = Array.from({ length: 9 }, (_, i) => `${' '.repeat(20)}rows.push(step${i})`)
+    expect(
+      toldBeforeModelCall(
+        transcriptWith(['Here is the function', ...indentedCode, '把它改快'].join('\n'))
+      )
+    ).toMatch(writesIn('Chinese'))
     expect(quoteBeforeModelCall(transcriptWith('hold off on code, check this'))).toBe(
       'hold off on code, check this'
     )
@@ -185,7 +191,7 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
   })
 
   // ADR-0031 AGY§12
-  it("when the model's last note to the user is not in the owner's named language, the reminder quotes that note back and says so; a note in that language, or too short to tell, gets the plain reminder", () => {
+  it("when the model's last note to the user is not in the owner's named language, the reminder quotes that note back, a backslash in it too, and says so; a note in that language, or too short to tell, gets the plain reminder", () => {
     const english = 'Now the `since` field and "safeJson", near the end of /src/main/a.ts.'
     const writeFile = [
       {
@@ -203,6 +209,10 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
         transcriptOf(ownerSays('先别改代码'), modelSays(english), modelSays('', writeFile))
       )
     ).toMatch(/^Your last note to the user, «Now the/)
+    const withABackslash = 'I will split the text on \\n first'
+    expect(
+      toldBeforeModelCall(transcriptOf(ownerSays('先别改代码'), modelSays(withABackslash)))
+    ).toContain(`Your last note to the user, «${withABackslash}», is not in Chinese.`)
     for (const fine of [
       transcriptOf(ownerSays('先别改代码'), modelSays(english), modelSays('接着改启动参数。')),
       transcriptOf(ownerSays('先别改代码'), modelSays('OK, `npm test`.')),

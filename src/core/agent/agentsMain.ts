@@ -33,6 +33,7 @@ export interface AgentOneShot {
   stdin(job: AssistJob): string
   answerFrom(stdout: string): string | null
   stdoutSaysItsModelIsAtCapacity: RegExp
+  argsThatTurnEveryToolOff: readonly string[]
 }
 
 export interface AgentCatalog {

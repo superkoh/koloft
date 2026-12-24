@@ -10,10 +10,12 @@ import {
 import {
   conductorFolder,
   GUIDE_MOVED_NEWS,
+  HOW_TO_ASK_NEWS,
   pluginsChangedNews
 } from '../../../../src/plugins/butler/api'
 import {
   butlerLinesGained,
+  butlerRole,
   linesCameNews,
   linesGoneNews
 } from '../../../../src/plugins/butler/prompts/role'
@@ -29,6 +31,11 @@ import type { SavedSettings } from '../../../../src/core/settings'
 import { DEFAULT_SETTINGS } from '../../../../src/shared/settingsOps'
 
 const DEADLINE_MS = 1000
+const HOW_TO_ASK_TOLD_TO_EACH_AGENT = [
+  ['codex', 'codex:local:old-thread', [`${FROM_KOLOFT}${HOW_TO_ASK_NEWS.text('codex')}`]],
+  ['claude', 'old-claude', []],
+  ['agy', 'agy:local:old-conv', []]
+] as const
 const CLAUDE_KEY = 's1'
 const CODEX_KEY = 'codex:local:019a-thread'
 const REMOVED_AGENTS_KEY = 'muse:local:00000000-0000-4000-8000-000000000001'
@@ -58,6 +65,7 @@ let choice: AssistBackendChoice
 let release: () => void
 let promptShown: Set<string>
 let elsewhere: boolean
+let stillRunning: string | undefined
 let resumeGives: string | null | undefined
 let testRun = 0
 let todoOn: boolean
@@ -93,7 +101,7 @@ function make(): Butler {
     saveSession: (s) => void (session = s),
     backend: async () => choice,
     tabAlive: (tabId) => !killed.includes(tabId),
-    liveTabFor: () => undefined,
+    liveTabFor: () => stillRunning,
     runningElsewhere: async () => elsewhere,
     transcriptExists: async (_backend, key) => transcripts.has(key),
     start: async (l) => {
@@ -183,6 +191,7 @@ beforeEach(() => {
   release = () => {}
   promptShown = new Set()
   elsewhere = false
+  stillRunning = undefined
   resumeGives = undefined
 })
 
@@ -239,26 +248,29 @@ describe('the butler', () => {
     )
   })
 
-  it('the owner’s instructions go beside its role, both when it starts and when Codex or Antigravity resume it; with none written, nothing is added', async () => {
+  it('the owner’s instructions go beside its role, both when it starts and when Codex or Antigravity resume it with the role written for that agent; with none written, nothing is added', async () => {
     instructions = [
       { text: 'Old words.', at: 1, by: 'owner' },
       { text: 'Answer in Chinese.', at: 2, by: 'owner' }
     ]
-    const others = ['codex:local:t1', 'agy:local:t3']
-    session = { sessionIds: others }
+    const others = [
+      ['codex', 'codex:local:t1'],
+      ['agy', 'agy:local:t3']
+    ] as const
+    session = { sessionIds: others.map(([, key]) => key) }
     const c = make()
     await opened(c)
     expect(started[0].role).toMatch(/^Who you are/)
     expect(started[0].role).not.toContain('Answer in Chinese.')
     expect(started[0].ownerText).toBe('Written by the owner\nAnswer in Chinese.')
-    for (const key of others)
+    for (const [agent, key] of others)
       expect(c.identityOfLaunch(conductorFolder(userData), key)).toEqual({
-        role: started[0].role,
+        role: butlerRole(name, agent),
         ownerText: 'Written by the owner\nAnswer in Chinese.'
       })
     instructions = [...instructions, { text: '', at: 3, by: 'owner' }]
     expect(c.identityOfLaunch(conductorFolder(userData), 'codex:local:t1')).toEqual({
-      role: started[0].role
+      role: butlerRole(name, 'codex')
     })
   })
 
@@ -394,6 +406,101 @@ describe('the butler', () => {
       transcripts.add(`${oldKey}-new`)
       await fresh.open()
       expect(notices).toHaveLength(1)
+    }
+  )
+
+  // CODEX§17 CODEX§20
+  it.each(HOW_TO_ASK_TOLD_TO_EACH_AGENT)(
+    'a %s conversation from before the butler was told how to ask the owner is told it when resumed only on Codex, and once; one started since is told nothing',
+    async (backend, oldKey, told) => {
+      news = [HOW_TO_ASK_NEWS]
+      session = { sessionIds: [oldKey], lastSessionKey: oldKey }
+      transcripts.add(oldKey)
+      choice = { backend }
+      const c = make()
+      const back = await c.open()
+      if (!back.ok) throw new Error(back.error)
+      c.onBound(back.tabId, oldKey)
+      await everyNoticeSettled()
+      expect(notices).toEqual(told)
+      c.onPtyExit(back.tabId)
+      await c.open()
+      await everyNoticeSettled()
+      expect(resumed).toEqual([oldKey, oldKey])
+      expect(notices).toEqual(told)
+
+      const newKey = `${oldKey}-new`
+      session = { sessionIds: [] }
+      const fresh = make()
+      const freshTab = await opened(fresh)
+      fresh.onBound(freshTab, newKey)
+      fresh.onPtyExit(freshTab)
+      transcripts.add(newKey)
+      await fresh.open()
+      await everyNoticeSettled()
+      expect(resumed).toEqual([oldKey, oldKey, newKey])
+      expect(notices).toEqual(told)
+    }
+  )
+
+  // CODEX§17 CODEX§20
+  it.each(HOW_TO_ASK_TOLD_TO_EACH_AGENT)(
+    'a %s conversation the owner begins with /new or /clear in a process that outlived an update of Koloft, and so holds the old instructions, is told how to ask the owner only on Codex, and once, beside no news the conversation before it already had; one begun so in a process this Koloft started is told nothing',
+    async (backend, oldKey, told) => {
+      news = [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS]
+      session = {
+        sessionIds: [oldKey],
+        lastSessionKey: oldKey,
+        knowsTodo: [oldKey],
+        knowsAllItsOwnLines: [oldKey]
+      }
+      choice = { backend }
+      stillRunning = 'tab-from-before-the-update'
+      const c = make()
+      expect(await c.open()).toEqual({ ok: true, tabId: stillRunning })
+      c.onBound(stillRunning, oldKey)
+      await everyNoticeSettled()
+      expect(notices).toEqual(told)
+
+      const begunInTheOldProcess = `${oldKey}-2`
+      c.onBound(stillRunning, begunInTheOldProcess)
+      await everyNoticeSettled()
+      expect(notices).toEqual([...told, ...told])
+      c.onBound(stillRunning, begunInTheOldProcess)
+      await everyNoticeSettled()
+      expect(notices).toEqual([...told, ...told])
+
+      c.onPtyExit(stillRunning)
+      stillRunning = undefined
+      transcripts.add(begunInTheOldProcess)
+      const back = await c.open()
+      if (!back.ok) throw new Error(back.error)
+      expect(resumed).toEqual([begunInTheOldProcess])
+      c.onBound(back.tabId, begunInTheOldProcess)
+      c.onBound(back.tabId, `${oldKey}-3`)
+      await everyNoticeSettled()
+      expect(session.lastSessionKey).toBe(`${oldKey}-3`)
+      expect(notices).toEqual([...told, ...told])
+    }
+  )
+
+  // CC§23 CODEX§17 AGY§8
+  it.each(HOW_TO_ASK_TOLD_TO_EACH_AGENT)(
+    'a %s conversation the owner begins with /new or /clear in a process that outlived a plain restart of Koloft is told no news, as the process began with instructions that hold it all',
+    async (backend, key) => {
+      news = [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS]
+      choice = { backend }
+      const beforeTheRestart = make()
+      const tab = await opened(beforeTheRestart)
+      beforeTheRestart.onBound(tab, key)
+
+      const c = make()
+      c.onBound(tab, key)
+      expect(c.liveTab()).toBe(tab)
+      c.onBound(tab, `${key}-2`)
+      await everyNoticeSettled()
+      expect(session.lastSessionKey).toBe(`${key}-2`)
+      expect(notices).toEqual([])
     }
   )
 

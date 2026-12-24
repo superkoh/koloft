@@ -69,6 +69,7 @@ function fakeTracker(): ClaudeBackendDeps['tracker'] {
   const tracked = new Map<string, { sessionId: string }>()
   return {
     track: (tabId: string) => void tracked.set(tabId, { sessionId: '' }),
+    noteWhenItStopped: () => {},
     infoOf: (tabId: string) => tracked.get(tabId),
     bindSession: (tabId: string, _transcript: string, sessionId: string) => {
       const t = tracked.get(tabId)
@@ -197,6 +198,7 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       },
       remoteOf: (id: string) => tabs[id],
       setRemoteTmuxName: () => {},
+      noteWhenItStopped: () => {},
       setSessionCrons: heard('setSessionCrons'),
       noteShellWrites: heard('noteShellWrites'),
       rememberTasksItsLastTurnLeft: heard('rememberTasksItsLastTurnLeft'),
@@ -834,6 +836,7 @@ async function attachThroughItsBackend(
         bindSession: (_id: string, _transcript: string, sid: string) => void (bound = sid),
         infoOf: (id: string) => (id === 'pty-a' && bound ? { sessionId: bound } : undefined),
         remoteOf: (id: string) => (id === 'pty-a' ? remote : undefined),
+        noteWhenItStopped: () => {},
         list: () => (remote ? [{ tabId: 'pty-a', alive: true }] : [])
       } as unknown as Partial<ClaudeBackendDeps['tracker']>,
       events: (id: string, event: unknown) => void events.push([id, event])
@@ -1111,7 +1114,8 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
       tracker: { list: () => [], remoteOf: () => undefined },
       store: () => ({
         findRow: (id: string) => (id === SID ? { id: SID, cwd: '/srv/repo' } : undefined),
-        workspaceOf: () => 'ssh://lab/srv/repo'
+        workspaceOf: () => 'ssh://lab/srv/repo',
+        bucketDirOf: () => undefined
       }),
       hosts: {
         of: () => ({ keyed: (p: string) => `ssh://lab${p}` }),

@@ -1430,6 +1430,28 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   another).
 - **playwright-mcp reads `PLAYWRIGHT_MCP_CDP_ENDPOINT`** with no other setup, and an
   injected endpoint wins over the tool's own `--isolated` flag.
+- **playwright-mcp keeps the endpoint it started with, connects at a tool call, and
+  connects again at the next call once a connection has closed.** With nothing at the
+  address the call fails at once and the server lives on; once something answers there,
+  the next call works. So its address must stay the same for as long as it runs.
+  - An endpoint that answers the WebSocket upgrade with an HTTP error is quoted to the
+    model whole: `Error: async initializeServer: WebSocket error: ws://127.0.0.1:43279/
+    503 Service Unavailable`, then the response body.
+  - The error names the endpoint **without its query** (`stripQueryParams` in
+    `coreBundle.js`), so a secret in the query stays out of the transcript, and one in
+    the path does not.
+  - A connection whose far end stopped answering without closing is not noticed; closing
+    it on the near side makes the next call connect again.
+
+  (Measured 2026-12-22, @playwright/mcp 0.0.88 on Node 22 in the e2e sshd image, over
+  stdio, through `src/main/remote/browserRelay.ts` to a headless Chrome on the Mac: no
+  address, an address, its port closed, a new port, the old port stopped with SIGSTOP and
+  a new one, the address taken away. Seven `browser_navigate` calls, one run; the far end
+  that stopped answering was only tried with the near side closed.) With the far end
+  stopped and nothing closed, as while the Mac sleeps, a call still ends by itself: a first
+  connection after 30 s, `browser_navigate` on an open one after 60 s, `browser_snapshot`
+  after 30 s, each as a `TimeoutError` that names no cause (measured 2026-12-22, same
+  version, on macOS, one run).
 - **playwright-mcp sends a notification between its replies**: 0.0.82 (Playwright
   1.64 alpha) writes `notifications/tools/list_changed`, a message with no `id`,
   after the `initialize` reply and before the first tool result (measured
@@ -1561,7 +1583,11 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   sending it, and the next Return sent "nihao你好". So a real input method never gives
   the 13-coded composing Enter that sticks xterm. Measured 2026-10-12 on macOS 26.6.2,
   Electron 43.7.3, `com.apple.inputmethod.SCIM.ITABC`, real keys in a shown window
-  (test/real-window, §52).
+  (test/real-window, §52). Escape while composing in a one-line field is a `keydown`
+  with `key` "Escape", `keyCode` 229, `isComposing` true, and it bubbles to `window` like
+  any other: an Escape listener that does not look at `isComposing` closes its dialog
+  while the owner only meant to drop the half-typed word (2 of 2). Measured 2026-12-23,
+  the tart base image of §52, Electron 43.9.1, a one-off probe.
 
 ## §19 The `ws` library (8.x)
 
@@ -5605,3 +5631,73 @@ signals `-pgid` only while the check says the group is there.
   `before-quit`; ⌘Q fires no `shutdown`.** A quit held for 3 s and then let through still
   let the logout finish.
 - Measured 2026-12-21 on macOS 27.2 in a tart VM with a signed app on Electron 43.
+
+## §97 Node's own `WebSocket` sends request headers; its type says it cannot
+
+- **`new WebSocket(url, { headers: { authorization: 'Bearer <token>' } })` sends the
+  header.** Node 24.23.0 (the `vendor/node` Koloft ships): a Codex app-server that refuses
+  an upgrade without the right `Authorization` (CODEX§47) answered `initialize` on that
+  connection, and refused the same call without `headers`.
+- **`@types/node` gives that second argument as `string | string[] | WebSocketInit`, and
+  in the main-process build `WebSocketInit` has no `headers`**, so the call does not
+  typecheck as written.
+- Measured 2026-12-23 on macOS 27.2.
+
+## §98 A shell that outlives the program it `exec`s, in a terminal that may be killed
+
+- **`set -m` before `( … ) &` gives the background part a process group of its own in
+  `/bin/sh -c` on a terminal.** `/bin/sh -c 'set -m; ( trap "" HUP INT TERM; while kill -0
+  $$; do sleep 1; done; … ) </dev/null >/dev/null 2>&1 & set +m; exec "$@"'` run as a pty's
+  first process: the pty's pid stays the `exec`ed program's, and the part in brackets saw it
+  end and acted 1–3 s later after the program exited by itself, after SIGHUP to it, and
+  after SIGKILL to the pty's whole process group. `$$` there is the pid the program now has.
+- **`kill -0` counts a zombie as alive**: the part in brackets saw the program end only once
+  the pty's parent had reaped it (node-pty reaps at once).
+- Measured 2026-12-23 on macOS 27.2 (`/bin/sh`), a Python pty in place of node-pty.
+
+## §99 A program a script over ssh starts in the background just before it exits
+
+- **`(setsid nohup node keeper.js … </dev/null >/dev/null 2>&1 &)` as the line before
+  `exit 0` of a script Koloft runs on a machine over ssh never ran**: the file the program
+  writes as its first act never appeared, and nothing it printed reached a file it was told
+  to print to. The same line followed by a loop that waits, 0.1 s at a time, for that
+  file before `exit 0` left it running for good, in a session of its own. The app-server
+  started the same way a moment earlier lived, since the script then waited for its socket.
+- Measured 2026-12-23 in the Docker SSH lab (Debian, OpenSSH, `/usr/bin/setsid`, node
+  22.23), the script sent by Koloft's Codex tab launch.
+
+
+## §100 Reading another process's environment
+
+- **Linux**: `/proc/<pid>/environ` holds the environment a process started with, as
+  NUL-separated `NAME=value`; `cat` by a process of the same user printed a stand-in
+  `KOLOFT_TAB_PASS` of a background `sleep`. Measured 2026-12-22 in the Docker SSH lab
+  (Debian, as `kuser`).
+- **macOS**: there is no `/proc`. `ps -E -ww -o command= -p <pid>` prints a process's
+  command line followed by its environment, space-separated, for a process of the same
+  user: it printed a stand-in `KOLOFT_TAB_PASS` of the Codex CLI's own signed
+  `codex app-server`. For `/bin/sleep`, a platform binary, it showed no variable. Measured 2026-12-22 on macOS 27.2, `/bin/ps`.
+
+## §101 An ssh command does not end while what its script started still holds its output
+
+- **Koloft's ssh exec of a tab's start script (stdin a pipe Koloft wrote one line to and
+  closed) did not end for 10 s, until Koloft's run timeout killed it, though the script
+  itself ended within a second**: the script had started a Codex app-server and its keeper
+  in the background, each with its own `</dev/null` and output redirected, and both kept
+  running. Which process still held the channel's output was not found. The same script
+  run as `sh <script> start </dev/null >/dev/null 2>&1` inside that ssh command ended at
+  once and left both running. A launch of the same script under `ssh -tt` ends with its
+  shell.
+- Measured 2026-12-23 in the Docker SSH lab (Debian, OpenSSH, `/usr/bin/setsid`, node
+  22.23), real Codex 0.179.0 for Linux; three runs without the redirect, two with it.
+
+## §102 Node does not keep an ignored SIGHUP it was started with
+
+- **A `node` started from `(trap '' HUP; node <script> &)` dies at the first SIGHUP; a
+  `sleep` started the same way lives on.** A script that sets `process.on('SIGHUP', …)`
+  itself lives on. So a shell's `trap '' HUP` (and `nohup`) does not keep a node program
+  alive once the login it was started from hangs up, on a machine without `setsid` to
+  move it out of that session — macOS has none.
+- Measured 2026-12-23 on macOS 27.2.1, node 24.22.3: each of the three started as above,
+  then `kill -HUP` to its pid, alive checked 1 s later; one run. Seen first as a Codex
+  keeper gone after a quit in the e2e test VM, whose fake remote machine is macOS.
