@@ -18,7 +18,7 @@ passthrough() {
   exec "$real" "$@"
 }
 
-[ -d '/tmp/koloft-cx-open-<pid>-<uuid>' ] || passthrough "$@"
+[ -d '/tmp/koloft-cx-open-<pid>-<uuid>' ] && kill -0 "$(cat '/fixture/the-koloft-there-is' 2>/dev/null)" 2>/dev/null || passthrough "$@"
 [ "$#" -eq 1 ] || passthrough "$@"
 case "$1" in -*) passthrough "$@" ;; esac
 

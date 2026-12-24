@@ -11,6 +11,7 @@ import {
   type TurnInOrder,
   type TurnLine
 } from '@shared/turns'
+import { localDayKey } from '@shared/usageFormat'
 import { labelsOf } from '@core/agent/ask'
 import { AGY_LOGS_FOLDER } from '../shared/agyBrain'
 import { nonEmptyString, record } from '@core/unknownValue'
@@ -323,7 +324,7 @@ export function historyEntries(rows: SummaryRow[]): HistoryEntry[] {
 // AGY§8
 export const AGY_LIST_JS = `import fs from 'fs'
 import { DatabaseSync } from 'node:sqlite'
-const [dir, sql] = process.argv.slice(2)
+const [dir, sql] = process.argv.slice(1)
 const db = dir + '/conversation_summaries.db'
 let rows = []
 if (fs.existsSync(db)) {
@@ -602,10 +603,15 @@ export interface TokenTotals {
   cacheRead: number
 }
 
+export interface TokensOfAModelOnADay extends TokenTotals {
+  model: string
+  day: string
+}
+
 export interface TurnsAndTokens {
   turns: Turn[]
   tokens: TokenTotals
-  tokensByModel: ReadonlyMap<string, TokenTotals>
+  tokensByModelAndDay: TokensOfAModelOnADay[]
 }
 
 const noTokens = (): TokenTotals => ({ input: 0, output: 0, cacheRead: 0 })
@@ -635,7 +641,7 @@ function questionWasSkipped(step: TranscriptStep): boolean {
 export class TranscriptFollower {
   private cursor: AppendCursor = { offset: 0, tail: [] }
   private turns: Turn[] = []
-  private tokensByModel = new Map<string, TokenTotals>()
+  private tokensByModelAndDay = new Map<string, TokensOfAModelOnADay>()
   private toldReply = new WeakMap<Turn, string>()
   private tails = new ReplyTails()
   private snapshotLastReplies = new WeakMap<Turn, string>()
@@ -682,7 +688,7 @@ export class TranscriptFollower {
     if (size < this.cursor.offset) {
       this.cursor = { offset: 0, tail: [] }
       this.turns = []
-      this.tokensByModel.clear()
+      this.tokensByModelAndDay.clear()
       this.pendingTools = []
       this.pendingToolIndex = 0
       endedTurnsAreHistory = true
@@ -728,8 +734,8 @@ export class TranscriptFollower {
 
   private tokensSoFar(): Omit<TurnsAndTokens, 'turns'> {
     return {
-      tokens: [...this.tokensByModel.values()].reduce(addTokens, noTokens()),
-      tokensByModel: structuredClone(this.tokensByModel)
+      tokens: [...this.tokensByModelAndDay.values()].reduce(addTokens, noTokens()),
+      tokensByModelAndDay: structuredClone([...this.tokensByModelAndDay.values()])
     }
   }
 
@@ -753,9 +759,12 @@ export class TranscriptFollower {
     addToTurns(this.turns, step, this.tails)
     if (this.turns.length > 1) ended.push(...this.turns.splice(0, 1))
     if (step.type !== 'PLANNER_RESPONSE') return
-    const ofItsModel = this.tokensByModel.get(step.model) ?? noTokens()
-    this.tokensByModel.set(step.model, ofItsModel)
-    addTokens(ofItsModel, {
+    const { model } = step
+    const day = localDayKey(step.at)
+    const key = `${day}\n${model}`
+    const sums = this.tokensByModelAndDay.get(key) ?? { ...noTokens(), model, day }
+    this.tokensByModelAndDay.set(key, sums)
+    addTokens(sums, {
       input: step.inputTokens,
       output: step.outputTokens,
       cacheRead: step.cacheReadTokens

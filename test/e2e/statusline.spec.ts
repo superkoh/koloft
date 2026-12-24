@@ -23,7 +23,7 @@ import {
   agyStatusLineDrawnAgainAfterItsFolderIsRemoved,
   agyStatusLineShowsTheSessionCostOnTheNextTurn,
   CACHE_SEGMENT,
-  FAKE_CLAUDES_EFFORT,
+  EFFORT_KOLOFT_STARTS_CLAUDE_ON,
   promptCacheAfterAReply,
   statusLineDrawnInto,
   claudeSettingsNameAnotherEffort,
@@ -90,7 +90,7 @@ test.describe('built-in statusline', () => {
       .toBeGreaterThan(0)
     const rendered = fs.readFileSync(out, 'utf8')
     expect(rendered).toContain('[')
-    expect(rendered).toContain('xhigh')
+    expect(rendered).toContain(EFFORT_KOLOFT_STARTS_CLAUDE_ON)
   })
 
   // CC§6 PLATFORM§36
@@ -104,7 +104,7 @@ test.describe('built-in statusline', () => {
     const drawn = (): string => statusLineDrawnInto(out)
     await expect
       .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
-      .toContain(FAKE_CLAUDES_EFFORT)
+      .toContain(EFFORT_KOLOFT_STARTS_CLAUDE_ON)
     expect(drawn()).not.toMatch(CACHE_SEGMENT)
 
     const now = (): number => Math.floor(Date.now() / 1000)
@@ -301,7 +301,12 @@ test.describe('built-in statusline', () => {
       await agyReady(page)
       const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
       await agyRunsOnNeon(page, tabId!)
-      await agyStatusLineShowsTheSessionCostOnTheNextTurn(page, tabId!, env.home)
+      await agyStatusLineShowsTheSessionCostOnTheNextTurn(
+        page,
+        tabId!,
+        env.home,
+        agySessionCalls(env)[0]
+      )
     } finally {
       await quitAndClose(app)
     }

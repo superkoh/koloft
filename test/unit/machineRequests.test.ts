@@ -15,7 +15,7 @@ import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/m
 import { MachineRequests, type MachineRequestDeps } from '../../src/main/remote/machineRequests'
 import { NOT_ITS_PASS, replyJson } from '../../src/main/agentRequests'
 import { answered, refused } from '../../src/core/command'
-import { markStartedBeforeTabPasses, passOf } from '../../src/main/tabPass'
+import { dropPass, letSpeakFor, markStartedBeforeTabPasses, passOf } from '../../src/main/tabPass'
 import { mirrorHookDir } from '../../src/main/remote/paths'
 import type { RequestCallerState } from '../../src/main/host/machine'
 
@@ -25,7 +25,10 @@ const MACHINE_TABS = {
   'pty-c': { host: 'otherbox', tmuxName: 'k-sc' }
 } as Record<string, { host: string; tmuxName: string }>
 
-const CODEX_TABS = { 'pty-cx': 'devbox', 'pty-cy': 'otherbox' } as Record<string, string>
+const CODEX_TABS = { 'pty-cx': 'devbox', 'pty-cy': 'otherbox', 'pty-cz': 'devbox' } as Record<
+  string,
+  string
+>
 
 const AGY_TABS = {
   'pty-g': { host: 'devbox', tmuxName: 'k-sg', alive: true },
@@ -42,6 +45,15 @@ const WORKBENCH_SHELLS = {
   'pty-wgone': { util: true, ownerTabId: 'pty-gone' }
 } as Record<string, { util: boolean; ownerTabId: string }>
 
+interface FilesOnTheOpenLine {
+  hooksWriteAs?: string
+  sessionNote?: string
+  ownerWords?: string
+}
+
+const onTheOpenLine = (file: string | undefined): string =>
+  file === undefined ? '-' : Buffer.from(file).toString('base64')
+
 function machineBackend(): {
   boundTo: Map<string, string>
   answeredFor: (string | undefined)[]
@@ -51,10 +63,21 @@ function machineBackend(): {
   waits: (() => boolean)[]
   release(): void
   drop(name: string, body: unknown): void
+  dropText(name: string, text: string): void
+  sessionsOfOtherAgents: Map<string, string>
+  ownerWordsHeldAtEachAnswer: Record<string, string>[]
+  openLineSays(name: string, body: unknown, files?: FilesOnTheOpenLine): void
+  openLineTakesBack(name: string): void
+  openLineEnds(): void
 } {
   const userData = tempFolderGoneAfterTheTest('koloft-machine-requests-')
   const boundTo = new Map(Object.keys(MACHINE_TABS).map((id) => [id, `sid-of-${id}`]))
+  const sessionsOfOtherAgents = new Map([
+    ['pty-cx', 'codex:devbox:sid-cx'],
+    ['pty-g', 'agy:devbox:sid-g']
+  ])
   const answeredFor: (string | undefined)[] = []
+  const ownerWordsHeldAtEachAnswer: Record<string, string>[] = []
   const sent: [string, string, string | null][] = []
   const pty = {
     get: (id: string) =>
@@ -93,6 +116,14 @@ function machineBackend(): {
     pty,
     agentReply: async (tabId: string | undefined, _raw: unknown, stillWaiting?: () => boolean) => {
       answeredFor.push(tabId)
+      ownerWordsHeldAtEachAnswer.push(
+        Object.fromEntries(
+          fs
+            .readdirSync(mirrorDir)
+            .filter((name) => name.endsWith('.said'))
+            .map((name) => [name, fs.readFileSync(path.join(mirrorDir, name), 'utf8')])
+        )
+      )
       if (stillWaiting) {
         waits.push(stillWaiting)
         await held
@@ -111,6 +142,7 @@ function machineBackend(): {
     },
     remoteTargets,
     userData: () => userData,
+    sessionIdOf: (id: string) => boundTo.get(id) ?? sessionsOfOtherAgents.get(id),
     machineOfTab: (id: string) => MACHINE_TABS[id]?.host ?? CODEX_TABS[id] ?? AGY_TABS[id]?.host,
     tabOfTmuxSession: (host: string, name: string) =>
       backend.tabOfTmuxSession(host, name) ?? agyTabOfTmuxSession(host, name)
@@ -126,11 +158,24 @@ function machineBackend(): {
     callerChecks,
     waits,
     release,
-    drop: (name, body) => fs.writeFileSync(path.join(mirrorDir, name), JSON.stringify(body))
+    drop: (name, body) => fs.writeFileSync(path.join(mirrorDir, name), JSON.stringify(body)),
+    dropText: (name, text) => fs.writeFileSync(path.join(mirrorDir, name), text),
+    sessionsOfOtherAgents,
+    ownerWordsHeldAtEachAnswer,
+    openLineSays: (name, body, files = {}) => {
+      const hooksWriteAs = files.hooksWriteAs ?? (body as { tabId: string }).tabId
+      const said = [JSON.stringify(body), files.sessionNote, files.ownerWords].map(onTheOpenLine)
+      requests.bellSaid('devbox', ['request', name, hooksWriteAs, ...said].join(' '))
+    },
+    openLineTakesBack: (name) => requests.bellSaid('devbox', `request-taken-back ${name}`),
+    openLineEnds: () => requests.bellSilent('devbox')
   }
 }
 
 const A_FEW_MIRROR_PULLS_MS = 1500
+const A_COPY_THAT_ARRIVES_SOON_MS = 500
+const LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS = 3000
+const A_FEW_SECONDS_MS = 5000
 const request = (tabId: string, tmux: string, pass: string | null = passOf(tabId)): unknown => ({
   tabId,
   tmux,
@@ -157,6 +202,148 @@ describe('koloft requests from a session on a remote machine', () => {
     expect(m.sent).toEqual([['devbox', 'r1', replyJson(answered('for pty-a'))]])
     expect(m.boundTo.get('pty-a')).toBe('sid-of-pty-a')
   })
+
+  const startOf = (tabId: string, sessionId: string): object => ({
+    tabId,
+    event: 'start',
+    source: 'clear',
+    sessionId
+  })
+  const startNote = (tabId: string, sessionId: string): string =>
+    JSON.stringify(startOf(tabId, sessionId))
+
+  it('answers a request only the open line to the machine brought, from a Claude Code tab whose session Koloft knows and from a Codex tab, an Antigravity tab and a Workbench shell of the Codex tab, which leave no note of a session, within a few seconds, and not again when that line says it again or a copy brings it after', async () => {
+    const m = machineBackend()
+    const asked: [string, unknown, FilesOnTheOpenLine?][] = [
+      [
+        'req-l1.json',
+        request('pty-a', 'k-sa'),
+        { sessionNote: startNote('pty-a', 'sid-of-pty-a') }
+      ],
+      ['req-l2.json', request('pty-cx', '')],
+      ['req-l3.json', request('pty-g', 'k-sg')],
+      ['req-l4.json', request('pty-wcx', '')]
+    ]
+    for (const said of asked) m.openLineSays(...said)
+    await vi.waitFor(() => expect(m.sent).toHaveLength(4), { timeout: A_FEW_SECONDS_MS })
+    for (const said of asked) {
+      m.openLineSays(...said)
+      m.drop(said[0], said[1])
+    }
+    await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
+
+    expect([...m.sent].sort()).toEqual([
+      ['devbox', 'l1', replyJson(answered('for pty-a'))],
+      ['devbox', 'l2', replyJson(answered('for pty-cx'))],
+      ['devbox', 'l3', replyJson(answered('for pty-g'))],
+      ['devbox', 'l4', replyJson(answered('for pty-cx'))]
+    ])
+    expect([...m.answeredFor].sort()).toEqual(['pty-a', 'pty-cx', 'pty-cx', 'pty-g'])
+  }, 15_000)
+
+  it('carries out no request whose command stopped before Koloft acted, whether the open line says so later or in one burst with the request, and none said before that line ended', async () => {
+    const m = machineBackend()
+    m.openLineSays('req-ended.json', request('pty-a', 'k-sa'))
+    m.openLineEnds()
+    m.openLineSays('req-later.json', request('pty-a', 'k-sa'))
+    m.openLineSays('req-burst.json', request('pty-a', 'k-sa'))
+    m.openLineTakesBack('req-burst.json')
+    await new Promise((r) => setTimeout(r, A_COPY_THAT_ARRIVES_SOON_MS))
+    m.openLineTakesBack('req-later.json')
+    m.openLineSays('req-waits.json', request('pty-cx', ''))
+    await vi.waitFor(() => expect(m.sent).not.toEqual([]), { timeout: A_FEW_SECONDS_MS })
+
+    expect(m.sent).toEqual([['devbox', 'waits', replyJson(answered('for pty-cx'))]])
+    expect(m.answeredFor).toEqual(['pty-cx'])
+  }, 15_000)
+
+  it('a request the open line brought from a tab that just started a session Koloft does not know yet, as right after a /clear, waits, and is carried out once Koloft knows that session, unless its command stopped meanwhile', async () => {
+    const m = machineBackend()
+    const afterClear = { sessionNote: startNote('pty-b', 'sid-after-clear') }
+    m.openLineSays('req-stopped.json', request('pty-b', 'k-sb'), afterClear)
+    m.openLineSays('req-waits.json', request('pty-b', 'k-sb'), afterClear)
+    await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
+    expect(m.answeredFor).toEqual([])
+
+    m.openLineTakesBack('req-stopped.json')
+    m.boundTo.set('pty-b', 'sid-after-clear')
+    await vi.waitFor(() => expect(m.sent).not.toEqual([]), { timeout: A_FEW_SECONDS_MS })
+    expect(m.sent).toEqual([['devbox', 'waits', replyJson(answered('for pty-b'))]])
+    expect(m.answeredFor).toEqual(['pty-b'])
+  }, 15_000)
+
+  it('a request the open line brought from a new Codex or Antigravity tab, or from a Workbench shell of one, waits while Koloft has no session for that tab yet and is carried out once it has, while one with a wrong pass is refused without that wait', async () => {
+    const m = machineBackend()
+    const sessions = [...m.sessionsOfOtherAgents]
+    m.sessionsOfOtherAgents.clear()
+    m.openLineSays('req-n1.json', request('pty-cx', ''))
+    m.openLineSays('req-n2.json', request('pty-g', 'k-sg'))
+    m.openLineSays('req-n3.json', request('pty-wcx', ''))
+    m.openLineSays('req-n4.json', request('pty-cx', '', 'not-its-pass'))
+    await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
+    expect(m.sent).toEqual([['devbox', 'n4', replyJson(refused(NOT_ITS_PASS))]])
+
+    for (const [tabId, sessionId] of sessions) m.sessionsOfOtherAgents.set(tabId, sessionId)
+    await vi.waitFor(() => expect(m.sent).toHaveLength(4), { timeout: A_FEW_SECONDS_MS })
+    expect(m.sent.slice(1)).toEqual([
+      ['devbox', 'n1', replyJson(answered('for pty-cx'))],
+      ['devbox', 'n2', replyJson(answered('for pty-g'))],
+      ['devbox', 'n3', replyJson(answered('for pty-cx'))]
+    ])
+  }, 15_000)
+
+  it('a request the open line brought from a tab whose conversation moved to a new id, which leaves its start note naming the old one for good, is carried out, as Koloft has already copied that very note', async () => {
+    const m = machineBackend()
+    m.drop('pty-a.json', startOf('pty-a', 'sid-old'))
+    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-old'), { timeout: 5000 })
+    m.boundTo.set('pty-a', 'sid-moved')
+    m.openLineSays('req-m1.json', request('pty-a', 'k-sa'), {
+      sessionNote: startNote('pty-a', 'sid-old')
+    })
+    await vi.waitFor(() => expect(m.sent).toHaveLength(1), { timeout: A_FEW_SECONDS_MS })
+    expect(m.sent).toEqual([['devbox', 'm1', replyJson(answered('for pty-a'))]])
+    expect(m.boundTo.get('pty-a')).toBe('sid-moved')
+  }, 15_000)
+
+  it('a request the open line brought from a tab attached again after a Koloft restart is held against the note its hooks still write under the tab that started its session, and waits until that very note is copied', async () => {
+    const m = machineBackend()
+    m.openLineSays('req-s1.json', request('pty-a', 'k-sa'), {
+      hooksWriteAs: 'pty-first',
+      sessionNote: startNote('pty-first', 'sid-new')
+    })
+    m.drop('pty-first.json', startOf('pty-first', 'sid-before'))
+    await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
+    expect(m.answeredFor).toEqual([])
+
+    m.drop('pty-first.json', startOf('pty-first', 'sid-new'))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(1), { timeout: A_FEW_SECONDS_MS })
+    expect(m.sent).toEqual([['devbox', 's1', replyJson(answered('for pty-a'))]])
+  }, 15_000)
+
+  it('the owner’s last words the open line brought with a request are in Koloft’s copy, over the older ones, by the time the request is carried out', async () => {
+    const m = machineBackend()
+    const newest = 'the newest words\nof the owner, 日本 ✓'
+    m.dropText('pty-first.said', 'older words')
+    m.openLineSays('req-w1.json', request('pty-a', 'k-sa'), {
+      hooksWriteAs: 'pty-first',
+      ownerWords: newest
+    })
+    await vi.waitFor(() => expect(m.sent).toHaveLength(1), { timeout: A_FEW_SECONDS_MS })
+    expect(m.ownerWordsHeldAtEachAnswer).toEqual([{ 'pty-first.said': newest }])
+  }, 15_000)
+
+  it('a request the open line brought waits a moment for the copy, which answers it when it arrives soon, and the line then does not answer it again', async () => {
+    const m = machineBackend()
+    m.openLineSays('req-l4.json', request('pty-a', 'k-sa'))
+    await new Promise((r) => setTimeout(r, A_COPY_THAT_ARRIVES_SOON_MS))
+    expect(m.answeredFor).toEqual([])
+    m.drop('req-l4.json', request('pty-a', 'k-sa'))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(1), { timeout: A_FEW_SECONDS_MS })
+    await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
+
+    expect(m.sent).toEqual([['devbox', 'l4', replyJson(answered('for pty-a'))]])
+    expect(m.answeredFor).toEqual(['pty-a'])
+  }, 15_000)
 
   async function readsWhileTheOwnerIsAsked(
     seen: (RequestCallerState | undefined)[],
@@ -271,6 +458,42 @@ describe('koloft requests from a session on a remote machine', () => {
     await new Promise((r) => setTimeout(r, A_FEW_MIRROR_PULLS_MS))
 
     expect(m.sent).toEqual([['devbox', 'g2', replyJson(answered('for pty-g'))]])
+  })
+
+  // ADR-0039 ADR-0052
+  it('a Codex tab that joined a server an earlier tab started there answers for the koloft commands that server runs, which carry the earlier tab’s id and pass: a wrong pass for that id is refused, the joining never takes the place of a tab this Koloft knows, and once the joined tab closes such a request is left unanswered', async () => {
+    const m = machineBackend()
+    letSpeakFor('pty-cz-earlier', 'the-servers-own-pass', 'pty-cz')
+    const knownPass = passOf('pty-b')
+    letSpeakFor('pty-b', 'a-servers-pass', 'pty-cz')
+    m.drop('req-j1.json', request('pty-cz-earlier', '', 'the-servers-own-pass'))
+    m.drop('req-j2.json', request('pty-cz-earlier', '', 'not-the-servers-pass'))
+    m.drop('req-j3.json', request('pty-b', '', 'a-servers-pass'))
+    m.drop('req-j4.json', request('pty-b', '', knownPass))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(4), { timeout: 5000 })
+    expect(Object.fromEntries(m.sent.map(([, id, reply]) => [id, reply]))).toEqual({
+      j1: replyJson(answered('for pty-cz')),
+      j2: replyJson(refused(NOT_ITS_PASS)),
+      j3: replyJson(refused(NOT_ITS_PASS)),
+      j4: replyJson(answered('for pty-b'))
+    })
+
+    dropPass('pty-cz')
+    m.drop('req-j5.json', request('pty-cz-earlier', '', 'the-servers-own-pass'))
+    m.drop('req-j6.json', request('pty-cx', ''))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(5), { timeout: 5000 })
+    await new Promise((r) => setTimeout(r, A_FEW_MIRROR_PULLS_MS))
+    expect(m.sent.slice(4)).toEqual([['devbox', 'j6', replyJson(answered('for pty-cx'))]])
+  })
+
+  // ADR-0039 ADR-0052
+  it('a Codex tab that joins the server an earlier tab started, after another tab joined it and then failed to start, answers for the koloft commands that server runs', async () => {
+    const m = machineBackend()
+    letSpeakFor('pty-cw-earlier', 'the-servers-own-pass', 'pty-cw-never-started')
+    letSpeakFor('pty-cw-earlier', 'the-servers-own-pass', 'pty-cx')
+    m.drop('req-k1.json', request('pty-cw-earlier', '', 'the-servers-own-pass'))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(1), { timeout: 5000 })
+    expect(m.sent).toEqual([['devbox', 'k1', replyJson(answered('for pty-cx'))]])
   })
 
   it('a request with no pass from an Antigravity session that was already running before Koloft gave tabs a pass, naming a tab that is gone, is answered for the Antigravity tab that runs its tmux session on that machine, and refused once that tab no longer counts as started before passes', async () => {

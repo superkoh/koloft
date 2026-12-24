@@ -1071,15 +1071,16 @@ function beginUserTurn(turn, text) {
 async function modelCall(turn, response = {}) {
   const c = turn.conv
   const meta = { initialNumSteps: c.nextStep, invocationNum: turn.invocation }
-  const ephemeral = injectedTexts(fireHook('PreInvocation', c.id, meta), 'ephemeral')
+  const injected = fireHook('PreInvocation', c.id, meta)
+  c.systemMessages.push(...injectedTexts(injected, 'system'))
   appendJsonl(sentinel('fake-agy-injected.jsonl'), {
     event: 'request',
     conversationId: c.id,
     invocationNum: turn.invocation,
     systemMessages: c.systemMessages,
-    ephemeralMessages: ephemeral
+    ephemeralMessages: injectedTexts(injected, 'ephemeral')
   })
-  if (!printMode) await pause(turnDelayMs())
+  if (!printMode) await pause(turn.modelAnswersAfterMs ?? turnDelayMs())
   fireHook('PostInvocation', c.id, meta)
   turn.invocation++
   return writeStep(c, {
@@ -1827,7 +1828,7 @@ async function planScenario(turn) {
   say('1 artifact · /artifact to review')
 }
 async function busyScenario(turn) {
-  await pause(Number(readSentinel('fake-agy-busy-ms', '30000')))
+  turn.modelAnswersAfterMs = Number(readSentinel('fake-agy-busy-ms', '30000'))
   return finishTurn(turn, 'Done being busy')
 }
 async function compactScenario(turn) {

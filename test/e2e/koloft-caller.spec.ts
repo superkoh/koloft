@@ -19,6 +19,7 @@ import {
   runIn,
   startSessionIn,
   terminalText,
+  toolFolderOfTheOneTab,
   waitBooted,
   waitConductorStarted,
   wsRows
@@ -89,16 +90,8 @@ function refusedAsNotItsPass(said: string): void {
   expect(squeezed(said)).toContain(squeezed(NOT_ITS_PASS))
 }
 
-async function folderShimOf(
-  app: ElectronApplication,
-  root: 'codex-open' | 'agy-open'
-): Promise<string> {
-  const mainPid = await app.evaluate(() => process.pid)
-  const userData = await app.evaluate(({ app: a }) => a.getPath('userData'))
-  const prefix = `koloft-cx-open-${mainPid}-`
-  const folders = fs.readdirSync('/tmp').filter((n) => n.startsWith(prefix))
-  expect(folders).toHaveLength(1)
-  const shim = path.join(userData, root, folders[0].slice('koloft-cx-open-'.length), 'koloft')
+function folderShimOf(env: E2EEnv, backend: 'codex' | 'agy'): string {
+  const shim = path.join(toolFolderOfTheOneTab(env, backend), 'koloft')
   expect(fs.existsSync(shim)).toBe(true)
   return shim
 }
@@ -159,7 +152,7 @@ test.describe('a koloft command counts as the session it really comes from', () 
     const { app, page } = await connectedButler(env, fake)
     try {
       const butler = await butlerTab(page, env)
-      const shim = await folderShimOf(app, 'codex-open')
+      const shim = folderShimOf(env, 'codex')
       await startSessionIn(page, 'ws-a', { method: 'Claude' })
       const plain = await newestTabBeside(page, [butler])
       refusedAsNotItsPass(
@@ -187,7 +180,7 @@ test.describe('a koloft command counts as the session it really comes from', () 
       await runIn(page, centerTerm(page), 'warm up')
       await agyConversationOnceFirstTurnEnded(page)
       const agy = await newestTabBeside(page, [])
-      const shim = await folderShimOf(app, 'agy-open')
+      const shim = folderShimOf(env, 'agy')
       expect(await koloftSays(page, agy, 'session list')).toMatch(/\(you\) · Antigravity/)
       await startSessionIn(page, 'ws-a', { method: 'Claude' })
       const plain = await newestTabBeside(page, [agy])

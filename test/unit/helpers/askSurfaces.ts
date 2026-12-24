@@ -138,6 +138,7 @@ export class AskSurfaces {
       open: () => {},
       turnEnded: () => {},
       promptBeforeBind: () => {},
+      unseenTurn: () => {},
       asked: (tabId, id) => {
         this.timeline.push(`Claude Code's hook reported an ask (id ${id})`)
         void this.moments.announce(QUESTION_ASKED, { tabId, id })
@@ -249,6 +250,7 @@ export class AskSurfaces {
       },
       turnOver: (tabId) => this.runtime.turnOver(tabId),
       ownerTookOver: () => {},
+      ownerSpoke: () => {},
       attachmentsDir: path.join(world.home, 'discord-attachments')
     })
     discordFollowsEachTurn(this.moments, {

@@ -3,23 +3,25 @@ import path from 'path'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { barePath } from '@shared/remoteKey'
+import { SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { gitIgnoredAmong } from './gitIgnored'
+import { GIT_TIMEOUT_MS } from './gitStatus'
 import { GIT_STEP_TIMEOUT_MS } from './gitSteps'
+import type { Machine } from './host/machine'
 import { realpathSafe } from './projectInfo'
-import { dirExistsSync } from './resumePlan'
+import { gaveNoAnswer } from './remote/ssh'
+import { dirExistsSync, MachineOutOfReach } from './resumePlan'
 
 const execFileAsync = promisify(execFile)
 
-export interface ScriptRunner {
-  runScript(script: string, args: string[], timeoutMs?: number): Promise<string | null>
-}
+export type ScriptRunner = Pick<Machine, 'runScript'>
 
 export interface TreeIo {
   git(cwd: string, args: string[]): Promise<string>
   exists(p: string): Promise<boolean>
   real(p: string): string
   keyed(listed: string): string
-  machine: ScriptRunner | undefined
+  machine: Pick<Machine, 'sh' | 'runScript'> | undefined
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
@@ -35,14 +37,17 @@ export const TREE_IO_ON_THIS_MAC: TreeIo = {
   machine: undefined
 }
 
+const INCLUDES_NOT_COPIED = '[koloft] could not copy the .worktreeinclude files into'
 const COPY_INCLUDES_SH = `root=$1 tree=$2
 [ -f "$root/.worktreeinclude" ] || exit 0
-git -C "$root" ls-files -z --others --ignored --exclude-from="$root/.worktreeinclude" |
+git -C "$root" ls-files -z --others --ignored --exclude-from="$root/.worktreeinclude" \\
+  -- . ':(exclude)${SESSION_WORKTREES_FOLDER}' |
   git -C "$root" check-ignore -z --stdin |
   xargs -0 sh -c 'root=$1 tree=$2; shift 2
 for rel do
   [ -f "$root/$rel" ] && [ ! -L "$root/$rel" ] && [ ! -e "$tree/$rel" ] || continue
-  mkdir -p "$(dirname "$tree/$rel")" && cp "$root/$rel" "$tree/$rel" || exit 1
+  to=$tree/$rel
+  { [ -d "\${to%/*}" ] || mkdir -p "\${to%/*}"; } && cp "$root/$rel" "$to" || exit 1
 done' sh "$root" "$tree"`
 
 const RM_TRIES_WHILE_A_STOPPED_CHECKOUT_STILL_WRITES = 10
@@ -55,13 +60,6 @@ const IS_NO_WORKTREE_SH = `is_no_worktree() {
 }`
 const IS_A_HALF_MADE_WORKTREE_SH = `${IS_NO_WORKTREE_SH}
 [ -d "$1" ] && is_no_worktree "$1"`
-const DROP_A_HALF_MADE_WORKTREE_SH = `${IS_NO_WORKTREE_SH}
-i=0
-while [ -d "$1" ] && is_no_worktree "$1"; do
-  [ $i -ge ${RM_TRIES_WHILE_A_STOPPED_CHECKOUT_STILL_WRITES} ] && exit 1
-  i=$((i + 1)); rm -rf "$1" 2>/dev/null || sleep 1
-done`
-const GIT_FOUND_THE_PATH_TAKEN = /already exists/
 
 // PLATFORM§30
 function isNoWorktree(tree: string): boolean {
@@ -77,12 +75,13 @@ function isNoWorktree(tree: string): boolean {
 
 export async function isAHalfMadeWorktree(
   worktreePath: string,
-  machine?: ScriptRunner
+  machine?: Pick<Machine, 'sh'>
 ): Promise<boolean> {
   const tree = barePath(worktreePath)
-  return machine
-    ? (await machine.runScript(IS_A_HALF_MADE_WORKTREE_SH, [tree])) !== null
-    : dirExistsSync(tree) && isNoWorktree(tree)
+  if (!machine) return dirExistsSync(tree) && isNoWorktree(tree)
+  const r = await machine.sh(IS_A_HALF_MADE_WORKTREE_SH, [tree], { timeoutMs: GIT_TIMEOUT_MS })
+  if (gaveNoAnswer(r)) throw new MachineOutOfReach()
+  return r.code === 0
 }
 
 // PLATFORM§30
@@ -138,43 +137,84 @@ clear_beside
 [ $made = 0 ] || [ -z "$dead_link" ] || printf '%s\\n' "$dead_link" > "$tree/.git"
 exit $made`
 
+const MADE = 'made'
+const THERE = 'there'
+const FAILED = 'failed'
+// PLATFORM§30
+const MAKE_OR_REFILL_THE_WORKTREE_SH = `${IS_NO_WORKTREE_SH}
+put_back_the_missing_files() (
+${PUT_BACK_THE_MISSING_FILES_SH}
+)
+register_the_worktree_again() (
+${REGISTER_THE_WORKTREE_AGAIN_SH}
+)
+copy_the_includes() (
+[ -n "$copies_includes" ] || exit 0
+${COPY_INCLUDES_SH}
+)
+drop_what_the_stopped_add_left() {
+  i=0
+  while [ -d "$tree" ] && is_no_worktree "$tree"; do
+    [ $i -ge ${RM_TRIES_WHILE_A_STOPPED_CHECKOUT_STILL_WRITES} ] && return
+    i=$((i + 1)); rm -rf "$tree" 2>/dev/null || sleep 1
+  done
+}
+root=$1 tree=$2 branch=$3 base=$4 rebuild=$5 copies_includes=$6
+if [ -z "$branch" ]; then set -- --detach "$base"
+elif [ -n "$rebuild" ] && git -C "$root" show-ref --verify --quiet "refs/heads/$branch"; then set -- "$branch"
+else set -- -b "$branch" "$base"; fi
+if [ -d "$tree" ]; then
+  if [ -z "$rebuild" ] || ! is_no_worktree "$tree"; then echo ${THERE}
+  elif {
+    put_back_the_missing_files "$root" "$tree" "$@" && {
+      not_copied=$(copy_the_includes "$root" "$tree" 2>&1)
+      register_the_worktree_again "$root" "$tree" "$@"
+    }
+  } >/dev/null 2>&1; then printf '${MADE}\\n%s' "$not_copied"
+  else printf '${FAILED}\\n%s' 'The files missing from the worktree could not be put back'; fi
+  exit 0
+fi
+git -C "$root" worktree remove "$tree" 2>/dev/null
+if ! said=$(mkdir -p "$(dirname "$tree")" 2>&1 && mkdir "$tree" 2>&1); then printf '${FAILED}\\n%s' "$said"
+elif said=$(git -C "$root" worktree add "$tree" "$@" 2>&1); then
+  printf '${MADE}\\n%s' "$(copy_the_includes "$root" "$tree" 2>&1)"
+else drop_what_the_stopped_add_left; printf '${FAILED}\\n%s' "$said"; fi`
+const CHECKOUT_OF_A_HUGE_REPO_FITS_IN_MS = 5 * GIT_STEP_TIMEOUT_MS
+const COPY_OF_HUGE_INCLUDES_FITS_IN_MS = 5 * GIT_STEP_TIMEOUT_MS
+
 const THIS_MAC: ScriptRunner = {
-  runScript: (script, args) =>
-    execFileAsync('sh', ['-c', script, 'sh', ...args]).then(
+  runScript: (script, args, timeoutMs) =>
+    execFileAsync('sh', ['-c', script, 'sh', ...args], { timeout: timeoutMs }).then(
       (r) => r.stdout,
       () => null
     )
 }
 
-export async function refillAHalfMadeWorktree(
+export async function makeOrRefillWorktree(
   root: string,
   worktreePath: string,
-  checkedOutAt: string[],
-  machine: ScriptRunner = THIS_MAC
-): Promise<boolean> {
-  const args = [barePath(root), barePath(worktreePath), ...checkedOutAt]
-  return (
-    (await machine.runScript(PUT_BACK_THE_MISSING_FILES_SH, args, GIT_STEP_TIMEOUT_MS)) !== null &&
-    (await machine.runScript(REGISTER_THE_WORKTREE_AGAIN_SH, args, GIT_STEP_TIMEOUT_MS)) !== null
-  )
-}
-
-export async function dropAHalfMadeWorktree(
-  worktreePath: string,
-  gitSaid: string,
+  on: { branch: string | null; base: string; rebuild: boolean },
   machine?: ScriptRunner
-): Promise<void> {
-  if (GIT_FOUND_THE_PATH_TAKEN.test(gitSaid)) return
-  const tree = barePath(worktreePath)
-  if (machine) await machine.runScript(DROP_A_HALF_MADE_WORKTREE_SH, [tree])
-  else if (isNoWorktree(tree))
-    await fs.promises
-      .rm(tree, {
-        recursive: true,
-        force: true,
-        maxRetries: RM_TRIES_WHILE_A_STOPPED_CHECKOUT_STILL_WRITES
-      })
-      .catch(() => {})
+): Promise<typeof MADE | typeof THERE> {
+  const answer = await (machine ?? THIS_MAC).runScript(
+    MAKE_OR_REFILL_THE_WORKTREE_SH,
+    [
+      barePath(root),
+      barePath(worktreePath),
+      on.branch ?? '',
+      on.base,
+      on.rebuild ? '1' : '',
+      machine ? '1' : ''
+    ],
+    CHECKOUT_OF_A_HUGE_REPO_FITS_IN_MS + (machine ? COPY_OF_HUGE_INCLUDES_FITS_IN_MS : 0)
+  )
+  if (answer === null) throw new Error('No answer came back while the worktree was being made')
+  const [outcome, ...rest] = answer.split('\n')
+  const why = rest.join('\n').trim()
+  if (outcome !== MADE && outcome !== THERE) throw new Error(why)
+  if (why) console.error(INCLUDES_NOT_COPIED, worktreePath, why)
+  if (outcome === MADE && !machine) await copyWorktreeIncludes(root, worktreePath)
+  return outcome
 }
 
 // CC§3
@@ -187,7 +227,7 @@ export async function copyWorktreeIncludes(
     if (
       (await machine.runScript(COPY_INCLUDES_SH, [barePath(root), barePath(worktreePath)])) === null
     )
-      console.error('[koloft] could not copy the .worktreeinclude files into', worktreePath)
+      console.error(INCLUDES_NOT_COPIED, worktreePath)
     return
   }
   try {
@@ -207,6 +247,6 @@ export async function copyWorktreeIncludes(
       await fs.promises.copyFile(from, to)
     }
   } catch (error) {
-    console.error('[koloft] could not copy the .worktreeinclude files into', worktreePath, error)
+    console.error(INCLUDES_NOT_COPIED, worktreePath, error)
   }
 }

@@ -8,6 +8,7 @@ import { killSessionCmd, LEFT_TO_ANOTHER_TAB, renameSessionCmd } from '../../src
 import { tabPackageDir } from '../../src/main/remote/paths'
 import { diffBase as localDiffBase } from '../../src/main/gitStatus'
 import { localHost } from '../../src/main/host/localHost'
+import type { Host } from '../../src/main/host/host'
 import { GithubRepos } from '../../src/main/githubRepos'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
@@ -16,6 +17,7 @@ import { shellOnThisMacAsTheMachine } from './helpers/agentTabs'
 import { agentsWithTheirCatalogs } from './helpers/agentCatalogs'
 import { barePath } from '../../src/shared/remoteKey'
 import { removeTree } from '../../src/plugins/sessions/main/sessionClose'
+import { sectionsByPath, splitAggregateDiff } from '../../src/renderer/src/components/changesModel'
 import { SENT_NOTES_KEPT_PER_TAB, SENT_NOTES_TRIMMED_ONCE_PAST } from '../../src/main/hookFiles'
 
 const MACHINE = 'devbox'
@@ -196,6 +198,76 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       )
     })
 
+    describe.each(['core.quotePath=true', 'diff.mnemonicPrefix=true', 'diff.noprefix=true'])(
+      'with %s in the owner’s git config, here and on the machine alike',
+      (setting) => {
+        const local = localHost(new GithubRepos({}), {} as never)
+        const write = (rel: string, body: string): void => {
+          fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true })
+          fs.writeFileSync(path.join(repo, rel), body)
+        }
+
+        beforeEach(() => {
+          write('文档.md', '一\n')
+          write('说明/旧名.md', '一\n二\n三\n四\n')
+          write('删除.md', '没了\n')
+          write('b/plain.txt', 'one\n')
+          git('add', '-A')
+          git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'names')
+          git('config', ...setting.split('='))
+          write('文档.md', '一\n改了\n')
+          git('mv', '说明/旧名.md', '说明/新名.md')
+          write('说明/新名.md', '一\n二\n三\n四\n五\n')
+          fs.rmSync(path.join(repo, '删除.md'))
+          write('b/plain.txt', 'one\ntwo\n')
+        })
+
+        it('Changes shows the own diff of each changed, renamed and deleted file, Chinese names included, and says the plain old name of a renamed one', async () => {
+          const diffsInChanges = async (host: Host, root: string): Promise<unknown> => {
+            const { status } = await host.gitChanges(root, 'head')
+            const { text, toplevel } = await host.gitDiff(root)
+            const shown = sectionsByPath(splitAggregateDiff(text), Object.keys(status), toplevel)
+            return Object.fromEntries(
+              Object.entries(shown).map(([p, s]) => [
+                path.relative(repo, barePath(p)),
+                { lines: s.text.match(/^[-+](?![-+]).*$/gm), renameFrom: s.renameFrom }
+              ])
+            )
+          }
+          const wanted = {
+            '文档.md': { lines: ['+改了'], renameFrom: null },
+            '说明/新名.md': { lines: ['+五'], renameFrom: '说明/旧名.md' },
+            '删除.md': { lines: ['-没了'], renameFrom: null },
+            'b/plain.txt': { lines: ['+two'], renameFrom: null }
+          }
+          expect({
+            here: await diffsInChanges(local, repo),
+            onTheMachine: await diffsInChanges(machine(), keyed(repo))
+          }).toEqual({ here: wanted, onTheMachine: wanted })
+        })
+
+        it('the diff of one file, tracked or untracked, with its default or its full context, names it by its plain name', async () => {
+          write('新建.md', '新\n')
+          const headers = async (host: Host, root: string): Promise<string[]> => {
+            const diffs = [
+              await host.gitFileDiff(`${root}/文档.md`),
+              await host.gitFileDiffFull(`${root}/文档.md`),
+              await host.gitFileDiff(`${root}/新建.md`, undefined, true),
+              await host.gitFileDiffFull(`${root}/新建.md`, undefined, true)
+            ]
+            return diffs.flatMap((d) => d.text.match(/^(diff --git|\+\+\+) .*$/gm) ?? [])
+          }
+          const changed = ['diff --git a/文档.md b/文档.md', '+++ b/文档.md']
+          const added = ['diff --git a/新建.md b/新建.md', '+++ b/新建.md']
+          const wanted = [...changed, ...changed, ...added, ...added]
+          expect({
+            here: await headers(local, repo),
+            onTheMachine: await headers(machine(), keyed(repo))
+          }).toEqual({ here: wanted, onTheMachine: wanted })
+        })
+      }
+    )
+
     it('says the workspace folder is missing when the machine says it is gone, and empty outside a repo', async () => {
       expect(await machine().gitChanges(keyed(path.join(repo, 'gone')), 'merge-base')).toEqual({
         base: null,
@@ -338,6 +410,40 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
 
       expect(fs.readdirSync(hookDir)).toEqual(['res-r1.json'])
       expect(fs.readFileSync(path.join(hookDir, 'res-r1.json'), 'utf8')).toBe(reply)
+    })
+
+    // PLATFORM§33
+    it.each([
+      ['before any of the reply', ''],
+      ['when half of the reply', '{"exit":0,"text":"do']
+    ])(
+      'when the ssh that writes a reply is cut off %s went over, leaves no reply for the waiting command to read, nor a half file, and leaves its request',
+      async (_when, wentOver) => {
+        const hookDir = path.join(home, '.koloft', 'hook-sessions')
+        fs.mkdirSync(hookDir, { recursive: true })
+        fs.writeFileSync(path.join(hookDir, 'req-r1.json'), '{}')
+        const cutOff = machine((cmd, opts) =>
+          runOnMachine(cmd, { ...opts, input: Buffer.from(wentOver) })
+        )
+
+        await cutOff.answerRequest('r1', '{"exit":0,"text":"done"}')
+
+        expect(fs.readdirSync(hookDir)).toEqual(['req-r1.json'])
+      }
+    )
+
+    it('a reply still on its way when the command that asked gave up leaves no file on the machine', async () => {
+      const hookDir = path.join(home, '.koloft', 'hook-sessions')
+      const request = path.join(hookDir, 'req-r1.json')
+      fs.mkdirSync(hookDir, { recursive: true })
+      fs.writeFileSync(request, '{}')
+      const commandGivesUpMeanwhile = machine((cmd, opts) =>
+        runOnMachine(`(sleep 1; rm -f '${request}'; cat) | (${cmd})`, opts)
+      )
+
+      await commandGivesUpMeanwhile.answerRequest('r1', '{"exit":0,"text":"done"}')
+
+      expect(fs.readdirSync(hookDir)).toEqual([])
     })
 
     it("leaves Koloft's notice under every tab id the tab ran under, merges a new one in only while no copy has been taken, else writes it fresh to every copy, and drops every copy", async () => {

@@ -45,7 +45,13 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
     ...real,
     createCodexTransport: async (options: (typeof codexServer.started)[number]) => {
       codexServer.started.push(options)
-      return { url: 'unix:///test/rpc.sock', stop: async () => {}, request: async () => ({}) }
+      return {
+        url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
+        stop: async () => {},
+        request: async () => ({})
+      }
     },
     CodexRpc: CodexRpcThatListsNoHooks
   }
@@ -120,7 +126,7 @@ const OF_A_CODEX_SESSION = {
 const OF_THE_KOLOFT_TAB_IT_WAS_STARTED_IN = {
   KOLOFT_TAB_ID: 'pty-parent-1',
   KOLOFT_TAB_PASS: 'pass-of-the-parent-tab',
-  KOLOFT_PID: '1',
+  KOLOFT_PID_FILE: '/parent-koloft/terminal-hosts/1.koloft',
   KOLOFT_SESSION_DIR: '/parent-koloft/reg',
   KOLOFT_OPEN_DIR: '/parent-koloft/opens',
   KOLOFT_PICK_DIR: '/parent-koloft/picks',
@@ -206,7 +212,7 @@ function asATable(env: NodeJS.ProcessEnv): string {
   const set = Object.entries(env)
     .filter(([, value]) => value !== undefined)
     .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([name, value]) => `${name}=${name === 'KOLOFT_PID' ? '<pid of this Koloft>' : value}`)
+    .map(([name, value]) => `${name}=${value}`)
   const cleared = Object.keys(inherited)
     .filter((name) => env[name] === undefined)
     .sort()

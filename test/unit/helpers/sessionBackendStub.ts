@@ -35,6 +35,7 @@ export function stubBackend(
     resume: async () => ({ ok: true as const, id: 'tab', cwd: '/repo' }),
     forgetAvailability: () => {},
     resumePlan: async () => ({ action: 'unavailable' as const, reason: 'not-found' as const }),
+    takeBack: async () => {},
     hasTab: () => false,
     workspaceOfTab: () => undefined,
     aliveTabFor: () => undefined,
@@ -58,6 +59,7 @@ export function stubBackend(
     runningElsewhere: () => false,
     workStillRunning: async () => false,
     tabExited: () => {},
+    leftSomeRunningWithNoTab: () => false,
     quitWaitsForIt: () => false,
     endBeforeQuit: async () => {},
     flushSync: () => {},
@@ -101,5 +103,6 @@ export const lifecycle = () => ({
   open: vi.fn(),
   turnEnded: vi.fn(),
   asked: vi.fn(),
-  promptBeforeBind: vi.fn()
+  promptBeforeBind: vi.fn(),
+  unseenTurn: vi.fn()
 })

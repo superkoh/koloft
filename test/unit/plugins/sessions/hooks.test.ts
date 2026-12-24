@@ -19,6 +19,7 @@ import { markAnswerable } from '../../../../src/agents/claude/main/claudeAsks'
 import { NOT_FROM_THE_RELAY } from '../../../../src/plugins/discord/shared/hookRules'
 import { NOT_SENT_BY_KOLOFT } from '../../../../src/plugins/sessions/shared/hookRules'
 import {
+  leaveBesideFirstPrompt,
   writeTabHookSettings,
   hookSettings,
   writeConductorMarker,
@@ -35,6 +36,11 @@ import {
   seedHandedOverOwnerWords,
   seedOwnerWords
 } from '../../../../src/main/hookFiles'
+import {
+  LAUNCHED_WITH_SUFFIX,
+  STANDING_SUFFIX,
+  writeStandingFiles
+} from '../../../../src/main/standingInstructions'
 import { setupHookScripts } from '../../helpers/hookScripts'
 import { envOutsideATab } from '../../helpers/envOutsideATab'
 import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
@@ -55,7 +61,7 @@ import type { SentNote } from '../../../../src/core/agent/sessionBackends'
 import type { BackendId } from '../../../../src/shared/types'
 import { everyAgentsMessages } from '../../helpers/agentMessages'
 import { dq, REMOTE_HOOK_DIR, remoteMachineDir } from '../../../../src/main/remote/paths'
-import { machineHookSettings } from '../../../../src/agents/claude/main/backend'
+import { ClaudeBackend, machineHookSettings } from '../../../../src/agents/claude/main/backend'
 import { AGY_HOOK_SCRIPT, AGY_TITLE_SCRIPT } from '../../../../src/agents/agy/main/agyHooks'
 
 let hookScript: string
@@ -63,6 +69,7 @@ let codexReplyLanguage: string
 let regDir: string
 let base: string
 const noPeerInstance = (): boolean => false
+const PRINTS_ITS_ARGUMENTS = '#!/bin/sh\nprintf "%s\\n" "$@"\n'
 
 beforeAll(() => {
   ;({ hookScript, codexReplyLanguage, regDir } = setupHookScripts(noPeerInstance))
@@ -236,15 +243,27 @@ describe('injected hook script', () => {
   describe("a tab's name file already holds the new tmux name when the session is renamed, so a close landing between the two still finds the session", () => {
     let home: string
     const nameFile = (tab: string): string => path.join(home, '.koloft', 'tabs', `${tab}.tmux`)
-    const tmuxStub = (renameExit: number, sessionNamedNow = 'k-sess-old'): string => {
+    const logAtTheFirstTmuxCall = (): string => path.join(home, 'log-at-the-first-tmux-call')
+    const tmuxStub = (
+      renameExit: number,
+      sessionNamedNow = 'k-sess-old',
+      anotherRunRenamesItTo = ''
+    ): string => {
       const seen = path.join(stubBin, 'name-file-at-rename')
+      const sessionName = JSON.stringify(path.join(home, 'tmux-session-name'))
       fs.rmSync(seen, { force: true })
+      fs.writeFileSync(path.join(home, 'tmux-session-name'), sessionNamedNow)
       fs.writeFileSync(
         path.join(stubBin, 'tmux'),
         `#!/bin/sh
+[ -e "${logAtTheFirstTmuxCall()}" ] || cat "$KOLOFT_AGY_LOG" > "${logAtTheFirstTmuxCall()}" 2>/dev/null
 case "$1" in
-  display-message) echo ${sessionNamedNow} ;;
-  rename-session) cat "$HOME/.koloft/tabs/"*.tmux > ${JSON.stringify(seen)}; exit ${renameExit} ;;
+  display-message) cat ${sessionName} ;;
+  rename-session)
+    cat "$HOME/.koloft/tabs/"*.tmux > ${JSON.stringify(seen)}
+    [ ${renameExit} = 0 ] || exit ${renameExit}
+    named='${anotherRunRenamesItTo}'
+    printf '%s' "\${named:-$4}" > ${sessionName} ;;
 esac
 `,
         { mode: 0o755 }
@@ -278,42 +297,78 @@ esac
       expect(fs.existsSync(nameFile('tabN4'))).toBe(false)
     })
 
-    const runAgyTitle = (tab: string): void => {
+    const CONVERSATION = '3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d'
+    const agySays = {
+      conversation_id: CONVERSATION,
+      agent_state: 'working',
+      conversation_title: 'Tidy {the} docs, 文档',
+      context_window: { used_percentage: 12.5 }
+    }
+    const agySaysPrettyPrinted = JSON.stringify(agySays, null, 2)
+    const agySaysInOneLine = agySaysPrettyPrinted.replaceAll('\n', '')
+    const runAgyTitle = (tab: string, extraEnv: Record<string, string> = {}): void => {
       const script = path.join(home, 'agy-title.sh')
       fs.writeFileSync(script, AGY_TITLE_SCRIPT)
       const res = spawnSync('sh', [script], {
-        input: JSON.stringify({ conversation_id: 'abc-123' }),
+        input: agySaysPrettyPrinted,
         encoding: 'utf8',
         env: hookEnv({
           ...inTmuxOnTheMachine,
           HOME: home,
-          KOLOFT_TAB_ID: tab
+          KOLOFT_TAB_ID: tab,
+          KOLOFT_AGY_LOG: path.join(home, `${tab}.agy.jsonl`),
+          ...extraEnv
         })
       })
       expect(res.status).toBe(0)
     }
+    const logPointer = (): string => path.join(home, `k-${CONVERSATION}.agy-log`)
+    const expectKoloftTold = (tab: string, tmux: string | undefined): void => {
+      const nameLine = tmux ? `{"tmux":"${tmux}"}\n` : ''
+      expect(fs.readFileSync(path.join(home, `${tab}.agy.jsonl`), 'utf8')).toBe(
+        `${agySaysInOneLine}\n${nameLine}`
+      )
+    }
 
-    it("Antigravity's title script, once the conversation has its id", () => {
+    it("Antigravity's title script, once the conversation has its id, and it logs all agy reported before it asks tmux anything, then the new name, and points a later attach at this tab's log; on a local tab it renames nothing and tells no name", () => {
       const seen = tmuxStub(0)
       runAgyTitle('tabN3')
-      expect(fs.readFileSync(seen, 'utf8')).toBe('k-abc-123')
-      expect(fs.readFileSync(nameFile('tabN3'), 'utf8')).toBe('k-abc-123')
+      expect(fs.readFileSync(seen, 'utf8')).toBe(`k-${CONVERSATION}`)
+      expect(fs.readFileSync(nameFile('tabN3'), 'utf8')).toBe(`k-${CONVERSATION}`)
+      expect(fs.readFileSync(logAtTheFirstTmuxCall(), 'utf8')).toBe(`${agySaysInOneLine}\n`)
+      expectKoloftTold('tabN3', `k-${CONVERSATION}`)
+      expect(fs.readFileSync(logPointer(), 'utf8')).toBe('tabN3.agy.jsonl')
+
+      runAgyTitle('tabN8', { KOLOFT_TMUX_FOLLOW: '' })
+      expect(fs.existsSync(nameFile('tabN8'))).toBe(false)
+      expectKoloftTold('tabN8', undefined)
     })
 
-    it("Antigravity's title script puts the name the session still has in the name file when the rename fails, so a reconnect and a close reach this tab's session, not the one that has the new name", () => {
+    it("Antigravity's title script tells Koloft the name tmux gives the session after the rename, not the one it asked for, when another run of it has renamed the session again by then", () => {
+      tmuxStub(0, 'k-sess-old', 'k-sess-later')
+      runAgyTitle('tabN9')
+      expectKoloftTold('tabN9', 'k-sess-later')
+      expect(fs.existsSync(logPointer())).toBe(false)
+    })
+
+    it("Antigravity's title script puts the name the session still has in the name file and tells it to Koloft when the rename fails, so a reconnect, a close and a message reach this tab's session, not the one that has the new name, whose log a later attach still finds", () => {
       tmuxStub(1)
+      fs.writeFileSync(logPointer(), 'the-other-tab.agy.jsonl')
       runAgyTitle('tabN5')
       expect(fs.readFileSync(nameFile('tabN5'), 'utf8')).toBe('k-sess-old')
+      expectKoloftTold('tabN5', 'k-sess-old')
+      expect(fs.readFileSync(logPointer(), 'utf8')).toBe('the-other-tab.agy.jsonl')
 
       tmuxStub(1, '')
       runAgyTitle('tabN6')
       expect(fs.existsSync(nameFile('tabN6'))).toBe(false)
+      expectKoloftTold('tabN6', undefined)
     })
 
     it("Antigravity's title script keeps the conversation's name in the file once the session already has it", () => {
-      tmuxStub(1, 'k-abc-123')
+      tmuxStub(1, `k-${CONVERSATION}`)
       runAgyTitle('tabN7')
-      expect(fs.readFileSync(nameFile('tabN7'), 'utf8')).toBe('k-abc-123')
+      expect(fs.readFileSync(nameFile('tabN7'), 'utf8')).toBe(`k-${CONVERSATION}`)
     })
   })
 
@@ -325,9 +380,30 @@ esac
   it('Stop writes a run-state report to <tab>.status.jsonl', () => {
     fire('tabH', 'stop', { hook_event_name: 'Stop' })
     expect(readStatusLog('tabH')).toEqual([
-      { tabId: 'tabH', event: 'stop', message: '', sessionId: '', tmux: '' }
+      {
+        tabId: 'tabH',
+        event: 'stop',
+        message: '',
+        sessionId: '',
+        tmux: '',
+        at: expect.any(Number)
+      }
     ])
   })
+
+  // CC§2
+  it.each(['prompt', 'stop', 'stop-failed', 'notify'])(
+    'a %s report says when it was written, in whole seconds by the clock of the machine the hook ran on',
+    (event) => {
+      const before = Math.floor(Date.now() / 1000)
+      fire('tabAt', event, { session_id: 'sess-abc', message: 'x', background_tasks: [] })
+      const after = Math.floor(Date.now() / 1000)
+      const at = readStatusLog('tabAt')[0].at as unknown
+      expect(at).toSatisfy(Number.isInteger)
+      expect(at).toBeGreaterThanOrEqual(before)
+      expect(at).toBeLessThanOrEqual(after)
+    }
+  )
 
   // CC§11 CC§13
   describe('sessions messaging each other with SendMessage', () => {
@@ -702,6 +778,26 @@ esac
       }
     }
 
+    const firstPromptReminders = (): Record<string, (text: string) => string> => {
+      const codexSaid = path.join(tempFolderGoneAfterTheTest('koloft-codex-first-'), 'said')
+      let fresh = 0
+      return {
+        claude: (text) => reminder(prompt(`tabLangFirst${++fresh}`, text), 'UserPromptSubmit'),
+        codex: (text) => {
+          fs.rmSync(codexSaid, { force: true })
+          return reminder(
+            spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+              input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: text }),
+              encoding: 'utf8',
+              env: hookEnv({ KOLOFT_CODEX_SAID: codexSaid })
+            }).stdout,
+            'UserPromptSubmit'
+          )
+        },
+        agy: (text) => agyReminderAfter(text)
+      }
+    }
+
     // CC§17 CC§19
     it('quotes the latest prompt at the prompt and after every tool call; Stop and Notification print nothing', () => {
       expect(
@@ -736,6 +832,56 @@ esac
         'no toques el código'
       )
     })
+
+    // ADR-0031
+    it('in every agent’s tab, English that only quotes a Chinese, Japanese or Korean name, or opens a file named in one, is quoted like any English, also right after a Chinese prompt; a prompt written in one of them is named, however short or full of English', () => {
+      const english = 'why does the session «升级 Koloft 后会话断开» still have a Chinese name?'
+      for (const [agent, remind] of Object.entries(firstPromptReminders())) {
+        for (const quotesAName of [
+          english,
+          'What does 会话保活 mean?',
+          'What does «ユーザー設定» mean?',
+          'why does the session «사이드바 너비 버그 수정» still have a Korean name?',
+          'please close the session «会话保活»',
+          '"会话保活" is still open, why is that?',
+          'please close the session "修复 #3892"',
+          'Open ~/文档/报告（最终版）.md',
+          'Open ~/文档/计划：第二版.md'
+        ])
+          expect(remind(quotesAName), agent).toContain(
+            `The user's latest message begins: «${quotesAName}»`
+          )
+        for (const [lang, written] of [
+          ['Chinese', '继续'],
+          ['Chinese', '报错 Cannot read properties of undefined'],
+          ['Chinese', '修复 Settings Accounts page layout bug'],
+          ['Chinese', 'npm run build failed 怎么办？'],
+          ['Chinese', 'Claude Code session title 还是英文'],
+          ['Japanese', 'sidebar width bug fix してください'],
+          ['Korean', 'Settings Accounts page 레이아웃 버그 를 수정해 줘'],
+          ['Chinese', '把 PR 的 review comment 都修掉，然后 merge 到 main'],
+          ['Japanese', 'settings の layout が崩れているので fix して PR を作って'],
+          ['Korean', 'sidebar width 버그를 fix 하고 PR 을 open 해줘']
+        ])
+          expect(remind(written), `${agent}: ${written}`).toMatch(writesIn(lang))
+      }
+      prompt('tabLangQuotesAName', '先别改代码')
+      expect(remindedQuote(prompt('tabLangQuotesAName', english), 'UserPromptSubmit')).toBe(english)
+      expect(remindedQuote(tool('tabLangQuotesAName'), 'PostToolUse')).toBe(english)
+    })
+
+    // ADR-0031
+    it.each([
+      '读 /some/folder/plan.md，照它做完一整轮。全程没有人在，不要停下问我任何问题',
+      '检查所有打开的 issue'
+    ])(
+      'in every agent’s tab, the scheduled task «%s» is named Chinese: the English line Koloft opens it with does not count as the owner writing English',
+      (task) => {
+        const run = `Last run of this task: 2026-12-15T05:00-08:00, session e1ee8389-6ba9-48a2-9ccc-bd42d24fb3ad.\n\n${task}`
+        for (const [agent, remind] of Object.entries(firstPromptReminders()))
+          expect(remind(run), agent).toMatch(writesIn('Chinese'))
+      }
+    )
 
     // ADR-0031
     it('only a Claude tab’s reminder asks for each Bash command’s description in the owner’s language, quoted or named, at the prompt and after every tool; Codex and Antigravity tabs are not told of it', () => {
@@ -787,7 +933,7 @@ esac
     })
 
     // ADR-0031 CC§19 CODEX§27
-    it('when the last note to the user is not in the owner’s named language, the reminder quotes that note back and says so; a note in that language, or too short to tell, gets the plain reminder', () => {
+    it('when the last note to the user is not in the owner’s named language, the reminder quotes that note back and says so; a note in that language, even one mostly of English names, or too short to tell, gets the plain reminder', () => {
       const dir = tempFolderGoneAfterTheTest('koloft-transcript-')
       const transcript = (...records: unknown[]): string => {
         const file = path.join(dir, `t${fs.readdirSync(dir).length}.jsonl`)
@@ -815,6 +961,7 @@ esac
       )
       for (const fine of [
         transcript(claudeNote(english), claudeNote('接着改启动参数。')),
+        transcript(claudeNote('SessionRow, StatusLine, ReplyLanguage, HookScript 改好了')),
         transcript(claudeNote('OK, `npm test`.')),
         transcript(toolResult)
       ])
@@ -1137,24 +1284,7 @@ esac
     it('a task Koloft hands over is judged from its own first word, without the English preamble in front of it, also when the task quotes a hand-back line; an Antigravity tab, which keeps no owner’s words, judges an English handover by the owner’s words in it', () => {
       const caller = { name: 'Global-conductor', id: 'abc-123', label: 'Claude' }
       const quotesAHandBack = `先跑测试，然后照这行回报：koloft session send zz ${RESULT_PLACEHOLDER}\n\nok`
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-ho-'))
-      const codexSaid = path.join(dir, 'said')
-      let fresh = 0
-      const firstPrompt: Record<string, (text: string) => string> = {
-        claude: (text) => reminder(prompt(`tabLangHO${++fresh}`, text), 'UserPromptSubmit'),
-        codex: (text) => {
-          fs.rmSync(codexSaid, { force: true })
-          return reminder(
-            spawnSync('bash', [codexReplyLanguage, 'prompt'], {
-              input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: text }),
-              encoding: 'utf8',
-              env: hookEnv({ KOLOFT_CODEX_SAID: codexSaid })
-            }).stdout,
-            'UserPromptSubmit'
-          )
-        },
-        agy: (text) => agyReminderAfter(text)
-      }
+      const firstPrompt = firstPromptReminders()
       for (const [agent, judge] of Object.entries(firstPrompt)) {
         expect(
           /«(.*)»/s.exec(
@@ -1170,7 +1300,6 @@ esac
       expect(firstPrompt.agy(withHandover(ownersWordsIn, 'Fix the sidebar.'))).toMatch(
         writesIn('Chinese')
       )
-      fs.rmSync(dir, { recursive: true, force: true })
     })
 
     // CODEX§27
@@ -1303,6 +1432,67 @@ esac
         expect(quotedPrompt(regDir, tab)).toBe('再改一下')
       }
       expect(quotedPrompt(regDir, 'tabLangNoPrompt')).toBeUndefined()
+    })
+
+    // CC§17
+    it.each([
+      { first: 'a line that runs a skill', typed: '/review the sidebar width' },
+      {
+        first: 'the task Koloft sends again as a message, as its command began no turn',
+        typed: JSON.parse(
+          crossSessionLine('bypass', '/reveiw the sidebar width', 'first-task-tabSkill')
+        ).message.content as string
+      }
+    ])(
+      'the handover Koloft leaves beside a Claude child’s first prompt, $first, reaches the model whole with that prompt, ahead of the reminder in the owner’s language, and with nothing else: not at the session’s start, not with a tool call or a prompt after it, whose own words then set the language',
+      ({ typed }) => {
+        const ownerWords = '帮我看看 "侧栏" 为什么\n变宽了 « » \\ 😀'
+        const handover = handoverPreamble({
+          name: 'Fix "docs" & $HOME `x` %s',
+          id: 'abc-123',
+          label: 'Claude',
+          ownerWords
+        })
+        const tab = 'tabSkill'
+        seedHandedOverOwnerWords(saidFile(regDir, tab), ownerWords)
+        leaveBesideFirstPrompt(regDir, tab, handover)
+        expect(fire(tab, 'start', { session_id: 's1', source: 'startup' })).toBe('')
+
+        const told = reminder(prompt(tab, typed), 'UserPromptSubmit')
+        expect(told.slice(0, handover.length + 2)).toBe(`${handover}\n\n`)
+        expect(told.slice(handover.length + 2)).toMatch(writesIn('Chinese'))
+        expect(quotedPrompt(regDir, tab)).toBe(ownerWords)
+
+        expect(reminder(tool(tab), 'PostToolUse')).toMatch(writesIn('Chinese'))
+        expect(reminder(prompt(tab, 'もう一度見てください'), 'UserPromptSubmit')).toMatch(
+          writesIn('Japanese')
+        )
+      }
+    )
+
+    // CC§17
+    it('a handover goes beside a Claude child’s first prompt only when Claude Code passes it on uncut, 10,000 characters with the longest reminder after it; a longer one is put before the task as text', () => {
+      const CLAUDE_CODE_PASSES_WHOLE_UP_TO_CHARS = 10_000
+      const task = `/review ${'look at the sidebar '.repeat(40)}`
+      const wentBeside = (chars: number): boolean => {
+        const handover = 'h'.repeat(chars)
+        const launch = ClaudeBackend.prototype.handOverLaunch(handover, task)
+        if (!('besideFirstPrompt' in launch)) {
+          expect(launch).toEqual({ firstPrompt: withHandover(handover, task) })
+          return false
+        }
+        expect(launch).toEqual({ firstPrompt: task, besideFirstPrompt: handover })
+        const tab = `tabLong${chars}`
+        leaveBesideFirstPrompt(regDir, tab, handover)
+        const told = reminder(prompt(tab, task), 'UserPromptSubmit')
+        expect(told.startsWith(`${handover}\n\nThe user's latest message begins: «`)).toBe(true)
+        expect(told.length).toBeLessThanOrEqual(CLAUDE_CODE_PASSES_WHOLE_UP_TO_CHARS)
+        return true
+      }
+      const lengths = Array.from({ length: 21 }, (_, i) => i * 500 + 1)
+      const beside = lengths.filter(wentBeside)
+      expect(beside).toContain(5_001)
+      expect(beside).not.toContain(10_001)
     })
 
     // ADR-0031
@@ -1547,11 +1737,17 @@ esac
     }
   })
 
-  it('carries a statusLine next to the hooks when the built-in statusline is on', () => {
-    const sl = { type: 'command' as const, command: "'/x/statusline/run.sh'", padding: 0 }
-    const file = writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabSL', sl)
+  it('carries a statusLine next to the hooks when the built-in statusline is on, told the hook folder and the tab it draws for', () => {
+    const wrapper = path.join(base, 'prints-its-arguments.sh')
+    fs.writeFileSync(wrapper, PRINTS_ITS_ARGUMENTS, { mode: 0o755 })
+    const sl = { type: 'command' as const, command: `'${wrapper}'`, padding: 0 }
+    const paths = setupHookScripts(noPeerInstance)
+    const inAFolderWithASpace = { ...paths, regDir: path.join(base, 'Application Support') }
+    const file = writeTabHookSettings(inAFolderWithASpace, 'tabSL', sl)
     const settings = JSON.parse(fs.readFileSync(file, 'utf8'))
-    expect(settings.statusLine).toEqual(sl)
+    expect(settings.statusLine).toEqual({ ...sl, command: expect.any(String) })
+    const ran = spawnSync('/bin/sh', ['-c', settings.statusLine.command], { encoding: 'utf8' })
+    expect(ran.stdout).toBe(`${inAFolderWithASpace.regDir}\ntabSL\n`)
     expect(settings.hooks.SessionStart).toBeTruthy()
   })
 
@@ -1595,7 +1791,7 @@ esac
   })
 
   // ADR-0048 CC§24
-  it('lets every tool of each Playwright MCP server it is given run without asking, next to the koloft rule, writing each character of the server name Claude Code drops from tool names as _', () => {
+  it('lets every tool of each Playwright MCP server it is given run without asking, in a tab on this Mac and in one on a remote machine alike, next to the koloft rule, writing each character of the server name Claude Code drops from tool names as _', () => {
     const permissionsOf = (allowKoloft: boolean, servers: string[]): unknown =>
       JSON.parse(
         fs.readFileSync(
@@ -1616,6 +1812,17 @@ esac
     })
     expect(permissionsOf(false, ['play-wright'])).toEqual({
       allow: ['mcp__play-wright', snapshots]
+    })
+    expect(
+      machineHookSettings('tabMCP', '$HOME/.koloft/m', false, true, ['playwright', 'my.browser'])
+        .permissions
+    ).toEqual({
+      allow: [
+        'Bash(koloft *)',
+        'mcp__playwright',
+        'mcp__my_browser',
+        'Read(~/.koloft/playwright-output/tabMCP/**)'
+      ]
     })
   })
 
@@ -1899,9 +2106,15 @@ esac
       for (const c of cmds) expect(c).not.toContain("'$HOME")
     })
 
-    it('points the statusline at the machine’s copy of the wrapper', () => {
-      const sl = build().statusLine as { command: string }
-      expect(sl.command).toBe('"$HOME/.koloft/m-abc123/run.sh"')
+    it('points the statusline at the machine’s copy of the wrapper, told the machine’s own hook folder and the tab', () => {
+      const HOME = fs.mkdtempSync(path.join(base, 'a home-'))
+      const wrapper = path.join(HOME, '.koloft', 'm-abc123', 'run.sh')
+      fs.mkdirSync(path.dirname(wrapper), { recursive: true })
+      fs.writeFileSync(wrapper, PRINTS_ITS_ARGUMENTS, { mode: 0o755 })
+      const { command } = build().statusLine as { command: string }
+      const env = { HOME, PATH: '/usr/bin:/bin' }
+      const ran = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8', env })
+      expect(ran.stdout).toBe(`${path.join(HOME, '.koloft', 'hook-sessions')}\ntabR\n`)
     })
 
     it('writes nothing here — a same-named local tab keeps its status log', () => {
@@ -1943,7 +2156,23 @@ describe('setupHooks at startup', () => {
     for (const f of old) expect(fs.existsSync(f), f).toBe(false)
   })
 
-  it('removes the answerable and conductor markers, the saved prompt, the typed-turn mark, the noted Discord message ids and the notice left for the tab a crash left behind, and keeps a live peer instance’s however old they are', () => {
+  it('keeps the state log and the settings of a tab another Koloft or a terminal host still runs, however old they are', () => {
+    const { settingsDir } = setupHookScripts(noPeerInstance)
+    const keptTab = 'pty-kept-1'
+    const files = [
+      path.join(regDir, `${keptTab}.status.jsonl`),
+      path.join(settingsDir, `${keptTab}.json`)
+    ]
+    const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000)
+    for (const f of files) {
+      fs.writeFileSync(f, '{}\n')
+      fs.utimesSync(f, twoDaysAgo, twoDaysAgo)
+    }
+    setupHookScripts((tab) => tab === keptTab)
+    for (const f of files) expect(fs.existsSync(f), f).toBe(true)
+  })
+
+  it('removes the answerable and conductor markers, the saved prompt, the typed-turn mark, the level last shown, the noted Discord message ids, the instructions noted for it, the notice left for the tab and the text left to go beside its first prompt that a crash left behind, and keeps a live peer instance’s however old they are', () => {
     const peerTab = 'pty-peer-1'
     const crashedTab = 'pty-gone-1'
     const markers = (tab: string): string[] => [
@@ -1951,15 +2180,22 @@ describe('setupHooks at startup', () => {
       path.join(regDir, `${tab}.conductor`),
       path.join(regDir, `${tab}.said`),
       path.join(regDir, `${tab}.typed`),
+      path.join(regDir, `${tab}.level`),
       path.join(regDir, `${tab}.discord-ids`),
+      path.join(regDir, `${tab}.beside-first`),
+      path.join(regDir, tab + LAUNCHED_WITH_SUFFIX),
+      path.join(regDir, tab + STANDING_SUFFIX),
       noticeFile(regDir, tab)
     ]
     for (const tab of [peerTab, crashedTab]) {
       fs.writeFileSync(noticeFile(regDir, tab), noticeLine('main moved'))
       markAnswerable(regDir, tab, true)
+      writeStandingFiles(regDir, tab, { text: 'Answer in Chinese.' })
       writeConductorMarker(regDir, tab, 'role')
       fs.writeFileSync(path.join(regDir, `${tab}.said`), '你好')
       fs.writeFileSync(path.join(regDir, `${tab}.typed`), '')
+      leaveBesideFirstPrompt(regDir, tab, 'the handover')
+      fs.writeFileSync(path.join(regDir, `${tab}.level`), 'claude-opus-5-6 high\n')
       fs.writeFileSync(path.join(regDir, `${tab}.discord-ids`), 'koloft-discord-1\n')
     }
     const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000)

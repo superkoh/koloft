@@ -10,6 +10,7 @@ import { _electron as electron } from 'playwright'
 import fs from 'fs'
 import path from 'path'
 import { setupE2EEnv, type E2EEnv } from './env'
+import { CH } from '../../../src/shared/ipcChannels'
 import type { AttentionEvent, OsOutletsSeenByTests } from '../../../src/shared/types'
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..')
@@ -63,19 +64,29 @@ function keepWhatTheFakesWrote(env: E2EEnv, testInfo: TestInfo): void {
 }
 
 export async function quitAndClose(app: ElectronApplication): Promise<void> {
+  await app.close().catch(() => {})
+}
+
+async function stopAllAndQuit(app: ElectronApplication): Promise<void> {
   const win = app.windows()[0]
   if (win) {
     const exitedArmedBeforeApprovalSinceMainQuitsInsideIt = app
       .waitForEvent('close', { timeout: 15_000 })
       .catch(() => {})
     const approved = await win
-      .evaluate(() => window.api.app.approveQuit())
+      .evaluate(() => window.api.app.approveQuit(false))
+      .catch(() => approveQuitFromMain(app))
       .then(() => true)
       .catch(() => false)
     // ADR-0021
     if (approved) await exitedArmedBeforeApprovalSinceMainQuitsInsideIt
   }
-  await app.close().catch(() => {})
+}
+
+function approveQuitFromMain(app: ElectronApplication): Promise<void> {
+  return app.evaluate(({ ipcMain }, channel) => {
+    setImmediate(() => ipcMain.emit(channel, {}, false))
+  }, CH.app.quitApproved)
 }
 
 export async function launchApp(
@@ -104,6 +115,11 @@ export async function launchApp(
   }
   app.process().stdout?.on('data', keep)
   app.process().stderr?.on('data', keep)
+  const close = app.close.bind(app)
+  app.close = async () => {
+    await stopAllAndQuit(app)
+    await close()
+  }
   return app
 }
 

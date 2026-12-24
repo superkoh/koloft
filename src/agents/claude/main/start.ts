@@ -3,6 +3,7 @@ import path from 'path'
 import type { SearchSnippet } from '@shared/types'
 import type { StartAgent } from '../../../main/agentServices'
 import { saidFile, seedHandedOverOwnerWords } from '../../../main/hookFiles'
+import { writeStandingFiles } from '../../../main/standingInstructions'
 import { SavedUsage } from '../../../main/savedUsage'
 import { loadSettings } from '../../../main/settings'
 import { statusLineSetting } from '../../../main/statuslineParts'
@@ -25,7 +26,12 @@ import {
   whenMessagingSocket,
   whenMessagingSocketOnMachine
 } from './claudeSessionRegistry'
-import { writeClaudeHookScript, writeConductorMarker, writeTabHookSettings } from './claudeHooks'
+import {
+  leaveBesideFirstPrompt,
+  writeClaudeHookScript,
+  writeConductorMarker,
+  writeTabHookSettings
+} from './claudeHooks'
 import { writeLineInTurn } from './crossSessionMessage'
 import { ClaudeSessionStore, liveSessionsOf } from './claudeSessionStore'
 import { SessionTracker } from './sessionTracker'
@@ -68,6 +74,7 @@ export const start: StartAgent = (koloft) => {
     drawn: (tabId) => backend?.dialogDrawn(tabId)
   })
   tracker.pidOf = (tabId) => pty.pidOf(tabId)
+  tracker.ranOnOf = (id) => koloft.homeAccounts.sessionAccounts()?.of(agent.id, id)
   tracker.dialogJustClosed = (tabId) => dialogs.justClosedADialog(tabId)
   const savedUsage = new SavedUsage(path.join(userData, 'usage-snapshots.json'))
   const { pickForLaunch, pickedAccountEnv, accounts } = claudeAccountsOf({
@@ -145,6 +152,8 @@ export const start: StartAgent = (koloft) => {
       tracker.leftBehind = k.leftBehind
       tracker.machineTmp = (host) => machineTmpFrom(k.machines.heartbeatSaid(host, agent.id))
       tracker.realFilesOn = k.stored.realFilesOn
+      const koloftPrompt = (quietTurnEnds?: boolean): string =>
+        k.stored.koloftPrompt(agent.id, quietTurnEnds)
       const hookSettings = (
         tabId: string,
         allowKoloft: boolean,
@@ -180,6 +189,9 @@ export const start: StartAgent = (koloft) => {
           writeConductorMarker: (tabId, role) => writeConductorMarker(regDir, tabId, role),
           handOverOwnerWords: (tabId, words) =>
             seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
+          leaveBesideFirstPrompt: (tabId, text) => leaveBesideFirstPrompt(regDir, tabId, text),
+          writeStandingFiles: (tabId, standing) => writeStandingFiles(regDir, tabId, standing),
+          koloftPrompt,
           agentPlugin: () => (k.agentTools.enabled() ? k.agentTools.pluginFolder() : undefined),
           docsPlugin: k.docsPluginFolder,
           assistOf: k.assistOf,
@@ -187,14 +199,18 @@ export const start: StartAgent = (koloft) => {
         },
         launchOnMachine: {
           realPath: k.machines.realPath,
-          settings: () => ({ skipPermissions: k.skipPermissions() }),
+          settings: () => ({
+            skipPermissions: k.skipPermissions(),
+            browserControl: loadSettings().browserControl
+          }),
           pickAccount: (launchKey, resumeSessionId) =>
             pickMachineAccount(() => pickForLaunch(launchKey, resumeSessionId)),
           noAccountMessage: () => k.stored.noAccountMessage(agent.id),
           agentTools: k.agentTools.enabled,
+          koloftPrompt,
           docsWritingOn: k.docsWritingOn,
-          hookSettings: (tabId, dir, allowKoloft) =>
-            machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft)
+          hookSettings: (tabId, dir, allowKoloft, playwrightServers) =>
+            machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft, playwrightServers)
         },
         liveRegistryOn,
         remoteTargets: k.machines.targets,
@@ -231,11 +247,17 @@ export const start: StartAgent = (koloft) => {
           tracker.on('turn-ended', ({ tabId, ...ended }) =>
             k.stored.events(tabId, { type: 'turn-ended', ...ended })
           )
-          tracker.on('update', () => k.stored.changed())
+          tracker.on('update', () => {
+            k.stored.changed()
+            built.noteFactsForTheNextKoloft()
+          })
           tracker.on('relocated', (moved) => k.relocated(moved))
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))
           tracker.on('did', ({ tabId, what }) => k.stored.events(tabId, { type: 'did', what }))
           tracker.on('command-output', ({ tabId, ...output }) => k.commandOutput(tabId, output))
+          tracker.on('command-ran-locally-or-unknown', ({ tabId }) =>
+            built.sendItsTaskAgainUnlessATurnBegan(tabId)
+          )
           built.watchShimRegistrations(shimRegDir)
           built.watchLocalHooks(regDir)
         }

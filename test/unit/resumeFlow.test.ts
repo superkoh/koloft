@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ResumePlan } from '@shared/types'
-import { SESSION_BACKENDS } from '@shared/sessionBackend'
+import { UNREACHABLE_NOTICE, type ResumePlan } from '@shared/types'
+import { BACKEND_LABEL, SESSION_BACKENDS } from '@shared/sessionBackend'
 import {
   existingRequest,
   mainRequest,
@@ -13,8 +13,7 @@ import {
   resumeInFlight,
   resumeSession,
   runResume,
-  UNAVAILABLE_NOTICE,
-  UNREACHABLE_NOTICE
+  UNAVAILABLE_NOTICE
 } from '../../src/renderer/src/resumeFlow'
 import { resumeFailureMessage } from '../../src/renderer/src/agentUi'
 import { useStore } from '../../src/renderer/src/store'
@@ -78,11 +77,28 @@ describe('planToStep (D6/D8 routing)', () => {
     expect(UNAVAILABLE_NOTICE).toBe("This session's directory no longer exists — transcript only.")
   })
 
+  it('says the session can no longer be found, never that a folder is gone, when its file is gone', () => {
+    expect(planToStep({ action: 'unavailable', reason: 'not-found' }, target)).toEqual({
+      kind: 'notice',
+      message: 'This session can no longer be found.'
+    })
+  })
+
   it('says the machine cannot be reached, never that the folder is gone, when the session’s machine is unreachable', () => {
     const step = planToStep({ action: 'unavailable', reason: 'unreachable' }, target)
     expect(step).toMatchObject({ kind: 'notice', message: UNREACHABLE_NOTICE })
     expect(UNREACHABLE_NOTICE).toMatch(/cannot be reached/)
     expect(UNREACHABLE_NOTICE).not.toBe(UNAVAILABLE_NOTICE)
+  })
+
+  it('names the agent whose session data could not be loaded and points at Settings ▸ Sessions, never says that the folder is gone', () => {
+    for (const backendId of SESSION_BACKENDS)
+      expect(
+        planToStep({ action: 'unavailable', reason: 'agent-not-loaded' }, { ...target, backendId })
+      ).toEqual({
+        kind: 'notice',
+        message: `${BACKEND_LABEL[backendId]} session data could not be loaded; see Settings ▸ Sessions.`
+      })
   })
 
   it('a session still running in another process is never opened a second time, and the notice names the process of that session’s own agent', () => {

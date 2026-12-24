@@ -15,6 +15,7 @@ import {
   type TurnInOrder
 } from '@shared/turns'
 import { encodeCwd } from '@shared/cwdKey'
+import { isCronEffort } from '@shared/efforts'
 import { shortModelName } from '@shared/modelNames'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
@@ -43,9 +44,15 @@ import type { LaunchedSession } from '../../../main/accountPicker'
 import type { MachineTmp } from './machineTmp'
 import { REMOTE_CLAUDE_PROJECTS } from './claudeMirror'
 import type { RemoteTab } from '../../../main/host/host'
+import type { RanOn } from '../../../main/sessionAccounts'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
-import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
-import { pickAfterCommand } from './claudeOwnPick'
+import {
+  aCommandRanLocallyOrIsUnknown,
+  claudeWroteIt,
+  commandOutputOf
+} from './claudeCommandOutput'
+import { levelNamedBy, levelSetLast, modelAfterCommand, type LevelSet } from './claudeOwnPick'
+import { MAY_TELL_THE_MODEL } from './transcriptModelPatterns'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import { withoutHandover } from './handoverCut'
 import { messageText, thinkingIsWrittenToTheOwner } from './messageText'
@@ -68,6 +75,7 @@ const TMP_ROOT = ((): string => {
 const SUBAGENT_SCAN_MS = envMs('KOLOFT_SUBAGENT_SCAN_MS', 5000)
 const EMIT_THROTTLE_MS = 500
 const RESUME_AFTER_STOP_MS = envMs('KOLOFT_RESUME_AFTER_STOP_MS', 2000)
+const STOP_TIME_IS_IN_WHOLE_SECONDS_MS = 1000
 const STOP_HOLD_MS = envMs('KOLOFT_STOP_HOLD_MS', 10_000)
 const BG_SILENCE_MAX_MS = envMs('KOLOFT_BG_SILENCE_MS', 10 * 60_000)
 // CC§8
@@ -515,9 +523,6 @@ export async function transcriptTurnsInOrder(file: string, n: number): Promise<T
   return (await readBack(file, n))?.inOrder ?? []
 }
 
-export const modelThatAnswered = (line: string): string | undefined =>
-  line.includes('"assistant"') ? modelThatWrote(parseRecord(line)) : undefined
-
 function modelThatWrote(obj: TranscriptRecord | null): string | undefined {
   const model = obj?.type === 'assistant' && obj.isSidechain !== true && obj.message?.model
   return typeof model === 'string' && model !== '<synthetic>' ? model : undefined
@@ -527,13 +532,48 @@ const ranOnTheFamily = (family: string, model: string | undefined): boolean =>
   !!model && shortModelName(agent.id, model) === shortModelName(agent.id, family)
 
 // CC§3
-export function lastModelThatAnswered(file: string): Promise<string | undefined> {
-  return readFromTheEnd(file, (lines) => {
+const modelToldToTheAgent = (obj: TranscriptRecord | null): string | undefined =>
+  obj?.attachment?.type === 'model' ? obj.attachment.identity?.modelId : undefined
+
+export const modelNamedIn = (obj: TranscriptRecord | null): string | undefined =>
+  modelThatWrote(obj) ?? modelToldToTheAgent(obj)
+
+const MAY_TELL = new RegExp(MAY_TELL_THE_MODEL)
+const HOLDS_A_TOOL_RESULT = '"type":"tool_result"'
+const IS_A_REPLY = '"type":"assistant"'
+
+// CC§3
+const aSkillNamesTheModelOfItsTurn = (obj: TranscriptRecord): boolean =>
+  obj.attachment?.type === 'command_permissions' && !!obj.attachment.model
+
+// CC§3 CC§13
+const opensATurn = (obj: TranscriptRecord): boolean =>
+  aMainThreadUserRecordThatIsNoToolResult(obj) &&
+  !compactionSummary(obj) &&
+  (!obj.isMeta || !!obj.turnOrigin)
+
+// CC§3
+export function modelOutsideSkillTurns(file: string): Promise<string | undefined> {
+  return readFromTheEnd(file, (lines, wholeFile) => {
+    let model: string | undefined
+    let beforeTheSkillInItsTurn = false
     for (let i = lines.length - 1; i >= 0; i--) {
-      const model = modelThatAnswered(lines[i]!)
-      if (model) return model
+      const line = lines[i]!
+      if (!MAY_TELL.test(line) || line.includes(HOLDS_A_TOOL_RESULT)) continue
+      if (model && line.includes(IS_A_REPLY)) continue
+      const obj = parseRecord(line)
+      if (!obj || obj.isSidechain === true) continue
+      if (aSkillNamesTheModelOfItsTurn(obj)) {
+        model = undefined
+        beforeTheSkillInItsTurn = true
+      } else if (opensATurn(obj)) {
+        if (model) return model
+        beforeTheSkillInItsTurn = false
+      } else {
+        model ??= beforeTheSkillInItsTurn ? modelNamedIn(obj) : modelThatWrote(obj)
+      }
     }
-    return undefined
+    return wholeFile ? model : undefined
   })
 }
 
@@ -610,7 +650,10 @@ interface Tracked {
   teammateActiveMs: number
   lastBgActivityTs: number
   lastMainActivityTs: number
+  lastTalkAt: number
+  lastStopAt?: number
   bindMs: number
+  historyBeforeMs: number
   resetMs: number
   reported: ReportedTask[]
   reportedAt: number
@@ -624,10 +667,16 @@ interface Tracked {
   toolShellsOnMachine?: string[]
   machineAnsweredAt: number
   lastInterruptTs: number
+  levelsShown: LevelSet[]
+  levelTyped?: LevelSet
   rootPinAwaitingCatchup: boolean
   turns: TurnLog
   replyDone: boolean
-  endingTurn?: { turn: TalkTurn; deadline: ReturnType<typeof setTimeout> }
+  endingTurn?: {
+    turn: TalkTurn
+    endsWithTheNext: boolean
+    deadline: ReturnType<typeof setTimeout>
+  }
   stopsBeforeTheirLines: KeptStop[]
   lastTurnError?: string
   promptSinceLastStop: boolean
@@ -648,6 +697,7 @@ interface Tracked {
   lastWorktreeStateInBatch?: string
   landTimer?: ReturnType<typeof setTimeout>
   remote?: RemoteTab
+  ranWithoutKoloft?: true
   subagentTimer?: ReturnType<typeof setInterval>
 }
 
@@ -657,11 +707,13 @@ export class SessionTracker extends EventEmitter<{
   'tool-done': [ToolCall & { tabId: string }]
   did: [{ tabId: string; what: string }]
   'command-output': [CommandOutput & { tabId: string }]
+  'command-ran-locally-or-unknown': [{ tabId: string }]
   'turn-ended': [
     { tabId: string; turn: TalkTurn; lastReply?: string; endedAfterTheNextBegan?: boolean }
   ]
 }> {
   private tracked = new Map<string, Tracked>()
+  ranOnOf: (sessionId: string) => RanOn | undefined = () => undefined
   private pendingPicked = new Map<string, { account: string; kind: AccountKind }>()
   private ownPicks = new Map<string, OwnPick>()
   private emitTimer?: ReturnType<typeof setTimeout>
@@ -749,7 +801,9 @@ export class SessionTracker extends EventEmitter<{
       teammateActiveMs: 0,
       lastBgActivityTs: 0,
       lastMainActivityTs: 0,
+      lastTalkAt: 0,
       bindMs: Date.now(),
+      historyBeforeMs: Date.now(),
       resetMs: Date.now(),
       reported: [],
       reportedAt: 0,
@@ -761,6 +815,7 @@ export class SessionTracker extends EventEmitter<{
       procsAt: 0,
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
+      levelsShown: [],
       rootPinAwaitingCatchup: false,
       turns: new TurnLog(),
       replyDone: false,
@@ -779,6 +834,11 @@ export class SessionTracker extends EventEmitter<{
     if (!remote) this.resolveWorktree(t)
   }
 
+  itRanWithoutKoloft(tabId: string): void {
+    const t = this.tracked.get(tabId)
+    if (t) t.ranWithoutKoloft = true
+  }
+
   setAlive(tabId: string, alive: boolean): void {
     if (!alive) {
       this.pendingPicked.delete(tabId)
@@ -791,6 +851,11 @@ export class SessionTracker extends EventEmitter<{
       t.info.updatedAt = Date.now()
       this.updateSoon()
     }
+  }
+
+  noteWhenItStopped(tabId: string, atSeconds: unknown): void {
+    const t = this.tracked.get(tabId)
+    if (t && typeof atSeconds === 'number') t.lastStopAt = atSeconds * 1000
   }
 
   receive(tabId: string, event: SessionEvent): void {
@@ -986,7 +1051,7 @@ export class SessionTracker extends EventEmitter<{
       (failed !== undefined || !this.itsWordsMayStillBeOnTheirWay(t, turn))
     ) {
       this.markStopFailed(turn, failed)
-      this.endOpenTurn(t, turn)
+      this.endOpenTurn(t, turn, hasAPromptOfItsOwn)
     } else if (turn && !itsOwnStopCameAlready) {
       t.stopsBeforeTheirLines.push({ at: Date.now(), failed, itsTurn: turn })
     } else if (
@@ -1074,18 +1139,20 @@ export class SessionTracker extends EventEmitter<{
     return itsOwn ? openWhenTheNextCame : t.turns.open()
   }
 
-  private endOpenTurn(t: Tracked, turn: TalkTurn): void {
+  private endOpenTurn(t: Tracked, turn: TalkTurn, theStopHasAPromptOfItsOwn = false): void {
     if (t.replyDone || turn !== t.turns.open()) return this.finishTurn(t, turn)
+    const theNextStoppedToo = theStopHasAPromptOfItsOwn && t.endingTurn?.turn === turn
     clearTimeout(t.endingTurn?.deadline)
     t.endingTurn = {
       turn,
+      endsWithTheNext: theNextStoppedToo || turn === t.turnStoppedWithEsc,
       deadline: setTimeout(() => this.finishTurn(t, turn), TURN_TEXT_WAIT_MS)
     }
   }
 
-  private closeTheTurnItsStopEnded(t: Tracked): void {
+  private closeTheTurnItsStopEnded(t: Tracked, theNextBegan: boolean): void {
     const open = t.turns.open()
-    if (t.endingTurn && !t.remote) this.finishTurn(t, t.endingTurn.turn)
+    if (t.endingTurn && !t.remote) this.finishTurn(t, t.endingTurn.turn, theNextBegan)
     else if (open && (t.replyDone || this.itsWordsMayStillBeOnTheirWay(t, open))) {
       const stop = this.takeStopBeforeItsLines(t, open)
       if (stop) {
@@ -1114,9 +1181,10 @@ export class SessionTracker extends EventEmitter<{
     return oldest >= 0 ? t.stopsBeforeTheirLines.splice(oldest, 1)[0] : undefined
   }
 
-  private finishTurn(t: Tracked, turn: TalkTurn): void {
+  private finishTurn(t: Tracked, turn: TalkTurn, theNextBegan = false): void {
     const theNextPromptOpensATurnOfItsOwn = !!turn.reply
     const endedAfterTheNextBegan =
+      theNextBegan ||
       turn !== t.turns.open() ||
       (theNextPromptOpensATurnOfItsOwn &&
         (turn === t.openWhenTheNextPromptCame || t.promptSinceLastStop))
@@ -1420,14 +1488,33 @@ export class SessionTracker extends EventEmitter<{
     this.updateSoon()
   }
 
-  private followOwnPick(t: Tracked, obj: TranscriptRecord, printed: string | undefined): void {
+  private followOwnPick(
+    t: Tracked,
+    obj: TranscriptRecord,
+    printed: string | undefined,
+    live: boolean
+  ): void {
     const before = t.info.ownPick
-    const now = printed
-      ? pickAfterCommand(printed, before)
-      : before?.model && ranOnTheFamily(before.model, modelThatWrote(obj))
-        ? { ...before, model: undefined }
-        : before
+    let now = before
+    if (live && printed) now = modelAfterCommand(printed, before)
+    else if (live && before?.model && ranOnTheFamily(before.model, modelThatWrote(obj)))
+      now = { ...before, model: undefined }
+    const typed = printed && levelNamedBy(printed)
+    if (typed) {
+      t.levelTyped = { ...typed, atMs: recordTime(obj) }
+      if (live || t.levelsShown.length)
+        now = { ...now, effort: levelSetLast(t.levelsShown, t.levelTyped)?.effort }
+    }
     if (now && now !== before) this.setOwnPick(t.info.tabId, now)
+  }
+
+  // CC§3
+  noteLevelChanged(tabId: string, { level, at }: { level?: unknown; at?: unknown }): void {
+    const t = this.tracked.get(tabId)
+    if (!t || !isCronEffort(level) || typeof at !== 'number') return
+    t.levelsShown.push({ effort: level, atMs: at * 1000 })
+    const effort = levelSetLast(t.levelsShown, t.levelTyped)?.effort
+    this.setOwnPick(tabId, { ...t.info.ownPick, effort })
   }
 
   movePick(from: string, to: string): void {
@@ -1443,9 +1530,10 @@ export class SessionTracker extends EventEmitter<{
       .map(({ info }) => ({
         tabId: info.tabId,
         account: info.pickedAccount ?? info.account,
+        kind: info.pickedAccountKind,
         status: info.status
       }))
-    const awaiting = [...this.pendingPicked].map(([tabId, { account }]) => ({ tabId, account }))
+    const awaiting = [...this.pendingPicked].map(([tabId, pick]) => ({ tabId, ...pick }))
     return [...tracked, ...awaiting]
   }
 
@@ -1707,7 +1795,14 @@ export class SessionTracker extends EventEmitter<{
 
   private bind(t: Tracked, file: string, fresh = false): void {
     this.watchTranscript(t, file)
-    t.info.sessionId = path.basename(file, '.jsonl')
+    const sessionId = path.basename(file, '.jsonl')
+    if (t.info.sessionId && t.info.sessionId !== sessionId) {
+      t.levelsShown = []
+      t.levelTyped = undefined
+    }
+    const firstSinceItsLaunch = !t.info.sessionId
+    if (!firstSinceItsLaunch) t.historyBeforeMs = Date.now()
+    t.info.sessionId = sessionId
     if (t.landTimer) clearTimeout(t.landTimer)
     t.landTimer = undefined
     t.info.relocated = undefined
@@ -1903,8 +1998,8 @@ export class SessionTracker extends EventEmitter<{
   private async ingestMainAppend(t: Tracked, p: string, st: fs.Stats): Promise<boolean> {
     const aStopHadComeBeforeTheseLines = this.aStopCameBeforeItsLines(t)
     let sawLines = false
-    let sawUserPrompt = false
-    let sawAssistant = false
+    let lastPromptAt: number | undefined
+    let lastAnswerAt: number | undefined
     let sawInterrupt = false
     while (t.readOffset < st.size) {
       const cur = { offset: t.readOffset, tail: t.tailBuf }
@@ -1918,9 +2013,9 @@ export class SessionTracker extends EventEmitter<{
         if (!line) continue
         const activity = this.ingestLine(t, line)
         if (activity === 'user') {
-          sawUserPrompt = true
+          lastPromptAt = t.lastTalkAt
           sawInterrupt = false
-        } else if (activity === 'assistant') sawAssistant = true
+        } else if (activity === 'assistant') lastAnswerAt = t.lastTalkAt
         else if (activity === 'interrupt') sawInterrupt = true
       }
     }
@@ -1933,7 +2028,7 @@ export class SessionTracker extends EventEmitter<{
       if (history && history.at < t.bindMs && !(t.remote && t.fresh)) {
         t.turns.end(history)
         t.historyTurnAwaitsItsStop = t.promptedSinceBind
-        if (t.remote && history !== t.historyTurnEnded) {
+        if ((t.remote || t.ranWithoutKoloft) && history !== t.historyTurnEnded) {
           t.openAtTheCatchUpAndEndedAsHistory = history
           t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = true
         }
@@ -1953,8 +2048,22 @@ export class SessionTracker extends EventEmitter<{
       aStopHadComeBeforeTheseLines && (!t.turns.open() || this.aStopCameBeforeItsLines(t))
     if (sawInterrupt) await this.interruptTurn(t)
     else if (caughtUpBeforeTheseLines && !linesOfATurnItsStopEnded)
-      this.resumeWorkingIfStale(t, sawUserPrompt, sawAssistant)
+      this.resumeWorkingIfStale(
+        t,
+        lastPromptAt !== undefined && !this.askedBeforeItsLastStop(t, lastPromptAt),
+        lastAnswerAt !== undefined && !this.answeredBeforeItsLastStop(t, lastAnswerAt)
+      )
     return true
+  }
+
+  // CC§2
+  private askedBeforeItsLastStop(t: Tracked, at: number): boolean {
+    return t.lastStopAt !== undefined && at <= t.lastStopAt
+  }
+
+  // CC§2
+  private answeredBeforeItsLastStop(t: Tracked, at: number): boolean {
+    return t.lastStopAt !== undefined && at < t.lastStopAt + STOP_TIME_IS_IN_WHOLE_SECONDS_MS
   }
 
   private aStopCameBeforeItsLines(t: Tracked): boolean {
@@ -2146,7 +2255,8 @@ export class SessionTracker extends EventEmitter<{
       } else {
         if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
         const before = t.turns.open()
-        t.turns.add(piece.line, piece.midTurn, obj.isApiErrorMessage !== true)
+        const alreadyOver = t.endingTurn?.endsWithTheNext ? undefined : t.endingTurn?.turn
+        t.turns.add(piece.line, piece.midTurn, obj.isApiErrorMessage !== true, alreadyOver)
         if (t.turns.open() === t.turnStoppedWithEsc) t.turnStoppedWithEsc = undefined
         if (before && before !== t.turns.open()) {
           const stop = this.takeStopBeforeItsLines(t, before)
@@ -2181,7 +2291,8 @@ export class SessionTracker extends EventEmitter<{
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
     if (aPromptThatOpensNoLine(obj, pieces)) {
       t.stoppedBeforeTheLatestPrompt = t.endingTurn?.turn
-      this.closeTheTurnItsStopEnded(t)
+      const aCommandRunsATurn = t.promptSinceLastStop && !aTaskNotificationOpensATurn(obj)
+      this.closeTheTurnItsStopEnded(t, aCommandRunsATurn)
     }
     if (aTaskNotificationOpensATurn(obj)) {
       if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
@@ -2195,9 +2306,11 @@ export class SessionTracker extends EventEmitter<{
     }
     this.ingestTaskNotification(t, obj)
     const live = t.caughtUp || t.fresh || recTs >= t.bindMs
-    const output = live ? commandOutputOf(obj) : null
-    if (live) this.followOwnPick(t, obj, output?.text)
+    const output = commandOutputOf(obj)
+    this.followOwnPick(t, obj, output?.text, live)
     if (output && t.caughtUp) this.emit('command-output', { tabId: t.info.tabId, ...output })
+    if (aCommandRanLocallyOrIsUnknown(obj))
+      this.emit('command-ran-locally-or-unknown', { tabId: t.info.tabId })
     if (obj.type === 'user' && !obj.isMeta && !compactionSummary(obj)) {
       const c = obj.message?.content
       let raw: string | null = null
@@ -2224,7 +2337,8 @@ export class SessionTracker extends EventEmitter<{
         activity = 'user'
         if (
           (t.caughtUp || (isFinite(recTs) && recTs >= t.resetMs)) &&
-          this.runtime.isHeldByBackground(t.info.tabId)
+          this.runtime.isHeldByBackground(t.info.tabId) &&
+          !this.askedBeforeItsLastStop(t, recordTime(obj))
         ) {
           this.applyStatus(t, 'working')
         }
@@ -2257,7 +2371,9 @@ export class SessionTracker extends EventEmitter<{
         const noteIt = (result?: ToolResultBlock, record?: TranscriptRecord): void => {
           if (shellWrites && !(result && record && neverRan(b.name, result, record))) t.liveWrites++
           if (result?.is_error === true || !fp) return
-          if (t.touched.noteToolCall(b.name, b.input, fp, at) && liveNow) t.liveWrites++
+          const ranAt = Date.parse((record ?? obj).timestamp ?? '')
+          const ranNow = t.caughtUp || t.fresh || ranAt >= t.historyBeforeMs
+          if (t.touched.noteToolCall(b.name, b.input, fp, at, !ranNow) && ranNow) t.liveWrites++
         }
         if (typeof b.id !== 'string') noteIt()
         else {
@@ -2267,6 +2383,7 @@ export class SessionTracker extends EventEmitter<{
         }
       }
     }
+    if (activity) t.lastTalkAt = recordTime(obj)
     return activity
   }
 

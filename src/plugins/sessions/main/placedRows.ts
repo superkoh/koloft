@@ -1,7 +1,9 @@
 import {
   isPlaceholderSessionTitle,
+  unseenTurnOf,
   type SessionInfo,
   type SessionRow,
+  type UnseenTurn,
   type WorkspaceRows
 } from '@shared/types'
 import { parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
@@ -24,6 +26,7 @@ export interface PlacedRow {
   row: SessionRow
   title: string
   live?: SessionInfo
+  unseen?: UnseenTurn
 }
 
 export function placedRows(sidebar: WorkspaceRows[], sessions: SessionInfo[]): PlacedRow[] {
@@ -37,7 +40,8 @@ export function placedRows(sidebar: WorkspaceRows[], sessions: SessionInfo[]): P
           shownAs: w.workspace.claim?.shownAs ?? workspaceLabel(w.workspace.path),
           row,
           title: live?.title && !isPlaceholderSessionTitle(live.title) ? live.title : row.title,
-          live
+          live,
+          unseen: unseenTurnOf(sessions, row.id)
         }
       })
   )

@@ -8,9 +8,11 @@ import {
   startSessionIn,
   clickAppMenuItem,
   switchToRow,
+  terminalText,
   waitBooted,
   wsRows
 } from './helpers/p1'
+import { typeInTab } from './helpers/connectorSetup'
 import { BROWSER_PARTITION } from '../../src/shared/types'
 import {
   BROWSER,
@@ -46,6 +48,33 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
     await openBrowser(page)
     await newWebTab(page)
     await expect(page.locator(BROWSER.addressField).first()).toBeVisible({ timeout: 20_000 })
+  }
+
+  const A_RED_PAGE_AS_PDF = [
+    '%PDF-1.4',
+    '1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj',
+    '2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj',
+    '3 0 obj <</Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 4 0 R>> endobj',
+    '4 0 obj <</Length 26>> stream',
+    '1 0 0 rg 0 0 300 300 re f ',
+    'endstream endobj',
+    'trailer <</Root 1 0 R>>',
+    '%%EOF'
+  ].join('\n')
+  const A_THUMBNAIL_OF_THE_PAGE_HAS_FEWER_RED_PIXELS = 40_000
+
+  async function redPixelsDrawnBy(app: ElectronApplication, url: string): Promise<number> {
+    return app.evaluate(async ({ webContents }, address) => {
+      const popup = webContents
+        .getAllWebContents()
+        .find((w) => w.getType() === 'window' && w.getURL() === address)
+      if (!popup) return 0
+      const bgra = (await popup.capturePage()).toBitmap()
+      let red = 0
+      for (let i = 0; i < bgra.length; i += 4)
+        if (bgra[i + 2] > 200 && bgra[i + 1] < 80 && bgra[i] < 80) red++
+      return red
+    }, url)
   }
 
   const PROCEED = /Proceed anyway/i
@@ -216,6 +245,68 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
   })
 
   // PLATFORM§8
+  test('a report a page makes itself and pops up shows in a Workbench tab of its own, not in a window: an HTML page by window.open with no size, with one, by a link to a new tab, or by an empty popup given its address after, and a PDF, drawn', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const server = await startEchoServer()
+    try {
+      gitInit(env.workspaces.a)
+      await startSessionIn(page, 'ws-a')
+      await browserSession(page)
+      await typeInAddressBar(
+        page,
+        server.page(
+          '/makes-reports',
+          '<!doctype html><title>makes reports</title>' +
+            '<button id="unsized">1</button><button id="sized">2</button><a id="link" target="_blank">3</a>' +
+            '<button id="empty">4</button><button id="pdf">5</button><script>' +
+            'const at = (id) => document.getElementById(id);' +
+            'const made = (type, text) => URL.createObjectURL(new Blob([text], { type }));' +
+            'const html = (name) => made("text/html", `<title>report ${name}</title><h1>total of ${name}</h1>`);' +
+            'at("unsized").onclick = () => { window.open(html("unsized")) };' +
+            'at("sized").onclick = () => { window.open(html("sized"), "_blank", "width=500,height=400") };' +
+            'at("link").href = html("link");' +
+            'at("empty").onclick = () => { const w = window.open(""); w.location = html("empty") };' +
+            `at("pdf").onclick = () => { window.pdf = made("application/pdf", ${JSON.stringify(A_RED_PAGE_AS_PDF)}); window.open(window.pdf) }` +
+            '</script>'
+        )
+      )
+      const opener = await guestByUrl(app, '/makes-reports')
+      const openerTab = tabByTitle(page, 'makes reports')
+      await expect(openerTab).toHaveCount(1, { timeout: 30_000 })
+      const windowsBefore = (await windowStates(app)).length
+
+      for (const [alreadyOpen, way] of ['unsized', 'sized', 'link', 'empty'].entries()) {
+        await openerTab.click()
+        await opener.click(`#${way}`)
+        await expect(page.locator(BROWSER.tabActive)).toContainText(`report ${way}`, {
+          timeout: 30_000
+        })
+        await expect((await guestByTitle(app, `report ${way}`)).locator('h1')).toHaveText(
+          `total of ${way}`
+        )
+        await expectPopupFillsItsTab(app, page, `report ${way}`)
+        await expect(openTabs(page)).toHaveCount(alreadyOpen + 2)
+      }
+
+      await openerTab.click()
+      await opener.click('#pdf')
+      await expect(openTabs(page)).toHaveCount(6, { timeout: 30_000 })
+      const pdf = await opener.evaluate(() => (window as unknown as { pdf: string }).pdf)
+      await expectPopupFillsItsTab(app, page, pdf.split('/').at(-1)!)
+      await expect
+        .poll(() => redPixelsDrawnBy(app, pdf), { timeout: 30_000 })
+        .toBeGreaterThan(A_THUMBNAIL_OF_THE_PAGE_HAS_FEWER_RED_PIXELS)
+      expect((await windowStates(app)).length).toBe(windowsBefore)
+    } finally {
+      await server.close()
+    }
+  })
+
+  // PLATFORM§8
   test('in a workspace’s own Workbench too, a page that opens an empty popup and writes into it shows what it wrote in a tab, and a form sent to `_blank` or to a popup opened by name reaches the server once with its data; closing those tabs leaves no page of them running', async ({
     app,
     page
@@ -288,7 +379,7 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
     }
   })
 
-  test('after Koloft restarts, a popup’s tab is an ordinary web tab at the address it had, and a popup that was only written into does not come back', async ({
+  test('after Koloft restarts, a popup’s tab is an ordinary web tab at the address it had, and a popup that was only written into, or shows a report its page made, does not come back', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -297,8 +388,9 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
       server.page('/invoice', '<!doctype html><title>invoice</title><p>invoice</p>')
       const opener = server.page(
         '/shop',
-        '<!doctype html><title>shop</title><button id="address">a</button><button id="written">w</button><script>' +
+        '<!doctype html><title>shop</title><button id="address">a</button><button id="written">w</button><button id="made">m</button><script>' +
           'document.getElementById("address").onclick = () => { window.open("/invoice") };' +
+          'document.getElementById("made").onclick = () => { window.open(URL.createObjectURL(new Blob(["<title>made report</title>r"], { type: "text/html" }))) };' +
           'document.getElementById("written").onclick = () => { const w = window.open(""); w.document.write("<title>written</title>w"); w.document.close() }' +
           '</script>'
       )
@@ -313,8 +405,10 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
         await guestByUrl(before, '/invoice')
         await guest.click('#written')
         await expect(tabByTitle(page, 'written')).toHaveCount(1)
-        await expect(openTabs(page)).toHaveCount(3)
-        expect(await popupPages(before)).toHaveLength(2)
+        await guest.click('#made')
+        await expect(tabByTitle(page, 'made report')).toHaveCount(1)
+        await expect(openTabs(page)).toHaveCount(4)
+        expect(await popupPages(before)).toHaveLength(3)
       } finally {
         await quitAndClose(before)
       }
@@ -1026,7 +1120,7 @@ window.__goFull = function () {
     return { guest, rowA: wsRows(page, 'ws-a').first() }
   }
 
-  test('BB-C73: a page in a session not on screen that asks for a permission shows no bar over the session on screen; its own row shows the red dot, and the bar shows once that session is on screen, its Workbench opened though it was shut', async ({
+  test('BB-C73: a page in a session not on screen that asks for a permission shows no bar over the session on screen; its own row shows the red dot, and the bar shows once that session is on screen, its Workbench opened though it was shut; a turn that ended while the page asked leaves its ring once the page is answered, and the notification of the ask goes', async ({
     app,
     page,
     env
@@ -1048,6 +1142,18 @@ window.__goFull = function () {
       await expect.poll(async () => (await osOutlets(app)).dockBadge).toBe('1')
       await expect(page.locator(BROWSER.permissionDeny)).toHaveCount(0)
 
+      const tabA = (await rowA.getAttribute('data-tab-id'))!
+      await typeInTab(page, tabA, '/answer under the ask')
+      await expect
+        .poll(() => terminalText(page, tabA), { timeout: 30_000 })
+        .toContain('answered: under the ask')
+      await expect(rowA.locator('.ws-tab-unread:not(.just-done)')).toHaveCount(1)
+      const noticesOfTheAsk = async (): Promise<number> =>
+        (await osOutlets(app)).inNotificationCenter.filter(
+          (n) => n.body === 'waiting for your approval · ws-a'
+        ).length
+      await expect.poll(noticesOfTheAsk).toBe(1)
+
       await switchToRow(page, rowA)
       const deny = page.locator(BROWSER.permissionDeny).first()
       await expect(deny).toBeVisible({ timeout: 30_000 })
@@ -1057,7 +1163,9 @@ window.__goFull = function () {
       await switchToRow(page, wsRows(page, 'ws-b').first())
       await expect(rowA).not.toHaveClass(/\bst-approval\b/)
       await expect(rowA.locator('.ws-tab-unread:not(.just-done)')).toHaveCount(0)
+      await expect(rowA.locator('.ws-tab-unread.just-done')).toHaveCount(1)
       await expect.poll(async () => (await osOutlets(app)).dockBadge).toBe('')
+      await expect.poll(noticesOfTheAsk).toBe(0)
     } finally {
       await server.close()
     }

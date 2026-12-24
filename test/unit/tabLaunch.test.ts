@@ -27,9 +27,16 @@ vi.mock('../../src/agents/codex/main/codexRuntime', () => ({
   updateCodex: async () => {}
 }))
 vi.mock('../../src/agents/codex/main/codexTransport', () => ({
+  SERVER_PID_FILE: 'server.pid',
   createCodexTransport: async (options: (typeof codex.transports)[number]) => {
     codex.transports.push(options)
-    return { url: 'unix:///test/rpc.sock', stop: async () => {}, request: async () => ({}) }
+    return {
+      url: 'unix:///test/rpc.sock',
+      relayDir: '/test',
+      kept: () => undefined,
+      stop: async () => {},
+      request: async () => ({})
+    }
   },
   CodexRpc: class {
     request = async (method: string, params: { cwds?: string[] }) =>
@@ -53,7 +60,10 @@ import { koloftPrompt } from '@plugins/sessions/api'
 import { docsWritingOn } from '@plugins/docs-writing/api'
 import { startToolShimAsKoloftDoes as startToolShim } from './helpers/agentShims'
 import { saidFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
-import { writeConductorMarker } from '../../src/agents/claude/main/claudeHooks'
+import {
+  leaveBesideFirstPrompt,
+  writeConductorMarker
+} from '../../src/agents/claude/main/claudeHooks'
 import type { CreateTabOptions, LayoutV6 } from '@shared/types'
 import { portOffset } from '@shared/worktreeName'
 import { ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE } from '../../src/main/agentLift'
@@ -74,6 +84,7 @@ import { butlersFolderClaim } from '@plugins/butler/api'
 import { Hosts } from '../../src/main/host/hosts'
 import { localHost } from '../../src/main/host/localHost'
 import type { LaunchIdentity } from '../../src/main/launchPrompt'
+import { writeStandingFiles, type StandingInstructions } from '../../src/main/standingInstructions'
 import { SshHost } from '../../src/main/host/sshHost'
 import { tabPushed } from '../../src/main/remote/launch'
 import { standInMachine } from './helpers/standInMachine'
@@ -176,6 +187,11 @@ async function claudeTab(
         writeConductorMarker(regDir, tabId, role),
       handOverOwnerWords: (tabId: string, words: string) =>
         seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
+      leaveBesideFirstPrompt: (tabId: string, text: string) =>
+        leaveBesideFirstPrompt(regDir, tabId, text),
+      writeStandingFiles: (tabId: string, standing: StandingInstructions) =>
+        writeStandingFiles(regDir, tabId, standing),
+      koloftPrompt: (quiet?: boolean) => koloftPrompt('claude', quiet),
       agentPlugin: () => (withPlugin ? '/koloft/agent-plugin' : undefined),
       docsPlugin: () => '/koloft/docs-plugin',
       assistOf: () => assist,
@@ -185,6 +201,7 @@ async function claudeTab(
       realPath: (_machine: string, p: string) => p,
       settings: () => ({ skipPermissions: false }),
       agentTools: () => true,
+      koloftPrompt: (quiet?: boolean) => koloftPrompt('claude', quiet),
       docsWritingOn,
       pickAccount: async () => ({ env: {}, banner: '' }),
       noAccountMessage: () => NO_USABLE_ACCOUNT.claude,
@@ -278,6 +295,7 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     homeOf: () => undefined,
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
+    screenLines: async () => undefined,
     builtInStatusLine: () => true,
     browserEndpoint: () => '',
     openShimRoot: path.join(home, 'codex-open'),
@@ -333,6 +351,11 @@ const CODEX_IS_NOT_TOLD_TO_ASK: Landing = {
   takesNothing: 'a Codex session is never told to end its turns asking'
 }
 
+// CODEX§17
+const CODEX_IS_TOLD_ITS_HANDOVER_AS_ITS_ROLE: Landing = {
+  takesNothing: 'a Codex session is told its handover as its role, never beside its first prompt'
+}
+
 const WORKTREE_OFFSET = String(portOffset('table-wt'))
 
 const FEATURES: Record<
@@ -360,7 +383,7 @@ const FEATURES: Record<
     marker: 'table-model',
     on: {
       'Claude Code on this Mac': { handed: ['--model table-model'] },
-      'Claude Code over SSH': { handed: ['--model', 'table-model'] },
+      'Claude Code over SSH': { handed: ["'--model' 'table-model'"] },
       'Codex on this Mac': { handed: ['"-m","table-model"'] },
       'Codex over SSH': { handed: ["'-m' 'table-model'"] }
     }
@@ -370,7 +393,7 @@ const FEATURES: Record<
     marker: 'xhigh',
     on: {
       'Claude Code on this Mac': { handed: ['--effort xhigh'] },
-      'Claude Code over SSH': { handed: ['--effort', 'xhigh'] },
+      'Claude Code over SSH': { handed: ["'--effort' 'xhigh'"] },
       'Codex on this Mac': { handed: ['model_reasoning_effort=\\"xhigh\\"'] },
       'Codex over SSH': { handed: ['model_reasoning_effort=\\"xhigh\\"'] }
     }
@@ -393,6 +416,16 @@ const FEATURES: Record<
       'Claude Code over SSH': { handed: ['FIRST-PROMPT-TEXT'] },
       'Codex on this Mac': { handed: ['"FIRST-PROMPT-TEXT"'] },
       'Codex over SSH': { handed: ["'FIRST-PROMPT-TEXT'"] }
+    }
+  },
+  besideFirstPrompt: {
+    spec: { besideFirstPrompt: 'BESIDE-FIRST-TEXT' },
+    marker: 'BESIDE-FIRST-TEXT',
+    on: {
+      'Claude Code on this Mac': { handed: [`${TAB}.beside-first: BESIDE-FIRST-TEXT`] },
+      'Claude Code over SSH': { handed: [`${TAB}.beside-first: BESIDE-FIRST-TEXT`] },
+      'Codex on this Mac': CODEX_IS_TOLD_ITS_HANDOVER_AS_ITS_ROLE,
+      'Codex over SSH': CODEX_IS_TOLD_ITS_HANDOVER_AS_ITS_ROLE
     }
   },
   ownerWords: {
@@ -609,8 +642,8 @@ it('starts the agent program above its tools wherever that program runs — Clau
   expect(claudeThere.split('\n')[0]).not.toContain(lift)
   expect(claudeThere).toContain(ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE)
   const codexHere = await codexTab(repo, {})
-  expect(codexHere).toContain('"aboveItsTools":[true]')
-  expect(codexHere).not.toContain(lift)
+  expect(codexHere).toContain(`"${lift}","-a","/fixture/codex","--remote"`)
+  expect(codexHere.split(lift)).toHaveLength(2)
   const codexThere = await codexTab(`ssh://${MACHINE}${repo}`, {})
   expect(codexThere).toContain('"aboveItsTools":[false]')
   expect(codexThere).toContain(`clear; exec '${lift}' '-a' '/fixture/codex'`)

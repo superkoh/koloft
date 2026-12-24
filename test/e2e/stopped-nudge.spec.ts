@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import type { Locator, Page } from '@playwright/test'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { agentManifest } from '../../src/core/agent/registry'
 import { nudgeWords, type Nudge } from '../../src/plugins/sessions/main/stoppedNudge'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
@@ -14,6 +14,7 @@ import {
   pendingAttention,
   quitAndClose
 } from './helpers/app'
+import { holdTheQueueOfTurnsCutOffIn, promptsAnswered } from './helpers/codexQueue'
 import { installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import {
   agyConversationOnceFirstTurnEnded,
@@ -331,6 +332,64 @@ async function opensAndIsAskedAgain(
   await expect(wsRows(page, ws).first().locator(RED_DOT)).toHaveCount(1)
 }
 
+const WHERE_THE_OWNER_IS = [
+  { owner: 'the owner, whose tab in front it is,', ownerIsAtIt: true },
+  { owner: 'the owner, once at its tab,', ownerIsAtIt: false }
+]
+
+async function takesTheMessageThenIsHandedItsQuestion(
+  env: E2EEnv,
+  ownerIsAtIt: boolean,
+  codex: {
+    home: string
+    workspace: string
+    launch: () => Promise<{ app: ElectronApplication; page: Page }>
+    startCodex: (page: Page) => Promise<string>
+  }
+): Promise<void> {
+  const { home, workspace, launch, startCodex } = codex
+  seedSettings(env, { hintsOff: true })
+  let question = ''
+  let answeredBeforeTheCut = 0
+  const first = await launch()
+  try {
+    const { page } = first
+    holdTheQueueOfTurnsCutOffIn(home)
+    const asked = await asksItsOwnQuestion(page, await startCodex(page), 'codex')
+    question = asked.question
+    await startSessionIn(page, 'ws-b', { method: 'Claude' })
+    const sender = (await wsRows(page, 'ws-b').first().getAttribute('data-tab-id'))!
+    await koloftSends(page, sender, asked.sessionId)
+    await expect
+      .poll(() => whatItWasTold(home, 'codex'), { timeout: A_MESSAGE_GOES_IN_WITHIN_MS })
+      .toContain('thread/queue/add')
+    if (ownerIsAtIt) await wsRows(page, workspace).first().click()
+    await expect(wsRows(page, ownerIsAtIt ? workspace : 'ws-b').first()).toHaveClass(/\bactive\b/)
+    const answers = promptsAnswered(home)
+    expect(answers).not.toContain(A_MESSAGE)
+    answeredBeforeTheCut = answers.length
+  } finally {
+    await quitAndClose(first.app)
+  }
+
+  const answered = (): string[] => promptsAnswered(home).slice(answeredBeforeTheCut)
+  const { app, page } = await launch()
+  try {
+    await expect.poll(() => answered()[0], { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(A_MESSAGE)
+    if (!ownerIsAtIt) await wsRows(page, workspace).first().click()
+    await expect
+      .poll(answered, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+      .toEqual([
+        A_MESSAGE,
+        expect.stringContaining(
+          nudgeWords({ ask: 'again', question }, agentManifest('codex').questionToolName)
+        )
+      ])
+  } finally {
+    await quitAndClose(app)
+  }
+}
+
 test.describe(() => {
   test.setTimeout(A_LOCAL_CASE_TAKES_MS)
 
@@ -467,7 +526,7 @@ interface CutShort {
   lengthMs?: string
   line: string
   endKey?: string
-  typedWhileTheTurnBeforeWaitsForItsLastWords?: boolean
+  typedWhileTheTurnBeforeWaitsForItsLastWords?: { line: string; shows: string; waitsMs?: number }
   ended: string
 }
 
@@ -493,7 +552,21 @@ const CUT_SHORT: Record<BackendId, CutShort[]> = {
       how: 'the owner interrupts with Esc, typed while the turn before still waited for its last words,',
       line: '/hold',
       endKey: '\x1b',
-      typedWhileTheTurnBeforeWaitsForItsLastWords: true,
+      typedWhileTheTurnBeforeWaitsForItsLastWords: {
+        line: `/write ${A_FILE_THE_TURN_BEFORE_WRITES}`,
+        shows: `wrote ${A_FILE_THE_TURN_BEFORE_WRITES}`,
+        waitsMs: A_TURN_WAITS_FOR_ITS_LAST_WORDS_MS
+      },
+      ended: 'What should Claude do instead?'
+    },
+    {
+      how: 'the owner interrupts with Esc, typed while the turn before, which ran only a tool, still waited for its last words,',
+      line: '/hold',
+      endKey: '\x1b',
+      typedWhileTheTurnBeforeWaitsForItsLastWords: {
+        line: 'read my notes',
+        shows: 'handled: read my notes'
+      },
       ended: 'What should Claude do instead?'
     }
   ],
@@ -547,11 +620,12 @@ async function isCutShortThenCarriesOn(
   if (lengthFile)
     fs.writeFileSync(lengthFile, cut.lengthMs ?? A_TURN_EVEN_A_REMOTE_ROW_SHOWS_WORKING_MS)
 
-  if (cut.typedWhileTheTurnBeforeWaitsForItsLastWords) {
-    await typeInto(page, tabId, `/write ${A_FILE_THE_TURN_BEFORE_WRITES}\r`)
+  const turnBefore = cut.typedWhileTheTurnBeforeWaitsForItsLastWords
+  if (turnBefore) {
+    await typeInto(page, tabId, `${turnBefore.line}\r`)
     await expect
       .poll(() => terminalText(page, tabId), { timeout: 30_000 })
-      .toContain(`wrote ${A_FILE_THE_TURN_BEFORE_WRITES}`)
+      .toContain(turnBefore.shows)
   }
   await typeInto(page, tabId, `${cut.line}\r`)
   await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
@@ -578,8 +652,8 @@ test.describe(() => {
         env
       }) => {
         nudgesAfter(env)
-        if (cut.typedWhileTheTurnBeforeWaitsForItsLastWords)
-          env.launchEnv.KOLOFT_TURN_TEXT_WAIT_MS = String(A_TURN_WAITS_FOR_ITS_LAST_WORDS_MS)
+        const turnBeforeWaitsMs = cut.typedWhileTheTurnBeforeWaitsForItsLastWords?.waitsMs
+        if (turnBeforeWaitsMs) env.launchEnv.KOLOFT_TURN_TEXT_WAIT_MS = String(turnBeforeWaitsMs)
         if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
         const app = await launchApp(env)
         try {
@@ -1187,6 +1261,25 @@ test.describe(() => {
         await quitAndClose(app)
       }
     })
+
+  // CODEX§17
+  for (const { owner, ownerIsAtIt } of WHERE_THE_OWNER_IS)
+    test(`a codex session cut off while it asked a question of its own, with a koloft session send waiting behind it, takes that message first when Koloft opens it again, nobody typing, and then is handed its question to ask ${owner} again`, async ({
+      env
+    }) => {
+      installAgentFor(env, AGENT_NAME.codex, env.workspaces.a)
+      await takesTheMessageThenIsHandedItsQuestion(env, ownerIsAtIt, {
+        home: env.home,
+        workspace: 'ws-a',
+        launch: async () => {
+          const app = await launchApp(env)
+          const page = await app.firstWindow()
+          await waitBooted(page)
+          return { app, page }
+        },
+        startCodex: (page) => startLocalTab(page, 'codex')
+      })
+    })
 })
 
 test.describe(() => {
@@ -1303,6 +1396,20 @@ test.describe(() => {
       }
     })
   }
+
+  // CODEX§17
+  for (const { owner, ownerIsAtIt } of WHERE_THE_OWNER_IS)
+    test(`a codex session on another machine cut off while it asked a question of its own, with a koloft session send waiting behind it, takes that message first when Koloft opens it again, nobody typing, and then is handed its question to ask ${owner} again`, async ({
+      env
+    }) => {
+      installOnTheMachine(env, 'codex')
+      await takesTheMessageThenIsHandedItsQuestion(env, ownerIsAtIt, {
+        home: machineHome(env),
+        workspace: REMOTE_WS_NAME,
+        launch: () => launchWithRemote(env),
+        startCodex: (page) => startRemoteTab(page, env, 'codex')
+      })
+    })
 
   for (const backend of SESSION_BACKENDS.filter(stillRunsThereAfterKoloftQuits))
     test(`a ${backend} session on another machine still showing the question a nudge had it ask when Koloft reopens is not told to ask again, and still asks it`, async ({
