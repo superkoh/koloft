@@ -34,23 +34,29 @@ export class GitAccountChecks {
     const last = this.lastStarted.get(id)
     if (last !== undefined && Date.now() - last < SAME_ACCOUNT_CHECK_GAP_MS)
       return Promise.resolve()
-    this.lastStarted.set(id, Date.now())
-    const run = this.check(id).finally(() => this.running.delete(id))
+    const started = Date.now()
+    this.lastStarted.set(id, started)
+    const run = this.check(id, started).finally(() => this.running.delete(id))
     this.running.set(id, run)
     return run
   }
 
-  private async check(id: string): Promise<void> {
+  dropAnswerUnderWay(id: string): void {
+    this.running.delete(id)
+    this.lastStarted.delete(id)
+  }
+
+  private async check(id: string, started: number): Promise<void> {
     const a = this.d.accounts().find((x) => x.id === id)
     if (!a) return
     const h = await this.d.health(a)
-    if (h === 'unknown') return
+    if (h === 'unknown' || this.lastStarted.get(id) !== started) return
     this.d.setOffline(id, h === 'offline')
-    if (h !== 'offline') this.setStatus(id, h, a.status)
+    if (h !== 'offline') this.setStatus(id, h)
   }
 
-  private setStatus(id: string, s: AccountStatus, statusWhenAsked: AccountStatus): void {
+  private setStatus(id: string, s: AccountStatus): void {
     const now = this.d.accounts().find((a) => a.id === id)
-    if (now?.status === statusWhenAsked && now.status !== s) this.d.setStatus(id, s)
+    if (now && now.status !== s) this.d.setStatus(id, s)
   }
 }

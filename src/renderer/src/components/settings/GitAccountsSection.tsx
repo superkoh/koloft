@@ -130,6 +130,7 @@ export function GitAccountsSection(): JSX.Element {
   )
   const [machine, setMachine] = useState<string | undefined>()
   const headRef = useRef<HTMLDivElement>(null)
+  const latestSignIn = useRef(0)
   const machines = [
     ...new Set([
       ...remoteHosts.split('\n').filter(Boolean),
@@ -209,8 +210,10 @@ export function GitAccountsSection(): JSX.Element {
       return
     }
     setAdding({ step: 'login', platform, url, progress: { phase: 'checking' }, again })
+    const thisSignIn = ++latestSignIn.current
+    window.api.gitAccounts.loginCancel()
     const r = await window.api.gitAccounts.loginStart(platform, url, machine, again)
-    if (r.ok) return
+    if (r.ok || thisSignIn !== latestSignIn.current) return
     if (r.error === 'machine') {
       const progress = { phase: 'failed' as const, message: r.message }
       setAdding({ step: 'login', platform, url, progress, again })

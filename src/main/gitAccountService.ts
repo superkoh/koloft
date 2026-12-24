@@ -195,6 +195,7 @@ export class GitAccountService {
   private checkingMachine: object | null = null
   private machineSyncs = new Map<string, Promise<boolean>>()
   private offline = new Set<string>()
+  private removing = new Set<string>()
   private found = new Map<string, GitAccountSuggestion>()
   private orgBlocked = new Map<string, { id: string; org: string }>()
   private remotes = new Map<string, RepoRemotes>()
@@ -490,9 +491,13 @@ export class GitAccountService {
 
   private async health(a: GitAccount): Promise<AccountHealth> {
     if (a.platform === 'other') return 'unknown'
-    const token = await this.token(a)
-    if (!token && !a.gcmNamespace) return 'unknown'
+    const { cred, answered } = a.gcmNamespace
+      ? await this.gcm.look(a)
+      : { cred: await this.secret(a), answered: false }
+    const token = cred?.password
+    if (!token && !answered) return 'unknown'
     const me = await identify(apiTargetOf(a), token ?? '')
+    if (this.removing.has(a.id)) return 'unknown'
     if (me.ok) return token ? 'ok' : 'unknown'
     if (me.error === 'failed') return 'unknown'
     return me.error
@@ -659,6 +664,7 @@ export class GitAccountService {
     if (before && !before.gcmNamespace && 'gcmNamespace' in secret)
       void gitTokenDelete(before.host, before.login)
     this.offline.delete(account.id)
+    this.checks.dropAnswerUnderWay(account.id)
     this.changed()
     return account
   }
@@ -853,7 +859,9 @@ export class GitAccountService {
       if (forgot.ok) await this.dropOnMachine(machine, a)
       return forgot
     }
-    if (!(await (a.gcmNamespace ? this.gcm.erase(a) : gitTokenDelete(a.host, a.login))))
+    this.removing.add(a.id)
+    const erase = a.gcmNamespace ? this.gcm.erase(a) : gitTokenDelete(a.host, a.login)
+    if (!(await erase.finally(() => this.removing.delete(a.id))))
       return { ok: false, problem: 'the Keychain did not delete its token' }
     for (const f of [this.keyPath(a.id), `${this.keyPath(a.id)}.pub`]) fs.rmSync(f, { force: true })
     this.publicKeys.delete(a.id)
