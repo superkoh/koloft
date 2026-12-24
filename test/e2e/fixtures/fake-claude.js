@@ -337,6 +337,8 @@ const EVENT_KEY = {
   ask: 'PermissionRequest',
   compacting: 'PreCompact'
 }
+// CC§13
+const envOfAToolHook = () => ({ ...process.env, CLAUDE_CODE_MESSAGING_SOCKET: peerSocket })
 function fireToolHooks(event, payload) {
   for (const group of hooks?.[event] ?? []) {
     if (group.matcher !== '*' && group.matcher !== payload.tool_name) continue
@@ -344,7 +346,8 @@ function fireToolHooks(event, payload) {
       try {
         cp.execSync(hook.command, {
           input: JSON.stringify({ session_id: sessionId, ...payload }),
-          stdio: ['pipe', 'ignore', 'ignore']
+          stdio: ['pipe', 'ignore', 'ignore'],
+          env: envOfAToolHook()
         })
       } catch {}
   }
