@@ -54,8 +54,8 @@ import {
 import { MESSAGE_SOCKET_SHOWS_WITHIN_MS } from './crossSessionMessage'
 import {
   MessagesThatWaited,
-  recordsHere,
-  recordsOnMachine,
+  unreadHere,
+  unreadOnMachine,
   type MessagesThatWaitedDeps
 } from './unreadMessages'
 import {
@@ -436,9 +436,11 @@ export class ClaudeBackend implements SessionBackend {
           ? heldByOneClaudeOnMachineSince(await listingOn(host), sessionId)
           : heldByOneClaudeSince(sessionId)
       },
-      records: (tabId, sessionId) => {
+      unread: (tabId, sessionId, since) => {
         const host = d.tracker.remoteOf(tabId)?.host
-        return host ? recordsOnMachine(d.hosts.machine(host), sessionId) : recordsHere(sessionId)
+        return host
+          ? unreadOnMachine(d.hosts.machine(host), sessionId, since)
+          : unreadHere(sessionId, since)
       },
       noteKoloftSent: (tabId, note) => d.messages.noteKoloftSent(tabId, note),
       sendLine: (tabId, line) => this.sendPeerLine(tabId, line, MESSAGE_SOCKET_SHOWS_WITHIN_MS),

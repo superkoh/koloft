@@ -6244,6 +6244,40 @@ sessions.
     with the same text (`save_quote` writes with `>`); nothing is sent twice (read from
     the code, not run in Koloft). Not run: linux-arm64.
 
+- **What waits in claude's queue is lost when claude stops, and only the transcript tells
+  what it was.** 2026-12-23, CC 2.1.357, darwin-arm64, a throwaway `HOME`, a stand-in
+  Messages API, a python pty, one run of each unless said. Three messages were written to
+  the socket while claude waited for a yes, showed a question, ran a command or was
+  thinking, then claude got SIGHUP or SIGKILL (8 runs), then `--resume`: the resumed
+  model was sent none of the three.
+  - Each message that arrives writes `{"type":"queue-operation","operation":"enqueue",
+    "timestamp":…,"content":"<the whole envelope>"}` 0.10–0.13 s after the write, idle or
+    busy, whole at 60,000 characters too. A SIGHUP right after the write still wrote it;
+    a SIGKILL right after the write (under about 0.1 s) left no trace.
+  - Read when idle: `enqueue`, `dequeue` with no `content`, then the `user` record
+    (`origin.kind: "peer"`) that holds the envelope. Read in the middle of a turn:
+    `remove` with `content` and `reason: "absorbed_mid_turn"`, and an `attachment`
+    record of type `queued_command` whose `prompt` is the envelope. A claude killed while
+    it thinks about a message it read has that record, and the resumed conversation holds it.
+  - A line typed while claude is busy is written and lost the same way, `content` the
+    bare words, `origin.kind: "human"` once read. Up at the input box takes every typed
+    line back and writes `popAll` with its `content`; messages from sessions stay queued.
+    Esc during a turn sends the first message queued at once.
+  - Every turn that ends by itself writes `turn_duration` (§2), and none follows an
+    `enqueue` that a stop cut off. `/clear` typed before the messages takes them into the
+    new conversation; the old file keeps their `enqueue`, then a `turn_duration`.
+  - A `--fork-session` file and a `/fork` copy hold none of the old queue records.
+  - `/resume <id>` typed in a running claude hands over nothing either. Its registry entry
+    (§11) then has the new `sessionId` and `sessionSince`, the time it moved, beside its
+    own older `startedAt`. It also opens a conversation another live claude runs, with a
+    line saying so, and both entries then carry that `sessionId`.
+  - A held message writes no queue record, only a `system` / `informational` line with
+    the start of its words, so one nobody answered cannot be told from one the owner
+    refused.
+
+  Koloft dependents: `src/agents/claude/main/unreadMessages.ts`, which reads what was not
+  read and writes it to the resumed claude's socket.
+
 ## §14 The PermissionRequest hook: answering a dialog from outside
 
 How established: 2026-10-03, CC 2.1.288, interactive claude in a pty with a scratch

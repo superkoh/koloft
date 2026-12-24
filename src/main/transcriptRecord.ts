@@ -66,6 +66,7 @@ export interface TranscriptRecord {
   thinkingDisplay?: string
   origin?: Origin
   turnOrigin?: string
+  promptSource?: string
   message?: {
     id?: string
     model?: string
