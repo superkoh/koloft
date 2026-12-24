@@ -15,7 +15,6 @@ export interface CdpOpsDeps extends Pick<
   RelayDeps,
   | 'sessionForTab'
   | 'anotherLiveKoloftOwns'
-  | 'everyTabIsBack'
   | 'cameThroughAForward'
   | 'addressItWasOpenedFrom'
   | 'pagesThatReachEachOther'
@@ -32,7 +31,6 @@ export class CdpOps {
   constructor(private d: CdpOpsDeps) {
     this.relay = {
       anotherLiveKoloftOwns: d.anotherLiveKoloftOwns,
-      everyTabIsBack: d.everyTabIsBack,
       relayListensOn: d.relayListensOn,
       addressThatOutlivesKoloft: d.addressThatOutlivesKoloft,
       sessionForTab: d.sessionForTab,

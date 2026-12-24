@@ -6,8 +6,6 @@ export const BROWSER_TAB_ENV = [
   'PLAYWRIGHT_MCP_OUTPUT_DIR'
 ] as const
 
-export const ENDPOINT_ALREADY_HAS_A_CLIENT = 'this endpoint already has a client'
-
 export const PLAYWRIGHT_CLI_SESSION_PREFIX = 'koloft-'
 
 export const PLAYWRIGHT_OUTPUT_FOLDER = 'koloft-playwright'

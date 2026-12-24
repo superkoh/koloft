@@ -4,7 +4,7 @@ import path from 'path'
 import { shq } from '@shared/shellQuote'
 import {
   WHAT_PLAYWRIGHT_CLI_IS_ASKED,
-  runPlaywrightCliOnThePagesItHad
+  runPlaywrightCliOnThePageItHad
 } from './playwrightCliReconnect'
 import { shippedNode, unpackedModulePath } from './shippedFiles'
 import { EXEC_MARKER, perInstallHash, pruneDeadInstalls } from './statusline'
@@ -26,10 +26,9 @@ ws://127.0.0.1:*/"\${address_now##*/}") [ -z "$address_now" ] || PLAYWRIGHT_MCP_
 esac
 export NO_UPDATE_NOTIFIER=1
 ${WHAT_PLAYWRIGHT_CLI_IS_ASKED}
-${runPlaywrightCliOnThePagesItHad({
+${runPlaywrightCliOnThePageItHad({
   cli,
   cliCache: '"$HOME/Library/Caches/ms-playwright"',
-  beforeConnecting: ':',
   browserControlIsOn: '[ -n "$address_now" ]'
 })}
 `

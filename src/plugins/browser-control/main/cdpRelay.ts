@@ -6,7 +6,6 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { CdpProtocol, stripDiff, type RelayBackend, type RelayTarget } from './cdpProtocol'
 import { emulateInput, emulatesInput } from './cdpInput'
 import { compositionDone, hiddenFromClients, holdDebugger } from '@plugins/workbench/api'
-import { ENDPOINT_ALREADY_HAS_A_CLIENT } from '@shared/browserTabEnv'
 import { loopbackPortOf, machinePageOf, madeInsideAPage, urlOrNull } from '@shared/browserRoute'
 import { within } from '@core/within'
 import { namesThisMacsServer, reachesThisMacsServer } from '@core/thisMacsServers'
@@ -22,7 +21,6 @@ export interface RelayDeps {
   cameThroughAForward(guestId: number, url: string): boolean
   addressItWasOpenedFrom(guestId: number): string | undefined
   anotherLiveKoloftOwns(tabId: string): boolean
-  everyTabIsBack(): boolean
   pagesThatReachEachOther(guestId: number): number[]
   relayListensOn(port: number | null): void
   addressThatOutlivesKoloft(tabId: string): { port?: number; path: string }
@@ -296,14 +294,12 @@ export function writeRelayEnv(openTabIds: string[]): void {
   try {
     if (!relayEnvFolderSwept) {
       fs.mkdirSync(dir, { recursive: true })
-      if (deps?.everyTabIsBack()) {
-        for (const name of fs.readdirSync(dir)) {
-          // ADR-0004
-          const leftBehind = !openTabIds.includes(name) && !deps.anotherLiveKoloftOwns(name)
-          if (leftBehind) fs.rmSync(path.join(dir, name), { force: true })
-        }
-        relayEnvFolderSwept = true
+      for (const name of fs.readdirSync(dir)) {
+        // ADR-0004
+        const leftBehind = !openTabIds.includes(name) && !deps?.anotherLiveKoloftOwns(name)
+        if (leftBehind) fs.rmSync(path.join(dir, name), { force: true })
       }
+      relayEnvFolderSwept = true
     }
     for (const tabId of [...relayEnvOnDisk.keys()]) {
       if (openTabIds.includes(tabId)) continue
@@ -614,30 +610,16 @@ function refuse(ws: WebSocket, reason: string): void {
 
 const SESSION_BIND_WAIT_MS = 15_000
 
-async function waitForSession(d: RelayDeps, tabId: string): Promise<string | null> {
-  const deadline = Date.now() + SESSION_BIND_WAIT_MS
-  for (;;) {
-    const sessionId = d.sessionForTab(tabId)
-    if (sessionId) return sessionId
-    if (Date.now() > deadline) return null
-    await new Promise((r) => setTimeout(r, 200))
-  }
-}
+const ROUNDS_BEFORE_ASKING_AGAIN = 5
 
-const STRIP_ASKED_AGAIN_EVERY_MS = 1000
-
-async function sessionWhosePagesAreKnown(d: RelayDeps, tabId: string): Promise<string | null> {
+async function waitForSessionAndItsPages(d: RelayDeps, tabId: string): Promise<string | null> {
   const deadline = Date.now() + SESSION_BIND_WAIT_MS
-  let askAt = 0
-  for (;;) {
+  for (let round = 0; ; round++) {
     const sessionId = d.sessionForTab(tabId)
     if (sessionId && snapshots.has(sessionId)) return sessionId
     if (Date.now() > deadline) return null
-    if (sessionId && Date.now() >= askAt) {
-      d.askForStrip(sessionId)
-      askAt = Date.now() + STRIP_ASKED_AGAIN_EVERY_MS
-    }
-    await new Promise((r) => setTimeout(r, 50))
+    if (sessionId && round % ROUNDS_BEFORE_ASKING_AGAIN === 0) d.askForStrip(sessionId)
+    await new Promise((r) => setTimeout(r, 200))
   }
 }
 
@@ -670,13 +652,13 @@ async function onConnection(ws: WebSocket, url: string): Promise<void> {
   }
   ws.on('close', drop)
   ws.on('error', drop)
-  const bound = await waitForSession(d, tabId)
-  const sessionId = bound && (await sessionWhosePagesAreKnown(d, tabId))
+  const sessionId = await waitForSessionAndItsPages(d, tabId)
   if (closed || ws.readyState !== ws.OPEN) return
   if (!enabled) return refuse(ws, 'the Koloft browser endpoint is off')
-  if (!bound) return refuse(ws, 'that tab has no session')
-  if (!sessionId) return refuse(ws, 'the Koloft window did not say which pages this session has')
-  if (clients.has(tabId)) return refuse(ws, ENDPOINT_ALREADY_HAS_A_CLIENT)
+  if (!sessionId && d.sessionForTab(tabId))
+    return refuse(ws, 'the Koloft window did not say which pages this session has')
+  if (!sessionId) return refuse(ws, 'that tab has no session')
+  if (clients.has(tabId)) return refuse(ws, 'this endpoint already has a client')
 
   const client: Client = {
     ws,
