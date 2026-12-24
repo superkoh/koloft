@@ -2237,7 +2237,13 @@ const sessionDeps: SessionVerbDeps = {
         if (!(await closeOrTell(target, tell))) return
       }
     }, CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS),
-  overseer: { is: isButlerNow, target: butlerTarget, folder: butlerFolderNow, ...butlersWords },
+  overseer: {
+    is: isButlerNow,
+    peerName: () => asPeerName(butlerNameNow()),
+    target: butlerTarget,
+    folder: butlerFolderNow,
+    ...butlersWords
+  },
   speaksForTheOwner: butlerSide,
   sidebar: () => workspaceMgr?.rows() ?? [],
   worktrees: async (wsPath) => (await workspaceMgr?.worktrees(wsPath).catch(() => [])) ?? [],
@@ -3315,6 +3321,7 @@ app.whenReady().then(() => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
+    handedOverAgain: (tabId, message) => sessionCommand.handedOverAgain(tabId, message),
     mayNotHaveArrived: (tabId, message, why) =>
       sessionCommand.mayNotHaveArrived(tabId, message, why),
     ptysChanged: () => writeRelayEnv(ptyTabIds()),

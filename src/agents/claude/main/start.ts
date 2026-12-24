@@ -229,6 +229,7 @@ export const start: StartAgent = (koloft) => {
           whenMessagingSocket,
           whenMessagingSocketOnMachine,
           noteKoloftSent: k.noteKoloftSent,
+          handedOverAgain: k.handedOverAgain,
           mayNotHaveArrived: k.mayNotHaveArrived
         }
       })

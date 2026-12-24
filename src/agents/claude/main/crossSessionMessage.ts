@@ -23,17 +23,18 @@ export function messageLine(content: string): string {
 
 export interface KoloftMessage {
   id: string
+  mode: string
   said: string
   content: string
 }
 
 const KOLOFTS_ENVELOPE = new RegExp(
-  `^<cross-session-message from-mode="[a-z]+">\\n([\\s\\S]*)\\n\\(Koloft message ([A-Za-z0-9-]+)\\)\\n${CLOSING_TAG}$`
+  `^<cross-session-message from-mode="([a-z]+)">\\n([\\s\\S]*)\\n\\(Koloft message ([A-Za-z0-9-]+)\\)\\n${CLOSING_TAG}$`
 )
 
 export function koloftMessageIn(content: string): KoloftMessage | undefined {
-  const [, said, id] = KOLOFTS_ENVELOPE.exec(content) ?? []
-  return id === undefined ? undefined : { id, said: said!, content }
+  const [, mode, said, id] = KOLOFTS_ENVELOPE.exec(content) ?? []
+  return id === undefined ? undefined : { id, mode: mode!, said: said!, content }
 }
 
 // CC§11 CC§13

@@ -107,11 +107,13 @@ export async function unreadHere(
 
 export interface MessagesThatWaitedDeps {
   sessionIdOf(tabId: string): string | undefined
-  socketOf(tabId: string): Promise<WriteLine>
+  wouldHold(tabId: string, mode: string): boolean
   heldByOneClaudeSince(tabId: string, sessionId: string): Promise<number | null>
+  socketOf(tabId: string): Promise<WriteLine>
   unread(tabId: string, sessionId: string, itsClaudeTookOverAt: number): Promise<KoloftMessage[]>
   noteKoloftSent(tabId: string, note: SentNote): Promise<void>
   koloftReached(tabId: string): void
+  handedOverAgain(tabId: string, message: string): void
   mayNotHaveArrived(tabId: string, message: string, why: string): void
   couldNotLook(tabId: string, why: string): void
 }
@@ -122,9 +124,12 @@ interface HandingOver {
   toTheClaudeThatTookOverAt?: number
 }
 
+const ITS_PERMISSIONS_CHANGED = 'it runs with other permissions now.'
+
 // CC§13
 export class MessagesThatWaited {
   private readonly byTab = new Map<string, HandingOver>()
+  private readonly toldAsLost = new Set<string>()
 
   constructor(private readonly d: MessagesThatWaitedDeps) {}
 
@@ -155,28 +160,36 @@ export class MessagesThatWaited {
     let unread: KoloftMessage[] | undefined
     try {
       if (!stillThere()) return
-      const socket = await d.socketOf(tabId).catch(errorText)
-      const noSocket = typeof socket === 'string'
-      const since = noSocket ? Infinity : await d.heldByOneClaudeSince(tabId, sessionId)
+      const since = await d.heldByOneClaudeSince(tabId, sessionId)
       if (since === null || since === handing.toTheClaudeThatTookOverAt) return
-      unread = await d.unread(tabId, sessionId, since)
+      const waited = await d.unread(tabId, sessionId, since)
+      unread = waited.filter(({ content }) => !this.toldAsLost.has(content))
       if (!unread.length) return
-      if (noSocket) throw new Error(socket)
+      const write = await d.socketOf(tabId)
       handing.toTheClaudeThatTookOverAt = since
       for (let next = unread[0]; next; next = unread[0]) {
         // ADR-0028
-        if (isKoloftsOwnId(next.id)) await d.noteKoloftSent(tabId, { id: next.id })
-        if (!stillThere()) return
-        d.koloftReached(tabId)
-        await socket(messageLine(next.content))
-        d.koloftReached(tabId)
+        if (d.wouldHold(tabId, next.mode)) this.tellAsLost(tabId, next, ITS_PERMISSIONS_CHANGED)
+        else {
+          if (isKoloftsOwnId(next.id)) await d.noteKoloftSent(tabId, { id: next.id })
+          if (!stillThere()) return
+          d.koloftReached(tabId)
+          await write(messageLine(next.content))
+          d.koloftReached(tabId)
+          d.handedOverAgain(tabId, next.said)
+        }
         unread.shift()
       }
     } catch (error) {
       if (!stillThere()) return
       const why = errorText(error)
       if (!unread) d.couldNotLook(tabId, why)
-      for (const { said } of unread ?? []) d.mayNotHaveArrived(tabId, said, why)
+      for (const message of unread ?? []) this.tellAsLost(tabId, message, why)
     }
+  }
+
+  private tellAsLost(tabId: string, message: KoloftMessage, why: string): void {
+    this.toldAsLost.add(message.content)
+    this.d.mayNotHaveArrived(tabId, message.said, why)
   }
 }

@@ -501,6 +501,7 @@ export interface SessionVerbDeps extends Pick<
 
 export interface Overseer {
   is(tabId: string): boolean
+  peerName(): string
   target(ref: string): Target | undefined
   folder(): string
   says(text: string): string
@@ -1165,6 +1166,7 @@ export function sessionVerb(
   stopWaiting(tabId: string): void
   tabClosed(tabId: string): void
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
+  handedOverAgain(tabId: string, message: string): void
   mayNotHaveArrived(tabId: string, message: string, why: string): void
   startFromInbox(
     spec: StartSessionRequest,
@@ -1553,18 +1555,34 @@ export function sessionVerb(
     }
   }
 
+  const senderOf = (message: string): SessionInfo | undefined => {
+    const id = idOfTheSessionThatSays(message)
+    return id === undefined
+      ? undefined
+      : d.allSessions().find((s) => s.alive && idToReach(s) === id)
+  }
+
+  const handedOverAgain = (tabId: string, message: string): void => {
+    if (message.startsWith(BUTLER_SAYS_OPENING))
+      return repliesOwed.oweSession(tabId, { owner: d.overseer.peerName(), asked: message })
+    const sender = senderOf(message)
+    if (sender) noteMessagedBy(tabId, sender.sessionId)
+  }
+
   const mayNotHaveArrived = (tabId: string, message: string, why: string): void => {
-    const receiver = d.allSessions().find((s) => s.tabId === tabId)
+    const open = d.allSessions().find((s) => s.tabId === tabId)
+    const butler = d.overseer.target(d.overseer.peerName())
+    const receiver = open ? openTarget(open) : d.overseer.is(tabId) ? butler : undefined
     if (!receiver) return
-    const senderId = idOfTheSessionThatSays(message)
-    const saidIt = (s: SessionInfo): boolean =>
-      message.startsWith(BUTLER_SAYS_OPENING) ? d.overseer.is(s.tabId) : idToReach(s) === senderId
-    const sender = d.allSessions().find((s) => s.alive && saidIt(s))
-    if (!sender) return d.undelivered(tabId, openTarget(receiver), why)
+    const sender = senderOf(message)
+    if (!sender) {
+      const tellsTheButler = message.startsWith(BUTLER_SAYS_OPENING) && butler?.tabId
+      return d.undelivered(tellsTheButler || tabId, receiver, why)
+    }
     const start = message.slice(0, MESSAGE_SHOWN_BACK_TO_ITS_SENDER_CHARS)
     void tellFromKoloft(
       sender.tabId,
-      `${receiver.title} was stopped before it read a message you sent it, and Koloft could not hand it over again: ${why} It may not have arrived, so ask ${receiver.title} before you send it again. The message started: ${start}`
+      `${receiver.name} was stopped before it read a message you sent it, and Koloft could not hand it over again: ${why} It may not have arrived, so ask ${receiver.name} before you send it again. The message started: ${start}`
     )
   }
 
@@ -2039,6 +2057,7 @@ export function sessionVerb(
       reportsToStarters.forget(tabId)
     },
     tellFromKoloft,
+    handedOverAgain,
     mayNotHaveArrived,
     startFromInbox
   }

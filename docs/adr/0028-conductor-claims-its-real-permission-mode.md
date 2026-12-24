@@ -78,6 +78,15 @@ Claude loses its queue when it stops (CC§13), so Koloft reads what it had not r
 the transcript and writes the same lines to its socket again, with the class each sender
 claimed the first time. The ids of those lines are noted for the new tab by the same two
 prefixes.
+A line whose class is no longer the session's is not written: Claude would hold it, and a
+held line leaves no record, so one the owner refused would come back at every resume. Its
+sender is told instead.
+**Rejected**: doing the same when Koloft takes back a Claude that ran on. It would finish
+a hand-over cut by Koloft's own end, but it would also put a message lost days ago into a
+session that has long gone on.
+**Rejected**: writing again what another Claude sent with SendMessage. When the receiver
+stops in the usual way, Claude tells the sender to treat it as unsent (CC§13), so the work
+would be done twice.
 **Limit**: Koloft up to v0.86.0 gave words it only passed on `koloft-…` too, so on
 the first opening after an update such words count as Koloft's own. Not trusting those
 ids would flag every real message that waited through the update.

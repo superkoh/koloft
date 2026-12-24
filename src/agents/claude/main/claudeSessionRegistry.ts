@@ -294,8 +294,11 @@ export function claudeShowsAPanelOnMachine(
   )
 }
 
-export function onceOneClaudeHoldsIt(since: () => Promise<number | null>): Promise<number | null> {
-  return readWithin(OLD_CLAUDE_GOES_WITHIN_MS, REGISTRY_IS_READ_AGAIN_AFTER_MS, since)
+export function onceOneClaudeHoldsIt(
+  ms: number,
+  since: () => Promise<number | null>
+): Promise<number | null> {
+  return readWithin(ms, REGISTRY_IS_READ_AGAIN_AFTER_MS, since)
 }
 
 export function heldByOneClaudeOnMachineSince(listing: string, sessionId: string): number | null {

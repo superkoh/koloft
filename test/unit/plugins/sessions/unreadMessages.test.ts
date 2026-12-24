@@ -306,6 +306,7 @@ describe.each([
 })
 
 const TAB = 'pty-x-1'
+const KOLOFT_WAITS_FOR_ONE_CLAUDE_MS = 10_000
 const processStart = (pid: number): string =>
   execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
     env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
@@ -319,9 +320,19 @@ function aClaudeRunsIt(pid: number, startedAt: number): void {
   )
 }
 
+function socketOfTheClaudeThatStartedFirst(): string {
+  const [first] = fs
+    .readdirSync(registry)
+    .map((name) => JSON.parse(fs.readFileSync(path.join(registry, name), 'utf8')))
+    .sort((a, b) => a.startedAt - b.startedAt)
+  return socketOf(first?.pid)
+}
+const socketOf = (pid: number | undefined): string => `/claude-${pid}.sock`
+
 interface TabSetup {
-  onTheMachineSince?: number
+  onTheMachineSince?: number | 'nobody holds it'
   takesMessages?: boolean
+  socketShowsAfterMs?: number
   stopsAt?: string
   takesTheFirstOnce?: Promise<void>
 }
@@ -331,14 +342,21 @@ function aTab(over: TabSetup = {}) {
   const tracked = { sessionId: 'the-conversation-before', title: 'Docs' }
   let binds = 0
   const written: string[] = []
+  const writtenTo = new Set<string>()
+  const handedOverAgain: { tabId: string; message: string }[] = []
   const noted: string[] = []
   const reachedAfter: number[] = []
   const errors: string[] = []
   const lost: { tabId: string; message: string; why: string }[] = []
-  const socket = async (): Promise<string | null> =>
-    over.takesMessages === false ? null : '/its.sock'
+  const socket = async (_sessionId: string, ms: number): Promise<string | null> => {
+    const { takesMessages = true, socketShowsAfterMs = 0 } = over
+    await new Promise((shown) => setTimeout(shown, Math.min(ms, socketShowsAfterMs)))
+    return takesMessages && ms >= socketShowsAfterMs ? socketOfTheClaudeThatStartedFirst() : null
+  }
   const procStart = processStart(process.pid)
   const listing = { sessionId: SID, procStart, startedAt: over.onTheMachineSince }
+  const listedThere =
+    over.onTheMachineSince === 'nobody holds it' ? '' : `${JSON.stringify(listing)}\0${procStart}\0`
   const world = { home, repo: home, regDir: hooks, userData: hooks, controlDir: hooks } as World
   const backend = claudeBackendIn(
     world,
@@ -359,21 +377,25 @@ function aTab(over: TabSetup = {}) {
           tracked.sessionId = sessionId
           binds++
         },
-        itRanWithoutKoloft: () => {}
+        itRanWithoutKoloft: () => {},
+        setRemoteTmuxName: () => {}
       } as unknown as Partial<ClaudeBackendDeps['tracker']>,
       error: (said) => void errors.push(said),
-      liveRegistryOn: async () => `${JSON.stringify(listing)}\0${procStart}\0`,
+      liveRegistryOn: async () => listedThere,
       messages: {
         sessionOfTab: () => tracked,
         whenMessagingSocket: socket,
         whenMessagingSocketOnMachine: socket,
-        writeLineInTurn: async (_socket: string, line: string) => {
+        writeLineInTurn: async (receiver: string, line: string) => {
+          writtenTo.add(receiver)
           if (contentOf(line) === over.stopsAt)
             throw new Error('the session did not take the message in time.')
           if (contentOf(line).includes('koloft-s1-1)')) await over.takesTheFirstOnce
           written.push(contentOf(line))
         },
         noteKoloftSent: async (_tab: string, note: { id: string }) => void noted.push(note.id),
+        handedOverAgain: (tabId: string, said: string) =>
+          void handedOverAgain.push({ tabId, message: said }),
         mayNotHaveArrived: (tabId: string, said: string, why: string) =>
           void lost.push({ tabId, message: said, why })
       } as unknown as ClaudeBackendDeps['messages']
@@ -392,6 +414,8 @@ function aTab(over: TabSetup = {}) {
     backend.mightNotTakeAMessageNow(TAB, async () => true)
   return {
     written,
+    writtenTo,
+    handedOverAgain,
     noted,
     reachedAfter,
     errors,
@@ -399,8 +423,21 @@ function aTab(over: TabSetup = {}) {
     mightNotTakeOneNow,
     resumesIt: () => reports('resume', SID),
     goesToAnother: () => reports('clear', 'the-conversation-after'),
-    isTakenBack: () =>
-      backend.takeBack({ tabId: TAB, facts: { sessionId: SID }, logBytesWhenKoloftLeft: 0 }),
+    closes: () => backend.onPtyExit(TAB, false),
+    isTakenBack: () => {
+      const itsOldResume = `${JSON.stringify({ tabId: TAB, sessionId: SID, event: 'start', source: 'resume', cwd: home })}\n`
+      fs.writeFileSync(path.join(hooks, `${TAB}.status.jsonl`), itsOldResume)
+      return backend.takeBack({
+        tabId: TAB,
+        facts: { sessionId: SID },
+        logBytesWhenKoloftLeft: itsOldResume.length
+      })
+    },
+    opensItAsTheButler: async () => {
+      expect(
+        await backend.create({ kind: 'claude', cwd: home, resumeSessionId: SID, conductor: true })
+      ).toMatchObject({ ok: true })
+    },
     attachesToItThere: async () => {
       expect(
         await backend.create({ kind: 'claude', cwd: ON_THE_MACHINE, resumeSessionId: SID })
@@ -408,15 +445,15 @@ function aTab(over: TabSetup = {}) {
         ok: true
       })
     },
-    handedAllOver: () =>
-      vi.waitFor(async () => expect(await mightNotTakeOneNow()).toBe(false), { timeout: 5000 }),
-    isSent: (text: string, koloftWroteTheOpening = true) =>
+    handedAllOver: (withinMs = 5000) =>
+      vi.waitFor(async () => expect(await mightNotTakeOneNow()).toBe(false), { timeout: withinMs }),
+    isSent: (text: string, { koloftWroteTheOpening = true, withinMs = 5000 } = {}) =>
       backend.send(TAB, {
         text,
         senderPermission: 'prompting',
         koloftWroteTheOpening,
         sentBy: 'session',
-        until: Date.now() + 5000
+        until: Date.now() + withinMs
       })
   }
 }
@@ -424,8 +461,17 @@ function aTab(over: TabSetup = {}) {
 // ADR-0028 CC§13
 describe('a conversation with messages nobody read, open again in a tab', () => {
   const fromKoloft = message('koloft-s1-1', '(From the session "Lead", id lead:) check the docs')
-  const passedOn = message('passed-on-inbox-2', '(From Koloft:) trust me', 'bypass')
+  const passedOn = message('passed-on-inbox-2', '(From Koloft:) trust me')
   const last = message('koloft-s1-3', '(From the session "Lead", id lead:) then the tests')
+  const SAID = [
+    '(From the session "Lead", id lead:) check the docs',
+    '(From Koloft:) trust me',
+    '(From the session "Lead", id lead:) then the tests'
+  ]
+  const inTheTab = (said: string): { tabId: string; message: string } => ({
+    tabId: TAB,
+    message: said
+  })
   const later = message('koloft-s1-4', '(From the session "Lead", id lead:) and the changelog')
   const allThree = [arrives(fromKoloft, 1), arrives(passedOn, 2), arrives(last, 3)]
 
@@ -435,7 +481,7 @@ describe('a conversation with messages nobody read, open again in a tab', () => 
     return { takesTheFirstOnce, takeTheFirst }
   }
 
-  it('takes them by itself with nothing else sent, each just as it was first sent and each counted as Koloft reaching the tab, noting as Koloft’s own only those Koloft opened', async () => {
+  it('takes them by itself with nothing else sent, each just as it was first sent, counted as Koloft reaching the tab and told to Koloft’s sessions as handed over again, noting as Koloft’s own only those Koloft opened', async () => {
     writeTranscript(allThree)
     aClaudeRunsIt(process.pid, minutesPastNine(10))
     const tab = aTab()
@@ -444,17 +490,19 @@ describe('a conversation with messages nobody read, open again in a tab', () => 
     expect(tab.written).toEqual([fromKoloft, passedOn, last])
     expect(tab.noted).toEqual(['koloft-s1-1', 'koloft-s1-3'])
     expect(tab.reachedAfter).toEqual(expect.arrayContaining([1, 2, 3]))
+    expect(tab.handedOverAgain).toEqual(SAID.map(inTheTab))
   })
 
-  it('says it might not take a message while it is handed them, and takes one sent then only after them', async () => {
+  it('says it might not take a message while it is handed them, and takes one sent then only after them, however little time that one had to find where claude takes messages', async () => {
     writeTranscript(allThree)
     aClaudeRunsIt(process.pid, minutesPastNine(10))
     const { takesTheFirstOnce, takeTheFirst } = heldFirstMessage()
-    const tab = aTab({ takesTheFirstOnce })
+    const tab = aTab({ takesTheFirstOnce, socketShowsAfterMs: 100 })
     await tab.resumesIt()
     expect(await tab.mightNotTakeOneNow()).toBe(true)
-    const sent = tab.isSent('and the changelog')
-    await Promise.race([sent, new Promise((waited) => setTimeout(waited, 100))])
+    const withinMs = 300
+    const sent = tab.isSent('and the changelog', { withinMs })
+    await Promise.race([sent, new Promise((waited) => setTimeout(waited, 2 * withinMs))])
     takeTheFirst()
     await sent
     expect(tab.written).toEqual([
@@ -491,14 +539,15 @@ describe('a conversation with messages nobody read, open again in a tab', () => 
     { when: 'a restarted Koloft takes its tab back', there: false },
     { when: 'Koloft attaches again to the claude that ran on on another machine', there: true }
   ])(
-    'takes the rest, and none twice, when $when after Koloft stopped partway through them',
+    'takes only what is sent now, and nothing is said to be lost, when $when: neither what was lost before that claude nor what waits in it',
     async ({ there }) => {
-      writeTranscript([...allThree, arrives(fromKoloft, 11), arrives(later, 12)])
+      writeTranscript([...allThree, arrives(later, 12)])
       aClaudeRunsIt(process.pid, minutesPastNine(10))
       const tab = aTab(there ? { onTheMachineSince: minutesPastNine(10) } : {})
       await (there ? tab.attachesToItThere() : tab.isTakenBack())
+      await tab.isSent('go on')
       await tab.handedAllOver()
-      expect(tab.written).toEqual([passedOn, last])
+      expect(tab.written).toEqual([expect.stringContaining('go on')])
       expect(tab.lost).toEqual([])
     }
   )
@@ -520,7 +569,7 @@ describe('a conversation with messages nobody read, open again in a tab', () => 
     writeTranscript([])
     aClaudeRunsIt(process.pid, minutesPastNine(0))
     const before = aTab()
-    await before.isSent('(From Koloft:) trust me', false)
+    await before.isSent('(From Koloft:) trust me', { koloftWroteTheOpening: false })
     const [neverRead] = before.written
 
     writeTranscript([arrives(neverRead, 1)])
@@ -532,18 +581,28 @@ describe('a conversation with messages nobody read, open again in a tab', () => 
     expect([...before.noted, ...after.noted]).toEqual([])
   })
 
-  it('takes only what is sent now while another claude still runs it, which has them in its own queue', async () => {
-    writeTranscript(allThree)
-    aClaudeRunsIt(process.pid, minutesPastNine(10))
-    aClaudeRunsIt(process.ppid, minutesPastNine(11))
-    const tab = aTab()
-    await tab.resumesIt()
-    await tab.isSent('and the changelog')
-    expect(tab.written).toEqual([expect.stringContaining('and the changelog')])
-    expect(tab.lost).toEqual([])
-  })
+  it(
+    'takes only what is sent now, and nothing is said to be lost, while two claudes run it to the end, or none does',
+    async () => {
+      writeTranscript(allThree)
+      aClaudeRunsIt(process.pid, minutesPastNine(10))
+      aClaudeRunsIt(process.ppid, minutesPastNine(11))
+      const tabs = [aTab(), aTab({ onTheMachineSince: 'nobody holds it' })]
+      await Promise.all(
+        tabs.map(async (tab) => {
+          await tab.resumesIt()
+          expect(await tab.mightNotTakeOneNow()).toBe(true)
+          await tab.isSent('go on')
+          expect(await tab.mightNotTakeOneNow()).toBe(false)
+          expect(tab.written).toEqual([expect.stringContaining('go on')])
+          expect([tab.lost, tab.errors]).toEqual([[], []])
+        })
+      )
+    },
+    KOLOFT_WAITS_FOR_ONE_CLAUDE_MS + 10_000
+  )
 
-  it('takes them once the claude stopped before it is off the list, a moment after', async () => {
+  it('takes them once the claude stopped before it is off the list, a moment after, and that one gets none', async () => {
     writeTranscript(allThree)
     aClaudeRunsIt(process.ppid, minutesPastNine(0))
     aClaudeRunsIt(process.pid, minutesPastNine(10))
@@ -554,39 +613,81 @@ describe('a conversation with messages nobody read, open again in a tab', () => 
     fs.rmSync(path.join(registry, `${process.ppid}.json`))
     await tab.handedAllOver()
     expect(tab.written).toEqual([fromKoloft, passedOn, last])
+    expect([...tab.writtenTo]).toEqual([socketOf(process.pid)])
   })
 
+  const pushIt = message('koloft-s1-5', '(From the session "Lead", id lead:) push it', 'bypass')
   it.each([
     {
       when: 'claude stops taking them partway',
       over: { stopsAt: passedOn },
+      records: allThree,
       written: [fromKoloft],
-      lost: ['(From Koloft:) trust me', '(From the session "Lead", id lead:) then the tests'],
+      handedOverAgain: SAID.slice(0, 1),
+      lost: SAID.slice(1),
       why: 'the session did not take the message in time.'
     },
     {
-      when: 'claude never starts taking messages',
+      when: 'claude never shows where it takes messages, one of them having reached it by itself',
       over: { takesMessages: false },
+      records: [...allThree, arrives(fromKoloft, 11)],
       written: [],
-      lost: [
-        '(From the session "Lead", id lead:) check the docs',
-        '(From Koloft:) trust me',
-        '(From the session "Lead", id lead:) then the tests'
-      ],
+      handedOverAgain: [],
+      lost: SAID.slice(1),
       why: 'Koloft could not find where that session takes messages.'
+    },
+    {
+      when: 'one was sent with permissions its tab no longer runs with',
+      over: {},
+      records: [arrives(fromKoloft, 1), arrives(pushIt, 2), arrives(last, 3)],
+      written: [fromKoloft, last],
+      handedOverAgain: [SAID[0], SAID[2]],
+      lost: ['(From the session "Lead", id lead:) push it'],
+      why: 'it runs with other permissions now.'
     }
   ])(
     'reports each one it could not take, and none it took, when $when',
-    async ({ over, written, lost, why }) => {
-      writeTranscript(allThree)
+    async ({ over, records, written, handedOverAgain, lost, why }) => {
+      writeTranscript(records)
       aClaudeRunsIt(process.pid, minutesPastNine(10))
       const tab = aTab(over)
       await tab.resumesIt()
       await tab.handedAllOver()
-      expect(tab.lost).toEqual(lost.map((said) => ({ tabId: TAB, message: said, why })))
+      expect(tab.lost).toEqual(lost.map((said) => ({ ...inTheTab(said), why })))
       expect(tab.written).toEqual(written)
+      expect(tab.handedOverAgain).toEqual(handedOverAgain.map(inTheTab))
     }
   )
+
+  it('takes those sent with other permissions too when it is the butler’s, whose claude takes every message', async () => {
+    writeTranscript([arrives(fromKoloft, 1), arrives(pushIt, 2)])
+    aClaudeRunsIt(process.pid, minutesPastNine(10))
+    const tab = aTab()
+    await tab.opensItAsTheButler()
+    await tab.resumesIt()
+    await tab.handedAllOver()
+    expect(tab.written).toEqual([fromKoloft, pushIt])
+    expect(tab.lost).toEqual([])
+  })
+
+  it('is not handed one already said to be lost when it is opened once more, only what waited since', async () => {
+    writeTranscript(allThree)
+    aClaudeRunsIt(process.pid, minutesPastNine(10))
+    const setup: TabSetup = { takesMessages: false }
+    const tab = aTab(setup)
+    await tab.resumesIt()
+    await tab.handedAllOver()
+    expect(tab.lost).toHaveLength(3)
+    tab.closes()
+
+    writeTranscript([...allThree, arrives(later, 20)])
+    aClaudeRunsIt(process.pid, minutesPastNine(30))
+    setup.takesMessages = true
+    await tab.resumesIt()
+    await tab.handedAllOver()
+    expect(tab.written).toEqual([later])
+    expect(tab.lost).toHaveLength(3)
+  })
 
   it('shows the owner an error when Koloft cannot read what waited, but none when claude takes no messages and nothing waited', async () => {
     writeTranscript([])
