@@ -4463,6 +4463,9 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   - On an empty queue it is refused, "queue is empty"; while a turn runs or waits for an
     approval, "thread already has an active or pending turn". The approval stayed open,
     and the message ran once it was answered and that turn ended.
+  - `thread/queue/list` answers for a thread that is not loaded, from another app-server
+    on the same `CODEX_HOME` too, with each message's `clientUserMessageId` and `input`
+    (0.179.0, this Mac and Linux).
   - Codex means it: `ext/queue/src/service.rs` (tag `rust-v0.179.0`) does not wake the
     queue of a thread whose `agent_status` is `Interrupted`. The same source has
     `thread/queue/delete {threadId, queuedSubmissionId}`, answered `{deleted}`: false once

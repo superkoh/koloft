@@ -38,8 +38,9 @@ import {
   type CodexEvent,
   type CodexThread
 } from './codexObservation'
+import { wordsKoloftLeftInTheQueue } from './codexMessages'
 import {
-  asError,
+  CodexRefused,
   CodexRpc,
   codexEnvironment,
   createCodexTransport,
@@ -106,6 +107,7 @@ import {
 } from './codexHooks'
 import {
   sentWordsFile,
+  sentWordsLine,
   NOTICE_ENV,
   noticeFile,
   seedHandedOverOwnerWords
@@ -198,6 +200,8 @@ const A_RESUME_WAITS_FOR_THE_NEWEST_MODEL_MS = 5000
 // CODEX§14
 const CODEX_OWN_PROVIDER = 'openai'
 
+// CODEX§17
+const A_TURN_RUNS_FIRST = /active or pending turn/
 const QUEUE_ANSWERS_INSIDE_THE_KOLOFT_WAIT_MS = AGENT_SHIM_WAITS_MS / 2
 const TERMINATE_ANSWER_MS = 10_000
 const MESSAGE_SHOWN_IN_A_NOTICE_CHARS = 120
@@ -452,7 +456,7 @@ interface CodexRun extends StoredRun {
   shim?: OpenShim
   agentTools?: boolean
   serverOptions?: ServerOptions
-  serverRanOn: boolean
+  startsWhatWaited: boolean
 }
 
 interface CodexTabFacts {
@@ -660,10 +664,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       )
       this.listenToItsThread(bound, event.thread.id)
       // CODEX§17
-      if (event.change === 'switch' && !bound.serverRanOn)
+      if (bound.startsWhatWaited)
         bound.transport
           .request('thread/queue/start', { threadId: event.thread.id })
           .catch(() => undefined)
+      bound.startsWhatWaited = false
       if (machine && bound.serverKey)
         void this.machine(machine)
           .run(
@@ -851,7 +856,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       shim: known.shim,
       agentTools: known.agentTools,
       serverOptions: known.serverOptions,
-      serverRanOn: true,
+      startsWhatWaited: false,
       releaseTools: tools.release
     }
     this.runs.set(tabId, run)
@@ -1184,6 +1189,19 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(readConfig)
       .then((read) => record(record(read).config))
       .catch(() => undefined)
+  }
+
+  // CODEX§17
+  private wordsStillWaiting(
+    home: string,
+    machine: string | undefined,
+    threadId: string
+  ): Promise<string[]> {
+    const list = (rpc: CodexRpc): Promise<unknown> => rpc.request('thread/queue/list', { threadId })
+    return (machine ? this.withMachineRpc(machine, list) : this.withRpc(home, list)).then(
+      wordsKoloftLeftInTheQueue,
+      () => []
+    )
   }
 
   private async configAt(home: string, cwd: string): Promise<Record<string, unknown> | undefined> {
@@ -1645,6 +1663,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       machine && opts.resumeSessionId
         ? await this.serverStillRunning(machine, this.nativeId(opts.resumeSessionId), tabId)
         : tabId
+    const opensAgain = !!opts.resumeSessionId && serverKey === tabId
+    const sentWords = opensAgain
+      ? await this.wordsStillWaiting(home, machine, this.nativeId(opts.resumeSessionId!))
+      : []
     this.assertStarting()
     let bound: CodexRun | undefined
     const observe = this.observing(() => bound, machine)
@@ -1669,6 +1691,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (said && opts.ownerWords) seedHandedOverOwnerWords(said, opts.ownerWords)
     if (!machine && standing && this.deps.hookRegDir)
       writeStandingFiles(this.deps.hookRegDir, tabId, standing)
+    // ADR-0028
+    if (!machine && sentWords.length && this.deps.hookRegDir)
+      fs.writeFileSync(
+        sentWordsFile(this.deps.hookRegDir, tabId),
+        sentWords.map(sentWordsLine).join('')
+      )
     const shellWrote = this.shellWroteFile(serverKey, machine)
     if (shellWrote) fs.rmSync(shellWrote, { force: true })
     const observer = this.observerOf(observe, shellWrote, machine, () => bound)
@@ -1790,6 +1818,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 config: serverConfig,
                 hookTrust: hookTrust.map((h) => ({ key: h.key, hash: h.currentHash })),
                 ownerWords: opts.ownerWords,
+                sentWords,
                 standing,
                 agentTools: !!agent,
                 docsSkill: this.deps.docsWritingOn(),
@@ -1844,7 +1873,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         shim: openShim?.shim,
         agentTools: !!agent,
         serverOptions,
-        serverRanOn: serverKey !== tabId,
+        startsWhatWaited: opensAgain,
         releaseTools: openShim?.release ?? ((): void => {})
       }
       bound = run
@@ -2061,14 +2090,18 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         clientUserMessageId: clientId,
         input: [{ type: 'text', text, text_elements: [] }]
       })
-      const refusal = await ask('thread/queue/start').then(() => undefined, asError)
-      if (!refusal) return
-      const { thread } = await ask('thread/read')
-      if (record(record(thread).status).type === 'active') return
-      const { deleted } = await ask('thread/queue/delete', {
+      const refusal: unknown = await ask('thread/queue/start').then(
+        () => undefined,
+        (error) => error
+      )
+      if (!(refusal instanceof CodexRefused) || A_TURN_RUNS_FIRST.test(refusal.message)) return
+      const alreadyTaken = await ask('thread/queue/delete', {
         queuedSubmissionId: record(queuedSubmission).id
-      })
-      if (deleted === true) throw refusal
+      }).then(
+        ({ deleted }) => deleted === false,
+        () => false
+      )
+      if (!alreadyTaken) throw refusal
     } catch (error) {
       run.observer.queueRefused(clientId)
       throw error

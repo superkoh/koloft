@@ -66,6 +66,12 @@ machine Koloft writes the id or the words into that machine's hook folder over s
 it hands the message over, which the remote Claude and Codex hooks read. When that
 note cannot be written the message is not sent and its sender is told, rather than sent
 and flagged as forged.
+A message can still wait in Codex's queue when its tab ends, and the words file ends with
+the tab. So before Koloft opens that session again it reads the queue and notes the words
+for the new tab. It knows its own by the id it queued them with: `koloft-…`, while words
+it only passed on get `passed-on-…` and are not noted (`codex queue` has no option for an
+id). They are noted before Codex starts, not once the session is open: a queue that is
+not held runs its first message as soon as the thread is resumed (CODEX§17).
 The two files keep the names they had when only `[Discord]` was checked: a remote tab
 that outlived a Koloft upgrade still runs the hook of the machine package it started
 with, which reads those names.
