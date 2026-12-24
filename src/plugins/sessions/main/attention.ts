@@ -162,8 +162,8 @@ export class AttentionTracker {
     subject: AttentionSubject = {},
     failedError?: string
   ): void {
-    if (this.asksAgainOnceOpened(tabId)) return
     if (next === 'working') this.heardOfTheTurn.delete(tabId)
+    if (this.asksAgainOnceOpened(tabId)) return
     const cur = this.pending.get(tabId)
     if (cur?.kind === 'approval') return
     if (next === 'working') {
