@@ -39,7 +39,7 @@ export class RecordsByDayAndModel {
   constructor(private readonly priceOf: PriceList) {}
 
   add(sessionId: string, day: string, model: string, call: TokenCounts): void {
-    const pricing = this.priceOf(model)
+    const pricing = this.priceOf(model, day)
     const surchargeUsd = pricing ? longContextSurchargeUsd(pricing, call) : 0
     const key = sessionId + '\n' + day + '\n' + model
     const rec = this.byKey.get(key)

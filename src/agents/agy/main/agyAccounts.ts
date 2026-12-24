@@ -511,6 +511,27 @@ export function mergedAgyHooks(
   return { ...rest, [KOLOFT_HOOK_ENTRY]: koloft }
 }
 
+// AGY§42
+export const AGENT_WITH_NO_TOOLS = 'koloft-no-tools'
+
+// AGY§42
+const AGENT_WITH_NO_TOOLS_FILE = `---
+name: ${AGENT_WITH_NO_TOOLS}
+description: Answers from the message alone
+excludeDefaultComponents: true
+tools: []
+---
+# Answer
+Answer from the message alone.
+`
+
+// AGY§42
+function writeTheAgentWithNoTools(dir: string): void {
+  const folder = path.join(dir, 'config', 'agents', AGENT_WITH_NO_TOOLS)
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
+  fs.writeFileSync(path.join(folder, 'agent.md'), AGENT_WITH_NO_TOOLS_FILE)
+}
+
 // AGY§6 AGY§8 AGY§20
 export function oneShotAgyHome(
   home: string,
@@ -529,6 +550,7 @@ export function oneShotAgyHome(
       fs.writeFileSync(copy, before, { mode: 0o600 })
     }
     if (apiKey) writeAgyJson(settingsFile(dir), { modelProvider: 'gemini' })
+    writeTheAgentWithNoTools(dir)
   } catch (err) {
     endAgyOneShots(dir)
     throw err
@@ -596,16 +618,13 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     usageViews,
     viewKey
   } = deps
-  const agyPicker = new HomeAccountPicker('agy-home', savedHomeUsageOf)
+  const agyPicker = new HomeAccountPicker('agy-home', savedHomeUsageOf, agyHomeFor)
   const agyProbedAt = new Map<string, number>()
-  const preparedAgyHomes = new Set<string>()
 
   // AGY§4
   function agyHomeFor(name: string): string {
     const home = agyHomeOf(app.getPath('userData'), name)
-    if (preparedAgyHomes.has(home)) return home
     prepareAgyHome(home, ownersGemini())
-    preparedAgyHomes.add(home)
     return home
   }
 
@@ -629,7 +648,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
       ? agyPicker.peek(views, counts, withIt)
       : agyPicker.pick(
           views,
-          sessionAccounts?.of('agy', resumeSessionId),
+          sessionAccounts?.of('agy', resumeSessionId)?.name,
           agySessions?.launchedSessions(),
           counts,
           withIt

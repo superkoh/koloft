@@ -11,6 +11,8 @@ import type {
   ScreenSize,
   TerminalProcessTitle,
   SpawnedTab,
+  ShellTabBack,
+  QuitQuestion,
   UsageRead,
   MachineState,
   AccountView,
@@ -28,7 +30,7 @@ import type {
   ConnectorsSnapshot,
   WriteAskView
 } from '@core/connector'
-import type { LaunchNotice } from '@shared/pickAgain'
+import type { Notice } from '@shared/pickAgain'
 import { CH } from '@shared/ipcChannels'
 import type { PreloadIpc } from '@core/ipc'
 import { pluginBridges, type KoloftApi } from '@plugins/bridges'
@@ -57,13 +59,14 @@ const api: KoloftApi = {
   home: ipcRenderer.sendSync(CH.app.home) as string,
   app: {
     onQuitRequested: (cb) => {
-      const handler = (): void => cb()
+      const handler = (_e: unknown, question?: QuitQuestion): void => cb(question)
       ipcRenderer.on(CH.app.quitRequested, handler)
       return () => ipcRenderer.removeListener(CH.app.quitRequested, handler)
     },
-    approveQuit: () => ipcRenderer.send(CH.app.quitApproved),
+    approveQuit: (sessionsRunOn) => ipcRenderer.send(CH.app.quitApproved, sessionsRunOn),
     holdQuit: () => ipcRenderer.send(CH.app.quitHeld),
-    declineQuit: () => ipcRenderer.send(CH.app.quitDeclined)
+    declineQuit: () => ipcRenderer.send(CH.app.quitDeclined),
+    openLoginItems: () => ipcRenderer.send(CH.app.openLoginItems)
   },
   terminal: {
     create: (opts: CreateTabOptions) => ipcRenderer.invoke(CH.terminal.create, opts),
@@ -97,6 +100,11 @@ const api: KoloftApi = {
       const handler = (_e: unknown, t: SpawnedTab): void => cb(t)
       ipcRenderer.on(CH.terminal.spawned, handler)
       return () => ipcRenderer.removeListener(CH.terminal.spawned, handler)
+    },
+    onShellBack: (cb) => {
+      const handler = (_e: unknown, shell: ShellTabBack): void => cb(shell)
+      ipcRenderer.on(CH.terminal.shellBack, handler)
+      return () => ipcRenderer.removeListener(CH.terminal.shellBack, handler)
     },
     onScreenRequest: (cb) => {
       const handler = (_e: unknown, r: ScreenRequest): void => cb(r)
@@ -132,7 +140,7 @@ const api: KoloftApi = {
       return () => ipcRenderer.removeListener(CH.toast.show, handler)
     },
     onNotice: (cb) => {
-      const handler = (_e: unknown, notice: LaunchNotice): void => cb(notice)
+      const handler = (_e: unknown, notice: Notice): void => cb(notice)
       ipcRenderer.on(CH.toast.notice, handler)
       return () => ipcRenderer.removeListener(CH.toast.notice, handler)
     }
@@ -412,6 +420,10 @@ const api: KoloftApi = {
       ipcRenderer.invoke(CH.connectors.setBinding, workspace, connectorId, accountId),
     workspaceBindings: (workspace) =>
       ipcRenderer.invoke(CH.connectors.workspaceBindings, workspace),
+    setInbox: (accountId, setting) =>
+      ipcRenderer.invoke(CH.connectors.setInbox, accountId, setting),
+    setInboxEveryMin: (connectorId, everyMin) =>
+      ipcRenderer.invoke(CH.connectors.setInboxEveryMin, connectorId, everyMin),
     startSetup: (input) => ipcRenderer.invoke(CH.connectors.startSetup, input),
     submitSecret: (input) => ipcRenderer.invoke(CH.connectors.submitSecret, input),
     listSetupSessions: () => ipcRenderer.invoke(CH.connectors.listSetupSessions),

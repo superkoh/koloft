@@ -15,6 +15,7 @@ import {
   NoticeShown
 } from '../../src/renderer/src/store'
 import type { LaunchNotice, SettingToOpen } from '@shared/pickAgain'
+import { openerLabel } from '@shared/pickAgain'
 import {
   allEditTabs,
   beginEdit,
@@ -804,6 +805,17 @@ describe('store: a start refused for its model shows a notice that stays, with a
     expect(useStore.getState().toast).toBeNull()
     useStore.getState().showToast('Folder is gone')
     expect(useStore.getState().toast).toBe('Folder is gone')
+  })
+
+  it('about what macOS stopped, its button names System Settings, opens the page there, not a page of Koloft’s, and closes the notice', () => {
+    const openLoginItems = vi.fn()
+    ;(globalThis as { window?: unknown }).window = { api: { app: { openLoginItems } } }
+    const opens = { at: 'login-items' } as const
+    useStore.getState().showNotice({ text: 'x', opens })
+    expect(openerLabel(opens)).toBe('Open System Settings')
+    useStore.getState().openModelSetting(opens)
+    expect(openLoginItems).toHaveBeenCalledTimes(1)
+    expect(useStore.getState()).toMatchObject({ notice: null, settingsOpen: false })
   })
 
   it('Pick again closes the notice and opens the layer that set the model', () => {

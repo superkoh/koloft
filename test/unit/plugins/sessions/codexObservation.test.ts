@@ -10,6 +10,7 @@ import {
 import { TurnsLeftRunning } from '../../../../src/agents/codex/main/turnsLeftRunning'
 import { SessionRuntime, turnOf, type StatusEdge } from '../../../../src/core/agent/sessionRuntime'
 import { AttentionTracker } from '../../../../src/plugins/sessions/main/attention'
+import { filesToldToASessionThatWroteThemAll } from '../../helpers/toldToAnotherSession'
 import { PLAN_READY, type AttentionKind, type BackgroundItem } from '../../../../src/shared/types'
 
 const A = '11111111-1111-4111-8111-111111111111'
@@ -1256,31 +1257,24 @@ describe('CodexObservation', () => {
     expect(f.files()?.files.map((file) => file.src)).toEqual(['/repo/b.txt'])
   })
 
-  it('lists the files of a resumed session from the old turns in the resume reply, as history rather than live writes', () => {
+  const added = (file: string) =>
+    patch('completed', [{ path: file, kind: { type: 'add' }, diff: 'x\n' }])
+  const resumedAfter = (...items: object[]) => {
     const f = fixture()
+    const turns = [{ id: 'old-turn', status: 'completed', items }]
     f.observer.receive('client', { id: 1, method: 'thread/resume', params: {} })
-    f.observer.receive('server', {
-      id: 1,
-      result: {
-        thread: {
-          ...thread(),
-          turns: [
-            {
-              id: 'old-turn',
-              status: 'completed',
-              items: [
-                { type: 'userMessage', id: 'u' },
-                patch('completed', [{ path: '/repo/old.txt', kind: { type: 'add' }, diff: 'x\n' }])
-                  .item,
-                command('cat docs/a.md', [
-                  { type: 'read', command: 'cat docs/a.md', name: 'a.md', path: '/repo/docs/a.md' }
-                ]).item
-              ]
-            }
-          ]
-        }
-      }
-    })
+    f.observer.receive('server', { id: 1, result: { thread: { ...thread(), turns } } })
+    return f
+  }
+
+  it('lists the files of a resumed session from the old turns in the resume reply, as history rather than live writes', () => {
+    const f = resumedAfter(
+      { type: 'userMessage', id: 'u' },
+      added('/repo/old.txt').item,
+      command('cat docs/a.md', [
+        { type: 'read', command: 'cat docs/a.md', name: 'a.md', path: '/repo/docs/a.md' }
+      ]).item
+    )
     expect(f.files()).toEqual({
       type: 'files-changed',
       files: [
@@ -1289,7 +1283,8 @@ describe('CodexObservation', () => {
           label: 'old.txt',
           access: 'wrote',
           added: 1,
-          wroteAt: expect.any(Number)
+          wroteAt: expect.any(Number),
+          onlyInHistory: true
         },
         { src: '/repo/docs/a.md', label: 'a.md', access: 'read' }
       ],
@@ -1297,6 +1292,16 @@ describe('CodexObservation', () => {
       lastWritten: '/repo/old.txt',
       liveWrites: 0
     })
+  })
+
+  it('another open session is told only of what a resumed session writes now, a file from its old turns written again included, not of the rest of its old files', async () => {
+    const f = resumedAfter(added('/repo/old.txt').item, added('/repo/again.txt').item)
+    f.server('item/completed', added('/repo/again.txt'))
+    f.server('item/completed', added('/repo/new.txt'))
+    expect(await filesToldToASessionThatWroteThemAll('/repo', f.files()!)).toEqual([
+      'again.txt',
+      'new.txt'
+    ])
   })
 
   it('turns an open command Codex ran into an open request, but only one with a single target, like the open shim', () => {

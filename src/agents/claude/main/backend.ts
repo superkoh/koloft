@@ -37,6 +37,7 @@ import type {
   SessionBackend,
   SessionMessages,
   TabExit,
+  TabTakenBack,
   WorktreeExitWatch
 } from '@core/agent/sessionBackends'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '@core/agent/leavesTheMachine'
@@ -98,7 +99,13 @@ import {
   TO_SESSION_FIELD
 } from './claudeHooks'
 import { SHELL_WROTE_EVENT } from '@agents/kit/main/hookScriptParts'
-import { quotedPrompt, STATUS_LOG_SUFFIX, statusLogOf } from '../../../main/hookFiles'
+import {
+  LEVEL_CHANGED_EVENT,
+  quotedPrompt,
+  STATUS_LOG_SUFFIX,
+  statusLogOf
+} from '../../../main/hookFiles'
+import type { RestsWhen } from '../../../main/terminals/wire'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { listAccounts } from '../../../main/accounts'
 import { SESSION_ID_RE } from './claudeArgs'
@@ -154,16 +161,15 @@ import type {
 import type { ToolCall } from '@core/moment'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../../main/jsonDrops'
 import {
-  copyWorktreeIncludes,
-  dropAHalfMadeWorktree,
   isAHalfMadeWorktree,
-  refillAHalfMadeWorktree,
+  makeOrRefillWorktree,
   type ScriptRunner
 } from '../../../main/sessionWorktrees'
 import { GIT_REF_RE } from '../../../main/gitSteps'
 import {
   dirExistsSync,
   gitProbes,
+  MachineOutOfReach,
   occupantName,
   planResume,
   rebuildsTheWorktree,
@@ -290,29 +296,19 @@ export async function rebuildWorktree(
     branch: string
     baseRef: string
   },
-  host: Host,
   machine: ScriptRunner | undefined
 ): Promise<boolean> {
   const root = worktreeHomeRoot(spec.worktreePath)
   if (!root) return false
-  const at = host.keyed(root)
-  const branchLives =
-    (await host.gitOut(at, ['rev-parse', '--verify', 'refs/heads/' + spec.branch])) !== null
-  const checkedOutAt = branchLives ? [spec.branch] : ['-b', spec.branch, spec.baseRef]
-  if (await isAHalfMadeWorktree(spec.worktreePath, machine)) {
-    if (!(await refillAHalfMadeWorktree(root, spec.worktreePath, checkedOutAt, machine)))
-      return false
-  } else {
-    // PLATFORM§30
-    await host.gitRun(at, ['worktree', 'remove', spec.worktreePath])
-    const added = await host.gitRun(at, ['worktree', 'add', spec.worktreePath, ...checkedOutAt])
-    if (added.code !== 0) {
-      await dropAHalfMadeWorktree(spec.worktreePath, added.stderr, machine)
-      return false
-    }
-  }
-  await copyWorktreeIncludes(root, spec.worktreePath, machine)
-  return true
+  return makeOrRefillWorktree(
+    root,
+    spec.worktreePath,
+    { branch: spec.branch, base: spec.baseRef, rebuild: true },
+    machine
+  ).then(
+    () => true,
+    () => false
+  )
 }
 
 interface RemoteExitDrop {
@@ -349,6 +345,34 @@ async function remoteExitOnDisk(
   return undefined
 }
 
+interface LaunchedIn {
+  cwd: string
+  worktree?: string
+}
+
+interface ClaudeTabFacts {
+  shimRegistration?: string
+  sessionId?: string
+  transcript?: string
+  cwd?: string
+  workspace?: string
+  account?: Pick<AccountMeta, 'name' | 'kind'>
+  ownPick?: OwnPick
+  pickedSkipFlag: boolean
+  launchedBypassing: boolean
+  launchedIn?: LaunchedIn
+}
+
+const EVENT_OF_A_STATUS_LINE = '^\\{"tabId":"[^"]*","event":'
+const WAITS_FOR_THE_NEXT_PROMPT = '"message":"[^"]*waiting for your input'
+
+// ADR-0062 CC§8
+const restsWhen = (statusLog: string): RestsWhen => ({
+  log: statusLog,
+  saysItsState: `${EVENT_OF_A_STATUS_LINE}(?:"(?:start|prompt|stop|stop-failed|ask|compacting|compacted)"|"notify"(?!.*${WAITS_FOR_THE_NEXT_PROMPT}))`,
+  isAtRest: `${EVENT_OF_A_STATUS_LINE}"(?:start|stop|stop-failed)"(?!.*"bgl":"[^"])(?!.*"crons":\\[[^\\]])`
+})
+
 export class ClaudeBackend implements SessionBackend {
   readonly id = 'claude'
   readonly worktreeRecords = KEEPS_NO_WORKTREE_RECORDS
@@ -362,6 +386,8 @@ export class ClaudeBackend implements SessionBackend {
   private statusLogWriters = new Map<string, Pick<StatusLine, 'tabId' | 'tmux'>>()
   private statusLogCaughtUpFor = new Map<string, string>()
   private statusLogSizeWhenItsTabAttached = new Map<string, number>()
+  private statusLogSizeWhenKoloftLeft = new Map<string, number>()
+  private shimRegistrationOf = new Map<string, string>()
   private mirrorsAwaitingTheirFirstPull = new Set<string>()
   private watchedHookMirrors = hookMirrorWatches(
     () => this.d.userData(),
@@ -370,9 +396,11 @@ export class ClaudeBackend implements SessionBackend {
   )
   private drainMirroredStatusLogs = new Map<string, () => void>()
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
+  private planning?: string
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
-  private startingIn = new Set<{ folder: string; tabId?: string }>()
+  private launchedIn = new Map<string, LaunchedIn>()
+  private startingIn = new Set<{ folder: string; resumes?: string; tabId?: string }>()
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
   private readonly launchedInWorkspace = new Map<string, string>()
@@ -545,6 +573,10 @@ export class ClaudeBackend implements SessionBackend {
     this.launchedInWorkspace.delete(tabId)
   }
 
+  leftSomeRunningWithNoTab(): boolean {
+    return false
+  }
+
   quitWaitsForIt(): boolean {
     return this.liveRemoteTabsWithNoTranscriptHere().length > 0
   }
@@ -622,6 +654,56 @@ export class ClaudeBackend implements SessionBackend {
     return !this.d.machines.alive(host).has(sessionId)
   }
 
+  // ADR-0062
+  async takeBack({ tabId, facts, logBytesWhenKoloftLeft }: TabTakenBack): Promise<void> {
+    const { tracker, pty } = this.d
+    const known = facts as ClaudeTabFacts
+    if (known.shimRegistration) this.shimRegistrationOf.set(tabId, known.shimRegistration)
+    if (known.pickedSkipFlag) this.pickedSkipFlag.add(tabId)
+    if (known.launchedBypassing) this.launchedBypassing.add(tabId)
+    if (known.workspace) this.launchedInWorkspace.set(tabId, known.workspace)
+    if (known.account) tracker.setPickedAccount(tabId, known.account.name, known.account.kind)
+    tracker.setOwnPick(tabId, known.ownPick ?? {})
+    if (known.launchedIn) {
+      this.launchedIn.set(tabId, known.launchedIn)
+      this.d.store()?.launchStarted(tabId, known.launchedIn.cwd, known.launchedIn.worktree)
+    }
+    const cwd = known.cwd ?? pty.get(tabId)!.cwd
+    tracker.track(tabId, cwd)
+    tracker.itRanWithoutKoloft(tabId)
+    if (known.sessionId) {
+      tracker.bindSession(tabId, known.transcript ?? '', known.sessionId, cwd)
+      this.d.store()?.onSessionBound(known.sessionId)
+      this.emit(tabId, { type: 'bound', key: known.sessionId })
+    }
+    const statusLog = statusLogOf(this.hookRegDir, tabId)
+    this.statusLogSizeWhenKoloftLeft.set(statusLog, logBytesWhenKoloftLeft)
+    await this.drainStatusLog(statusLog)
+    this.asks.takeBack(tabId)
+  }
+
+  noteFactsForTheNextKoloft(): void {
+    for (const tab of this.d.pty.list())
+      if (tab.kind === 'claude' && tab.outlivesKoloft)
+        this.d.pty.noteAgentFacts(tab.id, this.factsOf(tab.id))
+  }
+
+  private factsOf(tabId: string): ClaudeTabFacts {
+    const info = this.d.tracker.infoOf(tabId)
+    return {
+      sessionId: info?.sessionId || undefined,
+      transcript: info?.jsonlPath ?? undefined,
+      cwd: info?.cwd,
+      shimRegistration: this.shimRegistrationOf.get(tabId),
+      workspace: this.launchedInWorkspace.get(tabId),
+      account: this.accountItPicked(tabId),
+      ownPick: info?.ownPick,
+      pickedSkipFlag: this.pickedSkipFlag.has(tabId),
+      launchedBypassing: this.launchedBypassing.has(tabId),
+      launchedIn: this.launchedIn.get(tabId)
+    }
+  }
+
   hasTab(tabId: string): boolean {
     return (
       this.d.pty.get(tabId)?.kind === 'claude' ||
@@ -652,26 +734,37 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   private startingOccupantOf(dir: string): string | null {
-    for (const { folder } of this.startingIn) if (folder === dir) return A_STARTING_SESSION
+    for (const { folder, resumes } of this.startingIn)
+      if (folder === dir && (!resumes || resumes !== this.planning)) return A_STARTING_SESSION
     return null
   }
 
-  private async inFolder(
+  private occupantBesides(sessionId: string, dir: string): string | null {
+    this.planning = sessionId
+    try {
+      return this.d.resumeProbes.occupantOf(dir)
+    } finally {
+      this.planning = undefined
+    }
+  }
+
+  private async inFolder<T extends CreateTabResult | SessionResumeResult>(
     at: string,
-    start: () => Promise<CreateTabResult>
-  ): Promise<CreateTabResult> {
+    start: () => Promise<T>,
+    resumes?: string
+  ): Promise<T> {
     const tree = worktreeFolderAround(barePath(at))
     if (!tree) return start()
     const folder = isRemoteKey(at)
       ? this.d.hosts.of(at).keyed(tree)
       : realThroughItsParent(path.resolve(tree))
-    const place: { folder: string; tabId?: string } = { folder }
+    const place: { folder: string; resumes?: string; tabId?: string } = { folder, resumes }
     this.startingIn.add(place)
-    let made: CreateTabResult | undefined
+    let made: T | undefined
     try {
       return (made = await start())
     } finally {
-      if (made?.ok && !this.d.tracker.infoOf(made.id)) place.tabId = made.id
+      if (made?.ok && !this.sessionIdOf(made.id)) place.tabId = made.id
       else this.startingIn.delete(place)
     }
   }
@@ -894,8 +987,9 @@ export class ClaudeBackend implements SessionBackend {
     if (!this.d.pty.get(obj.tabId)) return
     if (!registeredByTabRoot(obj.pid, this.d.pty.pidOf(obj.tabId))) return
     const cwd = obj.cwd && obj.cwd.length ? obj.cwd : os.homedir()
+    if (this.shimRegistrationOf.get(obj.tabId) === obj.regId) return
+    this.shimRegistrationOf.set(obj.tabId, obj.regId)
     this.d.tracker.track(obj.tabId, cwd)
-    this.noLongerStarting(obj.tabId)
     void this.drainStatusLog(statusLogOf(this.hookRegDir, obj.tabId))
   }
 
@@ -910,6 +1004,8 @@ export class ClaudeBackend implements SessionBackend {
     this.noLongerStarting(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
+    this.launchedIn.delete(tabId)
+    this.shimRegistrationOf.delete(tabId)
     this.heldBeforeStartup.delete(tabId)
     const remote = this.d.tracker.remoteOf(tabId)
     const sid = this.sessionIdOf(tabId)
@@ -1077,12 +1173,13 @@ export class ClaudeBackend implements SessionBackend {
     this.statusLogWriters.delete(full)
     this.statusLogCaughtUpFor.delete(full)
     this.statusLogSizeWhenItsTabAttached.delete(full)
+    this.statusLogSizeWhenKoloftLeft.delete(full)
   }
 
   private beforeItsShimRegistration(statusLog: string): boolean {
     if (path.dirname(statusLog) !== this.hookRegDir) return false
     const tabId = path.basename(statusLog, STATUS_LOG_SUFFIX)
-    return !!this.d.pty.get(tabId) && !this.d.tracker.infoOf(tabId)
+    return !this.d.pty.get(tabId) || !this.d.tracker.infoOf(tabId)
   }
 
   private async drainStatusLog(full: string): Promise<void> {
@@ -1186,7 +1283,9 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   private sizeBeforeThisRunNotCaughtUpYet(full: string): number {
-    if (path.dirname(full) === this.hookRegDir || this.statusLogCaughtUpFor.has(full)) return 0
+    if (this.statusLogCaughtUpFor.has(full)) return 0
+    if (path.dirname(full) === this.hookRegDir)
+      return this.statusLogSizeWhenKoloftLeft.get(full) ?? 0
     return this.d.machines.sizeInTheMirrorBeforeThisRun(full)
   }
 
@@ -1199,7 +1298,7 @@ export class ClaudeBackend implements SessionBackend {
     const others: StatusLine[] = []
     for (const report of reports) {
       const tab = this.liveTabFor(report)
-      if (!tab || tab === report.tabId) {
+      if (!tab || (tab === report.tabId && !this.statusLogSizeWhenKoloftLeft.has(full))) {
         others.push(report)
         continue
       }
@@ -1269,6 +1368,8 @@ export class ClaudeBackend implements SessionBackend {
       ask?: unknown
       trigger?: string
       wrote?: unknown
+      level?: unknown
+      at?: unknown
     }
     obj.tabId = this.liveTabFor(obj)
     if (!obj.tabId || !this.d.pty.get(obj.tabId)?.alive) return
@@ -1290,6 +1391,7 @@ export class ClaudeBackend implements SessionBackend {
       if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
       if (obj.event === SHELL_WROTE_EVENT)
         return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
+      if (obj.event === LEVEL_CHANGED_EVENT) return this.d.tracker.noteLevelChanged(obj.tabId, obj)
     }
     if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
@@ -1497,6 +1599,7 @@ export class ClaudeBackend implements SessionBackend {
     )
     this.d.pty.clearResumeIntent(obj.tabId)
     const nextId = this.sessionIdOf(obj.tabId)
+    if (nextId) this.noLongerStarting(obj.tabId)
     if (prevId && nextId && nextId !== prevId) {
       if (obj.source === 'startup') this.heldBeforeStartup.set(obj.tabId, prevId)
       else this.heldBeforeStartup.delete(obj.tabId)
@@ -1573,6 +1676,17 @@ export class ClaudeBackend implements SessionBackend {
       return { ok: false, code: 'invalid-args' }
     }
     const home = hostOf(asked) === 'ssh' ? asked : this.homeOf(sid)
+    // CC§3
+    const bound = req.mode === 'renamed' ? undefined : this.d.store()?.findRow(sid)?.worktreeState
+    const goesInto = this.d.hosts.of(home ?? asked).keyed(bound?.worktreePath ?? asked)
+    return this.inFolder(goesInto, () => this.resumeHoldingItsFolder(req, home), sid)
+  }
+
+  private async resumeHoldingItsFolder(
+    req: SessionResumeRequest,
+    home: string | undefined
+  ): Promise<SessionResumeResult> {
+    const { sessionId: sid, cwd: asked } = req
     const host = this.d.hosts.of(home ?? asked)
     let cwd = host.keyed(asked)
     const mode = req.mode ?? 'direct'
@@ -1601,14 +1715,11 @@ export class ClaudeBackend implements SessionBackend {
       branch: string
       baseRef: string
     }): Promise<boolean> => {
-      const tree = host.keyed(spec.worktreePath)
       return (
         GIT_REF_RE.test(spec.branch) &&
         GIT_REF_RE.test(spec.baseRef) &&
-        holdingTheFolder(
-          worktreesBeingPrepared,
-          preparedKeyOf(tree),
-          async () => (await treeThere(tree)) || rebuildWorktree(spec, host, machine)
+        holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(host.keyed(spec.worktreePath)), () =>
+          rebuildWorktree(spec, machine)
         )
       )
     }
@@ -1616,10 +1727,12 @@ export class ClaudeBackend implements SessionBackend {
       const { worktreePath, worktreeBranch, originalHeadCommit } = bound
       if (!(await rebuilt({ worktreePath, branch: worktreeBranch, baseRef: originalHeadCommit })))
         return { ok: false, code: 'rebuild-failed' }
-    } else if (await rebuildsTheWorktree(req.mode, async () => !rebuildable || folderThere(cwd))) {
+    } else if (await rebuildsTheWorktree(req.mode, async () => rebuildable && folderThere(cwd))) {
       const plan = home
         ? await this.machineResumePlan(host, sid)
         : await this.localWorktreePlan(sid)
+      if (plan.action === 'unavailable' && plan.reason === 'unreachable')
+        throw new MachineOutOfReach()
       if (plan.action === 'rebuild') {
         if (!(await rebuilt(plan))) return { ok: false, code: 'rebuild-failed' }
       } else if (req.mode === 'rebuild') {
@@ -1689,7 +1802,11 @@ export class ClaudeBackend implements SessionBackend {
     const probes = this.d.resumeProbes
     return planResume(
       store?.findRow(sessionId),
-      { ...probes, recorded: (dir) => !!probes.recorded?.(realThroughItsParent(dir)) },
+      {
+        ...probes,
+        occupantOf: (dir) => this.occupantBesides(sessionId, dir),
+        recorded: (dir) => !!probes.recorded?.(realThroughItsParent(dir))
+      },
       store?.bucketDirOf(sessionId)
     )
   }
@@ -1697,13 +1814,13 @@ export class ClaudeBackend implements SessionBackend {
   private async machineResumePlan(host: Host, sessionId: string): Promise<ResumePlan> {
     const row = this.d.store()?.findRow(sessionId)
     if (!row) return { action: 'unavailable', reason: 'not-found' }
-    if (!row.worktreeState) return { action: 'direct', cwd: row.cwd }
+    const startsInTheWorkspaceWhenGone = !row.worktreeState
     return planResume(
       row,
       {
-        dirExists: (p) => host.dirExists(host.keyed(p)),
+        dirExists: (p) => startsInTheWorkspaceWhenGone || host.dirExists(host.keyed(p)),
         halfMade: (tree) => isAHalfMadeWorktree(tree, this.d.hosts.machineOf(host.keyed(tree))),
-        occupantOf: (dir) => this.d.resumeProbes.occupantOf(host.keyed(dir)),
+        occupantOf: (dir) => this.occupantBesides(sessionId, host.keyed(dir)),
         recorded: (dir) => !!this.d.resumeProbes.recorded?.(host.keyed(dir)),
         ...gitProbes(hostGit(host))
       },
@@ -1746,7 +1863,7 @@ export class ClaudeBackend implements SessionBackend {
       ...spec,
       effort,
       fallbackCwd: ws && this.d.hosts.machineOf(ws) === onMachine ? ws : undefined,
-      workspaceParts: await this.d.workspaceInstructions?.(spec.root)
+      workspaceParts: await this.d.workspaceInstructions?.(ws ?? spec.root)
     }
     const plan = onMachine
       ? await launchClaudeOnMachine(
@@ -1782,7 +1899,13 @@ export class ClaudeBackend implements SessionBackend {
       remoteHost: machine?.tracking.host,
       shell: plan.shell,
       extraEnv: plan.extraEnv,
-      envSetForThisTab: plan.envSetForThisTab
+      envSetForThisTab: plan.envSetForThisTab,
+      outlivesKoloft: machine
+        ? undefined
+        : (tabId) => ({
+            restsWhen: restsWhen(statusLogOf(this.hookRegDir, tabId)),
+            agentFacts: this.factsOf(tabId)
+          })
     })
     const ownPick = machine?.attachTo ? keptPick : ownPickOf(spec.model ?? keptPick?.model, effort)
     tracker.setOwnPick(handle.id, ownPick ?? {})
@@ -1797,6 +1920,8 @@ export class ClaudeBackend implements SessionBackend {
         if (this.d.machines.mirrorPulledThisRun(machine.tracking.host))
           this.noteWhereTheStatusLogsStandAsATabAttaches(machine.hookMirror)
         else this.mirrorsAwaitingTheirFirstPull.add(machine.hookMirror)
+        const ranOn = tracker.ranOnOf(machine.attachTo)
+        if (ranOn?.kind) tracker.setPickedAccount(handle.id, ranOn.name, ranOn.kind)
         tracker.bindSession(handle.id, '', machine.attachTo, machine.cwd)
         store?.onSessionBound(machine.attachTo)
         this.emit(handle.id, { type: 'bound', key: machine.attachTo })
@@ -1811,6 +1936,7 @@ export class ClaudeBackend implements SessionBackend {
       }
       this.d.machines.pokeNow(machine.tracking.host)
     } else if (!spec.resumeSessionId || !store?.isMember(spec.resumeSessionId)) {
+      this.launchedIn.set(handle.id, { cwd: plan.cwd, worktree: spec.worktree })
       store?.launchStarted(handle.id, plan.cwd, spec.worktree)
     }
     const workspace =
@@ -1848,7 +1974,7 @@ function transcriptEnding(file: string): { exists: boolean; continuedIn?: string
 }
 
 function hostGit(host: Host): GitOut {
-  return (dir, args) => host.gitOut(host.keyed(dir), args)
+  return (dir, ...rest) => host.gitOut(host.keyed(dir), ...rest)
 }
 
 export function machineHookSettings(

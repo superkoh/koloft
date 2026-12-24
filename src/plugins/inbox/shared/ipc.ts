@@ -3,6 +3,8 @@ export const CHANNELS = {
   focus: 'inbox:focus',
   list: 'inbox:list',
   press: 'inbox:press',
+  startIn: 'inbox:start-in',
+  cancelWhere: 'inbox:cancel-where',
   retry: 'inbox:retry',
   dismiss: 'inbox:dismiss',
   clearNotes: 'inbox:clear-notes'

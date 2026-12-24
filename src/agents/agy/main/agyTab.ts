@@ -15,6 +15,7 @@ import {
 } from './agyAccounts'
 import { AGY_COST_ENV, AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
 import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
+import { type StandingInstructions } from '../../../main/standingInstructions'
 import { CSRF_ENV, CSRF_ENV_TAKEN_SINCE, CSRF_FLAG, CSRF_HEADER, SERVICE } from './agyApi'
 import { AGY_VERSION_FILE } from './agyMinimum'
 import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
@@ -101,6 +102,7 @@ export interface AgyMachineLaunch {
   resumeId?: string
   env: Record<string, string>
   portOffset?: number
+  standing?: StandingInstructions
   program: TabProgram
 }
 

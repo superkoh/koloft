@@ -9,6 +9,7 @@ import { assertFixtureDir } from './fixtureGuard'
 export { processAlive } from './processAlive'
 import type {
   BackendAvailability,
+  BackendId,
   ButlerSession,
   DiscordSettings,
   SessionWorkbenchState
@@ -22,6 +23,14 @@ export async function snap(page: Page, caseId: string): Promise<string> {
   const file = path.join(SCREEN_DIR, `${caseId}.png`)
   await page.screenshot({ path: file })
   return file
+}
+
+export function toolFolderOfTheOneTab(env: E2EEnv, backend: BackendId): string {
+  if (backend === 'claude') return path.join(env.userData, 'shim')
+  const root = path.join(env.userData, `${backend}-open`)
+  const folders = fs.readdirSync(root)
+  expect(folders).toHaveLength(1)
+  return path.join(root, folders[0])
 }
 
 export interface ClaudeCall {
@@ -237,6 +246,22 @@ export function gitWorktreeAdd(repo: string, name: string): string {
   fs.mkdirSync(path.dirname(wt), { recursive: true })
   execFileSync('git', ['worktree', 'add', '-q', wt, '-b', `worktree-${name}`], { cwd: repo })
   return fs.realpathSync(wt)
+}
+
+export function worktreesGitMakesFromNowOn(repo: string): () => string[] {
+  assertFixtureDir('worktreesGitMakesFromNowOn', repo)
+  const made = path.join(repo, '.git', 'worktrees-made')
+  fs.mkdirSync(path.join(repo, '.git', 'hooks'), { recursive: true })
+  fs.writeFileSync(
+    path.join(repo, '.git', 'hooks', 'post-checkout'),
+    `#!/bin/sh
+head_before=$1
+case "$head_before" in *[!0]*) ;; *) pwd -P >> "${made}" ;; esac
+`,
+    { mode: 0o755 }
+  )
+  return () =>
+    fs.existsSync(made) ? fs.readFileSync(made, 'utf8').split('\n').filter(Boolean) : []
 }
 
 export function worktreeBranchLeftWithACommit(repo: string, name: string): string {
@@ -787,7 +812,8 @@ export async function waitStartupTurnOver(
   title = FAKE_SESSION_TITLE
 ): Promise<void> {
   const titled = wsRows(page, wsName).filter({ hasText: title })
-  const tabId = await titled.getAttribute('data-tab-id', { timeout: 60_000 })
+  const tiedToItsTab = titled.and(page.locator('[data-tab-id]'))
+  const tabId = await tiedToItsTab.getAttribute('data-tab-id', { timeout: 60_000 })
   await expect
     .poll(async () => (await pendingAttention(page)).some((e) => e.tabId === tabId), {
       timeout: 60_000
@@ -887,6 +913,36 @@ export async function launchWithWebGL(
   await page.waitForLoadState('domcontentloaded')
   await waitBooted(page)
   return { app, page }
+}
+
+// PLATFORM§20
+export async function wipeGlyphTexturesTheWayTheGpuLosesThem(
+  page: Page,
+  id: string
+): Promise<void> {
+  await page.evaluate((id) => {
+    const t = (window as unknown as { __koloftTerms: Record<string, any> }).__koloftTerms[id]
+    const renderer = t._core._renderService._renderer.value
+    const gl = renderer._gl as WebGL2RenderingContext
+    renderer._glyphRenderer.value._atlasTextures.forEach(
+      (tex: { texture: WebGLTexture }, unit: number) => {
+        gl.activeTexture(gl.TEXTURE0 + unit)
+        gl.bindTexture(gl.TEXTURE_2D, tex.texture)
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA,
+          1,
+          1,
+          0,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          new Uint8Array(4)
+        )
+      }
+    )
+    t.refresh(0, t.rows - 1)
+  }, id)
 }
 
 export async function writeTo(page: Page, tabId: string, text: string): Promise<void> {

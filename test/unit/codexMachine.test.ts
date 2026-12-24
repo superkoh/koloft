@@ -15,15 +15,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
   ENSURE_CODEX_FILE,
+  ENSURE_CODEX_SH,
   MachineCodexUpstream,
   codexTabScript,
+  stopCodexServerCmd,
+  stopCodexServerNobodyKeepsCmd,
+  sweepCodexServersCmd,
+  type MachineUpstreamOptions,
+  type ServerStartedAgain,
   machineAppServerCmd,
   ownerWordsLines,
   proxyCmd,
-  startCodexServerAgainCmd,
-  stopCodexServerCmd,
-  trustLines,
-  type MachineUpstreamOptions
+  replyLanguageFiles,
+  startTheTabServerAgainCmd,
+  trustLines
 } from '../../src/agents/codex/main/codexMachine'
 import {
   folderTrustLevel,
@@ -32,21 +37,42 @@ import {
   projectHeader
 } from '../../src/agents/codex/main/codexConfigTables.mjs'
 import {
+  CODEX_REPLY_LANGUAGE_ENV,
   CODEX_REPLY_LANGUAGE_SCRIPT,
   CODEX_SENT_WORDS_ENV,
+  CODEX_SHELL_WROTE_ENV,
   SHELL_WROTE_SUFFIX
 } from '../../src/agents/codex/main/codexHooks'
-import { remoteSentWordsFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
-import { DEFAULT_MAX_FRAME } from '../../src/agents/codex/main/codexTransport'
+import { KEEPER_FILE, KEEPER_JS } from '../../src/agents/codex/main/codexKeeper'
 import { REMOTE_HOOK_DIR } from '../../src/main/remote/paths'
+import { remoteSentWordsFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
+import {
+  THE_STANDING_INSTRUCTIONS_CHANGED,
+  type StandingInstructions
+} from '../../src/main/standingInstructions'
+import { DEFAULT_MAX_FRAME } from '../../src/agents/codex/main/codexTransport'
 import type { BytesResult } from '../../src/main/remote/ssh'
 import { TAB_PASS_ENV } from '../../src/main/tabPass'
+import { processAlive } from '../e2e/helpers/processAlive'
+
+const KEEPER_REST_MS = 30 * 60_000
 
 const FAKE_CODEX = path.join(__dirname, '..', 'e2e', 'fixtures', 'fake-codex.js')
 const PLUGIN_LIST_PAST_32_MB = 33 * 1024 * 1024
 const A_WRITE_LANDS_IN_THE_STOPPED_LINE_MS = 200
 const NOTICED_BY_ITSELF_WITHIN_MS = 10_000
 const TYPED_AFTER_THE_NEW_LINE = { id: 99, method: 'thread/loaded/list', params: {} }
+const A_LINE_THAT_ENDS_A_WHILE_AFTER_ITS_SOCKET = `const net = require('net')
+const fs = require('fs')
+const [sock, lingerMs] = process.argv.slice(1)
+const s = net.connect(sock)
+process.stdin.on('data', (d) => { if (!s.destroyed) s.write(d) })
+s.on('data', (d) => fs.writeSync(1, d))
+s.on('error', () => {})
+s.on('close', () => {
+  fs.closeSync(1)
+  setTimeout(() => process.exit(0), Number(lingerMs))
+})`
 
 type Frame = Record<string, unknown>
 
@@ -123,6 +149,8 @@ describe('the tab script of a Codex session on a machine', () => {
   const tabScript = (agentTools: boolean, loginPath = ''): string =>
     codexTabScript({
       tabId: 'T',
+      serverKey: 'T',
+      keeperRestMs: KEEPER_REST_MS,
       instance: 'i',
       machineName: 'm-1',
       version: '1.0.0',
@@ -331,7 +359,11 @@ const FOLDER_AN_OLDER_KOLOFT_TRUSTED = '/srv/trusted-by-an-older-koloft'
 const FOLDER_THE_OWNER_ANSWERED_NO = '/srv/owner-said-no'
 const AN_OLDER_KOLOFTS_CONFIG = `model = "m"\n\n${projectHeader(FOLDER_AN_OLDER_KOLOFT_TRUSTED)}\ntrust_level = "trusted"\n`
 const A_CODEX_WHOSE_TAB_SERVER_STAYS_UP =
-  '#!/bin/sh\n[ "$2" = --listen ] || exit 0\n: > "${3#unix://}"\nexec sleep 30\n'
+  '#!/bin/sh\n[ "$2" = --listen ] || exit 0\nenv > "${3#unix://}.env"\n: > "${3#unix://}"\nexec sleep 30\n'
+const A_CODEX_WHOSE_TAB_SERVER_STAYS_UP_AS_AN_APP_SERVER =
+  '#!/bin/sh\n[ "$2" = --listen ] || exit 0\n: > "${3#unix://}"\nexec /bin/sh -c "sleep 600; :" codex "$@"\n'
+const A_CODEX_WHOSE_TAB_SERVER_LISTENS =
+  '#!/bin/sh\n[ "$2" = --listen ] || exit 0\nenv > "${3#unix://}.env"\nexec node -e "require(\'net\').createServer().listen(process.argv[1])" "${3#unix://}"\n'
 
 interface Machine {
   home: string
@@ -377,12 +409,19 @@ function start(
   m: Machine,
   starter: Starter,
   tab = 'T',
-  trust: { folders: string[]; hooks: { key: string; hash: string }[] } = { folders: [], hooks: [] }
+  trust: { folders: string[]; hooks: { key: string; hash: string }[] } = { folders: [], hooks: [] },
+  {
+    serverKey = tab,
+    pathBefore = '',
+    standing
+  }: { serverKey?: string; pathBefore?: string; standing?: StandingInstructions } = {}
 ): Promise<number | null> {
   const script =
     starter === 'a tab'
       ? codexTabScript({
           tabId: tab,
+          serverKey,
+          keeperRestMs: KEEPER_REST_MS,
           instance: 'i',
           machineName: 'm-1',
           version: '1.0.0',
@@ -391,6 +430,7 @@ function start(
           env: {},
           config: [],
           hookTrust: trust.hooks,
+          standing,
           agentTools: false,
           browserControl: false,
           docsSkill: false,
@@ -400,13 +440,14 @@ function start(
   const file = path.join(m.home, `start-${tab}.sh`)
   fs.writeFileSync(file, script)
   const child = spawn('/bin/sh', [file], {
-    env: { PATH: '/usr/bin:/bin', HOME: m.home },
+    env: { PATH: `${pathBefore}/usr/bin:/bin`, HOME: m.home },
     stdio: 'ignore'
   })
   return new Promise((resolve) =>
     child.on('exit', (code) => {
-      const pidFile = path.join(m.home, '.koloft', 'cx', 'i', `${tab}.pid`)
-      if (starter === 'a tab' && fs.existsSync(pidFile)) {
+      for (const end of ['pid', 'keeper']) {
+        const pidFile = path.join(m.home, '.koloft', 'cx', 'i', `${serverKey}.${end}`)
+        if (starter !== 'a tab' || !fs.existsSync(pidFile)) continue
         const pid = Number(fs.readFileSync(pidFile, 'utf8'))
         stops.push(() => {
           try {
@@ -580,6 +621,289 @@ describe('the trust a Codex tab on a machine writes, when the machine owner has 
   })
 })
 
+// ADR-0039 CODEX§47
+describe('the Codex server a tab starts on a machine, which runs on there without Koloft', () => {
+  const NODE_DIR = `${path.dirname(process.execPath)}:`
+  const A_SIGNAL_HAS_ENDED_ITS_PROCESS_MS = 1000
+  const A_SETSID_THAT_SAYS_IT_RAN = '#!/bin/sh\necho "$*" >> "$HOME/setsid-ran"\nexec "$@"\n'
+
+  const withTheKeeper = (m: Machine): void =>
+    fs.writeFileSync(path.join(m.home, '.koloft', 'm-1', KEEPER_FILE), KEEPER_JS)
+
+  const keeperOf = (m: Machine, key: string): number => {
+    const file = path.join(m.home, '.koloft', 'cx', 'i', `${key}.keeper`)
+    return fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) : 0
+  }
+
+  it('starts its keeper beside the server on a machine with no setsid, as a Mac has none', async () => {
+    const m = aMachine()
+    withTheKeeper(m)
+    expect(await start(m, 'a tab', 'T', undefined, { pathBefore: NODE_DIR })).toBe(0)
+    expect(keeperOf(m, 'T')).toBeGreaterThan(0)
+  })
+
+  // PLATFORM§102
+  it('starts a keeper that a hangup, as the login that started it ends, does not end, on a machine with no setsid', async () => {
+    const m = aMachine()
+    withTheKeeper(m)
+    expect(await start(m, 'a tab', 'T', undefined, { pathBefore: NODE_DIR })).toBe(0)
+    const keeper = keeperOf(m, 'T')
+    expect(processAlive(keeper)).toBe(true)
+    process.kill(keeper, 'SIGHUP')
+    await new Promise((resolve) => setTimeout(resolve, A_SIGNAL_HAS_ENDED_ITS_PROCESS_MS))
+    expect(processAlive(keeper)).toBe(true)
+  })
+
+  it('starts its keeper beside the server through setsid where the machine has it', async () => {
+    const m = aMachine()
+    withTheKeeper(m)
+    const bin = path.join(m.home, 'with-setsid')
+    fs.mkdirSync(bin)
+    fs.writeFileSync(path.join(bin, 'setsid'), A_SETSID_THAT_SAYS_IT_RAN, { mode: 0o755 })
+    expect(await start(m, 'a tab', 'T', undefined, { pathBefore: `${bin}:${NODE_DIR}` })).toBe(0)
+    expect(keeperOf(m, 'T')).toBeGreaterThan(0)
+    expect(read(m.home, 'setsid-ran')).toContain(KEEPER_FILE)
+  })
+
+  // ADR-0039
+  it.each([
+    ['no keeper runs beside it', false, false],
+    ['its keeper runs beside it', true, true]
+  ])(
+    'is stopped by a quit that keeps sessions when %s, and left running otherwise',
+    async (_, keeperRuns, leftRunning) => {
+      const m = aMachine()
+      fs.writeFileSync(
+        path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex'),
+        A_CODEX_WHOSE_TAB_SERVER_STAYS_UP_AS_AN_APP_SERVER,
+        { mode: 0o755 }
+      )
+      if (keeperRuns) withTheKeeper(m)
+      expect(await start(m, 'a tab', 'T', undefined, { pathBefore: NODE_DIR })).toBe(0)
+      const servers = path.join(m.home, '.koloft', 'cx', 'i')
+      const server = Number(read(servers, 'T.pid'))
+      expect(processAlive(server)).toBe(true)
+      expect(keeperOf(m, 'T') > 0).toBe(keeperRuns)
+
+      const quit = spawnSync('/bin/sh', ['-c', stopCodexServerNobodyKeepsCmd('i', 'T')], {
+        env: { PATH: `${NODE_DIR}/usr/bin:/bin`, HOME: m.home },
+        encoding: 'utf8'
+      })
+      expect(quit.status).toBe(0)
+      expect(processAlive(server)).toBe(leftRunning)
+      expect(fs.existsSync(path.join(servers, 'T.pid'))).toBe(leftRunning)
+    }
+  )
+
+  // ADR-0039
+  it.each([
+    ['', false],
+    [', and the first look of a next Koloft at that machine comes in between', true]
+  ])(
+    'is never started when Koloft stops it while the tab’s script is still on its way to starting it%s',
+    async (_, aNextKoloftLooks) => {
+      const m = aMachine()
+      withTheKeeper(m)
+      fs.writeFileSync(
+        path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex'),
+        A_CODEX_WHOSE_TAB_SERVER_STAYS_UP_AS_AN_APP_SERVER,
+        { mode: 0o755 }
+      )
+      fs.writeFileSync(
+        path.join(m.home, '.koloft', 'm-1', ENSURE_CODEX_FILE),
+        ': > "$HOME/script-waits"\nwhile [ ! -e "$HOME/script-goes-on" ]; do sleep 0.05; done\nexit 0\n'
+      )
+      const starting = start(m, 'a tab', 'T', undefined, { pathBefore: NODE_DIR })
+      await expect
+        .poll(() => fs.existsSync(path.join(m.home, 'script-waits')), { timeout: 10_000 })
+        .toBe(true)
+      for (const cmd of [
+        stopCodexServerCmd('i', 'T'),
+        ...(aNextKoloftLooks ? [sweepCodexServersCmd('i')] : [])
+      ])
+        spawnSync('/bin/sh', ['-c', cmd], {
+          env: { PATH: `${NODE_DIR}/usr/bin:/bin`, HOME: m.home }
+        })
+      fs.writeFileSync(path.join(m.home, 'script-goes-on'), '')
+
+      expect(await starting).not.toBe(0)
+      const itsFiles = fs
+        .readdirSync(path.join(m.home, '.koloft', 'cx', 'i'))
+        .filter((name) => name.startsWith('T.'))
+      expect(itsFiles).toEqual([])
+    }
+  )
+
+  // ADR-0039
+  it('run again while its server still listens, as a rejoin that failed runs it, leaves that server as it was and ends at once, before it would see to Codex being installed there', async () => {
+    const m = aMachine()
+    withTheKeeper(m)
+    fs.writeFileSync(
+      path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex'),
+      A_CODEX_WHOSE_TAB_SERVER_LISTENS,
+      { mode: 0o755 }
+    )
+    const ensureCodex = path.join(m.home, '.koloft', 'm-1', ENSURE_CODEX_FILE)
+    fs.writeFileSync(ensureCodex, 'echo seen >> "$HOME/codex-seen-to"\nexit 0\n')
+    expect(await start(m, 'a tab', 'T', undefined, { pathBefore: NODE_DIR })).toBe(0)
+    const servers = path.join(m.home, '.koloft', 'cx', 'i')
+    const server = Number(read(servers, 'T.pid'))
+    const itsFiles = fs.readdirSync(servers).sort()
+    expect(read(m.home, 'codex-seen-to')).toBe('seen\n')
+
+    fs.writeFileSync(ensureCodex, 'echo seen >> "$HOME/codex-seen-to"\nexit 7\n')
+    expect(await start(m, 'a tab', 'T', undefined, { pathBefore: NODE_DIR })).toBe(0)
+    expect(read(m.home, 'codex-seen-to')).toBe('seen\n')
+    expect(Number(read(servers, 'T.pid'))).toBe(server)
+    expect(() => process.kill(server, 0)).not.toThrow()
+    expect(fs.readdirSync(servers).sort()).toEqual(itsFiles)
+  })
+
+  it('has the server write what its shell wrote into the file named by the server key, the one Koloft watches, when a tab starts a server under an earlier tab’s key', async () => {
+    const m = aMachine()
+    expect(await start(m, 'a tab', 'pty-new', undefined, { serverKey: 'pty-earlier' })).toBe(0)
+    const env = read(m.home, '.koloft', 'cx', 'i', 'pty-earlier.sock.env')
+    const wrote = env
+      .split('\n')
+      .find((line) => line.startsWith(`${CODEX_SHELL_WROTE_ENV}=`))
+      ?.slice(CODEX_SHELL_WROTE_ENV.length + 1)
+    expect(wrote).toBe(
+      `${REMOTE_HOOK_DIR.replace('$HOME', m.home)}/pty-earlier${SHELL_WROTE_SUFFIX}`
+    )
+  })
+
+  // ADR-0063
+  describe('when a tab of a later Koloft joins it to go on with a conversation there', () => {
+    const SERVER = 'pty-first'
+    const C = '3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d'
+    const BEGUN_THERE_LATER = '7a2d4e6f-1b3c-4d5e-8f9a-0b1c2d3e4f5a'
+    const OLD = 'Written by the owner\nAnswer in English.'
+    const NEWER = 'Written by the owner\nAnswer in "French".'
+    const NEWEST = "Written by the owner\n用 `$HOME` 和 \\ 也行，it's fine."
+
+    function aMachineWhoseServerListens(): {
+      server(): number
+      opens(tab: string, text: string, resumes?: string): Promise<void>
+      told(conversation: string): string[]
+    } {
+      const m = aMachine()
+      withTheKeeper(m)
+      const files = {
+        'codex-cli/bin/codex': A_CODEX_WHOSE_TAB_SERVER_LISTENS,
+        ...Object.fromEntries(
+          Object.entries(replyLanguageFiles(CODEX_REPLY_LANGUAGE_SCRIPT)).map(([name, text]) => [
+            `m-1/${name}`,
+            text
+          ])
+        )
+      }
+      for (const [name, text] of Object.entries(files))
+        fs.writeFileSync(path.join(m.home, '.koloft', name), text, { mode: 0o755 })
+      const servers = path.join(m.home, '.koloft', 'cx', 'i')
+      const envOfItsHooks = (): Record<string, string> =>
+        Object.fromEntries(
+          read(servers, `${SERVER}.sock.env`)
+            .split('\n')
+            .filter((line) => line.startsWith('KOLOFT_'))
+            .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])
+        )
+      const nextTurn = (conversation: string): string => {
+        const env = envOfItsHooks()
+        const ran = spawnSync('/bin/sh', [env[CODEX_REPLY_LANGUAGE_ENV], 'prompt'], {
+          input: JSON.stringify({
+            session_id: conversation,
+            transcript_path: path.join(m.home, 'no-rollout.jsonl'),
+            hook_event_name: 'UserPromptSubmit',
+            prompt: 'go on'
+          }),
+          encoding: 'utf8',
+          env: { ...envOutsideATab(), HOME: m.home, ...env }
+        })
+        expect([ran.status, ran.stderr]).toEqual([0, ''])
+        return JSON.parse(ran.stdout).hookSpecificOutput.additionalContext as string
+      }
+      return {
+        server: () => Number(read(servers, `${SERVER}.pid`)),
+        opens: async (tab, text, resumes) => {
+          const standing = { text, resumes }
+          const opts = { serverKey: SERVER, pathBefore: NODE_DIR, standing }
+          expect(await start(m, 'a tab', tab, undefined, opts)).toBe(0)
+        },
+        told: (conversation) =>
+          [1, 2, 3]
+            .map(() => nextTurn(conversation).split(THE_STANDING_INSTRUCTIONS_CHANGED)[1] ?? '')
+            .map((text) => text.trim())
+      }
+    }
+
+    it('the conversation is told the instructions that stand now at its next turn, whole and once, and nothing when they are the ones it has; one begun on that server afterwards is told them too, as the server still has the ones it was started with', async () => {
+      const { server, opens, told } = aMachineWhoseServerListens()
+      await opens(SERVER, OLD)
+      const started = server()
+      expect(told(C)).toEqual(['', '', ''])
+
+      await opens('pty-second', OLD, C)
+      expect(told(C)).toEqual(['', '', ''])
+
+      await opens('pty-third', NEWEST, C)
+      expect(told(C)).toEqual([NEWEST, '', ''])
+      expect(told(BEGUN_THERE_LATER)).toEqual([NEWEST, '', ''])
+      expect(server()).toBe(started)
+      expect(processAlive(started)).toBe(true)
+    })
+
+    it('and that server is one a second tab started under the same name after the first one died, the conversation is told what the third tab brings, and a new one there is told nothing when that is what the second tab started it with', async () => {
+      const { server, opens, told } = aMachineWhoseServerListens()
+      await opens(SERVER, OLD)
+      expect(told(C)).toEqual(['', '', ''])
+      const died = server()
+      process.kill(died, 'SIGKILL')
+      await vi.waitFor(() => expect(processAlive(died)).toBe(false))
+
+      await opens('pty-second', NEWER, C)
+      const started = server()
+      expect(started).not.toBe(died)
+      expect(told(C)).toEqual([NEWER, '', ''])
+
+      await opens('pty-third', NEWER, C)
+      expect(told(BEGUN_THERE_LATER)).toEqual(['', '', ''])
+      await opens('pty-fourth', NEWEST, C)
+      expect(told(C)).toEqual([NEWEST, '', ''])
+      expect(server()).toBe(started)
+    })
+  })
+})
+
+describe('seeing to Codex on a machine', () => {
+  // CODEX§16
+  it('on a machine that already has that very Codex, still installs the node its keeper needs when the machine has none that runs it', () => {
+    const home = tempFolderGoneAfterTheTest('kcm-ensure-')
+    const bin = path.join(home, '.local', 'bin')
+    const codexBin = path.join(home, '.koloft', 'codex-cli', 'bin')
+    fs.mkdirSync(bin, { recursive: true })
+    fs.mkdirSync(codexBin, { recursive: true })
+    fs.writeFileSync(path.join(codexBin, 'codex'), '#!/bin/sh\necho "codex-cli 9.9.9"\n', {
+      mode: 0o755
+    })
+    fs.writeFileSync(path.join(bin, 'node'), '#!/bin/sh\necho v18.20.0\n', { mode: 0o755 })
+    fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    fs.writeFileSync(
+      path.join(bin, 'curl'),
+      '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/curl-asked"\nexit 22\n',
+      { mode: 0o755 }
+    )
+
+    const ran = spawnSync('/bin/sh', ['-c', ENSURE_CODEX_SH, 'sh', '9.9.9'], {
+      env: { ...envOutsideATab(), HOME: home, PATH: '/usr/bin:/bin' },
+      encoding: 'utf8'
+    })
+
+    expect(ran.status).toBe(0)
+    expect(ran.stdout).toContain('installing node')
+    expect(read(home, 'curl-asked')).toMatch(/https:\/\/nodejs\.org\/dist\//)
+  })
+})
+
 describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and its app-server on a machine', () => {
   // ADR-0039 CODEX§16
   it("signs the server in with the Mac account's token once the TUI says initialized, holds the TUI's frames until that login completes, answers a token refresh itself, and runs the TUI's command in the machine's folder", async () => {
@@ -608,8 +932,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
         openThreadId: () => undefined,
-        startServer: noServerDiesHere,
         stopServer: async () => {},
+        startServerAgain: noServerDiesHere,
         maxFrameBytes: 1 << 20,
         report: () => {}
       },
@@ -689,8 +1013,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
         openThreadId: () => undefined,
-        startServer: noServerDiesHere,
         stopServer: async () => {},
+        startServerAgain: noServerDiesHere,
         maxFrameBytes: DEFAULT_MAX_FRAME,
         report: () => {}
       },
@@ -733,8 +1057,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
         openThreadId: () => 'thread-1',
-        startServer: noServerDiesHere,
         stopServer: async () => {},
+        startServerAgain: noServerDiesHere,
         maxFrameBytes: 1 << 20,
         report: () => {}
       },
@@ -791,7 +1115,10 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   const rejoinedThen = (...frames: Frame[]): unknown[] => [
     expect.objectContaining({ method: 'initialize' }),
     { method: 'initialized' },
-    expect.objectContaining({ method: 'thread/resume', params: { threadId: 'thread-1' } }),
+    expect.objectContaining({
+      method: 'thread/resume',
+      params: expect.objectContaining({ threadId: 'thread-1' })
+    }),
     ...frames,
     TYPED_AFTER_THE_NEW_LINE
   ]
@@ -838,11 +1165,349 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(4))
     expect(drop.afterTheDrop()).toEqual(rejoinedThen())
   }, 15_000)
+
+  // CODEX§16 CODEX§17 CODEX§20
+  it("asks, when it resumes the person's chat by itself after the line dropped, for the skills' descriptions and the model's question tool, as a new app-server gives the chat only the features that request carries", async () => {
+    const drop = await typeWhileTheLineDies([], [])
+    expect(drop.afterTheDrop().at(-1)).toMatchObject({
+      method: 'thread/resume',
+      params: {
+        threadId: 'thread-1',
+        config: {
+          features: { omit_skill_descriptions: false, default_mode_request_user_input: true }
+        }
+      }
+    })
+  }, 15_000)
+
+  interface ListeningServer {
+    got: Frame[]
+    dropsItsClients(): void
+    gone(): void
+  }
+
+  async function listenAt(
+    sock: string,
+    { goneAt }: { goneAt?: string } = {}
+  ): Promise<ListeningServer> {
+    const got: Frame[] = []
+    const server = http.createServer()
+    const wss = new WebSocketServer({ server })
+    const dropsItsClients = (): void => {
+      for (const client of wss.clients) client.terminate()
+    }
+    const gone = (): void => {
+      dropsItsClients()
+      wss.close()
+      server.close()
+      fs.rmSync(sock, { force: true })
+    }
+    wss.on('connection', (ws) =>
+      ws.on('message', (data) => {
+        const frame = JSON.parse(String(data)) as Frame
+        got.push(frame)
+        if (goneAt && frame.method === goneAt) return gone()
+        if (frame.id !== undefined && frame.method)
+          ws.send(JSON.stringify({ id: frame.id, result: {} }))
+      })
+    )
+    await new Promise<void>((resolve) => server.listen(sock, resolve))
+    stops.push(gone)
+    return { got, dropsItsClients, gone }
+  }
+
+  const aFakeCodexProxyTo =
+    (home: string) =>
+    (sock: string): ChildProcessWithoutNullStreams =>
+      spawn(process.execPath, [FAKE_CODEX, 'app-server', 'proxy', '--sock', sock], {
+        stdio: 'pipe',
+        env: { ...envOutsideATab(), HOME: home, CODEX_HOME: home }
+      })
+
+  interface ARelay {
+    startedAgain: () => number
+    lines: () => ChildProcessWithoutNullStreams[]
+    errors: Error[]
+    sock: string
+    first: ListeningServer
+    write(frame: Frame): void
+  }
+
+  // CODEX§34
+  const pingsComeWithoutTheirWait = (): void => {
+    const everyWhile = setInterval
+    const stopIt = clearInterval
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const running = everyWhile(() => vi.advanceTimersByTime(NOTICED_BY_ITSELF_WITHIN_MS), 200)
+    stops.push(() => {
+      stopIt(running)
+      vi.useRealTimers()
+    })
+  }
+
+  async function aRelayToAServerOnTheMachine({
+    startServerAgain = noServerDiesHere,
+    screenJoined = false,
+    openThreadId,
+    line
+  }: {
+    startServerAgain?: (sock: string) => Promise<ServerStartedAgain>
+    screenJoined?: boolean
+    openThreadId?: string
+    line?: (sock: string) => ChildProcessWithoutNullStreams
+  } = {}): Promise<ARelay> {
+    pingsComeWithoutTheirWait()
+    const sock = path.join(tempFolderGoneAfterTheTest('kcm-again-'), 's.sock')
+    const opensALine = line ?? aFakeCodexProxyTo(tempFolderGoneAfterTheTest('kcm-home-'))
+    const first = await listenAt(sock)
+    const errors: Error[] = []
+    const lines: ChildProcessWithoutNullStreams[] = []
+    let startedAgain = 0
+    const upstream = new MachineCodexUpstream(
+      {
+        connect: () => {
+          const opened = opensALine(sock)
+          lines.push(opened)
+          stops.push(() => void opened.kill('SIGKILL'))
+          return opened
+        },
+        login: { params: async () => undefined, refreshed: async () => ({}) },
+        macCwd: '/Users/someone',
+        machineCwd: () => '/home/someone/proj',
+        openThreadId: () => openThreadId,
+        stopServer: async () => {},
+        startServerAgain: () => {
+          startedAgain++
+          return startServerAgain(sock)
+        },
+        maxFrameBytes: 1 << 20,
+        report: () => {}
+      },
+      () => {},
+      (error) => errors.push(error),
+      () => {}
+    )
+    stops.push(() => upstream.stop())
+    const handshake = screenJoined ? ['initialize', 'initialized'] : ['initialize']
+    upstream.write(JSON.stringify({ id: 1, method: 'initialize', params: {} }))
+    if (screenJoined) upstream.write(JSON.stringify({ method: 'initialized' }))
+    await vi.waitFor(() => expect(first.got.map((f) => f.method)).toEqual(handshake))
+    return {
+      startedAgain: () => startedAgain,
+      lines: () => lines,
+      errors,
+      sock,
+      first,
+      write: (frame) => upstream.write(JSON.stringify(frame))
+    }
+  }
+
+  async function aTabWhoseServerTheKeeperStopped(
+    startServerAgain: (sock: string) => Promise<ServerStartedAgain>,
+    screenJoined = false,
+    openThreadId?: string
+  ): Promise<ARelay> {
+    const tab = await aRelayToAServerOnTheMachine({ startServerAgain, screenJoined, openThreadId })
+    tab.first.gone()
+    return tab
+  }
+
+  const sawTyped = (server: { got: Frame[] } | undefined): boolean =>
+    !!server?.got.some((f) => f.id === TYPED_AFTER_THE_NEW_LINE.id)
+
+  const A_RECONNECT_AND_ITS_START_MS = 8000
+  const TWO_RECONNECTS_AND_THEIR_STARTS_MS = 15_000
+  const A_SECOND_LINE_WOULD_HAVE_OPENED_MS = 1500
+  const THE_SOCKET_CLOSE_REACHES_THE_MAC_MS = 400
+  const THE_LINE_ENDS_AFTER_MS = 1500
+  const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+  // ADR-0039
+  it.each([
+    ['had joined it', true],
+    ['had not joined it yet, and says initialize again as it reconnects', false]
+  ])(
+    'a tab whose line to its server was open once, and whose server on the machine is gone when it reconnects, as when its keeper stopped it while the Mac slept, starts that server again, and the same screen, which %s, goes on talking to it',
+    async (_screen, joined) => {
+      let again: { got: Frame[] } | undefined
+      const tab = await aTabWhoseServerTheKeeperStopped(async (sock) => {
+        again = await listenAt(sock)
+        return 'started'
+      }, joined)
+      await vi.waitFor(() => expect(tab.startedAgain()).toBe(1), {
+        timeout: A_RECONNECT_AND_ITS_START_MS
+      })
+      if (!joined) tab.write({ id: 2, method: 'initialize', params: {} })
+      tab.write(TYPED_AFTER_THE_NEW_LINE)
+      await vi.waitFor(
+        () =>
+          expect(again?.got).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ method: 'initialize' }),
+              TYPED_AFTER_THE_NEW_LINE
+            ])
+          ),
+        { timeout: A_RECONNECT_AND_ITS_START_MS }
+      )
+      expect(tab.startedAgain()).toBe(1)
+      expect(tab.errors).toEqual([])
+    },
+    15_000
+  )
+
+  // ADR-0039
+  it('while its server is being started again, holds what the screen types and sends it over the one new line once that is up, opening no other line meanwhile', async () => {
+    let bringItUp = async (): Promise<void> => {}
+    let again: ListeningServer | undefined
+    const tab = await aTabWhoseServerTheKeeperStopped(
+      (sock) =>
+        new Promise((started) => {
+          bringItUp = async () => {
+            again = await listenAt(sock)
+            started('started')
+          }
+        }),
+      true
+    )
+    await vi.waitFor(() => expect(tab.startedAgain()).toBe(1), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    const linesWhileItStarts = tab.lines().length
+    expect(() => tab.write(TYPED_AFTER_THE_NEW_LINE)).not.toThrow()
+    await pause(A_SECOND_LINE_WOULD_HAVE_OPENED_MS)
+    expect(tab.lines()).toHaveLength(linesWhileItStarts)
+    expect(tab.errors).toEqual([])
+
+    await bringItUp()
+    await vi.waitFor(() => expect(sawTyped(again)).toBe(true), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(tab.lines()).toHaveLength(linesWhileItStarts + 1)
+    expect(tab.startedAgain()).toBe(1)
+    expect(tab.errors).toEqual([])
+  }, 20_000)
+
+  it('fails the tab with “Codex on the machine is no longer running” when its tab script fails to start the server again', async () => {
+    const tab = await aTabWhoseServerTheKeeperStopped(async () => ({ failed: '' }))
+    await vi.waitFor(() => expect(tab.errors).toHaveLength(1), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(tab.errors[0].message).toBe('Codex on the machine is no longer running')
+    expect(tab.startedAgain()).toBe(1)
+  }, 15_000)
+
+  // ADR-0039
+  it('when the machine could not be reached to start the server again, connects again later rather than failing the tab, and starts it then', async () => {
+    let again: ListeningServer | undefined
+    let asked = 0
+    const tab = await aTabWhoseServerTheKeeperStopped(async (sock) => {
+      if (++asked === 1) return 'machine-unreached'
+      again = await listenAt(sock)
+      return 'started'
+    }, true)
+    await vi.waitFor(() => expect(tab.startedAgain()).toBe(2), {
+      timeout: TWO_RECONNECTS_AND_THEIR_STARTS_MS
+    })
+    expect(tab.errors).toEqual([])
+    tab.write(TYPED_AFTER_THE_NEW_LINE)
+    await vi.waitFor(() => expect(sawTyped(again)).toBe(true), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  it.each([
+    ['nothing listens there after it', undefined],
+    ['the server it started goes before it answers the screen’s rejoin', 'initialize'],
+    ['the server it started goes before it has the screen’s thread open', 'thread/resume']
+  ])(
+    'starts the server again once per lost connection: a start after which %s is not tried again, and the tab fails',
+    async (_after, goneAt) => {
+      const tab = await aTabWhoseServerTheKeeperStopped(
+        async (sock) => {
+          if (goneAt) await listenAt(sock, { goneAt })
+          return 'started'
+        },
+        true,
+        'thread-1'
+      )
+      await vi.waitFor(() => expect(tab.errors).toHaveLength(1), {
+        timeout: TWO_RECONNECTS_AND_THEIR_STARTS_MS
+      })
+      expect(tab.errors[0].message).toMatch(/^Codex on the machine is no longer running/)
+      expect(tab.startedAgain()).toBe(1)
+    },
+    30_000
+  )
+
+  // ADR-0039
+  it('starts the server again a second time when it is gone again after the screen rejoined the one started before', async () => {
+    const servers: ListeningServer[] = []
+    const tab = await aTabWhoseServerTheKeeperStopped(async (sock) => {
+      servers.push(await listenAt(sock))
+      return 'started'
+    }, true)
+    await vi.waitFor(() => expect(tab.startedAgain()).toBe(1), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    tab.write(TYPED_AFTER_THE_NEW_LINE)
+    await vi.waitFor(() => expect(sawTyped(servers[0])).toBe(true), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+
+    servers[0].gone()
+    await vi.waitFor(() => expect(tab.startedAgain()).toBe(2), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    tab.write(TYPED_AFTER_THE_NEW_LINE)
+    await vi.waitFor(() => expect(sawTyped(servers[1])).toBe(true), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  // ADR-0039
+  it('holds what the screen types between its socket closing and its ssh line ending, without an error, and sends it over the next line', async () => {
+    const tab = await aRelayToAServerOnTheMachine({
+      line: (sock) =>
+        spawn(
+          process.execPath,
+          ['-e', A_LINE_THAT_ENDS_A_WHILE_AFTER_ITS_SOCKET, sock, String(THE_LINE_ENDS_AFTER_MS)],
+          { stdio: 'pipe' }
+        )
+    })
+    tab.first.dropsItsClients()
+    await pause(THE_SOCKET_CLOSE_REACHES_THE_MAC_MS)
+    expect(tab.lines()[0].exitCode).toBeNull()
+    expect(() => tab.write(TYPED_AFTER_THE_NEW_LINE)).not.toThrow()
+    expect(tab.lines()).toHaveLength(1)
+
+    await vi.waitFor(() => expect(sawTyped(tab.first)).toBe(true), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(tab.lines()).toHaveLength(2)
+    expect(tab.errors).toEqual([])
+  }, 20_000)
+
+  // ADR-0039
+  it('connects again on its own when its ssh line was ended by a signal while its socket was open, and goes on talking over the new line', async () => {
+    const tab = await aRelayToAServerOnTheMachine()
+    tab.lines()[0].kill('SIGKILL')
+    await vi.waitFor(() => expect(tab.lines()).toHaveLength(2), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    tab.write(TYPED_AFTER_THE_NEW_LINE)
+    await vi.waitFor(() => expect(sawTyped(tab.first)).toBe(true), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(tab.errors).toEqual([])
+  }, 20_000)
 })
 
 interface TabThere {
   upstream: MachineCodexUpstream
   threadId: string
+  openedAs: string
   cutOffs: boolean[]
   errors: string[]
   servers(): number[]
@@ -877,21 +1542,32 @@ function codexThereIs(m: Machine, script: string): void {
 }
 
 const RUN_THE_FAKE = `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_CODEX)} "$@"\n`
+const A_KEEPER_THAT_ONLY_SAYS_IT_IS_THERE =
+  "require('fs').writeFileSync(process.argv[2] + '.keeper', String(process.pid))\n"
 const PASS = 'the-pass-of-this-tab'
+const WORDS_KOLOFT_SENT = '(From Koloft:) the task\n'
 const startThere = (m: Machine): Promise<BytesResult> =>
   runThere(m, 'sh "$HOME/.koloft/tabs/T.sh" start')
-const startAgainThere = (m: Machine): Promise<BytesResult> =>
-  runThere(m, startCodexServerAgainCmd('i', 'T'), `${TAB_PASS_ENV}=${PASS}\n`)
+const startAgainThere = async (m: Machine): Promise<ServerStartedAgain> => {
+  const { code, stdout } = await runThere(m, startTheTabServerAgainCmd('T'), `${PASS}\n`)
+  return code === 0 ? 'started' : { failed: stdout.toString() }
+}
 
 function aMachineWithATab(codex = `#!/bin/sh\n${RUN_THE_FAKE}`): Machine {
   const m = aMachine()
   codexThereIs(m, codex)
+  fs.writeFileSync(
+    path.join(m.home, '.koloft', 'm-1', KEEPER_FILE),
+    A_KEEPER_THAT_ONLY_SAYS_IT_IS_THERE
+  )
   const tabs = path.join(m.home, '.koloft', 'tabs')
   fs.mkdirSync(tabs, { recursive: true })
   fs.writeFileSync(
     path.join(tabs, 'T.sh'),
     codexTabScript({
       tabId: 'T',
+      serverKey: 'T',
+      keeperRestMs: KEEPER_REST_MS,
       instance: 'i',
       machineName: 'm-1',
       version: '1.0.0',
@@ -904,7 +1580,8 @@ function aMachineWithATab(codex = `#!/bin/sh\n${RUN_THE_FAKE}`): Machine {
       browserControl: false,
       docsSkill: false,
       loginPath: '/usr/bin',
-      ownerWords: 'handed over as the tab started'
+      ownerWords: 'handed over as the tab started',
+      sentWords: WORDS_KOLOFT_SENT
     })
   )
   return m
@@ -917,9 +1594,10 @@ const serversAliveOn = (m: Machine): number =>
 
 async function anOpenTab(
   m: Machine,
-  options: Partial<MachineUpstreamOptions> = {}
+  options: Partial<MachineUpstreamOptions> = {},
+  threadOfAServerKeptThere?: string
 ): Promise<TabThere> {
-  expect((await startThere(m)).code).toBe(0)
+  if (!threadOfAServerKeptThere) expect((await startThere(m)).code).toBe(0)
   const log = <T>(name: string): T[] => {
     const file = path.join(m.home, name)
     if (!fs.existsSync(file)) return []
@@ -943,7 +1621,7 @@ async function anOpenTab(
       macCwd: '/Users/someone',
       machineCwd: () => m.cwd,
       openThreadId: () => threadId,
-      startServer: () => startAgainThere(m),
+      startServerAgain: () => startAgainThere(m),
       stopServer,
       maxFrameBytes: 1 << 20,
       report: () => {},
@@ -974,13 +1652,17 @@ async function anOpenTab(
     upstream.write(JSON.stringify({ method: 'initialized' }))
   }
   await joinAScreen()
-  const started = await ask('thread/start', { cwd: m.cwd })
-  threadId = (started.result as { thread: { id: string } }).thread.id
+  const opened = await (threadOfAServerKeptThere
+    ? ask('thread/resume', { threadId: threadOfAServerKeptThere, excludeTurns: true })
+    : ask('thread/start', { cwd: m.cwd }))
+  const { thread } = opened.result as { thread: { id: string; status: { type: string } } }
+  threadId = thread.id
   const servers = (): number[] =>
     log<{ pid: number }>('fake-codex-server-calls.jsonl').map((call) => call.pid)
   return {
     upstream,
     threadId,
+    openedAs: thread.status.type,
     cutOffs,
     errors,
     servers,
@@ -1018,7 +1700,6 @@ const lineTo = (m: Machine): ChildProcessWithoutNullStreams =>
     env: { PATH: '/usr/bin:/bin', HOME: m.home }
   })
 
-const LONGER_THAN_ANY_WAIT_BEFORE_A_NEW_LINE_MS = 60_000
 const NEVER_REPLACED: boolean[] = []
 const A_REPLACED_SERVER_ANSWERS_WITHIN = { timeout: 15_000 }
 
@@ -1080,8 +1761,30 @@ describe('when the app-server on the machine dies under an open tab, the relay',
     expect(tab.errors).toEqual([])
   }, 30_000)
 
-  it('replaces three servers for one tab, and at the fourth death says Codex on the machine is no longer running, with the last line the machine gave', async () => {
-    const { tab } = await aTabWithATurnBehindIt()
+  // CODEX§47
+  it('says a turn was cut off, too, when the turn ran before this screen opened the thread, as in a tab that joins a server kept from before a Koloft restart, and the screen that joins again gets its next prompt answered', async () => {
+    const { m, tab: beforeTheRestart } = await aTabWithATurnBehindIt(() => ({
+      stopServer: async () => {}
+    }))
+    beforeTheRestart.type('hold this turn')
+    await vi.waitFor(() => expect(beforeTheRestart.turnsStarted()).toBe(2))
+    await beforeTheRestart.upstream.stop()
+
+    const tab = await anOpenTab(m, {}, beforeTheRestart.threadId)
+    expect(tab.openedAs).toBe('active')
+    expect(tab.turnsStarted()).toBe(0)
+    await tab.killTheServer()
+    passTime()
+    await vi.waitFor(() => expect(tab.cutOffs).toEqual([true]), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    tab.upstream.newScreen()
+    await tab.joinAScreen()
+    await tab.resumeOnTheScreen()
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  const diesAndIsReplacedThreeTimes = async (tab: TabThere): Promise<void> => {
     for (let death = 1; death <= 3; death++) {
       await tab.killTheServer()
       passTime()
@@ -1091,6 +1794,25 @@ describe('when the app-server on the machine dies under an open tab, the relay',
       )
     }
     expect(tab.errors).toEqual([])
+  }
+
+  // ADR-0039
+  it('does not count a server started again longer ago than a keeper lets one rest, so a tab whose server ended three times lives through the next night too', async () => {
+    const { tab } = await aTabWithATurnBehindIt()
+    await diesAndIsReplacedThreeTimes(tab)
+    const now = Date.now
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now() + KEEPER_REST_MS)
+    stops.unshift(() => clock.mockRestore())
+    await tab.killTheServer()
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(tab.servers()).toHaveLength(5)
+    expect(tab.errors).toEqual([])
+  }, 60_000)
+
+  it('replaces three servers for one tab, and at the fourth death says Codex on the machine is no longer running, with the last line the machine gave', async () => {
+    const { tab } = await aTabWithATurnBehindIt()
+    await diesAndIsReplacedThreeTimes(tab)
     await tab.killTheServer()
     passTime()
     await vi.waitFor(
@@ -1103,13 +1825,8 @@ describe('when the app-server on the machine dies under an open tab, the relay',
     expect(tab.servers()).toHaveLength(4)
   }, 60_000)
 
-  it('says Codex on the machine is no longer running, with the last line Codex printed there and not a stray warning of the shell, when the new server does not start', async () => {
-    const { m, tab } = await aTabWithATurnBehindIt((m) => ({
-      startServer: async () => ({
-        ...(await startAgainThere(m)),
-        stderr: 'bash: warning: setlocale: LC_ALL: cannot change locale\n'
-      })
-    }))
+  it('says Codex on the machine is no longer running, with the last line Codex printed there, when the new server does not start', async () => {
+    const { m, tab } = await aTabWithATurnBehindIt()
     codexThereIs(
       m,
       `#!/bin/sh\n[ "$2" = proxy ] || { echo "starting"; echo "disk is full"; exit 1; } >&2\n${RUN_THE_FAKE}`
@@ -1153,10 +1870,10 @@ describe('when the app-server on the machine dies under an open tab, the relay',
 
   it('leaves no server on the machine when the tab is closed while the new one is being started', async () => {
     let tab: TabThere | undefined
-    let started: Promise<BytesResult> | undefined
+    let started: Promise<ServerStartedAgain> | undefined
     let closed: Promise<void> | undefined
     const opened = await aTabWithATurnBehindIt((m) => ({
-      startServer: () => {
+      startServerAgain: () => {
         started = startAgainThere(m)
         setImmediate(() => (closed = tab!.upstream.stop()))
         return started
@@ -1167,47 +1884,21 @@ describe('when the app-server on the machine dies under an open tab, the relay',
     tab.type('after')
     await vi.waitFor(() => expect(closed).toBeDefined(), A_REPLACED_SERVER_ANSWERS_WITHIN)
     await Promise.all([closed, started])
-    expect(serversAliveOn(opened.m)).toBe(0)
+    await vi.waitFor(() => expect(serversAliveOn(opened.m)).toBe(0))
     expect(tab.errors).toEqual([])
   }, 30_000)
 
   // PLATFORM§33
-  it('tries again when the ssh line breaks under the start of the new server, and the prompt is still answered once', async () => {
+  it('tries again when the machine could not be reached for the start of the new server, and the prompt typed before that is still answered once', async () => {
     let startsTried = 0
     const { tab } = await aTabWithATurnBehindIt((m) => ({
-      startServer: async () =>
-        ++startsTried === 1
-          ? { code: 255, stdout: Buffer.alloc(0), stderr: 'Connection closed' }
-          : startAgainThere(m)
+      startServerAgain: async () => (++startsTried === 1 ? 'machine-unreached' : startAgainThere(m))
     }))
     await tab.killTheServer()
     tab.type('after')
     await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
     expect(tab.timesTheMachineGot('turn/start', 'after')).toBe(1)
     expect(tab.errors).toEqual([])
-  }, 30_000)
-
-  // PLATFORM§33
-  it('counts a start that never answers in time as one of the three, so it gives up instead of trying for ever', async () => {
-    let startsTried = 0
-    let line: ChildProcessWithoutNullStreams | undefined
-    const { tab } = await aTabWithATurnBehindIt((m) => ({
-      connect: () => (line = lineTo(m)),
-      startServer: async () => {
-        startsTried++
-        return { code: null, stdout: Buffer.alloc(0), stderr: '' }
-      }
-    }))
-    await tab.killTheServer()
-    line!.kill('SIGKILL')
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    await vi.waitFor(() => {
-      vi.advanceTimersByTime(LONGER_THAN_ANY_WAIT_BEFORE_A_NEW_LINE_MS)
-      expect(tab.errors).toEqual([
-        'Codex on the machine is no longer running: Connection refused (os error 61)'
-      ])
-    }, A_REPLACED_SERVER_ANSWERS_WITHIN)
-    expect(startsTried).toBe(3)
   }, 30_000)
 
   // PLATFORM§33
@@ -1232,15 +1923,33 @@ describe('when the app-server on the machine dies under an open tab, the relay',
 })
 
 // ADR-0052
-it('a server started again for a tab gets the pass the tab’s koloft command needs, and that pass is left in no file on the machine and shows on no command line there', async () => {
+it('a server started again for a tab gets the pass the tab’s koloft command needs, and that pass is in no file on the machine, while it starts or after, and shows on no command line there', async () => {
   const got = 'pass-this-server-got'
+  const filesHoldingIt = 'files-holding-the-pass-while-it-starts'
   const m = aMachineWithATab(
-    `#!/bin/sh\n[ "$2" = --listen ] || exit 0\nprintf %s "$${TAB_PASS_ENV}" > "$HOME/${got}"\n: > "\${3#unix://}"\nexec sleep 30\n`
+    `#!/bin/sh
+[ "$2" = --listen ] || exit 0
+ps -Awwo args= > "$HOME/command-lines-while-it-starts"
+printf %s "$${TAB_PASS_ENV}" | grep -rlF -f - "$HOME" > "$HOME/${filesHoldingIt}"
+printf %s "$${TAB_PASS_ENV}" > "$HOME/${got}"
+: > "\${3#unix://}"
+exec sleep 30
+`
   )
-  expect((await startAgainThere(m)).code).toBe(0)
+  const bin = path.join(m.home, '.local', 'bin')
+  fs.mkdirSync(bin, { recursive: true })
+  fs.writeFileSync(
+    path.join(bin, 'mktemp'),
+    '#!/bin/sh\necho made >> "$HOME/temp-files-made"\nexec /usr/bin/mktemp "$HOME/temp.XXXXXX"\n',
+    { mode: 0o755 }
+  )
+  expect(await startAgainThere(m)).toBe('started')
   const pid = Number(read(m.home, '.koloft', 'cx', 'i', 'T.pid'))
   stops.unshift(() => void process.kill(pid, 'SIGKILL'))
   expect(read(m.home, got)).toBe(PASS)
+  expect(read(m.home, 'temp-files-made')).toBe('made\n')
+  expect(fs.readdirSync(m.home).filter((name) => name.startsWith('temp.'))).toEqual([])
+  expect(read(m.home, filesHoldingIt)).toBe('')
   fs.rmSync(path.join(m.home, got))
   const holdingThePass = fs
     .readdirSync(m.home, { recursive: true, withFileTypes: true })
@@ -1249,9 +1958,10 @@ it('a server started again for a tab gets the pass the tab’s koloft command ne
   expect(execFileSync('ps', ['-Awwo', 'args='], { encoding: 'utf8' })).not.toContain(PASS)
 })
 
-it('a server started again for a tab keeps the list of files the tab’s shell commands wrote and the owner’s words noted since the tab started, where the first start clears that list and notes the words handed over', async () => {
+it('a server started again for a tab keeps the list of files the tab’s shell commands wrote and the owner’s words noted since the tab started, or notes the handed-over ones again once the keeper wiped them, where the first start clears that list and notes the words handed over; what Koloft itself sent is noted once', async () => {
   const m = aMachineWithATab(A_CODEX_WHOSE_TAB_SERVER_STAYS_UP)
   const list = path.join(REMOTE_HOOK_DIR.replace('$HOME', m.home), `T${SHELL_WROTE_SUFFIX}`)
+  const sent = remoteSentWordsFile('T').replace('$HOME', m.home)
   const tabFiles = path.join(m.home, '.koloft', 'cx', 'i')
   const pidFile = path.join(tabFiles, 'T.pid')
   const said = path.join(tabFiles, 'T.said')
@@ -1267,12 +1977,21 @@ it('a server started again for a tab keeps the list of files the tab’s shell c
   killItAfterTheTest()
   expect(fs.existsSync(list)).toBe(false)
   expect(read(said)).toContain('handed over as the tab started')
+  const handedOver = saidFiles()
   fs.writeFileSync(list, 'written.txt\n')
-  for (const name of saidFiles()) fs.rmSync(path.join(tabFiles, name))
+  for (const name of handedOver) fs.rmSync(path.join(tabFiles, name))
   fs.writeFileSync(said, 'said since\n')
-  expect((await startAgainThere(m)).code).toBe(0)
+  expect(await startAgainThere(m)).toBe('started')
   killItAfterTheTest()
   expect(read(list)).toBe('written.txt\n')
   expect(saidFiles()).toEqual(['T.said'])
   expect(read(said)).toBe('said since\n')
+
+  for (const name of fs.readdirSync(tabFiles)) fs.rmSync(path.join(tabFiles, name))
+  expect(await startAgainThere(m)).toBe('started')
+  killItAfterTheTest()
+  expect(read(list)).toBe('written.txt\n')
+  expect(saidFiles()).toEqual(handedOver)
+  expect(read(said)).toContain('handed over as the tab started')
+  expect(read(sent)).toBe(WORDS_KOLOFT_SENT)
 })

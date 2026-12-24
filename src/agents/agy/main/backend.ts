@@ -48,6 +48,7 @@ export function agyBackend(
       // AGY§35
       worktreeExitWatch: () => undefined,
       showsAPanel: async () => undefined,
+      takeBack: async (tab) => sessions.takeBack(tab),
       queueDrained: () => true,
       stopBackground: (tabId, itemId) => sessions.stopBackground(tabId, itemId),
       ...storedAgentAsks({

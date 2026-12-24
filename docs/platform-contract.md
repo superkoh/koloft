@@ -598,6 +598,13 @@ promise nobody handled to the same log, with no toast.
   window-open handler nor `activate`, `focus` or `show`; the popup only navigates, and its
   `did-start-navigation` names the opener's frame as `initiator`. Measured the same way,
   2026-12-21.
+- **A popup opened on a `blob:` address loads it by itself, HTML and PDF alike.** Answered
+  with `allow`, `window.open(blobUrl)` with or without a size, with `noopener`, a plain
+  `target=_blank` link, and an empty popup given the address after all show the file, also
+  when the page calls `URL.revokeObjectURL` in the next task. The popup keeps its maker's
+  origin: `getURL()` is `blob:http://host:port/<uuid>`, or `blob:file:///<uuid>` for a page
+  of a file (`mainFrame.origin` `file://`). A PDF's title is the uuid.
+  Measured 2026-12-22, Electron 43.9.1, in Koloft on `http://` and `file://` pages.
 - **A `WebContentsView` draws above all of the window's HTML.** Koloft's menus cannot cover
   it, so while something is over its tab it is moved until one pixel of it is left in the
   window's bottom right corner, and the tab shows a picture of it. That pixel keeps the
@@ -1396,6 +1403,10 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   made one run with the click before them. That run used the Playwright library as the
   client; through the playwright-cli daemon it is inferred, not checked. playwright-mcp's own action timeout is
   inferred, not checked, to be the same 5 s, as it reads the same `defaultConfig`.
+- **After its server went away, a client comes back only at the same address.** With the
+  relay stopped and started again at the same port and path, playwright MCP 0.0.88 connected
+  again by itself at its next call; `playwright-cli` 0.1.25 said the browser is not open,
+  "please run open first", and worked after one more `open`. Measured 2026-12-21.
 - **Playwright never lets a page's paused service worker go; it only detaches from it.**
   On each page session it sends `Target.setAutoAttach` with `waitForDebuggerOnStart:
   true`; for a `service_worker` announced there it sends `Target.detachFromTarget` and
@@ -1550,7 +1561,11 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   sending it, and the next Return sent "nihao你好". So a real input method never gives
   the 13-coded composing Enter that sticks xterm. Measured 2026-10-12 on macOS 26.6.2,
   Electron 43.7.3, `com.apple.inputmethod.SCIM.ITABC`, real keys in a shown window
-  (test/real-window, §52).
+  (test/real-window, §52). Escape while composing in a one-line field is a `keydown`
+  with `key` "Escape", `keyCode` 229, `isComposing` true, and it bubbles to `window` like
+  any other: an Escape listener that does not look at `isComposing` closes its dialog
+  while the owner only meant to drop the half-typed word (2 of 2). Measured 2026-12-23,
+  the tart base image of §52, Electron 43.9.1, a one-off probe.
 
 ## §19 The `ws` library (8.x)
 
@@ -1608,6 +1623,11 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   picture (ink difference 0–0.8%) both with Koloft's forced repaint on re-show and atlas
   repair in place and with both switched off (one run each, 2026-10-12, Electron 43.7.3).
   These repairs answer GPU memory losses that a virtual GPU has not been seen to cause.
+  A tart VM's shown window (macOS 27.2, "Apple Paravirtual device", Electron 43.9.1,
+  2026-12-23) did not cause them either: with every redraw of a terminal switched off, its
+  picture still came back after the Workbench went full width and back. `screencapture`
+  there does see such damage once it is made by hand: emptied glyph textures gave a black
+  terminal, and an atlas cleared without a redraw left only the glyphs drawn since.
 - **These losses did not happen in the hidden e2e window.** With Koloft's forced
   repaint on re-show switched off, a WebGL session terminal switched away and back, or
   hidden behind a full-width Workbench and back, drew the same picture as before (one
@@ -1761,7 +1781,11 @@ inferred, not checked.
   recorded: closing a Workbench tab scrambled the Claude TUI). The dispose itself
   changes no page of an atlas that still has an owner (next bullet). A WebGL terminal taken out of the layout entirely,
   with no xterm mounting or disposing (seen: the Claude TUI behind a full-width
-  Workbench), came back blank until the atlas was cleared and repainted (§20).
+  Workbench), came back blank until the atlas was cleared and repainted (§20). The
+  repaint needs no clear: `handleResize` sets the canvas size again, which makes a new
+  drawing buffer, and `setAtlas` inside it marks every atlas page for upload again. Glyph
+  textures emptied by hand came back whole after one Workbench open, close or full width
+  and back with no atlas clear (2026-12-23, addon 0.20.0-beta.298).
 - **A renderer disposed while another terminal still owns its atlas leaves that atlas
   untouched.** `WebglRenderer`'s dispose ends in `removeTerminalFromCache`, which only
   takes the terminal off the atlas entry's `ownedBy` list; the atlas is disposed only
@@ -1800,6 +1824,50 @@ inferred, not checked.
   (what addons before `pageLayoutVersion` did) or the glyph textures were wiped.
   Measured 2026-11-09, Electron 43, addon 0.20.0-beta.298, which makes every renderer
   sharing an atlas rebuild its model on a clear, merge or eviction.
+- **Every resize of a terminal that has its atlas to itself throws the atlas away.** The
+  addon's link layer asks for an atlas with a fixed `deviceMaxTextureSize` of 2048 and the
+  renderer with the GPU's own, so on each `handleResize` the terminal leaves its atlas for
+  a 2048 one and comes back; an atlas whose last owner leaves is disposed, and every glyph
+  on screen is drawn again. With two session tabs the session atlas survives, a lone
+  Workbench shell's does not. The link layer draws only underlines, never from that atlas
+  (`BaseRenderLayer.ts`, `LinkRenderLayer.ts`, `CharAtlasCache.ts`; upstream #6291, open,
+  the same in 0.20.0-beta.333).
+- **What the Workbench opening, closing, going full width and back cost in glyph drawing.**
+  Time inside `renderRows` per press, 1,440 distinct coloured CJK glyphs in one session
+  terminal and as many in a Workbench shell, 5 presses each:
+
+  | | close | open | full width | back |
+  | --- | --- | --- | --- | --- |
+  | one session tab, atlas cleared on each press | 95-174 ms | 124-242 ms | 55-162 ms | 187-234 ms |
+  | no clear | 46-74 ms | 80-95 ms | 46-81 ms | 82-92 ms |
+  | no clear, link layer asks for no atlas | 1-2 ms | 2 ms | 2 ms | 2-3 ms |
+  | two session tabs, atlas cleared on each press | 42-77 ms | 103-133 ms | 71-112 ms | 151-187 ms |
+  | no clear, link layer asks for no atlas | 1 ms | 1-2 ms | 1-2 ms | 2 ms |
+
+  In the last row of each group no glyph was drawn again (a first press that shows new
+  text draws that text once, and is left out). Measured 2026-12-23, a shown 1920×1080
+  window at devicePixelRatio 2 in a tart VM, macOS 27.2, Electron 43.9.1, addon
+  0.20.0-beta.298. A `screencapture` 0.3 s after a burst of 19k new glyph keys sometimes
+  still shows the screen before it (5 of 28 with every atlas clear in place, none of 28 at
+  0.9 s).
+- **An atlas that is never thrown away can take gigabytes.** One session tab, about 200k
+  distinct glyph and colour keys painted in two halves with six Workbench presses after
+  each: the GPU process's `footprint` read 1.6 GB when each press threw the atlas away,
+  4.6 GB when none did (one 8192-px page), 5.0 GB when only an atlas with a page over
+  4096 px was thrown away (what an 8192-px page took had not come back 3 s after it went),
+  1.8 GB when the limit was a page over 2048 px. With the atlas kept, a press still held
+  no frame longer than 51 ms, against 98-233 ms with it thrown away. Two session tabs on
+  one atlas, the same steps: a resize lets go of nothing, as the other tab still owns it,
+  and clearing it on every press does not hold it down either, since a clear keeps every
+  page: 5.6 GB with the clears, 4.7 GB without. One run each, same day, same VM.
+
+- **With no clear on a Workbench press and the lone atlas kept, a shown window kept its
+  glyphs.** With one and with two session tabs, 70 `screencapture` grabs each of the
+  session terminal and a Workbench shell, every one compared with the same screen right
+  after a full repair, differed in no pixel: opens and closes, full width and back, both
+  presses within 0 to 80 ms with the main thread held up to 320 ms between them, the
+  window hidden and shown (the Workbench pressed meanwhile too), minimized and restored,
+  bursts of 19k new glyph keys in between. Same day, same VM.
 
 ## §24 DOM, CSS and form controls in Chromium
 
@@ -5529,3 +5597,157 @@ signals `-pgid` only while the check says the group is there.
   `DEBUG=electron-osx-sign*` logged `Signing...` for node-pty's `pty.node` and
   `spawn-helper` though the hook listed them in an array `ignore`, and no `Skipped...`
   line at all; their signed bytes then differed from the digests taken before.
+
+## §94 OrbStack: a published port already taken on the Mac fails without a word
+
+- **`docker run -p 127.0.0.1:<port>:22` exits 0 and `docker port` names the port, though
+  another Mac program listens on it.** The container runs, nothing on the Mac leads to it,
+  and a connection to the port reaches the other program (`ssh` said `Connection timed out
+  during banner exchange`). Only `~/.orbstack/log/vmgr.log` says so: `failed to add
+  forward … host: listen tcp4 127.0.0.1:<port>: bind: address already in use`.
+- **A port Docker picks itself (`-p 127.0.0.1::22`) has the same fault.** It is picked
+  inside OrbStack's Linux machine, from that machine's range (32768–60999), without a look
+  at the Mac, whose own programs are given ports from 49152 up. So the port has to be
+  picked on the Mac.
+- Measured 2026-12-22 on macOS 27.2 with OrbStack 2.2.5 (Docker 29.8.2): a Node server
+  held the port, then a container published it. The log had one such line at the moment of
+  each of the five `ssh lab never came up` failures of the 2026-12-21 and 2026-12-22 runs.
+
+## §95 What the terminal host relies on: xterm's snapshot, TLS with a shared key, Node's signals
+
+- **`@xterm/addon-serialize` leaves the cursor right relative to the text it wrote, not at
+  an absolute place.** Written into a terminal with as many, more or fewer rows, its output
+  followed by the next text gave the same buffer as the original stream, 399 of 400 random
+  streams at each of the three sizes (the odd one, the same at all three, differed in one
+  line below the cursor). An absolute `CSI row;col H` added after it is right only when both terminals have the
+  same number of rows: with fewer, the next text lands on the last line. It does not replay
+  a sequence that was cut in the middle, nor modes such as focus reports; writing the modes
+  between `ESC 7` and `ESC 8` keeps the cursor where the text left it.
+- **`@xterm/headless` points `module` at a file that is not in the package**, so a bundler
+  asked for the ES module has to be given `lib-headless/xterm-headless.mjs` by name.
+- **`Terminal.resize()` replays or drops what is queued.** It first runs the write buffer's
+  `flushSync`, which starts at the head of the batch again and stops at the first empty
+  chunk. Called in a `write` callback after `a` and `b`, the screen held `a b a b`; with
+  `write('')` queued ahead of more text, that text and its callbacks never came. So a
+  resize is only safe once every `write` has called back and that callback has returned.
+- **A headless xterm answers terminal queries** (`onData`), so with no window open it can
+  answer for the terminal; with one open, both would answer.
+- **TLS 1.2 with `ECDHE-PSK-CHACHA20-POLY1305` works between Electron's Node (BoringSSL)
+  and plain Node (OpenSSL)** over a Unix socket: right key connects, wrong key fails the
+  handshake on both sides with no application data, and a client that offers no PSK is
+  refused. Both ends were pinned to 1.2; 1.3 was not tried.
+- **`handshakeTimeout` on a Node TLS server only emits `tlsClientError`; it leaves the
+  connection open** (Node 24.23.0: still open after 25 s with a 10 s limit). The listener has
+  to destroy it.
+- **A Unix socket path longer than 103 bytes is refused** (§3); listening or connecting by a
+  bare name from inside the folder works for any folder.
+- **`SIGUSR1` opens Node's inspector on a running process**, on a loopback port any
+  program can use to run code in it. `node --disable-sigusr1` turns that off.
+- Measured 2026-12-21 and 2026-12-22 on macOS 27.2 with Electron 43 and Node 24.23.0,
+  `@xterm/headless` and `@xterm/addon-serialize` 0.15.0-beta.299, with scripts that ran both ends.
+
+## §96 macOS "Allow in the Background", and how a logout reaches an Electron app
+
+- **A child that outlives an app puts the app under System Settings ▸ General ▸ Login
+  Items ▸ "Allow in the Background"**, with one notification the first time. Nothing in the
+  app turns that notification off.
+- **With the app's switch off, such a child gets SIGTERM 1–2 s after the app quits.** While
+  the app is open, a child works as usual.
+- **An app cannot read the switch.** `/var/db/com.apple.backgroundtaskmanagement/` holds
+  `BackgroundItems-v<n>-<user UUID>.btm`, mode 0644, where the item `8192.<bundle id>` has a
+  `disposition` of 11 with the switch on and 9 with it off. The mode is no help: from a
+  signed app and from a shell inside it, listing the folder and opening the file both fail
+  with `Operation not permitted`. A shell over ssh, which has Full Disk Access, reads it.
+- **Shutdown, restart and logout fire `powerMonitor`'s `shutdown` 6–27 ms before
+  `before-quit`; ⌘Q fires no `shutdown`.** A quit held for 3 s and then let through still
+  let the logout finish.
+- Measured 2026-12-21 on macOS 27.2 in a tart VM with a signed app on Electron 43.
+
+## §97 Node's own `WebSocket` sends request headers; its type says it cannot
+
+- **`new WebSocket(url, { headers: { authorization: 'Bearer <token>' } })` sends the
+  header.** Node 24.23.0 (the `vendor/node` Koloft ships): a Codex app-server that refuses
+  an upgrade without the right `Authorization` (CODEX§47) answered `initialize` on that
+  connection, and refused the same call without `headers`.
+- **`@types/node` gives that second argument as `string | string[] | WebSocketInit`, and
+  in the main-process build `WebSocketInit` has no `headers`**, so the call does not
+  typecheck as written.
+- Measured 2026-12-23 on macOS 27.2.
+
+## §98 A shell that outlives the program it `exec`s, in a terminal that may be killed
+
+- **`set -m` before `( … ) &` gives the background part a process group of its own in
+  `/bin/sh -c` on a terminal.** `/bin/sh -c 'set -m; ( trap "" HUP INT TERM; while kill -0
+  $$; do sleep 1; done; … ) </dev/null >/dev/null 2>&1 & set +m; exec "$@"'` run as a pty's
+  first process: the pty's pid stays the `exec`ed program's, and the part in brackets saw it
+  end and acted 1–3 s later after the program exited by itself, after SIGHUP to it, and
+  after SIGKILL to the pty's whole process group. `$$` there is the pid the program now has.
+- **`kill -0` counts a zombie as alive**: the part in brackets saw the program end only once
+  the pty's parent had reaped it (node-pty reaps at once).
+- Measured 2026-12-23 on macOS 27.2 (`/bin/sh`), a Python pty in place of node-pty.
+
+## §99 A program a script over ssh starts in the background just before it exits
+
+- **`(setsid nohup node keeper.js … </dev/null >/dev/null 2>&1 &)` as the line before
+  `exit 0` of a script Koloft runs on a machine over ssh never ran**: the file the program
+  writes as its first act never appeared, and nothing it printed reached a file it was told
+  to print to. The same line followed by a loop that waits, 0.1 s at a time, for that
+  file before `exit 0` left it running for good, in a session of its own. The app-server
+  started the same way a moment earlier lived, since the script then waited for its socket.
+- Measured 2026-12-23 in the Docker SSH lab (Debian, OpenSSH, `/usr/bin/setsid`, node
+  22.23), the script sent by Koloft's Codex tab launch.
+
+
+## §100 Reading another process's environment
+
+- **Linux**: `/proc/<pid>/environ` holds the environment a process started with, as
+  NUL-separated `NAME=value`; `cat` by a process of the same user printed a stand-in
+  `KOLOFT_TAB_PASS` of a background `sleep`. Measured 2026-12-22 in the Docker SSH lab
+  (Debian, as `kuser`).
+- **macOS**: there is no `/proc`. `ps -E -ww -o command= -p <pid>` prints a process's
+  command line followed by its environment, space-separated, for a process of the same
+  user: it printed a stand-in `KOLOFT_TAB_PASS` of the Codex CLI's own signed
+  `codex app-server`. For `/bin/sleep`, a platform binary, it showed no variable. Measured 2026-12-22 on macOS 27.2, `/bin/ps`.
+
+## §101 An ssh command does not end while what its script started still holds its output
+
+- **Koloft's ssh exec of a tab's start script (stdin a pipe Koloft wrote one line to and
+  closed) did not end for 10 s, until Koloft's run timeout killed it, though the script
+  itself ended within a second**: the script had started a Codex app-server and its keeper
+  in the background, each with its own `</dev/null` and output redirected, and both kept
+  running. Which process still held the channel's output was not found. The same script
+  run as `sh <script> start </dev/null >/dev/null 2>&1` inside that ssh command ended at
+  once and left both running. A launch of the same script under `ssh -tt` ends with its
+  shell.
+- Measured 2026-12-23 in the Docker SSH lab (Debian, OpenSSH, `/usr/bin/setsid`, node
+  22.23), real Codex 0.179.0 for Linux; three runs without the redirect, two with it.
+
+## §102 Node does not keep an ignored SIGHUP it was started with
+
+- **A `node` started from `(trap '' HUP; node <script> &)` dies at the first SIGHUP; a
+  `sleep` started the same way lives on.** A script that sets `process.on('SIGHUP', …)`
+  itself lives on. So a shell's `trap '' HUP` (and `nohup`) does not keep a node program
+  alive once the login it was started from hangs up, on a machine without `setsid` to
+  move it out of that session — macOS has none.
+- Measured 2026-12-23 on macOS 27.2.1, node 24.22.3: each of the three started as above,
+  then `kill -HUP` to its pid, alive checked 1 s later; one run. Seen first as a Codex
+  keeper gone after a quit in the e2e test VM, whose fake remote machine is macOS.
+
+## §103 curl and wget asking a web API with a token that no process list shows
+
+- **curl takes the header from a config on stdin**: `printf 'header = "Authorization:
+  Bearer %s"\n' "$tok" | curl -K - …` sent it (7.88.1 and Alpine 3.13's 7.79.1), with the
+  token in no argument. `-w '%{http_code}'` prints the status, `000` and a non-zero exit
+  when the server was not reached; without `-L` a 302 stays a 302.
+- **GNU wget takes it from a settings file**: `header = Authorization: Bearer <tok>` in a
+  file named by `WGETRC` was sent (1.21.3). `-q -S` still prints the answer's
+  `HTTP/1.1 <status>` line to stderr, and nothing like it when the server was not reached.
+  `--content-on-error` keeps the body of a 403, but a 401 leaves no body.
+  `--max-redirect=0` leaves a 302 a 302.
+- **BusyBox wget has no `--version` that names GNU Wget**, which tells the two apart.
+- **Several accounts take as long as one** when each asks in the background of the same
+  ssh run: over an open ssh connection, with a server that waits 300 ms before it answers,
+  1 account took 332-338 ms and 5 took 334-337 ms with curl, 326-336 and 334-338 ms with
+  wget; the first run, which also opened the connection through a jump host, took 583 ms.
+- Measured 2026-12-22 in the Docker ssh lab (Debian 12 with curl, then with wget in its
+  place; Alpine 3.13) against a fake GitHub API on the Mac, five runs each.
