@@ -3,12 +3,14 @@ import path from 'path'
 import { isPlaceholderSessionTitle, UNREACHABLE_NOTICE } from '@shared/types'
 import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { firstFreeNameIfAny, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
+import { errorText } from '@core/errorText'
 import { branchExists, type GitOut } from '@core/worktree'
 import type {
   BackendSessionRow,
   ResumeFailure,
   ResumePlan,
-  SessionResumeRequest
+  SessionResumeRequest,
+  SessionResumeResult
 } from '@shared/types'
 
 export const THE_SESSION_FOLDER_IS_MISSING = 'The session folder is missing.'
@@ -22,10 +24,27 @@ export class MachineOutOfReach extends Error {
 export class ResumeRefused extends Error {
   constructor(
     readonly code: ResumeFailure,
-    message: string = code
+    message: string = code,
+    readonly reason?: string
   ) {
     super(message)
   }
+}
+
+const LONGEST_REASON_SHOWN = 400
+const WHERE_GIT_SAYS_WHAT_WENT_WRONG = /^(?:fatal|error): /m
+
+export function rebuildRefused(error: unknown): ResumeRefused {
+  const said = errorText(error)
+  const from = Math.max(0, said.search(WHERE_GIT_SAYS_WHAT_WENT_WRONG))
+  const reason = said.slice(from).trim().slice(0, LONGEST_REASON_SHOWN)
+  return new ResumeRefused('rebuild-failed', undefined, reason || undefined)
+}
+
+export function resumeFailed(error: unknown): Extract<SessionResumeResult, { ok: false }> {
+  return error instanceof ResumeRefused
+    ? { ok: false, code: error.code, reason: error.reason }
+    : { ok: false, code: 'backend', message: errorText(error) }
 }
 
 export async function rebuildsTheWorktree(
