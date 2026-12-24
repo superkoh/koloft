@@ -85,6 +85,34 @@ const CA_BUNDLES = [
   '/etc/ssl/ca-bundle.pem'
 ]
 
+// CODEX§16 ADR-0066
+const ONE_TAB_AT_A_TIME_INSTALLS_AND_STARTS = `turn="$HOME/.koloft/codex-cli.turn"
+another_tab_is_starting_as() {
+  [ "$1" != $$ ] && case "$({ tr '\\0' ' ' <"/proc/$1/cmdline" || ps -p "$1" -o args=; } 2>/dev/null)" in
+    */.koloft/tabs/*".sh start"*) true ;; *) false ;;
+  esac
+}
+give_up_the_turn() { [ "$(readlink "$turn")" != $$ ] || rm -f "$turn"; }
+trap give_up_the_turn EXIT
+told= left_behind=0
+until ln -s $$ "$turn" 2>/dev/null; do
+  holder="$(readlink "$turn")"
+  if another_tab_is_starting_as "$holder"; then
+    [ -n "$told" ] || echo '[Koloft] another Codex tab is starting on this machine; this one goes next'
+    told=1
+  else
+    left_behind=$((left_behind + 1))
+    [ "$left_behind" -lt 20 ] || break
+    if mv "$turn" "$turn.$$" 2>/dev/null; then
+      moved="$(readlink "$turn.$$")"
+      [ "$moved" = "$holder" ] || ln -s "$moved" "$turn" 2>/dev/null
+      rm -f "$turn.$$"
+      continue
+    fi
+  fi
+  sleep 0.2
+done`
+
 // CODEX§16
 export const ENSURE_CODEX_SH = `#!/bin/sh
 ${REMOTE_ENV_LINES}
@@ -351,10 +379,14 @@ M="${remoteMachineDir(s.machineName)}"
 ${REMOTE_ENV_LINES}
 ${sourceTabPass(s.tabId)}
 S="${serversDir(s.instance)}/${s.serverKey}"
-if [ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null; then
+stop_here_if_its_server_runs() {
+[ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null || return 0
 ${s.standing ? renewTheStandingFileOfTheTabThatStartedTheServer(s.standing) : ''}[ "$2" = ${START_AGAIN} ] && exit ${THE_SERVER_STILL_RUNS_EXIT}
 exit 0
-fi
+}
+stop_here_if_its_server_runs "$@"
+${ONE_TAB_AT_A_TIME_INSTALLS_AND_STARTS}
+stop_here_if_its_server_runs "$@"
 sh "$M/${ENSURE_CODEX_FILE}" ${shq(s.version)} || exit $?
 ${CODEX_FIRST_ON_PATH}
 H="${REMOTE_CODEX_HOME}"
@@ -394,6 +426,7 @@ while [ ! -e "$S.sock" ]; do
   fi
   sleep 0.1
 done
+give_up_the_turn
 keeper() { node "$M/${KEEPER_FILE}" "$S" ${s.keeperRestMs}; }
 command -v setsid >/dev/null 2>&1 && keeper() { setsid node "$M/${KEEPER_FILE}" "$S" ${s.keeperRestMs}; }
 command -v node >/dev/null 2>&1 && (trap '' HUP; keeper </dev/null >/dev/null 2>&1 &)

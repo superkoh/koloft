@@ -676,13 +676,16 @@ archived afterwards.
 
 Each dated section names the binary it ran: 0.153.4, 0.159.3, 0.161.0, 0.162.x, 0.163.0,
 0.164.0, 0.165.0, 0.166.0, 0.167.0, 0.167.1, 0.167.2, 0.168.0, 0.169.0, 0.170.0, 0.171.0, 0.172.0, 0.173.0, 0.174.0, 0.175.0, 0.177.1, 0.177.3, 0.177.4, 0.178.0, 0.179.0 or 0.180.0. Koloft
-keeps the newest minor line rechecked here (`TESTED_CODEX_LINE` in
-`src/agents/codex/shared/codexMinimum.ts`) apart from its minimum (`MIN_CODEX_VERSION`),
-treats every version up to that line as verified (`verified` in
-`src/main/cliRuntime.ts`, pinned by `test/unit/codexRuntime.test.ts`) and warns on
-anything newer. A recheck on a newer Codex moves the tested line, not the minimum,
-unless it finds the new build breaking a Koloft tab: then the line stays until Koloft
-handles it (0.171.0, below, until its file pane was turned off). The
+keeps the newest version rechecked here (`TESTED_CODEX_VERSION` in
+`src/agents/codex/shared/codexMinimum.ts`, a full version; the dated entries below call its
+first two numbers `TESTED_CODEX_LINE`) apart from its minimum (`MIN_CODEX_VERSION`), and
+downloads exactly that version for its own tabs (§22, ADR-0066), so it must be a version
+that was run here. It treats every version up to that minor line as verified (`verified` in
+`src/main/cliRuntime.ts`) and warns on anything newer. A recheck on a newer Codex moves the
+tested version, not the minimum, unless it finds the new build breaking a Koloft tab: then
+the tested version stays until Koloft handles it (0.171.0, below, until its file pane was
+turned off). A patch release moves it only when it fixes something Koloft needs: each move
+makes every Koloft download Codex again. The
 owner raised the
 minimum from 0.153.4 to 0.161.0 on 2026-10-08 without redoing the live checks on 0.161;
 since then, on 0.162.0–0.162.1 (2026-10-09 to 2026-10-11, each entry dated where it
@@ -5993,17 +5996,85 @@ How established: 2026-10-08 on this Mac, each run in a fresh temporary `HOME` wi
   `/usr/local/lib/node_modules` and failed with EACCES on both (`codex update` exit 1,
   "failed with status exit status: 243"). So it never reaches the copy Koloft installs on
   a machine under `$HOME/.koloft/codex-cli` (§16), which Koloft checks by version at
-  each start. On the Mac, Koloft runs `codex update` itself (`updateCodex`) only for a
-  Codex older than its minimum; that run on 0.167.0's npm way, and the standalone way
-  starting from `/` too, are **inferred, not checked**.
+  each start. On the Mac, Koloft never runs `codex update` (ADR-0066).
 - **From 0.179.0 `codex update --help` says it also updates the managed background
   server** ("If automatic updates are enabled, this also updates the managed background
   server. Restarting the server may interrupt active or queued work.", openai/codex#68357;
   2026-12-18, `--help` only, `codex update` was not run). The TUI's daemon update check
   (#68325) runs only when the TUI reached a local daemon (`check_daemon_update` in
   `codex-rs/tui/src/app/startup.rs` at `rust-v0.179.0`), not on Koloft's `--remote` start
-  (read, not run). Whether Koloft's own `updateCodex` run would now restart a user's
-  daemon is **inferred, not checked**.
+  (read, not run).
+
+### One exact version, and Koloft's own copy
+
+How established: 2026-12-23, macOS 27.2 arm64, each run in a throwaway `HOME` and
+`CODEX_HOME` with a stand-in Responses server on 127.0.0.1 and a made-up API key; one run
+each unless a count is given. The Homebrew runs used a private Homebrew in a scratch
+folder. Linux: Debian 12 arm64 in Docker.
+
+- **`install.sh` takes one exact version** (`CODEX_RELEASE=<version>`): 0.161.0 → 0.172.0 →
+  0.173.0 → back to 0.161.0 each took 5–10 s, the same version again 0.6 s. A version that
+  does not exist exits 1 and keeps the old Codex. It downloads 171 MB and takes 424 MB on
+  disk (0.173.0).
+- **`CODEX_HOME` and `CODEX_INSTALL_DIR` move the whole install** into any folder, one with a
+  space in its path too: the binary is
+  `$CODEX_HOME/packages/standalone/releases/<version>-<arch>-apple-darwin/bin/codex` and
+  `current` links to its release. The person's `~/.local/bin/codex` and `~/.zprofile` stay
+  as they are only when `PATH` holds `CODEX_INSTALL_DIR` and no other `codex`; else the
+  script edits the shell profile. `CODEX_NON_INTERACTIVE=1` keeps it from asking.
+- **It never leaves the Mac without a working Codex**: no network, a folder that cannot be
+  written, SIGTERM at 0.8 s and SIGKILL at 0.8, 2.5 and 4.5 s each left the old one working,
+  and the next install worked.
+- **npm and Homebrew can.** `npm install -g @openai/codex@<version>` killed with SIGKILL left
+  no Codex 5 of 5 times; `brew upgrade --cask codex` broken off left none 3 of 5 times, and
+  once a second `brew upgrade` exited 0 with Codex still missing.
+- **Homebrew has one version only**: the cask gave 0.180.0, and `codex@0.177.4` was refused.
+- **An install under a running turn** lets the turn end and a second thread start on the same
+  app-server, with all three. `install.sh` keeps the release a running Codex uses and removes
+  it at a later install; npm's running Codex goes on with the new version's files; Homebrew
+  deletes the old ones, the bundled `rg` too. On Linux, npm the way Koloft installs there
+  (§16), 0.173.0 → 0.180.0: the turn ended 4 of 4 times.
+- **Two `npm install`s of different versions into one `--prefix` at the same moment** can leave
+  one of the two callers without a server. Koloft over SSH in the Docker lab, a tab on 0.177.3
+  and one on 0.180.0, both app-servers killed at once: `bin/codex` was missing while npm ran,
+  and in 1 of 2 rounds one tab never got its server back. With one install and server start at
+  a time (ADR-0066) both came back in 6 of 6 rounds, each on its own version.
+- **`codex app-server daemon`** (0.179.0) runs from its own `packages/app-server-daemon`: an
+  exact install beside it, and `codex update`, left the same process running.
+
+### Going from a newer Codex to an older one
+
+Same date and set-up; account folders laid out by Koloft's own `prepareCodexHome`; 0.180.0
+as the newer one, 0.173.0 and 0.161.0 as the older ones.
+
+- **A session made on 0.180.0 resumes on both older ones**, in the real TUI on `--remote`: a
+  turn with a command, `/rename`, `/compact` and a second turn on 0.180.0, then `resume` on
+  the older one showed the messages and answered a new turn, and so did 0.180.0 afterwards.
+  0.161.0 showed "1 warning"; 0.173.0 said nothing. The databases have the same names on all
+  three (`state_5`, `logs_2`, `goals_1`, `memories_1`, `queue_1`, `thread_history_1`,
+  `turn_metadata_1`), and `app-server`s of two versions side by side listed and resumed each
+  other's threads.
+- **The hashes of Koloft's hooks are the same on all three**, so their trust holds.
+- **A `config.toml` key the older one does not know is ignored**, at most with "Codex is
+  ignoring 1 unrecognized configuration setting" (`tui.*`, `skills.catalog_layout`,
+  `otel.resource_attributes`, an unknown table, an unknown `model_reasoning_effort`, a hook of
+  type `mcp_tool`). 0.180.0's TUI wrote one line itself, `screen_reader_detection_done`.
+- **A value it does not know stops every session**: `mcp_oauth_credentials_store =
+  "disabled"` is new after 0.173.0, and there `config/read` and `thread/start` answer
+  "unknown variant `disabled`". Only a person writes it. `codex features list` reads the same
+  file and exits 1 on such a value (0.161.0 and 0.173.0, 0.1 s), and 0 on keys it does not
+  know, so Koloft asks its copy that before it runs it in place of a newer one.
+- **`auth.json` with several sign-ins** (`other_sessions`, 0.180.0's
+  `chatgpt_account_switching`, off by default): 0.161.0 and 0.173.0 use the active one, and
+  when they renew it they write the file without the others; 0.180.0 keeps them.
+- **A login one Codex saved in the macOS Keychain opens for the other without a question.**
+  Throwaway macOS VM, its logged-in user's session, `cli_auth_credentials_store = "keyring"`,
+  a made-up API key: 0.180.0 (npm) saved it, 0.173.0 (`install.sh`, in a folder with a space)
+  read it and wrote over it, and 0.180.0 read that, and the other way round; no SecurityAgent
+  dialog came. Both carry the same designated requirement (identifier `codex`, team
+  `2DC432GLL2`). Control: the same 0.180.0 signed ad hoc did bring the dialog up and got no
+  answer.
+- Not run: a thread on a model the service gives only to a newer Codex.
 
 ## 23. A bracketed paste lands in the composer unsent
 
@@ -8164,6 +8235,37 @@ ended, it wrote only an OSC 0 title, `ESC ] 0 ; <spinner> <first prompt words> |
 about every 100 ms, the spinner cycling. It kept doing so after the 120 s reconnect window
 the TUI shows for a client that was idle. Koloft's host therefore does not count a write that
 only sets the title as the screen speaking.
+
+**One thread open in two account homes: both run it, no line is lost from the rollout, but
+one side's turns drop out of the conversation when it is opened again.** 2026-12-24,
+codex-cli 0.180.0, throwaway `HOME`, a made-up API key, a stand-in model; a default home D
+and an account home B whose `sessions/`, `archived_sessions/` and `config.toml` link into
+D's, as Koloft makes them (section 15).
+
+- **The guard is one lock per home.** Two `codex app-server`s on macOS, 3 runs, the same each
+  time: with D's server holding the thread, a second server on D got `-32600` "already has an
+  active writer" on `thread/resume`; one on B was answered. Each home then had its own
+  `thread-writer-locks/<id>.lock`, and `lsof -t` on it named that home's server alone; both
+  files were gone once the servers had closed (the locks were read in 2 of the 3 runs).
+- **Neither side sees the other.** Turns 2, 4 and 6 from B, 3 and 5 from D (5 and 6 at once)
+  all completed. The model got turns 1 and 3 with D's third, and 1, 2 and 4 with B's fourth.
+- **Opened again, the thread lacks D's turns.** The rollout held all six user messages, every
+  line valid JSON. A new server on D, then one on B, answered `thread/resume`, and
+  `thread/read` with `includeTurns: true` gave turns 1, 2, 4 and 6; in one of the three runs
+  B's list also lacked the turn D's new server had just taken. The model was still sent all
+  six on the next turn. The real TUI (linux-arm64, tmux in Docker with no network, one run) drew the same:
+  after a turn from B's TUI and then one from D's, `codex resume <id>` on D showed B's turn
+  and not D's.
+- **In one home the plain TUI shares.** Same Docker run: `codex` starts a server for its home
+  (`<CODEX_HOME>/packages/app-server-daemon/releases/<version>/bin/codex app-server --listen
+  unix:// … --managed-daemon`), and a second `codex resume <id>` there joined it: the first
+  screen drew the second's turn. A separate `codex app-server` on that home, which is how a
+  Koloft tab runs, was refused as above. That server holds the lock, outlives the TUIs, and
+  let go 60 s after both had quit, so for that minute the lock reads held with no TUI open;
+  a separate app-server's lock goes when it closes, as above. That the macOS TUI starts the same server is inferred, not
+  checked.
+- On another machine Koloft's tabs all use one home with its own `sessions/`
+  (`REMOTE_CODEX_HOME`), so there Codex refuses the second itself.
 
 ## 48. A one-shot with every tool turned off
 

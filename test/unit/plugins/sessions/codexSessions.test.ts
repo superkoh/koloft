@@ -99,14 +99,11 @@ import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
 const A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS = 200
 const A_RESUME_THAT_HANGS_IS_GIVEN_UP_ON_MS = 30_000
 
-const TOO_OLD = { binary: '/fixture/codex', env: {}, version: '0.150.0', verified: false }
-
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   request: vi.fn(),
   close: vi.fn(),
   runtime: vi.fn(),
-  update: vi.fn(),
   rpcHomes: [] as (string | undefined)[],
   rpcOptions: [] as CodexProcessOptions[],
   crashLeftoverMarkers: [] as string[]
@@ -121,10 +118,10 @@ vi.mock('../../../../src/agents/codex/main/codexTrust', async (importOriginal) =
   ...(await importOriginal<typeof import('../../../../src/agents/codex/main/codexTrust')>()),
   trustCodexFolder: vi.fn()
 }))
-vi.mock('../../../../src/agents/codex/main/codexRuntime', async (importOriginal) => ({
-  resolveCodexRuntime: mocks.runtime,
-  updateCodex: mocks.update
-}))
+vi.mock('../../../../src/agents/codex/main/codexRuntime', async () => {
+  const { cliThatNeedsNoUpdate } = await import('../../helpers/cliRuntimeStandIn')
+  return { codexOwnCopy: () => cliThatNeedsNoUpdate(mocks.runtime) }
+})
 vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../../../src/agents/codex/main/codexTransport')>()
@@ -434,6 +431,7 @@ beforeEach(() => {
     builtInStatusLine: vi.fn(() => true),
     browserEndpoint: vi.fn(() => ''),
     openShimRoot: path.join(directory, 'codex-open'),
+    userData: path.join(directory, 'userData'),
     playwrightBin: path.join(directory, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
@@ -4363,32 +4361,6 @@ chmod 755 '${codexThere}'`
     vi.advanceTimersByTime(2_000)
     await fresh.availability()
     expect(mocks.runtime).toHaveBeenCalledTimes(2)
-  })
-
-  it('a Codex older than the minimum is updated once, even when two checks ask at the same moment, and is then offered', async () => {
-    const fresh = new CodexSessions(path.join(directory, 'probe.json'), deps)
-    mocks.runtime.mockResolvedValueOnce(TOO_OLD)
-    const [first, second] = await Promise.all([fresh.availability(), fresh.availability()])
-    expect(first).toMatchObject({ available: true, version: MIN_CODEX_VERSION })
-    expect(second).toBe(first)
-    expect(mocks.update).toHaveBeenCalledOnce()
-    expect(mocks.update).toHaveBeenCalledWith(TOO_OLD)
-    expect(vi.mocked(deps.error).mock.calls[0][0]).toContain(`older than ${MIN_CODEX_VERSION}`)
-  })
-
-  it('a Codex the update cannot lift stays unavailable, says to run codex update, and is not updated again', async () => {
-    vi.useFakeTimers()
-    const fresh = new CodexSessions(path.join(directory, 'probe.json'), deps)
-    mocks.runtime.mockResolvedValue(TOO_OLD)
-    const reply = await fresh.availability()
-    expect(reply).toMatchObject({ available: false })
-    expect(reply.reason).toContain('codex update')
-    expect(vi.mocked(deps.error).mock.lastCall?.[0]).toContain('codex update')
-    vi.advanceTimersByTime(61_000)
-    await fresh.availability()
-    expect(mocks.runtime).toHaveBeenCalledTimes(3)
-    expect(mocks.update).toHaveBeenCalledOnce()
-    expect(deps.error).toHaveBeenCalledTimes(2)
   })
 
   it('gives up on a run that never finishes stopping so the app can quit', async () => {
