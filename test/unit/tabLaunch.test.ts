@@ -166,6 +166,7 @@ async function claudeTab(
       localHost(new GithubRepos(), { moreSkillFoldersEveryAccountReads: () => [] }),
       (machine) =>
         new SshHost(machine, {
+          moreSkillFoldersInTheHome: () => [],
           run: async () => ({ code: 0, stdout: Buffer.from(''), stderr: '' }),
           shell: () => ({ spawnCwd: '/' }),
           watch: () => {},
