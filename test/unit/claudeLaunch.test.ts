@@ -1473,7 +1473,9 @@ describe.each([
             liveClaudeRegistryOn: async () => '',
             whenMessagingSocket: socketOf,
             whenMessagingSocketOnMachine: socketOf,
-            noteKoloftSent: async () => {}
+            noteKoloftSent: async () => {},
+            handedOverAgain: () => {},
+            mayNotHaveArrived: () => {}
           }
         }
       )

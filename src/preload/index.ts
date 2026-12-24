@@ -243,8 +243,8 @@ const api: KoloftApi = {
       ipcRenderer.on(CH.gitAccounts.update, handler)
       return () => ipcRenderer.removeListener(CH.gitAccounts.update, handler)
     },
-    loginStart: (platform, url, machine) =>
-      ipcRenderer.invoke(CH.gitAccounts.loginStart, platform, url, machine),
+    loginStart: (platform, url, machine, again) =>
+      ipcRenderer.invoke(CH.gitAccounts.loginStart, platform, url, machine, again),
     loginCancel: () => ipcRenderer.send(CH.gitAccounts.loginCancel),
     loginBrowser: () => ipcRenderer.send(CH.gitAccounts.loginBrowser),
     onLoginProgress: (cb) => {

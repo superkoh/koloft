@@ -47,10 +47,19 @@ import { startsWithACommand, withHandover } from '@core/handOver'
 import { claudeWorktreeExitWatch } from './claudeWorktreeExitWatch'
 import {
   claudeMessages,
-  messageSocket,
+  messageSocketOf,
   type ClaudeMessageDeps,
-  type MessageSocketDeps
+  type MessageSocketDeps,
+  type WriteLine
 } from './messageSocket'
+import { MESSAGE_SOCKET_SHOWS_WITHIN_MS } from './crossSessionMessage'
+import {
+  MessagesThatWaited,
+  unreadHere,
+  unreadOnMachine,
+  type MessagesThatWaitedDeps
+} from './unreadMessages'
+import { NeverReadMessages } from './neverReadMessages'
 import {
   A_FOLDER_BEING_PREPARED,
   A_NAME_WITH_A_RECOVERY_RECORD,
@@ -123,6 +132,9 @@ import {
 import { publicClaudeSession } from './publicClaudeSession'
 import { forgetClaudeProbe, probeClaude } from './claudeProbe'
 import {
+  heldByOneClaudeOnMachineSince,
+  heldByOneClaudeSince,
+  onceOneClaudeHoldsIt,
   OLD_CLAUDE_GOES_WITHIN_MS,
   claudePeerNames,
   claudePidsHolding,
@@ -224,8 +236,12 @@ export interface ClaudeBackendDeps {
   messaged(tabId: string, fromSessionId: string): void
   sentItself(toTabId: string, fromSessionId: string): void
   error(message: string): void
+  tellFromKoloft(tabId: string, text: string): Promise<boolean>
+  isKoloftsOwnSession(sessionId: string): boolean
   liveRegistryOn(host: string): Promise<string>
-  messages: Omit<MessageSocketDeps, 'tracker'> & Pick<ClaudeMessageDeps, 'noteKoloftSent'>
+  messages: Omit<MessageSocketDeps, 'tracker'> &
+    Pick<ClaudeMessageDeps, 'noteKoloftSent'> &
+    Pick<MessagesThatWaitedDeps, 'handedOverAgain' | 'mayNotHaveArrived'>
   workspaceInstructions?(workspace: string): Promise<string[]>
   keptPickOf(sessionId: string | undefined): OwnPick | undefined
   showsDialogsClosing(tabId: string): boolean
@@ -411,6 +427,7 @@ export class ClaudeBackend implements SessionBackend {
   private planning?: string
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
+  private takesMessagesOfAnyClass = new Set<string>()
   private launchedIn = new Map<string, LaunchedIn>()
   private startingIn = new Set<{ folder: string; resumes?: string; tabId?: string }>()
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
@@ -418,10 +435,56 @@ export class ClaudeBackend implements SessionBackend {
   private commandsNotTakenYet = new Map<string, string>()
   private readonly launchedInWorkspace = new Map<string, string>()
   private messages?: SessionMessages
+  private readonly waited: MessagesThatWaited
+  private readonly neverRead: NeverReadMessages
 
   private asks: ClaudeAsks
 
   constructor(private d: ClaudeBackendDeps) {
+    this.neverRead = new NeverReadMessages({
+      file: () => path.join(d.userData(), 'claude-sends.json'),
+      openTabOf: (sessionId) => this.aliveTabFor(sessionId),
+      canBeTold: (sessionId) =>
+        !!d.store()?.isMember(sessionId) && !d.isKoloftsOwnSession(sessionId),
+      tellFromKoloft: (tabId, text) => d.tellFromKoloft(tabId, text),
+      tellOwner: (text) => d.error(text)
+    })
+    this.waited = new MessagesThatWaited({
+      sessionIdOf: (tabId) => this.sessionIdOf(tabId),
+      wouldHold: (tabId, mode) =>
+        !this.takesMessagesOfAnyClass.has(tabId) && mode !== this.permissionClass(tabId),
+      socketOf: (tabId) => this.messageSocketOf(tabId, MESSAGE_SOCKET_SHOWS_WITHIN_MS),
+      heldByOneClaudeSince: (tabId, sessionId) => {
+        const host = d.tracker.remoteOf(tabId)?.host
+        return onceOneClaudeHoldsIt(MESSAGE_SOCKET_SHOWS_WITHIN_MS, async () =>
+          host
+            ? heldByOneClaudeOnMachineSince(await d.liveRegistryOn(host), sessionId)
+            : heldByOneClaudeSince(sessionId)
+        )
+      },
+      unread: (tabId, sessionId, since) => {
+        const host = d.tracker.remoteOf(tabId)?.host
+        return host
+          ? unreadOnMachine(d.hosts.machine(host), sessionId, since)
+          : unreadHere(sessionId, since)
+      },
+      noteKoloftSent: (tabId, note) => d.messages.noteKoloftSent(tabId, note),
+      koloftReached: (tabId) => d.pty.koloftReached(tabId),
+      handedOverAgain: (tabId, message) => d.messages.handedOverAgain(tabId, message),
+      mayNotHaveArrived: (tabId, message, why) => d.messages.mayNotHaveArrived(tabId, message, why),
+      neverRead: async (tabId, sessionId, unread) => {
+        const sent = unread.map((m) => ({
+          ...m,
+          fromSocket: this.onItsMachine(tabId, m.fromSocket)
+        }))
+        const receiver = this.titleOf(tabId) ?? 'a session'
+        this.neverRead.found((await this.peerNames()(sessionId)) ?? receiver, sent)
+      },
+      couldNotLook: (tabId, why) =>
+        d.error(
+          `Koloft could not look for messages ${this.titleOf(tabId) ?? 'a session'} had not read when it stopped: ${why}`
+        )
+    })
     this.asks = new ClaudeAsks({
       regDir: () => this.hookRegDir,
       permissionClass: (tabId) => this.permissionClass(tabId),
@@ -502,9 +565,17 @@ export class ClaudeBackend implements SessionBackend {
 
   private messagesNow(): SessionMessages {
     return (this.messages ??= claudeMessages({
-      sendPeerLine: messageSocket({ ...this.d.messages, tracker: this.d.tracker }),
+      sendPeerLine: async (tabId, line, ms) => {
+        await this.waited.goFirst(tabId)
+        const write = await this.messageSocketOf(tabId, ms)
+        await write(line)
+      },
       noteKoloftSent: (tabId, note) => this.d.messages.noteKoloftSent(tabId, note)
     }))
+  }
+
+  private messageSocketOf(tabId: string, ms: number): Promise<WriteLine> {
+    return messageSocketOf({ ...this.d.messages, tracker: this.d.tracker }, tabId, ms)
   }
 
   send(tabId: string, m: MessageToSend): Promise<SendOutcome> {
@@ -531,7 +602,9 @@ export class ClaudeBackend implements SessionBackend {
     tabId: string,
     turnHasEnded: (tabId: string) => Promise<boolean>
   ): Promise<boolean> {
-    return this.messagesNow().mightNotTakeAMessageNow(tabId, turnHasEnded)
+    return this.waited.isHandingOver(tabId)
+      ? Promise.resolve(true)
+      : this.messagesNow().mightNotTakeAMessageNow(tabId, turnHasEnded)
   }
 
   // CC§17
@@ -705,7 +778,8 @@ export class ClaudeBackend implements SessionBackend {
     tracker.track(tabId, cwd)
     tracker.itRanWithoutKoloft(tabId)
     if (known.sessionId) {
-      tracker.bindSession(tabId, known.transcript ?? '', known.sessionId, cwd)
+      const { transcript = '', sessionId, account } = known
+      tracker.bindSession(tabId, transcript, sessionId, cwd, account?.name)
       this.d.store()?.onSessionBound(known.sessionId)
       this.emit(tabId, { type: 'bound', key: known.sessionId })
     }
@@ -1043,10 +1117,12 @@ export class ClaudeBackend implements SessionBackend {
     this.noLongerStarting(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
+    this.takesMessagesOfAnyClass.delete(tabId)
     this.commandsNotTakenYet.delete(tabId)
     this.launchedIn.delete(tabId)
     this.shimRegistrationOf.delete(tabId)
     this.heldBeforeStartup.delete(tabId)
+    this.waited.forget(tabId)
     const remote = this.d.tracker.remoteOf(tabId)
     const sid = this.sessionIdOf(tabId)
     const title = this.titleOf(tabId)
@@ -1361,6 +1437,7 @@ export class ClaudeBackend implements SessionBackend {
     const lastStart = lines.findLast((l) => l.event === 'start' && l.source !== 'compact')
     for (const line of lines) this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
     const sessionId = this.sessionIdOf(tabId)
+    if (sessionId) void this.neverRead.tell(sessionId)
     const itsSession = lines.filter((l) => l.event !== 'start' && ownsHookReport(l, sessionId))
     const { openTurnFrom, lastStop } = whereItsTurnsStand(itsSession)
     const endedWhileKoloftWasClosed = theTurnOpenAtTheQuitThatEnded(itsSession, fromBeforeThisRun)
@@ -1427,6 +1504,7 @@ export class ClaudeBackend implements SessionBackend {
       return
     }
     if (part !== 'itsEvent') {
+      this.noteSend(obj.tabId, obj)
       if (obj.event === 'stop' || obj.event === 'stop-failed')
         this.d.tracker.noteWhenItStopped(obj.tabId, obj.at)
       // CC§8
@@ -1443,6 +1521,21 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   // CC§13
+  private onItsMachine(tabId: string, socket: string): string {
+    return `${this.d.tracker.remoteOf(tabId)?.host ?? ''}:${socket}`
+  }
+
+  private noteSend(
+    tabId: string,
+    report: HookReport & { fromSocket?: string; at?: unknown }
+  ): void {
+    const { event, sessionId, fromSocket, at } = report
+    if (event !== SENT_TO_A_SESSION_EVENT || !sessionId || !fromSocket) return
+    const socket = this.onItsMachine(tabId, fromSocket)
+    this.neverRead.noteSend({ sender: sessionId, fromSocket: socket, at: Number(at) * 1000 })
+  }
+
+  // CC§13
   private noteSessionMessaged(
     tabId: string,
     report: HookReport & { [FROM_SESSION_FIELD]?: unknown; [TO_SESSION_FIELD]?: unknown }
@@ -1450,8 +1543,7 @@ export class ClaudeBackend implements SessionBackend {
     const from = report[FROM_SESSION_FIELD]
     if (report.event === 'prompt' && typeof from === 'string') this.d.messaged(tabId, from)
     const to = report[TO_SESSION_FIELD]
-    if (report.event !== SENT_TO_A_SESSION_EVENT || typeof to !== 'string' || !report.sessionId)
-      return
+    if (report.event !== SENT_TO_A_SESSION_EVENT || !to || !report.sessionId) return
     const target = this.d.tracker.list().find((s) => s.alive && s.sessionId === to)
     if (!target) return
     this.d.sentItself(target.tabId, report.sessionId)
@@ -1654,6 +1746,8 @@ export class ClaudeBackend implements SessionBackend {
       }
     }
     if (nextId) store?.onSessionBound(nextId)
+    if (nextId && obj.source === 'resume') this.waited.handOverIn(obj.tabId, nextId)
+    if (nextId) void this.neverRead.tell(nextId)
     if (nextId)
       this.emit(obj.tabId, {
         type: 'bound',
@@ -1959,6 +2053,7 @@ export class ClaudeBackend implements SessionBackend {
     // ADR-0028
     if (spec.permission === 'bypass' || machine?.skipsPermissionChecks)
       this.launchedBypassing.add(handle.id)
+    if (plan.conductor) this.takesMessagesOfAnyClass.add(handle.id)
     if (machine) {
       this.forgetHookReports(machine.hookMirror, handle.id)
       tracker.track(handle.id, machine.cwd, machine.tracking)

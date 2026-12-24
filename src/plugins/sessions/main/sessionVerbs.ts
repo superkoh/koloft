@@ -94,7 +94,10 @@ import type { SessionStarted, SessionStarting } from '@core/moment'
 import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import type { ModeClass, SessionBackends } from '@core/agent/sessionBackends'
 import { FROM_A_SESSION, FROM_KOLOFT, koloftSpeaks } from '../shared/messageOpenings'
-import { OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS } from '@shared/koloftOpenings'
+import {
+  BUTLER_SAYS_OPENING,
+  OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS
+} from '@shared/koloftOpenings'
 import { questionText } from '@core/agent/ask'
 import { openingsThatAreNotTheOwnersWords } from '@core/hookMoments'
 import {
@@ -502,6 +505,7 @@ export interface SessionVerbDeps extends Pick<
 
 export interface Overseer {
   is(tabId: string): boolean
+  peerName(): string
   target(ref: string): Target | undefined
   folder(): string
   says(text: string): string
@@ -1092,6 +1096,14 @@ export function sessionSays(from: SessionInfo, text: string): string {
   return `${SESSION_SAYS_OPENING}${from.title}", id ${idToReach(from)}:) ${text}`
 }
 
+function idOfTheSessionThatSays(message: string): string | undefined {
+  return message.startsWith(SESSION_SAYS_OPENING)
+    ? /", id ([\w-]+):\) /.exec(message)?.[1]
+    : undefined
+}
+
+const MESSAGE_SHOWN_BACK_TO_ITS_SENDER_CHARS = 300
+
 type OwnerWordsHolder = Pick<SessionInfo, 'sessionId' | 'backendId'> & { tabId?: string }
 
 function opensAsSomeoneElse(text: string): boolean {
@@ -1162,6 +1174,8 @@ export function sessionVerb(
   stopWaiting(tabId: string): void
   tabClosed(tabId: string): void
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
+  handedOverAgain(tabId: string, message: string): void
+  mayNotHaveArrived(tabId: string, message: string, why: string): void
   startFromInbox(
     spec: StartSessionRequest,
     permission: 'bypass' | 'default'
@@ -1547,6 +1561,37 @@ export function sessionVerb(
       d.undelivered(tabId, to, errorText(error))
       return false
     }
+  }
+
+  const senderOf = (message: string): SessionInfo | undefined => {
+    const id = idOfTheSessionThatSays(message)
+    return id === undefined
+      ? undefined
+      : d.allSessions().find((s) => s.alive && idToReach(s) === id)
+  }
+
+  const handedOverAgain = (tabId: string, message: string): void => {
+    if (message.startsWith(BUTLER_SAYS_OPENING))
+      return repliesOwed.oweSession(tabId, { owner: d.overseer.peerName(), asked: message })
+    const sender = senderOf(message)
+    if (sender) noteMessagedBy(tabId, sender.sessionId)
+  }
+
+  const mayNotHaveArrived = (tabId: string, message: string, why: string): void => {
+    const open = d.allSessions().find((s) => s.tabId === tabId)
+    const butler = d.overseer.target(d.overseer.peerName())
+    const receiver = open ? openTarget(open) : d.overseer.is(tabId) ? butler : undefined
+    if (!receiver) return
+    const sender = senderOf(message)
+    if (!sender) {
+      const tellsTheButler = message.startsWith(BUTLER_SAYS_OPENING) && butler?.tabId
+      return d.undelivered(tellsTheButler || tabId, receiver, why)
+    }
+    const start = message.slice(0, MESSAGE_SHOWN_BACK_TO_ITS_SENDER_CHARS)
+    void tellFromKoloft(
+      sender.tabId,
+      `${receiver.name} was stopped before it read a message you sent it, and Koloft could not hand it over again: ${why} It may not have arrived, so ask ${receiver.name} before you send it again. The message started: ${start}`
+    )
   }
 
   const commandFrom = (caller: AgentCaller, text: string, into?: Target): Promise<string> => {
@@ -2022,6 +2067,8 @@ export function sessionVerb(
       reportsToStarters.forget(tabId)
     },
     tellFromKoloft,
+    handedOverAgain,
+    mayNotHaveArrived,
     startFromInbox
   }
 }

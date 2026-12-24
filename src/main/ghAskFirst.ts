@@ -1,6 +1,6 @@
 import { GH_ASK_EXIT_NOT_ALLOWED, GH_ASK_VERB } from '@core/command'
 
-// PLATFORM§32 ADR-0066
+// PLATFORM§32 ADR-0068
 export const GH_ROUGH_LOOK_FN = `gh_may_need_a_yes() {
   words="" skip=""
   for a in "$@"; do

@@ -559,6 +559,19 @@ export function startFakeMessagesOnTarget(lab: SshLab, log: string, commands: st
   )
 }
 
+export function codexConversationOnTarget(
+  lab: SshLab,
+  { prompt, approver = '' }: { prompt: string; approver?: string }
+): string {
+  const at = '/usr/local/lib/codex-conversation.js'
+  dk(['cp', path.join(FIXTURES, 'codex-conversation.js'), `${lab.target}:${at}`])
+  return runOnTarget(
+    lab,
+    'kuser',
+    `cd proj && PATH="$HOME/.koloft/codex-cli/bin:$PATH" CODEX_HOME="$HOME/.koloft/codex-home" node ${at} codex "$HOME/proj" '${prompt}' '${approver}'`
+  )
+}
+
 export const FAKE_GEMINI_PORT = 8091
 
 export function startFakeGeminiOnTarget(

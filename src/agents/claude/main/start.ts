@@ -230,6 +230,8 @@ export const start: StartAgent = (koloft) => {
         messaged: k.messaged,
         sentItself: k.sentItself,
         error: k.stored.error,
+        tellFromKoloft: k.tellFromKoloft,
+        isKoloftsOwnSession: k.isKoloftsOwnSession,
         messages: {
           writeLineInTurn,
           remoteControlDir: k.machines.controlDir,
@@ -237,7 +239,9 @@ export const start: StartAgent = (koloft) => {
           liveClaudeRegistryOn: liveRegistryOn,
           whenMessagingSocket,
           whenMessagingSocketOnMachine,
-          noteKoloftSent: k.noteKoloftSent
+          noteKoloftSent: k.noteKoloftSent,
+          handedOverAgain: k.handedOverAgain,
+          mayNotHaveArrived: k.mayNotHaveArrived
         }
       })
       backend = built
