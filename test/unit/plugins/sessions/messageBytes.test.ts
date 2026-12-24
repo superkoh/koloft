@@ -505,6 +505,9 @@ async function stage(kind: Kind): Promise<Stage> {
   const noteKoloftSent = (tab: string, note: SentNote): Promise<void> =>
     messaging.noteKoloftSent(tab, note)
   const NO_RESUME_IS_PLANNED_HERE = {} as ResumeProbes
+  const noSessionIsOpenedAgainHere = (): never => {
+    throw new Error('no session is opened again in this bench')
+  }
   const agents: Record<BackendId, SessionMessages> = {
     claude: claudeBackendIn(world, ptyMgr, {
       machine: { run: recordingSsh().run },
@@ -528,7 +531,9 @@ async function stage(kind: Kind): Promise<Stage> {
             await import('../../../../src/agents/claude/main/claudeSessionRegistry')
           return whenMessagingSocketOnMachine(sessionId, ms, readLiveRegistry)
         },
-        noteKoloftSent
+        noteKoloftSent,
+        handedOverAgain: noSessionIsOpenedAgainHere,
+        mayNotHaveArrived: noSessionIsOpenedAgainHere
       }
     }),
     codex:
@@ -612,6 +617,7 @@ async function stage(kind: Kind): Promise<Stage> {
       closeSoon: () => {},
       overseer: {
         is: (tab) => tab === BUTLER_TAB,
+        peerName: () => BUTLER_SESSION,
         target: (ref) => (ref === BUTLER_SESSION ? butlerTarget : undefined),
         folder: () => path.join(world.home, 'butler'),
         ...butlersWords

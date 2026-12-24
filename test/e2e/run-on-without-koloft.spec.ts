@@ -38,6 +38,7 @@ import {
   gitInit,
   gitWorktreeAdd,
   hookContextsIn,
+  koloftMessagesIn,
   oneStillRunning,
   openSessionTerminal,
   openWorktreeSession,
@@ -234,7 +235,7 @@ test.beforeEach(({ env }) => {
 test.describe('sessions and Workbench terminals on this Mac while Koloft is away', () => {
   // ADR-0062
   // CODEX§47
-  test('⌘Q lists what has work in hand, a Codex session too, and Esc stays; kept running, they go on through that quit, a crash and an update’s restart, which asks nothing, and each time are back in the same tabs with every line, the right state, their web page and browser control, which opens another; the Codex session goes on in its tab on the same server, with its terminal still at work, its screen brought back whether it gave up reconnecting or not, on screen again as the tab that was, and never started a second time', async ({
+  test('⌘Q lists what has work in hand, a Codex session too, and Esc stays; kept running, they go on through that quit, a crash and an update’s restart, which asks nothing, and each time are back in the same tabs with every line, the right state, their web page and browser control, which opens another; what a session was sent while it waited for an approval reaches it once, after the yes; the Codex session goes on in its tab on the same server, with its terminal still at work, its screen brought back whether it gave up reconnecting or not, on screen again as the tab that was, and never started a second time', async ({
     env
   }) => {
     test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
@@ -248,7 +249,6 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
     let { app, page, pid } = await opens(env)
     try {
       const agy = await startAgyInWsAAndEndItsFirstTurn(page)
-      await type(page, agy, '/busy\r')
       const { tab: codex, pid: codexScreen } = await codexTitled(page, env, 'Codes')
       await openSessionTerminal(app, page)
       await runIn(page, panelTerm(page), `sh -c "while sleep 1; do echo tock >> '${tocks}'; done"`)
@@ -256,6 +256,9 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
       const asks = await claudeTitled(page, env, 'ws-b', 'Asks')
       await type(page, asks.tab, '/bash make build\r')
       const works = await claudeTitled(page, env, 'ws-b', 'Works')
+      const waits = 'please look once you may'
+      expect(await koloftInSession(page, agy, `session send ${asks.sessionId} ${waits}`)).toBe('0')
+      await type(page, agy, '/busy\r')
       const browserControl = await cdpEndpointOf(env)
       await openViaAgent(page, webPage)
       await guestByUrl(app, webPage)
@@ -368,6 +371,13 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
       await type(page, asks.tab, '1')
       await expect.poll(() => terminalText(page, asks.tab)).toContain('Ran: make build')
       await shows(page, asks.tab, 'st-waiting')
+      const asksCall = readCalls(env).find((c) => c.sessionId === asks.sessionId)!
+      const sentToIt = () =>
+        koloftMessagesIn(transcriptFile(env.home, asksCall.cwd, asks.sessionId))
+      await expect
+        .poll(() => sentToIt().read, { timeout: WORK_SHOWS_ITSELF_WITHIN_MS })
+        .toEqual([expect.stringContaining(waits)])
+      expect(sentToIt().queued).toEqual([expect.stringContaining(waits)])
       expect(await koloftInSession(page, asks.tab, 'session list')).toBe('0')
     } finally {
       await app.close().catch(() => {})

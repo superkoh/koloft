@@ -3,6 +3,7 @@ import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { agentManifest } from '../../src/core/agent/registry'
 import { nudgeWords, type Nudge } from '../../src/plugins/sessions/main/stoppedNudge'
+import { NOT_SENT_BY_KOLOFT } from '../../src/plugins/sessions/shared/hookRules'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 import {
@@ -20,6 +21,8 @@ import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
   closeActiveTab,
+  hookContextsIn,
+  koloftMessagesIn,
   newSessionInWith,
   processAlive,
   readCalls,
@@ -27,6 +30,7 @@ import {
   runIn,
   startSessionIn,
   terminalText,
+  transcriptFile,
   waitBooted,
   waitForCalls,
   wsRows,
@@ -39,6 +43,7 @@ import {
   agyReady,
   killFakeRemote,
   launchWithRemote,
+  machineClaudeTranscript,
   machineHome,
   remoteKey
 } from './helpers/remote'
@@ -56,6 +61,7 @@ const LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS = 5 * LEFT_ALONE_FO
 const A_NUDGE_ARRIVES_WITHIN_MS = 60_000
 const A_LOCAL_CASE_TAKES_MS = 150_000
 const A_REMOTE_CASE_TAKES_MS = 240_000
+const A_REMOTE_CASE_WITH_THREE_LAUNCHES_TAKES_MS = 480_000
 const A_SHORT_TURN_MS = '500'
 const A_TURN_WAITS_FOR_ITS_LAST_WORDS_MS = 20_000
 const A_FILE_THE_TURN_BEFORE_WRITES = 'notes-before.md'
@@ -1280,6 +1286,64 @@ test.describe(() => {
         startCodex: (page) => startLocalTab(page, 'codex')
       })
     })
+
+  // ADR-0028 CC§13
+  test('a claude session Koloft stopped while it asked a question of its own, with three koloft session sends waiting behind it, reads all three once Koloft opens it again, nobody typing, each once, in order, as words of the session that sent them and none flagged as not sent by Koloft, then is handed its question to ask the owner, whose tab in front it is, again, and after that reads what that session sends next', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true })
+    installAgentFor(env, AGENT_NAME.codex, env.workspaces.b)
+    let asked!: { sessionId: string; question: string }
+    let transcript = ''
+    const first = await launchApp(env)
+    try {
+      const page = await first.firstWindow()
+      await waitBooted(page)
+      asked = await asksItsOwnQuestion(page, await startLocalTab(page, 'claude'), 'claude')
+      transcript = transcriptFile(env.home, readCalls(env)[0].cwd, asked.sessionId)
+      await startSessionIn(page, 'ws-b', { method: 'Codex' })
+      const sender = await sessionThatSends(page, 'ws-b')
+      for (const words of SENT_WHILE_IT_WAITED)
+        await koloftSends(page, sender.tabId, asked.sessionId, words)
+      await expect
+        .poll(() => koloftMessagesIn(transcript).queued, { timeout: A_MESSAGE_GOES_IN_WITHIN_MS })
+        .toEqual(asSaidBy(sender, SENT_WHILE_IT_WAITED))
+      expect(koloftMessagesIn(transcript).read).toEqual([])
+      await wsRows(page, 'ws-a').first().click()
+      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bactive\b/)
+    } finally {
+      await quitAndClose(first)
+    }
+
+    fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
+    const read = (): string[] => koloftMessagesIn(transcript).read
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const sender = await sessionThatSends(page, 'ws-b')
+      const waitedThenItsQuestion = [
+        ...asSaidBy(sender, SENT_WHILE_IT_WAITED),
+        expect.stringContaining(
+          nudgeWords(
+            { ask: 'again', question: asked.question },
+            agentManifest('claude').questionToolName
+          )
+        )
+      ]
+      await expect.poll(read, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toEqual(waitedThenItsQuestion)
+      await koloftSends(page, sender.tabId, asked.sessionId, SENT_ONCE_OPEN_AGAIN)
+      await expect
+        .poll(read, { timeout: A_MESSAGE_GOES_IN_WITHIN_MS })
+        .toEqual([...waitedThenItsQuestion, ...asSaidBy(sender, [SENT_ONCE_OPEN_AGAIN])])
+      expect(koloftMessagesIn(transcript).queued).toHaveLength(
+        SENT_WHILE_IT_WAITED.length + read().length
+      )
+      expect(hookContextsIn(transcript).filter((c) => c.includes(NOT_SENT_BY_KOLOFT))).toEqual([])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 })
 
 test.describe(() => {
@@ -1411,6 +1475,82 @@ test.describe(() => {
       })
     })
 
+  // ADR-0028 CC§13
+  test('a claude session on another machine waiting for an approval, with three koloft session sends behind it, is handed none of them a second time while Koloft, open again, attaches to it there; once it was killed there while Koloft was closed, it reads them and a fourth sent in between when Koloft opens it again, each once, in order, none flagged as not sent by Koloft, and after them what it is sent next', async ({
+    env
+  }) => {
+    test.setTimeout(A_REMOTE_CASE_WITH_THREE_LAUNCHES_TAKES_MS)
+    installOnTheMachine(env, 'claude')
+    let sessionId = ''
+    let transcript = ''
+    const fromSessions = (messages: string[]): string[] =>
+      messages.filter((m) => m.startsWith('(From the session "'))
+    const queued = (): string[] => fromSessions(koloftMessagesIn(transcript).queued)
+    const read = (): string[] => fromSessions(koloftMessagesIn(transcript).read)
+
+    const first = await launchWithRemote(env)
+    try {
+      const { page } = first
+      const tabId = await startRemoteTab(page, env, 'claude')
+      sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
+      transcript = machineClaudeTranscript(env, sessionId)
+      await startSessionIn(page, 'ws-a')
+      const sender = await sessionThatSends(page, 'ws-a')
+      await typeInto(page, tabId, '/bash make build\r')
+      await expect(rowByTab(page, tabId)).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
+      for (const words of SENT_WHILE_IT_WAITED)
+        await koloftSends(page, sender.tabId, sessionId, words)
+      await expect
+        .poll(queued, { timeout: A_MESSAGE_GOES_IN_WITHIN_MS })
+        .toEqual(asSaidBy(sender, SENT_WHILE_IT_WAITED))
+    } finally {
+      await quitAndClose(first.app)
+    }
+
+    for (const home of [env.home, machineHome(env)])
+      fs.writeFileSync(path.join(home, 'fake-claude-resume-runs-no-turn'), '')
+    const everyoneWaiting = [...SENT_WHILE_IT_WAITED, SENT_WHILE_ATTACHED]
+    const attached = await launchWithRemote(env)
+    try {
+      const { page } = attached
+      await expect(wsRows(page, REMOTE_WS_NAME).first()).toHaveClass(/\bst-approval\b/, {
+        timeout: 90_000
+      })
+      const sender = await sessionThatSends(page, 'ws-a')
+      await koloftSends(page, sender.tabId, sessionId, SENT_WHILE_ATTACHED)
+      await expect
+        .poll(() => queued().at(-1), { timeout: A_MESSAGE_GOES_IN_WITHIN_MS })
+        .toContain(SENT_WHILE_ATTACHED)
+      expect(queued()).toEqual(asSaidBy(sender, everyoneWaiting))
+      expect(read()).toEqual([])
+    } finally {
+      await quitAndClose(attached.app)
+    }
+    killFakeRemote(env)
+
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await expect(wsRows(page, REMOTE_WS_NAME).first()).toHaveClass(
+        /\bst-(working|waiting|idle)\b/,
+        { timeout: 90_000 }
+      )
+      const sender = await sessionThatSends(page, 'ws-a')
+      await expect
+        .poll(read, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+        .toEqual(asSaidBy(sender, everyoneWaiting))
+      await koloftSends(page, sender.tabId, sessionId, SENT_ONCE_OPEN_AGAIN)
+      await expect
+        .poll(read, { timeout: A_MESSAGE_GOES_IN_WITHIN_MS })
+        .toEqual(asSaidBy(sender, [...everyoneWaiting, SENT_ONCE_OPEN_AGAIN]))
+      expect(queued()).toEqual(
+        asSaidBy(sender, [...everyoneWaiting, ...everyoneWaiting, SENT_ONCE_OPEN_AGAIN])
+      )
+      expect(hookContextsIn(transcript).filter((c) => c.includes(NOT_SENT_BY_KOLOFT))).toEqual([])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   for (const backend of SESSION_BACKENDS.filter(stillRunsThereAfterKoloftQuits))
     test(`a ${backend} session on another machine still showing the question a nudge had it ask when Koloft reopens is not told to ask again, and still asks it`, async ({
       env
@@ -1473,9 +1613,42 @@ function timesNoted(env: E2EEnv, sessionId: string, what: string): number {
   return lines.filter((l) => l.includes(sessionId) && l.endsWith(what)).length
 }
 
-async function koloftSends(page: Page, from: string, sessionId: string): Promise<void> {
-  expect(await koloftInSession(page, from, `session send ${sessionId} ${A_MESSAGE}`)).toBe('0')
+async function koloftSends(
+  page: Page,
+  from: string,
+  sessionId: string,
+  words = A_MESSAGE
+): Promise<void> {
+  expect(await koloftInSession(page, from, `session send ${sessionId} ${words}`)).toBe('0')
 }
+
+const SENT_WHILE_IT_WAITED = [
+  'first while it waited',
+  'second while it waited',
+  'third while it waited'
+]
+const SENT_WHILE_ATTACHED = 'fourth while it still waited there'
+const SENT_ONCE_OPEN_AGAIN = 'sent once it was open again'
+
+interface Sender {
+  tabId: string
+  sessionId: string
+}
+
+async function sessionThatSends(page: Page, ws: string): Promise<Sender> {
+  const row = wsRows(page, ws).first()
+  await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
+  const tabId = (await row.getAttribute('data-tab-id'))!
+  const { nativeSessionId, sessionId } = (await sessionAsMainSeesIt(page, tabId))!
+  return { tabId, sessionId: nativeSessionId ?? sessionId }
+}
+
+const asSaidBy = (sender: Sender, words: string[]): unknown[] =>
+  words.map((said) =>
+    expect.stringMatching(
+      new RegExp(`^\\(From the session ".+", id ${sender.sessionId}:\\) ${said}$`)
+    )
+  )
 
 function messageSocketOf(home: string, sessionId: string): string {
   const registry = path.join(home, '.claude', 'sessions')
