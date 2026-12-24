@@ -11,6 +11,7 @@ import {
   hookTrusted,
   projectHeader,
   tableEnd,
+  withoutHeaderComment,
   withTrustedHash
 } from './codexConfigTables.mjs'
 
@@ -51,10 +52,10 @@ export function trustCodexFolder(root: string, env: NodeJS.ProcessEnv | undefine
 export function joinProjectTables(configFile: string, from: string): void {
   const before = readConfig(configFile)
   let text = before
-  const have = new Set(text.split(/\r?\n/).map((line) => line.trim()))
+  const have = new Set(text.split(/\r?\n/).map(withoutHeaderComment))
   const lines = from.split(/\r?\n/)
   for (let start = 0; start < lines.length; start++) {
-    const header = lines[start].trim()
+    const header = withoutHeaderComment(lines[start])
     if (!header.startsWith('[projects.') || have.has(header)) continue
     have.add(header)
     const end = tableEnd(lines, start)
