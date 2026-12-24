@@ -41,7 +41,6 @@ import {
   REMOTE_WS_NAME,
   addRemoteWorkspace,
   agyReady,
-  boundRemoteSession,
   killFakeRemote,
   launchWithRemote,
   machineClaudeTranscript,
@@ -1293,6 +1292,7 @@ test.describe(() => {
     env
   }) => {
     seedSettings(env, { hintsOff: true })
+    installAgentFor(env, AGENT_NAME.codex, env.workspaces.b)
     let asked!: { sessionId: string; question: string }
     let transcript = ''
     const first = await launchApp(env)
@@ -1301,8 +1301,8 @@ test.describe(() => {
       await waitBooted(page)
       asked = await asksItsOwnQuestion(page, await startLocalTab(page, 'claude'), 'claude')
       transcript = transcriptFile(env.home, readCalls(env)[0].cwd, asked.sessionId)
-      await startSessionIn(page, 'ws-b')
-      const sender = await claudeThatSends(page, 'ws-b')
+      await startSessionIn(page, 'ws-b', { method: 'Codex' })
+      const sender = await sessionThatSends(page, 'ws-b')
       for (const words of SENT_WHILE_IT_WAITED)
         await koloftSends(page, sender.tabId, asked.sessionId, words)
       await expect
@@ -1321,7 +1321,7 @@ test.describe(() => {
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      const sender = await claudeThatSends(page, 'ws-b')
+      const sender = await sessionThatSends(page, 'ws-b')
       const waitedThenItsQuestion = [
         ...asSaidBy(sender, SENT_WHILE_IT_WAITED),
         expect.stringContaining(
@@ -1492,10 +1492,10 @@ test.describe(() => {
     try {
       const { page } = first
       const tabId = await startRemoteTab(page, env, 'claude')
-      sessionId = (await boundRemoteSession(page, 'claude')).id
+      sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
       transcript = machineClaudeTranscript(env, sessionId)
       await startSessionIn(page, 'ws-a')
-      const sender = await claudeThatSends(page, 'ws-a')
+      const sender = await sessionThatSends(page, 'ws-a')
       await typeInto(page, tabId, '/bash make build\r')
       await expect(rowByTab(page, tabId)).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
       for (const words of SENT_WHILE_IT_WAITED)
@@ -1516,7 +1516,7 @@ test.describe(() => {
       await expect(wsRows(page, REMOTE_WS_NAME).first()).toHaveClass(/\bst-approval\b/, {
         timeout: 90_000
       })
-      const sender = await claudeThatSends(page, 'ws-a')
+      const sender = await sessionThatSends(page, 'ws-a')
       await koloftSends(page, sender.tabId, sessionId, SENT_WHILE_ATTACHED)
       await expect
         .poll(() => queued().at(-1), { timeout: A_MESSAGE_GOES_IN_WITHIN_MS })
@@ -1534,7 +1534,7 @@ test.describe(() => {
         /\bst-(working|waiting|idle)\b/,
         { timeout: 90_000 }
       )
-      const sender = await claudeThatSends(page, 'ws-a')
+      const sender = await sessionThatSends(page, 'ws-a')
       await expect
         .poll(read, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
         .toEqual(asSaidBy(sender, everyoneWaiting))
@@ -1635,11 +1635,12 @@ interface Sender {
   sessionId: string
 }
 
-async function claudeThatSends(page: Page, ws: string): Promise<Sender> {
+async function sessionThatSends(page: Page, ws: string): Promise<Sender> {
   const row = wsRows(page, ws).first()
   await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
   const tabId = (await row.getAttribute('data-tab-id'))!
-  return { tabId, sessionId: (await sessionAsMainSeesIt(page, tabId))!.sessionId }
+  const { nativeSessionId, sessionId } = (await sessionAsMainSeesIt(page, tabId))!
+  return { tabId, sessionId: nativeSessionId ?? sessionId }
 }
 
 const asSaidBy = (sender: Sender, words: string[]): unknown[] =>

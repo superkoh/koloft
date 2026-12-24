@@ -249,7 +249,6 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
     let { app, page, pid } = await opens(env)
     try {
       const agy = await startAgyInWsAAndEndItsFirstTurn(page)
-      await type(page, agy, '/busy\r')
       const { tab: codex, pid: codexScreen } = await codexTitled(page, env, 'Codes')
       await openSessionTerminal(app, page)
       await runIn(page, panelTerm(page), `sh -c "while sleep 1; do echo tock >> '${tocks}'; done"`)
@@ -258,9 +257,8 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
       await type(page, asks.tab, '/bash make build\r')
       const works = await claudeTitled(page, env, 'ws-b', 'Works')
       const waits = 'please look once you may'
-      expect(
-        await koloftInSession(page, works.tab, `session send ${asks.sessionId} ${waits}`)
-      ).toBe('0')
+      expect(await koloftInSession(page, agy, `session send ${asks.sessionId} ${waits}`)).toBe('0')
+      await type(page, agy, '/busy\r')
       const browserControl = await cdpEndpointOf(env)
       await openViaAgent(page, webPage)
       await guestByUrl(app, webPage)
