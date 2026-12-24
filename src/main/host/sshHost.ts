@@ -502,7 +502,10 @@ const PULLED_TAIL = new RegExp(`\\n${PULLED} (\\d+)\\n([\\s\\S]*)$`)
 
 const ANSWER_AGENT_REQUEST = `d="${REMOTE_HOOK_DIR}"
 [ -f "$d/req-$1.json" ] || exit 0
-cat > "$d/res-$1.json.tmp" && [ -s "$d/res-$1.json.tmp" ] && mv -f "$d/res-$1.json.tmp" "$d/res-$1.json" && rm -f "$d/req-$1.json"`
+t="$d/res-$1.json.tmp"
+cat > "$t"
+[ -f "$d/req-$1.json" ] && [ "$(tail -c 2 "$t")" = '"}' ] || { rm -f "$t"; exit 0; }
+mv -f "$t" "$d/res-$1.json" && rm -f "$d/req-$1.json"`
 // PLATFORM§33
 const AN_ANSWER_ARRIVES_WITHIN_MS = 60_000
 const TAKE_AWAY_AGENT_REQUEST = `rm -f "${REMOTE_HOOK_DIR}/req-$1.json"`

@@ -412,7 +412,7 @@ export class RemoteSync {
     }
     this.noteTheMirrorAsThisRunFoundIt(host, target.mirrorHookDir)
     st.running = true
-    let copiesBehind = false
+    let copiesRanOutOfTime = false
     let heartbeatRanOutOfTime = false
     const waiting = st.waitingForNextPull.splice(0)
     const gitWanted = st.waitingForGit.splice(0)
@@ -530,7 +530,7 @@ export class RemoteSync {
         ]
         const failed = pulls.find((r) => r && r.code !== 0)
         st.problem = failed && problemOf(failed)
-        copiesBehind = !!failed
+        copiesRanOutOfTime = pulls.some((r) => r?.code === null)
         if (
           !hooks ||
           (hooks.code !== null && RSYNC_CODES_THAT_STILL_COPIED_THE_OTHER_FILES.has(hooks.code))
@@ -563,7 +563,7 @@ export class RemoteSync {
       st.rang = false
       if (target.busy) st.fastUntil = Date.now() + STAY_FAST_AFTER_WORK_OR_INPUT_MS
       const fast = Date.now() < st.fastUntil
-      if (st.connected && target.agentTabs && (fast || copiesBehind)) this.startBell(host, st)
+      if (st.connected && target.agentTabs && (fast || copiesRanOutOfTime)) this.startBell(host, st)
       else if (!heartbeatRanOutOfTime || !target.agentTabs) this.silenceBell(host, st)
       const steady = fast
         ? FAST_INTERVAL_MS

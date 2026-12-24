@@ -357,38 +357,44 @@ const HOOK_DIR_LOOKED_AT_EVERY_S = 0.2
 const SAYS_STILL_HERE_EVERY_N_LOOKS = 25
 const ENDS_AFTER_N_LOOKS_SO_A_LOST_LINK_LEAVES_NO_LOOP_FOR_LONG = 3000
 
-const REQUEST_LINE = 'request '
-const REQUEST_TAKEN_BACK_LINE = 'request-taken-back '
-const SAY_THE_REQUESTS = `still=
+const REQUEST_LINE = 'request'
+const REQUEST_TAKEN_BACK_LINE = 'request-taken-back'
+const NO_SUCH_FILE = '-'
+const SAY_THE_REQUESTS = `said_as() { v="$(base64 2>/dev/null < "$1" | tr -d '\\n')"; printf ' %s' "\${v:-${NO_SUCH_FILE}}"; }
+still=
 for r in "${REMOTE_HOOK_DIR}"/req-*.json; do
+  [ -s "$r" ] || continue
   f=\${r##*/}
-  asked="$(tr '\\n' ' ' 2>/dev/null < "$r")"
-  [ -n "$asked" ] || continue
   still="$still $f "
   case "$said" in *" $f "*) continue ;; esac
-  tab="$(printf '%s' "$asked" | LC_ALL=C sed -n 's/^{"tabId":"\\([A-Za-z0-9-]*\\)".*/\\1/p')"
-  note="$(tr '\\n' ' ' 2>/dev/null < "${REMOTE_HOOK_DIR}/$tab.json")"
-  printf '%s%s {"request":%s,"tabNote":%s}\\n' '${REQUEST_LINE}' "$f" "$asked" "\${note:-null}"
+  tab="$(LC_ALL=C sed -n 's/^{"tabId":"\\([A-Za-z0-9-]*\\)".*/\\1/p' "$r" 2>/dev/null)"
+  started="$(cat "${REMOTE_TABS_DIR}/$tab.started-by" 2>/dev/null)"
+  h="\${started:-\${tab:-none}}"
+  echo "${REQUEST_LINE} $f $h$(said_as "$r")$(said_as "${REMOTE_HOOK_DIR}/$h.json")$(said_as "${REMOTE_HOOK_DIR}/$h.said")"
 done
 for f in $said; do
-  case "$still" in *" $f "*) ;; *) echo "${REQUEST_TAKEN_BACK_LINE}$f" ;; esac
+  case "$still" in *" $f "*) ;; *) echo "${REQUEST_TAKEN_BACK_LINE} $f" ;; esac
 done
 said="$still"`
 
-export type RequestOnTheBell =
-  { name: string; takenBack: true } | { name: string; request: unknown; tabNote: unknown }
+export interface RequestOnTheBell {
+  name: string
+  takenBack: boolean
+  hooksWriteAs: string
+  request: string
+  sessionNote?: string
+  ownerWords?: string
+}
 
 export function requestOnTheBell(line: string): RequestOnTheBell | undefined {
-  if (line.startsWith(REQUEST_TAKEN_BACK_LINE))
-    return { name: line.slice(REQUEST_TAKEN_BACK_LINE.length), takenBack: true }
-  if (!line.startsWith(REQUEST_LINE)) return undefined
-  const [name] = line.slice(REQUEST_LINE.length).split(' ', 1)
-  try {
-    const said = JSON.parse(line.slice(REQUEST_LINE.length + name.length))
-    return { name, request: said.request, tabNote: said.tabNote }
-  } catch {
+  const [kind, name = '', hooksWriteAs = '', ...files] = line.split(' ')
+  const takenBack = kind === REQUEST_TAKEN_BACK_LINE
+  if (!takenBack && (kind !== REQUEST_LINE || !/^[A-Za-z0-9-]+$/.test(hooksWriteAs)))
     return undefined
-  }
+  const [request, sessionNote, ownerWords] = files.map((said) =>
+    said === NO_SUCH_FILE ? undefined : Buffer.from(said, 'base64').toString('utf8')
+  )
+  return { name, takenBack, hooksWriteAs, request: request ?? '', sessionNote, ownerWords }
 }
 
 // PLATFORM§33 PLATFORM§37

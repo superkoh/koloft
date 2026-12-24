@@ -1,13 +1,20 @@
-import type fs from 'fs'
+import fs from 'fs'
+import path from 'path'
 import { refused, type AgentReply } from '@core/command'
 import type { PtyManager } from '../ptyManager'
 import type { Machine } from '../host/machine'
 import { NOT_ITS_PASS, REQUEST_NAME, replyJson, tabSpokenFor } from '../agentRequests'
 import { withAsyncLivenessCheck } from '../callerLiveness'
 import { holdsPass, isStartedBeforeTabPasses, tabSpeakingAs } from '../tabPass'
-import { oncePerName, watchAndSweepJsonDrops, type DropHandlerFor } from '../jsonDrops'
+import {
+  oncePerName,
+  watchAndSweepJsonDrops,
+  writeWholeBeforeVisible,
+  type DropHandlerFor
+} from '../jsonDrops'
 import { hookMirrorWatches } from './hookMirrorWatches'
-import { requestOnTheBell } from './install'
+import { requestOnTheBell, type RequestOnTheBell } from './install'
+import { mirrorHookDir } from './paths'
 
 export interface MachineRequestDeps {
   pty: Pick<PtyManager, 'get'>
@@ -107,12 +114,24 @@ export class MachineRequests {
     this.saidByTheBell.set(machine, waiting)
     clearTimeout(waiting.get(said.name))
     waiting.delete(said.name)
-    if ('takenBack' in said) return
+    if (said.takenBack) return
+    let request: unknown
+    try {
+      request = JSON.parse(said.request)
+    } catch {
+      return
+    }
     const answerUnlessAPullBroughtIt = (): void => {
       const answer = this.requestsFrom.get(machine)?.(said.name)
-      if (answer && !this.knowsTheSessionOf(said.request, said.tabNote)) return lookAgainSoon()
+      if (answer && !this.knowsWhoAsks(machine, request, said)) return lookAgainSoon()
       waiting.delete(said.name)
-      answer?.(said.request, said.name)
+      if (!answer) return
+      if (said.ownerWords !== undefined)
+        writeWholeBeforeVisible(
+          this.mirrored(machine, `${said.hooksWriteAs}.said`),
+          said.ownerWords
+        )
+      answer(request, said.name)
     }
     const lookAgainSoon = (): void =>
       void waiting.set(
@@ -127,11 +146,23 @@ export class MachineRequests {
     this.saidByTheBell.delete(machine)
   }
 
-  private knowsTheSessionOf(request: unknown, tabNote: unknown): boolean {
-    const { tabId } = (request ?? {}) as { tabId?: unknown }
-    const note = (tabNote ?? {}) as { event?: unknown; sessionId?: unknown }
-    if (note.event !== 'start' || typeof tabId !== 'string') return true
-    return this.d.sessionIdOf(tabSpeakingAs(tabId)) === note.sessionId
+  private mirrored(machine: string, name: string): string {
+    return path.join(mirrorHookDir(this.d.userData(), machine), name)
+  }
+
+  private knowsWhoAsks(machine: string, request: unknown, said: RequestOnTheBell): boolean {
+    const { tabId } = this.callerOnMachine(machine, request)
+    if (!tabId) return true
+    const sessionId = this.d.sessionIdOf(tabId)
+    if (!sessionId) return false
+    if (said.sessionNote === undefined) return true
+    if (said.sessionNote.includes(`"sessionId":"${sessionId}"`)) return true
+    try {
+      const pulled = fs.readFileSync(this.mirrored(machine, `${said.hooksWriteAs}.json`), 'utf8')
+      return pulled === said.sessionNote
+    } catch {
+      return false
+    }
   }
 
   // ADR-0052
