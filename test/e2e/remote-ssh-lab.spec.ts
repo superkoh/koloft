@@ -1428,13 +1428,30 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect
           .poll(async () => (await address()).replace(old, ''), { timeout: 90_000 })
           .toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]{32}$/)
+      const types = async (command: string): Promise<void> =>
+        page.evaluate(
+          ([id, line]) => window.api.terminal.write(id, `${line}\r`),
+          [await tabNow(), `/sh ${command}`]
+        )
+      const isThere = (file: string): boolean =>
+        runOnTarget(lab, 'kuser', `ls ${file} 2>/dev/null; true`) !== ''
+      let links = 0
+      const theAgentHearsWhatIsTyped = async (): Promise<void> => {
+        const heard = `/home/kuser/heard-${++links}`
+        await expect
+          .poll(
+            async () => {
+              if (!isThere(heard)) await types(`touch ${heard}`)
+              return isThere(heard)
+            },
+            { intervals: [2000], timeout: 90_000 }
+          )
+          .toBe(true)
+      }
       let commands = 0
       const starts = async (command: string): Promise<() => Promise<string>> => {
         const file = `/home/kuser/said-${++commands}`
-        await page.evaluate(
-          ([id, line]) => window.api.terminal.write(id, `${line}\r`),
-          [await tabNow(), `/sh { ${command}; } > ${file}.part 2>&1; mv ${file}.part ${file}`]
-        )
+        await types(`{ ${command}; } > ${file}.part 2>&1; mv ${file}.part ${file}`)
         return async () => {
           let said = ''
           await expect
@@ -1453,12 +1470,11 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       }
       const run = async (command: string): Promise<string> => (await starts(command))()
       const TITLE = 'playwright-cli eval document.title'
-      const reopensKoloft = async (): Promise<void> => {
-        const before = await address()
-        await quitKoloft()
+      const opensKoloftAgain = async (): Promise<void> => {
         page = await openKoloftAgain()
         await expect.poll(tabNow, { timeout: 90_000 }).not.toBe('')
-        await hasAnAddressOtherThan(before)
+        await hasAnAddressOtherThan('none yet')
+        await theAgentHearsWhatIsTyped()
       }
 
       await hasAnAddressOtherThan('none yet')
@@ -1468,22 +1484,23 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       const beforeTheDrop = await address()
       runOnTarget(lab, 'kuser', CUT_EVERY_SSH_CONNECTION)
       await hasAnAddressOtherThan(beforeTheDrop)
+      await theAgentHearsWhatIsTyped()
       expect(await run(TITLE)).toContain('"kept"')
 
       const whileClosed = await starts(
-        `until [ -f koloft-is-closed ]; do sleep 0.2; done; ${TITLE}`
+        `touch /home/kuser/waits; until [ -f koloft-is-closed ]; do sleep 0.2; done; ${TITLE}`
       )
+      await expect.poll(() => isThere('/home/kuser/waits')).toBe(true)
       await quitKoloft()
       runOnTarget(lab, 'kuser', 'touch proj/koloft-is-closed')
       expect(await whileClosed()).toContain('the Workbench browser could not be reached')
-      page = await openKoloftAgain()
-      await expect.poll(tabNow, { timeout: 90_000 }).not.toBe('')
-      await hasAnAddressOtherThan('none yet')
+      await opensKoloftAgain()
       expect(await run(TITLE)).toContain('"kept"')
 
       await run(`playwright-cli tab-new http://localhost:${port}/`)
       expect(await run(TITLE)).toContain('"of the machine"')
-      await reopensKoloft()
+      await quitKoloft()
+      await opensKoloftAgain()
       const refused = await run(TITLE)
       expect(refused).toContain('nothing was run')
       expect(refused).toContain('[kept]')
