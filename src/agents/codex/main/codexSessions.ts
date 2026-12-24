@@ -707,11 +707,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private async learnTurnsStillRunningUnseen(run: CodexRun): Promise<void> {
     const ask = (method: string, params: object): Promise<Record<string, unknown> | undefined> =>
       run.transport.request(method, params).then(record, () => undefined)
-    const loaded = (await ask('thread/loaded/list', {}))?.data
-    if (!Array.isArray(loaded)) return
-    run.observer.stillLoaded(loaded)
     await Promise.all(
-      loaded.map(async (threadId) => {
+      (await this.threadsItsServerHolds(run)).map(async (threadId) => {
         if (threadId === run.info?.nativeSessionId) return
         const read = await ask('thread/read', { threadId, includeTurns: false })
         if (!run.observer.foundLoaded(read?.thread)) return
@@ -719,6 +716,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         run.observer.foundLoaded(joined?.thread)
       })
     )
+  }
+
+  // CODEX§21
+  private async threadsItsServerHolds(run: CodexRun): Promise<unknown[]> {
+    const listed = await run.transport.request('thread/loaded/list', {}).catch(() => undefined)
+    const { data } = record(listed)
+    if (!Array.isArray(data)) return []
+    run.observer.stillLoaded(data)
+    return data
   }
 
   private tellLeftTurn(run: CodexRun, threadId: string, news: UnseenTurnNews): void {
@@ -738,9 +744,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return run.observer.hasAHelperAtWork(this.nativeId(key))
   }
 
-  protected runHolding(key: string): CodexRun | undefined {
+  protected async runHolding(key: string): Promise<CodexRun | undefined> {
     const threadId = this.nativeId(key)
-    return [...this.runs.values()].find(
+    const run = [...this.runs.values()].find(
       (r) =>
         r.info &&
         r.info.sessionId !== key &&
@@ -748,6 +754,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         !r.stopping &&
         r.observer.holds(threadId)
     )
+    if (run) await this.threadsItsServerHolds(run)
+    return run?.observer.holds(threadId) ? run : undefined
   }
 
   // CODEX§21

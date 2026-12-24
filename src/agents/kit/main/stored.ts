@@ -53,7 +53,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
       }
     },
     resumePlan: async (key): Promise<ResumePlan> => {
-      const cwd = sessions.cwdOfTheTabHolding(key)
+      const cwd = await sessions.cwdOfTheTabHolding(key)
       if (cwd !== undefined) return { action: 'direct', cwd }
       if (await own.runningElsewhere(key)) return { action: 'unavailable', reason: 'running' }
       if (!sessions.findRow(key)) {

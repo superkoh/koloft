@@ -113,6 +113,7 @@ import {
   terminalText,
   TWO_LINE_PROMPT,
   waitBooted,
+  waitStartupTurnOver,
   worktreeDialog,
   wsRows
 } from './helpers/p1'
@@ -310,7 +311,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       fs.writeFileSync(path.join(env.home, 'fake-codex-next-title'), 'Before new')
       fs.writeFileSync(path.join(env.home, 'fake-codex-holds-a-left-thread-ms'), '0')
       const before = await startCodex(page, env)
-      await expect(codexRows(page).filter({ hasText: 'Before new' })).toHaveCount(1)
+      await waitStartupTurnOver(page, 'ws-a', 'Before new')
       const tabs = await termIds(page)
 
       fs.writeFileSync(path.join(env.home, 'fake-codex-next-title'), 'After new')
@@ -358,6 +359,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       const titleOfTheNext = path.join(env.home, 'fake-codex-next-title')
       fs.writeFileSync(titleOfTheNext, 'Old work')
       const started = await startCodex(page, env)
+      await waitStartupTurnOver(page, 'ws-a', 'Old work')
       const tabs = await termIds(page)
       const old = codexRows(page).filter({ hasText: 'Old work' })
       const fresh = codexRows(page).filter({ hasText: 'New work' })
@@ -367,7 +369,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(old).toHaveClass(/st-working/)
       fs.writeFileSync(titleOfTheNext, 'New work')
       await runIn(page, centerTerm(page), '/new')
-      await expect(fresh).toHaveClass(/st-waiting/)
+      await waitStartupTurnOver(page, 'ws-a', 'New work')
       await expect(fresh).toHaveClass(/\bactive\b/)
       await expect(old).toHaveClass(/st-working/)
       await expect(old).not.toHaveClass(/\bactive\b/)

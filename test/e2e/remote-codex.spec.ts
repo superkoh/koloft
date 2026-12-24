@@ -45,6 +45,7 @@ import {
   termIds,
   TWO_LINE_PROMPT,
   waitForCalls,
+  waitStartupTurnOver,
   worktreeDialog,
   wsMenuTexts,
   wsRows
@@ -805,9 +806,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       fs.writeFileSync(path.join(machineHome(env), 'fake-codex-holds-a-left-thread-ms'), '0')
       nextTitle('Before new')
       await newSessionInWith(page, REMOTE_WS_NAME, 'Codex')
-      await expect(rows.filter({ hasText: /Before new/ })).toHaveClass(/st-waiting/, {
-        timeout: 60_000
-      })
+      await waitStartupTurnOver(page, REMOTE_WS_NAME, 'Before new')
       const [before] = tuiCalls(env)
       const [firstServer] = machineServers(env)
       const tabs = await termIds(page)
@@ -882,17 +881,17 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     try {
       await addRemoteWorkspace(page, env)
       await startRemoteCodex(page, env)
+      await waitStartupTurnOver(page, REMOTE_WS_NAME, 'Codex fixture session')
       const tabs = await termIds(page)
       const rows = wsRows(page, REMOTE_WS_NAME)
       const old = rows.filter({ hasText: 'Codex fixture session' })
-      const fresh = rows.filter({ hasText: 'New work' })
       const redDot = old.locator('.ws-tab-unread:not(.just-done)')
 
       await runIn(page, centerTerm(page), 'approve later')
       await expect(old).toHaveClass(/st-working/, { timeout: 30_000 })
       onTheMachine('fake-codex-next-title', 'New work')
       await runIn(page, centerTerm(page), '/new')
-      await expect(fresh).toHaveClass(/st-waiting/, { timeout: 30_000 })
+      await waitStartupTurnOver(page, REMOTE_WS_NAME, 'New work')
       onTheMachine('fake-codex-approve-now', '')
       await expect(old).toHaveClass(/st-approval/, { timeout: 30_000 })
       await expect(old.locator('.ws-tab-act')).toHaveText('Wants to run: echo approved')

@@ -1165,17 +1165,17 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   protected mayStillAsk(_run: R, _key: string): boolean {
     return false
   }
-  protected runHolding(_key: string): R | undefined {
+  protected async runHolding(_key: string): Promise<R | undefined> {
     return undefined
   }
   protected async bringOnScreen(_run: R, _key: string): Promise<void> {}
-  cwdOfTheTabHolding(key: string): string | undefined {
-    return this.runHolding(key)?.cwd
+  async cwdOfTheTabHolding(key: string): Promise<string | undefined> {
+    return (await this.runHolding(key))?.cwd
   }
 
   private async resumeRun(req: SessionResumeRequest): Promise<{ id: string; cwd: string }> {
     await this.waitForPrevious(req.sessionId)
-    const holding = this.runHolding(req.sessionId)
+    const holding = await this.runHolding(req.sessionId)
     if (holding) {
       await this.bringOnScreen(holding, req.sessionId)
       return { id: holding.tabId, cwd: holding.cwd }

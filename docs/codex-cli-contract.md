@@ -5680,7 +5680,11 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   ["waitingOnApproval"]`, and its request is not sent again until that connection sends
   `thread/resume {threadId, excludeTurns: true}`, which the TUI is not disturbed by. The
   same held with a real 0.180.0 app-server on a Linux machine over SSH, after its `app-server
-  proxy` was killed.
+  proxy` was killed. The 60 s are for a thread only the TUI followed: when a second
+  connection (Koloft's keeper, §47) had resumed the old thread too and hung up at the next
+  turn, `thread/loaded/list` still named it 80 s after both were gone and no `thread/closed`
+  had come (2026-12-24, 0.180.0, one run; when it goes was not measured). So
+  `thread/loaded/list`, not `thread/closed`, says whether a tab still holds a thread.
 
 ## 22. `codex update`
 
