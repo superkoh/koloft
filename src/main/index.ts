@@ -236,6 +236,7 @@ import { COMMON_GIT_DIR, GitRepoKeys } from './gitRepoKey'
 import { GithubRepos, parseGithubFixture } from './githubRepos'
 import { ghRead, runGh } from './ghRun'
 import { GitAccountService, newGitRequestDir, sweepStaleGitRequestDirs } from './gitAccountService'
+import { ExpiredGitAccountCards } from './expiredGitAccountCards'
 import { removeStaleLoginDirs } from './githubLogin'
 import { addPrWorktree, commitAll, GIT_REF_RE, pushBranch, readReadiness } from './gitSteps'
 import { restoredWindowGeometry, trackWindowState } from './windowState'
@@ -2260,7 +2261,13 @@ const sessionDeps: SessionVerbDeps = {
         if (!(await closeOrTell(target, tell))) return
       }
     }, CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS),
-  overseer: { is: isButlerNow, target: butlerTarget, folder: butlerFolderNow, ...butlersWords },
+  overseer: {
+    is: isButlerNow,
+    peerName: () => asPeerName(butlerNameNow()),
+    target: butlerTarget,
+    folder: butlerFolderNow,
+    ...butlersWords
+  },
   speaksForTheOwner: butlerSide,
   sidebar: () => workspaceMgr?.rows() ?? [],
   worktrees: async (wsPath) => (await workspaceMgr?.worktrees(wsPath).catch(() => [])) ?? [],
@@ -3079,6 +3086,7 @@ app.whenReady().then(() => {
       shimRegDir: regDir
     })
   removeRemoteTabFilesNoLiveTabNeeds()
+  const expiredGitAccountCards = new ExpiredGitAccountCards(inboxService)
   gitAccounts = new GitAccountService({
     userData: app.getPath('userData'),
     requestDir: gitRequestDir,
@@ -3094,7 +3102,10 @@ app.whenReady().then(() => {
     },
     openInBrowser: (url) => void leaveForOS(url, 'url'),
     progress: (p) => sendToRenderer(CH.gitAccounts.loginProgress, p),
-    accountsChanged: (views) => sendToRenderer(CH.gitAccounts.update, views),
+    accountsChanged: (views) => {
+      sendToRenderer(CH.gitAccounts.update, views)
+      expiredGitAccountCards.follow(views)
+    },
     picksChanged: () => {
       startedPlugins.github.sweepNow()
       workspaceMgr?.restampLive()
@@ -3339,6 +3350,9 @@ app.whenReady().then(() => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
+    handedOverAgain: (tabId, message) => sessionCommand.handedOverAgain(tabId, message),
+    mayNotHaveArrived: (tabId, message, why) =>
+      sessionCommand.mayNotHaveArrived(tabId, message, why),
     ptysChanged: () => writeRelayEnv(ptyTabIds()),
     relocated: (moved) => pushToSessions.relocated(moved),
     toolDone: (tabId, call) => {
@@ -5850,12 +5864,12 @@ function registerIpc(): void {
   })
   const isGitPlatform = (v: unknown): v is GitPlatform => GIT_PLATFORMS.includes(v as GitPlatform)
   ipcMain.handle(CH.gitAccounts.list, () => gitAccounts?.views() ?? [])
-  const machineOf = (v: unknown): string | undefined => (isText(v) ? v : undefined)
+  const textOrNone = (v: unknown): string | undefined => (isText(v) ? v : undefined)
   ipcMain.handle(
     CH.gitAccounts.loginStart,
-    (_e, platform: unknown, url: unknown, machine: unknown) =>
+    (_e, platform: unknown, url: unknown, machine: unknown, again: unknown) =>
       gitAccounts && isGitPlatform(platform) && typeof url === 'string'
-        ? gitAccounts.loginStart(platform, url, machineOf(machine))
+        ? gitAccounts.loginStart(platform, url, textOrNone(machine), textOrNone(again))
         : { ok: false, error: 'bad-url' }
   )
   ipcMain.on(CH.gitAccounts.loginCancel, () => gitAccounts?.loginCancel())
@@ -5867,15 +5881,16 @@ function registerIpc(): void {
           url: add.url,
           token: add.token.trim(),
           ...(typeof add.username === 'string' && { username: add.username }),
-          ...(machineOf(add.machine) && { machine: add.machine })
+          ...(textOrNone(add.machine) && { machine: add.machine }),
+          ...(textOrNone(add.again) && { again: add.again })
         })
       : { ok: false, error: 'rejected' }
   )
   ipcMain.handle(CH.gitAccounts.remove, (_e, id: unknown, machine: unknown, anyway: unknown) =>
-    isText(id) ? gitAccounts?.remove(id, machineOf(machine), anyway === true) : undefined
+    isText(id) ? gitAccounts?.remove(id, textOrNone(machine), anyway === true) : undefined
   )
   ipcMain.handle(CH.gitAccounts.makeDefault, (_e, id: unknown, machine: unknown) =>
-    isText(id) ? gitAccounts?.makeDefault(id, machineOf(machine)) : undefined
+    isText(id) ? gitAccounts?.makeDefault(id, textOrNone(machine)) : undefined
   )
   ipcMain.handle(CH.gitAccounts.check, () => gitAccounts?.checkAll())
   ipcMain.handle(CH.gitAccounts.pick, (_e, wsPath: unknown, id: unknown) =>
