@@ -73,7 +73,8 @@ import {
   type CodexTabSpec,
   type LoginParams,
   type MachineLogin,
-  type MachineUpstreamOptions
+  type MachineUpstreamOptions,
+  type NewThreadsRunWith
 } from './codexMachine'
 import { codexUsageFolders } from './codexMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
@@ -96,9 +97,9 @@ import {
   playwrightMcpOverrides,
   SANDBOX_NETWORK,
   STATUS_LINE_CONFIG,
-  thePersonApprovesUnlessTheOwnerPicked,
   TUI_FEATURES,
   trustedInPlace,
+  whoApproves,
   type KoloftHook
 } from './codexLaunchConfig'
 import { permissionFlags, PERMISSIONS, type Permissions } from '../shared/permissions'
@@ -520,6 +521,19 @@ interface ConfigRead {
   realCwd?: string
   config?: Record<string, unknown>
   layers?: unknown
+}
+
+// CODEX§28
+async function configReadThrough(
+  withServer: (ask: (rpc: CodexRpc) => Promise<unknown>) => Promise<unknown>,
+  cwd: string
+): Promise<ConfigRead> {
+  const readConfig = (): Promise<unknown> =>
+    withServer((rpc) => rpc.request('config/read', { cwd, includeLayers: true }))
+  return readConfig()
+    .catch(readConfig)
+    .then((read) => ({ config: record(record(read).config), layers: record(read).layers }))
+    .catch(() => ({}))
 }
 
 export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLaunch> {
@@ -1288,7 +1302,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     ])
   }
 
-  // CODEX§16 CODEX§28
+  // CODEX§16
   private async machineConfigAt(machine: string, cwd: string): Promise<ConfigRead> {
     const there = this.machine(machine)
     await there.ready()
@@ -1302,18 +1316,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       )
       .then((r) => r.stdout.toString('utf8').split('\n')[0] || cwd)
       .catch(() => cwd)
-    const readConfig = (): Promise<unknown> =>
-      this.withMachineRpc(machine, (rpc) =>
-        rpc.request('config/read', { cwd: realCwd, includeLayers: true })
-      )
-    return readConfig()
-      .catch(readConfig)
-      .then((read) => ({
-        realCwd,
-        config: record(record(read).config),
-        layers: record(read).layers
-      }))
-      .catch(() => ({}))
+    const read = await configReadThrough((ask) => this.withMachineRpc(machine, ask), realCwd)
+    return { realCwd, ...read }
   }
 
   // ADR-0028 CODEX§17
@@ -1332,14 +1336,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => undefined)
   }
 
-  private async configAt(home: string, cwd: string): Promise<Record<string, unknown> | undefined> {
-    const readConfig = (): Promise<unknown> =>
-      this.withRpc(home, (rpc) => rpc.request('config/read', { cwd }))
-    // CODEX§28
-    const read = await readConfig()
-      .catch(readConfig)
-      .catch(() => undefined)
-    return read ? record(record(read).config) : undefined
+  private configAt(home: string, cwd: string): Promise<ConfigRead> {
+    return configReadThrough((ask) => this.withRpc(home, ask), cwd)
   }
 
   private browserOverrides(config: Record<string, unknown>): string[] {
@@ -1783,9 +1781,18 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       resumes: opts.resumeSessionId && this.nativeId(opts.resumeSessionId)
     })
     // CODEX§16 CODEX§17 CODEX§38
-    const { realCwd, config, layers }: ConfigRead = machine
-      ? await this.machineConfigAt(machine, barePath(cwd))
-      : { config: await this.configAt(home, cwd) }
+    const [{ realCwd, config, layers }, accountOnAMachine] = machine
+      ? await Promise.all([
+          this.machineConfigAt(machine, barePath(cwd)),
+          this.configAt(home, OUTSIDE_EVERY_PROJECT).then(
+            (read) => read.config ?? AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS
+          )
+        ])
+      : [await this.configAt(home, cwd), {}]
+    const trustedJustNow = trustedOnMachine.includes(barePath(cwd))
+    const project = projectSettings(layers, trustedJustNow && realCwd ? [realCwd] : [])
+    const approver = whoApproves(accountOnAMachine, project)
+    const approverConfig = `approvals_reviewer=${JSON.stringify(approver)}`
     const browser = endpoint && config ? this.browserOverrides(config) : []
     const stillWaiting =
       opts.resumeSessionId && this.koloftsWordsStillWaiting(opts.resumeSessionId, home)
@@ -1849,7 +1856,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...browser,
         ...commandsKeepKoloftsVariables(config?.shell_environment_policy),
         SANDBOX_NETWORK,
-        ...thePersonApprovesUnlessTheOwnerPicked(config?.approvals_reviewer),
+        approverConfig,
         ...(instructions.length
           ? [developerInstructions(instructions, config?.developer_instructions)]
           : []),
@@ -1860,26 +1867,20 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const hooks: KoloftHook[] = [...CODEX_REPLY_LANGUAGE_HOOKS, ...CODEX_SHELL_WRITES_HOOKS]
     let transport: CodexTransport | undefined
     try {
-      const trustedJustNow = trustedOnMachine.includes(barePath(cwd))
       const noPermissionPickedThere = !!machine && !permissions
-      const [hookTrust, , trustedThere, accountConfig, loginPath] = machine
+      const [hookTrust, , trustedThere, loginPath] = machine
         ? await Promise.all([
             this.koloftHookStates(hooks),
             this.sweptOnce(machine),
             noPermissionPickedThere && (trustedJustNow || this.machineTrusts(parseRemoteKey(cwd)!)),
-            noPermissionPickedThere ? this.configAt(home, OUTSIDE_EVERY_PROJECT) : undefined,
             this.machine(machine)
               .loginPath()
               .catch(() => '')
           ])
-        : [[], undefined, false, undefined, '']
+        : [[], undefined, false, '']
       // CODEX§16
       const newThreadsRunWith = noPermissionPickedThere
-        ? permissionsWithNonePicked(
-            accountConfig ?? AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS,
-            projectSettings(layers, trustedJustNow && realCwd ? [realCwd] : []),
-            trustedThere
-          )
+        ? permissionsWithNonePicked(accountOnAMachine, project, trustedThere)
         : permissions
       // ADR-0031
       const trusted = machine
@@ -1912,7 +1913,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                     home,
                     observer,
                     () => bound?.cwd ?? cwd,
-                    newThreadsRunWith
+                    { ...newThreadsRunWith, approver }
                   ),
                   frame,
                   failure,
@@ -1933,7 +1934,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         '-c',
         EVERY_KEY_SHOWS_AT_ONCE,
         ...TUI_FEATURES,
-        ...(opts.resumeSessionId ? [] : permissionFlags(newThreadsRunWith)),
+        ...(opts.resumeSessionId
+          ? []
+          : ['-c', approverConfig, ...permissionFlags(newThreadsRunWith)]),
         ...launchChoiceArgs(opts)
       ]
       if (opts.resumeSessionId) argv.push('resume', this.nativeId(opts.resumeSessionId))
@@ -2079,7 +2082,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     home: string,
     observer: CodexObservation,
     cwdNow: () => string,
-    newThreadsRunWith: Partial<Permissions> = {}
+    newThreadsRunWith: NewThreadsRunWith = {}
   ): MachineUpstreamOptions {
     const there = this.machine(machine)
     const { instance } = this.machineDeps()

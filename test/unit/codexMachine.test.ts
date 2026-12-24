@@ -1535,36 +1535,51 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     return tab
   }
 
-  const NAMES_NO_PERMISSION = { approvalPolicy: null, sandbox: null, permissions: null }
+  const SETTLED = { approval: 'on-request', approver: 'user', sandbox: 'read-only' } as const
+  const NAMES_NO_PERMISSION = {
+    approvalPolicy: null,
+    approvalsReviewer: null,
+    sandbox: null,
+    permissions: null
+  }
+  const AS_A_NEW_TAB = {
+    approvalPolicy: 'on-request',
+    approvalsReviewer: 'user',
+    sandbox: 'read-only',
+    permissions: null
+  }
+  const PICKED_WITH_PERMISSIONS = {
+    approvalPolicy: 'never',
+    approvalsReviewer: 'auto_review',
+    sandbox: null,
+    permissions: ':danger-full-access'
+  }
+  const NAMED_BY_AN_OLDER_SCREEN = {
+    approvalPolicy: 'never',
+    approvalsReviewer: 'auto_review',
+    sandbox: 'danger-full-access'
+  }
   const TITLE_THREAD = { ...NAMES_NO_PERMISSION, ephemeral: true }
 
   // ADR-0065 CODEX§11
   it.each([
     [
-      'gives the approval and the sandbox a new tab there gets to every new conversation whose thread/start names neither, the second /new of a resumed tab too',
+      'gives the approval, who answers it and the sandbox a new tab there gets to every new conversation whose thread/start names none of them, the second /new of a resumed tab too',
       [
         ['thread/start', NAMES_NO_PERMISSION],
         ['thread/start', NAMES_NO_PERMISSION]
       ],
-      [
-        { approvalPolicy: 'on-request', sandbox: 'read-only', permissions: null },
-        { approvalPolicy: 'on-request', sandbox: 'read-only', permissions: null }
-      ]
+      [AS_A_NEW_TAB, AS_A_NEW_TAB]
     ],
     [
       'leaves a new conversation the permission the person picked with /permissions, and adds no sandbox beside it, as Codex refuses the two together',
-      [
-        [
-          'thread/start',
-          { approvalPolicy: 'never', sandbox: null, permissions: ':danger-full-access' }
-        ]
-      ],
-      [{ approvalPolicy: 'never', sandbox: null, permissions: ':danger-full-access' }]
+      [['thread/start', PICKED_WITH_PERMISSIONS]],
+      [PICKED_WITH_PERMISSIONS]
     ],
     [
-      'leaves a new conversation the approval and the sandbox Codex’s screen names, as an older Codex always does',
-      [['thread/start', { approvalPolicy: 'never', sandbox: 'danger-full-access' }]],
-      [{ approvalPolicy: 'never', sandbox: 'danger-full-access' }]
+      'leaves a new conversation the approval, who answers it and the sandbox Codex’s screen names, as an older Codex always does',
+      [['thread/start', NAMED_BY_AN_OLDER_SCREEN]],
+      [NAMED_BY_AN_OLDER_SCREEN]
     ],
     [
       'passes on the thread Codex names a conversation in, and a resumed conversation, as Codex’s screen sent them',
@@ -1576,7 +1591,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     ]
   ] as [string, [string, Frame][], Frame[]][])('%s', async (_rule, typed, arrives) => {
     const tab = await aRelayToAServerOnTheMachine({
-      newThreadsRunWith: { approval: 'on-request', sandbox: 'read-only' }
+      newThreadsRunWith: SETTLED
     })
     const handshake = tab.first.got.length
     typed.forEach(([method, params], i) => tab.write({ id: i + 2, method, params }))
@@ -1676,7 +1691,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       },
       true,
       'thread-1',
-      { approval: 'on-request', sandbox: 'read-only' }
+      SETTLED
     )
     const arrived = (id: unknown): boolean => !!again?.got.some((frame) => frame.id === id)
     await vi.waitFor(() => expect(arrived('held')).toBe(true), {
@@ -1689,17 +1704,15 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   }
 
   // ADR-0065 CODEX§11 CODEX§34
-  it('gives the approval and the sandbox a new tab there gets to a /new typed while its server is being started again, which arrives once, and to one typed after that; one whose screen names its own keeps them', async () => {
-    const named = { approvalPolicy: 'never', sandbox: 'danger-full-access' }
+  it('gives the approval, who answers it and the sandbox a new tab there gets to a /new typed while its server is being started again, which arrives once, and to one typed after that; one whose screen names its own keeps them', async () => {
     const got = await whatTheNextServerGetsFromATabWithANewHeldMeanwhile(
       slashNew('later'),
-      slashNew('named', named)
+      slashNew('named', NAMED_BY_AN_OLDER_SCREEN)
     )
-    const asANewTab = { approvalPolicy: 'on-request', sandbox: 'read-only', permissions: null }
     expect(got.filter(({ method }) => method === 'thread/start')).toEqual([
-      slashNew('held', asANewTab),
-      slashNew('later', asANewTab),
-      slashNew('named', named)
+      slashNew('held', AS_A_NEW_TAB),
+      slashNew('later', AS_A_NEW_TAB),
+      slashNew('named', NAMED_BY_AN_OLDER_SCREEN)
     ])
   }, 15_000)
 
@@ -1715,7 +1728,9 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       'initialized',
       'thread/resume'
     ])
-    expect(JSON.stringify(koloftsOwn)).not.toMatch(/"(approvalPolicy|sandbox|permissions)"/)
+    expect(JSON.stringify(koloftsOwn)).not.toMatch(
+      /"(approvalPolicy|approvalsReviewer|sandbox|permissions)"/
+    )
   }, 15_000)
 
   it('fails the tab with “Codex on the machine is no longer running” when its tab script fails to start the server again', async () => {
