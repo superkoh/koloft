@@ -3980,7 +3980,8 @@ app.whenReady().then(() => {
     closeForGood: closeTheRunFully,
     tellToCarryOn: async (tabId) => {
       await tabReady(tabId, RESUMED_TAB_READY_MS, false)
-      if (attachedToAnAgentThatKeptRunning(tabId)) return 'outlived'
+      if (attachedToAnAgentThatKeptRunning(tabId))
+        return (await itsMachineSaidWhereItStands(tabId)) ? 'ran-on' : 'outlived'
       if (ranOnWhileKoloftWasGone.has(tabId)) return 'ran-on'
       if (tabIdsOf(tabId).some((id) => stoppedAtRest.has(id))) return 'ran-on'
       return (await sessionCommand.tellFromKoloft(tabId, A_RESTART_CUT_THE_RUN_OFF))
@@ -4900,6 +4901,15 @@ async function sessionsTheRunStartedStillOpen(tabId: string): Promise<number> {
   return closableSessions().filter(
     (s) => s.sessionId !== runSession.sessionId && startedSessions.startedBy(s, runSession)
   ).length
+}
+
+async function itsMachineSaidWhereItStands(tabId: string): Promise<boolean> {
+  const host = remoteHostOfTab(tabId)
+  while (host && remoteSync && !remoteSync.mirrorPulledThisRun(host)) {
+    if (!ptyMgr.get(tabId)?.alive) return false
+    await remoteSync.nextPullDone(host)
+  }
+  return tabReady(tabId, RESUMED_TAB_READY_MS, false)
 }
 
 const A_RESTART_CUT_THE_RUN_OFF =
