@@ -126,9 +126,12 @@ export async function launchApp(
   return app
 }
 
-export async function expectNoToastAtAnyMomentOfAWindow(page: Page): Promise<void> {
+export async function expectNoToastAtAnyMomentOfAWindow(
+  page: Page,
+  toast: Locator = page.locator('.toast')
+): Promise<void> {
   for (let i = 0; i < 8; i++) {
-    expect(await page.locator('.toast').count()).toBe(0)
+    expect(await toast.count()).toBe(0)
     await page.waitForTimeout(200)
   }
 }
