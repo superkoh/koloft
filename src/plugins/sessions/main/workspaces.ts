@@ -275,8 +275,10 @@ export class WorkspaceManager {
 
   async worktrees(wsPath: string): Promise<WorktreeInfo[]> {
     const root = this.scope(wsPath).scanPath
-    return (await this.worktreeEntries(wsPath))
-      .filter((e) => e.dir !== root)
+    const entries = (await this.worktreeEntries(wsPath)).filter((e) => e.dir !== root)
+    const there = await Promise.all(entries.map((e) => this.scope(wsPath).key || dirExists(e.dir)))
+    return entries
+      .filter((_, i) => there[i])
       .map((e) => ({ name: path.basename(e.dir), dir: e.dir, branch: e.branch }))
   }
 

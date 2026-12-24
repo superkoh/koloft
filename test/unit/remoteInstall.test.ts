@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import readline from 'readline'
-import { spawn, spawnSync, type ChildProcess } from 'child_process'
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'child_process'
 
 import {
   ensureSh,
@@ -876,6 +876,29 @@ describe('the heartbeat question', () => {
       worktrees: [],
       real: fs.realpathSync(plain)
     })
+  })
+
+  // PLATFORM§30
+  it('leaves out a worktree whose folder was deleted while git holds it locked, and keeps a locked one that is there, with its branch', () => {
+    const home = path.join(dir, 'locked trees')
+    const git = (...args: string[]): void =>
+      void execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b.c', ...args], {
+        cwd: home,
+        stdio: 'pipe'
+      })
+    fs.mkdirSync(home)
+    git('init', '-q', '-b', 'main')
+    git('commit', '-q', '--allow-empty', '-m', 'one')
+    for (const name of ['killed', 'running']) {
+      git('worktree', 'add', '-q', '-b', `worktree-${name}`, `trees/${name}`)
+      git('worktree', 'lock', `trees/${name}`)
+    }
+    fs.rmSync(path.join(home, 'trees', 'killed'), { recursive: true })
+    const real = fs.realpathSync(home)
+    expect(ask([home]).git.get(home)?.worktrees).toEqual([
+      { dir: real, branch: 'main' },
+      { dir: path.join(real, 'trees', 'running'), branch: 'worktree-running' }
+    ])
   })
 
   // CC§2

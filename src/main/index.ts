@@ -344,7 +344,7 @@ import type {
   HostId,
   WorkspaceAddResult
 } from '@shared/types'
-import { copyWorktreeIncludes, isAHalfMadeWorktree } from './sessionWorktrees'
+import { copyWorktreeIncludes, isAHalfMadeWorktree, reopenLeftBranch } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
 import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
@@ -415,6 +415,7 @@ import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
 import { removeUntouchedWorktreeWith } from './untouchedWorktreeRemoval'
 import {
+  holdingTheFolder,
   preparedKeyOf,
   removingTheWorktree,
   type WorktreesBeingPrepared
@@ -635,18 +636,33 @@ backendHooks.worktreeRootOf = async (workspace) => {
   const first = (await host.gitOut(workspace, ['worktree', 'list', '--porcelain']))?.split('\n')[0]
   return first?.startsWith('worktree ') ? host.keyed(first.slice('worktree '.length)) : workspace
 }
+const worktreeHeld = (tree: string): boolean =>
+  sessionBackends.worktreeRecords.recorded(tree) || worktreesBeingPrepared.has(preparedKeyOf(tree))
 backendHooks.worktreeNameTakenAt = (root, name) =>
   worktreeNameTaken(
     {
       git: hostGitOut,
-      held: (tree) =>
-        sessionBackends.worktreeRecords.recorded(tree) ||
-        worktreesBeingPrepared.has(preparedKeyOf(tree)),
+      held: worktreeHeld,
       dirExists: (dir) => hosts.of(dir).dirExists(dir)
     },
     root,
     name
   )
+backendHooks.reopenLeftWorktree = async (root, name) => {
+  const tree = `${worktreeHomeOf(root)}/${name}`
+  if (worktreeHeld(tree)) return undefined
+  const reopened = await holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(tree), () =>
+    reopenLeftBranch(
+      { git: hostGitOut, dirExists: (dir) => hosts.of(dir).dirExistsOrThrow(dir) },
+      root,
+      tree,
+      hosts.machineOf(root)
+    )
+  )
+  if (!reopened) return undefined
+  sendToRenderer(CH.toast.show, `Worktree ${name} is back on its old branch worktree-${name}`)
+  return tree
+}
 function allSessions(): SessionInfo[] {
   return sessionBackends.list()
 }

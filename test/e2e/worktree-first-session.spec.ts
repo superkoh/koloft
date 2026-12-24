@@ -5,22 +5,26 @@ import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
+  expectOldBranchCheckedOutWithItsCommit,
   FAKE_SESSION_TITLE,
   gitInit,
   gitRepoWithAnIncludedEnv,
   INCLUDED_ENV,
   newSessionInWith,
   openWorktreeSession,
+  readCalls,
   resumedId,
   runIn,
   closeActiveTab,
   terminalText,
+  typedWorktreeNameReopensItsOldBranch,
   waitBooted,
   waitForCalls,
   wsGroup,
   worktreeBranchLeftWithACommit,
   wsRows,
-  type AgentName
+  type AgentName,
+  type FolderGone
 } from './helpers/p1'
 import {
   agySessionCalls,
@@ -134,6 +138,80 @@ test.describe('the first session in a newly added repo is a worktree session', (
       const calls = await waitForCalls(env, 2, 60_000)
       expect(resumedId(calls[calls.length - 1])).toBe(first.sessionId)
       expect(fs.readFileSync(path.join(wtDir, '.env'), 'utf8')).toBe(INCLUDED_ENV)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+})
+
+// CC§3 PLATFORM§30
+test.describe('typing in C8 the name of a worktree whose folder is gone but whose branch is still there', () => {
+  for (const backend of SESSION_BACKENDS) {
+    const folder: FolderGone =
+      backend === 'claude' ? 'deleted while git holds it locked' : 'removed with git'
+    test(`with the folder ${folder}, ${backend} starts in that folder, made again on its old branch with the commit left there, past any trust question, and a toast says the worktree is back`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      const ws = env.workspaces.a
+      gitInit(ws)
+      const work = worktreeBranchLeftWithACommit(ws, 'left', folder)
+      installAgentFor(env, BACKEND_LABEL[backend] as AgentName, ws)
+      if (backend !== 'claude') AGENTS_BUT_CLAUDE[backend].asksTrustOutsideTheWorkspace(env)
+      seedSettings(env, { hintsOff: true })
+      const tree = path.join(ws, '.claude', 'worktrees', 'left')
+      const startedInTheTree = (): boolean =>
+        backend === 'claude'
+          ? readCalls(env).some((c) => same(c.cwd, tree) && !c.argv.includes('-w'))
+          : AGENTS_BUT_CLAUDE[backend].launchedIn(env, tree)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await typedWorktreeNameReopensItsOldBranch(
+          page,
+          'ws-a',
+          'left',
+          backend === 'claude' ? 'default' : (BACKEND_LABEL[backend] as AgentName)
+        )
+        await expect.poll(startedInTheTree, { timeout: 60_000 }).toBe(true)
+        if (backend === 'agy') await runIn(page, centerTerm(page), 'warm up')
+        await expect(wsRows(page, 'ws-a')).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        const [session] = await page.evaluate(() => window.api.sessions.list())
+        expect(session.backendId).toBe(backend)
+        expect(same(session.cwd, tree)).toBe(true)
+        expectOldBranchCheckedOutWithItsCommit(ws, 'left', work)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+  }
+
+  test('when another worktree has that branch checked out, C8 stays open with git’s reason, and no session starts', async ({
+    env
+  }) => {
+    const ws = env.workspaces.a
+    gitInit(ws)
+    worktreeBranchLeftWithACommit(ws, 'left')
+    execFileSync(
+      'git',
+      ['worktree', 'add', '-q', path.join(env.home, 'elsewhere'), 'worktree-left'],
+      {
+        cwd: ws
+      }
+    )
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openWorktreeSession(page, 'ws-a')
+      await dlg.getByRole('textbox').fill('left')
+      await page.keyboard.press('Enter')
+      await expect(dlg.getByRole('alert')).toContainText(
+        /'worktree-left' is already (used by worktree|checked out) at/
+      )
+      await expect(wsRows(page, 'ws-a')).toHaveCount(0)
+      expect(readCalls(env)).toEqual([])
     } finally {
       await quitAndClose(app)
     }

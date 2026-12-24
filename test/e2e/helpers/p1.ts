@@ -264,8 +264,17 @@ case "$head_before" in *[!0]*) ;; *) pwd -P >> "${made}" ;; esac
     fs.existsSync(made) ? fs.readFileSync(made, 'utf8').split('\n').filter(Boolean) : []
 }
 
-export function worktreeBranchLeftWithACommit(repo: string, name: string): string {
+export const LEFT_WORK_FILE = 'left-work.txt'
+export type FolderGone = 'removed with git' | 'deleted while git holds it locked'
+
+export function worktreeBranchLeftWithACommit(
+  repo: string,
+  name: string,
+  folder: FolderGone = 'removed with git'
+): string {
   const wt = gitWorktreeAdd(repo, name)
+  fs.writeFileSync(path.join(wt, LEFT_WORK_FILE), 'work left on the branch')
+  execFileSync('git', ['add', LEFT_WORK_FILE], { cwd: wt })
   execFileSync(
     'git',
     [
@@ -274,15 +283,54 @@ export function worktreeBranchLeftWithACommit(repo: string, name: string): strin
       '-c',
       'user.name=koloft-e2e',
       'commit',
-      '--allow-empty',
       '-q',
       '-m',
       'work left on the branch'
     ],
     { cwd: wt }
   )
-  execFileSync('git', ['worktree', 'remove', '--force', wt], { cwd: repo })
+  if (folder === 'removed with git')
+    execFileSync('git', ['worktree', 'remove', '--force', wt], { cwd: repo })
+  else {
+    execFileSync('git', ['worktree', 'lock', wt], { cwd: repo })
+    fs.rmSync(wt, { recursive: true })
+  }
   return execFileSync('git', ['rev-parse', `worktree-${name}`], { cwd: repo, encoding: 'utf8' })
+}
+
+export async function typedWorktreeNameReopensItsOldBranch(
+  page: Page,
+  wsName: string,
+  name: string,
+  agent: 'default' | AgentName
+): Promise<void> {
+  const dlg = await openWorktreeSession(page, wsName)
+  await dlg.getByRole('textbox', { name: 'Worktree', exact: true }).fill(name)
+  await expect(
+    dlg.locator('.field-hint', { hasText: `Create a worktree named ${name}` })
+  ).toBeVisible()
+  await Promise.all([
+    expect(
+      page.locator('.toast .toast-msg', {
+        hasText: `Worktree ${name} is back on its old branch worktree-${name}`
+      })
+    ).toBeVisible({ timeout: 60_000 }),
+    chooseBackend(page, agent)
+  ])
+}
+
+export function expectOldBranchCheckedOutWithItsCommit(
+  repo: string,
+  name: string,
+  work: string
+): void {
+  const tree = path.join(repo, '.claude', 'worktrees', name)
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', args, { cwd, encoding: 'utf8' })
+  expect(git(tree, 'branch', '--show-current')).toBe(`worktree-${name}\n`)
+  expect(git(tree, 'rev-parse', 'HEAD')).toBe(work)
+  expect(git(repo, 'rev-parse', `worktree-${name}`)).toBe(work)
+  expect(fs.existsSync(path.join(tree, LEFT_WORK_FILE))).toBe(true)
 }
 
 // CC§2

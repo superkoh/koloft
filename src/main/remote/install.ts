@@ -353,7 +353,9 @@ export function heartbeatCmd(
       'tmux -L koloft ls -F "#S" 2>/dev/null; ' +
       'for p in "$@"; do echo "== $p"; echo "real $(cd "$p" 2>/dev/null && pwd -P)"; ' +
       '[ -e "$p/.git" ] && echo git; ' +
-      'git -C "$p" worktree list --porcelain 2>/dev/null; done; exit 0',
+      'git -C "$p" worktree list --porcelain 2>/dev/null | while IFS= read -r l; do ' +
+      'printf "%s\\n" "$l"; case $l in "worktree "*) [ -d "${l#worktree }" ] || echo prunable;; esac; ' +
+      'done; done; exit 0',
     [
       String(watched.length),
       ...watched,
