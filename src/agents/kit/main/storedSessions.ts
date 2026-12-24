@@ -46,6 +46,7 @@ import {
   occupantName,
   rebuildsTheWorktree,
   MachineOutOfReach,
+  rebuildRefused,
   ResumeRefused,
   THE_SESSION_FOLDER_IS_MISSING
 } from '../../../main/resumePlan'
@@ -1243,7 +1244,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         resource = await (
           resource ? this.worktrees.rebuild(resource.id) : this.worktrees.recover(cwd)
         ).catch((error) => {
-          throw error instanceof MachineOutOfReach ? error : new ResumeRefused('rebuild-failed')
+          throw error instanceof MachineOutOfReach ? error : rebuildRefused(error)
         })
         cwd = resource.worktreePath
       } else if (req.mode === 'renamed') {

@@ -32,6 +32,7 @@ let order: string[]
 let nextPty: { id: string; cwd: string }
 let createFails: boolean
 let createRefuses: ResumeFailure | null
+let refusedBecause: string | undefined
 let mainTrackerSessions: SessionInfo[]
 let transcriptOnDisk: boolean
 let noAccount: string | null
@@ -78,6 +79,7 @@ beforeEach(() => {
   nextPty = { id: 'pty-new', cwd: '/w' }
   createFails = false
   createRefuses = null
+  refusedBecause = undefined
   mainTrackerSessions = []
   transcriptOnDisk = true
   noAccount = null
@@ -101,7 +103,8 @@ beforeEach(() => {
         resume: (req: ResumeReq) => {
           created.push(req)
           order.push('create')
-          if (createRefuses) return Promise.resolve({ ok: false, code: createRefuses })
+          if (createRefuses)
+            return Promise.resolve({ ok: false, code: createRefuses, reason: refusedBecause })
           if (createFails) return Promise.reject(new Error('spawn failed'))
           const done = Promise.resolve({ ok: true, ...nextPty })
           return createGate ? createGate.promise.then(() => done) : done
@@ -768,7 +771,7 @@ describe('restartActiveSession: respawn failure', () => {
     expect(refused.tabs[0].alive).toBe(false)
   })
 
-  it('a deleted worktree that cannot be rebuilt offers the same resume in the main checkout a cold-row resume offers', async () => {
+  it('a deleted worktree that cannot be rebuilt says why and offers the same resume in the main checkout a cold-row resume offers', async () => {
     const s = useStore.getState()
     s.addTab({ id: 'gone1', kind: 'codex', title: 'Codex', cwd: '/w', alive: true })
     s.setSessions([
@@ -785,6 +788,7 @@ describe('restartActiveSession: respawn failure', () => {
       ] as unknown as WorkspaceRows[]
     })
     createRefuses = 'rebuild-failed'
+    refusedBecause = 'fatal: no room'
 
     s.restartActiveSession()
     await settle()
@@ -795,9 +799,30 @@ describe('restartActiveSession: respawn failure', () => {
       kind: 'escape',
       target: { backendId: 'codex', id: 'codex:local:thread-g', title: 'Gone tree' },
       worktreeName: 'feat',
-      cwd: '/w'
+      cwd: '/w',
+      reason: 'fatal: no room'
     })
   })
+
+  it.each([
+    { because: 'fatal: no room', toast: 'Could not rebuild the worktree: fatal: no room' },
+    { because: undefined, toast: 'Resume failed' }
+  ])(
+    'a deleted worktree that cannot be rebuilt, whose main checkout is not known, only raises the toast "$toast"',
+    async ({ because, toast }) => {
+      const s = useStore.getState()
+      s.addTab({ id: 'lost1', kind: 'codex', title: 'Codex', cwd: '/w', alive: true })
+      s.setSessions([session('lost1', { backendId: 'codex', sessionId: 'codex:local:thread-l' })])
+      createRefuses = 'rebuild-failed'
+      refusedBecause = because
+
+      s.restartActiveSession()
+      await settle()
+
+      expect(useStore.getState().toast).toBe(toast)
+      expect(useStore.getState().resumeDialog).toBeNull()
+    }
+  )
 
   it('"Resume in main" from that dialog resumes the session in the dead tab, even once it has turned back into a shell, and keeps its Workbench', async () => {
     const s = useStore.getState()

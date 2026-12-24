@@ -91,8 +91,8 @@ export interface WorkspaceManagerDeps {
 }
 
 // PLATFORM§1
-function gitWorktreeEntries(root: string): Promise<WorktreeEntry[]> {
-  return new Promise((resolve) => {
+async function gitWorktreeEntries(root: string): Promise<WorktreeEntry[]> {
+  const entries = await new Promise<WorktreeEntry[]>((resolve) => {
     execFile(
       'git',
       ['-C', root, 'worktree', 'list', '--porcelain'],
@@ -100,6 +100,7 @@ function gitWorktreeEntries(root: string): Promise<WorktreeEntry[]> {
       (err, stdout) => resolve(err ? [] : parseWorktreeEntries(stdout))
     )
   })
+  return Promise.all(entries.map(async (e) => ({ ...e, gone: !(await dirExists(e.dir)) })))
 }
 
 const NO_LINKED_WORKTREES_STAMP = 0
@@ -276,7 +277,7 @@ export class WorkspaceManager {
   async worktrees(wsPath: string): Promise<WorktreeInfo[]> {
     const root = this.scope(wsPath).scanPath
     return (await this.worktreeEntries(wsPath))
-      .filter((e) => e.dir !== root)
+      .filter((e) => e.dir !== root && !e.gone)
       .map((e) => ({ name: path.basename(e.dir), dir: e.dir, branch: e.branch }))
   }
 
