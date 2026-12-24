@@ -13,6 +13,7 @@ import {
 import { instructionsOf } from '../shared/instructions'
 import { errorText } from '@core/errorText'
 import { FROM_KOLOFT } from '@plugins/sessions/api'
+import { agentManifest } from '@core/agent/registry'
 import type { PromptState } from '@core/prompt'
 import {
   butlerLinesGained,
@@ -53,6 +54,7 @@ export interface ButlerDeps {
   loadSession(): ButlerSession
   saveSession(session: ButlerSession): void
   backend(): Promise<AssistBackendChoice>
+  skipsPermissionPrompts(): boolean
   tabAlive(tabId: string): boolean
   liveTabFor(backend: BackendId, key: string): string | undefined
   runningElsewhere(backend: BackendId, key: string): Promise<boolean>
@@ -201,7 +203,10 @@ export class Butler {
       ...(keepLast && s.lastSessionKey ? { lastSessionKey: s.lastSessionKey } : {}),
       ...(s.pluginsSeen && stillOnDisk(s.pluginsSeen.key) ? { pluginsSeen: s.pluginsSeen } : {}),
       ...knownListsOnDisk(s, stillOnDisk),
-      ...(keepLast && s.carried ? { carried: s.carried } : {})
+      ...(keepLast && s.carried ? { carried: s.carried } : {}),
+      ...(keepLast && s.skipsPermissionPrompts !== undefined
+        ? { skipsPermissionPrompts: s.skipsPermissionPrompts }
+        : {})
     }))
   }
 
@@ -251,13 +256,21 @@ export class Butler {
     const carried = this.session.carried
     const keepsWhatItNoLongerNames =
       sameAgent && ((!!carried?.model && !launch.model) || (!!carried?.effort && !launch.effort))
-    const key = keepsWhatItNoLongerNames ? undefined : last
+    // CODEX§11
+    const skipsPermissionPrompts = this.d.skipsPermissionPrompts()
+    const keepsOldPermissions =
+      sameAgent &&
+      agentManifest(launch.backend).flags.aResumedConversationKeepsThePermissionsItStartedWith &&
+      this.session.skipsPermissionPrompts === !skipsPermissionPrompts
+    const key = keepsWhatItNoLongerNames || keepsOldPermissions ? undefined : last
     const resumable = key !== undefined && sameAgent
     const says = keepsWhatItNoLongerNames
       ? `${launch.title} goes back to ${BACKEND_LABEL[launch.backend]}’s own model or thinking, so it starts a new conversation.`
-      : last !== undefined && !resumable
-        ? `${launch.title} now runs on ${BACKEND_LABEL[launch.backend]}, so it starts a new conversation.`
-        : choice.because
+      : keepsOldPermissions
+        ? `Skip permission prompts was turned ${skipsPermissionPrompts ? 'on' : 'off'}, which ${launch.title}’s old conversation on ${BACKEND_LABEL[launch.backend]} would not follow, so it starts a new conversation.`
+        : last !== undefined && !resumable
+          ? `${launch.title} now runs on ${BACKEND_LABEL[launch.backend]}, so it starts a new conversation.`
+          : choice.because
     if (says) this.d.toast(says)
     let tabId: string | null
     let started = false
@@ -286,6 +299,7 @@ export class Butler {
     if (!tabId) return refusal(`${launch.title} could not start.`)
     this.changeSession(({ carried: _before, ...kept }) => ({
       ...kept,
+      skipsPermissionPrompts,
       ...((launch.model || launch.effort) && {
         carried: {
           ...(launch.model && { model: launch.model }),

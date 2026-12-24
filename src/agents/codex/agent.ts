@@ -149,7 +149,9 @@ export const agent = {
     // CODEX§40
     endsEachTurnAskingWhenTold: false,
     // CODEX§41
-    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: false
+    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: false,
+    // CODEX§11
+    aResumedConversationKeepsThePermissionsItStartedWith: true
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

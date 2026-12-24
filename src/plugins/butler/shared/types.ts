@@ -34,4 +34,6 @@ export interface ButlerSession {
   [knownBy: KnownBy]: string[] | undefined
   // CC§3 CODEX§11
   carried?: OwnPick
+  // CODEX§11
+  skipsPermissionPrompts?: boolean
 }

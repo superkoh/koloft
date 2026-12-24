@@ -56,6 +56,7 @@ export interface AgentFlags {
   aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: boolean
   endsEachTurnAskingWhenTold: boolean
   asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: boolean
+  aResumedConversationKeepsThePermissionsItStartedWith: boolean
 }
 
 export interface SkillFolderNames {
