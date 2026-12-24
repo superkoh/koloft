@@ -86,6 +86,16 @@ export const PASSWORDS_IN_THE_SKILL = 'get a password, code or sign-in from the 
 export const agentPluginSays = (userData: string, words: string): boolean =>
   koloftSkillsUnder(path.join(userData, 'agent-plugin')).some((skill) => skill.includes(words))
 
+export function descriptionsOfTheSkillsKoloftWrote(userData: string): string[] {
+  return [
+    ['agent-plugin', 'koloft'],
+    [DOCS_PLUGIN, 'koloft-docs']
+  ].map(([plugin, skill]) => {
+    const text = fs.readFileSync(path.join(userData, plugin, 'skills', skill, 'SKILL.md'), 'utf8')
+    return JSON.parse(/^description: (".+")$/m.exec(text)![1]) as string
+  })
+}
+
 export function koloftSkillsUnder(dir: string): string[] {
   return pathsUnderWhileTheAppWrites(dir)
     .filter((rel) => rel.endsWith(path.join('koloft', 'SKILL.md')))
