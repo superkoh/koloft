@@ -113,7 +113,7 @@ export async function runningClaudePid(
 }
 
 // CC§11
-export const OLD_CLAUDE_GOES_WITHIN_MS = 2000
+export const OLD_CLAUDE_GOES_WITHIN_MS = 10_000
 const OLD_CLAUDE_READ_AGAIN_AFTER_MS = 50
 
 export function claudePidsHolding(sessionId: string, dir = REGISTRY_DIR): Set<number> {

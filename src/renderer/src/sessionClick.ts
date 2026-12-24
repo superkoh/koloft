@@ -23,6 +23,14 @@ export function offerForceCloseUnlessMainHasBoundIt(row: SessionRow): void {
   })
 }
 
+async function resumeUnlessItStaysOpen(row: SessionRow): Promise<void> {
+  const st = useStore.getState()
+  st.setResumeLaunch({ id: row.id, title: row.title })
+  if (!(await window.api.sessions.staysOpenInATab(row.id))) return resumeSession(row)
+  if (useStore.getState().resumeLaunch?.id === row.id) st.setResumeLaunch(null)
+  offerForceCloseUnlessMainHasBoundIt(row)
+}
+
 export function visitTab(tabId: string): void {
   const st = useStore.getState()
   st.activateTab(tabId)
@@ -78,17 +86,14 @@ export function openSessionRow(row: SessionRow, wsPath: string): void {
         void resumeSession(row)
         return
       }
-      offerForceCloseUnlessMainHasBoundIt(row)
+      void resumeUnlessItStaysOpen(row)
       return
     }
     const tabId = liveTabOf(row.id, st.sessions, st.tabs)
     if (tabId) visitTab(tabId)
     return
   }
-  if (resumeInFlight(row.id)) {
-    const t = st.tabs.find((x) => x.sessionId === row.id && x.alive)
-    if (t) st.activateTab(t.id)
-    return
-  }
-  void resumeSession(row)
+  const opening = st.tabs.find((t) => t.sessionId === row.id && (t.alive || t.respawning))
+  if (opening) st.activateTab(opening.id)
+  else if (!resumeInFlight(row.id)) void resumeSession(row)
 }
