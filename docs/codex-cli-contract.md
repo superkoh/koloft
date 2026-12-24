@@ -2668,6 +2668,11 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     `auto_review`: the update held there too, and the next command was asked about. After the
     next resume `/new` named that project's `auto_review` on 0.161.0 and 0.173.0, and nothing
     on 0.180.0.
+  - One version reads what another wrote (2026-12-24, 0.161.0, 0.180.0 and
+    0.181.0-alpha.18, each pair both ways, one run per cell, the app-server alone, its `-c`
+    saying `user`): a thread made as `auto_review` resumed as `auto_review`; one that
+    `thread/settings/update` had changed resumed with the new reviewer, `user` or
+    `auto_review`, with or without a turn after the change.
 
 ## 12. Files a turn touched, and a command that opens a file
 
