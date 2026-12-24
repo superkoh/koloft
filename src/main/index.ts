@@ -51,6 +51,7 @@ import {
   BACKEND_LABEL,
   backendIdOf,
   identityOf,
+  notLoadedLine,
   talksWithItsOwnTool,
   effectiveBackend,
   turnedOffLine,
@@ -291,6 +292,7 @@ import {
   keepsSecretInKeychain,
   takesAnEndpoint,
   BACKEND_OF_SIGN_IN_FOLDER,
+  unseenTurnOf,
   isAccountKind,
   type SignInFolderKind,
   type GitPlatform,
@@ -597,6 +599,8 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   },
   asked: (tabId, id) => announceNow(QUESTION_ASKED, { tabId, id }),
   promptBeforeBind: (tabId, shown) => sendToRenderer(CH.tab.promptBeforeBind, tabId, shown),
+  unseenTurn: ({ key, title, turn, asked, failed }) =>
+    attention.unseenTurn(turn, { sessionId: key, title, asked }, failed),
   clearAttention: (tabId, boundTo) => attention.clear(tabId, boundTo),
   open: (tabId, target) => {
     if (path.isAbsolute(target) && !fs.existsSync(target)) return
@@ -1251,19 +1255,32 @@ function showMainWindow(win: BrowserWindow): void {
   hiddenFromFullScreen = false
 }
 
-function activateTabFromNotification(tabId: string): void {
+function activateTabFromNotification(tabId: string | undefined): void {
   const win = mainWindow
   if (win && !win.isDestroyed()) {
-    uiActiveTabId = tabId
-    runtime.noteActivity(tabId)
+    if (tabId) {
+      uiActiveTabId = tabId
+      runtime.noteActivity(tabId)
+    }
     showMainWindow(win)
     win.focus()
     app.focus({ steal: true })
-    pushToSessions.activateTab(tabId)
+    if (tabId) pushToSessions.activateTab(tabId)
     return
   }
   createWindow()
   app.focus({ steal: true })
+}
+
+function openWhatTheNotificationIsAbout(event: AttentionEvent): void {
+  if (!attention.isOnNoTab(event)) return activateTabFromNotification(event.tabId)
+  activateTabFromNotification(undefined)
+  const row = rowOfKey(event.sessionId)
+  if (!row) return
+  void resumeRow(row, { rebuildGoneWorktree: false }).then((opened) => {
+    if (opened.ok) pushToSessions.activateTab(opened.tabId)
+    else sendToRenderer(CH.toast.show, opened.error)
+  })
 }
 
 interface OsNotification {
@@ -1417,7 +1434,7 @@ function showOsNotification(event: AttentionEvent): void {
   if (!n) return
   n.on('click', () => {
     osNotifications.delete(event.tabId)
-    activateTabFromNotification(event.tabId)
+    openWhatTheNotificationIsAbout(event)
   })
   withdrawOsNotification(event.tabId)
   osNotifications.set(event.tabId, n)
@@ -2226,7 +2243,14 @@ const sessionDeps: SessionVerbDeps = {
     return startedSessions
   },
   closable: closableSessions,
-  whatIsLeft: (target, waitUntil) => whatClosingWouldLose(target, undefined, waitUntil),
+  whatIsLeft: async (target, waitUntil) => {
+    const [held] = (target.tabId && sessionOfTab(target.tabId)?.unseen) || []
+    return held
+      ? [
+          `its tab also holds “${held.title}”, which still works and would stop too: wait until it is done`
+        ]
+      : whatClosingWouldLose(target, undefined, waitUntil)
+  },
   closeSoon: (inOrder, tellStarter) =>
     setTimeout(async () => {
       for (const target of inOrder) {
@@ -3018,6 +3042,7 @@ app.whenReady().then(() => {
     userData: () => app.getPath('userData'),
     machineOfTab,
     tabOfTmuxSession: (host, name) => sessionBackends.tabOfTmuxSession(host, name),
+    sessionIdOf: (tabId) => sessionOfTab(tabId)?.sessionId,
     agentReply: (tabId, raw, stillWaiting) => agentRequests.replyFor(tabId, raw, stillWaiting)
   })
   if (watchOpenRequests(openDir)) ptyMgr.openDir = openDir
@@ -3156,7 +3181,11 @@ app.whenReady().then(() => {
       left: left ?? undefined,
       ...(unexpected ? { unexpected } : {})
     }
-    for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) forgetSleeper(id)
+    for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) {
+      if (unexpected) sessionCommand.tabMoved(id, e.id)
+      else sessionCommand.tabClosed(id)
+      forgetSleeper(id)
+    }
     connectorWriteAsks?.forget(e.id)
     connectorSetupHost?.agentEnded(e.id)
     tabLifecycle.emit('exit', exit)
@@ -3346,6 +3375,7 @@ app.whenReady().then(() => {
     saveLayout,
     projectInfo: projectInfoFor,
     runningBindings,
+    tabsIn: (wsPath) => sessionBackends.tabsIn(wsPath),
     killTab: (tabId) => void killTabPty(tabId),
     pushRows: (payload) => {
       sendToRenderer(CH.workspace.rows, payload)
@@ -3419,9 +3449,9 @@ app.whenReady().then(() => {
     saveSession: (butlerSession) => void commitSettings({ butlerSession }),
     backend: assistBackendChoice,
     tabAlive: (tabId) => !!ptyMgr.get(tabId)?.alive,
-    liveTabFor: (backend, key) => sessionBackends.get(backend).aliveTabFor(key),
+    liveTabFor: (_backend, key) => sessionBackends.aliveTabFor(key),
     runningElsewhere: (backend, key) => sessionBackends.runningElsewhere(backend, key),
-    transcriptExists: async (backend, key) => sessionBackends.get(backend).transcriptExists(key),
+    transcriptExists: async (_backend, key) => sessionBackends.transcriptExists(key),
     start: (l) =>
       launchQuietTab(
         {
@@ -3826,15 +3856,11 @@ app.whenReady().then(() => {
     listen: (host, cmd, onLine, onEnd) =>
       listenOverSsh(host, cmd, { controlDir: remoteControlDir }, onLine, onEnd),
     targets: () => {
-      const live = new Set(sessionBackends.machinesWithTabs())
-      const agentTabsOn = new Set<string>()
+      const agentTabsOn = new Set(sessionBackends.machinesWithTabs())
+      const live = new Set(agentTabsOn)
       const shellTabsOn = new Map<string, string[]>()
       for (const h of ptyMgr.list()) {
         if (!h.alive) continue
-        if (h.remoteHost) {
-          live.add(h.remoteHost)
-          agentTabsOn.add(h.remoteHost)
-        }
         if (h.utilMachine) {
           live.add(h.utilMachine)
           shellTabsOn.set(h.utilMachine, [...(shellTabsOn.get(h.utilMachine) ?? []), h.id])
@@ -3843,7 +3869,9 @@ app.whenReady().then(() => {
       const busy = new Set(
         allSessions().flatMap((s) => {
           const host = s.alive && machineOfTab(s.tabId)
-          return host && (s.status === 'working' || s.status === 'approval') ? [host] : []
+          return host && (s.status === 'working' || s.status === 'approval' || s.unseen)
+            ? [host]
+            : []
         })
       )
       return (workspaceMgr?.remoteTargets() ?? []).map((t) => ({
@@ -3863,6 +3891,8 @@ app.whenReady().then(() => {
     },
     onLeft: (host, ids) => sessionBackends.noticeRemoteExits(host, ids),
     onHooksPulled: (host) => sessionBackends.mirrorPulled(host),
+    onBellSaid: (host, line) => machineRequests.bellSaid(host, line),
+    onBellSilent: (host) => machineRequests.bellSilent(host),
     onShells: (host, shells) => {
       for (const s of shells) ptyMgr.shellOnMachineSaid(host, s.tabId, s.name, s.cwd)
     },
@@ -3920,9 +3950,10 @@ app.whenReady().then(() => {
     tidyRun,
     foldersInUse,
     quitting: () => quitCommitted,
-    turnedOff: turnedOffNow,
+    turnedOff: (backend) =>
+      turnedOffNow(backend) ?? (startupErrors[backend] ? notLoadedLine(backend) : null),
     noUsableAccount: (backend) => sessionBackends.noUsableAccount(backend),
-    trusted: (wsPath, backend) => sessionBackends.get(backend).trustsFolder(wsPath),
+    trusted: (wsPath, backend) => sessionBackends.trustsFolder(backend, wsPath),
     ready: () =>
       everySessionThatRanOnIsBack && rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
@@ -4062,14 +4093,17 @@ function quitQuestionNow(): QuitQuestion | undefined {
   )
   const shells = kept ? ptyMgr.list().filter((h) => h.util && h.alive && h.outlivesKoloft) : []
   return quitQuestion(
-    tabs.map((s) => ({
-      title: s.title,
-      agent: BACKEND_LABEL[s.backendId],
-      status: s.status,
-      background: s.background,
-      onAMachine: !!s.remote,
-      outlivesKoloft: (kept && !!ptyMgr.get(s.tabId)?.outlivesKoloft) || !!s.runsOnWithoutKoloft
-    })),
+    tabs.flatMap((s) => {
+      const where = {
+        agent: BACKEND_LABEL[s.backendId],
+        onAMachine: !!s.remote,
+        outlivesKoloft: (kept && !!ptyMgr.get(s.tabId)?.outlivesKoloft) || !!s.runsOnWithoutKoloft
+      }
+      return [
+        { ...where, title: s.title, status: s.status, background: s.background },
+        ...(s.unseen ?? []).map(({ title, status }) => ({ ...where, title, status }))
+      ]
+    }),
     commandsRunIn(shells.flatMap((h) => h.proc.pid ?? [])),
     (!everySessionThatRanOnIsBack && terminalHost.anotherIsLeft) ||
       sessionBackends.someLeftRunningWithNoTab()
@@ -4621,6 +4655,8 @@ function aliveSessionsIn(treeRoot: string, exceptTabId?: string): SessionInfo[] 
 }
 
 const TAB_HAS_UNSAVED_EDITS = 'its Workbench has unsaved edits'
+const WORKS_IN_A_TAB_SHOWING_ANOTHER =
+  'it still works in a tab that shows another session now: resume it first, then close it'
 const TAB_ASKED_A_QUESTION_NOBODY_ANSWERED = 'it asked you a question nobody answered'
 
 async function whatClosingWouldLose(
@@ -4629,6 +4665,7 @@ async function whatClosingWouldLose(
   waitUntil: number
 ): Promise<string[]> {
   if (target.tabId && dirtyTabIds.has(target.tabId)) return [TAB_HAS_UNSAVED_EDITS]
+  if (unseenTurnOf(allSessions(), target.sessionId)) return [WORKS_IN_A_TAB_SHOWING_ANOTHER]
   // CODEX§20
   const asked =
     target.tabId && sessionBackends.ownerOfTab(target.tabId)?.askWentUnanswered(target.tabId)
@@ -5000,7 +5037,8 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
       : undefined
     const reopenedTab = resumed?.ok && ptyMgr.get(resumed.tabId)?.alive ? resumed.tabId : undefined
     cronRunner?.reopenedIn(id, reopenedTab)
-    const shells = shellsLeftIn(savedTabOf(id))
+    const saved = savedTabOf(id)
+    const shells = shellsLeftIn(saved)
     if (reopenedTab) {
       carrySavedTabIds(id, reopenedTab)
       shellsGoToTheTabReopened(shells, reopenedTab)
@@ -5008,6 +5046,8 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
     else endShellsNobodyShows(shells.map((shell) => shell.id))
     if (!resumed?.ok) {
       if (resumed) sendToRenderer(CH.toast.show, resumed.error)
+      else if (saved && startupErrors[saved.kind])
+        sendToRenderer(CH.toast.show, couldNotStart(saved.title, notLoadedLine(saved.kind)))
       return
     }
     if (id === active) pushToSessions.activateTab(resumed.tabId)
@@ -5387,6 +5427,8 @@ const hosts = new Hosts(
   ),
   (machine) =>
     new SshHost(machine, {
+      moreSkillFoldersInTheHome: (backend) =>
+        agentsMain.moreSkillFoldersInTheHomeOfAMachine(backend),
       run: (cmd, opts) =>
         loginEnvReady().then(() =>
           runSshBytes(machine, cmd, { controlDir: remoteControlDir, ...opts })
@@ -6220,8 +6262,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       channels: {
         skills: (workspacePath, backend) =>
           hosts.of(workspacePath).listSkills(workspacePath, backend),
-        trusted: (workspacePath, backend) =>
-          sessionBackends.get(backend).trustsFolder(workspacePath)
+        trusted: (workspacePath, backend) => sessionBackends.trustsFolder(backend, workspacePath)
       }
     },
     github: {

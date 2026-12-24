@@ -187,7 +187,7 @@ export type GitAccountSuggestion =
       reason: GitClueReason
     }
   | { kind: 'only-one-can-push' | 'default-can-push'; host: string; login: string }
-  | { kind: 'org-blocked'; host: string; login: string; org: string }
+  | { kind: 'org-blocked'; host: string; login: string; org: string; sso?: true }
 
 export interface WorkspaceGitAccount {
   id: string
@@ -198,6 +198,7 @@ export interface WorkspaceGitAccount {
   status: AccountStatus
   sharedWith: string[]
   pushBlockedByOrg?: string
+  pushNeedsSso?: true
   ssh?: WorkspaceGitSsh
 }
 
@@ -572,6 +573,7 @@ export interface CreateTabOptions {
   effort?: CronEffort
   modelOnAccounts?: ModelOnAccounts
   firstPrompt?: string
+  besideFirstPrompt?: string
   name?: string
   // ADR-0026
   scheduled?: boolean
@@ -901,8 +903,24 @@ export interface BackendSessionInfo {
   remote?: { host: string }
   runsOnWithoutKoloft?: boolean
   status?: SessionStatus
+  unseen?: UnseenTurn[]
   usage?: SessionUsage
   updatedAt: number
+}
+
+export interface UnseenTurn {
+  sessionId: string
+  title: string
+  status: 'working' | 'approval'
+}
+
+export function unseenTurnOf(
+  sessions: readonly Pick<BackendSessionInfo, 'unseen'>[],
+  sessionId: string
+): UnseenTurn | undefined {
+  for (const s of sessions)
+    for (const turn of s.unseen ?? []) if (turn.sessionId === sessionId) return turn
+  return undefined
 }
 
 export interface DocVerdict {
@@ -1785,6 +1803,9 @@ export type ResumePlan =
       worktreeName: string
       occupiedBy: string
       resumeCwd: string
-      renamedName: string
+      renamedName?: string
     }
-  | { action: 'unavailable'; reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' }
+  | {
+      action: 'unavailable'
+      reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'agent-not-loaded'
+    }

@@ -219,14 +219,41 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
   try {
     target = fs.realpathSync(requested)
   } catch {}
+  // CODEX§34
+  const endStdoutThenExitOne = (why) => {
+    fs.writeSync(2, `Error: ${why}\n`)
+    fs.closeSync(1)
+    setTimeout(() => process.exit(1), 1)
+  }
+  const refusals = {
+    ECONNREFUSED: 'Connection refused (os error 61)',
+    ENOENT: 'No such file or directory (os error 2)'
+  }
+  const nextWriteFindsTheServerGone = () =>
+    endStdoutThenExitOne(
+      'failed to relay data between stdio and socket\n\nCaused by:\n    Broken pipe (os error 32)'
+    )
   const socket = net.connect(target)
+  let aWriteFailed = false
   socket.on('error', (error) => {
-    console.error(`failed to connect to ${requested}: ${error.message}`)
-    process.exit(1)
+    aWriteFailed ||= error.syscall === 'write'
+    if (error.syscall === 'connect')
+      endStdoutThenExitOne(
+        `failed to connect to socket at ${requested}\n\nCaused by:\n    ${refusals[error.code] ?? error.message}`
+      )
   })
-  process.stdin.pipe(socket)
-  socket.pipe(process.stdout)
-  socket.on('close', () => process.exit(0))
+  socket.on('connect', () => {
+    process.stdin.pipe(socket)
+    socket.pipe(process.stdout)
+    socket.on('close', () => {
+      if (process.stdin.readableEnded) process.exit(0)
+      if (aWriteFailed) return nextWriteFindsTheServerGone()
+      process.stdin.unpipe(socket)
+      process.stdin.once('data', nextWriteFindsTheServerGone)
+      process.stdin.on('end', () => process.exit(0))
+      process.stdin.resume()
+    })
+  })
 } else if (argv[0] === 'app-server') {
   append('fake-codex-server-calls.jsonl', {
     pid: process.pid,
@@ -323,6 +350,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     const spawnedChildren = new Map()
     const loadedHere = new Set()
     const live = new Map()
+    const lettingGo = new Map()
     const emit = (frame) => {
       append('fake-codex-wire.jsonl', { direction: 'server', frame })
       write(JSON.stringify(frame), frame)
@@ -724,19 +752,28 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
             }
           })
       } else if (text.includes('approve')) {
-        pendingApproval = { id: 'approval-' + turn.id, thread, turn }
-        status(thread, { type: 'active', activeFlags: ['waitingOnApproval'] })
-        emit({
-          id: pendingApproval.id,
-          method: 'item/commandExecution/requestApproval',
-          params: {
-            threadId: thread.id,
-            turnId: turn.id,
-            itemId: 'command-1',
-            command: 'echo approved',
-            cwd: thread.cwd
-          }
-        })
+        const askNow = () => {
+          pendingApproval = { id: 'approval-' + turn.id, thread, turn }
+          status(thread, { type: 'active', activeFlags: ['waitingOnApproval'] })
+          emit({
+            id: pendingApproval.id,
+            method: 'item/commandExecution/requestApproval',
+            params: {
+              threadId: thread.id,
+              turnId: turn.id,
+              itemId: 'command-1',
+              command: 'echo approved',
+              cwd: thread.cwd
+            }
+          })
+        }
+        if (!text.includes('approve later')) return askNow()
+        const looks = setInterval(() => {
+          if (!flag('fake-codex-approve-now')) return
+          clearInterval(looks)
+          fs.unlinkSync(file('fake-codex-approve-now'))
+          askNow()
+        }, 50)
       } else if (text.includes('ask me')) {
         const askNow = () => {
           const questions = [
@@ -965,9 +1002,16 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           error(id, 'Thread not found')
           return
         }
+        // CODEX§34
+        if (method === 'thread/resume' && !previous.preview && !fs.existsSync(previous.path)) {
+          const message = `no rollout found for thread id ${previous.id}`
+          emit({ id, error: { code: -32600, message } })
+          return
+        }
         active = method === 'thread/resume' ? previous : newThread(p.cwd || process.cwd(), previous)
         live.set(active.id, active)
         loadedHere.add(active.id)
+        clearTimeout(lettingGo.get(active.id))
         // CODEX§34
         if (method === 'thread/resume' && !threadsWorkingHere.has(active.id))
           active.status = { type: 'idle' }
@@ -988,8 +1032,9 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
               sandbox: { type: 'workspaceWrite' },
               reasoningEffort: 'medium'
             })
-            event('thread/started', { thread: opened })
-            if (method === 'thread/resume') startWaitingMessage(opened)
+            // CODEX§34
+            if (method !== 'thread/resume') event('thread/started', { thread: opened })
+            else startWaitingMessage(opened)
           },
           Number(read('fake-codex-delay', '0')) || 0
         )
@@ -997,6 +1042,14 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       }
       if (method === 'thread/unsubscribe') {
         result(id, { status: 'unsubscribed' })
+        clearTimeout(lettingGo.get(p.threadId))
+        const letGo = () => {
+          if (threadsWorkingHere.has(p.threadId) || !loadedHere.delete(p.threadId)) return
+          live.delete(p.threadId)
+          event('thread/closed', { threadId: p.threadId })
+        }
+        const heldMs = Number(read('fake-codex-holds-a-left-thread-ms', '60000'))
+        lettingGo.set(p.threadId, setTimeout(letGo, heldMs).unref())
         return
       }
       // CODEX§17
@@ -1543,6 +1596,7 @@ async function startTui() {
   let toolApproval
   let question
   let typed = ''
+  const boxMark = () => (flag('fake-codex-draws-its-box') ? '› ' : '> ')
   const pending = new Map()
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
@@ -1561,9 +1615,19 @@ async function startTui() {
     fs.rmSync(file('fake-codex-ask-later'), { force: true })
     prompt('ask me').catch(() => {})
   }, ASK_LATER_CHECKED_EVERY_MS).unref()
+  // CODEX§21
+  const leftInThisTab = new Set()
+  const putOnScreen = (next) => {
+    if (thread && thread.id !== next.id) {
+      leftInThisTab.add(thread.id)
+      if (!working) send('thread/unsubscribe', { threadId: thread.id }).catch(() => {})
+      working = next.status?.type === 'active'
+    }
+    leftInThisTab.delete(next.id)
+    thread = next
+  }
   const open = async (method, params) => {
-    const response = await send(method, params)
-    thread = response.thread
+    await send(method, params)
     append('fake-codex-calls.jsonl', {
       pid: process.pid,
       argv,
@@ -1578,7 +1642,7 @@ async function startTui() {
       oauthToken: process.env.CLAUDE_CODE_OAUTH_TOKEN || null,
       cdpEndpoint: process.env.KOLOFT_BROWSER_CDP || null
     })
-    process.stdout.write('\r\nCodex fixture ready ' + thread.id + '\r\n> ')
+    process.stdout.write('\r\nCodex fixture ready ' + thread.id + '\r\n' + boxMark())
     const first = firstPrompt
     firstPrompt = undefined
     if (method === 'thread/start' && !flag('fake-codex-lazy'))
@@ -1647,6 +1711,7 @@ async function startTui() {
   }
   const onMessage = (bytes) => {
     const frame = JSON.parse(bytes.toString())
+    if (leftInThisTab.has(frame.params?.threadId)) return
     if (frame.method === 'item/commandExecution/requestApproval') {
       if (approval) laterApprovals.push(frame.id)
       else approval = frame.id
@@ -1700,10 +1765,11 @@ async function startTui() {
       toolApproval = undefined
       if (frame.params.turn.status === 'interrupted')
         process.stdout.write('\r\n■ Conversation interrupted')
-      process.stdout.write('\r\nCodex done\r\n> ')
+      process.stdout.write('\r\nCodex done\r\n' + boxMark())
     } else if (!frame.method && pending.has(frame.id)) {
       const waiting = pending.get(frame.id)
       pending.delete(frame.id)
+      if (frame.result?.thread) putOnScreen(frame.result.thread)
       if (frame.error) waiting.reject(new Error(frame.error.message))
       else waiting.resolve(frame.result)
     }
@@ -1727,6 +1793,11 @@ async function startTui() {
         reconnecting = undefined
         append('fake-codex-reconnects.jsonl', { pid: process.pid, sessionId: thread.id })
         process.stdout.write('Codex fixture reconnected ' + thread.id + '\r\n> ')
+        // CODEX§34
+        if (working && thread.status.type === 'idle') {
+          working = false
+          process.stdout.write('\r\n■ Conversation interrupted\r\n> ')
+        }
       } catch (error) {
         process.stdout.write(error.message + '\r\n')
         ws.terminate()

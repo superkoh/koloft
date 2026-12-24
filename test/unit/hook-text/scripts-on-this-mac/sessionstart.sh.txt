@@ -436,7 +436,7 @@ case "$event" in
         [ -n "$from" ] && from=',"fromSession":"'"$from"'"'
         ;;
     esac
-    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s"%s%s%s}\n' "$tab" "$event" "$sid" "$msg" "$tm" "$bgl" "$crons" "$from" >> "$log"
+    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s","at":%s%s%s%s}\n' "$tab" "$event" "$sid" "$msg" "$tm" "$(date +%s)" "$bgl" "$crons" "$from" >> "$log"
     if [ "$event" = "prompt" ]; then
       shell_wrote_by_finished_background_commands
       # CC§13 CC§19 ADR-0028
@@ -465,6 +465,9 @@ case "$event" in
               ;;
           esac ;;
       esac
+      # CC§17
+      beside="$reg/$tab.beside-first"
+      [ -f "$beside" ] && { flag="$(cat "$beside")$flag"; rm -f "$beside" "$said.task-first"; }
       conversation="$sid"
       remind_reply_language UserPromptSubmit "$flag"
     fi

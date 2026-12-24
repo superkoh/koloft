@@ -41,7 +41,7 @@ stop_one() {
   if [ -f "$p" ]; then
     pid=$(cat "$p")
     case "$(ps -p "$pid" -o args= 2>/dev/null)" in
-      *app-server*|*/.koloft/tabs/*".sh start")
+      *app-server*|*/.koloft/tabs/*".sh start"*)
         all=$(tree_of "$pid")
         signal_and_wait TERM 6
         signal_and_wait KILL 10 ;;
