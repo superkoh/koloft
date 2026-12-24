@@ -1,12 +1,28 @@
 import fs from 'fs'
 import path from 'path'
-import type { Locator, Page } from '@playwright/test'
+import { randomUUID } from 'crypto'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { expect } from './app'
 import type { E2EEnv } from './env'
-import { newSessionInWith, startSessionIn, terminalText, waitStartupTurnOver, wsRows } from './p1'
+import { everyApproverIn, whoApprovedInTheLastTurnIn } from './codexRollout'
+import {
+  centerTerm,
+  closeActiveTab,
+  newSessionInWith,
+  openMenu,
+  restoreOffered,
+  runIn,
+  sendShortcut,
+  startSessionIn,
+  termIds,
+  terminalText,
+  waitStartupTurnOver,
+  wsRows
+} from './p1'
 
 export interface CodexCall {
   pid: number
+  program: string
   argv: string[]
   cwd: string
   effectiveCwd: string
@@ -107,6 +123,215 @@ export async function writesOnlyAfterThePersonSaysYes(
   await page.evaluate((id) => window.api.terminal.write(id, 'y'), tabId)
   await expect.poll(write.fileIsThere, { timeout: 30_000 }).toBe(true)
   await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
+}
+
+export interface OldConversation {
+  prompt: string
+  approver?: 'user' | 'auto_review'
+}
+
+// CODEX§11
+const A_MODEL_APPROVES_AS_THE_PROJECTS_FILE_SAID: OldConversation = {
+  prompt: 'the one its project gave a model'
+}
+const A_MODEL_APPROVES: OldConversation = { prompt: 'the one to fork', approver: 'auto_review' }
+const THE_PERSON_APPROVES: OldConversation = {
+  prompt: 'the one that always asked',
+  approver: 'user'
+}
+
+export function makeTheOldConversations(
+  make: (old: OldConversation) => string,
+  write: WriteOutsideTheSandbox
+): void {
+  for (const old of [
+    A_MODEL_APPROVES_AS_THE_PROJECTS_FILE_SAID,
+    A_MODEL_APPROVES,
+    THE_PERSON_APPROVES
+  ]) {
+    write.removeTheFile()
+    const { approver, asked } = JSON.parse(make(old)) as { approver: string; asked: boolean }
+    expect({ approver, asked, wrote: write.fileIsThere() }).toEqual({
+      approver: old.approver ?? 'auto_review',
+      asked: old.approver === 'user',
+      wrote: true
+    })
+  }
+}
+
+export interface RealCodexTabs {
+  app: ElectronApplication
+  page: Page
+  wsName: string
+  write: WriteOutsideTheSandbox
+  theModelWritesOnceAfter: (commandsRunBefore: number) => Promise<void>
+  threadOnceBound: (tabId: string) => Promise<string>
+  rollout: (thread: string) => string
+}
+
+const THE_DIALOG_HAS_READ_ITS_ROWS_MS = 5_000
+
+async function restoreFrom(page: Page, wsName: string, title: string): Promise<void> {
+  const dialog = page.getByRole('dialog', { name: /^Restore session · / })
+  const row = dialog.getByRole('button').filter({ hasText: title })
+  const showsItWhenOpenedAnew = async (): Promise<boolean> => {
+    if (await dialog.isVisible()) await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    if (!(await restoreOffered(page, wsName))) return false
+    await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
+    await page.locator('.menu .mi', { hasText: 'Restore session' }).click()
+    return row.waitFor({ timeout: THE_DIALOG_HAS_READ_ITS_ROWS_MS }).then(
+      () => true,
+      () => false
+    )
+  }
+  await expect.poll(showsItWhenOpenedAnew, { timeout: 90_000 }).toBe(true)
+  await row.click()
+}
+
+export async function pickApproveForMe(page: Page, tabId: string): Promise<void> {
+  const typeIn = (text: string): Promise<void> =>
+    page.evaluate(([id, typed]) => window.api.terminal.write(id, typed), [tabId, text])
+  const shows = (text: string): Promise<void> =>
+    expect.poll(() => terminalText(page, tabId), { timeout: 30_000 }).toContain(text)
+  await typeIn('/permissions')
+  await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+  await typeIn('\r')
+  await shows('2. Approve for me')
+  await typeIn('2')
+  await shows('Permission selection requested: Approve for me')
+}
+
+// ADR-0065 CODEX§11
+export async function oldConversationsGoBackToThePerson({
+  app,
+  page,
+  wsName,
+  write,
+  theModelWritesOnceAfter,
+  threadOnceBound,
+  rollout
+}: RealCodexTabs): Promise<void> {
+  const within = { timeout: 60_000 }
+  const tabOpenedBy = async (open: () => Promise<void>): Promise<string> => {
+    const known = await termIds(page)
+    const others = async (): Promise<string[]> =>
+      (await termIds(page)).filter((id) => !known.includes(id))
+    await open()
+    await expect.poll(others, within).toHaveLength(1)
+    return (await others())[0]
+  }
+  const restored = async ({ prompt }: OldConversation): Promise<string> => {
+    const tabId = await tabOpenedBy(() => restoreFrom(page, wsName, prompt))
+    await threadOnceBound(tabId)
+    return tabId
+  }
+  const asksThePerson = async (tabId: string, commandsRunBefore: number): Promise<void> => {
+    await theModelWritesOnceAfter(commandsRunBefore)
+    await writesOnlyAfterThePersonSaysYes(page, tabId, write)
+    expect(whoApprovedInTheLastTurnIn(rollout(await threadOnceBound(tabId)))).toBe('user')
+  }
+
+  const first = await restored(A_MODEL_APPROVES_AS_THE_PROJECTS_FILE_SAID)
+  const thread = await threadOnceBound(first)
+  await asksThePerson(first, 1)
+  await pickApproveForMe(page, first)
+  await closeActiveTab(app, page)
+  await expect.poll(() => termIds(page), within).not.toContain(first)
+  const again = await tabOpenedBy(() =>
+    wsRows(page, wsName).and(page.locator('.cold')).click(within)
+  )
+  expect(await threadOnceBound(again)).toBe(thread)
+  await theModelWritesOnceAfter(2)
+  expect(await whatAWriteOutsideTheSandboxMeets(page, again, write)).toBe('nobody is asked')
+  expect(whoApprovedInTheLastTurnIn(rollout(thread))).toBe('auto_review')
+
+  const forked = await restored(A_MODEL_APPROVES)
+  const parent = await threadOnceBound(forked)
+  await asksThePerson(forked, 1)
+  await page.evaluate((id) => window.api.terminal.write(id, '/fork'), forked)
+  await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+  await page.evaluate((id) => window.api.terminal.write(id, '\r'), forked)
+  await expect.poll(() => threadOnceBound(forked), within).not.toBe(parent)
+  await asksThePerson(forked, 2)
+
+  const untouched = await restored(THE_PERSON_APPROVES)
+  await asksThePerson(untouched, 1)
+  expect(everyApproverIn(rollout(await threadOnceBound(untouched)))).toEqual(['user'])
+}
+
+const AN_OLD_SESSION = 'started before Koloft named who approves'
+
+// CODEX§11
+export function seedAnOldCodexSessionWhereAModelApproves(codexHome: string, cwd: string): void {
+  const sessions = path.join(codexHome, 'sessions')
+  fs.mkdirSync(sessions, { recursive: true })
+  const id = randomUUID()
+  const now = Math.floor(Date.now() / 1000)
+  const thread = {
+    id,
+    cwd: fs.realpathSync(cwd),
+    path: path.join(sessions, `${id}.jsonl`),
+    name: null,
+    preview: AN_OLD_SESSION,
+    createdAt: now,
+    updatedAt: now,
+    cliVersion: '0.180.0',
+    source: 'cli',
+    threadSource: 'user',
+    ephemeral: false,
+    status: { type: 'notLoaded' },
+    turns: []
+  }
+  fs.writeFileSync(path.join(sessions, `${id}.approver`), 'auto_review')
+  fs.writeFileSync(path.join(sessions, `${id}.json`), JSON.stringify(thread))
+}
+
+export async function anOldSessionAsksAgainUntilThePersonPicksTheModel(
+  { app, page }: { app: ElectronApplication; page: Page },
+  wsName: string,
+  folder: string,
+  wire: () => CodexWireLine[]
+): Promise<void> {
+  const within = { timeout: 60_000 }
+  const row = wsRows(page, wsName)
+  const written = path.join(folder, 'approved.txt')
+  const runsARiskyCommand = (): Promise<void> =>
+    runIn(page, centerTerm(page), 'approve and run touch approved.txt')
+  const screen = async (): Promise<string> =>
+    terminalText(page, (await row.getAttribute('data-tab-id'))!)
+  const timesAsked = (): number =>
+    wire().filter(({ frame }) => frame.method === 'item/commandExecution/requestApproval').length
+
+  const itsScreenTakesKeys = (): Promise<void> =>
+    expect.poll(screen, within).toContain('Codex fixture ready')
+
+  await restoreFrom(page, wsName, AN_OLD_SESSION)
+  await expect(row).not.toHaveClass(/cold/, within)
+  await itsScreenTakesKeys()
+
+  await runsARiskyCommand()
+  await expect(row).toHaveClass(/st-approval/, within)
+  expect(fs.existsSync(written)).toBe(false)
+  await runIn(page, centerTerm(page), 'y')
+  await expect.poll(() => fs.existsSync(written), within).toBe(true)
+  await expect(row).toHaveClass(/st-waiting|st-idle/, within)
+  expect(timesAsked()).toBe(1)
+  fs.rmSync(written)
+
+  await runIn(page, centerTerm(page), '/permissions')
+  await expect.poll(screen, within).toContain('2. Approve for me')
+  await page.keyboard.press('2')
+  await expect.poll(screen, within).toContain('Permissions set: Approve for me')
+  await sendShortcut(app, 'shortcut:close-tab')
+  await expect(row).toHaveClass(/cold/, within)
+  await row.click()
+  await expect(row).not.toHaveClass(/cold/, within)
+  await itsScreenTakesKeys()
+
+  await runsARiskyCommand()
+  await expect.poll(() => fs.existsSync(written), within).toBe(true)
+  expect(timesAsked()).toBe(1)
 }
 
 export const CODEX_HOOK_OUTPUT_LOG = 'fake-codex-hook-output.jsonl'
