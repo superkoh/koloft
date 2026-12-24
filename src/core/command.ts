@@ -18,6 +18,9 @@ export const EXIT_USAGE = 2
 export const AGENT_SHIM_WAITS_MS = 10_000
 export const COULD_NOT_REACH_KOLOFT = 'koloft: could not reach Koloft.'
 export const SECRET_VERB = 'secret'
+export const GH_VERB = 'gh'
+export const GH_ASK_VERB = 'gh-ask'
+export const GH_ASK_EXIT_NOT_ALLOWED = 3
 
 export const NOT_PINNED = 'koloft: pin this workspace in the sidebar first.'
 

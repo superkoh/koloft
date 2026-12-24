@@ -72,7 +72,7 @@ import { GH_TOKEN_VARIABLES } from './gitCredentialScripts'
 import { CredentialManager, type GcmAccount, type GcmSignIn } from './gitCredentialManager'
 import { GitRepoKeys } from './gitRepoKey'
 import { GitMachineAccounts, throughTempStore, type MachineRun } from './gitMachineAccounts'
-import type { GhResult } from '@core/gh'
+import type { GhResult, GhSignIn } from '@core/gh'
 import type { GitRunResult } from './gitSteps'
 import type { PushAccess } from './githubApi'
 import { identify, missingScopeOn, pushAccessOn, type Identity } from './gitPlatformApi'
@@ -597,8 +597,22 @@ export class GitAccountService {
     return { ...env, GH_TOKEN: token, GH_HOST: 'github.com' }
   }
 
+  private async signInOf(account: GitAccount | undefined): Promise<GhSignIn | undefined> {
+    const env = await this.envFor(account)
+    return env && { login: account!.login, env }
+  }
+
+  async ghSignIn(root: string): Promise<GhSignIn | undefined> {
+    return this.signInOf(this.pickFor(await this.keys.resolve(root)))
+  }
+
   async ghEnv(root: string): Promise<NodeJS.ProcessEnv | undefined> {
-    return this.envFor(this.pickFor(await this.keys.resolve(root)))
+    return (await this.ghSignIn(root))?.env
+  }
+
+  async ghLoginOfFolder(root: string): Promise<string | undefined> {
+    const a = this.pickFor(await this.keys.resolve(root))
+    return a && isGhPlatform(a.platform) ? a.login : undefined
   }
 
   // ADR-0036
@@ -614,16 +628,16 @@ export class GitAccountService {
     return this.onMachine.loginPath(machine)
   }
 
-  async ghEnvForRepo(
+  async ghSignInForRepo(
     slug: string | undefined,
     workspaces: string[]
-  ): Promise<NodeJS.ProcessEnv | undefined> {
+  ): Promise<GhSignIn | undefined> {
     for (const ws of slug ? workspaces.filter((w) => !this.machineOf(w)) : []) {
       const picked = this.pickFor(this.keys.known(ws))
       const repo = picked && (await this.d.repoOf(ws))
-      if (repo && `${repo.owner}/${repo.name}` === slug) return this.envFor(picked)
+      if (repo && `${repo.owner}/${repo.name}` === slug) return this.signInOf(picked)
     }
-    return this.envFor(this.accountsIn().find((a) => a.platform === 'github' && a.default))
+    return this.signInOf(this.accountsIn().find((a) => a.platform === 'github' && a.default))
   }
 
   private newAccount(

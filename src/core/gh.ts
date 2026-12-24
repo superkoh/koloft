@@ -7,6 +7,11 @@ export interface GhResult {
   missing: boolean
 }
 
+export interface GhSignIn {
+  login: string
+  env: NodeJS.ProcessEnv
+}
+
 export type Gh = (args: string[]) => Promise<GhResult>
 
 export const GH_SIGNED_OUT = 4

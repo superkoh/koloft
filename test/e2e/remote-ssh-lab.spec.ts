@@ -12,6 +12,7 @@ import {
   NEEDS_REAL_GH,
   addCodexAccount,
   addCopyOfCodexLoginThatCannotRefresh,
+  addKeychainEntry,
   installAgy,
   installCodex,
   installRealGhThatOnlyReads,
@@ -106,6 +107,14 @@ import {
   type ClaudeCall
 } from './helpers/p1'
 import {
+  DELETE_DOOMED,
+  KOLOFTS_GH_ON_A_MACHINE,
+  TOLD_NOT_TO_RETRY_OR_GO_AROUND,
+  ownerDeclinesDeletingDoomed
+} from './helpers/writeAsks'
+import {
+  FAKE_MESSAGES_PORT,
+  LINUX_CLAUDE,
   FAKE_MODEL_SAYS_ONCE_ITS_TOOL_ANSWERED,
   HAVE_LINUX_CLAUDE,
   HAVE_LINUX_CLAUDE_BINARY,
@@ -118,8 +127,11 @@ import {
   fakeClaudeOnTheNoNodeMachineNeedsNoNodeAsTheRealOne,
   installCurlOnTarget,
   installCurlThatNeverAnswersOnTarget,
+  installClaudeOnTheMachine,
   installFakeCodexOnTarget,
   installLabSsh,
+  installRecordingGhOnTarget,
+  startFakeMessagesOnTarget,
   startFakeResponsesOnTarget,
   LAB_PASSWORD,
   leaveTheNoNodeMachineBare,
@@ -533,6 +545,9 @@ async function newRealSessionOnKtKey(page: Page, lab: SshLab): Promise<RealSessi
   await page.locator('.menu .mi', { hasText: 'New session' }).click()
   return boundRealSession(page, lab)
 }
+
+const ghCallsOn = (lab: SshLab): string =>
+  runOnTarget(lab, 'kuser', 'cat /tmp/gh-calls.txt 2>/dev/null || true')
 
 const LAB_CODEX_TOKEN = 'mac-token-for-the-lab'
 
@@ -2574,6 +2589,48 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     )
   })
 
+  // CC§7
+  test('E-SSH-73: a REAL claude on the machine (a stand-in model there, a made-up token, no real account) finds Koloft’s gh first with its own Bash tool, and its gh repo delete waits for the owner, whose no it hears while the machine’s gh never ran (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(!HAVE_LINUX_CLAUDE_BINARY, NEEDS_LINUX_CLAUDE_BINARY)
+    const turns = '/tmp/stand-in-model.jsonl'
+    addKeychainEntry(env, 'koloft-dev-custom-endpoint', 'stand-in', 'not-a-real-token')
+    seedSettings(env, {
+      hintsOff: true,
+      skipPermissions: true,
+      accounts: [
+        {
+          name: 'stand-in',
+          kind: 'custom',
+          enabled: true,
+          fable: 'unknown',
+          status: 'ok',
+          addedAt: 1,
+          baseUrl: `http://127.0.0.1:${FAKE_MESSAGES_PORT}`
+        }
+      ]
+    })
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        const session = await newRealSessionOnKtKey(page, lab)
+        await typeAndSubmit(page, session, 'go')
+        const shellSaid = (): string => claudeToolResultsIn(session.transcript()).join('\n')
+        await expect.poll(shellSaid, { timeout: 60_000 }).toMatch(KOLOFTS_GH_ON_A_MACHINE)
+        await ownerDeclinesDeletingDoomed(page, 60_000)
+        await expect.poll(shellSaid, { timeout: 60_000 }).toMatch(TOLD_NOT_TO_RETRY_OR_GO_AROUND)
+        expect(ghCallsOn(lab)).not.toContain('[repo][delete]')
+      },
+      (lab) => {
+        installClaudeOnTheMachine(lab, LINUX_CLAUDE)
+        installRecordingGhOnTarget(env, lab)
+        startFakeMessagesOnTarget(lab, turns, ['command -v gh', DELETE_DOOMED])
+      },
+      { declineEachClosingQuestion: true }
+    )
+  })
+
   test('E-SSH-17: a REAL claude on the machine knows, before any tool runs, that work needing its own worktree goes to koloft session new -w (opt-in, spends real money)', async ({
     env
   }) => {
@@ -3013,7 +3070,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // ADR-0039 CODEX§16
-  test('E-SSH-24: a REAL Codex, which Koloft installs on the Linux machine with npm, runs there under the Mac’s real Codex screen, and a turn there (a stand-in model on the machine, a made-up API key, no real account) runs koloft with its own shell tool and gets this Koloft’s answer; neither that key nor one an older Koloft left there is in any file in the machine’s home while the tab is open, after it closes, or after Koloft quits (opt-in, spends nothing)', async ({
+  test('E-SSH-24: a REAL Codex, which Koloft installs on the Linux machine with npm, runs there under the Mac’s real Codex screen, and a turn there (a stand-in model on the machine, a made-up API key, no real account) runs koloft with its own shell tool and gets this Koloft’s answer, finds Koloft’s gh first there, and its gh repo delete waits for the owner, whose no it hears while the machine’s gh never ran; neither that key nor one an older Koloft left there is in any file in the machine’s home while the tab is open, after it closes, or after Koloft quits (opt-in, spends nothing)', async ({
     env
   }) => {
     test.skip(
@@ -3079,6 +3136,10 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect
           .poll(asked, { timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS })
           .toContain('koloft lets you ask Koloft')
+        await expect.poll(asked, { timeout: 60_000 }).toMatch(KOLOFTS_GH_ON_A_MACHINE)
+        await ownerDeclinesDeletingDoomed(page, 60_000)
+        await expect.poll(asked, { timeout: 60_000 }).toMatch(TOLD_NOT_TO_RETRY_OR_GO_AROUND)
+        expect(ghCallsOn(lab)).not.toContain('[repo][delete]')
         const whileOpen = keyHolders(lab)
         await sendShortcut(app, 'shortcut:close-tab')
         await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
@@ -3098,7 +3159,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         })
       },
       (lab) => {
-        startFakeResponsesOnTarget(lab, 'koloft help', turns)
+        installRecordingGhOnTarget(env, lab)
+        startFakeResponsesOnTarget(lab, 'koloft help', turns, ['command -v gh', DELETE_DOOMED])
         runOnTarget(
           lab,
           'kuser',

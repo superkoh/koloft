@@ -20,6 +20,7 @@ function verb(opts: { out?: string; ok?: boolean; butler?: boolean; cwd?: string
       ran.push({ args, tabId, cwd })
       return { ok: opts.ok ?? true, out: opts.out ?? 'OPEN' }
     },
+    runOnceAllowed: async () => 'not-allowed',
     writesInEnglishOnly: () => opts.butler ?? false
   })
   const call = (args: string[]) =>
