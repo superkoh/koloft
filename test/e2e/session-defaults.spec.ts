@@ -545,7 +545,7 @@ function savedKoloftPicks(page: Page): Promise<unknown> {
 }
 
 test.describe("Koloft's own default model of each agent, in Settings ▸ Sessions ▸ Default model: what a session starts on when its workspace's session defaults leave a part unset", () => {
-  test('an upgrading owner finds Claude on Opus · High and the others on their own; a pick there saves at once and reaches Claude from the + button, Codex from ⌘N and leaves Antigravity from ⌘P on its own; a workspace that sets only the model takes the thinking from it; an agent switched off loses its row but keeps its pick', async ({
+  test('an owner updating from a Koloft that had no such setting finds every agent on its own; a pick there saves at once and reaches Claude from the + button, Codex from ⌘N and leaves Antigravity from ⌘P on its own; a workspace that sets only the model takes the thinking from it; an agent switched off loses its row but keeps its pick', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -555,7 +555,7 @@ test.describe("Koloft's own default model of each agent, in Settings ▸ Session
       const page = await app.firstWindow()
       await waitBooted(page)
       await openSessionsSettings(page)
-      await expect(koloftDefault(page, 'Claude')).toHaveText('Opus · High')
+      await expect(koloftDefault(page, 'Claude')).toHaveText("Claude's own")
       await expect(koloftDefault(page, 'Codex')).toHaveText("Codex's own")
       await expect(koloftDefault(page, 'Antigravity')).toHaveText("Antigravity's own")
 
@@ -614,11 +614,14 @@ test.describe("Koloft's own default model of each agent, in Settings ▸ Session
     }
   })
 
-  test('an upgrading owner who sets Claude back to its own keeps it so after a restart, and Claude then starts with no model and no thinking named', async ({
+  test('an owner whose settings hold the Opus · High an earlier Koloft filled in still finds it there; set back to its own it stays so after a restart, and Claude then starts with no model and no thinking named', async ({
     env
   }) => {
     test.setTimeout(180_000)
-    seedSettings(env, { hintsOff: true })
+    seedSettings(env, {
+      hintsOff: true,
+      koloftPicks: { claude: { model: 'opus', effort: 'high' } }
+    })
     const first = await launchApp(env)
     try {
       const page = await first.firstWindow()
