@@ -1524,6 +1524,7 @@ export interface HistoryLine {
   startingInTab?: string
   error?: string
   letTheNextRunGo?: true
+  wasDone?: true
   sessionsItStartedOpen?: number
   runsStillWaiting?: number
 }

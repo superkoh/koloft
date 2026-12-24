@@ -334,6 +334,7 @@ function lineForTheNextKoloft(run: LiveRun): HistoryLine {
     liveState: run.state,
     ...(run.state === 'failed' && run.error ? { error: run.error } : {}),
     ...(run.letTheNextRunGo ? { letTheNextRunGo: true } : {}),
+    ...(run.wasDone ? { wasDone: true } : {}),
     ...(run.closing === 'after-sessions-it-started'
       ? { sessionsItStartedOpen: run.sessionsItStartedOpen }
       : {})
@@ -995,6 +996,7 @@ export class CronRunner {
         ...(line.liveState === 'failed' && line.error ? { error: line.error } : {}),
         startedAt: this.d.now(),
         ...(line.letTheNextRunGo ? { letTheNextRunGo: true } : {}),
+        ...(line.wasDone ? { wasDone: true } : {}),
         ...(job.autoClose && line.sessionsItStartedOpen
           ? {
               closing: 'after-sessions-it-started',
@@ -1063,6 +1065,7 @@ export class CronRunner {
           delete h.liveState
           delete h.error
           delete h.letTheNextRunGo
+          delete h.wasDone
           delete h.sessionsItStartedOpen
           dropped = true
         }
