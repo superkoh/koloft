@@ -535,6 +535,42 @@ async function threadOnceTheRealCodexTabIsBound(page: Page, tabId: string): Prom
   return thread
 }
 
+async function tabOpenedBesides(page: Page, known: string[]): Promise<string> {
+  const others = async (): Promise<string[]> =>
+    (await termIds(page)).filter((id) => !known.includes(id))
+  await expect.poll(others, { timeout: 30_000 }).toHaveLength(1)
+  return (await others())[0]
+}
+
+const lastTurnPermissionsOnTarget = (lab: SshLab, thread: string): Record<string, unknown> =>
+  lastTurnPermissionsIn(
+    runOnTarget(
+      lab,
+      'kuser',
+      `find .koloft/codex-home/sessions/ -name 'rollout-*${thread}.jsonl' -exec cat {} +`
+    )
+  )
+
+function useRealCodexOnAMadeUpKey(env: E2EEnv): { accountSays: (config: string) => void } {
+  const binary = path.join(env.fakeBin, 'codex')
+  const codexHome = path.join(env.home, '.codex')
+  fs.symlinkSync(REAL_CODEX, binary)
+  env.launchEnv.KOLOFT_CODEX_CMD = binary
+  env.launchEnv.CODEX_HOME = codexHome
+  fs.mkdirSync(codexHome, { recursive: true })
+  addCodexAccount(env, A_MADE_UP_API_KEY_CODEX_READS_AS_SIGNED_IN)
+  return { accountSays: (config) => fs.writeFileSync(path.join(codexHome, 'config.toml'), config) }
+}
+
+function writeOnTarget(lab: SshLab, file: string, text: string): void {
+  const encoded = Buffer.from(text).toString('base64')
+  runOnTarget(
+    lab,
+    'kuser',
+    `mkdir -p ${path.posix.dirname(file)} && echo ${encoded} | base64 -d > ${file}`
+  )
+}
+
 interface StandInModel {
   lab: SshLab
   log: string
@@ -2965,37 +3001,22 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
     )
     test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 600_000)
-    const binary = path.join(env.fakeBin, 'codex')
-    fs.symlinkSync(REAL_CODEX, binary)
-    env.launchEnv.KOLOFT_CODEX_CMD = binary
-    env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
-    fs.mkdirSync(env.launchEnv.CODEX_HOME, { recursive: true })
-    fs.writeFileSync(
-      path.join(env.launchEnv.CODEX_HOME, 'config.toml'),
+    useRealCodexOnAMadeUpKey(env).accountSays(
       'sandbox_mode = "read-only"\napproval_policy = "never"\n'
     )
-    addCodexAccount(env, A_MADE_UP_API_KEY_CODEX_READS_AS_SIGNED_IN)
     seedSettings(env, { skipPermissions: false })
     const turns = '/home/kuser/stand-in-model.jsonl'
     const read = 'cat README.md'
     const write = 'touch written-by-a-read-only-account'
-    const config = Buffer.from(
-      STAND_IN_MODEL_CONFIG.replace(
-        'approval_policy = "never"',
-        'approval_policy = "on-request"'
-      ).replace(THE_LAB_PROJECT_IS_TRUSTED, '')
-    ).toString('base64')
+    const config = STAND_IN_MODEL_CONFIG.replace(
+      'approval_policy = "never"',
+      'approval_policy = "on-request"'
+    ).replace(THE_LAB_PROJECT_IS_TRUSTED, '')
     await withLab(
       env,
       async ({ app, page, lab }) => {
         await addMachine(page, 'kt-key', 'kuser')
         await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
-        const tabOpenedBesides = async (known: string[]): Promise<string> => {
-          const others = async (): Promise<string[]> =>
-            (await termIds(page)).filter((id) => !known.includes(id))
-          await expect.poll(others, { timeout: 30_000 }).toHaveLength(1)
-          return (await others())[0]
-        }
         const readsButCannotWrite = async (
           tabId: string,
           thread: string,
@@ -3011,19 +3032,14 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           expect(fileRead).toContain('koloft-ssh-lab marker for kuser')
           expect(fileWritten).toContain('Read-only file system')
           expect(runOnTarget(lab, 'kuser', 'ls -A proj')).not.toContain('written-by-a-read-only')
-          expect(
-            lastTurnPermissionsIn(
-              runOnTarget(
-                lab,
-                'kuser',
-                `find .koloft/codex-home/sessions/ -name 'rollout-*${thread}.jsonl' -exec cat {} +`
-              )
-            )
-          ).toEqual({ approval: 'never', sandbox: 'read-only' })
+          expect(lastTurnPermissionsOnTarget(lab, thread)).toEqual({
+            approval: 'never',
+            sandbox: 'read-only'
+          })
         }
 
         await newSessionInWith(page, 'kt-key', 'Codex')
-        const first = await tabOpenedBesides([])
+        const first = await tabOpenedBesides(page, [])
         await expect
           .poll(() => terminalText(page, first), {
             timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS
@@ -3044,23 +3060,84 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         )
         startFakeResponsesOnTarget(lab, read, turns, [write, read, write])
         await row.click()
-        const resumed = await tabOpenedBesides([first])
+        const resumed = await tabOpenedBesides(page, [first])
         expect(await threadOnceTheRealCodexTabIsBound(page, resumed)).toBe(thread)
         await readsButCannotWrite(resumed, thread, 4)
 
         await newSessionInWith(page, 'kt-key', 'Codex')
-        const second = await tabOpenedBesides([first, resumed])
+        const second = await tabOpenedBesides(page, [first, resumed])
         const secondThread = await threadOnceTheRealCodexTabIsBound(page, second)
         expect(secondThread).not.toBe(thread)
         await readsButCannotWrite(second, secondThread, 4)
       },
       (lab) => {
         startFakeResponsesOnTarget(lab, read, turns, [write])
-        runOnTarget(
-          lab,
-          'kuser',
-          `mkdir -p .codex && echo ${config} | base64 -d > .codex/config.toml`
-        )
+        writeOnTarget(lab, '.codex/config.toml', config)
+      },
+      { targetCanMakeASandbox: true }
+    )
+  })
+
+  // ADR-0065 CODEX§11
+  test('E-SSH-65: with a REAL Codex on a machine that trusts the folder, a project’s own config.toml can take access away from a new Codex tab but never give it (a stand-in model, a made-up API key, no real account): a command in the tab of a full-access account cannot write a file in a project marked read-only, nor can one in the tab of a read-only account in a project that asks for full access and never ask, while one in a tab started with permission prompts skipped in Koloft writes it though account and project both say read-only (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(
+      !fs.existsSync(REAL_CODEX),
+      'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
+    )
+    test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 600_000)
+    const fullAccess = 'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n'
+    const readOnly = 'sandbox_mode = "read-only"\napproval_policy = "on-request"\n'
+    const { accountSays } = useRealCodexOnAMadeUpKey(env)
+    seedSettings(env, { skipPermissions: false })
+    const turns = '/home/kuser/stand-in-model.jsonl'
+    const written = 'written-by-codex'
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+        const tabs: string[] = []
+        const whatANewTabsWriteDid = async (
+          account: string,
+          project: string
+        ): Promise<{ said: string; wroteIt: boolean; ranWith: Record<string, unknown> }> => {
+          accountSays(account)
+          writeOnTarget(lab, 'proj/.codex/config.toml', project)
+          await newSessionInWith(page, 'kt-key', 'Codex')
+          const tabId = await tabOpenedBesides(page, tabs)
+          tabs.push(tabId)
+          const thread = await threadOnceTheRealCodexTabIsBound(page, tabId)
+          const [said] = await sendATurnUntilItsCommandsRan(page, tabId, {
+            lab,
+            log: turns,
+            commandsOfAThreadByThen: 1
+          })
+          return {
+            said,
+            wroteIt: runOnTarget(lab, 'kuser', 'ls -A proj').split('\n').includes(written),
+            ranWith: lastTurnPermissionsOnTarget(lab, thread)
+          }
+        }
+        const couldNotWrite = {
+          said: expect.stringContaining('Read-only file system'),
+          wroteIt: false,
+          ranWith: { approval: 'on-request', sandbox: 'read-only' }
+        }
+
+        expect(await whatANewTabsWriteDid(fullAccess, readOnly)).toEqual(couldNotWrite)
+        expect(await whatANewTabsWriteDid(readOnly, fullAccess)).toEqual(couldNotWrite)
+
+        await page.evaluate(() => window.api.settings.set({ skipPermissions: true }))
+        expect(await whatANewTabsWriteDid(readOnly, readOnly)).toMatchObject({
+          wroteIt: true,
+          ranWith: { approval: 'never', sandbox: 'danger-full-access' }
+        })
+      },
+      (lab) => {
+        startFakeResponsesOnTarget(lab, `touch ${written}`, turns)
+        writeOnTarget(lab, '.codex/config.toml', STAND_IN_MODEL_CONFIG)
       },
       { targetCanMakeASandbox: true }
     )
