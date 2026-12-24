@@ -622,12 +622,12 @@
           <a href="../remote/">remote folder</a> can drive its web tabs too, through Koloft's own
           ssh link to that machine. There, each of them does it through <code>playwright-cli</code>.
           A Claude Code session can also use a Playwright MCP server you set up on that machine:
-          with the switch on when the session starts, its tools open tabs in Koloft and run without
-          asking first. The Playwright MCP tools of Codex and Antigravity sessions there cannot
-          reach the web tabs. Koloft puts <code>playwright-cli</code> on the machine with
-          <code>npm</code> (Node's package tool) the first time a session there runs it (see
-          <a href="../remote/#installs">what Koloft installs there</a>), and it finds the address on
-          its own each time it runs.
+          with the switch on when the session starts, and Node on that machine, its tools open tabs
+          in Koloft and run without asking first. The Playwright MCP tools of Codex and Antigravity
+          sessions there cannot reach the web tabs. Koloft puts <code>playwright-cli</code> on the
+          machine with <code>npm</code> (Node's package tool) the first time a session there runs it
+          (see <a href="../remote/#installs">what Koloft installs there</a>), and it finds the
+          address on its own each time it runs.
         </p>
         <ul class="dash">
           <li>
@@ -648,8 +648,8 @@
             ssh server does not allow port forwarding, <code>playwright-cli</code> cannot reach the
             web tabs and usually prints a line naming these possible causes. An
             <code>open</code> then tries to start a browser on that machine instead. The Playwright
-            MCP tools of a Claude Code session that started with the switch on fail then, and say
-            why.
+            MCP tools of a Claude Code session that started with the switch on fail then too, most
+            times with a line that says why.
           </li>
           <li>
             Codex can run commands in a sandbox there too. When a Codex session starts there with

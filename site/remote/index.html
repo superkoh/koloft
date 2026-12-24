@@ -267,10 +267,11 @@ your Mac                     the other machine
             <code>bash</code>, <code>tmux</code>, <code>rsync</code> and <code>curl</code> (when the
             machine has neither curl nor wget), if the machine is missing them, from its own package
             manager, which may ask for its sudo password (the admin password). When the machine has
-            no <code>sudo</code>, the tab names what is missing and the command to run there as
-            root. A Codex session needs no <code>tmux</code>, and gets <code>rsync</code> only when
-            installing it asks no password; without <code>rsync</code>, a
-            <code>koloft</code> command Codex runs there gets no answer
+            no <code>sudo</code>, the tab names what is missing and, when it knows the machine's
+            package manager, the command to run there as root. A Codex session needs no
+            <code>tmux</code>, and gets <code>rsync</code> only when installing it asks no password;
+            without <code>rsync</code>, a <code>koloft</code> command Codex runs there gets no
+            answer
           </li>
           <li>
             the agent itself, if the machine has none: <code>claude</code> and <code>agy</code> from
