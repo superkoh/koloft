@@ -43,7 +43,7 @@ import {
 import { rowsWithSub } from './helpers/blackbox'
 import { startFakeDiscord, type FakePost, type FakeThread } from './helpers/fakeDiscord'
 import { codexCalls, everythingTheStandInModelGot } from './helpers/codex'
-import { lastTurnPermissionsIn } from './helpers/codexRollout'
+import { lastTurnPermissionsIn, whoApprovedInTheLastTurnIn } from './helpers/codexRollout'
 import { descriptionsOfTheSkillsKoloftWrote } from './helpers/koloftSkills'
 import { showRunHistory } from './helpers/cron'
 import { defaultControlDir } from '../../src/main/remote/ssh'
@@ -112,6 +112,7 @@ import {
   startFakeResponsesOnTarget,
   LAB_PASSWORD,
   loginsAccepted,
+  outsideTheSandbox,
   remoteKeyFor,
   runOnBastion,
   runOnTarget,
@@ -553,14 +554,15 @@ async function tabOpenedBesides(page: Page, known: string[]): Promise<string> {
   return (await others())[0]
 }
 
-const lastTurnPermissionsOnTarget = (lab: SshLab, thread: string): Record<string, unknown> =>
-  lastTurnPermissionsIn(
-    runOnTarget(
-      lab,
-      'kuser',
-      `find .koloft/codex-home/sessions/ -name 'rollout-*${thread}.jsonl' -exec cat {} +`
-    )
+const rolloutOnTarget = (lab: SshLab, thread: string): string =>
+  runOnTarget(
+    lab,
+    'kuser',
+    `find .koloft/codex-home/sessions/ -name 'rollout-*${thread}.jsonl' -exec cat {} +`
   )
+
+const lastTurnPermissionsOnTarget = (lab: SshLab, thread: string): Record<string, unknown> =>
+  lastTurnPermissionsIn(rolloutOnTarget(lab, thread))
 
 function useRealCodexOnAMadeUpKey(env: E2EEnv): { accountSays: (config: string) => void } {
   const binary = path.join(env.fakeBin, 'codex')
@@ -3272,6 +3274,147 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       (lab) => {
         startFakeResponsesOnTarget(lab, `touch ${written}`, turns)
         writeOnTarget(lab, '.codex/config.toml', STAND_IN_MODEL_CONFIG)
+      },
+      { targetCanMakeASandbox: true }
+    )
+  })
+
+  // ADR-0065 CODEX§11
+  test('E-SSH-66: with a REAL Codex on a machine that trusts the folder, a project’s own config.toml cannot put a model in the person’s place (a stand-in model that also plays the reviewer and always says yes, a made-up API key, no real account): under an account that asks first, in a project that says auto_review, a command that wants out of the sandbox makes the tab’s row show it waits and writes its file only after the person says yes in the terminal, in a new tab, in the conversation /new starts there, in a session resumed after its tab closed, and in the one /new starts in that resumed tab; while in the tab of an account that itself says auto_review the same command writes the file with nobody asked (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(
+      !fs.existsSync(REAL_CODEX),
+      'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
+    )
+    test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 600_000)
+    const autoReview = 'approvals_reviewer = "auto_review"\n'
+    const { accountSays } = useRealCodexOnAMadeUpKey(env)
+    accountSays(IN_THE_SANDBOX_CODEX_STARTS_IN)
+    seedSettings(env, { skipPermissions: false })
+    const turns = '/home/kuser/stand-in-model.jsonl'
+    const file = 'written-outside-the-project.txt'
+    const write = outsideTheSandbox(`touch /home/kuser/${file}`)
+    await withLab(
+      env,
+      async ({ app, page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+        const rows = wsRows(page, 'kt-key')
+        const typeIn = (tabId: string, text: string): Promise<void> =>
+          page.evaluate(([id, typed]) => window.api.terminal.write(id, typed), [tabId, text])
+        const fileIsThere = (): boolean =>
+          runOnTarget(lab, 'kuser', 'ls -A').split('\n').includes(file)
+        const asksThePerson = async (tabId: string): Promise<boolean> =>
+          (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
+            ?.status === 'approval'
+
+        let prompts = 0
+        const whatTheCommandMeets = async (tabId: string): Promise<string> => {
+          runOnTarget(lab, 'kuser', `rm -f ${file}`)
+          const prompt = `write it, round ${++prompts}`
+          const modelGotIt = (): boolean =>
+            everythingTheStandInModelGot(
+              runOnTarget(lab, 'kuser', `cat ${turns}.messages.jsonl 2>/dev/null || true`),
+              prompt
+            ).length > 0
+          await typeIn(tabId, prompt)
+          for (let i = 0; i < ENTERS_BEFORE_GIVING_UP && !modelGotIt(); i++) {
+            await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+            await typeIn(tabId, '\r')
+            await expect
+              .poll(modelGotIt, { timeout: 15_000 })
+              .toBe(true)
+              .catch(() => {})
+          }
+          let met = 'nothing'
+          await expect
+            .poll(
+              async () => {
+                if (await asksThePerson(tabId)) met = 'the person is asked'
+                else if (fileIsThere()) met = 'nobody is asked'
+                return met
+              },
+              { timeout: 60_000 }
+            )
+            .not.toBe('nothing')
+          return met
+        }
+
+        const writesOnlyAfterThePersonSaysYes = async (
+          tabId: string,
+          thread: string
+        ): Promise<void> => {
+          expect(await whatTheCommandMeets(tabId)).toBe('the person is asked')
+          const row = rows.and(page.locator(`[data-tab-id="${tabId}"]`))
+          await expect(row).toHaveClass(/\bst-approval\b/)
+          await expect
+            .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+            .toContain('Yes, proceed')
+          expect(fileIsThere()).toBe(false)
+          await typeIn(tabId, 'y')
+          await expect.poll(fileIsThere, { timeout: 30_000 }).toBe(true)
+          await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 60_000 })
+          expect(whoApprovedInTheLastTurnIn(rolloutOnTarget(lab, thread))).toBe('user')
+        }
+
+        const newConversationIn = async (tabId: string, thread: string): Promise<string> => {
+          await typeIn(tabId, '/new')
+          await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+          await typeIn(tabId, '\r')
+          const threadNow = (): Promise<string> => threadOnceTheRealCodexTabIsBound(page, tabId)
+          await expect.poll(threadNow, { timeout: 60_000 }).not.toBe(thread)
+          return threadNow()
+        }
+
+        const theModelStartsAgainWith = (...commands: string[]): void => {
+          runOnTarget(
+            lab,
+            'kuser',
+            'pkill -f "[f]ake-responses.js"; while pgrep -f "[f]ake-responses.js"; do sleep 0.1; done'
+          )
+          startFakeResponsesOnTarget(lab, commands[0], turns, commands.slice(1))
+        }
+
+        await newSessionInWith(page, 'kt-key', 'Codex')
+        const first = await tabOpenedBesides(page, [])
+        const firstThread = await threadOnceTheRealCodexTabIsBound(page, first)
+        await writesOnlyAfterThePersonSaysYes(first, firstThread)
+        const secondThread = await newConversationIn(first, firstThread)
+        await writesOnlyAfterThePersonSaysYes(first, secondThread)
+
+        await sendShortcut(app, 'shortcut:close-tab')
+        await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(first)
+        const theCommandItAlreadyRan = write
+        theModelStartsAgainWith(theCommandItAlreadyRan, write)
+        await rows.and(page.locator('.cold')).first().click()
+        const resumed = await tabOpenedBesides(page, [first])
+        const resumedThread = await threadOnceTheRealCodexTabIsBound(page, resumed)
+        expect([firstThread, secondThread]).toContain(resumedThread)
+        await writesOnlyAfterThePersonSaysYes(resumed, resumedThread)
+
+        theModelStartsAgainWith(write)
+        await writesOnlyAfterThePersonSaysYes(
+          resumed,
+          await newConversationIn(resumed, resumedThread)
+        )
+
+        accountSays(IN_THE_SANDBOX_CODEX_STARTS_IN + autoReview)
+        writeOnTarget(lab, 'proj/.codex/config.toml', '\n')
+        await newSessionInWith(page, 'kt-key', 'Codex')
+        const reviewed = await tabOpenedBesides(page, [first, resumed])
+        const reviewedThread = await threadOnceTheRealCodexTabIsBound(page, reviewed)
+        expect(await whatTheCommandMeets(reviewed)).toBe('nobody is asked')
+        expect(whoApprovedInTheLastTurnIn(rolloutOnTarget(lab, reviewedThread))).toBe('auto_review')
+      },
+      (lab) => {
+        startFakeResponsesOnTarget(lab, write, turns)
+        writeOnTarget(
+          lab,
+          '.codex/config.toml',
+          STAND_IN_MODEL_CONFIG.replace(NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE, '')
+        )
+        writeOnTarget(lab, 'proj/.codex/config.toml', autoReview)
       },
       { targetCanMakeASandbox: true }
     )
