@@ -6,7 +6,15 @@ import type { Locator, Page } from '@playwright/test'
 import { expect, launchApp, test, quitAndClose } from './helpers/app'
 import { installAgy, seedSettings, type E2EEnv } from './helpers/env'
 import { openSettings } from './helpers/extensions'
-import { centerTerm, newSessionInWith, runIn, seedJsonl, waitBooted, wsRows } from './helpers/p1'
+import {
+  centerTerm,
+  encodeCwd,
+  newSessionInWith,
+  runIn,
+  seedJsonl,
+  waitBooted,
+  wsRows
+} from './helpers/p1'
 import {
   addRemoteWorkspace,
   agyReady,
@@ -32,25 +40,24 @@ function dateDir(now: Date): string[] {
   return [String(now.getFullYear()), p2(now.getMonth() + 1), p2(now.getDate())]
 }
 
-function seedClaude(env: E2EEnv, now: Date): void {
-  const id = seedJsonl(env, env.workspaces.a, { summary: CLAUDE_TITLE })
-  const file = path.join(
-    env.home,
-    '.claude',
-    'projects',
-    fs.readdirSync(path.join(env.home, '.claude', 'projects'))[0],
-    `${id}.jsonl`
-  )
-  appendLines(file, [
+function seedClaude(
+  env: E2EEnv,
+  folder: string,
+  now: Date,
+  inputTokens: number,
+  seed: { summary?: string; owned?: boolean }
+): void {
+  const id = seedJsonl(env, folder, seed)
+  appendLines(path.join(env.home, '.claude', 'projects', encodeCwd(folder), `${id}.jsonl`), [
     {
       type: 'assistant',
       sessionId: id,
-      requestId: 'req-1',
+      requestId: `req-${id}`,
       timestamp: now.toISOString(),
       message: {
-        id: 'msg-1',
+        id: `msg-${id}`,
         model: 'claude-opus-5-5',
-        usage: { input_tokens: 1_000_000, output_tokens: 100_000 }
+        usage: { input_tokens: inputTokens, output_tokens: inputTokens / 10 }
       }
     }
   ])
@@ -117,12 +124,15 @@ function seedAntigravity(env: E2EEnv, now: Date): void {
   db.close()
 }
 
-test('Settings ▸ Usage counts Claude Code, Codex and Antigravity sessions from their own files, priced per model', async ({
+test('Settings ▸ Usage counts Claude Code, Codex and Antigravity sessions from their own files, priced per model, what was spent in a folder that is no workspace under Other', async ({
   env
 }) => {
   test.setTimeout(120_000)
   const now = new Date()
-  seedClaude(env, now)
+  seedClaude(env, env.workspaces.a, now, 1_000_000, { summary: CLAUDE_TITLE })
+  const noWorkspace = path.join(env.home, 'no-workspace')
+  fs.mkdirSync(noWorkspace)
+  seedClaude(env, noWorkspace, now, 500_000, { owned: false })
   seedCodex(path.join(env.home, '.codex'), env.workspaces.a, now)
   seedAntigravity(env, now)
 
@@ -134,15 +144,22 @@ test('Settings ▸ Usage counts Claude Code, Codex and Antigravity sessions from
     await page.locator('.set-ni', { hasText: 'Usage' }).click()
 
     const total = page.locator('.costs-sum .n').first()
-    await expect(total).toHaveText('$9.00', { timeout: 30_000 })
-    await expect(page.locator('.costs-sum .n').nth(1)).toHaveText('3')
-    await expect(page.locator('.costs-col.today')).toHaveAttribute('aria-label', /\$9\.00$/)
+    await expect(total).toHaveText('$12.00', { timeout: 30_000 })
+    await expect(page.locator('.costs-sum .n').nth(1)).toHaveText('4')
+    await expect(page.locator('.costs-col.today')).toHaveAttribute('aria-label', /\$12\.00$/)
+
+    const rows = page.locator('.costs-row')
+    await page.locator('.costs-head button', { hasText: 'Workspace' }).click()
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(0).locator('.t')).toHaveText('ws-a2 sessions')
+    await expect(rows.nth(0).locator('.c')).toHaveText('$8.00')
+    await expect(rows.nth(1).locator('.t')).toHaveText('Other2 sessions')
+    await expect(rows.nth(1).locator('.c')).toHaveText('$4.00')
 
     await page.locator('.costs-head button', { hasText: 'Model' }).click()
-    const rows = page.locator('.costs-row')
     await expect(rows).toHaveCount(3)
     await expect(rows.nth(0)).toContainText('claude-opus-5-5')
-    await expect(rows.nth(0).locator('.c')).toHaveText('$6.00')
+    await expect(rows.nth(0).locator('.c')).toHaveText('$9.00')
     await expect(rows.nth(1)).toContainText('gpt-5.5')
     await expect(rows.nth(1).locator('.acct-badge')).toHaveText('CODEX')
     await expect(rows.nth(1).locator('.c')).toHaveText('$2.00')

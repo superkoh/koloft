@@ -81,7 +81,8 @@ export function claudeUsage(
       const workspaceOfSession = new Map(
         transcripts.map(({ file, workspace }) => [path.basename(file, '.jsonl'), workspace])
       )
-      const onThisMac = (await jsonlUnder(projectsRoot, '')).map((file) => {
+      const eachSessionBeforeItsSubagents = (await jsonlUnder(projectsRoot, '')).sort()
+      const onThisMac = eachSessionBeforeItsSubagents.map((file) => {
         const [, session = ''] = path.relative(projectsRoot, file).split(path.sep)
         const workspace = workspaceOfSession.get(path.basename(session, '.jsonl')) ?? ''
         return { file, workspace }
