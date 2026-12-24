@@ -672,7 +672,7 @@ const WHAT_STOPS_IT: { why: string; stop(tree: string): () => void }[] = [
 function rebuiltOrNot(rebuilding: Promise<unknown>): Promise<unknown> {
   return rebuilding.then(
     () => ({ ok: true }),
-    (error: Error) => ({ ok: false, code: 'rebuild-failed', message: error.message })
+    ({ message }: Error) => ({ ok: false, code: 'rebuild-failed', message, reason: message })
   )
 }
 
@@ -764,12 +764,18 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
       shape: HALF_MADE_SHAPES[Math.floor(i / 2) % 2]
     }))
   )(
-    '$shape, is not made whole by $how when $why: the owner is told it could not be rebuilt, nothing in the folder is lost and nothing is left beside it, and once that is over the next resume finishes it',
+    '$shape, is not made whole by $how when $why: the owner is told it could not be rebuilt and why, nothing in the folder is lost and nothing is left beside it, and once that is over the next resume finishes it',
     async ({ how, stop, shape }) => {
       const { s, tree, half, resume } = await halfMadeFoo(shape, how)
       const over = stop(tree)
 
-      expect(await resume()).toMatchObject({ ok: false, code: 'rebuild-failed' })
+      expect(await resume()).toMatchObject({
+        ok: false,
+        code: 'rebuild-failed',
+        reason: expect.stringMatching(
+          /^(The files missing from the worktree could not be put back|No answer came back while the worktree was being made)$/
+        )
+      })
       expect(s.launched).toEqual([])
       over()
       half.expectStillHalfMade()

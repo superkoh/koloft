@@ -1437,11 +1437,7 @@ describe('ClaudeBackend: rebuilding a missing worktree on resume', () => {
       )
       const worktreePath = path.join(root, '.claude', 'worktrees', 'wt')
       try {
-        const rebuilt = await rebuildWorktree(
-          { worktreePath, branch: 'worktree-wt', baseRef: 'main' },
-          undefined
-        )
-        expect(rebuilt).toBe(true)
+        await rebuildWorktree({ worktreePath, branch: 'worktree-wt', baseRef: 'main' }, undefined)
         expect(fs.existsSync(worktreePath)).toBe(true)
       } finally {
         restorePath()
@@ -1478,7 +1474,7 @@ describe.each([
 ])('ClaudeBackend: a rebuild of a worktree, $where', ({ reach }) => {
   let world: World
   let worktreePath: string
-  const rebuild = (): Promise<boolean> =>
+  const rebuild = (): Promise<void> =>
     rebuildWorktree({ worktreePath, branch: 'worktree-wt', baseRef: 'main' }, reach(world))
 
   beforeEach(() => {
@@ -1501,11 +1497,14 @@ describe.each([
         dotGitFile
       )
 
-      expect(await rebuild()).toBe(false)
+      await expect(rebuild()).rejects.toMatchObject({
+        code: 'rebuild-failed',
+        reason: 'fatal: the checkout was stopped'
+      })
       expect(fs.existsSync(stopped)).toBe(true)
       expect(fs.existsSync(worktreePath)).toBe(false)
 
-      expect(await rebuild()).toBe(true)
+      await rebuild()
       expect(fs.existsSync(path.join(worktreePath, '.git'))).toBe(true)
       expect(fs.readFileSync(path.join(worktreePath, 'tracked.txt'), 'utf8')).toBe('tracked\n')
     }
@@ -1535,7 +1534,7 @@ describe.each([
         { mode: 0o755 }
       )
 
-      expect(await rebuild()).toBe(false)
+      await expect(rebuild()).rejects.toMatchObject({ code: 'rebuild-failed' })
       expect(
         execFileSync('git', ['-C', worktreePath, 'branch', '--show-current'], { encoding: 'utf8' })
       ).toBe('worktree-wt\n')
@@ -1550,7 +1549,7 @@ describe.each([
       gitIn(world.repo, 'worktree', 'add', '-q', '-b', 'worktree-wt', worktreePath)
       const half = leaveHalfMade(world.repo, worktreePath, shape)
 
-      expect(await rebuild()).toBe(true)
+      await rebuild()
       half.expectFinishedInPlace({ branch: 'worktree-wt' })
     }
   )
@@ -1569,7 +1568,23 @@ describe.each([
     fs.writeFileSync(path.join(worktreePath, 'unsaved.txt'), 'work nobody committed\n')
     const before = filesIn(worktreePath)
 
-    expect(await rebuild()).toBe(true)
+    await rebuild()
     expect(filesIn(worktreePath)).toEqual(before)
+  })
+
+  it('of a deleted worktree that is locked fails with what git says is wrong, without its progress line', async () => {
+    gitIn(world.repo, 'worktree', 'add', '-q', '-b', 'worktree-wt', worktreePath)
+    gitIn(world.repo, 'worktree', 'lock', worktreePath)
+    fs.rmSync(worktreePath, { recursive: true })
+
+    await expect(rebuild()).rejects.toMatchObject({
+      code: 'rebuild-failed',
+      reason: expect.stringMatching(/^fatal: '.*\/wt' is a missing but locked worktree/)
+    })
+  })
+
+  it('of a folder that is not under .claude/worktrees fails with no reason to give', async () => {
+    worktreePath = path.join(world.repo, 'elsewhere', 'wt')
+    await expect(rebuild()).rejects.toMatchObject({ code: 'rebuild-failed', reason: undefined })
   })
 })

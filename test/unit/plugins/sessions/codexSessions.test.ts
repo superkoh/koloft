@@ -1824,7 +1824,7 @@ describe('CodexSessions', () => {
     expect(rebuild).toHaveBeenCalledWith(resource.id)
   })
 
-  it('a resume or a restart whose deleted worktree cannot be rebuilt answers rebuild-failed, and a plain resume of the deleted folder answers cwd-missing, as a Claude Code resume does', async () => {
+  it('a resume or a restart whose deleted worktree cannot be rebuilt answers rebuild-failed with the reason, and a plain resume of the deleted folder answers cwd-missing, as a Claude Code resume does', async () => {
     const worktree = path.join(repo, '.claude', 'worktrees', 'w2')
     fs.mkdirSync(worktree, { recursive: true })
     const resource: WorktreeResource = {
@@ -1839,9 +1839,8 @@ describe('CodexSessions', () => {
     }
     sessions.store.putResource(resource)
     vi.spyOn(sessions.worktrees, 'create').mockResolvedValue(resource)
-    vi.spyOn(sessions.worktrees, 'rebuild').mockRejectedValue(
-      new Error('The missing worktree is locked; unlock it before rebuilding')
-    )
+    const reason = 'The missing worktree is locked; unlock it before rebuilding'
+    vi.spyOn(sessions.worktrees, 'rebuild').mockRejectedValue(new Error(reason))
     const launched = await sessions.launch({ kind: 'codex', cwd: repo, worktree: 'w2' })
     bind(0, A, worktree)
     await sessions.stop(launched.id, undefined, true)
@@ -1851,10 +1850,11 @@ describe('CodexSessions', () => {
 
     await expect(
       backend.resume({ sessionId: key, cwd: worktree, mode: 'rebuild' })
-    ).resolves.toEqual({ ok: false, code: 'rebuild-failed' })
+    ).resolves.toEqual({ ok: false, code: 'rebuild-failed', reason })
     await expect(backend.resume({ sessionId: key, cwd: worktree })).resolves.toEqual({
       ok: false,
-      code: 'rebuild-failed'
+      code: 'rebuild-failed',
+      reason
     })
     await expect(
       backend.resume({ sessionId: key, cwd: worktree, mode: 'direct' })
@@ -2184,7 +2184,11 @@ describe('CodexSessions', () => {
     })
     await expect(
       backend.resume({ sessionId: key, cwd: sessionCwd, mode: 'rebuild' })
-    ).resolves.toEqual({ ok: false, code: 'rebuild-failed' })
+    ).resolves.toEqual({
+      ok: false,
+      code: 'rebuild-failed',
+      reason: 'The missing worktree is locked; unlock it before rebuilding'
+    })
     expect(sessions.store.listResources()).toEqual([])
     gitIn(repo, 'worktree', 'unlock', worktree)
 
@@ -2239,7 +2243,11 @@ describe('CodexSessions', () => {
       const resume = () => backend.resume({ sessionId: key, cwd: worktreePath, mode })
       const inTheWay = path.join(worktreePath, 'folder')
       fs.writeFileSync(inTheWay, 'a file where a folder goes\n')
-      expect(await resume()).toEqual({ ok: false, code: 'rebuild-failed' })
+      expect(await resume()).toEqual({
+        ok: false,
+        code: 'rebuild-failed',
+        reason: 'The files missing from the worktree could not be put back'
+      })
       expect(startedIn).toEqual([])
       fs.rmSync(inTheWay)
       half.expectStillHalfMade()

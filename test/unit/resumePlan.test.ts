@@ -4,6 +4,7 @@ import {
   MachineOutOfReach,
   occupantName,
   planResume,
+  rebuildRefused,
   worktreeHomeRoot,
   worktreeNameAround,
   type ResumeProbes
@@ -318,6 +319,36 @@ describe('worktreeHomeRoot', () => {
     expect(worktreeHomeRoot('/repo/.claude/worktrees/x/nested')).toBeNull()
     expect(worktreeHomeRoot('relative/.claude/worktrees/x')).toBeNull()
     expect(worktreeHomeRoot(formatRemoteKey('lab', `${WT}/nested`))).toBeNull()
+  })
+})
+
+describe('the reason a worktree could not be rebuilt', () => {
+  const reasonOf = (said: string): string | undefined => rebuildRefused(new Error(said)).reason
+
+  it.each([
+    {
+      which: 'the progress line of git',
+      before: "Preparing worktree (checking out 'worktree-wt')\n",
+      kept: "fatal: '/repo/wt' is a missing but locked worktree;\nuse 'add -f -f' to override"
+    },
+    {
+      which: 'the line Node puts before what git said',
+      before: 'Command failed: git -C /repo rev-parse HEAD\n',
+      kept: 'error: object file is empty\nfatal: bad object HEAD'
+    }
+  ])('is every error line git printed, without $which', ({ before, kept }) => {
+    expect(reasonOf(`${before}${kept}\n`)).toBe(kept)
+  })
+
+  it('is the whole text when git printed no error line, and nothing at all when there is no text', () => {
+    const said = 'The recorded repository has changed\nNot a fatal: line'
+    expect(reasonOf(said)).toBe(said)
+    expect(reasonOf('')).toBeUndefined()
+  })
+
+  it('is cut at 400 characters, counted from the error line', () => {
+    const long = `fatal: ${'x'.repeat(500)}`
+    expect(reasonOf(`Preparing worktree\n${long}`)).toBe(long.slice(0, 400))
   })
 })
 
