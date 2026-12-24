@@ -1417,17 +1417,18 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
     page, which is then the current one, whichever was current before.
   - So after `attach` the refs `e2`, `e3`, … are counted anew, and a ref from before can
     name another element.
-  - With no page shown, the next command makes one (`about:blank`).
+  - With no page shown, `attach` makes one, and prints `- Page URL: about:blank`.
   - The output of `tab-new`, `tab-select`, `tab-close` and `tab-list` lists the pages, one
     `- <index>: [<title>](<address>)` a line with `(current) ` before the current one's
-    title; `open` and `attach` list them only when there is more than one.
+    title; `tab-new` with an address prints that list twice. `open` and `attach` list the
+    pages only when there is more than one.
   - With nothing behind the address, `attach` and `open` end with an error in the time the
     tool takes to start (0.7 s in a VM), and no browser of its own is started. A refusal's
     WebSocket close reason is in the error's text.
 
   (Measured 2026-12-24, @playwright/cli 0.1.25 on Node 24, macOS: a headless Chrome behind
   a small TCP forwarder that was cut and opened again, and Koloft killed and opened again
-  in a VM. That a page is made when none is shown was read in `ensureTab`, `coreBundle.js`.)
+  in a VM, and on Linux in the Docker SSH lab.)
 - **Playwright never lets a page's paused service worker go; it only detaches from it.**
   On each page session it sends `Target.setAutoAttach` with `waitForDebuggerOnStart:
   true`; for a `service_worker` announced there it sends `Target.detachFromTarget` and

@@ -6,6 +6,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { CdpProtocol, stripDiff, type RelayBackend, type RelayTarget } from './cdpProtocol'
 import { emulateInput, emulatesInput } from './cdpInput'
 import { compositionDone, hiddenFromClients, holdDebugger } from '@plugins/workbench/api'
+import { ENDPOINT_ALREADY_HAS_A_CLIENT } from '@shared/browserTabEnv'
 import { loopbackPortOf, machinePageOf, madeInsideAPage, urlOrNull } from '@shared/browserRoute'
 import { within } from '@core/within'
 import { namesThisMacsServer, reachesThisMacsServer } from '@core/thisMacsServers'
@@ -21,6 +22,7 @@ export interface RelayDeps {
   cameThroughAForward(guestId: number, url: string): boolean
   addressItWasOpenedFrom(guestId: number): string | undefined
   anotherLiveKoloftOwns(tabId: string): boolean
+  everyTabIsBack(): boolean
   pagesThatReachEachOther(guestId: number): number[]
   relayListensOn(port: number | null): void
   addressThatOutlivesKoloft(tabId: string): { port?: number; path: string }
@@ -294,12 +296,14 @@ export function writeRelayEnv(openTabIds: string[]): void {
   try {
     if (!relayEnvFolderSwept) {
       fs.mkdirSync(dir, { recursive: true })
-      for (const name of fs.readdirSync(dir)) {
-        // ADR-0004
-        const leftBehind = !openTabIds.includes(name) && !deps?.anotherLiveKoloftOwns(name)
-        if (leftBehind) fs.rmSync(path.join(dir, name), { force: true })
+      if (deps?.everyTabIsBack()) {
+        for (const name of fs.readdirSync(dir)) {
+          // ADR-0004
+          const leftBehind = !openTabIds.includes(name) && !deps.anotherLiveKoloftOwns(name)
+          if (leftBehind) fs.rmSync(path.join(dir, name), { force: true })
+        }
+        relayEnvFolderSwept = true
       }
-      relayEnvFolderSwept = true
     }
     for (const tabId of [...relayEnvOnDisk.keys()]) {
       if (openTabIds.includes(tabId)) continue
@@ -622,18 +626,19 @@ async function waitForSession(d: RelayDeps, tabId: string): Promise<string | nul
 
 const STRIP_ASKED_AGAIN_EVERY_MS = 1000
 
-async function stripReported(d: RelayDeps, sessionId: string): Promise<boolean> {
+async function sessionWhosePagesAreKnown(d: RelayDeps, tabId: string): Promise<string | null> {
   const deadline = Date.now() + SESSION_BIND_WAIT_MS
   let askAt = 0
-  while (!snapshots.has(sessionId)) {
-    if (Date.now() > deadline) return false
-    if (Date.now() >= askAt) {
+  for (;;) {
+    const sessionId = d.sessionForTab(tabId)
+    if (sessionId && snapshots.has(sessionId)) return sessionId
+    if (Date.now() > deadline) return null
+    if (sessionId && Date.now() >= askAt) {
       d.askForStrip(sessionId)
       askAt = Date.now() + STRIP_ASKED_AGAIN_EVERY_MS
     }
     await new Promise((r) => setTimeout(r, 50))
   }
-  return true
 }
 
 // ADR-0008
@@ -665,13 +670,13 @@ async function onConnection(ws: WebSocket, url: string): Promise<void> {
   }
   ws.on('close', drop)
   ws.on('error', drop)
-  const sessionId = await waitForSession(d, tabId)
-  const pagesKnown = sessionId !== null && (await stripReported(d, sessionId))
+  const bound = await waitForSession(d, tabId)
+  const sessionId = bound && (await sessionWhosePagesAreKnown(d, tabId))
   if (closed || ws.readyState !== ws.OPEN) return
   if (!enabled) return refuse(ws, 'the Koloft browser endpoint is off')
-  if (!sessionId) return refuse(ws, 'that tab has no session')
-  if (!pagesKnown) return refuse(ws, 'the Koloft window did not say which pages this session has')
-  if (clients.has(tabId)) return refuse(ws, 'this endpoint already has a client')
+  if (!bound) return refuse(ws, 'that tab has no session')
+  if (!sessionId) return refuse(ws, 'the Koloft window did not say which pages this session has')
+  if (clients.has(tabId)) return refuse(ws, ENDPOINT_ALREADY_HAS_A_CLIENT)
 
   const client: Client = {
     ws,

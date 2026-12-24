@@ -2731,9 +2731,9 @@ function takeBackTerminals(): Promise<void> {
     if (byMacos) sendToRenderer(CH.toast.notice, MACOS_STOPPED_THEM)
     await Promise.all(agentsBack)
     if (agentsBack.length) guard?.liftWhatRanOnWithoutKoloft(ptyTabIds())
-    writeRelayEnv(ptyTabIds())
   })().finally(() => {
     everySessionThatRanOnIsBack = true
+    writeRelayEnv(ptyTabIds())
     sayTheyAreBack()
   }))
 }
@@ -4315,8 +4315,8 @@ function ptyTabIds(): string[] {
 }
 
 const browserControlOps: PluginStartDeps['browser-control']['cdpOps'] = {
-  anotherLiveKoloftOwns: (tabId) =>
-    anotherLiveInstanceOwns(tabId, pidAlive) || someTabsThatRanOnAreNotBackYet(),
+  anotherLiveKoloftOwns: (tabId) => anotherLiveInstanceOwns(tabId, pidAlive),
+  everyTabIsBack: () => !someTabsThatRanOnAreNotBackYet(),
   relayListensOn: (port) => terminalHost.browserControlOn(port),
   addressThatOutlivesKoloft: (tabId) => {
     const port = ptyMgr.get(tabId)?.proc.browserControlPort() ?? terminalHost.browserControlPort

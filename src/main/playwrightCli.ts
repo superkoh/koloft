@@ -1,7 +1,6 @@
 import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import { PLAYWRIGHT_CLI_SESSION_PREFIX } from '@shared/browserTabEnv'
 import { shq } from '@shared/shellQuote'
 import {
   WHAT_PLAYWRIGHT_CLI_IS_ASKED,
@@ -17,24 +16,22 @@ const NOT_THE_WORKBENCH_BROWSER =
 // PLATFORM§17 PLATFORM§36 ADR-0059
 function cliScript(dir: string, browserAddressesDir: string): string {
   const cli = `${shq(shippedNode())} ${shq(unpackedModulePath('@playwright', 'cli', 'playwright-cli.js'))}`
-  const thisTabsAddressFile = `${shq(browserAddressesDir)}/"\${PLAYWRIGHT_CLI_SESSION#${PLAYWRIGHT_CLI_SESSION_PREFIX}}"`
   return `#!/bin/sh
 ${EXEC_MARKER}${process.execPath}
 export NODE_COMPILE_CACHE=${shq(compileCacheIn(dir))}
 [ -n "$PLAYWRIGHT_MCP_CDP_ENDPOINT" ] || echo ${shq(NOT_THE_WORKBENCH_BROWSER)} >&2
-address_now="$(cat ${thisTabsAddressFile} 2>/dev/null)"
+address_now="$(cat ${shq(browserAddressesDir)}/"$KOLOFT_TAB_ID" 2>/dev/null)"
 case "$PLAYWRIGHT_MCP_CDP_ENDPOINT" in
 ws://127.0.0.1:*/"\${address_now##*/}") [ -z "$address_now" ] || PLAYWRIGHT_MCP_CDP_ENDPOINT="$address_now" ;;
 esac
 export NO_UPDATE_NOTIFIER=1
-cli() { ${cli} "$@"; }
 ${WHAT_PLAYWRIGHT_CLI_IS_ASKED}
 ${runPlaywrightCliOnThePagesItHad({
+  cli,
   cliCache: '"$HOME/Library/Caches/ms-playwright"',
   beforeConnecting: ':',
-  koloftIsAway: `[ -f ${thisTabsAddressFile} ]`
+  browserControlIsOn: '[ -n "$address_now" ]'
 })}
-exec ${cli} "$@"
 `
 }
 

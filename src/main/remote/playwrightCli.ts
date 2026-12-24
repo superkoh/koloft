@@ -92,11 +92,10 @@ if [ -n "$a" ]; then
 elif [ -z "$told" ]; then
   echo "koloft: this session has no way to the Workbench browser right now: ${WHY_THERE_IS_NO_ADDRESS}" >&2
 fi
-cli() { node "${CLI_JS}" "$@"; }
 ${runPlaywrightCliOnThePagesItHad({
+  cli: `node "${CLI_JS}"`,
   cliCache: CLI_DAEMON_CACHE,
   beforeConnecting: 'can_start_a_daemon',
-  koloftIsAway: '[ -n "$told$PLAYWRIGHT_MCP_CDP_ENDPOINT" ]'
+  browserControlIsOn: '[ -n "$told$PLAYWRIGHT_MCP_CDP_ENDPOINT" ]'
 })}
-exec node "${CLI_JS}" "$@"
 `
