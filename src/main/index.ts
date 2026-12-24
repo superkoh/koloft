@@ -3175,7 +3175,11 @@ app.whenReady().then(() => {
       left: left ?? undefined,
       ...(unexpected ? { unexpected } : {})
     }
-    for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) forgetSleeper(id)
+    for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) {
+      if (unexpected) sessionCommand.tabMoved(id, e.id)
+      else sessionCommand.tabClosed(id)
+      forgetSleeper(id)
+    }
     connectorWriteAsks?.forget(e.id)
     connectorSetupHost?.agentEnded(e.id)
     tabLifecycle.emit('exit', exit)

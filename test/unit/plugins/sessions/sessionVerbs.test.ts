@@ -1227,6 +1227,56 @@ describe('koloft session send', () => {
     expect(waitsOnAnother(me)).toBe(true)
   })
 
+  const aMessageStillOnItsWay = async (): Promise<{
+    h: ReturnType<typeof harness>
+    receiver: SessionInfo
+    senderWaits: () => boolean
+    lands: () => Promise<void>
+  }> => {
+    const receiver = session('ag', 'agy', { status: 'working' })
+    const sender = session('me', 'claude')
+    let arrive!: (ready: boolean) => void
+    const arrival = new Promise<boolean>((resolve) => (arrive = resolve))
+    let leftTheSender = false
+    const h = harness([sender, receiver], {}, [], {
+      ready: (_tab, _turnEnded, ms) => {
+        if (ms === 0) return true
+        leftTheSender = true
+        return arrival
+      }
+    })
+    const sending = h.verb(['send', 'ag', 'Run', 'the tests'], from('me'))
+    await vi.waitFor(() => expect(leftTheSender).toBe(true))
+    return {
+      h,
+      receiver,
+      senderWaits: () => h.waitsOnAnother(sender.sessionId),
+      lands: async () => {
+        arrive(true)
+        expect((await sending).exit).toBe(0)
+        expect(h.pressed.map((p) => p.tabId)).toEqual(['ag'])
+      }
+    }
+  }
+
+  it('a tab closed for good while a message is on its way to it leaves no one waiting on it, even if its id is later reported as moved', async () => {
+    const { h, receiver, senderWaits, lands } = await aMessageStillOnItsWay()
+    h.closeTab('ag')
+    await lands()
+    expect(senderWaits()).toBe(false)
+    receiver.tabId = 'ag-moved'
+    h.moveTab('ag', 'ag-moved')
+    expect(senderWaits()).toBe(false)
+  })
+
+  it('the sender still waits on a session restarted in a new tab while the message was on its way', async () => {
+    const { h, receiver, senderWaits, lands } = await aMessageStillOnItsWay()
+    receiver.tabId = 'ag-moved'
+    await lands()
+    h.moveTab('ag', 'ag-moved')
+    expect(senderWaits()).toBe(true)
+  })
+
   it('the sender stops waiting once the target stops without a normal turn end, or sleeps and wakes on a new tab id, even when the target later works on something else', async () => {
     const all = sessions()
     const cx = all.find((s) => s.tabId === 'cx')!

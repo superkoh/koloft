@@ -1304,7 +1304,8 @@ export function sessionVerb(
           if (closed) d.nothingCameAfterItsQuestionClosed(tab)
           throw error
         })
-      noteMessagedBy(tab, from)
+      const closedMeanwhile = !onItsWay.has(tab)
+      if (!closedMeanwhile) noteMessagedBy(tab, from)
       return sent
     })
   }
@@ -2013,6 +2014,7 @@ export function sessionVerb(
     tabMoved,
     stopWaiting,
     tabClosed: (tabId) => {
+      onItsWay.delete(tabId)
       repliesOwed.forget(tabId)
       starterTurns.forget(tabId)
       messagedBy.delete(tabId)
