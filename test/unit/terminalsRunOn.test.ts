@@ -42,6 +42,7 @@ import {
   type TerminalHostPrograms
 } from './helpers/terminalHostPrograms'
 
+const ROOM_FOR_EVERY_COMMAND_LINE_ON_A_CROWDED_MAC = 8 * 1024 * 1024
 const A_CROWDED_MAC_GETS_THERE_WITHIN_MS = 15_000
 const NOTHING_RESTS_THAT_LONG_MS = 60 * 60_000
 const RESTS_FOR_MS = 400
@@ -787,7 +788,10 @@ describe('terminals of the terminal host while no Koloft is there', () => {
   // ADR-0062
   it('keep the Mac from sleeping by itself from when Koloft leaves until the next one is there or all of them ended, if “Keep Mac awake” was on, and never when it was off or all were stopped', async () => {
     const keepsAwake = (host: number): boolean =>
-      execFileSync('/bin/ps', ['-axo', 'command'], { encoding: 'utf8' })
+      execFileSync('/bin/ps', ['-axo', 'command'], {
+        encoding: 'utf8',
+        maxBuffer: ROOM_FOR_EVERY_COMMAND_LINE_ON_A_CROWDED_MAC
+      })
         .split('\n')
         .includes(`caffeinate -i -w ${host}`)
     const goesWithItSwitched = async (
