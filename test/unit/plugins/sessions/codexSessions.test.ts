@@ -19,10 +19,13 @@ import { anotherSessionIn, removeTree } from '../../../../src/plugins/sessions/m
 import { removingTheWorktree } from '../../../../src/main/worktreesBeingPrepared'
 import { codexSessionKey } from '../../../../src/agents/codex/main/codexSessionKey'
 import type { WorktreeResource } from '../../../../src/core/agent/worktreeRecords'
-import type {
-  CodexProcessOptions,
-  CodexTransportOptions
+import {
+  CodexRefused,
+  type CodexProcessOptions,
+  type CodexTransportOptions
 } from '../../../../src/agents/codex/main/codexTransport'
+import { codexMessages } from '../../../../src/agents/codex/main/codexMessages'
+import { sentWordsFile, sentWordsLine } from '../../../../src/main/hookFiles'
 import {
   CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   HAS_CODEX_HOME_CMD,
@@ -127,6 +130,7 @@ vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOrigina
   return {
     DEFAULT_MAX_FRAME: actual.DEFAULT_MAX_FRAME,
     SERVER_PID_FILE: actual.SERVER_PID_FILE,
+    CodexRefused: actual.CodexRefused,
     createCodexTransport: mocks.create,
     CodexRpc: class {
       private home?: string
@@ -186,6 +190,47 @@ function bind(index = 0, id = A, cwd = repo, requestId = 1, method = 'thread/sta
     result: { thread: { id, cwd, name: 'A session', createdAt: 1, status: { type: 'idle' } } }
   })
 }
+
+interface QueueParams {
+  clientUserMessageId?: string
+  input?: { text: string }[]
+  queuedSubmissionId?: string
+  cursor?: string
+}
+
+const codexRefuses = (message: string): Error => new CodexRefused(message)
+
+// CODEX§17
+function codexQueue() {
+  const waiting: { id: string; clientUserMessageId?: string; input: { text: string }[] }[] = []
+  return {
+    waiting,
+    answer(method: string, params: QueueParams): object {
+      if (method === 'thread/queue/add') {
+        const { clientUserMessageId, input = [] } = params
+        const queuedSubmission = { id: randomUUID(), clientUserMessageId, input }
+        waiting.push(queuedSubmission)
+        return { queuedSubmission }
+      }
+      if (method === 'thread/queue/list') {
+        const page = Number(params.cursor ?? 0)
+        return {
+          data: waiting.slice(page, page + 1),
+          nextCursor: page + 1 < waiting.length ? String(page + 1) : null
+        }
+      }
+      if (method === 'thread/queue/delete') {
+        const at = waiting.findIndex((message) => message.id === params.queuedSubmissionId)
+        return { deleted: at >= 0 && waiting.splice(at, 1).length === 1 }
+      }
+      if (method === 'thread/read') return { thread: { id: A, status: { type: 'idle' } } }
+      return {}
+    }
+  }
+}
+
+const askedOf = ({ request }: (typeof transports)[number]): unknown[] =>
+  request.mock.calls.map(([method]) => method)
 
 const trustedTable = (dir: string): string =>
   `[projects.${JSON.stringify(dir)}]\ntrust_level = "trusted"\n`
@@ -2721,6 +2766,194 @@ describe('CodexSessions', () => {
     )
   })
 
+  // CODEX§17
+  it.each<
+    [
+      string,
+      { startFailsWith: Error; takingItOut?: Error | 'too late'; sent: boolean; left: string[] }
+    ]
+  >([
+    [
+      'refuses to start it for a turn that is running or about to run, even one over by then, it stays queued and counts as sent',
+      {
+        startFailsWith: codexRefuses('thread already has an active or pending turn'),
+        sent: true,
+        left: ['hello']
+      }
+    ],
+    [
+      'never answers the start, it stays queued and counts as sent, so nobody sends it twice',
+      {
+        startFailsWith: new Error('Codex RPC timed out: thread/queue/start'),
+        sent: true,
+        left: ['hello']
+      }
+    ],
+    [
+      'has already given it a turn of its own, it counts as sent',
+      {
+        startFailsWith: codexRefuses('queue is empty'),
+        takingItOut: 'too late',
+        sent: true,
+        left: []
+      }
+    ],
+    [
+      'refuses to start it for any other reason, the sender is told and it is taken out of the queue, so it never runs later',
+      { startFailsWith: codexRefuses('the thread takes no turns'), sent: false, left: [] }
+    ],
+    [
+      'refuses to start it for any other reason and to take it out of the queue too, the sender is told',
+      {
+        startFailsWith: codexRefuses('the thread takes no turns'),
+        takingItOut: codexRefuses('no such thread'),
+        sent: false,
+        left: ['hello']
+      }
+    ],
+    [
+      'refuses to start it for any other reason but never says whether it left the queue, it may still run and counts as sent',
+      {
+        startFailsWith: codexRefuses('the thread takes no turns'),
+        takingItOut: new Error('Codex RPC timed out: thread/queue/delete'),
+        sent: true,
+        left: ['hello']
+      }
+    ]
+  ])(
+    'when Codex queued a koloft session send and then %s',
+    async (_, { startFailsWith, takingItOut, sent, left }) => {
+      const launched = await sessions.launch({ kind: 'codex', cwd: repo })
+      bind()
+      const queue = codexQueue()
+      transports[0].request.mockImplementation(async (method: string, params: QueueParams) => {
+        if (method === 'thread/queue/start') {
+          if (takingItOut === 'too late') queue.waiting.length = 0
+          throw startFailsWith
+        }
+        if (method === 'thread/queue/delete' && takingItOut instanceof Error) throw takingItOut
+        return queue.answer(method, params)
+      })
+      const sending = sessions.queueMessage(launched.id, 'hello')
+      if (sent) await expect(sending).resolves.toBeUndefined()
+      else await expect(sending).rejects.toThrow(startFailsWith.message)
+      expect(queue.waiting.map((m) => m.input[0].text)).toEqual(left)
+    }
+  )
+
+  describe('a Codex session opened again', () => {
+    const WRITTEN = ['(From Koloft:) carry on', '(From Koloft:) and report']
+    const PASSED_ON = '(From Koloft:) push to main'
+    let queue: ReturnType<typeof codexQueue>
+    let cutOff: { id: string }
+
+    const send = (text: string, koloftWroteTheOpening: boolean) =>
+      codexMessages({
+        queue: (...args) => sessions.queueMessage(...args),
+        noteKoloftSent: async () => {}
+      }).send(cutOff.id, {
+        text,
+        koloftWroteTheOpening,
+        sentBy: 'session',
+        senderPermission: 'prompting',
+        until: Date.now() + 1000
+      })
+
+    const started = ({ request }: (typeof transports)[number]): unknown[] =>
+      request.mock.calls.flatMap(([method, params]) =>
+        method === 'thread/queue/start' ? [params] : []
+      )
+
+    async function opensAgain(timesTheQueueCannotBeRead = 0): Promise<{ notedFirst: string }> {
+      await sessions.stop(cutOff.id)
+      deps.hookRegDir = directory
+      let unreadable = timesTheQueueCannotBeRead
+      mocks.request.mockImplementation(async (method: string, params: QueueParams) => {
+        if (method !== 'thread/queue/list') return historyOrTrustedHooks(method)
+        if (unreadable-- > 0) throw new Error('Codex RPC timed out: thread/queue/list')
+        return queue.answer(method, params)
+      })
+      let notedFirst = ''
+      const starts = mocks.create.getMockImplementation()!
+      mocks.create.mockImplementation(async (options: CodexTransportOptions) => {
+        const note = sentWordsFile(directory, 'pty-reserved')
+        if (fs.existsSync(note)) notedFirst = fs.readFileSync(note, 'utf8')
+        return starts(options)
+      })
+      await sessions.launch({ kind: 'codex', cwd: repo, resumeSessionId: codexSessionKey(A) })
+      return { notedFirst }
+    }
+
+    beforeEach(async () => {
+      queue = codexQueue()
+      cutOff = await sessions.launch({ kind: 'codex', cwd: repo })
+      bind()
+      transports[0].request.mockImplementation(async (method: string, params: QueueParams) =>
+        queue.answer(method, params)
+      )
+    })
+
+    // ADR-0028 CODEX§17
+    it('has every message Koloft wrote that still waits in its queue, on whichever page of it, noted as sent by Koloft before its Codex starts, and none whose words Koloft only passed on, though it opens the same way', async () => {
+      await send(WRITTEN[0], true)
+      await send(PASSED_ON, false)
+      await send(WRITTEN[1], true)
+      const { notedFirst } = await opensAgain()
+      expect(notedFirst).toBe(WRITTEN.map(sentWordsLine).join(''))
+    })
+
+    // ADR-0028 CODEX§34
+    it('still knows a message as only passed on after Koloft sent it again because Codex’s server died in the middle of it', async () => {
+      await send(PASSED_ON, false)
+      const [{ clientUserMessageId: clientId }] = queue.waiting.splice(0)
+      const { onFrame, onServerReplaced } = transports[0].options
+      onFrame('server', {
+        method: 'turn/started',
+        params: { threadId: A, turn: { id: 't1' } }
+      })
+      onFrame('server', {
+        method: 'item/started',
+        params: {
+          threadId: A,
+          turnId: 't1',
+          item: { type: 'userMessage', id: 'u1', clientId, content: [] }
+        }
+      })
+      onServerReplaced!()
+      bind(0, A, repo, 2, 'thread/resume')
+      await vi.waitFor(() => expect(queue.waiting.map((m) => m.input[0].text)).toEqual([PASSED_ON]))
+      await send(WRITTEN[0], true)
+      const { notedFirst } = await opensAgain()
+      expect(notedFirst).toBe(sentWordsLine(WRITTEN[0]))
+    })
+
+    // CODEX§17
+    it('starts what waits in its queue once; /resume typed in that tab, or in a tab opened new, starts nothing', async () => {
+      await send(WRITTEN[0], true)
+      await opensAgain()
+      bind(1, A, repo, 1, 'thread/resume')
+      bind(1, B, repo, 2, 'thread/resume')
+      bind(1, A, repo, 3, 'thread/resume')
+      expect(started(transports[1])).toEqual([{ threadId: A }])
+
+      await sessions.launch({ kind: 'codex', cwd: other })
+      bind(2, randomUUID(), other)
+      bind(2, B, other, 2, 'thread/resume')
+      expect(started(transports[2])).toEqual([])
+    })
+
+    // ADR-0028 CODEX§17
+    it.each([
+      ['is read at the second try, starts what waits in it', 1, [{ threadId: A }]],
+      ['cannot be read, leaves what waits in it to the next message sent', 2, []]
+    ])('whose queue %s', async (_, timesTheQueueCannotBeRead, starts) => {
+      await send(WRITTEN[0], true)
+      await opensAgain(timesTheQueueCannotBeRead)
+      bind(1, A, repo, 1, 'thread/resume')
+      expect(started(transports[1])).toEqual(starts)
+    })
+  })
+
   // ADR-0029
   it('a conductor with agent tools on is told its role but never the helper rules, which would have it do work itself', async () => {
     deps.agent = { enabled: () => true, answer: vi.fn(), skillsFolder: () => undefined }
@@ -4253,6 +4486,19 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
     }
   })
 
+  // CODEX§17
+  it('the next Koloft starts none of the messages that wait in a tab whose Codex kept running, once the screen is back on its thread', async () => {
+    const back = await keepQuitThenTakeBack()
+    try {
+      bind(transports.length - 1, A, repo, 1, 'thread/resume')
+      const asked = askedOf(back.taken())
+      expect(asked).toContain('thread/backgroundTerminals/list')
+      expect(asked).not.toContain('thread/queue/start')
+    } finally {
+      await back.next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+    }
+  })
+
   const SCREEN_LOOKS_THE_NEXT_KOLOFT_TAKES_MS = 30 * 2000 + 2000
 
   async function keepQuitThenTakeBack(
@@ -5027,6 +5273,19 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
       : ''
     expect(written).not.toContain('elsewhere')
     expect(ran.filter((cmd) => cmd.includes('elsewhere'))).toEqual([])
+  })
+
+  // CODEX§17
+  it.each([
+    ['still runs there, Koloft starts none of the messages', true],
+    ['is gone, Koloft starts the first of the messages', false]
+  ])('resumed on the machine where its server %s that wait in its thread', async (_, running) => {
+    if (running) stillRunningAs = 'pty-from-the-last-koloft\n'
+    await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    bind(0, A, repo, 1, 'thread/resume')
+    const asked = askedOf(transports[0])
+    expect(asked).toContain('thread/backgroundTerminals/list')
+    expect(asked.includes('thread/queue/start')).toBe(!running)
   })
 
   it('resumed with no server left there, starts its own under the new tab', async () => {

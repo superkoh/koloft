@@ -75,6 +75,15 @@ import {
   type CodexCall,
   type CodexWireLine
 } from './helpers/codex'
+import {
+  holdTheQueueOfTurnsCutOffIn,
+  messagesWaitForAnApproval,
+  messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll,
+  onceOpenAgainTheyRunAndThenTheNextOne,
+  promptsAnswered,
+  WAYS_A_CUT_LEAVES_THE_QUEUE,
+  type CodexTabWithASender
+} from './helpers/codexQueue'
 import { portOffset } from '../../src/shared/worktreeName'
 import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
 import { turnedOffLine } from '../../src/shared/sessionBackend'
@@ -167,6 +176,19 @@ async function startCodexInWorktree(page: Page, env: E2EEnv, name: string): Prom
   await expect.poll(() => codexCalls(env).length).toBe(before + 1)
   await expect(codexRows(page).filter({ hasText: 'Starting…' })).toHaveCount(0)
   return codexCalls(env)[before]
+}
+async function aCodexTabBesideAClaudeOne(page: Page, env: E2EEnv): Promise<CodexTabWithASender> {
+  await startSessionIn(page, 'ws-b')
+  const sender = wsRows(page, 'ws-b').first()
+  await expect(sender).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+  const { sessionId } = await startCodex(page, env)
+  return {
+    page,
+    home: env.home,
+    codexTab: (await codexRows(page).getAttribute('data-tab-id'))!,
+    codexId: sessionId,
+    senderTab: (await sender.getAttribute('data-tab-id'))!
+  }
 }
 async function restoreFromTheFirstMenuOpenedAfterLaunch(page: Page): Promise<void> {
   await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
@@ -1570,6 +1592,50 @@ test.describe('Codex sessions through the real method chooser, process transport
       await quitAndClose(app)
     }
   })
+
+  // CODEX§17
+  test('a koloft session send to a Codex tab that waits for an approval leaves the approval open and runs once that turn is over; after the owner ends a turn with Esc the next send makes the tab take its next turns with nobody typing: first the message that waited, then the one just sent, each once', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll(
+        await aCodexTabBesideAClaudeOne(page, env)
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0028 CODEX§17
+  for (const { left, holdsItsQueue } of WAYS_A_CUT_LEAVES_THE_QUEUE)
+    test(`a Codex session cut off while it waited for an approval, ${left}, takes the messages sent to it before the cut as its next turns once Koloft opens it again, and after them what another session sends it, with nobody typing, each once, in order and none flagged as not sent by Koloft`, async ({
+      env
+    }) => {
+      installCodex(env)
+      seedSettings(env, { hintsOff: true })
+      if (holdsItsQueue) holdTheQueueOfTurnsCutOffIn(env.home)
+      let app = await launchApp(env)
+      try {
+        let page = await app.firstWindow()
+        await waitBooted(page)
+        const tab = await aCodexTabBesideAClaudeOne(page, env)
+        const answeredBefore = promptsAnswered(env.home).length
+        await messagesWaitForAnApproval(tab)
+        await quitAndClose(app)
+
+        app = await launchApp(env)
+        page = await app.firstWindow()
+        await waitBooted(page)
+        await onceOpenAgainTheyRunAndThenTheNextOne(page, env.home, tab.codexId, answeredBefore)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 
   // CODEX§26
   test('a Codex MCP tool approval shows its question and tool parameters on the row; answering 3 (Always allow) with koloft session answer gives the app-server Codex’s always-allow answer, and the row goes back to waiting', async ({

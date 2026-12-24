@@ -16,7 +16,7 @@ export interface CodexCall {
   codexHome: string | null
 }
 
-export function fakeCodexLog<T>(env: E2EEnv, name: string): T[] {
+export function fakeCodexLog<T>(env: Pick<E2EEnv, 'home'>, name: string): T[] {
   const file = path.join(env.home, name)
   if (!fs.existsSync(file)) return []
   return fs
