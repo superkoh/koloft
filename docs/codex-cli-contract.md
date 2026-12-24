@@ -5105,7 +5105,8 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
     at capacity" (issue #3277), so each build has one run on `gpt-6.1-sol`. Koloft
     names the tool `request_user_input` in the words it gives the model
     (`questionToolName`, read by `WAITING_QUESTION_TOOL`, `nudgeWords` and
-    `askOnlyWhatTheOwnerMustDecide`), a name these models no longer see; issue #3333.
+    `askOnlyWhatTheOwnerMustDecide`), a name these models no longer see; what it is called
+    there is in `ASK_WITH_THE_TOOL_THAT_WAITS`.
   - None of these brought the waiting tool back into the visible list on 0.177.1 (one
     run per model each): `features.defer_async_user_messaging=false` (new, stable, on),
     `features.code_mode_host=false`, `features.code_mode=false`,
@@ -5122,6 +5123,48 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
     model): `gpt-6.3-astra` got its tools inside `input` (the request has no `tools`
     field) and among them `request_user_input_async`, no plain `request_user_input`;
     `gpt-5` got `request_user_input` inside `message_user`; the same on both builds.
+- **Told where the waiting question is, the model finds it; told nothing about the
+  `_async` one, it calls that.** 2026-12-23, codex-cli 0.180.0 on macOS, a Node client on
+  `codex app-server --stdio` in a throwaway `HOME` and `CODEX_HOME` with a copied login,
+  Koloft's launch words as `-c developer_instructions=`,
+  `features.default_mode_request_user_input=true`, a `collaborationMode` on every
+  `turn/start` as the TUI sends it, effort `medium`. A run counts when
+  `item/tool/requestUserInput` reached the client in the turn that had to ask. "Before" is
+  the text that said to call `request_user_input` "as a tool of its own (not inside exec)"
+  and never the `_async` one, which only sessions got; the butler got no word on it. "After"
+  is `ASK_WITH_THE_TOOL_THAT_WAITS`, for both. `gpt-6.3-astra`:
+
+  | Case | Before | After |
+  | --- | --- | --- |
+  | session, default mode: "let me choose one of them" | 3/3 | 3/3 |
+  | session, Plan mode: "Use your request_user_input tool once …" | 4/4 | 3/3 |
+  | session, a task ending in `askOnlyWhatTheOwnerMustDecide` | 2/3 (once in plain text) | 3/3 |
+  | session, `askTheOwnerWhatIsNext` after a small task | 3/3 | 3/3 |
+  | butler, Plan mode, the same words from Discord | 0/3 (`_async`, then `sleep`) | 3/3 |
+  | butler begun on the old text, then told by `HOW_TO_ASK_NEWS` | not run | 1/1 |
+
+  - Every run that reached the client called `tools.message_user__request_user_input` from
+    `exec`, nearly all after a look through `ALL_TOOLS`.
+  - Codex's own instructions there say "For user-facing questions, you can use the
+    `functions.send_message_to_user_async` or `functions.request_user_input_async` tool", so
+    a session told nothing is told the wrong one.
+  - **An answer given after 50 s reaches the model too.** `exec` had come back by then with
+    the cell still running; the model called `wait` on it, in 4 of 4 runs of the final words
+    (2 butler, 2 of the first case, counted in the table) and in 4 of 4 of an earlier wording
+    that did not name `wait`. Every other run was answered after 1.5 s, but where said.
+  - Two earlier wordings that said "Never use request_user_input_async in its place" and
+    named the longer name only "if not" in the list reached the client in 24 of 24 runs on
+    `gpt-6.3-astra` (3 at effort `high`) and 3 of 3 on `gpt-6.1-sol`, but in 5 of 6 on
+    `gpt-6-luna` (one butler run called the `_async` one). Words that start from what the
+    list shows ("If your tool list has only request_user_input_async …") did in 8 of 8
+    butler runs on `gpt-6-luna`, and the final ones in 4 of 4, each answered after 50 s.
+  - Older builds, `gpt-6.1-sol`, one run each of the butler and the first case: 0.161.0 and
+    0.175.0 with the final words and 0.161.0 with the old ones all called
+    `request_user_input` as a tool of its own.
+  - The Linux build of 0.180.0 (arm64, a container, a stand-in Responses server) gives
+    `gpt-6.3-astra` the same list, `request_user_input_async` and no `request_user_input`,
+    with the line "message_user: Ask the user questions."; `gpt-5` gets
+    `message_user.request_user_input` in plain view. No real question turn was run on Linux.
 - **From 0.179.0 a question taller than the screen is paged, and Koloft's answer keys
   still pick the same answers** (openai/codex#67985). 2026-12-18, 0.178.0 and 0.179.0,
   the §7 pty (120×40) and relay, a stand-in whose `request_user_input` call held a
