@@ -4,8 +4,6 @@ import type { Permissions } from '../shared/permissions'
 import { BROWSER_TAB_ENV } from '@shared/browserTabEnv'
 import { nonEmptyString, record } from '@core/unknownValue'
 import { playwrightMcpEnv } from '../../../main/browserControlEnv'
-import { isNewer } from '../../../main/releaseNotes'
-import type { ThreadOpened } from './codexObservation'
 
 // CODEX§27 CODEX§30
 const codexHookGroup = ({ command, matcher, timeout }: KoloftHook): string =>
@@ -296,21 +294,16 @@ export function permissionConfig(p: Permissions | undefined): string[] {
 }
 
 // ADR-0065 CODEX§11
-export function whoApproves(account: Record<string, unknown>, project: ProjectSettings): string {
-  const thePersonsOwnChoice =
-    account.approvals_reviewer ?? project.outsideProjects.approvals_reviewer ?? 'user'
-  return String(settled('approvals_reviewer', thePersonsOwnChoice, project))
+export function whoThePersonLetsApprove(
+  account: Record<string, unknown>,
+  { outsideProjects }: ProjectSettings
+): string {
+  return String(account.approvals_reviewer ?? outsideProjects.approvals_reviewer ?? 'user')
 }
 
-// CODEX§11
-const FIRST_CODEX_THAT_MAKES_A_MODEL_APPROVE_BY_DEFAULT = '0.180.0'
-
 // ADR-0065 CODEX§11
-export function mayHaveCodexsOwnApprover({ approver, thread }: ThreadOpened): boolean {
-  const madeBefore =
-    !!thread.cliVersion &&
-    isNewer(FIRST_CODEX_THAT_MAKES_A_MODEL_APPROVE_BY_DEFAULT, thread.cliVersion)
-  return approver === 'auto_review' && !madeBefore
+export function whoApproves(account: Record<string, unknown>, project: ProjectSettings): string {
+  return String(settled('approvals_reviewer', whoThePersonLetsApprove(account, project), project))
 }
 
 // CODEX§14

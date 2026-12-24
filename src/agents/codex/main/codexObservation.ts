@@ -66,7 +66,6 @@ export interface CodexThread {
   preview?: string
   createdAt?: number
   updatedAt?: number
-  cliVersion?: string
   forkedFromId?: string | null
   path?: string | null
   ephemeral?: boolean
@@ -107,7 +106,8 @@ export interface ThreadOpened {
   thread: CodexThread
   change: 'replace' | 'switch'
   approver?: string
-  forkedNowFrom?: string
+  approverWasNamed: boolean
+  forkedNowFrom?: string | null
 }
 
 export type CodexEvent =
@@ -351,7 +351,13 @@ interface Activity extends BackgroundItem {
 export class CodexObservation {
   private requests = new Map<
     string | number,
-    { method: string; generation: number; threadId?: string; cwd?: string }
+    {
+      method: string
+      generation: number
+      threadId?: string
+      cwd?: string
+      namesApprover?: boolean
+    }
   >()
   private approvals = new Map<string | number, string>()
   private approvalThreads = new Map<string | number, string>()
@@ -653,7 +659,8 @@ export class CodexObservation {
         this.requests.set(id, {
           method,
           generation: ++this.generation,
-          cwd: typeof p.cwd === 'string' && path.isAbsolute(p.cwd) ? p.cwd : undefined
+          cwd: typeof p.cwd === 'string' && path.isAbsolute(p.cwd) ? p.cwd : undefined,
+          namesApprover: p.approvalsReviewer != null
         })
       }
       if (id !== undefined && method === 'thread/unsubscribe' && p.threadId === this.threadId) {
@@ -732,7 +739,8 @@ export class CodexObservation {
         thread: { ...thread, cwd, model: this.model },
         change: req.method === 'thread/start' ? 'replace' : 'switch',
         approver: nonEmptyString(result.approvalsReviewer),
-        forkedNowFrom: req.method === 'thread/fork' ? (thread.forkedFromId ?? undefined) : undefined
+        approverWasNamed: !!req.namesApprover,
+        forkedNowFrom: req.method === 'thread/fork' ? thread.forkedFromId : undefined
       })
       if (leftAtWork) this.unseen.tellNow(leftAtWork)
       if (reopened) this.publishFiles()

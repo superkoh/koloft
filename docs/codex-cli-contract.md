@@ -2661,8 +2661,10 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     next bare resume had it with no turn between, the command ran unasked, `/fork` kept it,
     and `/new` started as `user` from the app-server's `-c`.
   - `thread/fork` naming no reviewer copies the thread's.
-  - `cliVersion` of a thread is the version that made it, also after a resume and a turn on a
-    newer one; a fork has the version that forked it.
+  - The same TUI run on 0.161.0, 0.173.0 and 0.180.0 in a trusted project whose file says
+    `auto_review`: the update held there too, and the next command was asked about. After the
+    next resume `/new` named that project's `auto_review` on 0.161.0 and 0.173.0, and nothing
+    on 0.180.0.
 
 ## 12. Files a turn touched, and a command that opens a file
 

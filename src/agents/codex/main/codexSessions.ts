@@ -90,7 +90,6 @@ import {
   hookOverrides,
   EVERY_KEY_SHOWS_AT_ONCE,
   launchChoiceArgs,
-  mayHaveCodexsOwnApprover,
   NO_UPDATE_NOTICE_AT_START,
   permissionConfig,
   permissionsWithNonePicked,
@@ -102,6 +101,7 @@ import {
   TUI_FEATURES,
   trustedInPlace,
   whoApproves,
+  whoThePersonLetsApprove,
   type KoloftHook
 } from './codexLaunchConfig'
 import { permissionFlags, PERMISSIONS, type Permissions } from '../shared/permissions'
@@ -473,14 +473,13 @@ interface CodexRun extends StoredRun {
   shim?: OpenShim
   agentTools?: boolean
   serverOptions?: ServerOptions
-  approver?: string
+  thePersonLetsApprove?: string
   startsWhatWaited?: boolean
 }
 
 interface CodexTabFacts {
   kept: KeptServer
   serverOptions: ServerOptions
-  approver?: string
   cwd: string
   workspace: string
   resourceId?: string
@@ -743,28 +742,37 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   // ADR-0065 CODEX§11
   private async settleApproverOnce(run: CodexRun, opened: ThreadOpened): Promise<void> {
-    const { thread, change } = opened
+    const { thread, change, approver, approverWasNamed, forkedNowFrom } = opened
     const settled = this.approverSettled.get()
-    if (!run.approver || settled[thread.id]) return
-    const forkedFromASettledOne = !!opened.forkedNowFrom && settled[opened.forkedNowFrom]
-    const startedOrForkedHere = change === 'replace' || forkedFromASettledOne
-    if (!startedOrForkedHere && mayHaveCodexsOwnApprover(opened)) {
-      if (run.approver !== 'user') return
-      try {
-        await run.transport.request('thread/settings/update', {
-          threadId: thread.id,
-          approvalsReviewer: 'user'
-        })
-      } catch (error) {
-        if (!run.stopping)
-          this.deps.error(
-            `In this Codex session a model may still approve risky commands. Type /permissions in it and pick “Ask for approval”. ${errorText(error)}`
-          )
-        return
-      }
+    if (settled[thread.id]) return
+    const pickedByThePerson = approverWasNamed || (!!forkedNowFrom && settled[forkedNowFrom])
+    if (approver === 'auto_review' && !pickedByThePerson) {
+      const wanted = run.thePersonLetsApprove ?? (await this.whoApprovesInATabTakenBack(run))
+      if (wanted === 'user') {
+        if (!(await this.thePersonApprovesFromNowOn(run, thread.id))) return
+      } else if (change === 'switch') return
     }
     settled[thread.id] = true
     this.approverSettled.save()
+  }
+
+  private async whoApprovesInATabTakenBack({ home, cwd }: CodexRun): Promise<string> {
+    const { layers } = await this.configAt(home, cwd)
+    return whoThePersonLetsApprove({}, projectSettings(layers, []))
+  }
+
+  // CODEX§11
+  private async thePersonApprovesFromNowOn(run: CodexRun, threadId: string): Promise<boolean> {
+    try {
+      await run.transport.request('thread/settings/update', { threadId, approvalsReviewer: 'user' })
+      return true
+    } catch (error) {
+      if (!run.stopping)
+        this.deps.error(
+          `In this Codex session a model may still approve risky commands. Type /permissions in it and pick “Ask for approval”. ${errorText(error)}`
+        )
+      return false
+    }
   }
 
   // CODEX§47
@@ -1035,7 +1043,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       shim: known.shim,
       agentTools: known.agentTools,
       serverOptions: known.serverOptions,
-      approver: known.approver,
       releaseTools: tools.release
     }
     this.runs.set(tabId, run)
@@ -1066,7 +1073,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return {
       kept,
       serverOptions: run.serverOptions,
-      approver: run.approver,
       cwd: run.cwd,
       workspace: run.workspace,
       resourceId: run.resource?.id,
@@ -2048,7 +2054,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         shim: openShim?.shim,
         agentTools: !!agent,
         serverOptions,
-        approver,
+        thePersonLetsApprove: whoThePersonLetsApprove(accountOnAMachine, project),
         startsWhatWaited: sentWords !== undefined,
         releaseTools: openShim?.release ?? ((): void => {})
       }
