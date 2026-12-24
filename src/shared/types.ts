@@ -1503,7 +1503,15 @@ export interface CronJob {
 }
 
 export type HistoryState =
-  'closed' | 'quit' | 'finished' | 'failed' | 'ended' | 'skipped' | 'missed'
+  | 'closed'
+  | 'slept'
+  | 'slept-unfinished'
+  | 'quit'
+  | 'finished'
+  | 'failed'
+  | 'ended'
+  | 'skipped'
+  | 'missed'
 
 export interface HistoryLine {
   dueAt: number
@@ -1520,6 +1528,7 @@ export interface HistoryLine {
   startingInTab?: string
   error?: string
   letTheNextRunGo?: true
+  wasDone?: true
   sessionsItStartedOpen?: number
   runsStillWaiting?: number
 }
@@ -1546,6 +1555,7 @@ export interface LiveRun {
   sessionsItStartedOpen?: number
   waitsOn?: string
   letTheNextRunGo?: true
+  wasDone?: true
   note?: string
 }
 

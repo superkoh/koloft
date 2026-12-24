@@ -187,6 +187,7 @@ import { NewProjectDialog, type ProjectSeed } from './components/NewProjectDialo
 import type { PendingStart, TypedStart } from './newSession'
 import { pendingOptions, projectOptions, projectParentKey } from './aiStart'
 import type { PaletteAction } from './palette'
+import { tellPicturesNotSent } from './picturesNotSent'
 import {
   PALETTE_FEATURES,
   type CorePaletteAction,
@@ -1245,6 +1246,7 @@ export default function App(): JSX.Element {
     }
     const pluginRoute = route && fillsOfOnOrOff(PALETTE_ROUTE).find((r) => r.kind === route.kind)
     if (pluginRoute) {
+      tellPicturesNotSent(pictures.length)
       void pluginRoute.run(prompt).then((error) => {
         if (error) showToast(error)
       })
@@ -1273,6 +1275,7 @@ export default function App(): JSX.Element {
       })
     }
     if (route?.kind === 'feature') {
+      tellPicturesNotSent(pictures.length)
       paletteActions()
         .find((a) => a.key === route.key)
         ?.run()
@@ -1282,8 +1285,10 @@ export default function App(): JSX.Element {
       const row = workspaceRows
         .find((w) => w.workspace.path === route.path)
         ?.rows.find((r) => r.id === route.id)
-      if (row) openSessionRow(row, route.path)
-      else handOff(route.title, null)
+      if (row) {
+        tellPicturesNotSent(pictures.length)
+        openSessionRow(row, route.path)
+      } else handOff(route.title, null)
       return
     }
     if (route?.kind === 'assist') {

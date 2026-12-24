@@ -4243,6 +4243,53 @@ chmod 755 '${codexThere}'`
     )
   })
 
+  // CODEX§11
+  it('says which permission a resume of a saved conversation keeps: the one it was started with, also when /resume brought it into a tab that runs with another, while a new conversation made in that tab has the tab’s; of one with nothing saved it says nothing', async () => {
+    const kept = (id: string): unknown => sessions.permissionAResumeKeeps(codexSessionKey(id))
+    const NEW_IN_THE_ASKING_TAB = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    await sessions.launch({ kind: 'codex', cwd: repo, permission: 'bypass' })
+    bind(0, A)
+    await sessions.launch({ kind: 'codex', cwd: repo, permission: 'default' })
+    bind(1, B)
+    expect([kept(A), kept(B), kept(NEW_IN_THE_ASKING_TAB)]).toEqual([
+      'bypass',
+      'default',
+      undefined
+    ])
+
+    bind(1, A, repo, 2, 'thread/resume')
+    bind(0, B, repo, 2, 'thread/resume')
+    expect([kept(A), kept(B)]).toEqual(['bypass', 'default'])
+    bind(1, NEW_IN_THE_ASKING_TAB, repo, 3)
+    expect(kept(NEW_IN_THE_ASKING_TAB)).toBe('default')
+  })
+
+  // CODEX§11
+  it('still knows which permission the butler’s conversation keeps after its owner ended it with /quit, also in a tab brought back with no word that it is the butler, since the butler can be opened on it again', async () => {
+    const quit = async (tabId: string, index: number): Promise<void> => {
+      const { onFrame } = transports[index].options
+      onFrame('client', { id: 2, method: 'thread/unsubscribe', params: { threadId: A } })
+      onFrame('server', { id: 2, result: { status: 'unsubscribed' } })
+      await sessions.stop(tabId, 0)
+    }
+    const { id } = await sessions.launch({
+      kind: 'codex',
+      cwd: repo,
+      conductor: true,
+      permission: 'bypass'
+    })
+    bind(0, A)
+    await quit(id, 0)
+    expect(sessions.permissionAResumeKeeps(codexSessionKey(A))).toBe('bypass')
+
+    deps.assistOf = (_cwd, key) =>
+      key === codexSessionKey(A) ? { role: 'You are the butler.' } : undefined
+    const back = await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })
+    bind(1, A, repo, 1, 'thread/resume')
+    await quit(back.id, 1)
+    expect(sessions.permissionAResumeKeeps(codexSessionKey(A))).toBe('bypass')
+  })
+
   // CODEX§14
   it('a scheduled launch hands Codex its task as the first prompt with its model and thinking level, and reports the bind so the run stops counting as starting', async () => {
     const { id } = await sessions.launch({

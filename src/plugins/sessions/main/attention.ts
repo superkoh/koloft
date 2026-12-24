@@ -240,6 +240,11 @@ export class AttentionTracker {
     this.raise(tabId, 'turn-done', heard, this.onlyAnsweredANudge(tabId))
   }
 
+  turnNotTakenElsewhereAfterAll(tabId: string, subject: AttentionSubject): void {
+    if (this.pending.has(tabId) || this.notTheOwnersToLookAt(tabId)) return
+    this.raise(tabId, 'turn-done', subject, this.onlyAnsweredANudge(tabId))
+  }
+
   private notTheOwnersToLookAt(tabId: string): boolean {
     return (
       this.turnTakenElsewhere(tabId) || this.waitsOnAnother(tabId) || this.turnIsItsStarters(tabId)

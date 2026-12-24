@@ -541,6 +541,7 @@ interface CodexTabFacts {
   account: string
   permission: CodexRun['permission']
   bypassing: boolean
+  conductor?: boolean
   home: string
   shim: OpenShim
   agentTools: boolean
@@ -1166,6 +1167,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       account: known.account,
       permission: known.permission,
       bypassing: known.bypassing,
+      conductor: known.conductor,
       home: known.home,
       shim: known.shim,
       agentTools: known.agentTools,
@@ -1216,6 +1218,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       account: run.account,
       permission: run.permission,
       bypassing: run.bypassing,
+      conductor: run.conductor,
       home: run.home,
       shim: run.shim,
       agentTools: !!run.agentTools
@@ -1987,6 +1990,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     clearTimeout(gaveUp)
   }
 
+  // CODEX§11
+  permissionAResumeKeeps(key: string): LaunchPermission | undefined {
+    const known = this.store.getMember(key)
+    return known && (known.permission ?? 'default')
+  }
+
   // CODEX§15
   async transcriptExists(key: string): Promise<boolean> {
     if (this.archivedIds.has(key)) return false
@@ -2460,6 +2469,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         account: picked.account,
         permission,
         bypassing: permission === 'bypass',
+        conductor,
         machine,
         serverKey: machine && serverKey,
         home,

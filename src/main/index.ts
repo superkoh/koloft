@@ -3489,7 +3489,8 @@ app.whenReady().then(() => {
   turnTakenOtherThanByAHandOver = (tabId) =>
     turnTakenOnDiscord(tabId) || sessionCommand.owesItsReply(tabId)
   attention.turnTakenElsewhere = (tabId) =>
-    turnTakenOnDiscord(tabId) || startedPlugins.sessions.tookTheTurn(tabId)
+    (turnTakenOnDiscord(tabId) && !discordRelay()?.lostAReply(tabId)) ||
+    startedPlugins.sessions.tookTheTurn(tabId)
   attention.owesItsReply = (tabId) => sessionCommand.owesItsReply(tabId)
   butler = buildButler({
     userData,
@@ -3503,6 +3504,8 @@ app.whenReady().then(() => {
     liveTabFor: (_backend, key) => sessionBackends.aliveTabFor(key),
     runningElsewhere: (backend, key) => sessionBackends.runningElsewhere(backend, key),
     transcriptExists: async (_backend, key) => sessionBackends.transcriptExists(key),
+    keepsOldPermission: (key) =>
+      (sessionBackends.permissionAResumeKeeps(key) ?? ownersPermission()) !== ownersPermission(),
     start: (l) =>
       launchQuietTab(
         {
@@ -3851,6 +3854,8 @@ app.whenReady().then(() => {
     turnOver: (tabId) => runtime.turnOver(tabId),
     ownerTookOver: (tabId) => sessionCommand.ownerTookOver(tabId),
     ownerSpoke: (tabId) => void attention.askedAgain(tabId),
+    replyNotTaken: (tabId) =>
+      attention.turnNotTakenElsewhereAfterAll(tabId, attentionSubjectOf(tabId)),
     link,
     download: async (url) => {
       const res = await fetch(url)

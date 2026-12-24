@@ -11,6 +11,7 @@ import {
   launchWithRemote,
   machineAgyApiCalls,
   machineAgyCalls,
+  machineClaudeTranscript,
   machineCodexLog,
   machineHome,
   REMOTE_WS_NAME,
@@ -242,6 +243,8 @@ const TIME_TO_FILL_THE_FORM_MS = 90_000
 const CLEAR_OF_ANY_MISS_IN_THIS_TEST_MS = 30 * 60_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
+const LEFT_ALONE_BEFORE_KOLOFT_TELLS_IT_TO_ASK_MS = 3000
+const ASKING_TO_ASLEEP_MS = 8000
 const ANOTHER_ROUND_OF_IDLE_SLEEP_MS = WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS * 2
 
 async function waitTurnStopSoTheTranscriptExistsBeforeClose(
@@ -2228,6 +2231,77 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     })
   }
 
+  const EVERY_KIND_OF_RUN: typeof ASKING_RUNS = [
+    ...ASKING_RUNS,
+    {
+      agent: 'Codex',
+      setUp: (env) => {
+        installCodex(env)
+        gitInit(env.workspaces.a)
+      }
+    }
+  ]
+  const ASKS_WHAT_COMES_NEXT_WHEN_KOLOFT_TELLS_IT_TO: Record<
+    NonNullable<JobSpec['agent']> | 'Claude',
+    { file: string; line: string }
+  > = {
+    Claude: { file: 'fake-claude-asks-when-koloft-speaks', line: '/ask Next step?|Go on|Close it' },
+    Codex: { file: 'fake-codex-asks-when-koloft-speaks', line: 'ask me' },
+    Antigravity: {
+      file: 'fake-agy-asks-when-koloft-speaks',
+      line: '/ask Next step?|Go on|Close it'
+    }
+  }
+  for (const { agent, remote, setUp } of EVERY_KIND_OF_RUN) {
+    test(`in ${agent ?? 'Claude'}${remote ? ' on a remote workspace' : ''}: a run left open that finished, that Koloft told to ask what comes next and that nobody answers goes to sleep with its question open and reads "Done — went to sleep" in History, its row and folder kept, and Run now starts the next run`, async ({
+      env
+    }) => {
+      test.setTimeout(remote ? 420_000 : 240_000)
+      setUp(env)
+      seedSettings(env, { hintsOff: true })
+      env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(LEFT_ALONE_BEFORE_KOLOFT_TELLS_IT_TO_ASK_MS)
+      env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+      env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(ASKING_TO_ASLEEP_MS)
+      const asks = ASKS_WHAT_COMES_NEXT_WHEN_KOLOFT_TELLS_IT_TO[agent ?? 'Claude']
+      const { app, page } = await launchLocalOrRemote(env, remote)
+      const wsName = remote ? REMOTE_WS_NAME : 'ws-a'
+      const root = remote ? remoteDir(env) : env.workspaces.a
+      const expectStates = (states: string[]): Promise<void> =>
+        expect.poll(() => histStates(page), { timeout: remote ? 180_000 : 90_000 }).toEqual(states)
+      try {
+        await waitBooted(page)
+        fs.writeFileSync(path.join(remote ? machineHome(env) : env.home, asks.file), asks.line)
+        if (remote) await addRemoteWorkspace(page, env)
+        await startSessionIn(page, 'ws-b', agent ? { method: 'Claude' } : {})
+
+        const dlg = await openCron(page, wsName)
+        await createJob(page, dlg, { agent, name: 'Nightly report', task: 'look around' })
+        await clickRunNow(page, 'Nightly report')
+        await expectStates(['Done — went to sleep'])
+
+        const rows = cronRows(page, wsName)
+        await expect(rows).toHaveCount(1)
+        await expect(rows).toHaveClass(/\bst-idle\b/)
+        await expect(rows.locator('.ws-tab-act')).toContainText('Asks:')
+        await page.waitForTimeout(ROOM_FOR_A_WRONG_WORKTREE_REMOVAL_MS)
+        const [slept] = await histLines(page)
+        expect(slept.folder).toBe('')
+        if (fs.existsSync(path.join(root, '.git'))) {
+          const wt = slept.wt.replace(' · ', '')
+          expect(wt).not.toBe('')
+          expect(fs.existsSync(runTree(root, wt))).toBe(true)
+        }
+
+        await clickRunNow(page, 'Nightly report')
+        await expectStates(['Done — went to sleep', 'Done — went to sleep'])
+        await expect(rows).toHaveCount(2)
+      } finally {
+        await quitAndClose(app)
+        if (remote) killFakeRemote(env)
+      }
+    })
+  }
+
   test('BB-M33 in Codex: with "Close it" on, a Codex run whose question goes unanswered past the time the TUI would let it go still asks you; once you pick an answer and its turn ends, it closes', async ({
     env
   }) => {
@@ -3469,28 +3543,30 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
 
   const A_TURN_THAT_OUTLASTS_A_RESTART_MS = 120_000
   const A_REOPENED_REMOTE_RUN_SHOWS_ITS_TURN_WITHIN_MS = 90_000
-  const AGENTS_THAT_RUN_ON_IN_TMUX: {
+  interface AgentThatRunsOnThere {
     agent: JobSpec['agent']
     name: string
     setUp: (env: E2EEnv) => void
+    turnLastsFile: string
     task: string
-    heard: (env: E2EEnv) => string
-  }[] = [
+    logsThere: (env: E2EEnv) => string
+    itsTurnsLastWords: string
+  }
+  const AGENTS_THAT_RUN_ON_IN_TMUX: AgentThatRunsOnThere[] = [
     {
       agent: undefined,
       name: 'Claude Code',
-      setUp: (env) => {
-        trustClaudeOnTheMachine(env)
-        fs.writeFileSync(
-          path.join(machineHome(env), 'fake-claude-busy-ms'),
-          String(A_TURN_THAT_OUTLASTS_A_RESTART_MS)
-        )
-      },
+      setUp: trustClaudeOnTheMachine,
+      turnLastsFile: 'fake-claude-busy-ms',
       task: '/busy',
-      heard: (env) => {
-        const peerLog = path.join(machineHome(env), 'fake-claude-peer.jsonl')
-        return fs.existsSync(peerLog) ? fs.readFileSync(peerLog, 'utf8') : ''
-      }
+      logsThere: (env) =>
+        [
+          path.join(machineHome(env), 'fake-claude-peer.jsonl'),
+          ...readCalls(env).map((call) => machineClaudeTranscript(env, call.sessionId))
+        ]
+          .map(readIfThere)
+          .join('\n'),
+      itsTurnsLastWords: 'Busy turn finished.'
     },
     {
       agent: 'Antigravity',
@@ -3498,13 +3574,10 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       setUp: (env) => {
         installAgy(env)
         installRemoteAgy(env)
-        fs.writeFileSync(
-          path.join(machineHome(env), 'fake-agy-delay'),
-          String(A_TURN_THAT_OUTLASTS_A_RESTART_MS)
-        )
       },
+      turnLastsFile: 'fake-agy-delay',
       task: 'write the nightly report',
-      heard: (env) => {
+      logsThere: (env) => {
         const gemini = path.join(machineHome(env), '.gemini')
         const brain = path.join(gemini, 'antigravity-cli', 'brain')
         return fs.existsSync(brain)
@@ -3513,10 +3586,13 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
               .map((id) => agyTranscriptOf(env, id, gemini))
               .join('\n')
           : ''
-      }
+      },
+      itsTurnsLastWords: 'Answer to: '
     }
   ]
-  for (const { agent, name, setUp, task, heard } of AGENTS_THAT_RUN_ON_IN_TMUX)
+  const turnsThereLast = (env: E2EEnv, turnLastsFile: string, ms: number): void =>
+    fs.writeFileSync(path.join(machineHome(env), turnLastsFile), String(ms))
+  for (const { agent, name, setUp, turnLastsFile, task, logsThere } of AGENTS_THAT_RUN_ON_IN_TMUX)
     test(`a "Close it" run in ${name} on the machine that Koloft quit on in the middle of its turn is not told to carry on when the relaunch reopens it, as ${name} ran on in tmux there, and it closes for good once that turn ends`, async ({
       env
     }) => {
@@ -3524,6 +3600,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       installFakeRemote(env)
       gitInit(remoteDir(env))
       setUp(env)
+      turnsThereLast(env, turnLastsFile, A_TURN_THAT_OUTLASTS_A_RESTART_MS)
       try {
         const first = await launchWithRemote(env)
         try {
@@ -3552,7 +3629,83 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           await expect
             .poll(async () => (await histLines(page))[0]?.state, { timeout: 300_000 })
             .toBe('Done — closed itself')
-          expect(heard(env)).not.toContain(TOLD_TO_CARRY_ON)
+          expect(logsThere(env)).not.toContain(TOLD_TO_CARRY_ON)
+        } finally {
+          await quitAndClose(app)
+        }
+      } finally {
+        killFakeRemote(env)
+      }
+    })
+
+  const A_TURN_THAT_ENDS_SOON_AFTER_THE_QUIT_MS = 45_000
+  const ENDS_WITHIN_ITS_TIME_PLUS_ROOM_MS = A_TURN_THAT_ENDS_SOON_AFTER_THE_QUIT_MS + 60_000
+  const A_REOPENED_REMOTE_RUN_CLOSES_ITSELF_WITHIN_MS =
+    A_REOPENED_REMOTE_RUN_SHOWS_ITS_TURN_WITHIN_MS + A_RUN_CLOSES_ITSELF_WITHIN_MS
+  const quitsKeepingWhatRuns = async (app: ElectronApplication, page: Page): Promise<void> => {
+    const pid = app.process().pid!
+    await page.evaluate(() => window.api.app.approveQuit(true)).catch(() => {})
+    await expect.poll(() => processAlive(pid), { timeout: 30_000 }).toBe(false)
+  }
+  const AGENTS_WHOSE_TURN_CAN_END_WHILE_KOLOFT_IS_CLOSED: AgentThatRunsOnThere[] = [
+    ...AGENTS_THAT_RUN_ON_IN_TMUX,
+    {
+      agent: 'Codex',
+      name: 'Codex',
+      setUp: installCodexOnFakeRemote,
+      turnLastsFile: 'fake-codex-busy-ms',
+      task: '/busy',
+      logsThere: (env) => readIfThere(path.join(machineHome(env), 'fake-codex-wire.jsonl')),
+      itsTurnsLastWords: 'Codex fixture answered: /busy'
+    }
+  ]
+  for (const {
+    agent,
+    name,
+    setUp,
+    turnLastsFile,
+    task,
+    logsThere,
+    itsTurnsLastWords
+  } of AGENTS_WHOSE_TURN_CAN_END_WHILE_KOLOFT_IS_CLOSED)
+    // ADR-0039
+    test(`a "Close it" run in ${name} on the machine whose turn ended there while Koloft was closed counts as done when Koloft opens again: it closes for good and is never told to carry on`, async ({
+      env
+    }) => {
+      test.setTimeout(480_000)
+      installFakeRemote(env)
+      gitInit(remoteDir(env))
+      setUp(env)
+      turnsThereLast(env, turnLastsFile, A_TURN_THAT_ENDS_SOON_AFTER_THE_QUIT_MS)
+      env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+      try {
+        const first = await launchWithRemote(env)
+        try {
+          await addRemoteWorkspace(first.page, env)
+          const dlg = await openCron(first.page, REMOTE_WS_NAME)
+          await createClosingJob(dlg, { agent, name: 'Remote report', task })
+          await clickRunNow(first.page, 'Remote report')
+          await expect(cronRows(first.page, REMOTE_WS_NAME)).toHaveClass(/\bst-working\b/, {
+            timeout: 120_000
+          })
+          await quitsKeepingWhatRuns(first.app, first.page)
+        } finally {
+          await quitAndClose(first.app)
+        }
+        expect(logsThere(env)).not.toContain(itsTurnsLastWords)
+        await expect
+          .poll(() => logsThere(env), { timeout: ENDS_WITHIN_ITS_TIME_PLUS_ROOM_MS })
+          .toContain(itsTurnsLastWords)
+
+        const { app, page } = await launchWithRemote(env)
+        try {
+          await openCron(page, REMOTE_WS_NAME)
+          await expect
+            .poll(async () => (await histLines(page))[0]?.state, {
+              timeout: A_REOPENED_REMOTE_RUN_CLOSES_ITSELF_WITHIN_MS
+            })
+            .toBe('Done — closed itself')
+          expect(logsThere(env)).not.toContain(TOLD_TO_CARRY_ON)
         } finally {
           await quitAndClose(app)
         }

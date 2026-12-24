@@ -53,6 +53,7 @@ export function stubBackend(
     turns: async () => [],
     turnsInOrder: async () => [],
     transcriptPlaces: () => undefined,
+    permissionAResumeKeeps: () => undefined,
     permissionClass: () => 'prompting' as const,
     ownerWordsItQuotes: () => null,
     accountItPicked: () => undefined,

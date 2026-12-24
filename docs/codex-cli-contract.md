@@ -2269,10 +2269,8 @@ turns, each turn's settings read from the rollout's `turn_context` (its keys as 
   shape, one run per build); the other two shapes behaved as the bullets above say. The
   cause, and the first build that does it, were not probed. A session tab resumes with
   the permission saved for it (below), so its `-c` names what the thread already has;
-  the butler resumes with the owner's current skip-permissions setting instead, so a
-  butler thread of this shape resumed after that setting turned on would come back
-  `on-request` / `danger-full-access` (**inferred, not checked**: that thread was not
-  built).
+  the butler follows the owner's current skip-permissions setting instead, so it starts
+  a new thread once that setting differs from the permission saved for its thread.
 - Explicit params on the request win: `thread/resume {threadId, approvalPolicy:
   "on-request", sandbox: "workspace-write"}` on the `never` / danger thread ran
   `on-request` / `workspace-write`, and the next bare resume restored *that* — a value
