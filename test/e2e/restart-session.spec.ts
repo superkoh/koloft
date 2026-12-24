@@ -2,7 +2,15 @@ import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose, runInTerminal, triggerRestart } from './helpers/app'
+import {
+  test,
+  expect,
+  everyDialogAndToastFromNowOn,
+  launchApp,
+  quitAndClose,
+  runInTerminal,
+  triggerRestart
+} from './helpers/app'
 import {
   agySessionCalls,
   E2E_CLAUDE_ACCOUNT,
@@ -57,6 +65,7 @@ import {
   turnOffItsOnlyAccountRestartAndSeeWhy,
   untilTheActiveTabsTranscriptIsWritten
 } from './helpers/restartNoAccount'
+import { EVERY_KIND_OF_TAB, aliveSessions } from './helpers/sessionKinds'
 import { WORKBENCH, showBrowse } from './helpers/workbench'
 import { barePath } from '../../src/shared/remoteKey'
 import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
@@ -71,6 +80,7 @@ const TITLE_SAMPLE_INTERVAL_MS = 150
 // PLATFORM§59
 const TASKPOLICY_FOUND_NO_PROGRAM_TOAST = 'exit code 66'
 const RESTART_COOLDOWN_OUTLASTED_MS = 1500
+const CLICKS_MANY_TIMES_WITHIN_ONE_RESTART_MS = 30
 
 function hasMalformedResume(calls: ClaudeCall[]): boolean {
   return calls.some((c) => {
@@ -736,6 +746,49 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
       )
       await expect(page.locator('.term-wrap:visible .xterm')).not.toContainText('fatal:')
     })
+
+    for (const kind of EVERY_KIND_OF_TAB.filter((k) => !k.remote))
+      test(`clicking the row of a ${kind.name} session started fresh, all the while it restarts, stays on its tab and starts one new agent, not two`, async ({
+        env
+      }) => {
+        test.setTimeout(180_000)
+        kind.install(env)
+        seedSettings(env, { hintsOff: true })
+        const { app, page } = await launch(env)
+        try {
+          await waitBooted(page)
+          await kind.start(page, env)
+          const sessionId = await untilTheActiveTabsTranscriptIsWritten(page)
+          const [{ tabId: oldTab }] = await aliveSessions(page)
+          const dialogsAndToasts = await everyDialogAndToastFromNowOn(page)
+
+          const clicking = await page.evaluate(
+            (every) =>
+              window.setInterval(
+                () => document.querySelector<HTMLElement>('.ws .ws-tab')?.click(),
+                every
+              ),
+            CLICKS_MANY_TIMES_WITHIN_ONE_RESTART_MS
+          )
+          await triggerRestart(app)
+          await expect
+            .poll(
+              async () => (await aliveSessions(page)).map((s) => [s.sessionId, s.tabId === oldTab]),
+              { timeout: 60_000 }
+            )
+            .toEqual([[sessionId, false]])
+          await page.evaluate((timer) => window.clearInterval(timer), clicking)
+          await page.waitForTimeout(SECOND_RESTART_WOULD_LAND_WITHIN_MS)
+
+          expect(kind.launches(env)).toHaveLength(2)
+          expect(await aliveSessions(page)).toHaveLength(1)
+          await expect(wsRows(page, kind.ws)).toHaveClass(/\bactive\b/)
+          await expect(centerTerm(page)).toBeVisible()
+          expect(await dialogsAndToasts()).toEqual([])
+        } finally {
+          await quitAndClose(app)
+        }
+      })
 
     test('T11: restarting one session leaves a sibling session untouched', async ({
       app,
