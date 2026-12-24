@@ -107,6 +107,15 @@ const noteLastTurnInterrupted = (id, interrupted) =>
   changeQueue(id, (queue) => {
     queue.lastTurnInterrupted = interrupted
   })
+// CODEX§11
+const approverFile = (id) => path.join(sessions, id + '.approver')
+const rememberApprover = (id, approver) => fs.writeFileSync(approverFile(id), approver)
+const approverOf = (id) =>
+  fs.existsSync(approverFile(id)) ? fs.readFileSync(approverFile(id), 'utf8') : 'user'
+const approverOfNewThreads = () =>
+  argv.map((arg) => /^approvals_reviewer="(\w+)"$/.exec(arg)?.[1]).find(Boolean) ??
+  topLevelStringInConfig('approvals_reviewer') ??
+  'user'
 const turnsSeenHere = (thread) =>
   fs.existsSync(path.join(threadsThisHomeLoaded, thread.id)) ? thread.turns : []
 const savedThreads = () =>
@@ -141,6 +150,7 @@ const newThread = (cwd, predecessor) => {
     createdAt: now,
     updatedAt: now,
     cliVersion: MY_VERSION,
+    forkedFromId: predecessor?.id ?? null,
     model: 'gpt-5.5',
     modelProvider: 'openai',
     source: 'cli',
@@ -542,6 +552,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     const startTurn = (thread, text, clientId, started) => {
       persistTurn(thread, text)
       noteLastTurnInterrupted(thread.id, false)
+      const approverOfThisTurn = approverOf(thread.id)
       const turn = { id: crypto.randomUUID(), status: 'inProgress', items: [], error: null }
       activeTurn = turn
       threadsWorkingHere.add(thread.id)
@@ -737,6 +748,13 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         })
         return
       }
+      const risky = /^approve and run (.+)$/s.exec(text)?.[1]
+      const runIt = () => runTool('sh', risky ?? 'echo approved', () => complete(thread, turn))
+      // CODEX§11
+      if (text.includes('approve') && approverOfThisTurn === 'auto_review') {
+        runIt()
+        return
+      }
       if (text.includes('approve both')) {
         const asked = [
           ['first', 'echo first'],
@@ -759,7 +777,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           })
       } else if (text.includes('approve')) {
         const askNow = () => {
-          pendingApproval = { id: 'approval-' + turn.id, thread, turn }
+          pendingApproval = { id: 'approval-' + turn.id, thread, turn, onYes: risky && runIt }
           status(thread, { type: 'active', activeFlags: ['waitingOnApproval'] })
           emit({
             id: pendingApproval.id,
@@ -768,7 +786,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
               threadId: thread.id,
               turnId: turn.id,
               itemId: 'command-1',
-              command: 'echo approved',
+              command: risky ?? 'echo approved',
               cwd: thread.cwd
             }
           })
@@ -937,12 +955,13 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         pendingApproval &&
         (id === pendingApproval.id || pendingApproval.ids?.includes(id))
       ) {
-        const { thread, turn, asked } = pendingApproval
+        const { thread, turn, asked, onYes } = pendingApproval
         pendingApproval = undefined
         if (asked) questionAnswered(thread, asked, frame.result?.answers ?? {})
         status(thread, { type: 'active', activeFlags: [] })
         // CODEX§3
         if (frame.result?.decision === 'cancel') interrupt(thread, turn)
+        else if (onYes && frame.result?.decision === 'accept') onYes()
         else complete(thread, turn)
         return
       }
@@ -1022,6 +1041,12 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         if (method === 'thread/resume' && !threadsWorkingHere.has(active.id))
           active.status = { type: 'idle' }
         if (p.cwd) active.cwd = p.cwd
+        // CODEX§11
+        if (method !== 'thread/resume')
+          rememberApprover(
+            active.id,
+            p.approvalsReviewer ?? (previous ? approverOf(previous.id) : approverOfNewThreads())
+          )
         if (method === 'thread/fork' && previous.path)
           persistTurn(active, previous.preview || 'Forked session')
         save(active)
@@ -1035,6 +1060,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
               modelProvider: 'openai',
               cwd: opened.cwd,
               approvalPolicy: 'on-request',
+              approvalsReviewer: approverOf(opened.id),
               sandbox: { type: 'workspaceWrite' },
               reasoningEffort: 'medium'
             })
@@ -1044,6 +1070,16 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           },
           Number(read('fake-codex-delay', '0')) || 0
         )
+        return
+      }
+      // CODEX§11
+      if (method === 'thread/settings/update') {
+        if (!live.has(p.threadId)) {
+          error(id, 'Thread not found')
+          return
+        }
+        if (p.approvalsReviewer) rememberApprover(p.threadId, p.approvalsReviewer)
+        result(id, {})
         return
       }
       if (method === 'thread/unsubscribe') {
@@ -1660,6 +1696,20 @@ async function startTui() {
     if (thread) await send('thread/unsubscribe', { threadId: thread.id }).catch(() => {})
     ws.close()
   }
+  // CODEX§11
+  let picksAnApprover = false
+  const APPROVER_ROWS = [
+    { label: 'Ask for approval', approvalsReviewer: 'user' },
+    { label: 'Approve for me', approvalsReviewer: 'auto_review' }
+  ]
+  const pickApprover = async (key) => {
+    const row = APPROVER_ROWS[Number(key) - 1]
+    if (!row) return
+    picksAnApprover = false
+    const { label, approvalsReviewer } = row
+    await send('thread/settings/update', { threadId: thread.id, approvalsReviewer })
+    process.stdout.write(`\r\nPermissions set: ${label}\r\n> `)
+  }
   // CODEX§21
   let statusReport
   const drawStatusReport = () => {
@@ -1703,7 +1753,11 @@ async function startTui() {
       )
       approval = laterApprovals.shift()
     } else if (text === '/exit' || text === '/quit') await exit()
-    else if (text === '/drop') ws.terminate()
+    else if (text === '/permissions') {
+      picksAnApprover = true
+      const rows = APPROVER_ROWS.map(({ label }, i) => `  ${i + 1}. ${label}`)
+      process.stdout.write(rows.join('\r\n') + '\r\n')
+    } else if (text === '/drop') ws.terminate()
     else if (text === '/new' || text === '/clear') await open('thread/start', { cwd })
     // CODEX§21
     else if (text === '/compact') await send('thread/compact/start', { threadId: thread.id })
@@ -1914,6 +1968,7 @@ async function startTui() {
           return reconnect()
         }
         if (statusReport) return pressInStatusReport(part)
+        if (picksAnApprover) return void pickApprover(part)
         if (part === '\u001b') return pressEsc()
         for (const ch of part) {
           // CODEX§26
