@@ -22,6 +22,7 @@ import { unreadHere, unreadOnMachine } from '../../../../src/agents/claude/main/
 import type { ModeClass } from '../../../../src/core/agent/sessionBackends'
 import {
   claudeBackendIn,
+  filesUnder,
   MACHINE,
   machineIn,
   ON_THE_MACHINE,
@@ -32,12 +33,17 @@ import {
 import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
 
 const SID = '3c4ac765-c402-4d6d-88ac-dca81e2a35f1'
-const NINE = Date.parse('2026-12-23T09:00:00.000Z')
+const A_DAY_MS = 86_400_000
+const NINE = new Date(Date.now() + A_DAY_MS).setUTCHours(9, 0, 0, 0)
 const minutesPastNine = (minutes: number): number => NINE + minutes * 60_000
 
 const contentOf = (line: string): string => JSON.parse(line).message.content
 const message = (id: string, said: string, mode: ModeClass = 'prompting'): string =>
   contentOf(crossSessionLine(mode, said, id))
+
+const LEADS_SOCKET = '/tmp/cc-socks/4242.sock'
+const sentByClaude = (said: string, { hopChain = false } = {}): string =>
+  `<cross-session-message from="uds:${LEADS_SOCKET}"${hopChain ? ' hop-chain="3fa9c1e2"' : ''} from-name="Lead" from-mode="bypass">\n${said}\n</cross-session-message>`
 
 const queue = (operation: string, minute: number, more: object = {}): object => ({
   type: 'queue-operation',
@@ -84,11 +90,11 @@ const turnEnds = { type: 'system', subtype: 'turn_duration', durationMs: 1200 }
 const projects = path.join(home, '.claude', 'projects')
 const registry = path.join(home, '.claude', 'sessions')
 
-function writeTranscript(records: object[]): void {
+function writeTranscript(records: object[], sessionId = SID): void {
   const folder = path.join(projects, '-work-repo')
   fs.mkdirSync(folder, { recursive: true })
   fs.writeFileSync(
-    path.join(folder, `${SID}.jsonl`),
+    path.join(folder, `${sessionId}.jsonl`),
     records.map((r) => `${JSON.stringify(r)}\n`).join('')
   )
 }
@@ -155,6 +161,21 @@ describe.each([
       arrives(third, 4)
     ]
     expect(await unreadOnceOpenedAt(10, transcript)).toEqual([third])
+  })
+
+  it('is also what another Claude session sent it, but nothing of that it read, an answer that carries its hop-chain only until it is read included', async () => {
+    const transcript = [
+      arrives(sentByClaude('run the tests'), 1),
+      ...readMidTurn(sentByClaude('run the tests'), 2),
+      arrives(sentByClaude('they pass', { hopChain: true }), 3),
+      ...readAsATurn(sentByClaude('they pass'), 3),
+      arrives(sentByClaude('then merge it', { hopChain: true }), 4),
+      arrives(first, 5)
+    ]
+    expect(await unreadOnceOpenedAt(10, transcript)).toEqual([
+      expect.stringContaining('then merge it'),
+      first
+    ])
   })
 
   it('is no line the owner typed, one that quotes a message included, and nothing taken back out of the queue', async () => {
@@ -236,6 +257,19 @@ describe.each([
     }
   )
 
+  it('is nothing the new conversation took when the same words, sent by another Claude session, waited before the /clear and again behind it', async () => {
+    const sameWords = sentByClaude('run the tests')
+    const transcript = [
+      typed('run the build', 0),
+      arrives(sameWords, 1),
+      arrives('/clear', 2),
+      arrives(sameWords, 3),
+      queue('dequeue', 4),
+      turnEnds
+    ]
+    expect(await unreadOnceOpenedAt(10, transcript)).toEqual([])
+  })
+
   it('is what waited behind a line that only starts like one of those', async () => {
     const transcript = [
       typed('run the build', 0),
@@ -313,10 +347,10 @@ const processStart = (pid: number): string =>
     encoding: 'utf8'
   }).trim()
 
-function aClaudeRunsIt(pid: number, startedAt: number): void {
+function aClaudeRunsIt(pid: number, startedAt: number, sessionId = SID): void {
   fs.writeFileSync(
     path.join(registry, `${pid}.json`),
-    JSON.stringify({ pid, sessionId: SID, procStart: processStart(pid), startedAt })
+    JSON.stringify({ pid, sessionId, procStart: processStart(pid), startedAt })
   )
 }
 
@@ -704,4 +738,432 @@ describe('a conversation with messages nobody read, open again in a tab', () => 
     await cannotRead.handedAllOver()
     expect(cannotRead.errors).toHaveLength(1)
   })
+})
+
+const LEAD = '1425a153-9a1b-45b1-a727-b05f5a9c490e'
+const LEADS_TAB = 'pty-lead'
+const ANOTHER_SENDER = '9b7f2a3e-0c4d-4e8f-a1b2-c3d4e5f60718'
+const DOCS_TAB = 'pty-docs'
+const ANOTHER_MACHINE = 'gpubox'
+const HOOK_RUNS_AFTER_THE_SEND_MS = 1_000
+const A_READ_TRANSCRIPT_IS_ACTED_ON_WITHIN_MS = 500
+
+interface OpenTab {
+  sessionId: string
+  title: string
+  host?: string
+}
+interface KoloftSetup {
+  userData?: string
+  noLongerKept?: string[]
+  takesKoloftsWords?: () => Promise<boolean>
+  readsAMachineAfter?: Promise<void>
+  koloftsOwn?: string[]
+}
+
+function aKoloft({
+  userData = tempFolderGoneAfterTheTest('koloft-unread-data-'),
+  noLongerKept = [],
+  takesKoloftsWords = async () => true,
+  readsAMachineAfter,
+  koloftsOwn = []
+}: KoloftSetup = {}) {
+  const hooks = tempFolderGoneAfterTheTest('koloft-unread-hooks-')
+  const tabs = new Map<string, OpenTab>()
+  const told: { sessionId: string; words: string }[] = []
+  const tried: string[] = []
+  const errors: string[] = []
+  const written: string[] = []
+  const lost: string[] = []
+  let binds = 0
+  let prompts = 0
+  let readsOfAMachine = 0
+  const { pty, started } = recordingPty('pty-koloft-opened')
+  const procStart = processStart(process.pid)
+  const claudesOnAMachine = (startedAt: number): string =>
+    `${JSON.stringify({ sessionId: SID, procStart, startedAt })}\0${procStart}\0`
+  const backend = claudeBackendIn(
+    { home, repo: home, regDir: hooks, userData, controlDir: hooks } as World,
+    {
+      ...(pty as object),
+      get: (tabId: string) => (tabs.has(tabId) ? { alive: true, cwd: home } : undefined),
+      pidOf: () => process.pid,
+      koloftReached: () => {}
+    },
+    {
+      machine: {
+        run: async (cmd, opts) => {
+          readsOfAMachine++
+          await readsAMachineAfter
+          return runsOnTheMachine(cmd, opts)
+        },
+        alive: () => new Set([LEAD])
+      },
+      store: {
+        isMember: (sessionId: string) => !noLongerKept.includes(sessionId),
+        workspaceOf: () => undefined,
+        isListedWorkspace: () => false,
+        findRow: () => undefined,
+        launchStarted: () => {},
+        onSessionStart: () => {},
+        onSessionBound: () => {},
+        dropOwnership: () => {}
+      } as unknown as ReturnType<ClaudeBackendDeps['store']>,
+      tracker: {
+        infoOf: (tabId: string) => tabs.get(tabId),
+        aliveTabFor: (sessionId: string) =>
+          [...tabs].find(([, tab]) => tab.sessionId === sessionId)?.[0],
+        remoteOf: (tabId: string) => {
+          const { host, sessionId } = tabs.get(tabId) ?? {}
+          return host ? { host, projectsRoot: projects, tmuxName: `k-${sessionId}` } : undefined
+        },
+        bindSession: (tabId: string, _transcript: string, sessionId: string) => {
+          tabs.get(tabId)!.sessionId = sessionId
+          binds++
+        },
+        itRanWithoutKoloft: () => {},
+        setRemoteTmuxName: () => {},
+        theTurnOpenAtTheCatchUpGoesOn: () => {}
+      } as unknown as Partial<ClaudeBackendDeps['tracker']>,
+      events: (_tab, event) => void (event.type === 'prompt' && prompts++),
+      error: (said) => void errors.push(said),
+      tellFromKoloft: async (tabId, words) => {
+        const { sessionId } = tabs.get(tabId)!
+        tried.push(sessionId)
+        const taken = await takesKoloftsWords()
+        if (taken) told.push({ sessionId, words })
+        return taken
+      },
+      isKoloftsOwnSession: (sessionId) => koloftsOwn.includes(sessionId),
+      liveRegistryOn: async () => claudesOnAMachine(minutesPastNine(10)),
+      messages: {
+        sessionOfTab: (tabId: string) => tabs.get(tabId),
+        whenMessagingSocket: async () => socketOf(process.pid),
+        whenMessagingSocketOnMachine: async () => socketOf(process.pid),
+        writeLineInTurn: async (_receiver: string, line: string) =>
+          void written.push(contentOf(line)),
+        noteKoloftSent: async () => {},
+        handedOverAgain: () => {},
+        mayNotHaveArrived: (_tab: string, said: string) => void lost.push(said)
+      } as unknown as ClaudeBackendDeps['messages']
+    }
+  )
+  backend.watchLocalHooks(hooks)
+
+  const opens = async (
+    tabId: string,
+    sessionId: string,
+    { source = 'resume', host }: { source?: string; host?: string } = {}
+  ): Promise<void> => {
+    tabs.set(tabId, tabs.get(tabId) ?? { sessionId: '', title: 'Docs', host })
+    const before = binds
+    fs.writeFileSync(
+      path.join(hooks, `${tabId}.json`),
+      JSON.stringify({ tabId, sessionId, event: 'start', source, cwd: home })
+    )
+    await vi.waitFor(() => expect(binds).toBeGreaterThan(before), { timeout: 5000 })
+  }
+  const sends = async (tabId: string, times: number[]): Promise<void> => {
+    const { sessionId } = tabs.get(tabId)!
+    const line = (report: object): string => `${JSON.stringify({ tabId, sessionId, ...report })}\n`
+    const reports = times.map((time) => ({
+      event: 'sent',
+      toSession: SID,
+      fromSocket: LEADS_SOCKET,
+      at: Math.floor((time + HOOK_RUNS_AFTER_THE_SEND_MS) / 1000)
+    }))
+    const before = prompts
+    fs.appendFileSync(
+      path.join(hooks, `${tabId}.status.jsonl`),
+      [...reports, { event: 'prompt' }].map(line).join('')
+    )
+    await vi.waitFor(() => expect(prompts).toBeGreaterThan(before), { timeout: 20_000 })
+  }
+  return {
+    told,
+    tried,
+    errors,
+    written,
+    lost,
+    started,
+    opens,
+    readsOfAMachine: () => readsOfAMachine,
+    attachesTo: async (tabId: string, sessionId: string): Promise<void> => {
+      tabs.set(tabId, { sessionId: '', title: 'Lead', host: MACHINE })
+      expect(
+        await backend.create({
+          kind: 'claude',
+          cwd: ON_THE_MACHINE,
+          tabId,
+          resumeSessionId: sessionId
+        })
+      ).toMatchObject({ ok: true })
+    },
+    opensTheDocs: async (tabId = DOCS_TAB, sessionId = SID, host?: string): Promise<void> => {
+      await opens(tabId, sessionId, { host })
+      await vi.waitFor(
+        async () =>
+          expect(await backend.mightNotTakeAMessageNow(tabId, async () => true)).toBe(false),
+        { timeout: 5000 }
+      )
+    },
+    sends,
+    writesToItsLog: (tabId: string): Promise<void> => sends(tabId, []),
+    closes: (tabId: string): void => {
+      backend.onPtyExit(tabId, false)
+      tabs.delete(tabId)
+    },
+    takesBack: async (tabId: string, sessionId: string): Promise<void> => {
+      tabs.set(tabId, { sessionId: '', title: 'Lead' })
+      await backend.takeBack({ tabId, facts: { sessionId }, logBytesWhenKoloftLeft: 0 })
+    }
+  }
+}
+
+// ADR-0028 CC§13
+describe('a message another Claude session sent that nobody read, once the conversation it went to is open again', () => {
+  const NEWS = 'the build is green, so write the changelog'
+  const runsAgainSince = (minute: number, pid = process.pid, sessionId = SID): void =>
+    aClaudeRunsIt(pid, minutesPastNine(minute), sessionId)
+  const isAbout = (...words: string[]): string =>
+    expect.stringMatching(new RegExp(['', ...words].join('[\\s\\S]*')))
+
+  it('is told to the session that sent it, in one go with the others it sent, two of the same millisecond included, naming the session they went to and how each starts, with no emoji cut in half, while only what Koloft itself wrote is handed over', async () => {
+    const fromKoloft = message('koloft-s1-1', '(From the session "Lead", id lead:) check the docs')
+    const long = `then the release notes ${'🙂'.repeat(400)} at the very end`
+    writeTranscript([
+      arrives(sentByClaude(NEWS), 1),
+      arrives(fromKoloft, 2),
+      arrives(sentByClaude(long), 3),
+      arrives(sentByClaude('and tag it'), 3)
+    ])
+    runsAgainSince(10)
+    const koloft = aKoloft()
+    await koloft.opens(LEADS_TAB, LEAD, { source: 'startup' })
+    await koloft.sends(LEADS_TAB, [minutesPastNine(1), minutesPastNine(3)])
+    await koloft.opensTheDocs()
+    expect(koloft.told).toEqual([
+      {
+        sessionId: LEAD,
+        words: isAbout('never read', '"Docs"', NEWS, 'then the release notes', 'and tag it')
+      }
+    ])
+    expect(koloft.told[0].words).not.toContain('at the very end')
+    expect(Buffer.from(koloft.told[0].words).toString()).toBe(koloft.told[0].words)
+    expect(koloft.written).toEqual([fromKoloft])
+    expect([koloft.lost, koloft.errors]).toEqual([[], []])
+  })
+
+  it('is told about once, though the conversation is stopped and opened once more, open in two tabs, copied by a fork or opened by a restarted Koloft, while one that waited since is told about too', async () => {
+    const waited = [arrives(sentByClaude(NEWS), 1)]
+    writeTranscript(waited)
+    runsAgainSince(10)
+    const userData = tempFolderGoneAfterTheTest('koloft-unread-data-')
+    const koloft = aKoloft({ userData })
+    await koloft.opens(LEADS_TAB, LEAD, { source: 'startup' })
+    await koloft.sends(LEADS_TAB, [minutesPastNine(1), minutesPastNine(20)])
+    await koloft.opensTheDocs()
+    await koloft.opensTheDocs('pty-docs-too')
+    const fork = 'e5b1c2d3-7a8b-4c9d-8e0f-112233445566'
+    writeTranscript(waited, fork)
+    runsAgainSince(12, process.ppid, fork)
+    await koloft.opensTheDocs('pty-fork', fork)
+    koloft.closes(DOCS_TAB)
+    runsAgainSince(15)
+    await koloft.opensTheDocs()
+    expect(koloft.told).toEqual([{ sessionId: LEAD, words: isAbout(NEWS) }])
+
+    writeTranscript([...waited, arrives(sentByClaude('and tag it'), 20)])
+    runsAgainSince(30)
+    const restarted = aKoloft({ userData })
+    await restarted.opens(LEADS_TAB, LEAD)
+    await restarted.opensTheDocs()
+    expect(restarted.told).toEqual([{ sessionId: LEAD, words: isAbout('and tag it') }])
+    expect(restarted.told[0].words).not.toContain(NEWS)
+    expect([...koloft.errors, ...restarted.errors]).toEqual([])
+  })
+
+  it.each([
+    { how: 'it is next opened', host: undefined },
+    {
+      how: 'Koloft attached again to its claude, which ran on on another machine, and read its log',
+      host: MACHINE
+    }
+  ])(
+    'waits for a sender that is closed: Koloft opens nothing and tells it once $how, though Koloft restarted in between',
+    async ({ host }) => {
+      writeTranscript([arrives(sentByClaude(NEWS), 1)])
+      runsAgainSince(10)
+      const userData = tempFolderGoneAfterTheTest('koloft-unread-data-')
+      const koloft = aKoloft({ userData })
+      await koloft.opens(LEADS_TAB, LEAD, { source: 'startup', host })
+      await koloft.sends(LEADS_TAB, [minutesPastNine(1)])
+      koloft.closes(LEADS_TAB)
+      await koloft.opensTheDocs(DOCS_TAB, SID, host)
+      expect([koloft.tried, koloft.errors, koloft.started]).toEqual([[], [], []])
+
+      const restarted = aKoloft({ userData })
+      await restarted.opens('pty-another', ANOTHER_SENDER)
+      expect(restarted.told).toEqual([])
+      if (host) {
+        await restarted.attachesTo(LEADS_TAB, LEAD)
+        expect(restarted.tried).toEqual([])
+        await restarted.writesToItsLog(LEADS_TAB)
+      } else await restarted.opens(LEADS_TAB, LEAD)
+      await restarted.opens(LEADS_TAB, LEAD)
+      expect(restarted.told).toEqual([{ sessionId: LEAD, words: isAbout(NEWS) }])
+    }
+  )
+
+  it.each([
+    {
+      when: 'did not get into its sender',
+      takesKoloftsWords: async () => false,
+      triesAgain: true
+    },
+    {
+      when: 'were still on their way when Koloft quit, and are not sent twice meanwhile',
+      takesKoloftsWords: () => new Promise<boolean>(() => {}),
+      triesAgain: false
+    }
+  ])(
+    'stays owed when the words $when: its sender is told once a restarted Koloft took its tab back and read its log, and never again',
+    async ({ takesKoloftsWords, triesAgain }) => {
+      writeTranscript([arrives(sentByClaude(NEWS), 1)])
+      runsAgainSince(10)
+      const userData = tempFolderGoneAfterTheTest('koloft-unread-data-')
+      const koloft = aKoloft({ userData, takesKoloftsWords })
+      await koloft.opens(LEADS_TAB, LEAD, { source: 'startup' })
+      await koloft.sends(LEADS_TAB, [minutesPastNine(1)])
+      await koloft.opensTheDocs()
+      await koloft.opens(LEADS_TAB, LEAD, { source: 'startup' })
+      await koloft.sends(LEADS_TAB, [minutesPastNine(8)])
+      expect(koloft.tried[0]).toBe(LEAD)
+      expect(koloft.tried.length > 1).toBe(triesAgain)
+
+      const restarted = aKoloft({ userData })
+      await restarted.takesBack(LEADS_TAB, LEAD)
+      expect(restarted.tried).toEqual([])
+      await restarted.writesToItsLog(LEADS_TAB)
+      expect(restarted.told).toEqual([{ sessionId: LEAD, words: isAbout(NEWS) }])
+      const restartedAgain = aKoloft({ userData })
+      await restartedAgain.takesBack(LEADS_TAB, LEAD)
+      await restartedAgain.writesToItsLog(LEADS_TAB)
+      expect(restartedAgain.tried).toEqual([])
+    }
+  )
+
+  const thenAndAMinuteLater = [minutesPastNine(1), minutesPastNine(2)]
+  type Koloft = ReturnType<typeof aKoloft>
+  it.each<{ when: string; setup?: KoloftSetup; before: (koloft: Koloft) => Promise<void> }>([
+    {
+      when: 'nobody was ever noted sending anything',
+      before: async () => {}
+    },
+    {
+      when: 'two conversations of one claude both sent something then',
+      before: async (koloft) => {
+        await koloft.sends(LEADS_TAB, thenAndAMinuteLater)
+        await koloft.opens(LEADS_TAB, ANOTHER_SENDER, { source: 'clear' })
+        await koloft.sends(LEADS_TAB, thenAndAMinuteLater)
+      }
+    },
+    {
+      when: 'Koloft no longer keeps the conversation that sent it',
+      setup: { noLongerKept: [LEAD] },
+      before: async (koloft) => {
+        await koloft.sends(LEADS_TAB, thenAndAMinuteLater)
+        koloft.closes(LEADS_TAB)
+      }
+    },
+    {
+      when: 'the butler sent it, which Koloft tells nothing this way',
+      setup: { koloftsOwn: [LEAD] },
+      before: (koloft) => koloft.sends(LEADS_TAB, thenAndAMinuteLater)
+    }
+  ])('is told to no session but once to the owner, when $when', async ({ setup, before }) => {
+    writeTranscript([arrives(sentByClaude(NEWS), 1), arrives(sentByClaude('and tag it'), 2)])
+    runsAgainSince(10)
+    const koloft = aKoloft(setup)
+    await koloft.opens(LEADS_TAB, LEAD, { source: 'startup' })
+    await before(koloft)
+    await koloft.opensTheDocs()
+    runsAgainSince(20)
+    await koloft.opensTheDocs()
+    expect(koloft.tried).toEqual([])
+    expect(koloft.errors).toEqual([isAbout('"Docs"', '"Lead"')])
+  })
+
+  it('brings no notice to anyone when it came before Koloft first noted what sessions send, as after an update', async () => {
+    const beforeTheUpdate = (Date.now() - A_DAY_MS - NINE) / 60_000
+    writeTranscript([arrives(sentByClaude(NEWS), beforeTheUpdate)])
+    runsAgainSince(10)
+    const koloft = aKoloft()
+    await koloft.opens(LEADS_TAB, LEAD, { source: 'startup' })
+    await koloft.opensTheDocs()
+    await koloft.sends(LEADS_TAB, [minutesPastNine(15)])
+    runsAgainSince(20)
+    await koloft.opensTheDocs()
+    expect([koloft.tried, koloft.errors]).toEqual([[], []])
+  })
+
+  it('is told to nobody while the tab it went to was closed before Koloft had read what waited there, only once that is open again', async () => {
+    writeTranscript([arrives(sentByClaude(NEWS), 1)])
+    let read!: () => void
+    const readsAMachineAfter = new Promise<void>((now) => (read = now))
+    const koloft = aKoloft({ readsAMachineAfter })
+    await koloft.opens(LEADS_TAB, LEAD, { source: 'startup', host: MACHINE })
+    await koloft.sends(LEADS_TAB, [minutesPastNine(1)])
+    await koloft.opens(DOCS_TAB, SID, { host: MACHINE })
+    await vi.waitFor(() => expect(koloft.readsOfAMachine()).toBe(1))
+    koloft.closes(DOCS_TAB)
+    read()
+    await new Promise((settled) => setTimeout(settled, A_READ_TRANSCRIPT_IS_ACTED_ON_WITHIN_MS))
+    expect([koloft.tried, koloft.errors]).toEqual([[], []])
+    await koloft.opensTheDocs(DOCS_TAB, SID, MACHINE)
+    expect(koloft.told).toEqual([{ sessionId: LEAD, words: isAbout(NEWS) }])
+  })
+
+  it('is told on another machine to the session that sent it there, not to one whose messages name the same socket on a different machine', async () => {
+    writeTranscript([arrives(sentByClaude(NEWS), 1)])
+    const koloft = aKoloft()
+    await koloft.opens('pty-there', ANOTHER_SENDER, { source: 'startup', host: MACHINE })
+    await koloft.sends('pty-there', [minutesPastNine(1)])
+    await koloft.opens(LEADS_TAB, LEAD, { source: 'startup', host: ANOTHER_MACHINE })
+    await koloft.sends(LEADS_TAB, [minutesPastNine(1)])
+    await koloft.opensTheDocs(DOCS_TAB, SID, ANOTHER_MACHINE)
+    expect(koloft.told).toEqual([{ sessionId: LEAD, words: isAbout(NEWS) }])
+    expect(koloft.errors).toEqual([])
+  })
+
+  it('stays owed to a closed sender through thousands of later sends, and the newest of those still finds its own sender though an old log is read again, while what Koloft keeps about sends stops growing', async () => {
+    const SENDS = 1500
+    const aMinuteApart = (from: number): number[] =>
+      Array.from({ length: SENDS }, (_, i) => minutesPastNine(from + i))
+    const userData = tempFolderGoneAfterTheTest('koloft-unread-data-')
+    const bytesKept = (): number => Buffer.byteLength(filesUnder(userData))
+    writeTranscript([arrives(sentByClaude(NEWS), 1)])
+    runsAgainSince(2)
+    const koloft = aKoloft({ userData })
+    await koloft.opens('pty-another', ANOTHER_SENDER, { source: 'startup' })
+    await koloft.sends('pty-another', [minutesPastNine(1)])
+    koloft.closes('pty-another')
+    await koloft.opensTheDocs()
+    await koloft.opens(LEADS_TAB, LEAD, { source: 'startup' })
+    await koloft.sends(LEADS_TAB, aMinuteApart(10))
+    const keptAfterTheFirst = bytesKept()
+    await koloft.sends(LEADS_TAB, aMinuteApart(10 + SENDS))
+    await koloft.sends(LEADS_TAB, aMinuteApart(10))
+    expect(bytesKept()).toBeLessThan(keptAfterTheFirst * 1.1)
+
+    const theLast = 10 + 2 * SENDS - 1
+    writeTranscript([arrives(sentByClaude('and tag it'), theLast)])
+    runsAgainSince(theLast + 1)
+    await koloft.opensTheDocs()
+    await koloft.opens('pty-another', ANOTHER_SENDER, { source: 'startup' })
+    expect(koloft.told).toEqual([
+      { sessionId: LEAD, words: isAbout('and tag it') },
+      { sessionId: ANOTHER_SENDER, words: isAbout(NEWS) }
+    ])
+  }, 60_000)
 })

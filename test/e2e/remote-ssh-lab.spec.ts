@@ -45,6 +45,8 @@ import { startFakeDiscord, type FakePost, type FakeThread } from './helpers/fake
 import {
   codexCalls,
   everythingTheStandInModelGot,
+  makeTheOldConversations,
+  oldConversationsGoBackToThePerson,
   outsideTheSandbox,
   whatAWriteOutsideTheSandboxMeets,
   writesOnlyAfterThePersonSaysYes,
@@ -110,6 +112,7 @@ import {
   NEEDS_LINUX_CLAUDE,
   NEEDS_LINUX_CLAUDE_BINARY,
   PLAYWRIGHT_MCP_THE_OWNER_ADDED,
+  codexConversationOnTarget,
   dockerAvailable,
   FAKE_RESPONSES_PORT,
   fakeClaudeOnTheNoNodeMachineNeedsNoNodeAsTheRealOne,
@@ -3511,6 +3514,73 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           STAND_IN_MODEL_CONFIG.replace(NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE, '')
         )
         writeOnTarget(lab, 'proj/.codex/config.toml', autoReview)
+      },
+      { targetCanMakeASandbox: true }
+    )
+  })
+
+  // ADR-0065 CODEX§11
+  test('E-SSH-67: a REAL Codex conversation on a machine that a model the person never picked approves in, made there outside Koloft in a trusted project whose file says auto_review (a stand-in model that also plays the reviewer and always says yes, a made-up API key, no real account), asks the person once resumed and writes its file only after the yes; “Approve for me” picked there in /permissions stays after its tab closed and was opened again, so the file is written with nobody asked; a /fork of another such one asks too; and one that always asked still asks, with nobody else ever approving in it (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(
+      !fs.existsSync(REAL_CODEX),
+      'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
+    )
+    test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 600_000)
+    const { accountSays } = useRealCodexOnAMadeUpKey(env)
+    accountSays(IN_THE_SANDBOX_CODEX_STARTS_IN)
+    seedSettings(env, { skipPermissions: false })
+    const turns = '/home/kuser/stand-in-model.jsonl'
+    const file = 'written-outside-the-project.txt'
+    const command = outsideTheSandbox(`touch /home/kuser/${file}`)
+    await withLab(
+      env,
+      async ({ app, page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+        const write: WriteOutsideTheSandbox = {
+          messagesLog: () =>
+            runOnTarget(lab, 'kuser', `cat ${turns}.messages.jsonl 2>/dev/null || true`),
+          fileIsThere: () => runOnTarget(lab, 'kuser', 'ls -A').split('\n').includes(file),
+          removeTheFile: () => void runOnTarget(lab, 'kuser', `rm -f ${file}`)
+        }
+        const theModelWritesOnceAfter = async (commandsRunBefore: number): Promise<void> => {
+          runOnTarget(
+            lab,
+            'kuser',
+            'pkill -f "[f]ake-responses.js"; while pgrep -f "[f]ake-responses.js"; do sleep 0.1; done'
+          )
+          startFakeResponsesOnTarget(
+            lab,
+            command,
+            turns,
+            Array<string>(commandsRunBefore).fill(command)
+          )
+        }
+
+        await newSessionInWith(page, 'kt-key', 'Codex')
+        const tabThatInstallsCodexThere = await tabOpenedBesides(page, [])
+        await threadOnceTheRealCodexTabIsBound(page, tabThatInstallsCodexThere)
+        makeTheOldConversations((old) => codexConversationOnTarget(lab, old), write)
+        await oldConversationsGoBackToThePerson({
+          app,
+          page,
+          wsName: 'kt-key',
+          write,
+          theModelWritesOnceAfter,
+          threadOnceBound: (tabId) => threadOnceTheRealCodexTabIsBound(page, tabId),
+          rollout: (thread) => rolloutOnTarget(lab, thread)
+        })
+      },
+      (lab) => {
+        startFakeResponsesOnTarget(lab, command, turns)
+        writeOnTarget(
+          lab,
+          '.codex/config.toml',
+          STAND_IN_MODEL_CONFIG.replace(NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE, '')
+        )
+        writeOnTarget(lab, 'proj/.codex/config.toml', 'approvals_reviewer = "auto_review"\n')
       },
       { targetCanMakeASandbox: true }
     )

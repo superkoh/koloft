@@ -2207,7 +2207,8 @@ the removal if Koloft quits first.
   suffix. **Hosted by CC's resident process (claude daemon), it does NOT die with the
   window** (measured alive nearly two days, waiting for an answer).
 - **The copy inherits the parent tab's hook settings**, so every report it sends claims
-  the parent tab's identity; its SessionStart carries `source=fork` (2026-08-20; again
+  the identity written in those hooks' commands (Koloft writes the parent tab's id there);
+  its environment, `KOLOFT_TAB_ID` too, may be another tab's (2.1.358, below). Its SessionStart carries `source=fork` (2026-08-20; again
   on the `/background` move below, and 3 of 3 `/fork` runs on 2.1.311); **its self-stop fires SessionEnd reason=`prompt_input_exit`**
   (the job_stop_self path, read from CC source) — the same reason a person's `/exit`
   gives.
@@ -2530,6 +2531,23 @@ the removal if Koloft quits first.
     (SessionStart `startup`, its id as its `name`); the last record after `/background` was
     `cost-state`, naming no successor.
   - `claude agents --json` took 50 ms with no TTY and left out no running session.
+- **The same files on a Mac, and whose environment a copy gets.** 2026-12-24, CC 2.1.358
+  darwin-arm64, a throwaway `HOME`, a stand-in Messages API, an `apiKeyHelper` key, python
+  ptys, one run: window A started with `KOLOFT_TAB_ID=tab-A` made the first copy (a bare
+  `/fork`), then window B with `KOLOFT_TAB_ID=tab-B` made three more.
+  - `forkParentSessionId` named the right window in all four. A bare `/fork` read as on Linux,
+    its `name` the window's first prompt. While its model call was held 5 s a copy read
+    `status: "busy"`, `tempo: "active"`; after its turn `idle` and `idle`; with an
+    AskUserQuestion open `status: "waiting"`, `waitingFor: "input needed"`, `needs: "answer:
+    Which colour? (Red · Blue)"`; before a Bash call `needs: "approve Bash: <command>"`.
+  - The hooks of all four, B's three too, ran with `KOLOFT_TAB_ID=tab-A`, and so did the Bash
+    command of the one asked to print its environment: a copy's environment is that of the
+    window whose `/fork` started the background service, not of the window it was made in.
+    The hooks here were in `~/.claude/settings.json`; that B's copies run the hooks of B's own
+    `--settings` file was not looked at with two windows.
+  - `claude stop <jobId>` with a `claude attach <jobId>` open in another pty ended both: the
+    attached process printed "Session <jobId> has exited." and was gone within 4 s;
+    `state.json` stayed, with `state: "stopped"`, and the registry file went.
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
@@ -6408,9 +6426,23 @@ sessions.
     earlier (one run each), and none once both were resumed. So handing such a message
     over again after a usual stop would have the work done twice, and the receiver's
     transcript does not say whether the sender was told.
+  - **`hop-chain` is on a SendMessage only while it waits.** 2026-12-24, CC 2.1.358,
+    darwin-arm64, a throwaway `HOME`, a stand-in Messages API. A message sent in a turn
+    that another session's message started (an answer) had `hop-chain="…"` after `from` in
+    its `enqueue` (2 of 2); once read, the `user` record held the same envelope without it
+    (1 of 1). A message sent in a turn the owner started had none in either. So the two
+    records of one message are the same text only with `hop-chain` taken out.
+  - **The sender's hooks know the socket its messages name.** Same day and version, also
+    linux-arm64 in a container: in the sender's PostToolUse hook for SendMessage,
+    `CLAUDE_CODE_MESSAGING_SOCKET` was the path in the message's `from="uds:…"`, a
+    helper's (Agent tool) message too, where the words come inside
+    `<\agent-message from="…">`. The hook ran within 2 s of the `enqueue`. A resumed
+    claude has a new path, as it holds the process id.
 
   Koloft dependents: `src/agents/claude/main/unreadMessages.ts`, which reads what was not
-  read and writes it to the resumed claude's socket.
+  read and writes Koloft's own to the resumed claude's socket;
+  `src/agents/claude/main/neverReadMessages.ts`, which finds who sent the others and tells
+  them; the `sent` line of `src/agents/claude/main/claudeHooks.ts`.
 
 ## §14 The PermissionRequest hook: answering a dialog from outside
 
