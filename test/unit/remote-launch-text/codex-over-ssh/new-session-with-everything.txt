@@ -34,6 +34,22 @@ if [ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null; then
 [ "$2" = again ] && exit 7
 exit 0
 fi
+turn="$HOME/.koloft/codex-cli.turn"
+a_tab_has_the_turn() {
+  case "$(ps -p "$(readlink "$turn")" -o args= 2>/dev/null)" in */.koloft/tabs/*".sh start"*) true ;; *) false ;; esac
+}
+told= left_behind=0
+until ln -s $$ "$turn" 2>/dev/null; do
+  if a_tab_has_the_turn; then
+    [ -n "$told" ] || echo '[Koloft] another Codex tab is starting on this machine; this one goes next'
+    told=1
+    sleep 0.2
+  else
+    left_behind=$((left_behind + 1))
+    rm -f "$turn" && [ "$left_behind" -lt 10 ] || break
+  fi
+done
+trap 'rm -f "$turn"' EXIT
 sh "$M/ensure-codex.sh" '999.0.0' || exit $?
 PATH="$HOME/.koloft/codex-cli/bin:$PATH"; export PATH
 H="$HOME/.koloft/codex-home"
@@ -136,6 +152,7 @@ while [ ! -e "$S.sock" ]; do
   fi
   sleep 0.1
 done
+rm -f "$turn"; trap - EXIT
 keeper() { node "$M/codex-keeper.js" "$S" 1800000; }
 command -v setsid >/dev/null 2>&1 && keeper() { setsid node "$M/codex-keeper.js" "$S" 1800000; }
 command -v node >/dev/null 2>&1 && (trap '' HUP; keeper </dev/null >/dev/null 2>&1 &)

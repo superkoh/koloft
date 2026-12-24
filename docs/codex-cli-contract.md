@@ -6009,6 +6009,11 @@ folder. Linux: Debian 12 arm64 in Docker.
   it at a later install; npm's running Codex goes on with the new version's files; Homebrew
   deletes the old ones, the bundled `rg` too. On Linux, npm the way Koloft installs there
   (§16), 0.173.0 → 0.180.0: the turn ended 4 of 4 times.
+- **Two `npm install`s of different versions into one `--prefix` at the same moment** can leave
+  one of the two callers without a server. Koloft over SSH in the Docker lab, a tab on 0.177.3
+  and one on 0.180.0, both app-servers killed at once: `bin/codex` was missing while npm ran,
+  and in 1 of 2 rounds one tab never got its server back. With one install and server start at
+  a time (ADR-0066) both came back in 9 of 9 rounds, each on its own version.
 - **`codex app-server daemon`** (0.179.0) runs from its own `packages/app-server-daemon`: an
   exact install beside it, and `codex update`, left the same process running.
 

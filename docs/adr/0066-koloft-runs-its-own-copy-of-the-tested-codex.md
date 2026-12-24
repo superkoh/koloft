@@ -13,7 +13,9 @@ use while their settings hold a value the tested version stops at. The person's 
 touched, and `codex` in a terminal stays theirs. The first tab starts on what is there while
 the download runs behind it; only a Codex below the minimum makes a session wait. A tab
 keeps the program it started on. A machine reached over SSH gets the version the tab on the
-Mac runs (ADR-0039). Each version lies in a folder of its own, since two Kolofts with other
+Mac runs (ADR-0039). Tabs opened there before and after a new tested version share the one
+Codex folder on that machine, so one tab at a time installs its version and starts its
+server. On the Mac each version lies in a folder of its own, since two Kolofts with other
 tested versions can share one userData (ADR-0004) and a tab may still be starting on the
 version before; after a download, a version that no process holds open and that Koloft has not
 looked at for 7 days is removed. The code is shared by all agents (`OwnCopy`): an agent gives
@@ -27,4 +29,6 @@ each time, never kept.
   Homebrew's is newer on most days.
 - One folder that the installer updates in place: it removes a release no process runs yet,
   under a tab that is about to start it.
+- A folder per version on a machine over SSH too: more to clean up there, and taking turns
+  was enough.
 - Waiting for the download before the first tab starts: 171 MB on a slow line is minutes.

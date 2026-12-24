@@ -104,6 +104,7 @@ describe('Codex shell runtime', () => {
 
   it.each([
     { printed: MIN_CODEX_VERSION, verified: true },
+    { printed: `${TESTED_MAJOR}.${TESTED_MINOR - 1}.4`, verified: true },
     { printed: TESTED_CODEX_VERSION, verified: true },
     { printed: `${TESTED_MAJOR}.${TESTED_MINOR}.999`, verified: true },
     { printed: `${TESTED_MAJOR}.${TESTED_MINOR + 1}.0`, verified: false },
