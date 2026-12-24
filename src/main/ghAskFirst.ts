@@ -33,7 +33,7 @@ export const GH_ROUGH_LOOK_FN = `gh_may_need_a_yes() {
     if [ -z "$flag" ]; then
       case "$a" in -i?*) a="-\${a#-i}" ;; esac
       case "$a" in
-        -[XFfHqtp]|--method|--field|--raw-field|--header|--jq|--template|--preview|--input|--cache|--hostname) flag="$a"; continue ;;
+        -[XFfHqtp]|--method|--field|--raw-field|--header|--jq|--template|--preview|--input|--cache|--hostname|--account) flag="$a"; continue ;;
         --*=*) flag="\${a%%=*}" value="\${a#*=}" ;;
         -X=*|-[Ff]=*) flag="\${a%%=*}" value="\${a#-?=}" ;;
         -X*) flag=-X value="\${a#-X}" ;;

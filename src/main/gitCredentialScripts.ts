@@ -149,13 +149,13 @@ case "$plat" in
 esac
 case "$1 $2" in
   ${GH_AUTH_SUBCOMMANDS.map((s) => `"auth ${s}"`).join('|')})
-    echo "koloft: this repository uses the Koloft git account $acct; manage it in Koloft Settings ▸ Accounts ▸ Git accounts." >&2
+    echo "koloft: this repository uses the Koloft git account $acct; manage it in Koloft Settings ▸ Connectors ▸ Git accounts." >&2
     exit 1
     ;;
 esac
 ${fetchToken}
 if [ -z "$tok" ]; then
-  echo "koloft: Koloft did not hand over the token for $acct; sign in again in Settings ▸ Accounts." >&2
+  echo "koloft: Koloft did not hand over the token for $acct; sign in again in Settings ▸ Connectors." >&2
   exit 1
 fi
 ${GH_TOKEN_EXPORTS}
