@@ -1,6 +1,7 @@
 import { isSessionKind, resumeFailureMessage, type SessionBackend } from './agentUi'
 import { UNREACHABLE_NOTICE, type ResumePlan, type SessionResumeRequest } from '@shared/types'
 import { basename } from '@shared/preview'
+import { notLoadedLine } from '@shared/sessionBackend'
 import { markRestoreLaunch, useStore, type Tab } from './store'
 import { rowLookups, workspaceOfRow } from './sessionRows'
 
@@ -32,10 +33,12 @@ export function stillRunningNotice(backend: SessionBackend): string {
 export const RESTORE_FAILED_NOTICE = 'Failed to restore session.'
 
 type Unavailable = Extract<ResumePlan, { action: 'unavailable' }>['reason']
-const NOTICE_FOR: Record<Exclude<Unavailable, 'running'>, string> = {
-  unreachable: UNREACHABLE_NOTICE,
-  'not-found': GONE_NOTICE,
-  'no-cwd': UNAVAILABLE_NOTICE
+const NOTICE_FOR: Record<Unavailable, (backend: SessionBackend) => string> = {
+  running: stillRunningNotice,
+  unreachable: () => UNREACHABLE_NOTICE,
+  'agent-not-loaded': notLoadedLine,
+  'not-found': () => GONE_NOTICE,
+  'no-cwd': () => UNAVAILABLE_NOTICE
 }
 
 export function planToStep(plan: ResumePlan, target: ResumeTarget): ResumeStep {
@@ -49,8 +52,7 @@ export function planToStep(plan: ResumePlan, target: ResumeTarget): ResumeStep {
     case 'unavailable':
       return {
         kind: 'notice',
-        message:
-          plan.reason === 'running' ? stillRunningNotice(target.backendId) : NOTICE_FOR[plan.reason]
+        message: NOTICE_FOR[plan.reason](target.backendId)
       }
   }
 }

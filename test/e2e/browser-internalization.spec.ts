@@ -8,9 +8,11 @@ import {
   startSessionIn,
   clickAppMenuItem,
   switchToRow,
+  terminalText,
   waitBooted,
   wsRows
 } from './helpers/p1'
+import { typeInTab } from './helpers/connectorSetup'
 import { BROWSER_PARTITION } from '../../src/shared/types'
 import {
   BROWSER,
@@ -1118,7 +1120,7 @@ window.__goFull = function () {
     return { guest, rowA: wsRows(page, 'ws-a').first() }
   }
 
-  test('BB-C73: a page in a session not on screen that asks for a permission shows no bar over the session on screen; its own row shows the red dot, and the bar shows once that session is on screen, its Workbench opened though it was shut', async ({
+  test('BB-C73: a page in a session not on screen that asks for a permission shows no bar over the session on screen; its own row shows the red dot, and the bar shows once that session is on screen, its Workbench opened though it was shut; a turn that ended while the page asked leaves its ring once the page is answered, and the notification of the ask goes', async ({
     app,
     page,
     env
@@ -1140,6 +1142,18 @@ window.__goFull = function () {
       await expect.poll(async () => (await osOutlets(app)).dockBadge).toBe('1')
       await expect(page.locator(BROWSER.permissionDeny)).toHaveCount(0)
 
+      const tabA = (await rowA.getAttribute('data-tab-id'))!
+      await typeInTab(page, tabA, '/answer under the ask')
+      await expect
+        .poll(() => terminalText(page, tabA), { timeout: 30_000 })
+        .toContain('answered: under the ask')
+      await expect(rowA.locator('.ws-tab-unread:not(.just-done)')).toHaveCount(1)
+      const noticesOfTheAsk = async (): Promise<number> =>
+        (await osOutlets(app)).inNotificationCenter.filter(
+          (n) => n.body === 'waiting for your approval · ws-a'
+        ).length
+      await expect.poll(noticesOfTheAsk).toBe(1)
+
       await switchToRow(page, rowA)
       const deny = page.locator(BROWSER.permissionDeny).first()
       await expect(deny).toBeVisible({ timeout: 30_000 })
@@ -1149,7 +1163,9 @@ window.__goFull = function () {
       await switchToRow(page, wsRows(page, 'ws-b').first())
       await expect(rowA).not.toHaveClass(/\bst-approval\b/)
       await expect(rowA.locator('.ws-tab-unread:not(.just-done)')).toHaveCount(0)
+      await expect(rowA.locator('.ws-tab-unread.just-done')).toHaveCount(1)
       await expect.poll(async () => (await osOutlets(app)).dockBadge).toBe('')
+      await expect.poll(noticesOfTheAsk).toBe(0)
     } finally {
       await server.close()
     }

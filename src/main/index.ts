@@ -51,6 +51,7 @@ import {
   BACKEND_LABEL,
   backendIdOf,
   identityOf,
+  notLoadedLine,
   talksWithItsOwnTool,
   effectiveBackend,
   turnedOffLine,
@@ -838,7 +839,7 @@ const worktreesBeingPrepared: WorktreesBeingPrepared = new Map()
 
 const attentionDeps: PluginStartDeps['sessions']['attention'] = {
   onChange: (pending, event) => {
-    if (!quitCommitted) saveAttention(pending)
+    if (!quitCommitted) saveAttention(attention.whatOutlivesAQuit())
     updateDockBadge(pending)
     pushToSessions.attention(pending)
     retractStaleOsNotifications(pending)
@@ -1067,6 +1068,7 @@ function waitsOnTheOwnerNow(tabId: string): boolean {
   return runtime.statusOf(tabId) === 'approval' || asksThroughKoloft(tabId)
 }
 function followItsAsk(tabId: string): void {
+  if (attention.waitsOnApproval(tabId) && !waitsOnTheOwnerNow(tabId)) withdrawOsNotification(tabId)
   if (!waitsOnTheOwnerNow(tabId)) return attention.asking(tabId, false)
   attention.asking(
     tabId,
@@ -1080,7 +1082,8 @@ function followItsAsk(tabId: string): void {
       questionInFull: questionInFullOf(tabId),
       planInFull: planInFullOf(tabId)
     },
-    whetherItAsksTheQuestionOfANudge(tabId)
+    whetherItAsksTheQuestionOfANudge(tabId),
+    runtime.statusOf(tabId) !== 'approval'
   )
 }
 function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
@@ -3435,9 +3438,9 @@ app.whenReady().then(() => {
     saveSession: (butlerSession) => void commitSettings({ butlerSession }),
     backend: assistBackendChoice,
     tabAlive: (tabId) => !!ptyMgr.get(tabId)?.alive,
-    liveTabFor: (backend, key) => sessionBackends.get(backend).aliveTabFor(key),
+    liveTabFor: (_backend, key) => sessionBackends.aliveTabFor(key),
     runningElsewhere: (backend, key) => sessionBackends.runningElsewhere(backend, key),
-    transcriptExists: async (backend, key) => sessionBackends.get(backend).transcriptExists(key),
+    transcriptExists: async (_backend, key) => sessionBackends.transcriptExists(key),
     start: (l) =>
       launchQuietTab(
         {
@@ -3938,9 +3941,10 @@ app.whenReady().then(() => {
     tidyRun,
     foldersInUse,
     quitting: () => quitCommitted,
-    turnedOff: turnedOffNow,
+    turnedOff: (backend) =>
+      turnedOffNow(backend) ?? (startupErrors[backend] ? notLoadedLine(backend) : null),
     noUsableAccount: (backend) => sessionBackends.noUsableAccount(backend),
-    trusted: (wsPath, backend) => sessionBackends.get(backend).trustsFolder(wsPath),
+    trusted: (wsPath, backend) => sessionBackends.trustsFolder(backend, wsPath),
     ready: () =>
       everySessionThatRanOnIsBack && rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
@@ -5024,7 +5028,8 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
       : undefined
     const reopenedTab = resumed?.ok && ptyMgr.get(resumed.tabId)?.alive ? resumed.tabId : undefined
     cronRunner?.reopenedIn(id, reopenedTab)
-    const shells = shellsLeftIn(savedTabOf(id))
+    const saved = savedTabOf(id)
+    const shells = shellsLeftIn(saved)
     if (reopenedTab) {
       carrySavedTabIds(id, reopenedTab)
       shellsGoToTheTabReopened(shells, reopenedTab)
@@ -5032,6 +5037,8 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
     else endShellsNobodyShows(shells.map((shell) => shell.id))
     if (!resumed?.ok) {
       if (resumed) sendToRenderer(CH.toast.show, resumed.error)
+      else if (saved && startupErrors[saved.kind])
+        sendToRenderer(CH.toast.show, couldNotStart(saved.title, notLoadedLine(saved.kind)))
       return
     }
     if (id === active) pushToSessions.activateTab(resumed.tabId)
@@ -6243,8 +6250,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       channels: {
         skills: (workspacePath, backend) =>
           hosts.of(workspacePath).listSkills(workspacePath, backend),
-        trusted: (workspacePath, backend) =>
-          sessionBackends.get(backend).trustsFolder(workspacePath)
+        trusted: (workspacePath, backend) => sessionBackends.trustsFolder(backend, workspacePath)
       }
     },
     github: {

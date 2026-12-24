@@ -1,4 +1,4 @@
-import { homeRoom, usableAccounts, type HomeRoom } from '@shared/accountUsage'
+import { homeRoom, homeWalled, usableAccounts, type HomeRoom } from '@shared/accountUsage'
 import type { AccountView, ModelOnAccounts, QuotaBucket, SignInFolderKind } from '@shared/types'
 import {
   SCORE_PER_LIVE_SESSION,
@@ -43,7 +43,8 @@ export class HomeAccountPicker {
 
   constructor(
     private kind: SignInFolderKind,
-    private savedUsageOf: SavedHomeUsageOf = () => undefined
+    private savedUsageOf: SavedHomeUsageOf = () => undefined,
+    private setUpFolder: (name: string) => void = () => {}
   ) {}
 
   pick(
@@ -58,6 +59,32 @@ export class HomeAccountPicker {
     const usable = withSavedHomeUsage(counted.length ? counted : signedIn, this.savedUsageOf).map(
       (a) => (a.quota ? { ...a, quota: quotaThatCounts(a.quota) } : a)
     )
+    return this.firstWhoseFolderSetsUp(usable, resumedOn, launched)
+  }
+
+  private firstWhoseFolderSetsUp(
+    usable: AccountView[],
+    ...how: [resumedOn: string | undefined, launched: LaunchedSession[]]
+  ): AccountView | undefined {
+    const picked = this.pickByRoom(usable, ...how)
+    if (!picked) return undefined
+    try {
+      this.setUpFolder(picked.name)
+      return picked
+    } catch (error) {
+      const others = usable.filter((a) => a !== picked)
+      const next = this.firstWhoseFolderSetsUp(others, ...how)
+      if (!next || homeWalled(next, Math.floor(Date.now() / 1000))) throw error
+      console.error(`[koloft] passed over the account ${picked.name}:`, error)
+      return next
+    }
+  }
+
+  private pickByRoom(
+    usable: AccountView[],
+    resumedOn: string | undefined,
+    launched: LaunchedSession[]
+  ): AccountView | undefined {
     if (usable.length === 0) return undefined
     const nowSec = Math.floor(Date.now() / 1000)
     const all = usable.map((a) => ({ a, room: homeRoom(a, nowSec) }))
