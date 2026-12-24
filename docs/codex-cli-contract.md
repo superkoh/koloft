@@ -4521,6 +4521,13 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
     the count at the bottom stayed "2 warnings", and that one's text (F2) read "ignoring 2
     unrecognized configuration settings" and named both. With the key on the app-server too
     there was one warning more, "3 warnings".
+  - A thread begun with the key, then resumed on a new app-server by a client that sent only
+    `threadId` (the skills in `CODEX_HOME/skills`, a Python client on `--stdio`, 0.180.0): a
+    second skills block came with names only, and after `thread/compact/start` that was the only
+    one. With `config: {features: {default_mode_request_user_input: true,
+    omit_skill_descriptions: false}}` in the `thread/resume` the one block with descriptions
+    stayed. On a thread still loaded, that `config` changed nothing and brought no warning
+    (0.161.0, 0.173.0, 0.180.0); on a new app-server only 0.161.0 warned that it ignores the key.
 
 ## 18. Which command lines open the full-screen TUI
 

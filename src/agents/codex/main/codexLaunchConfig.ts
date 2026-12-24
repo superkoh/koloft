@@ -47,7 +47,7 @@ export const EVERY_KEY_SHOWS_AT_ONCE = 'disable_paste_burst=true'
 export const NO_FILE_SIDE_PANEL = 'features.tui_workspace=false'
 
 // CODEX§17
-export const SKILLS_KEEP_THEIR_DESCRIPTIONS = 'features.omit_skill_descriptions=false'
+const SKILLS_KEEP_THEIR_DESCRIPTIONS = 'features.omit_skill_descriptions=false'
 
 // CODEX§17 CODEX§20 CODEX§35
 export const TUI_FEATURES = [
@@ -55,6 +55,12 @@ export const TUI_FEATURES = [
   CODEX_ASKS_AND_WAITS,
   SKILLS_KEEP_THEIR_DESCRIPTIONS
 ].flatMap((feature) => ['-c', feature])
+
+// CODEX§17 CODEX§20
+export const FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF = {
+  default_mode_request_user_input: true,
+  omit_skill_descriptions: false
+}
 
 const stringList = (raw: unknown): string[] =>
   (Array.isArray(raw) ? raw : []).filter((v): v is string => typeof v === 'string')
