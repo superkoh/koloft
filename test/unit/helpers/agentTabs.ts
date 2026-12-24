@@ -379,6 +379,7 @@ export interface AgySetup extends WiredIntoTheApp {
   builtInStatusLine?: StatuslinePaths
   events?: (tabId: string, event: SessionEvent) => void
   runtime?: SessionRuntime
+  error?: (message: string) => void
 }
 
 export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessions {
@@ -470,6 +471,7 @@ export interface CodexSetup extends WiredIntoTheApp {
   browserEndpoint?: string
   events?: (tabId: string, event: SessionEvent) => void
   runtime?: SessionRuntime
+  error?: (message: string) => void
 }
 
 export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): CodexSessions {
@@ -529,7 +531,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     pinnedWorkspaces: () => c.pinnedWorkspaces?.() ?? [],
     rereadRows: () => c.rereadRows?.(),
     events: (tabId, event) => c.events?.(tabId, event),
-    error: () => {},
+    error: (message) => c.error?.(message),
     noAccountMessage: (backend) => NO_USABLE_ACCOUNT[backend],
     koloftPrompt: standInForKoloftsPrompt,
     hookRegDir: world.regDir,
@@ -541,6 +543,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     builtInStatusLine: () => c.builtInStatusLine ?? true,
     browserEndpoint: () => c.browserEndpoint ?? '',
     openShimRoot: path.join(world.home, 'codex-open'),
+    userData: world.userData,
     playwrightBin: path.join(world.home, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
