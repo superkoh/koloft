@@ -232,6 +232,54 @@ describe('attention — a conversation that works on with no tab on it', () => {
     t.asking('tab-A', false)
     expect(t.list()).toEqual([])
   })
+
+  it('and an ask through Koloft on the tab that left it never touch each other, whatever becomes of either; once the tab goes back to it while both are open they are one ask, not announced again, and a quit saves its own question', () => {
+    const onTheTab = { sessionId: 'sid-new', title: 'New work' }
+    const itsAsk = { ...left, asked: 'Wants to run: npm test' }
+    const koloftAsks = (t: AttentionTracker): void => t.asking('tab-A', true, onTheTab, false, true)
+    const { t } = makeTracker()
+    const becomes = [
+      ['asks', () => t.unseenTurn('approval', itsAsk), ['approval']],
+      ['is answered', () => t.unseenTurn('working', left), []],
+      ['ends', () => t.unseenTurn('ended', left), ['turn-done']],
+      ['asks again', () => t.unseenTurn('approval', itsAsk), ['approval']],
+      ['fails', () => t.unseenTurn('ended', left, 'quota hit'), ['turn-failed']]
+    ] as const
+    for (const [what, happens, itsMark] of becomes) {
+      koloftAsks(t)
+      happens()
+      const ofTheTab = t.list().filter((e) => e.tabId === 'tab-A')
+      const ofTheLeftOne = t.list().filter((e) => e.tabId !== 'tab-A')
+      expect(ofTheTab, what).toEqual([expect.objectContaining({ ...onTheTab, kind: 'approval' })])
+      expect(
+        ofTheLeftOne.map((e) => e.kind),
+        what
+      ).toEqual(itsMark)
+      const asking = sessionsAskingTheOwner(t.list()).map((e) => e.sessionId)
+      expect(asking.includes('sid-new'), what).toBe(true)
+      expect(asking.includes('sid-left'), what).toBe(ofTheLeftOne.some(asksTheOwner))
+      t.asking('tab-A', false)
+      expect(t.list(), what).toEqual(ofTheLeftOne)
+    }
+
+    const { t: goesBack, changes } = makeTracker()
+    goesBack.unseenTurn('approval', itsAsk)
+    koloftAsks(goesBack)
+    const told = changes.length
+    for (const step of [
+      () => goesBack.bound('tab-A', 'sid-left'),
+      () => goesBack.asking('tab-A', true, itsAsk)
+    ]) {
+      step()
+      expect(goesBack.list()).toEqual([
+        expect.objectContaining({ tabId: 'tab-A', kind: 'approval' })
+      ])
+      expect(goesBack.whatOutlivesAQuit()).toEqual([
+        expect.objectContaining({ ...itsAsk, tabId: 'tab-A' })
+      ])
+    }
+    expect(changes.slice(told).flatMap((c) => c.event ?? [])).toEqual([])
+  })
 })
 
 describe('attention — an ask through Koloft (a page’s permission, a password, a change to the Instructions) shows over its row’s own mark and never touches it', () => {
