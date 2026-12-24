@@ -182,18 +182,25 @@ export const hookOverrides = (hooks: KoloftHook[]): string[] =>
 const STRICTEST_FIRST: {
   approval_policy: Permissions['approval'][]
   sandbox_mode: Permissions['sandbox'][]
+  approvals_reviewer: string[]
 } = {
   approval_policy: ['on-request', 'never'],
-  sandbox_mode: ['read-only', 'workspace-write', 'danger-full-access']
+  sandbox_mode: ['read-only', 'workspace-write', 'danger-full-access'],
+  approvals_reviewer: ['user', 'auto_review']
 }
 
 // ADR-0065
 export const AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS = {
   approval_policy: 'on-request',
-  sandbox_mode: 'workspace-write'
+  sandbox_mode: 'workspace-write',
+  approvals_reviewer: 'user'
 }
 
+// ADR-0065
+const A_PROJECT_THAT_CANNOT_BE_READ_COUNTS_AS = { approvals_reviewer: 'user' }
+
 export interface ProjectSettings {
+  outsideProjects: Record<string, unknown>
   trusted: Record<string, unknown>
   trustedOrNot: Record<string, unknown>
 }
@@ -228,15 +235,32 @@ export function projectSettings(configLayers: unknown, trustedJustNow: string[])
   const machineUsersOwn =
     koloftsFile &&
     path.resolve(String(koloftsFile), FROM_KOLOFTS_CONFIG_FILE_TO_THE_MACHINE_USERS_CODEX_FOLDER)
+  const outsideProjects = {}
   const trusted = {}
-  const trustedOrNot = {}
+  const trustedOrNot = Array.isArray(configLayers)
+    ? {}
+    : { ...A_PROJECT_THAT_CANNOT_BE_READ_COUNTS_AS }
   for (const { type, dotCodexFolder, config, disabledReason } of farthestFirst) {
+    if (type !== 'project') Object.assign(outsideProjects, config)
     if (type !== 'project' || dotCodexFolder === machineUsersOwn) continue
     Object.assign(trustedOrNot, config)
     if (!disabledReason || trustedJustNow.includes(path.dirname(String(dotCodexFolder))))
       Object.assign(trusted, config)
   }
-  return { trusted, trustedOrNot }
+  return { outsideProjects, trusted, trustedOrNot }
+}
+
+// ADR-0065
+function settled(
+  key: keyof typeof STRICTEST_FIRST,
+  accountValue: unknown,
+  project: ProjectSettings
+): unknown {
+  if (accountValue == null) return project.trusted[key]
+  if (project.trustedOrNot[key] == null) return accountValue
+  const order: unknown[] = STRICTEST_FIRST[key]
+  const said = [accountValue, project.trusted[key], project.trustedOrNot[key]]
+  return order.includes(accountValue) ? order.find((v) => said.includes(v)) : order[0]
 }
 
 // ADR-0065 CODEX§11 CODEX§16
@@ -245,22 +269,17 @@ export function permissionsWithNonePicked(
   project: ProjectSettings,
   trustedThere: boolean
 ): Partial<Permissions> {
-  const settled = (key: keyof typeof STRICTEST_FIRST, accountValue: unknown): unknown => {
-    if (accountValue == null) return project.trusted[key]
-    if (project.trustedOrNot[key] == null) return accountValue
-    const order: unknown[] = STRICTEST_FIRST[key]
-    const said = [accountValue, project.trusted[key], project.trustedOrNot[key]]
-    return order.includes(accountValue) ? order.find((v) => said.includes(v)) : order[0]
-  }
   const accountSandbox =
     account.sandbox_mode ??
     (account.default_permissions && project.trustedOrNot.sandbox_mode
       ? 'workspace-write'
       : undefined)
   const sandbox =
-    settled('sandbox_mode', accountSandbox) ?? (trustedThere ? 'workspace-write' : undefined)
+    settled('sandbox_mode', accountSandbox, project) ??
+    (trustedThere ? 'workspace-write' : undefined)
   const approval =
-    settled('approval_policy', account.approval_policy) ?? (sandbox ? 'on-request' : undefined)
+    settled('approval_policy', account.approval_policy, project) ??
+    (sandbox ? 'on-request' : undefined)
   return {
     approval: STRICTEST_FIRST.approval_policy.find((v) => v === approval),
     sandbox: STRICTEST_FIRST.sandbox_mode.find((v) => v === sandbox)
@@ -274,9 +293,11 @@ export function permissionConfig(p: Permissions | undefined): string[] {
     : []
 }
 
-// CODEX§11
-export function thePersonApprovesUnlessTheOwnerPicked(ownersReviewer: unknown): string[] {
-  return ownersReviewer ? [] : ['approvals_reviewer="user"']
+// ADR-0065 CODEX§11
+export function whoApproves(account: Record<string, unknown>, project: ProjectSettings): string {
+  const thePersonsOwnChoice =
+    account.approvals_reviewer ?? project.outsideProjects.approvals_reviewer ?? 'user'
+  return String(settled('approvals_reviewer', thePersonsOwnChoice, project))
 }
 
 // CODEX§14
