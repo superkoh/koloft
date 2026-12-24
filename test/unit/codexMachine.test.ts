@@ -173,6 +173,7 @@ describe('the tab script of a Codex session on a machine', () => {
       instance: 'i',
       machineName: 'm-1',
       version: '1.0.0',
+      knownBadVersions: [],
       cwd: '/w',
       trust: [],
       env: {},
@@ -498,6 +499,7 @@ function start(
           instance: 'i',
           machineName: 'm-1',
           version: '1.0.0',
+          knownBadVersions: [],
           cwd: m.cwd,
           trust: trust.folders,
           env: {},
@@ -513,10 +515,12 @@ function start(
       : `exec ${machineAppServerCmd('i')}`
   const file = path.join(m.home, `start-${tab}.sh`)
   fs.writeFileSync(file, script)
+  const said = fs.openSync(path.join(m.home, `start-${tab}.said`), 'w')
   const child = spawn('/bin/sh', [file], {
     env: { PATH: `${pathBefore}/usr/bin:/bin`, HOME: m.home },
-    stdio: 'ignore'
+    stdio: ['ignore', said, said]
   })
+  fs.closeSync(said)
   return new Promise((resolve) =>
     child.on('exit', (code) => {
       for (const end of ['pid', 'keeper']) {
@@ -883,6 +887,7 @@ exec ${JSON.stringify(process.execPath)} -e 'require("net").createServer().liste
         instance: 'i',
         machineName: 'm-1',
         version,
+        knownBadVersions: [],
         cwd: m.cwd,
         trust: [],
         env: {},
@@ -1405,6 +1410,25 @@ describe('seeing to Codex on a machine', () => {
     expect(ran.status).toBe(0)
     expect(ran.stdout).toContain('installing node')
     expect(read(home, 'curl-asked')).toMatch(/https:\/\/nodejs\.org\/dist\//)
+  })
+
+  // ADR-0067
+  it('a tab for which no good Codex installs, on a machine that has only one the list calls bad, opens on that one and says it has a known problem', async () => {
+    const m = aMachine()
+    fs.writeFileSync(path.join(m.home, '.koloft', 'm-1', ENSURE_CODEX_FILE), ENSURE_CODEX_SH)
+    const BAD = '0.178.0'
+    fs.writeFileSync(
+      path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex'),
+      `#!/bin/sh\n[ "$1" = --version ] && { echo codex-cli ${BAD}; exit 0; }\n${A_CODEX_WHOSE_TAB_SERVER_STAYS_UP}`
+    )
+    const bin = path.join(m.home, '.local', 'bin')
+    fs.mkdirSync(bin, { recursive: true })
+    const onTheMachine = { npm: 'exit 1', gh: 'exit 0', node: 'echo v22.12.0' }
+    for (const [name, does] of Object.entries(onTheMachine))
+      fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${does}\n`, { mode: 0o755 })
+    const given = { version: '0.180.0', knownBadVersions: ['0.170.0', BAD] }
+    expect(await start(m, 'a tab', 'T', undefined, { given })).toBe(0)
+    expect(read(m.home, 'start-T.said')).toMatch(new RegExp(`${BAD} has a known problem`))
   })
 })
 
@@ -2482,6 +2506,7 @@ function aMachineWithATab(codex = `#!/bin/sh\n${RUN_THE_FAKE}`): Machine {
       instance: 'i',
       machineName: 'm-1',
       version: '1.0.0',
+      knownBadVersions: [],
       cwd: m.cwd,
       trust: [],
       env: {},

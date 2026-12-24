@@ -185,9 +185,8 @@ import {
 } from './codexQuestions'
 import { PICK_THE_NEW_MODEL, readForModelRetirement } from './modelRetirement'
 import { TurnsLeftRunning } from './turnsLeftRunning'
-import { codexOwnCopy } from './codexRuntime'
+import { codexOwnCopy, codexVersionsNow, type ListOfTestedVersions } from './codexRuntime'
 import type { AgentCli } from '@agents/kit/main/ownCopy'
-import { testedCodexVersion } from '../shared/codexMinimum'
 import { minorLineOf } from '../../../main/cliRuntime'
 import type { KoloftSessions } from '../../../main/agentServices'
 import { CODEX_SANDBOX_IS_READ_ONLY } from './codexShim'
@@ -490,6 +489,7 @@ export interface CodexSessionDeps extends StoredSessionDeps {
   browserEndpoint(tabId: string): string
   openShimRoot: string
   userData: string
+  testedVersions: ListOfTestedVersions
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
   docsSkillsFolder(): string | undefined
@@ -681,7 +681,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     protected deps: CodexSessionDeps
   ) {
     super(file, codexSessionKey, deps)
-    this.cli = codexOwnCopy(deps.userData)
+    this.cli = codexOwnCopy(deps.userData, deps.testedVersions)
     this.machineServers = new PrivateRecordFile(() =>
       path.join(path.dirname(file), MACHINE_SERVERS_FILE)
     )
@@ -753,7 +753,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected untestedNotice(version: string): string {
-    return `Codex ${version} is newer than the version Koloft was tested with (${minorLineOf(testedCodexVersion())}.x). It may misbehave.`
+    return `Codex ${version} is newer than the version Koloft was tested with (${minorLineOf(codexVersionsNow(this.deps.testedVersions).wanted)}.x). It may misbehave.`
   }
 
   private machineDeps(): CodexMachineDeps {
@@ -2425,6 +2425,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
               '-c',
               this.machineLaunchLine(machine, tabId, aboveItsTools([binary, ...argv]), {
                 version,
+                knownBadVersions: codexVersionsNow(this.deps.testedVersions).allTakenBack,
                 cwd: barePath(cwd),
                 trust: trustedOnMachine,
                 env: processOptions.sessionEnv ?? {},

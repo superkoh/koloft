@@ -17,11 +17,15 @@ Mac runs (ADR-0039). Tabs opened there before and after a new tested version sha
 Codex folder on that machine, so one tab at a time installs its version and starts its
 server. On the Mac each version lies in a folder of its own, since two Kolofts with other
 tested versions can share one userData (ADR-0004) and a tab may still be starting on the
-version before; after a download, a version that no process holds open and that Koloft has not
-looked at for 7 days is removed. The code is shared by all agents (`OwnCopy`): an agent gives
+version before; a version that no process holds open and that no running Koloft has used for 1 day is
+removed. Each running Koloft marks the copy it points to every hour and at each tab start. The code is shared by all agents (`OwnCopy`): an agent gives
 the command that fetches one version and the program file that is there once it is complete,
-since not every agent has an installer that takes a version. The tested version is asked for
-each time, never kept.
+since not every agent has an installer that takes a version. The wanted version is asked for
+each time, never kept: a list Koloft reads can change it (ADR-0067). A copy runs only when it
+carries its maker's own signature, looked at each time Koloft looks for the agent and not
+once after the download, so a copy half-way through or changed later never counts. Only the
+program Koloft starts is checked, not the ones it brings along: an agent may ship one of those
+unsigned one day, and then nobody would get a new version.
 **Rejected**:
 - Updating the person's own install: Homebrew cannot give the tested version, the three ways
   each need their own code, and a killed npm or Homebrew run leaves the person without Codex.

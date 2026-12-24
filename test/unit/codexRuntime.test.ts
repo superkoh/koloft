@@ -7,6 +7,7 @@ import { PtyManager } from '../../src/main/ptyManager'
 import { CODEX_TAB_ENV } from '../../src/agents/codex/main/codexSessions'
 import { MIN_CODEX_VERSION, TESTED_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 import { FakeTerminals } from './helpers/fakeTerminals'
+import { NO_VERSION_LIST } from './helpers/noVersionList'
 
 let directory: string
 let binary: string
@@ -17,7 +18,7 @@ const [TESTED_MAJOR, TESTED_MINOR] = TESTED_CODEX_VERSION.split('.').map(Number)
 const findCodex = (
   options: Parameters<ReturnType<typeof codexOwnCopy>['find']>[0]
 ): ReturnType<ReturnType<typeof codexOwnCopy>['find']> =>
-  codexOwnCopy(path.join(directory, 'nothing-of-kolofts-here')).find(options)
+  codexOwnCopy(path.join(directory, 'nothing-of-kolofts-here'), NO_VERSION_LIST).find(options)
 
 beforeEach(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-codex-runtime-'))

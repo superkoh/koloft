@@ -41,6 +41,7 @@ import {
   type TurnOfAReplacedServer
 } from './codexTransport'
 import { FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF } from './codexLaunchConfig'
+import { MIN_CODEX_VERSION } from '../shared/codexMinimum'
 import type { Permissions } from '../shared/permissions'
 import { record } from '@core/unknownValue'
 import { hookStateHeader, trustedHashLine } from './codexConfigTables.mjs'
@@ -114,7 +115,9 @@ until ln -s $$ "$turn" 2>/dev/null; do
   sleep 0.2
 done`
 
-// CODEX§16
+const KNOWN_BAD_CODEX_ENV = 'KOLOFT_KNOWN_BAD_CODEX'
+
+// ADR-0067 CODEX§16 CODEX§22
 export const ENSURE_CODEX_SH = `#!/bin/sh
 ${REMOTE_ENV_LINES}
 ${CODEX_FIRST_ON_PATH}
@@ -149,11 +152,41 @@ without_node="Codex cannot be installed on this machine"
 codex_ok && without_node="a Codex session here ends when Koloft quits"
 ${installNode('Codex', '$without_node')}
 codex_ok && exit 0
-have npm || { say "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"; exit 4; }
+run_the_one_there_or_stop() {
+  there=$(codex --version 2>/dev/null | sed -n 's/^codex-cli //p')
+  awk -v there="$there" -v least=${MIN_CODEX_VERSION} 'BEGIN { split(there, t, "."); split(least, l, "."); for (i = 1; i <= 3; i++) if (t[i] + 0 != l[i] + 0) exit (t[i] + 0 < l[i] + 0) }' || {
+    say "$1"
+    [ -z "$there" ] || say "Koloft needs Codex ${MIN_CODEX_VERSION} or newer, and this machine has $there"
+    exit 4
+  }
+  say "Codex $want did not install on this machine, so this session runs the Codex $there it has"
+  case " $${KNOWN_BAD_CODEX_ENV} " in
+    *" $there "*) say "Codex $there has a known problem with Koloft, and a good version could not be installed yet. It may misbehave." ;;
+  esac
+  exit 0
+}
+have npm || run_the_one_there_or_stop "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"
 say "installing Codex $want on this machine (once per Codex version)"
-npm install -g --prefix "${CODEX_CLI_DIR}" "@openai/codex@$want" </dev/null || { say "Codex $want did not install; see the output above"; exit 4; }
-codex_ok || { say "Codex $want did not install; see the output above"; exit 4; }
-exit 0
+new="${CODEX_CLI_DIR}.new"
+old="${CODEX_CLI_DIR}.old"
+rm -rf "$new" "$old"
+mkdir -p "$new"
+npm install -g --prefix "$new" "@openai/codex@$want" </dev/null 2>"$new/npm.log"
+cat "$new/npm.log" 2>/dev/null
+if [ "$("$new/bin/codex" --version 2>/dev/null)" = "codex-cli $want" ]; then
+  [ ! -e "${CODEX_CLI_DIR}" ] || mv "${CODEX_CLI_DIR}" "$old"
+  mv "$new" "${CODEX_CLI_DIR}"
+  rm -rf "$old"
+  codex_ok && exit 0
+fi
+wrong_checksum=
+grep -qe EINTEGRITY -e 'seems to be corrupted' "$new/npm.log" 2>/dev/null && wrong_checksum=1
+rm -rf "$new"
+if [ -n "$wrong_checksum" ]; then
+  say "the download of Codex $want does not match its checksum, so it was deleted and nothing was started. Start the session again to download it once more"
+  exit 4
+fi
+run_the_one_there_or_stop "Codex $want did not install; see the output above"
 `
 
 // ADR-0039
@@ -174,6 +207,7 @@ export interface CodexTabSpec {
   instance: string
   machineName: string
   version: string
+  knownBadVersions: readonly string[]
   cwd: string
   trust: string[]
   env: Record<string, string>
@@ -408,7 +442,7 @@ exit 0
 stop_here_if_its_server_runs "$@"
 ${ONE_TAB_AT_A_TIME_INSTALLS_AND_STARTS}
 stop_here_if_its_server_runs "$@"
-sh "$M/${ENSURE_CODEX_FILE}" ${shq(s.version)} || exit $?
+${KNOWN_BAD_CODEX_ENV}=${shq(s.knownBadVersions.join(' '))} sh "$M/${ENSURE_CODEX_FILE}" ${shq(s.version)} || exit $?
 ${CODEX_FIRST_ON_PATH}
 H="${REMOTE_CODEX_HOME}"
 mkdir -p "$H" "${serversDir(s.instance)}" && chmod 700 "$H" "${serversDir(s.instance)}" || exit 3

@@ -210,6 +210,7 @@ test('a Codex tab in a project whose own .codex folder starts a program asks on 
     await expect.poll(() => itsCards().length, { timeout: STARTS_AND_ANSWERS_MS }).toBe(1)
     const [card] = itsCards()
     expect(card.channelId).toBe(CHANNEL)
+    expect(card.content.split('\n')[0]).toContain('ws-a')
     expect(card.content).toContain('ws-a brings settings')
     expect(card.content).toContain(ITS_SERVER)
     await expect(projectQuestion(page)).toBeVisible()

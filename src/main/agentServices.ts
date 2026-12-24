@@ -34,6 +34,7 @@ import type { SavedHomeUsageOf } from './savedHomeUsage'
 import type { RanOn } from './sessionAccounts'
 import type { OpenShim } from './openShimScript'
 import type { InstallTab, RunningInstall } from './toolInstall'
+import type { TestedVersions } from './testedVersions'
 
 export interface HomeAccountsDeps {
   app: { getPath(name: 'userData'): string }
@@ -77,6 +78,8 @@ export interface OpensSignInsWithoutATab {
 export interface KoloftForAgents {
   userData: string
   appVersion: string
+  testedVersions: Pick<TestedVersions, 'of' | 'afterEachRead'>
+  isTurnedOn(backend: BackendId): boolean
   homeAccounts: HomeAccountsDeps
   keychainRead(kind: AccountKind, name: string): Promise<string | null>
   keychainWrite(kind: AccountKind, name: string, secret: string): Promise<boolean>
