@@ -4211,8 +4211,8 @@ other bullets of §9 were not re-measured on this build.
   the wait remain, and retries at once when it was; after a "lifted" that met another
   usage-limit 429 the gap grows, up to 3 h. Without `CLAUDE_CODE_RETRY_WATCHDOG` no wait is
   long enough for it to act (`strings`, 2026-10-21, not run). Koloft sets none of the
-  four. The `CLAUDE_CODE_*` names the
-  2.1.300 binary adds over 2.1.299 (`strings`, 2026-10-15; pointers, none read):
+  four; what the mode does when run, beside no variable set, is in the next bullet. The
+  `CLAUDE_CODE_*` names the 2.1.300 binary adds over 2.1.299 (`strings`, 2026-10-15; pointers, none read):
   `ATTACHMENTS_BY_PATH`, `FILE_READ_MAX_PDF_PAGES_PER_MESSAGE`,
   `FILE_READ_MAX_PDF_PAGES_PER_TURN`, `HIDE_REPLY_SERVER_NAME`,
   `MESSAGES_PROMPT_CACHE_TTL`; gone: `FORCE_SANDBOX`. The
@@ -4224,6 +4224,42 @@ other bullets of §9 were not re-measured on this build.
   `SANDBOX_LEAVE_DENIES_TO_SRT_WIN`, `SANDBOX_LEAVE_PARENT_FOLDERS_ALONE`,
   `SETTLE_TOUCHED_FILES` (gone again in 2.1.306), `STRICT_INLINE_SHELL_RM_PROMPT`,
   `TRANSCRIPT_SLIM_TOOL_RESULTS`; gone: `WEBSEARCH_CITATIONS_DECLARED`.
+- **At a usage limit that resets within a day an interactive session waits and goes on by
+  itself, with no variable set; unattended retry mode waits inside the turn instead.**
+  2026-12-24, CC 2.1.358 linux-arm64 (`npm pack`), the e2e SSH lab image with `--network
+  none`, a non-root user, the TUI in a python pty that answers its OSC 7501
+  query, `pyte` for the screen, a throwaway `HOME`, a made-up `CLAUDE_CODE_OAUTH_TOKEN`, a logging hook on 11 events, and
+  a stand-in Messages API whose 429 carried `anthropic-ratelimit-unified-status: rejected`
+  and the reset; one run per case. The changelog has the first half since 2.1.234 (the
+  `/config` setting "Continue automatically at usage limit") and, at 2.1.314,
+  says it goes on at most three times without a prompt from the person; that stop was not
+  run.
+
+  | What the stand-in answered | No variable set | `CLAUDE_CODE_RETRY_WATCHDOG=1` |
+  | --- | --- | --- |
+  | 5-hour limit, reset 40 to 70 s away | `StopFailure` (`rate_limit`) and OSC 7501 `error` at once; the screen says "set to continue automatically at 1:11pm"; 50 to 80 s after the reset CC sends itself a prompt and the turn ends with `Stop` | no hook, OSC 7501 stays `working`; the screen says "5-hour limit reached · retrying in 56s (1:08pm) · attempt 1/300"; it asks again within 2 s of the reset, then `Stop` |
+  | 5-hour limit 20 h away, weekly limit 4 h or 23 h away | the same line with the later time | 5-hour limit 1 h away: waits, as above |
+  | 5-hour limit 30 h away, weekly limit 25 h or 3 days away | `StopFailure`, then a menu: "1. Stop and wait for limit to reset", "2. Wait here, then continue automatically at …", "3. Upgrade your plan"; OSC 7501 `blocked`, `msg` "dialog open", no `kind` | weekly, 3 days: "Weekly limit reached · retrying in 5h", `working` |
+  | 529 `overloaded_error` every time | `StopFailure` after 11 requests in 168 s | with `…_MAX_WAIT_MS=60000`, `StopFailure` at 60 s; with no budget and `CLAUDE_CODE_MAX_RETRIES=10`, still `working` at 420 s, 10 requests up to 144 s apart, the next one 5 min away |
+  | 500 `api_error` every time | `StopFailure` after 11 requests in 183 s | still `working` at 420 s after 17 requests; the budget does not count for it, `CLAUDE_CODE_MAX_RETRIES=10` brings back 11 requests |
+
+  - **A budget that is too small ends the turn, not the wait.** A reset further away than
+    `…_MAX_USAGE_LIMIT_WAIT_MS` gives `StopFailure` at once, one further than
+    `…_MAX_WAIT_MS` alone gives it when that budget is spent, and in both the session is
+    then where it is with no variable set: with a 20 s budget and a reset 60 s away it still
+    went on by itself after the reset, and with a 24 h budget the 3-day weekly limit opened
+    the menu. The budget is per request: under 90 s, two waits of 60 s in one turn both
+    passed.
+  - The prompt CC sends itself is "Your claude.ai usage limit has reset. Continue the task
+    you were working on when the limit was reached; do not repeat work that is already
+    complete." It fires `UserPromptSubmit` and a `Notification` of type
+    `quota_auto_resume_fired`; its transcript record has `isMeta: true`, `origin.kind:
+    "auto-continuation"` and `promptSource: "system"`. A message typed during the wait goes
+    out at once, meets the limit and starts a new wait.
+  - A sign-in that is not a claude.ai login (`ANTHROPIC_AUTH_TOKEN`) retried
+    the same 429 inside the turn with no variable set, 67 s later (`retry-after` said 60).
+  - Esc during a wait of unattended retry mode fires `Interrupt` and ends the turn.
+  - Not run: a real account at its limit, darwin-arm64, 2.1.293.
 - **A new directory always asks for trust on its first launch**, and
   `--dangerously-skip-permissions` does not skip that question ("Quick safety check: Is
   this a project you created or one you trust?", default answer "No, exit"). **From
