@@ -30,6 +30,7 @@ import {
   type E2EEnv
 } from './helpers/env'
 import { codexCalls, codexPromptsSent, type CodexWireLine } from './helpers/codex'
+import { holdTheQueueOfTurnsCutOffIn, promptsAnswered } from './helpers/codexQueue'
 import { cronDialog, histLines, showJobs, shownHistLines, showRunHistory } from './helpers/cron'
 import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
@@ -3027,6 +3028,42 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       }
     })
   }
+
+  // CODEX§17
+  test('BB-M38 in Codex, cut off while it waited for an approval: the run is told to carry on when the relaunch reopens it, takes that as its next turn with nobody typing, and closes for good once that turn ends', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    setUpOf('Codex')(env)
+    holdTheQueueOfTurnsCutOffIn(env.home)
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+    const app1 = await launchApp(env)
+    try {
+      const page = await app1.firstWindow()
+      await waitBooted(page)
+      const dlg = await openCron(page, 'ws-a')
+      await createClosingJob(dlg, { agent: 'Codex', name: 'Nightly report', task: 'approve it' })
+      await clickRunNow(page, 'Nightly report')
+      await expect(cronRows(page, 'ws-a')).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
+    } finally {
+      await quitAndClose(app1)
+    }
+
+    const app2 = await launchApp(env)
+    try {
+      const page = await app2.firstWindow()
+      await waitBooted(page)
+      await expect
+        .poll(() => promptsAnswered(env.home), { timeout: 60_000 })
+        .toEqual([expect.stringContaining(TOLD_TO_CARRY_ON)])
+      await openCron(page, 'ws-a')
+      await expect
+        .poll(async () => (await histLines(page))[0]?.state, { timeout: 60_000 })
+        .toBe('Done — closed itself')
+    } finally {
+      await quitAndClose(app2)
+    }
+  })
 
   test('BB-M09: switching a job off is shown; on again counts from now', async ({ env }) => {
     test.setTimeout(300_000)

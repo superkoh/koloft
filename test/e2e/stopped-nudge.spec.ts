@@ -14,6 +14,7 @@ import {
   pendingAttention,
   quitAndClose
 } from './helpers/app'
+import { holdTheQueueOfTurnsCutOffIn, promptsAnswered } from './helpers/codexQueue'
 import { installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import {
   agyConversationOnceFirstTurnEnded,
@@ -1183,6 +1184,63 @@ test.describe(() => {
         await opensAndIsAskedAgain(page, 'ws-a', sessionId, told)
         expect(whatItWasTold(env.home, backend)).toContain(handedItsQuestion(backend, question))
         expect((await markOfSession(page, sessionId))?.questionOfANudge).toBeUndefined()
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  // CODEX§17
+  for (const { owner, ownerIsAtIt } of [
+    { owner: 'the owner, whose tab in front it is,', ownerIsAtIt: true },
+    { owner: 'the owner, once at its tab,', ownerIsAtIt: false }
+  ])
+    test(`a codex session cut off while it asked a question of its own, with a koloft session send waiting behind it, takes that message first when Koloft opens it again, nobody typing, and then is handed its question to ask ${owner} again`, async ({
+      env
+    }) => {
+      seedSettings(env, { hintsOff: true })
+      installAgentFor(env, AGENT_NAME.codex, env.workspaces.a)
+      holdTheQueueOfTurnsCutOffIn(env.home)
+      let question = ''
+      let answeredBeforeTheCut = 0
+      const first = await launchApp(env)
+      try {
+        const page = await first.firstWindow()
+        await waitBooted(page)
+        const tabId = await startLocalTab(page, 'codex')
+        const asked = await asksItsOwnQuestion(page, tabId, 'codex')
+        question = asked.question
+        await startSessionIn(page, 'ws-b', { method: 'Claude' })
+        const sender = (await wsRows(page, 'ws-b').first().getAttribute('data-tab-id'))!
+        await koloftSends(page, sender, asked.sessionId)
+        await expect
+          .poll(() => whatItWasTold(env.home, 'codex'), { timeout: A_MESSAGE_GOES_IN_WITHIN_MS })
+          .toContain('thread/queue/add')
+        if (ownerIsAtIt) await wsRows(page, 'ws-a').first().click()
+        await expect(wsRows(page, ownerIsAtIt ? 'ws-a' : 'ws-b').first()).toHaveClass(/\bactive\b/)
+        const answers = promptsAnswered(env.home)
+        expect(answers).not.toContain(A_MESSAGE)
+        answeredBeforeTheCut = answers.length
+      } finally {
+        await quitAndClose(first)
+      }
+
+      const answered = (): string[] => promptsAnswered(env.home).slice(answeredBeforeTheCut)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await expect
+          .poll(() => answered()[0], { timeout: A_MESSAGE_GOES_IN_WITHIN_MS })
+          .toBe(A_MESSAGE)
+        if (!ownerIsAtIt) await wsRows(page, 'ws-a').first().click()
+        await expect
+          .poll(answered, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+          .toEqual([
+            A_MESSAGE,
+            expect.stringContaining(
+              nudgeWords({ ask: 'again', question }, agentManifest('codex').questionToolName)
+            )
+          ])
       } finally {
         await quitAndClose(app)
       }

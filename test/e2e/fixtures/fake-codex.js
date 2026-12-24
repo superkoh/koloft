@@ -81,6 +81,28 @@ const markLoadedHere = (id) => {
   fs.mkdirSync(threadsThisHomeLoaded, { recursive: true })
   fs.writeFileSync(path.join(threadsThisHomeLoaded, id), '')
 }
+// CODEX§17
+const queues = path.join(codexHome, 'fake-codex-queues')
+const queueOf = (id) => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(queues, id + '.json'), 'utf8'))
+  } catch {
+    return { lastTurnInterrupted: false, waiting: [] }
+  }
+}
+const changeQueue = (id, change) => {
+  const queue = queueOf(id)
+  const changed = change(queue)
+  fs.mkdirSync(queues, { recursive: true })
+  const target = path.join(queues, id + '.json')
+  fs.writeFileSync(target + '.tmp', JSON.stringify(queue))
+  fs.renameSync(target + '.tmp', target)
+  return changed
+}
+const noteLastTurnInterrupted = (id, interrupted) =>
+  changeQueue(id, (queue) => {
+    queue.lastTurnInterrupted = interrupted
+  })
 const turnsSeenHere = (thread) =>
   fs.existsSync(path.join(threadsThisHomeLoaded, thread.id)) ? thread.turns : []
 const savedThreads = () =>
@@ -370,6 +392,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     const interrupt = (thread, turn) => {
       turn.status = 'interrupted'
       threadsWorkingHere.delete(thread.id)
+      noteLastTurnInterrupted(thread.id, true)
       status(thread, { type: 'idle' })
       event('turn/completed', { threadId: thread.id, turn })
     }
@@ -405,7 +428,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         }
       })
       event('turn/completed', { threadId: thread.id, turn })
-      queued.shift()?.()
+      startWaitingMessage(thread)
     }
     // CODEX§39
     const dropStreamUntilTurnFails = (thread, turn) => {
@@ -472,9 +495,19 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         )
       setTimeout(() => complete(thread, turn), held)
     }
-    const queued = []
+    // CODEX§17
+    const startFirstOf = (thread, started) => {
+      const { text, clientId } = changeQueue(thread.id, ({ waiting }) => waiting.shift())
+      startTurn(thread, text, clientId, started)
+    }
+    const startWaitingMessage = (thread) => {
+      const { lastTurnInterrupted, waiting } = queueOf(thread.id)
+      if (activeTurn?.status !== 'inProgress' && !lastTurnInterrupted && waiting.length)
+        startFirstOf(thread)
+    }
     const startTurn = (thread, text, clientId, started) => {
       persistTurn(thread, text)
+      noteLastTurnInterrupted(thread.id, false)
       const turn = { id: crypto.randomUUID(), status: 'inProgress', items: [], error: null }
       activeTurn = turn
       threadsWorkingHere.add(thread.id)
@@ -956,6 +989,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
               reasoningEffort: 'medium'
             })
             event('thread/started', { thread: opened })
+            if (method === 'thread/resume') startWaitingMessage(opened)
           },
           Number(read('fake-codex-delay', '0')) || 0
         )
@@ -987,13 +1021,40 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         const text = (p.input || []).map((item) => item.text || '').join('\n')
         // CODEX§17
         if (method === 'thread/queue/add') {
-          result(id, { queuedSubmission: { id: crypto.randomUUID() } })
-          const begin = () => startTurn(thread, text, p.clientUserMessageId ?? null)
-          if (activeTurn?.status === 'inProgress') queued.push(begin)
-          else begin()
+          const message = { id: crypto.randomUUID(), text, clientId: p.clientUserMessageId ?? null }
+          changeQueue(thread.id, ({ waiting }) => waiting.push(message))
+          result(id, { queuedSubmission: { id: message.id } })
+          startWaitingMessage(thread)
           return
         }
         startTurn(thread, text, p.clientUserMessageId ?? null, (turn) => result(id, { turn }))
+        return
+      }
+      // CODEX§17
+      if (method === 'thread/queue/start') {
+        const thread = active?.id === p.threadId ? active : load(p.threadId)
+        if (!thread) error(id, 'Thread not found')
+        else if (activeTurn?.status === 'inProgress')
+          error(id, 'thread already has an active or pending turn')
+        else if (!queueOf(thread.id).waiting.length) error(id, 'queue is empty')
+        else startFirstOf(thread, (turn) => result(id, { turn }))
+        return
+      }
+      if (method === 'thread/queue/list') {
+        const data = queueOf(p.threadId).waiting.map((message) => ({
+          id: message.id,
+          clientUserMessageId: message.clientId,
+          input: [{ type: 'text', text: message.text, text_elements: [] }]
+        }))
+        result(id, { data, nextCursor: null })
+        return
+      }
+      if (method === 'thread/queue/delete') {
+        const deleted = changeQueue(p.threadId, ({ waiting }) => {
+          const at = waiting.findIndex((message) => message.id === p.queuedSubmissionId)
+          return at >= 0 && waiting.splice(at, 1).length === 1
+        })
+        result(id, { deleted })
         return
       }
       // CODEX§21
@@ -1007,6 +1068,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         const turn = { id: crypto.randomUUID(), status: 'inProgress', items: [], error: null }
         const item = { type: 'contextCompaction', id: crypto.randomUUID() }
         activeTurn = turn
+        noteLastTurnInterrupted(thread.id, false)
         status(thread, { type: 'active', activeFlags: [] })
         event('turn/started', { threadId: thread.id, turn })
         event('item/started', { threadId: thread.id, turnId: turn.id, item })
@@ -1015,7 +1077,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           turn.status = 'completed'
           status(thread, { type: 'idle' })
           event('turn/completed', { threadId: thread.id, turn })
-          queued.shift()?.()
+          startWaitingMessage(thread)
         }, 120)
         return
       }
@@ -1198,6 +1260,14 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       if (id !== undefined) result(id, {})
     }
   }
+  // CODEX§17
+  const endInterruptingItsTurns = () => {
+    for (const id of threadsWorkingHere) {
+      noteLastTurnInterrupted(id, true)
+      save({ ...load(id), status: { type: 'idle' } })
+    }
+    process.exit(0)
+  }
   const listen = argValue('--listen')
   if (listen) {
     const http = require('http')
@@ -1345,6 +1415,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       // CODEX§47
       const endWithItsCommands = () => {
         for (const { child } of backgroundTerminals.values()) child.kill('SIGTERM')
+        if (flag('fake-codex-cut-turns-count-as-interrupted')) endInterruptingItsTurns()
         process.exit(0)
       }
       process.on('SIGTERM', endWithItsCommands)
@@ -1371,7 +1442,9 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       const server = http.createServer((_req, res) => res.writeHead(404).end())
       const wss = new WebSocketServer({ server })
       wss.on('connection', meets)
-      process.on('SIGTERM', () => {})
+      process.on('SIGTERM', () => {
+        if (flag('fake-codex-cut-turns-count-as-interrupted')) endInterruptingItsTurns()
+      })
       process.on('SIGHUP', () => {})
       server.listen(short, () => {
         fs.rmSync(requested, { force: true })
@@ -1381,7 +1454,8 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
   } else {
     const receive = serve((line) => process.stdout.write(line + '\n'))
     readline.createInterface({ input: process.stdin }).on('line', receive)
-    process.stdin.on('end', () => process.exit(0))
+    process.stdin.on('end', endInterruptingItsTurns)
+    process.on('SIGTERM', endInterruptingItsTurns)
   }
 } else {
   void startTui()
