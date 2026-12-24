@@ -334,6 +334,50 @@ exit 0
     expect(fs.readdirSync(hookDir)).toEqual([])
   })
 
+  const ONLY_NO_ANSWER = /^koloft: Koloft did not answer\.\n$/
+  it.each([
+    {
+      when: 'Koloft last reached that machine 7 minutes ago, it says so and that its computer is asleep or offline or Koloft is closed',
+      lastLookMinutesAgo: 7,
+      said: /^koloft: Koloft did not answer\. .*\b7 minutes ago\b.*asleep or offline.*Koloft is closed.*\n$/
+    },
+    {
+      when: 'Koloft reached that machine moments ago, it says only that Koloft did not answer',
+      lastLookMinutesAgo: 0,
+      said: ONLY_NO_ANSWER
+    },
+    {
+      when: 'Koloft never left a mark on that machine, it says only that Koloft did not answer',
+      lastLookMinutesAgo: undefined,
+      said: ONLY_NO_ANSWER
+    }
+  ])(
+    'when nobody answers and $when, exits 1 and takes its request back',
+    async ({ lastLookMinutesAgo, said }) => {
+      const hookDir = path.join(base, '.koloft', 'hook-sessions')
+      fs.mkdirSync(hookDir, { recursive: true })
+      if (lastLookMinutesAgo !== undefined) {
+        const lookedAt = Math.floor(Date.now() / 1000) - lastLookMinutesAgo * 60
+        fs.writeFileSync(path.join(base, '.koloft', 'last-look'), `${lookedAt}\n`)
+      }
+      const remoteShim = path.join(base, 'koloft-on-the-machine')
+      fs.writeFileSync(remoteShim, REMOTE_AGENT_SHIM, { mode: 0o755 })
+      const sleepThatTakesNoTime = path.join(shimDir, 'sleep')
+      fs.writeFileSync(sleepThatTakesNoTime, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+
+      const r = await run(remoteShim, ['session', 'list'], {
+        HOME: base,
+        PATH: `${shimDir}:/usr/bin:/bin`,
+        KOLOFT_TAB_ID: TAB
+      })
+      expect(r.status).toBe(1)
+      expect(r.stdout).toBe('')
+      expect(r.stderr).toMatch(said)
+      expect(fs.readdirSync(hookDir)).toEqual([])
+    },
+    30_000
+  )
+
   it('killed while it waits, it takes its request back, so no answer is ever written for nobody', async () => {
     const hookDir = path.join(base, '.koloft', 'hook-sessions')
     const remoteShim = path.join(base, 'machine-bin', 'koloft')

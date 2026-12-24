@@ -1,4 +1,4 @@
-# 0064 The owner is asked before a short list of gh actions, to stop a slip and nothing more
+# 0066 The owner is asked before a short list of gh actions, to stop a slip and nothing more
 
 **Constraint**: a session could delete a repository or change a secret and Koloft never
 asked. The owner wants a stop in front of the few things that are hard to take back, and

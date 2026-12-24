@@ -47,6 +47,8 @@ const FAKE_LOGIN = path.join(__dirname, 'fixtures', 'fake-gh-login.js')
 const LOCAL_BOB_TOKEN = 'gho_e2e_local_bob_never_leaves_the_mac'
 const REMOTE_CAROL_TOKEN = 'remote_e2e_carol_token'
 const REMOTE_GITEA_TOKEN = 'gitea_e2e_remote_dan_token'
+const REMOTE_ERIN_TOKEN = 'glpat-remote-e2e-erin-first'
+const REMOTE_ERIN_NEW_TOKEN = 'glpat-remote-e2e-erin-second'
 const REMOTE_GH_TOKEN = 'gho_fake_bob'
 const THE_MAC_REACHED_FROM_A_LAB_MACHINE = 'host.docker.internal'
 const GIT_ACCOUNTS_ON_THE_MACHINE = '.koloft/git-accounts'
@@ -59,9 +61,9 @@ test.beforeAll(() =>
 async function withLab(
   env: E2EEnv,
   body: (ctx: { app: ElectronApplication; page: Page; lab: SshLab }) => Promise<void>,
-  opts: { oldGit?: boolean; beforeLaunch?: (lab: SshLab) => void } = {}
+  opts: { oldGit?: boolean; noNode?: boolean; beforeLaunch?: (lab: SshLab) => void } = {}
 ): Promise<void> {
-  const lab = await startSshLab(env, { oldGit: opts.oldGit })
+  const lab = await startSshLab(env, { oldGit: opts.oldGit, noNode: opts.noNode })
   let app: ElectronApplication | null = null
   try {
     installLabSsh(env, lab)
@@ -151,7 +153,7 @@ async function addOtherAccount(
 
 async function pickInPanel(page: Page, alias: LabAlias, login: string): Promise<void> {
   const panel = await openGitPanel(page, alias)
-  await panel.locator('.tbu-act', { hasText: 'Pick account' }).click()
+  await panel.locator('.tbu-act', { hasText: /Pick account|change/ }).click()
   await expect(panel.locator('.tbu-pop-head', { hasText: `on ${alias}` })).toBeVisible()
   await panel.locator('.tbu-act', { hasText: new RegExp(`^${login}`) }).click()
   await expect(panel.locator('.tbu-act', { hasText: `${login} · ` })).toBeVisible({
@@ -202,8 +204,29 @@ function forwardOnTheMachine(lab: SshLab, port: string): ChildProcess {
   )
 }
 
+function curlOnTheMachineReachesTheMacAt(lab: SshLab, container: string, url: string): void {
+  const { host, port } = new URL(url)
+  runOnTarget(
+    lab,
+    'kuser',
+    `printf '%s\\n' 'connect-to = "${host}:${THE_MAC_REACHED_FROM_A_LAB_MACHINE}:${port}"' > .curlrc`,
+    container
+  )
+}
+
 function basicLogins(forge: FakeForge): { username: string; password: string }[] {
   return forge.hits.flatMap((h) => (h.basic ? [h.basic] : []))
+}
+
+async function signInToGithubOnTheMachine(page: Page, env: E2EEnv, alias: LabAlias): Promise<void> {
+  await onMachineInSettings(page, alias)
+  await page.getByRole('button', { name: 'Add account', exact: true }).click()
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(page.getByText('ABCD-1234')).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
+  fs.writeFileSync(path.join(env.home, 'approve-gh-login'), '')
+  await expect(accountRow(page, 'bob')).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
+  expect(filesHolding(env.home, REMOTE_GH_TOKEN)).toEqual([])
+  await page.keyboard.press('Escape')
 }
 
 async function withGithubOnTheMachine(
@@ -236,14 +259,7 @@ async function withGithubOnTheMachine(
       repoOnTheMachine(lab, 'https://github.com/acme/widget.git')
       expect((await addWorkspace(page, remoteKeyFor('kt-key', 'kuser'))).code).toBe('added')
 
-      await onMachineInSettings(page, 'kt-key')
-      await page.getByRole('button', { name: 'Add account', exact: true }).click()
-      await page.getByRole('button', { name: 'Next', exact: true }).click()
-      await expect(page.getByText('ABCD-1234')).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
-      fs.writeFileSync(path.join(env.home, 'approve-gh-login'), '')
-      await expect(accountRow(page, 'bob')).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
-      expect(filesHolding(env.home, REMOTE_GH_TOKEN)).toEqual([])
-      await page.keyboard.press('Escape')
+      await signInToGithubOnTheMachine(page, env, 'kt-key')
 
       await pickInPanel(page, 'kt-key', 'bob')
       await expect
@@ -493,6 +509,102 @@ test.describe('Git accounts on a remote machine (Docker SSH lab)', () => {
       )
     } finally {
       await forge.close()
+    }
+  })
+
+  test('RGA-06: an account on the machine whose token the server no longer takes is marked to sign in again the next time Settings opens, and Sign in again with a new token puts it back to normal; neither token is kept on the Mac', async ({
+    env
+  }) => {
+    const forge = await startFakeForge('gitlab')
+    forge.addUser(REMOTE_ERIN_TOKEN, { login: 'erin' })
+    seedSettings(env, { gitAutoFetch: false })
+    const savesTheToken = async (page: Page, token: string): Promise<void> => {
+      await page.getByPlaceholder('Paste a token (glpat-…)').fill(token)
+      await page.getByRole('button', { name: 'Save', exact: true }).click()
+    }
+    try {
+      await withLab(
+        env,
+        async ({ page, lab }) => {
+          expect((await addWorkspace(page, remoteKeyFor('kt-nonode', 'kuser'))).code).toBe('added')
+          await onMachineInSettings(page, 'kt-nonode')
+          await page.getByRole('button', { name: 'Add account', exact: true }).click()
+          await page.getByRole('button', { name: 'GitLab', exact: true }).click()
+          await page.getByPlaceholder('Server URL — leave empty for gitlab.com').fill(forge.url)
+          await page.getByRole('button', { name: 'Next', exact: true }).click()
+          await savesTheToken(page, REMOTE_ERIN_TOKEN)
+          const erin = accountRow(page, 'erin')
+          await expect(erin).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
+          await expect(erin.locator('.acct-status')).toHaveCount(0)
+          await page.keyboard.press('Escape')
+
+          forge.removeToken(REMOTE_ERIN_TOKEN)
+          await onMachineInSettings(page, 'kt-nonode')
+          await expect(erin.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN', {
+            timeout: A_REMOTE_SHELL_STEP_FINISHES_WITHIN_MS
+          })
+
+          forge.addUser(REMOTE_ERIN_NEW_TOKEN, { login: 'erin' })
+          await erin.getByRole('button', { name: 'Sign in again' }).click()
+          await savesTheToken(page, REMOTE_ERIN_NEW_TOKEN)
+          await expect(erin.locator('.acct-status')).toHaveCount(0, {
+            timeout: ACCOUNT_SHOWS_WITHIN_MS
+          })
+          await expect(erin).toHaveCount(1)
+          expect(machineFiles(lab, lab.noNode)).toContain(REMOTE_ERIN_NEW_TOKEN)
+          for (const token of [REMOTE_ERIN_TOKEN, REMOTE_ERIN_NEW_TOKEN])
+            expect(filesHolding(env.home, token)).toEqual([])
+        },
+        {
+          noNode: true,
+          beforeLaunch: (lab) => curlOnTheMachineReachesTheMacAt(lab, lab.noNode, forge.url)
+        }
+      )
+    } finally {
+      await forge.close()
+    }
+  })
+
+  test("RGA-07: a GitHub account picked in a remote workspace whose organization blocks the app its token came from is shown with a warning naming that organization, and picked again while the organization wants its single sign-on, with a warning about that; the machine asks GitHub and the token is in no file of the Mac's home", async ({
+    env
+  }) => {
+    const github = await startFakeGithub()
+    github.addUser(REMOTE_GH_TOKEN, { login: 'bob', id: 42, name: 'Bob Example' })
+    env.launchEnv.KOLOFT_GITHUB_API_URL = github.url
+    env.launchEnv.KOLOFT_TEST_GH_LOGIN = FAKE_LOGIN
+    env.launchEnv.KOLOFT_FAKE_GH_LOGIN_HOME = env.home
+    seedSettings(env, { gitAutoFetch: false })
+    try {
+      await withLab(
+        env,
+        async ({ page, lab }) => {
+          repoOnTheMachine(lab, 'https://github.com/acme/widget.git', lab.noNode)
+          expect((await addWorkspace(page, remoteKeyFor('kt-nonode', 'kuser'))).code).toBe('added')
+          await signInToGithubOnTheMachine(page, env, 'kt-nonode')
+
+          const pickedBobIsWarnedAbout = async (text: string): Promise<void> => {
+            await pickInPanel(page, 'kt-nonode', 'bob')
+            const panel = await openGitPanel(page, 'kt-nonode')
+            await expect(panel.locator('.fx-note.warn', { hasText: text })).toBeVisible({
+              timeout: ACCOUNT_SHOWS_WITHIN_MS
+            })
+            await page.mouse.move(1, 1)
+          }
+          github.setAccess(REMOTE_GH_TOKEN, 'acme/widget', 'org-blocked')
+          await pickedBobIsWarnedAbout('acme only lets apps it has approved')
+          github.setAccess(REMOTE_GH_TOKEN, 'acme/widget', 'org-wants-sso')
+          await pickedBobIsWarnedAbout('acme asks for its single sign-on')
+
+          expect(machineFiles(lab, lab.noNode)).toContain(REMOTE_GH_TOKEN)
+          expect(filesHolding(env.home, REMOTE_GH_TOKEN)).toEqual([])
+        },
+        {
+          noNode: true,
+          beforeLaunch: (lab) => curlOnTheMachineReachesTheMacAt(lab, lab.noNode, github.url)
+        }
+      )
+    } finally {
+      await github.close()
     }
   })
 })

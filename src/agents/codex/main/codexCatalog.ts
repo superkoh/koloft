@@ -95,6 +95,8 @@ export const codexCatalog = (
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [
     path.join(path.dirname(sharedConfig()), 'skills')
   ],
+  // CODEX§16 CODEX§17
+  moreSkillFoldersInTheHomeOfAMachine: () => ['.codex/skills'],
   // CODEX§15
   mcpServersOn: async () => codexServers(await textOrNull(sharedConfig())),
   listedModelsOf,

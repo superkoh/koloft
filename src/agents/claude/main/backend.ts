@@ -43,7 +43,7 @@ import type {
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '@core/agent/leavesTheMachine'
 import { machineOfItsTab, machinesWithItsTabs } from '@agents/kit/main/tabMachines'
 import { couldNotStopThere } from '@agents/kit/main/stopFailedThere'
-import { withHandover } from '@core/handOver'
+import { startsWithACommand, withHandover } from '@core/handOver'
 import { claudeWorktreeExitWatch } from './claudeWorktreeExitWatch'
 import {
   claudeMessages,
@@ -92,7 +92,9 @@ import {
   hookSettings,
   FROM_SESSION_FIELD,
   KOLOFT_ALLOW_RULE,
+  allowEveryToolOf,
   readAnythingIn,
+  HANDOVER_CHARS_A_HOOK_PASSES_WHOLE,
   removeConductorMarker,
   SENT_TO_A_SESSION_EVENT,
   START_IN_STATUS_LOG,
@@ -229,8 +231,18 @@ export interface ClaudeBackendDeps {
   showsDialogsClosing(tabId: string): boolean
 }
 
+// CC§17
+const COMMANDS_THAT_BEGIN_NO_TURN: ReadonlySet<string> = new Set(
+  (
+    'add-dir agents btw bug clear color compact config context copy cost diff effort exit export ' +
+    'fast feedback help hooks ide login logout mcp memory model permissions plugin ' +
+    'privacy-settings quit release-notes rename resume rewind skills stats status tasks theme ' +
+    'upgrade usage'
+  ).split(' ')
+)
 // PLATFORM§28
 const MIRROR_STATUS_LOG_POLL_MS = 2000
+export const A_TURN_A_COMMAND_BEGAN_SHOWS_HERE_WITHIN_MS = 10_000
 // PLATFORM§28
 const LOCAL_STATUS_LOG_POLL_MS = 1000
 // CC§1
@@ -396,12 +408,14 @@ export class ClaudeBackend implements SessionBackend {
   )
   private drainMirroredStatusLogs = new Map<string, () => void>()
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
+  private planning?: string
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
   private launchedIn = new Map<string, LaunchedIn>()
-  private startingIn = new Set<{ folder: string; tabId?: string }>()
+  private startingIn = new Set<{ folder: string; resumes?: string; tabId?: string }>()
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
+  private commandsNotTakenYet = new Map<string, string>()
   private readonly launchedInWorkspace = new Map<string, string>()
   private messages?: SessionMessages
 
@@ -497,6 +511,22 @@ export class ClaudeBackend implements SessionBackend {
     return this.messagesNow().send(tabId, m)
   }
 
+  // CC§17
+  sendItsTaskAgainUnlessATurnBegan(tabId: string): void {
+    if (!this.commandsNotTakenYet.has(tabId)) return
+    setTimeout(() => {
+      const task = this.commandsNotTakenYet.get(tabId)
+      if (task === undefined) return
+      this.commandsNotTakenYet.delete(tabId)
+      this.send(tabId, {
+        text: task,
+        senderPermission: this.permissionClass(tabId),
+        koloftWroteTheOpening: false,
+        handedOverAs: `first-task-${tabId}`
+      }).catch((error: unknown) => this.d.error(errorText(error)))
+    }, A_TURN_A_COMMAND_BEGAN_SHOWS_HERE_WITHIN_MS)
+  }
+
   mightNotTakeAMessageNow(
     tabId: string,
     turnHasEnded: (tabId: string) => Promise<boolean>
@@ -504,8 +534,12 @@ export class ClaudeBackend implements SessionBackend {
     return this.messagesNow().mightNotTakeAMessageNow(tabId, turnHasEnded)
   }
 
+  // CC§17
   handOverLaunch(handOver: string, task: string): HandOverLaunch {
-    return { firstPrompt: withHandover(handOver, task) }
+    return startsWithACommand(task, COMMANDS_THAT_BEGIN_NO_TURN) &&
+      handOver.length <= HANDOVER_CHARS_A_HOOK_PASSES_WHOLE
+      ? { firstPrompt: task, besideFirstPrompt: handOver }
+      : { firstPrompt: withHandover(handOver, task) }
   }
 
   async availability(): Promise<BackendAvailability> {
@@ -733,26 +767,37 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   private startingOccupantOf(dir: string): string | null {
-    for (const { folder } of this.startingIn) if (folder === dir) return A_STARTING_SESSION
+    for (const { folder, resumes } of this.startingIn)
+      if (folder === dir && (!resumes || resumes !== this.planning)) return A_STARTING_SESSION
     return null
   }
 
-  private async inFolder(
+  private occupantBesides(sessionId: string, dir: string): string | null {
+    this.planning = sessionId
+    try {
+      return this.d.resumeProbes.occupantOf(dir)
+    } finally {
+      this.planning = undefined
+    }
+  }
+
+  private async inFolder<T extends CreateTabResult | SessionResumeResult>(
     at: string,
-    start: () => Promise<CreateTabResult>
-  ): Promise<CreateTabResult> {
+    start: () => Promise<T>,
+    resumes?: string
+  ): Promise<T> {
     const tree = worktreeFolderAround(barePath(at))
     if (!tree) return start()
     const folder = isRemoteKey(at)
       ? this.d.hosts.of(at).keyed(tree)
       : realThroughItsParent(path.resolve(tree))
-    const place: { folder: string; tabId?: string } = { folder }
+    const place: { folder: string; resumes?: string; tabId?: string } = { folder, resumes }
     this.startingIn.add(place)
-    let made: CreateTabResult | undefined
+    let made: T | undefined
     try {
       return (made = await start())
     } finally {
-      if (made?.ok && !this.d.tracker.infoOf(made.id)) place.tabId = made.id
+      if (made?.ok && !this.sessionIdOf(made.id)) place.tabId = made.id
       else this.startingIn.delete(place)
     }
   }
@@ -946,6 +991,12 @@ export class ClaudeBackend implements SessionBackend {
     )
   }
 
+  tabsIn(workspace: string): string[] {
+    return [...this.launchedInWorkspace.keys()].filter(
+      (tabId) => this.workspaceOfTab(tabId) === workspace
+    )
+  }
+
   private titleOf(tabId: string): string | undefined {
     return this.d.tracker.infoOf(tabId)?.title
   }
@@ -978,7 +1029,6 @@ export class ClaudeBackend implements SessionBackend {
     if (this.shimRegistrationOf.get(obj.tabId) === obj.regId) return
     this.shimRegistrationOf.set(obj.tabId, obj.regId)
     this.d.tracker.track(obj.tabId, cwd)
-    this.noLongerStarting(obj.tabId)
     void this.drainStatusLog(statusLogOf(this.hookRegDir, obj.tabId))
   }
 
@@ -993,6 +1043,7 @@ export class ClaudeBackend implements SessionBackend {
     this.noLongerStarting(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
+    this.commandsNotTakenYet.delete(tabId)
     this.launchedIn.delete(tabId)
     this.shimRegistrationOf.delete(tabId)
     this.heldBeforeStartup.delete(tabId)
@@ -1376,6 +1427,8 @@ export class ClaudeBackend implements SessionBackend {
       return
     }
     if (part !== 'itsEvent') {
+      if (obj.event === 'stop' || obj.event === 'stop-failed')
+        this.d.tracker.noteWhenItStopped(obj.tabId, obj.at)
       // CC§8
       if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
       if (obj.event === SHELL_WROTE_EVENT)
@@ -1384,6 +1437,7 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
+    if (event?.type === 'prompt') this.commandsNotTakenYet.delete(obj.tabId)
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
   }
@@ -1588,6 +1642,7 @@ export class ClaudeBackend implements SessionBackend {
     )
     this.d.pty.clearResumeIntent(obj.tabId)
     const nextId = this.sessionIdOf(obj.tabId)
+    if (nextId) this.noLongerStarting(obj.tabId)
     if (prevId && nextId && nextId !== prevId) {
       if (obj.source === 'startup') this.heldBeforeStartup.set(obj.tabId, prevId)
       else this.heldBeforeStartup.delete(obj.tabId)
@@ -1623,7 +1678,7 @@ export class ClaudeBackend implements SessionBackend {
     const root = hostOf(asked) === 'ssh' ? asked : (this.homeOf(opts.resumeSessionId) ?? asked)
     if (opts.worktree) await this.refuseANameAnotherAgentHolds(root, opts.worktree)
     else if (!opts.resumeSessionId) await this.refuseAWorktreeFolderThatIsGone(root)
-    return this.createTab({
+    const made = await this.createTab({
       tabId: opts.tabId,
       root,
       resumeSessionId: opts.resumeSessionId,
@@ -1632,6 +1687,7 @@ export class ClaudeBackend implements SessionBackend {
       effort: opts.effort,
       permission: opts.permission,
       firstPrompt: opts.firstPrompt,
+      besideFirstPrompt: opts.besideFirstPrompt,
       ownerWords: opts.ownerWords,
       name: opts.name,
       cols: opts.cols,
@@ -1642,6 +1698,9 @@ export class ClaudeBackend implements SessionBackend {
       quietTurnEnds: opts.quietTurnEnds,
       trustFolder: opts.trustFolder || (!!opts.worktree && !opts.scheduled && !opts.resumeSessionId)
     })
+    if (made.ok && opts.firstPrompt && opts.besideFirstPrompt)
+      this.commandsNotTakenYet.set(made.id, opts.firstPrompt)
+    return made
   }
 
   async resume(req: SessionResumeRequest): Promise<SessionResumeResult> {
@@ -1664,6 +1723,17 @@ export class ClaudeBackend implements SessionBackend {
       return { ok: false, code: 'invalid-args' }
     }
     const home = hostOf(asked) === 'ssh' ? asked : this.homeOf(sid)
+    // CC§3
+    const bound = req.mode === 'renamed' ? undefined : this.d.store()?.findRow(sid)?.worktreeState
+    const goesInto = this.d.hosts.of(home ?? asked).keyed(bound?.worktreePath ?? asked)
+    return this.inFolder(goesInto, () => this.resumeHoldingItsFolder(req, home), sid)
+  }
+
+  private async resumeHoldingItsFolder(
+    req: SessionResumeRequest,
+    home: string | undefined
+  ): Promise<SessionResumeResult> {
+    const { sessionId: sid, cwd: asked } = req
     const host = this.d.hosts.of(home ?? asked)
     let cwd = host.keyed(asked)
     const mode = req.mode ?? 'direct'
@@ -1779,7 +1849,11 @@ export class ClaudeBackend implements SessionBackend {
     const probes = this.d.resumeProbes
     return planResume(
       store?.findRow(sessionId),
-      { ...probes, recorded: (dir) => !!probes.recorded?.(realThroughItsParent(dir)) },
+      {
+        ...probes,
+        occupantOf: (dir) => this.occupantBesides(sessionId, dir),
+        recorded: (dir) => !!probes.recorded?.(realThroughItsParent(dir))
+      },
       store?.bucketDirOf(sessionId)
     )
   }
@@ -1793,7 +1867,7 @@ export class ClaudeBackend implements SessionBackend {
       {
         dirExists: (p) => startsInTheWorkspaceWhenGone || host.dirExists(host.keyed(p)),
         halfMade: (tree) => isAHalfMadeWorktree(tree, this.d.hosts.machineOf(host.keyed(tree))),
-        occupantOf: (dir) => this.d.resumeProbes.occupantOf(host.keyed(dir)),
+        occupantOf: (dir) => this.occupantBesides(sessionId, host.keyed(dir)),
         recorded: (dir) => !!this.d.resumeProbes.recorded?.(host.keyed(dir)),
         ...gitProbes(hostGit(host))
       },
@@ -1954,7 +2028,8 @@ export function machineHookSettings(
   tabId: string,
   machineDir: string,
   statusline: boolean,
-  allowKoloft: boolean
+  allowKoloft: boolean,
+  playwrightServers: string[] = []
 ): Record<string, unknown> {
   const remoteStatusLine: StatusLineSetting | undefined = statusline
     ? { type: 'command', command: dq(`${machineDir}/${CLAUDE_STATUS_LINE_FILE}`), padding: 0 }
@@ -1964,10 +2039,11 @@ export function machineHookSettings(
     quote: dq,
     dialogs: 'record-only'
   })
-  // CC§13 CC§33
+  // CC§13 ADR-0048 CC§24 CC§33
   settings.permissions = {
     allow: [
       ...(allowKoloft ? KOLOFT_ALLOW_RULE.allow : []),
+      ...playwrightServers.map(allowEveryToolOf),
       readAnythingIn(`~/${PLAYWRIGHT_OUTPUT_IN_HOME}/${tabId}`)
     ]
   }

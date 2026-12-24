@@ -28,13 +28,15 @@ afterAll(() => {
 import { encodeCwd } from '@shared/cwdKey'
 import { formatRemoteKey } from '@shared/remoteKey'
 import type { CreateTabOptions } from '@shared/types'
-import { machineHookSettings } from '../../src/agents/claude/main/backend'
+import { ClaudeBackend, machineHookSettings } from '../../src/agents/claude/main/backend'
 import { writeTabHookSettings } from '../../src/agents/claude/main/claudeHooks'
 import { machineClaudeArgs } from '../../src/agents/claude/main/claudeLaunch'
+import { crossSessionLine } from '../../src/agents/claude/main/crossSessionMessage'
 import type { LaunchedSession } from '../../src/main/accountPicker'
 import { AccountPicker } from '../../src/agents/claude/main/claudeAccountPicker'
 import { REMOTE_ENV_LINES } from '../../src/main/remote/install'
 import { mirrorHookDir, tabPackageDir } from '../../src/main/remote/paths'
+import { BROWSER_RELAY_FILE } from '../../src/main/remote/browserRelay'
 import { mirrorProjectsRoot } from '../../src/agents/claude/main/claudeMirror'
 import type { BytesResult } from '../../src/main/remote/ssh'
 import { BackgroundFile } from '../../src/main/backgroundFile'
@@ -97,6 +99,12 @@ const startedThere = async (
   return made.id
 }
 
+const putNodeOnMachine = (): void => {
+  const node = path.join(world.home, '.koloft', 'node', 'bin')
+  fs.mkdirSync(node, { recursive: true })
+  fs.symlinkSync(process.execPath, path.join(node, 'node'))
+}
+
 describe.each(['/bin/sh', '/bin/tcsh'])(
   "whether Claude Code trusts a folder on another machine, read from Claude Code's own file there, when the login shell there is %s",
   (shell) => {
@@ -119,11 +127,6 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
         `${REMOTE_ENV_LINES}\nexport PATH=/usr/bin:/bin`
       )
       return asTheMachine(cmd.slice(0, at) + Buffer.from(noNode).toString('base64'), opts)
-    }
-    const putNodeOnMachine = (): void => {
-      const node = path.join(world.home, '.koloft', 'node', 'bin')
-      fs.mkdirSync(node, { recursive: true })
-      fs.symlinkSync(process.execPath, path.join(node, 'node'))
     }
     const trusts = (dir: string, run = asTheMachine): Promise<boolean> =>
       claudeOn({ run }).trustsFolder(formatRemoteKey(MACHINE, dir))
@@ -357,6 +360,111 @@ describe('a Claude Code session started on another machine', () => {
     expect(await classOf(true, 'default')).toBe('bypass')
     expect(await classOf(false)).toBe('prompting')
     expect(await classOf(false, 'bypass')).toBe('bypass')
+  })
+
+  describe('with Playwright MCP servers the owner set up on that machine', () => {
+    const PLAYWRIGHT = { command: 'npx', args: ['-y', '@playwright/mcp@latest'] }
+    const inAFile = (mcpServers: object): string => JSON.stringify({ mcpServers }, null, 2)
+    let ownersFiles: Record<string, string>
+    let folder: string
+
+    beforeEach(() => {
+      putNodeOnMachine()
+      folder = path.join(world.repo, 'app')
+      fs.mkdirSync(folder)
+      execFileSync('git', ['-C', world.repo, 'init', '-q'])
+      ownersFiles = {
+        [path.join(world.home, '.claude.json')]: JSON.stringify({
+          oauthAccount: { token: 'SECRET-sign-in' },
+          mcpServers: {
+            playwright: { ...PLAYWRIGHT, env: { PROXY_PASSWORD: 'SECRET-own-env' } },
+            tracker: {
+              command: 'tracker-mcp',
+              args: ['--token', 'SECRET-arg'],
+              env: { TRACKER_TOKEN: 'SECRET-env' }
+            },
+            hosted: {
+              type: 'http',
+              url: 'https://mcp.example/?key=SECRET-url',
+              headers: { Authorization: 'Bearer SECRET-header' }
+            }
+          },
+          projects: {
+            [world.repo]: { mcpServers: { inThisProject: PLAYWRIGHT } },
+            [path.join(world.home, 'other')]: { mcpServers: { inAnother: PLAYWRIGHT } }
+          }
+        }),
+        [path.join(world.repo, '.mcp.json')]: inAFile({
+          above: PLAYWRIGHT,
+          shared: { command: 'shared-mcp', env: { SHARED_TOKEN: 'SECRET-shared' } }
+        }),
+        [path.join(folder, '.mcp.json')]: inAFile({ here: { command: '/opt/bin/playwright-mcp' } })
+      }
+      for (const [file, text] of Object.entries(ownersFiles)) fs.writeFileSync(file, text)
+    })
+
+    const start = async (
+      browserControl: boolean,
+      answered: (r: BytesResult) => BytesResult = (r) => r
+    ): Promise<{ allowed: string[]; cameToThisMac: string }> => {
+      let allowed: string[] | undefined
+      let cameToThisMac = ''
+      const there = shellOnThisMacAsTheMachine(
+        () => world.home,
+        () => loginShell
+      )
+      const backend = claudeOn({
+        browserControl,
+        run: async (cmd, opts) => {
+          const r = await there(cmd, opts)
+          cameToThisMac += r.stdout.toString('utf8') + r.stderr
+          return r.stdout.includes('@playwright/mcp') ? answered(r) : r
+        },
+        hookSettings: (_tabId, _dir, _allowKoloft, servers) => {
+          allowed = servers
+          return {}
+        }
+      })
+      await startedThere(backend, { cwd: formatRemoteKey(MACHINE, folder) })
+      return { allowed: allowed!, cameToThisMac }
+    }
+
+    // ADR-0048 ADR-0064
+    it('and browser control on, is let use each one its folder reaches there without asking — in ~/.claude.json for every folder or for this project, in a .mcp.json in the folder or above it — and no other project’s; the owner’s files stay as they were and no secret in them comes to this Mac', async () => {
+      const { allowed, cameToThisMac } = await start(true)
+      expect([...allowed].sort()).toEqual(['above', 'here', 'inThisProject', 'playwright'])
+      expect(scriptOf(TAB)).toContain(BROWSER_RELAY_FILE)
+      expect(cameToThisMac).toContain('@playwright/mcp')
+      expect(cameToThisMac).not.toContain('SECRET')
+      for (const [file, text] of Object.entries(ownersFiles))
+        expect(fs.readFileSync(file, 'utf8')).toBe(text)
+    })
+
+    it.each<{ how: string; answered: (r: BytesResult) => BytesResult }>([
+      {
+        how: 'cut off halfway',
+        answered: (r) => ({ ...r, stdout: r.stdout.subarray(0, r.stdout.length / 2) })
+      },
+      {
+        how: 'no list at all',
+        answered: (r) => ({ ...r, stdout: Buffer.from('Welcome back!\n') })
+      },
+      { how: 'missing, as when none came in time', answered: (r) => ({ ...r, code: 255 }) }
+    ])(
+      'and the machine’s answer about them is $how, still starts, with the way to the Workbench browser and none let use without asking',
+      async ({ answered }) => {
+        const { allowed, cameToThisMac } = await start(true, answered)
+        expect(cameToThisMac).toContain('@playwright/mcp')
+        expect(allowed).toEqual([])
+        expect(scriptOf(TAB)).toContain(BROWSER_RELAY_FILE)
+      }
+    )
+
+    // ADR-0064
+    it('and browser control off, gets no way to the Workbench browser for them and is let use none without asking', async () => {
+      expect((await start(false)).allowed).toEqual([])
+      expect(scriptOf(TAB)).not.toContain(BROWSER_RELAY_FILE)
+    })
   })
 
   it('resumed after its tmux ended, its account is picked with its own id, so it can stay on the account it ran on', async () => {
@@ -1305,3 +1413,191 @@ describe.each([
     )
   })
 })
+
+// CC§17
+describe.each([
+  { where: 'on this Mac', remote: false },
+  { where: 'over SSH', remote: true }
+])(
+  'a Claude Code helper $where started on a task whose command may begin no turn',
+  ({ remote }) => {
+    const HANDOVER = 'Koloft started you because the session "planner" asked it to.'
+    const SESSION = 'd2d2d2d2-0000-4000-8000-000000000001'
+    const TASK = '/nosuch do X\n\nthen "Y"'
+    const A_TURN_MAY_SHOW_FOR_MS = 10_000
+    const WELL_BEFORE_THAT_MS = 8_000
+
+    const warning = (content: string): object => ({
+      type: 'system',
+      subtype: 'informational',
+      level: 'warning',
+      content
+    })
+    const REFUSED = [warning('Unknown command: /nosuch'), warning('Args from unknown skill: do X')]
+    const ranLocally = (content: string): object => ({
+      type: 'system',
+      subtype: 'local_command',
+      content
+    })
+
+    beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
+    afterEach(() => vi.useRealTimers())
+
+    const helperStartedWith = async (
+      launch: Partial<CreateTabOptions>
+    ): Promise<{
+      writes: (...records: object[]) => Promise<void>
+      beginsATurn: () => Promise<void>
+      sent: string[]
+    }> => {
+      const sent: string[] = []
+      let promptsHeard = 0
+      const tracker = trackerWiredAsTheAppWiresIt()
+      const { pty } = recordingPty(TAB)
+      const socketOf = async (sessionId: string): Promise<string> => `socket of ${sessionId}`
+      const backend = claudeBackendIn(
+        world,
+        { ...(pty as object), get: (id: string) => (id === TAB ? { alive: true } : undefined) },
+        {
+          machine: { run: recordingSsh().run },
+          realTracker: tracker,
+          remoteTargets: () => (remote ? [{ host: MACHINE, paths: [] }] : []),
+          events: (_tabId, event) => void (event.type === 'prompt' && promptsHeard++),
+          messages: {
+            writeLineInTurn: async (receiver, line) => {
+              expect(receiver).toBe(`${remote ? `${MACHINE}:` : ''}socket of ${SESSION}`)
+              sent.push(line)
+            },
+            remoteControlDir: world.controlDir,
+            sessionOfTab: (tabId) => tracker.infoOf(tabId),
+            liveClaudeRegistryOn: async () => '',
+            whenMessagingSocket: socketOf,
+            whenMessagingSocketOnMachine: socketOf,
+            noteKoloftSent: async () => {}
+          }
+        }
+      )
+      tracker.on('command-ran-locally-or-unknown', ({ tabId }) =>
+        backend.sendItsTaskAgainUnlessATurnBegan(tabId)
+      )
+      if (remote) backend.watchRemoteHookMirrors()
+      else backend.watchLocalHooks(world.regDir)
+      const cwd = remote ? ON_THE_MACHINE : world.repo
+      const made = await backend.create({ kind: 'claude', cwd, tabId: TAB, ...launch })
+      expect(made).toMatchObject({ ok: true })
+      if (!remote) tracker.track(TAB, cwd)
+      const projects = remote
+        ? path.join(mirrorProjectsRoot(world.userData, MACHINE), encodeCwd(MACHINE_FOLDER))
+        : path.join(world.home, 'projects')
+      fs.mkdirSync(projects, { recursive: true })
+      const transcript = path.join(projects, `${SESSION}.jsonl`)
+      let written = 0
+      const writes = async (...records: object[]): Promise<void> => {
+        const customTitle = `everything up to ${++written}`
+        const timestamp = new Date().toISOString()
+        fs.appendFileSync(
+          transcript,
+          [...records, { type: 'custom-title', customTitle }]
+            .map((r) => `${JSON.stringify({ timestamp, ...r })}\n`)
+            .join('')
+        )
+        const boundOnceItsFirstRecordsAreInTheTranscript = written === 1
+        if (boundOnceItsFirstRecordsAreInTheTranscript)
+          tracker.bindSession(TAB, transcript, SESSION, world.repo, '', 'startup')
+        await vi.waitFor(() => expect(tracker.list()[0].title).toBe(customTitle), { timeout: 5000 })
+      }
+      return {
+        sent,
+        writes,
+        beginsATurn: async () => {
+          const hooks = remote ? mirrorHookDir(world.userData, MACHINE) : world.regDir
+          fs.mkdirSync(hooks, { recursive: true })
+          fs.appendFileSync(
+            path.join(hooks, `${TAB}.status.jsonl`),
+            `${JSON.stringify({ tabId: TAB, event: 'prompt', sessionId: SESSION, tmux: '' })}\n`
+          )
+          await vi.waitFor(() => expect(promptsHeard).toBe(1), { timeout: 5000 })
+        }
+      }
+    }
+    const helperGiven = (task: string): ReturnType<typeof helperStartedWith> =>
+      helperStartedWith(ClaudeBackend.prototype.handOverLaunch(HANDOVER, task))
+    const asASessionMessage = (task: string): string =>
+      crossSessionLine('prompting', task, `first-task-${TAB}`)
+
+    it.each([
+      { began: 'a command it does not know', task: TASK, left: REFUSED },
+      {
+        began: 'one it does not know and guesses another for',
+        task: '/foo is broken, fix it',
+        left: [warning('Unknown command: /foo. Did you mean /loop?')]
+      },
+      {
+        began: 'one that only ran locally and printed nothing',
+        task: '/built-in-of-a-later-build tidy the notes',
+        left: [ranLocally('<local-command-stdout></local-command-stdout>')]
+      },
+      {
+        began: 'a skill only the model may start',
+        task: '/house-rules check the sidebar',
+        left: [
+          prompt(
+            '<local-command-stdout>This skill can only be invoked by Claude</local-command-stdout>'
+          )
+        ]
+      },
+      {
+        began: 'one that only ran locally and failed',
+        task: '/built-in-of-a-later-build fails, find out why',
+        left: [ranLocally('<local-command-stderr>Error: it failed</local-command-stderr>')]
+      }
+    ])(
+      'is sent its whole task again, word for word and once, as a session message, 10 s after $began left its record and no turn began, and not again for a later one',
+      async ({ task, left }) => {
+        const helper = await helperGiven(task)
+        await helper.writes(...left)
+        await vi.advanceTimersByTimeAsync(WELL_BEFORE_THAT_MS)
+        expect(helper.sent).toEqual([])
+        await vi.advanceTimersByTimeAsync(A_TURN_MAY_SHOW_FOR_MS)
+        expect(helper.sent).toEqual([asASessionMessage(task)])
+        await helper.writes(...left)
+        await vi.advanceTimersByTimeAsync(A_TURN_MAY_SHOW_FOR_MS)
+        expect(helper.sent).toHaveLength(1)
+      }
+    )
+
+    it.each([
+      { order: 'before its record', recordFirst: false },
+      { order: 'up to 10 s after its record', recordFirst: true }
+    ])(
+      'is not sent its task again when the turn its command began reaches Koloft $order, nor when a command typed there later begins none',
+      async ({ recordFirst }) => {
+        const record = ranLocally('<local-command-stdout>Enabled plan mode</local-command-stdout>')
+        const helper = await helperGiven('/plan fix the side bar')
+        if (recordFirst) {
+          await helper.writes(record)
+          await vi.advanceTimersByTimeAsync(WELL_BEFORE_THAT_MS)
+          await helper.beginsATurn()
+        } else {
+          await helper.beginsATurn()
+          await helper.writes(record)
+        }
+        await vi.advanceTimersByTimeAsync(A_TURN_MAY_SHOW_FOR_MS)
+        await helper.writes(...REFUSED)
+        await vi.advanceTimersByTimeAsync(A_TURN_MAY_SHOW_FOR_MS)
+        expect(helper.sent).toEqual([])
+      }
+    )
+
+    it.each([
+      { started: 'a helper whose task starts with no command', launch: 'Run /nosuch do X' },
+      { started: 'a session nobody handed over to', launch: { firstPrompt: TASK } }
+    ])('$started is sent nothing when a command there begins no turn', async ({ launch }) => {
+      const helper =
+        typeof launch === 'string' ? await helperGiven(launch) : await helperStartedWith(launch)
+      await helper.writes(...REFUSED)
+      await vi.advanceTimersByTimeAsync(A_TURN_MAY_SHOW_FOR_MS)
+      expect(helper.sent).toEqual([])
+    })
+  }
+)

@@ -9,6 +9,7 @@ import type {
   WorkspaceRows
 } from '../../src/shared/types'
 import type { LaunchMenu } from '../../src/shared/sessionBackend'
+import { NOTES_TAB, notesOwner } from '../../src/shared/cwdKey'
 
 const drawn: Record<string, number> = {}
 
@@ -25,6 +26,8 @@ vi.mock('../../src/plugins/butler/renderer/ButlerRow', () => ({
 }))
 
 const { useStore } = await import('../../src/renderer/src/store')
+const { beginEdit, endEdit, isTabDirty, setText } =
+  await import('../../src/renderer/src/editRegistry')
 const { WorkspaceSidebar } = await import('../../src/renderer/src/components/WorkspaceSidebar')
 
 beforeAll(() => {
@@ -338,5 +341,99 @@ describe('WorkspaceSidebar (C2): stopping a background command from its row’s 
     )
     expect(button().textContent).toBe('Stop npm test')
     expect(button().disabled).toBe(false)
+  })
+})
+
+describe('WorkspaceSidebar (C2): removing a workspace whose note holds unsaved text', () => {
+  const WS = '/removed-with-a-note'
+  const NOTE = notesOwner(WS)
+  afterEach(() => {
+    endEdit(NOTE, NOTES_TAB)
+    useStore.setState({ unsavedPrompt: null, workspaceRows: [] })
+  })
+
+  const removeQuestion = (): Element | undefined =>
+    [...document.querySelectorAll('.modal')].find((m) => m.textContent?.includes('will be closed'))
+
+  async function askToRemove(runningThatNoRowShows: number) {
+    const remove = vi.fn(async () => ({
+      running: runningThatNoRowShows,
+      jobs: 0,
+      removed: runningThatNoRowShows === 0
+    }))
+    const removeConfirmed = vi.fn(async () => {})
+    const write = vi.fn(async () => ({ ok: true, mtimeMs: 2, size: 9 }))
+    Object.assign(window, {
+      api: { ...window.api, workspace: { remove, removeConfirmed }, edit: { write } }
+    })
+    useStore.setState({
+      workspaceRows: [workspace(WS, [])],
+      sessions: [],
+      tabs: [],
+      attention: [],
+      machine: roomy
+    })
+    beginEdit(NOTE, NOTES_TAB, {
+      path: '/data/notes.md',
+      text: 'old',
+      eol: 'lf',
+      stamp: { mtimeMs: 1, size: 3 },
+      readOnly: null
+    })
+    setText(NOTE, NOTES_TAB, 'new words')
+    const container = renderSidebar()
+    fireEvent.contextMenu(container.querySelector('.ws-head')!)
+    await act(async () => {
+      fireEvent.click(
+        [...document.querySelectorAll('.menu .mi')].find((i) =>
+          i.textContent?.includes('Remove workspace')
+        )!
+      )
+    })
+    return { remove, removeConfirmed, prompt: useStore.getState().unsavedPrompt! }
+  }
+
+  const answerTheQuestion = (button: string): Promise<void> =>
+    act(async () => {
+      fireEvent.click(
+        [...removeQuestion()!.querySelectorAll('button')].find((b) => b.textContent === button)!
+      )
+    })
+
+  it('a session just starting, which no row shows, is asked about after Discard together with the text, which is still there: Cancel keeps both the workspace and the text, going on drops the text and removes', async () => {
+    const { remove, removeConfirmed, prompt } = await askToRemove(1)
+    expect(remove).not.toHaveBeenCalled()
+    await act(async () => prompt.onDiscard!())
+    expect(removeQuestion()?.textContent).toContain('1 running session will be closed')
+    expect(removeQuestion()?.textContent).toContain('1 file has unsaved changes')
+    expect(isTabDirty(NOTE, NOTES_TAB)).toBe(true)
+
+    await answerTheQuestion('Cancel')
+    expect(removeQuestion()).toBeUndefined()
+    expect(isTabDirty(NOTE, NOTES_TAB)).toBe(true)
+    expect(removeConfirmed).not.toHaveBeenCalled()
+
+    await act(async () => prompt.onDiscard!())
+    await answerTheQuestion('Discard & remove')
+    expect(isTabDirty(NOTE, NOTES_TAB)).toBe(false)
+    expect(removeConfirmed).toHaveBeenCalledWith(WS)
+  })
+
+  it('after Save, a session just starting, which no row shows, is asked about with no word of unsaved text, and closed only on that answer', async () => {
+    const { removeConfirmed, prompt } = await askToRemove(1)
+    await act(async () => prompt.onSave!())
+    expect(removeQuestion()?.textContent).toContain('1 running session will be closed')
+    expect(removeQuestion()?.textContent).not.toContain('unsaved')
+    expect(removeConfirmed).not.toHaveBeenCalled()
+    await answerTheQuestion('Close & remove')
+    expect(removeConfirmed).toHaveBeenCalledWith(WS)
+  })
+
+  it('with nothing running, Discard drops the text and the workspace goes at once, with no second question', async () => {
+    const { remove, prompt } = await askToRemove(0)
+    await act(async () => prompt.onDiscard!())
+    expect(remove).toHaveBeenCalledWith(WS)
+    expect(isTabDirty(NOTE, NOTES_TAB)).toBe(false)
+    expect(removeQuestion()).toBeUndefined()
   })
 })

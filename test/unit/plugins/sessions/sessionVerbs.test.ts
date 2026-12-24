@@ -21,6 +21,7 @@ import { crossSessionLine } from '../../../../src/agents/claude/main/crossSessio
 import type { TranscriptPlaces } from '../../../../src/core/transcriptPlaces'
 import type { ModeClass, SentNote } from '../../../../src/core/agent/sessionBackends'
 import { everyAgentsMessages } from '../../helpers/agentMessages'
+import { testCommands } from '../../helpers/testCommands'
 import { opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
 import { butlersFolderClaim } from '../../../../src/plugins/butler/api'
 import { Moments, SESSION_STARTED, SESSION_STARTING } from '../../../../src/core/moment'
@@ -39,7 +40,7 @@ const OLDER_A_HELPER_HAS_IT =
 import { ownerSays } from '../../../../src/shared/agentGuide'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
 import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
-import { withHandover } from '../../../../src/core/handOver'
+import { everyAgentsHandOver } from '../../helpers/agentHandOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
 import { textItCannotHold } from '../../../../src/plugins/sessions/main/messageText'
 import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionBackend'
@@ -276,10 +277,7 @@ function harness(
         openTabs.add('new-tab')
         return 'new-tab'
       },
-      handOverLaunch: (backend, handOver, task) =>
-        backend === 'codex'
-          ? { role: handOver, firstPrompt: task }
-          : { firstPrompt: withHandover(handOver, task) },
+      handOverLaunch: everyAgentsHandOver,
       assist: async (job) =>
         (job.system === 'You translate.'
           ? conducting.translation
@@ -444,6 +442,10 @@ function harness(
   }
 }
 
+function andItsNumberedCopies(name: string): string[] {
+  return [name, ...Array.from({ length: 99 }, (_, i) => `${name}-${i + 2}`)]
+}
+
 function row(id: string, over: Partial<SessionRow> = {}): SessionRow {
   return {
     id,
@@ -542,6 +544,55 @@ describe('the handover put before the first message', () => {
       const text = handoverPreamble(caller)
       expect(text).toContain(`koloft session send ${caller.id} "<your result>"`)
       expect(text).not.toContain('SendMessage')
+    }
+  )
+})
+
+describe('how each agent gets its task and the handover from koloft session new', () => {
+  const HANDOVER = handoverPreamble({ name: 'planner', id: 'me-session', label: 'Claude' })
+  const handedOver = async (
+    backend: BackendId,
+    task: string
+  ): Promise<Pick<Launch, 'role' | 'firstPrompt' | 'besideFirstPrompt'>> => {
+    const { verb, launched } = harness([session('me', 'claude')], { 'me-session': 'planner' })
+    const { exit } = await verb(['new', ...PICKED, '--backend', backend, '--', task], from('me'))
+    expect(exit).toBe(0)
+    const { role, firstPrompt, besideFirstPrompt } = launched[0]
+    return { role, firstPrompt, besideFirstPrompt }
+  }
+
+  // CC§17 AGY§31 CODEX§17
+  it.each([
+    '/review the sidebar',
+    '/koloft-docs:koloft-docs write it up\n\nKeep it short.',
+    '/review\nthe sidebar',
+    '/simplify'
+  ])(
+    'a task that starts with a command, %j, stays the start of the first prompt so its skill runs, and the whole handover is told once: beside it to Claude, after it to Antigravity, as its role to Codex',
+    async (task) => {
+      expect(await handedOver('claude', task)).toEqual({
+        firstPrompt: task,
+        besideFirstPrompt: HANDOVER
+      })
+      expect(await handedOver('agy', task)).toEqual({ firstPrompt: `${task}\n\n\n${HANDOVER}` })
+      expect(await handedOver('codex', task)).toEqual({ role: HANDOVER, firstPrompt: task })
+    }
+  )
+
+  it.each([
+    'Fix the sidebar.',
+    'Run /review on the sidebar',
+    '/logout is broken, fix it',
+    '/tmp/notes.txt says what to do',
+    '/Users/me/brief.md'
+  ])(
+    'a task that starts with no command, or with a built-in one that never begins a turn and would only run there, %j, comes after the handover and a blank line in the first prompt of Claude and Antigravity, and Codex gets the handover as its role',
+    async (task) => {
+      for (const backend of ['claude', 'agy'] as const)
+        expect(await handedOver(backend, task), backend).toEqual({
+          firstPrompt: `${HANDOVER}\n\n${task}`
+        })
+      expect(await handedOver('codex', task)).toEqual({ role: HANDOVER, firstPrompt: task })
     }
   )
 })
@@ -1220,6 +1271,56 @@ describe('koloft session send', () => {
     cx.tabId = 'cx-moved'
     moveTab('cx', 'cx-moved')
     expect(waitsOnAnother(me)).toBe(true)
+  })
+
+  const aMessageStillOnItsWay = async (): Promise<{
+    h: ReturnType<typeof harness>
+    receiver: SessionInfo
+    senderWaits: () => boolean
+    lands: () => Promise<void>
+  }> => {
+    const receiver = session('ag', 'agy', { status: 'working' })
+    const sender = session('me', 'claude')
+    let arrive!: (ready: boolean) => void
+    const arrival = new Promise<boolean>((resolve) => (arrive = resolve))
+    let leftTheSender = false
+    const h = harness([sender, receiver], {}, [], {
+      ready: (_tab, _turnEnded, ms) => {
+        if (ms === 0) return true
+        leftTheSender = true
+        return arrival
+      }
+    })
+    const sending = h.verb(['send', 'ag', 'Run', 'the tests'], from('me'))
+    await vi.waitFor(() => expect(leftTheSender).toBe(true))
+    return {
+      h,
+      receiver,
+      senderWaits: () => h.waitsOnAnother(sender.sessionId),
+      lands: async () => {
+        arrive(true)
+        expect((await sending).exit).toBe(0)
+        expect(h.pressed.map((p) => p.tabId)).toEqual(['ag'])
+      }
+    }
+  }
+
+  it('a tab closed for good while a message is on its way to it leaves no one waiting on it, even if its id is later reported as moved', async () => {
+    const { h, receiver, senderWaits, lands } = await aMessageStillOnItsWay()
+    h.closeTab('ag')
+    await lands()
+    expect(senderWaits()).toBe(false)
+    receiver.tabId = 'ag-moved'
+    h.moveTab('ag', 'ag-moved')
+    expect(senderWaits()).toBe(false)
+  })
+
+  it('the sender still waits on a session restarted in a new tab while the message was on its way', async () => {
+    const { h, receiver, senderWaits, lands } = await aMessageStillOnItsWay()
+    receiver.tabId = 'ag-moved'
+    await lands()
+    h.moveTab('ag', 'ag-moved')
+    expect(senderWaits()).toBe(true)
   })
 
   it('the sender stops waiting once the target stops without a normal turn end, or sleeps and wakes on a new tab id, even when the target later works on something else', async () => {
@@ -3159,6 +3260,36 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     ])
   })
 
+  // CODEX§21
+  it('a conversation a tab moved away from while it works is listed as working or asking, never as closed, and an answer to it is refused, saying its tab shows another session, and reaches no dialog', async () => {
+    const LEFT = 'codex:local:left'
+    const listed = [
+      ...rows,
+      ...sidebar([[OTHER_WS, [row(LEFT, { backendId: 'codex', title: 'left-fix' })]]])
+    ]
+    const withLeft = (status: 'working' | 'approval') =>
+      harness(
+        live.map((s) =>
+          s.tabId === 'cx' ? { ...s, unseen: [{ sessionId: LEFT, title: 'left-fix', status }] } : s
+        ),
+        {},
+        [],
+        conducting({ sidebar: listed })
+      )
+    const lineOf = async (status: 'working' | 'approval') =>
+      (await withLeft(status).verb(['list'], from('butler'))).text
+        .split('\n')
+        .find((line) => line.startsWith('left-fix'))
+    expect(await lineOf('working')).toContain('· working ·')
+    expect(await lineOf('approval')).toContain('· asking the owner a question ·')
+
+    const h = withLeft('approval')
+    const refused = await h.verb(['answer', 'left-fix', 'yes'], from('butler'))
+    expect(refused.exit).not.toBe(0)
+    expect(refused.text).toContain('its tab shows another session now')
+    expect(h.answers).toEqual([])
+  })
+
   it('answer with other words to an approval sends them as the caller’s own message once Koloft says the no is in; when they did not go, the refusal says the no went in and names no keys to press', async () => {
     const h = harness(
       live,
@@ -3643,6 +3774,28 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     await verb(['new', ...PICKED, '--workspace', WS, '-w', 'links', '--', 'go'], from('butler'))
     await verb(['new', ...PICKED, '--workspace', WS, '-w', 'docs', '--', 'go'], from('butler'))
     expect(launched.map((l) => l.worktree)).toEqual(['links-2', 'docs-3'])
+  })
+
+  it('new -w with a name taken together with all its numbered copies answers with one line naming it and starts nothing, and another name then works', async () => {
+    const { verb, launched } = harness(
+      live,
+      {},
+      [],
+      conducting({ namesTakenOffTheList: andItsNumberedCopies('links') })
+    )
+    const commands = testCommands({ session: verb })
+    const start = (name: string) =>
+      commands.dispatch('session', ['new', ...PICKED, '-w', name, '--', 'go'], {
+        ...from('fix'),
+        session: live[1]
+      })
+    expect(await start('links')).toMatchObject({
+      exit: 1,
+      text: expect.stringMatching(/^koloft: No free .*"links".*$/)
+    })
+    expect(launched).toEqual([])
+    expect((await start('docs')).exit).toBe(0)
+    expect(launched.map((l) => l.worktree)).toEqual(['docs'])
   })
 
   it.each([
@@ -4163,5 +4316,21 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     })
     expect(h.launched).toEqual([])
     expect(h.launchedForTheOwner).toEqual([])
+  })
+
+  it('opens no session when the card’s worktree name and all its numbered copies are taken, and answers the card with one line naming it', async () => {
+    const h = harness([], {}, [], {
+      sidebar: sidebar([[WS, []]]),
+      namesTakenOffTheList: andItsNumberedCopies('pr-42')
+    })
+    const start = (worktree: string) =>
+      h.startFromInbox({ workspace: WS, worktree, task: 'Check PR' }, 'default')
+    expect(await start('pr-42')).toEqual({
+      ok: false,
+      why: expect.stringMatching(/^No free .*"pr-42".*$/)
+    })
+    expect(h.launchedForTheOwner).toEqual([])
+    expect(await start('pr-43')).toMatchObject({ ok: true })
+    expect(h.launchedForTheOwner.map((l) => l.worktree)).toEqual(['pr-43'])
   })
 })
