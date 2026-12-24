@@ -548,6 +548,18 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   tries, 2.1.355 in 0 of 41; no Koloft code reads the blob. The one new name is the flag
   `tengu_russet_teasel`; what it gates cannot be read from the binary. 2.1.356 was not run,
   so a change may have come with either.
+- **2.1.358 does what 2.1.357 does in every case Koloft leans on.** 2026-12-24, CC 2.1.358
+  beside 2.1.357, the setup and the cases of the bullet above, on darwin-arm64 and (its
+  shorter session) on linux-arm64: the same hooks, status lines, 7501 frames, transcript
+  records, registry keys, boxes, requests and `--help` pages. What differed between two runs
+  (an extra `ai-title` record; whether the feature flags had landed when a session was
+  resumed) differed between two runs of 2.1.357 too. A line queued during a turn had its
+  `user` record first in 18 of 18 tries on each build. No `CLAUDE_CODE_*` or
+  `ANTHROPIC_*` name, model name or command-line flag came or went; the one new name is the
+  feature flag `tengu_rusty_kestrel`, and what it gates cannot be read from the binary. The
+  changelog has one line, on how auto mode judges an `rm` in Git Bash on Windows. Fullscreen
+  scrolling in a hidden Koloft window drew 0 torn frames with Koloft's launch as it is, and
+  34 with the launch fix undone.
 
 Evidence: live experiments E1–E8, 2026-08-10, claude 2.1.227; enums read from CC 2.1.238 source on 2026-08-22. Koloft dependents: the `EVICTING_END_REASONS` whitelist
 in `src/agents/claude/main/backend.ts` (marked `CC§1`); `sessionTracker.bindSession` (it takes
@@ -7600,6 +7612,7 @@ one (`npm install -g @anthropic-ai/claude-code@2.1.250` into a user-writable pre
   printed `2.1.357 (Claude Code)` for `--version` and `-v`, exit 0, stderr empty;
   linux-arm64 (Docker `--network none`, user `node`, `node:22-bookworm`) printed the same
   for `--version`. `claude update` was not run.
+  The same on 2026-12-24 with CC 2.1.358 beside 2.1.357.
 
 ## §17 The UserPromptSubmit hook adds text beside every prompt
 
