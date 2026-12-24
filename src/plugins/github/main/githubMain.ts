@@ -12,14 +12,13 @@ import {
   type ConfirmExternalWrite,
   type ExternalWriteRequest
 } from '@core/connector'
-import { slug, type GhResult, type GhSignIn } from '@core/gh'
+import type { GhResult, GhSignIn } from '@core/gh'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import { pluginStateOf } from '@core/switches'
-import { parseGithubRemote } from '@shared/githubUrl'
 import { barePath, formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { plugin } from '../plugin'
 import { GithubCountsSweep, githubCountsData } from './countsSweep'
-import { ghAskOf, REMOTES_GH_READS, remoteGhActsOn, type GhAsk } from './ghAsks'
+import { ghAskOf, REMOTES_GH_READS, repoGhActsOn, type GhAsk } from './ghAsks'
 import { registerGithubCommand, repoFlagOf, type GhRan } from './ghVerb'
 import { githubLookups, type GithubLookup, type RepoSource } from './lookup'
 
@@ -129,10 +128,7 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
   const targetOf = async (ask: GhAsk, folder: string): Promise<string> => {
     if ('target' in ask) return ask.target
     const config = await d.repos(folder).git(folder, REMOTES_GH_READS)
-    const remote = remoteGhActsOn(config ?? '', ask.repoOfTheFolder)
-    if (remote && 'ownerSlashName' in remote) return remote.ownerSlashName
-    const repo = remote && parseGithubRemote(remote.url)
-    return repo ? slug(repo) : barePath(folder)
+    return repoGhActsOn(config ?? '', ask.repoOfTheFolder) ?? barePath(folder)
   }
 
   const requestFor = async (

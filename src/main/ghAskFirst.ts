@@ -37,6 +37,7 @@ export const GH_ROUGH_LOOK_FN = `gh_may_need_a_yes() {
         --*=*) flag="\${a%%=*}" value="\${a#*=}" ;;
         -X*) flag=-X value="\${a#-X}"; value="\${value#=}" ;;
         -[Ff]*) flag=-f value="\${a#-?}"; value="\${value#=}" ;;
+        -h|--help) return 1 ;;
         -*) continue ;;
         *) [ -n "$endpoint" ] || [ "$a" = api ] || endpoint="$a"; continue ;;
       esac
@@ -60,15 +61,19 @@ export const GH_ROUGH_LOOK_FN = `gh_may_need_a_yes() {
   endpoint="\${endpoint#/}"
   endpoint="\${endpoint%/}"
   [ "$endpoint" = graphql ] && { [ -n "$deletes" ]; return; }
-  case "$method" in ''|GET) return 1 ;; esac
+  case "$method" in ''|GET|HEAD) return 1 ;; esac
   case "$endpoint" in
-    */actions/secrets/*|*/agents/secrets/*|*/codespaces/secrets/*|*/dependabot/secrets/*|*/environments/*/secrets/*) return 0 ;;
-    */actions/variables*|*/agents/variables*|*/environments/*/variables*) return 0 ;;
-    user/keys*|user/gpg_keys*|user/ssh_signing_keys*) return 0 ;;
-    repos/*/*/keys|repos/*/*/keys/*|repositories/*/keys|repositories/*/keys/*) return 0 ;;
-    repos/*/*/releases/*|repositories/*/releases/*) [ "$method" = DELETE ] ;;
-    repos/*/*/*|repositories/*/*) return 1 ;;
-    repos/*/*|repositories/*) [ "$method" = DELETE ] || [ -n "$visibility" ] ;;
+    repos/*/*/*) under="\${endpoint#repos/*/*/}" ;;
+    repositories/*/*|orgs/*/*) under="\${endpoint#*/*/}" ;;
+    user/*) under="\${endpoint#user/}" ;;
+    repos/*/*|repositories/*) [ "$method" = DELETE ] || [ -n "$visibility" ]; return ;;
+    *) return 1 ;;
+  esac
+  case "$under" in
+    actions/secrets/*|agents/secrets/*|codespaces/secrets/*|dependabot/secrets/*|environments/*/secrets/*) return 0 ;;
+    actions/variables|actions/variables/*|agents/variables|agents/variables/*|environments/*/variables|environments/*/variables/*) return 0 ;;
+    keys|keys/*|gpg_keys|gpg_keys/*|ssh_signing_keys|ssh_signing_keys/*) return 0 ;;
+    releases/*) [ "$method" = DELETE ] ;;
     *) return 1 ;;
   esac
 }
@@ -99,6 +104,7 @@ export const GH_ASK_WITHOUT_SENDING_VALUES_FN = `gh_ask() {
         " secret set-ub") next=drop; set -- "$@" -u; continue ;;
         " secret set-ub"*) set -- "$@" -u; continue ;;
         " secret set-b"*|" secret set--body="*|" variable set-b"*|" variable set--body="*) continue ;;
+        " secret set"[!-]*=*|" variable set"[!-]*=*) set -- "$@" "\${a%%=*}"; continue ;;
         *) set -- "$@" "$a"; continue ;;
       esac
     fi

@@ -1,3 +1,5 @@
+import { slug } from '@core/gh'
+import { parseGithubRemote } from '@shared/githubUrl'
 import { readGhArgs, type GhArgs } from './ghArgs'
 
 export type FolderRepo = 'set-default' | 'first-remote'
@@ -7,7 +9,7 @@ type Where = { target: string } | { repoOfTheFolder: FolderRepo }
 export type GhAsk = { action: string } & Where
 
 const YOUR_ACCOUNT = 'your GitHub account'
-const NOT_NAMED = 'not named in the command'
+const NAMED_IN_A_VARIABLE = 'named in a variable of the query'
 const IDS_SHOWN = 5
 const DELETES = new Set(['delete', 'remove'])
 const ADDS_OR_DELETES = new Set(['add', 'delete'])
@@ -169,7 +171,7 @@ function graphqlAsk(fields: Map<string, string>): GhAsk | undefined {
     action: `Delete ${what.join(' and ')}`,
     target: ids.length
       ? `GitHub id ${ids.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
-      : NOT_NAMED
+      : NAMED_IN_A_VARIABLE
   }
 }
 
@@ -185,7 +187,7 @@ function apiAsk(args: GhArgs): GhAsk | undefined {
 
   const sendsABody = fields.size > 0 || args.value('input') !== undefined
   const method = (args.value('method') ?? (sendsABody ? 'POST' : 'GET')).toUpperCase()
-  if (method === 'GET') return undefined
+  if (method === 'GET' || method === 'HEAD') return undefined
   const deletes = method === 'DELETE'
 
   const repo = REPO.exec(path)
@@ -232,8 +234,8 @@ function apiAsk(args: GhArgs): GhAsk | undefined {
 
 export function ghAskOf(args: readonly string[]): GhAsk | undefined {
   const read = readGhArgs(args)
-  if (read.words[0] === 'api') return apiAsk(read)
   if (args.includes('--help') || (args.includes('-h') && read.words[1] !== 'edit')) return undefined
+  if (read.words[0] === 'api') return apiAsk(read)
   return commandAsk(
     read,
     args.some((arg) => arg === '--user' || /^-u/.test(arg))
@@ -252,15 +254,13 @@ export function setsAValueKoloftCannotCarry(args: readonly string[]): boolean {
   )
 }
 
+const OWNER_AND_NAME_ON_ANY_HOST = /^(?:[a-z+]+:\/\/[^/]+\/|[^/]+:)([^/]+\/[^/]+?)(?:\.git)?\/?$/
 const REMOTE_NAMES_GH_TRIES_FIRST = ['upstream', 'github', 'origin']
 
 export const REMOTES_GH_READS = ['config', '--get-regexp', '^remote\\..*\\.(url|gh-resolved)$']
 
 // PLATFORM§32
-export function remoteGhActsOn(
-  configOut: string,
-  by: FolderRepo
-): { url: string } | { ownerSlashName: string } | undefined {
+export function repoGhActsOn(configOut: string, by: FolderRepo): string | undefined {
   const remotes = new Map<string, { url?: string; resolved?: string }>()
   for (const line of configOut.split('\n')) {
     const [, name, key, value] = /^remote\.(.+)\.(url|gh-resolved) (.+)$/.exec(line) ?? []
@@ -279,7 +279,11 @@ export function remoteGhActsOn(
     .sort(([a], [b]) => place(a) - place(b) || (a < b ? -1 : 1))
     .map(([, remote]) => remote)
   const resolved = by === 'set-default' ? inOrder.find((r) => r.resolved) : undefined
-  if (resolved && resolved.resolved !== 'base') return { ownerSlashName: resolved.resolved! }
+  if (resolved && resolved.resolved !== 'base') return resolved.resolved
   const url = (resolved ?? inOrder[0])?.url
-  return url ? { url } : undefined
+  if (!url) return undefined
+  const repo = parseGithubRemote(url)
+  if (repo) return slug(repo)
+  const unclear = inOrder.some((remote) => parseGithubRemote(remote.url!))
+  return unclear ? undefined : OWNER_AND_NAME_ON_ANY_HOST.exec(url)?.[1]
 }
