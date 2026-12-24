@@ -9,9 +9,11 @@ import {
   runIn,
   sendShortcut,
   shownCenterTerm,
+  termIds,
   waitBooted,
   type AgentName
 } from './helpers/p1'
+import { launch, openTabsFile } from './helpers/restartTabs'
 import type { BackendId } from '../../src/shared/types'
 
 test.setTimeout(120_000)
@@ -105,6 +107,53 @@ test.describe('one agent whose saved session data is broken does not take the ot
         await quitAndClose(app)
       }
       expect(fs.readFileSync(file, 'utf8')).toBe(NOT_JSON)
+    })
+
+    test(`with ${store.file} unreadable, a ${broken.name} tab that was awake when Koloft quit is named in a toast as Koloft opens, and the bell goes to one that fell asleep asking; both say ${broken.name}'s session data could not be loaded and point at Settings ▸ Sessions`, async ({
+      env
+    }) => {
+      installAllThree(env)
+      fs.writeFileSync(path.join(env.userData, store.file), NOT_JSON)
+      const tabOf = (n: number, title: string) => ({
+        sessionId: `${broken.id}:local:00000000-0000-4000-8000-00000000000${n}`,
+        kind: broken.id,
+        title,
+        cwd: env.workspaces.a
+      })
+      const awake = tabOf(1, 'Awake at the quit')
+      const asleep = tabOf(2, 'Asked before the quit')
+      fs.writeFileSync(
+        openTabsFile(env),
+        JSON.stringify({ tabs: [awake, { ...asleep, asleep: true }] })
+      )
+      fs.writeFileSync(
+        path.join(env.userData, 'attention.json'),
+        JSON.stringify([
+          {
+            tabId: 'tab-of-last-run',
+            kind: 'approval',
+            at: 1,
+            title: asleep.title,
+            sessionId: asleep.sessionId
+          }
+        ])
+      )
+      const why = `${broken.name} session data could not be loaded; see Settings ▸ Sessions.`
+      const { app, page } = await launch(env)
+      try {
+        const toast = page.locator('.toast-msg')
+        await expect(toast).toHaveText(`Could not start “${awake.title}” — ${why}`, {
+          timeout: 30_000
+        })
+        await waitBooted(page)
+        await expect
+          .poll(() => termIds(page), { message: 'the sleeping tab is back', timeout: 30_000 })
+          .toHaveLength(1)
+        await page.getByRole('button', { name: 'Next waiting session' }).click()
+        await expect(toast).toHaveText(why)
+      } finally {
+        await quitAndClose(app)
+      }
     })
   }
 })

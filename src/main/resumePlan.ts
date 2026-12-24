@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { isPlaceholderSessionTitle, UNREACHABLE_NOTICE } from '@shared/types'
 import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
-import { firstFreeName, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
+import { firstFreeNameIfAny, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { branchExists, type GitOut } from '@core/worktree'
 import type {
   BackendSessionRow,
@@ -97,13 +97,13 @@ function freeWorktreeName(
   repo: string,
   home: string,
   probes: ResumeProbes
-): Promise<string> {
+): Promise<string | undefined> {
   const taken = async (name: string): Promise<boolean> =>
     name === base ||
     !!probes.recorded?.(`${home}/${name}`) ||
     (await probes.dirExists(`${home}/${name}`)) ||
     (await probes.branchExists(repo, `worktree-${name}`))
-  return firstFreeName(base, taken)
+  return firstFreeNameIfAny(base, taken)
 }
 
 // CC§3

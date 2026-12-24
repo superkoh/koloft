@@ -19,6 +19,7 @@ export interface FakeForge {
   url: string
   hits: FakeForgeHit[]
   addUser(token: string, user: Partial<FakeForgeUser> & { login: string }): void
+  removeToken(token: string): void
   setAccess(token: string, repoPath: string, access: 'push' | 'read'): void
   refuseHttps(answer?: string): void
   close(): Promise<void>
@@ -127,6 +128,9 @@ export async function startFakeForge(kind: ForgeKind): Promise<FakeForge> {
         name: user.name ?? user.login,
         scopes: user.scopes ?? ['write_repository', 'read_api']
       })
+    },
+    removeToken: (token) => {
+      users.delete(token)
     },
     setAccess: (token, repoPath, level) => {
       access.set(`${token} ${repoPath}`, level)

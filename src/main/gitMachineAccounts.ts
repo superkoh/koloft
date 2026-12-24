@@ -2,10 +2,13 @@ import fs from 'fs'
 import path from 'path'
 import { formatRemoteKey } from '@shared/remoteKey'
 import type { GitAccount, GitAccountRemoveResult, GitRepoPick } from '@shared/types'
-import { accountConfigText, fileNameOf, gitAccountFiles } from './gitConfigFile'
+import type { AccountHealth } from './gitAccountChecks'
+import { accountConfigText, apiTargetOf, fileNameOf, gitAccountFiles } from './gitConfigFile'
+import { healthSaidBy, whoAmIUrl } from './gitPlatformApi'
 import type { GhResult } from '@core/gh'
-import { problemOf, type RunResult } from './remote/ssh'
+import { problemOf, sshLinkBroke, type RunResult } from './remote/ssh'
 import {
+  ASK_PLATFORMS,
   CLUE_ALL,
   CLUE_ENV_STEP,
   CLUE_FILE_STEP,
@@ -32,9 +35,11 @@ import {
   machineGhMissing,
   machineHelperScript,
   machinePaths,
+  parseAnswers,
   parseClueAll,
   parseClueEnv,
   parsePreflight,
+  type MachineAnswer,
   type MachineFacts
 } from './remote/gitAccounts'
 import type { GitRunResult } from './gitSteps'
@@ -75,6 +80,13 @@ function filesUnder(dir: string): Map<string, Buffer> {
     if (fs.statSync(full).isFile()) out.set(rel, fs.readFileSync(full))
   }
   return out
+}
+
+function healthOf(a: GitAccount, { hadToken, reply }: MachineAnswer): AccountHealth {
+  if (!hadToken && !a.gcmNamespace) return 'unknown'
+  if (!reply) return 'offline'
+  const said = healthSaidBy(a.platform, reply)
+  return said === 'ok' && !hadToken ? 'unknown' : said
 }
 
 export class GitMachineAccounts {
@@ -154,6 +166,38 @@ export class GitMachineAccounts {
       timeoutMs: MACHINE_STEP_TIMEOUT_MS
     })
     return r.code === 0
+  }
+
+  // ADR-0036
+  private async askPlatforms(
+    machine: string,
+    asks: { account: GitAccount; url: string }[]
+  ): Promise<MachineAnswer[] | 'offline' | 'unknown'> {
+    const args = asks.flatMap(({ account: a, url }) => [
+      `accounts/${fileNameOf(a.id)}.sh`,
+      a.id,
+      a.platform === 'azure' ? 'basic' : 'bearer',
+      url
+    ])
+    const r = await this.run(machine, ASK_PLATFORMS, args, { timeoutMs: MACHINE_STEP_TIMEOUT_MS })
+    if (sshLinkBroke(r)) return 'offline'
+    const answers = r.code === 0 ? parseAnswers(r.stdout) : []
+    return answers.length === asks.length ? answers : 'unknown'
+  }
+
+  async health(machine: string, accounts: GitAccount[]): Promise<Map<string, AccountHealth>> {
+    const asks = accounts.flatMap((account) => {
+      const url = whoAmIUrl(apiTargetOf(account))
+      return url ? [{ account, url }] : []
+    })
+    if (!asks.length) return new Map()
+    const answers = await this.askPlatforms(machine, asks)
+    return new Map(
+      asks.map(({ account }, i) => [
+        account.id,
+        typeof answers === 'string' ? answers : healthOf(account, answers[i])
+      ])
+    )
   }
 
   async forget(machine: string, a: GitAccount): Promise<GitAccountRemoveResult> {
