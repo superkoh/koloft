@@ -414,7 +414,7 @@ export class CronRunner {
   private inFlight = new Set<string>()
   private launching = new Set<string>()
   private reopening = new Set<string>()
-  private cutOffByTheRestart = new Set<string>()
+  private cutOffByTheRestart = new Map<string, { itsTurnEndedSince: boolean }>()
   private held = new Map<string, Due[]>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private lastDue = new Map<string, number>()
@@ -1028,7 +1028,8 @@ export class CronRunner {
 
   private tellToCarryOn(run: LiveRun): void {
     const { tabId } = run
-    this.cutOffByTheRestart.add(tabId)
+    const back = { itsTurnEndedSince: false }
+    this.cutOffByTheRestart.set(tabId, back)
     const tellingOver = (told: CarryOn): void => {
       const job = this.byId(run.jobId)
       if (!this.cutOffByTheRestart.delete(tabId) || this.live.get(tabId) !== run || !job) return
@@ -1038,7 +1039,7 @@ export class CronRunner {
         this.markRunFailed(run, failed)
         return
       }
-      if (told === 'outlived') return
+      if (told === 'outlived' && !back.itsTurnEndedSince) return
       run.state = 'done'
       this.closeAtTheNextCheck(run, job)
       this.push()
@@ -1075,13 +1076,15 @@ export class CronRunner {
 
   onStatus(tabId: string, prev: SessionStatus | undefined, next: SessionStatus): void {
     const run = this.live.get(tabId)
-    if (!run || this.cutOffByTheRestart.has(tabId)) return
+    if (!run) return
+    const itsTurnEnded = next === 'waiting' && (prev === 'working' || prev === 'approval')
+    const back = this.cutOffByTheRestart.get(tabId)
+    if (back) {
+      if (itsTurnEnded) back.itsTurnEndedSince = true
+      return
+    }
     let changed = false
-    if (
-      next === 'waiting' &&
-      (prev === 'working' || prev === 'approval') &&
-      run.state === 'running'
-    ) {
+    if (itsTurnEnded && run.state === 'running') {
       const failed = this.d.failedTurn?.(tabId)
       if (failed !== undefined) {
         this.markRunFailed(run, failed)
