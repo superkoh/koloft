@@ -689,6 +689,7 @@ interface Tracked {
     deadline: ReturnType<typeof setTimeout>
   }
   stopsBeforeTheirLines: KeptStop[]
+  theLastTurnToEndStoppedAt?: number
   lastTurnError?: string
   promptSinceLastStop: boolean
   openWhenTheNextPromptCame?: TalkTurn
@@ -1166,6 +1167,16 @@ export class SessionTracker extends EventEmitter<{
     return t.endingTurn?.turn === turn ? t.endingTurn : undefined
   }
 
+  private theNextTurnsWordsJoinTheWaitingOne(t: Tracked, line: SaidLine): void {
+    const waiting = t.endingTurn
+    if (!waiting || waiting.turn !== t.turns.open() || line.who !== 'assistant') return
+    if (!cameAfterTheStop(line.at, waiting.itsMachineSaysItStoppedAt)) return
+    const itsStop = waiting.stopsOfTheNext.shift()
+    if (!itsStop) return
+    waiting.itsMachineSaysItStoppedAt = itsStop.itsMachineSaysAt
+    this.markStopFailed(waiting.turn, itsStop.failed)
+  }
+
   private endOpenTurn(
     t: Tracked,
     turn: TalkTurn,
@@ -1179,7 +1190,9 @@ export class SessionTracker extends EventEmitter<{
     t.endingTurn = {
       turn,
       endsWithTheNext: theNextStoppedToo || turn === t.turnStoppedWithEsc,
-      itsMachineSaysItStoppedAt: waiting?.itsMachineSaysItStoppedAt ?? itsMachineSaysItStoppedAt,
+      itsMachineSaysItStoppedAt: theNextStoppedToo
+        ? waiting.itsMachineSaysItStoppedAt
+        : itsMachineSaysItStoppedAt,
       stopsOfTheNext: waiting?.stopsOfTheNext ?? [],
       deadline: setTimeout(() => this.finishTurn(t, turn), TURN_TEXT_WAIT_MS)
     }
@@ -1213,6 +1226,7 @@ export class SessionTracker extends EventEmitter<{
     if (itsOwn >= 0) return kept.splice(itsOwn, 1)[0]
     if (!this.aStopAwaitsItsLines(t) || !(t.fresh || turn.at >= t.bindMs)) return undefined
     const began = turn.said[0]?.at ?? turn.at
+    if (cameBeforeTheStop(began, t.theLastTurnToEndStoppedAt)) return undefined
     t.stopsBeforeTheirLines = t.stopsBeforeTheirLines.filter(
       (s) => s.itsTurn || !cameAfterTheStop(began, s.itsMachineSaysAt)
     )
@@ -1234,6 +1248,7 @@ export class SessionTracker extends EventEmitter<{
       clearTimeout(waiting.deadline)
       t.endingTurn = undefined
       t.stopsBeforeTheirLines.push(...stopsOfTheNext)
+      t.theLastTurnToEndStoppedAt = waiting.itsMachineSaysItStoppedAt
     }
     if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && !t.promptSinceLastStop)
       t.lastTurnError = turn.error ?? t.lastTurnError ?? ''
@@ -2300,6 +2315,7 @@ export class SessionTracker extends EventEmitter<{
         const before = t.turns.open()
         const alreadyOver = t.endingTurn?.endsWithTheNext ? undefined : t.endingTurn?.turn
         t.turns.add(piece.line, piece.midTurn, obj.isApiErrorMessage !== true, alreadyOver)
+        this.theNextTurnsWordsJoinTheWaitingOne(t, piece.line)
         if (t.turns.open() === t.turnStoppedWithEsc) t.turnStoppedWithEsc = undefined
         if (before && before !== t.turns.open()) {
           const stop = this.takeStopBeforeItsLines(t, before)

@@ -1761,6 +1761,9 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     const writtenAt = (s: number, ...lines: unknown[]): unknown[] =>
       lines.map((l) => ({ ...(l as object), timestamp: at(s) }))
     const theNextTurn = [human('Tidy them', 7), said(text('Tidied.'), 8)]
+    const A_QUEUED_LINE_BEGINS_AFTER_THE_STOP_MS = 12
+    const rightAfterTheStopAt = (s: number): string =>
+      new Date(Date.parse(at(s)) + A_QUEUED_LINE_BEGINS_AFTER_THE_STOP_MS).toISOString()
     const A_COMPACT_ECHO = {
       type: 'user',
       isSidechain: false,
@@ -1773,8 +1776,20 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       message: { role: 'user', content: 'check the build again' }
     }
 
+    interface FirstTurnAndTheNext {
+      order: string
+      sid: string
+      firstStops?: { s: number; failed?: string }[]
+      theNextComesAfterMs?: number
+      nextStops?: { s: number; failed?: string }[]
+      theLastIsQueuedAt?: string
+      linesComeAfterMs?: number
+      lines: unknown[]
+      expected: unknown[]
+    }
+
     // CC§2 CC§8
-    it.each([
+    it.each<FirstTurnAndTheNext>([
       {
         order: 'its lines come a mirror pull later',
         sid: '39950000-0001-4000-8222-222222222222',
@@ -1796,6 +1811,26 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         expected: [{ ...spokeThenRanATool, reply: 'Reading them.\n\nRead.' }, tidied]
       },
       {
+        order: 'a /compact between the first’s two Stops',
+        sid: '39950000-0012-4000-8222-222222222222',
+        firstStops: [{ s: 5 }, { s: 8 }],
+        nextStops: [{ s: 12 }],
+        lines: [
+          ...writtenAt(6, A_COMPACT_ECHO),
+          said(text('Read.'), 7),
+          human('Tidy them', 10),
+          said(text('Tidied.'), 11)
+        ],
+        expected: [{ ...spokeThenRanATool, reply: 'Reading them.\n\nRead.' }, tidied]
+      },
+      {
+        order: 'the first’s last words come too late',
+        sid: '39950000-0013-4000-8222-222222222222',
+        linesComeAfterMs: LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS,
+        lines: [said(text('Read.'), 4), ...theNextTurn],
+        expected: [spokeThenRanATool, tidied]
+      },
+      {
         order: 'it failed and its lines come even later',
         sid: '39950000-0004-4000-8222-222222222222',
         linesComeAfterMs: LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS,
@@ -1806,7 +1841,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       {
         order: 'the first failed',
         sid: '39950000-0005-4000-8222-222222222222',
-        firstFailed: ERROR,
+        firstStops: [{ s: 5, failed: ERROR }],
         lines: theNextTurn,
         expected: [{ ...spokeThenRanATool, ...failedWith }, tidied]
       },
@@ -1840,26 +1875,32 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         order: 'a wake-up that joins the first ran it',
         sid: '39950000-0011-4000-8222-222222222222',
         lines: [...writtenAt(7, A_SCHEDULED_WAKE_UP), said(text('It passed.'), 8)],
+        expected: [
+          {
+            ...spokeThenRanATool,
+            reply: 'Reading them.\n\nIt passed.',
+            endedAfterTheNextBegan: false
+          }
+        ]
+      },
+      {
+        order: 'such a wake-up ran as the last was typed',
+        sid: '39950000-0014-4000-8222-222222222222',
+        theLastIsQueuedAt: rightAfterTheStopAt(9),
+        lines: [...writtenAt(7, A_SCHEDULED_WAKE_UP), said(text('It passed.'), 8)],
         expected: [{ ...spokeThenRanATool, reply: 'Reading them.\n\nIt passed.' }]
       }
     ])(
       'a turn that spoke and then ended on a tool call, and the next one, whose prompt hook and Stop both come while the first waits for its last words, are each reported once with their own words and end, and the turn after them ends at its own Stop: $order',
       async ({
         sid,
-        firstFailed,
+        firstStops = [{ s: 5 }],
         theNextComesAfterMs = THE_OWNER_TYPES_A_MOMENT_LATER_MS,
         nextStops = [{ s: 9 }],
+        theLastIsQueuedAt,
         linesComeAfterMs = ITS_LINES_REACH_THE_MIRROR_A_PULL_LATER_MS,
         lines,
         expected
-      }: {
-        sid: string
-        firstFailed?: string
-        theNextComesAfterMs?: number
-        nextStops?: { s: number; failed?: string }[]
-        linesComeAfterMs?: number
-        lines: unknown[]
-        expected: unknown[]
       }) => {
         const tracker = await remoteTurnTab(sid)
         const itsClockStarts = Math.ceil(Date.now() / 1000) * 1000
@@ -1872,7 +1913,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
               timestamp: new Date(onItsClock((l as { timestamp: string }).timestamp)).toISOString()
             }))
           )
-        const stopsAt = (s: number, failed?: string): void => {
+        const stops = ({ s, failed }: { s: number; failed?: string }): void => {
           tracker.noteWhenItStopped('tabRT', onItsClock(at(s)) / 1000)
           tracker.receive('tabRT', { type: 'stop', failed })
         }
@@ -1884,14 +1925,19 @@ describe('SessionTracker — what each turn said: the owner, another session, an
           ...writtenAt(3, ...toolCallAndItsResult('toolu_read'))
         )
         await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
-        stopsAt(5, firstFailed)
+        firstStops.forEach(stops)
         await new Promise((r) => setTimeout(r, theNextComesAfterMs))
-        for (const { s, failed } of nextStops) {
+        for (const stop of nextStops) {
           tracker.receive('tabRT', { type: 'prompt' })
-          stopsAt(s, failed)
+          stops(stop)
         }
+        const theLastBegins = [
+          { ...(human('fix it', 20) as object), timestamp: theLastIsQueuedAt ?? at(20) },
+          said(text('Looking.'), 21)
+        ]
+        if (theLastIsQueuedAt) tracker.receive('tabRT', { type: 'prompt' })
         await new Promise((r) => setTimeout(r, linesComeAfterMs))
-        reachTheMirror(...lines)
+        reachTheMirror(...lines, ...(theLastIsQueuedAt ? theLastBegins : []))
 
         const reported = (): unknown[] =>
           endedTurns().map((t, i) => {
@@ -1900,8 +1946,10 @@ describe('SessionTracker — what each turn said: the owner, another session, an
           })
         await expect.poll(reported, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toEqual(expected)
 
-        tracker.receive('tabRT', { type: 'prompt' })
-        reachTheMirror(human('fix it', 20), said(text('Looking.'), 21))
+        if (!theLastIsQueuedAt) {
+          tracker.receive('tabRT', { type: 'prompt' })
+          reachTheMirror(...theLastBegins)
+        }
         await new Promise((r) =>
           setTimeout(r, THE_TYPED_TURN_GOES_ON_AFTER_THE_WAIT_FOR_LAST_WORDS_MS)
         )
@@ -1910,7 +1958,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
           said(text('Done.'), 29)
         )
         await new Promise((r) => setTimeout(r, ITS_STOP_COMES_A_MOMENT_AFTER_ITS_LAST_LINES_MS))
-        stopsAt(30)
+        stops({ s: 30 })
         await expect
           .poll(reported, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
           .toEqual([
