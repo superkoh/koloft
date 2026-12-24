@@ -52,6 +52,7 @@ import {
 import {
   addRemoteWorkspace,
   aHeldTabScriptIsOver,
+  boundRemoteSession,
   breakConnection,
   healConnection,
   heartbeatsAnsweredAsking,
@@ -84,13 +85,24 @@ import {
   ASKS_TO_RUN_AN_MCP_TOOL,
   codexAnswers,
   backgroundTerminalsEnded,
+  codexOpensStatusAsAReportInPages,
   codexPromptsSent,
+  expectEveryStatusPageOnceAndNoChat,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
   modelPicks,
   toolApprovalAnswers,
   type CodexWireLine
 } from './helpers/codex'
+import {
+  holdTheQueueOfTurnsCutOffIn,
+  messagesWaitForAnApproval,
+  messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll,
+  onceOpenAgainTheyRunAndThenTheNextOne,
+  promptsAnswered,
+  WAYS_A_CUT_LEAVES_THE_QUEUE,
+  type CodexTabWithASender
+} from './helpers/codexQueue'
 import { turnOffItsOnlyAccountRestartAndSeeWhy } from './helpers/restartNoAccount'
 import { BROWSER } from './helpers/browser'
 import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
@@ -187,6 +199,25 @@ async function startRemoteCodex(page: Page, env: E2EEnv): Promise<ServerCall> {
     wsRows(page, REMOTE_WS_NAME).filter({ hasText: 'Codex fixture session' })
   ).toHaveClass(/st-waiting/, { timeout: 60_000 })
   return machineServers(env)[before]
+}
+
+async function aRemoteCodexTabBesideAClaudeOneHere(
+  page: Page,
+  env: E2EEnv
+): Promise<CodexTabWithASender> {
+  await addRemoteWorkspace(page, env)
+  await startSessionIn(page, 'ws-b')
+  const sender = wsRows(page, 'ws-b').first()
+  await expect(sender).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+  await startRemoteCodex(page, env)
+  const { tabId, id } = await boundRemoteSession(page, 'codex')
+  return {
+    page,
+    home: machineHome(env),
+    codexTab: tabId,
+    codexId: id,
+    senderTab: (await sender.getAttribute('data-tab-id'))!
+  }
 }
 
 function proxyLines(env: E2EEnv): number[] {
@@ -757,10 +788,11 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
-  test('koloft session command /status in a remote Codex session hands the caller that screen in a code block soon after its Enter, as in a local Codex tab, since Codex draws /status only on its screen', async ({
+  test('koloft session command /status in a remote Codex session hands the caller every page of the report Codex opens on its screen as one answer, as in a local Codex tab, and closes it, so the next command, /compact, runs', async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
+    codexOpensStatusAsAReportInPages(env)
     seedSettings(env, { hintsOff: true })
     const { app, page } = await launchWithRemote(env)
     try {
@@ -770,13 +802,17 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await startSessionIn(page, 'ws-a', { method: 'Claude' })
 
       await runIn(page, centerTerm(page), `/koloft session command ${thread} /status`)
+      const status = (): string | undefined =>
+        handedFromKoloft(env).find((m) =>
+          /\(From Koloft:\) ⌨️ \*\*[^*]+\*\* ran \/status:\n```\n/.test(m)
+        )
+      await expect.poll(status, { timeout: 60_000 }).toBeTruthy()
+      expectEveryStatusPageOnceAndNoChat(status()!)
+
+      await runIn(page, centerTerm(page), `/koloft session command ${thread} /compact`)
       await expect
         .poll(() => handedFromKoloft(env), { timeout: 60_000 })
-        .toContainEqual(
-          expect.stringMatching(
-            /\(From Koloft:\) ⌨️ \*\*[^*]+\*\* ran \/status:\n```\n[\s\S]*Model: fake-codex[\s\S]*\n```\n/
-          )
-        )
+        .toContainEqual(expect.stringMatching(/⌨️ \*\*[^*]+\*\* ran \/compact:\nDone\./))
     } finally {
       await quitAndClose(app)
     }
@@ -1750,6 +1786,51 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
+  // CODEX§17
+  test('E-RC-34: a koloft session send to a remote Codex tab that waits for an approval leaves the approval open and runs once that turn is over; after the owner ends a turn with Esc the next send makes the tab take its next turns with nobody typing: first the message that waited, then the one just sent, each once', async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    seedSettings(env, { hintsOff: true })
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll(
+        await aRemoteCodexTabBesideAClaudeOneHere(page, env)
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0028 CODEX§17
+  for (const { left, holdsItsQueue } of WAYS_A_CUT_LEAVES_THE_QUEUE)
+    test(`E-RC-35: a remote Codex session cut off while it waited for an approval, ${left}, takes the messages sent to it before the cut as its next turns once Koloft opens it again, and after them what another session sends it, with nobody typing, each once, in order and none flagged as not sent by Koloft`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      installCodexOnFakeRemote(env)
+      seedSettings(env, { hintsOff: true })
+      const machine = machineHome(env)
+      const first = await launchWithRemote(env)
+      let tab: CodexTabWithASender
+      let answeredBefore: number
+      try {
+        if (holdsItsQueue) holdTheQueueOfTurnsCutOffIn(machine)
+        tab = await aRemoteCodexTabBesideAClaudeOneHere(first.page, env)
+        answeredBefore = promptsAnswered(machine).length
+        await messagesWaitForAnApproval(tab)
+      } finally {
+        await quitAndClose(first.app)
+      }
+
+      const { app, page } = await launchWithRemote(env)
+      try {
+        await onceOpenAgainTheyRunAndThenTheNextOne(page, machine, tab.codexId, answeredBefore)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
   // CODEX§26
   test('E-RC-23: an MCP tool approval the app-server on the machine asks for shows its question and tool parameters on the remote Codex row; answering 2 (Allow for this session) with koloft session answer reaches that app-server as Codex’s session-allow answer, and the row goes back to waiting', async ({
     env
@@ -1785,23 +1866,26 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // CODEX§11 CODEX§16
-  test('E-RC-04: with skip permission prompts off, a new Codex session in a folder the machine already trusts starts its screen on this Mac with the machine’s own choice for a trusted folder (ask first, write inside the folder), since that screen cannot see the machine’s trust', async ({
+  test('E-RC-04: with skip permission prompts off, a new Codex session in a folder the machine already trusts runs with the sandbox the Mac account’s config.toml sets, not the wider one in the machine’s own, and with ask-first filled in for the approval setting that account leaves out, though the machine’s own says never ask', async ({
     env
   }) => {
     seedSettings(env, { skipPermissions: false })
     installCodexOnFakeRemote(env)
     fs.mkdirSync(remoteDir(env), { recursive: true })
-    const codexHome = path.join(machineHome(env), '.koloft', 'codex-home')
-    fs.mkdirSync(codexHome, { recursive: true })
+    const accounts = path.join(env.home, '.codex')
+    const machines = path.join(machineHome(env), '.codex')
+    for (const dir of [accounts, machines]) fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(accounts, 'config.toml'), 'sandbox_mode = "read-only"\n')
     fs.writeFileSync(
-      path.join(codexHome, 'config.toml'),
-      `[projects."${fs.realpathSync(remoteDir(env))}"]\ntrust_level = "trusted"\n`
+      path.join(machines, 'config.toml'),
+      'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n' +
+        `[projects."${fs.realpathSync(remoteDir(env))}"]\ntrust_level = "trusted"\n`
     )
     const { app, page } = await launchWithRemote(env)
     try {
       await addRemoteWorkspace(page, env)
       await startRemoteCodex(page, env)
-      expect(tuiCalls(env)[0].argv.join(' ')).toContain('-a on-request -s workspace-write')
+      expect(tuiCalls(env)[0].argv.join(' ')).toContain('-a on-request -s read-only')
     } finally {
       await quitAndClose(app)
     }

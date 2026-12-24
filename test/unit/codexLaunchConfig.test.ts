@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   developerInstructions,
+  flagsWithNoPermissionPicked,
   hookOverrides,
   trustedInPlace
 } from '../../src/agents/codex/main/codexLaunchConfig'
@@ -24,6 +25,56 @@ describe('the developer instructions Koloft hands Codex', () => {
       expect(developerInstructions(['rules', 'koloft'], ownersOwn)).toBe(
         'developer_instructions="rules\\n\\nkoloft"'
       )
+    }
+  )
+})
+
+// CODEX§11 CODEX§16
+describe('the permission flags of a new Codex tab on a machine when the person picked none', () => {
+  const ASKS_BY_A_TABLE = { granular: { rules: true } }
+
+  it.each([
+    {
+      sets: 'both the sandbox and when to ask',
+      account: { sandbox_mode: 'read-only', approval_policy: 'never' },
+      trusted: '-a never -s read-only',
+      notTrusted: '-a never -s read-only'
+    },
+    {
+      sets: 'the sandbox alone, which never goes out without ask-first',
+      account: { sandbox_mode: 'danger-full-access', approval_policy: null },
+      trusted: '-a on-request -s danger-full-access',
+      notTrusted: '-a on-request -s danger-full-access'
+    },
+    {
+      sets: 'when to ask alone',
+      account: { sandbox_mode: null, approval_policy: 'never' },
+      trusted: '-a never -s workspace-write',
+      notTrusted: '-a never'
+    },
+    {
+      sets: 'the sandbox, and when to ask as a table, which no flag can carry and Koloft leaves to Codex',
+      account: { sandbox_mode: 'read-only', approval_policy: ASKS_BY_A_TABLE },
+      trusted: '-s read-only',
+      notTrusted: '-s read-only'
+    },
+    {
+      sets: 'when to ask alone, as a table',
+      account: { sandbox_mode: null, approval_policy: ASKS_BY_A_TABLE },
+      trusted: '-s workspace-write',
+      notTrusted: ''
+    },
+    {
+      sets: 'neither',
+      account: { sandbox_mode: null, approval_policy: null },
+      trusted: '-a on-request -s workspace-write',
+      notTrusted: ''
+    }
+  ])(
+    'carry what the account sets in every folder, and a sandbox it does not set only in a folder the machine trusts: an account that sets $sets',
+    ({ account, trusted, notTrusted }) => {
+      expect(flagsWithNoPermissionPicked(account, true).join(' ')).toBe(trusted)
+      expect(flagsWithNoPermissionPicked(account, false).join(' ')).toBe(notTrusted)
     }
   )
 })

@@ -46,8 +46,21 @@ export const EVERY_KEY_SHOWS_AT_ONCE = 'disable_paste_burst=true'
 // CODEX§35
 export const NO_FILE_SIDE_PANEL = 'features.tui_workspace=false'
 
-// CODEX§20 CODEX§35
-export const TUI_FEATURES = ['-c', NO_FILE_SIDE_PANEL, '-c', CODEX_ASKS_AND_WAITS]
+// CODEX§17
+const SKILLS_KEEP_THEIR_DESCRIPTIONS = 'features.omit_skill_descriptions=false'
+
+// CODEX§17 CODEX§20 CODEX§35
+export const TUI_FEATURES = [
+  NO_FILE_SIDE_PANEL,
+  CODEX_ASKS_AND_WAITS,
+  SKILLS_KEEP_THEIR_DESCRIPTIONS
+].flatMap((feature) => ['-c', feature])
+
+// CODEX§17 CODEX§20
+export const FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF = {
+  default_mode_request_user_input: true,
+  omit_skill_descriptions: false
+}
 
 const stringList = (raw: unknown): string[] =>
   (Array.isArray(raw) ? raw : []).filter((v): v is string => typeof v === 'string')
@@ -167,10 +180,15 @@ export const hookOverrides = (hooks: KoloftHook[]): string[] =>
   )
 
 // CODEX§11 CODEX§16
-export function machineTrustedFolderFlags(ownConfig: Record<string, unknown>): string[] {
+export function flagsWithNoPermissionPicked(
+  { approval_policy, sandbox_mode }: Record<string, unknown>,
+  trustedThere: boolean
+): string[] {
+  const approval = approval_policy ?? ((trustedThere || !!sandbox_mode) && 'on-request')
+  const sandbox = sandbox_mode ?? (trustedThere && 'workspace-write')
   return [
-    ...(ownConfig.approval_policy ? [] : ['-a', 'on-request']),
-    ...(ownConfig.sandbox_mode ? [] : ['-s', 'workspace-write'])
+    ...(typeof approval === 'string' ? ['-a', approval] : []),
+    ...(typeof sandbox === 'string' ? ['-s', sandbox] : [])
   ]
 }
 
@@ -179,6 +197,11 @@ export function permissionConfig(p: Permissions | undefined): string[] {
   return p
     ? [`approval_policy=${JSON.stringify(p.approval)}`, `sandbox_mode=${JSON.stringify(p.sandbox)}`]
     : []
+}
+
+// CODEX§11
+export function thePersonApprovesUnlessTheOwnerPicked(ownersReviewer: unknown): string[] {
+  return ownersReviewer ? [] : ['approvals_reviewer="user"']
 }
 
 // CODEX§14

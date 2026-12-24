@@ -70,7 +70,7 @@ const CUT_WHAT_STANDS_BEFORE_THE_HANDOVER = [
 
 // AGY§8 ADR-0031
 const OWNERS_INPUTS_SEARCHED_FOR_A_LANGUAGE = 20
-const QUOTE_OF_AN_OWNERS_INPUT = `sed -n 's/.*"content":"<USER_REQUEST>\\\\n//p' | sed -E 's/\\\\n<\\/USER_REQUEST>.*//; ${CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS}; ${KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER}; ${CUT_WHAT_STANDS_BEFORE_THE_HANDOVER}; ${CUT_AN_ENGLISH_HANDOVER}; s/\\\\[nrt]/ /g; s/ +/ /g; s/^ //' | head -c ${QUOTED_PROMPT_BYTES} | ( iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat ) | sed -E 's/\\\\u[0-9a-fA-F]{0,3}$//; s/\\\\+$//'`
+const QUOTE_OF_AN_OWNERS_INPUT = `sed -n 's/.*"content":"<USER_REQUEST>\\\\n//p' | sed -E 's/\\\\n<\\/USER_REQUEST>.*//; ${CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS}; ${KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER}; ${CUT_WHAT_STANDS_BEFORE_THE_HANDOVER}; ${CUT_AN_ENGLISH_HANDOVER}; s/(\\\\t| )+/ /g; s/( ?\\\\[nr] ?)+/\\\\n/g; s/^( |\\\\n)+//' | head -c ${QUOTED_PROMPT_BYTES} | ( iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat ) | sed -E 's/\\\\u[0-9a-fA-F]{0,3}$//; s/\\\\+$//'`
 
 // AGY§12
 const LAST_REPLY_FN = `last_reply() {
@@ -147,7 +147,7 @@ case "$event" in
       done
       printf '%s' "$oldest"
     })"
-    [ -n "$said" ] && said="$(reply_language_words "$said" last_reply)"
+    [ -n "$said" ] && said="$(reply_language_words "$said" last_reply "$(printf '%s' "$said" | sed 's/\\\\n/ /g')")"
     if [ -n "$turn" ]; then
       case "$(printf '%s' "$input" | tr -d ' \\n')" in *'"invocationNum":0'[,}]*) rm -f "$turn" ;; esac
       [ -f "$notice" ] && take_notice >> "$turn"
@@ -181,6 +181,7 @@ const LONG_ROLE_BODY = '(([^"\\\\]|\\\\.){160,})'
 export const AGY_TITLE_SCRIPT = `#!/bin/sh
 : koloft agy title
 ${NAME_THE_TMUX_SESSION_FN}
+tmux_name_now() { tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null; }
 input="$(cat)"
 log="$${AGY_LOG_ENV}"
 if [ -n "$log" ]; then
@@ -199,11 +200,11 @@ if [ -n "$id" ] && [ -n "$notice" ] && [ "$was" != "$id" ]; then
   printf '%s' "$id" > "$shown.$$" && mv -f "$shown.$$" "$shown"
 fi
 if [ "$KOLOFT_TMUX_FOLLOW" = 1 ] && [ -n "$TMUX" ]; then
-  if [ -n "$id" ]; then
-    # ADR-0044 PLATFORM§35
-    name_tmux_session "$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux" "k-$id" "$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null)"
-    [ -n "$log" ] && printf '%s' "$(basename "$log")" > "$(dirname "$log")/k-$id${AGY_LOG_POINTER_SUFFIX}"
-  fi
+  # ADR-0044 PLATFORM§35
+  [ -n "$id" ] && name_tmux_session "$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux" "k-$id" "$(tmux_name_now)"
+  tmux_name="$(tmux_name_now)"
+  [ -n "$log" ] && [ -n "$tmux_name" ] && printf '{"tmux":"%s"}\\n' "$tmux_name" >> "$log" 2>/dev/null
+  [ -n "$log" ] && [ -n "$id" ] && [ "$tmux_name" = "k-$id" ] && printf '%s' "$(basename "$log")" > "$(dirname "$log")/k-$id${AGY_LOG_POINTER_SUFFIX}"
 fi
 [ -n "$${AGY_OWNER_TITLE_ENV}" ] && printf '%s' "$input" | sh -c "$${AGY_OWNER_TITLE_ENV}"
 exit 0
@@ -350,6 +351,11 @@ function titleState(r: Record<string, unknown>): AgyTitleState | undefined {
     taskCount: typeof r.task_count === 'number' ? r.task_count : undefined,
     ...(subagents !== undefined && { subagents })
   }
+}
+
+// ADR-0044
+export function tmuxNameTold(line: string): string | undefined {
+  return /^\{"tmux":"([^"]+)"\}$/.exec(line)?.[1]
 }
 
 export type AgyLogLine = { hook: AgyHook } | { title: AgyTitleState }

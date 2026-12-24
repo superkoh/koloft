@@ -51,6 +51,7 @@ import {
   BACKEND_LABEL,
   backendIdOf,
   identityOf,
+  notLoadedLine,
   talksWithItsOwnTool,
   effectiveBackend,
   turnedOffLine,
@@ -127,10 +128,17 @@ import {
   CONNECTOR_PASTE_ASK_WAIT_MS,
   CONNECTOR_SETUP_VERB,
   CONNECTOR_WRITE_ASK_WAIT_MS,
+  isInboxEveryMin,
   type ConnectorSetupMode
 } from '@core/connector'
+import { releaseLock, takeLock } from '@core/instanceLock'
+import { workspacePlace } from '@shared/workspaceName'
 import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
 import {
+  FEED_FIRST_LOOK_AFTER_MS,
+  FEED_TICK_MS,
+  FeedRunner,
+  feedJudge,
   CONNECTOR_FIRST_CHECK_AFTER_MS,
   CONNECTOR_SAME_ACCOUNT_CHECK_GAP_MS,
   ConnectorAccountChecks,
@@ -345,6 +353,7 @@ import {
   butlersWords,
   conductorFolder,
   GUIDE_MOVED_NEWS,
+  HOW_TO_ASK_NEWS,
   helperRoleOf,
   pluginsChangedNews
 } from '@plugins/butler/api'
@@ -827,7 +836,7 @@ const worktreesBeingPrepared: WorktreesBeingPrepared = new Map()
 
 const attentionDeps: PluginStartDeps['sessions']['attention'] = {
   onChange: (pending, event) => {
-    if (!quitCommitted) saveAttention(pending)
+    if (!quitCommitted) saveAttention(attention.whatOutlivesAQuit())
     updateDockBadge(pending)
     pushToSessions.attention(pending)
     retractStaleOsNotifications(pending)
@@ -1056,6 +1065,7 @@ function waitsOnTheOwnerNow(tabId: string): boolean {
   return runtime.statusOf(tabId) === 'approval' || asksThroughKoloft(tabId)
 }
 function followItsAsk(tabId: string): void {
+  if (attention.waitsOnApproval(tabId) && !waitsOnTheOwnerNow(tabId)) withdrawOsNotification(tabId)
   if (!waitsOnTheOwnerNow(tabId)) return attention.asking(tabId, false)
   attention.asking(
     tabId,
@@ -1069,7 +1079,8 @@ function followItsAsk(tabId: string): void {
       questionInFull: questionInFullOf(tabId),
       planInFull: planInFullOf(tabId)
     },
-    whetherItAsksTheQuestionOfANudge(tabId)
+    whetherItAsksTheQuestionOfANudge(tabId),
+    runtime.statusOf(tabId) !== 'approval'
   )
 }
 function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
@@ -1551,6 +1562,7 @@ let connectorWriteAsks: WriteAsks | null = null
 let connectorRouter: ConnectorCommandRouter | null = null
 let connectorInbox: ConnectorInboxBridge | null = null
 let connectorChecks: ConnectorAccountChecks | null = null
+let connectorFeeds: FeedRunner | null = null
 let connectorSetupHost: ConnectorSetupHost | null = null
 type Butler = ReturnType<typeof buildButler>
 type AssistBackendChoice = Awaited<ReturnType<Parameters<typeof buildButler>[0]['backend']>>
@@ -2989,6 +3001,7 @@ app.whenReady().then(() => {
     followDiscordSwitch()
     startedPlugins.github.followSwitch()
     connectorInbox?.syncPluginSwitches((id) => pluginStateOf(id).on, connectorChecks ?? undefined)
+    connectorFeeds?.followSettings()
     try {
       writeSudoShimsWhereAnyTerminalIsTheOwners(shimDir)
       rewriteSudoShimsOfOpenToolShims(writeAgentToolsSudoShims)
@@ -3402,9 +3415,9 @@ app.whenReady().then(() => {
     saveSession: (butlerSession) => void commitSettings({ butlerSession }),
     backend: assistBackendChoice,
     tabAlive: (tabId) => !!ptyMgr.get(tabId)?.alive,
-    liveTabFor: (backend, key) => sessionBackends.get(backend).aliveTabFor(key),
+    liveTabFor: (_backend, key) => sessionBackends.aliveTabFor(key),
     runningElsewhere: (backend, key) => sessionBackends.runningElsewhere(backend, key),
-    transcriptExists: async (backend, key) => sessionBackends.get(backend).transcriptExists(key),
+    transcriptExists: async (_backend, key) => sessionBackends.transcriptExists(key),
     start: (l) =>
       launchQuietTab(
         {
@@ -3450,7 +3463,7 @@ app.whenReady().then(() => {
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notice: async (text) =>
       (await handOver?.tell(butlerRecipient(), text, discordMarks('quiet'))) ?? false,
-    news: [TODO_NEWS, GUIDE_MOVED_NEWS],
+    news: [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS],
     noticeWhileOpen: async (text) =>
       (await handOver?.tell(butlerWhileOpen(), text, discordMarks('quiet'))) ?? false,
     pluginsOn: switchesThatAct,
@@ -3518,7 +3531,8 @@ app.whenReady().then(() => {
     connectorRegistry.register(
       createTestConnectorDefinition(
         process.env.KOLOFT_TEST_CONNECTOR_LOG,
-        process.env.KOLOFT_TEST_CONNECTOR_HEALTH_FILE
+        process.env.KOLOFT_TEST_CONNECTOR_HEALTH_FILE,
+        process.env.KOLOFT_TEST_CONNECTOR_FEED_FILE
       )
     )
     commands.register({
@@ -3531,7 +3545,9 @@ app.whenReady().then(() => {
     accounts: connectorAccounts,
     secrets: connectorSecrets,
     plugins: runtimePlugins,
-    onChanged: (snapshot) => sendToRenderer(CH.connectors.update, snapshot)
+    onChanged: (snapshot) => sendToRenderer(CH.connectors.update, snapshot),
+    onWantedInInboxChanged: () => connectorFeeds?.followSettings(),
+    onReconnected: (accountId) => connectorFeeds?.lookNow(accountId)
   })
   connectorChecks = new ConnectorAccountChecks({
     registry: connectorRegistry,
@@ -3548,6 +3564,34 @@ app.whenReady().then(() => {
     ...connectorInbox.checkCallbacks()
   })
   connectorChecks.start()
+  const feedInbox = connectorInbox
+  const feedChecks = connectorChecks
+  const feedLock = path.join(userData, 'inbox-feeds.lock')
+  connectorFeeds = new FeedRunner({
+    inbox: inboxService,
+    registry: connectorRegistry,
+    accounts: connectorAccounts,
+    secrets: connectorSecrets,
+    judge: feedJudge(assist),
+    ledgerFile: path.join(userData, 'inbox-feeds.json'),
+    // ADR-0004
+    takeLock: () => takeLock(feedLock, pidAlive),
+    releaseLock: () => releaseLock(feedLock),
+    isPluginOn: (id) => pluginStateOf(id).on,
+    isRemoving: (accountId) => feedInbox.isRemoving(accountId),
+    checkOne: (accountId, opts) => feedChecks.checkOne(accountId, opts),
+    setBinding: (workspace, connectorId, accountId) =>
+      feedInbox.setBinding(workspace, connectorId, accountId),
+    sidebar: () =>
+      projectRows().map(({ workspace }) => ({
+        path: workspace.path,
+        name: workspacePlace(workspace)
+      })),
+    tickMs: cronTestMs('KOLOFT_CONNECTOR_FEED_TICK_MS', FEED_TICK_MS),
+    firstLookAfterMs: cronTestMs('KOLOFT_CONNECTOR_FEED_FIRST_LOOK_MS', FEED_FIRST_LOOK_AFTER_MS),
+    minuteMs: cronTestMs('KOLOFT_CONNECTOR_FEED_MINUTE_MS', 60_000)
+  })
+  connectorFeeds.start()
   const pickBackendForSetup = async (): Promise<PickSetupBackendResult> => {
     const methods = loadSettings().sessionMethods
     return pickSetupBackend({
@@ -3720,6 +3764,7 @@ app.whenReady().then(() => {
     handOver: handOverNow,
     turnOver: (tabId) => runtime.turnOver(tabId),
     ownerTookOver: (tabId) => sessionCommand.ownerTookOver(tabId),
+    ownerSpoke: (tabId) => void attention.askedAgain(tabId),
     link,
     download: async (url) => {
       const res = await fetch(url)
@@ -3871,9 +3916,10 @@ app.whenReady().then(() => {
     tidyRun,
     foldersInUse,
     quitting: () => quitCommitted,
-    turnedOff: turnedOffNow,
+    turnedOff: (backend) =>
+      turnedOffNow(backend) ?? (startupErrors[backend] ? notLoadedLine(backend) : null),
     noUsableAccount: (backend) => sessionBackends.noUsableAccount(backend),
-    trusted: (wsPath, backend) => sessionBackends.get(backend).trustsFolder(wsPath),
+    trusted: (wsPath, backend) => sessionBackends.trustsFolder(backend, wsPath),
     ready: () =>
       everySessionThatRanOnIsBack && rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
@@ -3972,6 +4018,7 @@ app.whenReady().then(() => {
   })
   // PLATFORM§3
   powerMonitor.on('resume', () => cronRunner?.onResume())
+  powerMonitor.on('resume', () => connectorFeeds?.lookNow())
   screen.on('display-added', requestWebglRepair)
   screen.on('display-removed', requestWebglRepair)
   screen.on('display-metrics-changed', requestWebglRepair)
@@ -4091,6 +4138,7 @@ app.on('before-quit', (e) => {
   sessionBackends.flushSync()
   flushAttention()
   flushPendingNudges()
+  connectorFeeds?.stop()
   flushInbox()
   freshness?.stop()
   remoteSync?.stop()
@@ -4949,7 +4997,8 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
       : undefined
     const reopenedTab = resumed?.ok && ptyMgr.get(resumed.tabId)?.alive ? resumed.tabId : undefined
     cronRunner?.reopenedIn(id, reopenedTab)
-    const shells = shellsLeftIn(savedTabOf(id))
+    const saved = savedTabOf(id)
+    const shells = shellsLeftIn(saved)
     if (reopenedTab) {
       carrySavedTabIds(id, reopenedTab)
       shellsGoToTheTabReopened(shells, reopenedTab)
@@ -4957,6 +5006,8 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
     else endShellsNobodyShows(shells.map((shell) => shell.id))
     if (!resumed?.ok) {
       if (resumed) sendToRenderer(CH.toast.show, resumed.error)
+      else if (saved && startupErrors[saved.kind])
+        sendToRenderer(CH.toast.show, couldNotStart(saved.title, notLoadedLine(saved.kind)))
       return
     }
     if (id === active) pushToSessions.activateTab(resumed.tabId)
@@ -5138,6 +5189,7 @@ function enterPressed(tabId: string, at: number): void {
   const status = runtime.statusOf(tabId)
   const answersAnAsk =
     status === 'approval' || runtime.awaitsInput(tabId) || !!sessionAsks?.askNow(tabId)
+  if (!answersAnAsk) attention.askedAgain(tabId)
   if (status !== 'working' && !answersAnAsk) promptSentAt.set(tabId, at)
   if (runtime.turnOver(tabId) && !answersAnAsk) sessionCommand.ownerTookOver(tabId)
 }
@@ -5707,6 +5759,15 @@ function registerIpc(): void {
   ipcMain.handle(CH.connectors.workspaceBindings, (_e, workspace: unknown) =>
     isText(workspace) ? (connectorInbox?.workspaceBindings(workspace) ?? {}) : {}
   )
+  ipcMain.handle(CH.connectors.setInbox, (_e, accountId: unknown, setting: unknown) =>
+    isText(accountId) && setting && typeof setting === 'object'
+      ? (connectorInbox?.setInbox(accountId, setting) ?? false)
+      : false
+  )
+  ipcMain.handle(CH.connectors.setInboxEveryMin, (_e, connectorId: unknown, everyMin: unknown) => {
+    if (isText(connectorId) && isInboxEveryMin(everyMin))
+      connectorInbox?.setInboxEveryMin(connectorId, everyMin)
+  })
   const isSetupMode = (v: unknown): v is ConnectorSetupMode => v === 'add' || v === 'reconnect'
   ipcMain.handle(CH.connectors.startSetup, (_e, raw: unknown) => {
     if (!connectorSetupHost || !raw || typeof raw !== 'object') {
@@ -6158,8 +6219,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       channels: {
         skills: (workspacePath, backend) =>
           hosts.of(workspacePath).listSkills(workspacePath, backend),
-        trusted: (workspacePath, backend) =>
-          sessionBackends.get(backend).trustsFolder(workspacePath)
+        trusted: (workspacePath, backend) => sessionBackends.trustsFolder(backend, workspacePath)
       }
     },
     github: {

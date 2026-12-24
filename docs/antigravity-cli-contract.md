@@ -3516,3 +3516,29 @@ handles `run_command` in its own code on both, so the same is inferred, not chec
 
 Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
 (11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §43).
+
+## §42 A one-shot with every tool turned off
+
+2026-12-22, agy 1.6.2 Linux arm64 (from the manifest, sha512 checked), Docker with no
+network, the API-key route against a fake Gemini server that writes down each request's
+tools and can answer with a tool call; one run per cell.
+
+- **Assist's plain argv (§20) offers the model 15 tools**, among them `run_command`,
+  `read_file`, `write_file` and `search_web`.
+- **What turns them off:** a custom agent at `<gemini_dir>/config/agents/<name>/agent.md`,
+  its frontmatter `name`, `description`, `excludeDefaultComponents: true` and `tools: []`,
+  then a heading and a prompt, picked with `--agent <name>`. The model is then offered only
+  `manage_task` (lists and stops agy's own background tasks), and agy's own system prompt
+  is gone. Either line alone also left only `manage_task`; `tools: []` alone keeps about
+  6,600 characters of agy's own prompt, and with `excludeDefaultComponents` only the
+  agent's own text is sent.
+- Calls the server forced: `run_command` (both lines), and `run_command`, `read_file`,
+  `read_url_content` and `write_to_file` (`excludeDefaultComponents` alone) each answered
+  "unknown tool". No file was written.
+- From its changelog, not run: `excludeDefaultComponents` came with 1.2.1, and `-p` with an
+  `--agent` it does not know exits 1 since 1.3.4.
+
+Not observed: the Google login route and macOS (inferred to be the same).
+
+Koloft dependents: `AGENT_WITH_NO_TOOLS` in `src/agents/agy/main/agyAccounts.ts`, written
+into every one-shot folder; `koloftAssist` adds `--agent` for a job that asks for no tools.

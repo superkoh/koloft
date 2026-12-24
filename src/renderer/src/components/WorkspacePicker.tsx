@@ -59,7 +59,8 @@ export function WorkspacePicker({
   const [failReason, setFailReason] = useState('')
   const [failedFor, setFailedFor] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<number | null>(null)
-  const [confirmWs, setConfirmWs] = useState<WorkspaceRows | null>(null)
+  const [confirmPath, setConfirmPath] = useState<string | null>(null)
+  const confirmWs = rows.find((w) => w.workspace.path === confirmPath)
   const boxRef = useRef<HTMLDivElement>(null)
   const showToast = useStore((s) => s.showToast)
 
@@ -93,7 +94,6 @@ export function WorkspacePicker({
     const f = ws.workspace.freshness
     if (!f) return
     setConfirm(null)
-    setConfirmWs(null)
     setPullingAs(backend)
     setPhase('pulling')
     const r = await window.api.workspace
@@ -126,7 +126,7 @@ export function WorkspacePicker({
     const count = busyInCheckout(useStore.getState().sessions, ws.workspace.path)
     if (count > 0) {
       confirmBackend.current = backend
-      setConfirmWs(ws)
+      setConfirmPath(ws.workspace.path)
       setConfirm(count)
     } else void doPull(ws, backend)
   }
@@ -320,10 +320,8 @@ export function WorkspacePicker({
       {confirm !== null && (
         <PullConfirm
           count={confirm}
-          onCancel={() => {
-            setConfirm(null)
-            setConfirmWs(null)
-          }}
+          pullStillApplies={!!confirmWs && pullable(confirmWs)}
+          onCancel={() => setConfirm(null)}
           onConfirm={() => void (confirmWs && doPull(confirmWs, confirmBackend.current))}
         />
       )}

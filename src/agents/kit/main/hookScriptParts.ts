@@ -37,6 +37,7 @@ export const QUOTED_PROMPT_BYTES = 300
 export const QUOTED_NOTE_BYTES = 150
 export const TRANSCRIPT_LINES_SEARCHED_FOR_THE_LAST_NOTE = 100
 const WORDS_THAT_SHOW_A_LANGUAGE = 3
+const LATIN_WORDS_AROUND_A_QUOTED_NAME = 3
 export const JSON_STRING_BODY = '(([^"\\\\]|\\\\.)*)'
 const ASSISTANT_TEXT_RECORD = '"role":"assistant","content":\\[\\{"type":"(output_)?text","text":"'
 const TRANSCRIPT_PATH_FIELD = `'"transcript_path"[[:space:]]*:[[:space:]]*"[^"]*"'`
@@ -47,13 +48,21 @@ export const languageFns = (reads: WhatTheUserReads): string => `whole_chars() {
     -e 's/\\\\u[0-9a-fA-F]{0,3}$//' -e 's/(^|[^\\\\])((\\\\\\\\)*)\\\\$/\\1\\2/'
 }
 words_of() {
-  printf '%s' "$1" | LC_ALL=C sed -E -e 's/\\\\[nrt]/ /g' -e 's/\`[^\`]*\`/ /g' -e 's#[^ ]*/[^ ]*# #g'
+  printf '%s' "$1" | LC_ALL=C sed -E -e 's/\\\\t/ /g' -e $'s/\\\\\\\\[nr]/\\t/g' -e 's/\`[^\`]*\`/ /g' -e $'s#[^ \\t]*/[^ \\t]*# #g'
 }
-language_in() {
+letters_in() {
   words_of "$1" | LC_ALL=C sed -n -E \\
     -e $'/\\xe3\\x81[\\x81-\\xbf]|\\xe3\\x82[\\x80-\\x96]/{s/.*/Japanese/p;q;}' \\
     -e $'/\\xea[\\xb0-\\xbf]|[\\xeb\\xec]|\\xed[\\x80-\\x9e]/{s/.*/Korean/p;q;}' \\
     -e $'/[\\xe5-\\xe9]|\\xe4[\\xb8-\\xbf]/{s/.*/Chinese/p;q;}'
+}
+only_quotes_a_name() {
+  words_of "$1" | LC_ALL=C sed -E -e 's/[!#-&(-~]*[0-9][!#-&(-~]*/ /g' \\
+    -e $'s/\\xe3\\x80[\\x81\\x82]|\\xef\\xbc[\\x81\\x8c\\x9a\\x9b\\x9f]/,/g' -e $'s/\\xe3[\\x81-\\xbf][\\x80-\\xbf]|[\\xe4-\\xed][\\x80-\\xbf]{2}/0/g' |
+    LC_ALL=C awk 'BEGIN { RS = "\\t" } { bare = /^[ ,.:;!?()*#>-]*0/ || /0[ ,.:;!?()*#>-]*$/; names = gsub(/0+( +0+)*/, " "); words = gsub(/[A-Za-z][A-Za-z]+/, ""); if (bare || words < names * ${LATIN_WORDS_AROUND_A_QUOTED_NAME}) written = 1 } END { exit written }'
+}
+language_in() {
+  only_quotes_a_name "$1" || letters_in "$1"
 }
 has_words() {
   [ "$(words_of "$1" | LC_ALL=C tr -cs 'A-Za-z\\200-\\377' '\\n' | LC_ALL=C awk 'length($0) >= 2 { n++ } END { print n + 0 }')" -ge ${WORDS_THAT_SHOW_A_LANGUAGE} ]
@@ -64,11 +73,11 @@ shows_language() {
 reply_language_words() {
   lang="$(language_in "$1")"
   if [ -z "$lang" ]; then
-    printf '%s' ${shq(REPLY_LANGUAGE_BEFORE_QUOTE)}"$1"${shq(replyLanguageAfterQuote(reads))}
+    printf '%s' ${shq(REPLY_LANGUAGE_BEFORE_QUOTE)}"\${3-$1}"${shq(replyLanguageAfterQuote(reads))}
     return 0
   fi
   note="$($2)"
-  if [ -z "$(language_in "$note")" ] && has_words "$note"; then
+  if [ -z "$(letters_in "$note")" ] && has_words "$note"; then
     printf '%s' ${lastNoteIsNotInIt(reads)}
   else
     printf '%s' ${writeInTheNamedLanguage(reads)}

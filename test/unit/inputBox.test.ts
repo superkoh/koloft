@@ -71,6 +71,28 @@ describe('Codex shows a panel: the closing key a menu, list or pager names under
     ).toBe(true)
   })
 
+  it('sees the /status report in a tab under 51 columns, whose last row names esc without what it does, also with a field picked; the same rows quoted in a reply above the composer are not a panel', () => {
+    const report = (picked: ' ' | '›', keys: string): string[] => [
+      '• PONG',
+      '',
+      '  >_ Session status                     v0.180.0',
+      '',
+      '   Overview   Configuration   Session',
+      '',
+      '  Model:            GPT-6 Luna (reasoning',
+      '                    medium)',
+      `${picked} Context window:   100% left (1.23K used /`,
+      '                    258K)',
+      '',
+      keys,
+      ''
+    ]
+    const opened = report(' ', '  ←→  ↑/↓/j/k  c all  esc')
+    expect(codexShowsAPanel(opened)).toBe(true)
+    expect(codexShowsAPanel(report('›', '  ←→  ↑/↓/j/k  enter copy  c all  esc'))).toBe(true)
+    expect(codexShowsAPanel([...opened, ...COMPOSER])).toBeUndefined()
+  })
+
   it('reads the tab’s screen only when it was not handed one, and cannot say when the screen cannot be read', async () => {
     const PICKER = ['› 1. GPT-6.1-Sol (current)', '  enter select · esc back']
     let shown: string[] | undefined = PICKER

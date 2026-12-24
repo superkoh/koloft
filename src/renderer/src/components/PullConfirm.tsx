@@ -1,15 +1,33 @@
-import type { JSX } from 'react'
+import { useEffect, type JSX } from 'react'
 import { IconClose } from '../icons'
+
+const LATE_PRESS_MS = 500
+
+function swallowPressesMeantForThisQuestion(): void {
+  const swallow = (e: Event): void => e.stopImmediatePropagation()
+  for (const press of ['keydown', 'click']) {
+    window.addEventListener(press, swallow, true)
+    setTimeout(() => window.removeEventListener(press, swallow, true), LATE_PRESS_MS)
+  }
+}
 
 export function PullConfirm({
   count,
+  pullStillApplies,
   onCancel,
   onConfirm
 }: {
   count: number
+  pullStillApplies: boolean
   onCancel: () => void
   onConfirm: () => void
 }): JSX.Element {
+  useEffect(() => {
+    if (pullStillApplies) return
+    swallowPressesMeantForThisQuestion()
+    onCancel()
+  }, [pullStillApplies, onCancel])
+
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>

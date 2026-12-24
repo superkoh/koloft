@@ -886,11 +886,11 @@ describe('the Codex server of a tab that outlives Koloft', () => {
   )
   const A_SERVER_STARTS_WITHIN_MS = 10_000
 
-  const keptTransport = (outlivesKoloft: true | KeptServer) =>
+  const keptTransport = (outlivesKoloft: true | KeptServer, ownersEnv: NodeJS.ProcessEnv = {}) =>
     createCodexTransport({
       binary: FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE,
       cwd: directory,
-      env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex') },
+      env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex'), ...ownersEnv },
       outlivesKoloft,
       onFrame: () => {}
     })
@@ -931,6 +931,16 @@ describe('the Codex server of a tab that outlives Koloft', () => {
 
       await transport.stop()
       await expect.poll(() => processAlive(kept.server.pid)).toBe(false)
+    },
+    A_SERVER_STARTS_WITHIN_MS * 2
+  )
+
+  it.each(['FORCE_COLOR', 'CLICOLOR_FORCE'])(
+    'starts and answers the screen when the owner has %s=1 set, which makes Codex write its address in colour',
+    async (forcesColour) => {
+      const transport = await keptTransport(true, { [forcesColour]: '1' })
+      cleanups.push(() => transport.stop())
+      await handshake(await connect(transport.url))
     },
     A_SERVER_STARTS_WITHIN_MS * 2
   )

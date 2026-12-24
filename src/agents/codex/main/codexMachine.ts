@@ -31,6 +31,7 @@ import {
   type CodexUpstream,
   type ReadFrame
 } from './codexTransport'
+import { FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF } from './codexLaunchConfig'
 import { record } from '@core/unknownValue'
 import { hookStateHeader, trustedHashLine } from './codexConfigTables.mjs'
 import {
@@ -131,6 +132,7 @@ export interface CodexTabSpec {
   config: readonly string[]
   hookTrust: { key: string; hash: string }[]
   ownerWords?: string
+  sentWords?: string
   standing?: StandingInstructions
   agentTools: boolean
   docsSkill: boolean
@@ -267,6 +269,10 @@ export function ownerWordsLines(ownerWords: string): string {
     .join('')
 }
 
+// ADR-0028
+const sentWordsLines = (tabId: string, sentWords: string): string =>
+  `mkdir -p "${REMOTE_HOOK_DIR}"\nprintf '%s' ${shq(sentWords)} >> "${remoteSentWordsFile(tabId)}"\n`
+
 // ADR-0063
 const standingLines = (tabId: string, standing: StandingInstructions): string =>
   `mkdir -p "${REMOTE_HOOK_DIR}"\n${Object.entries(standingFiles(standing))
@@ -313,7 +319,7 @@ ${READ_THE_OWNERS_OWN_CODEX_FILES}
 ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.serverKey}${SHELL_WROTE_SUFFIX}"
-${ownerWords}${s.standing ? standingLines(s.tabId, s.standing) : ''}${loginPathToo}
+${ownerWords}${s.sentWords ? sentWordsLines(s.tabId, s.sentWords) : ''}${s.standing ? standingLines(s.tabId, s.standing) : ''}${loginPathToo}
 stopped_for_good() { [ -e "${serversDir(s.instance)}/${STOPPED_FOR_GOOD_PREFIX}${s.serverKey}" ]; }
 stopped_for_good && exit 6
 trap '' HUP
@@ -716,7 +722,10 @@ export class MachineCodexUpstream implements CodexUpstream {
     this.send(JSON.stringify({ method: 'initialized' }))
     await this.signIn()
     const resumed = this.threadId
-      ? await this.ownRequest('thread/resume', { threadId: this.threadId })
+      ? await this.ownRequest('thread/resume', {
+          threadId: this.threadId,
+          config: { features: FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF }
+        })
       : undefined
     if (this.stopping || this.ws !== ws) return
     this.resumeOnceItsFirstTurnStarts = refusedForNoTurnYet(resumed) ? this.threadId : undefined

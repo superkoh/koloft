@@ -7,6 +7,7 @@ import http from 'http'
 import os from 'os'
 import path from 'path'
 import type { Duplex } from 'stream'
+import { stripVTControlCharacters } from 'util'
 import WebSocket, { WebSocketServer } from 'ws'
 import { BROWSER_TAB_ENV } from '@shared/browserTabEnv'
 import { SHORT_TMP_DIR, ownedByThisRun, pidAlive } from '../../../main/leftovers'
@@ -38,6 +39,8 @@ export interface CodexUpstream {
 }
 
 class CodexServerExited extends Error {}
+
+export class CodexRefused extends Error {}
 
 export type CodexUpstreamFactory = (
   frame: (read: ReadFrame) => void,
@@ -518,7 +521,7 @@ class ListeningCodexServer implements CodexUpstream {
     while (port === undefined) {
       if (this.exited) throw new CodexServerExited('Codex app-server exited as it started')
       const said = await fs.readFile(logFile, 'utf8').catch(() => '')
-      const found = LISTENING_LINE.exec(said)
+      const found = LISTENING_LINE.exec(stripVTControlCharacters(said))
       if (found) port = Number(found[1])
       else if (Date.now() > deadline) {
         signal(-pid, 'SIGKILL')
@@ -662,7 +665,7 @@ function settleRequest<K>(pending: Map<K, PendingRequest>, id: K, parse: () => C
   clearTimeout(request.timer)
   if (frame.error) {
     const error = frame.error as { message?: string; code?: number }
-    request.reject(new Error(error.message ?? `Codex RPC error ${error.code ?? ''}`))
+    request.reject(new CodexRefused(error.message ?? `Codex RPC error ${error.code ?? ''}`))
   } else request.resolve(frame.result)
 }
 
@@ -940,6 +943,8 @@ const METHODS_A_SIDE_CONNECTION_MAY_SEND_NEVER_A_TURN = [
   'thread/turns/list',
   'thread/read',
   'thread/loaded/list',
+  // CODEX§17
+  'thread/queue/list',
   'account/read',
   'account/rateLimits/read',
   // CODEX§15

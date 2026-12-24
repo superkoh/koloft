@@ -128,6 +128,16 @@ describe('pullable (D3: the one freshness state ⌘N reacts to)', () => {
     expect(pullable(ws('/a', { freshness: pullableFreshness({ state: 'error' }) }))).toBe(false)
     expect(pullable(ws('/a', { freshness: pullableFreshness({ behind: 0 }) }))).toBe(false)
   })
+
+  it('is false for a workspace on a remote machine while that machine is not connected, true while it is', () => {
+    const onMachine = (connected: boolean): WorkspaceRows =>
+      ws('ssh://box/srv/a', {
+        freshness: pullableFreshness(),
+        remote: { host: 'box', path: '/srv/a', connected }
+      })
+    expect(pullable(onMachine(false))).toBe(false)
+    expect(pullable(onMachine(true))).toBe(true)
+  })
 })
 
 describe('skipPicker (when the picker gets out of the way — forked by mode)', () => {
