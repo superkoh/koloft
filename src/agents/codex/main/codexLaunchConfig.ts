@@ -167,10 +167,15 @@ export const hookOverrides = (hooks: KoloftHook[]): string[] =>
   )
 
 // CODEX§11 CODEX§16
-export function machineTrustedFolderFlags(ownConfig: Record<string, unknown>): string[] {
+export function flagsWithNoPermissionPicked(
+  { approval_policy, sandbox_mode }: Record<string, unknown>,
+  trustedThere: boolean
+): string[] {
+  const approval = approval_policy ?? (trustedThere && 'on-request')
+  const sandbox = sandbox_mode ?? (trustedThere && 'workspace-write')
   return [
-    ...(ownConfig.approval_policy ? [] : ['-a', 'on-request']),
-    ...(ownConfig.sandbox_mode ? [] : ['-s', 'workspace-write'])
+    ...(typeof approval === 'string' ? ['-a', approval] : []),
+    ...(typeof sandbox === 'string' ? ['-s', sandbox] : [])
   ]
 }
 
