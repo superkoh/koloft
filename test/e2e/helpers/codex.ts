@@ -7,6 +7,7 @@ import { newSessionInWith, startSessionIn, terminalText, waitStartupTurnOver, ws
 
 export interface CodexCall {
   pid: number
+  program: string
   argv: string[]
   cwd: string
   effectiveCwd: string
