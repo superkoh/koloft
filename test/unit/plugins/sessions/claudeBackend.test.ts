@@ -49,6 +49,8 @@ import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '../../../../src/core/age
 import { markAttached } from '../../../../src/main/tabIds'
 import { mirrorProjectsRoot } from '../../../../src/agents/claude/main/claudeMirror'
 import { human, said, text } from '../../helpers/sessionTracker'
+import { SessionTracker } from '../../../../src/agents/claude/main/sessionTracker'
+import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
 import { tmuxSessionName } from '../../../../src/main/remote/launch'
 import type { RemoteTab } from '../../../../src/main/host/host'
 import {
@@ -945,6 +947,44 @@ describe('waiting for a Claude Code session to leave its machine before its fold
       await expect(neverAnswered).resolves.toBe('unreachable')
     } finally {
       vi.useRealTimers()
+    }
+  })
+})
+
+describe('ClaudeBackend: the tabs of a workspace on this Mac', () => {
+  it('are named, for that workspace and no other, from the moment their terminal runs, before their launcher reported anything, through their session binding, until their process ends', async () => {
+    const world = makeWorld()
+    try {
+      const tracker = new SessionTracker(new SessionRuntime())
+      const backend = claudeBackendIn(world, recordingPty('unused').pty, {
+        machine: { run: recordingSsh().run },
+        realTracker: tracker,
+        store: {
+          workspaceOf: () => undefined,
+          isListedWorkspace: (folder: string) => folder === world.repo,
+          isMember: () => false,
+          launchStarted: () => {},
+          launchEnded: () => {}
+        } as unknown as ReturnType<ClaudeBackendDeps['store']>
+      })
+      for (const id of ['pty-binds', 'pty-ends'])
+        expect((await backend.create({ kind: 'claude', cwd: world.repo, tabId: id })).ok).toBe(true)
+      expect(tracker.list()).toEqual([])
+      expect(backend.tabsIn(world.repo)).toEqual(['pty-binds', 'pty-ends'])
+      expect(backend.tabsIn(world.home)).toEqual([])
+
+      tracker.track('pty-binds', world.repo)
+      expect(backend.tabsIn(world.repo)).toEqual(['pty-binds', 'pty-ends'])
+      tracker.bindSession('pty-binds', '', sessionId, world.repo)
+      expect(backend.tabsIn(world.repo)).toEqual(['pty-binds', 'pty-ends'])
+
+      backend.tabExited({ tabId: 'pty-ends', crashed: false } as Parameters<
+        typeof backend.tabExited
+      >[0])
+      expect(backend.tabsIn(world.repo)).toEqual(['pty-binds'])
+      tracker.untrack('pty-binds')
+    } finally {
+      await world.gone()
     }
   })
 })

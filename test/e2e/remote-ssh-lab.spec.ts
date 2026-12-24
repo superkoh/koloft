@@ -105,12 +105,15 @@ import {
   PLAYWRIGHT_MCP_THE_OWNER_ADDED,
   dockerAvailable,
   FAKE_RESPONSES_PORT,
+  fakeClaudeOnTheNoNodeMachineNeedsNoNodeAsTheRealOne,
   installCurlOnTarget,
   installCurlThatNeverAnswersOnTarget,
   installFakeCodexOnTarget,
   installLabSsh,
   startFakeResponsesOnTarget,
   LAB_PASSWORD,
+  leaveTheNoNodeMachineBare,
+  letKuserInstallWithNoPassword,
   loginsAccepted,
   outsideTheSandbox,
   remoteKeyFor,
@@ -121,6 +124,7 @@ import {
   startSshLab,
   stopMachine,
   stopSshLab,
+  takePackagesAway,
   transcriptOnTarget,
   useRealClaudeOnTheMachine,
   useRealClaudeWithPlaywrightMcpAndAFakeModelOnTheMachine,
@@ -177,6 +181,7 @@ const REMOVAL_STILL_RUNNING_ON_THE_MACHINE_MS = 20_000
 const A_ROW_LEAVING_ITS_WORKTREE_GOES_WITHIN_MS = 8000
 const A_TAB_EXIT_AND_A_SYNC_ROUND_SETTLE_MS = 6000
 const A_FIRST_NODE_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS = 240_000
+const NO_RSYNC_AND_WHAT_TO_DO = /This machine has no rsync; start a session there to install it/
 const A_CLOSED_RUN_LEAVES_THE_MACHINE_AND_IS_TIDIED_MS = 90_000
 const COMMIT_THE_PROJECT_THEN_PUBLISH_TWO_MORE_TO_ITS_ORIGIN = [
   'set -e',
@@ -340,6 +345,19 @@ async function newClaudeTabOn(page: Page, alias: LabAlias): Promise<string> {
     })
     .not.toBe('')
   return tabId
+}
+
+async function startsWithin(page: Page, tabId: string, timeout: number): Promise<void> {
+  const row = page.locator(`.ws-tab[data-tab-id="${tabId}"]`)
+  await expect
+    .poll(
+      async () =>
+        /\bst-waiting\b/.test(((await row.count()) && (await row.getAttribute('class'))) || '')
+          ? 'started'
+          : await terminalText(page, tabId),
+      { timeout }
+    )
+    .toBe('started')
 }
 
 async function refusedSessionNewOnKtKey(
@@ -2205,6 +2223,97 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     )
   })
 
+  test('E-SSH-70: a machine with no tmux, rsync, git, curl, wget, ps, node or python3, where sudo asks for no password: before any session its dot is on and says it has no rsync and what to do; the first Claude Code session installs what it needs by itself and starts, and the dot has nothing left to say; koloft instructions add run there keeps its question open at the Mac until the owner agrees, and one whose command is stopped closes (downloads node and gh)', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true })
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        const there = (what: string): string => runOnTarget(lab, 'kuser', what, lab.noNode)
+        expect(there('command -v tmux rsync git curl wget ps node python3; true').trim()).toBe('')
+        await addMachine(page, 'kt-nonode', 'kuser')
+        await expect(dot(page, 'kt-nonode')).toHaveClass(/\bon\b/, {
+          timeout: BACKGROUND_CONNECT_MS
+        })
+        await expect(dot(page, 'kt-nonode')).toHaveAttribute('title', NO_RSYNC_AND_WHAT_TO_DO, {
+          timeout: BACKGROUND_CONNECT_MS
+        })
+
+        const tabId = await newClaudeTabOn(page, 'kt-nonode')
+        await startsWithin(page, tabId, A_FIRST_NODE_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS)
+        expect(
+          there('ls /usr/bin/tmux /usr/bin/rsync .koloft/node/bin/node .local/bin/gh').split('\n')
+        ).toHaveLength(5)
+        await expect(dot(page, 'kt-nonode')).toHaveAttribute('title', 'connected', {
+          timeout: BACKGROUND_CONNECT_MS
+        })
+
+        expect(there('command -v ps; true').trim()).toBe('')
+        const ask = page.getByRole('dialog', { name: 'Change the instructions?' })
+        const proposes = async (line: string): Promise<void> => {
+          await runIn(page, centerTerm(page), `/koloft instructions add -- ${line}`)
+          await expect(ask).toBeVisible({
+            timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
+          })
+          await page.waitForTimeout(KOLOFT_SEES_THE_WAITING_COMMAND_RUN_ON_THE_MACHINE_MS)
+          await expect(ask).toBeVisible()
+        }
+        await proposes('Answer in one line.')
+        await ask.locator('.btn-primary').click()
+        await expect(centerTerm(page)).toContainText('koloft exit=0', {
+          timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
+        })
+        await expect(ask).toHaveCount(0)
+
+        await proposes('stopped there')
+        there("pkill -f '[k]oloft instructions add -- stopped there'")
+        await expect(ask).toHaveCount(0, { timeout: A_STOPPED_COMMAND_CLOSES_ITS_ASK_MS })
+      },
+      (lab) => {
+        letKuserInstallWithNoPassword(lab, lab.noNode)
+        leaveTheNoNodeMachineBare(lab)
+      },
+      { noNode: true }
+    )
+  })
+
+  test('E-SSH-71: on such a bare machine with no sudo at all, a Claude Code session’s tab says once that tmux and rsync are missing and there is no sudo, with no word of a password and nothing downloaded, gives one command, and ends saying it stopped; that command run there as root is all a new session needs to start', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true })
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        const there = (what: string): string => runOnTarget(lab, 'kuser', what, lab.noNode)
+        await addMachine(page, 'kt-nonode', 'kuser')
+        await expect(dot(page, 'kt-nonode')).toHaveClass(/\bon\b/, {
+          timeout: BACKGROUND_CONNECT_MS
+        })
+        const stopped = await newClaudeTabOn(page, 'kt-nonode')
+        await expect
+          .poll(() => terminalText(page, stopped), { timeout: 90_000 })
+          .toContain('stopped with exit code 4')
+        const said = await terminalText(page, stopped)
+        const saidWithNoLineEnds = said.replace(/\n/g, '')
+        expect(saidWithNoLineEnds.match(/missing/g)).toHaveLength(1)
+        expect(saidWithNoLineEnds).toMatch(/tmux and rsync are missing.*no sudo/)
+        expect(saidWithNoLineEnds).not.toMatch(/password/i)
+        expect(there('ls -d .koloft/node* .local/bin/gh 2>/dev/null; true').trim()).toBe('')
+
+        const commands = said.split('\n').filter((line) => /^ {2}\S/.test(line))
+        expect(commands).toHaveLength(1)
+        runOnTargetAsRoot(lab, commands[0], lab.noNode)
+        await startsWithin(page, await newClaudeTabOn(page, 'kt-nonode'), 90_000)
+      },
+      (lab) => {
+        leaveTheNoNodeMachineBare(lab)
+        fakeClaudeOnTheNoNodeMachineNeedsNoNodeAsTheRealOne(lab)
+      },
+      { noNode: true }
+    )
+  })
+
   test('E-SSH-10: ✎ comment on a remote Changes hunk reaches a REAL claude on the machine through ssh and tmux as one paste that waits in its input box, and the next Enter sends path, diff fence and hunk as a paste and the two-line note as typed words in one message, which the model obeys (opt-in, spends real money)', async ({
     env
   }) => {
@@ -2731,6 +2840,31 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       (lab) => {
         installFakeCodexOnTarget(lab)
         installCurlOnTarget(lab)
+      }
+    )
+  })
+
+  test('E-SSH-72: a Codex session on a machine without rsync, where sudo asks for no password, gets rsync installed there, so koloft run by Codex there is answered (downloads gh)', async ({
+    env
+  }) => {
+    installCodexSignedInForTheLab(env)
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        expect(runOnTarget(lab, 'kuser', 'command -v rsync || echo none').trim()).toBe('none')
+        const tabId = await codexTabOnKtKey(page)
+        await ranInCodexTabAndExitedZero(
+          page,
+          tabId,
+          '/koloft help',
+          /koloft exit=(\d+)[\s\S]*Codex done/,
+          KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
+        )
+      },
+      (lab) => {
+        installFakeCodexOnTarget(lab)
+        letKuserInstallWithNoPassword(lab)
+        takePackagesAway(lab, ['rsync'])
       }
     )
   })

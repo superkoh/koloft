@@ -38,6 +38,7 @@ export function stubBackend(
     takeBack: async () => {},
     hasTab: () => false,
     workspaceOfTab: () => undefined,
+    tabsIn: () => [],
     aliveTabFor: () => undefined,
     runningBindings: () => new Map<string, string>(),
     stop: () => {},
