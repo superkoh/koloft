@@ -212,6 +212,7 @@ export interface KoloftSessions {
   sessionRebound(prevId: string, nextId: string, source: string): void
   messaged(tabId: string, fromSessionId: string): void
   sentItself(toTabId: string, fromSessionId: string): void
+  mayNotHaveArrived(tabId: string, message: string, why: string): void
   ptysChanged(): void
   relocated(moved: { tabId: string; dir: string; backendId: BackendId }): void
   toolDone(tabId: string, call: ToolCall): void

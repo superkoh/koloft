@@ -1084,6 +1084,14 @@ export function sessionSays(from: SessionInfo, text: string): string {
   return `${SESSION_SAYS_OPENING}${from.title}", id ${idToReach(from)}:) ${text}`
 }
 
+function idOfTheSessionThatSays(message: string): string | undefined {
+  return message.startsWith(SESSION_SAYS_OPENING)
+    ? /", id ([\w-]+):\) /.exec(message)?.[1]
+    : undefined
+}
+
+const MESSAGE_SHOWN_BACK_TO_ITS_SENDER_CHARS = 300
+
 type OwnerWordsHolder = Pick<SessionInfo, 'sessionId' | 'backendId'> & { tabId?: string }
 
 function opensAsSomeoneElse(text: string): boolean {
@@ -1154,6 +1162,7 @@ export function sessionVerb(
   stopWaiting(tabId: string): void
   tabClosed(tabId: string): void
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
+  mayNotHaveArrived(tabId: string, message: string, why: string): void
   startFromInbox(
     spec: StartSessionRequest,
     permission: 'bypass' | 'default'
@@ -1538,6 +1547,19 @@ export function sessionVerb(
       d.undelivered(tabId, to, errorText(error))
       return false
     }
+  }
+
+  const mayNotHaveArrived = (tabId: string, message: string, why: string): void => {
+    const receiver = d.allSessions().find((s) => s.tabId === tabId)
+    if (!receiver) return
+    const senderId = idOfTheSessionThatSays(message)
+    const sender = d.allSessions().find((s) => s.alive && idToReach(s) === senderId)
+    if (!sender) return d.undelivered(tabId, openTarget(receiver), why)
+    const start = message.slice(0, MESSAGE_SHOWN_BACK_TO_ITS_SENDER_CHARS)
+    void tellFromKoloft(
+      sender.tabId,
+      `${receiver.title} was stopped before it read a message you sent it, and Koloft could not hand it over again: ${why} It may not have arrived, so ask ${receiver.title} before you send it again. The message started: ${start}`
+    )
   }
 
   const commandFrom = (caller: AgentCaller, text: string, into?: Target): Promise<string> => {
@@ -2008,6 +2030,7 @@ export function sessionVerb(
       reportsToStarters.forget(tabId)
     },
     tellFromKoloft,
+    mayNotHaveArrived,
     startFromInbox
   }
 }

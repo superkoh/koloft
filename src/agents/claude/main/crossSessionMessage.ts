@@ -12,9 +12,33 @@ const MS_UNTIL_A_SENDER_MAY_SEND_ONE_MORE = 2000
 
 // CC§13
 export function crossSessionLine(mode: ModeClass, body: string, id: string): string {
-  const content = `<cross-session-message from-mode="${mode}">\n${body}\n(Koloft message ${id})\n${CLOSING_TAG}`
+  return messageLine(
+    `<cross-session-message from-mode="${mode}">\n${body}\n(Koloft message ${id})\n${CLOSING_TAG}`
+  )
+}
+
+export function messageLine(content: string): string {
   return JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n'
 }
+
+export interface KoloftMessage {
+  id: string
+  said: string
+  content: string
+}
+
+const KOLOFTS_ENVELOPE = new RegExp(
+  `^<cross-session-message from-mode="[a-z]+">\\n([\\s\\S]*)\\n\\(Koloft message ([A-Za-z0-9-]+)\\)\\n${CLOSING_TAG}$`
+)
+
+export function koloftMessageIn(content: string): KoloftMessage | undefined {
+  const [, said, id] = KOLOFTS_ENVELOPE.exec(content) ?? []
+  return id === undefined ? undefined : { id, said: said!, content }
+}
+
+// ADR-0028
+export const KOLOFTS_OWN_ID_PREFIX = 'koloft-'
+export const PASSED_ON_ID_PREFIX = 'passed-on-'
 
 // CC§11 CC§13
 export function writeLine(socketPath: string, line: string): Promise<void> {

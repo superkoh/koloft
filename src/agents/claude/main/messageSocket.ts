@@ -1,7 +1,12 @@
 import type { SessionInfo } from '@shared/types'
 import type { SentNote, SessionMessages } from '@core/agent/sessionBackends'
 import { writeToMachineSocket } from '../../../main/remote/ssh'
-import { MESSAGE_SOCKET_SHOWS_WITHIN_MS, crossSessionLine } from './crossSessionMessage'
+import {
+  KOLOFTS_OWN_ID_PREFIX,
+  MESSAGE_SOCKET_SHOWS_WITHIN_MS,
+  PASSED_ON_ID_PREFIX,
+  crossSessionLine
+} from './crossSessionMessage'
 
 export interface MessageSocketDeps {
   readonly tracker: { remoteOf(tabId: string): { host: string } | undefined }
@@ -65,8 +70,9 @@ export function claudeMessages(d: ClaudeMessageDeps): SessionMessages {
   return {
     send: async (tabId, m) => {
       const handedOver = 'handedOverAs' in m
-      const id = handedOver ? m.handedOverAs : `koloft-${m.sentBy}-${++lined}`
       // ADR-0028
+      const prefix = m.koloftWroteTheOpening ? KOLOFTS_OWN_ID_PREFIX : PASSED_ON_ID_PREFIX
+      const id = handedOver ? m.handedOverAs : `${prefix}${m.sentBy}-${++lined}`
       if (m.koloftWroteTheOpening) await d.noteKoloftSent(tabId, { id })
       await sendPeerLine(
         tabId,

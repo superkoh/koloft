@@ -228,7 +228,8 @@ export const start: StartAgent = (koloft) => {
           liveClaudeRegistryOn: liveRegistryOn,
           whenMessagingSocket,
           whenMessagingSocketOnMachine,
-          noteKoloftSent: k.noteKoloftSent
+          noteKoloftSent: k.noteKoloftSent,
+          mayNotHaveArrived: k.mayNotHaveArrived
         }
       })
       backend = built

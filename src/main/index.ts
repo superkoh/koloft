@@ -3310,6 +3310,8 @@ app.whenReady().then(() => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
+    mayNotHaveArrived: (tabId, message, why) =>
+      sessionCommand.mayNotHaveArrived(tabId, message, why),
     ptysChanged: () => writeRelayEnv(ptyTabIds()),
     relocated: (moved) => pushToSessions.relocated(moved),
     toolDone: (tabId, call) => {

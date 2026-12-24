@@ -51,6 +51,13 @@ import {
   type ClaudeMessageDeps,
   type MessageSocketDeps
 } from './messageSocket'
+import { MESSAGE_SOCKET_SHOWS_WITHIN_MS } from './crossSessionMessage'
+import {
+  MessagesThatWaited,
+  recordsHere,
+  recordsOnMachine,
+  type MessagesThatWaitedDeps
+} from './unreadMessages'
 import {
   A_FOLDER_BEING_PREPARED,
   A_NAME_WITH_A_RECOVERY_RECORD,
@@ -121,6 +128,8 @@ import {
 import { publicClaudeSession } from './publicClaudeSession'
 import { forgetClaudeProbe, probeClaude } from './claudeProbe'
 import {
+  heldByOneClaudeOnMachineSince,
+  heldByOneClaudeSince,
   OLD_CLAUDE_GOES_WITHIN_MS,
   claudePeerNames,
   claudePidsHolding,
@@ -223,7 +232,9 @@ export interface ClaudeBackendDeps {
   sentItself(toTabId: string, fromSessionId: string): void
   error(message: string): void
   liveRegistryOn(host: string): Promise<string>
-  messages: Omit<MessageSocketDeps, 'tracker'> & Pick<ClaudeMessageDeps, 'noteKoloftSent'>
+  messages: Omit<MessageSocketDeps, 'tracker'> &
+    Pick<ClaudeMessageDeps, 'noteKoloftSent'> &
+    Pick<MessagesThatWaitedDeps, 'mayNotHaveArrived'>
   workspaceInstructions?(workspace: string): Promise<string[]>
   keptPickOf(sessionId: string | undefined): OwnPick | undefined
   showsDialogsClosing(tabId: string): boolean
@@ -404,10 +415,39 @@ export class ClaudeBackend implements SessionBackend {
   private heldBeforeStartup = new Map<string, string>()
   private readonly launchedInWorkspace = new Map<string, string>()
   private messages?: SessionMessages
+  private readonly waited: MessagesThatWaited
 
   private asks: ClaudeAsks
 
   constructor(private d: ClaudeBackendDeps) {
+    const listingOn = (host: string): Promise<string> => d.messages.liveClaudeRegistryOn(host)
+    this.waited = new MessagesThatWaited({
+      sessionIdOf: (tabId) => this.sessionIdOf(tabId),
+      whenItTakesMessages: async (tabId, sessionId) => {
+        const host = d.tracker.remoteOf(tabId)?.host
+        const ms = MESSAGE_SOCKET_SHOWS_WITHIN_MS
+        return !!(host
+          ? await d.messages.whenMessagingSocketOnMachine(sessionId, ms, () => listingOn(host))
+          : await d.messages.whenMessagingSocket(sessionId, ms))
+      },
+      heldByOneClaudeSince: async (tabId, sessionId) => {
+        const host = d.tracker.remoteOf(tabId)?.host
+        return host
+          ? heldByOneClaudeOnMachineSince(await listingOn(host), sessionId)
+          : heldByOneClaudeSince(sessionId)
+      },
+      records: (tabId, sessionId) => {
+        const host = d.tracker.remoteOf(tabId)?.host
+        return host ? recordsOnMachine(d.hosts.machine(host), sessionId) : recordsHere(sessionId)
+      },
+      noteKoloftSent: (tabId, note) => d.messages.noteKoloftSent(tabId, note),
+      sendLine: (tabId, line) => this.sendPeerLine(tabId, line, MESSAGE_SOCKET_SHOWS_WITHIN_MS),
+      mayNotHaveArrived: (tabId, message, why) => d.messages.mayNotHaveArrived(tabId, message, why),
+      couldNotLook: (tabId, why) =>
+        d.error(
+          `Koloft could not look for messages ${this.titleOf(tabId) ?? 'a session'} had not read when it stopped: ${why}`
+        )
+    })
     this.asks = new ClaudeAsks({
       regDir: () => this.hookRegDir,
       permissionClass: (tabId) => this.permissionClass(tabId),
@@ -488,10 +528,16 @@ export class ClaudeBackend implements SessionBackend {
 
   private messagesNow(): SessionMessages {
     return (this.messages ??= claudeMessages({
-      sendPeerLine: messageSocket({ ...this.d.messages, tracker: this.d.tracker }),
+      sendPeerLine: async (tabId, line, ms) => {
+        await this.waited.goFirst(tabId)
+        await this.sendPeerLine(tabId, line, ms)
+      },
       noteKoloftSent: (tabId, note) => this.d.messages.noteKoloftSent(tabId, note)
     }))
   }
+
+  private readonly sendPeerLine = (tabId: string, line: string, ms: number): Promise<void> =>
+    messageSocket({ ...this.d.messages, tracker: this.d.tracker })(tabId, line, ms)
 
   send(tabId: string, m: MessageToSend): Promise<SendOutcome> {
     return this.messagesNow().send(tabId, m)
@@ -996,6 +1042,7 @@ export class ClaudeBackend implements SessionBackend {
     this.launchedIn.delete(tabId)
     this.shimRegistrationOf.delete(tabId)
     this.heldBeforeStartup.delete(tabId)
+    this.waited.forget(tabId)
     const remote = this.d.tracker.remoteOf(tabId)
     const sid = this.sessionIdOf(tabId)
     const title = this.titleOf(tabId)
@@ -1599,6 +1646,10 @@ export class ClaudeBackend implements SessionBackend {
       }
     }
     if (nextId) store?.onSessionBound(nextId)
+    if (nextId && obj.source === 'resume') {
+      this.waited.resumedIn(obj.tabId, nextId)
+      void this.waited.goFirst(obj.tabId)
+    }
     if (nextId)
       this.emit(obj.tabId, {
         type: 'bound',
@@ -1885,6 +1936,8 @@ export class ClaudeBackend implements SessionBackend {
     // ADR-0028
     if (spec.permission === 'bypass' || machine?.skipsPermissionChecks)
       this.launchedBypassing.add(handle.id)
+    if (spec.resumeSessionId && !machine?.attachTo)
+      this.waited.resumedIn(handle.id, spec.resumeSessionId)
     if (machine) {
       this.forgetHookReports(machine.hookMirror, handle.id)
       tracker.track(handle.id, machine.cwd, machine.tracking)

@@ -83,6 +83,7 @@ export interface TranscriptRecord {
     identity?: { modelId?: string }
   }
   content?: string
+  operation?: string
   summary?: string
   aiTitle?: string
   customTitle?: string

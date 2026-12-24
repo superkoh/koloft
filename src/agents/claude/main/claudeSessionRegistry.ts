@@ -30,6 +30,8 @@ interface RegistryEntry {
   name?: string
   messagingSocketPath?: string
   status?: string
+  startedAt?: unknown
+  sessionSince?: unknown
 }
 
 // CC§11
@@ -51,6 +53,8 @@ function readRegistry(dir: string): Map<string, RegistryEntry[]> {
       name?: unknown
       messagingSocketPath?: unknown
       status?: unknown
+      startedAt?: unknown
+      sessionSince?: unknown
     }
     try {
       entry = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))
@@ -69,7 +73,9 @@ function readRegistry(dir: string): Map<string, RegistryEntry[]> {
         typeof entry.messagingSocketPath === 'string' && entry.messagingSocketPath
           ? entry.messagingSocketPath
           : undefined,
-      status: typeof entry.status === 'string' ? entry.status : undefined
+      status: typeof entry.status === 'string' ? entry.status : undefined,
+      startedAt: entry.startedAt,
+      sessionSince: entry.sessionSince
     })
     bySession.set(entry.sessionId, entries)
   }
@@ -146,6 +152,27 @@ export async function messagingSocketOf(
 }
 
 // CC§11
+function theOnlyOneTookOverAt(
+  live: { startedAt?: unknown; sessionSince?: unknown }[]
+): number | null {
+  const [only, another] = live
+  if (!only || another) return null
+  const at = only.sessionSince ?? only.startedAt
+  return typeof at === 'number' ? at : null
+}
+
+export async function heldByOneClaudeSince(
+  sessionId: string,
+  dir = REGISTRY_DIR,
+  startOf = processStartUtc
+): Promise<number | null> {
+  const live: RegistryEntry[] = []
+  for (const entry of readRegistry(dir).get(sessionId) ?? [])
+    if (await liveEntry([entry], startOf)) live.push(entry)
+  return theOnlyOneTookOverAt(live)
+}
+
+// CC§11
 function panelFromStatus(status: string | undefined): boolean | undefined {
   return status === undefined ? undefined : status === 'waiting'
 }
@@ -214,6 +241,8 @@ interface EntryOnMachine {
   tmux?: unknown
   messagingSocketPath?: unknown
   status?: unknown
+  startedAt?: unknown
+  sessionSince?: unknown
 }
 
 // CC§11
@@ -261,6 +290,10 @@ export function claudeShowsAPanelOnMachine(
       .map((entry) => entry.status)
       .find((status): status is string => typeof status === 'string')
   )
+}
+
+export function heldByOneClaudeOnMachineSince(listing: string, sessionId: string): number | null {
+  return theOnlyOneTookOverAt(liveEntriesOnMachine(listing, sessionId))
 }
 
 const REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS = 1000
