@@ -3,7 +3,7 @@ import { hostOf, isRemoteKey } from '@shared/remoteKey'
 import { runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import type { SessionBackend } from '@core/agent/sessionBackends'
 import type { AgentAsks } from '@core/agent/ask'
-import type { HistoryEntry, StoredRun, StoredSessions } from './storedSessions'
+import { hostOfKey, type HistoryEntry, type StoredRun, type StoredSessions } from './storedSessions'
 import { planResume, ResumeRefused, type ResumeProbes } from '../../../main/resumePlan'
 import { errorText } from '@core/errorText'
 import { rowsKeptInMemory } from './rowsKeptInMemory'
@@ -25,6 +25,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     | 'showsAPanel'
     | 'queueDrained'
     | 'stopBackground'
+    | 'takeBack'
   > &
     AgentAsks,
   leftBehind: (sessionId: string) => boolean,
@@ -52,7 +53,15 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
       }
     },
     resumePlan: async (key): Promise<ResumePlan> => {
+      const cwd = await sessions.cwdOfTheTabHolding(key)
+      if (cwd !== undefined) return { action: 'direct', cwd }
       if (await own.runningElsewhere(key)) return { action: 'unavailable', reason: 'running' }
+      if (!sessions.findRow(key)) {
+        const host = hostOfKey(key)
+        if (!host) await sessions.refreshHistory()
+        else if (!(await sessions.relistMachine(host)))
+          return { action: 'unavailable', reason: 'unreachable' }
+      }
       const row = sessions.findRow(key)
       const onMachine = !!row && isRemoteKey(row.cwd)
       const probes = onMachine ? machineProbes?.(row.cwd) : resumeProbes
@@ -73,11 +82,12 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     occupantOf: (dir) => sessions.occupantOf(dir),
     workStillRunning: async (tabId) => {
       const sessionId = sessions.sessionIdOf(tabId)
-      return !!sessionId && leftBehind(sessionId)
+      return sessions.worksUnseen(tabId) || (!!sessionId && leftBehind(sessionId))
     },
     tabExited: ({ tabId, exitCode, signal }) => sessions.stop(tabId, signal ? -1 : exitCode),
-    quitWaitsForIt: () => sessions.hasProcesses(),
-    endBeforeQuit: () => sessions.stopAll(),
+    leftSomeRunningWithNoTab: () => sessions.leftSomeRunningWithNoTab(),
+    quitWaitsForIt: (endsToo) => sessions.hasProcesses(endsToo),
+    endBeforeQuit: (endsToo) => sessions.stopAll(endsToo),
     flushSync: () => sessions.store.flushSync(),
     beforeWorkspaceRemoved: async (workspace) => {
       const tabs = new Set(

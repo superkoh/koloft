@@ -103,6 +103,19 @@ describe('Codex open shim', () => {
     const { realArgs } = runShim(['page.html'])
     expect(realArgs).toEqual(['page.html'])
   })
+
+  // ADR-0062
+  it('while Koloft is away and the tab goes on, passes everything to the real open, and asks Koloft again once the next one is there', () => {
+    const pidFile = path.join(base, 'the-koloft-there-is')
+    shim = writeOpenShim(path.join(base, 'codex-open'), randomUUID(), undefined, undefined, pidFile)
+    const gone = spawnSync('/usr/bin/true').pid
+    for (const left of [undefined, gone]) {
+      if (left) fs.writeFileSync(pidFile, String(left))
+      expect(runShim(['page.html'])).toEqual({ stdout: '', drops: [], realArgs: ['page.html'] })
+    }
+    fs.writeFileSync(pidFile, String(process.pid))
+    expect(runShim(['page.html'])).toMatchObject({ drops: [{ cwd }], realArgs: null })
+  })
 })
 
 describe('Codex open shim dotfile folder', () => {
@@ -262,15 +275,22 @@ describe('Codex open shim dotfile folder', () => {
     }
   })
 
-  it('gives back the ZDOTDIR the outer Koloft itself was started with when its tab passes on its own folder', () => {
+  it("gives back the user's own ZDOTDIR and BASH_ENV, letter for letter, when an outer Koloft's tab passes on its own files", () => {
     const users = path.join(base, "it's zsh")
-    const outer = writeOpenShim(path.join(base, 'outer-own'), ownedByThisRun(randomUUID()), users)
-    try {
-      const env: NodeJS.ProcessEnv = { ZDOTDIR: outer.zdotDir }
-      forgetAnOuterKoloftsShell(env)
-      expect(env).toStrictEqual({ ZDOTDIR: users })
-    } finally {
-      removeOpenShim(outer)
+    for (const own of [path.join(base, "it's my env"), '$HOME/own-env', '~/own-env']) {
+      const outer = writeOpenShim(
+        path.join(base, 'outer-own'),
+        ownedByThisRun(randomUUID()),
+        users,
+        own
+      )
+      try {
+        const env: NodeJS.ProcessEnv = { ZDOTDIR: outer.zdotDir, BASH_ENV: outer.bashEnv }
+        forgetAnOuterKoloftsShell(env)
+        expect(env).toStrictEqual({ ZDOTDIR: users, BASH_ENV: own })
+      } finally {
+        removeOpenShim(outer)
+      }
     }
   })
 
@@ -315,19 +335,42 @@ describe('Codex open shim dotfile folder', () => {
 })
 
 describe('Codex open shim BASH_ENV file', () => {
-  function bash(flag: '-lc' | '-c', home: string): string[] {
-    const res = spawnSync(
+  function runBash(flag: '-lc' | '-c', home: string, bashEnv: string) {
+    return spawnSync(
       '/bin/bash',
-      [flag, 'command -v open; printf "%s\\n" "$PATH" "rc=$FROM_BASHRC"'],
+      [flag, 'command -v open; printf "%s\\n" "$PATH" "rc=$FROM_BASHRC" "own=$FROM_OWN_FILE"'],
       {
-        env: { HOME: home, PATH: '/usr/bin:/bin', BASH_ENV: shim.bashEnv },
+        env: { HOME: home, PATH: '/usr/bin:/bin', BASH_ENV: bashEnv },
         // PLATFORM§2
         stdio: ['ignore', 'pipe', 'pipe'],
         encoding: 'utf8'
       }
     )
-    return res.stdout.trim().split('\n')
   }
+
+  function bash(flag: '-lc' | '-c', home: string): string[] {
+    return runBash(flag, home, shim.bashEnv).stdout.trim().split('\n')
+  }
+
+  function bashWithOwnBashEnv(flag: '-lc' | '-c', home: string, own: string) {
+    const run = writeOpenShim(path.join(base, 'own-bash-env'), randomUUID(), undefined, own)
+    try {
+      const { stdout, stderr } = runBash(flag, home, run.bashEnv)
+      const [openPath, , rc, fromOwnFile] = stdout.trim().split('\n')
+      return { shimIsFirst: openPath === path.join(run.shimDir, 'open'), rc, fromOwnFile, stderr }
+    } finally {
+      removeOpenShim(run)
+    }
+  }
+
+  function homeWithBashrc(name: string): string {
+    const home = path.join(base, name)
+    fs.mkdirSync(home)
+    fs.writeFileSync(path.join(home, '.bashrc'), 'export FROM_BASHRC=1\n')
+    return home
+  }
+
+  const OWN_FILE = 'export FROM_OWN_FILE=1\nexport PATH="/usr/bin:/bin"\n'
 
   it("puts the shim first in a bash login shell after the user's profile and ~/.bashrc have run, since Codex skips ~/.bashrc once BASH_ENV is set, and loads ~/.bashrc in no other bash", () => {
     const home = path.join(base, 'home-bash')
@@ -347,5 +390,55 @@ describe('Codex open shim BASH_ENV file', () => {
     const [nonLoginOpen, , nonLoginRc] = bash('-c', home)
     expect(nonLoginOpen).toBe(path.join(shim.shimDir, 'open'))
     expect(nonLoginRc).toBe('rc=')
+  })
+
+  it("runs the user's own BASH_ENV file in login and non-login bash and still puts the shim first when that file rebuilds PATH, and leaves ~/.bashrc to them as Codex does", () => {
+    const home = homeWithBashrc('home-own-bash-env')
+    const own = path.join(home, "it's my env")
+    fs.writeFileSync(own, OWN_FILE)
+    for (const flag of ['-lc', '-c'] as const)
+      expect(bashWithOwnBashEnv(flag, home, own), flag).toEqual({
+        shimIsFirst: true,
+        rc: 'rc=',
+        fromOwnFile: 'own=1',
+        stderr: ''
+      })
+  })
+
+  it("runs the user's own BASH_ENV file however they wrote its path, as bash does: with $HOME, ~, ~name or ~+ left to fill in, with a double quote, escaped or not, or with a backslash at the end", () => {
+    const home = homeWithBashrc('home-unexpanded-bash-env')
+    const file = path.join(home, 'own-env')
+    for (const name of ['own-env', 'own"env', 'own-env\\'])
+      fs.writeFileSync(path.join(home, name), OWN_FILE)
+    const { username, homedir } = os.userInfo()
+    const ways = [
+      '$HOME/own-env',
+      '~/own-env',
+      `~${username}/${path.relative(fs.realpathSync(homedir), file)}`,
+      `~+/${path.relative(process.cwd(), file)}`,
+      `${home}/own"env`,
+      `${home}/own\\"env`,
+      `${home}/own-env\\`
+    ]
+    for (const own of ways) {
+      expect(runBash('-lc', home, own).stdout, `bash itself: ${own}`).toContain('own=1')
+      expect(bashWithOwnBashEnv('-lc', home, own), own).toEqual({
+        shimIsFirst: true,
+        rc: 'rc=',
+        fromOwnFile: 'own=1',
+        stderr: ''
+      })
+    }
+  })
+
+  it("puts the shim first without a word of error when the user's own BASH_ENV names a file that is not there", () => {
+    const home = homeWithBashrc('home-missing-bash-env')
+    for (const flag of ['-lc', '-c'] as const)
+      expect(bashWithOwnBashEnv(flag, home, path.join(home, 'gone')), flag).toEqual({
+        shimIsFirst: true,
+        rc: 'rc=',
+        fromOwnFile: 'own=',
+        stderr: ''
+      })
   })
 })

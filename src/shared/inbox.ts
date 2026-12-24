@@ -112,10 +112,22 @@ export type InboxCardInput = Partial<Omit<InboxCardBody, 'title' | 'level'>> & {
 export type ChoiceAnswer = Record<string, string[] | { own: string }>
 export type InboxAnswers = Record<string, ChoiceAnswer | string>
 
+export interface InboxPlace {
+  workspace: string
+  name: string
+  tick?: Omit<InboxOption, 'id'>
+}
+
+export interface PickedPlace {
+  workspace: string
+  ticked: boolean
+}
+
 export interface InboxPress {
   action: string
   answers: InboxAnswers
   try: number
+  picked?: PickedPlace
 }
 
 export interface InboxNote {
@@ -156,6 +168,7 @@ export interface InboxCard extends InboxCardBody {
   press: InboxPress | null
   note: InboxNote | null
   lastPress: InboxPress | null
+  askingWhere?: InboxPlace[]
 }
 
 export interface InboxSnapshot {
@@ -430,6 +443,10 @@ export function visibleActions(card: InboxCard): InboxAction[] {
   return card.state === 'closed' ? [] : card.actions
 }
 
+function picksOf(q: InboxQuestion, picked: string[]): InboxOption[] {
+  return q.options.filter((o) => picked.includes(o.id))
+}
+
 export function answersComplete(
   card: InboxCard,
   action: InboxAction,
@@ -446,8 +463,8 @@ export function answersComplete(
     if (!given || typeof given === 'string') return false
     for (const q of block.questions) {
       const a = given[q.id]
-      if (!a || (Array.isArray(a) && !a.length) || (!Array.isArray(a) && !a.own.trim()))
-        return false
+      if (!a) return false
+      if (Array.isArray(a) ? !picksOf(q, a).length : !a.own.trim()) return false
     }
   }
   return true
@@ -475,7 +492,9 @@ function answerText(card: InboxCard, id: string, answers: InboxAnswers): string 
       const v = a[q.id]
       if (!v) return `${q.text} (no answer)`
       if (!Array.isArray(v)) return `${q.text} «${v.own}»`
-      return `${q.text} «${v.map((o) => q.options.find((x) => x.id === o)?.label ?? o).join(', ')}»`
+      return `${q.text} «${picksOf(q, v)
+        .map((o) => o.label)
+        .join(', ')}»`
     })
     .join('; ')
 }

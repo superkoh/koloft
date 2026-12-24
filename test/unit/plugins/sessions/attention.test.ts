@@ -188,6 +188,284 @@ describe('attention — a finished turn or an unexpected exit is news until the 
   })
 })
 
+// CODEX§21
+describe('attention — a conversation that works on with no tab on it', () => {
+  const left = { sessionId: 'sid-left', title: 'Fix login' }
+
+  it('counts as asking the owner, with a notification, until its ask is answered, and its ended turn is news, with why when it failed; an interrupted one raises nothing', () => {
+    const { t, changes } = makeTracker()
+    const saidOf = (since: number) => changes.slice(since).flatMap((c) => c.event?.kind ?? [])
+    t.unseenTurn('working', left)
+    expect(changes.map((c) => c.event)).not.toContainEqual(expect.anything())
+    t.unseenTurn('approval', { ...left, asked: 'Wants to run: npm test' })
+    expect(sessionsAskingTheOwner(t.list())).toEqual([
+      expect.objectContaining({ ...left, kind: 'approval', asked: 'Wants to run: npm test' })
+    ])
+    expect(saidOf(0)).toEqual(['approval'])
+    t.unseenTurn('working', left)
+    expect(t.list()).toEqual([])
+
+    t.unseenTurn('ended', left)
+    expect(t.list()).toEqual([expect.objectContaining({ ...left, kind: 'turn-done' })])
+    t.unseenTurn('working', left)
+    t.unseenTurn('ended', left, 'quota hit')
+    expect(t.list()).toEqual([
+      expect.objectContaining({ ...left, kind: 'turn-failed', error: 'quota hit' })
+    ])
+    expect(saidOf(0)).toEqual(['approval', 'turn-done', 'turn-failed'])
+
+    t.unseenTurn('approval', left)
+    const beforeItWasCutOff = changes.length
+    t.unseenTurn('gone', left)
+    expect(t.list()).toEqual([])
+    expect(saidOf(beforeItWasCutOff)).toEqual([])
+  })
+
+  it('takes its ask along to the tab that shows it again: one mark, the same ask, told once', () => {
+    const { t, changes } = makeTracker()
+    t.unseenTurn('approval', { ...left, asked: 'Wants to run: npm test' })
+    const told = changes.length
+    t.bound('tab-A', 'sid-left')
+    t.asking('tab-A', true, { ...left, asked: 'Wants to run: npm test' })
+    expect(t.list()).toEqual([expect.objectContaining({ tabId: 'tab-A', kind: 'approval' })])
+    expect(changes.slice(told).flatMap((c) => c.event ?? [])).toEqual([])
+    t.asking('tab-A', false)
+    expect(t.list()).toEqual([])
+  })
+
+  it('and an ask through Koloft on the tab that left it never touch each other, whatever becomes of either; once the tab goes back to it while both are open they are one ask, not announced again, and a quit saves its own question', () => {
+    const onTheTab = { sessionId: 'sid-new', title: 'New work' }
+    const itsAsk = { ...left, asked: 'Wants to run: npm test' }
+    const koloftAsks = (t: AttentionTracker): void => t.asking('tab-A', true, onTheTab, false, true)
+    const { t } = makeTracker()
+    const becomes = [
+      ['asks', () => t.unseenTurn('approval', itsAsk), ['approval']],
+      ['is answered', () => t.unseenTurn('working', left), []],
+      ['ends', () => t.unseenTurn('ended', left), ['turn-done']],
+      ['asks again', () => t.unseenTurn('approval', itsAsk), ['approval']],
+      ['fails', () => t.unseenTurn('ended', left, 'quota hit'), ['turn-failed']]
+    ] as const
+    for (const [what, happens, itsMark] of becomes) {
+      koloftAsks(t)
+      happens()
+      const ofTheTab = t.list().filter((e) => e.tabId === 'tab-A')
+      const ofTheLeftOne = t.list().filter((e) => e.tabId !== 'tab-A')
+      expect(ofTheTab, what).toEqual([expect.objectContaining({ ...onTheTab, kind: 'approval' })])
+      expect(
+        ofTheLeftOne.map((e) => e.kind),
+        what
+      ).toEqual(itsMark)
+      const asking = sessionsAskingTheOwner(t.list()).map((e) => e.sessionId)
+      expect(asking.includes('sid-new'), what).toBe(true)
+      expect(asking.includes('sid-left'), what).toBe(ofTheLeftOne.some(asksTheOwner))
+      t.asking('tab-A', false)
+      expect(t.list(), what).toEqual(ofTheLeftOne)
+    }
+
+    const { t: goesBack, changes } = makeTracker()
+    goesBack.unseenTurn('approval', itsAsk)
+    koloftAsks(goesBack)
+    const told = changes.length
+    for (const step of [
+      () => goesBack.bound('tab-A', 'sid-left'),
+      () => goesBack.asking('tab-A', true, itsAsk)
+    ]) {
+      step()
+      expect(goesBack.list()).toEqual([
+        expect.objectContaining({ tabId: 'tab-A', kind: 'approval' })
+      ])
+      expect(goesBack.whatOutlivesAQuit()).toEqual([
+        expect.objectContaining({ ...itsAsk, tabId: 'tab-A' })
+      ])
+    }
+    expect(changes.slice(told).flatMap((c) => c.event ?? [])).toEqual([])
+  })
+})
+
+describe('attention — an ask through Koloft (a page’s permission, a password, a change to the Instructions) shows over its row’s own mark and never touches it', () => {
+  const OF_A = { sessionId: 'sid-A', title: 'Fix' }
+  function koloftAsks(t: AttentionTracker): void {
+    t.asking('tab-A', true, OF_A, false, true)
+  }
+  function itsOwnBoxAsks(t: AttentionTracker): void {
+    const question = { asked: 'Which fix?', questionInFull: 'Which fix?\n- A' }
+    t.asking('tab-A', true, { ...OF_A, ...question }, false, false)
+  }
+  function nothingAsks(t: AttentionTracker): void {
+    t.asking('tab-A', false)
+  }
+  function askingThroughKoloft(): ReturnType<typeof makeTracker> {
+    const made = makeTracker()
+    koloftAsks(made.t)
+    return made
+  }
+  function endsItsTurn(t: AttentionTracker, failedError?: string): void {
+    t.onStatusChange('tab-A', 'working', 'waiting', OF_A, failedError)
+  }
+  const announced = (changes: { event: AttentionEvent | null }[]): (string | undefined)[] =>
+    changes.flatMap((c) => (c.event ? [c.event.kind] : []))
+  const afterKoloftQuits = (t: AttentionTracker): AttentionEvent[] =>
+    makeTracker(JSON.parse(JSON.stringify(t.whatOutlivesAQuit())) as SavedMark[]).t.list()
+
+  it('a turn that finishes under the ask shows, silently, once the ask is over: unseen, or seen when the owner watched it end or has looked at the tab since', () => {
+    const owners: [string, (t: AttentionTracker) => void, boolean][] = [
+      ['away', (t) => endsItsTurn(t), true],
+      [
+        'watching as it ended, and elsewhere by the answer',
+        (t) => {
+          t.watching = () => 'tab-A'
+          endsItsTurn(t)
+          t.watching = () => null
+        },
+        false
+      ],
+      [
+        'watching only by the answer',
+        (t) => {
+          endsItsTurn(t)
+          t.seen('tab-A')
+        },
+        false
+      ]
+    ]
+    for (const [owner, turn, unseen] of owners) {
+      const { t, changes } = askingThroughKoloft()
+      turn(t)
+      expect(t.list(), owner).toEqual([expect.objectContaining({ kind: 'approval' })])
+      nothingAsks(t)
+      expect(t.list(), owner).toEqual([expect.objectContaining({ ...OF_A, kind: 'turn-done' })])
+      expect(isUnseenNews(t.list()[0]), owner).toBe(unseen)
+      expect(announced(changes), owner).toEqual(['approval'])
+    }
+  })
+
+  it('a turn that fails under the ask shows as failed, with its error, silently, once the ask is over', () => {
+    const { t, changes } = askingThroughKoloft()
+    endsItsTurn(t)
+    t.onTurnFailed('tab-A', '429 limit', OF_A)
+    expect(t.waitsOnApproval('tab-A')).toBe(true)
+    nothingAsks(t)
+    expect(t.list()).toEqual([expect.objectContaining({ kind: 'turn-failed', error: '429 limit' })])
+    expect(announced(changes)).toEqual(['approval'])
+  })
+
+  it('whether a turn that ended under the ask is the owner’s is judged as it ends, or as its text comes when it owes a reply, not at the answer', () => {
+    const holds: [string, (t: AttentionTracker, on: boolean) => void][] = [
+      ['taken on Discord', (t, on) => (t.turnTakenElsewhere = () => on)],
+      ['waits on another session', (t, on) => (t.waitsOnAnother = () => on)],
+      ['its starter’s', (t, on) => (t.turnIsItsStarters = () => on)]
+    ]
+    for (const [why, hold] of holds)
+      for (const heldAsItEnds of [true, false]) {
+        const { t } = askingThroughKoloft()
+        hold(t, heldAsItEnds)
+        endsItsTurn(t)
+        hold(t, !heldAsItEnds)
+        nothingAsks(t)
+        expect(
+          t.list().map((e) => e.kind),
+          `${why}: ${heldAsItEnds}`
+        ).toEqual(heldAsItEnds ? [] : ['turn-done'])
+      }
+
+    const { t, changes } = askingThroughKoloft()
+    t.owesItsReply = () => true
+    endsItsTurn(t)
+    expect(t.whatOutlivesAQuit()).toEqual([])
+    t.turnTextArrived('tab-A', true)
+    nothingAsks(t)
+    expect(t.list()).toEqual([expect.objectContaining({ kind: 'turn-done' })])
+    expect(announced(changes)).toEqual(['approval'])
+  })
+
+  it('the session going back to work under the ask leaves nothing once the ask is over', () => {
+    const { t } = askingThroughKoloft()
+    endsItsTurn(t)
+    t.onStatusChange('tab-A', 'waiting', 'working')
+    expect(t.waitsOnApproval('tab-A')).toBe(true)
+    nothingAsks(t)
+    expect(t.list()).toEqual([])
+  })
+
+  it('a finished turn, a failed turn or a question of last run still to be asked again, there before the ask came, is what a quit saves and is there again once the ask is over', () => {
+    const before: [string, SavedMark][] = [
+      ['a finished turn', { ...OF_A, tabId: 'tab-A', kind: 'turn-done', at: 1, seen: true }],
+      ['a failed turn', { ...OF_A, tabId: 'tab-A', kind: 'turn-failed', at: 1, error: '429' }],
+      [
+        'a question of last run',
+        { ...OF_A, tabId: 'tab-A', kind: 'approval', at: 1, asked: 'Q?', questionInFull: 'Q?' }
+      ]
+    ]
+    for (const [what, saved] of before) {
+      const { t, changes } = makeTracker([saved])
+      const was = t.list()
+      koloftAsks(t)
+      expect(t.list(), what).toEqual([expect.objectContaining({ kind: 'approval' })])
+      expect(announced(changes), what).toEqual(['approval'])
+      expect(t.whatOutlivesAQuit(), what).toEqual(was)
+      nothingAsks(t)
+      expect(t.list(), what).toEqual(was)
+    }
+  })
+
+  it('the agent’s own question box and an ask through Koloft that overlap are one ask, announced once and under one time, and only the box comes back after Koloft quits', () => {
+    const now = vi.spyOn(Date, 'now')
+    const boxComesBack = [
+      expect.objectContaining({ wasAsking: true, questionInFull: 'Which fix?\n- A' })
+    ]
+    const orders: [string, [(t: AttentionTracker) => void, unknown[]][]][] = [
+      [
+        'Koloft’s first, the box closed first',
+        [
+          [koloftAsks, []],
+          [itsOwnBoxAsks, boxComesBack],
+          [koloftAsks, []]
+        ]
+      ],
+      [
+        'the box first, closed first',
+        [
+          [itsOwnBoxAsks, boxComesBack],
+          [koloftAsks, []]
+        ]
+      ],
+      [
+        'Koloft’s first, over first',
+        [
+          [koloftAsks, []],
+          [itsOwnBoxAsks, boxComesBack]
+        ]
+      ]
+    ]
+    for (const [order, steps] of orders) {
+      const { t, changes } = makeTracker()
+      steps.forEach(([step, comesBack], i) => {
+        now.mockReturnValue(i + 1)
+        step(t)
+        expect(t.list(), order).toEqual([expect.objectContaining({ kind: 'approval', at: 1 })])
+        expect(afterKoloftQuits(t), order).toEqual(comesBack)
+      })
+      expect(announced(changes), order).toEqual(['approval'])
+      nothingAsks(t)
+      expect(t.list(), order).toEqual([])
+    }
+    now.mockRestore()
+
+    const { t } = askingThroughKoloft()
+    itsOwnBoxAsks(t)
+    koloftAsks(t)
+    expect(t.list()[0]).not.toHaveProperty('questionInFull')
+  })
+
+  it('a process that exits under the ask is news at once, announced, and the ask is gone', () => {
+    const { t, changes } = askingThroughKoloft()
+    t.onExited('tab-A', OF_A)
+    expect(t.list()).toEqual([expect.objectContaining({ kind: 'exited' })])
+    expect(t.hasAsk('tab-A')).toBe(false)
+    expect(announced(changes)).toEqual(['approval', 'exited'])
+  })
+})
+
 describe('attention — the sessions asking the owner are one list', () => {
   const mark = (tabId: string, more: Partial<AttentionEvent>): AttentionEvent => ({
     tabId,
@@ -355,7 +633,7 @@ describe('attention — marks outlive a Koloft restart', () => {
     expect(approval.asksAgainOnceOpened('tab-new')).toBe(false)
   })
 
-  it('a question still to be asked again when Koloft quits once more is still to be asked again, and the owner typing in its session first drops it', () => {
+  it('a question still to be asked again when Koloft quits once more is still to be asked again, and the owner speaking to its session first drops it', () => {
     const question = 'Which fix?\n- The small one'
     const { t } = makeTracker([{ ...lastRun[1], questionInFull: question }])
     const { t: next } = makeTracker(t.list() as SavedMark[])
@@ -365,6 +643,7 @@ describe('attention — marks outlive a Koloft restart', () => {
       question,
       itsOwn: true
     })
+    next.askedAgain('tab-new')
     next.onStatusChange('tab-new', 'waiting', 'working')
     expect(next.asksAgainOnceOpened('tab-new')).toBe(false)
   })
@@ -410,6 +689,32 @@ describe('attention — marks outlive a Koloft restart', () => {
       expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
     })
 
+    for (const [howTheyEnd, end] of [
+      ['finish', (t) => t.onStatusChange('tab-new', 'working', 'waiting', { sessionId: 'sid-2' })],
+      ['stop on an error', (t) => t.onTurnFailed('tab-new', 'overloaded', { sessionId: 'sid-2' })]
+    ] satisfies [string, (t: AttentionTracker) => void][])
+      it(`${whose} still to be asked again stays marked, and is still asked again, through turns other sessions’ messages start that ${howTheyEnd}, however many, until the owner speaks to it, even in the middle of such a turn`, () => {
+        const { t } = makeTracker([{ ...lastRun[1], ...mark }])
+        t.bound('tab-new', 'sid-2')
+        const reask = t.questionToAskAgain('tab-new')
+        for (let turn = 0; turn < 2; turn++) {
+          t.onStatusChange('tab-new', 'waiting', 'working')
+          end(t)
+          expect(t.list()).toEqual([
+            expect.objectContaining({ tabId: 'tab-new', wasAsking: true, asked: 'Which fix?' })
+          ])
+          expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
+          expect(t.questionToAskAgain('tab-new')).toEqual(reask)
+        }
+
+        t.onStatusChange('tab-new', 'waiting', 'working')
+        const theOwnerSpeaks = t.askedAgain('tab-new')
+        expect(theOwnerSpeaks).toBe(true)
+        end(t)
+        expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
+        expect(sessionsAskingTheOwner(t.list())).toEqual([])
+      })
+
     it(`${whose} of a session that outlives Koloft keeps its mark when its tab binds to it again`, () => {
       const { t } = makeTracker([{ ...lastRun[1], ...mark }])
       t.outlivesKoloft = () => true
@@ -433,6 +738,24 @@ describe('attention — marks outlive a Koloft restart', () => {
         expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
       })
   }
+
+  it('what was heard of a turn another session’s message started while a question was still to be asked again never speaks for the turn after it, which the owner spoke in: that one leaves its finished mark', () => {
+    const { t } = makeTracker([{ ...lastRun[1], questionInFull: 'Which fix?' }])
+    t.bound('tab-new', 'sid-2')
+    t.onStatusChange('tab-new', 'waiting', 'working')
+    const itsReplyWentToThatSession = true
+    t.turnTextArrived('tab-new', itsReplyWentToThatSession)
+    t.onStatusChange('tab-new', 'working', 'waiting', { sessionId: 'sid-2' })
+    expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
+
+    t.onStatusChange('tab-new', 'waiting', 'working')
+    t.askedAgain('tab-new')
+    t.onStatusChange('tab-new', 'working', 'waiting', { sessionId: 'sid-2' })
+    expect(t.list()).toEqual([
+      expect.objectContaining({ tabId: 'tab-new', kind: 'turn-done', sessionId: 'sid-2' })
+    ])
+    expect(sessionsAskingTheOwner(t.list())).toEqual([])
+  })
 
   it('a question or plan stopped by its own tab restarting is not asked again', () => {
     const { t } = makeTracker()

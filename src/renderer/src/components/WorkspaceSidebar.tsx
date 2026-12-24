@@ -38,7 +38,7 @@ import type {
   SessionRow
 } from '@shared/types'
 import type { DirtyTab } from '../unsavedGuard'
-import { asksTheOwner, attentionReason } from '@shared/types'
+import { asksTheOwner, attentionReason, unseenTurnOf } from '@shared/types'
 import { noAccountLine, popoverX } from '@shared/accountUsage'
 import { launchAndAddTab, removeWorkspaceForGood, useStore, type Tab } from '../store'
 import {
@@ -67,9 +67,9 @@ import {
   shownRows,
   shownTitle,
   statusUnavailable,
-  workspaceName,
   type RowNode
 } from '../sessionRows'
+import { workspaceName } from '@shared/workspaceName'
 import { releaseSettledResumes } from '../resumeFlow'
 import { offerForceCloseUnlessMainHasBoundIt, openSessionRow } from '../sessionClick'
 import { requestCloseSession, requestCloseTab } from '../closeFlow'
@@ -656,7 +656,7 @@ function SidebarFloating({
       if (ended.ended?.unexpected !== true) return 2
       return fullCloseTarget(ended, sessions) !== null ? 4 : 3
     }
-    return t.row.pending ? 1 : t.row.running ? 3 : 5
+    return t.row.pending ? 1 : t.row.running ? 3 : unseenTurnOf(sessions, t.row.id) ? 4 : 5
   }
 
   const openMenuAt = (el: HTMLElement, target: MenuTarget): void => {
@@ -1012,15 +1012,17 @@ function SidebarFloating({
           Copy session ID
         </div>
         {keepRunningItem(row)}
-        <div
-          className="mi"
-          onClick={() => {
-            setMenu(null)
-            void window.api.sessions.archive(row.id)
-          }}
-        >
-          Remove from list
-        </div>
+        {!unseenTurnOf(sessions, row.id) && (
+          <div
+            className="mi"
+            onClick={() => {
+              setMenu(null)
+              void window.api.sessions.archive(row.id)
+            }}
+          >
+            Remove from list
+          </div>
+        )}
       </div>
     )
   }
@@ -1388,24 +1390,27 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       const { row } = node
       const ended = endedTabOf(row, storeTabs, sessions)
       const running = !ended && look.running(row)
+      const unseen = running || ended ? undefined : unseenTurnOf(sessions, row.id)
       const tabId = ended?.id ?? look.tabOf(row)
       const calling = look.attentionOn(row.id, tabId)
       const sess = tabId ? look.sessionOn(tabId) : undefined
       const stateCls = ended
         ? rowStateClass(false, undefined)
-        : statusUnavailable(sess)
-          ? ''
-          : rowStateClass(
-              running,
-              statusWithSecrets(sess?.status, tabId, ownerAsks),
-              row.pending,
-              sess?.turnOver
-            )
+        : unseen
+          ? rowStateClass(true, unseen.status)
+          : statusUnavailable(sess)
+            ? ''
+            : rowStateClass(
+                running,
+                statusWithSecrets(sess?.status, tabId, ownerAsks),
+                row.pending,
+                sess?.turnOver
+              )
       const badge = sessionActivityBadge(sess, leftovers[row.id])
       const launching = resumeLaunch?.id === row.id
       const active = launching || (!resumeLaunch && !!tabId && tabId === activeTabId)
       const resumingNow =
-        !ended && !running && !row.pending && (launching || look.hasAliveTab(row.id))
+        !ended && !running && !unseen && !row.pending && (launching || look.hasAliveTab(row.id))
       const shownCls = resumingNow ? rowStateClass(false, undefined, true) : stateCls
       const asked = askedBeforeItStopped(shownCls, calling)
       const failed = failedTurnLine(shownCls, calling)
@@ -1426,7 +1431,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             tooltip={
               ended
                 ? endedRowTip(fullCloseTarget(ended, sessions) !== null)
-                : running || row.pending
+                : running || unseen || row.pending
                   ? undefined
                   : relTime(row.mtime, now.getTime()) +
                     (row.invalidCwd
@@ -1450,7 +1455,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             backend={row.backendId}
             worktree={ended ? `${row.worktree} · ${ended.ended.note}` : row.worktree}
             memory={memoryShown(machine, tabId)}
-            activity={asked ?? failed ?? rowActivityLine(shownCls, sess)}
+            activity={
+              asked ??
+              failed ??
+              rowActivityLine(shownCls, unseen ? { asking: calling?.asked } : sess)
+            }
             activityTitle={failed}
             actions={actions}
           />

@@ -6,8 +6,14 @@ import { BACKEND_LABEL } from '@shared/sessionBackend'
 import type { BackendId } from '@shared/types'
 import { ASSIST_ANSWERS_WITHIN_MS } from './assist'
 import { GIT_TIMEOUT_MS } from './gitStatus'
-import { NEWID_FN, NO_REPLY_ENV } from './openShimScript'
-import { REMOTE_HOOK_DIR } from './remote/paths'
+import {
+  KOLOFT_IS_RUNNING,
+  KOLOFT_PID_FILE_ENV,
+  koloftIsRunning,
+  NEWID_FN,
+  NO_REPLY_ENV
+} from './openShimScript'
+import { REMOTE_HOOK_DIR, REMOTE_LAST_LOOK_FILE } from './remote/paths'
 import { TAB_PASS_ENV } from './tabPass'
 import { A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS } from '@plugins/sessions/main/dialog'
 import { AGENT_SHIM_WAITS_MS, COULD_NOT_REACH_KOLOFT, SECRET_VERB } from '@core/command'
@@ -34,7 +40,8 @@ jstr() {
 }
 `
 
-const REMOTE_AGENT_SHIM_WAITS_MS = 30_000
+// PLATFORM§33
+const REMOTE_AGENT_SHIM_WAITS_MS = 60_000
 const REMOTE_POLL_WELL_UNDER_ONE_MIRROR_PULL_MS = 250
 
 // CC§43 CODEX§46 AGY§41
@@ -73,13 +80,41 @@ function waitsForOwnerBranch(pollMs: number, verbs: readonly string[]): string {
   return `case "$1" in ${verbs.join('|')}) limit=${limit} ;; esac\n`
 }
 
+const NO_ANSWER = 'echo "koloft: Koloft did not answer." >&2'
+const OUT_OF_TOUCH_ONCE_NOT_SEEN_FOR_MIN = 3
+const NO_ANSWER_AND_WHEN_KOLOFT_WAS_LAST_HERE = `looked=""
+  read -r looked 2>/dev/null < "${REMOTE_LAST_LOOK_FILE}"
+  ago=$(( ($(date +%s) - \${looked:-0}) / 60 ))
+  if [ -n "$looked" ] && [ "$ago" -ge ${OUT_OF_TOUCH_ONCE_NOT_SEEN_FOR_MIN} ]; then
+    echo "koloft: Koloft did not answer. It last reached this machine $ago minutes ago: the computer it runs on is asleep or offline, or Koloft is closed. Ask again once it is back." >&2
+  else
+    ${NO_ANSWER}
+  fi`
+
+const stopsOnceKoloftLeaves = (
+  pidFile: string
+): string => `koloft_now() { now=""; read -r now 2>/dev/null < ${pidFile}; }
+koloft_now
+asked="$now"
+same_koloft() {
+  koloft_now
+  [ "$now" = "$asked" ] && return
+  sleep ${SHIM_POLL_MS / 1000}
+  [ -f "$res" ] && return 1
+  echo "koloft: Koloft quit before it answered. Ask again once it is open." >&2
+  exit 1
+}
+`
+
 const body = (
   waitsMs: number,
   pollMs = SHIM_POLL_MS,
   afterWrite = '',
-  waitVerbs: readonly string[] = []
+  waitVerbs: readonly string[] = [],
+  koloftPidFile = '',
+  noAnswer = NO_ANSWER
 ): string => `
-${NEWID_FN}
+${koloftPidFile && stopsOnceKoloftLeaves(koloftPidFile)}${NEWID_FN}
 id="$(newid)"
 [ -n "$id" ] || id="$$-$(date +%s)"
 args=""
@@ -100,10 +135,10 @@ limit=${waitsMs / pollMs}
 [ "$1" = discord ] && [ "$2" = shot ] && limit=${PAGE_PICTURES_REACH_DISCORD_WITHIN_MS / pollMs}
 [ "$1" = session ] && [ "$2" = answer ] && limit=${(waitsMs + A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS) / pollMs}
 [ "$1" = session ] && [ "$2" = new ] && limit=${Math.ceil(ASSIST_TITLES_AND_GIT_ADDS_THE_WORKTREE_WITHIN_MS / pollMs)}
-${waitsForOwnerBranch(pollMs, waitVerbs)}while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ]; do sleep ${pollMs / 1000}; waits=$((waits+1)); done
+${waitsForOwnerBranch(pollMs, waitVerbs)}while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ]${koloftPidFile && ' && same_koloft'}; do sleep ${pollMs / 1000}; waits=$((waits+1)); done
 if [ ! -f "$res" ]; then
   rm -f "$req" 2>/dev/null
-  echo "koloft: Koloft did not answer." >&2
+  ${noAnswer}
   exit 1
 fi
 reply="$(cat "$res" 2>/dev/null)"
@@ -121,14 +156,18 @@ export function buildSharedFolderAgentShim(
   plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
 ): string {
   return `${HEAD}
-if [ -z "$KOLOFT_AGENT_DIR" ] || [ -z "$KOLOFT_TAB_ID" ] || [ -z "$KOLOFT_PID" ] || ! kill -0 "$KOLOFT_PID" 2>/dev/null; then
+if [ -z "$KOLOFT_AGENT_DIR" ] || [ -z "$KOLOFT_TAB_ID" ]; then
   echo "koloft: this works only in a Koloft session with agent tools turned on (Koloft Settings)." >&2
+  exit 1
+fi
+if ! ${KOLOFT_IS_RUNNING}; then
+  echo "koloft: Koloft is not running." >&2
   exit 1
 fi
 dir="$KOLOFT_AGENT_DIR"
 tabfield="\\"tabId\\":\\"$(jstr "$KOLOFT_TAB_ID")\\",${PASS_FIELD}"
 unwritable="${COULD_NOT_REACH_KOLOFT}"
-${body(AGENT_SHIM_WAITS_MS, SHIM_POLL_MS, '', verbsWaitingForOwner(plugins))}`
+${body(AGENT_SHIM_WAITS_MS, SHIM_POLL_MS, '', verbsWaitingForOwner(plugins), `"$${KOLOFT_PID_FILE_ENV}"`)}`
 }
 
 export const SHARED_FOLDER_AGENT_SHIM = buildSharedFolderAgentShim()
@@ -164,7 +203,9 @@ ${body(
   REMOTE_AGENT_SHIM_WAITS_MS,
   REMOTE_POLL_WELL_UNDER_ONE_MIRROR_PULL_MS,
   `[ -n "$${NO_REPLY_ENV}" ] && { trap - EXIT; exit 0; }\n`,
-  verbsWaitingForOwner(plugins)
+  verbsWaitingForOwner(plugins),
+  '',
+  NO_ANSWER_AND_WHEN_KOLOFT_WAS_LAST_HERE
 )}`
 }
 
@@ -176,6 +217,7 @@ export function folderAgentShim(
   requestDir: string,
   guide: string,
   cannotWriteTheRequest: string,
+  koloftPidFile: string | undefined,
   plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
 ): string {
   return `${HEAD}
@@ -185,9 +227,13 @@ if [ ! -d "$dir" ]; then
   echo "koloft: this ${BACKEND_LABEL[backend]} session is no longer linked to Koloft." >&2
   exit 1
 fi
+if ! ${koloftIsRunning(koloftPidFile)}; then
+  echo "koloft: Koloft is not running." >&2
+  exit 1
+fi
 tabfield="${PASS_FIELD}"
 unwritable="${cannotWriteTheRequest}"
-${body(AGENT_SHIM_WAITS_MS, SHIM_POLL_MS, '', verbsWaitingForOwner(plugins))}`
+${body(AGENT_SHIM_WAITS_MS, SHIM_POLL_MS, '', verbsWaitingForOwner(plugins), koloftPidFile && shq(koloftPidFile))}`
 }
 
 export function writeAgentShim(
@@ -196,13 +242,14 @@ export function writeAgentShim(
   backend: BackendId,
   cannotWriteTheRequest: string,
   writeSudoShims: WriteSudoShims,
+  koloftPidFile?: string,
   plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
 ): void {
   const guide = path.join(shimDir, 'koloft-guide.txt')
   fs.writeFileSync(guide, agentGuide() + '\n')
   fs.writeFileSync(
     path.join(shimDir, 'koloft'),
-    folderAgentShim(backend, requestDir, guide, cannotWriteTheRequest, plugins),
+    folderAgentShim(backend, requestDir, guide, cannotWriteTheRequest, koloftPidFile, plugins),
     { mode: 0o755 }
   )
   writeSudoShims(shimDir)

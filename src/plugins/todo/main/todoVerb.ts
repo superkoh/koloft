@@ -113,13 +113,15 @@ const GROUP_TITLES: Record<SessionGroup, string> = {
 
 type TabState = Pick<TodoVerbDeps, 'asking' | 'asleep'>
 
-function isBusy({ live, row }: PlacedRow, d: TabState): boolean {
+function isBusy({ live, row, unseen }: PlacedRow, d: TabState): boolean {
+  if (unseen) return unseen.status === 'working'
   if (!live) return row.running && !d.asleep(row.id)
   return live.status === 'working' && !d.asking(live.tabId)
 }
 
 function groupOf(c: Candidate, d: TabState): SessionGroup {
-  const { live, row } = c.placed
+  const { live, row, unseen } = c.placed
+  if (unseen) return 'asking'
   if (live) return d.asking(live.tabId) || live.status === 'approval' ? 'asking' : 'turnDone'
   if (row.running) return 'asleep'
   const { check } = c

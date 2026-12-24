@@ -4,6 +4,7 @@ import { AGENT_PROGRAM } from './machineTrees'
 import { makeExec } from './taskProcs'
 import { remoteAnswerCommand } from './remote/install'
 import { runSsh } from './remote/ssh'
+import { BROWSER_RELAY_FILE } from './remote/browserRelay'
 
 const SCAN_DEADLINE_MS = 5000
 const SCAN_FINISHED = 'scanned'
@@ -53,6 +54,9 @@ fi
 echo ${SCAN_FINISHED}
 `
 
+const listensForKoloftOrTheAgent = (command: string): boolean =>
+  AGENT_PROGRAM.test(command) || command.includes(`/${BROWSER_RELAY_FILE} `)
+
 const programName = (command: string): string => path.basename(command.split(' ')[0])
 
 export function parseSessionPorts(stdout: string): ListeningPort[] | null {
@@ -68,7 +72,7 @@ export function parseSessionPorts(stdout: string): ListeningPort[] | null {
     else if (line.startsWith('n')) {
       const port = Number(/:(\d+)$/.exec(line)?.[1])
       const command = commandOf.get(pid) ?? ''
-      if (!port || found.has(port) || AGENT_PROGRAM.test(command)) continue
+      if (!port || found.has(port) || listensForKoloftOrTheAgent(command)) continue
       found.set(port, { port, pid, process: programName(command) })
     }
   }

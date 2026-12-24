@@ -1,6 +1,8 @@
 import { describe, it, expect, afterAll, vi } from 'vitest'
 import crypto from 'crypto'
 import fs from 'fs'
+import http from 'http'
+import type { AddressInfo } from 'net'
 import os from 'os'
 import path from 'path'
 import { spawn, spawnSync, type ChildProcess } from 'child_process'
@@ -31,11 +33,25 @@ import {
   perlRunsOn,
   systemToolsWithoutPerl
 } from './helpers/perlOnPath'
+import { skillTurnThatCallsATool } from './helpers/skillTurn'
 import { MACHINE_CLAUDE } from '../../src/agents/claude/main/advisorOnFable'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
+import { textOfNoticeLines } from '../../src/main/hookFiles'
 import { passOf } from '../../src/main/tabPass'
 import { STATUS_RELAY_FILE, STATUS_RELAY_PY } from '../../src/main/remote/statusRelay'
+import { BROWSER_RELAY_FILE, BROWSER_RELAY_JS } from '../../src/main/remote/browserRelay'
+import { addressFilesCmd } from '../../src/main/remote/browserTunnel'
+import {
+  MACHINE_PLAYWRIGHT_CLI,
+  PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER,
+  PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME
+} from '../../src/main/remote/playwrightCli'
+import {
+  LAUNCHED_WITH_SUFFIX,
+  STANDING_SUFFIX,
+  standingFiles
+} from '../../src/main/standingInstructions'
 import {
   AGY_KEY_FROM_KOLOFT,
   AGY_SIGN_IN_FROM_KOLOFT,
@@ -186,6 +202,7 @@ const spec = ({
   docsPlugin = true,
   trustFolder,
   pictureFolder,
+  workbenchBrowser,
   program,
   ...over
 }: Partial<TabSpec & ClaudeTab> = {}): TabSpec => {
@@ -207,7 +224,8 @@ const spec = ({
         agentPlugin,
         docsPlugin,
         trustFolder,
-        pictureFolder
+        pictureFolder,
+        workbenchBrowser
       })
   }
 }
@@ -558,7 +576,9 @@ describe('the Workbench shell of a remote session', () => {
         '.conductor',
         '.typed',
         '.shell-wrote.jsonl',
-        '.agy.jsonl'
+        '.agy.jsonl',
+        LAUNCHED_WITH_SUFFIX,
+        STANDING_SUFFIX
       ].map((suffix) => leave(hooks, `${id}${suffix}`))
     ]
     const ended = everyFileOf(tab(1))
@@ -789,6 +809,7 @@ function box(
   fs.mkdirSync(m, { recursive: true })
   fs.writeFileSync(path.join(m, 'tmux.conf'), TMUX_CONF)
   fs.writeFileSync(path.join(m, STATUS_RELAY_FILE), STATUS_RELAY_PY)
+  fs.writeFileSync(path.join(m, BROWSER_RELAY_FILE), BROWSER_RELAY_JS)
   fs.mkdirSync(path.join(m, 'bin'))
   fs.writeFileSync(path.join(m, 'bin', 'claude'), MACHINE_CLAUDE, { mode: 0o755 })
   fs.writeFileSync(
@@ -1175,6 +1196,23 @@ describe('U-TAB-*: the tab script on the machine', () => {
     '.claude/projects/-w/s9.jsonl':
       '{"attachment":{"type":"model","identity":{"modelId":"claude-opus-5-5"}}}\n{"attachment":{"type":"advisor_tool","model":"claude-fable-5-2"}}\n'
   }
+  // CC§3
+  const lastTurnASkill = (sessionsModel: string, skillsModel: string): Record<string, string> => ({
+    '.claude/projects/-w/s9.jsonl': skillTurnThatCallsATool({
+      skillsModel,
+      sessionsModelToldFirst: sessionsModel
+    })
+      .map((record) => `${JSON.stringify(record)}\n`)
+      .join('')
+  })
+  const RESUMED_ON_FABLE_AFTER_AN_OPUS_SKILL = {
+    ...OPUS_DEFAULT,
+    ...lastTurnASkill('claude-fable-5-2', 'claude-opus-5-5')
+  }
+  const RESUMED_ON_OPUS_AFTER_A_FABLE_SKILL = {
+    ...FABLE_DEFAULT,
+    ...lastTurnASkill('claude-opus-5-5', 'claude-fable-5-2')
+  }
 
   // CC§29
   it.for([
@@ -1224,6 +1262,25 @@ describe('U-TAB-*: the tab script on the machine', () => {
       files: RESUMED_LAST_ON_FABLE,
       off: '1',
       perl: 'cannot run'
+    },
+    {
+      asked: 'resumed, on Fable, its last turn a skill that names Opus',
+      claudeArgs: ['--resume', 's9'],
+      files: RESUMED_ON_FABLE_AFTER_AN_OPUS_SKILL,
+      off: '1'
+    },
+    {
+      asked: 'resumed, on Fable, its last turn a skill that names Opus, on a machine without perl',
+      claudeArgs: ['--resume', 's9'],
+      files: RESUMED_ON_FABLE_AFTER_AN_OPUS_SKILL,
+      off: '1',
+      perl: 'missing'
+    },
+    {
+      asked: 'resumed, on Opus, its last turn a skill that names Fable',
+      claudeArgs: ['--resume', 's9'],
+      files: RESUMED_ON_OPUS_AFTER_A_FABLE_SKILL,
+      off: ''
     },
     {
       asked: '--model opus over a Fable default',
@@ -1339,6 +1396,31 @@ describe('U-TAB-*: the tab script on the machine', () => {
     ])
     expect(b.env().PATH.split(':').slice(0, 2)).toEqual([`${m}/browser-bin/`, `${m}/bin/`])
     expect(b.env().KOLOFT_TAB_ID).toBe('T')
+  })
+
+  // ADR-0064
+  it('with browser control on, claude gets in its environment an address on the machine for a Playwright MCP server it starts, whose key is on no command line and in no file there, and a folder outside the project for what that server saves; with it off, claude gets no address', () => {
+    const b = box(spec({ workbenchBrowser: true }), { ensureBringsNode: true })
+    try {
+      expect(b.run().status).toBe(0)
+      const env = b.env()
+      const key = /^ws:\/\/127\.0\.0\.1:\d+\/\?([0-9a-f]{32})$/.exec(
+        env.PLAYWRIGHT_MCP_CDP_ENDPOINT
+      )?.[1]
+      expect(key).toBeTruthy()
+      expect(env.PLAYWRIGHT_MCP_OUTPUT_DIR).toBe(`${b.home}/.koloft/playwright-output/T`)
+      const commandLines = spawnSync('ps', ['-axo', 'args='], { encoding: 'utf8' }).stdout
+      expect(commandLines).toContain(`${b.home}/.koloft/m-0000000000000000/${BROWSER_RELAY_FILE}`)
+      expect(commandLines).not.toContain(key)
+      expect(b.argv().join(' ')).not.toContain(key)
+      expect(
+        spawnSync('grep', ['-rl', key!, path.join(b.home, '.koloft')], { encoding: 'utf8' }).stdout
+      ).toBe('')
+    } finally {
+      spawnSync('pkill', ['-f', `${b.home}/.koloft/m-0000000000000000/${BROWSER_RELAY_FILE}`])
+    }
+
+    expect(claudeEnvOf(spec())).not.toHaveProperty('PLAYWRIGHT_MCP_CDP_ENDPOINT')
   })
 
   it('without the koloft-docs skill, claude on the machine gets no --plugin-dir for it, and still gets Koloft’s own', () => {
@@ -1585,6 +1667,34 @@ ${meanwhile}
     }
   )
 
+  // CC§17
+  it('what goes beside a Claude Code tab’s first prompt is in the machine’s hook folder, where the prompt hook looks for it, before claude starts, and no longer among the tab’s files', () => {
+    const b = onAMachineWherePython3CannotRun(
+      box(
+        spec({
+          program: claudeTabProgram(
+            {
+              tabId: 'T',
+              tmuxName: 'k-sess1',
+              cwd: '/tmp',
+              besideFirstPrompt: 'THE "HANDOVER"\nof $HOME'
+            },
+            { settings: { hooks: {} }, claudeArgs: ['--', '/review the sidebar'] }
+          )
+        })
+      )
+    )
+    const seen = path.join(b.logs, 'beside-when-claude-starts')
+    fs.writeFileSync(
+      path.join(b.home, '.local', 'bin', 'claude'),
+      `#!/bin/sh\ncat "$HOME/.koloft/hook-sessions/T.beside-first" > ${JSON.stringify(seen)}\n`,
+      { mode: 0o755 }
+    )
+    expect(b.run().status).toBe(0)
+    expect(textOfNoticeLines(fs.readFileSync(seen, 'utf8'))).toBe('THE "HANDOVER"\nof $HOME\n\n')
+    expect(fs.readdirSync(b.tabs).filter((n) => n.includes('beside'))).toEqual([])
+  })
+
   it("when the same Claude Code tab starts again while its old claude still runs, the old one's end leaves the new launch's owner text in place", () => {
     const b = box(claudeTabWithOwnerText())
     const tabs = JSON.stringify(path.join(b.home, '.koloft', 'tabs'))
@@ -1625,6 +1735,48 @@ ${meanwhile}
     expect(reconnected.stdout).toMatch(/the last screen\n$/)
   })
 
+  // ADR-0063
+  it('a tab taken back after a Koloft restart puts the newest instructions where the hooks of the agent still running there read them, under the tab that started it, with what that agent was started with left as it was; an agent started with no such files, as a tab with a text of its own is, gets none; nothing is left beside the scripts either way', () => {
+    const hooksOf = (b: Box): string => path.join(b.home, '.koloft', 'hook-sessions')
+    const there = (b: Box): Record<string, string> =>
+      Object.fromEntries(
+        fs
+          .readdirSync(hooksOf(b))
+          .map((name) => [name, fs.readFileSync(path.join(hooksOf(b), name), 'utf8')])
+      )
+    const leftBesideTheScripts = (b: Box): string[] =>
+      fs
+        .readdirSync(b.tabs)
+        .filter((n) => n.endsWith(LAUNCHED_WITH_SUFFIX) || n.endsWith(STANDING_SUFFIX))
+    const takenBackWith = (b: Box, text: string): void => {
+      startedByOld(b)
+      writeTabPackage(b.tabs, spec({ tabId: 'NEW', standing: { text, resumes: 'sess1' } }))
+      expect(b.runTab('NEW', 'attach').status).toBe(0)
+    }
+    const before = standingFiles({ text: 'the old text' })
+    const now = standingFiles({ text: 'the new text' })
+
+    const told = box(spec({ tabId: 'OLD', standing: { text: 'the old text' } }))
+    expect(told.run().status).toBe(0)
+    expect(there(told)).toEqual({
+      [`OLD${LAUNCHED_WITH_SUFFIX}`]: before[LAUNCHED_WITH_SUFFIX],
+      [`OLD${STANDING_SUFFIX}`]: before[STANDING_SUFFIX]
+    })
+    takenBackWith(told, 'the new text')
+    expect(there(told)).toEqual({
+      [`OLD${LAUNCHED_WITH_SUFFIX}`]: before[LAUNCHED_WITH_SUFFIX],
+      [`OLD${STANDING_SUFFIX}`]: now[STANDING_SUFFIX]
+    })
+    expect(leftBesideTheScripts(told)).toEqual([])
+
+    const ownText = box(spec({ tabId: 'OLD' }))
+    fs.mkdirSync(hooksOf(ownText), { recursive: true })
+    expect(ownText.run().status).toBe(0)
+    takenBackWith(ownText, 'the new text')
+    expect(there(ownText)).toEqual({})
+    expect(leftBesideTheScripts(ownText)).toEqual([])
+  })
+
   const liveThere = (b: Box, ...names: string[]): void =>
     fs.writeFileSync(path.join(b.logs, SESSIONS_THERE), names.map((n) => `${n}\n`).join(''))
   const agentRenames = (b: Box, to: string): void => {
@@ -1633,6 +1785,110 @@ ${meanwhile}
   }
   const onTheMachine = (b: Box, cmd: string): number | null =>
     spawnSync('/bin/sh', ['-c', cmd], { env: { HOME: b.home, PATH: '/usr/bin:/bin' } }).status
+
+  const NO_BROWSER = 'none'
+  const browserNamed = async (name: string): Promise<{ address: string; server: http.Server }> => {
+    const server = http.createServer()
+    server.on('upgrade', (_, socket) =>
+      socket.end(`HTTP/1.1 400 ${name}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+    )
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    return { address: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/${name}`, server }
+  }
+  const browserAt = (mcpAddress: string): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const { port, pathname, search } = new URL(mcpAddress)
+      const headers = { Connection: 'Upgrade', Upgrade: 'websocket' }
+      http
+        .get({ host: '127.0.0.1', port, path: pathname + search, headers }, (res) => {
+          res.resume()
+          resolve(res.statusCode === 503 ? NO_BROWSER : res.statusMessage!)
+        })
+        .on('error', reject)
+    })
+  const browserOfPlaywrightCli = (b: Box, startedByTab: string): string => {
+    const bin = mkroot('cli')
+    fs.writeFileSync(
+      path.join(bin, 'node'),
+      `#!/bin/sh\necho "\${PLAYWRIGHT_MCP_CDP_ENDPOINT:-/${NO_BROWSER}}"\n`,
+      { mode: 0o755 }
+    )
+    const cliJs = path.join(
+      b.home,
+      '.koloft',
+      PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME,
+      PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER
+    )
+    fs.mkdirSync(path.dirname(cliJs), { recursive: true })
+    fs.writeFileSync(cliJs, '')
+    const said = spawnSync(
+      '/bin/sh',
+      ['-c', MACHINE_PLAYWRIGHT_CLI, 'playwright-cli', 'snapshot'],
+      {
+        encoding: 'utf8',
+        env: {
+          HOME: b.home,
+          PATH: `${bin}:/usr/bin:/bin`,
+          KOLOFT_TAB_ID: startedByTab,
+          KOLOFT_TEST_PROC_NET_TCP: path.join(bin, 'no-such-table')
+        }
+      }
+    ).stdout
+    return path.basename(said.trim())
+  }
+
+  // ADR-0064
+  it('the Playwright MCP and playwright-cli of a session find the Workbench browser of the tab that has the session now: the tab that started it, the new tab that took it over after a Koloft restart, the first tab again once it took it back; and a tab that lost its session to another and starts a fresh one never reaches the other tab’s browser', async () => {
+    const b = box(spec({ tabId: 'OLD' }))
+    const ofOld = await browserNamed('of-OLD')
+    const ofNew = await browserNamed('of-NEW')
+    const ofNewLater = await browserNamed('of-NEW-after-ssh-came-back')
+    const write = (...files: [string, string][]): void =>
+      expect(onTheMachine(b, addressFilesCmd(files))).toBe(0)
+    const relay = spawn(
+      process.execPath,
+      [path.join(b.home, '.koloft', 'm-0000000000000000', BROWSER_RELAY_FILE), b.tabs, 'OLD'],
+      { stdio: ['ignore', 'pipe', 'ignore'] }
+    )
+    try {
+      const mcpAddress = await new Promise<string>((resolve) =>
+        relay.stdout.once('data', (said) => resolve(String(said).trim()))
+      )
+      const found = async (): Promise<string[]> => [
+        await browserAt(mcpAddress),
+        browserOfPlaywrightCli(b, 'OLD')
+      ]
+      const both = (name: string): string[] => [name, name]
+
+      expect(b.run().status).toBe(0)
+      write(['OLD', ofOld.address])
+      expect(await found()).toEqual(both('of-OLD'))
+
+      startedByOld(b)
+      b.runTab('NEW', 'attach')
+      write(['NEW', ofNew.address], ['OLD', ''])
+      expect(await found()).toEqual(both('of-NEW'))
+      write(['NEW', ofNewLater.address])
+      expect(await found()).toEqual(both('of-NEW-after-ssh-came-back'))
+
+      b.runTab('OLD', 'attach')
+      write(['OLD', ofOld.address])
+      expect(await found()).toEqual(both('of-OLD'))
+
+      b.runTab('NEW', 'attach')
+      expect(await found()).toEqual(both('of-NEW-after-ssh-came-back'))
+      sessionGone(b)
+      write(['OLD', ''])
+      expect(b.run().status).toBe(0)
+      expect(await found()).toEqual(both(NO_BROWSER))
+      write(['OLD', ofOld.address])
+      expect(await found()).toEqual(both('of-OLD'))
+    } finally {
+      relay.kill('SIGKILL')
+      for (const { server } of [ofOld, ofNew, ofNewLater]) server.close()
+    }
+  })
+
   const RENAMES = {
     '/clear': (b: Box, _from: string, to: string) => agentRenames(b, to),
     '/background move': (b: Box, from: string, to: string) =>
@@ -1982,7 +2238,7 @@ ${meanwhile}
     expect(b.tmux().slice(-7)).toEqual(['-L', 'koloft', '-u', 'attach', '-d', '-t', 'k-sess1'])
   })
 
-  it("clears the tab's leftover hook reports and tmux name before starting, since tab ids are reused across Koloft runs and a close ends the session that name file names, but not on a reconnect", () => {
+  it("clears the tab's leftover hook reports, the level its status line last showed and its tmux name before starting, since tab ids are reused across Koloft runs and a close ends the session that name file names, but not on a reconnect", () => {
     const b = box(spec())
     const hooks = path.join(b.home, '.koloft', 'hook-sessions')
     fs.mkdirSync(hooks, { recursive: true })
@@ -1990,15 +2246,16 @@ ${meanwhile}
     const stale = [
       path.join(hooks, 'T.json'),
       path.join(hooks, 'T.status.jsonl'),
+      path.join(hooks, 'T.level'),
       path.join(b.home, '.koloft', 'tabs', 'T.tmux')
     ]
     for (const f of stale) fs.writeFileSync(f, '{"event":"end"}\n')
     expect(b.run().status).toBe(0)
-    expect(stale.map((f) => fs.existsSync(f))).toEqual([false, false, false])
+    expect(stale.filter((f) => fs.existsSync(f))).toEqual([])
 
     for (const f of stale) fs.writeFileSync(f, '{"event":"start"}\n')
     b.run('attach')
-    expect(stale.map((f) => fs.existsSync(f))).toEqual([true, true, true])
+    expect(stale.filter((f) => !fs.existsSync(f))).toEqual([])
   })
 
   // CC§10

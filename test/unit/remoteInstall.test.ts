@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -13,9 +13,11 @@ import {
   NODE_VERSION,
   heartbeatCmd,
   hookBellCmd,
-  parseHeartbeat
+  parseHeartbeat,
+  requestOnTheBell
 } from '../../src/main/remote/install'
 import { answerOf } from '../../src/main/remote/ssh'
+import { REMOTE_AGENT_SHIM } from '../../src/main/agentShim'
 import {
   REMOTE_CLAUDE_PROJECTS,
   claudeRecordsFolder
@@ -477,26 +479,110 @@ describe('the hook bell on the machine', () => {
   const SEVERAL_LOOKS_AT_THE_FOLDER_MS = 1500
   const A_FEW_LOOKS_EVEN_ON_A_BUSY_MAC_MS = 3000
   let home = ''
+  let hookDir = ''
+  let log = ''
   let bell: ChildProcess | undefined
 
-  beforeAll(() => {
+  beforeEach(() => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-bell-'))
+    hookDir = path.join(home, '.koloft', 'hook-sessions')
+    log = path.join(hookDir, 't1.status.jsonl')
+    fs.mkdirSync(hookDir, { recursive: true })
+    fs.writeFileSync(log, '{"event":"prompt"}\n')
   })
 
-  afterAll(() => {
+  afterEach(() => {
     bell?.kill()
     fs.rmSync(home, { recursive: true, force: true })
   })
 
-  it('rings once as it starts, so a hook that landed before it looked is not missed, then soon after a hook appends a line, and never while the folder stays as it was', async () => {
-    const hookDir = path.join(home, '.koloft', 'hook-sessions')
-    fs.mkdirSync(hookDir, { recursive: true })
-    const log = path.join(hookDir, 't1.status.jsonl')
-    fs.writeFileSync(log, '{"event":"prompt"}\n')
+  function linesOfTheBell(shell = '/bin/sh'): string[] {
+    const bin = path.join(home, 'bin')
+    fs.mkdirSync(bin)
+    fs.symlinkSync(shell, path.join(bin, 'sh'))
+    const env = envOutsideATab()
     const lines: string[] = []
-    bell = spawn('sh', ['-c', hookBellCmd()], { env: { ...envOutsideATab(), HOME: home } })
+    bell = spawn(shell, ['-c', hookBellCmd()], {
+      env: { ...env, HOME: home, PATH: `${bin}:${env.PATH}` }
+    })
     readline.createInterface({ input: bell.stdout! }).on('line', (line) => lines.push(line))
+    return lines
+  }
+
+  function koloftLeavesARequest(tabId: string, words: string): string {
+    const before = new Set(fs.readdirSync(hookDir))
+    const koloft = path.join(home, 'koloft')
+    fs.writeFileSync(koloft, REMOTE_AGENT_SHIM, { mode: 0o755 })
+    const ran = spawnSync(koloft, ['note', words], {
+      cwd: home,
+      env: {
+        HOME: home,
+        PATH: '/usr/bin:/bin',
+        KOLOFT_TAB_ID: tabId,
+        KOLOFT_TAB_PASS: 'p1',
+        KOLOFT_NO_REPLY: '1'
+      }
+    })
+    expect(ran.status).toBe(0)
+    return fs.readdirSync(hookDir).find((name) => !before.has(name))!
+  }
+
+  it.each(['/bin/sh', '/bin/dash'].filter((shell) => fs.existsSync(shell)))(
+    'run by %s, says each request waiting on the machine once, on one line and whole, with the session note and the owner’s last words its hooks left under the tab that started its session, whether it was there before the line opened or landed after, however often the folder changes then; says once when one is gone; and still rings for each change',
+    async (shell) => {
+      const spacesAndBackslashes = 'two  spaces, a \\n that is no line end, C:\\temp\\ and 50% %s'
+      const quotesAndLineEnds = 'say "hi" to 中文 ✓\n\tthen\u2028it\'s\u2029$HOME `done`'
+      const note = '{"tabId":"pty-first","event":"start","sessionId":"sid-1","cwd":"/w  中文"}\n'
+      const ownerWords = 'line one\nline "two"\u2028中文\n'
+      const tabsDir = path.join(home, '.koloft', 'tabs')
+      fs.mkdirSync(tabsDir)
+      fs.writeFileSync(path.join(tabsDir, 'pty-a.started-by'), 'pty-first')
+      fs.writeFileSync(path.join(hookDir, 'pty-first.json'), note)
+      fs.writeFileSync(path.join(hookDir, 'pty-first.said'), ownerWords)
+      const there = koloftLeavesARequest('pty-a', spacesAndBackslashes)
+
+      const lines = linesOfTheBell(shell)
+      const rings = (): number => lines.filter((line) => line === HOOKS_CHANGED).length
+      const ringsAgain = async <T>(change: () => T): Promise<T> => {
+        const already = rings()
+        const changed = change()
+        await expect.poll(rings, { timeout: 5000 }).toBeGreaterThan(already)
+        return changed
+      }
+      const hookAppends = (): void => fs.appendFileSync(log, '{"event":"stop"}\n')
+      await expect.poll(rings, { timeout: 5000 }).toBe(1)
+      const landed = await ringsAgain(() => koloftLeavesARequest('pty-cx', quotesAndLineEnds))
+      await ringsAgain(hookAppends)
+      await ringsAgain(() => fs.rmSync(path.join(hookDir, there)))
+      await ringsAgain(hookAppends)
+      await ringsAgain(hookAppends)
+
+      const said = lines.flatMap((line) => requestOnTheBell(line) ?? [])
+      expect(said.map(({ name, takenBack }) => [name, takenBack])).toEqual([
+        [there, false],
+        [landed, false],
+        [there, true]
+      ])
+      expect(said[0]).toMatchObject({ hooksWriteAs: 'pty-first', sessionNote: note, ownerWords })
+      expect(JSON.parse(said[0].request)).toMatchObject({
+        tabId: 'pty-a',
+        argv: ['note', spacesAndBackslashes]
+      })
+      expect(said[1].hooksWriteAs).toBe('pty-cx')
+      expect(said[1].sessionNote).toBeUndefined()
+      expect(said[1].ownerWords).toBeUndefined()
+      expect(JSON.parse(said[1].request)).toMatchObject({
+        tabId: 'pty-cx',
+        argv: ['note', quotesAndLineEnds]
+      })
+    },
+    30_000
+  )
+
+  it('rings once as it starts, so a hook that landed before it looked is not missed, then soon after a hook appends a line, and never while the folder stays as it was, with no word of requests as there are none', async () => {
+    const lines = linesOfTheBell()
     await expect.poll(() => lines.includes(HOOKS_CHANGED), { timeout: 5000 }).toBe(true)
+    expect(lines).toEqual([HOOKS_CHANGED])
     lines.length = 0
     await new Promise((r) => setTimeout(r, SEVERAL_LOOKS_AT_THE_FOLDER_MS))
     expect(lines).not.toContain(HOOKS_CHANGED)
@@ -578,6 +664,34 @@ describe('the heartbeat question', () => {
     fs.mkdirSync(path.join(nasty, '.git'), { recursive: true })
     expect(ask([nasty]).git.get(nasty)?.isGit).toBe(true)
   })
+
+  it('leaves the time of each look on the machine, over the last one, even while the rest of that look is stuck', async () => {
+    const home = fs.mkdtempSync(path.join(dir, 'looked-at-home-'))
+    const mark = path.join(home, '.koloft', 'last-look')
+    fs.mkdirSync(path.dirname(mark))
+    fs.writeFileSync(mark, '1000\n')
+    const startedAt = Math.floor(Date.now() / 1000)
+    const stuck = {
+      id: 'claude' as const,
+      shell: 'exec sleep 60',
+      shellAfterTheShellTabs: ':',
+      linesStartWith: []
+    }
+    const look = spawn('sh', ['-c', heartbeatCmd([stuck], [])], {
+      env: { ...envOutsideATab(), HOME: home },
+      stdio: 'ignore',
+      detached: true
+    })
+    try {
+      await expect
+        .poll(() => Number(fs.readFileSync(mark, 'utf8')), { timeout: 5000 })
+        .toBeGreaterThanOrEqual(startedAt)
+      expect(Number(fs.readFileSync(mark, 'utf8')) * 1000).toBeLessThanOrEqual(Date.now())
+      expect(look.exitCode).toBeNull()
+    } finally {
+      process.kill(-look.pid!, 'SIGKILL')
+    }
+  }, 15_000)
 
   // PLATFORM§37
   it('passes on no folder for a Workbench shell whose folder was removed under it on Linux', () => {

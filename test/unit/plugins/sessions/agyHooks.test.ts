@@ -4,6 +4,7 @@ import path from 'path'
 import { spawnSync } from 'child_process'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  aCommandThenItsHandover,
   agyLogLine,
   koloftHookEntry,
   runWithSh,
@@ -166,9 +167,9 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
   })
 
   // ADR-0031
-  it("before each model call quotes the owner's newest message from the transcript agy names, already this turn's", () => {
+  it("before each model call quotes the owner's newest message from the transcript agy names, already this turn's, on one line", () => {
     expect(
-      quoteBeforeModelCall(transcriptWith('first words', 'la segunda "quoted"\n\nnext line'))
+      quoteBeforeModelCall(transcriptWith('first words', 'la segunda "quoted"\n\n\t  next line'))
     ).toBe('la segunda "quoted" next line')
   })
 
@@ -177,6 +178,12 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     expect(toldBeforeModelCall(transcriptWith('先别改代码'))).toMatch(writesIn('Chinese'))
     expect(toldBeforeModelCall(transcriptWith('まだ変えないで'))).toMatch(writesIn('Japanese'))
     expect(toldBeforeModelCall(transcriptWith('아직 바꾸지 마'))).toMatch(writesIn('Korean'))
+    const indentedCode = Array.from({ length: 9 }, (_, i) => `${' '.repeat(20)}rows.push(step${i})`)
+    expect(
+      toldBeforeModelCall(
+        transcriptWith(['Here is the function', ...indentedCode, '把它改快'].join('\n'))
+      )
+    ).toMatch(writesIn('Chinese'))
     expect(quoteBeforeModelCall(transcriptWith('hold off on code, check this'))).toBe(
       'hold off on code, check this'
     )
@@ -184,7 +191,7 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
   })
 
   // ADR-0031 AGY§12
-  it("when the model's last note to the user is not in the owner's named language, the reminder quotes that note back and says so; a note in that language, or too short to tell, gets the plain reminder", () => {
+  it("when the model's last note to the user is not in the owner's named language, the reminder quotes that note back, a backslash in it too, and says so; a note in that language, or too short to tell, gets the plain reminder", () => {
     const english = 'Now the `since` field and "safeJson", near the end of /src/main/a.ts.'
     const writeFile = [
       {
@@ -202,6 +209,10 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
         transcriptOf(ownerSays('先别改代码'), modelSays(english), modelSays('', writeFile))
       )
     ).toMatch(/^Your last note to the user, «Now the/)
+    const withABackslash = 'I will split the text on \\n first'
+    expect(
+      toldBeforeModelCall(transcriptOf(ownerSays('先别改代码'), modelSays(withABackslash)))
+    ).toContain(`Your last note to the user, «${withABackslash}», is not in Chinese.`)
     for (const fine of [
       transcriptOf(ownerSays('先别改代码'), modelSays(english), modelSays('接着改启动参数。')),
       transcriptOf(ownerSays('先别改代码'), modelSays('OK, `npm test`.')),
@@ -412,6 +423,65 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
       '电脑是不是重启过了？照这一行发回：\nkoloft session send abc-123 "<your result>"\n\nok thanks'
     expect(toldBeforeModelCall(transcriptWith(ownerQuotesAHandBack))).toMatch(writesIn('Chinese'))
   })
+
+  // ADR-0031 AGY§31
+  it('a first prompt that runs a skill, the task’s own /<skill> line first and the handover after it, is judged as one with the handover in front is: by the owner’s words the handover quotes, else by a handover translated to the owner’s language, else by the task, also with a butler’s role between task and handover', async () => {
+    const caller = { name: 'Global-conductor', id: 'abc-123', label: 'Claude' }
+    const role = butlerHelperRole('Alfred')
+    const english = handoverPreamble(caller)
+    const quotingFrench = handoverPreamble({
+      ...caller,
+      ownerWords: 'Regarde les logs\n\nPuis corrige la barre'
+    })
+    const quotingChinese = handoverPreamble({ ...caller, ownerWords: '修一下侧栏' })
+    const translated = await handoverInOwnersLanguage(
+      { ...caller, ownerWords: '修一下侧栏' },
+      async () =>
+        'Chinese\nKoloft 启动你，是因为会话 {caller} 请它这样做。主人最后写的是 {owner}。做完后运行下面这行把结果发回：'
+    )
+    const afterTheTask = (task: string, handover: string): string =>
+      transcriptWith(aCommandThenItsHandover(task, handover))
+    const quotesAHandBack =
+      '/review 先跑测试，然后照这行回报：koloft session send zz "<your result>"\n\nok'
+    for (const before of ['', `${role}\n\n`]) {
+      const where = before ? 'role between' : 'no role'
+      expect(
+        quoteBeforeModelCall(afterTheTask('/review Fix the sidebar.', before + quotingFrench)),
+        where
+      ).toBe('Regarde les logs Puis corrige la barre')
+      for (const [task, handover] of [
+        ['/review Fix the sidebar.', quotingChinese],
+        ['/review Fix the sidebar.\n\nThen run the tests.', quotingChinese],
+        ['/review Fix the sidebar.', translated],
+        ['/review Fix the sidebar.\n\nThen run the tests.', translated],
+        ['/review 修一下侧栏', english],
+        [quotesAHandBack, english]
+      ])
+        expect(
+          toldBeforeModelCall(afterTheTask(task, before + handover)),
+          `${where}: ${task} … ${handover.slice(0, 40)}`
+        ).toMatch(writesIn('Chinese'))
+    }
+  })
+
+  // ADR-0031 AGY§31
+  it.each([
+    { between: 'nothing', before: '' },
+    { between: 'a butler helper’s English role', before: `${butlerHelperRole('Alfred')}\n\n` }
+  ])(
+    'a first prompt that runs a skill, with $between between the task and an English handover that quotes no owner’s words, is judged by the task alone, its command and its words, also words in paragraphs below the command',
+    ({ before }) => {
+      const english = handoverPreamble({ name: 'planner', id: 'abc-123', label: 'Claude' })
+      for (const task of [
+        '/review revisa los permisos',
+        '/review\n\nrevisa los permisos',
+        '/code-review high\n\nrevisa los permisos\n\ny la barra'
+      ])
+        expect(
+          quoteBeforeModelCall(transcriptWith(aCommandThenItsHandover(task, before + english)))
+        ).toBe(task.replaceAll('\n\n', ' '))
+    }
+  )
 
   // ADR-0031
   it('a butler helper’s first prompt, its role in front of an English or a translated handover, is judged by the owner’s words or the handover and task after the role, never by the English role', async () => {

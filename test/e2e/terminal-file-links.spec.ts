@@ -7,14 +7,15 @@ import { launchSettled } from './helpers/blackbox'
 import { clickTerminalLink } from './helpers/browser'
 import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
 import {
+  holdCallsNamingAllOf,
   killFakeRemote,
   launchWithRemote,
+  letHeldCallsThrough,
   type OtherAgentName,
   REMOTE_WS_NAME,
   remoteCommandText,
   remoteDir,
-  sshCalls,
-  stateDir
+  sshCalls
 } from './helpers/remote'
 import { installOnTheMachine, startRemoteTab } from './helpers/remoteTab'
 import {
@@ -241,7 +242,7 @@ function fileLookupsOnTheMachine(env: E2EEnv): {
     if (call.phase === 'start') {
       asked.push(file)
       mostAtOnce = Math.max(mostAtOnce, ++onTheirWay)
-    } else {
+    } else if (call.phase === 'end') {
       answered.push(file)
       onTheirWay--
     }
@@ -462,7 +463,6 @@ test.describe('a file path an agent printed in its terminal opens in the Workben
   }) => {
     test.setTimeout(300_000)
     const { app, page } = await launchWithRemote(env)
-    const held = path.join(stateDir(env), 'file-lookups-held')
     try {
       const files = Array.from(
         { length: ROWS_SWEPT + 1 },
@@ -476,7 +476,7 @@ test.describe('a file path an agent printed in its terminal opens in the Workben
       for (const file of files) points.push(await screenPointOf(page, tabId, `${file}:1`))
       const restedOnAfter = files[ROWS_SWEPT]
 
-      fs.writeFileSync(held, '/src/v')
+      holdCallsNamingAllOf(env, ['test -f "$1"', '/src/v'])
       for (const at of points.slice(0, ROWS_SWEPT)) await page.mouse.move(at.x, at.y)
       await expect
         .poll(() => fileLookupsOnTheMachine(env).asked.length, { timeout: 20_000 })
@@ -490,7 +490,7 @@ test.describe('a file path an agent printed in its terminal opens in the Workben
       await page.waitForTimeout(RESTING_LONGER_THAN_THE_LOOKUP_WAITS_MS)
       expect(fileLookupsOnTheMachine(env).asked).toEqual([heldLookup])
 
-      fs.rmSync(held)
+      letHeldCallsThrough(env)
       await expect
         .poll(() => fileLookupsOnTheMachine(env).answered, { timeout: 30_000 })
         .toContain(restedOnAfter)
@@ -501,7 +501,7 @@ test.describe('a file path an agent printed in its terminal opens in the Workben
         mostAtOnce: 1
       })
     } finally {
-      fs.rmSync(held, { force: true })
+      letHeldCallsThrough(env)
       await quitAndClose(app)
     }
   })

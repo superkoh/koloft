@@ -22,7 +22,11 @@ import {
   type WhatTheUserReads
 } from '@agents/kit/main/hookScriptParts'
 import {
+  HANDED_OVER_TASK_COMES_FIRST,
+  levelShownFile,
+  noticeLine,
   NOTICE_SUFFIX,
+  READ_ITS_TMUX_SESSION_INTO_TM,
   SENT_IDS_SUFFIX,
   STATUS_LOG_SUFFIX,
   statusLogOf
@@ -48,6 +52,13 @@ const ARMS: ArmBodies = {
     `\n          if [ -n "$sent" ]; then save_quote; else ${flag}; fi ;;`
 }
 
+export const BESIDE_FIRST_PROMPT_SUFFIX = '.beside-first'
+const HOOK_CONTEXT_REACHES_THE_MODEL_WHOLE_UP_TO_CHARS = 10_000
+const CHARS_LEFT_FOR_THE_REPLY_LANGUAGE_WORDS = 1_500
+// CC§17
+export const HANDOVER_CHARS_A_HOOK_PASSES_WHOLE =
+  HOOK_CONTEXT_REACHES_THE_MODEL_WHOLE_UP_TO_CHARS - CHARS_LEFT_FOR_THE_REPLY_LANGUAGE_WORDS
+
 export const START_IN_STATUS_LOG = 'inStatusLog'
 export const FROM_SESSION_FIELD = 'fromSession'
 export const TO_SESSION_FIELD = 'toSession'
@@ -66,6 +77,7 @@ reg="$1"; tab="$2"; event="$3"
 [ "$event" = "ask" ] && { [ ! -f "$reg/$tab.answerable" ] || [ -f "$reg/$tab.typed" ]; } && event="asked"
 said="$reg/$tab.said"
 notice="$reg/$tab${NOTICE_SUFFIX}"
+tab_files="$reg/$tab"
 log="$reg/$tab${STATUS_LOG_SUFFIX}"
 ${languageFns(NOTES_COMMAND_TITLES_AND_REPLY)}
 ${REMIND_REPLY_LANGUAGE_FN}
@@ -75,10 +87,7 @@ if [ "$event" = "tool" ]; then
 fi
 input="$(cat | tr -d '\\n')"
 mkdir -p "$reg" 2>/dev/null
-tm=""
-if [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ]; then
-  tm="$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null | tr -d '"\\\\[:cntrl:]')"
-fi
+${READ_ITS_TMUX_SESSION_INTO_TM}
 session_id() {
   printf '%s' "$input" |
     grep -o '"session_id"[[:space:]]*:[[:space:]]*"[^"]*"' |
@@ -143,7 +152,10 @@ case "$event" in
     # CC§1
     if [ "$event" = "start" ] && [ "$src" = "compact" ]; then
       printf '{"tabId":"%s","event":"compacted","sessionId":"%s","tmux":"%s"}\\n' "$tab" "$sid" "$tm" >> "$log"
+      # CC§23
+      rebuilt_from_its_launch "$sid"
     fi
+    [ "$event" = "start" ] && [ "$src" = "resume" ] && has_no_note "$sid" && may_have_begun_under_older_instructions "$sid"
     # CC§13
     if [ "$event" = "start" ] && [ -f "$reg/$tab.conductor" ]; then cat "$reg/$tab.conductor"; fi
     ;;
@@ -305,7 +317,7 @@ case "$event" in
         [ -n "$from" ] && from=',"${FROM_SESSION_FIELD}":"'"$from"'"'
         ;;
     esac
-    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s"%s%s%s}\\n' "$tab" "$event" "$sid" "$msg" "$tm" "$bgl" "$crons" "$from" >> "$log"
+    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s","at":%s%s%s%s}\\n' "$tab" "$event" "$sid" "$msg" "$tm" "$(date +%s)" "$bgl" "$crons" "$from" >> "$log"
     if [ "$event" = "prompt" ]; then
       shell_wrote_by_finished_background_commands
       # CC§13 CC§19 ADR-0028
@@ -327,6 +339,10 @@ ${messageArms('        ', ARMS)}
               ;;
           esac ;;
       esac
+      # CC§17
+      beside="$reg/$tab${BESIDE_FIRST_PROMPT_SUFFIX}"
+      [ -f "$beside" ] && { flag="$(cat "$beside")$flag"; rm -f "$beside" "$said${HANDED_OVER_TASK_COMES_FIRST}"; }
+      conversation="$sid"
       remind_reply_language UserPromptSubmit "$flag"
     fi
     # CC§13 CC§14
@@ -415,7 +431,11 @@ export function hookSettings(
       PostToolUseFailure: [shellAfter]
     }
   }
-  if (statusLine) settings.statusLine = statusLine
+  if (statusLine)
+    settings.statusLine = {
+      ...statusLine,
+      command: `${statusLine.command} ${quote(regDir)} ${quote(tabId)}`
+    }
   return settings
 }
 
@@ -427,6 +447,10 @@ function conductorMarker(regDir: string, tabId: string): string {
 export function writeConductorMarker(regDir: string, tabId: string, role: string): void {
   const output = { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: role } }
   fs.writeFileSync(conductorMarker(regDir, tabId), JSON.stringify(output))
+}
+
+export function leaveBesideFirstPrompt(regDir: string, tabId: string, text: string): void {
+  fs.writeFileSync(path.join(regDir, `${tabId}${BESIDE_FIRST_PROMPT_SUFFIX}`), noticeLine(text))
 }
 
 export function removeConductorMarker(regDir: string, tabId: string): void {
@@ -442,7 +466,7 @@ export const readAnythingIn = (folderAsTheRuleSpellsIt: string): string =>
 // CC§24
 const toolNamePartOf = (server: string): string => server.replace(/[^A-Za-z0-9_-]/g, '_')
 // ADR-0048 CC§24
-const allowEveryToolOf = (server: string): string => `mcp__${toolNamePartOf(server)}`
+export const allowEveryToolOf = (server: string): string => `mcp__${toolNamePartOf(server)}`
 
 // CC§6
 export function writeTabHookSettings(
@@ -455,6 +479,7 @@ export function writeTabHookSettings(
 ): string {
   fs.rmSync(statusLogOf(paths.regDir, tabId), { force: true })
   fs.rmSync(path.join(paths.regDir, `${tabId}.json`), { force: true })
+  fs.rmSync(levelShownFile(paths.regDir, tabId), { force: true })
   const settings = hookSettings(paths.hookScript, paths.regDir, tabId, { statusLine })
   // CC§13 ADR-0048 CC§24 CC§33
   settings.permissions = {

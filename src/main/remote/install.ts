@@ -1,6 +1,12 @@
 import { shq } from '@shared/shellQuote'
 import { parseWorktreeEntries, type WorktreeEntry } from '../workspaceOps'
-import { REMOTE_HOOK_DIR, REMOTE_TABS_DIR, remotePtsFile, remoteShellPidFile } from './paths'
+import {
+  REMOTE_HOOK_DIR,
+  REMOTE_LAST_LOOK_FILE,
+  REMOTE_TABS_DIR,
+  remotePtsFile,
+  remoteShellPidFile
+} from './paths'
 import { TAB_PASS_ENV } from '../tabPass'
 import { ECHO_THE_MARK } from './ssh'
 import {
@@ -312,7 +318,8 @@ export function heartbeatCmd(
       .map((shell) => `${shell}; `)
       .join('')
   return remoteAnswerCommand(
-    each((piece) => piece.shell) +
+    `date +%s 2>/dev/null > "${REMOTE_LAST_LOOK_FILE}"; ` +
+      each((piece) => piece.shell) +
       `${FINGERPRINT}; n=$1; shift; ` +
       `while [ "$n" -gt 0 ]; do echo "${STAMP_LINE}$(fp "$1" 2>/dev/null)"; shift; n=$((n - 1)); done; ` +
       `${EVERY_FILE_STAMPED}; ` +
@@ -350,13 +357,53 @@ const HOOK_DIR_LOOKED_AT_EVERY_S = 0.2
 const SAYS_STILL_HERE_EVERY_N_LOOKS = 25
 const ENDS_AFTER_N_LOOKS_SO_A_LOST_LINK_LEAVES_NO_LOOP_FOR_LONG = 3000
 
-// PLATFORM§37
+const REQUEST_LINE = 'request'
+const REQUEST_TAKEN_BACK_LINE = 'request-taken-back'
+const NO_SUCH_FILE = '-'
+const SAY_THE_REQUESTS = `said_as() { v="$(base64 2>/dev/null < "$1" | tr -d '\\n')"; printf ' %s' "\${v:-${NO_SUCH_FILE}}"; }
+still=
+for r in "${REMOTE_HOOK_DIR}"/req-*.json; do
+  [ -s "$r" ] || continue
+  f=\${r##*/}
+  still="$still $f "
+  case "$said" in *" $f "*) continue ;; esac
+  tab="$(LC_ALL=C sed -n 's/^{"tabId":"\\([A-Za-z0-9-]*\\)".*/\\1/p' "$r" 2>/dev/null)"
+  started="$(cat "${REMOTE_TABS_DIR}/$tab.started-by" 2>/dev/null)"
+  h="\${started:-\${tab:-none}}"
+  echo "${REQUEST_LINE} $f $h$(said_as "$r")$(said_as "${REMOTE_HOOK_DIR}/$h.json")$(said_as "${REMOTE_HOOK_DIR}/$h.said")"
+done
+for f in $said; do
+  case "$still" in *" $f "*) ;; *) echo "${REQUEST_TAKEN_BACK_LINE} $f" ;; esac
+done
+said="$still"`
+
+export interface RequestOnTheBell {
+  name: string
+  takenBack: boolean
+  hooksWriteAs: string
+  request: string
+  sessionNote?: string
+  ownerWords?: string
+}
+
+export function requestOnTheBell(line: string): RequestOnTheBell | undefined {
+  const [kind, name = '', hooksWriteAs = '', ...files] = line.split(' ')
+  const takenBack = kind === REQUEST_TAKEN_BACK_LINE
+  if (!takenBack && (kind !== REQUEST_LINE || !/^[A-Za-z0-9-]+$/.test(hooksWriteAs)))
+    return undefined
+  const [request, sessionNote, ownerWords] = files.map((said) =>
+    said === NO_SUCH_FILE ? undefined : Buffer.from(said, 'base64').toString('utf8')
+  )
+  return { name, takenBack, hooksWriteAs, request: request ?? '', sessionNote, ownerWords }
+}
+
+// PLATFORM§33 PLATFORM§37
 export function hookBellCmd(): string {
   return remoteShCommand(
-    `${EVERY_FILE_STAMPED}; mkdir -p "${REMOTE_HOOK_DIR}" 2>/dev/null; was=; n=0; i=0; ` +
+    `${EVERY_FILE_STAMPED}; mkdir -p "${REMOTE_HOOK_DIR}" 2>/dev/null; was=; said=; n=0; i=0; ` +
       `while [ "$i" -lt ${ENDS_AFTER_N_LOOKS_SO_A_LOST_LINK_LEAVES_NO_LOOP_FOR_LONG} ]; do i=$((i + 1)); ` +
       `now="$(${HOOK_DIR_SUM})"; ` +
-      `if [ "$now" != "$was" ]; then was="$now"; n=0; echo "${HOOKS_CHANGED}"; ` +
+      `if [ "$now" != "$was" ]; then was="$now"; n=0; ${SAY_THE_REQUESTS}; echo "${HOOKS_CHANGED}"; ` +
       `else n=$((n + 1)); [ "$n" -ge ${SAYS_STILL_HERE_EVERY_N_LOOKS} ] && n=0 && echo "${STILL_HERE}"; fi; ` +
       `sleep ${HOOK_DIR_LOOKED_AT_EVERY_S} || exit 1; done`
   )

@@ -3,7 +3,7 @@ import path from 'path'
 import type { AgentCatalog, AgentOneShot, OneShotTarget } from '@core/agent/agentsMain'
 import type { McpServer } from '@shared/types'
 import type { ListedModel } from '@shared/sessionPicks'
-import { readAgyModels } from './agyAccounts'
+import { AGENT_WITH_NO_TOOLS, readAgyModels } from './agyAccounts'
 import { WORDS_NOT_PROBED, withSystemFirst, type ModelAndEffort } from '@core/assistModels'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import {
@@ -42,7 +42,9 @@ export const agyOneShot: AgentOneShot = {
   argv: (job, launch) => AGY_ONE_SHOT(withSystemFirst(job), launch),
   stdin: () => '',
   answerFrom: agyResponse,
-  stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED
+  stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED,
+  // AGY§42
+  argsThatTurnEveryToolOff: ['--agent', AGENT_WITH_NO_TOOLS]
 }
 
 // AGY§30
@@ -154,6 +156,7 @@ export const agyCatalog = (
   oneShot: agyOneShot,
   // AGY§4 AGY§31
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [],
+  moreSkillFoldersInTheHomeOfAMachine: () => [],
   // AGY§30
   mcpServersOn: async (folders) => {
     const walks = await Promise.all(

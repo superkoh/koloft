@@ -5,7 +5,8 @@ import os from 'os'
 import path from 'path'
 import { promisify } from 'util'
 import { shq } from '../../../src/shared/shellQuote'
-import { seedSettings, type E2EEnv } from './env'
+import { addKeychainEntry, seedSettings, type E2EEnv } from './env'
+import { portFreeOnTheMac } from './fixtureServer'
 import { writeExec } from './remote'
 
 const FIXTURES = path.join(__dirname, '..', 'fixtures')
@@ -19,6 +20,7 @@ const DOCKER_OFF_THE_PLAYWRIGHT_PATH = [
 ]
 const SSH = '/usr/bin/ssh'
 const LAB_LABEL = 'koloft-e2e-ssh-lab'
+const TEST_WORKER_LABEL = `${LAB_LABEL}.test-worker`
 const LAB_READY_DEADLINE_MS = 30_000
 const LAB_POLL_MS = 250
 const KOLOFT_MASTER_SOCKETS = ['%C', '%C-spill']
@@ -84,6 +86,54 @@ export function dockerAvailable(): boolean {
 
 function dk(args: string[]): string {
   return execFileSync(docker(), args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+}
+
+const linesOf = (out: string): string[] => out.split('\n').filter(Boolean)
+
+function logsOf(container: string): string {
+  const r = spawnSync(docker(), ['logs', container], { encoding: 'utf8' })
+  return `${r.stdout}${r.stderr}`
+}
+
+function startTimeOf(pid: string): string {
+  return spawnSync('/bin/ps', ['-o', 'lstart=', '-p', pid], {
+    encoding: 'utf8',
+    env: { TZ: 'UTC', LC_ALL: 'C' }
+  }).stdout.trim()
+}
+
+function labelsOfALabThisTestWorkerBuilds(): string[] {
+  if (process.env.TEST_WORKER_INDEX === undefined) return []
+  const pid = String(process.pid)
+  const started = startTimeOf(pid)
+  return started ? ['--label', `${TEST_WORKER_LABEL}=${pid}@${started}`] : []
+}
+
+function testWorkerIsGone(worker: string): boolean {
+  const [pid, started] = worker.split('@')
+  try {
+    process.kill(Number(pid), 0)
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ESRCH'
+  }
+  const startedNow = startTimeOf(pid)
+  return startedNow !== '' && startedNow !== started
+}
+
+function removeLabsOfGoneTestWorkers(): void {
+  const listed = ['--filter', `label=${TEST_WORKER_LABEL}`]
+  const worker = ['--format', `{{.Label "${TEST_WORKER_LABEL}"}}`]
+  const workers = new Set([
+    ...linesOf(dk(['ps', '-a', ...listed, ...worker])),
+    ...linesOf(dk(['network', 'ls', ...listed, ...worker]))
+  ])
+  for (const gone of [...workers].filter(testWorkerIsGone)) {
+    const itsOwn = ['-q', '--filter', `label=${TEST_WORKER_LABEL}=${gone}`]
+    const containers = linesOf(dk(['ps', '-a', ...itsOwn]))
+    if (containers.length) spawnSync(docker(), ['rm', '-f', ...containers], { stdio: 'ignore' })
+    const networks = linesOf(dk(['network', 'ls', ...itsOwn]))
+    if (networks.length) spawnSync(docker(), ['network', 'rm', ...networks], { stdio: 'ignore' })
+  }
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -183,14 +233,22 @@ function labConfig(lab: SshLab, emptyKnownHosts: string, agentOnlyPub: string): 
   ].join('\n')
 }
 
-function sshWorks(lab: SshLab, alias: LabAlias): boolean {
-  return (
-    spawnSync(
-      SSH,
-      ['-F', lab.config, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', alias, 'true'],
-      { stdio: 'ignore', timeout: 10_000 }
-    ).status === 0
+function sshFailure(lab: SshLab, alias: LabAlias): string | undefined {
+  const r = spawnSync(
+    SSH,
+    ['-F', lab.config, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', alias, 'true'],
+    { encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: 10_000 }
   )
+  if (r.status === 0) return undefined
+  return `ssh ${alias} (${r.error?.message ?? `exit ${r.status}`}): ${r.stderr}`
+}
+
+function firstSshFailure(lab: SshLab, aliases: LabAlias[]): string | undefined {
+  for (const alias of aliases) {
+    const failure = sshFailure(lab, alias)
+    if (failure) return failure
+  }
+  return undefined
 }
 
 export async function startSshLab(
@@ -199,6 +257,8 @@ export async function startSshLab(
 ): Promise<SshLab> {
   const dir = path.join(env.home, 'ssh-lab')
   fs.mkdirSync(dir, { recursive: true })
+  removeLabsOfGoneTestWorkers()
+  const labels = ['--label', LAB_LABEL, ...labelsOfALabThisTestWorkerBuilds()]
   const image = ensureImage('koloft-e2e-sshd', IMAGE_SOURCES)
   const id = `${process.pid}-${crypto.randomBytes(3).toString('hex')}`
   const lab: SshLab = {
@@ -230,13 +290,12 @@ export async function startSshLab(
   fs.chmodSync(agentOnlyPub, 0o600)
   const pub = fs.readFileSync(`${lab.key}.pub`, 'utf8').trim()
   try {
-    dk(['network', 'create', '--label', LAB_LABEL, lab.network])
+    dk(['network', 'create', ...labels, lab.network])
     const run = (name: string, extra: string[], from = image): string =>
       dk([
         'run',
         '-d',
-        '--label',
-        LAB_LABEL,
+        ...labels,
         '--name',
         name,
         '--hostname',
@@ -253,8 +312,9 @@ export async function startSshLab(
       run(lab.oldGit, [], ensureImage('koloft-e2e-sshd-oldgit', OLD_GIT_IMAGE_SOURCES))
     if (opts.noNode)
       run(lab.noNode, [], ensureImage('koloft-e2e-sshd-nonode', NO_NODE_IMAGE_SOURCES))
-    run(lab.bastion, ['-p', '127.0.0.1::22'])
-    lab.port = Number(/:(\d+)/.exec(dk(['port', lab.bastion, '22/tcp']))?.[1])
+    // PLATFORM§94
+    lab.port = await portFreeOnTheMac()
+    run(lab.bastion, ['-p', `127.0.0.1:${lab.port}:22`])
     const [bastionKey, targetKey] = await Promise.all([
       hostKeyOf(lab.bastion),
       hostKeyOf(lab.target)
@@ -273,14 +333,19 @@ export async function startSshLab(
       path.join(lab.hopDir, 'kt-hop'),
       `#!/bin/sh\nexec ${SSH} -F ${JSON.stringify(lab.config)} -W "$1:$2" kt-jump\n`
     )
+    const machines: [LabAlias, string][] = [['kt-key', lab.target]]
+    if (opts.oldGit) machines.push(['kt-oldgit', lab.oldGit])
+    if (opts.noNode) machines.push(['kt-nonode', lab.noNode])
+    const aliases = machines.map(([alias]) => alias)
     const deadline = Date.now() + LAB_READY_DEADLINE_MS
-    while (
-      !sshWorks(lab, 'kt-key') ||
-      (opts.oldGit && !sshWorks(lab, 'kt-oldgit')) ||
-      (opts.noNode && !sshWorks(lab, 'kt-nonode'))
-    ) {
-      if (Date.now() > deadline)
-        throw new Error(`ssh lab never came up: ${dk(['logs', lab.target])}`)
+    let failure: string | undefined
+    while ((failure = firstSshFailure(lab, aliases))) {
+      if (Date.now() > deadline) {
+        const logs = [lab.bastion, ...machines.map(([, container]) => container)].map(
+          (container) => `${container} logged:\n${logsOf(container)}`
+        )
+        throw new Error(`ssh lab never came up: ${[failure, ...logs].join('\n')}`)
+      }
       await sleep(LAB_POLL_MS)
     }
     return lab
@@ -484,10 +549,8 @@ export function servePageOnTarget(
 }
 
 export function loginsAccepted(lab: SshLab, user: string): number {
-  const r = spawnSync(docker(), ['logs', lab.target], { encoding: 'utf8' })
-  return `${r.stdout}${r.stderr}`
-    .split('\n')
-    .filter((l) => l.includes(`Accepted publickey for ${user} `)).length
+  return linesOf(logsOf(lab.target)).filter((l) => l.includes(`Accepted publickey for ${user} `))
+    .length
 }
 
 export function remoteKeyFor(alias: LabAlias, user: string): string {
@@ -516,14 +579,18 @@ function claudeTokenFromKeychain(): string {
 
 const LINUX_CLAUDE = process.env.KOLOFT_SMOKE_CLAUDE_LINUX ?? ''
 const CLAUDE_TOKEN = process.env.KOLOFT_SMOKE_OAUTH_TOKEN || claudeTokenFromKeychain()
-export const HAVE_LINUX_CLAUDE = fs.existsSync(LINUX_CLAUDE) && !!CLAUDE_TOKEN
+export const HAVE_LINUX_CLAUDE_BINARY = fs.existsSync(LINUX_CLAUDE)
+export const NEEDS_LINUX_CLAUDE_BINARY =
+  'set KOLOFT_SMOKE_CLAUDE_LINUX (a Linux claude binary for the lab machine’s CPU)'
+export const HAVE_LINUX_CLAUDE = HAVE_LINUX_CLAUDE_BINARY && !!CLAUDE_TOKEN
 export const NEEDS_LINUX_CLAUDE =
   'set KOLOFT_SMOKE_CLAUDE_LINUX (a Linux claude binary for the lab machine’s CPU) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT'
 
 export function installClaudeOnTheMachine(
   lab: SshLab,
   binary: string,
-  alsoTrusted: string[] = []
+  alsoTrusted: string[] = [],
+  alsoInClaudeJson: Record<string, unknown> = {}
 ): void {
   installOnTarget(lab, binary, '/usr/local/bin/claude')
   // CC§9 CC§10
@@ -532,6 +599,7 @@ export function installClaudeOnTheMachine(
     'kuser',
     `printf '%s' ${JSON.stringify(
       JSON.stringify({
+        ...alsoInClaudeJson,
         hasCompletedOnboarding: true,
         projects: Object.fromEntries(
           ['/home/kuser/proj', ...alsoTrusted].map((dir) => [dir, { hasTrustDialogAccepted: true }])
@@ -558,6 +626,60 @@ export function useRealClaudeOnTheMachine(
     : {}
   keychain['koloft-dev-claude-oauth'] = { alpha: CLAUDE_TOKEN }
   fs.writeFileSync(env.keychainFile, JSON.stringify(keychain))
+}
+
+const FAKE_MESSAGES_PORT = 8092
+const PLAYWRIGHT_MCP = '@playwright/mcp@0.0.88'
+export const PLAYWRIGHT_MCP_THE_OWNER_ADDED = {
+  playwright: { command: 'playwright-mcp', args: [] as string[] }
+}
+export const FAKE_MODEL_SAYS_ONCE_ITS_TOOL_ANSWERED = 'the page is open'
+
+// CC§7 CC§22
+export function useRealClaudeWithPlaywrightMcpAndAFakeModelOnTheMachine(
+  env: E2EEnv,
+  lab: SshLab
+): void {
+  installClaudeOnTheMachine(lab, LINUX_CLAUDE, [], { mcpServers: PLAYWRIGHT_MCP_THE_OWNER_ADDED })
+  runOnTargetAsRoot(lab, `npm install -g --no-audit --no-fund ${PLAYWRIGHT_MCP}`)
+  const asksBeforeAToolNoRuleAllows = {
+    permissions: { defaultMode: 'default' },
+    env: { ENABLE_TOOL_SEARCH: 'false' }
+  }
+  runOnTarget(
+    lab,
+    'kuser',
+    `mkdir -p .claude && printf '%s' ${shq(JSON.stringify(asksBeforeAToolNoRuleAllows))} > .claude/settings.json`
+  )
+  const at = '/usr/local/lib/fake-messages.js'
+  dk(['cp', path.join(FIXTURES, 'fake-messages.js'), `${lab.target}:${at}`])
+  dk(
+    labExec(
+      lab.target,
+      [
+        'node',
+        at,
+        String(FAKE_MESSAGES_PORT),
+        'mcp__playwright__browser_navigate',
+        FAKE_MODEL_SAYS_ONCE_ITS_TOOL_ANSWERED
+      ],
+      ['-d', '-u', 'kuser']
+    )
+  )
+  addKeychainEntry(env, 'koloft-dev-custom-endpoint', 'fake-model', 'a-made-up-token')
+  seedSettings(env, {
+    accounts: [
+      {
+        name: 'fake-model',
+        kind: 'custom',
+        enabled: true,
+        fable: 'unknown',
+        status: 'ok',
+        addedAt: 1,
+        baseUrl: `http://127.0.0.1:${FAKE_MESSAGES_PORT}`
+      }
+    ]
+  })
 }
 
 export function transcriptOnTarget(lab: SshLab, sessionId: string): string {
