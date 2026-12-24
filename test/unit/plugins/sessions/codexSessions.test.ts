@@ -5199,6 +5199,28 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
     }
   )
 
+  // ADR-0065 CODEX§11
+  it('“Approve for me” picked in a tab before Koloft restarts under it still counts after: the model its screen names for a /new there stays, also when that conversation is resumed later', async () => {
+    const { next, tabId } = await keepQuitThenTakeBack(() => thePersonPicksTheModelIn(A))
+    try {
+      opensWithAnApprover(A, 'auto_review')
+      opensWithAnApprover(NEW_ONE, 'auto_review', {
+        method: 'thread/start',
+        theScreenNamesIt: true
+      })
+      expect(settingsKoloftSent()).toEqual([])
+
+      await next.stop(tabId)
+      vi.spyOn(next, 'availability').mockResolvedValue({ id: 'codex', available: true })
+      await next.resume({ sessionId: codexSessionKey(NEW_ONE), cwd: repo })
+      opensWithAnApprover(NEW_ONE, 'auto_review')
+      expect(askedOf(transports.at(-1)!)).toContain('thread/backgroundTerminals/list')
+      expect(settingsKoloftSent()).toEqual([])
+    } finally {
+      await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+    }
+  })
+
   // ADR-0065
   it('a tab an older Koloft left running comes back within 5 s though its account’s config never answers, and an old conversation in it goes back to the person', async () => {
     const configAsked = deferred<void>()
