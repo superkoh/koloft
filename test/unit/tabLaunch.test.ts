@@ -17,15 +17,19 @@ vi.mock('electron', async () => {
 const codex = vi.hoisted(() => ({
   transports: [] as { sessionEnv?: Record<string, string>; configOverrides?: string[] }[]
 }))
-vi.mock('../../src/agents/codex/main/codexRuntime', () => ({
-  resolveCodexRuntime: async () => ({
-    binary: '/fixture/codex',
-    env: {},
-    version: '999.0.0',
-    verified: true
-  }),
-  updateCodex: async () => {}
-}))
+vi.mock('../../src/agents/codex/main/codexRuntime', async () => {
+  const { cliThatNeedsNoUpdate } = await import('./helpers/cliRuntimeStandIn')
+  return {
+    codexOwnCopy: () =>
+      cliThatNeedsNoUpdate(async () => ({
+        binary: '/fixture/codex',
+        env: {},
+        version: '999.0.0',
+        verified: true,
+        isKoloftsCopy: false
+      }))
+  }
+})
 vi.mock('../../src/agents/codex/main/codexTransport', () => ({
   SERVER_PID_FILE: 'server.pid',
   createCodexTransport: async (options: (typeof codex.transports)[number]) => {
@@ -299,6 +303,7 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     builtInStatusLine: () => true,
     browserEndpoint: () => '',
     openShimRoot: path.join(home, 'codex-open'),
+    userData: path.join(home, 'userData'),
     playwrightBin: path.join(home, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',

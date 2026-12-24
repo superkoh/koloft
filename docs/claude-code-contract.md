@@ -2207,7 +2207,8 @@ the removal if Koloft quits first.
   suffix. **Hosted by CC's resident process (claude daemon), it does NOT die with the
   window** (measured alive nearly two days, waiting for an answer).
 - **The copy inherits the parent tab's hook settings**, so every report it sends claims
-  the parent tab's identity; its SessionStart carries `source=fork` (2026-08-20; again
+  the identity written in those hooks' commands (Koloft writes the parent tab's id there);
+  its environment, `KOLOFT_TAB_ID` too, may be another tab's (2.1.358, below). Its SessionStart carries `source=fork` (2026-08-20; again
   on the `/background` move below, and 3 of 3 `/fork` runs on 2.1.311); **its self-stop fires SessionEnd reason=`prompt_input_exit`**
   (the job_stop_self path, read from CC source) — the same reason a person's `/exit`
   gives.
@@ -2262,7 +2263,8 @@ the removal if Koloft quits first.
     pty (SIGHUP) leaves the copy running and listed.
   - **`claude --resume <copy's full id>` while the copy runs becomes the attach**: the
     process's command line reads `claude attach <jobId>` within 12 s, no second
-    registry entry appears, and a prompt typed there runs in the copy.
+    registry entry appears, and a prompt typed there runs in the copy. That is with no
+    option on the command line; with Koloft's it is refused (2.1.358, below).
   - The copy is hosted by a transient daemon (`daemon.log`: `origin=transient`, `bg
     claimed-spare <jobId> (slash)`), whose control socket is
     `/tmp/cc-daemon-<uid>/<hash>/control.sock`, one per `HOME`. `claude daemon stop
@@ -2492,6 +2494,60 @@ the removal if Koloft quits first.
   session matching '<id>'" and exit 1 to all four; 2.1.355 did each one with exit 0. The
   short id worked for `logs` and `stop` on both, and `claude agents --json --all` gave the
   same fields. `claude attach` was not run. Koloft calls none of them (`grep`).
+- **`claude --resume <id>` of a running background session becomes the attach only without
+  options; with the options Koloft passes it is refused.** 2026-12-24, CC 2.1.358
+  linux-arm64, the e2e SSH lab image (Docker, `--network none`, user `node`), tmux 3.3a, a
+  stand-in Messages API, an `apiKeyHelper` key; a `/fork` copy waiting for its first
+  prompt, one run each:
+  - No option, or only `--name <text>`: the process turns into `claude attach <jobId>`, as
+    on 2.1.311 above. With `--settings <file>`, `--plugin-dir <dir>`,
+    `--append-system-prompt-file <file>`, `--permission-mode default` or `--model opus
+    --effort high`, each alone, it printed `That session is running in the background
+    (<jobId>). Run `claude attach <jobId>` to open it, or `claude stop <jobId>` first to
+    resume it here. Add --fork-session to branch off a copy instead.` and exited 1. With
+    `--dangerously-skip-permissions`, alone or beside the others, it asked its Bypass
+    Permissions question first and refused the same way after "Yes, I accept"; while that
+    question was open a second registry entry (`kind: "interactive"`) held the id. In no
+    case did two processes run the conversation. So a Koloft tab, which always passes
+    `--settings`, does not join a background copy: it ends with that line.
+  - `claude attach <jobId>` and `claude --settings <file> attach <jobId>` both joined it, and
+    a prompt typed there ran in the copy (UserPromptSubmit and Stop under the copy's id).
+    Ctrl+C twice, or `/exit`, in the attached view led to the agents view, not out of the
+    process; killing its tmux session left the copy running. After `claude stop <jobId>`
+    the registry entry was gone and a plain `--resume` ran it as an ordinary
+    `interactive` session.
+- **What says what a background session is doing, on 2.1.358.** Same day, binary and lab,
+  `--permission-mode default`, a logging hook, one run each:
+  - `/fork <prompt>` whose first tool call needed a yes: registry `status: "waiting"`,
+    `waitingFor: "permission prompt"`, `name: "⑂ <prompt>"`; `jobs/<jobId>/state.json`
+    `tempo: "blocked"`, `needs: "approve Bash: <command>"`, `forkParentSessionId` the
+    window's id. A bare `/fork` read `status: "idle"` and `needs: "send a prompt to
+    start"`. The copy's hooks fired in the window's settings: SessionStart `fork`,
+    UserPromptSubmit, PermissionRequest, Notification. Killing the window's tmux session
+    left the copy waiting on its question.
+  - `/background` and ← each made a `kind: "bg"` entry too, but their `state.json` has no
+    `forkParentSessionId`. After ← the old transcript ended with `continued-in` naming the
+    new id, and the agents view the window shows held a second `bg` entry of its own
+    (SessionStart `startup`, its id as its `name`); the last record after `/background` was
+    `cost-state`, naming no successor.
+  - `claude agents --json` took 50 ms with no TTY and left out no running session.
+- **The same files on a Mac, and whose environment a copy gets.** 2026-12-24, CC 2.1.358
+  darwin-arm64, a throwaway `HOME`, a stand-in Messages API, an `apiKeyHelper` key, python
+  ptys, one run: window A started with `KOLOFT_TAB_ID=tab-A` made the first copy (a bare
+  `/fork`), then window B with `KOLOFT_TAB_ID=tab-B` made three more.
+  - `forkParentSessionId` named the right window in all four. A bare `/fork` read as on Linux,
+    its `name` the window's first prompt. While its model call was held 5 s a copy read
+    `status: "busy"`, `tempo: "active"`; after its turn `idle` and `idle`; with an
+    AskUserQuestion open `status: "waiting"`, `waitingFor: "input needed"`, `needs: "answer:
+    Which colour? (Red · Blue)"`; before a Bash call `needs: "approve Bash: <command>"`.
+  - The hooks of all four, B's three too, ran with `KOLOFT_TAB_ID=tab-A`, and so did the Bash
+    command of the one asked to print its environment: a copy's environment is that of the
+    window whose `/fork` started the background service, not of the window it was made in.
+    The hooks here were in `~/.claude/settings.json`; that B's copies run the hooks of B's own
+    `--settings` file was not looked at with two windows.
+  - `claude stop <jobId>` with a `claude attach <jobId>` open in another pty ended both: the
+    attached process printed "Session <jobId> has exited." and was gone within 4 s;
+    `state.json` stayed, with `state: "stopped"`, and the registry file went.
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
@@ -4211,8 +4267,8 @@ other bullets of §9 were not re-measured on this build.
   the wait remain, and retries at once when it was; after a "lifted" that met another
   usage-limit 429 the gap grows, up to 3 h. Without `CLAUDE_CODE_RETRY_WATCHDOG` no wait is
   long enough for it to act (`strings`, 2026-10-21, not run). Koloft sets none of the
-  four. The `CLAUDE_CODE_*` names the
-  2.1.300 binary adds over 2.1.299 (`strings`, 2026-10-15; pointers, none read):
+  four; what the mode does when run, beside no variable set, is in the next bullet. The
+  `CLAUDE_CODE_*` names the 2.1.300 binary adds over 2.1.299 (`strings`, 2026-10-15; pointers, none read):
   `ATTACHMENTS_BY_PATH`, `FILE_READ_MAX_PDF_PAGES_PER_MESSAGE`,
   `FILE_READ_MAX_PDF_PAGES_PER_TURN`, `HIDE_REPLY_SERVER_NAME`,
   `MESSAGES_PROMPT_CACHE_TTL`; gone: `FORCE_SANDBOX`. The
@@ -4224,6 +4280,42 @@ other bullets of §9 were not re-measured on this build.
   `SANDBOX_LEAVE_DENIES_TO_SRT_WIN`, `SANDBOX_LEAVE_PARENT_FOLDERS_ALONE`,
   `SETTLE_TOUCHED_FILES` (gone again in 2.1.306), `STRICT_INLINE_SHELL_RM_PROMPT`,
   `TRANSCRIPT_SLIM_TOOL_RESULTS`; gone: `WEBSEARCH_CITATIONS_DECLARED`.
+- **At a usage limit that resets within a day an interactive session waits and goes on by
+  itself, with no variable set; unattended retry mode waits inside the turn instead.**
+  2026-12-24, CC 2.1.358 linux-arm64 (`npm pack`), the e2e SSH lab image with `--network
+  none`, a non-root user, the TUI in a python pty that answers its OSC 7501
+  query, `pyte` for the screen, a throwaway `HOME`, a made-up `CLAUDE_CODE_OAUTH_TOKEN`, a logging hook on 11 events, and
+  a stand-in Messages API whose 429 carried `anthropic-ratelimit-unified-status: rejected`
+  and the reset; one run per case. The changelog has the first half since 2.1.234 (the
+  `/config` setting "Continue automatically at usage limit") and, at 2.1.314,
+  says it goes on at most three times without a prompt from the person; that stop was not
+  run.
+
+  | What the stand-in answered | No variable set | `CLAUDE_CODE_RETRY_WATCHDOG=1` |
+  | --- | --- | --- |
+  | 5-hour limit, reset 40 to 70 s away | `StopFailure` (`rate_limit`) and OSC 7501 `error` at once; the screen says "set to continue automatically at 1:11pm"; 50 to 80 s after the reset CC sends itself a prompt and the turn ends with `Stop` | no hook, OSC 7501 stays `working`; the screen says "5-hour limit reached · retrying in 56s (1:08pm) · attempt 1/300"; it asks again within 2 s of the reset, then `Stop` |
+  | 5-hour limit 20 h away, weekly limit 4 h or 23 h away | the same line with the later time | 5-hour limit 1 h away: waits, as above |
+  | 5-hour limit 30 h away, weekly limit 25 h or 3 days away | `StopFailure`, then a menu: "1. Stop and wait for limit to reset", "2. Wait here, then continue automatically at …", "3. Upgrade your plan"; OSC 7501 `blocked`, `msg` "dialog open", no `kind` | weekly, 3 days: "Weekly limit reached · retrying in 5h", `working` |
+  | 529 `overloaded_error` every time | `StopFailure` after 11 requests in 168 s | with `…_MAX_WAIT_MS=60000`, `StopFailure` at 60 s; with no budget and `CLAUDE_CODE_MAX_RETRIES=10`, still `working` at 420 s, 10 requests up to 144 s apart, the next one 5 min away |
+  | 500 `api_error` every time | `StopFailure` after 11 requests in 183 s | still `working` at 420 s after 17 requests; the budget does not count for it, `CLAUDE_CODE_MAX_RETRIES=10` brings back 11 requests |
+
+  - **A budget that is too small ends the turn, not the wait.** A reset further away than
+    `…_MAX_USAGE_LIMIT_WAIT_MS` gives `StopFailure` at once, one further than
+    `…_MAX_WAIT_MS` alone gives it when that budget is spent, and in both the session is
+    then where it is with no variable set: with a 20 s budget and a reset 60 s away it still
+    went on by itself after the reset, and with a 24 h budget the 3-day weekly limit opened
+    the menu. The budget is per request: under 90 s, two waits of 60 s in one turn both
+    passed.
+  - The prompt CC sends itself is "Your claude.ai usage limit has reset. Continue the task
+    you were working on when the limit was reached; do not repeat work that is already
+    complete." It fires `UserPromptSubmit` and a `Notification` of type
+    `quota_auto_resume_fired`; its transcript record has `isMeta: true`, `origin.kind:
+    "auto-continuation"` and `promptSource: "system"`. A message typed during the wait goes
+    out at once, meets the limit and starts a new wait.
+  - A sign-in that is not a claude.ai login (`ANTHROPIC_AUTH_TOKEN`) retried
+    the same 429 inside the turn with no variable set, 67 s later (`retry-after` said 60).
+  - Esc during a wait of unattended retry mode fires `Interrupt` and ends the turn.
+  - Not run: a real account at its limit, darwin-arm64, 2.1.293.
 - **A new directory always asks for trust on its first launch**, and
   `--dangerously-skip-permissions` does not skip that question ("Quick safety check: Is
   this a project you created or one you trust?", default answer "No, exit"). **From
@@ -4985,6 +5077,14 @@ sessions plus a tmux probe, 2026-09-23, CC 2.1.281 (bullets below).
     `promptedAt` (milliseconds since 1970) after `statusUpdatedAt`; it is absent before the
     first prompt and again after `/clear`. The other keys and every `status` were the same.
     linux-arm64 has it too. Koloft's reader does not take it.
+- **The `tmux` key keeps the name the tmux session had when claude started.** 2026-12-24,
+  CC 2.1.358 linux-arm64 in the lab of the §5 bullets for 2.1.358, one run: claude started
+  in `tmux -L koloft new-session -s k-<id1>`, then `tmux rename-session` to `k-<id2>`: the
+  key read `k-<id1>:@0.%0` 1.5 s after the rename, after one more turn, after `/clear`
+  (which put the new `sessionId` in the same file) and after a turn following it. So after a
+  `/clear` in a Koloft tab on another machine, the entry holds the new id with the old tmux
+  name, and `heldOnMachineOutsideKoloft` reads it as not Koloft's; it is asked only once
+  that tab's tmux is gone.
 
 Koloft dependents: `src/agents/claude/main/claudeSessionRegistry.ts`, read before resuming a
 session; `restoreOpenTabs` in `src/main/index.ts`, which starts the Keep running
@@ -6326,9 +6426,23 @@ sessions.
     earlier (one run each), and none once both were resumed. So handing such a message
     over again after a usual stop would have the work done twice, and the receiver's
     transcript does not say whether the sender was told.
+  - **`hop-chain` is on a SendMessage only while it waits.** 2026-12-24, CC 2.1.358,
+    darwin-arm64, a throwaway `HOME`, a stand-in Messages API. A message sent in a turn
+    that another session's message started (an answer) had `hop-chain="…"` after `from` in
+    its `enqueue` (2 of 2); once read, the `user` record held the same envelope without it
+    (1 of 1). A message sent in a turn the owner started had none in either. So the two
+    records of one message are the same text only with `hop-chain` taken out.
+  - **The sender's hooks know the socket its messages name.** Same day and version, also
+    linux-arm64 in a container: in the sender's PostToolUse hook for SendMessage,
+    `CLAUDE_CODE_MESSAGING_SOCKET` was the path in the message's `from="uds:…"`, a
+    helper's (Agent tool) message too, where the words come inside
+    `<\agent-message from="…">`. The hook ran within 2 s of the `enqueue`. A resumed
+    claude has a new path, as it holds the process id.
 
   Koloft dependents: `src/agents/claude/main/unreadMessages.ts`, which reads what was not
-  read and writes it to the resumed claude's socket.
+  read and writes Koloft's own to the resumed claude's socket;
+  `src/agents/claude/main/neverReadMessages.ts`, which finds who sent the others and tells
+  them; the `sent` line of `src/agents/claude/main/claudeHooks.ts`.
 
 ## §14 The PermissionRequest hook: answering a dialog from outside
 

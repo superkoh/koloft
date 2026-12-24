@@ -84,11 +84,37 @@ describe('which of a tab’s processes are tools that may give way', () => {
   })
 })
 
-describe('the agents’ programs, built from the manifests', () => {
-  it('match exactly the command lines the hand-written pattern matched', () => {
-    const handWritten =
-      /^(?:\S*\/)?(?:node\s+\S*\/(?:claude|codex|agy)(?:\.js)?\s|node\s+\S*\/(?:claude-code|codex)\/\S*\s|(?:claude|codex|agy)(?:\s|$))/
-    expect(AGENT_PROGRAM.source).toBe(handWritten.source)
-    expect(AGENT_PROGRAM.flags).toBe(handWritten.flags)
+describe('which command lines are an agent’s own program', () => {
+  const KOLOFTS_CODEX =
+    '/Users/me/Library/Application Support/Koloft/codex-cli/9.5.3/packages/standalone/current/bin/codex'
+
+  it.each([
+    'claude',
+    '/Users/me/.local/bin/claude --settings x',
+    '/opt/homebrew/bin/node /opt/homebrew/bin/claude --settings y',
+    'node /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js -p',
+    'node /usr/local/lib/node_modules/@openai/codex/bin/codex.js app-server',
+    '/Users/me/.local/bin/codex app-server --stdio',
+    'agy --gemini_dir=/x',
+    KOLOFTS_CODEX,
+    `${KOLOFTS_CODEX} app-server --listen unix:///tmp/x.sock KOLOFT_TAB_ID=pty-1`,
+    `${KOLOFTS_CODEX} --remote unix:///tmp/x.sock -C /Users/me/my project`
+  ])('%s is', (command) => {
+    expect(AGENT_PROGRAM.test(command)).toBe(true)
+  })
+
+  it.each([
+    'node vitest KOLOFT_TAB_ID=pty-1',
+    '/usr/bin/tail -f /Users/me/.local/bin/codex',
+    '/Users/me/.local/share/agy/agy-bin-1.4.0',
+    `/bin/zsh -lc ${KOLOFTS_CODEX} exec hello`,
+    `/bin/zsh ${KOLOFTS_CODEX}`,
+    `/opt/homebrew/bin/node server.mjs ${KOLOFTS_CODEX} app-server`,
+    `/opt/homebrew/bin/node server.mjs CODEX=${KOLOFTS_CODEX} HOME=/Users/me`,
+    `node server.mjs PATH=/usr/bin:${KOLOFTS_CODEX} HOME=/Users/me`,
+    '/Users/me/Library/Application Support/Koloft/codex-cli/9.5.3/packages/standalone/current/bin/rg codex',
+    '/Users/me/Library/Application Support/Koloft/codex-cli/9.5.3/packages/standalone/current/bin/codex-helper'
+  ])('%s is not', (command) => {
+    expect(AGENT_PROGRAM.test(command)).toBe(false)
   })
 })

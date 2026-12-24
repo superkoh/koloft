@@ -2533,6 +2533,15 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   (`step_count` went 5 → 4). `pragma integrity_check` stays ok and nothing is logged.
   While the second side runs a turn, the summaries row's `step_count` and
   `last_modified_time` change.
+- **The same on 1.6.4.** 2026-12-24, linux-arm64 from the manifest (sha512 checked), Docker
+  with no network, tmux 3.3a, a fake Gemini server, one run: the first agy took turns 1, 3
+  and 5, a second one opened with `--conversation=<id>` took 2 and 4. The second showed the
+  banner; the first showed nothing. After turn 3 the db held turns 1 and 3, after turn 4 it
+  held 1, 3 and 4, after turn 5 it held 1, 3 and 5. Opened again after both had quit, the
+  conversation drew and sent the model 1, 3 and 5: the second side's turns were gone from
+  it, left only in `transcript.jsonl`. `flock -n` on the presence lock failed while the
+  first ran, and passed once it had quit. Koloft asks that lock before a resume, on this Mac
+  (`heldElsewhere`) and on another machine (`agyHeldCmd`), and refuses.
 
 ## §25 Shell commands the model runs
 
