@@ -1442,6 +1442,8 @@ export class ClaudeBackend implements SessionBackend {
       return
     }
     if (part !== 'itsEvent') {
+      if (obj.event === 'stop' || obj.event === 'stop-failed')
+        this.d.tracker.noteWhenItStopped(obj.tabId, obj.at)
       // CC§8
       if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
       if (obj.event === SHELL_WROTE_EVENT)
