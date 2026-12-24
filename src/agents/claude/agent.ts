@@ -77,7 +77,6 @@ export const agent = {
     { id: 'fable', label: 'Fable' }
   ],
   brandWordStartingItsModelIds: 'claude',
-  pickEveryAccountRunsBelowItsCostlierOwnDefault: { model: 'opus', effort: 'high' },
   // CC§9
   smallJobModels: {
     smallAndQuick: { model: 'haiku' },

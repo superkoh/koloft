@@ -45,10 +45,13 @@ export { expect }
 
 const A_FAKES_LOG = /^fake-.+\.jsonl$/
 const WHAT_MAIN_PRINTED = 'main-process.log'
+const WHY_A_STOPPED_SESSION_WAS_TOLD_OR_NOT = 'nudges.log'
 
 function keepWhatTheFakesWrote(env: E2EEnv, testInfo: TestInfo): void {
   const mainLog = path.join(env.home, WHAT_MAIN_PRINTED)
   if (fs.existsSync(mainLog)) fs.copyFileSync(mainLog, testInfo.outputPath(WHAT_MAIN_PRINTED))
+  const nudges = path.join(env.userData, WHY_A_STOPPED_SESSION_WAS_TOLD_OR_NOT)
+  if (fs.existsSync(nudges)) fs.copyFileSync(nudges, testInfo.outputPath(path.basename(nudges)))
   const sshLog = path.join(env.home, 'fake-ssh', 'log')
   if (fs.existsSync(sshLog)) fs.copyFileSync(sshLog, testInfo.outputPath('fake-ssh-log.jsonl'))
   const machine = path.join(env.home, 'fake-ssh', 'machine')
@@ -123,9 +126,12 @@ export async function launchApp(
   return app
 }
 
-export async function expectNoToastAtAnyMomentOfAWindow(page: Page): Promise<void> {
+export async function expectNoToastAtAnyMomentOfAWindow(
+  page: Page,
+  toast: Locator = page.locator('.toast')
+): Promise<void> {
   for (let i = 0; i < 8; i++) {
-    expect(await page.locator('.toast').count()).toBe(0)
+    expect(await toast.count()).toBe(0)
     await page.waitForTimeout(200)
   }
 }

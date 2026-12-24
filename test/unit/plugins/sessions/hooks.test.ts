@@ -38,7 +38,9 @@ import {
 } from '../../../../src/main/hookFiles'
 import {
   LAUNCHED_WITH_SUFFIX,
+  renewStandingFile,
   STANDING_SUFFIX,
+  TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER,
   writeStandingFiles
 } from '../../../../src/main/standingInstructions'
 import { setupHookScripts } from '../../helpers/hookScripts'
@@ -162,8 +164,12 @@ describe('injected hook script', () => {
   })
 
   // CC§1
-  it("every start and compaction lands in the status log beside the turns, in the order they happened, so a start is never applied after its session's first turn", () => {
-    fire('tabK', 'compacting', { session_id: 's1', trigger: 'manual' })
+  it("every start and compaction lands in the status log beside the turns, in the order they happened, so a start is never applied after its session's first turn; words typed after /compact that name an agent_id change nothing", () => {
+    fire('tabK', 'compacting', {
+      session_id: 's1',
+      trigger: 'manual',
+      custom_instructions: 'keep the line {"agent_id":"a1"} and what agent_id means'
+    })
     fire('tabK', 'start', { session_id: 's1', source: 'compact' })
     fire('tabK', 'start', { session_id: 's2', source: 'clear' })
     fire('tabK', 'prompt', { session_id: 's2' })
@@ -182,6 +188,51 @@ describe('injected hook script', () => {
       ]
     )
     expect(readReg('tabK.json')).toEqual(readStatusLog('tabK')[6])
+  })
+
+  // CC§1 CC§23
+  it('a subagent compacting its own context, which Claude Code reports under the main session with an agent_id, writes nothing about the main session and prints nothing, while the main session waits on a question', () => {
+    const main = {
+      session_id: 'sess-main',
+      transcript_path: '/home/u/.claude/projects/enc/sess-main.jsonl',
+      cwd: '/home/u/project'
+    }
+    const subagent = { ...main, agent_id: 'a655e7c8', agent_type: 'general-purpose' }
+    const toldFolder = path.join(path.dirname(regDir), TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER)
+    const allKoloftKnows = (): Record<string, string> =>
+      Object.fromEntries(
+        [regDir, toldFolder].flatMap((dir) =>
+          fs
+            .readdirSync(dir)
+            .map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')] as const)
+        )
+      )
+
+    writeConductorMarker(regDir, 'tabSub', 'You are the conductor.')
+    writeStandingFiles(regDir, 'tabSub', { text: 'Answer in English.' })
+    fire('tabSub', 'start', { ...main, hook_event_name: 'SessionStart', source: 'startup' })
+    renewStandingFile(regDir, 'tabSub', 'Answer in Chinese.')
+    fire('tabSub', 'prompt', { ...main, hook_event_name: 'UserPromptSubmit', prompt: 'go on' })
+    fire('tabSub', 'asked', {
+      ...main,
+      hook_event_name: 'PermissionRequest',
+      tool_name: 'Bash',
+      tool_input: { command: 'rm -rf build' }
+    })
+    const before = allKoloftKnows()
+    expect(readStatusLog('tabSub').map((r) => r.event)).toEqual(['start', 'prompt', 'ask'])
+    expect(before).toHaveProperty('sess-main')
+
+    const printed = [
+      fire('tabSub', 'compacting', {
+        ...subagent,
+        hook_event_name: 'PreCompact',
+        trigger: 'auto',
+        custom_instructions: null
+      }),
+      fire('tabSub', 'start', { ...subagent, hook_event_name: 'SessionStart', source: 'compact' })
+    ]
+    expect({ printed, known: allKoloftKnows() }).toEqual({ printed: ['', ''], known: before })
   })
 
   it('every session gets the PreCompact hook', () => {
@@ -446,7 +497,7 @@ esac
       ])
     })
 
-    it('a SendMessage that reached another running session, named bare, with its [ref] or by the from address it replies to, reports which session it went to, even when that session has a second live entry; one to a name two sessions share, to no session, or that failed reports nothing, and a "to" outside what was sent is never read', () => {
+    it('a SendMessage that reached another running session, named bare, with its [ref] or by the from address it replies to, reports which session it went to, the sender’s own socket and when, even when that session has a second live entry; one to a name two sessions share, to a session gone since or with no "to" in what was sent is reported too, with no session it went to; one that failed reports nothing', () => {
       register(process.pid, TARGET, 'test-runner')
       const second = spawn('sleep', ['30'])
       register(second.pid!, TARGET, 'test-runner')
@@ -469,8 +520,9 @@ esac
             tool_input: input,
             tool_response: { success, message: `"tests" → ${to}`, to: 'test-runner' }
           },
-          { HOME: home }
+          { HOME: home, CLAUDE_CODE_MESSAGING_SOCKET: socketOf(process.ppid) }
         )
+      const before = Math.floor(Date.now() / 1000)
       sent('test-runner')
       sent('test-runner [3fa9c1]')
       sent(`uds:${socketOf(process.pid)}`)
@@ -482,15 +534,23 @@ esac
       sent('', true, { summary: 'tests', message: 'Run' })
       twin.kill()
       second.kill()
-      expect(readStatusLog('tabS')).toEqual(
-        Array(4).fill({
+      const after = Math.floor(Date.now() / 1000)
+      const reports = readStatusLog('tabS')
+      expect(reports).toEqual(
+        [TARGET, TARGET, TARGET, TARGET, '', '', '', ''].map((toSession) => ({
           tabId: 'tabS',
           event: 'sent',
           sessionId: SENDER,
           tmux: '',
-          toSession: TARGET
-        })
+          toSession,
+          fromSocket: socketOf(process.ppid),
+          at: expect.any(Number)
+        }))
       )
+      for (const { at } of reports) {
+        expect(at).toBeGreaterThanOrEqual(before)
+        expect(at).toBeLessThanOrEqual(after)
+      }
     })
   })
 

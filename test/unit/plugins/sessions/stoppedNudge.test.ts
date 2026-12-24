@@ -984,9 +984,16 @@ describe('StoppedNudge — which question is the nudge’s', () => {
     expect(askedAQuestion()).toBe(false)
   })
 
-  it('a question already showing before Koloft saw any turn of the tab is not known to be or not be the nudge’s', () => {
-    const { askedAQuestion } = world()
+  it('a question already showing before Koloft saw any turn of the tab, or in a turn that began before Koloft opened, is not known to be or not be the nudge’s; one asked in a later turn is known not to be', () => {
+    const beganBeforeKoloftOpened = true
+    expect(world().askedAQuestion()).toBeUndefined()
+
+    const { nudge, askedAQuestion } = world()
+    nudge.turnStarted('t1', beganBeforeKoloftOpened)
     expect(askedAQuestion()).toBeUndefined()
+    nudge.dialogClosed('t1')
+    nudge.turnStarted('t1')
+    expect(askedAQuestion()).toBe(false)
   })
 
   it('a session Koloft closed the question of is told to ask it again, and the question it then asks is again the nudge’s', () => {

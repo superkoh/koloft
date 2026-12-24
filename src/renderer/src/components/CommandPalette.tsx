@@ -34,6 +34,7 @@ import {
   type PaletteItem,
   type PaletteWorkspace
 } from '../palette'
+import { tellPicturesNotSent } from '../picturesNotSent'
 import { openSessionRow } from '../sessionClick'
 import { mixesBackends, relTime } from '../sessionRows'
 import { useStore } from '../store'
@@ -211,12 +212,18 @@ export function CommandPalette({
     inputRef.current?.setSelectionRange(done.caret, done.caret)
   }
 
+  const openHit = (hit: SessionSearchHit): void => {
+    tellPicturesNotSent(pictures.length + saving)
+    onOpenHit(hit)
+  }
+
   const open = (item: PaletteItem | undefined): void => {
     if (!item || (item.kind === 'action' && item.disabled)) return
     if (mention && item.kind === 'workspace') return complete(mention, item)
     if (item.kind === 'more') return search()
-    if (item.kind === 'hit') return onOpenHit(item.hit)
+    if (item.kind === 'hit') return openHit(item.hit)
     onClose()
+    tellPicturesNotSent(pictures.length + saving)
     if (item.kind === 'session') openSessionRow(item.row, item.wsPath)
     else if (item.kind === 'workspace') useStore.getState().selectWorkspace(item.wsPath)
     else item.run()
@@ -355,7 +362,7 @@ export function CommandPalette({
     e.stopPropagation()
     if (e.altKey) search()
     else if (mode === 'search') {
-      if (at !== null && hits[at]) onOpenHit(hits[at])
+      if (at !== null && hits[at]) openHit(hits[at])
     } else if (at !== null && !e.metaKey) open(visible[at])
     else startOrList(e.metaKey, choice, start, () => startable && setListOpen(true))
   }
@@ -441,7 +448,7 @@ export function CommandPalette({
                 role="option"
                 aria-selected={i === at}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onOpenHit(h)}
+                onClick={() => openHit(h)}
               >
                 <span className="restore-title">{h.row.title}</span>
                 {h.snippet && (
