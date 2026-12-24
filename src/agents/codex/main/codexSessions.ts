@@ -1718,6 +1718,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     }
   }
 
+  protected override onceItRuns(run: CodexRun): void {
+    if (run.projectOfItsThread?.held) this.askAboutTheProject(run, run.projectOfItsThread)
+  }
+
   // ADR-0069
   private askAboutTheProject(
     run: CodexRun,
@@ -2497,8 +2501,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         releaseTools: openShim?.release ?? ((): void => {})
       }
       bound = run
-      if (held)
-        setImmediate(() => this.runs.get(tabId) === run && this.askAboutTheProject(run, here))
       return run
     } catch (error) {
       await transport?.stop()
