@@ -701,6 +701,7 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
     ...over
   })
 
+  const LAST_RAN_ON_BUSY = 'session-last-on-busy'
   const launcher = (...accts: AccountView[]) => {
     const keychainRead = vi.fn(async (_kind: string, _name: string) => null)
     const { pickAgyHome } = agyHomeAccounts({
@@ -715,7 +716,12 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
       savedHomeUsageOf: () => undefined,
       usageViews: new Map(),
       viewKey: (name, kind) => `${kind}:${name}`,
-      sessionAccounts: () => undefined,
+      sessionAccounts: () => ({
+        of: (backend, id) =>
+          backend === 'agy' && id === LAST_RAN_ON_BUSY
+            ? { name: 'busy', kind: 'agy-home' }
+            : undefined
+      }),
       keychainRead,
       keychainWrite: async () => true,
       ownersGemini: () => owners,
@@ -747,6 +753,20 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
       expect(pickAgyHome(undefined, false, model)?.account).toBe('gemini-full')
     for (const model of ['gemini-4-neon', 'neon', undefined])
       expect(pickAgyHome(undefined, false, model)?.account).toBe('other-full')
+    await roundEnds()
+  })
+
+  it('a resumed session goes back to the account it ran on, though another has more room', async () => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600
+    const quota = (used: number) => [
+      { id: 'gemini-5h', label: 'Gemini', used, minutes: 300, resetsAt }
+    ]
+    const { pickAgyHome } = launcher(
+      agyAccount('roomy', { quota: quota(0.1) }),
+      agyAccount('busy', { quota: quota(0.7) })
+    )
+    expect(pickAgyHome(LAST_RAN_ON_BUSY)?.account).toBe('busy')
+    expect(pickAgyHome()?.account).toBe('roomy')
     await roundEnds()
   })
 
