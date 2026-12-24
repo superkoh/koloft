@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Machine } from '../../src/main/host/machine'
 import { agySend } from '../../src/agents/agy/main/agyMachine'
 import {
-  AGY_LIST_JS,
   agyTranscript,
   annotationFile,
   historyEntries,
@@ -17,7 +16,6 @@ import {
 } from '../../src/agents/agy/main/agyStore'
 import {
   AGY_BRAIN_FLAGS,
-  AGY_LIST_FILE,
   agyApiCmd,
   agyTitleCmd,
   listAgyCmd,
@@ -46,14 +44,12 @@ afterEach(() => {
 })
 
 describe('the command Koloft runs on a remote machine to list its Antigravity conversations (AGY§8)', () => {
-  it("lists the machine's conversations with its own Node once Koloft's files are there, leaving out one whose own db was deleted, and fails before, so a machine not ready yet never reads as one with no conversations", () => {
-    const cmd = listAgyCmd('m-test')
+  it("lists the machine's conversations with nothing of Koloft's there but its Node, leaving out one whose own db was deleted, and fails while that Node is missing, so a machine not ready yet never reads as one with no conversations", () => {
+    const cmd = listAgyCmd()
     expect(onMachine(cmd).code).not.toBe(0)
     const bin = path.join(home, '.koloft', 'node', 'bin')
     fs.mkdirSync(bin, { recursive: true })
     fs.symlinkSync(process.execPath, path.join(bin, 'node'))
-    fs.mkdirSync(path.join(home, '.koloft', 'm-test'))
-    fs.writeFileSync(path.join(home, '.koloft', 'm-test', AGY_LIST_FILE), AGY_LIST_JS)
     writeSummaries(path.join(home, '.gemini'), [
       {
         conversation_id: 'c1',
