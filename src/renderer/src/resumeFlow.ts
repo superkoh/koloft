@@ -24,11 +24,19 @@ export type ResumeStep =
   | { kind: 'dialog'; dialog: ResumeDialogState }
   | { kind: 'notice'; message: string }
 
+const GONE_NOTICE = 'This session can no longer be found.'
 export const UNAVAILABLE_NOTICE = "This session's directory no longer exists — transcript only."
 export function stillRunningNotice(backend: SessionBackend): string {
   return `This session is still running in another ${backend} process — resuming it would start a second copy.`
 }
 export const RESTORE_FAILED_NOTICE = 'Failed to restore session.'
+
+type Unavailable = Extract<ResumePlan, { action: 'unavailable' }>['reason']
+const NOTICE_FOR: Record<Exclude<Unavailable, 'running'>, string> = {
+  unreachable: UNREACHABLE_NOTICE,
+  'not-found': GONE_NOTICE,
+  'no-cwd': UNAVAILABLE_NOTICE
+}
 
 export function planToStep(plan: ResumePlan, target: ResumeTarget): ResumeStep {
   switch (plan.action) {
@@ -42,11 +50,7 @@ export function planToStep(plan: ResumePlan, target: ResumeTarget): ResumeStep {
       return {
         kind: 'notice',
         message:
-          plan.reason === 'running'
-            ? stillRunningNotice(target.backendId)
-            : plan.reason === 'unreachable'
-              ? UNREACHABLE_NOTICE
-              : UNAVAILABLE_NOTICE
+          plan.reason === 'running' ? stillRunningNotice(target.backendId) : NOTICE_FOR[plan.reason]
       }
   }
 }

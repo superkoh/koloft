@@ -10,6 +10,7 @@ import { _electron as electron } from 'playwright'
 import fs from 'fs'
 import path from 'path'
 import { setupE2EEnv, type E2EEnv } from './env'
+import { CH } from '../../../src/shared/ipcChannels'
 import type { AttentionEvent, OsOutletsSeenByTests } from '../../../src/shared/types'
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..')
@@ -73,12 +74,19 @@ async function stopAllAndQuit(app: ElectronApplication): Promise<void> {
       .waitForEvent('close', { timeout: 15_000 })
       .catch(() => {})
     const approved = await win
-      .evaluate(() => window.api.app.approveQuit())
+      .evaluate(() => window.api.app.approveQuit(false))
+      .catch(() => approveQuitFromMain(app))
       .then(() => true)
       .catch(() => false)
     // ADR-0021
     if (approved) await exitedArmedBeforeApprovalSinceMainQuitsInsideIt
   }
+}
+
+function approveQuitFromMain(app: ElectronApplication): Promise<void> {
+  return app.evaluate(({ ipcMain }, channel) => {
+    setImmediate(() => ipcMain.emit(channel, {}, false))
+  }, CH.app.quitApproved)
 }
 
 export async function launchApp(
