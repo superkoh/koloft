@@ -8,11 +8,7 @@ import {
 import { sanitizeGitAccounts, sanitizeGitMachines, sanitizeGitPicks } from './gitAccountOps'
 import { sanitizeAssist } from './assistPicks'
 import { backendIdOf, normalizeSessionMethods } from './sessionBackend'
-import {
-  KOLOFT_PICKS_AN_UPGRADE_STARTS_WITH,
-  cleanPicks,
-  sanitizeSessionDefaults
-} from './sessionDefaults'
+import { cleanPicks, sanitizeSessionDefaults } from './sessionDefaults'
 import { stringsIn, textsIn } from './workbenchState'
 import { registerSettings } from '@core/settings'
 import { AGENT_SETTING_DEFAULTS, AGENT_SETTINGS_KEPT_ON_RESET } from '@core/agent/registry'
@@ -95,10 +91,7 @@ export function sanitizeLoadedSettings(raw: unknown): Settings {
   merged.newProjectFolders = textsIn(merged.newProjectFolders)
   merged.sessionDefaults = sanitizeSessionDefaults(merged.sessionDefaults)
   merged.projectSettingsAnswers = cleanProjectSettingsAnswers(merged.projectSettingsAnswers)
-  merged.koloftPicks =
-    'koloftPicks' in doc || Object.keys(doc).length === 0
-      ? cleanPicks(doc.koloftPicks)
-      : KOLOFT_PICKS_AN_UPGRADE_STARTS_WITH
+  merged.koloftPicks = cleanPicks(merged.koloftPicks)
   merged.everyWorkspaceInstructions = cleanVersions(merged.everyWorkspaceInstructions)
   merged.workbenchWidth = sanitizeWorkbenchWidth(
     'workbenchWidth' in doc

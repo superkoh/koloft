@@ -5,7 +5,7 @@ import { agentManifest } from '../../src/core/agent/registry'
 import { nudgeWords, type Nudge } from '../../src/plugins/sessions/main/stoppedNudge'
 import { NOT_SENT_BY_KOLOFT } from '../../src/plugins/sessions/shared/hookRules'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
-import type { BackendId } from '../../src/shared/types'
+import { ATTENTION_REASON, type BackendId } from '../../src/shared/types'
 import {
   test,
   expect,
@@ -1408,7 +1408,7 @@ test.describe(() => {
 
   for (const backend of SESSION_BACKENDS) {
     const keepsRunningThere = stillRunsThereAfterKoloftQuits(backend)
-    test(`a ${backend} session on another machine that was asking a question of its own when Koloft quit ${keepsRunningThere ? 'is not handed it while Koloft attaches again to it, still asking there; once it died there while Koloft was closed' : 'has its app-server ended there by the quit, so'} it comes back with its red dot, and only once the owner opens it is it handed that question and asks it again`, async ({
+    test(`a ${backend} session on another machine that was asking a question of its own when Koloft quit ${keepsRunningThere ? 'shows as asking now once Koloft attaches again to it there, with no new notification, and is not handed it; once it died there while Koloft was closed' : 'has its app-server ended there by the quit, so'} it comes back with its red dot, and only once the owner opens it is it handed that question and asks it again`, async ({
       env
     }) => {
       installOnTheMachine(env, backend)
@@ -1432,10 +1432,20 @@ test.describe(() => {
         const { app, page } = await launchWithRemote(env)
         try {
           const row = wsRows(page, REMOTE_WS_NAME).first()
-          await expect(row).toHaveClass(/\basked\b/, { timeout: 90_000 })
+          await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 90_000 })
           await row.click()
           await page.waitForTimeout(LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
           expect(told()).toBe(0)
+          await expect(row).toHaveClass(/\bst-approval\b/)
+          await expect(row).not.toHaveClass(/\basked\b/)
+          const asksNow = await markOfSession(page, sessionId)
+          expect(asksNow?.kind).toBe('approval')
+          expect(asksNow?.questionOfANudge).toBeUndefined()
+          expect(
+            (await osOutlets(app)).notifications.filter((n) =>
+              n.body.startsWith(ATTENTION_REASON.approval)
+            )
+          ).toEqual([])
           await wsRows(page, 'ws-a').first().click()
         } finally {
           await quitAndClose(app)
@@ -1552,7 +1562,7 @@ test.describe(() => {
   })
 
   for (const backend of SESSION_BACKENDS.filter(stillRunsThereAfterKoloftQuits))
-    test(`a ${backend} session on another machine still showing the question a nudge had it ask when Koloft reopens is not told to ask again, and still asks it`, async ({
+    test(`a ${backend} session on another machine still showing the question a nudge had it ask when Koloft reopens asks it now, as the nudge's question still, and is not told to ask again`, async ({
       env
     }) => {
       nudgesAfter(env)
@@ -1581,6 +1591,11 @@ test.describe(() => {
         await expect(row.locator(RED_DOT)).toHaveCount(1)
         await page.waitForTimeout(LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
         expect(told()).toBe(0)
+        await expect(row).not.toHaveClass(/\basked\b/)
+        expect(await markOfSession(page, sessionId)).toMatchObject({
+          kind: 'approval',
+          questionOfANudge: true
+        })
       } finally {
         await quitAndClose(app)
       }
@@ -2232,7 +2247,9 @@ test.describe(() => {
         expect(await koloftInSession(page, tabId, 'session new --backend claude -- help me')).toBe(
           '0'
         )
-        const helper = page.locator(`.ws .ws-tab[data-tab-id="${tabId}"] + .ws-subtabs > .ws-tab`)
+        const helper = page.locator(
+          `.ws .ws-tab[data-tab-id="${tabId}"] + .ws-subtabs > .ws-tab[data-tab-id]`
+        )
         await expect(helper).toHaveCount(1, { timeout: 90_000 })
         const helperTab = (await helper.getAttribute('data-tab-id'))!
         await expect.poll(() => statusOf(page, helperTab), { timeout: 90_000 }).toBe('working')
@@ -2364,12 +2381,19 @@ test.describe(() => {
         expect(await koloftInSession(page, tabId, 'session new --backend claude -- help me')).toBe(
           '0'
         )
-        const helper = page.locator(`.ws .ws-tab[data-tab-id="${tabId}"] + .ws-subtabs > .ws-tab`)
+        const helper = page.locator(
+          `.ws .ws-tab[data-tab-id="${tabId}"] + .ws-subtabs > .ws-tab[data-tab-id]`
+        )
         await expect(helper).toHaveCount(1, { timeout: 90_000 })
         const helperTab = (await helper.getAttribute('data-tab-id'))!
         await expect
           .poll(() => terminalText(page, helperTab), { timeout: 90_000 })
           .toContain('armed /run koloft')
+        await expect
+          .poll(async () => (await sessionAsMainSeesIt(page, helperTab))?.sessionId, {
+            timeout: 60_000
+          })
+          .toBeTruthy()
         inEveryHome(A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK)
 
         await expect.poll(() => statusOf(page, tabId), { timeout: 30_000 }).toBe('waiting')
@@ -2654,10 +2678,13 @@ test.describe(() => {
         if (length) fs.writeFileSync(length, A_TURN_ONLY_ESC_ENDS_MS)
         const asksFile = path.join(home, `fake-${kind.backend}-asks-when-koloft-speaks`)
         fs.writeFileSync(asksFile, wakesTo.line)
+        const askedAgainBefore = timesToldToAskAgain(kind.backend, home)
         await rowByTab(page, tabB).click()
+        await expect
+          .poll(() => timesToldToAskAgain(kind.backend, home), { timeout: 60_000 })
+          .toBeGreaterThan(askedAgainBefore)
         const wokenRowB = wsRows(page, wsB).first()
         await expect(wokenRowB).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
-        fs.rmSync(asksFile)
 
         const liveTabA = await liveTabOf(page, rowA, sessionA)
         const beforeSecond = timesNoted(env, sessionA, 'told to ask the owner')

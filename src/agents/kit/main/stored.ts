@@ -4,8 +4,7 @@ import { runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import type { SessionBackend } from '@core/agent/sessionBackends'
 import type { AgentAsks } from '@core/agent/ask'
 import { hostOfKey, type HistoryEntry, type StoredRun, type StoredSessions } from './storedSessions'
-import { planResume, ResumeRefused, type ResumeProbes } from '../../../main/resumePlan'
-import { errorText } from '@core/errorText'
+import { planResume, resumeFailed, type ResumeProbes } from '../../../main/resumePlan'
 import { rowsKeptInMemory } from './rowsKeptInMemory'
 
 export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
@@ -50,8 +49,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
       try {
         return { ok: true, kind: sessions.id, ...(await sessions.resume(req)) }
       } catch (error) {
-        if (error instanceof ResumeRefused) return { ok: false, code: error.code }
-        return { ok: false, code: 'backend', message: errorText(error) }
+        return resumeFailed(error)
       }
     },
     resumePlan: async (key): Promise<ResumePlan> => {

@@ -1484,16 +1484,21 @@ describe('WorkspaceManager: Keep running marks', () => {
 })
 
 describe('WorkspaceManager: worktrees() stale-dir filter (T-NEW-07 successor)', () => {
-  it('drops an entry git still lists after its checkout directory was deleted', async () => {
+  // PLATFORM§30
+  it('drops an entry git still lists after its checkout directory was deleted, a locked one too, which git never marks prunable', async () => {
     const { repoDir, wtDir } = gitRepoWithWorktree('alive')
     const git = (...args: string[]): void => {
       execFileSync('git', ['-C', repoDir, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
         stdio: 'ignore'
       })
     }
-    const goneDir = path.join(repoDir, '.claude', 'worktrees', 'gone')
-    git('worktree', 'add', '-q', '-b', 'worktree-gone', goneDir)
-    fs.rmSync(goneDir, { recursive: true, force: true })
+    git('worktree', 'lock', wtDir)
+    const worktreesDir = path.join(repoDir, '.claude', 'worktrees')
+    git('worktree', 'add', '-q', '-b', 'worktree-gone', path.join(worktreesDir, 'gone'))
+    git('worktree', 'add', '-q', '-b', 'worktree-killed', path.join(worktreesDir, 'killed'))
+    git('worktree', 'lock', path.join(worktreesDir, 'killed'))
+    fs.rmSync(path.join(worktreesDir, 'gone'), { recursive: true })
+    fs.rmSync(path.join(worktreesDir, 'killed'), { recursive: true })
 
     const list = await mgr.worktrees(repoDir)
     expect(list.map((w) => w.name)).toEqual(['alive'])
@@ -2091,6 +2096,23 @@ describe('remote workspace: reading the mirror', () => {
         .rows.map((r) => r.worktree)
         .sort()
     ).toEqual(['feature', 'main'])
+  })
+
+  // PLATFORM§30
+  it('keeps the row of a session whose worktree folder is gone while git on the machine still lists it, as when its disk is unplugged, but does not offer that worktree', async () => {
+    const wtPath = `${RPATH}/.claude/worktrees/unplugged`
+    writeMirrorJsonl('wt1', wtPath)
+    layout.workspaces = [{ path: RKEY }]
+    own('wt1')
+    mgr = remoteMgr({
+      remoteGit: () => ({
+        isGit: true,
+        worktrees: [{ dir: RPATH }, { dir: wtPath, branch: 'worktree-unplugged', gone: true }]
+      })
+    })
+    startRows()
+    await vi.waitFor(() => expect(latest(RKEY).rows.map((r) => r.worktree)).toEqual(['unplugged']))
+    expect(await mgr.worktrees(RKEY)).toEqual([])
   })
 
   it('reports which workspace a session belongs to, and what to mirror', async () => {

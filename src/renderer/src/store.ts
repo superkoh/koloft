@@ -1114,13 +1114,14 @@ export const useStore = create<AppState>((set, get) => ({
         .then((res) => {
           if (!res.ok) {
             const main =
-              res.code === 'rebuild-failed' ? workspaceOfRow(get().workspaceRows, resumeId) : null
+              res.code === 'rebuild-failed' && workspaceOfRow(get().workspaceRows, resumeId)
             if (!main) return failed(resumeFailureMessage(res))
             get().setResumeDialog({
               kind: 'escape',
               target: { backendId: backend, id: resumeId, title },
               worktreeName: basename(cwd),
-              cwd: main
+              cwd: main,
+              reason: res.reason
             })
             return failed()
           }
