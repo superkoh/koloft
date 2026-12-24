@@ -1437,6 +1437,7 @@ export class ClaudeBackend implements SessionBackend {
     const lastStart = lines.findLast((l) => l.event === 'start' && l.source !== 'compact')
     for (const line of lines) this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
     const sessionId = this.sessionIdOf(tabId)
+    if (sessionId) void this.neverRead.tell(sessionId)
     const itsSession = lines.filter((l) => l.event !== 'start' && ownsHookReport(l, sessionId))
     const { openTurnFrom, lastStop } = whereItsTurnsStand(itsSession)
     const endedWhileKoloftWasClosed = theTurnOpenAtTheQuitThatEnded(itsSession, fromBeforeThisRun)
@@ -1504,7 +1505,6 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (part !== 'itsEvent') {
       this.noteSend(obj.tabId, obj)
-      void this.neverRead.tell(this.sessionIdOf(obj.tabId) ?? '')
       if (obj.event === 'stop' || obj.event === 'stop-failed')
         this.d.tracker.noteWhenItStopped(obj.tabId, obj.at)
       // CC§8

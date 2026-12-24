@@ -269,6 +269,8 @@ export interface ClaudeSetup {
   keptPickOf?: ClaudeBackendDeps['keptPickOf']
   events?: ClaudeBackendDeps['events']
   error?: ClaudeBackendDeps['error']
+  tellFromKoloft?: ClaudeBackendDeps['tellFromKoloft']
+  isKoloftsOwnSession?: ClaudeBackendDeps['isKoloftsOwnSession']
   hookSettings?: ClaudeBackendDeps['hookSettings']
   liveRegistryOn?: ClaudeBackendDeps['liveRegistryOn']
   messages?: ClaudeBackendDeps['messages']
@@ -351,6 +353,8 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     events: c.events ?? (() => {}),
     sessionRebound: () => {},
     error: c.error ?? (() => {}),
+    tellFromKoloft: c.tellFromKoloft ?? (async () => false),
+    isKoloftsOwnSession: c.isKoloftsOwnSession ?? (() => false),
     liveRegistryOn: c.liveRegistryOn,
     showsDialogsClosing: () => false,
     messages: c.messages,

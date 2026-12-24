@@ -92,7 +92,8 @@ nobody, so once the receiver is open again Koloft tells the sender, in its own w
 send it again: only the sender knows whether it still matters or has gone out since. It is
 told even when Claude told it already, as nothing Koloft can read says so.
 A sender that is closed is told when it is next opened; Koloft does not open it for this.
-When Koloft cannot say for sure who sent it, it tells the owner and no session.
+When Koloft cannot say for sure who sent it, or cannot reach who did (the butler, a
+conversation Koloft no longer keeps), it tells the owner and no session.
 **Limit**: Koloft up to v0.86.0 gave words it only passed on `koloft-…` too, so on
 the first opening after an update such words count as Koloft's own. Not trusting those
 ids would flag every real message that waited through the update.
