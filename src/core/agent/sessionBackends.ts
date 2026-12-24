@@ -54,7 +54,8 @@ export interface SessionMessages {
   ): Promise<boolean>
 }
 
-export type HandOverLaunch = { role: string; firstPrompt: string } | { firstPrompt: string }
+export type HandOverLaunch =
+  { role: string; firstPrompt: string } | { firstPrompt: string; besideFirstPrompt?: string }
 
 export type TabExit = Pick<TabEnded, 'tabId' | 'exitCode' | 'signal' | 'crashed'>
 

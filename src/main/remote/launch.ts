@@ -18,6 +18,7 @@ import {
 } from './install'
 import {
   REMOTE_HOOK_DIR,
+  remoteHeldByFile,
   remotePtsFile,
   remoteTabPath,
   REMOTE_TABS_DIR,
@@ -208,6 +209,7 @@ E="${T}"
 endsUnderTheTabThatStarted() {
   s=$(${tabThatStartedTheSession('$1')})
   [ -n "$s" ] && printf %s "$s" > "${T}.started-by"
+  [ -n "$s" ] && printf %s ${spec.tabId} > "${remoteHeldByFile('$s')}"
   [ -s "${T}.started-by" ] && E="${REMOTE_TABS_DIR}/$(cat "${T}.started-by")"
 }
 exited() {
@@ -222,7 +224,7 @@ printf %s ${spec.tabId} > "${T}.started-by"
 unset ${ACCOUNT_ENV_HELD_IN_MEMORY}; ${ACCOUNT_ENV_HELD_IN_MEMORY}=$(cat "${T}.env" 2>/dev/null); rm -f "${T}.env"
 sh "$M/ensure.sh"${program.ensureTool ? ` ${program.ensureTool}` : ''} || exit $?
 cd ${shq(spec.cwd)}${spec.fallbackCwd ? ` || cd ${shq(spec.fallbackCwd)}` : ''} || exit 3
-rm -f "${H}.json" "${H}${STATUS_LOG_SUFFIX}" "${H}${LEVEL_SHOWN_SUFFIX}" "${T}.exit" "${T}.screen" "${T}.tmux"
+rm -f "${H}.json" "${H}${STATUS_LOG_SUFFIX}" "${H}${LEVEL_SHOWN_SUFFIX}" "${T}.exit" "${T}.screen" "${T}.tmux" "${remoteHeldByFile(spec.tabId)}"
 ${removeReportsOfDeadAgentsUnder(spec.tmuxName)}
 ${standingFilesOfThisTab}${program.beforeTmux}${passIntoATmuxThatHoldsOne(T, spec.tmuxName, spec.tabId)}
 [ -n "$${TAB_PASS_ENV}" ] && ( umask 077; printf '${TAB_PASS_ENV}=%s\\n' "$${TAB_PASS_ENV}" > "${T}${TAB_PASS_FILE_SUFFIX}" ); unset ${TAB_PASS_ENV}
