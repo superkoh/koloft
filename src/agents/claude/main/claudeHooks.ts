@@ -68,6 +68,7 @@ reg="$1"; tab="$2"; event="$3"
 [ "$event" = "ask" ] && { [ ! -f "$reg/$tab.answerable" ] || [ -f "$reg/$tab.typed" ]; } && event="asked"
 said="$reg/$tab.said"
 notice="$reg/$tab${NOTICE_SUFFIX}"
+tab_files="$reg/$tab"
 log="$reg/$tab${STATUS_LOG_SUFFIX}"
 ${languageFns(NOTES_COMMAND_TITLES_AND_REPLY)}
 ${REMIND_REPLY_LANGUAGE_FN}
@@ -142,7 +143,10 @@ case "$event" in
     # CC§1
     if [ "$event" = "start" ] && [ "$src" = "compact" ]; then
       printf '{"tabId":"%s","event":"compacted","sessionId":"%s","tmux":"%s"}\\n' "$tab" "$sid" "$tm" >> "$log"
+      # CC§23
+      rebuilt_from_its_launch "$sid"
     fi
+    [ "$event" = "start" ] && [ "$src" = "resume" ] && has_no_note "$sid" && may_have_begun_under_older_instructions "$sid"
     # CC§13
     if [ "$event" = "start" ] && [ -f "$reg/$tab.conductor" ]; then cat "$reg/$tab.conductor"; fi
     ;;
@@ -304,7 +308,7 @@ case "$event" in
         [ -n "$from" ] && from=',"${FROM_SESSION_FIELD}":"'"$from"'"'
         ;;
     esac
-    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s"%s%s%s}\\n' "$tab" "$event" "$sid" "$msg" "$tm" "$bgl" "$crons" "$from" >> "$log"
+    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s","at":%s%s%s%s}\\n' "$tab" "$event" "$sid" "$msg" "$tm" "$(date +%s)" "$bgl" "$crons" "$from" >> "$log"
     if [ "$event" = "prompt" ]; then
       shell_wrote_by_finished_background_commands
       # CC§13 CC§19 ADR-0028
@@ -326,6 +330,7 @@ ${messageArms('        ', ARMS)}
               ;;
           esac ;;
       esac
+      conversation="$sid"
       remind_reply_language UserPromptSubmit "$flag"
     fi
     # CC§13 CC§14

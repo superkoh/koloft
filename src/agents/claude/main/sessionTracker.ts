@@ -70,6 +70,7 @@ const TMP_ROOT = ((): string => {
 const SUBAGENT_SCAN_MS = envMs('KOLOFT_SUBAGENT_SCAN_MS', 5000)
 const EMIT_THROTTLE_MS = 500
 const RESUME_AFTER_STOP_MS = envMs('KOLOFT_RESUME_AFTER_STOP_MS', 2000)
+const STOP_TIME_IS_IN_WHOLE_SECONDS_MS = 1000
 const STOP_HOLD_MS = envMs('KOLOFT_STOP_HOLD_MS', 10_000)
 const BG_SILENCE_MAX_MS = envMs('KOLOFT_BG_SILENCE_MS', 10 * 60_000)
 // CC§8
@@ -644,6 +645,8 @@ interface Tracked {
   teammateActiveMs: number
   lastBgActivityTs: number
   lastMainActivityTs: number
+  lastTalkAt: number
+  lastStopAt?: number
   bindMs: number
   resetMs: number
   reported: ReportedTask[]
@@ -786,6 +789,7 @@ export class SessionTracker extends EventEmitter<{
       teammateActiveMs: 0,
       lastBgActivityTs: 0,
       lastMainActivityTs: 0,
+      lastTalkAt: 0,
       bindMs: Date.now(),
       resetMs: Date.now(),
       reported: [],
@@ -834,6 +838,11 @@ export class SessionTracker extends EventEmitter<{
       t.info.updatedAt = Date.now()
       this.updateSoon()
     }
+  }
+
+  noteWhenItStopped(tabId: string, atSeconds: unknown): void {
+    const t = this.tracked.get(tabId)
+    if (t && typeof atSeconds === 'number') t.lastStopAt = atSeconds * 1000
   }
 
   receive(tabId: string, event: SessionEvent): void {
@@ -1970,8 +1979,8 @@ export class SessionTracker extends EventEmitter<{
   private async ingestMainAppend(t: Tracked, p: string, st: fs.Stats): Promise<boolean> {
     const aStopHadComeBeforeTheseLines = this.aStopCameBeforeItsLines(t)
     let sawLines = false
-    let sawUserPrompt = false
-    let sawAssistant = false
+    let lastPromptAt: number | undefined
+    let lastAnswerAt: number | undefined
     let sawInterrupt = false
     while (t.readOffset < st.size) {
       const cur = { offset: t.readOffset, tail: t.tailBuf }
@@ -1985,9 +1994,9 @@ export class SessionTracker extends EventEmitter<{
         if (!line) continue
         const activity = this.ingestLine(t, line)
         if (activity === 'user') {
-          sawUserPrompt = true
+          lastPromptAt = t.lastTalkAt
           sawInterrupt = false
-        } else if (activity === 'assistant') sawAssistant = true
+        } else if (activity === 'assistant') lastAnswerAt = t.lastTalkAt
         else if (activity === 'interrupt') sawInterrupt = true
       }
     }
@@ -2020,8 +2029,22 @@ export class SessionTracker extends EventEmitter<{
       aStopHadComeBeforeTheseLines && (!t.turns.open() || this.aStopCameBeforeItsLines(t))
     if (sawInterrupt) await this.interruptTurn(t)
     else if (caughtUpBeforeTheseLines && !linesOfATurnItsStopEnded)
-      this.resumeWorkingIfStale(t, sawUserPrompt, sawAssistant)
+      this.resumeWorkingIfStale(
+        t,
+        lastPromptAt !== undefined && !this.askedBeforeItsLastStop(t, lastPromptAt),
+        lastAnswerAt !== undefined && !this.answeredBeforeItsLastStop(t, lastAnswerAt)
+      )
     return true
+  }
+
+  // CC§2
+  private askedBeforeItsLastStop(t: Tracked, at: number): boolean {
+    return t.lastStopAt !== undefined && at <= t.lastStopAt
+  }
+
+  // CC§2
+  private answeredBeforeItsLastStop(t: Tracked, at: number): boolean {
+    return t.lastStopAt !== undefined && at < t.lastStopAt + STOP_TIME_IS_IN_WHOLE_SECONDS_MS
   }
 
   private aStopCameBeforeItsLines(t: Tracked): boolean {
@@ -2291,7 +2314,8 @@ export class SessionTracker extends EventEmitter<{
         activity = 'user'
         if (
           (t.caughtUp || (isFinite(recTs) && recTs >= t.resetMs)) &&
-          this.runtime.isHeldByBackground(t.info.tabId)
+          this.runtime.isHeldByBackground(t.info.tabId) &&
+          !this.askedBeforeItsLastStop(t, recordTime(obj))
         ) {
           this.applyStatus(t, 'working')
         }
@@ -2334,6 +2358,7 @@ export class SessionTracker extends EventEmitter<{
         }
       }
     }
+    if (activity) t.lastTalkAt = recordTime(obj)
     return activity
   }
 

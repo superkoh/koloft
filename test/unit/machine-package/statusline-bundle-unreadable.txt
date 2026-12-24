@@ -3,7 +3,6 @@ agent-plugin/koloft-prompt-quiet-turn-ends.md
 agent-plugin/koloft-prompt.md
 agent-plugin/skills/koloft/SKILL.md
 agy-hook.sh
-agy-list.mjs
 agy-title.sh
 bin/claude
 bin/gh
@@ -13,6 +12,7 @@ bin/open
 bin/sudo
 browser-bin/playwright-cli
 browser-relay.cjs
+codex-keeper.js
 codex-reply-language.bash
 codex-reply-language.sh
 docs-plugin/.claude-plugin/plugin.json

@@ -13,7 +13,7 @@ import { aboveItsTools } from './agentLift'
 import { isThisKolofts, pidThatOutlivesThisRun } from './leftovers'
 import { KOLOFT_PID_FILE_ENV } from './openShimScript'
 import type { Terminal, TerminalBack, Terminals } from './terminals/terminalHost'
-import type { RestsWhen } from './terminals/wire'
+import type { Listening, RestsWhen } from './terminals/wire'
 import { OWNING_TAB_ENV } from './owningTabEnv'
 import { OscCwdParser } from './oscCwd'
 import { dropPass, passOf, TAB_PASS_ENV, takeBackPass } from './tabPass'
@@ -419,6 +419,11 @@ export class PtyManager extends EventEmitter {
     if (!handle?.outlivesKoloft || isDeepStrictEqual(facts, handle.agentFacts)) return
     handle.agentFacts = facts
     this.noteAgain(handle)
+  }
+
+  listenFor(id: string, listening: Listening): void {
+    const handle = this.ptys.get(id)
+    if (handle?.outlivesKoloft && handle.alive) handle.proc.listenFor(listening)
   }
 
   private noteAgain(handle: PtyHandle): void {

@@ -1113,6 +1113,24 @@ Unless a bullet below says more, it is inferred, not checked.
   blocks and PreToolUse/PostToolUse hooks) had the record there at the hook's start in
   22 of 22 turns, so the stand-in does not reach this late write. 2.1.352 sends a
   PostToolUse hook's `additionalContext` to the model as a message of role `system`.
+- **Every `user` and `assistant` record has a `timestamp`, and the Stop hook runs after the
+  last one's, by the same machine's clock.** 2026-12-23, CC 2.1.357, macOS, `claude -p`, a
+  scratch `HOME`, a stand-in Messages API, a Stop hook writing its own clock, 8 turns
+  (text and a Bash call, then text): all 40 `user` and `assistant` records had one, and
+  the hook's clock read 0.05-0.18 s past the turn's last. `date +%s`, whole seconds, read
+  up to 0.75 s before it. One interactive session with the real model on the same version:
+  54 `user` and 69 `assistant` records, all with one. So whether a late-copied line is
+  from before a Stop can be told from the two times, whatever order the files arrive in:
+  an answer stamped under 1 s after the Stop's whole second may still be its turn's. A
+  prompt so stamped is taken as the next turn's, since a line typed while text streamed
+  starts its own turn after the Stop with no hook of its own (above).
+  Its record is stamped when it starts, not when Enter was pressed: typed 4 s before the
+  Stop, it read 12-13 ms after the Stop's own clock (same day, the TUI in a python pty,
+  the stand-in API holding a reply for 6 s, 2 runs on 2.1.357 and 1 on 2.1.351; 2.1.293
+  not run).
+  Koloft dependents: `at` on the status log's lines (`HOOK_SCRIPT` in
+  `src/agents/claude/main/claudeHooks.ts`) and `answeredBeforeItsLastStop` in
+  `src/agents/claude/main/sessionTracker.ts`.
 - **A reply that ends in an `AskUserQuestion` can stay off the jsonl until the question
   closes.** The screen shows the reply and the question, but the message's `assistant`
   records (its `thinking`, its `text` and the `AskUserQuestion` call) are not in the file;
@@ -7585,6 +7603,12 @@ unset), its prompt both typed and given as the launch argument.
   `attachments` and writes no copy. Koloft's hook script (`writeClaudeHookScript`), fed
   the captured input of each build, and the 2.1.348 input with `attachments` taken out or
   put first, quoted the same prompt and wrote the same status line each time.
+- **`additionalContext` from `UserPromptSubmit` reaches the model whole up to 10,000
+  UTF-16 units**, the limit of a `SessionStart` hook (§13). 2026-12-22, CC 2.1.356
+  darwin-arm64, `claude -p` with a scratch `HOME` and a stand-in Messages API saving each
+  request, texts with marker words at both ends: 9,999 and 10,000 units were in the
+  request whole; from 10,001 on the request held a preview and the path of a file CC had
+  saved the whole text in. One run per length.
 
 ## §18 A bracketed paste lands in the input box unsent
 
@@ -8345,6 +8369,21 @@ with no claude.ai connector, and `claudeProjectKey` in `src/agents/claude/main/c
   - What the first turn after the compaction sends is kept from then on (2.1.328): a
     resume with A after the compaction, then one with no flag, held A on both. A resume
     with no flag right after a `/compact` given A held nothing.
+- **Told by a `UserPromptSubmit` hook that its instructions changed, the model follows the
+  new ones though the old system prompt is still there.** 2026-12-22, CC 2.1.356
+  darwin-arm64, `claude -p`, `claude-opus-5-6`, the real API: two turns under owner's
+  rules A (a signature, a form of address, an opening word), then a resume with the old
+  system prompt and a hook text that says the instructions changed followed by the whole
+  of rules B (each rule changed, or one dropped), then three turns. Told nothing,
+  0 of 2 followed B. With the final words it followed B on all three turns, 14 of 14 runs,
+  and 4 of 4 with a text past the 10,000 units of §17, which CC saved to a file. An
+  earlier wording that also said whatever else it was given still holds let one dropped
+  rule through on the first turn of 1 of 8. One that did not name the connectors part
+  among what it replaces left a removed connector in use in 2 of 3; the final words name
+  it, 4 of 4 (among the 14). In the interactive TUI too, on this Mac and on
+  Linux arm64 in Docker over SSH, each driven by Koloft once: the text reached the running
+  process at its next prompt, with no relaunch, and after `/compact` it followed the new
+  rules still.
 
 Koloft dependents: the butler's one-line notice about `koloft todo` on a resumed old
 conversation (`src/plugins/butler/main/butler.ts`), since a resume shows the old
@@ -8353,11 +8392,11 @@ Claude Code butler on this Mac go on every launch, a resume too
 (`src/main/host/localHost.ts`): a resume sends the instructions it started with, and
 from its next compaction on the ones of the launch it compacts in, kept until the
 compaction after that. The butler's instructions editor says so
-(`src/plugins/butler/renderer/InstructionsStrip.tsx`). The same holds for the
-workspace's and every workspace's instructions, which every Claude Code launch hands
-too, and for Koloft's prompt file, which every launch but the butler's hands; the two
-instructions editors say so (`src/renderer/src/components/SessionDefaultsDialog.tsx`,
-`src/renderer/src/components/settings/SessionsPane.tsx`).
+(`src/plugins/butler/renderer/InstructionsStrip.tsx`). Every other session's hooks hand
+it Koloft's prompt and the owner's instructions again when they are no longer the ones
+the conversation was told (ADR-0063, `src/main/standingInstructions.ts`,
+`src/agents/kit/main/hookScriptParts.ts`), and count a compaction as going back to the
+ones the running process was started with.
 
 ## §24 An MCP tool asks before every call; an allow rule in `--settings` stops it
 

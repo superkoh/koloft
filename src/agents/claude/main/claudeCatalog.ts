@@ -95,7 +95,8 @@ export const claudeOneShot: AgentOneShot = {
   argv: (job, launch) => CLAUDE_ONE_SHOT(job.system, launch),
   stdin: (job) => job.prompt,
   answerFrom: (stdout) => stdout,
-  stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED
+  stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED,
+  argsThatTurnEveryToolOff: []
 }
 
 export const claudeCatalog: AgentCatalog = {
