@@ -553,6 +553,7 @@ export interface BackendAvailability {
   reason?: string
   version?: string
   verified?: boolean
+  isKoloftsCopy?: boolean
 }
 
 export type LaunchPermission = 'default' | 'acceptEdits' | 'bypass'
@@ -1794,7 +1795,7 @@ export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed'
 
 export type SessionResumeResult =
   | { ok: true; id: string; cwd: string; kind?: TabKind }
-  | { ok: false; code: ResumeFailure }
+  | { ok: false; code: ResumeFailure; reason?: string }
   | { ok: false; code: 'backend'; message: string }
 
 export type ResumePlan =

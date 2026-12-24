@@ -538,7 +538,8 @@ test.describe('Contextual hints · one card at a time, anchored at its subject, 
       const { app, page, ws } = await startFor(env, tab, { panelOpen: false })
       try {
         await startTabAndLetItSettle(page, tab, ws)
-        await runIn(page, centerTerm(page), '/write hinted.md')
+        const startupTurnWroteAFile = tab.agent === 'Claude'
+        if (!startupTurnWroteAFile) await runIn(page, centerTerm(page), '/write hinted.md')
         await expect(card(page, 'workbench')).toBeVisible({
           timeout: A_REMOTE_ROW_FOLLOWS_WITHIN_MS
         })

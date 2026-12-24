@@ -7,7 +7,8 @@ import type { AgyMachineLaunch, AgyMachinePlan } from '../../../../src/agents/ag
 import type { Machine } from '../../../../src/main/host/machine'
 import { writeSummaries } from '../../helpers/agyStore'
 
-vi.mock('../../../../src/main/cliRuntime', async () => ({
+vi.mock('../../../../src/main/cliRuntime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../src/main/cliRuntime')>()),
   resolveCliRuntime: (await import('../../helpers/cliRuntimeStandIn')).mocks.runtime
 }))
 

@@ -4,7 +4,14 @@ import type { Machine } from '../../../main/host/machine'
 import { problemOf } from '../../../main/remote/ssh'
 import { parseRecord, type TranscriptRecord } from '../../../main/transcriptRecord'
 import { isKoloftsOwnId } from '../../kit/main/messageIds'
-import { koloftMessageIn, messageLine, type KoloftMessage } from './crossSessionMessage'
+import {
+  asItIsOnceRead,
+  claudeMessageIn,
+  koloftMessageIn,
+  messageLine,
+  type ClaudeMessage,
+  type KoloftMessage
+} from './crossSessionMessage'
 import type { WriteLine } from './messageSocket'
 import { messageText } from './messageText'
 import { findTranscript, PROJECTS_ROOT, readFromTheEnd } from './sessionTracker'
@@ -14,21 +21,24 @@ const textRead = (obj: TranscriptRecord): string =>
 
 const PROMPTS_THAT_NEVER_QUEUED = ['typed', 'suggestion_accepted']
 const STARTS_A_NEW_CONVERSATION = /^\/(clear|new|reset)(?=\s|$)/
-const TELLS_WHAT_WAITS = /"queue-operation"|\(Koloft message |"promptSource":"/
+const TELLS_WHAT_WAITS =
+  /"queue-operation"|\(Koloft message |<cross-session-message from=\\"uds:|"promptSource":"/
+
+export type UnreadMessage = KoloftMessage | ClaudeMessage
 
 interface WhatWaits {
-  unread: KoloftMessage[]
+  unread: UnreadMessage[]
   olderRecordsChangeNothing: boolean
 }
 
 // CC§13
 export function whatWaits(lines: string[], itsClaudeTookOverAt: number): WhatWaits {
-  const waiting = new Set<string>()
+  const waiting = new Map<string, UnreadMessage>()
   let aNewConversationWaits = false
   let takesFromItsQueue = false
   let olderRecordsChangeNothing = false
   const read = (text: string): void => {
-    const inOrder = [...waiting]
+    const inOrder = [...waiting.keys()]
     const last = inOrder.findLastIndex((content) => text.includes(content))
     if (last < 0) return
     for (const content of inOrder.slice(0, last + 1)) waiting.delete(content)
@@ -37,8 +47,11 @@ export function whatWaits(lines: string[], itsClaudeTookOverAt: number): WhatWai
   for (const line of lines) {
     const obj = TELLS_WHAT_WAITS.test(line) ? parseRecord(line) : null
     if (!obj || obj.isSidechain === true) continue
-    const { operation, content = '' } = obj
-    const beforeItTookOver = Date.parse(obj.timestamp ?? '') < itsClaudeTookOverAt
+    const { operation } = obj
+    const content = asItIsOnceRead(obj.content ?? '')
+    const at = Date.parse(obj.timestamp ?? '')
+    const beforeItTookOver = at < itsClaudeTookOverAt
+    const message = koloftMessageIn(content) ?? claudeMessageIn(content, at)
     if (obj.type !== 'queue-operation') {
       if (beforeItTookOver && obj.promptSource) takesFromItsQueue = false
       if (beforeItTookOver && PROMPTS_THAT_NEVER_QUEUED.includes(obj.promptSource ?? '')) {
@@ -50,18 +63,18 @@ export function whatWaits(lines: string[], itsClaudeTookOverAt: number): WhatWai
       if (beforeItTookOver) takesFromItsQueue = true
     } else if (STARTS_A_NEW_CONVERSATION.test(content)) {
       if (beforeItTookOver) aNewConversationWaits = operation === 'enqueue'
-    } else if (!koloftMessageIn(content)) {
+    } else if (!message) {
       continue
     } else if (obj.reason === 'absorbed_mid_turn') {
       read(content)
     } else if (operation === 'enqueue' && beforeItTookOver) {
-      if (waiting.has(content)) aNewConversationWaits = false
-      waiting.add(content)
+      if ('id' in message && waiting.has(content)) aNewConversationWaits = false
+      waiting.set(content, message)
     } else waiting.delete(content)
   }
   const wentToANewConversation = takesFromItsQueue && aNewConversationWaits
   return {
-    unread: wentToANewConversation ? [] : [...waiting].flatMap((c) => koloftMessageIn(c) ?? []),
+    unread: wentToANewConversation ? [] : [...waiting.values()],
     olderRecordsChangeNothing: olderRecordsChangeNothing && !takesFromItsQueue
   }
 }
@@ -73,7 +86,8 @@ const A_MACHINE_READS_A_TRANSCRIPT_WITHIN_MS = 60_000
 const RECORDS_THAT_TELL_WHAT_WAITS_SH = `cd "$HOME/.claude/projects" 2>/dev/null || exit 0
 f=$(ls -t -- */"$1".jsonl 2>/dev/null | head -n 1)
 [ -n "$f" ] || exit 0
-LC_ALL=C awk '/"type":"queue-operation"|\\(Koloft message / { print; next }
+LC_ALL=C awk '/"type":"queue-operation"/ { print; next }
+/"type":"(user|attachment)"/ && /\\(Koloft message |<cross-session-message from=\\\\"uds:/ { print; next }
 /"type":"user"/ && !/"isSidechain":true/ && match($0, /"promptSource":"[a-z_]+"/) {
   source = substr($0, RSTART, RLENGTH)
   if (match($0, /"timestamp":"[^"]*"/)) print "{\\"type\\":\\"user\\"," source "," substr($0, RSTART, RLENGTH) "}"
@@ -83,7 +97,7 @@ export async function unreadOnMachine(
   machine: Pick<Machine, 'sh'>,
   sessionId: string,
   itsClaudeTookOverAt: number
-): Promise<KoloftMessage[]> {
+): Promise<UnreadMessage[]> {
   const read = await machine.sh(RECORDS_THAT_TELL_WHAT_WAITS_SH, [sessionId], {
     timeoutMs: A_MACHINE_READS_A_TRANSCRIPT_WITHIN_MS
   })
@@ -94,7 +108,7 @@ export async function unreadOnMachine(
 export async function unreadHere(
   sessionId: string,
   itsClaudeTookOverAt: number
-): Promise<KoloftMessage[]> {
+): Promise<UnreadMessage[]> {
   const file = findTranscript(PROJECTS_ROOT, sessionId)
   const unread =
     file &&
@@ -110,7 +124,8 @@ export interface MessagesThatWaitedDeps {
   wouldHold(tabId: string, mode: string): boolean
   heldByOneClaudeSince(tabId: string, sessionId: string): Promise<number | null>
   socketOf(tabId: string): Promise<WriteLine>
-  unread(tabId: string, sessionId: string, itsClaudeTookOverAt: number): Promise<KoloftMessage[]>
+  unread(tabId: string, sessionId: string, itsClaudeTookOverAt: number): Promise<UnreadMessage[]>
+  neverRead(tabId: string, sessionId: string, unread: ClaudeMessage[]): Promise<void>
   noteKoloftSent(tabId: string, note: SentNote): Promise<void>
   koloftReached(tabId: string): void
   handedOverAgain(tabId: string, message: string): void
@@ -163,7 +178,9 @@ export class MessagesThatWaited {
       const since = await d.heldByOneClaudeSince(tabId, sessionId)
       if (since === null || since === handing.toTheClaudeThatTookOverAt) return
       const waited = await d.unread(tabId, sessionId, since)
-      unread = waited.filter(({ content }) => !this.toldAsLost.has(content))
+      unread = waited.flatMap((m) => ('id' in m && !this.toldAsLost.has(m.content) ? [m] : []))
+      const sentByClaude = waited.flatMap((m) => ('id' in m ? [] : [m]))
+      if (sentByClaude.length && stillThere()) await d.neverRead(tabId, sessionId, sentByClaude)
       if (!unread.length) return
       const write = await d.socketOf(tabId)
       handing.toTheClaudeThatTookOverAt = since

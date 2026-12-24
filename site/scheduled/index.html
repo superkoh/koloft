@@ -182,7 +182,7 @@
           </table>
         </div>
 
-        <figure class="shot" style="--ar: 1280 / 664; --ar-phone: 774 / 402">
+        <figure class="shot" style="--ar: 1280 / 792; --ar-phone: 774 / 402">
           <div class="frame">
             <picture>
               <source
@@ -194,9 +194,9 @@
               <img
                 src="../img/g-scheduled-jobs.webp"
                 width="1280"
-                height="702"
+                height="792"
                 loading="lazy"
-                alt="Koloft's Scheduled jobs window for one folder: two jobs, a nightly test report and a morning dependency check, each with an on switch, its first message, when it runs next, and a Run now button"
+                alt="Koloft's Scheduled jobs window for one folder, on its Jobs page beside a History page: two jobs, a nightly test report and a morning dependency check, each with an on switch, its first message, when it runs next, and a Run now button"
               />
             </picture>
           </div>
@@ -222,9 +222,11 @@
                 <td>Once</td>
                 <td>
                   Pick a day and a time. At that time one run starts and the job turns itself off.
-                  It stays in the list; give it a new time and it is on again. If that time is
-                  missed or skipped (see History below), no run happens, and the job still turns
-                  itself off.
+                  Once that run's session has started, the job leaves the list. Its run stays in
+                  <a href="#history">History</a>. There you can run the job again, edit the job or
+                  delete the job. Give the job a new time and it is back in the list. If the time
+                  you picked is missed or skipped, or the run could not start, the job turns itself
+                  off too, but stays in the list.
                 </td>
               </tr>
               <tr>
@@ -316,21 +318,21 @@
           A job set to Close it says "closes when done" in the list. When its run closes, a small
           message pops up: "⏰ <i>name</i> finished and closed".
         </p>
-        <figure class="shot" style="--ar: 1280 / 730; --pos: 50% 100%; --ar-phone: 774 / 670">
+        <figure class="shot" style="--ar: 1280 / 470; --ar-phone: 848 / 416">
           <div class="frame">
             <picture>
               <source
                 media="(max-width: 760px)"
                 srcset="../img/u-cron-close-phone2.webp"
-                width="774"
-                height="670"
+                width="848"
+                height="416"
               />
               <img
                 src="../img/u-cron-close.webp"
                 width="1280"
-                height="870"
+                height="470"
                 loading="lazy"
-                alt="The Scheduled jobs window after a run: the nightly test report job reads last run today 13:10, done — closed itself, and History · all jobs below has one line, Nightly test report, Done — closed itself"
+                alt="The Scheduled jobs window on its History page, with the pickers All workspaces and All jobs and one run: today 14:09, Nightly test report, Done — closed itself, and under it in small print the folder tidewatch and the name of the run's worktree"
               />
             </picture>
           </div>
@@ -358,14 +360,22 @@
             you close it, its agent quits, or a later turn in it goes well and it closes as usual
           </li>
         </ul>
+        <h3 id="history">History</h3>
         <p>
-          History, at the bottom of the window, lists every job's runs, newest first (<code
-            >History · all jobs</code
-          >). Each line shows when it ran, then the job's name, then what happened. Click a job's
-          name on its card: the card is highlighted and History shows that job alone (<code
-            >History · &lt;job&gt;</code
-          >). Click it again to see all jobs. A line there reads one of:
+          The window has two pages: <code>Jobs</code> and <code>History</code>. History shows the
+          runs of every folder: the runs still open first, then the rest, newest first. Two pickers,
+          <code>All workspaces</code> and <code>All jobs</code>, narrow it to one folder or one job.
+          Click a job on the Jobs page, and History opens on that job alone. Each run shows when it
+          ran, the job's name and what happened, with its folder in small print below.
         </p>
+        <p>
+          Click a run that had a session, and that session opens: its tab when it is still open, or
+          the same conversation again when it has closed. When the run closed itself and its copy of
+          the folder is gone, Koloft makes the copy again. This works for all three agents, on your
+          Mac and in a <a href="../remote/">remote folder</a>. Delete a job, or remove its folder
+          from Koloft, and its history goes too.
+        </p>
+        <p>The line for each run says one of these:</p>
         <div class="typed-table">
           <table>
             <thead>
@@ -435,7 +445,7 @@
               <tr>
                 <td>Closed by you</td>
                 <td>
-                  You closed the run yourself. The line then ends with
+                  You closed the run yourself. The small print below it then ends with
                   <code>· folder removed</code>, or <code>· folder kept: …</code> and what is left
                   in it.
                 </td>
@@ -456,8 +466,8 @@
                   The agent quit with an error after the run started, and nobody closed it. A run on
                   a remote machine says the agent's own exit code there (255 shows as 254); one
                   killed there reads 128 plus the signal's number, such as
-                  <code>exited (code 137)</code>. The folder line follows, as for Closed by you,
-                  once you close the run's tab.
+                  <code>exited (code 137)</code>. Once you close the run's tab, the small print
+                  below says what happened to its folder, as for Closed by you.
                 </td>
               </tr>
               <tr>
@@ -559,8 +569,8 @@
             start again what was cut off, and finish it.</code
           >
           It goes on, then closes or stays open as its job says. If the message cannot reach it, the
-          run counts as finished. A Claude or Antigravity run that kept working while Koloft was
-          closed, <a href="../sessions/#quit-koloft">on your Mac</a> or on the machine of a
+          run counts as finished. A run that kept working while Koloft was closed,
+          <a href="../sessions/#quit-koloft">on your Mac</a> or on the machine of a
           <a href="../remote/">remote folder</a>, is not told: it goes on and ends its turn on its
           own. If the agent of a run in a remote folder died there meanwhile, that run is told.
         </p>
@@ -568,7 +578,8 @@
           Close it works the same for a Claude or Codex job, on this Mac and in a
           <a href="../remote/">remote folder</a>. On a remote machine, Koloft cannot see programs
           the run left going in the background. The run's copy there goes once its session has left
-          the machine; otherwise the line says <code>folder kept: machine unreachable</code> or
+          the machine; otherwise the small print below the run's line says
+          <code>folder kept: machine unreachable</code> or
           <code>still running on the machine</code>.
         </p>
 

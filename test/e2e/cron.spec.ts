@@ -2190,6 +2190,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }) => {
       test.setTimeout(remote ? 360_000 : 180_000)
       setUp(env)
+      seedSettings(env, { hintsOff: true })
       env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
       const { app, page } = await launchLocalOrRemote(env, remote)
       const wsName = remote ? REMOTE_WS_NAME : 'ws-a'
@@ -2306,6 +2307,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     test.setTimeout(180_000)
     installCodex(env)
     gitInit(env.workspaces.a)
+    seedSettings(env, { hintsOff: true })
     env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
     fs.writeFileSync(
       path.join(env.home, 'fake-codex-question-gives-up-ms'),
@@ -3267,7 +3269,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     gitInit(env.workspaces.a)
     seedSettings(env, {
       skipPermissions: true,
-      koloftPicks: {},
       accounts: [
         { name: 'alpha', kind: 'oauth', enabled: true, fable: 'unknown', status: 'ok', addedAt: 1 }
       ]
