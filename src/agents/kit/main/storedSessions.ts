@@ -50,7 +50,7 @@ import {
   THE_SESSION_FOLDER_IS_MISSING
 } from '../../../main/resumePlan'
 import type { CliRuntime } from '../../../main/cliRuntime'
-import { atLeastTheMinimum, type AgentCli } from './ownCopy'
+import { fitToRun, type AgentCli } from './ownCopy'
 import { ownerPartsOver, ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
 import { forgetAgentsInLoginShell } from '../../../main/loginShell'
 import type { LaunchedSession } from '../../../main/accountPicker'
@@ -308,10 +308,12 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   }
 
   private async probe(forATab: boolean): Promise<BackendAvailability> {
-    const mayUpdate = forATab || !this.probedBefore
+    const whenTooOld = forATab || !this.probedBefore
     this.probedBefore = true
     try {
-      return this.runFromNowOn(await atLeastTheMinimum(this.cli, mayUpdate, this.deps.error))
+      return this.runFromNowOn(
+        await fitToRun(this.cli, { whenTooOld, whenTakenBack: forATab }, this.deps.error)
+      )
     } catch (error) {
       this.binary = undefined
       this.binaryVersion = undefined
@@ -378,9 +380,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const programChanged = !!binary && (await programFileAt(binary)) !== (await this.programProbed)
     if (programChanged) this.forgetAvailability()
     const joinsALookThatWasNotForATab = !!this.probing
-    const force = !!probed && !probed.reply.available
+    const isFine = ({ available, version }: BackendAvailability): boolean =>
+      available && !(version && this.cli.takenBack(version))
+    const force = !!probed && !isFine(probed.reply)
     const reply = await this.availability({ force, forATab: true })
-    return reply.available || !joinsALookThatWasNotForATab
+    return isFine(reply) || !joinsALookThatWasNotForATab
       ? reply
       : this.availability({ force: true, forATab: true })
   }
@@ -405,7 +409,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   }
 
   // ADR-0066
-  private async updateBehindThisTab(): Promise<void> {
+  private async updateBehind(): Promise<void> {
     const due = (): boolean =>
       this.cli.runsAnotherThanWanted(this.binaryVersion) && this.cli.updateIsDue()
     if (!due()) return
@@ -419,6 +423,16 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     await this.probing
     if (there && !isNewer(this.cli.minVersion, there.version))
       this.probed = { at: Date.now(), reply: this.runFromNowOn(there) }
+  }
+
+  // ADR-0067
+  async followTheTestedVersions(listChanged: boolean): Promise<void> {
+    if (this.shuttingDown) return
+    if (listChanged) this.forgetAvailability()
+    if (this.binaryVersion) this.cli.noteUsed(this.binaryVersion)
+    const isUsedInKoloft = this.runs.size > 0 || this.store.listMembers().length > 0
+    if (isUsedInKoloft) await this.updateBehind()
+    await this.cli.removeCopiesNobodyUses()
   }
 
   forgetAvailability(): void {
@@ -437,10 +451,16 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     if (binaryGone(error)) this.forgetProbe()
   }
 
-  private warnUntestedVersion(version: string | undefined): void {
-    if (!version || this.warnedVersion === version) return
+  private noticeAbout(version: string): string | undefined {
+    if (this.cli.takenBack(version))
+      return `${this.cli.product} ${version} has a known problem with Koloft, and a good version could not be downloaded yet. It may misbehave.`
+    return this.cli.isNewerThanTested(version) ? this.untestedNotice(version) : undefined
+  }
+
+  private warnOnceAbout(version: string, notice: string): void {
+    if (this.warnedVersion === version) return
     this.warnedVersion = version
-    this.deps.error(this.untestedNotice(version))
+    this.deps.error(notice)
   }
 
   leftSomeRunningWithNoTab(): boolean {
@@ -971,8 +991,9 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       throw new Error(`This ${this.label} session is already open.`)
     const prepared = this.prepare(opts)
     const version = this.binaryVersion
-    const untested = version && this.cli.isNewerThanTested(version) ? version : undefined
-    void this.updateBehindThisTab()
+    const notice = version && this.noticeAbout(version)
+    if (version) this.cli.noteUsed(version)
+    void this.updateBehind()
     const starting = { tabId: '', account: this.launchAccount(prepared) }
     if (starting.account && opts.modelOnAccounts)
       opts = {
@@ -1016,7 +1037,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       this.starting.delete(starting)
     }
     this.changed()
-    this.warnUntestedVersion(untested)
+    if (version && notice) this.warnOnceAbout(version, notice)
     return { id: run.tabId, cwd }
   }
 

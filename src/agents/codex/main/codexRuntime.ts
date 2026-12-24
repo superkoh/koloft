@@ -2,13 +2,14 @@ import path from 'path'
 import { shq } from '@shared/shellQuote'
 import { codexEnvironment } from './codexTransport'
 import type { CliSpec } from '../../../main/cliRuntime'
+import type { TestedVersions, VersionsNow } from '../../../main/testedVersions'
 import { OwnCopy } from '@agents/kit/main/ownCopy'
 import { agent } from '../agent'
 import {
   codexInstallCommand,
   CODEX_NOT_INSTALLED,
   MIN_CODEX_VERSION,
-  testedCodexVersion
+  TESTED_CODEX_VERSION
 } from '../shared/codexMinimum'
 
 const CODEX: Omit<CliSpec, 'testedLine'> = {
@@ -21,17 +22,26 @@ const CODEX: Omit<CliSpec, 'testedLine'> = {
   version: /codex-cli (\d+)\.(\d+)\.(\d+)/
 }
 
+// CODEX§22
+const OPENAI_SIGNS_AS_TEAM = '2DC432GLL2'
+
+export type ListOfTestedVersions = Pick<TestedVersions, 'of'>
+
+// CODEX§7
+export const codexVersionsNow = (list: ListOfTestedVersions): VersionsNow =>
+  list.of(agent.id, { tested: TESTED_CODEX_VERSION, minimum: MIN_CODEX_VERSION })
+
 const PATH_WITH_NO_CODEX_OF_THE_PERSONS = '/usr/bin:/bin:/usr/sbin:/sbin'
 
-export const codexOwnCopy = (userData: string): OwnCopy =>
+export const codexOwnCopy = (userData: string, list: ListOfTestedVersions): OwnCopy =>
   new OwnCopy({
     spec: CODEX,
     minVersion: MIN_CODEX_VERSION,
     howToUpdate: 'Run "codex update"',
     // CODEX§22
     argsThatOnlyReadTheSettings: ['features', 'list'],
-    // CODEX§7
-    testedVersion: testedCodexVersion,
+    versionsNow: () => codexVersionsNow(list),
+    makersTeam: () => (process.env.KOLOFT_TEST_TOOL_INSTALLER ? null : OPENAI_SIGNS_AS_TEAM),
     userData,
     // CODEX§22
     programOnceComplete: (folder) => path.join(folder, 'packages/standalone/current/bin/codex'),

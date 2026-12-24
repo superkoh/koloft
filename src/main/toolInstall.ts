@@ -24,10 +24,11 @@ export const INSTALL_ENDED_SEEN = `\x1b${INSTALL_ENDED}\x07`
 // PLATFORM§79
 export function installThen(
   backend: BackendId,
+  installCommand: string,
   then: (binary: string) => string,
   testInstaller?: string
 ): string {
-  const { command, installCommand } = agentManifest(backend)
+  const { command } = agentManifest(backend)
   const run = testInstaller ? `${shq(testInstaller)} ${command}` : installCommand
   const binary = `"$HOME/.local/bin/${command}"`
   const endsEvenWhenStoppedByAKey = `sh -c ${shq(`trap 'exit 130' INT QUIT; ${run}`)}`

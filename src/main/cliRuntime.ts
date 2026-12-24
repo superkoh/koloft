@@ -19,8 +19,7 @@ export interface CliRuntime {
 
 export interface OwnCopyChoice {
   binary: string
-  unlessTheirsIs: string
-  onlyWithoutTheirs: boolean
+  theirsGoesFirst(version: string): boolean
   argsThatOnlyReadTheSettings: string[]
 }
 
@@ -101,7 +100,7 @@ export async function resolveCliRuntime(
   const { ownCopy } = options
   if (standIn || !ownCopy) return theirs()
   const found = await theirs().catch(() => undefined)
-  if (found && (ownCopy.onlyWithoutTheirs || found.version === ownCopy.unlessTheirsIs)) return found
+  if (found && ownCopy.theirsGoesFirst(found.version)) return found
   try {
     const own = await versionOf(spec, ownCopy.binary, env)
     if (found && isNewer(found.version, own.version))

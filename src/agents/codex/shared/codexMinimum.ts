@@ -1,7 +1,6 @@
 // CODEX§7
 export const MIN_CODEX_VERSION = '0.161.0'
 export const TESTED_CODEX_VERSION = '0.180.0'
-export const testedCodexVersion = (): string => TESTED_CODEX_VERSION
 
 // CODEX§22
 export const codexInstallCommand = (version: string): string =>

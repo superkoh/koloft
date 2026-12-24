@@ -34,6 +34,7 @@ export interface TerminalSignInDeps {
   forgetAccount(name: string, kind: AccountKind): void
   noteHomeAccount(name: string, kind: SignInFolderKind): void
   homeShellTab(launchCommand: string): { tabId: string; cwd: string }
+  installCommand(backend: BackendId): string
   installStarted(backend: BackendId, install: RunningInstall): void
   installTabOf(backend: BackendId): InstallTab | null
   signInChanged(progress: SignInProgress): void
@@ -48,6 +49,7 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
     forgetAccount,
     noteHomeAccount,
     homeShellTab,
+    installCommand,
     installStarted,
     installTabOf,
     signInChanged,
@@ -112,7 +114,12 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
       `${MARK_OUTPUT_START}; ` +
         (login.binary
           ? signIn(shq(login.binary))
-          : installThen(backend, signIn, process.env.KOLOFT_TEST_TOOL_INSTALLER))
+          : installThen(
+              backend,
+              installCommand(backend),
+              signIn,
+              process.env.KOLOFT_TEST_TOOL_INSTALLER
+            ))
     )
     signInPtys.set(tab.tabId, {
       kind,

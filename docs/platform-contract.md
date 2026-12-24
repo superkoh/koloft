@@ -5796,3 +5796,16 @@ signals `-pgid` only while the check says the group is there.
   wget; the first run, which also opened the connection through a jump host, took 583 ms.
 - Measured 2026-12-22 in the Docker ssh lab (Debian 12 with curl, then with wget in its
   place; Alpine 3.13) against a fake GitHub API on the Mac, five runs each.
+
+## §104 `codesign` tells whether a program is still as one maker signed it
+
+How established: 2026-12-24, macOS 27.2 arm64, `/usr/bin/codesign --verify --strict -R '=anchor
+apple generic and certificate leaf[subject.OU] = "<team>"' <program>`, once each, on the 303 MB
+program of Codex 0.180.0.
+
+- **Exit 0 only for the maker's own, unchanged program.** Another team in the requirement and
+  the same program signed again ad hoc exit 3; one changed byte, and a file with no signature,
+  exit 1.
+- **It took 0.14 s** with the program already read once, and follows a symbolic link to it.
+- `codesign` is part of macOS itself (`otool -L` shows system frameworks only), not a stand-in
+  that asks for the Xcode command line tools.

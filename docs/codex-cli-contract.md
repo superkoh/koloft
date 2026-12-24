@@ -684,8 +684,8 @@ that was run here. It treats every version up to that minor line as verified (`v
 `src/main/cliRuntime.ts`) and warns on anything newer. A recheck on a newer Codex moves the
 tested version, not the minimum, unless it finds the new build breaking a Koloft tab: then
 the tested version stays until Koloft handles it (0.171.0, below, until its file pane was
-turned off). A patch release moves it only when it fixes something Koloft needs: each move
-makes every Koloft download Codex again. The
+turned off). Between Koloft releases a signed list moves it (ADR-0067): each version that
+passes its check is listed, a patch release too. The
 owner raised the
 minimum from 0.153.4 to 0.161.0 on 2026-10-08 without redoing the live checks on 0.161;
 since then, on 0.162.0–0.162.1 (2026-10-09 to 2026-10-11, each entry dated where it
@@ -6027,6 +6027,11 @@ folder. Linux: Debian 12 arm64 in Docker.
   `current` links to its release. The person's `~/.local/bin/codex` and `~/.zprofile` stay
   as they are only when `PATH` holds `CODEX_INSTALL_DIR` and no other `codex`; else the
   script edits the shell profile. `CODEX_NON_INTERACTIVE=1` keeps it from asking.
+- **It checks what it downloaded.** With a stand-in `curl` that added one byte to the archive,
+  `install.sh` for 0.180.0 said the checksum did not match, tried GitHub's copy, got the same,
+  exited 1 and left no program (2026-12-24, one run).
+- **OpenAI signs every program and library in the package** (0.180.0, `codesign -dv`): "Developer
+  ID Application: OpenAI OpCo, LLC", team `2DC432GLL2` (2026-12-24).
 - **It never leaves the Mac without a working Codex**: no network, a folder that cannot be
   written, SIGTERM at 0.8 s and SIGKILL at 0.8, 2.5 and 4.5 s each left the old one working,
   and the next install worked.

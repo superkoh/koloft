@@ -10,12 +10,13 @@ import {
   type CliSpec
 } from '../../../main/cliRuntime'
 import { within } from '@core/within'
-import { isNewer } from '../../../main/releaseNotes'
+import { cmpVersion, isNewer } from '../../../main/releaseNotes'
+import type { VersionsNow } from '../../../main/testedVersions'
 
 export const DOWNLOAD_AGAIN_AFTER_MS = 10 * 60_000
 const DOWNLOAD_GIVES_UP_AFTER_MS = 60 * 60_000
 export const WAITS_FOR_AN_UPDATE_AT_MOST_MS = 5 * 60_000
-export const A_COPY_NOBODY_USED_IS_KEPT_FOR_MS = 7 * 24 * 60 * 60_000
+export const A_COPY_NOBODY_USED_IS_KEPT_FOR_MS = 24 * 60 * 60_000
 
 export interface AgentCli {
   readonly product: string
@@ -27,27 +28,32 @@ export interface AgentCli {
   update(runtime: CliRuntime): Promise<boolean>
   runsAnotherThanWanted(version: string | undefined): boolean
   isNewerThanTested(version: string): boolean
+  takenBack(version: string): boolean
+  noteUsed(version: string): void
+  removeCopiesNobodyUses(): Promise<void>
 }
 
-export async function atLeastTheMinimum(
+export async function fitToRun(
   cli: AgentCli,
-  mayUpdate: boolean,
+  mayUpdate: { whenTooOld: boolean; whenTakenBack: boolean },
   say: (message: string) => void
 ): Promise<CliRuntime> {
   const { product, minVersion, howToUpdate, updatingNow } = cli
   let runtime = await cli.find()
-  if (!isNewer(minVersion, runtime.version)) return runtime
-  const updating = mayUpdate && cli.updateIsDue()
+  const tooOld = isNewer(minVersion, runtime.version)
+  if (!tooOld && !cli.takenBack(runtime.version)) return runtime
+  const updating = (tooOld ? mayUpdate.whenTooOld : mayUpdate.whenTakenBack) && cli.updateIsDue()
   if (updating) {
-    say(
-      `${product} ${runtime.version} is older than ${minVersion}, the oldest this Koloft supports. ${updatingNow}`
-    )
+    const why = tooOld
+      ? `is older than ${minVersion}, the oldest this Koloft supports`
+      : 'has a known problem with Koloft'
+    say(`${product} ${runtime.version} ${why}. ${updatingNow}`)
     await within(cli.update(runtime), WAITS_FOR_AN_UPDATE_AT_MOST_MS, `${product}’s update`).catch(
       () => undefined
     )
     runtime = await cli.find()
-    if (!isNewer(minVersion, runtime.version)) return runtime
   }
+  if (!isNewer(minVersion, runtime.version)) return runtime
   const stillOld = `Koloft needs ${product} ${minVersion} or newer, and this Mac has ${runtime.version}. ${howToUpdate}, then try again.`
   if (updating) say(stillOld)
   throw new Error(stillOld)
@@ -58,7 +64,8 @@ export interface OwnCopyFacts {
   minVersion: string
   howToUpdate: string
   argsThatOnlyReadTheSettings: string[]
-  testedVersion(): string
+  versionsNow(): VersionsNow
+  makersTeam(): string | null
   userData: string
   programOnceComplete(folder: string): string
   download(
@@ -118,7 +125,28 @@ const usedByAProcess = (folder: string): Promise<boolean> =>
     )
   )
 
-// ADR-0066
+// PLATFORM§104
+const signedBy = (team: string, program: string): Promise<boolean> =>
+  new Promise((answer) =>
+    execFile(
+      '/usr/bin/codesign',
+      [
+        '--verify',
+        '--strict',
+        `-R=anchor apple generic and certificate leaf[subject.OU] = "${team}"`,
+        program
+      ],
+      (error) => answer(!error)
+    )
+  )
+
+enum Fitness {
+  TooOld,
+  TakenBack,
+  Good
+}
+
+// ADR-0066 ADR-0067
 export class OwnCopy implements AgentCli {
   private downloading?: Promise<boolean>
   private lastTry?: { version: string; at: number }
@@ -138,23 +166,32 @@ export class OwnCopy implements AgentCli {
   }
 
   get updatingNow(): string {
-    return `Downloading ${this.facts.testedVersion()} for Koloft to use…`
+    return `Downloading ${this.wanted} for Koloft to use…`
   }
 
-  find(options: { env?: NodeJS.ProcessEnv; shell?: string } = {}): Promise<CliRuntime> {
-    const { minVersion } = this.facts
-    const tested = this.facts.testedVersion()
-    const spec = { ...this.facts.spec, testedLine: minorLineOf(tested) }
-    const version = this.versionToRun(tested)
+  private get wanted(): string {
+    return this.facts.versionsNow().wanted
+  }
+
+  private fitness(version: string): Fitness {
+    if (isNewer(this.facts.minVersion, version)) return Fitness.TooOld
+    return this.takenBack(version) ? Fitness.TakenBack : Fitness.Good
+  }
+
+  async find(options: { env?: NodeJS.ProcessEnv; shell?: string } = {}): Promise<CliRuntime> {
+    const { wanted } = this
+    const spec = { ...this.facts.spec, testedLine: minorLineOf(wanted) }
+    const version = await this.versionToRun(wanted)
     if (!version) return resolveCliRuntime(spec, options)
     this.noteUsed(version)
     return resolveCliRuntime(spec, {
       ...options,
       ownCopy: {
         binary: this.program(version),
-        unlessTheirsIs: tested,
-        argsThatOnlyReadTheSettings: this.facts.argsThatOnlyReadTheSettings,
-        onlyWithoutTheirs: isNewer(minVersion, version)
+        theirsGoesFirst: (theirs) =>
+          theirs === wanted ||
+          (this.fitness(version) !== Fitness.Good && this.fitness(theirs) >= this.fitness(version)),
+        argsThatOnlyReadTheSettings: this.facts.argsThatOnlyReadTheSettings
       }
     })
   }
@@ -179,46 +216,60 @@ export class OwnCopy implements AgentCli {
     }
   }
 
-  private versionToRun(tested: string): string | undefined {
-    return this.versionsOnDisk()
-      .filter((version) => !isNewer(version, tested) && executable(this.program(version)))
-      .reduce<string | undefined>((a, b) => (a && isNewer(a, b) ? a : b), undefined)
+  private async isReadyToRun(version: string): Promise<boolean> {
+    const program = this.program(version)
+    if (!executable(program)) return false
+    const team = this.facts.makersTeam()
+    return !team || signedBy(team, program)
   }
 
-  private noteUsed(version: string): void {
+  private async versionToRun(wanted: string): Promise<string | undefined> {
+    const bestFirst = this.versionsOnDisk()
+      .filter((version) => !isNewer(version, wanted) || this.takenBack(version))
+      .sort((a, b) => this.fitness(b) - this.fitness(a) || cmpVersion(b, a))
+    for (const version of bestFirst) if (await this.isReadyToRun(version)) return version
+    return undefined
+  }
+
+  noteUsed(version: string): void {
     const now = new Date()
     fs.utimes(this.folderOf(version), now, now, () => {})
   }
 
-  private async removeCopiesNobodyUses(except: string): Promise<void> {
+  async removeCopiesNobodyUses(): Promise<void> {
     for (const version of this.versionsOnDisk()) {
       const folder = this.folderOf(version)
       const usedAt = fs.statSync(folder, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()
-      if (version === except || Date.now() - usedAt < A_COPY_NOBODY_USED_IS_KEPT_FOR_MS) continue
+      if (version === this.wanted || Date.now() - usedAt < A_COPY_NOBODY_USED_IS_KEPT_FOR_MS)
+        continue
       if (await usedByAProcess(folder)) continue
       await fs.promises.rm(folder, { recursive: true, force: true }).catch(() => {})
     }
   }
 
   runsAnotherThanWanted(version: string | undefined): boolean {
-    return version !== this.facts.testedVersion() && !standInOf(this.facts.spec, process.env)
+    return version !== this.wanted && !standInOf(this.facts.spec, process.env)
   }
 
   isNewerThanTested(version: string): boolean {
-    return isNewer(minorLineOf(version), minorLineOf(this.facts.testedVersion()))
+    return isNewer(minorLineOf(version), minorLineOf(this.wanted))
+  }
+
+  takenBack(version: string): boolean {
+    return this.facts.versionsNow().takenBack(version)
   }
 
   updateIsDue(): boolean {
     if (!this.runsAnotherThanWanted(undefined)) return false
     return (
       !!this.downloading ||
-      this.lastTry?.version !== this.facts.testedVersion() ||
+      this.lastTry?.version !== this.wanted ||
       Date.now() - this.lastTry.at >= DOWNLOAD_AGAIN_AFTER_MS
     )
   }
 
   update({ env }: CliRuntime): Promise<boolean> {
-    const version = this.facts.testedVersion()
+    const version = this.wanted
     return (this.downloading ??= this.download(version, env).finally(() => {
       this.lastTry = { version, at: Date.now() }
       this.downloading = undefined
@@ -226,6 +277,7 @@ export class OwnCopy implements AgentCli {
   }
 
   private async download(version: string, loginEnv: NodeJS.ProcessEnv): Promise<boolean> {
+    if (await this.isReadyToRun(version)) return true
     const { spec } = this.facts
     const folder = this.folderOf(version)
     const log = path.join(this.folder, 'download.log')
@@ -237,9 +289,14 @@ export class OwnCopy implements AgentCli {
       console.error(`[koloft] could not download ${spec.name} ${version}:`, error)
       return false
     }
-    if (executable(this.program(version))) {
-      void this.removeCopiesNobodyUses(version)
+    if (await this.isReadyToRun(version)) {
+      void this.removeCopiesNobodyUses()
       return true
+    }
+    if (executable(this.program(version))) {
+      console.error(`[koloft] ${spec.name} ${version} is not signed by its maker, and was deleted`)
+      await fs.promises.rm(folder, { recursive: true, force: true }).catch(() => {})
+      return false
     }
     console.error(`[koloft] ${spec.name} ${version} did not download: ${lastLineOf(log)} (${log})`)
     return false
