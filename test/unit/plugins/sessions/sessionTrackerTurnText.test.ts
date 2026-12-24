@@ -1758,40 +1758,62 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       endedAfterTheNextBegan: true
     }
     const tidied = { said: ['Tidy them'], reply: 'Tidied.', endedAfterTheNextBegan: false }
+    const writtenAt = (s: number, ...lines: unknown[]): unknown[] =>
+      lines.map((l) => ({ ...(l as object), timestamp: at(s) }))
+    const theNextTurn = [human('Tidy them', 7), said(text('Tidied.'), 8)]
+    const A_COMPACT_ECHO = {
+      type: 'user',
+      isSidechain: false,
+      message: { role: 'user', content: '/compact' }
+    }
+    const A_SCHEDULED_WAKE_UP = {
+      type: 'user',
+      isMeta: true,
+      isSidechain: false,
+      message: { role: 'user', content: 'check the build again' }
+    }
 
     // CC§2 CC§8
     it.each([
       {
         order: 'its lines come a mirror pull later',
         sid: '39950000-0001-4000-8222-222222222222',
-        lines: [human('Tidy them', 0), said(text('Tidied.'), 0)],
+        lines: theNextTurn,
         expected: [spokeThenRanATool, tidied]
       },
       {
-        order: 'the first’s last words come with them',
+        order: 'the first’s last words come later still',
         sid: '39950000-0003-4000-8222-222222222222',
-        lines: [said(text('Read.'), 0), human('Tidy them', 0), said(text('Tidied.'), 0)],
+        theNextComesAfterMs: TURN_TEXT_WAIT_SHORTENED_MS * 0.8,
+        linesComeAfterMs: TURN_TEXT_WAIT_SHORTENED_MS * 0.4,
+        lines: [said(text('Read.'), 4), ...theNextTurn],
+        expected: [{ ...spokeThenRanATool, reply: 'Reading them.\n\nRead.' }, tidied]
+      },
+      {
+        order: 'a /compact typed in the first echoes',
+        sid: '39950000-0010-4000-8222-222222222222',
+        lines: [...writtenAt(3, A_COMPACT_ECHO), said(text('Read.'), 4), ...theNextTurn],
         expected: [{ ...spokeThenRanATool, reply: 'Reading them.\n\nRead.' }, tidied]
       },
       {
         order: 'it failed and its lines come even later',
         sid: '39950000-0004-4000-8222-222222222222',
         linesComeAfterMs: LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS,
-        nextStops: [{ failed: ERROR }],
-        lines: [human('Tidy them', 0), said(text('Tidying.'), 0)],
+        nextStops: [{ s: 9, failed: ERROR }],
+        lines: [human('Tidy them', 7), said(text('Tidying.'), 8)],
         expected: [spokeThenRanATool, { ...tidied, reply: 'Tidying.', ...failedWith }]
       },
       {
         order: 'the first failed',
         sid: '39950000-0005-4000-8222-222222222222',
-        waitingStop: { failed: ERROR },
-        lines: [human('Tidy them', 0), said(text('Tidied.'), 0)],
+        firstFailed: ERROR,
+        lines: theNextTurn,
         expected: [{ ...spokeThenRanATool, ...failedWith }, tidied]
       },
       {
         order: 'a finished background task opened it',
         sid: '39950000-0006-4000-8222-222222222222',
-        lines: [A_TASK_NOTIFICATION, said(text('The build passed.'), 0)],
+        lines: [...writtenAt(7, A_TASK_NOTIFICATION), said(text('The build passed.'), 8)],
         expected: [
           spokeThenRanATool,
           { said: [], reply: 'The build passed.', endedAfterTheNextBegan: false }
@@ -1800,13 +1822,8 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       {
         order: 'there are two such next turns',
         sid: '39950000-0007-4000-8222-222222222222',
-        nextStops: [{}, { failed: ERROR }],
-        lines: [
-          human('Tidy them', 0),
-          said(text('Tidied.'), 0),
-          human('Sort them', 0),
-          said(text('Sorting.'), 0)
-        ],
+        nextStops: [{ s: 9 }, { s: 12, failed: ERROR }],
+        lines: [...theNextTurn, human('Sort them', 10), said(text('Sorting.'), 11)],
         expected: [
           spokeThenRanATool,
           { ...tidied, endedAfterTheNextBegan: true },
@@ -1816,35 +1833,65 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       {
         order: 'a slash command opened it',
         sid: '39950000-0009-4000-8222-222222222222',
-        lines: [A_BUILT_IN_COMMAND, said(text('Tidied.'), 0)],
+        lines: [...writtenAt(7, A_BUILT_IN_COMMAND), said(text('Tidied.'), 8)],
         expected: [spokeThenRanATool, { ...tidied, said: [] }]
+      },
+      {
+        order: 'a wake-up that joins the first ran it',
+        sid: '39950000-0011-4000-8222-222222222222',
+        lines: [...writtenAt(7, A_SCHEDULED_WAKE_UP), said(text('It passed.'), 8)],
+        expected: [{ ...spokeThenRanATool, reply: 'Reading them.\n\nIt passed.' }]
       }
     ])(
       'a turn that spoke and then ended on a tool call, and the next one, whose prompt hook and Stop both come while the first waits for its last words, are each reported once with their own words and end, and the turn after them ends at its own Stop: $order',
       async ({
         sid,
-        waitingStop = {},
-        nextStops = [{}],
+        firstFailed,
+        theNextComesAfterMs = THE_OWNER_TYPES_A_MOMENT_LATER_MS,
+        nextStops = [{ s: 9 }],
         linesComeAfterMs = ITS_LINES_REACH_THE_MIRROR_A_PULL_LATER_MS,
         lines,
         expected
+      }: {
+        sid: string
+        firstFailed?: string
+        theNextComesAfterMs?: number
+        nextStops?: { s: number; failed?: string }[]
+        linesComeAfterMs?: number
+        lines: unknown[]
+        expected: unknown[]
       }) => {
         const tracker = await remoteTurnTab(sid)
+        const itsClockStarts = Math.ceil(Date.now() / 1000) * 1000
+        const onItsClock = (time: string): number =>
+          itsClockStarts + Date.parse(time) - Date.parse(at(0))
+        const reachTheMirror = (...written: unknown[]): void =>
+          appendAsWritten(
+            ...written.map((l) => ({
+              ...(l as object),
+              timestamp: new Date(onItsClock((l as { timestamp: string }).timestamp)).toISOString()
+            }))
+          )
+        const stopsAt = (s: number, failed?: string): void => {
+          tracker.noteWhenItStopped('tabRT', onItsClock(at(s)) / 1000)
+          tracker.receive('tabRT', { type: 'stop', failed })
+        }
+
         tracker.receive('tabRT', { type: 'prompt' })
-        append(
-          human('Read the notes', 0),
-          said(text('Reading them.'), 0),
-          ...toolCallAndItsResult('toolu_read')
+        reachTheMirror(
+          human('Read the notes', 1),
+          said(text('Reading them.'), 2),
+          ...writtenAt(3, ...toolCallAndItsResult('toolu_read'))
         )
         await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
-        tracker.receive('tabRT', { type: 'stop', ...waitingStop })
-        await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
-        for (const stop of nextStops) {
+        stopsAt(5, firstFailed)
+        await new Promise((r) => setTimeout(r, theNextComesAfterMs))
+        for (const { s, failed } of nextStops) {
           tracker.receive('tabRT', { type: 'prompt' })
-          tracker.receive('tabRT', { type: 'stop', ...stop })
+          stopsAt(s, failed)
         }
         await new Promise((r) => setTimeout(r, linesComeAfterMs))
-        append(...lines)
+        reachTheMirror(...lines)
 
         const reported = (): unknown[] =>
           endedTurns().map((t, i) => {
@@ -1853,13 +1900,17 @@ describe('SessionTracker — what each turn said: the owner, another session, an
           })
         await expect.poll(reported, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toEqual(expected)
 
-        await aTurnThatGoesOnPastTheWaitForLastWords(
-          tracker,
-          'fix it',
-          'Looking.',
-          'Done.',
-          'toolu_fix'
+        tracker.receive('tabRT', { type: 'prompt' })
+        reachTheMirror(human('fix it', 20), said(text('Looking.'), 21))
+        await new Promise((r) =>
+          setTimeout(r, THE_TYPED_TURN_GOES_ON_AFTER_THE_WAIT_FOR_LAST_WORDS_MS)
         )
+        reachTheMirror(
+          ...writtenAt(28, ...toolCallAndItsResult('toolu_fix')),
+          said(text('Done.'), 29)
+        )
+        await new Promise((r) => setTimeout(r, ITS_STOP_COMES_A_MOMENT_AFTER_ITS_LAST_LINES_MS))
+        stopsAt(30)
         await expect
           .poll(reported, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
           .toEqual([
