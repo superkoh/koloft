@@ -5546,9 +5546,24 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   does, `/resume` still interrupts the turn first, on both builds. `/clear` is still
   refused during a turn on both, and `/compact` on 0.180.0 (0.179.0 not run). While the tab
   lives, another app-server's `thread/resume` of the thread left behind answers "already has
-  an active writer", as it does after an idle `/new` on both builds. Koloft's observer,
-  replayed on these frames, follows the switch but reports neither the background turn's
-  approval nor, after going back, its end (#3907).
+  an active writer", as it does after an idle `/new` on both builds.
+- **How long a conversation left behind stays with its app-server, and how its question comes
+  back.** 2026-12-23, 0.180.0 and 0.161.0, the setup of the entry above, one run each. After
+  an idle `/new` or `/resume` the TUI sends `thread/unsubscribe` of the old thread, and the
+  server sends `thread/closed` 60 s later; from then on another app-server resumes it. A
+  thread left while its turn runs (0.180.0) is never unsubscribed: 65 s after that turn
+  ended another app-server was still refused. So the way back is `/resume <old id>` and
+  Enter in the TUI that left it, without Esc: it works while the thread on screen is in a
+  turn (that turn runs on), the waiting request comes again with the same id, and
+  `serverRequest/resolved {threadId, requestId}` follows the answer. No `thread/started`
+  follows a `thread/resume` on either build. Typed into an open approval dialog, `/resume
+  …` approved it. 0.161.0 refuses `/resume` in a turn and leaves the text in the composer.
+  When the TUI's connection drops and comes back, the TUI resumes only the
+  thread on screen: `thread/read` of the one left says `active` with `activeFlags:
+  ["waitingOnApproval"]`, and its request is not sent again until that connection sends
+  `thread/resume {threadId, excludeTurns: true}`, which the TUI is not disturbed by. The
+  same held with a real 0.180.0 app-server on a Linux machine over SSH, after its `app-server
+  proxy` was killed.
 
 ## 22. `codex update`
 

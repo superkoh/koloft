@@ -6,6 +6,7 @@ import {
   closeConfirmBody,
   closeTabIntent,
   CLOSE_CONFIRM_TITLE,
+  fullCloseBody,
   fullCloseTarget,
   unexpectedExitNotice,
   unexpectedExitWanted,
@@ -112,6 +113,22 @@ describe('closeTabIntent (D3 ⌘W gate)', () => {
     })
   })
 
+  // CODEX§21
+  it('asks before closing a tab at rest that a conversation left while it worked still runs in, naming that conversation, by a plain close and by a close for good', () => {
+    const left = { sessionId: 'sid-left', title: 'Fix login', status: 'working' as const }
+    const holdsIt = [sess('t1', { status: 'waiting', unseen: [left] })]
+    expect(closeTabIntent(tab('t1'), holdsIt)).toEqual({
+      kind: 'confirm',
+      status: 'working',
+      title: 'Fix login'
+    })
+    const target = fullCloseTarget(tab('t1'), holdsIt)
+    expect(target).toMatchObject({ sessionId: 'sid-t1', title: 'Refactor session management' })
+    const body = fullCloseBody(target!)
+    expect(body).toMatch(/^"Fix login" is still working/)
+    expect(body).toContain('Closing "Refactor session management" for good')
+  })
+
   it('does nothing with no active tab', () => {
     expect(closeTabIntent(undefined, [sess('t1', { status: 'working' })])).toEqual({ kind: 'none' })
   })
@@ -123,7 +140,7 @@ describe('fullCloseTarget (which tab ⌘W closes for good)', () => {
       tabId: 't1',
       sessionId: 'sid-t1',
       title: 'Refactor session management',
-      status: 'working'
+      busy: { status: 'working', title: 'Refactor session management' }
     })
     expect(fullCloseTarget(tab('t1'), [sess('t1', { status: 'waiting' })])).toEqual({
       tabId: 't1',

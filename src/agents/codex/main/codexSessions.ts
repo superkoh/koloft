@@ -485,6 +485,7 @@ const SWITCH_LOOK_MS = 100
 const COMMAND_SHOWS_WITHIN_MS = 3000
 const A_REFUSED_COMMAND_IS_STILL_THERE_AFTER_MS = 2000
 const SWITCH_ENDS_WITHIN_MS = 15_000
+const ASKS_FIRST = 'is asking you something. Answer it first.'
 
 const SCREEN_LOOKS_AFTER_TAKING_BACK = 30
 const SCREEN_LOOK_MS = 2000
@@ -738,42 +739,45 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       (r) => r.info && r.machine === hostOfKey(key) && !r.stopping && r.observer.holds(threadId)
     )
     if (!run) return undefined
-    const itsTab = `the tab of “${this.shownTitleOf(run.info)}”`
     const command = `/resume ${threadId}`
+    const screen = async (): Promise<string[]> => (await this.deps.screenLines(run.tabId)) ?? []
     const commandInTheBox = async (): Promise<boolean> => {
-      const draft = codexComposerDraft((await this.deps.screenLines(run.tabId)) ?? [])
+      const draft = codexComposerDraft(await screen())
       return !!draft && command.startsWith(draft)
     }
     const stillOurs = (): boolean => !run.observer.waitsForTheOwner() && !run.stopping
-    const press = (key: string): Promise<boolean> => this.deps.pty.type(run.tabId, [key], stillOurs)
+    const press = (keys: string): Promise<boolean> =>
+      this.deps.pty.type(run.tabId, [keys], stillOurs)
     const shown = (): boolean => run.info?.sessionId === key
     const inTime = async (ms: number, done: () => boolean | Promise<boolean>): Promise<boolean> => {
-      for (const until = Date.now() + ms; Date.now() < until; await sleep(SWITCH_LOOK_MS))
+      for (const until = Date.now() + ms; Date.now() < until && stillOurs();) {
         if (await done()) return true
-      return false
+        await sleep(SWITCH_LOOK_MS)
+      }
+      return shown()
     }
+    const notNow = (why: string): Error =>
+      new Error(`The tab of “${this.shownTitleOf(run.info)}” holds this session and ${why}`)
 
-    const lines = await this.deps.screenLines(run.tabId)
-    const draft = lines && codexComposerDraft(lines)
-    if (!stillOurs())
-      throw new Error(`${itsTab} holds this session and is asking you something. Answer it first.`)
-    if (!lines || draft === undefined || codexShowsAPanel(lines))
-      throw new Error(`${itsTab} holds this session and shows a menu. Close that menu first.`)
+    const lines = await screen()
+    const draft = codexComposerDraft(lines)
+    if (!stillOurs()) throw notNow(ASKS_FIRST)
+    if (!lines.length) throw notNow('its screen cannot be read now. Open the Koloft window first.')
+    if (draft === undefined || codexShowsAPanel(lines))
+      throw notNow('shows a menu. Close that menu first.')
     if (draft && !command.startsWith(draft))
-      throw new Error(
-        `${itsTab} holds this session and has words you have not sent. Send or delete them first.`
-      )
+      throw notNow('has words you have not sent. Send or delete them first.')
     const typed = !!draft || (await press(command))
-    if (typed && (await inTime(COMMAND_SHOWS_WITHIN_MS, commandInTheBox))) {
-      await press(ENTER)
-      if (await inTime(A_REFUSED_COMMAND_IS_STILL_THERE_AFTER_MS, shown))
-        return { id: run.tabId, cwd: run.cwd }
-      const refused = await commandInTheBox()
-      if (!refused && (await inTime(SWITCH_ENDS_WITHIN_MS, shown)))
+    if (typed && (await inTime(COMMAND_SHOWS_WITHIN_MS, commandInTheBox)) && (await press(ENTER))) {
+      const refused = async (): Promise<boolean> =>
+        !(await inTime(A_REFUSED_COMMAND_IS_STILL_THERE_AFTER_MS, shown)) &&
+        (await commandInTheBox())
+      if (!(await refused()) && (await inTime(SWITCH_ENDS_WITHIN_MS, shown)))
         return { id: run.tabId, cwd: run.cwd }
     }
+    if (!stillOurs()) throw notNow(ASKS_FIRST)
     if (await commandInTheBox()) await press(EMPTY_THE_BOX)
-    throw new Error(`${itsTab} holds this session and is busy. Try again once it is done.`)
+    throw notNow('is busy. Try again once it is done.')
   }
 
   private shellWroteFile(tabId: string, machine: string | undefined): string | undefined {

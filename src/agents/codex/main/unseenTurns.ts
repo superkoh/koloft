@@ -12,49 +12,56 @@ export interface AskOfThread {
   ask: StoredAsk
 }
 
+interface LeftWork {
+  itsTurnRuns: boolean
+  asks: Map<string | number, AskOfThread>
+}
+
 // CODEX§21
 export class UnseenTurns {
-  private running = new Map<string, Map<string | number, AskOfThread>>()
+  private left = new Map<string, LeftWork>()
 
   constructor(private tell: (rootThreadId: string, news: UnseenTurnNews) => void) {}
 
   leftBehind(root: string, asks: AskOfThread[]): void {
-    this.running.set(root, new Map(asks.map((a) => [a.ask.id, a])))
+    this.left.set(root, { itsTurnRuns: true, asks: new Map(asks.map((a) => [a.ask.id, a])) })
   }
 
   started(root: string): void {
-    this.running.set(root, new Map())
+    this.leftBehind(root, [])
     this.tellNow(root)
   }
 
   backOnScreen(root: string): void {
-    this.running.delete(root)
+    this.left.delete(root)
   }
 
   runs(root: string): boolean {
-    return this.running.has(root)
+    return !!this.left.get(root)?.itsTurnRuns
   }
 
   now(): { threadId: string; asks: boolean }[] {
-    return [...this.running].map(([threadId, asks]) => ({ threadId, asks: asks.size > 0 }))
+    return [...this.left].map(([threadId, { asks }]) => ({ threadId, asks: asks.size > 0 }))
   }
 
   asked(root: string, threadId: string, ask: StoredAsk): void {
-    this.running.set(root, (this.running.get(root) ?? new Map()).set(ask.id, { threadId, ask }))
+    const work = this.left.get(root) ?? { itsTurnRuns: false, asks: new Map() }
+    work.asks.set(ask.id, { threadId, ask })
+    this.left.set(root, work)
     this.tellNow(root)
   }
 
   ended(root: string, failed?: string): void {
-    if (this.running.delete(root))
+    if (this.left.delete(root))
       this.tell(root, { turn: 'ended', ...(failed !== undefined && { failed }) })
   }
 
   gone(root: string): void {
-    if (this.running.delete(root)) this.tell(root, { turn: 'gone' })
+    if (this.left.delete(root)) this.tell(root, { turn: 'gone' })
   }
 
   allGoneBut(roots: readonly unknown[]): void {
-    for (const root of [...this.running.keys()]) if (!roots.includes(root)) this.gone(root)
+    for (const root of [...this.left.keys()]) if (!roots.includes(root)) this.gone(root)
   }
 
   receive(root: string, method: string | undefined, p: Record<string, unknown>): void {
@@ -75,15 +82,17 @@ export class UnseenTurns {
   }
 
   private forgetAsks(root: string, over: (a: AskOfThread, id: string | number) => boolean): void {
-    const asks = this.running.get(root)
-    if (!asks) return
-    const answered = [...asks].filter(([id, a]) => over(a, id))
-    for (const [id] of answered) asks.delete(id)
-    if (answered.length) this.tellNow(root)
+    const work = this.left.get(root)
+    if (!work) return
+    const answered = [...work.asks].filter(([id, a]) => over(a, id))
+    for (const [id] of answered) work.asks.delete(id)
+    if (!answered.length) return
+    if (work.itsTurnRuns || work.asks.size) this.tellNow(root)
+    else this.gone(root)
   }
 
   tellNow(root: string): void {
-    const [first] = this.running.get(root)?.values() ?? []
+    const [first] = this.left.get(root)?.asks.values() ?? []
     this.tell(root, first ? { turn: 'approval', ask: first.ask } : { turn: 'working' })
   }
 }

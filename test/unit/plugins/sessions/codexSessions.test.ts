@@ -3925,6 +3925,185 @@ describe('a remote Codex tab closed while its ssh link is down', () => {
   })
 })
 
+// CODEX§21
+describe('a Codex conversation the tab moved away from with /new', () => {
+  const ENTER = '\r'
+  const EMPTY_THE_BOX = '\x05\x15'
+  const RESUME_IT = `/resume ${A}`
+  let typed: string[]
+  let box: string
+  let belowTheBox: string[]
+  let whenTyped: (key: string) => void
+
+  const server = (method: string, params: Record<string, unknown>, id?: number): void =>
+    transports[0].options.onFrame('server', {
+      method,
+      ...(id !== undefined && { id }),
+      params: { threadId: A, ...params }
+    })
+  const turnStarts = (threadId = A): void =>
+    server('turn/started', { threadId, turn: { id: `turn of ${threadId}` } })
+  const backend = () => storedBackend(sessions, ON_DISK, {} as never, () => false)
+  const resumeIt = (machine?: string) =>
+    backend().resume({ sessionId: codexSessionKey(A, machine), cwd: repo, mode: 'direct' })
+  const codexTakesTheCommand = (): void => {
+    whenTyped = (key) => {
+      if (key !== ENTER) return
+      box = ''
+      bind(0, A, repo, 9, 'thread/resume')
+    }
+  }
+  const unseenEvents = (): unknown[] =>
+    vi.mocked(deps.events).mock.calls.flatMap(([, e]) => (e.type === 'unseen-turn' ? [e] : []))
+
+  async function aTabOn(machine?: string): Promise<string> {
+    const cwd = machine ? keyedOn(machine, repo)! : repo
+    if (machine) {
+      vi.mocked(sessions.availability).mockRestore()
+      await sessions.availability()
+      deps.machine = fakeMachine()
+      deps.remoteDirExists = async () => true
+      deps.projectInfo = (p) => ({ root: cwd, treeRoot: p })
+    }
+    const { id } = await sessions.launch({ kind: 'codex', cwd })
+    bind()
+    return id
+  }
+
+  beforeEach(() => {
+    typed = []
+    box = ''
+    belowTheBox = []
+    whenTyped = () => {}
+    const type: CodexSessionDeps['pty']['type'] = async (_tab, keys, stillWanted = () => true) => {
+      for (const key of keys) {
+        if (!stillWanted()) return false
+        typed.push(key)
+        if (key === EMPTY_THE_BOX) box = ''
+        else if (key !== ENTER) box += key
+        whenTyped(key)
+      }
+      return true
+    }
+    Object.assign(deps.pty, { type })
+    deps.screenLines = async () => [`› ${box || 'Ask Codex to do anything'}`, ...belowTheBox]
+  })
+
+  it.each([
+    ['this Mac', undefined],
+    ['another machine', 'box']
+  ])(
+    'keeps its row, working or asking, for as long as its turn runs there on %s: the row cannot be removed and the tab counts as at work; once the turn ends both are over',
+    async (_where, machine) => {
+      const key = codexSessionKey(A, machine)
+      const tabId = await aTabOn(machine)
+      turnStarts()
+      bind(0, B, repo, 2)
+      const unseen = (): unknown => sessions.list()[0].unseen
+      expect(sessions.list()[0].sessionId).toBe(codexSessionKey(B, machine))
+      expect(unseen()).toEqual([{ sessionId: key, title: 'A session', status: 'working' }])
+      server('item/commandExecution/requestApproval', { command: 'npm test' }, 7)
+      expect(unseen()).toEqual([expect.objectContaining({ sessionId: key, status: 'approval' })])
+      expect(unseenEvents().at(-1)).toMatchObject({ key, asked: 'Wants to run: npm test' })
+      expect(sessions.archive(key)).toBe(false)
+      expect(sessions.members().has(key)).toBe(true)
+      expect(await backend().workStillRunning(tabId)).toBe(true)
+
+      server('turn/completed', { turn: { id: `turn of ${A}`, status: 'completed' } })
+      expect(unseen()).toBeUndefined()
+      expect(await backend().workStillRunning(tabId)).toBe(false)
+      expect(sessions.archive(key)).toBe(true)
+    }
+  )
+
+  it.each([
+    ['this Mac', undefined],
+    ['another machine', 'box']
+  ])(
+    'comes back in the tab that holds it on %s when resumed, by its /resume command and Enter alone, and the conversation it takes the screen from is then the one left working',
+    async (_where, machine) => {
+      const tabId = await aTabOn(machine)
+      turnStarts()
+      bind(0, B, repo, 2)
+      turnStarts(B)
+      codexTakesTheCommand()
+      expect(await resumeIt(machine)).toMatchObject({ ok: true, id: tabId })
+      expect(typed).toEqual([RESUME_IT, ENTER])
+      expect(deps.pty.create).toHaveBeenCalledTimes(1)
+      expect(sessions.list()).toEqual([
+        expect.objectContaining({
+          sessionId: codexSessionKey(A, machine),
+          unseen: [expect.objectContaining({ sessionId: codexSessionKey(B, machine) })]
+        })
+      ])
+    }
+  )
+
+  it('comes back in the same tab when it was left idle too, until Codex lets it go: from then on a resume opens a tab of its own', async () => {
+    const tabId = await aTabOn()
+    bind(0, B, repo, 2)
+    codexTakesTheCommand()
+    expect(await resumeIt()).toMatchObject({ ok: true, id: tabId })
+    bind(0, B, repo, 10, 'thread/resume')
+    server('thread/closed', {})
+    addMember()
+    typed = []
+    const opened = await resumeIt()
+    expect(opened).toMatchObject({ ok: true })
+    expect(opened.ok && opened.id).not.toBe(tabId)
+    expect(typed).toEqual([])
+  })
+
+  it.each([
+    [
+      'asks the owner something',
+      () => server('item/commandExecution/requestApproval', { threadId: B, command: 'ls' }, 8),
+      /is asking you something/
+    ],
+    ['shows a menu', () => belowTheBox.push('  enter select · esc close'), /shows a menu/],
+    ['holds words not sent yet', () => (box = 'half a thought'), /words you have not sent/]
+  ])('types nothing and says why while the tab %s', async (_what, happens, why) => {
+    await aTabOn()
+    turnStarts()
+    bind(0, B, repo, 2)
+    turnStarts(B)
+    happens()
+    expect(await resumeIt()).toMatchObject({ ok: false, message: expect.stringMatching(why) })
+    expect(typed).toEqual([])
+  })
+
+  it('does not get Enter pressed for it once the tab asks the owner something after its command was typed, as Enter would answer that', async () => {
+    await aTabOn()
+    turnStarts()
+    bind(0, B, repo, 2)
+    turnStarts(B)
+    whenTyped = () =>
+      server('item/commandExecution/requestApproval', { threadId: B, command: 'ls' }, 8)
+    expect(await resumeIt()).toMatchObject({ ok: false })
+    expect(typed).toEqual([RESUME_IT])
+  })
+
+  it('has its command taken out of the box again when Codex refuses it, and the resume says the tab is busy', async () => {
+    await aTabOn()
+    turnStarts()
+    bind(0, B, repo, 2)
+    expect(await resumeIt()).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/is busy/)
+    })
+    expect(typed).toEqual([RESUME_IT, ENTER, EMPTY_THE_BOX])
+  })
+
+  it('is told as gone when its tab ends, so what it asked no longer waits for the owner', async () => {
+    const tabId = await aTabOn()
+    turnStarts()
+    bind(0, B, repo, 2)
+    server('item/commandExecution/requestApproval', { command: 'npm test' }, 7)
+    await sessions.stop(tabId)
+    expect(unseenEvents().at(-1)).toMatchObject({ key: codexSessionKey(A), turn: 'gone' })
+  })
+})
+
 // ADR-0062 CODEX§47
 describe('a Codex tab on this Mac that runs on without Koloft', () => {
   const KEPT = {
@@ -4339,6 +4518,40 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
       )
     } finally {
       await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+    }
+  })
+
+  // CODEX§21
+  it('the next Koloft, and any later return of the screen, asks which conversations the server still runs, joins the ones at work without their turns, and tells one that ended meanwhile', async () => {
+    const IDLE = '33333333-3333-4333-8333-333333333333'
+    const back = await keepQuitThenTakeBack()
+    try {
+      const { request } = back.taken()
+      let statusOfB = 'active'
+      request.mockImplementation(async (method: string, params: { threadId: string }) => {
+        if (method === 'thread/loaded/list') return { data: [A, B, IDLE] }
+        if (method !== 'thread/read') return {}
+        const status = { type: params.threadId === B ? statusOfB : 'idle', activeFlags: [] }
+        return { thread: { id: params.threadId, cwd: repo, createdAt: 1, status } }
+      })
+      const joined = (): unknown[] =>
+        request.mock.calls.filter(([method]) => method === 'thread/resume').map(([, p]) => p)
+      const toldOfB = (): unknown[] =>
+        back.events.mock.calls.flatMap(([, e]) =>
+          e.type === 'unseen-turn' && e.key === codexSessionKey(B) ? [e.turn] : []
+        )
+      const screenIsBack = (requestId: number): void =>
+        bind(transports.length - 1, A, repo, requestId, 'thread/resume')
+
+      screenIsBack(1)
+      await vi.waitFor(() => expect(joined()).toEqual([{ threadId: B, excludeTurns: true }]))
+      expect(toldOfB()).toEqual(['working'])
+      statusOfB = 'idle'
+      screenIsBack(2)
+      await vi.waitFor(() => expect(toldOfB()).toEqual(['working', 'ended']))
+      expect(joined()).toHaveLength(1)
+    } finally {
+      await back.next.stopAll(A_QUIT_THAT_KEEPS_THEM)
     }
   })
 

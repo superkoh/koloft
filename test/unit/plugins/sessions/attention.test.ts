@@ -188,6 +188,52 @@ describe('attention — a finished turn or an unexpected exit is news until the 
   })
 })
 
+// CODEX§21
+describe('attention — a conversation that works on with no tab on it', () => {
+  const left = { sessionId: 'sid-left', title: 'Fix login' }
+
+  it('counts as asking the owner, with a notification, until its ask is answered, and its ended turn is news, with why when it failed; an interrupted one raises nothing', () => {
+    const { t, changes } = makeTracker()
+    const saidOf = (since: number) => changes.slice(since).flatMap((c) => c.event?.kind ?? [])
+    t.unseenTurn('working', left)
+    expect(changes.map((c) => c.event)).not.toContainEqual(expect.anything())
+    t.unseenTurn('approval', { ...left, asked: 'Wants to run: npm test' })
+    expect(sessionsAskingTheOwner(t.list())).toEqual([
+      expect.objectContaining({ ...left, kind: 'approval', asked: 'Wants to run: npm test' })
+    ])
+    expect(saidOf(0)).toEqual(['approval'])
+    t.unseenTurn('working', left)
+    expect(t.list()).toEqual([])
+
+    t.unseenTurn('ended', left)
+    expect(t.list()).toEqual([expect.objectContaining({ ...left, kind: 'turn-done' })])
+    t.unseenTurn('working', left)
+    t.unseenTurn('ended', left, 'quota hit')
+    expect(t.list()).toEqual([
+      expect.objectContaining({ ...left, kind: 'turn-failed', error: 'quota hit' })
+    ])
+    expect(saidOf(0)).toEqual(['approval', 'turn-done', 'turn-failed'])
+
+    t.unseenTurn('approval', left)
+    const beforeItWasCutOff = changes.length
+    t.unseenTurn('gone', left)
+    expect(t.list()).toEqual([])
+    expect(saidOf(beforeItWasCutOff)).toEqual([])
+  })
+
+  it('takes its ask along to the tab that shows it again: one mark, the same ask, told once', () => {
+    const { t, changes } = makeTracker()
+    t.unseenTurn('approval', { ...left, asked: 'Wants to run: npm test' })
+    const told = changes.length
+    t.bound('tab-A', 'sid-left')
+    t.asking('tab-A', true, { ...left, asked: 'Wants to run: npm test' })
+    expect(t.list()).toEqual([expect.objectContaining({ tabId: 'tab-A', kind: 'approval' })])
+    expect(changes.slice(told).flatMap((c) => c.event ?? [])).toEqual([])
+    t.asking('tab-A', false)
+    expect(t.list()).toEqual([])
+  })
+})
+
 describe('attention — the sessions asking the owner are one list', () => {
   const mark = (tabId: string, more: Partial<AttentionEvent>): AttentionEvent => ({
     tabId,

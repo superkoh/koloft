@@ -75,6 +75,12 @@ export function backgroundTerminalsEnded(wire: CodexWireLine[]): unknown[] {
   })
 }
 
+export function threadsLetGo(wire: CodexWireLine[]): unknown[] {
+  return wire.flatMap(({ direction, frame }) =>
+    direction === 'server' && frame.method === 'thread/closed' ? [frame.params?.threadId] : []
+  )
+}
+
 export function codexPromptsSent(wire: CodexWireLine[]): unknown[] {
   return wire.flatMap(({ direction, frame }) =>
     direction === 'client' && frame.method === 'turn/start'

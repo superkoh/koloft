@@ -35,7 +35,7 @@ function fixture(leftRunning?: ConstructorParameters<typeof CodexObservation>[2]
     (event) => {
       events.push(event)
       if (event.type === 'bound') return runtime.forget(TAB)
-      if (event.type === 'turn-failed') return
+      if (event.type === 'turn-failed' || event.type === 'left-turn') return
       const turn = turnOf(event)
       if (turn) runtime.recordTurn(TAB, turn)
       else if (event.type === 'background-changed') runtime.setBackground(TAB, event.items)
@@ -187,6 +187,122 @@ describe('CodexObservation: a TUI that reconnects', () => {
     expect(f.status()).toBe('working')
     f.observer.serverReplaced()
     expect(f.status()).toBe('waiting')
+  })
+})
+
+// CODEX§21
+describe('CodexObservation: a conversation the tab moved away from while it worked', () => {
+  const CHILD = '33333333-3333-4333-8333-333333333333'
+  const newsOf = (f: ReturnType<typeof fixture>) =>
+    f.events.flatMap((e) => (e.type === 'left-turn' ? [[e.threadId, e.news]] : []))
+  const leftWorking = (whileOnScreen: (f: ReturnType<typeof fixture>) => void = () => {}) => {
+    const f = fixture()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'left' } })
+    whileOnScreen(f)
+    f.bind(B, 2)
+    return f
+  }
+
+  it('is told as working, as asking what it or a sub-agent of it asks until that is answered, and as ended, all under its own thread, while the conversation on screen stays as it is', () => {
+    const f = leftWorking((onScreen) =>
+      onScreen.server('item/started', {
+        item: {
+          type: 'subAgentActivity',
+          id: 'call',
+          kind: 'started',
+          agentThreadId: CHILD,
+          agentPath: '/root/x'
+        }
+      })
+    )
+    const onScreen = f.status()
+    f.server('item/commandExecution/requestApproval', { command: 'npm test' }, 7)
+    f.server('serverRequest/resolved', { requestId: 7 })
+    const colour = { question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Green' }] }
+    f.server(
+      'item/tool/requestUserInput',
+      { threadId: CHILD, questions: [{ id: 'colour', header: 'Colour', ...colour }] },
+      8
+    )
+    f.server('serverRequest/resolved', { threadId: CHILD, requestId: 8 })
+    f.server('turn/completed', { turn: { id: 'left', status: 'completed' } })
+    expect(newsOf(f)).toEqual([
+      [A, { turn: 'working' }],
+      [A, { turn: 'approval', ask: { id: 7, command: 'npm test' } }],
+      [A, { turn: 'working' }],
+      [
+        A,
+        {
+          turn: 'approval',
+          ask: expect.objectContaining({
+            id: 8,
+            questions: [expect.objectContaining({ question: 'Which colour?' })]
+          })
+        }
+      ],
+      [A, { turn: 'working' }],
+      [A, { turn: 'ended' }]
+    ])
+    expect(f.status()).toBe(onScreen)
+    expect(f.turnDone()).toBe(0)
+  })
+
+  it('is told as asking from the start when it was asking as the tab moved away', () => {
+    const f = leftWorking((onScreen) =>
+      onScreen.server('item/commandExecution/requestApproval', { command: 'npm test' }, 7)
+    )
+    expect(newsOf(f)).toEqual([[A, { turn: 'approval', ask: { id: 7, command: 'npm test' } }]])
+    expect(f.status()).not.toBe('approval')
+  })
+
+  it.each([
+    [
+      'a failed turn as ended with why',
+      { status: 'failed', error: { message: 'quota hit' } },
+      { turn: 'ended', failed: 'quota hit' }
+    ],
+    ['an interrupted turn as gone, never as ended', { status: 'interrupted' }, { turn: 'gone' }]
+  ])('tells %s', (_how, turn, news) => {
+    const f = leftWorking()
+    f.server('turn/completed', { turn: { id: 'left', ...turn } })
+    expect(newsOf(f).at(-1)).toEqual([A, news])
+  })
+
+  it('no longer reads working once a sub-agent that ran on after its own turn was over has had its ask answered and has ended', () => {
+    const f = fixture()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    f.server('item/started', {
+      item: {
+        type: 'subAgentActivity',
+        id: 'call',
+        kind: 'started',
+        agentThreadId: CHILD,
+        agentPath: '/root/x'
+      }
+    })
+    f.server('turn/started', { threadId: CHILD, turn: { id: 'child' } })
+    f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+    f.bind(B, 2)
+    f.server('item/commandExecution/requestApproval', { threadId: CHILD, command: 'ls' }, 7)
+    expect(f.observer.unseenNow()).toEqual([{ threadId: A, asks: true }])
+    f.server('serverRequest/resolved', { threadId: CHILD, requestId: 7 })
+    f.server('turn/completed', { threadId: CHILD, turn: { id: 'child', status: 'completed' } })
+    expect(f.observer.unseenNow()).toEqual([])
+  })
+
+  it('is held by the tab, left working or idle, until its server closes it or is replaced', () => {
+    const f = leftWorking()
+    expect([A, B, CHILD].map((id) => f.observer.holds(id))).toEqual([true, true, false])
+    f.server('thread/closed', {})
+    expect(f.observer.holds(A)).toBe(false)
+    expect(newsOf(f).at(-1)).toEqual([A, { turn: 'gone' }])
+
+    f.bind(CHILD, 3)
+    expect(f.observer.holds(B)).toBe(true)
+    f.observer.serverReplaced()
+    expect([B, CHILD].map((id) => f.observer.holds(id))).toEqual([false, true])
   })
 })
 
@@ -1873,14 +1989,46 @@ describe('CodexObservation: a turn on a machine that ended while Koloft was clos
     expect(later.turnDone()).toBe(0)
   })
 
-  it('a turn the tab moved away from while it worked, to another thread, is not told when Koloft quits and the tab is reopened on its thread', async () => {
-    const m = machineFor(sessionStore())
-    const f = workWhenKoloftQuits(m)
-    f.bind(B, 2)
-    m.holds([earlier, leftRunning('completed')])
-    const back = await reopen(m)
-    expect(told(back)).toEqual([])
-    expect(back.turnDone()).toBe(0)
+  // CODEX§21
+  it('a turn the tab moved away from while it worked, to another thread, is told once the tab goes back to its thread, and once only: as it ends there when it still ran, else as the turn that ended unwatched', async () => {
+    for (const endsUnseen of [false, true]) {
+      const m = machineFor(sessionStore())
+      const f = workWhenKoloftQuits(m)
+      const ends = () =>
+        f.server('turn/completed', { turn: { id: 'left', status: 'completed', items: [] } })
+      const goesBack = (requestId: number) => {
+        const status = endsUnseen ? { type: 'idle' } : { type: 'active', activeFlags: [] }
+        const params = { threadId: A, excludeTurns: true }
+        f.observer.receive('client', { id: requestId, method: 'thread/resume', params })
+        f.observer.receive('server', {
+          id: requestId,
+          result: { thread: { ...thread(), status, turns: [] } }
+        })
+      }
+      f.bind(B, 2)
+      if (endsUnseen) ends()
+      m.holds([earlier, leftRunning(endsUnseen ? 'completed' : 'inProgress')])
+      const toldBefore = told(f).length
+      const turnsDoneBefore = f.turnDone()
+      goesBack(3)
+      await settled()
+      if (!endsUnseen) {
+        expect(f.status()).toBe('working')
+        f.server('item/completed', { item: spoke('a2', 'All clear.') })
+        ends()
+      }
+      expect(f.status()).toBe('waiting')
+      expect(f.turnDone()).toBe(turnsDoneBefore + 1)
+      expect(
+        told(f)
+          .slice(toldBefore)
+          .map((turn) => turn.lastReply ?? turn.reply)
+      ).toEqual(['All clear.'])
+      f.bind(B, 4, 'thread/resume')
+      f.bind(A, 5, 'thread/resume')
+      await settled()
+      expect(told(f)).toHaveLength(toldBefore + 1)
+    }
   })
 
   it('with two turns live, the one still working after the other ended is the one told after the quit', async () => {
