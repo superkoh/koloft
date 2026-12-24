@@ -1895,6 +1895,8 @@ export class ClaudeBackend implements SessionBackend {
         if (this.d.machines.mirrorPulledThisRun(machine.tracking.host))
           this.noteWhereTheStatusLogsStandAsATabAttaches(machine.hookMirror)
         else this.mirrorsAwaitingTheirFirstPull.add(machine.hookMirror)
+        const ranOn = tracker.ranOnOf(machine.attachTo)
+        if (ranOn?.kind) tracker.setPickedAccount(handle.id, ranOn.name, ranOn.kind)
         tracker.bindSession(handle.id, '', machine.attachTo, machine.cwd)
         store?.onSessionBound(machine.attachTo)
         this.emit(handle.id, { type: 'bound', key: machine.attachTo })

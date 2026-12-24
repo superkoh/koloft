@@ -44,6 +44,7 @@ import type { LaunchedSession } from '../../../main/accountPicker'
 import type { MachineTmp } from './machineTmp'
 import { REMOTE_CLAUDE_PROJECTS } from './claudeMirror'
 import type { RemoteTab } from '../../../main/host/host'
+import type { RanOn } from '../../../main/sessionAccounts'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
 import { levelNamedBy, levelSetLast, modelAfterCommand, type LevelSet } from './claudeOwnPick'
@@ -702,6 +703,7 @@ export class SessionTracker extends EventEmitter<{
   ]
 }> {
   private tracked = new Map<string, Tracked>()
+  ranOnOf: (sessionId: string) => RanOn | undefined = () => undefined
   private pendingPicked = new Map<string, { account: string; kind: AccountKind }>()
   private ownPicks = new Map<string, OwnPick>()
   private emitTimer?: ReturnType<typeof setTimeout>
@@ -1514,9 +1516,10 @@ export class SessionTracker extends EventEmitter<{
       .map(({ info }) => ({
         tabId: info.tabId,
         account: info.pickedAccount ?? info.account,
+        kind: info.pickedAccountKind,
         status: info.status
       }))
-    const awaiting = [...this.pendingPicked].map(([tabId, { account }]) => ({ tabId, account }))
+    const awaiting = [...this.pendingPicked].map(([tabId, pick]) => ({ tabId, ...pick }))
     return [...tracked, ...awaiting]
   }
 

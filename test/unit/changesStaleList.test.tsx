@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest'
+import { useRef } from 'react'
+import type { ChangesRead } from '../../src/renderer/src/components/ChangesView'
 import type { GitChanges } from '../../src/shared/types'
 
 const ROOT = '/repo'
@@ -83,6 +85,7 @@ afterEach(() => {
 const noop = (): void => {}
 
 function Changes() {
+  const lastRead = useRef<ChangesRead | null>(null)
   const { git, numstat, base, firstReadFailed, reread } = useGitChangeSet(
     ROOT,
     true,
@@ -109,6 +112,7 @@ function Changes() {
       onScrollRequest={noop}
       commentTo={{ blocked: null, put: async () => true } as never}
       streamRef={{ current: null }}
+      lastRead={lastRead}
     />
   )
 }
