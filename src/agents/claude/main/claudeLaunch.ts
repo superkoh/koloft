@@ -10,6 +10,7 @@ import { agentPromptFile } from './claudePlugin'
 import type { RemoteTab } from '../../../main/host/host'
 import type { Machine, TabProgram } from '../../../main/host/machine'
 import { ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
+import { standingFor, type StandingInstructions } from '../../../main/standingInstructions'
 import { resolveSpawnCwd } from '../../../main/projectInfo'
 import {
   ACCOUNT_ENV_HELD_IN_MEMORY,
@@ -99,6 +100,8 @@ export interface MachineAccount {
 export interface ClaudeHereDeps {
   writeConductorMarker(tabId: string, role: string): void
   handOverOwnerWords(tabId: string, words: string): void
+  writeStandingFiles(tabId: string, standing: StandingInstructions): void
+  koloftPrompt(quietTurnEnds?: boolean): string
   agentPlugin(): string | undefined
   docsPlugin(): string | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
@@ -109,6 +112,7 @@ export interface ClaudeOnMachineDeps {
   realPath(machine: string, p: string): string
   settings(): { skipPermissions: boolean }
   agentTools(): boolean
+  koloftPrompt(quietTurnEnds?: boolean): string
   docsWritingOn(): boolean
   pickAccount(launchKey: string, resumeSessionId?: string): Promise<MachineAccount | undefined>
   noAccountMessage(): string
@@ -164,6 +168,13 @@ export async function launchClaudeHere(
     spec.workspaceParts
   )
   const agentPlugin = d.agentPlugin()
+  const standing = standingFor({
+    koloftPrompt: !!agentPlugin && d.koloftPrompt(spec.quietTurnEnds),
+    ownerText: spec.ownerText,
+    conductor,
+    workspaceParts: spec.workspaceParts,
+    resumes: spec.resumeSessionId
+  })
   const prompt =
     agentPlugin && !conductor
       ? path.join(agentPlugin, agentPromptFile(spec.quietTurnEnds))
@@ -176,6 +187,7 @@ export async function launchClaudeHere(
     launchCommand: (tabId) => {
       if (role) d.writeConductorMarker(tabId, role)
       if (spec.ownerWords) d.handOverOwnerWords(tabId, spec.ownerWords)
+      if (standing) d.writeStandingFiles(tabId, standing)
       return launchCommand
     },
     extraEnv: {
@@ -390,6 +402,13 @@ export async function launchClaudeOnMachine(
         env: account?.env,
         portOffset: worktree ? portOffset(worktree) : undefined,
         ownerWords: spec.ownerWords,
+        standing: standingFor({
+          koloftPrompt: agentTools && d.koloftPrompt(spec.quietTurnEnds),
+          ownerText: spec.ownerText,
+          conductor: !!spec.conductor,
+          workspaceParts: spec.workspaceParts,
+          resumes: spec.resumeSessionId
+        }),
         loginPath,
         program: claudeTabProgram(
           {

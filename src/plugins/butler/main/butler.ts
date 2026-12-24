@@ -122,6 +122,7 @@ export class Butler {
   private deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   private waitingForWords: string | undefined
   private launchedWith: PromptState | undefined
+  private newsItsProcessLacks: readonly OldConversationNews[] = []
   private noticeOnItsWay = false
   private heldTellFor: string | undefined
 
@@ -265,8 +266,7 @@ export class Butler {
       if (resumable) {
         const live = this.d.liveTabFor(launch.backend, key)
         if (live) {
-          this.resident = live
-          this.launchedWith = undefined
+          this.takeOver(live, key)
           return { ok: true, tabId: live }
         }
         if (await this.d.runningElsewhere(launch.backend, key))
@@ -295,6 +295,7 @@ export class Butler {
     }))
     this.resident = tabId
     this.launchedWith = launchedWith
+    this.newsItsProcessLacks = []
     if (!started && key !== undefined) this.tellWhatChanged(key)
     // AGY§8
     if (started && !firstPrompt && conversationAtFirstPrompt(launch.backend))
@@ -308,6 +309,19 @@ export class Butler {
     this.waitingForWords = undefined
     this.armDeadline(tabId, this.d.butler().name)
     return true
+  }
+
+  private untoldTo(key: string): OldConversationNews[] {
+    const agent = identityOf(key)!.backendId
+    return this.d.news.filter(
+      ({ knownBy, on }) => on(agent) && !this.session[knownBy]?.includes(key)
+    )
+  }
+
+  private takeOver(tabId: string, key: string): void {
+    this.resident = tabId
+    this.launchedWith = undefined
+    this.newsItsProcessLacks = this.untoldTo(key)
   }
 
   private knownNow(): PromptState {
@@ -331,10 +345,8 @@ export class Butler {
     const factsGained = now.facts.filter((fact) => !was.facts.includes(fact))
     const factsDropped = was.facts.filter((fact) => !now.facts.includes(fact))
     const linesGone = butlerLinesGained(name, agent, now, { on: now.on, facts: was.facts })
-    const untoldNews = this.d.news.filter(
-      ({ knownBy, on }) => on() && !this.session[knownBy]?.includes(key)
-    )
-    const newsTexts = untoldNews.map(({ text }) => text())
+    const untoldNews = this.untoldTo(key)
+    const newsTexts = untoldNews.map(({ text }) => text(agent))
     const lines = butlerLinesGained(name, agent, was, now).filter(
       (line) => !newsTexts.some((text) => text.includes(line.trim()))
     )
@@ -439,10 +451,10 @@ export class Butler {
   onBound(tabId: string, key: string): void {
     if (tabId !== this.resident) {
       if (this.session.lastSessionKey !== key || this.liveTab()) return
-      this.resident = tabId
-      this.launchedWith = undefined
+      this.takeOver(tabId, key)
     }
     this.forgetTab(tabId)
+    const agent = identityOf(key)!.backendId
     this.changeSession((s) => {
       const pluginsSeen =
         s.pluginsSeen?.key === key
@@ -457,7 +469,7 @@ export class Butler {
             pluginsSeen,
             ...knowing(
               s,
-              this.d.news.filter(({ on }) => on()),
+              this.d.news.filter((n) => n.on(agent) && !this.newsItsProcessLacks.includes(n)),
               key
             )
           }

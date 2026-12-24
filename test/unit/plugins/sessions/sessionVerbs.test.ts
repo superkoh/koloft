@@ -1480,7 +1480,7 @@ describe('koloft session send', () => {
     )
   })
 
-  it('the turns of a child are its open starter’s to ask the owner about, from the first on and the ones the child starts by itself too, and Koloft hands the starter each reply the child did not report, or a line saying it said nothing; once the owner sends the child words of their own its turns are the child’s own, until the starter speaks to it or it reports to the starter again; and so is every turn once the starter is closed', async () => {
+  it('the turns of a child are its open starter’s to ask the owner about, from the first on and the ones the child starts by itself too, and Koloft hands the starter each reply the child did not report, or a line saying it said nothing, but not for a wordless turn that ended after the next one began, whose next reply it gets alone; once the owner sends the child words of their own its turns are the child’s own, until the starter speaks to it or it reports to the starter again; and so is every turn once the starter is closed', async () => {
     const all = [
       session('me', 'claude', { title: 'Lead' }),
       session('new-tab', 'claude', { title: 'Check docs' })
@@ -1504,6 +1504,7 @@ describe('koloft session send', () => {
     await vi.waitFor(() => expect(handedTo()).toHaveLength(3))
     expect(handedTo()[2]).toContain('(It ended its turn without a reply.)')
 
+    expect(h.turnEnded('new-tab', '', undefined, { endedAfterTheNextBegan: true })).toBe(false)
     expect(
       h.turnEnded('new-tab', 'Looking into it first.', undefined, {
         cutShort: 'failed',
@@ -3202,6 +3203,22 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         expect.stringContaining('Switched to pnpm.')
       ])
     )
+  })
+
+  it('a wordless turn that ended after the next one began leaves the reply a session owes the butler to that next turn, handed over once; one that no turn followed settles it with nothing', async () => {
+    const h = harness(live, {}, [], conducting())
+    const toButler = (): string[] => h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)
+
+    expect((await h.verb(['send', 'fix-login', 'run', 'the tests'], from('butler'))).exit).toBe(0)
+    expect(h.turnEnded('fix', '', undefined, { endedAfterTheNextBegan: true })).toBe(false)
+    expect(h.turnEnded('fix', 'All green.')).toBe(true)
+    expect(h.turnEnded('fix', 'Something later.')).toBe(false)
+    await vi.waitFor(() => expect(toButler()).toEqual([expect.stringContaining('All green.')]))
+
+    expect((await h.verb(['send', 'fix-login', 'run', 'them again'], from('butler'))).exit).toBe(0)
+    expect(h.turnEnded('fix', '')).toBe(false)
+    expect(h.turnEnded('fix', 'Something else.')).toBe(false)
+    expect(toButler()).toHaveLength(1)
   })
 
   it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {
