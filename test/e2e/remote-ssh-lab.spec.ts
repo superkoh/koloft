@@ -97,8 +97,12 @@ import {
   type ClaudeCall
 } from './helpers/p1'
 import {
+  FAKE_MODEL_SAYS_ONCE_ITS_TOOL_ANSWERED,
   HAVE_LINUX_CLAUDE,
+  HAVE_LINUX_CLAUDE_BINARY,
   NEEDS_LINUX_CLAUDE,
+  NEEDS_LINUX_CLAUDE_BINARY,
+  PLAYWRIGHT_MCP_THE_OWNER_ADDED,
   dockerAvailable,
   FAKE_RESPONSES_PORT,
   installCurlOnTarget,
@@ -118,6 +122,7 @@ import {
   stopSshLab,
   transcriptOnTarget,
   useRealClaudeOnTheMachine,
+  useRealClaudeWithPlaywrightMcpAndAFakeModelOnTheMachine,
   type LabAlias,
   type SshLab
 } from './helpers/docker'
@@ -143,6 +148,12 @@ const COMMIT_THE_PROJECT_WITH_AN_INCLUDED_ENV =
   'cd proj && printf "NOTES.md\\n.env\\n" > .gitignore && printf ".env\\n" > .worktreeinclude' +
   ' && git init -q && git add -A && git -c user.email=lab@koloft.test -c user.name=lab commit -qm base'
 const COMMIT_THE_PROJECT_THEN_EDIT_THE_README = `${COMMIT_THE_PROJECT} && printf "edited\\n" >> README.md`
+const CLAUDE_HAS_THE_TOOLS_OF_ITS_MCP_SERVER_MS = 6_000
+const A_NEW_BROWSER_ADDRESS_IS_SEEN_ON_THE_MACHINE_MS = 2_000
+const PORT_ANOTHER_ACCOUNT_HOLDS = 8099
+const DIALLED_ANOTHER_ACCOUNTS_PORT = '/tmp/dialled-another-accounts-port'
+const CUT_EVERY_SSH_CONNECTION = "pkill -u kuser -f '^sshd(-session)?: kuser' || true"
+const BROWSER_RELAYS_RUNNING = "ps -eo args= | grep '[b]rowser-relay' || true"
 const OWNER_LAST_WORDS = 'make the sidebar a little darker'
 const NOT_ASCII = '中文 ⏺ …'
 const NOT_ASCII_FILE = '中文.txt'
@@ -1362,6 +1373,114 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await page.evaluate(() => window.api.settings.set({ browserControl: false }))
         await expect.poll(address, { timeout: BACKGROUND_CONNECT_MS }).toBe('')
       })
+    } finally {
+      await server.close()
+    }
+  })
+
+  // ADR-0048 ADR-0064 PLATFORM§17 PLATFORM§33 CC§24
+  test('E-SSH-64: a REAL claude on a machine behind the jump host, whose owner set up a Playwright MCP server in ~/.claude.json there (a stand-in model, no real account), opens pages with it in that session’s Workbench without asking, in the same session again after ssh dropped and gave the browser a new port and secret, and after Koloft was closed and opened; while another account holds the port it never dials it, and with browser control switched off the call fails and says why; the owner’s entry stays as it was, and nothing Koloft started for it outlives the session (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(!HAVE_LINUX_CLAUDE_BINARY, NEEDS_LINUX_CLAUDE_BINARY)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const server = await startEchoServer()
+    env.extraArgs.push(hostResolverSwitch([LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC]))
+    try {
+      await withLab(
+        env,
+        async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
+          let page = firstWindow
+          let session = await newRealSessionOnKtKey(page, lab)
+          const firstTab = session.tabId
+          const address = (): string =>
+            runOnTarget(lab, 'kuser', `cat .koloft/tabs/${session.tabId}.cdp 2>/dev/null; true`)
+          const addressAfter = async (old: string): Promise<string> => {
+            await expect
+              .poll(() => address() !== old && address(), { timeout: 90_000 })
+              .toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]{32}$/)
+            await page.waitForTimeout(A_NEW_BROWSER_ADDRESS_IS_SEEN_ON_THE_MACHINE_MS)
+            return address()
+          }
+          const endedTurns = (): string[] => claudeLastRepliesOfEndedTurnsIn(session.transcript())
+          const whatItsBrowserSaidOnGoingTo = async (title: string): Promise<string> => {
+            const url = server
+              .page(`/${title}`, `<title>${title}</title><body>from the Mac</body>`)
+              .replace('127.0.0.1', LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC)
+            const before = endedTurns().length
+            await typeAndSubmit(page, session, `go to ${url}`)
+            await expect
+              .poll(() => endedTurns().slice(before), {
+                message: 'a turn that waits on a question never ends',
+                timeout: 90_000
+              })
+              .toEqual([FAKE_MODEL_SAYS_ONCE_ITS_TOOL_ANSWERED])
+            return claudeToolResultsIn(session.transcript()).at(-1) ?? ''
+          }
+          const opensInTheWorkbench = async (title: string): Promise<void> => {
+            expect(await whatItsBrowserSaidOnGoingTo(title)).toContain(`Page Title: ${title}`)
+            await expect(page.locator(BROWSER.drivenTab).filter({ hasText: title })).toHaveCount(1)
+          }
+
+          const atFirst = await addressAfter('')
+          await page.waitForTimeout(CLAUDE_HAS_THE_TOOLS_OF_ITS_MCP_SERVER_MS)
+          await opensInTheWorkbench('at-first')
+          expect(session.transcript()).toContain('"permissionMode":"default"')
+
+          runOnTarget(
+            lab,
+            'duser',
+            `nohup node -e "require('net').createServer(() => require('fs').writeFileSync('${DIALLED_ANOTHER_ACCOUNTS_PORT}', '')).listen(${PORT_ANOTHER_ACCOUNT_HOLDS}, '127.0.0.1')" >/dev/null 2>&1 &`
+          )
+          await expect
+            .poll(() => runOnTarget(lab, 'kuser', 'cat /proc/net/tcp'))
+            .toContain(`0100007F:${PORT_ANOTHER_ACCOUNT_HOLDS.toString(16).toUpperCase()} `)
+          runOnTarget(
+            lab,
+            'kuser',
+            `printf ws://127.0.0.1:${PORT_ANOTHER_ACCOUNT_HOLDS}/cdp/x > .koloft/tabs/${firstTab}.cdp`
+          )
+          await page.waitForTimeout(A_NEW_BROWSER_ADDRESS_IS_SEEN_ON_THE_MACHINE_MS)
+          expect(await whatItsBrowserSaidOnGoingTo('port-taken')).toContain(
+            "not held by Koloft's ssh connection"
+          )
+          expect(
+            runOnTarget(lab, 'duser', `ls ${DIALLED_ANOTHER_ACCOUNTS_PORT} 2>&1; true`)
+          ).toMatch(/No such file/)
+
+          runOnTarget(lab, 'kuser', CUT_EVERY_SSH_CONNECTION)
+          const onceBack = await addressAfter(atFirst)
+          expect(new URL(onceBack).pathname).not.toBe(new URL(atFirst).pathname)
+          await opensInTheWorkbench('ssh-came-back')
+
+          await quitKoloft()
+          page = await openKoloftAgain()
+          session = await boundRealSession(page, lab)
+          expect(session.tabId).not.toBe(firstTab)
+          expect(session.transcript()).toContain('Page Title: at-first')
+          await addressAfter('')
+          await opensInTheWorkbench('koloft-reopened')
+
+          await page.evaluate(() => window.api.settings.set({ browserControl: false }))
+          await expect.poll(address, { timeout: BACKGROUND_CONNECT_MS }).toBe('')
+          await page.waitForTimeout(A_NEW_BROWSER_ADDRESS_IS_SEEN_ON_THE_MACHINE_MS)
+          expect(await whatItsBrowserSaidOnGoingTo('switched-off')).toContain(
+            'browser control is off in Koloft'
+          )
+
+          expect(JSON.parse(runOnTarget(lab, 'kuser', 'cat .claude.json')).mcpServers).toEqual(
+            PLAYWRIGHT_MCP_THE_OWNER_ADDED
+          )
+          expect(runOnTarget(lab, 'kuser', BROWSER_RELAYS_RUNNING)).not.toBe('')
+          await session.write('/exit')
+          await page.waitForTimeout(TYPED_TEXT_SETTLES_IN_THE_INPUT_BOX_MS)
+          await session.write('\r')
+          await expect
+            .poll(() => runOnTarget(lab, 'kuser', BROWSER_RELAYS_RUNNING), { timeout: 30_000 })
+            .toBe('')
+        },
+        (lab) => useRealClaudeWithPlaywrightMcpAndAFakeModelOnTheMachine(env, lab)
+      )
     } finally {
       await server.close()
     }

@@ -11,6 +11,7 @@ import {
   scanPortsOnMachine,
   SESSION_PORTS_SH
 } from '../../src/main/sessionPorts'
+import { BROWSER_RELAY_FILE, BROWSER_RELAY_JS } from '../../src/main/remote/browserRelay'
 import { envOutsideATab } from './helpers/envOutsideATab'
 
 const run = promisify(execFile)
@@ -114,6 +115,24 @@ describe('a session tab’s listening ports', () => {
     } finally {
       process.env.PATH = savedPath
     }
+  })
+
+  // ADR-0064
+  it('leaves out the port of the program Koloft runs beside a remote Claude Code for its Playwright MCP, and still lists the session’s own server', async () => {
+    const tab = `pty-t${randomUUID().slice(0, 8)}-1`
+    const own = await serve(tab)
+    const machinePackage = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-relay-'))
+    fakeBins.push(machinePackage)
+    const script = path.join(machinePackage, BROWSER_RELAY_FILE)
+    fs.writeFileSync(script, BROWSER_RELAY_JS)
+    const relay = spawn(process.execPath, [script, path.join(machinePackage, 'tab.cdp')], {
+      env: { ...envOutsideATab(), KOLOFT_TAB_ID: tab },
+      detached: true,
+      stdio: ['ignore', 'pipe', 'ignore']
+    })
+    started.push(relay)
+    await new Promise((resolve) => relay.stdout?.once('data', resolve))
+    expect(await portsOf([tab])).toEqual([own.port])
   })
 
   it('lists nothing for a tab no process carries', async () => {

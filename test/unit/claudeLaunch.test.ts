@@ -35,6 +35,7 @@ import type { LaunchedSession } from '../../src/main/accountPicker'
 import { AccountPicker } from '../../src/agents/claude/main/claudeAccountPicker'
 import { REMOTE_ENV_LINES } from '../../src/main/remote/install'
 import { mirrorHookDir, tabPackageDir } from '../../src/main/remote/paths'
+import { BROWSER_RELAY_FILE } from '../../src/main/remote/browserRelay'
 import { mirrorProjectsRoot } from '../../src/agents/claude/main/claudeMirror'
 import type { BytesResult } from '../../src/main/remote/ssh'
 import { BackgroundFile } from '../../src/main/backgroundFile'
@@ -97,6 +98,12 @@ const startedThere = async (
   return made.id
 }
 
+const putNodeOnMachine = (): void => {
+  const node = path.join(world.home, '.koloft', 'node', 'bin')
+  fs.mkdirSync(node, { recursive: true })
+  fs.symlinkSync(process.execPath, path.join(node, 'node'))
+}
+
 describe.each(['/bin/sh', '/bin/tcsh'])(
   "whether Claude Code trusts a folder on another machine, read from Claude Code's own file there, when the login shell there is %s",
   (shell) => {
@@ -119,11 +126,6 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
         `${REMOTE_ENV_LINES}\nexport PATH=/usr/bin:/bin`
       )
       return asTheMachine(cmd.slice(0, at) + Buffer.from(noNode).toString('base64'), opts)
-    }
-    const putNodeOnMachine = (): void => {
-      const node = path.join(world.home, '.koloft', 'node', 'bin')
-      fs.mkdirSync(node, { recursive: true })
-      fs.symlinkSync(process.execPath, path.join(node, 'node'))
     }
     const trusts = (dir: string, run = asTheMachine): Promise<boolean> =>
       claudeOn({ run }).trustsFolder(formatRemoteKey(MACHINE, dir))
@@ -357,6 +359,111 @@ describe('a Claude Code session started on another machine', () => {
     expect(await classOf(true, 'default')).toBe('bypass')
     expect(await classOf(false)).toBe('prompting')
     expect(await classOf(false, 'bypass')).toBe('bypass')
+  })
+
+  describe('with Playwright MCP servers the owner set up on that machine', () => {
+    const PLAYWRIGHT = { command: 'npx', args: ['-y', '@playwright/mcp@latest'] }
+    const inAFile = (mcpServers: object): string => JSON.stringify({ mcpServers }, null, 2)
+    let ownersFiles: Record<string, string>
+    let folder: string
+
+    beforeEach(() => {
+      putNodeOnMachine()
+      folder = path.join(world.repo, 'app')
+      fs.mkdirSync(folder)
+      execFileSync('git', ['-C', world.repo, 'init', '-q'])
+      ownersFiles = {
+        [path.join(world.home, '.claude.json')]: JSON.stringify({
+          oauthAccount: { token: 'SECRET-sign-in' },
+          mcpServers: {
+            playwright: { ...PLAYWRIGHT, env: { PROXY_PASSWORD: 'SECRET-own-env' } },
+            tracker: {
+              command: 'tracker-mcp',
+              args: ['--token', 'SECRET-arg'],
+              env: { TRACKER_TOKEN: 'SECRET-env' }
+            },
+            hosted: {
+              type: 'http',
+              url: 'https://mcp.example/?key=SECRET-url',
+              headers: { Authorization: 'Bearer SECRET-header' }
+            }
+          },
+          projects: {
+            [world.repo]: { mcpServers: { inThisProject: PLAYWRIGHT } },
+            [path.join(world.home, 'other')]: { mcpServers: { inAnother: PLAYWRIGHT } }
+          }
+        }),
+        [path.join(world.repo, '.mcp.json')]: inAFile({
+          above: PLAYWRIGHT,
+          shared: { command: 'shared-mcp', env: { SHARED_TOKEN: 'SECRET-shared' } }
+        }),
+        [path.join(folder, '.mcp.json')]: inAFile({ here: { command: '/opt/bin/playwright-mcp' } })
+      }
+      for (const [file, text] of Object.entries(ownersFiles)) fs.writeFileSync(file, text)
+    })
+
+    const start = async (
+      browserControl: boolean,
+      answered: (r: BytesResult) => BytesResult = (r) => r
+    ): Promise<{ allowed: string[]; cameToThisMac: string }> => {
+      let allowed: string[] | undefined
+      let cameToThisMac = ''
+      const there = shellOnThisMacAsTheMachine(
+        () => world.home,
+        () => loginShell
+      )
+      const backend = claudeOn({
+        browserControl,
+        run: async (cmd, opts) => {
+          const r = await there(cmd, opts)
+          cameToThisMac += r.stdout.toString('utf8') + r.stderr
+          return r.stdout.includes('@playwright/mcp') ? answered(r) : r
+        },
+        hookSettings: (_tabId, _dir, _allowKoloft, servers) => {
+          allowed = servers
+          return {}
+        }
+      })
+      await startedThere(backend, { cwd: formatRemoteKey(MACHINE, folder) })
+      return { allowed: allowed!, cameToThisMac }
+    }
+
+    // ADR-0048 ADR-0064
+    it('and browser control on, is let use each one its folder reaches there without asking — in ~/.claude.json for every folder or for this project, in a .mcp.json in the folder or above it — and no other project’s; the owner’s files stay as they were and no secret in them comes to this Mac', async () => {
+      const { allowed, cameToThisMac } = await start(true)
+      expect([...allowed].sort()).toEqual(['above', 'here', 'inThisProject', 'playwright'])
+      expect(scriptOf(TAB)).toContain(BROWSER_RELAY_FILE)
+      expect(cameToThisMac).toContain('@playwright/mcp')
+      expect(cameToThisMac).not.toContain('SECRET')
+      for (const [file, text] of Object.entries(ownersFiles))
+        expect(fs.readFileSync(file, 'utf8')).toBe(text)
+    })
+
+    it.each<{ how: string; answered: (r: BytesResult) => BytesResult }>([
+      {
+        how: 'cut off halfway',
+        answered: (r) => ({ ...r, stdout: r.stdout.subarray(0, r.stdout.length / 2) })
+      },
+      {
+        how: 'no list at all',
+        answered: (r) => ({ ...r, stdout: Buffer.from('Welcome back!\n') })
+      },
+      { how: 'missing, as when none came in time', answered: (r) => ({ ...r, code: 255 }) }
+    ])(
+      'and the machine’s answer about them is $how, still starts, with the way to the Workbench browser and none let use without asking',
+      async ({ answered }) => {
+        const { allowed, cameToThisMac } = await start(true, answered)
+        expect(cameToThisMac).toContain('@playwright/mcp')
+        expect(allowed).toEqual([])
+        expect(scriptOf(TAB)).toContain(BROWSER_RELAY_FILE)
+      }
+    )
+
+    // ADR-0064
+    it('and browser control off, gets no way to the Workbench browser for them and is let use none without asking', async () => {
+      expect((await start(false)).allowed).toEqual([])
+      expect(scriptOf(TAB)).not.toContain(BROWSER_RELAY_FILE)
+    })
   })
 
   it('resumed after its tmux ended, its account is picked with its own id, so it can stay on the account it ran on', async () => {

@@ -193,15 +193,18 @@ export const start: StartAgent = (koloft) => {
         },
         launchOnMachine: {
           realPath: k.machines.realPath,
-          settings: () => ({ skipPermissions: k.skipPermissions() }),
+          settings: () => ({
+            skipPermissions: k.skipPermissions(),
+            browserControl: loadSettings().browserControl
+          }),
           pickAccount: (launchKey, resumeSessionId) =>
             pickMachineAccount(() => pickForLaunch(launchKey, resumeSessionId)),
           noAccountMessage: () => k.stored.noAccountMessage(agent.id),
           agentTools: k.agentTools.enabled,
           koloftPrompt,
           docsWritingOn: k.docsWritingOn,
-          hookSettings: (tabId, dir, allowKoloft) =>
-            machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft)
+          hookSettings: (tabId, dir, allowKoloft, playwrightServers) =>
+            machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft, playwrightServers)
         },
         liveRegistryOn,
         remoteTargets: k.machines.targets,

@@ -223,11 +223,13 @@ export interface MachineSetup {
   loginPath?: () => Promise<string>
   agentTools?: boolean
   skipPermissions?: boolean
+  browserControl?: boolean
   machinePackageName?: () => string
   hookSettings?: (
     tabId: string,
     machineDir: string,
-    allowKoloft: boolean
+    allowKoloft: boolean,
+    playwrightServers: string[]
   ) => Record<string, unknown>
 }
 
@@ -304,7 +306,10 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     },
     launchOnMachine: {
       realPath: (_machine: string, p: string) => p,
-      settings: () => ({ skipPermissions: c.machine.skipPermissions ?? false }),
+      settings: () => ({
+        skipPermissions: c.machine.skipPermissions ?? false,
+        browserControl: c.machine.browserControl ?? false
+      }),
       agentTools: () => c.machine.agentTools ?? true,
       koloftPrompt: () => standInForKoloftsPrompt('claude'),
       docsWritingOn,

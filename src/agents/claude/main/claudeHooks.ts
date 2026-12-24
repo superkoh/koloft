@@ -450,7 +450,7 @@ export const readAnythingIn = (folderAsTheRuleSpellsIt: string): string =>
 // CC§24
 const toolNamePartOf = (server: string): string => server.replace(/[^A-Za-z0-9_-]/g, '_')
 // ADR-0048 CC§24
-const allowEveryToolOf = (server: string): string => `mcp__${toolNamePartOf(server)}`
+export const allowEveryToolOf = (server: string): string => `mcp__${toolNamePartOf(server)}`
 
 // CC§6
 export function writeTabHookSettings(

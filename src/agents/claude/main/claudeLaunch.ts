@@ -25,6 +25,7 @@ import {
   remoteMachineDir,
   remoteTabPath
 } from '../../../main/remote/paths'
+import { workbenchBrowserForMcp } from '../../../main/remote/browserRelay'
 import { mirrorProjectsRoot } from './claudeMirror'
 import { worktreeNameAround } from '../../../main/resumePlan'
 import { claudeArgv } from './claudeArgs'
@@ -36,7 +37,9 @@ import {
   claudeTrustsFolder,
   markClaudeOnboarded
 } from './claudeTrust'
-import { TRUST_CWD_JS, TRUSTED_JS } from './claudeTrustJs'
+import { MCP_ENTRIES_CLAUDE_LOADS_JS, TRUST_CWD_JS, TRUSTED_JS } from './claudeTrustJs'
+import { playwrightServersIn } from './claudeCatalog'
+import { parsed } from '../../../main/mcpServers'
 
 export interface ClaudeLaunch {
   root: string
@@ -110,13 +113,18 @@ export interface ClaudeHereDeps {
 
 export interface ClaudeOnMachineDeps {
   realPath(machine: string, p: string): string
-  settings(): { skipPermissions: boolean }
+  settings(): { skipPermissions: boolean; browserControl: boolean }
   agentTools(): boolean
   koloftPrompt(quietTurnEnds?: boolean): string
   docsWritingOn(): boolean
   pickAccount(launchKey: string, resumeSessionId?: string): Promise<MachineAccount | undefined>
   noAccountMessage(): string
-  hookSettings(tabId: string, machineDir: string, allowKoloft: boolean): Record<string, unknown>
+  hookSettings(
+    tabId: string,
+    machineDir: string,
+    allowKoloft: boolean,
+    playwrightServers: string[]
+  ): Record<string, unknown>
 }
 
 async function onTheNewestOfItsModel(
@@ -243,6 +251,22 @@ export async function claudeTrustsFolderOnMachine(machine: Machine, dir: string)
   return r.code !== NOT_TRUSTED
 }
 
+const A_LAUNCH_WAITS_FOR_THE_MCP_ENTRIES_MS = 5000
+
+// ADR-0048 CC§22 CC§24
+export async function ownersPlaywrightMcpOnMachine(
+  machine: Machine,
+  dir: string
+): Promise<string[]> {
+  const said = await machine.runScript(
+    WITH_NODE_IN_REAL_DIR,
+    [dir, MCP_ENTRIES_CLAUDE_LOADS_JS],
+    A_LAUNCH_WAITS_FOR_THE_MCP_ENTRIES_MS
+  )
+  const { weakestFirst } = parsed(said)
+  return Array.isArray(weakestFirst) ? playwrightServersIn(weakestFirst) : []
+}
+
 function machinePermission(
   spec: ClaudeLaunch,
   skipPermissions: boolean
@@ -296,6 +320,7 @@ export interface ClaudeTab {
   claudeArgs: string[]
   trustFolder?: boolean
   pictureFolder?: string
+  workbenchBrowser?: boolean
 }
 
 interface ClaudeTabPlace {
@@ -330,7 +355,7 @@ function claudeRun(tabId: string, c: ClaudeTab): string {
   const ownerFile = `"${T}${OWNER_TEXT_SUFFIX}"`
   const prompt = `"$M/${AGENT_PLUGIN_DIR}${agentPromptFile(c.quietTurnEnds)}"`
   const ownerText = c.ownerText ? ` --append-system-prompt "$${OWNER_TEXT_VAR}"` : ''
-  return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}  set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
+  return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${c.workbenchBrowser ? workbenchBrowserForMcp(tabId) : ''}  set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
   ${EXEC_ARGS_THROUGH_THE_STATUS_RELAY.join('\n  ')}\n`
 }
 
@@ -382,7 +407,11 @@ export async function launchClaudeOnMachine(
   const worktree = spec.worktree ?? worktreeNameAround(cwd)
   const machineDir = remoteMachineDir(opened.packageName)
   const pickKey = starts ? `launch-${sid}` : undefined
-  const account = pickKey ? await d.pickAccount(pickKey, spec.resumeSessionId) : undefined
+  const workbenchBrowser = starts && settings.browserControl
+  const [account, playwrightServers] = await Promise.all([
+    pickKey ? d.pickAccount(pickKey, spec.resumeSessionId) : undefined,
+    workbenchBrowser ? ownersPlaywrightMcpOnMachine(machine, cwd) : []
+  ])
   // ADR-0030
   if (pickKey && !account) throw new Error(d.noAccountMessage())
   const loginPath = starts ? await opened.loginPath : ''
@@ -419,7 +448,7 @@ export async function launchClaudeOnMachine(
             attaches: !starts
           },
           {
-            settings: d.hookSettings(tabId, machineDir, agentTools),
+            settings: d.hookSettings(tabId, machineDir, agentTools, playwrightServers),
             accountLine: account?.banner,
             agentPlugin: agentTools,
             docsPlugin: d.docsWritingOn(),
@@ -427,7 +456,8 @@ export async function launchClaudeOnMachine(
             ownerText: ownerTextOver(spec.ownerText, !!spec.conductor, spec.workspaceParts),
             claudeArgs,
             trustFolder: spec.trustFolder,
-            pictureFolder: args.pictures
+            pictureFolder: args.pictures,
+            workbenchBrowser
           }
         )
       }),

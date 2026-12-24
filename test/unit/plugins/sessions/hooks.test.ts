@@ -1729,7 +1729,7 @@ esac
   })
 
   // ADR-0048 CC§24
-  it('lets every tool of each Playwright MCP server it is given run without asking, next to the koloft rule, writing each character of the server name Claude Code drops from tool names as _', () => {
+  it('lets every tool of each Playwright MCP server it is given run without asking, in a tab on this Mac and in one on a remote machine alike, next to the koloft rule, writing each character of the server name Claude Code drops from tool names as _', () => {
     const permissionsOf = (allowKoloft: boolean, servers: string[]): unknown =>
       JSON.parse(
         fs.readFileSync(
@@ -1750,6 +1750,17 @@ esac
     })
     expect(permissionsOf(false, ['play-wright'])).toEqual({
       allow: ['mcp__play-wright', snapshots]
+    })
+    expect(
+      machineHookSettings('tabMCP', '$HOME/.koloft/m', false, true, ['playwright', 'my.browser'])
+        .permissions
+    ).toEqual({
+      allow: [
+        'Bash(koloft *)',
+        'mcp__playwright',
+        'mcp__my_browser',
+        'Read(~/.koloft/playwright-output/tabMCP/**)'
+      ]
     })
   })
 
