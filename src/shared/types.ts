@@ -1501,7 +1501,7 @@ export interface CronJob {
 export type HistoryState =
   | 'closed'
   | 'slept'
-  | 'slept-asking'
+  | 'slept-unfinished'
   | 'quit'
   | 'finished'
   | 'failed'
@@ -1550,6 +1550,7 @@ export interface LiveRun {
   sessionsItStartedOpen?: number
   waitsOn?: string
   letTheNextRunGo?: true
+  wasDone?: true
   note?: string
 }
 

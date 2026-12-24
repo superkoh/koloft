@@ -44,7 +44,7 @@ export function histText(h: HistoryLine): string {
 function histBase(h: HistoryLine): string {
   if (h.state === 'closed') return 'Closed by you'
   if (h.state === 'slept') return 'Done — went to sleep'
-  if (h.state === 'slept-asking') return 'Asked you — went to sleep'
+  if (h.state === 'slept-unfinished') return 'Went to sleep'
   if (h.state === 'quit') return 'Agent quit'
   if (h.state === 'finished') return 'Done — closed itself'
   if (h.state === 'ended') return 'Ended — Koloft quit'
@@ -134,7 +134,7 @@ export function holdsTheNextRun(run: LiveRun): boolean {
 export const HIST_WORDS: Record<HistoryLine['state'], string> = {
   closed: 'closed by you',
   slept: 'done — went to sleep',
-  'slept-asking': 'asked you — went to sleep',
+  'slept-unfinished': 'went to sleep',
   quit: 'agent quit',
   finished: 'done — closed itself',
   ended: 'ended — Koloft quit',

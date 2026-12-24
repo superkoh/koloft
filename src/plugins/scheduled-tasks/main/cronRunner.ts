@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import type { LeftTab, TabEnded } from '@core/moment'
+import type { AgentExit, LeftTab, TabEnded } from '@core/moment'
 import { isAbsoluteOnHost, isRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
 import type { InboxCardInput, InboxLink } from '@shared/inbox'
@@ -121,8 +121,7 @@ export async function worktreeNameFor(
 
 export type LaunchResult = { ok: true; tabId: string } | { ok: false; refused?: LaunchNotice }
 
-export type RunTabExit = Pick<TabEnded, 'exitCode' | 'signal' | 'unexpected'> &
-  Partial<Pick<TabEnded, 'asleep'>>
+export type RunTabExit = AgentExit & Partial<Pick<TabEnded, 'asleep'>>
 
 interface KeptTab {
   jobId: string
@@ -1094,6 +1093,7 @@ export class CronRunner {
       this.awaitingCloseCheck.add(tabId)
       changed = true
     } else if (next === 'working' && (run.state === 'done' || run.state === 'failed')) {
+      if (run.state === 'done') run.wasDone = true
       run.state = 'running'
       delete run.error
       this.awaitingCloseCheck.delete(tabId)
@@ -1473,7 +1473,8 @@ export class CronRunner {
         !holdsTheNextRun(run)
       )
     } else {
-      const slept = run.state === 'running' ? 'slept-asking' : 'slept'
+      const done = run.state === 'done' || (run.state === 'running' && run.wasDone)
+      const slept = done ? 'slept' : 'slept-unfinished'
       const state = exit?.asleep ? slept : 'closed'
       this.writeHistory(job, { ...line, state }, !holdsTheNextRun(run))
     }
