@@ -196,7 +196,11 @@ export const AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS = {
   approvals_reviewer: 'user'
 }
 
+// ADR-0065
+const A_PROJECT_THAT_CANNOT_BE_READ_COUNTS_AS = { approvals_reviewer: 'user' }
+
 export interface ProjectSettings {
+  outsideProjects: Record<string, unknown>
   trusted: Record<string, unknown>
   trustedOrNot: Record<string, unknown>
 }
@@ -231,15 +235,19 @@ export function projectSettings(configLayers: unknown, trustedJustNow: string[])
   const machineUsersOwn =
     koloftsFile &&
     path.resolve(String(koloftsFile), FROM_KOLOFTS_CONFIG_FILE_TO_THE_MACHINE_USERS_CODEX_FOLDER)
+  const outsideProjects = {}
   const trusted = {}
-  const trustedOrNot = {}
+  const trustedOrNot = Array.isArray(configLayers)
+    ? {}
+    : { ...A_PROJECT_THAT_CANNOT_BE_READ_COUNTS_AS }
   for (const { type, dotCodexFolder, config, disabledReason } of farthestFirst) {
+    if (type !== 'project') Object.assign(outsideProjects, config)
     if (type !== 'project' || dotCodexFolder === machineUsersOwn) continue
     Object.assign(trustedOrNot, config)
     if (!disabledReason || trustedJustNow.includes(path.dirname(String(dotCodexFolder))))
       Object.assign(trusted, config)
   }
-  return { trusted, trustedOrNot }
+  return { outsideProjects, trusted, trustedOrNot }
 }
 
 // ADR-0065
@@ -286,21 +294,10 @@ export function permissionConfig(p: Permissions | undefined): string[] {
 }
 
 // ADR-0065 CODEX§11
-export function whoApproves(
-  account: Record<string, unknown>,
-  configLayers: unknown,
-  project: ProjectSettings
-): string {
-  const outsideEveryProject = Array.isArray(configLayers)
-    ? configLayers.map(record).filter(({ name }) => record(name).type !== 'project')
-    : undefined
+export function whoApproves(account: Record<string, unknown>, project: ProjectSettings): string {
   const thePersonsOwnChoice =
-    outsideEveryProject &&
-    [account, ...outsideEveryProject.map(({ config }) => record(config))].find(
-      (config) => config.approvals_reviewer != null
-    )?.approvals_reviewer
-  const approver = settled('approvals_reviewer', thePersonsOwnChoice ?? 'user', project)
-  return `approvals_reviewer=${JSON.stringify(approver)}`
+    account.approvals_reviewer ?? project.outsideProjects.approvals_reviewer ?? 'user'
+  return `approvals_reviewer=${JSON.stringify(settled('approvals_reviewer', thePersonsOwnChoice, project))}`
 }
 
 // CODEX§14

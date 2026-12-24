@@ -522,6 +522,19 @@ interface ConfigRead {
   layers?: unknown
 }
 
+// CODEX§28
+async function configReadThrough(
+  withServer: (ask: (rpc: CodexRpc) => Promise<unknown>) => Promise<unknown>,
+  cwd: string
+): Promise<ConfigRead> {
+  const readConfig = (): Promise<unknown> =>
+    withServer((rpc) => rpc.request('config/read', { cwd, includeLayers: true }))
+  return readConfig()
+    .catch(readConfig)
+    .then((read) => ({ config: record(record(read).config), layers: record(read).layers }))
+    .catch(() => ({}))
+}
+
 export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLaunch> {
   readonly id = 'codex'
   readonly historyStore = CODEX_HISTORY_STORE
@@ -1288,7 +1301,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     ])
   }
 
-  // CODEX§16 CODEX§28
+  // CODEX§16
   private async machineConfigAt(machine: string, cwd: string): Promise<ConfigRead> {
     const there = this.machine(machine)
     await there.ready()
@@ -1302,18 +1315,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       )
       .then((r) => r.stdout.toString('utf8').split('\n')[0] || cwd)
       .catch(() => cwd)
-    const readConfig = (): Promise<unknown> =>
-      this.withMachineRpc(machine, (rpc) =>
-        rpc.request('config/read', { cwd: realCwd, includeLayers: true })
-      )
-    return readConfig()
-      .catch(readConfig)
-      .then((read) => ({
-        realCwd,
-        config: record(record(read).config),
-        layers: record(read).layers
-      }))
-      .catch(() => ({}))
+    const read = await configReadThrough((ask) => this.withMachineRpc(machine, ask), realCwd)
+    return { realCwd, ...read }
   }
 
   // ADR-0028 CODEX§17
@@ -1332,14 +1335,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => undefined)
   }
 
-  private async configAt(home: string, cwd: string): Promise<ConfigRead> {
-    const readConfig = (): Promise<unknown> =>
-      this.withRpc(home, (rpc) => rpc.request('config/read', { cwd, includeLayers: true }))
-    // CODEX§28
-    const read = await readConfig()
-      .catch(readConfig)
-      .catch(() => undefined)
-    return read ? { config: record(record(read).config), layers: record(read).layers } : {}
+  private configAt(home: string, cwd: string): Promise<ConfigRead> {
+    return configReadThrough((ask) => this.withRpc(home, ask), cwd)
   }
 
   private browserOverrides(config: Record<string, unknown>): string[] {
@@ -1793,7 +1790,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       : [await this.configAt(home, cwd), {}]
     const trustedJustNow = trustedOnMachine.includes(barePath(cwd))
     const project = projectSettings(layers, trustedJustNow && realCwd ? [realCwd] : [])
-    const approver = whoApproves(accountOnAMachine, layers, project)
+    const approver = whoApproves(accountOnAMachine, project)
     const browser = endpoint && config ? this.browserOverrides(config) : []
     const stillWaiting =
       opts.resumeSessionId && this.koloftsWordsStillWaiting(opts.resumeSessionId, home)

@@ -3688,12 +3688,20 @@ describe('CodexSessions', () => {
   )
 
   // CODEX§11
-  it.each(['this Mac', 'a machine'] as const)(
-    'the person approves in a tab on %s when no Codex config can be read',
-    async (on) => {
-      mocks.request.mockImplementation(async (method: string) => {
-        if (method === 'config/read') throw new Error('app-server exited')
-        return historyOrTrustedHooks(method)
+  it.each([
+    { on: 'this Mac', account: 'cannot be read either' },
+    { on: 'a machine', account: 'cannot be read either' },
+    { on: 'a machine', account: 'says auto_review' }
+  ] as const)(
+    'the person approves in a tab on $on when the Codex config there, a project’s included, cannot be read and the account on the Mac $account',
+    async ({ on, account }) => {
+      const config = whoApprovesSetTo('auto_review')
+      const name = { type: 'user', file: '/homes/work/config.toml', profile: null }
+      mocks.request.mockImplementation(async (method: string, _params: unknown, home?: string) => {
+        if (method !== 'config/read') return historyOrTrustedHooks(method)
+        if (home === '/homes/work' && account === 'says auto_review')
+          return { config, layers: [{ name, version: 'sha256:2', config }] }
+        throw new Error('app-server exited')
       })
       await sessions.launch({
         kind: 'codex',
