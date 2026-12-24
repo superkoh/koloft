@@ -2487,7 +2487,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // CC§7
-  test('E-SSH-65: a REAL claude on the machine (a stand-in model there, a made-up token, no real account) finds Koloft’s gh first with its own Bash tool, and its gh repo delete waits for the owner, whose no it hears while the machine’s gh never ran (opt-in, spends nothing)', async ({
+  test('E-SSH-73: a REAL claude on the machine (a stand-in model there, a made-up token, no real account) finds Koloft’s gh first with its own Bash tool, and its gh repo delete waits for the owner, whose no it hears while the machine’s gh never ran (opt-in, spends nothing)', async ({
     env
   }) => {
     test.skip(!HAVE_LINUX_CLAUDE_BINARY, NEEDS_LINUX_CLAUDE_BINARY)

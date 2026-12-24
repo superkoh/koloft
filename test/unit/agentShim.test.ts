@@ -652,11 +652,11 @@ describe('how long koloft waits for an answer to a gh command', () => {
     }
   }, 60_000)
 
-  it('on a remote machine 30 seconds for an everyday one, and longer than the 10 minutes the owner has for one the owner is asked about', async () => {
+  it('on a remote machine 60 seconds for an everyday one, and longer than the 10 minutes the owner has for one the owner is asked about', async () => {
     const shim = path.join(base, 'koloft-on-the-machine')
     fs.writeFileSync(shim, REMOTE_AGENT_SHIM, { mode: 0o755 })
     env = { ...env, HOME: base, KOLOFT_TAB_ID: TAB }
-    for (const words of EVERYDAY) expect(await secondsUntilItGivesUp(shim, words)).toBeCloseTo(30)
+    for (const words of EVERYDAY) expect(await secondsUntilItGivesUp(shim, words)).toBeCloseTo(60)
 
     const theOwnerHas = CONNECTOR_WRITE_ASK_WAIT_MS / 1000
     const waited = await secondsUntilItGivesUp(shim, ON_THE_LIST[1])
