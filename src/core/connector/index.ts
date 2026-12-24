@@ -26,6 +26,26 @@ export {
   type WriteConfirmationPreview
 } from './types'
 export {
+  FeedSlowDown,
+  INBOX_EVERY_MIN_AT_FIRST,
+  INBOX_WISH_MAX_CHARS,
+  connectorOfFeedToken,
+  feedAccountToken,
+  feedCardKey,
+  feedCardKeyStart,
+  feedTokenOfCard,
+  isInboxEveryMin,
+  leftOutCardKey,
+  type AccountInboxSetting,
+  type FeedCard,
+  type FeedContext,
+  type FeedItem,
+  type FeedRound,
+  type FeedSettled,
+  type InboxEveryMin,
+  type InboxFeed
+} from './inboxFeed'
+export {
   PAGE_CAPTURE_STILL_ATTACHED,
   captureSecretFromPage,
   reloadMatchingPages,
