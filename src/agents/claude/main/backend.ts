@@ -422,6 +422,7 @@ export class ClaudeBackend implements SessionBackend {
   private drainMirroredStatusLogs = new Map<string, () => void>()
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
   private planning?: string
+  private leavingTab?: string
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
   private takesMessagesOfAnyClass = new Set<string>()
@@ -648,7 +649,7 @@ export class ClaudeBackend implements SessionBackend {
     return claudeWorktreeExitWatch(tabId, hostOfTab, {
       pidOf: (id) => this.d.pty.pidOf(id),
       infoOf: (id) => this.d.tracker.infoOf(id),
-      anotherTabWorksIn: (dir, id) => !!this.sessionWorkingIn(dir, id),
+      anotherSessionWorksIn: (dir, id) => this.anotherSessionWorksIn(dir, id),
       store: () => this.d.store()
     })
   }
@@ -808,28 +809,31 @@ export class ClaudeBackend implements SessionBackend {
 
   occupantOf(dir: string): string | null {
     if (isRemoteKey(dir)) return this.machineOccupantOf(dir)
-    const works = this.sessionWorkingIn(dir)
-    if (works) return occupantName(works)
-    return this.startingIn.size
-      ? this.startingOccupantOf(realThroughItsParent(path.resolve(dir)))
-      : null
-  }
-
-  private sessionWorkingIn(dir: string, besidesTab?: string): BackendSessionInfo | undefined {
     const target = path.resolve(dir)
-    return this.d.tracker.list().find((s) => {
-      if (!s.alive || s.remote || s.tabId === besidesTab) return false
+    for (const s of this.d.tracker.list()) {
+      if (!s.alive || s.remote || s.tabId === this.leavingTab) continue
+      const places = [s.treeRoot, worktreeFolderAround(s.cwd)]
+      if (places.some((p) => p && path.resolve(p) === target)) return occupantName(s)
       // CC§4
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
-      const places = [s.treeRoot, worktreeFolderAround(s.cwd), bound?.worktreePath]
-      return places.some((p) => p && path.resolve(p) === target)
-    })
+      if (bound && path.resolve(bound.worktreePath) === target) return occupantName(s)
+    }
+    return this.startingIn.size ? this.startingOccupantOf(realThroughItsParent(target)) : null
   }
 
   private startingOccupantOf(dir: string): string | null {
     for (const { folder, resumes } of this.startingIn)
       if (folder === dir && (!resumes || resumes !== this.planning)) return A_STARTING_SESSION
     return null
+  }
+
+  private anotherSessionWorksIn(dir: string, besidesTab: string): boolean {
+    this.leavingTab = besidesTab
+    try {
+      return !!this.d.resumeProbes.occupantOf(dir)
+    } finally {
+      this.leavingTab = undefined
+    }
   }
 
   private occupantBesides(sessionId: string, dir: string): string | null {
