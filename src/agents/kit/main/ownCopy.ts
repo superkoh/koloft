@@ -118,7 +118,7 @@ const usedByAProcess = (folder: string): Promise<boolean> =>
     )
   )
 
-// ADR-0064
+// ADR-0066
 export class OwnCopy implements AgentCli {
   private downloading?: Promise<boolean>
   private lastTry?: { version: string; at: number }

@@ -38,7 +38,7 @@ const codexOnThisMac = (
 
 test.setTimeout(120_000)
 
-// ADR-0064
+// ADR-0066
 test("with a Codex of the person's own that is newer than tested, the first tab starts on it and says so, Koloft puts the tested version in its own folder behind it, the second tab runs that copy while the first goes on, and Settings names the copy", async ({
   env
 }) => {

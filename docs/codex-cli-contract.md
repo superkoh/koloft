@@ -679,7 +679,7 @@ Each dated section names the binary it ran: 0.153.4, 0.159.3, 0.161.0, 0.162.x, 
 keeps the newest version rechecked here (`TESTED_CODEX_VERSION` in
 `src/agents/codex/shared/codexMinimum.ts`, a full version; the dated entries below call its
 first two numbers `TESTED_CODEX_LINE`) apart from its minimum (`MIN_CODEX_VERSION`), and
-downloads exactly that version for its own tabs (§22, ADR-0064), so it must be a version
+downloads exactly that version for its own tabs (§22, ADR-0066), so it must be a version
 that was run here. It treats every version up to that minor line as verified (`verified` in
 `src/main/cliRuntime.ts`) and warns on anything newer. A recheck on a newer Codex moves the
 tested version, not the minimum, unless it finds the new build breaking a Koloft tab: then
@@ -5777,7 +5777,7 @@ How established: 2026-10-08 on this Mac, each run in a fresh temporary `HOME` wi
   `/usr/local/lib/node_modules` and failed with EACCES on both (`codex update` exit 1,
   "failed with status exit status: 243"). So it never reaches the copy Koloft installs on
   a machine under `$HOME/.koloft/codex-cli` (§16), which Koloft checks by version at
-  each start. On the Mac, Koloft never runs `codex update` (ADR-0064).
+  each start. On the Mac, Koloft never runs `codex update` (ADR-0066).
 - **From 0.179.0 `codex update --help` says it also updates the managed background
   server** ("If automatic updates are enabled, this also updates the managed background
   server. Restarting the server may interrupt active or queued work.", openai/codex#68357;

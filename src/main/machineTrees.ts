@@ -21,7 +21,7 @@ const AGENT_NODE_PACKAGES = AGENT_MANIFESTS.flatMap((agent) => agent.nodePackage
 )
 const PATH_THAT_MAY_HOLD_SPACES = String.raw`\/(?:[^\s=]|\s(?![\/-]))*`
 const OWN_COPY_FOLDERS = AGENT_MANIFESTS.map((agent) => ownCopyFolderName(agent.command)).join('|')
-// ADR-0064
+// ADR-0066
 export const AGENT_PROGRAM = new RegExp(
   String.raw`^(?:\S*\/)?(?:node\s+\S*\/(?:${AGENT_COMMANDS})(?:\.js)?\s|node\s+\S*\/(?:${AGENT_NODE_PACKAGES})\/\S*\s|(?:${AGENT_COMMANDS})(?:\s|$))|^${PATH_THAT_MAY_HOLD_SPACES}\/(?:${OWN_COPY_FOLDERS})\/\S*\/(?:${AGENT_COMMANDS})(?:\s|$)`
 )

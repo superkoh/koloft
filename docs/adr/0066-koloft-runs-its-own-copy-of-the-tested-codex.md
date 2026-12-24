@@ -1,4 +1,4 @@
-# 0064 Koloft runs its own copy of an agent's tested version
+# 0066 Koloft runs its own copy of an agent's tested version
 
 **Constraint**: Koloft depends on what each agent release does, and an agent changes many
 times a week. The owner wants every Mac to run the newest version Koloft was tested with.

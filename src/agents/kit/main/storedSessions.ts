@@ -372,7 +372,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.emitTimer = setTimeout(() => this.changed(), wait)
   }
 
-  // ADR-0064
+  // ADR-0066
   async availabilityForATab(): Promise<BackendAvailability> {
     const { binary, probed } = this
     const programChanged = !!binary && (await programFileAt(binary)) !== (await this.programProbed)
@@ -404,7 +404,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return this.probing
   }
 
-  // ADR-0064
+  // ADR-0066
   private async updateBehindThisTab(): Promise<void> {
     const due = (): boolean =>
       this.cli.runsAnotherThanWanted(this.binaryVersion) && this.cli.updateIsDue()
