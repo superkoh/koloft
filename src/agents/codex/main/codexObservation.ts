@@ -15,7 +15,7 @@ import {
   type FileAcc
 } from '../../../main/touchedFiles'
 import { TAB_OPEN_SHIM_SENT } from '../../../main/openShimScript'
-import type { CodexFrameHead } from './codexTransport'
+import type { CodexFrameHead, TurnOfAReplacedServer } from './codexTransport'
 import {
   TurnLog,
   turnErrorLine,
@@ -415,6 +415,10 @@ export class CodexObservation {
     return true
   }
 
+  threadOnScreen(): string | undefined {
+    return this.threadId
+  }
+
   // CODEX§21
   holds(threadId: string): boolean {
     return this.roots.has(threadId)
@@ -518,37 +522,56 @@ export class CodexObservation {
     this.requests.clear()
   }
 
-  serverReplaced(): void {
-    this.serverWasReplaced = true
-    this.forgetRunningTurns()
+  // CODEX§34
+  serverReplaced(itsTurn: TurnOfAReplacedServer): void {
     this.activities.clear()
     this.childRoots.clear()
     this.childTurns.clear()
     this.stillLoaded([])
-    const cutOff = this.turns.open()
-    if (cutOff) this.turns.end(cutOff)
+    if (itsTurn === 'may have ended') {
+      this.takeStartedOnes()
+      if (this.approvals.size || this.waitingForInput) this.mainTurn = 'working'
+      this.forgetRequests()
+    } else {
+      this.forgetStartedOnesOfEarlierTurns()
+      this.serverWasReplaced ||= itsTurn === 'cut off'
+      this.forgetRunningTurns()
+      const cutOff = this.turns.open()
+      if (cutOff) this.turns.end(cutOff)
+    }
     this.publishActivity()
   }
 
   takeQueuedCutOffByAReplacedServer(): QueuedByKoloft[] {
     if (!this.serverWasReplaced) return []
     this.serverWasReplaced = false
-    const cutOff: QueuedByKoloft[] = []
-    for (const [clientId, sent] of this.queuedByKoloft) {
-      if (!sent.started) continue
-      this.queuedByKoloft.delete(clientId)
-      cutOff.push(sent)
-    }
-    return cutOff
+    return this.takeStartedOnes()
+  }
+
+  private takeStartedOnes(): QueuedByKoloft[] {
+    const started = [...this.queuedByKoloft.values()].filter((sent) => sent.started)
+    for (const { clientId } of started) this.queuedByKoloft.delete(clientId)
+    return started
+  }
+
+  private forgetStartedOnesOfEarlierTurns(): void {
+    const lastTurn = [...this.liveTurns].at(-1)
+    if (!lastTurn) return
+    for (const [clientId, { started, turnId }] of this.queuedByKoloft)
+      if (started && turnId && turnId !== lastTurn) this.queuedByKoloft.delete(clientId)
+  }
+
+  private forgetRequests(): void {
+    this.approvals.clear()
+    this.approvalThreads.clear()
+    this.approvalAsks.clear()
+    this.waitingForInput = false
   }
 
   private forgetRunningTurns(): void {
     this.liveTurns.clear()
-    this.approvals.clear()
-    this.approvalThreads.clear()
-    this.approvalAsks.clear()
+    this.forgetRequests()
     this.editing.clear()
-    this.waitingForInput = false
     this.lastTurnError = undefined
     this.pendingStopFailed = undefined
     this.mainTurn = 'ended'

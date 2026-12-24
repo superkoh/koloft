@@ -31,6 +31,7 @@ koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG
 [ -f "$HOME/.koloft/tabs/pty-t1.pass" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.pass"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.pass"; }
 S="$HOME/.koloft/cx/table-instance/pty-t1"
 if [ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null; then
+[ "$2" = again ] && exit 7
 exit 0
 fi
 sh "$M/ensure-codex.sh" '999.0.0' || exit $?
@@ -82,9 +83,15 @@ END { if (!f) printf "%s\n%s\n%s\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$kolo
   rm -f "$koloft_tmp"
 )
 if d=$(cd '/home/me/proj' 2>/dev/null && pwd -P); then set_table_line "[projects.\"$(printf '%s' "$d" | sed 's/[\\"]/\\&/g')\"]" 'trust_level = "trusted"' '^trust_level[ \t]*='; fi
-rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
+if [ "$2" = again ]; then
+  rm -f "$S.sock" "$S.pid" "$S.log" "$S.keeper" "$S.thread" "$S.started-by"
+else
+  rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
+fi
+if [ ! -e "$S.said" ]; then
 printf '%s' 'The owner'\''s own words, with a '\'' in them' > "$S.said"
 printf '%s' '' > "$S.said.task-first"
+fi
 PATH="$PATH":'/opt/login-shell/bin:/home/linuxbrew/.linuxbrew/bin'
 stopped_for_good() { [ -e "$HOME/.koloft/cx/table-instance/stopped-pty-t1" ]; }
 stopped_for_good && exit 6
@@ -372,7 +379,7 @@ stop_one() {
   if [ -f "$p" ]; then
     pid=$(cat "$p")
     case "$(ps -p "$pid" -o args= 2>/dev/null)" in
-      *app-server*|*/.koloft/tabs/*".sh start")
+      *app-server*|*/.koloft/tabs/*".sh start"*)
         all=$(tree_of "$pid")
         signal_and_wait TERM 6
         signal_and_wait KILL 10 ;;

@@ -465,6 +465,9 @@ case "$event" in
               ;;
           esac ;;
       esac
+      # CC§17
+      beside="$reg/$tab.beside-first"
+      [ -f "$beside" ] && { flag="$(cat "$beside")$flag"; rm -f "$beside" "$said.task-first"; }
       conversation="$sid"
       remind_reply_language UserPromptSubmit "$flag"
     fi

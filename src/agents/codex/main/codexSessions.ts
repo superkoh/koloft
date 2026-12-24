@@ -65,6 +65,7 @@ import {
   serverOfThreadCmd,
   noteThreadBesideTheServerCmd,
   startTheTabServerAgainCmd,
+  THE_SERVER_STILL_RUNS_EXIT,
   realDirAndConfigCmd,
   stopCodexServerCmd,
   stopCodexServerNobodyKeepsCmd,
@@ -874,7 +875,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         observer.screenLeft()
         this.markDegraded(run())
       },
-      onServerReplaced: () => observer.serverReplaced(),
+      onServerReplaced: (itsTurn) => observer.serverReplaced(itsTurn),
       onError: (error) => {
         this.markDegraded(run())
         this.deps.error(String(error))
@@ -1902,18 +1903,20 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...serverOptions,
         ...(machine
           ? {
-              upstream: (frame, failure) =>
+              upstream: (frame, failure, serverReplaced) =>
                 new MachineCodexUpstream(
                   this.machineUpstream(
                     machine,
                     tabId,
                     serverKey,
                     home,
+                    observer,
                     () => bound?.cwd ?? cwd,
                     newThreadsRunWith
                   ),
                   frame,
-                  failure
+                  failure,
+                  serverReplaced
                 )
             }
           : { outlivesKoloft: true })
@@ -2074,6 +2077,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     tabId: string,
     serverKey: string,
     home: string,
+    observer: CodexObservation,
     cwdNow: () => string,
     newThreadsRunWith: Partial<Permissions> = {}
   ): MachineUpstreamOptions {
@@ -2090,7 +2094,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       login: this.machineLogin(home),
       macCwd: os.homedir(),
       machineCwd: () => barePath(cwdNow()),
-      threadOnScreen: () => this.runs.get(tabId)?.info?.nativeSessionId,
+      threadOnScreen: () => observer.threadOnScreen(),
       newThreadsRunWith,
       rejoined: () => {
         const run = this.runs.get(tabId)
@@ -2102,7 +2106,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
         })
         if (sshLinkBroke(r)) return 'machine-unreached'
-        if (r.code !== 0) return 'failed'
+        if (r.code === THE_SERVER_STILL_RUNS_EXIT) return 'still-runs'
+        if (r.code !== 0) return { failed: r.stdout.toString().trim() || r.stderr }
         markAttached(tabId, false)
         return 'started'
       },
