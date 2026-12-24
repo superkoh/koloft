@@ -1104,6 +1104,11 @@ function idOfTheSessionThatSays(message: string): string | undefined {
 
 const MESSAGE_SHOWN_BACK_TO_ITS_SENDER_CHARS = 300
 
+interface NotAnswered {
+  from: string
+  text?: string
+}
+
 type OwnerWordsHolder = Pick<SessionInfo, 'sessionId' | 'backendId'> & { tabId?: string }
 
 function opensAsSomeoneElse(text: string): boolean {
@@ -1187,7 +1192,7 @@ export function sessionVerb(
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
   const repliesOwed = new RepliesOwed()
   const onItsWay = new Map<string, number>()
-  const messagedBy = new Map<string, Map<string, Set<string>>>()
+  const messagedBy = new Map<string, NotAnswered[]>()
   const starterTurns = new StarterTurns()
   const replyHandedToItsStarter = new Map<string, string>()
   const reportsToStarters = new ReportsToStarters()
@@ -1200,10 +1205,8 @@ export function sessionVerb(
     return d.allSessions().find((s) => s.alive && starters.includes(s.sessionId))
   }
   const noteMessagedBy = (tab: string, from: string, text?: string): void => {
-    const senders = messagedBy.get(tab) ?? new Map<string, Set<string>>()
-    const unanswered = senders.get(from) ?? new Set()
-    if (text !== undefined) unanswered.add(text)
-    messagedBy.set(tab, senders.set(from, unanswered))
+    const notAnswered = messagedBy.get(tab) ?? []
+    messagedBy.set(tab, [...notAnswered, { from, text }])
     if (openStarterOf(tab)?.sessionId === from) starterTurns.starterSpoke(tab)
   }
   const tookAMessage = (tab: string, from: string): void => {
@@ -1457,7 +1460,7 @@ export function sessionVerb(
           (s.status === 'working' || s.status === 'approval') &&
           counts(s.tabId) &&
           (repliesOwed.waitsOnSession(s.tabId, sessionId) ||
-            !!messagedBy.get(s.tabId)?.has(sessionId))
+            !!messagedBy.get(s.tabId)?.some(({ from }) => from === sessionId))
       )
   const waitsOnAnother = (sessionId: string): boolean => waitsOn(sessionId, () => true)
   const waitsOnOneItDidNotStart = (sessionId: string): boolean =>
@@ -1474,10 +1477,11 @@ export function sessionVerb(
   }
 
   const answeredItsMessages = (tabId: string, turn: Turn): void => {
-    for (const [from, unanswered] of messagedBy.get(tabId) ?? []) {
-      const answered = [...unanswered].filter((m) => turn.said.some((l) => l.text.includes(m)))
-      for (const message of answered) unanswered.delete(message)
-      if (answered.length && !unanswered.size) messagedBy.get(tabId)?.delete(from)
+    const notAnswered = messagedBy.get(tabId) ?? []
+    for (const { text: said } of turn.said) {
+      const taken = notAnswered.filter(({ text }) => text !== undefined && said.includes(text))
+      const [longest] = taken.sort((a, b) => (b.text ?? '').length - (a.text ?? '').length)
+      if (longest) notAnswered.splice(notAnswered.indexOf(longest), 1)
     }
   }
 
@@ -1586,7 +1590,10 @@ export function sessionVerb(
     if (message.startsWith(BUTLER_SAYS_OPENING))
       return repliesOwed.oweSession(tabId, { owner: d.overseer.peerName(), asked: message })
     const sender = senderOf(message)
-    if (sender) noteMessagedBy(tabId, sender.sessionId, message)
+    const alreadyNoted = messagedBy
+      .get(tabId)
+      ?.some(({ from, text }) => from === sender?.sessionId && text === message)
+    if (sender && !alreadyNoted) noteMessagedBy(tabId, sender.sessionId, message)
   }
 
   const mayNotHaveArrived = (tabId: string, message: string, why: string): void => {

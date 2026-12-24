@@ -1329,14 +1329,24 @@ describe('koloft session send', () => {
   const senderOfTwo = session('me', 'codex', { nativeSessionId: CODEX_THREAD })
   const senderOfOne = session('other', 'codex', { nativeSessionId: OTHER_THREAD })
   const RUN_THE_TESTS = 'Run the tests'
-  const withABusyReceiver = (): ReturnType<typeof harness> =>
-    harness([senderOfTwo, senderOfOne, session('docs', 'claude', { status: 'working' })])
+  const busyReceiver = (): SessionInfo => session('docs', 'claude', { status: 'working' })
+  const withABusyReceiver = (receiver = busyReceiver()): ReturnType<typeof harness> =>
+    harness([senderOfTwo, senderOfOne, receiver])
 
   it.each([
     {
       how: 'sent with koloft session send',
       reaches: async (h: ReturnType<typeof harness>) => {
         expect((await h.verb(['send', 'docs', RUN_THE_TESTS], from('me'))).exit).toBe(0)
+      }
+    },
+    {
+      how: 'sent, then handed over again on restart',
+      reaches: async (h: ReturnType<typeof harness>, receiver: SessionInfo) => {
+        expect((await h.verb(['send', 'docs', RUN_THE_TESTS], from('me'))).exit).toBe(0)
+        receiver.tabId = 'docs-restarted'
+        h.moveTab('docs', receiver.tabId)
+        h.handedOverAgain(receiver.tabId, sessionSays(senderOfTwo, RUN_THE_TESTS))
       }
     },
     {
@@ -1347,12 +1357,13 @@ describe('koloft session send', () => {
   ])(
     'a message $how keeps its sender waiting only until the turn that took it ended, also when that end is reported after the receiver’s next turn began, which goes on',
     async ({ reaches }) => {
-      const h = withABusyReceiver()
-      await reaches(h)
+      const receiver = busyReceiver()
+      const h = withABusyReceiver(receiver)
+      await reaches(h, receiver)
       expect(h.waitsOnAnother('me-session')).toBe(true)
       expect(h.waitsOnOneItDidNotStart('me-session')).toBe(true)
 
-      h.turnEnded('docs', 'All green.', sessionSays(senderOfTwo, RUN_THE_TESTS), {
+      h.turnEnded(receiver.tabId, 'All green.', sessionSays(senderOfTwo, RUN_THE_TESTS), {
         endedAfterTheNextBegan: true
       })
       expect(h.waitsOnAnother('me-session')).toBe(false)
@@ -1360,25 +1371,62 @@ describe('koloft session send', () => {
     }
   )
 
-  it('turns reported ended after the next began free a sender only once they took every message it sent, and never another sender whose message is not taken yet', async () => {
-    const h = withABusyReceiver()
-    const sent: [SessionInfo, string][] = [
-      [senderOfTwo, RUN_THE_TESTS],
-      [senderOfTwo, 'Check the links'],
-      [senderOfOne, 'Fix the title']
-    ]
-    for (const [by, words] of sent)
-      expect((await h.verb(['send', 'docs', words], from(by.tabId))).exit).toBe(0)
-
-    const waitingOnceItsTurnTook = (by: SessionInfo, words: string): string[] => {
-      h.turnEnded('docs', 'Done.', sessionSays(by, words), { endedAfterTheNextBegan: true })
-      return ['me-session', 'other-session'].filter(h.waitsOnOneItDidNotStart)
+  const TWO_SENDERS = ['me-session', 'other-session']
+  it.each([
+    {
+      what: 'two messages and another sender’s',
+      sent: [
+        [senderOfTwo, RUN_THE_TESTS],
+        [senderOfTwo, 'Check the links'],
+        [senderOfOne, 'Fix the title']
+      ],
+      waitingAfterEachIsTaken: [TWO_SENDERS, ['other-session'], []]
+    },
+    {
+      what: 'the same words twice',
+      sent: [
+        [senderOfTwo, RUN_THE_TESTS],
+        [senderOfTwo, RUN_THE_TESTS]
+      ],
+      waitingAfterEachIsTaken: [['me-session'], []]
+    },
+    {
+      what: 'a long one, then only its beginning',
+      sent: [
+        [senderOfTwo, `${RUN_THE_TESTS} and fix what fails`],
+        [senderOfTwo, RUN_THE_TESTS]
+      ],
+      waitingAfterEachIsTaken: [['me-session'], []]
     }
-    expect(sent.map(([by, words]) => waitingOnceItsTurnTook(by, words))).toEqual([
-      ['me-session', 'other-session'],
-      ['other-session'],
-      []
-    ])
+  ] satisfies {
+    what: string
+    sent: [SessionInfo, string][]
+    waitingAfterEachIsTaken: string[][]
+  }[])(
+    'turns reported ended after the next began free a sender only once they took every message it sent, and never another sender whose message is not taken yet: $what',
+    async ({ sent, waitingAfterEachIsTaken }) => {
+      const h = withABusyReceiver()
+      for (const [by, words] of sent)
+        expect((await h.verb(['send', 'docs', words], from(by.tabId))).exit).toBe(0)
+
+      const waitingOnceItsTurnTook = ([by, words]: [SessionInfo, string]): string[] => {
+        h.turnEnded('docs', 'Done.', sessionSays(by, words), { endedAfterTheNextBegan: true })
+        return TWO_SENDERS.filter(h.waitsOnOneItDidNotStart)
+      }
+      expect(sent.map(waitingOnceItsTurnTook)).toEqual(waitingAfterEachIsTaken)
+    }
+  )
+
+  it('a sender that wrote with koloft session send and with SendMessage, whose words Koloft does not know, waits on after the turn that took the first is reported ended late, until the receiver ends a turn with nothing after it', async () => {
+    const h = withABusyReceiver()
+    expect((await h.verb(['send', 'docs', RUN_THE_TESTS], from('me'))).exit).toBe(0)
+    h.messaged('docs', 'me-session')
+    h.turnEnded('docs', 'All green.', sessionSays(senderOfTwo, RUN_THE_TESTS), {
+      endedAfterTheNextBegan: true
+    })
+    expect(h.waitsOnOneItDidNotStart('me-session')).toBe(true)
+    h.turnEnded('docs', 'Links work.', 'check the links')
+    expect(h.waitsOnOneItDidNotStart('me-session')).toBe(false)
   })
 
   it('a session it started that still works, on its first task or on a message it sent it later, is waited on but not as one it did not start, while a session it did not start and wrote to is both', async () => {
