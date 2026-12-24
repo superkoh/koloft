@@ -63,6 +63,15 @@ keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { ech
 fi
 mkdir -p "$H/rules" && printf '%s\n' 'prefix_rule(pattern=["playwright-cli"], decision="allow")' > "$H/rules/koloft-browser.rules" || exit 3
 mkdir -p "$H/skills"; { diff -r "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft-docs.new-$$" && cp -R "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs.new-$$" && rm -rf "$H/skills/koloft-docs" && mv "$H/skills/koloft-docs.new-$$" "$H/skills/koloft-docs"; }; }; rm -rf "$H/skills/koloft"
+also_in_agents() { [ -e "$HOME/.agents/skills/$1" ]; }
+for f in "$H/skills"/*; do
+  [ -L "$f" ] && { [ ! -e "$f" ] || also_in_agents "${f##*/}"; } && rm -f "$f"
+done
+for f in "$HOME/.codex/skills"/*; do
+  n="${f##*/}"
+  case "$n" in koloft | koloft-docs) continue ;; esac
+  [ -d "$f" ] && ! also_in_agents "$n" && [ ! -e "$H/skills/$n" ] && ln -sn "$f" "$H/skills/$n" 2>/dev/null
+done
 cd '/home/me/proj' || exit 3
 set_table_line() (
   umask 077

@@ -5421,6 +5421,8 @@ const hosts = new Hosts(
   ),
   (machine) =>
     new SshHost(machine, {
+      moreSkillFoldersInTheHome: (backend) =>
+        agentsMain.moreSkillFoldersInTheHomeOfAMachine(backend),
       run: (cmd, opts) =>
         loginEnvReady().then(() =>
           runSshBytes(machine, cmd, { controlDir: remoteControlDir, ...opts })

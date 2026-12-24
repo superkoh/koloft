@@ -13,6 +13,7 @@ import {
   remoteShCommand,
   sourceTabPass
 } from '../../../main/remote/install'
+import { KOLOFT_DOCS_SKILL, KOLOFT_SKILL } from '../../../main/koloftSkills'
 import { assertSafeNames, skillsFromMachineLine } from '../../../main/remote/launch'
 import {
   REMOTE_HOME,
@@ -202,6 +203,17 @@ keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { ech
   [ -e "$k/config.toml" ] || ln -s "$o/config.toml" "$k/config.toml" 2>/dev/null
 fi`
 
+// CODEX§16 CODEX§17
+const LINK_THE_OWNERS_OWN_SKILLS = `also_in_agents() { [ -e "$HOME/.agents/skills/$1" ]; }
+for f in "$H/skills"/*; do
+  [ -L "$f" ] && { [ ! -e "$f" ] || also_in_agents "\${f##*/}"; } && rm -f "$f"
+done
+for f in "${OWNERS_CODEX_HOME}/skills"/*; do
+  n="\${f##*/}"
+  case "$n" in ${KOLOFT_SKILL} | ${KOLOFT_DOCS_SKILL}) continue ;; esac
+  [ -d "$f" ] && ! also_in_agents "$n" && [ ! -e "$H/skills/$n" ] && ln -sn "$f" "$H/skills/$n" 2>/dev/null
+done`
+
 // CODEX§16
 export const CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ = `d=$(cd "$2" 2>/dev/null && pwd -P)
 printf '%s\\n' "$d"
@@ -334,7 +346,8 @@ mkdir -p "$H" "${serversDir(s.instance)}" && chmod 700 "$H" "${serversDir(s.inst
 ${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}
 ${READ_THE_OWNERS_OWN_CODEX_FILES}
 ${browserRulesLine(s.browserControl)}
-${skill}cd ${shq(s.cwd)} || exit 3
+${skill}${LINK_THE_OWNERS_OWN_SKILLS}
+cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}if [ "$2" = ${START_AGAIN} ]; then
   rm -f "$S.sock" "$S.pid" "$S.log" "$S.keeper" "$S.thread" "$S.started-by"
 else
