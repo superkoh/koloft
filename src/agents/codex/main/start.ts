@@ -98,7 +98,7 @@ export const start: StartAgent = (koloft) => {
         builtInStatusLine: () => !!k.builtInStatusLine(),
         browserEndpoint: k.browserEndpoint,
         openShimRoot: path.join(userData, 'codex-open'),
-        ownCodexFolder: path.join(userData, 'codex-cli'),
+        userData,
         playwrightBin: k.playwrightBin,
         startToolShim: k.startToolShim,
         fallbackBin: k.fallbackBin,

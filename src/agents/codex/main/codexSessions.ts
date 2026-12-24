@@ -430,7 +430,7 @@ export interface CodexSessionDeps extends StoredSessionDeps {
   builtInStatusLine(): boolean
   browserEndpoint(tabId: string): string
   openShimRoot: string
-  ownCodexFolder: string
+  userData: string
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
   docsSkillsFolder(): string | undefined
@@ -525,7 +525,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     protected deps: CodexSessionDeps
   ) {
     super(file, codexSessionKey, deps)
-    this.cli = codexOwnCopy(deps.ownCodexFolder)
+    this.cli = codexOwnCopy(deps.userData)
     this.machineServers = new PrivateRecordFile(() =>
       path.join(path.dirname(file), MACHINE_SERVERS_FILE)
     )

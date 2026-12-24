@@ -1,4 +1,5 @@
 import { A_QUIT_ENDS_EVERYTHING, type WhatAQuitEndsToo } from '@core/agent/sessionBackends'
+import fs from 'fs'
 import path from 'path'
 import { modelOnTheAccount } from './homeAccountPicker'
 import type {
@@ -53,6 +54,7 @@ import { atLeastTheMinimum, type AgentCli } from './ownCopy'
 import { ownerPartsOver, ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
 import { forgetAgentsInLoginShell } from '../../../main/loginShell'
 import type { LaunchedSession } from '../../../main/accountPicker'
+import { isNewer } from '../../../main/releaseNotes'
 import { pathWithDirFirst, pathWithDirLast } from '../../../main/toolInstall'
 import {
   turnOf,
@@ -71,6 +73,16 @@ const NEW_SESSION_LIST_LAG_MS = 30_000
 
 const binaryGone = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+
+async function programFileAt(binary: string): Promise<string | undefined> {
+  try {
+    const file = await fs.promises.realpath(binary)
+    const { ino, mtimeMs } = await fs.promises.stat(file)
+    return `${file} ${ino} ${mtimeMs}`
+  } catch {
+    return undefined
+  }
+}
 
 export const hostOfKey = (key: string): string | undefined => {
   const sourceId = identityOf(key)?.sourceId
@@ -187,6 +199,8 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   private places = new Map<string, Place>()
   private probed?: { at: number; reply: BackendAvailability }
   private probing?: Promise<BackendAvailability>
+  private probedBefore = false
+  private programProbed?: Promise<string | undefined>
   protected binary?: string
   protected binaryVersion?: string
   protected processEnv?: NodeJS.ProcessEnv
@@ -287,14 +301,17 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     isKoloftsCopy
   }: CliRuntime): BackendAvailability {
     this.binary = binary
+    this.programProbed = programFileAt(binary)
     this.binaryVersion = version
     this.processEnv = this.withShippedTools(env)
     return { id: this.id, available: true, version, verified, isKoloftsCopy }
   }
 
-  private async probe(): Promise<BackendAvailability> {
+  private async probe(forATab: boolean): Promise<BackendAvailability> {
+    const mayUpdate = forATab || !this.probedBefore
+    this.probedBefore = true
     try {
-      return this.runFromNowOn(await atLeastTheMinimum(this.cli, this.deps.error))
+      return this.runFromNowOn(await atLeastTheMinimum(this.cli, mayUpdate, this.deps.error))
     } catch (error) {
       this.binary = undefined
       this.binaryVersion = undefined
@@ -355,7 +372,17 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.emitTimer = setTimeout(() => this.changed(), wait)
   }
 
-  async availability(opts: { force?: boolean } = {}): Promise<BackendAvailability> {
+  // ADR-0064
+  private async availabilityForATab(): Promise<BackendAvailability> {
+    const { binary, probed } = this
+    const failedAndMayBeUpdatedNow = !!probed && !probed.reply.available && this.cli.updateIsDue()
+    const programChanged = !!binary && (await programFileAt(binary)) !== (await this.programProbed)
+    return this.availability({ force: failedAndMayBeUpdatedNow || programChanged, forATab: true })
+  }
+
+  async availability(
+    opts: { force?: boolean; forATab?: boolean } = {}
+  ): Promise<BackendAvailability> {
     const probed = this.probed
     if (
       !opts.force &&
@@ -363,7 +390,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       (probed.reply.available || Date.now() - probed.at < AVAILABILITY_FAILURE_MS)
     )
       return probed.reply
-    this.probing ??= this.probe()
+    this.probing ??= this.probe(!!opts.forATab)
       .then((reply) => {
         this.probed = { at: Date.now(), reply }
         return reply
@@ -381,11 +408,12 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     let there = await look()
     if (!there || !due()) return
     if (this.cli.runsAnotherThanWanted(there.version)) {
-      if (!(await this.cli.update(there.env))) return
+      if (!(await this.cli.update(there))) return
       there = await look()
     }
     await this.probing
-    if (there) this.probed = { at: Date.now(), reply: this.runFromNowOn(there) }
+    if (there && !isNewer(this.cli.minVersion, there.version))
+      this.probed = { at: Date.now(), reply: this.runFromNowOn(there) }
   }
 
   forgetAvailability(): void {
@@ -903,7 +931,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     resource?: WorktreeResource
   ): Promise<{ id: string; cwd: string }> {
     await this.waitForPrevious(opts.resumeSessionId)
-    const available = await this.availability()
+    const available = await this.availabilityForATab()
     this.assertStarting()
     if (!available.available && runsItsProgramOnThisMac(this.id, hostOf(opts.cwd ?? '')))
       throw new Error(available.reason)

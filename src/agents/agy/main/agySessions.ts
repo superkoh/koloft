@@ -916,12 +916,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     updateIsDue: () => !this.updateTried,
     runsAnotherThanWanted: () => false,
     isNewerThanTested: (version) => isNewer(minorLineOf(version), TESTED_AGY_LINE),
-    update: async (env, runtime) => {
+    update: async ({ binary, env }) => {
       this.updateTried = true
-      if (!runtime) return false
-      await exec(runtime.binary, ['update'], { env, timeout: AGY_UPDATE_TIMEOUT_MS }).catch(
-        () => undefined
-      )
+      await exec(binary, ['update'], { env, timeout: AGY_UPDATE_TIMEOUT_MS }).catch(() => undefined)
       return true
     }
   }

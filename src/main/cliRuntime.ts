@@ -20,6 +20,7 @@ export interface CliRuntime {
 export interface OwnCopyChoice {
   binary: string
   unlessTheirsIs: string
+  onlyWithoutTheirs: boolean
 }
 
 export interface CliSpec {
@@ -50,6 +51,8 @@ function fileOnPath(command: string, pathVar: string | undefined): string | unde
     .map((dir) => path.join(dir, command))
     .find(executable)
 }
+
+export const ownCopyFolderName = (command: string): string => `${command}-cli`
 
 export const minorLineOf = (version: string): string => version.split('.').slice(0, 2).join('.')
 
@@ -97,7 +100,7 @@ export async function resolveCliRuntime(
   const { ownCopy } = options
   if (standIn || !ownCopy) return theirs()
   const found = await theirs().catch(() => undefined)
-  if (found?.version === ownCopy.unlessTheirsIs) return found
+  if (found && (ownCopy.onlyWithoutTheirs || found.version === ownCopy.unlessTheirsIs)) return found
   try {
     return { ...(await versionOf(spec, ownCopy.binary, env)), isKoloftsCopy: true }
   } catch {

@@ -1,5 +1,6 @@
 import { execFile } from 'child_process'
 import { AGENT_MANIFESTS } from '@core/agent/registry'
+import { ownCopyFolderName } from './cliRuntime'
 import { psEnvironment } from './processTable'
 
 export interface TaggedProcess {
@@ -18,8 +19,11 @@ const AGENT_COMMANDS = AGENT_MANIFESTS.map((agent) => agent.command).join('|')
 const AGENT_NODE_PACKAGES = AGENT_MANIFESTS.flatMap((agent) => agent.nodePackageFolderNames).join(
   '|'
 )
+const PATH_THAT_MAY_HOLD_SPACES = String.raw`\/(?:[^\s=]|\s(?![\/-]))*`
+const OWN_COPY_FOLDERS = AGENT_MANIFESTS.map((agent) => ownCopyFolderName(agent.command)).join('|')
+// ADR-0064
 export const AGENT_PROGRAM = new RegExp(
-  String.raw`^(?:\S*\/)?(?:node\s+\S*\/(?:${AGENT_COMMANDS})(?:\.js)?\s|node\s+\S*\/(?:${AGENT_NODE_PACKAGES})\/\S*\s|(?:${AGENT_COMMANDS})(?:\s|$))`
+  String.raw`^(?:\S*\/)?(?:node\s+\S*\/(?:${AGENT_COMMANDS})(?:\.js)?\s|node\s+\S*\/(?:${AGENT_NODE_PACKAGES})\/\S*\s|(?:${AGENT_COMMANDS})(?:\s|$))|^${PATH_THAT_MAY_HOLD_SPACES}\/(?:${OWN_COPY_FOLDERS})\/\S*\/(?:${AGENT_COMMANDS})(?:\s|$)`
 )
 const PS_DEADLINE_MS = 5_000
 

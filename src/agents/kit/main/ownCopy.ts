@@ -1,17 +1,21 @@
 import fs from 'fs'
 import path from 'path'
-import { spawn } from 'child_process'
+import { execFile, spawn } from 'child_process'
 import {
   minorLineOf,
+  ownCopyFolderName,
   resolveCliRuntime,
   standInOf,
   type CliRuntime,
   type CliSpec
 } from '../../../main/cliRuntime'
+import { within } from '@core/within'
 import { isNewer } from '../../../main/releaseNotes'
 
 export const DOWNLOAD_AGAIN_AFTER_MS = 10 * 60_000
 const DOWNLOAD_GIVES_UP_AFTER_MS = 15 * 60_000
+export const WAITS_FOR_AN_UPDATE_AT_MOST_MS = 5 * 60_000
+export const A_COPY_NOBODY_USED_IS_KEPT_FOR_MS = 7 * 24 * 60 * 60_000
 
 export interface AgentCli {
   readonly product: string
@@ -20,24 +24,27 @@ export interface AgentCli {
   readonly updatingNow: string
   find(): Promise<CliRuntime>
   updateIsDue(): boolean
-  update(env: NodeJS.ProcessEnv | undefined, runtime?: CliRuntime): Promise<boolean>
+  update(runtime: CliRuntime): Promise<boolean>
   runsAnotherThanWanted(version: string | undefined): boolean
   isNewerThanTested(version: string): boolean
 }
 
 export async function atLeastTheMinimum(
   cli: AgentCli,
+  mayUpdate: boolean,
   say: (message: string) => void
 ): Promise<CliRuntime> {
   const { product, minVersion, howToUpdate, updatingNow } = cli
   let runtime = await cli.find()
   if (!isNewer(minVersion, runtime.version)) return runtime
-  const updating = cli.updateIsDue()
+  const updating = mayUpdate && cli.updateIsDue()
   if (updating) {
     say(
       `${product} ${runtime.version} is older than ${minVersion}, the oldest this Koloft supports. ${updatingNow}`
     )
-    await cli.update(runtime.env, runtime)
+    await within(cli.update(runtime), WAITS_FOR_AN_UPDATE_AT_MOST_MS, `${product}’s update`).catch(
+      () => undefined
+    )
     runtime = await cli.find()
     if (!isNewer(minVersion, runtime.version)) return runtime
   }
@@ -51,12 +58,12 @@ export interface OwnCopyFacts {
   minVersion: string
   howToUpdate: string
   testedVersion(): string
-  folder: string
-  newestIn(folder: string): { binary: string; version: string } | undefined
+  userData: string
+  programOnceComplete(folder: string): string
   download(
     folder: string,
     version: string,
-    loginEnv: NodeJS.ProcessEnv | undefined
+    loginEnv: NodeJS.ProcessEnv
   ): { command: string; env: NodeJS.ProcessEnv }
 }
 
@@ -92,6 +99,22 @@ function runToItsEnd(command: string, env: NodeJS.ProcessEnv, log: string): Prom
   })
 }
 
+const executable = (file: string): boolean => {
+  try {
+    fs.accessSync(file, fs.constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const usedByAProcess = (folder: string): Promise<boolean> =>
+  new Promise((answer) =>
+    execFile('/usr/sbin/lsof', ['-t', '+D', folder], (_error, pids, complaints) =>
+      answer(!!(pids.trim() || complaints.trim()))
+    )
+  )
+
 // ADR-0064
 export class OwnCopy implements AgentCli {
   private downloading?: Promise<boolean>
@@ -116,15 +139,61 @@ export class OwnCopy implements AgentCli {
   }
 
   find(options: { env?: NodeJS.ProcessEnv; shell?: string } = {}): Promise<CliRuntime> {
-    const { folder, newestIn, minVersion } = this.facts
+    const { minVersion } = this.facts
     const tested = this.facts.testedVersion()
     const spec = { ...this.facts.spec, testedLine: minorLineOf(tested) }
-    const own = newestIn(folder)
-    const usable = own && !isNewer(minVersion, own.version)
+    const version = this.versionToRun(tested)
+    if (!version) return resolveCliRuntime(spec, options)
+    this.noteUsed(version)
     return resolveCliRuntime(spec, {
       ...options,
-      ...(usable && { ownCopy: { binary: own.binary, unlessTheirsIs: tested } })
+      ownCopy: {
+        binary: this.program(version),
+        unlessTheirsIs: tested,
+        onlyWithoutTheirs: isNewer(minVersion, version)
+      }
     })
+  }
+
+  private get folder(): string {
+    return path.join(this.facts.userData, ownCopyFolderName(this.facts.spec.command))
+  }
+
+  private folderOf(version: string): string {
+    return path.join(this.folder, version)
+  }
+
+  private program(version: string): string {
+    return this.facts.programOnceComplete(this.folderOf(version))
+  }
+
+  private versionsOnDisk(): string[] {
+    try {
+      return fs.readdirSync(this.folder).filter((name) => /^\d+\.\d+\.\d+$/.test(name))
+    } catch {
+      return []
+    }
+  }
+
+  private versionToRun(tested: string): string | undefined {
+    return this.versionsOnDisk()
+      .filter((version) => !isNewer(version, tested) && executable(this.program(version)))
+      .reduce<string | undefined>((a, b) => (a && isNewer(a, b) ? a : b), undefined)
+  }
+
+  private noteUsed(version: string): void {
+    const now = new Date()
+    fs.utimes(this.folderOf(version), now, now, () => {})
+  }
+
+  private async removeCopiesNobodyUses(except: string): Promise<void> {
+    for (const version of this.versionsOnDisk()) {
+      const folder = this.folderOf(version)
+      const usedAt = fs.statSync(folder, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()
+      if (version === except || Date.now() - usedAt < A_COPY_NOBODY_USED_IS_KEPT_FOR_MS) continue
+      if (await usedByAProcess(folder)) continue
+      await fs.promises.rm(folder, { recursive: true, force: true }).catch(() => {})
+    }
   }
 
   runsAnotherThanWanted(version: string | undefined): boolean {
@@ -143,7 +212,7 @@ export class OwnCopy implements AgentCli {
     )
   }
 
-  update(env: NodeJS.ProcessEnv | undefined): Promise<boolean> {
+  update({ env }: CliRuntime): Promise<boolean> {
     const version = this.facts.testedVersion()
     return (this.downloading ??= this.download(version, env).finally(() => {
       this.lastTry = { version, at: Date.now() }
@@ -151,12 +220,10 @@ export class OwnCopy implements AgentCli {
     }))
   }
 
-  private async download(
-    version: string,
-    loginEnv: NodeJS.ProcessEnv | undefined
-  ): Promise<boolean> {
-    const { folder, newestIn, spec } = this.facts
-    const log = path.join(folder, 'download.log')
+  private async download(version: string, loginEnv: NodeJS.ProcessEnv): Promise<boolean> {
+    const { spec } = this.facts
+    const folder = this.folderOf(version)
+    const log = path.join(this.folder, 'download.log')
     try {
       fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
       const { command, env } = this.facts.download(folder, version, loginEnv)
@@ -165,7 +232,10 @@ export class OwnCopy implements AgentCli {
       console.error(`[koloft] could not download ${spec.name} ${version}:`, error)
       return false
     }
-    if (newestIn(folder)?.version === version) return true
+    if (executable(this.program(version))) {
+      void this.removeCopiesNobodyUses(version)
+      return true
+    }
     console.error(`[koloft] ${spec.name} ${version} did not download: ${lastLineOf(log)} (${log})`)
     return false
   }
