@@ -1213,12 +1213,7 @@ export const useStore = create<AppState>((set, get) => ({
         : { settingsOpen: false, settingsPane: null }
     ),
   openSettingsPane: (settingsPane) =>
-    set((s) => ({
-      settingsOpen: true,
-      settingsPane,
-      settingsNavSeq: s.settingsNavSeq + 1,
-      gitAccountsMachine: undefined
-    })),
+    set((s) => ({ settingsOpen: true, settingsPane, settingsNavSeq: s.settingsNavSeq + 1 })),
   setSettingsFocus: (settingsFocus) => set({ settingsFocus }),
   openGitAccounts: (focus, machine) =>
     set((s) => ({

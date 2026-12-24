@@ -46,11 +46,11 @@ export class GitAccountChecks {
     const h = await this.d.health(a)
     if (h === 'unknown') return
     this.d.setOffline(id, h === 'offline')
-    if (h !== 'offline') this.setStatus(id, h)
+    if (h !== 'offline') this.setStatus(id, h, a.status)
   }
 
-  private setStatus(id: string, s: AccountStatus): void {
+  private setStatus(id: string, s: AccountStatus, statusWhenAsked: AccountStatus): void {
     const now = this.d.accounts().find((a) => a.id === id)
-    if (now && now.status !== s) this.d.setStatus(id, s)
+    if (now?.status === statusWhenAsked && now.status !== s) this.d.setStatus(id, s)
   }
 }

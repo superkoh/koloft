@@ -151,9 +151,8 @@ function identityFailure(platform: GitPlatform, me: Identity & { ok: false }): s
   return `${who} did not say which account signed in. Try again.`
 }
 
-function signedInAsAnother(url: string, login: string, again?: string): string | null {
-  const host = gitHostOf(url)
-  if (!again || gitAccountId(host, login) === gitAccountId(host, again)) return null
+function signedInAsAnother(login: string, again?: string): string | null {
+  if (!again || login.toLowerCase() === again.toLowerCase()) return null
   return `You signed in as ${login}. This account is ${again}. Nothing was changed.`
 }
 
@@ -257,16 +256,9 @@ export class GitAccountService {
     fs.rmSync(this.signInStoreRoot(), { recursive: true, force: true })
     fs.mkdirSync(this.d.requestDir, { recursive: true, mode: 0o700 })
     this.requests.watch(this.d.requestDir)
-    this.markWhenEarlierExpiriesWereSeen()
+    this.accountsChanged()
     this.checks.start()
     void this.d.baseEnv().then((env) => (this.loginEnv = env))
-  }
-
-  private markWhenEarlierExpiriesWereSeen(): void {
-    const unmarked = this.accountsIn().filter((a) => a.status === 'expired' && !a.expiredAt)
-    for (const a of unmarked) upsertGitAccount({ ...a, expiredAt: Date.now() })
-    if (unmarked.length) this.reload()
-    this.accountsChanged()
   }
 
   stop(): void {
@@ -705,7 +697,7 @@ export class GitAccountService {
     const token = 'token' in secret ? secret.token : secret.cred.password
     const me = await identify(apiTargetOf({ platform, url }), token)
     if (!me.ok) return { ok: false, message: identityFailure(platform, me) }
-    const another = signedInAsAnother(url, me.login, again)
+    const another = signedInAsAnother(me.login, again)
     if (another) return { ok: false, message: another }
     const kept =
       'token' in secret ? secret : { gcmNamespace: secret.gcmNamespace, store: secret.store ?? '' }
@@ -830,7 +822,7 @@ export class GitAccountService {
       scope = missingScopeOn(add.platform, found.scopes)
       me = found
     }
-    const another = signedInAsAnother(url, me.login, add.again)
+    const another = signedInAsAnother(me.login, add.again)
     if (another) return { ok: false, error: 'other-account', message: another }
     if (scope) return { ok: false, error: 'missing-scope', scope }
     try {

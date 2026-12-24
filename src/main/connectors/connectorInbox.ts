@@ -38,6 +38,22 @@ export function connectorExpiredCardKey(
   return `${connectorId}:${accountId}:${authEpoch}`
 }
 
+export function expiredAccountCard(key: string, service: string, account: string): InboxCardInput {
+  return {
+    key,
+    level: 'high',
+    title: `${service} account expired: ${account}`,
+    blocks: [
+      {
+        type: 'text',
+        text: 'Reconnect this account in Settings ▸ Connectors to resume access.'
+      }
+    ],
+    actions: [],
+    links: [{ label: 'Open Connectors', to: { type: 'settings', pane: 'connectors' } }]
+  }
+}
+
 export interface ConnectorInboxBridgeDeps {
   inbox: ConnectorInboxService
   registry: ConnectorRegistry
@@ -72,19 +88,8 @@ export class ConnectorInboxBridge {
 
   notifyExpired(account: ConnectorAccountMeta): void {
     const connectorName = this.deps.registry.get(account.connectorId)?.name ?? account.connectorId
-    this.handle.post({
-      key: connectorExpiredCardKey(account.connectorId, account.id, account.authEpoch),
-      level: 'high',
-      title: `${connectorName} account expired: ${account.label}`,
-      blocks: [
-        {
-          type: 'text',
-          text: 'Reconnect this account in Settings ▸ Connectors to resume access.'
-        }
-      ],
-      actions: [],
-      links: [{ label: 'Open Connectors', to: { type: 'settings', pane: 'connectors' } }]
-    })
+    const key = connectorExpiredCardKey(account.connectorId, account.id, account.authEpoch)
+    this.handle.post(expiredAccountCard(key, connectorName, account.label))
   }
 
   reconcileStillExpired(account: ConnectorAccountMeta): void {

@@ -128,7 +128,7 @@ export function GitAccountsSection(): JSX.Element {
   const remoteHosts = useStore((s) =>
     s.workspaceRows.flatMap((r) => (r.workspace.remote ? [r.workspace.remote.host] : [])).join('\n')
   )
-  const [machine, setMachine] = useState<string | undefined>(focusMachine)
+  const [machine, setMachine] = useState<string | undefined>()
   const headRef = useRef<HTMLDivElement>(null)
   const machines = [
     ...new Set([

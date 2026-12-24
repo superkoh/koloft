@@ -156,7 +156,9 @@ export function sanitizeGitAccounts(raw: unknown): GitAccount[] {
         /^[A-Za-z0-9-]+$/.test(a.gcmNamespace) && { gcmNamespace: a.gcmNamespace }),
       default: a.default === true,
       status: a.status === 'expired' || a.status === 'unverified' ? a.status : 'ok',
-      ...(a.status === 'expired' && typeof a.expiredAt === 'number' && { expiredAt: a.expiredAt }),
+      ...(a.status === 'expired' && {
+        expiredAt: typeof a.expiredAt === 'number' ? a.expiredAt : 0
+      }),
       addedAt: typeof a.addedAt === 'number' ? a.addedAt : 0
     })
   }
