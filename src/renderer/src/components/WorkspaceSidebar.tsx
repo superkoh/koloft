@@ -67,9 +67,9 @@ import {
   shownRows,
   shownTitle,
   statusUnavailable,
-  workspaceName,
   type RowNode
 } from '../sessionRows'
+import { workspaceName } from '@shared/workspaceName'
 import { releaseSettledResumes } from '../resumeFlow'
 import { offerForceCloseUnlessMainHasBoundIt, openSessionRow } from '../sessionClick'
 import { requestCloseSession, requestCloseTab } from '../closeFlow'

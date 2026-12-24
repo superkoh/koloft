@@ -1,4 +1,5 @@
 import { answered, refused, type AgentReply, type Parsed } from '@core/command'
+import { releaseLock, takeLock } from '@core/instanceLock'
 import type { MadeLater, SessionStarted } from '@core/moment'
 import type { BuildLater, PluginStart, StopOnQuit } from '@core/pluginStart'
 import type { PlacedRow, Recipient, SlashCommands } from '@plugins/sessions/api'
@@ -11,7 +12,6 @@ import { accentOf, inboxHighCard, type InboxHighCardAlert } from './cards'
 import { pushStatus, registerChannels, type ChannelDeps } from './channels'
 import { copyEachOpenedFile } from './copyOnOpen'
 import { registerDiscordCommand } from './discordVerb'
-import { releaseLock, takeLock } from './instanceLock'
 import {
   INSTRUCTIONS_ID_PREFIX,
   InstructionCards,

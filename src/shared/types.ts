@@ -4,12 +4,14 @@ import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 import type {
+  AccountInboxSetting,
   ConnectorPasteAskView,
   ConnectorSecretSubmitResult,
   ConnectorSetupMeta,
   ConnectorSetupMode,
   ConnectorSetupStartResult,
   ConnectorsSnapshot,
+  InboxEveryMin,
   WriteAskView
 } from '@core/connector'
 import type { CronEffort } from './efforts'
@@ -1436,6 +1438,8 @@ export interface CoreApi {
     check(): Promise<void>
     setBinding(workspace: string, connectorId: string, accountId: string | null): Promise<boolean>
     workspaceBindings(workspace: string): Promise<Record<string, string>>
+    setInbox(accountId: string, setting: Partial<AccountInboxSetting>): Promise<boolean>
+    setInboxEveryMin(connectorId: string, everyMin: InboxEveryMin): Promise<void>
     startSetup(input: {
       connectorId: string
       mode: ConnectorSetupMode

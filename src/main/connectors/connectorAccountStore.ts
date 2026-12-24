@@ -1,10 +1,15 @@
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import type {
-  ConnectorAccountMeta,
-  ConnectorAccountStatus,
-  ConnectorStoreFile
+import {
+  INBOX_EVERY_MIN_AT_FIRST,
+  INBOX_WISH_MAX_CHARS,
+  isInboxEveryMin,
+  type AccountInboxSetting,
+  type ConnectorAccountMeta,
+  type ConnectorAccountStatus,
+  type ConnectorStoreFile,
+  type InboxEveryMin
 } from '@core/connector'
 import { PrivateRecordFile } from '@core/privateFile'
 import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
@@ -48,6 +53,25 @@ function isStatus(value: unknown): value is ConnectorAccountStatus {
   return typeof value === 'string' && VALID_STATUSES.has(value as ConnectorAccountStatus)
 }
 
+const NOT_IN_THE_INBOX: AccountInboxSetting = { on: false, wish: '' }
+
+function cleanInboxSetting(raw: unknown): AccountInboxSetting | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const { on, wish } = raw as Record<string, unknown>
+  return {
+    on: on === true,
+    wish: typeof wish === 'string' ? wish.trim().slice(0, INBOX_WISH_MAX_CHARS) : ''
+  }
+}
+
+function cleanInboxEveryMin(raw: unknown): Record<string, InboxEveryMin> {
+  return Object.fromEntries(
+    Object.entries(raw && typeof raw === 'object' ? raw : {}).filter(
+      (entry): entry is [string, InboxEveryMin] => isInboxEveryMin(entry[1])
+    )
+  )
+}
+
 function cleanAccount(raw: unknown): ConnectorAccountMeta | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
@@ -64,6 +88,7 @@ function cleanAccount(raw: unknown): ConnectorAccountMeta | null {
     return null
   }
   const now = Date.now()
+  const inbox = cleanInboxSetting(r.inbox)
   return {
     id: r.id,
     connectorId: r.connectorId,
@@ -77,7 +102,8 @@ function cleanAccount(raw: unknown): ConnectorAccountMeta | null {
         ? r.authEpoch
         : 1,
     createdAt: typeof r.createdAt === 'number' ? r.createdAt : now,
-    updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : now
+    updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : now,
+    ...(inbox && { inbox })
   }
 }
 
@@ -160,7 +186,12 @@ export class ConnectorAccountStore {
   private readonly now: () => number
   private readonly newId: () => string
   private loaded = false
-  private data: ConnectorStoreFile = { version: 1, accounts: [], bindings: {} }
+  private data: Required<ConnectorStoreFile> = {
+    version: 1,
+    accounts: [],
+    bindings: {},
+    inboxEveryMin: {}
+  }
   private readonly offlineIds = new Set<string>()
 
   constructor(private readonly deps: ConnectorAccountStoreDeps) {
@@ -170,12 +201,13 @@ export class ConnectorAccountStore {
     this.newId = deps.newId ?? (() => crypto.randomUUID())
   }
 
-  private ensureLoaded(): ConnectorStoreFile {
+  private ensureLoaded(): Required<ConnectorStoreFile> {
     if (!this.loaded) {
       const raw = this.recordFile.get()
       const accounts = repairAccounts(raw.accounts)
       const bindings = cleanBindings(raw.bindings, accounts)
-      this.data = { version: 1, accounts, bindings }
+      const inboxEveryMin = cleanInboxEveryMin(raw.inboxEveryMin)
+      this.data = { version: 1, accounts, bindings, inboxEveryMin }
       this.loaded = true
     }
     return this.data
@@ -190,6 +222,7 @@ export class ConnectorAccountStore {
     record.version = 1
     record.accounts = data.accounts.map((a) => ({ ...a, offline: false }))
     record.bindings = data.bindings
+    record.inboxEveryMin = data.inboxEveryMin
     this.recordFile.save()
   }
 
@@ -301,6 +334,28 @@ export class ConnectorAccountStore {
       this.persist()
     }
     return this.withRuntimeOffline(target)
+  }
+
+  inboxSetting(accountId: string): AccountInboxSetting {
+    return this.getAccount(accountId)?.inbox ?? NOT_IN_THE_INBOX
+  }
+
+  setInboxSetting(accountId: string, patch: Partial<AccountInboxSetting>): boolean {
+    const target = this.ensureLoaded().accounts.find((a) => a.id === accountId)
+    if (!target) return false
+    target.inbox = cleanInboxSetting({ ...this.inboxSetting(accountId), ...patch })
+    target.updatedAt = this.now()
+    this.persist()
+    return true
+  }
+
+  inboxEveryMin(connectorId: string): InboxEveryMin {
+    return this.ensureLoaded().inboxEveryMin[connectorId] ?? INBOX_EVERY_MIN_AT_FIRST
+  }
+
+  setInboxEveryMin(connectorId: string, everyMin: InboxEveryMin): void {
+    this.ensureLoaded().inboxEveryMin[connectorId] = everyMin
+    this.persist()
   }
 
   setStatus(accountId: string, status: ConnectorAccountStatus): ConnectorAccountMeta | undefined {
