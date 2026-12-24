@@ -154,13 +154,13 @@ function testsIn(suite, titles = [], lines = []) {
 const covers = (entry, test) =>
   isCaseEntry(entry) ? test.entry === entry : specOfEntry(test.entry) === entry
 
-export function e2eRunOutcome(report, specs) {
+export function e2eRunOutcome(report, specs, mustRun = specs) {
   if (!report) return { why: 'Playwright wrote no report' }
   const tests = (report.suites ?? []).flatMap((suite) => testsIn(suite))
   const ran = tests.filter((t) => specs.some((s) => covers(s, t)))
   const failed = ran.filter((t) => t.status === 'unexpected')
   if (failed.length > 0) return { why: `${failed.length} test(s) failed` }
-  const ranNothing = specs.filter(
+  const ranNothing = mustRun.filter(
     (s) => !ran.some((t) => covers(s, t) && (t.status === 'expected' || t.status === 'flaky'))
   )
   const named = (s) => (isCaseEntry(s) ? (ran.find((t) => covers(s, t))?.title ?? s) : s)
@@ -242,7 +242,7 @@ async function testListLines(dir, specs, run) {
   }
 }
 
-export async function runE2eSpecs(dir, specs, { run = exec, own = specs } = {}) {
+export async function runE2eSpecs(dir, specs, { run = exec, own = specs, mustRun = specs } = {}) {
   if ((await run('npm', ['run', 'build'], { cwd: dir, inherit: true })).status !== 0)
     return { why: 'npm run build failed' }
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'local-verify-e2e-'))
@@ -262,7 +262,11 @@ export async function runE2eSpecs(dir, specs, { run = exec, own = specs } = {}) 
       inherit: true,
       env: { PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile }
     })
-    const outcome = e2eRunOutcome(readJsonFile(reportFile), list.kept)
+    const outcome = e2eRunOutcome(
+      readJsonFile(reportFile),
+      list.kept,
+      list.kept.filter((s) => mustRun.includes(s))
+    )
     if (r.status !== 0 && !outcome.why) return { why: `npm run test:e2e exited ${r.status}` }
     return outcome.why ? outcome : { ...outcome, skipped: [...outcome.skipped, ...gone] }
   } finally {
