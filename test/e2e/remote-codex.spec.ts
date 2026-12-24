@@ -84,7 +84,9 @@ import {
   ASKS_TO_RUN_AN_MCP_TOOL,
   codexAnswers,
   backgroundTerminalsEnded,
+  codexOpensStatusAsAReportInPages,
   codexPromptsSent,
+  expectEveryStatusPageOnceAndNoChat,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
   modelPicks,
@@ -757,10 +759,11 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
-  test('koloft session command /status in a remote Codex session hands the caller that screen in a code block soon after its Enter, as in a local Codex tab, since Codex draws /status only on its screen', async ({
+  test('koloft session command /status in a remote Codex session hands the caller every page of the report Codex opens on its screen as one answer, as in a local Codex tab, and closes it, so the next command, /compact, runs', async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
+    codexOpensStatusAsAReportInPages(env)
     seedSettings(env, { hintsOff: true })
     const { app, page } = await launchWithRemote(env)
     try {
@@ -770,13 +773,17 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await startSessionIn(page, 'ws-a', { method: 'Claude' })
 
       await runIn(page, centerTerm(page), `/koloft session command ${thread} /status`)
+      const status = (): string | undefined =>
+        handedFromKoloft(env).find((m) =>
+          /\(From Koloft:\) ⌨️ \*\*[^*]+\*\* ran \/status:\n```\n/.test(m)
+        )
+      await expect.poll(status, { timeout: 60_000 }).toBeTruthy()
+      expectEveryStatusPageOnceAndNoChat(status()!)
+
+      await runIn(page, centerTerm(page), `/koloft session command ${thread} /compact`)
       await expect
         .poll(() => handedFromKoloft(env), { timeout: 60_000 })
-        .toContainEqual(
-          expect.stringMatching(
-            /\(From Koloft:\) ⌨️ \*\*[^*]+\*\* ran \/status:\n```\n[\s\S]*Model: fake-codex[\s\S]*\n```\n/
-          )
-        )
+        .toContainEqual(expect.stringMatching(/⌨️ \*\*[^*]+\*\* ran \/compact:\nDone\./))
     } finally {
       await quitAndClose(app)
     }
