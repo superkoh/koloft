@@ -374,6 +374,7 @@ export class CodexObservation {
   private startedToolItems = new Set<string>()
   private queuedByKoloft = new Map<string, QueuedByKoloft>()
   private serverWasReplaced = false
+  private endedUnseen = new Map<string, string>()
   private unseen = new UnseenTurns((threadId, news) =>
     this.emit({ type: 'left-turn', threadId, news })
   )
@@ -418,6 +419,12 @@ export class CodexObservation {
     return this.roots.has(threadId)
   }
 
+  hasAHelperAtWork(threadId: string): boolean {
+    return [...this.activities.values()].some(
+      (a) => a.root === threadId && a.kind === 'agent' && a.state === 'working'
+    )
+  }
+
   unseenNow(): { threadId: string; asks: boolean }[] {
     return this.unseen.now()
   }
@@ -439,8 +446,15 @@ export class CodexObservation {
       if (!this.unseen.runs(thread.id)) this.unseen.started(thread.id)
       return true
     }
+    const turnId = this.leftRunning?.turns.of(thread.id)
+    if (turnId && this.unseen.runs(thread.id)) this.endedWhileUnseen(thread.id, turnId)
     this.unseen.ended(thread.id, type === 'systemError' ? '' : undefined)
     return false
+  }
+
+  private endedWhileUnseen(threadId: string, turnId: string): void {
+    this.leftRunning?.turns.forget(threadId, turnId)
+    this.endedUnseen.set(threadId, turnId)
   }
 
   waitsForTheOwner(): boolean {
@@ -653,10 +667,12 @@ export class CodexObservation {
       const endedWhileTheScreenWasAway =
         reopened && record(thread.status).type !== 'active' && this.liveTurns.size > 0
       if (endedWhileTheScreenWasAway) this.liveTurns.clear()
-      const leftWithATurn = !reopened && this.liveTurns.size ? this.threadId : undefined
+      const asksLeft = this.asksOnScreen()
+      const leftAtWork =
+        !reopened && (this.liveTurns.size || asksLeft.length) ? this.threadId : undefined
       if (!reopened) {
         this.unseen.backOnScreen(thread.id)
-        if (leftWithATurn) this.unseen.leftBehind(leftWithATurn, this.asksOnScreen())
+        if (leftAtWork) this.unseen.leftBehind(leftAtWork, this.liveTurns, asksLeft)
         this.unanswered = false
         this.serverWasReplaced = false
         this.queuedByKoloft.clear()
@@ -682,7 +698,7 @@ export class CodexObservation {
         thread: { ...thread, cwd, model: this.model },
         change: req.method === 'thread/start' ? 'replace' : 'switch'
       })
-      if (leftWithATurn) this.unseen.tellNow(leftWithATurn)
+      if (leftAtWork) this.unseen.tellNow(leftAtWork)
       if (reopened) this.publishFiles()
       else {
         this.seedFilesFromHistory(record(result.thread))
@@ -703,8 +719,10 @@ export class CodexObservation {
     const root = typeof p.threadId === 'string' ? this.rootOf(p.threadId) : undefined
     if (root !== undefined && root !== this.threadId) {
       const turnId = record(p.turn).id
-      if (method === 'turn/started' && p.threadId === root && typeof turnId === 'string')
-        this.leftRunning?.turns.started(root, turnId)
+      if (p.threadId === root && typeof turnId === 'string') {
+        if (method === 'turn/started') this.leftRunning?.turns.started(root, turnId)
+        if (method === 'turn/completed') this.endedWhileUnseen(root, turnId)
+      }
       if (method === 'thread/closed' && p.threadId === root) this.roots.delete(root)
       if (id !== undefined && method && asksTheOwner(method))
         this.unseen.asked(root, String(p.threadId), storedAskOf(askOf(id, p, method)))
@@ -927,7 +945,9 @@ export class CodexObservation {
   // CODEX§16
   private async tellTheTurnThatEndedUnwatched(threadId: string): Promise<void> {
     const left = this.leftRunning
-    const turnId = left?.turns.of(threadId)
+    const told = this.endedUnseen.get(threadId)
+    this.endedUnseen.delete(threadId)
+    const turnId = left?.turns.of(threadId) ?? told
     if (!left || !turnId) return
     const startedBeforeTheRead = this.turnsStarted
     const turns = await left.readTurns(threadId).catch(() => undefined)
@@ -942,10 +962,12 @@ export class CodexObservation {
       log.last(1)[0] ?? (found.status === 'failed' ? failedWithNoWords(found) : undefined)
     if (!turn) return
     const lastReply = log.lastReply(turn)
-    this.emit({ type: 'prompt' })
-    this.emit(
-      turn.cutShort === 'failed' ? { type: 'stop', failed: turn.error ?? '' } : { type: 'stop' }
-    )
+    if (turnId !== told) {
+      this.emit({ type: 'prompt' })
+      this.emit(
+        turn.cutShort === 'failed' ? { type: 'stop', failed: turn.error ?? '' } : { type: 'stop' }
+      )
+    }
     this.emit({
       type: 'turn-ended',
       turn: { ...turn, said: [...turn.said] },
@@ -1077,8 +1099,7 @@ export class CodexObservation {
           if (closed)
             for (const activity of this.activities.values())
               if (activity.owner === id) this.activities.delete(activity.id)
-          this.childRoots.delete(id)
-          this.childTurns.delete(id)
+          this.helperOver(id, root)
         } else {
           const state =
             status === 'running' || status === 'pendingInit'
@@ -1121,8 +1142,7 @@ export class CodexObservation {
         changed = true
       } else if (item.kind === 'completed' || item.kind === 'interrupted') {
         if (item.kind === 'completed') this.markBackgroundCommands(id)
-        this.childRoots.delete(id)
-        this.childTurns.delete(id)
+        this.helperOver(id, root)
         changed = this.activities.delete(key)
       }
     } else if (
@@ -1192,6 +1212,12 @@ export class CodexObservation {
       }
     }
     if (changed && root === this.threadId) this.publishActivity()
+  }
+
+  private helperOver(threadId: string, root: string): void {
+    this.childRoots.delete(threadId)
+    this.childTurns.delete(threadId)
+    this.unseen.helperOver(root, threadId)
   }
 
   private publishActivity(): void {

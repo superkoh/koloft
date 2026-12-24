@@ -12,8 +12,10 @@ export interface AskOfThread {
   ask: StoredAsk
 }
 
+const A_TURN_WHOSE_ID_WAS_NOT_SEEN = ''
+
 interface LeftWork {
-  itsTurnRuns: boolean
+  liveTurns: Set<string>
   toldOnceAnswered: UnseenTurnNews
   asks: Map<string | number, AskOfThread>
 }
@@ -24,20 +26,19 @@ export class UnseenTurns {
 
   constructor(private tell: (rootThreadId: string, news: UnseenTurnNews) => void) {}
 
-  leftBehind(root: string, asks: AskOfThread[]): void {
+  leftBehind(root: string, liveTurns: Iterable<string>, asks: AskOfThread[]): void {
     this.left.set(root, {
-      itsTurnRuns: true,
+      liveTurns: new Set(liveTurns),
       toldOnceAnswered: { turn: 'gone' },
       asks: new Map(asks.map((a) => [a.ask.id, a]))
     })
   }
 
-  started(root: string): void {
-    const asks = this.left.get(root)?.asks.values() ?? []
-    this.leftBehind(
-      root,
-      [...asks].filter((a) => a.threadId !== root)
-    )
+  started(root: string, turnId = A_TURN_WHOSE_ID_WAS_NOT_SEEN): void {
+    if (!this.left.has(root)) this.leftBehind(root, [], [])
+    const live = this.left.get(root)?.liveTurns
+    live?.delete(A_TURN_WHOSE_ID_WAS_NOT_SEEN)
+    live?.add(turnId)
     this.tellNow(root)
   }
 
@@ -46,7 +47,7 @@ export class UnseenTurns {
   }
 
   runs(root: string): boolean {
-    return !!this.left.get(root)?.itsTurnRuns
+    return !!this.left.get(root)?.liveTurns.size
   }
 
   now(): { threadId: string; asks: boolean }[] {
@@ -54,24 +55,23 @@ export class UnseenTurns {
   }
 
   asked(root: string, threadId: string, ask: StoredAsk): void {
-    const work = this.left.get(root) ?? {
-      itsTurnRuns: false,
-      toldOnceAnswered: { turn: 'gone' },
-      asks: new Map()
-    }
-    work.asks.set(ask.id, { threadId, ask })
-    this.left.set(root, work)
+    if (!this.left.has(root)) this.leftBehind(root, [], [])
+    this.left.get(root)?.asks.set(ask.id, { threadId, ask })
     this.tellNow(root)
   }
 
   ended(root: string, failed?: string): void {
     const work = this.left.get(root)
     if (!work) return
-    work.itsTurnRuns = false
+    work.liveTurns.clear()
     work.toldOnceAnswered = { turn: 'ended', failed }
     for (const [id, a] of work.asks) if (a.threadId === root) work.asks.delete(id)
     if (work.asks.size) return this.tellNow(root)
     this.over(root, work)
+  }
+
+  helperOver(root: string, threadId: string): void {
+    this.forgetAsks(root, (a) => a.threadId === threadId)
   }
 
   gone(root: string): void {
@@ -83,13 +83,16 @@ export class UnseenTurns {
   }
 
   receive(root: string, method: string | undefined, p: Record<string, unknown>): void {
-    if (method === 'turn/started' && p.threadId === root) return this.started(root)
+    const turn = record(p.turn)
+    const turnId = nonEmptyString(turn.id)
+    if (method === 'turn/started' && p.threadId === root) return this.started(root, turnId)
     if (method === 'thread/closed' && p.threadId === root) return this.gone(root)
     if (method === 'serverRequest/resolved')
       return this.forgetAsks(root, (a) => a.ask.id === p.requestId)
     if (method !== 'turn/completed') return
-    if (p.threadId !== root) return this.forgetAsks(root, (a) => a.threadId === p.threadId)
-    const turn = record(p.turn)
+    if (p.threadId !== root) return this.helperOver(root, String(p.threadId))
+    const live = this.left.get(root)?.liveTurns
+    if (turnId && live?.delete(turnId) && live.size) return
     if (turn.status === 'interrupted') return this.gone(root)
     this.ended(
       root,
@@ -105,7 +108,7 @@ export class UnseenTurns {
     const before = work.asks.size
     for (const [id, a] of work.asks) if (answered(a)) work.asks.delete(id)
     if (work.asks.size === before) return
-    if (work.itsTurnRuns || work.asks.size) this.tellNow(root)
+    if (work.liveTurns.size || work.asks.size) this.tellNow(root)
     else this.over(root, work)
   }
 

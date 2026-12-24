@@ -482,6 +482,7 @@ interface CodexTabFacts {
 }
 
 const SWITCH_LOOK_MS = 100
+const A_SWITCH_KOLOFT_LEFT_IN_THE_BOX = /^\/resume [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const REFUSED_DURING_A_TURN = /'\/resume' is disabled while a task is in progress/
 const SWITCH_ENDS_WITHIN_MS = 15_000
 const ASKS_FIRST = 'is asking you something. Answer it first.'
@@ -733,6 +734,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // CODEX§21
+  protected mayStillAsk(run: CodexRun, key: string): boolean {
+    return run.observer.hasAHelperAtWork(this.nativeId(key))
+  }
+
   protected runHolding(key: string): CodexRun | undefined {
     const threadId = this.nativeId(key)
     return [...this.runs.values()].find(
@@ -758,14 +763,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const draft = codexComposerDraft(lines)
     if (draft === undefined || codexShowsAPanel(lines))
       throw notNow('shows a menu. Close that menu first.')
-    if (draft) throw notNow('has words you have not sent. Send or delete them first.')
+    if (draft && !A_SWITCH_KOLOFT_LEFT_IN_THE_BOX.test(draft))
+      throw notNow('has words you have not sent. Send or delete them first.')
 
     const command = `/resume ${this.nativeId(key)}`
     const refusalsOn = (screen: string[]): number =>
       screen.filter((line) => REFUSED_DURING_A_TURN.test(line)).length
     const refusalsBefore = refusalsOn(lines)
     const until = Date.now() + SWITCH_ENDS_WITHIN_MS
-    let entered = await this.deps.pty.type(run.tabId, [command, ENTER], canBeTyped)
+    const keys = [...(draft ? [EMPTY_THE_BOX] : []), command, ENTER]
+    let entered = await this.deps.pty.type(run.tabId, keys, canBeTyped)
     while (entered && canBeTyped()) {
       if (run.info?.sessionId === key) return
       const now = (await this.deps.screenLines(run.tabId)) ?? []

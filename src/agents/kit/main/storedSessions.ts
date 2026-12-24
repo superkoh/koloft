@@ -1108,7 +1108,8 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         const stillShown = [...this.runs.values()].some(
           (r) => r !== run && r.info?.sessionId === old
         )
-        if (!stillShown && !this.worksUnseenInATab(old)) this.removeMember(old)
+        if (!stillShown && !this.worksUnseenInATab(old) && !this.mayStillAsk(run, old))
+          this.removeMember(old)
       }
     } catch (e) {
       this.deps.error(String(e))
@@ -1161,6 +1162,9 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return this.trackLaunch(req.sessionId, () => this.resumeRun(req))
   }
 
+  protected mayStillAsk(_run: R, _key: string): boolean {
+    return false
+  }
   protected runHolding(_key: string): R | undefined {
     return undefined
   }

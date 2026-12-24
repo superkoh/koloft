@@ -3930,6 +3930,7 @@ describe('a Codex conversation the tab moved away from with /new', () => {
   const ENTER = '\r'
   const EMPTY_THE_BOX = '\x05\x15'
   const RESUME_IT = `/resume ${A}`
+  const CHILD = '33333333-3333-4333-8333-333333333333'
   const REFUSAL = "■ '/resume' is disabled while a task is in progress."
   let typed: string[]
   let box: string
@@ -4046,6 +4047,34 @@ describe('a Codex conversation the tab moved away from with /new', () => {
     }
   )
 
+  // CODEX§4
+  it.each([
+    ['keeps its row while a sub-agent of it still works, so what that asks later has a row', true],
+    ['loses its row when its sub-agent is done too', false]
+  ])('whose own turn is over %s', async (_what, helperWorks) => {
+    await aTabOn()
+    turnStarts()
+    server('item/completed', {
+      item: {
+        type: 'collabAgentToolCall',
+        id: 'spawn',
+        tool: 'spawnAgent',
+        status: 'completed',
+        senderThreadId: A,
+        receiverThreadIds: [CHILD],
+        agentsStates: { [CHILD]: { status: helperWorks ? 'running' : 'completed' } }
+      }
+    })
+    server('turn/completed', { turn: { id: `turn of ${A}`, status: 'completed' } })
+    bind(0, B, repo, 2)
+    expect(sessions.members().has(codexSessionKey(A))).toBe(helperWorks)
+    if (!helperWorks) return
+    server('item/commandExecution/requestApproval', { threadId: CHILD, command: 'ls' }, 7)
+    expect(sessions.list()[0].unseen).toEqual([
+      expect.objectContaining({ sessionId: codexSessionKey(A), status: 'approval' })
+    ])
+  })
+
   it('keeps its git worktree taken while it works there, also when the tab shows a conversation of another folder, and yet its own resume plan goes straight back, with no question about who works there', async () => {
     const worktree = path.join(repo, '.claude', 'worktrees', 'w1')
     fs.mkdirSync(worktree, { recursive: true })
@@ -4106,6 +4135,11 @@ describe('a Codex conversation the tab moved away from with /new', () => {
       'holds an unsent start of the very command Koloft would type',
       () => (box = '/re'),
       /words you have not sent/
+    ],
+    [
+      'holds that very command with words of the owner after it',
+      () => (box = `${RESUME_IT} and then`),
+      /words you have not sent/
     ]
   ])('types nothing and says why while the tab %s', async (_what, happens, why) => {
     await aTabOn()
@@ -4117,8 +4151,8 @@ describe('a Codex conversation the tab moved away from with /new', () => {
     expect(typed).toEqual([])
   })
 
-  it('does not get Enter pressed for it once the tab asks the owner something after its command was typed, as Enter would answer that', async () => {
-    await aTabOn()
+  it('does not get Enter pressed for it once the tab asks the owner something after its command was typed, as Enter would answer that; once that is answered, the next resume empties the box of the command and switches', async () => {
+    const tabId = await aTabOn()
     turnStarts()
     bind(0, B, repo, 2)
     turnStarts(B)
@@ -4129,6 +4163,12 @@ describe('a Codex conversation the tab moved away from with /new', () => {
       message: expect.stringMatching(/is asking you something/)
     })
     expect(typed).toEqual([RESUME_IT])
+
+    transports[0].options.onFrame('client', { id: 8, result: { decision: 'accept' } })
+    typed = []
+    codexTakesTheCommand()
+    expect(await resumeIt()).toMatchObject({ ok: true, id: tabId })
+    expect(typed).toEqual([EMPTY_THE_BOX, RESUME_IT, ENTER])
   })
 
   it('has its command taken out of the box again when Codex refuses it, and the resume says the tab is busy', async () => {
