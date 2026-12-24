@@ -26,7 +26,7 @@ import { localGitOut, localHost } from '../../src/main/host/localHost'
 import { GithubRepos } from '../../src/main/githubRepos'
 import { removeTree } from '../../src/plugins/sessions/main/sessionClose'
 import { preparedKeyOf, removingTheWorktree } from '../../src/main/worktreesBeingPrepared'
-import { dirExistsSync, gitProbes } from '../../src/main/resumePlan'
+import { dirExistsSync, gitProbes, rebuildRefused } from '../../src/main/resumePlan'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
 import { LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH } from '../../src/agents/claude/main/claudeSessionRegistry'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
@@ -637,9 +637,17 @@ const BOUND_RESUMES: { how: HowResumed }[] = [
   { how: IN_USE_AND_RESUMED_THERE }
 ]
 
-const WHAT_STOPS_IT: { why: string; stop(tree: string): () => void }[] = [
+const SAID_WHEN: Record<string, string> = {
+  'git stops once it registered it': "Preparing worktree (checking out 'worktree-foo')",
+  'git stops with some files back': 'The files missing from the worktree could not be put back',
+  'git and its script are killed': 'No answer came back while the worktree was being made'
+}
+
+const WHAT_STOPS_IT: { why: string; says(): string; stop(tree: string): () => void }[] = [
   {
     why: 'its branch is checked out elsewhere',
+    says: () =>
+      `fatal: 'worktree-foo' is already used by worktree at '${fs.realpathSync(directory)}/elsewhere'`,
     stop: () => {
       const elsewhere = path.join(directory, 'elsewhere')
       git('worktree', 'add', '-q', elsewhere, 'worktree-foo')
@@ -648,6 +656,7 @@ const WHAT_STOPS_IT: { why: string; stop(tree: string): () => void }[] = [
   },
   {
     why: 'a file is where a folder goes',
+    says: () => "fatal: cannot create directory at 'folder': File exists",
     stop: (tree) => {
       const inTheWay = path.join(tree, 'folder')
       fs.writeFileSync(inTheWay, 'a file of the session\n')
@@ -659,6 +668,7 @@ const WHAT_STOPS_IT: { why: string; stop(tree: string): () => void }[] = [
   },
   ...STOPS_OF_A_REFILL.map((moment) => ({
     why: moment.why,
+    says: () => SAID_WHEN[moment.why],
     stop: (tree: string) => {
       const stopped = gitStoppedDuringARefill(directory, repo, tree, moment)
       return () => {
@@ -672,7 +682,12 @@ const WHAT_STOPS_IT: { why: string; stop(tree: string): () => void }[] = [
 function rebuiltOrNot(rebuilding: Promise<unknown>): Promise<unknown> {
   return rebuilding.then(
     () => ({ ok: true }),
-    (error: Error) => ({ ok: false, code: 'rebuild-failed', message: error.message })
+    (error: Error) => ({
+      ok: false,
+      code: 'rebuild-failed',
+      message: error.message,
+      reason: rebuildRefused(error).reason
+    })
   )
 }
 
@@ -764,12 +779,16 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
       shape: HALF_MADE_SHAPES[Math.floor(i / 2) % 2]
     }))
   )(
-    '$shape, is not made whole by $how when $why: the owner is told it could not be rebuilt, nothing in the folder is lost and nothing is left beside it, and once that is over the next resume finishes it',
-    async ({ how, stop, shape }) => {
+    '$shape, is not made whole by $how when $why: the owner is told it could not be rebuilt and what the step that failed said, nothing in the folder is lost and nothing is left beside it, and once that is over the next resume finishes it',
+    async ({ how, says, stop, shape }) => {
       const { s, tree, half, resume } = await halfMadeFoo(shape, how)
       const over = stop(tree)
 
-      expect(await resume()).toMatchObject({ ok: false, code: 'rebuild-failed' })
+      expect(await resume()).toMatchObject({
+        ok: false,
+        code: 'rebuild-failed',
+        reason: says()
+      })
       expect(s.launched).toEqual([])
       over()
       half.expectStillHalfMade()

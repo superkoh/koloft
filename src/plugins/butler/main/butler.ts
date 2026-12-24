@@ -57,6 +57,7 @@ export interface ButlerDeps {
   liveTabFor(backend: BackendId, key: string): string | undefined
   runningElsewhere(backend: BackendId, key: string): Promise<boolean>
   transcriptExists(backend: BackendId, key: string): Promise<boolean>
+  keepsOldPermission(key: string): boolean
   start(launch: ButlerLaunch): Promise<string | null>
   resume(launch: ButlerLaunch & { key: string }): Promise<string | null>
   kill(tabId: string): void
@@ -247,28 +248,31 @@ export class Butler {
     }
     const last = this.session.lastSessionKey
     const sameAgent = last !== undefined && identityOf(last)?.backendId === launch.backend
+    const live = sameAgent ? this.d.liveTabFor(launch.backend, last) : undefined
+    if (live && last && this.d.tabAlive(live)) {
+      this.takeOver(live, last)
+      return { ok: true, tabId: live }
+    }
     // CC§3 CODEX§11
     const carried = this.session.carried
     const keepsWhatItNoLongerNames =
       sameAgent && ((!!carried?.model && !launch.model) || (!!carried?.effort && !launch.effort))
-    const key = keepsWhatItNoLongerNames ? undefined : last
+    const keepsOldPermission = sameAgent && this.d.keepsOldPermission(last)
+    const key = keepsWhatItNoLongerNames || keepsOldPermission ? undefined : last
     const resumable = key !== undefined && sameAgent
     const says = keepsWhatItNoLongerNames
       ? `${launch.title} goes back to ${BACKEND_LABEL[launch.backend]}’s own model or thinking, so it starts a new conversation.`
-      : last !== undefined && !resumable
-        ? `${launch.title} now runs on ${BACKEND_LABEL[launch.backend]}, so it starts a new conversation.`
-        : choice.because
+      : keepsOldPermission
+        ? `${launch.title}’s old conversation on ${BACKEND_LABEL[launch.backend]} would not follow the changed Skip permission prompts setting, so it starts a new conversation.`
+        : last !== undefined && !resumable
+          ? `${launch.title} now runs on ${BACKEND_LABEL[launch.backend]}, so it starts a new conversation.`
+          : choice.because
     if (says) this.d.toast(says)
     let tabId: string | null
     let started = false
     const launchedWith = this.knownNow()
     try {
       if (resumable) {
-        const live = this.d.liveTabFor(launch.backend, key)
-        if (live) {
-          this.takeOver(live, key)
-          return { ok: true, tabId: live }
-        }
         if (await this.d.runningElsewhere(launch.backend, key))
           return refusal(`${launch.title} is already running in another ${launch.backend} process.`)
       }

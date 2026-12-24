@@ -9,6 +9,7 @@ import type {
   CreateTabResult,
   DocVerdict,
   HostId,
+  LaunchPermission,
   ResumePlan,
   SessionInfo,
   SessionResumeRequest,
@@ -25,7 +26,7 @@ import {
 } from './worktreeRecords'
 import { identityOf, notLoadedLine, sourceOf, SESSION_BACKENDS } from '@shared/sessionBackend'
 import { hostOf } from '@shared/remoteKey'
-import { firstFreeName } from '@shared/worktreeName'
+import { firstFreeName, isValidWorktreeName } from '@shared/worktreeName'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import type { TabEnded } from '../moment'
 import type { TranscriptPlaces } from '../transcriptPlaces'
@@ -115,6 +116,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   turns(key: string, n: number): Promise<Turn[]>
   turnsInOrder(key: string, n: number): Promise<TurnInOrder[]>
   transcriptPlaces(key: string): TranscriptPlaces | undefined
+  permissionAResumeKeeps(key: string): LaunchPermission | undefined
   permissionClass(tabId: string): ModeClass
   ownerWordsItQuotes(tabId: string | undefined): QuotedOwnerWords | null
   accountItPicked(tabId: string): Pick<AccountMeta, 'name' | 'kind'> | undefined
@@ -156,7 +158,7 @@ export type LeftTheMachine = 'gone' | 'alive' | 'unreachable'
 const MACHINE_LOOKED_AT_AGAIN_EVERY_MS = 500
 
 export interface SessionLifecycle {
-  prompted(tabId: string): void
+  prompted(tabId: string, beganBeforeThisRun: boolean): void
   didSomething(tabId: string): void
   bound(tabId: string, key: string, idleCompaction: boolean, startedOver: boolean): void
   exited(tabId: string, subject: AttentionSubject): void
@@ -186,6 +188,8 @@ export class SessionBackends {
   turnedOff: (backend: BackendId) => string | null = () => null
   worktreeRootOf: (workspace: string) => Promise<string> = async (workspace) => workspace
   worktreeNameTakenAt: (root: string, name: string) => Promise<boolean> = async () => false
+  reopenLeftWorktree: (root: string, name: string) => Promise<string | undefined> = async () =>
+    undefined
   private worktreesStarting = new Set<{ root: string; name: string; tabId?: string }>()
   readonly rows: RowsOfEveryAgent = rowsOfEveryAgent(() =>
     this.builtInListOrder().map((backend) => ({ id: backend.id, rows: backend }))
@@ -225,7 +229,7 @@ export class SessionBackends {
       case 'prompt-before-bind':
         return this.lifecycle.promptBeforeBind(tabId, event.shown)
       case 'prompt':
-        this.lifecycle.prompted(tabId)
+        this.lifecycle.prompted(tabId, !!event.beganBeforeThisRun)
         break
       case 'did':
         if (event.what !== undefined) this.lifecycle.didSomething(tabId)
@@ -388,6 +392,10 @@ export class SessionBackends {
 
   turnsInOrder(key: string, n: number): Promise<TurnInOrder[]> {
     return this.ownerOfSession(key)?.turnsInOrder(key, n) ?? Promise.resolve([])
+  }
+
+  permissionAResumeKeeps(key: string): LaunchPermission | undefined {
+    return this.ownerOfSession(key)?.permissionAResumeKeeps(key)
   }
 
   transcriptPlaces(key: string): TranscriptPlaces | undefined {
@@ -636,7 +644,16 @@ export class SessionBackends {
     const starting: { root: string; name: string; tabId?: string } = { root, name }
     this.worktreesStarting.add(starting)
     try {
-      const made = await backend.create({ ...options, worktree: name })
+      const typedByThePerson = !options.anyFreeWorktreeName && !options.scheduled
+      const reopened =
+        typedByThePerson && isValidWorktreeName(name)
+          ? await this.reopenLeftWorktree(root, name)
+          : undefined
+      const made = await backend.create(
+        reopened
+          ? { ...options, cwd: reopened, worktree: undefined, trustFolder: true }
+          : { ...options, worktree: name }
+      )
       if (made.ok) starting.tabId = made.id
       return made.ok && name !== wished ? { ...made, worktree: name } : made
     } finally {

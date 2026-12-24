@@ -22,7 +22,8 @@ import { portOffset } from '@shared/worktreeName'
 import { costUsdOf, type TokenCounts } from '@shared/pricing'
 import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
 import { resolvePricing } from '@core/agent/prices'
-import { resolveCliRuntime, type CliRuntime, type CliSpec } from '../../../main/cliRuntime'
+import { minorLineOf, resolveCliRuntime, type CliSpec } from '../../../main/cliRuntime'
+import type { AgentCli } from '@agents/kit/main/ownCopy'
 import { AGY_UPDATE_TIMEOUT_MS, MIN_AGY_VERSION, TESTED_AGY_LINE } from './agyMinimum'
 import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
 import type { KoloftSessions, ToolShim } from '../../../main/agentServices'
@@ -905,17 +906,21 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private logsTakenUpThisRun = new Set<string>()
   private ticking?: ReturnType<typeof setInterval>
   private unreadable = new Set<string>()
+  private updateTried = false
   // AGY§3
-  protected readonly cli = {
+  protected readonly cli: AgentCli = {
     product: 'Antigravity CLI',
     minVersion: MIN_AGY_VERSION,
     howToUpdate: 'Run "agy update"',
+    updatingNow: 'Updating it now…',
     find: () => resolveCliRuntime(AGY),
-    update: async (runtime: CliRuntime): Promise<void> => {
-      await exec(runtime.binary, ['update'], {
-        env: runtime.env,
-        timeout: AGY_UPDATE_TIMEOUT_MS
-      }).catch(() => undefined)
+    updateIsDue: () => !this.updateTried,
+    runsAnotherThanWanted: () => false,
+    isNewerThanTested: (version) => isNewer(minorLineOf(version), TESTED_AGY_LINE),
+    update: async ({ binary, env }) => {
+      this.updateTried = true
+      await exec(binary, ['update'], { env, timeout: AGY_UPDATE_TIMEOUT_MS }).catch(() => undefined)
+      return true
     }
   }
 
@@ -1075,6 +1080,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     this.rememberListedTitles(startedAt, host)
     this.changed()
     return true
+  }
+
+  // AGY§26
+  permissionAResumeKeeps(): undefined {
+    return undefined
   }
 
   async transcriptExists(key: string): Promise<boolean> {

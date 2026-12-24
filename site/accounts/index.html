@@ -133,9 +133,14 @@
           <code class="nowrap">-a never -s danger-full-access</code>: it never asks for permission
           (Codex's own trust question for a folder it has not seen still comes first), and it runs
           outside Codex's sandbox (the box Codex runs commands in), so it may write anywhere and use
-          the network. With the switch off, a Codex session follows Codex's own approval settings. A
-          Codex session you resume keeps what it started with. A permission setting given to one
-          launch (a scheduled job's, say) still wins.
+          the network.
+        </p>
+        <p>
+          With the switch off, a Codex session follows Codex's own approval settings. For a remote
+          folder, see
+          <a href="../remote/#codex-permissions">the remote page</a>. A Codex session you resume
+          keeps what it started with. A permission setting given to one launch (a scheduled job's,
+          say) still wins.
         </p>
 
         <h2>Claude</h2>
@@ -682,11 +687,17 @@
           one-time code, is locked like your other tokens; an account you signed in to in your
           browser is kept in the macOS Keychain. An account for another machine stays on that
           machine (see
-          <a href="#machine-accounts">On another machine</a>). Its row says how many folders use it;
-          their names show when you click Remove. <code>Make default</code> makes it the first
-          choice when a folder on that host picks one; <code>Remove</code> takes it off this Mac,
-          and its folders go back to your own setup. When the server turns its token down, the row
-          says <code>NEEDS SIGN-IN AGAIN</code>.
+          <a href="#machine-accounts">On another machine</a>).
+        </p>
+        <p>
+          An account's row says how many folders use it; their names show when you click Remove.
+          <code>Make default</code> makes it the first choice when a folder on that host picks one;
+          <code>Remove</code> takes it off this Mac, and its folders go back to your own setup. When
+          the server turns its token down, the row says <code>NEEDS SIGN-IN AGAIN</code> and has a
+          <code>Sign in again</code> button. For an account on this Mac, a card such as
+          <code>GitHub account expired: bob</code> also comes into your
+          <a href="../sessions/#inbox">Inbox</a>. If you sign in again as someone else, Koloft says
+          so and changes nothing.
         </p>
         <h3>Picking one per folder</h3>
         <p>
@@ -710,6 +721,12 @@
             <code>The repository address names bob — use bob?</code> with a Use bob button, or
             <code>This repository was used with alice, who is not in Koloft yet. Add alice?</code>
             with an Add alice button. Click Not now and it does not ask again
+          </li>
+          <li>
+            when you pick a GitHub account and Koloft sees that the repository's organization blocks
+            it, the panel names the organization and says what to do. Either the organization has
+            not approved GitHub CLI (<code>gh</code>, GitHub's command-line tool), or it asks for
+            its single sign-on (its own sign-in page)
           </li>
           <li>
             <code>gh auth login</code> in a session in a picked GitHub folder says to manage the
@@ -772,9 +789,14 @@
             >
           </li>
           <li>
-            Koloft does not check on a machine whether an account can push to the folder's
-            repository, so it picks or suggests one from the folder's address and git setup alone,
-            and never warns that an organization blocks the push
+            Koloft asks the git server from the machine itself whether an account can push and
+            whether its sign-in still works. That needs <code>curl</code> or GNU
+            <code>wget</code> there. When it cannot ask, it picks or suggests an account from the
+            folder's address and git setup alone
+          </li>
+          <li>
+            an account there that must be signed in again says so in its row, with no card in the
+            Inbox
           </li>
           <li>
             if Koloft cannot reach the machine when you click <code>Remove</code>, the account stays

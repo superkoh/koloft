@@ -1,4 +1,5 @@
 import { A_QUIT_ENDS_EVERYTHING, type WhatAQuitEndsToo } from '@core/agent/sessionBackends'
+import fs from 'fs'
 import path from 'path'
 import { modelOnTheAccount } from './homeAccountPicker'
 import type {
@@ -45,10 +46,12 @@ import {
   occupantName,
   rebuildsTheWorktree,
   MachineOutOfReach,
+  rebuildRefused,
   ResumeRefused,
   THE_SESSION_FOLDER_IS_MISSING
 } from '../../../main/resumePlan'
 import type { CliRuntime } from '../../../main/cliRuntime'
+import { atLeastTheMinimum, type AgentCli } from './ownCopy'
 import { ownerPartsOver, ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
 import { forgetAgentsInLoginShell } from '../../../main/loginShell'
 import type { LaunchedSession } from '../../../main/accountPicker'
@@ -71,6 +74,16 @@ const NEW_SESSION_LIST_LAG_MS = 30_000
 
 const binaryGone = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+
+async function programFileAt(binary: string): Promise<string | undefined> {
+  try {
+    const file = await fs.promises.realpath(binary)
+    const { ino, mtimeMs } = await fs.promises.stat(file)
+    return `${file} ${ino} ${mtimeMs}`
+  } catch {
+    return undefined
+  }
+}
 
 export const hostOfKey = (key: string): string | undefined => {
   const sourceId = identityOf(key)?.sourceId
@@ -109,6 +122,7 @@ export interface StoredRun {
   resumeKey?: string
   permission: LaunchPermission
   bypassing: boolean
+  conductor?: boolean
   launchName?: string
   filesEvent?: FilesChanged
   realFiles?: RealFiles
@@ -187,6 +201,8 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   private places = new Map<string, Place>()
   private probed?: { at: number; reply: BackendAvailability }
   private probing?: Promise<BackendAvailability>
+  private probedBefore = false
+  private programProbed?: Promise<string | undefined>
   protected binary?: string
   protected binaryVersion?: string
   protected processEnv?: NodeJS.ProcessEnv
@@ -240,33 +256,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     })
   }
 
-  protected abstract readonly cli: {
-    product: string
-    minVersion: string
-    howToUpdate: string
-    find(): Promise<CliRuntime>
-    update(runtime: CliRuntime): Promise<void>
-  }
-  private updateTried = false
-
-  private async resolveRuntime(): Promise<CliRuntime> {
-    const { product, minVersion, howToUpdate } = this.cli
-    let runtime = await this.cli.find()
-    if (!isNewer(minVersion, runtime.version)) return runtime
-    const updating = !this.updateTried
-    if (updating) {
-      this.updateTried = true
-      this.deps.error(
-        `${product} ${runtime.version} is older than ${minVersion}, the oldest this Koloft supports. Updating it now…`
-      )
-      await this.cli.update(runtime)
-      runtime = await this.cli.find()
-      if (!isNewer(minVersion, runtime.version)) return runtime
-    }
-    const stillOld = `Koloft needs ${product} ${minVersion} or newer, and this Mac has ${runtime.version}. ${howToUpdate}, then try again.`
-    if (updating) this.deps.error(stillOld)
-    throw new Error(stillOld)
-  }
+  protected abstract readonly cli: AgentCli
 
   protected abstract listHistory(): Promise<HistoryListing<H>>
   protected abstract startRun(ctx: StartContext, prepared: P): Promise<R>
@@ -305,13 +295,25 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return `This ${this.label} session is archived.`
   }
 
-  private async probe(): Promise<BackendAvailability> {
+  private runFromNowOn({
+    binary,
+    env,
+    version,
+    verified,
+    isKoloftsCopy
+  }: CliRuntime): BackendAvailability {
+    this.binary = binary
+    this.programProbed = programFileAt(binary)
+    this.binaryVersion = version
+    this.processEnv = this.withShippedTools(env)
+    return { id: this.id, available: true, version, verified, isKoloftsCopy }
+  }
+
+  private async probe(forATab: boolean): Promise<BackendAvailability> {
+    const mayUpdate = forATab || !this.probedBefore
+    this.probedBefore = true
     try {
-      const runtime = await this.resolveRuntime()
-      this.binary = runtime.binary
-      this.binaryVersion = runtime.version
-      this.processEnv = this.withShippedTools(runtime.env)
-      return { id: this.id, available: true, version: runtime.version, verified: runtime.verified }
+      return this.runFromNowOn(await atLeastTheMinimum(this.cli, mayUpdate, this.deps.error))
     } catch (error) {
       this.binary = undefined
       this.binaryVersion = undefined
@@ -336,6 +338,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   get defaultEnv(): NodeJS.ProcessEnv | undefined {
     return this.processEnv
   }
+  abstract permissionAResumeKeeps(key: string): LaunchPermission | undefined
   abstract transcriptExists(key: string): Promise<boolean>
   abstract readTurns(key: string, n: number): Promise<Turn[]>
   abstract readTurnsInOrder(key: string, n: number): Promise<TurnInOrder[]>
@@ -372,7 +375,22 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.emitTimer = setTimeout(() => this.changed(), wait)
   }
 
-  async availability(opts: { force?: boolean } = {}): Promise<BackendAvailability> {
+  // ADR-0066
+  async availabilityForATab(): Promise<BackendAvailability> {
+    const { binary, probed } = this
+    const programChanged = !!binary && (await programFileAt(binary)) !== (await this.programProbed)
+    if (programChanged) this.forgetAvailability()
+    const joinsALookThatWasNotForATab = !!this.probing
+    const force = !!probed && !probed.reply.available
+    const reply = await this.availability({ force, forATab: true })
+    return reply.available || !joinsALookThatWasNotForATab
+      ? reply
+      : this.availability({ force: true, forATab: true })
+  }
+
+  async availability(
+    opts: { force?: boolean; forATab?: boolean } = {}
+  ): Promise<BackendAvailability> {
     const probed = this.probed
     if (
       !opts.force &&
@@ -380,13 +398,30 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       (probed.reply.available || Date.now() - probed.at < AVAILABILITY_FAILURE_MS)
     )
       return probed.reply
-    this.probing ??= this.probe()
+    this.probing ??= this.probe(!!opts.forATab)
       .then((reply) => {
         this.probed = { at: Date.now(), reply }
         return reply
       })
       .finally(() => (this.probing = undefined))
     return this.probing
+  }
+
+  // ADR-0066
+  private async updateBehindThisTab(): Promise<void> {
+    const due = (): boolean =>
+      this.cli.runsAnotherThanWanted(this.binaryVersion) && this.cli.updateIsDue()
+    if (!due()) return
+    const look = (): Promise<CliRuntime | undefined> => this.cli.find().catch(() => undefined)
+    let there = await look()
+    if (!there || !due()) return
+    if (this.cli.runsAnotherThanWanted(there.version)) {
+      if (!(await this.cli.update(there))) return
+      there = await look()
+    }
+    await this.probing
+    if (there && !isNewer(this.cli.minVersion, there.version))
+      this.probed = { at: Date.now(), reply: this.runFromNowOn(there) }
   }
 
   forgetAvailability(): void {
@@ -405,11 +440,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     if (binaryGone(error)) this.forgetProbe()
   }
 
-  private warnUntestedVersion(available: BackendAvailability): void {
-    if (available.verified !== false || !available.version) return
-    if (this.warnedVersion === available.version) return
-    this.warnedVersion = available.version
-    this.deps.error(this.untestedNotice(available.version))
+  private warnUntestedVersion(version: string | undefined): void {
+    if (!version || this.warnedVersion === version) return
+    this.warnedVersion = version
+    this.deps.error(this.untestedNotice(version))
   }
 
   leftSomeRunningWithNoTab(): boolean {
@@ -928,7 +962,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     resource?: WorktreeResource
   ): Promise<{ id: string; cwd: string }> {
     await this.waitForPrevious(opts.resumeSessionId)
-    const available = await this.availability()
+    const available = await this.availabilityForATab()
     this.assertStarting()
     if (!available.available && runsItsProgramOnThisMac(this.id, hostOf(opts.cwd ?? '')))
       throw new Error(available.reason)
@@ -939,6 +973,9 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     if (opts.resumeSessionId && this.aliveTabFor(opts.resumeSessionId))
       throw new Error(`This ${this.label} session is already open.`)
     const prepared = this.prepare(opts)
+    const version = this.binaryVersion
+    const untested = version && this.cli.isNewerThanTested(version) ? version : undefined
+    void this.updateBehindThisTab()
     const starting = { tabId: '', account: this.launchAccount(prepared) }
     if (starting.account && opts.modelOnAccounts)
       opts = {
@@ -982,7 +1019,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       this.starting.delete(starting)
     }
     this.changed()
-    this.warnUntestedVersion(available)
+    this.warnUntestedVersion(untested)
     return { id: run.tabId, cwd }
   }
 
@@ -1090,6 +1127,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     }
     const m = this.store.getMember(key),
       now = Date.now()
+    const permission = (change === 'switch' && this.permissionAResumeKeeps(key)) || run.permission
     if (old && old !== key) this.lastRunAt.set(old, now)
     try {
       this.store.upsertMember({
@@ -1106,7 +1144,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         createdAt: m?.createdAt ?? (entry.createdAt ? entry.createdAt * 1000 : now),
         updatedAt: now,
         worktreeResourceId: run.resource?.id,
-        ...(run.permission !== 'default' ? { permission: run.permission } : {})
+        ...(permission !== 'default' ? { permission } : {})
       })
       if (change === 'replace' && old && old !== key) {
         this.deps.replaced(old, key)
@@ -1209,7 +1247,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         resource = await (
           resource ? this.worktrees.rebuild(resource.id) : this.worktrees.recover(cwd)
         ).catch((error) => {
-          throw error instanceof MachineOutOfReach ? error : new ResumeRefused('rebuild-failed')
+          throw error instanceof MachineOutOfReach ? error : rebuildRefused(error)
         })
         cwd = resource.worktreePath
       } else if (req.mode === 'renamed') {
@@ -1266,7 +1304,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
           })
         this.runs.delete(tabId)
         if (run.info) this.lastRunAt.set(run.info.sessionId, Date.now())
-        if (nativeExit && run.info && !this.aliveTabFor(run.info.sessionId)) {
+        if (nativeExit && run.info && !run.conductor && !this.aliveTabFor(run.info.sessionId)) {
           try {
             this.removeMember(run.info.sessionId)
           } catch (error) {

@@ -41,3 +41,28 @@ describe('the dialog for resuming a session whose worktree another session is us
     expect(document.activeElement?.textContent).toBe('Cancel')
   })
 })
+
+describe('the dialog for a worktree that could not be rebuilt', () => {
+  function rowsShown(reason?: string): (string | null)[][] {
+    useStore.getState().setResumeDialog({
+      kind: 'escape',
+      target: { id: 'sid-1', backendId: 'claude', title: 'Refactor' },
+      worktreeName: 'links',
+      cwd: '/repo',
+      reason
+    })
+    const { container } = render(<ResumeDialog />)
+    return [...container.ownerDocument.querySelectorAll('.ev-meta .ev-row')].map((row) =>
+      [...row.children].map((cell) => cell.textContent)
+    )
+  }
+
+  it('says why in one row labelled "reason"', () => {
+    expect(rowsShown('fatal: no room')).toEqual([['reason', 'fatal: no room']])
+  })
+
+  it('has no such row when there is no reason to give', () => {
+    expect(rowsShown()).toEqual([])
+    expect(screen.getByText('Could not rebuild the worktree')).toBeTruthy()
+  })
+})
