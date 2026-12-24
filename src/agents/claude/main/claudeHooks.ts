@@ -204,7 +204,7 @@ case "$event" in
       *) key="\\"name\\":\\"$to\\"" ;;
     esac
     target="$(session_taking_messages "$key")"
-    [ -n "$target" ] && printf '{"tabId":"%s","event":"${SENT_TO_A_SESSION_EVENT}","sessionId":"%s","tmux":"%s","${TO_SESSION_FIELD}":"%s","fromSocket":"%s","at":%s}\\n' "$tab" "$(session_id)" "$tm" "$target" "$CLAUDE_CODE_MESSAGING_SOCKET" "$(date +%s)" >> "$log"
+    printf '{"tabId":"%s","event":"${SENT_TO_A_SESSION_EVENT}","sessionId":"%s","tmux":"%s","${TO_SESSION_FIELD}":"%s","fromSocket":"%s","at":%s}\\n' "$tab" "$(session_id)" "$tm" "$target" "$CLAUDE_CODE_MESSAGING_SOCKET" "$(date +%s)" >> "$log"
     ;;
   shell-before) ${shellCall('tool_use_id')}; shell_before "$where" "$key" ;;
   shell-after)

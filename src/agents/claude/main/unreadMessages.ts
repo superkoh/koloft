@@ -68,7 +68,7 @@ export function whatWaits(lines: string[], itsClaudeTookOverAt: number): WhatWai
     } else if (obj.reason === 'absorbed_mid_turn') {
       read(content)
     } else if (operation === 'enqueue' && beforeItTookOver) {
-      if (waiting.has(content)) aNewConversationWaits = false
+      if ('id' in message && waiting.has(content)) aNewConversationWaits = false
       waiting.set(content, message)
     } else waiting.delete(content)
   }
@@ -180,7 +180,7 @@ export class MessagesThatWaited {
       const waited = await d.unread(tabId, sessionId, since)
       unread = waited.flatMap((m) => ('id' in m && !this.toldAsLost.has(m.content) ? [m] : []))
       const sentByClaude = waited.flatMap((m) => ('id' in m ? [] : [m]))
-      if (sentByClaude.length) await d.neverRead(tabId, sessionId, sentByClaude)
+      if (sentByClaude.length && stillThere()) await d.neverRead(tabId, sessionId, sentByClaude)
       if (!unread.length) return
       const write = await d.socketOf(tabId)
       handing.toTheClaudeThatTookOverAt = since

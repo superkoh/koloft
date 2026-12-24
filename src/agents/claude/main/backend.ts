@@ -443,7 +443,10 @@ export class ClaudeBackend implements SessionBackend {
     this.neverRead = new NeverReadMessages({
       file: () => path.join(d.userData(), 'claude-sends.json'),
       openTabOf: (sessionId) => this.aliveTabFor(sessionId),
-      mayOpenAgain: (sessionId) => !!d.store()?.isMember(sessionId),
+      canBeTold: (sessionId) => {
+        const tabId = this.aliveTabFor(sessionId)
+        return tabId ? !this.takesMessagesOfAnyClass.has(tabId) : !!d.store()?.isMember(sessionId)
+      },
       tellFromKoloft: (tabId, text) => d.tellFromKoloft(tabId, text),
       tellOwner: (text) => d.error(text)
     })
@@ -470,11 +473,14 @@ export class ClaudeBackend implements SessionBackend {
       koloftReached: (tabId) => d.pty.koloftReached(tabId),
       handedOverAgain: (tabId, message) => d.messages.handedOverAgain(tabId, message),
       mayNotHaveArrived: (tabId, message, why) => d.messages.mayNotHaveArrived(tabId, message, why),
-      neverRead: async (tabId, sessionId, unread) =>
-        this.neverRead.found(
-          (await this.peerNames()(sessionId)) ?? this.titleOf(tabId) ?? 'a session',
-          unread.map((m) => ({ ...m, fromSocket: this.onItsMachine(tabId, m.fromSocket) }))
-        ),
+      neverRead: async (tabId, sessionId, unread) => {
+        const sent = unread.map((m) => ({
+          ...m,
+          fromSocket: this.onItsMachine(tabId, m.fromSocket)
+        }))
+        const receiver = this.titleOf(tabId) ?? 'a session'
+        this.neverRead.found((await this.peerNames()(sessionId)) ?? receiver, sent)
+      },
       couldNotLook: (tabId, why) =>
         d.error(
           `Koloft could not look for messages ${this.titleOf(tabId) ?? 'a session'} had not read when it stopped: ${why}`
@@ -773,7 +779,8 @@ export class ClaudeBackend implements SessionBackend {
     tracker.track(tabId, cwd)
     tracker.itRanWithoutKoloft(tabId)
     if (known.sessionId) {
-      tracker.bindSession(tabId, known.transcript ?? '', known.sessionId, cwd)
+      const { transcript = '', sessionId, account } = known
+      tracker.bindSession(tabId, transcript, sessionId, cwd, account?.name)
       this.d.store()?.onSessionBound(known.sessionId)
       this.emit(tabId, { type: 'bound', key: known.sessionId })
       void this.neverRead.tell(known.sessionId)
@@ -1537,8 +1544,7 @@ export class ClaudeBackend implements SessionBackend {
     const from = report[FROM_SESSION_FIELD]
     if (report.event === 'prompt' && typeof from === 'string') this.d.messaged(tabId, from)
     const to = report[TO_SESSION_FIELD]
-    if (report.event !== SENT_TO_A_SESSION_EVENT || typeof to !== 'string' || !report.sessionId)
-      return
+    if (report.event !== SENT_TO_A_SESSION_EVENT || !to || !report.sessionId) return
     const target = this.d.tracker.list().find((s) => s.alive && s.sessionId === to)
     if (!target) return
     this.d.sentItself(target.tabId, report.sessionId)
@@ -2062,6 +2068,7 @@ export class ClaudeBackend implements SessionBackend {
         tracker.bindSession(handle.id, '', machine.attachTo, machine.cwd)
         store?.onSessionBound(machine.attachTo)
         this.emit(handle.id, { type: 'bound', key: machine.attachTo })
+        void this.neverRead.tell(machine.attachTo)
       } else if (!spec.resumeSessionId) {
         store?.launchStarted(
           handle.id,
