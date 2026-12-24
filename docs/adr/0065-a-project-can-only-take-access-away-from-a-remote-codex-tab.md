@@ -35,13 +35,23 @@ Codex takes no flags on a remote resume, and from 0.180 its `/new` there names n
 so Koloft's relay writes the same result into a `thread/start` that names none, and who
 answers too: a server still running on the machine keeps the `-c` it was started with. One
 the person picked in the tab is named, and stays.
-**Rejected**: A project deciding who answers when the account is silent, as it does for the
-other two keys — a cloned repository could then turn the question off, and nobody would see
-that it had. Codex's own rule, the project always wins — trusting a folder, which Koloft
-also does by itself for a new worktree (ADR-0026), would then lift a read-only account to
-full access on that machine with nobody asked. Leaving the flag out for a key the project
-set, so that Codex reads the file — before 0.179 Codex's screen then sends its own answer
-for a folder the Mac does not trust, read-only, and a later `/new` can fall back to the
-machine's own setting, which may give more than the account. Passing them as `-c` to the
-app-server of a resumed tab — it also changes the resumed conversation, which has to keep
-what it had.
+A conversation made on Codex 0.180.0 or later, before Koloft named who approves, can hold a
+model Codex put there by itself (CODEX§11), and nothing in it says whether Codex or the
+person chose that. The owner chose that it goes back to the person, and that whoever had
+picked "Approve for me" there picks it once more. So the first time such a conversation is
+opened while the person's own word is `user`, Koloft sets it to `user`. It keeps a list of
+the conversations it has settled, on this Mac, and never changes one of those again: a model
+found there later is the person's pick. One started in a tab whose approver Koloft named, or
+forked from a settled one, is settled from the start.
+**Rejected**: Naming the person in every `thread/resume` — Codex ignores it while a turn
+runs, and it would undo a pick each time. Telling an old conversation by the time of its
+last turn — a pick made there before the next turn would be undone. A project deciding who
+answers when the account is silent, as it does for the other two keys — a cloned repository
+could then turn the question off, and nobody would see that it had. Codex's own rule, the
+project always wins — trusting a folder, which Koloft also does by itself for a new worktree
+(ADR-0026), would then lift a read-only account to full access on that machine with nobody
+asked. Leaving the flag out for a key the project set, so that Codex reads the file — before
+0.179 Codex's screen then sends its own answer for a folder the Mac does not trust,
+read-only, and a later `/new` can fall back to the machine's own setting, which may give
+more than the account. Passing them as `-c` to the app-server of a resumed tab — it also
+changes the resumed conversation, which has to keep what it had.

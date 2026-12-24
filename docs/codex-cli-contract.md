@@ -2640,6 +2640,29 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     reviewer of a connector's tools above the thread's; a role in `.codex/agents` cannot change
     the parent's reviewer, approval policy or sandbox; `model_providers`, `notify`, `profile`
     and `otel` in a project's file are ignored.
+- **A conversation that holds a model as its approver goes back to the person with
+  `thread/settings/update`, also while a turn runs; `thread/resume` does not do it then.**
+  2026-12-23, 0.161.0 and 0.180.0, the native binary of each darwin-arm64 npm package on this
+  Mac, a throwaway home, the stand-in model that asks to run a `touch` outside the sandbox,
+  one run per cell, the same on both builds unless said:
+  - `approvalsReviewer: "user"` in `thread/resume` was taken for a thread that was not loaded,
+    or loaded and at rest with no connection on it. With a turn running, or a connection
+    already on the thread, the answer still said `auto_review`, and so did the next bare
+    resume.
+  - `thread/settings/update {threadId, approvalsReviewer: "user"}` after a bare resume was
+    taken in both cases. A turn already running kept its reviewer to its end: a command it
+    asked for later was still approved by the model. The next turn asked the person.
+  - Both ways the change is in the rollout at once (`thread_settings_applied`), with no turn
+    needed, and the next bare resume kept it.
+  - The real TUI, resumed over a relay that sent that update before passing on the resume's
+    answer: `/permissions` marked "Ask for approval (current)", the next command was asked
+    about. 0.161.0 names the thread's reviewer in its `turn/start`, and named `user`; 0.180.0
+    names none. Picking "Approve for me" sent `thread/settings/update` with `auto_review`; the
+    next bare resume had it with no turn between, the command ran unasked, `/fork` kept it,
+    and `/new` started as `user` from the app-server's `-c`.
+  - `thread/fork` naming no reviewer copies the thread's.
+  - `cliVersion` of a thread is the version that made it, also after a resume and a turn on a
+    newer one; a fork has the version that forked it.
 
 ## 12. Files a turn touched, and a command that opens a file
 

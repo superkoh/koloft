@@ -39,7 +39,8 @@ import {
   codexTurns,
   userThread,
   type CodexEvent,
-  type CodexThread
+  type CodexThread,
+  type ThreadOpened
 } from './codexObservation'
 import { linesOfKoloftsOwnWords } from './codexMessages'
 import {
@@ -89,6 +90,7 @@ import {
   hookOverrides,
   EVERY_KEY_SHOWS_AT_ONCE,
   launchChoiceArgs,
+  mayHaveCodexsOwnApprover,
   NO_UPDATE_NOTICE_AT_START,
   permissionConfig,
   permissionsWithNonePicked,
@@ -471,12 +473,14 @@ interface CodexRun extends StoredRun {
   shim?: OpenShim
   agentTools?: boolean
   serverOptions?: ServerOptions
+  approver?: string
   startsWhatWaited?: boolean
 }
 
 interface CodexTabFacts {
   kept: KeptServer
   serverOptions: ServerOptions
+  approver?: string
   cwd: string
   workspace: string
   resourceId?: string
@@ -508,6 +512,7 @@ interface CodexLaunch {
 const MODEL_SWITCHED: unique symbol = Symbol('model switched')
 
 const MACHINE_SERVERS_FILE = 'codex-machine-servers.json'
+const APPROVER_SETTLED_FILE = 'codex-threads-with-a-settled-approver.json'
 const looksLikeATabId = (text: string): boolean => /^[\w-]+$/.test(text)
 const LOOKS_LIKE_A_TAB_PASS = /^[0-9a-f]{64}$/
 
@@ -562,6 +567,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   private readonly machineServers: PrivateRecordFile<ServersOfAMachine>
+  private readonly approverSettled: PrivateRecordFile<true>
 
   constructor(
     file: string,
@@ -570,6 +576,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     super(file, codexSessionKey, deps)
     this.machineServers = new PrivateRecordFile(() =>
       path.join(path.dirname(file), MACHINE_SERVERS_FILE)
+    )
+    this.approverSettled = new PrivateRecordFile(() =>
+      path.join(path.dirname(file), APPROVER_SETTLED_FILE)
     )
   }
 
@@ -689,6 +698,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         return
       }
       if (!bound || bound.explicitStop || bound.stopping) return
+      void this.settleApproverOnce(bound, event)
       void this.learnCommandsStillRunning(bound, event.thread.id)
       const itsServerRanBefore = !bound.info || bound.info.nativeSessionId === event.thread.id
       if (itsServerRanBefore) void this.learnTurnsStillRunningUnseen(bound)
@@ -729,6 +739,32 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           )
           .catch(() => undefined)
     }
+  }
+
+  // ADR-0065 CODEX§11
+  private async settleApproverOnce(run: CodexRun, opened: ThreadOpened): Promise<void> {
+    const { thread, change } = opened
+    const settled = this.approverSettled.get()
+    if (!run.approver || settled[thread.id]) return
+    const forkedFromASettledOne = !!opened.forkedNowFrom && settled[opened.forkedNowFrom]
+    const startedOrForkedHere = change === 'replace' || forkedFromASettledOne
+    if (!startedOrForkedHere && mayHaveCodexsOwnApprover(opened)) {
+      if (run.approver !== 'user') return
+      try {
+        await run.transport.request('thread/settings/update', {
+          threadId: thread.id,
+          approvalsReviewer: 'user'
+        })
+      } catch (error) {
+        if (!run.stopping)
+          this.deps.error(
+            `In this Codex session a model may still approve risky commands. Type /permissions in it and pick “Ask for approval”. ${errorText(error)}`
+          )
+        return
+      }
+    }
+    settled[thread.id] = true
+    this.approverSettled.save()
   }
 
   // CODEX§47
@@ -999,6 +1035,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       shim: known.shim,
       agentTools: known.agentTools,
       serverOptions: known.serverOptions,
+      approver: known.approver,
       releaseTools: tools.release
     }
     this.runs.set(tabId, run)
@@ -1029,6 +1066,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return {
       kept,
       serverOptions: run.serverOptions,
+      approver: run.approver,
       cwd: run.cwd,
       workspace: run.workspace,
       resourceId: run.resource?.id,
@@ -2010,6 +2048,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         shim: openShim?.shim,
         agentTools: !!agent,
         serverOptions,
+        approver,
         startsWhatWaited: sentWords !== undefined,
         releaseTools: openShim?.release ?? ((): void => {})
       }

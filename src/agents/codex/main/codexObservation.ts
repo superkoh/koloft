@@ -66,6 +66,8 @@ export interface CodexThread {
   preview?: string
   createdAt?: number
   updatedAt?: number
+  cliVersion?: string
+  forkedFromId?: string | null
   path?: string | null
   ephemeral?: boolean
   parentThreadId?: string | null
@@ -100,9 +102,17 @@ export function userThread(value: unknown): CodexThread | null {
   return t as unknown as CodexThread
 }
 
+export interface ThreadOpened {
+  type: 'bound'
+  thread: CodexThread
+  change: 'replace' | 'switch'
+  approver?: string
+  forkedNowFrom?: string
+}
+
 export type CodexEvent =
   | Exclude<SessionEvent, { type: 'bound' | 'unseen-turn' }>
-  | { type: 'bound'; thread: CodexThread; change: 'replace' | 'switch' }
+  | ThreadOpened
   | { type: 'turn-failed'; message: string }
   | { type: 'left-turn'; threadId: string; news: UnseenTurnNews }
 
@@ -720,7 +730,9 @@ export class CodexObservation {
       this.emit({
         type: 'bound',
         thread: { ...thread, cwd, model: this.model },
-        change: req.method === 'thread/start' ? 'replace' : 'switch'
+        change: req.method === 'thread/start' ? 'replace' : 'switch',
+        approver: nonEmptyString(result.approvalsReviewer),
+        forkedNowFrom: req.method === 'thread/fork' ? (thread.forkedFromId ?? undefined) : undefined
       })
       if (leftAtWork) this.unseen.tellNow(leftAtWork)
       if (reopened) this.publishFiles()
