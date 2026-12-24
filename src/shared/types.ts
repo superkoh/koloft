@@ -900,8 +900,24 @@ export interface BackendSessionInfo {
   remote?: { host: string }
   runsOnWithoutKoloft?: boolean
   status?: SessionStatus
+  unseen?: UnseenTurn[]
   usage?: SessionUsage
   updatedAt: number
+}
+
+export interface UnseenTurn {
+  sessionId: string
+  title: string
+  status: 'working' | 'approval'
+}
+
+export function unseenTurnOf(
+  sessions: readonly Pick<BackendSessionInfo, 'unseen'>[],
+  sessionId: string
+): UnseenTurn | undefined {
+  for (const s of sessions)
+    for (const turn of s.unseen ?? []) if (turn.sessionId === sessionId) return turn
+  return undefined
 }
 
 export interface DocVerdict {
