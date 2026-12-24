@@ -1547,6 +1547,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     clearTimeout(gaveUp)
   }
 
+  // CODEX§11
+  permissionAResumeKeeps(key: string): LaunchPermission | undefined {
+    const known = this.store.getMember(key)
+    return known && (known.permission ?? 'default')
+  }
+
   // CODEX§15
   async transcriptExists(key: string): Promise<boolean> {
     if (this.archivedIds.has(key)) return false

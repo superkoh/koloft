@@ -138,9 +138,7 @@ export const agent = {
     // CC§37
     endsEachTurnAskingWhenTold: true,
     // CC§38
-    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true,
-    // CC§3
-    aResumedConversationKeepsThePermissionsItStartedWith: false
+    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

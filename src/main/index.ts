@@ -3457,11 +3457,12 @@ app.whenReady().then(() => {
     loadSession: () => loadSettings().butlerSession,
     saveSession: (butlerSession) => void commitSettings({ butlerSession }),
     backend: assistBackendChoice,
-    skipsPermissionPrompts: () => loadSettings().skipPermissions,
     tabAlive: (tabId) => !!ptyMgr.get(tabId)?.alive,
     liveTabFor: (_backend, key) => sessionBackends.aliveTabFor(key),
     runningElsewhere: (backend, key) => sessionBackends.runningElsewhere(backend, key),
     transcriptExists: async (_backend, key) => sessionBackends.transcriptExists(key),
+    keepsOldPermission: (key) =>
+      (sessionBackends.permissionAResumeKeeps(key) ?? ownersPermission()) !== ownersPermission(),
     start: (l) =>
       launchQuietTab(
         {

@@ -42,7 +42,7 @@ function cleanPluginsSeen(raw: unknown): PluginsSeen | undefined {
 }
 
 function cleanSession(raw: Record<string, unknown>): ButlerSession {
-  const { lastSessionKey, skipsPermissionPrompts } = raw
+  const { lastSessionKey } = raw
   const carried = cleanOwnPick(raw.carried)
   const pluginsSeen = cleanPluginsSeen(raw.pluginsSeen)
   return {
@@ -50,8 +50,7 @@ function cleanSession(raw: Record<string, unknown>): ButlerSession {
     ...(typeof lastSessionKey === 'string' ? { lastSessionKey } : {}),
     ...(pluginsSeen ? { pluginsSeen } : {}),
     ...knownLists([raw]),
-    ...(carried ? { carried } : {}),
-    ...(typeof skipsPermissionPrompts === 'boolean' ? { skipsPermissionPrompts } : {})
+    ...(carried ? { carried } : {})
   }
 }
 
@@ -62,10 +61,7 @@ function mergedSessions(sessions: ButlerSession[]): ButlerSession {
     ...(last?.lastSessionKey ? { lastSessionKey: last.lastSessionKey } : {}),
     ...(last?.pluginsSeen ? { pluginsSeen: last.pluginsSeen } : {}),
     ...knownLists(sessions),
-    ...(last?.carried ? { carried: last.carried } : {}),
-    ...(last?.skipsPermissionPrompts !== undefined
-      ? { skipsPermissionPrompts: last.skipsPermissionPrompts }
-      : {})
+    ...(last?.carried ? { carried: last.carried } : {})
   }
 }
 

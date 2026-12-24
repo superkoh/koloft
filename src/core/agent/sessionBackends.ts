@@ -9,6 +9,7 @@ import type {
   CreateTabResult,
   DocVerdict,
   HostId,
+  LaunchPermission,
   ResumePlan,
   SessionInfo,
   SessionResumeRequest,
@@ -115,6 +116,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   turns(key: string, n: number): Promise<Turn[]>
   turnsInOrder(key: string, n: number): Promise<TurnInOrder[]>
   transcriptPlaces(key: string): TranscriptPlaces | undefined
+  permissionAResumeKeeps(key: string): LaunchPermission | undefined
   permissionClass(tabId: string): ModeClass
   ownerWordsItQuotes(tabId: string | undefined): QuotedOwnerWords | null
   accountItPicked(tabId: string): Pick<AccountMeta, 'name' | 'kind'> | undefined
@@ -388,6 +390,10 @@ export class SessionBackends {
 
   turnsInOrder(key: string, n: number): Promise<TurnInOrder[]> {
     return this.ownerOfSession(key)?.turnsInOrder(key, n) ?? Promise.resolve([])
+  }
+
+  permissionAResumeKeeps(key: string): LaunchPermission | undefined {
+    return this.ownerOfSession(key)?.permissionAResumeKeeps(key)
   }
 
   transcriptPlaces(key: string): TranscriptPlaces | undefined {

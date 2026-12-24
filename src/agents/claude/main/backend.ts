@@ -916,6 +916,11 @@ export class ClaudeBackend implements SessionBackend {
     return !!this.storedTranscript(key)
   }
 
+  // CC§3
+  permissionAResumeKeeps(): undefined {
+    return undefined
+  }
+
   transcriptPlaces(key: string): TranscriptPlaces | undefined {
     return this.d.tracker.transcriptPlaces(key)
   }

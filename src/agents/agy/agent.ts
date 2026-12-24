@@ -141,9 +141,7 @@ export const agent = {
     // AGY§36
     endsEachTurnAskingWhenTold: true,
     // AGY§37
-    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true,
-    // AGY§26
-    aResumedConversationKeepsThePermissionsItStartedWith: false
+    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true
   },
   pureFunctions: {
     effortsAModelTakes: agyEffortsAModelTakes,

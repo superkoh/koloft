@@ -2267,7 +2267,7 @@ turns, each turn's settings read from the rollout's `turn_context` (its keys as 
   cause, and the first build that does it, were not probed. A session tab resumes with
   the permission saved for it (below), so its `-c` names what the thread already has;
   the butler follows the owner's current skip-permissions setting instead, so it starts
-  a new thread once that setting differs from the one its last launch had.
+  a new thread once that setting differs from the permission saved for its thread.
 - Explicit params on the request win: `thread/resume {threadId, approvalPolicy:
   "on-request", sandbox: "workspace-write"}` on the `never` / danger thread ran
   `on-request` / `workspace-write`, and the next bare resume restored *that* — a value
