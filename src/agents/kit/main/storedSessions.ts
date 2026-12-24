@@ -14,7 +14,7 @@ import type {
   ProjectInfo,
   SessionResumeRequest
 } from '@shared/types'
-import { isPlaceholderSessionTitle, PLACEHOLDER_TITLES } from '@shared/types'
+import { isPlaceholderSessionTitle, PLACEHOLDER_TITLES, unseenTurnOf } from '@shared/types'
 import {
   BACKEND_LABEL,
   identityOf,
@@ -274,7 +274,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     _run: R
   ): Pick<
     BackendSessionInfo,
-    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft'
+    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft' | 'unseen'
   > {
     return {}
   }
@@ -474,11 +474,25 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       ? { name: pickedAccount, kind: pickedAccountKind }
       : undefined
   }
+  worksUnseen(tabId: string): boolean {
+    return !!this.runs.get(tabId)?.info?.unseen
+  }
+  private worksUnseenInATab(key: string): boolean {
+    return !!unseenTurnOf(
+      [...this.runs.values()].map((run) => this.runDetails(run)),
+      key
+    )
+  }
   sessionIdOf(tabId: string): string | undefined {
     return this.runs.get(tabId)?.info?.sessionId
   }
   workspaceOfTab(tabId: string): string | undefined {
     return this.runs.get(tabId)?.workspace
+  }
+  tabsIn(workspace: string): string[] {
+    return [...this.runs.values()]
+      .filter((r) => !r.stopping && r.workspace === workspace)
+      .map((r) => r.tabId)
   }
   aliveTabFor(key: string): string | undefined {
     return [...this.runs.values()].find((r) => r.info?.sessionId === key || r.resumeKey === key)
@@ -499,6 +513,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       if (samePlace(info.treeRoot, dir)) return occupantName(info)
       const bound = this.findRow(info.sessionId)?.worktreeState
       if (bound && samePlace(bound.worktreePath, dir)) return occupantName(info)
+      for (const { sessionId, title } of info.unseen ?? []) {
+        const row = this.findRow(sessionId)
+        if (row && samePlace(this.deps.projectInfo(row.cwd).treeRoot, dir)) return title
+      }
     }
     for (const { folder } of this.startingIn)
       if (folder && samePlace(folder, dir)) return this.startingSessionName()
@@ -559,6 +577,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       return workspace && title !== undefined ? { workspace, title } : undefined
     }
   }
+  protected titleOfKey(key: string): string | undefined {
+    const entry = this.history.get(key)
+    return entry ? this.titleOf(key, entry) : this.store.getMember(key)?.title
+  }
+
   private titleOf(key: string, t: H, member = this.store.getMember(key)): string {
     return (
       t.name ||
@@ -831,7 +854,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   }
 
   archive(key: string): boolean {
-    if (this.aliveTabFor(key)) return false
+    if (this.aliveTabFor(key) || this.worksUnseenInATab(key)) return false
     const removed = this.removeMember(key)
     this.changed()
     return removed
@@ -1049,6 +1072,9 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         if (info.lastAction === event.what) return
         info.lastAction = event.what
         return this.changedSoon()
+      case 'unseen-turn':
+        info.unseen = this.runDetails(run).unseen
+        return this.changed()
       case 'model-busy':
         if (!!info.modelBusy === event.busy) return
         info.modelBusy = event.busy || undefined
@@ -1118,7 +1144,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       })
       if (change === 'replace' && old && old !== key) {
         this.deps.replaced(old, key)
-        if (![...this.runs.values()].some((r) => r !== run && r.info?.sessionId === old))
+        const stillShown = [...this.runs.values()].some(
+          (r) => r !== run && r.info?.sessionId === old
+        )
+        if (!stillShown && !this.worksUnseenInATab(old) && !this.mayStillAsk(run, old))
           this.removeMember(old)
       }
     } catch (e) {
@@ -1172,8 +1201,24 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return this.trackLaunch(req.sessionId, () => this.resumeRun(req))
   }
 
+  protected mayStillAsk(_run: R, _key: string): boolean {
+    return false
+  }
+  protected async runHolding(_key: string): Promise<R | undefined> {
+    return undefined
+  }
+  protected async bringOnScreen(_run: R, _key: string): Promise<void> {}
+  async cwdOfTheTabHolding(key: string): Promise<string | undefined> {
+    return (await this.runHolding(key))?.cwd
+  }
+
   private async resumeRun(req: SessionResumeRequest): Promise<{ id: string; cwd: string }> {
     await this.waitForPrevious(req.sessionId)
+    const holding = await this.runHolding(req.sessionId)
+    if (holding) {
+      await this.bringOnScreen(holding, req.sessionId)
+      return { id: holding.tabId, cwd: holding.cwd }
+    }
     if (this.archivedIds.has(req.sessionId)) throw new Error(this.archivedNotice(req.sessionId))
     const m = this.store.getMember(req.sessionId)
     const t = this.history.get(req.sessionId)

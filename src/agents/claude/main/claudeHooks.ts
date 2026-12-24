@@ -22,7 +22,9 @@ import {
   type WhatTheUserReads
 } from '@agents/kit/main/hookScriptParts'
 import {
+  HANDED_OVER_TASK_COMES_FIRST,
   levelShownFile,
+  noticeLine,
   NOTICE_SUFFIX,
   READ_ITS_TMUX_SESSION_INTO_TM,
   SENT_IDS_SUFFIX,
@@ -49,6 +51,13 @@ const ARMS: ArmBodies = {
   theOwnersWordsAfterTheOpening: (flag) =>
     `\n          if [ -n "$sent" ]; then save_quote; else ${flag}; fi ;;`
 }
+
+export const BESIDE_FIRST_PROMPT_SUFFIX = '.beside-first'
+const HOOK_CONTEXT_REACHES_THE_MODEL_WHOLE_UP_TO_CHARS = 10_000
+const CHARS_LEFT_FOR_THE_REPLY_LANGUAGE_WORDS = 1_500
+// CC§17
+export const HANDOVER_CHARS_A_HOOK_PASSES_WHOLE =
+  HOOK_CONTEXT_REACHES_THE_MODEL_WHOLE_UP_TO_CHARS - CHARS_LEFT_FOR_THE_REPLY_LANGUAGE_WORDS
 
 export const START_IN_STATUS_LOG = 'inStatusLog'
 export const FROM_SESSION_FIELD = 'fromSession'
@@ -308,7 +317,7 @@ case "$event" in
         [ -n "$from" ] && from=',"${FROM_SESSION_FIELD}":"'"$from"'"'
         ;;
     esac
-    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s"%s%s%s}\\n' "$tab" "$event" "$sid" "$msg" "$tm" "$bgl" "$crons" "$from" >> "$log"
+    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s","at":%s%s%s%s}\\n' "$tab" "$event" "$sid" "$msg" "$tm" "$(date +%s)" "$bgl" "$crons" "$from" >> "$log"
     if [ "$event" = "prompt" ]; then
       shell_wrote_by_finished_background_commands
       # CC§13 CC§19 ADR-0028
@@ -330,6 +339,9 @@ ${messageArms('        ', ARMS)}
               ;;
           esac ;;
       esac
+      # CC§17
+      beside="$reg/$tab${BESIDE_FIRST_PROMPT_SUFFIX}"
+      [ -f "$beside" ] && { flag="$(cat "$beside")$flag"; rm -f "$beside" "$said${HANDED_OVER_TASK_COMES_FIRST}"; }
       conversation="$sid"
       remind_reply_language UserPromptSubmit "$flag"
     fi
@@ -437,6 +449,10 @@ export function writeConductorMarker(regDir: string, tabId: string, role: string
   fs.writeFileSync(conductorMarker(regDir, tabId), JSON.stringify(output))
 }
 
+export function leaveBesideFirstPrompt(regDir: string, tabId: string, text: string): void {
+  fs.writeFileSync(path.join(regDir, `${tabId}${BESIDE_FIRST_PROMPT_SUFFIX}`), noticeLine(text))
+}
+
 export function removeConductorMarker(regDir: string, tabId: string): void {
   fs.rmSync(conductorMarker(regDir, tabId), { force: true })
 }
@@ -450,7 +466,7 @@ export const readAnythingIn = (folderAsTheRuleSpellsIt: string): string =>
 // CC§24
 const toolNamePartOf = (server: string): string => server.replace(/[^A-Za-z0-9_-]/g, '_')
 // ADR-0048 CC§24
-const allowEveryToolOf = (server: string): string => `mcp__${toolNamePartOf(server)}`
+export const allowEveryToolOf = (server: string): string => `mcp__${toolNamePartOf(server)}`
 
 // CC§6
 export function writeTabHookSettings(

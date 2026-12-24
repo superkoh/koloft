@@ -193,6 +193,7 @@ interface AppState {
     tabId: string
     title: string
     status: 'working' | 'approval'
+    also?: string[]
     unsaved?: {
       files: string[]
       discard(): void
@@ -840,7 +841,10 @@ export const useStore = create<AppState>((set, get) => ({
     activateOnceSpawned = null
     const closed = closedTabOfSameSession(get(), t)
     if (closed) return takeOverTab(closed, t, true)
-    set((s) => ({ tabs: [...s.tabs, t], ...shownTab(t.id) }))
+    set((s) => ({
+      tabs: s.tabs.some((x) => x.id === t.id) ? s.tabs : [...s.tabs, t],
+      ...shownTab(t.id)
+    }))
   },
   addTabQuiet: (t) => {
     const awaited = activateOnceSpawned === t.id
@@ -1164,6 +1168,11 @@ export const useStore = create<AppState>((set, get) => ({
             ...(woken ? { ghost: undefined, wakeOverdue: undefined } : {}),
             ...(bound ? { resuming: undefined } : {})
           }
+        }
+        const itsSession = t.sessionId && sessions.find((x) => x.tabId === t.id)?.sessionId
+        if (itsSession && itsSession !== t.sessionId) {
+          changed = true
+          return { ...t, sessionId: itsSession }
         }
         if (
           isSessionKind(t.kind) &&

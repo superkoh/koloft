@@ -53,6 +53,8 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
       }
     },
     resumePlan: async (key): Promise<ResumePlan> => {
+      const cwd = await sessions.cwdOfTheTabHolding(key)
+      if (cwd !== undefined) return { action: 'direct', cwd }
       if (await own.runningElsewhere(key)) return { action: 'unavailable', reason: 'running' }
       if (!sessions.findRow(key)) {
         const host = hostOfKey(key)
@@ -68,6 +70,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     },
     hasTab: (tabId) => sessions.hasTab(tabId),
     workspaceOfTab: (tabId) => sessions.workspaceOfTab(tabId),
+    tabsIn: (workspace) => sessions.tabsIn(workspace),
     aliveTabFor: (key) => sessions.aliveTabFor(key),
     runningBindings: () => sessions.runningBindings(),
     stop: (tabId, restarting) => sessions.stop(tabId, undefined, restarting),
@@ -80,7 +83,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     occupantOf: (dir) => sessions.occupantOf(dir),
     workStillRunning: async (tabId) => {
       const sessionId = sessions.sessionIdOf(tabId)
-      return !!sessionId && leftBehind(sessionId)
+      return sessions.worksUnseen(tabId) || (!!sessionId && leftBehind(sessionId))
     },
     tabExited: ({ tabId, exitCode, signal }) => sessions.stop(tabId, signal ? -1 : exitCode),
     leftSomeRunningWithNoTab: () => sessions.leftSomeRunningWithNoTab(),

@@ -6,12 +6,14 @@ import { randomUUID } from 'crypto'
 import { spawn } from 'child_process'
 import {
   isPlaceholderSessionTitle,
+  PLACEHOLDER_TITLES,
   type BackendSessionInfo,
   type BackendSessionRow,
   type CreateTabOptions,
   type LaunchPermission,
   type ModelOnAccounts,
-  type OwnPick
+  type OwnPick,
+  type UnseenTurn
 } from '@shared/types'
 import { CODEX_RESET_OUTCOMES, type CodexResetOutcome } from '../shared/savedResets'
 import { barePath, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
@@ -28,7 +30,8 @@ import type { OpenShim } from '../../../main/openShimScript'
 import {
   listeningToItsThread,
   screenKeyThatReconnects,
-  screenThatEndsItsServer
+  screenThatEndsItsServer,
+  ENTER
 } from './codexListening'
 import { errorText } from '@core/errorText'
 import {
@@ -62,6 +65,7 @@ import {
   serverOfThreadCmd,
   noteThreadBesideTheServerCmd,
   startTheTabServerAgainCmd,
+  THE_SERVER_STILL_RUNS_EXIT,
   realDirAndConfigCmd,
   stopCodexServerCmd,
   stopCodexServerNobodyKeepsCmd,
@@ -77,16 +81,18 @@ import { assertSafeNames, writeTabPassFile } from '../../../main/remote/launch'
 import { problemOf, sshLinkBroke, type BytesResult } from '../../../main/remote/ssh'
 import type { Machine } from '../../../main/host/machine'
 import {
+  AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS,
   CODEX_ASKS_AND_WAITS,
   commandsKeepKoloftsVariables,
   developerInstructions,
   hookOverrides,
   EVERY_KEY_SHOWS_AT_ONCE,
   launchChoiceArgs,
-  flagsWithNoPermissionPicked,
   NO_UPDATE_NOTICE_AT_START,
   permissionConfig,
+  permissionsWithNonePicked,
   playwrightCacheRootOverride,
+  projectSettings,
   playwrightMcpOverrides,
   SANDBOX_NETWORK,
   STATUS_LINE_CONFIG,
@@ -95,7 +101,7 @@ import {
   trustedInPlace,
   type KoloftHook
 } from './codexLaunchConfig'
-import { permissionFlags, PERMISSIONS } from '../shared/permissions'
+import { permissionFlags, PERMISSIONS, type Permissions } from '../shared/permissions'
 import {
   CODEX_REPLY_LANGUAGE_ENV,
   CODEX_REPLY_LANGUAGE_HOOKS,
@@ -159,7 +165,16 @@ import { PrivateRecordFile } from '@core/privateFile'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { portOffset } from '@shared/worktreeName'
 import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
-import type { StoredApproval, StoredAsk, StoredQuestion } from '@agents/kit/main/keyAnswers'
+import {
+  pendingAskOf,
+  type StoredApproval,
+  type StoredAsk,
+  type StoredQuestion
+} from '@agents/kit/main/keyAnswers'
+import { askLine } from '../../../main/rowActivity'
+import { EMPTY_THE_BOX } from '@shared/lineEditKeys'
+import { codexComposerDraft, codexShowsAPanel } from '../shared/inputBox'
+import type { UnseenTurnNews } from './unseenTurns'
 import {
   StoredSessions,
   hostOfKey,
@@ -361,7 +376,7 @@ async function listThreads(rpc: CodexRpc): Promise<ListedThread[]> {
   return threads
 }
 
-type UnboundEvent = Exclude<CodexEvent, { type: 'bound' | 'turn-failed' }>
+type UnboundEvent = Exclude<CodexEvent, { type: 'bound' | 'turn-failed' | 'left-turn' }>
 
 function keyedFiles(machine: string, event: UnboundEvent): UnboundEvent {
   if (event.type !== 'files-changed') return event
@@ -477,6 +492,12 @@ interface CodexTabFacts {
   agentTools: boolean
 }
 
+const SWITCH_LOOK_MS = 100
+const A_SWITCH_KOLOFT_LEFT_IN_THE_BOX = /^\/resume [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const REFUSED_DURING_A_TURN = /'\/resume' is disabled while a task is in progress/
+const SWITCH_ENDS_WITHIN_MS = 15_000
+const ASKS_FIRST = 'is asking you something. Answer it first.'
+
 const SCREEN_LOOKS_AFTER_TAKING_BACK = 30
 const SCREEN_LOOK_MS = 2000
 
@@ -498,6 +519,12 @@ type ServersOfAMachine = Record<string, MachineServer>
 
 // CODEX§11
 const OUTSIDE_EVERY_PROJECT = '/'
+
+interface ConfigRead {
+  realCwd?: string
+  config?: Record<string, unknown>
+  layers?: unknown
+}
 
 export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLaunch> {
   readonly id = 'codex'
@@ -636,6 +663,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         if (bound && !bound.explicitStop && !bound.stopping) this.deps.error(event.message)
         return
       }
+      if (event.type === 'left-turn') {
+        if (bound && !this.shuttingDown) this.tellLeftTurn(bound, event.threadId, event.news)
+        return
+      }
       if (event.type !== 'bound') {
         if (machine && event.type === 'open') return
         if (bound) this.deps.events(bound.tabId, machine ? keyedFiles(machine, event) : event)
@@ -644,6 +675,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       }
       if (!bound || bound.explicitStop || bound.stopping) return
       void this.learnCommandsStillRunning(bound, event.thread.id)
+      const itsServerRanBefore = !bound.info || bound.info.nativeSessionId === event.thread.id
+      if (itsServerRanBefore) void this.learnTurnsStillRunningUnseen(bound)
       // CODEX§34
       if (bound.info?.nativeSessionId === event.thread.id) {
         this.rejoined(bound)
@@ -690,6 +723,99 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => undefined)
     const entries = record(listed).data
     if (Array.isArray(entries)) run.observer.commandsStillRunning(threadId, entries)
+  }
+
+  // CODEX§21
+  private async learnTurnsStillRunningUnseen(run: CodexRun): Promise<void> {
+    const ask = (method: string, params: object): Promise<Record<string, unknown> | undefined> =>
+      run.transport.request(method, params).then(record, () => undefined)
+    await Promise.all(
+      (await this.threadsItsServerHolds(run)).map(async (threadId) => {
+        if (threadId === run.info?.nativeSessionId) return
+        const read = await ask('thread/read', { threadId, includeTurns: false })
+        if (!run.observer.foundLoaded(read?.thread)) return
+        const joined = await ask('thread/resume', { threadId, excludeTurns: true })
+        run.observer.foundLoaded(joined?.thread)
+      })
+    )
+  }
+
+  // CODEX§21
+  private async threadsItsServerHolds(run: CodexRun): Promise<unknown[]> {
+    const listed = await run.transport.request('thread/loaded/list', {}).catch(() => undefined)
+    const { data } = record(listed)
+    if (!Array.isArray(data)) return []
+    run.observer.stillLoaded(data)
+    return data
+  }
+
+  private tellLeftTurn(run: CodexRun, threadId: string, news: UnseenTurnNews): void {
+    const key = this.keyOf(threadId, run.machine)
+    this.deps.events(run.tabId, {
+      type: 'unseen-turn',
+      key,
+      title: this.titleOfKey(key),
+      turn: news.turn,
+      asked: news.turn === 'approval' ? askLine(pendingAskOf(news.ask)) : undefined,
+      failed: news.turn === 'ended' ? news.failed : undefined
+    })
+  }
+
+  // CODEX§21
+  protected mayStillAsk(run: CodexRun, key: string): boolean {
+    return run.observer.hasAHelperAtWork(this.nativeId(key))
+  }
+
+  protected async runHolding(key: string): Promise<CodexRun | undefined> {
+    const threadId = this.nativeId(key)
+    const run = [...this.runs.values()].find(
+      (r) =>
+        r.info &&
+        r.info.sessionId !== key &&
+        r.machine === hostOfKey(key) &&
+        !r.stopping &&
+        r.observer.holds(threadId)
+    )
+    if (run) await this.threadsItsServerHolds(run)
+    return run?.observer.holds(threadId) ? run : undefined
+  }
+
+  // CODEX§21
+  protected async bringOnScreen(run: CodexRun, key: string): Promise<void> {
+    const canBeTyped = (): boolean => !run.observer.waitsForTheOwner() && !run.stopping
+    const notNow = (why: string): Error =>
+      new Error(`The tab of “${this.shownTitleOf(run.info)}” holds this session and ${why}`)
+
+    const lines = (await this.deps.screenLines(run.tabId)) ?? []
+    if (!canBeTyped()) throw notNow(ASKS_FIRST)
+    if (!lines.some((line) => line.trim()))
+      throw notNow('its screen cannot be read now. Open the Koloft window first.')
+    const draft = codexComposerDraft(lines)
+    if (draft === undefined || codexShowsAPanel(lines))
+      throw notNow('shows a menu. Close that menu first.')
+    if (draft && !A_SWITCH_KOLOFT_LEFT_IN_THE_BOX.test(draft))
+      throw notNow('has words you have not sent. Send or delete them first.')
+
+    const command = `/resume ${this.nativeId(key)}`
+    const refusalsOn = (screen: string[]): number =>
+      screen.filter((line) => REFUSED_DURING_A_TURN.test(line)).length
+    const refusalsBefore = refusalsOn(lines)
+    const until = Date.now() + SWITCH_ENDS_WITHIN_MS
+    const keys = [...(draft ? [EMPTY_THE_BOX] : []), command, ENTER]
+    let entered = await this.deps.pty.type(run.tabId, keys, canBeTyped)
+    while (entered && canBeTyped()) {
+      if (run.info?.sessionId === key) return
+      const now = (await this.deps.screenLines(run.tabId)) ?? []
+      const box = codexComposerDraft(now)
+      const stillInTheBox = !!box && command.startsWith(box)
+      const refused = stillInTheBox && refusalsOn(now) > refusalsBefore
+      entered = !refused && Date.now() < until
+      if (entered) await sleep(SWITCH_LOOK_MS)
+      else if (stillInTheBox) await this.deps.pty.type(run.tabId, [EMPTY_THE_BOX], canBeTyped)
+    }
+    if (run.info?.sessionId === key) return
+    if (!canBeTyped()) throw notNow(ASKS_FIRST)
+    throw notNow('is busy. Try again once it is done.')
   }
 
   private shellWroteFile(tabId: string, machine: string | undefined): string | undefined {
@@ -748,7 +874,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         observer.screenLeft()
         this.markDegraded(run())
       },
-      onServerReplaced: () => observer.serverReplaced(),
+      onServerReplaced: (itsTurn) => observer.serverReplaced(itsTurn),
       onError: (error) => {
         this.markDegraded(run())
         this.deps.error(String(error))
@@ -818,6 +944,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const observe = this.observing(() => run, undefined)
     const agent = known.agentTools ? this.deps.agent : undefined
     const tools = this.startOpenShim(
+      undefined,
       undefined,
       (target) => observe({ type: 'open', target }),
       agent && ((dir, name, raw) => agent.answer(tabId, dir, name, raw)),
@@ -1172,20 +1299,27 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     machine: string,
     cwd: string,
     version: string
-  ): Promise<Record<string, unknown> | undefined> {
+  ): Promise<ConfigRead> {
     const there = this.machine(machine)
     await there.ready()
-    await there
-      .sh(CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ, [version], {
+    const realCwd = await there
+      .sh(CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ, [version, cwd], {
         timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
       })
-      .catch(() => undefined)
+      .then((r) => r.stdout.toString('utf8').split('\n')[0] || cwd)
+      .catch(() => cwd)
     const readConfig = (): Promise<unknown> =>
-      this.withMachineRpc(machine, (rpc) => rpc.request('config/read', { cwd }))
+      this.withMachineRpc(machine, (rpc) =>
+        rpc.request('config/read', { cwd: realCwd, includeLayers: true })
+      )
     return readConfig()
       .catch(readConfig)
-      .then((read) => record(record(read).config))
-      .catch(() => undefined)
+      .then((read) => ({
+        realCwd,
+        config: record(record(read).config),
+        layers: record(read).layers
+      }))
+      .catch(() => ({}))
   }
 
   // ADR-0028 CODEX§17
@@ -1660,9 +1794,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       resumes: opts.resumeSessionId && this.nativeId(opts.resumeSessionId)
     })
     // CODEX§16 CODEX§17 CODEX§38
-    const config = machine
+    const { realCwd, config, layers }: ConfigRead = machine
       ? await this.machineConfigAt(machine, barePath(cwd), version)
-      : await this.configAt(home, cwd)
+      : { config: await this.configAt(home, cwd) }
     const browser = endpoint && config ? this.browserOverrides(config) : []
     const stillWaiting =
       opts.resumeSessionId && this.koloftsWordsStillWaiting(opts.resumeSessionId, home)
@@ -1678,6 +1812,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       ? undefined
       : this.startOpenShim(
           process.env.ZDOTDIR,
+          processEnv?.BASH_ENV,
           (target) => observe({ type: 'open', target }),
           agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw))
         )
@@ -1685,10 +1820,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       ? {
           ...this.envFor(home, processEnv),
           ZDOTDIR: openShim.zdotDir,
-          ...(loginShellIsBash() &&
-            !processEnv?.BASH_ENV && {
-              BASH_ENV: bashEnvFileIn(openShim.shimDir)
-            })
+          ...(loginShellIsBash() && { BASH_ENV: bashEnvFileIn(openShim.shimDir) })
         }
       : this.envFor(home, processEnv)
     const said = openShim && path.join(openShim.shimDir, 'said')
@@ -1739,14 +1871,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const hooks: KoloftHook[] = [...CODEX_REPLY_LANGUAGE_HOOKS, ...CODEX_SHELL_WRITES_HOOKS]
     let transport: CodexTransport | undefined
     try {
-      const noPermissionPickedThere = !!machine && !permissions && !opts.resumeSessionId
+      const trustedJustNow = trustedOnMachine.includes(barePath(cwd))
+      const noPermissionPickedThere = !!machine && !permissions
       const [hookTrust, , trustedThere, accountConfig, loginPath] = machine
         ? await Promise.all([
             this.koloftHookStates(hooks, binary, processEnv),
             this.sweptOnce(machine),
-            noPermissionPickedThere &&
-              (trustedOnMachine.includes(barePath(cwd)) ||
-                this.machineTrusts(parseRemoteKey(cwd)!)),
+            noPermissionPickedThere && (trustedJustNow || this.machineTrusts(parseRemoteKey(cwd)!)),
             noPermissionPickedThere ? this.configAt(home, OUTSIDE_EVERY_PROJECT) : undefined,
             this.machine(machine)
               .loginPath()
@@ -1754,9 +1885,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           ])
         : [[], undefined, false, undefined, '']
       // CODEX§16
-      const launchFlags = noPermissionPickedThere
-        ? flagsWithNoPermissionPicked(accountConfig ?? {}, trustedThere)
-        : permissionFlags(permissions)
+      const newThreadsRunWith = noPermissionPickedThere
+        ? permissionsWithNonePicked(
+            accountConfig ?? AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS,
+            projectSettings(layers, trustedJustNow && realCwd ? [realCwd] : []),
+            trustedThere
+          )
+        : permissions
       // ADR-0031
       const trusted = machine
         ? new Set(hookTrust.map((h) => h.command))
@@ -1782,11 +1917,20 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...serverOptions,
         ...(machine
           ? {
-              upstream: (frame, failure) =>
+              upstream: (frame, failure, serverReplaced) =>
                 new MachineCodexUpstream(
-                  this.machineUpstream(machine, tabId, serverKey, home, () => bound?.cwd ?? cwd),
+                  this.machineUpstream(
+                    machine,
+                    tabId,
+                    serverKey,
+                    home,
+                    observer,
+                    () => bound?.cwd ?? cwd,
+                    newThreadsRunWith
+                  ),
                   frame,
-                  failure
+                  failure,
+                  serverReplaced
                 )
             }
           : { outlivesKoloft: true })
@@ -1803,7 +1947,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         '-c',
         EVERY_KEY_SHOWS_AT_ONCE,
         ...TUI_FEATURES,
-        ...(opts.resumeSessionId ? [] : launchFlags),
+        ...(opts.resumeSessionId ? [] : permissionFlags(newThreadsRunWith)),
         ...launchChoiceArgs(opts)
       ]
       if (opts.resumeSessionId) argv.push('resume', this.nativeId(opts.resumeSessionId))
@@ -1947,7 +2091,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     tabId: string,
     serverKey: string,
     home: string,
-    cwdNow: () => string
+    observer: CodexObservation,
+    cwdNow: () => string,
+    newThreadsRunWith: Partial<Permissions> = {}
   ): MachineUpstreamOptions {
     const there = this.machine(machine)
     const { instance } = this.machineDeps()
@@ -1962,13 +2108,20 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       login: this.machineLogin(home),
       macCwd: os.homedir(),
       machineCwd: () => barePath(cwdNow()),
+      threadOnScreen: () => observer.threadOnScreen(),
+      newThreadsRunWith,
+      rejoined: () => {
+        const run = this.runs.get(tabId)
+        if (run) void this.learnTurnsStillRunningUnseen(run)
+      },
       startServerAgain: async () => {
         const r = await there.run(startTheTabServerAgainCmd(tabId), {
           input: Buffer.from(`${passOf(tabId)}\n`),
           timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
         })
         if (sshLinkBroke(r)) return 'machine-unreached'
-        if (r.code !== 0) return 'failed'
+        if (r.code === THE_SERVER_STILL_RUNS_EXIT) return 'still-runs'
+        if (r.code !== 0) return { failed: r.stdout.toString().trim() || r.stderr }
         markAttached(tabId, false)
         return 'started'
       },
@@ -2026,6 +2179,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   private startOpenShim(
     userZdotdir: string | undefined,
+    userBashEnv: string | undefined,
     open: (target: string) => void,
     agent?: (dir: string, name: string, raw: unknown) => void,
     takesBack?: OpenShim
@@ -2041,6 +2195,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         backend: 'codex',
         cannotWriteTheRequest: CODEX_SANDBOX_IS_READ_ONLY,
         userZdotdir,
+        userBashEnv,
         open,
         agent,
         takesBack
@@ -2136,6 +2291,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected async endRun(run: CodexRun): Promise<void> {
+    run.observer.stillLoaded([])
     if (run.machine)
       try {
         fs.rmSync(this.machine(run.machine).tabFiles(run.tabId).dir, {
@@ -2156,10 +2312,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     run: CodexRun
   ): Pick<
     BackendSessionInfo,
-    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft'
+    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft' | 'unseen'
   > {
+    const unseen = run.observer.unseenNow().map(({ threadId, asks }): UnseenTurn => {
+      const sessionId = this.keyOf(threadId, run.machine)
+      const title = this.titleOfKey(sessionId) ?? PLACEHOLDER_TITLES[this.id]
+      return { sessionId, title, status: asks ? 'approval' : 'working' }
+    })
     return {
       details: { observation: 'live' },
+      unseen: unseen.length ? unseen : undefined,
       // ADR-0039
       ...(run.machine && { runsOnWithoutKoloft: true }),
       ...(run.account && { pickedAccount: run.account, pickedAccountKind: 'codex-home' })

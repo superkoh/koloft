@@ -390,7 +390,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         '[Koloft] Antigravity closed before the session started (exit code 4)'
       )
       expect(await terminalText(page, notInstalled)).toContain(
-        '[Koloft] need curl or wget to install agy'
+        '[Koloft] curl is missing, and this machine has no sudo'
       )
       await expect(rowOfTab(page, notInstalled).locator('.ws-tab-sub')).toContainText(
         'exited (code 4)'
@@ -691,7 +691,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
       await addMachine(page, 'kt-key', 'kuser')
       const notInstalled = await newAgyTabOn(page, 'kt-key')
       await screenOf(page, notInstalled, AGY_DRAWS_ITS_PROMPT_MS).toContain(
-        '[Koloft] need curl or wget to install agy'
+        '[Koloft] curl is missing, and this machine has no sudo'
       )
       await expect.poll(() => tabScriptsRunningOn(lab, 'kuser'), { timeout: 30_000 }).toEqual([])
       expect(filesHoldingTheWebSignInOn(lab, 'kuser')).toEqual([])

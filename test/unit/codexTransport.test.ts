@@ -6,7 +6,11 @@ import os from 'os'
 import path from 'path'
 import { once } from 'events'
 import WebSocket from 'ws'
-import type { CodexFrame, KeptServer } from '../../src/agents/codex/main/codexTransport'
+import type {
+  CodexFrame,
+  KeptServer,
+  TurnOfAReplacedServer
+} from '../../src/agents/codex/main/codexTransport'
 import { remoteAnswerCommand } from '../../src/main/remote/install'
 import { sharedProcessTable } from '../../src/main/processTable'
 
@@ -475,14 +479,14 @@ describe('Codex TUI transport', () => {
   })
 
   // CODEX§34
-  it('an app-server that dies after it served the TUI drops the TUI without an error notice, and the TUI that connects again gets a new app-server', async () => {
+  it('an app-server that dies after it served the TUI drops the TUI without an error notice, says a turn may have been cut off, and the TUI that connects again gets a new app-server', async () => {
     const errors: Error[] = []
-    let replaced = 0
+    const replaced: TurnOfAReplacedServer[] = []
     const transport = await createCodexTransport({
       binary,
       cwd: directory,
       onFrame: () => {},
-      onServerReplaced: () => replaced++,
+      onServerReplaced: (itsTurn) => replaced.push(itsTurn),
       onError: (e) => errors.push(e)
     })
     cleanups.push(() => transport.stop())
@@ -499,7 +503,7 @@ describe('Codex TUI transport', () => {
       id: 3,
       result: { seen: ['initialize', 'initialized', 'thread/read'] }
     })
-    expect(replaced).toBe(1)
+    expect(replaced).toEqual(['cut off'])
     expect(errors).toEqual([])
   })
 
@@ -527,32 +531,42 @@ describe('Codex TUI transport', () => {
     expect(errors.map((e) => e.message)).toEqual([expect.stringContaining('app-server exited')])
   })
 
-  // CODEX§34
-  it('a remote screen that connects again gets a new line to the same app-server on the machine, and a remote app-server that dies ends the connection, since only the machine can start one', async () => {
+  const aRemoteAppServer = async () => {
+    const told: TurnOfAReplacedServer[] = []
+    const errors: Error[] = []
+    const count = { lines: 0, upstreams: 0 }
     let failure!: (error: Error) => void
-    let lines = 0
-    let upstreams = 0
+    let serverReplaced!: (itsTurn: TurnOfAReplacedServer) => void
     const transport = await createCodexTransport({
       binary,
       cwd: directory,
       onFrame: () => {},
-      upstream: (frame, failed) => {
+      onServerReplaced: (itsTurn) => told.push(itsTurn),
+      onError: (e) => errors.push(e),
+      upstream: (frame, failed, replaced) => {
         failure = failed
-        upstreams++
+        serverReplaced = replaced
+        count.upstreams++
         return {
           ready: Promise.resolve(),
           limit: DEFAULT_MAX_FRAME,
           write: (raw) => {
             const f = JSON.parse(raw.toString()) as CodexFrame
-            if (f.method === 'initialize')
+            if (f.id !== undefined)
               frame(readFrame(Buffer.from(JSON.stringify({ id: f.id, result: {} })))!)
           },
           stop: () => Promise.resolve(),
-          newScreen: () => lines++
+          newScreen: () => count.lines++
         }
       }
     })
     cleanups.push(() => transport.stop())
+    return { transport, told, errors, count, failure, serverReplaced }
+  }
+
+  // CODEX§34
+  it('a remote screen that connects again gets a new line to the same app-server on the machine, and a remote app-server that is gone for good ends the connection and says why', async () => {
+    const { transport, errors, count, failure } = await aRemoteAppServer()
     const socket = await connect(transport.url)
     await handshake(socket)
     const closed = once(socket, 'close')
@@ -560,11 +574,37 @@ describe('Codex TUI transport', () => {
     await closed
     const again = await connect(transport.url)
     await handshake(again)
-    expect({ lines, upstreams }).toEqual({ lines: 1, upstreams: 1 })
+    expect(count).toEqual({ lines: 1, upstreams: 1 })
     const dropped = once(again, 'close')
-    failure(new Error('Codex on the machine is no longer running'))
+    const goneForGood = new Error('Codex on the machine is no longer running')
+    failure(goneForGood)
     await dropped
+    expect(errors).toEqual([goneForGood])
     await expect(connect(transport.url)).rejects.toThrow()
+  })
+
+  // CODEX§34
+  it('a remote app-server replaced with no turn running leaves the screen connected, since a screen that is cut off never sends the prompt it was typed; one replaced in the middle of a turn, or of one that may have ended unseen, has the screen connect again, since only that takes the turn off it', async () => {
+    const { transport, told, errors, count, serverReplaced } = await aRemoteAppServer()
+    let socket = await connect(transport.url)
+    await handshake(socket)
+
+    serverReplaced('none')
+    const reply = nextFrame(socket)
+    socket.send(JSON.stringify({ id: 2, method: 'thread/read', params: {} }))
+    expect(await reply).toEqual({ id: 2, result: {} })
+    expect(count.lines).toBe(0)
+
+    for (const itsTurn of ['cut off', 'may have ended'] as const) {
+      const dropped = once(socket, 'close')
+      serverReplaced(itsTurn)
+      await dropped
+      socket = await connect(transport.url)
+      await handshake(socket)
+    }
+    expect(count).toEqual({ lines: 2, upstreams: 1 })
+    expect(told).toEqual(['none', 'cut off', 'may have ended'])
+    expect(errors).toEqual([])
   })
 
   it('an app-server that dies before it ever answered the TUI ends the connection', async () => {
@@ -956,6 +996,14 @@ describe('the Codex server of a tab that outlives Koloft', () => {
       const started = nextFrame(screen)
       screen.send(JSON.stringify({ id: 2, method: 'thread/start', params: { cwd: directory } }))
       const threadId = ((await started) as { result: { thread: { id: string } } }).result.thread.id
+      const itsTurnEnded = new Promise<void>((ended) =>
+        screen.on('message', (raw) => {
+          if (JSON.parse(raw.toString()).method === 'turn/completed') ended()
+        })
+      )
+      const input = [{ type: 'text', text: 'before the restart' }]
+      screen.send(JSON.stringify({ id: 3, method: 'turn/start', params: { threadId, input } }))
+      await itsTurnEnded
       screen.terminate()
 
       const next = await keptTransport(JSON.parse(JSON.stringify(kept)))

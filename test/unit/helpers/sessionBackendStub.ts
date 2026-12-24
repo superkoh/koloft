@@ -38,6 +38,7 @@ export function stubBackend(
     takeBack: async () => {},
     hasTab: () => false,
     workspaceOfTab: () => undefined,
+    tabsIn: () => [],
     aliveTabFor: () => undefined,
     runningBindings: () => new Map<string, string>(),
     stop: () => {},
@@ -103,5 +104,6 @@ export const lifecycle = () => ({
   open: vi.fn(),
   turnEnded: vi.fn(),
   asked: vi.fn(),
-  promptBeforeBind: vi.fn()
+  promptBeforeBind: vi.fn(),
+  unseenTurn: vi.fn()
 })

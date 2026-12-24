@@ -59,6 +59,7 @@ import { SessionBackends } from '../../src/core/agent/sessionBackends'
 import type { ResumeProbes } from '../../src/main/resumePlan'
 import { codexBackend } from '../../src/agents/codex/main/backend'
 import { agyBackend } from '../../src/agents/agy/main/backend'
+import { listAgyCmd } from '../../src/agents/agy/main/agyTab'
 import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
 import type { AgySessions } from '../../src/agents/agy/main/agySessions'
 import {
@@ -66,8 +67,7 @@ import {
   claudeBackendIn,
   codexSessionsIn,
   makeWorld,
-  recordingPty,
-  recordingSsh
+  recordingPty
 } from './helpers/agentTabs'
 import { lifecycle } from './helpers/sessionBackendStub'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
@@ -83,7 +83,6 @@ const EVERY_FOLDER_HAS_FILES =
   'transcripts t\nhooks h\n' + Array.from({ length: 12 }, () => 'extra e\n').join('')
 const SSH_MASTER_FULL =
   'mux_client_request_session: session request failed: Session open refused by peer'
-const ANTIGRAVITY_LISTER = 'agy-list.mjs'
 
 interface Agents {
   codex: CodexSessions
@@ -211,11 +210,7 @@ async function targetOf(c: Case): Promise<RemoteTarget> {
       ])
       const agy = agySessionsIn(world, recordingPty('agy-tab').pty, {
         pinnedMachines: () => [...agyListsOn],
-        machine: {
-          run: recordingSsh((readable) =>
-            readable.includes(ANTIGRAVITY_LISTER) ? { stdout: Buffer.from(listed) } : {}
-          ).run
-        }
+        machine: { run: async (cmd) => answered(cmd === listAgyCmd() ? listed : '') }
       })
       stops.push(
         () => codex.stopAll(),

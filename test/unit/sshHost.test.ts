@@ -33,6 +33,11 @@ const runOnMachine = shellOnThisMacAsTheMachine(
 
 const machine = (run = runOnMachine, tabs: Partial<TabsOnMachineDeps> = {}): SshHost =>
   new SshHost(MACHINE, {
+    moreSkillFoldersInTheHome: (backend) =>
+      agentsWithTheirCatalogs({
+        codexConfig: '/no-codex/config.toml',
+        ownersGemini: '/no-gemini'
+      }).moreSkillFoldersInTheHomeOfAMachine(backend),
     run,
     shell: () => ({ spawnCwd: '/' }),
     watch: () => {},
@@ -373,7 +378,7 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       ])
     })
 
-    it("offers a Codex or Antigravity task the machine's own folders for that agent, read on the machine (#675)", async () => {
+    it("offers a task the machine's own folders for its agent, read on the machine: the owner's ~/.codex/skills there for Codex, and for no other agent (#675, #1617)", async () => {
       const put = (file: string, text = '---\ndescription: d\n---'): void => {
         fs.mkdirSync(path.dirname(file), { recursive: true })
         fs.writeFileSync(file, text)
@@ -383,11 +388,13 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       put(path.join(repo, '.codex', 'skills', 'codex-only', 'SKILL.md'))
       put(path.join(repo, '.claude', 'skills', 'claude-only', 'SKILL.md'))
       put(path.join(home, '.agents', 'skills', 'mine', 'SKILL.md'))
+      put(path.join(home, '.codex', 'skills', 'owners', 'SKILL.md'), '---\nname: owners\n---')
 
-      const names = async (backend: 'codex' | 'agy'): Promise<string[]> =>
+      const names = async (backend: 'claude' | 'codex' | 'agy'): Promise<string[]> =>
         (await machine().listSkills(keyed(repo), backend)).map((s) => s.name)
-      expect(await names('codex')).toEqual(['$codex-only', '$shared', '$mine'])
+      expect(await names('codex')).toEqual(['$codex-only', '$shared', '$mine', '$owners'])
       expect(await names('agy')).toEqual(['/agy-only'])
+      expect(await names('claude')).toEqual(['/claude-only'])
     })
 
     it('answers a koloft request on the machine: the reply lands whole beside it and the request goes, while a request whose command already gave up gets no reply, and one that wants no answer just goes', async () => {
@@ -403,6 +410,40 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
 
       expect(fs.readdirSync(hookDir)).toEqual(['res-r1.json'])
       expect(fs.readFileSync(path.join(hookDir, 'res-r1.json'), 'utf8')).toBe(reply)
+    })
+
+    // PLATFORM§33
+    it.each([
+      ['before any of the reply', ''],
+      ['when half of the reply', '{"exit":0,"text":"do']
+    ])(
+      'when the ssh that writes a reply is cut off %s went over, leaves no reply for the waiting command to read, nor a half file, and leaves its request',
+      async (_when, wentOver) => {
+        const hookDir = path.join(home, '.koloft', 'hook-sessions')
+        fs.mkdirSync(hookDir, { recursive: true })
+        fs.writeFileSync(path.join(hookDir, 'req-r1.json'), '{}')
+        const cutOff = machine((cmd, opts) =>
+          runOnMachine(cmd, { ...opts, input: Buffer.from(wentOver) })
+        )
+
+        await cutOff.answerRequest('r1', '{"exit":0,"text":"done"}')
+
+        expect(fs.readdirSync(hookDir)).toEqual(['req-r1.json'])
+      }
+    )
+
+    it('a reply still on its way when the command that asked gave up leaves no file on the machine', async () => {
+      const hookDir = path.join(home, '.koloft', 'hook-sessions')
+      const request = path.join(hookDir, 'req-r1.json')
+      fs.mkdirSync(hookDir, { recursive: true })
+      fs.writeFileSync(request, '{}')
+      const commandGivesUpMeanwhile = machine((cmd, opts) =>
+        runOnMachine(`(sleep 1; rm -f '${request}'; cat) | (${cmd})`, opts)
+      )
+
+      await commandGivesUpMeanwhile.answerRequest('r1', '{"exit":0,"text":"done"}')
+
+      expect(fs.readdirSync(hookDir)).toEqual([])
     })
 
     it("leaves Koloft's notice under every tab id the tab ran under, merges a new one in only while no copy has been taken, else writes it fresh to every copy, and drops every copy", async () => {

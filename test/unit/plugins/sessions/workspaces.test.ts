@@ -1047,7 +1047,9 @@ describe('WorkspaceManager: pending launches', () => {
     expect(fs.existsSync(path.join(projectsRoot, encodeCwd(wtDir)))).toBe(false)
   })
 
-  it('counts a pending launch as a live session for workspace removal', async () => {
+  it('counts for removal, once each, a starting tab, a session that bound after the last scan, whose row still reads cold, and a live tab here that no row shows', async () => {
+    writeJsonl(repo, 's1')
+    own('s1')
     const killed: string[] = []
     disposeRows()
     mgr = managerAndStore({
@@ -1059,16 +1061,19 @@ describe('WorkspaceManager: pending launches', () => {
       },
       projectInfo: projectInfoFor,
       runningBindings: () => bindings,
+      tabsIn: (p) => (p === repo ? ['tab-1', 'tab-2', 'tab-3'] : ['tab-of-the-other-workspace']),
       killTab: (t) => killed.push(t),
       pushRows: (p) => pushed.push(p)
     })
     startRows()
     claude.launchStarted('tab-1', repo)
-    await vi.waitFor(() => expect(latest(repo).rows).toHaveLength(1))
+    await vi.waitFor(() => expect(latest(repo).rows).toHaveLength(2))
+    bindings.set('s1', 'tab-2')
+    expect(latest(repo).rows.find((r) => r.id === 's1')?.running).toBe(false)
 
-    expect(mgr.remove(repo)).toEqual({ running: 1, jobs: 0, removed: false })
+    expect(mgr.remove(repo)).toEqual({ running: 3, jobs: 0, removed: false })
     mgr.removeConfirmed(repo)
-    expect(killed).toEqual(['tab-1'])
+    expect(killed.sort()).toEqual(['tab-1', 'tab-2', 'tab-3'])
     expect(layout.workspaces.map((w) => w.path)).toEqual([plain])
   })
 

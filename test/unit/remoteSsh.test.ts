@@ -318,6 +318,27 @@ describe('what the sidebar says when a machine cannot be reached', () => {
       problemOf({ code: 1, stderr: 'rsync(73905): error: unexpected tag 103 (0x6e6f6320)\n' })
     ).toMatch(/prints text when it starts/)
   })
+
+  it.each([
+    ['bash', 'bash: line 1: rsync: command not found'],
+    ['sh', 'sh: 1: rsync: not found'],
+    ['zsh', 'zsh:1: command not found: rsync'],
+    ['tcsh', 'rsync: Command not found.'],
+    ['fish', 'fish: Unknown command: rsync'],
+    ['ksh', 'ksh: rsync: not found'],
+    ['mksh', 'mksh: rsync: inaccessible or not found']
+  ])(
+    'says a machine whose login shell is %s has no rsync and what to do about it, not rsync’s own last word',
+    (_shell, itSays) => {
+      const said = problemOf({
+        code: 12,
+        stderr: `${itSays}\nrsync(73905): error: unexpected end of file\n`
+      })
+      expect(said).toMatch(/has no rsync/)
+      expect(said).toMatch(/start a session there/)
+      expect(said).not.toContain('unexpected end of file')
+    }
+  )
 })
 
 describe("U-SSH-2: remote command result code is null on a local timeout, 127 for a missing binary, else the command's own", () => {

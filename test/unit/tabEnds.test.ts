@@ -322,6 +322,22 @@ const REPORTED_AS_EXITED_UNCLEANLY: Sent = [
   { type: 'exited', clean: false, title: PLACEHOLDER_SESSION_TITLE, sessionId: CLAUDE_SESSION }
 ]
 
+describe('removing the workspace of a tab that still starts, told to the real backends', () => {
+  it.each(STORED)(
+    '%s: its tab with no session yet is named as a tab of its workspace alone, and is stopped before that workspace goes, not when another one does',
+    async (_name, agent) => {
+      const a = await aTabOfEveryAgent()
+      const { backend, sessions } = a[agent]
+      expect(backend.tabsIn(ON_THE_MACHINE)).toEqual([TAB_OF[agent]])
+      expect(backend.tabsIn(world.repo)).toEqual([])
+      await backend.beforeWorkspaceRemoved(world.repo)
+      expect(sessions.hasTab(TAB_OF[agent])).toBe(true)
+      await backend.beforeWorkspaceRemoved(ON_THE_MACHINE)
+      expect(sessions.hasTab(TAB_OF[agent])).toBe(false)
+    }
+  )
+})
+
 describe('a session tab whose terminal ended, told to the three real backends through the teardown wiring', () => {
   it('Claude Code: a tab on this Mac whose claude died without an end report is reported as exited with its session and its title, and its row is no longer alive', async () => {
     const a = await aTabOfEveryAgent()

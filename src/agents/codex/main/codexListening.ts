@@ -143,7 +143,7 @@ export function screenThatEndsItsServer(
 
 const TRY_AGAIN_ROW = /Couldn.t reconnect to the app server/
 const RETRY_WITH_CTRL_R = /press Ctrl\+R to retry/
-const ENTER = '\r'
+export const ENTER = '\r'
 const CTRL_R = '\x12'
 
 // CODEX§47

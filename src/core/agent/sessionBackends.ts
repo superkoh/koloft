@@ -23,7 +23,7 @@ import {
   type WorktreeRecords,
   type WorktreeRecordsOfEveryAgent
 } from './worktreeRecords'
-import { identityOf, sourceOf, SESSION_BACKENDS } from '@shared/sessionBackend'
+import { identityOf, notLoadedLine, sourceOf, SESSION_BACKENDS } from '@shared/sessionBackend'
 import { hostOf } from '@shared/remoteKey'
 import { firstFreeName } from '@shared/worktreeName'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
@@ -54,7 +54,8 @@ export interface SessionMessages {
   ): Promise<boolean>
 }
 
-export type HandOverLaunch = { role: string; firstPrompt: string } | { firstPrompt: string }
+export type HandOverLaunch =
+  { role: string; firstPrompt: string } | { firstPrompt: string; besideFirstPrompt?: string }
 
 export type TabExit = Pick<TabEnded, 'tabId' | 'exitCode' | 'signal' | 'crashed'>
 
@@ -101,6 +102,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   takeBack(tab: TabTakenBack): Promise<void>
   hasTab(tabId: string): boolean
   workspaceOfTab(tabId: string): string | undefined
+  tabsIn(workspace: string): string[]
   aliveTabFor(key: string): string | undefined
   stop(tabId: string, restarting?: boolean): void | Promise<void>
   archive(key: string): boolean
@@ -163,11 +165,10 @@ export interface SessionLifecycle {
   turnEnded(tabId: string, turn: Turn, endedAfterTheNextBegan: boolean, lastReply?: string): void
   asked(tabId: string, id: string): void
   promptBeforeBind(tabId: string, shown: boolean): void
+  unseenTurn(event: Extract<SessionEvent, { type: 'unseen-turn' }>): void
 }
 
 const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
-
-const unavailable = (id: BackendId): string => `Session backend is unavailable: ${id}`
 
 export class SessionBackends {
   private adapters = new Map<BackendId, SessionBackend>()
@@ -229,6 +230,9 @@ export class SessionBackends {
       case 'did':
         if (event.what !== undefined) this.lifecycle.didSomething(tabId)
         break
+      case 'unseen-turn':
+        this.lifecycle.unseenTurn(event)
+        break
       case 'model-busy':
         if (event.tell) this.modelBusy(tabId)
     }
@@ -254,7 +258,7 @@ export class SessionBackends {
 
   get(id: BackendId): SessionBackend {
     const backend = this.adapters.get(id)
-    if (!backend) throw new Error(unavailable(id))
+    if (!backend) throw new Error(notLoadedLine(id))
     return backend
   }
 
@@ -271,6 +275,10 @@ export class SessionBackends {
     return this.ownerOfSession(key)?.transcriptExists(key) ?? false
   }
 
+  trustsFolder(backend: BackendId, dir: string): boolean | Promise<boolean> {
+    return this.adapters.get(backend)?.trustsFolder(dir) ?? true
+  }
+
   noAccountToResume(key: string): string | null {
     const owner = this.ownerOfSession(key)
     return owner ? this.noUsableAccount(owner.id) : null
@@ -279,7 +287,10 @@ export class SessionBackends {
   resumePlan(key: string): Promise<ResumePlan> {
     return (
       this.ownerOfSession(key)?.resumePlan(key) ??
-      Promise.resolve({ action: 'unavailable', reason: 'not-found' })
+      Promise.resolve({
+        action: 'unavailable',
+        reason: identityOf(key) ? 'agent-not-loaded' : 'not-found'
+      })
     )
   }
 
@@ -321,6 +332,10 @@ export class SessionBackends {
 
   workspaceOfTab(tabId: string): string | undefined {
     return this.ownerOfTab(tabId)?.workspaceOfTab(tabId)
+  }
+
+  tabsIn(workspace: string): string[] {
+    return this.everyAgent().flatMap((backend) => backend.tabsIn(workspace))
   }
 
   showsAPanel(tabId: string, screen?: string[]): Promise<boolean | undefined> {
@@ -632,7 +647,7 @@ export class SessionBackends {
   // ADR-0030
   noUsableAccount(kind: BackendId): string | null {
     const backend = this.adapters.get(kind)
-    if (!backend) return unavailable(kind)
+    if (!backend) return notLoadedLine(kind)
     return backend.accountUsable() ? null : this.noAccountMessage(kind)
   }
 }

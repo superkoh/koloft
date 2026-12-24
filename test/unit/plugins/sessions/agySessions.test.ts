@@ -191,6 +191,17 @@ describe('AgySessions launch', () => {
     expect(sessions.showsPromptBeforeBind(id)).toBe(true)
   })
 
+  it('names a tab as one of its workspace while it starts and once its session is bound, until it is being stopped', async () => {
+    const { id } = await launch()
+    expect(sessions.tabsIn(repo)).toEqual([id])
+    const bound = await boundTab()
+    expect(sessions.list().find((s) => s.nativeSessionId)?.tabId).toBe(bound)
+    expect(sessions.tabsIn(repo)).toEqual([id, bound])
+    const stopping = sessions.stop(bound)
+    expect(sessions.tabsIn(repo)).toEqual([id])
+    await stopping
+  })
+
   it('asks before every action by default, "edit without asking" starts accept-edits mode, and a resume opens the stored conversation with the permission it had', async () => {
     await launch()
     await launch({ permission: 'acceptEdits' })
@@ -1790,6 +1801,42 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(line).not.toContain('the private words')
   })
 
+  // ADR-0044
+  it("while another tmux session on the machine has the conversation's name, a message to the tab goes to the tmux session the tab really has, and only that name finds the tab; once a later rename works both go by the new name; a machine whose title script tells no name has the tab under the conversation's name, and before any title the tab keeps its launch name, also once a hook named its conversation", async () => {
+    Object.assign(pty, { get: () => ({ alive: true }) })
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const firstName = `m-${id}-t`
+    const messageGoesTo = async (tabId: string): Promise<unknown> => {
+      expect(await sessions.deliver(tabId, 'hello')).toBe(true)
+      return overSsh.send.mock.lastCall?.[1]
+    }
+    const tabUnder = (name: string): string | undefined => sessions.tabOfTmuxSession('devbox', name)
+
+    mirrored(id, [{ event: 'SessionStart', input: { conversationId: A } }])
+    expect(await messageGoesTo(id)).toBe(firstName)
+    expect([firstName, `k-${A}`].map(tabUnder)).toEqual([id, undefined])
+
+    mirrored(id, [titleSays('idle'), { tmux: firstName }])
+    expect(await messageGoesTo(id)).toBe(firstName)
+    expect([firstName, `k-${A}`].map(tabUnder)).toEqual([id, undefined])
+
+    mirrored(id, [titleSays('working'), titleSays('idle')])
+    expect(await messageGoesTo(id)).toBe(firstName)
+
+    mirrored(id, [titleSays('idle'), { tmux: `k-${A}` }])
+    expect(await messageGoesTo(id)).toBe(`k-${A}`)
+    expect([firstName, `k-${A}`].map(tabUnder)).toEqual([undefined, id])
+
+    mirrored(id, [{ ...titleSays('idle'), conversation_id: B }, { tmux: `k-${A}` }])
+    expect(await messageGoesTo(id)).toBe(`k-${A}`)
+    expect([`k-${A}`, `k-${B}`].map(tabUnder)).toEqual([id, undefined])
+
+    const older = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(older.id, [{ ...titleSays('idle'), conversation_id: CHILD }])
+    expect(await messageGoesTo(older.id)).toBe(`k-${CHILD}`)
+    expect(tabUnder(`k-${CHILD}`)).toBe(older.id)
+  })
+
   // AGY§13
   it.each([
     {
@@ -2562,7 +2609,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     })
   })
 
-  it("closing the tab ends the machine's tmux session by the name agy's title script gave it, by the conversation's name before that, and by the tab's launch name before it binds; quitting Koloft leaves a tab with a conversation running to attach to again, and ends one with none under its launch name alone", async () => {
+  it("closing the tab ends the machine's tmux session by the name agy's title script gave it, by the conversation's name when only a title that tells no name came, and by the tab's launch name before any title, bound by a hook or not; quitting Koloft leaves a tab with a conversation running, also one whose tmux session still has its launch name, and ends one with none under its launch name alone", async () => {
     const first = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     machine.tmuxThere = `k-${B}`
     await sessions.stop(first.id)
@@ -2570,25 +2617,61 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     const second = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     mirrored(second.id, [{ event: 'SessionStart', input: { conversationId: A } }])
     await sessions.stop(second.id)
+    const older = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(older.id, [titleSays('idle')])
+    await sessions.stop(older.id)
     const third = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     await sessions.stop(third.id)
-    expect(machine.ended).toEqual([`k-${B}`, `k-${A}`, `m-${third.id}-t`])
+    const closed = [`k-${B}`, `m-${second.id}-t`, `k-${A}`, `m-${third.id}-t`]
+    expect(machine.ended).toEqual(closed)
     const talking = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     mirrored(talking.id, [{ event: 'SessionStart', input: { conversationId: A } }])
+    const neverRenamed = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(neverRenamed.id, [
+      { ...titleSays('idle'), conversation_id: B },
+      { tmux: `m-${neverRenamed.id}-t` }
+    ])
     const untouched = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     machine.tmuxThere = `k-${B}`
     await sessions.stopAll()
-    expect(machine.ended).toEqual([`k-${B}`, `k-${A}`, `m-${third.id}-t`, `m-${untouched.id}-t`])
+    expect(machine.ended).toEqual([...closed, `m-${untouched.id}-t`])
   })
 
-  it('a tab whose tmux session left the machine closes once the machine still lacks it a moment later', async () => {
+  it("a tab whose tmux session left the machine closes once the machine still lacks it a moment later, also when the tab shows a newer conversation by then; a tab whose own session has another name stays open, its session running, when another tmux session that had its conversation's name leaves", async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
-      mirrored(id, [{ event: 'SessionStart', input: { conversationId: A } }])
+      mirrored(id, [titleSays('idle'), { tmux: `k-${A}` }])
       sessions.noticeRemoteExits('devbox', [A])
       await vi.runAllTimersAsync()
       expect(sessions.list()).toEqual([])
+      expect(machine.ended).toEqual([`k-${A}`])
+
+      const movedOn = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      mirrored(movedOn.id, [
+        { ...titleSays('idle'), conversation_id: CHILD },
+        { tmux: `k-${CHILD}` },
+        { ...titleSays('idle'), conversation_id: B },
+        { tmux: `k-${CHILD}` }
+      ])
+      sessions.noticeRemoteExits('devbox', [B])
+      await vi.runAllTimersAsync()
+      expect(sessions.list().map((s) => s.nativeSessionId)).toEqual([B])
+      expect(machine.ended).toEqual([`k-${A}`])
+      sessions.noticeRemoteExits('devbox', [CHILD])
+      await vi.runAllTimersAsync()
+      expect(sessions.list()).toEqual([])
+      expect(machine.ended).toEqual([`k-${A}`, `k-${CHILD}`])
+
+      const neverRenamed = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      mirrored(neverRenamed.id, [
+        { ...titleSays('idle'), conversation_id: B },
+        { tmux: `m-${neverRenamed.id}-t` }
+      ])
+      sessions.noticeRemoteExits('devbox', [B])
+      await vi.runAllTimersAsync()
+      expect(sessions.list().map((s) => s.nativeSessionId)).toEqual([B])
+      expect(machine.ended).toEqual([`k-${A}`, `k-${CHILD}`])
     } finally {
       vi.useRealTimers()
     }
