@@ -435,9 +435,9 @@ export const start: PluginStart<
   registerDiscordCommand(commands, {
     channelOf: (tabId) => binding?.channelOfTab(tabId),
     quiet: (tabId) => !!relay && !relay.reaches(tabId),
-    send: async (tabId, channelId, files, text) => {
+    send: async (channelId, files, text) => {
       if (!relay) throw new Error(d.stillStarting)
-      await relay.sendFor(tabId, channelId, files, text)
+      await relay.send(channelId, files, text)
     },
     shoot: shootPage,
     cardsWaitFor: (tabId, channelId, sent) => relay?.cardsWaitFor(tabId, channelId, sent),

@@ -202,8 +202,12 @@ export class DiscordRelay {
   }
 
   private replyNotTaken(tab: string): void {
+    const status = this.d.status(tab)
+    if (!status) return
     this.replyLost.add(tab)
+    if (status !== 'waiting' && status !== 'idle') return
     this.d.replyNotTaken(tab)
+    this.replyLost.delete(tab)
   }
 
   private answersDiscord(tab: string, answer: DiscordAnswer): AnswerClaim {
@@ -323,16 +327,6 @@ export class DiscordRelay {
 
   send(channelId: string, files: DiscordFile[], text: string): Promise<void> {
     return this.sendParts(channelId, files, splitForDiscord(toDiscordMarkdown(text)))
-  }
-
-  async sendFor(tab: string, channelId: string, files: DiscordFile[], text: string): Promise<void> {
-    try {
-      await this.send(channelId, files, text)
-    } catch (error) {
-      this.replyNotTaken(tab)
-      throw error
-    }
-    this.replyLost.delete(tab)
   }
 
   async sendParts(channelId: string, files: DiscordFile[], parts: string[]): Promise<void> {
@@ -464,12 +458,12 @@ export class DiscordRelay {
   }
 
   turnStarted(tab: string): void {
-    this.replyLost.delete(tab)
     const before = this.d.status(tab)
     if (before === 'approval') return
     const [next, ...rest] = this.typedNotStarted.get(tab) ?? []
     this.typedNotStarted.set(tab, rest)
     const going = before === 'working' ? this.running.get(tab) : undefined
+    if (!going) this.replyLost.delete(tab)
     const run = going ?? { took: [], joinedByWordsNotHandedOver: false }
     this.running.set(tab, run)
     if (next) run.took.push(next)

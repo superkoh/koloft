@@ -3809,10 +3809,8 @@ app.whenReady().then(() => {
     turnOver: (tabId) => runtime.turnOver(tabId),
     ownerTookOver: (tabId) => sessionCommand.ownerTookOver(tabId),
     ownerSpoke: (tabId) => void attention.askedAgain(tabId),
-    replyNotTaken: (tabId) => {
-      if (runtime.statusOf(tabId) === 'waiting')
-        attention.turnNotTakenElsewhereAfterAll(tabId, attentionSubjectOf(tabId))
-    },
+    replyNotTaken: (tabId) =>
+      attention.turnNotTakenElsewhereAfterAll(tabId, attentionSubjectOf(tabId)),
     link,
     download: async (url) => {
       const res = await fetch(url)
