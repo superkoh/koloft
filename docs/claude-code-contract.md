@@ -6263,9 +6263,15 @@ sessions.
     bare words, `origin.kind: "human"` once read. Up at the input box takes every typed
     line back and writes `popAll` with its `content`; messages from sessions stay queued.
     Esc during a turn sends the first message queued at once.
-  - Every turn that ends by itself writes `turn_duration` (§2), and none follows an
-    `enqueue` that a stop cut off. `/clear` typed before the messages takes them into the
-    new conversation; the old file keeps their `enqueue`, then a `turn_duration`.
+  - The queue is read first in, first out, not always emptied when a turn ends: of 6,523
+    Koloft messages read in the transcripts of one Mac's last 20 days (2026-12-23,
+    counted, not run), none was read after one that arrived later, and at 515 turn ends one
+    or more still waited and was read next. A prompt typed at an idle claude is a `user`
+    record with `promptSource` `typed` (`suggestion_accepted` for an accepted suggestion,
+    `queued` for a line that waited), so nothing waits when one is written.
+  - `/clear` typed during a turn is an `enqueue` with `content` `/clear`. It takes what is
+    queued behind it into the new conversation; the old file keeps those `enqueue`s, then
+    a bare `dequeue` and the `turn_duration`.
   - A `--fork-session` file and a `/fork` copy hold none of the old queue records.
   - `/resume <id>` typed in a running claude hands over nothing either. Its registry entry
     (§11) then has the new `sessionId` and `sessionSince`, the time it moved, beside its

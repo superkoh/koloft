@@ -15,7 +15,7 @@ import { findTranscript, PROJECTS_ROOT, readFromTheEnd, theTurnEndsHere } from '
 const textTaken = (obj: TranscriptRecord): string =>
   (obj.type === 'user' && messageText(obj.message?.content)) || obj.attachment?.prompt || ''
 
-const PROMPTS_THAT_NEVER_QUEUED = ['typed']
+const PROMPTS_THAT_NEVER_QUEUED = ['typed', 'suggestion_accepted']
 const TAKES_WHAT_IS_QUEUED_BEHIND_IT_AWAY = /^\/(clear|new|reset)\b/
 const TELLS_WHAT_WAITS = /"queue-operation"|\(Koloft message |"promptSource":"|"turn_duration"/
 
@@ -24,18 +24,19 @@ interface WhatWaits {
   olderRecordsChangeNothing: boolean
 }
 
+const A_CLEAR = 'a queued /clear'
+
 // CC§13
 export function whatWaits(lines: string[], itsClaudeTookOverAt: number): WhatWaits {
-  const waiting = new Map<string, KoloftMessage>()
-  let aClearIsQueued = false
+  const waiting = new Map<string, KoloftMessage | typeof A_CLEAR>()
   let olderRecordsChangeNothing = false
   const noneWaits = (): void => {
     waiting.clear()
     olderRecordsChangeNothing = true
   }
-  const taken = (text: string): void => {
+  const readInItsTurn = (text: string): void => {
     const inOrder = [...waiting.keys()]
-    const last = inOrder.findLastIndex((content) => text.includes(content))
+    const last = inOrder.findLastIndex((content) => content !== A_CLEAR && text.includes(content))
     if (last < 0) return
     for (const content of inOrder.slice(0, last + 1)) waiting.delete(content)
     olderRecordsChangeNothing = true
@@ -46,20 +47,24 @@ export function whatWaits(lines: string[], itsClaudeTookOverAt: number): WhatWai
     const beforeItTookOver = Date.parse(obj.timestamp ?? '') < itsClaudeTookOverAt
     if (obj.type === 'queue-operation') {
       const content = obj.content ?? ''
-      const enqueued = obj.operation === 'enqueue'
-      if (TAKES_WHAT_IS_QUEUED_BEHIND_IT_AWAY.test(content)) aClearIsQueued = enqueued
-      const message = koloftMessageIn(content)
+      const isAClear = TAKES_WHAT_IS_QUEUED_BEHIND_IT_AWAY.test(content)
+      const message = isAClear ? A_CLEAR : koloftMessageIn(content)
+      const key = isAClear ? A_CLEAR : content
       if (!message) continue
-      if (enqueued && beforeItTookOver) waiting.set(content, message)
-      else waiting.delete(content)
+      const handedOverAgain = obj.operation === 'enqueue' && !isAClear && waiting.has(key)
+      if (handedOverAgain) waiting.delete(A_CLEAR)
+      if (obj.reason === 'absorbed_mid_turn') readInItsTurn(content)
+      else if (obj.operation === 'enqueue' && beforeItTookOver) waiting.set(key, message)
+      else waiting.delete(key)
     } else if (theTurnEndsHere(obj)) {
-      if (aClearIsQueued) noneWaits()
-      aClearIsQueued = false
+      const [next] = waiting.keys()
+      if (next === A_CLEAR) noneWaits()
     } else if (PROMPTS_THAT_NEVER_QUEUED.includes(obj.promptSource ?? '')) {
       if (beforeItTookOver) noneWaits()
-    } else taken(textTaken(obj))
+    } else readInItsTurn(textTaken(obj))
   }
-  return { unread: [...waiting.values()], olderRecordsChangeNothing }
+  const unread = [...waiting.values()].filter((message) => message !== A_CLEAR)
+  return { unread, olderRecordsChangeNothing }
 }
 
 const MOST_BYTES_READ_FROM_A_MACHINE = 4_000_000

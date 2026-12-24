@@ -528,7 +528,10 @@ async function stage(kind: Kind): Promise<Stage> {
             await import('../../../../src/agents/claude/main/claudeSessionRegistry')
           return whenMessagingSocketOnMachine(sessionId, ms, readLiveRegistry)
         },
-        noteKoloftSent
+        noteKoloftSent,
+        mayNotHaveArrived: () => {
+          throw new Error('no session is opened again in this bench')
+        }
       }
     }),
     codex:

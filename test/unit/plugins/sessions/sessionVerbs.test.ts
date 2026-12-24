@@ -168,6 +168,7 @@ function harness(
   ownerTookOver: (tabId: string) => void
   messaged: (tabId: string, fromSessionId: string) => void
   sentItself: (toTabId: string, fromSessionId: string) => void
+  mayNotHaveArrived: ReturnType<typeof sessionVerb>['mayNotHaveArrived']
   startFromInbox: ReturnType<typeof sessionVerb>['startFromInbox']
   startHelper: ReturnType<typeof sessionVerb>['startHelper']
   launched: Launch[]
@@ -409,6 +410,7 @@ function harness(
     ownerTookOver: inner.ownerTookOver,
     messaged: inner.messaged,
     sentItself: inner.sentItself,
+    mayNotHaveArrived: inner.mayNotHaveArrived,
     startFromInbox: inner.startFromInbox,
     startHelper: inner.startHelper,
     launched,
@@ -544,6 +546,34 @@ describe('the handover put before the first message', () => {
       expect(text).not.toContain('SendMessage')
     }
   )
+})
+
+describe('a message Koloft could not hand over again once its receiver was open again', () => {
+  const lead = session('lead', 'claude', { title: 'Lead' })
+  const docs = session('docs', 'claude', { title: 'Docs' })
+  const WHY = 'it did not start taking messages in time.'
+  const MESSAGE = sessionSays(lead, 'check the links')
+
+  it('is told to the session that sent it, naming the receiver, why, and how the message started', async () => {
+    const h = harness([docs, session('other', 'claude'), lead])
+    h.mayNotHaveArrived('docs', MESSAGE, WHY)
+    await vi.waitFor(() => expect(h.lines).toHaveLength(1))
+    const [{ tabId, line }] = h.lines
+    expect(tabId).toBe('lead')
+    const told = JSON.parse(line).message.content
+    for (const said of ['(From Koloft:) ', 'Docs', WHY, 'may not have arrived', MESSAGE])
+      expect(told).toContain(said)
+    expect(h.undelivered).toEqual([])
+  })
+
+  it('is told to the owner as one that could not be delivered when that session is no longer open, or when no session sent it', async () => {
+    const h = harness([docs, { ...lead, alive: false }])
+    h.mayNotHaveArrived('docs', MESSAGE, WHY)
+    h.mayNotHaveArrived('docs', '(From Koloft:) Ask the owner.', WHY)
+    const notice = { callerTab: 'docs', name: 'Docs', why: WHY }
+    expect(h.undelivered).toEqual([notice, notice])
+    expect(h.lines).toEqual([])
+  })
 })
 
 describe('koloft session list', () => {

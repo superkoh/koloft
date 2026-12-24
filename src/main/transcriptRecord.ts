@@ -85,6 +85,7 @@ export interface TranscriptRecord {
   }
   content?: string
   operation?: string
+  reason?: string
   summary?: string
   aiTitle?: string
   customTitle?: string

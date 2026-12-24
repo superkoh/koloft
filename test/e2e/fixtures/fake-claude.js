@@ -836,7 +836,8 @@ function startAsClaudeWritesIt() {
     .toString()
     .trim()
 }
-function registerPeer() {
+const startedAt = Date.now()
+function registerPeer(sessionSince) {
   const procStart = startAsClaudeWritesIt()
   const name = argVal('--name')
   fs.mkdirSync(path.dirname(peerEntry), { recursive: true })
@@ -848,6 +849,8 @@ function registerPeer() {
       procStart,
       messagingSocketPath: peerSocket,
       tmux: tmuxPane(),
+      startedAt,
+      sessionSince,
       ...(name ? { name } : {})
     })
   )
@@ -905,17 +908,32 @@ function lastPlanAsked() {
     .at(-1)
 }
 let turnHeld = false
-let questionOnScreen = false
-const waitedOnTheQuestion = []
+let dialogOnScreen = false
+const waitedOnTheDialog = []
 const SAID_BY_KOLOFT = '(From Koloft:) '
 const DISCORD_LINE = '[Discord] '
 const backgroundStillRunning = new Map()
 // CC§13
 const SHORTEST_REPLY_AFTER_A_SEND_MS = 700
+// CC§13
+function appendToTheQueueLog(operation, more) {
+  append([
+    {
+      type: 'queue-operation',
+      operation,
+      timestamp: new Date().toISOString(),
+      sessionId,
+      ...more
+    }
+  ])
+}
+const takeFromTheQueue = (content) =>
+  appendToTheQueueLog('remove', { reason: 'absorbed_mid_turn', content })
 // CC§13 CC§14
 function peerTurn(content) {
-  if (questionOnScreen) return void waitedOnTheQuestion.push(content)
+  if (dialogOnScreen) return void waitedOnTheDialog.push(content)
   if (turnHeld) {
+    takeFromTheQueue(content)
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: content })
     append([
       {
@@ -929,11 +947,17 @@ function peerTurn(content) {
     return
   }
   const plan = content.includes(ASKED_FOR_THE_PLAN_AGAIN) ? lastPlanAsked() : undefined
-  if (plan !== undefined) return handleLine(`/plan ${plan}`)
+  if (plan !== undefined) {
+    takeFromTheQueue(content)
+    return handleLine(`/plan ${plan}`)
+  }
   const asksWhenKoloftSpeaks = path.join(home, 'fake-claude-asks-when-koloft-speaks')
   const koloftSpeaks = content.includes(SAID_BY_KOLOFT) || content.includes(DISCORD_LINE)
-  if (koloftSpeaks && fs.existsSync(asksWhenKoloftSpeaks))
+  if (koloftSpeaks && fs.existsSync(asksWhenKoloftSpeaks)) {
+    takeFromTheQueue(content)
     return handleLine(fs.readFileSync(asksWhenKoloftSpeaks, 'utf8').trim(), content)
+  }
+  appendToTheQueueLog('dequeue')
   const context = hookContext(
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: content })
   )
@@ -986,10 +1010,14 @@ require('net')
     c.on('end', () => {
       c.end()
       fs.appendFileSync(path.join(home, 'fake-claude-peer.jsonl'), got)
-      for (const line of got.split('\n').filter(Boolean)) peerTurn(JSON.parse(line).message.content)
+      for (const line of got.split('\n').filter(Boolean)) {
+        const { content } = JSON.parse(line).message
+        appendToTheQueueLog('enqueue', { content })
+        peerTurn(content)
+      }
     })
   })
-  .listen(peerSocket, registerPeer)
+  .listen(peerSocket, () => registerPeer())
 process.on('exit', () => {
   fs.rmSync(peerEntry, { force: true })
   fs.rmSync(peerSocket, { force: true })
@@ -1285,7 +1313,7 @@ function handleLine(line, peerMessage) {
     sessionId = require('crypto').randomUUID()
     transcript = path.join(projDir, sessionId + '.jsonl')
     fs.writeFileSync(transcript, '')
-    registerPeer()
+    registerPeer(Date.now())
     fireHook('start', {
       session_id: sessionId,
       transcript_path: transcript,
@@ -1442,6 +1470,7 @@ function handleLine(line, peerMessage) {
     sessionId = target
     transcript = path.join(projDir, sessionId + '.jsonl')
     if (!fs.existsSync(transcript)) fs.writeFileSync(transcript, '')
+    registerPeer(Date.now())
     fireHook('start', {
       session_id: sessionId,
       transcript_path: transcript,
@@ -2153,14 +2182,13 @@ function handleLine(line, peerMessage) {
     return
   }
   // CC§14
-  const ask = async (name, ...asked) => {
-    if (name !== 'AskUserQuestion') return askOnce(name, ...asked)
-    questionOnScreen = true
+  const ask = async (...asked) => {
+    dialogOnScreen = true
     try {
-      return await askOnce(name, ...asked)
+      return await askOnce(...asked)
     } finally {
-      questionOnScreen = false
-      for (const content of waitedOnTheQuestion.splice(0)) peerTurn(content)
+      dialogOnScreen = false
+      for (const content of waitedOnTheDialog.splice(0)) peerTurn(content)
     }
   }
   const askOnce = async (
@@ -2300,7 +2328,10 @@ function handleLine(line, peerMessage) {
     const command = text.slice('/bash '.length)
     const ran = `Ran: ${command}`
     const runs = async () => {
-      if (command.startsWith('slow ')) await untilExists(path.join(home, 'go-run'))
+      if (command.startsWith('slow ')) {
+        dialogOnScreen = false
+        await untilExists(path.join(home, 'go-run'))
+      }
       return ran
     }
     return ask(
