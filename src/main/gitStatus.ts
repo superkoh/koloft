@@ -185,6 +185,9 @@ function partialOf(e: unknown): DiffResult | null {
 
 const FULL_CONTEXT = 1_000_000_000
 
+const NAMES_AS_THEY_ARE = ['-c', 'core.quotePath=false']
+const SIDES_NAMED_A_AND_B = ['--src-prefix=a/', '--dst-prefix=b/']
+
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
 export type GitDiffResult = DiffResult & { notRepo: boolean; toplevel: string | null }
@@ -217,6 +220,13 @@ export function gitOps(runner: GitRunner): GitOps {
       return null
     }
   }
+
+  const diffText = (
+    dir: string,
+    args: string[],
+    opts: { maxBuffer: number }
+  ): Promise<{ stdout: string; stderr: string }> =>
+    git(['-C', dir, ...NAMES_AS_THEY_ARE, 'diff', ...SIDES_NAMED_A_AND_B, ...args], opts)
 
   const gated =
     <A extends (string | boolean | undefined)[], R>(name: string, fn: (...args: A) => Promise<R>) =>
@@ -314,7 +324,7 @@ export function gitOps(runner: GitRunner): GitOps {
     const cap = { maxBuffer: 64 * 1024 * 1024 }
     if (base) {
       try {
-        const { stdout } = await git(['-C', absRoot, 'diff', base, '--'], cap)
+        const { stdout } = await diffText(absRoot, [base, '--'], cap)
         return { text: stdout, truncated: false }
       } catch (e) {
         const partial = partialOf(e)
@@ -323,8 +333,8 @@ export function gitOps(runner: GitRunner): GitOps {
     }
     try {
       const [cached, unstaged] = await Promise.all([
-        git(['-C', absRoot, 'diff', '--cached', '--'], cap),
-        git(['-C', absRoot, 'diff', '--'], cap)
+        diffText(absRoot, ['--cached', '--'], cap),
+        diffText(absRoot, ['--'], cap)
       ])
       return { text: cached.stdout + unstaged.stdout, truncated: false }
     } catch (e2) {
@@ -382,8 +392,9 @@ export function gitOps(runner: GitRunner): GitOps {
   ): Promise<DiffResult> {
     const rel = path.relative(toplevel, absPath)
     try {
-      const { stdout } = await git(
-        ['-C', toplevel, 'diff', ...ctx, '--no-index', '--', '/dev/null', rel || absPath],
+      const { stdout } = await diffText(
+        toplevel,
+        [...ctx, '--no-index', '--', '/dev/null', rel || absPath],
         cap
       )
       return { text: stdout, truncated: false }
@@ -411,16 +422,13 @@ export function gitOps(runner: GitRunner): GitOps {
     if (untracked) return noIndexDiff(toplevel, absPath, ctx, cap)
     if (base) {
       try {
-        const { stdout } = await git(['-C', toplevel, 'diff', ...ctx, base, '--', absPath], cap)
+        const { stdout } = await diffText(toplevel, [...ctx, base, '--', absPath], cap)
         if (stdout) {
           if (/^new file mode /m.test(stdout)) {
             const src = await renameSourceOf(toplevel, base, absPath)
             if (src) {
               try {
-                const paired = await git(
-                  ['-C', toplevel, 'diff', ...ctx, base, '--', src, absPath],
-                  cap
-                )
+                const paired = await diffText(toplevel, [...ctx, base, '--', src, absPath], cap)
                 if (paired.stdout) return { text: paired.stdout, truncated: false }
               } catch (e) {
                 const partial = partialOf(e)
@@ -440,10 +448,7 @@ export function gitOps(runner: GitRunner): GitOps {
       }
     } else if (context !== undefined) {
       try {
-        const { stdout } = await git(
-          ['-C', toplevel, 'diff', ...ctx, EMPTY_TREE, '--', absPath],
-          cap
-        )
+        const { stdout } = await diffText(toplevel, [...ctx, EMPTY_TREE, '--', absPath], cap)
         if (stdout) return { text: stdout, truncated: false }
       } catch (e) {
         const partial = partialOf(e)
@@ -452,8 +457,8 @@ export function gitOps(runner: GitRunner): GitOps {
     } else {
       try {
         const [cached, unstaged] = await Promise.all([
-          git(['-C', toplevel, 'diff', ...ctx, '--cached', '--', absPath], cap),
-          git(['-C', toplevel, 'diff', ...ctx, '--', absPath], cap)
+          diffText(toplevel, [...ctx, '--cached', '--', absPath], cap),
+          diffText(toplevel, [...ctx, '--', absPath], cap)
         ])
         const combined = cached.stdout + unstaged.stdout
         if (combined) return { text: combined, truncated: false }
