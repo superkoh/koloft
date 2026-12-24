@@ -116,6 +116,34 @@ function setUp(env: E2EEnv): void {
 const machineTranscriptOf = (env: E2EEnv, id: string): string =>
   agyTranscriptOf(env, id, path.join(machineHome(env), '.gemini'))
 
+const machineAgyApp = (env: E2EEnv): string =>
+  path.join(machineHome(env), '.gemini', 'antigravity-cli')
+
+function agyConversationMadeInAPlainSshTerminal(env: E2EEnv, prompt: string): string {
+  const ownersSettings = path.join(machineAgyApp(env), 'settings.json')
+  fs.writeFileSync(
+    ownersSettings,
+    JSON.stringify({
+      ...(JSON.parse(fs.readFileSync(ownersSettings, 'utf8')) as object),
+      modelProvider: 'gemini'
+    })
+  )
+  const printed = execFileSync(
+    process.execPath,
+    [FAKE_AGY, '-p', prompt, '--output-format', 'json'],
+    {
+      cwd: remoteDir(env),
+      env: {
+        ...env.launchEnv,
+        HOME: machineHome(env),
+        PWD: remoteDir(env),
+        GEMINI_API_KEY: 'fake-gemini-key'
+      }
+    }
+  ).toString()
+  return (JSON.parse(printed) as { conversation_id: string }).conversation_id
+}
+
 function accountForgetsTrustIn(env: E2EEnv, tree: string): void {
   const file = path.join(accountFolder(env), 'antigravity-cli', 'settings.json')
   const settings = JSON.parse(fs.readFileSync(file, 'utf8')) as { trustedWorkspaces: string[] }
@@ -1516,32 +1544,39 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect.poll(beats, { timeout: 60_000 }).toBeGreaterThan(beatsWhenTheTabClosed)
       expect(await restoreOffered(page, REMOTE_WS_NAME)).toBe(false)
 
-      const machineApp = path.join(machineHome(env), '.gemini', 'antigravity-cli')
-      const ownersSettings = path.join(machineApp, 'settings.json')
-      fs.writeFileSync(
-        ownersSettings,
-        JSON.stringify({
-          ...(JSON.parse(fs.readFileSync(ownersSettings, 'utf8')) as object),
-          modelProvider: 'gemini'
-        })
-      )
-      const printed = execFileSync(
-        process.execPath,
-        [FAKE_AGY, '-p', 'started in a plain ssh terminal', '--output-format', 'json'],
-        {
-          cwd: remoteDir(env),
-          env: {
-            ...env.launchEnv,
-            HOME: machineHome(env),
-            PWD: remoteDir(env),
-            GEMINI_API_KEY: 'fake-gemini-key'
-          }
-        }
-      ).toString()
-      const id = (JSON.parse(printed) as { conversation_id: string }).conversation_id
+      const id = agyConversationMadeInAPlainSshTerminal(env, 'started in a plain ssh terminal')
       await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(true)
-      fs.unlinkSync(path.join(machineApp, 'conversations', `${id}.db`))
+      fs.unlinkSync(path.join(machineAgyApp(env), 'conversations', `${id}.db`))
       await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§8
+  test("Restore session of a remote workspace turns on and lists the agy conversations already on the machine when no tab has started there yet, so this Koloft version's files are not on it", async ({
+    env
+  }) => {
+    setUp(env)
+    agyConversationMadeInAPlainSshTerminal(env, 'made before this Koloft')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 60_000 }).toBe(true)
+      await openMenu(page, page.locator('.ws-head', { hasText: REMOTE_WS_NAME }))
+      await page.locator('.menu .mi', { hasText: 'Restore session' }).click()
+      const history = page.getByRole('dialog', {
+        name: `Restore session · ${REMOTE_WS_NAME}`,
+        exact: true
+      })
+      await expect(
+        history.getByRole('button').filter({ hasText: 'made before this Koloft' })
+      ).toHaveCount(1, { timeout: 30_000 })
+      const koloftOnTheMachine = fs.readdirSync(path.join(machineHome(env), '.koloft'))
+      expect(koloftOnTheMachine).toContain('node')
+      expect(koloftOnTheMachine.filter((name) => name.startsWith('m-'))).toEqual([])
+      expect(machineAgyCalls(env)).toEqual([])
     } finally {
       await quitAndClose(app)
     }
