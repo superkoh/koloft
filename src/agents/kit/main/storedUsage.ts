@@ -28,7 +28,7 @@ export function storedSessionsUsage(
   return {
     filesIn,
     placesNow: () => sessions()?.usagePlaces() ?? PLACES_WITHOUT_SESSIONS,
-    recordsOf: (entries) => new Map(entries.map((e) => [e.file, e.records]))
+    recordsOf: async (entries) => new Map(entries.map((e) => [e.file, e.records]))
   }
 }
 

@@ -1500,7 +1500,15 @@ export interface CronJob {
 }
 
 export type HistoryState =
-  'closed' | 'quit' | 'finished' | 'failed' | 'ended' | 'skipped' | 'missed'
+  | 'closed'
+  | 'slept'
+  | 'slept-unfinished'
+  | 'quit'
+  | 'finished'
+  | 'failed'
+  | 'ended'
+  | 'skipped'
+  | 'missed'
 
 export interface HistoryLine {
   dueAt: number
@@ -1517,6 +1525,7 @@ export interface HistoryLine {
   startingInTab?: string
   error?: string
   letTheNextRunGo?: true
+  wasDone?: true
   sessionsItStartedOpen?: number
   runsStillWaiting?: number
 }
@@ -1543,6 +1552,7 @@ export interface LiveRun {
   sessionsItStartedOpen?: number
   waitsOn?: string
   letTheNextRunGo?: true
+  wasDone?: true
   note?: string
 }
 
@@ -1785,7 +1795,7 @@ export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed'
 
 export type SessionResumeResult =
   | { ok: true; id: string; cwd: string; kind?: TabKind }
-  | { ok: false; code: ResumeFailure }
+  | { ok: false; code: ResumeFailure; reason?: string }
   | { ok: false; code: 'backend'; message: string }
 
 export type ResumePlan =

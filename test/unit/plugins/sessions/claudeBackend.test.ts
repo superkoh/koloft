@@ -52,6 +52,7 @@ import { human, said, text } from '../../helpers/sessionTracker'
 import { SessionTracker } from '../../../../src/agents/claude/main/sessionTracker'
 import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
 import { tmuxSessionName } from '../../../../src/main/remote/launch'
+import type { SessionEvent } from '../../../../src/shared/sessionEvent'
 import type { RemoteTab } from '../../../../src/main/host/host'
 import {
   claudeBackendIn,
@@ -335,7 +336,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop'])
   })
 
-  it('still reports the turn and the question that were open when Koloft quit once it attaches to the claude still running there', async () => {
+  it('still reports the turn and the question that were open when Koloft quit once it attaches to the claude still running there, that turn as one begun before Koloft opened, and a turn after it as a new one', async () => {
     const m = machineBackend(['pty-a'])
     m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
@@ -348,6 +349,12 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     })
     expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked'])
     expect(m.events).toContainEqual(['pty-a', { type: 'asked', ask: AN_OPEN_QUESTION }])
+    m.appendLog('pty-gone.status.jsonl', anOpenQuestion('sid-of-pty-a'))
+    await vi.waitFor(
+      () => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked', 'prompt', 'asked']),
+      { timeout: 5000 }
+    )
+    expect(turnsBegunBeforeThisRun(m.events, 'pty-a')).toEqual([true, false])
   })
 
   it('reports once, as just ended, the turn that was open when Koloft quit and ended while it was closed, once it attaches to the claude still running there, and then what that claude does as it comes', async () => {
@@ -404,7 +411,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     expect(stopsOf(m.events, 'pty-a')).toEqual([{ type: 'stop' }])
   })
 
-  it('reports the end of the turn open when Koloft quit and leaves the turn the claude still running there started after it while Koloft was closed running, until its own stop comes', async () => {
+  it('reports the end of the turn open when Koloft quit and leaves the turn the claude still running there started after it while Koloft was closed running, as a new one, until its own stop comes', async () => {
     const m = machineBackend(['pty-a'])
     m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
@@ -418,6 +425,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       () => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop', 'prompt']),
       { timeout: 5000 }
     )
+    expect(turnsBegunBeforeThisRun(m.events, 'pty-a').at(-1)).toBe(false)
     m.appendLog('pty-gone.status.jsonl', [lastRun('stop', 'sid-of-pty-a')])
     await vi.waitFor(
       () => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop', 'prompt', 'stop']),
@@ -872,6 +880,12 @@ function stopsOf(events: unknown[], tab: string): unknown[] {
   return (events as [string, { type: string }][])
     .filter(([id, e]) => id === tab && e.type === 'stop')
     .map(([, e]) => e)
+}
+
+function turnsBegunBeforeThisRun(events: unknown[], tab: string): boolean[] {
+  return (events as [string, SessionEvent][]).flatMap(([id, e]) =>
+    id === tab && e.type === 'prompt' ? [!!e.beganBeforeThisRun] : []
+  )
 }
 
 function turnsOf(events: unknown[], tab: string): string[] {
@@ -1482,11 +1496,7 @@ describe('ClaudeBackend: rebuilding a missing worktree on resume', () => {
       )
       const worktreePath = path.join(root, '.claude', 'worktrees', 'wt')
       try {
-        const rebuilt = await rebuildWorktree(
-          { worktreePath, branch: 'worktree-wt', baseRef: 'main' },
-          undefined
-        )
-        expect(rebuilt).toBe(true)
+        await rebuildWorktree({ worktreePath, branch: 'worktree-wt', baseRef: 'main' }, undefined)
         expect(fs.existsSync(worktreePath)).toBe(true)
       } finally {
         restorePath()
@@ -1523,8 +1533,11 @@ describe.each([
 ])('ClaudeBackend: a rebuild of a worktree, $where', ({ reach }) => {
   let world: World
   let worktreePath: string
-  const rebuild = (): Promise<boolean> =>
-    rebuildWorktree({ worktreePath, branch: 'worktree-wt', baseRef: 'main' }, reach(world))
+  const rebuild = (names: { branch?: string; baseRef?: string } = {}): Promise<void> =>
+    rebuildWorktree(
+      { worktreePath, branch: 'worktree-wt', baseRef: 'main', ...names },
+      reach(world)
+    )
 
   beforeEach(() => {
     world = makeWorld()
@@ -1546,11 +1559,14 @@ describe.each([
         dotGitFile
       )
 
-      expect(await rebuild()).toBe(false)
+      await expect(rebuild()).rejects.toMatchObject({
+        code: 'rebuild-failed',
+        reason: 'fatal: the checkout was stopped'
+      })
       expect(fs.existsSync(stopped)).toBe(true)
       expect(fs.existsSync(worktreePath)).toBe(false)
 
-      expect(await rebuild()).toBe(true)
+      await rebuild()
       expect(fs.existsSync(path.join(worktreePath, '.git'))).toBe(true)
       expect(fs.readFileSync(path.join(worktreePath, 'tracked.txt'), 'utf8')).toBe('tracked\n')
     }
@@ -1580,7 +1596,7 @@ describe.each([
         { mode: 0o755 }
       )
 
-      expect(await rebuild()).toBe(false)
+      await expect(rebuild()).rejects.toMatchObject({ code: 'rebuild-failed' })
       expect(
         execFileSync('git', ['-C', worktreePath, 'branch', '--show-current'], { encoding: 'utf8' })
       ).toBe('worktree-wt\n')
@@ -1595,7 +1611,7 @@ describe.each([
       gitIn(world.repo, 'worktree', 'add', '-q', '-b', 'worktree-wt', worktreePath)
       const half = leaveHalfMade(world.repo, worktreePath, shape)
 
-      expect(await rebuild()).toBe(true)
+      await rebuild()
       half.expectFinishedInPlace({ branch: 'worktree-wt' })
     }
   )
@@ -1614,7 +1630,34 @@ describe.each([
     fs.writeFileSync(path.join(worktreePath, 'unsaved.txt'), 'work nobody committed\n')
     const before = filesIn(worktreePath)
 
-    expect(await rebuild()).toBe(true)
+    await rebuild()
     expect(filesIn(worktreePath)).toEqual(before)
   })
+
+  it('of a deleted worktree that is locked fails with what git says is wrong, without its progress line', async () => {
+    gitIn(world.repo, 'worktree', 'add', '-q', '-b', 'worktree-wt', worktreePath)
+    gitIn(world.repo, 'worktree', 'lock', worktreePath)
+    fs.rmSync(worktreePath, { recursive: true })
+
+    await expect(rebuild()).rejects.toMatchObject({
+      code: 'rebuild-failed',
+      reason: expect.stringMatching(/^fatal: '.*\/wt' is a missing but locked worktree/)
+    })
+  })
+
+  it.each([
+    { what: 'a folder that is not under .claude/worktrees', home: 'elsewhere' },
+    { what: 'a recorded branch git would read as an option', branch: '--force' },
+    { what: 'a recorded base commit git would read as an option', baseRef: '--force' }
+  ])(
+    'of $what fails with no reason to give, and makes nothing',
+    async ({ what: _what, home = '.claude/worktrees', ...names }) => {
+      worktreePath = path.join(world.repo, home, 'wt')
+      await expect(rebuild(names)).rejects.toMatchObject({
+        code: 'rebuild-failed',
+        reason: undefined
+      })
+      expect(fs.existsSync(worktreePath)).toBe(false)
+    }
+  )
 })

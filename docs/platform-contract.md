@@ -244,6 +244,15 @@ method. A recheck adds its date, version and command to the bullet.
 - **`lsof` exits 1** whenever one of the pids it was asked about has nothing to show,
   while still printing the rest (2026-09-24, macOS 27.0: `lsof -p <live>,999999`
   exited 1).
+- **`lsof -w -n -P -a -d cwd -Fpgn` lists the working folder of every process of this
+  user**, a `p` (pid), `g` (process group), `fcwd` and `n` (folder) line each, in
+  0.3–1.1 s with about 1,300 processes running. The folder has its symlinks resolved.
+  With no `LANG` or `LC_ALL`, as in an app opened from the Dock, a non-ASCII byte is
+  printed as `\xe4`, and a backslash is doubled in any locale, so a path spelled by
+  Koloft may not match; a shell that has gone into the folder finds its own line, spelled
+  the same way as the others. (2026-12-24, macOS 27.2.1, lsof 4.91: folders named with a
+  space, Chinese characters and a backslash, each with and without another process in a
+  subfolder, and one in a neighbour folder whose name starts the same.)
 - **macOS `tar` adds AppleDouble `._name` files** next to every file with an extended
   attribute (a quarantine flag is enough); `COPYFILE_DISABLE=1` turns this off. Pushed
   to another machine, claude reads `._settings.json` as a second, broken settings file.
@@ -2322,6 +2331,13 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `/private/var/…`), answers "is not a working tree" for a path git never registered,
   and refuses a locked one. A tree deleted with `git worktree remove` leaves nothing
   registered. (Measured, git 2.54.0, macOS, 2026-10-18, on a throwaway repo.)
+- **A locked worktree whose folder is gone is never marked `prunable`**: `git worktree list
+  --porcelain` shows it with its `locked` line alone, like one that is there, `git worktree
+  prune` keeps it, and `git worktree add` on its path exits 128 ("is a missing but locked
+  worktree"). `git worktree unlock <path>`, then `remove <path>`, clears it with the folder
+  still gone, and `add <path> <branch>` works again. `add` of a branch another worktree has
+  checked out exits 128, "is already used by worktree at '<path>'". (Measured, macOS,
+  2026-12-24, on a throwaway repo.)
 - **`git worktree add` stopped by SIGTERM mid-checkout can leave a half-filled folder that
   still has its `.git` file, though git already dropped the worktree**: it deletes
   `<repo>/.git/worktrees/<name>` first, then the folder, and gives up on the folder at the

@@ -5,7 +5,7 @@ import type { AgentMachinePackage } from '../../../src/core/agent/agentsMain'
 export const NO_USAGE: AgentUsage = {
   filesIn: async () => [],
   placesNow: () => ({ workspaceOf: () => undefined, titleOf: () => undefined }),
-  recordsOf: () => new Map()
+  recordsOf: async () => new Map()
 }
 
 export const NO_SEARCH: AgentSearch = {

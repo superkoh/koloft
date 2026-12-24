@@ -345,7 +345,7 @@ import type {
   HostId,
   WorkspaceAddResult
 } from '@shared/types'
-import { copyWorktreeIncludes, isAHalfMadeWorktree } from './sessionWorktrees'
+import { copyWorktreeIncludes, isAHalfMadeWorktree, reopenLeftWorktree } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
 import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
@@ -416,6 +416,7 @@ import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
 import { removeUntouchedWorktreeWith } from './untouchedWorktreeRemoval'
 import {
+  holdingTheFolder,
   preparedKeyOf,
   removingTheWorktree,
   type WorktreesBeingPrepared
@@ -571,9 +572,9 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     if (!endedAfterTheNextBegan) attention.turnTextArrived(tabId, owedAsItsTextCame)
     nudge.settleOwed(tabId)
   },
-  prompted: (tabId) => {
+  prompted: (tabId, beganBeforeThisRun) => {
     consumeOutletDedupe(tabId)
-    nudge.turnStarted(tabId)
+    nudge.turnStarted(tabId, beganBeforeThisRun)
     announceNow(TURN_STARTED, tabId)
   },
   didSomething: (tabId) => nudge.didSomething(tabId),
@@ -636,18 +637,42 @@ backendHooks.worktreeRootOf = async (workspace) => {
   const first = (await host.gitOut(workspace, ['worktree', 'list', '--porcelain']))?.split('\n')[0]
   return first?.startsWith('worktree ') ? host.keyed(first.slice('worktree '.length)) : workspace
 }
+const worktreeHeld = (tree: string): boolean =>
+  sessionBackends.worktreeRecords.recorded(tree) || worktreesBeingPrepared.has(preparedKeyOf(tree))
 backendHooks.worktreeNameTakenAt = (root, name) =>
   worktreeNameTaken(
     {
       git: hostGitOut,
-      held: (tree) =>
-        sessionBackends.worktreeRecords.recorded(tree) ||
-        worktreesBeingPrepared.has(preparedKeyOf(tree)),
+      held: worktreeHeld,
       dirExists: (dir) => hosts.of(dir).dirExists(dir)
     },
     root,
     name
   )
+const reopenedThisRun = new Map<string, string>()
+backendHooks.reopenLeftWorktree = async (root, name) => {
+  const asked = `${worktreeHomeOf(root)}/${name}`
+  const dirExists = (dir: string): Promise<boolean> => hosts.of(dir).dirExistsOrThrow(dir)
+  const before = reopenedThisRun.get(asked)
+  if (before && (await dirExists(before))) return before
+  if (worktreeHeld(asked)) return undefined
+  const reopened = await holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(asked), () =>
+    reopenLeftWorktree(
+      { git: hostGitOut, dirExists, held: worktreeHeld },
+      root,
+      name,
+      hosts.machineOf(root)
+    )
+  )
+  if (!reopened) return undefined
+  const { tree, branch } = reopened
+  reopenedThisRun.set(asked, tree)
+  sendToRenderer(
+    CH.toast.show,
+    `Worktree ${path.posix.basename(tree)} is back on its old branch ${branch}`
+  )
+  return tree
+}
 function allSessions(): SessionInfo[] {
   return sessionBackends.list()
 }
@@ -3456,7 +3481,8 @@ app.whenReady().then(() => {
   turnTakenOtherThanByAHandOver = (tabId) =>
     turnTakenOnDiscord(tabId) || sessionCommand.owesItsReply(tabId)
   attention.turnTakenElsewhere = (tabId) =>
-    turnTakenOnDiscord(tabId) || startedPlugins.sessions.tookTheTurn(tabId)
+    (turnTakenOnDiscord(tabId) && !discordRelay()?.lostAReply(tabId)) ||
+    startedPlugins.sessions.tookTheTurn(tabId)
   attention.owesItsReply = (tabId) => sessionCommand.owesItsReply(tabId)
   butler = buildButler({
     userData,
@@ -3470,6 +3496,8 @@ app.whenReady().then(() => {
     liveTabFor: (_backend, key) => sessionBackends.aliveTabFor(key),
     runningElsewhere: (backend, key) => sessionBackends.runningElsewhere(backend, key),
     transcriptExists: async (_backend, key) => sessionBackends.transcriptExists(key),
+    keepsOldPermission: (key) =>
+      (sessionBackends.permissionAResumeKeeps(key) ?? ownersPermission()) !== ownersPermission(),
     start: (l) =>
       launchQuietTab(
         {
@@ -3499,7 +3527,8 @@ app.whenReady().then(() => {
         model: l.model,
         effort: l.effort
       })
-      if (!res.ok) throw new Error(res.code === 'backend' ? res.message : couldNotStart(l.title))
+      if (!res.ok)
+        throw new Error(res.code === 'backend' ? res.message : couldNotStart(l.title, res.reason))
       const spawned: SpawnedTab = {
         id: res.id,
         kind: l.backend,
@@ -3817,6 +3846,8 @@ app.whenReady().then(() => {
     turnOver: (tabId) => runtime.turnOver(tabId),
     ownerTookOver: (tabId) => sessionCommand.ownerTookOver(tabId),
     ownerSpoke: (tabId) => void attention.askedAgain(tabId),
+    replyNotTaken: (tabId) =>
+      attention.turnNotTakenElsewhereAfterAll(tabId, attentionSubjectOf(tabId)),
     link,
     download: async (url) => {
       const res = await fetch(url)
@@ -5112,7 +5143,10 @@ async function resumeRow(
     mode: plan.action
   })
   if (!res.ok) {
-    return { ok: false, error: couldNotStart(row.title, res.code === 'backend' ? res.message : '') }
+    return {
+      ok: false,
+      error: couldNotStart(row.title, res.code === 'backend' ? res.message : res.reason)
+    }
   }
   const spawned: SpawnedTab = {
     id: res.id,

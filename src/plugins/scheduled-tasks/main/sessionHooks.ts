@@ -2,7 +2,6 @@ import {
   SESSION_BOUND,
   STATE_CHANGED,
   TAB_TORN_DOWN,
-  type AgentExit,
   type LeftTab,
   type MadeLater,
   type Moments,
@@ -10,11 +9,12 @@ import {
 } from '@core/moment'
 import { plugin } from '../plugin'
 import type { RunStartedNews } from '../shared/ipc'
+import type { RunTabExit } from './cronRunner'
 
 export function followEachRun(
   moments: Moments,
   runner: MadeLater<{
-    onPtyExit(tabId: string, left?: LeftTab, exit?: AgentExit): void
+    onPtyExit(tabId: string, left?: LeftTab, exit?: RunTabExit): void
     onBound(tabId: string, sessionId: string): void
     onStatus(tabId: string, prev: StateChanged['prev'], next: StateChanged['next']): void
     runStartedIn(tabId: string): boolean
