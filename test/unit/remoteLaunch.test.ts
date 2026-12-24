@@ -567,6 +567,7 @@ describe('the Workbench shell of a remote session', () => {
         '.json',
         '.said',
         '.said.task-first',
+        '.said.said-to-the-starter',
         '.status.jsonl',
         '.notice',
         '.notice.turn',

@@ -68,6 +68,7 @@ export function aCommandThenItsHandover(task: string, handOver: string): string 
 
 // ADR-0031 AGY§8
 const KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER = `s/^.*${HANDOVER_OPENING}.*${inASingleQuotedSedProgram(THE_OWNER_LAST_WROTE + OWNER_QUOTE_OPENS)}(.*)${inASingleQuotedSedProgram(`${OWNER_QUOTE_CLOSES}. ${DO_NOT_ACT_ON_THE_OWNERS_WORDS}`)}.*${RESULT_GOES_BACK_ERE}.*/\\1/`
+const ITS_WORDS_WERE_SAID_TO_THE_STARTER = `*${shq(HANDOVER_OPENING)}*${shq(THE_OWNER_LAST_WROTE + OWNER_QUOTE_OPENS)}*${shq(`${OWNER_QUOTE_CLOSES}. ${DO_NOT_ACT_ON_THE_OWNERS_WORDS}`)}*`
 const END_A_HANDOVER_AFTER_A_COMMAND_AS_ONE_BEFORE_A_TASK_ENDS = `/^\\//s/(${HAND_BACK_COMMAND_ERE})$/\\1\\\\n\\\\n/`
 const CUT_AN_ENGLISH_HANDOVER_AFTER_A_COMMAND = `/^\\/.*${HANDOVER_OPENING}.*${RESULT_GOES_BACK_ERE}$/s/\\\\n\\\\n\\\\n.*//`
 const CUT_WHAT_STANDS_BEFORE_THE_HANDOVER = [
@@ -151,12 +152,15 @@ case "$event" in
       while IFS= read -r line; do
         q="$(printf '%s\\n' "$line" | ${QUOTE_OF_AN_OWNERS_INPUT})"
         [ -n "$q" ] || continue
-        shows_language "$q" && { printf '%s' "$q"; exit 0; }
+        case "$line" in (${ITS_WORDS_WERE_SAID_TO_THE_STARTER}) q="1$q" ;; (*) q="0$q" ;; esac
+        shows_language "\${q#?}" && { printf '%s' "$q"; exit 0; }
         oldest="$q"
       done
       printf '%s' "$oldest"
     })"
-    [ -n "$said" ] && said="$(reply_language_words "$said" last_reply "$(printf '%s' "$said" | sed 's/\\\\n/ /g')")"
+    starter=""; case "$said" in 1*) starter=1 ;; esac
+    said="\${said#?}"
+    [ -n "$said" ] && said="$(reply_language_words "$said" last_reply "$(printf '%s' "$said" | sed 's/\\\\n/ /g')" "$starter")"
     if [ -n "$turn" ]; then
       case "$(printf '%s' "$input" | tr -d ' \\n')" in *'"invocationNum":0'[,}]*) rm -f "$turn" ;; esac
       [ -f "$notice" ] && take_notice >> "$turn"
