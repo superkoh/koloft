@@ -555,13 +555,15 @@ export interface MachineLogin {
 
 export type ServerStartedAgain = 'started' | 'still-runs' | { failed: string } | 'machine-unreached'
 
+export type NewThreadsRunWith = Partial<Permissions> & { approver?: string }
+
 export interface MachineUpstreamOptions {
   connect(): ChildProcessWithoutNullStreams
   login: MachineLogin
   macCwd: string
   machineCwd(): string
   threadOnScreen(): string | undefined
-  newThreadsRunWith: Partial<Permissions>
+  newThreadsRunWith: NewThreadsRunWith
   rejoined(): void
   stopServer(): Promise<void>
   startServerAgain(): Promise<ServerStartedAgain>
@@ -743,12 +745,13 @@ export class MachineCodexUpstream implements CodexUpstream {
 
   // ADR-0065 CODEX§11
   private withPermissionsANewThreadLeavesOut(raw: string | Buffer): string | Buffer {
-    const { approval, sandbox } = this.o.newThreadsRunWith
+    const { approval, sandbox, approver } = this.o.newThreadsRunWith
     return withParams(raw, 'thread/start', (named) =>
       named.ephemeral === true
         ? {}
         : {
             ...(approval && named.approvalPolicy == null && { approvalPolicy: approval }),
+            ...(approver && named.approvalsReviewer == null && { approvalsReviewer: approver }),
             ...(sandbox && named.sandbox == null && named.permissions == null && { sandbox })
           }
     )

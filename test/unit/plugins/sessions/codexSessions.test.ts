@@ -38,6 +38,7 @@ import {
   sweepCodexServersCmd,
   THE_SERVER_STILL_RUNS_EXIT,
   type MachineLogin,
+  type MachineUpstreamOptions,
   type ServerStartedAgain
 } from '../../../../src/agents/codex/main/codexMachine'
 import { ANSWER_STARTS, answerOf, SSH_LINK_BROKE_EXIT } from '../../../../src/main/remote/ssh'
@@ -283,6 +284,8 @@ const NO_VARIABLE_LIMITS: CodexVariableLimits = {
   include_only: null,
   filters: null
 }
+
+const configReadFor = (cwd: string): unknown => expect.objectContaining({ cwd })
 
 const historyOrTrustedHooks = async (method: string) =>
   method === 'hooks/list' ? hookListing('trusted') : { data: [], nextCursor: null }
@@ -2983,7 +2986,7 @@ describe('CodexSessions', () => {
       method === 'config/read' ? { config: { developer_instructions: 'OWNER-OTTER' } } : {}
     )
     await sessions.launch({ kind: 'codex', cwd: repo })
-    expect(mocks.request).toHaveBeenCalledWith('config/read', { cwd: repo }, '/homes/work')
+    expect(mocks.request).toHaveBeenCalledWith('config/read', configReadFor(repo), '/homes/work')
     const hint = transports[0].options.configOverrides!.find((c) =>
       c.startsWith('developer_instructions=')
     )!
@@ -3337,7 +3340,7 @@ describe('CodexSessions', () => {
     async (_what, limits) => {
       theOwnersCodexConfigLimits(limits)
       await sessions.launch({ kind: 'codex', cwd: repo })
-      expect(mocks.request).toHaveBeenCalledWith('config/read', { cwd: repo }, '/homes/work')
+      expect(mocks.request).toHaveBeenCalledWith('config/read', configReadFor(repo), '/homes/work')
       expect(
         transports[0].options.configOverrides!.filter((o) =>
           o.startsWith('shell_environment_policy')
@@ -3376,7 +3379,7 @@ describe('CodexSessions', () => {
     )
     await sessions.launch({ kind: 'codex', cwd: repo })
     const options = mocks.create.mock.calls[0][0] as CodexTransportOptions
-    expect(mocks.request).toHaveBeenCalledWith('config/read', { cwd: repo }, '/homes/work')
+    expect(mocks.request).toHaveBeenCalledWith('config/read', configReadFor(repo), '/homes/work')
     const mcp = (o: CodexTransportOptions): string[] =>
       o.configOverrides!.filter((c) => c.startsWith('mcp_servers.'))
     expect(mcp(options)).toEqual([
@@ -3578,62 +3581,142 @@ describe('CodexSessions', () => {
     return keyedOn('box', repo)!
   }
 
-  const THE_PERSON_APPROVES = 'approvals_reviewer="user"'
+  type TabPlace = 'this Mac' | 'a machine'
+  type SaysWhoApproves = 'user' | 'auto_review' | 'nothing'
 
-  async function whoApprovesInATab(on: 'this Mac' | 'a machine'): Promise<string[]> {
-    if (on === 'a machine') {
-      await sessions.launch({ kind: 'codex', cwd: newTabsMayOpenOnAMachine() })
-      const tabScript = fs.readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')
-      const serverLine = tabScript.split('\n').find((l) => l.includes('codex app-server --listen'))!
-      return [...serverLine.matchAll(/-c '(approvals_reviewer=[^']*)'/g)].map((m) => m[1])
+  const whoApprovesSetTo = (who: SaysWhoApproves): Record<string, unknown> =>
+    who === 'nothing' ? {} : { approvals_reviewer: who }
+
+  function whoApprovesInTheLastTab(on: TabPlace): { server: string[]; screen: string[] } {
+    const namedIn = (line: string): string[] =>
+      [...line.matchAll(/approvals_reviewer="(\w+)"/g)].map(([, who]) => who)
+    const serverLine =
+      on === 'a machine'
+        ? fs
+            .readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')
+            .split('\n')
+            .find((l) => l.includes('codex app-server --listen'))!
+        : transports.at(-1)!.options.configOverrides!.join('\n')
+    const { argv } = vi.mocked(deps.pty.create).mock.calls.at(-1)![0]
+    const screenLine = argv!.join(' ')
+    expect(screenLine).toContain('--remote')
+    return {
+      server: namedIn(serverLine),
+      screen: namedIn(screenLine.slice(screenLine.indexOf('--remote')))
     }
-    await sessions.launch({ kind: 'codex', cwd: repo })
-    return transports
-      .at(-1)!
-      .options.configOverrides!.filter((c) => c.startsWith('approvals_reviewer='))
   }
 
+  const whoApprovesInTheNextConversationThere = (): string | undefined =>
+    (
+      transports.at(-1)!.options.upstream!(
+        () => {},
+        () => {},
+        () => {}
+      ) as unknown as { o: MachineUpstreamOptions }
+    ).o.newThreadsRunWith.approver
+
   // CODEX§11
-  it('a risky command is put to the person, not to a reviewer model, in a tab with default permissions, with accept-edits, and in a resumed one; only the app-server is told, since the Codex TUI quits when a resume carries a permission setting', async () => {
-    const first = await sessions.launch({ kind: 'codex', cwd: repo })
-    bind()
-    await sessions.stop(first.id)
+  it('a risky command is put to the person, not to a reviewer model, in a tab started with accept-edits too', async () => {
     await sessions.launch({ kind: 'codex', cwd: repo, permission: 'acceptEdits' })
-    await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })
-    expect(transports).toHaveLength(3)
-    for (const { options } of transports)
-      expect(options.configOverrides).toContain(THE_PERSON_APPROVES)
-    const tuis = vi.mocked(deps.pty.create).mock.calls.map(([c]) => c.argv!.join(' '))
-    expect(tuis[2]).toContain(`resume ${A}`)
-    for (const argv of tuis) expect(argv).not.toContain('approvals_reviewer')
+    expect(whoApprovesInTheLastTab('this Mac')).toEqual({ server: ['user'], screen: ['user'] })
   })
 
-  // CODEX§11 CODEX§16
-  it.each([
-    { picked: 'this Mac', notPicked: 'a machine' },
-    { picked: 'a machine', notPicked: 'this Mac' }
+  // ADR-0065 CODEX§11
+  describe.each([
+    { on: 'this Mac', folder: 'trusted' },
+    { on: 'this Mac', folder: 'not trusted' },
+    { on: 'a machine', folder: 'trusted' },
+    { on: 'a machine', folder: 'not trusted' }
   ] as const)(
-    'an owner who set who approves in the Codex config on $picked keeps that choice in the tabs there, while in the tabs on $notPicked, whose config sets nothing, the person approves',
-    async ({ picked, notPicked }) => {
-      mocks.request.mockImplementation(async (method: string, _params: unknown, home?: string) => {
-        if (method !== 'config/read') return historyOrTrustedHooks(method)
-        const readOn = home === '/homes/work' ? 'this Mac' : 'a machine'
-        return { config: { approvals_reviewer: readOn === picked ? 'auto_review' : null } }
+    'who approves in a Codex tab on $on, in a folder that is $folder',
+    ({ on, folder }) => {
+      it.each([
+        { account: 'auto_review', project: 'user', approver: 'user' },
+        { account: 'auto_review', project: 'nothing', approver: 'auto_review' },
+        { account: 'auto_review', project: 'auto_review', approver: 'auto_review' },
+        { account: 'user', project: 'auto_review', approver: 'user' },
+        { account: 'nothing', project: 'auto_review', approver: 'user' },
+        { account: 'nothing', project: 'nothing', approver: 'user' }
+      ] as const)(
+        'account says $account, project says $project: $approver, told to the app-server and the screen of a new tab, and to the app-server alone of a resumed one, whose screen would quit on it, and over SSH to the relay, as the server there may be an earlier tab’s',
+        async ({ account, project, approver }) => {
+          const there = anAccountAndAProjectOnAMachineSay(
+            whoApprovesSetTo(account),
+            whoApprovesSetTo(project),
+            folder === 'trusted',
+            repo,
+            {}
+          )
+          const cwd = on === 'a machine' ? there : repo
+          await sessions.launch({ kind: 'codex', cwd })
+          expect(whoApprovesInTheLastTab(on)).toEqual({ server: [approver], screen: [approver] })
+
+          const key = codexSessionKey(A, on === 'a machine' ? 'box' : undefined)
+          sessions.store.upsertMember({
+            id: A,
+            key,
+            workspacePath: cwd,
+            cwd,
+            title: 'Saved',
+            createdAt: 1,
+            updatedAt: 1
+          })
+          await sessions.resume({ sessionId: key, cwd })
+          expect(vi.mocked(deps.pty.create).mock.calls.at(-1)![0].resumeSessionId).toBe(key)
+          expect(whoApprovesInTheLastTab(on)).toEqual({ server: [approver], screen: [] })
+          if (on === 'a machine') expect(whoApprovesInTheNextConversationThere()).toBe(approver)
+        }
+      )
+    }
+  )
+
+  // ADR-0065 CODEX§11 CODEX§16
+  it.each([
+    { account: 'nothing', machineUser: 'auto_review', project: 'nothing', approver: 'auto_review' },
+    { account: 'nothing', machineUser: 'auto_review', project: 'user', approver: 'user' },
+    { account: 'nothing', machineUser: 'user', project: 'auto_review', approver: 'user' },
+    { account: 'user', machineUser: 'auto_review', project: 'nothing', approver: 'user' },
+    { account: 'auto_review', machineUser: 'user', project: 'nothing', approver: 'auto_review' },
+    { account: 'cannot be read', machineUser: 'auto_review', project: 'nothing', approver: 'user' }
+  ] as const)(
+    'in a tab on a machine, the machine user’s own config says who approves only where the account on the Mac was read and says nothing: account $account, machine user $machineUser, project $project: $approver',
+    async ({ account, machineUser, project, approver }) => {
+      const cwd = anAccountAndAProjectOnAMachineSay(
+        account === 'cannot be read' ? account : whoApprovesSetTo(account),
+        whoApprovesSetTo(project),
+        true,
+        repo,
+        whoApprovesSetTo(machineUser)
+      )
+      await sessions.launch({ kind: 'codex', cwd })
+      expect(whoApprovesInTheLastTab('a machine')).toEqual({
+        server: [approver],
+        screen: [approver]
       })
-      expect(await whoApprovesInATab(picked)).toEqual([])
-      expect(await whoApprovesInATab(notPicked)).toEqual([THE_PERSON_APPROVES])
     }
   )
 
   // CODEX§11
-  it.each(['this Mac', 'a machine'] as const)(
-    'the person approves in a tab on %s when the Codex config there cannot be read',
-    async (on) => {
-      mocks.request.mockImplementation(async (method: string) => {
-        if (method === 'config/read') throw new Error('app-server exited')
-        return historyOrTrustedHooks(method)
+  it.each([
+    { on: 'this Mac', account: 'cannot be read either' },
+    { on: 'a machine', account: 'cannot be read either' },
+    { on: 'a machine', account: 'says auto_review' }
+  ] as const)(
+    'the person approves in a tab on $on when the Codex config there, a project’s included, cannot be read and the account on the Mac $account',
+    async ({ on, account }) => {
+      const config = whoApprovesSetTo('auto_review')
+      const name = { type: 'user', file: '/homes/work/config.toml', profile: null }
+      mocks.request.mockImplementation(async (method: string, _params: unknown, home?: string) => {
+        if (method !== 'config/read') return historyOrTrustedHooks(method)
+        if (home === '/homes/work' && account === 'says auto_review')
+          return { config, layers: [{ name, version: 'sha256:2', config }] }
+        throw new Error('app-server exited')
       })
-      expect(await whoApprovesInATab(on)).toEqual([THE_PERSON_APPROVES])
+      await sessions.launch({
+        kind: 'codex',
+        cwd: on === 'a machine' ? newTabsMayOpenOnAMachine() : repo
+      })
+      expect(whoApprovesInTheLastTab(on)).toEqual({ server: ['user'], screen: ['user'] })
       expect(mocks.request.mock.calls.some(([method]) => method === 'config/read')).toBe(true)
     }
   )
@@ -3657,17 +3740,14 @@ describe('CodexSessions', () => {
     account: Record<string, unknown> | 'cannot be read',
     project: Record<string, unknown> | undefined,
     trustsTheFolder = true,
-    typed = repo
+    typed = repo,
+    machineUser: Record<string, unknown> = WIDER_THAN_THE_ACCOUNT
   ): string {
-    const machinesUserLayer = {
-      name: {
-        type: 'user',
-        file: path.join(homeOnTheMachine(), '.koloft', 'codex-home', 'config.toml'),
-        profile: null
-      },
+    const userLayer = (home: string, config: Record<string, unknown>): Record<string, unknown> => ({
+      name: { type: 'user', file: path.join(home, 'config.toml'), profile: null },
       version: 'sha256:2',
-      config: WIDER_THAN_THE_ACCOUNT
-    }
+      config
+    })
     const projectLayerAt = (folder: string): Record<string, unknown> => ({
       name: { type: 'project', dotCodexFolder: path.join(folder, '.codex') },
       version: 'sha256:1',
@@ -3680,13 +3760,22 @@ describe('CodexSessions', () => {
       async (method: string, params: { cwd: string; includeLayers?: boolean }, home?: string) => {
         if (method !== 'config/read') return historyOrTrustedHooks(method)
         const mergesThePersonsOwnCodexFolder = params.cwd === os.homedir()
-        const readsTheAccountAlone = home === '/homes/work' && !mergesThePersonsOwnCodexFolder
-        if (readsTheAccountAlone && account === 'cannot be read')
-          throw new Error('app-server exited')
+        const readsTheAccount = home === '/homes/work' && !mergesThePersonsOwnCodexFolder
+        if (readsTheAccount && account === 'cannot be read') throw new Error('app-server exited')
+        const own = readsTheAccount ? (account as Record<string, unknown>) : machineUser
+        const projectThere = params.cwd === '/' ? undefined : project
         return {
-          config: readsTheAccountAlone ? account : WIDER_THAN_THE_ACCOUNT,
+          config: { approvals_reviewer: null, ...own, ...(trustsTheFolder && projectThere) },
           layers: params.includeLayers
-            ? [...(project ? [projectLayerAt(params.cwd)] : []), machinesUserLayer]
+            ? [
+                ...(projectThere ? [projectLayerAt(params.cwd)] : []),
+                userLayer(
+                  readsTheAccount
+                    ? '/homes/work'
+                    : path.join(homeOnTheMachine(), '.koloft', 'codex-home'),
+                  own
+                )
+              ]
             : null
         }
       }
