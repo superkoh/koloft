@@ -33,7 +33,7 @@ gh_may_need_a_yes() {
     if [ -z "$flag" ]; then
       case "$a" in -i?*) a="-${a#-i}" ;; esac
       case "$a" in
-        -[XFfHqtp]|--method|--field|--raw-field|--header|--jq|--template|--preview|--input|--cache|--hostname) flag="$a"; continue ;;
+        -[XFfHqtp]|--method|--field|--raw-field|--header|--jq|--template|--preview|--input|--cache|--hostname|--account) flag="$a"; continue ;;
         --*=*) flag="${a%%=*}" value="${a#*=}" ;;
         -X=*|-[Ff]=*) flag="${a%%=*}" value="${a#-?=}" ;;
         -X*) flag=-X value="${a#-X}" ;;
@@ -151,7 +151,7 @@ case "$plat" in
 esac
 case "$1 $2" in
   "auth login"|"auth logout"|"auth switch"|"auth refresh"|"auth setup-git"|"auth token"|"auth status")
-    echo "koloft: this repository uses the Koloft git account $acct; manage it in Koloft Settings ▸ Accounts ▸ Git accounts." >&2
+    echo "koloft: this repository uses the Koloft git account $acct; manage it in Koloft Settings ▸ Connectors ▸ Git accounts." >&2
     exit 1
     ;;
 esac
@@ -191,7 +191,7 @@ ask() {
 ask gh-token "$acct"
 tok="$(printf '%s' "$reply" | LC_ALL=C sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
 if [ -z "$tok" ]; then
-  echo "koloft: Koloft did not hand over the token for $acct; sign in again in Settings ▸ Accounts." >&2
+  echo "koloft: Koloft did not hand over the token for $acct; sign in again in Settings ▸ Connectors." >&2
   exit 1
 fi
 unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
