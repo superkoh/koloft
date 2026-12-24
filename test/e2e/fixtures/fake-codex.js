@@ -1543,6 +1543,37 @@ async function startTui() {
     if (thread) await send('thread/unsubscribe', { threadId: thread.id }).catch(() => {})
     ws.close()
   }
+  // CODEX§21
+  let statusReport
+  const drawStatusReport = () => {
+    const { pages, at, rowsDrawn } = statusReport
+    const keys =
+      (process.stdout.columns ?? 80) < 54
+        ? '  ←→  ↑/↓/j/k  c all  esc'
+        : '  ←/→ tabs · ↑/↓/j/k select · c copy all · esc close'
+    const rows = [
+      '',
+      '  >_ Session status  v0.180.0',
+      '',
+      '   Overview   Configuration   Session',
+      '',
+      ...pages[at],
+      '',
+      keys
+    ]
+    const overTheLastPage = rowsDrawn ? `\x1b[${rowsDrawn - 1}A\r\x1b[J` : ''
+    process.stdout.write(overTheLastPage + rows.join('\r\n'))
+    statusReport.rowsDrawn = rows.length
+  }
+  const pressInStatusReport = (key) => {
+    if (key === '\x1b[C') {
+      statusReport.at = (statusReport.at + 1) % statusReport.pages.length
+      drawStatusReport()
+    } else if (key === '\x1b') {
+      process.stdout.write(`\x1b[${statusReport.rowsDrawn - 1}A\r\x1b[J> `)
+      statusReport = undefined
+    }
+  }
   const input = async (raw) => {
     const text = raw.trim()
     if (!text) return
@@ -1559,7 +1590,10 @@ async function startTui() {
     else if (text === '/new' || text === '/clear') await open('thread/start', { cwd })
     // CODEX§21
     else if (text === '/compact') await send('thread/compact/start', { threadId: thread.id })
-    else if (text === '/status') process.stdout.write('  Model: fake-codex\r\n> ')
+    else if (text === '/status' && flag('fake-codex-status-report')) {
+      statusReport = { pages: JSON.parse(read('fake-codex-status-report')), at: 0, rowsDrawn: 0 }
+      drawStatusReport()
+    } else if (text === '/status') process.stdout.write('  Model: fake-codex\r\n> ')
     else if (text === '/fork') await open('thread/fork', { threadId: thread.id, cwd })
     else if (text.startsWith('/resume '))
       await open('thread/resume', { threadId: text.slice(8).trim(), cwd })
@@ -1757,6 +1791,7 @@ async function startTui() {
           process.stdout.write('\r\nReconnecting to server…\r\n')
           return reconnect()
         }
+        if (statusReport) return pressInStatusReport(part)
         if (part === '\u001b') return pressEsc()
         for (const ch of part) {
           // CODEX§26

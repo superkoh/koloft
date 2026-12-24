@@ -43,6 +43,7 @@ import {
 } from '@shared/sessionBackend'
 import { isValidWorktreeName } from '@shared/worktreeName'
 import {
+  codeBlock,
   asItsAgentTakesIt,
   cannotHoldRefusal,
   textItCannotHold,
@@ -1075,7 +1076,7 @@ const SESSION_ACT_USAGE: Record<string, string> = {
 export function formatScreen(name: string, screen: SessionScreen): string {
   if ('error' in screen) return `${name}: ${screen.error}`
   const lines = withoutBlankEdges(screen.lines)
-  const shown = lines.length ? `\`\`\`\n${lines.join('\n')}\n\`\`\`` : '(the screen is empty)'
+  const shown = lines.length ? codeBlock(lines) : '(the screen is empty)'
   return [`The screen of ${name} right now:`, shown, ...screen.notes].join('\n')
 }
 

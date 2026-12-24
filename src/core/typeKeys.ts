@@ -1,6 +1,6 @@
 import type { TabKind } from '@shared/types'
 import { backendIdOf, pasteKeepsItsLastLineFeeds } from '@shared/sessionBackend'
-import { ESC } from '@shared/lineEditKeys'
+import { ARROW_RIGHT, ESC } from '@shared/lineEditKeys'
 import { sleep } from './sleep'
 
 // CC§12 CC§18
@@ -89,7 +89,7 @@ const NAMED_KEYS = new Map([
   ['shift-tab', '\x1b[Z'],
   ['up', '\x1b[A'],
   ['down', '\x1b[B'],
-  ['right', '\x1b[C'],
+  ['right', ARROW_RIGHT],
   ['left', '\x1b[D'],
   ['space', ' '],
   ['backspace', '\x7f']

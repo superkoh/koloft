@@ -1260,8 +1260,17 @@ async function codexTabACallerCanCommand(
 }
 
 // CODEX§21
+const ONE_FIELD_OF_EACH_STATUS_PAGE = ['Model:', 'Directory:', 'Session:']
+
+function expectTheWholeStatus(answer: string): void {
+  expect(answer).toContain('ran /status:')
+  expect(ONE_FIELD_OF_EACH_STATUS_PAGE.filter((label) => !answer.includes(label))).toEqual([])
+  expect(answer).not.toMatch(/not .*every page/)
+}
+
+// CODEX§21
 test.describe('koloft session command in a REAL Codex tab: an opt-in case; it runs no model turn', () => {
-  test('a command is not typed into a picker the owner left open; /model run by Koloft opens one, whose screen comes back in a code block soon after the Enter and which Koloft then closes; the next command, /status, is typed into the composer and its answer comes back on the screen', async ({
+  test('a command is not typed into a picker the owner left open; /model run by Koloft opens one, whose screen comes back in a code block soon after the Enter and which Koloft then closes; the next command, /status, is typed into the composer and its whole answer comes back, whether Codex prints a card or opens a report in pages, and so does a second /status', async ({
     env
   }) => {
     test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
@@ -1290,8 +1299,9 @@ test.describe('koloft session command in a REAL Codex tab: an opt-in case; it ru
       expect(model).not.toContain('Koloft pressed Esc')
 
       const status = await runInCodex('/status')
-      expect(status).toMatch(/ran \/status:[\s\S]*Model:/)
+      expectTheWholeStatus(status)
       expect(status).not.toContain('esc back')
+      expectTheWholeStatus(await runInCodex('/status'))
     } catch (e) {
       await keepWhatTheAgentSawAndDid(page, env)
       throw e
@@ -1327,7 +1337,7 @@ test.describe('koloft session command in a REAL Codex tab whose child agent stil
       await expect(row).toHaveClass(/\bst-working\b/)
       await expect(oneStillRunning(row)).toBeVisible()
 
-      expect(await runInCodex('/status')).toMatch(/ran \/status:[\s\S]*Model:/)
+      expectTheWholeStatus(await runInCodex('/status'))
       await expect(oneStillRunning(row)).toBeVisible()
 
       await expect(row).not.toHaveClass(/\bst-bg-run\b/, {
