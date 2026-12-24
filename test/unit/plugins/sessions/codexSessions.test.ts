@@ -3380,16 +3380,20 @@ describe('CodexSessions', () => {
     }
   )
 
-  const THE_MACHINES_OWN = { approval_policy: 'never', sandbox_mode: 'danger-full-access' }
+  const WIDER_THAN_THE_ACCOUNT = { approval_policy: 'never', sandbox_mode: 'danger-full-access' }
 
-  function machineWhoseOwnConfigSaysOtherwise(
+  // CODEX§11
+  function onlyTheAccountsOwnConfigSays(
     account: Record<string, unknown>,
     trustsTheFolder = true
   ): string {
-    mocks.request.mockImplementation(async (method: string, _params: unknown, home?: string) =>
-      method === 'config/read'
-        ? { config: home === '/homes/work' ? account : THE_MACHINES_OWN }
-        : historyOrTrustedHooks(method)
+    mocks.request.mockImplementation(
+      async (method: string, params: { cwd?: string }, home?: string) => {
+        if (method !== 'config/read') return historyOrTrustedHooks(method)
+        const mergesThePersonsOwnCodexFolder = params.cwd === os.homedir()
+        const readsTheAccountAlone = home === '/homes/work' && !mergesThePersonsOwnCodexFolder
+        return { config: readsTheAccountAlone ? account : WIDER_THAN_THE_ACCOUNT }
+      }
     )
     return newTabsMayOpenOnAMachine({
       run: (cmd) =>
@@ -3432,9 +3436,9 @@ describe('CodexSessions', () => {
       flags: []
     }
   ])(
-    "with no permission picked, a new Codex tab in a folder the machine $folder goes by the Mac account's own config, not the machine's, for the permission flags on its screen: an account that $account",
+    "with no permission picked, a new Codex tab in a folder the machine $folder goes by the Mac account's own config for the permission flags on its screen, not by the machine's nor by the person's ~/.codex, which Codex mixes in when asked from their home folder: an account that $account",
     async ({ folder, config, flags }) => {
-      const cwd = machineWhoseOwnConfigSaysOtherwise(config, folder === 'trusts')
+      const cwd = onlyTheAccountsOwnConfigSays(config, folder === 'trusts')
       await sessions.launch({ kind: 'codex', cwd })
       expect(permissionFlagsOfTheLastScreen()).toEqual(flags)
     }
@@ -3442,7 +3446,7 @@ describe('CodexSessions', () => {
 
   // CODEX§11 CODEX§16
   it("the account's own sandbox and approval setting give way to a permission picked for a tab on a machine, and are not handed to a session resumed there, which keeps what it had, nor to a tab on this Mac, whose Codex reads them itself", async () => {
-    const there = machineWhoseOwnConfigSaysOtherwise({
+    const there = onlyTheAccountsOwnConfigSays({
       sandbox_mode: 'read-only',
       approval_policy: 'never'
     })

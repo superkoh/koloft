@@ -2463,6 +2463,10 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     error. `{ granular = { … } }` comes back as an object, which no flag takes. With such a
     table in the TUI's home and no `-a`, 0.161.0 sent the whole table and the thread got it;
     0.180.0 sent nothing and got the app-server home's `never`.
+  - `config/read` with the user's home as `cwd` takes `~/.codex/config.toml` as a project's
+    file when `CODEX_HOME` is another folder whose `config.toml` trusts the user's home: an
+    account saying `read-only` read back `~/.codex`'s `danger-full-access` and `never` on both
+    builds. With `cwd: "/"` it read back `read-only` and `null`.
   - `default_permissions = ":read-only"` reads back with `sandbox_mode: null`. In the TUI's
     home, with no flags, 0.161.0 got `readOnly` and 0.180.0 `workspaceWrite`; with `-s
     workspace-write` both got `workspaceWrite`.

@@ -37,46 +37,46 @@ describe('the permission flags of a new Codex tab on a machine when the person p
     {
       sets: 'both the sandbox and when to ask',
       account: { sandbox_mode: 'read-only', approval_policy: 'never' },
-      flags: ['-a', 'never', '-s', 'read-only']
+      trusted: '-a never -s read-only',
+      notTrusted: '-a never -s read-only'
     },
     {
-      sets: 'the sandbox alone, so Koloft fills in ask-first',
+      sets: 'the sandbox alone, which never goes out without ask-first',
       account: { sandbox_mode: 'danger-full-access', approval_policy: null },
-      flags: ['-a', 'on-request', '-s', 'danger-full-access']
+      trusted: '-a on-request -s danger-full-access',
+      notTrusted: '-a on-request -s danger-full-access'
     },
     {
-      sets: 'when to ask alone, so Koloft fills in writing inside the folder',
+      sets: 'when to ask alone',
       account: { sandbox_mode: null, approval_policy: 'never' },
-      flags: ['-a', 'never', '-s', 'workspace-write']
+      trusted: '-a never -s workspace-write',
+      notTrusted: '-a never'
     },
     {
       sets: 'the sandbox, and when to ask as a table, which no flag can carry and Koloft leaves to Codex',
       account: { sandbox_mode: 'read-only', approval_policy: ASKS_BY_A_TABLE },
-      flags: ['-s', 'read-only']
+      trusted: '-s read-only',
+      notTrusted: '-s read-only'
     },
     {
-      sets: 'when to ask alone, as a table, so Koloft fills in writing inside the folder',
+      sets: 'when to ask alone, as a table',
       account: { sandbox_mode: null, approval_policy: ASKS_BY_A_TABLE },
-      flags: ['-s', 'workspace-write']
+      trusted: '-s workspace-write',
+      notTrusted: ''
+    },
+    {
+      sets: 'neither',
+      account: { sandbox_mode: null, approval_policy: null },
+      trusted: '-a on-request -s workspace-write',
+      notTrusted: ''
     }
   ])(
-    "leave nothing to the machine's own config, in a folder it trusts and in one it does not, once the account sets $sets",
-    ({ account, flags }) => {
-      expect(flagsWithNoPermissionPicked(account, true)).toEqual(flags)
-      expect(flagsWithNoPermissionPicked(account, false)).toEqual(flags)
+    'carry what the account sets in every folder, and a sandbox it does not set only in a folder the machine trusts: an account that sets $sets',
+    ({ account, trusted, notTrusted }) => {
+      expect(flagsWithNoPermissionPicked(account, true).join(' ')).toBe(trusted)
+      expect(flagsWithNoPermissionPicked(account, false).join(' ')).toBe(notTrusted)
     }
   )
-
-  it('are ask-first and writing inside the folder where the machine trusts it, and none where it does not, when the account sets neither', () => {
-    const account = { sandbox_mode: null, approval_policy: null }
-    expect(flagsWithNoPermissionPicked(account, true)).toEqual([
-      '-a',
-      'on-request',
-      '-s',
-      'workspace-write'
-    ])
-    expect(flagsWithNoPermissionPicked(account, false)).toEqual([])
-  })
 })
 
 // CODEX§27

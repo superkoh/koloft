@@ -487,6 +487,9 @@ const LOOKS_LIKE_A_TAB_PASS = /^[0-9a-f]{64}$/
 type MachineServer = 'runs' | 'still to stop'
 type ServersOfAMachine = Record<string, MachineServer>
 
+// CODEX§11
+const OUTSIDE_EVERY_PROJECT = '/'
+
 export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLaunch> {
   readonly id = 'codex'
   readonly historyStore = CODEX_HISTORY_STORE
@@ -1703,7 +1706,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
             noPermissionPickedThere &&
               (trustedOnMachine.includes(barePath(cwd)) ||
                 this.machineTrusts(parseRemoteKey(cwd)!)),
-            noPermissionPickedThere ? this.configAt(home, os.homedir()) : undefined,
+            noPermissionPickedThere ? this.configAt(home, OUTSIDE_EVERY_PROJECT) : undefined,
             this.machine(machine)
               .loginPath()
               .catch(() => '')
