@@ -462,7 +462,7 @@ describe('CodexSessions', () => {
     expect(argv[argv.indexOf('disable_paste_burst=true') - 1]).toBe('-c')
   })
 
-  it("starts and resumes the Codex TUI with its file side panel off, so a file in a reply shows its whole path and a click on it opens no panel, and with the model's questions still on, which the TUI's own feature flags would otherwise turn off", async () => {
+  it("starts and resumes the Codex TUI with its file side panel off, so a file in a reply shows its whole path and a click on it opens no panel, with the model's questions still on, which the TUI's own feature flags would otherwise turn off, and with each skill's description still told to the model", async () => {
     const first = await sessions.launch({ kind: 'codex', cwd: repo })
     bind()
     await sessions.stop(first.id)
@@ -472,6 +472,7 @@ describe('CodexSessions', () => {
     for (const argv of launches) {
       expect(argv[argv.indexOf('features.tui_workspace=false') - 1]).toBe('-c')
       expect(argv[argv.indexOf(CODEX_ASKS_AND_WAITS) - 1]).toBe('-c')
+      expect(argv[argv.indexOf('features.omit_skill_descriptions=false') - 1]).toBe('-c')
     }
   })
 

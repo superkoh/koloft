@@ -31,6 +31,7 @@ import {
   type CodexUpstream,
   type ReadFrame
 } from './codexTransport'
+import { FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF } from './codexLaunchConfig'
 import { record } from '@core/unknownValue'
 import { hookStateHeader, trustedHashLine } from './codexConfigTables.mjs'
 import {
@@ -721,7 +722,10 @@ export class MachineCodexUpstream implements CodexUpstream {
     this.send(JSON.stringify({ method: 'initialized' }))
     await this.signIn()
     const resumed = this.threadId
-      ? await this.ownRequest('thread/resume', { threadId: this.threadId })
+      ? await this.ownRequest('thread/resume', {
+          threadId: this.threadId,
+          config: { features: FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF }
+        })
       : undefined
     if (this.stopping || this.ws !== ws) return
     this.resumeOnceItsFirstTurnStarts = refusedForNoTurnYet(resumed) ? this.threadId : undefined

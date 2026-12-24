@@ -32,6 +32,20 @@ export function fakeCodexLog<T>(env: Pick<E2EEnv, 'home'>, name: string): T[] {
     })
 }
 
+export function everythingTheStandInModelGot(messagesLog: string, prompt: string): string[] {
+  return messagesLog
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const r = JSON.parse(line) as {
+        instructions: string
+        messages: { role: string; text: string }[]
+      }
+      return [r.instructions, ...r.messages.map((m) => m.text)].join('\n')
+    })
+    .filter((all) => all.includes(prompt))
+}
+
 export const CODEX_HOOK_OUTPUT_LOG = 'fake-codex-hook-output.jsonl'
 
 export interface CodexHookOutput {
