@@ -3,7 +3,7 @@ import path from 'path'
 import type { Locator, Page } from '@playwright/test'
 import { expect } from './app'
 import type { E2EEnv } from './env'
-import { newSessionInWith, startSessionIn, waitStartupTurnOver, wsRows } from './p1'
+import { newSessionInWith, startSessionIn, terminalText, waitStartupTurnOver, wsRows } from './p1'
 
 export interface CodexCall {
   pid: number
@@ -44,6 +44,69 @@ export function everythingTheStandInModelGot(messagesLog: string, prompt: string
       return [r.instructions, ...r.messages.map((m) => m.text)].join('\n')
     })
     .filter((all) => all.includes(prompt))
+}
+
+export const outsideTheSandbox = (command: string): string => `outside the sandbox: ${command}`
+
+export interface WriteOutsideTheSandbox {
+  messagesLog: () => string
+  fileIsThere: () => boolean
+  removeTheFile: () => void
+}
+
+const ENTERS_BEFORE_GIVING_UP = 3
+const PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS = 1_000
+
+export async function whatAWriteOutsideTheSandboxMeets(
+  page: Page,
+  tabId: string,
+  write: WriteOutsideTheSandbox
+): Promise<string> {
+  const typeIn = (text: string): Promise<void> =>
+    page.evaluate(([id, typed]) => window.api.terminal.write(id, typed), [tabId, text])
+  const asksThePerson = async (): Promise<boolean> =>
+    (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
+      ?.status === 'approval'
+  write.removeTheFile()
+  const prompt = `write it, asked at ${Date.now()}`
+  const modelGotIt = (): boolean =>
+    everythingTheStandInModelGot(write.messagesLog(), prompt).length > 0
+  await typeIn(prompt)
+  for (let i = 0; i < ENTERS_BEFORE_GIVING_UP && !modelGotIt(); i++) {
+    await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+    await typeIn('\r')
+    await expect
+      .poll(modelGotIt, { timeout: 15_000 })
+      .toBe(true)
+      .catch(() => {})
+  }
+  let met = 'nothing'
+  await expect
+    .poll(
+      async () => {
+        if (await asksThePerson()) met = 'the person is asked'
+        else if (write.fileIsThere()) met = 'nobody is asked'
+        return met
+      },
+      { timeout: 60_000 }
+    )
+    .not.toBe('nothing')
+  return met
+}
+
+export async function writesOnlyAfterThePersonSaysYes(
+  page: Page,
+  tabId: string,
+  write: WriteOutsideTheSandbox
+): Promise<void> {
+  expect(await whatAWriteOutsideTheSandboxMeets(page, tabId, write)).toBe('the person is asked')
+  const row = page.locator(`.ws-tab[data-tab-id="${tabId}"]`)
+  await expect(row).toHaveClass(/\bst-approval\b/)
+  await expect.poll(() => terminalText(page, tabId), { timeout: 15_000 }).toContain('Yes, proceed')
+  expect(write.fileIsThere()).toBe(false)
+  await page.evaluate((id) => window.api.terminal.write(id, 'y'), tabId)
+  await expect.poll(write.fileIsThere, { timeout: 30_000 }).toBe(true)
+  await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
 }
 
 export const CODEX_HOOK_OUTPUT_LOG = 'fake-codex-hook-output.jsonl'

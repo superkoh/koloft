@@ -19,11 +19,25 @@ limited by `default_permissions`, which no flag takes, counts as `workspace-writ
 project's sandbox. An account that cannot be read counts as `workspace-write` and
 `on-request`, never as one that sets nothing. The machine user's own `~/.codex` is no
 project, though Codex lists it as one in their home folder. A permission
-the person picks in Koloft beats both. A tab on this Mac still follows Codex's own rule.
+the person picks in Koloft beats both. A tab on this Mac still follows Codex's own rule for
+these two keys.
+Who answers when Codex asks (`approvals_reviewer`) is settled the same way, for a tab on
+this Mac too, but a key the person set nowhere counts as `user`: a project can make the
+person be asked, and never put a model in their place by it. The person's own word is the
+account's, or else what their own config on the machine says; when that machine's config
+cannot be read, a project's `user` may be hidden, so the person is asked. Koloft always
+names the result to Codex's server, and to its screen in a new tab: before 0.179 the screen
+reads the project's file itself and names what it says. A resumed conversation keeps the one
+it was made with, and Codex takes no such setting on a resume's screen, so there a `/new` in
+a tab on this Mac still follows the project before 0.179. This is about that one key: other
+files and keys of a trusted project can still let a command through unasked (CODEX§11).
 Codex takes no flags on a remote resume, and from 0.180 its `/new` there names no permission,
-so Koloft's relay writes the same result into a `thread/start` that names none. One the
-person picked in the tab is named, and stays.
-**Rejected**: Codex's own rule, the project always wins — trusting a folder, which Koloft
+so Koloft's relay writes the same result into a `thread/start` that names none, and who
+answers too: a server still running on the machine keeps the `-c` it was started with. One
+the person picked in the tab is named, and stays.
+**Rejected**: A project deciding who answers when the account is silent, as it does for the
+other two keys — a cloned repository could then turn the question off, and nobody would see
+that it had. Codex's own rule, the project always wins — trusting a folder, which Koloft
 also does by itself for a new worktree (ADR-0026), would then lift a read-only account to
 full access on that machine with nobody asked. Leaving the flag out for a key the project
 set, so that Codex reads the file — before 0.179 Codex's screen then sends its own answer

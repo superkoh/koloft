@@ -2602,6 +2602,44 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   `sandbox_mode`. Between two folders the nearer file won, whichever of the two keys it held.
   An explicit `sandbox: "workspace-write"` beat a project's `:read-only`. Each layer of
   `config/read` holds the key in its `config`, an untrusted project's too.
+- **A trusted project's `approvals_reviewer` beats the home's, and only a `-c` beats it.**
+  2026-12-23, 0.161.0, 0.173.0, 0.178.0 and 0.180.0, the native binary of each darwin-arm64
+  npm package on this Mac, throwaway homes, a stand-in model that asks to run a `touch`
+  outside the sandbox and, as the reviewer, says yes; one run per cell:
+  - `approvals_reviewer = "auto_review"` in a trusted repository's `.codex/config.toml` gave
+    the thread `auto_review`, also with `user` in the home: the file was written, nobody was
+    asked. With `-c approvals_reviewer="user"` on the app-server the person was asked. An old
+    `guardian_subagent` reads back as `auto_review`.
+  - What the screen names in `thread/start`, on a home it shares with the app-server: 0.161.0
+    always names what its own config says, so the project's `auto_review` beat the
+    app-server's `-c`. 0.173.0 and 0.178.0 name nothing at first, and name it on a later
+    `/new`. 0.180.0 names nothing. With the same `-c` on the screen of a new tab all four
+    asked, after `/new` too; no `/permissions` pick was undone on 0.161.0 and 0.180.0.
+  - A resume keeps the thread's own reviewer on all of them. `/new` after a resume asked on
+    0.180.0; on 0.161.0, 0.173.0 and 0.178.0 the screen named the project's `auto_review`, and
+    a resume line takes no `-c` for it. A screen on a home of its own, as a remote tab has,
+    never sees the project's file.
+- **What else a trusted project's `.codex` can widen.** The same day, 0.161.0 and 0.180.0,
+  `app-server --stdio`, `thread/start` with `on-request` / `workspace-write` named and
+  `-c approvals_reviewer="user"`, the same stand-in, the same on both builds unless said:
+  - `.codex/rules/<name>.rules` with `prefix_rule(pattern=["touch"], decision="allow")`: the
+    command ran outside the sandbox and nobody was asked, also in a `read-only` thread and
+    with no `config.toml` beside it. Not in a folder that is not trusted.
+  - `[sandbox_workspace_write]` `writable_roots`, and `exclude_slash_tmp` /
+    `exclude_tmpdir_env_var = false` against a home that says `true`: the sandbox grew.
+    A `-c` for `writable_roots` replaces the project's list.
+  - `mcp_servers.<name>`: its command started with the thread, outside the sandbox, and
+    nobody was asked. With `default_tools_approval_mode = "approve"` a tool marked destructive
+    ran unasked, also when the server is the home's own and the project adds only that line;
+    without it the person was asked.
+  - No effect: a hook that is not trusted; `default_permissions` and a `[permissions.<name>]`
+    of the project's own, when the sandbox is named; `features` such as
+    `exec_permission_approvals` and `request_permissions_tool`. Without a named sandbox both
+    permission keys count.
+  - Read from the source of `rust-v0.180.0`, not run: `apps.<id>.approvals_reviewer` picks the
+    reviewer of a connector's tools above the thread's; a role in `.codex/agents` cannot change
+    the parent's reviewer, approval policy or sandbox; `model_providers`, `notify`, `profile`
+    and `otel` in a project's file are ignored.
 
 ## 12. Files a turn touched, and a command that opens a file
 
