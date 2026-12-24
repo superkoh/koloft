@@ -210,11 +210,18 @@ async function startWorktreeSession(
 }
 
 const REBUILD_REFUSED_WITHIN_MS = 60_000
+const KOLOFT_FOUND_IT_LOCKED = /^The missing worktree is locked; unlock it before rebuilding$/
+const WHY_A_LOCKED_WORKTREE_IS_NOT_REBUILT: Record<TabKind['backend'], RegExp> = {
+  claude: /^fatal: '.*\/locked' is a missing but locked worktree/,
+  codex: KOLOFT_FOUND_IT_LOCKED,
+  agy: KOLOFT_FOUND_IT_LOCKED
+}
 const RESUME_IN_MAIN_VIAS = ['the restart', 'its row, after cancelling the restart'] as const
 
 async function lockAndDeleteTheWorktreeThenResumeInMain(
   app: ElectronApplication,
   page: Page,
+  backend: TabKind['backend'],
   repo: string,
   wtDir: string,
   row: Locator,
@@ -224,10 +231,14 @@ async function lockAndDeleteTheWorktreeThenResumeInMain(
   fs.rmSync(wtDir, { recursive: true, force: true })
   await triggerRestart(app)
   const escape = page.locator('.modal.lifecycle-modal')
-  const escapeShows = (): Promise<void> =>
-    expect(escape.locator('.modal-header')).toHaveText('Could not rebuild the worktree', {
+  const escapeShows = async (): Promise<void> => {
+    await expect(escape.locator('.modal-header')).toHaveText('Could not rebuild the worktree', {
       timeout: REBUILD_REFUSED_WITHIN_MS
     })
+    await expect(escape.locator('.ev-row .ev-text')).toHaveText(
+      WHY_A_LOCKED_WORKTREE_IS_NOT_REBUILT[backend]
+    )
+  }
   await escapeShows()
   if (via === 'its row, after cancelling the restart') {
     await escape.getByRole('button', { name: 'Cancel' }).click()
@@ -940,7 +951,7 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
     }
 
     for (const via of RESUME_IN_MAIN_VIAS) {
-      test(`T18: when the deleted worktree cannot be rebuilt, "Resume in main without isolation" from ${via} resumes the same session in the same tab, leaving no dead one beside it`, async ({
+      test(`T18: when the deleted worktree cannot be rebuilt, the dialog says why, and its "Resume in main without isolation" from ${via} resumes the same session in the same tab, leaving no dead one beside it`, async ({
         env
       }) => {
         test.setTimeout(180_000)
@@ -950,7 +961,7 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
           const { row, first, wtDir } = await startWorktreeSession(page, env, 'locked')
           expect(await termIds(page)).toHaveLength(1)
 
-          await lockAndDeleteTheWorktreeThenResumeInMain(app, page, ws, wtDir, row, via)
+          await lockAndDeleteTheWorktreeThenResumeInMain(app, page, 'claude', ws, wtDir, row, via)
 
           const calls = await waitForCalls(env, 2, 60_000)
           expect(resumedId(calls[1])).toBe(first.sessionId)
@@ -968,7 +979,7 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
       test.afterEach(({ env }) => killFakeRemote(env))
       for (const kind of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE)
         for (const via of RESUME_IN_MAIN_VIAS) {
-          test(`T18: in a ${kindName(kind)} tab, when the deleted worktree cannot be rebuilt, "Resume in main without isolation" from ${via} resumes the same session in the same tab, leaving no dead one beside it`, async ({
+          test(`T18: in a ${kindName(kind)} tab, when the deleted worktree cannot be rebuilt, the dialog says why, and its "Resume in main without isolation" from ${via} resumes the same session in the same tab, leaving no dead one beside it`, async ({
             env
           }) => {
             test.setTimeout(300_000)
@@ -986,7 +997,15 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
               )
               expect(await termIds(page)).toHaveLength(1)
 
-              await lockAndDeleteTheWorktreeThenResumeInMain(app, page, repo, wtDir, row, via)
+              await lockAndDeleteTheWorktreeThenResumeInMain(
+                app,
+                page,
+                kind.backend,
+                repo,
+                wtDir,
+                row,
+                via
+              )
 
               await expect
                 .poll(() => liveSessionInTheRows(page, row), { timeout: 60_000 })
