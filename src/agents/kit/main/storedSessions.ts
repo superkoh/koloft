@@ -46,6 +46,7 @@ import {
   occupantName,
   rebuildsTheWorktree,
   MachineOutOfReach,
+  rebuildRefused,
   ResumeRefused,
   THE_SESSION_FOLDER_IS_MISSING
 } from '../../../main/resumePlan'
@@ -121,6 +122,7 @@ export interface StoredRun {
   resumeKey?: string
   permission: LaunchPermission
   bypassing: boolean
+  conductor?: boolean
   launchName?: string
   filesEvent?: FilesChanged
   realFiles?: RealFiles
@@ -336,6 +338,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   get defaultEnv(): NodeJS.ProcessEnv | undefined {
     return this.processEnv
   }
+  abstract permissionAResumeKeeps(key: string): LaunchPermission | undefined
   abstract transcriptExists(key: string): Promise<boolean>
   abstract readTurns(key: string, n: number): Promise<Turn[]>
   abstract readTurnsInOrder(key: string, n: number): Promise<TurnInOrder[]>
@@ -1124,6 +1127,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     }
     const m = this.store.getMember(key),
       now = Date.now()
+    const permission = (change === 'switch' && this.permissionAResumeKeeps(key)) || run.permission
     if (old && old !== key) this.lastRunAt.set(old, now)
     try {
       this.store.upsertMember({
@@ -1140,7 +1144,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         createdAt: m?.createdAt ?? (entry.createdAt ? entry.createdAt * 1000 : now),
         updatedAt: now,
         worktreeResourceId: run.resource?.id,
-        ...(run.permission !== 'default' ? { permission: run.permission } : {})
+        ...(permission !== 'default' ? { permission } : {})
       })
       if (change === 'replace' && old && old !== key) {
         this.deps.replaced(old, key)
@@ -1243,7 +1247,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         resource = await (
           resource ? this.worktrees.rebuild(resource.id) : this.worktrees.recover(cwd)
         ).catch((error) => {
-          throw error instanceof MachineOutOfReach ? error : new ResumeRefused('rebuild-failed')
+          throw error instanceof MachineOutOfReach ? error : rebuildRefused(error)
         })
         cwd = resource.worktreePath
       } else if (req.mode === 'renamed') {
@@ -1300,7 +1304,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
           })
         this.runs.delete(tabId)
         if (run.info) this.lastRunAt.set(run.info.sessionId, Date.now())
-        if (nativeExit && run.info && !this.aliveTabFor(run.info.sessionId)) {
+        if (nativeExit && run.info && !run.conductor && !this.aliveTabFor(run.info.sessionId)) {
           try {
             this.removeMember(run.info.sessionId)
           } catch (error) {

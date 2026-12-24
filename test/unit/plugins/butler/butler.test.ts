@@ -38,6 +38,7 @@ const HOW_TO_ASK_TOLD_TO_EACH_AGENT = [
 ] as const
 const CLAUDE_KEY = 's1'
 const CODEX_KEY = 'codex:local:019a-thread'
+const NEXT_CODEX_KEY = 'codex:local:019b-thread'
 const REMOVED_AGENTS_KEY = 'muse:local:00000000-0000-4000-8000-000000000001'
 
 let userData: string
@@ -73,6 +74,7 @@ let passwordsOn: boolean
 let noticeLands: Promise<void>
 let news: ButlerDeps['news']
 let discordOn: boolean | undefined
+let savedWithTheOldPermission: Set<string>
 const switchTurned = (id: string, on: boolean): { name: string; on: boolean; where: string } => {
   const plugin = PLUGINS.find((p) => p.id === id)!
   return { name: plugin.name, on, where: whereItWasSwitched(plugin) }
@@ -104,6 +106,7 @@ function make(): Butler {
     liveTabFor: () => stillRunning,
     runningElsewhere: async () => elsewhere,
     transcriptExists: async (_backend, key) => transcripts.has(key),
+    keepsOldPermission: (key) => savedWithTheOldPermission.has(key),
     start: async (l) => {
       started.push({
         cwd: l.cwd,
@@ -171,6 +174,7 @@ beforeEach(() => {
   todoOn = true
   passwordsOn = true
   discordOn = undefined
+  savedWithTheOldPermission = new Set()
   noticeLands = Promise.resolve()
   news = [{ ...TODO_NEWS, on: () => todoOn }]
   userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-conductors-'))
@@ -1075,6 +1079,47 @@ describe('the butler', () => {
       'Alfred goes back to Claude’s own model or thinking, so it starts a new conversation.'
     ])
     expect(session.carried).toEqual({ model: 'opus' })
+  })
+
+  // CODEX§11
+  it('when its Codex conversation would keep a permission Skip permission prompts no longer asks for, the next open starts a new one and says why, again so when that one never came up; once one came up, the open after resumes it and says nothing', async () => {
+    const saysWhy = expect.stringMatching(/Skip permission prompts.* starts a new conversation\.$/)
+    choice = { backend: 'codex' }
+    session = { sessionIds: [CODEX_KEY], lastSessionKey: CODEX_KEY }
+    transcripts.add(CODEX_KEY)
+    savedWithTheOldPermission.add(CODEX_KEY)
+    const c = make()
+    c.onPtyExit(await opened(c))
+    expect(toasts).toEqual([saysWhy])
+
+    const cameUp = await opened(c)
+    expect(toasts).toEqual([saysWhy, saysWhy])
+    expect(resumed).toEqual([])
+    c.onBound(cameUp, NEXT_CODEX_KEY)
+    c.onPtyExit(cameUp)
+    transcripts.add(NEXT_CODEX_KEY)
+
+    expect((await c.open()).ok).toBe(true)
+    expect(resumed).toEqual([NEXT_CODEX_KEY])
+    expect(started).toHaveLength(2)
+    expect(toasts).toHaveLength(2)
+  })
+
+  // CODEX§11
+  it('a Codex butler still running on the old permission is taken over by the next open, with no second one started and nothing said; only once it has ended, even while it is still being stopped, does an open start a new conversation', async () => {
+    choice = { backend: 'codex' }
+    session = { sessionIds: [CODEX_KEY], lastSessionKey: CODEX_KEY }
+    transcripts.add(CODEX_KEY)
+    savedWithTheOldPermission.add(CODEX_KEY)
+    stillRunning = 'tab-that-ran-on'
+    const c = make()
+    expect(await c.open()).toEqual({ ok: true, tabId: stillRunning })
+    expect([started, resumed, toasts]).toEqual([[], [], []])
+
+    killed.push(stillRunning)
+    expect(await opened(c)).not.toBe(stillRunning)
+    expect(resumed).toEqual([])
+    expect(toasts).toHaveLength(1)
   })
 
   it('when the chosen backend cannot run, it starts on the other one and says why; with neither, nothing starts', async () => {

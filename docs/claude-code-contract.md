@@ -2085,8 +2085,9 @@ still adds `No response requested.`, on both (§2). The TUI's `--resume` was not
   started with `-w` or `-p`, a remote (Linux, tmux) tab. Koloft dependent:
   `src/agents/claude/main/claudeWorktreeExit.ts` and `claudeWorktreeExitWatch.ts` read the kept
   line as a removal that did not happen (the row comes back, the line shows in the "did not
-  remove" toast), but the removal they finish after Koloft quits does not check for another
-  session (issue #2343).
+  remove" toast), and the removal they finish after Koloft quits keeps the worktree while
+  any other process works in it. A `claude -w <name>` process's own working folder is the
+  worktree (2.1.358, macOS 27.2.1, `lsof -a -d cwd -p <pid>`, 2026-12-24).
 - **2.1.333 writes the same exit bytes, also with its new title plugin turned off.**
   2026-12-01, darwin-arm64, beside 2.1.332 (a python pty with `pyte`, a scratch `HOME`
   and `CLAUDE_CONFIG_DIR`, a stand-in Messages API, `claude -w wtp`, one turn, then
@@ -9078,9 +9079,7 @@ warned at one launch that it had no Fable allowance left. A second account was n
 
 Koloft dependents: Claude Code's manifest still answers no to
 `listsTheModelsAnAccountCanRun`, and its catalog reads no model list, until issue #3645
-reads the list per account. `pickEveryAccountRunsBelowItsCostlierOwnDefault` (Opus · High
-for an upgrading user) assumed CC's own start was the dearer Fable; issue #3646 asks
-whether it stays.
+reads the list per account.
 
 ## §32 A stdio MCP server lives on through `/clear` and `/new`
 

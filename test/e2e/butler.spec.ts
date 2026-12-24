@@ -49,8 +49,9 @@ import {
   waitStartupTurnOver,
   wsRows
 } from './helpers/p1'
+import { codexCalls } from './helpers/codex'
 import { startFakeDiscord } from './helpers/fakeDiscord'
-import { closeSettings, openPluginPage, openSettings } from './helpers/extensions'
+import { closeSettings, EXT, openPluginPage, openSettings } from './helpers/extensions'
 import {
   installFakeRemote,
   killFakeRemote,
@@ -538,6 +539,64 @@ test.describe('The butler: one global session at the top of the sessions list, k
       expect(readAllCalls(env)).toEqual([])
       await page.waitForTimeout(ROWS_RESCAN_AND_PUSH_SETTLE_MS)
       await expect(wsRows(page, 'ws-a')).toHaveCount(0)
+    } finally {
+      await close()
+    }
+  })
+
+  // CODEX§11
+  test('a Codex butler closed, then opened after Skip permission prompts was turned off in Settings ▸ Accounts, starts a new conversation without the flags that skip asks, and a toast says why; closed and opened again with the setting left alone, it resumes that new conversation and says nothing', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installCodex(env)
+    const { app, page, close } = await launched(env, {
+      assist: { backend: 'codex' },
+      skipPermissions: true
+    })
+    const closeButlerOnceItsTurnIsOver = async (): Promise<void> => {
+      await expect.poll(() => shownTermText(page), { timeout: 60_000 }).toContain('Codex done')
+      await page.waitForTimeout(ROWS_RESCAN_AND_PUSH_SETTLE_MS)
+      await expect(butlerRow(page)).toHaveClass(/st-waiting/)
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(butlerRow(page)).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+    }
+    try {
+      await openButler(page)
+      await closeButlerOnceItsTurnIsOver()
+      const [first] = codexCalls(env)
+      expect(first.argv).toContain('danger-full-access')
+
+      await openSettings(page)
+      await page.locator(EXT.nav, { hasText: 'Accounts' }).click()
+      await page
+        .locator('.set-row', { hasText: 'Skip permission prompts' })
+        .getByRole('switch')
+        .uncheck()
+      await expect.poll(() => settingsOnDisk(env).skipPermissions).toBe(false)
+      await closeSettings(page)
+
+      await butlerRow(page).click()
+      await expect(
+        page.locator('.toast-msg', {
+          hasText: 'would not follow the changed Skip permission prompts setting'
+        })
+      ).toBeVisible({ timeout: 30_000 })
+      await expect.poll(() => codexCalls(env).length, { timeout: 60_000 }).toBe(2)
+      const second = codexCalls(env)[1]
+      expect(second.method).toBe('thread/start')
+      expect(second.sessionId).not.toBe(first.sessionId)
+      expect(second.argv).not.toContain('danger-full-access')
+      await closeButlerOnceItsTurnIsOver()
+
+      await expect(page.locator('.toast')).toHaveCount(0, { timeout: 20_000 })
+      await butlerRow(page).click()
+      await expectNoToastAtAnyMomentOfAWindow(page)
+      await expect.poll(() => codexCalls(env).length, { timeout: 60_000 }).toBe(3)
+      expect(codexCalls(env)[2]).toMatchObject({
+        method: 'thread/resume',
+        sessionId: second.sessionId
+      })
     } finally {
       await close()
     }

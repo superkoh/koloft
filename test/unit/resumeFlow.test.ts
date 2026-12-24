@@ -276,9 +276,9 @@ describe('the click-time placeholder: the store holds the target before the firs
 })
 
 describe('a rebuild that fails', () => {
-  it('offers the resume in the workspace the row sits in, not the deleted worktree the request ran from', async () => {
+  it('says why, and offers the resume in the workspace the row sits in, not the deleted worktree the request ran from', async () => {
     const api = stubApi() as unknown as { resume: () => Promise<unknown> }
-    api.resume = async () => ({ ok: false, code: 'rebuild-failed' })
+    api.resume = async () => ({ ok: false, code: 'rebuild-failed', reason: 'fatal: no room' })
     useStore.setState({
       workspaceRows: [{ workspace: { path: '/repo' }, rows: [{ id: target.id }] }] as never,
       resumeDialog: null
@@ -291,7 +291,8 @@ describe('a rebuild that fails', () => {
       kind: 'escape',
       target,
       worktreeName: 'session-tab',
-      cwd: '/repo'
+      cwd: '/repo',
+      reason: 'fatal: no room'
     })
     useStore.setState({ workspaceRows: [], resumeDialog: null })
   })

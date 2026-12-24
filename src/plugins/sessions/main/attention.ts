@@ -30,6 +30,16 @@ function itsAskMayStillShow(e: AttentionEvent | undefined): e is AttentionEvent 
   return !!e && asksTheOwner(e) && !e.stoppedByRestart
 }
 
+function keptAsTheQuestionOfANudge(
+  shown: AttentionEvent,
+  now: AttentionSubject
+): Pick<AttentionEvent, 'questionOfANudge' | 'questionInFull'> {
+  const questionInFull = now.questionInFull ?? shown.questionInFull
+  const anotherQuestion = !!shown.questionInFull && questionInFull !== shown.questionInFull
+  if (!shown.questionOfANudge || anotherQuestion) return {}
+  return { questionOfANudge: true, ...(questionInFull && { questionInFull }) }
+}
+
 function asksOnlyAQuestion(e: AttentionEvent | undefined): e is AttentionEvent {
   return e?.kind === 'approval' && (!!e.questionOfANudge || !!e.questionInFull)
 }
@@ -96,7 +106,7 @@ export class AttentionTracker {
         ...askingHere,
         sessionId,
         ...(sameAsk && { at: carried.at }),
-        ...(sameAsk && carried.questionOfANudge && { questionOfANudge: true })
+        ...(sameAsk && keptAsTheQuestionOfANudge(carried, askingHere))
       })
     else if (asksTheOwner(carried))
       this.pending.set(tabId, { ...carried, tabId, kind: 'turn-done', wasAsking: true })
@@ -125,11 +135,13 @@ export class AttentionTracker {
     if (cur?.kind === 'approval') {
       if (!asks) return this.drop(tabId)
       const asked = subject.asked || cur.asked
-      const whatItShowsIsNotKnown = questionOfANudge === undefined
+      const whatItShowsIsNotKnown =
+        questionOfANudge === undefined && !subject.questionInFull && !subject.planInFull
       const questionInFull =
         subject.questionInFull ?? (whatItShowsIsNotKnown ? cur.questionInFull : undefined)
       const planInFull = subject.planInFull ?? (whatItShowsIsNotKnown ? cur.planInFull : undefined)
-      const ofANudge = questionOfANudge ?? !!cur.questionOfANudge
+      const ofANudge =
+        questionOfANudge ?? !!keptAsTheQuestionOfANudge(cur, subject).questionOfANudge
       const sameAsShown =
         asked === cur.asked &&
         questionInFull === cur.questionInFull &&
@@ -152,13 +164,14 @@ export class AttentionTracker {
     const sameAskAsBefore = itsAskMayStillShow(cur)
     const shown = askOfKoloft ?? (sameAskAsBefore ? cur : undefined)
     const at = shown?.at ?? Date.now()
-    const ofANudge = questionOfANudge ?? (sameAskAsBefore && !!cur.questionOfANudge)
     const event: AttentionEvent = {
       ...subject,
       tabId,
       kind: 'approval',
       at,
-      ...(ofANudge && { questionOfANudge: true })
+      ...(questionOfANudge === undefined && sameAskAsBefore
+        ? keptAsTheQuestionOfANudge(cur, subject)
+        : questionOfANudge && { questionOfANudge })
     }
     this.pending.set(tabId, event)
     this.onChange(this.list(), shown ? null : event)
@@ -225,6 +238,11 @@ export class AttentionTracker {
     const aNewerMark = this.pending.has(tabId)
     if (aNewerMark || itsTextTookTheDebt || this.notTheOwnersToLookAt(tabId)) return
     this.raise(tabId, 'turn-done', heard, this.onlyAnsweredANudge(tabId))
+  }
+
+  turnNotTakenElsewhereAfterAll(tabId: string, subject: AttentionSubject): void {
+    if (this.pending.has(tabId) || this.notTheOwnersToLookAt(tabId)) return
+    this.raise(tabId, 'turn-done', subject, this.onlyAnsweredANudge(tabId))
   }
 
   private notTheOwnersToLookAt(tabId: string): boolean {

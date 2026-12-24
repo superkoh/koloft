@@ -1875,7 +1875,7 @@ describe('CodexSessions', () => {
     expect(rebuild).toHaveBeenCalledWith(resource.id)
   })
 
-  it('a resume or a restart whose deleted worktree cannot be rebuilt answers rebuild-failed, and a plain resume of the deleted folder answers cwd-missing, as a Claude Code resume does', async () => {
+  it('a resume or a restart whose deleted worktree cannot be rebuilt answers rebuild-failed with the reason, and a plain resume of the deleted folder answers cwd-missing, as a Claude Code resume does', async () => {
     const worktree = path.join(repo, '.claude', 'worktrees', 'w2')
     fs.mkdirSync(worktree, { recursive: true })
     const resource: WorktreeResource = {
@@ -1890,9 +1890,8 @@ describe('CodexSessions', () => {
     }
     sessions.store.putResource(resource)
     vi.spyOn(sessions.worktrees, 'create').mockResolvedValue(resource)
-    vi.spyOn(sessions.worktrees, 'rebuild').mockRejectedValue(
-      new Error('The missing worktree is locked; unlock it before rebuilding')
-    )
+    const reason = 'The missing worktree is locked; unlock it before rebuilding'
+    vi.spyOn(sessions.worktrees, 'rebuild').mockRejectedValue(new Error(reason))
     const launched = await sessions.launch({ kind: 'codex', cwd: repo, worktree: 'w2' })
     bind(0, A, worktree)
     await sessions.stop(launched.id, undefined, true)
@@ -1902,10 +1901,11 @@ describe('CodexSessions', () => {
 
     await expect(
       backend.resume({ sessionId: key, cwd: worktree, mode: 'rebuild' })
-    ).resolves.toEqual({ ok: false, code: 'rebuild-failed' })
+    ).resolves.toEqual({ ok: false, code: 'rebuild-failed', reason })
     await expect(backend.resume({ sessionId: key, cwd: worktree })).resolves.toEqual({
       ok: false,
-      code: 'rebuild-failed'
+      code: 'rebuild-failed',
+      reason
     })
     await expect(
       backend.resume({ sessionId: key, cwd: worktree, mode: 'direct' })
@@ -2235,7 +2235,11 @@ describe('CodexSessions', () => {
     })
     await expect(
       backend.resume({ sessionId: key, cwd: sessionCwd, mode: 'rebuild' })
-    ).resolves.toEqual({ ok: false, code: 'rebuild-failed' })
+    ).resolves.toEqual({
+      ok: false,
+      code: 'rebuild-failed',
+      reason: 'The missing worktree is locked; unlock it before rebuilding'
+    })
     expect(sessions.store.listResources()).toEqual([])
     gitIn(repo, 'worktree', 'unlock', worktree)
 
@@ -2290,7 +2294,11 @@ describe('CodexSessions', () => {
       const resume = () => backend.resume({ sessionId: key, cwd: worktreePath, mode })
       const inTheWay = path.join(worktreePath, 'folder')
       fs.writeFileSync(inTheWay, 'a file where a folder goes\n')
-      expect(await resume()).toEqual({ ok: false, code: 'rebuild-failed' })
+      expect(await resume()).toEqual({
+        ok: false,
+        code: 'rebuild-failed',
+        reason: "fatal: cannot create directory at 'folder': File exists"
+      })
       expect(startedIn).toEqual([])
       fs.rmSync(inTheWay)
       half.expectStillHalfMade()
@@ -4233,6 +4241,53 @@ chmod 755 '${codexThere}'`
     expect(transports[3].options.configOverrides).toEqual(
       expect.arrayContaining(['approval_policy="never"', 'sandbox_mode="danger-full-access"'])
     )
+  })
+
+  // CODEX§11
+  it('says which permission a resume of a saved conversation keeps: the one it was started with, also when /resume brought it into a tab that runs with another, while a new conversation made in that tab has the tab’s; of one with nothing saved it says nothing', async () => {
+    const kept = (id: string): unknown => sessions.permissionAResumeKeeps(codexSessionKey(id))
+    const NEW_IN_THE_ASKING_TAB = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    await sessions.launch({ kind: 'codex', cwd: repo, permission: 'bypass' })
+    bind(0, A)
+    await sessions.launch({ kind: 'codex', cwd: repo, permission: 'default' })
+    bind(1, B)
+    expect([kept(A), kept(B), kept(NEW_IN_THE_ASKING_TAB)]).toEqual([
+      'bypass',
+      'default',
+      undefined
+    ])
+
+    bind(1, A, repo, 2, 'thread/resume')
+    bind(0, B, repo, 2, 'thread/resume')
+    expect([kept(A), kept(B)]).toEqual(['bypass', 'default'])
+    bind(1, NEW_IN_THE_ASKING_TAB, repo, 3)
+    expect(kept(NEW_IN_THE_ASKING_TAB)).toBe('default')
+  })
+
+  // CODEX§11
+  it('still knows which permission the butler’s conversation keeps after its owner ended it with /quit, also in a tab brought back with no word that it is the butler, since the butler can be opened on it again', async () => {
+    const quit = async (tabId: string, index: number): Promise<void> => {
+      const { onFrame } = transports[index].options
+      onFrame('client', { id: 2, method: 'thread/unsubscribe', params: { threadId: A } })
+      onFrame('server', { id: 2, result: { status: 'unsubscribed' } })
+      await sessions.stop(tabId, 0)
+    }
+    const { id } = await sessions.launch({
+      kind: 'codex',
+      cwd: repo,
+      conductor: true,
+      permission: 'bypass'
+    })
+    bind(0, A)
+    await quit(id, 0)
+    expect(sessions.permissionAResumeKeeps(codexSessionKey(A))).toBe('bypass')
+
+    deps.assistOf = (_cwd, key) =>
+      key === codexSessionKey(A) ? { role: 'You are the butler.' } : undefined
+    const back = await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })
+    bind(1, A, repo, 1, 'thread/resume')
+    await quit(back.id, 1)
+    expect(sessions.permissionAResumeKeeps(codexSessionKey(A))).toBe('bypass')
   })
 
   // CODEX§14
