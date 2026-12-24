@@ -11,6 +11,7 @@ export const SLOT_FILLS = {
   // CC§13
   'session-started-reached-by-its-own-tool':
     'Started session "{{session-name}}" in a new tab. Talk to it with SendMessage to "{{session-name}}".',
+  'butler-questions': '',
   'discord-setup-question-tool-note': ''
 }
 

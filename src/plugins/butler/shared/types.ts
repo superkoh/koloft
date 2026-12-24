@@ -1,4 +1,4 @@
-import type { OwnPick } from '@shared/types'
+import type { BackendId, OwnPick } from '@shared/types'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 
 export interface ButlerSetting {
@@ -15,8 +15,8 @@ export const isKnownBy = (key: string): key is KnownBy => key.startsWith('knows'
 
 export interface OldConversationNews {
   knownBy: KnownBy
-  text: () => string
-  on: () => boolean
+  text: (agent: BackendId) => string
+  on: (agent: BackendId) => boolean
 }
 
 export type PluginsOn = Readonly<Record<string, boolean>>
