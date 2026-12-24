@@ -1493,12 +1493,11 @@ export function sessionVerb(
       return true
     }
     const turnForOwed = failedReply ? { ...turn, reply: failedReply } : turn
-    if (repliesOwed.turnEnded(tabId, turnForOwed, handTo)) return true
+    if (repliesOwed.turnEnded(tabId, turnForOwed, handTo, endedAfterTheNextBegan)) return true
     if (!starter || !forItsStarter || reported) return false
-    return handTo(
-      starter.sessionId,
-      starterFailedReply ?? (starterBody.trim() ? starterBody : ENDED_WITHOUT_A_REPLY)
-    )
+    const saidSomething = !!starterReply.trim()
+    if (!saidSomething && endedAfterTheNextBegan) return false
+    return handTo(starter.sessionId, saidSomething ? starterReply : ENDED_WITHOUT_A_REPLY)
   }
 
   const turnIsItsStarters = (tabId: string): boolean =>

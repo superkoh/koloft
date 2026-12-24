@@ -28,7 +28,7 @@ import { ArtifactPane, NO_CAPS, sameCaps, type ArtifactCaps } from './ArtifactPa
 import { useEditProbe } from './EditPane'
 import { FullWidthButton } from './WorkbenchBars'
 import { keepCaretInSessionTerminal } from '../keys'
-import { ChangesView } from './ChangesView'
+import { ChangesView, type ChangesRead } from './ChangesView'
 import type { CommentTarget } from './CommentBox'
 import { BrowseView } from './BrowseView'
 import { clampSideWidth, readSideWidth, storeSideWidth } from './filesSide'
@@ -511,6 +511,13 @@ export const FilesBody = memo(function FilesBody({
   commentTo
 }: FilesBodyProps): JSX.Element {
   const contentRef = useRef<HTMLDivElement>(null)
+  const lastChangesRead = useRef<ChangesRead | null>(null)
+  useEffect(
+    () => () => {
+      lastChangesRead.current = null
+    },
+    [root, base, c.baseChoice]
+  )
   const [newFileDir, setNewFileDir] = useState<string | null>(null)
   const openFile = useActiveOpenFile()
   const activeTabId = useStore((s) => s.activeTabId)
@@ -616,6 +623,7 @@ export const FilesBody = memo(function FilesBody({
           onScrollRequest={c.scrollToFile}
           commentTo={commentTo}
           streamRef={contentRef}
+          lastRead={lastChangesRead}
         />
       ) : (
         <div className="fv-browse">

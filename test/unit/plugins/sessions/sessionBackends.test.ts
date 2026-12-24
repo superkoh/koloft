@@ -3,6 +3,7 @@ import { SessionBackends, type SessionBackend } from '../../../../src/core/agent
 import { rowsKeptInMemory } from '../../../../src/agents/kit/main/rowsKeptInMemory'
 import { sessionEventFromHook } from '../../../../src/agents/claude/main/sessionTracker'
 import {
+  BACKEND_LABEL,
   effectiveBackend,
   identityOf,
   launchMenus,
@@ -692,23 +693,26 @@ describe('ending a session on its machine with no tab', () => {
 })
 
 describe('an agent whose sessions could not load at startup', () => {
-  it('gives the fallback answer for its sessions instead of throwing, and a new session of it is a rejected promise', async () => {
+  it('says for its sessions that the agent is not loaded, never that the session is not found; finds no live tab and no transcript, reads a folder as trusted, and refuses a new session with a rejected promise that names the agent and points at Settings ▸ Sessions', async () => {
     const registry = new SessionBackends(lifecycle())
     registry.register(stubBackend(SESSION_BACKENDS[0]))
     const unloaded = SESSION_BACKENDS[1]
+    const why = `${BACKEND_LABEL[unloaded]} session data could not be loaded; see Settings ▸ Sessions.`
     const key = sessionKey({ backendId: unloaded, sourceId: 'local', nativeSessionId: 'old' })
     await expect(registry.resumePlan(key)).resolves.toEqual({
       action: 'unavailable',
-      reason: 'not-found'
+      reason: 'agent-not-loaded'
     })
     expect(registry.aliveTabFor(key)).toBeUndefined()
     expect(registry.noAccountToResume(key)).toBeNull()
-    expect(registry.noUsableAccount(unloaded)).toBe(`Session backend is unavailable: ${unloaded}`)
+    expect(registry.transcriptExists(key)).toBe(false)
+    expect(registry.noUsableAccount(unloaded)).toBe(why)
     let started: Promise<unknown> | undefined
     expect(() => {
       started = registry.create({ kind: unloaded, cwd: '/repo' })
     }).not.toThrow()
-    await expect(started).rejects.toThrow(`Session backend is unavailable: ${unloaded}`)
+    await expect(started).rejects.toThrow(why)
+    expect(registry.trustsFolder(unloaded, '/repo')).toBe(true)
   })
 })
 
