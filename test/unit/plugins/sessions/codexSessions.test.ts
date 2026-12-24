@@ -3450,7 +3450,7 @@ describe('CodexSessions', () => {
     })
   })
 
-  it("hands Codex a BASH_ENV file in the run's own folder only when the account's login shell is bash, and leaves a BASH_ENV the login shell exports in place", async () => {
+  it("hands Codex a BASH_ENV file in the run's own folder only when the account's login shell is bash, where a BASH_ENV file of the user's own still runs before Koloft's open is put first, and leaves the user's own BASH_ENV in place under any other login shell", async () => {
     const userInfo = os.userInfo()
     const loginShell = vi.spyOn(os, 'userInfo')
     loginShell.mockReturnValue({ ...userInfo, shell: '/bin/zsh' })
@@ -3464,15 +3464,28 @@ describe('CodexSessions', () => {
     expect(vi.mocked(deps.pty.create).mock.calls[1][0].processEnv?.BASH_ENV).toBe(bashEnv)
     expect(fs.existsSync(bashEnv)).toBe(true)
 
+    const own = path.join(directory, 'own-bash-env')
+    fs.writeFileSync(own, 'export FROM_OWN_FILE=1\nexport PATH="/usr/bin:/bin"\n')
     mocks.runtime.mockResolvedValue({
       binary: '/fixture/codex',
-      env: { PATH: '/usr/bin', BASH_ENV: '/home/me/.bash_env' },
+      env: { PATH: '/usr/bin', BASH_ENV: own },
       version: MIN_CODEX_VERSION,
       verified: true
     })
     vi.mocked(sessions.availability).mockRestore()
     await sessions.launch({ kind: 'codex', cwd: repo })
-    expect(transports[2].options.env?.BASH_ENV).toBe('/home/me/.bash_env')
+    const { ZDOTDIR, BASH_ENV } = transports[2].options.env!
+    const said = spawnSync('/bin/bash', ['-lc', 'command -v open; echo "own=$FROM_OWN_FILE"'], {
+      env: { HOME: directory, PATH: '/usr/bin:/bin', BASH_ENV },
+      // PLATFORM§2
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8'
+    }).stdout
+    expect(said.trim().split('\n')).toEqual([path.join(path.dirname(ZDOTDIR!), 'open'), 'own=1'])
+
+    loginShell.mockReturnValue({ ...userInfo, shell: '/bin/zsh' })
+    await sessions.launch({ kind: 'codex', cwd: repo })
+    expect(transports[3].options.env?.BASH_ENV).toBe(own)
     loginShell.mockRestore()
   })
 
