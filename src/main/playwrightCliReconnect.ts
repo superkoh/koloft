@@ -31,6 +31,7 @@ export const runPlaywrightCliOnThePageItHad = (d: {
   cliCache: string
   browserControlIsOn: string
 }): string => `had_opened="$PLAYWRIGHT_MCP_OUTPUT_DIR/.had-opened"
+had_several="$PLAYWRIGHT_MCP_OUTPUT_DIR/.had-several-pages"
 cli() { ${d.cli} "$@"; }
 is_open() { ls ${d.cliCache}/daemon/*/"$PLAYWRIGHT_CLI_SESSION.session" >/dev/null 2>&1; }
 nothing_was_run() { printf 'koloft: nothing was run: %s\\n' "$1" >&2; exit 1; }
@@ -39,9 +40,10 @@ connect_again() {
   said=""
   { [ -n "$PLAYWRIGHT_MCP_CDP_ENDPOINT" ] && said="$(cli attach --cdp="$PLAYWRIGHT_MCP_CDP_ENDPOINT" 2>&1)"; } ||
     nothing_was_run ${shq(COULD_NOT_REACH_THE_BROWSER)}" $said"
-  case "$subcommand $said" in
+  several=""; [ ! -f "$had_several" ] || several="had several"
+  case "$subcommand $several $said" in
   tab-select*|tab-new*) ;;
-  *"
+  "$subcommand had several "*|*"
 - 1: "*|*"- Page URL: about:blank"*)
     pages="$(cli tab-list)"
     cli detach >/dev/null
@@ -61,7 +63,9 @@ if [ -z "$other_session" ] && [ -n "$PLAYWRIGHT_MCP_OUTPUT_DIR" ]; then
     cli "$@"; code=$?
     is_open || rm -f "$had_opened"
     exit "$code" ;;
-  *) if [ -f "$had_opened" ] && ${d.browserControlIsOn} && ! is_open; then connect_again; fi ;;
+  *)
+    if [ -f "$had_opened" ] && ${d.browserControlIsOn} && ! is_open; then connect_again; fi
+    if [ "$subcommand" = tab-new ]; then : > "$had_several"; fi ;;
   esac
 fi
 exec ${d.cli} "$@"`
