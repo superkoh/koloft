@@ -142,7 +142,7 @@ function onlyTheseAccounts(
   accounts: Seeded[],
   extra: Record<string, unknown> = {}
 ): void {
-  seedSettings(env, { accounts, hintsOff: true, koloftPicks: {}, ...extra })
+  seedSettings(env, { accounts, hintsOff: true, ...extra })
 }
 
 interface ClaudeCall {

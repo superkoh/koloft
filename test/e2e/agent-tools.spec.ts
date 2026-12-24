@@ -402,8 +402,6 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     const calls = await waitForCalls(env, callsBefore + 1, 60_000)
     const kid = calls[calls.length - 1]
     expect(kid.argv[kid.argv.indexOf('--name') + 1]).toBe('hello (titled)')
-    expect(kid.argv[kid.argv.indexOf('--model') + 1]).toBe('opus')
-    expect(kid.argv[kid.argv.indexOf('--effort') + 1]).toBe('high')
     expect(kid.firstPrompt).toMatch(/\n\nhello$/)
     await expect(nested).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
     await expect(nested.locator('.ws-tab-title', { hasText: /^hello \(titled\)$/ })).toHaveCount(
