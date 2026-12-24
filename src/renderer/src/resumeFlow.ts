@@ -18,7 +18,7 @@ type DialogPlan = Extract<ResumePlan, { action: 'dialog' }>
 
 export type ResumeDialogState =
   | { kind: 'choose'; target: ResumeTarget; plan: DialogPlan }
-  | { kind: 'escape'; target: ResumeTarget; worktreeName: string; cwd: string }
+  | { kind: 'escape'; target: ResumeTarget; worktreeName: string; cwd: string; reason?: string }
 
 export type ResumeStep =
   | { kind: 'spawn'; req: SessionResumeRequest }
@@ -126,7 +126,8 @@ export async function runResume(target: ResumeTarget, req: SessionResumeRequest)
           kind: 'escape',
           target,
           worktreeName: basename(req.rebuild.worktreePath),
-          cwd: workspaceOfRow(st.workspaceRows, target.id) ?? req.cwd
+          cwd: workspaceOfRow(st.workspaceRows, target.id) ?? req.cwd,
+          reason: res.reason
         })
         return
       }

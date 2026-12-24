@@ -187,6 +187,7 @@ function setup(
     modeOf: () => 'bypass',
     ownerTookOver: () => {},
     ownerSpoke: () => {},
+    replyNotTaken: () => {},
     attachmentsDir: path.join(dir, 'attachments'),
     ...more
   }
@@ -2124,6 +2125,95 @@ describe('DiscordRelay: a turn that stopped on an error', () => {
       '⚠ Turn failed: API Error: Request rejected (429)',
       'Looked at the logs.\n\n⚠ Turn failed: API Error: 500'
     ])
+  })
+})
+
+describe('DiscordRelay: a turn’s reply that Discord does not take', () => {
+  const REFUSED = 'refused words'
+  const OTHER_TAB = 'pty-other-1'
+
+  function onADiscordThatRefuses(
+    status: (tab: string) => SessionStatus | undefined,
+    itsAnswer: Promise<void> = Promise.resolve()
+  ) {
+    const taken: string[] = []
+    const told: { tab: string; lost: boolean }[] = []
+    const { relay } = setup({}, [], {
+      status,
+      replyChannelOf: () => CHANNEL,
+      link: {
+        post: async (_channelId, text) => {
+          await itsAnswer
+          if (text.includes(REFUSED)) throw new Error('Discord answered 403')
+          taken.push(text)
+        },
+        upload: async () => {},
+        card: async () => [],
+        react: async () => {},
+        messages: async () => []
+      },
+      replyNotTaken: (tab) => void told.push({ tab, lost: relay.lostAReply(tab) })
+    })
+    return { taken, told, relay }
+  }
+
+  it.each([
+    ['waiting', 'posted at once', () => {}],
+    [
+      'idle',
+      'held for a copy still sending',
+      (relay: DiscordRelay) => relay.cardsWaitFor(TAB, CHANNEL, Promise.resolve())
+    ]
+  ] as const)(
+    'in a tab that is %s, a reply %s that Discord takes is never told as lost; one of which it refuses only the last part is told once, and leaves nothing for the next turn',
+    async (status, _how, beforeTheReply) => {
+      const { taken, told, relay } = onADiscordThatRefuses(() => status)
+      beforeTheReply(relay)
+      relay.turnEnded(TAB, turn('Short and taken.', '[Discord] one'))
+      await vi.waitFor(() => expect(taken).toEqual(['Short and taken.']))
+      beforeTheReply(relay)
+      relay.turnEnded(TAB, turn(`${'a line\n'.repeat(400)}${REFUSED}`, '[Discord] two'))
+      await vi.waitFor(() => expect(told).toEqual([{ tab: TAB, lost: true }]))
+      expect(taken.length).toBeGreaterThan(1)
+      expect(relay.lostAReply(TAB)).toBe(false)
+    }
+  )
+
+  it('a refusal that comes while the tab works on is kept until that work ends, through a prompt that joins the running turn, and the turn after it starts clean', async () => {
+    let status: SessionStatus = 'waiting'
+    let refuse!: () => void
+    const { told, relay } = onADiscordThatRefuses(
+      () => status,
+      new Promise((answered) => (refuse = answered))
+    )
+    relay.turnEnded(TAB, turn(REFUSED, '[Discord] one'))
+    relay.turnStarted(TAB)
+    status = 'working'
+    expect(relay.lostAReply(TAB)).toBe(false)
+    refuse()
+    await vi.waitFor(() => expect(relay.lostAReply(TAB)).toBe(true))
+    relay.turnStarted(TAB)
+    expect(relay.lostAReply(TAB)).toBe(true)
+    expect(told).toEqual([])
+
+    status = 'waiting'
+    relay.turnStarted(TAB)
+    expect(relay.lostAReply(TAB)).toBe(false)
+  })
+
+  it('a refusal that comes after its tab closed is told to no one, while an open tab’s is', async () => {
+    let closed = false
+    let refuse!: () => void
+    const { told, relay } = onADiscordThatRefuses(
+      (tab) => (closed && tab === TAB ? undefined : 'waiting'),
+      new Promise((answered) => (refuse = answered))
+    )
+    for (const tab of [TAB, OTHER_TAB]) relay.turnEnded(tab, turn(REFUSED, '[Discord] one'))
+    closed = true
+    relay.forget(TAB)
+    refuse()
+    await vi.waitFor(() => expect(told).toEqual([{ tab: OTHER_TAB, lost: true }]))
+    expect(relay.lostAReply(TAB)).toBe(false)
   })
 })
 

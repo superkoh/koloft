@@ -6426,9 +6426,23 @@ sessions.
     earlier (one run each), and none once both were resumed. So handing such a message
     over again after a usual stop would have the work done twice, and the receiver's
     transcript does not say whether the sender was told.
+  - **`hop-chain` is on a SendMessage only while it waits.** 2026-12-24, CC 2.1.358,
+    darwin-arm64, a throwaway `HOME`, a stand-in Messages API. A message sent in a turn
+    that another session's message started (an answer) had `hop-chain="…"` after `from` in
+    its `enqueue` (2 of 2); once read, the `user` record held the same envelope without it
+    (1 of 1). A message sent in a turn the owner started had none in either. So the two
+    records of one message are the same text only with `hop-chain` taken out.
+  - **The sender's hooks know the socket its messages name.** Same day and version, also
+    linux-arm64 in a container: in the sender's PostToolUse hook for SendMessage,
+    `CLAUDE_CODE_MESSAGING_SOCKET` was the path in the message's `from="uds:…"`, a
+    helper's (Agent tool) message too, where the words come inside
+    `<\agent-message from="…">`. The hook ran within 2 s of the `enqueue`. A resumed
+    claude has a new path, as it holds the process id.
 
   Koloft dependents: `src/agents/claude/main/unreadMessages.ts`, which reads what was not
-  read and writes it to the resumed claude's socket.
+  read and writes Koloft's own to the resumed claude's socket;
+  `src/agents/claude/main/neverReadMessages.ts`, which finds who sent the others and tells
+  them; the `sent` line of `src/agents/claude/main/claudeHooks.ts`.
 
 ## §14 The PermissionRequest hook: answering a dialog from outside
 
@@ -9064,9 +9078,7 @@ warned at one launch that it had no Fable allowance left. A second account was n
 
 Koloft dependents: Claude Code's manifest still answers no to
 `listsTheModelsAnAccountCanRun`, and its catalog reads no model list, until issue #3645
-reads the list per account. `pickEveryAccountRunsBelowItsCostlierOwnDefault` (Opus · High
-for an upgrading user) assumed CC's own start was the dearer Fable; issue #3646 asks
-whether it stays.
+reads the list per account.
 
 ## §32 A stdio MCP server lives on through `/clear` and `/new`
 

@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import type { AgentExit, LeftTab } from '@core/moment'
+import type { AgentExit, LeftTab, TabEnded } from '@core/moment'
 import { isAbsoluteOnHost, isRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
 import type { InboxCardInput, InboxLink } from '@shared/inbox'
@@ -120,6 +120,8 @@ export async function worktreeNameFor(
 }
 
 export type LaunchResult = { ok: true; tabId: string } | { ok: false; refused?: LaunchNotice }
+
+export type RunTabExit = AgentExit & Partial<Pick<TabEnded, 'asleep'>>
 
 interface KeptTab {
   jobId: string
@@ -332,6 +334,7 @@ function lineForTheNextKoloft(run: LiveRun): HistoryLine {
     liveState: run.state,
     ...(run.state === 'failed' && run.error ? { error: run.error } : {}),
     ...(run.letTheNextRunGo ? { letTheNextRunGo: true } : {}),
+    ...(run.wasDone ? { wasDone: true } : {}),
     ...(run.closing === 'after-sessions-it-started'
       ? { sessionsItStartedOpen: run.sessionsItStartedOpen }
       : {})
@@ -993,6 +996,7 @@ export class CronRunner {
         ...(line.liveState === 'failed' && line.error ? { error: line.error } : {}),
         startedAt: this.d.now(),
         ...(line.letTheNextRunGo ? { letTheNextRunGo: true } : {}),
+        ...(line.wasDone ? { wasDone: true } : {}),
         ...(job.autoClose && line.sessionsItStartedOpen
           ? {
               closing: 'after-sessions-it-started',
@@ -1062,6 +1066,7 @@ export class CronRunner {
           delete h.liveState
           delete h.error
           delete h.letTheNextRunGo
+          delete h.wasDone
           delete h.sessionsItStartedOpen
           dropped = true
         }
@@ -1094,6 +1099,7 @@ export class CronRunner {
       this.awaitingCloseCheck.add(tabId)
       changed = true
     } else if (next === 'working' && (run.state === 'done' || run.state === 'failed')) {
+      if (run.state === 'done') run.wasDone = true
       run.state = 'running'
       delete run.error
       this.awaitingCloseCheck.delete(tabId)
@@ -1311,7 +1317,7 @@ export class CronRunner {
     this.push()
   }
 
-  onPtyExit(tabId: string, left?: LeftTab, exit?: AgentExit): void {
+  onPtyExit(tabId: string, left?: LeftTab, exit?: RunTabExit): void {
     const run = this.live.get(tabId)
     const quitting = this.d.quitting()
     const wasKept = this.kept.get(tabId)
@@ -1448,7 +1454,7 @@ export class CronRunner {
     this.kept.set(newTabId, kept)
   }
 
-  private closeOut(run: LiveRun, exit: AgentExit | undefined): void {
+  private closeOut(run: LiveRun, exit: RunTabExit | undefined): void {
     const epoch = this.runEpoch.get(run.tabId) ?? this.epochOf(run.jobId)
     this.clearTimer(run.tabId)
     this.dropRun(run)
@@ -1473,7 +1479,10 @@ export class CronRunner {
         !holdsTheNextRun(run)
       )
     } else {
-      this.writeHistory(job, { ...line, state: 'closed' }, !holdsTheNextRun(run))
+      const done = run.state === 'done' || (run.state === 'running' && run.wasDone)
+      const slept = done ? 'slept' : 'slept-unfinished'
+      const state = exit?.asleep ? slept : 'closed'
+      this.writeHistory(job, { ...line, state }, !holdsTheNextRun(run))
     }
   }
 

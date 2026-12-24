@@ -30,7 +30,8 @@ import type {
   CronJob,
   CronSaveInput,
   CronState,
-  LiveRun
+  LiveRun,
+  SessionStatus
 } from '../../../../src/shared/types'
 
 const ACCOUNT_CHECK_REASON = 'the reason the account check gave'
@@ -1293,6 +1294,71 @@ describe('CronRunner — a live run growing up', () => {
     }
   )
 
+  const ENDS_OF_A_LEFT_OPEN_RUN: {
+    how: string
+    statuses: SessionStatus[]
+    turnFails?: true
+    closedByTheOwner?: true
+    words: string
+  }[] = [
+    { how: 'finished', statuses: ['waiting'], words: 'Done — went to sleep' },
+    {
+      how: 'finished, was told to ask what comes next and sleeps with that question open',
+      statuses: ['waiting', 'working', 'approval'],
+      words: 'Done — went to sleep'
+    },
+    {
+      how: 'asked in the middle of its task, was answered and finished',
+      statuses: ['approval', 'working', 'waiting'],
+      words: 'Done — went to sleep'
+    },
+    {
+      how: 'asked in the middle of its task and got no answer',
+      statuses: ['approval'],
+      words: 'Went to sleep'
+    },
+    { how: 'never started its first turn', statuses: [], words: 'Went to sleep' },
+    {
+      how: 'had its turn fail',
+      statuses: ['waiting'],
+      turnFails: true,
+      words: 'Went to sleep'
+    },
+    {
+      how: 'finished and was closed by the owner while awake',
+      statuses: ['waiting'],
+      closedByTheOwner: true,
+      words: 'Closed by you'
+    }
+  ]
+  it.each(ENDS_OF_A_LEFT_OPEN_RUN)(
+    'a run left open that $how reads "$words" in History once its tab is asleep or closed, also after a restart, and the next due time starts a run instead of being skipped',
+    async ({ statuses, turnFails, closedByTheOwner, words }) => {
+      const hourly = makeJob({ schedule: { kind: 'every', n: 1, unit: 'hours' } })
+      const h = makeHarness([hourly], {
+        bootTime: at(10, 30),
+        failedTurn: () => (turnFails ? 'API Error: 429 rate limit' : undefined)
+      })
+      h.runner.start()
+      await h.tick(at(11, 0, 20))
+      h.runner.onBound('tab-1', 'sess-1')
+      let prev: SessionStatus = 'working'
+      for (const next of statuses) {
+        h.runner.onStatus('tab-1', prev, next)
+        prev = next
+      }
+      h.runner.onPtyExit('tab-1', undefined, { exitCode: 0, asleep: !closedByTheOwner })
+
+      const [afterRestart] = sanitizeCron({ version: 1, jobs: h.jobs }, ['/ws/a']).jobs
+      expect(h.jobs[0].history.map(histText)).toEqual([words])
+      expect(afterRestart.history.map(histText)).toEqual([words])
+
+      await h.tick(at(12, 0, 20))
+      expect(h.launches).toHaveLength(2)
+      expect(h.jobs[0].history.map(histText)).toEqual([words])
+    }
+  )
+
   it('a pty exit before it ever bound reads "Claude exited before it started"', async () => {
     const h = await started()
     h.runner.onPtyExit('tab-1')
@@ -2316,6 +2382,26 @@ describe('CronRunner — quitting', () => {
 
     h.runner.quitSweep()
     expect(leftByACrash).toEqual(onDisk())
+  })
+
+  it('a run that had finished and sat asking what comes next when Koloft quit, its agent running on, still reads "Done — went to sleep" once it sleeps after the relaunch', async () => {
+    const before = makeHarness([makeJob()])
+    await before.runner.runNow('j1')
+    before.runner.onBound('tab-1', 's1')
+    before.runner.onStatus('tab-1', 'working', 'waiting')
+    before.runner.onStatus('tab-1', 'waiting', 'working')
+    before.runner.onStatus('tab-1', 'working', 'approval')
+    before.runner.quitSweep()
+    const onDisk = JSON.parse(JSON.stringify({ version: 1, jobs: before.jobs }))
+
+    const h = makeHarness(sanitizeCron(onDisk, ['/ws/a']).jobs)
+    h.tellToCarryOn.mockImplementation(async (): Promise<CarryOn> => 'outlived')
+    h.flags.turnUnderWay = true
+    h.runner.expectReopened(['s1'])
+    h.runner.reopenedIn('s1', 'tab-back')
+    await flush()
+    h.runner.onPtyExit('tab-back', undefined, { exitCode: 0, asleep: true })
+    expect(h.jobs[0].history.map(histText)).toEqual(['Done — went to sleep'])
   })
 
   // ADR-0062
