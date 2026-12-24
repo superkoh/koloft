@@ -47,7 +47,7 @@ const IDLE_AFTER_A_SECOND_WHEN_SLEEP_IS_SHORTENED_MS = 1_000
 const USAGE = `Starts a hidden dev build of Koloft with the real claude and codex, in a home of its own.
 
   npm run handtest -- start [--account <name>] [--port <n>] [--remote] [--agy] [--nudge-after <ms>]
-                         [--sleep-after <ms>]
+                         [--sleep-after <ms>] [--test-feed <file>]
   npm run handtest -- drive <home> <script.ts>
   npm run handtest -- menu <home> <menu item id>
   npm run handtest -- stop <home>
@@ -77,6 +77,10 @@ stop quits it and deletes the home.
              (left out: a day, so no session is told while a hand test runs)
   --sleep-after <ms>  how long a session waiting on the owner stays awake before it sleeps,
              idle after a second and asleep that long later (left out: the app's own times)
+  --test-feed <file>  turn on the test connector ("Test Service" in Settings ▸ Connectors), its
+             news for the Inbox read from this JSON file on every look: per account name, the
+             items (TestFeedFile in src/main/connectors/testConnector.ts); connect an account
+             there with "I already have a key" and test-key:<account name>:<any word>
 Run npm run build first.`
 
 const REPO = path.resolve(__dirname, '..', '..')
@@ -333,6 +337,7 @@ async function start(opt: {
   discord?: string
   nudgeAfterMs?: string
   sleepAfterMs?: string
+  testFeed?: string
 }): Promise<void> {
   if (!fs.existsSync(MAIN_ENTRY)) throw new Error(`${MAIN_ENTRY} not found — run npm run build`)
   for (const port of [Number(opt.port), mainInspectorPort(opt.port)])
@@ -346,6 +351,10 @@ async function start(opt: {
   if (opt.sleepAfterMs) {
     env.launchEnv.KOLOFT_IDLE_MS = String(IDLE_AFTER_A_SECOND_WHEN_SLEEP_IS_SHORTENED_MS)
     env.launchEnv.KOLOFT_IDLE_CLOSE_MS = opt.sleepAfterMs
+  }
+  if (opt.testFeed) {
+    env.launchEnv.KOLOFT_TEST_CONNECTOR = '1'
+    env.launchEnv.KOLOFT_TEST_CONNECTOR_FEED_FILE = path.resolve(opt.testFeed)
   }
   let lab: SshLab | undefined
   try {
@@ -495,6 +504,7 @@ const { positionals, values } = parseArgs({
     discord: { type: 'string' },
     'nudge-after': { type: 'string' },
     'sleep-after': { type: 'string' },
+    'test-feed': { type: 'string' },
     at: { type: 'string' }
   }
 })
@@ -508,7 +518,8 @@ if (command === 'start') {
     agy: values.agy,
     discord: values.discord,
     nudgeAfterMs: values['nudge-after'],
-    sleepAfterMs: values['sleep-after']
+    sleepAfterMs: values['sleep-after'],
+    testFeed: values['test-feed']
   })
 } else if (command === 'stop' && home) {
   if (values.at) {
