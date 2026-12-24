@@ -57,7 +57,7 @@ if [ -z "$other_session" ] && [ -n "$PLAYWRIGHT_MCP_OUTPUT_DIR" ]; then
   ''|install|install-browser|list|show) ;;
   open|attach)
     cli "$@"; code=$?
-    if [ -n "$PLAYWRIGHT_MCP_CDP_ENDPOINT" ] && is_open; then : > "$had_opened"; fi
+    if [ -n "$PLAYWRIGHT_MCP_CDP_ENDPOINT" ] && is_open; then touch "$had_opened" 2>/dev/null; fi
     exit "$code" ;;
   close|close-all|delete-data|detach|kill-all)
     cli "$@"; code=$?
@@ -65,7 +65,7 @@ if [ -z "$other_session" ] && [ -n "$PLAYWRIGHT_MCP_OUTPUT_DIR" ]; then
     exit "$code" ;;
   *)
     if [ -f "$had_opened" ] && ${d.browserControlIsOn} && ! is_open; then connect_again; fi
-    if [ "$subcommand" = tab-new ]; then : > "$had_several"; fi ;;
+    if [ "$subcommand" = tab-new ] && is_open; then touch "$had_several" 2>/dev/null; fi ;;
   esac
 fi
 exec ${d.cli} "$@"`
