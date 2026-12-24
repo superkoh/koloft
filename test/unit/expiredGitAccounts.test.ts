@@ -25,7 +25,7 @@ import { gitTokenWrite } from '../../src/main/accounts'
 import { BackgroundFile } from '../../src/main/backgroundFile'
 import { ExpiredGitAccountCards } from '../../src/main/expiredGitAccountCards'
 import { GitAccountChecks } from '../../src/main/gitAccountChecks'
-import { GitAccountService } from '../../src/main/gitAccountService'
+import { GitAccountService, type GitAccountServiceDeps } from '../../src/main/gitAccountService'
 import { listGitAccounts, listGitPicks } from '../../src/main/gitAccounts'
 import { fileNameOf } from '../../src/main/gitConfigFile'
 import { CredentialManager } from '../../src/main/gitCredentialManager'
@@ -53,6 +53,7 @@ const FAKE_GCM = path.join(FIXTURES, 'fake-gcm.js')
 const FAKE_GH_LOGIN = path.join(FIXTURES, 'fake-gh-login.js')
 const GCM_STORE = 'fake-gcm-store.json'
 const SIGN_IN_FINISHES_WITHIN_MS = 10_000
+const SIGN_IN_TOOL_TIME_LIMIT_MS = 20_000
 
 const userData = app.getPath('userData')
 const world = path.join(userData, 'world')
@@ -108,7 +109,10 @@ interface RunningKoloft {
 
 let launches = 0
 
-function launchKoloft(savedInbox: SavedInbox | null = null): RunningKoloft {
+function launchKoloft(
+  savedInbox: SavedInbox | null = null,
+  over: Partial<GitAccountServiceDeps> = {}
+): RunningKoloft {
   const highNotices: string[] = []
   const progress: GitLoginProgress[] = []
   const requestDir = path.join(world, `requests-${++launches}`)
@@ -135,7 +139,8 @@ function launchKoloft(savedInbox: SavedInbox | null = null): RunningKoloft {
     progress: (p) => progress.push(p),
     accountsChanged: (views) => cards.follow(views),
     picksChanged: () => {},
-    runOnMachine
+    runOnMachine,
+    ...over
   })
   service.start()
   return { service, inbox, requestDir, highNotices, progress }
@@ -153,6 +158,9 @@ const openCards = (k: RunningKoloft): InboxCard[] =>
 const openCardIds = (k: RunningKoloft): string[] => openCards(k).map((c) => c.id)
 
 const passTime = (ms: number): unknown => vi.setSystemTime(Date.now() + ms)
+
+const forge = await startFakeForge('gitea')
+afterAll(() => forge.close())
 
 const savedEnv = Object.fromEntries(Object.keys(TEST_ENV).map((k) => [k, process.env[k]]))
 
@@ -283,41 +291,47 @@ describe('the Inbox card of a code account that stopped being accepted', () => {
     expect(koloft.highNotices).toHaveLength(GIT_PLATFORMS.length)
   })
 
-  it('a check still running with the old key when the account is signed in to again, and then turned down, leaves it signed in and makes no second card', async () => {
-    saveSettings({ gitAccounts: [dave({ status: 'expired' })] })
-    await gitTokenWrite('github.com', 'dave', OLD_SECRET)
-    const realFetch = globalThis.fetch
-    let answerTheOldKey = (): void => {}
-    const held = new Promise<void>((resolve) => (answerTheOldKey = resolve))
-    let oldKeyAsked = false
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
-      if (JSON.stringify(init?.headers).includes(OLD_SECRET)) {
-        oldKeyAsked = true
-        await held
-      }
-      return realFetch(url, init)
-    })
-    const check = vi.spyOn(GitAccountChecks.prototype, 'checkOne')
-    const koloft = launchKoloft()
-    expect(openCards(koloft)).toHaveLength(1)
-    koloft.service.checkAll()
-    await vi.waitFor(() => expect(oldKeyAsked).toBe(true))
+  it.each([
+    { was: 'expired', how: 'signed in to again', again: 'dave', cardsBefore: 1 },
+    { was: 'ok', how: 'given a new token through Add account', again: undefined, cardsBefore: 0 }
+  ] as const)(
+    'a check still running with the old key when an account marked $was is $how, and then turned down, leaves it signed in and makes no card',
+    async ({ was, again, cardsBefore }) => {
+      saveSettings({ gitAccounts: [dave({ status: was })] })
+      await gitTokenWrite('github.com', 'dave', OLD_SECRET)
+      const realFetch = globalThis.fetch
+      let answerTheOldKey = (): void => {}
+      const held = new Promise<void>((resolve) => (answerTheOldKey = resolve))
+      let oldKeyAsked = false
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+        if (JSON.stringify(init?.headers).includes(OLD_SECRET)) {
+          oldKeyAsked = true
+          await held
+        }
+        return realFetch(url, init)
+      })
+      const check = vi.spyOn(GitAccountChecks.prototype, 'checkOne')
+      const koloft = launchKoloft()
+      expect(openCards(koloft)).toHaveLength(cardsBefore)
+      koloft.service.checkAll()
+      await vi.waitFor(() => expect(oldKeyAsked).toBe(true))
 
-    github.addUser('gho_renewed', { login: 'dave' })
-    await koloft.service.addToken({
-      platform: 'github',
-      url: 'https://github.com',
-      token: 'gho_renewed',
-      again: 'dave'
-    })
-    expect(openCards(koloft)).toEqual([])
+      github.addUser('gho_renewed', { login: 'dave' })
+      await koloft.service.addToken({
+        platform: 'github',
+        url: 'https://github.com',
+        token: 'gho_renewed',
+        ...(again && { again })
+      })
+      expect(openCards(koloft)).toEqual([])
 
-    answerTheOldKey()
-    await check.mock.results[0].value
-    expect(listGitAccounts().map((a) => a.status)).toEqual(['ok'])
-    expect(openCards(koloft)).toEqual([])
-    expect(koloft.highNotices).toHaveLength(1)
-  })
+      answerTheOldKey()
+      await check.mock.results[0].value
+      expect(listGitAccounts().map((a) => a.status)).toEqual(['ok'])
+      expect(openCards(koloft)).toEqual([])
+      expect(koloft.highNotices).toHaveLength(cardsBefore)
+    }
+  )
 
   it('removing the account takes its card away', async () => {
     saveSettings({ gitAccounts: [dave({ status: 'expired' })] })
@@ -328,10 +342,74 @@ describe('the Inbox card of a code account that stopped being accepted', () => {
     expect(openCards(koloft)).toEqual([])
   })
 
+  it('while an account is being removed, a check that finds its key already gone makes no card and no notification', async () => {
+    const leaving = account('gitea', forge.url, { gcmNamespace: OLD_NAMESPACE })
+    saveSettings({ gitAccounts: [leaving] })
+    await keepOldSecret(leaving, undefined)
+    const koloft = launchKoloft()
+    const check = vi.spyOn(GitAccountChecks.prototype, 'checkOne')
+    const erase = CredentialManager.prototype.erase
+    vi.spyOn(CredentialManager.prototype, 'erase').mockImplementation(async function (
+      this: CredentialManager,
+      a
+    ) {
+      const erased = await erase.call(this, a)
+      const asked = forge.hits.length
+      koloft.service.checkAll()
+      await check.mock.results[0].value
+      expect(forge.hits.length).toBeGreaterThan(asked)
+      return erased
+    })
+
+    expect(await koloft.service.remove(leaving.id)).toEqual({ ok: true })
+    expect(listGitAccounts()).toEqual([])
+    expect(koloft.inbox.all()).toEqual([])
+    expect(koloft.highNotices).toEqual([])
+  })
+
+  it.each([
+    { tool: 'hangs until its time limit', status: 'ok', cards: 0 },
+    { tool: 'cannot be started', status: 'ok', cards: 0 },
+    { tool: 'answers that it has no usable sign-in', status: 'expired', cards: 1 }
+  ])(
+    'an account signed in through the browser whose sign-in tool $tool, on a server that takes no call without a key: status $status, $cards card(s)',
+    async ({ tool, status, cards }) => {
+      const hanging = path.join(world, 'hanging-gcm.js')
+      const started = path.join(world, 'hanging-gcm-started')
+      const hangs = tool.startsWith('hangs')
+      if (hangs) {
+        fs.writeFileSync(
+          hanging,
+          `process.on('SIGTERM', () => process.exit(143))
+require('fs').writeFileSync(${JSON.stringify(started)}, '')
+setInterval(() => {}, 1000)`
+        )
+        process.env.KOLOFT_TEST_GCM = hanging
+      }
+      if (tool === 'cannot be started') delete process.env.KOLOFT_TEST_GCM
+      saveSettings({
+        gitAccounts: [account('gitea', forge.url, { gcmNamespace: OLD_NAMESPACE })]
+      })
+      const check = vi.spyOn(GitAccountChecks.prototype, 'checkOne')
+      const koloft = launchKoloft(null, { gcmBin: path.join(world, 'no-such-tool') })
+      if (hangs) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      koloft.service.checkAll()
+      if (hangs) {
+        await vi.waitFor(() => expect(fs.existsSync(started)).toBe(true), 5_000)
+        vi.advanceTimersByTime(SIGN_IN_TOOL_TIME_LIMIT_MS)
+      }
+      await check.mock.results[0].value
+
+      expect(listGitAccounts().map((a) => a.status)).toEqual([status])
+      expect(openCards(koloft)).toHaveLength(cards)
+      expect(koloft.highNotices).toHaveLength(cards)
+    }
+  )
+
   it('a server that cannot be reached makes no card, and neither does an expired account kept on a remote machine', async () => {
-    const forge = await startFakeForge('gitea')
-    await forge.close()
-    const unreachable = account('gitea', forge.url)
+    const gone = await startFakeForge('gitea')
+    await gone.close()
+    const unreachable = account('gitea', gone.url)
     saveSettings({
       gitAccounts: [unreachable],
       gitMachines: {
@@ -371,6 +449,13 @@ async function finishedInBrowser(
 ): Promise<{ saved: true } | { message: string }> {
   const before = k.progress.length
   expect(await start()).toEqual({ ok: true })
+  return endOfSignIn(k, before)
+}
+
+async function endOfSignIn(
+  k: RunningKoloft,
+  before: number
+): Promise<{ saved: true } | { message: string }> {
   const end = await vi.waitFor(() => {
     const p = k.progress.slice(before).find((x) => x.phase === 'saved' || x.phase === 'failed')
     expect(p).toBeDefined()
@@ -387,9 +472,6 @@ async function pasted(
   if (r.ok) return { saved: true }
   return { message: 'message' in r ? r.message : r.error }
 }
-
-const forge = await startFakeForge('gitea')
-afterAll(() => forge.close())
 
 const secretOf = (login: string): string => `new-secret-of-${login}`
 
@@ -549,6 +631,75 @@ describe('signing in again to an account that needs it', () => {
 
       expect(await signInAndLetErasesFinish('mallory')).toEqual({ saved: true })
       expect(listGitAccounts(machine).map((a) => a.login)).toEqual(['Dave', 'mallory'])
+    },
+    30_000
+  )
+
+  it.each([
+    { step: 'waiting in the browser', machine: undefined },
+    { step: 'still getting a remote machine ready', machine: MACHINE }
+  ])(
+    "called off while $step, alice's sign-in makes way for bob's: his starts at once, finishes as bob and leaves alice as she was",
+    async ({ machine }) => {
+      const [alice, bob] = ['alice', 'bob'].map((login) =>
+        account('gitea', forge.url, {
+          login,
+          default: login === 'alice',
+          status: 'expired',
+          expiredAt: 5,
+          gcmNamespace: `koloft-test-old-${login}`
+        })
+      )
+      const accounts = [alice, bob]
+      saveSettings(
+        machine
+          ? { gitMachines: { [machine]: { accounts, picks: [], dismissed: [] } } }
+          : { gitAccounts: accounts }
+      )
+      if (machine) installGcmOnTheMachine()
+      let machineAnswersAlice = (): void => {}
+      const heldForAlice = new Promise<void>((resolve) => (machineAnswersAlice = resolve))
+      let callsToTheMachine = 0
+      const koloft = launchKoloft(null, {
+        runOnMachine: async (...call) => {
+          if (++callsToTheMachine === 1) await heldForAlice
+          return runOnMachine(...call)
+        }
+      })
+      const { service, progress } = koloft
+      const browserOpen = (since: number): Promise<void> =>
+        vi.waitFor(
+          () =>
+            expect(progress.slice(since)).toContainEqual({
+              phase: 'browser',
+              url: expect.any(String)
+            }),
+          SIGN_IN_FINISHES_WITHIN_MS
+        )
+      const erase = vi.spyOn(CredentialManager.prototype, 'erase')
+
+      const aliceStart = service.loginStart('gitea', forge.url, machine, 'alice')
+      if (machine) await vi.waitFor(() => expect(callsToTheMachine).toBe(1))
+      else await browserOpen(0)
+
+      const bobSince = progress.length
+      service.loginCancel()
+      expect(await service.loginStart('gitea', forge.url, machine, 'bob')).toEqual({ ok: true })
+      machineAnswersAlice()
+      await aliceStart
+      await browserOpen(bobSince)
+      if (!machine) await vi.waitFor(() => expect(erase).toHaveBeenCalledTimes(1))
+      await Promise.all(erase.mock.results.map((r) => r.value))
+
+      forge.addUser(secretOf('bob'), { login: 'bob' })
+      fs.writeFileSync(
+        path.join(world, 'approve-gcm-login'),
+        JSON.stringify({ username: 'OAUTH_USER', password: secretOf('bob') })
+      )
+      expect(await endOfSignIn(koloft, bobSince)).toEqual({ saved: true })
+      await Promise.all(erase.mock.results.map((r) => r.value))
+      const after = Object.fromEntries(listGitAccounts(machine).map((a) => [a.login, a]))
+      expect(after).toEqual({ alice, bob: expect.objectContaining({ status: 'ok' }) })
     },
     30_000
   )
