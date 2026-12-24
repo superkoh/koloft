@@ -19,7 +19,7 @@ import {
   type ConfirmExternalWrite,
   type ExternalWriteRequest
 } from '@core/connector'
-import type { GhResult } from '@core/gh'
+import { GH_SIGNED_OUT, type GhResult } from '@core/gh'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import { pluginStateOf } from '@core/switches'
 import { gitPlatformName, isGhPlatform } from '@shared/gitAccountOps'
@@ -46,8 +46,12 @@ export function notAGithubAccount(a: GitAccount): string {
   return `koloft: gh did not run: this repository does not use a GitHub account. The one picked for it is ${a.login} on ${gitPlatformName(a.platform)}.`
 }
 
-export function keyNotReadable(login: string): string {
-  return `koloft: gh did not run: the key of the GitHub account "${login}" could not be read from the Keychain. Ask the owner to reconnect it in Settings ▸ Connectors.`
+export function keyNotReadable(login: string, from = 'from the Keychain'): string {
+  return `koloft: gh did not run: the key of the GitHub account "${login}" could not be read ${from}. Ask the owner to reconnect it in Settings ▸ Connectors.`
+}
+
+export function noGhOnMachine(machine: string): string {
+  return `koloft: gh did not run: gh is not installed on ${machine}.`
 }
 
 export function noAccountOnServer(host: string): string {
@@ -92,7 +96,7 @@ export interface GithubMainDeps {
 interface GhToRun {
   account: GhAccount
   folder: string
-  run(): Promise<GhRan>
+  run(): Promise<GhRan | GhNotRun>
 }
 
 type GhAccount = AccountToChoose & { host: string }
@@ -201,9 +205,17 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
   }
 
   // ADR-0036
-  const ghOnItsMachine = async (folder: string, args: string[]): Promise<GhRan> => {
+  const ghOnItsMachine = async (
+    { host: machine }: { host: string },
+    account: GhAccount,
+    folder: string,
+    args: string[]
+  ): Promise<GhRan | GhNotRun> => {
     const ran = await d.accounts.machineGh(folder, args)
-    if (!ran) return { ok: false, out: NO_ACCOUNT_PICKED }
+    if (!ran) return { notRun: NO_ACCOUNT_PICKED }
+    if (ran.missing) return { notRun: noGhOnMachine(machine) }
+    if (ran.code === GH_SIGNED_OUT && !ran.stderr.trim())
+      return { notRun: keyNotReadable(accountShown(account), `on ${machine}`) }
     return ran.code === 0
       ? { ok: true, out: ran.stdout }
       : { ok: false, out: ran.stderr.trim() || ran.stdout }
@@ -230,10 +242,14 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     if (other) return fail(notItsServer(other, accountShown(account)))
     if (account.status === 'expired')
       return fail(accountExpiredMessage(plugin.name, accountShown(account)))
-    if (onMachine)
+    if (remote && onMachine)
       return {
         ok: true,
-        value: { account, folder: onMachine, run: () => ghOnItsMachine(onMachine, args) }
+        value: {
+          account,
+          folder: onMachine,
+          run: () => ghOnItsMachine(remote, account, onMachine, args)
+        }
       }
     const env = await d.accounts.ghEnvOf(account.id)
     if (!env) return fail(keyNotReadable(accountShown(account)))
@@ -288,8 +304,8 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
         const now = await ghFor(args, accountRef, caller)
         if (!now.ok) return stop(now.error)
         if (now.value.account.id !== account.id) return stop(ACCOUNT_CHANGED_WHILE_WAITING)
-        const { ok, out } = await now.value.run()
-        return { ok, text: out }
+        const ran = await now.value.run()
+        return 'notRun' in ran ? stop(ran.notRun) : { ok: ran.ok, text: ran.out }
       }
     )
     if (outcome.decision !== 'approved') return { notRun: WRITE_DECLINED_REFUSAL }

@@ -17,6 +17,20 @@ const ISSUE_OR_PULL_REQUEST_PAGE = /^\/([^/]+\/[^/]+)\/(?:pull|issues|discussion
 const REPOSITORY_PAGE = /^\/([^/]+\/[^/]+?)(?:\.git)?\/?$/
 const REPO_COMMANDS_NAMING_NO_REPOSITORY_IN_WORDS = new Set(['autolink', 'deploy-key'])
 
+const NAMES_NO_PAGE = new Set(['list', 'ls', 'status', 'create', 'new'])
+const ENDS_IT = new Set(['close', 'reopen'])
+const COMMENT_FLAGS = ['--comment', '-c']
+
+function pagesIn(args: string[], sub: string, words: string[]): (Address | undefined)[] {
+  if (NAMES_NO_PAGE.has(sub)) return []
+  const comments = ENDS_IT.has(sub)
+    ? COMMENT_FLAGS.flatMap((flag) => flagValuesOf(args, flag, flag))
+    : []
+  return words
+    .filter((w) => !comments.includes(w))
+    .map((w) => pageAddress(w, ISSUE_OR_PULL_REQUEST_PAGE))
+}
+
 function serverAnswering(host: string): string {
   return host.replace(/^.*\.(github\.com|[^.]+\.ghe\.com)$/, '$1')
 }
@@ -55,7 +69,7 @@ function addressesIn(args: string[]): (Address | undefined)[] {
     group === 'repo' && !REPO_COMMANDS_NAMING_NO_REPOSITORY_IN_WORDS.has(sub)
       ? rest.map(repositoryAddress)
       : ['pr', 'issue', 'discussion'].includes(group)
-        ? rest.map((w) => pageAddress(w, ISSUE_OR_PULL_REQUEST_PAGE))
+        ? pagesIn(args, sub, rest)
         : []
   return [...byHostname, ...byFlag.map((a) => a || undefined), ...byWord]
 }

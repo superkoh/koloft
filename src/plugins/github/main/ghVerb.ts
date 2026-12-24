@@ -97,14 +97,14 @@ export interface GithubVerbDeps {
 }
 
 const LISTS_ACCOUNTS = 'accounts'
-const GROUP_SUBCOMMAND_AND_ITS_OWN = 3
+const REPO_COMMANDS_WITH_THEIR_OWN = /^(autolink|deploy-key|gitignore|license)$/
 const PRINTS_WHAT_OTHERS_WROTE =
   /^(api|search|status|view|list|ls|diff|checks|\w+-list|read-\w+|preview|get|watch|logs|download)$/
 
 function printsWhatOthersWrote(args: string[]): boolean {
-  return readGhArgs(args)
-    .words.slice(0, GROUP_SUBCOMMAND_AND_ITS_OWN)
-    .some((word) => PRINTS_WHAT_OTHERS_WROTE.test(word))
+  const [group, sub = '', its = ''] = readGhArgs(args).words
+  const named = group === 'repo' && REPO_COMMANDS_WITH_THEIR_OWN.test(sub) ? its : sub
+  return [group, named].some((word) => PRINTS_WHAT_OTHERS_WROTE.test(word))
 }
 
 // PLATFORM§32
