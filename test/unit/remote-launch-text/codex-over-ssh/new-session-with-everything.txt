@@ -120,7 +120,7 @@ exit 0
 
 === run over ssh, in this order ===
 sh -c 'echo koloft-answer-starts-here; eval "$(printf %s "$0" | base64 -d)"' <base64 of the script below>
-set -- '999.0.0'
+set -- '999.0.0' '/home/me/proj'
 export PATH="$HOME/.local/bin:$HOME/.koloft/node/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if [ -z "$LC_ALL$LC_CTYPE" ]; then
   case "$(locale charmap 2>/dev/null)" in
@@ -140,7 +140,10 @@ if [ -z "$LC_ALL$LC_CTYPE" ]; then
   esac
 fi
 koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
-[ -f "$HOME/.codex/config.toml" ] || exit 0
+d=$(cd "$2" 2>/dev/null && pwd -P)
+printf '%s\n' "$d"
+until [ -z "$d" ] || [ -f "$d/.codex/config.toml" ]; do d="${d%/*}"; done
+[ -n "$d" ] || [ -f "$HOME/.codex/config.toml" ] || exit 0
 export PATH="$HOME/.local/bin:$HOME/.koloft/node/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if [ -z "$LC_ALL$LC_CTYPE" ]; then
   case "$(locale charmap 2>/dev/null)" in

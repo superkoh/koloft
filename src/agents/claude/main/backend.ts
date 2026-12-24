@@ -396,10 +396,11 @@ export class ClaudeBackend implements SessionBackend {
   )
   private drainMirroredStatusLogs = new Map<string, () => void>()
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
+  private planning?: string
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
   private launchedIn = new Map<string, LaunchedIn>()
-  private startingIn = new Set<{ folder: string; tabId?: string }>()
+  private startingIn = new Set<{ folder: string; resumes?: string; tabId?: string }>()
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
   private readonly launchedInWorkspace = new Map<string, string>()
@@ -733,26 +734,37 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   private startingOccupantOf(dir: string): string | null {
-    for (const { folder } of this.startingIn) if (folder === dir) return A_STARTING_SESSION
+    for (const { folder, resumes } of this.startingIn)
+      if (folder === dir && (!resumes || resumes !== this.planning)) return A_STARTING_SESSION
     return null
   }
 
-  private async inFolder(
+  private occupantBesides(sessionId: string, dir: string): string | null {
+    this.planning = sessionId
+    try {
+      return this.d.resumeProbes.occupantOf(dir)
+    } finally {
+      this.planning = undefined
+    }
+  }
+
+  private async inFolder<T extends CreateTabResult | SessionResumeResult>(
     at: string,
-    start: () => Promise<CreateTabResult>
-  ): Promise<CreateTabResult> {
+    start: () => Promise<T>,
+    resumes?: string
+  ): Promise<T> {
     const tree = worktreeFolderAround(barePath(at))
     if (!tree) return start()
     const folder = isRemoteKey(at)
       ? this.d.hosts.of(at).keyed(tree)
       : realThroughItsParent(path.resolve(tree))
-    const place: { folder: string; tabId?: string } = { folder }
+    const place: { folder: string; resumes?: string; tabId?: string } = { folder, resumes }
     this.startingIn.add(place)
-    let made: CreateTabResult | undefined
+    let made: T | undefined
     try {
       return (made = await start())
     } finally {
-      if (made?.ok && !this.d.tracker.infoOf(made.id)) place.tabId = made.id
+      if (made?.ok && !this.sessionIdOf(made.id)) place.tabId = made.id
       else this.startingIn.delete(place)
     }
   }
@@ -978,7 +990,6 @@ export class ClaudeBackend implements SessionBackend {
     if (this.shimRegistrationOf.get(obj.tabId) === obj.regId) return
     this.shimRegistrationOf.set(obj.tabId, obj.regId)
     this.d.tracker.track(obj.tabId, cwd)
-    this.noLongerStarting(obj.tabId)
     void this.drainStatusLog(statusLogOf(this.hookRegDir, obj.tabId))
   }
 
@@ -1588,6 +1599,7 @@ export class ClaudeBackend implements SessionBackend {
     )
     this.d.pty.clearResumeIntent(obj.tabId)
     const nextId = this.sessionIdOf(obj.tabId)
+    if (nextId) this.noLongerStarting(obj.tabId)
     if (prevId && nextId && nextId !== prevId) {
       if (obj.source === 'startup') this.heldBeforeStartup.set(obj.tabId, prevId)
       else this.heldBeforeStartup.delete(obj.tabId)
@@ -1664,6 +1676,17 @@ export class ClaudeBackend implements SessionBackend {
       return { ok: false, code: 'invalid-args' }
     }
     const home = hostOf(asked) === 'ssh' ? asked : this.homeOf(sid)
+    // CC§3
+    const bound = req.mode === 'renamed' ? undefined : this.d.store()?.findRow(sid)?.worktreeState
+    const goesInto = this.d.hosts.of(home ?? asked).keyed(bound?.worktreePath ?? asked)
+    return this.inFolder(goesInto, () => this.resumeHoldingItsFolder(req, home), sid)
+  }
+
+  private async resumeHoldingItsFolder(
+    req: SessionResumeRequest,
+    home: string | undefined
+  ): Promise<SessionResumeResult> {
+    const { sessionId: sid, cwd: asked } = req
     const host = this.d.hosts.of(home ?? asked)
     let cwd = host.keyed(asked)
     const mode = req.mode ?? 'direct'
@@ -1779,7 +1802,11 @@ export class ClaudeBackend implements SessionBackend {
     const probes = this.d.resumeProbes
     return planResume(
       store?.findRow(sessionId),
-      { ...probes, recorded: (dir) => !!probes.recorded?.(realThroughItsParent(dir)) },
+      {
+        ...probes,
+        occupantOf: (dir) => this.occupantBesides(sessionId, dir),
+        recorded: (dir) => !!probes.recorded?.(realThroughItsParent(dir))
+      },
       store?.bucketDirOf(sessionId)
     )
   }
@@ -1793,7 +1820,7 @@ export class ClaudeBackend implements SessionBackend {
       {
         dirExists: (p) => startsInTheWorkspaceWhenGone || host.dirExists(host.keyed(p)),
         halfMade: (tree) => isAHalfMadeWorktree(tree, this.d.hosts.machineOf(host.keyed(tree))),
-        occupantOf: (dir) => this.d.resumeProbes.occupantOf(host.keyed(dir)),
+        occupantOf: (dir) => this.occupantBesides(sessionId, host.keyed(dir)),
         recorded: (dir) => !!this.d.resumeProbes.recorded?.(host.keyed(dir)),
         ...gitProbes(hostGit(host))
       },
