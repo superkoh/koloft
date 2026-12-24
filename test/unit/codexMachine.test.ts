@@ -1066,6 +1066,29 @@ exec ${JSON.stringify(process.execPath)} -e 'require("net").createServer().liste
   }, 30_000)
 
   it.each([
+    ['is opened', (m: Machine) => opens(m, 'T1'), 0],
+    [
+      'has its server started again',
+      (m: Machine) => run(m, startTheTabServerAgainCmd('T1'), 'pass\n'),
+      THE_SERVER_STILL_RUNS_EXIT
+    ]
+  ])(
+    'one that %s while a start of that very tab is still under way joins the server of that start, and one server is left running, not two',
+    async (_, startsOnceMore, code) => {
+      const m = machineOfTwoVersions()
+      tabOn(m, 'T1', OLDER)
+      const first = await aTabThatHoldsTheOthersUp(m, 'T1', OLDER)
+      const second = startsOnceMore(m)
+      await new Promise((resolve) => setTimeout(resolve, A_WAITING_TAB_LOOKED_SEVERAL_TIMES_MS))
+      fs.rmSync(path.join(m.home, `install-${OLDER}-hangs`))
+      expect(await Promise.all([first.ended, second.ended])).toEqual([0, code])
+      expect(happened(m)).toEqual([`installs ${OLDER}`, `server up ${OLDER}`])
+      runsItsOwn(m, 'T1', OLDER)
+    },
+    30_000
+  )
+
+  it.each([
     ['nothing is there yet', false],
     ['a start cut off by a restart left its turn there', true]
   ])(
