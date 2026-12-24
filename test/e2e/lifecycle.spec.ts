@@ -86,6 +86,7 @@ const QUITS_WITHIN_MS = 30_000
 const CLOSED_PROGRAM_ENDS_WITHIN_MS = 20_000
 const STOPS_SLOWLY_S = 3
 const SEEN_WELL_BEFORE_A_SLOW_STOP_ENDS_MS = 1500
+const A_CLOSED_TAB_GOES_WITHIN_MS = 30_000
 
 function openTabsOnDisk(env: E2EEnv): unknown {
   try {
@@ -113,6 +114,7 @@ async function untilItsFirstTurnIsOver(page: Page, backend: BackendId): Promise<
     await agyReady(page)
     await runIn(page, centerTerm(page), 'first words')
     await expect(row.locator('.ws-tab-unread')).toHaveCount(1, { timeout: 60_000 })
+    await expect(row).toHaveClass(/\bst-(waiting|idle)\b/)
   } else await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
 }
 
@@ -823,21 +825,28 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
   test.describe('Clicking a session’s row right after closing its tab, on every kind of local session tab', () => {
     const clickInTheFrameItsTabGoes = (row: Locator, tabId: string): Promise<void> =>
       row.evaluate(
-        (el: HTMLElement, id) =>
-          new Promise<void>((clicked) => {
+        (el: HTMLElement, { id, within }) =>
+          new Promise<void>((clicked, stillOpen) => {
             const terms = (window as unknown as { __koloftTerms: Record<string, unknown> })
               .__koloftTerms
+            const since = performance.now()
             const look = (): void => {
-              if (id in terms) {
-                requestAnimationFrame(look)
-                return
+              if (!(id in terms)) {
+                el.click()
+                clicked()
+              } else if (performance.now() - since < within) requestAnimationFrame(look)
+              else {
+                const dialogs = [...document.querySelectorAll('.modal')].map((m) => m.textContent)
+                stillOpen(
+                  new Error(
+                    `the tab was still open ${within} ms after the close; its row: "${el.className}"; dialogs: ${JSON.stringify(dialogs)}`
+                  )
+                )
               }
-              el.click()
-              clicked()
             }
             look()
           }),
-        tabId
+        { id: tabId, within: A_CLOSED_TAB_GOES_WITHIN_MS }
       )
 
     async function closeItClickItsRowAtOnceAndSeeItOpenAgain(
@@ -852,9 +861,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
       const row = wsRows(page, 'ws-a').first()
       const dialogsAndToasts = await everyDialogAndToastFromNowOn(page)
 
-      const clicked = clickInTheFrameItsTabGoes(row, closing.tabId)
-      await close(row)
-      await clicked
+      await Promise.all([clickInTheFrameItsTabGoes(row, closing.tabId), close(row)])
       await whileItStops?.(row)
 
       await expect
