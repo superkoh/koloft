@@ -104,6 +104,7 @@ export class FeedRunner {
   stop(): void {
     clearTimeout(this.firstLook)
     clearInterval(this.ticking)
+    this.ticking = undefined
     for (const timing of this.timings.values()) timing.running?.abort()
     if (!this.ledger) return
     this.ledger = null

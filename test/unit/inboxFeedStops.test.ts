@@ -137,6 +137,25 @@ describe('T9: the owner stops an account', () => {
     await pass(0)
     expect(again.openTitles()).toEqual(titlesOf(['waiting']))
   })
+
+  it('words saved while Koloft quits, after it stopped looking, count from the next launch: until then no look, no AI and no lock', async () => {
+    const { mac, koloft, work, mail } = await koloftWithOneAccount()
+    const looks = mac.outside.looks.length
+    koloft.quit()
+    mail.arrives('ad')
+    await nextLook()
+    koloft.bridge.setInbox(work, { wish: 'No ads' })
+    await nextLook()
+    expect(mac.lockHeldBy).toBeNull()
+    expect(mac.outside.looks).toHaveLength(looks)
+    expect(mac.ai.asked).toEqual([])
+
+    mac.ai.answer = () => refuse('No ads')
+    const again = mac.openKoloft()
+    await pass(UNTIL_THE_FIRST_LOOK)
+    expect(mac.ai.askedAbout()).toEqual(['ad'])
+    expect(again.needsYou()).toEqual([])
+  })
 })
 
 describe('T10: the account or the network stops working by itself', () => {
