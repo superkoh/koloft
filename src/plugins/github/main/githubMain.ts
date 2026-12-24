@@ -19,17 +19,24 @@ import {
   type ConfirmExternalWrite,
   type ExternalWriteRequest
 } from '@core/connector'
-import { slug, type GhResult } from '@core/gh'
+import type { GhResult } from '@core/gh'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import { pluginStateOf } from '@core/switches'
 import { gitPlatformName, isGhPlatform } from '@shared/gitAccountOps'
+import { pickRemoteUrl } from '@shared/githubUrl'
 import { barePath, formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import type { GitAccount, GitAccountView } from '@shared/types'
 import { plugin } from '../plugin'
 import { GithubCountsSweep, githubCountsData } from './countsSweep'
-import { readGhArgs } from './ghArgs'
-import { ghAskOf, REMOTES_GH_READS, repoGhActsOn, type GhAsk } from './ghAsks'
-import { registerGithubCommand, repoFlagOf, type GhNotRun, type GhRan } from './ghVerb'
+import {
+  ghAskOf,
+  ownerSlashNameOnAnyHost,
+  REMOTES_GH_READS,
+  repoGhActsOn,
+  type GhAsk
+} from './ghAsks'
+import { whatIsNamed } from './ghNamed'
+import { registerGithubCommand, type GhNotRun, type GhRan } from './ghVerb'
 import { githubLookups, type GithubLookup, type RepoSource } from './lookup'
 
 export const NO_ACCOUNT_PICKED =
@@ -45,6 +52,10 @@ export function keyNotReadable(login: string): string {
 
 export function noAccountOnServer(host: string): string {
   return `koloft: gh did not run: Koloft has no GitHub account for ${host} on this Mac. Ask the owner to add one in Settings ▸ Connectors ▸ Git accounts.`
+}
+
+export function notItsServer(host: string, account: string): string {
+  return `koloft: gh did not run: the command names ${host}, and the GitHub account ${account} is not for that server.`
 }
 
 export const THIS_MACS_OWN_SIGN_IN = "this Mac's own gh sign-in"
@@ -85,29 +96,6 @@ interface GhToRun {
 }
 
 type GhAccount = AccountToChoose & { host: string }
-
-interface Named {
-  slug?: string
-  host?: string
-}
-
-const SITES_OF_ONE_SERVER = /^(www|gist)\./
-
-// PLATFORM§32
-function whatIsNamed(args: string[]): Named {
-  const { words, value } = readGhArgs(args)
-  if (words[0] === 'api') return { host: value('hostname')?.toLowerCase() }
-  const [, , subject = ''] = words
-  const named = repoFlagOf(args) ?? (/^https?:/.test(subject) ? subject : '')
-  const parts = named
-    .toLowerCase()
-    .replace(/^([a-z]+:\/\/)?([^/@]*@)?/, '')
-    .replace(/(\.git)?\/?$/, '')
-    .split('/')
-  const host = parts.length > 2 ? parts.shift()?.replace(SITES_OF_ONE_SERVER, '') : undefined
-  const [owner, name] = parts
-  return { host, slug: name && `${owner}/${name}` }
-}
 
 const accountShown = ({ label, host }: Pick<GhAccount, 'label' | 'host'>): string =>
   host === GITHUB_HOST ? label : `${label} (${host})`
@@ -165,25 +153,21 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
       .map(ghAccount)
 
   const repoOfWorkspace = async (wsPath: string): Promise<string | undefined> => {
-    const repos = d.repos(wsPath)
-    const onGithub = await repos.repoFor(wsPath)
-    if (onGithub) return slug(onGithub)
-    return repoGhActsOn((await repos.git(wsPath, REMOTES_GH_READS)) ?? '', 'first-remote')
+    const url = pickRemoteUrl((await d.repos(wsPath).git(wsPath, REMOTES_GH_READS)) ?? '')
+    return url ? ownerSlashNameOnAnyHost(url) : undefined
   }
 
   const accountOfRepo = async (
     repo: string,
     accounts: GhAccount[]
   ): Promise<GhAccount | undefined> => {
-    const picked = d.pinnedPaths().flatMap((ws) => {
-      const account = accounts.find((a) => a.id === d.accounts.picked(ws))
-      return account ? [{ ws, account }] : []
-    })
-    const repos = await Promise.all(picked.map(({ ws }) => repoOfWorkspace(ws)))
-    const found = picked.flatMap(({ account }, i) =>
-      repos[i]?.toLowerCase() === repo ? [account] : []
+    const found = await Promise.all(
+      d.pinnedPaths().map(async (ws) => {
+        const account = accounts.find((a) => a.id === d.accounts.picked(ws))
+        return account && (await repoOfWorkspace(ws))?.toLowerCase() === repo ? account : undefined
+      })
     )
-    return found.find((a) => a.host === GITHUB_HOST) ?? found[0]
+    return found.find((a) => a?.host === GITHUB_HOST) ?? found.find(Boolean)
   }
 
   const butlersAccount = async (
@@ -191,7 +175,9 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     accountRef: string | undefined
   ): Promise<Parsed<GhAccount>> => {
     const all = accountsForTheButler()
-    const { slug: repo, host } = accountRef === undefined ? whatIsNamed(args) : {}
+    const named = accountRef === undefined ? whatIsNamed(args) : undefined
+    const host = named?.hosts[0]
+    const repo = named?.slug
     const accounts = host ? all.filter((a) => a.host === host) : all
     if (host && accounts.length === 0) return fail(noAccountOnServer(host))
     return resolveConnectorAccount({
@@ -207,8 +193,9 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     })
   }
 
-  const pickedAccount = async (folder: string | undefined): Promise<Parsed<GhAccount>> => {
-    const a = folder && (await d.accounts.of(folder))
+  const pickedAccount = async (...folders: string[]): Promise<Parsed<GhAccount>> => {
+    let a: GitAccount | undefined
+    for (const folder of folders) a ??= await d.accounts.of(folder)
     if (!a) return fail(NO_ACCOUNT_PICKED)
     return isGhPlatform(a.platform) ? { ok: true, value: ghAccount(a) } : fail(notAGithubAccount(a))
   }
@@ -230,19 +217,23 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     await d.accounts.ready()
     const workspace = workspaceOf(tabId)
     const remote = workspace && parseRemoteKey(workspace)
-    const itsFolder =
-      remote && isUnderAnyRoot(cwd, [remote.path]) ? formatRemoteKey(remote.host, cwd) : workspace
+    const inside = !!workspace && isUnderAnyRoot(cwd, [barePath(workspace)])
+    const onMachine = remote && (inside ? formatRemoteKey(remote.host, cwd) : workspace)
     const found = d.butlerSide(tabId)
       ? await butlersAccount(args, accountRef)
-      : await pickedAccount(itsFolder)
+      : onMachine
+        ? await pickedAccount(onMachine)
+        : await pickedAccount(...(inside ? [cwd] : []), ...(workspace ? [workspace] : []))
     if (!found.ok) return found
     const account = found.value
+    const other = whatIsNamed(args).hosts.find((host) => host !== account.host)
+    if (other) return fail(notItsServer(other, accountShown(account)))
     if (account.status === 'expired')
       return fail(accountExpiredMessage(plugin.name, accountShown(account)))
-    if (remote && itsFolder)
+    if (onMachine)
       return {
         ok: true,
-        value: { account, folder: itsFolder, run: () => ghOnItsMachine(itsFolder, args) }
+        value: { account, folder: onMachine, run: () => ghOnItsMachine(onMachine, args) }
       }
     const env = await d.accounts.ghEnvOf(account.id)
     if (!env) return fail(keyNotReadable(accountShown(account)))
@@ -252,15 +243,16 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     }
   }
 
-  const targetOf = async (ask: GhAsk, folder: string): Promise<string> => {
+  const targetOf = async (ask: GhAsk, folder: string, host?: string): Promise<string> => {
     if ('target' in ask) return ask.target
     const config = await d.repos(folder).git(folder, REMOTES_GH_READS)
-    return repoGhActsOn(config ?? '', ask.repoOfTheFolder) ?? barePath(folder)
+    return repoGhActsOn(config ?? '', ask.repoOfTheFolder, host) ?? barePath(folder)
   }
 
   const requestFor = async (
     ask: GhAsk,
     account: string,
+    host: string | undefined,
     folder: string,
     caller: AgentCaller
   ): Promise<ExternalWriteRequest> => ({
@@ -269,7 +261,7 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     preview: {
       accountLabel: account,
       actionSummary: ask.action,
-      target: await targetOf(ask, folder),
+      target: await targetOf(ask, folder, host),
       body: ''
     },
     caller
@@ -290,7 +282,7 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
       return { ok: false, text: why }
     }
     const outcome = await d.confirmExternalWrite(
-      await requestFor(ask, accountShown(account), folder, caller),
+      await requestFor(ask, accountShown(account), account.host, folder, caller),
       async () => {
         if (!pluginStateOf(plugin.id).on) return stop(TURNED_OFF_WHILE_WAITING)
         const now = await ghFor(args, accountRef, caller)
@@ -322,14 +314,11 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     const remote = parseRemoteKey(workspaceOf(caller.tabId) ?? '')
     const folder = remote ? formatRemoteKey(remote.host, caller.cwd) : caller.cwd
     const picked = await d.accounts.of(folder)
-    const account =
-      picked && isGhPlatform(picked.platform)
-        ? accountShown(ghAccount(picked))
-        : remote
-          ? THE_MACHINES_OWN_SIGN_IN
-          : THIS_MACS_OWN_SIGN_IN
+    const account = picked && isGhPlatform(picked.platform) ? ghAccount(picked) : undefined
+    const ownSignIn = remote ? THE_MACHINES_OWN_SIGN_IN : THIS_MACS_OWN_SIGN_IN
+    const shown = account ? accountShown(account) : ownSignIn
     const { decision } = await d.confirmExternalWrite(
-      await requestFor(ask, account, folder, caller)
+      await requestFor(ask, shown, account?.host, folder, caller)
     )
     return decision === 'approved'
       ? answered('')

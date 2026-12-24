@@ -108,7 +108,7 @@ function printsWhatOthersWrote(args: string[]): boolean {
 }
 
 // PLATFORM§32
-function flagValuesOf(args: string[], long: string, short: string): string[] {
+export function flagValuesOf(args: string[], long: string, short: string): string[] {
   return args.flatMap((a, i) => {
     if (a === long || a === short) return args[i + 1] === undefined ? [] : [args[i + 1]]
     if (a.startsWith(`${long}=`)) return [a.slice(long.length + 1)]
@@ -190,7 +190,8 @@ export function githubVerb(d: GithubVerbDeps): AgentVerb {
       : await d.run(args, accountRef, caller)
     if ('notRun' in ran) return refused(ran.notRun)
     const cut = cutForATurn(ran.out, '; ask for less, e.g. --json with fewer fields')
-    const said = ran.out.trim() && printsWhatOthersWrote(args) ? wrapUntrustedOutput(cut) : cut
+    const othersWrote = !ran.ok || printsWhatOthersWrote(args)
+    const said = ran.out.trim() && othersWrote ? wrapUntrustedOutput(cut) : cut
     return ran.ok ? answered(said) : refused(`koloft: gh ${args.slice(0, 2).join(' ')}: ${said}`)
   }
 }

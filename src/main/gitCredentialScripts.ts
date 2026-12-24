@@ -113,7 +113,7 @@ else
 fi`
 
 // PLATFORM§49
-export const GH_BORROWS_NO_OTHER_SIGN_IN = `case "$GH_HOST" in *.ghe.com) export GH_TOKEN="$tok" ;; esac
+export const GH_BORROWS_NO_OTHER_SIGN_IN = `case "$GH_HOST" in *.ghe.com) export GH_TOKEN="$tok" GH_ENTERPRISE_TOKEN= ;; esac
 export GH_TOKEN="\${GH_TOKEN:-${NO_SIGN_IN_FOR_OTHER_SERVERS}}" GH_ENTERPRISE_TOKEN="\${GH_ENTERPRISE_TOKEN:-${NO_SIGN_IN_FOR_OTHER_SERVERS}}"`
 
 // PLATFORM§49 ADR-0036

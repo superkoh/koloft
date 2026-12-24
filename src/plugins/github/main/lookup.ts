@@ -45,7 +45,6 @@ function openCountsArgs(repo: GithubRepo): string[] {
 export interface RepoSource {
   readonly fixture: GithubFixture | null
   repoOf(root: string, force: boolean): Promise<GithubRepo | null>
-  repoFor(root: string): Promise<GithubRepo | null>
   ghFor(root: string): Gh | null
   ghOfRepo(root: string): Promise<{ repo: GithubRepo; gh: Gh } | null>
   git(root: string, args: string[], network?: boolean): Promise<string | null>
