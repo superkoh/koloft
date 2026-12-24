@@ -2761,7 +2761,7 @@ async function takeBackTerminal(back: TerminalBack): Promise<void> {
     await sessionBackends
       .get(backend)
       .takeBack({ tabId: id, facts: agentFacts, logBytesWhenKoloftLeft })
-    void renewWhatItsHooksTellIt(id, backend).catch((error) =>
+    void renewWhatItsHooksTellIt(id).catch((error) =>
       console.error('[koloft] a session that ran on was not given its new instructions:', error)
     )
   } catch (error) {
@@ -2773,13 +2773,21 @@ async function takeBackTerminal(back: TerminalBack): Promise<void> {
 }
 
 // ADR-0063
-async function renewWhatItsHooksTellIt(tabId: string, backend: BackendId): Promise<void> {
+async function standingTextOf(tabId: string): Promise<string | undefined> {
   await workspaceMgr?.firstScan
   const workspace = sessionBackends.workspaceOfTab(tabId)
-  if (!workspace || !hookRegDir) return
+  const backend = sessionBackends.ownerOfTab(tabId)?.id
+  if (!workspace || !backend) return undefined
   const quiet = sessionBackends.isToldToEndQuietly(sessionOfTab(tabId)?.sessionId)
-  const koloftsPart = agentToolsOn() && koloftPrompt(backend, quiet)
-  renewStandingFile(hookRegDir, tabId, standingText(koloftsPart, await instructionsOf(workspace)))
+  return standingText(agentToolsOn() && koloftPrompt(backend, quiet), [
+    ...(await instructionsOf(workspace)),
+    ...sessionBackends.toldBesidesTheWorkspace(tabId)
+  ])
+}
+
+async function renewWhatItsHooksTellIt(tabId: string): Promise<void> {
+  const text = await standingTextOf(tabId)
+  if (text !== undefined && hookRegDir) renewStandingFile(hookRegDir, tabId, text)
 }
 
 const opensLater = new Set<string>()
@@ -3352,6 +3360,7 @@ app.whenReady().then(() => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     projectSettings: projectSettingsAsks,
+    standingTextOf,
     sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
     tellFromKoloft: (tabId, text) => sessionCommand.tellFromKoloft(tabId, text),
     isKoloftsOwnSession: (sessionId) => sessionBackends.isKoloftsOwnSession(sessionId),

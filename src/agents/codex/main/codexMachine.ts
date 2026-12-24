@@ -355,6 +355,12 @@ const standingLines = (tabId: string, standing: StandingInstructions): string =>
 const renewTheStandingFileOfTheTabThatStartedTheServer = (standing: StandingInstructions): string =>
   `h="${REMOTE_HOOK_DIR}/$(cat "$S.started-by" 2>/dev/null)"; [ -f "$h${LAUNCHED_WITH_SUFFIX}" ] && printf '%s' ${shq(standingFiles(standing)[STANDING_SUFFIX])} > "$h${STANDING_SUFFIX}.$$" && mv -f "$h${STANDING_SUFFIX}.$$" "$h${STANDING_SUFFIX}"\n`
 
+// ADR-0063
+export function renewStandingScript(instance: string, serverKey: string, text: string): string {
+  assertSafeNames(instance, serverKey)
+  return `S="${serversDir(instance)}/${serverKey}"\n${renewTheStandingFileOfTheTabThatStartedTheServer({ text })}exit 0`
+}
+
 // ADR-0039 CODEX§16 CODEX§17
 export function codexTabScript(s: CodexTabSpec): string {
   assertSafeNames(s.tabId, s.serverKey, s.instance, s.machineName, ...Object.keys(s.env))

@@ -7210,6 +7210,25 @@ stdin/stdout shapes were also read from the binary, which embeds a JSON schema p
   A text that said only "this replaces your instructions" made the model drop the task its
   old instructions gave it, to send its result to another session (2 of 4 kept it); a
   text that names the parts it replaces and says that task still holds kept it, 6 of 6.
+- **Told by a line of Koloft's instructions to read an `AGENTS.md` that Codex had not loaded, a
+  real model did not.** 2026-12-24, 0.180.0, `gpt-6.3-astra`, the project held back with
+  `-c projects=` (§11), its `AGENTS.md` asking for one word at the end of every reply. With the
+  line, "say hi" and "what is 2+2": no file read, no word, 0 of 3; without it 0 of 2. With the
+  file's text itself in `developer_instructions`: 2 of 2. A task that works in the project was
+  not tried.
+- **How Codex finds the files.** The same day, 0.161.0 and 0.180.0, a stand-in model, one run per
+  cell, the same on both: from the nearest folder up that holds a `project_root_markers` entry
+  (`.git`; the home's list, never the project's) down to the working folder, one file per folder:
+  `AGENTS.override.md`, else `AGENTS.md`, else a name of `project_doc_fallback_filenames`. No such
+  folder: the working folder alone. The names and `project_doc_max_bytes` also count from a
+  trusted project's own file. The limit is in bytes for all of them together, blank files left
+  out. A link is followed, also out of the project. No deeper folder is read.
+- **`thread/inject_items` with a user message worded as Codex words `AGENTS.md`** reached the
+  model in Codex's own place. The same day, 0.161.0 and 0.180.0: after `thread/compact/start` it
+  was gone, while `developer_instructions` came back. In a conversation begun with the project's
+  `AGENTS.md` and resumed with the project held back, Codex wrote "The previously provided
+  AGENTS.md instructions no longer apply." after the injected text, at the next turn. Resumed
+  again with the project allowed, it wrote the project's text anew.
 
 Koloft dependents: the repo's own `.codex/config.toml` and
 `scripts/trust-codex-hooks.mjs` (ADR-0053).

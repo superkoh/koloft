@@ -214,6 +214,7 @@ export interface KoloftSessions {
   sessionRebound(prevId: string, nextId: string, source: string): void
   messaged(tabId: string, fromSessionId: string): void
   projectSettings: ProjectSettingsQuestions
+  standingTextOf(tabId: string): Promise<string | undefined>
   sentItself(toTabId: string, fromSessionId: string): void
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
   isKoloftsOwnSession(sessionId: string): boolean

@@ -114,6 +114,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   accountUsable(): boolean
   trustsFolder(dir: string): boolean | Promise<boolean>
   projectSettingsIn(workspace: string): Promise<ProjectSettingsQuestion | null>
+  toldBesidesTheWorkspace(tabId: string): string[]
   turns(key: string, n: number): Promise<Turn[]>
   turnsInOrder(key: string, n: number): Promise<TurnInOrder[]>
   transcriptPlaces(key: string): TranscriptPlaces | undefined
@@ -347,6 +348,10 @@ export class SessionBackends {
 
   workspaceOfTab(tabId: string): string | undefined {
     return this.ownerOfTab(tabId)?.workspaceOfTab(tabId)
+  }
+
+  toldBesidesTheWorkspace(tabId: string): string[] {
+    return this.ownerOfTab(tabId)?.toldBesidesTheWorkspace(tabId) ?? []
   }
 
   tabsIn(workspace: string): string[] {

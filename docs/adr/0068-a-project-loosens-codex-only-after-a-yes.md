@@ -20,14 +20,20 @@ The hold covers a conversation, not a server: a tab stays open for days, and `/n
 the folder afresh. So Koloft's relay looks again before each `thread/start`, `thread/resume` and
 `thread/fork`, and puts the same mark into that one request when something new has come in. When
 Koloft cannot read the settings, it holds the folder back and says so.
-Codex is told that the project's `AGENTS.md` was not loaded and to read it first, as held-back
-projects lose it with the rest. The account's limits are named in a held start, or a folder
-marked untrusted would ask about every command; in a folder Codex never trusted they are not,
-until the person answers.
+A held-back project loses its `AGENTS.md` with the rest, so Koloft reads it as Codex would and
+hands the text over with its own instructions, marked as the project's words, with no say over
+approvals. An `AGENTS.md` that is a link out of the project is left out: a clone must not put a
+private file into the prompt. When `/new`, `/fork` or `/resume` in an open tab is what holds the
+folder back, the hooks of ADR-0063 say it, as no launch text reaches a conversation there.
+The account's limits are named in a held start, or a folder marked untrusted would ask about
+every command; in a folder Codex never trusted they are not, until the person answers.
 A tab with "Skip permission prompts" on is left alone: there is no limit to loosen.
 **Rejected**: Turning off single settings with `-c` — a rules file has no switch, and lists of
 the project come back merged. Rewriting the trust in the person's `config.toml` — it is their
 file, and every other Codex on the Mac reads it. Waiting with the start until the person
 answers — a scheduled run or an agent's session would stand still with nobody there. An answer
 per setting — Codex cannot load half a folder. Asking about the whole folder each time a file in
-it changes — a new model name would ask, and people would stop reading the question.
+it changes — a new model name would ask, and people would stop reading the question. Telling
+Codex to read `AGENTS.md` itself — a real model did not (CODEX§27). `thread/inject_items`, which
+puts text where Codex puts `AGENTS.md` — a compaction drops it, and in a conversation opened again
+Codex says right after it that such text no longer applies (CODEX§27).

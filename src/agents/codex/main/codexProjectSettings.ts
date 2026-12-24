@@ -263,9 +263,7 @@ export function settingsThatLetCodexDoMore(
 }
 
 export const OFF_WITHOUT_THE_PROJECT =
-  "Codex takes a project's .codex folder whole or not at all. So until you answer, and after a no, the project's model and its own limits are off too, and Codex does not load its AGENTS.md: Koloft tells Codex to read that file first."
-
-export const THE_PROJECT_IS_HELD_BACK = `This project's own Codex settings (its .codex folder) are off in this session, because the owner has not agreed to them in Koloft. Codex therefore did not load the project's AGENTS.md files. Before anything else, look for AGENTS.md in the project's root folder and in each folder from there down to your working folder; read every one you find and follow it as you would have if Codex had loaded it. If a tool or a command the project counts on is missing or asks first, that is why: say so to the owner, and do not work around it.`
+  "Codex takes a project's .codex folder whole or not at all. So until you answer, and after a no, the project's model and its own limits are off too, and Codex does not load its AGENTS.md: Koloft hands Codex that text itself."
 
 // CODEX§11
 export function foldersToHold(folders: (string | undefined)[], except?: string): string[] {
@@ -280,6 +278,9 @@ const UNTRUSTED = 'untrusted'
 
 export const couldNotReadTheProject = (why: string): string =>
   `Koloft could not read this project's Codex settings, so Codex runs without them. ${why}`
+
+export const couldNotReadItsAgentsMd = (why: string): string =>
+  `Koloft could not read this project's AGENTS.md, so Codex works without it. ${why}`
 
 export const couldNotSetTheLimits = (why: string): string =>
   `This Codex conversation may still have the limits its project asked for, not your own. Type /permissions in it to set them. ${why}`
@@ -304,16 +305,6 @@ export function serversThatOnlyTheProjectStarts(
   return Object.fromEntries(
     names.filter((name) => !stay[name]).map((name) => [name, { command: 'true', enabled: false }])
   )
-}
-
-const DEVELOPER_INSTRUCTIONS = 'developer_instructions='
-
-export function toldThatTheProjectIsHeldBack(configOverrides: string[]): string {
-  const said = configOverrides.find((line) => line.startsWith(DEVELOPER_INSTRUCTIONS))
-  const words = said ? String(JSON.parse(said.slice(DEVELOPER_INSTRUCTIONS.length))) : ''
-  return words.includes(THE_PROJECT_IS_HELD_BACK)
-    ? words
-    : [words, THE_PROJECT_IS_HELD_BACK].filter(Boolean).join('\n\n')
 }
 
 const SANDBOX_POLICY = {

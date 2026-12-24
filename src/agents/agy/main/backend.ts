@@ -52,6 +52,7 @@ export function agyBackend(
       accountUsable: () => hasUsableAccount(listAccounts(), 'agy'),
       trustsFolder: (dir) => sessions.trustsFolder(dir),
       projectSettingsIn: async () => null,
+      toldBesidesTheWorkspace: () => [],
       turns: (key, n) => sessions.readTurns(key, n),
       peerNames: () => async () => null,
       runningElsewhere: () => false,

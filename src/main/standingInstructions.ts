@@ -17,7 +17,7 @@ export interface StandingInstructions {
 
 // CC§23 CODEX§17 AGY§17
 export const THE_STANDING_INSTRUCTIONS_CHANGED =
-  'Your standing instructions from Koloft and the owner changed since this conversation began. The text below replaces every part of them that starts with "You are running inside Koloft", "Written by the owner" or "Connectors assigned to this workspace". A task Koloft started you for, and how to send its result back, still hold. Follow the new text from this reply on, also where your earlier replies did otherwise.'
+  'Your standing instructions from Koloft and the owner changed since this conversation began. The text below replaces every part of them that starts with "You are running inside Koloft", "Written by the owner", "Connectors assigned to this workspace" or "This project\'s own settings". A task Koloft started you for, and how to send its result back, still hold. Follow the new text from this reply on, also where your earlier replies did otherwise.'
 const NONE_ARE_LEFT = 'There are none now.'
 
 export const standingText = (

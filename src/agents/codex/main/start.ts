@@ -94,6 +94,7 @@ export const start: StartAgent = (koloft) => {
         },
         assistOf: k.assistOf,
         projectSettings: k.projectSettings,
+        standingTextOf: k.standingTextOf,
         skipPermissions: k.skipPermissions,
         replyLanguageScript: () => replyLanguageScript,
         builtInStatusLine: () => !!k.builtInStatusLine(),

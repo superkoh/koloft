@@ -24,6 +24,7 @@ export function codexBackend(
       accountUsable: () => hasUsableAccount(listAccounts(), 'codex'),
       trustsFolder: (dir) => sessions.trustsFolder(dir),
       projectSettingsIn: (workspace) => sessions.projectSettingsIn(workspace),
+      toldBesidesTheWorkspace: (tabId) => sessions.toldBesidesTheWorkspace(tabId),
       turns: async (key, n) => sessions.turnsOf(key, n) ?? sessions.readTurns(key, n),
       peerNames: () => async () => null,
       runningElsewhere: () => false,
