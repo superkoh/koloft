@@ -30,7 +30,8 @@ import type { OpenShim } from '../../../main/openShimScript'
 import {
   listeningToItsThread,
   screenKeyThatReconnects,
-  screenThatEndsItsServer
+  screenThatEndsItsServer,
+  ENTER
 } from './codexListening'
 import { errorText } from '@core/errorText'
 import {
@@ -480,10 +481,8 @@ interface CodexTabFacts {
   agentTools: boolean
 }
 
-const ENTER = '\r'
 const SWITCH_LOOK_MS = 100
-const COMMAND_SHOWS_WITHIN_MS = 3000
-const A_REFUSED_COMMAND_IS_STILL_THERE_AFTER_MS = 2000
+const REFUSED_DURING_A_TURN = /'\/resume' is disabled while a task is in progress/
 const SWITCH_ENDS_WITHIN_MS = 15_000
 const ASKS_FIRST = 'is asking you something. Answer it first.'
 
@@ -710,12 +709,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const loaded = (await ask('thread/loaded/list', {}))?.data
     if (!Array.isArray(loaded)) return
     run.observer.stillLoaded(loaded)
-    for (const threadId of loaded) {
-      if (threadId === run.info?.nativeSessionId) continue
-      const read = await ask('thread/read', { threadId, includeTurns: false })
-      if (run.observer.foundLoaded(read?.thread))
-        await ask('thread/resume', { threadId, excludeTurns: true })
-    }
+    await Promise.all(
+      loaded.map(async (threadId) => {
+        if (threadId === run.info?.nativeSessionId) return
+        const read = await ask('thread/read', { threadId, includeTurns: false })
+        if (!run.observer.foundLoaded(read?.thread)) return
+        const joined = await ask('thread/resume', { threadId, excludeTurns: true })
+        run.observer.foundLoaded(joined?.thread)
+      })
+    )
   }
 
   private tellLeftTurn(run: CodexRun, threadId: string, news: UnseenTurnNews): void {
@@ -723,60 +725,56 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     this.deps.events(run.tabId, {
       type: 'unseen-turn',
       key,
-      title: this.findRow(key)?.title,
+      title: this.titleOfKey(key),
       turn: news.turn,
-      ...(news.turn === 'approval' && { asked: askLine(pendingAskOf(news.ask)) }),
-      ...(news.turn === 'ended' && news.failed !== undefined && { failed: news.failed })
+      asked: news.turn === 'approval' ? askLine(pendingAskOf(news.ask)) : undefined,
+      failed: news.turn === 'ended' ? news.failed : undefined
     })
   }
 
   // CODEX§21
-  protected async openInTheTabThatHolds(
-    key: string
-  ): Promise<{ id: string; cwd: string } | undefined> {
+  protected runHolding(key: string): CodexRun | undefined {
     const threadId = this.nativeId(key)
-    const run = [...this.runs.values()].find(
-      (r) => r.info && r.machine === hostOfKey(key) && !r.stopping && r.observer.holds(threadId)
+    return [...this.runs.values()].find(
+      (r) =>
+        r.info &&
+        r.info.sessionId !== key &&
+        r.machine === hostOfKey(key) &&
+        !r.stopping &&
+        r.observer.holds(threadId)
     )
-    if (!run) return undefined
-    const command = `/resume ${threadId}`
-    const screen = async (): Promise<string[]> => (await this.deps.screenLines(run.tabId)) ?? []
-    const commandInTheBox = async (): Promise<boolean> => {
-      const draft = codexComposerDraft(await screen())
-      return !!draft && command.startsWith(draft)
-    }
-    const stillOurs = (): boolean => !run.observer.waitsForTheOwner() && !run.stopping
-    const press = (keys: string): Promise<boolean> =>
-      this.deps.pty.type(run.tabId, [keys], stillOurs)
-    const shown = (): boolean => run.info?.sessionId === key
-    const inTime = async (ms: number, done: () => boolean | Promise<boolean>): Promise<boolean> => {
-      for (const until = Date.now() + ms; Date.now() < until && stillOurs();) {
-        if (await done()) return true
-        await sleep(SWITCH_LOOK_MS)
-      }
-      return shown()
-    }
+  }
+
+  // CODEX§21
+  protected async bringOnScreen(run: CodexRun, key: string): Promise<void> {
+    const canBeTyped = (): boolean => !run.observer.waitsForTheOwner() && !run.stopping
     const notNow = (why: string): Error =>
       new Error(`The tab of “${this.shownTitleOf(run.info)}” holds this session and ${why}`)
 
-    const lines = await screen()
+    const lines = (await this.deps.screenLines(run.tabId)) ?? []
+    if (!canBeTyped()) throw notNow(ASKS_FIRST)
+    if (!lines.some((line) => line.trim()))
+      throw notNow('its screen cannot be read now. Open the Koloft window first.')
     const draft = codexComposerDraft(lines)
-    if (!stillOurs()) throw notNow(ASKS_FIRST)
-    if (!lines.length) throw notNow('its screen cannot be read now. Open the Koloft window first.')
     if (draft === undefined || codexShowsAPanel(lines))
       throw notNow('shows a menu. Close that menu first.')
-    if (draft && !command.startsWith(draft))
-      throw notNow('has words you have not sent. Send or delete them first.')
-    const typed = !!draft || (await press(command))
-    if (typed && (await inTime(COMMAND_SHOWS_WITHIN_MS, commandInTheBox)) && (await press(ENTER))) {
-      const refused = async (): Promise<boolean> =>
-        !(await inTime(A_REFUSED_COMMAND_IS_STILL_THERE_AFTER_MS, shown)) &&
-        (await commandInTheBox())
-      if (!(await refused()) && (await inTime(SWITCH_ENDS_WITHIN_MS, shown)))
-        return { id: run.tabId, cwd: run.cwd }
+    if (draft) throw notNow('has words you have not sent. Send or delete them first.')
+
+    const command = `/resume ${this.nativeId(key)}`
+    const until = Date.now() + SWITCH_ENDS_WITHIN_MS
+    let entered = await this.deps.pty.type(run.tabId, [command, ENTER], canBeTyped)
+    while (entered && canBeTyped()) {
+      if (run.info?.sessionId === key) return
+      const now = (await this.deps.screenLines(run.tabId)) ?? []
+      const box = codexComposerDraft(now)
+      const stillInTheBox = !!box && command.startsWith(box)
+      const refused = stillInTheBox && now.some((line) => REFUSED_DURING_A_TURN.test(line))
+      entered = !refused && Date.now() < until
+      if (entered) await sleep(SWITCH_LOOK_MS)
+      else if (stillInTheBox) await this.deps.pty.type(run.tabId, [EMPTY_THE_BOX], canBeTyped)
     }
-    if (!stillOurs()) throw notNow(ASKS_FIRST)
-    if (await commandInTheBox()) await press(EMPTY_THE_BOX)
+    if (run.info?.sessionId === key) return
+    if (!canBeTyped()) throw notNow(ASKS_FIRST)
     throw notNow('is busy. Try again once it is done.')
   }
 
@@ -2209,7 +2207,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   > {
     const unseen = run.observer.unseenNow().map(({ threadId, asks }): UnseenTurn => {
       const sessionId = this.keyOf(threadId, run.machine)
-      const title = this.findRow(sessionId)?.title ?? PLACEHOLDER_TITLES[this.id]
+      const title = this.titleOfKey(sessionId) ?? PLACEHOLDER_TITLES[this.id]
       return { sessionId, title, status: asks ? 'approval' : 'working' }
     })
     return {

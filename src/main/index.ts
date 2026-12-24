@@ -283,6 +283,7 @@ import {
   keepsSecretInKeychain,
   takesAnEndpoint,
   BACKEND_OF_SIGN_IN_FOLDER,
+  unseenTurnOf,
   isAccountKind,
   type SignInFolderKind,
   type GitPlatform,
@@ -1262,8 +1263,7 @@ function activateTabFromNotification(tabId: string | undefined): void {
 function openWhatTheNotificationIsAbout(event: AttentionEvent): void {
   if (!attention.isOnNoTab(event)) return activateTabFromNotification(event.tabId)
   activateTabFromNotification(undefined)
-  const rows = workspaceMgr?.rows().flatMap((w) => w.rows)
-  const row = rows?.find((r) => r.id === event.sessionId)
+  const row = rowOfKey(event.sessionId)
   if (!row) return
   void resumeRow(row, { rebuildGoneWorktree: false }).then((opened) => {
     if (opened.ok) pushToSessions.activateTab(opened.tabId)
@@ -3810,7 +3810,9 @@ app.whenReady().then(() => {
       const busy = new Set(
         allSessions().flatMap((s) => {
           const host = s.alive && machineOfTab(s.tabId)
-          return host && (s.status === 'working' || s.status === 'approval') ? [host] : []
+          return host && (s.status === 'working' || s.status === 'approval' || s.unseen)
+            ? [host]
+            : []
         })
       )
       return (workspaceMgr?.remoteTargets() ?? []).map((t) => ({
@@ -4589,6 +4591,8 @@ function aliveSessionsIn(treeRoot: string, exceptTabId?: string): SessionInfo[] 
 }
 
 const TAB_HAS_UNSAVED_EDITS = 'its Workbench has unsaved edits'
+const WORKS_IN_A_TAB_SHOWING_ANOTHER =
+  'it still works in a tab that shows another session now: resume it first, then close it'
 const TAB_ASKED_A_QUESTION_NOBODY_ANSWERED = 'it asked you a question nobody answered'
 
 async function whatClosingWouldLose(
@@ -4597,6 +4601,7 @@ async function whatClosingWouldLose(
   waitUntil: number
 ): Promise<string[]> {
   if (target.tabId && dirtyTabIds.has(target.tabId)) return [TAB_HAS_UNSAVED_EDITS]
+  if (unseenTurnOf(allSessions(), target.sessionId)) return [WORKS_IN_A_TAB_SHOWING_ANOTHER]
   // CODEX§20
   const asked =
     target.tabId && sessionBackends.ownerOfTab(target.tabId)?.askWentUnanswered(target.tabId)

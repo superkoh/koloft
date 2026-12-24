@@ -86,7 +86,7 @@ export function CloseSessionDialog(): JSX.Element | null {
         <div className="modal-header">{CLOSE_CONFIRM_TITLE}</div>
         <div className="modal-body">
           <p className="field-hint">
-            {closeConfirmBody(confirm.title, confirm.status, unsaved?.files ?? [])}
+            {closeConfirmBody(confirm.title, confirm.status, unsaved?.files, confirm.also)}
           </p>
         </div>
         <div className="modal-foot">

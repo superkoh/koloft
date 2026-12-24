@@ -13,7 +13,7 @@ import type {
   ProjectInfo,
   SessionResumeRequest
 } from '@shared/types'
-import { isPlaceholderSessionTitle, PLACEHOLDER_TITLES } from '@shared/types'
+import { isPlaceholderSessionTitle, PLACEHOLDER_TITLES, unseenTurnOf } from '@shared/types'
 import {
   BACKEND_LABEL,
   identityOf,
@@ -447,8 +447,9 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return !!this.runs.get(tabId)?.info?.unseen
   }
   private worksUnseenInATab(key: string): boolean {
-    return [...this.runs.values()].some((run) =>
-      this.runDetails(run).unseen?.some((turn) => turn.sessionId === key)
+    return !!unseenTurnOf(
+      [...this.runs.values()].map((run) => this.runDetails(run)),
+      key
     )
   }
   sessionIdOf(tabId: string): string | undefined {
@@ -476,6 +477,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       if (samePlace(info.treeRoot, dir)) return occupantName(info)
       const bound = this.findRow(info.sessionId)?.worktreeState
       if (bound && samePlace(bound.worktreePath, dir)) return occupantName(info)
+      for (const { sessionId, title } of info.unseen ?? []) {
+        const row = this.findRow(sessionId)
+        if (row && samePlace(this.deps.projectInfo(row.cwd).treeRoot, dir)) return title
+      }
     }
     for (const { folder } of this.startingIn)
       if (folder && samePlace(folder, dir)) return this.startingSessionName()
@@ -536,6 +541,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       return workspace && title !== undefined ? { workspace, title } : undefined
     }
   }
+  protected titleOfKey(key: string): string | undefined {
+    const entry = this.history.get(key)
+    return entry ? this.titleOf(key, entry) : this.store.getMember(key)?.title
+  }
+
   private titleOf(key: string, t: H, member = this.store.getMember(key)): string {
     return (
       t.name ||
@@ -1151,16 +1161,21 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return this.trackLaunch(req.sessionId, () => this.resumeRun(req))
   }
 
-  protected async openInTheTabThatHolds(
-    _key: string
-  ): Promise<{ id: string; cwd: string } | undefined> {
+  protected runHolding(_key: string): R | undefined {
     return undefined
+  }
+  protected async bringOnScreen(_run: R, _key: string): Promise<void> {}
+  cwdOfTheTabHolding(key: string): string | undefined {
+    return this.runHolding(key)?.cwd
   }
 
   private async resumeRun(req: SessionResumeRequest): Promise<{ id: string; cwd: string }> {
     await this.waitForPrevious(req.sessionId)
-    const openedThere = await this.openInTheTabThatHolds(req.sessionId)
-    if (openedThere) return openedThere
+    const holding = this.runHolding(req.sessionId)
+    if (holding) {
+      await this.bringOnScreen(holding, req.sessionId)
+      return { id: holding.tabId, cwd: holding.cwd }
+    }
     if (this.archivedIds.has(req.sessionId)) throw new Error(this.archivedNotice(req.sessionId))
     const m = this.store.getMember(req.sessionId)
     const t = this.history.get(req.sessionId)

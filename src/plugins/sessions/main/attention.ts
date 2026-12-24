@@ -1,3 +1,4 @@
+import type { SessionEvent } from '@shared/sessionEvent'
 import {
   asksTheOwner,
   isUnseenNews,
@@ -228,14 +229,14 @@ export class AttentionTracker {
 
   // CODEX§21
   unseenTurn(
-    turn: 'working' | 'approval' | 'ended' | 'gone',
+    turn: Extract<SessionEvent, { type: 'unseen-turn' }>['turn'],
     subject: AttentionSubject & { sessionId: string },
     failed?: string
   ): void {
     const mark = subject.sessionId + WORKS_WITH_NO_TAB_ON_IT
     if (turn === 'approval') return this.asking(mark, true, subject)
-    this.asking(mark, false)
     if (turn === 'working') return this.drop(mark)
+    this.asking(mark, false)
     if (turn === 'gone') return
     if (failed === undefined) this.raise(mark, 'turn-done', subject)
     else this.onTurnFailed(mark, failed || undefined, subject)

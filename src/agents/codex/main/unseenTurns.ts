@@ -28,7 +28,11 @@ export class UnseenTurns {
   }
 
   started(root: string): void {
-    this.leftBehind(root, [])
+    const asks = this.left.get(root)?.asks.values() ?? []
+    this.leftBehind(
+      root,
+      [...asks].filter((a) => a.threadId !== root)
+    )
     this.tellNow(root)
   }
 
@@ -52,8 +56,13 @@ export class UnseenTurns {
   }
 
   ended(root: string, failed?: string): void {
-    if (this.left.delete(root))
-      this.tell(root, { turn: 'ended', ...(failed !== undefined && { failed }) })
+    const work = this.left.get(root)
+    if (!work) return
+    work.itsTurnRuns = false
+    for (const [id, a] of work.asks) if (a.threadId === root) work.asks.delete(id)
+    if (work.asks.size) return this.tellNow(root)
+    this.left.delete(root)
+    this.tell(root, { turn: 'ended', failed })
   }
 
   gone(root: string): void {
@@ -68,7 +77,7 @@ export class UnseenTurns {
     if (method === 'turn/started' && p.threadId === root) return this.started(root)
     if (method === 'thread/closed' && p.threadId === root) return this.gone(root)
     if (method === 'serverRequest/resolved')
-      return this.forgetAsks(root, (_, id) => id === p.requestId)
+      return this.forgetAsks(root, (a) => a.ask.id === p.requestId)
     if (method !== 'turn/completed') return
     if (p.threadId !== root) return this.forgetAsks(root, (a) => a.threadId === p.threadId)
     const turn = record(p.turn)
@@ -76,17 +85,17 @@ export class UnseenTurns {
     this.ended(
       root,
       turn.status === 'failed'
-        ? (turnErrorLine(nonEmptyString(record(turn.error).message)) ?? '')
+        ? turnErrorLine(nonEmptyString(record(turn.error).message))
         : undefined
     )
   }
 
-  private forgetAsks(root: string, over: (a: AskOfThread, id: string | number) => boolean): void {
+  private forgetAsks(root: string, over: (a: AskOfThread) => boolean): void {
     const work = this.left.get(root)
     if (!work) return
-    const answered = [...work.asks].filter(([id, a]) => over(a, id))
-    for (const [id] of answered) work.asks.delete(id)
-    if (!answered.length) return
+    const before = work.asks.size
+    for (const [id, a] of work.asks) if (over(a)) work.asks.delete(id)
+    if (work.asks.size === before) return
     if (work.itsTurnRuns || work.asks.size) this.tellNow(root)
     else this.gone(root)
   }

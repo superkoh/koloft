@@ -701,9 +701,11 @@ export class CodexObservation {
     }
     this.observeActivity(method, p)
     const root = typeof p.threadId === 'string' ? this.rootOf(p.threadId) : undefined
-    if (method === 'thread/closed' && p.threadId !== this.threadId)
-      this.roots.delete(String(p.threadId))
     if (root !== undefined && root !== this.threadId) {
+      const turnId = record(p.turn).id
+      if (method === 'turn/started' && p.threadId === root && typeof turnId === 'string')
+        this.leftRunning?.turns.started(root, turnId)
+      if (method === 'thread/closed' && p.threadId === root) this.roots.delete(root)
       if (id !== undefined && method && asksTheOwner(method))
         this.unseen.asked(root, String(p.threadId), storedAskOf(askOf(id, p, method)))
       else this.unseen.receive(root, method, p)

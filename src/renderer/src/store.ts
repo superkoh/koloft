@@ -193,6 +193,7 @@ interface AppState {
     tabId: string
     title: string
     status: 'working' | 'approval'
+    also?: string[]
     unsaved?: {
       files: string[]
       discard(): void
