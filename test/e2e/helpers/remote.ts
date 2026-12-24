@@ -207,16 +207,16 @@ export function holdMirrorPullsBack(env: E2EEnv): void {
   fs.writeFileSync(path.join(stateDir(env), 'mirror-hold'), '')
 }
 
-export function makeHookPullsWait(env: E2EEnv): void {
-  fs.writeFileSync(path.join(stateDir(env), 'hook-pulls-wait'), '')
+export function makeCopiesHang(env: E2EEnv): void {
+  fs.writeFileSync(path.join(stateDir(env), 'copies-hang'), '')
 }
 
-export function aHookPullIsWaiting(env: E2EEnv): boolean {
-  return fs.existsSync(path.join(stateDir(env), 'hook-pull-waiting'))
+export function letCopiesThrough(env: E2EEnv): void {
+  fs.rmSync(path.join(stateDir(env), 'copies-hang'), { force: true })
 }
 
-export function letHookPullsThrough(env: E2EEnv): void {
-  fs.rmSync(path.join(stateDir(env), 'hook-pulls-wait'), { force: true })
+export function copiesOfTheSessionFilesStarted(env: E2EEnv): number {
+  return rsyncCalls(env).filter((argv) => argv.some((a) => a.endsWith(':.claude/projects/'))).length
 }
 
 export function healConnection(env: E2EEnv): void {

@@ -45,16 +45,22 @@ import { switchPlugin } from './helpers/extensions'
 import { itsSkillRunsAndItKnowsWhoStartedIt, TASK_THAT_RUNS_A_SKILL } from './helpers/handOver'
 import {
   REMOTE_WS_NAME,
+  copiesOfTheSessionFilesStarted,
   killFakeRemote,
   launchWithRemote,
+  letCopiesThrough,
   machineAgyCalls,
   machineCodexLog,
   machineClaudeTranscript,
   machineHome,
+  makeCopiesHang,
+  mirrorProjectsRoot,
   promptContextsOnTheMachine,
   remoteDir,
-  remoteKey
+  remoteKey,
+  sshCommands
 } from './helpers/remote'
+import { HOOKS_CHANGED } from '../../src/main/remote/install'
 import { crossSessionLine, writeLine } from '../../src/agents/claude/main/crossSessionMessage'
 import { FROM_KOLOFT } from '../../src/plugins/sessions/shared/messageOpenings'
 import { NOT_FROM_THE_RELAY } from '../../src/plugins/discord/shared/hookRules'
@@ -559,6 +565,37 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
           .toMatch(/\(From the session \\".+\\", id \S+:\) all done/)
         expect(parentStartedAgainOnTheMachine(env, backend, parentId)).toBe(true)
       } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`koloft help run by a ${backend} session on the machine is answered while every copy from the machine hangs, the one of the session files included`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installOnTheMachine(env, backend)
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const tab = await startRemoteTab(page, env, backend)
+        await expect.poll(async () => (await sessionOf(page, tab))?.nativeSessionId).toBeTruthy()
+        await expect
+          .poll(() => sshCommands(env).some((c) => c.includes(HOOKS_CHANGED)), { timeout: 30_000 })
+          .toBe(true)
+        makeCopiesHang(env)
+        const copiesBefore = copiesOfTheSessionFilesStarted(env)
+        const stillCopying = machineClaudeTranscript(env, 'still-copying')
+        fs.mkdirSync(path.dirname(stillCopying), { recursive: true })
+        fs.writeFileSync(stillCopying, '{}\n')
+        await expect
+          .poll(() => copiesOfTheSessionFilesStarted(env), { timeout: 30_000 })
+          .toBeGreaterThan(copiesBefore)
+
+        expect(await koloftInSession(page, tab, 'help')).toBe('0')
+        expect(await terminalText(page, tab)).toContain('koloft session new')
+        expect(filesNamedUnder(mirrorProjectsRoot(env), path.basename(stillCopying))).toEqual([])
+      } finally {
+        letCopiesThrough(env)
         await quitAndClose(app)
       }
     })
