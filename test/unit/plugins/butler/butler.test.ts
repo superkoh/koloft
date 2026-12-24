@@ -38,6 +38,7 @@ const HOW_TO_ASK_TOLD_TO_EACH_AGENT = [
 ] as const
 const CLAUDE_KEY = 's1'
 const CODEX_KEY = 'codex:local:019a-thread'
+const NEXT_CODEX_KEY = 'codex:local:019b-thread'
 const REMOVED_AGENTS_KEY = 'muse:local:00000000-0000-4000-8000-000000000001'
 
 let userData: string
@@ -73,6 +74,7 @@ let passwordsOn: boolean
 let noticeLands: Promise<void>
 let news: ButlerDeps['news']
 let discordOn: boolean | undefined
+let skipsPrompts: boolean
 const switchTurned = (id: string, on: boolean): { name: string; on: boolean; where: string } => {
   const plugin = PLUGINS.find((p) => p.id === id)!
   return { name: plugin.name, on, where: whereItWasSwitched(plugin) }
@@ -100,6 +102,7 @@ function make(): Butler {
     loadSession: () => session,
     saveSession: (s) => void (session = s),
     backend: async () => choice,
+    skipsPermissionPrompts: () => skipsPrompts,
     tabAlive: (tabId) => !killed.includes(tabId),
     liveTabFor: () => stillRunning,
     runningElsewhere: async () => elsewhere,
@@ -154,7 +157,33 @@ function make(): Butler {
 const discordLines = (): string[] =>
   butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
 
+const saysTheSettingWasTurned = (turned: 'on' | 'off'): unknown =>
+  expect.stringMatching(
+    new RegExp(`^Skip permission prompts was turned ${turned}\\b.*new conversation\\.$`)
+  )
+
 const everyNoticeSettled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+async function leftAConversation(key: string): Promise<void> {
+  const c = make()
+  const tab = await opened(c)
+  c.onBound(tab, key)
+  c.onPtyExit(tab)
+  transcripts.add(key)
+}
+
+async function resumedTab(c: Butler): Promise<string> {
+  const r = await c.open()
+  if (!r.ok) throw new Error(r.error)
+  return r.tabId
+}
+
+async function cameBackTo(key: string): Promise<void> {
+  const c = make()
+  const tab = await resumedTab(c)
+  c.onBound(tab, key)
+  c.onPtyExit(tab)
+}
 
 async function opened(c: Butler): Promise<string> {
   const before = started.length
@@ -171,6 +200,7 @@ beforeEach(() => {
   todoOn = true
   passwordsOn = true
   discordOn = undefined
+  skipsPrompts = true
   noticeLands = Promise.resolve()
   news = [{ ...TODO_NEWS, on: () => todoOn }]
   userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-conductors-'))
@@ -313,7 +343,8 @@ describe('the butler', () => {
       sessionIds: ['s1', 's2'],
       lastSessionKey: 's2',
       pluginsSeen: { key: 's2', on: { todo: true, passwords: true }, facts: [] },
-      knowsTodo: ['s1', 's2']
+      knowsTodo: ['s1', 's2'],
+      skipsPermissionPrompts: true
     })
     expect([c.isButlerSession('s1'), c.isButlerSession('s2'), c.isButlerSession(tab)]).toEqual([
       true,
@@ -1059,22 +1090,115 @@ describe('the butler', () => {
   )
 
   // CC§3 CODEX§11
-  it('given a model and thinking, it resumes its conversation with them and remembers them; set back to the tool’s own, it starts a new conversation and says so, since the old one would keep what it was given', async () => {
+  it('given a model and thinking, it resumes its conversation with them and remembers them; set back to the tool’s own, it starts a new conversation and says so, since the old one would keep what it was given, and when that new one never came up, the next open does not go back to the old one', async () => {
     session = { sessionIds: [CLAUDE_KEY], lastSessionKey: CLAUDE_KEY }
     transcripts.add(CLAUDE_KEY)
     choice = { backend: 'claude', model: 'opus', effort: 'high' }
-    expect((await make().open()).ok).toBe(true)
+    await cameBackTo(CLAUDE_KEY)
     expect(resumed).toEqual([CLAUDE_KEY])
     expect(session.carried).toEqual({ model: 'opus', effort: 'high' })
     expect(toasts).toEqual([])
 
     choice = { backend: 'claude', model: 'opus' }
-    await opened(make())
+    const c = make()
+    const neverCameUp = await opened(c)
     expect(resumed).toEqual([CLAUDE_KEY])
     expect(toasts).toEqual([
       'Alfred goes back to Claude’s own model or thinking, so it starts a new conversation.'
     ])
+    c.onPtyExit(neverCameUp)
+    const cameUp = await opened(c)
+    expect(resumed).toEqual([CLAUDE_KEY])
+    c.onBound(cameUp, 's2')
     expect(session.carried).toEqual({ model: 'opus' })
+  })
+
+  // CODEX§11
+  it.each([
+    ['on', true],
+    ['off', false]
+  ] as const)(
+    'on Codex, once Skip permission prompts was turned %s since its conversation was last launched, the next open starts a new conversation and says why; with the setting left alone, the one after resumes that new conversation, also after Koloft restarted, and says nothing',
+    async (turned, on) => {
+      choice = { backend: 'codex' }
+      skipsPrompts = !on
+      await leftAConversation(CODEX_KEY)
+      skipsPrompts = on
+      await leftAConversation(NEXT_CODEX_KEY)
+      expect(started).toHaveLength(2)
+      expect(resumed).toEqual([])
+      expect(toasts).toEqual([saysTheSettingWasTurned(turned)])
+
+      await cameBackTo(NEXT_CODEX_KEY)
+      expect(started).toHaveLength(2)
+      expect(resumed).toEqual([NEXT_CODEX_KEY])
+      expect(toasts).toHaveLength(1)
+    }
+  )
+
+  // CC§3 AGY§26
+  it.each([
+    ['claude', CLAUDE_KEY],
+    ['agy', 'agy:local:conv-1']
+  ] as const)(
+    'on %s, it resumes its conversation and says nothing, whichever way Skip permission prompts was turned since',
+    async (backend, key) => {
+      choice = { backend }
+      await leftAConversation(key)
+      for (const on of [false, true]) {
+        skipsPrompts = on
+        await cameBackTo(key)
+      }
+      expect(started).toHaveLength(1)
+      expect(resumed).toEqual([key, key])
+      expect(toasts).toEqual([])
+    }
+  )
+
+  // CODEX§11
+  it.each([
+    ['opened again', resumedTab],
+    ['still running through the update', async (): Promise<string> => 'tab-that-ran-on']
+  ])(
+    'a Codex conversation an older Koloft left with no word of Skip permission prompts is kept the first time after the upgrade (%s); once the setting is turned after that, the next open starts a new one and says why',
+    async (_how, firstTab) => {
+      session = { sessionIds: [CODEX_KEY], lastSessionKey: CODEX_KEY }
+      transcripts.add(CODEX_KEY)
+      choice = { backend: 'codex' }
+      const c = make()
+      const tab = await firstTab(c)
+      c.onBound(tab, CODEX_KEY)
+      expect(started).toEqual([])
+      expect(toasts).toEqual([])
+      c.onPtyExit(tab)
+
+      skipsPrompts = false
+      await opened(c)
+      expect(toasts).toEqual([saysTheSettingWasTurned('off')])
+    }
+  )
+
+  // CODEX§11
+  it('on Codex, when the new conversation begun because Skip permission prompts was turned never came up, the next open does not go back to the old one', async () => {
+    choice = { backend: 'codex' }
+    await leftAConversation(CODEX_KEY)
+    skipsPrompts = false
+    const c = make()
+    c.onPtyExit(await opened(c))
+    await opened(c)
+    expect(resumed).toEqual([])
+  })
+
+  // CODEX§11
+  it('on Codex, a turn of Skip permission prompts still counts after Koloft forgot an older conversation whose transcript is gone', async () => {
+    choice = { backend: 'codex' }
+    session = { sessionIds: ['codex:local:gone'] }
+    await leftAConversation(CODEX_KEY)
+    make().forgetGone((key) => key === CODEX_KEY)
+    skipsPrompts = false
+    await opened(make())
+    expect(resumed).toEqual([])
+    expect(toasts).toEqual([saysTheSettingWasTurned('off')])
   })
 
   it('when the chosen backend cannot run, it starts on the other one and says why; with neither, nothing starts', async () => {

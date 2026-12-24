@@ -588,6 +588,14 @@ describe('loading settings written before the butler', () => {
     expect(loaded('todo')).toEqual({ sessionIds: ['s1'], lastSessionKey: 's1' })
   })
 
+  it.each([true, false])(
+    'that the butler’s conversation was last launched with Skip permission prompts at %s survives a restart',
+    (skipsPermissionPrompts) => {
+      const butlerSession = { sessionIds: ['s1'], lastSessionKey: 's1', skipsPermissionPrompts }
+      expect(sanitizeLoadedSettings({ butlerSession }).butlerSession).toEqual(butlerSession)
+    }
+  )
+
   it('the tool Assist ran on is kept, so the owner is not asked to agree to skipping permissions again', () => {
     const s = sanitizeLoadedSettings({
       ...v038,
