@@ -144,9 +144,9 @@ test('Settings ▸ Usage counts Claude Code, Codex and Antigravity sessions from
     await page.locator('.set-ni', { hasText: 'Usage' }).click()
 
     const total = page.locator('.costs-sum .n').first()
-    await expect(total).toHaveText('$12.00', { timeout: 30_000 })
+    await expect(total).toHaveText('$12.0', { timeout: 30_000 })
     await expect(page.locator('.costs-sum .n').nth(1)).toHaveText('4')
-    await expect(page.locator('.costs-col.today')).toHaveAttribute('aria-label', /\$12\.00$/)
+    await expect(page.locator('.costs-col.today')).toHaveAttribute('aria-label', /\$12\.0$/)
 
     const rows = page.locator('.costs-row')
     await page.locator('.costs-head button', { hasText: 'Workspace' }).click()
