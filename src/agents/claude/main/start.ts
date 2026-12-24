@@ -69,6 +69,7 @@ export const start: StartAgent = (koloft) => {
     drawn: (tabId) => backend?.dialogDrawn(tabId)
   })
   tracker.pidOf = (tabId) => pty.pidOf(tabId)
+  tracker.ranOnOf = (id) => koloft.homeAccounts.sessionAccounts()?.of(agent.id, id)
   tracker.dialogJustClosed = (tabId) => dialogs.justClosedADialog(tabId)
   const savedUsage = new SavedUsage(path.join(userData, 'usage-snapshots.json'))
   const { pickForLaunch, pickedAccountEnv, accounts } = claudeAccountsOf({

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'util'
 import {
   asksTheOwner,
   isUnseenNews,
@@ -37,6 +38,7 @@ export function turnJustEnded(prev: SessionStatus | undefined, next: SessionStat
 
 export class AttentionTracker {
   private pending = new Map<string, AttentionEvent>()
+  private readonly asksOfKoloft = new Map<string, AttentionEvent>()
   private askKeptThroughWorking = new Set<string>()
   private readonly marksOfLastRun = new Set<AttentionEvent>()
   private readonly sessionItAttachedTo = new Map<string, string>()
@@ -82,10 +84,10 @@ export class AttentionTracker {
   bound(tabId: string, sessionId: string): void {
     if (this.outlivesKoloft(tabId) && !this.sessionItAttachedTo.has(tabId))
       this.sessionItAttachedTo.set(tabId, sessionId)
-    const carried = this.list().find((e) => e.sessionId === sessionId)
+    const carried = this.whatOutlivesAQuit().find((e) => e.sessionId === sessionId)
     if (!carried) return
     const askingHere = this.pending.get(tabId)
-    for (const e of this.list()) if (e.sessionId === sessionId) this.pending.delete(e.tabId)
+    for (const [key, e] of this.pending) if (e.sessionId === sessionId) this.pending.delete(key)
     const sameAsk = itsAskMayStillShow(carried)
     if (askingHere?.kind === 'approval' && askingHere !== carried)
       this.pending.set(tabId, {
@@ -113,8 +115,10 @@ export class AttentionTracker {
     tabId: string,
     asks: boolean,
     subject: AttentionSubject = {},
-    questionOfANudge?: boolean
+    questionOfANudge?: boolean,
+    throughKoloft = false
   ): void {
+    if (asks && throughKoloft) return this.asksThroughKoloft(tabId, subject)
     const cur = this.pending.get(tabId)
     if (cur?.kind === 'approval') {
       if (!asks) return this.drop(tabId)
@@ -140,9 +144,12 @@ export class AttentionTracker {
       })
       return this.onChange(this.list(), null)
     }
-    if (!asks) return
+    const askOfKoloft = this.asksOfKoloft.get(tabId)
+    this.asksOfKoloft.delete(tabId)
+    if (!asks) return askOfKoloft && this.onChange(this.list(), null)
     const sameAskAsBefore = itsAskMayStillShow(cur)
-    const at = sameAskAsBefore ? cur.at : Date.now()
+    const shown = askOfKoloft ?? (sameAskAsBefore ? cur : undefined)
+    const at = shown?.at ?? Date.now()
     const ofANudge = questionOfANudge ?? (sameAskAsBefore && !!cur.questionOfANudge)
     const event: AttentionEvent = {
       ...subject,
@@ -152,7 +159,18 @@ export class AttentionTracker {
       ...(ofANudge && { questionOfANudge: true })
     }
     this.pending.set(tabId, event)
-    this.onChange(this.list(), sameAskAsBefore ? null : event)
+    this.onChange(this.list(), shown ? null : event)
+  }
+
+  private asksThroughKoloft(tabId: string, subject: AttentionSubject): void {
+    const cur = this.pending.get(tabId)
+    const own = cur?.kind === 'approval' ? cur : undefined
+    const shown = own ?? this.asksOfKoloft.get(tabId)
+    const event = { ...subject, tabId, kind: 'approval' as const, at: shown?.at ?? Date.now() }
+    if (!own && isDeepStrictEqual(shown, event)) return
+    if (own) this.pending.delete(tabId)
+    this.asksOfKoloft.set(tabId, event)
+    this.onChange(this.list(), shown ? null : event)
   }
 
   onStatusChange(
@@ -231,15 +249,16 @@ export class AttentionTracker {
   }
 
   onExited(tabId: string, subject: AttentionSubject = {}): void {
+    this.asksOfKoloft.delete(tabId)
     this.raise(tabId, 'exited', subject)
   }
 
   waitsOnApproval(tabId: string): boolean {
-    return this.pending.get(tabId)?.kind === 'approval'
+    return this.asksOfKoloft.has(tabId) || this.pending.get(tabId)?.kind === 'approval'
   }
 
   hasAsk(tabId: string): boolean {
-    const cur = this.pending.get(tabId)
+    const cur = this.asksOfKoloft.get(tabId) ?? this.pending.get(tabId)
     return !!cur && asksTheOwner(cur)
   }
 
@@ -343,6 +362,10 @@ export class AttentionTracker {
   }
 
   list(): AttentionEvent[] {
+    return [...new Map([...this.pending, ...this.asksOfKoloft]).values()]
+  }
+
+  whatOutlivesAQuit(): AttentionEvent[] {
     return [...this.pending.values()]
   }
 
@@ -357,7 +380,7 @@ export class AttentionTracker {
     const watched = this.watching() === tabId
     const event: AttentionEvent = { ...subject, tabId, kind, at: Date.now(), ...(watched && SEEN) }
     this.pending.set(tabId, event)
-    const alreadySaid = cur?.kind === kind && !cur.wasAsking
+    const alreadySaid = this.asksOfKoloft.has(tabId) || (cur?.kind === kind && !cur.wasAsking)
     this.onChange(this.list(), watched || alreadySaid || quietly ? null : event)
   }
 }
