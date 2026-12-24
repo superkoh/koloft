@@ -244,6 +244,15 @@ method. A recheck adds its date, version and command to the bullet.
 - **`lsof` exits 1** whenever one of the pids it was asked about has nothing to show,
   while still printing the rest (2026-09-24, macOS 27.0: `lsof -p <live>,999999`
   exited 1).
+- **`lsof -w -n -P -a -d cwd -Fpgn` lists the working folder of every process of this
+  user**, a `p` (pid), `g` (process group), `fcwd` and `n` (folder) line each, in
+  0.3–1.1 s with about 1,300 processes running. The folder has its symlinks resolved.
+  With no `LANG` or `LC_ALL`, as in an app opened from the Dock, a non-ASCII byte is
+  printed as `\xe4`, and a backslash is doubled in any locale, so a path spelled by
+  Koloft may not match; a shell that has gone into the folder finds its own line, spelled
+  the same way as the others. (2026-12-24, macOS 27.2.1, lsof 4.91: folders named with a
+  space, Chinese characters and a backslash, each with and without another process in a
+  subfolder, and one in a neighbour folder whose name starts the same.)
 - **macOS `tar` adds AppleDouble `._name` files** next to every file with an extended
   attribute (a quarantine flag is enough); `COPYFILE_DISABLE=1` turns this off. Pushed
   to another machine, claude reads `._settings.json` as a second, broken settings file.
