@@ -486,7 +486,7 @@ export function lastTurnsOfLines(lines: string[], n: number): TurnsReadBack & { 
 
 export const TRANSCRIPT_TAIL_FIRST_READ_BYTES = 64 * 1024
 
-async function readFromTheEnd<T>(
+export async function readFromTheEnd<T>(
   file: string,
   found: (lines: string[], wholeFile: boolean) => T | undefined
 ): Promise<T | undefined> {

@@ -200,9 +200,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     transcript as a `hook_additional_context` record; reply `Peer said: <content>`, then
     Stop; during a `/hold` turn it is taken into that turn instead, as CC's is: the hook
     fires and a `queued_command` attachment lands, with no reply and no Stop; while
-    `<home>/fake-claude-peer-turn-held` exists, it starts a turn that never ends; while an
-    `/ask` question is open it waits, and is taken once that question is answered or
-    closed, CC§14), except one
+    `<home>/fake-claude-peer-turn-held` exists, it starts a turn that never ends; while a
+    dialog is open it waits until that closes, CC§14; `koloftMessagesIn` reads what
+    arrived and what was taken, CC§13), except one
     asking it to approve the same plan again, which asks its transcript's last plan once
     more, as `/plan` does. A `--name` shows as its registry name.
   - its canned startup turn writes NOTES.md into its cwd, so a git fixture it runs in

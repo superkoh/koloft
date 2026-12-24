@@ -297,6 +297,7 @@ async function bench(scene: Scene): Promise<Bench> {
       closeSoon: () => {},
       overseer: {
         is: (tab) => tab === BUTLER_TAB,
+        peerName: () => butlerTarget?.key ?? '',
         target: (ref) => (ref === butlerTarget?.key ? butlerTarget : undefined),
         folder: () => path.join(world.home, 'butler'),
         ...butlersWords
