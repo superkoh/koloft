@@ -1833,6 +1833,34 @@ hand, MCP task progress (#68972), the credential masking of #68680, the symlink 
 sends no sandbox (§11). Issues #3333 (§20) and #3334 (§17) still
 reproduce, so `TESTED_CODEX_LINE` stays 0.173.
 
+On 0.180.0 again (2026-12-23, later the same day, Koloft's `main` with the fixes for
+#2926, #3333, #3334, #3730, #3954, #3907, #3952 and #3221 in, npm packages on this Mac and
+on the Linux lab machine): each of the eight is gone, seen in the built app with the real
+Codex, on this Mac and over SSH, one run each.
+
+| Issue | On this Mac | Over SSH |
+| --- | --- | --- |
+| #3221, a reviewer model decides unseen | the row waits, the file comes only after the yes | the same, a ChatGPT login |
+| #2926, `/status` gives one page | all three pages, twice | all three pages |
+| #3333, a question never reaches Koloft | a session tab and the butler: it waits, the answer is used | a session tab: the same |
+| #3334, no skill descriptions | both skills' descriptions are in the first request | the same (E-SSH-63) |
+| #3907, a conversation left with `/new` | its row asks, a click brings it back, the yes counts | the same |
+| #3730, #3954, #3952, the account's and the project's permissions | not this Mac's | E-SSH-64, E-SSH-65 |
+
+The other real-Codex cases of `agent-tools-real-smoke` and `remote-ssh-lab` passed too.
+Of what the entry above had not reached: an SSH tab is covered by those cases. MCP task
+progress (#68972) comes as `item/mcpToolCall/progress`, which nothing in `src` acts on;
+#68680 is for the standalone `codex sandbox` command, which Koloft never runs; and no
+line of `src/agents/codex` reads an image out of a rollout (`rollout_image_blobs`, #68704).
+These three were read, not run. Still open: an MCP tool that runs as a task in a real tab,
+the symlink and bind-mount denials of #68907 as a difference between builds (E-SSH-58, 64
+and 65 ran in the Linux sandbox and passed), the organization message of #68916, which no
+login here received, and a resume on 0.180.0 of a thread that began with `auto_review`
+before the fix, which keeps it (§11). One bug 0.180.0 shares with older versions stays open:
+a trusted project can name the reviewer on a remote tab (issue #3962, §11), the same on
+0.173.0. Nothing seen here breaks a Koloft tab that 0.173.0 does not, so
+`TESTED_CODEX_LINE` moves to 0.180.
+
 Still only on 0.153.4 or 0.159.3, and so inferred for 0.161+: section
 1's update-notice key (0.164.0 accepts the key, its effect was not watched), 2, 3 (the
 approval keys `1`, Enter and `3`; `y` and Esc were rechecked on 0.167.0), 4 (but how
@@ -2453,6 +2481,16 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   - With a remote tab's two extra keys (`allow_login_shell=false`,
     `cli_auth_credentials_store="ephemeral"`) and no login, on this Mac, 0.180.0 answered
     the same. A real remote machine was not run.
+- **A trusted project's `approvals_reviewer` beats the account's, on every build.**
+  2026-12-23, 0.161.0, 0.173.0 and 0.180.0, npm packages on this Mac, `app-server --stdio`, a
+  made-up API key, `thread/start` with `on-request` / `workspace-write`, one run per cell: a
+  project saying `auto_review` gave `auto_review`, also when the home said `user`, and one
+  saying `user` beat a home's `auto_review`; `config/read` names the `project` as its origin.
+  `-c approvals_reviewer="user"` on the app-server beat both. In a folder not trusted yet
+  `config/read` said `null`, and the thread still got the project's `auto_review`. In a Koloft
+  tab over SSH (0.173.0 and 0.180.0, a stand-in model) a command then left the sandbox with
+  nobody asked, as Koloft leaves its own `-c` out once `config/read` names a reviewer (issue
+  #3962).
 - **The account's `sandbox_mode` and `approval_policy` reach a remote thread only as `-s` /
   `-a`, and every plain string Codex reads back is one those flags take.** 2026-12-23,
   0.161.0 and 0.180.0, the native binary of each darwin-arm64 npm package on this Mac:
