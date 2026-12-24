@@ -333,6 +333,40 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       expect(fs.readFileSync(path.join(hookDir, 'res-r1.json'), 'utf8')).toBe(reply)
     })
 
+    // PLATFORM§33
+    it.each([
+      ['before any of the reply', ''],
+      ['when half of the reply', '{"exit":0,"text":"do']
+    ])(
+      'when the ssh that writes a reply is cut off %s went over, leaves no reply for the waiting command to read, nor a half file, and leaves its request',
+      async (_when, wentOver) => {
+        const hookDir = path.join(home, '.koloft', 'hook-sessions')
+        fs.mkdirSync(hookDir, { recursive: true })
+        fs.writeFileSync(path.join(hookDir, 'req-r1.json'), '{}')
+        const cutOff = machine((cmd, opts) =>
+          runOnMachine(cmd, { ...opts, input: Buffer.from(wentOver) })
+        )
+
+        await cutOff.answerRequest('r1', '{"exit":0,"text":"done"}')
+
+        expect(fs.readdirSync(hookDir)).toEqual(['req-r1.json'])
+      }
+    )
+
+    it('a reply still on its way when the command that asked gave up leaves no file on the machine', async () => {
+      const hookDir = path.join(home, '.koloft', 'hook-sessions')
+      const request = path.join(hookDir, 'req-r1.json')
+      fs.mkdirSync(hookDir, { recursive: true })
+      fs.writeFileSync(request, '{}')
+      const commandGivesUpMeanwhile = machine((cmd, opts) =>
+        runOnMachine(`(sleep 1; rm -f '${request}'; cat) | (${cmd})`, opts)
+      )
+
+      await commandGivesUpMeanwhile.answerRequest('r1', '{"exit":0,"text":"done"}')
+
+      expect(fs.readdirSync(hookDir)).toEqual([])
+    })
+
     it("leaves Koloft's notice under every tab id the tab ran under, merges a new one in only while no copy has been taken, else writes it fresh to every copy, and drops every copy", async () => {
       const hookDir = path.join(home, '.koloft', 'hook-sessions')
       const copy = (id: string): string => path.join(hookDir, `${id}.notice`)

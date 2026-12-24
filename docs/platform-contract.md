@@ -2696,7 +2696,7 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   small `.json` files of the hook folder mostly ran past its 12 s. A line printed by a
   command already open came through 2–9 s late. A `koloft` command on the machine got its
   answer in 0 of 3 tries within 30 s when its request waited for the copies, in 6 of 15
-  within 60 s when that small rsync brought it (2 and 1 Mbit/s), and in 12 of 12, after
+  within 60 s when that small rsync brought it (2 and 1 Mbit/s), and in 24 of 24, after
   12–40 s, when the open command said it.
   (2026-12-23, OpenSSH_10.5p1 and openrsync on macOS 27.2 to OpenSSH_9.2p1 on Debian
   bookworm, the e2e Docker ssh lab image reached on a published port, `tc … netem delay
