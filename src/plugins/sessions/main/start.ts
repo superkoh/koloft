@@ -40,6 +40,7 @@ type BackendHooks = Partial<
     | 'turnedOff'
     | 'worktreeRootOf'
     | 'worktreeNameTakenAt'
+    | 'reopenLeftWorktree'
   >
 >
 

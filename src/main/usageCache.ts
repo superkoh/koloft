@@ -27,6 +27,7 @@ export interface UsageCacheDeps {
 const FILES_AT_ONCE = 16
 export class UsageCache {
   private reading = false
+  private lastSnapshot: Promise<unknown> = Promise.resolve()
   private readonly cached: PrivateRecordFile<CachedUsageFile>
   private readonly unchangedSince = new Map<BackendId, object>()
 
@@ -39,8 +40,13 @@ export class UsageCache {
     return this.snapshot()
   }
 
-  private snapshot(): UsageRead {
-    return { ...this.rows(), reading: this.reading }
+  private snapshot(): Promise<UsageRead> {
+    const next = this.lastSnapshot.then(async () => ({
+      reading: this.reading,
+      ...(await this.rows())
+    }))
+    this.lastSnapshot = next.catch(() => undefined)
+    return next
   }
 
   private changedFilesOf(backend: BackendId): void {
@@ -57,7 +63,7 @@ export class UsageCache {
     this.reading = true
     const ended = (): void => {
       this.reading = false
-      this.deps.changed(this.snapshot())
+      void this.snapshot().then(this.deps.changed)
     }
     try {
       const listed = await this.deps.listFiles()
@@ -102,13 +108,13 @@ export class UsageCache {
     }
   }
 
-  private rows(): Pick<UsageRead, 'rows' | 'titles'> {
+  private async rows(): Promise<Pick<UsageRead, 'rows' | 'titles'>> {
     const files = Object.values(this.cached.get())
     const agents = this.deps.agents()
     const recordsByFile = new Map<string, UsageRecord[]>()
     for (const { id, usage } of agents) {
       const own = files.filter((e) => e.backend === id)
-      for (const [file, records] of usage.recordsOf(own, this.filesOfUnchangedSince(id)))
+      for (const [file, records] of await usage.recordsOf(own, this.filesOfUnchangedSince(id)))
         recordsByFile.set(file, records)
     }
     const entries = files
