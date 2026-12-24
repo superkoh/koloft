@@ -1792,23 +1792,26 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // CODEX§11 CODEX§16
-  test('E-RC-04: with skip permission prompts off, a new Codex session in a folder the machine already trusts starts its screen on this Mac with the machine’s own choice for a trusted folder (ask first, write inside the folder), since that screen cannot see the machine’s trust', async ({
+  test('E-RC-04: with skip permission prompts off, a new Codex session in a folder the machine already trusts runs with the sandbox the Mac account’s config.toml sets, not the wider one in the machine’s own, and with ask-first, a trusted folder’s own choice, for the approval setting that account leaves out, though the machine’s own says never ask', async ({
     env
   }) => {
     seedSettings(env, { skipPermissions: false })
     installCodexOnFakeRemote(env)
     fs.mkdirSync(remoteDir(env), { recursive: true })
-    const codexHome = path.join(machineHome(env), '.koloft', 'codex-home')
-    fs.mkdirSync(codexHome, { recursive: true })
+    const accounts = path.join(env.home, '.codex')
+    const machines = path.join(machineHome(env), '.codex')
+    for (const dir of [accounts, machines]) fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(accounts, 'config.toml'), 'sandbox_mode = "read-only"\n')
     fs.writeFileSync(
-      path.join(codexHome, 'config.toml'),
-      `[projects."${fs.realpathSync(remoteDir(env))}"]\ntrust_level = "trusted"\n`
+      path.join(machines, 'config.toml'),
+      'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n' +
+        `[projects."${fs.realpathSync(remoteDir(env))}"]\ntrust_level = "trusted"\n`
     )
     const { app, page } = await launchWithRemote(env)
     try {
       await addRemoteWorkspace(page, env)
       await startRemoteCodex(page, env)
-      expect(tuiCalls(env)[0].argv.join(' ')).toContain('-a on-request -s workspace-write')
+      expect(tuiCalls(env)[0].argv.join(' ')).toContain('-a on-request -s read-only')
     } finally {
       await quitAndClose(app)
     }

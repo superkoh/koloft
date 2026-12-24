@@ -3376,6 +3376,116 @@ describe('CodexSessions', () => {
     }
   )
 
+  const THE_MACHINES_OWN = { approval_policy: 'on-request', sandbox_mode: 'danger-full-access' }
+
+  function machineWhoseOwnConfigSaysOtherwise(
+    account: Record<string, unknown>
+  ): (permission?: 'acceptEdits', trustedThere?: boolean) => Promise<string[]> {
+    let trusted = true
+    deps.machine = fakeMachine({
+      run: (cmd) =>
+        cmd === realDirAndConfigCmd(repo)
+          ? { code: 0, stdout: `${repo}\n${trusted ? trustedTable(repo) : ''}` }
+          : { code: 0 }
+    })
+    deps.remoteDirExists = async () => true
+    deps.projectInfo = (p) => ({ root: p, treeRoot: p })
+    vi.mocked(sessions.availability).mockRestore()
+    mocks.request.mockImplementation(async (method: string, _params: unknown, home?: string) =>
+      method === 'config/read'
+        ? { config: home === '/homes/work' ? account : THE_MACHINES_OWN }
+        : historyOrTrustedHooks(method)
+    )
+    return async (permission, trustedThere = true) => {
+      trusted = trustedThere
+      await sessions.launch({ kind: 'codex', cwd: keyedOn('box', repo)!, permission })
+      return permissionFlagsOfTheLastScreen()
+    }
+  }
+
+  const permissionFlagsOfTheLastScreen = (): string[] => {
+    const line = vi.mocked(deps.pty.create).mock.calls.at(-1)![0].argv!.join(' ')
+    expect(line).toContain('--remote')
+    return [...line.matchAll(/(?<= )'?(-[as])'? '?([\w-]+)/g)].map(([, flag, v]) => `${flag} ${v}`)
+  }
+
+  // CODEX§11 CODEX§16
+  it.each([
+    {
+      says: 'sets the sandbox and when to ask',
+      account: { sandbox_mode: 'read-only', approval_policy: 'never' },
+      trusted: ['-a never', '-s read-only'],
+      notTrusted: ['-a never', '-s read-only']
+    },
+    {
+      says: 'sets the sandbox alone',
+      account: { sandbox_mode: 'read-only', approval_policy: null },
+      trusted: ['-a on-request', '-s read-only'],
+      notTrusted: ['-s read-only']
+    },
+    {
+      says: 'sets when to ask alone',
+      account: { sandbox_mode: null, approval_policy: 'never' },
+      trusted: ['-a never', '-s workspace-write'],
+      notTrusted: ['-a never']
+    },
+    {
+      says: 'sets the sandbox, and when to ask as a table, which is left to Codex with no -a',
+      account: { sandbox_mode: 'read-only', approval_policy: { granular: { rules: true } } },
+      trusted: ['-s read-only'],
+      notTrusted: ['-s read-only']
+    },
+    {
+      says: 'sets when to ask alone, as a table, which is left to Codex with no -a',
+      account: { sandbox_mode: null, approval_policy: { granular: { rules: true } } },
+      trusted: ['-s workspace-write'],
+      notTrusted: []
+    },
+    {
+      says: 'sets neither',
+      account: { sandbox_mode: null, approval_policy: null },
+      trusted: ['-a on-request', '-s workspace-write'],
+      notTrusted: []
+    }
+  ])(
+    'a new Codex tab on a machine whose own config says otherwise, no permission picked and an account that $says: what the account set reaches the screen in a folder the machine trusts and in one it does not, and only a trusted folder fills in the rest',
+    async ({ account, trusted, notTrusted }) => {
+      const screenOfANewTab = machineWhoseOwnConfigSaysOtherwise(account)
+      expect(await screenOfANewTab(undefined, true)).toEqual(trusted)
+      expect(await screenOfANewTab(undefined, false)).toEqual(notTrusted)
+    }
+  )
+
+  // CODEX§11 CODEX§16
+  it("the account's own sandbox and approval setting give way to a permission picked for a tab on a machine, and are not handed to a session resumed there, which keeps what it had, nor to a tab on this Mac, whose Codex reads them itself", async () => {
+    const screenOfANewTab = machineWhoseOwnConfigSaysOtherwise({
+      sandbox_mode: 'read-only',
+      approval_policy: 'never'
+    })
+    expect(await screenOfANewTab('acceptEdits')).toEqual(['-a on-request', '-s workspace-write'])
+
+    const there = keyedOn('box', repo)!
+    const key = codexSessionKey(A, 'box')
+    sessions.store.upsertMember({
+      id: A,
+      key,
+      workspacePath: there,
+      cwd: there,
+      title: 'Saved',
+      createdAt: 1,
+      updatedAt: 1
+    })
+    await sessions.resume({ sessionId: key, cwd: there })
+    expect(vi.mocked(deps.pty.create).mock.calls.at(-1)![0].resumeSessionId).toBe(key)
+    expect(permissionFlagsOfTheLastScreen()).toEqual([])
+    expect(fs.readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')).not.toMatch(
+      /approval_policy=|sandbox_mode=/
+    )
+
+    await sessions.launch({ kind: 'codex', cwd: repo })
+    expect(permissionFlagsOfTheLastScreen()).toEqual([])
+  })
+
   // CODEX§27
   // ADR-0031
   it("every Codex tab's app-server, the butler's alike, carries a question tool that waits for the owner and Koloft's reply-language hooks once Codex trusts them, and no gate; before the TUI starts a second app-server started the same way is asked whether Codex trusts them", async () => {
