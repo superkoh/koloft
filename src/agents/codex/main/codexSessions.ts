@@ -6,12 +6,14 @@ import { randomUUID } from 'crypto'
 import { spawn } from 'child_process'
 import {
   isPlaceholderSessionTitle,
+  PLACEHOLDER_TITLES,
   type BackendSessionInfo,
   type BackendSessionRow,
   type CreateTabOptions,
   type LaunchPermission,
   type ModelOnAccounts,
-  type OwnPick
+  type OwnPick,
+  type UnseenTurn
 } from '@shared/types'
 import { CODEX_RESET_OUTCOMES, type CodexResetOutcome } from '../shared/savedResets'
 import { barePath, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
@@ -28,7 +30,8 @@ import type { OpenShim } from '../../../main/openShimScript'
 import {
   listeningToItsThread,
   screenKeyThatReconnects,
-  screenThatEndsItsServer
+  screenThatEndsItsServer,
+  ENTER
 } from './codexListening'
 import { errorText } from '@core/errorText'
 import {
@@ -159,7 +162,16 @@ import { PrivateRecordFile } from '@core/privateFile'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { portOffset } from '@shared/worktreeName'
 import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
-import type { StoredApproval, StoredAsk, StoredQuestion } from '@agents/kit/main/keyAnswers'
+import {
+  pendingAskOf,
+  type StoredApproval,
+  type StoredAsk,
+  type StoredQuestion
+} from '@agents/kit/main/keyAnswers'
+import { askLine } from '../../../main/rowActivity'
+import { EMPTY_THE_BOX } from '@shared/lineEditKeys'
+import { codexComposerDraft, codexShowsAPanel } from '../shared/inputBox'
+import type { UnseenTurnNews } from './unseenTurns'
 import {
   StoredSessions,
   hostOfKey,
@@ -361,7 +373,7 @@ async function listThreads(rpc: CodexRpc): Promise<ListedThread[]> {
   return threads
 }
 
-type UnboundEvent = Exclude<CodexEvent, { type: 'bound' | 'turn-failed' }>
+type UnboundEvent = Exclude<CodexEvent, { type: 'bound' | 'turn-failed' | 'left-turn' }>
 
 function keyedFiles(machine: string, event: UnboundEvent): UnboundEvent {
   if (event.type !== 'files-changed') return event
@@ -475,6 +487,12 @@ interface CodexTabFacts {
   shim: OpenShim
   agentTools: boolean
 }
+
+const SWITCH_LOOK_MS = 100
+const A_SWITCH_KOLOFT_LEFT_IN_THE_BOX = /^\/resume [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const REFUSED_DURING_A_TURN = /'\/resume' is disabled while a task is in progress/
+const SWITCH_ENDS_WITHIN_MS = 15_000
+const ASKS_FIRST = 'is asking you something. Answer it first.'
 
 const SCREEN_LOOKS_AFTER_TAKING_BACK = 30
 const SCREEN_LOOK_MS = 2000
@@ -645,6 +663,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         if (bound && !bound.explicitStop && !bound.stopping) this.deps.error(event.message)
         return
       }
+      if (event.type === 'left-turn') {
+        if (bound && !this.shuttingDown) this.tellLeftTurn(bound, event.threadId, event.news)
+        return
+      }
       if (event.type !== 'bound') {
         if (machine && event.type === 'open') return
         if (bound) this.deps.events(bound.tabId, machine ? keyedFiles(machine, event) : event)
@@ -653,6 +675,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       }
       if (!bound || bound.explicitStop || bound.stopping) return
       void this.learnCommandsStillRunning(bound, event.thread.id)
+      const itsServerRanBefore = !bound.info || bound.info.nativeSessionId === event.thread.id
+      if (itsServerRanBefore) void this.learnTurnsStillRunningUnseen(bound)
       // CODEX§34
       if (bound.info?.nativeSessionId === event.thread.id) {
         this.rejoined(bound)
@@ -699,6 +723,99 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => undefined)
     const entries = record(listed).data
     if (Array.isArray(entries)) run.observer.commandsStillRunning(threadId, entries)
+  }
+
+  // CODEX§21
+  private async learnTurnsStillRunningUnseen(run: CodexRun): Promise<void> {
+    const ask = (method: string, params: object): Promise<Record<string, unknown> | undefined> =>
+      run.transport.request(method, params).then(record, () => undefined)
+    await Promise.all(
+      (await this.threadsItsServerHolds(run)).map(async (threadId) => {
+        if (threadId === run.info?.nativeSessionId) return
+        const read = await ask('thread/read', { threadId, includeTurns: false })
+        if (!run.observer.foundLoaded(read?.thread)) return
+        const joined = await ask('thread/resume', { threadId, excludeTurns: true })
+        run.observer.foundLoaded(joined?.thread)
+      })
+    )
+  }
+
+  // CODEX§21
+  private async threadsItsServerHolds(run: CodexRun): Promise<unknown[]> {
+    const listed = await run.transport.request('thread/loaded/list', {}).catch(() => undefined)
+    const { data } = record(listed)
+    if (!Array.isArray(data)) return []
+    run.observer.stillLoaded(data)
+    return data
+  }
+
+  private tellLeftTurn(run: CodexRun, threadId: string, news: UnseenTurnNews): void {
+    const key = this.keyOf(threadId, run.machine)
+    this.deps.events(run.tabId, {
+      type: 'unseen-turn',
+      key,
+      title: this.titleOfKey(key),
+      turn: news.turn,
+      asked: news.turn === 'approval' ? askLine(pendingAskOf(news.ask)) : undefined,
+      failed: news.turn === 'ended' ? news.failed : undefined
+    })
+  }
+
+  // CODEX§21
+  protected mayStillAsk(run: CodexRun, key: string): boolean {
+    return run.observer.hasAHelperAtWork(this.nativeId(key))
+  }
+
+  protected async runHolding(key: string): Promise<CodexRun | undefined> {
+    const threadId = this.nativeId(key)
+    const run = [...this.runs.values()].find(
+      (r) =>
+        r.info &&
+        r.info.sessionId !== key &&
+        r.machine === hostOfKey(key) &&
+        !r.stopping &&
+        r.observer.holds(threadId)
+    )
+    if (run) await this.threadsItsServerHolds(run)
+    return run?.observer.holds(threadId) ? run : undefined
+  }
+
+  // CODEX§21
+  protected async bringOnScreen(run: CodexRun, key: string): Promise<void> {
+    const canBeTyped = (): boolean => !run.observer.waitsForTheOwner() && !run.stopping
+    const notNow = (why: string): Error =>
+      new Error(`The tab of “${this.shownTitleOf(run.info)}” holds this session and ${why}`)
+
+    const lines = (await this.deps.screenLines(run.tabId)) ?? []
+    if (!canBeTyped()) throw notNow(ASKS_FIRST)
+    if (!lines.some((line) => line.trim()))
+      throw notNow('its screen cannot be read now. Open the Koloft window first.')
+    const draft = codexComposerDraft(lines)
+    if (draft === undefined || codexShowsAPanel(lines))
+      throw notNow('shows a menu. Close that menu first.')
+    if (draft && !A_SWITCH_KOLOFT_LEFT_IN_THE_BOX.test(draft))
+      throw notNow('has words you have not sent. Send or delete them first.')
+
+    const command = `/resume ${this.nativeId(key)}`
+    const refusalsOn = (screen: string[]): number =>
+      screen.filter((line) => REFUSED_DURING_A_TURN.test(line)).length
+    const refusalsBefore = refusalsOn(lines)
+    const until = Date.now() + SWITCH_ENDS_WITHIN_MS
+    const keys = [...(draft ? [EMPTY_THE_BOX] : []), command, ENTER]
+    let entered = await this.deps.pty.type(run.tabId, keys, canBeTyped)
+    while (entered && canBeTyped()) {
+      if (run.info?.sessionId === key) return
+      const now = (await this.deps.screenLines(run.tabId)) ?? []
+      const box = codexComposerDraft(now)
+      const stillInTheBox = !!box && command.startsWith(box)
+      const refused = stillInTheBox && refusalsOn(now) > refusalsBefore
+      entered = !refused && Date.now() < until
+      if (entered) await sleep(SWITCH_LOOK_MS)
+      else if (stillInTheBox) await this.deps.pty.type(run.tabId, [EMPTY_THE_BOX], canBeTyped)
+    }
+    if (run.info?.sessionId === key) return
+    if (!canBeTyped()) throw notNow(ASKS_FIRST)
+    throw notNow('is busy. Try again once it is done.')
   }
 
   private shellWroteFile(tabId: string, machine: string | undefined): string | undefined {
@@ -1967,6 +2084,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       login: this.machineLogin(home),
       macCwd: os.homedir(),
       machineCwd: () => barePath(cwdNow()),
+      threadOnScreen: () => this.runs.get(tabId)?.info?.nativeSessionId,
+      rejoined: () => {
+        const run = this.runs.get(tabId)
+        if (run) void this.learnTurnsStillRunningUnseen(run)
+      },
       startServerAgain: async () => {
         const r = await there.run(startTheTabServerAgainCmd(tabId), {
           input: Buffer.from(`${passOf(tabId)}\n`),
@@ -2143,6 +2265,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected async endRun(run: CodexRun): Promise<void> {
+    run.observer.stillLoaded([])
     if (run.machine)
       try {
         fs.rmSync(this.machine(run.machine).tabFiles(run.tabId).dir, {
@@ -2163,10 +2286,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     run: CodexRun
   ): Pick<
     BackendSessionInfo,
-    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft'
+    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft' | 'unseen'
   > {
+    const unseen = run.observer.unseenNow().map(({ threadId, asks }): UnseenTurn => {
+      const sessionId = this.keyOf(threadId, run.machine)
+      const title = this.titleOfKey(sessionId) ?? PLACEHOLDER_TITLES[this.id]
+      return { sessionId, title, status: asks ? 'approval' : 'working' }
+    })
     return {
       details: { observation: 'live' },
+      unseen: unseen.length ? unseen : undefined,
       // ADR-0039
       ...(run.machine && { runsOnWithoutKoloft: true }),
       ...(run.account && { pickedAccount: run.account, pickedAccountKind: 'codex-home' })
