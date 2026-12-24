@@ -136,13 +136,8 @@
           the network.
         </p>
         <p>
-          With the switch off, a new Codex session follows your Codex settings
-          (<code>~/.codex/config.toml</code>) and the project's own, with two exceptions. A command
-          in a sandbox that may write in the folder may also reach the network, whatever the
-          settings say. And when Koloft starts a new session, the project's
-          <code>approvals_reviewer</code> line, which says who answers when Codex asks for an OK,
-          cannot make a model answer in your place. The line in your own settings still can, unless
-          a project's line says to ask you. For a remote folder, see
+          With the switch off, a Codex session follows Codex's own approval settings. For a remote
+          folder, see
           <a href="../remote/#codex-permissions">the remote page</a>. A Codex session you resume
           keeps what it started with. A permission setting given to one launch (a scheduled job's,
           say) still wins.
