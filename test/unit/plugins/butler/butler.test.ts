@@ -445,10 +445,15 @@ describe('the butler', () => {
 
   // CODEX§17 CODEX§20
   it.each(HOW_TO_ASK_TOLD_TO_EACH_AGENT)(
-    'a %s conversation the owner begins with /new or /clear in a process that outlived an update of Koloft, and so holds the old instructions, is told how to ask the owner only on Codex, and once; one begun so in a process this Koloft started is told nothing',
+    'a %s conversation the owner begins with /new or /clear in a process that outlived an update of Koloft, and so holds the old instructions, is told how to ask the owner only on Codex, and once, beside no news the conversation before it already had; one begun so in a process this Koloft started is told nothing',
     async (backend, oldKey, told) => {
-      news = [HOW_TO_ASK_NEWS]
-      session = { sessionIds: [oldKey], lastSessionKey: oldKey }
+      news = [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS]
+      session = {
+        sessionIds: [oldKey],
+        lastSessionKey: oldKey,
+        knowsTodo: [oldKey],
+        knowsAllItsOwnLines: [oldKey]
+      }
       choice = { backend }
       stillRunning = 'tab-from-before-the-update'
       const c = make()
@@ -476,6 +481,26 @@ describe('the butler', () => {
       await everyNoticeSettled()
       expect(session.lastSessionKey).toBe(`${oldKey}-3`)
       expect(notices).toEqual([...told, ...told])
+    }
+  )
+
+  // CC§23 CODEX§17 AGY§8
+  it.each(HOW_TO_ASK_TOLD_TO_EACH_AGENT)(
+    'a %s conversation the owner begins with /new or /clear in a process that outlived a plain restart of Koloft is told no news, as the process began with instructions that hold it all',
+    async (backend, key) => {
+      news = [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS]
+      choice = { backend }
+      const beforeTheRestart = make()
+      const tab = await opened(beforeTheRestart)
+      beforeTheRestart.onBound(tab, key)
+
+      const c = make()
+      c.onBound(tab, key)
+      expect(c.liveTab()).toBe(tab)
+      c.onBound(tab, `${key}-2`)
+      await everyNoticeSettled()
+      expect(session.lastSessionKey).toBe(`${key}-2`)
+      expect(notices).toEqual([])
     }
   )
 
