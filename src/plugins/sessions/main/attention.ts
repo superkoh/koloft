@@ -135,7 +135,8 @@ export class AttentionTracker {
     if (cur?.kind === 'approval') {
       if (!asks) return this.drop(tabId)
       const asked = subject.asked || cur.asked
-      const whatItShowsIsNotKnown = questionOfANudge === undefined
+      const whatItShowsIsNotKnown =
+        questionOfANudge === undefined && !subject.questionInFull && !subject.planInFull
       const questionInFull =
         subject.questionInFull ?? (whatItShowsIsNotKnown ? cur.questionInFull : undefined)
       const planInFull = subject.planInFull ?? (whatItShowsIsNotKnown ? cur.planInFull : undefined)
@@ -199,8 +200,9 @@ export class AttentionTracker {
     const cur = this.pending.get(tabId)
     if (cur?.kind === 'approval') return
     if (next === 'working') {
-      if (this.showsAgainTheTurnOfItsAsk(tabId)) this.askKeptThroughWorking.add(tabId)
-      else this.clear(tabId)
+      const mayAskAgain = itsAskMayStillShow(cur) && this.itsAgentStillShowsIt(tabId, cur.sessionId)
+      if (!mayAskAgain || this.askKeptThroughWorking.has(tabId)) this.clear(tabId)
+      else this.askKeptThroughWorking.add(tabId)
       return
     }
     if (!turnJustEnded(prev, next)) return
@@ -292,16 +294,6 @@ export class AttentionTracker {
   hasAsk(tabId: string): boolean {
     const cur = this.asksOfKoloft.get(tabId) ?? this.pending.get(tabId)
     return !!cur && asksTheOwner(cur)
-  }
-
-  showsAgainTheTurnOfItsAsk(tabId: string): boolean {
-    const cur = this.pending.get(tabId)
-    return (
-      itsAskMayStillShow(cur) &&
-      cur.kind !== 'approval' &&
-      this.itsAgentStillShowsIt(tabId, cur.sessionId) &&
-      !this.askKeptThroughWorking.has(tabId)
-    )
   }
 
   asksTheQuestionOfANudge(tabId: string): boolean {
