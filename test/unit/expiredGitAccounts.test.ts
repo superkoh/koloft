@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { spawnSync } from 'child_process'
+import { spawn } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 
@@ -30,6 +30,7 @@ import { listGitAccounts, listGitPicks } from '../../src/main/gitAccounts'
 import { fileNameOf } from '../../src/main/gitConfigFile'
 import { CredentialManager } from '../../src/main/gitCredentialManager'
 import type { MachineRun } from '../../src/main/gitMachineAccounts'
+import { machineHelperScript, machinePaths } from '../../src/main/remote/gitAccounts'
 import { REMOTE_GIT_DIR, remoteShCommand } from '../../src/main/remote/install'
 import { rereadSettingsOnNextLoad, saveSettings } from '../../src/main/settings'
 import { Inbox } from '../../src/plugins/inbox/main/inbox'
@@ -53,6 +54,7 @@ const FAKE_GCM = path.join(FIXTURES, 'fake-gcm.js')
 const FAKE_GH_LOGIN = path.join(FIXTURES, 'fake-gh-login.js')
 const GCM_STORE = 'fake-gcm-store.json'
 const SIGN_IN_FINISHES_WITHIN_MS = 10_000
+const A_CHECK_IS_DONE_WITHIN_MS = 10_000
 const SIGN_IN_TOOL_TIME_LIMIT_MS = 20_000
 
 const userData = app.getPath('userData')
@@ -70,15 +72,18 @@ const TEST_ENV = {
   KOLOFT_FAKE_GH_LOGIN_HOME: world
 }
 
-const runOnMachine: MachineRun = async (_machine, script, args = [], opts = {}) => {
-  const r = spawnSync('sh', ['-c', remoteShCommand(script, args)], {
-    env: { PATH: '/usr/bin:/bin', HOME: machineHome, GIT_CONFIG_NOSYSTEM: '1' },
-    input: opts.input ?? '',
-    encoding: 'utf8',
-    cwd: machineHome
+const runOnMachine: MachineRun = (_machine, script, args = [], opts = {}) =>
+  new Promise((done) => {
+    const child = spawn('sh', ['-c', remoteShCommand(script, args)], {
+      env: { PATH: '/usr/bin:/bin', HOME: machineHome, GIT_CONFIG_NOSYSTEM: '1' },
+      cwd: machineHome
+    })
+    const said = { stdout: '', stderr: '' }
+    child.stdout.on('data', (d) => (said.stdout += d))
+    child.stderr.on('data', (d) => (said.stderr += d))
+    child.on('close', (code) => done({ code, ...said }))
+    child.stdin.end(opts.input ?? '')
   })
-  return { code: r.status, stdout: r.stdout, stderr: r.stderr }
-}
 
 function account(platform: GitPlatform, url: string, over: Partial<GitAccount> = {}): GitAccount {
   const login = over.login ?? 'dave'
@@ -431,6 +436,57 @@ setInterval(() => {}, 1000)`
     )
     expect(koloft.inbox.all()).toEqual([])
   })
+
+  it('an account a check finds turned down on a remote machine is marked expired there with no card, then or after a restart; the same account expiring on this Mac still gets its one card, which stays while signing in again on the machine refuses someone else and takes the right person', async () => {
+    const both = account('gitea', forge.url)
+    saveSettings({
+      gitAccounts: [both],
+      gitMachines: { [MACHINE]: { accounts: [both], picks: [], dismissed: [] } }
+    })
+    forge.addUser('works-on-this-mac', { login: 'dave' })
+    await gitTokenWrite(both.host, 'dave', 'works-on-this-mac')
+    await keepOldSecret(both, MACHINE)
+    const onMachine = machinePaths(machineHome, fileNameOf)
+    fs.mkdirSync(path.dirname(onMachine.helper(both)), { recursive: true })
+    fs.writeFileSync(onMachine.helper(both), machineHelperScript(both, onMachine))
+    const statuses = (): string[] =>
+      [undefined, MACHINE].flatMap((m) => listGitAccounts(m).map((a) => a.status))
+    const checkFinds = async (here: string, there: string): Promise<void> => {
+      koloft.service.checkAll()
+      await vi.waitFor(() => expect(statuses()).toEqual([here, there]), A_CHECK_IS_DONE_WITHIN_MS)
+    }
+
+    let koloft = launchKoloft()
+    await checkFinds('ok', 'expired')
+    expect(koloft.inbox.all()).toEqual([])
+    koloft = await restartKoloft(koloft)
+    expect(statuses()).toEqual(['ok', 'expired'])
+    expect(koloft.inbox.all()).toEqual([])
+
+    forge.removeToken('works-on-this-mac')
+    await checkFinds('expired', 'expired')
+    const cards = openCardIds(koloft)
+    expect(cards).toHaveLength(1)
+
+    const signInOnMachineAs = (login: string): ReturnType<typeof pasted> => {
+      forge.addUser(secretOf(login), { login })
+      return pasted(koloft, {
+        platform: 'gitea',
+        url: forge.url,
+        token: secretOf(login),
+        machine: MACHINE,
+        again: 'dave'
+      })
+    }
+    const before = { accounts: listGitAccounts(MACHINE), secrets: secretsKept() }
+    expect(await signInOnMachineAs('mallory')).toEqual({
+      message: 'You signed in as mallory. This account is dave. Nothing was changed.'
+    })
+    expect({ accounts: listGitAccounts(MACHINE), secrets: secretsKept() }).toEqual(before)
+    expect(await signInOnMachineAs('dave')).toEqual({ saved: true })
+    expect(statuses()).toEqual(['expired', 'ok'])
+    expect(openCardIds(koloft)).toEqual(cards)
+  }, 30_000)
 })
 
 interface WayToSignIn {
