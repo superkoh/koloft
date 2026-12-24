@@ -2259,6 +2259,72 @@ describe('CronRunner — quitting', () => {
     expect(h.closeForGood).toHaveBeenCalledTimes(1)
   })
 
+  it('with "Close it" on, a run whose session ran on while Koloft was gone is done if its turn ended meanwhile, and else goes on until its turn ends', async () => {
+    const reopened = async (
+      turnUnderWay: boolean
+    ): Promise<Awaited<ReturnType<typeof relaunchedAfterQuittingOnARun>>> => {
+      const h = await relaunchedAfterQuittingOnARun(makeJob({ autoClose: true }))
+      h.tellToCarryOn.mockImplementation(async (): Promise<CarryOn> => 'ran-on')
+      h.flags.turnUnderWay = turnUnderWay
+      h.runner.expectReopened(['s1'])
+      h.runner.reopenedIn('s1', 'tab-back')
+      await flush()
+      return h
+    }
+    const ended = await reopened(false)
+    expect(ended.runner.state().live[0].state).toBe('done')
+    await ended.fireTimers(T0 + 1 * MIN)
+    expect(ended.closeForGood).toHaveBeenCalledTimes(1)
+
+    const stillWorking = await reopened(true)
+    await stillWorking.fireTimers(T0 + 1 * MIN)
+    expect(stillWorking.runner.state().live[0].state).toBe('running')
+    stillWorking.runner.onStatus('tab-back', 'working', 'waiting')
+    await flush()
+    expect(stillWorking.closeForGood).toHaveBeenCalledTimes(1)
+  })
+
+  it('has each open run on disk, at work or done, as a quit would leave it, so the next Koloft takes it back after a crash too, while History here has no line of it yet', async () => {
+    const h = makeHarness([makeJob()])
+    const onDisk = (): CronJob[] => structuredClone(h.save.mock.lastCall![0])
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 's1')
+    await flush()
+    expect(onDisk()[0].history).toMatchObject([{ sessionId: 's1', liveState: 'running' }])
+
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    const leftByACrash = onDisk()
+    expect(leftByACrash[0].history).toMatchObject([{ sessionId: 's1', liveState: 'done' }])
+    expect(h.runner.state().jobs[0].history).toEqual([])
+
+    h.runner.quitSweep()
+    expect(leftByACrash).toEqual(onDisk())
+  })
+
+  // ADR-0062
+  it('a run Koloft left as it started, before its session was known, goes on in the tab that ran on: its session is taken for it, no other run starts meanwhile, and with "Close it" on it closes once done', async () => {
+    const before = makeHarness([makeJob({ autoClose: true })])
+    await before.runner.runNow('j1')
+    before.runner.quitSweep()
+    const onDisk = JSON.parse(JSON.stringify({ version: 1, jobs: before.jobs }))
+    const h = makeHarness(sanitizeCron(onDisk, ['/ws/a']).jobs)
+    h.runner.startingTabIsBack('tab-of-the-owner')
+    expect(h.runner.state().live).toEqual([])
+
+    h.runner.startingTabIsBack('tab-1')
+    expect(h.runner.state().live).toMatchObject([{ tabId: 'tab-1', state: 'launching' }])
+    expect(h.jobs[0].history).toEqual([])
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+    expect(h.launch).not.toHaveBeenCalled()
+
+    h.runner.onBound('tab-1', 's1')
+    expect(h.runner.state().live).toMatchObject([{ sessionId: 's1', state: 'running' }])
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+  })
+
   it('never tells a run to carry on whose turn had ended before the quit', async () => {
     const finished = await relaunchedAfterQuittingOnARun(makeJob(), { turnOverBeforeQuit: true })
     finished.runner.expectReopened(['s1'])
@@ -2382,16 +2448,16 @@ describe('CronRunner — quitting', () => {
     h.runner.onBound('tab-1', 'sess-1')
     h.runner.onStatus('tab-1', 'working', 'waiting')
     await flush()
-    const newer = Array.from({ length: 20 }, (_, i) => ({
-      dueAt: T0 + (20 - i) * MIN,
+    const newer = Array.from({ length: 100 }, (_, i) => ({
+      dueAt: T0 + (100 - i) * MIN,
       state: 'missed' as const
     }))
     h.jobs[0].history.push(...newer)
 
     h.runner.quitSweep()
-    expect(h.jobs[0].history).toHaveLength(20)
+    expect(h.jobs[0].history).toHaveLength(100)
     expect(h.jobs[0].history[0]).toEqual(newer[0])
-    expect(h.jobs[0].history[19]).toMatchObject({ state: 'ended', sessionId: 'sess-1' })
+    expect(h.jobs[0].history[99]).toMatchObject({ state: 'ended', sessionId: 'sess-1' })
   })
 
   it('with "Close it" on, a reopened run the quit cut off mid-turn stays open while it is being told to carry on, and stays marked mid-turn through another quit meanwhile', async () => {
@@ -2809,16 +2875,16 @@ describe('CronRunner — #22: Koloft tidies a run’s folder once nothing uses i
 })
 
 describe('CronRunner — the history stays short', () => {
-  it('keeps the newest twenty lines and drops the rest', async () => {
+  it('keeps the newest hundred lines and drops the rest', async () => {
     const h = makeHarness([makeJob()])
     h.flags.dir = false
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 105; i++) {
       h.setClock(T0 + i * MIN)
       await h.runner.runNow('j1')
     }
-    expect(h.jobs[0].history).toHaveLength(20)
-    expect(h.jobs[0].history[0].dueAt).toBe(T0 + 24 * MIN)
-    expect(h.jobs[0].history[19].dueAt).toBe(T0 + 5 * MIN)
+    expect(h.jobs[0].history).toHaveLength(100)
+    expect(h.jobs[0].history[0].dueAt).toBe(T0 + 104 * MIN)
+    expect(h.jobs[0].history[99].dueAt).toBe(T0 + 5 * MIN)
   })
 })
 
@@ -3199,6 +3265,178 @@ describe('CronRunner — a job that runs once', () => {
     })
     expect(r.ok).toBe(true)
     expect(h.jobs[0]).toMatchObject({ name: 'Renamed', enabled: false })
+  })
+
+  describe('leaves the job list once its run at its time has started a session', () => {
+    const isListed = (jobs: CronJob[]): boolean => !jobs[0].leftTheList
+    const listed = (h: ReturnType<typeof makeHarness>): boolean => isListed(h.runner.state().jobs)
+    const loadedAgain = (h: ReturnType<typeof makeHarness>): CronJob[] =>
+      sanitizeCron(JSON.parse(JSON.stringify({ version: 1, jobs: h.save.mock.lastCall![0] })), [
+        '/ws/a'
+      ]).jobs
+
+    async function dueRunStarted(
+      over: Partial<CronJob> = {}
+    ): Promise<ReturnType<typeof makeHarness>> {
+      const h = makeHarness([makeJob({ ...once('10:05'), ...over })])
+      h.runner.start()
+      await h.tick(at(10, 5, 10))
+      expect(h.launches).toHaveLength(1)
+      return h
+    }
+
+    it.each([
+      ['set to close itself', true],
+      ['set to stay open', false]
+    ])(
+      'a run %s: the job is on the list until the session starts and gone from then on, also once the run is over',
+      async (_what, autoClose) => {
+        const h = await dueRunStarted(autoClose ? { autoClose } : {})
+        expect(listed(h)).toBe(true)
+        h.runner.onBound('tab-1', 's1')
+        expect(listed(h)).toBe(false)
+        h.runner.onStatus('tab-1', 'working', 'waiting')
+        await flush()
+        expect(h.closeForGood).toHaveBeenCalledTimes(autoClose ? 1 : 0)
+        expect(listed(h)).toBe(false)
+        h.runner.onPtyExit('tab-1')
+        expect(h.runner.state().live).toEqual([])
+        expect(listed(h)).toBe(false)
+        expect(isListed(loadedAgain(h))).toBe(false)
+      }
+    )
+
+    it('a run whose turn then fails does not bring the job back', async () => {
+      const h = await dueRunStarted()
+      h.runner.onBound('tab-1', 's1')
+      h.runner.onTurnFailed('tab-1', 'API Error: 429 rate limit')
+      expect(h.runner.state().live[0].state).toBe('failed')
+      expect(listed(h)).toBe(false)
+    })
+
+    it('a Koloft killed in the middle of the run finds the job off the list and the run in its history when it starts again', async () => {
+      const h = await dueRunStarted()
+      h.runner.onBound('tab-1', 's1')
+      const [job] = loadedAgain(h)
+      expect(job.history).toMatchObject([{ dueAt: at(10, 5), sessionId: 's1' }])
+      expect(isListed([job])).toBe(false)
+    })
+
+    it('a Mac that moved to a time zone further west after the run does not bring the job back', async () => {
+      const zoneOfThisRun = process.env.TZ
+      const h = await dueRunStarted()
+      h.runner.onBound('tab-1', 's1')
+      h.runner.onPtyExit('tab-1')
+      try {
+        process.env.TZ = 'Pacific/Pago_Pago'
+        expect(listed(h)).toBe(false)
+        expect(isListed(loadedAgain(h))).toBe(false)
+      } finally {
+        if (zoneOfThisRun === undefined) delete process.env.TZ
+        else process.env.TZ = zoneOfThisRun
+      }
+    })
+
+    it('a time that was missed, that could not start, or that was skipped keeps the job on the list, and a Run now after it whose session starts takes it off', async () => {
+      const missed = makeHarness([makeJob(once('09:30'))])
+      missed.runner.start()
+      await missed.tick(at(10, 0, 20))
+
+      const refused = makeHarness([makeJob(once('10:05'))])
+      refused.flags.account = false
+      refused.runner.start()
+      await refused.tick(at(10, 5, 10))
+      refused.flags.account = true
+
+      const neverBound = await dueRunStarted()
+      await neverBound.fireTimers(at(10, 7))
+
+      const skipped = makeHarness([makeJob(once('10:05'))])
+      skipped.runner.start()
+      await skipped.runner.runNow('j1')
+      skipped.runner.onBound('tab-1', 's-early')
+      await skipped.tick(at(10, 5, 10))
+      skipped.runner.onPtyExit('tab-1')
+
+      for (const [state, h] of [
+        ['missed', missed],
+        ['failed', refused],
+        ['failed', neverBound],
+        ['skipped', skipped]
+      ] as const) {
+        expect(h.jobs[0].history.map((l) => l.state)).toContain(state)
+        expect(listed(h), state).toBe(true)
+        h.setClock(at(10, 20))
+        expect(await h.runner.runNow('j1'), state).toEqual({ ok: true })
+        expect(listed(h), state).toBe(true)
+        h.runner.onBound(`tab-${h.launches.length}`, 's-by-hand')
+        expect(listed(h), state).toBe(false)
+      }
+    })
+
+    it('a run that could not start keeps the job on the list even once the owner opened a session of their own in its folder and closed it, also after Koloft starts again', async () => {
+      const h = await dueRunStarted()
+      await h.fireTimers(at(10, 7))
+      const [failed] = h.jobs[0].history
+      expect(failed).toMatchObject({ state: 'failed', worktree: expect.any(String) })
+      h.runner.onPtyExit('tab-owner', {
+        treeRoot: `/ws/a/.claude/worktrees/${failed.worktree}`,
+        sessionId: 's-owner'
+      })
+      expect(h.jobs[0].history).toMatchObject([{ state: 'failed', sessionId: 's-owner' }])
+      expect(listed(h)).toBe(true)
+      expect(isListed(loadedAgain(h))).toBe(true)
+    })
+
+    it('Run now before its time leaves the job on the list, and it still runs at its time', async () => {
+      const h = makeHarness([makeJob(once('10:05'))])
+      h.runner.start()
+      await h.runner.runNow('j1')
+      h.runner.onBound('tab-1', 's-early')
+      expect(listed(h)).toBe(true)
+      h.runner.onPtyExit('tab-1')
+      expect(listed(h)).toBe(true)
+      await h.tick(at(10, 5, 10))
+      expect(h.launches).toHaveLength(2)
+      h.runner.onBound('tab-2', 's1')
+      expect(listed(h)).toBe(false)
+    })
+
+    it('a new time brings the job back, and it stays when that time is then missed', async () => {
+      const h = await dueRunStarted()
+      h.runner.onBound('tab-1', 's1')
+      h.runner.onPtyExit('tab-1')
+      const { id, workspacePath, name, task, permission } = h.jobs[0]
+      const saved = h.runner.save({
+        id,
+        workspacePath,
+        name,
+        task,
+        permission,
+        ...once('10:30'),
+        enabled: false
+      } as CronSaveInput)
+      expect(saved.ok).toBe(true)
+      expect(h.jobs[0].enabled).toBe(true)
+      expect(listed(h)).toBe(true)
+      await h.tick(at(11, 0))
+      expect(h.jobs[0].history[0]).toMatchObject({ dueAt: at(10, 30), state: 'missed' })
+      expect(listed(h)).toBe(true)
+    })
+
+    it('one-time jobs that ran before the upgrade are off the list as soon as they load, however many, and every one keeps its history', () => {
+      const ran = Array.from({ length: 120 }, (_, i) =>
+        makeJob({
+          id: `old-${i}`,
+          ...once('09:00'),
+          enabled: false,
+          history: [{ dueAt: at(9, 0), state: 'finished', sessionId: `s-${i}` }]
+        })
+      )
+      const { jobs } = sanitizeCron({ version: 1, jobs: ran }, ['/ws/a'])
+      expect(jobs.map((j) => j.history)).toEqual(ran.map((j) => j.history))
+      expect(jobs.filter((j) => isListed([j]))).toEqual([])
+    })
   })
 })
 

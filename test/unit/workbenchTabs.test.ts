@@ -25,6 +25,7 @@ import {
   tabLabel,
   type WorkbenchTabSet
 } from '../../src/renderer/src/components/workbenchTabs'
+import { sanitizeTab } from '@shared/workbenchState'
 
 function webTabs(n: number, base = 'http://localhost:5173/t'): WorkbenchTabSet {
   let set = emptyTabSet()
@@ -887,10 +888,16 @@ describe('persistence round-trip (WB-P01)', () => {
     expect(persistTabs(mixedSet()).some((t) => (t.kind as string) === 'files')).toBe(false)
   })
 
-  it('a popup’s tab comes back as an ordinary web tab at its address, and one that never had an address does not come back, while a blank tab the user opened does', () => {
+  it('a popup’s tab comes back as an ordinary web tab at its address, and one that never had an address, or shows a file its page made (a blob: address), does not come back, while a blank tab the user opened does', () => {
     let set = openTab(emptyTabSet(), { kind: 'web', url: 'about:blank', source: 'user' }).set
     set = openTab(set, { kind: 'web', url: 'http://x.test/a', source: 'user', popup: 7 }).set
     set = openTab(set, { kind: 'web', url: 'about:blank', source: 'user', popup: 8 }).set
+    set = openTab(set, {
+      kind: 'web',
+      url: 'blob:http://x.test/0b8a3c52-9d1f',
+      source: 'user',
+      popup: 9
+    }).set
     const back = restoreTabSet(persistTabs(set)).tabs.filter((t) => t.kind === 'web')
     expect(back.map((t) => t.url)).toEqual(['about:blank', 'http://x.test/a'])
     expect(back.map((t) => t.popup)).toEqual([undefined, undefined])
@@ -903,6 +910,24 @@ describe('persistence round-trip (WB-P01)', () => {
     expect(set.tabs[1].title).toBe('Page A')
     expect(set.tabs[2].path).toBe('/ws/src/b.ts')
     expect(set.tabs[2].view).toBe('source')
+  })
+
+  it('gives the agent back the pages it opened itself, and no page the owner opened or one stored with no word of who did', () => {
+    let set = openTab(emptyTabSet(), {
+      kind: 'web',
+      url: 'http://x.test/agent',
+      source: 'agent',
+      openedByAgent: true
+    }).set
+    set = openTab(set, { kind: 'web', url: 'http://x.test/owner', source: 'user' }).set
+    const stored = [
+      ...persistTabs(set),
+      { kind: 'web', title: '', url: 'http://x.test/old' },
+      { kind: 'web', title: '', url: 'http://x.test/odd', openedByAgent: 'yes' }
+    ]
+    const back = restoreTabSet(stored.map((t) => sanitizeTab(t)!))
+    expect(urls(back)).toContain('http://x.test/odd')
+    expect(cdpVisibleTabs(back).map((t) => t.url)).toEqual(['http://x.test/agent'])
   })
 
   it('WB-P01: lands on files with every unread mark and backlink gone', () => {
@@ -1384,7 +1409,7 @@ describe('the vanished-root notice (R4): the only sign a shell opened somewhere 
 })
 
 describe('what a CDP client is shown', () => {
-  it('lists only the web tabs the agent opened (its open command, or a page it created) — never one the user opened, one the user ⌘-clicked open in the background, or one restored from disk', () => {
+  it('lists only the web tabs the agent opened (its open command, or a page it created) — never one the user opened or one the user ⌘-clicked open in the background', () => {
     let set = openTab(emptyTabSet(), {
       kind: 'web',
       url: 'file:///tmp/mine.html',
@@ -1407,9 +1432,6 @@ describe('what a CDP client is shown', () => {
       'http://localhost:8000/a',
       'http://localhost:8000/b'
     ])
-
-    const restored = restoreTabSet(persistTabs(set))
-    expect(cdpVisibleTabs(restored)).toEqual([])
   })
 
   it('an agent open that lands on a tab the user already has keeps that tab the user’s', () => {

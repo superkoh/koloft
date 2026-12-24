@@ -1,14 +1,16 @@
 import fs from 'fs'
 import path from 'path'
 import type { Page } from '@playwright/test'
+import { AGY_COST_ENV } from '../../../src/agents/agy/main/agyHooks'
 import { expect } from './app'
+import type { AgyCall } from './env'
 import { centerTerm, runIn, terminalText } from './p1'
 
-const COLD_STATUS_LINE_DRAW_TIMEOUT_MS = 60_000
+export const COLD_STATUS_LINE_DRAW_TIMEOUT_MS = 60_000
 
 const PROMPT_AFTER_THE_FOLDER_WENT = 'next words after the folder went'
 
-export const FAKE_CLAUDES_EFFORT = 'xhigh'
+export const EFFORT_KOLOFT_STARTS_CLAUDE_ON = 'high'
 
 export const CACHE_SEGMENT = /\bcache\s(\d+m|cold)\b/
 
@@ -45,7 +47,7 @@ export async function claudeStatusLineDrawnAgainAfterItsFolderIsRemoved(
   const drawn = (): Promise<void> =>
     expect
       .poll(() => statusLineDrawnInto(out), { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS })
-      .toContain(FAKE_CLAUDES_EFFORT)
+      .toContain(EFFORT_KOLOFT_STARTS_CLAUDE_ON)
   await drawn()
   fs.rmSync(out)
   fs.rmSync(folder, { recursive: true, force: true })
@@ -57,10 +59,19 @@ const INPUT_TOKENS_OF_A_TURN_COSTING_DOLLARS = '1000000'
 
 const A_COST_OF_A_DOLLAR_OR_MORE = /\$[1-9]\d*\.\d\d/
 
+function costKeptForTheStatusLineOf(agy: AgyCall): number {
+  try {
+    return Number(fs.readFileSync(String(agy.env[AGY_COST_ENV]), 'utf8'))
+  } catch {
+    return 0
+  }
+}
+
 export async function agyStatusLineShowsTheSessionCostOnTheNextTurn(
   page: Page,
   tabId: string,
-  agyHome: string
+  agyHome: string,
+  agy: AgyCall
 ): Promise<void> {
   fs.writeFileSync(
     path.join(agyHome, 'fake-agy-input-tokens'),
@@ -71,17 +82,15 @@ export async function agyStatusLineShowsTheSessionCostOnTheNextTurn(
   await expect
     .poll(() => terminalText(page, tabId), { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS })
     .toContain(`Answer to: ${first}`)
-  const next = 'the turn after it'
-  await runIn(page, centerTerm(page), next)
   await expect
-    .poll(
-      async () => {
-        const text = await terminalText(page, tabId)
-        const at = text.lastIndexOf(next)
-        return at < 0 ? '' : text.slice(at)
-      },
-      { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS }
-    )
+    .poll(() => costKeptForTheStatusLineOf(agy), {
+      message: 'the first turn’s cost is in the file the status line reads',
+      timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS
+    })
+    .toBeGreaterThanOrEqual(1)
+  await runIn(page, centerTerm(page), 'the turn after it')
+  await expect
+    .poll(() => terminalText(page, tabId), { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS })
     .toMatch(A_COST_OF_A_DOLLAR_OR_MORE)
 }
 

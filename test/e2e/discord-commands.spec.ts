@@ -3,7 +3,11 @@ import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { agySessionCalls, installAgy, installCodex, seedSettings, type E2EEnv } from './helpers/env'
-import { startCodex } from './helpers/codex'
+import {
+  codexOpensStatusAsAReportInPages,
+  expectEveryStatusPageOnceAndNoChat,
+  startCodex
+} from './helpers/codex'
 import {
   newSessionInWith,
   processAlive,
@@ -176,7 +180,7 @@ test.describe('Discord slash commands: the owner runs /clear, /compact and any s
   })
 
   // CODEX§21
-  test('D-CMD-1 with a Codex butler: /run /status types it into the butler and posts its screen in its channel, since Codex draws /status only there; /compact runs Codex’s compaction turn and posts Done.', async ({
+  test('D-CMD-1 with a Codex butler: /run /status types it into the butler and posts in its channel the card an older Codex draws on its screen, or every page of the report a newer one opens as one post; /compact, typed into the box that report covered, then runs Codex’s compaction turn and posts Done.', async ({
     env
   }) => {
     installCodex(env)
@@ -194,6 +198,12 @@ test.describe('Discord slash commands: the owner runs /clear, /compact and any s
           )
         ])
       expect(ranPosts(fake)[0].channelId).toBe(CHANNEL)
+
+      codexOpensStatusAsAReportInPages(env)
+      fake.interact(OWNER, 'run', { command: '/status' })
+      await expect.poll(() => ran(fake).length, { timeout: 30_000 }).toBe(2)
+      expect(ran(fake)[1]).toMatch(/^⌨️ \*\*Alfred\*\* ran \/status:\n```\n/)
+      expectEveryStatusPageOnceAndNoChat(ran(fake)[1])
 
       fake.interact(OWNER, 'compact', {})
       await expect

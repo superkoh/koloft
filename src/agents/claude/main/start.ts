@@ -3,6 +3,7 @@ import path from 'path'
 import type { SearchSnippet } from '@shared/types'
 import type { StartAgent } from '../../../main/agentServices'
 import { saidFile, seedHandedOverOwnerWords } from '../../../main/hookFiles'
+import { writeStandingFiles } from '../../../main/standingInstructions'
 import { SavedUsage } from '../../../main/savedUsage'
 import { loadSettings } from '../../../main/settings'
 import { statusLineSetting } from '../../../main/statuslineParts'
@@ -146,6 +147,8 @@ export const start: StartAgent = (koloft) => {
       tracker.leftBehind = k.leftBehind
       tracker.machineTmp = (host) => machineTmpFrom(k.machines.heartbeatSaid(host, agent.id))
       tracker.realFilesOn = k.stored.realFilesOn
+      const koloftPrompt = (quietTurnEnds?: boolean): string =>
+        k.stored.koloftPrompt(agent.id, quietTurnEnds)
       const hookSettings = (
         tabId: string,
         allowKoloft: boolean,
@@ -181,6 +184,8 @@ export const start: StartAgent = (koloft) => {
           writeConductorMarker: (tabId, role) => writeConductorMarker(regDir, tabId, role),
           handOverOwnerWords: (tabId, words) =>
             seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
+          writeStandingFiles: (tabId, standing) => writeStandingFiles(regDir, tabId, standing),
+          koloftPrompt,
           agentPlugin: () => (k.agentTools.enabled() ? k.agentTools.pluginFolder() : undefined),
           docsPlugin: k.docsPluginFolder,
           assistOf: k.assistOf,
@@ -193,6 +198,7 @@ export const start: StartAgent = (koloft) => {
             pickMachineAccount(() => pickForLaunch(launchKey, resumeSessionId)),
           noAccountMessage: () => k.stored.noAccountMessage(agent.id),
           agentTools: k.agentTools.enabled,
+          koloftPrompt,
           docsWritingOn: k.docsWritingOn,
           hookSettings: (tabId, dir, allowKoloft) =>
             machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft)
@@ -232,7 +238,10 @@ export const start: StartAgent = (koloft) => {
           tracker.on('turn-ended', ({ tabId, ...ended }) =>
             k.stored.events(tabId, { type: 'turn-ended', ...ended })
           )
-          tracker.on('update', () => k.stored.changed())
+          tracker.on('update', () => {
+            k.stored.changed()
+            built.noteFactsForTheNextKoloft()
+          })
           tracker.on('relocated', (moved) => k.relocated(moved))
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))
           tracker.on('did', ({ tabId, what }) => k.stored.events(tabId, { type: 'did', what }))

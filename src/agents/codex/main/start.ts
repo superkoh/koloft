@@ -73,6 +73,11 @@ export const start: StartAgent = (koloft) => {
       const { machines } = k
       const built = new CodexSessions(path.join(userData, 'sessions.json'), {
         ...k.stored,
+        changed: () => {
+          k.stored.changed()
+          sessions?.noteFactsForTheNextKoloft()
+        },
+        screenLines: k.screenLines,
         machine: {
           instance: codexMachineInstance(userData),
           machine: machines.machine,

@@ -18,8 +18,7 @@ import {
   rebuildWorktree,
   type ClaudeBackendDeps
 } from '../../../../src/agents/claude/main/backend'
-import { GIT_CALL_TIMEOUT_MS, localHost } from '../../../../src/main/host/localHost'
-import { GithubRepos } from '../../../../src/main/githubRepos'
+import { GIT_CALL_TIMEOUT_MS } from '../../../../src/main/host/localHost'
 import {
   gitOnPath,
   gitWhoseNextWorktreeAddIsStoppedMidCheckout,
@@ -29,11 +28,11 @@ import {
 } from '../../helpers/gitShim'
 import {
   commitIncludeRules,
+  filesIn,
   gitIn,
   HALF_MADE_SHAPES,
   leaveHalfMade
 } from '../../helpers/halfMadeWorktree'
-import type { Host } from '../../../../src/main/host/host'
 import type { SshHost } from '../../../../src/main/host/sshHost'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
 import { saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
@@ -1038,6 +1037,7 @@ describe('ClaudeBackend: a message one Claude Code session sent another with its
 describe('ClaudeBackend: resuming a session on a remote machine into a worktree another Claude Code tab there works in', () => {
   const SID = '0d7c1f40-1a5e-4b8e-9a51-6f0d2c3e4b5a'
   const TREE = '/srv/repo/.claude/worktrees/w1'
+  const NOT_HALF_MADE = { code: 1, stdout: Buffer.from(''), stderr: '' }
 
   function planWith(other: { cwd: string; treeRoot: string; alive: boolean }) {
     const backend: ClaudeBackend = new ClaudeBackend({
@@ -1078,8 +1078,7 @@ describe('ClaudeBackend: resuming a session on a remote machine into a worktree 
         }),
         machineOf: () => ({
           name: 'lab',
-          sh: async () => ({ code: 0, stdout: Buffer.from('') }),
-          runScript: async () => null
+          sh: async () => NOT_HALF_MADE
         })
       },
       machines: { connected: () => true, alive: () => new Set() }
@@ -1112,7 +1111,8 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
       tracker: { list: () => [], remoteOf: () => undefined },
       store: () => ({
         findRow: (id: string) => (id === SID ? { id: SID, cwd: '/srv/repo' } : undefined),
-        workspaceOf: () => 'ssh://lab/srv/repo'
+        workspaceOf: () => 'ssh://lab/srv/repo',
+        bucketDirOf: () => undefined
       }),
       hosts: {
         of: () => ({ keyed: (p: string) => `ssh://lab${p}` }),
@@ -1332,7 +1332,6 @@ describe('ClaudeBackend: rebuilding a missing worktree on resume', () => {
       try {
         const rebuilt = await rebuildWorktree(
           { worktreePath, branch: 'worktree-wt', baseRef: 'main' },
-          localHost(new GithubRepos({}), {} as never),
           undefined
         )
         expect(rebuilt).toBe(true)
@@ -1351,35 +1350,29 @@ const REMOTE_MACHINE = 'devbox'
 describe.each([
   {
     where: 'on this Mac',
-    reach: (): { host: Host; machine: SshHost | undefined } => ({
-      host: localHost(new GithubRepos({}), {} as never),
-      machine: undefined
-    })
+    reach: (): SshHost | undefined => undefined
   },
   {
     where: 'on another machine over ssh',
-    reach: (world: World): { host: Host; machine: SshHost | undefined } => {
+    reach: (world: World): SshHost | undefined => {
       const firstOnTheMachinesPath = path.join(world.home, '.local', 'bin')
       if (!fs.existsSync(path.dirname(firstOnTheMachinesPath))) {
         fs.mkdirSync(path.dirname(firstOnTheMachinesPath))
         fs.symlinkSync(path.join(world.home, 'bin'), firstOnTheMachinesPath)
       }
-      const machine = machineIn(world, REMOTE_MACHINE, {
+      return machineIn(world, REMOTE_MACHINE, {
         run: shellOnThisMacAsTheMachine(
           () => world.home,
           () => '/bin/sh'
         )
       })
-      return { host: machine, machine }
     }
   }
 ])('ClaudeBackend: a rebuild of a worktree, $where', ({ reach }) => {
   let world: World
   let worktreePath: string
-  const rebuild = (): Promise<boolean> => {
-    const { host, machine } = reach(world)
-    return rebuildWorktree({ worktreePath, branch: 'worktree-wt', baseRef: 'main' }, host, machine)
-  }
+  const rebuild = (): Promise<boolean> =>
+    rebuildWorktree({ worktreePath, branch: 'worktree-wt', baseRef: 'main' }, reach(world))
 
   beforeEach(() => {
     world = makeWorld()
@@ -1455,7 +1448,7 @@ describe.each([
     }
   )
 
-  it('leaves a folder that has a .git in it, and the files in it, alone', async () => {
+  it('takes a folder that turns out to hold a whole worktree as it is, and changes nothing in it', async () => {
     execFileSync('git', [
       '-C',
       world.repo,
@@ -1466,11 +1459,10 @@ describe.each([
       'worktree-wt',
       worktreePath
     ])
-    const unsaved = path.join(worktreePath, 'unsaved.txt')
-    fs.writeFileSync(unsaved, 'work nobody committed\n')
+    fs.writeFileSync(path.join(worktreePath, 'unsaved.txt'), 'work nobody committed\n')
+    const before = filesIn(worktreePath)
 
-    expect(await rebuild()).toBe(false)
-    expect(fs.existsSync(path.join(worktreePath, '.git'))).toBe(true)
-    expect(fs.readFileSync(unsaved, 'utf8')).toBe('work nobody committed\n')
+    expect(await rebuild()).toBe(true)
+    expect(filesIn(worktreePath)).toEqual(before)
   })
 })
