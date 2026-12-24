@@ -38,6 +38,7 @@ export class ProjectSettingsAsks implements ProjectSettingsQuestions {
   }
 
   ask(tabId: string, workspace: string, agent: BackendId, question: ProjectSettingsQuestion): void {
+    if (this.agreedTo(workspace, agent, question.settings) !== 'not answered') return
     const { key, name } = this.d.projectOf(workspace)
     const answers = this.answersOf(key, agent)
     const settings = question.settings.filter((setting) => answers[hashOf(setting)] !== true)

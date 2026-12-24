@@ -80,3 +80,6 @@
   display: block;
   color: var(--fg-faint);
 }
+.modal:focus {
+  outline: none;
+}

@@ -18,6 +18,9 @@ export function startAgainWithTheAnswer(ask: InstructionAskView, agreed: boolean
   const busy = session?.sessionId
     ? closeTabIntent(tab, sessions).kind === 'confirm' || !!session.background?.length
     : !!tab?.launch?.firstPrompt
-  if (tab && tab.id === activeTabId && !tab.jobId && !busy) restartActiveSession(true)
-  else showToast((agreed ? usesThemFromItsNextStart : goesByYourOwnFromItsNextStart)(ask.agent))
+  const fromItsNextStart = (agreed ? usesThemFromItsNextStart : goesByYourOwnFromItsNextStart)(
+    ask.agent
+  )
+  if (tab && tab.id === activeTabId && !tab.jobId && !busy) restartActiveSession(fromItsNextStart)
+  else showToast(fromItsNextStart)
 }

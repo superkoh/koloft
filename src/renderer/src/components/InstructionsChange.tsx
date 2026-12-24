@@ -114,6 +114,7 @@ function ProjectSettingsDialog({
       yes={USE_THEM}
       shown={shown}
       place={place}
+      keysTypedForTheTerminalPressNothing
       answer={answer}
       close={close}
     >
@@ -145,6 +146,7 @@ function YesOrNoDialog({
   yes,
   shown,
   place,
+  keysTypedForTheTerminalPressNothing = false,
   answer,
   close = () => answer(false),
   children
@@ -154,18 +156,25 @@ function YesOrNoDialog({
   yes: string
   shown: boolean
   place: '' | 'in-session'
+  keysTypedForTheTerminalPressNothing?: boolean
   answer(agreed: boolean): void
   close?(): void
   children: ReactNode
 }): JSX.Element {
+  const box = useRef<HTMLDivElement>(null)
   const keep = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
-    if (shown && keep.current) return focusOnceNoDialogIsOpen(keep.current)
+    const takesTheKeys = keysTypedForTheTerminalPressNothing ? box.current : keep.current
+    if (!shown || !takesTheKeys) return undefined
+    if (place === 'in-session') return focusOnceNoDialogIsOpen(takesTheKeys)
+    takesTheKeys.focus()
     return undefined
-  }, [shown])
+  }, [shown, place, keysTypedForTheTerminalPressNothing])
   return (
     <div className={`modal-backdrop ${place}`}>
       <div
+        ref={box}
+        tabIndex={-1}
         className="modal secret-modal"
         role="dialog"
         aria-label={title}

@@ -116,9 +116,14 @@ const DEVELOPER_INSTRUCTIONS = 'developer_instructions='
 export function withTheProjectHeldBack(
   named: unknown,
   configOverrides: readonly string[],
+  outsideTheProject: Record<string, unknown>,
   heldBack: string
 ): string {
   const line = configOverrides.find((l) => l.startsWith(DEVELOPER_INSTRUCTIONS))
-  const own = named ?? (line && JSON.parse(line.slice(DEVELOPER_INSTRUCTIONS.length)))
+  const own =
+    named ??
+    (line
+      ? JSON.parse(line.slice(DEVELOPER_INSTRUCTIONS.length))
+      : outsideTheProject.developer_instructions)
   return [own, heldBack].filter(Boolean).join('\n\n')
 }

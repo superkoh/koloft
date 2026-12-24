@@ -182,6 +182,7 @@ export interface CodexTabSpec {
   ownerWords?: string
   sentWords?: string
   standing?: StandingInstructions
+  foldersHeld?: string[]
   agentTools: boolean
   docsSkill: boolean
   loginPath: string
@@ -421,7 +422,7 @@ ${trustLines(s.trust, s.hookTrust)}if [ "$2" = ${START_AGAIN} ]; then
 else
   rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.serverKey}${SHELL_WROTE_SUFFIX}"
 ${s.sentWords ? sentWordsLines(s.tabId, s.sentWords) : ''}fi
-${ownerWords}${s.standing ? standingLines(s.tabId, s.standing) : ''}${loginPathToo}
+${s.foldersHeld ? `printf '%s\\n' ${s.foldersHeld.map(shq).join(' ')} > "$S.held"\n` : ''}${ownerWords}${s.standing ? standingLines(s.tabId, s.standing) : ''}${loginPathToo}
 stopped_for_good() { [ -e "${serversDir(s.instance)}/${STOPPED_FOR_GOOD_PREFIX}${s.serverKey}" ]; }
 stopped_for_good && exit 6
 trap '' HUP
@@ -558,11 +559,13 @@ export function sweepCodexServersCmd(instance: string): string {
   )
 }
 
-// ADR-0039 CODEX§47 PLATFORM§100
+export const HELD_FOLDER = 'held='
+
+// ADR-0039 ADR-0068 CODEX§47 PLATFORM§100
 export function serverOfThreadCmd(instance: string, threadId: string): string {
   assertSafeNames(instance)
   return remoteAnswerCommand(
-    `D="${serversDir(instance)}"\nfor t in "$D"/*.thread; do [ -f "$t" ] || continue; k="$(basename "$t" .thread)"; grep -qxF "$1" "$t" && [ -S "$D/$k.sock" ] && ${KEPT_BY_ITS_KEEPER} && { echo "$k"; p="$(cat "$D/$k.pid" 2>/dev/null)"; ${ITS_OWN_SERVER} || exit 0; { [ -r "/proc/$p/environ" ] && tr '\\0' '\\n' < "/proc/$p/environ" || ps -E -ww -o command= -p "$p" 2>/dev/null | tr ' ' '\\n'; } | grep -E '^(${TAB_ID_ENV}|${TAB_PASS_ENV})='; exit 0; }; done\nexit 0`,
+    `D="${serversDir(instance)}"\nfor t in "$D"/*.thread; do [ -f "$t" ] || continue; k="$(basename "$t" .thread)"; grep -qxF "$1" "$t" && [ -S "$D/$k.sock" ] && ${KEPT_BY_ITS_KEEPER} && { echo "$k"; sed 's/^/${HELD_FOLDER}/' "$D/$k.held" 2>/dev/null; p="$(cat "$D/$k.pid" 2>/dev/null)"; ${ITS_OWN_SERVER} || exit 0; { [ -r "/proc/$p/environ" ] && tr '\\0' '\\n' < "/proc/$p/environ" || ps -E -ww -o command= -p "$p" 2>/dev/null | tr ' ' '\\n'; } | grep -E '^(${TAB_ID_ENV}|${TAB_PASS_ENV})='; exit 0; }; done\nexit 0`,
     [threadId]
   )
 }

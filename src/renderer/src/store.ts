@@ -226,7 +226,7 @@ interface AppState {
 
   activateTab: (id: string) => void
   revealTab: (id: string) => void
-  restartActiveSession: (evenWithNothingSaid?: boolean) => void
+  restartActiveSession: (saidIfItMustWait?: string) => void
 
   setSessions: (s: SessionInfo[]) => void
   setLeftovers: (l: Record<string, LeftoverProcess[]>) => void
@@ -1005,7 +1005,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
   revealTab: (id) => set({ revealRow: { tabId: id } }),
 
-  restartActiveSession: (evenWithNothingSaid = false) => {
+  restartActiveSession: (saidIfItMustWait) => {
     const { tabs, activeTabId, sessions } = get()
     const tab = tabs.find((t) => t.id === activeTabId)
     if (!tab) return
@@ -1087,7 +1087,9 @@ export const useStore = create<AppState>((set, get) => ({
       }
       if (!hasTranscript || !backend) {
         restarting.delete(oldId)
-        if ((tab.ended || evenWithNothingSaid) && tab.launch) return relaunch(tab.launch)
+        if (tab.ended && tab.launch) return relaunch(tab.launch)
+        if (saidIfItMustWait && tab.launch)
+          return tab.launch.firstPrompt ? get().showToast(saidIfItMustWait) : relaunch(tab.launch)
         sayNoConversation(live)
         return
       }
@@ -1141,7 +1143,7 @@ export const useStore = create<AppState>((set, get) => ({
         .finally(() => restarting.delete(oldId))
     }
     if (sessionId) return void begin(sessionId, sess?.treeRoot ?? tab.cwd, liveAgent)
-    if ((tab.ended || evenWithNothingSaid) && tab.launch) return relaunch(tab.launch)
+    if ((tab.ended || saidIfItMustWait) && tab.launch) return relaunch(tab.launch)
     restarting.add(oldId)
     void window.api.sessions
       .list()

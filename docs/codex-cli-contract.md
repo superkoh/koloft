@@ -2683,7 +2683,8 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     does the same on the command line. In the `config` of one `thread/start`, `thread/resume` or
     `thread/fork` only the nested object does; the dotted key there changes nothing.
   - A home folder that is trusted, also one that is a git repository itself, brings a held project
-    below it back on neither 0.161.0 nor 0.180.0 (same day, one run each).
+    below it back on neither 0.161.0 nor 0.180.0 (same day, one run each). Nor does a trusted
+    main repository bring back a held git worktree that lives elsewhere.
   - A held project shows in `config/read` with its settings and a `disabledReason`. One the
     person marked untrusted in their own file says "is marked as untrusted"; one never answered
     for says something else.

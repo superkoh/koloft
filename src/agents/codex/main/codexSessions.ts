@@ -59,6 +59,7 @@ import {
 import {
   codexLaunchLine,
   codexTabScript,
+  HELD_FOLDER,
   CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   HAS_CODEX_HOME_CMD,
   machineAppServerCmd,
@@ -1082,14 +1083,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     machine: string,
     threadId: string,
     tabId: string
-  ): Promise<string> {
+  ): Promise<{ serverKey: string; heldAtItsStart?: string[] }> {
     await this.sweptOnce(machine)
     const stopped = await this.stopWhatIsStillToStop(machine)
     const r = await this.machine(machine).run(
       serverOfThreadCmd(this.machineDeps().instance, threadId)
     )
     const [key = '', ...env] = r.code === 0 ? r.stdout.toString('utf8').trim().split('\n') : []
-    if (!key) return tabId
+    if (!key) return { serverKey: tabId }
     assertSafeNames(key)
     if (stopped && this.stillToStop(machine).includes(key))
       throw new Error(
@@ -1100,7 +1101,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         )
       )
     if ([...this.runs.values()].some((r) => r.machine === machine && r.serverKey === key))
-      return tabId
+      return { serverKey: tabId }
     const value = (name: string): string | undefined =>
       env.find((l) => l.startsWith(`${name}=`))?.slice(name.length + 1)
     const earlier = value(TAB_ID_ENV)
@@ -1114,7 +1115,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     )
       letSpeakFor(earlier, pass, tabId)
     markAttached(tabId, true)
-    return key
+    const held = env.filter((l) => l.startsWith(HELD_FOLDER))
+    return { serverKey: key, heldAtItsStart: held.map((l) => l.slice(HELD_FOLDER.length)) }
   }
 
   // ADR-0062
@@ -1557,6 +1559,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       agreed,
       neverTrusted
     }
+    const answered = settings.length > 0 && agreed !== 'not answered'
+    const codexTrustsItAlready = async (): Promise<boolean> =>
+      projectLayers(layers, thePersonsOwn).length > 0
+        ? !neverTrusted.length
+        : trustedNow.includes(realCwd) ||
+          (machine
+            ? this.trustsFolder(cwd)
+            : codexTrustsFolder(codexConfigFile(this.envFor(home, this.processEnv)), cwd))
     const cannotTell = !!unread && !!read.mayHoldSettings
     const folders = foldersToHold([bareCwd, realCwd], thePersonsHome)
     const heldUntilItStartsAgain =
@@ -1568,7 +1578,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       held: {
         folders,
         newThreadsRunWith: limitsWithoutTheProject(account, project, {
-          trusted: agreed !== 'not answered' || !neverTrusted.length,
+          trusted: answered || (await codexTrustsItAlready()),
           codexReadsTheAccount: !machine
         })
       }
@@ -1618,7 +1628,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           this.deps.error(couldNotTellThatItIsHeldBack(errorText(error)))
         )
       if (!here.held) return params
-      this.askAboutTheProject(tab, here)
+      if (this.runs.get(tab.tabId) === tab && !tab.stopping) this.askAboutTheProject(tab, here)
       const { folders } = here.held
       const { project, withoutTheProject } = here
       const overrides = tab.serverOptions?.configOverrides ?? []
@@ -1628,6 +1638,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           developerInstructions: withTheProjectHeldBack(
             params.developerInstructions,
             overrides,
+            withoutTheProject,
             heldBack
           )
         }),
@@ -2254,10 +2265,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const browser = endpoint && config ? this.browserOverrides(config) : []
     const stillWaiting =
       opts.resumeSessionId && this.koloftsWordsStillWaiting(opts.resumeSessionId, home)
-    const serverKey =
+    const { serverKey, heldAtItsStart } =
       machine && opts.resumeSessionId
         ? await this.serverStillRunning(machine, this.nativeId(opts.resumeSessionId), tabId)
-        : tabId
+        : { serverKey: tabId, heldAtItsStart: undefined }
     const sentWords = serverKey === tabId && stillWaiting ? await stillWaiting : undefined
     this.assertStarting()
     let bound: CodexRun | undefined
@@ -2360,7 +2371,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         configOverrides: serverConfig,
         ...(!machine && { skillRoots })
       }
-      const foldersHeldAtStart = (serverKey === tabId && held?.folders) || []
+      const foldersHeldAtStart = heldAtItsStart ?? held?.folders ?? []
       const beforeAThreadOpens = this.beforeAThreadOpens(() => bound)
       transport = await this.transportOf(observer, () => bound, {
         ...serverOptions,
@@ -2422,6 +2433,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 ownerWords: opts.ownerWords,
                 sentWords,
                 standing,
+                foldersHeld: held?.folders,
                 agentTools: !!agent,
                 docsSkill: this.deps.docsWritingOn(),
                 loginPath,
@@ -2478,7 +2490,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         serverOptions,
         foldersHeldAtStart,
         projectOfItsThread: here,
-        lookedJustBeforeItsStart: { cwd, at: Date.now() },
+        lookedJustBeforeItsStart: heldAtItsStart ? undefined : { cwd, at: Date.now() },
         thePersonLetsApprove: whoThePersonLetsApprove(accountOnAMachine, project),
         startsWhatWaited: sentWords !== undefined,
         releaseTools: openShim?.release ?? ((): void => {})

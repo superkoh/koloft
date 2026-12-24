@@ -46,25 +46,27 @@ export async function readRulesFiles(ask: Ask, configLayers: unknown): Promise<R
   const ofEachLayer = await Promise.all(
     projectLayers(configLayers).map(async ({ codexFolder }) => {
       const folder = `${codexFolder}/rules`
-      const listed = await ask('fs/readDirectory', { path: folder }).catch((error: unknown) => {
-        if (error instanceof CodexRefused && NOT_THERE.test(error.message)) return undefined
-        throw error
-      })
-      const { entries } = record(listed)
-      const names = (Array.isArray(entries) ? entries : [])
-        .map((entry) => String(record(entry).fileName))
-        .filter((name) => name.endsWith('.rules'))
-        .sort()
-      return Promise.all(
-        names.map(async (name) => {
-          const { dataBase64 } = record(await ask('fs/readFile', { path: `${folder}/${name}` }))
-          return {
-            codexFolder,
-            name,
-            text: Buffer.from(String(dataBase64 ?? ''), 'base64').toString('utf8')
-          }
-        })
-      )
+      const unreadable = (name: string, error: unknown): RulesFile[] => {
+        if (!(error instanceof CodexRefused)) throw error
+        return [{ codexFolder, name, text: `Koloft could not read this: ${error.message}` }]
+      }
+      const readRules = async (name: string): Promise<RulesFile[]> => {
+        const { dataBase64 } = record(await ask('fs/readFile', { path: `${folder}/${name}` }))
+        const text = Buffer.from(String(dataBase64 ?? ''), 'base64').toString('utf8')
+        return [{ codexFolder, name, text }]
+      }
+      try {
+        const { entries } = record(await ask('fs/readDirectory', { path: folder }))
+        const names = (Array.isArray(entries) ? entries : [])
+          .map((entry) => String(record(entry).fileName))
+          .filter((name) => name.endsWith('.rules'))
+          .sort()
+        const files = names.map((name) => readRules(name).catch((e) => unreadable(name, e)))
+        return (await Promise.all(files)).flat()
+      } catch (error) {
+        const none = error instanceof CodexRefused && NOT_THERE.test(error.message)
+        return none ? [] : unreadable('', error)
+      }
     })
   )
   return ofEachLayer.flat()
