@@ -41,7 +41,9 @@ import {
   type CodexEvent,
   type CodexThread
 } from './codexObservation'
+import { linesOfKoloftsOwnWords } from './codexMessages'
 import {
+  CodexRefused,
   CodexRpc,
   codexEnvironment,
   createCodexTransport,
@@ -209,7 +211,9 @@ const A_RESUME_WAITS_FOR_THE_NEWEST_MODEL_MS = 5000
 // CODEX§14
 const CODEX_OWN_PROVIDER = 'openai'
 
-const QUEUE_ANSWER_INSIDE_THE_KOLOFT_WAIT_MS = AGENT_SHIM_WAITS_MS / 2
+// CODEX§17
+const A_TURN_RUNS_FIRST = /active or pending turn/
+const QUEUE_ANSWERS_INSIDE_THE_KOLOFT_WAIT_MS = AGENT_SHIM_WAITS_MS / 2
 const TERMINATE_ANSWER_MS = 10_000
 const MESSAGE_SHOWN_IN_A_NOTICE_CHARS = 120
 
@@ -463,6 +467,7 @@ interface CodexRun extends StoredRun {
   shim?: OpenShim
   agentTools?: boolean
   serverOptions?: ServerOptions
+  startsWhatWaited?: boolean
 }
 
 interface CodexTabFacts {
@@ -684,6 +689,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         event.change
       )
       this.listenToItsThread(bound, event.thread.id)
+      // CODEX§17
+      if (bound.startsWhatWaited)
+        bound.transport
+          .request('thread/queue/start', { threadId: event.thread.id })
+          .catch(() => undefined)
+      bound.startsWhatWaited = false
       if (machine && bound.serverKey)
         void this.machine(machine)
           .run(
@@ -1291,6 +1302,22 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => undefined)
   }
 
+  // ADR-0028 CODEX§17
+  private koloftsWordsStillWaiting(key: string, home: string): Promise<string | undefined> {
+    const read = (): Promise<string> =>
+      this.withRpcFor(key, home, async (rpc) => {
+        let lines = ''
+        const threadId = this.nativeId(key)
+        for await (const queued of everyPage(rpc, 'thread/queue/list', { threadId }))
+          lines += linesOfKoloftsOwnWords(queued)
+        return lines
+      })
+    // CODEX§28
+    return read()
+      .catch(read)
+      .catch(() => undefined)
+  }
+
   private async configAt(home: string, cwd: string): Promise<Record<string, unknown> | undefined> {
     const readConfig = (): Promise<unknown> =>
       this.withRpc(home, (rpc) => rpc.request('config/read', { cwd }))
@@ -1746,10 +1773,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       ? await this.machineConfigAt(machine, barePath(cwd))
       : await this.configAt(home, cwd)
     const browser = endpoint && config ? this.browserOverrides(config) : []
+    const stillWaiting =
+      opts.resumeSessionId && this.koloftsWordsStillWaiting(opts.resumeSessionId, home)
     const serverKey =
       machine && opts.resumeSessionId
         ? await this.serverStillRunning(machine, this.nativeId(opts.resumeSessionId), tabId)
         : tabId
+    const sentWords = serverKey === tabId && stillWaiting ? await stillWaiting : undefined
     this.assertStarting()
     let bound: CodexRun | undefined
     const observe = this.observing(() => bound, machine)
@@ -1774,6 +1804,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (said && opts.ownerWords) seedHandedOverOwnerWords(said, opts.ownerWords)
     if (!machine && standing && this.deps.hookRegDir)
       writeStandingFiles(this.deps.hookRegDir, tabId, standing)
+    // ADR-0028
+    if (!machine && sentWords && this.deps.hookRegDir)
+      fs.writeFileSync(sentWordsFile(this.deps.hookRegDir, tabId), sentWords)
     const shellWrote = this.shellWroteFile(serverKey, machine)
     if (shellWrote) fs.rmSync(shellWrote, { force: true })
     const observer = this.observerOf(observe, shellWrote, machine, () => bound)
@@ -1895,6 +1928,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 config: serverConfig,
                 hookTrust: hookTrust.map((h) => ({ key: h.key, hash: h.currentHash })),
                 ownerWords: opts.ownerWords,
+                sentWords,
                 standing,
                 agentTools: !!agent,
                 docsSkill: this.deps.docsWritingOn(),
@@ -1949,6 +1983,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         shim: openShim?.shim,
         agentTools: !!agent,
         serverOptions,
+        startsWhatWaited: sentWords !== undefined,
         releaseTools: openShim?.release ?? ((): void => {})
       }
       bound = run
@@ -2135,7 +2170,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           `Codex stopped twice in the middle of a message Koloft gave it, so Koloft did not send it a third time: "${cut.text.slice(0, MESSAGE_SHOWN_IN_A_NOTICE_CHARS)}"`
         )
       else
-        this.queueInto(run.tabId, cut.text, `koloft-${randomUUID()}`, true).catch((error) =>
+        this.queueInto(run.tabId, cut.text, `${cut.clientId}-again`, true).catch((error) =>
           this.deps.error(String(error))
         )
     }
@@ -2155,17 +2190,33 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const run = this.runs.get(tabId)
     const threadId = run?.info?.nativeSessionId
     if (!run || !threadId) throw new Error('that Codex session has not started yet.')
+    const until = Date.now() + QUEUE_ANSWERS_INSIDE_THE_KOLOFT_WAIT_MS
+    const ask = async (method: string, params = {}): Promise<Record<string, unknown>> =>
+      record(
+        await run.transport.request(
+          method,
+          { threadId, ...params },
+          Math.max(until - Date.now(), 0)
+        )
+      )
     run.observer.queuedMessage(clientId, text, sentAgain)
     try {
-      await run.transport.request(
-        'thread/queue/add',
-        {
-          threadId,
-          clientUserMessageId: clientId,
-          input: [{ type: 'text', text, text_elements: [] }]
-        },
-        QUEUE_ANSWER_INSIDE_THE_KOLOFT_WAIT_MS
+      const { queuedSubmission } = await ask('thread/queue/add', {
+        clientUserMessageId: clientId,
+        input: [{ type: 'text', text, text_elements: [] }]
+      })
+      const refusal: unknown = await ask('thread/queue/start').then(
+        () => undefined,
+        (error) => error
       )
+      if (!(refusal instanceof CodexRefused) || A_TURN_RUNS_FIRST.test(refusal.message)) return
+      const neverRuns = await ask('thread/queue/delete', {
+        queuedSubmissionId: record(queuedSubmission).id
+      }).then(
+        ({ deleted }) => deleted === true,
+        (error) => error instanceof CodexRefused
+      )
+      if (neverRuns) throw refusal
     } catch (error) {
       run.observer.queueRefused(clientId)
       throw error
