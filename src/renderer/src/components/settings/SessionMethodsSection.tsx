@@ -21,6 +21,7 @@ function statusLine(found: Detected[number] | undefined): string {
   if (!found) return 'Checking…'
   if (!found.available) return found.reason || 'Not installed'
   if (!found.version) return 'Found'
+  if (found.isKoloftsCopy) return `${found.version} · Koloft’s own copy`
   return found.verified === false
     ? `${found.version} · newer than tested`
     : `${found.version} · found`

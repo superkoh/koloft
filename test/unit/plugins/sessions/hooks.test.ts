@@ -446,7 +446,7 @@ esac
       ])
     })
 
-    it('a SendMessage that reached another running session, named bare, with its [ref] or by the from address it replies to, reports which session it went to, even when that session has a second live entry; one to a name two sessions share, to no session, or that failed reports nothing, and a "to" outside what was sent is never read', () => {
+    it('a SendMessage that reached another running session, named bare, with its [ref] or by the from address it replies to, reports which session it went to, the sender’s own socket and when, even when that session has a second live entry; one to a name two sessions share, to a session gone since or with no "to" in what was sent is reported too, with no session it went to; one that failed reports nothing', () => {
       register(process.pid, TARGET, 'test-runner')
       const second = spawn('sleep', ['30'])
       register(second.pid!, TARGET, 'test-runner')
@@ -469,8 +469,9 @@ esac
             tool_input: input,
             tool_response: { success, message: `"tests" → ${to}`, to: 'test-runner' }
           },
-          { HOME: home }
+          { HOME: home, CLAUDE_CODE_MESSAGING_SOCKET: socketOf(process.ppid) }
         )
+      const before = Math.floor(Date.now() / 1000)
       sent('test-runner')
       sent('test-runner [3fa9c1]')
       sent(`uds:${socketOf(process.pid)}`)
@@ -482,15 +483,23 @@ esac
       sent('', true, { summary: 'tests', message: 'Run' })
       twin.kill()
       second.kill()
-      expect(readStatusLog('tabS')).toEqual(
-        Array(4).fill({
+      const after = Math.floor(Date.now() / 1000)
+      const reports = readStatusLog('tabS')
+      expect(reports).toEqual(
+        [TARGET, TARGET, TARGET, TARGET, '', '', '', ''].map((toSession) => ({
           tabId: 'tabS',
           event: 'sent',
           sessionId: SENDER,
           tmux: '',
-          toSession: TARGET
-        })
+          toSession,
+          fromSocket: socketOf(process.ppid),
+          at: expect.any(Number)
+        }))
       )
+      for (const { at } of reports) {
+        expect(at).toBeGreaterThanOrEqual(before)
+        expect(at).toBeLessThanOrEqual(after)
+      }
     })
   })
 
