@@ -9,7 +9,7 @@ import { EventEmitter } from 'events'
 import type { Duplex } from 'stream'
 import { aboveItsTools } from '../agentLift'
 import { pidAlive } from '../leftovers'
-import { descendants, sharedProcessTable } from '../processTable'
+import { descendants, processTableNow, sharedProcessTable, type ProcessRow } from '../processTable'
 import { inFolder } from './inFolder'
 import { removeItsFiles } from './itsFiles'
 import {
@@ -28,6 +28,7 @@ import {
   told,
   type FromHost,
   type HeldTerminal,
+  type Listening,
   type TerminalEnd,
   type TerminalToOpen,
   type ToHost
@@ -46,6 +47,7 @@ export interface Terminal {
   resume(): void
   hangUp(): void
   noteIs(note: string): void
+  listenFor(listening: Listening): void
   browserControlPort(): number | undefined
 }
 
@@ -149,6 +151,10 @@ export class HostedTerminal implements Terminal {
 
   noteIs(note: string): void {
     this.tell({ note })
+  }
+
+  listenFor(listening: Listening): void {
+    this.tell({ listen: listening })
   }
 
   opened(pid: number): void {
@@ -371,8 +377,8 @@ export class TerminalHost implements Terminals {
   }
 
   // PLATFORM§41
-  endAllAndWait(): void {
-    const { pids } = this
+  endAllAndWait({ andThoseNotBackYet = false } = {}): void {
+    const pids = [...this.pids, ...(andThoseNotBackYet ? this.notBackYet() : [])]
     this.own = undefined
     for (const link of this.links) {
       link.host.isToldToEnd = true
@@ -390,6 +396,17 @@ export class TerminalHost implements Terminals {
         stdio: 'ignore'
       })
     this.nothingWasStoppedByMacos()
+  }
+
+  private notBackYet(): number[] {
+    if (!this.settling) return []
+    const { folder } = this.settling
+    const back = this.pids
+    const left = this.leftIn(folder).filter(
+      (pid) => !back.includes(pid) && pidAlive(pid) && !heldByAnotherLiveKoloft(folder, pid)
+    )
+    const running = left.length ? processTableNow() : null
+    return left.filter((pid) => isTheHostOf(folder, running?.byPid.get(pid)))
   }
 
   private startOwn(): HostLink {
@@ -476,10 +493,13 @@ function heldByAnotherLiveKoloft(folder: string, hostPid: number): boolean {
   }
 }
 
+const isTheHostOf = (folder: string, program: ProcessRow | undefined): boolean =>
+  !!program?.command.endsWith(` ${folder}`)
+
 async function endTheHostAndItsTerminals(folder: string, pid: number): Promise<boolean> {
   const running = await sharedProcessTable.fresh()
   if (!running) return false
-  if (!running.byPid.get(pid)?.command.endsWith(` ${folder}`)) return true
+  if (!isTheHostOf(folder, running.byPid.get(pid))) return true
   const itsPrograms = descendants(running, pid).filter((program) => program !== pid)
   const kill = (program: number): void => {
     try {

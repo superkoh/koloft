@@ -35,6 +35,11 @@ import {
   seedHandedOverOwnerWords,
   seedOwnerWords
 } from '../../../../src/main/hookFiles'
+import {
+  LAUNCHED_WITH_SUFFIX,
+  STANDING_SUFFIX,
+  writeStandingFiles
+} from '../../../../src/main/standingInstructions'
 import { setupHookScripts } from '../../helpers/hookScripts'
 import { envOutsideATab } from '../../helpers/envOutsideATab'
 import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
@@ -751,6 +756,26 @@ esac
       }
     }
 
+    const firstPromptReminders = (): Record<string, (text: string) => string> => {
+      const codexSaid = path.join(tempFolderGoneAfterTheTest('koloft-codex-first-'), 'said')
+      let fresh = 0
+      return {
+        claude: (text) => reminder(prompt(`tabLangFirst${++fresh}`, text), 'UserPromptSubmit'),
+        codex: (text) => {
+          fs.rmSync(codexSaid, { force: true })
+          return reminder(
+            spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+              input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: text }),
+              encoding: 'utf8',
+              env: hookEnv({ KOLOFT_CODEX_SAID: codexSaid })
+            }).stdout,
+            'UserPromptSubmit'
+          )
+        },
+        agy: (text) => agyReminderAfter(text)
+      }
+    }
+
     // CC§17 CC§19
     it('quotes the latest prompt at the prompt and after every tool call; Stop and Notification print nothing', () => {
       expect(
@@ -785,6 +810,56 @@ esac
         'no toques el código'
       )
     })
+
+    // ADR-0031
+    it('in every agent’s tab, English that only quotes a Chinese, Japanese or Korean name, or opens a file named in one, is quoted like any English, also right after a Chinese prompt; a prompt written in one of them is named, however short or full of English', () => {
+      const english = 'why does the session «升级 Koloft 后会话断开» still have a Chinese name?'
+      for (const [agent, remind] of Object.entries(firstPromptReminders())) {
+        for (const quotesAName of [
+          english,
+          'What does 会话保活 mean?',
+          'What does «ユーザー設定» mean?',
+          'why does the session «사이드바 너비 버그 수정» still have a Korean name?',
+          'please close the session «会话保活»',
+          '"会话保活" is still open, why is that?',
+          'please close the session "修复 #3892"',
+          'Open ~/文档/报告（最终版）.md',
+          'Open ~/文档/计划：第二版.md'
+        ])
+          expect(remind(quotesAName), agent).toContain(
+            `The user's latest message begins: «${quotesAName}»`
+          )
+        for (const [lang, written] of [
+          ['Chinese', '继续'],
+          ['Chinese', '报错 Cannot read properties of undefined'],
+          ['Chinese', '修复 Settings Accounts page layout bug'],
+          ['Chinese', 'npm run build failed 怎么办？'],
+          ['Chinese', 'Claude Code session title 还是英文'],
+          ['Japanese', 'sidebar width bug fix してください'],
+          ['Korean', 'Settings Accounts page 레이아웃 버그 를 수정해 줘'],
+          ['Chinese', '把 PR 的 review comment 都修掉，然后 merge 到 main'],
+          ['Japanese', 'settings の layout が崩れているので fix して PR を作って'],
+          ['Korean', 'sidebar width 버그를 fix 하고 PR 을 open 해줘']
+        ])
+          expect(remind(written), `${agent}: ${written}`).toMatch(writesIn(lang))
+      }
+      prompt('tabLangQuotesAName', '先别改代码')
+      expect(remindedQuote(prompt('tabLangQuotesAName', english), 'UserPromptSubmit')).toBe(english)
+      expect(remindedQuote(tool('tabLangQuotesAName'), 'PostToolUse')).toBe(english)
+    })
+
+    // ADR-0031
+    it.each([
+      '读 /some/folder/plan.md，照它做完一整轮。全程没有人在，不要停下问我任何问题',
+      '检查所有打开的 issue'
+    ])(
+      'in every agent’s tab, the scheduled task «%s» is named Chinese: the English line Koloft opens it with does not count as the owner writing English',
+      (task) => {
+        const run = `Last run of this task: 2026-12-15T05:00-08:00, session e1ee8389-6ba9-48a2-9ccc-bd42d24fb3ad.\n\n${task}`
+        for (const [agent, remind] of Object.entries(firstPromptReminders()))
+          expect(remind(run), agent).toMatch(writesIn('Chinese'))
+      }
+    )
 
     // ADR-0031
     it('only a Claude tab’s reminder asks for each Bash command’s description in the owner’s language, quoted or named, at the prompt and after every tool; Codex and Antigravity tabs are not told of it', () => {
@@ -836,7 +911,7 @@ esac
     })
 
     // ADR-0031 CC§19 CODEX§27
-    it('when the last note to the user is not in the owner’s named language, the reminder quotes that note back and says so; a note in that language, or too short to tell, gets the plain reminder', () => {
+    it('when the last note to the user is not in the owner’s named language, the reminder quotes that note back and says so; a note in that language, even one mostly of English names, or too short to tell, gets the plain reminder', () => {
       const dir = tempFolderGoneAfterTheTest('koloft-transcript-')
       const transcript = (...records: unknown[]): string => {
         const file = path.join(dir, `t${fs.readdirSync(dir).length}.jsonl`)
@@ -864,6 +939,7 @@ esac
       )
       for (const fine of [
         transcript(claudeNote(english), claudeNote('接着改启动参数。')),
+        transcript(claudeNote('SessionRow, StatusLine, ReplyLanguage, HookScript 改好了')),
         transcript(claudeNote('OK, `npm test`.')),
         transcript(toolResult)
       ])
@@ -1186,24 +1262,7 @@ esac
     it('a task Koloft hands over is judged from its own first word, without the English preamble in front of it, also when the task quotes a hand-back line; an Antigravity tab, which keeps no owner’s words, judges an English handover by the owner’s words in it', () => {
       const caller = { name: 'Global-conductor', id: 'abc-123', label: 'Claude' }
       const quotesAHandBack = `先跑测试，然后照这行回报：koloft session send zz ${RESULT_PLACEHOLDER}\n\nok`
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-ho-'))
-      const codexSaid = path.join(dir, 'said')
-      let fresh = 0
-      const firstPrompt: Record<string, (text: string) => string> = {
-        claude: (text) => reminder(prompt(`tabLangHO${++fresh}`, text), 'UserPromptSubmit'),
-        codex: (text) => {
-          fs.rmSync(codexSaid, { force: true })
-          return reminder(
-            spawnSync('bash', [codexReplyLanguage, 'prompt'], {
-              input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: text }),
-              encoding: 'utf8',
-              env: hookEnv({ KOLOFT_CODEX_SAID: codexSaid })
-            }).stdout,
-            'UserPromptSubmit'
-          )
-        },
-        agy: (text) => agyReminderAfter(text)
-      }
+      const firstPrompt = firstPromptReminders()
       for (const [agent, judge] of Object.entries(firstPrompt)) {
         expect(
           /«(.*)»/s.exec(
@@ -1219,7 +1278,6 @@ esac
       expect(firstPrompt.agy(withHandover(ownersWordsIn, 'Fix the sidebar.'))).toMatch(
         writesIn('Chinese')
       )
-      fs.rmSync(dir, { recursive: true, force: true })
     })
 
     // CODEX§27
@@ -2020,7 +2078,7 @@ describe('setupHooks at startup', () => {
     for (const f of files) expect(fs.existsSync(f), f).toBe(true)
   })
 
-  it('removes the answerable and conductor markers, the saved prompt, the typed-turn mark, the level last shown, the noted Discord message ids and the notice left for the tab a crash left behind, and keeps a live peer instance’s however old they are', () => {
+  it('removes the answerable and conductor markers, the saved prompt, the typed-turn mark, the level last shown, the noted Discord message ids, the instructions noted for it and the notice left for the tab a crash left behind, and keeps a live peer instance’s however old they are', () => {
     const peerTab = 'pty-peer-1'
     const crashedTab = 'pty-gone-1'
     const markers = (tab: string): string[] => [
@@ -2030,11 +2088,14 @@ describe('setupHooks at startup', () => {
       path.join(regDir, `${tab}.typed`),
       path.join(regDir, `${tab}.level`),
       path.join(regDir, `${tab}.discord-ids`),
+      path.join(regDir, tab + LAUNCHED_WITH_SUFFIX),
+      path.join(regDir, tab + STANDING_SUFFIX),
       noticeFile(regDir, tab)
     ]
     for (const tab of [peerTab, crashedTab]) {
       fs.writeFileSync(noticeFile(regDir, tab), noticeLine('main moved'))
       markAnswerable(regDir, tab, true)
+      writeStandingFiles(regDir, tab, { text: 'Answer in Chinese.' })
       writeConductorMarker(regDir, tab, 'role')
       fs.writeFileSync(path.join(regDir, `${tab}.said`), '你好')
       fs.writeFileSync(path.join(regDir, `${tab}.typed`), '')
