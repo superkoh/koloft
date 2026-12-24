@@ -199,6 +199,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   private places = new Map<string, Place>()
   private probed?: { at: number; reply: BackendAvailability }
   private probing?: Promise<BackendAvailability>
+  private probingForATab = false
   private probedBefore = false
   private programProbed?: Promise<string | undefined>
   protected binary?: string
@@ -380,7 +381,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const { binary, probed } = this
     const programChanged = !!binary && (await programFileAt(binary)) !== (await this.programProbed)
     if (programChanged) this.forgetAvailability()
-    const joinsALookThatWasNotForATab = !!this.probing
+    const joinsALookThatWasNotForATab = !!this.probing && !this.probingForATab
     const isFine = ({ available, version }: BackendAvailability): boolean =>
       available && !(version && this.cli.takenBack(version))
     const force = !!probed && !isFine(probed.reply)
@@ -410,13 +411,14 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       return reply
     })
     this.probing = look
+    this.probingForATab = !!opts.forATab
     return look
   }
 
   // ADR-0066
-  private async updateBehind(): Promise<void> {
+  private async updateBehind(forATab: boolean): Promise<void> {
     const due = (): boolean =>
-      this.cli.runsAnotherThanWanted(this.binaryVersion) && this.cli.updateIsDue()
+      this.cli.runsAnotherThanWanted(this.binaryVersion) && this.cli.updateIsDue(forATab)
     if (!due()) return
     const look = (): Promise<CliRuntime | undefined> => this.cli.find().catch(() => undefined)
     let there = await look()
@@ -433,15 +435,16 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   // ADR-0067
   async followTheTestedVersions(listChanged: boolean, isTurnedOn: boolean): Promise<void> {
     if (listChanged) this.forgetAvailability()
-    else await this.probing
+    const { version } = await this.availability()
     if (this.shuttingDown) return
-    if (this.binaryVersion) await this.cli.noteUsed(this.binaryVersion)
+    if (version) await this.cli.noteUsed(version)
     const isUsedInKoloft = this.runs.size > 0 || this.store.listMembers().length > 0
-    if (isTurnedOn && isUsedInKoloft) await this.updateBehind()
-    await this.cli.removeCopiesNobodyUses()
+    if (isTurnedOn && isUsedInKoloft) await this.updateBehind(false)
+    if (version) await this.cli.removeCopiesNobodyUses()
   }
 
   forgetAvailability(): void {
+    if (this.probing) this.probedBefore = false
     this.probed = undefined
     this.probing = undefined
     forgetAgentsInLoginShell()
@@ -1001,7 +1004,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const version = this.binaryVersion
     const notice = this.noticeAbout(version)
     if (version) void this.cli.noteUsed(version)
-    void this.updateBehind()
+    void this.updateBehind(true)
     const starting = { tabId: '', account: this.launchAccount(prepared) }
     if (starting.account && opts.modelOnAccounts)
       opts = {

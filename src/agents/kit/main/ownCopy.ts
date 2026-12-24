@@ -25,7 +25,7 @@ export interface AgentCli {
   readonly howToUpdate: string
   readonly updatingNow: string
   find(): Promise<CliRuntime>
-  updateIsDue(): boolean
+  updateIsDue(forATab: boolean): boolean
   update(runtime: CliRuntime): Promise<boolean>
   runsAnotherThanWanted(version: string | undefined): boolean
   isNewerThanTested(version: string): boolean
@@ -43,7 +43,8 @@ export async function runtimeToStartOn(
   let runtime = await cli.find()
   const tooOld = isNewer(minVersion, runtime.version)
   if (!tooOld && !cli.takenBack(runtime.version)) return runtime
-  const updating = (tooOld ? mayUpdate.whenTooOld : mayUpdate.whenTakenBack) && cli.updateIsDue()
+  const updating =
+    (tooOld ? mayUpdate.whenTooOld : mayUpdate.whenTakenBack) && cli.updateIsDue(true)
   if (updating) {
     const why = tooOld
       ? `is older than ${minVersion}, the oldest this Koloft supports`
@@ -147,11 +148,14 @@ const UNTESTED = 2
 const GOOD = 3
 
 const testInstaller = (): string | undefined => process.env.KOLOFT_TEST_TOOL_INSTALLER
+const isATestWithItsOwnInstaller = (): boolean =>
+  process.env.KOLOFT_TEST_BACKGROUND === '1' && !!testInstaller()
 
 // ADR-0066 ADR-0067
 export class OwnCopy implements AgentCli {
   private downloading = new Map<string, Promise<boolean>>()
   private lastTry?: { version: string; at: number }
+  private notSignedByTheMaker = new Set<string>()
 
   constructor(private facts: OwnCopyFacts) {}
 
@@ -184,17 +188,14 @@ export class OwnCopy implements AgentCli {
   async find(options: { env?: NodeJS.ProcessEnv; shell?: string } = {}): Promise<CliRuntime> {
     const { wanted } = this
     const spec = { ...this.facts.spec, testedLine: minorLineOf(wanted) }
-    const version = await this.versionToRun()
-    if (!version) return resolveCliRuntime(spec, options)
-    void this.noteUsed(version)
-    return resolveCliRuntime(spec, {
-      ...options,
-      ownCopy: {
-        binary: this.program(version),
-        theirsGoesFirst: (theirs) => this.goesBeforeOurCopy(theirs, version),
-        argsThatOnlyReadTheSettings: this.facts.argsThatOnlyReadTheSettings
-      }
-    })
+    const ownCopiesBestFirst = (await this.versionsReadyBestFirst()).map((version) => ({
+      binary: this.program(version),
+      theirsGoesFirst: (theirs: string) => this.goesBeforeOurCopy(theirs, version),
+      argsThatOnlyReadTheSettings: this.facts.argsThatOnlyReadTheSettings
+    }))
+    const runtime = await resolveCliRuntime(spec, { ...options, ownCopiesBestFirst })
+    if (runtime.isKoloftsCopy) void this.noteUsed(runtime.version)
+    return runtime
   }
 
   private goesBeforeOurCopy(theirs: string, ours: string): boolean {
@@ -227,15 +228,15 @@ export class OwnCopy implements AgentCli {
   private async isReadyToRun(version: string): Promise<boolean> {
     const program = this.program(version)
     if (!executable(program)) return false
-    return !!testInstaller() || signedBy(this.facts.makersTeam, program)
+    return isATestWithItsOwnInstaller() || signedBy(this.facts.makersTeam, program)
   }
 
-  private async versionToRun(): Promise<string | undefined> {
+  private async versionsReadyBestFirst(): Promise<string[]> {
     const bestFirst = this.versionsOnDisk().sort(
       (a, b) => this.fitness(b) - this.fitness(a) || cmpVersion(b, a)
     )
-    for (const version of bestFirst) if (await this.isReadyToRun(version)) return version
-    return undefined
+    const ready = await Promise.all(bestFirst.map((version) => this.isReadyToRun(version)))
+    return bestFirst.filter((_, i) => ready[i])
   }
 
   noteUsed(version: string): Promise<void> {
@@ -270,13 +271,12 @@ export class OwnCopy implements AgentCli {
     return this.facts.versionsNow().takenBack(version)
   }
 
-  updateIsDue(): boolean {
-    if (!this.runsAnotherThanWanted(undefined) || this.takenBack(this.wanted)) return false
-    return (
-      this.downloading.has(this.wanted) ||
-      this.lastTry?.version !== this.wanted ||
-      Date.now() - this.lastTry.at >= DOWNLOAD_AGAIN_AFTER_MS
-    )
+  updateIsDue(forATab: boolean): boolean {
+    const { wanted } = this
+    if (!this.runsAnotherThanWanted(undefined)) return false
+    if (this.takenBack(wanted) || this.notSignedByTheMaker.has(wanted)) return false
+    if (this.downloading.has(wanted) || this.lastTry?.version !== wanted) return true
+    return forATab && Date.now() - this.lastTry.at >= DOWNLOAD_AGAIN_AFTER_MS
   }
 
   update({ env }: CliRuntime): Promise<boolean> {
@@ -313,6 +313,7 @@ export class OwnCopy implements AgentCli {
       console.error(
         `[koloft] ${spec.name} ${version} is not signed by its maker, so it does not run`
       )
+      this.notSignedByTheMaker.add(version)
       await this.removeUnlessInUse(folder)
       return false
     }

@@ -6049,6 +6049,14 @@ folder. Linux: Debian 12 arm64 in Docker.
   and one on 0.180.0, both app-servers killed at once: `bin/codex` was missing while npm ran,
   and in 1 of 2 rounds one tab never got its server back. With one install and server start at
   a time (ADR-0066) both came back in 6 of 6 rounds, each on its own version.
+- **`npm install -g` can break a working Codex and still exit 0.** 0.178.0 → 0.180.0 through a
+  stand-in registry (macOS, 2026-12-24, one run each): the platform package (`codex-darwin-arm64`)
+  answering 503, or with one changed byte, gave exit 0 and a `codex` that only throws; the old
+  one was gone. For the changed byte stderr said "seems to be corrupted"; for the 503 it said
+  nothing. The same byte in the small package gave exit 1 with `EINTEGRITY`, and 0.178.0 stayed.
+- **The screen works with an older app-server.** A 0.180.0 screen (`--remote`) on an app-server of
+  0.178.0 and of 0.161.0 did two turns and one shell command, the same as on one of 0.180.0
+  (2026-12-24, one run each, a stand-in Responses server, no account).
 - **`codex app-server daemon`** (0.179.0) runs from its own `packages/app-server-daemon`: an
   exact install beside it, and `codex update`, left the same process running.
 

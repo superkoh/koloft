@@ -37,6 +37,7 @@ export interface VersionsBuiltIn {
 
 export interface VersionsNow {
   wanted: string
+  allTakenBack: readonly string[]
   takenBack(version: string): boolean
 }
 
@@ -112,7 +113,7 @@ export class TestedVersions {
         .filter((version) => !takenBack.includes(version))
         .sort(cmpVersion)
         .at(-1) ?? builtIn.tested
-    return { wanted, takenBack: (version) => takenBack.includes(version) }
+    return { wanted, allTakenBack: takenBack, takenBack: (version) => takenBack.includes(version) }
   }
 
   afterEachRead(listener: (listChanged: boolean) => void): void {

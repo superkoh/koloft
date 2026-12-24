@@ -21,7 +21,13 @@ A changed list is acted on at once only for an agent that is turned on and that 
 has sessions of in Koloft, so nobody downloads an agent they do not use. When only a
 version in `bad` is there, a new tab waits for a good one, up to the same 5 minutes as for
 one below the minimum, and then opens on what is there. When `bad` leaves no good version
-at all, nothing is downloaded.
+at all, nothing is downloaded. A download that failed is tried again only by a new tab or
+for another version, never by the hourly read, so a version that cannot be had does not
+cost the person its size every hour. On a machine over SSH, where the wanted version may
+not be in the npm registry it uses yet, a session runs the Codex already there when that is
+not below the minimum (CODEX§22). So the new one is installed beside it and takes its place
+only once it runs: npm can break the old one and still report success. A wrong checksum
+starts nothing.
 The script that publishes the list lives outside this repo. It reads `TESTED_CODEX_VERSION`,
 `MIN_CODEX_VERSION` and the public key from the source of each release, so their names, their
 file and the key as one unbroken text must stay.

@@ -2030,6 +2030,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
               '-c',
               this.machineLaunchLine(machine, tabId, aboveItsTools([binary, ...argv]), {
                 version,
+                knownBadVersions: codexVersionsNow(this.deps.testedVersions).allTakenBack,
                 cwd: barePath(cwd),
                 trust: trustedOnMachine,
                 env: processOptions.sessionEnv ?? {},
