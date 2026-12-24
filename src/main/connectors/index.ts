@@ -24,6 +24,7 @@ export {
 export {
   CONNECTORS_INBOX_SOURCE,
   ConnectorInboxBridge,
+  expiredAccountCard,
   connectorExpiredCardKey,
   type ConnectorInboxBridgeDeps,
   type ConnectorInboxHandle,

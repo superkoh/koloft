@@ -341,14 +341,38 @@ test.describe('Git accounts on a remote machine (Docker SSH lab)', () => {
     }
   })
 
-  test('RGA-02: a Gitea browser sign-in for the machine runs on the Mac into a private folder that is moved whole to the machine and then deleted; the machine’s own sign-in tool answers git there', async ({
+  test('RGA-02: signing in again to an account on the machine and finishing as someone else is refused and leaves nothing on either side; adding that someone else works: a Gitea browser sign-in for the machine runs on the Mac into a private folder that is moved whole to the machine and then deleted; the machine’s own sign-in tool answers git there', async ({
     env
   }) => {
     const forge = await startFakeForge('gitea')
     forge.addUser(REMOTE_GITEA_TOKEN, { login: 'dan' })
     env.launchEnv.KOLOFT_TEST_GCM = FAKE_GCM
     env.launchEnv.KOLOFT_FAKE_GCM_HOME = env.home
-    seedSettings(env, { gitAutoFetch: false })
+    seedSettings(env, {
+      gitAutoFetch: false,
+      gitMachines: {
+        'kt-key': {
+          accounts: [
+            {
+              platform: 'gitea',
+              url: forge.url,
+              login: 'erin',
+              gcmNamespace: 'koloft-dev-git-e2e-erin',
+              default: true,
+              status: 'expired',
+              addedAt: 1
+            }
+          ],
+          picks: [],
+          dismissed: []
+        }
+      }
+    })
+    const approveAsDan = (): void =>
+      fs.writeFileSync(
+        path.join(env.home, 'approve-gcm-login'),
+        JSON.stringify({ username: 'OAUTH_USER', password: REMOTE_GITEA_TOKEN })
+      )
     const port = new URL(forge.url).port
     let forward: ChildProcess | null = null
     try {
@@ -379,6 +403,26 @@ test.describe('Git accounts on a remote machine (Docker SSH lab)', () => {
         expect((await addWorkspace(page, remoteKeyFor('kt-key', 'kuser'))).code).toBe('added')
 
         await onMachineInSettings(page, 'kt-key')
+        const signInFolders = path.join(env.userData, 'git-accounts', 'machine-sign-in')
+        const erin = accountRow(page, 'erin')
+        await erin.locator('.acct-relogin', { hasText: 'Sign in again' }).click()
+        await expect(page.getByText('Finish signing in in your browser.')).toBeVisible({
+          timeout: ACCOUNT_SHOWS_WITHIN_MS
+        })
+        approveAsDan()
+        await expect(page.locator('.acct-login-tail')).toHaveText(
+          'You signed in as dan. This account is erin. Nothing was changed.',
+          { timeout: ACCOUNT_SHOWS_WITHIN_MS }
+        )
+        await expect(accountRow(page, 'dan')).toHaveCount(0)
+        await expect(erin.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN')
+        await expect.poll(() => fs.readdirSync(signInFolders)).toEqual([])
+        expect(filesHolding(env.home, REMOTE_GITEA_TOKEN)).toEqual([])
+        expect(
+          runOnTarget(lab, 'kuser', `grep -rl ${REMOTE_GITEA_TOKEN} .koloft 2>/dev/null || true`)
+        ).toBe('')
+        await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+
         await page.getByRole('button', { name: 'Add account', exact: true }).click()
         await page.getByRole('button', { name: 'Gitea / Forgejo / Codeberg' }).click()
         await page.getByPlaceholder('Server URL (e.g. https://codeberg.org)').fill(forge.url)
@@ -386,15 +430,11 @@ test.describe('Git accounts on a remote machine (Docker SSH lab)', () => {
         await expect(page.getByText('Finish signing in in your browser.')).toBeVisible({
           timeout: ACCOUNT_SHOWS_WITHIN_MS
         })
-        const signInFolders = path.join(env.userData, 'git-accounts', 'machine-sign-in')
         expect(fs.readdirSync(signInFolders)).toHaveLength(1)
         expect(
           fs.statSync(path.join(signInFolders, fs.readdirSync(signInFolders)[0])).mode & 0o777
         ).toBe(0o700)
-        fs.writeFileSync(
-          path.join(env.home, 'approve-gcm-login'),
-          JSON.stringify({ username: 'OAUTH_USER', password: REMOTE_GITEA_TOKEN })
-        )
+        approveAsDan()
         await expect(accountRow(page, 'dan')).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
         expect(fs.readdirSync(signInFolders)).toEqual([])
         expect(filesHolding(env.home, REMOTE_GITEA_TOKEN)).toEqual([])
