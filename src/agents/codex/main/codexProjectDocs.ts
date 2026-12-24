@@ -46,7 +46,7 @@ for d in $dirs; do
   done
 done`
 
-// CODEX§27 ADR-0068
+// CODEX§27 ADR-0069
 export async function readProjectDocs(
   where: ScriptRunner,
   cwd: string,
@@ -90,7 +90,7 @@ export async function readProjectDocs(
 const THE_SETTINGS_ARE_OFF =
   "This project's own settings (its .codex folder) are off in this session, because the owner has not agreed to them in Koloft. If a tool or a command the project counts on is missing or asks first, that is why: say so to the owner, and do not work around it."
 
-// ADR-0068 CODEX§27
+// ADR-0069 CODEX§27
 export function theProjectIsHeldBack(files: ProjectDoc[]): string {
   if (!files.length) return THE_SETTINGS_ARE_OFF
   const mark = crypto

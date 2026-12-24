@@ -396,7 +396,7 @@ describe('an agent asks to change the Instructions, and the owner answers on a D
   })
 })
 
-// ADR-0068
+// ADR-0069
 describe('a project’s own settings, asked about on a Discord card', () => {
   const PROJECT: ProjectSettingsAsk = {
     tabId: 'tab-1',

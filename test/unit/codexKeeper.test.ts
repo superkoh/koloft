@@ -557,7 +557,7 @@ describe('what the first connect of a new Koloft run does with the Codex servers
     return key ? [key, ...env.sort()] : []
   }
 
-  // ADR-0039 ADR-0068 CODEX§47 PLATFORM§100
+  // ADR-0039 ADR-0069 CODEX§47 PLATFORM§100
   it('a resume finds the server that still holds its thread, with the tab id and pass that server started with and nothing else of its environment, and the folders it was started without the settings of, only while that server listens and its own keeper lives; of a process on that pid that is not that server, it reads no tab id or pass', async () => {
     const lab = aLab(onTestFinished, expect)
     const { home, D } = aMachineHome(lab)

@@ -27,6 +27,7 @@ export interface SessionsBridge {
     onRelocated(cb: (e: { tabId: string; dir: string; backendId: BackendId }) => void): () => void
     noteActivity(tabId: string): void
     list(): Promise<SessionInfo[]>
+    staysOpenInATab(sessionId: string): Promise<boolean>
     resumePlan(sessionId: string): Promise<ResumePlan>
     resume(req: SessionResumeRequest): Promise<SessionResumeResult>
     archive(id: string): Promise<boolean>
@@ -82,6 +83,7 @@ export const bridge = (ipc: PreloadIpc): SessionsBridge => ({
     onRelocated: (cb) => ipc.listen(CHANNELS.relocated, cb),
     noteActivity: (tabId) => ipc.send(CHANNELS.activity, tabId),
     list: () => ipc.invoke(CHANNELS.list),
+    staysOpenInATab: (id) => ipc.invoke(CHANNELS.staysOpenInATab, id),
     resumePlan: (id) => ipc.invoke(CHANNELS.resumePlan, id),
     resume: (req) => ipc.invoke(CHANNELS.resume, req),
     archive: (id) => ipc.invoke(CHANNELS.archive, id),

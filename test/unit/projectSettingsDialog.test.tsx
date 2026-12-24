@@ -40,7 +40,7 @@ const cross = (): void => void fireEvent.click(screen.getByLabelText('Close'))
 const escapeWhereTheKeysAre = (): void =>
   void fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
 
-// ADR-0068
+// ADR-0069
 describe('the question about a project’s own settings', () => {
   function overATerminalBeingTypedIn(): ReturnType<typeof vi.fn> {
     const answered = vi.fn()

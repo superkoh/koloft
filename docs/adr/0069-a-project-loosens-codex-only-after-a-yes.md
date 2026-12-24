@@ -1,4 +1,4 @@
-# 0068 A project's settings that let Codex do more wait for the owner's yes
+# 0069 A project's settings that let Codex do more wait for the owner's yes
 
 **Constraint**: Codex loads a project's `.codex` folder whole or not at all, by whether the
 folder is trusted (CODEX§11). One switch turns on its rules files, the programs of its MCP

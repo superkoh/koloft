@@ -561,7 +561,7 @@ export function sweepCodexServersCmd(instance: string): string {
 
 export const HELD_FOLDER = 'held='
 
-// ADR-0039 ADR-0068 CODEX§47 PLATFORM§100
+// ADR-0039 ADR-0069 CODEX§47 PLATFORM§100
 export function serverOfThreadCmd(instance: string, threadId: string): string {
   assertSafeNames(instance)
   return remoteAnswerCommand(

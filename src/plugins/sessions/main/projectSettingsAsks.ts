@@ -24,7 +24,7 @@ const hashOf = ({ kind, from, text }: ProjectSetting): string =>
     .update(JSON.stringify([kind, from, text]))
     .digest('hex')
 
-// ADR-0068
+// ADR-0069
 export class ProjectSettingsAsks implements ProjectSettingsQuestions {
   private askedFromTheMenu = new Map<string, (agreed: boolean) => void>()
 

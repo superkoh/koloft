@@ -1106,7 +1106,9 @@ export const useStore = create<AppState>((set, get) => ({
       const title = sess?.title ?? tab.title
       set((s) => ({
         tabs: s.tabs.map((x) =>
-          x.id === oldId ? { ...x, title, ...(live ? { respawning: true as const } : {}) } : x
+          x.id === oldId
+            ? { ...x, title, sessionId: resumeId, ...(live ? { respawning: true as const } : {}) }
+            : x
         )
       }))
       window.api.terminal.kill(oldId, true)

@@ -1524,7 +1524,7 @@ describe('restartActiveSession: resume anchor', () => {
   })
 })
 
-// ADR-0068
+// ADR-0069
 describe('after the owner answered the question about a project’s own settings', () => {
   const NEXT_START = expect.stringMatching(/next time this session starts/)
   const LAUNCH = { kind: 'codex' as const, cwd: '/w' }

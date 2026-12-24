@@ -295,7 +295,7 @@ export function permissionsWithNonePicked(
   }
 }
 
-// ADR-0065 ADR-0068 CODEX§11
+// ADR-0065 ADR-0069 CODEX§11
 export function limitsWithoutTheProject(
   account: Record<string, unknown>,
   project: ProjectSettings,

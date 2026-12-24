@@ -13,14 +13,13 @@ export {
   ConnectorAccountChecks,
   type ConnectorAccountChecksDeps
 } from './connectorAccountChecks'
-export {
-  ConnectorCommandRouter,
-  type ConfirmExternalWrite,
-  type ConnectorCommandRouterDeps,
-  type ExternalWriteDecision,
-  type ExternalWriteOutcome,
-  type ExternalWriteRequest
-} from './connectorCommandRouter'
+export { ConnectorCommandRouter, type ConnectorCommandRouterDeps } from './connectorCommandRouter'
+export type {
+  ConfirmExternalWrite,
+  ExternalWriteDecision,
+  ExternalWriteOutcome,
+  ExternalWriteRequest
+} from '@core/connector'
 export {
   CONNECTORS_INBOX_SOURCE,
   ConnectorInboxBridge,

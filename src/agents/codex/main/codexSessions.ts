@@ -1513,7 +1513,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return { realCwd: realCwd || cwd, mayHoldSettings: projectFolder !== '', ...read }
   }
 
-  // CODEX§11 CODEX§16 CODEX§17 CODEX§38 ADR-0068
+  // CODEX§11 CODEX§16 CODEX§17 CODEX§38 ADR-0069
   private async projectHere(
     { cwd, workspace, home, bypassing }: ProjectPlace,
     version: string,
@@ -1585,7 +1585,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     }
   }
 
-  // ADR-0068
+  // ADR-0069
   private async toldThatItIsHeldBack(
     machine: string | undefined,
     { realCwd, withoutTheProject, project }: ProjectHere
@@ -1613,7 +1613,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     }
   }
 
-  // ADR-0068
+  // ADR-0069
   private beforeAThreadOpens(run: () => CodexRun | undefined): BeforeAThreadOpens {
     return async (method, params) => {
       const tab = run()
@@ -1686,13 +1686,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (held && unread) this.deps.error(couldNotReadTheProject(unread))
   }
 
-  // ADR-0063 ADR-0068
+  // ADR-0063 ADR-0069
   toldBesidesTheWorkspace(tabId: string): string[] {
     const heldBack = this.runs.get(tabId)?.heldBack
     return heldBack ? [heldBack] : []
   }
 
-  // ADR-0063 ADR-0068
+  // ADR-0063 ADR-0069
   private async tellThroughItsHooks(
     run: CodexRun,
     method: string,
@@ -1718,7 +1718,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     }
   }
 
-  // ADR-0068
+  // ADR-0069
   private askAboutTheProject(
     run: CodexRun,
     { workspace, agreed, settings, neverTrusted }: ProjectHere
@@ -1748,7 +1748,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (!run.stopping && !run.explicitStop) this.askAboutTheProject(run, here)
   }
 
-  // ADR-0068 CODEX§11
+  // ADR-0069 CODEX§11
   private async settleLimitsAfterTheAnswer(
     run: CodexRun,
     { thread, change, limits }: Omit<ThreadOpened, 'type'>
@@ -2496,7 +2496,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         releaseTools: openShim?.release ?? ((): void => {})
       }
       bound = run
-      if (held) this.askAboutTheProject(run, here)
+      if (held)
+        setImmediate(() => this.runs.get(tabId) === run && this.askAboutTheProject(run, here))
       return run
     } catch (error) {
       await transport?.stop()

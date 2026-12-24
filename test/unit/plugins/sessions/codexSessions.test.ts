@@ -5114,7 +5114,7 @@ describe('who approves in a Codex conversation opened again', () => {
   })
 })
 
-// ADR-0068 CODEX§11 CODEX§27
+// ADR-0069 CODEX§11 CODEX§27
 describe('a Codex tab in a project whose own .codex folder lets Codex do more', () => {
   const FULL_ACCESS = { sandbox_mode: 'danger-full-access', approval_policy: 'never' }
   const AS_THE_SCREEN_ASKS = { approvalPolicy: null, sandbox: null, cwd: null }
@@ -5547,7 +5547,7 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
     }
   })
 
-  // ADR-0068
+  // ADR-0069
   it('the question about a project’s own settings that was open when Koloft quit is asked again by the next Koloft in the tab that ran on, which still runs without them; one answered meanwhile is not', async () => {
     const asked = vi.fn()
     let answer: AgreedTo = 'not answered'
@@ -6368,7 +6368,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     expect(stopsOf(launched.id)).toBe(0)
   })
 
-  // ADR-0068
+  // ADR-0069
   describe('in a project there whose own .codex folder lets Codex do more', () => {
     let real: string
     let answer: AgreedTo

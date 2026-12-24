@@ -122,33 +122,46 @@ afterEach(async () => {
 
 describe('a Codex session that another session starts on a machine', () => {
   // ADR-0031
-  it('gets the owner’s-words files a Codex session on this Mac gets, so its reply-language hook there answers the handed-over English task as one here does, whatever characters the words hold', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-said-'))
-    const ownerWords = '帮我看看 "侧栏" 为什么\n变宽了 \'« » \\ 😀'
-    const seed = path.join(dir, 'seed.sh')
-    fs.writeFileSync(
-      seed,
-      `S=${JSON.stringify(path.join(dir, 'machine'))}\n${ownerWordsLines(ownerWords)}`
-    )
-    expect(spawnSync('/bin/sh', [seed]).status).toBe(0)
-    seedHandedOverOwnerWords(path.join(dir, 'mac.said'), ownerWords)
-    const script = path.join(dir, 'reply-language.bash')
-    fs.writeFileSync(script, CODEX_REPLY_LANGUAGE_SCRIPT)
-    const hook = (said: string, event: string, payload: unknown): string =>
-      spawnSync('bash', [script, event], {
-        input: JSON.stringify(payload),
-        encoding: 'utf8',
-        env: { ...envOutsideATab(), KOLOFT_CODEX_SAID: path.join(dir, said) }
-      }).stdout
-    const answers = (said: string): string[] => [
-      hook(said, 'prompt', { prompt: 'Fix the sidebar width.' }),
-      hook(said, 'tool', {})
-    ]
-    const mac = answers('mac.said')
-    expect(mac[0]).toContain('Chinese')
-    expect(answers('machine.said')).toEqual(mac)
-    fs.rmSync(dir, { recursive: true, force: true })
-  })
+  it.each([
+    {
+      language: 'Chinese',
+      ownerWords: '帮我看看 "侧栏" 为什么\n变宽了 \'« » \\ 😀',
+      told: 'The user writes Chinese.'
+    },
+    {
+      language: 'English',
+      ownerWords: 'why is the "sidebar"\nwider \'« » \\ 😀',
+      told: 'The user wrote to the session that started you, not to you: '
+    }
+  ])(
+    'gets the owner’s-words files a Codex session on this Mac gets, so its reply-language hook there answers the handed-over English task as one here does, whatever characters the $language words hold',
+    ({ ownerWords, told }) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-said-'))
+      const seed = path.join(dir, 'seed.sh')
+      fs.writeFileSync(
+        seed,
+        `S=${JSON.stringify(path.join(dir, 'machine'))}\n${ownerWordsLines(ownerWords)}`
+      )
+      expect(spawnSync('/bin/sh', [seed]).status).toBe(0)
+      seedHandedOverOwnerWords(path.join(dir, 'mac.said'), ownerWords)
+      const script = path.join(dir, 'reply-language.bash')
+      fs.writeFileSync(script, CODEX_REPLY_LANGUAGE_SCRIPT)
+      const hook = (said: string, event: string, payload: unknown): string =>
+        spawnSync('bash', [script, event], {
+          input: JSON.stringify(payload),
+          encoding: 'utf8',
+          env: { ...envOutsideATab(), KOLOFT_CODEX_SAID: path.join(dir, said) }
+        }).stdout
+      const answers = (said: string): string[] => [
+        hook(said, 'prompt', { prompt: 'Fix the sidebar width.' }),
+        hook(said, 'tool', {})
+      ]
+      const mac = answers('mac.said')
+      for (const answer of mac) expect(answer).toContain(told)
+      expect(answers('machine.said')).toEqual(mac)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  )
 })
 
 describe('the tab script of a Codex session on a machine', () => {
@@ -2068,7 +2081,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     )
   }, 15_000)
 
-  // ADR-0068 CODEX§11
+  // ADR-0069 CODEX§11
   it.each([
     { comesBackTo: 'the same server', looks: 0 },
     { comesBackTo: 'a server started again', looks: 1 }

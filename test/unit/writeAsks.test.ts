@@ -174,6 +174,16 @@ describe('WriteAsks state machine', () => {
     expect(endedEvents).toEqual([{ id, end: { how: 'sent', at: 'computer' } }])
   })
 
+  it('an ask with nothing for Koloft to run ends as left to the session once allowed', async () => {
+    const { asks, views, endedEvents } = setupAsks()
+    const pending = asks.confirm(makeRequest())
+    const id = views()[0].id
+    asks.answer(id, true, 'phone')
+    expect((await pending).decision).toBe('approved')
+    expect(views()).toEqual([])
+    expect(endedEvents).toEqual([{ id, end: { how: 'left-to-the-session', at: 'phone' } }])
+  })
+
   it('declines without executing and returns declined decision', async () => {
     const { asks, views, answered, endedEvents } = setupAsks()
     const execute = vi.fn(async () => ({ ok: true, text: 'should not run' }))

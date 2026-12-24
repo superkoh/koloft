@@ -94,7 +94,7 @@ export class InstructionAsks {
     return ANSWER_TO_THE_AGENT[end.how]
   }
 
-  // ADR-0068
+  // ADR-0069
   askAboutAProject(ask: ProjectSettingsAsk, answered: (agreed: boolean) => void): void {
     const id = this.open(ask, (given) => {
       if (given.how === 'not-changed') return answered(false)

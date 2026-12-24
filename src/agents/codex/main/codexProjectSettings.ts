@@ -241,7 +241,7 @@ function settingsOfALayer(
 
 const THE_PROJECTS_FOLDER = '<project>'
 
-// CODEX§11 ADR-0068
+// CODEX§11 ADR-0069
 export function settingsThatLetCodexDoMore(
   configLayers: unknown,
   rules: RulesFile[],
@@ -301,11 +301,11 @@ export const couldNotTellThatItIsHeldBack = (why: string): string =>
 export const couldNotSetTheLimits = (why: string): string =>
   `This Codex conversation may still have the limits its project asked for, not your own. Type /permissions in it to set them. ${why}`
 
-// CODEX§11 ADR-0068
+// CODEX§11 ADR-0069
 export const heldInARequest = (folders: string[]): Record<string, unknown> =>
   Object.fromEntries(folders.map((dir) => [dir, { trust_level: UNTRUSTED }]))
 
-// CODEX§11 ADR-0068
+// CODEX§11 ADR-0069
 export const heldOverride = (folders: string[]): string =>
   `projects=${tomlValue(heldInARequest(folders))}`
 
@@ -319,7 +319,7 @@ export const writableFoldersNamedIn = (configOverrides: readonly string[]): stri
 
 const NAMES_A_SERVER = /^mcp_servers\.([\w-]+)\./
 
-// CODEX§11 ADR-0068
+// CODEX§11 ADR-0069
 export function serversThatOnlyTheProjectStarts(
   configOverrides: readonly string[],
   withoutTheProject: Record<string, unknown>
@@ -392,7 +392,7 @@ export function limitsTheProjectGave(
   }
 }
 
-// CODEX§11 ADR-0068
+// CODEX§11 ADR-0069
 export function limitsOfANewThread(
   named: Record<string, unknown>,
   asked: Record<string, unknown>,

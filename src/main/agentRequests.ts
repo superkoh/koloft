@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { SessionInfo } from '@shared/types'
-import { refused, splitAtDashes, type AgentReply } from '@core/command'
+import { answered, GH_ASK_VERB, refused, splitAtDashes, type AgentReply } from '@core/command'
 import type { Commands } from '@core/commands'
 import { watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
 import { anotherLiveInstanceOwns } from './ptyManager'
@@ -142,7 +142,8 @@ export class AgentRequests {
   ): Promise<AgentReply> {
     if (!req) return refused(UNREADABLE)
     if (!tabId) return refused(UNKNOWN_TAB)
-    if (!this.deps.enabled(tabId)) return refused(AGENT_TOOLS_OFF)
+    if (!this.deps.enabled(tabId))
+      return req.argv[0] === GH_ASK_VERB ? answered('') : refused(AGENT_TOOLS_OFF)
     const session = this.deps.session(tabId)
     if (!session) return refused(UNKNOWN_TAB)
     const [verb = 'help', ...args] = asksForHelp(req.argv) ? ['help'] : req.argv

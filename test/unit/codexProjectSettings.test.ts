@@ -33,7 +33,7 @@ const rulesFile = (text: string, name = 'a.rules'): RulesFile => ({
   text
 })
 
-// CODEX§11 ADR-0068
+// CODEX§11 ADR-0069
 describe('which settings of a project the person is asked about', () => {
   it.each([
     ['a program it starts', { mcp_servers: { db: { command: 'node', args: ['db.js'] } } }],

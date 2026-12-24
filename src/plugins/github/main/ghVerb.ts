@@ -1,7 +1,17 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { answered, cutForATurn, EXIT_USAGE, refused, type AgentVerb } from '@core/command'
+import {
+  answered,
+  cutForATurn,
+  EXIT_USAGE,
+  refused,
+  type AgentCaller,
+  type AgentVerb
+} from '@core/command'
 import type { Commands } from '@core/commands'
+import { WRITE_DECLINED_REFUSAL } from '@core/connector'
+import { readGhArgs } from './ghArgs'
+import { ghAskOf, setsAValueKoloftCannotCarry, type GhAsk } from './ghAsks'
 
 export const GH_USAGE =
   "koloft: usage: koloft gh <one of gh's own commands but auth, alias, extension, config or copilot>, like: koloft gh pr view 389"
@@ -51,8 +61,18 @@ const HANDS_THE_REST_TO_ANOTHER_PROGRAM = '--'
 export const GH_PASSES_THROUGH =
   'koloft: koloft gh takes no --: gh hands what follows it to git, ssh or scp, which run with the GitHub sign-in.'
 
+export function valueGoesThroughPlainGh(kind: string): string {
+  return `koloft: koloft gh cannot take the value of a ${kind}, typed or piped. In a session of that repository's workspace, run plain gh ${kind} set instead; the owner is asked there too.`
+}
+
+export interface GhRan {
+  ok: boolean
+  out: string
+}
+
 export interface GithubVerbDeps {
-  run(args: string[], tabId: string, cwd: string): Promise<{ ok: boolean; out: string }>
+  run(args: string[], tabId: string, cwd: string): Promise<GhRan>
+  runOnceAllowed(ask: GhAsk, args: string[], caller: AgentCaller): Promise<GhRan | 'not-allowed'>
   writesInEnglishOnly(tabId: string): boolean
 }
 
@@ -74,17 +94,8 @@ const ISSUE_OR_PULL_REQUEST = new Set(['issue', 'pr'])
 // PLATFORM§32
 const CREATE = new Set(['create', 'new'])
 
-// PLATFORM§32
-function subcommandOf(args: string[]): string | undefined {
-  for (let i = 1; i < args.length; i++) {
-    if (args[i] === '--repo' || args[i] === '-R') i++
-    else if (!args[i].startsWith('-')) return args[i]
-  }
-  return undefined
-}
-
 function opensAnIssueOrPullRequest(args: string[]): boolean {
-  return ISSUE_OR_PULL_REQUEST.has(args[0]) && CREATE.has(subcommandOf(args) ?? '')
+  return ISSUE_OR_PULL_REQUEST.has(args[0]) && CREATE.has(readGhArgs(args).words[1])
 }
 
 const CHINESE_JAPANESE_OR_KOREAN =
@@ -134,7 +145,13 @@ export function githubVerb(d: GithubVerbDeps): AgentVerb {
       (await textItOpensWith(args, caller.cwd)).some((t) => CHINESE_JAPANESE_OR_KOREAN.test(t))
     )
       return refused(GH_WRITE_IT_IN_ENGLISH)
-    const { ok, out } = await d.run(args, caller.tabId, caller.cwd)
+    if (setsAValueKoloftCannotCarry(args)) return refused(valueGoesThroughPlainGh(command))
+    const ask = ghAskOf(args)
+    const ran = ask
+      ? await d.runOnceAllowed(ask, args, caller)
+      : await d.run(args, caller.tabId, caller.cwd)
+    if (ran === 'not-allowed') return refused(WRITE_DECLINED_REFUSAL)
+    const { ok, out } = ran
     if (!ok) return refused(`koloft: gh ${args.slice(0, 2).join(' ')}: ${out}`)
     return answered(cutForATurn(out, '; ask for less, e.g. --json with fewer fields'))
   }

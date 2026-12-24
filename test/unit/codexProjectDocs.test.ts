@@ -33,7 +33,7 @@ const read = async (
     (doc) => `${path.relative(base, doc.path)}: ${doc.text}${doc.cut ? ' (cut)' : ''}`
   )
 
-// CODEX§27 ADR-0068
+// CODEX§27 ADR-0069
 describe('the AGENTS.md text Koloft hands a Codex kept from its project, read by the script that runs here and on another machine', () => {
   it('is one file per folder from the project’s root down to the opened folder, the override before the plain one, nothing from above the root or below the opened folder', async () => {
     write('AGENTS.md', 'above')
@@ -117,7 +117,7 @@ describe('the AGENTS.md text Koloft hands a Codex kept from its project, read by
   })
 })
 
-// ADR-0068 CODEX§27
+// ADR-0069 CODEX§27
 describe('what a Codex kept from its project is told', () => {
   const file = { path: '/work/app/AGENTS.md', text: 'Use pnpm.', cut: false }
 

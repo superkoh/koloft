@@ -9,7 +9,7 @@ import {
 import { closeTabIntent } from './closeSession'
 import { useStore } from './store'
 
-// ADR-0068
+// ADR-0069
 export function startAgainWithTheAnswer(ask: InstructionAskView, agreed: boolean): void {
   if (!asksAboutProjectSettings(ask) || !(agreed || ask.startsAgainAfterANoToo)) return
   const { tabs, activeTabId, sessions, restartActiveSession, showToast } = useStore.getState()

@@ -2153,7 +2153,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
-  // ADR-0068
+  // ADR-0069
   test('E-RC-40: a Codex tab in a project on the machine whose own .codex folder starts a program runs without it, told the project’s AGENTS.md by Koloft, and asks over the tab; koloft session answer cannot answer that; “Use them” starts the same conversation again there with the project’s settings', async ({
     env
   }) => {
@@ -2169,7 +2169,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
-  // ADR-0068
+  // ADR-0069
   test('E-RC-41: after “Start without them” in a project the machine already trusts, the running Codex goes on and the next Codex tab there starts without its settings and asks nothing, and “Project’s settings…” in the workspace’s menu turns them on for the tabs started after it', async ({
     env
   }) => {

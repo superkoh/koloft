@@ -83,7 +83,8 @@ const MARKS = [
   STARTERS_WORDS,
   CALLERS_OWN_WORDS,
   '长长长',
-  'task-first'
+  'task-first',
+  'said-to-the-starter'
 ]
 const PICKED = ['--model', 'any', '--effort', 'low']
 const NO_RESUME_IS_PLANNED_HERE = {} as ResumeProbes

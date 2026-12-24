@@ -103,7 +103,7 @@ async function startsWithoutAndIsAsked(codex: CodexInAProject): Promise<void> {
   expect(screens()).toHaveLength(1)
 }
 
-// ADR-0068 CODEX§11
+// ADR-0069 CODEX§11
 export async function aYesStartsItAgainWithTheProjectsSettings(
   codex: CodexInAProject
 ): Promise<void> {
@@ -133,7 +133,7 @@ export async function aYesStartsItAgainWithTheProjectsSettings(
   expect(koloftHandsItTheAgentsMd(wire())).toEqual([true, false])
 }
 
-// ADR-0068 CODEX§11
+// ADR-0069 CODEX§11
 export async function aNoIsNotAskedAgainAndTheWorkspaceMenuTakesItBack(
   codex: CodexInAProject
 ): Promise<void> {

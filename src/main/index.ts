@@ -2455,11 +2455,13 @@ const githubMain: PluginStartDeps['github']['main'] = {
   accounts: {
     ready: loginEnvReady,
     picked: (root) => gitAccounts?.pickedAccount(root),
-    ghEnv: async (root) => gitAccounts?.ghEnv(root),
-    ghEnvForRepo: async (repo, pinned) => gitAccounts?.ghEnvForRepo(repo, pinned),
+    ghSignIn: async (root) => gitAccounts?.ghSignIn(root),
+    ghSignInForRepo: async (repo, pinned) => gitAccounts?.ghSignInForRepo(repo, pinned),
+    ghLoginOfFolder: async (root) => gitAccounts?.ghLoginOfFolder(root),
     machineGh: async (root, args) => (await gitAccounts?.machineGh(root, args)) ?? null
   },
   ghOnThisMac: ghRead,
+  confirmExternalWrite: (request, execute) => connectorWriteAsks!.confirm(request, execute),
   butlerSide,
   workspaceOfTab: (tabId) => sessionBackends.workspaceOfTab(tabId),
   pinnedPaths: () => workspaceMgr?.pinnedPathList() ?? []
@@ -2836,6 +2838,26 @@ function liveTabOfSession(sessionId: string | undefined): string | undefined {
     ptyMgr.list().find((h) => h.alive && !h.util && h.resumeSessionId === sessionId)?.id ??
     sessionBackends.aliveTabFor(sessionId)
   )
+}
+
+const tabStopsUnderWay = new Map<string, Promise<boolean>>()
+
+function noteTabStop(sessionId: string | undefined, stopping: Promise<boolean>): Promise<boolean> {
+  if (!sessionId) return stopping
+  const underWay = stopping.finally(() => {
+    if (tabStopsUnderWay.get(sessionId) === underWay) tabStopsUnderWay.delete(sessionId)
+  })
+  tabStopsUnderWay.set(sessionId, underWay)
+  return underWay
+}
+
+async function tabStopEnded(sessionId: string): Promise<void> {
+  await tabStopsUnderWay.get(sessionId)?.catch(() => false)
+}
+
+async function staysOpenInATab(sessionId: string): Promise<boolean> {
+  await tabStopEnded(sessionId)
+  return !!(sleepers.tabOf(sessionId) ?? liveTabOfSession(sessionId))
 }
 
 function endShellsNobodyShows(ids: string[]): void {
@@ -4637,14 +4659,20 @@ function killTabPty(tabId: string, restarting = false): Promise<boolean> {
     const tree = projectInfoFor(sleeper.cwd).treeRoot
     const resource = restarting ? undefined : sessionBackends.worktreeRecords.at(sleeper.kind, tree)
     if (!restarting) cronRunner?.onTabGone({ treeRoot: tree, sessionId: sleeper.sessionId })
-    return (
-      resource ? removeUntouchedWorktree({ id: sleeper.kind }, resource) : Promise.resolve()
-    ).then(() => true)
+    const removed = resource
+      ? removeUntouchedWorktree({ id: sleeper.kind }, resource)
+      : Promise.resolve()
+    return noteTabStop(
+      sleeper.sessionId,
+      removed.then(() => true)
+    )
   }
-  return stopTabProcess(tabId, restarting).then((stopped) => {
+  const sessionId = sessionOfTab(tabId)?.sessionId || ptyMgr.get(tabId)?.resumeSessionId
+  const stopping = stopTabProcess(tabId, restarting).then((stopped) => {
     if (stopped && !restarting) sessionCommand.tabClosed(tabId)
     return stopped
   })
+  return restarting ? stopping : noteTabStop(sessionId, stopping)
 }
 
 function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
@@ -6188,10 +6216,12 @@ const startedPlugins: PluginsStarted = startPlugins(
         listedAndNotClosing: async (id) => {
           await workspaceMgr?.firstScan
           await closingNow.get(id)?.catch(() => false)
+          await tabStopEnded(id)
         },
         installed: installedBackends,
         installTool,
         list: allSessions,
+        staysOpenInATab,
         archive: archiveSession,
         setResident: (id, on) => workspaceMgr?.setResident(id, on),
         killTab: (tabId) => killTabPty(tabId),

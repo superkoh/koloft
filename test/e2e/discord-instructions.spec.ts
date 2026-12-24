@@ -190,7 +190,7 @@ const withOneSession = (env: E2EEnv, body: Body): Promise<void> =>
     await body(page, fake, app)
   })
 
-// ADR-0068
+// ADR-0069
 test('a Codex tab in a project whose own .codex folder starts a program asks on a card while the owner is away; “Use them” there closes the question at the Mac, leaves the running Codex as it is and says the settings count from the next start, and the next start has them', async ({
   env
 }) => {

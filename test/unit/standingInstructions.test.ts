@@ -534,7 +534,7 @@ it.each(HOOKS.filter(([agent]) => agent !== 'Claude Code'))(
   }
 )
 
-// CODEX§27 ADR-0063 ADR-0068
+// CODEX§27 ADR-0063 ADR-0069
 it('when the text changes as a Codex conversation is resumed or forked, whose request cannot bring it before the next compaction, it is told once at its next turn, a fork too; when it changes as a new conversation starts, whose request brings it, that one is told nothing', () => {
   const hooks = codexHooks(world.regDir)
   const told = (conversation: string): boolean =>

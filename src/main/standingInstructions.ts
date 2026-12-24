@@ -57,10 +57,10 @@ export function writeStandingFiles(
     fs.writeFileSync(path.join(dir, tabId + suffix), content)
 }
 
-// ADR-0068
+// ADR-0069
 export const TOLD_TO_NONE_YET = '*'
 
-// ADR-0063 ADR-0068
+// ADR-0063 ADR-0069
 export function renewBothStandingFiles(
   dir: string,
   tabId: string,

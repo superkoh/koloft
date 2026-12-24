@@ -56,7 +56,7 @@ beforeEach(() => {
   })
 })
 
-// ADR-0068
+// ADR-0069
 describe('the question about a project’s own settings', () => {
   it('waits on the tab until the person answers, with no time limit, and the answer holds in every folder of the project from then on, on that machine only', () => {
     vi.useFakeTimers()

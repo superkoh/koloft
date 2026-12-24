@@ -87,7 +87,7 @@ describe('sanitizeSettingsPatch (FR-13)', () => {
     expect(sanitizeSettingsPatch(patch)).toEqual({ fontSize: 20 })
   })
 
-  // ADR-0068
+  // ADR-0069
   it('strips the owner’s answers about projects’ own settings, which only the main process writes', () => {
     const patch = {
       projectSettingsAnswers: { '/x': { codex: { h: true } } },
@@ -352,7 +352,7 @@ describe('sanitizeLoadedSettings and Koloft’s own default model of each agent 
   })
 })
 
-// ADR-0068
+// ADR-0069
 it('sanitizeLoadedSettings keeps the owner’s answers about projects’ own settings, and reads nothing but a plain yes or no in the file as one', () => {
   const load = (projectSettingsAnswers: unknown): unknown =>
     sanitizeLoadedSettings({ projectSettingsAnswers } as never).projectSettingsAnswers

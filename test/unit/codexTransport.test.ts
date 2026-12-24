@@ -734,7 +734,7 @@ describe('Codex TUI transport', () => {
     expect(errors.map((e) => e.message)).toEqual(['observer failed'])
   })
 
-  // ADR-0068
+  // ADR-0069
   it('a request that opens a conversation waits until Koloft has looked at its project and reaches Codex as Koloft changed it; what the TUI sends meanwhile, one more such request too, arrives after it in the order typed, and no other request is looked at', async () => {
     const looks: { method: string; go(): void }[] = []
     const transport = await createCodexTransport({

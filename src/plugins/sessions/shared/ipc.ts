@@ -5,6 +5,7 @@ export const CHANNELS = {
   update: 'sessions:update',
   activity: 'sessions:activity',
   list: 'sessions:list',
+  staysOpenInATab: 'sessions:staysOpenInATab',
   resumePlan: 'sessions:resumePlan',
   resume: 'sessions:resume',
   archive: 'sessions:archive',
