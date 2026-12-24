@@ -233,16 +233,16 @@
                 <td>After each run…</td>
                 <td>
                   Pick a wait, in minutes or hours. The wait starts when the last run is over (it
-                  closed itself, you closed it, it could not start, or its agent quit with an
-                  error); then the next run starts. With When done set to Close it, the wait also
-                  starts once the turn is done and all that keeps the run open is a session it
-                  started, or background work that only waits (see <a href="#when-done">below</a>).
-                  While a run is open for any other reason, nothing new starts, Run now included. A
-                  run that has let the next one go never holds the job up again, even if it starts
-                  working again later; the one limit is that at most three runs left open by work
-                  that only waits can be open at once. Saving the job or turning it on starts the
-                  wait again. It is never missed: if the wait ran out while Koloft was closed or
-                  asleep, the run starts as soon as Koloft is back.
+                  closed itself, you closed it, its tab went to sleep, it could not start, or its
+                  agent quit with an error); then the next run starts. With When done set to Close
+                  it, the wait also starts once the turn is done and all that keeps the run open is
+                  a session it started, or background work that only waits (see
+                  <a href="#when-done">below</a>). While a run is open for any other reason, nothing
+                  new starts, Run now included. A run that has let the next one go never holds the
+                  job up again, even if it starts working again later; the one limit is that at most
+                  three runs left open by work that only waits can be open at once. Saving the job
+                  or turning it on starts the wait again. It is never missed: if the wait ran out
+                  while Koloft was closed or asleep, the run starts as soon as Koloft is back.
                 </td>
               </tr>
             </tbody>
@@ -451,6 +451,16 @@
                 </td>
               </tr>
               <tr>
+                <td>Done — went to sleep</td>
+                <td>
+                  A Leave it open run finished, nobody looked at its tab for about half an hour, and
+                  the tab went to sleep like any idle tab. Its row stays in the sidebar and a click
+                  wakes it. The next run starts on time. A run that slept before its task was done,
+                  such as one that stopped to ask you something, reads just
+                  <code>Went to sleep</code>.
+                </td>
+              </tr>
+              <tr>
                 <td>Agent quit — exited (code <i>N</i>)</td>
                 <td>
                   The agent quit with an error after the run started, and nobody closed it. A run on
@@ -594,9 +604,9 @@
             <s class="struck">pile up runs</s>
             <span class="why"
               >(if the last run is still open, the next one is skipped, and an After each run… job
-              waits; a run that closed itself, or one kept open only by a session it started, is not
-              in the way, and neither are up to three runs kept open only by work that only
-              waits)</span
+              waits; a run that closed itself or went to sleep, or one kept open only by a session
+              it started, is not in the way, and neither are up to three runs kept open only by work
+              that only waits)</span
             >
           </li>
         </ul>
