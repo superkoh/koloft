@@ -31,5 +31,8 @@ export const cliThatNeedsNoUpdate = (find: AgentCli['find']): AgentCli => ({
   updateIsDue: () => false,
   update: async () => false,
   runsAnotherThanWanted: () => false,
-  isNewerThanTested: () => false
+  isNewerThanTested: () => false,
+  takenBack: () => false,
+  noteUsed: async () => {},
+  removeCopiesNobodyUses: async () => {}
 })

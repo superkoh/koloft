@@ -13,11 +13,13 @@ import { codexSearch, codexUsage } from './codexUsage'
 import { CODEX_HISTORY_STORE, CodexSessions } from './codexSessions'
 import { writeCodexReplyLanguageScript } from './codexHooks'
 import { codexBackend } from './backend'
+import { codexVersionsNow } from './codexRuntime'
+import { codexInstallCommand } from '../shared/codexMinimum'
 
 const leavesNothingToCleanUp = (): void => {}
 
 export const start: StartAgent = (koloft) => {
-  const { userData } = koloft
+  const { userData, testedVersions } = koloft
   let sessions: CodexSessions | null = null
   let replyLanguageScript = ''
   const sharedConfig = (): string => codexConfigFile(sessions?.defaultEnv)
@@ -27,10 +29,15 @@ export const start: StartAgent = (koloft) => {
     codexSessions: () => sessions
   })
   const { pickCodexHome } = accounts
+  testedVersions.afterEachRead(
+    (listChanged) => void sessions?.followTheTestedVersions(listChanged, koloft.isTurnedOn('codex'))
+  )
 
   return {
     main: {
       id: 'codex',
+      // CODEX§22
+      installCommand: () => codexInstallCommand(codexVersionsNow(testedVersions).wanted),
       oneShotTarget: async (model, onAccounts) => {
         const picked = pickCodexHome(undefined, onAccounts)
         if (!picked || !sessions || !(await sessions.availability()).available) return null
@@ -99,6 +106,7 @@ export const start: StartAgent = (koloft) => {
         browserEndpoint: k.browserEndpoint,
         openShimRoot: path.join(userData, 'codex-open'),
         userData,
+        testedVersions,
         playwrightBin: k.playwrightBin,
         startToolShim: k.startToolShim,
         fallbackBin: k.fallbackBin,

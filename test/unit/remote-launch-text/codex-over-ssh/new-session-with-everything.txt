@@ -63,7 +63,7 @@ until ln -s $$ "$turn" 2>/dev/null; do
   sleep 0.2
 done
 stop_here_if_its_server_runs "$@"
-sh "$M/ensure-codex.sh" '999.0.0' || exit $?
+KOLOFT_KNOWN_BAD_CODEX='' sh "$M/ensure-codex.sh" '999.0.0' || exit $?
 PATH="$HOME/.koloft/codex-cli/bin:$PATH"; export PATH
 H="$HOME/.koloft/codex-home"
 mkdir -p "$H" "$HOME/.koloft/cx/table-instance" && chmod 700 "$H" "$HOME/.koloft/cx/table-instance" || exit 3
@@ -404,11 +404,41 @@ if ! node_ok && [ ! -f "$no_build_runs" ] && have_a_fetcher node "$without_node"
   fi
 fi
 codex_ok && exit 0
-have npm || { say "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"; exit 4; }
+run_the_one_there_or_stop() {
+  there=$(codex --version 2>/dev/null | sed -n 's/^codex-cli //p')
+  awk -v there="$there" -v least=0.161.0 'BEGIN { split(there, t, "."); split(least, l, "."); for (i = 1; i <= 3; i++) if (t[i] + 0 != l[i] + 0) exit (t[i] + 0 < l[i] + 0) }' || {
+    say "$1"
+    [ -z "$there" ] || say "Koloft needs Codex 0.161.0 or newer, and this machine has $there"
+    exit 4
+  }
+  say "Codex $want did not install on this machine, so this session runs the Codex $there it has"
+  case " $KOLOFT_KNOWN_BAD_CODEX " in
+    *" $there "*) say "Codex $there has a known problem with Koloft, and a good version could not be installed yet. It may misbehave." ;;
+  esac
+  exit 0
+}
+have npm || run_the_one_there_or_stop "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"
 say "installing Codex $want on this machine (once per Codex version)"
-npm install -g --prefix "$HOME/.koloft/codex-cli" "@openai/codex@$want" </dev/null || { say "Codex $want did not install; see the output above"; exit 4; }
-codex_ok || { say "Codex $want did not install; see the output above"; exit 4; }
-exit 0
+new="$HOME/.koloft/codex-cli.new"
+old="$HOME/.koloft/codex-cli.old"
+rm -rf "$new" "$old"
+mkdir -p "$new"
+npm install -g --prefix "$new" "@openai/codex@$want" </dev/null 2>"$new/npm.log"
+cat "$new/npm.log" 2>/dev/null
+if [ "$("$new/bin/codex" --version 2>/dev/null)" = "codex-cli $want" ]; then
+  [ ! -e "$HOME/.koloft/codex-cli" ] || mv "$HOME/.koloft/codex-cli" "$old"
+  mv "$new" "$HOME/.koloft/codex-cli"
+  rm -rf "$old"
+  codex_ok && exit 0
+fi
+wrong_checksum=
+grep -qe EINTEGRITY -e 'seems to be corrupted' "$new/npm.log" 2>/dev/null && wrong_checksum=1
+rm -rf "$new"
+if [ -n "$wrong_checksum" ]; then
+  say "the download of Codex $want does not match its checksum, so it was deleted and nothing was started. Start the session again to download it once more"
+  exit 4
+fi
+run_the_one_there_or_stop "Codex $want did not install; see the output above"
 
 --- the next one ---
 sh -c 'echo koloft-answer-starts-here; eval "$(printf %s "$0" | base64 -d)"' <base64 of the script below>

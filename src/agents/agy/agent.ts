@@ -6,7 +6,6 @@ import {
   AGY_UPLOADS_FOLDER
 } from './shared/agyBrain'
 import { AGY_MODEL_IDS_START_WITH, agyEffortsAModelTakes } from './shared/agyEfforts'
-import { AGY_INSTALLER_URL } from './shared/agyInstaller'
 import { agyInputBoxDraft, agyRefusedTheCommandLeftInItsBox } from './shared/inputBox'
 import { agyPriceOf } from './shared/agyPrices'
 import { EMPTY_THE_BOX, ESC } from '@shared/lineEditKeys'
@@ -21,8 +20,6 @@ export const agent = {
   command: 'agy',
   // AGY§5
   signInCommand: 'agy',
-  // AGY§3
-  installCommand: `curl -fsSL ${AGY_INSTALLER_URL} | bash`,
   nodePackageFolderNames: [],
   wordsThatNameMe: {
     anyCase: ['agy', 'antigravity', 'google', 'gemini'],

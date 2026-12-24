@@ -29,6 +29,7 @@ import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims
 import { envOutsideATab } from './helpers/envOutsideATab'
 import { gitIn } from './helpers/halfMadeWorktree'
 import { ENSURE_CODEX_SH } from '../../src/agents/codex/main/codexMachine'
+import { MIN_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 import { machineTmpFrom, type MachineTmp } from '../../src/agents/claude/main/machineTmp'
 import {
   toolShellsSaid,
@@ -702,6 +703,143 @@ describe('ensure-codex.sh on a machine with no bash, no CA certificates, and not
       ).toHaveLength(start)
     }
   })
+})
+
+// ADR-0067 CODEX§22
+describe('ensure-codex.sh on a machine that has another Codex than the wanted one, or none', () => {
+  const WANTED = '9.5.3'
+  const AT_THE_MINIMUM = MIN_CODEX_VERSION
+  const BELOW_THE_MINIMUM = '0.99.0'
+  const KOLOFTS_CODEX = '.koloft/codex-cli/bin/codex'
+  const THE_MACHINES_OWN_CODEX = '.local/bin/codex'
+  const RUNS_ON_THE_ONE_THERE = /so this session runs the Codex/
+
+  const codexOf = (version: string): string => `#!/bin/sh\necho codex-cli ${version}\n`
+
+  function aMachineThatHas(there: { version: string; at?: string } | null, npm?: string): Machine {
+    const m = machine(ENSURE_CODEX_SH)
+    complete(m)
+    if (there) {
+      const program = path.join(m.home, there.at ?? KOLOFTS_CODEX)
+      fs.mkdirSync(path.dirname(program), { recursive: true })
+      fs.writeFileSync(program, codexOf(there.version), { mode: 0o755 })
+    }
+    if (npm !== undefined)
+      m.give(
+        'npm',
+        `while [ $# -gt 0 ]; do [ "$1" = --prefix ] && into="$2"; wanted="\${1##*@}"; shift; done
+puts_a_codex_that() {
+  mkdir -p "$into/bin"
+  printf '#!/bin/sh\\n%s\\n' "$1" > "$into/bin/codex"
+  chmod 755 "$into/bin/codex"
+}
+${npm}`
+      )
+    return m
+  }
+
+  const NPM_WORKS = 'puts_a_codex_that "echo codex-cli $wanted"'
+  const NPM_FAILS = 'echo "npm error 503 Service Unavailable" >&2; exit 1'
+  const NPM_LEAVES_A_BROKEN_CODEX = 'puts_a_codex_that "exit 1"; exit 0'
+
+  const versionAt = (m: Machine, at = KOLOFTS_CODEX): string =>
+    spawnSync(path.join(m.home, at), ['--version'], { encoding: 'utf8' }).stdout.trim()
+  const foldersOfCodex = (m: Machine): string[] =>
+    fs.readdirSync(path.join(m.home, '.koloft')).filter((name) => name.startsWith('codex-cli'))
+
+  it.each([
+    { there: 'an older one Koloft put there', has: { version: AT_THE_MINIMUM } },
+    {
+      there: "the machine owner's own older one",
+      has: { version: AT_THE_MINIMUM, at: THE_MACHINES_OWN_CODEX }
+    },
+    { there: 'none', has: null }
+  ])(
+    'installs the wanted one, which runs from then on, with no other copy left behind, where there is $there',
+    ({ has }) => {
+      const m = aMachineThatHas(has, NPM_WORKS)
+      const res = m.run(WANTED)
+      expect(res.status).toBe(0)
+      expect(res.stdout).not.toMatch(/did not install/)
+      expect(versionAt(m)).toBe(`codex-cli ${WANTED}`)
+      expect(foldersOfCodex(m)).toEqual(['codex-cli'])
+    }
+  )
+
+  it('leaves the one there running while npm installs the wanted one', () => {
+    const m = aMachineThatHas(
+      { version: AT_THE_MINIMUM },
+      `${NPM_WORKS}\n"$HOME/${KOLOFTS_CODEX}" --version > "$HOME/ran-meanwhile"`
+    )
+    expect(m.run(WANTED).status).toBe(0)
+    expect(fs.readFileSync(path.join(m.home, 'ran-meanwhile'), 'utf8')).toBe(
+      `codex-cli ${AT_THE_MINIMUM}\n`
+    )
+  })
+
+  const WAYS_IT_DOES_NOT_INSTALL = [
+    { why: 'npm fails', npm: NPM_FAILS, says: /did not install/ },
+    {
+      why: 'npm says it worked and leaves a Codex that does not run',
+      npm: NPM_LEAVES_A_BROKEN_CODEX,
+      says: /did not install/
+    },
+    { why: 'there is no npm', npm: undefined, says: /this machine has none: install Node\.js/ }
+  ]
+
+  it.each(WAYS_IT_DOES_NOT_INSTALL)(
+    'the session opens on the Codex there, which still runs, and one line says so, when $why',
+    ({ npm }) => {
+      const m = aMachineThatHas({ version: AT_THE_MINIMUM }, npm)
+      const res = m.run(WANTED)
+      expect(res.status).toBe(0)
+      expect(res.stdout).toContain(
+        `Codex ${WANTED} did not install on this machine, so this session runs the Codex ${AT_THE_MINIMUM} it has`
+      )
+      expect(res.stdout).not.toMatch(/known problem/)
+      expect(versionAt(m)).toBe(`codex-cli ${AT_THE_MINIMUM}`)
+      expect(foldersOfCodex(m)).toEqual(['codex-cli'])
+    }
+  )
+
+  it.each(WAYS_IT_DOES_NOT_INSTALL)(
+    'no session opens with a Codex below the oldest Koloft supports, nor with none, and the tab says why, and which version there is, when $why',
+    ({ npm, says }) => {
+      const tooOld = aMachineThatHas({ version: BELOW_THE_MINIMUM }, npm).run(WANTED)
+      expect(tooOld.status).toBe(4)
+      expect(tooOld.stdout).toMatch(says)
+      expect(tooOld.stdout).toContain(
+        `Koloft needs Codex ${MIN_CODEX_VERSION} or newer, and this machine has ${BELOW_THE_MINIMUM}`
+      )
+      const none = aMachineThatHas(null, npm).run(WANTED)
+      expect(none.status).toBe(4)
+      expect(none.stdout).toMatch(says)
+      expect(none.stdout).not.toMatch(/Koloft needs Codex/)
+      for (const { stdout } of [tooOld, none]) {
+        expect(stdout).not.toMatch(RUNS_ON_THE_ONE_THERE)
+        if (npm === NPM_FAILS) expect(stdout).toContain('503 Service Unavailable')
+      }
+    }
+  )
+
+  it.each([
+    { how: 'stops with EINTEGRITY', npm: 'echo "npm error code EINTEGRITY" >&2; exit 1' },
+    {
+      how: 'only warns that a file seems to be corrupted',
+      npm: `echo "npm warn tarball data for @openai/codex seems to be corrupted. Trying again." >&2; ${NPM_LEAVES_A_BROKEN_CODEX}`
+    }
+  ])(
+    'a download that does not match its checksum starts no session, not even on the good Codex there, which stays; what came is deleted and the tab says why, when npm $how',
+    ({ npm }) => {
+      const m = aMachineThatHas({ version: AT_THE_MINIMUM }, npm)
+      const res = m.run(WANTED)
+      expect(res.status).toBe(4)
+      expect(res.stdout).toMatch(/does not match its checksum/)
+      expect(res.stdout).not.toMatch(RUNS_ON_THE_ONE_THERE)
+      expect(foldersOfCodex(m)).toEqual(['codex-cli'])
+      expect(versionAt(m)).toBe(`codex-cli ${AT_THE_MINIMUM}`)
+    }
+  )
 })
 
 describe('the hook bell on the machine', () => {
