@@ -2232,7 +2232,9 @@ test.describe(() => {
         expect(await koloftInSession(page, tabId, 'session new --backend claude -- help me')).toBe(
           '0'
         )
-        const helper = page.locator(`.ws .ws-tab[data-tab-id="${tabId}"] + .ws-subtabs > .ws-tab`)
+        const helper = page.locator(
+          `.ws .ws-tab[data-tab-id="${tabId}"] + .ws-subtabs > .ws-tab[data-tab-id]`
+        )
         await expect(helper).toHaveCount(1, { timeout: 90_000 })
         const helperTab = (await helper.getAttribute('data-tab-id'))!
         await expect.poll(() => statusOf(page, helperTab), { timeout: 90_000 }).toBe('working')
@@ -2364,12 +2366,19 @@ test.describe(() => {
         expect(await koloftInSession(page, tabId, 'session new --backend claude -- help me')).toBe(
           '0'
         )
-        const helper = page.locator(`.ws .ws-tab[data-tab-id="${tabId}"] + .ws-subtabs > .ws-tab`)
+        const helper = page.locator(
+          `.ws .ws-tab[data-tab-id="${tabId}"] + .ws-subtabs > .ws-tab[data-tab-id]`
+        )
         await expect(helper).toHaveCount(1, { timeout: 90_000 })
         const helperTab = (await helper.getAttribute('data-tab-id'))!
         await expect
           .poll(() => terminalText(page, helperTab), { timeout: 90_000 })
           .toContain('armed /run koloft')
+        await expect
+          .poll(async () => (await sessionAsMainSeesIt(page, helperTab))?.sessionId, {
+            timeout: 60_000
+          })
+          .toBeTruthy()
         inEveryHome(A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK)
 
         await expect.poll(() => statusOf(page, tabId), { timeout: 30_000 }).toBe('waiting')
@@ -2654,10 +2663,13 @@ test.describe(() => {
         if (length) fs.writeFileSync(length, A_TURN_ONLY_ESC_ENDS_MS)
         const asksFile = path.join(home, `fake-${kind.backend}-asks-when-koloft-speaks`)
         fs.writeFileSync(asksFile, wakesTo.line)
+        const askedAgainBefore = timesToldToAskAgain(kind.backend, home)
         await rowByTab(page, tabB).click()
+        await expect
+          .poll(() => timesToldToAskAgain(kind.backend, home), { timeout: 60_000 })
+          .toBeGreaterThan(askedAgainBefore)
         const wokenRowB = wsRows(page, wsB).first()
         await expect(wokenRowB).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
-        fs.rmSync(asksFile)
 
         const liveTabA = await liveTabOf(page, rowA, sessionA)
         const beforeSecond = timesNoted(env, sessionA, 'told to ask the owner')
