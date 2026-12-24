@@ -640,6 +640,7 @@ export interface PreviewItem {
   added?: number
   removed?: number
   wroteAt?: number
+  onlyInHistory?: true
 }
 
 export type GitFileStatus = 'modified' | 'added' | 'deleted' | 'untracked' | 'renamed' | 'conflict'
