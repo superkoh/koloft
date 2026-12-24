@@ -352,6 +352,7 @@ import {
   butlersWords,
   conductorFolder,
   GUIDE_MOVED_NEWS,
+  HOW_TO_ASK_NEWS,
   helperRoleOf,
   pluginsChangedNews
 } from '@plugins/butler/api'
@@ -3459,7 +3460,7 @@ app.whenReady().then(() => {
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notice: async (text) =>
       (await handOver?.tell(butlerRecipient(), text, discordMarks('quiet'))) ?? false,
-    news: [TODO_NEWS, GUIDE_MOVED_NEWS],
+    news: [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS],
     noticeWhileOpen: async (text) =>
       (await handOver?.tell(butlerWhileOpen(), text, discordMarks('quiet'))) ?? false,
     pluginsOn: switchesThatAct,

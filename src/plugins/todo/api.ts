@@ -9,8 +9,8 @@ export { TODO_NOTICE }
 
 export const todoMethod = (): string => fillSlots(TODO_METHOD)
 
-export const TODO_NEWS: OldConversationNews = {
+export const TODO_NEWS = {
   knownBy: 'knowsTodo',
   text: () => TODO_NOTICE,
   on: () => pluginStateOf(plugin.id).on
-}
+} satisfies OldConversationNews

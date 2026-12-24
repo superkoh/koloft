@@ -5105,7 +5105,8 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
     at capacity" (issue #3277), so each build has one run on `gpt-6.1-sol`. Koloft
     names the tool `request_user_input` in the words it gives the model
     (`questionToolName`, read by `WAITING_QUESTION_TOOL`, `nudgeWords` and
-    `askOnlyWhatTheOwnerMustDecide`), a name these models no longer see; issue #3333.
+    `askOnlyWhatTheOwnerMustDecide`), a name these models no longer see; what it is called
+    there is in `ASK_WITH_THE_TOOL_THAT_WAITS`.
   - None of these brought the waiting tool back into the visible list on 0.177.1 (one
     run per model each): `features.defer_async_user_messaging=false` (new, stable, on),
     `features.code_mode_host=false`, `features.code_mode=false`,
@@ -5122,6 +5123,48 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
     model): `gpt-6.3-astra` got its tools inside `input` (the request has no `tools`
     field) and among them `request_user_input_async`, no plain `request_user_input`;
     `gpt-5` got `request_user_input` inside `message_user`; the same on both builds.
+- **Told where the waiting question is, the model finds it; told nothing about the
+  `_async` one, it calls that.** 2026-12-23, codex-cli 0.180.0 on macOS, a Node client on
+  `codex app-server --stdio` in a throwaway `HOME` and `CODEX_HOME` with a copied login,
+  Koloft's launch words as `-c developer_instructions=`,
+  `features.default_mode_request_user_input=true`, a `collaborationMode` on every
+  `turn/start` as the TUI sends it, effort `medium`. A run counts when
+  `item/tool/requestUserInput` reached the client in the turn that had to ask. "Before" is
+  the text that said to call `request_user_input` "as a tool of its own (not inside exec)"
+  and never the `_async` one, which only sessions got; the butler got no word on it. "After"
+  is `ASK_WITH_THE_TOOL_THAT_WAITS`, for both. `gpt-6.3-astra`:
+
+  | Case | Before | After |
+  | --- | --- | --- |
+  | session, default mode: "let me choose one of them" | 3/3 | 3/3 |
+  | session, Plan mode: "Use your request_user_input tool once …" | 4/4 | 3/3 |
+  | session, a task ending in `askOnlyWhatTheOwnerMustDecide` | 2/3 (once in plain text) | 3/3 |
+  | session, `askTheOwnerWhatIsNext` after a small task | 3/3 | 3/3 |
+  | butler, Plan mode, the same words from Discord | 0/3 (`_async`, then `sleep`) | 3/3 |
+  | butler begun on the old text, then told by `HOW_TO_ASK_NEWS` | not run | 1/1 |
+
+  - Every run that reached the client called `tools.message_user__request_user_input` from
+    `exec`, nearly all after a look through `ALL_TOOLS`.
+  - Codex's own instructions there say "For user-facing questions, you can use the
+    `functions.send_message_to_user_async` or `functions.request_user_input_async` tool", so
+    a session told nothing is told the wrong one.
+  - **An answer given after 50 s reaches the model too.** `exec` had come back by then with
+    the cell still running; the model called `wait` on it, in 4 of 4 runs of the final words
+    (2 butler, 2 of the first case, counted in the table) and in 4 of 4 of an earlier wording
+    that did not name `wait`. Every other run was answered after 1.5 s, but where said.
+  - Two earlier wordings that said "Never use request_user_input_async in its place" and
+    named the longer name only "if not" in the list reached the client in 24 of 24 runs on
+    `gpt-6.3-astra` (3 at effort `high`) and 3 of 3 on `gpt-6.1-sol`, but in 5 of 6 on
+    `gpt-6-luna` (one butler run called the `_async` one). Words that start from what the
+    list shows ("If your tool list has only request_user_input_async …") did in 8 of 8
+    butler runs on `gpt-6-luna`, and the final ones in 4 of 4, each answered after 50 s.
+  - Older builds, `gpt-6.1-sol`, one run each of the butler and the first case: 0.161.0 and
+    0.175.0 with the final words and 0.161.0 with the old ones all called
+    `request_user_input` as a tool of its own.
+  - The Linux build of 0.180.0 (arm64, a container, a stand-in Responses server) gives
+    `gpt-6.3-astra` the same list, `request_user_input_async` and no `request_user_input`,
+    with the line "message_user: Ask the user questions."; `gpt-5` gets
+    `message_user.request_user_input` in plain view. No real question turn was run on Linux.
 - **From 0.179.0 a question taller than the screen is paged, and Koloft's answer keys
   still pick the same answers** (openai/codex#67985). 2026-12-18, 0.178.0 and 0.179.0,
   the §7 pty (120×40) and relay, a stand-in whose `request_user_input` call held a
@@ -5425,8 +5468,43 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   next typed command and prompt ran as typed. On the captured screen no `›` row is drawn
   below the modal (the last is the transcript's `› hello`, above it), so
   `codexShowsAPanel` returns true for it; but the screen Koloft returns for `/status` now holds only the Overview tab
-  (issue #2926). So "`/status` and `/mcp` open nothing" above holds for `/mcp` alone from
-  0.174.0.
+  (issue #2926; Koloft turns the pages itself since, next bullet). So "`/status` and `/mcp`
+  open nothing" above holds for `/mcp` alone from 0.174.0.
+- **The `/status` report's pages wrap round, a page turns within 10 ms, and only a lone Esc
+  is sure to close it.** Measured 2026-12-23 with Codex CLI 0.180.0 (npm, macOS arm64):
+  - Koloft's launch shape (`--remote unix://…`, its `-c` settings, `-a on-request -s
+    workspace-write`) in a python pty read through `pyte`, on an `app-server --listen
+    unix://…` of the same build, a throwaway `HOME` and `CODEX_HOME`, a stand-in Responses
+    server, one turn. 0.173.0 and 0.161.0 in the same setup still print the one card.
+  - The rows, from the top: `>_ Session status … v0.180.0`, the page names (`Overview
+    Configuration   Session`, the open one told apart by style alone, never by its text),
+    the fields, the key hint. A field starts in the third column with `Label:`; a value too
+    long for the row goes on below it, indented further.
+  - The right arrow (`ESC [ C`) goes Overview → Configuration → Session → Overview. 12
+    turns, each drawn 7–8 ms after the key. Server and Model stand on both Overview and
+    Configuration.
+  - With a stand-in ChatGPT login (made-up tokens, `chatgpt_base_url` on a local HTTPS
+    stub), Overview has `5h limit`, `Weekly limit` and `Credits` rows in place of `Limits`,
+    and no `Token usage`; Session also has `Account` and `ChatGPT workspace`; the hint adds
+    `u usage settings`. The limits stood in the first draw, and nothing on the page changed
+    in the 2–4 s after it, also with a usage endpoint that answered 2 s late.
+  - An account with a second limit (`additional_rate_limits` in the usage answer) gets, below
+    `Credits`, a row `Luna Reserve limit:` with no value and then `5h limit:` and `Weekly
+    limit:` again, so a label can stand twice on one page.
+  - The key hint is `←/→ tabs · ↑/↓/j/k select · c copy all · esc close` from 54 columns,
+    the same without the dots at 51–53, and `←→  ↑/↓/j/k  c all  esc`, which has no `esc
+    close`, at 50 and below. A page taller than the window is cut off, with a `↓` at the
+    right end of its last row (seen at 40×16).
+  - Enter does nothing in the report while no field is picked with ↑/↓.
+  - **Keys sent while the TUI was stopped** (SIGSTOP, 0.3 s apart, then SIGCONT; one run
+    each): Esc, `q`, Ctrl-E Ctrl-U left the report open (inferred: Esc and `q` read together
+    are Alt+Q); one Esc, or the right arrow then Esc, closed it onto an empty composer; two
+    Escs closed it and drew "esc again …"; three opened "Browsing transcript".
+  - Typed while a turn ran, `/status` opened the report over it; one Esc closed the report
+    and did not interrupt the turn, whose reply came.
+  - An approval question that came while the report was open took its place on the screen;
+    once it was answered with Esc or `n` (one run each) the report was back over the
+    composer, at the page it had shown.
 - **From 0.175.0 `/diff` shows staged changes, and the whole worktree from a subfolder**
   (openai/codex#65094, #65211; 2026-12-09, 0.175.0 and 0.174.0, Koloft's launch shape
   with `-c features.tui_workspace=false`, 120×40, a repository with one staged, one
