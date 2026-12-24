@@ -648,18 +648,28 @@ backendHooks.worktreeNameTakenAt = (root, name) =>
     root,
     name
   )
-const reopenedThisRun = new Set<string>()
+const reopenedThisRun = new Map<string, string>()
 backendHooks.reopenLeftWorktree = async (root, name) => {
-  const tree = `${worktreeHomeOf(root)}/${name}`
+  const asked = `${worktreeHomeOf(root)}/${name}`
   const dirExists = (dir: string): Promise<boolean> => hosts.of(dir).dirExistsOrThrow(dir)
-  if (reopenedThisRun.has(tree) && (await dirExists(tree))) return tree
-  if (worktreeHeld(tree)) return undefined
-  const reopened = await holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(tree), () =>
-    reopenLeftWorktree({ git: hostGitOut, dirExists }, root, tree, hosts.machineOf(root))
+  const before = reopenedThisRun.get(asked)
+  if (before && (await dirExists(before))) return before
+  if (worktreeHeld(asked)) return undefined
+  const reopened = await holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(asked), () =>
+    reopenLeftWorktree(
+      { git: hostGitOut, dirExists, held: worktreeHeld },
+      root,
+      name,
+      hosts.machineOf(root)
+    )
   )
   if (!reopened) return undefined
-  reopenedThisRun.add(tree)
-  sendToRenderer(CH.toast.show, `Worktree ${name} is back on ${reopened.on}`)
+  const { tree, branch } = reopened
+  reopenedThisRun.set(asked, tree)
+  sendToRenderer(
+    CH.toast.show,
+    `Worktree ${path.posix.basename(tree)} is back on its old branch ${branch}`
+  )
   return tree
 }
 function allSessions(): SessionInfo[] {

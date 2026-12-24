@@ -3,6 +3,7 @@ import path from 'path'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { worktreeRegisteredAt, type GitOut } from '@core/worktree'
+import { worktreeHomeOf } from '@shared/cronNames'
 import { barePath } from '@shared/remoteKey'
 import { SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { gitIgnoredAmong } from './gitIgnored'
@@ -11,7 +12,7 @@ import { GIT_STEP_TIMEOUT_MS } from './gitSteps'
 import type { Machine } from './host/machine'
 import { realpathSafe } from './projectInfo'
 import { gaveNoAnswer } from './remote/ssh'
-import { dirExistsSync, gitProbes, MachineOutOfReach } from './resumePlan'
+import { dirExistsSync, MachineOutOfReach } from './resumePlan'
 
 const execFileAsync = promisify(execFile)
 
@@ -218,34 +219,89 @@ export async function makeOrRefillWorktree(
   return outcome
 }
 
-async function holdsCommitsOfItsOwn(git: GitOut, root: string, branch: string): Promise<boolean> {
-  const alsoOn = ['HEAD', 'refs/remotes/origin/HEAD']
-  const own = ['rev-list', '--ignore-missing', '-n', '1', branch, '--not', ...alsoOn, '--']
-  return (await git(root, own)) !== ''
+const BRANCH_PREFIX = 'worktree-'
+
+async function commitsBeyond(
+  git: GitOut,
+  root: string,
+  tip: string,
+  refs: string[]
+): Promise<boolean> {
+  const missing = ['rev-list', '--ignore-missing', '-n', '1', tip, '--not', ...refs, '--']
+  return (await git(root, missing)) !== ''
+}
+
+async function branchLeftFor(git: GitOut, root: string, name: string): Promise<string | undefined> {
+  const asked = `${BRANCH_PREFIX}${name}`
+  const listed = await git(
+    root,
+    ['for-each-ref', '--ignore-case', '--format=%(refname:lstrip=2)', `refs/heads/${asked}`],
+    undefined,
+    (_said, noAnswer) => {
+      if (noAnswer) throw new MachineOutOfReach()
+    }
+  )
+  const left = (listed ?? '').split('\n')
+  return left.find((b) => b === asked) ?? left.find((b) => b.toLowerCase() === asked.toLowerCase())
 }
 
 // CC§3 PLATFORM§30
 export async function reopenLeftWorktree(
-  d: { git: GitOut; dirExists(dir: string): Promise<boolean> },
+  d: {
+    git: GitOut
+    dirExists(dir: string): Promise<boolean>
+    held(tree: string): boolean
+  },
   root: string,
-  tree: string,
-  machine?: ScriptRunner
-): Promise<{ on: string } | undefined> {
-  const ownBranch = `worktree-${path.posix.basename(tree)}`
-  if (await d.dirExists(tree)) return undefined
-  const [registered, ownBranchLeft] = await Promise.all([
-    worktreeRegisteredAt(d.git, root, tree),
-    gitProbes(d.git).branchExists(root, ownBranch)
-  ])
-  if (!registered && !ownBranchLeft) return undefined
-  const { branch, head } = registered ?? { branch: ownBranch, head: 'HEAD' }
-  if (registered?.locked) await d.git(root, ['worktree', 'unlock', barePath(tree)])
-  if (branch === ownBranch && !(await holdsCommitsOfItsOwn(d.git, root, ownBranch))) {
-    if (registered) await d.git(root, ['worktree', 'remove', barePath(tree)])
-    if ((await d.git(root, ['branch', '-D', ownBranch])) !== null) return undefined
+  name: string,
+  machine?: Pick<Machine, 'sh' | 'runScript'>
+): Promise<{ tree: string; branch: string } | undefined> {
+  const { git } = d
+  const asked = `${worktreeHomeOf(root)}/${name}`
+  const folderAt = async (dir: string): Promise<'gone' | 'half made' | 'there'> => {
+    if (!(await d.dirExists(dir))) return 'gone'
+    return (await isAHalfMadeWorktree(dir, machine)) ? 'half made' : 'there'
   }
-  await makeOrRefillWorktree(root, tree, { branch, base: head, rebuild: true }, machine)
-  return { on: branch ? `its old branch ${branch}` : `the commit it was on, ${head.slice(0, 7)}` }
+  let folder = await folderAt(asked)
+  if (folder === 'there') return undefined
+  const ownBranch = await branchLeftFor(git, root, name)
+  const tree = ownBranch
+    ? `${worktreeHomeOf(root)}/${ownBranch.slice(BRANCH_PREFIX.length)}`
+    : asked
+  if (tree !== asked) {
+    folder = await folderAt(tree)
+    if (folder === 'there' || d.held(tree)) return undefined
+  }
+  const registered = await worktreeRegisteredAt(git, root, tree)
+  if (!ownBranch && !registered) return undefined
+  if (
+    registered?.branch === null &&
+    (await commitsBeyond(git, root, registered.head, ['--branches', '--remotes']))
+  ) {
+    const commit = registered.head.slice(0, 7)
+    throw new Error(
+      `Worktree ${name} was on commit ${commit}, which no branch holds. Keep it with "git branch <new name> ${commit}" and try again, or pick another name.`
+    )
+  }
+  const checkedOutInRoot = (await git(root, ['symbolic-ref', '-q', 'HEAD']))?.trim()
+  const newWorkStartsAt = [checkedOutInRoot ?? [], 'refs/remotes/origin/HEAD'].flat()
+  let branch: string | undefined
+  for (const left of new Set([registered?.branch, ownBranch])) {
+    if (left && (await commitsBeyond(git, root, `refs/heads/${left}`, newWorkStartsAt))) {
+      branch = left
+      break
+    }
+  }
+  if (registered?.locked) await git(root, ['worktree', 'unlock', barePath(tree)])
+  if (!branch) {
+    if (registered) await git(root, ['worktree', 'remove', barePath(tree)])
+    if (!ownBranch) return undefined
+    if (folder === 'gone' && (await git(root, ['branch', '-D', ownBranch])) !== null)
+      return undefined
+    branch = ownBranch
+  }
+  await makeOrRefillWorktree(root, tree, { branch, base: branch, rebuild: true }, machine)
+  return { tree, branch }
 }
 
 // CC§3

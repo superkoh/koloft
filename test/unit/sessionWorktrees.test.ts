@@ -18,8 +18,8 @@ import {
   someoneElseMakesTheFolderJustBeforeGitCall
 } from './helpers/gitShim'
 import { MACHINE, machineHost, machineIo, machineThatAnswers } from './helpers/anotherMachine'
-import { filesIn } from './helpers/halfMadeWorktree'
-import { reopenLeftWorktree, type ScriptRunner, type TreeIo } from '../../src/main/sessionWorktrees'
+import { filesIn, leaveHalfMade, NO_GIT_FILE_BUT_STILL_LISTED } from './helpers/halfMadeWorktree'
+import { reopenLeftWorktree, type TreeIo } from '../../src/main/sessionWorktrees'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
 
 const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
@@ -498,11 +498,19 @@ describe.each(SIDES)(
       git('worktree', 'lock', tree)
       fs.rmSync(tree, { recursive: true })
     }
-    const reopen = (machine: ScriptRunner | undefined = side.machine) =>
+    const allOnOriginsDefaultBranch = (): void => {
+      git('update-ref', 'refs/remotes/origin/main', 'worktree-left')
+      git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    }
+    const branches = (): string[] => git('branch', '--format=%(refname:short)').split('\n').sort()
+    const reopen = (
+      name = 'left',
+      machine: Parameters<typeof reopenLeftWorktree>[3] = side.machine
+    ) =>
       reopenLeftWorktree(
-        { git: machineHost.gitOut, dirExists: machineHost.dirExistsOrThrow },
+        { git: machineHost.gitOut, dirExists: machineHost.dirExistsOrThrow, held: () => false },
         side.at(repo),
-        side.at(tree),
+        name,
         machine
       )
 
@@ -512,32 +520,38 @@ describe.each(SIDES)(
     })
 
     it.each([
+      { was: 'on its own branch worktree-left', then: () => {} },
       {
-        was: 'on its own branch worktree-left',
-        move: () => {},
-        branch: 'worktree-left',
-        on: () => 'its old branch worktree-left'
+        was: 'on fix/abc, both with commits',
+        then: () => inTree('switch', '-c', 'fix/abc'),
+        branch: 'fix/abc'
       },
       {
-        was: 'on fix/abc, to which its branch was renamed',
-        move: () => git('branch', '-m', 'worktree-left', 'fix/abc'),
-        branch: 'fix/abc',
-        on: () => 'its old branch fix/abc'
+        was: 'on fix/abc with no commit of its own',
+        then: () => inTree('switch', '-c', 'fix/abc', 'main')
       },
       {
-        was: 'on no branch at all',
-        move: () => inTree('switch', '--detach'),
-        branch: '',
-        on: (work: string) => `the commit it was on, ${work.slice(0, 7)}`
-      }
+        was: 'stopped in the middle of a rebase',
+        then: () => {
+          fs.writeFileSync(path.join(repo, 'left-work.txt'), 'a conflict')
+          git('add', 'left-work.txt')
+          git('commit', '-m', 'The same file on main')
+          expect(() => inTree('rebase', 'main')).toThrow()
+        }
+      },
+      {
+        was: 'at the commit a detached main is at',
+        then: (work: string) => git('checkout', '--detach', work)
+      },
+      { was: 'and now typed as Left', then: () => {}, name: 'Left' }
     ])(
-      'a folder deleted while git held it locked, $was, is there again as git has it registered, at its own last commit, and says so',
-      async ({ move, branch, on }) => {
-        move()
+      'a folder deleted while git held it locked, $was, is there again under its own name, on the branch that holds its work',
+      async ({ then, name, branch = 'worktree-left' }) => {
         const work = commit(tree, 'left-work.txt')
+        then(work)
         deletedWhileLocked()
         commit(repo, 'later.txt')
-        expect(await reopen()).toEqual({ on: on(work) })
+        expect(await reopen(name)).toEqual({ tree: side.at(tree), branch })
         expect(inTree('branch', '--show-current')).toBe(branch)
         expect(inTree('rev-parse', 'HEAD')).toBe(work)
         expect(inTree('status', '--porcelain')).toBe('')
@@ -545,35 +559,67 @@ describe.each(SIDES)(
     )
 
     it.each([
-      { where: 'the main checkout', elsewhere: () => {} },
+      { left: 'all on the main checkout’s branch too' },
       {
-        where: 'the default branch of origin',
-        elsewhere: () => {
-          git('update-ref', 'refs/remotes/origin/main', commit(tree, 'merged.txt'))
-          git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        left: 'all on origin’s default branch too',
+        leave: () => {
+          commit(tree, 'merged.txt')
+          allOnOriginsDefaultBranch()
         }
+      },
+      {
+        left: 'all on main too, as are fix/abc’s',
+        leave: () => inTree('switch', '-c', 'fix/abc'),
+        kept: ['fix/abc']
       }
     ])(
-      'a branch worktree-left whose every commit is on $where too is not reopened but deleted, so the name makes a new worktree at the current commit',
-      async ({ elsewhere }) => {
-        elsewhere()
+      'worktree-left whose commits are $left is not reopened: it alone is deleted, and the name makes a new worktree at the current commit',
+      async ({ leave, kept = [] }) => {
+        leave?.()
         deletedWhileLocked()
         const now = commit(repo, 'later.txt')
         expect(await reopen()).toBeUndefined()
-        expect(git('branch', '--list', 'worktree-left')).toBe('')
+        expect(branches()).toEqual([...kept, 'main'])
         await side.make().create(side.at(repo), 'left')
         expect(inTree('rev-parse', 'HEAD')).toBe(now)
       }
     )
 
-    it('when making the folder got no answer, the next try still finds the commit a worktree on no branch was on', async () => {
+    it('a commit no branch holds is refused each time, with how to keep it, and git’s record of it stays', async () => {
       inTree('switch', '--detach')
-      const work = commit(tree, 'left-work.txt')
+      const work = commit(tree, 'left-work.txt').slice(0, 7)
       deletedWhileLocked()
-      await expect(reopen({ runScript: async () => null })).rejects.toThrow('No answer')
-      expect(await reopen()).toEqual({ on: `the commit it was on, ${work.slice(0, 7)}` })
-      expect(inTree('rev-parse', 'HEAD')).toBe(work)
+      const before = [git('worktree', 'list', '--porcelain'), branches()]
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await expect(reopen()).rejects.toThrow(
+          new RegExp(`on commit ${work}, .*"git branch <new name> ${work}"`)
+        )
+        expect([git('worktree', 'list', '--porcelain'), branches()]).toEqual(before)
+      }
+      expect(fs.existsSync(tree)).toBe(false)
     })
+
+    it('when making the folder got no answer, the next try still finds the renamed branch it was on', async () => {
+      git('branch', '-m', 'worktree-left', 'fix/abc')
+      commit(tree, 'left-work.txt')
+      deletedWhileLocked()
+      const noAnswer = { ...machineThatAnswers, runScript: async () => null }
+      await expect(reopen('left', noAnswer)).rejects.toThrow('No answer')
+      expect(await reopen()).toEqual({ tree: side.at(tree), branch: 'fix/abc' })
+    })
+
+    it.each([
+      { its: 'with commits of its own', arrange: () => {} },
+      { its: 'with no commit of its own', arrange: allOnOriginsDefaultBranch }
+    ])(
+      'a folder whose making was interrupted is finished in place on its branch, $its, and nothing in it is lost',
+      async ({ arrange }) => {
+        const halfMade = leaveHalfMade(repo, tree, NO_GIT_FILE_BUT_STILL_LISTED)
+        arrange()
+        expect(await reopen()).toEqual({ tree: side.at(tree), branch: 'worktree-left' })
+        halfMade.expectItsCommittedFilesBackInPlace({ branch: 'worktree-left' })
+      }
+    )
 
     it('a branch another worktree has checked out is refused with git’s reason; it stays at its commit though it has none of its own, and no folder is made', async () => {
       const elsewhere = path.join(directory, 'elsewhere')
@@ -603,6 +649,34 @@ describe.each(SIDES)(
       expect(fs.existsSync(tree)).toBe(false)
       expect(git('branch', '--list', 'worktree-left')).toBe('')
     })
+
+    it.each([
+      { left: 'that is there', arrange: () => git('worktree', 'lock', tree), held: false },
+      { left: 'gone but held by another agent', arrange: () => deletedWhileLocked(), held: true }
+    ])(
+      'typing Left where names keep their case never touches the worktree left $left',
+      async ({ arrange, held }) => {
+        arrange()
+        const state = () => [
+          git('worktree', 'list', '--porcelain'),
+          branches(),
+          fs.existsSync(path.join(tree, 'file.txt'))
+        ]
+        const before = state()
+        const dirExists = async (dir: string): Promise<boolean> => {
+          const { dir: parent, base } = path.parse(barePath(dir))
+          return fs.existsSync(parent) && fs.readdirSync(parent).includes(base)
+        }
+        const reopened = reopenLeftWorktree(
+          { git: machineHost.gitOut, dirExists, held: (at) => held && at === side.at(tree) },
+          side.at(repo),
+          'Left',
+          side.machine
+        )
+        expect(await reopened).toBeUndefined()
+        expect(state()).toEqual(before)
+      }
+    )
   }
 )
 
