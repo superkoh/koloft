@@ -487,6 +487,7 @@ export function WorktreeSessionDialog({
       {confirm !== null && (
         <PullConfirm
           count={confirm}
+          pullStillApplies={primary === 'pull'}
           onCancel={() => setConfirm(null)}
           onConfirm={() => void doPull(confirmBackend.current)}
         />
