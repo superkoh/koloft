@@ -1856,7 +1856,7 @@ These three were read, not run. Still open: an MCP tool that runs as a task in a
 the symlink and bind-mount denials of #68907 as a difference between builds (E-SSH-58, 64
 and 65 ran in the Linux sandbox and passed), the organization message of #68916, which no
 login here received, and a resume on 0.180.0 of a thread that began with `auto_review`
-before the fix, which keeps it (§11). One bug 0.180.0 shares with older versions stays open:
+before the fix, which keeps it (§11, issue #3986). One bug 0.180.0 shares with older versions stays open:
 a trusted project can name the reviewer on a remote tab (issue #3962, §11), the same on
 0.173.0. Nothing seen here breaks a Koloft tab that 0.173.0 does not, so
 `TESTED_CODEX_LINE` moves to 0.180.
