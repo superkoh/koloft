@@ -34,6 +34,7 @@ import {
   KOLOFT_INITIALIZE,
   MOST_APP_SERVER_REPLACEMENTS_PER_TAB,
   readFrame,
+  type BeforeAThreadOpens,
   type CodexFrame,
   type CodexUpstream,
   type ReadFrame,
@@ -261,7 +262,8 @@ done`
 // CODEX§16
 export const CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ = `d=$(cd "$2" 2>/dev/null && pwd -P)
 printf '%s\\n' "$d"
-until [ -z "$d" ] || [ -f "$d/.codex/config.toml" ]; do d="\${d%/*}"; done
+until [ -z "$d" ] || [ -f "$d/.codex/config.toml" ] || { [ "$d" != "$HOME" ] && [ -d "$d/.codex/rules" ]; }; do d="\${d%/*}"; done
+printf '%s\\n' "$d"
 [ -n "$d" ] || [ -f "${OWNERS_CODEX_HOME}/config.toml" ] || exit 0
 ${REMOTE_ENV_LINES}
 ${CODEX_FIRST_ON_PATH}
@@ -597,6 +599,7 @@ export interface MachineUpstreamOptions {
   machineCwd(): string
   threadOnScreen(): string | undefined
   newThreadsRunWith: NewThreadsRunWith
+  beforeAThreadOpens: BeforeAThreadOpens
   rejoined(): void
   stopServer(): Promise<void>
   startServerAgain(): Promise<ServerStartedAgain>
@@ -866,7 +869,10 @@ export class MachineCodexUpstream implements CodexUpstream {
     const resumed = threadId
       ? await this.ownRequest(
           'thread/resume',
-          { threadId, config: { features: FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF } },
+          await this.o.beforeAThreadOpens('thread/resume', {
+            threadId,
+            config: { features: FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF }
+          }),
           this.onANewServer ? A_NEW_SERVER_OPENS_A_LONG_THREAD_WITHIN_MS : undefined
         )
       : undefined

@@ -23,6 +23,7 @@ export function codexBackend(
     {
       accountUsable: () => hasUsableAccount(listAccounts(), 'codex'),
       trustsFolder: (dir) => sessions.trustsFolder(dir),
+      projectSettingsIn: (workspace) => sessions.projectSettingsIn(workspace),
       turns: async (key, n) => sessions.turnsOf(key, n) ?? sessions.readTurns(key, n),
       peerNames: () => async () => null,
       runningElsewhere: () => false,

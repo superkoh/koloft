@@ -10,6 +10,7 @@ import { ofEachAgent } from '@core/agent/registry'
 import {
   coversTerminalWhileResuming,
   hasWorkbench,
+  ipcErrorText,
   isSessionKind,
   launchErrorMessage,
   type SessionBackend
@@ -123,7 +124,14 @@ import { openSessionRow, visitAndReveal, visitNextAsking, visitTab } from './ses
 import { adoptionIsSettled, adoptionSettled, markAdoptionSettled, preAdoptExits } from './adoption'
 import { CloseSessionDialog, FullCloseDialog, QuitDialog } from './components/CloseSessionDialog'
 import { useOverTerminal, useWatchOwnerAsks } from './ownerAsks'
-import { instructionAskOf, InstructionsAskDialog } from './components/InstructionsChange'
+import {
+  instructionAskOf,
+  InstructionsAskDialog,
+  WorkspaceProjectSettingsDialog
+} from './components/InstructionsChange'
+import { startAgainWithTheAnswer } from './projectSettings'
+import { noSettingsToAskAbout } from '@plugins/sessions/shared/projectSettingsAsk'
+import type { InstructionAskView } from '@plugins/sessions/shared/instructionAsks'
 import { fillsOf, fillsOfOnOrOff, OpenCentrePage, PartsAt, useShowsGlobalNote } from './pluginUi'
 import {
   PALETTE_HAND_OFF,
@@ -321,6 +329,17 @@ export default function App(): JSX.Element {
   const asksWhatIsNext = useStore((s) => s.settings.sessionsAskWhatIsNext)
   const overTerminalOf = useOverTerminal()
   const instructionAsks = useStore((s) => s.instructionAsks)
+  const [projectSettingsAsks, setProjectSettingsAsks] = useState<InstructionAskView[]>([])
+  const openProjectSettings = async (wsPath: string): Promise<void> => {
+    const { showToast } = useStore.getState()
+    try {
+      const asks = await window.api.projectSettings.read(wsPath)
+      if (asks.length) setProjectSettingsAsks(asks)
+      else showToast(noSettingsToAskAbout)
+    } catch (error) {
+      showToast(ipcErrorText(error))
+    }
+  }
   const centrePage = useStore((s) => s.centrePage)
   const setWorkbenchWidth = useStore((s) => s.setWorkbenchWidth)
   const setTabWorkbenchWidth = useStore((s) => s.setTabWorkbenchWidth)
@@ -1654,6 +1673,7 @@ export default function App(): JSX.Element {
             onNewWorktreeSession={newWorktreeSessionIn}
             onRestoreSession={setRestoreWs}
             onSessionDefaults={(wsPath) => useStore.getState().setSessionDefaultsOf({ wsPath })}
+            onProjectSettings={(wsPath) => void openProjectSettings(wsPath)}
             onWorkspaceConnectors={setConnectorsWs}
           />
           {updateOffer && (
@@ -1862,6 +1882,7 @@ export default function App(): JSX.Element {
                           key={instructionAsk.id}
                           ask={instructionAsk}
                           shown={t.id === shown.id}
+                          answered={(agreed) => startAgainWithTheAnswer(instructionAsk, agreed)}
                         />
                       )}
                     </div>
@@ -2119,6 +2140,12 @@ export default function App(): JSX.Element {
               wsPath={defaultsOf.wsPath}
               backend={defaultsOf.backend}
               onClose={() => useStore.getState().setSessionDefaultsOf(null)}
+            />
+          )}
+          {projectSettingsAsks.length > 0 && (
+            <WorkspaceProjectSettingsDialog
+              asks={projectSettingsAsks}
+              onDone={() => setProjectSettingsAsks([])}
             />
           )}
           {connectorsWs && (

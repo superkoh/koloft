@@ -15,6 +15,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     SessionBackend,
     | 'accountUsable'
     | 'trustsFolder'
+    | 'projectSettingsIn'
     | 'turns'
     | 'peerNames'
     | 'runningElsewhere'

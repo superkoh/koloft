@@ -2111,6 +2111,8 @@ const defaultsOfProjects = projectDefaults({
   now: Date.now
 })
 
+const THE_OWNERS_ANSWER_ON_ITS_SETTINGS = "your answer about the project's settings"
+
 const connectorSetupFolder = (): string =>
   path.join(app.getPath('userData'), 'conductors', 'connector-setup')
 
@@ -3349,6 +3351,7 @@ app.whenReady().then(() => {
     sessionRebound: (prevId, nextId, source) =>
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
+    projectSettings: projectSettingsAsks,
     sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
     tellFromKoloft: (tabId, text) => sessionCommand.tellFromKoloft(tabId, text),
     isKoloftsOwnSession: (sessionId) => sessionBackends.isKoloftsOwnSession(sessionId),
@@ -3396,6 +3399,7 @@ app.whenReady().then(() => {
     pluginData: startedPlugins.github.rowData,
     gitAccount: (wsPath) => gitAccounts?.workspaceAccount(wsPath),
     gitPickable: (wsPath) => !!gitAccounts?.pickableOnMachine(wsPath),
+    answeredAboutItsSettings: (wsPath) => projectSettingsAsks.hasAnswersFor(wsPath),
     onRescanned: (wsPaths) => {
       void freshness?.refreshLocal(wsPaths)
       void gitAccounts?.refreshRepoKeys(wsPaths).then(() => workspaceMgr?.restampLive())
@@ -3971,6 +3975,7 @@ app.whenReady().then(() => {
     killTab: (tabId) => void killTabPty(tabId),
     stillWorking: (tabId) => runtime.stillWorking(tabId),
     parkedWork: (tabId) => {
+      if (instructionAsks?.asksAboutAProject(tabId)) return [THE_OWNERS_ANSWER_ON_ITS_SETTINGS]
       const parked = runtime.parkedWork(tabId)
       if (!parked.length) return []
       const sessionId = sessionOfTab(tabId)?.sessionId
@@ -6108,6 +6113,17 @@ const startedPlugins: PluginsStarted = startPlugins(
         askBeforeAsksAreMade: showAskOnItsRow
       },
       commands: sessionsCommands,
+      projectSettings: {
+        saved: () => loadSettings().projectSettingsAnswers,
+        save: (projectSettingsAnswers) => {
+          commitSettings({ projectSettingsAnswers })
+          workspaceMgr?.restampLive()
+        },
+        projectOf: (workspace) => {
+          const key = projectInfoOnHost(workspace).root
+          return { key, name: basename(key) }
+        }
+      },
       eachState: {
         attention: {
           stateChanged: ({ tabId, prev, next }) => {
@@ -6396,6 +6412,7 @@ const {
   attention,
   buildAsks: buildSessionAsks,
   buildInstructionAsks,
+  projectSettingsAsks,
   buildHandOver,
   buildWorkspaces,
   sessionCommand,

@@ -48,9 +48,21 @@ export {
   CHANGE_THEM,
   INSTRUCTIONS_CHANGED_MEANWHILE,
   KEEP_THEM,
+  asksAboutProjectSettings,
   nothingChangesUntilYouAgree,
-  changeSummary
+  changeSummary,
+  type InstructionsChange
 } from './shared/instructionAsks'
+export {
+  bringsSettings,
+  CHANGE_IT_LATER,
+  projectSettingsTitle,
+  settingsByKind,
+  START_WITHOUT_THEM,
+  USE_THEM,
+  usesThemFromItsNextStart,
+  type ProjectSettingsAsk
+} from './shared/projectSettingsAsk'
 
 export function koloftPrompt(backend: BackendId, quietTurnEnds = false): string {
   const context = {

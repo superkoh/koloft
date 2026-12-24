@@ -2673,6 +2673,44 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     saying `user`): a thread made as `auto_review` resumed as `auto_review`; one that
     `thread/settings/update` had changed resumed with the new reviewer, `user` or
     `auto_review`, with or without a turn after the change.
+- **`-c projects={"<folder>"={trust_level="untrusted"}}` holds a project's `.codex` back for one
+  start.** 2026-12-24, all 28 released versions from 0.161.0 to 0.180.0, the native binary of
+  each darwin-arm64 npm package on this Mac, `app-server`, throwaway homes, a stand-in model;
+  one run per cell, the same on all 28 unless said:
+  - Against a home that says `trusted`: the project's rules files, MCP servers, writable
+    folders, `approval_policy`, `sandbox_mode`, model and `AGENTS.md` were all off; its skills
+    stayed. No file of the home was written. The next start without the value had them all.
+  - The folder must be named by its real path, and each folder above it too: one trusted folder
+    above brings the ones below back. The dotted key (`-c projects."<folder>".trust_level=`)
+    does the same on the command line. In the `config` of one `thread/start`, `thread/resume` or
+    `thread/fork` only the nested object does; the dotted key there changes nothing.
+  - A held project shows in `config/read` with its settings and a `disabledReason`. One the
+    person marked untrusted in their own file says "is marked as untrusted"; one never answered
+    for says something else.
+  - In a folder held this way, a thread that names no limits gets `untrusted` as its approval
+    policy, as any folder set to untrusted does: every command that is not known to be safe asks.
+  - `mcp_servers` in a request come merged with the project's. A `-c mcp_servers.<name>.<key>`
+    for a server only the project starts fails a held `thread/start` (no `command`); naming that
+    server with a `command` and `enabled = false` in the request lets it start.
+  - A held `thread/resume` keeps the model and the `AGENTS.md` text already in the conversation,
+    and its writable folders, unless the request names `runtimeWorkspaceRoots`. It keeps
+    `never` and `danger-full-access`, too: `thread/settings/update` takes them back. 0.161.0,
+    0.162.0 and 0.162.1 answer such a resume with `workspaceWrite` in place of
+    `dangerFullAccess`.
+  - A `config.toml` of the project that cannot be parsed fails `config/read` and an ordinary
+    `thread/start`; a held one starts.
+  - The app-server's `fs/readDirectory` and `fs/readFile` read the project's rules files on every
+    version, with "os error 2" in the message for a folder that is not there.
+- **What the real screen names when it opens a conversation in such a tab.** The same day, a real
+  Koloft tab, throwaway home, the same stand-in. 0.180.0 names the approval policy and sandbox in
+  its first `thread/start` only when they are given on its command line, nothing on `/new`, and
+  the model and `runtimeWorkspaceRoots` in `thread/fork`. 0.161.0 names model, approval policy
+  and sandbox each time, as its own config says: after a pull its `/new` named the project's
+  model, `never` and `danger-full-access`. 0.180.0 opens a second conversation of its own for
+  the title (`:read-only`, `never`).
+- **The same over SSH.** The same day, the Docker lab, a 0.180.0 screen on this Mac and an
+  app-server 0.161.0, 0.178.0 or 0.180.0 on the Linux machine: the value held on each, before
+  and after a yes and a no, with `/new`, `/fork` and a restart.
 
 ## 12. Files a turn touched, and a command that opens a file
 

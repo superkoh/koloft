@@ -7,6 +7,7 @@ import { AttentionTracker, type SavedMark } from './attention'
 import { pushes, registerChannels } from './channels'
 import { HandOver, type HandOverDeps } from './handOver'
 import { InstructionAsks, type InstructionAskDeps } from './instructionAsks'
+import { ProjectSettingsAsks, type ProjectSettingsAsksDeps } from './projectSettingsAsks'
 import { SessionAsks, type SessionAskDeps } from './sessionAsks'
 import { SessionBackends, type SessionLifecycle } from '@core/agent/sessionBackends'
 import { SessionRuntime } from '@core/agent/sessionRuntime'
@@ -68,7 +69,8 @@ export interface SessionsStartDeps {
   eachTurn: Omit<Parameters<typeof followEachTurn>[1], 'asks' | 'slash' | 'replies' | 'lastReplyOf'>
   commands: Omit<Parameters<typeof registerSessionCommands>[1], 'session' | 'inbox'>
   eachState: Omit<Parameters<typeof followEachState>[1], 'asks' | 'slash' | 'nudge' | 'replies'>
-  channels: Omit<ChannelDeps, 'instructionAsks' | 'backends'>
+  channels: Omit<ChannelDeps, 'instructionAsks' | 'projectSettings' | 'backends'>
+  projectSettings: Omit<ProjectSettingsAsksDeps, 'asks' | 'broughtBy'>
 }
 
 export const start: PluginStart<
@@ -90,6 +92,7 @@ export const start: PluginStart<
       attention: AttentionTracker
       buildAsks: BuildLater<SessionAskDeps, SessionAsks>
       buildInstructionAsks: BuildLater<InstructionAskDeps, InstructionAsks>
+      projectSettingsAsks: ProjectSettingsAsks
       buildHandOver: BuildLater<HandOverDeps, HandOver>
       buildWorkspaces: BuildLater<WorkspaceManagerDeps, WorkspaceManager>
       connectInbox: (inbox: InboxService) => void
@@ -126,6 +129,15 @@ export const start: PluginStart<
   const instructionAsksBuilt: MadeLater<InstructionAsks> = () => instructionAsks
   const instructionAsksOrNone: ChannelDeps['instructionAsks'] = () =>
     instructionAsks ?? { views: () => [], answer: () => undefined }
+  const projectSettingsAsks = new ProjectSettingsAsks({
+    ...d.projectSettings,
+    broughtBy: (workspace) => sessionBackends.projectSettingsIn(workspace),
+    asks: {
+      views: () => instructionAsks?.views() ?? [],
+      askAboutAProject: (ask, answered) => instructionAsks?.askAboutAProject(ask, answered) ?? '',
+      endAnsweredElsewhere: (id) => instructionAsks?.endAnsweredElsewhere(id)
+    }
+  })
   const sessionCommand = sessionVerb(d.session, (tabId) => nudge.reportedToStarter(tabId))
   attention.turnIsItsStarters = sessionCommand.turnIsItsStarters
   attention.onlyAnsweredANudge = (tabId) => nudge.onlyAnswersANudge(tabId)
@@ -164,7 +176,8 @@ export const start: PluginStart<
   registerChannels(ipc, {
     ...d.channels,
     backends: sessionBackends,
-    instructionAsks: instructionAsksOrNone
+    instructionAsks: instructionAsksOrNone,
+    projectSettings: projectSettingsAsks
   })
   return {
     ...turnsTaken,
@@ -189,6 +202,7 @@ export const start: PluginStart<
     attention,
     buildAsks: (deps) => (asks = new SessionAsks(deps)),
     buildInstructionAsks: (deps) => (instructionAsks = new InstructionAsks(deps)),
+    projectSettingsAsks,
     buildHandOver: (deps) => new HandOver(deps),
     buildWorkspaces: (deps) => new WorkspaceManager(deps),
     connectInbox: (inbox) => {

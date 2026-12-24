@@ -920,6 +920,10 @@ export class ClaudeBackend implements SessionBackend {
     })
   }
 
+  async projectSettingsIn(): Promise<null> {
+    return null
+  }
+
   async trustsFolder(dir: string): Promise<boolean> {
     const machine = this.d.hosts.machineOf(dir)
     return machine ? claudeTrustsFolderOnMachine(machine, dir) : claudeTrustsFolderHere(dir)
