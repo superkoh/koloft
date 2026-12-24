@@ -14,6 +14,14 @@ export interface CliRuntime {
   env: NodeJS.ProcessEnv
   version: string
   verified: boolean
+  isKoloftsCopy: boolean
+}
+
+export interface OwnCopyChoice {
+  binary: string
+  unlessTheirsIs: string
+  onlyWithoutTheirs: boolean
+  argsThatOnlyReadTheSettings: string[]
 }
 
 export interface CliSpec {
@@ -45,16 +53,28 @@ function fileOnPath(command: string, pathVar: string | undefined): string | unde
     .find(executable)
 }
 
+export const ownCopyFolderName = (command: string): string => `${command}-cli`
+
+export const minorLineOf = (version: string): string => version.split('.').slice(0, 2).join('.')
+
+export const standInOf = (
+  spec: Pick<CliSpec, 'testCommandEnv'>,
+  env: NodeJS.ProcessEnv
+): string | undefined =>
+  env.KOLOFT_TEST_BACKGROUND === '1' ? env[spec.testCommandEnv] || undefined : undefined
+
 export async function resolveCliRuntime(
   spec: CliSpec,
   options: {
     env?: NodeJS.ProcessEnv
     shell?: string
+    ownCopy?: OwnCopyChoice
   } = {}
 ): Promise<CliRuntime> {
   const given = options.env ?? process.env
   const inherited = { ...given }
-  let binary = inherited.KOLOFT_TEST_BACKGROUND === '1' ? inherited[spec.testCommandEnv] : undefined
+  const standIn = standInOf(spec, inherited)
+  let binary = standIn
   let resolved = inherited
   if (!binary) {
     try {
@@ -73,8 +93,33 @@ export async function resolveCliRuntime(
       )
     }
   }
-  if (!binary || !path.isAbsolute(binary)) throw new Error(spec.notInstalled)
   const env = spec.environment(resolved)
+  const theirs = async (): Promise<CliRuntime> => {
+    if (!binary || !path.isAbsolute(binary)) throw new Error(spec.notInstalled)
+    return { ...(await versionOf(spec, binary, env)), isKoloftsCopy: false }
+  }
+  const { ownCopy } = options
+  if (standIn || !ownCopy) return theirs()
+  const found = await theirs().catch(() => undefined)
+  if (found && (ownCopy.onlyWithoutTheirs || found.version === ownCopy.unlessTheirsIs)) return found
+  try {
+    const own = await versionOf(spec, ownCopy.binary, env)
+    if (found && isNewer(found.version, own.version))
+      await exec(own.binary, ownCopy.argsThatOnlyReadTheSettings, {
+        env,
+        timeout: VERSION_TIMEOUT_MS
+      })
+    return { ...own, isKoloftsCopy: true }
+  } catch {
+    return found ?? theirs()
+  }
+}
+
+async function versionOf(
+  spec: CliSpec,
+  binary: string,
+  env: NodeJS.ProcessEnv
+): Promise<Omit<CliRuntime, 'isKoloftsCopy'>> {
   let stdout: string
   try {
     stdout = (

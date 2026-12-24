@@ -5,6 +5,7 @@ import type { Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { seedSettings, type E2EEnv } from './helpers/env'
 import { seedJsonl, snap, termIds } from './helpers/p1'
+import { TESTED_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 
 test.skip(
   process.env.KOLOFT_REAL_INSTALL !== '1',
@@ -79,7 +80,7 @@ async function installThrough(page: Page, title: string): Promise<void> {
 }
 
 // CC§10 CODEX§22
-test('REAL-INSTALL: the welcome installs Codex, then Claude Code, with the official scripts into an empty HOME, and finds each one right after', async ({
+test('REAL-INSTALL: the welcome installs Codex, in the version Koloft was tested with, then Claude Code, with the official scripts into an empty HOME, and finds each one right after', async ({
   env
 }) => {
   test.setTimeout(3 * OFFICIAL_INSTALL_MS)
@@ -111,6 +112,7 @@ test('REAL-INSTALL: the welcome installs Codex, then Claude Code, with the offic
 
     const found = await page.evaluate(() => window.api.sessions.backends(true))
     expect(found.filter((b) => b.available).map((b) => b.id)).toEqual(['claude', 'codex'])
+    expect(found.find((b) => b.id === 'codex')?.version).toBe(TESTED_CODEX_VERSION)
   } finally {
     await quitAndClose(app)
   }
