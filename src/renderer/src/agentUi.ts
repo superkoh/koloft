@@ -21,6 +21,8 @@ export function launchErrorMessage(e: unknown): string {
 
 export function resumeFailureMessage(res: Extract<SessionResumeResult, { ok: false }>): string {
   if (res.code === 'backend') return res.message || 'Resume failed'
+  if (res.code === 'rebuild-failed' && res.reason)
+    return `Could not rebuild the worktree: ${res.reason}`
   return res.code === 'cwd-missing' ? 'Folder is gone — cannot resume here' : 'Resume failed'
 }
 

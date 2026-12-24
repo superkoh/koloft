@@ -107,8 +107,8 @@ still_missing() { in_tree ls-files --deleted; }
 missing=$(still_missing) || exit 1
 while [ -n "$missing" ]; do
   before=$missing
-  in_tree checkout-index -a -q
-  missing=$(still_missing) && [ "$missing" != "$before" ] || exit 1
+  said=$(in_tree checkout-index -a -q 2>&1)
+  missing=$(still_missing) && [ "$missing" != "$before" ] || { printf '%s' "$said"; exit 1; }
 done`
 // PLATFORM§30
 const REGISTER_THE_WORKTREE_AGAIN_SH = `${IS_IT_STILL_REGISTERED_SH}
@@ -165,13 +165,11 @@ elif [ -n "$rebuild" ] && git -C "$root" show-ref --verify --quiet "refs/heads/$
 else set -- -b "$branch" "$base"; fi
 if [ -d "$tree" ]; then
   if [ -z "$rebuild" ] || ! is_no_worktree "$tree"; then echo ${THERE}
-  elif {
-    put_back_the_missing_files "$root" "$tree" "$@" && {
-      not_copied=$(copy_the_includes "$root" "$tree" 2>&1)
-      register_the_worktree_again "$root" "$tree" "$@"
-    }
-  } >/dev/null 2>&1; then printf '${MADE}\\n%s' "$not_copied"
-  else printf '${FAILED}\\n%s' 'The files missing from the worktree could not be put back'; fi
+  elif said=$(put_back_the_missing_files "$root" "$tree" "$@" 2>&1) && {
+    not_copied=$(copy_the_includes "$root" "$tree" 2>&1)
+    said=$(register_the_worktree_again "$root" "$tree" "$@" 2>&1)
+  }; then printf '${MADE}\\n%s' "$not_copied"
+  else printf '${FAILED}\\n%s' "\${said:-The files missing from the worktree could not be put back}"; fi
   exit 0
 fi
 git -C "$root" worktree remove "$tree" 2>/dev/null

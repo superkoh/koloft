@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, onTestFinished, vi } from 'vitest'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
@@ -1012,6 +1012,47 @@ describe('ClaudeBackend: the tabs of a workspace on this Mac', () => {
 
 const PAST_A_STATUS_LOG_POLL_MS = 1500
 
+// ADR-0028 ADR-0062
+describe('ClaudeBackend: a tab the Koloft before an update left running', () => {
+  it('that skips permission checks because the account picked for it does still counts as skipping them once taken back, and one whose account does not still counts as asking', async () => {
+    const cwd = tempFolderGoneAfterTheTest('koloft-taken-back-')
+    const facts = new Map<string, unknown>()
+    const aKoloftWith = (tabs: string[]): { backend: ClaudeBackend; tracker: SessionTracker } => {
+      const tracker = new SessionTracker(new SessionRuntime())
+      onTestFinished(() => tabs.forEach((id) => tracker.untrack(id)))
+      const backend = new ClaudeBackend({
+        pty: {
+          get: () => ({ alive: true, cwd }),
+          list: () => tabs.map((id) => ({ id, kind: 'claude', outlivesKoloft: true })),
+          noteAgentFacts: (id: string, known: unknown) => void facts.set(id, known)
+        },
+        tracker,
+        store: () => null,
+        events: () => {}
+      } as unknown as ClaudeBackendDeps)
+      backend.watchLocalHooks(cwd)
+      return { backend, tracker }
+    }
+    const tabs = ['pty-skips', 'pty-asks']
+    const before = aKoloftWith(tabs)
+    for (const id of tabs) {
+      before.tracker.track(id, cwd)
+      before.tracker.setPickedAccount(id, 'work', 'oauth')
+      before.backend.picked(id, id === 'pty-skips')
+      before.tracker.bindSession(id, '', `sid-of-${id}`, cwd, 'work')
+    }
+    const classes = ({ backend }: typeof before): string[] =>
+      tabs.map((id) => backend.permissionClass(id))
+    expect(classes(before)).toEqual(['bypass', 'prompting'])
+    before.backend.noteFactsForTheNextKoloft()
+
+    const after = aKoloftWith(tabs)
+    for (const id of tabs)
+      await after.backend.takeBack({ tabId: id, facts: facts.get(id), logBytesWhenKoloftLeft: 0 })
+    expect(classes(after)).toEqual(['bypass', 'prompting'])
+  })
+})
+
 describe('ClaudeBackend: a local tab binds once both of its start notes are on disk', () => {
   it("binds the session when claude's SessionStart is read before the shim's registration of the tab", async () => {
     const t = backendWithDirs()
@@ -1129,9 +1170,13 @@ describe('ClaudeBackend: a session started with -w, resumed on this Mac from the
 
 // CC§13
 describe('ClaudeBackend: a message one Claude Code session sent another with its own tool', () => {
-  it('is passed on as sent by that session to the running tab it went to, not as taken by that tab; a tab’s prompt hook naming the session a message came from passes it on as taken by that tab; one sent to a session no running tab holds is passed on nowhere', async () => {
+  it('is passed on as sent by that session to the running tab it went to, not as taken by that tab; a tab’s prompt hook naming the session a message came from passes it on as taken by that tab; one sent to a session no running tab holds, or whose hook could not tell which session it went to, is passed on nowhere, not even to a tab whose session is not known yet', async () => {
     const passedOn: { as: string; tab: string; from: string }[] = []
-    const t = backendWithDirs([{ tabId: 'pty-starter', sessionId: 'sid-starter', alive: true }], {
+    const openTabs = [
+      { tabId: 'pty-not-bound-yet', sessionId: '', alive: true },
+      { tabId: 'pty-starter', sessionId: 'sid-starter', alive: true }
+    ]
+    const t = backendWithDirs(openTabs, {
       messaged: (tab: string, from: string) => void passedOn.push({ as: 'messaged', tab, from }),
       sentItself: (tab: string, from: string) => void passedOn.push({ as: 'sentItself', tab, from })
     })
@@ -1141,7 +1186,7 @@ describe('ClaudeBackend: a message one Claude Code session sent another with its
     await vi.waitFor(() => expect(t.events).toEqual([[tabId, { type: 'bound', key: sessionId }]]), {
       timeout: 5000
     })
-    for (const to of ['sid-nobody', 'sid-starter'])
+    for (const to of ['sid-nobody', '', 'sid-starter'])
       t.writeLine({ event: SENT_TO_A_SESSION_EVENT, [TO_SESSION_FIELD]: to })
     t.writeLine({ event: 'prompt', [FROM_SESSION_FIELD]: 'sid-starter' })
     await vi.waitFor(
@@ -1451,11 +1496,7 @@ describe('ClaudeBackend: rebuilding a missing worktree on resume', () => {
       )
       const worktreePath = path.join(root, '.claude', 'worktrees', 'wt')
       try {
-        const rebuilt = await rebuildWorktree(
-          { worktreePath, branch: 'worktree-wt', baseRef: 'main' },
-          undefined
-        )
-        expect(rebuilt).toBe(true)
+        await rebuildWorktree({ worktreePath, branch: 'worktree-wt', baseRef: 'main' }, undefined)
         expect(fs.existsSync(worktreePath)).toBe(true)
       } finally {
         restorePath()
@@ -1492,8 +1533,11 @@ describe.each([
 ])('ClaudeBackend: a rebuild of a worktree, $where', ({ reach }) => {
   let world: World
   let worktreePath: string
-  const rebuild = (): Promise<boolean> =>
-    rebuildWorktree({ worktreePath, branch: 'worktree-wt', baseRef: 'main' }, reach(world))
+  const rebuild = (names: { branch?: string; baseRef?: string } = {}): Promise<void> =>
+    rebuildWorktree(
+      { worktreePath, branch: 'worktree-wt', baseRef: 'main', ...names },
+      reach(world)
+    )
 
   beforeEach(() => {
     world = makeWorld()
@@ -1515,11 +1559,14 @@ describe.each([
         dotGitFile
       )
 
-      expect(await rebuild()).toBe(false)
+      await expect(rebuild()).rejects.toMatchObject({
+        code: 'rebuild-failed',
+        reason: 'fatal: the checkout was stopped'
+      })
       expect(fs.existsSync(stopped)).toBe(true)
       expect(fs.existsSync(worktreePath)).toBe(false)
 
-      expect(await rebuild()).toBe(true)
+      await rebuild()
       expect(fs.existsSync(path.join(worktreePath, '.git'))).toBe(true)
       expect(fs.readFileSync(path.join(worktreePath, 'tracked.txt'), 'utf8')).toBe('tracked\n')
     }
@@ -1549,7 +1596,7 @@ describe.each([
         { mode: 0o755 }
       )
 
-      expect(await rebuild()).toBe(false)
+      await expect(rebuild()).rejects.toMatchObject({ code: 'rebuild-failed' })
       expect(
         execFileSync('git', ['-C', worktreePath, 'branch', '--show-current'], { encoding: 'utf8' })
       ).toBe('worktree-wt\n')
@@ -1564,7 +1611,7 @@ describe.each([
       gitIn(world.repo, 'worktree', 'add', '-q', '-b', 'worktree-wt', worktreePath)
       const half = leaveHalfMade(world.repo, worktreePath, shape)
 
-      expect(await rebuild()).toBe(true)
+      await rebuild()
       half.expectFinishedInPlace({ branch: 'worktree-wt' })
     }
   )
@@ -1583,7 +1630,34 @@ describe.each([
     fs.writeFileSync(path.join(worktreePath, 'unsaved.txt'), 'work nobody committed\n')
     const before = filesIn(worktreePath)
 
-    expect(await rebuild()).toBe(true)
+    await rebuild()
     expect(filesIn(worktreePath)).toEqual(before)
   })
+
+  it('of a deleted worktree that is locked fails with what git says is wrong, without its progress line', async () => {
+    gitIn(world.repo, 'worktree', 'add', '-q', '-b', 'worktree-wt', worktreePath)
+    gitIn(world.repo, 'worktree', 'lock', worktreePath)
+    fs.rmSync(worktreePath, { recursive: true })
+
+    await expect(rebuild()).rejects.toMatchObject({
+      code: 'rebuild-failed',
+      reason: expect.stringMatching(/^fatal: '.*\/wt' is a missing but locked worktree/)
+    })
+  })
+
+  it.each([
+    { what: 'a folder that is not under .claude/worktrees', home: 'elsewhere' },
+    { what: 'a recorded branch git would read as an option', branch: '--force' },
+    { what: 'a recorded base commit git would read as an option', baseRef: '--force' }
+  ])(
+    'of $what fails with no reason to give, and makes nothing',
+    async ({ what: _what, home = '.claude/worktrees', ...names }) => {
+      worktreePath = path.join(world.repo, home, 'wt')
+      await expect(rebuild(names)).rejects.toMatchObject({
+        code: 'rebuild-failed',
+        reason: undefined
+      })
+      expect(fs.existsSync(worktreePath)).toBe(false)
+    }
+  )
 })

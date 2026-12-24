@@ -83,6 +83,7 @@ import {
 } from './helpers/env'
 import { koloftInSession } from './helpers/remoteTab'
 import {
+  anOldSessionAsksAgainUntilThePersonPicksTheModel,
   ASKS_TO_RUN_AN_MCP_TOOL,
   codexAnswers,
   backgroundTerminalsEnded,
@@ -92,6 +93,7 @@ import {
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
   modelPicks,
+  seedAnOldCodexSessionWhereAModelApproves,
   threadsLetGo,
   toolApprovalAnswers,
   type CodexWireLine
@@ -1953,6 +1955,33 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await page.keyboard.press('Escape')
       await expect.poll(interruptions, { timeout: 30_000 }).toBe(2)
       await expect(row).toHaveClass(/st-waiting/, { timeout: 30_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0065 CODEX§11
+  test('E-RC-39: an old Codex session on the machine where a model approves asks the person again once resumed, and runs a risky command there only after the yes; once the person picks “Approve for me” there, it runs one with nobody asked, also after its tab was closed and opened again', async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await expect
+        .poll(() => heartbeatsAnsweredAsking(env, codexThreadNamesHeartbeat), { timeout: 60_000 })
+        .toBeGreaterThan(0)
+      seedAnOldCodexSessionWhereAModelApproves(
+        path.join(machineHome(env), '.koloft', 'codex-home'),
+        remoteDir(env)
+      )
+      await anOldSessionAsksAgainUntilThePersonPicksTheModel(
+        { app, page },
+        REMOTE_WS_NAME,
+        remoteDir(env),
+        () => machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+      )
     } finally {
       await quitAndClose(app)
     }
