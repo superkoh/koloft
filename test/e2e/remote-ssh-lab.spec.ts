@@ -3078,7 +3078,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     )
   })
 
-  // ADR-0064 CODEX§11
+  // ADR-0065 CODEX§11
   test('E-SSH-65: with a REAL Codex on a machine that trusts the folder, a project’s own config.toml can take access away from a new Codex tab but never give it (a stand-in model, a made-up API key, no real account): a command in the tab of a full-access account cannot write a file in a project marked read-only, nor can one in the tab of a read-only account in a project that asks for full access and never ask, while one in a tab started with permission prompts skipped in Koloft writes it though account and project both say read-only (opt-in, spends nothing)', async ({
     env
   }) => {

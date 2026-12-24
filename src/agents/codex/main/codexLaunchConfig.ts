@@ -187,7 +187,7 @@ const STRICTEST_FIRST: {
   sandbox_mode: ['read-only', 'workspace-write', 'danger-full-access']
 }
 
-// ADR-0064
+// ADR-0065
 export const AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS = {
   approval_policy: 'on-request',
   sandbox_mode: 'workspace-write'
@@ -221,7 +221,7 @@ export function projectSettings(configLayers: unknown, trustedJustNow: string[])
   return { trusted, trustedOrNot }
 }
 
-// ADR-0064 CODEX§11 CODEX§16
+// ADR-0065 CODEX§11 CODEX§16
 export function permissionsWithNonePicked(
   account: Record<string, unknown>,
   project: ProjectSettings,

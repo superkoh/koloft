@@ -31,7 +31,7 @@ describe('the developer instructions Koloft hands Codex', () => {
   )
 })
 
-// ADR-0064 CODEX§11 CODEX§16
+// ADR-0065 CODEX§11 CODEX§16
 describe('the permission flags of a new Codex tab on a machine when the person picked none', () => {
   const ASKS_BY_A_TABLE = { granular: { rules: true } }
   const HOME = '/home/me'

@@ -3734,7 +3734,7 @@ describe('CodexSessions', () => {
     }
   )
 
-  // ADR-0064 CODEX§11
+  // ADR-0065 CODEX§11
   it.each([
     {
       project: 'counts in full in a new worktree Koloft trusts for the person as it opens the tab',
@@ -3778,7 +3778,7 @@ describe('CodexSessions', () => {
     }
   )
 
-  // ADR-0064 CODEX§11
+  // ADR-0065 CODEX§11
   it('in the machine user’s home folder, typed as a path through a symlink and trusted there, their own ~/.codex, which Codex lists as a project’s, does not count as one', async () => {
     const codexIsThere = path.join(homeOnTheMachine(), '.local', 'bin', 'codex')
     const ownConfig = path.join(homeOnTheMachine(), '.codex', 'config.toml')
@@ -3794,7 +3794,7 @@ describe('CodexSessions', () => {
     expect(permissionFlagsOfTheLastScreen()).toEqual(['-a on-request', '-s workspace-write'])
   })
 
-  // ADR-0064 CODEX§16
+  // ADR-0065 CODEX§16
   it('on a machine with no Codex yet, a project’s own setting, in the repository’s root above the tab’s folder, counts in the very first tab: Codex is put there before Koloft asks it for the config', async () => {
     const bin = path.join(homeOnTheMachine(), '.local', 'bin')
     const codexThere = path.join(homeOnTheMachine(), '.koloft', 'codex-cli', 'bin', 'codex')

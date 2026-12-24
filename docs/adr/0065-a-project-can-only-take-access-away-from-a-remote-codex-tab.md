@@ -1,4 +1,4 @@
-# 0064 A project can only take access away from a remote Codex tab, never give more than the account
+# 0065 A project can only take access away from a remote Codex tab, never give more than the account
 
 **Constraint**: Codex lets a trusted project's own `.codex/config.toml` beat the account's
 `sandbox_mode` and `approval_policy` both ways: a read-only account got full access and
