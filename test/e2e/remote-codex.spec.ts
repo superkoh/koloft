@@ -2048,7 +2048,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // ADR-0065 CODEX§11
-  test('E-RC-36: with skip permission prompts off, /new and then /clear in a remote Codex tab that was closed and resumed each start a conversation with the sandbox the Mac account’s config.toml sets, not the wider one in the machine’s own, and with ask-first, though the machine’s own says never ask; the resumed conversation itself is handed neither, so it keeps what it had', async ({
+  test('E-RC-38: with skip permission prompts off, /new in a remote Codex tab that was closed and resumed, and /clear there after its app-server on the machine died and a new one took its place, each start a conversation with the sandbox the Mac account’s config.toml sets, not the wider one in the machine’s own, and with ask-first, though the machine’s own says never ask; the conversation resumed from its row, and the one Koloft opens again on the new app-server, are handed neither, so they keep what they had', async ({
     env
   }) => {
     seedSettings(env, { skipPermissions: false, hintsOff: true })
@@ -2066,22 +2066,36 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await expect.poll(() => tuiCalls(env).length, { timeout: 60_000 }).toBe(2)
       await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 30_000 })
 
-      await runIn(page, centerTerm(page), '/new')
-      await expect.poll(() => tuiCalls(env).length, { timeout: 30_000 }).toBe(3)
-      await runIn(page, centerTerm(page), '/clear')
-      await expect.poll(() => tuiCalls(env).length, { timeout: 30_000 }).toBe(4)
-
+      const openedSince = (): Record<string, unknown>[] =>
+        threadsOpenedOnTheMachine(env).slice(openedInTheFirstTab)
+      const askingNothing = { method: 'thread/resume' }
       const asTheAccountSays = {
         method: 'thread/start',
         approvalPolicy: 'on-request',
         sandbox: 'read-only'
       }
-      expect(threadsOpenedOnTheMachine(env).slice(openedInTheFirstTab)).toEqual([
-        { method: 'thread/resume' },
+
+      fs.writeFileSync(path.join(machineHome(env), 'fake-codex-next-title'), 'After new')
+      await runIn(page, centerTerm(page), '/new')
+      await waitStartupTurnOver(page, REMOTE_WS_NAME, 'After new')
+      expect(openedSince()).toEqual([askingNothing, asTheAccountSays])
+
+      killSession(machineServers(env)[1].pid, env)
+      await expect
+        .poll(openedSince, { timeout: A_DEAD_SERVER_IS_NOTICED_AND_REPLACED_WITHIN_MS })
+        .toEqual([askingNothing, asTheAccountSays, askingNothing])
+      await runIn(page, centerTerm(page), '/clear')
+      await expect.poll(() => tuiCalls(env).length, { timeout: 30_000 }).toBe(4)
+      expect(openedSince()).toEqual([
+        askingNothing,
         asTheAccountSays,
+        askingNothing,
         asTheAccountSays
       ])
-      expect(machineServers(env)[1].argv.join(' ')).not.toMatch(/sandbox_mode=|approval_policy=/)
+      const [, ...ofTheResumedTab] = machineServers(env)
+      expect(ofTheResumedTab).toHaveLength(2)
+      for (const { argv } of ofTheResumedTab)
+        expect(argv.join(' ')).not.toMatch(/sandbox_mode=|approval_policy=/)
     } finally {
       await quitAndClose(app)
     }
