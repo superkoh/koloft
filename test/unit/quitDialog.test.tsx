@@ -34,6 +34,7 @@ function asked(about: Partial<QuitQuestion> = {}, beforeQuitting?: () => void): 
       terminals: ['npm test'],
       stopEitherWay: [],
       remoteSessionsOpen: false,
+      someNotBackYet: false,
       ...about,
       beforeQuitting
     })
@@ -92,5 +93,12 @@ describe('the “Quit Koloft?” question', () => {
     const said = asked({ stopEitherWay: ['Codex'], remoteSessionsOpen: true })
     expect(said).toMatch(/Codex sessions on this Mac stop either way/)
     expect(said).toMatch(/remote machines are not stopped/)
+  })
+
+  it('says that stopping all also stops sessions left running that are not back in a tab yet, only when there are any', () => {
+    const line = 'Stop all also stops sessions you left running that are not back in a tab yet.'
+    expect(asked()).not.toContain(line)
+    cleanup()
+    expect(asked({ someNotBackYet: true })).toContain(line)
   })
 })

@@ -536,6 +536,7 @@ export function FreshnessPopover({
       {confirm !== null && (
         <PullConfirm
           count={confirm}
+          pullStillApplies={eligible && !offline}
           onCancel={() => setConfirm(null)}
           onConfirm={() => void doPull()}
         />

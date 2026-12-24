@@ -1,5 +1,6 @@
 import type { ChildProcess } from 'child_process'
 import type { BytesResult } from '../remote/ssh'
+import type { StandingInstructions } from '../standingInstructions'
 
 export interface RunOnMachineOptions {
   timeoutMs?: number
@@ -21,6 +22,7 @@ export interface TabContent {
   env?: Record<string, string>
   portOffset?: number
   ownerWords?: string
+  standing?: StandingInstructions
   loginPath?: string
   program: TabProgram
 }

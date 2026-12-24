@@ -19,7 +19,7 @@ import {
 } from './helpers/p1'
 import { openPluginPage, switchPlugin } from './helpers/extensions'
 import { startFakeDiscord } from './helpers/fakeDiscord'
-import { GUIDE_MOVED_NEWS } from '../../src/plugins/butler/api'
+import { GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS } from '../../src/plugins/butler/api'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 
@@ -37,11 +37,12 @@ const TOLD_GITHUB_SENTENCE =
 const TOLD_DISCORD_SENTENCE = "Koloftaddedtoyourinstructions:Theowner'sDiscordmessages"
 const OWNER = { id: '555', username: 'owner' }
 const BUTLER_WOULD_HAVE_HEARD_WITHIN_MS = 4000
-const KNOWN_BY_NEWER_KOLOFT = GUIDE_MOVED_NEWS.knownBy
+const KNOWN_BY_NEWER_KOLOFT: string[] = [GUIDE_MOVED_NEWS.knownBy, HOW_TO_ASK_NEWS.knownBy]
 const HEARD_ENOUGH_OF_IT_CHARS = 120
-const TOLD_ITS_OWN_LINES = GUIDE_MOVED_NEWS.text()
-  .replace(/\s+/g, '')
-  .slice(0, HEARD_ENOUGH_OF_IT_CHARS)
+const startOf = (notice: string): string =>
+  notice.replace(/\s+/g, '').slice(0, HEARD_ENOUGH_OF_IT_CHARS)
+const TOLD_ITS_OWN_LINES = startOf(GUIDE_MOVED_NEWS.text())
+const TOLD_HOW_TO_ASK = startOf(HOW_TO_ASK_NEWS.text('codex'))
 
 function butlerCalls(env: E2EEnv): ReturnType<typeof readAllCalls> {
   return readAllCalls(env).filter(
@@ -106,7 +107,7 @@ test.describe('The butler while a plugin switch changes', () => {
 
   for (const backend of SESSION_BACKENDS)
     // CC§23 CODEX§17 AGY§8
-    test(`a ${backend} butler resumed on a conversation from before koloft help stopped carrying the lines only for it is told them in its own tab`, async ({
+    test(`a ${backend} butler resumed on a conversation from before koloft help stopped carrying the lines only for it is told them in its own tab, and on Codex how to ask the owner too`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -122,7 +123,7 @@ test.describe('The butler while a plugin switch changes', () => {
         // AGY§8
         if (backend === 'agy') await sayHelloToTheAgyButlerAndWaitForItsTurnToEnd(page, tab)
         await expect
-          .poll(() => butlerSessionOnDisk(env)?.[KNOWN_BY_NEWER_KOLOFT]?.length ?? 0, {
+          .poll(() => butlerSessionOnDisk(env)?.[GUIDE_MOVED_NEWS.knownBy]?.length ?? 0, {
             timeout: 60_000
           })
           .toBe(1)
@@ -132,7 +133,9 @@ test.describe('The butler while a plugin switch changes', () => {
       }
       seedSettings(env, {
         butlerSession: Object.fromEntries(
-          Object.entries(butlerSessionOnDisk(env)!).filter(([key]) => key !== KNOWN_BY_NEWER_KOLOFT)
+          Object.entries(butlerSessionOnDisk(env)!).filter(
+            ([key]) => !KNOWN_BY_NEWER_KOLOFT.includes(key)
+          )
         )
       })
 
@@ -143,9 +146,8 @@ test.describe('The butler while a plugin switch changes', () => {
         await butlerRow(page).click()
         await landsOnTheButler(page)
         const tab = (await butlerRow(page).getAttribute('data-tab-id'))!
-        await expect
-          .poll(() => heardBy(page, env, tab), { timeout: 60_000 })
-          .toContain(TOLD_ITS_OWN_LINES)
+        for (const told of [TOLD_ITS_OWN_LINES, ...(backend === 'codex' ? [TOLD_HOW_TO_ASK] : [])])
+          await expect.poll(() => heardBy(page, env, tab), { timeout: 60_000 }).toContain(told)
       } finally {
         await quitAndClose(app)
       }

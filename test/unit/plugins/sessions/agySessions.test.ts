@@ -30,7 +30,9 @@ import { runWithATimeLimit } from '../../helpers/childWithATimeLimit'
 import { mocks } from '../../helpers/cliRuntimeStandIn'
 
 const overSsh = vi.hoisted(() => ({
-  send: vi.fn(async (..._args: unknown[]): Promise<void> => undefined)
+  send: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
+  linkUp: true,
+  OutOfReach: class extends Error {}
 }))
 
 vi.mock('../../../../src/main/cliRuntime', async () => ({
@@ -60,7 +62,11 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
       )?.title
     )
   },
-  agyConversations: async () => machine.rows as SummaryRow[],
+  AgyMachineOutOfReach: overSsh.OutOfReach,
+  agyConversations: async () => {
+    if (!overSsh.linkUp) throw new overSsh.OutOfReach()
+    return machine.rows as SummaryRow[]
+  },
   agySend: (...args: unknown[]) => overSsh.send(...args),
   agyBackgroundTasks: async () => {
     throw new Error('agy API not found')
@@ -3111,6 +3117,39 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       })
     ])
     expect(sessions.rows(repo)).toEqual([])
+  })
+
+  it('opening a remote conversation by its id before the background sync has reached the machine asks the machine itself and finds it; a machine out of reach is said to be so', async () => {
+    machine.connected = false
+    machine.rows = [
+      {
+        conversation_id: B,
+        title: 'Remote work',
+        preview: '',
+        workspace_uris: JSON.stringify(['file:///home/me/proj']),
+        last_modified_time: '2026-10-16 08:00:00+00:00',
+        step_count: 2,
+        born: 1_700_000_000_000
+      }
+    ]
+    const probes = {
+      dirExists: async () => true,
+      halfMade: async () => false,
+      occupantOf: () => null,
+      ...gitProbes(localGitOut)
+    }
+    const backend = agyBackend(
+      sessions,
+      probes,
+      () => probes,
+      () => false
+    )
+    const plan = () => backend.resumePlan(agySessionKey(B, 'devbox'))
+    onTestFinished(() => void (overSsh.linkUp = true))
+    overSsh.linkUp = false
+    expect(await plan()).toEqual({ action: 'unavailable', reason: 'unreachable' })
+    overSsh.linkUp = true
+    expect(await plan()).toEqual({ action: 'direct', cwd: REMOTE_WS })
   })
 
   it("with no agy on this Mac, the machine's conversations are still listed under its remote workspace, and this Mac's own are not", async () => {
