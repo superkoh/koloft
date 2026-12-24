@@ -38,6 +38,7 @@ export interface ChannelDeps {
   installed(): Promise<BackendAvailability[]>
   installTool(backend: BackendId): { tabId: string; cwd: string } | null
   list(): SessionInfo[]
+  staysOpenInATab(sessionId: string): boolean
   archive(id: string): boolean
   setResident(id: string, on: boolean): void
   killTab(tabId: string): Promise<boolean>
@@ -74,6 +75,10 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     if (typeof id === 'string' && id) deps.noteActivity(id)
   })
   ipc.handle(CHANNELS.list, () => deps.list())
+  ipc.handle(
+    CHANNELS.staysOpenInATab,
+    (id: unknown) => typeof id === 'string' && deps.staysOpenInATab(id)
+  )
   ipc.handle(CHANNELS.backends, (recheck: unknown) => {
     if (recheck === true) backends.forgetAvailability()
     return deps.installed()

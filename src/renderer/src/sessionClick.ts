@@ -23,6 +23,11 @@ export function offerForceCloseUnlessMainHasBoundIt(row: SessionRow): void {
   })
 }
 
+async function resumeUnlessItStaysOpen(row: SessionRow): Promise<void> {
+  if (await window.api.sessions.staysOpenInATab(row.id)) offerForceCloseUnlessMainHasBoundIt(row)
+  else await resumeSession(row)
+}
+
 export function visitTab(tabId: string): void {
   const st = useStore.getState()
   st.activateTab(tabId)
@@ -78,7 +83,7 @@ export function openSessionRow(row: SessionRow, wsPath: string): void {
         void resumeSession(row)
         return
       }
-      offerForceCloseUnlessMainHasBoundIt(row)
+      void resumeUnlessItStaysOpen(row)
       return
     }
     const tabId = liveTabOf(row.id, st.sessions, st.tabs)

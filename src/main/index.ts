@@ -2801,6 +2801,12 @@ function liveTabOfSession(sessionId: string | undefined): string | undefined {
   )
 }
 
+function staysOpenInATab(sessionId: string): boolean {
+  if (sleepers.tabOf(sessionId)) return true
+  const tabId = liveTabOfSession(sessionId)
+  return !!tabId && !!ptyMgr.get(tabId)?.alive && !closedTabs.has(tabId)
+}
+
 function endShellsNobodyShows(ids: string[]): void {
   for (const id of ids) {
     teardownKilledPtys.add(id)
@@ -4610,6 +4616,7 @@ function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
   return stopped.then(
     () => true,
     (error) => {
+      closedTabs.delete(tabId)
       sendToRenderer(CH.toast.show, String(error))
       return false
     }
@@ -6129,6 +6136,7 @@ const startedPlugins: PluginsStarted = startPlugins(
         installed: installedBackends,
         installTool,
         list: allSessions,
+        staysOpenInATab,
         archive: archiveSession,
         setResident: (id, on) => workspaceMgr?.setResident(id, on),
         killTab: (tabId) => killTabPty(tabId),
