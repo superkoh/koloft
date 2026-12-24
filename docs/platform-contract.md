@@ -2322,6 +2322,13 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `/private/var/…`), answers "is not a working tree" for a path git never registered,
   and refuses a locked one. A tree deleted with `git worktree remove` leaves nothing
   registered. (Measured, git 2.54.0, macOS, 2026-10-18, on a throwaway repo.)
+- **A locked worktree whose folder is gone is never marked `prunable`**: `git worktree list
+  --porcelain` shows it with its `locked` line alone, like one that is there, `git worktree
+  prune` keeps it, and `git worktree add` on its path exits 128 ("is a missing but locked
+  worktree"). `git worktree unlock <path>`, then `remove <path>`, clears it with the folder
+  still gone, and `add <path> <branch>` works again. `add` of a branch another worktree has
+  checked out exits 128, "is already used by worktree at '<path>'". (Measured, macOS,
+  2026-12-24, on a throwaway repo.)
 - **`git worktree add` stopped by SIGTERM mid-checkout can leave a half-filled folder that
   still has its `.git` file, though git already dropped the worktree**: it deletes
   `<repo>/.git/worktrees/<name>` first, then the folder, and gives up on the folder at the

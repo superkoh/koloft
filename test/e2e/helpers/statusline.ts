@@ -10,7 +10,7 @@ export const COLD_STATUS_LINE_DRAW_TIMEOUT_MS = 60_000
 
 const PROMPT_AFTER_THE_FOLDER_WENT = 'next words after the folder went'
 
-export const EFFORT_KOLOFT_STARTS_CLAUDE_ON = 'high'
+export const FAKE_CLAUDES_OWN_EFFORT = 'xhigh'
 
 export const CACHE_SEGMENT = /\bcache\s(\d+m|cold)\b/
 
@@ -47,7 +47,7 @@ export async function claudeStatusLineDrawnAgainAfterItsFolderIsRemoved(
   const drawn = (): Promise<void> =>
     expect
       .poll(() => statusLineDrawnInto(out), { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS })
-      .toContain(EFFORT_KOLOFT_STARTS_CLAUDE_ON)
+      .toContain(FAKE_CLAUDES_OWN_EFFORT)
   await drawn()
   fs.rmSync(out)
   fs.rmSync(folder, { recursive: true, force: true })
