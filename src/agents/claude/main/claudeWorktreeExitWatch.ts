@@ -5,6 +5,7 @@ import { finishAfterKoloftQuits, WorktreeRemovalWatch } from './claudeWorktreeEx
 export interface ClaudeWorktreeExitDeps {
   pidOf(tabId: string): number | undefined
   infoOf(tabId: string): Pick<BackendSessionInfo, 'sessionId' | 'treeRoot'> | undefined
+  anotherTabWorksIn(dir: string, tabId: string): boolean
   store(): {
     leavingWorktree(sessionId: string, tabId: string): void
     leftWorktree(sessionId: string, removed: boolean): void
@@ -42,8 +43,9 @@ export function claudeWorktreeExitWatch(
       return claudeSaid ? `Claude Code did not remove the worktree: ${claudeSaid}` : undefined
     },
     koloftQuits() {
-      if (leaving?.claudePid && leaving.treeRoot)
-        finishAfterKoloftQuits(leaving.claudePid, leaving.treeRoot)
+      if (!leaving?.claudePid || !leaving.treeRoot) return
+      if (d.anotherTabWorksIn(leaving.treeRoot, tabId)) return
+      finishAfterKoloftQuits(leaving.claudePid, leaving.treeRoot)
     }
   }
 }

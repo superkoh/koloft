@@ -1,6 +1,7 @@
 import { spawn } from 'child_process'
 import path from 'path'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
+import { HANGUP_GRACE_MS } from '../../../main/terminals/wire'
 import { stripTerminalCodes } from '@core/terminalCodes'
 
 // CC§4
@@ -104,16 +105,16 @@ nobody_else_works_in() {
     }'
 }`
 
-const LOOKS_WHILE_WHAT_CLAUDE_AND_KOLOFT_LEFT_THERE_ENDS = 10
+const LOOKS_A_SECOND_APART_PAST_THE_HANGUP_GRACE = HANGUP_GRACE_MS / 1000 + 5
 
 // CC§4 PLATFORM§41
 const FINISH_ONCE_CLAUDE_IS_GONE = `${NOBODY_ELSE_WORKS_IN_IT}
 while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
 looks=1
 until [ ! -d "$3" ] || nobody_else_works_in "$3"; do
-  [ "$looks" -lt ${LOOKS_WHILE_WHAT_CLAUDE_AND_KOLOFT_LEFT_THERE_ENDS} ] || exit
+  [ "$looks" -lt ${LOOKS_A_SECOND_APART_PAST_THE_HANGUP_GRACE} ] || exit
   looks=$((looks + 1))
-  sleep 0.5
+  sleep 1
 done
 cd /
 git -C "$2" worktree remove --force --force "$3"

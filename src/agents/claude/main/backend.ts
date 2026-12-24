@@ -648,6 +648,7 @@ export class ClaudeBackend implements SessionBackend {
     return claudeWorktreeExitWatch(tabId, hostOfTab, {
       pidOf: (id) => this.d.pty.pidOf(id),
       infoOf: (id) => this.d.tracker.infoOf(id),
+      anotherTabWorksIn: (dir, id) => !!this.sessionWorkingIn(dir, id),
       store: () => this.d.store()
     })
   }
@@ -807,16 +808,22 @@ export class ClaudeBackend implements SessionBackend {
 
   occupantOf(dir: string): string | null {
     if (isRemoteKey(dir)) return this.machineOccupantOf(dir)
+    const works = this.sessionWorkingIn(dir)
+    if (works) return occupantName(works)
+    return this.startingIn.size
+      ? this.startingOccupantOf(realThroughItsParent(path.resolve(dir)))
+      : null
+  }
+
+  private sessionWorkingIn(dir: string, besidesTab?: string): BackendSessionInfo | undefined {
     const target = path.resolve(dir)
-    for (const s of this.d.tracker.list()) {
-      if (!s.alive || s.remote) continue
-      const places = [s.treeRoot, worktreeFolderAround(s.cwd)]
-      if (places.some((p) => p && path.resolve(p) === target)) return occupantName(s)
+    return this.d.tracker.list().find((s) => {
+      if (!s.alive || s.remote || s.tabId === besidesTab) return false
       // CC§4
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
-      if (bound && path.resolve(bound.worktreePath) === target) return occupantName(s)
-    }
-    return this.startingIn.size ? this.startingOccupantOf(realThroughItsParent(target)) : null
+      const places = [s.treeRoot, worktreeFolderAround(s.cwd), bound?.worktreePath]
+      return places.some((p) => p && path.resolve(p) === target)
+    })
   }
 
   private startingOccupantOf(dir: string): string | null {
