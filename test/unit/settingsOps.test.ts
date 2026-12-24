@@ -310,26 +310,13 @@ describe('sanitizeLoadedSettings and the session defaults of each repository', (
 })
 
 describe('sanitizeLoadedSettings and Koloft’s own default model of each agent (Settings ▸ Sessions ▸ Default model)', () => {
-  it('fills Claude with Opus and High thinking for an owner upgrading from a Koloft that had no such setting, and leaves Codex and Antigravity unset', () => {
-    expect(sanitizeLoadedSettings({ fontSize: 13 }).koloftPicks).toEqual({
-      claude: { model: 'opus', effort: 'high' }
-    })
-  })
-
-  it('fills nothing for a brand-new owner, whose settings file is missing or empty', () => {
-    expect(sanitizeLoadedSettings({}).koloftPicks).toEqual({})
+  it('fills nothing in for any agent, whether the owner is brand-new, updates from a Koloft that had no such setting, or cleared it', () => {
     expect(sanitizeLoadedSettings(undefined).koloftPicks).toEqual({})
-    expect(DEFAULT_SETTINGS.koloftPicks).toEqual({})
+    expect(sanitizeLoadedSettings({ fontSize: 13 }).koloftPicks).toEqual({})
+    expect(sanitizeLoadedSettings({ fontSize: 13, koloftPicks: {} }).koloftPicks).toEqual({})
   })
 
-  it('never fills it again once the owner cleared it: the key saved with no pick loads as no pick', () => {
-    const cleared = { fontSize: 13, koloftPicks: {} }
-    expect(sanitizeLoadedSettings(cleared).koloftPicks).toEqual({})
-    const written = JSON.parse(JSON.stringify(sanitizeLoadedSettings(cleared)))
-    expect(sanitizeLoadedSettings(written).koloftPicks).toEqual({})
-  })
-
-  it('keeps each agent’s saved pick, an agent switched off included, and drops a pick no command line takes or that names no agent', () => {
+  it('keeps each agent’s saved pick, the Opus and High an earlier Koloft filled in for Claude and an agent switched off included, and drops a pick no command line takes or that names no agent', () => {
     expect(
       sanitizeLoadedSettings({
         sessionMethods: {
@@ -337,13 +324,13 @@ describe('sanitizeLoadedSettings and Koloft’s own default model of each agent 
           enabled: { claude: true, codex: false, agy: true }
         },
         koloftPicks: {
-          claude: { model: 'sonnet' },
-          codex: { model: 'gpt-6.1-sol', effort: 'low' },
+          claude: { model: 'opus', effort: 'high' },
+          codex: { model: 'gpt-6.1-sol' },
           agy: { model: 'has space', effort: 'ultra' },
           nobody: { model: 'opus' }
         }
       }).koloftPicks
-    ).toEqual({ claude: { model: 'sonnet' }, codex: { model: 'gpt-6.1-sol', effort: 'low' } })
+    ).toEqual({ claude: { model: 'opus', effort: 'high' }, codex: { model: 'gpt-6.1-sol' } })
   })
 
   it('is written by the window, where the owner picks it', () => {
@@ -819,8 +806,7 @@ describe('a settings file an older Koloft wrote', () => {
         !(k in older) &&
         k !== 'skipPermissionsAgreed' &&
         k !== 'onboardingSeen' &&
-        k !== 'hintsSeen' &&
-        k !== 'koloftPicks'
+        k !== 'hintsSeen'
       )
         expect(loaded[k], k).toEqual(v)
   })

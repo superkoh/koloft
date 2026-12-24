@@ -1,6 +1,5 @@
-import type { BackendId, OwnPick, SessionDefaults, Settings } from './types'
+import type { BackendId, OwnPick, SessionDefaults } from './types'
 import { SESSION_BACKENDS } from './sessionBackend'
-import { agentManifest } from '@core/agent/registry'
 import { cleanOwnPick, ownPickOf } from './sessionPicks'
 import { isRecord } from './workbenchState'
 import { cleanVersions } from '@core/ownerInstructions'
@@ -29,13 +28,6 @@ export function cleanPicks(raw: unknown): Partial<Record<BackendId, OwnPick>> {
     })
   )
 }
-
-export const KOLOFT_PICKS_AN_UPGRADE_STARTS_WITH: Settings['koloftPicks'] = Object.fromEntries(
-  SESSION_BACKENDS.flatMap((b) => {
-    const pick = agentManifest(b).pickEveryAccountRunsBelowItsCostlierOwnDefault
-    return pick ? [[b, pick]] : []
-  })
-)
 
 export function sanitizeSessionDefaults(raw: unknown): Record<string, SessionDefaults> {
   if (!isRecord(raw)) return {}

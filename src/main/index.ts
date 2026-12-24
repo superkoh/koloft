@@ -571,9 +571,9 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     if (!endedAfterTheNextBegan) attention.turnTextArrived(tabId, owedAsItsTextCame)
     nudge.settleOwed(tabId)
   },
-  prompted: (tabId) => {
+  prompted: (tabId, beganBeforeThisRun) => {
     consumeOutletDedupe(tabId)
-    nudge.turnStarted(tabId)
+    nudge.turnStarted(tabId, beganBeforeThisRun)
     announceNow(TURN_STARTED, tabId)
   },
   didSomething: (tabId) => nudge.didSomething(tabId),
@@ -3375,6 +3375,8 @@ app.whenReady().then(() => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
+    tellFromKoloft: (tabId, text) => sessionCommand.tellFromKoloft(tabId, text),
+    isKoloftsOwnSession: (sessionId) => sessionBackends.isKoloftsOwnSession(sessionId),
     handedOverAgain: (tabId, message) => sessionCommand.handedOverAgain(tabId, message),
     mayNotHaveArrived: (tabId, message, why) =>
       sessionCommand.mayNotHaveArrived(tabId, message, why),
@@ -3515,7 +3517,8 @@ app.whenReady().then(() => {
         model: l.model,
         effort: l.effort
       })
-      if (!res.ok) throw new Error(res.code === 'backend' ? res.message : couldNotStart(l.title))
+      if (!res.ok)
+        throw new Error(res.code === 'backend' ? res.message : couldNotStart(l.title, res.reason))
       const spawned: SpawnedTab = {
         id: res.id,
         kind: l.backend,
@@ -5123,7 +5126,10 @@ async function resumeRow(
     mode: plan.action
   })
   if (!res.ok) {
-    return { ok: false, error: couldNotStart(row.title, res.code === 'backend' ? res.message : '') }
+    return {
+      ok: false,
+      error: couldNotStart(row.title, res.code === 'backend' ? res.message : res.reason)
+    }
   }
   const spawned: SpawnedTab = {
     id: res.id,

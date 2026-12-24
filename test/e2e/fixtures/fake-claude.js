@@ -337,6 +337,8 @@ const EVENT_KEY = {
   ask: 'PermissionRequest',
   compacting: 'PreCompact'
 }
+// CC§13
+const envOfAToolHook = () => ({ ...process.env, CLAUDE_CODE_MESSAGING_SOCKET: peerSocket })
 function fireToolHooks(event, payload) {
   for (const group of hooks?.[event] ?? []) {
     if (group.matcher !== '*' && group.matcher !== payload.tool_name) continue
@@ -344,7 +346,8 @@ function fireToolHooks(event, payload) {
       try {
         cp.execSync(hook.command, {
           input: JSON.stringify({ session_id: sessionId, ...payload }),
-          stdio: ['pipe', 'ignore', 'ignore']
+          stdio: ['pipe', 'ignore', 'ignore'],
+          env: envOfAToolHook()
         })
       } catch {}
   }
@@ -395,8 +398,12 @@ function keepGoingIfStopped(out, payload) {
   fireHook('stop', { ...payload, stop_hook_active: true })
 }
 
+// CC§2
+const ALWAYS_HAS_A_TIME = new Set(['user', 'assistant', 'attachment'])
 function append(lines) {
-  fs.appendFileSync(transcript, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  const timestamp = new Date().toISOString()
+  const timed = lines.map((l) => (ALWAYS_HAS_A_TIME.has(l.type) ? { timestamp, ...l } : l))
+  fs.appendFileSync(transcript, timed.map((l) => JSON.stringify(l)).join('\n') + '\n')
 }
 
 function git(args, at) {
