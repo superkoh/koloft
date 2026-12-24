@@ -28,6 +28,7 @@ import {
 } from '../../helpers/agyStore'
 import { runWithATimeLimit } from '../../helpers/childWithATimeLimit'
 import { mocks } from '../../helpers/cliRuntimeStandIn'
+import { MIN_AGY_VERSION } from '../../../../src/agents/agy/main/agyMinimum'
 
 const overSsh = vi.hoisted(() => ({
   send: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
@@ -35,7 +36,8 @@ const overSsh = vi.hoisted(() => ({
   OutOfReach: class extends Error {}
 }))
 
-vi.mock('../../../../src/main/cliRuntime', async () => ({
+vi.mock('../../../../src/main/cliRuntime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../src/main/cliRuntime')>()),
   resolveCliRuntime: (await import('../../helpers/cliRuntimeStandIn')).mocks.runtime
 }))
 
@@ -285,6 +287,40 @@ describe('AgySessions launch', () => {
     expect(env.GEMINI_API_KEY).toBeUndefined()
     expect(env.AGY_ADC_AUTH).toBeUndefined()
   })
+
+  // AGY§3
+  it.each([
+    { after: 'lifted it to', version: MIN_AGY_VERSION },
+    { after: 'left it at', version: '0.0.1' }
+  ])(
+    'an agy older than Koloft supports is updated by "agy update", once per app run and told to the owner; once the update $after $version, a tab starts or is refused with what to do',
+    async ({ version }) => {
+      const binary = path.join(home, 'old-agy')
+      const calls = path.join(home, 'old-agy-calls')
+      fs.writeFileSync(binary, `#!/bin/sh\necho "$*" >> "${calls}"\n`, { mode: 0o755 })
+      const at = (v: string): object => ({
+        binary,
+        env: { HOME: home, PATH: '/usr/bin:/bin' },
+        version: v,
+        verified: true
+      })
+      mocks.runtime.mockResolvedValueOnce(at('0.0.1')).mockResolvedValue(at(version))
+      const lifted = version === MIN_AGY_VERSION
+      const error = vi.mocked(sessions['deps'].error)
+      const refused = `Koloft needs Antigravity CLI ${MIN_AGY_VERSION} or newer, and this Mac has ${version}. Run "agy update", then try again.`
+      if (lifted) await launch()
+      else await expect(launch()).rejects.toThrow(refused)
+      expect(error.mock.calls[0][0]).toBe(
+        `Antigravity CLI 0.0.1 is older than ${MIN_AGY_VERSION}, the oldest this Koloft supports. Updating it now…`
+      )
+      expect(await sessions.availability({ force: true })).toMatchObject(
+        lifted ? { available: true, version } : { available: false, reason: refused }
+      )
+      expect(fs.readFileSync(calls, 'utf8')).toBe('update\n')
+      expect(error).toHaveBeenCalledTimes(lifted ? 1 : 2)
+      expect(created).toHaveLength(lifted ? 1 : 0)
+    }
+  )
 
   it('does not start without a usable account', async () => {
     fake.picked = undefined

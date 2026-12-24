@@ -13,6 +13,15 @@ const stalls = path.join(home, 'fake-tool-installer-stalls')
 if (fs.existsSync(stalls)) {
   fs.writeFileSync(stalls, String(process.pid))
   setInterval(() => {}, 60_000)
+} else if (process.env.CODEX_INSTALL_DIR) {
+  const version = fs.readFileSync(path.join(home, 'fake-tool-installer-codex-version'), 'utf8')
+  const standalone = path.join(process.env.CODEX_HOME, 'packages', 'standalone')
+  const bin = path.join(standalone, 'releases', `${version}-fake-mac`, 'bin')
+  fs.mkdirSync(bin, { recursive: true })
+  fs.symlinkSync(path.join(__dirname, 'fake-codex.js'), path.join(bin, 'codex'))
+  fs.writeFileSync(path.join(bin, 'fake-codex-version'), version)
+  fs.symlinkSync(path.dirname(bin), path.join(standalone, 'current'))
+  console.log(`codex ${version} installed`)
 } else {
   const bin = path.join(home, '.local', 'bin')
   fs.mkdirSync(bin, { recursive: true })

@@ -553,6 +553,7 @@ export interface BackendAvailability {
   reason?: string
   version?: string
   verified?: boolean
+  isKoloftsCopy?: boolean
 }
 
 export type LaunchPermission = 'default' | 'acceptEdits' | 'bypass'
