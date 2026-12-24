@@ -1406,10 +1406,7 @@ describe('seeing to Codex on a machine', () => {
     const BAD = '0.178.0'
     fs.writeFileSync(
       path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex'),
-      A_CODEX_WHOSE_TAB_SERVER_STAYS_UP.replace(
-        '\n',
-        `\n[ "$1" = --version ] && { echo codex-cli ${BAD}; exit 0; }\n`
-      )
+      `#!/bin/sh\n[ "$1" = --version ] && { echo codex-cli ${BAD}; exit 0; }\n${A_CODEX_WHOSE_TAB_SERVER_STAYS_UP}`
     )
     const bin = path.join(m.home, '.local', 'bin')
     fs.mkdirSync(bin, { recursive: true })
