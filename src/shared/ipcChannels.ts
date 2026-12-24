@@ -174,6 +174,8 @@ export const CH = {
     check: 'connectors:check',
     setBinding: 'connectors:set-binding',
     workspaceBindings: 'connectors:workspace-bindings',
+    setInbox: 'connectors:set-inbox',
+    setInboxEveryMin: 'connectors:set-inbox-every-min',
     startSetup: 'connectors:start-setup',
     submitSecret: 'connectors:submit-secret',
     listSetupSessions: 'connectors:setup-sessions-list',

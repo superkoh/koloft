@@ -83,6 +83,30 @@ export function codexPromptsSent(wire: CodexWireLine[]): unknown[] {
   )
 }
 
+const ON_TWO_STATUS_PAGES = [
+  '  Server:       unix:///codex.sock',
+  '  Model:        fake-codex-paged'
+]
+const STATUS_REPORT_PAGES = [
+  [...ON_TWO_STATUS_PAGES, '  Limits:       80% left'],
+  [...ON_TWO_STATUS_PAGES, '  Permissions:  Workspace', '  Agents.md:    AGENTS.md'],
+  ['  Thread name:  paged thread', '  Session:      01a2a53f-fb7f']
+]
+
+export function codexOpensStatusAsAReportInPages(env: E2EEnv): void {
+  fs.writeFileSync(
+    path.join(env.home, 'fake-codex-status-report'),
+    JSON.stringify(STATUS_REPORT_PAGES)
+  )
+}
+
+export function expectEveryStatusPageOnceAndNoChat(answer: string): void {
+  const lines = answer.split('\n').map((line) => line.trim())
+  const rows = [...new Set(STATUS_REPORT_PAGES.flat().map((row) => row.trim()))]
+  expect(rows.filter((row) => lines.filter((line) => line === row).length !== 1)).toEqual([])
+  expect(answer).not.toMatch(/Codex fixture ready|Codex done|not .*every page/)
+}
+
 export const ASKS_TO_RUN_AN_MCP_TOOL = 'call the probe tool'
 export const MCP_TOOL_APPROVAL_LINE =
   'Asks: Allow the probe MCP server to run tool "ping"? host: example.com'
