@@ -15,6 +15,7 @@ import {
   stopCodexServerCmd,
   stopCodexServerNobodyKeepsCmd,
   sweepCodexServersCmd,
+  type MachineUpstreamOptions,
   type ServerStartedAgain,
   machineAppServerCmd,
   ownerWordsLines,
@@ -915,6 +916,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         },
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
+        threadOnScreen: () => undefined,
+        rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: async () => 'failed',
         maxFrameBytes: 1 << 20,
@@ -994,6 +997,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         login: { params: async () => undefined, refreshed: async () => ({}) },
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
+        threadOnScreen: () => undefined,
+        rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: async () => 'failed',
         maxFrameBytes: DEFAULT_MAX_FRAME,
@@ -1015,7 +1020,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
 
   async function typeWhileTheLineDies(
     reached: string[],
-    typed: string[]
+    typed: string[],
+    more: Partial<MachineUpstreamOptions> = {}
   ): Promise<{
     answerResumeThenType(reply: Frame): void
     afterTheDrop(): Frame[]
@@ -1036,10 +1042,13 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         login: { params: async () => undefined, refreshed: async () => ({}) },
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
+        threadOnScreen: () => undefined,
+        rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: async () => 'failed',
         maxFrameBytes: 1 << 20,
-        report: () => {}
+        report: () => {},
+        ...more
       },
       () => {},
       (error) => {
@@ -1149,6 +1158,22 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     expect(drop.afterTheDrop()).toEqual(rejoinedThen())
   }, 15_000)
 
+  // CODEX§21
+  it('resumes the conversation on screen, not the one the machine started last, and only then says the line is back, so what else runs there is looked for after it', async () => {
+    let askedBeforeItSaidSo: Frame[] | undefined
+    const drop = await typeWhileTheLineDies([], [], {
+      threadOnScreen: () => 'gone-back-to',
+      rejoined: () => (askedBeforeItSaidSo = drop.afterTheDrop())
+    })
+    expect(drop.afterTheDrop().at(-1)).toMatchObject({
+      method: 'thread/resume',
+      params: { threadId: 'gone-back-to' }
+    })
+    expect(askedBeforeItSaidSo).toBeUndefined()
+    drop.answerResumeThenType({ result: { thread: { turns: [] } } })
+    await vi.waitFor(() => expect(askedBeforeItSaidSo).toBeDefined())
+  }, 15_000)
+
   // CODEX§16 CODEX§17 CODEX§20
   it("asks, when it resumes the person's chat by itself after the line dropped, for the skills' descriptions and the model's question tool, as a new app-server gives the chat only the features that request carries", async () => {
     const drop = await typeWhileTheLineDies([], [])
@@ -1242,6 +1267,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         login: { params: async () => undefined, refreshed: async () => ({}) },
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
+        threadOnScreen: () => undefined,
+        rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: () => {
           startedAgain++

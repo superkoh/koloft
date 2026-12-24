@@ -164,6 +164,7 @@ export interface SessionLifecycle {
   turnEnded(tabId: string, turn: Turn, endedAfterTheNextBegan: boolean, lastReply?: string): void
   asked(tabId: string, id: string): void
   promptBeforeBind(tabId: string, shown: boolean): void
+  unseenTurn(event: Extract<SessionEvent, { type: 'unseen-turn' }>): void
 }
 
 const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
@@ -227,6 +228,9 @@ export class SessionBackends {
         break
       case 'did':
         if (event.what !== undefined) this.lifecycle.didSomething(tabId)
+        break
+      case 'unseen-turn':
+        this.lifecycle.unseenTurn(event)
         break
       case 'model-busy':
         if (event.tell) this.modelBusy(tabId)
