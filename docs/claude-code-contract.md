@@ -2530,6 +2530,21 @@ the removal if Koloft quits first.
     (SessionStart `startup`, its id as its `name`); the last record after `/background` was
     `cost-state`, naming no successor.
   - `claude agents --json` took 50 ms with no TTY and left out no running session.
+- **The same files on a Mac, and whose environment a copy gets.** 2026-12-24, CC 2.1.358
+  darwin-arm64, a throwaway `HOME`, a stand-in Messages API, an `apiKeyHelper` key, python
+  ptys, one run: window A started with `KOLOFT_TAB_ID=tab-A` made the first copy (a bare
+  `/fork`), then window B with `KOLOFT_TAB_ID=tab-B` made three more.
+  - `forkParentSessionId` named the right window in all four. A bare `/fork` read as on Linux,
+    its `name` the window's first prompt. While its model call was held 5 s a copy read
+    `status: "busy"`, `tempo: "active"`; after its turn `idle` and `idle`; with an
+    AskUserQuestion open `status: "waiting"`, `waitingFor: "input needed"`, `needs: "answer:
+    Which colour? (Red · Blue)"`; before a Bash call `needs: "approve Bash: <command>"`.
+  - The hooks of all four, B's three too, ran with `KOLOFT_TAB_ID=tab-A`, and so did the Bash
+    command of the one asked to print its environment: a copy's environment is that of the
+    window whose `/fork` started the background service, not of the window it was made in.
+  - `claude stop <jobId>` with a `claude attach <jobId>` open in another pty ended both: the
+    attached process printed "Session <jobId> has exited." and was gone within 4 s;
+    `state.json` stayed, with `state: "stopped"`, and the registry file went.
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
