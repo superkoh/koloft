@@ -270,6 +270,15 @@ async function tabOf(page: Page, sessionId: string): Promise<string> {
   return all.find((s) => s.sessionId === sessionId)!.tabId
 }
 
+async function helperNamedTidy(page: Page): Promise<SessionInfo> {
+  const helper = async (): Promise<SessionInfo | undefined> => {
+    const all = await page.evaluate(() => window.api.sessions.list())
+    return all.find((s) => s.alive && s.title === 'Tidy' && s.sessionId)
+  }
+  await expect.poll(helper, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBeTruthy()
+  return (await helper())!
+}
+
 function promptContexts(env: E2EEnv): string[] {
   return codexPromptContexts(fakeCodexLog<CodexHookOutput>(env, CODEX_HOOK_OUTPUT_LOG))
 }
@@ -866,12 +875,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         '/ask Merge #41?|Merge|Leave it'
       )
       fake.say(OWNER, '/koloft session new --name Tidy -- Sort out the to-dos.')
-      const helper = async () => {
-        const all = await page.evaluate(() => window.api.sessions.list())
-        return all.find((s) => s.alive && s.title === 'Tidy' && s.sessionId)
-      }
-      await expect.poll(helper, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBeTruthy()
-      const { tabId: tab, sessionId: helperId } = (await helper())!
+      const { tabId: tab, sessionId: helperId } = await helperNamedTidy(page)
       const card = "❓ **Tidy (Alfred's helper)** is waiting for you.\nMerge #41?\n1. Merge"
       await expect
         .poll(() => said(fake).some((p) => p.startsWith(card)), {
@@ -898,6 +902,55 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     } finally {
       await quitAndClose(app)
       await fake.close()
+    }
+  })
+
+  test('a helper in the butler’s folder that asks its question while the butler’s koloft discord shot of a slow page is still on its way gets its card in the channel after that picture, not above it', async ({
+    env
+  }) => {
+    seedConductor(env, 'claude')
+    const fake = await startFakeDiscord(env)
+    const server = await startEchoServer()
+    let pageFinishes!: () => void
+    const slow = server.route('/slow-plan', (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.write('<!doctype html><title>plan</title><h1>The plan</h1>')
+      pageFinishes = () => res.end()
+    })
+    const { app, page } = await connected(env, fake)
+    try {
+      fake.say(OWNER, '/koloft session new --name Tidy -- Sort out the to-dos.')
+      const { tabId: tab } = await helperNamedTidy(page)
+      const helperStatus = async (): Promise<string | undefined> =>
+        (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tab)?.status
+      await expect.poll(helperStatus, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBe('waiting')
+
+      fake.say(OWNER, `/koloft discord shot ${slow}`)
+      await expect
+        .poll(() => server.count('/slow-plan'), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+        .toBe(1)
+      await page.evaluate(
+        (id) => window.api.terminal.write(id, '/ask Merge #41?|Merge|Leave it\r'),
+        tab
+      )
+      await expect.poll(helperStatus).toBe('approval')
+      pageFinishes()
+
+      await expect
+        .poll(() => questionCards(fake, 'Merge #41?').length, {
+          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+        })
+        .toBe(1)
+      expect(uploads(fake).map((p) => [p.channelId, isPng(p.files[0].data)])).toEqual([
+        [CHANNEL, true]
+      ])
+      expect(fake.posted.indexOf(uploads(fake)[0])).toBeLessThan(
+        fake.posted.indexOf(questionCards(fake, 'Merge #41?')[0])
+      )
+    } finally {
+      await quitAndClose(app)
+      await fake.close()
+      await server.close()
     }
   })
 

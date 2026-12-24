@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { execFileSync, spawn, spawnSync } from 'child_process'
+import net from 'net'
 import fs from 'fs/promises'
 import os from 'os'
 import path from 'path'
 import { once } from 'events'
 import WebSocket from 'ws'
-import type { CodexFrame } from '../../src/agents/codex/main/codexTransport'
+import type { CodexFrame, KeptServer } from '../../src/agents/codex/main/codexTransport'
 import { remoteAnswerCommand } from '../../src/main/remote/install'
 import { sharedProcessTable } from '../../src/main/processTable'
 
@@ -871,4 +873,263 @@ describe('Codex TUI transport', () => {
     await transport.stop()
     await expect(fs.stat(transport.url.slice('unix://'.length))).rejects.toThrow()
   })
+})
+
+// ADR-0062 CODEX§47
+describe('the Codex server of a tab that outlives Koloft', () => {
+  const FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE = path.join(
+    __dirname,
+    '..',
+    'e2e',
+    'fixtures',
+    'fake-codex.js'
+  )
+  const A_SERVER_STARTS_WITHIN_MS = 10_000
+
+  const keptTransport = (outlivesKoloft: true | KeptServer, ownersEnv: NodeJS.ProcessEnv = {}) =>
+    createCodexTransport({
+      binary: FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE,
+      cwd: directory,
+      env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex'), ...ownersEnv },
+      outlivesKoloft,
+      onFrame: () => {}
+    })
+
+  const argsOf = (pid: number): string =>
+    execFileSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' })
+
+  async function reaches(url: string, headers: Record<string, string>): Promise<boolean> {
+    const socket = new WebSocket(url, { headers })
+    cleanups.push(async () => socket.terminate())
+    return once(socket, 'open').then(
+      () => true,
+      () => false
+    )
+  }
+
+  it(
+    'starts as a server of its own on a port only its token opens, which the screen reaches through Koloft; the token is in no process list, and the server stops with the tab',
+    async () => {
+      const transport = await keptTransport(true)
+      cleanups.push(() => transport.stop())
+      const kept = transport.kept()!
+      expect(processAlive(kept.server.pid)).toBe(true)
+      expect(Number(await fs.readFile(path.join(kept.relayDir, 'server.pid'), 'utf8'))).toBe(
+        kept.server.pid
+      )
+      const where = `ws://127.0.0.1:${kept.server.port}`
+      expect(await reaches(where, {})).toBe(false)
+      expect(await reaches(where, { authorization: 'Bearer nope' })).toBe(false)
+      expect(await reaches(where, { authorization: `Bearer ${kept.server.token}` })).toBe(true)
+      expect(argsOf(kept.server.pid)).not.toContain(kept.server.token)
+
+      const screen = await connect(transport.url)
+      await handshake(screen)
+      const started = nextFrame(screen)
+      screen.send(JSON.stringify({ id: 2, method: 'thread/start', params: { cwd: directory } }))
+      expect(await started).toMatchObject({ id: 2, result: { thread: { cwd: directory } } })
+
+      await transport.stop()
+      await expect.poll(() => processAlive(kept.server.pid)).toBe(false)
+    },
+    A_SERVER_STARTS_WITHIN_MS * 2
+  )
+
+  it.each(['FORCE_COLOR', 'CLICOLOR_FORCE'])(
+    'starts and answers the screen when the owner has %s=1 set, which makes Codex write its address in colour',
+    async (forcesColour) => {
+      const transport = await keptTransport(true, { [forcesColour]: '1' })
+      cleanups.push(() => transport.stop())
+      await handshake(await connect(transport.url))
+    },
+    A_SERVER_STARTS_WITHIN_MS * 2
+  )
+
+  it(
+    'is taken back by the next Koloft, whose screen joins the same server and finds its thread there, and no second server starts',
+    async () => {
+      const first = await keptTransport(true)
+      cleanups.push(() => first.stop())
+      const kept = first.kept()!
+      const screen = await connect(first.url)
+      await handshake(screen)
+      const started = nextFrame(screen)
+      screen.send(JSON.stringify({ id: 2, method: 'thread/start', params: { cwd: directory } }))
+      const threadId = ((await started) as { result: { thread: { id: string } } }).result.thread.id
+      screen.terminate()
+
+      const next = await keptTransport(JSON.parse(JSON.stringify(kept)))
+      cleanups.push(() => next.stop())
+      expect(next.url).toBe(first.url)
+      const again = await connect(next.url)
+      await handshake(again)
+      const resumed = nextFrame(again)
+      again.send(
+        JSON.stringify({ id: 2, method: 'thread/resume', params: { threadId, excludeTurns: true } })
+      )
+      expect(await resumed).toMatchObject({ id: 2, result: { thread: { id: threadId } } })
+      expect(next.kept()?.server.pid).toBe(kept.server.pid)
+      const servers = (
+        await fs.readFile(path.join(directory, 'fake-codex-server-calls.jsonl'), 'utf8')
+      )
+        .split('\n')
+        .filter(Boolean)
+      expect(servers).toHaveLength(1)
+
+      await next.stop()
+      await expect.poll(() => processAlive(kept.server.pid)).toBe(false)
+    },
+    A_SERVER_STARTS_WITHIN_MS * 2
+  )
+
+  // CODEX§34
+  it(
+    'a server that dies after the screen joined it drops the screen, and the screen that connects again reaches the server started in its place with its first message',
+    async () => {
+      const errors: Error[] = []
+      let replaced = 0
+      const transport = await createCodexTransport({
+        binary: FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE,
+        cwd: directory,
+        env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex') },
+        outlivesKoloft: true,
+        onFrame: () => {},
+        onServerReplaced: () => replaced++,
+        onError: (e) => errors.push(e)
+      })
+      cleanups.push(() => transport.stop())
+      const crashed = transport.kept()!.server.pid
+      const screen = await connect(transport.url)
+      await handshake(screen)
+      const dropped = once(screen, 'close')
+      process.kill(crashed, 'SIGKILL')
+      await dropped
+      const again = await connect(transport.url)
+      const answered = nextFrame(again)
+      again.send(
+        JSON.stringify({
+          id: 1,
+          method: 'initialize',
+          params: { clientInfo: { name: 'test', version: '1' } }
+        })
+      )
+      expect(await answered).toMatchObject({ id: 1, result: expect.anything() })
+      expect(transport.kept()!.server.pid).not.toBe(crashed)
+      expect(replaced).toBe(1)
+      expect(errors).toEqual([])
+    },
+    A_SERVER_STARTS_WITHIN_MS * 2
+  )
+
+  const A_START_TIME_OF_ANOTHER_PROCESS = 'Mon Jan  1 00:00:00 2001'
+
+  async function aPortThatCountsWhoComes(): Promise<{ port: number; came: () => number }> {
+    let came = 0
+    const listener = net.createServer((socket) => {
+      came++
+      socket.destroy()
+    })
+    await new Promise<void>((listening) => listener.listen(0, '127.0.0.1', listening))
+    cleanups.push(() => new Promise<void>((closed) => listener.close(() => closed())))
+    return { port: (listener.address() as net.AddressInfo).port, came: () => came }
+  }
+
+  function aProcessWithAChildInItsGroup(): { pid: number; group: () => number[] } {
+    const leader = spawn(
+      process.execPath,
+      [
+        '-e',
+        "require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 600000)'], { stdio: 'ignore' }); setTimeout(() => {}, 600000)"
+      ],
+      { detached: true, stdio: 'ignore' }
+    )
+    const pid = leader.pid!
+    cleanups.push(async () => {
+      try {
+        process.kill(-pid, 'SIGKILL')
+      } catch {}
+    })
+    const group = (): number[] =>
+      execFileSync('ps', ['-axo', 'pid=,pgid='], { encoding: 'utf8' })
+        .split('\n')
+        .map((line) => line.trim().split(/\s+/).map(Number))
+        .filter(([, pgid]) => pgid === pid)
+        .map(([member]) => member)
+    return { pid, group }
+  }
+
+  const STOPPING_A_RUN_GIVES_UP_WITHIN_MS = 15_000
+
+  async function takenBackFrom(server: KeptServer['server']): Promise<string[]> {
+    const errors: Error[] = []
+    const relayDir = await fs.mkdtemp(path.join(directory, 'relay-'))
+    const made = await createCodexTransport({
+      binary: FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE,
+      cwd: directory,
+      env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex') },
+      outlivesKoloft: { relayDir, server },
+      onFrame: () => {},
+      onError: (error) => void errors.push(error)
+    }).catch((error: Error) => {
+      errors.push(error)
+      return undefined
+    })
+    if (made) cleanups.push(() => made.stop().catch(() => {}))
+    await expect.poll(() => errors.length).toBeGreaterThan(0)
+    await expect
+      .poll(
+        () =>
+          fs.stat(relayDir).then(
+            () => true,
+            () => false
+          ),
+        { timeout: STOPPING_A_RUN_GIVES_UP_WITHIN_MS }
+      )
+      .toBe(false)
+    return errors.map((error) => error.message)
+  }
+
+  it(
+    'after a restart, a remembered server whose pid is now another process, started at another time, counts as gone: taking it back fails, and Koloft neither reaches its port nor signals that process or its group',
+    async () => {
+      const someoneElse = aProcessWithAChildInItsGroup()
+      await expect.poll(() => someoneElse.group()).toHaveLength(2)
+      const port = await aPortThatCountsWhoComes()
+      const errors = await takenBackFrom({
+        pid: someoneElse.pid,
+        started: A_START_TIME_OF_ANOTHER_PROCESS,
+        port: port.port,
+        token: 'tok',
+        owned: [[someoneElse.pid, A_START_TIME_OF_ANOTHER_PROCESS]]
+      })
+      await new Promise((settled) => setTimeout(settled, TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS))
+      expect(someoneElse.group()).toHaveLength(2)
+      expect(port.came()).toBe(0)
+      expect(errors).toContain('Codex app-server exited while Koloft was away')
+    },
+    A_SERVER_STARTS_WITHIN_MS +
+      STOPPING_A_RUN_GIVES_UP_WITHIN_MS +
+      TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS
+  )
+
+  it(
+    'after a restart, a remembered server whose pid is gone counts as gone: taking it back fails, and Koloft does not reach its port',
+    async () => {
+      const port = await aPortThatCountsWhoComes()
+      const gone = spawnSync('/usr/bin/true').pid
+      const errors = await takenBackFrom({
+        pid: gone,
+        started: A_START_TIME_OF_ANOTHER_PROCESS,
+        port: port.port,
+        token: 'tok',
+        owned: []
+      })
+      await new Promise((settled) => setTimeout(settled, TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS))
+      expect(port.came()).toBe(0)
+      expect(errors).toContain('Codex app-server exited while Koloft was away')
+    },
+    A_SERVER_STARTS_WITHIN_MS +
+      STOPPING_A_RUN_GIVES_UP_WITHIN_MS +
+      TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS
+  )
 })
