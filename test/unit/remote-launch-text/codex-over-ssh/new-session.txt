@@ -34,6 +34,7 @@ if [ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null; then
 h="$HOME/.koloft/hook-sessions/$(cat "$S.started-by" 2>/dev/null)"; [ -f "$h.launched" ] && printf '%s' 'c85bb58c14205ee8798b8b8c2b4e18f959fe868c88042838add49bae37429170
 Your standing instructions from Koloft and the owner changed since this conversation began. The text below replaces every part of them that starts with \"You are running inside Koloft\", \"Written by the owner\" or \"Connectors assigned to this workspace\". A task Koloft started you for, and how to send its result back, still hold. Follow the new text from this reply on, also where your earlier replies did otherwise.\n\n<Koloft'\''s \"prompt\" for codex>\n\n
 ' > "$h.standing.$$" && mv -f "$h.standing.$$" "$h.standing"
+[ "$2" = again ] && exit 7
 exit 0
 fi
 sh "$M/ensure-codex.sh" '999.0.0' || exit $?

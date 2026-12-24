@@ -31,6 +31,7 @@ koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG
 [ -f "$HOME/.koloft/tabs/pty-t1.pass" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.pass"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.pass"; }
 S="$HOME/.koloft/cx/table-instance/pty-t1"
 if [ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null; then
+[ "$2" = again ] && exit 7
 exit 0
 fi
 sh "$M/ensure-codex.sh" '999.0.0' || exit $?
