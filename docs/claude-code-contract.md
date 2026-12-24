@@ -2207,7 +2207,8 @@ the removal if Koloft quits first.
   suffix. **Hosted by CC's resident process (claude daemon), it does NOT die with the
   window** (measured alive nearly two days, waiting for an answer).
 - **The copy inherits the parent tab's hook settings**, so every report it sends claims
-  the parent tab's identity; its SessionStart carries `source=fork` (2026-08-20; again
+  the identity written in those hooks' commands (Koloft writes the parent tab's id there);
+  its environment, `KOLOFT_TAB_ID` too, may be another tab's (2.1.358, below). Its SessionStart carries `source=fork` (2026-08-20; again
   on the `/background` move below, and 3 of 3 `/fork` runs on 2.1.311); **its self-stop fires SessionEnd reason=`prompt_input_exit`**
   (the job_stop_self path, read from CC source) — the same reason a person's `/exit`
   gives.
@@ -2542,6 +2543,8 @@ the removal if Koloft quits first.
   - The hooks of all four, B's three too, ran with `KOLOFT_TAB_ID=tab-A`, and so did the Bash
     command of the one asked to print its environment: a copy's environment is that of the
     window whose `/fork` started the background service, not of the window it was made in.
+    The hooks here were in `~/.claude/settings.json`; that B's copies run the hooks of B's own
+    `--settings` file was not looked at with two windows.
   - `claude stop <jobId>` with a `claude attach <jobId>` open in another pty ended both: the
     attached process printed "Session <jobId> has exited." and was gone within 4 s;
     `state.json` stayed, with `state: "stopped"`, and the registry file went.
