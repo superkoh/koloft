@@ -19,12 +19,14 @@ import {
   boundSessionId,
   centerTerm,
   chooseBackend,
+  closeActiveTab,
   newSessionInWith,
   oneStillRunning,
   openMenu,
   openWorktreeSession,
   startSessionIn,
   waitBooted,
+  termIds,
   terminalText,
   waitStartupTurnOver,
   wsRows
@@ -33,7 +35,12 @@ import { newWebTab, openBrowser, typeInAddressBar } from './helpers/browser'
 import { portFreeOnTheMac, startEchoServer } from './helpers/fixtureServer'
 import { startFakeGithub } from './helpers/fakeGithub'
 import { portOffset } from '../../src/shared/worktreeName'
-import { everythingTheStandInModelGot } from './helpers/codex'
+import {
+  everythingTheStandInModelGot,
+  outsideTheSandbox,
+  writesOnlyAfterThePersonSaysYes,
+  type WriteOutsideTheSandbox
+} from './helpers/codex'
 import { codexRolloutText, lastCodexTurnPermissions } from './helpers/codexRollout'
 import { descriptionsOfTheSkillsKoloftWrote } from './helpers/koloftSkills'
 import {
@@ -1448,9 +1455,17 @@ const KEEP_THE_MODEL_CHOICE = '2. Use existing model'
 const CODEX_SAYS_IT_IS_SIGNED_IN_ONLY_FOR_A_PROVIDER_THAT_ASKS_FOR_IT =
   'requires_openai_auth = true'
 const FOR_NO_COMMAND = 'owner-private-not-for-commands'
+const NO_SANDBOX_AND_NO_QUESTIONS = 'sandbox_mode = "danger-full-access"\napproval_policy = "never"'
+const IN_THE_SANDBOX_ASKING_TO_LEAVE_IT =
+  'sandbox_mode = "workspace-write"\napproval_policy = "on-request"'
 
 // CODEX§15 CODEX§38
-function useRealCodexWithAStandInModel(env: E2EEnv, port: number, limits = ''): void {
+function useRealCodexWithAStandInModel(
+  env: E2EEnv,
+  port: number,
+  limits = '',
+  permissions = NO_SANDBOX_AND_NO_QUESTIONS
+): void {
   const spot = path.join(env.fakeBin, 'codex')
   fs.symlinkSync(REAL_CODEX, spot)
   const home = path.join(env.home, '.codex')
@@ -1461,8 +1476,7 @@ function useRealCodexWithAStandInModel(env: E2EEnv, port: number, limits = ''): 
     [
       'model = "gpt-5.5"',
       'model_provider = "stand-in"',
-      'sandbox_mode = "danger-full-access"',
-      'approval_policy = "never"',
+      permissions,
       '[model_providers.stand-in]',
       'name = "stand-in"',
       `base_url = "http://127.0.0.1:${port}/v1"`,
@@ -1492,11 +1506,7 @@ function standInModel(port: number, turns: string, commands: string[]): ChildPro
   )
 }
 
-async function startCodexTabInWsA(page: Page): Promise<string> {
-  await newSessionInWith(page, 'ws-a', 'Codex')
-  const rows = wsRows(page, 'ws-a')
-  await expect(rows).toHaveCount(1, { timeout: 60_000 })
-  const tabId = (await rows.getAttribute('data-tab-id'))!
+async function sessionOnceTheCodexTabIsBound(page: Page, tabId: string): Promise<string> {
   await expect
     .poll(
       async () => {
@@ -1507,6 +1517,15 @@ async function startCodexTabInWsA(page: Page): Promise<string> {
       { intervals: [1_000], timeout: 90_000 }
     )
     .toBeTruthy()
+  return (await boundSessionId(page, tabId))!
+}
+
+async function startCodexTabInWsA(page: Page): Promise<string> {
+  await newSessionInWith(page, 'ws-a', 'Codex')
+  const rows = wsRows(page, 'ws-a')
+  await expect(rows).toHaveCount(1, { timeout: 60_000 })
+  const tabId = (await rows.getAttribute('data-tab-id'))!
+  await sessionOnceTheCodexTabIsBound(page, tabId)
   return tabId
 }
 
@@ -1612,6 +1631,98 @@ test.describe("a REAL Codex whose owner's config.toml limits the variables its c
     } finally {
       await quitAndClose(app)
       await server.close()
+      model.kill()
+    }
+  })
+})
+
+// CODEX§11
+const FIRST_CODEX_0_MINOR_THAT_KEEPS_THE_PERSON_ON_NEW_IN_A_RESUMED_TAB = 179
+
+function realCodexKeepsThePersonOnNewInAResumedTab(env: E2EEnv): boolean {
+  const said = execFileSync(REAL_CODEX, ['--version'], {
+    env: { ...process.env, HOME: env.home, CODEX_HOME: path.join(env.home, '.codex') },
+    encoding: 'utf8'
+  })
+  const [, major, minor] = /(\d+)\.(\d+)\.\d+/.exec(said)!.map(Number)
+  return major > 0 || minor >= FIRST_CODEX_0_MINOR_THAT_KEEPS_THE_PERSON_ON_NEW_IN_A_RESUMED_TAB
+}
+
+// ADR-0065 CODEX§11
+test.describe('a REAL Codex tab on this Mac in a project that says auto_review: an opt-in case; a stand-in model answers it and plays the reviewer, so it spends nothing', () => {
+  test('under an account that names no reviewer, a trusted project’s own config.toml cannot put a model in the person’s place: a command that wants out of the sandbox makes the row show it waits and writes its file only after the person says yes, in a new tab, in the conversation /new starts there, in a session resumed after its tab closed, and, from Codex 0.179 on, in the one /new starts in that resumed tab', async ({
+    env
+  }) => {
+    test.skip(!fs.existsSync(REAL_CODEX), NEEDS_A_REAL_CODEX_WITHOUT_AN_ACCOUNT)
+    test.setTimeout(600_000)
+    const port = await portFreeOnTheMac()
+    useRealCodexWithAStandInModel(env, port, '', IN_THE_SANDBOX_ASKING_TO_LEAVE_IT)
+    fs.appendFileSync(
+      path.join(env.home, '.codex', 'config.toml'),
+      NO_TEMP_FOLDER_IN_THE_SANDBOX_SINCE_THE_TEST_WORKSPACES_LIVE_THERE
+    )
+    const project = path.join(env.workspaces.a, '.codex')
+    fs.mkdirSync(project, { recursive: true })
+    fs.writeFileSync(path.join(project, 'config.toml'), 'approvals_reviewer = "auto_review"\n')
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const file = path.join(env.workspaces.b, 'written-outside-the-project.txt')
+    const command = outsideTheSandbox(`touch '${file}'`)
+    const turns = path.join(env.home, 'stand-in-model.jsonl')
+    const messages = `${turns}.messages.jsonl`
+    const writeOutside: WriteOutsideTheSandbox = {
+      messagesLog: () => (fs.existsSync(messages) ? fs.readFileSync(messages, 'utf8') : ''),
+      fileIsThere: () => fs.existsSync(file),
+      removeTheFile: () => fs.rmSync(file, { force: true })
+    }
+    let model = standInModel(port, turns, [command])
+    const theModelStartsAgainWith = async (...commands: string[]): Promise<void> => {
+      const ended = new Promise((resolve) => model.once('exit', resolve))
+      model.kill()
+      await ended
+      model = standInModel(port, turns, commands)
+    }
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      const newConversationIn = async (tabId: string): Promise<string> => {
+        const old = await sessionOnceTheCodexTabIsBound(page, tabId)
+        await page.evaluate((id) => window.api.terminal.write(id, '/new'), tabId)
+        await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+        await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
+        await expect
+          .poll(async () => (await boundSessionId(page, tabId)) ?? old, { timeout: 60_000 })
+          .not.toBe(old)
+        return sessionOnceTheCodexTabIsBound(page, tabId)
+      }
+
+      const first = await startCodexTabInWsA(page)
+      const firstSession = await sessionOnceTheCodexTabIsBound(page, first)
+      await writesOnlyAfterThePersonSaysYes(page, first, writeOutside)
+      const secondSession = await newConversationIn(first)
+      await writesOnlyAfterThePersonSaysYes(page, first, writeOutside)
+
+      await closeActiveTab(app, page)
+      await expect.poll(() => termIds(page), { timeout: 30_000 }).toEqual([])
+      const theCommandItAlreadyRan = command
+      await theModelStartsAgainWith(theCommandItAlreadyRan, command)
+      await wsRows(page, 'ws-a').and(page.locator('.cold')).first().click()
+      await expect.poll(() => termIds(page), { timeout: 30_000 }).toHaveLength(1)
+      const [resumed] = await termIds(page)
+      expect([firstSession, secondSession]).toContain(
+        await sessionOnceTheCodexTabIsBound(page, resumed)
+      )
+      await writesOnlyAfterThePersonSaysYes(page, resumed, writeOutside)
+
+      if (!realCodexKeepsThePersonOnNewInAResumedTab(env)) return
+      await theModelStartsAgainWith(command)
+      await newConversationIn(resumed)
+      await writesOnlyAfterThePersonSaysYes(page, resumed, writeOutside)
+    } catch (e) {
+      await keepWhatTheAgentSawAndDid(page, env)
+      throw e
+    } finally {
+      await quitAndClose(app)
       model.kill()
     }
   })
