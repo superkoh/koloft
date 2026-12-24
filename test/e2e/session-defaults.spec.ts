@@ -329,7 +329,10 @@ test.describe("a workspace's session defaults: the model and thinking its own se
     env
   }) => {
     test.setTimeout(240_000)
-    seedSettings(env, { hintsOff: true })
+    seedSettings(env, {
+      hintsOff: true,
+      koloftPicks: { claude: { model: 'opus', effort: 'high' } }
+    })
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
