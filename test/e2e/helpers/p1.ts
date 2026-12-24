@@ -812,7 +812,8 @@ export async function waitStartupTurnOver(
   title = FAKE_SESSION_TITLE
 ): Promise<void> {
   const titled = wsRows(page, wsName).filter({ hasText: title })
-  const tabId = await titled.getAttribute('data-tab-id', { timeout: 60_000 })
+  const tiedToItsTab = titled.and(page.locator('[data-tab-id]'))
+  const tabId = await tiedToItsTab.getAttribute('data-tab-id', { timeout: 60_000 })
   await expect
     .poll(async () => (await pendingAttention(page)).some((e) => e.tabId === tabId), {
       timeout: 60_000

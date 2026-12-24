@@ -1,7 +1,7 @@
 import type { SessionRow } from '@shared/types'
 import { isRemoteKey } from '@shared/remoteKey'
 import { adoptionSettled } from './adoption'
-import { resumeInFlight, resumeSession, wakeTab } from './resumeFlow'
+import { resumeInFlight, resumeSession, wakeTab, type ResumeTarget } from './resumeFlow'
 import {
   askingInTurnAfter,
   endedTabOf,
@@ -54,6 +54,10 @@ export function openRowOfSession(sessionId: string): boolean {
     return true
   }
   return false
+}
+
+export function openSessionById(target: Pick<ResumeTarget, 'id' | 'backendId' | 'title'>): void {
+  if (!openRowOfSession(target.id)) void resumeSession({ ...target, restore: true })
 }
 
 export function openSessionRow(row: SessionRow, wsPath: string): void {

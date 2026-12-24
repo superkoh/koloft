@@ -163,6 +163,7 @@ export class AttentionTracker {
     failedError?: string
   ): void {
     if (next === 'working') this.heardOfTheTurn.delete(tabId)
+    if (this.asksAgainOnceOpened(tabId)) return
     const cur = this.pending.get(tabId)
     if (cur?.kind === 'approval') return
     if (next === 'working') {
@@ -214,7 +215,7 @@ export class AttentionTracker {
 
   onTurnFailed(tabId: string, error: string | undefined, subject: AttentionSubject = {}): void {
     const cur = this.pending.get(tabId)
-    if (cur?.kind === 'approval') return
+    if (cur?.kind === 'approval' || this.asksAgainOnceOpened(tabId)) return
     if (cur?.kind === 'turn-failed') {
       if (!cur.error && error) {
         this.pending.set(tabId, { ...cur, error })

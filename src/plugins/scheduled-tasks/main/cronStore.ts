@@ -1,6 +1,6 @@
 import path from 'path'
 import { isValidSchedule } from '@shared/schedule'
-import { HIST_WORDS } from '@shared/cronHistory'
+import { HIST_WORDS, ranOnceItWasDue } from '@shared/cronHistory'
 import { cronBackend, hasWordChar, isValidModelName, NEW_JOB_PERMISSION } from '@shared/cronNames'
 import { isValidWorktreeName } from '@shared/worktreeName'
 import { isAbsoluteOnHost } from '@shared/remoteKey'
@@ -21,7 +21,7 @@ export const AGENT_NO_LONGER_SUPPORTED_NOTE =
   'The saved agent is no longer supported; this job was paused. Pick another agent to run it again.'
 
 const HISTORY_STATES = new Set<string>(Object.keys(HIST_WORDS))
-const MAX_HISTORY = 20
+export const MAX_HISTORY = 100
 
 function isObj(x: unknown): x is Record<string, unknown> {
   return typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -154,6 +154,11 @@ export function sanitizeCron(
       Number.isFinite(item.waitFrom)
     )
       job.waitFrom = item.waitFrom
+    if (
+      item.leftTheList === true ||
+      job.history.some((h) => h.state !== 'failed' && ranOnceItWasDue(job, h))
+    )
+      job.leftTheList = true
     if (item.backend !== undefined) job.backend = String(item.backend)
     if (!cronBackend(job)) {
       job.enabled = false

@@ -110,6 +110,7 @@ function LiveTerminal({
   fileLinksFrom
 }: TerminalViewProps & { fontFamily: string }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
+  const onScreenRef = useRef(true)
   const fileLinksFromRef = useRef(fileLinksFrom)
   fileLinksFromRef.current = fileLinksFrom
   const onUserInputRef = useRef(onUserInput)
@@ -166,7 +167,7 @@ function LiveTerminal({
 
   const forceRepaint = useCallback((): void => {
     const term = termRef.current
-    if (!term || repaintedRef.current) return
+    if (!term || repaintedRef.current || !onScreenRef.current) return
     repaintedRef.current = !isInsideSomethingOfNoWidth(ref.current)
     if (!isSyncWindowOpen(term)) {
       repaint()
@@ -489,6 +490,7 @@ function LiveTerminal({
     const vis = new IntersectionObserver(
       (entries) => {
         const visible = entries[entries.length - 1].isIntersecting
+        onScreenRef.current = visible
         window.api.terminal.onScreen(id, visible)
         if (entries.some((e) => !e.isIntersecting)) {
           wasHidden = true
