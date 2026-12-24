@@ -4489,6 +4489,38 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   read `- koloft: (file: r1/koloft/SKILL.md)` for `gpt-5`, `gpt-6.3-astra` and
   `gpt-6.2-sol`, as 0.179.0 did for `gpt-6.3-astra`, with neither the description's nor the
   body's marker (issue #3334 still reproduces).
+- **`features.omit_skill_descriptions=false` brings a tab's skill descriptions back only from
+  the TUI's command line.** 2026-12-23, the darwin-arm64 npm packages, Koloft's TUI argv in a
+  python pty at 120×40 on an `app-server --stdio` behind a relay, a stand-in Responses server,
+  a throwaway `HOME` and `CODEX_HOME`, Koloft's two skills, one run per cell. On 0.180.0, model
+  `gpt-5`, the skills given by `skills/extraRoots/set` (a tab on this Mac) or put in
+  `CODEX_HOME/skills` (a tab over SSH), the same for both:
+
+  | the key is on | skills in the first request |
+  |---|---|
+  | neither | names and paths |
+  | the app-server only | names and paths |
+  | the TUI only | descriptions |
+  | both | descriptions |
+
+  The TUI sends its own `-c features.*` as `config.features` of `thread/start`, and they
+  replace the app-server's (§20); a client that sends none gets the app-server's, which is why
+  the app-server's key was enough in the 0.177.1 entry above. With the key on the TUI:
+  - `gpt-6.2-sol` got the descriptions too, and so did a child agent's own first request.
+  - A thread begun without the key and resumed with it got a second skills block, with the
+    descriptions; one begun with it kept its one block on a resume.
+  - The owner's `[features] omit_skill_descriptions = true` in `config.toml` loses to it: the
+    descriptions came. With `false` there and no key on the TUI they came as well.
+  - The skills block grew from 265 to 913 tokens (from 233 to 881 with the skills in
+    `CODEX_HOME/skills`; `o200k_base`): about 650 more a request, 340 of them for Koloft's two
+    skills and the rest for Codex's four built-in ones. Every further skill the owner has adds
+    its own description.
+  - 0.173.0 and 0.175.0 sent the descriptions with and without the key, and drew the same
+    screen and the same warnings. `features list` has the key from 0.166.0 on, not on 0.165.0.
+  - 0.161.0 does not know the key, nor `features.tui_workspace`, about which it already warned:
+    the count at the bottom stayed "2 warnings", and that one's text (F2) read "ignoring 2
+    unrecognized configuration settings" and named both. With the key on the app-server too
+    there was one warning more, "3 warnings".
 
 ## 18. Which command lines open the full-screen TUI
 
