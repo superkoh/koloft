@@ -1,10 +1,17 @@
 import fs from 'fs'
 import http from 'http'
+import type { Socket } from 'net'
 import os from 'os'
 import path from 'path'
 import { envOutsideATab } from './helpers/envOutsideATab'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'child_process'
+import {
+  execFile,
+  execFileSync,
+  spawn,
+  spawnSync,
+  type ChildProcessWithoutNullStreams
+} from 'child_process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
@@ -19,7 +26,10 @@ import {
   type ServerStartedAgain,
   machineAppServerCmd,
   ownerWordsLines,
+  proxyCmd,
   replyLanguageFiles,
+  startTheTabServerAgainCmd,
+  THE_SERVER_STILL_RUNS_EXIT,
   trustLines
 } from '../../src/agents/codex/main/codexMachine'
 import {
@@ -42,7 +52,12 @@ import {
   THE_STANDING_INSTRUCTIONS_CHANGED,
   type StandingInstructions
 } from '../../src/main/standingInstructions'
-import { DEFAULT_MAX_FRAME } from '../../src/agents/codex/main/codexTransport'
+import {
+  DEFAULT_MAX_FRAME,
+  type TurnOfAReplacedServer
+} from '../../src/agents/codex/main/codexTransport'
+import type { BytesResult } from '../../src/main/remote/ssh'
+import { TAB_PASS_ENV } from '../../src/main/tabPass'
 import { processAlive } from '../e2e/helpers/processAlive'
 
 const KEEPER_REST_MS = 30 * 60_000
@@ -50,6 +65,7 @@ const KEEPER_REST_MS = 30 * 60_000
 const FAKE_CODEX = path.join(__dirname, '..', 'e2e', 'fixtures', 'fake-codex.js')
 const PLUGIN_LIST_PAST_32_MB = 33 * 1024 * 1024
 const A_WRITE_LANDS_IN_THE_STOPPED_LINE_MS = 200
+const NOTICED_BY_ITSELF_WITHIN_MS = 10_000
 const TYPED_AFTER_THE_NEW_LINE = { id: 99, method: 'thread/loaded/list', params: {} }
 const A_LINE_THAT_ENDS_A_WHILE_AFTER_ITS_SOCKET = `const net = require('net')
 const fs = require('fs')
@@ -92,6 +108,10 @@ async function machineServer(): Promise<{
       fs.rmSync(dir, { recursive: true, force: true })
     }
   }
+}
+
+const noServerDiesHere = (): never => {
+  throw new Error('no app-server died, yet Koloft replaced one')
 }
 
 const stops: (() => Promise<void> | void)[] = []
@@ -919,14 +939,15 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         threadOnScreen: () => undefined,
         rejoined: () => {},
         stopServer: async () => {},
-        startServerAgain: async () => 'failed',
+        startServerAgain: noServerDiesHere,
         maxFrameBytes: 1 << 20,
         report: () => {}
       },
       ({ parse }) => toTui.push(parse()),
       (error) => {
         throw error
-      }
+      },
+      noServerDiesHere
     )
     stops.push(() => upstream.stop(), machine.close)
     const methodsGot = (): unknown[] => machine.got.map((f) => f.method ?? f.id)
@@ -1000,12 +1021,13 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         threadOnScreen: () => undefined,
         rejoined: () => {},
         stopServer: async () => {},
-        startServerAgain: async () => 'failed',
+        startServerAgain: noServerDiesHere,
         maxFrameBytes: DEFAULT_MAX_FRAME,
         report: () => {}
       },
       ({ parse }) => toTui.push(parse()),
-      (error) => errors.push(error)
+      (error) => errors.push(error),
+      noServerDiesHere
     )
     stops.push(() => upstream.stop(), machine.close)
 
@@ -1042,10 +1064,10 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         login: { params: async () => undefined, refreshed: async () => ({}) },
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
-        threadOnScreen: () => undefined,
+        threadOnScreen: () => 'thread-1',
         rejoined: () => {},
         stopServer: async () => {},
-        startServerAgain: async () => 'failed',
+        startServerAgain: noServerDiesHere,
         maxFrameBytes: 1 << 20,
         report: () => {},
         ...more
@@ -1053,7 +1075,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       () => {},
       (error) => {
         throw error
-      }
+      },
+      noServerDiesHere
     )
     stops.push(
       () => upstream.stop(),
@@ -1075,11 +1098,6 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     upstream.write(JSON.stringify({ id: 1, method: 'initialize', params: {} }))
     await vi.waitFor(() => expect(lastGot()?.method).toBe('initialize'))
     upstream.write(JSON.stringify({ method: 'initialized' }))
-    machine.send({ method: 'thread/started', params: { thread: { id: 'thread-1' } } })
-    machine.send({
-      method: 'thread/started',
-      params: { thread: { id: 'title-thread', ephemeral: true } }
-    })
     reached.forEach(write)
     await vi.waitFor(() => expect(machine.got).toHaveLength(2 + reached.length))
 
@@ -1116,7 +1134,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   ]
 
   // CODEX§16
-  it("sends again, over the new line and before what the screen typed after it, a prompt typed while the old ssh line was dying, and not one the resumed thread already holds; the thread resumed is the person's, not the TUI's title thread", async () => {
+  it('sends again, over the new line and before what the screen typed after it, a prompt typed while the old ssh line was dying, and not one the resumed thread already holds', async () => {
     const drop = await typeWhileTheLineDies(['reached-the-machine'], ['typed-into-the-dying-line'])
     drop.answerResumeThenType({
       result: { thread: { turns: [{ items: [{ clientId: 'reached-the-machine' }] }] } }
@@ -1194,9 +1212,16 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     gone(): void
   }
 
+  type AnswersAResume = (id: unknown, sayInOneChunk: (...frames: Frame[]) => void) => void
+
+  const opened = (id: unknown, threadId: string, status: 'active' | 'idle'): Frame => ({
+    id,
+    result: { thread: { id: threadId, status: { type: status }, turns: [] } }
+  })
+
   async function listenAt(
     sock: string,
-    { goneAtTheFirstWord = false }: { goneAtTheFirstWord?: boolean } = {}
+    { goneAt, answersAResume }: { goneAt?: string; answersAResume?: AnswersAResume } = {}
   ): Promise<ListeningServer> {
     const got: Frame[] = []
     const server = http.createServer()
@@ -1210,11 +1235,20 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       server.close()
       fs.rmSync(sock, { force: true })
     }
-    wss.on('connection', (ws) =>
+    const inOneChunk =
+      (ws: WebSocket, socket: Socket) =>
+      (...frames: Frame[]): void => {
+        socket.cork()
+        for (const frame of frames) ws.send(JSON.stringify(frame))
+        socket.uncork()
+      }
+    wss.on('connection', (ws, { socket }) =>
       ws.on('message', (data) => {
         const frame = JSON.parse(String(data)) as Frame
         got.push(frame)
-        if (goneAtTheFirstWord) return gone()
+        if (goneAt && frame.method === goneAt) return gone()
+        if (answersAResume && frame.method === 'thread/resume')
+          return answersAResume(frame.id, inOneChunk(ws, socket))
         if (frame.id !== undefined && frame.method)
           ws.send(JSON.stringify({ id: frame.id, result: {} }))
       })
@@ -1236,24 +1270,45 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     startedAgain: () => number
     lines: () => ChildProcessWithoutNullStreams[]
     errors: Error[]
+    replaced: TurnOfAReplacedServer[]
+    toTui: Frame[]
     sock: string
     first: ListeningServer
     write(frame: Frame): void
   }
 
+  // CODEX§34
+  const pingsComeWithoutTheirWait = (): void => {
+    const everyWhile = setInterval
+    const stopIt = clearInterval
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const running = everyWhile(() => vi.advanceTimersByTime(NOTICED_BY_ITSELF_WITHIN_MS), 200)
+    stops.push(() => {
+      stopIt(running)
+      vi.useRealTimers()
+    })
+  }
+
   async function aRelayToAServerOnTheMachine({
-    startServerAgain = async () => 'failed',
+    startServerAgain = noServerDiesHere,
     screenJoined = false,
+    openThreadId,
+    answersAResume,
     line
   }: {
     startServerAgain?: (sock: string) => Promise<ServerStartedAgain>
     screenJoined?: boolean
+    openThreadId?: string
+    answersAResume?: AnswersAResume
     line?: (sock: string) => ChildProcessWithoutNullStreams
   } = {}): Promise<ARelay> {
+    pingsComeWithoutTheirWait()
     const sock = path.join(tempFolderGoneAfterTheTest('kcm-again-'), 's.sock')
     const opensALine = line ?? aFakeCodexProxyTo(tempFolderGoneAfterTheTest('kcm-home-'))
-    const first = await listenAt(sock)
+    const first = await listenAt(sock, { answersAResume })
     const errors: Error[] = []
+    const replaced: TurnOfAReplacedServer[] = []
+    const toTui: Frame[] = []
     const lines: ChildProcessWithoutNullStreams[] = []
     let startedAgain = 0
     const upstream = new MachineCodexUpstream(
@@ -1267,7 +1322,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         login: { params: async () => undefined, refreshed: async () => ({}) },
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
-        threadOnScreen: () => undefined,
+        threadOnScreen: () => openThreadId,
         rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: () => {
@@ -1277,8 +1332,9 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         maxFrameBytes: 1 << 20,
         report: () => {}
       },
-      () => {},
-      (error) => errors.push(error)
+      ({ parse }) => toTui.push(parse()),
+      (error) => errors.push(error),
+      (itsTurn) => replaced.push(itsTurn)
     )
     stops.push(() => upstream.stop())
     const handshake = screenJoined ? ['initialize', 'initialized'] : ['initialize']
@@ -1289,6 +1345,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       startedAgain: () => startedAgain,
       lines: () => lines,
       errors,
+      replaced,
+      toTui,
       sock,
       first,
       write: (frame) => upstream.write(JSON.stringify(frame))
@@ -1297,9 +1355,10 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
 
   async function aTabWhoseServerTheKeeperStopped(
     startServerAgain: (sock: string) => Promise<ServerStartedAgain>,
-    screenJoined = false
+    screenJoined = false,
+    openThreadId?: string
   ): Promise<ARelay> {
-    const tab = await aRelayToAServerOnTheMachine({ startServerAgain, screenJoined })
+    const tab = await aRelayToAServerOnTheMachine({ startServerAgain, screenJoined, openThreadId })
     tab.first.gone()
     return tab
   }
@@ -1380,7 +1439,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   }, 20_000)
 
   it('fails the tab with “Codex on the machine is no longer running” when its tab script fails to start the server again', async () => {
-    const tab = await aTabWhoseServerTheKeeperStopped(async () => 'failed')
+    const tab = await aTabWhoseServerTheKeeperStopped(async () => ({ failed: '' }))
     await vi.waitFor(() => expect(tab.errors).toHaveLength(1), {
       timeout: A_RECONNECT_AND_ITS_START_MS
     })
@@ -1409,15 +1468,20 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   }, 30_000)
 
   it.each([
-    ['nothing listens there after it', false],
-    ['the server it started goes before it answers the screen’s rejoin', true]
+    ['nothing listens there after it', undefined],
+    ['the server it started goes before it answers the screen’s rejoin', 'initialize'],
+    ['the server it started goes before it has the screen’s thread open', 'thread/resume']
   ])(
     'starts the server again once per lost connection: a start after which %s is not tried again, and the tab fails',
-    async (_after, aServerListens) => {
-      const tab = await aTabWhoseServerTheKeeperStopped(async (sock) => {
-        if (aServerListens) await listenAt(sock, { goneAtTheFirstWord: true })
-        return 'started'
-      }, true)
+    async (_after, goneAt) => {
+      const tab = await aTabWhoseServerTheKeeperStopped(
+        async (sock) => {
+          if (goneAt) await listenAt(sock, { goneAt })
+          return 'started'
+        },
+        true,
+        'thread-1'
+      )
       await vi.waitFor(() => expect(tab.errors).toHaveLength(1), {
         timeout: TWO_RECONNECTS_AND_THEIR_STARTS_MS
       })
@@ -1489,4 +1553,824 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     })
     expect(tab.errors).toEqual([])
   }, 20_000)
+
+  // CODEX§17 CODEX§34
+  it('says a turn was cut off when the server dies in a turn that started right behind its answer that the thread was idle, both in one chunk, as a message waiting in the thread starts one', async () => {
+    const tab = await aRelayToAServerOnTheMachine({
+      startServerAgain: async (sock) => {
+        await listenAt(sock)
+        return 'started'
+      },
+      screenJoined: true,
+      openThreadId: 'thread-1',
+      answersAResume: (id, sayInOneChunk) =>
+        sayInOneChunk(opened(id, 'thread-1', 'idle'), {
+          method: 'turn/started',
+          params: { threadId: 'thread-1' }
+        })
+    })
+    tab.lines()[0].kill('SIGKILL')
+    await vi.waitFor(
+      () => expect(tab.toTui.map((frame) => frame.method)).toContain('turn/started'),
+      { timeout: A_RECONNECT_AND_ITS_START_MS }
+    )
+    tab.first.gone()
+    await vi.waitFor(() => expect(tab.replaced).toEqual(['cut off']), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(tab.errors).toEqual([])
+  }, 20_000)
+
+  // CODEX§34
+  it('says a turn was cut off when the server dies in a turn that started before the one ahead of it on the same thread ended', async () => {
+    const turn = (method: string, id: string): Frame => ({
+      method,
+      params: { threadId: 'thread-1', turn: { id } }
+    })
+    const tab = await aRelayToAServerOnTheMachine({
+      startServerAgain: async (sock) => {
+        await listenAt(sock)
+        return 'started'
+      },
+      screenJoined: true,
+      openThreadId: 'thread-1',
+      answersAResume: (id, sayInOneChunk) =>
+        sayInOneChunk(
+          opened(id, 'thread-1', 'idle'),
+          turn('turn/started', 'ahead'),
+          turn('turn/started', 'next'),
+          turn('turn/completed', 'ahead')
+        )
+    })
+    tab.write({ id: 2, method: 'thread/resume', params: { threadId: 'thread-1' } })
+    await vi.waitFor(() =>
+      expect(tab.toTui.map((frame) => frame.method)).toContain('turn/completed')
+    )
+    tab.first.gone()
+    await vi.waitFor(() => expect(tab.replaced).toEqual(['cut off']), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(tab.errors).toEqual([])
+  }, 20_000)
+
+  // ADR-0039
+  it('starts the server again once it is really gone when the first start found it still running on its way out, and has the held prompt answered once', async () => {
+    let again: ListeningServer | undefined
+    let asked = 0
+    const tab = await aRelayToAServerOnTheMachine({
+      startServerAgain: async (sock) => {
+        if (++asked === 1) return 'still-runs'
+        again = await listenAt(sock, {
+          answersAResume: (id, sayInOneChunk) => sayInOneChunk(opened(id, 'thread-1', 'idle'))
+        })
+        return 'started'
+      },
+      screenJoined: true,
+      openThreadId: 'thread-1'
+    })
+    tab.first.gone()
+    tab.write(promptTypedIn('thread-1'))
+    await vi.waitFor(() => expect(answersToThePrompt(tab)).toHaveLength(1), {
+      timeout: TWO_RECONNECTS_AND_THEIR_STARTS_MS
+    })
+    expect(again?.got.filter((frame) => frame.method === 'turn/start')).toHaveLength(1)
+    expect(tab.startedAgain()).toBe(2)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  // ADR-0039
+  it('fails the tab with “Codex on the machine is no longer running”, and stops trying, when every start finds the server still running and yet no line reaches it', async () => {
+    const tab = await aTabWhoseServerTheKeeperStopped(async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+      return 'still-runs'
+    }, true)
+    await vi.waitFor(() => expect(tab.errors).toHaveLength(1), {
+      timeout: TWO_RECONNECTS_AND_THEIR_STARTS_MS
+    })
+    expect(tab.errors[0].message).toMatch(/^Codex on the machine is no longer running/)
+    const lines = tab.lines().length
+    vi.advanceTimersByTime(LONGER_THAN_ANY_OTHER_ANSWER_MS)
+    expect(tab.lines()).toHaveLength(lines)
+  }, 30_000)
+
+  const promptTypedIn = (threadId: string): Frame => ({
+    id: 'prompt',
+    method: 'turn/start',
+    params: {
+      threadId,
+      clientUserMessageId: 'typed-after',
+      input: [{ type: 'text', text: 'after' }]
+    }
+  })
+  const answersToThePrompt = (tab: ARelay): Frame[] =>
+    tab.toTui.filter((frame) => frame.id === 'prompt')
+
+  const LEFT_AT_WORK = 'thread-left-at-work'
+  const ON_SCREEN = 'thread-on-screen'
+  const aTabThatLeftAThreadAtWork = async (
+    statusOnScreen: 'active' | 'idle',
+    answeredLast: typeof LEFT_AT_WORK | typeof ON_SCREEN
+  ): Promise<{ tab: ARelay; again: () => ListeningServer | undefined }> => {
+    let again: ListeningServer | undefined
+    const asked: unknown[] = []
+    const tab = await aRelayToAServerOnTheMachine({
+      startServerAgain: async (sock) => {
+        again = await listenAt(sock, {
+          answersAResume: (id, sayInOneChunk) => sayInOneChunk(opened(id, ON_SCREEN, 'idle'))
+        })
+        return 'started'
+      },
+      screenJoined: true,
+      openThreadId: ON_SCREEN,
+      answersAResume: (id, sayInOneChunk) => {
+        if (asked.push(id) < 2) return
+        const answers = [
+          opened(asked[0], ON_SCREEN, statusOnScreen),
+          opened(asked[1], LEFT_AT_WORK, 'active')
+        ]
+        sayInOneChunk(...(answeredLast === ON_SCREEN ? answers.reverse() : answers))
+      }
+    })
+    tab.write({ id: 2, method: 'thread/resume', params: { threadId: ON_SCREEN } })
+    tab.write({
+      id: 3,
+      method: 'thread/resume',
+      params: { threadId: LEFT_AT_WORK, excludeTurns: true }
+    })
+    await vi.waitFor(() =>
+      expect(tab.toTui.map((frame) => frame.id)).toEqual(expect.arrayContaining([2, 3]))
+    )
+    return { tab, again: () => again }
+  }
+
+  // CODEX§21 CODEX§34
+  it('says no turn ran when the server dies under an idle thread on screen while one the tab left with /new was still at work, so the prompt typed then is answered once on the same screen', async () => {
+    const { tab, again } = await aTabThatLeftAThreadAtWork('idle', LEFT_AT_WORK)
+    tab.first.gone()
+    tab.write(promptTypedIn(ON_SCREEN))
+    await vi.waitFor(() => expect(answersToThePrompt(tab)).toHaveLength(1), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(again()?.got.filter((frame) => frame.method === 'turn/start')).toHaveLength(1)
+    expect(tab.replaced).toEqual(['none'])
+    expect(tab.errors).toEqual([])
+  }, 20_000)
+
+  // CODEX§21 CODEX§34
+  it.each([
+    ['before', LEFT_AT_WORK],
+    ['after', ON_SCREEN]
+  ] as const)(
+    'says a turn was cut off when the server dies in a turn of the thread on screen, though the screen’s answer that it runs came %s the one that a thread the tab left with /new is at work too',
+    async (_when, answeredLast) => {
+      const { tab } = await aTabThatLeftAThreadAtWork('active', answeredLast)
+      tab.first.gone()
+      await vi.waitFor(() => expect(tab.replaced).toEqual(['cut off']), {
+        timeout: A_RECONNECT_AND_ITS_START_MS
+      })
+      expect(tab.errors).toEqual([])
+    },
+    20_000
+  )
+})
+
+interface TabThere {
+  upstream: MachineCodexUpstream
+  threadId: string
+  openedAs: string
+  replaced: TurnOfAReplacedServer[]
+  errors: string[]
+  servers(): number[]
+  killTheServer(): Promise<void>
+  joinAScreen(): Promise<void>
+  resumeOnTheScreen(): Promise<Frame>
+  type(text: string): void
+  turnsStarted(): number
+  timesItWasBackOnItsThread(): number
+  answersTo(text: string): number
+  timesTheMachineGot(method: string, text?: string): number
+}
+
+const runThere = (m: Machine, command: string, input = ''): Promise<BytesResult> =>
+  new Promise((resolve) => {
+    execFile(
+      '/bin/sh',
+      ['-c', command],
+      { env: { PATH: '/usr/bin:/bin', HOME: m.home }, encoding: 'buffer' },
+      (error, stdout, stderr) =>
+        resolve({
+          code: error ? (typeof error.code === 'number' ? error.code : null) : 0,
+          stdout,
+          stderr: stderr.toString()
+        })
+    ).stdin!.end(input)
+  })
+
+function codexThereIs(m: Machine, script: string): void {
+  fs.writeFileSync(path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex'), script, {
+    mode: 0o755
+  })
+}
+
+const RUN_THE_FAKE = `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_CODEX)} "$@"\n`
+const A_KEEPER_THAT_ONLY_SAYS_IT_IS_THERE =
+  "require('fs').writeFileSync(process.argv[2] + '.keeper', String(process.pid))\n"
+const PASS = 'the-pass-of-this-tab'
+const WORDS_KOLOFT_SENT = '(From Koloft:) the task\n'
+const startThere = (m: Machine): Promise<BytesResult> =>
+  runThere(m, 'sh "$HOME/.koloft/tabs/T.sh" start')
+const startAgainThere = async (m: Machine): Promise<ServerStartedAgain> => {
+  const { code, stdout } = await runThere(m, startTheTabServerAgainCmd('T'), `${PASS}\n`)
+  if (code === THE_SERVER_STILL_RUNS_EXIT) return 'still-runs'
+  return code === 0 ? 'started' : { failed: stdout.toString() }
+}
+
+function aMachineWithATab(codex = `#!/bin/sh\n${RUN_THE_FAKE}`): Machine {
+  const m = aMachine()
+  codexThereIs(m, codex)
+  fs.writeFileSync(
+    path.join(m.home, '.koloft', 'm-1', KEEPER_FILE),
+    A_KEEPER_THAT_ONLY_SAYS_IT_IS_THERE
+  )
+  const tabs = path.join(m.home, '.koloft', 'tabs')
+  fs.mkdirSync(tabs, { recursive: true })
+  fs.writeFileSync(
+    path.join(tabs, 'T.sh'),
+    codexTabScript({
+      tabId: 'T',
+      serverKey: 'T',
+      keeperRestMs: KEEPER_REST_MS,
+      instance: 'i',
+      machineName: 'm-1',
+      version: '1.0.0',
+      cwd: m.cwd,
+      trust: [],
+      env: {},
+      config: [],
+      hookTrust: [],
+      agentTools: false,
+      browserControl: false,
+      docsSkill: false,
+      loginPath: '/usr/bin',
+      ownerWords: 'handed over as the tab started',
+      sentWords: WORDS_KOLOFT_SENT
+    })
+  )
+  return m
+}
+
+const serversAliveOn = (m: Machine): number =>
+  execFileSync('ps', ['-Awwo', 'args='], { encoding: 'utf8' })
+    .split('\n')
+    .filter((line) => line.includes('--listen') && line.includes(m.home)).length
+
+async function anOpenTab(
+  m: Machine,
+  options: Partial<MachineUpstreamOptions> = {},
+  threadOfAServerKeptThere?: string
+): Promise<TabThere> {
+  if (!threadOfAServerKeptThere) expect((await startThere(m)).code).toBe(0)
+  const log = <T>(name: string): T[] => {
+    const file = path.join(m.home, name)
+    if (!fs.existsSync(file)) return []
+    return read(file)
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as T)
+  }
+  const socketOfTheFake = fs.realpathSync(path.join(m.home, '.koloft', 'cx', 'i', 'T.sock'))
+  const stopServer = async (): Promise<void> =>
+    void (await runThere(m, stopCodexServerCmd('i', 'T')))
+  const toTui: Frame[] = []
+  const replaced: TurnOfAReplacedServer[] = []
+  const errors: string[] = []
+  let threadId: string | undefined
+  let timesRejoined = 0
+  let lastId = 0
+  const upstream = new MachineCodexUpstream(
+    {
+      connect: () => lineTo(m),
+      login: { params: async () => undefined, refreshed: async () => ({}) },
+      macCwd: '/Users/someone',
+      machineCwd: () => m.cwd,
+      threadOnScreen: () => threadId,
+      rejoined: () => void timesRejoined++,
+      startServerAgain: () => startAgainThere(m),
+      stopServer,
+      maxFrameBytes: 1 << 20,
+      report: () => {},
+      ...options
+    },
+    ({ parse }) => toTui.push(parse()),
+    (error) => errors.push(error.message),
+    (itsTurn) => replaced.push(itsTurn)
+  )
+  stops.unshift(async () => {
+    vi.useRealTimers()
+    await upstream.stop()
+    await stopServer()
+    fs.rmSync(socketOfTheFake, { force: true })
+  })
+  const send = (method: string, params: Frame): number => {
+    upstream.write(JSON.stringify({ id: ++lastId, method, params }))
+    return lastId
+  }
+  const ask = async (method: string, params: Frame): Promise<Frame> => {
+    const id = send(method, params)
+    const answer = (): Frame | undefined => toTui.find((f) => f.id === id && !f.method)
+    await vi.waitFor(() => expect(answer()).toBeDefined(), { timeout: 10_000 })
+    return answer()!
+  }
+  const joinAScreen = async (): Promise<void> => {
+    await ask('initialize', {})
+    upstream.write(JSON.stringify({ method: 'initialized' }))
+  }
+  await joinAScreen()
+  const opened = await (threadOfAServerKeptThere
+    ? ask('thread/resume', { threadId: threadOfAServerKeptThere, excludeTurns: true })
+    : ask('thread/start', { cwd: m.cwd }))
+  const { thread } = opened.result as { thread: { id: string; status: { type: string } } }
+  threadId = thread.id
+  const servers = (): number[] =>
+    log<{ pid: number }>('fake-codex-server-calls.jsonl').map((call) => call.pid)
+  return {
+    upstream,
+    threadId,
+    openedAs: thread.status.type,
+    replaced,
+    errors,
+    servers,
+    killTheServer: async () => {
+      const pid = servers().at(-1)!
+      process.kill(pid, 'SIGKILL')
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow())
+    },
+    joinAScreen,
+    resumeOnTheScreen: () => ask('thread/resume', { threadId, excludeTurns: true }),
+    type: (text) =>
+      void send('turn/start', {
+        threadId,
+        clientUserMessageId: `typed-${text}`,
+        input: [{ type: 'text', text }]
+      }),
+    turnsStarted: () => toTui.filter((f) => f.method === 'turn/started').length,
+    timesItWasBackOnItsThread: () => timesRejoined,
+    answersTo: (text) =>
+      toTui
+        .filter((f) => JSON.stringify(f).includes(`"Codex fixture answered: ${text}"`))
+        .filter((f) => f.method === 'item/completed').length,
+    timesTheMachineGot: (method, text = '') =>
+      log<{ direction: string; frame: Frame }>('fake-codex-wire.jsonl').filter(
+        ({ direction, frame }) =>
+          direction === 'client' &&
+          frame.method === method &&
+          JSON.stringify(frame.params).includes(text)
+      ).length
+  }
+}
+
+const lineTo = (m: Machine): ChildProcessWithoutNullStreams =>
+  spawn('/bin/sh', ['-c', proxyCmd('i', 'T')], {
+    stdio: 'pipe',
+    env: { PATH: '/usr/bin:/bin', HOME: m.home }
+  })
+
+const NEVER_REPLACED: TurnOfAReplacedServer[] = []
+const LONGER_THAN_ANY_OTHER_ANSWER_MS = 60_000
+const A_REPLACED_SERVER_ANSWERS_WITHIN = { timeout: 15_000 }
+
+// CODEX§34 ADR-0039
+describe('when the app-server on the machine dies under an open tab, the relay', () => {
+  const passTime = (): void => void vi.advanceTimersByTime(NOTICED_BY_ITSELF_WITHIN_MS)
+  const aTabWithATurnBehindIt = async (
+    options?: (m: Machine) => Partial<MachineUpstreamOptions>
+  ): Promise<{ m: Machine; tab: TabThere }> => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const m = aMachineWithATab()
+    const tab = await anOpenTab(m, options?.(m))
+    tab.type('before')
+    await vi.waitFor(() => expect(tab.answersTo('before')).toBe(1), { timeout: 10_000 })
+    return { m, tab }
+  }
+
+  it('gets the prompt typed next answered, once, by a new server there, on the thread and the screen the tab had', async () => {
+    const { m, tab } = await aTabWithATurnBehindIt()
+    await tab.killTheServer()
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(tab.timesTheMachineGot('turn/start', 'after')).toBe(1)
+    expect(tab.servers()).toHaveLength(2)
+    expect(serversAliveOn(m)).toBe(1)
+    expect(tab.replaced).toEqual(['none'])
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  it('starts a new server there and has the thread open on it within about 10 s, though nobody types anything', async () => {
+    const { tab } = await aTabWithATurnBehindIt()
+    await tab.killTheServer()
+    passTime()
+    await vi.waitFor(
+      () => expect(tab.timesTheMachineGot('thread/resume', tab.threadId)).toBe(1),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
+    expect(tab.servers()).toHaveLength(2)
+    expect(tab.replaced).toEqual(['none'])
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  it('says a turn was cut off when one was running, and the screen that then joins again finds the thread idle on the new server, which answers its next prompt', async () => {
+    const { tab } = await aTabWithATurnBehindIt()
+    tab.type('hold this turn')
+    await vi.waitFor(() => expect(tab.turnsStarted()).toBe(2))
+    await tab.killTheServer()
+    passTime()
+    await vi.waitFor(
+      () => expect(tab.replaced).toEqual(['cut off']),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
+    tab.upstream.newScreen()
+    await tab.joinAScreen()
+    expect(await tab.resumeOnTheScreen()).toMatchObject({
+      result: { thread: { id: tab.threadId, status: { type: 'idle' } } }
+    })
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(tab.timesTheMachineGot('turn/start', 'hold')).toBe(1)
+    expect(tab.servers()).toHaveLength(2)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  // CODEX§47
+  it('says a turn was cut off, too, when the turn ran before this screen opened the thread, as in a tab that joins a server kept from before a Koloft restart, and the screen that joins again gets its next prompt answered', async () => {
+    const { m, tab: beforeTheRestart } = await aTabWithATurnBehindIt(() => ({
+      stopServer: async () => {}
+    }))
+    beforeTheRestart.type('hold this turn')
+    await vi.waitFor(() => expect(beforeTheRestart.turnsStarted()).toBe(2))
+    await beforeTheRestart.upstream.stop()
+
+    const tab = await anOpenTab(m, {}, beforeTheRestart.threadId)
+    expect(tab.openedAs).toBe('active')
+    expect(tab.turnsStarted()).toBe(0)
+    await tab.killTheServer()
+    passTime()
+    await vi.waitFor(
+      () => expect(tab.replaced).toEqual(['cut off']),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
+    tab.upstream.newScreen()
+    await tab.joinAScreen()
+    await tab.resumeOnTheScreen()
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  const diesAndIsReplacedThreeTimes = async (tab: TabThere): Promise<void> => {
+    for (let death = 1; death <= 3; death++) {
+      await tab.killTheServer()
+      passTime()
+      await vi.waitFor(
+        () => expect(tab.timesItWasBackOnItsThread()).toBe(death),
+        A_REPLACED_SERVER_ANSWERS_WITHIN
+      )
+    }
+    expect(tab.errors).toEqual([])
+  }
+
+  // ADR-0039
+  it('does not count a server started again longer ago than a keeper lets one rest, so a tab whose server ended three times lives through the next night too', async () => {
+    const { tab } = await aTabWithATurnBehindIt()
+    await diesAndIsReplacedThreeTimes(tab)
+    const now = Date.now
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now() + KEEPER_REST_MS)
+    stops.unshift(() => clock.mockRestore())
+    await tab.killTheServer()
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(tab.servers()).toHaveLength(5)
+    expect(tab.errors).toEqual([])
+  }, 60_000)
+
+  it('replaces three servers for one tab, and at the fourth death says Codex on the machine is no longer running, with the last line the machine gave', async () => {
+    const { tab } = await aTabWithATurnBehindIt()
+    await diesAndIsReplacedThreeTimes(tab)
+    await tab.killTheServer()
+    passTime()
+    await vi.waitFor(
+      () =>
+        expect(tab.errors).toEqual([
+          'Codex on the machine is no longer running: Connection refused (os error 61)'
+        ]),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
+    expect(tab.servers()).toHaveLength(4)
+  }, 60_000)
+
+  it('says Codex on the machine is no longer running, with the last line Codex printed there, when the new server does not start', async () => {
+    const { m, tab } = await aTabWithATurnBehindIt()
+    codexThereIs(
+      m,
+      `#!/bin/sh\n[ "$2" = proxy ] || { echo "starting"; echo "disk is full"; exit 1; } >&2\n${RUN_THE_FAKE}`
+    )
+    await tab.killTheServer()
+    tab.type('after')
+    await vi.waitFor(
+      () => expect(tab.errors).toEqual(['Codex on the machine is no longer running: disk is full']),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
+    expect(tab.replaced).toEqual(NEVER_REPLACED)
+  }, 30_000)
+
+  // CODEX§16
+  it('says Codex on the machine is no longer running when the thread never had a turn, as no server can open it again', async () => {
+    const tab = await anOpenTab(aMachineWithATab())
+    await tab.killTheServer()
+    tab.type('the first prompt')
+    await vi.waitFor(
+      () =>
+        expect(tab.errors).toEqual([
+          expect.stringMatching(/^Codex on the machine is no longer running/)
+        ]),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
+    expect(tab.answersTo('the first prompt')).toBe(0)
+  }, 30_000)
+
+  it('says Codex on the machine is no longer running when the new server cannot open the thread for any other reason, instead of dropping the prompt in silence', async () => {
+    const { m, tab } = await aTabWithATurnBehindIt()
+    await tab.killTheServer()
+    fs.rmSync(path.join(m.koloft, 'sessions', `${tab.threadId}.json`))
+    tab.type('after')
+    await vi.waitFor(
+      () =>
+        expect(tab.errors).toEqual([
+          expect.stringMatching(/^Codex on the machine is no longer running/)
+        ]),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
+  }, 30_000)
+
+  it('leaves no server on the machine when the tab is closed while the new one is being started', async () => {
+    let tab: TabThere | undefined
+    let started: Promise<ServerStartedAgain> | undefined
+    let closed: Promise<void> | undefined
+    const opened = await aTabWithATurnBehindIt((m) => ({
+      startServerAgain: () => {
+        started = startAgainThere(m)
+        setImmediate(() => (closed = tab!.upstream.stop()))
+        return started
+      }
+    }))
+    tab = opened.tab
+    await tab.killTheServer()
+    tab.type('after')
+    await vi.waitFor(() => expect(closed).toBeDefined(), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    await Promise.all([closed, started])
+    await vi.waitFor(() => expect(serversAliveOn(opened.m)).toBe(0))
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  // PLATFORM§33
+  it('tries again when the machine could not be reached for the start of the new server, and the prompt typed before that is still answered once', async () => {
+    let startsTried = 0
+    const { tab } = await aTabWithATurnBehindIt((m) => ({
+      startServerAgain: async () => (++startsTried === 1 ? 'machine-unreached' : startAgainThere(m))
+    }))
+    await tab.killTheServer()
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(tab.timesTheMachineGot('turn/start', 'after')).toBe(1)
+    expect(tab.replaced).toEqual(['none'])
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  // PLATFORM§33
+  it('says a turn was cut off, too, when the ssh line broke under the start of the new server after that server was up, so Koloft never heard that it started', async () => {
+    let startsTried = 0
+    const { tab } = await aTabWithATurnBehindIt((m) => ({
+      startServerAgain: async () => {
+        const started = await startAgainThere(m)
+        return ++startsTried === 1 ? 'machine-unreached' : started
+      }
+    }))
+    tab.type('hold this turn')
+    await vi.waitFor(() => expect(tab.turnsStarted()).toBe(2))
+    await tab.killTheServer()
+    passTime()
+    await vi.waitFor(
+      () => expect(tab.timesTheMachineGot('thread/resume')).toBe(1),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
+    await vi.waitFor(() => expect(tab.replaced).toEqual(['cut off']))
+    expect(tab.servers()).toHaveLength(2)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  const aShortTurnRunsAndEndsUnseen = async (
+    { m, tab }: { m: Machine; tab: TabThere },
+    asItRuns: () => void
+  ): Promise<void> => {
+    fs.writeFileSync(path.join(m.home, 'fake-codex-busy-ms'), '500')
+    tab.type('/busy')
+    await vi.waitFor(() => expect(tab.turnsStarted()).toBe(2))
+    asItRuns()
+    const thread = path.join(m.koloft, 'sessions', `${tab.threadId}.json`)
+    await vi.waitFor(() => expect(JSON.parse(read(thread)).turns).toHaveLength(2), {
+      timeout: 10_000
+    })
+    expect(tab.answersTo('/busy')).toBe(0)
+  }
+
+  // PLATFORM§33
+  it('says a turn may have ended when the ssh line broke while it ran, as when the Mac sleeps, and the server was gone once the machine was reached again; the screen that joins again finds the thread idle and gets its next prompt answered', async () => {
+    let macSleeps = false
+    let line: ChildProcessWithoutNullStreams | undefined
+    const opened = await aTabWithATurnBehindIt((m) => ({
+      connect: () =>
+        (line = macSleeps ? spawn('/bin/sh', ['-c', 'exit 255'], { stdio: 'pipe' }) : lineTo(m))
+    }))
+    const { tab } = opened
+    await aShortTurnRunsAndEndsUnseen(opened, () => {
+      macSleeps = true
+      line!.kill('SIGKILL')
+    })
+    await tab.killTheServer()
+    macSleeps = false
+    await vi.waitFor(
+      () => expect(tab.replaced).toEqual(['may have ended']),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
+    tab.upstream.newScreen()
+    await tab.joinAScreen()
+    expect(await tab.resumeOnTheScreen()).toMatchObject({
+      result: { thread: { status: { type: 'idle' } } }
+    })
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(tab.timesTheMachineGot('turn/start', '/busy')).toBe(1)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  it('says no turn ran when the last one ended while the screen was away, as the thread the screen then opened was idle, so the prompt typed after the server died is answered once on the same screen', async () => {
+    const opened = await aTabWithATurnBehindIt()
+    const { tab } = opened
+    await aShortTurnRunsAndEndsUnseen(opened, () => tab.upstream.newScreen())
+    await tab.joinAScreen()
+    expect(await tab.resumeOnTheScreen()).toMatchObject({
+      result: { thread: { status: { type: 'idle' } } }
+    })
+    await tab.killTheServer()
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(tab.replaced).toEqual(['none'])
+    expect(tab.timesTheMachineGot('turn/start', 'after')).toBe(1)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  it('waits for a new server that takes longer to open a long thread than any other answer may, and then has the prompt typed meanwhile answered once', async () => {
+    const { m, tab } = await aTabWithATurnBehindIt((m) => ({
+      startServerAgain: () => {
+        vi.useFakeTimers({
+          toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout']
+        })
+        return startAgainThere(m)
+      }
+    }))
+    fs.writeFileSync(path.join(m.home, 'fake-codex-delay'), '1500')
+    await tab.killTheServer()
+    tab.type('after')
+    await vi.waitFor(
+      () => expect(tab.timesTheMachineGot('thread/resume')).toBe(1),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
+    vi.advanceTimersByTime(LONGER_THAN_ANY_OTHER_ANSWER_MS)
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(tab.timesTheMachineGot('turn/start', 'after')).toBe(1)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  // ADR-0039
+  it('connects again and has the held prompt answered, with no new server and none reported, when the server it took for dead turns out to run: its script, told to start it again, says so, where a plain start of it is a success', async () => {
+    let line: ChildProcessWithoutNullStreams | undefined
+    let theNextLineEndsByItself = false
+    const answers: ServerStartedAgain[] = []
+    const { m, tab } = await aTabWithATurnBehindIt((m) => ({
+      connect: () => {
+        line = theNextLineEndsByItself
+          ? spawn('/bin/sh', ['-c', 'exit 1'], { stdio: 'pipe' })
+          : lineTo(m)
+        theNextLineEndsByItself = false
+        return line
+      },
+      startServerAgain: async () => {
+        const answer = await startAgainThere(m)
+        answers.push(answer)
+        return answer
+      }
+    }))
+    theNextLineEndsByItself = true
+    line!.kill('SIGKILL')
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(answers).toEqual(['still-runs'])
+    expect((await startThere(m)).code).toBe(0)
+    expect(tab.servers()).toHaveLength(1)
+    expect(tab.replaced).toEqual(NEVER_REPLACED)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  // PLATFORM§33
+  it('starts none when only the ssh line broke, however often a new line ends with ssh’s 255 or with no exit code: the server that never died answers the next prompt', async () => {
+    const brokenLines = ['exit 255', 'kill -9 $$']
+    let line: ChildProcessWithoutNullStreams | undefined
+    const { tab } = await aTabWithATurnBehindIt((m) => ({
+      connect: () => {
+        const broken = line && brokenLines.shift()
+        line = broken ? spawn('/bin/sh', ['-c', broken], { stdio: 'pipe' }) : lineTo(m)
+        return line
+      }
+    }))
+    line!.kill('SIGKILL')
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(brokenLines).toEqual([])
+    expect(tab.servers()).toHaveLength(1)
+    expect(tab.replaced).toEqual(NEVER_REPLACED)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+})
+
+// ADR-0052
+it('a server started again for a tab gets the pass the tab’s koloft command needs, and that pass is in no file on the machine, while it starts or after, and shows on no command line there', async () => {
+  const got = 'pass-this-server-got'
+  const filesHoldingIt = 'files-holding-the-pass-while-it-starts'
+  const m = aMachineWithATab(
+    `#!/bin/sh
+[ "$2" = --listen ] || exit 0
+ps -Awwo args= > "$HOME/command-lines-while-it-starts"
+printf %s "$${TAB_PASS_ENV}" | grep -rlF -f - "$HOME" > "$HOME/${filesHoldingIt}"
+printf %s "$${TAB_PASS_ENV}" > "$HOME/${got}"
+: > "\${3#unix://}"
+exec sleep 30
+`
+  )
+  const bin = path.join(m.home, '.local', 'bin')
+  fs.mkdirSync(bin, { recursive: true })
+  fs.writeFileSync(
+    path.join(bin, 'mktemp'),
+    '#!/bin/sh\necho made >> "$HOME/temp-files-made"\nexec /usr/bin/mktemp "$HOME/temp.XXXXXX"\n',
+    { mode: 0o755 }
+  )
+  expect(await startAgainThere(m)).toBe('started')
+  const pid = Number(read(m.home, '.koloft', 'cx', 'i', 'T.pid'))
+  stops.unshift(() => void process.kill(pid, 'SIGKILL'))
+  expect(read(m.home, got)).toBe(PASS)
+  expect(read(m.home, 'temp-files-made')).toBe('made\n')
+  expect(fs.readdirSync(m.home).filter((name) => name.startsWith('temp.'))).toEqual([])
+  expect(read(m.home, filesHoldingIt)).toBe('')
+  fs.rmSync(path.join(m.home, got))
+  const holdingThePass = fs
+    .readdirSync(m.home, { recursive: true, withFileTypes: true })
+    .filter((f) => f.isFile() && read(f.parentPath, f.name).includes(PASS))
+  expect(holdingThePass).toEqual([])
+  expect(execFileSync('ps', ['-Awwo', 'args='], { encoding: 'utf8' })).not.toContain(PASS)
+})
+
+it('a server started again for a tab keeps the list of files the tab’s shell commands wrote and the owner’s words noted since the tab started, or notes the handed-over ones again once the keeper wiped them, where the first start clears that list and notes the words handed over; what Koloft itself sent is noted once', async () => {
+  const m = aMachineWithATab(A_CODEX_WHOSE_TAB_SERVER_STAYS_UP)
+  const list = path.join(REMOTE_HOOK_DIR.replace('$HOME', m.home), `T${SHELL_WROTE_SUFFIX}`)
+  const sent = remoteSentWordsFile('T').replace('$HOME', m.home)
+  const tabFiles = path.join(m.home, '.koloft', 'cx', 'i')
+  const pidFile = path.join(tabFiles, 'T.pid')
+  const said = path.join(tabFiles, 'T.said')
+  const saidFiles = (): string[] =>
+    fs.readdirSync(tabFiles).filter((name) => name.startsWith('T.said'))
+  const killItAfterTheTest = (): void => {
+    const pid = Number(read(pidFile))
+    stops.unshift(() => void process.kill(pid, 'SIGKILL'))
+  }
+  fs.mkdirSync(path.dirname(list), { recursive: true })
+  fs.writeFileSync(list, 'left by an earlier run\n')
+  expect((await startThere(m)).code).toBe(0)
+  killItAfterTheTest()
+  expect(fs.existsSync(list)).toBe(false)
+  expect(read(said)).toContain('handed over as the tab started')
+  const handedOver = saidFiles()
+  fs.writeFileSync(list, 'written.txt\n')
+  for (const name of handedOver) fs.rmSync(path.join(tabFiles, name))
+  fs.writeFileSync(said, 'said since\n')
+  expect(await startAgainThere(m)).toBe('started')
+  killItAfterTheTest()
+  expect(read(list)).toBe('written.txt\n')
+  expect(saidFiles()).toEqual(['T.said'])
+  expect(read(said)).toBe('said since\n')
+
+  for (const name of fs.readdirSync(tabFiles)) fs.rmSync(path.join(tabFiles, name))
+  expect(await startAgainThere(m)).toBe('started')
+  killItAfterTheTest()
+  expect(read(list)).toBe('written.txt\n')
+  expect(saidFiles()).toEqual(handedOver)
+  expect(read(said)).toContain('handed over as the tab started')
+  expect(read(sent)).toBe(WORDS_KOLOFT_SENT)
 })

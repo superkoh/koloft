@@ -124,6 +124,8 @@ const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const TURN_OUTLIVES_THE_QUIT_MS = 15_000
 const A_TYPED_PROMPT_REACHES_THE_LINE_MS = 1000
+const A_DEAD_SERVER_IS_NOTICED_AND_REPLACED_WITHIN_MS = 40_000
+const A_PASS_WRITTEN_OUT = /KOLOFT_TAB_PASS=[0-9a-f]{16}/
 
 interface TuiCall {
   pid: number
@@ -1103,6 +1105,99 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       expect(answers()).toContain('Codex fixture answered: /busy')
       expect(machineServers(env)).toHaveLength(1)
       expect(serverAlive(env, tabId)).toBe(true)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§34 ADR-0039
+  test('E-RC-36: when the app-server on the machine dies under an idle remote Codex tab opened by resuming a closed session, the next prompt is answered, once, by a new app-server there, on the screen and the thread the tab had; koloft inside it still works, and closing the tab ends the new one too', async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await startRemoteCodex(page, env)
+      const threadId = tuiCalls(env)[0].sessionId
+      const row = wsRows(page, REMOTE_WS_NAME)
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(row).toHaveClass(/cold/, { timeout: 30_000 })
+      await row.click()
+      await expect.poll(() => tuiCalls(env).length, { timeout: 60_000 }).toBe(2)
+      await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 30_000 })
+      const [, resumed] = machineServers(env)
+      const tabId = resumed.tabId!
+
+      killSession(resumed.pid, env)
+      await expect.poll(() => serverAlive(env, tabId)).toBe(false)
+      await page.evaluate(
+        ([id, line]) => window.api.terminal.write(id, line),
+        [tabId, 'after its server died\r']
+      )
+      await expect
+        .poll(() => terminalText(page, tabId), {
+          timeout: A_DEAD_SERVER_IS_NOTICED_AND_REPLACED_WITHIN_MS
+        })
+        .toContain('Codex done')
+      expect(codexAnswers(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))).toContain(
+        'Codex fixture answered: after its server died'
+      )
+      expect(turnStartsTheMachineGot(env, 'after its server died')).toBe(1)
+      expect(machineServers(env).map((server) => server.tabId)).toEqual([
+        expect.any(String),
+        tabId,
+        tabId
+      ])
+      expect(tuiCalls(env)).toHaveLength(2)
+      expect(processAlive(tuiCalls(env)[1].pid)).toBe(true)
+      expect(await liveCodexThreads(page)).toEqual([threadId])
+
+      expect(await koloftInSession(page, tabId, 'help')).toBe('0')
+      expect(sshCommands(env).filter((command) => A_PASS_WRITTEN_OUT.test(command))).toEqual([])
+
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect.poll(() => serverAlive(env, tabId), { timeout: 30_000 }).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§34 ADR-0039
+  test('E-RC-37: when the app-server on the machine dies in the middle of a turn and nobody types, the remote Codex row stops reading working by itself, the screen on this Mac connects again to a new app-server there on the same thread and shows the lost turn as interrupted, and the next prompt is answered', async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    fs.writeFileSync(path.join(env.home, 'fake-codex-reconnects'), '')
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      const { pid, tabId } = await startRemoteCodex(page, env)
+      const row = wsRows(page, REMOTE_WS_NAME)
+      const type = (line: string): Promise<void> => runIn(page, centerTerm(page), line)
+      await type('hold this turn')
+      await expect(row).toHaveClass(/st-working/, { timeout: 30_000 })
+
+      killSession(pid, env)
+      await expect(row).toHaveClass(/st-waiting/, {
+        timeout: A_DEAD_SERVER_IS_NOTICED_AND_REPLACED_WITHIN_MS
+      })
+      await expect
+        .poll(() => fakeCodexLog<{ sessionId: string }>(env, 'fake-codex-reconnects.jsonl'), {
+          timeout: 30_000
+        })
+        .toEqual([expect.objectContaining({ sessionId: tuiCalls(env)[0].sessionId })])
+      await expect.poll(() => terminalText(page, tabId!)).toContain('Conversation interrupted')
+
+      await type('after the lost turn')
+      await expect
+        .poll(() => codexAnswers(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')), {
+          timeout: 60_000
+        })
+        .toContain('Codex fixture answered: after the lost turn')
+      expect(turnStartsTheMachineGot(env, 'hold this turn')).toBe(1)
+      expect(machineServers(env).map((server) => server.tabId)).toEqual([tabId, tabId])
+      expect(tuiCalls(env)).toHaveLength(1)
     } finally {
       await quitAndClose(app)
     }
