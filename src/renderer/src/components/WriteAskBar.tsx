@@ -5,7 +5,7 @@ import {
   WRITE_ALLOW_LABEL,
   WRITE_DECLINE_LABEL,
   WRITE_DISMISS_LABEL,
-  WRITE_NOTHING_SENT_NOTE,
+  WRITE_NOTHING_DONE_NOTE,
   type WriteAskView
 } from '@core/connector/writeAsks'
 import { focusOnceNoDialogIsOpen } from '@renderer/dialogOpen'
@@ -185,7 +185,7 @@ function WriteAskCard({
             )}
           </div>
         )}
-        {ask.phase === 'pending' && <p className="field-hint">{WRITE_NOTHING_SENT_NOTE}</p>}
+        {ask.phase === 'pending' && <p className="field-hint">{WRITE_NOTHING_DONE_NOTE}</p>}
         {ask.phase === 'running' && <p className="field-hint">Sending…</p>}
         {ask.phase === 'failed' && (
           <p className="field-hint bad" role="alert">

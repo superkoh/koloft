@@ -17,6 +17,7 @@ import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '../../src/core/plugi
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
 import { writeAgentToolsSudoShims } from '../../src/plugins/passwords/main/sudoShim'
 import { AGENT_SHIM_WAITS_MS, answered, refused } from '../../src/core/command'
+import { CONNECTOR_WRITE_ASK_WAIT_MS } from '../../src/core/connector'
 import { AgentRequests, replyJson, REQUEST_NAME } from '../../src/main/agentRequests'
 import { passOf } from '../../src/main/tabPass'
 import { fileNamingTheRunningKoloft } from './helpers/holderFile'
@@ -595,5 +596,92 @@ describe('dynamic waitsForOwner long-wait branches in local and remote shims', (
     const r = await run(localShim, ['mail', 'send'], claudeEnv())
     expect(r.status).toBe(0)
     expect(r.stdout).toBe('mail:send\n')
+  })
+})
+
+describe('how long koloft waits for an answer to a gh command', () => {
+  const ON_THE_LIST = ['gh', 'repo', 'delete', 'o/r']
+  const OTHERS_ON_THE_LIST = [
+    ['gh-ask', 'repo', 'delete', 'o/r'],
+    ['gh', 'api', '-XDELETE', 'repos/o/r/keys/7']
+  ]
+  const EVERYDAY = [
+    ['gh', 'pr', 'view', '5'],
+    ['gh', 'issue', 'comment', '5', '--body', 'delete the keys']
+  ]
+  const GIVES_UP = { status: 1, stdout: '', stderr: 'koloft: Koloft did not answer.\n' }
+  const THE_OWNER_HAS_S = CONNECTOR_WRITE_ASK_WAIT_MS / 1000
+
+  async function waits(
+    shim: string,
+    words: string[],
+    env: Record<string, string>,
+    requestsIn: string,
+    answerAfterS = Infinity
+  ): Promise<{ status: number; stdout: string; stderr: string; seconds: number }> {
+    const slept = path.join(base, 'slept')
+    const sleepThatStartsNoProcess = path.join(base, 'sleep-that-starts-no-process')
+    const answer = replyJson(answered('allowed'))
+    fs.writeFileSync(
+      sleepThatStartsNoProcess,
+      `exec 9>'${slept}'
+slept_ms=0
+sleep() {
+  local s req
+  printf -v s %.3f "$1"
+  slept_ms=$((slept_ms + 10#\${s/./}))
+  echo "$slept_ms" >&9
+  [ "$slept_ms" = ${answerAfterS * 1000} ] || return 0
+  for req in '${requestsIn}'/req-*.json; do
+    printf %s '${answer}' > '${requestsIn}'/res-"\${req##*/req-}"
+  done
+}
+`
+    )
+    const r = await run(shim, words, { ...env, BASH_ENV: sleepThatStartsNoProcess })
+    const seconds = Number(fs.readFileSync(slept, 'utf8').trim().split('\n').at(-1)) / 1000
+    return { ...r, seconds }
+  }
+
+  async function expectWaits(
+    shim: string,
+    env: Record<string, string>,
+    requestsIn: string,
+    everydayS: number
+  ): Promise<void> {
+    for (const words of EVERYDAY)
+      expect(await waits(shim, words, env, requestsIn), words.join(' ')).toEqual({
+        ...GIVES_UP,
+        seconds: everydayS
+      })
+
+    const answeredLate: [string[], number][] = [
+      [ON_THE_LIST, THE_OWNER_HAS_S + 1],
+      ...OTHERS_ON_THE_LIST.map((words): [string[], number] => [words, 2 * everydayS])
+    ]
+    for (const [words, late] of answeredLate)
+      expect(await waits(shim, words, env, requestsIn, late), words.join(' ')).toEqual({
+        status: 0,
+        stdout: 'allowed\n',
+        stderr: '',
+        seconds: late
+      })
+  }
+
+  it('on this Mac the usual 10 seconds for an everyday one, while one the owner is asked about still takes an answer that comes after the 10 minutes the owner has', async () => {
+    await expectWaits(path.join(shimDir, 'koloft'), claudeEnv(), agentDir, 10)
+  })
+
+  it('on a remote machine 60 seconds for an everyday one, while one the owner is asked about still takes an answer that comes after the 10 minutes the owner has, and gives up soon after', async () => {
+    const shim = path.join(base, 'koloft-on-the-machine')
+    fs.writeFileSync(shim, REMOTE_AGENT_SHIM, { mode: 0o755 })
+    const requestsIn = path.join(base, '.koloft', 'hook-sessions')
+    const env = { HOME: base, KOLOFT_TAB_ID: TAB }
+    await expectWaits(shim, env, requestsIn, 60)
+
+    const { seconds, ...unanswered } = await waits(shim, ON_THE_LIST, env, requestsIn)
+    expect(unanswered).toEqual(GIVES_UP)
+    expect(seconds).toBeGreaterThan(THE_OWNER_HAS_S)
+    expect(seconds).toBeLessThan(THE_OWNER_HAS_S + 120)
   })
 })

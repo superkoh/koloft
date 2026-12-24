@@ -30,6 +30,13 @@ import {
   type LabAlias,
   type SshLab
 } from './helpers/docker'
+import {
+  ASK_APPEARS_MS,
+  DELETE_DOOMED,
+  TOLD_NOT_TO_RETRY_OR_GO_AROUND,
+  ownerDeclinesDeletingDoomed,
+  writeDialogs
+} from './helpers/writeAsks'
 import { defaultControlDir } from '../../src/main/remote/ssh'
 import { REMOTE_ENV_LINES } from '../../src/main/remote/install'
 
@@ -453,7 +460,7 @@ test.describe('Git accounts on a remote machine (Docker SSH lab)', () => {
     }
   })
 
-  test("RGA-03: a GitHub sign-in for the machine goes through the Mac's sandboxed gh and lands only on the machine; the remote workspace's GitHub counts and its session's gh run on the machine with that token, and gh's own sign-in commands are refused there", async ({
+  test("RGA-03: a GitHub sign-in for the machine goes through the Mac's sandboxed gh and lands only on the machine; the remote workspace's GitHub counts and its session's gh run on the machine with that token, and gh's own sign-in commands are refused there; gh repo delete typed plainly or as koloft gh waits for the owner, naming that account, and runs there only after a yes", async ({
     env
   }) => {
     await withGithubOnTheMachine(env, { dir: '/usr/local/bin' }, async ({ page, lab }) => {
@@ -463,6 +470,23 @@ test.describe('Git accounts on a remote machine (Docker SSH lab)', () => {
       const calls = runOnTarget(lab, 'kuser', 'cat /tmp/gh-calls.txt')
       expect(calls).toContain(`github.com ${REMOTE_GH_TOKEN} issue list`)
       expect(calls).not.toContain('auth status')
+
+      const ranOnTheMachine = `github.com ${REMOTE_GH_TOKEN} repo delete acme/doomed --yes\n`
+      const deletesOnTheMachine = (): number =>
+        runOnTarget(lab, 'kuser', 'cat /tmp/gh-calls.txt').split(ranOnTheMachine).length - 1
+      const dialog = writeDialogs(page, 'GitHub')
+      for (const [already, typed] of [DELETE_DOOMED, `koloft ${DELETE_DOOMED}`].entries()) {
+        const declined = run(`cd ~/proj && ${typed}`)
+        await expect(dialog).toContainText('using account bob', { timeout: ASK_APPEARS_MS })
+        await ownerDeclinesDeletingDoomed(page, ASK_APPEARS_MS)
+        expect((await declined).replace(/\n/g, '')).toMatch(TOLD_NOT_TO_RETRY_OR_GO_AROUND)
+        expect(deletesOnTheMachine()).toBe(already)
+        const allowed = run(`cd ~/proj && ${typed}`)
+        await expect(dialog).toBeVisible({ timeout: ASK_APPEARS_MS })
+        await dialog.getByRole('button', { name: 'Allow', exact: true }).click()
+        await allowed
+        expect(deletesOnTheMachine()).toBe(already + 1)
+      }
     })
   })
 

@@ -288,6 +288,40 @@ describe('removing a git account kept on this Mac', () => {
   })
 })
 
+describe('the account the owner is told a gh command in a folder would act as', () => {
+  const erin: GitAccount = {
+    ...dave,
+    id: 'github.com/erin',
+    platform: 'github',
+    url: 'https://github.com',
+    host: 'github.com',
+    login: 'erin'
+  }
+
+  it('is the GitHub account picked for that repository, and none where nothing or a GitLab account is picked, as gh then uses its own sign-in', async () => {
+    const repo = (): string => {
+      const dir = fs.realpathSync(tempFolderGoneAfterTheTest('koloft-gh-login-'))
+      execFileSync('git', ['init', '-q', dir])
+      return dir
+    }
+    const [onGithub, onGitlab, unpicked] = [repo(), repo(), repo()]
+    const keyOf = (dir: string): string => path.join(dir, '.git')
+    saveSettings({
+      gitAccounts: [erin, dave],
+      gitPicks: [
+        { repo: keyOf(onGithub), account: erin.id },
+        { repo: keyOf(onGitlab), account: dave.id }
+      ]
+    })
+    const s = service()
+    const below = path.join(onGithub, 'src')
+    fs.mkdirSync(below)
+    expect(await s.ghLoginOfFolder(below)).toBe('erin')
+    expect(await s.ghLoginOfFolder(onGitlab)).toBeUndefined()
+    expect(await s.ghLoginOfFolder(unpicked)).toBeUndefined()
+  })
+})
+
 describe('checking the same account kept on this Mac and on a machine', () => {
   const FOUR_CHECKS_MS = 4 * A_CHECK_IS_DONE_WITHIN_MS
   const SAME_CHECK_GAP_MS = 60_000

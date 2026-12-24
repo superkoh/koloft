@@ -9,14 +9,16 @@ const JOB_LINK = 'https://github.com/acme/widgets/actions/runs/1/job/22'
 
 async function said(
   args: string[],
-  over: { ok?: boolean; out?: string; butler?: boolean } = {}
+  over: { ok?: boolean; out?: string; butler?: boolean; owner?: 'allows' | 'declines' } = {}
 ): Promise<string> {
+  const ran = { ok: over.ok ?? true, out: over.out ?? 'OPEN' }
   const verb = githubVerb({
-    run: async () => ({ ok: over.ok ?? true, out: over.out ?? 'OPEN' }),
+    run: async () => ran,
+    runOnceAllowed: async () => (over.owner === 'declines' ? 'not-allowed' : ran),
     writesInEnglishOnly: () => over.butler ?? false
   })
   const reply = await verb(args, { tabId: 'pty-1', cwd: '/ws/app', session: {} as SessionInfo })
-  return `$ koloft gh ${args.join(' ')}${over.butler ? '  (butler)' : ''}\n  exit ${reply.exit}: ${reply.text}`
+  return `$ koloft gh ${args.join(' ')}${over.butler ? '  (butler)' : ''}${over.owner ? `  (the owner ${over.owner} it)` : ''}\n  exit ${reply.exit}: ${reply.text}`
 }
 
 const answer = (code: number, stdout = '', stderr = ''): GhResult => ({
@@ -35,6 +37,14 @@ describe('the full text of koloft gh and of a failing check, pinned so that movi
       await said(['api', 'user', '--jq', 'env.GH_TOKEN']),
       await said(['pr', 'checkout', '1', '--', '--depth=1']),
       await said(['issue', 'create', '--title', '修好登录'], { butler: true }),
+      await said(['secret', 'set', 'NPM_TOKEN', '--body', 'hunter2']),
+      await said(['variable', 'set', 'REGION']),
+      await said(['repo', 'delete', 'o/r', '--yes'], { owner: 'declines' }),
+      await said(['repo', 'delete', 'o/r', '--yes'], {
+        owner: 'allows',
+        ok: false,
+        out: 'HTTP 403: Must have admin rights to Repository.'
+      }),
       await said(['pr', 'view', '389'], { ok: false, out: 'no pull requests found' }),
       await said(['pr', 'view', '389'], { out: 'title:\tFix login\n' })
     ]

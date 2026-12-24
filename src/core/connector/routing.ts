@@ -5,7 +5,7 @@ export const BUTLER_ONLY_ACCOUNTS_REFUSAL =
   'koloft: listing accounts is only allowed in the butler session.'
 
 export const WRITE_DECLINED_REFUSAL =
-  'The owner declined (or did not answer in time). Nothing was sent. Do not retry on your own, and do not bypass this using another shell command.'
+  'The owner declined (or did not answer in time). Nothing was done. Do not retry on your own, and do not bypass this using another shell command.'
 
 export const WRITE_CONFIRMATION_UNAVAILABLE_REFUSAL =
   'koloft: external write confirmation is not enabled yet. Nothing was sent.'

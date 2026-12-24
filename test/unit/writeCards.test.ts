@@ -174,6 +174,7 @@ describe('Discord WriteCards', () => {
     h.cards.checkHeld()
     await vi.waitFor(() => expect(h.cards.onDiscord('tab-1')).toBe('posted'))
     expect(h.posted).toHaveLength(1)
+    expect(h.posted[0].card.footer).toBe('-# Nothing is done until you allow it.')
     expect(h.posted[0].card.buttons).toEqual([
       { label: WRITE_DECLINE_LABEL, style: 'secondary', id: `${WRITE_ASK_ID_PREFIX}ask-1:decline` },
       { label: WRITE_ALLOW_LABEL, style: 'success', id: `${WRITE_ASK_ID_PREFIX}ask-1:allow` }
@@ -224,6 +225,10 @@ describe('Discord WriteCards', () => {
         end: { how: 'sent', at: 'computer' },
         expectedFooter: `-# ${WRITE_ALLOWED_ON_THE_COMPUTER}`
       },
+      ...(['phone', 'computer'] as const).map((at) => ({
+        end: { how: 'left-to-the-session' as const, at },
+        expectedFooter: '-# ✅ Allowed. The session is running it now.'
+      })),
       { end: { how: 'declined', at: 'phone' }, expectedFooter: `-# ${WRITE_DECLINED}` },
       {
         end: { how: 'declined', at: 'computer' },
