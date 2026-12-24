@@ -303,6 +303,7 @@ function tokenCountsOf(t: WireTokens): TokenCounts {
 }
 
 export interface QueuedByKoloft {
+  clientId: string
   text: string
   sentAgain: boolean
   started: boolean
@@ -380,7 +381,7 @@ export class CodexObservation {
 
   // CODEX§17
   queuedMessage(clientId: string, text: string, sentAgain = false): void {
-    this.queuedByKoloft.set(clientId, { text, sentAgain, started: false })
+    this.queuedByKoloft.set(clientId, { clientId, text, sentAgain, started: false })
   }
 
   queueRefused(clientId: string): void {
