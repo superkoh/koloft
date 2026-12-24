@@ -1098,8 +1098,7 @@ async function closeTheQuestionOfANudge(
   until: number,
   from: ModeClass
 ): Promise<boolean> {
-  const itDoes = whetherItAsksTheQuestionOfANudge(tabId) ?? attention.asksTheQuestionOfANudge(tabId)
-  if (!itDoes) return false
+  if (whetherItAsksTheQuestionOfANudge(tabId) !== true) return false
   if (!(await sessionAsks?.closeQuestionsForAMessage(tabId, until, from))) return false
   nudge.questionClosedForAMessage(tabId)
   return true

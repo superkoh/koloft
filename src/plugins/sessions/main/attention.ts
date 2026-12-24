@@ -296,11 +296,6 @@ export class AttentionTracker {
     return !!cur && asksTheOwner(cur)
   }
 
-  asksTheQuestionOfANudge(tabId: string): boolean {
-    const cur = this.pending.get(tabId)
-    return cur?.kind === 'approval' && !!cur.questionOfANudge
-  }
-
   asksOnlyAQuestion(tabId: string): boolean {
     return asksOnlyAQuestion(this.pending.get(tabId))
   }

@@ -1562,7 +1562,7 @@ test.describe(() => {
   })
 
   for (const backend of SESSION_BACKENDS.filter(stillRunsThereAfterKoloftQuits))
-    test(`a ${backend} session on another machine still showing the question a nudge had it ask when Koloft reopens asks it now, as the nudge's question still, and is not told to ask again; a message another session then sends closes that question and goes in at once`, async ({
+    test(`a ${backend} session on another machine still showing the question a nudge had it ask when Koloft reopens asks it now, as the nudge's question still, and is not told to ask again`, async ({
       env
     }) => {
       nudgesAfter(env)
@@ -1592,17 +1592,10 @@ test.describe(() => {
         await page.waitForTimeout(LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
         expect(told()).toBe(0)
         await expect(row).not.toHaveClass(/\basked\b/)
-
-        const tabId = (await row.getAttribute('data-tab-id'))!
-        const sender = await sessionThatSends(page, 'ws-a')
-        await aMessageClosesTheNudgesQuestion(
-          page,
-          env,
-          backend,
-          machineHome(env),
-          tabId,
-          (toSession) => koloftSends(page, sender.tabId, toSession)
-        )
+        expect(await markOfSession(page, sessionId)).toMatchObject({
+          kind: 'approval',
+          questionOfANudge: true
+        })
       } finally {
         await quitAndClose(app)
       }

@@ -690,11 +690,11 @@ describe('attention — marks outlive a Koloft restart', () => {
       t.asking('tab-new', true, { sessionId: 'sid-2', asked: 'Which fix?' })
       expect(t.list()).toEqual([expect.objectContaining({ kind: 'approval', at: 2 })])
       expect(changes.every((c) => c.event === null)).toBe(true)
-      expect(t.asksTheQuestionOfANudge('tab-new')).toBe(!!mark.questionOfANudge)
+      expect(t.list()[0].questionOfANudge).toBe(mark.questionOfANudge)
 
       t.asking('tab-new', false)
       t.asking('tab-new', true, { sessionId: 'sid-2', asked: 'Which colour?' })
-      expect(t.asksTheQuestionOfANudge('tab-new')).toBe(false)
+      expect(t.list()[0].questionOfANudge).toBeUndefined()
     })
 
     it(`${whose} of a session resumed in a tab that attached to another session that outlived Koloft is asked again`, () => {
@@ -1098,7 +1098,7 @@ describe('attention — the question a nudge had a session ask outlives its proc
     expect(attached.list()[0]).toMatchObject({ questionOfANudge: true })
     const knownNotToBeTheNudges = false
     attached.asking('tab-A', true, { asked: 'Next step?' }, knownNotToBeTheNudges)
-    expect(attached.asksTheQuestionOfANudge('tab-A')).toBe(false)
+    expect(attached.list()[0].questionOfANudge).toBeUndefined()
   })
 
   const NEXT_STEP = 'Next step?\n1. Go on'
@@ -1123,7 +1123,7 @@ describe('attention — the question a nudge had a session ask outlives its proc
       (t, inFull) => {
         t.bound('tab-A', 'sid-A')
         t.asking('tab-A', true)
-        expect(t.asksTheQuestionOfANudge('tab-A')).toBe(true)
+        expect(t.list()[0].questionOfANudge).toBe(true)
         t.asking('tab-A', true, { questionInFull: inFull })
       }
     ],
