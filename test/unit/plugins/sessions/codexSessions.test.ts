@@ -3450,7 +3450,7 @@ describe('CodexSessions', () => {
     })
   })
 
-  it("hands Codex a BASH_ENV file in the run's own folder only when the account's login shell is bash, and leaves a BASH_ENV the login shell exports in place", async () => {
+  it("hands Codex a BASH_ENV file in the run's own folder only when the account's login shell is bash, where a BASH_ENV file of the user's own still runs before Koloft's open is put first, and leaves the user's own BASH_ENV in place under any other login shell", async () => {
     const userInfo = os.userInfo()
     const loginShell = vi.spyOn(os, 'userInfo')
     loginShell.mockReturnValue({ ...userInfo, shell: '/bin/zsh' })
@@ -3464,15 +3464,28 @@ describe('CodexSessions', () => {
     expect(vi.mocked(deps.pty.create).mock.calls[1][0].processEnv?.BASH_ENV).toBe(bashEnv)
     expect(fs.existsSync(bashEnv)).toBe(true)
 
+    const own = path.join(directory, 'own-bash-env')
+    fs.writeFileSync(own, 'export FROM_OWN_FILE=1\nexport PATH="/usr/bin:/bin"\n')
     mocks.runtime.mockResolvedValue({
       binary: '/fixture/codex',
-      env: { PATH: '/usr/bin', BASH_ENV: '/home/me/.bash_env' },
+      env: { PATH: '/usr/bin', BASH_ENV: own },
       version: MIN_CODEX_VERSION,
       verified: true
     })
     vi.mocked(sessions.availability).mockRestore()
     await sessions.launch({ kind: 'codex', cwd: repo })
-    expect(transports[2].options.env?.BASH_ENV).toBe('/home/me/.bash_env')
+    const { ZDOTDIR, BASH_ENV } = transports[2].options.env!
+    const said = spawnSync('/bin/bash', ['-lc', 'command -v open; echo "own=$FROM_OWN_FILE"'], {
+      env: { HOME: directory, PATH: '/usr/bin:/bin', BASH_ENV },
+      // PLATFORM§2
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8'
+    }).stdout
+    expect(said.trim().split('\n')).toEqual([path.join(path.dirname(ZDOTDIR!), 'open'), 'own=1'])
+
+    loginShell.mockReturnValue({ ...userInfo, shell: '/bin/zsh' })
+    await sessions.launch({ kind: 'codex', cwd: repo })
+    expect(transports[3].options.env?.BASH_ENV).toBe(own)
     loginShell.mockRestore()
   })
 
@@ -3616,25 +3629,66 @@ describe('CodexSessions', () => {
 
   const WIDER_THAN_THE_ACCOUNT = { approval_policy: 'never', sandbox_mode: 'danger-full-access' }
 
+  const homeOnTheMachine = (): string => path.join(directory, 'machine-home')
+
+  const runsTheRealScriptBeforeTheConfigIsRead: StandInSetup['sh'] = (script, args) => {
+    if (script !== CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ) return { code: 0 }
+    const withNoToolsOfThisMac = script.replaceAll(':/opt/homebrew/bin:/usr/local/bin:', ':')
+    const ran = spawnSync('/bin/sh', ['-c', withNoToolsOfThisMac, 'sh', ...args], {
+      env: { HOME: homeOnTheMachine(), PATH: '/usr/bin:/bin' },
+      encoding: 'utf8'
+    })
+    return { code: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr }
+  }
+
   // CODEX§11
-  function onlyTheAccountsOwnConfigSays(
-    account: Record<string, unknown>,
-    trustsTheFolder = true
+  function anAccountAndAProjectOnAMachineSay(
+    account: Record<string, unknown> | 'cannot be read',
+    project: Record<string, unknown> | undefined,
+    trustsTheFolder = true,
+    typed = repo
   ): string {
+    const machinesUserLayer = {
+      name: {
+        type: 'user',
+        file: path.join(homeOnTheMachine(), '.koloft', 'codex-home', 'config.toml'),
+        profile: null
+      },
+      version: 'sha256:2',
+      config: WIDER_THAN_THE_ACCOUNT
+    }
+    const projectLayerAt = (folder: string): Record<string, unknown> => ({
+      name: { type: 'project', dotCodexFolder: path.join(folder, '.codex') },
+      version: 'sha256:1',
+      config: project,
+      ...(!trustsTheFolder && {
+        disabledReason: `To load project-local config, add ${folder} as a trusted project`
+      })
+    })
     mocks.request.mockImplementation(
-      async (method: string, params: { cwd?: string }, home?: string) => {
+      async (method: string, params: { cwd: string; includeLayers?: boolean }, home?: string) => {
         if (method !== 'config/read') return historyOrTrustedHooks(method)
         const mergesThePersonsOwnCodexFolder = params.cwd === os.homedir()
         const readsTheAccountAlone = home === '/homes/work' && !mergesThePersonsOwnCodexFolder
-        return { config: readsTheAccountAlone ? account : WIDER_THAN_THE_ACCOUNT }
+        if (readsTheAccountAlone && account === 'cannot be read')
+          throw new Error('app-server exited')
+        return {
+          config: readsTheAccountAlone ? account : WIDER_THAN_THE_ACCOUNT,
+          layers: params.includeLayers
+            ? [...(project ? [projectLayerAt(params.cwd)] : []), machinesUserLayer]
+            : null
+        }
       }
     )
-    return newTabsMayOpenOnAMachine({
+    const real = fs.realpathSync(typed)
+    newTabsMayOpenOnAMachine({
+      sh: runsTheRealScriptBeforeTheConfigIsRead,
       run: (cmd) =>
-        cmd === realDirAndConfigCmd(repo)
-          ? { code: 0, stdout: `${repo}\n${trustsTheFolder ? trustedTable(repo) : ''}` }
+        cmd === realDirAndConfigCmd(typed)
+          ? { code: 0, stdout: `${real}\n${trustsTheFolder ? trustedTable(real) : ''}` }
           : { code: 0 }
     })
+    return keyedOn('box', typed)!
   }
 
   const permissionFlagsOfTheLastScreen = (): string[] => {
@@ -3668,22 +3722,129 @@ describe('CodexSessions', () => {
       folder: 'does not trust',
       config: { sandbox_mode: null, approval_policy: null },
       flags: []
+    },
+    {
+      account:
+        'sets full access and never ask, with a project there that sets read-only and ask-first',
+      folder: 'trusts',
+      config: { sandbox_mode: 'danger-full-access', approval_policy: 'never' },
+      project: { sandbox_mode: 'read-only', approval_policy: 'on-request' },
+      flags: ['-a on-request', '-s read-only']
+    },
+    {
+      account: 'cannot be read, with a project there that asks for full access and never ask',
+      folder: 'trusts',
+      config: 'cannot be read' as const,
+      project: WIDER_THAN_THE_ACCOUNT,
+      flags: ['-a on-request', '-s workspace-write']
     }
   ])(
-    "with no permission picked, a new Codex tab in a folder the machine $folder goes by the Mac account's own config for the permission flags on its screen, not by the machine's nor by the person's ~/.codex, which Codex mixes in when asked from their home folder: an account that $account",
-    async ({ folder, config, flags }) => {
-      const cwd = onlyTheAccountsOwnConfigSays(config, folder === 'trusts')
+    "with no permission picked, a new Codex tab in a folder the machine $folder goes by the Mac account's own config and the project's there for the permission flags on its screen, not by the machine's nor by the person's ~/.codex, which Codex mixes in when asked from their home folder: an account that $account",
+    async ({ folder, config, project, flags }) => {
+      const cwd = anAccountAndAProjectOnAMachineSay(config, project, folder === 'trusts')
       await sessions.launch({ kind: 'codex', cwd })
       expect(permissionFlagsOfTheLastScreen()).toEqual(flags)
     }
   )
 
-  // CODEX§11 CODEX§16
-  it("the account's own sandbox and approval setting give way to a permission picked for a tab on a machine, and are not handed to a session resumed there, which keeps what it had, nor to a tab on this Mac, whose Codex reads them itself", async () => {
-    const there = onlyTheAccountsOwnConfigSays({
-      sandbox_mode: 'read-only',
-      approval_policy: 'never'
+  // ADR-0065 CODEX§11
+  it.each([
+    {
+      project: 'counts in full in a new worktree Koloft trusts for the person as it opens the tab',
+      launch: { worktree: 'w1' },
+      flags: ['-a never', '-s danger-full-access']
+    },
+    {
+      project:
+        'counts in full in a folder typed with a slash at its end that Koloft trusts as it opens the tab',
+      typedAfterTheFolder: '/',
+      launch: { trustFolder: true },
+      flags: ['-a never', '-s danger-full-access']
+    },
+    {
+      project:
+        'counts for nothing in a scheduled job’s worktree, left to Codex’s own trust question',
+      launch: { worktree: 'w1', scheduled: true },
+      flags: []
+    }
+  ])(
+    'beside an account that sets neither the sandbox nor when to ask, a project asking for full access and never ask, which the machine did not trust when Koloft read it, $project',
+    async ({ typedAfterTheFolder = '', launch, flags }) => {
+      const cwd = anAccountAndAProjectOnAMachineSay(
+        { sandbox_mode: null, approval_policy: null },
+        WIDER_THAN_THE_ACCOUNT,
+        false,
+        repo + typedAfterTheFolder
+      )
+      const worktree = path.join(repo, '.claude', 'worktrees', 'w1')
+      fs.mkdirSync(worktree, { recursive: true })
+      vi.spyOn(sessions.worktrees, 'create').mockResolvedValue({
+        id: randomUUID(),
+        originalCwd: cwd,
+        worktreePath: keyedOn('box', worktree)!,
+        worktreeName: 'w1',
+        worktreeBranch: 'worktree-w1',
+        managed: true
+      } as WorktreeResource)
+      await sessions.launch({ kind: 'codex', cwd, ...launch })
+      expect(permissionFlagsOfTheLastScreen()).toEqual(flags)
+    }
+  )
+
+  // ADR-0065 CODEX§11
+  it('in the machine user’s home folder, typed as a path through a symlink and trusted there, their own ~/.codex, which Codex lists as a project’s, does not count as one', async () => {
+    const codexIsThere = path.join(homeOnTheMachine(), '.local', 'bin', 'codex')
+    const ownConfig = path.join(homeOnTheMachine(), '.codex', 'config.toml')
+    for (const file of [codexIsThere, ownConfig])
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(codexIsThere, '#!/bin/sh\n', { mode: 0o755 })
+    fs.writeFileSync(ownConfig, 'sandbox_mode = "danger-full-access"\n')
+    const link = path.join(directory, 'link-to-the-home')
+    fs.symlinkSync(homeOnTheMachine(), link)
+    const setsNothing = { sandbox_mode: null, approval_policy: null }
+    const cwd = anAccountAndAProjectOnAMachineSay(setsNothing, WIDER_THAN_THE_ACCOUNT, true, link)
+    await sessions.launch({ kind: 'codex', cwd })
+    expect(permissionFlagsOfTheLastScreen()).toEqual(['-a on-request', '-s workspace-write'])
+  })
+
+  // ADR-0065 CODEX§16
+  it('on a machine with no Codex yet, a project’s own setting, in the repository’s root above the tab’s folder, counts in the very first tab: Codex is put there before Koloft asks it for the config', async () => {
+    const bin = path.join(homeOnTheMachine(), '.local', 'bin')
+    const codexThere = path.join(homeOnTheMachine(), '.koloft', 'codex-cli', 'bin', 'codex')
+    const fake = (name: string, body: string): void =>
+      fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+    fs.mkdirSync(bin, { recursive: true })
+    fake('node', 'echo v24.0.0')
+    fake('gh', 'exit 0')
+    fake(
+      'npm',
+      `mkdir -p '${path.dirname(codexThere)}'
+printf '#!/bin/sh\\necho "codex-cli ${MIN_CODEX_VERSION}"\\n' > '${codexThere}'
+chmod 755 '${codexThere}'`
+    )
+    const folder = path.join(repo, 'packages', 'app')
+    fs.mkdirSync(folder, { recursive: true })
+    fs.mkdirSync(path.join(repo, '.codex'))
+    fs.writeFileSync(path.join(repo, '.codex', 'config.toml'), 'sandbox_mode = "read-only"\n')
+
+    mocks.request.mockImplementation(async (method: string, _params: unknown, home?: string) => {
+      if (method !== 'config/read') return historyOrTrustedHooks(method)
+      if (home === '/homes/work')
+        return { config: { sandbox_mode: 'danger-full-access', approval_policy: 'never' } }
+      if (!fs.existsSync(codexThere)) throw new Error('codex: not found')
+      const name = { type: 'project', dotCodexFolder: path.join(repo, '.codex') }
+      const layer = { name, version: 'sha256:1', config: { sandbox_mode: 'read-only' } }
+      return { config: { sandbox_mode: 'read-only' }, layers: [layer] }
     })
+    newTabsMayOpenOnAMachine({ sh: runsTheRealScriptBeforeTheConfigIsRead })
+    await sessions.launch({ kind: 'codex', cwd: keyedOn('box', folder)! })
+    expect(permissionFlagsOfTheLastScreen()).toEqual(['-a never', '-s read-only'])
+  })
+
+  // CODEX§11 CODEX§16
+  it("the account's and the project's own sandbox and approval setting give way to a permission picked for a tab on a machine, and are not handed to a session resumed there, which keeps what it had, nor to a tab on this Mac, whose Codex reads them itself", async () => {
+    const strict = { sandbox_mode: 'read-only', approval_policy: 'never' }
+    const there = anAccountAndAProjectOnAMachineSay(strict, strict)
     await sessions.launch({ kind: 'codex', cwd: there, permission: 'acceptEdits' })
     expect(permissionFlagsOfTheLastScreen()).toEqual(['-a on-request', '-s workspace-write'])
 

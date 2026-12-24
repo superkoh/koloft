@@ -1296,7 +1296,8 @@ export function sessionVerb(
           if (closed) d.nothingCameAfterItsQuestionClosed(tab)
           throw error
         })
-      noteMessagedBy(tab, from)
+      const closedMeanwhile = !onItsWay.has(tab)
+      if (!closedMeanwhile) noteMessagedBy(tab, from)
       return sent
     })
   }
@@ -1975,6 +1976,8 @@ export function sessionVerb(
           launchError = errorText(error)
           return null
         })
+    } catch (error) {
+      launchError = errorText(error)
     } finally {
       if (held) names.launched(held, tabId)
       if (tree) names.launched(tree, tabId)
@@ -2001,6 +2004,7 @@ export function sessionVerb(
     tabMoved,
     stopWaiting,
     tabClosed: (tabId) => {
+      onItsWay.delete(tabId)
       repliesOwed.forget(tabId)
       starterTurns.forget(tabId)
       messagedBy.delete(tabId)

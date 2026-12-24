@@ -1623,6 +1623,11 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   picture (ink difference 0–0.8%) both with Koloft's forced repaint on re-show and atlas
   repair in place and with both switched off (one run each, 2026-10-12, Electron 43.7.3).
   These repairs answer GPU memory losses that a virtual GPU has not been seen to cause.
+  A tart VM's shown window (macOS 27.2, "Apple Paravirtual device", Electron 43.9.1,
+  2026-12-23) did not cause them either: with every redraw of a terminal switched off, its
+  picture still came back after the Workbench went full width and back. `screencapture`
+  there does see such damage once it is made by hand: emptied glyph textures gave a black
+  terminal, and an atlas cleared without a redraw left only the glyphs drawn since.
 - **These losses did not happen in the hidden e2e window.** With Koloft's forced
   repaint on re-show switched off, a WebGL session terminal switched away and back, or
   hidden behind a full-width Workbench and back, drew the same picture as before (one
@@ -1776,7 +1781,11 @@ inferred, not checked.
   recorded: closing a Workbench tab scrambled the Claude TUI). The dispose itself
   changes no page of an atlas that still has an owner (next bullet). A WebGL terminal taken out of the layout entirely,
   with no xterm mounting or disposing (seen: the Claude TUI behind a full-width
-  Workbench), came back blank until the atlas was cleared and repainted (§20).
+  Workbench), came back blank until the atlas was cleared and repainted (§20). The
+  repaint needs no clear: `handleResize` sets the canvas size again, which makes a new
+  drawing buffer, and `setAtlas` inside it marks every atlas page for upload again. Glyph
+  textures emptied by hand came back whole after one Workbench open, close or full width
+  and back with no atlas clear (2026-12-23, addon 0.20.0-beta.298).
 - **A renderer disposed while another terminal still owns its atlas leaves that atlas
   untouched.** `WebglRenderer`'s dispose ends in `removeTerminalFromCache`, which only
   takes the terminal off the atlas entry's `ownedBy` list; the atlas is disposed only
@@ -1815,6 +1824,50 @@ inferred, not checked.
   (what addons before `pageLayoutVersion` did) or the glyph textures were wiped.
   Measured 2026-11-09, Electron 43, addon 0.20.0-beta.298, which makes every renderer
   sharing an atlas rebuild its model on a clear, merge or eviction.
+- **Every resize of a terminal that has its atlas to itself throws the atlas away.** The
+  addon's link layer asks for an atlas with a fixed `deviceMaxTextureSize` of 2048 and the
+  renderer with the GPU's own, so on each `handleResize` the terminal leaves its atlas for
+  a 2048 one and comes back; an atlas whose last owner leaves is disposed, and every glyph
+  on screen is drawn again. With two session tabs the session atlas survives, a lone
+  Workbench shell's does not. The link layer draws only underlines, never from that atlas
+  (`BaseRenderLayer.ts`, `LinkRenderLayer.ts`, `CharAtlasCache.ts`; upstream #6291, open,
+  the same in 0.20.0-beta.333).
+- **What the Workbench opening, closing, going full width and back cost in glyph drawing.**
+  Time inside `renderRows` per press, 1,440 distinct coloured CJK glyphs in one session
+  terminal and as many in a Workbench shell, 5 presses each:
+
+  | | close | open | full width | back |
+  | --- | --- | --- | --- | --- |
+  | one session tab, atlas cleared on each press | 95-174 ms | 124-242 ms | 55-162 ms | 187-234 ms |
+  | no clear | 46-74 ms | 80-95 ms | 46-81 ms | 82-92 ms |
+  | no clear, link layer asks for no atlas | 1-2 ms | 2 ms | 2 ms | 2-3 ms |
+  | two session tabs, atlas cleared on each press | 42-77 ms | 103-133 ms | 71-112 ms | 151-187 ms |
+  | no clear, link layer asks for no atlas | 1 ms | 1-2 ms | 1-2 ms | 2 ms |
+
+  In the last row of each group no glyph was drawn again (a first press that shows new
+  text draws that text once, and is left out). Measured 2026-12-23, a shown 1920×1080
+  window at devicePixelRatio 2 in a tart VM, macOS 27.2, Electron 43.9.1, addon
+  0.20.0-beta.298. A `screencapture` 0.3 s after a burst of 19k new glyph keys sometimes
+  still shows the screen before it (5 of 28 with every atlas clear in place, none of 28 at
+  0.9 s).
+- **An atlas that is never thrown away can take gigabytes.** One session tab, about 200k
+  distinct glyph and colour keys painted in two halves with six Workbench presses after
+  each: the GPU process's `footprint` read 1.6 GB when each press threw the atlas away,
+  4.6 GB when none did (one 8192-px page), 5.0 GB when only an atlas with a page over
+  4096 px was thrown away (what an 8192-px page took had not come back 3 s after it went),
+  1.8 GB when the limit was a page over 2048 px. With the atlas kept, a press still held
+  no frame longer than 51 ms, against 98-233 ms with it thrown away. Two session tabs on
+  one atlas, the same steps: a resize lets go of nothing, as the other tab still owns it,
+  and clearing it on every press does not hold it down either, since a clear keeps every
+  page: 5.6 GB with the clears, 4.7 GB without. One run each, same day, same VM.
+
+- **With no clear on a Workbench press and the lone atlas kept, a shown window kept its
+  glyphs.** With one and with two session tabs, 70 `screencapture` grabs each of the
+  session terminal and a Workbench shell, every one compared with the same screen right
+  after a full repair, differed in no pixel: opens and closes, full width and back, both
+  presses within 0 to 80 ms with the main thread held up to 320 ms between them, the
+  window hidden and shown (the Workbench pressed meanwhile too), minimized and restored,
+  bursts of 19k new glyph keys in between. Same day, same VM.
 
 ## §24 DOM, CSS and form controls in Chromium
 
@@ -2436,7 +2489,11 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `X-OAuth-Scopes: repo, read:org, …` and a fine-grained token's carries none; with a
   token, `GET /repos/<o>/<r>` adds `permissions.push`; a private repo the token cannot see
   answers 404; an organization that restricts OAuth apps answers 403 with a message about
-  "OAuth App access restrictions"; the private commit address is
+  "OAuth App access restrictions"; an organization that enforces SAML single sign-on
+  answers a token it has not authorized with 403, a header `X-GitHub-SSO` and "Resource
+  protected by organization SAML enforcement. You must grant your … token access to this
+  organization." (the wording is from public bug reports, not from the docs), with no name
+  of the organization in the text; the private commit address is
   `<id>+<login>@users.noreply.github.com`.
 - **`--jq` can read the environment of the `gh` process**: `gh pr view 389 --repo
   superkoh/koloft --json number --jq '$ENV.HOME'` printed the home folder. So a `--jq`
@@ -5698,3 +5755,22 @@ signals `-pgid` only while the check says the group is there.
 - Measured 2026-12-23 on macOS 27.2.1, node 24.22.3: each of the three started as above,
   then `kill -HUP` to its pid, alive checked 1 s later; one run. Seen first as a Codex
   keeper gone after a quit in the e2e test VM, whose fake remote machine is macOS.
+
+## §103 curl and wget asking a web API with a token that no process list shows
+
+- **curl takes the header from a config on stdin**: `printf 'header = "Authorization:
+  Bearer %s"\n' "$tok" | curl -K - …` sent it (7.88.1 and Alpine 3.13's 7.79.1), with the
+  token in no argument. `-w '%{http_code}'` prints the status, `000` and a non-zero exit
+  when the server was not reached; without `-L` a 302 stays a 302.
+- **GNU wget takes it from a settings file**: `header = Authorization: Bearer <tok>` in a
+  file named by `WGETRC` was sent (1.21.3). `-q -S` still prints the answer's
+  `HTTP/1.1 <status>` line to stderr, and nothing like it when the server was not reached.
+  `--content-on-error` keeps the body of a 403, but a 401 leaves no body.
+  `--max-redirect=0` leaves a 302 a 302.
+- **BusyBox wget has no `--version` that names GNU Wget**, which tells the two apart.
+- **Several accounts take as long as one** when each asks in the background of the same
+  ssh run: over an open ssh connection, with a server that waits 300 ms before it answers,
+  1 account took 332-338 ms and 5 took 334-337 ms with curl, 326-336 and 334-338 ms with
+  wget; the first run, which also opened the connection through a jump host, took 583 ms.
+- Measured 2026-12-22 in the Docker ssh lab (Debian 12 with curl, then with wget in its
+  place; Alpine 3.13) against a fake GitHub API on the Mac, five runs each.
