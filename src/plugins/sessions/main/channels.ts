@@ -38,7 +38,7 @@ export interface ChannelDeps {
   installed(): Promise<BackendAvailability[]>
   installTool(backend: BackendId): { tabId: string; cwd: string } | null
   list(): SessionInfo[]
-  staysOpenInATab(sessionId: string): boolean
+  staysOpenInATab(sessionId: string): Promise<boolean>
   archive(id: string): boolean
   setResident(id: string, on: boolean): void
   killTab(tabId: string): Promise<boolean>

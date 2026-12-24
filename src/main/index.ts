@@ -2801,10 +2801,11 @@ function liveTabOfSession(sessionId: string | undefined): string | undefined {
   )
 }
 
-function staysOpenInATab(sessionId: string): boolean {
-  if (sleepers.tabOf(sessionId)) return true
-  const tabId = liveTabOfSession(sessionId)
-  return !!tabId && !!ptyMgr.get(tabId)?.alive && !closedTabs.has(tabId)
+const tabStopsUnderWay = new Map<string, Promise<boolean>>()
+
+async function staysOpenInATab(sessionId: string): Promise<boolean> {
+  await tabStopsUnderWay.get(sessionId)
+  return !!(sleepers.tabOf(sessionId) ?? liveTabOfSession(sessionId))
 }
 
 function endShellsNobodyShows(ids: string[]): void {
@@ -4598,10 +4599,17 @@ function killTabPty(tabId: string, restarting = false): Promise<boolean> {
       resource ? removeUntouchedWorktree({ id: sleeper.kind }, resource) : Promise.resolve()
     ).then(() => true)
   }
-  return stopTabProcess(tabId, restarting).then((stopped) => {
+  const sessionId = sessionOfTab(tabId)?.sessionId || ptyMgr.get(tabId)?.resumeSessionId
+  const stopping = stopTabProcess(tabId, restarting).then((stopped) => {
     if (stopped && !restarting) sessionCommand.tabClosed(tabId)
     return stopped
   })
+  if (!sessionId || restarting) return stopping
+  const underWay = stopping.finally(() => {
+    if (tabStopsUnderWay.get(sessionId) === underWay) tabStopsUnderWay.delete(sessionId)
+  })
+  tabStopsUnderWay.set(sessionId, underWay)
+  return underWay
 }
 
 function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
@@ -4616,7 +4624,6 @@ function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
   return stopped.then(
     () => true,
     (error) => {
-      closedTabs.delete(tabId)
       sendToRenderer(CH.toast.show, String(error))
       return false
     }
@@ -6132,6 +6139,7 @@ const startedPlugins: PluginsStarted = startPlugins(
         listedAndNotClosing: async (id) => {
           await workspaceMgr?.firstScan
           await closingNow.get(id)?.catch(() => false)
+          await tabStopsUnderWay.get(id)
         },
         installed: installedBackends,
         installTool,
