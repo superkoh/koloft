@@ -13,6 +13,7 @@ export const GH_TOKEN_VARIABLES = [
   'GH_ENTERPRISE_TOKEN',
   'GITHUB_ENTERPRISE_TOKEN'
 ]
+export const NO_SIGN_IN_FOR_OTHER_SERVERS = 'koloft-no-sign-in-for-this-server'
 const GIT_AUTH_POLL_MS = 50
 
 function requestFns(requestDir: string): string {
@@ -110,6 +111,10 @@ if [ "$plat" = ghes ]; then
 else
   export GH_TOKEN="$tok" GH_HOST=github.com
 fi`
+
+// PLATFORM§49
+export const GH_BORROWS_NO_OTHER_SIGN_IN = `case "$GH_HOST" in *.ghe.com) export GH_TOKEN="$tok" ;; esac
+export GH_TOKEN="\${GH_TOKEN:-${NO_SIGN_IN_FOR_OTHER_SERVERS}}" GH_ENTERPRISE_TOKEN="\${GH_ENTERPRISE_TOKEN:-${NO_SIGN_IN_FOR_OTHER_SERVERS}}"`
 
 // PLATFORM§49 ADR-0036
 export function machineGhWrapperScript(): string {

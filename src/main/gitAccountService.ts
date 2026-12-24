@@ -68,7 +68,7 @@ import {
   type HttpsTurnedAway,
   type RepoRemotes
 } from './gitSshRemotes'
-import { GH_TOKEN_VARIABLES } from './gitCredentialScripts'
+import { GH_TOKEN_VARIABLES, NO_SIGN_IN_FOR_OTHER_SERVERS } from './gitCredentialScripts'
 import { CredentialManager, type GcmAccount, type GcmSignIn } from './gitCredentialManager'
 import { GitRepoKeys } from './gitRepoKey'
 import { GitMachineAccounts, throughTempStore, type MachineRun } from './gitMachineAccounts'
@@ -80,7 +80,6 @@ import { GithubLogin } from './githubLogin'
 
 const CLUE_COMMAND_KILL_MS = 10_000
 const REQUEST_DIR = /^koloft-git-(\d+)-/
-const NO_SIGN_IN_FOR_OTHER_SERVERS = 'koloft-no-sign-in-for-this-server'
 const SSH_KEY_REFUSED = /Permission denied \(publickey/
 const PICKED_WITHOUT_ASKING: GitAccountSuggestion['kind'][] = [
   'use',
