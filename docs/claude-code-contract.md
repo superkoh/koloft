@@ -8964,9 +8964,7 @@ warned at one launch that it had no Fable allowance left. A second account was n
 
 Koloft dependents: Claude Code's manifest still answers no to
 `listsTheModelsAnAccountCanRun`, and its catalog reads no model list, until issue #3645
-reads the list per account. `pickEveryAccountRunsBelowItsCostlierOwnDefault` (Opus · High
-for an upgrading user) assumed CC's own start was the dearer Fable; issue #3646 asks
-whether it stays.
+reads the list per account.
 
 ## §32 A stdio MCP server lives on through `/clear` and `/new`
 
