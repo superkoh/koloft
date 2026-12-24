@@ -513,6 +513,8 @@ export interface MachineUpstreamOptions {
   login: MachineLogin
   macCwd: string
   machineCwd(): string
+  threadOnScreen(): string | undefined
+  rejoined(): void
   stopServer(): Promise<void>
   startServerAgain(): Promise<ServerStartedAgain>
   maxFrameBytes: number
@@ -724,6 +726,8 @@ export class MachineCodexUpstream implements CodexUpstream {
     await this.ownRequest('initialize', KOLOFT_INITIALIZE)
     this.send(JSON.stringify({ method: 'initialized' }))
     await this.signIn()
+    // CODEX§21
+    this.threadId = this.o.threadOnScreen() ?? this.threadId
     const resumed = this.threadId
       ? await this.ownRequest('thread/resume', {
           threadId: this.threadId,
@@ -734,6 +738,7 @@ export class MachineCodexUpstream implements CodexUpstream {
     this.resumeOnceItsFirstTurnStarts = refusedForNoTurnYet(resumed) ? this.threadId : undefined
     this.sendAgainPromptsThatNeverArrived(resumed)
     this.release()
+    this.o.rejoined()
   }
 
   // CODEX§16
