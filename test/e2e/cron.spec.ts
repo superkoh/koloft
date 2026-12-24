@@ -242,6 +242,8 @@ const TIME_TO_FILL_THE_FORM_MS = 90_000
 const CLEAR_OF_ANY_MISS_IN_THIS_TEST_MS = 30 * 60_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
+const LEFT_ALONE_BEFORE_KOLOFT_TELLS_IT_TO_ASK_MS = 3000
+const ASKING_TO_ASLEEP_MS = 8000
 const ANOTHER_ROUND_OF_IDLE_SLEEP_MS = WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS * 2
 
 async function waitTurnStopSoTheTranscriptExistsBeforeClose(
@@ -2188,6 +2190,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }) => {
       test.setTimeout(remote ? 360_000 : 180_000)
       setUp(env)
+      seedSettings(env, { hintsOff: true })
       env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
       const { app, page } = await launchLocalOrRemote(env, remote)
       const wsName = remote ? REMOTE_WS_NAME : 'ws-a'
@@ -2227,12 +2230,84 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     })
   }
 
+  const EVERY_KIND_OF_RUN: typeof ASKING_RUNS = [
+    ...ASKING_RUNS,
+    {
+      agent: 'Codex',
+      setUp: (env) => {
+        installCodex(env)
+        gitInit(env.workspaces.a)
+      }
+    }
+  ]
+  const ASKS_WHAT_COMES_NEXT_WHEN_KOLOFT_TELLS_IT_TO: Record<
+    NonNullable<JobSpec['agent']> | 'Claude',
+    { file: string; line: string }
+  > = {
+    Claude: { file: 'fake-claude-asks-when-koloft-speaks', line: '/ask Next step?|Go on|Close it' },
+    Codex: { file: 'fake-codex-asks-when-koloft-speaks', line: 'ask me' },
+    Antigravity: {
+      file: 'fake-agy-asks-when-koloft-speaks',
+      line: '/ask Next step?|Go on|Close it'
+    }
+  }
+  for (const { agent, remote, setUp } of EVERY_KIND_OF_RUN) {
+    test(`in ${agent ?? 'Claude'}${remote ? ' on a remote workspace' : ''}: a run left open that finished, that Koloft told to ask what comes next and that nobody answers goes to sleep with its question open and reads "Done — went to sleep" in History, its row and folder kept, and Run now starts the next run`, async ({
+      env
+    }) => {
+      test.setTimeout(remote ? 420_000 : 240_000)
+      setUp(env)
+      seedSettings(env, { hintsOff: true })
+      env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(LEFT_ALONE_BEFORE_KOLOFT_TELLS_IT_TO_ASK_MS)
+      env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+      env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(ASKING_TO_ASLEEP_MS)
+      const asks = ASKS_WHAT_COMES_NEXT_WHEN_KOLOFT_TELLS_IT_TO[agent ?? 'Claude']
+      const { app, page } = await launchLocalOrRemote(env, remote)
+      const wsName = remote ? REMOTE_WS_NAME : 'ws-a'
+      const root = remote ? remoteDir(env) : env.workspaces.a
+      const expectStates = (states: string[]): Promise<void> =>
+        expect.poll(() => histStates(page), { timeout: remote ? 180_000 : 90_000 }).toEqual(states)
+      try {
+        await waitBooted(page)
+        fs.writeFileSync(path.join(remote ? machineHome(env) : env.home, asks.file), asks.line)
+        if (remote) await addRemoteWorkspace(page, env)
+        await startSessionIn(page, 'ws-b', agent ? { method: 'Claude' } : {})
+
+        const dlg = await openCron(page, wsName)
+        await createJob(page, dlg, { agent, name: 'Nightly report', task: 'look around' })
+        await clickRunNow(page, 'Nightly report')
+        await expectStates(['Done — went to sleep'])
+
+        const rows = cronRows(page, wsName)
+        await expect(rows).toHaveCount(1)
+        await expect(rows).toHaveClass(/\bst-idle\b/)
+        await expect(rows.locator('.ws-tab-act')).toContainText('Asks:')
+        await page.waitForTimeout(ROOM_FOR_A_WRONG_WORKTREE_REMOVAL_MS)
+        const [slept] = await histLines(page)
+        expect(slept.folder).toBe('')
+        if (fs.existsSync(path.join(root, '.git'))) {
+          const wt = slept.wt.replace(' · ', '')
+          expect(wt).not.toBe('')
+          expect(fs.existsSync(runTree(root, wt))).toBe(true)
+        }
+
+        await clickRunNow(page, 'Nightly report')
+        await expectStates(['Done — went to sleep', 'Done — went to sleep'])
+        await expect(rows).toHaveCount(2)
+      } finally {
+        await quitAndClose(app)
+        if (remote) killFakeRemote(env)
+      }
+    })
+  }
+
   test('BB-M33 in Codex: with "Close it" on, a Codex run whose question goes unanswered past the time the TUI would let it go still asks you; once you pick an answer and its turn ends, it closes', async ({
     env
   }) => {
     test.setTimeout(180_000)
     installCodex(env)
     gitInit(env.workspaces.a)
+    seedSettings(env, { hintsOff: true })
     env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
     fs.writeFileSync(
       path.join(env.home, 'fake-codex-question-gives-up-ms'),
@@ -3194,7 +3269,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     gitInit(env.workspaces.a)
     seedSettings(env, {
       skipPermissions: true,
-      koloftPicks: {},
       accounts: [
         { name: 'alpha', kind: 'oauth', enabled: true, fable: 'unknown', status: 'ok', addedAt: 1 }
       ]

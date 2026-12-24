@@ -16,7 +16,7 @@ export interface AskPayload {
 
 export type SessionEvent =
   | { type: 'asked'; ask: AskPayload }
-  | { type: 'prompt' }
+  | { type: 'prompt'; beganBeforeThisRun?: boolean }
   | { type: 'compacting'; trigger?: 'auto' | 'manual' }
   | { type: 'compacted' }
   | { type: 'stop'; reported?: ReportedTask[]; failed?: string }

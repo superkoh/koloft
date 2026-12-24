@@ -168,6 +168,31 @@ describe('the two views of Scheduled jobs', () => {
     ])
   })
 
+  it('a run that went to sleep has the green dot only when it was done', () => {
+    setCron({
+      ...STATE,
+      live: [],
+      jobs: [
+        job('nightly', {
+          history: [
+            { dueAt: due(1), state: 'slept' },
+            { dueAt: due(2), state: 'slept-unfinished' }
+          ]
+        })
+      ]
+    })
+    openHistory()
+    expect(
+      rows().map((r) => [
+        r.querySelector('.hist-state')!.textContent!.trim(),
+        !!r.querySelector('.hist-state .dot.ok')
+      ])
+    ).toEqual([
+      ['Done — went to sleep', true],
+      ['Went to sleep', false]
+    ])
+  })
+
   it('its pickers narrow it to one workspace, then to one job of that workspace, and picking another workspace drops the job', () => {
     openHistory()
     pick('Workspace', THERE)
