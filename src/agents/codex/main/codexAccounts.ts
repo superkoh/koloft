@@ -309,11 +309,15 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
   // CODEX§15
   async function homeLogin(name: string): Promise<SignInCommand> {
     const codexSessions = deps.codexSessions()
-    const available = (await codexSessions?.availability())?.available
+    const codex = await codexSessions?.availabilityForATab()
     const home = codexHomeOf(app.getPath('userData'), name)
     prepareCodexHome(home, codexSharedConfig())
+    const whyItCannotRun =
+      codex && !codex.available && codex.reason !== CODEX_NOT_INSTALLED && codex.reason
     return {
-      binary: available ? codexSessions?.cliBinary : undefined,
+      ...(whyItCannotRun
+        ? { binary: '/bin/echo', args: [whyItCannotRun] }
+        : { binary: codex?.available ? codexSessions?.cliBinary : undefined }),
       env: { CODEX_HOME: home },
       envThatWouldSignItInAsAnotherAccount: CODEX_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT
     }

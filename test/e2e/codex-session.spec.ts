@@ -61,6 +61,7 @@ import { expectBranchGone } from './helpers/gitFixture'
 import { koloftInSession } from './helpers/remoteTab'
 import { showRunHistory } from './helpers/cron'
 import {
+  anOldSessionAsksAgainUntilThePersonPicksTheModel,
   ASKS_TO_RUN_AN_MCP_TOOL,
   claudeRows,
   codexAnswers,
@@ -70,6 +71,7 @@ import {
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
   modelPicks,
+  seedAnOldCodexSessionWhereAModelApproves,
   startCodex,
   threadsLetGo,
   toolApprovalAnswers,
@@ -1612,6 +1614,28 @@ test.describe('Codex sessions through the real method chooser, process transport
       await confirm.getByRole('button', { name: 'Close', exact: true }).click()
       await expect(codexRows(page)).toHaveClass(/cold/)
       expect(codexCalls(env)).toHaveLength(1)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0065 CODEX§11
+  test('an old Codex session where a model approves asks the person again once resumed, and runs a risky command only after the yes; once the person picks “Approve for me” there, it runs one with nobody asked, also after its tab was closed and opened again', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    seedAnOldCodexSessionWhereAModelApproves(env.launchEnv.CODEX_HOME!, env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await anOldSessionAsksAgainUntilThePersonPicksTheModel(
+        { app, page },
+        'ws-a',
+        env.workspaces.a,
+        () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+      )
     } finally {
       await quitAndClose(app)
     }

@@ -57,6 +57,7 @@ import {
 import {
   EVERY_TAB_KIND_BUT_LOCAL_CLAUDE,
   kindName,
+  koloftInSession,
   startRemoteTab,
   type TabKind
 } from './helpers/remoteTab'
@@ -614,7 +615,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     }
   })
 
-  test('the could-not-rebuild resume dialog focuses Cancel, never "Resume in main without isolation", and Esc cancels the resume', async ({
+  test('the could-not-rebuild resume dialog focuses Cancel, never "Resume in main without isolation", has no reason row when there is no reason to give, and Esc cancels the resume', async ({
     env
   }) => {
     test.setTimeout(120_000)
@@ -642,6 +643,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
         timeout: 20_000
       })
       await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+      await expect(dialog.locator('.ev-row')).toHaveCount(0)
 
       await page.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)
@@ -652,6 +654,41 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
       expect(readCalls(env)).toHaveLength(0)
     } finally {
       await app.close().catch(() => {})
+    }
+  })
+
+  test('another session waking one whose deleted worktree cannot be rebuilt is told why, not to click it', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    gitInit(env.workspaces.a)
+    const worktreePath = gitWorktreeAdd(env.workspaces.a, 'gone')
+    execFileSync('git', ['worktree', 'lock', worktreePath], { cwd: env.workspaces.a })
+    fs.rmSync(worktreePath, { recursive: true })
+    const asleep = seedJsonl(env, env.workspaces.a, {
+      summary: 'Locked away',
+      cwd: env.workspaces.a,
+      worktreeState: { worktreeName: 'gone', worktreePath, originalCwd: env.workspaces.a }
+    })
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect(wsRows(page, 'ws-a')).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      await startSessionIn(page, 'ws-b')
+      await expect(wsRows(page, 'ws-b')).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const [caller] = await termIds(page)
+
+      expect(await koloftInSession(page, caller, `session resume ${asleep}`)).toBe('1')
+      const unwrapped = (s: string): string => s.replace(/\s+/g, '')
+      expect(unwrapped(await terminalText(page, caller))).toContain(
+        unwrapped(
+          `Could not start “Locked away” — fatal: '${worktreePath}' is a missing but locked worktree`
+        )
+      )
+    } finally {
+      await quitAndClose(app)
     }
   })
 

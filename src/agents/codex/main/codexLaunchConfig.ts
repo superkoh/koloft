@@ -294,10 +294,16 @@ export function permissionConfig(p: Permissions | undefined): string[] {
 }
 
 // ADR-0065 CODEX§11
+export function whoThePersonLetsApprove(
+  account: Record<string, unknown>,
+  { outsideProjects }: ProjectSettings
+): string {
+  return String(account.approvals_reviewer ?? outsideProjects.approvals_reviewer ?? 'user')
+}
+
+// ADR-0065 CODEX§11
 export function whoApproves(account: Record<string, unknown>, project: ProjectSettings): string {
-  const thePersonsOwnChoice =
-    account.approvals_reviewer ?? project.outsideProjects.approvals_reviewer ?? 'user'
-  return String(settled('approvals_reviewer', thePersonsOwnChoice, project))
+  return String(settled('approvals_reviewer', whoThePersonLetsApprove(account, project), project))
 }
 
 // CODEX§14
