@@ -234,7 +234,7 @@ describe('the trust a Codex tab on a machine writes into its config.toml there',
   ): { text: string; folder: string; rewrites: number } => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-trust-'))
     stops.push(() => fs.rmSync(home, { recursive: true, force: true }))
-    const folder = path.join(fs.realpathSync(home), 'it "quoted" \\ here')
+    const folder = path.join(fs.realpathSync(home), 'it "quoted" \\ ] # here')
     fs.mkdirSync(folder)
     const file = path.join(home, 'config.toml')
     fs.writeFileSync(file, config(folder))
@@ -250,7 +250,7 @@ describe('the trust a Codex tab on a machine writes into its config.toml there',
   }
   const hook = { key: 'hooks.json:"stop"\\0', hash: 'sha256:new' }
 
-  it('reads as trusted to Koloft for a folder and a hook key holding " or \\, with one table each after two launches, the second leaving the file as it was', () => {
+  it('reads as trusted to Koloft for a folder and a hook key holding " or \\, and a folder with a ] # in its name, with one table each after two launches, the second leaving the file as it was', () => {
     const { text, folder, rewrites } = trustOnTheMachine(() => 'model = "m"\n', hook)
     expect(folderTrustLevel(text, folder)).toBe('trusted')
     expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
@@ -270,16 +270,23 @@ describe('the trust a Codex tab on a machine writes into its config.toml there',
     expect(text).toContain('kept = 1')
   })
 
-  it('drops the second copy of a table an older Koloft added, so the file has that table once', () => {
-    const table = `${hookStateHeader(hook.key)}\r\ntrusted_hash = "sha256:old"\r\n`
-    const { text } = trustOnTheMachine(
-      () => `${table}\n${hookStateHeader(hook.key)}\ntrusted_hash = "sha256:old2"\n`,
-      hook
-    )
-    expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
-    expect(text.split(hookStateHeader(hook.key))).toHaveLength(2)
-    expect(text).not.toContain('sha256:old')
-  })
+  it.each([
+    ['neither header', '', ''],
+    ['the first header', ' # my note', ''],
+    ['the second header', '', '# my note']
+  ])(
+    'drops the second copy of a table an older Koloft added, so the file has that table once, with a comment after %s',
+    (_, first, second) => {
+      const table = `${hookStateHeader(hook.key)}${first}\r\ntrusted_hash = "sha256:old"\r\n`
+      const { text } = trustOnTheMachine(
+        () => `${table}\n${hookStateHeader(hook.key)}${second}\ntrusted_hash = "sha256:old2"\n`,
+        hook
+      )
+      expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
+      expect(text.split(hookStateHeader(hook.key))).toHaveLength(2)
+      expect(text).not.toContain('sha256:old')
+    }
+  )
 
   it('finds its tables in a file with CRLF line ends or spaces around a header, keeps their other keys and the file’s line ends', () => {
     const before = [
@@ -296,6 +303,46 @@ describe('the trust a Codex tab on a machine writes into its config.toml there',
     expect(text).toContain('enabled = true\r\n')
     expect(text).not.toContain('sha256:old')
     expect(text.replace(/\r\n/g, '')).not.toContain('\n')
+  })
+
+  it.each([
+    ['LF', '\n'],
+    ['CRLF', '\r\n']
+  ])(
+    'changes a table whose header the person wrote a comment after in place, keeping the comment, its other keys and the %s line ends, and a second launch leaves the file as it was',
+    (_, eol) => {
+      const config = (folder: string, level: string, hash: string): string =>
+        [
+          'model = "m"',
+          `${projectHeader(folder)}# work`,
+          `trust_level = "${level}"`,
+          'kept = 1',
+          '',
+          `${hookStateHeader(hook.key)}  # my note`,
+          `trusted_hash = "${hash}"`,
+          'enabled = true',
+          ''
+        ].join(eol)
+      const { text, folder, rewrites } = trustOnTheMachine(
+        (folder) => config(folder, 'untrusted', 'sha256:old'),
+        hook
+      )
+      expect(text).toBe(config(folder, 'trusted', hook.hash))
+      expect(rewrites).toBe(1)
+    }
+  )
+
+  it('leaves alone a table whose header only starts like its own, or has anything but a comment after the ], and adds its own', () => {
+    const before = [
+      `${hookStateHeader(hook.key)} junk # my note`,
+      'trusted_hash = "sha256:old"',
+      `${hookStateHeader(hook.key).slice(0, -1)}.more] # my note`,
+      'trusted_hash = "sha256:old"',
+      ''
+    ].join('\n')
+    const { text } = trustOnTheMachine(() => before, hook)
+    expect(text.startsWith(before)).toBe(true)
+    expect(text).toContain(`\n${hookStateHeader(hook.key)}\ntrusted_hash = "${hook.hash}"\n`)
   })
 })
 
@@ -362,7 +409,8 @@ const OWNERS_RULES = '# Rules\nAlways answer in French.\n'
 const OWNERS_CONFIG =
   'developer_instructions = "Answer like a pirate."\nmodel = "owner-model"\n\n[mcp_servers.owner]\ncommand = "owner-mcp"\n'
 const FOLDER_AN_OLDER_KOLOFT_TRUSTED = '/srv/trusted-by-an-older-koloft'
-const FOLDER_THE_OWNER_ANSWERED_NO = '/srv/owner-said-no'
+const FOLDER_THE_OWNER_ANSWERED_NO = '/srv/owner-said-no] # y'
+const FOLDER_NAMED_ALIKE_UP_TO_THE_HASH = '/srv/owner-said-no] # z'
 const AN_OLDER_KOLOFTS_CONFIG = `model = "m"\n\n${projectHeader(FOLDER_AN_OLDER_KOLOFT_TRUSTED)}\ntrust_level = "trusted"\n`
 const A_CODEX_WHOSE_TAB_SERVER_STAYS_UP =
   '#!/bin/sh\n[ "$2" = --listen ] || exit 0\nenv > "${3#unix://}.env"\n: > "${3#unix://}"\nexec sleep 30\n'
@@ -491,11 +539,13 @@ describe.each(STARTERS)(
       expect(fs.readdirSync(m.owner).sort()).toEqual(['AGENTS.md', 'config.toml'])
     })
 
-    it("on a machine an older Koloft left its own config.toml on, keeps the folders that Koloft trusted as trusted, once after two starts, keeps the owner's settings and answers as they were, and keeps the old file aside", async () => {
+    it("on a machine an older Koloft left its own config.toml on, keeps the folders that Koloft trusted as trusted, once after two starts, keeps the owner's settings and answers as they were, and keeps the old file aside, also when a table's header has a comment after it in either file or a ] # in the folder's name", async () => {
       const m = aMachine()
-      const ownersOwn = `${OWNERS_CONFIG}\n${projectHeader(FOLDER_THE_OWNER_ANSWERED_NO)}\ntrust_level = "untrusted"\n`
+      const ownersOwn = `${OWNERS_CONFIG}\n${projectHeader(FOLDER_THE_OWNER_ANSWERED_NO)} # work\ntrust_level = "untrusted"\n`
+      const commentedTable = `${projectHeader(FOLDER_NAMED_ALIKE_UP_TO_THE_HASH)} # mine\ntrust_level = "trusted"\n`
+      const olderKolofts = `${AN_OLDER_KOLOFTS_CONFIG}\n${projectHeader(FOLDER_THE_OWNER_ANSWERED_NO)}\ntrust_level = "trusted"\n\n${commentedTable}`
       ownerHas(m, { 'config.toml': ownersOwn })
-      anOlderKoloftLeft(m, AN_OLDER_KOLOFTS_CONFIG)
+      anOlderKoloftLeft(m, olderKolofts)
       expect(await start(m, starter)).toBe(0)
       expect(await start(m, starter)).toBe(0)
       const text = read(m.koloft, 'config.toml')
@@ -503,8 +553,10 @@ describe.each(STARTERS)(
       expect(folderTrustLevel(text, FOLDER_AN_OLDER_KOLOFT_TRUSTED)).toBe('trusted')
       expect(text.split(projectHeader(FOLDER_AN_OLDER_KOLOFT_TRUSTED))).toHaveLength(2)
       expect(folderTrustLevel(text, FOLDER_THE_OWNER_ANSWERED_NO)).toBe('untrusted')
+      expect(text.split(projectHeader(FOLDER_THE_OWNER_ANSWERED_NO))).toHaveLength(2)
+      expect(text.split(commentedTable)).toHaveLength(2)
       expect(read(m.owner, 'config.toml')).toBe(text)
-      expect(read(m.koloft, 'config.toml.before-shared')).toBe(AN_OLDER_KOLOFTS_CONFIG)
+      expect(read(m.koloft, 'config.toml.before-shared')).toBe(olderKolofts)
     })
 
     it('keeps the folders an older Koloft trusted as trusted when the owner’s config.toml is empty', async () => {
