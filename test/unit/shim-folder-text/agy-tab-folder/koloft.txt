@@ -94,8 +94,9 @@ gh_may_need_a_yes() {
       case "$a" in
         -[XFfHqtp]|--method|--field|--raw-field|--header|--jq|--template|--preview|--input|--cache|--hostname) flag="$a"; continue ;;
         --*=*) flag="${a%%=*}" value="${a#*=}" ;;
-        -X*) flag=-X value="${a#-X}"; value="${value#=}" ;;
-        -[Ff]*) flag=-f value="${a#-?}"; value="${value#=}" ;;
+        -X=*|-[Ff]=*) flag="${a%%=*}" value="${a#-?=}" ;;
+        -X*) flag=-X value="${a#-X}" ;;
+        -[Ff]*) flag=-f value="${a#-?}" ;;
         -h|--help) return 1 ;;
         -*) continue ;;
         *) [ -n "$endpoint" ] || [ "$a" = api ] || endpoint="$a"; continue ;;
