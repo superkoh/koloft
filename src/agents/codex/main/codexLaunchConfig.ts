@@ -297,7 +297,7 @@ export function permissionConfig(p: Permissions | undefined): string[] {
 export function whoApproves(account: Record<string, unknown>, project: ProjectSettings): string {
   const thePersonsOwnChoice =
     account.approvals_reviewer ?? project.outsideProjects.approvals_reviewer ?? 'user'
-  return `approvals_reviewer=${JSON.stringify(settled('approvals_reviewer', thePersonsOwnChoice, project))}`
+  return String(settled('approvals_reviewer', thePersonsOwnChoice, project))
 }
 
 // CODEX§14

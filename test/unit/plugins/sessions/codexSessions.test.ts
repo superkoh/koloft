@@ -38,6 +38,7 @@ import {
   sweepCodexServersCmd,
   THE_SERVER_STILL_RUNS_EXIT,
   type MachineLogin,
+  type MachineUpstreamOptions,
   type ServerStartedAgain
 } from '../../../../src/agents/codex/main/codexMachine'
 import { ANSWER_STARTS, answerOf, SSH_LINK_BROKE_EXIT } from '../../../../src/main/remote/ssh'
@@ -3607,6 +3608,15 @@ describe('CodexSessions', () => {
     }
   }
 
+  const whoApprovesInTheNextConversationThere = (): string | undefined =>
+    (
+      transports.at(-1)!.options.upstream!(
+        () => {},
+        () => {},
+        () => {}
+      ) as unknown as { o: MachineUpstreamOptions }
+    ).o.newThreadsRunWith.approver
+
   // CODEX§11
   it('a risky command is put to the person, not to a reviewer model, in a tab started with accept-edits too', async () => {
     await sessions.launch({ kind: 'codex', cwd: repo, permission: 'acceptEdits' })
@@ -3630,7 +3640,7 @@ describe('CodexSessions', () => {
         { account: 'nothing', project: 'auto_review', approver: 'user' },
         { account: 'nothing', project: 'nothing', approver: 'user' }
       ] as const)(
-        'account says $account, project says $project: $approver, told to the app-server and the screen of a new tab, and to the app-server alone of a resumed one, whose screen would quit on it',
+        'account says $account, project says $project: $approver, told to the app-server and the screen of a new tab, and to the app-server alone of a resumed one, whose screen would quit on it, and over SSH to the relay, as the server there may be an earlier tab’s',
         async ({ account, project, approver }) => {
           const there = anAccountAndAProjectOnAMachineSay(
             whoApprovesSetTo(account),
@@ -3656,6 +3666,7 @@ describe('CodexSessions', () => {
           await sessions.resume({ sessionId: key, cwd })
           expect(vi.mocked(deps.pty.create).mock.calls.at(-1)![0].resumeSessionId).toBe(key)
           expect(whoApprovesInTheLastTab(on)).toEqual({ server: [approver], screen: [] })
+          if (on === 'a machine') expect(whoApprovesInTheNextConversationThere()).toBe(approver)
         }
       )
     }

@@ -519,8 +519,6 @@ export function installCurlOnTarget(lab: SshLab): void {
 
 export const FAKE_RESPONSES_PORT = 8090
 
-export const outsideTheSandbox = (command: string): string => `outside the sandbox: ${command}`
-
 export function startFakeResponsesOnTarget(
   lab: SshLab,
   command: string,

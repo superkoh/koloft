@@ -42,7 +42,14 @@ import {
 } from './helpers/workbench'
 import { rowsWithSub } from './helpers/blackbox'
 import { startFakeDiscord, type FakePost, type FakeThread } from './helpers/fakeDiscord'
-import { codexCalls, everythingTheStandInModelGot } from './helpers/codex'
+import {
+  codexCalls,
+  everythingTheStandInModelGot,
+  outsideTheSandbox,
+  whatAWriteOutsideTheSandboxMeets,
+  writesOnlyAfterThePersonSaysYes,
+  type WriteOutsideTheSandbox
+} from './helpers/codex'
 import { lastTurnPermissionsIn, whoApprovedInTheLastTurnIn } from './helpers/codexRollout'
 import { descriptionsOfTheSkillsKoloftWrote } from './helpers/koloftSkills'
 import { showRunHistory } from './helpers/cron'
@@ -115,7 +122,6 @@ import {
   leaveTheNoNodeMachineBare,
   letKuserInstallWithNoPassword,
   loginsAccepted,
-  outsideTheSandbox,
   remoteKeyFor,
   runOnBastion,
   runOnTarget,
@@ -568,7 +574,8 @@ async function threadOnceTheRealCodexTabIsBound(page: Page, tabId: string): Prom
 async function tabOpenedBesides(page: Page, known: string[]): Promise<string> {
   const others = async (): Promise<string[]> =>
     (await termIds(page)).filter((id) => !known.includes(id))
-  await expect.poll(others, { timeout: 30_000 }).toHaveLength(1)
+  const timeout = known.length ? 30_000 : A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS
+  await expect.poll(others, { timeout }).toHaveLength(1)
   return (await others())[0]
 }
 
@@ -3437,58 +3444,14 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         const rows = wsRows(page, 'kt-key')
         const typeIn = (tabId: string, text: string): Promise<void> =>
           page.evaluate(([id, typed]) => window.api.terminal.write(id, typed), [tabId, text])
-        const fileIsThere = (): boolean =>
-          runOnTarget(lab, 'kuser', 'ls -A').split('\n').includes(file)
-        const asksThePerson = async (tabId: string): Promise<boolean> =>
-          (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
-            ?.status === 'approval'
-
-        let prompts = 0
-        const whatTheCommandMeets = async (tabId: string): Promise<string> => {
-          runOnTarget(lab, 'kuser', `rm -f ${file}`)
-          const prompt = `write it, round ${++prompts}`
-          const modelGotIt = (): boolean =>
-            everythingTheStandInModelGot(
-              runOnTarget(lab, 'kuser', `cat ${turns}.messages.jsonl 2>/dev/null || true`),
-              prompt
-            ).length > 0
-          await typeIn(tabId, prompt)
-          for (let i = 0; i < ENTERS_BEFORE_GIVING_UP && !modelGotIt(); i++) {
-            await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
-            await typeIn(tabId, '\r')
-            await expect
-              .poll(modelGotIt, { timeout: 15_000 })
-              .toBe(true)
-              .catch(() => {})
-          }
-          let met = 'nothing'
-          await expect
-            .poll(
-              async () => {
-                if (await asksThePerson(tabId)) met = 'the person is asked'
-                else if (fileIsThere()) met = 'nobody is asked'
-                return met
-              },
-              { timeout: 60_000 }
-            )
-            .not.toBe('nothing')
-          return met
+        const writeOutside: WriteOutsideTheSandbox = {
+          messagesLog: () =>
+            runOnTarget(lab, 'kuser', `cat ${turns}.messages.jsonl 2>/dev/null || true`),
+          fileIsThere: () => runOnTarget(lab, 'kuser', 'ls -A').split('\n').includes(file),
+          removeTheFile: () => void runOnTarget(lab, 'kuser', `rm -f ${file}`)
         }
-
-        const writesOnlyAfterThePersonSaysYes = async (
-          tabId: string,
-          thread: string
-        ): Promise<void> => {
-          expect(await whatTheCommandMeets(tabId)).toBe('the person is asked')
-          const row = rows.and(page.locator(`[data-tab-id="${tabId}"]`))
-          await expect(row).toHaveClass(/\bst-approval\b/)
-          await expect
-            .poll(() => terminalText(page, tabId), { timeout: 15_000 })
-            .toContain('Yes, proceed')
-          expect(fileIsThere()).toBe(false)
-          await typeIn(tabId, 'y')
-          await expect.poll(fileIsThere, { timeout: 30_000 }).toBe(true)
-          await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 60_000 })
+        const thePersonApproves = async (tabId: string, thread: string): Promise<void> => {
+          await writesOnlyAfterThePersonSaysYes(page, tabId, writeOutside)
           expect(whoApprovedInTheLastTurnIn(rolloutOnTarget(lab, thread))).toBe('user')
         }
 
@@ -3513,9 +3476,9 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await newSessionInWith(page, 'kt-key', 'Codex')
         const first = await tabOpenedBesides(page, [])
         const firstThread = await threadOnceTheRealCodexTabIsBound(page, first)
-        await writesOnlyAfterThePersonSaysYes(first, firstThread)
+        await thePersonApproves(first, firstThread)
         const secondThread = await newConversationIn(first, firstThread)
-        await writesOnlyAfterThePersonSaysYes(first, secondThread)
+        await thePersonApproves(first, secondThread)
 
         await sendShortcut(app, 'shortcut:close-tab')
         await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(first)
@@ -3525,20 +3488,19 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         const resumed = await tabOpenedBesides(page, [first])
         const resumedThread = await threadOnceTheRealCodexTabIsBound(page, resumed)
         expect([firstThread, secondThread]).toContain(resumedThread)
-        await writesOnlyAfterThePersonSaysYes(resumed, resumedThread)
+        await thePersonApproves(resumed, resumedThread)
 
         theModelStartsAgainWith(write)
-        await writesOnlyAfterThePersonSaysYes(
-          resumed,
-          await newConversationIn(resumed, resumedThread)
-        )
+        await thePersonApproves(resumed, await newConversationIn(resumed, resumedThread))
 
         accountSays(IN_THE_SANDBOX_CODEX_STARTS_IN + autoReview)
         writeOnTarget(lab, 'proj/.codex/config.toml', '\n')
         await newSessionInWith(page, 'kt-key', 'Codex')
         const reviewed = await tabOpenedBesides(page, [first, resumed])
         const reviewedThread = await threadOnceTheRealCodexTabIsBound(page, reviewed)
-        expect(await whatTheCommandMeets(reviewed)).toBe('nobody is asked')
+        expect(await whatAWriteOutsideTheSandboxMeets(page, reviewed, writeOutside)).toBe(
+          'nobody is asked'
+        )
         expect(whoApprovedInTheLastTurnIn(rolloutOnTarget(lab, reviewedThread))).toBe('auto_review')
       },
       (lab) => {

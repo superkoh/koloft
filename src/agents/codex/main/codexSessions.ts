@@ -73,7 +73,8 @@ import {
   type CodexTabSpec,
   type LoginParams,
   type MachineLogin,
-  type MachineUpstreamOptions
+  type MachineUpstreamOptions,
+  type NewThreadsRunWith
 } from './codexMachine'
 import { codexUsageFolders } from './codexMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
@@ -1791,6 +1792,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const trustedJustNow = trustedOnMachine.includes(barePath(cwd))
     const project = projectSettings(layers, trustedJustNow && realCwd ? [realCwd] : [])
     const approver = whoApproves(accountOnAMachine, project)
+    const approverConfig = `approvals_reviewer=${JSON.stringify(approver)}`
     const browser = endpoint && config ? this.browserOverrides(config) : []
     const stillWaiting =
       opts.resumeSessionId && this.koloftsWordsStillWaiting(opts.resumeSessionId, home)
@@ -1854,7 +1856,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...browser,
         ...commandsKeepKoloftsVariables(config?.shell_environment_policy),
         SANDBOX_NETWORK,
-        approver,
+        approverConfig,
         ...(instructions.length
           ? [developerInstructions(instructions, config?.developer_instructions)]
           : []),
@@ -1911,7 +1913,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                     home,
                     observer,
                     () => bound?.cwd ?? cwd,
-                    newThreadsRunWith
+                    { ...newThreadsRunWith, approver }
                   ),
                   frame,
                   failure,
@@ -1932,7 +1934,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         '-c',
         EVERY_KEY_SHOWS_AT_ONCE,
         ...TUI_FEATURES,
-        ...(opts.resumeSessionId ? [] : ['-c', approver, ...permissionFlags(newThreadsRunWith)]),
+        ...(opts.resumeSessionId
+          ? []
+          : ['-c', approverConfig, ...permissionFlags(newThreadsRunWith)]),
         ...launchChoiceArgs(opts)
       ]
       if (opts.resumeSessionId) argv.push('resume', this.nativeId(opts.resumeSessionId))
@@ -2078,7 +2082,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     home: string,
     observer: CodexObservation,
     cwdNow: () => string,
-    newThreadsRunWith: Partial<Permissions> = {}
+    newThreadsRunWith: NewThreadsRunWith = {}
   ): MachineUpstreamOptions {
     const there = this.machine(machine)
     const { instance } = this.machineDeps()
