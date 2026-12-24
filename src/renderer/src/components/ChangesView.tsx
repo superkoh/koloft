@@ -73,6 +73,14 @@ export interface ChangesViewProps {
   onScrollRequest: (rel: string) => void
   commentTo: CommentTarget
   streamRef: RefObject<HTMLDivElement | null>
+  lastRead: RefObject<ChangesRead | null>
+}
+
+export interface ChangesRead {
+  root: string
+  agg: Record<string, DiffSection>
+  perFile: Record<string, DiffSection>
+  load: LoadState
 }
 
 const MSG = CHANGES_MSG
@@ -88,6 +96,7 @@ interface LoadState {
   files: number
   pending: boolean
   backfill: boolean
+  fromLastTime: boolean
 }
 
 const IDLE_LOAD: LoadState = {
@@ -97,7 +106,8 @@ const IDLE_LOAD: LoadState = {
   notRepo: false,
   files: 0,
   pending: false,
-  backfill: false
+  backfill: false,
+  fromLastTime: false
 }
 
 function scrollStreamOnly(stream: HTMLElement, block: HTMLElement): void {
@@ -141,17 +151,19 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     onContextMenu,
     onScrollRequest,
     commentTo,
-    streamRef
+    streamRef,
+    lastRead
   } = props
 
-  const [agg, setAgg] = useState<Record<string, DiffSection>>({})
-  const [perFile, setPerFile] = useState<Record<string, DiffSection>>({})
+  const readBefore = lastRead.current?.root === root ? lastRead.current : null
+  const [agg, setAgg] = useState<Record<string, DiffSection>>(readBefore?.agg ?? {})
+  const [perFile, setPerFile] = useState<Record<string, DiffSection>>(readBefore?.perFile ?? {})
   const [expanded, setExpanded] = useState<Record<string, string>>({})
   const [expandCut, setExpandCut] = useState<Record<string, boolean>>({})
   const [opened, setOpened] = useState<Record<string, boolean>>({})
   const [blockView, setBlockView] = useState<Record<string, 'diff' | 'source'>>({})
   const [seen, setSeen] = useState<Record<string, true>>({})
-  const [load, setLoad] = useState<LoadState>(IDLE_LOAD)
+  const [load, setLoad] = useState<LoadState>(readBefore?.load ?? IDLE_LOAD)
   const [retryNonce, setRetryNonce] = useState(0)
   const [current, setCurrent] = useState<string | null>(null)
 
@@ -189,7 +201,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     setCurrent(null)
     setLoad(IDLE_LOAD)
   }, [])
-  useEffect(() => resetStream(), [root, resetStream])
+  useEffect(() => () => resetStream(), [root, resetStream])
   useEffect(() => {
     if (baseUnresolved(base)) resetStream()
   }, [base, resetStream])
@@ -249,7 +261,14 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
       } catch {
         if (outOfDate() || mine !== seq.current) return
         failed.current = true
-        setLoad((l) => ({ ...l, done: true, failed: true, pending: false, backfill: false }))
+        setLoad((l) => ({
+          ...l,
+          done: true,
+          failed: true,
+          pending: false,
+          backfill: false,
+          fromLastTime: false
+        }))
         return
       }
       if (outOfDate()) return
@@ -273,7 +292,8 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         notRepo,
         files: secs.length,
         pending: mine !== seq.current,
-        backfill: wanted.length > 0
+        backfill: wanted.length > 0,
+        fromLastTime: false
       })
 
       const acc: Record<string, DiffSection> = {}
@@ -295,6 +315,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         for (const [p, diff, cut] of got) {
           const [only] = splitAggregateDiff(diff)
           if (only) acc[p] = cut ? { ...only, truncated: true } : only
+          else delete acc[p]
         }
         setPerFile((prev) => mergeSections(prev, { ...acc }))
       }
@@ -326,6 +347,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
       }
     })()
   }, [active, root, base, refreshNonce, retryNonce, git, numstat])
+  useEffect(() => {
+    if (!load.done || load.pending || load.failed) return
+    lastRead.current = { root, agg, perFile, load: { ...load, pending: true, fromLastTime: true } }
+  }, [agg, perFile, load, lastRead])
   useEffect(
     () => () => {
       newestShown.current = ++seq.current
@@ -488,10 +513,13 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     if (!anchor || !stream || !load.done || anchor.nonce === anchored.current) return
     const el = stream.querySelector<HTMLElement>(`.cv-blk[data-path="${CSS.escape(anchor.rel)}"]`)
     if (!el) return
-    anchored.current = anchor.nonce
+    if (!load.fromLastTime) anchored.current = anchor.nonce
     setCurrent(anchor.rel)
     scrollStreamOnly(stream, el)
-  }, [anchor, groups, load.done])
+  }, [anchor, groups, load.done, load.fromLastTime])
+  const stayWhereThePersonGoes = (): void => {
+    if (anchor && load.fromLastTime) anchored.current = anchor.nonce
+  }
 
   const toggleExpand = useCallback(
     (path: string): void => {
@@ -644,7 +672,12 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
           ))}
         </div>
       </div>
-      <div className="cv-stream" ref={streamEl}>
+      <div
+        className="cv-stream"
+        ref={streamEl}
+        onWheel={stayWhereThePersonGoes}
+        onPointerDown={stayWhereThePersonGoes}
+      >
         {banner}
         {shown.length === 0
           ? !gitFailed && (

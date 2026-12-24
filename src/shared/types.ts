@@ -639,6 +639,7 @@ export interface PreviewItem {
   added?: number
   removed?: number
   wroteAt?: number
+  onlyInHistory?: true
 }
 
 export type GitFileStatus = 'modified' | 'added' | 'deleted' | 'untracked' | 'renamed' | 'conflict'
@@ -1780,4 +1781,7 @@ export type ResumePlan =
       resumeCwd: string
       renamedName: string
     }
-  | { action: 'unavailable'; reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' }
+  | {
+      action: 'unavailable'
+      reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'agent-not-loaded'
+    }

@@ -48,10 +48,16 @@ export class ClaudeTouchedFiles {
   lastTouched: string | null = null
   lastWritten: string | null = null
 
-  noteToolCall(tool: string, input: unknown, abs: string, at: number): boolean {
+  noteToolCall(
+    tool: string,
+    input: unknown,
+    abs: string,
+    at: number,
+    fromHistory = false
+  ): boolean {
     if (WRITE_TOOLS.has(tool)) {
       const { added, removed } = editDelta(tool, input)
-      noteWrite(this.files, abs, added, removed, at)
+      noteWrite(this.files, abs, added, removed, at, fromHistory)
       this.lastTouched = abs
       this.lastWritten = abs
       return true
