@@ -3112,7 +3112,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // CODEX§11 CODEX§16
-  test('E-SSH-64: a new REAL Codex tab on a machine whose own config.toml lets Codex write anywhere runs with what the Mac account’s config.toml says, read-only and never ask (a stand-in model, a made-up API key, no real account): in a folder the machine does not trust yet Codex asks whether to trust it, and after the yes a command there reads a project file but cannot write one, still so once the closed tab is resumed, and the same in a second new tab, in the folder the machine trusts by then (opt-in, spends nothing)', async ({
+  test('E-SSH-64: a new REAL Codex tab on a machine whose own config.toml lets Codex write anywhere runs with what the Mac account’s config.toml says, read-only and never ask (a stand-in model, a made-up API key, no real account): in a folder the machine does not trust yet Codex asks whether to trust it, and after the yes a command there reads a project file but cannot write one, still so once the closed tab is resumed and in the conversation /new then starts in that resumed tab, and the same in a second new tab, in the folder the machine trusts by then (opt-in, spends nothing)', async ({
     env
   }) => {
     test.skip(
@@ -3182,6 +3182,14 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         const resumed = await tabOpenedBesides(page, [first])
         expect(await threadOnceTheRealCodexTabIsBound(page, resumed)).toBe(thread)
         await readsButCannotWrite(resumed, thread, 4)
+
+        await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 60_000 })
+        await page.evaluate((id) => window.api.terminal.write(id, '/new'), resumed)
+        await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+        await page.evaluate((id) => window.api.terminal.write(id, '\r'), resumed)
+        const threadNow = (): Promise<string> => threadOnceTheRealCodexTabIsBound(page, resumed)
+        await expect.poll(threadNow, { timeout: 60_000 }).not.toBe(thread)
+        await readsButCannotWrite(resumed, await threadNow(), 4)
 
         await newSessionInWith(page, 'kt-key', 'Codex')
         const second = await tabOpenedBesides(page, [first, resumed])

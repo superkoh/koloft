@@ -231,6 +231,28 @@ function proxyLines(env: E2EEnv): number[] {
     .map((line) => Number(line.trim().split(/\s+/)[0]))
 }
 
+function threadsOpenedOnTheMachine(env: E2EEnv): Record<string, unknown>[] {
+  return machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl').flatMap(
+    ({ direction, frame: { method, params } }) =>
+      direction === 'client' && (method === 'thread/start' || method === 'thread/resume')
+        ? [{ method, approvalPolicy: params?.approvalPolicy, sandbox: params?.sandbox }]
+        : []
+  )
+}
+
+function aReadOnlyAccountAndAMachineThatAllowsEverything(env: E2EEnv): void {
+  fs.mkdirSync(remoteDir(env), { recursive: true })
+  const accounts = path.join(env.home, '.codex')
+  const machines = path.join(machineHome(env), '.codex')
+  for (const dir of [accounts, machines]) fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(accounts, 'config.toml'), 'sandbox_mode = "read-only"\n')
+  fs.writeFileSync(
+    path.join(machines, 'config.toml'),
+    'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n' +
+      `[projects."${fs.realpathSync(remoteDir(env))}"]\ntrust_level = "trusted"\n`
+  )
+}
+
 function turnStartsTheMachineGot(env: E2EEnv, text: string): number {
   return codexPromptsSent(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')).filter(
     (sent) => sent === text
@@ -2014,21 +2036,66 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   }) => {
     seedSettings(env, { skipPermissions: false })
     installCodexOnFakeRemote(env)
-    fs.mkdirSync(remoteDir(env), { recursive: true })
-    const accounts = path.join(env.home, '.codex')
-    const machines = path.join(machineHome(env), '.codex')
-    for (const dir of [accounts, machines]) fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(accounts, 'config.toml'), 'sandbox_mode = "read-only"\n')
-    fs.writeFileSync(
-      path.join(machines, 'config.toml'),
-      'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n' +
-        `[projects."${fs.realpathSync(remoteDir(env))}"]\ntrust_level = "trusted"\n`
-    )
+    aReadOnlyAccountAndAMachineThatAllowsEverything(env)
     const { app, page } = await launchWithRemote(env)
     try {
       await addRemoteWorkspace(page, env)
       await startRemoteCodex(page, env)
       expect(tuiCalls(env)[0].argv.join(' ')).toContain('-a on-request -s read-only')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0065 CODEX§11
+  test('E-RC-38: with skip permission prompts off, /new in a remote Codex tab that was closed and resumed, and /clear there after its app-server on the machine died and a new one took its place, each start a conversation with the sandbox the Mac account’s config.toml sets, not the wider one in the machine’s own, and with ask-first, though the machine’s own says never ask; the conversation resumed from its row, and the one Koloft opens again on the new app-server, are handed neither, so they keep what they had', async ({
+    env
+  }) => {
+    seedSettings(env, { skipPermissions: false, hintsOff: true })
+    installCodexOnFakeRemote(env)
+    aReadOnlyAccountAndAMachineThatAllowsEverything(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      const row = wsRows(page, REMOTE_WS_NAME)
+      await startRemoteCodex(page, env)
+      const openedInTheFirstTab = threadsOpenedOnTheMachine(env).length
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(row).toHaveClass(/cold/, { timeout: 30_000 })
+      await row.click()
+      await expect.poll(() => tuiCalls(env).length, { timeout: 60_000 }).toBe(2)
+      await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 30_000 })
+
+      const openedSince = (): Record<string, unknown>[] =>
+        threadsOpenedOnTheMachine(env).slice(openedInTheFirstTab)
+      const askingNothing = { method: 'thread/resume' }
+      const asTheAccountSays = {
+        method: 'thread/start',
+        approvalPolicy: 'on-request',
+        sandbox: 'read-only'
+      }
+
+      fs.writeFileSync(path.join(machineHome(env), 'fake-codex-next-title'), 'After new')
+      await runIn(page, centerTerm(page), '/new')
+      await waitStartupTurnOver(page, REMOTE_WS_NAME, 'After new')
+      expect(openedSince()).toEqual([askingNothing, asTheAccountSays])
+
+      killSession(machineServers(env)[1].pid, env)
+      await expect
+        .poll(openedSince, { timeout: A_DEAD_SERVER_IS_NOTICED_AND_REPLACED_WITHIN_MS })
+        .toEqual([askingNothing, asTheAccountSays, askingNothing])
+      await runIn(page, centerTerm(page), '/clear')
+      await expect.poll(() => tuiCalls(env).length, { timeout: 30_000 }).toBe(4)
+      expect(openedSince()).toEqual([
+        askingNothing,
+        asTheAccountSays,
+        askingNothing,
+        asTheAccountSays
+      ])
+      const [, ...ofTheResumedTab] = machineServers(env)
+      expect(ofTheResumedTab).toHaveLength(2)
+      for (const { argv } of ofTheResumedTab)
+        expect(argv.join(' ')).not.toMatch(/sandbox_mode=|approval_policy=/)
     } finally {
       await quitAndClose(app)
     }
