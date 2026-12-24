@@ -186,7 +186,10 @@ import {
   MachineOutOfReach,
   occupantName,
   planResume,
+  rebuildRefused,
   rebuildsTheWorktree,
+  resumeFailed,
+  ResumeRefused,
   THE_SESSION_FOLDER_IS_MISSING,
   worktreeFolderAround,
   worktreeHomeRoot,
@@ -272,7 +275,13 @@ const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 const A_STARTING_SESSION = 'a starting Claude Code session'
 
-type StatusLine = HookReport & { tabId?: string; tmux?: string; crons?: unknown; bgl?: string }
+type StatusLine = HookReport & {
+  tabId?: string
+  tmux?: string
+  crons?: unknown
+  bgl?: string
+  fromBeforeThisRun?: boolean
+}
 type PartOfAStatusLine = 'all' | 'itsState' | 'itsEvent'
 
 const endsATurn = (line: StatusLine): boolean =>
@@ -325,18 +334,18 @@ export async function rebuildWorktree(
     baseRef: string
   },
   machine: ScriptRunner | undefined
-): Promise<boolean> {
+): Promise<void> {
   const root = worktreeHomeRoot(spec.worktreePath)
-  if (!root) return false
-  return makeOrRefillWorktree(
+  if (!root || !GIT_REF_RE.test(spec.branch) || !GIT_REF_RE.test(spec.baseRef))
+    throw new ResumeRefused('rebuild-failed')
+  await makeOrRefillWorktree(
     root,
     spec.worktreePath,
     { branch: spec.branch, base: spec.baseRef, rebuild: true },
     machine
-  ).then(
-    () => true,
-    () => false
-  )
+  ).catch((error) => {
+    throw rebuildRefused(error)
+  })
 }
 
 interface RemoteExitDrop {
@@ -425,6 +434,7 @@ export class ClaudeBackend implements SessionBackend {
   private drainMirroredStatusLogs = new Map<string, () => void>()
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
   private planning?: string
+  private leavingTab?: string
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
   private takesMessagesOfAnyClass = new Set<string>()
@@ -668,6 +678,7 @@ export class ClaudeBackend implements SessionBackend {
     return claudeWorktreeExitWatch(tabId, hostOfTab, {
       pidOf: (id) => this.d.pty.pidOf(id),
       infoOf: (id) => this.d.tracker.infoOf(id),
+      anotherSessionWorksIn: (dir, id) => this.anotherSessionWorksIn(dir, id),
       store: () => this.d.store()
     })
   }
@@ -830,7 +841,7 @@ export class ClaudeBackend implements SessionBackend {
     if (isRemoteKey(dir)) return this.machineOccupantOf(dir)
     const target = path.resolve(dir)
     for (const s of this.d.tracker.list()) {
-      if (!s.alive || s.remote) continue
+      if (!s.alive || s.remote || s.tabId === this.leavingTab) continue
       const places = [s.treeRoot, worktreeFolderAround(s.cwd)]
       if (places.some((p) => p && path.resolve(p) === target)) return occupantName(s)
       // CC§4
@@ -844,6 +855,15 @@ export class ClaudeBackend implements SessionBackend {
     for (const { folder, resumes } of this.startingIn)
       if (folder === dir && (!resumes || resumes !== this.planning)) return A_STARTING_SESSION
     return null
+  }
+
+  private anotherSessionWorksIn(dir: string, besidesTab: string): boolean {
+    this.leavingTab = besidesTab
+    try {
+      return !!this.d.resumeProbes.occupantOf(dir)
+    } finally {
+      this.leavingTab = undefined
+    }
   }
 
   private occupantBesides(sessionId: string, dir: string): string | null {
@@ -935,6 +955,11 @@ export class ClaudeBackend implements SessionBackend {
 
   transcriptExists(key: string): boolean {
     return !!this.storedTranscript(key)
+  }
+
+  // CC§3
+  permissionAResumeKeeps(): undefined {
+    return undefined
   }
 
   transcriptPlaces(key: string): TranscriptPlaces | undefined {
@@ -1452,7 +1477,11 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (openTurnFrom >= 0) {
       this.d.tracker.theTurnOpenAtTheCatchUpGoesOn(tabId)
-      for (const line of itsSession.slice(openTurnFrom)) this.handleStatusLine(line, 'itsEvent')
+      for (const line of itsSession.slice(openTurnFrom))
+        this.handleStatusLine(
+          { ...line, fromBeforeThisRun: fromBeforeThisRun.has(line) },
+          'itsEvent'
+        )
       return
     }
     const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
@@ -1515,7 +1544,10 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
-    if (event?.type === 'prompt') this.commandsNotTakenYet.delete(obj.tabId)
+    if (event?.type === 'prompt') {
+      this.commandsNotTakenYet.delete(obj.tabId)
+      if (obj.fromBeforeThisRun) event.beganBeforeThisRun = true
+    }
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
   }
@@ -1801,7 +1833,7 @@ export class ClaudeBackend implements SessionBackend {
     try {
       return await this.resumeTab(req)
     } catch (error) {
-      return { ok: false, code: 'backend', message: errorText(error) }
+      return resumeFailed(error)
     }
   }
 
@@ -1851,23 +1883,13 @@ export class ClaudeBackend implements SessionBackend {
       (await host.dirExists(tree)) && !(await isAHalfMadeWorktree(tree, machine))
     const folderThere = (dir: string): Promise<boolean> =>
       worktreeHomeRoot(barePath(dir)) ? treeThere(dir) : host.dirExists(dir)
-    const rebuilt = async (spec: {
-      worktreePath: string
-      branch: string
-      baseRef: string
-    }): Promise<boolean> => {
-      return (
-        GIT_REF_RE.test(spec.branch) &&
-        GIT_REF_RE.test(spec.baseRef) &&
-        holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(host.keyed(spec.worktreePath)), () =>
-          rebuildWorktree(spec, machine)
-        )
+    const rebuild = (spec: Parameters<typeof rebuildWorktree>[0]): Promise<void> =>
+      holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(host.keyed(spec.worktreePath)), () =>
+        rebuildWorktree(spec, machine)
       )
-    }
     if (mode === 'direct' && bound && (await isAHalfMadeWorktree(bound.worktreePath, machine))) {
       const { worktreePath, worktreeBranch, originalHeadCommit } = bound
-      if (!(await rebuilt({ worktreePath, branch: worktreeBranch, baseRef: originalHeadCommit })))
-        return { ok: false, code: 'rebuild-failed' }
+      await rebuild({ worktreePath, branch: worktreeBranch, baseRef: originalHeadCommit })
     } else if (await rebuildsTheWorktree(req.mode, async () => rebuildable && folderThere(cwd))) {
       const plan = home
         ? await this.machineResumePlan(host, sid)
@@ -1875,7 +1897,7 @@ export class ClaudeBackend implements SessionBackend {
       if (plan.action === 'unavailable' && plan.reason === 'unreachable')
         throw new MachineOutOfReach()
       if (plan.action === 'rebuild') {
-        if (!(await rebuilt(plan))) return { ok: false, code: 'rebuild-failed' }
+        await rebuild(plan)
       } else if (req.mode === 'rebuild') {
         if (plan.action !== 'direct') return { ok: false, code: 'rebuild-failed' }
         cwd = host.keyed(plan.cwd)

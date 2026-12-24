@@ -6,6 +6,8 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { expect, launchApp, pendingAttention } from './app'
 import { seedSettings, type E2EEnv } from './env'
 import { assertFixtureDir } from './fixtureGuard'
+import { runGit } from './gitFixture'
+import { BACKEND_LABEL } from '../../../src/shared/sessionBackend'
 export { processAlive } from './processAlive'
 import type {
   BackendAvailability,
@@ -264,25 +266,59 @@ case "$head_before" in *[!0]*) ;; *) pwd -P >> "${made}" ;; esac
     fs.existsSync(made) ? fs.readFileSync(made, 'utf8').split('\n').filter(Boolean) : []
 }
 
-export function worktreeBranchLeftWithACommit(repo: string, name: string): string {
+const LEFT_WORK_FILE = 'left-work.txt'
+export type FolderGone = 'removed with git' | 'deleted while git holds it locked'
+
+// CC§3
+export const howTheAgentLeftItsFolder = (backend: BackendId): FolderGone =>
+  backend === 'claude' ? 'deleted while git holds it locked' : 'removed with git'
+
+export function worktreeBranchLeftWithACommit(
+  repo: string,
+  name: string,
+  folder: FolderGone = 'removed with git'
+): string {
   const wt = gitWorktreeAdd(repo, name)
-  execFileSync(
-    'git',
-    [
-      '-c',
-      'user.email=e2e@koloft.test',
-      '-c',
-      'user.name=koloft-e2e',
-      'commit',
-      '--allow-empty',
-      '-q',
-      '-m',
-      'work left on the branch'
-    ],
-    { cwd: wt }
-  )
-  execFileSync('git', ['worktree', 'remove', '--force', wt], { cwd: repo })
-  return execFileSync('git', ['rev-parse', `worktree-${name}`], { cwd: repo, encoding: 'utf8' })
+  fs.writeFileSync(path.join(wt, LEFT_WORK_FILE), 'work left on the branch')
+  gitCommitAll(wt)
+  if (folder === 'removed with git') runGit(repo, 'worktree', 'remove', '--force', wt)
+  else {
+    runGit(repo, 'worktree', 'lock', wt)
+    fs.rmSync(wt, { recursive: true })
+  }
+  return runGit(repo, 'rev-parse', `worktree-${name}`)
+}
+
+export async function typedWorktreeNameReopensItsOldBranch(
+  page: Page,
+  wsName: string,
+  name: string,
+  backend: BackendId
+): Promise<void> {
+  const dlg = await openWorktreeSession(page, wsName)
+  await dlg.getByRole('textbox', { name: 'Worktree', exact: true }).fill(name)
+  await expect(
+    dlg.locator('.field-hint', { hasText: `Create a worktree named ${name}` })
+  ).toBeVisible()
+  await Promise.all([
+    expect(
+      page.locator('.toast .toast-msg', {
+        hasText: `Worktree ${name} is back on its old branch worktree-${name}`
+      })
+    ).toBeVisible({ timeout: 60_000 }),
+    chooseBackend(page, backend === 'claude' ? 'default' : (BACKEND_LABEL[backend] as AgentName))
+  ])
+}
+
+export function expectOldBranchCheckedOutWithItsCommit(
+  repo: string,
+  name: string,
+  work: string
+): void {
+  const tree = path.join(repo, '.claude', 'worktrees', name)
+  expect(runGit(tree, 'branch', '--show-current')).toBe(`worktree-${name}\n`)
+  expect(runGit(tree, 'rev-parse', 'HEAD')).toBe(work)
+  expect(fs.existsSync(path.join(tree, LEFT_WORK_FILE))).toBe(true)
 }
 
 // CC§2

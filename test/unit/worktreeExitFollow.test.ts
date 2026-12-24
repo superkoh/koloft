@@ -11,11 +11,12 @@ const { ClaudeBackend } = await import('../../src/agents/claude/main/backend')
 const { codexBackend } = await import('../../src/agents/codex/main/backend')
 const { agyBackend } = await import('../../src/agents/agy/main/backend')
 const { agentManifest } = await import('../../src/core/agent/registry')
+const { SessionBackends } = await import('../../src/core/agent/sessionBackends')
 const { KEEPS_NO_WORKTREE_RECORDS } = await import('../../src/core/agent/worktreeRecords')
 const { CH } = await import('../../src/shared/ipcChannels')
 const { SESSION_BACKENDS } = await import('../../src/shared/sessionBackend')
 import type { ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
-import type { SessionBackend } from '../../src/core/agent/sessionBackends'
+import type { SessionBackend, SessionLifecycle } from '../../src/core/agent/sessionBackends'
 import type { BackendId, HostId } from '../../src/shared/types'
 
 const STARTS_REMOVING = '\x1b[?25h\x1b7\x1b[r\x1b8\x1b]0;\x07Removing worktree…\r\n'
@@ -23,31 +24,53 @@ const FAILED_LINE =
   'Could not finish removing the worktree at /r/.claude/worktrees/x; it may be partly deleted.'
 const HOSTS: HostId[] = ['local', 'ssh']
 const NO_RESUME_IS_PLANNED_HERE = {} as Parameters<typeof codexBackend>[1]
-const SESSIONS_NOT_ASKED_HERE = {
-  worktrees: { records: KEEPS_NO_WORKTREE_RECORDS }
-}
+const NO_LIFECYCLE_HERE = {} as SessionLifecycle
 
 interface Tab {
   kind: string
   host: HostId
   pid: number
-  session?: { sessionId: string; treeRoot: string }
+  ended?: boolean
+  session?: { sessionId: string; treeRoot: string; cwd?: string }
 }
 
 function everyAgent(
   tabs: Record<string, Tab>,
   store: unknown[][]
 ): Record<BackendId, SessionBackend> {
+  const registry = new SessionBackends(NO_LIFECYCLE_HERE)
+  const sessionsOf = (id: BackendId) => ({
+    id,
+    worktrees: { records: KEEPS_NO_WORKTREE_RECORDS },
+    occupantOf: (dir: string) =>
+      Object.values(tabs).find(
+        (t) => t.kind === id && t.host === 'local' && !t.ended && t.session?.treeRoot === dir
+      )?.session?.sessionId ?? null
+  })
   const claude = new ClaudeBackend({
     pty: { pidOf: (id: string) => tabs[id]?.pid },
-    tracker: { infoOf: (id: string) => tabs[id]?.session },
+    tracker: {
+      infoOf: (id: string) => tabs[id]?.session,
+      list: () =>
+        Object.entries(tabs)
+          .filter(([, { kind }]) => kind === 'claude')
+          .map(([tabId, { host, ended, session }]) => ({
+            tabId,
+            alive: !ended,
+            cwd: session?.treeRoot,
+            ...session,
+            ...(host === 'ssh' && { remote: { host: 'box' } })
+          }))
+    },
+    resumeProbes: { occupantOf: (dir: string) => registry.occupantOf(dir) },
     store: () => ({
+      findRow: () => undefined,
       leavingWorktree: (...args: unknown[]) => void store.push(['leaving', ...args]),
       leftWorktree: (...args: unknown[]) => void store.push(['left', ...args])
     })
   } as unknown as ClaudeBackendDeps)
   const codex = codexBackend(
-    { id: 'codex', ...SESSIONS_NOT_ASKED_HERE } as unknown as Parameters<typeof codexBackend>[0],
+    sessionsOf('codex') as unknown as Parameters<typeof codexBackend>[0],
     NO_RESUME_IS_PLANNED_HERE,
     () => NO_RESUME_IS_PLANNED_HERE,
     async () => {},
@@ -55,11 +78,12 @@ function everyAgent(
     () => false
   )
   const agy = agyBackend(
-    { id: 'agy', ...SESSIONS_NOT_ASKED_HERE } as unknown as Parameters<typeof agyBackend>[0],
+    sessionsOf('agy') as unknown as Parameters<typeof agyBackend>[0],
     NO_RESUME_IS_PLANNED_HERE,
     () => NO_RESUME_IS_PLANNED_HERE,
     () => false
   )
+  for (const agent of [claude, codex, agy]) registry.register(agent)
   return { claude, codex, agy }
 }
 
@@ -172,5 +196,35 @@ describe('following an agent as it removes its own worktree at /exit', () => {
     expect(finished).toEqual([[4242, '/r/.claude/worktrees/x']])
     f.koloftQuits()
     expect(finished).toHaveLength(1)
+  })
+
+  it('when Koloft quits mid-removal it leaves the worktree alone if another session of any agent on this Mac worked in it, its folder or one inside, as the removal began, even one the quit ended first, but not for a tab in another worktree, on a machine or ended before', () => {
+    const finishesBeside = (other: Tab): boolean => {
+      const { f } = follow({ leaving: claudeTab('local', 'a'), other })
+      f.watchForWorktreeRemoval('leaving', STARTS_REMOVING)
+      other.ended = true
+      f.koloftQuits()
+      return finished.length === 1
+    }
+    const inTheSameWorktree = (kind: BackendId): Tab => ({ ...claudeTab('local', 'b'), kind })
+    const claudeIn = (treeRoot: string, cwd = treeRoot): Tab => ({
+      ...claudeTab('local'),
+      session: { sessionId: 'b', treeRoot, cwd }
+    })
+    for (const kind of SESSION_BACKENDS)
+      expect(`${kind}: ${finishesBeside(inTheSameWorktree(kind))}`).toBe(`${kind}: false`)
+    expect({
+      folderInside: finishesBeside(claudeIn('/r', '/r/.claude/worktrees/x/src')),
+      mainCheckout: finishesBeside(claudeIn('/r')),
+      neighbourWorktree: finishesBeside(claudeIn('/r/.claude/worktrees/x-2')),
+      onAMachine: finishesBeside(claudeTab('ssh', 'b')),
+      endedBefore: finishesBeside({ ...claudeTab('local', 'b'), ended: true })
+    }).toEqual({
+      folderInside: false,
+      mainCheckout: true,
+      neighbourWorktree: true,
+      onAMachine: true,
+      endedBefore: true
+    })
   })
 })
