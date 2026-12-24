@@ -572,7 +572,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   },
   prompted: (tabId) => {
     consumeOutletDedupe(tabId)
-    nudge.turnStarted(tabId)
+    nudge.turnStarted(tabId, attention.showsAgainTheTurnOfItsAsk(tabId))
     announceNow(TURN_STARTED, tabId)
   },
   didSomething: (tabId) => nudge.didSomething(tabId),
@@ -1098,7 +1098,8 @@ async function closeTheQuestionOfANudge(
   until: number,
   from: ModeClass
 ): Promise<boolean> {
-  if (whetherItAsksTheQuestionOfANudge(tabId) !== true) return false
+  const itDoes = whetherItAsksTheQuestionOfANudge(tabId) ?? attention.asksTheQuestionOfANudge(tabId)
+  if (!itDoes) return false
   if (!(await sessionAsks?.closeQuestionsForAMessage(tabId, until, from))) return false
   nudge.questionClosedForAMessage(tabId)
   return true

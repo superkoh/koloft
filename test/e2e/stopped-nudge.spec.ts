@@ -5,7 +5,7 @@ import { agentManifest } from '../../src/core/agent/registry'
 import { nudgeWords, type Nudge } from '../../src/plugins/sessions/main/stoppedNudge'
 import { NOT_SENT_BY_KOLOFT } from '../../src/plugins/sessions/shared/hookRules'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
-import type { BackendId } from '../../src/shared/types'
+import { ATTENTION_REASON, type BackendId } from '../../src/shared/types'
 import {
   test,
   expect,
@@ -1408,7 +1408,7 @@ test.describe(() => {
 
   for (const backend of SESSION_BACKENDS) {
     const keepsRunningThere = stillRunsThereAfterKoloftQuits(backend)
-    test(`a ${backend} session on another machine that was asking a question of its own when Koloft quit ${keepsRunningThere ? 'is not handed it while Koloft attaches again to it, still asking there; once it died there while Koloft was closed' : 'has its app-server ended there by the quit, so'} it comes back with its red dot, and only once the owner opens it is it handed that question and asks it again`, async ({
+    test(`a ${backend} session on another machine that was asking a question of its own when Koloft quit ${keepsRunningThere ? 'shows as asking now once Koloft attaches again to it there, with no new notification, and is not handed it; once it died there while Koloft was closed' : 'has its app-server ended there by the quit, so'} it comes back with its red dot, and only once the owner opens it is it handed that question and asks it again`, async ({
       env
     }) => {
       installOnTheMachine(env, backend)
@@ -1432,10 +1432,20 @@ test.describe(() => {
         const { app, page } = await launchWithRemote(env)
         try {
           const row = wsRows(page, REMOTE_WS_NAME).first()
-          await expect(row).toHaveClass(/\basked\b/, { timeout: 90_000 })
+          await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 90_000 })
           await row.click()
           await page.waitForTimeout(LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
           expect(told()).toBe(0)
+          await expect(row).toHaveClass(/\bst-approval\b/)
+          await expect(row).not.toHaveClass(/\basked\b/)
+          const asksNow = await markOfSession(page, sessionId)
+          expect(asksNow?.kind).toBe('approval')
+          expect(asksNow?.questionOfANudge).toBeUndefined()
+          expect(
+            (await osOutlets(app)).notifications.filter((n) =>
+              n.body.startsWith(ATTENTION_REASON.approval)
+            )
+          ).toEqual([])
           await wsRows(page, 'ws-a').first().click()
         } finally {
           await quitAndClose(app)
@@ -1552,7 +1562,7 @@ test.describe(() => {
   })
 
   for (const backend of SESSION_BACKENDS.filter(stillRunsThereAfterKoloftQuits))
-    test(`a ${backend} session on another machine still showing the question a nudge had it ask when Koloft reopens is not told to ask again, and still asks it`, async ({
+    test(`a ${backend} session on another machine still showing the question a nudge had it ask when Koloft reopens asks it now, as the nudge's question still, and is not told to ask again; a message another session then sends closes that question and goes in at once`, async ({
       env
     }) => {
       nudgesAfter(env)
@@ -1581,6 +1591,18 @@ test.describe(() => {
         await expect(row.locator(RED_DOT)).toHaveCount(1)
         await page.waitForTimeout(LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
         expect(told()).toBe(0)
+        await expect(row).not.toHaveClass(/\basked\b/)
+
+        const tabId = (await row.getAttribute('data-tab-id'))!
+        const sender = await sessionThatSends(page, 'ws-a')
+        await aMessageClosesTheNudgesQuestion(
+          page,
+          env,
+          backend,
+          machineHome(env),
+          tabId,
+          (toSession) => koloftSends(page, sender.tabId, toSession)
+        )
       } finally {
         await quitAndClose(app)
       }

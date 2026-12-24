@@ -30,6 +30,16 @@ function itsAskMayStillShow(e: AttentionEvent | undefined): e is AttentionEvent 
   return !!e && asksTheOwner(e) && !e.stoppedByRestart
 }
 
+function keptAsTheQuestionOfANudge(
+  shown: AttentionEvent,
+  now: AttentionSubject
+): Pick<AttentionEvent, 'questionOfANudge' | 'questionInFull'> {
+  const questionInFull = now.questionInFull ?? shown.questionInFull
+  const anotherQuestion = !!shown.questionInFull && questionInFull !== shown.questionInFull
+  if (!shown.questionOfANudge || anotherQuestion) return {}
+  return { questionOfANudge: true, ...(questionInFull && { questionInFull }) }
+}
+
 function asksOnlyAQuestion(e: AttentionEvent | undefined): e is AttentionEvent {
   return e?.kind === 'approval' && (!!e.questionOfANudge || !!e.questionInFull)
 }
@@ -96,7 +106,7 @@ export class AttentionTracker {
         ...askingHere,
         sessionId,
         ...(sameAsk && { at: carried.at }),
-        ...(sameAsk && carried.questionOfANudge && { questionOfANudge: true })
+        ...(sameAsk && keptAsTheQuestionOfANudge(carried, askingHere))
       })
     else if (asksTheOwner(carried))
       this.pending.set(tabId, { ...carried, tabId, kind: 'turn-done', wasAsking: true })
@@ -129,7 +139,8 @@ export class AttentionTracker {
       const questionInFull =
         subject.questionInFull ?? (whatItShowsIsNotKnown ? cur.questionInFull : undefined)
       const planInFull = subject.planInFull ?? (whatItShowsIsNotKnown ? cur.planInFull : undefined)
-      const ofANudge = questionOfANudge ?? !!cur.questionOfANudge
+      const ofANudge =
+        questionOfANudge ?? !!keptAsTheQuestionOfANudge(cur, subject).questionOfANudge
       const sameAsShown =
         asked === cur.asked &&
         questionInFull === cur.questionInFull &&
@@ -152,13 +163,14 @@ export class AttentionTracker {
     const sameAskAsBefore = itsAskMayStillShow(cur)
     const shown = askOfKoloft ?? (sameAskAsBefore ? cur : undefined)
     const at = shown?.at ?? Date.now()
-    const ofANudge = questionOfANudge ?? (sameAskAsBefore && !!cur.questionOfANudge)
     const event: AttentionEvent = {
       ...subject,
       tabId,
       kind: 'approval',
       at,
-      ...(ofANudge && { questionOfANudge: true })
+      ...(questionOfANudge === undefined && sameAskAsBefore
+        ? keptAsTheQuestionOfANudge(cur, subject)
+        : questionOfANudge && { questionOfANudge })
     }
     this.pending.set(tabId, event)
     this.onChange(this.list(), shown ? null : event)
@@ -187,9 +199,8 @@ export class AttentionTracker {
     const cur = this.pending.get(tabId)
     if (cur?.kind === 'approval') return
     if (next === 'working') {
-      const mayAskAgain = itsAskMayStillShow(cur) && this.itsAgentStillShowsIt(tabId, cur.sessionId)
-      if (!mayAskAgain || this.askKeptThroughWorking.has(tabId)) this.clear(tabId)
-      else this.askKeptThroughWorking.add(tabId)
+      if (this.showsAgainTheTurnOfItsAsk(tabId)) this.askKeptThroughWorking.add(tabId)
+      else this.clear(tabId)
       return
     }
     if (!turnJustEnded(prev, next)) return
@@ -281,6 +292,21 @@ export class AttentionTracker {
   hasAsk(tabId: string): boolean {
     const cur = this.asksOfKoloft.get(tabId) ?? this.pending.get(tabId)
     return !!cur && asksTheOwner(cur)
+  }
+
+  showsAgainTheTurnOfItsAsk(tabId: string): boolean {
+    const cur = this.pending.get(tabId)
+    return (
+      itsAskMayStillShow(cur) &&
+      cur.kind !== 'approval' &&
+      this.itsAgentStillShowsIt(tabId, cur.sessionId) &&
+      !this.askKeptThroughWorking.has(tabId)
+    )
+  }
+
+  asksTheQuestionOfANudge(tabId: string): boolean {
+    const cur = this.pending.get(tabId)
+    return cur?.kind === 'approval' && !!cur.questionOfANudge
   }
 
   asksOnlyAQuestion(tabId: string): boolean {
