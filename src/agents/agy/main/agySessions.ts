@@ -1082,6 +1082,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     return true
   }
 
+  // AGY§26
+  permissionAResumeKeeps(): undefined {
+    return undefined
+  }
+
   async transcriptExists(key: string): Promise<boolean> {
     if (!this.history.has(key)) await this.refreshHistory()
     return this.history.has(key)
