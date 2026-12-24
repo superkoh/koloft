@@ -729,21 +729,21 @@ describe('SessionTracker — scratchpad dir on the emitted session', () => {
 })
 
 // CC§2
-describe('SessionTracker.launchedSessions — which account each running launch holds', () => {
+describe('SessionTracker.launchedSessions — which account, by name and kind, each running launch holds', () => {
   it('lists a pick before its tab registers, once after it does, and drops it when the tab dies unregistered', () => {
     const cwd = makeWorkspace({})
     const tracker = newTracker()
     tracker.setPickedAccount('tabLS1', 'koh', 'oauth')
-    tracker.setPickedAccount('tabLS2', 'nb', 'oauth')
-    expect(tracker.launchedSessions()).toEqual([
-      { tabId: 'tabLS1', account: 'koh' },
-      { tabId: 'tabLS2', account: 'nb' }
+    tracker.setPickedAccount('tabLS2', 'nb', 'custom')
+    expect(tracker.launchedSessions()).toMatchObject([
+      { tabId: 'tabLS1', account: 'koh', kind: 'oauth' },
+      { tabId: 'tabLS2', account: 'nb', kind: 'custom' }
     ])
 
     tracker.track('tabLS1', cwd)
     tracker.setAlive('tabLS2', false)
-    expect(tracker.launchedSessions()).toEqual([
-      { tabId: 'tabLS1', account: 'koh', status: undefined }
+    expect(tracker.launchedSessions()).toMatchObject([
+      { tabId: 'tabLS1', account: 'koh', kind: 'oauth' }
     ])
   })
 
@@ -752,8 +752,8 @@ describe('SessionTracker.launchedSessions — which account each running launch 
     tracker.setPickedAccount('launch-sid1', 'koh', 'oauth')
     tracker.track('tabLS3', '/w', { host: 'devbox', projectsRoot: '/mirror', tmuxName: 'k-sid1' })
     tracker.movePick('launch-sid1', 'tabLS3')
-    expect(tracker.launchedSessions()).toEqual([
-      { tabId: 'tabLS3', account: 'koh', status: undefined }
+    expect(tracker.launchedSessions()).toMatchObject([
+      { tabId: 'tabLS3', account: 'koh', kind: 'oauth' }
     ])
   })
 

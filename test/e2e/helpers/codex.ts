@@ -16,7 +16,7 @@ export interface CodexCall {
   codexHome: string | null
 }
 
-export function fakeCodexLog<T>(env: E2EEnv, name: string): T[] {
+export function fakeCodexLog<T>(env: Pick<E2EEnv, 'home'>, name: string): T[] {
   const file = path.join(env.home, name)
   if (!fs.existsSync(file)) return []
   return fs
@@ -30,6 +30,20 @@ export function fakeCodexLog<T>(env: E2EEnv, name: string): T[] {
         return []
       }
     })
+}
+
+export function everythingTheStandInModelGot(messagesLog: string, prompt: string): string[] {
+  return messagesLog
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const r = JSON.parse(line) as {
+        instructions: string
+        messages: { role: string; text: string }[]
+      }
+      return [r.instructions, ...r.messages.map((m) => m.text)].join('\n')
+    })
+    .filter((all) => all.includes(prompt))
 }
 
 export const CODEX_HOOK_OUTPUT_LOG = 'fake-codex-hook-output.jsonl'
@@ -81,6 +95,30 @@ export function codexPromptsSent(wire: CodexWireLine[]): unknown[] {
       ? [(frame.params as { input?: { text?: string }[] }).input?.[0]?.text]
       : []
   )
+}
+
+const ON_TWO_STATUS_PAGES = [
+  '  Server:       unix:///codex.sock',
+  '  Model:        fake-codex-paged'
+]
+const STATUS_REPORT_PAGES = [
+  [...ON_TWO_STATUS_PAGES, '  Limits:       80% left'],
+  [...ON_TWO_STATUS_PAGES, '  Permissions:  Workspace', '  Agents.md:    AGENTS.md'],
+  ['  Thread name:  paged thread', '  Session:      01a2a53f-fb7f']
+]
+
+export function codexOpensStatusAsAReportInPages(env: E2EEnv): void {
+  fs.writeFileSync(
+    path.join(env.home, 'fake-codex-status-report'),
+    JSON.stringify(STATUS_REPORT_PAGES)
+  )
+}
+
+export function expectEveryStatusPageOnceAndNoChat(answer: string): void {
+  const lines = answer.split('\n').map((line) => line.trim())
+  const rows = [...new Set(STATUS_REPORT_PAGES.flat().map((row) => row.trim()))]
+  expect(rows.filter((row) => lines.filter((line) => line === row).length !== 1)).toEqual([])
+  expect(answer).not.toMatch(/Codex fixture ready|Codex done|not .*every page/)
 }
 
 export const ASKS_TO_RUN_AN_MCP_TOOL = 'call the probe tool'

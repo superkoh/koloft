@@ -19,7 +19,7 @@ passthrough() {
 }
 
 [ -n "$KOLOFT_TAB_ID" ] && [ -n "$KOLOFT_OPEN_DIR" ] || passthrough "$@"
-[ -n "$KOLOFT_PID" ] && kill -0 "$KOLOFT_PID" 2>/dev/null || passthrough "$@"
+kill -0 "$(cat "$KOLOFT_PID_FILE" 2>/dev/null)" 2>/dev/null || passthrough "$@"
 [ "$#" -eq 1 ] || passthrough "$@"
 case "$1" in -*) passthrough "$@" ;; esac
 

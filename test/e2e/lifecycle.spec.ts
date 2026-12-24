@@ -38,6 +38,7 @@ import {
   termIds,
   waitBooted,
   waitForCalls,
+  waitStartupTurnOver,
   wsRows
 } from './helpers/p1'
 import {
@@ -654,8 +655,11 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     }
   })
 
-  for (const ending of ['quits', 'crashes'] as const) {
-    test(`T-LIFE-09: after Koloft ${ending} and opens again, every session is as it was — a running one runs again (and is selected if it was), a sleeping one stays asleep until clicked, a closed one stays cold`, async ({
+  for (const [ending, runningOnes] of [
+    ['quits', 'runs again'],
+    ['crashes', 'went on all the while, one waiting for an approval still waiting,']
+  ] as const) {
+    test(`T-LIFE-09: after Koloft ${ending} and opens again, every session is as it was — a running one ${runningOnes} (and is selected if it was), a sleeping one stays asleep until clicked, a closed one stays cold`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -673,7 +677,8 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
         await page1.locator('.menu .mi', { hasText: /^Close$/ }).click()
         await expect(row1(page1, 'Closed D')).toHaveClass(/\bcold\b/)
         await startSession(page1, env, { title: 'Running C', wsName: 'ws-b' })
-        await runIn(page1, centerTerm(page1), '/need-approval')
+        await waitStartupTurnOver(page1, 'ws-b', 'Running C')
+        await runIn(page1, centerTerm(page1), '/bash true')
         await expect(row1(page1, 'Running C')).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
         await startSession(page1, env, { title: 'Running A' })
         await startSession(page1, env, { title: 'Asleep B', wsName: 'ws-b' })
@@ -699,7 +704,9 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
           })
         if (ending === 'crashes') process.kill(app1.process().pid!, 'SIGKILL')
         else await quitAndClose(app1)
-        await expect.poll(() => processAlive(a.pid) || processAlive(c.pid)).toBe(false)
+        await expect
+          .poll(() => [a.pid, c.pid].map(processAlive))
+          .toEqual(ending === 'crashes' ? [true, true] : [false, false])
       } finally {
         await app1.close().catch(() => {})
       }
@@ -710,22 +717,25 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
         const page2 = await app2.firstWindow()
         await page2.waitForLoadState('domcontentloaded')
         const row = (title: string) => row1(page2, title)
-        const calls = await waitForCalls(env, 6)
+        const callsBefore = ending === 'crashes' ? 4 : 6
+        const calls = await waitForCalls(env, callsBefore)
         expect(calls.slice(4).map(resumedId).sort()).toEqual(
-          [calls[1].sessionId, calls[2].sessionId].sort()
+          ending === 'crashes' ? [] : [calls[1].sessionId, calls[2].sessionId].sort()
         )
         await expect(row('Running A')).toHaveClass(/\bactive\b/, { timeout: 30_000 })
         await expect(row('Running A')).toHaveClass(/\bst-(working|waiting|idle)\b/)
-        await expect(row('Running C')).toHaveClass(/\bst-(working|waiting|idle|approval)\b/)
+        await expect(row('Running C')).toHaveClass(
+          ending === 'crashes' ? /\bst-approval\b/ : /\bst-(working|waiting|idle|approval)\b/
+        )
         await expect(row('Asleep B')).toHaveClass(/\bst-idle\b/)
         await expect(row('Asleep B')).not.toHaveClass(/\bactive\b/)
         await expect(row('Closed D')).toHaveClass(/\bcold\b/)
         await page2.waitForTimeout(ROOM_FOR_A_RESPAWN_MS)
-        expect(readCalls(env)).toHaveLength(6)
+        expect(readCalls(env)).toHaveLength(callsBefore)
 
         await row('Asleep B').click()
-        const woken = await waitForCalls(env, 7)
-        expect(resumedId(woken[6])).toBe(calls[3].sessionId)
+        const woken = await waitForCalls(env, callsBefore + 1)
+        expect(resumedId(woken[callsBefore])).toBe(calls[3].sessionId)
         await expect(row('Asleep B')).toHaveClass(/\bactive\b/)
         await expect(row('Asleep B')).toHaveClass(/\bst-(working|waiting|idle)\b/)
         await expect(row('Closed D')).toHaveClass(/\bcold\b/)
@@ -979,11 +989,16 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
       try {
         const page2 = await app2.firstWindow()
         await page2.waitForLoadState('domcontentloaded')
-        const calls = await waitForCalls(env, 3)
-        expect(resumedId(calls[2])).toBe(first!.sessionId)
+        const launches = ending === 'crashes' ? 2 : 3
+        const calls = await waitForCalls(env, launches)
+        expect(resumedId(calls[launches - 1])).toBe(first!.sessionId)
         const row = page2.locator('.ws .ws-tab', { hasText: FAKE_SESSION_TITLE })
         await expect(row).toHaveClass(/\bst-(working|waiting|idle)\b/, { timeout: 30_000 })
         await expect(row).toHaveClass(/\bactive\b/)
+        await expect
+          .poll(() => liveSessionIn(page2, row), { timeout: 30_000 })
+          .toBe(first!.sessionId)
+        expect(readCalls(env)).toHaveLength(launches)
       } finally {
         await app2.close().catch(() => {})
       }

@@ -140,7 +140,7 @@ done
 refuse() { echo "koloft: $1" >&2; exit 78; }
 pick_field() { printf '%s\n' "$pjson" | sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p'; }
 pick_account() {
-  [ -n "$KOLOFT_PICK_DIR" ] && [ -n "$KOLOFT_TAB_ID" ] && [ -n "$KOLOFT_PID" ] && kill -0 "$KOLOFT_PID" 2>/dev/null ||
+  [ -n "$KOLOFT_PICK_DIR" ] && [ -n "$KOLOFT_TAB_ID" ] && kill -0 "$(cat "$KOLOFT_PID_FILE" 2>/dev/null)" 2>/dev/null ||
     refuse "$1 runs here only inside a Koloft tab, on an account from Settings ▸ Accounts."
   pickid="$(newid)"
   [ -n "$pickid" ] || pickid="$$-$(date +%s)"
@@ -236,10 +236,14 @@ advisor_off_on_fable() {
   acfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
   if [ -z "$am" ] && [ -n "$ar" ]; then
     set -- "$acfg"/projects/*/"$ar".jsonl
-    am="$(PERL5OPT= PERL5LIB= perl -e 'while (<<>>) { while (/("modelId":"[^"]*")/g) { $named = $1 } while (/("message":[{]"model":"claude-[^"]*")/g) { $replied = $1 } } print defined $named ? $named : $replied' "$@" 2>/dev/null)" || {
-      am="$(grep -h -o '"modelId":"[^"]*"' "$@" 2>/dev/null | tail -n 1)"
-      [ -n "$am" ] || am="$(grep -h -o '"message":{"model":"claude-[^"]*"' "$@" 2>/dev/null | tail -n 1)"
-    }
+    am="$(PERL5OPT= PERL5LIB= perl -e 'while (<<>>) { if (/"type":"user"/ && !/"isSidechain":true|"isCompactSummary":true|"type":"tool_result"|"type":"assistant"/ && (!/"isMeta":true/ || /"turnOrigin":"/)) { $skill = 0 } if (/"type":"command_permissions".*"model":"/) { $skill = 1 } next if $skill; while (/("modelId":"[^"]*")/g) { $told = $1 } while (/("message":[{]"model":"claude-[^"]*")/g) { $replied = $1 } } print defined $told ? $told : $replied' "$@" 2>/dev/null)" ||
+      am="$(grep -hE '"type":"(assistant|user|command_permissions|model)"' "$@" 2>/dev/null | LC_ALL=C awk '
+/"type":"user"/ && !/"isSidechain":true|"isCompactSummary":true|"type":"tool_result"|"type":"assistant"/ && (!/"isMeta":true/ || /"turnOrigin":"/) { skill = 0 }
+/"type":"command_permissions".*"model":"/ { skill = 1 }
+skill { next }
+match($0, /"modelId":"[^"]*"/) { told = substr($0, RSTART, RLENGTH) }
+match($0, /"message":[{]"model":"claude-[^"]*"/) { replied = substr($0, RSTART, RLENGTH) }
+END { print (told != "" ? told : replied) }')"
   elif [ -z "$am" ] && [ "$resumed" = 0 ]; then
     am="$(sed -n 's/.*"model"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$acfg/settings.json" 2>/dev/null | head -n 1)"
   fi

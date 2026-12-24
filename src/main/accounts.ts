@@ -1,5 +1,6 @@
 import { app } from 'electron'
 import { execFile } from 'child_process'
+import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import {
@@ -74,6 +75,23 @@ export function discordTokenRead(): Promise<string | null> {
 
 export function discordTokenWrite(token: string): Promise<boolean> {
   return writeSecret(discordBotService(), DISCORD_BOT_ACCOUNT, token)
+}
+
+const MARKS_A_HOST_KEY = 'terminal-host-key:'
+const A_KEPT_HOST_KEY = new RegExp(`^${MARKS_A_HOST_KEY}([0-9a-f]{64})$`)
+
+// ADR-0062
+export async function keyOfTheTerminalHosts(aHostIsLeft: boolean): Promise<string | null> {
+  const service = `${keychainNamespace(app.getName())}-terminal-hosts`
+  const inTests = testKeychainFile() !== null
+  const sealed = inTests ? await readSecret(service, 'key') : await sealedRead(service, 'key')
+  const kept = typeof sealed === 'string' ? sealed : sealed && sealed.found
+  const [, key] = A_KEPT_HOST_KEY.exec(kept ?? '') ?? []
+  if (key) return key
+  if (sealed === 'unreadable' && aHostIsLeft) return null
+  const fresh = crypto.randomBytes(32).toString('hex')
+  const write = inTests ? writeSecret : sealedWrite
+  return (await write(service, 'key', MARKS_A_HOST_KEY + fresh)) ? fresh : null
 }
 
 const workOnEntry = new Map<string, Promise<unknown>>()
@@ -164,7 +182,8 @@ async function legacyRead(service: string, name: string): Promise<string | null>
   ])
   if (code !== 0) return null
   const secret = stdout.replace(/\n$/, '')
-  return secret.length ? secret : null
+  // ADR-0062
+  return secret.length && !secret.startsWith(MARKS_A_HOST_KEY) ? secret : null
 }
 
 async function writeSecret(service: string, name: string, secret: string): Promise<boolean> {

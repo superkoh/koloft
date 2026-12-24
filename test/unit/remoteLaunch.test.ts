@@ -31,11 +31,17 @@ import {
   perlRunsOn,
   systemToolsWithoutPerl
 } from './helpers/perlOnPath'
+import { skillTurnThatCallsATool } from './helpers/skillTurn'
 import { MACHINE_CLAUDE } from '../../src/agents/claude/main/advisorOnFable'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
 import { passOf } from '../../src/main/tabPass'
 import { STATUS_RELAY_FILE, STATUS_RELAY_PY } from '../../src/main/remote/statusRelay'
+import {
+  LAUNCHED_WITH_SUFFIX,
+  STANDING_SUFFIX,
+  standingFiles
+} from '../../src/main/standingInstructions'
 import {
   AGY_KEY_FROM_KOLOFT,
   AGY_SIGN_IN_FROM_KOLOFT,
@@ -558,7 +564,9 @@ describe('the Workbench shell of a remote session', () => {
         '.conductor',
         '.typed',
         '.shell-wrote.jsonl',
-        '.agy.jsonl'
+        '.agy.jsonl',
+        LAUNCHED_WITH_SUFFIX,
+        STANDING_SUFFIX
       ].map((suffix) => leave(hooks, `${id}${suffix}`))
     ]
     const ended = everyFileOf(tab(1))
@@ -1175,6 +1183,23 @@ describe('U-TAB-*: the tab script on the machine', () => {
     '.claude/projects/-w/s9.jsonl':
       '{"attachment":{"type":"model","identity":{"modelId":"claude-opus-5-5"}}}\n{"attachment":{"type":"advisor_tool","model":"claude-fable-5-2"}}\n'
   }
+  // CC§3
+  const lastTurnASkill = (sessionsModel: string, skillsModel: string): Record<string, string> => ({
+    '.claude/projects/-w/s9.jsonl': skillTurnThatCallsATool({
+      skillsModel,
+      sessionsModelToldFirst: sessionsModel
+    })
+      .map((record) => `${JSON.stringify(record)}\n`)
+      .join('')
+  })
+  const RESUMED_ON_FABLE_AFTER_AN_OPUS_SKILL = {
+    ...OPUS_DEFAULT,
+    ...lastTurnASkill('claude-fable-5-2', 'claude-opus-5-5')
+  }
+  const RESUMED_ON_OPUS_AFTER_A_FABLE_SKILL = {
+    ...FABLE_DEFAULT,
+    ...lastTurnASkill('claude-opus-5-5', 'claude-fable-5-2')
+  }
 
   // CC§29
   it.for([
@@ -1224,6 +1249,25 @@ describe('U-TAB-*: the tab script on the machine', () => {
       files: RESUMED_LAST_ON_FABLE,
       off: '1',
       perl: 'cannot run'
+    },
+    {
+      asked: 'resumed, on Fable, its last turn a skill that names Opus',
+      claudeArgs: ['--resume', 's9'],
+      files: RESUMED_ON_FABLE_AFTER_AN_OPUS_SKILL,
+      off: '1'
+    },
+    {
+      asked: 'resumed, on Fable, its last turn a skill that names Opus, on a machine without perl',
+      claudeArgs: ['--resume', 's9'],
+      files: RESUMED_ON_FABLE_AFTER_AN_OPUS_SKILL,
+      off: '1',
+      perl: 'missing'
+    },
+    {
+      asked: 'resumed, on Opus, its last turn a skill that names Fable',
+      claudeArgs: ['--resume', 's9'],
+      files: RESUMED_ON_OPUS_AFTER_A_FABLE_SKILL,
+      off: ''
     },
     {
       asked: '--model opus over a Fable default',
@@ -1625,6 +1669,48 @@ ${meanwhile}
     expect(reconnected.stdout).toMatch(/the last screen\n$/)
   })
 
+  // ADR-0063
+  it('a tab taken back after a Koloft restart puts the newest instructions where the hooks of the agent still running there read them, under the tab that started it, with what that agent was started with left as it was; an agent started with no such files, as a tab with a text of its own is, gets none; nothing is left beside the scripts either way', () => {
+    const hooksOf = (b: Box): string => path.join(b.home, '.koloft', 'hook-sessions')
+    const there = (b: Box): Record<string, string> =>
+      Object.fromEntries(
+        fs
+          .readdirSync(hooksOf(b))
+          .map((name) => [name, fs.readFileSync(path.join(hooksOf(b), name), 'utf8')])
+      )
+    const leftBesideTheScripts = (b: Box): string[] =>
+      fs
+        .readdirSync(b.tabs)
+        .filter((n) => n.endsWith(LAUNCHED_WITH_SUFFIX) || n.endsWith(STANDING_SUFFIX))
+    const takenBackWith = (b: Box, text: string): void => {
+      startedByOld(b)
+      writeTabPackage(b.tabs, spec({ tabId: 'NEW', standing: { text, resumes: 'sess1' } }))
+      expect(b.runTab('NEW', 'attach').status).toBe(0)
+    }
+    const before = standingFiles({ text: 'the old text' })
+    const now = standingFiles({ text: 'the new text' })
+
+    const told = box(spec({ tabId: 'OLD', standing: { text: 'the old text' } }))
+    expect(told.run().status).toBe(0)
+    expect(there(told)).toEqual({
+      [`OLD${LAUNCHED_WITH_SUFFIX}`]: before[LAUNCHED_WITH_SUFFIX],
+      [`OLD${STANDING_SUFFIX}`]: before[STANDING_SUFFIX]
+    })
+    takenBackWith(told, 'the new text')
+    expect(there(told)).toEqual({
+      [`OLD${LAUNCHED_WITH_SUFFIX}`]: before[LAUNCHED_WITH_SUFFIX],
+      [`OLD${STANDING_SUFFIX}`]: now[STANDING_SUFFIX]
+    })
+    expect(leftBesideTheScripts(told)).toEqual([])
+
+    const ownText = box(spec({ tabId: 'OLD' }))
+    fs.mkdirSync(hooksOf(ownText), { recursive: true })
+    expect(ownText.run().status).toBe(0)
+    takenBackWith(ownText, 'the new text')
+    expect(there(ownText)).toEqual({})
+    expect(leftBesideTheScripts(ownText)).toEqual([])
+  })
+
   const liveThere = (b: Box, ...names: string[]): void =>
     fs.writeFileSync(path.join(b.logs, SESSIONS_THERE), names.map((n) => `${n}\n`).join(''))
   const agentRenames = (b: Box, to: string): void => {
@@ -1982,7 +2068,7 @@ ${meanwhile}
     expect(b.tmux().slice(-7)).toEqual(['-L', 'koloft', '-u', 'attach', '-d', '-t', 'k-sess1'])
   })
 
-  it("clears the tab's leftover hook reports and tmux name before starting, since tab ids are reused across Koloft runs and a close ends the session that name file names, but not on a reconnect", () => {
+  it("clears the tab's leftover hook reports, the level its status line last showed and its tmux name before starting, since tab ids are reused across Koloft runs and a close ends the session that name file names, but not on a reconnect", () => {
     const b = box(spec())
     const hooks = path.join(b.home, '.koloft', 'hook-sessions')
     fs.mkdirSync(hooks, { recursive: true })
@@ -1990,15 +2076,16 @@ ${meanwhile}
     const stale = [
       path.join(hooks, 'T.json'),
       path.join(hooks, 'T.status.jsonl'),
+      path.join(hooks, 'T.level'),
       path.join(b.home, '.koloft', 'tabs', 'T.tmux')
     ]
     for (const f of stale) fs.writeFileSync(f, '{"event":"end"}\n')
     expect(b.run().status).toBe(0)
-    expect(stale.map((f) => fs.existsSync(f))).toEqual([false, false, false])
+    expect(stale.filter((f) => fs.existsSync(f))).toEqual([])
 
     for (const f of stale) fs.writeFileSync(f, '{"event":"start"}\n')
     b.run('attach')
-    expect(stale.map((f) => fs.existsSync(f))).toEqual([true, true, true])
+    expect(stale.filter((f) => !fs.existsSync(f))).toEqual([])
   })
 
   // CC§10

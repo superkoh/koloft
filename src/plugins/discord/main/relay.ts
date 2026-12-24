@@ -98,6 +98,7 @@ export interface RelayDeps {
   handOver: Pick<HandOver, 'hand' | 'delivering'>
   turnOver(tabId: string): boolean
   ownerTookOver(tabId: string): void
+  ownerSpoke(tabId: string): void
   attachmentsDir: string
 }
 
@@ -241,6 +242,7 @@ export class DiscordRelay {
       },
       handed: (tab) => {
         if (startsATurn) this.d.ownerTookOver(tab)
+        if (answer === 'message') this.d.ownerSpoke(tab)
       }
     }
   }

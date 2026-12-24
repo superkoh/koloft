@@ -34,9 +34,10 @@ import {
   type ReleaseNotes,
   type UpdateCheckResult,
   type WorkspaceRows,
-  type BackendId
+  type BackendId,
+  type QuitQuestion
 } from '@shared/types'
-import type { LaunchNotice, ModelSetting, SettingToOpen } from '@shared/pickAgain'
+import type { ModelSetting, Notice } from '@shared/pickAgain'
 import { BUTLER_PANE } from './components/settings/settingsNav'
 import { basename } from '@shared/preview'
 import { resolveOnHost } from '@shared/remoteKey'
@@ -163,7 +164,7 @@ interface AppState {
   claimedWorkspaces: WorkspaceRows[]
   toast: string | null
   toastReveal: string | null
-  notice: LaunchNotice | null
+  notice: Notice | null
   pickAgain: ModelSetting | null
   sessionDefaultsOf: { wsPath: string; backend?: BackendId } | null
   workbenchOpen: Record<string, boolean>
@@ -199,6 +200,7 @@ interface AppState {
     }
   } | null
   fullClose: (FullCloseTarget & { left: string[] | null }) | null
+  quitAsked: (QuitQuestion & { beforeQuitting?: () => void }) | null
   unsavedPrompt: {
     files: string[]
     lost?: number
@@ -256,9 +258,9 @@ interface AppState {
   setWorkspaceRows: (rows: WorkspaceRows[]) => void
   showToast: (msg: string, reveal?: string) => void
   dismissToast: () => void
-  showNotice: (notice: LaunchNotice) => void
+  showNotice: (notice: Notice) => void
   dismissNotice: () => void
-  openModelSetting: (opens: SettingToOpen) => void
+  openModelSetting: (opens: NonNullable<Notice['opens']>) => void
   pickedAgain: () => void
   setSessionDefaultsOf: (of: AppState['sessionDefaultsOf']) => void
   setResumeDialog: (d: ResumeDialogState | null) => void
@@ -266,6 +268,7 @@ interface AppState {
   setCloseConfirm: (c: AppState['closeConfirm']) => void
   setFullClose: (c: AppState['fullClose']) => void
   setUnsavedPrompt: (p: AppState['unsavedPrompt']) => void
+  setQuitAsked: (question: AppState['quitAsked']) => void
   setOrphanConfirm: (rowId: string | null) => void
 
   ensureWorkbench: (tabId: string) => Promise<void>
@@ -830,6 +833,7 @@ export const useStore = create<AppState>((set, get) => ({
   fullClose: null,
   machine: null,
   unsavedPrompt: null,
+  quitAsked: null,
   orphanConfirm: null,
 
   addTab: (t) => {
@@ -1310,6 +1314,7 @@ export const useStore = create<AppState>((set, get) => ({
   dismissNotice: () => set({ notice: null }),
   openModelSetting: (opens) => {
     set({ notice: null })
+    if (opens.at === 'login-items') return window.api.app.openLoginItems()
     if (opens.at === 'accounts') return get().openSettingsPane('accounts')
     if (opens.at === 'workspace')
       return set({ sessionDefaultsOf: { wsPath: opens.workspace, backend: opens.backend } })
@@ -1324,6 +1329,7 @@ export const useStore = create<AppState>((set, get) => ({
   setCloseConfirm: (closeConfirm) => set({ closeConfirm }),
   setFullClose: (fullClose) => set({ fullClose }),
   setUnsavedPrompt: (unsavedPrompt) => set({ unsavedPrompt }),
+  setQuitAsked: (quitAsked) => set({ quitAsked }),
   setOrphanConfirm: (orphanConfirm) => set({ orphanConfirm }),
 
   ensureWorkbench: (tabId) => {

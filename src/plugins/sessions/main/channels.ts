@@ -34,6 +34,7 @@ export interface Backends {
 export interface ChannelDeps {
   backends: Backends
   noteActivity(tabId: string): void
+  listedAndNotClosing(sessionId: string): Promise<void>
   installed(): Promise<BackendAvailability[]>
   installTool(backend: BackendId): { tabId: string; cwd: string } | null
   list(): SessionInfo[]
@@ -132,10 +133,9 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     const both = ids(tabId, itemId)
     return both ? deps.stopBackground(...both) : NO_COMMAND_NAMED
   })
-  ipc.handle(CHANNELS.resumePlan, (id: unknown): Promise<ResumePlan> => {
-    if (typeof id !== 'string' || !id) {
-      return Promise.resolve({ action: 'unavailable', reason: 'not-found' })
-    }
+  ipc.handle(CHANNELS.resumePlan, async (id: unknown): Promise<ResumePlan> => {
+    if (typeof id !== 'string' || !id) return { action: 'unavailable', reason: 'not-found' }
+    await deps.listedAndNotClosing(id)
     return backends.resumePlan(id)
   })
   ipc.handle(CHANNELS.resume, async (req: SessionResumeRequest) => {

@@ -30,7 +30,9 @@ import { runWithATimeLimit } from '../../helpers/childWithATimeLimit'
 import { mocks } from '../../helpers/cliRuntimeStandIn'
 
 const overSsh = vi.hoisted(() => ({
-  send: vi.fn(async (..._args: unknown[]): Promise<void> => undefined)
+  send: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
+  linkUp: true,
+  OutOfReach: class extends Error {}
 }))
 
 vi.mock('../../../../src/main/cliRuntime', async () => ({
@@ -60,7 +62,11 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
       )?.title
     )
   },
-  agyConversations: async () => machine.rows as SummaryRow[],
+  AgyMachineOutOfReach: overSsh.OutOfReach,
+  agyConversations: async () => {
+    if (!overSsh.linkUp) throw new overSsh.OutOfReach()
+    return machine.rows as SummaryRow[]
+  },
   agySend: (...args: unknown[]) => overSsh.send(...args),
   agyBackgroundTasks: async () => {
     throw new Error('agy API not found')
@@ -105,6 +111,7 @@ import {
   launch,
   boundTab,
   FLASH_HIGH_AS_AGY_REPORTS_IT,
+  callsAroundTheFlashPriceRise,
   namedWithNoVersion,
   writesBeforeTheResume,
   storedMember,
@@ -2052,6 +2059,25 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     await vi.waitFor(() => expect(costThere()).toBe(''))
   })
 
+  // AGY§21
+  it("a remote Gemini 3.8 Flash session's cost, like a local one's, adds the old price for an answer made before midnight of 2027-01-01 on this Mac's clock to the new price for one made from it on", async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const { lastSecondBefore, atMidnight, oldUsd, newUsd } = callsAroundTheFlashPriceRise()
+    appendConversation(path.join(home, 'mirror-gemini'), A, [
+      { type: 'USER_INPUT', content: ownerTyped('fix the docs') },
+      lastSecondBefore,
+      atMidnight
+    ])
+    mirrored(id, [
+      { conversation_id: A, agent_state: 'working', model: FLASH_HIGH_AS_AGY_REPORTS_IT },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
+    ])
+    await vi.waitFor(() => expect(events('usage')).toHaveLength(1))
+    const [{ usage }] = events('usage') as Extract<SessionEvent, { type: 'usage' }>[]
+    expect(usage.costUsd).toBeCloseTo(oldUsd + newUsd, 10)
+  })
+
   // AGY§12 AGY§22
   it('a remote Stop with terminationReason ERROR marks the stop failed and tags any pre-error reply as cutShort failed so it is never nudged', async () => {
     const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
@@ -3040,6 +3066,39 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       })
     ])
     expect(sessions.rows(repo)).toEqual([])
+  })
+
+  it('opening a remote conversation by its id before the background sync has reached the machine asks the machine itself and finds it; a machine out of reach is said to be so', async () => {
+    machine.connected = false
+    machine.rows = [
+      {
+        conversation_id: B,
+        title: 'Remote work',
+        preview: '',
+        workspace_uris: JSON.stringify(['file:///home/me/proj']),
+        last_modified_time: '2026-10-16 08:00:00+00:00',
+        step_count: 2,
+        born: 1_700_000_000_000
+      }
+    ]
+    const probes = {
+      dirExists: async () => true,
+      halfMade: async () => false,
+      occupantOf: () => null,
+      ...gitProbes(localGitOut)
+    }
+    const backend = agyBackend(
+      sessions,
+      probes,
+      () => probes,
+      () => false
+    )
+    const plan = () => backend.resumePlan(agySessionKey(B, 'devbox'))
+    onTestFinished(() => void (overSsh.linkUp = true))
+    overSsh.linkUp = false
+    expect(await plan()).toEqual({ action: 'unavailable', reason: 'unreachable' })
+    overSsh.linkUp = true
+    expect(await plan()).toEqual({ action: 'direct', cwd: REMOTE_WS })
   })
 
   it("with no agy on this Mac, the machine's conversations are still listed under its remote workspace, and this Mac's own are not", async () => {
