@@ -2505,7 +2505,9 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     layer per folder from `cwd` up to the repository's root that has a `.codex`, then `user`,
     then `system`. Each has its raw `config`. A project layer the home does not trust is
     there too, with a `disabledReason` and no part in `config` or `origins`. `dotCodexFolder`
-    keeps the path as asked, a symlink not resolved.
+    keeps the path as asked, a symlink not resolved. With `CODEX_HOME` at
+    `~/.koloft/codex-home` and `cwd` at the user's home, or in a folder of a repository rooted
+    there, `~/.codex` is a project layer.
   - Trust on the repository's root turns on every layer in it and in its git worktrees; trust
     on a worktree's root, every layer in that worktree; trust on a folder inside, only that
     folder's. A running server saw a trust table and a project file written after its start on

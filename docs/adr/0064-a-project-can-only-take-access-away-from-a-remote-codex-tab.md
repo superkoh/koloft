@@ -14,7 +14,9 @@ supported Codex. A value no flag takes cannot be compared: the account's is pass
 the project's is such a value, the strictest one when the account's is. When only the
 project sets the key, the flag is left out and Codex reads the project's file. An account
 limited by `default_permissions`, which no flag takes, counts as `workspace-write` next to a
-project's sandbox. A permission
+project's sandbox. An account that cannot be read counts as `workspace-write` and
+`on-request`, never as one that sets nothing. The machine user's own `~/.codex` is no
+project, though Codex lists it as one in their home folder. A permission
 the person picks in Koloft beats both. A tab on this Mac still follows Codex's own rule.
 **Rejected**: Codex's own rule, the project always wins — trusting a folder, which Koloft
 also does by itself for a new worktree (ADR-0026), would then lift a read-only account to

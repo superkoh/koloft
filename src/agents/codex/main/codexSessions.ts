@@ -75,6 +75,7 @@ import { assertSafeNames, writeTabPassFile } from '../../../main/remote/launch'
 import { problemOf, sshLinkBroke, type BytesResult } from '../../../main/remote/ssh'
 import type { Machine } from '../../../main/host/machine'
 import {
+  AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS,
   CODEX_ASKS_AND_WAITS,
   commandsKeepKoloftsVariables,
   developerInstructions,
@@ -1163,7 +1164,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     await there
       .sh(
         CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
-        [(await this.availability()).version ?? ''],
+        [(await this.availability()).version ?? '', cwd],
         {
           timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
         }
@@ -1721,7 +1722,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       const launchFlags = permissionFlags(
         noPermissionPickedThere
           ? permissionsWithNonePicked(
-              accountConfig ?? {},
+              accountConfig ?? AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS,
               projectSettings(layers, trustedOnMachine),
               trustedThere
             )
