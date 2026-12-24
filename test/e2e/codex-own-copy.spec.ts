@@ -5,7 +5,7 @@ import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installCodex, seedSettings, type E2EEnv } from './helpers/env'
 import { codexCalls, startCodex } from './helpers/codex'
 import { EXT, openSettings } from './helpers/extensions'
-import { processAlive, waitBooted } from './helpers/p1'
+import { processAlive, snap, waitBooted } from './helpers/p1'
 import { TESTED_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 
 const NEWER_THAN_ANY_TESTED = '999.0.0'
@@ -71,7 +71,10 @@ test("with a Codex of the person's own that is newer than tested, the first tab 
       .poll(() => codexOnThisMac(page), { timeout: 30_000 })
       .toMatchObject({ version: TESTED_CODEX_VERSION, isKoloftsCopy: true })
     const second = await startCodex(page, env)
-    expect(path.relative(fs.realpathSync(env.userData), second.program)).toMatch(/^codex-cli\//)
+    const theVersionsOwnFolder = path.join(env.userData, 'codex-cli', TESTED_CODEX_VERSION)
+    expect(fs.realpathSync(path.dirname(second.program))).toBe(
+      fs.realpathSync(path.join(theVersionsOwnFolder, 'packages/standalone/current/bin'))
+    )
     expect(processAlive(first.pid)).toBe(true)
     expect(codexCalls(env)).toHaveLength(2)
     expect(await notices()).toHaveLength(1)
@@ -79,11 +82,12 @@ test("with a Codex of the person's own that is newer than tested, the first tab 
 
     await openSettings(page)
     await page.locator(EXT.nav, { hasText: 'Sessions' }).click()
-    await expect(
-      page.locator('.set-main .set-row', {
-        has: page.getByRole('switch', { name: 'Enable Codex', exact: true })
-      })
-    ).toContainText(`${TESTED_CODEX_VERSION} · Koloft’s own copy`)
+    const codexRow = page.locator('.set-main .set-row', {
+      has: page.getByRole('switch', { name: 'Enable Codex', exact: true })
+    })
+    await expect(codexRow).toContainText(`${TESTED_CODEX_VERSION} · Koloft’s own copy`)
+    await codexRow.scrollIntoViewIfNeeded()
+    await snap(page, 'codex-own-copy-settings-row')
   } finally {
     await quitAndClose(app)
   }

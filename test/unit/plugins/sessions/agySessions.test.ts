@@ -36,7 +36,8 @@ const overSsh = vi.hoisted(() => ({
   OutOfReach: class extends Error {}
 }))
 
-vi.mock('../../../../src/main/cliRuntime', async () => ({
+vi.mock('../../../../src/main/cliRuntime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../src/main/cliRuntime')>()),
   resolveCliRuntime: (await import('../../helpers/cliRuntimeStandIn')).mocks.runtime
 }))
 

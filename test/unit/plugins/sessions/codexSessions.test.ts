@@ -116,13 +116,10 @@ vi.mock('../../../../src/agents/codex/main/codexTrust', async (importOriginal) =
   ...(await importOriginal<typeof import('../../../../src/agents/codex/main/codexTrust')>()),
   trustCodexFolder: vi.fn()
 }))
-vi.mock('../../../../src/agents/codex/main/codexRuntime', () => ({
-  codexOwnCopy: () => ({
-    minVersion: '0.0.0',
-    find: mocks.runtime,
-    runsAnotherThanWanted: () => false
-  })
-}))
+vi.mock('../../../../src/agents/codex/main/codexRuntime', async () => {
+  const { cliThatNeedsNoUpdate } = await import('../../helpers/cliRuntimeStandIn')
+  return { codexOwnCopy: () => cliThatNeedsNoUpdate(mocks.runtime) }
+})
 vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../../../src/agents/codex/main/codexTransport')>()
@@ -377,7 +374,7 @@ beforeEach(() => {
     builtInStatusLine: vi.fn(() => true),
     browserEndpoint: vi.fn(() => ''),
     openShimRoot: path.join(directory, 'codex-open'),
-    ownCodexFolder: path.join(directory, 'codex-cli'),
+    userData: path.join(directory, 'userData'),
     playwrightBin: path.join(directory, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',

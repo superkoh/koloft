@@ -19,19 +19,9 @@ vi.mock('electron', async () => {
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
 
-vi.mock('../../src/main/cliRuntime', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/main/cliRuntime')>()),
-  standInOf: () => 'a stand-in CLI turns the download off',
-  resolveCliRuntime: async (spec: {
-    command: string
-    environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
-  }) => ({
-    binary: `/fixture/${spec.command}`,
-    env: spec.environment({ HOME: process.env.HOME, PATH: '/usr/bin:/bin' }),
-    version: '999.0.0',
-    verified: true
-  })
-}))
+vi.mock('../../src/main/cliRuntime', async (importOriginal) =>
+  (await import('./helpers/cliRuntimeStandIn')).everyCliIsAStandIn(await importOriginal())
+)
 
 vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/agents/codex/main/codexTransport')>()

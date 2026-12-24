@@ -135,8 +135,11 @@ describe('a session tab’s listening ports', () => {
     const scan = [
       'P 100 /Users/me/.local/bin/agy --gemini_dir=/x --csrf_token=t',
       'P 200 /usr/bin/python3 -m http.server 8000',
+      'P 300 /Users/me/Library/Application Support/Koloft/codex-cli/9.5.3/packages/standalone/current/bin/codex app-server --listen x',
       'p100',
       'n127.0.0.1:58781',
+      'p300',
+      'n127.0.0.1:58782',
       'p200',
       'n*:8000',
       'n[::]:8000',

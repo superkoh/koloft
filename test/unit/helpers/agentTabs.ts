@@ -525,7 +525,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     builtInStatusLine: () => c.builtInStatusLine ?? true,
     browserEndpoint: () => c.browserEndpoint ?? '',
     openShimRoot: path.join(world.home, 'codex-open'),
-    ownCodexFolder: path.join(world.userData, 'codex-cli'),
+    userData: world.userData,
     playwrightBin: path.join(world.home, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
+import { spawn } from 'child_process'
 import { app } from 'electron'
 
 vi.mock('electron', async () => {
@@ -71,7 +72,11 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
 
 import { MIN_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
-import { DOWNLOAD_AGAIN_AFTER_MS } from '../../src/agents/kit/main/ownCopy'
+import {
+  A_COPY_NOBODY_USED_IS_KEPT_FOR_MS,
+  DOWNLOAD_AGAIN_AFTER_MS,
+  WAITS_FOR_AN_UPDATE_AT_MOST_MS
+} from '../../src/agents/kit/main/ownCopy'
 import { forgetAgentsInLoginShell } from '../../src/main/loginShell'
 import {
   codexSessionsIn,
@@ -88,7 +93,7 @@ const TESTED = '9.5.3'
 const NEWER = '9.6.0'
 const TOO_OLD = '0.0.1'
 const NOT_TESTED_WITH = /newer than the version Koloft was tested with/
-const A_DOWNLOAD_BEHIND_A_TAB_HAS_STARTED_WITHIN_MS = 1000
+const A_FAILED_LOOK_IS_KEPT_FOR_MS = 60_000
 const LONGER_THAN_ONE_LOGIN_SHELL_ANSWERS_FOR_MS = 31_000
 
 const ENV_THE_TESTS_SET = [
@@ -102,6 +107,7 @@ const ENV_THE_TESTS_SET = [
 let world: World
 let sessions: CodexSessions
 let tabs: TabStarted[]
+let behindTheTabs: Promise<void>[]
 let said: string[]
 let ranOnTheMachine: string[]
 let logged: ReturnType<typeof vi.spyOn>
@@ -110,8 +116,9 @@ let envBefore: Record<string, string | undefined>
 const inHome = (name: string): string => path.join(world.home, name)
 const personsCodex = (): string => inHome('persons-bin/codex')
 const koloftsFolder = (): string => path.join(world.userData, 'codex-cli')
+const folderOf = (version: string): string => path.join(koloftsFolder(), version)
 const copyOf = (version: string): string =>
-  path.join(koloftsFolder(), 'packages/standalone/releases', `${version}-test-mac`, 'bin/codex')
+  path.join(folderOf(version), 'packages/standalone/current/bin/codex')
 
 const codexThatSays = (version: string): string =>
   `#!/bin/sh\n[ "$1" = --version ] && echo "codex-cli ${version}"\n`
@@ -124,23 +131,51 @@ function writeProgram(file: string, text: string): void {
 const thePersonHas = (version: string): void => writeProgram(personsCodex(), codexThatSays(version))
 
 function koloftHas(version: string, text = codexThatSays(version)): void {
-  writeProgram(copyOf(version), text)
-  const current = path.join(koloftsFolder(), 'packages/standalone/current')
-  fs.rmSync(current, { force: true })
-  fs.symlinkSync(path.join(copyOf(version), '../..'), current)
+  const standalone = path.join(folderOf(version), 'packages/standalone')
+  const release = path.join(standalone, 'releases', `${version}-test-mac`)
+  writeProgram(path.join(release, 'bin/codex'), text)
+  fs.symlinkSync(release, path.join(standalone, 'current'))
 }
 
-const installs = (): string[] =>
-  fs.existsSync(inHome('installs'))
-    ? fs.readFileSync(inHome('installs'), 'utf8').trim().split('\n')
-    : []
+function nobodyUsedTheCopyFor(version: string, ms: number): void {
+  const at = new Date(Date.now() - ms)
+  fs.utimesSync(folderOf(version), at, at)
+}
+
+const linesOf = (name: string): string[] =>
+  fs.existsSync(inHome(name)) ? fs.readFileSync(inHome(name), 'utf8').trim().split('\n') : []
+
+const installs = (): string[] => linesOf('installs')
 
 const theDownload = {
   holds: (): void => fs.writeFileSync(inHome('installer-holds'), ''),
-  goesOn: (): void => fs.rmSync(inHome('installer-holds')),
+  goesOn: (): void => fs.rmSync(inHome('installer-holds'), { force: true }),
   does: (line: string): void => fs.writeFileSync(inHome('installer-first'), line),
   works: (): void => fs.rmSync(inHome('installer-first'), { force: true })
 }
+
+const THE_COPY_IT_LEAVES_DOES_NOT_RUN = `
+bin="$CODEX_HOME/packages/standalone/current/bin"
+mkdir -p "$bin"
+printf '#!/bin/sh\\nexit 1\\n' > "$bin/codex"
+chmod 755 "$bin/codex"
+exit 0`
+
+const theProfileNow = (line: string): void => {
+  fs.appendFileSync(inHome('.zshrc'), `${line}\n`)
+  later(LONGER_THAN_ONE_LOGIN_SHELL_ANSWERS_FOR_MS)
+}
+
+function noteWhatRunsBehindTheTabs(): void {
+  const behind = sessions['updateBehindThisTab'].bind(sessions)
+  sessions['updateBehindThisTab'] = () => {
+    const ended = behind()
+    behindTheTabs.push(ended)
+    return ended
+  }
+}
+
+const whatRunsBehindTheTabsEnded = (): Promise<unknown> => Promise.all(behindTheTabs)
 
 function writeInstaller(): void {
   writeProgram(
@@ -151,6 +186,7 @@ while [ -f "${inHome('installer-holds')}" ]; do /bin/sleep 0.02; done
 [ ! -f "${inHome('installer-first')}" ] || . "${inHome('installer-first')}"
 version=$(cat "${inHome('tested')}")
 release="$CODEX_HOME/packages/standalone/releases/$version-test-mac"
+rm -rf "$CODEX_HOME/packages/standalone/releases"
 mkdir -p "$release/bin"
 printf '#!/bin/sh\\n[ "$1" = --version ] && echo "codex-cli %s"\\n' "$version" > "$release/bin/codex"
 chmod 755 "$release/bin/codex"
@@ -219,7 +255,7 @@ beforeEach(() => {
   delete process.env.KOLOFT_CODEX_CMD
   fs.writeFileSync(
     inHome('.zshrc'),
-    `export PATH="${path.dirname(personsCodex())}:/usr/bin:/bin"\nexport FROM_THE_PROFILE=first\n`
+    `export PATH="${path.dirname(personsCodex())}:${inHome('other-bin')}:/usr/bin:/bin"\nexport FROM_THE_PROFILE=first\n`
   )
   forgetAgentsInLoginShell()
   logged = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -230,10 +266,14 @@ beforeEach(() => {
     run: () => ({ code: 0 }),
     error: (message) => said.push(message)
   })
+  behindTheTabs = []
+  noteWhatRunsBehindTheTabs()
 })
 
 afterEach(async () => {
   await sessions.stopAll()
+  theDownload.goesOn()
+  await whatRunsBehindTheTabsEnded()
   vi.useRealTimers()
   logged.mockRestore()
   for (const [name, value] of Object.entries(envBefore))
@@ -254,12 +294,12 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
       thePersonHas(theirs)
       theDownload.holds()
       expect(await aTabThatStartsRuns('first')).toBe(personsCodex())
-      await vi.waitFor(() => expect(installs()).toEqual([`codex into ${koloftsFolder()}`]))
+      await vi.waitFor(() => expect(installs()).toEqual([`codex into ${folderOf(TESTED)}`]))
       expect(said.filter((line) => NOT_TESTED_WITH.test(line))).toHaveLength(notices)
 
       theDownload.goesOn()
       await theCopyArrives()
-      expect(await aTabThatStartsRuns('second')).toBe(fs.realpathSync(copyOf(TESTED)))
+      expect(await aTabThatStartsRuns('second')).toBe(copyOf(TESTED))
       expect(said).toHaveLength(notices)
       expect(sessions.hasTab('first')).toBe(true)
       expect(fs.readFileSync(personsCodex(), 'utf8')).toBe(codexThatSays(theirs))
@@ -325,7 +365,37 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
     expect(await aTabThatStartsRuns('first')).toBe(copyOf(OLDER))
     theDownload.goesOn()
     await theCopyArrives()
-    expect(await aTabThatStartsRuns('second')).toBe(fs.realpathSync(copyOf(TESTED)))
+    expect(await aTabThatStartsRuns('second')).toBe(copyOf(TESTED))
+  })
+
+  it('a copy newer than the tested version, as another running Koloft can put there, is never run and is left in place: a tab runs the newest copy that is not newer', async () => {
+    koloftHas(TOO_OLD)
+    koloftHas(OLDER)
+    koloftHas(NEWER)
+    expect(await aTabThatStartsRuns('first')).toBe(copyOf(OLDER))
+    await theCopyArrives()
+    expect(await aTabThatStartsRuns('second')).toBe(copyOf(TESTED))
+    expect(fs.existsSync(copyOf(NEWER))).toBe(true)
+    expect(said).toEqual([])
+  })
+
+  it('once a new version arrived, a version nobody used for seven days is removed, unless a process still holds it open; one used since, one a tab was just started on and the tested one stay', async () => {
+    const DAY_MS = 24 * 60 * 60_000
+    expect(A_COPY_NOBODY_USED_IS_KEPT_FOR_MS).toBe(7 * DAY_MS)
+    const [HELD_OPEN, USED_SINCE, UNUSED] = ['9.1.0', '9.2.0', '9.9.0']
+    for (const version of [HELD_OPEN, USED_SINCE, OLDER, UNUSED]) koloftHas(version)
+    for (const version of [HELD_OPEN, OLDER, UNUSED]) nobodyUsedTheCopyFor(version, 7.1 * DAY_MS)
+    nobodyUsedTheCopyFor(USED_SINCE, 6.9 * DAY_MS)
+    const holder = spawn('/usr/bin/tail', ['-f', copyOf(HELD_OPEN)], { stdio: 'ignore' })
+    try {
+      expect(await aTabThatStartsRuns('tab')).toBe(copyOf(OLDER))
+      await theCopyArrives()
+      await vi.waitFor(() => expect(fs.existsSync(folderOf(UNUSED))).toBe(false), 15_000)
+      for (const version of [HELD_OPEN, USED_SINCE, OLDER, TESTED])
+        expect(fs.existsSync(copyOf(version)), version).toBe(true)
+    } finally {
+      holder.kill()
+    }
   })
 
   it("runs the person's Codex when Koloft's copy does not run", async () => {
@@ -344,8 +414,11 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
     expect(installs()).toHaveLength(1)
   })
 
-  async function aTabWhoseCopyArrivesInTheMiddleOfItsStart(meanwhile: () => void): Promise<void> {
-    thePersonHas(OLDER)
+  async function aTabWhoseCopyArrivesInTheMiddleOfItsStart(
+    meanwhile: () => void,
+    have = () => thePersonHas(OLDER)
+  ): Promise<void> {
+    have()
     let goOn!: () => void
     box.startsWaitFor = new Promise((resolve) => (goOn = resolve))
     theDownload.holds()
@@ -364,10 +437,18 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
     expect(programOf('mid-start')).toBe(personsCodex())
   })
 
+  it("a tab in the middle of its start on Koloft's older copy when the tested version arrives still finds that older one in place, and runs it", async () => {
+    await aTabWhoseCopyArrivesInTheMiddleOfItsStart(
+      () => {},
+      () => koloftHas(OLDER)
+    )
+    expect(programOf('mid-start')).toBe(copyOf(OLDER))
+    expect(fs.existsSync(copyOf(OLDER))).toBe(true)
+  })
+
   it('a tab in the middle of its start when the copy arrives keeps the environment it began with, though the shell profile changed meanwhile', async () => {
     await aTabWhoseCopyArrivesInTheMiddleOfItsStart(() => {
-      fs.appendFileSync(inHome('.zshrc'), 'export FROM_THE_PROFILE=second\n')
-      later(LONGER_THAN_ONE_LOGIN_SHELL_ANSWERS_FOR_MS)
+      theProfileNow('export FROM_THE_PROFILE=second')
     })
     expect(serverOf(0).env?.FROM_THE_PROFILE).toBe('first')
   })
@@ -401,8 +482,38 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
     expect(tabs).toEqual([])
     theDownload.goesOn()
     await starting
-    expect(programOf('tab')).toBe(fs.realpathSync(copyOf(TESTED)))
+    expect(programOf('tab')).toBe(copyOf(TESTED))
     expect(said).toHaveLength(1)
+  })
+
+  it("only a Koloft copy older than the oldest Koloft supports, and no Codex of the person's: the tab waits for the tested version and starts on it, and is never told Codex is not installed", async () => {
+    koloftHas(TOO_OLD)
+    expect(await aTabThatStartsRuns('tab')).toBe(copyOf(TESTED))
+    expect(said).toEqual([
+      expect.stringMatching(new RegExp(`${TOO_OLD} is older than.*Downloading ${TESTED}`))
+    ])
+    expect(installs()).toHaveLength(1)
+  })
+
+  it('a tab waits five minutes at most for that download, then is refused with what Koloft needs; the download goes on, and a later tab runs what it brought', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.now() })
+    expect(WAITS_FOR_AN_UPDATE_AT_MOST_MS).toBe(5 * 60_000)
+    thePersonHas(TOO_OLD)
+    theDownload.holds()
+    let refused: unknown
+    const starting = start('first').catch((error: unknown) => (refused = error))
+    await vi.waitFor(() => expect(installs()).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(WAITS_FOR_AN_UPDATE_AT_MOST_MS - 60_000)
+    expect(refused).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(60_000)
+    await starting
+    expect(String(refused)).toContain(`and this Mac has ${TOO_OLD}`)
+
+    theDownload.goesOn()
+    await vi.waitFor(() => expect(fs.existsSync(copyOf(TESTED))).toBe(true))
+    await vi.advanceTimersByTimeAsync(A_FAILED_LOOK_IS_KEPT_FOR_MS)
+    expect(await aTabThatStartsRuns('later')).toBe(copyOf(TESTED))
+    expect(installs()).toHaveLength(1)
   })
 
   it("a Koloft copy older than the oldest Koloft supports, as an app update can leave behind, holds no tab up: it starts at once on the person's Codex", async () => {
@@ -415,21 +526,32 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
     await theCopyArrives()
   })
 
-  it('a too old Codex whose download fails starts nothing and says which version Koloft needs and which this Mac has; the download is tried again only ten minutes later', async () => {
+  it('a too old Codex: the first look of the app run downloads, and when that fails says which version Koloft needs and which this Mac has; only a tab start, ten minutes later, tries again and says it again', async () => {
     thePersonHas(TOO_OLD)
     theDownload.does('echo "could not resolve host"; exit 1')
+    const downloading = expect.stringContaining(`Downloading ${TESTED}`)
     const needs = `Koloft needs Codex CLI ${MIN_CODEX_VERSION} or newer, and this Mac has ${TOO_OLD}`
-    await expect(start('first')).rejects.toThrow(needs)
-    expect(said.at(-1)).toContain(needs)
+    const refused = expect.stringContaining(needs)
+    expect(await sessions.availability()).toMatchObject({ available: false, reason: refused })
+    expect(said).toEqual([downloading, refused])
+    await expect(start('at once')).rejects.toThrow(needs)
+
     later(DOWNLOAD_AGAIN_AFTER_MS / 2)
-    await expect(start('second')).rejects.toThrow(needs)
+    await expect(start('too soon')).rejects.toThrow(needs)
+    later(DOWNLOAD_AGAIN_AFTER_MS / 2 + 1000)
+    expect(await sessions.availability()).toMatchObject({ available: false, reason: refused })
     expect(installs()).toHaveLength(1)
+    expect(said).toHaveLength(2)
+
+    await expect(start('ten minutes later')).rejects.toThrow(needs)
+    expect(installs()).toHaveLength(2)
+    expect(said).toEqual([downloading, refused, downloading, refused])
     expect(tabs).toEqual([])
 
     theDownload.works()
-    later(DOWNLOAD_AGAIN_AFTER_MS / 2 + 1000)
-    expect(await aTabThatStartsRuns('third')).toBe(fs.realpathSync(copyOf(TESTED)))
-    expect(installs()).toHaveLength(2)
+    later(DOWNLOAD_AGAIN_AFTER_MS + 1000)
+    expect(await aTabThatStartsRuns('once it works')).toBe(copyOf(TESTED))
+    expect(installs()).toHaveLength(3)
   })
 
   it.each([
@@ -448,9 +570,7 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
       await theLogSays(logs)
       later(DOWNLOAD_AGAIN_AFTER_MS / 2)
       expect(await aTabThatStartsRuns('second')).toBe(personsCodex())
-      await new Promise((resolve) =>
-        setTimeout(resolve, A_DOWNLOAD_BEHIND_A_TAB_HAS_STARTED_WITHIN_MS)
-      )
+      await whatRunsBehindTheTabsEnded()
       expect(installs()).toHaveLength(1)
       expect(said).toEqual([expect.stringMatching(NOT_TESTED_WITH)])
 
@@ -458,7 +578,7 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
       later(DOWNLOAD_AGAIN_AFTER_MS / 2 + 1000)
       expect(await aTabThatStartsRuns('third')).toBe(personsCodex())
       await theCopyArrives()
-      expect(await aTabThatStartsRuns('fourth')).toBe(fs.realpathSync(copyOf(TESTED)))
+      expect(await aTabThatStartsRuns('fourth')).toBe(copyOf(TESTED))
       expect(installs()).toHaveLength(2)
     }
   )
@@ -471,6 +591,80 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
     expect(await aTabThatStartsRuns('second')).toBe(personsCodex())
     expect(installs()).toEqual([])
   })
+
+  it('a look behind a tab that fails, as when the shell profile broke, leaves Codex available and its environment as it was', async () => {
+    thePersonHas(OLDER)
+    await sessions.availability()
+    theProfileNow(`export FROM_THE_PROFILE=second\necho looked >> "${inHome('looks')}"\nexit 42`)
+    await start('first')
+    await whatRunsBehindTheTabsEnded()
+    expect(linesOf('looks')).toHaveLength(1)
+    expect(await sessions.availability()).toMatchObject({ available: true, version: OLDER })
+    expect(await aTabThatStartsRuns('second')).toBe(personsCodex())
+    expect(serverOf(1).env?.FROM_THE_PROFILE).toBe('first')
+    expect(said).toEqual([])
+  })
+
+  it('a look behind a tab that finds only a Codex older than the oldest Koloft supports switches nothing: tabs go on with the one they had', async () => {
+    thePersonHas(OLDER)
+    await sessions.availability()
+    writeProgram(
+      inHome('old-bin/codex'),
+      `#!/bin/sh\necho looked >> "${inHome('looks')}"\necho "codex-cli ${TOO_OLD}"\n`
+    )
+    theProfileNow(`export PATH="${inHome('old-bin')}:$PATH"`)
+    theDownload.does(THE_COPY_IT_LEAVES_DOES_NOT_RUN)
+    await start('first')
+    await whatRunsBehindTheTabsEnded()
+    expect(linesOf('looks')).toHaveLength(2)
+    expect(await sessions.availability()).toMatchObject({ available: true, version: OLDER })
+    expect(await aTabThatStartsRuns('second')).toBe(personsCodex())
+    expect(said).toEqual([])
+  })
+
+  const aLinkTo = (version: string): void => {
+    const cellar = inHome(`cellar/${version}/codex`)
+    writeProgram(cellar, codexThatSays(version))
+    fs.mkdirSync(path.dirname(personsCodex()), { recursive: true })
+    fs.rmSync(personsCodex(), { force: true })
+    fs.symlinkSync(cellar, personsCodex())
+  }
+
+  it.each([
+    { how: 'its file written over, as npm does', has: thePersonHas },
+    { how: 'its link pointed at a new file, as Homebrew does', has: aLinkTo }
+  ])(
+    'the person upgrades their Codex while Koloft is open, $how: the next tab is told it is newer than tested, and an SSH machine gets the new version, never the one before',
+    async ({ has }) => {
+      theDownload.does('exit 1')
+      has(OLDER)
+      await start('before')
+      expect(said).toEqual([])
+      has(NEWER)
+      await start('remote', ON_THE_MACHINE)
+      expect(said).toEqual([expect.stringContaining(`Codex ${NEWER} is newer than the version`)])
+      const told = [...ranOnTheMachine, filesUnder(world.userData + '/remote')].join('\n')
+      expect(told).toContain(NEWER)
+      expect(told).not.toContain(OLDER)
+      expect(await sessions.availability()).toMatchObject({ version: NEWER })
+    }
+  )
+
+  it.each([
+    { when: 'right after', ms: 0 },
+    { when: 'a while after', ms: LONGER_THAN_ONE_LOGIN_SHELL_ANSWERS_FOR_MS }
+  ])(
+    'the person moves their Codex to another folder of their PATH while Koloft is open: a tab started $when the one before runs it from there',
+    async ({ ms }) => {
+      theDownload.does('exit 1')
+      thePersonHas(OLDER)
+      await start('before')
+      fs.rmSync(personsCodex())
+      writeProgram(inHome('other-bin/codex'), codexThatSays(NEWER))
+      later(ms)
+      expect(await aTabThatStartsRuns('after')).toBe(inHome('other-bin/codex'))
+    }
+  )
 
   it('with no Codex at all, the app says it is not installed and downloads nothing by itself', async () => {
     await expect(start('tab')).rejects.toThrow(`Install Codex CLI ${MIN_CODEX_VERSION} or newer`)
@@ -499,8 +693,8 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
     const [{ command, env }] = box.officialInstalls
     expect(command).toMatch(/^curl .*https:\/\/chatgpt\.com\/codex\/install\.sh \|/)
     expect(command).toContain(`CODEX_RELEASE=${TESTED} `)
-    expect(env.CODEX_HOME).toBe(koloftsFolder())
-    expect(path.relative(koloftsFolder(), env.CODEX_INSTALL_DIR!)).not.toMatch(/^\.\./)
+    expect(env.CODEX_HOME).toBe(folderOf(TESTED))
+    expect(path.relative(folderOf(TESTED), env.CODEX_INSTALL_DIR!)).not.toMatch(/^\.\./)
     const folders = env.PATH!.split(':')
     expect(folders).toContain(env.CODEX_INSTALL_DIR)
     expect(folders).not.toContain(path.dirname(personsCodex()))
@@ -521,13 +715,13 @@ describe('when the version Koloft was tested with changes while the app runs', (
       thePersonHas(OLDER)
       await start('zeroth')
       await theCopyArrives()
-      expect(await aTabThatStartsRuns('open')).toBe(fs.realpathSync(copyOf(TESTED)))
+      expect(await aTabThatStartsRuns('open')).toBe(copyOf(TESTED))
       const before = installs().length
 
       koloftIsTestedWith(NEXT)
-      expect(await aTabThatStartsRuns('next')).toBe(fs.realpathSync(copyOf(TESTED)))
+      expect(await aTabThatStartsRuns('next')).toBe(copyOf(TESTED))
       await theCopyArrives()
-      expect(await aTabThatStartsRuns('after')).toBe(fs.realpathSync(copyOf(NEXT)))
+      expect(await aTabThatStartsRuns('after')).toBe(copyOf(NEXT))
       expect(installs()).toHaveLength(before + 1)
       expect(sessions.hasTab('open')).toBe(true)
       expect(fs.existsSync(copyOf(TESTED))).toBe(true)
