@@ -8,8 +8,8 @@ import type {
   ProjectSettingsQuestions
 } from '@core/projectSettings'
 import type { InstructionAsks } from './instructionAsks'
-import { asksAboutProjectSettings, type InstructionAskView } from '../shared/instructionAsks'
-import type { ProjectSettingsAsk } from '../shared/projectSettingsAsk'
+import { asksAboutProjectSettings } from '../shared/instructionAsks'
+import type { ProjectSettingsAskView } from '../shared/projectSettingsAsk'
 
 export interface ProjectSettingsAsksDeps {
   asks: Pick<InstructionAsks, 'views' | 'askAboutAProject' | 'endAnsweredElsewhere'>
@@ -26,7 +26,6 @@ const hashOf = ({ kind, from, text }: ProjectSetting): string =>
 
 // ADR-0068
 export class ProjectSettingsAsks implements ProjectSettingsQuestions {
-  private projectOfAsk = new Map<string, string>()
   private askedFromTheMenu = new Map<string, (agreed: boolean) => void>()
 
   constructor(private d: ProjectSettingsAsksDeps) {}
@@ -47,23 +46,22 @@ export class ProjectSettingsAsks implements ProjectSettingsQuestions {
       if (JSON.stringify(ask.settings) === shown) return
       this.d.asks.endAnsweredElsewhere(ask.id)
     }
-    const id = this.d.asks.askAboutAProject(
-      { ...question, settings, tabId, agent, project: name, usesThem: false },
+    this.d.asks.askAboutAProject(
+      { ...question, settings, tabId, agent, project: name, projectKey: key, usesThem: false },
       (agreed) => this.answered(workspace, agent, settings, agreed)
     )
-    this.projectOfAsk.set(id, key)
   }
 
-  async ofWorkspace(workspace: string): Promise<InstructionAskView[]> {
+  async ofWorkspace(workspace: string): Promise<ProjectSettingsAskView[]> {
     const brought = await this.d.broughtBy(workspace)
+    const { key: projectKey, name: project } = this.d.projectOf(workspace)
     this.askedFromTheMenu.clear()
     return brought.map(({ agent, question }) => {
       const id = randomUUID()
       const { settings } = question
       this.askedFromTheMenu.set(id, (agreed) => this.answered(workspace, agent, settings, agreed))
       const usesThem = this.agreedTo(workspace, agent, settings) === 'yes'
-      const project = this.d.projectOf(workspace).name
-      return { ...question, id, tabId: '', agent, project, usesThem }
+      return { ...question, id, tabId: '', agent, project, projectKey, usesThem }
     })
   }
 
@@ -73,7 +71,8 @@ export class ProjectSettingsAsks implements ProjectSettingsQuestions {
   }
 
   hasAnswersFor(workspace: string): boolean {
-    return this.d.projectOf(workspace).key in this.d.saved()
+    const saved = this.d.saved()
+    return Object.keys(saved).length > 0 && this.d.projectOf(workspace).key in saved
   }
 
   private answersOf(project: string, agent: BackendId): Record<string, boolean | undefined> {
@@ -91,23 +90,20 @@ export class ProjectSettingsAsks implements ProjectSettingsQuestions {
     const given = Object.fromEntries(settings.map((setting) => [hashOf(setting), agreed]))
     const kept = { ...all[key]?.[agent], ...given }
     this.d.save({ ...all, [key]: { ...all[key], [agent]: kept } })
-    const open = this.d.asks.views()
-    for (const [id, project] of this.projectOfAsk) {
-      const ask = open.find((a) => a.id === id)
-      if (!ask) this.projectOfAsk.delete(id)
-      else if (
-        project === key &&
-        asksAboutProjectSettings(ask) &&
+    for (const ask of this.open())
+      if (
+        ask.projectKey === key &&
         ask.agent === agent &&
         this.agreedTo(workspace, agent, ask.settings) !== 'not answered'
       )
-        this.d.asks.endAnsweredElsewhere(id)
-    }
+        this.d.asks.endAnsweredElsewhere(ask.id)
   }
 
-  private asksOn(tabId: string): (ProjectSettingsAsk & { id: string })[] {
-    return this.d.asks
-      .views()
-      .flatMap((ask) => (asksAboutProjectSettings(ask) && ask.tabId === tabId ? [ask] : []))
+  asksOn(tabId: string): ProjectSettingsAskView[] {
+    return this.open().filter((ask) => ask.tabId === tabId)
+  }
+
+  private open(): ProjectSettingsAskView[] {
+    return this.d.asks.views().flatMap((ask) => (asksAboutProjectSettings(ask) ? [ask] : []))
   }
 }

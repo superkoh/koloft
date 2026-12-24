@@ -95,14 +95,13 @@ export class InstructionAsks {
   }
 
   // ADR-0068
-  askAboutAProject(ask: ProjectSettingsAsk, answered: (agreed: boolean) => void): string {
+  askAboutAProject(ask: ProjectSettingsAsk, answered: (agreed: boolean) => void): void {
     const id = this.open(ask, (given) => {
       if (given.how === 'not-changed') return answered(false)
       if (given.how !== 'agreed') return
       answered(true)
       this.tell(id, { how: 'changed', at: given.at })
     })
-    return id
   }
 
   endAnsweredElsewhere(id: string): void {
@@ -128,10 +127,6 @@ export class InstructionAsks {
 
   asking(tabId: string): boolean {
     return [...this.pending.values()].some((p) => p.ask.tabId === tabId)
-  }
-
-  asksAboutAProject(tabId: string): boolean {
-    return this.views().some((ask) => ask.tabId === tabId && asksAboutProjectSettings(ask))
   }
 
   answer(id: string, agreed: boolean, at: AnsweredAt = 'computer'): void {

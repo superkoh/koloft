@@ -55,11 +55,11 @@ export {
 } from './shared/instructionAsks'
 export {
   bringsSettings,
-  CHANGE_IT_LATER,
   projectSettingsTitle,
   settingsByKind,
   START_WITHOUT_THEM,
   USE_THEM,
+  goesByYourOwnFromItsNextStart,
   usesThemFromItsNextStart,
   type ProjectSettingsAsk
 } from './shared/projectSettingsAsk'

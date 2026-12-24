@@ -1040,6 +1040,12 @@ export const useStore = create<AppState>((set, get) => ({
       restarting.add(res.id)
       setTimeout(() => restarting.delete(res.id), RESTART_COOLDOWN_MS)
     }
+    const noLongerRuns = (): void =>
+      set((s) => ({
+        tabs: s.tabs.map((x) =>
+          x.id === oldId ? { ...x, alive: false, respawning: undefined } : x
+        )
+      }))
     const relaunch = (launch: CreateTabOptions): void => {
       restarting.add(oldId)
       if (!tab.ended) {
@@ -1052,12 +1058,16 @@ export const useStore = create<AppState>((set, get) => ({
       void window.api.terminal
         .create(launch)
         .then((res) => {
+          if (!res.ok) noLongerRuns()
           if (!res.ok && res.code === 'model') return get().showNotice(res.notice)
           if (!res.ok) return get().showToast(RELAUNCH_REFUSED_NOTICE)
           if (!get().tabs.some((x) => x.id === oldId)) return window.api.terminal.kill(res.id)
           swapTo(res, { sessionId: undefined })
         })
-        .catch((e) => get().showToast(ipcErrorText(e)))
+        .catch((e) => {
+          noLongerRuns()
+          get().showToast(ipcErrorText(e))
+        })
         .finally(() => restarting.delete(oldId))
     }
     const begin = async (resumeId: string, cwd: string, live: boolean): Promise<void> => {
@@ -1102,11 +1112,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (!get().tabs.some((x) => x.id === oldId)) return
         lastSessionId.set(oldId, resumeId)
         if (why) get().showToast(why)
-        set((s) => ({
-          tabs: s.tabs.map((x) =>
-            x.id === oldId ? { ...x, alive: false, respawning: undefined } : x
-          )
-        }))
+        noLongerRuns()
       }
       const firstPrompt = tab.ended?.unexpected === true ? CARRY_ON : undefined
       void window.api.sessions

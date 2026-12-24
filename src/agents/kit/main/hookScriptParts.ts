@@ -9,6 +9,7 @@ import {
 import { HANDED_OVER_TASK_COMES_FIRST } from '../../../main/hookFiles'
 import {
   LAUNCHED_WITH_SUFFIX,
+  TOLD_TO_NONE_YET,
   STANDING_SUFFIX,
   TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER
 } from '../../../main/standingInstructions'
@@ -132,7 +133,7 @@ changed_standing_instructions() {
     IFS= read -r was < "$told_note"
   else
     { IFS= read -r was; IFS= read -r resumed; } < "$tab_files${LAUNCHED_WITH_SUFFIX}"
-    [ "$resumed" = "$1" ] && was=""
+    [ "$resumed" = "$1" ] || [ "$resumed" = "${TOLD_TO_NONE_YET}" ] && was=""
   fi
   {
     IFS= read -r version

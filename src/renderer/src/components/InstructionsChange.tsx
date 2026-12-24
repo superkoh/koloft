@@ -16,7 +16,8 @@ import {
   settingsByKind,
   START_WITHOUT_THEM,
   USE_THEM,
-  type ProjectSettingsAsk
+  type ProjectSettingsAsk,
+  type ProjectSettingsAskView
 } from '@plugins/sessions/shared/projectSettingsAsk'
 import { IconClose } from '../icons'
 import { useStore } from '../store'
@@ -93,12 +94,12 @@ function InstructionsChangeDialog({
   )
 }
 
-export function ProjectSettingsDialog({
+function ProjectSettingsDialog({
   ask,
   shown,
   place,
   answer,
-  close = () => answer(false)
+  close
 }: {
   ask: ProjectSettingsAsk
   shown: boolean
@@ -199,13 +200,13 @@ export function WorkspaceProjectSettingsDialog({
   asks,
   onDone
 }: {
-  asks: InstructionAskView[]
+  asks: ProjectSettingsAskView[]
   onDone(): void
 }): JSX.Element | null {
   const showToast = useStore((s) => s.showToast)
   const [at, setAt] = useState(0)
   const ask = asks[at]
-  if (!ask || !asksAboutProjectSettings(ask)) return null
+  if (!ask) return null
   const next = (): void => (at + 1 < asks.length ? setAt(at + 1) : onDone())
   return (
     <ProjectSettingsDialog

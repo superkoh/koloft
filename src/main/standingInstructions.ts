@@ -57,6 +57,20 @@ export function writeStandingFiles(
     fs.writeFileSync(path.join(dir, tabId + suffix), content)
 }
 
+// ADR-0068
+export const TOLD_TO_NONE_YET = '*'
+
+// ADR-0063 ADR-0068
+export function renewBothStandingFiles(
+  dir: string,
+  tabId: string,
+  standing: StandingInstructions
+): void {
+  if (!fs.existsSync(path.join(dir, tabId + LAUNCHED_WITH_SUFFIX))) return
+  for (const [suffix, content] of Object.entries(standingFiles(standing)))
+    writeWholeBeforeVisible(path.join(dir, tabId + suffix), content)
+}
+
 // ADR-0062 ADR-0063
 export function renewStandingFile(dir: string, tabId: string, text: string): void {
   if (fs.existsSync(path.join(dir, tabId + LAUNCHED_WITH_SUFFIX)))

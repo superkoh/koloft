@@ -6,8 +6,11 @@ export interface ProjectSettingsAsk extends ProjectSettingsQuestion {
   tabId: string
   agent: BackendId
   project: string
+  projectKey: string
   usesThem: boolean
 }
+
+export type ProjectSettingsAskView = ProjectSettingsAsk & { id: string }
 
 export const USE_THEM = 'Use them'
 export const START_WITHOUT_THEM = 'Start without them'
@@ -31,6 +34,9 @@ export function settingsByKind(
 
 export const usesThemFromItsNextStart = (agent: BackendId): string =>
   `${BACKEND_LABEL[agent]} uses the project's settings from the next time this session starts.`
+
+export const goesByYourOwnFromItsNextStart = (agent: BackendId): string =>
+  `The project's settings stay off. ${BACKEND_LABEL[agent]} goes by your own from the next time this session starts.`
 
 export const sessionsStartedFromNowOn = (agent: BackendId, agreed: boolean): string =>
   `${BACKEND_LABEL[agent]} sessions started here from now on ${agreed ? 'use' : 'start without'} the project's settings.`

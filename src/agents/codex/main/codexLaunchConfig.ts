@@ -62,7 +62,7 @@ export const FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF = {
   omit_skill_descriptions: false
 }
 
-const stringList = (raw: unknown): string[] =>
+export const stringList = (raw: unknown): string[] =>
   (Array.isArray(raw) ? raw : []).filter((v): v is string => typeof v === 'string')
 
 const mergedList = (own: unknown, ours: string[]): string =>
@@ -179,7 +179,7 @@ export const hookOverrides = (hooks: KoloftHook[]): string[] =>
         .join(',')}]`
   )
 
-const STRICTEST_FIRST: {
+export const STRICTEST_FIRST: {
   approval_policy: Permissions['approval'][]
   sandbox_mode: Permissions['sandbox'][]
   approvals_reviewer: string[]
@@ -277,11 +277,12 @@ export function permissionsWithNonePicked(
   project: ProjectSettings,
   trustedThere: boolean
 ): Partial<Permissions> {
+  const profile = nonEmptyString(account.default_permissions)
   const accountSandbox =
     account.sandbox_mode ??
-    (account.default_permissions && project.trustedOrNot.sandbox_mode
-      ? 'workspace-write'
-      : undefined)
+    (profile &&
+      (SANDBOX_OF_A_BUILT_IN_PROFILE[profile] ??
+        (project.trustedOrNot.sandbox_mode ? 'workspace-write' : undefined)))
   const sandbox =
     settled('sandbox_mode', accountSandbox, project) ??
     (trustedThere ? 'workspace-write' : undefined)
@@ -307,7 +308,8 @@ export function limitsWithoutTheProject(
       ? {
           ...account,
           approval_policy: approval_policy ?? (trustedOrNot.approval_policy && 'on-request'),
-          sandbox_mode: sandbox_mode ?? (trustedOrNot.sandbox_mode && 'workspace-write')
+          sandbox_mode:
+            sandbox_mode ?? (!profile && trustedOrNot.sandbox_mode ? 'workspace-write' : undefined)
         }
       : account,
     { ...project, trusted: {}, ...(!trusted && { trustedOrNot: {} }) },

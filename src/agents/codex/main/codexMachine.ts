@@ -352,13 +352,25 @@ const standingLines = (tabId: string, standing: StandingInstructions): string =>
     .join('')}`
 
 // ADR-0063 ADR-0039
-const renewTheStandingFileOfTheTabThatStartedTheServer = (standing: StandingInstructions): string =>
-  `h="${REMOTE_HOOK_DIR}/$(cat "$S.started-by" 2>/dev/null)"; [ -f "$h${LAUNCHED_WITH_SUFFIX}" ] && printf '%s' ${shq(standingFiles(standing)[STANDING_SUFFIX])} > "$h${STANDING_SUFFIX}.$$" && mv -f "$h${STANDING_SUFFIX}.$$" "$h${STANDING_SUFFIX}"\n`
+const renewStandingFilesOfTheTabThatStartedTheServer = (
+  standing: StandingInstructions,
+  suffixes: string[]
+): string =>
+  `h="${REMOTE_HOOK_DIR}/$(cat "$S.started-by" 2>/dev/null)"\nif [ -f "$h${LAUNCHED_WITH_SUFFIX}" ]; then\n${suffixes
+    .map(
+      (suffix) =>
+        `printf '%s' ${shq(standingFiles(standing)[suffix])} > "$h${suffix}.$$" && mv -f "$h${suffix}.$$" "$h${suffix}"\n`
+    )
+    .join('')}fi\n`
 
 // ADR-0063
-export function renewStandingScript(instance: string, serverKey: string, text: string): string {
+export function renewStandingScript(
+  instance: string,
+  serverKey: string,
+  standing: StandingInstructions
+): string {
   assertSafeNames(instance, serverKey)
-  return `S="${serversDir(instance)}/${serverKey}"\n${renewTheStandingFileOfTheTabThatStartedTheServer({ text })}exit 0`
+  return `S="${serversDir(instance)}/${serverKey}"\n${renewStandingFilesOfTheTabThatStartedTheServer(standing, [LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX])}`
 }
 
 // ADR-0039 CODEX§16 CODEX§17
@@ -389,7 +401,7 @@ ${sourceTabPass(s.tabId)}
 S="${serversDir(s.instance)}/${s.serverKey}"
 stop_here_if_its_server_runs() {
 [ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null || return 0
-${s.standing ? renewTheStandingFileOfTheTabThatStartedTheServer(s.standing) : ''}[ "$2" = ${START_AGAIN} ] && exit ${THE_SERVER_STILL_RUNS_EXIT}
+${s.standing ? renewStandingFilesOfTheTabThatStartedTheServer(s.standing, [STANDING_SUFFIX]) : ''}[ "$2" = ${START_AGAIN} ] && exit ${THE_SERVER_STILL_RUNS_EXIT}
 exit 0
 }
 stop_here_if_its_server_runs "$@"
@@ -872,13 +884,11 @@ export class MachineCodexUpstream implements CodexUpstream {
     await this.signIn()
     // CODEX§21
     const threadId = this.o.threadOnScreen()
+    const resume = { threadId, config: { features: FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF } }
     const resumed = threadId
       ? await this.ownRequest(
           'thread/resume',
-          await this.o.beforeAThreadOpens('thread/resume', {
-            threadId,
-            config: { features: FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF }
-          }),
+          this.onANewServer ? await this.o.beforeAThreadOpens('thread/resume', resume) : resume,
           this.onANewServer ? A_NEW_SERVER_OPENS_A_LONG_THREAD_WITHIN_MS : undefined
         )
       : undefined

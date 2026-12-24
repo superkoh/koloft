@@ -131,7 +131,7 @@ import {
 } from './components/InstructionsChange'
 import { startAgainWithTheAnswer } from './projectSettings'
 import { noSettingsToAskAbout } from '@plugins/sessions/shared/projectSettingsAsk'
-import type { InstructionAskView } from '@plugins/sessions/shared/instructionAsks'
+import type { ProjectSettingsAskView } from '@plugins/sessions/shared/projectSettingsAsk'
 import { fillsOf, fillsOfOnOrOff, OpenCentrePage, PartsAt, useShowsGlobalNote } from './pluginUi'
 import {
   PALETTE_HAND_OFF,
@@ -329,7 +329,7 @@ export default function App(): JSX.Element {
   const asksWhatIsNext = useStore((s) => s.settings.sessionsAskWhatIsNext)
   const overTerminalOf = useOverTerminal()
   const instructionAsks = useStore((s) => s.instructionAsks)
-  const [projectSettingsAsks, setProjectSettingsAsks] = useState<InstructionAskView[]>([])
+  const [projectSettingsAsks, setProjectSettingsAsks] = useState<ProjectSettingsAskView[]>([])
   const openProjectSettings = async (wsPath: string): Promise<void> => {
     const { showToast } = useStore.getState()
     try {

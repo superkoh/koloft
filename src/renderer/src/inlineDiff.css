@@ -78,5 +78,5 @@
 }
 .project-settings pre > span {
   display: block;
-  color: var(--fg-muted);
+  color: var(--fg-faint);
 }

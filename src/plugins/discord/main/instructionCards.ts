@@ -10,6 +10,7 @@ import {
   settingsByKind,
   START_WITHOUT_THEM,
   USE_THEM,
+  goesByYourOwnFromItsNextStart,
   usesThemFromItsNextStart,
   nothingChangesUntilYouAgree,
   changeSummary,
@@ -48,7 +49,10 @@ const LENGTH_LEFT_FOR_THE_LIST = TEXT_DISPLAY_LIMIT - 1000
 
 function footerOfAProject(ask: ProjectSettingsAsk, end: InstructionAskEnd): string {
   if (end.how === 'changed') return `✅ ${usesThemFromItsNextStart(ask.agent)}`
-  if (end.how === 'not-changed') return PROJECT_LEFT_OUT
+  if (end.how === 'not-changed')
+    return ask.startsAgainAfterANoToo
+      ? `⏹ ${goesByYourOwnFromItsNextStart(ask.agent)}`
+      : PROJECT_LEFT_OUT
   return footerWhenEnded(end)
 }
 

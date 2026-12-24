@@ -441,6 +441,7 @@ import {
 } from './toolInstall'
 import { forgetAnOuterKoloftsShell } from './openShimScript'
 import { renewStandingFile, standingText } from './standingInstructions'
+import { promptParts } from './launchPrompt'
 
 type SessionsStarted = PluginsStarted['sessions']
 type SessionVerbDeps = PluginStartDeps['sessions']['session']
@@ -2804,10 +2805,11 @@ async function standingTextOf(tabId: string): Promise<string | undefined> {
   const backend = sessionBackends.ownerOfTab(tabId)?.id
   if (!workspace || !backend) return undefined
   const quiet = sessionBackends.isToldToEndQuietly(sessionOfTab(tabId)?.sessionId)
-  return standingText(agentToolsOn() && koloftPrompt(backend, quiet), [
-    ...(await instructionsOf(workspace)),
-    ...sessionBackends.toldBesidesTheWorkspace(tabId)
-  ])
+  const standing = standingText(
+    agentToolsOn() && koloftPrompt(backend, quiet),
+    await instructionsOf(workspace)
+  )
+  return promptParts(...sessionBackends.toldBesidesTheWorkspace(tabId), standing).join('\n\n')
 }
 
 async function renewWhatItsHooksTellIt(tabId: string): Promise<void> {
@@ -4010,7 +4012,7 @@ app.whenReady().then(() => {
     killTab: (tabId) => void killTabPty(tabId),
     stillWorking: (tabId) => runtime.stillWorking(tabId),
     parkedWork: (tabId) => {
-      if (instructionAsks?.asksAboutAProject(tabId)) return [THE_OWNERS_ANSWER_ON_ITS_SETTINGS]
+      if (projectSettingsAsks.asksOn(tabId).length) return [THE_OWNERS_ANSWER_ON_ITS_SETTINGS]
       const parked = runtime.parkedWork(tabId)
       if (!parked.length) return []
       const sessionId = sessionOfTab(tabId)?.sessionId

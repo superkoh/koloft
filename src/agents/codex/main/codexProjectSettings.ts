@@ -1,7 +1,12 @@
 import path from 'path'
 import { nonEmptyString, record } from '@core/unknownValue'
 import type { ProjectSetting } from '@core/projectSettings'
-import { withItsProfileAsTheSandbox } from './codexLaunchConfig'
+import {
+  AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS,
+  STRICTEST_FIRST,
+  stringList,
+  withItsProfileAsTheSandbox
+} from './codexLaunchConfig'
 import type { Permissions } from '../shared/permissions'
 import { CodexRefused } from './codexTransport'
 
@@ -69,7 +74,10 @@ const RULE_WORDS = /\s+|#[^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[A-Za-z_
 const RULE_NAMES = ['pattern', 'decision', 'justification', 'match', 'not_match']
 const DECISIONS_THAT_ONLY_LIMIT = ['forbidden', 'prompt']
 
+const HOLDS_A_TRIPLE_QUOTED_TEXT = /"""|'''/
+
 function wordsOfRules(text: string): string[] | undefined {
+  if (HOLDS_A_TRIPLE_QUOTED_TEXT.test(text)) return undefined
   const words: string[] = []
   RULE_WORDS.lastIndex = 0
   while (RULE_WORDS.lastIndex < text.length) {
@@ -81,7 +89,7 @@ function wordsOfRules(text: string): string[] | undefined {
 }
 
 // CODEX§11
-export function onlyLimits(rules: string): boolean {
+function onlyLimits(rules: string): boolean {
   const words = wordsOfRules(rules)
   if (!words) return false
   for (let at = 0; at < words.length;) {
@@ -117,7 +125,7 @@ function tomlValue(value: unknown): string {
 }
 
 const CHARACTERS_THAT_HIDE_TEXT = /[\p{Cf}\p{Zl}\p{Zp}]|(?![\n\t])\p{Cc}/gu
-const withNothingHidden = (text: string): string =>
+export const withNothingHidden = (text: string): string =>
   text.replace(
     CHARACTERS_THAT_HIDE_TEXT,
     (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`
@@ -173,19 +181,22 @@ const SETTINGS_THAT_LET_CODEX_DO_NOTHING_MORE = new Set([
 // ADR-0065
 const SETTLED_BY_KOLOFT = new Set(['approvals_reviewer'])
 
-const LIMITS_STRICTEST_FIRST: Record<string, { order: unknown[]; whenUnset: string }> = {
-  approval_policy: { order: ['untrusted', 'on-request', 'never'], whenUnset: 'on-request' },
-  sandbox_mode: {
-    order: ['read-only', 'workspace-write', 'danger-full-access'],
-    whenUnset: 'workspace-write'
-  }
+const LIMITS_STRICTEST_FIRST = {
+  approval_policy: ['untrusted', ...STRICTEST_FIRST.approval_policy],
+  sandbox_mode: STRICTEST_FIRST.sandbox_mode
 }
+const isALimit = (key: string): key is keyof typeof LIMITS_STRICTEST_FIRST =>
+  key in LIMITS_STRICTEST_FIRST
 
-function allowsMoreThan(account: Record<string, unknown>, key: string, value: unknown): boolean {
-  const { order, whenUnset } = LIMITS_STRICTEST_FIRST[key]
-  const mine = order.indexOf(account[key] ?? whenUnset)
+function allowsMoreThan(
+  account: Record<string, unknown>,
+  key: keyof typeof LIMITS_STRICTEST_FIRST,
+  value: unknown
+): boolean {
+  const order: unknown[] = LIMITS_STRICTEST_FIRST[key]
+  const mine = withItsProfileAsTheSandbox(account)[key]
   const theirs = order.indexOf(value)
-  return theirs < 0 || theirs > mine
+  return theirs < 0 || theirs > order.indexOf(mine ?? AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS[key])
 }
 
 // ADR-0047
@@ -202,7 +213,7 @@ function settingsOfALayer(
     ([key]) => !SETTINGS_THAT_LET_CODEX_DO_NOTHING_MORE.has(key) && !SETTLED_BY_KOLOFT.has(key)
   )
   return asked.flatMap(([key, value]): Omit<ProjectSetting, 'from'>[] => {
-    if (key in LIMITS_STRICTEST_FIRST) {
+    if (isALimit(key)) {
       const { default_permissions: profile } = config
       const text =
         config[key] === value ? tomlLine(key, value) : tomlLine('default_permissions', profile)
@@ -282,26 +293,37 @@ export const couldNotReadTheProject = (why: string): string =>
 export const couldNotReadItsAgentsMd = (why: string): string =>
   `Koloft could not read this project's AGENTS.md, so Codex works without it. ${why}`
 
+export const couldNotTellThatItIsHeldBack = (why: string): string =>
+  `Koloft could not tell this session that its project's settings are off. ${why}`
+
 export const couldNotSetTheLimits = (why: string): string =>
   `This Codex conversation may still have the limits its project asked for, not your own. Type /permissions in it to set them. ${why}`
-
-// CODEX§11 ADR-0068
-export const heldOverride = (folders: string[]): string =>
-  `projects={${folders.map((dir) => `${JSON.stringify(dir)}={trust_level="${UNTRUSTED}"}`).join(',')}}`
 
 // CODEX§11 ADR-0068
 export const heldInARequest = (folders: string[]): Record<string, unknown> =>
   Object.fromEntries(folders.map((dir) => [dir, { trust_level: UNTRUSTED }]))
 
+// CODEX§11 ADR-0068
+export const heldOverride = (folders: string[]): string =>
+  `projects=${tomlValue(heldInARequest(folders))}`
+
+const NAMES_WRITABLE_FOLDERS = 'sandbox_workspace_write.writable_roots='
+
+// CODEX§26
+export const writableFoldersNamedIn = (configOverrides: readonly string[]): string[] =>
+  configOverrides
+    .filter((line) => line.startsWith(NAMES_WRITABLE_FOLDERS))
+    .flatMap((line) => stringList(JSON.parse(line.slice(NAMES_WRITABLE_FOLDERS.length))))
+
 const NAMES_A_SERVER = /^mcp_servers\.([\w-]+)\./
 
 // CODEX§11 ADR-0068
 export function serversThatOnlyTheProjectStarts(
-  configOverrides: string[],
-  withoutTheProject: Record<string, unknown> | undefined
+  configOverrides: readonly string[],
+  withoutTheProject: Record<string, unknown>
 ): Record<string, unknown> {
   const names = configOverrides.flatMap((line) => NAMES_A_SERVER.exec(line)?.[1] ?? [])
-  const stay = record(withoutTheProject?.mcp_servers)
+  const stay = record(withoutTheProject.mcp_servers)
   return Object.fromEntries(
     names.filter((name) => !stay[name]).map((name) => [name, { command: 'true', enabled: false }])
   )
@@ -314,16 +336,17 @@ const SANDBOX_POLICY = {
 } as const
 
 // CODEX§11
-export function sandboxPolicyOf(
+function sandboxPolicyOf(
   mode: keyof typeof SANDBOX_POLICY,
-  config: Record<string, unknown>
+  config: Record<string, unknown>,
+  foldersKoloftAdds: string[]
 ): Record<string, unknown> {
   const type = SANDBOX_POLICY[mode]
   if (type !== 'workspaceWrite') return { type }
   const own = record(config.sandbox_workspace_write)
   return {
     type,
-    writableRoots: Array.isArray(own.writable_roots) ? own.writable_roots : [],
+    writableRoots: [...new Set([...stringList(own.writable_roots), ...foldersKoloftAdds])],
     networkAccess: true,
     excludeTmpdirEnvVar: own.exclude_tmpdir_env_var === true,
     excludeSlashTmp: own.exclude_slash_tmp === true
@@ -349,7 +372,8 @@ export function limitsTheProjectGave(
   { approvalPolicy, sandbox }: LimitsOfAThread,
   asked: Record<string, unknown>,
   now: Partial<Permissions>,
-  config: Record<string, unknown>
+  config: Record<string, unknown>,
+  foldersKoloftAdds: string[]
 ): Record<string, unknown> | undefined {
   const approval = now.approval ?? 'on-request'
   const mode = now.sandbox ?? 'workspace-write'
@@ -362,7 +386,7 @@ export function limitsTheProjectGave(
   if (!gaveNever && !gaveFullAccess) return undefined
   return {
     ...(gaveNever && { approvalPolicy: approval }),
-    ...(gaveFullAccess && { sandboxPolicy: sandboxPolicyOf(mode, config) })
+    ...(gaveFullAccess && { sandboxPolicy: sandboxPolicyOf(mode, config, foldersKoloftAdds) })
   }
 }
 

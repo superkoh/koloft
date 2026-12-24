@@ -16,6 +16,7 @@ import type {
 } from '@shared/types'
 import { CHANNELS, type ForceCloseResult, type InstructionsSaveResult } from '../shared/ipc'
 import type { InstructionAskView } from '../shared/instructionAsks'
+import type { ProjectSettingsAskView } from '../shared/projectSettingsAsk'
 
 export interface SessionsBridge {
   sessions: {
@@ -67,7 +68,7 @@ export interface SessionsBridge {
     answer(id: string, agreed: boolean): Promise<void>
   }
   projectSettings: {
-    read(workspacePath: string): Promise<InstructionAskView[]>
+    read(workspacePath: string): Promise<ProjectSettingsAskView[]>
     answer(id: string, agreed: boolean): Promise<void>
   }
 }

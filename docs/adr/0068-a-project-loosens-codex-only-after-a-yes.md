@@ -23,8 +23,12 @@ Koloft cannot read the settings, it holds the folder back and says so.
 A held-back project loses its `AGENTS.md` with the rest, so Koloft reads it as Codex would and
 hands the text over with its own instructions, marked as the project's words, with no say over
 approvals. An `AGENTS.md` that is a link out of the project is left out: a clone must not put a
-private file into the prompt. When `/new`, `/fork` or `/resume` in an open tab is what holds the
-folder back, the hooks of ADR-0063 say it, as no launch text reaches a conversation there.
+private file into the prompt. The text goes in the request that opens each conversation, never
+in the server's launch text, so a tab held back halfway gets it too. Codex shows it at once in a
+new conversation, but in a forked or resumed one only after a compaction (CODEX§27), so there the
+hooks of ADR-0063 say it as well.
+A tab that started held back stays so until it starts again, also after a yes: its server still
+marks the folder untrusted.
 The account's limits are named in a held start, or a folder marked untrusted would ask about
 every command; in a folder Codex never trusted they are not, until the person answers.
 A tab with "Skip permission prompts" on is left alone: there is no limit to loosen.

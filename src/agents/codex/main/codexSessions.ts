@@ -3,8 +3,7 @@ import os from 'os'
 import path from 'path'
 import readline from 'readline'
 import { randomUUID } from 'crypto'
-import { execFile, spawn } from 'child_process'
-import { promisify } from 'util'
+import { spawn } from 'child_process'
 import {
   isPlaceholderSessionTitle,
   PLACEHOLDER_TITLES,
@@ -85,7 +84,9 @@ import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import { assertSafeNames, writeTabPassFile } from '../../../main/remote/launch'
 import { problemOf, sshLinkBroke, type BytesResult } from '../../../main/remote/ssh'
 import type { Machine } from '../../../main/host/machine'
-import { heldBackPartOf, readProjectDocs, theProjectIsHeldBack } from './codexProjectDocs'
+import { readProjectDocs, theProjectIsHeldBack, withTheProjectHeldBack } from './codexProjectDocs'
+import { REMOTE_HOOK_DIR } from '../../../main/remote/paths'
+import { THIS_MAC } from '../../../main/sessionWorktrees'
 import {
   AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS,
   CODEX_ASKS_AND_WAITS,
@@ -115,6 +116,8 @@ import {
   configWithoutTheProject,
   couldNotReadTheProject,
   couldNotSetTheLimits,
+  couldNotTellThatItIsHeldBack,
+  writableFoldersNamedIn,
   foldersToHold,
   heldInARequest,
   heldOverride,
@@ -221,8 +224,9 @@ import {
 } from '@agents/kit/main/storedSessions'
 import { promptParts, type LaunchIdentity } from '../../../main/launchPrompt'
 import {
-  renewStandingFile,
+  renewBothStandingFiles,
   standingFor,
+  TOLD_TO_NONE_YET,
   writeStandingFiles
 } from '../../../main/standingInstructions'
 import type { HistoryStore } from '../../../main/historyWatch'
@@ -515,8 +519,9 @@ interface CodexRun extends StoredRun {
   agentTools?: boolean
   serverOptions?: ServerOptions
   foldersHeldAtStart: string[]
-  heldBackByRequest?: string
+  heldBack?: string
   projectOfItsThread?: ProjectHere
+  lookedJustBeforeItsStart?: { cwd: string; at: number }
   thePersonLetsApprove: string
   startsWhatWaited?: boolean
 }
@@ -525,7 +530,7 @@ interface CodexTabFacts {
   kept: KeptServer
   serverOptions: ServerOptions
   foldersHeldAtStart?: string[]
-  heldBackByRequest?: string
+  heldBack?: string
   thePersonLetsApprove?: string
   approverPickedInThisTab?: string
   cwd: string
@@ -587,7 +592,13 @@ interface ProjectPlace {
   bypassing: boolean
 }
 
+interface TabSoFar {
+  trustedOnMachine?: string[]
+  heldAtStart?: string[]
+}
+
 interface ProjectHere extends ConfigRead {
+  workspace: string
   realCwd: string
   accountOnAMachine: Record<string, unknown>
   project: ProjectSettings
@@ -595,10 +606,25 @@ interface ProjectHere extends ConfigRead {
   settings: ProjectSetting[]
   agreed: AgreedTo
   neverTrusted: string[]
-  held?: { folders: string[]; newThreadsRunWith: Partial<Permissions>; told: string }
+  held?: { folders: string[]; newThreadsRunWith: Partial<Permissions> }
 }
 
 const A_LOOK_STAYS_FRESH_MS = 5000
+
+const limitsWhileHeld = (
+  { permission }: Pick<CodexRun, 'permission'>,
+  { newThreadsRunWith }: NonNullable<ProjectHere['held']>
+): Partial<Permissions> => (permission && PERMISSIONS[permission]) ?? newThreadsRunWith
+
+// CODEX§26
+function foldersKoloftLetsItWriteIn(
+  { machine, serverOptions }: CodexRun,
+  { layers }: ProjectHere
+): string[] {
+  if (!machine) return writableFoldersNamedIn(serverOptions?.configOverrides ?? [])
+  const home = machineUsersHome(layers)
+  return home ? [REMOTE_HOOK_DIR.replace('$HOME', home)] : []
+}
 
 const machineUsersHome = (configLayers: unknown): string | undefined => {
   const own = machineUsersOwnCodexFolder(
@@ -1119,9 +1145,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     try {
       transport = await this.transportOf(observer, () => run, {
         ...known.serverOptions,
-        beforeAThreadOpens: this.beforeAThreadOpens(() => run, undefined, [
-          ...(known.serverOptions.configOverrides ?? [])
-        ]),
+        beforeAThreadOpens: this.beforeAThreadOpens(() => run),
         outlivesKoloft: known.kept
       })
     } catch (error) {
@@ -1147,12 +1171,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       agentTools: known.agentTools,
       serverOptions: known.serverOptions,
       foldersHeldAtStart: known.foldersHeldAtStart ?? [],
-      heldBackByRequest: known.heldBackByRequest,
+      heldBack: known.heldBack,
       thePersonLetsApprove,
       releaseTools: tools.release
     }
     this.runs.set(tabId, run)
-    if (run.foldersHeldAtStart.length) void this.askAgainAboutTheProject(run)
+    if (run.heldBack || run.foldersHeldAtStart.length) void this.askAgainAboutTheProject(run)
     void this.bringBackTheScreen(run)
   }
 
@@ -1181,7 +1205,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       kept,
       serverOptions: run.serverOptions,
       foldersHeldAtStart: run.foldersHeldAtStart,
-      heldBackByRequest: run.heldBackByRequest,
+      heldBack: run.heldBack,
       thePersonLetsApprove: run.thePersonLetsApprove,
       approverPickedInThisTab: run.observer.approverPickedInThisTab,
       cwd: run.cwd,
@@ -1488,7 +1512,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private async projectHere(
     { cwd, workspace, home, bypassing }: ProjectPlace,
     version: string,
-    trustedOnMachine: string[] = []
+    { trustedOnMachine = [], heldAtStart = [] }: TabSoFar = {}
   ): Promise<ProjectHere> {
     const machine = parseRemoteKey(cwd)?.host
     const bareCwd = barePath(cwd)
@@ -1521,6 +1545,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .filter((dir) => !trustedNow.includes(dir))
     const here = {
       ...read,
+      workspace,
       realCwd,
       accountOnAMachine,
       project,
@@ -1530,13 +1555,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       neverTrusted
     }
     const cannotTell = !!unread && !!read.mayHoldSettings
-    if (bypassing || (agreed === 'yes' && !cannotTell)) return here
+    const folders = foldersToHold([bareCwd, realCwd], thePersonsHome)
+    const heldUntilItStartsAgain =
+      heldAtStart.length > 0 && folders.every((dir) => heldAtStart.includes(dir))
+    if (bypassing || (agreed === 'yes' && !cannotTell && !heldUntilItStartsAgain)) return here
     return {
       ...here,
       ...(layers !== undefined && { config: withoutTheProject }),
       held: {
-        told: await this.toldThatItIsHeldBack(machine, realCwd, withoutTheProject, project),
-        folders: foldersToHold([bareCwd, realCwd], thePersonsHome),
+        folders,
         newThreadsRunWith: limitsWithoutTheProject(account, project, {
           trusted: agreed !== 'not answered' || !neverTrusted.length,
           codexReadsTheAccount: !machine
@@ -1548,21 +1575,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   // ADR-0068
   private async toldThatItIsHeldBack(
     machine: string | undefined,
-    cwd: string,
-    withoutTheProject: Record<string, unknown>,
-    { trustedOrNot }: ProjectSettings
+    { realCwd, withoutTheProject, project }: ProjectHere
   ): Promise<string> {
-    const sh = (
-      script: string,
-      args: string[]
-    ): Promise<{ code: number | null; stdout: Buffer }> =>
-      machine
-        ? this.machine(machine).sh(script, args)
-        : promisify(execFile)('/bin/sh', ['-c', script, 'sh', ...args], {
-            encoding: 'buffer',
-            maxBuffer: Infinity
-          }).then(({ stdout }) => ({ code: 0, stdout }))
-    const files = await readProjectDocs(sh, cwd, withoutTheProject, trustedOrNot).catch((error) => {
+    const files = await readProjectDocs(
+      machine ? this.machine(machine) : THIS_MAC,
+      realCwd,
+      withoutTheProject,
+      project.trustedOrNot
+    ).catch((error) => {
       this.deps.error(couldNotReadItsAgentsMd(errorText(error)))
       return []
     })
@@ -1581,61 +1601,63 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // ADR-0068
-  private beforeAThreadOpens(
-    run: () => CodexRun | undefined,
-    atStart:
-      { place: ProjectPlace; at: number; here: ProjectHere; heldThere: string[] } | undefined,
-    overrides: string[]
-  ): BeforeAThreadOpens {
+  private beforeAThreadOpens(run: () => CodexRun | undefined): BeforeAThreadOpens {
     return async (method, params) => {
-      const now = run()
-      const tab = now ?? atStart?.place
-      if (!tab) return params
+      const tab = run()
+      if (!tab || tab.bypassing) return params
       const cwd = this.whereItOpens(tab.cwd, params)
-      const justLooked = atStart && Date.now() - atStart.at < A_LOOK_STAYS_FRESH_MS
-      const here =
-        justLooked && cwd === atStart.place.cwd
-          ? atStart.here
-          : await this.projectHere(
-              {
-                cwd,
-                workspace: cwd === tab.cwd ? tab.workspace : this.workspaceFor(cwd),
-                home: tab.home,
-                bypassing: tab.bypassing
-              },
-              this.binaryVersion!
-            )
-      const heldAlready = now ? now.foldersHeldAtStart : (atStart?.heldThere ?? [])
-      const newlyHeld = !!here.held && !here.held.folders.every((dir) => heldAlready.includes(dir))
-      if (now) {
-        now.projectOfItsThread = here
-        if (params.ephemeral !== true)
-          await this.tellThroughItsHooks(now, newlyHeld ? here.held?.told : undefined).catch(
-            (error) => this.deps.error(couldNotReadItsAgentsMd(errorText(error)))
-          )
-      }
+      const here = await this.projectAsAThreadOpens(tab, cwd)
+      tab.projectOfItsThread = here
+      const held = params.ephemeral !== true && !!here.held
+      const heldBack = held ? await this.toldThatItIsHeldBack(tab.machine, here) : undefined
+      if (params.ephemeral !== true)
+        await this.tellThroughItsHooks(tab, method, heldBack).catch((error) =>
+          this.deps.error(couldNotTellThatItIsHeldBack(errorText(error)))
+        )
       if (!here.held) return params
-      if (now) this.askAboutTheProject(now, here)
-      if (here !== atStart?.here) this.sayWhenUnread(here)
-      const { folders, newThreadsRunWith } = here.held
-      const { layers, project, withoutTheProject } = here
+      this.askAboutTheProject(tab, here)
+      const { folders } = here.held
+      const { project, withoutTheProject } = here
+      const overrides = tab.serverOptions?.configOverrides ?? []
       return {
         ...params,
+        ...(heldBack && {
+          developerInstructions: withTheProjectHeldBack(
+            params.developerInstructions,
+            overrides,
+            heldBack
+          )
+        }),
         ...(method === 'thread/start'
-          ? limitsOfANewThread(params, project.trustedOrNot, newThreadsRunWith)
+          ? limitsOfANewThread(params, project.trustedOrNot, limitsWhileHeld(tab, here.held))
           : { runtimeWorkspaceRoots: params.runtimeWorkspaceRoots ?? [barePath(cwd)] }),
-        ...(newlyHeld && {
+        ...(!folders.every((dir) => tab.foldersHeldAtStart.includes(dir)) && {
           config: {
             ...record(params.config),
             projects: heldInARequest(folders),
             mcp_servers: {
               ...record(record(params.config).mcp_servers),
-              ...serversThatOnlyTheProjectStarts(overrides, layers ? withoutTheProject : undefined)
+              ...serversThatOnlyTheProjectStarts(overrides, withoutTheProject)
             }
           }
         })
       }
     }
+  }
+
+  private async projectAsAThreadOpens(tab: CodexRun, cwd: string): Promise<ProjectHere> {
+    const { lookedJustBeforeItsStart: look, projectOfItsThread } = tab
+    tab.lookedJustBeforeItsStart = undefined
+    if (projectOfItsThread && look?.cwd === cwd && Date.now() - look.at < A_LOOK_STAYS_FRESH_MS)
+      return projectOfItsThread
+    const workspace = cwd === tab.cwd ? tab.workspace : this.workspaceFor(cwd)
+    const here = await this.projectHere(
+      { cwd, workspace, home: tab.home, bypassing: false },
+      this.binaryVersion!,
+      { heldAtStart: tab.foldersHeldAtStart }
+    )
+    this.sayWhenUnread(here)
+    return here
   }
 
   private whereItOpens(tabsCwd: string, params: Record<string, unknown>): string {
@@ -1652,29 +1674,43 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   // ADR-0063 ADR-0068
   toldBesidesTheWorkspace(tabId: string): string[] {
-    const run = this.runs.get(tabId)
-    if (run?.heldBackByRequest) return [run.heldBackByRequest]
-    return heldBackPartOf(run?.serverOptions?.configOverrides ?? [])
+    const heldBack = this.runs.get(tabId)?.heldBack
+    return heldBack ? [heldBack] : []
   }
 
   // ADR-0063 ADR-0068
-  private async tellThroughItsHooks(run: CodexRun, heldBack: string | undefined): Promise<void> {
-    if (run.heldBackByRequest === heldBack) return
-    run.heldBackByRequest = heldBack
-    const text = await this.deps.standingTextOf(run.tabId)
-    if (text === undefined) return
-    if (run.machine)
-      await this.machine(run.machine).sh(
-        renewStandingScript(this.machineDeps().instance, run.serverKey!, text),
-        []
-      )
-    else if (this.deps.hookRegDir) renewStandingFile(this.deps.hookRegDir, run.tabId, text)
+  private async tellThroughItsHooks(
+    run: CodexRun,
+    method: string,
+    heldBack: string | undefined
+  ): Promise<void> {
+    const before = run.heldBack
+    if (!before && !heldBack) return
+    run.heldBack = heldBack
+    try {
+      const text = await this.deps.standingTextOf(run.tabId)
+      if (text === undefined) return
+      const itsRequestSaysIt = method === 'thread/start' || before === heldBack
+      const standing = { text, ...(!itsRequestSaysIt && { resumes: TOLD_TO_NONE_YET }) }
+      if (run.machine) {
+        const script = renewStandingScript(this.machineDeps().instance, run.serverKey!, standing)
+        const { code, stderr } = await this.machine(run.machine).sh(script, [])
+        if (code !== 0) throw new Error(stderr)
+      } else if (this.deps.hookRegDir)
+        renewBothStandingFiles(this.deps.hookRegDir, run.tabId, standing)
+    } catch (error) {
+      run.heldBack = before
+      throw error
+    }
   }
 
   // ADR-0068
-  private askAboutTheProject(run: CodexRun, { agreed, settings, neverTrusted }: ProjectHere): void {
+  private askAboutTheProject(
+    run: CodexRun,
+    { workspace, agreed, settings, neverTrusted }: ProjectHere
+  ): void {
     if (agreed !== 'not answered') return
-    this.deps.projectSettings.ask(run.tabId, run.workspace, this.id, {
+    this.deps.projectSettings.ask(run.tabId, workspace, this.id, {
       settings,
       offWithoutThem: OFF_WITHOUT_THE_PROJECT,
       startsAgainAfterANoToo: neverTrusted.length > 0
@@ -1700,9 +1736,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   // ADR-0068 CODEX§11
   private async settleLimitsAfterTheAnswer(
-    { transport, projectOfItsThread: here }: CodexRun,
+    run: CodexRun,
     { thread, change, limits }: Omit<ThreadOpened, 'type'>
   ): Promise<void> {
+    const { transport, projectOfItsThread: here } = run
     if (!here || change !== 'switch') return
     const { project, withoutTheProject, held, settings, agreed, accountOnAMachine } = here
     const answered = settings.length > 0 && agreed !== 'not answered'
@@ -1712,8 +1749,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         limitsTheProjectGave(
           limits,
           project.trustedOrNot,
-          held.newThreadsRunWith,
-          withoutTheProject
+          limitsWhileHeld(run, held),
+          withoutTheProject,
+          foldersKoloftLetsItWriteIn(run, here)
         )) ||
       (answered && noLongerAsksAboutEachCommand(limits, now))
     if (!update) return
@@ -2182,24 +2220,24 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const permissions = PERMISSIONS[permission]
     const place: ProjectPlace = { cwd, workspace, home, bypassing: permission === 'bypass' }
     if (machine) await this.machine(machine).ready()
-    let here = await this.projectHere(place, version, trustedOnMachine)
+    let here = await this.projectHere(place, version, { trustedOnMachine })
     if (here.agreed === 'yes' && here.settings.length && here.neverTrusted.length) {
       for (const dir of here.neverTrusted) trust(dir, this.envFor(home, processEnv))
-      here = await this.projectHere(place, version, trustedOnMachine)
+      here = await this.projectHere(place, version, { trustedOnMachine })
     }
     this.sayWhenUnread(here)
     const { config, layers, accountOnAMachine, project, held } = here
     const trustedJustNow = trustedOnMachine.includes(barePath(cwd))
-    const heldBack = held && !conductor ? [held.told] : []
-    const instructions = [
-      ...promptParts(!conductor && koloftPrompt, role, ownerTextFor(ctx, conductor, assist)),
-      ...heldBack
-    ]
+    const instructions = promptParts(
+      !conductor && koloftPrompt,
+      role,
+      ownerTextFor(ctx, conductor, assist)
+    )
     const standing = standingFor({
       koloftPrompt,
       ownerText: opts.ownerText,
       conductor,
-      workspaceParts: [...(ctx.workspaceParts ?? []), ...heldBack],
+      workspaceParts: ctx.workspaceParts,
       resumes: opts.resumeSessionId && this.nativeId(opts.resumeSessionId)
     })
     const approver = whoApproves(accountOnAMachine, project)
@@ -2314,11 +2352,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...(!machine && { skillRoots })
       }
       const foldersHeldAtStart = (serverKey === tabId && held?.folders) || []
-      const beforeAThreadOpens = this.beforeAThreadOpens(
-        () => bound,
-        { place, at: Date.now(), here, heldThere: foldersHeldAtStart },
-        serverConfig
-      )
+      const beforeAThreadOpens = this.beforeAThreadOpens(() => bound)
       transport = await this.transportOf(observer, () => bound, {
         ...serverOptions,
         beforeAThreadOpens,
@@ -2434,6 +2468,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         serverOptions,
         foldersHeldAtStart,
         projectOfItsThread: here,
+        lookedJustBeforeItsStart: { cwd, at: Date.now() },
         thePersonLetsApprove: whoThePersonLetsApprove(accountOnAMachine, project),
         startsWhatWaited: sentWords !== undefined,
         releaseTools: openShim?.release ?? ((): void => {})

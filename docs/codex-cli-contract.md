@@ -2684,6 +2684,8 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     above brings the ones below back. The dotted key (`-c projects."<folder>".trust_level=`)
     does the same on the command line. In the `config` of one `thread/start`, `thread/resume` or
     `thread/fork` only the nested object does; the dotted key there changes nothing.
+  - A home folder that is trusted, also one that is a git repository itself, brings a held project
+    below it back on neither 0.161.0 nor 0.180.0 (same day, one run each).
   - A held project shows in `config/read` with its settings and a `disabledReason`. One the
     person marked untrusted in their own file says "is marked as untrusted"; one never answered
     for says something else.
@@ -2711,6 +2713,13 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
 - **The same over SSH.** The same day, the Docker lab, a 0.180.0 screen on this Mac and an
   app-server 0.161.0, 0.178.0 or 0.180.0 on the Linux machine: the value held on each, before
   and after a yes and a no, with `/new`, `/fork` and a restart.
+
+- **A role file cannot bring a program.** 2026-12-24, 0.161.0 and 0.180.0 with
+  `features.multi_agent_v2=true`, the stand-in model calling `spawn_agent`: a trusted project's
+  `.codex/agents/helper.toml` with an `mcp_servers` entry, `approval_policy = "never"` and
+  `sandbox_mode = "danger-full-access"` gave the child its instructions, and the MCP program never
+  started. The source of both (`core/src/agent/role.rs`) takes only the instructions, the model and
+  its settings from the file, and features and skills it turns off.
 
 ## 12. Files a turn touched, and a command that opens a file
 
@@ -7223,6 +7232,11 @@ stdin/stdout shapes were also read from the binary, which embeds a JSON schema p
   folder: the working folder alone. The names and `project_doc_max_bytes` also count from a
   trusted project's own file. The limit is in bytes for all of them together, blank files left
   out. A link is followed, also out of the project. No deeper folder is read.
+- **`developerInstructions` in a request takes the place of the server's.** The same day, 0.161.0
+  and 0.180.0, a text of 40,000 characters: whole in the first turn of a `thread/start`. In
+  `thread/fork` and `thread/resume` the conversation kept the text it had, and the new one came in
+  with the next compaction, whole. A `UserPromptSubmit` hook's text of 28,000 characters was cut
+  in the middle.
 - **`thread/inject_items` with a user message worded as Codex words `AGENTS.md`** reached the
   model in Codex's own place. The same day, 0.161.0 and 0.180.0: after `thread/compact/start` it
   was gone, while `developer_instructions` came back. In a conversation begun with the project's
