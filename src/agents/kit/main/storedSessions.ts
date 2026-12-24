@@ -109,6 +109,7 @@ export interface StoredRun {
   resumeKey?: string
   permission: LaunchPermission
   bypassing: boolean
+  conductor?: boolean
   launchName?: string
   filesEvent?: FilesChanged
   realFiles?: RealFiles
@@ -1268,7 +1269,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
           })
         this.runs.delete(tabId)
         if (run.info) this.lastRunAt.set(run.info.sessionId, Date.now())
-        if (nativeExit && run.info && !this.aliveTabFor(run.info.sessionId)) {
+        if (nativeExit && run.info && !run.conductor && !this.aliveTabFor(run.info.sessionId)) {
           try {
             this.removeMember(run.info.sessionId)
           } catch (error) {

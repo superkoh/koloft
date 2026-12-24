@@ -578,7 +578,9 @@ test.describe('The butler: one global session at the top of the sessions list, k
 
       await butlerRow(page).click()
       await expect(
-        page.locator('.toast-msg', { hasText: /^Skip permission prompts was turned off/ })
+        page.locator('.toast-msg', {
+          hasText: 'would not follow the changed Skip permission prompts setting'
+        })
       ).toBeVisible({ timeout: 30_000 })
       await expect.poll(() => codexCalls(env).length, { timeout: 60_000 }).toBe(2)
       const second = codexCalls(env)[1]
