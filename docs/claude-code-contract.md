@@ -6336,7 +6336,7 @@ sessions.
     linux-arm64 in a container: in the sender's PostToolUse hook for SendMessage,
     `CLAUDE_CODE_MESSAGING_SOCKET` was the path in the message's `from="uds:…"`, a
     helper's (Agent tool) message too, where the words come inside
-    `<\\agent-message from="…">`. The hook ran within 2 s of the `enqueue`. A resumed
+    `<\agent-message from="…">`. The hook ran within 2 s of the `enqueue`. A resumed
     claude has a new path, as it holds the process id.
 
   Koloft dependents: `src/agents/claude/main/unreadMessages.ts`, which reads what was not
