@@ -675,6 +675,7 @@ interface Tracked {
   endingTurn?: {
     turn: TalkTurn
     endsWithTheNext: boolean
+    stopsOfTheNext: KeptStop[]
     deadline: ReturnType<typeof setTimeout>
   }
   stopsBeforeTheirLines: KeptStop[]
@@ -1045,7 +1046,10 @@ export class SessionTracker extends EventEmitter<{
     const itsTurnWasCaughtUpAsHistory = t.historyTurnAwaitsItsStop
     t.historyTurnAwaitsItsStop = false
     const itsOwnStopCameAlready = t.stopsBeforeTheirLines.some((s) => s.itsTurn === turn)
-    if (
+    const waiting = turn && this.waitForTheLastWordsOf(t, turn)
+    if (t.remote && hasAPromptOfItsOwn && turn?.reply && waiting) {
+      waiting.stopsOfTheNext.push({ at: Date.now(), failed })
+    } else if (
       turn &&
       !itsOwnStopCameAlready &&
       (failed !== undefined || !this.itsWordsMayStillBeOnTheirWay(t, turn))
@@ -1139,6 +1143,10 @@ export class SessionTracker extends EventEmitter<{
     return itsOwn ? openWhenTheNextCame : t.turns.open()
   }
 
+  private waitForTheLastWordsOf(t: Tracked, turn: TalkTurn): Tracked['endingTurn'] {
+    return t.endingTurn?.turn === turn ? t.endingTurn : undefined
+  }
+
   private endOpenTurn(t: Tracked, turn: TalkTurn, theStopHasAPromptOfItsOwn = false): void {
     if (t.replyDone || turn !== t.turns.open()) return this.finishTurn(t, turn)
     const theNextStoppedToo = theStopHasAPromptOfItsOwn && t.endingTurn?.turn === turn
@@ -1146,6 +1154,7 @@ export class SessionTracker extends EventEmitter<{
     t.endingTurn = {
       turn,
       endsWithTheNext: theNextStoppedToo || turn === t.turnStoppedWithEsc,
+      stopsOfTheNext: this.waitForTheLastWordsOf(t, turn)?.stopsOfTheNext ?? [],
       deadline: setTimeout(() => this.finishTurn(t, turn), TURN_TEXT_WAIT_MS)
     }
   }
@@ -1183,14 +1192,18 @@ export class SessionTracker extends EventEmitter<{
 
   private finishTurn(t: Tracked, turn: TalkTurn, theNextBegan = false): void {
     const theNextPromptOpensATurnOfItsOwn = !!turn.reply
+    const waiting = this.waitForTheLastWordsOf(t, turn)
+    const stopsOfTheNext = waiting?.stopsOfTheNext ?? []
     const endedAfterTheNextBegan =
       theNextBegan ||
+      stopsOfTheNext.length > 0 ||
       turn !== t.turns.open() ||
       (theNextPromptOpensATurnOfItsOwn &&
         (turn === t.openWhenTheNextPromptCame || t.promptSinceLastStop))
-    if (t.endingTurn?.turn === turn) {
-      clearTimeout(t.endingTurn.deadline)
+    if (waiting) {
+      clearTimeout(waiting.deadline)
       t.endingTurn = undefined
+      t.stopsBeforeTheirLines.push(...stopsOfTheNext)
     }
     if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && !t.promptSinceLastStop)
       t.lastTurnError = turn.error ?? t.lastTurnError ?? ''
@@ -2291,6 +2304,7 @@ export class SessionTracker extends EventEmitter<{
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
     if (aPromptThatOpensNoLine(obj, pieces)) {
       t.stoppedBeforeTheLatestPrompt = t.endingTurn?.turn
+      if (t.endingTurn?.stopsOfTheNext.length) this.finishTurn(t, t.endingTurn.turn)
       const aCommandRunsATurn = t.promptSinceLastStop && !aTaskNotificationOpensATurn(obj)
       this.closeTheTurnItsStopEnded(t, aCommandRunsATurn)
     }

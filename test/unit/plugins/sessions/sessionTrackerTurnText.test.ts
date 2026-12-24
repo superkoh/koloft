@@ -1750,6 +1750,125 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       })
     })
 
+    const ERROR = 'API Error: 500 overloaded'
+    const failedWith = { cutShort: 'failed', error: ERROR }
+    const spokeThenRanATool = {
+      said: ['Read the notes'],
+      reply: 'Reading them.',
+      endedAfterTheNextBegan: true
+    }
+    const tidied = { said: ['Tidy them'], reply: 'Tidied.', endedAfterTheNextBegan: false }
+
+    // CC§2 CC§8
+    it.each([
+      {
+        order: 'its lines come a mirror pull later',
+        sid: '39950000-0001-4000-8222-222222222222',
+        lines: [human('Tidy them', 0), said(text('Tidied.'), 0)],
+        expected: [spokeThenRanATool, tidied]
+      },
+      {
+        order: 'the first’s last words come with them',
+        sid: '39950000-0003-4000-8222-222222222222',
+        lines: [said(text('Read.'), 0), human('Tidy them', 0), said(text('Tidied.'), 0)],
+        expected: [{ ...spokeThenRanATool, reply: 'Reading them.\n\nRead.' }, tidied]
+      },
+      {
+        order: 'it failed and its lines come even later',
+        sid: '39950000-0004-4000-8222-222222222222',
+        linesComeAfterMs: LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS,
+        nextStops: [{ failed: ERROR }],
+        lines: [human('Tidy them', 0), said(text('Tidying.'), 0)],
+        expected: [spokeThenRanATool, { ...tidied, reply: 'Tidying.', ...failedWith }]
+      },
+      {
+        order: 'the first failed',
+        sid: '39950000-0005-4000-8222-222222222222',
+        waitingStop: { failed: ERROR },
+        lines: [human('Tidy them', 0), said(text('Tidied.'), 0)],
+        expected: [{ ...spokeThenRanATool, ...failedWith }, tidied]
+      },
+      {
+        order: 'a finished background task opened it',
+        sid: '39950000-0006-4000-8222-222222222222',
+        lines: [A_TASK_NOTIFICATION, said(text('The build passed.'), 0)],
+        expected: [
+          spokeThenRanATool,
+          { said: [], reply: 'The build passed.', endedAfterTheNextBegan: false }
+        ]
+      },
+      {
+        order: 'there are two such next turns',
+        sid: '39950000-0007-4000-8222-222222222222',
+        nextStops: [{}, { failed: ERROR }],
+        lines: [
+          human('Tidy them', 0),
+          said(text('Tidied.'), 0),
+          human('Sort them', 0),
+          said(text('Sorting.'), 0)
+        ],
+        expected: [
+          spokeThenRanATool,
+          { ...tidied, endedAfterTheNextBegan: true },
+          { said: ['Sort them'], reply: 'Sorting.', endedAfterTheNextBegan: false, ...failedWith }
+        ]
+      },
+      {
+        order: 'a slash command opened it',
+        sid: '39950000-0009-4000-8222-222222222222',
+        lines: [A_BUILT_IN_COMMAND, said(text('Tidied.'), 0)],
+        expected: [spokeThenRanATool, { ...tidied, said: [] }]
+      }
+    ])(
+      'a turn that spoke and then ended on a tool call, and the next one, whose prompt hook and Stop both come while the first waits for its last words, are each reported once with their own words and end, and the turn after them ends at its own Stop: $order',
+      async ({
+        sid,
+        waitingStop = {},
+        nextStops = [{}],
+        linesComeAfterMs = ITS_LINES_REACH_THE_MIRROR_A_PULL_LATER_MS,
+        lines,
+        expected
+      }) => {
+        const tracker = await remoteTurnTab(sid)
+        tracker.receive('tabRT', { type: 'prompt' })
+        append(
+          human('Read the notes', 0),
+          said(text('Reading them.'), 0),
+          ...toolCallAndItsResult('toolu_read')
+        )
+        await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+        tracker.receive('tabRT', { type: 'stop', ...waitingStop })
+        await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
+        for (const stop of nextStops) {
+          tracker.receive('tabRT', { type: 'prompt' })
+          tracker.receive('tabRT', { type: 'stop', ...stop })
+        }
+        await new Promise((r) => setTimeout(r, linesComeAfterMs))
+        append(...lines)
+
+        const reported = (): unknown[] =>
+          endedTurns().map((t, i) => {
+            const { cutShort, error } = ended[i].turn
+            return { ...t, ...(cutShort && { cutShort, error }) }
+          })
+        await expect.poll(reported, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toEqual(expected)
+
+        await aTurnThatGoesOnPastTheWaitForLastWords(
+          tracker,
+          'fix it',
+          'Looking.',
+          'Done.',
+          'toolu_fix'
+        )
+        await expect
+          .poll(reported, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+          .toEqual([
+            ...expected,
+            { said: ['fix it'], reply: 'Looking.\n\nDone.', endedAfterTheNextBegan: false }
+          ])
+      }
+    )
+
     // CC§14
     it('a question asked at once by a turn a slash command opened stands in one turn with its answer and the reply, not in the turn before, which ended on a tool call and is still waiting for its last words, even when the owner answers after that wait is over', async () => {
       const sid = '3e3e3e3e-3e3e-43e3-83e3-3e3e3e3e3e3e'
