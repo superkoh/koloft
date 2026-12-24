@@ -820,6 +820,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const agent = known.agentTools ? this.deps.agent : undefined
     const tools = this.startOpenShim(
       undefined,
+      undefined,
       (target) => observe({ type: 'open', target }),
       agent && ((dir, name, raw) => agent.answer(tabId, dir, name, raw)),
       known.shim
