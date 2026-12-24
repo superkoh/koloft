@@ -39,6 +39,7 @@ import {
 import type { PtyManager } from '../../../main/ptyManager'
 import type { OpensSignInsWithoutATab } from '../../../main/agentServices'
 import type { LaunchedSession } from '../../../main/accountPicker'
+import type { RanOn } from '../../../main/sessionAccounts'
 import type { InstallTab, RunningInstall } from '../../../main/toolInstall'
 import { probeAccount, shouldSkipFable } from './claudeAccountProbe'
 import {
@@ -104,7 +105,7 @@ export interface ClaudeAccountDeps {
     launchedSessions(): LaunchedSession[]
     setPickedAccount(tabId: string, account: string, kind: AccountKind): void
   }
-  sessionAccounts: { of(backend: 'claude', sessionId: string | undefined): string | undefined }
+  sessionAccounts: { of(backend: 'claude', sessionId: string | undefined): RanOn | undefined }
   claudeBackend: {
     picked(tabId: string, skipFlag: boolean): void
     forgetAvailability(): void
@@ -168,6 +169,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     pushAccounts()
   }
 
+  const onASignIn = (on?: Partial<RanOn>): boolean => (on?.kind ?? 'oauth') === 'oauth'
   const picker = new AccountPicker(
     {
       listAccounts,
@@ -179,7 +181,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
           skipFable: shouldSkipFable(a, Date.now())
         }),
       onProbeOutcome: foldProbeResult,
-      launchedSessions: () => tracker.launchedSessions(),
+      launchedSessions: () => tracker.launchedSessions().filter((s) => onASignIn(s)),
       recordPick: (tabId, account, kind) => tracker.setPickedAccount(tabId, account, kind),
       now: () => Date.now()
     },
@@ -195,7 +197,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   }> {
     let res: PickResponse
     try {
-      res = await picker.pick(tabId, sessionAccounts?.of('claude', resumeSessionId))
+      const ranOn = sessionAccounts?.of('claude', resumeSessionId)
+      res = await picker.pick(tabId, onASignIn(ranOn) ? ranOn?.name : undefined)
     } catch {
       res = { account: null, reason: 'no-usable' }
     }
