@@ -9,6 +9,8 @@ KOLOFT_DOCS_PLUGIN=<home>/koloft/docs-plugin
 KOLOFT_FIRST_PROMPT=FIRST PROMPT
 KOLOFT_OWNER_TEXT=OWNER TEXT
 KOLOFT_SESSION_NAME=PinnedName
+=== file pty-t1.beside-first ===
+TOLD BESIDE THE FIRST PROMPT\n\n
 === file pty-t1.said ===
 The owner's own words, with a ' in them
 === file pty-t1.said.task-first ===

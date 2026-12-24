@@ -6,7 +6,10 @@ import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import type { SessionEvent } from '@shared/sessionEvent'
 import { docsWritingOn } from '@plugins/docs-writing/api'
 import { saidFile, seedHandedOverOwnerWords } from '../../../src/main/hookFiles'
-import { writeConductorMarker } from '../../../src/agents/claude/main/claudeHooks'
+import {
+  leaveBesideFirstPrompt,
+  writeConductorMarker
+} from '../../../src/agents/claude/main/claudeHooks'
 import type { StatuslinePaths } from '../../../src/main/statuslineParts'
 import {
   writeStandingFiles,
@@ -295,6 +298,8 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
         writeConductorMarker(world.regDir, tabId, role),
       handOverOwnerWords: (tabId: string, words: string) =>
         seedHandedOverOwnerWords(saidFile(world.regDir, tabId), words),
+      leaveBesideFirstPrompt: (tabId: string, text: string) =>
+        leaveBesideFirstPrompt(world.regDir, tabId, text),
       writeStandingFiles: (tabId: string, standing: StandingInstructions) =>
         writeStandingFiles(world.regDir, tabId, standing),
       koloftPrompt: () => standInForKoloftsPrompt('claude'),

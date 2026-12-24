@@ -19,6 +19,7 @@ import { markAnswerable } from '../../../../src/agents/claude/main/claudeAsks'
 import { NOT_FROM_THE_RELAY } from '../../../../src/plugins/discord/shared/hookRules'
 import { NOT_SENT_BY_KOLOFT } from '../../../../src/plugins/sessions/shared/hookRules'
 import {
+  leaveBesideFirstPrompt,
   writeTabHookSettings,
   hookSettings,
   writeConductorMarker,
@@ -60,7 +61,7 @@ import type { SentNote } from '../../../../src/core/agent/sessionBackends'
 import type { BackendId } from '../../../../src/shared/types'
 import { everyAgentsMessages } from '../../helpers/agentMessages'
 import { dq, REMOTE_HOOK_DIR, remoteMachineDir } from '../../../../src/main/remote/paths'
-import { machineHookSettings } from '../../../../src/agents/claude/main/backend'
+import { ClaudeBackend, machineHookSettings } from '../../../../src/agents/claude/main/backend'
 import { AGY_HOOK_SCRIPT, AGY_TITLE_SCRIPT } from '../../../../src/agents/agy/main/agyHooks'
 
 let hookScript: string
@@ -1433,6 +1434,67 @@ esac
       expect(quotedPrompt(regDir, 'tabLangNoPrompt')).toBeUndefined()
     })
 
+    // CC§17
+    it.each([
+      { first: 'a line that runs a skill', typed: '/review the sidebar width' },
+      {
+        first: 'the task Koloft sends again as a message, as its command began no turn',
+        typed: JSON.parse(
+          crossSessionLine('bypass', '/reveiw the sidebar width', 'first-task-tabSkill')
+        ).message.content as string
+      }
+    ])(
+      'the handover Koloft leaves beside a Claude child’s first prompt, $first, reaches the model whole with that prompt, ahead of the reminder in the owner’s language, and with nothing else: not at the session’s start, not with a tool call or a prompt after it, whose own words then set the language',
+      ({ typed }) => {
+        const ownerWords = '帮我看看 "侧栏" 为什么\n变宽了 « » \\ 😀'
+        const handover = handoverPreamble({
+          name: 'Fix "docs" & $HOME `x` %s',
+          id: 'abc-123',
+          label: 'Claude',
+          ownerWords
+        })
+        const tab = 'tabSkill'
+        seedHandedOverOwnerWords(saidFile(regDir, tab), ownerWords)
+        leaveBesideFirstPrompt(regDir, tab, handover)
+        expect(fire(tab, 'start', { session_id: 's1', source: 'startup' })).toBe('')
+
+        const told = reminder(prompt(tab, typed), 'UserPromptSubmit')
+        expect(told.slice(0, handover.length + 2)).toBe(`${handover}\n\n`)
+        expect(told.slice(handover.length + 2)).toMatch(writesIn('Chinese'))
+        expect(quotedPrompt(regDir, tab)).toBe(ownerWords)
+
+        expect(reminder(tool(tab), 'PostToolUse')).toMatch(writesIn('Chinese'))
+        expect(reminder(prompt(tab, 'もう一度見てください'), 'UserPromptSubmit')).toMatch(
+          writesIn('Japanese')
+        )
+      }
+    )
+
+    // CC§17
+    it('a handover goes beside a Claude child’s first prompt only when Claude Code passes it on uncut, 10,000 characters with the longest reminder after it; a longer one is put before the task as text', () => {
+      const CLAUDE_CODE_PASSES_WHOLE_UP_TO_CHARS = 10_000
+      const task = `/review ${'look at the sidebar '.repeat(40)}`
+      const wentBeside = (chars: number): boolean => {
+        const handover = 'h'.repeat(chars)
+        const launch = ClaudeBackend.prototype.handOverLaunch(handover, task)
+        if (!('besideFirstPrompt' in launch)) {
+          expect(launch).toEqual({ firstPrompt: withHandover(handover, task) })
+          return false
+        }
+        expect(launch).toEqual({ firstPrompt: task, besideFirstPrompt: handover })
+        const tab = `tabLong${chars}`
+        leaveBesideFirstPrompt(regDir, tab, handover)
+        const told = reminder(prompt(tab, task), 'UserPromptSubmit')
+        expect(told.startsWith(`${handover}\n\nThe user's latest message begins: «`)).toBe(true)
+        expect(told.length).toBeLessThanOrEqual(CLAUDE_CODE_PASSES_WHOLE_UP_TO_CHARS)
+        return true
+      }
+      const lengths = Array.from({ length: 21 }, (_, i) => i * 500 + 1)
+      const beside = lengths.filter(wentBeside)
+      expect(beside).toContain(5_001)
+      expect(beside).not.toContain(10_001)
+    })
+
     // ADR-0031
     it('owner words Koloft writes for a tab itself (typed in ⌘P) are quoted by the next reminder and read back whole for a child, the ⌘P message after them does not replace them, and a long text is cut short', () => {
       const typed = '把 "侧栏" 调暗\n一点 \\ 😀'
@@ -2110,7 +2172,7 @@ describe('setupHooks at startup', () => {
     for (const f of files) expect(fs.existsSync(f), f).toBe(true)
   })
 
-  it('removes the answerable and conductor markers, the saved prompt, the typed-turn mark, the level last shown, the noted Discord message ids, the instructions noted for it and the notice left for the tab a crash left behind, and keeps a live peer instance’s however old they are', () => {
+  it('removes the answerable and conductor markers, the saved prompt, the typed-turn mark, the level last shown, the noted Discord message ids, the instructions noted for it, the notice left for the tab and the text left to go beside its first prompt that a crash left behind, and keeps a live peer instance’s however old they are', () => {
     const peerTab = 'pty-peer-1'
     const crashedTab = 'pty-gone-1'
     const markers = (tab: string): string[] => [
@@ -2120,6 +2182,7 @@ describe('setupHooks at startup', () => {
       path.join(regDir, `${tab}.typed`),
       path.join(regDir, `${tab}.level`),
       path.join(regDir, `${tab}.discord-ids`),
+      path.join(regDir, `${tab}.beside-first`),
       path.join(regDir, tab + LAUNCHED_WITH_SUFFIX),
       path.join(regDir, tab + STANDING_SUFFIX),
       noticeFile(regDir, tab)
@@ -2131,6 +2194,7 @@ describe('setupHooks at startup', () => {
       writeConductorMarker(regDir, tab, 'role')
       fs.writeFileSync(path.join(regDir, `${tab}.said`), '你好')
       fs.writeFileSync(path.join(regDir, `${tab}.typed`), '')
+      leaveBesideFirstPrompt(regDir, tab, 'the handover')
       fs.writeFileSync(path.join(regDir, `${tab}.level`), 'claude-opus-5-6 high\n')
       fs.writeFileSync(path.join(regDir, `${tab}.discord-ids`), 'koloft-discord-1\n')
     }

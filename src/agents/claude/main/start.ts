@@ -26,7 +26,12 @@ import {
   whenMessagingSocket,
   whenMessagingSocketOnMachine
 } from './claudeSessionRegistry'
-import { writeClaudeHookScript, writeConductorMarker, writeTabHookSettings } from './claudeHooks'
+import {
+  leaveBesideFirstPrompt,
+  writeClaudeHookScript,
+  writeConductorMarker,
+  writeTabHookSettings
+} from './claudeHooks'
 import { writeLineInTurn } from './crossSessionMessage'
 import { ClaudeSessionStore, liveSessionsOf } from './claudeSessionStore'
 import { SessionTracker } from './sessionTracker'
@@ -184,6 +189,7 @@ export const start: StartAgent = (koloft) => {
           writeConductorMarker: (tabId, role) => writeConductorMarker(regDir, tabId, role),
           handOverOwnerWords: (tabId, words) =>
             seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
+          leaveBesideFirstPrompt: (tabId, text) => leaveBesideFirstPrompt(regDir, tabId, text),
           writeStandingFiles: (tabId, standing) => writeStandingFiles(regDir, tabId, standing),
           koloftPrompt,
           agentPlugin: () => (k.agentTools.enabled() ? k.agentTools.pluginFolder() : undefined),
@@ -249,6 +255,9 @@ export const start: StartAgent = (koloft) => {
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))
           tracker.on('did', ({ tabId, what }) => k.stored.events(tabId, { type: 'did', what }))
           tracker.on('command-output', ({ tabId, ...output }) => k.commandOutput(tabId, output))
+          tracker.on('command-ran-locally-or-unknown', ({ tabId }) =>
+            built.sendItsTaskAgainUnlessATurnBegan(tabId)
+          )
           built.watchShimRegistrations(shimRegDir)
           built.watchLocalHooks(regDir)
         }

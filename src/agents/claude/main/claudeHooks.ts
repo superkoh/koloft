@@ -22,7 +22,9 @@ import {
   type WhatTheUserReads
 } from '@agents/kit/main/hookScriptParts'
 import {
+  HANDED_OVER_TASK_COMES_FIRST,
   levelShownFile,
+  noticeLine,
   NOTICE_SUFFIX,
   READ_ITS_TMUX_SESSION_INTO_TM,
   SENT_IDS_SUFFIX,
@@ -49,6 +51,13 @@ const ARMS: ArmBodies = {
   theOwnersWordsAfterTheOpening: (flag) =>
     `\n          if [ -n "$sent" ]; then save_quote; else ${flag}; fi ;;`
 }
+
+export const BESIDE_FIRST_PROMPT_SUFFIX = '.beside-first'
+const HOOK_CONTEXT_REACHES_THE_MODEL_WHOLE_UP_TO_CHARS = 10_000
+const CHARS_LEFT_FOR_THE_REPLY_LANGUAGE_WORDS = 1_500
+// CC§17
+export const HANDOVER_CHARS_A_HOOK_PASSES_WHOLE =
+  HOOK_CONTEXT_REACHES_THE_MODEL_WHOLE_UP_TO_CHARS - CHARS_LEFT_FOR_THE_REPLY_LANGUAGE_WORDS
 
 export const START_IN_STATUS_LOG = 'inStatusLog'
 export const FROM_SESSION_FIELD = 'fromSession'
@@ -330,6 +339,9 @@ ${messageArms('        ', ARMS)}
               ;;
           esac ;;
       esac
+      # CC§17
+      beside="$reg/$tab${BESIDE_FIRST_PROMPT_SUFFIX}"
+      [ -f "$beside" ] && { flag="$(cat "$beside")$flag"; rm -f "$beside" "$said${HANDED_OVER_TASK_COMES_FIRST}"; }
       conversation="$sid"
       remind_reply_language UserPromptSubmit "$flag"
     fi
@@ -435,6 +447,10 @@ function conductorMarker(regDir: string, tabId: string): string {
 export function writeConductorMarker(regDir: string, tabId: string, role: string): void {
   const output = { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: role } }
   fs.writeFileSync(conductorMarker(regDir, tabId), JSON.stringify(output))
+}
+
+export function leaveBesideFirstPrompt(regDir: string, tabId: string, text: string): void {
+  fs.writeFileSync(path.join(regDir, `${tabId}${BESIDE_FIRST_PROMPT_SUFFIX}`), noticeLine(text))
 }
 
 export function removeConductorMarker(regDir: string, tabId: string): void {

@@ -1,5 +1,6 @@
 import { stripTerminalCodes } from '@core/terminalCodes'
 import type { CommandOutput } from '@core/agent/commandOutput'
+import type { TranscriptRecord } from '../../../main/transcriptRecord'
 
 const PRINTED = /<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/
 
@@ -16,6 +17,18 @@ function printed(content: unknown): CommandOutput | null {
     .join('\n')
     .trim()
   return text ? { kind: 'printed', text } : null
+}
+
+// CC§17
+const A_COMMAND_RAN_LOCALLY = /^<local-command-std(out|err)>/
+
+// CC§2 CC§17
+export function aCommandRanLocallyOrIsUnknown(record: TranscriptRecord): boolean {
+  if (record.isSidechain === true) return false
+  if (record.type === 'system' && record.subtype === 'informational')
+    return typeof record.content === 'string' && record.content.startsWith('Unknown command: ')
+  const said = record.type === 'system' ? record.content : record.message?.content
+  return typeof said === 'string' && A_COMMAND_RAN_LOCALLY.test(said)
 }
 
 // CC§2

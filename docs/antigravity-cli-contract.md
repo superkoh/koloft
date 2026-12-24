@@ -3250,6 +3250,23 @@ model_invocable}]`); `agy -p "hi"` showed what the model gets.
   skill with no `skills.json`, and listed it once `skills.json` named that folder; the read
   was not run there. Only `read_file` was probed, not other tools reading a skill's other
   files.
+- **Text after a `/<skill>` line leaves the skill alone, and on 1.6.3 `-i` sends the skill
+  too.** 2026-12-23, agy 1.6.3 (build `6436761342181376`, `linux_arm64.json`, sha512 checked),
+  Docker `--network none`, a fake Gemini server, the TUI in a python pty, one run each. Typed as
+  one bracketed paste plus `\r` on the first OSC 7501 `idle`: `/<skill> say hi`, blank line,
+  Koloft's handover text (one paragraph with quotes and `«»`) sent all of it in
+  `<USER_REQUEST>` and the skill's body in its `<SKILL>` block, also with a task of several
+  lines and with `disable-model-invocation: true`; `$ARGUMENTS`, `$0` and `$1` stay as written,
+  so no later text can get into them. The handover first, then the `/<skill>` line, given with
+  `-i`: plain text, no body. `-i "/<skill> …"` with the handover after it sent the body, unlike
+  1.5.3 above; Koloft still types such a line, as older builds need.
+  Typed the same way with `is wrong, find out why and fix it` and the handover after the name,
+  these sent nothing to the model: `add-dir`, `agents`, `artifact`, `btw`, `changelog`, `clear`,
+  `config`, `context`, `copy`, `diff`, `effort`, `exit`, `feedback`, `fork`, `help`, `hooks`,
+  `keybindings`, `logout`, `mcp`, `model`, `new`, `open`, `permissions`, `quit`, `quota`,
+  `rename`, `resume`, `rewind`, `settings`, `skills`, `statusline`, `tasks`, `theme`, `title`,
+  `undo`, `usage`. `/compact`, `/export`, `/goal`, `/init`, `/login`, `/memory`, `/plan`,
+  `/status` and an unknown `/nosuch` sent the words and the handover.
 
 ## §32 The folder's AGENTS.md as a memory
 

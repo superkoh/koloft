@@ -37,6 +37,7 @@ import { skillTurnThatCallsATool } from './helpers/skillTurn'
 import { MACHINE_CLAUDE } from '../../src/agents/claude/main/advisorOnFable'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
+import { textOfNoticeLines } from '../../src/main/hookFiles'
 import { passOf } from '../../src/main/tabPass'
 import { STATUS_RELAY_FILE, STATUS_RELAY_PY } from '../../src/main/remote/statusRelay'
 import { BROWSER_RELAY_FILE, BROWSER_RELAY_JS } from '../../src/main/remote/browserRelay'
@@ -1665,6 +1666,34 @@ ${meanwhile}
       expect(fs.existsSync(path.join(b.tabs, 'T.exit'))).toBe(!hangsUp)
     }
   )
+
+  // CC§17
+  it('what goes beside a Claude Code tab’s first prompt is in the machine’s hook folder, where the prompt hook looks for it, before claude starts, and no longer among the tab’s files', () => {
+    const b = onAMachineWherePython3CannotRun(
+      box(
+        spec({
+          program: claudeTabProgram(
+            {
+              tabId: 'T',
+              tmuxName: 'k-sess1',
+              cwd: '/tmp',
+              besideFirstPrompt: 'THE "HANDOVER"\nof $HOME'
+            },
+            { settings: { hooks: {} }, claudeArgs: ['--', '/review the sidebar'] }
+          )
+        })
+      )
+    )
+    const seen = path.join(b.logs, 'beside-when-claude-starts')
+    fs.writeFileSync(
+      path.join(b.home, '.local', 'bin', 'claude'),
+      `#!/bin/sh\ncat "$HOME/.koloft/hook-sessions/T.beside-first" > ${JSON.stringify(seen)}\n`,
+      { mode: 0o755 }
+    )
+    expect(b.run().status).toBe(0)
+    expect(textOfNoticeLines(fs.readFileSync(seen, 'utf8'))).toBe('THE "HANDOVER"\nof $HOME\n\n')
+    expect(fs.readdirSync(b.tabs).filter((n) => n.includes('beside'))).toEqual([])
+  })
 
   it("when the same Claude Code tab starts again while its old claude still runs, the old one's end leaves the new launch's owner text in place", () => {
     const b = box(claudeTabWithOwnerText())
