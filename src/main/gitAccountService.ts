@@ -151,6 +151,12 @@ function identityFailure(platform: GitPlatform, me: Identity & { ok: false }): s
   return `${who} did not say which account signed in. Try again.`
 }
 
+function signedInAsAnother(url: string, login: string, again?: string): string | null {
+  const host = gitHostOf(url)
+  if (!again || gitAccountId(host, login) === gitAccountId(host, again)) return null
+  return `You signed in as ${login}. This account is ${again}. Nothing was changed.`
+}
+
 export interface GitAccountServiceDeps {
   userData: string
   requestDir: string
@@ -169,6 +175,11 @@ export interface GitAccountServiceDeps {
 
 type Scope = Pick<GitMachine, 'accounts' | 'picks'>
 
+interface SigningFor {
+  machine?: string
+  again?: string
+}
+
 interface GcmRun {
   run: GcmSignIn
   account: GcmAccount
@@ -181,7 +192,7 @@ export class GitAccountService {
   private readonly master: string
   private scopes = new Map<string | undefined, Scope>()
   private onMachine: GitMachineAccounts
-  private signingFor: string | undefined
+  private signingFor: SigningFor = {}
   private checkingMachine: object | null = null
   private machineSyncs = new Map<string, Promise<boolean>>()
   private offline = new Set<string>()
@@ -246,8 +257,16 @@ export class GitAccountService {
     fs.rmSync(this.signInStoreRoot(), { recursive: true, force: true })
     fs.mkdirSync(this.d.requestDir, { recursive: true, mode: 0o700 })
     this.requests.watch(this.d.requestDir)
+    this.markWhenEarlierExpiriesWereSeen()
     this.checks.start()
     void this.d.baseEnv().then((env) => (this.loginEnv = env))
+  }
+
+  private markWhenEarlierExpiriesWereSeen(): void {
+    const unmarked = this.accountsIn().filter((a) => a.status === 'expired' && !a.expiredAt)
+    for (const a of unmarked) upsertGitAccount({ ...a, expiredAt: Date.now() })
+    if (unmarked.length) this.reload()
+    this.accountsChanged()
   }
 
   stop(): void {
@@ -531,7 +550,8 @@ export class GitAccountService {
   private setStatus(id: string, status: AccountStatus): void {
     const a = this.account(id)
     if (!a) return
-    upsertGitAccount({ ...a, status })
+    const { expiredAt = Date.now(), ...rest } = a
+    upsertGitAccount({ ...rest, status, ...(status === 'expired' && { expiredAt }) })
     this.changed()
   }
 
@@ -680,11 +700,13 @@ export class GitAccountService {
     platform: GitPlatform,
     url: string,
     secret: { token: string } | { gcmNamespace: string; cred: GitCredential; store?: string },
-    machine?: string
+    { machine, again }: SigningFor
   ): Promise<{ ok: true; login: string } | { ok: false; message: string }> {
     const token = 'token' in secret ? secret.token : secret.cred.password
     const me = await identify(apiTargetOf({ platform, url }), token)
     if (!me.ok) return { ok: false, message: identityFailure(platform, me) }
+    const another = signedInAsAnother(url, me.login, again)
+    if (another) return { ok: false, message: another }
     const kept =
       'token' in secret ? secret : { gcmNamespace: secret.gcmNamespace, store: secret.store ?? '' }
     try {
@@ -701,7 +723,12 @@ export class GitAccountService {
     return { ok: true, login: me.login }
   }
 
-  async loginStart(platform: GitPlatform, raw: string, machine?: string): Promise<GitLoginStart> {
+  async loginStart(
+    platform: GitPlatform,
+    raw: string,
+    machine?: string,
+    again?: string
+  ): Promise<GitLoginStart> {
     if (this.gcmRun || this.login.running || this.checkingMachine)
       return { ok: false, error: 'busy' }
     const url = gitAccountUrl(platform, raw)
@@ -719,13 +746,14 @@ export class GitAccountService {
       if (cancelled) return { ok: false, error: 'busy' }
       if (!ready.ok) return ready
     }
-    this.signingFor = machine
+    this.signingFor = { machine, again }
     if (how === 'gh') return this.login.start(url)
-    return this.gcmLogin(platform, url, machine)
+    return this.gcmLogin(platform, url, this.signingFor)
   }
 
   // PLATFORM§50 ADR-0034 ADR-0036
-  private gcmLogin(platform: GitPlatform, url: string, machine?: string): GitLoginStart {
+  private gcmLogin(platform: GitPlatform, url: string, signingFor: SigningFor): GitLoginStart {
+    const { machine } = signingFor
     const namespace = `${this.d.gcmNamespacePrefix}-${randomUUID()}`
     const account = { platform, url, gcmNamespace: namespace }
     this.d.progress({ phase: 'browser' })
@@ -752,7 +780,7 @@ export class GitAccountService {
         platform,
         url,
         { gcmNamespace: namespace, cred: r, store },
-        machine
+        signingFor
       )
       if (this.gcmRun !== g) return
       if (!saved.ok) return fail(saved.message)
@@ -790,6 +818,7 @@ export class GitAccountService {
       if (!ready.ok) return ready.error === 'machine' ? ready : { ok: false, error: 'failed' }
     }
     let me: { login: string; author?: GitAccount['author'] }
+    let scope: string | undefined
     if (add.platform === 'other') {
       const login = add.username?.trim() ?? ''
       if (!GIT_LOGIN_RE.test(login)) return { ok: false, error: 'rejected' }
@@ -798,10 +827,12 @@ export class GitAccountService {
       const found = await identify(apiTargetOf({ platform: add.platform, url }), add.token)
       if (!found.ok)
         return { ok: false, error: found.error === 'expired' ? 'rejected' : found.error }
-      const scope = missingScopeOn(add.platform, found.scopes)
-      if (scope) return { ok: false, error: 'missing-scope', scope }
+      scope = missingScopeOn(add.platform, found.scopes)
       me = found
     }
+    const another = signedInAsAnother(url, me.login, add.again)
+    if (another) return { ok: false, error: 'other-account', message: another }
+    if (scope) return { ok: false, error: 'missing-scope', scope }
     try {
       if (add.machine)
         await this.saveOnMachine(add.machine, add.platform, url, me, { token: add.token })
