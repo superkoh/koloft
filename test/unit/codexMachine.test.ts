@@ -2380,6 +2380,7 @@ interface TabThere {
   resumeOnTheScreen(): Promise<Frame>
   type(text: string): void
   turnsStarted(): number
+  turnsEnded(): number
   timesItWasBackOnItsThread(): number
   answersTo(text: string): number
   timesTheMachineGot(method: string, text?: string): number
@@ -2549,6 +2550,7 @@ async function anOpenTab(
         input: [{ type: 'text', text }]
       }),
     turnsStarted: () => toTui.filter((f) => f.method === 'turn/started').length,
+    turnsEnded: () => toTui.filter((f) => f.method === 'turn/completed').length,
     timesItWasBackOnItsThread: () => timesRejoined,
     answersTo: (text) =>
       toTui
@@ -2584,7 +2586,7 @@ describe('when the app-server on the machine dies under an open tab, the relay',
     const m = aMachineWithATab()
     const tab = await anOpenTab(m, options?.(m))
     tab.type('before')
-    await vi.waitFor(() => expect(tab.answersTo('before')).toBe(1), { timeout: 10_000 })
+    await vi.waitFor(() => expect(tab.turnsEnded()).toBe(1), { timeout: 10_000 })
     return { m, tab }
   }
 

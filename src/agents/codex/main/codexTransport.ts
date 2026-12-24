@@ -169,7 +169,9 @@ function watchProcesses(observer: (rows: ProcessRow[]) => void): () => void {
     const sample = async (): Promise<void> => {
       const watchingWhenTheLookBegan = [...processObservers]
       const table = await sharedProcessTable.eachRound(PROCESS_SAMPLE_MS)
-      if (table) for (const receive of watchingWhenTheLookBegan) receive(table.rows)
+      if (table)
+        for (const receive of watchingWhenTheLookBegan)
+          if (processObservers.has(receive)) receive(table.rows)
       if (processObservers.size)
         setTimeout(() => {
           void sample()
@@ -217,9 +219,9 @@ class OwnedTree {
 
   // CODEX§5 PLATFORM§91
   async stop(endInput: () => void): Promise<void> {
-    this.unwatch?.()
     const root = this.root
-    const before = await sharedProcessTable.startedByNow()
+    const before = await sharedProcessTable.startedNow()
+    this.unwatch?.()
     const ownedBefore = before ? this.ownedProcesses(before.rows) : []
     let outsideTheGroup = outsideGroup(root, ownedBefore)
     let groupLastSeen = ownedBefore.some((row) => row.pgid === root)
