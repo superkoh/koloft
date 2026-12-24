@@ -22,7 +22,10 @@ let rsyncGate: Promise<void>
 let hookPullGate: Promise<void>
 let target: RemoteTarget
 let sync: RemoteSync
+let bellSaid: string[]
+let bellSilent: string[]
 interface Bell {
+  says: (line: string) => void
   ring: () => void
   end: () => void
   stopped: boolean
@@ -51,6 +54,7 @@ function make(): RemoteSync {
     },
     listen: (_host, _cmd, onLine, onEnd) => {
       const bell: Bell = {
+        says: onLine,
         ring: () => onLine(HOOKS_CHANGED),
         end: () => {
           bell.stopped = true
@@ -66,7 +70,9 @@ function make(): RemoteSync {
     targets: () => [target],
     heartbeatPieces: () => [],
     onChange: (host) => changes.push(host),
-    onLeft: (host, ids) => lefts.push(`${host}:${ids.join(',')}`)
+    onLeft: (host, ids) => lefts.push(`${host}:${ids.join(',')}`),
+    onBellSaid: (host, line) => bellSaid.push(`${host}: ${line}`),
+    onBellSilent: (host) => bellSilent.push(host)
   })
 }
 
@@ -87,6 +93,8 @@ beforeEach(() => {
   hookPullGate = Promise.resolve()
   changes = []
   lefts = []
+  bellSaid = []
+  bellSilent = []
   bells = []
   target = {
     host: 'devbox',
@@ -687,6 +695,101 @@ it('while a session on the machine works or was just typed into, a hook landing 
   bells[bells.length - 1].ring()
   await tick(500)
   expect(runs.length).toBe(afterSilenced)
+})
+
+it('hands on a request the open line to the machine says, at once and whole, while the round under way is still stuck copying the session files and has not come to the hook folder', async () => {
+  let transcripts = '1 10'
+  answerWhenQueueEmpty = () =>
+    Promise.resolve(ok(`transcripts ${transcripts}\nhooks 7 70\nk-aaa\n`))
+  sync.start()
+  await tick(1)
+  transcripts = '2 11'
+  rsyncGate = new Promise(() => {})
+  const copied = rsyncs.length
+  await tick(2000)
+  expect(rsyncs.slice(copied)).toEqual(['devbox .claude/projects'])
+
+  liveBells()[0].says('request req-r1.json pty-a e30= - -')
+  liveBells()[0].ring()
+  expect(bellSaid).toEqual(['devbox: request req-r1.json pty-a e30= - -'])
+  await tick(5000)
+  expect(rsyncs.slice(copied)).toEqual(['devbox .claude/projects'])
+  expect(bellSilent).toEqual([])
+})
+
+const HEARTBEAT_RAN_OUT_OF_TIME: RunResult = { code: null, stdout: '', stderr: '' }
+const LINK_BROKE: RunResult = { code: 255, stdout: '', stderr: 'broken pipe' }
+const LONGER_THAN_A_MACHINE_STAYS_FAST_MS = 60_000
+
+it.each([
+  ['come through', ok('')],
+  ['fail another way', { code: 23, stdout: '', stderr: 'rsync error' }],
+  [
+    'are refused by a full connection',
+    {
+      code: 255,
+      stdout: '',
+      stderr: 'mux_client_request_session: session request failed: Session open refused by peer'
+    }
+  ]
+])(
+  'keeps the one open line to a machine that went quiet while its copies run out of time, and closes it, saying so, once they %s',
+  async (_how, copiesNow) => {
+    sync.start()
+    await tick(1)
+    const line = liveBells()[0]
+    target = { ...target, busy: false }
+    rsyncAnswer = { code: null, stdout: '', stderr: '' }
+    await tick(LONGER_THAN_A_MACHINE_STAYS_FAST_MS)
+    expect(liveBells()).toEqual([line])
+    expect(bells).toHaveLength(1)
+    expect(bellSilent).toEqual([])
+
+    rsyncAnswer = copiesNow
+    await tick(10_000)
+    expect(liveBells()).toEqual([])
+    expect(bellSilent).toEqual(['devbox'])
+  }
+)
+
+it('keeps the open line across a heartbeat that ran out of time, still handing on what it says, and closes it, saying so, once the link broke, or once no agent tab is left there', async () => {
+  const roundAnswers = async (answer: RunResult): Promise<void> => {
+    answerWhenQueueEmpty = () => Promise.resolve(answer)
+    sync.pokeNow('devbox')
+    await tick(1)
+  }
+  sync.start()
+  await tick(1)
+  const line = liveBells()[0]
+  await roundAnswers(HEARTBEAT_RAN_OUT_OF_TIME)
+  expect(sync.connected('devbox')).toBe(false)
+  expect(liveBells()).toEqual([line])
+  line.says('request-taken-back req-r1.json')
+  expect(bellSaid).toEqual(['devbox: request-taken-back req-r1.json'])
+  expect(bellSilent).toEqual([])
+
+  await roundAnswers(LINK_BROKE)
+  expect(liveBells()).toEqual([])
+  expect(bellSilent).toEqual(['devbox'])
+
+  await roundAnswers(ok('k-aaa\n'))
+  expect(liveBells()).toHaveLength(1)
+  target = { ...target, agentTabs: false }
+  await roundAnswers(HEARTBEAT_RAN_OUT_OF_TIME)
+  expect(liveBells()).toEqual([])
+  expect(bellSilent).toEqual(['devbox', 'devbox'])
+})
+
+it('says that the open line fell silent when it ends on its own, and when the sync stops', async () => {
+  sync.start()
+  await tick(1)
+  liveBells()[0].end()
+  expect(bellSilent).toEqual(['devbox'])
+  sync.pokeNow('devbox')
+  await tick(1)
+  expect(liveBells()).toHaveLength(1)
+  sync.stop()
+  expect(bellSilent).toEqual(['devbox', 'devbox'])
 })
 
 it('pulls a folder only when the heartbeat shows its files changed, and again after a failed pull or a poke', async () => {

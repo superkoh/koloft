@@ -530,7 +530,8 @@ export interface MachineUpstreamOptions {
   login: MachineLogin
   macCwd: string
   machineCwd(): string
-  openThreadId(): string | undefined
+  threadOnScreen(): string | undefined
+  rejoined(): void
   stopServer(): Promise<void>
   startServerAgain(): Promise<ServerStartedAgain>
   maxFrameBytes: number
@@ -770,7 +771,8 @@ export class MachineCodexUpstream implements CodexUpstream {
     await this.ownRequest('initialize', KOLOFT_INITIALIZE)
     this.send(JSON.stringify({ method: 'initialized' }))
     await this.signIn()
-    const threadId = this.o.openThreadId()
+    // CODEX§21
+    const threadId = this.o.threadOnScreen()
     const resumed = threadId
       ? await this.ownRequest(
           'thread/resume',
@@ -785,6 +787,7 @@ export class MachineCodexUpstream implements CodexUpstream {
     this.resumeOnceItsFirstTurnStarts = refusedForNoTurnYet(resumed) ? threadId : undefined
     this.sendAgainPromptsThatNeverArrived(threadId, resumed)
     this.release()
+    this.o.rejoined()
   }
 
   // CODEX§16
@@ -870,7 +873,7 @@ export class MachineCodexUpstream implements CodexUpstream {
   }
 
   private turnOfTheDeadServer(): TurnOfAReplacedServer {
-    const turn = this.runningTurns.get(this.o.openThreadId() ?? '')
+    const turn = this.runningTurns.get(this.o.threadOnScreen() ?? '')
     if (!turn) return 'none'
     return turn.endMayHaveBeenMissed ? 'may have ended' : 'cut off'
   }

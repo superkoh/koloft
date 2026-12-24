@@ -13,7 +13,7 @@ import {
   NEWID_FN,
   NO_REPLY_ENV
 } from './openShimScript'
-import { REMOTE_HOOK_DIR } from './remote/paths'
+import { REMOTE_HOOK_DIR, REMOTE_LAST_LOOK_FILE } from './remote/paths'
 import { TAB_PASS_ENV } from './tabPass'
 import { A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS } from '@plugins/sessions/main/dialog'
 import { AGENT_SHIM_WAITS_MS, COULD_NOT_REACH_KOLOFT, SECRET_VERB } from '@core/command'
@@ -40,7 +40,8 @@ jstr() {
 }
 `
 
-const REMOTE_AGENT_SHIM_WAITS_MS = 30_000
+// PLATFORM§33
+const REMOTE_AGENT_SHIM_WAITS_MS = 60_000
 const REMOTE_POLL_WELL_UNDER_ONE_MIRROR_PULL_MS = 250
 
 // CC§43 CODEX§46 AGY§41
@@ -79,6 +80,17 @@ function waitsForOwnerBranch(pollMs: number, verbs: readonly string[]): string {
   return `case "$1" in ${verbs.join('|')}) limit=${limit} ;; esac\n`
 }
 
+const NO_ANSWER = 'echo "koloft: Koloft did not answer." >&2'
+const OUT_OF_TOUCH_ONCE_NOT_SEEN_FOR_MIN = 3
+const NO_ANSWER_AND_WHEN_KOLOFT_WAS_LAST_HERE = `looked=""
+  read -r looked 2>/dev/null < "${REMOTE_LAST_LOOK_FILE}"
+  ago=$(( ($(date +%s) - \${looked:-0}) / 60 ))
+  if [ -n "$looked" ] && [ "$ago" -ge ${OUT_OF_TOUCH_ONCE_NOT_SEEN_FOR_MIN} ]; then
+    echo "koloft: Koloft did not answer. It last reached this machine $ago minutes ago: the computer it runs on is asleep or offline, or Koloft is closed. Ask again once it is back." >&2
+  else
+    ${NO_ANSWER}
+  fi`
+
 const stopsOnceKoloftLeaves = (
   pidFile: string
 ): string => `koloft_now() { now=""; read -r now 2>/dev/null < ${pidFile}; }
@@ -99,7 +111,8 @@ const body = (
   pollMs = SHIM_POLL_MS,
   afterWrite = '',
   waitVerbs: readonly string[] = [],
-  koloftPidFile = ''
+  koloftPidFile = '',
+  noAnswer = NO_ANSWER
 ): string => `
 ${koloftPidFile && stopsOnceKoloftLeaves(koloftPidFile)}${NEWID_FN}
 id="$(newid)"
@@ -125,7 +138,7 @@ limit=${waitsMs / pollMs}
 ${waitsForOwnerBranch(pollMs, waitVerbs)}while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ]${koloftPidFile && ' && same_koloft'}; do sleep ${pollMs / 1000}; waits=$((waits+1)); done
 if [ ! -f "$res" ]; then
   rm -f "$req" 2>/dev/null
-  echo "koloft: Koloft did not answer." >&2
+  ${noAnswer}
   exit 1
 fi
 reply="$(cat "$res" 2>/dev/null)"
@@ -190,7 +203,9 @@ ${body(
   REMOTE_AGENT_SHIM_WAITS_MS,
   REMOTE_POLL_WELL_UNDER_ONE_MIRROR_PULL_MS,
   `[ -n "$${NO_REPLY_ENV}" ] && { trap - EXIT; exit 0; }\n`,
-  verbsWaitingForOwner(plugins)
+  verbsWaitingForOwner(plugins),
+  '',
+  NO_ANSWER_AND_WHEN_KOLOFT_WAS_LAST_HERE
 )}`
 }
 

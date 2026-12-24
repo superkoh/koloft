@@ -936,7 +936,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         },
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
-        openThreadId: () => undefined,
+        threadOnScreen: () => undefined,
+        rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: noServerDiesHere,
         maxFrameBytes: 1 << 20,
@@ -1017,7 +1018,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         login: { params: async () => undefined, refreshed: async () => ({}) },
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
-        openThreadId: () => undefined,
+        threadOnScreen: () => undefined,
+        rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: noServerDiesHere,
         maxFrameBytes: DEFAULT_MAX_FRAME,
@@ -1040,7 +1042,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
 
   async function typeWhileTheLineDies(
     reached: string[],
-    typed: string[]
+    typed: string[],
+    more: Partial<MachineUpstreamOptions> = {}
   ): Promise<{
     answerResumeThenType(reply: Frame): void
     afterTheDrop(): Frame[]
@@ -1061,11 +1064,13 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         login: { params: async () => undefined, refreshed: async () => ({}) },
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
-        openThreadId: () => 'thread-1',
+        threadOnScreen: () => 'thread-1',
+        rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: noServerDiesHere,
         maxFrameBytes: 1 << 20,
-        report: () => {}
+        report: () => {},
+        ...more
       },
       () => {},
       (error) => {
@@ -1169,6 +1174,22 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     drop.answerResumeThenType({ error: { code: -32603, message: 'internal error' } })
     await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(4))
     expect(drop.afterTheDrop()).toEqual(rejoinedThen())
+  }, 15_000)
+
+  // CODEX§21
+  it('resumes the conversation on screen, not the one the machine started last, and only then says the line is back, so what else runs there is looked for after it', async () => {
+    let askedBeforeItSaidSo: Frame[] | undefined
+    const drop = await typeWhileTheLineDies([], [], {
+      threadOnScreen: () => 'gone-back-to',
+      rejoined: () => (askedBeforeItSaidSo = drop.afterTheDrop())
+    })
+    expect(drop.afterTheDrop().at(-1)).toMatchObject({
+      method: 'thread/resume',
+      params: { threadId: 'gone-back-to' }
+    })
+    expect(askedBeforeItSaidSo).toBeUndefined()
+    drop.answerResumeThenType({ result: { thread: { turns: [] } } })
+    await vi.waitFor(() => expect(askedBeforeItSaidSo).toBeDefined())
   }, 15_000)
 
   // CODEX§16 CODEX§17 CODEX§20
@@ -1297,7 +1318,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         login: { params: async () => undefined, refreshed: async () => ({}) },
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
-        openThreadId: () => openThreadId,
+        threadOnScreen: () => openThreadId,
+        rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: () => {
           startedAgain++
@@ -1669,7 +1691,8 @@ async function anOpenTab(
       login: { params: async () => undefined, refreshed: async () => ({}) },
       macCwd: '/Users/someone',
       machineCwd: () => m.cwd,
-      openThreadId: () => threadId,
+      threadOnScreen: () => threadId,
+      rejoined: () => {},
       startServerAgain: () => startAgainThere(m),
       stopServer,
       maxFrameBytes: 1 << 20,
