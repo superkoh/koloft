@@ -1,10 +1,9 @@
 import { ENDPOINT_ALREADY_HAS_A_CLIENT } from '@shared/browserTabEnv'
 import { shq } from '@shared/shellQuote'
 
-const CONNECTING_TAKES_AT_MOST_S = 60
+const CONNECTING_TAKES_AT_MOST_S = 35
 
 const LIST_OF_OPEN_TABS = '^- [0-9]+: '
-const ADDRESS_OF_THE_PAGE_IN_USE = '^- Page URL: '
 
 const INDEX_OF_THE_PAGE_USED_LAST_WHEN_ALL_OTHERS_ARE_WHERE_THEY_WERE = `
 function address(line) { sub(/^.*\\]\\(/, "", line); return line }
@@ -12,10 +11,10 @@ function address(line) { sub(/^.*\\]\\(/, "", line); return line }
   if (before) { if (!($2 + 0 in was)) wasOpen++; was[$2 + 0] = address($0); if ($3 == "(current)") used = $2 + 0 }
   else { if (!($2 + 0 in is)) isOpen++; is[$2 + 0] = address($0) }
 }
-/${ADDRESS_OF_THE_PAGE_IN_USE}/ { if (before) wasBlank = $4 == "about:blank"; else isBlank = $4 == "about:blank" }
+/^- Page URL: about:blank/ { if (!before) isBlank = 1 }
 END {
   if ((wasOpen ? wasOpen : 1) != (isOpen ? isOpen : 1)) exit 1
-  if (!isOpen && isBlank && !wasBlank) exit 1
+  if (!isOpen && isBlank) exit 1
   for (i in was) if (i in is && i != used && was[i] != is[i]) exit 1
   print used + 0
 }`
@@ -69,48 +68,53 @@ is_open() {
   return 1
 }
 keep_pages_in_use() {
-  { printf '%s\\n' "$1" | grep -E ${shq(`${LIST_OF_OPEN_TABS}|${ADDRESS_OF_THE_PAGE_IN_USE}`)} > "$pages_in_use"; } 2>/dev/null
+  tabs="$(printf '%s\\n' "$1" | grep -E ${shq(LIST_OF_OPEN_TABS)})" || [ "$subcommand" = open ] || tabs="$(cli tab-list)"
+  { printf '%s\\n' "$tabs" > "$pages_in_use"; } 2>/dev/null
   [ -w "$pages_in_use" ] || echo ${shq(THE_PAGE_IN_USE_COULD_NOT_BE_NOTED)} >&2
 }
-forget_pages_in_use() { rm -f "$pages_in_use" 2>/dev/null; }
-done_connecting() { [ -z "$connects" ] || rm -f "$connecting"; }
+done_connecting() { [ -z "$connects" ] || rmdir "$connecting" 2>/dev/null; }
 nothing_was_run() { echo "koloft: nothing was run: $1" >&2; done_connecting; exit 1; }
+detach_if_open() { if is_open; then cli detach >/dev/null 2>&1; fi; }
 one_command_connects_at_a_time() {
   waited=0
-  until is_open && [ ! -L "$connecting" ]; do
-    ln -s "$$" "$connecting" 2>/dev/null && { connects=1; return; }
-    [ -L "$connecting" ] || is_open || return
-    if [ "$waited" -ge ${CONNECTING_TAKES_AT_MOST_S * 5} ] || ! kill -0 "$(readlink "$connecting")" 2>/dev/null; then
-      if is_open; then cli detach >/dev/null 2>&1; fi
-      rm -f "$connecting"
+  until is_open && [ ! -d "$connecting" ]; do
+    mkdir "$connecting" 2>/dev/null && { connects=1; return; }
+    [ -d "$connecting" ] || is_open || [ -w "$PLAYWRIGHT_MCP_OUTPUT_DIR" ] || return
+    if [ "$waited" -ge ${CONNECTING_TAKES_AT_MOST_S * 5} ]; then
+      detach_if_open
+      rmdir "$connecting" 2>/dev/null
+      return
     fi
     waited=$((waited + 1)); sleep 0.2
   done
 }
 connect_again() {
-  pages="$(cli attach --cdp="$PLAYWRIGHT_MCP_CDP_ENDPOINT" 2>&1)" || case "$pages" in
-    *ECONNRE*|*"socket hang up"*) return 1 ;;
+  pages="$(cli attach --cdp="$PLAYWRIGHT_MCP_CDP_ENDPOINT" 2>&1)" || {
+    detach_if_open
+    case "$pages" in
     *${shq(ENDPOINT_ALREADY_HAS_A_CLIENT)}*) nothing_was_run ${shq(ANOTHER_TOOL_HAS_THE_BROWSER)} ;;
+    *ECONNRE*|*"socket hang up"*|*code=1008*) return 1 ;;
     *) nothing_was_run "the Workbench browser could not be reached: $pages" ;;
-  esac
+    esac
+  }
   echo ${shq(THE_LINK_IS_BACK)} >&2
   used="$(printf '%s\\n' "$pages" | awk ${shq(INDEX_OF_THE_PAGE_USED_LAST_WHEN_ALL_OTHERS_ARE_WHERE_THEY_WERE)} before=1 "$pages_in_use" before= -)" &&
     { [ "$used" = 0 ] || cli tab-select "$used" >/dev/null; } && return
   case "$subcommand" in tab-new|tab-select) return 0 ;; esac
   pages="$(cli tab-list)"
-  cli detach >/dev/null
+  detach_if_open
   nothing_was_run ${shq(WHICH_PAGE_IS_NOT_CERTAIN)}"
 $pages"
 }
-keeps=""
+keeps=""; forgets=""
 if [ -n "$subcommand" ] && [ -n "$PLAYWRIGHT_MCP_OUTPUT_DIR" ] && [ "\${session:-$PLAYWRIGHT_CLI_SESSION}" = "$PLAYWRIGHT_CLI_SESSION" ]; then
   case "$subcommand" in
-  open) if [ -n "$own_options" ] || [ -z "$PLAYWRIGHT_MCP_CDP_ENDPOINT" ]; then forget_pages_in_use; else keeps=1; fi ;;
-  attach|close|close-all|delete-data|detach|kill-all) forget_pages_in_use ;;
+  open) if [ -n "$own_options" ] || [ -z "$PLAYWRIGHT_MCP_CDP_ENDPOINT" ]; then forgets=1; else keeps=1; fi ;;
+  attach|close|close-all|delete-data|detach|kill-all) forgets=1 ;;
   install|install-browser|list|show) ;;
   *)
     if [ -f "$pages_in_use" ]; then
-      if ! is_open || [ -L "$connecting" ]; then
+      if ! is_open || [ -d "$connecting" ]; then
         ${d.beforeConnecting}
         if [ -n "$names_a_ref" ] && ${d.browserControlIsOn}; then nothing_was_run ${shq(OLD_REFS_ARE_NO_LONGER_GOOD)}; fi
         one_command_connects_at_a_time
@@ -122,6 +126,11 @@ if [ -n "$subcommand" ] && [ -n "$PLAYWRIGHT_MCP_OUTPUT_DIR" ] && [ "\${session:
       case "$subcommand" in tab-new|tab-select|tab-close) keeps=1 ;; esac
     fi ;;
   esac
+fi
+if [ -n "$forgets" ]; then
+  cli "$@"; code=$?
+  [ "$code" != 0 ] && is_open || rm -f "$pages_in_use" 2>/dev/null
+  exit "$code"
 fi
 if [ -n "$keeps" ]; then
   said="$(cli "$@")"; code=$?
