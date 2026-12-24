@@ -6,7 +6,7 @@ let approved = false
 let askedAt: number | null = null
 let pendingAction: (() => void) | null = null
 let pendingDecline: (() => void) | null = null
-let sessionsRunOn = false
+let ownersAnswer: boolean | undefined
 
 // PLATFORM§5
 export function quitDecision(now: number): QuitDecision {
@@ -18,13 +18,17 @@ export function quitDecision(now: number): QuitDecision {
   return now - askedAt >= QUIT_ANSWER_GRACE_MS ? 'nobody-answered' : 'wait'
 }
 
-export function approve(sessionsRunOnWithoutKoloft: boolean): void {
+export function approve(sessionsRunOnWithoutKoloft: boolean | undefined): void {
   approved = true
-  sessionsRunOn = sessionsRunOnWithoutKoloft
+  ownersAnswer = sessionsRunOnWithoutKoloft
 }
 
 export function sessionsRunOnAfterThisQuit(): boolean {
-  return sessionsRunOn
+  return ownersAnswer === true
+}
+
+export function ownerChoseToStopAll(): boolean {
+  return ownersAnswer === false
 }
 
 export function quitsForAnUpdate(): boolean {
@@ -59,8 +63,11 @@ export function withApproval(
   return 'waiting'
 }
 
-export function approveAndRun(fallback: () => void, sessionsRunOnWithoutKoloft: boolean): void {
-  approve(sessionsRunOnWithoutKoloft || quitsForAnUpdate())
+export function approveAndRun(
+  fallback: () => void,
+  sessionsRunOnWithoutKoloft: boolean | undefined
+): void {
+  approve(quitsForAnUpdate() || sessionsRunOnWithoutKoloft)
   const run = pendingAction ?? fallback
   pendingAction = null
   pendingDecline = null
@@ -78,5 +85,5 @@ export function declineQuit(): void {
 export function reset(): void {
   approved = false
   askedAt = null
-  sessionsRunOn = false
+  ownersAnswer = undefined
 }

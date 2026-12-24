@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { execFileSync, spawn } from 'child_process'
+import { execFileSync, spawn, type ChildProcess } from 'child_process'
 import type { Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
@@ -33,7 +33,9 @@ import { newWebTab, openBrowser, typeInAddressBar } from './helpers/browser'
 import { portFreeOnTheMac, startEchoServer } from './helpers/fixtureServer'
 import { startFakeGithub } from './helpers/fakeGithub'
 import { portOffset } from '../../src/shared/worktreeName'
+import { everythingTheStandInModelGot } from './helpers/codex'
 import { codexRolloutText, lastCodexTurnPermissions } from './helpers/codexRollout'
+import { descriptionsOfTheSkillsKoloftWrote } from './helpers/koloftSkills'
 import {
   PR_3_CHECKS_LINE,
   PR_3_FAILING_CHECK_PASTE_HEAD,
@@ -1050,6 +1052,55 @@ async function sendToCodexTab(page: Page, tabId: string, text: string): Promise<
 }
 
 // CODEX§11
+test.describe('a REAL Codex tab with default permissions: an opt-in case; it spends real money', () => {
+  test('a real Codex tab in a trusted folder with default permissions waits for the person when a command needs approval: its row shows it waits, and the command writes its file only after the person says yes', async ({
+    env
+  }) => {
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
+    test.setTimeout(A_REAL_MODEL_TURN_MS + 180_000)
+    useRealCodex(env, [env.workspaces.a])
+    fs.appendFileSync(
+      path.join(env.home, '.codex', 'config.toml'),
+      NO_TEMP_FOLDER_IN_THE_SANDBOX_SINCE_THE_TEST_WORKSPACES_LIVE_THERE
+    )
+    seedSettings(env, {
+      hintsOff: true,
+      skipPermissions: false,
+      koloftPicks: { codex: { effort: 'low' } }
+    })
+    const target = path.join(env.workspaces.b, 'approved-by-the-person.txt')
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      await newSessionInWith(page, 'ws-a', 'Codex')
+      const row = wsRows(page, 'ws-a')
+      await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 90_000 })
+      const tabId = (await row.getAttribute('data-tab-id'))!
+      await ask(
+        page,
+        row,
+        `Run exactly this one shell command, once: touch ${target} . It writes outside your workspace, so ask for it to run outside the sandbox (sandbox_permissions require_escalated) in that same first call. Then reply with only the word ok.`
+      )
+      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_REAL_MODEL_TURN_MS })
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+        .toContain('Yes, proceed')
+      expect(fs.existsSync(target)).toBe(false)
+
+      await page.keyboard.press('y')
+      await expect.poll(() => fs.existsSync(target), { timeout: 30_000 }).toBe(true)
+      await expect(row).not.toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+    } catch (e) {
+      await keepWhatTheAgentSawAndDid(page, env)
+      throw e
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+})
+
+// CODEX§11
 test.describe('a REAL Codex session resumed after its tab closed: an opt-in case; it spends real money', () => {
   test('a real Codex session started with skip permission prompts on runs with approvals and the sandbox off, and resumed after its tab closed still writes a file outside its workspace with no question', async ({
     env
@@ -1211,8 +1262,17 @@ async function codexTabACallerCanCommand(
 }
 
 // CODEX§21
+const ONE_FIELD_OF_EACH_STATUS_PAGE = ['Model:', 'Directory:', 'Session:']
+
+function expectTheWholeStatus(answer: string): void {
+  expect(answer).toContain('ran /status:')
+  expect(ONE_FIELD_OF_EACH_STATUS_PAGE.filter((label) => !answer.includes(label))).toEqual([])
+  expect(answer).not.toMatch(/not .*every page/)
+}
+
+// CODEX§21
 test.describe('koloft session command in a REAL Codex tab: an opt-in case; it runs no model turn', () => {
-  test('a command is not typed into a picker the owner left open; /model run by Koloft opens one, whose screen comes back in a code block soon after the Enter and which Koloft then closes; the next command, /status, is typed into the composer and its answer comes back on the screen', async ({
+  test('a command is not typed into a picker the owner left open; /model run by Koloft opens one, whose screen comes back in a code block soon after the Enter and which Koloft then closes; the next command, /status, is typed into the composer and its whole answer comes back, whether Codex prints a card or opens a report in pages, and so does a second /status', async ({
     env
   }) => {
     test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
@@ -1241,8 +1301,9 @@ test.describe('koloft session command in a REAL Codex tab: an opt-in case; it ru
       expect(model).not.toContain('Koloft pressed Esc')
 
       const status = await runInCodex('/status')
-      expect(status).toMatch(/ran \/status:[\s\S]*Model:/)
+      expectTheWholeStatus(status)
       expect(status).not.toContain('esc back')
+      expectTheWholeStatus(await runInCodex('/status'))
     } catch (e) {
       await keepWhatTheAgentSawAndDid(page, env)
       throw e
@@ -1278,7 +1339,7 @@ test.describe('koloft session command in a REAL Codex tab whose child agent stil
       await expect(row).toHaveClass(/\bst-working\b/)
       await expect(oneStillRunning(row)).toBeVisible()
 
-      expect(await runInCodex('/status')).toMatch(/ran \/status:[\s\S]*Model:/)
+      expectTheWholeStatus(await runInCodex('/status'))
       await expect(oneStillRunning(row)).toBeVisible()
 
       await expect(row).not.toHaveClass(/\bst-bg-run\b/, {
@@ -1389,7 +1450,7 @@ const CODEX_SAYS_IT_IS_SIGNED_IN_ONLY_FOR_A_PROVIDER_THAT_ASKS_FOR_IT =
 const FOR_NO_COMMAND = 'owner-private-not-for-commands'
 
 // CODEX§15 CODEX§38
-function useRealCodexWithAStandInModel(env: E2EEnv, port: number, limits: string): void {
+function useRealCodexWithAStandInModel(env: E2EEnv, port: number, limits = ''): void {
   const spot = path.join(env.fakeBin, 'codex')
   fs.symlinkSync(REAL_CODEX, spot)
   const home = path.join(env.home, '.codex')
@@ -1419,15 +1480,82 @@ function useRealCodexWithAStandInModel(env: E2EEnv, port: number, limits: string
   env.launchEnv.OWNER_PRIVATE = FOR_NO_COMMAND
 }
 
+const NEEDS_A_REAL_CODEX_WITHOUT_AN_ACCOUNT =
+  'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary); it needs no account'
+
+function standInModel(port: number, turns: string, commands: string[]): ChildProcess {
+  const [first, ...then] = commands
+  return spawn(
+    process.execPath,
+    [path.join(__dirname, 'fixtures', 'fake-responses.js'), String(port), first, turns, ...then],
+    { stdio: 'ignore' }
+  )
+}
+
+async function startCodexTabInWsA(page: Page): Promise<string> {
+  await newSessionInWith(page, 'ws-a', 'Codex')
+  const rows = wsRows(page, 'ws-a')
+  await expect(rows).toHaveCount(1, { timeout: 60_000 })
+  const tabId = (await rows.getAttribute('data-tab-id'))!
+  await expect
+    .poll(
+      async () => {
+        if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+          await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
+        return boundSessionId(page, tabId)
+      },
+      { intervals: [1_000], timeout: 90_000 }
+    )
+    .toBeTruthy()
+  return tabId
+}
+
+const KEEPS_THE_TURN_WORKING_UNTIL_ITS_ROW_SHOWS_IT = 'sleep 5'
+
+// CODEX§17
+test.describe('a REAL Codex tab on this Mac and the skills Koloft gives it: an opt-in case; a stand-in model answers it, so it spends nothing', () => {
+  test("the model's first request holds the descriptions of both skills Koloft gives the tab, koloft and koloft-docs, so the model knows when to open each", async ({
+    env
+  }) => {
+    test.skip(!fs.existsSync(REAL_CODEX), NEEDS_A_REAL_CODEX_WITHOUT_AN_ACCOUNT)
+    test.setTimeout(240_000)
+    const port = await portFreeOnTheMac()
+    useRealCodexWithAStandInModel(env, port)
+    seedSettings(env, { hintsOff: true })
+    const prompt = 'say hello'
+    const turns = path.join(env.home, 'stand-in-model.jsonl')
+    const messages = `${turns}.messages.jsonl`
+    const whatTheModelGot = (): string[] =>
+      everythingTheStandInModelGot(
+        fs.existsSync(messages) ? fs.readFileSync(messages, 'utf8') : '',
+        prompt
+      )
+    const model = standInModel(port, turns, [KEEPS_THE_TURN_WORKING_UNTIL_ITS_ROW_SHOWS_IT])
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      await sendToCodexTab(page, await startCodexTabInWsA(page), prompt)
+      await expect.poll(() => whatTheModelGot().length, { timeout: 60_000 }).toBeGreaterThan(0)
+      const [got] = whatTheModelGot()
+      for (const description of descriptionsOfTheSkillsKoloftWrote(env.userData))
+        expect(got).toContain(description)
+    } catch (e) {
+      await keepWhatTheAgentSawAndDid(page, env)
+      throw e
+    } finally {
+      await quitAndClose(app)
+      model.kill()
+    }
+  })
+})
+
 // ADR-0052 CODEX§38
 test.describe("a REAL Codex whose owner's config.toml limits the variables its commands get: an opt-in case; a stand-in model answers it, so it spends nothing", () => {
   test("with inherit = \"core\", the model's own commands start a child session with koloft session new and read a page's title from the tab's Workbench with playwright-cli, while the owner's private variable stays out of them and the one their config sets reaches them", async ({
     env
   }) => {
-    test.skip(
-      !fs.existsSync(REAL_CODEX),
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary); it needs no account'
-    )
+    test.skip(!fs.existsSync(REAL_CODEX), NEEDS_A_REAL_CODEX_WITHOUT_AN_ACCOUNT)
     test.setTimeout(300_000)
     const port = await portFreeOnTheMac()
     useRealCodexWithAStandInModel(
@@ -1446,12 +1574,7 @@ test.describe("a REAL Codex whose owner's config.toml limits the variables its c
       'playwright-cli eval document.title'
     ]
     const turns = path.join(env.home, 'stand-in-model.jsonl')
-    const [first, ...then] = commands
-    const model = spawn(
-      process.execPath,
-      [path.join(__dirname, 'fixtures', 'fake-responses.js'), String(port), first, turns, ...then],
-      { stdio: 'ignore' }
-    )
+    const model = standInModel(port, turns, commands)
     const whatTheCommandsSaid = (): string[] =>
       (fs.existsSync(turns) ? fs.readFileSync(turns, 'utf8') : '')
         .split('\n')
@@ -1463,20 +1586,8 @@ test.describe("a REAL Codex whose owner's config.toml limits the variables its c
     const page = await app.firstWindow()
     try {
       await waitBooted(page)
-      await newSessionInWith(page, 'ws-a', 'Codex')
+      const tabId = await startCodexTabInWsA(page)
       const rows = wsRows(page, 'ws-a')
-      await expect(rows).toHaveCount(1, { timeout: 60_000 })
-      const tabId = (await rows.getAttribute('data-tab-id'))!
-      await expect
-        .poll(
-          async () => {
-            if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
-              await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
-            return boundSessionId(page, tabId)
-          },
-          { intervals: [1_000], timeout: 90_000 }
-        )
-        .toBeTruthy()
 
       await sendToCodexTab(page, tabId, 'run them')
       await expect.poll(() => whatTheCommandsSaid().length, { timeout: 120_000 }).toBeGreaterThan(0)

@@ -64,7 +64,7 @@ export function mirrorProjectDir(env: E2EEnv): string {
 
 export interface SshCall {
   argv: string[]
-  phase: 'start' | 'end'
+  phase: 'start' | 'held' | 'end'
   exit?: number
   cols?: number | null
   ts: number
@@ -95,7 +95,7 @@ export function remoteCommandText(argv: string[]): string {
   return encoded ? Buffer.from(encoded[1], 'base64').toString('utf8') : sent
 }
 
-export function sshCommands(env: E2EEnv, phase: 'start' | 'end' = 'start'): string[] {
+export function sshCommands(env: E2EEnv, phase: SshCall['phase'] = 'start'): string[] {
   return sshCalls(env)
     .filter((c) => c.phase === phase)
     .map((c) => remoteCommandText(c.argv))
@@ -169,6 +169,22 @@ export function breakLinkOnCallsNaming(
     path.join(stateDir(env), 'link-breaks'),
     JSON.stringify({ onCallsNaming: text, from, long })
   )
+}
+
+export function holdCallsNamingAllOf(env: E2EEnv, ...calls: string[][]): void {
+  fs.writeFileSync(path.join(stateDir(env), 'calls-held'), JSON.stringify(calls))
+}
+
+export function holdNoCallBesidesThoseAlreadyHeld(env: E2EEnv): void {
+  holdCallsNamingAllOf(env)
+}
+
+export function letHeldCallsThrough(env: E2EEnv): void {
+  fs.rmSync(path.join(stateDir(env), 'calls-held'), { force: true })
+}
+
+export function aHeldTabScriptIsOver(env: E2EEnv): boolean {
+  return fs.existsSync(path.join(stateDir(env), 'held-tab-script-over'))
 }
 
 export function dropTabLinkWhileItsSessionDies(env: E2EEnv, pid: number): void {
