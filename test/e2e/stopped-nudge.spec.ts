@@ -2307,7 +2307,9 @@ test.describe(() => {
           .poll(() => terminalText(page, helperTab), { timeout: 90_000 })
           .toContain('armed /run koloft')
         await expect
-          .poll(() => sessionAsMainSeesIt(page, helperTab), { timeout: 60_000 })
+          .poll(async () => (await sessionAsMainSeesIt(page, helperTab))?.sessionId, {
+            timeout: 60_000
+          })
           .toBeTruthy()
         inEveryHome(A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK)
 
