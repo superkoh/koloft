@@ -1,5 +1,6 @@
 import { execFile } from 'child_process'
 import fs from 'fs'
+import type { Listener } from './listening'
 import type { RestsWhen } from './wire'
 
 const LOG_END_READ_BYTES = 256 * 1024
@@ -25,8 +26,13 @@ function runsNothing(pid: number): Promise<boolean> {
 }
 
 // ADR-0062
-export async function isAtRest(pid: number, when: RestsWhen): Promise<boolean> {
+export async function isAtRest(
+  pid: number,
+  when: RestsWhen,
+  listener: Listener | undefined
+): Promise<boolean> {
   if (when === 'it-runs-nothing') return runsNothing(pid)
+  if (when === 'by-what-it-hears') return !!listener?.atRest()
   try {
     const saysItsState = new RegExp(when.saysItsState)
     const last = endOf(when.log)
@@ -39,7 +45,7 @@ export async function isAtRest(pid: number, when: RestsWhen): Promise<boolean> {
 }
 
 export function bytesIn(when: RestsWhen): number {
-  if (when === 'it-runs-nothing') return 0
+  if (typeof when === 'string') return 0
   try {
     return fs.statSync(when.log).size
   } catch {

@@ -55,6 +55,7 @@ import { launchMode } from '../remote/sync'
 import {
   backgroundOptions,
   ensureControlDir,
+  gaveNoAnswer,
   machineOutOfReach,
   noteMasterRoomWhenItEnds,
   problemOf,
@@ -634,10 +635,10 @@ export class SshHost implements Host, Machine {
     root: string,
     args: string[],
     timeoutMs?: number,
-    onFailure?: (stderr: string) => void
+    onFailure?: Parameters<GitOut>[3]
   ): Promise<string | null> {
     const r = await this.sh(script, ['-C', this.bare(root), ...args], { timeoutMs })
-    if (r.code !== 0) onFailure?.(r.stderr)
+    if (r.code !== 0) onFailure?.(r.stderr, gaveNoAnswer(r))
     return r.code === 0 ? r.stdout.toString('utf8') : null
   }
 

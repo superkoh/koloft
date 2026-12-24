@@ -20,6 +20,7 @@ import {
   gitCommitAll,
   gitInit,
   gitRepoWithAnIncludedEnv,
+  gitWorktreeAdd,
   INCLUDED_ENV,
   newSessionInWith,
   openMenu,
@@ -51,6 +52,7 @@ import {
   sshCalls
 } from './helpers/remote'
 import { EVERY_TAB_KIND_BUT_LOCAL_CLAUDE, kindName, type TabKind } from './helpers/remoteTab'
+import { theOpenTabAsKoloftSavedIt } from './helpers/restartTabs'
 import {
   turnOffItsOnlyAccountRestartAndSeeWhy,
   untilTheActiveTabsTranscriptIsWritten
@@ -248,14 +250,18 @@ async function closeAndLeaveItsWorktreeHalfMade(
   wtDir: string,
   dotGitFile: DotGitFile
 ): Promise<void> {
+  commitThenWorkOnInItsWorktree(wtDir)
+  await closeItsTab(app, page, row)
+  leaveItsWorktreeHalfMade(wtDir, dotGitFile)
+}
+
+function commitThenWorkOnInItsWorktree(wtDir: string): void {
   const inTree = (name: string): string => path.join(wtDir, name)
   fs.writeFileSync(inTree('edited.txt'), 'as committed\n')
   fs.writeFileSync(inTree('missing.txt'), 'committed on the branch\n')
   gitCommitAll(wtDir)
   fs.writeFileSync(inTree('edited.txt'), 'edited since\n')
   fs.writeFileSync(inTree('new.txt'), 'written since\n')
-  await closeItsTab(app, page, row)
-  leaveItsWorktreeHalfMade(wtDir, dotGitFile)
 }
 
 async function closeItsTab(app: ElectronApplication, page: Page, row: Locator): Promise<void> {
@@ -348,6 +354,57 @@ async function liveSessionInTheRows(
   return { sessionId: s.sessionId, folder: fs.existsSync(dir) ? fs.realpathSync(dir) : dir }
 }
 
+async function workspaceThatOffersWorktrees(
+  page: Page,
+  env: E2EEnv,
+  remote: boolean
+): Promise<string> {
+  const wsName = remote ? REMOTE_WS_NAME : 'ws-a'
+  await waitBooted(page)
+  if (remote) {
+    await addRemoteWorkspace(page, env)
+    await expect
+      .poll(async () => (await wsMenuTexts(page, wsName)).join(' | '), { timeout: 60_000 })
+      .toContain('New worktree session')
+  }
+  return wsName
+}
+
+async function startRemoteClaudeInAWorktreeKoloftHasNoRecordOf(
+  page: Page,
+  env: E2EEnv,
+  repo: string,
+  name: string
+): Promise<{ row: Locator; sessionId: string; wtDir: string }> {
+  const wtDir = gitWorktreeAdd(repo, name)
+  const wsName = await workspaceThatOffersWorktrees(page, env, true)
+  const dlg = await openWorktreeSession(page, wsName)
+  const alreadyThere = dlg.locator('.cb-row', {
+    has: page.locator('.wt-name', { hasText: name })
+  })
+  await expect(alreadyThere).toHaveCount(1, { timeout: 20_000 })
+  await alreadyThere.click()
+  await expect(dlg).toHaveCount(0)
+  const row = wsRows(page, wsName)
+  await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 120_000 })
+  return { row, sessionId: await untilTheActiveTabsTranscriptIsWritten(page), wtDir }
+}
+
+const SAVED_SESSIONS_FILE = { codex: 'sessions.json', agy: 'agy-sessions.json' }
+
+function forgetTheWorktreeRecordWhileAppDown(
+  env: E2EEnv,
+  backend: keyof typeof SAVED_SESSIONS_FILE
+): void {
+  const file = path.join(env.userData, SAVED_SESSIONS_FILE[backend])
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
+  expect(Object.keys(saved.resources)).toHaveLength(1)
+  saved.resources = {}
+  for (const member of Object.values<{ worktreeResourceId?: string }>(saved.members))
+    delete member.worktreeResourceId
+  fs.writeFileSync(file, JSON.stringify(saved))
+}
+
 async function startWorktreeTabWithATranscript(
   page: Page,
   env: E2EEnv,
@@ -355,14 +412,7 @@ async function startWorktreeTabWithATranscript(
   repo: string,
   name: string
 ): Promise<{ row: Locator; sessionId: string; wtDir: string }> {
-  const wsName = kind.remote ? REMOTE_WS_NAME : 'ws-a'
-  await waitBooted(page)
-  if (kind.remote) {
-    await addRemoteWorkspace(page, env)
-    await expect
-      .poll(async () => (await wsMenuTexts(page, wsName)).join(' | '), { timeout: 60_000 })
-      .toContain('New worktree session')
-  }
+  const wsName = await workspaceThatOffersWorktrees(page, env, kind.remote)
   const dlg = await openWorktreeSession(page, wsName)
   await dlg.locator('input').fill(name)
   const row = wsRows(page, wsName)
@@ -1029,6 +1079,119 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
         }
       })
     }
+
+    test.describe('on another machine, in a worktree Koloft has no record of', () => {
+      test.beforeEach(({ env }) => {
+        test.setTimeout(300_000)
+        seedSettings(env, { hintsOff: true })
+      })
+
+      for (const [i, kind] of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE.filter((k) => k.remote).entries()) {
+        const dotGitFile = i % 2 ? 'leading nowhere' : 'gone'
+        test(`a click on a ${kindName(kind)} row whose worktree folder is half made, its .git file ${dotGitFile}, and whose worktree Koloft has no record of resumes the same session with that folder a real worktree on its branch again: the work left in it is kept, the missing file and the .worktreeinclude file are back`, async ({
+          env
+        }) => {
+          kind.install(env)
+          const repo = gitRepoWhoseWorktreesGetAnEnv(remoteDir(env))
+          const before = await launchWithRemote(env)
+          let left: { sessionId: string; wtDir: string }
+          try {
+            const { row, ...started } =
+              kind.backend === 'claude'
+                ? await startRemoteClaudeInAWorktreeKoloftHasNoRecordOf(
+                    before.page,
+                    env,
+                    repo,
+                    'half-made'
+                  )
+                : await startWorktreeTabWithATranscript(before.page, env, kind, repo, 'half-made')
+            left = started
+            await closeAndLeaveItsWorktreeHalfMade(
+              before.app,
+              before.page,
+              row,
+              left.wtDir,
+              dotGitFile
+            )
+          } finally {
+            await quitAndClose(before.app)
+          }
+          if (kind.backend !== 'claude') forgetTheWorktreeRecordWhileAppDown(env, kind.backend)
+
+          const { app, page } = await launch(env)
+          try {
+            await waitBooted(page)
+            const row = wsRows(page, REMOTE_WS_NAME)
+            await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
+            await clickUntilItRuns(page, row, left.sessionId)
+            expectARealWorktreeWithItsWorkKept(left.wtDir)
+          } finally {
+            await quitAndClose(app)
+          }
+        })
+      }
+
+      test('restarting (⇧⌘R) a running remote Claude Code session whose worktree folder is half made and whose worktree Koloft has no record of resumes the same session in it with that folder a real worktree on its branch again', async ({
+        env
+      }) => {
+        const repo = gitRepoWhoseWorktreesGetAnEnv(remoteDir(env))
+        const { app, page } = await launchWithRemote(env)
+        try {
+          const { row, sessionId, wtDir } = await startRemoteClaudeInAWorktreeKoloftHasNoRecordOf(
+            page,
+            env,
+            repo,
+            'half-made'
+          )
+          commitThenWorkOnInItsWorktree(wtDir)
+          leaveItsWorktreeHalfMade(wtDir, 'gone')
+          await triggerRestart(app)
+
+          const calls = await waitForCalls(env, 2, 90_000)
+          expect(resumedId(calls[1])).toBe(sessionId)
+          expect(fs.realpathSync(calls[1].cwd)).toBe(fs.realpathSync(wtDir))
+          expectARealWorktreeWithItsWorkKept(wtDir)
+          await expect(row).toHaveCount(1)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+
+      test('when Koloft opens again, a remote Claude Code tab whose worktree folder was left half made and whose worktree Koloft has no record of is not started by itself: a toast says it needs a click, and the folder stays as it was', async ({
+        env
+      }) => {
+        const repo = gitRepoWhoseWorktreesGetAnEnv(remoteDir(env))
+        const before = await launchWithRemote(env)
+        let wtDir: string
+        try {
+          const started = await startRemoteClaudeInAWorktreeKoloftHasNoRecordOf(
+            before.page,
+            env,
+            repo,
+            'half-made'
+          )
+          wtDir = started.wtDir
+          commitThenWorkOnInItsWorktree(wtDir)
+          await theOpenTabAsKoloftSavedIt(env, started.sessionId)
+        } finally {
+          await quitAndClose(before.app)
+        }
+        leaveItsWorktreeHalfMade(wtDir, 'gone')
+
+        const { app, page } = await launch(env)
+        try {
+          await expect(page.locator('.toast-msg')).toContainText(
+            'needs you — its worktree changed. Click it to resume.',
+            { timeout: 90_000 }
+          )
+          expect(readCalls(env)).toHaveLength(1)
+          expect(fs.existsSync(path.join(wtDir, '.git'))).toBe(false)
+          expectTheUncommittedWorkIsThere(wtDir)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+    })
   })
 
   test.describe('fault tolerance', () => {
