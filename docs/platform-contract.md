@@ -5679,3 +5679,22 @@ signals `-pgid` only while the check says the group is there.
 - Measured 2026-12-23 on macOS 27.2.1, node 24.22.3: each of the three started as above,
   then `kill -HUP` to its pid, alive checked 1 s later; one run. Seen first as a Codex
   keeper gone after a quit in the e2e test VM, whose fake remote machine is macOS.
+
+## §103 curl and wget asking a web API with a token that no process list shows
+
+- **curl takes the header from a config on stdin**: `printf 'header = "Authorization:
+  Bearer %s"\n' "$tok" | curl -K - …` sent it (7.88.1 and Alpine 3.13's 7.79.1), with the
+  token in no argument. `-w '%{http_code}'` prints the status, `000` and a non-zero exit
+  when the server was not reached; without `-L` a 302 stays a 302.
+- **GNU wget takes it from a settings file**: `header = Authorization: Bearer <tok>` in a
+  file named by `WGETRC` was sent (1.21.3). `-q -S` still prints the answer's
+  `HTTP/1.1 <status>` line to stderr, and nothing like it when the server was not reached.
+  `--content-on-error` keeps the body of a 403, but a 401 leaves no body.
+  `--max-redirect=0` leaves a 302 a 302.
+- **BusyBox wget has no `--version` that names GNU Wget**, which tells the two apart.
+- **Several accounts take as long as one** when each asks in the background of the same
+  ssh run: over an open ssh connection, with a server that waits 300 ms before it answers,
+  1 account took 332-338 ms and 5 took 334-337 ms with curl, 326-336 and 334-338 ms with
+  wget; the first run, which also opened the connection through a jump host, took 583 ms.
+- Measured 2026-12-22 in the Docker ssh lab (Debian 12 with curl, then with wget in its
+  place; Alpine 3.13) against a fake GitHub API on the Mac, five runs each.
