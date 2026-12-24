@@ -124,6 +124,7 @@ export class Butler {
   private deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   private waitingForWords: string | undefined
   private launchedWith: PromptState | undefined
+  private tabRunsWith: Pick<ButlerSession, 'carried' | 'skipsPermissionPrompts'> = {}
   private newsItsProcessLacks: readonly OldConversationNews[] = []
   private noticeOnItsWay = false
   private heldTellFor: string | undefined
@@ -297,8 +298,7 @@ export class Butler {
       return refusal(errorText(error))
     }
     if (!tabId) return refusal(`${launch.title} could not start.`)
-    this.changeSession(({ carried: _before, ...kept }) => ({
-      ...kept,
+    this.tabRunsWith = {
       skipsPermissionPrompts,
       ...((launch.model || launch.effort) && {
         carried: {
@@ -306,7 +306,7 @@ export class Butler {
           ...(launch.effort && { effort: launch.effort })
         }
       })
-    }))
+    }
     this.resident = tabId
     this.launchedWith = launchedWith
     this.newsItsProcessLacks = []
@@ -335,6 +335,8 @@ export class Butler {
   private takeOver(tabId: string, key: string): void {
     this.resident = tabId
     this.launchedWith = undefined
+    const { carried, skipsPermissionPrompts = this.d.skipsPermissionPrompts() } = this.session
+    this.tabRunsWith = { skipsPermissionPrompts, ...(carried && { carried }) }
     this.newsItsProcessLacks = this.untoldTo(key)
   }
 
@@ -469,7 +471,8 @@ export class Butler {
     }
     this.forgetTab(tabId)
     const agent = identityOf(key)!.backendId
-    this.changeSession((s) => {
+    this.changeSession(({ carried: _before, ...kept }) => {
+      const s = { ...kept, ...this.tabRunsWith }
       const pluginsSeen =
         s.pluginsSeen?.key === key
           ? s.pluginsSeen
