@@ -22,14 +22,14 @@ function named(verb: string, kind: string, name: string | undefined): string {
 }
 
 // PLATFORM§32
-function repoFlagOrFolder(args: GhArgs): Where {
+function repoFlagOrFolder(args: GhArgs, repoOfTheFolder: FolderRepo = 'set-default'): Where {
   const repo = args.value('repo')
-  return repo ? { target: repo } : { repoOfTheFolder: 'set-default' }
+  return repo ? { target: repo } : { repoOfTheFolder }
 }
 
 // PLATFORM§32
 const repoWordOrFolder = (repo: string | undefined): Where =>
-  repo ? { target: repo } : { repoOfTheFolder: 'first-remote' }
+  repo ? { target: repo } : { repoOfTheFolder: 'set-default' }
 
 function visibilityAsk(visibility: string | undefined, where: Where): GhAsk {
   return {
@@ -58,7 +58,7 @@ function secretOrVariableAsk(args: GhArgs, forTheUser: boolean): GhAsk | undefin
       ? { target: organization(org) }
       : forTheUser
         ? { target: YOUR_ACCOUNT }
-        : repoFlagOrFolder(args))
+        : repoFlagOrFolder(args, 'first-remote'))
   }
 }
 
@@ -156,17 +156,18 @@ function endpointPath(endpoint: string): string {
 
 function graphqlAsk(fields: Map<string, string>): GhAsk | undefined {
   const query = fields.get('query') ?? ''
-  const issues = [...query.matchAll(/\bdeleteIssue\s*\(/g)].length
-  const boards = [...query.matchAll(/\bdeleteProjectV2\s*\(/g)].length
-  if (issues + boards === 0) return undefined
+  const deletes = [...query.matchAll(/\bdelete(Issue|ProjectV2)\s*\(([^)]*)/g)]
+  const issues = deletes.filter(([, kind]) => kind === 'Issue').length
+  const boards = deletes.length - issues
+  if (deletes.length === 0) return undefined
   const what = [
     issues === 1 ? 'an issue' : issues && `${issues} issues`,
     boards === 1 ? 'a project board' : boards && `${boards} project boards`
   ].filter(Boolean)
-  const ids = [...query.matchAll(/\b(?:issueId|projectId)\s*:\s*"([^"]+)"/g)]
-    .map(([, id]) => id)
+  const ids = deletes
+    .flatMap(([, , input]) => /\b(?:issueId|projectId)\s*:\s*"([^"]+)"/.exec(input)?.[1] ?? [])
     .slice(0, IDS_SHOWN)
-  const more = issues + boards - ids.length
+  const more = deletes.length - ids.length
   return {
     action: `Delete ${what.join(' and ')}`,
     target: ids.length

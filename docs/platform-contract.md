@@ -2497,15 +2497,18 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   other `delete` commands list none. In `gh repo edit`, `-h` is `--homepage`, not help.
   (2026-12-23, gh 2.102.0, by hand, no request sent.)
 - **Which repository gh acts on in a folder** (read in cli/cli v2.104.0
-  `pkg/cmd/factory/default.go`, `context/context.go`, `context/remote.go` and
-  `pkg/cmdutil/repo_override.go`, 2026-12-23, not run): remotes are tried in the order
-  `upstream`, `github`, `origin`, then the rest. `gh repo delete` and `gh repo edit` with no
-  repository named take the first of them, and read neither `-R` nor `GH_REPO`. The
-  commands that have `-R` take `-R`, then `GH_REPO`, then the remote whose
-  `remote.<name>.gh-resolved` is set (`base` means that remote, `owner/name` means that
-  repository), then, with no terminal, the first remote. So in a fork's clone a plain
-  `gh secret set` changes the parent, not `origin`. `{owner}`, `{repo}`, `:owner` and
-  `:repo` in a `gh api` endpoint are filled in the same way.
+  `pkg/cmd/root/root.go`, `pkg/cmd/factory/default.go`, `context/context.go`,
+  `context/remote.go` and `pkg/cmdutil/repo_override.go`, 2026-12-23, not run): remotes are
+  tried in the order `upstream`, `github`, `origin`, then the rest. The commands that have
+  `-R` take `-R`, then `GH_REPO`. After those, all but `secret` and `variable` take the
+  remote whose `remote.<name>.gh-resolved` is set (`base` means that remote, `owner/name`
+  means that repository, both written by `gh repo set-default`), then, with no terminal,
+  the first remote. `gh repo delete` and `gh repo edit` do the same with no repository
+  named, but read neither `-R` nor `GH_REPO`. `gh variable` takes the first remote and never
+  reads `gh-resolved`; `gh secret set` and `delete` do so too with one remote, and with more
+  than one refuse, or ask at a terminal. So in a fork's clone a plain `gh variable set`
+  changes the parent, not `origin`. `{owner}`, `{repo}`, `:owner` and `:repo` in a `gh api`
+  endpoint are filled in as for the commands that read `gh-resolved`.
 - **`gh api` sends POST once it has a field or `--input` and no `--method`**, else GET
   (`pkg/cmd/api/api.go`, v2.104.0, read 2026-12-23).
 - **A commit status** (`gh api -X POST repos/o/r/statuses/<sha> -f state=… -f context=…

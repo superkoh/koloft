@@ -72,7 +72,7 @@ function parse(args: readonly string[], flags: ValueFlags): GhArgs {
       continue
     }
     const long = arg.startsWith('--')
-    const [, name, joined] = long ? /^--([^=]*)(=[^]*)?$/.exec(arg)! : /^-(.)([^]+)?$/.exec(arg)!
+    const [, name, joined] = long ? /^--([^=]*)(=[^]*)?$/.exec(arg)! : /^-([^])([^]+)?$/.exec(arg)!
     const flag = long ? name : flags.short[name]
     if (!flag || !flags.long.has(flag)) continue
     if (joined !== undefined) keep(flag, joined.replace(/^=/, ''))
