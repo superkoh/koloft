@@ -3,7 +3,8 @@ import fs from 'fs'
 import type { BackendId } from '@shared/types'
 import { ofEachAgent } from '@core/agent/registry'
 import { writePrivateAtomically } from '@core/privateFile'
-import { cmpVersion, isNewer } from './releaseNotes'
+import { isRecord } from '@core/unknownValue'
+import { cmpVersion, isNewer, isPlainVersion } from './releaseNotes'
 
 const ADDRESS =
   'https://raw.githubusercontent.com/superkoh/koloft/agent-versions/agent-versions.txt'
@@ -12,7 +13,6 @@ export const LIST_IS_READ_EVERY_MS = 60 * 60_000
 export const A_CLOCK_MAY_BE_SLOW_BY_MS = 10 * 60_000
 const ANSWERS_WITHIN_MS = 30_000
 const UTC_WHOLE_SECONDS = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/
-const VERSION = /^\d+\.\d+\.\d+$/
 
 interface ListedVersion {
   version: string
@@ -40,11 +40,8 @@ export interface VersionsNow {
   takenBack(version: string): boolean
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
 const isVersion = (value: unknown): value is string =>
-  typeof value === 'string' && VERSION.test(value)
+  typeof value === 'string' && isPlainVersion(value)
 
 function listOf<T>(value: unknown, isOne: (one: unknown) => one is T): T[] {
   if (value === undefined) return []
@@ -58,7 +55,7 @@ const isListedVersion = (value: unknown): value is ListedVersion =>
 function signedList(text: string, publicKey: string): VersionList {
   const endOfSignature = text.indexOf('\n')
   const body = text.slice(endOfSignature + 1)
-  const signature = Buffer.from(text.slice(0, Math.max(0, endOfSignature)), 'base64')
+  const signature = Buffer.from(text.slice(0, endOfSignature), 'base64')
   const key = { key: Buffer.from(publicKey, 'base64'), format: 'der', type: 'spki' } as const
   if (!crypto.verify(null, Buffer.from(body), key, signature))
     throw new Error('its signature does not match')
@@ -115,10 +112,7 @@ export class TestedVersions {
         .filter((version) => !takenBack.includes(version))
         .sort(cmpVersion)
         .at(-1) ?? builtIn.tested
-    return {
-      wanted,
-      takenBack: (version) => version !== wanted && takenBack.includes(version)
-    }
+    return { wanted, takenBack: (version) => takenBack.includes(version) }
   }
 
   afterEachRead(listener: (listChanged: boolean) => void): void {
@@ -126,10 +120,10 @@ export class TestedVersions {
   }
 
   async read(): Promise<void> {
-    const before = this.list?.text
+    const before = this.list
     this.takeIfNewer(this.saved())
     if (this.takeIfNewer(await this.online())) this.save()
-    const listChanged = this.list?.text !== before
+    const listChanged = this.list !== before
     for (const listener of this.afterEachReadDo) listener(listChanged)
   }
 

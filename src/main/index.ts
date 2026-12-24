@@ -6515,6 +6515,7 @@ const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
     userData: app.getPath('userData'),
     appVersion: app.getVersion(),
     testedVersions,
+    isTurnedOn: (backend) => loadSettings().sessionMethods.enabled[backend],
     homeAccounts: homeAccountsDeps,
     keychainRead,
     keychainWrite,

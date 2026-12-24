@@ -78,6 +78,7 @@ export interface KoloftForAgents {
   userData: string
   appVersion: string
   testedVersions: Pick<TestedVersions, 'of' | 'afterEachRead'>
+  isTurnedOn(backend: BackendId): boolean
   homeAccounts: HomeAccountsDeps
   keychainRead(kind: AccountKind, name: string): Promise<string | null>
   keychainWrite(kind: AccountKind, name: string, secret: string): Promise<boolean>

@@ -29,7 +29,9 @@ export const start: StartAgent = (koloft) => {
     codexSessions: () => sessions
   })
   const { pickCodexHome } = accounts
-  testedVersions.afterEachRead((listChanged) => void sessions?.followTheTestedVersions(listChanged))
+  testedVersions.afterEachRead(
+    (listChanged) => void sessions?.followTheTestedVersions(listChanged, koloft.isTurnedOn('codex'))
+  )
 
   return {
     main: {

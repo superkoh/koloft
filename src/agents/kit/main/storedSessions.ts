@@ -50,7 +50,7 @@ import {
   THE_SESSION_FOLDER_IS_MISSING
 } from '../../../main/resumePlan'
 import type { CliRuntime } from '../../../main/cliRuntime'
-import { fitToRun, type AgentCli } from './ownCopy'
+import { runtimeToStartOn, type AgentCli } from './ownCopy'
 import { ownerPartsOver, ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
 import { forgetAgentsInLoginShell } from '../../../main/loginShell'
 import type { LaunchedSession } from '../../../main/accountPicker'
@@ -204,7 +204,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   protected binary?: string
   protected binaryVersion?: string
   protected processEnv?: NodeJS.ProcessEnv
-  private warnedVersion?: string
+  private lastNotice?: string
   protected refreshing?: Promise<void>
   private historyError?: Error
   private launchingKeys = new Set<string>()
@@ -307,22 +307,23 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return { id: this.id, available: true, version, verified, isKoloftsCopy }
   }
 
-  private async probe(forATab: boolean): Promise<BackendAvailability> {
+  private probe(forATab: boolean): Promise<() => BackendAvailability> {
     const whenTooOld = forATab || !this.probedBefore
     this.probedBefore = true
-    try {
-      return this.runFromNowOn(
-        await fitToRun(this.cli, { whenTooOld, whenTakenBack: forATab }, this.deps.error)
-      )
-    } catch (error) {
-      this.binary = undefined
-      this.binaryVersion = undefined
-      this.processEnv = undefined
-      return {
-        id: this.id,
-        available: false,
-        reason: error instanceof Error ? error.message : `${this.label} CLI is unavailable.`
-      }
+    return runtimeToStartOn(this.cli, { whenTooOld, whenTakenBack: forATab }, this.deps.error).then(
+      (runtime) => () => this.runFromNowOn(runtime),
+      (error) => () => this.runNothingFromNowOn(error)
+    )
+  }
+
+  private runNothingFromNowOn(error: unknown): BackendAvailability {
+    this.binary = undefined
+    this.binaryVersion = undefined
+    this.processEnv = undefined
+    return {
+      id: this.id,
+      available: false,
+      reason: error instanceof Error ? error.message : `${this.label} CLI is unavailable.`
     }
   }
 
@@ -400,14 +401,14 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     )
       return probed.reply
     if (this.probing) return this.probing
-    const look = this.probe(!!opts.forATab)
-      .then((reply) => {
-        if (this.probing === look) this.probed = { at: Date.now(), reply }
-        return reply
-      })
-      .finally(() => {
-        if (this.probing === look) this.probing = undefined
-      })
+    const look = this.probe(!!opts.forATab).then((takeUp) => {
+      const wasForgottenMeanwhile = this.probing !== look
+      if (wasForgottenMeanwhile) return this.availability(opts)
+      this.probing = undefined
+      const reply = takeUp()
+      this.probed = { at: Date.now(), reply }
+      return reply
+    })
     this.probing = look
     return look
   }
@@ -430,12 +431,13 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   }
 
   // ADR-0067
-  async followTheTestedVersions(listChanged: boolean): Promise<void> {
-    if (this.shuttingDown) return
+  async followTheTestedVersions(listChanged: boolean, isTurnedOn: boolean): Promise<void> {
     if (listChanged) this.forgetAvailability()
+    else await this.probing
+    if (this.shuttingDown) return
     if (this.binaryVersion) await this.cli.noteUsed(this.binaryVersion)
     const isUsedInKoloft = this.runs.size > 0 || this.store.listMembers().length > 0
-    if (isUsedInKoloft) await this.updateBehind()
+    if (isTurnedOn && isUsedInKoloft) await this.updateBehind()
     await this.cli.removeCopiesNobodyUses()
   }
 
@@ -456,15 +458,16 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     if (binaryGone(error)) this.forgetProbe()
   }
 
-  private noticeAbout(version: string): string | undefined {
+  private noticeAbout(version: string | undefined): string | undefined {
+    if (!version) return undefined
     if (this.cli.takenBack(version))
       return `${this.cli.product} ${version} has a known problem with Koloft, and a good version could not be downloaded yet. It may misbehave.`
     return this.cli.isNewerThanTested(version) ? this.untestedNotice(version) : undefined
   }
 
-  private warnOnceAbout(version: string, notice: string): void {
-    if (this.warnedVersion === version) return
-    this.warnedVersion = version
+  private warnOnce(notice: string | undefined): void {
+    if (!notice || this.lastNotice === notice) return
+    this.lastNotice = notice
     this.deps.error(notice)
   }
 
@@ -996,7 +999,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       throw new Error(`This ${this.label} session is already open.`)
     const prepared = this.prepare(opts)
     const version = this.binaryVersion
-    const notice = version && this.noticeAbout(version)
+    const notice = this.noticeAbout(version)
     if (version) void this.cli.noteUsed(version)
     void this.updateBehind()
     const starting = { tabId: '', account: this.launchAccount(prepared) }
@@ -1042,7 +1045,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       this.starting.delete(starting)
     }
     this.changed()
-    if (version && notice) this.warnOnceAbout(version, notice)
+    this.warnOnce(notice)
     return { id: run.tabId, cwd }
   }
 

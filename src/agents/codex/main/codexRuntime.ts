@@ -1,5 +1,4 @@
 import path from 'path'
-import { shq } from '@shared/shellQuote'
 import { codexEnvironment } from './codexTransport'
 import type { CliSpec } from '../../../main/cliRuntime'
 import type { TestedVersions, VersionsNow } from '../../../main/testedVersions'
@@ -41,17 +40,14 @@ export const codexOwnCopy = (userData: string, list: ListOfTestedVersions): OwnC
     // CODEX§22
     argsThatOnlyReadTheSettings: ['features', 'list'],
     versionsNow: () => codexVersionsNow(list),
-    makersTeam: () => (process.env.KOLOFT_TEST_TOOL_INSTALLER ? null : OPENAI_SIGNS_AS_TEAM),
+    makersTeam: OPENAI_SIGNS_AS_TEAM,
     userData,
     // CODEX§22
     programOnceComplete: (folder) => path.join(folder, 'packages/standalone/current/bin/codex'),
     download: (into, version, loginEnv) => {
       const bin = path.join(into, 'bin')
-      const testInstaller = process.env.KOLOFT_TEST_TOOL_INSTALLER
       return {
-        command: testInstaller
-          ? `${shq(testInstaller)} ${agent.command}`
-          : codexInstallCommand(version),
+        command: codexInstallCommand(version),
         env: {
           ...loginEnv,
           CODEX_HOME: into,

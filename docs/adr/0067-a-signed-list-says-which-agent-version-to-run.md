@@ -17,10 +17,11 @@ whole, so a mistake in `bad` never passes as an empty `bad`; keys Koloft does no
 ignored, so an agent can add facts of its own later. The last list is saved with its signature
 and checked again when read. Only a build that is not packaged takes another address or key
 (`KOLOFT_AGENT_VERSIONS_URL`, `KOLOFT_AGENT_VERSIONS_KEY`).
-A changed list is acted on at once only for an agent the person has sessions of in Koloft, so
-nobody downloads an agent they do not use. When only a version in `bad` is there, a new tab
-waits for a good one, up to the same 5 minutes as for one below the minimum, and then opens on
-what is there.
+A changed list is acted on at once only for an agent that is turned on and that the person
+has sessions of in Koloft, so nobody downloads an agent they do not use. When only a
+version in `bad` is there, a new tab waits for a good one, up to the same 5 minutes as for
+one below the minimum, and then opens on what is there. When `bad` leaves no good version
+at all, nothing is downloaded.
 The script that publishes the list lives outside this repo. It reads `TESTED_CODEX_VERSION`,
 `MIN_CODEX_VERSION` and the public key from the source of each release, so their names, their
 file and the key as one unbroken text must stay.

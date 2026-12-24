@@ -86,7 +86,7 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
   }
 })
 
-import { MIN_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
+import { MIN_CODEX_VERSION, TESTED_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 import { codexHomeAccounts, codexHomeOf } from '../../src/agents/codex/main/codexAccounts'
 import { codexSessionKey } from '../../src/agents/codex/main/codexSessionKey'
 import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
@@ -133,6 +133,7 @@ let world: World
 let tested: string
 let list: TestedVersions
 let listsMade: number
+let codexIsTurnedOn: boolean
 let sessions: CodexSessions
 let tabs: TabStarted[]
 let behindTheTabs: Promise<void>[]
@@ -175,6 +176,14 @@ function koloftHas(version: string, text = codexThatSays(version)): void {
   fs.symlinkSync(release, path.join(standalone, 'current'))
 }
 
+const theLook = {
+  holds: (version: string, endsWith = ''): string => {
+    fs.writeFileSync(inHome('the-look-holds'), '')
+    return `${codexThatSays(version)}while [ -f "${inHome('the-look-holds')}" ]; do /bin/sleep 0.02; done\n${endsWith}`
+  },
+  goesOn: (): void => fs.rmSync(inHome('the-look-holds'))
+}
+
 function nobodyUsedTheCopyFor(version: string, ms: number): void {
   const at = new Date(Date.now() - ms)
   fs.utimesSync(folderOf(version), at, at)
@@ -186,8 +195,12 @@ const linesOf = (name: string): string[] =>
 const installs = (): string[] => linesOf('installs')
 
 const theDownload = {
-  holds: (): void => fs.writeFileSync(inHome('installer-holds'), ''),
-  goesOn: (): void => fs.rmSync(inHome('installer-holds'), { force: true }),
+  holds: (onlyOf = 'every-version'): void =>
+    fs.writeFileSync(inHome(`installer-holds-${onlyOf}`), ''),
+  goesOn: (): void => {
+    for (const name of fs.readdirSync(world.home))
+      if (name.startsWith('installer-holds-')) fs.rmSync(inHome(name))
+  },
   does: (line: string): void => fs.writeFileSync(inHome('installer-first'), line),
   works: (): void => fs.rmSync(inHome('installer-first'), { force: true })
 }
@@ -214,7 +227,9 @@ function noteWhatRunsBehindTheTabs(): void {
 }
 
 const readsTheList = (from: TestedVersions, by: CodexSessions): void =>
-  from.afterEachRead((changed) => behindTheTabs.push(by.followTheTestedVersions(changed)))
+  from.afterEachRead((changed) =>
+    behindTheTabs.push(by.followTheTestedVersions(changed, codexIsTurnedOn))
+  )
 
 const whatRunsBehindTheTabsEnded = (): Promise<unknown> => Promise.all(behindTheTabs)
 
@@ -223,12 +238,12 @@ function writeInstaller(): void {
     inHome('installer'),
     `#!/bin/sh
 echo "$1 into $CODEX_HOME" >> "${inHome('installs')}"
-while [ -f "${inHome('installer-holds')}" ]; do
+version=$(basename "$CODEX_HOME")
+while [ -f "${inHome('installer-holds-every-version')}" ] || [ -f "${inHome('installer-holds-')}$version" ]; do
   echo working > "${inHome('installer-works')}"
   /bin/sleep 0.02
 done
 [ ! -f "${inHome('installer-first')}" ] || . "${inHome('installer-first')}"
-version=$(basename "$CODEX_HOME")
 release="$CODEX_HOME/packages/standalone/releases/$version-test-mac"
 rm -rf "$CODEX_HOME/packages/standalone/releases"
 mkdir -p "$release/bin"
@@ -322,6 +337,7 @@ beforeEach(async () => {
   said = []
   ranOnTheMachine = []
   listsMade = 0
+  codexIsTurnedOn = true
   list = listFor(THIS_KOLOFT)
   await koloftIsTestedWith(TESTED)
   writeInstaller()
@@ -474,7 +490,7 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
     expect(await aTabThatStartsRuns('second')).toBe(copyOf(TESTED))
   })
 
-  it('a copy newer than the tested version, as another running Koloft can put there, is never run and is left in place: a tab runs the newest copy that is not newer', async () => {
+  it('a copy newer than the tested version, as another running Koloft can put there, is left in place and not run while an older good one is there: a tab runs the newest copy that is not newer', async () => {
     koloftHas(TOO_OLD)
     koloftHas(OLDER)
     koloftHas(NEWER)
@@ -928,19 +944,74 @@ describe('when the list changes while Koloft is open', () => {
   })
 
   it('a look at the Mac that was under way when the list changed does not leave its answer from before in Settings', async () => {
-    const holds = inHome('the-look-holds')
-    fs.writeFileSync(holds, '')
-    writeProgram(
-      personsCodex(),
-      `${codexThatSays(NEWER)}while [ -f "${holds}" ]; do /bin/sleep 0.02; done\n`
-    )
+    writeProgram(personsCodex(), theLook.holds(NEWER))
     const look = sessions.availability()
     await vi.waitFor(() => expect(linesOf('asked')).toEqual([`${NEWER} --version`]))
     await koloftIsTestedWith(NEWER)
-    fs.rmSync(holds)
+    theLook.goesOn()
     await look
     await whatRunsBehindTheTabsEnded()
     expect(await sessions.availability()).toMatchObject({ version: NEWER, verified: true })
+  })
+
+  it.each([
+    { end: 'ends well', endsWith: '' },
+    { end: 'fails', endsWith: 'exit 1\n' }
+  ])(
+    'a look at the Mac that was under way when the list changed and then $end decides nothing: tabs run the version the list says now, before and after it ended',
+    async ({ endsWith }) => {
+      koloftHas(TESTED, theLook.holds(TESTED, endsWith))
+      const look = sessions.availability()
+      await vi.waitFor(() => expect(linesOf('asked')).toEqual([`${TESTED} --version`]))
+      koloftHas(NEXT)
+      await koloftIsTestedWith(NEXT)
+      expect(await aTabThatStartsRuns('before it ended')).toBe(copyOf(NEXT))
+      theLook.goesOn()
+      expect(await look).toMatchObject({ available: true, version: NEXT })
+      expect(await aTabThatStartsRuns('after it ended')).toBe(copyOf(NEXT))
+    }
+  )
+
+  it('the list changes again while a version downloads: the one it says now is downloaded at once, not after the other', async () => {
+    const ONE_MORE = '9.8.0'
+    koloftHas(TESTED)
+    await start('open')
+    theDownload.holds()
+    await koloftIsTestedWith(NEXT)
+    await vi.waitFor(() => expect(installs()).toHaveLength(1))
+    await koloftIsTestedWith(ONE_MORE)
+    await vi.waitFor(() =>
+      expect(installs()).toEqual([
+        `codex into ${folderOf(NEXT)}`,
+        `codex into ${folderOf(ONE_MORE)}`
+      ])
+    )
+    theDownload.goesOn()
+    await whatRunsBehindTheTabsEnded()
+    expect(await aTabThatStartsRuns('after')).toBe(copyOf(ONE_MORE))
+  })
+
+  it('a person who turned Codex off gets no download, though they have a session from before; once it is on again, the next read downloads', async () => {
+    thePersonHas(OLDER)
+    thePersonHasASessionFromBefore()
+    codexIsTurnedOn = false
+    await koloftIsTestedWith(NEXT)
+    await whatRunsBehindTheTabsEnded()
+    expect(installs()).toEqual([])
+    codexIsTurnedOn = true
+    await list.read()
+    await theCopyArrives()
+  })
+
+  it("the list no longer names the version of Koloft's only copy, and wants an older one: a tab opens on that copy at once, called newer than tested, and the next one runs the wanted version that arrived behind it", async () => {
+    koloftHas(NEWER)
+    theDownload.holds()
+    expect(await aTabThatStartsRuns('first')).toBe(copyOf(NEWER))
+    expect(said).toEqual([expect.stringMatching(NOT_TESTED_WITH)])
+    theDownload.goesOn()
+    await theCopyArrives()
+    expect(await aTabThatStartsRuns('second')).toBe(copyOf(TESTED))
+    expect(said).toHaveLength(1)
   })
 
   it("a person's Codex newer than the new answer is called so on the tab that runs it, though it was not when Koloft first looked", async () => {
@@ -1043,6 +1114,95 @@ describe('when the list takes a version back', () => {
     expect(installs()).toHaveLength(1)
   })
 
+  it('a tab that waits for the good version gets it while the download of another one, taken back meanwhile, still runs', async () => {
+    koloftHas(TESTED)
+    await start('open')
+    theDownload.holds(NEXT)
+    await koloftIsTestedWith(NEXT)
+    await vi.waitFor(() => expect(installs()).toEqual([`codex into ${folderOf(NEXT)}`]))
+    await theListSays({ codex: good(TESTED, NEXT, OLDER), bad: { codex: [TESTED, NEXT] } })
+    expect(await aTabThatStartsRuns('next')).toBe(copyOf(OLDER))
+    expect(fs.existsSync(copyOf(NEXT))).toBe(false)
+  })
+
+  it('a version a tab already called newer than tested gets its own notice once the list takes it back', async () => {
+    thePersonHas(NEWER)
+    theDownload.does('exit 1')
+    await start('before')
+    await whatRunsBehindTheTabsEnded()
+    expect(said).toEqual([expect.stringMatching(NOT_TESTED_WITH)])
+    await theListSays({ codex: good(TESTED), bad: { codex: [NEWER] } })
+    expect(await aTabThatStartsRuns('after')).toBe(personsCodex())
+    expect(said.at(-1)).toMatch(new RegExp(`${NEWER} has a known problem`))
+  })
+
+  describe('and it is the built-in one, with no other good one listed', () => {
+    const BEFORE_IT = '0.170.0'
+    const takesBackTheBuiltInOne = (): Promise<void> =>
+      theListSays({ bad: { codex: [TESTED_CODEX_VERSION] } })
+
+    it.each([
+      {
+        there: "the person's own good Codex",
+        have: () => {
+          koloftHas(TESTED_CODEX_VERSION)
+          thePersonHas(BEFORE_IT)
+        },
+        runs: personsCodex
+      },
+      {
+        there: 'an older good copy',
+        have: () => {
+          koloftHas(TESTED_CODEX_VERSION)
+          koloftHas(BEFORE_IT)
+        },
+        runs: () => copyOf(BEFORE_IT)
+      },
+      {
+        there: "an older good copy beside the person's bad one",
+        have: () => {
+          thePersonHas(TESTED_CODEX_VERSION)
+          koloftHas(BEFORE_IT)
+        },
+        runs: () => copyOf(BEFORE_IT)
+      }
+    ])('$there runs, with no notice, and nothing is downloaded', async ({ have, runs }) => {
+      have()
+      await takesBackTheBuiltInOne()
+      expect(await aTabThatStartsRuns('first')).toBe(runs())
+      await list.read()
+      await whatRunsBehindTheTabsEnded()
+      expect(await aTabThatStartsRuns('second')).toBe(runs())
+      expect(said).toEqual([])
+      expect(installs()).toEqual([])
+    })
+
+    it.each([
+      {
+        bad: "Koloft's copy",
+        have: () => koloftHas(TESTED_CODEX_VERSION),
+        runs: () => copyOf(TESTED_CODEX_VERSION)
+      },
+      {
+        bad: "the person's own",
+        have: () => thePersonHas(TESTED_CODEX_VERSION),
+        runs: personsCodex
+      }
+    ])(
+      'only the bad one is there, $bad: a tab opens on it without waiting, with the notice, and nothing is downloaded',
+      async ({ have, runs }) => {
+        have()
+        await takesBackTheBuiltInOne()
+        expect(await aTabThatStartsRuns('tab')).toBe(runs())
+        await whatRunsBehindTheTabsEnded()
+        expect(said).toEqual([
+          expect.stringMatching(new RegExp(`${TESTED_CODEX_VERSION} has a known problem`))
+        ])
+        expect(installs()).toEqual([])
+      }
+    )
+  })
+
   it("a good Codex of the person's goes before Koloft's bad copy, so no tab waits while the good version downloads", async () => {
     thePersonHas(OLDER)
     koloftHas(TESTED)
@@ -1099,6 +1259,28 @@ describe("the maker's own signature on Koloft's copy", () => {
 
     fs.appendFileSync(copyOf(TESTED), '# changed by somebody\n')
     expect(await aTabThatStartsRuns('third')).toBe(personsCodex())
+  })
+
+  it('a copy that fails the check starts no tab, and is deleted only once no process runs from it', async () => {
+    koloftHas(TESTED)
+    theDownload.does('exit 0')
+    const runsFromIt = spawn('/usr/bin/tail', ['-f', copyOf(TESTED)], { stdio: 'ignore' })
+    const itEnded = new Promise((ended) => runsFromIt.once('exit', ended))
+    try {
+      expect(await aTabThatStartsRuns('first')).toBe(personsCodex())
+      await whatRunsBehindTheTabsEnded()
+      await theLogSays(new RegExp(`${TESTED} is not signed`))
+      expect(fs.existsSync(copyOf(TESTED))).toBe(true)
+      expect(await aTabThatStartsRuns('second')).toBe(personsCodex())
+    } finally {
+      runsFromIt.kill()
+    }
+    await itEnded
+    later(DOWNLOAD_AGAIN_AFTER_MS + 1000)
+    expect(await aTabThatStartsRuns('third')).toBe(personsCodex())
+    await whatRunsBehindTheTabsEnded()
+    expect(fs.existsSync(folderOf(TESTED))).toBe(false)
+    expect(linesOf('asked').join('\n')).not.toContain(TESTED)
   })
 })
 
