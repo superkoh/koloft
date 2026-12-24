@@ -21,6 +21,7 @@ function wired(over: Partial<TabSubsystems> = {}): { lifecycle: TabLifecycle; ca
   const lifecycle = new TabLifecycle()
   subscribeTabSubsystems(lifecycle, {
     attention: {
+      asking: say('attention.asking'),
       clear: say('attention.clear'),
       tabStopping: say('attention.tabStopping')
     },
@@ -64,13 +65,14 @@ describe('TabLifecycle', () => {
     }
   })
 
-  it('teardown clears attention before any agent can mark a crash, and the plugins hear it only after the agents were told how the tab’s terminal ended', () => {
+  it('teardown ends whatever the tab was asking and clears attention before any agent can mark a crash, and the plugins hear it only after the agents were told how the tab’s terminal ended', () => {
     const { lifecycle, calls } = wired()
     lifecycle.emit(
       'teardown',
       exitOf({ crashed: true, exitCode: 1, signal: 15, left: { treeRoot: '/repo' } })
     )
     expect(calls).toEqual([
+      'attention.asking t1 false',
       'attention.clear t1',
       'backends.tabExited t1 code 1 signal 15 crashed true',
       'announce tab-torn-down t1'
@@ -87,9 +89,10 @@ describe('TabLifecycle', () => {
     })
     const { lifecycle, calls } = wired({ backends })
     lifecycle.emit('teardown', exitOf())
-    expect(calls).toEqual(['attention.clear t1', 'announce tab-torn-down t1'])
+    expect(calls.at(-1)).toBe('announce tab-torn-down t1')
+    const before = calls.length
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(calls.slice(2)).toEqual(['toast Error: stop failed'])
+    expect(calls.slice(before)).toEqual(['toast Error: stop failed'])
   })
 
   it('a tab put to sleep or woken refreshes the workspaces list', () => {
