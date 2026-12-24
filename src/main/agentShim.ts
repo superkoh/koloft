@@ -5,7 +5,7 @@ import { agentGuide } from '@shared/agentGuide'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
 import type { BackendId } from '@shared/types'
 import { ASSIST_ANSWERS_WITHIN_MS } from './assist'
-import { GH_ROUGH_LOOK_FN } from './ghRoughLook'
+import { GH_ROUGH_LOOK_FN } from './ghAskFirst'
 import { GIT_TIMEOUT_MS } from './gitStatus'
 import {
   KOLOFT_IS_RUNNING,
@@ -77,15 +77,11 @@ export function verbsWaitingForOwner(plugins: readonly PluginManifest[] = PLUGIN
 function waitsForOwnerBranch(pollMs: number, verbs: readonly string[]): string {
   if (verbs.length === 0) return ''
   const limit = Math.ceil((CONNECTOR_WRITE_ASK_WAIT_MS + CONNECTOR_WAIT_REPLY_GRACE_MS) / pollMs)
-  const always = verbs.filter((verb) => verb !== GH_VERB)
-  return [
-    always.length > 0 && `case "$1" in ${always.join('|')}) limit=${limit} ;; esac\n`,
-    verbs.includes(GH_VERB) &&
-      `${GH_ROUGH_LOOK_FN}[ "$1" = ${GH_VERB} ] && ( shift; gh_may_need_a_yes "$@" ) && limit=${limit}\n`
-  ]
-    .filter(Boolean)
-    .join('')
+  return `case "$1" in ${verbs.join('|')}) limit=${limit} ;; esac\n`
 }
+
+const everydayGhWaitsAsUsual = (limit: number): string =>
+  `${GH_ROUGH_LOOK_FN}[ "$1" = ${GH_VERB} ] && ! ( shift; gh_may_need_a_yes "$@" ) && limit=${limit}\n`
 
 const stopsOnceKoloftLeaves = (
   pidFile: string
@@ -130,7 +126,7 @@ limit=${waitsMs / pollMs}
 [ "$1" = discord ] && [ "$2" = shot ] && limit=${PAGE_PICTURES_REACH_DISCORD_WITHIN_MS / pollMs}
 [ "$1" = session ] && [ "$2" = answer ] && limit=${(waitsMs + A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS) / pollMs}
 [ "$1" = session ] && [ "$2" = new ] && limit=${Math.ceil(ASSIST_TITLES_AND_GIT_ADDS_THE_WORKTREE_WITHIN_MS / pollMs)}
-${waitsForOwnerBranch(pollMs, waitVerbs)}while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ]${koloftPidFile && ' && same_koloft'}; do sleep ${pollMs / 1000}; waits=$((waits+1)); done
+${waitsForOwnerBranch(pollMs, waitVerbs)}${waitVerbs.includes(GH_VERB) ? everydayGhWaitsAsUsual(waitsMs / pollMs) : ''}while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ]${koloftPidFile && ' && same_koloft'}; do sleep ${pollMs / 1000}; waits=$((waits+1)); done
 if [ ! -f "$res" ]; then
   rm -f "$req" 2>/dev/null
   echo "koloft: Koloft did not answer." >&2

@@ -8,6 +8,7 @@ export type GhAsk = { action: string } & Where
 
 const YOUR_ACCOUNT = 'your GitHub account'
 const NOT_NAMED = 'not named in the command'
+const IDS_SHOWN = 5
 const DELETES = new Set(['delete', 'remove'])
 const ADDS_OR_DELETES = new Set(['add', 'delete'])
 
@@ -127,18 +128,21 @@ function commandAsk(args: GhArgs, forTheUser: boolean): GhAsk | undefined {
 const OWNER_AND_NAME_FILLED_IN_BY_GH = /^(\{owner\}|:owner)\/(\{repo\}|:repo)$/
 
 // PLATFORM§32
-function apiRepo(ownerSlashName: string, args: GhArgs): Where {
+function apiRepo(address: string, args: GhArgs): Where {
+  const [, id] = /^repositories\/(.+)$/.exec(address) ?? []
+  if (id) return { target: `the repository with GitHub id ${id}` }
+  const ownerSlashName = address.slice('repos/'.length)
   return OWNER_AND_NAME_FILLED_IN_BY_GH.test(ownerSlashName)
     ? repoFlagOrFolder(args)
     : { target: ownerSlashName }
 }
 
-const REPO = /^repos\/([^/]+\/[^/]+)$/
+const REPO = /^(repos\/[^/]+\/[^/]+|repositories\/[^/]+)$/
 const SECRET_OR_VARIABLE =
-  /^(?:repos\/([^/]+\/[^/]+)|orgs\/([^/]+)|user)\/(?:actions|agents|codespaces|dependabot|environments\/([^/]+))\/(secret|variable)s(?:\/([^/]+)(\/.+)?)?$/
+  /^(?:(repos\/[^/]+\/[^/]+|repositories\/[^/]+)|orgs\/([^/]+)|user)\/(?:actions|agents|codespaces|dependabot|environments\/([^/]+))\/(secret|variable)s(?:\/([^/]+)(\/.+)?)?$/
 const ACCOUNT_KEY = /^user\/(keys|gpg_keys|ssh_signing_keys)(?:\/([^/]+))?$/
-const DEPLOY_KEY = /^repos\/([^/]+\/[^/]+)\/keys(?:\/([^/]+))?$/
-const RELEASE = /^repos\/([^/]+\/[^/]+)\/releases\/(assets\/)?([^/]+)$/
+const DEPLOY_KEY = /^(repos\/[^/]+\/[^/]+|repositories\/[^/]+)\/keys(?:\/([^/]+))?$/
+const RELEASE = /^(repos\/[^/]+\/[^/]+|repositories\/[^/]+)\/releases\/(assets\/)?([^/]+)$/
 
 // PLATFORM§32
 function endpointPath(endpoint: string): string {
@@ -150,16 +154,22 @@ function endpointPath(endpoint: string): string {
 
 function graphqlAsk(fields: Map<string, string>): GhAsk | undefined {
   const query = fields.get('query') ?? ''
-  const kind = /\bdeleteIssue\s*\(/.test(query)
-    ? 'issue'
-    : /\bdeleteProjectV2\s*\(/.test(query)
-      ? 'project board'
-      : undefined
-  if (!kind) return undefined
-  const id = /\b(?:issueId|projectId)\s*:\s*"([^"]+)"/.exec(query)?.[1]
+  const issues = [...query.matchAll(/\bdeleteIssue\s*\(/g)].length
+  const boards = [...query.matchAll(/\bdeleteProjectV2\s*\(/g)].length
+  if (issues + boards === 0) return undefined
+  const what = [
+    issues === 1 ? 'an issue' : issues && `${issues} issues`,
+    boards === 1 ? 'a project board' : boards && `${boards} project boards`
+  ].filter(Boolean)
+  const ids = [...query.matchAll(/\b(?:issueId|projectId)\s*:\s*"([^"]+)"/g)]
+    .map(([, id]) => id)
+    .slice(0, IDS_SHOWN)
+  const more = issues + boards - ids.length
   return {
-    action: `Delete ${kind === 'issue' ? 'an' : 'a'} ${kind}`,
-    target: id ? `GitHub id ${id}` : NOT_NAMED
+    action: `Delete ${what.join(' and ')}`,
+    target: ids.length
+      ? `GitHub id ${ids.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+      : NOT_NAMED
   }
 }
 
@@ -190,12 +200,12 @@ function apiAsk(args: GhArgs): GhAsk | undefined {
 
   const setting = SECRET_OR_VARIABLE.exec(path)
   if (setting) {
-    const [, ownerSlashName, org, env, kind, name, whoMayUseIt] = setting
+    const [, repoAddress, org, env, kind, name, whoMayUseIt] = setting
     const verb = whoMayUseIt ? 'Change who can use' : deletes ? 'Delete' : 'Set'
     return {
       action: inEnvironment(named(verb, kind, name ?? fields.get('name')), env),
-      ...(ownerSlashName
-        ? apiRepo(ownerSlashName, args)
+      ...(repoAddress
+        ? apiRepo(repoAddress, args)
         : { target: org ? organization(org) : YOUR_ACCOUNT })
     }
   }
@@ -221,9 +231,9 @@ function apiAsk(args: GhArgs): GhAsk | undefined {
 }
 
 export function ghAskOf(args: readonly string[]): GhAsk | undefined {
-  if (args.includes('--help')) return undefined
   const read = readGhArgs(args)
   if (read.words[0] === 'api') return apiAsk(read)
+  if (args.includes('--help') || (args.includes('-h') && read.words[1] !== 'edit')) return undefined
   return commandAsk(
     read,
     args.some((arg) => arg === '--user' || /^-u/.test(arg))

@@ -12,11 +12,11 @@ import {
   type ConfirmExternalWrite,
   type ExternalWriteRequest
 } from '@core/connector'
-import { slug, type GhResult } from '@core/gh'
+import { slug, type GhResult, type GhSignIn } from '@core/gh'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import { pluginStateOf } from '@core/switches'
 import { parseGithubRemote } from '@shared/githubUrl'
-import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
+import { barePath, formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { plugin } from '../plugin'
 import { GithubCountsSweep, githubCountsData } from './countsSweep'
 import { ghAskOf, REMOTES_GH_READS, remoteGhActsOn, type GhAsk } from './ghAsks'
@@ -35,11 +35,6 @@ export const ACCOUNT_CHANGED_WHILE_WAITING =
 
 const SWEEP_AT_ONCE_ON_TURNING_ON_MS = 0
 
-export interface GhSignIn {
-  login?: string
-  env?: NodeJS.ProcessEnv
-}
-
 export interface GithubMainDeps {
   commands: Commands
   repos(wsPath: string): RepoSource
@@ -49,8 +44,8 @@ export interface GithubMainDeps {
   accounts: {
     ready(): Promise<void>
     picked(root: string): string | undefined
-    ghSignIn(root: string): Promise<GhSignIn>
-    ghSignInForRepo(repo: string | undefined, pinned: string[]): Promise<GhSignIn>
+    ghSignIn(root: string): Promise<GhSignIn | undefined>
+    ghSignInForRepo(repo: string | undefined, pinned: string[]): Promise<GhSignIn | undefined>
     ghLoginOfFolder(root: string): Promise<string | undefined>
     machineGh(root: string, args: string[]): Promise<GhResult | null>
   }
@@ -93,26 +88,24 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     onChange: d.restampRows
   })
 
-  const machineOf = (tabId: string): { workspace: string; host: string; path: string } | null => {
-    const workspace = d.butlerSide(tabId) ? undefined : d.workspaceOfTab(tabId)
-    const remote = workspace && parseRemoteKey(workspace)
-    return remote ? { workspace: workspace!, ...remote } : null
-  }
+  const workspaceOf = (tabId: string): string | undefined =>
+    d.butlerSide(tabId) ? undefined : d.workspaceOfTab(tabId)
 
   // PLATFORM§1 ADR-0036
   const ghFor = async (
     args: string[],
     tabId: string,
     cwd: string
-  ): Promise<{ account?: string; folder: string; run(): Promise<GhRan> }> => {
+  ): Promise<{ account(): Promise<string | undefined>; folder: string; run(): Promise<GhRan> }> => {
     await d.accounts.ready()
-    const machine = machineOf(tabId)
-    if (machine) {
-      const folder = isUnderAnyRoot(cwd, [machine.path])
-        ? formatRemoteKey(machine.host, cwd)
-        : machine.workspace
+    const workspace = workspaceOf(tabId)
+    const remote = workspace && parseRemoteKey(workspace)
+    if (remote) {
+      const folder = isUnderAnyRoot(cwd, [remote.path])
+        ? formatRemoteKey(remote.host, cwd)
+        : workspace
       return {
-        account: await d.accounts.ghLoginOfFolder(folder),
+        account: () => d.accounts.ghLoginOfFolder(folder),
         folder,
         run: async () => {
           const ran = await d.accounts.machineGh(folder, args)
@@ -123,14 +116,13 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
         }
       }
     }
-    const workspace = d.butlerSide(tabId) ? undefined : d.workspaceOfTab(tabId)
-    const { login, env } = workspace
+    const signIn = workspace
       ? await d.accounts.ghSignIn(workspace)
       : await d.accounts.ghSignInForRepo(repoFlagOf(args), d.pinnedPaths())
     return {
-      account: login ?? THIS_MACS_OWN_SIGN_IN,
+      account: async () => signIn?.login ?? THIS_MACS_OWN_SIGN_IN,
       folder: cwd,
-      run: () => d.ghOnThisMac(args, env, cwd)
+      run: () => d.ghOnThisMac(args, signIn?.env, cwd)
     }
   }
 
@@ -140,7 +132,7 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     const remote = remoteGhActsOn(config ?? '', ask.repoOfTheFolder)
     if (remote && 'ownerSlashName' in remote) return remote.ownerSlashName
     const repo = remote && parseGithubRemote(remote.url)
-    return repo ? slug(repo) : (parseRemoteKey(folder)?.path ?? folder)
+    return repo ? slug(repo) : barePath(folder)
   }
 
   const requestFor = async (
@@ -164,14 +156,16 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     writesInEnglishOnly: d.butlerSide,
     run: async (args, tabId, cwd) => (await ghFor(args, tabId, cwd)).run(),
     runOnceAllowed: async (ask, args, caller) => {
-      const { account, folder } = await ghFor(args, caller.tabId, caller.cwd)
+      const gh = await ghFor(args, caller.tabId, caller.cwd)
+      const account = await gh.account()
       if (!account) return { ok: false, out: NO_GITHUB_ACCOUNT_ON_THE_MACHINE }
       const outcome = await d.confirmExternalWrite(
-        await requestFor(ask, account, folder, caller),
+        await requestFor(ask, account, gh.folder, caller),
         async () => {
           if (!pluginStateOf(plugin.id).on) return { ok: false, text: TURNED_OFF_WHILE_WAITING }
           const now = await ghFor(args, caller.tabId, caller.cwd)
-          if (now.account !== account) return { ok: false, text: ACCOUNT_CHANGED_WHILE_WAITING }
+          if ((await now.account()) !== account)
+            return { ok: false, text: ACCOUNT_CHANGED_WHILE_WAITING }
           const { ok, out } = await now.run()
           return { ok, text: out }
         }
@@ -185,14 +179,13 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     const ask = pluginStateOf(plugin.id).on ? ghAskOf(args) : undefined
     if (!ask) return answered('')
     await d.accounts.ready()
-    const machine = machineOf(caller.tabId)
-    const folder = machine ? formatRemoteKey(machine.host, caller.cwd) : caller.cwd
+    const remote = parseRemoteKey(workspaceOf(caller.tabId) ?? '')
+    const folder = remote ? formatRemoteKey(remote.host, caller.cwd) : caller.cwd
     const account =
       (await d.accounts.ghLoginOfFolder(folder)) ??
-      (machine ? THE_MACHINES_OWN_SIGN_IN : THIS_MACS_OWN_SIGN_IN)
+      (remote ? THE_MACHINES_OWN_SIGN_IN : THIS_MACS_OWN_SIGN_IN)
     const { decision } = await d.confirmExternalWrite(
-      { ...(await requestFor(ask, account, folder, caller)), theSessionRunsIt: true },
-      async () => ({ ok: true, text: '' })
+      await requestFor(ask, account, folder, caller)
     )
     return decision === 'approved'
       ? answered('')

@@ -2394,9 +2394,8 @@ const githubMain: PluginStartDeps['github']['main'] = {
   accounts: {
     ready: loginEnvReady,
     picked: (root) => gitAccounts?.pickedAccount(root),
-    ghSignIn: async (root) => (await gitAccounts?.ghSignIn(root)) ?? {},
-    ghSignInForRepo: async (repo, pinned) =>
-      (await gitAccounts?.ghSignInForRepo(repo, pinned)) ?? {},
+    ghSignIn: async (root) => gitAccounts?.ghSignIn(root),
+    ghSignInForRepo: async (repo, pinned) => gitAccounts?.ghSignInForRepo(repo, pinned),
     ghLoginOfFolder: async (root) => gitAccounts?.ghLoginOfFolder(root),
     machineGh: async (root, args) => (await gitAccounts?.machineGh(root, args)) ?? null
   },

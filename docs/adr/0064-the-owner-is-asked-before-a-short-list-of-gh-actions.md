@@ -15,6 +15,8 @@ deleting a branch are not on it, by the owner's choice.
 - `gh-ask` is a command of the sessions plugin, not of GitHub: with the GitHub switch off,
   or with "Let agents use Koloft" off, it must still answer "go on", because the owner wants
   the asking to stop with either switch, and no answer would block the command for good.
+- `koloft gh secret set` and `variable set` with a typed or piped value are refused and
+  point to plain `gh`, so that no secret passes through Koloft on its way to gh.
 - The butler is asked too; ADR-0029 otherwise stands.
 **Rejected**:
 - Asking before every write: over a hundred dialogs a day, which teaches the owner to

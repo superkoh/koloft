@@ -44,12 +44,11 @@ export interface ExternalWriteRequest {
   account: { label: string }
   preview: WriteConfirmationPreview
   caller: AgentCaller
-  theSessionRunsIt?: true
 }
 
 export type ConfirmExternalWrite = (
   request: ExternalWriteRequest,
-  execute: () => Promise<ConnectorRunResult>
+  execute?: () => Promise<ConnectorRunResult>
 ) => Promise<ExternalWriteOutcome>
 
 export const WRITE_ALLOW_LABEL = 'Allow'

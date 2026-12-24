@@ -64,7 +64,7 @@ export class WriteAsks {
 
   confirm: ConfirmExternalWrite = async (
     request: ExternalWriteRequest,
-    execute: () => Promise<ConnectorRunResult>
+    execute?: () => Promise<ConnectorRunResult>
   ): Promise<ExternalWriteOutcome> => {
     const stillWaiting = request.caller.stillWaiting ?? (() => true)
     if (!stillWaiting()) return { decision: 'stopped-waiting' }
@@ -134,7 +134,7 @@ export class WriteAsks {
 
     let result: ConnectorRunResult
     try {
-      result = await execute()
+      result = execute ? await execute() : { ok: true, text: '' }
     } catch (error) {
       result = { ok: false, text: errorText(error) }
     }
@@ -143,7 +143,7 @@ export class WriteAsks {
       this.entries.delete(id)
       this.d.show(this.views())
       this.notifyEnded(id, {
-        how: request.theSessionRunsIt ? 'left-to-the-session' : 'sent',
+        how: execute ? 'sent' : 'left-to-the-session',
         at: resolution.at
       })
       return { decision: 'approved', result }

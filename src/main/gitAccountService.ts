@@ -72,7 +72,7 @@ import { GH_TOKEN_VARIABLES } from './gitCredentialScripts'
 import { CredentialManager, type GcmAccount, type GcmSignIn } from './gitCredentialManager'
 import { GitRepoKeys } from './gitRepoKey'
 import { GitMachineAccounts, throughTempStore, type MachineRun } from './gitMachineAccounts'
-import type { GhResult } from '@core/gh'
+import type { GhResult, GhSignIn } from '@core/gh'
 import type { GitRunResult } from './gitSteps'
 import { pushAccess } from './githubApi'
 import {
@@ -174,11 +174,6 @@ interface GcmRun {
   account: GcmAccount
   machine?: string
   url?: string
-}
-
-interface GhSignIn {
-  login?: string
-  env?: NodeJS.ProcessEnv
 }
 
 export class GitAccountService {
@@ -579,17 +574,17 @@ export class GitAccountService {
     return { ...env, GH_TOKEN: token, GH_HOST: 'github.com' }
   }
 
-  private async signInOf(account: GitAccount | undefined): Promise<GhSignIn> {
+  private async signInOf(account: GitAccount | undefined): Promise<GhSignIn | undefined> {
     const env = await this.envFor(account)
-    return env ? { login: account!.login, env } : {}
+    return env && { login: account!.login, env }
   }
 
-  async ghSignIn(root: string): Promise<GhSignIn> {
+  async ghSignIn(root: string): Promise<GhSignIn | undefined> {
     return this.signInOf(this.pickFor(await this.keys.resolve(root)))
   }
 
   async ghEnv(root: string): Promise<NodeJS.ProcessEnv | undefined> {
-    return (await this.ghSignIn(root)).env
+    return (await this.ghSignIn(root))?.env
   }
 
   async ghLoginOfFolder(root: string): Promise<string | undefined> {
@@ -610,7 +605,10 @@ export class GitAccountService {
     return this.onMachine.loginPath(machine)
   }
 
-  async ghSignInForRepo(slug: string | undefined, workspaces: string[]): Promise<GhSignIn> {
+  async ghSignInForRepo(
+    slug: string | undefined,
+    workspaces: string[]
+  ): Promise<GhSignIn | undefined> {
     for (const ws of slug ? workspaces.filter((w) => !this.machineOf(w)) : []) {
       const picked = this.pickFor(this.keys.known(ws))
       const repo = picked && (await this.d.repoOf(ws))
