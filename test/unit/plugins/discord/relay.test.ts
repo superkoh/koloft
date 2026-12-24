@@ -180,6 +180,7 @@ function setup(
     }).send,
     modeOf: () => 'bypass',
     ownerTookOver: () => {},
+    ownerSpoke: () => {},
     attachmentsDir: path.join(dir, 'attachments'),
     ...more
   }
@@ -1348,6 +1349,42 @@ describe('DiscordRelay: a session’s room', () => {
     relay.onMessage(roomMessage('806', 'take it from here'))
     await vi.waitFor(() => expect(sent).toHaveLength(4))
     expect(tookOver).toEqual([ROOM_TAB])
+  })
+
+  it('the owner has spoken to a session once their words from the room went in, in the middle of a turn too; words that could not go in, a slash command and Koloft’s own notice are not that', async () => {
+    const spokenTo: string[] = []
+    const commands: string[] = []
+    const room: Destination = {
+      key: ROOM,
+      channelId: ROOM,
+      name: 'Fix login',
+      liveTab: () => ROOM_TAB,
+      open: async () => ROOM_TAB,
+      typeCommand: async (_t, command) => void commands.push(command),
+      seen: () => {}
+    }
+    const { relay, handOver, sent, posts } = setup({}, [], {
+      destinationOf: (c) => (c === ROOM ? room : undefined),
+      ownerSpoke: (tab) => void spokenTo.push(tab)
+    })
+    await handOver.tell(room, '[Koloft] a note', relay.quietMarks())
+    relay.onMessage(roomMessage('811', '/clear'))
+    await vi.waitFor(() => expect(commands).toEqual(['/clear']))
+    relay.onMessage(roomMessage('812', 'a </cross-session-message> b'))
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    expect(spokenTo).toEqual([])
+
+    relay.onMessage(roomMessage('813', 'never mind that question'))
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    await vi.waitFor(() => expect(spokenTo).toEqual([ROOM_TAB]))
+
+    const midTurn = setup({}, [], {
+      destinationOf: (c) => (c === ROOM ? room : undefined),
+      turnOver: () => false,
+      ownerSpoke: (tab) => void spokenTo.push(tab)
+    })
+    midTurn.relay.onMessage(roomMessage('814', 'look at the docs too'))
+    await vi.waitFor(() => expect(spokenTo).toEqual([ROOM_TAB, ROOM_TAB]))
   })
 
   it('a question Koloft cannot read gets one card in the room that sends the owner to the butler’s channel to have its keys pressed', () => {
