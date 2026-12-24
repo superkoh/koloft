@@ -74,14 +74,8 @@ import { GitRepoKeys } from './gitRepoKey'
 import { GitMachineAccounts, throughTempStore, type MachineRun } from './gitMachineAccounts'
 import type { GhResult } from '@core/gh'
 import type { GitRunResult } from './gitSteps'
-import { pushAccess } from './githubApi'
-import {
-  githubApiBase,
-  identify,
-  missingScopeOn,
-  pushAccessOn,
-  type Identity
-} from './gitPlatformApi'
+import type { PushAccess } from './githubApi'
+import { identify, missingScopeOn, pushAccessOn, type Identity } from './gitPlatformApi'
 import { GithubLogin } from './githubLogin'
 
 const CLUE_COMMAND_KILL_MS = 10_000
@@ -151,6 +145,12 @@ function identityFailure(platform: GitPlatform, me: Identity & { ok: false }): s
   return `${who} did not say which account signed in. Try again.`
 }
 
+interface OrgCheck {
+  id: string
+  wsPath: string
+  blocked?: { org: string; sso?: true }
+}
+
 export interface GitAccountServiceDeps {
   userData: string
   requestDir: string
@@ -186,7 +186,7 @@ export class GitAccountService {
   private machineSyncs = new Map<string, Promise<boolean>>()
   private offline = new Set<string>()
   private found = new Map<string, GitAccountSuggestion>()
-  private orgBlocked = new Map<string, { id: string; org: string }>()
+  private orgChecks = new Map<string, OrgCheck>()
   private remotes = new Map<string, RepoRemotes>()
   private sshHosts = new Map<string, Promise<string | null>>()
   private scanned = new Map<string, string>()
@@ -553,7 +553,7 @@ export class GitAccountService {
     const repo = this.keys.known(wsPath)
     const a = this.pickFor(repo)
     if (!repo || !a) return undefined
-    const blocked = this.orgBlocked.get(repo)
+    const check = this.orgChecks.get(repo)
     const ssh = this.sshView(repo, a)
     return {
       id: a.id,
@@ -563,7 +563,11 @@ export class GitAccountService {
       ...(a.author && { author: a.author }),
       status: a.status,
       sharedWith: this.keys.workspacesOf(repo).filter((p) => p !== wsPath),
-      ...(blocked?.id === a.id && { pushBlockedByOrg: blocked.org }),
+      ...(check?.blocked &&
+        check.id === a.id && {
+          pushBlockedByOrg: check.blocked.org,
+          ...(check.blocked.sso && { pushNeedsSso: true })
+        }),
       ...(ssh && { ssh })
     }
   }
@@ -650,6 +654,7 @@ export class GitAccountService {
       void gitTokenDelete(before.host, before.login)
     this.checks.signedIn(account.id)
     this.changed()
+    this.askOrgsAgain(account)
     return account
   }
 
@@ -665,6 +670,7 @@ export class GitAccountService {
     await this.checks.whileSavingSignIn(account.id, machine, () =>
       this.putOnMachine(machine, account, before, secret)
     )
+    this.askOrgsAgain(account, machine)
   }
 
   private async putOnMachine(
@@ -894,29 +900,59 @@ export class GitAccountService {
     const machine = this.machineOf(repo)
     setGitPick(barePath(repo), id, machine)
     this.keys.set(wsPath, repo)
-    if (machine) return void (await this.changedOn(machine))
-    this.orgBlocked.delete(repo)
+    this.orgChecks.delete(repo)
+    const account = this.account(id ?? undefined, machine)
+    const checkOrg = (): void => {
+      if (account && isGhPlatform(account.platform))
+        void this.checkOrgAccess(wsPath, repo, account, machine)
+    }
+    if (machine) {
+      await this.changedOn(machine)
+      return checkOrg()
+    }
     this.httpsRefused.delete(repo)
     this.remotes.set(repo, { rules: [] })
     this.scanned.delete(repo)
     this.changed()
-    const account = this.account(id ?? undefined)
-    if (account && isGhPlatform(account.platform)) void this.checkOrgAccess(wsPath, repo, account)
+    checkOrg()
     if (await this.scanRemotes(repo, await this.d.baseEnv())) this.reload()
   }
 
-  private async checkOrgAccess(wsPath: string, repo: string, account: GitAccount): Promise<void> {
-    const where = await this.d.repoOf(wsPath)
-    const token = where && (await this.token(account))
-    if (!where || !token) return
-    const access = await pushAccess(
-      token,
-      where.owner,
-      where.name,
-      githubApiBase(apiTargetOf(account))
+  private async pushAccess(
+    accounts: GitAccount[],
+    repoPath: string,
+    machine?: string
+  ): Promise<PushAccess[] | null> {
+    if (machine) return this.onMachine.pushAccess(machine, accounts, repoPath)
+    return Promise.all(
+      accounts.map(async (a): Promise<PushAccess> => {
+        const token = await this.token(a)
+        return token ? pushAccessOn(apiTargetOf(a), token, repoPath) : { kind: 'none' }
+      })
     )
-    if (access.kind !== 'org-blocked' || this.pickFor(repo) !== this.account(account.id)) return
-    this.orgBlocked.set(repo, { id: account.id, org: access.org })
+  }
+
+  private async checkOrgAccess(
+    wsPath: string,
+    repo: string,
+    account: GitAccount,
+    machine?: string
+  ): Promise<void> {
+    const check: OrgCheck = { id: account.id, wsPath }
+    this.orgChecks.set(repo, check)
+    const where = await this.d.repoOf(wsPath)
+    if (!where) return
+    const found = await this.pushAccess([account], `${where.owner}/${where.name}`, machine)
+    const access = found?.[0]
+    if (access?.kind !== 'org-blocked' || this.orgChecks.get(repo) !== check) return
+    check.blocked = access
+    this.d.picksChanged()
+  }
+
+  private askOrgsAgain(account: GitAccount, machine?: string): void {
+    for (const [repo, { id, wsPath }] of [...this.orgChecks])
+      if (id === account.id && this.machineOf(repo) === machine)
+        void this.checkOrgAccess(wsPath, repo, account, machine)
     this.d.picksChanged()
   }
 
@@ -934,8 +970,7 @@ export class GitAccountService {
         githubUrl: GITHUB_URL,
         accounts: () => this.accountsIn(),
         serverOf: credentialUrlOf,
-        token: (a) => this.token(a),
-        pushAccess: pushAccessOn
+        pushAccess: (accounts, repoPath) => this.pushAccess(accounts, repoPath)
       }
     )
   }
@@ -951,15 +986,14 @@ export class GitAccountService {
     const clues = await this.onMachine.cluesIn(machine, dir)
     return suggestFor(
       dir,
-      { network: network && facts.timeout, pushChecks: false },
+      { network, sshGreeting: facts.timeout },
       {
         ...clues,
         home: facts.home,
         githubUrl: GITHUB_URL,
         accounts: () => this.accountsIn(machine),
         serverOf: credentialUrlOf,
-        token: async () => null,
-        pushAccess: pushAccessOn
+        pushAccess: (accounts, repoPath) => this.pushAccess(accounts, repoPath, machine)
       }
     )
   }

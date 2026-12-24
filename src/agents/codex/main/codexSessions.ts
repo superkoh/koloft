@@ -77,16 +77,18 @@ import { assertSafeNames, writeTabPassFile } from '../../../main/remote/launch'
 import { problemOf, sshLinkBroke, type BytesResult } from '../../../main/remote/ssh'
 import type { Machine } from '../../../main/host/machine'
 import {
+  AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS,
   CODEX_ASKS_AND_WAITS,
   commandsKeepKoloftsVariables,
   developerInstructions,
   hookOverrides,
   EVERY_KEY_SHOWS_AT_ONCE,
   launchChoiceArgs,
-  flagsWithNoPermissionPicked,
   NO_UPDATE_NOTICE_AT_START,
   permissionConfig,
+  permissionsWithNonePicked,
   playwrightCacheRootOverride,
+  projectSettings,
   playwrightMcpOverrides,
   SANDBOX_NETWORK,
   STATUS_LINE_CONFIG,
@@ -495,6 +497,12 @@ type ServersOfAMachine = Record<string, MachineServer>
 // CODEX§11
 const OUTSIDE_EVERY_PROJECT = '/'
 
+interface ConfigRead {
+  realCwd?: string
+  config?: Record<string, unknown>
+  layers?: unknown
+}
+
 export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLaunch> {
   readonly id = 'codex'
   readonly historyStore = CODEX_HISTORY_STORE
@@ -819,6 +827,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const observe = this.observing(() => run, undefined)
     const agent = known.agentTools ? this.deps.agent : undefined
     const tools = this.startOpenShim(
+      undefined,
       undefined,
       (target) => observe({ type: 'open', target }),
       agent && ((dir, name, raw) => agent.answer(tabId, dir, name, raw)),
@@ -1162,27 +1171,31 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // CODEX§16 CODEX§28
-  private async machineConfigAt(
-    machine: string,
-    cwd: string
-  ): Promise<Record<string, unknown> | undefined> {
+  private async machineConfigAt(machine: string, cwd: string): Promise<ConfigRead> {
     const there = this.machine(machine)
     await there.ready()
-    await there
+    const realCwd = await there
       .sh(
         CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
-        [(await this.availability()).version ?? ''],
+        [(await this.availability()).version ?? '', cwd],
         {
           timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
         }
       )
-      .catch(() => undefined)
+      .then((r) => r.stdout.toString('utf8').split('\n')[0] || cwd)
+      .catch(() => cwd)
     const readConfig = (): Promise<unknown> =>
-      this.withMachineRpc(machine, (rpc) => rpc.request('config/read', { cwd }))
+      this.withMachineRpc(machine, (rpc) =>
+        rpc.request('config/read', { cwd: realCwd, includeLayers: true })
+      )
     return readConfig()
       .catch(readConfig)
-      .then((read) => record(record(read).config))
-      .catch(() => undefined)
+      .then((read) => ({
+        realCwd,
+        config: record(record(read).config),
+        layers: record(read).layers
+      }))
+      .catch(() => ({}))
   }
 
   // ADR-0028 CODEX§17
@@ -1652,9 +1665,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       resumes: opts.resumeSessionId && this.nativeId(opts.resumeSessionId)
     })
     // CODEX§16 CODEX§17 CODEX§38
-    const config = machine
+    const { realCwd, config, layers }: ConfigRead = machine
       ? await this.machineConfigAt(machine, barePath(cwd))
-      : await this.configAt(home, cwd)
+      : { config: await this.configAt(home, cwd) }
     const browser = endpoint && config ? this.browserOverrides(config) : []
     const stillWaiting =
       opts.resumeSessionId && this.koloftsWordsStillWaiting(opts.resumeSessionId, home)
@@ -1670,6 +1683,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       ? undefined
       : this.startOpenShim(
           process.env.ZDOTDIR,
+          processEnv?.BASH_ENV,
           (target) => observe({ type: 'open', target }),
           agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw))
         )
@@ -1677,10 +1691,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       ? {
           ...this.envFor(home),
           ZDOTDIR: openShim.zdotDir,
-          ...(loginShellIsBash() &&
-            !processEnv?.BASH_ENV && {
-              BASH_ENV: bashEnvFileIn(openShim.shimDir)
-            })
+          ...(loginShellIsBash() && { BASH_ENV: bashEnvFileIn(openShim.shimDir) })
         }
       : this.envFor(home)
     const said = openShim && path.join(openShim.shimDir, 'said')
@@ -1731,14 +1742,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const hooks: KoloftHook[] = [...CODEX_REPLY_LANGUAGE_HOOKS, ...CODEX_SHELL_WRITES_HOOKS]
     let transport: CodexTransport | undefined
     try {
+      const trustedJustNow = trustedOnMachine.includes(barePath(cwd))
       const noPermissionPickedThere = !!machine && !permissions && !opts.resumeSessionId
       const [hookTrust, , trustedThere, accountConfig, loginPath] = machine
         ? await Promise.all([
             this.koloftHookStates(hooks),
             this.sweptOnce(machine),
-            noPermissionPickedThere &&
-              (trustedOnMachine.includes(barePath(cwd)) ||
-                this.machineTrusts(parseRemoteKey(cwd)!)),
+            noPermissionPickedThere && (trustedJustNow || this.machineTrusts(parseRemoteKey(cwd)!)),
             noPermissionPickedThere ? this.configAt(home, OUTSIDE_EVERY_PROJECT) : undefined,
             this.machine(machine)
               .loginPath()
@@ -1746,9 +1756,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           ])
         : [[], undefined, false, undefined, '']
       // CODEX§16
-      const launchFlags = noPermissionPickedThere
-        ? flagsWithNoPermissionPicked(accountConfig ?? {}, trustedThere)
-        : permissionFlags(permissions)
+      const launchFlags = permissionFlags(
+        noPermissionPickedThere
+          ? permissionsWithNonePicked(
+              accountConfig ?? AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS,
+              projectSettings(layers, trustedJustNow && realCwd ? [realCwd] : []),
+              trustedThere
+            )
+          : permissions
+      )
       // ADR-0031
       const trusted = machine
         ? new Set(hookTrust.map((h) => h.command))
@@ -2025,6 +2041,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   private startOpenShim(
     userZdotdir: string | undefined,
+    userBashEnv: string | undefined,
     open: (target: string) => void,
     agent?: (dir: string, name: string, raw: unknown) => void,
     takesBack?: OpenShim
@@ -2040,6 +2057,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         backend: 'codex',
         cannotWriteTheRequest: CODEX_SANDBOX_IS_READ_ONLY,
         userZdotdir,
+        userBashEnv,
         open,
         agent,
         takesBack

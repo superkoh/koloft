@@ -200,7 +200,10 @@ keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { ech
 fi`
 
 // CODEX§16
-export const CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ = `[ -f "${OWNERS_CODEX_HOME}/config.toml" ] || exit 0
+export const CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ = `d=$(cd "$2" 2>/dev/null && pwd -P)
+printf '%s\\n' "$d"
+until [ -z "$d" ] || [ -f "$d/.codex/config.toml" ]; do d="\${d%/*}"; done
+[ -n "$d" ] || [ -f "${OWNERS_CODEX_HOME}/config.toml" ] || exit 0
 ${REMOTE_ENV_LINES}
 ${CODEX_FIRST_ON_PATH}
 command -v codex >/dev/null 2>&1 && exit 0
