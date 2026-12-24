@@ -53,8 +53,13 @@ describe('firstFreeName', () => {
     const taken = new Set(['a', 'a-2'])
     expect(await firstFreeName('a', (n) => taken.has(n))).toBe('a-3')
     const long = 'x'.repeat(63)
-    const next = await firstFreeName(long, (n) => n === long)
-    expect(next).toBe(`${'x'.repeat(62)}-2`)
-    expect(isValidWorktreeName(next)).toBe(true)
+    const shortened = `${'x'.repeat(62)}-2`
+    expect(await firstFreeName(long, (n) => n === long)).toBe(shortened)
+    expect(isValidWorktreeName(shortened)).toBe(true)
+  })
+
+  it('gives the last numbered copy, -99, when it alone is free, and refuses with one line naming the wished name when that is taken too', async () => {
+    expect(await firstFreeName('a', (n) => n !== 'a-99')).toBe('a-99')
+    await expect(firstFreeName('a', () => true)).rejects.toThrow(/^No free .*"a".*$/)
   })
 })
