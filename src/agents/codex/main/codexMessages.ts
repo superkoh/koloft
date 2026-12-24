@@ -1,5 +1,6 @@
 import { record } from '@core/unknownValue'
 import type { SentNote, SessionMessages } from '@core/agent/sessionBackends'
+import { sentWordsLine } from '../../../main/hookFiles'
 
 export interface CodexMessageDeps {
   queue(tabId: string, text: string, clientId: string): Promise<void>
@@ -11,14 +12,11 @@ const KOLOFTS_OWN_ID_PREFIX = 'koloft-'
 const PASSED_ON_ID_PREFIX = 'passed-on-'
 
 // ADR-0028 CODEX§17
-export function wordsKoloftLeftInTheQueue(listed: unknown): string[] {
-  const { data } = record(listed)
-  return (Array.isArray(data) ? data.map(record) : []).flatMap((message) =>
-    String(message.clientUserMessageId).startsWith(KOLOFTS_OWN_ID_PREFIX) &&
-    Array.isArray(message.input)
-      ? [message.input.map((part) => String(record(part).text ?? '')).join('')]
-      : []
-  )
+export function linesOfKoloftsOwnWords(queued: unknown): string {
+  const { clientUserMessageId, input } = record(queued)
+  return String(clientUserMessageId).startsWith(KOLOFTS_OWN_ID_PREFIX) && Array.isArray(input)
+    ? sentWordsLine(input.map((part) => String(record(part).text ?? '')).join(''))
+    : ''
 }
 
 export function codexMessages(d: CodexMessageDeps): SessionMessages {

@@ -49,8 +49,7 @@ import {
   handedOverOwnerWordsFiles,
   NOTICE_ENV,
   remoteNoticeFile,
-  remoteSentWordsFile,
-  sentWordsLine
+  remoteSentWordsFile
 } from '../../../main/hookFiles'
 import {
   LAUNCHED_WITH_SUFFIX,
@@ -132,7 +131,7 @@ export interface CodexTabSpec {
   config: readonly string[]
   hookTrust: { key: string; hash: string }[]
   ownerWords?: string
-  sentWords: readonly string[]
+  sentWords?: string
   standing?: StandingInstructions
   agentTools: boolean
   docsSkill: boolean
@@ -270,10 +269,8 @@ export function ownerWordsLines(ownerWords: string): string {
 }
 
 // ADR-0028
-const sentWordsLines = (tabId: string, sentWords: readonly string[]): string =>
-  sentWords.length
-    ? `mkdir -p "${REMOTE_HOOK_DIR}"\nprintf '%s' ${shq(sentWords.map(sentWordsLine).join(''))} >> "${remoteSentWordsFile(tabId)}"\n`
-    : ''
+const sentWordsLines = (tabId: string, sentWords: string): string =>
+  `mkdir -p "${REMOTE_HOOK_DIR}"\nprintf '%s' ${shq(sentWords)} >> "${remoteSentWordsFile(tabId)}"\n`
 
 // ADR-0063
 const standingLines = (tabId: string, standing: StandingInstructions): string =>
@@ -321,7 +318,7 @@ ${READ_THE_OWNERS_OWN_CODEX_FILES}
 ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.serverKey}${SHELL_WROTE_SUFFIX}"
-${ownerWords}${sentWordsLines(s.tabId, s.sentWords)}${s.standing ? standingLines(s.tabId, s.standing) : ''}${loginPathToo}
+${ownerWords}${s.sentWords ? sentWordsLines(s.tabId, s.sentWords) : ''}${s.standing ? standingLines(s.tabId, s.standing) : ''}${loginPathToo}
 stopped_for_good() { [ -e "${serversDir(s.instance)}/${STOPPED_FOR_GOOD_PREFIX}${s.serverKey}" ]; }
 stopped_for_good && exit 6
 trap '' HUP

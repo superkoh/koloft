@@ -38,7 +38,7 @@ import {
   type CodexEvent,
   type CodexThread
 } from './codexObservation'
-import { wordsKoloftLeftInTheQueue } from './codexMessages'
+import { linesOfKoloftsOwnWords } from './codexMessages'
 import {
   CodexRefused,
   CodexRpc,
@@ -107,7 +107,6 @@ import {
 } from './codexHooks'
 import {
   sentWordsFile,
-  sentWordsLine,
   NOTICE_ENV,
   noticeFile,
   seedHandedOverOwnerWords
@@ -456,7 +455,7 @@ interface CodexRun extends StoredRun {
   shim?: OpenShim
   agentTools?: boolean
   serverOptions?: ServerOptions
-  startsWhatWaited: boolean
+  startsWhatWaited?: boolean
 }
 
 interface CodexTabFacts {
@@ -856,7 +855,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       shim: known.shim,
       agentTools: known.agentTools,
       serverOptions: known.serverOptions,
-      startsWhatWaited: false,
       releaseTools: tools.release
     }
     this.runs.set(tabId, run)
@@ -1191,17 +1189,20 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => undefined)
   }
 
-  // CODEX§17
-  private wordsStillWaiting(
-    home: string,
-    machine: string | undefined,
-    threadId: string
-  ): Promise<string[]> {
-    const list = (rpc: CodexRpc): Promise<unknown> => rpc.request('thread/queue/list', { threadId })
-    return (machine ? this.withMachineRpc(machine, list) : this.withRpc(home, list)).then(
-      wordsKoloftLeftInTheQueue,
-      () => []
-    )
+  // ADR-0028 CODEX§17
+  private koloftsWordsStillWaiting(key: string, home: string): Promise<string | undefined> {
+    const read = (): Promise<string> =>
+      this.withRpcFor(key, home, async (rpc) => {
+        let lines = ''
+        const threadId = this.nativeId(key)
+        for await (const queued of everyPage(rpc, 'thread/queue/list', { threadId }))
+          lines += linesOfKoloftsOwnWords(queued)
+        return lines
+      })
+    // CODEX§28
+    return read()
+      .catch(read)
+      .catch(() => undefined)
   }
 
   private async configAt(home: string, cwd: string): Promise<Record<string, unknown> | undefined> {
@@ -1659,14 +1660,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       ? await this.machineConfigAt(machine, barePath(cwd))
       : await this.configAt(home, cwd)
     const browser = endpoint && config ? this.browserOverrides(config) : []
+    const stillWaiting =
+      opts.resumeSessionId && this.koloftsWordsStillWaiting(opts.resumeSessionId, home)
     const serverKey =
       machine && opts.resumeSessionId
         ? await this.serverStillRunning(machine, this.nativeId(opts.resumeSessionId), tabId)
         : tabId
-    const opensAgain = !!opts.resumeSessionId && serverKey === tabId
-    const sentWords = opensAgain
-      ? await this.wordsStillWaiting(home, machine, this.nativeId(opts.resumeSessionId!))
-      : []
+    const sentWords = serverKey === tabId && stillWaiting ? await stillWaiting : undefined
     this.assertStarting()
     let bound: CodexRun | undefined
     const observe = this.observing(() => bound, machine)
@@ -1692,11 +1692,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (!machine && standing && this.deps.hookRegDir)
       writeStandingFiles(this.deps.hookRegDir, tabId, standing)
     // ADR-0028
-    if (!machine && sentWords.length && this.deps.hookRegDir)
-      fs.writeFileSync(
-        sentWordsFile(this.deps.hookRegDir, tabId),
-        sentWords.map(sentWordsLine).join('')
-      )
+    if (!machine && sentWords && this.deps.hookRegDir)
+      fs.writeFileSync(sentWordsFile(this.deps.hookRegDir, tabId), sentWords)
     const shellWrote = this.shellWroteFile(serverKey, machine)
     if (shellWrote) fs.rmSync(shellWrote, { force: true })
     const observer = this.observerOf(observe, shellWrote, machine, () => bound)
@@ -1873,7 +1870,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         shim: openShim?.shim,
         agentTools: !!agent,
         serverOptions,
-        startsWhatWaited: opensAgain,
+        startsWhatWaited: sentWords !== undefined,
         releaseTools: openShim?.release ?? ((): void => {})
       }
       bound = run
@@ -2055,7 +2052,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           `Codex stopped twice in the middle of a message Koloft gave it, so Koloft did not send it a third time: "${cut.text.slice(0, MESSAGE_SHOWN_IN_A_NOTICE_CHARS)}"`
         )
       else
-        this.queueInto(run.tabId, cut.text, `koloft-${randomUUID()}`, true).catch((error) =>
+        this.queueInto(run.tabId, cut.text, `${cut.clientId}-again`, true).catch((error) =>
           this.deps.error(String(error))
         )
     }
@@ -2095,13 +2092,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         (error) => error
       )
       if (!(refusal instanceof CodexRefused) || A_TURN_RUNS_FIRST.test(refusal.message)) return
-      const alreadyTaken = await ask('thread/queue/delete', {
+      const neverRuns = await ask('thread/queue/delete', {
         queuedSubmissionId: record(queuedSubmission).id
       }).then(
-        ({ deleted }) => deleted === false,
-        () => false
+        ({ deleted }) => deleted === true,
+        (error) => error instanceof CodexRefused
       )
-      if (!alreadyTaken) throw refusal
+      if (neverRuns) throw refusal
     } catch (error) {
       run.observer.queueRefused(clientId)
       throw error

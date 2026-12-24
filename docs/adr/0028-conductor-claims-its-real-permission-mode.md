@@ -72,6 +72,11 @@ for the new tab. It knows its own by the id it queued them with: `koloft-…`, w
 it only passed on get `passed-on-…` and are not noted (`codex queue` has no option for an
 id). They are noted before Codex starts, not once the session is open: a queue that is
 not held runs its first message as soon as the thread is resumed (CODEX§17).
+When the queue cannot be read, Koloft does not start a held one: its messages wait for
+the next one sent.
+**Limit**: Koloft up to v0.86.0 queued words it only passed on as `koloft-…` too, so on
+the first opening after an update such words count as Koloft's own. Not trusting those
+ids would flag every real message that waited through the update.
 The two files keep the names they had when only `[Discord]` was checked: a remote tab
 that outlived a Koloft upgrade still runs the hook of the machine package it started
 with, which reads those names.
