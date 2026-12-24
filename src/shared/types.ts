@@ -185,7 +185,7 @@ export type GitAccountSuggestion =
       reason: GitClueReason
     }
   | { kind: 'only-one-can-push' | 'default-can-push'; host: string; login: string }
-  | { kind: 'org-blocked'; host: string; login: string; org: string }
+  | { kind: 'org-blocked'; host: string; login: string; org: string; sso?: true }
 
 export interface WorkspaceGitAccount {
   id: string
@@ -196,6 +196,7 @@ export interface WorkspaceGitAccount {
   status: AccountStatus
   sharedWith: string[]
   pushBlockedByOrg?: string
+  pushNeedsSso?: true
   ssh?: WorkspaceGitSsh
 }
 
@@ -638,6 +639,7 @@ export interface PreviewItem {
   added?: number
   removed?: number
   wroteAt?: number
+  onlyInHistory?: true
 }
 
 export type GitFileStatus = 'modified' | 'added' | 'deleted' | 'untracked' | 'renamed' | 'conflict'
@@ -1777,6 +1779,9 @@ export type ResumePlan =
       worktreeName: string
       occupiedBy: string
       resumeCwd: string
-      renamedName: string
+      renamedName?: string
     }
-  | { action: 'unavailable'; reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' }
+  | {
+      action: 'unavailable'
+      reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'agent-not-loaded'
+    }

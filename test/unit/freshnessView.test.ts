@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import type { GitClueReason, WorkspaceFreshness } from '../../src/shared/types'
-import { behindBadge, clueText, headAge, pullNote } from '../../src/renderer/src/freshnessView'
+import {
+  behindBadge,
+  clueText,
+  headAge,
+  pullNote,
+  suggestionText
+} from '../../src/renderer/src/freshnessView'
 import { pullToast } from '../../src/shared/freshnessOps'
 
 const NOW = 1_700_000_000_000
@@ -169,6 +175,17 @@ describe('clueText', () => {
     const texts = REASONS.map((r) => clueText(r, 'octo-cat'))
     for (const t of texts) expect(t).toContain('octo-cat')
     expect(new Set(texts).size).toBe(REASONS.length)
+  })
+})
+
+describe('suggestionText', () => {
+  it('names the organization that keeps an account out, and speaks of its single sign-on only when that is what it asks for', () => {
+    const blocked = { kind: 'org-blocked', host: 'github.com', login: 'bob', org: 'acme' } as const
+    const unapprovedApp = suggestionText(blocked)
+    const wantsSso = suggestionText({ ...blocked, sso: true })
+    for (const text of [unapprovedApp, wantsSso]) expect(text).toMatch(/\bacme\b.*\bbob\b/)
+    expect(wantsSso).toMatch(/single sign-on/)
+    expect(unapprovedApp).not.toMatch(/single sign-on/)
   })
 })
 

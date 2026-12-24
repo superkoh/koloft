@@ -102,7 +102,7 @@ export class TurnLog {
   private questions = new Map<string, AskedLine>()
   private askedBetweenTurns: AskedLine[] = []
 
-  add(line: SaidLine, joinsOpenTurn = false, recordTail = true): void {
+  add(line: SaidLine, joinsOpenTurn = false, recordTail = true, alreadyOver?: Turn): void {
     const open = this.open()
     if (line.who === 'assistant') {
       const turn = open ?? this.start()
@@ -112,8 +112,8 @@ export class TurnLog {
       this.linesOf(turn).push(line)
       return
     }
-    const turn =
-      open && (joinsOpenTurn || (!open.reply && !saidNothing(open))) ? open : this.start()
+    const awaitsItsReply = open && open !== alreadyOver && !open.reply && !saidNothing(open)
+    const turn = open && (joinsOpenTurn || awaitsItsReply) ? open : this.start()
     turn.said.push(line)
     turn.at = line.at
     this.linesOf(turn).push(line)
