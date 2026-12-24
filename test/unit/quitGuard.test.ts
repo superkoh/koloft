@@ -3,6 +3,7 @@ import {
   approve,
   approveAndRun,
   declineQuit,
+  ownerChoseToStopAll,
   QUIT_ANSWER_GRACE_MS,
   quitDecision,
   quitsForAnUpdate,
@@ -133,6 +134,24 @@ describe('whether the sessions on this Mac run on after the quit', () => {
     expect(sessionsRunOnAfterThisQuit()).toBe(false)
     approveAndRun(quitAnd, false)
     expect(sessionsRunOnAfterThisQuit()).toBe(false)
+  })
+
+  it('the owner chose to stop them all only by answering so: not by a quit that asked nothing, one answered “Keep running & quit”, an update’s restart, or a “Stop all & quit” that was then called off', () => {
+    expect(ownerChoseToStopAll()).toBe(false)
+    for (const [answer, choseIt] of [
+      [undefined, false],
+      [true, false],
+      [false, true]
+    ] as const) {
+      approveAndRun(quitAnd, answer)
+      expect(ownerChoseToStopAll()).toBe(choseIt)
+      declineQuit()
+      expect(ownerChoseToStopAll()).toBe(false)
+    }
+    setQuitAsk(() => true)
+    withApproval(quitAnd, 1000)
+    approveAndRun(quitAnd, false)
+    expect(ownerChoseToStopAll()).toBe(false)
   })
 
   it("is yes for an update's restart, with a window to ask about unsaved files or without one, and the window is told it is an update so it asks nothing else; an update the owner called off keeps nothing running at the next quit", () => {

@@ -4,7 +4,7 @@ import type { PtyManager } from '../ptyManager'
 import type { Machine } from '../host/machine'
 import { NOT_ITS_PASS, REQUEST_NAME, replyJson, tabSpokenFor } from '../agentRequests'
 import { withAsyncLivenessCheck } from '../callerLiveness'
-import { holdsPass, isStartedBeforeTabPasses } from '../tabPass'
+import { holdsPass, isStartedBeforeTabPasses, tabSpeakingAs } from '../tabPass'
 import { oncePerName, watchAndSweepJsonDrops } from '../jsonDrops'
 import { hookMirrorWatches } from './hookMirrorWatches'
 
@@ -94,10 +94,11 @@ export class MachineRequests {
   private callerOnMachine(machine: string, raw: unknown): { tabId?: string; refusal?: string } {
     const r = (raw ?? {}) as { tabId?: unknown; tmux?: unknown; pass?: unknown }
     if (typeof r.pass === 'string' && r.pass) {
-      const asked = typeof r.tabId === 'string' ? r.tabId : ''
+      const named = typeof r.tabId === 'string' ? r.tabId : ''
+      const asked = tabSpeakingAs(named)
       const facts = this.d.pty.get(asked)
       if (!facts) return {}
-      if (!holdsPass(asked, r.pass)) return { refusal: NOT_ITS_PASS }
+      if (!holdsPass(named, r.pass)) return { refusal: NOT_ITS_PASS }
       const tabId = tabSpokenFor(asked, facts)
       return this.liveTabOnMachine(machine, tabId) === tabId ? { tabId } : {}
     }

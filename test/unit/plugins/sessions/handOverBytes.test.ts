@@ -34,7 +34,13 @@ vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOrigina
     ...real,
     createCodexTransport: async (options: unknown) => {
       appServer.started.push(options)
-      return { url: 'unix:///test/rpc.sock', stop: async () => {}, request: async () => ({}) }
+      return {
+        url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
+        stop: async () => {},
+        request: async () => ({})
+      }
     },
     CodexRpc: CodexRpcThatListsNoHooks
   }

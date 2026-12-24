@@ -32,6 +32,8 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
     ...real,
     createCodexTransport: async () => ({
       url: 'unix:///test/rpc.sock',
+      relayDir: '/test',
+      kept: () => undefined,
       stop: async () => {},
       request: async () => ({})
     }),

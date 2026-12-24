@@ -126,6 +126,7 @@ export async function launchAgy(machine: Machine, spec: AgyMachineLaunch): Promi
         cwd: machine.bare(spec.cwd),
         env: attach ? undefined : spec.env,
         portOffset: spec.portOffset,
+        standing: spec.standing,
         loginPath,
         program: attach ? { ...spec.program, files: {} } : spec.program
       })
