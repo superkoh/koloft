@@ -113,10 +113,10 @@ function InboxEveryRow({
 
 function InboxWish({
   account,
-  wish
+  inbox: { on, wish }
 }: {
   account: ConnectorAccountView
-  wish: string
+  inbox: AccountInboxSetting
 }): JSX.Element {
   const [draft, setDraft] = useState(wish)
   useEffect(() => setDraft(wish), [wish])
@@ -147,8 +147,8 @@ function InboxWish({
         spellCheck={false}
       />
       <span className="acct-note">
-        With words here, what passes the rules is also sent to your signed-in AI tools, which decide
-        what comes in and how high.
+        {on ? 'With words here' : 'Once this is on, with words here'}, what passes the rules is also
+        sent to your signed-in AI tools, which decide what comes in and how high.
       </span>
     </>
   )
@@ -172,7 +172,7 @@ function AccountInbox({
         />
         <span className="acct-note">Show in Inbox</span>
       </label>
-      {inbox.on && <InboxWish account={account} wish={inbox.wish} />}
+      <InboxWish account={account} inbox={inbox} />
     </div>
   )
 }
