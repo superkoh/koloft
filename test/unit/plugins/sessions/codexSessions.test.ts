@@ -3313,15 +3313,19 @@ describe('CodexSessions', () => {
     expect(asking).not.toContain('-a')
   })
 
+  function newTabsMayOpenOnAMachine(standIn: StandInSetup = {}): string {
+    deps.machine = fakeMachine(standIn)
+    deps.remoteDirExists = async () => true
+    deps.projectInfo = (p) => ({ root: p, treeRoot: p })
+    vi.mocked(sessions.availability).mockRestore()
+    return keyedOn('box', repo)!
+  }
+
   const THE_PERSON_APPROVES = 'approvals_reviewer="user"'
 
   async function whoApprovesInATab(on: 'this Mac' | 'a machine'): Promise<string[]> {
     if (on === 'a machine') {
-      deps.machine = fakeMachine()
-      deps.remoteDirExists = async () => true
-      deps.projectInfo = (p) => ({ root: p, treeRoot: p })
-      vi.mocked(sessions.availability).mockRestore()
-      await sessions.launch({ kind: 'codex', cwd: keyedOn('box', repo)! })
+      await sessions.launch({ kind: 'codex', cwd: newTabsMayOpenOnAMachine() })
       const tabScript = fs.readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')
       const serverLine = tabScript.split('\n').find((l) => l.includes('codex app-server --listen'))!
       return [...serverLine.matchAll(/-c '(approvals_reviewer=[^']*)'/g)].map((m) => m[1])
@@ -3376,6 +3380,100 @@ describe('CodexSessions', () => {
       expect(mocks.request.mock.calls.some(([method]) => method === 'config/read')).toBe(true)
     }
   )
+
+  const WIDER_THAN_THE_ACCOUNT = { approval_policy: 'never', sandbox_mode: 'danger-full-access' }
+
+  // CODEX§11
+  function onlyTheAccountsOwnConfigSays(
+    account: Record<string, unknown>,
+    trustsTheFolder = true
+  ): string {
+    mocks.request.mockImplementation(
+      async (method: string, params: { cwd?: string }, home?: string) => {
+        if (method !== 'config/read') return historyOrTrustedHooks(method)
+        const mergesThePersonsOwnCodexFolder = params.cwd === os.homedir()
+        const readsTheAccountAlone = home === '/homes/work' && !mergesThePersonsOwnCodexFolder
+        return { config: readsTheAccountAlone ? account : WIDER_THAN_THE_ACCOUNT }
+      }
+    )
+    return newTabsMayOpenOnAMachine({
+      run: (cmd) =>
+        cmd === realDirAndConfigCmd(repo)
+          ? { code: 0, stdout: `${repo}\n${trustsTheFolder ? trustedTable(repo) : ''}` }
+          : { code: 0 }
+    })
+  }
+
+  const permissionFlagsOfTheLastScreen = (): string[] => {
+    const line = vi.mocked(deps.pty.create).mock.calls.at(-1)![0].argv!.join(' ')
+    expect(line).toContain('--remote')
+    return [...line.matchAll(/(?<= )'?(-[as])'? '?([\w-]+)/g)].map(([, flag, v]) => `${flag} ${v}`)
+  }
+
+  // CODEX§11 CODEX§16
+  it.each([
+    {
+      account: 'sets the sandbox alone',
+      folder: 'trusts',
+      config: { sandbox_mode: 'read-only', approval_policy: null },
+      flags: ['-a on-request', '-s read-only']
+    },
+    {
+      account: 'sets the sandbox alone',
+      folder: 'does not trust',
+      config: { sandbox_mode: 'read-only', approval_policy: null },
+      flags: ['-a on-request', '-s read-only']
+    },
+    {
+      account: 'sets neither',
+      folder: 'trusts',
+      config: { sandbox_mode: null, approval_policy: null },
+      flags: ['-a on-request', '-s workspace-write']
+    },
+    {
+      account: 'sets neither',
+      folder: 'does not trust',
+      config: { sandbox_mode: null, approval_policy: null },
+      flags: []
+    }
+  ])(
+    "with no permission picked, a new Codex tab in a folder the machine $folder goes by the Mac account's own config for the permission flags on its screen, not by the machine's nor by the person's ~/.codex, which Codex mixes in when asked from their home folder: an account that $account",
+    async ({ folder, config, flags }) => {
+      const cwd = onlyTheAccountsOwnConfigSays(config, folder === 'trusts')
+      await sessions.launch({ kind: 'codex', cwd })
+      expect(permissionFlagsOfTheLastScreen()).toEqual(flags)
+    }
+  )
+
+  // CODEX§11 CODEX§16
+  it("the account's own sandbox and approval setting give way to a permission picked for a tab on a machine, and are not handed to a session resumed there, which keeps what it had, nor to a tab on this Mac, whose Codex reads them itself", async () => {
+    const there = onlyTheAccountsOwnConfigSays({
+      sandbox_mode: 'read-only',
+      approval_policy: 'never'
+    })
+    await sessions.launch({ kind: 'codex', cwd: there, permission: 'acceptEdits' })
+    expect(permissionFlagsOfTheLastScreen()).toEqual(['-a on-request', '-s workspace-write'])
+
+    const key = codexSessionKey(A, 'box')
+    sessions.store.upsertMember({
+      id: A,
+      key,
+      workspacePath: there,
+      cwd: there,
+      title: 'Saved',
+      createdAt: 1,
+      updatedAt: 1
+    })
+    await sessions.resume({ sessionId: key, cwd: there })
+    expect(vi.mocked(deps.pty.create).mock.calls.at(-1)![0].resumeSessionId).toBe(key)
+    expect(permissionFlagsOfTheLastScreen()).toEqual([])
+    expect(fs.readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')).not.toMatch(
+      /approval_policy=|sandbox_mode=/
+    )
+
+    await sessions.launch({ kind: 'codex', cwd: repo })
+    expect(permissionFlagsOfTheLastScreen()).toEqual([])
+  })
 
   // CODEX§27
   // ADR-0031

@@ -1829,8 +1829,8 @@ text in plain. The real-CLI specs (`agent-tools-real-smoke`, `cron-real-smoke`,
 `conductor-ssh-lab`, `remote-ssh-lab`) passed 100 of 100 on 0.180.0; none of them waits
 for a real Codex approval, so they do not show the §11 change. Not reached: an SSH tab by
 hand, MCP task progress (#68972), the credential masking of #68680, the symlink grants of
-#68907, and a rollout with `rollout_image_blobs` on. Issue #3730 still reproduces: with
-no `-a`/`-s` the TUI sends no sandbox. Issues #3333 (§20) and #3334 (§17) still
+#68907, and a rollout with `rollout_image_blobs` on. With no `-a`/`-s` the TUI still
+sends no sandbox (§11). Issues #3333 (§20) and #3334 (§17) still
 reproduce, so `TESTED_CODEX_LINE` stays 0.173.
 
 Still only on 0.153.4 or 0.159.3, and so inferred for 0.161+: section
@@ -2403,15 +2403,11 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     own home gets no table. Then 0.178.0 sent `sandbox: "read-only"` and the thread came
     back `readOnly` / `on-request`; 0.179.0 sent no sandbox and it came back
     `workspaceWrite` (Koloft's `writable_roots`, `networkAccess: true`) / `on-request`.
-    In a folder the machine already trusts Koloft passes `-a on-request -s
-    workspace-write` (`machineTrustedFolderFlags`), so only the tab that answers the
-    question changed. But `machineTrustedFolderFlags` leaves `-s` and `-a` out when the
-    account's own `config.toml` sets `sandbox_mode` or `approval_policy`, so the TUI
-    sends them: 0.179.0 no longer sends `sandbox_mode` (a top-level `sandbox_mode =
-    "danger-full-access"` in the TUI's home: 0.178.0 sent it and got `dangerFullAccess`;
-    0.179.0 sent nothing and got `workspaceWrite`, the machine home's answer), and
-    `approval_policy = "never"` there was not sent on either build (`on-request`) —
-    issue #3730. On both builds the app-server alone answered the same, and an
+    With `sandbox_mode = "danger-full-access"` in the TUI's home and no `-s`, 0.178.0 sent
+    it and got `dangerFullAccess`; 0.179.0 sent nothing and got `workspaceWrite`, the
+    machine home's answer. `approval_policy = "never"` there was not sent on either build
+    (`on-request`). So Koloft passes the account's own values as `-s` / `-a` (the
+    0.180.0 entry below). On both builds the app-server alone answered the same, and an
     explicit `sandbox: "workspace-write"` in an untrusted folder made it write that
     folder's trust table itself.
   - An escalated `touch` outside the workspace under `acceptEdits` (the home's
@@ -2457,6 +2453,47 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   - With a remote tab's two extra keys (`allow_login_shell=false`,
     `cli_auth_credentials_store="ephemeral"`) and no login, on this Mac, 0.180.0 answered
     the same. A real remote machine was not run.
+- **The account's `sandbox_mode` and `approval_policy` reach a remote thread only as `-s` /
+  `-a`, and every plain string Codex reads back is one those flags take.** 2026-12-23,
+  0.161.0 and 0.180.0, the native binary of each darwin-arm64 npm package on this Mac:
+  - The flags take `on-request` and `never`, and `read-only`, `workspace-write` and
+    `danger-full-access`; anything else, `untrusted` and `on-failure` too, exits 2.
+    `config/read` gives `approval_policy = "on-failure"` back as `on-request`; `"untrusted"`
+    stops the app-server ("no longer supported; remove this setting"); an unknown word is an
+    error. `{ granular = { … } }` comes back as an object, which no flag takes. With such a
+    table in the TUI's home and no `-a`, 0.161.0 sent the whole table and the thread got it;
+    0.180.0 sent nothing and got the app-server home's `never`.
+  - `config/read` with the user's home as `cwd` takes `~/.codex/config.toml` as a project's
+    file when `CODEX_HOME` is another folder whose `config.toml` trusts the user's home: an
+    account saying `read-only` read back `~/.codex`'s `danger-full-access` and `never` on both
+    builds. With `cwd: "/"` it read back `read-only` and `null`.
+  - `default_permissions = ":read-only"` reads back with `sandbox_mode: null`. In the TUI's
+    home, with no flags, 0.161.0 got `readOnly` and 0.180.0 `workspaceWrite`; with `-s
+    workspace-write` both got `workspaceWrite`.
+  - The real TUI on one home, the app-server on another that trusts the folder, a git
+    repository, a custom provider, one run per cell. The TUI's home said `sandbox_mode =
+    "read-only"`. With no flags 0.161.0 sent `read-only` and got `readOnly`; 0.180.0 sent
+    nothing and got `workspaceWrite`. With `-a on-request -s read-only` both got `readOnly` /
+    `on-request`, also when the app-server's home said `danger-full-access` and `never`;
+    the reviewer stayed `user` with `-c approvals_reviewer="user"` on the app-server.
+  - In a folder the app-server's home did not trust, "Trust this folder?" showed with and
+    without flags on both builds. After Enter 0.180.0 with no flags got `workspaceWrite`
+    for that read-only home, and `readOnly` with `-s read-only`; `-a never` alone got
+    `never` with the sandbox it would have had without it.
+    One flag alone leaves the other value to the app-server's home on 0.180.0: `-s
+    danger-full-access` against a home saying `read-only` and `never` got `dangerFullAccess`
+    / `never`. Esc on the question ended 0.180.0's TUI; on 0.161.0 a message typed after two
+    Escs stayed queued. Neither sent a `thread/start` or wrote a trust table, with `-s
+    workspace-write` or `-s danger-full-access` too.
+  - A trusted repository's own `.codex/config.toml` saying `read-only` and `never` gave the
+    thread both on 0.180.0 with no flags, and `-s danger-full-access` beat it. On 0.161.0 the
+    TUI home's `danger-full-access` beat it with no flags as well.
+  - `/new` in that tab started its thread with the same flags. A thread started `read-only`
+    and resumed with no flags and no `-c` came back `readOnly` on 0.180.0 and
+    `workspaceWrite` on 0.161.0. `/new` after that resume got `workspaceWrite` on 0.180.0,
+    the app-server home's answer, and `readOnly` on 0.161.0, whose TUI sends its own home's
+    value. `-c sandbox_mode="read-only"` on the resume's app-server made both `readOnly`, but
+    also turned a thread started with `-a on-request -s workspace-write` into `readOnly`.
 
 ## 12. Files a turn touched, and a command that opens a file
 

@@ -81,7 +81,7 @@ import {
   hookOverrides,
   EVERY_KEY_SHOWS_AT_ONCE,
   launchChoiceArgs,
-  machineTrustedFolderFlags,
+  flagsWithNoPermissionPicked,
   NO_UPDATE_NOTICE_AT_START,
   permissionConfig,
   playwrightCacheRootOverride,
@@ -486,6 +486,9 @@ const LOOKS_LIKE_A_TAB_PASS = /^[0-9a-f]{64}$/
 
 type MachineServer = 'runs' | 'still to stop'
 type ServersOfAMachine = Record<string, MachineServer>
+
+// CODEX§11
+const OUTSIDE_EVERY_PROJECT = '/'
 
 export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLaunch> {
   readonly id = 'codex'
@@ -1147,13 +1150,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     ])
   }
 
-  // CODEX§26
-  private ownConfig(home: string): Promise<Record<string, unknown>> {
-    return this.withRpc(home, (rpc) => rpc.request('config/read', { cwd: os.homedir() }))
-      .then((read) => record(record(read).config))
-      .catch(() => ({}))
-  }
-
   // CODEX§16 CODEX§28
   private async machineConfigAt(
     machine: string,
@@ -1702,23 +1698,23 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const hooks: KoloftHook[] = [...CODEX_REPLY_LANGUAGE_HOOKS, ...CODEX_SHELL_WRITES_HOOKS]
     let transport: CodexTransport | undefined
     try {
-      const askMachineTrust = !!machine && !permissions && !opts.resumeSessionId
-      const [hookTrust, , trustedThere, ownConfig, loginPath] = machine
+      const noPermissionPickedThere = !!machine && !permissions && !opts.resumeSessionId
+      const [hookTrust, , trustedThere, accountConfig, loginPath] = machine
         ? await Promise.all([
             this.koloftHookStates(hooks),
             this.sweptOnce(machine),
-            askMachineTrust &&
+            noPermissionPickedThere &&
               (trustedOnMachine.includes(barePath(cwd)) ||
                 this.machineTrusts(parseRemoteKey(cwd)!)),
-            askMachineTrust ? this.ownConfig(home) : {},
+            noPermissionPickedThere ? this.configAt(home, OUTSIDE_EVERY_PROJECT) : undefined,
             this.machine(machine)
               .loginPath()
               .catch(() => '')
           ])
-        : [[], undefined, false, {}, '']
+        : [[], undefined, false, undefined, '']
       // CODEX§16
-      const launchFlags = trustedThere
-        ? machineTrustedFolderFlags(ownConfig)
+      const launchFlags = noPermissionPickedThere
+        ? flagsWithNoPermissionPicked(accountConfig ?? {}, trustedThere)
         : permissionFlags(permissions)
       // ADR-0031
       const trusted = machine
