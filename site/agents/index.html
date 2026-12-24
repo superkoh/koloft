@@ -266,8 +266,8 @@
               <li>its Workbench has unsaved edits</li>
               <li>a Codex session asked you a question nobody answered</li>
               <li>
-                a Codex session you <a href="../sessions/#codex-left">left while it worked</a> still
-                works in the same tab
+                a Codex session you <a href="../sessions/#codex-left">left while it worked</a> is
+                still working in the same tab
               </li>
               <li>a file in its worktree is not committed</li>
               <li>
@@ -621,13 +621,16 @@
           A Claude Code, Codex or Antigravity session on a
           <a href="../remote/">remote folder</a> can drive its web tabs too, through Koloft's own
           ssh link to that machine. There, each of them does it through <code>playwright-cli</code>.
+          Koloft puts <code>playwright-cli</code> on the machine with <code>npm</code> (Node's
+          package tool) the first time a session there runs it (see
+          <a href="../remote/#installs">what Koloft installs there</a>), and it finds the address on
+          its own each time it runs.
+        </p>
+        <p>
           A Claude Code session can also use a Playwright MCP server you set up on that machine:
           with the switch on when the session starts, and Node on that machine, its tools open tabs
           in Koloft and run without asking first. The Playwright MCP tools of Codex and Antigravity
-          sessions there cannot reach the web tabs. Koloft puts <code>playwright-cli</code> on the
-          machine with <code>npm</code> (Node's package tool) the first time a session there runs it
-          (see <a href="../remote/#installs">what Koloft installs there</a>), and it finds the
-          address on its own each time it runs.
+          sessions there cannot reach the web tabs.
         </p>
         <ul class="dash">
           <li>
@@ -647,8 +650,8 @@
             With the switch off, while Koloft is not connected to the machine, or when the machine's
             ssh server does not allow port forwarding, <code>playwright-cli</code> cannot reach the
             web tabs and usually prints a line naming these possible causes. An
-            <code>open</code> then tries to start a browser on that machine instead. The Playwright
-            MCP tools of a Claude Code session that started with the switch on fail then too, most
+            <code>open</code> then tries to start a browser on that machine instead. If a Claude
+            Code session started with the switch on, its Playwright MCP tools fail then too, most
             times with a line that says why.
           </li>
           <li>

@@ -215,8 +215,8 @@
             for every agent, on your Mac and in a remote folder, for sessions an agent starts too,
             but not for your butler, which has
             <a href="../accounts/#butler-instructions">its own</a>. A session you open again follows
-            the newest text from its next turn. A change you save while a session is open reaches it
-            the next time it is opened again. Where the project's own <code>CLAUDE.md</code>,
+            the newest text from its next turn; one that is open when you save a change gets it the
+            next time you open it again. Where the project's own <code>CLAUDE.md</code>,
             <code>CLAUDE.local.md</code>, <code>AGENTS.md</code> or <code>GEMINI.md</code> says
             otherwise, an agent may follow that file instead. The instructions can be up to 10,000
             bytes long; the box shows how much is left.
@@ -225,11 +225,11 @@
             For a rule every project should follow, open Settings ▸ Sessions, find
             <code>Instructions for every workspace</code> and click <code>Edit</code>. Each new
             session in each folder gets these first, then that folder's own
-            <code>Instructions</code>. A session you open again follows a change from its next turn.
-            This holds for every agent, on your Mac and in a <a href="../remote/">remote folder</a>,
-            but not for your butler or the helpers it starts in its own folder. To keep one folder
-            out, open its <code>Session defaults…</code> and pick <code>Leave them out</code> under
-            <code>Instructions for every workspace</code>.
+            <code>Instructions</code>. This holds for every agent, on your Mac and in a
+            <a href="../remote/">remote folder</a>, but not for your butler or the helpers it starts
+            in its own folder. After you change them, a session you open again follows the new text
+            from its next turn. To keep one folder out, open its <code>Session defaults…</code> and
+            pick <code>Leave them out</code> under <code>Instructions for every workspace</code>.
           </li>
           <li id="instructions-ask">
             Tell a session to remember a rule ("from now on, always …") and its agent can propose
@@ -262,12 +262,19 @@
             When Koloft restarts for an update, or crashes, the sessions on your Mac (Claude Code,
             Codex and Antigravity) and the shells in their Workbench keep running without it. Open
             Koloft again and you are back in the same tabs. When you quit Koloft yourself
-            (<kbd>⌘Q</kbd>) while one of those sessions, or a Codex session in a
-            <a href="../remote/">remote folder</a>, is still working, waits for your answer or your
-            OK, or has work going on in the background (the
-            <a href="#lights"><code>↻</code> mark</a>, or a
-            <a href="#background"><code>?</code> one</a>), or while one of those shells runs a
-            command, a box asks <code>Quit Koloft?</code> and lists them.
+            (<kbd>⌘Q</kbd>), a box asks <code>Quit Koloft?</code> and lists what is still going on,
+            if:
+            <ul class="dash">
+              <li>
+                one of those sessions, or a Codex session in a
+                <a href="../remote/">remote folder</a>, is still working, waits for your answer or
+                your OK, or has work going on in the background (the
+                <a href="#lights"><code>↻</code> mark</a> or the
+                <a href="#background"><code>?</code> mark</a>)
+              </li>
+              <li>one of those shells runs a command</li>
+            </ul>
+            Then you pick:
             <ul class="dash">
               <li><code>Keep running &amp; quit</code>: they go on without Koloft.</li>
               <li>
@@ -304,7 +311,8 @@
                 not work.
               </li>
               <li>
-                What goes on in a remote folder is on the <a href="../remote/">remote page</a>.
+                What goes on in a remote folder is on the
+                <a href="../remote/#what-happens">remote page</a>.
               </li>
               <li>
                 If Koloft is turned off in the Mac's Login Items settings, macOS stops what you left
@@ -317,16 +325,18 @@
             Quit Koloft and open it again, and every session comes back the way it was: the ones
             that kept running are still running; the ones that were stopped run again; the one you
             were on is selected; the ones that were asleep stay asleep until you click them; the
-            closed ones stay closed. A session that kept running, on your Mac or in a
-            <a href="../remote/">remote folder</a>, still shows what it was asking and is left
-            alone. A session that was stopped while it asked you a question comes back with its red
-            dot and, as its line, what it asked; once you open it, Koloft hands it the question and
-            it asks again. The same goes for a session in a remote folder whose agent stopped there
-            while Koloft was closed. A plan a Claude Code or Antigravity session was waiting for you
-            to approve comes back the same way: Koloft has it ask for your OK on that plan again. A
-            stopped session does not ask again for your OK to run a command, edit a file or use a
-            tool. After you restart a session's tab with <kbd>⇧⌘R</kbd>, a question or plan it asked
-            on its own is not asked again.
+            closed ones stay closed.
+          </li>
+          <li>
+            A session that kept running, on your Mac or in a <a href="../remote/">remote folder</a>,
+            still shows what it was asking and is left alone. A session that was stopped while it
+            asked you a question comes back with its red dot and, as its line, what it asked; once
+            you open it, Koloft hands it the question and it asks again. The same goes for a session
+            in a remote folder whose agent stopped there while Koloft was closed. A plan a Claude
+            Code or Antigravity session was waiting for you to approve comes back the same way:
+            Koloft has it ask for your OK on that plan again. A stopped session does not ask again
+            for your OK to run a command, edit a file or use a tool. After you restart a session's
+            tab with <kbd>⇧⌘R</kbd>, a question or plan it asked on its own is not asked again.
           </li>
           <li id="close-for-good">
             <kbd>⌘W</kbd> (File ▸ Close Session…) closes the session you are on for good, once you
@@ -546,12 +556,13 @@
             at the session does not clear it. Closing its tab or archiving the session does.
           </li>
           <li>
-            If Koloft quits and that stops a session while it asks you a question, for your OK or
-            about a plan, the red dot stays and the row's line shows what it asked, in amber. Hover
-            the dot: <code>was asking you when it stopped</code>. For an OK, the dot goes once the
-            session works again. For a question or a plan, it stays until Koloft has the session ask
-            again, or until you write to the session. A dot for a password, a code, a sign-in, a
-            change to its Instructions or a web page's permission goes when Koloft quits.
+            If Koloft quits and that stops a session while it waits for you to answer a question,
+            give your OK or approve a plan, the red dot stays and the row's line shows what it
+            asked, in amber. Hover the dot: <code>was asking you when it stopped</code>. For an OK,
+            the dot goes once the session works again. For a question or a plan, it stays until
+            Koloft has the session ask again, or until you write to the session. A dot for a
+            password, a code, a sign-in, a change to its Instructions or a web page's permission
+            goes when Koloft quits.
           </li>
           <li>
             A hollow <mark class="hl">ring</mark> in the same place is news, not a question: a turn
@@ -586,7 +597,7 @@
           </li>
           <li>
             Claude, Codex and Antigravity all do this the same way, on your Mac and on a
-            <a href="../remote/">remote folder</a>, and a session that was asking and
+            <a href="../remote/">remote folder</a>. A session that was asking and
             <a href="#quit-koloft">kept running</a> while Koloft was closed is still asking when
             Koloft opens again.
           </li>
@@ -750,8 +761,8 @@
                   <code>GitHub account expired: bob</code>, or the same for another service, marked
                   High, when the server turns down the sign-in of a
                   <a href="../accounts/#git-accounts">git account</a> on this Mac. Its link opens
-                  Settings ▸ Connectors. It moves to <code>Done</code> once you have signed in again
-                  or removed the account.
+                  Settings ▸ Connectors. The card moves to <code>Done</code> once you have signed in
+                  again or removed the account.
                 </td>
               </tr>
             </tbody>
@@ -947,14 +958,6 @@
           (<kbd>⇧⌘R</kbd>). The Workbench belongs to the tab, so your open files, web pages and
           shell stay put.
         </p>
-        <p id="codex-left">
-          Codex lets you type <code>/new</code> or <code>/resume</code> while it still works. The
-          session you left then works on in the same tab and keeps its own row, with its light and a
-          <a href="#red-dots">red dot</a> when it asks you something. While it works or asks, a
-          click on that row takes the tab back to it. If Koloft cannot do that right now, for
-          example because the tab holds words you have not sent, it says why. This is the same on
-          your Mac and in a <a href="../remote/">remote folder</a>.
-        </p>
 
         <pre
           class="ascii"
@@ -968,6 +971,15 @@
  |  Workbench: same files, pages, shell    |
  +-----------------------------------------+
 </pre>
+
+        <p id="codex-left">
+          Codex 0.180 and newer let you type <code>/new</code> or <code>/resume</code> while it
+          still works. The session you left then works on in the same tab and keeps its own row,
+          with its light and a <a href="#red-dots">red dot</a> when it asks you something. While it
+          works or asks, a click on that row takes the tab back to it. If Koloft cannot do that
+          right now, for example because the tab holds words you have not sent, it says why. This is
+          the same on your Mac and in a <a href="../remote/">remote folder</a>.
+        </p>
 
         <h2 id="worktrees">Worktree sessions</h2>
         <p>

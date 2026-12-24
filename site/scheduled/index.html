@@ -164,7 +164,8 @@
                   Follows your Accounts setting. A job skips every check when Skip permission
                   prompts is on in Settings ▸ Accounts and Koloft runs it on one of your accounts.
                   If not, it asks before risky steps, like your other sessions; a Codex job follows
-                  Codex's own approval settings.
+                  your Codex settings and the project's own, as
+                  <a href="../accounts/">Accounts</a> says.
                 </td>
               </tr>
               <tr>
@@ -223,10 +224,10 @@
                 <td>
                   Pick a day and a time. At that time one run starts and the job turns itself off.
                   Once that run's session has started, the job leaves the list. Its run stays in
-                  <a href="#history">History</a>, where you can run the job again, edit it or delete
-                  it; give it a new time and it is back in the list. If that time is missed or
-                  skipped, or the run could not start, the job turns itself off too, but stays in
-                  the list.
+                  <a href="#history">History</a>. There you can run the job again, edit the job or
+                  delete the job. Give the job a new time and it is back in the list. If the time
+                  you picked is missed or skipped, or the run could not start, the job turns itself
+                  off too, but stays in the list.
                 </td>
               </tr>
               <tr>
@@ -360,7 +361,8 @@
             you close it, its agent quits, or a later turn in it goes well and it closes as usual
           </li>
         </ul>
-        <p id="history">
+        <h3 id="history">History</h3>
+        <p>
           The window has two pages: <code>Jobs</code> and <code>History</code>. History shows the
           runs of every folder: the runs still open first, then the rest, newest first. Two pickers,
           <code>All workspaces</code> and <code>All jobs</code>, narrow it to one folder or one job.
@@ -372,8 +374,9 @@
           the same conversation again when it has closed. When the run closed itself and its copy of
           the folder is gone, Koloft makes the copy again. This works for all three agents, on your
           Mac and in a <a href="../remote/">remote folder</a>. Delete a job, or remove its folder
-          from Koloft, and its history goes too. A line reads one of:
+          from Koloft, and its history goes too.
         </p>
+        <p>The line for each run says one of these:</p>
         <div class="typed-table">
           <table>
             <thead>
@@ -454,8 +457,8 @@
                   The agent quit with an error after the run started, and nobody closed it. A run on
                   a remote machine says the agent's own exit code there (255 shows as 254); one
                   killed there reads 128 plus the signal's number, such as
-                  <code>exited (code 137)</code>. The folder line follows, as for Closed by you,
-                  once you close the run's tab.
+                  <code>exited (code 137)</code>. Once you close the run's tab, the small print
+                  below says what happened to its folder, as for Closed by you.
                 </td>
               </tr>
               <tr>
@@ -566,7 +569,8 @@
           Close it works the same for a Claude or Codex job, on this Mac and in a
           <a href="../remote/">remote folder</a>. On a remote machine, Koloft cannot see programs
           the run left going in the background. The run's copy there goes once its session has left
-          the machine; otherwise the line says <code>folder kept: machine unreachable</code> or
+          the machine; otherwise the small print below the run's line says
+          <code>folder kept: machine unreachable</code> or
           <code>still running on the machine</code>.
         </p>
 

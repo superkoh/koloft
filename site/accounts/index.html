@@ -133,13 +133,19 @@
           <code class="nowrap">-a never -s danger-full-access</code>: it never asks for permission
           (Codex's own trust question for a folder it has not seen still comes first), and it runs
           outside Codex's sandbox (the box Codex runs commands in), so it may write anywhere and use
-          the network. With the switch off, a new Codex session follows your Codex settings
-          (<code>~/.codex/config.toml</code>) and the project's own, with one exception: a project's
-          <code>approvals_reviewer</code> line cannot make a model answer in your place when Codex
-          asks for your OK. The same line in your own settings still can, unless a project's line
-          says to ask you. For a remote folder, see <a href="../remote/">the remote page</a>. A
-          Codex session you resume keeps what it started with. A permission setting given to one
-          launch (a scheduled job's, say) still wins.
+          the network.
+        </p>
+        <p>
+          With the switch off, a new Codex session follows your Codex settings
+          (<code>~/.codex/config.toml</code>) and the project's own, with two exceptions. A command
+          in a sandbox that may write in the folder may also reach the network, whatever the
+          settings say. And when Koloft starts a new session, the project's
+          <code>approvals_reviewer</code> line, which says who answers when Codex asks for an OK,
+          cannot make a model answer in your place. The line in your own settings still can, unless
+          a project's line says to ask you. For a remote folder, see
+          <a href="../remote/#codex-permissions">the remote page</a>. A Codex session you resume
+          keeps what it started with. A permission setting given to one launch (a scheduled job's,
+          say) still wins.
         </p>
 
         <h2>Claude</h2>
@@ -686,14 +692,17 @@
           one-time code, is locked like your other tokens; an account you signed in to in your
           browser is kept in the macOS Keychain. An account for another machine stays on that
           machine (see
-          <a href="#machine-accounts">On another machine</a>). Its row says how many folders use it;
-          their names show when you click Remove. <code>Make default</code> makes it the first
-          choice when a folder on that host picks one; <code>Remove</code> takes it off this Mac,
-          and its folders go back to your own setup. When the server turns its token down, the row
-          says <code>NEEDS SIGN-IN AGAIN</code> and has a <code>Sign in again</code> button. For an
-          account on this Mac, a card such as <code>GitHub account expired: bob</code> also comes
-          into your <a href="../sessions/#inbox">Inbox</a>. Sign in again as someone else, and
-          Koloft says so and changes nothing.
+          <a href="#machine-accounts">On another machine</a>).
+        </p>
+        <p>
+          An account's row says how many folders use it; their names show when you click Remove.
+          <code>Make default</code> makes it the first choice when a folder on that host picks one;
+          <code>Remove</code> takes it off this Mac, and its folders go back to your own setup. When
+          the server turns its token down, the row says <code>NEEDS SIGN-IN AGAIN</code> and has a
+          <code>Sign in again</code> button. For an account on this Mac, a card such as
+          <code>GitHub account expired: bob</code> also comes into your
+          <a href="../sessions/#inbox">Inbox</a>. If you sign in again as someone else, Koloft says
+          so and changes nothing.
         </p>
         <h3>Picking one per folder</h3>
         <p>
@@ -720,8 +729,9 @@
           </li>
           <li>
             when you pick a GitHub account and Koloft sees that the repository's organization blocks
-            it (it has not approved GitHub CLI, or asks for its single sign-on), the panel names the
-            organization and says what to do
+            it, the panel names the organization and says what to do. Either the organization has
+            not approved GitHub CLI (<code>gh</code>, GitHub's command-line tool), or it asks for
+            its single sign-on (its own sign-in page)
           </li>
           <li>
             <code>gh auth login</code> in a session in a picked GitHub folder says to manage the
