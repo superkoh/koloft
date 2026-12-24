@@ -1,3 +1,4 @@
+import { A_QUIT_ENDS_EVERYTHING, type WhatAQuitEndsToo } from '@core/agent/sessionBackends'
 import path from 'path'
 import { modelOnTheAccount } from './homeAccountPicker'
 import type {
@@ -283,7 +284,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
 
   protected runDetails(
     _run: R
-  ): Pick<BackendSessionInfo, 'details' | 'pickedAccount' | 'pickedAccountKind'> {
+  ): Pick<
+    BackendSessionInfo,
+    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft'
+  > {
     return {}
   }
 
@@ -345,6 +349,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   abstract machineOfTab(tabId: string): string | undefined
   abstract machinesWithTabs(): string[]
   abstract sessionsRunningOnTheMachine(workspace: string): string[]
+  abstract relistMachine(host: string): Promise<boolean>
   abstract endOnTheMachine(host: string, key: string): Promise<boolean>
   abstract goneFromTheMachine(host: string, key: string): boolean
   abstract deliver(tabId: string, text: string): Promise<boolean>
@@ -407,7 +412,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.deps.error(this.untestedNotice(available.version))
   }
 
-  hasProcesses(): boolean {
+  leftSomeRunningWithNoTab(): boolean {
+    return false
+  }
+
+  hasProcesses(_endsToo?: WhatAQuitEndsToo): boolean {
     return this.runs.size > 0 || this.pendingLaunches.size > 0
   }
 
@@ -1234,10 +1243,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return run.stopping
   }
 
-  async stopAll(whatOutlivesKoloftToo = true, deadlineMs = 5000): Promise<void> {
+  async stopAll(endsToo = A_QUIT_ENDS_EVERYTHING, deadlineMs = 5000): Promise<void> {
     this.shuttingDown = true
     const stops = (id: string): boolean =>
-      whatOutlivesKoloftToo || !this.deps.pty.get(id)?.outlivesKoloft
+      endsToo.terminalsKeptHere || !this.deps.pty.get(id)?.outlivesKoloft
     const stopped = (async () => {
       await Promise.allSettled([...this.pendingLaunches])
       await Promise.all([...this.runs.keys()].filter(stops).map((id) => this.stop(id)))

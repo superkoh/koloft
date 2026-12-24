@@ -36,6 +36,7 @@ import { setupChangeFixture } from './helpers/filesFixture'
 import { seedEditFixture, type EditFixture } from './helpers/editFixture'
 import { EDIT, closeDiscardingEdits, editReady, typeAtEnd } from './helpers/editPane'
 import { browseRow, rowMenu, showBrowse } from './helpers/workbench'
+import { histLines, showRunHistory, shownHistLines } from './helpers/cron'
 import { noAccountLine } from '../../src/shared/accountUsage'
 
 const JOB = 'Nightly report'
@@ -189,12 +190,8 @@ async function edExpectToast(page: Page, text: string): Promise<void> {
   await expect(edToast(page)).toHaveText(text, { timeout: 20_000 })
 }
 
-function edHistRows(page: Page): Locator {
-  return page.locator('.modal.cronjobs .hist-row')
-}
-
 async function edHistStates(page: Page): Promise<string[]> {
-  return page.locator('.modal.cronjobs .hist-state').allTextContents()
+  return (await histLines(page)).map((l) => l.state)
 }
 
 async function addWorkspaceToForceRescan(page: Page, env: E2EEnv, name: string): Promise<void> {
@@ -264,9 +261,9 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       await expect
         .poll(async () => (await edHistStates(page))[1] ?? '', { timeout: 15_000 })
         .toBe('Skipped 2 times — the last run was still open')
-      expect(await edHistRows(page).count()).toBe(2)
-      const when = await edHistRows(page).nth(1).locator('.hist-when').innerText()
-      expect(when).toMatch(/^today \d\d:\d\d → today \d\d:\d\d$/)
+      const lines = await histLines(page)
+      expect(lines).toHaveLength(2)
+      expect(lines[1].when).toMatch(/^today \d\d:\d\d → today \d\d:\d\d$/)
       expect(readCalls(env)).toHaveLength(1)
     } finally {
       await app.close().catch(() => {})
@@ -587,7 +584,8 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       const confirm = page.locator('.modal', { hasText: 'Remove workspace' })
       await expect(confirm).toBeVisible({ timeout: 15_000 })
       await expect(confirm.locator('.field-hint')).toHaveText(
-        '2 scheduled jobs will be deleted. Jobs do not come back.'
+        '2 scheduled jobs will be deleted with all history, one-time jobs that already ran included. ' +
+          'Jobs do not come back.'
       )
 
       await confirm.locator('.modal-foot .btn-primary', { hasText: 'Close & remove' }).click()
@@ -615,7 +613,8 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       const confirm = page.locator('.modal', { hasText: 'Remove workspace' })
       await expect(confirm).toBeVisible({ timeout: 15_000 })
       await expect(confirm.locator('.field-hint')).toHaveText(
-        '1 running session will be closed, and 1 scheduled job will be deleted. ' +
+        '1 running session will be closed, and 1 scheduled job will be deleted with all history, ' +
+          'one-time jobs that already ran included. ' +
           'Each agent keeps its own sessions — re-adding the folder brings them back as resumable. ' +
           'Jobs do not come back.'
       )
@@ -1016,13 +1015,13 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
     try {
       await edOpenDialog(page, 'ws-a')
       await expect(edCard(page, JOB)).toBeVisible({ timeout: 15_000 })
-      await expect(edHistRows(page)).toHaveCount(1)
-
-      expect(await edHistStates(page)).toEqual(['Missed 85 times — Koloft was closed or asleep'])
-      await expect(edHistRows(page).locator('.hist-when')).toHaveText(
-        `today ${edHHMM(due)} → today ${edHHMM(until)}`
-      )
-      await expect(edHistRows(page).locator('.hist-state > span')).toHaveClass('dot')
+      const lines = await histLines(page)
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toMatchObject({
+        state: 'Missed 85 times — Koloft was closed or asleep',
+        when: `today ${edHHMM(due)} → today ${edHHMM(until)}`,
+        dot: 'dot'
+      })
 
       await expect(edCard(page, JOB).locator('.job-last')).toHaveText(
         `last run today ${edHHMM(until)} · missed`
@@ -1032,7 +1031,7 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
     }
   })
 
-  test('BB-E36: History shows every job, newest first and named; a click on a card marks it and shows just that job, a second click shows all again', async ({
+  test('BB-E36: History shows every job, newest first and named; a click on a card shows just that job’s runs, and History again shows all', async ({
     env
   }) => {
     gitInit(env.workspaces.a)
@@ -1059,29 +1058,22 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
     const { app, page } = await edLaunch(env)
     try {
       const dlg = await edOpenDialog(page, 'ws-a')
-      const label = dlg.locator('.hist .flabel')
-      const marked = dlg.locator('.job-row.on')
+      const everyRun = [
+        ['A', 'Closed by you'],
+        ['B', 'Done — closed itself'],
+        ['A', 'Closed by you']
+      ]
+      const shown = async (): Promise<string[][]> =>
+        (await shownHistLines(dlg)).map((l) => [l.job, l.state])
+      await expect(edCard(page, 'B')).toBeVisible({ timeout: 15_000 })
 
-      await expect(label).toHaveText('History · all jobs')
-      await expect(edHistRows(page).locator('.hist-job')).toHaveText(['A', 'B', 'A'])
-      expect(await edHistStates(page)).toEqual([
-        'Closed by you',
-        'Done — closed itself',
-        'Closed by you'
-      ])
-      await expect(marked).toHaveCount(0)
-
-      await edCard(page, 'B').locator('.job-name').click()
-      await expect(label).toHaveText('History · B')
-      await expect(marked).toHaveCount(1)
-      await expect(marked.locator('.job-name')).toHaveText('B')
-      expect(await edHistStates(page)).toEqual(['Done — closed itself'])
-      await expect(edHistRows(page).locator('.hist-job')).toHaveCount(0)
+      expect((await histLines(page)).map((l) => [l.job, l.state])).toEqual(everyRun)
 
       await edCard(page, 'B').locator('.job-name').click()
-      await expect(label).toHaveText('History · all jobs')
-      await expect(marked).toHaveCount(0)
-      await expect(edHistRows(page)).toHaveCount(3)
+      await expect.poll(shown).toEqual([['B', 'Done — closed itself']])
+
+      await showRunHistory(dlg)
+      await expect.poll(shown).toEqual(everyRun)
     } finally {
       await app.close().catch(() => {})
     }
@@ -1127,7 +1119,10 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       await expect(dlg).toBeVisible({ timeout: 15_000 })
       const hint = dlg.locator('.field-hint')
       await expect(hint).toContainText('Unsaved changes in config/app.json.')
-      await expect(hint).toContainText('1 scheduled job will be deleted. Jobs do not come back.')
+      await expect(hint).toContainText(
+        '1 scheduled job will be deleted with all history, one-time jobs that already ran included. ' +
+          'Jobs do not come back.'
+      )
 
       await dlg.getByRole('button', { name: 'Cancel' }).click()
       await expect(dlg).toHaveCount(0, { timeout: 10_000 })

@@ -129,7 +129,11 @@ export function koloftAssist(deps: AssistDeps): Assist {
       const run: OneRun = (signal, timeoutMs) =>
         runOnce(
           target,
-          [...(target.args ?? []), ...shot.argv(job, theAccountHas)],
+          [
+            ...(target.args ?? []),
+            ...shot.argv(job, theAccountHas),
+            ...(job.noTools ? shot.argsThatTurnEveryToolOff : [])
+          ],
           shot.stdin(job),
           signal,
           timeoutMs,

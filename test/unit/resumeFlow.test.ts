@@ -77,6 +77,13 @@ describe('planToStep (D6/D8 routing)', () => {
     expect(UNAVAILABLE_NOTICE).toBe("This session's directory no longer exists — transcript only.")
   })
 
+  it('says the session can no longer be found, never that a folder is gone, when its file is gone', () => {
+    expect(planToStep({ action: 'unavailable', reason: 'not-found' }, target)).toEqual({
+      kind: 'notice',
+      message: 'This session can no longer be found.'
+    })
+  })
+
   it('says the machine cannot be reached, never that the folder is gone, when the session’s machine is unreachable', () => {
     const step = planToStep({ action: 'unavailable', reason: 'unreachable' }, target)
     expect(step).toMatchObject({ kind: 'notice', message: UNREACHABLE_NOTICE })
