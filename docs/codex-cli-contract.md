@@ -2526,6 +2526,29 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   - With `-s read-only` and no `-a`, a project's `{ granular = … }` table reached the thread on
     0.180.0; 0.161.0 sent `on-request` and got that. A project's `on-failure` came out as
     `on-request` on both. A project's `untrusted` stopped an app-server started in that folder.
+- **What `thread/start` names after `/new` and `/clear`: 0.180.0 names no permission in a
+  resumed tab, 0.161.0 always does.** 2026-12-23, 0.161.0 and 0.180.0, the native binary of
+  each darwin-arm64 npm package on this Mac, the real TUI on a home saying `sandbox_mode =
+  "read-only"`, the app-server on another that trusts the folder, a logging relay between
+  them, a stand-in model, one run per cell:
+  - A tab started with `-a` / `-s`: `/new` and `/clear` name both values on both builds, also
+    after `/resume <id>` of another conversation in that tab.
+  - A resumed tab (no flags): on 0.180.0 `approvalPolicy`, `sandbox` and `permissions` are all
+    `null`, after `/new`, `/clear`, a second `/new` and `/new` during a turn, and the thread
+    got `workspaceWrite` / `on-request`. 0.161.0 names `on-request` and its own home's
+    `read-only`.
+  - After a pick in `/permissions` (`thread/settings/update` with `permissions: ":read-only"`,
+    `":workspace"` or `":danger-full-access"`), 0.180.0's next `/new` and `/clear` name
+    `approvalPolicy`, `approvalsReviewer` and `permissions`, with `sandbox: null`; 0.161.0
+    names `approvalPolicy` and `sandbox`. Back in an older conversation through `/resume <id>`,
+    0.180.0's `/new` in a resumed tab names nothing again.
+  - A `thread/start` with both `permissions` and `sandbox` is refused on 0.180.0:
+    "`permissions` cannot be combined with `sandbox`".
+  - With `approvalPolicy: "on-request"` and `sandbox: "read-only"` added by the relay, the new
+    thread got them, `/fork` from it kept them, and the resumed thread answered its own
+    values before and after (`dangerFullAccess` / `never` in one run).
+  - The title thread is `ephemeral: true` with `permissions: ":read-only"` on 0.180.0, and with
+    `sandbox: "read-only"` and no `approvalPolicy` on 0.161.0.
 
 ## 12. Files a turn touched, and a command that opens a file
 

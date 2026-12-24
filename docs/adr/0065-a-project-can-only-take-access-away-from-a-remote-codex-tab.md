@@ -18,9 +18,14 @@ project's sandbox. An account that cannot be read counts as `workspace-write` an
 `on-request`, never as one that sets nothing. The machine user's own `~/.codex` is no
 project, though Codex lists it as one in their home folder. A permission
 the person picks in Koloft beats both. A tab on this Mac still follows Codex's own rule.
+Codex takes no flags on a remote resume, and from 0.180 its `/new` there names no permission,
+so Koloft's relay writes the same result into a `thread/start` that names none. One the
+person picked in the tab is named, and stays.
 **Rejected**: Codex's own rule, the project always wins — trusting a folder, which Koloft
 also does by itself for a new worktree (ADR-0026), would then lift a read-only account to
 full access on that machine with nobody asked. Leaving the flag out for a key the project
 set, so that Codex reads the file — before 0.179 Codex's screen then sends its own answer
 for a folder the Mac does not trust, read-only, and a later `/new` can fall back to the
-machine's own setting, which may give more than the account.
+machine's own setting, which may give more than the account. Passing them as `-c` to the
+app-server of a resumed tab — it also changes the resumed conversation, which has to keep
+what it had.

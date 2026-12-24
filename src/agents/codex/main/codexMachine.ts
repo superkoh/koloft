@@ -32,6 +32,7 @@ import {
   type ReadFrame
 } from './codexTransport'
 import { FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF } from './codexLaunchConfig'
+import type { Permissions } from '../shared/permissions'
 import { record } from '@core/unknownValue'
 import { hookStateHeader, trustedHashLine } from './codexConfigTables.mjs'
 import {
@@ -514,6 +515,7 @@ export interface MachineUpstreamOptions {
   macCwd: string
   machineCwd(): string
   threadOnScreen(): string | undefined
+  newThreadsRunWith: Partial<Permissions>
   rejoined(): void
   stopServer(): Promise<void>
   startServerAgain(): Promise<ServerStartedAgain>
@@ -604,7 +606,7 @@ export class MachineCodexUpstream implements CodexUpstream {
 
   write(raw: string | Buffer): void {
     if (this.stopping) throw new Error('Codex connection is closed')
-    const line = this.withMachineCwd(raw)
+    const line = this.withPermissionsANewThreadLeavesOut(this.withMachineCwd(raw))
     if (this.queue) {
       this.queuedBytes += Buffer.byteLength(line)
       if (this.queuedBytes > this.limit * 2)
@@ -657,6 +659,24 @@ export class MachineCodexUpstream implements CodexUpstream {
     const params = record(frame.params)
     if (frame.method !== 'command/exec' || params.cwd !== this.o.macCwd) return raw
     return JSON.stringify({ ...frame, params: { ...params, cwd: this.o.machineCwd() } })
+  }
+
+  // ADR-0065 CODEX§11
+  private withPermissionsANewThreadLeavesOut(raw: string | Buffer): string | Buffer {
+    if (!raw.includes('"thread/start"')) return raw
+    const frame = record(JSON.parse(raw.toString()))
+    const params = record(frame.params)
+    if (frame.method !== 'thread/start' || params.ephemeral === true) return raw
+    const { approval, sandbox } = this.o.newThreadsRunWith
+    const namesASandbox = params.sandbox != null || params.permissions != null
+    return JSON.stringify({
+      ...frame,
+      params: {
+        ...params,
+        ...(approval && params.approvalPolicy == null && { approvalPolicy: approval }),
+        ...(sandbox && !namesASandbox && { sandbox })
+      }
+    })
   }
 
   private send(line: string | Buffer): void {

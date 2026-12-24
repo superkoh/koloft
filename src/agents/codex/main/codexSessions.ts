@@ -1860,7 +1860,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     let transport: CodexTransport | undefined
     try {
       const trustedJustNow = trustedOnMachine.includes(barePath(cwd))
-      const noPermissionPickedThere = !!machine && !permissions && !opts.resumeSessionId
+      const noPermissionPickedThere = !!machine && !permissions
       const [hookTrust, , trustedThere, accountConfig, loginPath] = machine
         ? await Promise.all([
             this.koloftHookStates(hooks),
@@ -1873,15 +1873,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           ])
         : [[], undefined, false, undefined, '']
       // CODEX§16
-      const launchFlags = permissionFlags(
-        noPermissionPickedThere
-          ? permissionsWithNonePicked(
-              accountConfig ?? AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS,
-              projectSettings(layers, trustedJustNow && realCwd ? [realCwd] : []),
-              trustedThere
-            )
-          : permissions
-      )
+      const newThreadsRunWith = noPermissionPickedThere
+        ? permissionsWithNonePicked(
+            accountConfig ?? AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS,
+            projectSettings(layers, trustedJustNow && realCwd ? [realCwd] : []),
+            trustedThere
+          )
+        : permissions
       // ADR-0031
       const trusted = machine
         ? new Set(hookTrust.map((h) => h.command))
@@ -1906,7 +1904,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           ? {
               upstream: (frame, failure) =>
                 new MachineCodexUpstream(
-                  this.machineUpstream(machine, tabId, serverKey, home, () => bound?.cwd ?? cwd),
+                  {
+                    ...this.machineUpstream(
+                      machine,
+                      tabId,
+                      serverKey,
+                      home,
+                      () => bound?.cwd ?? cwd
+                    ),
+                    newThreadsRunWith: newThreadsRunWith ?? {}
+                  },
                   frame,
                   failure
                 )
@@ -1925,7 +1932,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         '-c',
         EVERY_KEY_SHOWS_AT_ONCE,
         ...TUI_FEATURES,
-        ...(opts.resumeSessionId ? [] : launchFlags),
+        ...(opts.resumeSessionId ? [] : permissionFlags(newThreadsRunWith)),
         ...launchChoiceArgs(opts)
       ]
       if (opts.resumeSessionId) argv.push('resume', this.nativeId(opts.resumeSessionId))
@@ -2070,7 +2077,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     serverKey: string,
     home: string,
     cwdNow: () => string
-  ): MachineUpstreamOptions {
+  ): Omit<MachineUpstreamOptions, 'newThreadsRunWith'> {
     const there = this.machine(machine)
     const { instance } = this.machineDeps()
     return {
