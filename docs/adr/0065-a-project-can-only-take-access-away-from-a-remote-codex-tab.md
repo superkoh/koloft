@@ -1,0 +1,26 @@
+# 0065 A project can only take access away from a remote Codex tab, never give more than the account
+
+**Constraint**: Codex lets a trusted project's own `.codex/config.toml` beat the account's
+`sandbox_mode` and `approval_policy` both ways: a read-only account got full access and
+`never` in a project that asked for them (CODEX§11). On a remote tab the account's
+`config.toml` is on the Mac and the project's on the machine, so Codex there sees only the
+project's, and Koloft has to settle the two itself.
+**Decision**: the owner chose that the stricter of the two counts, for each key by itself:
+the smaller sandbox, and the approval value that asks the person more often. When the
+account sets nothing for a key, the project's value counts in full, once the machine trusts
+the folder. A project not trusted yet can still take access away, so the tab in which the
+person says yes already keeps to it. Koloft passes the result as `-s` and `-a` on every
+supported Codex. A value no flag takes cannot be compared: the account's is passed when only
+the project's is such a value, the strictest one when the account's is. When only the
+project sets the key, the flag is left out and Codex reads the project's file. An account
+limited by `default_permissions`, which no flag takes, counts as `workspace-write` next to a
+project's sandbox. An account that cannot be read counts as `workspace-write` and
+`on-request`, never as one that sets nothing. The machine user's own `~/.codex` is no
+project, though Codex lists it as one in their home folder. A permission
+the person picks in Koloft beats both. A tab on this Mac still follows Codex's own rule.
+**Rejected**: Codex's own rule, the project always wins — trusting a folder, which Koloft
+also does by itself for a new worktree (ADR-0026), would then lift a read-only account to
+full access on that machine with nobody asked. Leaving the flag out for a key the project
+set, so that Codex reads the file — before 0.179 Codex's screen then sends its own answer
+for a folder the Mac does not trust, read-only, and a later `/new` can fall back to the
+machine's own setting, which may give more than the account.

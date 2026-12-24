@@ -2494,6 +2494,38 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     the app-server home's answer, and `readOnly` on 0.161.0, whose TUI sends its own home's
     value. `-c sandbox_mode="read-only"` on the resume's app-server made both `readOnly`, but
     also turned a thread started with `-a on-request -s workspace-write` into `readOnly`.
+- **`config/read` names the file that set `sandbox_mode` and `approval_policy`, and a trusted
+  project's file beats the home's both ways.** 2026-12-23, 0.161.0 and 0.180.0, the native
+  binary of each darwin-arm64 npm package on this Mac, throwaway homes, the same on both
+  builds unless said:
+  - `origins.<key>.name` is `{type: "project", dotCodexFolder}` or `{type: "user", file}`, also
+    when both files hold the same value; a key nobody sets has no entry. An approval table has
+    none under `approval_policy`, only under `approval_policy.granular.<name>`.
+  - With `includeLayers: true`, `layers` runs from the strongest to the weakest: a project
+    layer per folder from `cwd` up to the repository's root that has a `.codex`, then `user`,
+    then `system`. Each has its raw `config`. A project layer the home does not trust is
+    there too, with a `disabledReason` and no part in `config` or `origins`. `dotCodexFolder`
+    keeps the path as asked, a symlink not resolved. With `CODEX_HOME` at
+    `~/.koloft/codex-home` and `cwd` at the user's home, or in a folder of a repository rooted
+    there, `~/.codex` is a project layer. A slash at the end of `cwd` is dropped in
+    `dotCodexFolder`, and the `user` layer's `file` has symlinks of `CODEX_HOME` resolved.
+  - Trust on the repository's root turns on every layer in it and in its git worktrees; trust
+    on a worktree's root, every layer in that worktree; trust on a folder inside, only that
+    folder's. A running server saw a trust table and a project file written after its start on
+    the next `config/read`.
+  - `thread/start` with no settings: a home saying `read-only` / `never` and a trusted project
+    saying `danger-full-access` got `dangerFullAccess`; the same project not trusted, or
+    marked `untrusted`, got `readOnly`. A home saying `default_permissions = ":read-only"` lost
+    to that project too; `config/read` gives that key back in `config` and `origins`. A project's
+    `default_permissions = ":danger-full-access"` beat a home's `sandbox_mode = "read-only"`.
+  - The real TUI on one home, the app-server on another that trusts the folder, one run per
+    cell. For a key with no flag, 0.180.0 sent nothing and the thread got the project's value,
+    up and down. 0.161.0 sent the TUI home's own value and got that. With nothing in the TUI's
+    home and no `-s`, 0.161.0 sent `read-only`, also when the project said
+    `workspace-write`. With both flags both builds got the flags' values.
+  - With `-s read-only` and no `-a`, a project's `{ granular = … }` table reached the thread on
+    0.180.0; 0.161.0 sent `on-request` and got that. A project's `on-failure` came out as
+    `on-request` on both. A project's `untrusted` stopped an app-server started in that folder.
 
 ## 12. Files a turn touched, and a command that opens a file
 
