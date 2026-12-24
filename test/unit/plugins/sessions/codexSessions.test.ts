@@ -2246,7 +2246,7 @@ describe('CodexSessions', () => {
       expect(await resume()).toEqual({
         ok: false,
         code: 'rebuild-failed',
-        reason: 'The files missing from the worktree could not be put back'
+        reason: "fatal: cannot create directory at 'folder': File exists"
       })
       expect(startedIn).toEqual([])
       fs.rmSync(inTheWay)
