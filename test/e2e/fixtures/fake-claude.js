@@ -395,8 +395,12 @@ function keepGoingIfStopped(out, payload) {
   fireHook('stop', { ...payload, stop_hook_active: true })
 }
 
+// CC§2
+const ALWAYS_HAS_A_TIME = new Set(['user', 'assistant', 'attachment'])
 function append(lines) {
-  fs.appendFileSync(transcript, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  const timestamp = new Date().toISOString()
+  const timed = lines.map((l) => (ALWAYS_HAS_A_TIME.has(l.type) ? { timestamp, ...l } : l))
+  fs.appendFileSync(transcript, timed.map((l) => JSON.stringify(l)).join('\n') + '\n')
 }
 
 function git(args, at) {
