@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import type { AgentExit, LeftTab } from '@core/moment'
+import type { LeftTab, TabEnded } from '@core/moment'
 import { isAbsoluteOnHost, isRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
 import type { InboxCardInput, InboxLink } from '@shared/inbox'
@@ -120,6 +120,9 @@ export async function worktreeNameFor(
 }
 
 export type LaunchResult = { ok: true; tabId: string } | { ok: false; refused?: LaunchNotice }
+
+export type RunTabExit = Pick<TabEnded, 'exitCode' | 'signal' | 'unexpected'> &
+  Partial<Pick<TabEnded, 'asleep'>>
 
 interface KeptTab {
   jobId: string
@@ -1308,7 +1311,7 @@ export class CronRunner {
     this.push()
   }
 
-  onPtyExit(tabId: string, left?: LeftTab, exit?: AgentExit): void {
+  onPtyExit(tabId: string, left?: LeftTab, exit?: RunTabExit): void {
     const run = this.live.get(tabId)
     const quitting = this.d.quitting()
     const wasKept = this.kept.get(tabId)
@@ -1445,7 +1448,7 @@ export class CronRunner {
     this.kept.set(newTabId, kept)
   }
 
-  private closeOut(run: LiveRun, exit: AgentExit | undefined): void {
+  private closeOut(run: LiveRun, exit: RunTabExit | undefined): void {
     const epoch = this.runEpoch.get(run.tabId) ?? this.epochOf(run.jobId)
     this.clearTimer(run.tabId)
     this.dropRun(run)
@@ -1470,7 +1473,9 @@ export class CronRunner {
         !holdsTheNextRun(run)
       )
     } else {
-      this.writeHistory(job, { ...line, state: 'closed' }, !holdsTheNextRun(run))
+      const slept = run.state === 'running' ? 'slept-asking' : 'slept'
+      const state = exit?.asleep ? slept : 'closed'
+      this.writeHistory(job, { ...line, state }, !holdsTheNextRun(run))
     }
   }
 

@@ -1499,7 +1499,15 @@ export interface CronJob {
 }
 
 export type HistoryState =
-  'closed' | 'quit' | 'finished' | 'failed' | 'ended' | 'skipped' | 'missed'
+  | 'closed'
+  | 'slept'
+  | 'slept-asking'
+  | 'quit'
+  | 'finished'
+  | 'failed'
+  | 'ended'
+  | 'skipped'
+  | 'missed'
 
 export interface HistoryLine {
   dueAt: number
