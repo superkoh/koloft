@@ -1,5 +1,6 @@
 import type { GitAuthor, GitPlatform } from '@shared/types'
 import { githubNoreply } from '@shared/gitAccountOps'
+import type { AccountHealth } from './gitAccountChecks'
 import {
   API_TIMEOUT_MS,
   GITHUB_API_URL,
@@ -69,6 +70,42 @@ export function githubApiBase(t: GitTarget): string {
   return t.platform === 'github' ? GITHUB_API_URL : `${t.url}/api/v3`
 }
 
+export function whoAmIUrl(t: GitTarget): string | null {
+  switch (t.platform) {
+    case 'github':
+    case 'ghes':
+      return `${githubApiBase(t)}/user`
+    case 'gitlab':
+      return `${t.url}/api/v4/user`
+    case 'gitea':
+      return `${t.url}/api/v1/user`
+    case 'bitbucket':
+      return `${BITBUCKET_API_URL}/2.0/user`
+    case 'azure':
+      return `${t.url}/_apis/connectionData`
+    case 'other':
+      return null
+  }
+}
+
+function loginIn(platform: GitPlatform, body: unknown): string {
+  if (platform === 'gitlab' || platform === 'bitbucket') return str(field(body, 'username'))
+  if (platform !== 'azure') return str(field(body, 'login'))
+  return (
+    str(field(body, 'authenticatedUser', 'properties', 'Account', '$value')) ||
+    str(field(body, 'authenticatedUser', 'providerDisplayName'))
+  )
+}
+
+export function healthSaidBy(
+  platform: GitPlatform,
+  whoAmI: { status: number; body: unknown }
+): AccountHealth {
+  if (whoAmI.status === 401) return 'expired'
+  if (platform === 'azure' && whoAmI.status === AZURE_SIGN_IN_PAGE) return 'expired'
+  return whoAmI.status === 200 && loginIn(platform, whoAmI.body) ? 'ok' : 'unknown'
+}
+
 function versionAtLeast(version: string, [major, minor]: [number, number]): boolean {
   const m = /(\d+)\.(\d+)/.exec(version.split('gitea-').pop()!)
   if (!m) return false
@@ -78,6 +115,7 @@ function versionAtLeast(version: string, [major, minor]: [number, number]): bool
 
 // PLATFORM§32 PLATFORM§51
 async function whoAt(t: GitTarget, token: string): Promise<Identity> {
+  const who = whoAmIUrl(t) ?? ''
   switch (t.platform) {
     case 'github':
     case 'ghes': {
@@ -93,9 +131,9 @@ async function whoAt(t: GitTarget, token: string): Promise<Identity> {
       }
     }
     case 'gitlab': {
-      const r = await getJson(`${t.url}/api/v4/user`, bearer(token))
+      const r = await getJson(who, bearer(token))
       if (r.status === 401) return EXPIRED
-      const login = str(field(r.body, 'username'))
+      const login = loginIn(t.platform, r.body)
       const id = field(r.body, 'id')
       if (r.status !== 200 || !login || typeof id !== 'number') return FAILED
       const scopes = await getJson(`${t.url}/api/v4/personal_access_tokens/self`, bearer(token))
@@ -112,9 +150,9 @@ async function whoAt(t: GitTarget, token: string): Promise<Identity> {
       }
     }
     case 'gitea': {
-      const r = await getJson(`${t.url}/api/v1/user`, bearer(token))
+      const r = await getJson(who, bearer(token))
       if (r.status === 401) return EXPIRED
-      const login = str(field(r.body, 'login'))
+      const login = loginIn(t.platform, r.body)
       const id = field(r.body, 'id')
       if (r.status !== 200 || !login || typeof id !== 'number') return FAILED
       const v = await getJson(`${t.url}/api/v1/version`, {})
@@ -130,9 +168,9 @@ async function whoAt(t: GitTarget, token: string): Promise<Identity> {
       }
     }
     case 'bitbucket': {
-      const r = await getJson(`${BITBUCKET_API_URL}/2.0/user`, bearer(token))
+      const r = await getJson(who, bearer(token))
       if (r.status === 401) return EXPIRED
-      const login = str(field(r.body, 'username'))
+      const login = loginIn(t.platform, r.body)
       if (r.status !== 200 || !login) return FAILED
       const emails = await getJson(`${BITBUCKET_API_URL}/2.0/user/emails`, bearer(token))
       const list = field(emails.body, 'values')
@@ -148,11 +186,9 @@ async function whoAt(t: GitTarget, token: string): Promise<Identity> {
       }
     }
     case 'azure': {
-      const r = await azureGet(`${t.url}/_apis/connectionData`, token)
+      const r = await azureGet(who, token)
       if (r.status === 401) return EXPIRED
-      const login =
-        str(field(r.body, 'authenticatedUser', 'properties', 'Account', '$value')) ||
-        str(field(r.body, 'authenticatedUser', 'providerDisplayName'))
+      const login = loginIn(t.platform, r.body)
       if (r.status !== 200 || !login) return FAILED
       return { ok: true, login, scopes: null }
     }

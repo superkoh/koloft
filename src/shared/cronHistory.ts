@@ -6,6 +6,13 @@ export function oncePassed(job: CronJob, now: Date): boolean {
   return job.schedule.kind === 'once' && onceAt(job.schedule).getTime() <= now.getTime()
 }
 
+export function ranOnceItWasDue(
+  { schedule }: Pick<CronJob, 'schedule'>,
+  run: Pick<HistoryLine, 'dueAt' | 'sessionId'>
+): boolean {
+  return schedule.kind === 'once' && !!run.sessionId && run.dueAt >= onceAt(schedule).getTime()
+}
+
 export function afterDueAt(job: CronJob, s: Parameters<typeof stepMs>[0]): number {
   return (job.waitFrom ?? job.createdAt) + stepMs(s)
 }

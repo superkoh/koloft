@@ -44,6 +44,7 @@ import {
   AGY_OWNER_TITLE_ENV,
   AGY_START_ENV,
   agyLogLine,
+  tmuxNameTold,
   koloftHookEntry,
   NO_CONVERSATION_YET,
   runWithSh,
@@ -188,6 +189,7 @@ import {
   type StoredSessionDeps
 } from '@agents/kit/main/storedSessions'
 import { promptParts, type LaunchIdentity } from '../../../main/launchPrompt'
+import { standingFor, writeStandingFiles } from '../../../main/standingInstructions'
 
 const exec = promisify(execFile)
 
@@ -1054,7 +1056,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private async listMachine(host: string): Promise<boolean> {
     await this.refreshing
     const { remote } = this.deps
-    if (this.shuttingDown || !remote.connected(host)) return false
+    if (this.shuttingDown) return false
     const startedAt = Date.now()
     let rows: SummaryRow[]
     try {
@@ -1230,11 +1232,19 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const tabId = opts.tabId ?? this.deps.pty.nextId()
     const endpoint = this.deps.browserEndpoint(tabId)
     const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
+    const koloftPrompt = !!agent && this.deps.koloftPrompt(this.id, opts.quietTurnEnds)
     const instructions = promptParts(
-      !!agent && !conductor && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
+      !conductor && koloftPrompt,
       role,
       ownerTextFor(ctx, conductor, assist)
     ).join('\n\n')
+    const standing = standingFor({
+      koloftPrompt,
+      ownerText: opts.ownerText,
+      conductor,
+      workspaceParts: ctx.workspaceParts,
+      resumes: resumeId
+    })
     const scripts = writeAgyScripts(this.deps.scriptsDir)
     const gemini = this.gemini
     // AGY§4
@@ -1277,6 +1287,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     try {
       fs.writeFileSync(log, '')
       if (instructions) fs.writeFileSync(startFile, sessionStartOutput(instructions))
+      if (standing && this.deps.hookRegDir)
+        writeStandingFiles(this.deps.hookRegDir, tabId, standing)
       const token = randomBytes(24).toString('hex')
       const ownerTitle = ownersTitleCommand(gemini)
       const argv = [
@@ -1511,11 +1523,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       config.ownersHooks,
       koloftHookEntry(runMachineScript(m, AGY_HOOK_FILE))
     )
-    const instructions = promptParts(
-      agentTools && this.deps.koloftPrompt(this.id, ctx.opts.quietTurnEnds),
-      opts.role,
-      ownerTextFor(ctx, false)
-    ).join('\n\n')
+    const koloftPrompt = agentTools && this.deps.koloftPrompt(this.id, opts.quietTurnEnds)
+    const instructions = promptParts(koloftPrompt, opts.role, ownerTextFor(ctx, false)).join('\n\n')
     const ownerTitle = titleCommandIn(config.ownersSettings)
     const signIn = apiKey ? undefined : readText(agyTokenFile(pick.home))
     const plan = await launchAgy(machine, {
@@ -1543,7 +1552,14 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         koloftSkill: agentTools,
         docsSkill: this.deps.docsWritingOn()
       }),
-      portOffset: resource ? portOffset(resource.worktreeName) : undefined
+      portOffset: resource ? portOffset(resource.worktreeName) : undefined,
+      standing: standingFor({
+        koloftPrompt,
+        ownerText: opts.ownerText,
+        conductor: false,
+        workspaceParts: ctx.workspaceParts,
+        resumes: resumeId
+      })
     })
     const handle = this.deps.pty.create({
       id: tabId,
@@ -1622,7 +1638,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       this.deps.error(`Could not remove the files of an Antigravity tab on ${host}: ${error}`)
     }
     if (this.shuttingDown) {
-      const noConversationSeenYet = !sessionIdOfTmux(tmuxName)
+      const noConversationSeenYet = !run.info && !sessionIdOfTmux(tmuxName)
       // ADR-0044
       if (noConversationSeenYet && this.deps.remote.connected(host))
         await this.endTmuxThere(host, tmuxName, title)
@@ -2080,10 +2096,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   noticeRemoteExits(host: string, sessionIds: string[]): void {
     for (const run of this.runs.values()) {
-      const sid = run.info?.nativeSessionId
-      if (run.remote?.host !== host || !sid || !sessionIds.includes(sid)) continue
+      const { remote } = run
+      const sid = remote && sessionIdOfTmux(remote.tmuxName)
+      if (remote?.host !== host || !sid || !sessionIds.includes(sid)) continue
       setTimeout(() => {
-        const still = this.runs.get(run.tabId) === run && run.info?.nativeSessionId === sid
+        const still = this.runs.get(run.tabId) === run && sessionIdOfTmux(remote.tmuxName) === sid
         if (!still || !this.goneThere(host, sid)) return
         void this.stop(run.tabId, 1).catch((error) => this.deps.error(String(error)))
       }, A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS).unref()
@@ -2313,6 +2330,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   // AGY§11 AGY§12
   private onLogLine(run: AgyRun, line: string): void {
+    const tmuxName = tmuxNameTold(line)
+    if (run.remote && tmuxName) run.remote.tmuxName = tmuxName
     const read = agyLogLine(line)
     if (!read) return
     if ('hook' in read) this.learnBrain(run, read.hook.input.artifactDirectoryPath)
@@ -2433,6 +2452,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.leftForTheResumePicker = !!run.info && state.conversationId === NO_CONVERSATION_YET
     if (state.conversationId && run.info?.nativeSessionId !== state.conversationId)
       this.bindTo(run, state.conversationId, picked)
+    // ADR-0044
+    if (run.remote && state.conversationId && state.conversationId !== before?.conversationId)
+      run.remote.tmuxName = tmuxSessionName(state.conversationId)
     // AGY§31
     if (!run.info)
       return this.deps.events(run.tabId, {
@@ -2604,7 +2626,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     this.endCompaction(run)
     run.stream?.close()
     run.stream = undefined
-    if (run.remote) run.remote.tmuxName = tmuxSessionName(conversationId)
     const resumed =
       switched || !!known || (!!run.resumeKey && this.nativeId(run.resumeKey) === conversationId)
     const historyReadable = !resumed
@@ -3207,8 +3228,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (run.transcript !== boundTo) return
       if (diff) counts = diffCounts(diff)
     }
-    if (listedFirstTime(run, input.stepIdx))
-      noteWrite(run.touched, file, counts.added, counts.removed, Date.now())
+    if (!listedFirstTime(run, input.stepIdx)) counts = { added: 0, removed: 0 }
+    noteWrite(run.touched, file, counts.added, counts.removed, Date.now())
     this.publishWrite(run, file)
   }
 
@@ -3233,7 +3254,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         writtenFile(run.cwd, target).file,
         counts.added,
         counts.removed,
-        call.at
+        call.at,
+        true
       )
       listed = true
     }

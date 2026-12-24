@@ -21,6 +21,7 @@ import { crossSessionLine } from '../../../../src/agents/claude/main/crossSessio
 import type { TranscriptPlaces } from '../../../../src/core/transcriptPlaces'
 import type { ModeClass, SentNote } from '../../../../src/core/agent/sessionBackends'
 import { everyAgentsMessages } from '../../helpers/agentMessages'
+import { testCommands } from '../../helpers/testCommands'
 import { opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
 import { butlersFolderClaim } from '../../../../src/plugins/butler/api'
 import { Moments, SESSION_STARTED, SESSION_STARTING } from '../../../../src/core/moment'
@@ -442,6 +443,10 @@ function harness(
       inner.tabMoved(oldTabId, newTabId)
     }
   }
+}
+
+function andItsNumberedCopies(name: string): string[] {
+  return [name, ...Array.from({ length: 99 }, (_, i) => `${name}-${i + 2}`)]
 }
 
 function row(id: string, over: Partial<SessionRow> = {}): SessionRow {
@@ -1530,7 +1535,7 @@ describe('koloft session send', () => {
     )
   })
 
-  it('the turns of a child are its open starter’s to ask the owner about, from the first on and the ones the child starts by itself too, and Koloft hands the starter each reply the child did not report, or a line saying it said nothing; once the owner sends the child words of their own its turns are the child’s own, until the starter speaks to it or it reports to the starter again; and so is every turn once the starter is closed', async () => {
+  it('the turns of a child are its open starter’s to ask the owner about, from the first on and the ones the child starts by itself too, and Koloft hands the starter each reply the child did not report, or a line saying it said nothing, but not for a wordless turn that ended after the next one began, whose next reply it gets alone; once the owner sends the child words of their own its turns are the child’s own, until the starter speaks to it or it reports to the starter again; and so is every turn once the starter is closed', async () => {
     const all = [
       session('me', 'claude', { title: 'Lead' }),
       session('new-tab', 'claude', { title: 'Check docs' })
@@ -1554,6 +1559,7 @@ describe('koloft session send', () => {
     await vi.waitFor(() => expect(handedTo()).toHaveLength(3))
     expect(handedTo()[2]).toContain('(It ended its turn without a reply.)')
 
+    expect(h.turnEnded('new-tab', '', undefined, { endedAfterTheNextBegan: true })).toBe(false)
     expect(
       h.turnEnded('new-tab', 'Looking into it first.', undefined, {
         cutShort: 'failed',
@@ -3254,6 +3260,22 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     )
   })
 
+  it('a wordless turn that ended after the next one began leaves the reply a session owes the butler to that next turn, handed over once; one that no turn followed settles it with nothing', async () => {
+    const h = harness(live, {}, [], conducting())
+    const toButler = (): string[] => h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)
+
+    expect((await h.verb(['send', 'fix-login', 'run', 'the tests'], from('butler'))).exit).toBe(0)
+    expect(h.turnEnded('fix', '', undefined, { endedAfterTheNextBegan: true })).toBe(false)
+    expect(h.turnEnded('fix', 'All green.')).toBe(true)
+    expect(h.turnEnded('fix', 'Something later.')).toBe(false)
+    await vi.waitFor(() => expect(toButler()).toEqual([expect.stringContaining('All green.')]))
+
+    expect((await h.verb(['send', 'fix-login', 'run', 'them again'], from('butler'))).exit).toBe(0)
+    expect(h.turnEnded('fix', '')).toBe(false)
+    expect(h.turnEnded('fix', 'Something else.')).toBe(false)
+    expect(toButler()).toHaveLength(1)
+  })
+
   it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {
     const h = harness(live, {}, [], conducting())
     expect(
@@ -3676,6 +3698,28 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     await verb(['new', ...PICKED, '--workspace', WS, '-w', 'links', '--', 'go'], from('butler'))
     await verb(['new', ...PICKED, '--workspace', WS, '-w', 'docs', '--', 'go'], from('butler'))
     expect(launched.map((l) => l.worktree)).toEqual(['links-2', 'docs-3'])
+  })
+
+  it('new -w with a name taken together with all its numbered copies answers with one line naming it and starts nothing, and another name then works', async () => {
+    const { verb, launched } = harness(
+      live,
+      {},
+      [],
+      conducting({ namesTakenOffTheList: andItsNumberedCopies('links') })
+    )
+    const commands = testCommands({ session: verb })
+    const start = (name: string) =>
+      commands.dispatch('session', ['new', ...PICKED, '-w', name, '--', 'go'], {
+        ...from('fix'),
+        session: live[1]
+      })
+    expect(await start('links')).toMatchObject({
+      exit: 1,
+      text: expect.stringMatching(/^koloft: No free .*"links".*$/)
+    })
+    expect(launched).toEqual([])
+    expect((await start('docs')).exit).toBe(0)
+    expect(launched.map((l) => l.worktree)).toEqual(['docs'])
   })
 
   it.each([
@@ -4196,5 +4240,21 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     })
     expect(h.launched).toEqual([])
     expect(h.launchedForTheOwner).toEqual([])
+  })
+
+  it('opens no session when the card’s worktree name and all its numbered copies are taken, and answers the card with one line naming it', async () => {
+    const h = harness([], {}, [], {
+      sidebar: sidebar([[WS, []]]),
+      namesTakenOffTheList: andItsNumberedCopies('pr-42')
+    })
+    const start = (worktree: string) =>
+      h.startFromInbox({ workspace: WS, worktree, task: 'Check PR' }, 'default')
+    expect(await start('pr-42')).toEqual({
+      ok: false,
+      why: expect.stringMatching(/^No free .*"pr-42".*$/)
+    })
+    expect(h.launchedForTheOwner).toEqual([])
+    expect(await start('pr-43')).toMatchObject({ ok: true })
+    expect(h.launchedForTheOwner.map((l) => l.worktree)).toEqual(['pr-43'])
   })
 })

@@ -24,7 +24,7 @@ import {
   type ClaudeAccountDeps
 } from '../../src/agents/claude/main/claudeAccounts'
 import { probeAccount, type ProbeResult } from '../../src/agents/claude/main/claudeAccountProbe'
-import { keychainWrite } from '../../src/main/accounts'
+import { findAccount, keychainWrite } from '../../src/main/accounts'
 import { installThen } from '../../src/main/toolInstall'
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
@@ -93,7 +93,15 @@ function signInsWithFakeTerminals(
   } as unknown as ClaudeAccountDeps
   const failureShown = (): string | undefined =>
     progress.filter((p) => p.phase === 'failed').at(-1)?.tail
-  return { accounts: claudeAccountsOf(deps).accounts, alive, said, ended, typed, failureShown }
+  return {
+    accounts: claudeAccountsOf(deps).accounts,
+    alive,
+    said,
+    ended,
+    typed,
+    progress,
+    failureShown
+  }
 }
 
 describe('Claude guided sign-in', () => {
@@ -156,6 +164,40 @@ describe('Claude guided sign-in', () => {
     await vi.waitFor(() => expect(alive.has('login-2')).toBe(false))
     expect(keychainWrite).not.toHaveBeenCalledWith('oauth', 'dropped', TOKEN)
     accounts.cancelSignIn('oauth', 'dropped')
+  })
+
+  it('a checked token the Keychain refuses to save fails the sign-in at once with a line naming the Keychain, keeps its terminal for Show terminal, and adds no account', async () => {
+    vi.mocked(probeAccount).mockResolvedValueOnce({ ok: true })
+    const { accounts, alive, said, progress } = signInsWithFakeTerminals()
+    await accounts.signIn('oauth', 'keychain-locked', false)
+    said.get('login-1')!(`${SIGN_IN_OUTPUT_STARTS}${TOKEN}\r\n`)
+
+    await vi.waitFor(() =>
+      expect(progress.at(-1)).toMatchObject({
+        phase: 'failed',
+        name: 'keychain-locked',
+        tail: expect.stringContaining('Keychain'),
+        tab: { tabId: 'login-1', cwd: '/' }
+      })
+    )
+    expect(progress.map((p) => p.phase)).not.toContain('saved')
+    expect([...alive]).toEqual(['login-1'])
+    expect(findAccount('keychain-locked', 'oauth')).toBeUndefined()
+  })
+
+  it('a sign-in cancelled while the Keychain is still saving its token reports no failure when that save then fails, and closes its terminal', async () => {
+    let saveEnds!: (saved: boolean) => void
+    vi.mocked(probeAccount).mockResolvedValueOnce({ ok: true })
+    vi.mocked(keychainWrite).mockImplementationOnce(() => new Promise((done) => (saveEnds = done)))
+    const { accounts, alive, said, failureShown } = signInsWithFakeTerminals()
+    await accounts.signIn('oauth', 'cancelled-mid-save', false)
+    said.get('login-1')!(`${SIGN_IN_OUTPUT_STARTS}${TOKEN}\r\n`)
+    await vi.waitFor(() => expect(keychainWrite).toHaveBeenCalled())
+
+    accounts.cancelSignIn('oauth', 'cancelled-mid-save')
+    saveEnds(false)
+    await vi.waitFor(() => expect([...alive]).toEqual([]))
+    expect(failureShown()).toBeUndefined()
   })
 })
 

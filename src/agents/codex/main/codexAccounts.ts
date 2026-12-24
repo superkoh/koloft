@@ -193,7 +193,9 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     usageViews,
     viewKey
   } = deps
-  const codexPicker = new HomeAccountPicker('codex-home', savedHomeUsageOf)
+  const codexPicker = new HomeAccountPicker('codex-home', savedHomeUsageOf, (name) =>
+    prepareCodexHome(codexHomeOf(app.getPath('userData'), name), codexSharedConfig())
+  )
   const codexReadTriedAt = new Map<string, number>()
 
   // CODEX§15
@@ -206,7 +208,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     const views = accountViews()
     const picked = codexPicker.pick(
       views,
-      sessionAccounts?.of('codex', resumeSessionId),
+      sessionAccounts?.of('codex', resumeSessionId)?.name,
       codexSessions?.launchedSessions(),
       undefined,
       accountsWithItsModel(onAccounts)
@@ -218,11 +220,9 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
         : !a.apiKey && (!a.limits || Date.now() - a.limits.at > AUTO_PROBE_MS)
     const due = views.filter((a) => a.kind === 'codex-home' && a.enabled && stale(a))
     if (due.length > 0) void probeCodexAccounts(new Set(due.map((a) => a.name)))
-    const home = codexHomeOf(app.getPath('userData'), picked.name)
-    prepareCodexHome(home, codexSharedConfig())
     return {
       account: picked.name,
-      home,
+      home: codexHomeOf(app.getPath('userData'), picked.name),
       banner: launchLine(picked, Date.now()),
       notice: allLimitedNotice(picked, 'codex', views)
     }
