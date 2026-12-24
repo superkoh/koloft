@@ -29,7 +29,7 @@ export interface AgentCli {
   runsAnotherThanWanted(version: string | undefined): boolean
   isNewerThanTested(version: string): boolean
   takenBack(version: string): boolean
-  noteUsed(version: string): void
+  noteUsed(version: string): Promise<void>
   removeCopiesNobodyUses(): Promise<void>
 }
 
@@ -140,11 +140,9 @@ const signedBy = (team: string, program: string): Promise<boolean> =>
     )
   )
 
-enum Fitness {
-  TooOld,
-  TakenBack,
-  Good
-}
+const TOO_OLD = 0
+const TAKEN_BACK = 1
+const GOOD = 2
 
 // ADR-0066 ADR-0067
 export class OwnCopy implements AgentCli {
@@ -173,9 +171,9 @@ export class OwnCopy implements AgentCli {
     return this.facts.versionsNow().wanted
   }
 
-  private fitness(version: string): Fitness {
-    if (isNewer(this.facts.minVersion, version)) return Fitness.TooOld
-    return this.takenBack(version) ? Fitness.TakenBack : Fitness.Good
+  private fitness(version: string): number {
+    if (isNewer(this.facts.minVersion, version)) return TOO_OLD
+    return this.takenBack(version) ? TAKEN_BACK : GOOD
   }
 
   async find(options: { env?: NodeJS.ProcessEnv; shell?: string } = {}): Promise<CliRuntime> {
@@ -183,14 +181,14 @@ export class OwnCopy implements AgentCli {
     const spec = { ...this.facts.spec, testedLine: minorLineOf(wanted) }
     const version = await this.versionToRun(wanted)
     if (!version) return resolveCliRuntime(spec, options)
-    this.noteUsed(version)
+    void this.noteUsed(version)
     return resolveCliRuntime(spec, {
       ...options,
       ownCopy: {
         binary: this.program(version),
         theirsGoesFirst: (theirs) =>
           theirs === wanted ||
-          (this.fitness(version) !== Fitness.Good && this.fitness(theirs) >= this.fitness(version)),
+          (this.fitness(version) !== GOOD && this.fitness(theirs) >= this.fitness(version)),
         argsThatOnlyReadTheSettings: this.facts.argsThatOnlyReadTheSettings
       }
     })
@@ -231,9 +229,9 @@ export class OwnCopy implements AgentCli {
     return undefined
   }
 
-  noteUsed(version: string): void {
+  noteUsed(version: string): Promise<void> {
     const now = new Date()
-    fs.utimes(this.folderOf(version), now, now, () => {})
+    return new Promise((noted) => fs.utimes(this.folderOf(version), now, now, () => noted()))
   }
 
   async removeCopiesNobodyUses(): Promise<void> {

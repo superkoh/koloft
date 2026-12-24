@@ -918,7 +918,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     runsAnotherThanWanted: () => false,
     isNewerThanTested: (version) => isNewer(minorLineOf(version), TESTED_AGY_LINE),
     takenBack: () => false,
-    noteUsed: () => {},
+    noteUsed: async () => {},
     removeCopiesNobodyUses: async () => {},
     update: async ({ binary, env }) => {
       this.updateTried = true

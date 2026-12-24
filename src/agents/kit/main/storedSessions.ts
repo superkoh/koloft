@@ -399,13 +399,17 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       (probed.reply.available || Date.now() - probed.at < AVAILABILITY_FAILURE_MS)
     )
       return probed.reply
-    this.probing ??= this.probe(!!opts.forATab)
+    if (this.probing) return this.probing
+    const look = this.probe(!!opts.forATab)
       .then((reply) => {
-        this.probed = { at: Date.now(), reply }
+        if (this.probing === look) this.probed = { at: Date.now(), reply }
         return reply
       })
-      .finally(() => (this.probing = undefined))
-    return this.probing
+      .finally(() => {
+        if (this.probing === look) this.probing = undefined
+      })
+    this.probing = look
+    return look
   }
 
   // ADR-0066
@@ -429,7 +433,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   async followTheTestedVersions(listChanged: boolean): Promise<void> {
     if (this.shuttingDown) return
     if (listChanged) this.forgetAvailability()
-    if (this.binaryVersion) this.cli.noteUsed(this.binaryVersion)
+    if (this.binaryVersion) await this.cli.noteUsed(this.binaryVersion)
     const isUsedInKoloft = this.runs.size > 0 || this.store.listMembers().length > 0
     if (isUsedInKoloft) await this.updateBehind()
     await this.cli.removeCopiesNobodyUses()
@@ -437,6 +441,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
 
   forgetAvailability(): void {
     this.probed = undefined
+    this.probing = undefined
     forgetAgentsInLoginShell()
   }
 
@@ -992,7 +997,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const prepared = this.prepare(opts)
     const version = this.binaryVersion
     const notice = version && this.noticeAbout(version)
-    if (version) this.cli.noteUsed(version)
+    if (version) void this.cli.noteUsed(version)
     void this.updateBehind()
     const starting = { tabId: '', account: this.launchAccount(prepared) }
     if (starting.account && opts.modelOnAccounts)

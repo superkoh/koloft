@@ -14,7 +14,7 @@ if (fs.existsSync(stalls)) {
   fs.writeFileSync(stalls, String(process.pid))
   setInterval(() => {}, 60_000)
 } else if (process.env.CODEX_INSTALL_DIR) {
-  const version = fs.readFileSync(path.join(home, 'fake-tool-installer-codex-version'), 'utf8')
+  const version = path.basename(process.env.CODEX_HOME)
   const standalone = path.join(process.env.CODEX_HOME, 'packages', 'standalone')
   const bin = path.join(standalone, 'releases', `${version}-fake-mac`, 'bin')
   fs.mkdirSync(bin, { recursive: true })

@@ -94,6 +94,7 @@ import {
   WANTS_A_SIGN_IN
 } from '../../helpers/anotherMachine'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
+import { NO_VERSION_LIST } from '../../helpers/noVersionList'
 import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
 
 const A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS = 200
@@ -432,6 +433,7 @@ beforeEach(() => {
     browserEndpoint: vi.fn(() => ''),
     openShimRoot: path.join(directory, 'codex-open'),
     userData: path.join(directory, 'userData'),
+    testedVersions: NO_VERSION_LIST,
     playwrightBin: path.join(directory, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',

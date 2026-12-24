@@ -63,8 +63,9 @@ function signedList(text: string, publicKey: string): VersionList {
   if (!crypto.verify(null, Buffer.from(body), key, signature))
     throw new Error('its signature does not match')
   const said: unknown = JSON.parse(body)
-  const bad = isRecord(said) ? (said.bad ?? {}) : undefined
-  if (!isRecord(said) || !isRecord(bad)) throw new Error('it is not in the agreed form')
+  if (!isRecord(said)) throw new Error('it is not in the agreed form')
+  const { bad = {} } = said
+  if (!isRecord(bad)) throw new Error('it is not in the agreed form')
   const made =
     typeof said.made === 'string' && UTC_WHOLE_SECONDS.test(said.made) ? Date.parse(said.made) : NaN
   if (Number.isNaN(made)) throw new Error('it does not say when it was made')

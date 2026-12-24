@@ -96,6 +96,7 @@ import { SessionRuntime } from '../../src/core/agent/sessionRuntime'
 import type { TreeIo } from '../../src/main/sessionWorktrees'
 import { worktreesOfOneAgent } from './helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './helpers/storedSessionsUnwired'
+import { NO_VERSION_LIST } from './helpers/noVersionList'
 
 const execFileAsync = promisify(execFile)
 const TAB = 'pty-t1'
@@ -304,6 +305,7 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     browserEndpoint: () => '',
     openShimRoot: path.join(home, 'codex-open'),
     userData: path.join(home, 'userData'),
+    testedVersions: NO_VERSION_LIST,
     playwrightBin: path.join(home, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
