@@ -130,6 +130,22 @@ export async function expectNoToastAtAnyMomentOfAWindow(page: Page): Promise<voi
   }
 }
 
+export async function everyDialogAndToastFromNowOn(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const shown = new Set<string>()
+    const w = window as unknown as { dialogsAndToastsShown: Set<string> }
+    w.dialogsAndToastsShown = shown
+    new MutationObserver(() => {
+      for (const el of document.querySelectorAll('.modal, .toast-msg'))
+        shown.add(el.textContent ?? '')
+    }).observe(document.body, { childList: true, subtree: true, characterData: true })
+  })
+  return () =>
+    page.evaluate(() => [
+      ...(window as unknown as { dialogsAndToastsShown: Set<string> }).dialogsAndToastsShown
+    ])
+}
+
 export async function fillsItsTrack(bar: Locator): Promise<boolean> {
   return bar.evaluate(
     (el) => Math.abs(el.getBoundingClientRect().width - el.parentElement!.clientWidth) < 1

@@ -90,10 +90,7 @@ export function openSessionRow(row: SessionRow, wsPath: string): void {
     if (tabId) visitTab(tabId)
     return
   }
-  if (resumeInFlight(row.id)) {
-    const t = st.tabs.find((x) => x.sessionId === row.id && x.alive)
-    if (t) st.activateTab(t.id)
-    return
-  }
-  void resumeSession(row)
+  const opening = st.tabs.find((t) => t.sessionId === row.id && (t.alive || t.respawning))
+  if (opening) st.activateTab(opening.id)
+  else if (!resumeInFlight(row.id)) void resumeSession(row)
 }

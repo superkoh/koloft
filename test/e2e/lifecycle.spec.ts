@@ -2,16 +2,25 @@ import fs from 'fs'
 import path from 'path'
 import { execFileSync } from 'child_process'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
+import {
+  test,
+  expect,
+  everyDialogAndToastFromNowOn,
+  launchApp,
+  pendingAttention,
+  quitAndClose
+} from './helpers/app'
 import { seedSettings, type E2EEnv } from './helpers/env'
 import {
   type AgentName,
   centerTerm,
+  chooseBackend,
   closeKeptTab,
   closeMenu,
   FAKE_SESSION_TITLE,
   type ClaudeCall,
   gitInit,
+  gitRepoWithAnIncludedEnv,
   gitWorktreeAdd,
   killSession,
   landsOnTheWorkspaceRow,
@@ -60,7 +69,7 @@ import {
   startRemoteTab,
   type TabKind
 } from './helpers/remoteTab'
-import { EVERY_KIND_OF_TAB } from './helpers/sessionKinds'
+import { EVERY_KIND_OF_TAB, aliveSessions, type SessionKind } from './helpers/sessionKinds'
 import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 
@@ -75,6 +84,7 @@ const ROOM_FOR_AN_AGENT_STARTED_HERE_OR_OVER_SSH_TO_SHOW_MS = 10_000
 const BIND_LATER_THAN_THE_QUIT_MS = 15_000
 const QUITS_WITHIN_MS = 30_000
 const CLOSED_PROGRAM_ENDS_WITHIN_MS = 20_000
+const STOPS_SLOWLY_S = 3
 
 function openTabsOnDisk(env: E2EEnv): unknown {
   try {
@@ -92,8 +102,12 @@ async function launchBooted(env: E2EEnv): Promise<{ app: ElectronApplication; pa
 }
 
 async function startLocalTab(page: Page, backend: BackendId): Promise<void> {
-  const row = wsRows(page, 'ws-a').first()
   await newSessionInWith(page, 'ws-a', BACKEND_LABEL[backend] as AgentName)
+  await untilItsFirstTurnIsOver(page, backend)
+}
+
+async function untilItsFirstTurnIsOver(page: Page, backend: BackendId): Promise<void> {
+  const row = wsRows(page, 'ws-a').first()
   if (backend === 'agy') {
     await agyReady(page)
     await runIn(page, centerTerm(page), 'first words')
@@ -803,6 +817,129 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
           await quitAndClose(app)
         }
       })
+  })
+
+  test.describe('Clicking a session’s row right after closing its tab, on every kind of local session tab', () => {
+    const clickInTheFrameItsTabGoes = (row: Locator): Promise<void> =>
+      row.evaluate(
+        (el: HTMLElement) =>
+          new Promise<void>((clicked) => {
+            const look = (): void => {
+              if (el.classList.contains('active')) {
+                requestAnimationFrame(look)
+                return
+              }
+              el.click()
+              clicked()
+            }
+            look()
+          })
+      )
+
+    async function closeItClickItsRowAtOnceAndSeeItOpenAgain(
+      app: ElectronApplication,
+      page: Page,
+      env: E2EEnv,
+      kind: SessionKind,
+      clickAgain?: (row: Locator) => Promise<void>
+    ): Promise<void> {
+      await expect.poll(() => kind.launches(env).length).toBe(1)
+      const closing = (await aliveSessions(page))[0]
+      const row = wsRows(page, 'ws-a').first()
+      await expect(row).toHaveClass(/\bactive\b/)
+      const dialogsAndToasts = await everyDialogAndToastFromNowOn(page)
+
+      const clicked = clickInTheFrameItsTabGoes(row)
+      await sendShortcut(app, 'shortcut:close-tab')
+      await clicked
+      await clickAgain?.(row)
+
+      await expect
+        .poll(
+          async () =>
+            (await aliveSessions(page)).map((s) => ({
+              sessionId: s.sessionId,
+              inTheClosedTab: s.tabId === closing.tabId
+            })),
+          { timeout: 60_000 }
+        )
+        .toEqual([{ sessionId: closing.sessionId, inTheClosedTab: false }])
+      await expect(row).toHaveClass(/\bactive\b/)
+      if (clickAgain) await page.waitForTimeout(ROOM_FOR_A_RESPAWN_MS)
+      const [before, ...opened] = kind.launches(env)
+      expect(opened.map((launch) => launch.cwd)).toEqual([before.cwd])
+      expect(await dialogsAndToasts()).toEqual([])
+    }
+
+    const localKind = (backend: BackendId): SessionKind =>
+      EVERY_KIND_OF_TAB.find((k) => !k.remote && k.backend === backend)!
+
+    test('a local Claude Code session closed with ⌘W and clicked at once opens again: the same session in the same folder, with no dialog and no note at any moment', async ({
+      env
+    }) => {
+      const claude = localKind('claude')
+      seedSettings(env, { hintsOff: true })
+      const { app, page } = await launchBooted(env)
+      try {
+        await claude.start(page, env)
+        await closeItClickItsRowAtOnceAndSeeItOpenAgain(app, page, env, claude)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+    for (const kind of EVERY_KIND_OF_TAB.filter((k) => !k.remote && k.backend !== 'claude'))
+      for (const unsaved of ['unsaved work', undefined])
+        test(`a ${kind.name} session in a worktree Koloft made for it, ${unsaved ? 'with unsaved work in it' : 'untouched, so closing deletes it'}, closed with ⌘W and clicked at once opens again: the same session in the same folder, with no dialog and no note at any moment`, async ({
+          env
+        }) => {
+          test.setTimeout(180_000)
+          kind.install(env)
+          seedSettings(env, { hintsOff: true })
+          const repo = env.workspaces.a
+          gitRepoWithAnIncludedEnv(repo)
+          const { app, page } = await launchBooted(env)
+          try {
+            const dialog = await openWorktreeSession(page, 'ws-a')
+            await dialog.locator('input').fill('reopened')
+            await chooseBackend(page, BACKEND_LABEL[kind.backend] as AgentName)
+            await untilItsFirstTurnIsOver(page, kind.backend)
+            const worktree = path.join(repo, '.claude', 'worktrees', 'reopened')
+            const work = path.join(worktree, 'work.txt')
+            if (unsaved) fs.writeFileSync(work, unsaved)
+
+            await closeItClickItsRowAtOnceAndSeeItOpenAgain(app, page, env, kind)
+
+            expect(kind.launches(env)[1].cwd).toBe(fs.realpathSync(worktree))
+            expect(
+              execFileSync('git', ['branch', '--show-current'], { cwd: worktree, encoding: 'utf8' })
+            ).toBe('worktree-reopened\n')
+            if (unsaved) expect(fs.readFileSync(work, 'utf8')).toBe(unsaved)
+          } finally {
+            await quitAndClose(app)
+          }
+        })
+
+    test('two clicks on the row of a local Codex session while its closed tab takes seconds to stop open it once, with no note', async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      const codex = localKind('codex')
+      codex.install(env)
+      seedSettings(env, { hintsOff: true })
+      const { app, page } = await launchBooted(env)
+      const slowPs = path.join(env.fakeBin, 'ps')
+      try {
+        await codex.start(page, env)
+        fs.writeFileSync(slowPs, `#!/bin/sh\nsleep ${STOPS_SLOWLY_S}\nexec /bin/ps "$@"\n`, {
+          mode: 0o755
+        })
+        await closeItClickItsRowAtOnceAndSeeItOpenAgain(app, page, env, codex, (row) => row.click())
+      } finally {
+        fs.rmSync(slowPs, { force: true })
+        await quitAndClose(app)
+      }
+    })
   })
 
   test.describe('A session on screen that ends by itself, or is closed for good, on every kind of session tab', () => {
