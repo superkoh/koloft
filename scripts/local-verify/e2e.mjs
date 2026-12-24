@@ -160,9 +160,11 @@ export function e2eRunOutcome(report, specs, mustRun = specs) {
   const ran = tests.filter((t) => specs.some((s) => covers(s, t)))
   const failed = ran.filter((t) => t.status === 'unexpected')
   if (failed.length > 0) return { why: `${failed.length} test(s) failed` }
-  const ranNothing = mustRun.filter(
-    (s) => !ran.some((t) => covers(s, t) && (t.status === 'expected' || t.status === 'flaky'))
-  )
+  const settles = (s, t) =>
+    t.status === 'expected' ||
+    t.status === 'flaky' ||
+    (t.status === 'skipped' && !mustRun.includes(s))
+  const ranNothing = specs.filter((s) => !ran.some((t) => covers(s, t) && settles(s, t)))
   const named = (s) => (isCaseEntry(s) ? (ran.find((t) => covers(s, t))?.title ?? s) : s)
   if (ranNothing.length > 0) return { why: `no test ran in ${ranNothing.map(named).join(', ')}` }
   const skipped = [...new Set(ran.filter((t) => t.status === 'skipped').map((t) => t.title))]
@@ -262,11 +264,7 @@ export async function runE2eSpecs(dir, specs, { run = exec, own = specs, mustRun
       inherit: true,
       env: { PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile }
     })
-    const outcome = e2eRunOutcome(
-      readJsonFile(reportFile),
-      list.kept,
-      list.kept.filter((s) => mustRun.includes(s))
-    )
+    const outcome = e2eRunOutcome(readJsonFile(reportFile), list.kept, mustRun)
     if (r.status !== 0 && !outcome.why) return { why: `npm run test:e2e exited ${r.status}` }
     return outcome.why ? outcome : { ...outcome, skipped: [...outcome.skipped, ...gone] }
   } finally {
