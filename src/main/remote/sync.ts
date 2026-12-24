@@ -9,6 +9,7 @@ import {
   HOOKS_CHANGED,
   parseHeartbeat,
   NO_FILES_THERE,
+  requestInBellLine,
   type MirrorStamps,
   type RemoteGitInfo,
   type ShellReport
@@ -63,6 +64,7 @@ export interface RemoteSyncDeps {
   onChange(host: string): void
   onLeft?(host: string, sessionIds: string[]): void
   onHooksPulled?(host: string): void
+  onRequest?(host: string, name: string, json: string): void
   onConnected?(host: string): void
   onConnectedRound?(host: string): void
   onShells?(host: string, shells: ShellReport[]): void
@@ -313,7 +315,12 @@ export class RemoteSync {
     const stop = this.deps.listen(
       host,
       hookBellCmd(),
-      (line) => line === HOOKS_CHANGED && st.stopBell === stop && this.rung(host, st),
+      (line) => {
+        if (st.stopBell !== stop) return
+        const request = requestInBellLine(line)
+        if (request) this.deps.onRequest?.(host, request.name, request.json)
+        else if (line === HOOKS_CHANGED) this.rung(host, st)
+      },
       () => {
         if (st.stopBell !== stop) return
         st.stopBell = undefined

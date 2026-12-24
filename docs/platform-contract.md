@@ -2686,6 +2686,22 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   Docker ssh lab image's `MaxSessions 2` user reached on a published port, the master
   opened with Koloft's own ssh options, a scratch node script; the `-W` rows ran once,
   with `LogLevel=ERROR` added, the SIGTERM rows twice without it.)
+- **While an rsync fills a slow line, every new command on the same ControlMaster waits
+  behind it, for each of its round trips.** With 2 Mbit/s and 200 ms added delay from
+  the machine to the Mac, five 20 MB transcripts and twenty 300 KB status logs still to
+  copy: a heartbeat that took 0.4 s on a free line took 8.3–8.5 s, and a command that
+  writes its stdin to a file on the machine took 18.6–18.7 s. A line printed by an ssh
+  command already open there came through 8–9 s late. The rsyncs were each killed at
+  12 s, the transcripts gaining 2–3 MB a round. Koloft's `koloft` command on the machine,
+  whose request waited for those copies, got its answer within 30 s in 0 of 3 tries;
+  with the request said on the open command, in 10 of 10, after 11–28 s.
+  (2026-12-23, OpenSSH_10.5p1 and openrsync on macOS 27.2 to OpenSSH_9.2p1 on Debian
+  bookworm, the e2e Docker ssh lab image reached on a published port, `tc … netem delay
+  200ms rate 2mbit limit 2000` in the container, a scratch script running Koloft's own
+  `RemoteSync`.)
+- **Killing an ssh whose command is `cat > file` can leave an empty file on the machine,
+  with `cat` ending 0**: the ssh was killed at 10 s, before its input had gone over, and
+  the `&& mv` behind the `cat` still ran. Seen three times in the runs above.
 - **A reverse forward can be added to a live ControlMaster.** `ssh -O forward -R
   0:127.0.0.1:<port> host` prints the port sshd picked on **stdout** and exits 0; the
   machine listens on its 127.0.0.1 and ::1 only, and normal commands keep riding the

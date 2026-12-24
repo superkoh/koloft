@@ -5,7 +5,7 @@ import type { Machine } from '../host/machine'
 import { NOT_ITS_PASS, REQUEST_NAME, replyJson, tabSpokenFor } from '../agentRequests'
 import { withAsyncLivenessCheck } from '../callerLiveness'
 import { holdsPass, isStartedBeforeTabPasses, tabSpeakingAs } from '../tabPass'
-import { oncePerName, watchAndSweepJsonDrops } from '../jsonDrops'
+import { oncePerName, watchAndSweepJsonDrops, type DropHandlerFor } from '../jsonDrops'
 import { hookMirrorWatches } from './hookMirrorWatches'
 
 export interface MachineRequestDeps {
@@ -66,13 +66,19 @@ class CallerOnTheMachine {
   }
 }
 
+const A_PULL_USUALLY_BRINGS_A_REQUEST_WITHIN_MS = 2000
+
 export class MachineRequests {
+  private requestsFrom = new Map<string, DropHandlerFor>()
   private watchedHookMirrors = hookMirrorWatches(
     () => this.d.userData(),
     () => this.d.remoteTargets(),
     (dir, host) => {
       const drops = this.watchMachineDrops(dir, host)
-      return () => drops?.close()
+      return () => {
+        this.requestsFrom.delete(host)
+        drops?.close()
+      }
     }
   )
 
@@ -87,7 +93,21 @@ export class MachineRequests {
       const id = REQUEST_NAME.exec(name)?.[1]
       return id ? (raw): void => this.answerMachineRequest(machine, id, raw) : null
     })
+    this.requestsFrom.set(machine, agentRequest)
     return watchAndSweepJsonDrops(dir, agentRequest, agentRequest)
+  }
+
+  answerUnlessAPullBringsIt(machine: string, name: string, json: string): void {
+    let raw: unknown
+    try {
+      raw = JSON.parse(json)
+    } catch {
+      return
+    }
+    setTimeout(
+      () => this.requestsFrom.get(machine)?.(name)?.(raw, name),
+      A_PULL_USUALLY_BRINGS_A_REQUEST_WITHIN_MS
+    ).unref()
   }
 
   // ADR-0052

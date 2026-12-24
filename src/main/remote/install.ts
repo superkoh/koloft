@@ -1,6 +1,12 @@
 import { shq } from '@shared/shellQuote'
 import { parseWorktreeEntries, type WorktreeEntry } from '../workspaceOps'
-import { REMOTE_HOOK_DIR, REMOTE_TABS_DIR, remotePtsFile, remoteShellPidFile } from './paths'
+import {
+  REMOTE_HOOK_DIR,
+  REMOTE_LAST_LOOK_FILE,
+  REMOTE_TABS_DIR,
+  remotePtsFile,
+  remoteShellPidFile
+} from './paths'
 import { TAB_PASS_ENV } from '../tabPass'
 import { ECHO_THE_MARK } from './ssh'
 import {
@@ -312,7 +318,8 @@ export function heartbeatCmd(
       .map((shell) => `${shell}; `)
       .join('')
   return remoteAnswerCommand(
-    each((piece) => piece.shell) +
+    `date +%s 2>/dev/null > "${REMOTE_LAST_LOOK_FILE}"; ` +
+      each((piece) => piece.shell) +
       `${FINGERPRINT}; n=$1; shift; ` +
       `while [ "$n" -gt 0 ]; do echo "${STAMP_LINE}$(fp "$1" 2>/dev/null)"; shift; n=$((n - 1)); done; ` +
       `${EVERY_FILE_STAMPED}; ` +
@@ -350,13 +357,26 @@ const HOOK_DIR_LOOKED_AT_EVERY_S = 0.2
 const SAYS_STILL_HERE_EVERY_N_LOOKS = 25
 const ENDS_AFTER_N_LOOKS_SO_A_LOST_LINK_LEAVES_NO_LOOP_FOR_LONG = 3000
 
+const REQUEST_LINE = 'request '
+const REQUESTS_NOT_SAID_YET =
+  `for r in "${REMOTE_HOOK_DIR}"/req-*.json; do f=\${r##*/}; ` +
+  'case "$said" in *" $f "*) continue ;; esac; ' +
+  `[ -f "$r" ] && b="$(tr '\\n' ' ' < "$r")" && said="$said $f " && ` +
+  `printf '${REQUEST_LINE}%s %s\\n' "$f" "$b"; done`
+
+export function requestInBellLine(line: string): { name: string; json: string } | undefined {
+  if (!line.startsWith(REQUEST_LINE)) return undefined
+  const [name, ...json] = line.slice(REQUEST_LINE.length).split(' ')
+  return { name, json: json.join(' ') }
+}
+
 // PLATFORM§37
 export function hookBellCmd(): string {
   return remoteShCommand(
-    `${EVERY_FILE_STAMPED}; mkdir -p "${REMOTE_HOOK_DIR}" 2>/dev/null; was=; n=0; i=0; ` +
+    `${EVERY_FILE_STAMPED}; mkdir -p "${REMOTE_HOOK_DIR}" 2>/dev/null; was=; said=; n=0; i=0; ` +
       `while [ "$i" -lt ${ENDS_AFTER_N_LOOKS_SO_A_LOST_LINK_LEAVES_NO_LOOP_FOR_LONG} ]; do i=$((i + 1)); ` +
       `now="$(${HOOK_DIR_SUM})"; ` +
-      `if [ "$now" != "$was" ]; then was="$now"; n=0; echo "${HOOKS_CHANGED}"; ` +
+      `if [ "$now" != "$was" ]; then was="$now"; n=0; ${REQUESTS_NOT_SAID_YET}; echo "${HOOKS_CHANGED}"; ` +
       `else n=$((n + 1)); [ "$n" -ge ${SAYS_STILL_HERE_EVERY_N_LOOKS} ] && n=0 && echo "${STILL_HERE}"; fi; ` +
       `sleep ${HOOK_DIR_LOOKED_AT_EVERY_S} || exit 1; done`
   )
