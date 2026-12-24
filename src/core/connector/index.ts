@@ -27,6 +27,7 @@ export {
 } from './types'
 export {
   FeedSlowDown,
+  INBOX_EVERY_MIN,
   INBOX_EVERY_MIN_AT_FIRST,
   INBOX_WISH_MAX_CHARS,
   connectorOfFeedToken,

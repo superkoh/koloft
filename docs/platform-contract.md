@@ -1561,7 +1561,11 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   sending it, and the next Return sent "nihao你好". So a real input method never gives
   the 13-coded composing Enter that sticks xterm. Measured 2026-10-12 on macOS 26.6.2,
   Electron 43.7.3, `com.apple.inputmethod.SCIM.ITABC`, real keys in a shown window
-  (test/real-window, §52).
+  (test/real-window, §52). Escape while composing in a one-line field is a `keydown`
+  with `key` "Escape", `keyCode` 229, `isComposing` true, and it bubbles to `window` like
+  any other: an Escape listener that does not look at `isComposing` closes its dialog
+  while the owner only meant to drop the half-typed word (2 of 2). Measured 2026-12-23,
+  the tart base image of §52, Electron 43.9.1, a one-off probe.
 
 ## §19 The `ws` library (8.x)
 

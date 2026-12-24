@@ -1079,6 +1079,8 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         result(id, {
           config: {
             model: 'gpt-5.5',
+            approval_policy: topLevelStringInConfig('approval_policy') ?? null,
+            sandbox_mode: topLevelStringInConfig('sandbox_mode') ?? null,
             ...(mcpServers && { mcp_servers: JSON.parse(mcpServers) }),
             ...(developerInstructions !== undefined && {
               developer_instructions: developerInstructions

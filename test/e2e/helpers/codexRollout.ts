@@ -13,8 +13,8 @@ export function codexRolloutText(env: E2EEnv, sessionId: string): string {
 }
 
 // CODEX§11
-export function lastCodexTurnPermissions(env: E2EEnv, sessionId: string): Record<string, unknown> {
-  const turn = codexRolloutText(env, sessionId)
+export function lastTurnPermissionsIn(rollout: string): Record<string, unknown> {
+  const turn = rollout
     .split('\n')
     .filter((line) => line.includes('"turn_context"'))
     .map(
@@ -25,4 +25,8 @@ export function lastCodexTurnPermissions(env: E2EEnv, sessionId: string): Record
     )
     .at(-1)?.payload
   return { approval: turn?.approval_policy, sandbox: turn?.sandbox_policy?.type }
+}
+
+export function lastCodexTurnPermissions(env: E2EEnv, sessionId: string): Record<string, unknown> {
+  return lastTurnPermissionsIn(codexRolloutText(env, sessionId))
 }
