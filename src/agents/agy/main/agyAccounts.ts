@@ -618,16 +618,13 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     usageViews,
     viewKey
   } = deps
-  const agyPicker = new HomeAccountPicker('agy-home', savedHomeUsageOf)
+  const agyPicker = new HomeAccountPicker('agy-home', savedHomeUsageOf, agyHomeFor)
   const agyProbedAt = new Map<string, number>()
-  const preparedAgyHomes = new Set<string>()
 
   // AGY§4
   function agyHomeFor(name: string): string {
     const home = agyHomeOf(app.getPath('userData'), name)
-    if (preparedAgyHomes.has(home)) return home
     prepareAgyHome(home, ownersGemini())
-    preparedAgyHomes.add(home)
     return home
   }
 
@@ -651,7 +648,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
       ? agyPicker.peek(views, counts, withIt)
       : agyPicker.pick(
           views,
-          sessionAccounts?.of('agy', resumeSessionId),
+          sessionAccounts?.of('agy', resumeSessionId)?.name,
           agySessions?.launchedSessions(),
           counts,
           withIt

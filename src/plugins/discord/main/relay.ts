@@ -126,6 +126,13 @@ function failedTurnDiscordText(turn: Turn): string {
   return formatFailedTurnReply(turn, '⚠ Turn failed')
 }
 
+function addAfter(sending: Map<string, Promise<void>>, key: string, step: Promise<unknown>): void {
+  const done: Promise<void> = Promise.allSettled([sending.get(key), step]).then(() => {
+    if (sending.get(key) === done) sending.delete(key)
+  })
+  sending.set(key, done)
+}
+
 interface Typed {
   quiet: boolean
   said: string
@@ -165,7 +172,8 @@ export class DiscordRelay {
   private answerGoingIn = new Map<string, Promise<void>>()
   private unreadable = new Set<string>()
   private shownNotSent = new Map<string, SendTo[]>()
-  private sending = new Map<string, Promise<void>>()
+  private sendingByTab = new Map<string, Promise<void>>()
+  private sendingByChannel = new Map<string, Promise<void>>()
   private queuedCards = new Map<string, QueuedCard[]>()
   private heldCheck: ReturnType<typeof setInterval> | undefined
 
@@ -498,10 +506,11 @@ export class DiscordRelay {
     if (!channelId || !reaches) return
     if (turn.cutShort === 'failed') return this.say(channelId, failedTurnDiscordText(turn))
     if (onlyAnsweredANudge || !turn.reply.trim()) return
-    const copies = this.sending.get(tabId)
+    const copies = this.sendingByTab.get(tabId)
     if (!copies) return this.say(channelId, turn.reply)
     this.cardsWaitFor(
       tabId,
+      channelId,
       copies.then(() => {
         if (this.turnsEnded.has(tabId)) this.say(channelId, turn.reply)
       })
@@ -557,11 +566,9 @@ export class DiscordRelay {
     this.shownNotSent.set(tab, [...(this.shownNotSent.get(tab) ?? []), send])
   }
 
-  cardsWaitFor(tab: string, step: Promise<unknown>): void {
-    const done: Promise<void> = Promise.allSettled([this.sending.get(tab), step]).then(() => {
-      if (this.sending.get(tab) === done) this.sending.delete(tab)
-    })
-    this.sending.set(tab, done)
+  cardsWaitFor(tab: string, channelId: string, step: Promise<unknown>): void {
+    addAfter(this.sendingByTab, tab, step)
+    addAfter(this.sendingByChannel, channelId, step)
   }
 
   private afterShownNotSent(
@@ -571,13 +578,14 @@ export class DiscordRelay {
     stillAsked: () => boolean
   ): void {
     const sends = this.shownNotSent.get(tab) ?? []
-    const before = this.sending.get(tab)
+    const before = this.sendingByChannel.get(channelId)
     if (!before && !sends.length) return post()
     this.shownNotSent.delete(tab)
     const queued: QueuedCard = { channelId, stillAsked }
     this.queuedCards.set(tab, [...(this.queuedCards.get(tab) ?? []), queued])
     this.cardsWaitFor(
       tab,
+      channelId,
       sends
         .reduce(
           (sent, send) => sent.then(() => send(channelId)).catch(() => undefined),
@@ -664,7 +672,7 @@ export class DiscordRelay {
     this.startedOver(tab)
     this.quietTexts.delete(tab)
     this.shownNotSent.delete(tab)
-    this.sending.delete(tab)
+    this.sendingByTab.delete(tab)
     this.queuedCards.delete(tab)
   }
 
