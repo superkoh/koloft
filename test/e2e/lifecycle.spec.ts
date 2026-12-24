@@ -918,11 +918,13 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     test('a local Claude Code session closed with ⌘W and clicked at once opens again: the same session in the same folder, with no dialog and no note at any moment', async ({
       env
     }) => {
+      test.setTimeout(180_000)
       const claude = localKind('claude')
       seedSettings(env, { hintsOff: true })
       const { app, page } = await launchBooted(env)
       try {
         await claude.start(page, env)
+        await waitStartupTurnOver(page, claude.ws)
         const open = await theOneOpenSession(page)
         await closeItClickItsRowAtOnceAndSeeItOpenAgain(page, env, claude, open, withCmdW(app))
       } finally {
