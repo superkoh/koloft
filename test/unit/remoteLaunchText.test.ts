@@ -39,6 +39,8 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
       )
       return {
         url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
         stop: async () => {
           await upstream?.stop()
         },
@@ -58,6 +60,7 @@ import {
   markStartedBeforeTabPasses,
   TAB_PASS_ENV
 } from '../../src/main/tabPass'
+import { LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX } from '../../src/main/standingInstructions'
 import {
   agySessionsIn,
   claudeBackendIn,
@@ -389,7 +392,7 @@ describe('what Koloft sends to another machine for a tab of each agent and types
       const { ran, sessions } = codexWith()
       await sessions.launch({ kind: 'codex', cwd: ON_THE_MACHINE, tabId: TAB })
       await sessions.stop(TAB)
-      const stoppedTheServer = ran.filter((cmd) => cmd.endsWith('stop_one "$1"\nexit 0'))
+      const stoppedTheServer = ran.filter((cmd) => cmd.includes('stop_one "$each"'))
       expect(stoppedTheServer).toHaveLength(1)
       await pin(ranOverSsh(stoppedTheServer), 'codex-over-ssh/tab-closed')
     })
@@ -619,15 +622,18 @@ describe('the order a launch on another machine keeps', () => {
     expect(claude.started[0].typedLine).toContain('a=attach')
   })
 
-  it('attaching to a session still running there, Claude Code sends only the script, the pass and the tmux name, since only the claude already running reads its settings, prompt and owner text, and Antigravity sends none of its own files, only the script and the pass, and neither sends the account', async () => {
+  it('attaching to a session still running there, Claude Code sends only the script, the pass, the tmux name and the newest instructions for its hooks to tell it, since only the claude already running reads its settings, prompt and owner text, and Antigravity sends none of its own files, only the script, the pass and those instructions, and neither sends the account', async () => {
     const stillRunning = { alive: () => new Set([RUNNING_THERE]) }
     await claudeTabOn(claudeWith(stillRunning), { resumeSessionId: RUNNING_THERE })
-    expect(filesOfTheTab()).toEqual([`${TAB}.pass`, `${TAB}.sh`, `${TAB}.tmux`])
+    const instructions = [LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX]
+    const sent = (...suffixes: string[]): string[] =>
+      [...suffixes, ...instructions].map((suffix) => TAB + suffix).sort()
+    expect(filesOfTheTab()).toEqual(sent('.pass', '.sh', '.tmux'))
     fs.rmSync(tabPackageDir(world.userData, TAB), { recursive: true })
     await agyTabOn(agyWith(stillRunning), {
       resumeSessionId: agySessionKey(RUNNING_THERE, MACHINE)
     })
-    expect(filesOfTheTab()).toEqual([`${TAB}.pass`, `${TAB}.sh`])
+    expect(filesOfTheTab()).toEqual(sent('.pass', '.sh'))
   })
 
   // ADR-0052
