@@ -261,6 +261,7 @@ export interface ClaudeSetup {
   realTracker?: ClaudeBackendDeps['tracker']
   keptPickOf?: ClaudeBackendDeps['keptPickOf']
   events?: ClaudeBackendDeps['events']
+  error?: ClaudeBackendDeps['error']
   hookSettings?: ClaudeBackendDeps['hookSettings']
   liveRegistryOn?: ClaudeBackendDeps['liveRegistryOn']
   messages?: ClaudeBackendDeps['messages']
@@ -336,7 +337,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     ptysChanged: () => {},
     events: c.events ?? (() => {}),
     sessionRebound: () => {},
-    error: () => {},
+    error: c.error ?? (() => {}),
     liveRegistryOn: c.liveRegistryOn,
     showsDialogsClosing: () => false,
     messages: c.messages,

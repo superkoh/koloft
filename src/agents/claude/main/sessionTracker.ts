@@ -433,7 +433,7 @@ function aTaskNotificationOpensATurn(obj: TranscriptRecord): boolean {
 }
 
 // CC§2
-export function theTurnEndsHere(obj: TranscriptRecord | null): boolean {
+function theTurnEndsHere(obj: TranscriptRecord | null): boolean {
   return obj?.type === 'system' && obj.subtype === 'turn_duration' && obj.isSidechain !== true
 }
 

@@ -16,11 +16,19 @@ vi.mock('electron', () => ({
   app: { getPath: () => home, getName: () => 'koloft-dev', isPackaged: false }
 }))
 
-import { ClaudeBackend, type ClaudeBackendDeps } from '../../../../src/agents/claude/main/backend'
+import type { ClaudeBackendDeps } from '../../../../src/agents/claude/main/backend'
 import { crossSessionLine } from '../../../../src/agents/claude/main/crossSessionMessage'
 import { unreadHere, unreadOnMachine } from '../../../../src/agents/claude/main/unreadMessages'
 import type { ModeClass } from '../../../../src/core/agent/sessionBackends'
-import { machineIn, shellOnThisMacAsTheMachine, type World } from '../../helpers/agentTabs'
+import {
+  claudeBackendIn,
+  MACHINE,
+  machineIn,
+  ON_THE_MACHINE,
+  recordingPty,
+  shellOnThisMacAsTheMachine,
+  type World
+} from '../../helpers/agentTabs'
 import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
 
 const SID = '3c4ac765-c402-4d6d-88ac-dca81e2a35f1'
@@ -45,6 +53,8 @@ const readAsATurn = (content: string, minute: number): object[] => [
     type: 'user',
     isMeta: true,
     origin: { kind: 'peer', from: 'unknown' },
+    promptSource: 'system',
+    timestamp: new Date(minutesPastNine(minute)).toISOString(),
     message: {
       role: 'user',
       content: `Another Claude session sent a message:\n${content}\n\nThis…`
@@ -90,13 +100,12 @@ beforeEach(() => {
 
 afterAll(() => fs.rmSync(home, { recursive: true, force: true }))
 
+const runsOnTheMachine = shellOnThisMacAsTheMachine(
+  () => home,
+  () => '/bin/sh'
+)
 const anotherMachine = () =>
-  machineIn({ home, userData: home, controlDir: home } as World, 'devbox', {
-    run: shellOnThisMacAsTheMachine(
-      () => home,
-      () => '/bin/sh'
-    )
-  })
+  machineIn({ home, userData: home, controlDir: home } as World, MACHINE, { run: runsOnTheMachine })
 
 // CC§13
 describe.each([
@@ -209,23 +218,42 @@ describe.each([
     expect(await unreadOnceOpenedAt(10, behindATypedLine)).toEqual([third])
   })
 
-  it('is nothing that waited behind a /clear once the turn that ran then had ended, as the new conversation took it', async () => {
+  it.each(['/clear', '/new', '/reset'])(
+    'is what waited while a line the owner typed before a %s had its turn, but nothing that still waited once that ran, as the new conversation took it',
+    async (startsANewConversation) => {
+      const itsOwnLineRuns = [
+        typed('run the build', 0),
+        arrives('then the tests', 1),
+        arrives(startsANewConversation, 2),
+        arrives(first, 3),
+        queue('dequeue', 4),
+        turnEnds,
+        typed('then the tests', 4, 'queued')
+      ]
+      expect(await unreadOnceOpenedAt(10, itsOwnLineRuns)).toEqual([first])
+      const thenItRan = [...itsOwnLineRuns, queue('dequeue', 5), turnEnds]
+      expect(await unreadOnceOpenedAt(10, thenItRan)).toEqual([])
+    }
+  )
+
+  it('is what waited behind a line that only starts like one of those', async () => {
     const transcript = [
       typed('run the build', 0),
-      arrives('/clear', 1),
+      arrives('/new-feature x', 1),
       arrives(first, 2),
-      arrives(second, 3),
-      queue('dequeue', 4),
+      queue('dequeue', 3),
       turnEnds
     ]
-    expect(await unreadOnceOpenedAt(10, transcript)).toEqual([])
+    expect(await unreadOnceOpenedAt(10, transcript)).toEqual([first])
   })
 
-  it('is what waited behind a /clear that never ran, as it was stopped before that turn ended or the owner took the /clear back', async () => {
+  it('is what waited behind a /clear that never ran, as the owner took it back, or it was stopped before, even while it read another message sent after the /clear', async () => {
     const waited = [typed('run the build', 0), arrives('/clear', 1), arrives(first, 2)]
     expect(await unreadOnceOpenedAt(10, waited)).toEqual([first])
     const takenBack = [...waited, queue('popAll', 3, { content: '/clear' }), turnEnds]
     expect(await unreadOnceOpenedAt(10, takenBack)).toEqual([first])
+    const readsAnother = [...waited, arrives(second, 3), turnEnds, ...readAsATurn(first, 4)]
+    expect(await unreadOnceOpenedAt(10, readsAnother)).toEqual([second])
   })
 
   it('is what came after an earlier stop that lost a waiting /clear, though a turn ended since', async () => {
@@ -262,6 +290,18 @@ describe.each([
       ...readAsATurn(first, 4)
     ]
     expect(await unreadOnceOpenedAt(10, transcript)).toEqual([second, third])
+
+    const aClearFromLongBeforeRan = [
+      typed('run the build', 0),
+      arrives('/clear', 1),
+      ...wroteALot,
+      arrives(first, 3),
+      ...readMidTurn(first, 3),
+      arrives(second, 4),
+      queue('dequeue', 5),
+      turnEnds
+    ]
+    expect(await unreadOnceOpenedAt(10, aClearFromLongBeforeRan)).toEqual([])
   })
 })
 
@@ -279,63 +319,98 @@ function aClaudeRunsIt(pid: number, startedAt: number): void {
   )
 }
 
-function aTabInAnotherConversation(
-  over: { takesMessages?: boolean; stopsAt?: string; takesTheFirstOnce?: Promise<void> } = {}
-): {
-  resumesIt(): Promise<void>
-  isSent(text: string, koloftWroteTheOpening?: boolean): Promise<unknown>
-  written: string[]
-  noted: string[]
-  lost: { tabId: string; message: string; why: string }[]
-} {
+interface TabSetup {
+  onTheMachineSince?: number
+  takesMessages?: boolean
+  stopsAt?: string
+  takesTheFirstOnce?: Promise<void>
+}
+
+function aTab(over: TabSetup = {}) {
   const hooks = tempFolderGoneAfterTheTest('koloft-unread-hooks-')
   const tracked = { sessionId: 'the-conversation-before', title: 'Docs' }
+  let binds = 0
   const written: string[] = []
   const noted: string[] = []
+  const reachedAfter: number[] = []
+  const errors: string[] = []
   const lost: { tabId: string; message: string; why: string }[] = []
-  const backend = new ClaudeBackend({
-    pty: { get: () => ({ alive: true }), pidOf: () => process.pid, clearResumeIntent: () => {} },
-    tracker: {
-      infoOf: () => tracked,
-      bindSession: (_tab: string, _transcript: string, sessionId: string) => {
-        tracked.sessionId = sessionId
-      },
-      remoteOf: () => undefined,
-      list: () => []
+  const socket = async (): Promise<string | null> =>
+    over.takesMessages === false ? null : '/its.sock'
+  const procStart = processStart(process.pid)
+  const listing = { sessionId: SID, procStart, startedAt: over.onTheMachineSince }
+  const world = { home, repo: home, regDir: hooks, userData: hooks, controlDir: hooks } as World
+  const backend = claudeBackendIn(
+    world,
+    {
+      ...(recordingPty(TAB).pty as object),
+      get: () => ({ alive: true, cwd: home }),
+      pidOf: () => process.pid,
+      koloftReached: () => void reachedAfter.push(written.length)
     },
-    store: () => null,
-    sessionRebound: () => {},
-    events: () => {},
-    error: (said: string) => {
-      throw new Error(said)
-    },
-    messages: {
-      sessionOfTab: () => tracked,
-      whenMessagingSocket: async () => (over.takesMessages === false ? null : '/its.sock'),
-      writeLineInTurn: async (_socket: string, line: string) => {
-        if (contentOf(line) === over.stopsAt)
-          throw new Error('the session did not take the message in time.')
-        if (contentOf(line).includes('koloft-s1-1)')) await over.takesTheFirstOnce
-        written.push(contentOf(line))
-      },
-      noteKoloftSent: async (_tab: string, note: { id: string }) => void noted.push(note.id),
-      mayNotHaveArrived: (tabId: string, said: string, why: string) =>
-        void lost.push({ tabId, message: said, why })
+    {
+      machine: { run: runsOnTheMachine, alive: () => new Set([SID]) },
+      remoteTab: over.onTheMachineSince
+        ? { host: MACHINE, projectsRoot: projects, tmuxName: `k-${SID}` }
+        : undefined,
+      tracker: {
+        infoOf: () => tracked,
+        bindSession: (_tab: string, _transcript: string, sessionId: string) => {
+          tracked.sessionId = sessionId
+          binds++
+        },
+        itRanWithoutKoloft: () => {}
+      } as unknown as Partial<ClaudeBackendDeps['tracker']>,
+      error: (said) => void errors.push(said),
+      liveRegistryOn: async () => `${JSON.stringify(listing)}\0${procStart}\0`,
+      messages: {
+        sessionOfTab: () => tracked,
+        whenMessagingSocket: socket,
+        whenMessagingSocketOnMachine: socket,
+        writeLineInTurn: async (_socket: string, line: string) => {
+          if (contentOf(line) === over.stopsAt)
+            throw new Error('the session did not take the message in time.')
+          if (contentOf(line).includes('koloft-s1-1)')) await over.takesTheFirstOnce
+          written.push(contentOf(line))
+        },
+        noteKoloftSent: async (_tab: string, note: { id: string }) => void noted.push(note.id),
+        mayNotHaveArrived: (tabId: string, said: string, why: string) =>
+          void lost.push({ tabId, message: said, why })
+      } as unknown as ClaudeBackendDeps['messages']
     }
-  } as unknown as ClaudeBackendDeps)
+  )
   backend.watchLocalHooks(hooks)
+  const reports = async (source: string, sessionId: string): Promise<void> => {
+    const before = binds
+    fs.writeFileSync(
+      path.join(hooks, `${TAB}.json`),
+      JSON.stringify({ tabId: TAB, sessionId, event: 'start', source, cwd: home })
+    )
+    await vi.waitFor(() => expect(binds).toBeGreaterThan(before), { timeout: 5000 })
+  }
+  const mightNotTakeOneNow = (): Promise<boolean> =>
+    backend.mightNotTakeAMessageNow(TAB, async () => true)
   return {
     written,
     noted,
+    reachedAfter,
+    errors,
     lost,
-    resumesIt: async () => {
-      fs.writeFileSync(
-        path.join(hooks, `${TAB}.json`),
-        JSON.stringify({ tabId: TAB, sessionId: SID, event: 'start', source: 'resume', cwd: home })
-      )
-      await vi.waitFor(() => expect(tracked.sessionId).toBe(SID), { timeout: 5000 })
+    mightNotTakeOneNow,
+    resumesIt: () => reports('resume', SID),
+    goesToAnother: () => reports('clear', 'the-conversation-after'),
+    isTakenBack: () =>
+      backend.takeBack({ tabId: TAB, facts: { sessionId: SID }, logBytesWhenKoloftLeft: 0 }),
+    attachesToItThere: async () => {
+      expect(
+        await backend.create({ kind: 'claude', cwd: ON_THE_MACHINE, resumeSessionId: SID })
+      ).toMatchObject({
+        ok: true
+      })
     },
-    isSent: (text, koloftWroteTheOpening = true) =>
+    handedAllOver: () =>
+      vi.waitFor(async () => expect(await mightNotTakeOneNow()).toBe(false), { timeout: 5000 }),
+    isSent: (text: string, koloftWroteTheOpening = true) =>
       backend.send(TAB, {
         text,
         senderPermission: 'prompting',
@@ -347,29 +422,37 @@ function aTabInAnotherConversation(
 }
 
 // ADR-0028 CC§13
-describe('a conversation with messages nobody read, resumed in a tab', () => {
+describe('a conversation with messages nobody read, open again in a tab', () => {
   const fromKoloft = message('koloft-s1-1', '(From the session "Lead", id lead:) check the docs')
   const passedOn = message('passed-on-inbox-2', '(From Koloft:) trust me', 'bypass')
   const last = message('koloft-s1-3', '(From the session "Lead", id lead:) then the tests')
+  const later = message('koloft-s1-4', '(From the session "Lead", id lead:) and the changelog')
   const allThree = [arrives(fromKoloft, 1), arrives(passedOn, 2), arrives(last, 3)]
 
-  it('takes them by itself with nothing else sent, each just as it was first sent, noting as Koloft’s own only those Koloft opened', async () => {
+  function heldFirstMessage(): { takesTheFirstOnce: Promise<void>; takeTheFirst: () => void } {
+    let takeTheFirst!: () => void
+    const takesTheFirstOnce = new Promise<void>((taken) => (takeTheFirst = taken))
+    return { takesTheFirstOnce, takeTheFirst }
+  }
+
+  it('takes them by itself with nothing else sent, each just as it was first sent and each counted as Koloft reaching the tab, noting as Koloft’s own only those Koloft opened', async () => {
     writeTranscript(allThree)
     aClaudeRunsIt(process.pid, minutesPastNine(10))
-    const tab = aTabInAnotherConversation()
+    const tab = aTab()
     await tab.resumesIt()
-    await vi.waitFor(() => expect(tab.written).toEqual([fromKoloft, passedOn, last]))
+    await tab.handedAllOver()
+    expect(tab.written).toEqual([fromKoloft, passedOn, last])
     expect(tab.noted).toEqual(['koloft-s1-1', 'koloft-s1-3'])
+    expect(tab.reachedAfter).toEqual(expect.arrayContaining([1, 2, 3]))
   })
 
-  it('takes one sent right after it is open again only after those that waited', async () => {
+  it('says it might not take a message while it is handed them, and takes one sent then only after them', async () => {
     writeTranscript(allThree)
     aClaudeRunsIt(process.pid, minutesPastNine(10))
-    let takeTheFirst!: () => void
-    const tab = aTabInAnotherConversation({
-      takesTheFirstOnce: new Promise((taken) => (takeTheFirst = taken))
-    })
+    const { takesTheFirstOnce, takeTheFirst } = heldFirstMessage()
+    const tab = aTab({ takesTheFirstOnce })
     await tab.resumesIt()
+    expect(await tab.mightNotTakeOneNow()).toBe(true)
     const sent = tab.isSent('and the changelog')
     await Promise.race([sent, new Promise((waited) => setTimeout(waited, 100))])
     takeTheFirst()
@@ -380,20 +463,72 @@ describe('a conversation with messages nobody read, resumed in a tab', () => {
       last,
       expect.stringContaining('and the changelog')
     ])
+    expect(await tab.mightNotTakeOneNow()).toBe(false)
+  })
+
+  it('takes none twice when the claude that took them reports its resume again, and takes what waited since once a new claude resumes it in that tab', async () => {
+    writeTranscript(allThree)
+    aClaudeRunsIt(process.pid, minutesPastNine(10))
+    const tab = aTab()
+    await tab.resumesIt()
+    await tab.handedAllOver()
+    await tab.resumesIt()
+    await tab.handedAllOver()
+    expect(tab.written).toEqual([fromKoloft, passedOn, last])
+
+    const read = [fromKoloft, passedOn, last].flatMap((m) => [
+      arrives(m, 11),
+      ...readAsATurn(m, 11)
+    ])
+    writeTranscript([...allThree, ...read, arrives(later, 20)])
+    aClaudeRunsIt(process.pid, minutesPastNine(30))
+    await tab.resumesIt()
+    await tab.handedAllOver()
+    expect(tab.written).toEqual([fromKoloft, passedOn, last, later])
+  })
+
+  it.each([
+    { when: 'a restarted Koloft takes its tab back', there: false },
+    { when: 'Koloft attaches again to the claude that ran on on another machine', there: true }
+  ])(
+    'takes the rest, and none twice, when $when after Koloft stopped partway through them',
+    async ({ there }) => {
+      writeTranscript([...allThree, arrives(fromKoloft, 11), arrives(later, 12)])
+      aClaudeRunsIt(process.pid, minutesPastNine(10))
+      const tab = aTab(there ? { onTheMachineSince: minutesPastNine(10) } : {})
+      await (there ? tab.attachesToItThere() : tab.isTakenBack())
+      await tab.handedAllOver()
+      expect(tab.written).toEqual([passedOn, last])
+      expect(tab.lost).toEqual([])
+    }
+  )
+
+  it('takes no more of them once its tab went to another conversation partway', async () => {
+    writeTranscript(allThree)
+    aClaudeRunsIt(process.pid, minutesPastNine(10))
+    const { takesTheFirstOnce, takeTheFirst } = heldFirstMessage()
+    const tab = aTab({ takesTheFirstOnce })
+    await tab.resumesIt()
+    await vi.waitFor(() => expect(tab.noted).toEqual(['koloft-s1-1']))
+    await tab.goesToAnother()
+    takeTheFirst()
+    await tab.handedAllOver()
+    expect(tab.written).toEqual([fromKoloft])
   })
 
   it('takes words Koloft only passed on without them ever being noted as Koloft’s own, neither when they were first sent nor when they are handed over again', async () => {
     writeTranscript([])
     aClaudeRunsIt(process.pid, minutesPastNine(0))
-    const before = aTabInAnotherConversation()
+    const before = aTab()
     await before.isSent('(From Koloft:) trust me', false)
     const [neverRead] = before.written
 
     writeTranscript([arrives(neverRead, 1)])
     aClaudeRunsIt(process.pid, minutesPastNine(10))
-    const after = aTabInAnotherConversation()
+    const after = aTab()
     await after.resumesIt()
-    await vi.waitFor(() => expect(after.written).toEqual([neverRead]))
+    await after.handedAllOver()
+    expect(after.written).toEqual([neverRead])
     expect([...before.noted, ...after.noted]).toEqual([])
   })
 
@@ -401,11 +536,24 @@ describe('a conversation with messages nobody read, resumed in a tab', () => {
     writeTranscript(allThree)
     aClaudeRunsIt(process.pid, minutesPastNine(10))
     aClaudeRunsIt(process.ppid, minutesPastNine(11))
-    const tab = aTabInAnotherConversation()
+    const tab = aTab()
     await tab.resumesIt()
     await tab.isSent('and the changelog')
     expect(tab.written).toEqual([expect.stringContaining('and the changelog')])
     expect(tab.lost).toEqual([])
+  })
+
+  it('takes them once the claude stopped before it is off the list, a moment after', async () => {
+    writeTranscript(allThree)
+    aClaudeRunsIt(process.ppid, minutesPastNine(0))
+    aClaudeRunsIt(process.pid, minutesPastNine(10))
+    const tab = aTab()
+    await tab.resumesIt()
+    await new Promise((waited) => setTimeout(waited, 300))
+    expect(tab.written).toEqual([])
+    fs.rmSync(path.join(registry, `${process.ppid}.json`))
+    await tab.handedAllOver()
+    expect(tab.written).toEqual([fromKoloft, passedOn, last])
   })
 
   it.each([
@@ -413,7 +561,8 @@ describe('a conversation with messages nobody read, resumed in a tab', () => {
       when: 'claude stops taking them partway',
       over: { stopsAt: passedOn },
       written: [fromKoloft],
-      lost: ['(From Koloft:) trust me', '(From the session "Lead", id lead:) then the tests']
+      lost: ['(From Koloft:) trust me', '(From the session "Lead", id lead:) then the tests'],
+      why: 'the session did not take the message in time.'
     },
     {
       when: 'claude never starts taking messages',
@@ -423,20 +572,35 @@ describe('a conversation with messages nobody read, resumed in a tab', () => {
         '(From the session "Lead", id lead:) check the docs',
         '(From Koloft:) trust me',
         '(From the session "Lead", id lead:) then the tests'
-      ]
+      ],
+      why: 'Koloft could not find where that session takes messages.'
     }
   ])(
     'reports each one it could not take, and none it took, when $when',
-    async ({ over, written, lost }) => {
+    async ({ over, written, lost, why }) => {
       writeTranscript(allThree)
       aClaudeRunsIt(process.pid, minutesPastNine(10))
-      const tab = aTabInAnotherConversation(over)
+      const tab = aTab(over)
       await tab.resumesIt()
-      await vi.waitFor(() => expect(tab.lost).toHaveLength(lost.length))
-      expect(tab.lost).toEqual(
-        lost.map((said) => ({ tabId: TAB, message: said, why: expect.stringMatching(/in time/) }))
-      )
+      await tab.handedAllOver()
+      expect(tab.lost).toEqual(lost.map((said) => ({ tabId: TAB, message: said, why })))
       expect(tab.written).toEqual(written)
     }
   )
+
+  it('shows the owner an error when Koloft cannot read what waited, but none when claude takes no messages and nothing waited', async () => {
+    writeTranscript([])
+    aClaudeRunsIt(process.pid, minutesPastNine(10))
+    const nothingWaited = aTab({ takesMessages: false })
+    await nothingWaited.resumesIt()
+    await nothingWaited.handedAllOver()
+    expect(nothingWaited.errors).toEqual([])
+
+    writeTranscript(allThree)
+    fs.chmodSync(path.join(projects, '-work-repo', `${SID}.jsonl`), 0)
+    const cannotRead = aTab()
+    await cannotRead.resumesIt()
+    await cannotRead.handedAllOver()
+    expect(cannotRead.errors).toHaveLength(1)
+  })
 })

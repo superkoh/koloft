@@ -83,14 +83,16 @@ function readRegistry(dir: string): Map<string, RegistryEntry[]> {
 }
 
 // CC§11
+async function isLive(entry: RegistryEntry, startOf: typeof processStartUtc): Promise<boolean> {
+  const started = await startOf(entry.pid)
+  return !!started && sameStart(started, entry.procStart)
+}
+
 async function liveEntry(
   entries: RegistryEntry[] | undefined,
   startOf: typeof processStartUtc
 ): Promise<RegistryEntry | null> {
-  for (const entry of entries ?? []) {
-    const started = await startOf(entry.pid)
-    if (started && sameStart(started, entry.procStart)) return entry
-  }
+  for (const entry of entries ?? []) if (await isLive(entry, startOf)) return entry
   return null
 }
 
@@ -168,7 +170,7 @@ export async function heldByOneClaudeSince(
 ): Promise<number | null> {
   const live: RegistryEntry[] = []
   for (const entry of readRegistry(dir).get(sessionId) ?? [])
-    if (await liveEntry([entry], startOf)) live.push(entry)
+    if (await isLive(entry, startOf)) live.push(entry)
   return theOnlyOneTookOverAt(live)
 }
 
@@ -202,16 +204,16 @@ export async function claudeShowsAPanelInTab(
   return registry === undefined ? undefined : claudeShowsAPanelOnMachine(registry, sessionId)
 }
 
-async function socketWithin(
+async function readWithin<T>(
   ms: number,
   everyMs: number,
-  read: () => Promise<string | null>
-): Promise<string | null> {
+  read: () => Promise<T | null>
+): Promise<T | null> {
   const deadline = Date.now() + ms
   for (;;) {
-    const socket = await read()
+    const found = await read()
     const left = deadline - Date.now()
-    if (socket || left <= 0) return socket
+    if (found || left <= 0) return found
     await sleep(Math.min(everyMs, left))
   }
 }
@@ -223,7 +225,7 @@ export function whenMessagingSocket(
   dir = REGISTRY_DIR,
   startOf = processStartUtc
 ): Promise<string | null> {
-  return socketWithin(ms, REGISTRY_IS_READ_AGAIN_AFTER_MS, () =>
+  return readWithin(ms, REGISTRY_IS_READ_AGAIN_AFTER_MS, () =>
     messagingSocketOf(sessionId, dir, startOf)
   )
 }
@@ -292,6 +294,10 @@ export function claudeShowsAPanelOnMachine(
   )
 }
 
+export function onceOneClaudeHoldsIt(since: () => Promise<number | null>): Promise<number | null> {
+  return readWithin(OLD_CLAUDE_GOES_WITHIN_MS, REGISTRY_IS_READ_AGAIN_AFTER_MS, since)
+}
+
 export function heldByOneClaudeOnMachineSince(listing: string, sessionId: string): number | null {
   return theOnlyOneTookOverAt(liveEntriesOnMachine(listing, sessionId))
 }
@@ -303,7 +309,7 @@ export function whenMessagingSocketOnMachine(
   ms: number,
   readListing: () => Promise<string>
 ): Promise<string | null> {
-  return socketWithin(ms, REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS, async () =>
+  return readWithin(ms, REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS, async () =>
     tabSocketOnMachine(await readListing(), sessionId)
   )
 }

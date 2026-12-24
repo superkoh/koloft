@@ -94,7 +94,10 @@ import type { SessionStarted, SessionStarting } from '@core/moment'
 import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import type { ModeClass, SessionBackends } from '@core/agent/sessionBackends'
 import { FROM_A_SESSION, FROM_KOLOFT, koloftSpeaks } from '../shared/messageOpenings'
-import { OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS } from '@shared/koloftOpenings'
+import {
+  BUTLER_SAYS_OPENING,
+  OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS
+} from '@shared/koloftOpenings'
 import { questionText } from '@core/agent/ask'
 import { openingsThatAreNotTheOwnersWords } from '@core/hookMoments'
 import {
@@ -1553,7 +1556,9 @@ export function sessionVerb(
     const receiver = d.allSessions().find((s) => s.tabId === tabId)
     if (!receiver) return
     const senderId = idOfTheSessionThatSays(message)
-    const sender = d.allSessions().find((s) => s.alive && idToReach(s) === senderId)
+    const saidIt = (s: SessionInfo): boolean =>
+      message.startsWith(BUTLER_SAYS_OPENING) ? d.overseer.is(s.tabId) : idToReach(s) === senderId
+    const sender = d.allSessions().find((s) => s.alive && saidIt(s))
     if (!sender) return d.undelivered(tabId, openTarget(receiver), why)
     const start = message.slice(0, MESSAGE_SHOWN_BACK_TO_ITS_SENDER_CHARS)
     void tellFromKoloft(

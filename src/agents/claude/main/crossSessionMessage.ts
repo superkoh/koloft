@@ -36,10 +36,6 @@ export function koloftMessageIn(content: string): KoloftMessage | undefined {
   return id === undefined ? undefined : { id, said: said!, content }
 }
 
-// ADR-0028
-export const KOLOFTS_OWN_ID_PREFIX = 'koloft-'
-export const PASSED_ON_ID_PREFIX = 'passed-on-'
-
 // CC§11 CC§13
 export function writeLine(socketPath: string, line: string): Promise<void> {
   return new Promise((resolve, reject) => {

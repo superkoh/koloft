@@ -566,6 +566,15 @@ describe('a message Koloft could not hand over again once its receiver was open 
     expect(h.undelivered).toEqual([])
   })
 
+  it('is told to the butler when the butler sent it', async () => {
+    const h = harness([docs, lead, session('butler', 'claude')], {}, [], {
+      scopes: { butler: 'global' }
+    })
+    h.mayNotHaveArrived('docs', ownerSays('check the links'), WHY)
+    await vi.waitFor(() => expect(h.lines.map((l) => l.tabId)).toEqual(['butler']))
+    expect(h.undelivered).toEqual([])
+  })
+
   it('is told to the owner as one that could not be delivered when that session is no longer open, or when no session sent it', async () => {
     const h = harness([docs, { ...lead, alive: false }])
     h.mayNotHaveArrived('docs', MESSAGE, WHY)

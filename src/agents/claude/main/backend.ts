@@ -47,9 +47,10 @@ import { withHandover } from '@core/handOver'
 import { claudeWorktreeExitWatch } from './claudeWorktreeExitWatch'
 import {
   claudeMessages,
-  messageSocket,
+  messageSocketOf,
   type ClaudeMessageDeps,
-  type MessageSocketDeps
+  type MessageSocketDeps,
+  type WriteLine
 } from './messageSocket'
 import { MESSAGE_SOCKET_SHOWS_WITHIN_MS } from './crossSessionMessage'
 import {
@@ -130,6 +131,7 @@ import { forgetClaudeProbe, probeClaude } from './claudeProbe'
 import {
   heldByOneClaudeOnMachineSince,
   heldByOneClaudeSince,
+  onceOneClaudeHoldsIt,
   OLD_CLAUDE_GOES_WITHIN_MS,
   claudePeerNames,
   claudePidsHolding,
@@ -254,6 +256,8 @@ const A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS = 5000
 const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 const A_STARTING_SESSION = 'a starting Claude Code session'
+const STILL_HANDED_WHAT_WAITED =
+  'it is still being handed the messages it had not read when it was stopped.'
 
 type StatusLine = HookReport & { tabId?: string; tmux?: string; crons?: unknown; bgl?: string }
 type PartOfAStatusLine = 'all' | 'itsState' | 'itsEvent'
@@ -420,21 +424,16 @@ export class ClaudeBackend implements SessionBackend {
   private asks: ClaudeAsks
 
   constructor(private d: ClaudeBackendDeps) {
-    const listingOn = (host: string): Promise<string> => d.messages.liveClaudeRegistryOn(host)
     this.waited = new MessagesThatWaited({
       sessionIdOf: (tabId) => this.sessionIdOf(tabId),
-      whenItTakesMessages: async (tabId, sessionId) => {
+      socketOf: (tabId) => this.messageSocketOf(tabId, MESSAGE_SOCKET_SHOWS_WITHIN_MS),
+      heldByOneClaudeSince: (tabId, sessionId) => {
         const host = d.tracker.remoteOf(tabId)?.host
-        const ms = MESSAGE_SOCKET_SHOWS_WITHIN_MS
-        return !!(host
-          ? await d.messages.whenMessagingSocketOnMachine(sessionId, ms, () => listingOn(host))
-          : await d.messages.whenMessagingSocket(sessionId, ms))
-      },
-      heldByOneClaudeSince: async (tabId, sessionId) => {
-        const host = d.tracker.remoteOf(tabId)?.host
-        return host
-          ? heldByOneClaudeOnMachineSince(await listingOn(host), sessionId)
-          : heldByOneClaudeSince(sessionId)
+        return onceOneClaudeHoldsIt(async () =>
+          host
+            ? heldByOneClaudeOnMachineSince(await d.liveRegistryOn(host), sessionId)
+            : heldByOneClaudeSince(sessionId)
+        )
       },
       unread: (tabId, sessionId, since) => {
         const host = d.tracker.remoteOf(tabId)?.host
@@ -443,7 +442,7 @@ export class ClaudeBackend implements SessionBackend {
           : unreadHere(sessionId, since)
       },
       noteKoloftSent: (tabId, note) => d.messages.noteKoloftSent(tabId, note),
-      sendLine: (tabId, line) => this.sendPeerLine(tabId, line, MESSAGE_SOCKET_SHOWS_WITHIN_MS),
+      koloftReached: (tabId) => d.pty.koloftReached(tabId),
       mayNotHaveArrived: (tabId, message, why) => d.messages.mayNotHaveArrived(tabId, message, why),
       couldNotLook: (tabId, why) =>
         d.error(
@@ -531,15 +530,18 @@ export class ClaudeBackend implements SessionBackend {
   private messagesNow(): SessionMessages {
     return (this.messages ??= claudeMessages({
       sendPeerLine: async (tabId, line, ms) => {
-        await this.waited.goFirst(tabId)
-        await this.sendPeerLine(tabId, line, ms)
+        const until = Date.now() + ms
+        await within(this.waited.goFirst(tabId), ms, STILL_HANDED_WHAT_WAITED)
+        const write = await this.messageSocketOf(tabId, until - Date.now())
+        await write(line)
       },
       noteKoloftSent: (tabId, note) => this.d.messages.noteKoloftSent(tabId, note)
     }))
   }
 
-  private readonly sendPeerLine = (tabId: string, line: string, ms: number): Promise<void> =>
-    messageSocket({ ...this.d.messages, tracker: this.d.tracker })(tabId, line, ms)
+  private messageSocketOf(tabId: string, ms: number): Promise<WriteLine> {
+    return messageSocketOf({ ...this.d.messages, tracker: this.d.tracker }, tabId, ms)
+  }
 
   send(tabId: string, m: MessageToSend): Promise<SendOutcome> {
     return this.messagesNow().send(tabId, m)
@@ -549,7 +551,9 @@ export class ClaudeBackend implements SessionBackend {
     tabId: string,
     turnHasEnded: (tabId: string) => Promise<boolean>
   ): Promise<boolean> {
-    return this.messagesNow().mightNotTakeAMessageNow(tabId, turnHasEnded)
+    return this.waited.isHandingOver(tabId)
+      ? Promise.resolve(true)
+      : this.messagesNow().mightNotTakeAMessageNow(tabId, turnHasEnded)
   }
 
   handOverLaunch(handOver: string, task: string): HandOverLaunch {
@@ -722,6 +726,7 @@ export class ClaudeBackend implements SessionBackend {
       tracker.bindSession(tabId, known.transcript ?? '', known.sessionId, cwd)
       this.d.store()?.onSessionBound(known.sessionId)
       this.emit(tabId, { type: 'bound', key: known.sessionId })
+      this.waited.handOverIn(tabId, known.sessionId)
     }
     const statusLog = statusLogOf(this.hookRegDir, tabId)
     this.statusLogSizeWhenKoloftLeft.set(statusLog, logBytesWhenKoloftLeft)
@@ -1648,10 +1653,7 @@ export class ClaudeBackend implements SessionBackend {
       }
     }
     if (nextId) store?.onSessionBound(nextId)
-    if (nextId && obj.source === 'resume') {
-      this.waited.resumedIn(obj.tabId, nextId)
-      void this.waited.goFirst(obj.tabId)
-    }
+    if (nextId && obj.source === 'resume') this.waited.handOverIn(obj.tabId, nextId)
     if (nextId)
       this.emit(obj.tabId, {
         type: 'bound',
@@ -1938,8 +1940,6 @@ export class ClaudeBackend implements SessionBackend {
     // ADR-0028
     if (spec.permission === 'bypass' || machine?.skipsPermissionChecks)
       this.launchedBypassing.add(handle.id)
-    if (spec.resumeSessionId && !machine?.attachTo)
-      this.waited.resumedIn(handle.id, spec.resumeSessionId)
     if (machine) {
       this.forgetHookReports(machine.hookMirror, handle.id)
       tracker.track(handle.id, machine.cwd, machine.tracking)
@@ -1953,6 +1953,7 @@ export class ClaudeBackend implements SessionBackend {
         tracker.bindSession(handle.id, '', machine.attachTo, machine.cwd)
         store?.onSessionBound(machine.attachTo)
         this.emit(handle.id, { type: 'bound', key: machine.attachTo })
+        this.waited.handOverIn(handle.id, machine.attachTo)
       } else if (!spec.resumeSessionId) {
         store?.launchStarted(
           handle.id,

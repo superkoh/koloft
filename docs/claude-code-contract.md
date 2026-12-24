@@ -6269,9 +6269,11 @@ sessions.
     or more still waited and was read next. A prompt typed at an idle claude is a `user`
     record with `promptSource` `typed` (`suggestion_accepted` for an accepted suggestion,
     `queued` for a line that waited), so nothing waits when one is written.
-  - `/clear` typed during a turn is an `enqueue` with `content` `/clear`. It takes what is
-    queued behind it into the new conversation; the old file keeps those `enqueue`s, then
-    a bare `dequeue` and the `turn_duration`.
+  - `/clear` typed during a turn is an `enqueue` with `content` `/clear`. Messages from
+    sessions are read before it, those queued behind it too; typed lines are read one a
+    turn, in their place. What still waits when it runs goes on in the new conversation:
+    the old file keeps those `enqueue`s and ends with a bare `dequeue` and the
+    `turn_duration`, with no prompt after them.
   - A `--fork-session` file and a `/fork` copy hold none of the old queue records.
   - `/resume <id>` typed in a running claude hands over nothing either. Its registry entry
     (§11) then has the new `sessionId` and `sessionSince`, the time it moved, beside its
@@ -6280,6 +6282,20 @@ sessions.
   - A held message writes no queue record, only a `system` / `informational` line with
     the start of its words, so one nobody answered cannot be told from one the owner
     refused.
+
+  - A message sent with SendMessage is lost the same way (5 of 5 runs, HUP, TERM, KILL).
+    Its `enqueue` holds the whole envelope: the sender's socket path, which ends with the
+    sender's process, and its `from-name`, but no session id and no `msg_id`. A closing
+    tag in its words is written `<\/cross-session-message>`.
+  - **Claude tells the sender of a SendMessage when the receiver stops in the usual way.**
+    Receiver ended with SIGHUP or SIGTERM, sender open (4 of 4): within about 0.1 s the
+    sender got "[Cross-session delivery notice] Do not resend now: 2 of your messages …
+    were dropped at that session's inbox (recipient: uds:…; msg_id: …) and NOT delivered.
+    Treat them as unsent. … fold it into ONE later message". No notice came when the
+    receiver got SIGKILL (2 of 2), nor when both got SIGHUP at once or the sender 0.5 s
+    earlier (one run each), and none once both were resumed. So handing such a message
+    over again after a usual stop would have the work done twice, and the receiver's
+    transcript does not say whether the sender was told.
 
   Koloft dependents: `src/agents/claude/main/unreadMessages.ts`, which reads what was not
   read and writes it to the resumed claude's socket.
