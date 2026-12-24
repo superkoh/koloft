@@ -3,7 +3,11 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { spawnSync } from 'child_process'
-import { MODEL_AT_CAPACITY, type SessionStatus } from '../../../../src/shared/types'
+import {
+  MODEL_AT_CAPACITY,
+  type SessionInfo,
+  type SessionStatus
+} from '../../../../src/shared/types'
 import type { Turn } from '../../../../src/shared/turns'
 import type { DiscordMessage } from '../../../../src/plugins/discord/main/link'
 import {
@@ -45,6 +49,8 @@ import {
   type RelayDeps
 } from '../../../../src/plugins/discord/main/relay'
 import { inboxHighCard } from '../../../../src/plugins/discord/main/cards'
+import { discordVerb, type DiscordVerbDeps } from '../../../../src/plugins/discord/main/discordVerb'
+import { phoneCopier } from '../../../../src/plugins/discord/main/phoneCopier'
 import { SessionAsks, type SessionAskDeps } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { HandOver, type HandOverDeps } from '../../../../src/plugins/sessions/main/handOver'
 import { typeKeys } from '../../../../src/core/typeKeys'
@@ -121,7 +127,7 @@ function setup(
         posts.push({ text: [card.header, card.body, card.footer].filter(Boolean).join('\n') })
         return [`card-${posts.length}`]
       },
-      upload: async () => undefined,
+      upload: async (_c, files) => void posts.push({ text: files.map((f) => f.name).join(' ') }),
       react: async (_c, id, emoji, on) => void reactions.push(`${id} ${on ? '+' : '-'}${emoji}`),
       messages: async (_c, after, limit) =>
         history
@@ -1406,16 +1412,17 @@ describe('DiscordRelay: a session’s room', () => {
 })
 
 describe('DiscordRelay: what a session showed at the Mac goes with its next question card', () => {
+  const A_CARD_NOT_HELD_POSTS_WITHIN_MS = 20
+  const everyCardNotHeldIsPosted = (): Promise<void> =>
+    new Promise((settle) => setTimeout(settle, A_CARD_NOT_HELD_POSTS_WITHIN_MS))
+  const claudeAsks = (asks: SessionAsks, tab: string, question: string): void =>
+    onAsk(asks, tab, {
+      tool_name: 'AskUserQuestion',
+      tool_input: { questions: [{ question, options: [{ label: 'A' }] }] }
+    })
   let codexOpen: CodexQuestion | undefined
   const askers: [string, (s: ReturnType<typeof setup>, n: number) => void][] = [
-    [
-      'a Claude question',
-      ({ asks }, n) =>
-        onAsk(asks, TAB, {
-          tool_name: 'AskUserQuestion',
-          tool_input: { questions: [{ question: `Which ${n}?`, options: [{ label: 'A' }] }] }
-        })
-    ],
+    ['a Claude question', ({ asks }, n) => claudeAsks(asks, TAB, `Which ${n}?`)],
     [
       'a Codex question',
       ({ relay }, n) =>
@@ -1505,12 +1512,12 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     let sent!: () => void
     relay.cardsWaitFor(
       TAB,
+      CHANNEL,
       new Promise<void>((done) => (sent = done)).then(() => void posts.push({ text: 'page.png' }))
     )
-    relay.cardsWaitFor(TAB, Promise.reject(new Error('the upload broke')))
+    relay.cardsWaitFor(TAB, CHANNEL, Promise.reject(new Error('the upload broke')))
     codexAsked(relay, TAB, open)
-    const A_CARD_NOT_HELD_POSTS_WITHIN_MS = 20
-    await new Promise((settle) => setTimeout(settle, A_CARD_NOT_HELD_POSTS_WITHIN_MS))
+    await everyCardNotHeldIsPosted()
     expect(posts).toEqual([])
     sent()
     await vi.waitFor(() => expect(posts).toHaveLength(2))
@@ -1519,6 +1526,67 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
       `${butlerAsks('Assist')} Which 1?`
     ])
   })
+
+  const PAGE_SIZE = { width: 1, height: 1 }
+  const SENT_BY: Record<string, (relay: DiscordRelay, picture: Promise<Buffer>) => void> = {
+    'koloft open': (relay, picture) => {
+      const file = path.join(dir, 'page.bin')
+      fs.writeFileSync(file, '')
+      const open = phoneCopier({
+        relay: () => relay,
+        channels: { askChannelOf: () => CHANNEL, boundChannelOf: () => undefined },
+        butlerSide: () => true,
+        butlerName: () => 'Assist',
+        machineOf: () => undefined,
+        readBytes: () => picture,
+        fileDiff: async () => ({ text: '', truncated: false })
+      })
+      void open(TAB, file)
+    },
+    'koloft discord shot': (relay, picture) => {
+      const deps: Partial<DiscordVerbDeps> = {
+        channelOf: () => CHANNEL,
+        quiet: () => false,
+        send: (channelId, files, text) => relay.send(channelId, files, text),
+        shoot: async () => ({
+          files: [{ name: 'page.bin', data: await picture }],
+          shown: PAGE_SIZE,
+          page: PAGE_SIZE
+        }),
+        cardsWaitFor: (tab, channelId, sent) => relay.cardsWaitFor(tab, channelId, sent)
+      }
+      void discordVerb(deps as DiscordVerbDeps)(['shot', 'https://example.com/'], {
+        tabId: TAB,
+        cwd: dir,
+        session: {} as SessionInfo
+      })
+    }
+  }
+
+  it.each(Object.keys(SENT_BY))(
+    'while a slow %s picture is on its way to a channel, another tab’s reply there and a question asked in another channel are posted at once, but another tab’s question there gets its card only after the picture, even once the tab that sent it is closed',
+    async (command) => {
+      const OTHER_TAB = 'pty-other-1'
+      const ELSEWHERE = 'pty-elsewhere-1'
+      const { relay, asks, posts } = setup({}, [], {
+        replyChannelOf: () => CHANNEL,
+        askChannelOf: (t) => (t === ELSEWHERE ? '444' : CHANNEL)
+      })
+      let taken!: (picture: Buffer) => void
+      SENT_BY[command](relay, new Promise((done) => (taken = done)))
+      relay.turnEnded(OTHER_TAB, turn('Done.', '[Discord] go'))
+      relay.forget(TAB)
+      claudeAsks(asks, OTHER_TAB, 'Which here?')
+      claudeAsks(asks, ELSEWHERE, 'Which elsewhere?')
+      await everyCardNotHeldIsPosted()
+      const said = (): string[] =>
+        posts.map((p) => /Which .*\?/.exec(p.text)?.[0] ?? p.text.split('\n')[0])
+      expect(said()).toEqual(['Done.', 'Which elsewhere?'])
+      taken(Buffer.from('a picture'))
+      await vi.waitFor(() => expect(posts).toHaveLength(4))
+      expect(said()).toEqual(['Done.', 'Which elsewhere?', 'page.bin', 'Which here?'])
+    }
+  )
 
   it('a room opened again while its question card still waits behind a copy posts that card once; a room opened where the card was not headed gets it too', async () => {
     const open: CodexQuestion = {
@@ -1532,7 +1600,7 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
       askChannelOf: () => askedIn
     })
     let sent!: () => void
-    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    relay.cardsWaitFor(TAB, CHANNEL, new Promise<void>((done) => (sent = done)))
     codexAsked(relay, TAB, open)
     relay.roomOpened(TAB)
     askedIn = '444'
@@ -1554,7 +1622,7 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
       pendingQuestion: () => open
     })
     let sent!: () => void
-    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    relay.cardsWaitFor(TAB, CHANNEL, new Promise<void>((done) => (sent = done)))
     codexAsked(relay, TAB, open)
     open = { id: 'q2', questions: [{ question: 'Which 2?', options: [{ label: 'A' }] }] }
     relay.roomOpened(TAB)
@@ -1567,7 +1635,7 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     let waits = true
     const { relay, posts } = setup({}, [], { inRoom: () => true, awaitsInput: () => waits })
     let sent!: () => void
-    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    relay.cardsWaitFor(TAB, CHANNEL, new Promise<void>((done) => (sent = done)))
     relay.asksUnreadably(TAB)
     waits = false
     relay.roomOpened(TAB)
@@ -1589,6 +1657,7 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     let sent!: () => void
     relay.cardsWaitFor(
       TAB,
+      CHANNEL,
       new Promise<void>((done) => (sent = done)).then(() => void posts.push({ text: 'page.png' }))
     )
     relay.turnEnded(TAB, turn('See the picture above.', '[Discord] show me'))
@@ -1608,7 +1677,7 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
   it('a turn’s reply held for a copy still sending is dropped once its tab is gone', async () => {
     const { relay, posts } = setup()
     let sent!: () => void
-    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    relay.cardsWaitFor(TAB, CHANNEL, new Promise<void>((done) => (sent = done)))
     relay.turnEnded(TAB, turn('See the picture above.', '[Discord] show me'))
     relay.forget(TAB)
     sent()
@@ -1619,7 +1688,7 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
 
   it('a failed turn’s notice is posted at once, without waiting for a copy still sending', () => {
     const { relay, posts } = setup()
-    relay.cardsWaitFor(TAB, new Promise<void>(() => {}))
+    relay.cardsWaitFor(TAB, CHANNEL, new Promise<void>(() => {}))
     relay.turnEnded(TAB, {
       ...turn('Looked at the logs.', '[Discord] check'),
       cutShort: 'failed',
@@ -1636,7 +1705,7 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
       backendOf: () => 'codex',
       pendingQuestion: () => open
     })
-    relay.cardsWaitFor(TAB, Promise.reject(new Error('the upload broke')))
+    relay.cardsWaitFor(TAB, CHANNEL, Promise.reject(new Error('the upload broke')))
     for (const n of [1, 2]) {
       open = { id: `q${n}`, questions: [{ question: `Which ${n}?`, options: [{ label: 'A' }] }] }
       codexAsked(relay, TAB, open)

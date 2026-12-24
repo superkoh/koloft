@@ -268,6 +268,25 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     await expect(page.locator(WORKBENCH.viewSegOn)).toHaveText('Rendered', { timeout: 20_000 })
   })
 
+  test('a changed file with a Chinese name shows its changed line in its block, not "No diff available."', async ({
+    page,
+    env
+  }) => {
+    const fx = setupChangeFixture(env.workspaces.a)
+    const doc = path.join(fx.root, '文档.md')
+    fs.writeFileSync(doc, '第一行\n')
+    fx.commitAll()
+    fs.appendFileSync(doc, '改了这一行\n')
+    await openChanges(page)
+
+    await expect(rowOf(page, '文档.md').locator('.ft-delta .add')).toHaveText('+1', {
+      timeout: 30_000
+    })
+    const block = blockOf(page, '文档.md')
+    await expect(block.locator('.idiff-add')).toHaveText(/改了这一行/, { timeout: 30_000 })
+    await expect(block.getByText('No diff available.')).toHaveCount(0)
+  })
+
   test('WB-C03: ⤢ expands one file to full context, leaves the others alone, and ↻ collapses it', async ({
     page,
     env
