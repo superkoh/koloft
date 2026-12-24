@@ -534,6 +534,18 @@ const AN_ENDED_LINE_EXITS_WITHIN_MS = 2000
 const isInitialized = (line: string | Buffer): boolean =>
   line.includes('"initialized"') && record(JSON.parse(line.toString())).method === 'initialized'
 
+const withParams = (
+  raw: string | Buffer,
+  method: string,
+  changed: (params: Record<string, unknown>) => Record<string, unknown>
+): string | Buffer => {
+  if (!raw.includes(`"${method}"`)) return raw
+  const frame = record(JSON.parse(raw.toString()))
+  if (frame.method !== method) return raw
+  const params = record(frame.params)
+  return JSON.stringify({ ...frame, params: { ...params, ...changed(params) } })
+}
+
 const PROMPT_METHODS: unknown[] = ['turn/start', 'turn/steer']
 
 interface TypedPrompt {
@@ -654,29 +666,22 @@ export class MachineCodexUpstream implements CodexUpstream {
 
   // CODEX§16
   private withMachineCwd(raw: string | Buffer): string | Buffer {
-    if (!raw.includes('"command/exec"')) return raw
-    const frame = record(JSON.parse(raw.toString()))
-    const params = record(frame.params)
-    if (frame.method !== 'command/exec' || params.cwd !== this.o.macCwd) return raw
-    return JSON.stringify({ ...frame, params: { ...params, cwd: this.o.machineCwd() } })
+    return withParams(raw, 'command/exec', ({ cwd }) =>
+      cwd === this.o.macCwd ? { cwd: this.o.machineCwd() } : {}
+    )
   }
 
   // ADR-0065 CODEX§11
   private withPermissionsANewThreadLeavesOut(raw: string | Buffer): string | Buffer {
-    if (!raw.includes('"thread/start"')) return raw
-    const frame = record(JSON.parse(raw.toString()))
-    const params = record(frame.params)
-    if (frame.method !== 'thread/start' || params.ephemeral === true) return raw
     const { approval, sandbox } = this.o.newThreadsRunWith
-    const namesASandbox = params.sandbox != null || params.permissions != null
-    return JSON.stringify({
-      ...frame,
-      params: {
-        ...params,
-        ...(approval && params.approvalPolicy == null && { approvalPolicy: approval }),
-        ...(sandbox && !namesASandbox && { sandbox })
-      }
-    })
+    return withParams(raw, 'thread/start', (named) =>
+      named.ephemeral === true
+        ? {}
+        : {
+            ...(approval && named.approvalPolicy == null && { approvalPolicy: approval }),
+            ...(sandbox && named.sandbox == null && named.permissions == null && { sandbox })
+          }
+    )
   }
 
   private send(line: string | Buffer): void {

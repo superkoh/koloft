@@ -100,7 +100,7 @@ import {
   trustedInPlace,
   type KoloftHook
 } from './codexLaunchConfig'
-import { permissionFlags, PERMISSIONS } from '../shared/permissions'
+import { permissionFlags, PERMISSIONS, type Permissions } from '../shared/permissions'
 import {
   CODEX_REPLY_LANGUAGE_ENV,
   CODEX_REPLY_LANGUAGE_HOOKS,
@@ -1904,16 +1904,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           ? {
               upstream: (frame, failure) =>
                 new MachineCodexUpstream(
-                  {
-                    ...this.machineUpstream(
-                      machine,
-                      tabId,
-                      serverKey,
-                      home,
-                      () => bound?.cwd ?? cwd
-                    ),
-                    newThreadsRunWith: newThreadsRunWith ?? {}
-                  },
+                  this.machineUpstream(
+                    machine,
+                    tabId,
+                    serverKey,
+                    home,
+                    () => bound?.cwd ?? cwd,
+                    newThreadsRunWith
+                  ),
                   frame,
                   failure
                 )
@@ -2076,8 +2074,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     tabId: string,
     serverKey: string,
     home: string,
-    cwdNow: () => string
-  ): Omit<MachineUpstreamOptions, 'newThreadsRunWith'> {
+    cwdNow: () => string,
+    newThreadsRunWith: Partial<Permissions> = {}
+  ): MachineUpstreamOptions {
     const there = this.machine(machine)
     const { instance } = this.machineDeps()
     return {
@@ -2092,6 +2091,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       macCwd: os.homedir(),
       machineCwd: () => barePath(cwdNow()),
       threadOnScreen: () => this.runs.get(tabId)?.info?.nativeSessionId,
+      newThreadsRunWith,
       rejoined: () => {
         const run = this.runs.get(tabId)
         if (run) void this.learnTurnsStillRunningUnseen(run)

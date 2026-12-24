@@ -917,6 +917,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
         threadOnScreen: () => undefined,
+        newThreadsRunWith: {},
         rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: async () => 'failed',
@@ -998,6 +999,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
         threadOnScreen: () => undefined,
+        newThreadsRunWith: {},
         rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: async () => 'failed',
@@ -1043,6 +1045,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
         threadOnScreen: () => undefined,
+        newThreadsRunWith: {},
         rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: async () => 'failed',
@@ -1244,11 +1247,13 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   async function aRelayToAServerOnTheMachine({
     startServerAgain = async () => 'failed',
     screenJoined = false,
-    line
+    line,
+    newThreadsRunWith = {}
   }: {
     startServerAgain?: (sock: string) => Promise<ServerStartedAgain>
     screenJoined?: boolean
     line?: (sock: string) => ChildProcessWithoutNullStreams
+    newThreadsRunWith?: MachineUpstreamOptions['newThreadsRunWith']
   } = {}): Promise<ARelay> {
     const sock = path.join(tempFolderGoneAfterTheTest('kcm-again-'), 's.sock')
     const opensALine = line ?? aFakeCodexProxyTo(tempFolderGoneAfterTheTest('kcm-home-'))
@@ -1268,6 +1273,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
         threadOnScreen: () => undefined,
+        newThreadsRunWith,
         rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: () => {
@@ -1303,6 +1309,55 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     tab.first.gone()
     return tab
   }
+
+  const NAMES_NO_PERMISSION = { approvalPolicy: null, sandbox: null, permissions: null }
+  const TITLE_THREAD = { ...NAMES_NO_PERMISSION, ephemeral: true }
+
+  // ADR-0065 CODEX§11
+  it.each([
+    [
+      'gives the approval and the sandbox a new tab there gets to every new conversation whose thread/start names neither, the second /new of a resumed tab too',
+      [
+        ['thread/start', NAMES_NO_PERMISSION],
+        ['thread/start', NAMES_NO_PERMISSION]
+      ],
+      [
+        { approvalPolicy: 'on-request', sandbox: 'read-only', permissions: null },
+        { approvalPolicy: 'on-request', sandbox: 'read-only', permissions: null }
+      ]
+    ],
+    [
+      'leaves a new conversation the permission the person picked with /permissions, and adds no sandbox beside it, as Codex refuses the two together',
+      [
+        [
+          'thread/start',
+          { approvalPolicy: 'never', sandbox: null, permissions: ':danger-full-access' }
+        ]
+      ],
+      [{ approvalPolicy: 'never', sandbox: null, permissions: ':danger-full-access' }]
+    ],
+    [
+      'leaves a new conversation the approval and the sandbox Codex’s screen names, as an older Codex always does',
+      [['thread/start', { approvalPolicy: 'never', sandbox: 'danger-full-access' }]],
+      [{ approvalPolicy: 'never', sandbox: 'danger-full-access' }]
+    ],
+    [
+      'passes on the thread Codex names a conversation in, and a resumed conversation, as Codex’s screen sent them',
+      [
+        ['thread/start', TITLE_THREAD],
+        ['thread/resume', { threadId: 'thread-1', ...NAMES_NO_PERMISSION }]
+      ],
+      [TITLE_THREAD, { threadId: 'thread-1', ...NAMES_NO_PERMISSION }]
+    ]
+  ] as [string, [string, Frame][], Frame[]][])('%s', async (_rule, typed, arrives) => {
+    const tab = await aRelayToAServerOnTheMachine({
+      newThreadsRunWith: { approval: 'on-request', sandbox: 'read-only' }
+    })
+    const handshake = tab.first.got.length
+    typed.forEach(([method, params], i) => tab.write({ id: i + 2, method, params }))
+    await vi.waitFor(() => expect(tab.first.got).toHaveLength(handshake + typed.length))
+    expect(tab.first.got.slice(handshake).map(({ params }) => params)).toEqual(arrives)
+  })
 
   const sawTyped = (server: { got: Frame[] } | undefined): boolean =>
     !!server?.got.some((f) => f.id === TYPED_AFTER_THE_NEW_LINE.id)

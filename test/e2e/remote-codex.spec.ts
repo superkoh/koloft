@@ -229,6 +229,28 @@ function proxyLines(env: E2EEnv): number[] {
     .map((line) => Number(line.trim().split(/\s+/)[0]))
 }
 
+function threadsOpenedOnTheMachine(env: E2EEnv): Record<string, unknown>[] {
+  return machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl').flatMap(
+    ({ direction, frame: { method, params } }) =>
+      direction === 'client' && (method === 'thread/start' || method === 'thread/resume')
+        ? [{ method, approvalPolicy: params?.approvalPolicy, sandbox: params?.sandbox }]
+        : []
+  )
+}
+
+function aReadOnlyAccountAndAMachineThatAllowsEverything(env: E2EEnv): void {
+  fs.mkdirSync(remoteDir(env), { recursive: true })
+  const accounts = path.join(env.home, '.codex')
+  const machines = path.join(machineHome(env), '.codex')
+  for (const dir of [accounts, machines]) fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(accounts, 'config.toml'), 'sandbox_mode = "read-only"\n')
+  fs.writeFileSync(
+    path.join(machines, 'config.toml'),
+    'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n' +
+      `[projects."${fs.realpathSync(remoteDir(env))}"]\ntrust_level = "trusted"\n`
+  )
+}
+
 function turnStartsTheMachineGot(env: E2EEnv, text: string): number {
   return codexPromptsSent(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')).filter(
     (sent) => sent === text
@@ -1919,21 +1941,52 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   }) => {
     seedSettings(env, { skipPermissions: false })
     installCodexOnFakeRemote(env)
-    fs.mkdirSync(remoteDir(env), { recursive: true })
-    const accounts = path.join(env.home, '.codex')
-    const machines = path.join(machineHome(env), '.codex')
-    for (const dir of [accounts, machines]) fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(accounts, 'config.toml'), 'sandbox_mode = "read-only"\n')
-    fs.writeFileSync(
-      path.join(machines, 'config.toml'),
-      'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n' +
-        `[projects."${fs.realpathSync(remoteDir(env))}"]\ntrust_level = "trusted"\n`
-    )
+    aReadOnlyAccountAndAMachineThatAllowsEverything(env)
     const { app, page } = await launchWithRemote(env)
     try {
       await addRemoteWorkspace(page, env)
       await startRemoteCodex(page, env)
       expect(tuiCalls(env)[0].argv.join(' ')).toContain('-a on-request -s read-only')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0065 CODEX§11
+  test('E-RC-36: with skip permission prompts off, /new and then /clear in a remote Codex tab that was closed and resumed each start a conversation with the sandbox the Mac account’s config.toml sets, not the wider one in the machine’s own, and with ask-first, though the machine’s own says never ask; the resumed conversation itself is handed neither, so it keeps what it had', async ({
+    env
+  }) => {
+    seedSettings(env, { skipPermissions: false, hintsOff: true })
+    installCodexOnFakeRemote(env)
+    aReadOnlyAccountAndAMachineThatAllowsEverything(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      const row = wsRows(page, REMOTE_WS_NAME)
+      await startRemoteCodex(page, env)
+      const openedInTheFirstTab = threadsOpenedOnTheMachine(env).length
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(row).toHaveClass(/cold/, { timeout: 30_000 })
+      await row.click()
+      await expect.poll(() => tuiCalls(env).length, { timeout: 60_000 }).toBe(2)
+      await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 30_000 })
+
+      await runIn(page, centerTerm(page), '/new')
+      await expect.poll(() => tuiCalls(env).length, { timeout: 30_000 }).toBe(3)
+      await runIn(page, centerTerm(page), '/clear')
+      await expect.poll(() => tuiCalls(env).length, { timeout: 30_000 }).toBe(4)
+
+      const asTheAccountSays = {
+        method: 'thread/start',
+        approvalPolicy: 'on-request',
+        sandbox: 'read-only'
+      }
+      expect(threadsOpenedOnTheMachine(env).slice(openedInTheFirstTab)).toEqual([
+        { method: 'thread/resume' },
+        asTheAccountSays,
+        asTheAccountSays
+      ])
+      expect(machineServers(env)[1].argv.join(' ')).not.toMatch(/sandbox_mode=|approval_policy=/)
     } finally {
       await quitAndClose(app)
     }

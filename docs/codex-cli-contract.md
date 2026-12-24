@@ -2549,6 +2549,10 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     values before and after (`dangerFullAccess` / `never` in one run).
   - The title thread is `ephemeral: true` with `permissions: ":read-only"` on 0.180.0, and with
     `sandbox: "read-only"` and no `approvalPolicy` on 0.161.0.
+  - `/cd <folder>` in a `--remote` tab is refused on both builds ("Changing directories is not
+    supported for remote workspaces or remote execution environments."). A resume in a folder
+    whose trust table is gone from the app-server's home asks "Trust this folder?" on both,
+    before any `thread/resume`; `/new` typed there reaches nothing.
 
 ## 12. Files a turn touched, and a command that opens a file
 
