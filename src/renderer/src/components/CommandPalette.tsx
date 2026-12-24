@@ -213,7 +213,7 @@ export function CommandPalette({
   }
 
   const openHit = (hit: SessionSearchHit): void => {
-    tellPicturesNotSent(pictures)
+    tellPicturesNotSent(pictures.length + saving)
     onOpenHit(hit)
   }
 
@@ -223,7 +223,7 @@ export function CommandPalette({
     if (item.kind === 'more') return search()
     if (item.kind === 'hit') return openHit(item.hit)
     onClose()
-    tellPicturesNotSent(pictures)
+    tellPicturesNotSent(pictures.length + saving)
     if (item.kind === 'session') openSessionRow(item.row, item.wsPath)
     else if (item.kind === 'workspace') useStore.getState().selectWorkspace(item.wsPath)
     else item.run()

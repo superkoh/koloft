@@ -1227,7 +1227,7 @@ export default function App(): JSX.Element {
     }
     const pluginRoute = route && fillsOfOnOrOff(PALETTE_ROUTE).find((r) => r.kind === route.kind)
     if (pluginRoute) {
-      tellPicturesNotSent(pictures)
+      tellPicturesNotSent(pictures.length)
       void pluginRoute.run(prompt).then((error) => {
         if (error) showToast(error)
       })
@@ -1256,7 +1256,7 @@ export default function App(): JSX.Element {
       })
     }
     if (route?.kind === 'feature') {
-      tellPicturesNotSent(pictures)
+      tellPicturesNotSent(pictures.length)
       paletteActions()
         .find((a) => a.key === route.key)
         ?.run()
@@ -1267,7 +1267,7 @@ export default function App(): JSX.Element {
         .find((w) => w.workspace.path === route.path)
         ?.rows.find((r) => r.id === route.id)
       if (row) {
-        tellPicturesNotSent(pictures)
+        tellPicturesNotSent(pictures.length)
         openSessionRow(row, route.path)
       } else handOff(route.title, null)
       return
