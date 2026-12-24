@@ -1888,6 +1888,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       said(text('the answer to it'), 4)
     ]
     const RUN_WHILE_CLOSED = [human('a later question', 5), said(text('a later answer'), 6)]
+    const AFTER_ITS_LINES_ARE_WRITTEN_S = 30
     const ended: { said: string[]; reply: string; cutShort?: string; error?: string }[] = []
 
     const statusLine = (sid: string, event: string, more: object = {}): object => ({
@@ -2012,6 +2013,30 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     })
 
     // CC§34
+    // CC§2
+    it('leaves the tab not working when the lines of a turn that began and ended while Koloft was closed reach the mirror only after the reopen', async () => {
+      const sid = 'c1c1c1c1-0000-4000-8000-000000000800'
+      const theOpenTurnStoppedAt = Date.parse(at(5)) / 1000
+      const theLaterTurnStoppedAt = Math.floor(Date.now() / 1000) + AFTER_ITS_LINES_ARE_WRITTEN_S
+      const { tracker, itsClaudeGoesOn } = await takenBack(
+        sid,
+        [...OLDER, ...OPEN_AT_THE_QUIT],
+        [statusLine(sid, 'start'), statusLine(sid, 'prompt')],
+        [
+          statusLine(sid, 'stop', { at: theOpenTurnStoppedAt }),
+          statusLine(sid, 'prompt'),
+          statusLine(sid, 'stop', { at: theLaterTurnStoppedAt })
+        ]
+      )
+      await expect.poll(() => ended.length, untilEnded).toBe(1)
+
+      itsClaudeGoesOn([], RUN_WHILE_CLOSED)
+      await expect
+        .poll(() => tracker.turnsOf(sid, MAX_READ_TURNS)?.at(-1)?.reply, untilEnded)
+        .toBe('a later answer')
+      expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
+    })
+
     it('reports the turn that was open when Koloft quit and ended with an API error while it was closed as failed, with that error', async () => {
       const sid = 'c1c1c1c1-0000-4000-8000-000000000002'
       const { tracker } = await takenBack(

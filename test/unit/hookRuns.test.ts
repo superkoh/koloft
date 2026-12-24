@@ -76,6 +76,7 @@ const masked = (text: string): string =>
     .replaceAll(tmp, '<tmp>')
     .replaceAll(root, '<root>')
     .replace(/\.\d+\.(ask\.json|answer\.json|tick)/g, '.<pid of the hook>.$1')
+    .replace(/"at":\d+(?=[,}])/g, '"at":<seconds>')
 
 type Folder = Map<string, string>
 const folderNow = (): Folder =>
