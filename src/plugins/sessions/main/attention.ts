@@ -48,7 +48,6 @@ export class AttentionTracker {
   onlyAnsweredANudge: (tabId: string) => boolean = () => false
   outlivesKoloft: (tabId: string) => boolean = () => false
   turnTakenElsewhere: (tabId: string) => boolean = () => false
-  ownerSentAPrompt: (tabId: string) => boolean = () => false
   owesItsReply: (tabId: string) => boolean = () => false
 
   constructor(
@@ -163,7 +162,7 @@ export class AttentionTracker {
     subject: AttentionSubject = {},
     failedError?: string
   ): void {
-    if (this.stillOwesTheOwnerAQuestion(tabId)) return
+    if (this.asksAgainOnceOpened(tabId)) return
     if (next === 'working') this.heardOfTheTurn.delete(tabId)
     const cur = this.pending.get(tabId)
     if (cur?.kind === 'approval') return
@@ -216,7 +215,7 @@ export class AttentionTracker {
 
   onTurnFailed(tabId: string, error: string | undefined, subject: AttentionSubject = {}): void {
     const cur = this.pending.get(tabId)
-    if (cur?.kind === 'approval') return
+    if (cur?.kind === 'approval' || this.asksAgainOnceOpened(tabId)) return
     if (cur?.kind === 'turn-failed') {
       if (!cur.error && error) {
         this.pending.set(tabId, { ...cur, error })
@@ -261,11 +260,6 @@ export class AttentionTracker {
       return false
     if (cur.questionOfANudge) return true
     return (!!cur.questionInFull || !!cur.planInFull) && !cur.stoppedByRestart
-  }
-
-  private stillOwesTheOwnerAQuestion(tabId: string): boolean {
-    const ownerWentOn = this.ownerSentAPrompt(tabId) || this.turnTakenElsewhere(tabId)
-    return this.asksAgainOnceOpened(tabId) && !ownerWentOn
   }
 
   private itsAgentStillShowsIt(tabId: string, sessionId: string | undefined): boolean {
