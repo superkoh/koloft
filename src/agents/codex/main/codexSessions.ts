@@ -19,7 +19,7 @@ import { CODEX_RESET_OUTCOMES, type CodexResetOutcome } from '../shared/savedRes
 import { barePath, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
 import { MAX_READ_TURNS, type Turn, type TurnInOrder, type TurnLog } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
-import { record } from '@core/unknownValue'
+import { nonEmptyString, record } from '@core/unknownValue'
 import { sleep } from '@core/sleep'
 import {
   A_QUIT_ENDS_EVERYTHING,
@@ -39,7 +39,8 @@ import {
   codexTurns,
   userThread,
   type CodexEvent,
-  type CodexThread
+  type CodexThread,
+  type ThreadOpened
 } from './codexObservation'
 import { linesOfKoloftsOwnWords } from './codexMessages'
 import {
@@ -100,6 +101,7 @@ import {
   TUI_FEATURES,
   trustedInPlace,
   whoApproves,
+  whoThePersonLetsApprove,
   type KoloftHook
 } from './codexLaunchConfig'
 import { permissionFlags, PERMISSIONS, type Permissions } from '../shared/permissions'
@@ -147,8 +149,10 @@ import {
 } from './codexQuestions'
 import { PICK_THE_NEW_MODEL, readForModelRetirement } from './modelRetirement'
 import { TurnsLeftRunning } from './turnsLeftRunning'
-import { resolveCodexRuntime, updateCodex } from './codexRuntime'
-import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from '../shared/codexMinimum'
+import { codexOwnCopy } from './codexRuntime'
+import type { AgentCli } from '@agents/kit/main/ownCopy'
+import { testedCodexVersion } from '../shared/codexMinimum'
+import { minorLineOf } from '../../../main/cliRuntime'
 import type { KoloftSessions } from '../../../main/agentServices'
 import { CODEX_SANDBOX_IS_READ_ONLY } from './codexShim'
 import { letSpeakFor, passOf, TAB_ID_ENV, TAB_PASS_ENV } from '../../../main/tabPass'
@@ -444,6 +448,7 @@ export interface CodexSessionDeps extends StoredSessionDeps {
   builtInStatusLine(): boolean
   browserEndpoint(tabId: string): string
   openShimRoot: string
+  userData: string
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
   docsSkillsFolder(): string | undefined
@@ -471,12 +476,15 @@ interface CodexRun extends StoredRun {
   shim?: OpenShim
   agentTools?: boolean
   serverOptions?: ServerOptions
+  thePersonLetsApprove: string
   startsWhatWaited?: boolean
 }
 
 interface CodexTabFacts {
   kept: KeptServer
   serverOptions: ServerOptions
+  thePersonLetsApprove?: string
+  approverPickedInThisTab?: string
   cwd: string
   workspace: string
   resourceId?: string
@@ -497,18 +505,21 @@ const REFUSED_DURING_A_TURN = /'\/resume' is disabled while a task is in progres
 const SWITCH_ENDS_WITHIN_MS = 15_000
 const ASKS_FIRST = 'is asking you something. Answer it first.'
 
+const A_TAB_TAKEN_BACK_WAITS_FOR_ITS_CONFIG_MS = 5000
 const SCREEN_LOOKS_AFTER_TAKING_BACK = 30
 const SCREEN_LOOK_MS = 2000
 
 interface CodexLaunch {
   picked: { account: string; home: string }
   binary: string
+  version: string
   processEnv: NodeJS.ProcessEnv | undefined
 }
 
 const MODEL_SWITCHED: unique symbol = Symbol('model switched')
 
 const MACHINE_SERVERS_FILE = 'codex-machine-servers.json'
+const APPROVER_SETTLED_FILE = 'codex-threads-with-a-settled-approver.json'
 const looksLikeATabId = (text: string): boolean => /^[\w-]+$/.test(text)
 const LOOKS_LIKE_A_TAB_PASS = /^[0-9a-f]{64}$/
 
@@ -554,23 +565,22 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private serversLeftWithNoTab = new Map<string, Map<string, string>>()
   private machineServersOutliveKoloft = false
   private outputBeforeTheThread = new WeakMap<CodexRun, string | typeof MODEL_SWITCHED>()
-  protected readonly cli = {
-    product: 'Codex CLI',
-    minVersion: MIN_CODEX_VERSION,
-    howToUpdate: 'Run "codex update"',
-    find: () => resolveCodexRuntime(),
-    update: updateCodex
-  }
+  protected readonly cli: AgentCli
 
   private readonly machineServers: PrivateRecordFile<ServersOfAMachine>
+  private readonly approverSettled: PrivateRecordFile<true>
 
   constructor(
     file: string,
     protected deps: CodexSessionDeps
   ) {
     super(file, codexSessionKey, deps)
+    this.cli = codexOwnCopy(deps.userData)
     this.machineServers = new PrivateRecordFile(() =>
       path.join(path.dirname(file), MACHINE_SERVERS_FILE)
+    )
+    this.approverSettled = new PrivateRecordFile(() =>
+      path.join(path.dirname(file), APPROVER_SETTLED_FILE)
     )
   }
 
@@ -637,7 +647,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected untestedNotice(version: string): string {
-    return `Codex ${version} is newer than the version Koloft was tested with (${TESTED_CODEX_LINE}.x). It may misbehave.`
+    return `Codex ${version} is newer than the version Koloft was tested with (${minorLineOf(testedCodexVersion())}.x). It may misbehave.`
   }
 
   private machineDeps(): CodexMachineDeps {
@@ -690,6 +700,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         return
       }
       if (!bound || bound.explicitStop || bound.stopping) return
+      void this.settleApproverOnce(bound, event)
       void this.learnCommandsStillRunning(bound, event.thread.id)
       const itsServerRanBefore = !bound.info || bound.info.nativeSessionId === event.thread.id
       if (itsServerRanBefore) void this.learnTurnsStillRunningUnseen(bound)
@@ -732,6 +743,47 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     }
   }
 
+  // ADR-0065 CODEX§11
+  private async settleApproverOnce(
+    run: CodexRun,
+    { thread, change, approver, approverIsTheirPick, forkedNowFrom }: Omit<ThreadOpened, 'type'>
+  ): Promise<void> {
+    const settled = this.approverSettled.get()
+    if (settled[thread.id]) return
+    const pickedByThePerson = approverIsTheirPick || (!!forkedNowFrom && settled[forkedNowFrom])
+    if (approver === 'auto_review' && !pickedByThePerson) {
+      if (run.thePersonLetsApprove === 'user') {
+        if (!(await this.thePersonApprovesFromNowOn(run, thread.id))) return
+      } else if (change === 'switch') return
+    }
+    settled[thread.id] = true
+    this.approverSettled.save()
+  }
+
+  // ADR-0065
+  private async whoThePersonLetsApproveHere({ home, cwd }: CodexTabFacts): Promise<string> {
+    const { layers } = await within(
+      this.configAt(home, cwd),
+      A_TAB_TAKEN_BACK_WAITS_FOR_ITS_CONFIG_MS,
+      'the Codex config of a tab that ran on'
+    ).catch((): ConfigRead => ({}))
+    return whoThePersonLetsApprove({}, projectSettings(layers, []))
+  }
+
+  // CODEX§11
+  private async thePersonApprovesFromNowOn(run: CodexRun, threadId: string): Promise<boolean> {
+    try {
+      await run.transport.request('thread/settings/update', { threadId, approvalsReviewer: 'user' })
+      return true
+    } catch (error) {
+      if (!run.stopping)
+        this.deps.error(
+          `In this Codex session a model may still approve risky commands. Type /permissions in it and pick “Ask for approval”. ${errorText(error)}`
+        )
+      return false
+    }
+  }
+
   // CODEX§47
   private async learnCommandsStillRunning(run: CodexRun, threadId: string): Promise<void> {
     const listed = await run.transport
@@ -752,6 +804,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         if (!run.observer.foundLoaded(read?.thread)) return
         const joined = await ask('thread/resume', { threadId, excludeTurns: true })
         run.observer.foundLoaded(joined?.thread)
+        const thread = userThread(joined?.thread)
+        if (thread)
+          void this.settleApproverOnce(run, {
+            thread,
+            change: 'switch',
+            approver: nonEmptyString(joined?.approvalsReviewer),
+            approverIsTheirPick: false
+          })
       })
     )
   }
@@ -972,6 +1032,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       undefined,
       () => run
     )
+    observer.approverPickedInThisTab = known.approverPickedInThisTab
+    const thePersonLetsApprove =
+      known.thePersonLetsApprove ?? (await this.whoThePersonLetsApproveHere(known))
     let transport: CodexTransport
     try {
       transport = await this.transportOf(observer, () => run, {
@@ -1001,6 +1064,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       shim: known.shim,
       agentTools: known.agentTools,
       serverOptions: known.serverOptions,
+      thePersonLetsApprove,
       releaseTools: tools.release
     }
     this.runs.set(tabId, run)
@@ -1031,6 +1095,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return {
       kept,
       serverOptions: run.serverOptions,
+      thePersonLetsApprove: run.thePersonLetsApprove,
+      approverPickedInThisTab: run.observer.approverPickedInThisTab,
       cwd: run.cwd,
       workspace: run.workspace,
       resourceId: run.resource?.id,
@@ -1051,8 +1117,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // CODEX§15
-  private envFor(home: string | undefined): NodeJS.ProcessEnv | undefined {
-    return home ? { ...this.processEnv, CODEX_HOME: home } : this.processEnv
+  private envFor(
+    home: string | undefined,
+    processEnv = this.processEnv
+  ): NodeJS.ProcessEnv | undefined {
+    return home ? { ...processEnv, CODEX_HOME: home } : processEnv
   }
 
   // CODEX§27
@@ -1096,12 +1165,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // ADR-0039 CODEX§27
-  private async koloftHookStates(wanted: KoloftHook[]): Promise<ListedHook[]> {
+  private async koloftHookStates(
+    wanted: KoloftHook[],
+    binary: string,
+    env: NodeJS.ProcessEnv | undefined
+  ): Promise<ListedHook[]> {
     const known = wanted.flatMap((w) => this.listedHooks.get(w.command) ?? [])
     if (known.length === wanted.length) return known
     const rpc = new CodexRpc({
-      binary: this.binary!,
-      env: this.processEnv,
+      binary,
+      env,
       cwd: os.homedir(),
       configOverrides: hookOverrides(wanted)
     })
@@ -1306,17 +1379,17 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // CODEX§16
-  private async machineConfigAt(machine: string, cwd: string): Promise<ConfigRead> {
+  private async machineConfigAt(
+    machine: string,
+    cwd: string,
+    version: string
+  ): Promise<ConfigRead> {
     const there = this.machine(machine)
     await there.ready()
     const realCwd = await there
-      .sh(
-        CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
-        [(await this.availability()).version ?? '', cwd],
-        {
-          timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
-        }
-      )
+      .sh(CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ, [version, cwd], {
+        timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
+      })
       .then((r) => r.stdout.toString('utf8').split('\n')[0] || cwd)
       .catch(() => cwd)
     const read = await configReadThrough((ask) => this.withMachineRpc(machine, ask), realCwd)
@@ -1732,7 +1805,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const picked = this.deps.pickHome(opts.resumeSessionId, opts.modelOnAccounts)
     if (!picked) throw new Error(this.deps.noAccountMessage('codex'))
     if (picked.notice) this.deps.error(picked.notice)
-    return { picked, binary: this.binary!, processEnv: this.processEnv }
+    return {
+      picked,
+      binary: this.binary!,
+      version: this.binaryVersion!,
+      processEnv: this.processEnv
+    }
   }
 
   protected launchAccount({ picked }: CodexLaunch): string {
@@ -1741,7 +1819,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   protected async startRun(
     ctx: StartContext,
-    { picked, binary, processEnv }: CodexLaunch
+    { picked, binary, version, processEnv }: CodexLaunch
   ): Promise<CodexRun> {
     const { cwd, resource, freshWorktree, workspace } = ctx
     const home = picked.home
@@ -1771,7 +1849,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const assist = machine ? undefined : this.deps.assistOf(cwd, opts.resumeSessionId)
     const conductor = !machine && (opts.conductor || !!assist)
     const role = opts.role ?? assist?.role
-    if (opts.trustFolder || assist) trust(cwd, this.envFor(home))
+    if (opts.trustFolder || assist) trust(cwd, this.envFor(home, processEnv))
     if (conductor && (opts.trustFolder || assist)) seedAssistMemory(cwd)
     const tabId = opts.tabId ?? this.deps.pty.nextId()
     const endpoint = machine ? '' : this.deps.browserEndpoint(tabId)
@@ -1792,7 +1870,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     // CODEX§16 CODEX§17 CODEX§38
     const [{ realCwd, config, layers }, accountOnAMachine] = machine
       ? await Promise.all([
-          this.machineConfigAt(machine, barePath(cwd)),
+          this.machineConfigAt(machine, barePath(cwd), version),
           this.configAt(home, OUTSIDE_EVERY_PROJECT).then(
             (read) => read.config ?? AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS
           )
@@ -1823,11 +1901,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         )
     const env = openShim
       ? {
-          ...this.envFor(home),
+          ...this.envFor(home, processEnv),
           ZDOTDIR: openShim.zdotDir,
           ...(loginShellIsBash() && { BASH_ENV: bashEnvFileIn(openShim.shimDir) })
         }
-      : this.envFor(home)
+      : this.envFor(home, processEnv)
     const said = openShim && path.join(openShim.shimDir, 'said')
     if (said && opts.ownerWords) seedHandedOverOwnerWords(said, opts.ownerWords)
     if (!machine && standing && this.deps.hookRegDir)
@@ -1879,7 +1957,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       const noPermissionPickedThere = !!machine && !permissions
       const [hookTrust, , trustedThere, loginPath] = machine
         ? await Promise.all([
-            this.koloftHookStates(hooks),
+            this.koloftHookStates(hooks, binary, processEnv),
             this.sweptOnce(machine),
             noPermissionPickedThere && (trustedJustNow || this.machineTrusts(parseRemoteKey(cwd)!)),
             this.machine(machine)
@@ -1894,8 +1972,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       // ADR-0031
       const trusted = machine
         ? new Set(hookTrust.map((h) => h.command))
-        : await this.trustKoloftHooks(processOptions, codexConfigFile(this.envFor(home)), hooks)
-      const version = machine ? ((await this.availability()).version ?? '') : ''
+        : await this.trustKoloftHooks(
+            processOptions,
+            codexConfigFile(this.envFor(home, processEnv)),
+            hooks
+          )
       this.assertStarting()
       const serverConfig = [
         ...processOptions.configOverrides!,
@@ -2020,6 +2101,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         shim: openShim?.shim,
         agentTools: !!agent,
         serverOptions,
+        thePersonLetsApprove: whoThePersonLetsApprove(accountOnAMachine, project),
         startsWhatWaited: sentWords !== undefined,
         releaseTools: openShim?.release ?? ((): void => {})
       }

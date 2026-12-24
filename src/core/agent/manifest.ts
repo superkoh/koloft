@@ -26,11 +26,6 @@ export interface NamedModel {
   label: string
 }
 
-export interface ModelPick {
-  model: string
-  effort: CronEffort
-}
-
 export type OwnSetting = Pick<SettingKey<boolean>, 'default' | 'keptOnReset'>
 
 export interface AgentFlags {
@@ -135,7 +130,6 @@ export interface AgentManifest {
   envNameOfItsSessionIdInCommandsItRuns: string
   namedModels: readonly NamedModel[]
   brandWordStartingItsModelIds: string
-  pickEveryAccountRunsBelowItsCostlierOwnDefault?: ModelPick
   smallJobModels: Readonly<Record<SmallJobKind, ModelAndEffort>>
   ownSettings: Readonly<Record<string, OwnSetting>>
   slotFills: Readonly<Record<string, string>>
