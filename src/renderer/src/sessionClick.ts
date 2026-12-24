@@ -24,8 +24,11 @@ export function offerForceCloseUnlessMainHasBoundIt(row: SessionRow): void {
 }
 
 async function resumeUnlessItStaysOpen(row: SessionRow): Promise<void> {
-  if (await window.api.sessions.staysOpenInATab(row.id)) offerForceCloseUnlessMainHasBoundIt(row)
-  else await resumeSession(row)
+  const st = useStore.getState()
+  st.setResumeLaunch({ id: row.id, title: row.title })
+  if (!(await window.api.sessions.staysOpenInATab(row.id))) return resumeSession(row)
+  if (useStore.getState().resumeLaunch?.id === row.id) st.setResumeLaunch(null)
+  offerForceCloseUnlessMainHasBoundIt(row)
 }
 
 export function visitTab(tabId: string): void {
