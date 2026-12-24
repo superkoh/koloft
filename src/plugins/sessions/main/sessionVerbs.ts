@@ -1975,6 +1975,8 @@ export function sessionVerb(
           launchError = errorText(error)
           return null
         })
+    } catch (error) {
+      launchError = errorText(error)
     } finally {
       if (held) names.launched(held, tabId)
       if (tree) names.launched(tree, tabId)
