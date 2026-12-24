@@ -28,6 +28,8 @@ export const codexOwnCopy = (userData: string): OwnCopy =>
     spec: CODEX,
     minVersion: MIN_CODEX_VERSION,
     howToUpdate: 'Run "codex update"',
+    // CODEX§22
+    argsThatOnlyReadTheSettings: ['features', 'list'],
     // CODEX§7
     testedVersion: testedCodexVersion,
     userData,

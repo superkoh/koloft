@@ -21,6 +21,7 @@ export interface OwnCopyChoice {
   binary: string
   unlessTheirsIs: string
   onlyWithoutTheirs: boolean
+  argsThatOnlyReadTheSettings: string[]
 }
 
 export interface CliSpec {
@@ -102,7 +103,13 @@ export async function resolveCliRuntime(
   const found = await theirs().catch(() => undefined)
   if (found && (ownCopy.onlyWithoutTheirs || found.version === ownCopy.unlessTheirsIs)) return found
   try {
-    return { ...(await versionOf(spec, ownCopy.binary, env)), isKoloftsCopy: true }
+    const own = await versionOf(spec, ownCopy.binary, env)
+    if (found && isNewer(found.version, own.version))
+      await exec(own.binary, ownCopy.argsThatOnlyReadTheSettings, {
+        env,
+        timeout: VERSION_TIMEOUT_MS
+      })
+    return { ...own, isKoloftsCopy: true }
   } catch {
     return found ?? theirs()
   }

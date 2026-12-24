@@ -373,11 +373,16 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   }
 
   // ADR-0064
-  private async availabilityForATab(): Promise<BackendAvailability> {
+  async availabilityForATab(): Promise<BackendAvailability> {
     const { binary, probed } = this
     const programChanged = !!binary && (await programFileAt(binary)) !== (await this.programProbed)
     if (programChanged) this.forgetAvailability()
-    return this.availability({ force: !!probed && !probed.reply.available, forATab: true })
+    const joinsALookThatWasNotForATab = !!this.probing
+    const force = !!probed && !probed.reply.available
+    const reply = await this.availability({ force, forATab: true })
+    return reply.available || !joinsALookThatWasNotForATab
+      ? reply
+      : this.availability({ force: true, forATab: true })
   }
 
   async availability(

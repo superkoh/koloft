@@ -5837,7 +5837,9 @@ as the newer one, 0.173.0 and 0.161.0 as the older ones.
   type `mcp_tool`). 0.180.0's TUI wrote one line itself, `screen_reader_detection_done`.
 - **A value it does not know stops every session**: `mcp_oauth_credentials_store =
   "disabled"` is new after 0.173.0, and there `config/read` and `thread/start` answer
-  "unknown variant `disabled`". Only a person writes it.
+  "unknown variant `disabled`". Only a person writes it. `codex features list` reads the same
+  file and exits 1 on such a value (0.161.0 and 0.173.0, 0.1 s), and 0 on keys it does not
+  know, so Koloft asks its copy that before it runs it in place of a newer one.
 - **`auth.json` with several sign-ins** (`other_sessions`, 0.180.0's
   `chatgpt_account_switching`, off by default): 0.161.0 and 0.173.0 use the active one, and
   when they renew it they write the file without the others; 0.180.0 keeps them.

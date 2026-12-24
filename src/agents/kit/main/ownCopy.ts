@@ -13,7 +13,7 @@ import { within } from '@core/within'
 import { isNewer } from '../../../main/releaseNotes'
 
 export const DOWNLOAD_AGAIN_AFTER_MS = 10 * 60_000
-const DOWNLOAD_GIVES_UP_AFTER_MS = 15 * 60_000
+const DOWNLOAD_GIVES_UP_AFTER_MS = 60 * 60_000
 export const WAITS_FOR_AN_UPDATE_AT_MOST_MS = 5 * 60_000
 export const A_COPY_NOBODY_USED_IS_KEPT_FOR_MS = 7 * 24 * 60 * 60_000
 
@@ -57,6 +57,7 @@ export interface OwnCopyFacts {
   spec: Omit<CliSpec, 'testedLine'>
   minVersion: string
   howToUpdate: string
+  argsThatOnlyReadTheSettings: string[]
   testedVersion(): string
   userData: string
   programOnceComplete(folder: string): string
@@ -108,10 +109,12 @@ const executable = (file: string): boolean => {
   }
 }
 
+const LSOF_FOUND_NOTHING = 1
+
 const usedByAProcess = (folder: string): Promise<boolean> =>
   new Promise((answer) =>
-    execFile('/usr/sbin/lsof', ['-t', '+D', folder], (_error, pids, complaints) =>
-      answer(!!(pids.trim() || complaints.trim()))
+    execFile('/usr/sbin/lsof', ['-t', '+D', folder], (error, pids, complaints) =>
+      answer(error?.code !== LSOF_FOUND_NOTHING || !!(pids.trim() || complaints.trim()))
     )
   )
 
@@ -150,6 +153,7 @@ export class OwnCopy implements AgentCli {
       ownCopy: {
         binary: this.program(version),
         unlessTheirsIs: tested,
+        argsThatOnlyReadTheSettings: this.facts.argsThatOnlyReadTheSettings,
         onlyWithoutTheirs: isNewer(minVersion, version)
       }
     })
@@ -205,8 +209,9 @@ export class OwnCopy implements AgentCli {
   }
 
   updateIsDue(): boolean {
-    if (!this.runsAnotherThanWanted(undefined) || this.downloading) return false
+    if (!this.runsAnotherThanWanted(undefined)) return false
     return (
+      !!this.downloading ||
       this.lastTry?.version !== this.facts.testedVersion() ||
       Date.now() - this.lastTry.at >= DOWNLOAD_AGAIN_AFTER_MS
     )

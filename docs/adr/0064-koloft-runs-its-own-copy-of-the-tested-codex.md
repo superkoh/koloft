@@ -8,7 +8,8 @@ when they are killed half-way, and swap the files a running Codex still uses (CO
 **Decision**: Koloft keeps the tested version in a folder of its own in userData and every
 new local tab runs it, also when the person's own Codex is newer, so what a tab does does
 not depend on what else is on that Mac. The one exception is a Codex of the person's that is
-exactly the tested version: nothing is downloaded then. The person's own install is never
+exactly the tested version: nothing is downloaded then. A newer Codex of theirs also stays in
+use while their settings hold a value the tested version stops at. The person's own install is never
 touched, and `codex` in a terminal stays theirs. The first tab starts on what is there while
 the download runs behind it; only a Codex below the minimum makes a session wait. A tab
 keeps the program it started on. A machine reached over SSH gets the version the tab on the
