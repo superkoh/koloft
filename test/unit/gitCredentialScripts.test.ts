@@ -28,7 +28,7 @@ let asked: GitAuthRequest[]
 const ERASE_RETURNS_WITHOUT_WAITING_MS = 2000
 const A_LOST_WATCH_EVENT_IS_SWEPT_UP_MS = 5000
 const A_LOOP_IS_KILLED_AFTER_MS = 3000
-const A_SLOW_LOOK_AT_THIS_TAKES_FAR_LONGER_THAN_MS = 10_000
+const A_SLOW_LOOK_AT_THIS_TAKES_FAR_LONGER_THAN_MS = 4000
 const BOB = 'github.com/bob'
 const CAROL_ON_GHES = 'ghe.example.com:8443/carol'
 
@@ -560,6 +560,11 @@ cat > "$RUN/${name}-stdin"`
       expect(await seen(['secret', 'set', 'NPM_TOKEN', '-R', 'o/r'])).toMatchObject({
         target: 'o/r'
       })
+      for (const words of [
+        ['repo', 'delete'],
+        ['repo', 'edit', '--visibility', 'private']
+      ])
+        expect(await seen(words), 'gh repo does not read GH_REPO').toEqual(ghAskOf(words))
     })
 
     it('a gh of someone else’s that takes itself off PATH and runs gh again does not make it ask twice', async () => {
@@ -579,8 +584,8 @@ cat > "$RUN/${name}-stdin"`
     })
   })
 
-  it('text as long as GitHub takes in a comment, five times over, does not hold gh up', async () => {
-    const paragraph = 'delete the keys '.repeat(3750)
+  it('a gh api call with text close to the most a command line takes is not held up', async () => {
+    const paragraph = 'delete the keys '.repeat(7500)
     const words = ['api', 'repos/o/r/issues/5/comments']
     for (const field of ['a', 'b', 'c', 'd', 'e']) words.push(`-f${field}=${paragraph}`)
     const r = await run(

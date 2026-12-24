@@ -212,6 +212,31 @@ describe('a session that runs one of the few hard-to-undo gh commands', () => {
       ['Delete 7 issues', 'GitHub id I_1, I_2, I_3, I_4, I_5 and 2 more']
     ])
   })
+
+  it('an id the graphql query uses for something other than deleting is not named as deleted', async () => {
+    const closing = 'closeIssue(input:{issueId:"I_A"}){clientMutationId}'
+    const deleting = (id: string): string => `deleteIssue(input:{issueId:${id}}){clientMutationId}`
+    const k = koloft()
+    for (const query of [
+      `mutation($id:ID!){a:${closing} b:${deleting('$id')}}`,
+      `mutation($id:ID!){b:${deleting('$id')} a:${closing}}`,
+      `mutation{a:${closing} b:${deleting('"I_B"')}}`
+    ])
+      await k.call('gh-ask', ['api', 'graphql', '-F', 'id=I_B', '-f', `query=${query}`])
+    expect(k.dialogs.map((d) => [d.preview.actionSummary, d.preview.target])).toEqual([
+      ['Delete an issue', 'named in a variable of the query'],
+      ['Delete an issue', 'named in a variable of the query'],
+      ['Delete an issue', 'GitHub id I_B']
+    ])
+  })
+
+  it('koloft gh still runs an everyday command whose text starts with a dash and a line break', async () => {
+    const words = ['release', 'create', 'v1', '--notes', '-\nfirst item']
+    const k = koloft()
+    expect((await k.call('gh', words)).exit).toBe(0)
+    expect(k.dialogs).toEqual([])
+    expect(k.ran.map((r) => r.args)).toEqual([words])
+  })
 })
 
 describe('the repository in the dialog when the command names none', () => {
@@ -221,7 +246,7 @@ describe('the repository in the dialog when the command names none', () => {
     'remote.upstream.url': 'https://github.com/acme/parent.git'
   }
   const SET = ['secret', 'set', 'NPM_TOKEN']
-  const DELETE_THIS_REPO = ['repo', 'delete']
+  const DEFAULT_IS_ORIGIN = { ...UPSTREAM_AND_ORIGIN, 'remote.origin.gh-resolved': 'base' }
 
   it.each([
     [
@@ -240,25 +265,13 @@ describe('the repository in the dialog when the command names none', () => {
       'b/two'
     ],
     [
-      'the remote gh repo set-default picked',
-      { ...UPSTREAM_AND_ORIGIN, 'remote.origin.gh-resolved': 'base' },
-      SET,
-      'me/fork'
-    ],
-    [
       'the repository gh repo set-default picked by its name',
       { ...UPSTREAM_AND_ORIGIN, 'remote.origin.gh-resolved': 'else/where' },
-      SET,
+      ['issue', 'delete', '12'],
       'else/where'
     ],
     [
-      'the first remote for gh repo delete, which does not read gh repo set-default',
-      { ...UPSTREAM_AND_ORIGIN, 'remote.origin.gh-resolved': 'base' },
-      DELETE_THIS_REPO,
-      'acme/parent'
-    ],
-    [
-      'the first remote for gh repo delete, which does not read -R',
+      'the folder’s own for gh repo delete, which does not read -R',
       UPSTREAM_AND_ORIGIN,
       ['repo', 'delete', '-R', 'o/r'],
       'acme/parent'
@@ -277,6 +290,33 @@ describe('the repository in the dialog when the command names none', () => {
       expect(k.dialogs[0].preview.target).toContain(repo)
     }
   )
+
+  it.each([
+    [['repo', 'delete']],
+    [['repo', 'delete', '-R', 'o/r']],
+    [['repo', 'edit', '--visibility', 'private']],
+    [['repo', 'deploy-key', 'delete', '77']],
+    [['issue', 'delete', '12']],
+    [['release', 'delete', 'v1.2.0']],
+    [['release', 'delete-asset', 'v1.2.0', 'app.dmg']],
+    [['api', '-X', 'DELETE', 'repos/{owner}/{repo}']],
+    [['api', '-X', 'DELETE', 'repos/:owner/:repo/keys/77']]
+  ])('is the remote gh repo set-default picked for gh %j', async (words) => {
+    const k = koloft({ cwd: clone(words.join('-').replace(/\W+/g, '-'), DEFAULT_IS_ORIGIN) })
+    await k.call('gh-ask', words)
+    expect(k.dialogs[0].preview.target).toBe('me/fork')
+  })
+
+  it.each([
+    [['secret', 'set', 'NPM_TOKEN']],
+    [['secret', 'delete', 'NPM_TOKEN']],
+    [['variable', 'set', 'REGION']],
+    [['variable', 'delete', 'REGION']]
+  ])('is the first remote for gh %j, which does not read gh repo set-default', async (words) => {
+    const k = koloft({ cwd: clone(words.join('-'), DEFAULT_IS_ORIGIN) })
+    await k.call('gh-ask', words)
+    expect(k.dialogs[0].preview.target).toBe('acme/parent')
+  })
 
   it('is the folder’s path when the first remote is not on GitHub and another one is, as it is not certain which gh takes', async () => {
     const mixed = clone('mixed-remotes', {
