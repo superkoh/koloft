@@ -8164,9 +8164,9 @@ D's, as Koloft makes them (section 15).
   (`<CODEX_HOME>/packages/app-server-daemon/releases/<version>/bin/codex app-server --listen
   unix:// … --managed-daemon`), and a second `codex resume <id>` there joined it: the first
   screen drew the second's turn. A separate `codex app-server` on that home, which is how a
-  Koloft tab runs, was refused as above. The server holds the lock, outlives the TUIs, and
-  let go 60 s after both had quit; a free lock therefore says nobody has had the thread open
-  in that home for a minute. That the macOS TUI starts the same server is inferred, not
+  Koloft tab runs, was refused as above. That server holds the lock, outlives the TUIs, and
+  let go 60 s after both had quit, so for that minute the lock reads held with no TUI open;
+  a separate app-server's lock goes when it closes, as above. That the macOS TUI starts the same server is inferred, not
   checked.
 - On another machine Koloft's tabs all use one home with its own `sessions/`
   (`REMOTE_CODEX_HOME`), so there Codex refuses the second itself.
