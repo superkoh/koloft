@@ -1780,4 +1780,7 @@ export type ResumePlan =
       resumeCwd: string
       renamedName: string
     }
-  | { action: 'unavailable'; reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' }
+  | {
+      action: 'unavailable'
+      reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'agent-not-loaded'
+    }
