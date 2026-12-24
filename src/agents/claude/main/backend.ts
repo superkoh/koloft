@@ -59,6 +59,7 @@ import {
   unreadOnMachine,
   type MessagesThatWaitedDeps
 } from './unreadMessages'
+import { NeverReadMessages } from './neverReadMessages'
 import {
   A_FOLDER_BEING_PREPARED,
   A_NAME_WITH_A_RECOVERY_RECORD,
@@ -235,6 +236,7 @@ export interface ClaudeBackendDeps {
   messaged(tabId: string, fromSessionId: string): void
   sentItself(toTabId: string, fromSessionId: string): void
   error(message: string): void
+  tellFromKoloft(tabId: string, text: string): Promise<boolean>
   liveRegistryOn(host: string): Promise<string>
   messages: Omit<MessageSocketDeps, 'tracker'> &
     Pick<ClaudeMessageDeps, 'noteKoloftSent'> &
@@ -433,10 +435,18 @@ export class ClaudeBackend implements SessionBackend {
   private readonly launchedInWorkspace = new Map<string, string>()
   private messages?: SessionMessages
   private readonly waited: MessagesThatWaited
+  private readonly neverRead: NeverReadMessages
 
   private asks: ClaudeAsks
 
   constructor(private d: ClaudeBackendDeps) {
+    this.neverRead = new NeverReadMessages({
+      file: () => path.join(d.userData(), 'claude-sends.json'),
+      openTabOf: (sessionId) => this.aliveTabFor(sessionId),
+      mayOpenAgain: (sessionId) => !!d.store()?.isMember(sessionId),
+      tellFromKoloft: (tabId, text) => d.tellFromKoloft(tabId, text),
+      tellOwner: (text) => d.error(text)
+    })
     this.waited = new MessagesThatWaited({
       sessionIdOf: (tabId) => this.sessionIdOf(tabId),
       wouldHold: (tabId, mode) =>
@@ -460,6 +470,11 @@ export class ClaudeBackend implements SessionBackend {
       koloftReached: (tabId) => d.pty.koloftReached(tabId),
       handedOverAgain: (tabId, message) => d.messages.handedOverAgain(tabId, message),
       mayNotHaveArrived: (tabId, message, why) => d.messages.mayNotHaveArrived(tabId, message, why),
+      neverRead: async (tabId, sessionId, unread) =>
+        this.neverRead.found(
+          (await this.peerNames()(sessionId)) ?? this.titleOf(tabId) ?? 'a session',
+          unread.map((m) => ({ ...m, fromSocket: this.onItsMachine(tabId, m.fromSocket) }))
+        ),
       couldNotLook: (tabId, why) =>
         d.error(
           `Koloft could not look for messages ${this.titleOf(tabId) ?? 'a session'} had not read when it stopped: ${why}`
@@ -761,6 +776,7 @@ export class ClaudeBackend implements SessionBackend {
       tracker.bindSession(tabId, known.transcript ?? '', known.sessionId, cwd)
       this.d.store()?.onSessionBound(known.sessionId)
       this.emit(tabId, { type: 'bound', key: known.sessionId })
+      void this.neverRead.tell(known.sessionId)
     }
     const statusLog = statusLogOf(this.hookRegDir, tabId)
     this.statusLogSizeWhenKoloftLeft.set(statusLog, logBytesWhenKoloftLeft)
@@ -1490,11 +1506,27 @@ export class ClaudeBackend implements SessionBackend {
         return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
       if (obj.event === LEVEL_CHANGED_EVENT) return this.d.tracker.noteLevelChanged(obj.tabId, obj)
     }
+    if (part !== 'itsEvent') this.noteSend(obj.tabId, obj)
     if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
     if (event?.type === 'prompt') this.commandsNotTakenYet.delete(obj.tabId)
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
+  }
+
+  // CC§13
+  private onItsMachine(tabId: string, socket: string): string {
+    return `${this.d.tracker.remoteOf(tabId)?.host ?? ''}:${socket}`
+  }
+
+  private noteSend(
+    tabId: string,
+    report: HookReport & { fromSocket?: string; at?: unknown }
+  ): void {
+    const { event, sessionId, fromSocket, at } = report
+    if (event !== SENT_TO_A_SESSION_EVENT || !sessionId || !fromSocket) return
+    const socket = this.onItsMachine(tabId, fromSocket)
+    this.neverRead.noteSend({ sender: sessionId, fromSocket: socket, at: Number(at) * 1000 })
   }
 
   // CC§13
@@ -1710,6 +1742,7 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (nextId) store?.onSessionBound(nextId)
     if (nextId && obj.source === 'resume') this.waited.handOverIn(obj.tabId, nextId)
+    if (nextId) void this.neverRead.tell(nextId)
     if (nextId)
       this.emit(obj.tabId, {
         type: 'bound',

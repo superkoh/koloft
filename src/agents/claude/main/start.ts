@@ -230,6 +230,7 @@ export const start: StartAgent = (koloft) => {
         messaged: k.messaged,
         sentItself: k.sentItself,
         error: k.stored.error,
+        tellFromKoloft: k.tellFromKoloft,
         messages: {
           writeLineInTurn,
           remoteControlDir: k.machines.controlDir,
