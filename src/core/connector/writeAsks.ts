@@ -1,4 +1,5 @@
-import type { WriteConfirmationPreview } from './types'
+import type { AgentCaller } from '../command'
+import type { ConnectorRunResult, WriteConfirmationPreview } from './types'
 
 export type WriteAskAnsweredAt = 'computer' | 'phone'
 
@@ -21,6 +22,7 @@ export interface WriteAskView extends WriteAsk {
 
 export type WriteAskEnd =
   | { how: 'sent'; at: WriteAskAnsweredAt }
+  | { how: 'left-to-the-session'; at: WriteAskAnsweredAt }
   | { how: 'declined'; at: WriteAskAnsweredAt }
   | { how: 'failed'; at: WriteAskAnsweredAt; error: string }
   | { how: 'timeout' | 'tab-closed' | 'stopped-waiting' }
@@ -31,7 +33,26 @@ export interface WriteAskListener {
   ended(id: string, end: WriteAskEnd): void
 }
 
+export type ExternalWriteDecision = 'approved' | 'declined' | 'timed-out' | 'stopped-waiting'
+
+export type ExternalWriteOutcome =
+  | { decision: 'approved'; result: ConnectorRunResult }
+  | { decision: Exclude<ExternalWriteDecision, 'approved'> }
+
+export interface ExternalWriteRequest {
+  connector: { id: string; name: string }
+  account: { label: string }
+  preview: WriteConfirmationPreview
+  caller: AgentCaller
+  theSessionRunsIt?: true
+}
+
+export type ConfirmExternalWrite = (
+  request: ExternalWriteRequest,
+  execute: () => Promise<ConnectorRunResult>
+) => Promise<ExternalWriteOutcome>
+
 export const WRITE_ALLOW_LABEL = 'Allow'
 export const WRITE_DECLINE_LABEL = 'Decline'
 export const WRITE_DISMISS_LABEL = 'Dismiss'
-export const WRITE_NOTHING_SENT_NOTE = 'Nothing is sent until you allow it.'
+export const WRITE_NOTHING_DONE_NOTE = 'Nothing is done until you allow it.'

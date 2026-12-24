@@ -2490,6 +2490,24 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `gh issue -R acme/app new --help` prints the create help. Their title and body come from
   `-t`/`--title`, `-b`/`--body` and `-F`/`--body-file` (`-` is standard input).
   (2026-11-09, gh 2.89.0, by hand.)
+- **`-R`/`--repo` may even come before the first word**: `gh -R o/r issue delete 1 --help`,
+  `gh --repo=o/r secret set X --help` and `gh --repo o/r repo deploy-key delete 1 --help`
+  each print that command's help, though `gh` itself lists no such flag. `gh secret remove`
+  and `gh variable remove` are other names for `delete` (ALIASES in their `--help`); the
+  other `delete` commands list none. In `gh repo edit`, `-h` is `--homepage`, not help.
+  (2026-12-23, gh 2.102.0, by hand, no request sent.)
+- **Which repository gh acts on in a folder** (read in cli/cli v2.104.0
+  `pkg/cmd/factory/default.go`, `context/context.go`, `context/remote.go` and
+  `pkg/cmdutil/repo_override.go`, 2026-12-23, not run): remotes are tried in the order
+  `upstream`, `github`, `origin`, then the rest. `gh repo delete` and `gh repo edit` with no
+  repository named take the first of them, and read neither `-R` nor `GH_REPO`. The
+  commands that have `-R` take `-R`, then `GH_REPO`, then the remote whose
+  `remote.<name>.gh-resolved` is set (`base` means that remote, `owner/name` means that
+  repository), then, with no terminal, the first remote. So in a fork's clone a plain
+  `gh secret set` changes the parent, not `origin`. `{owner}`, `{repo}`, `:owner` and
+  `:repo` in a `gh api` endpoint are filled in the same way.
+- **`gh api` sends POST once it has a field or `--input` and no `--method`**, else GET
+  (`pkg/cmd/api/api.go`, v2.104.0, read 2026-12-23).
 - **A commit status** (`gh api -X POST repos/o/r/statuses/<sha> -f state=… -f context=…
   -f description=…`) is written by any login with push access and read back with its
   context, state, description and time. A later write with the same context on the same

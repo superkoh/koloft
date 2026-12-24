@@ -2,7 +2,10 @@ import { randomUUID } from 'crypto'
 import type { AgentCaller } from '@core/command'
 import {
   CONNECTOR_WRITE_ASK_WAIT_MS,
+  type ConfirmExternalWrite,
   type ConnectorRunResult,
+  type ExternalWriteOutcome,
+  type ExternalWriteRequest,
   type WriteAsk,
   type WriteAskAnsweredAt,
   type WriteAskEnd,
@@ -13,11 +16,6 @@ import {
 import { errorText } from '@core/errorText'
 import type { OwnerWaits } from '@core/ownerWaits'
 import { verifyCallerStillWaiting } from '../callerLiveness'
-import type {
-  ConfirmExternalWrite,
-  ExternalWriteOutcome,
-  ExternalWriteRequest
-} from './connectorCommandRouter'
 
 export const WRITE_ASK_CALLER_CHECK_MS = 2000
 
@@ -144,7 +142,10 @@ export class WriteAsks {
     if (result.ok) {
       this.entries.delete(id)
       this.d.show(this.views())
-      this.notifyEnded(id, { how: 'sent', at: resolution.at })
+      this.notifyEnded(id, {
+        how: request.theSessionRunsIt ? 'left-to-the-session' : 'sent',
+        at: resolution.at
+      })
       return { decision: 'approved', result }
     }
 

@@ -11,7 +11,7 @@ export const plugin: PluginManifest = {
   mandatory: false,
   needs: ['sessions'],
   kind: 'connector',
-  commands: [{ verb: 'gh' }],
+  commands: [{ verb: 'gh', waitsForOwner: true }],
   hints: ['github'],
   text: [...TEXT, ...SKILL_TEXT],
   channels: Object.values(CHANNELS)

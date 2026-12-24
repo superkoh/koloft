@@ -1,7 +1,7 @@
 import {
   WRITE_ALLOW_LABEL,
   WRITE_DECLINE_LABEL,
-  WRITE_NOTHING_SENT_NOTE,
+  WRITE_NOTHING_DONE_NOTE,
   type WriteAsk,
   type WriteAskAnsweredAt,
   type WriteAskEnd,
@@ -26,6 +26,7 @@ const FENCE_THAT_CANNOT_CLOSE = '`​`​`'
 export const WRITE_SENDING = '⏳ Sending…'
 export const WRITE_SENDING_ON_THE_COMPUTER = '⏳ Sending (allowed on the computer)…'
 export const WRITE_ALLOWED = '✅ Allowed and sent.'
+export const WRITE_ALLOWED_THE_SESSION_RUNS_IT = '✅ Allowed. The session is running it now.'
 export const WRITE_DECLINED = '⏹ Declined. Nothing was sent.'
 export const WRITE_ALLOWED_ON_THE_COMPUTER = '✅ Allowed and sent, on the computer.'
 export const WRITE_DECLINED_ON_THE_COMPUTER = '⏹ Declined, on the computer. Nothing was sent.'
@@ -56,6 +57,8 @@ function footerWhenEnded(end: WriteAskEnd): string {
   switch (end.how) {
     case 'sent':
       return end.at === 'phone' ? WRITE_ALLOWED : WRITE_ALLOWED_ON_THE_COMPUTER
+    case 'left-to-the-session':
+      return WRITE_ALLOWED_THE_SESSION_RUNS_IT
     case 'declined':
       return end.at === 'phone' ? WRITE_DECLINED : WRITE_DECLINED_ON_THE_COMPUTER
     case 'failed': {
@@ -268,7 +271,7 @@ export class WriteCards implements WriteAskListener {
       accent: CONDUCTOR_ACCENT,
       header: butlerAsks(name),
       body: formatWriteAskBody(shown.ask),
-      footer: `-# ${shown.footer ?? WRITE_NOTHING_SENT_NOTE}`,
+      footer: `-# ${shown.footer ?? WRITE_NOTHING_DONE_NOTE}`,
       buttons: shown.footer
         ? []
         : [

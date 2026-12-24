@@ -4,7 +4,8 @@
 manages every workspace) to hand project work to that project's workspace, and decided
 that this rests on the goals and principles in its prompt alone, not on a tool gate: the
 butler may do whatever an ordinary session may.
-**Decision**: no gate. The butler runs with the permission an ordinary session gets from
+**Decision**: no gate of its own (the few GitHub actions every session asks for, it asks for
+too: ADR-0064). The butler runs with the permission an ordinary session gets from
 the owner's "skip permission prompts" setting — with it on, Claude gets
 `--dangerously-skip-permissions` and Codex approvals `never` with the
 `danger-full-access` sandbox; with it off, each asks as usual — at start and at resume.

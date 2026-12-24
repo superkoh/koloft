@@ -5,6 +5,7 @@ import { agentGuide } from '@shared/agentGuide'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
 import type { BackendId } from '@shared/types'
 import { ASSIST_ANSWERS_WITHIN_MS } from './assist'
+import { GH_ROUGH_LOOK_FN } from './ghRoughLook'
 import { GIT_TIMEOUT_MS } from './gitStatus'
 import {
   KOLOFT_IS_RUNNING,
@@ -16,7 +17,7 @@ import {
 import { REMOTE_HOOK_DIR } from './remote/paths'
 import { TAB_PASS_ENV } from './tabPass'
 import { A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS } from '@plugins/sessions/main/dialog'
-import { AGENT_SHIM_WAITS_MS, COULD_NOT_REACH_KOLOFT, SECRET_VERB } from '@core/command'
+import { AGENT_SHIM_WAITS_MS, COULD_NOT_REACH_KOLOFT, GH_VERB, SECRET_VERB } from '@core/command'
 import { CONNECTOR_WRITE_ASK_WAIT_MS } from '@core/connector'
 import type { PluginManifest } from '@core/plugin'
 import { PLUGINS } from '@plugins/list'
@@ -76,7 +77,14 @@ export function verbsWaitingForOwner(plugins: readonly PluginManifest[] = PLUGIN
 function waitsForOwnerBranch(pollMs: number, verbs: readonly string[]): string {
   if (verbs.length === 0) return ''
   const limit = Math.ceil((CONNECTOR_WRITE_ASK_WAIT_MS + CONNECTOR_WAIT_REPLY_GRACE_MS) / pollMs)
-  return `case "$1" in ${verbs.join('|')}) limit=${limit} ;; esac\n`
+  const always = verbs.filter((verb) => verb !== GH_VERB)
+  return [
+    always.length > 0 && `case "$1" in ${always.join('|')}) limit=${limit} ;; esac\n`,
+    verbs.includes(GH_VERB) &&
+      `${GH_ROUGH_LOOK_FN}[ "$1" = ${GH_VERB} ] && ( shift; gh_may_need_a_yes "$@" ) && limit=${limit}\n`
+  ]
+    .filter(Boolean)
+    .join('')
 }
 
 const stopsOnceKoloftLeaves = (
