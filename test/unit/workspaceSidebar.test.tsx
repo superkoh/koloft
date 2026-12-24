@@ -95,6 +95,7 @@ describe('WorkspaceSidebar (C2): a row redraws only when what it shows changes',
         onNewWorktreeSession={() => {}}
         onRestoreSession={() => {}}
         onSessionDefaults={() => {}}
+        onProjectSettings={() => {}}
         onWorkspaceConnectors={() => {}}
       />
     )
@@ -131,6 +132,7 @@ describe('WorkspaceSidebar (C2): every row names its agent', () => {
         onNewWorktreeSession={() => {}}
         onRestoreSession={() => {}}
         onSessionDefaults={() => {}}
+        onProjectSettings={() => {}}
         onWorkspaceConnectors={() => {}}
       />
     )
@@ -153,6 +155,7 @@ function renderSidebar(): HTMLElement {
       onNewWorktreeSession={() => {}}
       onRestoreSession={() => {}}
       onSessionDefaults={() => {}}
+      onProjectSettings={() => {}}
       onWorkspaceConnectors={() => {}}
     />
   ).container

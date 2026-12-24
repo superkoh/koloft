@@ -197,7 +197,8 @@ fi
 koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
 d=$(cd "$2" 2>/dev/null && pwd -P)
 printf '%s\n' "$d"
-until [ -z "$d" ] || [ -f "$d/.codex/config.toml" ]; do d="${d%/*}"; done
+until [ -z "$d" ] || [ -f "$d/.codex/config.toml" ] || { [ "$d" != "$HOME" ] && [ -d "$d/.codex/rules" ]; }; do d="${d%/*}"; done
+printf '%s\n' "$d"
 [ -n "$d" ] || [ -f "$HOME/.codex/config.toml" ] || exit 0
 export PATH="$HOME/.local/bin:$HOME/.koloft/node/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if [ -z "$LC_ALL$LC_CTYPE" ]; then

@@ -87,6 +87,15 @@ describe('sanitizeSettingsPatch (FR-13)', () => {
     expect(sanitizeSettingsPatch(patch)).toEqual({ fontSize: 20 })
   })
 
+  // ADR-0068
+  it('strips the owner’s answers about projects’ own settings, which only the main process writes', () => {
+    const patch = {
+      projectSettingsAnswers: { '/x': { codex: { h: true } } },
+      fontSize: 20
+    } as never
+    expect(sanitizeSettingsPatch(patch)).toEqual({ fontSize: 20 })
+  })
+
   it('strips the Discord block, which only the main process writes', () => {
     const patch = { discord: { bindings: [] }, fontSize: 20 } as never
     expect(sanitizeSettingsPatch(patch)).toEqual({ fontSize: 20 })
@@ -341,6 +350,19 @@ describe('sanitizeLoadedSettings and Koloft’s own default model of each agent 
   it('About ▸ Reset leaves it alone', () => {
     expect(buildResetPatch()).not.toHaveProperty('koloftPicks')
   })
+})
+
+// ADR-0068
+it('sanitizeLoadedSettings keeps the owner’s answers about projects’ own settings, and reads nothing but a plain yes or no in the file as one', () => {
+  const load = (projectSettingsAnswers: unknown): unknown =>
+    sanitizeLoadedSettings({ projectSettingsAnswers } as never).projectSettingsAnswers
+  const answers = { '/x': { codex: { a: true, b: false } } }
+  expect(load(answers)).toEqual(answers)
+  expect(load({ '/x': { codex: { a: 'yes', b: 1, c: false } } })).toEqual({
+    '/x': { codex: { c: false } }
+  })
+  for (const damaged of [undefined, 'yes', [true], { '/x': true }])
+    expect(JSON.stringify(load(damaged))).not.toContain('true')
 })
 
 describe('sanitizeLoadedSettings and where new projects go', () => {

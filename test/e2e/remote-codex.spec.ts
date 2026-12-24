@@ -112,6 +112,13 @@ import { BROWSER } from './helpers/browser'
 import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
 import { ownerWrites } from './helpers/instructions'
 import {
+  aNoIsNotAskedAgainAndTheWorkspaceMenuTakesItBack,
+  aYesStartsItAgainWithTheProjectsSettings,
+  bringsItsOwnCodexSettings,
+  codexTrustsItAlready,
+  type CodexInAProject
+} from './helpers/projectSettings'
+import {
   LAUNCHED_WITH_SUFFIX,
   THE_STANDING_INSTRUCTIONS_CHANGED
 } from '../../src/main/standingInstructions'
@@ -225,6 +232,15 @@ async function aRemoteCodexTabBesideAClaudeOneHere(
     senderTab: (await sender.getAttribute('data-tab-id'))!
   }
 }
+
+const inAProjectOnTheMachine = (page: Page, env: E2EEnv): CodexInAProject => ({
+  page,
+  wsName: REMOTE_WS_NAME,
+  folder: remoteDir(env),
+  servers: () => machineServers(env),
+  screens: () => tuiCalls(env),
+  wire: () => machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+})
 
 function proxyLines(env: E2EEnv): number[] {
   return execFileSync('ps', ['-eo', 'pid=,command='], { encoding: 'utf8' })
@@ -2132,6 +2148,40 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       expect(ofTheResumedTab).toHaveLength(2)
       for (const { argv } of ofTheResumedTab)
         expect(argv.join(' ')).not.toMatch(/sandbox_mode=|approval_policy=/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0068
+  test('E-RC-40: a Codex tab in a project on the machine whose own .codex folder starts a program runs without it, told the project’s AGENTS.md by Koloft, and asks over the tab; koloft session answer cannot answer that; “Use them” starts the same conversation again there with the project’s settings', async ({
+    env
+  }) => {
+    seedSettings(env, { skipPermissions: false, hintsOff: true })
+    installCodexOnFakeRemote(env)
+    bringsItsOwnCodexSettings(remoteDir(env))
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await aYesStartsItAgainWithTheProjectsSettings(inAProjectOnTheMachine(page, env))
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0068
+  test('E-RC-41: after “Start without them” in a project the machine already trusts, the running Codex goes on and the next Codex tab there starts without its settings and asks nothing, and “Project’s settings…” in the workspace’s menu turns them on for the tabs started after it', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    seedSettings(env, { skipPermissions: false, hintsOff: true })
+    installCodexOnFakeRemote(env)
+    bringsItsOwnCodexSettings(remoteDir(env))
+    codexTrustsItAlready(machineHome(env), remoteDir(env))
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await aNoIsNotAskedAgainAndTheWorkspaceMenuTakesItBack(inAProjectOnTheMachine(page, env))
     } finally {
       await quitAndClose(app)
     }
