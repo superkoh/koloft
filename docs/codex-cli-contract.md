@@ -2476,6 +2476,14 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     without flags on both builds. After Enter 0.180.0 with no flags got `workspaceWrite`
     for that read-only home, and `readOnly` with `-s read-only`; `-a never` alone got
     `never` with the sandbox it would have had without it.
+    One flag alone leaves the other value to the app-server's home on 0.180.0: `-s
+    danger-full-access` against a home saying `read-only` and `never` got `dangerFullAccess`
+    / `never`. Esc on the question ended 0.180.0's TUI; on 0.161.0 a message typed after two
+    Escs stayed queued. Neither sent a `thread/start` or wrote a trust table, with `-s
+    workspace-write` or `-s danger-full-access` too.
+  - A trusted repository's own `.codex/config.toml` saying `read-only` and `never` gave the
+    thread both on 0.180.0 with no flags, and `-s danger-full-access` beat it. On 0.161.0 the
+    TUI home's `danger-full-access` beat it with no flags as well.
   - `/new` in that tab started its thread with the same flags. A thread started `read-only`
     and resumed with no flags and no `-c` came back `readOnly` on 0.180.0 and
     `workspaceWrite` on 0.161.0. `/new` after that resume got `workspaceWrite` on 0.180.0,

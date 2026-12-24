@@ -515,6 +515,59 @@ async function codexTabOnKtKey(page: Page): Promise<string> {
   )!.tabId
 }
 
+async function threadOnceTheRealCodexTabIsBound(page: Page, tabId: string): Promise<string> {
+  let thread = ''
+  await expect
+    .poll(
+      async () => {
+        if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
+          await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
+        const session = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.tabId === tabId && s.alive
+        )
+        thread = session?.nativeSessionId ?? ''
+        return thread
+      },
+      { timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS }
+    )
+    .not.toBe('')
+  return thread
+}
+
+interface StandInModel {
+  lab: SshLab
+  log: string
+  commandsOfAThreadByThen: number
+}
+
+function whatEachTurnsCommandsSaid(model: StandInModel): string[][] {
+  return runOnTarget(model.lab, 'kuser', `cat ${model.log} 2>/dev/null; true`)
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as { outputs: unknown[] }).outputs)
+    .filter((outputs) => outputs.length === model.commandsOfAThreadByThen)
+    .map((outputs) => outputs.map((o) => JSON.stringify(o)))
+}
+
+async function sendATurnUntilItsCommandsRan(
+  page: Page,
+  tabId: string,
+  model: StandInModel
+): Promise<string[]> {
+  const turnsRan = (): number => whatEachTurnsCommandsSaid(model).length
+  const before = turnsRan()
+  await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, 'go'])
+  for (let i = 0; i < ENTERS_BEFORE_GIVING_UP && turnsRan() <= before; i++) {
+    await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+    await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
+    await expect
+      .poll(turnsRan, { timeout: 60_000 })
+      .toBeGreaterThan(before)
+      .catch(() => {})
+  }
+  return whatEachTurnsCommandsSaid(model)[before] ?? []
+}
+
 async function ranInCodexTabAndExitedZero(
   page: Page,
   tabId: string,
@@ -2828,29 +2881,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             .poll(address, { timeout: BACKGROUND_CONNECT_MS })
             .toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]{32}$/)
 
-          const whatEachTurnsCommandsSaid = (): string[][] =>
-            runOnTarget(lab, 'kuser', `cat ${turns} 2>/dev/null; true`)
-              .split('\n')
-              .filter(Boolean)
-              .map((line) => (JSON.parse(line) as { outputs: unknown[] }).outputs)
-              .filter((outputs) => outputs.length === eachTurnsCommands.length)
-              .map((outputs) => outputs.map((o) => JSON.stringify(o)))
-          const sendATurnUntilItsCommandsRan = async (before: number): Promise<string[]> => {
-            await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, 'go'])
-            for (
-              let i = 0;
-              i < ENTERS_BEFORE_GIVING_UP && whatEachTurnsCommandsSaid().length <= before;
-              i++
-            ) {
-              await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
-              await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
-              await expect
-                .poll(() => whatEachTurnsCommandsSaid().length, { timeout: 60_000 })
-                .toBeGreaterThan(before)
-                .catch(() => {})
-            }
-            return whatEachTurnsCommandsSaid()[before] ?? []
-          }
+          const model = { lab, log: turns, commandsOfAThreadByThen: eachTurnsCommands.length }
           const [
             opened,
             evaluated,
@@ -2861,7 +2892,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             evaluatedPiped,
             openedMixed,
             evaluatedAfterTheMixedOpen
-          ] = await sendATurnUntilItsCommandsRan(0)
+          ] = await sendATurnUntilItsCommandsRan(page, tabId, model)
           expect(opened).toContain(`.koloft/playwright-output/${tabId}/`)
           expect(evaluated).toContain(title)
           expect(snapshotReadInTheSandbox).toContain('from the lab')
@@ -2906,7 +2937,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
           await expect.poll(threadOfTheTab, { timeout: 60_000 }).not.toBe(firstThread)
           const [openedWithoutTheRule, evaluatedWithoutTheRule] =
-            await sendATurnUntilItsCommandsRan(1)
+            await sendATurnUntilItsCommandsRan(page, tabId, model)
           expect(openedWithoutTheRule).toContain(REFUSED_AN_OPEN_THAT_CANNOT_START_A_BROWSER)
           expect(evaluatedWithoutTheRule).toContain('is not open')
 
@@ -2963,54 +2994,23 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       async ({ app, page, lab }) => {
         await addMachine(page, 'kt-key', 'kuser')
         await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
-        const sessionOf = async (tabId: string) =>
-          (await page.evaluate(() => window.api.sessions.list())).find(
-            (s) => s.tabId === tabId && s.alive
-          )
         const tabOpenedBesides = async (known: string[]): Promise<string> => {
           const others = async (): Promise<string[]> =>
             (await termIds(page)).filter((id) => !known.includes(id))
           await expect.poll(others, { timeout: 30_000 }).toHaveLength(1)
           return (await others())[0]
         }
-        const bound = async (tabId: string): Promise<string> => {
-          await expect
-            .poll(
-              async () => {
-                if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
-                  await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
-                return !!(await sessionOf(tabId))?.nativeSessionId
-              },
-              { timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS }
-            )
-            .toBe(true)
-          return (await sessionOf(tabId))!.nativeSessionId!
-        }
-        const turnsWhoseCommandsRan = (commands: number): string[][] =>
-          runOnTarget(lab, 'kuser', `cat ${turns} 2>/dev/null; true`)
-            .split('\n')
-            .filter(Boolean)
-            .map((line) => (JSON.parse(line) as { outputs: unknown[] }).outputs)
-            .filter((outputs) => outputs.length === commands)
-            .map((outputs) => outputs.map((o) => JSON.stringify(o)))
         const readsButCannotWrite = async (
           tabId: string,
           thread: string,
-          commandsByThen: number
+          commandsOfAThreadByThen: number
         ): Promise<void> => {
-          const before = turnsWhoseCommandsRan(commandsByThen).length
-          const ran = (): number => turnsWhoseCommandsRan(commandsByThen).length
-          await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, 'go'])
-          for (let i = 0; i < ENTERS_BEFORE_GIVING_UP && ran() <= before; i++) {
-            await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
-            await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
-            await expect
-              .poll(ran, { timeout: 60_000 })
-              .toBeGreaterThan(before)
-              .catch(() => {})
-          }
           const [fileRead, fileWritten] = (
-            turnsWhoseCommandsRan(commandsByThen)[before] ?? []
+            await sendATurnUntilItsCommandsRan(page, tabId, {
+              lab,
+              log: turns,
+              commandsOfAThreadByThen
+            })
           ).slice(-2)
           expect(fileRead).toContain('koloft-ssh-lab marker for kuser')
           expect(fileWritten).toContain('Read-only file system')
@@ -3034,7 +3034,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           })
           .toContain('Trust this folder?')
         await page.evaluate((id) => window.api.terminal.write(id, '\r'), first)
-        const thread = await bound(first)
+        const thread = await threadOnceTheRealCodexTabIsBound(page, first)
         await readsButCannotWrite(first, thread, 2)
 
         const row = wsRows(page, 'kt-key')
@@ -3049,12 +3049,12 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         startFakeResponsesOnTarget(lab, read, turns, [write, read, write])
         await row.click()
         const resumed = await tabOpenedBesides([first])
-        expect(await bound(resumed)).toBe(thread)
+        expect(await threadOnceTheRealCodexTabIsBound(page, resumed)).toBe(thread)
         await readsButCannotWrite(resumed, thread, 4)
 
         await newSessionInWith(page, 'kt-key', 'Codex')
         const second = await tabOpenedBesides([first, resumed])
-        const secondThread = await bound(second)
+        const secondThread = await threadOnceTheRealCodexTabIsBound(page, second)
         expect(secondThread).not.toBe(thread)
         await readsButCannotWrite(second, secondThread, 4)
       },

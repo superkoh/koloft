@@ -1792,7 +1792,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // CODEX§11 CODEX§16
-  test('E-RC-04: with skip permission prompts off, a new Codex session in a folder the machine already trusts runs with the sandbox the Mac account’s config.toml sets, not the wider one in the machine’s own, and with ask-first, a trusted folder’s own choice, for the approval setting that account leaves out, though the machine’s own says never ask', async ({
+  test('E-RC-04: with skip permission prompts off, a new Codex session in a folder the machine already trusts runs with the sandbox the Mac account’s config.toml sets, not the wider one in the machine’s own, and with ask-first filled in for the approval setting that account leaves out, though the machine’s own says never ask', async ({
     env
   }) => {
     seedSettings(env, { skipPermissions: false })

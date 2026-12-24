@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   developerInstructions,
+  flagsWithNoPermissionPicked,
   hookOverrides,
   trustedInPlace
 } from '../../src/agents/codex/main/codexLaunchConfig'
@@ -26,6 +27,56 @@ describe('the developer instructions Koloft hands Codex', () => {
       )
     }
   )
+})
+
+// CODEX§11 CODEX§16
+describe('the permission flags of a new Codex tab on a machine when the person picked none', () => {
+  const ASKS_BY_A_TABLE = { granular: { rules: true } }
+
+  it.each([
+    {
+      sets: 'both the sandbox and when to ask',
+      account: { sandbox_mode: 'read-only', approval_policy: 'never' },
+      flags: ['-a', 'never', '-s', 'read-only']
+    },
+    {
+      sets: 'the sandbox alone, so Koloft fills in ask-first',
+      account: { sandbox_mode: 'danger-full-access', approval_policy: null },
+      flags: ['-a', 'on-request', '-s', 'danger-full-access']
+    },
+    {
+      sets: 'when to ask alone, so Koloft fills in writing inside the folder',
+      account: { sandbox_mode: null, approval_policy: 'never' },
+      flags: ['-a', 'never', '-s', 'workspace-write']
+    },
+    {
+      sets: 'the sandbox, and when to ask as a table, which no flag can carry and Koloft leaves to Codex',
+      account: { sandbox_mode: 'read-only', approval_policy: ASKS_BY_A_TABLE },
+      flags: ['-s', 'read-only']
+    },
+    {
+      sets: 'when to ask alone, as a table, so Koloft fills in writing inside the folder',
+      account: { sandbox_mode: null, approval_policy: ASKS_BY_A_TABLE },
+      flags: ['-s', 'workspace-write']
+    }
+  ])(
+    "leave nothing to the machine's own config, in a folder it trusts and in one it does not, once the account sets $sets",
+    ({ account, flags }) => {
+      expect(flagsWithNoPermissionPicked(account, true)).toEqual(flags)
+      expect(flagsWithNoPermissionPicked(account, false)).toEqual(flags)
+    }
+  )
+
+  it('are ask-first and writing inside the folder where the machine trusts it, and none where it does not, when the account sets neither', () => {
+    const account = { sandbox_mode: null, approval_policy: null }
+    expect(flagsWithNoPermissionPicked(account, true)).toEqual([
+      '-a',
+      'on-request',
+      '-s',
+      'workspace-write'
+    ])
+    expect(flagsWithNoPermissionPicked(account, false)).toEqual([])
+  })
 })
 
 // CODEX§27

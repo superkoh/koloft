@@ -171,8 +171,10 @@ export function flagsWithNoPermissionPicked(
   { approval_policy, sandbox_mode }: Record<string, unknown>,
   trustedThere: boolean
 ): string[] {
-  const approval = approval_policy ?? (trustedThere && 'on-request')
-  const sandbox = sandbox_mode ?? (trustedThere && 'workspace-write')
+  const machineDecides = !trustedThere && approval_policy == null && sandbox_mode == null
+  if (machineDecides) return []
+  const approval = approval_policy ?? 'on-request'
+  const sandbox = sandbox_mode ?? 'workspace-write'
   return [
     ...(typeof approval === 'string' ? ['-a', approval] : []),
     ...(typeof sandbox === 'string' ? ['-s', sandbox] : [])
