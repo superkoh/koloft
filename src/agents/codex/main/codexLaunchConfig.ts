@@ -2,7 +2,7 @@ import path from 'path'
 import type { CreateTabOptions } from '@shared/types'
 import type { Permissions } from '../shared/permissions'
 import { BROWSER_TAB_ENV } from '@shared/browserTabEnv'
-import { record } from '@core/unknownValue'
+import { nonEmptyString, record } from '@core/unknownValue'
 import { playwrightMcpEnv } from '../../../main/browserControlEnv'
 
 // CODEX§27 CODEX§30
@@ -200,11 +200,29 @@ export interface ProjectSettings {
 
 const FROM_KOLOFTS_CONFIG_FILE_TO_THE_MACHINE_USERS_CODEX_FOLDER = '../../../.codex'
 
+const SANDBOX_OF_A_BUILT_IN_PROFILE: Record<string, Permissions['sandbox']> = {
+  ':read-only': 'read-only',
+  ':workspace': 'workspace-write',
+  ':danger-full-access': 'danger-full-access'
+}
+
+// CODEX§11
+function withItsProfileAsTheSandbox(raw: unknown): Record<string, unknown> {
+  const config = record(raw)
+  const profile = nonEmptyString(config.default_permissions)
+  if (!profile) return config
+  return { ...config, sandbox_mode: SANDBOX_OF_A_BUILT_IN_PROFILE[profile] ?? profile }
+}
+
 // CODEX§11
 export function projectSettings(configLayers: unknown, trustedJustNow: string[]): ProjectSettings {
   const farthestFirst = (Array.isArray(configLayers) ? configLayers : [])
     .map(record)
-    .map(({ name, config, disabledReason }) => ({ ...record(name), config, disabledReason }))
+    .map(({ name, config, disabledReason }) => ({
+      ...record(name),
+      config: withItsProfileAsTheSandbox(config),
+      disabledReason
+    }))
     .reverse() as Record<string, unknown>[]
   const koloftsFile = farthestFirst.find(({ type }) => type === 'user')?.file
   const machineUsersOwn =
