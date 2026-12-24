@@ -42,8 +42,9 @@ import {
 } from './helpers/workbench'
 import { rowsWithSub } from './helpers/blackbox'
 import { startFakeDiscord, type FakePost, type FakeThread } from './helpers/fakeDiscord'
-import { codexCalls } from './helpers/codex'
+import { codexCalls, everythingTheStandInModelGot } from './helpers/codex'
 import { lastTurnPermissionsIn } from './helpers/codexRollout'
+import { descriptionsOfTheSkillsKoloftWrote } from './helpers/koloftSkills'
 import { showRunHistory } from './helpers/cron'
 import { defaultControlDir } from '../../src/main/remote/ssh'
 import {
@@ -2708,7 +2709,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // CODEX§15 CODEX§16 CODEX§17
-  test("E-SSH-63: a REAL Codex on a machine whose owner has their own ~/.codex/AGENTS.md and a ~/.codex/config.toml with developer_instructions (a stand-in model the owner's config names, a made-up API key, no real account) sends the model the owner's AGENTS.md and the owner's own developer instructions, with Koloft's after the owner's (opt-in, spends nothing)", async ({
+  test("E-SSH-63: a REAL Codex on a machine whose owner has their own ~/.codex/AGENTS.md and a ~/.codex/config.toml with developer_instructions (a stand-in model the owner's config names, a made-up API key, no real account) sends the model the owner's AGENTS.md, the owner's own developer instructions, with Koloft's after the owner's, and the descriptions of both skills Koloft gives the tab, koloft and koloft-docs (opt-in, spends nothing)", async ({
     env
   }) => {
     test.skip(
@@ -2759,17 +2760,10 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           )
           .toBe(true)
         const whatTheModelGot = (): string[] =>
-          runOnTarget(lab, 'kuser', `cat ${turns}.messages.jsonl 2>/dev/null || true`)
-            .split('\n')
-            .filter(Boolean)
-            .map((line) => {
-              const r = JSON.parse(line) as {
-                instructions: string
-                messages: { role: string; text: string }[]
-              }
-              return [r.instructions, ...r.messages.map((m) => m.text)].join('\n')
-            })
-            .filter((all) => all.includes(prompt))
+          everythingTheStandInModelGot(
+            runOnTarget(lab, 'kuser', `cat ${turns}.messages.jsonl 2>/dev/null || true`),
+            prompt
+          )
         await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, prompt])
         for (let i = 0; i < ENTERS_BEFORE_GIVING_UP && !whatTheModelGot().length; i++) {
           await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
@@ -2789,6 +2783,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect(got).toContain(ownersInstructions)
         expect(got).toContain(kolofts)
         expect(got.indexOf(ownersInstructions)).toBeLessThan(got.indexOf(kolofts))
+        for (const description of descriptionsOfTheSkillsKoloftWrote(env.userData))
+          expect(got).toContain(description)
       },
       (lab) => {
         startFakeResponsesOnTarget(lab, '', turns)

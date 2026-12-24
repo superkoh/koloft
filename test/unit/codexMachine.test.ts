@@ -1098,7 +1098,10 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   const rejoinedThen = (...frames: Frame[]): unknown[] => [
     expect.objectContaining({ method: 'initialize' }),
     { method: 'initialized' },
-    expect.objectContaining({ method: 'thread/resume', params: { threadId: 'thread-1' } }),
+    expect.objectContaining({
+      method: 'thread/resume',
+      params: expect.objectContaining({ threadId: 'thread-1' })
+    }),
     ...frames,
     TYPED_AFTER_THE_NEW_LINE
   ]
@@ -1144,6 +1147,20 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     drop.answerResumeThenType({ error: { code: -32603, message: 'internal error' } })
     await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(4))
     expect(drop.afterTheDrop()).toEqual(rejoinedThen())
+  }, 15_000)
+
+  // CODEX§16 CODEX§17 CODEX§20
+  it("asks, when it resumes the person's chat by itself after the line dropped, for the skills' descriptions and the model's question tool, as a new app-server gives the chat only the features that request carries", async () => {
+    const drop = await typeWhileTheLineDies([], [])
+    expect(drop.afterTheDrop().at(-1)).toMatchObject({
+      method: 'thread/resume',
+      params: {
+        threadId: 'thread-1',
+        config: {
+          features: { omit_skill_descriptions: false, default_mode_request_user_input: true }
+        }
+      }
+    })
   }, 15_000)
 
   interface ListeningServer {
