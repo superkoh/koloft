@@ -1331,7 +1331,9 @@ describe('koloft session send', () => {
   const RUN_THE_TESTS = 'Run the tests'
   const busyReceiver = (): SessionInfo => session('docs', 'claude', { status: 'working' })
   const withABusyReceiver = (receiver = busyReceiver()): ReturnType<typeof harness> =>
-    harness([senderOfTwo, senderOfOne, receiver])
+    harness([senderOfTwo, senderOfOne, receiver], {}, [], {
+      sidebar: sidebar([[WS, [row('docs-session', { running: true })]]])
+    })
 
   it.each([
     {
@@ -1353,6 +1355,18 @@ describe('koloft session send', () => {
       how: 'handed over again after a reopening',
       reaches: async (h: ReturnType<typeof harness>) =>
         h.handedOverAgain('docs', sessionSays(senderOfTwo, RUN_THE_TESTS))
+    },
+    {
+      how: 'that is a reply ending in blank lines',
+      reaches: async (h: ReturnType<typeof harness>) => {
+        h.startedSessions.started('me', 'docs-session')
+        h.messaged('me', 'docs-session')
+        expect(h.turnEnded('me', `${RUN_THE_TESTS} \n\n`)).toBe(true)
+        await vi.waitFor(() => expect(h.waitsOnAnother('me-session')).toBe(true))
+        expect(h.lines).toEqual([
+          { tabId: 'docs', line: expect.stringContaining(`${RUN_THE_TESTS} \\n\\n`) as string }
+        ])
+      }
     }
   ])(
     'a message $how keeps its sender waiting only until the turn that took it ended, also when that end is reported after the receiver’s next turn began, which goes on',
@@ -1372,7 +1386,18 @@ describe('koloft session send', () => {
   )
 
   const TWO_SENDERS = ['me-session', 'other-session']
-  it.each([
+  interface MessagesTaken {
+    what: string
+    sent: [SessionInfo, string][]
+    handedOverAgain?: 'after a sleep' | 'in a new tab'
+    takenInOnePrompt?: true
+    waitingAfterEachTurn: string[][]
+  }
+  const THE_SAME_WORDS_TWICE: [SessionInfo, string][] = [
+    [senderOfTwo, RUN_THE_TESTS],
+    [senderOfTwo, RUN_THE_TESTS]
+  ]
+  it.each<MessagesTaken>([
     {
       what: 'two messages and another sender’s',
       sent: [
@@ -1380,15 +1405,24 @@ describe('koloft session send', () => {
         [senderOfTwo, 'Check the links'],
         [senderOfOne, 'Fix the title']
       ],
-      waitingAfterEachIsTaken: [TWO_SENDERS, ['other-session'], []]
+      waitingAfterEachTurn: [TWO_SENDERS, ['other-session'], []]
     },
     {
       what: 'the same words twice',
-      sent: [
-        [senderOfTwo, RUN_THE_TESTS],
-        [senderOfTwo, RUN_THE_TESTS]
-      ],
-      waitingAfterEachIsTaken: [['me-session'], []]
+      sent: THE_SAME_WORDS_TWICE,
+      waitingAfterEachTurn: [['me-session'], []]
+    },
+    {
+      what: 'the same twice, handed again after sleep',
+      sent: THE_SAME_WORDS_TWICE,
+      handedOverAgain: 'after a sleep',
+      waitingAfterEachTurn: [['me-session'], []]
+    },
+    {
+      what: 'the same twice, handed again in new tab',
+      sent: THE_SAME_WORDS_TWICE,
+      handedOverAgain: 'in a new tab',
+      waitingAfterEachTurn: [['me-session'], []]
     },
     {
       what: 'a long one, then only its beginning',
@@ -1396,24 +1430,50 @@ describe('koloft session send', () => {
         [senderOfTwo, `${RUN_THE_TESTS} and fix what fails`],
         [senderOfTwo, RUN_THE_TESTS]
       ],
-      waitingAfterEachIsTaken: [['me-session'], []]
+      waitingAfterEachTurn: [['me-session'], []]
+    },
+    {
+      what: 'two senders’ in one prompt',
+      sent: [
+        [senderOfTwo, RUN_THE_TESTS],
+        [senderOfOne, 'Fix the title']
+      ],
+      takenInOnePrompt: true,
+      waitingAfterEachTurn: [[]]
+    },
+    {
+      what: 'one sender’s two in one prompt',
+      sent: [
+        [senderOfTwo, RUN_THE_TESTS],
+        [senderOfTwo, 'Check the links']
+      ],
+      takenInOnePrompt: true,
+      waitingAfterEachTurn: [[]]
     }
-  ] satisfies {
-    what: string
-    sent: [SessionInfo, string][]
-    waitingAfterEachIsTaken: string[][]
-  }[])(
+  ])(
     'turns reported ended after the next began free a sender only once they took every message it sent, and never another sender whose message is not taken yet: $what',
-    async ({ sent, waitingAfterEachIsTaken }) => {
-      const h = withABusyReceiver()
+    async ({ sent, handedOverAgain, takenInOnePrompt, waitingAfterEachTurn }) => {
+      const receiver = busyReceiver()
+      const h = withABusyReceiver(receiver)
       for (const [by, words] of sent)
         expect((await h.verb(['send', 'docs', words], from(by.tabId))).exit).toBe(0)
+      const messages = sent.map(([by, words]) => sessionSays(by, words))
+      if (handedOverAgain === 'after a sleep') h.stopWaiting('docs')
+      if (handedOverAgain === 'in a new tab') {
+        receiver.tabId = 'docs-restarted'
+        h.moveTab('docs', receiver.tabId)
+      }
+      if (handedOverAgain) for (const m of messages) h.handedOverAgain(receiver.tabId, m)
+      expect(TWO_SENDERS.filter(h.waitsOnOneItDidNotStart)).toEqual([
+        ...new Set(sent.map(([by]) => by.sessionId))
+      ])
 
-      const waitingOnceItsTurnTook = ([by, words]: [SessionInfo, string]): string[] => {
-        h.turnEnded('docs', 'Done.', sessionSays(by, words), { endedAfterTheNextBegan: true })
+      const prompts = takenInOnePrompt ? [messages.join('\n')] : messages
+      const waitingOnceItsTurnTook = (prompt: string): string[] => {
+        h.turnEnded(receiver.tabId, 'Done.', prompt, { endedAfterTheNextBegan: true })
         return TWO_SENDERS.filter(h.waitsOnOneItDidNotStart)
       }
-      expect(sent.map(waitingOnceItsTurnTook)).toEqual(waitingAfterEachIsTaken)
+      expect(prompts.map(waitingOnceItsTurnTook)).toEqual(waitingAfterEachTurn)
     }
   )
 
@@ -1427,6 +1487,29 @@ describe('koloft session send', () => {
     expect(h.waitsOnOneItDidNotStart('me-session')).toBe(true)
     h.turnEnded('docs', 'Links work.', 'check the links')
     expect(h.waitsOnOneItDidNotStart('me-session')).toBe(false)
+  })
+
+  it('a helper restarted in a new tab, where the owner presses a key before Koloft hands it its starter’s message again, still has its answer to that message handed to its starter', async () => {
+    const helper = session('new-tab', 'claude', { title: 'Check docs', status: 'working' })
+    const h = harness([senderOfTwo, helper], {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { backendId: 'codex', running: true })]]])
+    })
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    h.startedSessions.bound('new-tab', helper.sessionId)
+    expect((await h.verb(['send', 'new-tab', RUN_THE_TESTS], from('me'))).exit).toBe(0)
+
+    helper.tabId = 'helper-restarted'
+    h.moveTab('new-tab', helper.tabId)
+    h.ownerTookOver(helper.tabId)
+    expect(h.turnIsItsStarters(helper.tabId)).toBe(false)
+    const message = sessionSays(senderOfTwo, RUN_THE_TESTS)
+    h.handedOverAgain(helper.tabId, message)
+    expect(h.turnEnded(helper.tabId, 'All green.', message)).toBe(true)
+    await vi.waitFor(() =>
+      expect(h.queued.map((q) => [q.tabId, q.text])).toEqual([
+        ['me', sessionSays(helper, 'All green.')]
+      ])
+    )
   })
 
   it('a session it started that still works, on its first task or on a message it sent it later, is waited on but not as one it did not start, while a session it did not start and wrote to is both', async () => {

@@ -1107,6 +1107,7 @@ const MESSAGE_SHOWN_BACK_TO_ITS_SENDER_CHARS = 300
 interface NotAnswered {
   from: string
   text?: string
+  cameFromItsOldTab?: boolean
 }
 
 type OwnerWordsHolder = Pick<SessionInfo, 'sessionId' | 'backendId'> & { tabId?: string }
@@ -1206,7 +1207,7 @@ export function sessionVerb(
   }
   const noteMessagedBy = (tab: string, from: string, text?: string): void => {
     const notAnswered = messagedBy.get(tab) ?? []
-    messagedBy.set(tab, [...notAnswered, { from, text }])
+    messagedBy.set(tab, [...notAnswered, { from, text: text?.trim() }])
     if (openStarterOf(tab)?.sessionId === from) starterTurns.starterSpoke(tab)
   }
   const tookAMessage = (tab: string, from: string): void => {
@@ -1478,10 +1479,16 @@ export function sessionVerb(
 
   const answeredItsMessages = (tabId: string, turn: Turn): void => {
     const notAnswered = messagedBy.get(tabId) ?? []
-    for (const { text: said } of turn.said) {
-      const taken = notAnswered.filter(({ text }) => text !== undefined && said.includes(text))
-      const [longest] = taken.sort((a, b) => (b.text ?? '').length - (a.text ?? '').length)
-      if (longest) notAnswered.splice(notAnswered.indexOf(longest), 1)
+    const said = turn.said.map((line) => line.text)
+    const longestFirst = [...notAnswered].sort(
+      (a, b) => (b.text?.length ?? 0) - (a.text?.length ?? 0)
+    )
+    for (const message of longestFirst) {
+      const { text } = message
+      const line = text ? said.findIndex((words) => words.includes(text)) : -1
+      if (!text || line < 0) continue
+      said[line] = said[line].replace(text, () => '')
+      notAnswered.splice(notAnswered.indexOf(message), 1)
     }
   }
 
@@ -1590,10 +1597,13 @@ export function sessionVerb(
     if (message.startsWith(BUTLER_SAYS_OPENING))
       return repliesOwed.oweSession(tabId, { owner: d.overseer.peerName(), asked: message })
     const sender = senderOf(message)
-    const alreadyNoted = messagedBy
-      .get(tabId)
-      ?.some(({ from, text }) => from === sender?.sessionId && text === message)
-    if (sender && !alreadyNoted) noteMessagedBy(tabId, sender.sessionId, message)
+    if (!sender) return
+    const notAnswered = messagedBy.get(tabId) ?? []
+    const noted = notAnswered.findIndex(
+      (m) => m.cameFromItsOldTab && m.from === sender.sessionId && m.text === message.trim()
+    )
+    if (noted >= 0) notAnswered.splice(noted, 1)
+    noteMessagedBy(tabId, sender.sessionId, message)
   }
 
   const mayNotHaveArrived = (tabId: string, message: string, why: string): void => {
@@ -1895,7 +1905,10 @@ export function sessionVerb(
     const senders = messagedBy.get(oldTabId)
     if (senders) {
       messagedBy.delete(oldTabId)
-      messagedBy.set(newTabId, senders)
+      messagedBy.set(
+        newTabId,
+        senders.map((m) => ({ ...m, cameFromItsOldTab: true }))
+      )
     }
   }
 
