@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
-import { spawn } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -20,6 +20,7 @@ import type { MachineRun } from '../../src/main/gitMachineAccounts'
 import {
   ASK_PLATFORMS,
   FORGET_SECRETS,
+  MACHINE_PREFLIGHT,
   machineHelperScript,
   machinePaths,
   type MachinePaths
@@ -29,11 +30,14 @@ import type { RunResult } from '../../src/main/remote/ssh'
 import { rereadSettingsOnNextLoad, saveSettings } from '../../src/main/settings'
 import { BackgroundFile } from '../../src/main/backgroundFile'
 import { startFakeForge, type FakeForge } from '../e2e/helpers/fakeForge'
+import { startFakeGithub, type FakeGithub, type FakeRepoAccess } from '../e2e/helpers/fakeGithub'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
-import type { GitAccount, GitLoginProgress } from '../../src/shared/types'
+import { formatRemoteKey } from '../../src/shared/remoteKey'
+import type { GitAccount, GitLoginProgress, WorkspaceGitAccount } from '../../src/shared/types'
 
 const MACHINE = 'devbox'
 const A_CHECK_IS_DONE_WITHIN_MS = 10_000
+const AN_ANSWER_HANDED_OVER_IS_TAKEN_IN_WITHIN_MS = 100
 const SSH_REFUSED = 'ssh: connect to host devbox port 22: Connection refused'
 
 const carol: GitAccount = {
@@ -64,10 +68,28 @@ const FAKE_GCM = path.join(__dirname, '..', 'e2e', 'fixtures', 'fake-gcm.js')
 let machineHome: string
 let machine: 'up' | 'down' | 'silent'
 let linkBreaksDuringACheck: Promise<void> | undefined
+let pushQuestions: PushQuestions | undefined
 let beforeForgetting: (() => Promise<void>) | undefined
+let machineHasNoTimeoutCommand: boolean
+let githubRepo: { owner: string; name: string } | null
 
 function tokenFile(): string {
   return path.join(machineHome, REMOTE_GIT_DIR, 'secrets', fileNameOf(carol.id))
+}
+
+interface PushQuestions {
+  urlPrefix: string
+  answered: number
+  handedOver: number
+  heldBack?: Promise<void>
+}
+
+async function handOverAnswerTo(question: string): Promise<void> {
+  const q = pushQuestions
+  if (!q || !question.includes(q.urlPrefix)) return
+  q.answered++
+  await q.heldBack
+  q.handedOver++
 }
 
 const runOnMachine: MachineRun = async (_m, script, args = [], opts = {}) => {
@@ -86,7 +108,12 @@ const runOnMachine: MachineRun = async (_m, script, args = [], opts = {}) => {
     const said = { stdout: '', stderr: '' }
     child.stdout.on('data', (d) => (said.stdout += d))
     child.stderr.on('data', (d) => (said.stderr += d))
-    child.on('close', (code) => done({ code, ...said }))
+    child.on('close', async (code) => {
+      if (script === ASK_PLATFORMS) await handOverAnswerTo(args.join(' '))
+      if (script === MACHINE_PREFLIGHT && machineHasNoTimeoutCommand)
+        said.stdout = said.stdout.replace(/^timeout\n/m, '')
+      done({ code, ...said })
+    })
     child.stdin.end(opts.input ?? '')
   })
 }
@@ -101,7 +128,7 @@ function service(progress: (p: GitLoginProgress) => void = () => {}): GitAccount
     gcmBin: undefined,
     gcmNamespacePrefix: 'koloft-test',
     baseEnv: async () => ({}),
-    repoOf: async () => null,
+    repoOf: async () => githubRepo,
     openInBrowser: () => {},
     progress,
     accountsChanged: () => {},
@@ -123,7 +150,10 @@ beforeEach(async () => {
   })
   machine = 'up'
   linkBreaksDuringACheck = undefined
+  pushQuestions = undefined
   beforeForgetting = undefined
+  machineHasNoTimeoutCommand = false
+  githubRepo = null
 })
 
 const listedOnMachine = (): string[] => listGitAccounts(MACHINE).map((a) => a.login)
@@ -152,6 +182,20 @@ function eachCaseHasAnEmptyKeychain(): void {
       else process.env[k] = v
     }
   })
+}
+
+const onDevbox = (): MachinePaths => machinePaths(machineHome, fileNameOf)
+
+function putHelperOnTheMachine(a: GitAccount): void {
+  const helper = onDevbox().helper(a)
+  fs.mkdirSync(path.dirname(helper), { recursive: true })
+  fs.writeFileSync(helper, machineHelperScript(a, onDevbox()))
+}
+
+async function keepTokens(a: GitAccount, here: string, there: string): Promise<void> {
+  putHelperOnTheMachine(a)
+  fs.writeFileSync(onDevbox().secret(a), there)
+  await gitTokenWrite(a.host, a.login, here)
 }
 
 describe('removing a git account kept on a machine', () => {
@@ -258,20 +302,6 @@ describe('checking the same account kept on this Mac and on a machine', () => {
   function onTheForge(login: string): GitAccount {
     const { host } = new URL(forge.url)
     return { ...carol, id: `${host}/${login}`, platform: 'gitea', url: forge.url, host, login }
-  }
-
-  const onDevbox = (): MachinePaths => machinePaths(machineHome, fileNameOf)
-
-  function putHelperOnTheMachine(a: GitAccount): void {
-    const helper = onDevbox().helper(a)
-    fs.mkdirSync(path.dirname(helper), { recursive: true })
-    fs.writeFileSync(helper, machineHelperScript(a, onDevbox()))
-  }
-
-  async function keepTokens(a: GitAccount, here: string, there: string): Promise<void> {
-    putHelperOnTheMachine(a)
-    fs.writeFileSync(onDevbox().secret(a), there)
-    await gitTokenWrite(a.host, a.login, here)
   }
 
   const shownBy = (s: GitAccountService): string[] =>
@@ -446,4 +476,176 @@ describe('checking the same account kept on this Mac and on a machine', () => {
     },
     FOUR_CHECKS_MS
   )
+})
+
+describe('a repository of an organization on GitHub Enterprise, and the accounts kept for it', () => {
+  const REPO = 'acme/widget'
+  let github: FakeGithub
+  let questions: PushQuestions
+
+  eachCaseHasAnEmptyKeychain()
+  beforeEach(async () => {
+    github = await startFakeGithub()
+    githubRepo = { owner: 'acme', name: 'widget' }
+    questions = { urlPrefix: `${github.url}/api/v3/repos/`, answered: 0, handedOver: 0 }
+    pushQuestions = questions
+    const realFetch = globalThis.fetch
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const answer = await realFetch(url, init)
+      await answer.clone().text()
+      await handOverAnswerTo(String(url))
+      return answer
+    })
+  })
+  afterEach(async () => {
+    vi.mocked(globalThis.fetch).mockRestore()
+    await github.close()
+  })
+
+  const tokenOf = (login: string): string => `token-of-${login}`
+
+  async function keptEverywhere(...logins: string[]): Promise<GitAccount[]> {
+    const { host } = new URL(github.url)
+    const accounts = logins.map((login): GitAccount => ({
+      ...carol,
+      id: `${host}/${login}`,
+      platform: 'ghes',
+      url: github.url,
+      host,
+      login,
+      default: false
+    }))
+    for (const a of accounts) {
+      github.addUser(tokenOf(a.login), { login: a.login })
+      await keepTokens(a, tokenOf(a.login), tokenOf(a.login))
+    }
+    saveSettings({
+      gitAccounts: accounts,
+      gitMachines: { [MACHINE]: { accounts, picks: [], dismissed: [] } }
+    })
+    return accounts
+  }
+
+  function workspaceOn(where: string | undefined): string {
+    const dir = path.join(
+      where ? machineHome : fs.realpathSync(tempFolderGoneAfterTheTest('koloft-widget-')),
+      'widget'
+    )
+    execFileSync('git', ['init', '-q', dir])
+    execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', `${github.url}/${REPO}.git`])
+    return where ? formatRemoteKey(where, dir) : dir
+  }
+
+  type Warning = Pick<WorkspaceGitAccount, 'pushBlockedByOrg' | 'pushNeedsSso'>
+  const BLOCKED_APP: Warning = { pushBlockedByOrg: 'acme' }
+  const WANTS_SSO: Warning = { pushBlockedByOrg: 'acme', pushNeedsSso: true }
+
+  function erinShows(s: GitAccountService, ws: string, warning: Warning): void {
+    const { login, pushBlockedByOrg, pushNeedsSso } = s.workspaceAccount(ws) ?? {}
+    expect({ login, pushBlockedByOrg, pushNeedsSso }).toEqual({ login: 'erin', ...warning })
+  }
+
+  async function answersTakenIn(count: number): Promise<void> {
+    await expect
+      .poll(() => questions.handedOver, { timeout: A_CHECK_IS_DONE_WITHIN_MS })
+      .toBe(count)
+    await new Promise((r) => setTimeout(r, AN_ANSWER_HANDED_OVER_IS_TAKEN_IN_WITHIN_MS))
+    expect(questions.answered).toBe(count)
+  }
+
+  const HERE_AND_THERE: [string, string | undefined][] = [
+    ['this Mac', undefined],
+    ['a machine', MACHINE]
+  ]
+
+  it.each(HERE_AND_THERE)(
+    'on %s, an account picked for it is shown blocked by the organization, for its app or for want of a single sign-on, until it is picked again and can push',
+    async (_name, where) => {
+      const [erin] = await keptEverywhere('erin')
+      const ws = workspaceOn(where)
+      const s = service()
+      const pickedShows = async (access: FakeRepoAccess, warning: Warning): Promise<void> => {
+        github.setAccess(tokenOf('erin'), REPO, access)
+        const before = questions.handedOver
+        await s.pick(ws, erin.id)
+        await answersTakenIn(before + 1)
+        erinShows(s, ws, warning)
+      }
+
+      await pickedShows('org-blocked', BLOCKED_APP)
+      await pickedShows('org-wants-sso', WANTS_SSO)
+      await pickedShows('push', {})
+    },
+    3 * A_CHECK_IS_DONE_WITHIN_MS
+  )
+
+  it.each(HERE_AND_THERE)(
+    'on %s, signing in again to an account shown blocked asks the organization about the new token: the warning is back while it still blocks that one and gone once it lets one in, with no new pick, and the account of the same name kept elsewhere keeps its own warning',
+    async (_name, where) => {
+      const [erin] = await keptEverywhere('erin')
+      github.setAccess(tokenOf('erin'), REPO, 'org-blocked')
+      const ws = workspaceOn(where)
+      const elsewhere = workspaceOn(where ? undefined : MACHINE)
+      const s = service()
+      for (const w of [ws, elsewhere]) await s.pick(w, erin.id)
+      await answersTakenIn(2)
+      for (const w of [ws, elsewhere]) erinShows(s, w, BLOCKED_APP)
+      const signedInAgainShows = async (
+        token: string,
+        access: FakeRepoAccess,
+        warning: Warning
+      ): Promise<void> => {
+        github.addUser(token, { login: 'erin' })
+        github.setAccess(token, REPO, access)
+        const before = questions.handedOver
+        expect(
+          await s.addToken({ platform: 'ghes', url: github.url, token, machine: where })
+        ).toEqual({ ok: true, login: 'erin' })
+        await answersTakenIn(before + 1)
+        erinShows(s, ws, warning)
+        erinShows(s, elsewhere, BLOCKED_APP)
+      }
+
+      await signedInAgainShows('second-token', 'org-wants-sso', WANTS_SSO)
+      await signedInAgainShows('third-token', 'push', {})
+    },
+    4 * A_CHECK_IS_DONE_WITHIN_MS
+  )
+
+  it.each(HERE_AND_THERE)(
+    'on %s, signing in again before the organization answered about the old token asks about the new one, and the late answer about the old token changes nothing',
+    async (_name, where) => {
+      const [erin] = await keptEverywhere('erin')
+      github.setAccess(tokenOf('erin'), REPO, 'org-blocked')
+      github.addUser('new-token', { login: 'erin' })
+      github.setAccess('new-token', REPO, 'org-wants-sso')
+      const ws = workspaceOn(where)
+      const s = service()
+      let letTheAnswerThrough = (): void => {}
+      questions.heldBack = new Promise<void>((r) => (letTheAnswerThrough = r))
+      await s.pick(ws, erin.id)
+      await expect.poll(() => questions.answered, { timeout: A_CHECK_IS_DONE_WITHIN_MS }).toBe(1)
+      questions.heldBack = undefined
+
+      expect(
+        await s.addToken({ platform: 'ghes', url: github.url, token: 'new-token', machine: where })
+      ).toEqual({ ok: true, login: 'erin' })
+      await expect.poll(() => questions.handedOver, { timeout: A_CHECK_IS_DONE_WITHIN_MS }).toBe(1)
+      letTheAnswerThrough()
+      await answersTakenIn(2)
+      erinShows(s, ws, WANTS_SSO)
+    },
+    3 * A_CHECK_IS_DONE_WITHIN_MS
+  )
+
+  it('on a machine, even one with no timeout command, the one account there that can push is suggested', async () => {
+    machineHasNoTimeoutCommand = true
+    await keptEverywhere('erin', 'frank')
+    github.setAccess(tokenOf('erin'), REPO, 'org-blocked')
+    github.setAccess(tokenOf('frank'), REPO, 'push')
+    expect(await service().suggest(workspaceOn(MACHINE), true)).toMatchObject({
+      kind: 'only-one-can-push',
+      login: 'frank'
+    })
+  })
 })

@@ -1,10 +1,12 @@
 import type { GitAuthor, GitPlatform } from '@shared/types'
-import { githubNoreply } from '@shared/gitAccountOps'
+import { githubNoreply, isGhPlatform } from '@shared/gitAccountOps'
 import type { AccountHealth } from './gitAccountChecks'
 import {
   API_TIMEOUT_MS,
   GITHUB_API_URL,
   pushAccess,
+  pushAccessSaid,
+  repoRoute,
   unreachable,
   whoami,
   type PushAccess
@@ -216,67 +218,76 @@ export function missingScopeOn(platform: GitPlatform, scopes: string[] | null): 
   return SCOPES_NEEDED[platform]?.find((s) => !(scopes ?? []).includes(s))
 }
 
-function access(status: number, allowed: () => boolean): PushAccess {
-  if (status === 401) return { kind: 'expired' }
-  if (status === 404 || status === 403) return { kind: 'none' }
-  if (status !== 200) return { kind: 'offline' }
-  return { kind: 'push', allowed: allowed() }
-}
-
-async function pushAt(t: GitTarget, token: string, repoPath: string): Promise<PushAccess> {
+export function pushAccessUrl(t: GitTarget, repoPath: string): string | null {
   const parts = repoPath.split('/')
   switch (t.platform) {
     case 'github':
     case 'ghes':
+      return parts.length === 2 ? `${githubApiBase(t)}${repoRoute(parts[0], parts[1])}` : null
+    case 'gitlab':
+      return `${t.url}/api/v4/projects/${encodeURIComponent(repoPath)}`
+    case 'gitea':
       return parts.length === 2
-        ? pushAccess(token, parts[0], parts[1], githubApiBase(t))
-        : { kind: 'none' }
-    case 'gitlab': {
-      const r = await getJson(
-        `${t.url}/api/v4/projects/${encodeURIComponent(repoPath)}`,
-        bearer(token)
-      )
-      return access(r.status, () =>
-        ['project_access', 'group_access'].some((k) => {
-          const level = field(r.body, 'permissions', k, 'access_level')
-          return typeof level === 'number' && level >= GITLAB_DEVELOPER_ACCESS
-        })
-      )
-    }
-    case 'gitea': {
-      if (parts.length !== 2) return { kind: 'none' }
-      const r = await getJson(
-        `${t.url}/api/v1/repos/${parts.map(encodeURIComponent).join('/')}`,
-        bearer(token)
-      )
-      return access(r.status, () => field(r.body, 'permissions', 'push') === true)
-    }
+        ? `${t.url}/api/v1/repos/${parts.map(encodeURIComponent).join('/')}`
+        : null
     case 'bitbucket': {
-      if (parts.length !== 2) return { kind: 'none' }
       const q = encodeURIComponent(`repository.full_name="${repoPath}"`)
-      const r = await getJson(
-        `${BITBUCKET_API_URL}/2.0/user/permissions/repositories?q=${q}`,
-        bearer(token)
-      )
-      return access(r.status, () => {
-        const values = field(r.body, 'values')
-        const permission = Array.isArray(values) ? str(field(values[0], 'permission')) : ''
-        return permission === 'write' || permission === 'admin'
-      })
+      return parts.length === 2
+        ? `${BITBUCKET_API_URL}/2.0/user/permissions/repositories?q=${q}`
+        : null
     }
     case 'azure': {
-      const at = parts.indexOf('_git')
-      if (at !== 2 || parts.length !== 4) return { kind: 'none' }
+      if (parts.indexOf('_git') !== 2 || parts.length !== 4) return null
       const [org, project, , repo] = parts.map(encodeURIComponent)
-      const r = await azureGet(
-        `${new URL(t.url).origin}/${org}/${project}/_apis/git/repositories/${repo}?api-version=7.1`,
-        token
-      )
-      return access(r.status, () => true)
+      return `${new URL(t.url).origin}/${org}/${project}/_apis/git/repositories/${repo}?api-version=7.1`
     }
     case 'other':
-      return { kind: 'offline' }
+      return null
   }
+}
+
+function allowsPush(platform: GitPlatform, body: unknown): boolean {
+  switch (platform) {
+    case 'gitlab':
+      return ['project_access', 'group_access'].some((k) => {
+        const level = field(body, 'permissions', k, 'access_level')
+        return typeof level === 'number' && level >= GITLAB_DEVELOPER_ACCESS
+      })
+    case 'bitbucket': {
+      const values = field(body, 'values')
+      const permission = Array.isArray(values) ? str(field(values[0], 'permission')) : ''
+      return permission === 'write' || permission === 'admin'
+    }
+    case 'azure':
+      return true
+    default:
+      return field(body, 'permissions', 'push') === true
+  }
+}
+
+export function pushAccessSaidBy(
+  platform: GitPlatform,
+  { status, body }: { status: number; body: unknown },
+  repoPath: string
+): PushAccess {
+  if (isGhPlatform(platform)) return pushAccessSaid(status, body, repoPath.split('/')[0])
+  if (status === 401 || (platform === 'azure' && status === AZURE_SIGN_IN_PAGE))
+    return { kind: 'expired' }
+  if (status === 404 || status === 403) return { kind: 'none' }
+  if (status !== 200) return { kind: 'offline' }
+  return { kind: 'push', allowed: allowsPush(platform, body) }
+}
+
+async function pushAt(t: GitTarget, token: string, repoPath: string): Promise<PushAccess> {
+  if (t.platform === 'other') return { kind: 'offline' }
+  const url = pushAccessUrl(t, repoPath)
+  if (!url) return { kind: 'none' }
+  if (isGhPlatform(t.platform)) {
+    const [owner, repo] = repoPath.split('/')
+    return pushAccess(token, owner, repo, githubApiBase(t))
+  }
+  const reply = await (t.platform === 'azure' ? azureGet(url, token) : getJson(url, bearer(token)))
+  return pushAccessSaidBy(t.platform, reply, repoPath)
 }
 
 // PLATFORM§51
