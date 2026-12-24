@@ -119,9 +119,12 @@ vi.mock('../../../../src/agents/codex/main/codexTrust', async (importOriginal) =
   ...(await importOriginal<typeof import('../../../../src/agents/codex/main/codexTrust')>()),
   trustCodexFolder: vi.fn()
 }))
-vi.mock('../../../../src/agents/codex/main/codexRuntime', async () => {
+vi.mock('../../../../src/agents/codex/main/codexRuntime', async (importOriginal) => {
   const { cliThatNeedsNoUpdate } = await import('../../helpers/cliRuntimeStandIn')
-  return { codexOwnCopy: () => cliThatNeedsNoUpdate(mocks.runtime) }
+  return {
+    ...(await importOriginal<object>()),
+    codexOwnCopy: () => cliThatNeedsNoUpdate(mocks.runtime)
+  }
 })
 vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOriginal) => {
   const actual =

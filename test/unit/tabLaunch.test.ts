@@ -17,9 +17,10 @@ vi.mock('electron', async () => {
 const codex = vi.hoisted(() => ({
   transports: [] as { sessionEnv?: Record<string, string>; configOverrides?: string[] }[]
 }))
-vi.mock('../../src/agents/codex/main/codexRuntime', async () => {
+vi.mock('../../src/agents/codex/main/codexRuntime', async (importOriginal) => {
   const { cliThatNeedsNoUpdate } = await import('./helpers/cliRuntimeStandIn')
   return {
+    ...(await importOriginal<object>()),
     codexOwnCopy: () =>
       cliThatNeedsNoUpdate(async () => ({
         binary: '/fixture/codex',

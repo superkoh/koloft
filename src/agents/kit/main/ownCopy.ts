@@ -154,7 +154,7 @@ const isATestWithItsOwnInstaller = (): boolean =>
 // ADR-0066 ADR-0067
 export class OwnCopy implements AgentCli {
   private downloading = new Map<string, Promise<boolean>>()
-  private lastTry?: { version: string; at: number }
+  private lastFailure?: { version: string; at: number }
   private notSignedByTheMaker = new Set<string>()
 
   constructor(private facts: OwnCopyFacts) {}
@@ -275,17 +275,18 @@ export class OwnCopy implements AgentCli {
     const { wanted } = this
     if (!this.runsAnotherThanWanted(undefined)) return false
     if (this.takenBack(wanted) || this.notSignedByTheMaker.has(wanted)) return false
-    if (this.downloading.has(wanted) || this.lastTry?.version !== wanted) return true
-    return forATab && Date.now() - this.lastTry.at >= DOWNLOAD_AGAIN_AFTER_MS
+    if (this.downloading.has(wanted) || this.lastFailure?.version !== wanted) return true
+    return forATab && Date.now() - this.lastFailure.at >= DOWNLOAD_AGAIN_AFTER_MS
   }
 
   update({ env }: CliRuntime): Promise<boolean> {
     const version = this.wanted
     const underWay = this.downloading.get(version)
     if (underWay) return underWay
-    const started = this.download(version, env).finally(() => {
-      this.lastTry = { version, at: Date.now() }
+    const started = this.download(version, env).then((isThere) => {
+      if (!isThere) this.lastFailure = { version, at: Date.now() }
       this.downloading.delete(version)
+      return isThere
     })
     this.downloading.set(version, started)
     return started

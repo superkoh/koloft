@@ -1017,6 +1017,27 @@ describe('when the list changes while Koloft is open', () => {
     expect(said.filter((line) => /Koloft needs/.test(line))).toEqual([])
   })
 
+  it('a look at the Mac that read only the too old Codex just before the download of another look ended still answers with the version that came', async () => {
+    thePersonHas(TOO_OLD)
+    theDownload.holds()
+    const atStart = sessions.availability()
+    await vi.waitFor(() => expect(installs()).toHaveLength(1))
+    writeProgram(personsCodex(), theLook.holds(TOO_OLD))
+    const looksAtThePersonsCodex = (count: number): Promise<void> =>
+      vi.waitFor(() => expect(linesOf('asked')).toEqual(Array(count).fill(`${TOO_OLD} --version`)))
+    await theListSays({ codex: good(TESTED), bad: { codex: [NEWER] } })
+    const inSettings = sessions.availability()
+    await looksAtThePersonsCodex(2)
+    theDownload.goesOn()
+    const THE_FIRST_LOOK_READS_AGAIN_ONCE_ITS_DOWNLOAD_ENDED = 3
+    await looksAtThePersonsCodex(THE_FIRST_LOOK_READS_AGAIN_ONCE_ITS_DOWNLOAD_ENDED)
+    theLook.goesOn()
+    for (const answer of [atStart, inSettings])
+      expect(await answer).toMatchObject({ available: true, version: TESTED })
+    expect(installs()).toHaveLength(1)
+    expect(said.filter((line) => /Koloft needs/.test(line))).toEqual([])
+  })
+
   it('a version that did not download is not tried again by the reads of the list, however long after; another version the list then names is', async () => {
     koloftHas(OLDER)
     theDownload.does('exit 1')
