@@ -616,7 +616,7 @@ export class MachineCodexUpstream implements CodexUpstream {
     'not before it opened'
   private signedIn = false
   private stopping?: Promise<void>
-  private runningTurns = new Map<string, { endMayHaveBeenMissed: boolean }>()
+  private runningTurns = new Map<string, { turnId?: unknown; endMayHaveBeenMissed: boolean }>()
   private toldOnceTheNewServerIsReached?: TurnOfAReplacedServer
   private onANewServer = false
   private startedAgainAt: number[] = []
@@ -830,8 +830,10 @@ export class MachineCodexUpstream implements CodexUpstream {
       // CODEX§47
       if (this.resumesNotAnswered.delete(replyTo)) this.noteOpened(read.parse())
       // CODEX§34
-      if (method === 'turn/started' || method === 'turn/completed')
-        this.noteTurn(method === 'turn/started', record(read.parse().params).threadId)
+      if (method === 'turn/started' || method === 'turn/completed') {
+        const { threadId, turn } = record(read.parse().params)
+        this.noteTurn(method === 'turn/started', threadId, record(turn).id)
+      }
       // CODEX§16
       if (method === 'account/chatgptAuthTokens/refresh' && read.parse().id !== undefined) {
         void this.answerRefresh(read.parse().id)
@@ -857,10 +859,11 @@ export class MachineCodexUpstream implements CodexUpstream {
     }
   }
 
-  private noteTurn(started: boolean, threadId: unknown): void {
+  private noteTurn(started: boolean, threadId: unknown, turnId?: unknown): void {
     if (typeof threadId !== 'string') return
-    if (started) this.runningTurns.set(threadId, { endMayHaveBeenMissed: false })
-    else this.runningTurns.delete(threadId)
+    const last = this.runningTurns.get(threadId)
+    if (started) this.runningTurns.set(threadId, { turnId, endMayHaveBeenMissed: false })
+    else if (!turnId || !last?.turnId || last.turnId === turnId) this.runningTurns.delete(threadId)
   }
 
   private noteOpened(answer: CodexFrame): void {
@@ -908,7 +911,10 @@ export class MachineCodexUpstream implements CodexUpstream {
           this.toldOnceTheNewServerIsReached = itsTurn
           return this.connectAfterAWhile()
         }
-        if (started === 'still-runs') return this.connectAfterAWhile()
+        if (started === 'still-runs') {
+          if (this.retryMs < RECONNECT_LONGEST_MS) this.mayStartTheServerAgain = 'yes'
+          return this.connectAfterAWhile()
+        }
         if (started !== 'started') return this.failure(noLongerRunning(started.failed))
         this.reachedTheNewServer(itsTurn)
         this.startedAgainAt.push(Date.now())

@@ -528,8 +528,12 @@ export class CodexObservation {
     this.childRoots.clear()
     this.childTurns.clear()
     this.stillLoaded([])
-    if (itsTurn === 'may have ended') this.takeStartedOnes()
-    else {
+    if (itsTurn === 'may have ended') {
+      this.takeStartedOnes()
+      if (this.approvals.size || this.waitingForInput) this.mainTurn = 'working'
+      this.forgetRequests()
+    } else {
+      this.forgetStartedOnesOfEarlierTurns()
       this.serverWasReplaced ||= itsTurn === 'cut off'
       this.forgetRunningTurns()
       const cutOff = this.turns.open()
@@ -550,13 +554,24 @@ export class CodexObservation {
     return started
   }
 
-  private forgetRunningTurns(): void {
-    this.liveTurns.clear()
+  private forgetStartedOnesOfEarlierTurns(): void {
+    const lastTurn = [...this.liveTurns].at(-1)
+    if (!lastTurn) return
+    for (const [clientId, { started, turnId }] of this.queuedByKoloft)
+      if (started && turnId && turnId !== lastTurn) this.queuedByKoloft.delete(clientId)
+  }
+
+  private forgetRequests(): void {
     this.approvals.clear()
     this.approvalThreads.clear()
     this.approvalAsks.clear()
-    this.editing.clear()
     this.waitingForInput = false
+  }
+
+  private forgetRunningTurns(): void {
+    this.liveTurns.clear()
+    this.forgetRequests()
+    this.editing.clear()
     this.lastTurnError = undefined
     this.pendingStopFailed = undefined
     this.mainTurn = 'ended'

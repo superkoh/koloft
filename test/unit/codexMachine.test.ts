@@ -1581,6 +1581,90 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     expect(tab.errors).toEqual([])
   }, 20_000)
 
+  // CODEX§34
+  it('says a turn was cut off when the server dies in a turn that started before the one ahead of it on the same thread ended', async () => {
+    const turn = (method: string, id: string): Frame => ({
+      method,
+      params: { threadId: 'thread-1', turn: { id } }
+    })
+    const tab = await aRelayToAServerOnTheMachine({
+      startServerAgain: async (sock) => {
+        await listenAt(sock)
+        return 'started'
+      },
+      screenJoined: true,
+      openThreadId: 'thread-1',
+      answersAResume: (id, sayInOneChunk) =>
+        sayInOneChunk(
+          opened(id, 'thread-1', 'idle'),
+          turn('turn/started', 'ahead'),
+          turn('turn/started', 'next'),
+          turn('turn/completed', 'ahead')
+        )
+    })
+    tab.write({ id: 2, method: 'thread/resume', params: { threadId: 'thread-1' } })
+    await vi.waitFor(() =>
+      expect(tab.toTui.map((frame) => frame.method)).toContain('turn/completed')
+    )
+    tab.first.gone()
+    await vi.waitFor(() => expect(tab.replaced).toEqual(['cut off']), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(tab.errors).toEqual([])
+  }, 20_000)
+
+  // ADR-0039
+  it('starts the server again once it is really gone when the first start found it still running on its way out, and has the held prompt answered once', async () => {
+    let again: ListeningServer | undefined
+    let asked = 0
+    const tab = await aRelayToAServerOnTheMachine({
+      startServerAgain: async (sock) => {
+        if (++asked === 1) return 'still-runs'
+        again = await listenAt(sock, {
+          answersAResume: (id, sayInOneChunk) => sayInOneChunk(opened(id, 'thread-1', 'idle'))
+        })
+        return 'started'
+      },
+      screenJoined: true,
+      openThreadId: 'thread-1'
+    })
+    tab.first.gone()
+    tab.write(promptTypedIn('thread-1'))
+    await vi.waitFor(() => expect(answersToThePrompt(tab)).toHaveLength(1), {
+      timeout: TWO_RECONNECTS_AND_THEIR_STARTS_MS
+    })
+    expect(again?.got.filter((frame) => frame.method === 'turn/start')).toHaveLength(1)
+    expect(tab.startedAgain()).toBe(2)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  // ADR-0039
+  it('fails the tab with “Codex on the machine is no longer running”, and stops trying, when every start finds the server still running and yet no line reaches it', async () => {
+    const tab = await aTabWhoseServerTheKeeperStopped(async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+      return 'still-runs'
+    }, true)
+    await vi.waitFor(() => expect(tab.errors).toHaveLength(1), {
+      timeout: TWO_RECONNECTS_AND_THEIR_STARTS_MS
+    })
+    expect(tab.errors[0].message).toMatch(/^Codex on the machine is no longer running/)
+    const lines = tab.lines().length
+    vi.advanceTimersByTime(LONGER_THAN_ANY_OTHER_ANSWER_MS)
+    expect(tab.lines()).toHaveLength(lines)
+  }, 30_000)
+
+  const promptTypedIn = (threadId: string): Frame => ({
+    id: 'prompt',
+    method: 'turn/start',
+    params: {
+      threadId,
+      clientUserMessageId: 'typed-after',
+      input: [{ type: 'text', text: 'after' }]
+    }
+  })
+  const answersToThePrompt = (tab: ARelay): Frame[] =>
+    tab.toTui.filter((frame) => frame.id === 'prompt')
+
   const LEFT_AT_WORK = 'thread-left-at-work'
   const ON_SCREEN = 'thread-on-screen'
   const aTabThatLeftAThreadAtWork = async (
@@ -1623,16 +1707,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   it('says no turn ran when the server dies under an idle thread on screen while one the tab left with /new was still at work, so the prompt typed then is answered once on the same screen', async () => {
     const { tab, again } = await aTabThatLeftAThreadAtWork('idle', LEFT_AT_WORK)
     tab.first.gone()
-    tab.write({
-      id: 4,
-      method: 'turn/start',
-      params: {
-        threadId: ON_SCREEN,
-        clientUserMessageId: 'typed-after',
-        input: [{ type: 'text', text: 'after' }]
-      }
-    })
-    await vi.waitFor(() => expect(tab.toTui.filter((frame) => frame.id === 4)).toHaveLength(1), {
+    tab.write(promptTypedIn(ON_SCREEN))
+    await vi.waitFor(() => expect(answersToThePrompt(tab)).toHaveLength(1), {
       timeout: A_RECONNECT_AND_ITS_START_MS
     })
     expect(again()?.got.filter((frame) => frame.method === 'turn/start')).toHaveLength(1)
@@ -1670,6 +1746,7 @@ interface TabThere {
   resumeOnTheScreen(): Promise<Frame>
   type(text: string): void
   turnsStarted(): number
+  timesItWasBackOnItsThread(): number
   answersTo(text: string): number
   timesTheMachineGot(method: string, text?: string): number
 }
@@ -1768,6 +1845,7 @@ async function anOpenTab(
   const replaced: TurnOfAReplacedServer[] = []
   const errors: string[] = []
   let threadId: string | undefined
+  let timesRejoined = 0
   let lastId = 0
   const upstream = new MachineCodexUpstream(
     {
@@ -1776,7 +1854,7 @@ async function anOpenTab(
       macCwd: '/Users/someone',
       machineCwd: () => m.cwd,
       threadOnScreen: () => threadId,
-      rejoined: () => {},
+      rejoined: () => void timesRejoined++,
       startServerAgain: () => startAgainThere(m),
       stopServer,
       maxFrameBytes: 1 << 20,
@@ -1836,6 +1914,7 @@ async function anOpenTab(
         input: [{ type: 'text', text }]
       }),
     turnsStarted: () => toTui.filter((f) => f.method === 'turn/started').length,
+    timesItWasBackOnItsThread: () => timesRejoined,
     answersTo: (text) =>
       toTui
         .filter((f) => JSON.stringify(f).includes(`"Codex fixture answered: ${text}"`))
@@ -1952,7 +2031,7 @@ describe('when the app-server on the machine dies under an open tab, the relay',
       await tab.killTheServer()
       passTime()
       await vi.waitFor(
-        () => expect(tab.timesTheMachineGot('thread/resume')).toBe(death),
+        () => expect(tab.timesItWasBackOnItsThread()).toBe(death),
         A_REPLACED_SERVER_ANSWERS_WITHIN
       )
     }

@@ -144,6 +144,22 @@ describe('CodexObservation: messages Koloft queued', () => {
   })
 
   // CODEX§34
+  it('of two messages whose turns were never seen to end, only the one that started the turn the app-server died in is handed back, as the turn before it was over by then', () => {
+    const f = fixture()
+    f.bind()
+    f.observer.queuedMessage('koloft-over', 'the first report')
+    f.observer.queuedMessage('koloft-cut', 'the second report')
+    f.server('turn/started', { turn: { id: 't1' } })
+    f.server('item/started', { ...userMessage('koloft-over'), turnId: 't1' })
+    f.server('turn/started', { turn: { id: 't2' } })
+    f.server('item/started', { ...userMessage('koloft-cut'), turnId: 't2' })
+    f.observer.serverReplaced('cut off')
+    expect(f.observer.takeQueuedCutOffByAReplacedServer().map((cut) => cut.text)).toEqual([
+      'the second report'
+    ])
+  })
+
+  // CODEX§34
   it('a message whose turn began on a thread the session then left is not sent again', () => {
     const f = fixture()
     f.bind()
@@ -220,6 +236,41 @@ describe('CodexObservation: a TUI that reconnects', () => {
     f.observer.serverReplaced('cut off')
     expect(f.status()).toBe('waiting')
   })
+
+  it.each([
+    [
+      'an approval',
+      'waitingOnApproval',
+      'item/commandExecution/requestApproval',
+      { command: 'npm test' }
+    ],
+    [
+      'an answer',
+      'waitingOnUserInput',
+      'item/tool/requestUserInput',
+      { questions: [{ id: 'colour', question: 'Which?', options: [{ label: 'Red' }] }] }
+    ]
+  ])(
+    'once a new app-server took over from one lost while the line to its machine was broken, %s the old one waited for is no longer asked, and the row ends rather than asks again when the screen is back on the idle thread',
+    (_what, flag, method, params) => {
+      const f = fixture()
+      f.bind()
+      f.server('turn/started', { turn: { id: 't1' } })
+      f.server(method, params, 7)
+      f.server('thread/status/changed', { status: { type: 'active', activeFlags: [flag] } })
+      expect(f.status()).toBe('approval')
+      expect(f.observer.asksStill('7')).toBe(true)
+
+      f.observer.serverReplaced('may have ended')
+      expect(f.observer.asksStill('7')).toBe(false)
+      expect(f.observer.openApproval()).toBeUndefined()
+      expect(f.observer.openQuestion()).toBeUndefined()
+      expect(f.status()).toBe('working')
+
+      f.bind(A, 2, 'thread/resume')
+      expect(f.status()).toBe('waiting')
+    }
+  )
 })
 
 // CODEX§21
