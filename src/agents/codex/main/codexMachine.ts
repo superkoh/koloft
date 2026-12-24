@@ -35,7 +35,8 @@ import {
   readFrame,
   type CodexFrame,
   type CodexUpstream,
-  type ReadFrame
+  type ReadFrame,
+  type TurnOfAReplacedServer
 } from './codexTransport'
 import { FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF } from './codexLaunchConfig'
 import { record } from '@core/unknownValue'
@@ -161,6 +162,7 @@ function browserRulesLine(on: boolean): string {
 
 const SERVER_START_TRIES = 150
 const START_AGAIN = 'again'
+export const THE_SERVER_STILL_RUNS_EXIT = 7
 // PLATFORM§99
 const TRIES_UNTIL_THE_KEEPER_LEFT_THE_LOGIN = 30
 
@@ -321,7 +323,8 @@ ${REMOTE_ENV_LINES}
 ${sourceTabPass(s.tabId)}
 S="${serversDir(s.instance)}/${s.serverKey}"
 if [ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null; then
-${s.standing ? renewTheStandingFileOfTheTabThatStartedTheServer(s.standing) : ''}exit 0
+${s.standing ? renewTheStandingFileOfTheTabThatStartedTheServer(s.standing) : ''}[ "$2" = ${START_AGAIN} ] && exit ${THE_SERVER_STILL_RUNS_EXIT}
+exit 0
 fi
 sh "$M/${ENSURE_CODEX_FILE}" ${shq(s.version)} || exit $?
 ${CODEX_FIRST_ON_PATH}
@@ -520,7 +523,7 @@ export interface MachineLogin {
   refreshed(stale: string | undefined): Promise<LoginParams>
 }
 
-export type ServerStartedAgain = 'started' | { failed: string } | 'machine-unreached'
+export type ServerStartedAgain = 'started' | 'still-runs' | { failed: string } | 'machine-unreached'
 
 export interface MachineUpstreamOptions {
   connect(): ChildProcessWithoutNullStreams
@@ -539,6 +542,7 @@ const RECONNECT_FIRST_MS = 1000
 const RECONNECT_LONGEST_MS = 30_000
 const LOGIN_ANSWERS_WITHIN_MS = 20_000
 const OWN_REQUEST_ANSWERS_WITHIN_MS = 15_000
+const A_NEW_SERVER_OPENS_A_LONG_THREAD_WITHIN_MS = 120_000
 const STDERR_KEPT_BYTES = 2000
 // CODEX§34
 const A_DEAD_SERVER_SHOWS_WITHIN_MS = 10_000
@@ -584,9 +588,6 @@ const refusedForNoTurnYet = (resumed: CodexFrame | undefined): boolean => {
   return refused.code === -32600 && NO_TURN_YET.test(String(refused.message))
 }
 
-const threadIsActive = (resumed: CodexFrame): boolean =>
-  record(record(record(resumed.result).thread).status).type === 'active'
-
 // CODEX§16
 const clientIdsTheThreadHolds = (resumed: CodexFrame | undefined): Set<unknown> | undefined => {
   if (refusedForNoTurnYet(resumed)) return new Set()
@@ -614,10 +615,11 @@ export class MachineCodexUpstream implements CodexUpstream {
     'not before it opened'
   private signedIn = false
   private stopping?: Promise<void>
-  private turnRunsIn?: string
+  private runningTurns = new Map<string, { endMayHaveBeenMissed: boolean }>()
+  private toldOnceTheNewServerIsReached?: TurnOfAReplacedServer
   private onANewServer = false
   private startedAgainAt: number[] = []
-  private screensResume?: unknown
+  private resumesNotAnswered = new Set<unknown>()
   private sentToken?: string
   private nextOwn = 0
   private own = new Map<string, (frame: CodexFrame | undefined) => void>()
@@ -630,7 +632,7 @@ export class MachineCodexUpstream implements CodexUpstream {
     private o: MachineUpstreamOptions,
     private frame: (read: ReadFrame) => void,
     private failure: (error: Error) => void,
-    private serverReplaced: (itsTurnWasCutOff: boolean) => void
+    private serverReplaced: (itsTurn: TurnOfAReplacedServer) => void
   ) {
     this.limit = o.maxFrameBytes
   }
@@ -653,7 +655,8 @@ export class MachineCodexUpstream implements CodexUpstream {
     const prompt = typedPrompt(line)
     this.send(line)
     if (prompt) this.promptsNotAnswered.set(prompt.id, prompt)
-    this.screensResume = idOfAResume(line) ?? this.screensResume
+    const resume = idOfAResume(line)
+    if (resume !== undefined) this.resumesNotAnswered.add(resume)
     if (this.signedIn || !isInitialized(line)) return false
     this.tuiJoined = true
     this.onANewServer = false
@@ -670,6 +673,8 @@ export class MachineCodexUpstream implements CodexUpstream {
     this.queue = []
     this.queuedBytes = 0
     this.promptsNotAnswered.clear()
+    this.resumesNotAnswered.clear()
+    this.endsMayBeMissedFromNowOn()
     this.ws?.terminate()
   }
 
@@ -736,13 +741,17 @@ export class MachineCodexUpstream implements CodexUpstream {
     this.signedIn = true
   }
 
-  private ownRequest(method: string, params: unknown): Promise<CodexFrame | undefined> {
+  private ownRequest(
+    method: string,
+    params: unknown,
+    withinMs = OWN_REQUEST_ANSWERS_WITHIN_MS
+  ): Promise<CodexFrame | undefined> {
     const id = `${OWN_ID_PREFIX}${++this.nextOwn}`
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.own.delete(id)
         resolve(undefined)
-      }, OWN_REQUEST_ANSWERS_WITHIN_MS)
+      }, withinMs)
       this.own.set(id, (frame) => {
         clearTimeout(timer)
         resolve(frame)
@@ -763,16 +772,16 @@ export class MachineCodexUpstream implements CodexUpstream {
     await this.signIn()
     const threadId = this.o.openThreadId()
     const resumed = threadId
-      ? await this.ownRequest('thread/resume', {
-          threadId,
-          config: { features: FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF }
-        })
+      ? await this.ownRequest(
+          'thread/resume',
+          { threadId, config: { features: FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF } },
+          this.onANewServer ? A_NEW_SERVER_OPENS_A_LONG_THREAD_WITHIN_MS : undefined
+        )
       : undefined
     if (this.stopping) return
     if (this.ws !== ws) throw new Error('the line ended before the thread was open again')
     if (this.onANewServer && threadId && !resumed?.result) return this.failure(noLongerRunning(''))
     this.onANewServer = false
-    if (resumed?.result) this.turnRunsIn = threadIsActive(resumed) ? threadId : undefined
     this.resumeOnceItsFirstTurnStarts = refusedForNoTurnYet(resumed) ? threadId : undefined
     this.sendAgainPromptsThatNeverArrived(threadId, resumed)
     this.release()
@@ -810,17 +819,13 @@ export class MachineCodexUpstream implements CodexUpstream {
       if (typeof replyTo === 'string' && replyTo.startsWith(OWN_ID_PREFIX)) {
         const answer = this.own.get(replyTo)
         this.own.delete(replyTo)
+        this.noteOpened(read.parse())
         if (typeof answer === 'function') answer(read.parse())
         return
       }
       if (replyTo !== undefined) this.answered(replyTo, read)
       // CODEX§47
-      if (replyTo !== undefined && replyTo === this.screensResume) {
-        this.screensResume = undefined
-        const opened = read.parse()
-        if (threadIsActive(opened))
-          this.turnRunsIn = String(record(record(opened.result).thread).id)
-      }
+      if (this.resumesNotAnswered.delete(replyTo)) this.noteOpened(read.parse())
       // CODEX§34
       if (method === 'turn/started' || method === 'turn/completed')
         this.noteTurn(method === 'turn/started', record(read.parse().params).threadId)
@@ -850,8 +855,31 @@ export class MachineCodexUpstream implements CodexUpstream {
   }
 
   private noteTurn(started: boolean, threadId: unknown): void {
-    if (started && threadId === this.o.openThreadId()) this.turnRunsIn = this.o.openThreadId()
-    else if (!started && threadId === this.turnRunsIn) this.turnRunsIn = undefined
+    if (typeof threadId !== 'string') return
+    if (started) this.runningTurns.set(threadId, { endMayHaveBeenMissed: false })
+    else this.runningTurns.delete(threadId)
+  }
+
+  private noteOpened(answer: CodexFrame): void {
+    const { id, status } = record(record(answer.result).thread)
+    this.noteTurn(record(status).type === 'active', id)
+  }
+
+  private endsMayBeMissedFromNowOn(): void {
+    for (const turn of this.runningTurns.values()) turn.endMayHaveBeenMissed = true
+  }
+
+  private turnOfTheDeadServer(): TurnOfAReplacedServer {
+    const turn = this.runningTurns.get(this.o.openThreadId() ?? '')
+    if (!turn) return 'none'
+    return turn.endMayHaveBeenMissed ? 'may have ended' : 'cut off'
+  }
+
+  private reachedTheNewServer(itsTurn: TurnOfAReplacedServer): void {
+    this.toldOnceTheNewServerIsReached = undefined
+    this.onANewServer = true
+    this.runningTurns.clear()
+    this.serverReplaced(itsTurn)
   }
 
   // ADR-0039 CODEX§34
@@ -867,18 +895,19 @@ export class MachineCodexUpstream implements CodexUpstream {
       return this.failure(noLongerRunning(refusal))
     this.mayStartTheServerAgain = 'already tried'
     this.connecting = true
-    this.onANewServer = true
-    this.serverReplaced(!!this.turnRunsIn && this.turnRunsIn === this.o.openThreadId())
-    this.turnRunsIn = undefined
+    const itsTurn = this.toldOnceTheNewServerIsReached ?? this.turnOfTheDeadServer()
     void this.o.startServerAgain().then(
       (started) => {
         this.connecting = false
         if (this.stopping) return
         if (started === 'machine-unreached') {
           this.mayStartTheServerAgain = 'yes'
+          this.toldOnceTheNewServerIsReached = itsTurn
           return this.connectAfterAWhile()
         }
+        if (started === 'still-runs') return this.connectAfterAWhile()
         if (started !== 'started') return this.failure(noLongerRunning(started.failed))
+        this.reachedTheNewServer(itsTurn)
         this.startedAgainAt.push(Date.now())
         this.connect()
       },
@@ -932,6 +961,8 @@ export class MachineCodexUpstream implements CodexUpstream {
         this.mayStartTheServerAgain = 'yes'
       this.connecting = false
       this.retryMs = RECONNECT_FIRST_MS
+      if (this.toldOnceTheNewServerIsReached)
+        this.reachedTheNewServer(this.toldOnceTheNewServerIsReached)
       const join = this.tuiJoined ? this.rejoin() : Promise.resolve().then(() => this.release())
       void join.then(
         () => {
@@ -958,6 +989,7 @@ export class MachineCodexUpstream implements CodexUpstream {
       for (const answer of this.own.values()) answer(undefined)
       this.own.clear()
       if (this.stopping) return
+      if (opened && sshLinkBroke({ code })) this.endsMayBeMissedFromNowOn()
       if (!opened && !sshLinkBroke({ code })) return this.serverDied(stderr)
       this.connectAfterAWhile()
     }

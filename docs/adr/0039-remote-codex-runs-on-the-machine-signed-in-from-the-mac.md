@@ -47,6 +47,9 @@ turn running, the TUI keeps its connection and the relay resumes the thread and 
 prompt the dead server never got again, because a TUI that is cut off never sends that
 prompt itself. With a turn running, the relay cuts the TUI off, because only its own
 reconnect takes the lost turn off its screen.
+A message Koloft sent is sent again only when the line was whole until the server died. When
+the line broke first, the turn may have run to its end on the machine before the keeper ended
+the server, and the message would run twice.
 **Rejected**:
 - The joining tab writing its id and pass to a file beside the server for the `koloft` command
   to read: an agent of another tab on the machine reads that file and acts

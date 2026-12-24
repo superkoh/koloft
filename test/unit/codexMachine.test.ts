@@ -1,5 +1,6 @@
 import fs from 'fs'
 import http from 'http'
+import type { Socket } from 'net'
 import os from 'os'
 import path from 'path'
 import { envOutsideATab } from './helpers/envOutsideATab'
@@ -28,6 +29,7 @@ import {
   proxyCmd,
   replyLanguageFiles,
   startTheTabServerAgainCmd,
+  THE_SERVER_STILL_RUNS_EXIT,
   trustLines
 } from '../../src/agents/codex/main/codexMachine'
 import {
@@ -50,7 +52,10 @@ import {
   THE_STANDING_INSTRUCTIONS_CHANGED,
   type StandingInstructions
 } from '../../src/main/standingInstructions'
-import { DEFAULT_MAX_FRAME } from '../../src/agents/codex/main/codexTransport'
+import {
+  DEFAULT_MAX_FRAME,
+  type TurnOfAReplacedServer
+} from '../../src/agents/codex/main/codexTransport'
 import type { BytesResult } from '../../src/main/remote/ssh'
 import { TAB_PASS_ENV } from '../../src/main/tabPass'
 import { processAlive } from '../e2e/helpers/processAlive'
@@ -1188,7 +1193,10 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
 
   async function listenAt(
     sock: string,
-    { goneAt }: { goneAt?: string } = {}
+    {
+      goneAt,
+      aTurnStartsRightBehindTheResume = false
+    }: { goneAt?: string; aTurnStartsRightBehindTheResume?: boolean } = {}
   ): Promise<ListeningServer> {
     const got: Frame[] = []
     const server = http.createServer()
@@ -1202,11 +1210,20 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       server.close()
       fs.rmSync(sock, { force: true })
     }
-    wss.on('connection', (ws) =>
+    const answersIdleAndStartsATurnInOneChunk = (ws: WebSocket, socket: Socket, id: unknown) => {
+      const thread = { id: 'thread-1', status: { type: 'idle' }, turns: [] }
+      socket.cork()
+      ws.send(JSON.stringify({ id, result: { thread } }))
+      ws.send(JSON.stringify({ method: 'turn/started', params: { threadId: 'thread-1' } }))
+      socket.uncork()
+    }
+    wss.on('connection', (ws, { socket }) =>
       ws.on('message', (data) => {
         const frame = JSON.parse(String(data)) as Frame
         got.push(frame)
         if (goneAt && frame.method === goneAt) return gone()
+        if (aTurnStartsRightBehindTheResume && frame.method === 'thread/resume')
+          return answersIdleAndStartsATurnInOneChunk(ws, socket, frame.id)
         if (frame.id !== undefined && frame.method)
           ws.send(JSON.stringify({ id: frame.id, result: {} }))
       })
@@ -1228,6 +1245,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     startedAgain: () => number
     lines: () => ChildProcessWithoutNullStreams[]
     errors: Error[]
+    replaced: TurnOfAReplacedServer[]
+    toTui: Frame[]
     sock: string
     first: ListeningServer
     write(frame: Frame): void
@@ -1249,18 +1268,22 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     startServerAgain = noServerDiesHere,
     screenJoined = false,
     openThreadId,
+    aTurnStartsRightBehindTheResume,
     line
   }: {
     startServerAgain?: (sock: string) => Promise<ServerStartedAgain>
     screenJoined?: boolean
     openThreadId?: string
+    aTurnStartsRightBehindTheResume?: boolean
     line?: (sock: string) => ChildProcessWithoutNullStreams
   } = {}): Promise<ARelay> {
     pingsComeWithoutTheirWait()
     const sock = path.join(tempFolderGoneAfterTheTest('kcm-again-'), 's.sock')
     const opensALine = line ?? aFakeCodexProxyTo(tempFolderGoneAfterTheTest('kcm-home-'))
-    const first = await listenAt(sock)
+    const first = await listenAt(sock, { aTurnStartsRightBehindTheResume })
     const errors: Error[] = []
+    const replaced: TurnOfAReplacedServer[] = []
+    const toTui: Frame[] = []
     const lines: ChildProcessWithoutNullStreams[] = []
     let startedAgain = 0
     const upstream = new MachineCodexUpstream(
@@ -1283,9 +1306,9 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         maxFrameBytes: 1 << 20,
         report: () => {}
       },
-      () => {},
+      ({ parse }) => toTui.push(parse()),
       (error) => errors.push(error),
-      () => {}
+      (itsTurn) => replaced.push(itsTurn)
     )
     stops.push(() => upstream.stop())
     const handshake = screenJoined ? ['initialize', 'initialized'] : ['initialize']
@@ -1296,6 +1319,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       startedAgain: () => startedAgain,
       lines: () => lines,
       errors,
+      replaced,
+      toTui,
       sock,
       first,
       write: (frame) => upstream.write(JSON.stringify(frame))
@@ -1502,13 +1527,36 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     })
     expect(tab.errors).toEqual([])
   }, 20_000)
+
+  // CODEX§17 CODEX§34
+  it('says a turn was cut off when the server dies in a turn that started right behind its answer that the thread was idle, both in one chunk, as a message waiting in the thread starts one', async () => {
+    const tab = await aRelayToAServerOnTheMachine({
+      startServerAgain: async (sock) => {
+        await listenAt(sock)
+        return 'started'
+      },
+      screenJoined: true,
+      openThreadId: 'thread-1',
+      aTurnStartsRightBehindTheResume: true
+    })
+    tab.lines()[0].kill('SIGKILL')
+    await vi.waitFor(
+      () => expect(tab.toTui.map((frame) => frame.method)).toContain('turn/started'),
+      { timeout: A_RECONNECT_AND_ITS_START_MS }
+    )
+    tab.first.gone()
+    await vi.waitFor(() => expect(tab.replaced).toEqual(['cut off']), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(tab.errors).toEqual([])
+  }, 20_000)
 })
 
 interface TabThere {
   upstream: MachineCodexUpstream
   threadId: string
   openedAs: string
-  cutOffs: boolean[]
+  replaced: TurnOfAReplacedServer[]
   errors: string[]
   servers(): number[]
   killTheServer(): Promise<void>
@@ -1550,6 +1598,7 @@ const startThere = (m: Machine): Promise<BytesResult> =>
   runThere(m, 'sh "$HOME/.koloft/tabs/T.sh" start')
 const startAgainThere = async (m: Machine): Promise<ServerStartedAgain> => {
   const { code, stdout } = await runThere(m, startTheTabServerAgainCmd('T'), `${PASS}\n`)
+  if (code === THE_SERVER_STILL_RUNS_EXIT) return 'still-runs'
   return code === 0 ? 'started' : { failed: stdout.toString() }
 }
 
@@ -1610,7 +1659,7 @@ async function anOpenTab(
   const stopServer = async (): Promise<void> =>
     void (await runThere(m, stopCodexServerCmd('i', 'T')))
   const toTui: Frame[] = []
-  const cutOffs: boolean[] = []
+  const replaced: TurnOfAReplacedServer[] = []
   const errors: string[] = []
   let threadId: string | undefined
   let lastId = 0
@@ -1629,7 +1678,7 @@ async function anOpenTab(
     },
     ({ parse }) => toTui.push(parse()),
     (error) => errors.push(error.message),
-    (itsTurnWasCutOff) => cutOffs.push(itsTurnWasCutOff)
+    (itsTurn) => replaced.push(itsTurn)
   )
   stops.unshift(async () => {
     vi.useRealTimers()
@@ -1663,7 +1712,7 @@ async function anOpenTab(
     upstream,
     threadId,
     openedAs: thread.status.type,
-    cutOffs,
+    replaced,
     errors,
     servers,
     killTheServer: async () => {
@@ -1700,7 +1749,8 @@ const lineTo = (m: Machine): ChildProcessWithoutNullStreams =>
     env: { PATH: '/usr/bin:/bin', HOME: m.home }
   })
 
-const NEVER_REPLACED: boolean[] = []
+const NEVER_REPLACED: TurnOfAReplacedServer[] = []
+const LONGER_THAN_ANY_OTHER_ANSWER_MS = 60_000
 const A_REPLACED_SERVER_ANSWERS_WITHIN = { timeout: 15_000 }
 
 // CODEX§34 ADR-0039
@@ -1725,7 +1775,7 @@ describe('when the app-server on the machine dies under an open tab, the relay',
     expect(tab.timesTheMachineGot('turn/start', 'after')).toBe(1)
     expect(tab.servers()).toHaveLength(2)
     expect(serversAliveOn(m)).toBe(1)
-    expect(tab.cutOffs).toEqual([false])
+    expect(tab.replaced).toEqual(['none'])
     expect(tab.errors).toEqual([])
   }, 30_000)
 
@@ -1738,7 +1788,7 @@ describe('when the app-server on the machine dies under an open tab, the relay',
       A_REPLACED_SERVER_ANSWERS_WITHIN
     )
     expect(tab.servers()).toHaveLength(2)
-    expect(tab.cutOffs).toEqual([false])
+    expect(tab.replaced).toEqual(['none'])
     expect(tab.errors).toEqual([])
   }, 30_000)
 
@@ -1748,7 +1798,10 @@ describe('when the app-server on the machine dies under an open tab, the relay',
     await vi.waitFor(() => expect(tab.turnsStarted()).toBe(2))
     await tab.killTheServer()
     passTime()
-    await vi.waitFor(() => expect(tab.cutOffs).toEqual([true]), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    await vi.waitFor(
+      () => expect(tab.replaced).toEqual(['cut off']),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
     tab.upstream.newScreen()
     await tab.joinAScreen()
     expect(await tab.resumeOnTheScreen()).toMatchObject({
@@ -1775,7 +1828,10 @@ describe('when the app-server on the machine dies under an open tab, the relay',
     expect(tab.turnsStarted()).toBe(0)
     await tab.killTheServer()
     passTime()
-    await vi.waitFor(() => expect(tab.cutOffs).toEqual([true]), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    await vi.waitFor(
+      () => expect(tab.replaced).toEqual(['cut off']),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
     tab.upstream.newScreen()
     await tab.joinAScreen()
     await tab.resumeOnTheScreen()
@@ -1837,6 +1893,7 @@ describe('when the app-server on the machine dies under an open tab, the relay',
       () => expect(tab.errors).toEqual(['Codex on the machine is no longer running: disk is full']),
       A_REPLACED_SERVER_ANSWERS_WITHIN
     )
+    expect(tab.replaced).toEqual(NEVER_REPLACED)
   }, 30_000)
 
   // CODEX§16
@@ -1898,6 +1955,142 @@ describe('when the app-server on the machine dies under an open tab, the relay',
     tab.type('after')
     await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
     expect(tab.timesTheMachineGot('turn/start', 'after')).toBe(1)
+    expect(tab.replaced).toEqual(['none'])
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  // PLATFORM§33
+  it('says a turn was cut off, too, when the ssh line broke under the start of the new server after that server was up, so Koloft never heard that it started', async () => {
+    let startsTried = 0
+    const { tab } = await aTabWithATurnBehindIt((m) => ({
+      startServerAgain: async () => {
+        const started = await startAgainThere(m)
+        return ++startsTried === 1 ? 'machine-unreached' : started
+      }
+    }))
+    tab.type('hold this turn')
+    await vi.waitFor(() => expect(tab.turnsStarted()).toBe(2))
+    await tab.killTheServer()
+    passTime()
+    await vi.waitFor(
+      () => expect(tab.timesTheMachineGot('thread/resume')).toBe(1),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
+    await vi.waitFor(() => expect(tab.replaced).toEqual(['cut off']))
+    expect(tab.servers()).toHaveLength(2)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  const aShortTurnRunsAndEndsUnseen = async (
+    { m, tab }: { m: Machine; tab: TabThere },
+    asItRuns: () => void
+  ): Promise<void> => {
+    fs.writeFileSync(path.join(m.home, 'fake-codex-busy-ms'), '500')
+    tab.type('/busy')
+    await vi.waitFor(() => expect(tab.turnsStarted()).toBe(2))
+    asItRuns()
+    const thread = path.join(m.koloft, 'sessions', `${tab.threadId}.json`)
+    await vi.waitFor(() => expect(JSON.parse(read(thread)).turns).toHaveLength(2), {
+      timeout: 10_000
+    })
+    expect(tab.answersTo('/busy')).toBe(0)
+  }
+
+  // PLATFORM§33
+  it('says a turn may have ended when the ssh line broke while it ran, as when the Mac sleeps, and the server was gone once the machine was reached again; the screen that joins again finds the thread idle and gets its next prompt answered', async () => {
+    let macSleeps = false
+    let line: ChildProcessWithoutNullStreams | undefined
+    const opened = await aTabWithATurnBehindIt((m) => ({
+      connect: () =>
+        (line = macSleeps ? spawn('/bin/sh', ['-c', 'exit 255'], { stdio: 'pipe' }) : lineTo(m))
+    }))
+    const { tab } = opened
+    await aShortTurnRunsAndEndsUnseen(opened, () => {
+      macSleeps = true
+      line!.kill('SIGKILL')
+    })
+    await tab.killTheServer()
+    macSleeps = false
+    await vi.waitFor(
+      () => expect(tab.replaced).toEqual(['may have ended']),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
+    tab.upstream.newScreen()
+    await tab.joinAScreen()
+    expect(await tab.resumeOnTheScreen()).toMatchObject({
+      result: { thread: { status: { type: 'idle' } } }
+    })
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(tab.timesTheMachineGot('turn/start', '/busy')).toBe(1)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  it('says no turn ran when the last one ended while the screen was away, as the thread the screen then opened was idle, so the prompt typed after the server died is answered once on the same screen', async () => {
+    const opened = await aTabWithATurnBehindIt()
+    const { tab } = opened
+    await aShortTurnRunsAndEndsUnseen(opened, () => tab.upstream.newScreen())
+    await tab.joinAScreen()
+    expect(await tab.resumeOnTheScreen()).toMatchObject({
+      result: { thread: { status: { type: 'idle' } } }
+    })
+    await tab.killTheServer()
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(tab.replaced).toEqual(['none'])
+    expect(tab.timesTheMachineGot('turn/start', 'after')).toBe(1)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  it('waits for a new server that takes longer to open a long thread than any other answer may, and then has the prompt typed meanwhile answered once', async () => {
+    const { m, tab } = await aTabWithATurnBehindIt((m) => ({
+      startServerAgain: () => {
+        vi.useFakeTimers({
+          toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout']
+        })
+        return startAgainThere(m)
+      }
+    }))
+    fs.writeFileSync(path.join(m.home, 'fake-codex-delay'), '1500')
+    await tab.killTheServer()
+    tab.type('after')
+    await vi.waitFor(
+      () => expect(tab.timesTheMachineGot('thread/resume')).toBe(1),
+      A_REPLACED_SERVER_ANSWERS_WITHIN
+    )
+    vi.advanceTimersByTime(LONGER_THAN_ANY_OTHER_ANSWER_MS)
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(tab.timesTheMachineGot('turn/start', 'after')).toBe(1)
+    expect(tab.errors).toEqual([])
+  }, 30_000)
+
+  // ADR-0039
+  it('connects again and has the held prompt answered, with no new server and none reported, when the server it took for dead turns out to run: its script, told to start it again, says so, where a plain start of it is a success', async () => {
+    let line: ChildProcessWithoutNullStreams | undefined
+    let theNextLineEndsByItself = false
+    const answers: ServerStartedAgain[] = []
+    const { m, tab } = await aTabWithATurnBehindIt((m) => ({
+      connect: () => {
+        line = theNextLineEndsByItself
+          ? spawn('/bin/sh', ['-c', 'exit 1'], { stdio: 'pipe' })
+          : lineTo(m)
+        theNextLineEndsByItself = false
+        return line
+      },
+      startServerAgain: async () => {
+        const answer = await startAgainThere(m)
+        answers.push(answer)
+        return answer
+      }
+    }))
+    theNextLineEndsByItself = true
+    line!.kill('SIGKILL')
+    tab.type('after')
+    await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
+    expect(answers).toEqual(['still-runs'])
+    expect((await startThere(m)).code).toBe(0)
+    expect(tab.servers()).toHaveLength(1)
+    expect(tab.replaced).toEqual(NEVER_REPLACED)
     expect(tab.errors).toEqual([])
   }, 30_000)
 
@@ -1917,7 +2110,7 @@ describe('when the app-server on the machine dies under an open tab, the relay',
     await vi.waitFor(() => expect(tab.answersTo('after')).toBe(1), A_REPLACED_SERVER_ANSWERS_WITHIN)
     expect(brokenLines).toEqual([])
     expect(tab.servers()).toHaveLength(1)
-    expect(tab.cutOffs).toEqual(NEVER_REPLACED)
+    expect(tab.replaced).toEqual(NEVER_REPLACED)
     expect(tab.errors).toEqual([])
   }, 30_000)
 })

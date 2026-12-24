@@ -15,7 +15,7 @@ import {
   type FileAcc
 } from '../../../main/touchedFiles'
 import { TAB_OPEN_SHIM_SENT } from '../../../main/openShimScript'
-import type { CodexFrameHead } from './codexTransport'
+import type { CodexFrameHead, TurnOfAReplacedServer } from './codexTransport'
 import {
   TurnLog,
   turnErrorLine,
@@ -453,27 +453,31 @@ export class CodexObservation {
     this.requests.clear()
   }
 
-  serverReplaced(itsTurnWasCutOff: boolean): void {
-    this.serverWasReplaced ||= itsTurnWasCutOff
-    this.forgetRunningTurns()
+  // CODEX§34
+  serverReplaced(itsTurn: TurnOfAReplacedServer): void {
     this.activities.clear()
     this.childRoots.clear()
     this.childTurns.clear()
-    const cutOff = this.turns.open()
-    if (cutOff) this.turns.end(cutOff)
+    if (itsTurn === 'may have ended') this.takeStartedOnes()
+    else {
+      this.serverWasReplaced ||= itsTurn === 'cut off'
+      this.forgetRunningTurns()
+      const cutOff = this.turns.open()
+      if (cutOff) this.turns.end(cutOff)
+    }
     this.publishActivity()
   }
 
   takeQueuedCutOffByAReplacedServer(): QueuedByKoloft[] {
     if (!this.serverWasReplaced) return []
     this.serverWasReplaced = false
-    const cutOff: QueuedByKoloft[] = []
-    for (const [clientId, sent] of this.queuedByKoloft) {
-      if (!sent.started) continue
-      this.queuedByKoloft.delete(clientId)
-      cutOff.push(sent)
-    }
-    return cutOff
+    return this.takeStartedOnes()
+  }
+
+  private takeStartedOnes(): QueuedByKoloft[] {
+    const started = [...this.queuedByKoloft.values()].filter((sent) => sent.started)
+    for (const { clientId } of started) this.queuedByKoloft.delete(clientId)
+    return started
   }
 
   private forgetRunningTurns(): void {

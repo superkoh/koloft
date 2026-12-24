@@ -42,10 +42,12 @@ class CodexServerExited extends Error {}
 
 export class CodexRefused extends Error {}
 
+export type TurnOfAReplacedServer = 'none' | 'cut off' | 'may have ended'
+
 export type CodexUpstreamFactory = (
   frame: (read: ReadFrame) => void,
   failure: (error: Error) => void,
-  serverReplaced: (itsTurnWasCutOff: boolean) => void
+  serverReplaced: (itsTurn: TurnOfAReplacedServer) => void
 ) => CodexUpstream
 
 export interface KeptServer {
@@ -60,7 +62,7 @@ export interface CodexTransportOptions extends CodexProcessOptions {
   onFrame(direction: 'client' | 'server', frame: CodexFrame): void
   observes?(direction: 'client' | 'server', head: CodexFrameHead): boolean
   onDisconnect?(): void
-  onServerReplaced?(itsTurnWasCutOff: boolean): void
+  onServerReplaced?(itsTurn: TurnOfAReplacedServer): void
   onError?(error: Error): void
 }
 
@@ -826,9 +828,9 @@ export async function createCodexTransport(
         fail(error)
       },
       // CODEX§34
-      (itsTurnWasCutOff) => {
-        tell(() => options.onServerReplaced?.(itsTurnWasCutOff))
-        if (itsTurnWasCutOff) client?.terminate()
+      (itsTurn) => {
+        tell(() => options.onServerReplaced?.(itsTurn))
+        if (itsTurn !== 'none') client?.terminate()
       }
     )
     return started
@@ -842,7 +844,7 @@ export async function createCodexTransport(
     await upstream.stop().catch(report)
     if (stopping) return
     upstream = startUpstream()
-    tell(() => options.onServerReplaced?.(true))
+    tell(() => options.onServerReplaced?.('cut off'))
   }
   // CODEX§34
   const screenLeft = (): void => {

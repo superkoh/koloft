@@ -6,7 +6,11 @@ import os from 'os'
 import path from 'path'
 import { once } from 'events'
 import WebSocket from 'ws'
-import type { CodexFrame, KeptServer } from '../../src/agents/codex/main/codexTransport'
+import type {
+  CodexFrame,
+  KeptServer,
+  TurnOfAReplacedServer
+} from '../../src/agents/codex/main/codexTransport'
 import { remoteAnswerCommand } from '../../src/main/remote/install'
 import { sharedProcessTable } from '../../src/main/processTable'
 
@@ -477,12 +481,12 @@ describe('Codex TUI transport', () => {
   // CODEX§34
   it('an app-server that dies after it served the TUI drops the TUI without an error notice, says a turn may have been cut off, and the TUI that connects again gets a new app-server', async () => {
     const errors: Error[] = []
-    const replaced: boolean[] = []
+    const replaced: TurnOfAReplacedServer[] = []
     const transport = await createCodexTransport({
       binary,
       cwd: directory,
       onFrame: () => {},
-      onServerReplaced: (itsTurnWasCutOff) => replaced.push(itsTurnWasCutOff),
+      onServerReplaced: (itsTurn) => replaced.push(itsTurn),
       onError: (e) => errors.push(e)
     })
     cleanups.push(() => transport.stop())
@@ -499,7 +503,7 @@ describe('Codex TUI transport', () => {
       id: 3,
       result: { seen: ['initialize', 'initialized', 'thread/read'] }
     })
-    expect(replaced).toEqual([true])
+    expect(replaced).toEqual(['cut off'])
     expect(errors).toEqual([])
   })
 
@@ -528,16 +532,16 @@ describe('Codex TUI transport', () => {
   })
 
   const aRemoteAppServer = async () => {
-    const told: boolean[] = []
+    const told: TurnOfAReplacedServer[] = []
     const errors: Error[] = []
     const count = { lines: 0, upstreams: 0 }
     let failure!: (error: Error) => void
-    let serverReplaced!: (itsTurnWasCutOff: boolean) => void
+    let serverReplaced!: (itsTurn: TurnOfAReplacedServer) => void
     const transport = await createCodexTransport({
       binary,
       cwd: directory,
       onFrame: () => {},
-      onServerReplaced: (itsTurnWasCutOff) => told.push(itsTurnWasCutOff),
+      onServerReplaced: (itsTurn) => told.push(itsTurn),
       onError: (e) => errors.push(e),
       upstream: (frame, failed, replaced) => {
         failure = failed
@@ -580,23 +584,26 @@ describe('Codex TUI transport', () => {
   })
 
   // CODEX§34
-  it('a remote app-server replaced with no turn running leaves the screen connected, since a screen that is cut off never sends the prompt it was typed; one replaced in the middle of a turn has the screen connect again, since only that takes the lost turn off it', async () => {
+  it('a remote app-server replaced with no turn running leaves the screen connected, since a screen that is cut off never sends the prompt it was typed; one replaced in the middle of a turn, or of one that may have ended unseen, has the screen connect again, since only that takes the turn off it', async () => {
     const { transport, told, errors, count, serverReplaced } = await aRemoteAppServer()
-    const socket = await connect(transport.url)
+    let socket = await connect(transport.url)
     await handshake(socket)
 
-    serverReplaced(false)
+    serverReplaced('none')
     const reply = nextFrame(socket)
     socket.send(JSON.stringify({ id: 2, method: 'thread/read', params: {} }))
     expect(await reply).toEqual({ id: 2, result: {} })
     expect(count.lines).toBe(0)
 
-    const dropped = once(socket, 'close')
-    serverReplaced(true)
-    await dropped
-    await handshake(await connect(transport.url))
-    expect(count).toEqual({ lines: 1, upstreams: 1 })
-    expect(told).toEqual([false, true])
+    for (const itsTurn of ['cut off', 'may have ended'] as const) {
+      const dropped = once(socket, 'close')
+      serverReplaced(itsTurn)
+      await dropped
+      socket = await connect(transport.url)
+      await handshake(socket)
+    }
+    expect(count).toEqual({ lines: 2, upstreams: 1 })
+    expect(told).toEqual(['none', 'cut off', 'may have ended'])
     expect(errors).toEqual([])
   })
 

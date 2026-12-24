@@ -36,6 +36,7 @@ import {
   stopCodexServerCmd,
   stopCodexServerNobodyKeepsCmd,
   sweepCodexServersCmd,
+  THE_SERVER_STILL_RUNS_EXIT,
   type MachineLogin,
   type ServerStartedAgain
 } from '../../../../src/agents/codex/main/codexMachine'
@@ -2919,7 +2920,7 @@ describe('CodexSessions', () => {
           item: { type: 'userMessage', id: 'u1', clientId, content: [] }
         }
       })
-      onServerReplaced!(true)
+      onServerReplaced!('cut off')
       bind(0, A, repo, 2, 'thread/resume')
       await vi.waitFor(() => expect(queue.waiting.map((m) => m.input[0].text)).toEqual([PASSED_ON]))
       await send(WRITTEN[0], true)
@@ -5391,9 +5392,14 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     const launched = await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
     bind(0, A, repo, 1, 'thread/resume')
     expect(attachedToAnAgentThatKeptRunning(launched.id)).toBe(true)
-    answersOf.set(startTheTabServerAgainCmd(launched.id), { code: SSH_LINK_BROKE_EXIT })
-    expect(await startsAgain()).toBe('machine-unreached')
-    expect(attachedToAnAgentThatKeptRunning(launched.id)).toBe(true)
+    for (const [code, said] of [
+      [SSH_LINK_BROKE_EXIT, 'machine-unreached'],
+      [THE_SERVER_STILL_RUNS_EXIT, 'still-runs']
+    ] as const) {
+      answersOf.set(startTheTabServerAgainCmd(launched.id), { code })
+      expect(await startsAgain()).toBe(said)
+      expect(attachedToAnAgentThatKeptRunning(launched.id)).toBe(true)
+    }
     answersOf.delete(startTheTabServerAgainCmd(launched.id))
     expect(await startsAgain()).toBe('started')
     expect(attachedToAnAgentThatKeptRunning(launched.id)).toBe(false)

@@ -122,7 +122,7 @@ describe('CodexObservation: messages Koloft queued', () => {
     f.server('turn/started', { turn: { id: 't3' } })
     f.server('item/started', { ...userMessage('koloft-cut'), turnId: 't3' })
     expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
-    f.observer.serverReplaced(true)
+    f.observer.serverReplaced('cut off')
     expect(f.observer.takeQueuedCutOffByAReplacedServer().map((cut) => cut.text)).toEqual([
       'the report'
     ])
@@ -137,7 +137,7 @@ describe('CodexObservation: messages Koloft queued', () => {
     f.observer.queuedMessage('koloft-again', 'the report', true)
     f.server('turn/started', { turn: { id: 't1' } })
     f.server('item/started', { ...userMessage('koloft-again'), turnId: 't1' })
-    f.observer.serverReplaced(true)
+    f.observer.serverReplaced('cut off')
     expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([
       expect.objectContaining({ text: 'the report', sentAgain: true })
     ])
@@ -150,7 +150,7 @@ describe('CodexObservation: messages Koloft queued', () => {
     f.observer.queuedMessage('koloft-cut', 'the report')
     f.server('turn/started', { turn: { id: 't1' } })
     f.server('item/started', { ...userMessage('koloft-cut'), turnId: 't1' })
-    f.observer.serverReplaced(true)
+    f.observer.serverReplaced('cut off')
     f.bind(B, 2)
     expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
   })
@@ -170,7 +170,7 @@ describe('CodexObservation: an app-server replaced under a tab with no turn runn
   it('does not have a message the new server is working on sent a second time', () => {
     const f = fixture()
     f.bind()
-    f.observer.serverReplaced(false)
+    f.observer.serverReplaced('none')
     taken(f)
     expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
   })
@@ -179,8 +179,8 @@ describe('CodexObservation: an app-server replaced under a tab with no turn runn
     const f = fixture()
     f.bind()
     taken(f)
-    f.observer.serverReplaced(true)
-    f.observer.serverReplaced(false)
+    f.observer.serverReplaced('cut off')
+    f.observer.serverReplaced('none')
     expect(f.observer.takeQueuedCutOffByAReplacedServer().map((cut) => cut.text)).toEqual([
       'the report'
     ])
@@ -217,7 +217,7 @@ describe('CodexObservation: a TUI that reconnects', () => {
     f.bind()
     f.server('turn/started', { turn: { id: 't1' } })
     expect(f.status()).toBe('working')
-    f.observer.serverReplaced(true)
+    f.observer.serverReplaced('cut off')
     expect(f.status()).toBe('waiting')
   })
 })
@@ -1917,6 +1917,29 @@ describe('CodexObservation: a turn on a machine that ended while Koloft was clos
     const back = await reopen(m)
     expect(told(back)).toEqual([])
     expect(back.turnDone()).toBe(0)
+  })
+
+  // CODEX§34
+  it('a turn that may have ended while the line to its machine was broken, before its server was replaced, keeps the tab working until the screen is back on an idle thread and is told then, and the message from Koloft that started it is never sent again, not even once a later server is cut off', async () => {
+    const m = machineFor(sessionStore())
+    m.holds([leftRunning('completed')])
+    const f = m.start()
+    f.bind()
+    f.observer.queuedMessage('koloft-a', 'check the logs')
+    f.server('turn/started', { turn: { id: 'left' } })
+    f.server('item/started', {
+      item: { type: 'userMessage', id: 'u1', clientId: 'koloft-a', content: [] },
+      turnId: 'left'
+    })
+    f.observer.serverReplaced('may have ended')
+    expect(f.status()).toBe('working')
+    f.bind(A, 2, 'thread/resume')
+    expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
+    await settled()
+    expect(told(f).map((turn) => turn.said)).toEqual([[['owner', 'check the logs']]])
+    expect(f.status()).toBe('waiting')
+    f.observer.serverReplaced('cut off')
+    expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
   })
 
   it('with two turns live, the one still working after the other ended is the one told after the quit', async () => {
