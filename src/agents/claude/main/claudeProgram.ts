@@ -1,4 +1,3 @@
-import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execFile } from 'child_process'
@@ -14,7 +13,7 @@ import { CLAUDE_NOT_INSTALLED, claudeOwnCopy, claudeVersionsNow } from './claude
 export interface ClaudeForATab {
   koloftsCopy?: { binary: string; updatesPlugins: boolean }
   toldInTheTab?: string
-  toldToThePersonOnce?(): string | undefined
+  toldToThePersonOnce?: { words: string; markOnceTold: string }
 }
 
 const THE_PERSONS_OWN: ClaudeForATab = {}
@@ -154,20 +153,12 @@ export class ClaudeProgram {
       }
     return {
       koloftsCopy: { binary, updatesPlugins },
-      toldToThePersonOnce: () =>
-        newerOfTheirs && this.isFirstTold(version)
-          ? `Koloft runs ${product} ${version}, the version it is tested with. Your own is ${newerOfTheirs}, so models and features that are new in it may be missing here.`
-          : undefined
-    }
-  }
-
-  private isFirstTold(version: string): boolean {
-    const mark = path.join(this.cli.folderOf(version), 'told-theirs-is-newer')
-    try {
-      fs.writeFileSync(mark, '', { flag: 'wx' })
-      return true
-    } catch {
-      return false
+      toldToThePersonOnce: newerOfTheirs
+        ? {
+            words: `Koloft runs ${product} ${version}, the version it is tested with. Your own is ${newerOfTheirs}, so models and features that are new in it may be missing here.`,
+            markOnceTold: path.join(this.cli.folderOf(version), 'told-theirs-is-newer')
+          }
+        : undefined
     }
   }
 

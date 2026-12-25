@@ -491,17 +491,19 @@ function setForItsProgram(
       ...(koloftsCopy.updatesPlugins && { FORCE_AUTOUPDATE_PLUGINS: '1' })
     }
   }
-  const told = toldInTheTab ?? toldToThePersonOnce?.()
-  if (told)
+  const tell = (command: string): void => {
     settings.hooks.SessionStart.push({
       matcher: 'startup|resume',
-      hooks: [
-        {
-          type: 'command',
-          command: `printf %s ${shq(JSON.stringify({ systemMessage: told }))}`
-        }
-      ]
+      hooks: [{ type: 'command', command }]
     })
+  }
+  const say = (words: string): string =>
+    `printf %s ${shq(JSON.stringify({ systemMessage: words }))}`
+  if (toldInTheTab) tell(say(toldInTheTab))
+  if (toldToThePersonOnce) {
+    const { words, markOnceTold } = toldToThePersonOnce
+    tell(`if mkdir ${shq(markOnceTold)} 2>/dev/null; then ${say(words)}; fi`)
+  }
 }
 
 // CC§6
