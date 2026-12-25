@@ -25,6 +25,7 @@ import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionB
 import { Inbox } from '../../../../src/plugins/inbox/main/inbox'
 import type { HighCardNotice } from '../../../../src/plugins/inbox/api'
 import type { LaunchNotice } from '../../../../src/shared/pickAgain'
+import type { Turn } from '../../../../src/shared/turns'
 import type {
   BackendId,
   CronJob,
@@ -81,7 +82,7 @@ function makeHarness(
     turnUnderWay: boolean
     left: string[]
     startedOpen: number
-    onlyTurnUsedNoTool: boolean
+    turnsEndWithTheirMoment: boolean
     quitting: boolean
     inUse: string[]
   }
@@ -105,6 +106,7 @@ function makeHarness(
   setClock: (t: number) => void
   tick: (t?: number) => Promise<void>
   fireTimers: (t: number) => Promise<void>
+  turnEnded: (tabId: string, how?: Partial<Turn>, endedAfterTheNextBegan?: true) => void
 } {
   let clock = T0
   let nextId = 1
@@ -123,7 +125,7 @@ function makeHarness(
     turnUnderWay: false,
     left: [] as string[],
     startedOpen: 0,
-    onlyTurnUsedNoTool: false,
+    turnsEndWithTheirMoment: true,
     quitting: false,
     inUse: [] as string[]
   }
@@ -183,7 +185,6 @@ function makeHarness(
     sessionsItStartedOpen: async () => flags.startedOpen,
     closeForGood,
     tellToCarryOn,
-    itsOnlyTurnUsedNoTool: async () => flags.onlyTurnUsedNoTool,
     tellItDidNothing,
     turnUnderWay: () => flags.turnUnderWay,
     toast: (t: string) => {
@@ -222,8 +223,22 @@ function makeHarness(
   }
 
   const runner = new CronRunner(deps)
+  const turnEnded = (tabId: string, how: Partial<Turn> = {}, endedAfterTheNextBegan?: true): void =>
+    runner.onTurnEnded({
+      tabId,
+      turn: { said: [], reply: 'Done.', at: clock, ...how },
+      onlyAnsweredANudge: false,
+      endedAfterTheNextBegan
+    })
+  const onStatus = runner.onStatus.bind(runner)
+  runner.onStatus = (tabId, prev, next) => {
+    onStatus(tabId, prev, next)
+    if (!flags.turnsEndWithTheirMoment || next !== 'waiting') return
+    if (prev === 'working' || prev === 'approval') turnEnded(tabId, { usedATool: true })
+  }
   return {
     runner,
+    turnEnded,
     deps,
     jobs,
     flags,
@@ -1406,67 +1421,114 @@ describe('CronRunner — a live run growing up', () => {
     expect(await h.runner.runNow('j1')).toEqual({ ok: true })
   })
 
-  async function firstTurnEndedWithNoTool(
-    job: Partial<CronJob>,
-    over: Partial<RunnerDeps> = {},
-    before: SessionStatus = 'working'
-  ): Promise<ReturnType<typeof makeHarness>> {
+  type Harness = ReturnType<typeof makeHarness>
+  const USED_NO_TOOL: Partial<Turn> = {}
+  async function inItsFirstTurn(
+    job: Partial<CronJob> = { autoClose: true },
+    over: Partial<RunnerDeps> = {}
+  ): Promise<Harness> {
     const h = makeHarness([makeJob(job)], over)
-    h.flags.onlyTurnUsedNoTool = true
+    h.flags.turnsEndWithTheirMoment = false
     await h.runner.runNow('j1')
     h.runner.onBound('tab-1', 'sess-1')
-    if (before !== 'working') h.runner.onStatus('tab-1', 'working', before)
-    h.runner.onStatus('tab-1', before, 'waiting')
-    await flush()
     return h
   }
-
-  it('with "Close it" on, a run whose first turn used no tool is told so once and left open, and closes when its next turn ends, though that one used no tool either', async () => {
-    const h = await firstTurnEndedWithNoTool({ autoClose: true })
-    expect(h.tellItDidNothing.mock.calls).toEqual([['tab-1']])
-    expect(h.closeForGood).not.toHaveBeenCalled()
-
-    h.runner.onStatus('tab-1', 'waiting', 'working')
-    await h.fireTimers(T0 + 1 * MIN)
-    expect(h.closeForGood).not.toHaveBeenCalled()
-
-    h.runner.onStatus('tab-1', 'working', 'waiting')
+  async function itsTurnEnds(h: Harness, how: Partial<Turn>, before: SessionStatus = 'working') {
+    h.runner.onStatus('tab-1', before, 'waiting')
+    h.turnEnded('tab-1', how)
     await flush()
-    expect(h.closeForGood).toHaveBeenCalledTimes(1)
-    expect(h.tellItDidNothing).toHaveBeenCalledTimes(1)
-  })
+  }
 
-  it('with "Close it" on, a run told that its first turn used no tool, which starts no turn after that, still closes at the next check', async () => {
-    const h = await firstTurnEndedWithNoTool({ autoClose: true })
-    expect(h.closeForGood).not.toHaveBeenCalled()
-    await h.fireTimers(T0 + 1 * MIN)
-    expect(h.closeForGood).toHaveBeenCalledTimes(1)
-    expect(h.tellItDidNothing).toHaveBeenCalledTimes(1)
-  })
+  it.each(['before', 'after'])(
+    'with "Close it" on, a run whose first turn used no tool is told so once and left open, and closes when its next turn ends, though that one used no tool either; its turn is heard to end %s its state changes',
+    async (heard) => {
+      const h = await inItsFirstTurn()
+      if (heard === 'before') h.turnEnded('tab-1', USED_NO_TOOL)
+      await flush()
+      expect(h.tellItDidNothing).not.toHaveBeenCalled()
+      h.runner.onStatus('tab-1', 'working', 'waiting')
+      await flush()
+      if (heard === 'after') h.turnEnded('tab-1', USED_NO_TOOL)
+      await flush()
+      expect(h.tellItDidNothing.mock.calls).toEqual([['tab-1']])
+      expect(h.closeForGood).not.toHaveBeenCalled()
 
-  it('with "Close it" on, a run whose first turn used no tool closes as usual when Koloft cannot read its turns or cannot reach it', async () => {
-    const gone = async (): Promise<boolean> => Promise.reject(new Error('gone'))
+      h.runner.onStatus('tab-1', 'waiting', 'working')
+      await h.fireTimers(T0 + 1 * MIN)
+      expect(h.closeForGood).not.toHaveBeenCalled()
+
+      await itsTurnEnds(h, USED_NO_TOOL)
+      expect(h.closeForGood).toHaveBeenCalledTimes(1)
+      expect(h.tellItDidNothing).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('with "Close it" on, a run told that its first turn used no tool, or that Koloft could not tell, is looked at afresh at the next check: kept open by what is there by then, and closed once nothing is', async () => {
     for (const over of [
-      { itsOnlyTurnUsedNoTool: gone },
-      { tellItDidNothing: gone },
-      { tellItDidNothing: async () => false }
+      {},
+      { tellItDidNothing: async () => false },
+      { tellItDidNothing: async () => Promise.reject(new Error('gone')) }
     ]) {
-      const h = await firstTurnEndedWithNoTool({ autoClose: true }, over)
+      const h = await inItsFirstTurn({ autoClose: true }, over)
+      await itsTurnEnds(h, USED_NO_TOOL)
+      expect(h.closeForGood).not.toHaveBeenCalled()
+
+      h.flags.left = ['Changes not committed:\n?? report.md']
+      await h.fireTimers(T0 + 1 * MIN)
+      expect(h.closeForGood).not.toHaveBeenCalled()
+      expect(h.toasts.at(-1)).toContain('Changes not committed')
+
+      h.flags.left = []
+      await h.fireTimers(T0 + 2 * MIN)
       expect(h.closeForGood).toHaveBeenCalledTimes(1)
     }
   })
 
-  it('a run is told nothing when its first turn used a tool or asked the owner, which closes it at once, or when it is not set to "Close it", which leaves it open', async () => {
-    const usedATool = await firstTurnEndedWithNoTool(
-      { autoClose: true },
-      { itsOnlyTurnUsedNoTool: async () => false }
-    )
-    const asked = await firstTurnEndedWithNoTool({ autoClose: true }, {}, 'approval')
-    const leftOpen = await firstTurnEndedWithNoTool({})
-    expect([usedATool, asked, leftOpen].map((h) => h.closeForGood.mock.calls.length)).toEqual([
-      1, 1, 0
-    ])
-    for (const h of [usedATool, asked, leftOpen]) expect(h.tellItDidNothing).not.toHaveBeenCalled()
+  it('with "Close it" on, a run whose first turn used a tool, was stopped by the owner or asked the owner something is told nothing and closes as soon as that turn ends', async () => {
+    const usedATool = await inItsFirstTurn()
+    await itsTurnEnds(usedATool, { usedATool: true })
+    const stopped = await inItsFirstTurn()
+    await itsTurnEnds(stopped, { cutShort: 'interrupted' })
+    const asked = await inItsFirstTurn()
+    asked.runner.onStatus('tab-1', 'working', 'approval')
+    await itsTurnEnds(asked, USED_NO_TOOL, 'approval')
+    for (const h of [usedATool, stopped, asked]) {
+      expect(h.tellItDidNothing).not.toHaveBeenCalled()
+      expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('with "Close it" on, a run whose first turn is never heard to end, as when the owner stops Claude with Esc, is told nothing and closes at the next check', async () => {
+    const h = await inItsFirstTurn()
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.closeForGood).not.toHaveBeenCalled()
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    expect(h.tellItDidNothing).not.toHaveBeenCalled()
+  })
+
+  it('with "Close it" on, a run whose second turn began before Koloft could tell it anything is told nothing, and closes when that turn ends', async () => {
+    const promptedAfterEsc = await inItsFirstTurn()
+    promptedAfterEsc.runner.onStatus('tab-1', 'working', 'waiting')
+    promptedAfterEsc.runner.onStatus('tab-1', 'waiting', 'working')
+    const heardLate = await inItsFirstTurn()
+    heardLate.turnEnded('tab-1', USED_NO_TOOL, true)
+    for (const h of [promptedAfterEsc, heardLate]) {
+      h.turnEnded('tab-1', USED_NO_TOOL)
+      h.runner.onStatus('tab-1', 'working', 'waiting')
+      await flush()
+      expect(h.tellItDidNothing).not.toHaveBeenCalled()
+      expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('a run not set to "Close it" whose first turn used no tool is told nothing and stays open', async () => {
+    const h = await inItsFirstTurn({})
+    await itsTurnEnds(h, USED_NO_TOOL)
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(h.tellItDidNothing).not.toHaveBeenCalled()
+    expect(h.closeForGood).not.toHaveBeenCalled()
   })
 
   it('with "Close it" on, the update sent as the turn ends already says the run is closing, before Koloft has looked at its folder', async () => {
@@ -2495,6 +2557,22 @@ describe('CronRunner — quitting', () => {
     h.runner.onStatus('tab-1', 'working', 'waiting')
     await flush()
     expect(h.closeForGood).toHaveBeenCalledTimes(1)
+  })
+
+  it('with "Close it" on, a run Koloft left as it started, whose first turn then ends without a tool, is told so and left open, as a run started now is', async () => {
+    const before = makeHarness([makeJob({ autoClose: true })])
+    await before.runner.runNow('j1')
+    before.runner.quitSweep()
+    const onDisk = JSON.parse(JSON.stringify({ version: 1, jobs: before.jobs }))
+    const h = makeHarness(sanitizeCron(onDisk, ['/ws/a']).jobs)
+    h.flags.turnsEndWithTheirMoment = false
+    h.runner.startingTabIsBack('tab-1')
+    h.runner.onBound('tab-1', 's1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    h.turnEnded('tab-1')
+    await flush()
+    expect(h.tellItDidNothing.mock.calls).toEqual([['tab-1']])
+    expect(h.closeForGood).not.toHaveBeenCalled()
   })
 
   it('never tells a run to carry on whose turn had ended before the quit', async () => {

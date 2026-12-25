@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import type { AgentExit, LeftTab, TabEnded } from '@core/moment'
+import type { AgentExit, LeftTab, TabEnded, TurnEnded } from '@core/moment'
 import { isAbsoluteOnHost, isRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
 import type { InboxCardInput, InboxLink } from '@shared/inbox'
@@ -198,7 +198,6 @@ export interface RunnerDeps {
   sessionsItStartedOpen(tabId: string): Promise<number>
   closeForGood(tabId: string, root: string, worktree?: string): Promise<void>
   tellToCarryOn(tabId: string): Promise<CarryOn>
-  itsOnlyTurnUsedNoTool(tabId: string): Promise<boolean>
   tellItDidNothing(tabId: string): Promise<boolean>
   turnUnderWay(tabId: string): boolean
   failedTurn?(tabId: string): string | undefined
@@ -410,7 +409,7 @@ export class CronRunner {
   private cardCounts = new Map<string, number>()
   private lastNotedKept = new Map<string, string>()
   private awaitingCloseCheck = new Set<string>()
-  private toldIfItDidNothing = new Set<string>()
+  private firstTurn = new Map<string, 'under-way' | 'its-end-is-awaited' | 'did-nothing'>()
   private closeChecksFailedInARow = new Map<string, number>()
   private saidCouldNotCheck = new Map<string, string>()
   private killedRuns = new Map<string, string>()
@@ -503,7 +502,7 @@ export class CronRunner {
     this.runEpoch.delete(run.tabId)
     this.lastNotedKept.delete(run.tabId)
     this.awaitingCloseCheck.delete(run.tabId)
-    this.toldIfItDidNothing.delete(run.tabId)
+    this.firstTurn.delete(run.tabId)
     this.closeChecksFailedInARow.delete(run.tabId)
     this.saidCouldNotCheck.delete(run.tabId)
     this.cutOffByTheRestart.delete(run.tabId)
@@ -671,7 +670,7 @@ export class CronRunner {
         ...mark
       }
       this.live.set(res.tabId, run)
-      this.toldIfItDidNothing.add(res.tabId)
+      this.firstTurn.set(res.tabId, 'under-way')
       this.runEpoch.set(res.tabId, epoch)
       this.launched(job, run)
       this.refreshFolders()
@@ -1025,6 +1024,7 @@ export class CronRunner {
       const [line] = job.history.splice(i, 1)
       const startedAt = this.d.now()
       this.live.set(tabId, { ...lineOf(line), jobId: job.id, tabId, state: 'launching', startedAt })
+      this.firstTurn.set(tabId, 'under-way')
       this.armTimer(tabId, this.d.bindDeadlineMs, () => this.onDeadline(tabId))
       return this.push()
     }
@@ -1093,7 +1093,7 @@ export class CronRunner {
       if (itsTurnEnded) back.itsTurnEndedSince = true
       return
     }
-    if (next === 'approval') this.toldIfItDidNothing.delete(tabId)
+    if (next === 'approval') this.firstTurn.delete(tabId)
     let changed = false
     if (itsTurnEnded && run.state === 'running') {
       const failed = this.d.failedTurn?.(tabId)
@@ -1108,6 +1108,7 @@ export class CronRunner {
       if (run.state === 'done') run.wasDone = true
       run.state = 'running'
       delete run.error
+      this.firstTurn.delete(tabId)
       this.awaitingCloseCheck.delete(tabId)
       this.closeChecksFailedInARow.delete(tabId)
       delete run.kept
@@ -1118,6 +1119,16 @@ export class CronRunner {
     if (!changed) return
     if (run.state === 'done') void this.closeIfFinished(run)
     this.push()
+  }
+
+  onTurnEnded({ tabId, turn, endedAfterTheNextBegan }: TurnEnded): void {
+    const run = this.live.get(tabId)
+    if (!run || !this.firstTurn.has(tabId)) return
+    if (turn.usedATool || turn.cutShort || endedAfterTheNextBegan) this.firstTurn.delete(tabId)
+    else this.firstTurn.set(tabId, 'did-nothing')
+    if (!this.isStillDone(run)) return
+    this.clearTimer(tabId)
+    void this.closeIfFinished(run)
   }
 
   onTurnFailed(tabId: string, error: string): void {
@@ -1171,6 +1182,17 @@ export class CronRunner {
       return
     }
     run.closing ??= 'soon'
+    const firstTurn = this.firstTurn.get(tabId)
+    if (firstTurn === 'under-way') {
+      this.firstTurn.set(tabId, 'its-end-is-awaited')
+      return this.checkAgainLater(run)
+    }
+    this.firstTurn.delete(tabId)
+    if (firstTurn === 'did-nothing') {
+      await this.d.tellItDidNothing(tabId).catch(() => false)
+      if (this.isStillDone(run)) this.checkAgainLater(run)
+      return
+    }
     let checkFailed: unknown
     const held = await this.whatHoldsItOpen(run, job).catch((error: unknown) => {
       checkFailed = error
@@ -1202,11 +1224,6 @@ export class CronRunner {
         stillWaitingOn(waitsOn)
       )
     if (!busy && left.length === 0) {
-      if (await this.tellIfItDidNothing(tabId)) {
-        if (this.isStillDone(run)) this.checkAgainLater(run)
-        return
-      }
-      if (!this.isStillDone(run)) return
       this.dropRun(run)
       const folder = run.worktree && runFolder(job.workspacePath, run.worktree)
       if (folder) this.inFlight.add(folder)
@@ -1229,12 +1246,6 @@ export class CronRunner {
     }
     if (left.length > 0) this.keepOpen(run, job, left)
     this.checkAgainLater(run)
-  }
-
-  private async tellIfItDidNothing(tabId: string): Promise<boolean> {
-    if (!this.toldIfItDidNothing.delete(tabId)) return false
-    const didNothing = await this.d.itsOnlyTurnUsedNoTool(tabId).catch(() => false)
-    return didNothing && this.d.tellItDidNothing(tabId).catch(() => false)
   }
 
   private couldNotCheck(run: LiveRun, job: CronJob, error: unknown): void {
