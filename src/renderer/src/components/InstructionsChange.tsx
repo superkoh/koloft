@@ -174,7 +174,7 @@ function YesOrNoDialog({
     <div className={`modal-backdrop ${place}`}>
       <div
         ref={box}
-        tabIndex={-1}
+        tabIndex={keysTypedForTheTerminalPressNothing ? -1 : undefined}
         className="modal secret-modal"
         role="dialog"
         aria-label={title}
