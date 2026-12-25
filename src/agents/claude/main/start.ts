@@ -11,7 +11,7 @@ import { problemOf } from '../../../main/remote/ssh'
 import { agent } from '../agent'
 import { ClaudeBackend, machineHookSettings } from './backend'
 import { ClaudeDialogWatch } from './claudeDialogWatch'
-import { claudeAccountsOf } from './claudeAccounts'
+import { CLAUDE_INSTALL_COMMAND, claudeAccountsOf } from './claudeAccounts'
 import { pickMachineAccount } from './claudeAccountEnv'
 import { claudeCatalog, ownersClaudePlaywrightMcp } from './claudeCatalog'
 import { claudeTools } from './claudeShim'
@@ -107,6 +107,7 @@ export const start: StartAgent = (koloft) => {
   return {
     main: {
       id: agent.id,
+      installCommand: () => CLAUDE_INSTALL_COMMAND,
       oneShotTarget: async (model) => {
         const env = await pickedAccountEnv()
         if (!env) return null

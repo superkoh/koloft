@@ -34,6 +34,7 @@ import { startToolShimAsKoloftDoes as startToolShim } from './agentShims'
 import { standInMachine, type MachineSaid } from './standInMachine'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './storedSessionsUnwired'
+import { NO_VERSION_LIST } from './noVersionList'
 
 export const MACHINE = 'devbox'
 export const MACHINE_PACKAGE = 'm-0000000000000000'
@@ -466,6 +467,7 @@ export interface CodexSetup extends WiredIntoTheApp {
   run(machine: string, readable: string): MachineSaid
   ranOnTheMachine: string[]
   realMachine?: (name: string) => Machine
+  testedVersions?: CodexSessionDeps['testedVersions']
   agentTools?: boolean
   builtInStatusLine?: boolean
   browserEndpoint?: string
@@ -544,6 +546,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     browserEndpoint: () => c.browserEndpoint ?? '',
     openShimRoot: path.join(world.home, 'codex-open'),
     userData: world.userData,
+    testedVersions: c.testedVersions ?? NO_VERSION_LIST,
     playwrightBin: path.join(world.home, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',

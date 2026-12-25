@@ -19,8 +19,7 @@ export interface CliRuntime {
 
 export interface OwnCopyChoice {
   binary: string
-  unlessTheirsIs: string
-  onlyWithoutTheirs: boolean
+  theirsGoesFirst(version: string): boolean
   argsThatOnlyReadTheSettings: string[]
 }
 
@@ -68,7 +67,7 @@ export async function resolveCliRuntime(
   options: {
     env?: NodeJS.ProcessEnv
     shell?: string
-    ownCopy?: OwnCopyChoice
+    ownCopiesBestFirst?: OwnCopyChoice[]
   } = {}
 ): Promise<CliRuntime> {
   const given = options.env ?? process.env
@@ -98,21 +97,24 @@ export async function resolveCliRuntime(
     if (!binary || !path.isAbsolute(binary)) throw new Error(spec.notInstalled)
     return { ...(await versionOf(spec, binary, env)), isKoloftsCopy: false }
   }
-  const { ownCopy } = options
-  if (standIn || !ownCopy) return theirs()
+  const { ownCopiesBestFirst = [] } = options
+  if (standIn || !ownCopiesBestFirst.length) return theirs()
   const found = await theirs().catch(() => undefined)
-  if (found && (ownCopy.onlyWithoutTheirs || found.version === ownCopy.unlessTheirsIs)) return found
-  try {
-    const own = await versionOf(spec, ownCopy.binary, env)
-    if (found && isNewer(found.version, own.version))
-      await exec(own.binary, ownCopy.argsThatOnlyReadTheSettings, {
-        env,
-        timeout: VERSION_TIMEOUT_MS
-      })
-    return { ...own, isKoloftsCopy: true }
-  } catch {
-    return found ?? theirs()
+  for (const ownCopy of ownCopiesBestFirst) {
+    if (found && ownCopy.theirsGoesFirst(found.version)) return found
+    try {
+      const own = await versionOf(spec, ownCopy.binary, env)
+      if (found && isNewer(found.version, own.version))
+        await exec(own.binary, ownCopy.argsThatOnlyReadTheSettings, {
+          env,
+          timeout: VERSION_TIMEOUT_MS
+        })
+      return { ...own, isKoloftsCopy: true }
+    } catch {
+      continue
+    }
   }
+  return found ?? theirs()
 }
 
 async function versionOf(

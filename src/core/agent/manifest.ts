@@ -111,7 +111,6 @@ export interface AgentManifest {
   maker: string
   command: string
   signInCommand: string
-  installCommand: string
   nodePackageFolderNames: readonly string[]
   wordsThatNameMe: AgentWords
   skillPrefix: string
