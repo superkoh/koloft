@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   focusOnceNoDialogIsOpen,
+  giveTheKeysBackAfterADialog,
   theKeysAreInADialogOverTheWindow
 } from '../../src/renderer/src/dialogOpen'
 
@@ -66,6 +67,72 @@ describe('theKeysAreInADialogOverTheWindow', () => {
     expect(document.activeElement).toBe(field)
     expect(theKeysAreInADialogOverTheWindow()).toBe(false)
   })
+})
+
+describe('giveTheKeysBackAfterADialog', () => {
+  const letGoOf = async (key: string): Promise<void> => {
+    window.dispatchEvent(new KeyboardEvent('keyup', { key }))
+    await domSettled()
+  }
+  const noPlaceExpected = (): void => {
+    throw new Error('the keys had a place')
+  }
+
+  it('waits until Esc itself is let go, also when the last letter typed comes up after Esc went down, so no repeat of a held Esc reaches the session', async () => {
+    const terminal = button()
+    const { backdrop } = dialogWithAField()
+    giveTheKeysBackAfterADialog(terminal, true, noPlaceExpected)
+    backdrop.remove()
+    await domSettled()
+    expect(document.activeElement).toBe(document.body)
+    await letGoOf('z')
+    expect(document.activeElement).toBe(document.body)
+    await letGoOf('Escape')
+    expect(document.activeElement).toBe(terminal)
+  })
+
+  it.each([
+    ['Esc', true],
+    ['a click', false]
+  ])(
+    'closed by %s, leaves the keys to a web page that waited for the dialog to close, so a password never lands in the terminal',
+    async (_by, byEsc) => {
+      const terminal = button()
+      const { backdrop } = dialogWithAField()
+      const page = button()
+      focusOnce(page)
+      giveTheKeysBackAfterADialog(terminal, byEsc, noPlaceExpected)
+      backdrop.remove()
+      await domSettled()
+      if (byEsc) await letGoOf('Escape')
+      expect(document.activeElement).toBe(page)
+    }
+  )
+
+  it('leaves the keys in a dialog opened over the one that closed', async () => {
+    const terminal = button()
+    const { backdrop } = dialogWithAField()
+    const { field } = dialogWithAField()
+    giveTheKeysBackAfterADialog(terminal, true, noPlaceExpected)
+    backdrop.remove()
+    await letGoOf('Escape')
+    expect(document.activeElement).toBe(field)
+  })
+
+  it.each([
+    ['is gone', () => document.createElement('textarea')],
+    ['was already nowhere, as after a click on another session', () => document.body]
+  ])(
+    'asks for another place, the session on screen, when the place the keys came from %s',
+    async (_why, cameFrom) => {
+      const onScreen = button()
+      const { backdrop } = dialogWithAField()
+      giveTheKeysBackAfterADialog(cameFrom(), false, () => onScreen.focus())
+      backdrop.remove()
+      await domSettled()
+      expect(document.activeElement).toBe(onScreen)
+    }
+  )
 })
 
 describe('focusOnceNoDialogIsOpen', () => {

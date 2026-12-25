@@ -37,7 +37,10 @@ test.afterEach(({ env }) => killFakeRemote(env))
 const palette = (page: Page) => page.locator('.modal.palette')
 const paletteRows = (page: Page) => palette(page).locator('.cb-row')
 const hotRow = (page: Page) => palette(page).locator('.cb-row.hot')
+const clickBesideThePalette = (page: Page): Promise<void> =>
+  page.locator('.modal-backdrop').click({ position: { x: 5, y: 5 } })
 const SIDEBAR_BUTTON = '.aux-ico.sb-toggle'
+const TIME_FOR_THE_KEYBOARD_TO_MOVE_MS = 500
 
 async function openPalette(app: ElectronApplication, page: Page): Promise<void> {
   await sendShortcut(app, 'shortcut:command-palette')
@@ -151,7 +154,7 @@ test.describe('the command palette (⌘P) jumps to any session, workspace or act
     }
   })
 
-  test('⌘P opened before the session just clicked is on screen keeps every letter typed in it, also once the keyboard was handed back to a terminal earlier', async ({
+  test('⌘P opened before the session just clicked is on screen keeps every letter typed in it, also once the keyboard was handed back to a terminal earlier, and Esc then gives the keyboard to the session on screen', async ({
     app,
     page
   }) => {
@@ -177,22 +180,32 @@ test.describe('the command palette (⌘P) jumps to any session, workspace or act
     await expect(palette(page).getByRole('textbox', { name: 'Ask or jump' })).toHaveValue(
       'settings'
     )
+
+    const tabId = await wsRows(page, 'ws-a').getAttribute('data-tab-id')
+    const typedIntoTheSession = await recordKeysSentTo(app, tabId!)
+    await page.keyboard.press('Escape')
+    await expect.poll(() => focusOwner(page)).toBe('tui')
+    await page.keyboard.type('hello')
+    await expect.poll(typedIntoTheSession).toBe('hello')
   })
 
-  test('⌘P closed with nothing picked, by Esc or by a click beside it, lets the owner type on where they were, in the session or in the note, and the session never gets that Esc', async ({
+  test('⌘P closed with nothing picked, by an Esc held down or by a click beside it, lets the owner type on where they were, in the session or in the note, and the session never gets that Esc', async ({
     app,
     page
   }) => {
     test.setTimeout(120_000)
+    const holdEsc = async (): Promise<void> => {
+      await page.keyboard.down('Escape')
+      await expect(palette(page)).toHaveCount(0)
+      await page.keyboard.down('Escape')
+      await page.keyboard.up('Escape')
+    }
     const thinkAgainWith = async (close: () => Promise<void>): Promise<void> => {
       await openPalette(app, page)
       await page.keyboard.type('zz')
       await close()
       await expect(palette(page)).toHaveCount(0)
     }
-    const pressEsc = (): Promise<void> => page.keyboard.press('Escape')
-    const clickBesideIt = (): Promise<void> =>
-      page.locator('.modal-backdrop').click({ position: { x: 5, y: 5 } })
 
     await waitBooted(page)
     await startSessionIn(page, 'ws-a')
@@ -202,18 +215,41 @@ test.describe('the command palette (⌘P) jumps to any session, workspace or act
     const typedIntoTheSession = await recordKeysSentTo(app, tabId!)
 
     await page.keyboard.type('fix the')
-    await thinkAgainWith(pressEsc)
+    await thinkAgainWith(holdEsc)
+    await expect.poll(() => focusOwner(page)).toBe('tui')
     await page.keyboard.type(' login')
-    await thinkAgainWith(clickBesideIt)
+    await thinkAgainWith(() => clickBesideThePalette(page))
+    await expect.poll(() => focusOwner(page)).toBe('tui')
     await page.keyboard.type(' page')
     await expect.poll(typedIntoTheSession).toBe('fix the login page')
 
     await sendShortcut(app, 'shortcut:focus-notes')
     await expect(notesArea(page)).toBeFocused()
     await page.keyboard.type('buy')
-    await thinkAgainWith(pressEsc)
+    await thinkAgainWith(holdEsc)
+    await expect(notesArea(page)).toBeFocused()
     await page.keyboard.type(' milk')
     await expect(notesArea(page)).toHaveValue('buy milk')
+  })
+
+  test('the keyboard moved from ⌘P to the note by its shortcut stays in the note when a click beside ⌘P closes it', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(120_000)
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    await centerTerm(page).click()
+    await expect.poll(() => focusOwner(page)).toBe('tui')
+
+    await openPalette(app, page)
+    await sendShortcut(app, 'shortcut:focus-notes')
+    await expect(notesArea(page)).toBeFocused()
+    await clickBesideThePalette(page)
+    await expect(palette(page)).toHaveCount(0)
+    await page.waitForTimeout(TIME_FOR_THE_KEYBOARD_TO_MOVE_MS)
+    await page.keyboard.type('milk')
+    await expect(notesArea(page)).toHaveValue('milk')
   })
 
   test('a word that matches a long history lists the first batch of sessions, and ↓ past the last one or scrolling to the end brings in the rest', async ({
