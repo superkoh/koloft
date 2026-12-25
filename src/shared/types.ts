@@ -895,6 +895,7 @@ export interface BackendSessionInfo {
   lastWritten?: string
   liveWrites?: number
   lastAction?: string
+  asksInTheBrowser?: string
   modelBusy?: boolean
   account?: string
   pickedAccount?: string

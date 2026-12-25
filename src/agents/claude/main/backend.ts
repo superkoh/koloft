@@ -505,7 +505,7 @@ export class ClaudeBackend implements SessionBackend {
         const host = d.tracker.remoteOf(tabId)?.host
         return host ? d.machines.newInTheMirrorSince(host) : Date.now()
       },
-      asksToSignIn: (tabId) => d.tracker.asksToSignIn(tabId),
+      asksInTheBrowser: (tabId, question) => d.tracker.asksInTheBrowser(tabId, question),
       screen: (tabId) => d.screenLines(tabId),
       couldNotBringTheDraftBack: (tabId) =>
         d.notice(
@@ -554,6 +554,10 @@ export class ClaudeBackend implements SessionBackend {
 
   dialogDrawn(tabId: string): void {
     this.asks.dialogDrawn(tabId)
+  }
+
+  asksChanged(tabId: string): void {
+    this.asks.asksChanged(tabId)
   }
 
   dialogAnsweredOnScreen(tabId: string): void {
@@ -1497,6 +1501,7 @@ export class ClaudeBackend implements SessionBackend {
           { ...line, fromBeforeThisRun: fromBeforeThisRun.has(line) },
           'itsEvent'
         )
+      this.d.tracker.asksInTheBrowser(tabId)
       return
     }
     const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)

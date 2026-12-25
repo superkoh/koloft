@@ -3763,7 +3763,9 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   says the sign-in is over.** 2026-12-25, CC 2.1.358 linux-arm64 in Docker
   (`--network none`), a stand-in Messages API and the 401 server, one run per case. The
   assistant line with the `mcp__…` `tool_use` lands about 0.12 s after the box's
-  `PermissionRequest`, so a new assistant line does not mean the box was answered.
+  `PermissionRequest`, so a new assistant line does not mean the box was answered. The
+  question names the server as the settings do (`MCP server "authsrv" needs you to sign
+  in to use this tool. Sign in now?`).
   - `Not now`: `PostToolUseFailure` and the `tool_result` line (`is_error`) 0.12 s after
     the key, then `Stop`.
   - `Sign in with browser`, left undone: 7501 `working`, no hook and no line for the 14 s

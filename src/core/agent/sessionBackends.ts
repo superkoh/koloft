@@ -400,7 +400,7 @@ export class SessionBackends {
         nativeSessionId: s.nativeSessionId ?? s.sessionId,
         overseer: this.isKoloftsOwnSession(s.tabId) || this.isKoloftsOwnSession(s.sessionId),
         turnOver: this.turnOver(s.tabId),
-        asking: this.askingOf(s.tabId),
+        asking: this.askingOf(s.tabId) ?? s.asksInTheBrowser,
         docVerdicts: s.sessionId ? this.verdictsOnFilesOf(s.sessionId) : undefined
       }))
     )
