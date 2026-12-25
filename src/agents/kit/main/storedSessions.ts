@@ -267,6 +267,8 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return undefined as P
   }
 
+  protected onceItRuns(_run: R): void {}
+
   protected async endRun(_run: R): Promise<void> {}
 
   protected exitedOnItsOwn(_run: R): boolean {
@@ -1041,6 +1043,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         prepared
       )
       this.runs.set(run.tabId, run)
+      this.onceItRuns(run)
     } catch (error) {
       if (madeForThisLaunch && !this.shuttingDown) {
         place.folder = undefined

@@ -74,7 +74,7 @@ export function AboutPane(): JSX.Element {
             <small>
               Fonts, notifications, pane sizes, every plugin and connector switch and the rest go
               back to factory values.{' '}
-              <b className="set-keep">{`Kept: everything on the Accounts, Sessions and Assist pages, your Git accounts, each workspace's Session defaults, ${butler} and your Discord setup.`}</b>
+              <b className="set-keep">{`Kept: everything on the Accounts, Sessions and Assist pages, your Git accounts, each workspace's Session defaults, your answers about a project's own settings, ${butler} and your Discord setup.`}</b>
             </small>
           </div>
           <button className="mini danger" disabled={confirming} onClick={() => setConfirming(true)}>

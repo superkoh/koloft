@@ -1214,19 +1214,33 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       if (method === 'config/read') {
         const mcpServers = read('fake-codex-mcp-servers.json')
         const developerInstructions = topLevelStringInConfig('developer_instructions')
+        const config = {
+          model: 'gpt-5.5',
+          approval_policy: topLevelStringInConfig('approval_policy') ?? null,
+          sandbox_mode: topLevelStringInConfig('sandbox_mode') ?? null,
+          ...(mcpServers && { mcp_servers: JSON.parse(mcpServers) }),
+          ...(developerInstructions !== undefined && {
+            developer_instructions: developerInstructions
+          })
+        }
+        const project = p.cwd && projectLayerOf(p.cwd)
+        const user = { name: { type: 'user', file: path.join(codexHome, 'config.toml') }, config }
         result(id, {
-          config: {
-            model: 'gpt-5.5',
-            approval_policy: topLevelStringInConfig('approval_policy') ?? null,
-            sandbox_mode: topLevelStringInConfig('sandbox_mode') ?? null,
-            ...(mcpServers && { mcp_servers: JSON.parse(mcpServers) }),
-            ...(developerInstructions !== undefined && {
-              developer_instructions: developerInstructions
-            })
-          },
+          config: project && !project.disabledReason ? { ...config, ...project.config } : config,
           origins: {},
-          layers: []
+          layers: project ? [project, user] : []
         })
+        return
+      }
+      // CODEX§11
+      if (method === 'fs/readDirectory' || method === 'fs/readFile') {
+        try {
+          if (method === 'fs/readFile')
+            result(id, { dataBase64: fs.readFileSync(p.path).toString('base64') })
+          else result(id, { entries: fs.readdirSync(p.path).map((fileName) => ({ fileName })) })
+        } catch {
+          error(id, 'No such file or directory (os error 2)')
+        }
         return
       }
       if (method === 'account/read' && flag('fake-codex-account-read-fails')) {
@@ -1571,6 +1585,34 @@ function topLevelStringInConfig(key) {
     if (m) return JSON.parse(m[1])
   }
   return undefined
+}
+
+// CODEX§11
+function projectLayerOf(cwd) {
+  const dotCodexFolder = path.join(cwd, '.codex')
+  const configFile = path.join(dotCodexFolder, 'config.toml')
+  if (dotCodexFolder === codexHome || !fs.existsSync(dotCodexFolder)) return undefined
+  const config = {}
+  let table = config
+  for (const line of fs.existsSync(configFile)
+    ? fs.readFileSync(configFile, 'utf8').split('\n')
+    : []) {
+    const header = /^\[([\w.-]+)\]$/.exec(line)?.[1]
+    const [, key, value] = /^([\w-]+) = (.+)$/.exec(line) ?? []
+    if (header) {
+      table = config
+      for (const name of header.split('.')) table = table[name] ??= {}
+    } else if (key) table[key] = JSON.parse(value)
+  }
+  const realDir = fs.realpathSync(cwd)
+  const held = argv.some((a) => a.startsWith('projects=') && a.includes(JSON.stringify(realDir)))
+  return {
+    name: { type: 'project', dotCodexFolder },
+    config,
+    ...((held || !trustedInConfig(cwd)) && {
+      disabledReason: `To load project-local config, add ${realDir} as a trusted project`
+    })
+  }
 }
 
 function trustedInConfig(dir) {

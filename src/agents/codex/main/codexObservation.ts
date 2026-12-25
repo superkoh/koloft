@@ -1,3 +1,4 @@
+import type { LimitsOfAThread } from './codexProjectSettings'
 import { PLAN_READY, type BackgroundItem } from '@shared/types'
 import { codexEditTarget, codexItemDid, codexTaskName } from './codexItemDid'
 import type { SessionEvent } from '@shared/sessionEvent'
@@ -107,6 +108,7 @@ export interface ThreadOpened {
   change: 'replace' | 'switch'
   approver?: string
   approverIsTheirPick: boolean
+  limits: LimitsOfAThread
   forkedNowFrom?: string | null
 }
 
@@ -751,6 +753,7 @@ export class CodexObservation {
         change: req.method === 'thread/start' ? 'replace' : 'switch',
         approver: nonEmptyString(result.approvalsReviewer),
         approverIsTheirPick: !!req.namesTheirPick,
+        limits: { approvalPolicy: result.approvalPolicy, sandbox: result.sandbox },
         forkedNowFrom: req.method === 'thread/fork' ? thread.forkedFromId : undefined
       })
       if (leftAtWork) this.unseen.tellNow(leftAtWork)
