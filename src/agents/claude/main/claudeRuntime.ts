@@ -1,7 +1,7 @@
 import path from 'path'
 import { shq } from '@shared/shellQuote'
 import type { CliSpec } from '../../../main/cliRuntime'
-import type { TestedVersions, VersionsNow } from '../../../main/testedVersions'
+import type { ListOfTestedVersions, VersionsNow } from '../../../main/testedVersions'
 import { shippedNode } from '../../../main/shippedFiles'
 import { OwnCopy } from '@agents/kit/main/ownCopy'
 import { agent } from '../agent'
@@ -22,8 +22,6 @@ const CLAUDE: Omit<CliSpec, 'testedLine'> = {
 // CC§44
 const ANTHROPIC_SIGNS_AS_TEAM = 'Q6L2SF6YDW'
 const RELEASES = 'https://downloads.claude.ai/claude-code-releases'
-
-export type ListOfTestedVersions = Pick<TestedVersions, 'of'>
 
 // CC§16
 export const claudeVersionsNow = (list: ListOfTestedVersions): VersionsNow =>

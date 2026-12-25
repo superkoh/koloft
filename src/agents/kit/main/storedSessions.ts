@@ -278,6 +278,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       cli,
       untestedNotice,
       envItRunsIn: (env) => this.withShippedTools(env),
+      firstLookMayWaitForADownload: true,
       say: (message) => this.deps.error(message)
     })
   }

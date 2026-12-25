@@ -110,7 +110,7 @@ export interface ClaudeAccountDeps {
   claudeBackend: {
     picked(tabId: string, skipFlag: boolean): void
     forgetAvailability(): void
-    availability(): Promise<{ available: boolean }>
+    isInstalled(): Promise<boolean>
     envForAOneShot(): Promise<Record<string, string>>
   }
   loginEnvReady(): Promise<void>
@@ -486,7 +486,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     if (v !== 'ok') return v
     const cancelsSeen = cancelsOf(name)
     claudeBackend.forgetAvailability()
-    const installFirst = !(await claudeBackend.availability()).available
+    const installFirst = !(await claudeBackend.isInstalled())
     const envOfItsProgram = installFirst ? {} : await claudeBackend.envForAOneShot()
     if (cancelledSince(name, cancelsSeen)) return 'ok'
     const installing = installFirst ? installTabOf('claude') : null

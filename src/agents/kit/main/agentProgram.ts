@@ -1,7 +1,7 @@
 import fs from 'fs'
 import type { BackendAvailability, BackendId } from '@shared/types'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
-import type { CliRuntime } from '../../../main/cliRuntime'
+import { NoCli, type CliRuntime, type WhyNoCli } from '../../../main/cliRuntime'
 import { forgetAgentsInLoginShell } from '../../../main/loginShell'
 import { isNewer } from '../../../main/releaseNotes'
 import { runtimeToStartOn, type AgentCli } from './ownCopy'
@@ -21,55 +21,65 @@ async function programFileAt(binary: string): Promise<string | undefined> {
   }
 }
 
+const filesOf = async ({ binary, theirs }: CliRuntime): Promise<string> =>
+  (await Promise.all([programFileAt(binary), theirs && programFileAt(theirs.binary)])).join('\n')
+
 export interface AgentProgramFacts {
   id: BackendId
   cli: AgentCli
   untestedNotice(version: string): string
   envItRunsIn(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
+  firstLookMayWaitForADownload: boolean
   say(message: string): void
 }
 
 export class AgentProgram {
-  binary?: string
-  version?: string
-  env?: NodeJS.ProcessEnv
-  isKoloftsCopy = false
-  newerOfTheirs?: string
-  whyUnavailable?: unknown
+  private runtime?: CliRuntime
+  private whyNoRuntime?: WhyNoCli
   private probed?: { at: number; reply: BackendAvailability }
   private probing?: Promise<BackendAvailability>
   private probingForATab = false
   private probedBefore = false
-  private fileProbed?: Promise<string | undefined>
+  private filesProbed?: Promise<string>
   private lastNotice?: string
 
   constructor(private facts: AgentProgramFacts) {}
+
+  get runs(): CliRuntime | undefined {
+    return this.runtime
+  }
+
+  get whyNone(): WhyNoCli | undefined {
+    return this.whyNoRuntime
+  }
+
+  get binary(): string | undefined {
+    return this.runtime?.binary
+  }
+
+  get version(): string | undefined {
+    return this.runtime?.version
+  }
+
+  get env(): NodeJS.ProcessEnv | undefined {
+    return this.runtime?.env
+  }
 
   private get cli(): AgentCli {
     return this.facts.cli
   }
 
-  private runFromNowOn({
-    binary,
-    env,
-    version,
-    verified,
-    isKoloftsCopy,
-    newerOfTheirs
-  }: CliRuntime): BackendAvailability {
-    this.binary = binary
-    this.fileProbed = programFileAt(binary)
-    this.version = version
-    this.env = this.facts.envItRunsIn(env)
-    this.isKoloftsCopy = isKoloftsCopy
-    this.newerOfTheirs = newerOfTheirs
-    this.whyUnavailable = undefined
+  private runFromNowOn(runtime: CliRuntime): BackendAvailability {
+    const { version, verified, isKoloftsCopy } = runtime
+    this.runtime = { ...runtime, env: this.facts.envItRunsIn(runtime.env) }
+    this.filesProbed = filesOf(runtime)
+    this.whyNoRuntime = undefined
     return { id: this.facts.id, available: true, version, verified, isKoloftsCopy }
   }
 
   private runNothingFromNowOn(error: unknown): BackendAvailability {
-    this.runNothing()
-    this.whyUnavailable = error
+    this.runtime = undefined
+    this.whyNoRuntime = error instanceof NoCli ? error.why : undefined
     const { id } = this.facts
     return {
       id,
@@ -78,16 +88,8 @@ export class AgentProgram {
     }
   }
 
-  private runNothing(): void {
-    this.binary = undefined
-    this.version = undefined
-    this.env = undefined
-    this.isKoloftsCopy = false
-    this.newerOfTheirs = undefined
-  }
-
   private probe(forATab: boolean): Promise<() => BackendAvailability> {
-    const whenTooOld = forATab || !this.probedBefore
+    const whenTooOld = forATab || (this.facts.firstLookMayWaitForADownload && !this.probedBefore)
     this.probedBefore = true
     return runtimeToStartOn(this.cli, { whenTooOld, whenTakenBack: forATab }, this.facts.say).then(
       (runtime) => () => this.runFromNowOn(runtime),
@@ -95,11 +97,15 @@ export class AgentProgram {
     )
   }
 
+  async lookAgainIfAProgramChanged(): Promise<void> {
+    const { runtime, filesProbed } = this
+    if (runtime && (await filesOf(runtime)) !== (await filesProbed)) this.forgetAvailability()
+  }
+
   // ADR-0066
   async availabilityForATab(): Promise<BackendAvailability> {
-    const { binary, probed } = this
-    const programChanged = !!binary && (await programFileAt(binary)) !== (await this.fileProbed)
-    if (programChanged) this.forgetAvailability()
+    await this.lookAgainIfAProgramChanged()
+    const { probed } = this
     const joinsALookThatWasNotForATab = !!this.probing && !this.probingForATab
     const isFine = ({ available, version }: BackendAvailability): boolean =>
       available && !(version && this.cli.takenBack(version))
@@ -114,10 +120,13 @@ export class AgentProgram {
     opts: { force?: boolean; forATab?: boolean } = {}
   ): Promise<BackendAvailability> {
     const probed = this.probed
+    const aTabMayWaitForADownload = !!this.probing && this.probingForATab
     if (
       !opts.force &&
       probed &&
-      (probed.reply.available || Date.now() - probed.at < AVAILABILITY_FAILURE_MS)
+      (probed.reply.available ||
+        aTabMayWaitForADownload ||
+        Date.now() - probed.at < AVAILABILITY_FAILURE_MS)
     )
       return probed.reply
     if (this.probing) return this.probing
@@ -181,7 +190,7 @@ export class AgentProgram {
 
   forget(): void {
     this.forgetAvailability()
-    this.runNothing()
+    this.runtime = undefined
   }
 
   noteGone(error: unknown): void {

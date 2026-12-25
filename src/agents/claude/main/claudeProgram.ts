@@ -5,22 +5,18 @@ import { execFile } from 'child_process'
 import type { BackendAvailability } from '@shared/types'
 import { AgentProgram } from '@agents/kit/main/agentProgram'
 import type { OwnCopy } from '@agents/kit/main/ownCopy'
-import { LoginShellError } from '../../../main/loginShell'
+import { isNewer } from '../../../main/releaseNotes'
+import type { ListOfTestedVersions } from '../../../main/testedVersions'
 import { agent } from '../agent'
 import { forgetClaudeProbe, probeClaude } from './claudeProbe'
-import {
-  CLAUDE_NOT_INSTALLED,
-  claudeOwnCopy,
-  claudeVersionsNow,
-  type ListOfTestedVersions
-} from './claudeRuntime'
+import { CLAUDE_NOT_INSTALLED, claudeOwnCopy, claudeVersionsNow } from './claudeRuntime'
 
 export interface ClaudeForATab {
   koloftsCopy?: { binary: string; updatesPlugins: boolean }
   toldInTheTab?: string
+  toldToThePersonOnce?(): string | undefined
 }
 
-const PRODUCT = 'Claude Code'
 const THE_PERSONS_OWN: ClaudeForATab = {}
 
 // CC§44
@@ -62,6 +58,14 @@ function readSettingsWith(
   })
 }
 
+interface TheCopyInAFolder {
+  binary: string
+  version: string
+  newerOfTheirs?: string
+  givesWayToTheirs: boolean
+  updatesPlugins: boolean
+}
+
 // ADR-0066
 export class ClaudeProgram {
   private cli: OwnCopy
@@ -75,8 +79,9 @@ export class ClaudeProgram {
       id: agent.id,
       cli: this.cli,
       untestedNotice: (version) =>
-        `${PRODUCT} ${version} is newer than the version Koloft was tested with. It may misbehave.`,
+        `${this.cli.product} ${version} is newer than the version Koloft was tested with. It may misbehave.`,
       envItRunsIn: (env) => env,
+      firstLookMayWaitForADownload: false,
       say: d.say
     })
   }
@@ -86,18 +91,17 @@ export class ClaudeProgram {
     return claudeVersionsNow(this.d.list).isListed
   }
 
-  private get shellFailure(): LoginShellError | undefined {
-    const { whyUnavailable } = this.program
-    const cause = whyUnavailable instanceof Error ? whyUnavailable.cause : undefined
-    return cause instanceof LoginShellError ? cause : undefined
+  private get couldNotTell(): boolean {
+    const { whyNone } = this.program
+    return whyNone === 'shell-failed' || whyNone === 'shell-exited' || whyNone === 'version-unread'
   }
 
   async availability(): Promise<BackendAvailability> {
     if (this.mayRunItsCopy) {
       const reply = await this.program.availability()
-      const { shellFailure } = this
-      const mayBeInstalled = shellFailure && shellFailure.reason !== 'exited'
-      return mayBeInstalled ? { id: agent.id, available: true } : reply
+      const { whyNone } = this.program
+      const isMissing = whyNone === 'not-installed' || whyNone === 'shell-exited'
+      return reply.available || isMissing ? reply : { id: agent.id, available: true }
     }
     const { found } = await probeClaude()
     return {
@@ -108,8 +112,7 @@ export class ClaudeProgram {
   }
 
   async isInstalled(): Promise<boolean> {
-    const { available, reason } = await this.availability()
-    return available || reason !== CLAUDE_NOT_INSTALLED
+    return (await this.availability()).available
   }
 
   forgetAvailability(): void {
@@ -117,26 +120,43 @@ export class ClaudeProgram {
     forgetClaudeProbe()
   }
 
+  private async theCopyIn(folder: string): Promise<TheCopyInAFolder | undefined> {
+    const { runs } = this.program
+    if (!runs?.isKoloftsCopy) return undefined
+    const { binary, version, env, theirs } = runs
+    const settings = await readSettingsWith(binary, folder, env)
+    const newerOfTheirs = theirs && isNewer(theirs.version, version) ? theirs.version : undefined
+    return {
+      binary,
+      version,
+      newerOfTheirs,
+      givesWayToTheirs:
+        !!newerOfTheirs && !settings?.areAllValid && !this.cli.takenBack(newerOfTheirs),
+      updatesPlugins: !!settings?.keepUpdatesOn
+    }
+  }
+
   async forATabIn(folder: string): Promise<ClaudeForATab> {
     if (!this.mayRunItsCopy) return THE_PERSONS_OWN
+    await this.program.availability()
+    if (this.couldNotTell) return THE_PERSONS_OWN
     const { available, reason } = await this.program.availabilityForATab()
-    if (!available) {
-      if (this.shellFailure) return THE_PERSONS_OWN
-      throw new Error(reason)
-    }
-    const { binary, version, env, isKoloftsCopy, newerOfTheirs } = this.program
+    if (this.couldNotTell) return THE_PERSONS_OWN
+    if (!available) throw new Error(reason)
     this.program.startsATab()()
-    if (!isKoloftsCopy || !binary || !version) return THE_PERSONS_OWN
-    const settings = await readSettingsWith(binary, folder, env)
-    if (newerOfTheirs && !settings?.areAllValid)
+    const copy = await this.theCopyIn(folder)
+    if (!copy) return THE_PERSONS_OWN
+    const { product } = this.cli
+    const { binary, version, newerOfTheirs, givesWayToTheirs, updatesPlugins } = copy
+    if (givesWayToTheirs)
       return {
-        toldInTheTab: `This tab runs your own ${PRODUCT} ${newerOfTheirs}. Koloft is tested with ${version}, but that version cannot read all of your settings.`
+        toldInTheTab: `This tab runs your own ${product} ${newerOfTheirs}. Koloft is tested with ${version}, but that version cannot read all of your settings.`
       }
     return {
-      koloftsCopy: { binary, updatesPlugins: !!settings?.keepUpdatesOn },
-      toldInTheTab:
+      koloftsCopy: { binary, updatesPlugins },
+      toldToThePersonOnce: () =>
         newerOfTheirs && this.isFirstTold(version)
-          ? `Koloft runs ${PRODUCT} ${version}, the version it is tested with. Your own is ${newerOfTheirs}, so models and features that are new in it may be missing here.`
+          ? `Koloft runs ${product} ${version}, the version it is tested with. Your own is ${newerOfTheirs}, so models and features that are new in it may be missing here.`
           : undefined
     }
   }
@@ -153,11 +173,12 @@ export class ClaudeProgram {
 
   async envForAOneShot(): Promise<Record<string, string>> {
     if (!this.mayRunItsCopy) return {}
+    await this.program.lookAgainIfAProgramChanged()
     await this.program.availability()
-    const { binary, env, isKoloftsCopy, newerOfTheirs } = this.program
-    if (!binary || !isKoloftsCopy) return {}
-    if (newerOfTheirs && !(await readSettingsWith(binary, os.tmpdir(), env))?.areAllValid) return {}
-    return { KOLOFT_CLAUDE_PROGRAM: binary, DISABLE_AUTOUPDATER: '1' }
+    const copy = await this.theCopyIn(os.tmpdir())
+    return copy && !copy.givesWayToTheirs
+      ? { KOLOFT_CLAUDE_PROGRAM: copy.binary, DISABLE_AUTOUPDATER: '1' }
+      : {}
   }
 
   // ADR-0067

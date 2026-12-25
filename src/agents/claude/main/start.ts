@@ -9,9 +9,9 @@ import { statusLineSetting } from '../../../main/statuslineParts'
 import { installThen } from '../../../main/toolInstall'
 import { problemOf } from '../../../main/remote/ssh'
 import { agent } from '../agent'
-import { ClaudeBackend, machineHookSettings } from './backend'
+import { ClaudeBackend, machineHookSettings, type ClaudeBackendDeps } from './backend'
 import { ClaudeDialogWatch } from './claudeDialogWatch'
-import { ClaudeProgram, type ClaudeForATab } from './claudeProgram'
+import { ClaudeProgram } from './claudeProgram'
 import { CLAUDE_INSTALL_COMMAND, claudeAccountsOf } from './claudeAccounts'
 import { pickMachineAccount } from './claudeAccountEnv'
 import { claudeCatalog, ownersClaudePlaywrightMcp } from './claudeCatalog'
@@ -64,17 +64,10 @@ export const start: StartAgent = (koloft) => {
   let hookScript = ''
   let settingsDir = ''
   let shimRegDir = ''
-  let writeHookSettings:
-    | ((
-        tabId: string,
-        allowKoloft: boolean,
-        conductor: boolean,
-        playwrightServers?: string[],
-        claude?: ClaudeForATab
-      ) => string)
-    | undefined
+  let writeHookSettings: ClaudeBackendDeps['hookSettings'] | undefined
   const plainShim = {
-    hookSettings: (tabId: string): string | undefined => writeHookSettings?.(tabId, false, false)
+    hookSettings: (tabId: string): string | undefined =>
+      writeHookSettings?.(tabId, false, false, [])
   }
   const tracker = new SessionTracker(koloft.runtime)
   const dialogs = new ClaudeDialogWatch({
@@ -108,7 +101,7 @@ export const start: StartAgent = (koloft) => {
     claudeBackend: {
       picked: (tabId, skipFlag) => loaded().picked(tabId, skipFlag),
       forgetAvailability: () => loaded().forgetAvailability(),
-      availability: async () => ({ available: await program.isInstalled() }),
+      isInstalled: () => program.isInstalled(),
       envForAOneShot: () => program.envForAOneShot()
     },
     loginEnvReady: koloft.loginEnvReady,
@@ -177,13 +170,13 @@ export const start: StartAgent = (koloft) => {
       tracker.realFilesOn = k.stored.realFilesOn
       const koloftPrompt = (quietTurnEnds?: boolean): string =>
         k.stored.koloftPrompt(agent.id, quietTurnEnds)
-      const hookSettings = (
-        tabId: string,
-        allowKoloft: boolean,
-        conductor: boolean,
-        playwrightServers?: string[],
-        claude?: ClaudeForATab
-      ): string => {
+      const hookSettings: ClaudeBackendDeps['hookSettings'] = (
+        tabId,
+        allowKoloft,
+        conductor,
+        playwrightServers,
+        claude
+      ) => {
         const statusline = k.builtInStatusLine()
         return writeTabHookSettings(
           { hookScript, settingsDir, regDir },
@@ -214,6 +207,7 @@ export const start: StartAgent = (koloft) => {
         notice: k.notice,
         program,
         launchHere: {
+          claudeIn: (folder) => program.forATabIn(folder),
           writeConductorMarker: (tabId, role) => writeConductorMarker(regDir, tabId, role),
           handOverOwnerWords: (tabId, words) =>
             seedHandedOverOwnerWords(saidFile(regDir, tabId), words),

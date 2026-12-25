@@ -200,7 +200,8 @@ export async function launchClaudeHere(
     ok: true,
     spawnCwd: cwd,
     cwd,
-    claude,
+    claude:
+      conductor || spec.quietTurnEnds ? { ...claude, toldToThePersonOnce: undefined } : claude,
     conductor,
     launchCommand: (tabId) => {
       if (role) d.writeConductorMarker(tabId, role)

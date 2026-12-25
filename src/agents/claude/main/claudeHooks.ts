@@ -481,7 +481,7 @@ export const allowEveryToolOf = (server: string): string => `mcp__${toolNamePart
 // CC§44
 function setForItsProgram(
   settings: TabSettings,
-  { koloftsCopy, toldInTheTab }: ClaudeForATab
+  { koloftsCopy, toldInTheTab, toldToThePersonOnce }: ClaudeForATab
 ): void {
   if (koloftsCopy) {
     settings.disableDeepLinkRegistration = 'disable'
@@ -491,13 +491,14 @@ function setForItsProgram(
       ...(koloftsCopy.updatesPlugins && { FORCE_AUTOUPDATE_PLUGINS: '1' })
     }
   }
-  if (toldInTheTab)
+  const told = toldInTheTab ?? toldToThePersonOnce?.()
+  if (told)
     settings.hooks.SessionStart.push({
       matcher: 'startup|resume',
       hooks: [
         {
           type: 'command',
-          command: `printf %s ${shq(JSON.stringify({ systemMessage: toldInTheTab }))}`
+          command: `printf %s ${shq(JSON.stringify({ systemMessage: told }))}`
         }
       ]
     })

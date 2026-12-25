@@ -66,9 +66,16 @@ async function isNamedIn(program: string, model: string): Promise<boolean> {
   return false
 }
 
+const namedIn = new Map<string, Promise<boolean>>()
+
 async function wouldBeSwappedWithoutAWord(program: string, model: string): Promise<boolean> {
   const id = A_CLAUDE_MODEL_ID.exec(model)?.[0]
-  return !!id && !(await isNamedIn(program, id))
+  if (!id) return false
+  const key = `${program} ${id}`
+  const named = namedIn.get(key) ?? isNamedIn(program, id)
+  namedIn.set(key, named)
+  named.catch(() => namedIn.delete(key))
+  return !(await named)
 }
 
 export async function modelToResumeOn(

@@ -82,6 +82,8 @@ export interface TestedVersionsFrom {
   koloftVersion: string
 }
 
+export type ListOfTestedVersions = Pick<TestedVersions, 'of'>
+
 // ADR-0067
 export function whereTheListIs(
   isPackaged: boolean

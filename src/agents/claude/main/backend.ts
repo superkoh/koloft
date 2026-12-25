@@ -210,7 +210,7 @@ export interface ClaudeBackendDeps {
   tracker: SessionTracker
   hosts: Hosts<Host & Machine>
   program: ClaudeProgram
-  launchHere: Omit<ClaudeHereDeps, 'claudeIn'>
+  launchHere: ClaudeHereDeps
   launchOnMachine: ClaudeOnMachineDeps
   store(): ClaudeSessionStore | null
   remoteTargets(): { host: string; paths: string[] }[]
@@ -2055,11 +2055,7 @@ export class ClaudeBackend implements SessionBackend {
           launch,
           keptPick?.model
         )
-      : await launchClaudeHere(
-          { ...this.d.launchHere, claudeIn: (folder) => this.d.program.forATabIn(folder) },
-          launch,
-          keptPick?.model
-        )
+      : await launchClaudeHere(this.d.launchHere, launch, keptPick?.model)
     if (!plan.ok) return plan
     const machine = plan.machine
     const playwrightServers = machine ? [] : await this.d.playwrightMcp(plan.spawnCwd)

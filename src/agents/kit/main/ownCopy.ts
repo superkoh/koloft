@@ -3,6 +3,7 @@ import path from 'path'
 import { execFile, spawn } from 'child_process'
 import {
   minorLineOf,
+  NoCli,
   ownCopyFolderName,
   resolveCliRuntime,
   standInOf,
@@ -58,7 +59,7 @@ export async function runtimeToStartOn(
   if (!isNewer(minVersion, runtime.version)) return runtime
   const stillOld = `Koloft needs ${product} ${minVersion} or newer, and this Mac has ${runtime.version}. ${howToUpdate}, then try again.`
   if (updating) say(stillOld)
-  throw new Error(stillOld)
+  throw new NoCli('too-old', stillOld)
 }
 
 export interface OwnCopyFacts {
