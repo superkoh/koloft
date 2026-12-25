@@ -69,7 +69,7 @@ export interface AnswerReader {
   sayAsItsOwnMessage?: SaysWords
 }
 
-export type SaysWords = (words: string) => Promise<string | undefined>
+export type SaysWords = (words: string, behindOthers: boolean) => Promise<string | undefined>
 
 interface SentAnswer {
   error?: string
@@ -239,7 +239,7 @@ export class SessionAsks {
     while (!asksAgain() && !takesAMessage() && Date.now() < giveUpAt)
       await sleep(THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS)
     if (!say || !takesAMessage()) return NO_TAKEN_WORDS_NOT_SENT
-    const notSent = await say(words)
+    const notSent = await say(words, messagesWaitForItsTurn)
     return notSent === undefined ? undefined : noTakenWordsNotSent(notSent)
   }
 

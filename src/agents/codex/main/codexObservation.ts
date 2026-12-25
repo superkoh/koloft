@@ -859,6 +859,7 @@ export class CodexObservation {
     } else if (method === 'turn/started') {
       const turn = record(p.turn)
       this.turnsStarted++
+      this.steersNotReadYet.clear()
       if (typeof turn.id === 'string') {
         this.liveTurns.add(turn.id)
         this.leftRunning?.turns.started(this.threadId, turn.id)
@@ -935,7 +936,6 @@ export class CodexObservation {
         })
       // CODEX§17
       const theScreenStartsTheNextTurn = this.steersNotReadYet.size > 0
-      this.steersNotReadYet.clear()
       if (cutShort === 'interrupted' && !theScreenStartsTheNextTurn)
         this.emit({ type: 'interrupted', threadId: this.threadId })
     } else if (method === 'thread/name/updated' && typeof p.threadName === 'string') {
