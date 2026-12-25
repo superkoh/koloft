@@ -47,10 +47,6 @@ const codexLoginFile = (userData: string, name: string): string =>
 export const codexKeyOnDisk = (userData: string, name: string): boolean =>
   readJson(codexLoginFile(userData, name)).auth_mode === 'apikey'
 
-export function deleteCodexKeyOnDisk(userData: string, name: string): void {
-  if (codexKeyOnDisk(userData, name)) fs.rmSync(codexLoginFile(userData, name))
-}
-
 export function codexHomes(userData: string): string[] {
   try {
     return fs
@@ -330,8 +326,15 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     }
   }
 
+  function deleteStoredKey(name: string): void {
+    const userData = app.getPath('userData')
+    if (!codexKeyOnDisk(userData, name)) return
+    fs.rmSync(codexLoginFile(userData, name))
+    void deps.codexSessions()?.rereadSignIn(codexHomeOf(userData, name))
+  }
+
   async function homeLoginOfANewAccount(name: string): Promise<SignInCommand> {
-    deleteCodexKeyOnDisk(app.getPath('userData'), name)
+    deleteStoredKey(name)
     return homeLogin(name)
   }
 
@@ -353,7 +356,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
       probeAll: probeCodexAccounts,
       addSecret: (_kind, name, secret) =>
         addHomeKey('codex-home', name, secret, { storeHomeKey, probeHomeAccount }, deps),
-      forget: (_kind, name) => deleteCodexKeyOnDisk(app.getPath('userData'), name),
+      forget: (_kind, name) => deleteStoredKey(name),
       folderSaysItRunsOnAKey: (_kind, name) => codexKeyOnDisk(app.getPath('userData'), name)
     } satisfies AgentAccounts
   }
