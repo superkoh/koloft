@@ -517,7 +517,11 @@ export function CommandPalette({
   )
 
   return (
-    <div className="modal-backdrop palette-top" onClick={() => closeWithNothingPicked(false)}>
+    <div
+      className="modal-backdrop palette-top"
+      onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
+      onClick={() => closeWithNothingPicked(false)}
+    >
       <div
         className="modal palette"
         role="dialog"

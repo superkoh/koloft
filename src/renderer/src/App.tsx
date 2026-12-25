@@ -397,6 +397,10 @@ export default function App(): JSX.Element {
     else (document.querySelector('.w-empty') as HTMLElement | null)?.focus()
   }, [])
 
+  const focusTheSessionOnScreen = useCallback((): void => {
+    if (!useStore.getState().workbenchFull) returnFocus()
+  }, [returnFocus])
+
   const toggleWorkbench = useCallback((): void => {
     const st = useStore.getState()
     const tabId = panelActionTab()
@@ -2094,7 +2098,7 @@ export default function App(): JSX.Element {
             <CommandPalette
               actions={paletteActions()}
               onClose={closePalette}
-              onKeysHaveNoPlace={returnFocus}
+              onKeysHaveNoPlace={focusTheSessionOnScreen}
               onRouted={paletteRouted}
               onOpenHit={openSearchHit}
               choices={{ local: paletteChoice('local'), ssh: paletteChoice('ssh') }}

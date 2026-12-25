@@ -52,11 +52,15 @@ export function giveTheKeysBackAfterADialog(
     setTimeout(() => {
       if (aDialogIsOpen() || !keysWentNowhere()) return
       el.focus()
-      if (document.activeElement !== el) whenItCannotTakeThem()
+      if (keysWentNowhere()) whenItCannotTakeThem()
     })
   }
-  if (escIsStillDown)
-    window.addEventListener('keyup', giveOnceWhateverWaitedHadItsTurn, { once: true })
+  const onKeyUp = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape') return
+    window.removeEventListener('keyup', onKeyUp)
+    giveOnceWhateverWaitedHadItsTurn()
+  }
+  if (escIsStillDown) window.addEventListener('keyup', onKeyUp)
   else watchTheDomUntil(() => !aDialogIsOpen(), giveOnceWhateverWaitedHadItsTurn)
 }
 
