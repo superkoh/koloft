@@ -30,6 +30,41 @@ test.describe('world clock: the machine’s own zone is always the first chip, a
       .toEqual([])
   })
 
+  test('the ＋ shows only while the mouse is on the clock, keyboard focus is on it, or its box is open', async ({
+    page
+  }) => {
+    await waitBooted(page)
+    const add = page.locator('.wc-add')
+    const shown = (): Promise<void> => expect(add).toHaveCSS('opacity', '1')
+    const hidden = (): Promise<void> => expect(add).toHaveCSS('opacity', '0')
+
+    await page.mouse.move(1, 1)
+    await hidden()
+
+    const clock = (await page.locator('.wc').boundingBox())!
+    await page.mouse.move(clock.x + clock.width + 20, clock.y + clock.height / 2)
+    await expect(page.locator('.center-top:hover')).toHaveCount(1)
+    await hidden()
+
+    await page.locator('.wc-chip').hover()
+    await shown()
+
+    await page.mouse.move(1, 1)
+    await hidden()
+    await page.locator('.tb-ico[aria-label="Settings"]').focus()
+    await page.keyboard.press('Tab')
+    await expect(add).toBeFocused()
+    await shown()
+
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.wc-input')).toBeFocused()
+    await shown()
+
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.wc-pop')).toHaveCount(0)
+    await hidden()
+  })
+
   test('three stored zones show as chips and use up the ＋', async ({ env }) => {
     seedSettings(env, { worldClocks: ['Asia/Tokyo', 'Europe/Berlin', 'America/New_York'] })
     const app = await launchApp(env)
