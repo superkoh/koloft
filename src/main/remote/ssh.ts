@@ -84,17 +84,17 @@ const NEEDS_SOMEONE_TO_SIGN_IN =
 // PLATFORM§34
 const SHELL_PRINTS_AT_LOGIN = /unexpected tag|protocol version mismatch|is your shell clean/i
 
+function aTabCouldSignIn(r: { code: number | null; stderr: string }): boolean {
+  return r.code === SSH_LINK_BROKE_EXIT && NEEDS_SOMEONE_TO_SIGN_IN.test(r.stderr)
+}
+
 // PLATFORM§33
 export function needsSignIn(r: { code: number | null; stderr: string }): boolean {
-  return (
-    r.code === SSH_LINK_BROKE_EXIT &&
-    NEEDS_SOMEONE_TO_SIGN_IN.test(r.stderr) &&
-    !refusedByAFullMaster(r)
-  )
+  return aTabCouldSignIn(r) && !refusedByAFullMaster(r)
 }
 
 export function gaveNoAnswer(r: { code: number | null; stderr: string }): boolean {
-  return sshLinkBroke(r) && !needsSignIn(r)
+  return sshLinkBroke(r) && !aTabCouldSignIn(r)
 }
 
 export function machineOutOfReach(r: { code: number | null; stderr: string }): boolean {

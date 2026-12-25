@@ -532,6 +532,12 @@ async function signInThroughAClaudeTab(
   return tabId
 }
 
+async function closeTab(app: ElectronApplication, page: Page, tabId: string): Promise<void> {
+  await switchToRow(page, page.locator(`.ws-tab[data-tab-id="${tabId}"]`))
+  await sendShortcut(app, 'shortcut:close-tab')
+  await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
+}
+
 const AGENTS_THAT_CANNOT_ASK_BEFORE_THEIR_WORKTREE_IS_MADE = ['codex', 'agy'] as const
 type AgentThatCannotAsk = (typeof AGENTS_THAT_CANNOT_ASK_BEFORE_THEIR_WORKTREE_IS_MADE)[number]
 
@@ -1111,11 +1117,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await startSessionIn(page, 'ws-a', { method: 'Claude' })
         const caller = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
         await addMachine(page, alias, user)
-        const closeTheTabOnScreen = async (tabId: string): Promise<void> => {
-          await sendShortcut(app, 'shortcut:close-tab')
-          await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
-        }
-        await closeTheTabOnScreen(await signInThroughAClaudeTab(page, machine))
+        const signedInThrough = await signInThroughAClaudeTab(page, machine)
         await expect
           .poll(async () => (await wsMenuTexts(page, alias)).join(' | '), { timeout: 60_000 })
           .toContain('New worktree session')
@@ -1136,7 +1138,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           const session = (await page.evaluate(() => window.api.sessions.list())).find(
             (s) => s.tabId === tabId
           )!
-          await closeTheTabOnScreen(tabId)
+          await closeTab(app, page, tabId)
           await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
           ended.push({ row, id: session.nativeSessionId ?? session.sessionId })
         }
@@ -1165,6 +1167,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           },
           async () => {}
         )
+        await closeTab(app, page, signedInThrough)
 
         runOnTarget(lab, user, cutEverySshConnectionOf(user))
         await expect(dot(page, alias)).toHaveAttribute('title', /sign in/, {
@@ -1218,10 +1221,10 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         const inTheWorktree = (page: Page): Locator => rowsWithSub(page, alias, 'kept')
         await addMachine(firstWindow, alias, user)
         await newSessionAnsweringAtTheTab(firstWindow, alias, asks, answer)
-        await expect(wsRows(firstWindow, alias)).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+        const signInRow = wsRows(firstWindow, alias)
+        await expect(signInRow).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
         await connectsListsAndReads(firstWindow, alias, user)
-        await sendShortcut(app, 'shortcut:close-tab')
-        await expect.poll(() => termIds(firstWindow), { timeout: 30_000 }).toEqual([])
+        const signedInThrough = (await signInRow.getAttribute('data-tab-id'))!
         await expect
           .poll(async () => (await wsMenuTexts(firstWindow, alias)).join(' | '), {
             timeout: 60_000
@@ -1233,9 +1236,12 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect(inTheWorktree(firstWindow)).toHaveClass(/\bst-waiting\b/, {
           timeout: 120_000
         })
+        const worktreeTab = (await inTheWorktree(firstWindow).getAttribute('data-tab-id'))!
         const { sessionId } = (await firstWindow.evaluate(() => window.api.sessions.list())).find(
-          (s) => s.alive
+          (s) => s.tabId === worktreeTab
         )!
+        await closeTab(app, firstWindow, signedInThrough)
+        expect(await termIds(firstWindow)).toEqual([worktreeTab])
         await theOpenTabAsKoloftSavedIt(env, sessionId)
         await quitKoloft()
         runOnTarget(lab, user, cutEverySshConnectionOf(user))
