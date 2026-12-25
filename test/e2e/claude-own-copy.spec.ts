@@ -3,14 +3,16 @@ import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { seedSettings, type E2EEnv } from './helpers/env'
+import { listMade, startListServer, type ListSays } from './helpers/agentVersionList'
+import { closeSettings } from './helpers/extensions'
 import {
+  agentOnThisMac,
+  downloads,
   installerThatPutsTheAskedVersionInPlace,
   koloftReadsItsListFrom,
-  listMade,
-  startListServer,
-  type ListSays
-} from './helpers/agentVersionList'
-import { closeSettings, EXT, openSettings } from './helpers/extensions'
+  koloftsCopyIs,
+  rowInSettings
+} from './helpers/ownCopy'
 import {
   openSessionTerminal,
   panelTerm,
@@ -41,21 +43,6 @@ function thePersonsOwnClaudeIsOnTheirPath(env: E2EEnv): string {
 
 const folderKoloftsCopyRunsFrom = (env: E2EEnv, version: string): string =>
   path.join(env.userData, 'claude-cli', version, 'claude.app/Contents/MacOS')
-
-const downloads = (env: E2EEnv): string[] => {
-  const file = path.join(env.home, 'fake-tool-installs.txt')
-  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n') : []
-}
-
-const claudeOnThisMac = (
-  page: Page
-): Promise<{ available: boolean; version?: string; isKoloftsCopy?: boolean } | undefined> =>
-  page.evaluate(async () => (await window.api.sessions.backends()).find((b) => b.id === 'claude'))
-
-const koloftsCopyIs = (page: Page, version: string): Promise<void> =>
-  expect
-    .poll(() => claudeOnThisMac(page), { timeout: 30_000 })
-    .toMatchObject({ version, isKoloftsCopy: true })
 
 async function startClaude(page: Page, env: E2EEnv): Promise<ClaudeCall> {
   const before = readCalls(env).length
@@ -108,18 +95,14 @@ test("while the signed list names no Claude Code a tab runs the person's own; on
     expect(downloads(env)).toEqual([])
 
     server.serves(listMade(start + 1000, listed(NEWER_THAN_THEIRS)))
-    await koloftsCopyIs(page, NEWER_THAN_THEIRS)
+    await koloftsCopyIs(page, 'claude', NEWER_THAN_THEIRS)
     expect(readCalls(env)).toHaveLength(1)
     const second = await startClaude(page, env)
     expect(path.dirname(second.program)).toBe(folderKoloftsCopyRunsFrom(env, NEWER_THAN_THEIRS))
     expect(processAlive(first.pid)).toBe(true)
     expect(downloads(env)).toEqual(['claude'])
 
-    await openSettings(page)
-    await page.locator(EXT.nav, { hasText: 'Sessions' }).click()
-    const claudeRow = page.locator('.set-main .set-row', {
-      has: page.getByRole('switch', { name: 'Enable Claude Code', exact: true })
-    })
+    const claudeRow = await rowInSettings(page, 'Claude Code')
     await expect(claudeRow).toContainText(`${NEWER_THAN_THEIRS} · Koloft’s own copy`)
     await claudeRow.scrollIntoViewIfNeeded()
     await snap(page, 'claude-own-copy-settings-row')
@@ -134,7 +117,9 @@ test("while the signed list names no Claude Code a tab runs the person's own; on
       })
     )
     await expect
-      .poll(async () => !!(await claudeOnThisMac(page))?.isKoloftsCopy, { timeout: 30_000 })
+      .poll(async () => !!(await agentOnThisMac(page, 'claude'))?.isKoloftsCopy, {
+        timeout: 30_000
+      })
       .toBe(false)
     const third = await startClaude(page, env)
     expect(third.program).toBe(personsClaude)
@@ -167,7 +152,7 @@ test("with a Claude Code of the person's own that is newer than the listed one, 
     await waitBooted(page)
 
     await startClaude(page, env)
-    await koloftsCopyIs(page, OLDER_THAN_THEIRS)
+    await koloftsCopyIs(page, 'claude', OLDER_THAN_THEIRS)
 
     const theirs = await startClaude(page, env)
     expect(theirs.program).toBe(personsClaude)

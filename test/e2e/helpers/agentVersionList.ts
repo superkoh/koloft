@@ -1,9 +1,6 @@
 import crypto from 'crypto'
-import fs from 'fs'
 import http from 'http'
 import type { AddressInfo } from 'net'
-import path from 'path'
-import type { E2EEnv } from './env'
 
 export interface ListSays {
   codex?: unknown
@@ -22,23 +19,6 @@ export const madeAt = (ms: number): string => new Date(ms).toISOString().replace
 
 export const listMade = (ms: number, says: ListSays): string =>
   signed(JSON.stringify({ made: madeAt(ms), ...says }))
-
-export function installerThatPutsTheAskedVersionInPlace(env: E2EEnv): void {
-  const installer = path.join(env.home, 'agent-installer')
-  const script = path.join(__dirname, '..', 'fixtures', 'fake-tool-installer.js')
-  fs.writeFileSync(
-    installer,
-    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`,
-    { mode: 0o755 }
-  )
-  env.launchEnv.KOLOFT_TEST_TOOL_INSTALLER = installer
-}
-
-export function koloftReadsItsListFrom(server: ListServer, env: E2EEnv): void {
-  env.launchEnv.KOLOFT_AGENT_VERSIONS_URL = server.url
-  env.launchEnv.KOLOFT_AGENT_VERSIONS_KEY = LIST_PUBLIC_KEY
-  env.launchEnv.KOLOFT_AGENT_VERSIONS_EVERY_MS = '1000'
-}
 
 export interface ListServer {
   url: string

@@ -96,8 +96,8 @@ import {
 } from '../../src/agents/kit/main/ownCopy'
 import { forgetAgentsInLoginShell } from '../../src/main/loginShell'
 import { terminalSignInsOf } from '../../src/main/terminalSignIn'
-import { TestedVersions } from '../../src/main/testedVersions'
-import { LIST_PUBLIC_KEY, listMade, type ListSays } from '../e2e/helpers/agentVersionList'
+import type { TestedVersions } from '../../src/main/testedVersions'
+import type { ListSays } from '../e2e/helpers/agentVersionList'
 import {
   codexSessionsIn,
   filesUnder,
@@ -107,6 +107,13 @@ import {
   type TabStarted,
   type World
 } from './helpers/agentTabs'
+import {
+  good,
+  koloftsCopyArrives,
+  ownCopyTestsOf,
+  THIS_KOLOFT,
+  writeProgram
+} from './helpers/ownCopy'
 
 const OLDER = '9.4.1'
 const TESTED = '9.5.3'
@@ -116,9 +123,7 @@ const NOT_TESTED_WITH = /newer than the version Koloft was tested with/
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
-const THIS_KOLOFT = '0.90.0'
 const A_SESSION_ID = '01a2a53f-fb7f-7000-8000-000000000001'
-const FIRST_LIST_MADE_AT = Date.parse('2026-01-01T00:00:00Z')
 const LONGER_THAN_ONE_LOGIN_SHELL_ANSWERS_FOR_MS = 31_000
 
 const ENV_THE_TESTS_SET = [
@@ -132,7 +137,6 @@ const ENV_THE_TESTS_SET = [
 let world: World
 let tested: string
 let list: TestedVersions
-let listsMade: number
 let codexIsTurnedOn: boolean
 let sessions: CodexSessions
 let terminals: ReturnType<typeof recordingPty>
@@ -143,7 +147,12 @@ let ranOnTheMachine: string[]
 let logged: ReturnType<typeof vi.spyOn>
 let envBefore: Record<string, string | undefined>
 
-const inHome = (name: string): string => path.join(world.home, name)
+const { inHome, linesOf, installs, installOf, theDownload, writeInstaller, listFor, aNewListSays } =
+  ownCopyTestsOf({
+    agent: 'codex',
+    home: () => world.home,
+    folderToFillIsIn: 'CODEX_HOME'
+  })
 const personsCodex = (): string => inHome('persons-bin/codex')
 const koloftsFolder = (): string => path.join(world.userData, 'codex-cli')
 const folderOf = (version: string): string => path.join(koloftsFolder(), version)
@@ -161,11 +170,6 @@ echo "${version} $*" >> "${inHome('asked')}"
 function thePersonsSettingsHold(line: string): void {
   fs.mkdirSync(inHome('.codex'), { recursive: true })
   fs.writeFileSync(inHome('.codex/config.toml'), line)
-}
-
-function writeProgram(file: string, text: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, text, { mode: 0o755 })
 }
 
 const thePersonHas = (version: string): void => writeProgram(personsCodex(), codexThatSays(version))
@@ -188,22 +192,6 @@ const theLook = {
 function nobodyUsedTheCopyFor(version: string, ms: number): void {
   const at = new Date(Date.now() - ms)
   fs.utimesSync(folderOf(version), at, at)
-}
-
-const linesOf = (name: string): string[] =>
-  fs.existsSync(inHome(name)) ? fs.readFileSync(inHome(name), 'utf8').trim().split('\n') : []
-
-const installs = (): string[] => linesOf('installs')
-
-const theDownload = {
-  holds: (onlyOf = 'every-version'): void =>
-    fs.writeFileSync(inHome(`installer-holds-${onlyOf}`), ''),
-  goesOn: (): void => {
-    for (const name of fs.readdirSync(world.home))
-      if (name.startsWith('installer-holds-')) fs.rmSync(inHome(name))
-  },
-  does: (line: string): void => fs.writeFileSync(inHome('installer-first'), line),
-  works: (): void => fs.rmSync(inHome('installer-first'), { force: true })
 }
 
 const THE_COPY_IT_LEAVES_DOES_NOT_RUN = `
@@ -235,46 +223,15 @@ const readsTheList = (from: TestedVersions, by: CodexSessions): void =>
 
 const whatRunsBehindTheTabsEnded = (): Promise<unknown> => Promise.all(behindTheTabs)
 
-function writeInstaller(): void {
-  writeProgram(
-    inHome('installer'),
-    `#!/bin/sh
-echo "$1 into $CODEX_HOME" >> "${inHome('installs')}"
-version=$(basename "$CODEX_HOME")
-while [ -f "${inHome('installer-holds-every-version')}" ] || [ -f "${inHome('installer-holds-')}$version" ]; do
-  echo working > "${inHome('installer-works')}"
-  /bin/sleep 0.02
-done
-[ ! -f "${inHome('installer-first')}" ] || . "${inHome('installer-first')}"
+const putsTheReleaseInPlace = (): string => `
 release="$CODEX_HOME/packages/standalone/releases/$version-test-mac"
 rm -rf "$CODEX_HOME/packages/standalone/releases"
 mkdir -p "$release/bin"
 sed "s/@VERSION@/$version/g" "${inHome('codex-of-any-version')}" > "$release/bin/codex"
 chmod 755 "$release/bin/codex"
-ln -sfn "$release" "$CODEX_HOME/packages/standalone/current"
-echo installed
-`
-  )
-}
+ln -sfn "$release" "$CODEX_HOME/packages/standalone/current"`
 
-const theSavedList = (): string => inHome('agent-versions.txt')
-
-const listFor = (koloftVersion: string): TestedVersions =>
-  new TestedVersions({
-    address: null,
-    publicKey: LIST_PUBLIC_KEY,
-    savedIn: theSavedList(),
-    koloftVersion
-  })
-
-const good = (...versions: string[]): { version: string; koloft: string }[] =>
-  versions.map((version) => ({ version, koloft: THIS_KOLOFT }))
-
-function theListSays(says: ListSays): Promise<void> {
-  const madeAt = FIRST_LIST_MADE_AT + ++listsMade * MINUTE_MS
-  fs.writeFileSync(theSavedList(), listMade(madeAt, says))
-  return list.read()
-}
+const theListSays = (says: ListSays): Promise<void> => aNewListSays(list, says)
 
 function koloftIsTestedWith(version: string): Promise<void> {
   tested = version
@@ -299,12 +256,7 @@ const aTabThatStartsRuns = async (tabId: string): Promise<string | undefined> =>
   return programOf(tabId)
 }
 
-const theCopyArrives = (version = tested): Promise<unknown> =>
-  vi.waitFor(
-    async () =>
-      expect(await sessions.availability()).toMatchObject({ version, isKoloftsCopy: true }),
-    { timeout: 15_000 }
-  )
+const theCopyArrives = (version = tested): Promise<unknown> => koloftsCopyArrives(sessions, version)
 
 const theLogSays = (text: string | RegExp): Promise<unknown> =>
   vi.waitFor(
@@ -350,11 +302,10 @@ beforeEach(async () => {
   box.foldersLsofWasAskedAbout = []
   said = []
   ranOnTheMachine = []
-  listsMade = 0
   codexIsTurnedOn = true
   list = listFor(THIS_KOLOFT)
   await koloftIsTestedWith(TESTED)
-  writeInstaller()
+  writeInstaller(putsTheReleaseInPlace())
   fs.writeFileSync(inHome('codex-of-any-version'), codexThatSays('@VERSION@'))
   process.env.SHELL = '/bin/zsh'
   process.env.ZDOTDIR = world.home
@@ -397,7 +348,7 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
       thePersonHas(theirs)
       theDownload.holds()
       expect(await aTabThatStartsRuns('first')).toBe(personsCodex())
-      await vi.waitFor(() => expect(installs()).toEqual([`codex into ${folderOf(TESTED)}`]))
+      await vi.waitFor(() => expect(installs()).toEqual([installOf(folderOf(TESTED))]))
       expect(said.filter((line) => NOT_TESTED_WITH.test(line))).toHaveLength(notices)
 
       theDownload.goesOn()
@@ -998,7 +949,7 @@ describe('when the list changes while Koloft is open', () => {
     await start('open')
     theDownload.holds(NEXT)
     await koloftIsTestedWith(NEXT)
-    await vi.waitFor(() => expect(installs()).toEqual([`codex into ${folderOf(NEXT)}`]))
+    await vi.waitFor(() => expect(installs()).toEqual([installOf(folderOf(NEXT))]))
     await koloftIsTestedWith(ONE_MORE)
     await theCopyArrives(ONE_MORE)
     expect(await aTabThatStartsRuns('after')).toBe(copyOf(ONE_MORE))
@@ -1130,7 +1081,7 @@ describe('when the list takes a version back', () => {
       await takesBackTheTestedOne(OLDER)
       theDownload.holds()
       const starting = start('tab')
-      await vi.waitFor(() => expect(installs()).toEqual([`codex into ${folderOf(OLDER)}`]))
+      await vi.waitFor(() => expect(installs()).toEqual([installOf(folderOf(OLDER))]))
       expect(said).toEqual([
         expect.stringMatching(new RegExp(`${TESTED} has a known problem.*Downloading ${OLDER}`))
       ])
@@ -1182,7 +1133,7 @@ describe('when the list takes a version back', () => {
     await start('open')
     theDownload.holds(NEXT)
     await koloftIsTestedWith(NEXT)
-    await vi.waitFor(() => expect(installs()).toEqual([`codex into ${folderOf(NEXT)}`]))
+    await vi.waitFor(() => expect(installs()).toEqual([installOf(folderOf(NEXT))]))
     await theListSays({ codex: good(TESTED, NEXT, OLDER), bad: { codex: [TESTED, NEXT] } })
     expect(await aTabThatStartsRuns('next')).toBe(copyOf(OLDER))
     expect(fs.existsSync(copyOf(NEXT))).toBe(false)
@@ -1512,7 +1463,7 @@ describe('signing in to a Codex account', () => {
     expect(await whatTheSignInTabShows()).toContain(
       `Koloft needs Codex CLI ${MIN_CODEX_VERSION} or newer, and this Mac has ${TOO_OLD}`
     )
-    expect(installs()).toEqual([`codex into ${folderOf(TESTED)}`])
+    expect(installs()).toEqual([installOf(folderOf(TESTED))])
     expect(fs.readFileSync(personsCodex(), 'utf8')).toBe(codexThatSays(TOO_OLD))
   })
 

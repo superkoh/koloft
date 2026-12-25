@@ -1,17 +1,17 @@
 import fs from 'fs'
 import path from 'path'
-import type { Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installCodex, seedSettings, type E2EEnv } from './helpers/env'
+import { listMade, startListServer, type ListSays } from './helpers/agentVersionList'
+import { codexCalls, startCodex } from './helpers/codex'
+import { closeSettings } from './helpers/extensions'
 import {
+  downloads,
   installerThatPutsTheAskedVersionInPlace,
   koloftReadsItsListFrom,
-  listMade,
-  startListServer,
-  type ListSays
-} from './helpers/agentVersionList'
-import { codexCalls, startCodex } from './helpers/codex'
-import { closeSettings, EXT, openSettings } from './helpers/extensions'
+  koloftsCopyIs,
+  rowInSettings
+} from './helpers/ownCopy'
 import { processAlive, snap, waitBooted } from './helpers/p1'
 import { TESTED_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 
@@ -27,22 +27,6 @@ function thePersonsOwnCodexIsOnTheirPath(env: E2EEnv): string {
 
 const folderKoloftsCopyRunsFrom = (env: E2EEnv, version: string): string =>
   fs.realpathSync(path.join(env.userData, 'codex-cli', version, 'packages/standalone/current/bin'))
-
-const downloads = (env: E2EEnv): string =>
-  fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')
-
-async function codexRowInSettings(page: Page): Promise<Locator> {
-  await openSettings(page)
-  await page.locator(EXT.nav, { hasText: 'Sessions' }).click()
-  return page.locator('.set-main .set-row', {
-    has: page.getByRole('switch', { name: 'Enable Codex', exact: true })
-  })
-}
-
-const codexOnThisMac = (
-  page: Page
-): Promise<{ version?: string; isKoloftsCopy?: boolean } | undefined> =>
-  page.evaluate(async () => (await window.api.sessions.backends()).find((b) => b.id === 'codex'))
 
 test.setTimeout(120_000)
 
@@ -76,9 +60,7 @@ test("with a Codex of the person's own that is newer than tested, the first tab 
       .poll(notices)
       .toEqual([expect.stringContaining(`Codex ${NEWER_THAN_ANY_TESTED} is ${NOTICE}`)])
 
-    await expect
-      .poll(() => codexOnThisMac(page), { timeout: 30_000 })
-      .toMatchObject({ version: TESTED_CODEX_VERSION, isKoloftsCopy: true })
+    await koloftsCopyIs(page, 'codex', TESTED_CODEX_VERSION)
     const second = await startCodex(page, env)
     expect(fs.realpathSync(path.dirname(second.program))).toBe(
       folderKoloftsCopyRunsFrom(env, TESTED_CODEX_VERSION)
@@ -86,9 +68,9 @@ test("with a Codex of the person's own that is newer than tested, the first tab 
     expect(processAlive(first.pid)).toBe(true)
     expect(codexCalls(env)).toHaveLength(2)
     expect(await notices()).toHaveLength(1)
-    expect(downloads(env)).toBe('codex\n')
+    expect(downloads(env)).toEqual(['codex'])
 
-    const codexRow = await codexRowInSettings(page)
+    const codexRow = await rowInSettings(page, 'Codex')
     await expect(codexRow).toContainText(`${TESTED_CODEX_VERSION} · Koloft’s own copy`)
     await codexRow.scrollIntoViewIfNeeded()
     await snap(page, 'codex-own-copy-settings-row')
@@ -116,19 +98,15 @@ test('for a person who uses Codex, a new version on the signed list is downloade
   try {
     const page = await app.firstWindow()
     await waitBooted(page)
-    const koloftsCopyIs = (version: string): Promise<void> =>
-      expect
-        .poll(() => codexOnThisMac(page), { timeout: 30_000 })
-        .toMatchObject({ version, isKoloftsCopy: true })
 
     const first = await startCodex(page, env)
     expect(first.program).toBe(personsCodex)
-    await koloftsCopyIs(FIRST)
+    await koloftsCopyIs(page, 'codex', FIRST)
 
     server.serves(listMade(start + 1000, listed(FIRST, NEW)))
-    await koloftsCopyIs(NEW)
+    await koloftsCopyIs(page, 'codex', NEW)
     expect(codexCalls(env)).toHaveLength(1)
-    const codexRow = await codexRowInSettings(page)
+    const codexRow = await rowInSettings(page, 'Codex')
     await expect(codexRow).toContainText(`${NEW} · Koloft’s own copy`)
     await codexRow.scrollIntoViewIfNeeded()
     await snap(page, 'codex-listed-version-settings-row')
@@ -138,13 +116,13 @@ test('for a person who uses Codex, a new version on the signed list is downloade
     expect(processAlive(first.pid)).toBe(true)
 
     server.serves(listMade(start + 2000, { ...listed(FIRST, NEW), bad: { codex: [NEW] } }))
-    await koloftsCopyIs(FIRST)
-    await expect(await codexRowInSettings(page)).toContainText(`${FIRST} · Koloft’s own copy`)
+    await koloftsCopyIs(page, 'codex', FIRST)
+    await expect(await rowInSettings(page, 'Codex')).toContainText(`${FIRST} · Koloft’s own copy`)
     await closeSettings(page)
     const third = await startCodex(page, env)
     expect(fs.realpathSync(path.dirname(third.program))).toBe(folderKoloftsCopyRunsFrom(env, FIRST))
     expect(processAlive(second.pid)).toBe(true)
-    expect(downloads(env)).toBe('codex\ncodex\n')
+    expect(downloads(env)).toEqual(['codex', 'codex'])
   } finally {
     await quitAndClose(app)
     await server.stop()

@@ -148,6 +148,7 @@ async function claudeTab(
   let handed = ''
   let conductor: boolean | undefined
   let allowKoloft: boolean | undefined
+  const program = claudeProgramWithNoVersionList(userData)
   const backend = new ClaudeBackend({
     pty: {
       create: (args: Parameters<ClaudeBackendDeps['pty']['create']>[0]) => {
@@ -190,8 +191,9 @@ async function claudeTab(
           }
         })
     ),
-    program: claudeProgramWithNoVersionList(userData),
+    program,
     launchHere: {
+      claudeIn: (folder: string) => program.forATabIn(folder),
       writeConductorMarker: (tabId: string, role: string) =>
         writeConductorMarker(regDir, tabId, role),
       handOverOwnerWords: (tabId: string, words: string) =>

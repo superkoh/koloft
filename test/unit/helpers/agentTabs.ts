@@ -284,6 +284,7 @@ export interface ClaudeSetup {
 }
 
 export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): ClaudeBackend {
+  const program = c.program ?? claudeProgramWithNoVersionList(world.userData)
   return new ClaudeBackend({
     pty,
     tracker: c.realTracker ?? {
@@ -303,8 +304,9 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       localHost(new GithubRepos(), { moreSkillFoldersEveryAccountReads: () => [] }),
       (machine) => machineIn(world, machine, c.machine)
     ),
-    program: c.program ?? claudeProgramWithNoVersionList(world.userData),
+    program,
     launchHere: {
+      claudeIn: (folder: string) => program.forATabIn(folder),
       writeConductorMarker: (tabId: string, role: string) =>
         writeConductorMarker(world.regDir, tabId, role),
       handOverOwnerWords: (tabId: string, words: string) =>

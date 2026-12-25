@@ -5,6 +5,7 @@ import path from 'path'
 import zlib from 'zlib'
 import { execFile, execFileSync } from 'child_process'
 import { randomBytes } from 'crypto'
+import { setTimeout } from 'timers/promises'
 import { promisify } from 'util'
 import { app } from 'electron'
 
@@ -52,9 +53,10 @@ import type { KoloftForAgents, KoloftSessions, StartedAgent } from '../../src/ma
 import { GithubRepos } from '../../src/main/githubRepos'
 import { Hosts } from '../../src/main/host/hosts'
 import { localHost } from '../../src/main/host/localHost'
-import { TestedVersions } from '../../src/main/testedVersions'
+import type { TestedVersions } from '../../src/main/testedVersions'
 import { SessionRuntime } from '../../src/core/agent/sessionRuntime'
-import { LIST_PUBLIC_KEY, listMade, type ListSays } from '../e2e/helpers/agentVersionList'
+import type { CreateTabOptions } from '../../src/shared/types'
+import type { ListSays } from '../e2e/helpers/agentVersionList'
 import { everyAgentsShimScripts, setupShimAsKoloftDoes } from './helpers/agentShims'
 import {
   filesUnder,
@@ -68,18 +70,24 @@ import {
   type World
 } from './helpers/agentTabs'
 import { setupHookScripts } from './helpers/hookScripts'
+import {
+  good,
+  koloftsCopyArrives,
+  ownCopyTestsOf,
+  THIS_KOLOFT,
+  WHERE_THE_PERSON_HAS_IT,
+  writeProgram
+} from './helpers/ownCopy'
 
 const TOO_OLD = '2.1.99'
 const OLDER = '9.5.1'
 const LISTED = '9.5.3'
 const NEXT = '9.5.4'
 const NEWER = '9.5.9'
-const THIS_KOLOFT = '0.90.0'
 const A_NEWER_KOLOFT = '0.91.0'
-const MINUTE_MS = 60_000
-const FIRST_LIST_MADE_AT = Date.parse('2026-01-01T00:00:00Z')
 const ACCOUNT = 'work'
 const ONLY_A_NEWER_CLAUDE_KNOWS_IT = 'a-value-only-a-newer-claude-knows'
+const KOLOFT_HAS_NOTED_THE_FILES_IT_LOOKED_AT_MS = 200
 
 const ENV_THE_TESTS_SET = [
   'SHELL',
@@ -93,7 +101,7 @@ const ENV_THE_TESTS_SET = [
 
 let world: World
 let list: TestedVersions
-let listsMade: number
+let claudeIsTurnedOn: boolean
 let claude: StartedAgent
 let backend: ClaudeBackend
 let terminals: ReturnType<typeof recordingPty>
@@ -103,7 +111,12 @@ let behindTheTabs: Promise<void>[]
 let sentToTheMachine: string[]
 let envBefore: Record<string, string | undefined>
 
-const inHome = (name: string): string => path.join(world.home, name)
+const { inHome, linesOf, installs, installOf, theDownload, writeInstaller, listFor, aNewListSays } =
+  ownCopyTestsOf({
+    agent: 'claude',
+    home: () => world.home,
+    folderToFillIsIn: 'KOLOFT_COPY_FOLDER'
+  })
 const personsClaude = (): string => inHome('persons-bin/claude')
 const folderOf = (version: string): string => path.join(world.userData, 'claude-cli', version)
 const copyOf = (version: string): string =>
@@ -124,7 +137,9 @@ aSettingsFileHolds() {
   holds "$1" "$HOME/.claude/settings.json" || holds "$1" .claude/settings.json || holds "$1" .claude/settings.local.json
 }
 case "$1" in
-  --version) echo "$version (Claude Code)"; exit 0 ;;
+  --version)
+    [ ! -f "$home/version-first" ] || . "$home/version-first"
+    echo "$version (Claude Code)"; exit 0 ;;
   doctor)
     [ ! -f "$home/doctor-first" ] || . "$home/doctor-first"
     if [ -n "$DISABLE_AUTOUPDATER" ] || aSettingsFileHolds DISABLE_AUTOUPDATER; then
@@ -143,53 +158,21 @@ CLAUDECODE=1 claude --version > "$home/claude-typed-inside" 2>&1
 exit 0
 `
 
-function writeProgram(file: string, text: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, text, { mode: 0o755 })
-}
-
 const thePersonHas = (version: string): void =>
   writeProgram(personsClaude(), claudeThatSays(version))
 const koloftHas = (version: string): void => writeProgram(copyOf(version), claudeThatSays(version))
 
-const linesOf = (name: string): string[] =>
-  fs.existsSync(inHome(name)) ? fs.readFileSync(inHome(name), 'utf8').trim().split('\n') : []
-
-const installs = (): string[] => linesOf('installs')
 const timesTheirsWasTold = (what: string): number =>
   linesOf('asked').filter((line) => line.endsWith(` ${what}`)).length
 
-const theDownloadFails = (): void => fs.writeFileSync(inHome('installer-first'), 'exit 1')
-
-function writeInstaller(): void {
-  writeProgram(
-    inHome('installer'),
-    `#!/bin/sh
-if [ -n "$KOLOFT_COPY_FOLDER" ]; then
-  version=$(basename "$KOLOFT_COPY_FOLDER")
-  echo "$1 $version" >> "${inHome('installs')}"
-  program="$KOLOFT_COPY_FOLDER/claude.app/Contents/MacOS/claude"
-else
-  version=99.0.0
-  echo "$1 for the person" >> "${inHome('installs')}"
-  program="$HOME/.local/bin/claude"
-fi
-[ ! -f "${inHome('installer-first')}" ] || . "${inHome('installer-first')}"
+const putsTheAppInPlace = (): string => `
+program="$KOLOFT_COPY_FOLDER/claude.app/Contents/MacOS/claude"
+[ -n "$KOLOFT_COPY_FOLDER" ] || { version=99.0.0; program="$HOME/.local/bin/claude"; }
 mkdir -p "$(dirname "$program")"
 sed "s/@VERSION@/$version/" "${inHome('claude-of-any-version')}" > "$program"
-chmod 755 "$program"
-`
-  )
-}
+chmod 755 "$program"`
 
-function theListSays(says: ListSays): Promise<void> {
-  const madeAt = FIRST_LIST_MADE_AT + ++listsMade * MINUTE_MS
-  fs.writeFileSync(inHome('agent-versions.txt'), listMade(madeAt, says))
-  return list.read()
-}
-
-const good = (...versions: string[]): { version: string; koloft: string }[] =>
-  versions.map((version) => ({ version, koloft: THIS_KOLOFT }))
+const theListSays = (says: ListSays): Promise<void> => aNewListSays(list, says)
 
 const theListNames = (...versions: string[]): Promise<void> =>
   theListSays({ claude: good(...versions) })
@@ -251,16 +234,11 @@ const sessionsOfKoloft = (regDir: string): KoloftSessions =>
   }) as unknown as KoloftSessions
 
 function koloftStarts(): void {
-  list = new TestedVersions({
-    address: null,
-    publicKey: LIST_PUBLIC_KEY,
-    savedIn: inHome('agent-versions.txt'),
-    koloftVersion: THIS_KOLOFT
-  })
+  list = listFor(THIS_KOLOFT)
   claude = startClaude({
     userData: world.userData,
     testedVersions: list,
-    isTurnedOn: () => true,
+    isTurnedOn: () => claudeIsTurnedOn,
     runtime: new SessionRuntime(),
     pty: Object.assign(terminals.pty as object, { shimDir }),
     homeAccounts: {
@@ -304,8 +282,8 @@ const whatATabHasBesideItsLine = (tab: TabStarted): NodeJS.ProcessEnv => ({
 const runInAShell = (line: string, env: NodeJS.ProcessEnv, cwd = world.repo): Promise<unknown> =>
   promisify(execFile)('/bin/zsh', ['-f', '-c', line], { cwd, env })
 
-async function startTab(tabId: string): Promise<void> {
-  expect(await backend.create({ kind: 'claude', cwd: world.repo, tabId })).toMatchObject({
+async function startTab(tabId: string, asked: Partial<CreateTabOptions> = {}): Promise<void> {
+  expect(await backend.create({ kind: 'claude', cwd: world.repo, tabId, ...asked })).toMatchObject({
     ok: true
   })
   const tab = terminals.started.at(-1)!
@@ -346,12 +324,7 @@ function whatTheTabSays(tabId: string): string[] {
     .flatMap((printed) => (JSON.parse(printed) as { systemMessage?: string }).systemMessage ?? [])
 }
 
-const theCopyArrives = (version = LISTED): Promise<unknown> =>
-  vi.waitFor(
-    async () =>
-      expect(await backend.availability()).toMatchObject({ version, isKoloftsCopy: true }),
-    { timeout: 15_000 }
-  )
+const theCopyArrives = (): Promise<unknown> => koloftsCopyArrives(backend, LISTED)
 
 function writeIn(file: string, text: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -369,10 +342,10 @@ beforeEach(() => {
   world = { ...made, userData: path.join(made.home, 'Application Support', 'Koloft') }
   fs.mkdirSync(world.userData, { recursive: true })
   signedByTheMaker.clear()
-  listsMade = 0
+  claudeIsTurnedOn = true
   behindTheTabs = []
   sentToTheMachine = []
-  writeInstaller()
+  writeInstaller(putsTheAppInPlace())
   fs.writeFileSync(inHome('claude-of-any-version'), claudeThatSays('@VERSION@'))
   fs.writeFileSync(
     inHome('.zshrc'),
@@ -405,6 +378,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  theDownload.goesOn()
   await whatRunsBehindTheTabsEnded()
   vi.restoreAllMocks()
   for (const [name, value] of Object.entries(envBefore))
@@ -470,7 +444,7 @@ describe('once the list names a version', () => {
       await theListNames(LISTED)
       expect(await aTabThatStartsRuns('first')).toBe(personsClaude())
       await theCopyArrives()
-      expect(installs()).toEqual([`claude ${LISTED}`])
+      expect(installs()).toEqual([installOf(folderOf(LISTED))])
 
       expect(await aTabThatStartsRuns('second')).toBe(copyOf(LISTED))
       expect(linesOf('claude-typed-inside')).toEqual([`${theirs} (Claude Code)`])
@@ -526,7 +500,7 @@ describe('once the list names a version', () => {
 
   it('a person’s own below the minimum is not updated when the copy cannot be had either: the tab is refused, with the version Koloft needs and the one this Mac has', async () => {
     thePersonHas(TOO_OLD)
-    theDownloadFails()
+    theDownload.does('exit 1')
     await theListNames(LISTED)
     await expect(startTab('tab')).rejects.toThrow(
       `Koloft needs Claude Code ${MIN_CLAUDE_VERSION} or newer, and this Mac has ${TOO_OLD}`
@@ -534,6 +508,32 @@ describe('once the list names a version', () => {
     expect(terminals.started).toEqual([])
     expect(timesTheirsWasTold('update')).toBe(0)
   })
+
+  it('a tab is refused as not installed, and Claude Code is not available, on a Mac that has none', async () => {
+    await theListNames(LISTED)
+    await expect(startTab('tab')).rejects.toThrow('Not installed')
+    expect(await backend.availability()).toMatchObject({
+      available: false,
+      reason: 'Not installed'
+    })
+  })
+
+  it.each([
+    { arrives: 'the copy arrives', given: 'is on and has sessions', on: true, hasSessions: true },
+    { arrives: 'nothing arrives', given: 'has no sessions', on: true, hasSessions: false },
+    { arrives: 'nothing arrives', given: 'is switched off', on: false, hasSessions: true }
+  ])(
+    'with a person’s own below the minimum and no tab opened, $arrives when Claude Code $given',
+    async ({ on, hasSessions }) => {
+      if (hasSessions) backend['d'].tracker.track('a session', world.repo)
+      thePersonHas(TOO_OLD)
+      claudeIsTurnedOn = on
+      await theListNames(LISTED)
+      await backend.availability()
+      await whatRunsBehindTheTabsEnded()
+      expect(installs()).toEqual(on && hasSessions ? [installOf(folderOf(LISTED))] : [])
+    }
+  )
 
   it('a Claude Code tab over SSH is sent, and typed, what it was before the list named one', async () => {
     thePersonHas(OLDER)
@@ -632,14 +632,82 @@ describe('a person’s own Claude Code newer than the listed version', () => {
     }
   )
 
+  it.each([
+    { after: 'a tab ran the copy', look: () => startTab('before') },
+    { after: 'Koloft looked which ones there are', look: () => backend.availability() }
+  ])(
+    'that came by its own update after $after, with a setting the copy cannot read, runs in the very next tab, which says so',
+    async ({ look }) => {
+      thePersonHas(OLDER)
+      koloftHas(LISTED)
+      await theListNames(LISTED)
+      await look()
+      await setTimeout(KOLOFT_HAS_NOTED_THE_FILES_IT_LOOKED_AT_MS)
+      thePersonHas(NEWER)
+      inTheirNewerClaude[0].given()
+      expect(await aTabThatStartsRuns('next')).toBe(personsClaude())
+      expect(whatTheTabSays('next')).toEqual([
+        expect.stringMatching(new RegExp(`your own.*${NEWER}.*${LISTED}`))
+      ])
+    }
+  )
+
+  it('does not run when the list took that newer version back: the copy does, though it cannot read the settings', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    inTheirNewerClaude[0].given()
+    await theListSays({ claude: good(LISTED), bad: { claude: [NEWER] } })
+    expect(await aTabThatStartsRuns('tab')).toBe(copyOf(LISTED))
+  })
+
+  const saysBoth = (listed: string) => [
+    expect.stringMatching(new RegExp(`${listed}.*${NEWER}.*new`))
+  ]
+
+  it.each([
+    { first: 'the butler', starts: () => startTab('first', { conductor: true }) },
+    { first: 'a quiet session', starts: () => startTab('first', { quietTurnEnds: true }) },
+    {
+      first: 'a launch refused for its model name',
+      starts: async () =>
+        expect(
+          await backend.create({
+            kind: 'claude',
+            cwd: world.repo,
+            tabId: 'first',
+            model: 'no such; model'
+          })
+        ).toMatchObject({ ok: false })
+    },
+    {
+      first: 'a launch whose terminal did not open',
+      starts: async () => {
+        const pty = terminals.pty as { create(args: unknown): unknown }
+        const { create } = backend['d'].pty
+        vi.spyOn(backend['d'].pty, 'create').mockImplementationOnce((args) => {
+          create.call(pty, args)
+          throw new Error('no terminal')
+        })
+        await expect(startTab('first')).rejects.toThrow('no terminal')
+      }
+    }
+  ])(
+    'is still said in the first tab the person opens when $first came before it',
+    async ({ starts }) => {
+      thePersonHas(NEWER)
+      koloftHas(LISTED)
+      await theListNames(LISTED)
+      await starts()
+      expect(await aTabThatStartsRuns('the person’s')).toBe(copyOf(LISTED))
+      expect(whatTheTabSays('the person’s')).toEqual(saysBoth(LISTED))
+    }
+  )
+
   it('is said once per listed version on a tab that runs the copy: not in the next tab, nor after Koloft starts again, and once more for the next version', async () => {
     thePersonHas(NEWER)
     koloftHas(LISTED)
     koloftHas(NEXT)
     await theListNames(LISTED)
-    const saysBoth = (listed: string) => [
-      expect.stringMatching(new RegExp(`${listed}.*${NEWER}.*new`))
-    ]
     expect(await aTabThatStartsRuns('first')).toBe(copyOf(LISTED))
     expect(whatTheTabSays('first')).toEqual(saysBoth(LISTED))
     await startTab('second')
@@ -657,24 +725,39 @@ describe('a person’s own Claude Code newer than the listed version', () => {
 })
 
 // PLATFORM§2
-it.each([
+describe.each([
   { shell: 'is stopped before it answers', does: 'kill -9 $$' },
   { shell: 'ends without an answer', does: 'exit 0' },
   { shell: 'ends with an error before it answers', does: 'exit 42' }
-])(
-  'when the login shell $shell, a tab starts as before the list named a version',
-  async ({ does }) => {
+])('when the login shell $shell', ({ does }) => {
+  beforeEach(() => {
     thePersonHas(OLDER)
     koloftHas(LISTED)
-    writeProgram(inHome('broken-shell'), `#!/bin/sh\n${does}\n`)
+    writeProgram(
+      inHome('broken-shell'),
+      `#!/bin/sh\necho started >> "${inHome('shell-starts')}"\n${does}\n`
+    )
     process.env.SHELL = inHome('broken-shell')
+  })
+
+  it('a tab starts as before the list named a version', async () => {
     const before = await backend.availability()
     expect(await aTabThatStartsRuns('before')).toBe(personsClaude())
     await theListNames(LISTED)
     expect((await backend.availability()).available).toBe(before.available)
     expect(await aTabThatStartsRuns('tab')).toBe(personsClaude())
-  }
-)
+  })
+
+  it('it is not started again for the tabs opened right after the first one', async () => {
+    await theListNames(LISTED)
+    await startTab('first')
+    const startsForTheFirst = linesOf('shell-starts').length
+    expect(startsForTheFirst).toBeGreaterThan(0)
+    await startTab('second')
+    await startTab('third')
+    expect(linesOf('shell-starts')).toHaveLength(startsForTheFirst)
+  })
+})
 
 describe('what Koloft starts itself beside a tab', () => {
   async function theSignInRuns(andThen = ''): Promise<string | undefined> {
@@ -717,12 +800,50 @@ describe('what Koloft starts itself beside a tab', () => {
     expect(linesOf('typed-after')).toEqual([`${OLDER} (Claude Code)`])
   })
 
+  it.each([
+    { version: 'fails', does: 'exit 1' },
+    { version: 'prints no version', does: 'echo hello; exit 0' }
+  ])(
+    'when the person’s own `claude --version` $version and there is no copy, Claude Code is available, and a tab and the sign-in run theirs, with nothing installed over it',
+    async ({ does }) => {
+      thePersonHas(OLDER)
+      fs.writeFileSync(inHome('version-first'), does)
+      await theListNames(LISTED)
+      expect(await backend.availability()).toMatchObject({ available: true })
+      expect(await aTabThatStartsRuns('tab')).toBe(personsClaude())
+      expect(await theSignInRuns()).toBe(personsClaude())
+      expect(installs()).not.toContain(installOf(WHERE_THE_PERSON_HAS_IT))
+    }
+  )
+
+  it.each([
+    { meanwhile: 'no tab was opened', aTabWaits: false },
+    { meanwhile: 'a tab waits for the copy', aTabWaits: true }
+  ])(
+    'with a person’s own below the minimum and a slow download, a question, the sign-in and the look whether Claude Code is there do not wait for it while $meanwhile',
+    async ({ aTabWaits }) => {
+      thePersonHas(TOO_OLD)
+      theDownload.holds()
+      await theListNames(LISTED)
+      const tab = aTabWaits ? startTab('tab') : undefined
+      if (tab) await vi.waitFor(() => expect(linesOf('installer-works')).toEqual(['working']))
+      expect(await backend.availability()).toMatchObject({ available: true })
+      expect(await aQuestionOfKoloftsRuns()).toBe(personsClaude())
+      expect(await theSignInRuns()).toBe(personsClaude())
+      expect(installs()).toEqual(tab ? [installOf(folderOf(LISTED))] : [])
+      if (!tab) return
+      const ranInTheTab = whatRan(() => tab)
+      theDownload.goesOn()
+      expect(await ranInTheTab).toBe(copyOf(LISTED))
+    }
+  )
+
   it('a sign-in with a person’s own below the minimum, and a copy that cannot be had, leaves theirs alone: nothing is installed over it', async () => {
     thePersonHas(TOO_OLD)
-    theDownloadFails()
+    theDownload.does('exit 1')
     await theListNames(LISTED)
     await theSignInRuns()
-    expect(installs()).not.toContain('claude for the person')
+    expect(installs()).not.toContain(installOf(WHERE_THE_PERSON_HAS_IT))
     expect(timesTheirsWasTold('update')).toBe(0)
   })
 })
