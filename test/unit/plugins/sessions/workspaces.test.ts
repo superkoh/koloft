@@ -2136,18 +2136,29 @@ describe('remote workspace: reading the mirror', () => {
     expect(claude.historyRows(RKEY)).toEqual([])
   })
 
-  it('gives no row to a session an agent started on the machine while it runs there, and does not offer it to restore once it stopped', async () => {
+  it('neither lists nor offers to restore a session an agent started on the machine, until someone has it open in Koloft there: then it has a row like any running one', async () => {
     writeMirrorJsonl('outer')
     fs.writeFileSync(mirrorJsonlPath('inner'), conversationOf(RPATH, 'inner', ['by an agent']))
-    const alive = new Set(['outer', 'inner'])
-    mgr = remoteMgr({ remoteRunning: () => alive })
+    const openInKoloftThere = new Set(['outer'])
+    mgr = remoteMgr({ remoteRunning: () => openInKoloftThere })
     startRows()
     await mgr.firstScan
     expect(latest(RKEY).rows.map((r) => r.id)).toEqual(['outer'])
     expect(latest(RKEY).workspace.hasHistory).toBe(false)
+    expect(claude.historyRows(RKEY)).toEqual([])
 
-    alive.clear()
-    expect(claude.historyRows(RKEY).map((r) => r.id)).toEqual(['outer'])
+    openInKoloftThere.add('inner')
+    mgr.onRemoteChanged()
+    await vi.waitFor(() =>
+      expect(
+        latest(RKEY)
+          .rows.map((r) => [r.id, r.running])
+          .sort()
+      ).toEqual([
+        ['inner', true],
+        ['outer', true]
+      ])
+    )
   })
 
   it('counts a session of another agent the machine reports as alive as running, whatever key its row goes by', async () => {
