@@ -15,6 +15,7 @@ import {
   BACKEND_PRODUCT,
   SESSION_BACKENDS,
   backendAvailable,
+  normalizeSessionMethods,
   shortProductList
 } from '@shared/sessionBackend'
 import { agentManifest } from '@core/agent/registry'
@@ -199,6 +200,7 @@ export function Welcome({
   const [leaving, setLeaving] = useState(false)
   const started = useRef(false)
   const pinTried = useRef(false)
+  const pickedByHand = useRef<BackendId | null>(null)
 
   useEffect(() => {
     ;(document.activeElement as HTMLElement | null)?.blur()
@@ -259,9 +261,17 @@ export function Welcome({
     return () => clearTimeout(t)
   }, [signingFor, waiting, accounts])
 
+  const pickByHand = (b: BackendId): void => {
+    pickedByHand.current = b
+    setAgent(b)
+  }
+
   const finish = (): void => {
     if (leaving) return
     setLeaving(true)
+    const defaultBackend = pickedByHand.current
+    if (defaultBackend)
+      update({ sessionMethods: normalizeSessionMethods({ ...methods, defaultBackend }) })
     setTimeout(() => {
       setWelcomeReplay(false)
       update({ onboardingSeen: true })
@@ -560,7 +570,7 @@ export function Welcome({
                   aria-selected={b === pick}
                   className={b === pick ? 'on' : ''}
                   onClick={() => {
-                    setAgent(b)
+                    pickByHand(b)
                     setSignError(null)
                   }}
                 >
@@ -717,13 +727,13 @@ export function Welcome({
                 onKeyDown={(e) => {
                   if (e.key !== 'Tab') return
                   e.preventDefault()
-                  setAgent(nextAgent(pick, methods))
+                  pickByHand(nextAgent(pick, methods))
                 }}
               />
               <button
                 className="wl-agtag"
                 tabIndex={-1}
-                onClick={() => setAgent(nextAgent(pick, methods))}
+                onClick={() => pickByHand(nextAgent(pick, methods))}
               >
                 <SessionBackendIcon backend={pick} size={12} decorative />
                 {BACKEND_LABEL[pick]}
