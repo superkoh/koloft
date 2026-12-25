@@ -9779,3 +9779,84 @@ Koloft dependents: the waits of an agent command for the owner in `src/main/agen
 (11 minutes at most on paper; the shim counts 50 ms polls, and a copy of its loop took 71 s
 for 1200 of them, 60 s on paper, on a busy Mac on 2026-12-15, so about 13 minutes, still inside the 15 measured
 here): the answer reaches a Claude Code agent whatever `timeout` it gave.
+
+## §44 A copy run from a folder of its own, beside the person's own install
+
+2026-12-24 and 2026-12-25, macOS 27.2 arm64, CC 2.1.293, 2.1.357 and 2.1.358 (each line
+names the ones it ran on). Every run in a throwaway `HOME` against a stand-in Messages
+API; the TUI in a python pty. "Copy" is the maker's program unpacked into a scratch folder,
+"theirs" a native install of 2.1.357 or 2.1.358 in that `HOME`.
+
+**The download.** `https://downloads.claude.ai/claude-code-releases/<version>/<platform>/`
+holds `claude.app.tar.zst` (an app bundle, the program at
+`claude.app/Contents/MacOS/claude`) and `claude.zst` (the bare program). `darwin-arm64`
+answered for all three versions: 78.8 MB for 2.1.293, 120.5 MB for the two others, 241 and
+337–340 MB unpacked. `darwin-x64` answered with about 125 MB and was not run. The sha256
+matched `manifest.zst.json` (`platforms.<platform>.bundle.checksum` for the bundle,
+`.checksum` for the bare one). macOS's own `tar` cannot unpack zstd and a plain Mac has no
+`zstd`; Node 24's `zlib` can, 0.8 s for the bundle piped into `tar`.
+
+**The signature.** All six programs are signed by "Anthropic PBC", team `Q6L2SF6YDW`, with
+the identifier `com.anthropic.claude-code`, and meet one designated requirement. Checked
+with `codesign --verify --strict` and a requirement on the team (PLATFORM§104), 0.15 s for
+the bundle of 2.1.358. The same check refused that bundle after the download was cut at
+60 MB, with one byte of the download changed, one byte of the program changed, a line added
+to `Info.plist`, a file added, and signed again with no identity. A cut or changed download
+also made Node or `tar` exit with an error, but leaves a program file behind.
+
+**Updating itself.**
+
+- 2.1.357 copy, nothing set: within one short session it installed 2.1.358 into
+  `~/.local/share/claude/versions` and pointed `~/.local/bin/claude` at it.
+- `DISABLE_AUTOUPDATER=1` in the environment (2.1.293 and 2.1.357) or in the `env` of a
+  `--settings` file (2.1.357) stopped that: nothing under `~/.local`, no install keys in
+  `~/.claude.json`. Beside a native install the copy left both its versions and its links as
+  they were.
+- The switch reaches the model's Bash tool in both forms. `claude` typed there is the one on
+  `PATH`, theirs.
+- The switch also turns off plugin updates: the marketplace page of `/plugin` on 2.1.358 no
+  longer says "Auto-update is on for this marketplace and its installed plugins."
+  `FORCE_AUTOUPDATE_PLUGINS=1` beside it brings the line back. No plugin was seen updating.
+
+**The Keychain.** CC finds its sign-in by running `security find-generic-password` by name
+from `PATH` (2.1.293 and 2.1.357), so the Keychain sees `/usr/bin/security`, never CC's
+path. One made-up sign-in in a throwaway Keychain was found, with no box, by the bundles of
+2.1.293, 2.1.357 and 2.1.358, by 2.1.358 at another path, and by its bare program: each went
+on to "OAuth session expired and could not be refreshed" where one with no sign-in says "Not
+logged in". `auth logout` from the other path removed it. A real sign-in and saving a new
+one were not run.
+
+**An older version after a newer one.**
+
+- A session made on 2.1.358 opened on 2.1.357 and on 2.1.293 with all of its history, was
+  forked with `-p --resume --fork-session`, and opened on 2.1.358 again. `/rewind` restored
+  the conversation; restoring files was offered, not run.
+- 2.1.293 said "Session model claude-opus-5-6 could not be restored (not a model this version
+  of Claude Code recognizes) — using the default model instead."
+- 2.1.293 with that model in the settings, in `--model` or typed after `/model` asks the API
+  for it, warns that "this version's model catalog" does not describe it, and keeps the
+  session within 200k tokens. `opus` there means `claude-opus-5-5`, and the `/model` menu
+  lists the new one only once it is set.
+- A value it does not know in `~/.claude/settings.json` (`permissions.defaultMode` on
+  2.1.293 and 2.1.358; `tui` and a text for `cleanupPeriodDays` on 2.1.358) opens a "Settings
+  Error" question before the session starts and before any SessionStart hook: "Files with
+  errors are skipped entirely, not just the invalid settings." An unknown hook event opens a
+  "Settings Warning" and skips that entry only.
+- `claude doctor` lists both kinds under "Invalid settings" and exits 0 either way. It asks
+  the model nothing and takes 0.4 s on 2.1.293, about 2 s on 2.1.357 and 2.1.358, the first
+  run up to 4.3 s.
+
+**What else came along.** On 2.1.357 the copy and theirs listed the same tools, started the
+same MCP server, ran the same SessionStart hook, a plugin's command and the status line.
+
+**The `claude-cli://` helper.** With no native install, a copy makes `~/Applications/Claude
+Code URL Handler.app`, whose program is a link to the copy's own path, and takes over the
+link an npm-like install made; theirs takes it back at its next start. With a native install
+the link stays `~/.local/bin/claude`. `disableDeepLinkRegistration: "disable"` in the
+settings made no helper (no install present).
+
+**Background sessions share one supervisor per config home** (§5), whatever the version.
+Theirs (2.1.358) running first: `--bg` from a 2.1.357 copy ran on 2.1.358. The copy first:
+the first `--bg` from theirs ended the copy's supervisor and started its own, which took over
+the running session and let it finish. The older one never takes over from the newer; its
+`daemon status` warns that the two differ.
