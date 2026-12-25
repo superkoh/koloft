@@ -710,6 +710,7 @@ interface Tracked {
   landTimer?: ReturnType<typeof setTimeout>
   remote?: RemoteTab
   ranWithoutKoloft?: true
+  startedBeforeThisRun?: boolean
   subagentTimer?: ReturnType<typeof setInterval>
 }
 
@@ -849,6 +850,15 @@ export class SessionTracker extends EventEmitter<{
   itRanWithoutKoloft(tabId: string): void {
     const t = this.tracked.get(tabId)
     if (t) t.ranWithoutKoloft = true
+  }
+
+  itsStartIsFromBeforeThisRun(tabId: string): void {
+    const t = this.tracked.get(tabId)
+    if (t) t.startedBeforeThisRun = true
+  }
+
+  private isInItsFirstTurn(t: Tracked): boolean {
+    return t.fresh && !t.startedBeforeThisRun && (!!t.remote || t.turns.last(2).length < 2)
   }
 
   setAlive(tabId: string, alive: boolean): void {
@@ -1818,6 +1828,7 @@ export class SessionTracker extends EventEmitter<{
       t.bindMs = Date.now()
       t.promptedSinceBind = false
       t.fresh = false
+      t.startedBeforeThisRun = false
       t.historyTurnAwaitsItsStop = false
     }
     t.resetMs = Date.now()
@@ -2083,7 +2094,7 @@ export class SessionTracker extends EventEmitter<{
     const caughtUpBeforeTheseLines = t.caughtUp
     if (!t.caughtUp) {
       const history = t.turns.open()
-      if (history && history.at < t.bindMs && !t.fresh) {
+      if (history && history.at < t.bindMs && !this.isInItsFirstTurn(t)) {
         t.turns.end(history)
         t.historyTurnAwaitsItsStop = t.promptedSinceBind
         if ((t.remote || t.ranWithoutKoloft) && history !== t.historyTurnEnded) {

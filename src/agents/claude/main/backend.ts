@@ -1475,6 +1475,7 @@ export class ClaudeBackend implements SessionBackend {
   ): void {
     const lastStart = lines.findLast((l) => l.event === 'start' && l.source !== 'compact')
     for (const line of lines) this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
+    if (lastStart) this.d.tracker.itsStartIsFromBeforeThisRun(tabId)
     const sessionId = this.sessionIdOf(tabId)
     if (sessionId) void this.neverRead.tell(sessionId)
     const itsSession = lines.filter((l) => l.event !== 'start' && ownsHookReport(l, sessionId))

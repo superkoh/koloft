@@ -210,6 +210,7 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       rememberTasksItsLastTurnLeft: heard('rememberTasksItsLastTurnLeft'),
       theNextStopEndsATurnReadAsHistory: () => {},
       theTurnOpenAtTheCatchUpGoesOn: () => {},
+      itsStartIsFromBeforeThisRun: () => {},
       list: () => Object.keys(tabs).map((tabId) => ({ tabId, alive: true }))
     },
     hosts: { machine: () => ({ tmux: { rename: async () => false } }) },

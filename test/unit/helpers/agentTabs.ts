@@ -294,6 +294,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       infoOf: () => undefined,
       remoteOf: () => c.remoteTab,
       theNextStopEndsATurnReadAsHistory: () => {},
+      itsStartIsFromBeforeThisRun: () => {},
       ...c.tracker
     },
     hosts: new Hosts(

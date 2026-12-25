@@ -925,6 +925,26 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     }
   )
 
+  // CC§2
+  it('a second prompt already in the transcript when the tab is tied to a session that just started is not announced as finished, with its unfinished words, at the first turn’s Stop', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const ended = turnsEnded(tracker)
+    const tab = 'tabTiedLater'
+    const sid = '35180000-0002-4000-8222-222222222222'
+    const file = writeJsonl(cwd, sid, [
+      human('fix the login', 1),
+      said(text('Fixed.'), 2),
+      human('now the tests', 3),
+      said(text('Looking at the tests.'), 4)
+    ])
+    tracker.track(tab, cwd)
+    tracker.bindSession(tab, file, sid, cwd, '', 'startup')
+    for (const type of ['prompt', 'stop', 'prompt'] as const) tracker.receive(tab, { type })
+    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+    expect(ended).toEqual([])
+  })
+
   const whatComesWhileATurnWaitsForItsLastWords: [
     string,
     (t: SessionTracker, append: (...lines: unknown[]) => void) => void,
@@ -2622,6 +2642,74 @@ describe('SessionTracker — what each turn said: the owner, another session, an
   })
 
   // CC§2
+  // ADR-0062
+  describe('a tab on this Mac Koloft takes back after a restart, whose claude ran on while Koloft was closed', () => {
+    const TAB = 'tabRanOn'
+
+    it.each([
+      { source: 'startup', sid: '35180000-0003-4000-8222-222222222222', before: undefined },
+      {
+        source: 'clear',
+        sid: '35180000-0004-4000-8222-222222222222',
+        before: '35180000-0005-4000-8222-222222222222'
+      }
+    ])(
+      'a session whose start hook says "$source" and whose first turn ended while Koloft was closed: that turn is not announced, and the turn a finished background task opens later is announced once, with only its own words',
+      async ({ source, sid, before }) => {
+        const cwd = makeWorkspace({})
+        const hooks = fs.mkdtempSync(path.join(home, 'hooks-'))
+        const log = path.join(hooks, `${TAB}.status.jsonl`)
+        const claudeReports = (sessionId: string, event: string, more: object = {}): void =>
+          fs.appendFileSync(log, JSON.stringify({ tabId: TAB, sessionId, event, ...more }) + '\n')
+        const itsStart = (from: string): object => ({ source: from, cwd })
+        fs.writeFileSync(log, '')
+        if (before) {
+          writeJsonl(cwd, before, [human('an older question', 1), said(text('an older answer'), 2)])
+          claudeReports(before, 'start', itsStart('startup'))
+          claudeReports(before, 'prompt')
+          claudeReports(before, 'stop')
+        }
+        const logBytesWhenKoloftLeft = fs.statSync(log).size
+        const file = writeJsonl(cwd, sid, [human('fix the login', 3), said(text('Fixed.'), 4)])
+        claudeReports(sid, 'start', itsStart(source))
+        claudeReports(sid, 'prompt')
+        claudeReports(sid, 'stop')
+
+        const tracker = newTracker()
+        const ended = turnsEnded(tracker)
+        const { ClaudeBackend } = await import('../../../../src/agents/claude/main/backend')
+        const backend: ClaudeBackend = new ClaudeBackend({
+          pty: {
+            get: (id: string) => (id === TAB ? { alive: true, cwd } : undefined),
+            pidOf: () => undefined,
+            clearResumeIntent: () => {}
+          },
+          tracker,
+          sessionRebound: () => {},
+          store: () => ({
+            onSessionStart: () => {},
+            onSessionBound: () => {},
+            dropOwnership: () => {}
+          }),
+          events: (id: string, event: SessionEvent) => backend.observe(id, event)
+        } as unknown as ClaudeBackendDeps)
+        backend.watchLocalHooks(hooks)
+        await backend.takeBack({ tabId: TAB, facts: { sessionId: before }, logBytesWhenKoloftLeft })
+        await waitFor(tracker, (x) => x.tabId === TAB && x.title === 'fix the login')
+
+        claudeReports(sid, 'prompt')
+        appendLive(file, A_TASK_NOTIFICATION, said(text('The build passed.'), 0))
+        claudeReports(sid, 'stop')
+        const onlyTheNewWords = [{ said: [], reply: 'The build passed.' }]
+        await expect
+          .poll(() => ended, { timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS })
+          .not.toEqual([])
+        await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+        expect(ended).toEqual(onlyTheNewWords)
+      }
+    )
+  })
+
   it('a skill command is the owner’s line that opens its turn, live and on disk, so the turn ends once with its reply even when its Stop comes before any of it is on disk; a built-in command opens no turn', async () => {
     const cwd = makeWorkspace({})
     const tracker = newTracker()
