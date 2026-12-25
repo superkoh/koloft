@@ -4997,7 +4997,7 @@ const A_RESTART_CUT_THE_RUN_OFF =
   'Koloft restarted while this scheduled run was working, which also stopped any helper or command you had running in the background. Carry on with the task: check what got done, start again what was cut off, and finish it.'
 
 const ITS_FIRST_TURN_USED_NO_TOOL =
-  'Your first turn in this scheduled run ended without using a single tool. Carry on with the task and finish it. If the task needs no tool and your answer is complete, say so.'
+  'Koloft saw you use no tool in the first turn of this scheduled run. If the task is not done yet, carry on and finish it. If it is done, or needs no tool, say so and do nothing more.'
 
 async function closeTheRunFully(tabId: string, root: string, worktree?: string): Promise<void> {
   nudge.forget(tabId, true)
