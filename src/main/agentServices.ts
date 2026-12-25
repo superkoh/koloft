@@ -224,7 +224,6 @@ export interface KoloftSessions {
   isKoloftsOwnSession(sessionId: string): boolean
   handedOverAgain(tabId: string, message: string): void
   mayNotHaveArrived(tabId: string, message: string, why: string): void
-  ptysChanged(): void
   relocated(moved: { tabId: string; dir: string; backendId: BackendId }): void
   toolDone(tabId: string, call: ToolCall): void
   commandOutput(tabId: string, output: CommandOutput): void

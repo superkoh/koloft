@@ -225,7 +225,6 @@ export const start: StartAgent = (koloft) => {
         hookSettings,
         playwrightMcp: async (cwd) =>
           loadSettings().browserControl ? ownersClaudePlaywrightMcp(cwd) : [],
-        ptysChanged: k.ptysChanged,
         resumeProbes: k.resumeProbes,
         worktreesBeingPrepared: k.stored.worktreesOfEveryAgent.preparing,
         events: k.stored.events,
