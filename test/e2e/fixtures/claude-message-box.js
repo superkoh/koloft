@@ -10,6 +10,7 @@ const CTRL_U = '\x15'
 const BACKSPACE = '\x7f'
 const ESCAPE_SEQUENCE = /^\x1b(?:\[[0-?]*[ -/]*[@-~]|O.|\][^\x07\x1b]*(?:\x07|\x1b\\))/
 const FIRST_OPTION = /^1\. /
+const ROWS_FULLSCREEN_KEEPS_AROUND_THE_BOX = 6
 
 const wrapWords = (text, width) =>
   text.match(new RegExp(`\\S(?:.{0,${width - 2}}\\S)?(?=\\s|$)`, 'g'))
@@ -19,6 +20,9 @@ module.exports = function claudeMessageBox({
   dialogsWaitForADraft = true,
   fullscreen = false,
   columns = 60,
+  windowRows = Infinity,
+  conversation = [],
+  aMessageIsQueued = false,
   changed = () => {},
   sent = () => {}
 } = {}) {
@@ -97,13 +101,29 @@ module.exports = function claudeMessageBox({
     )
   ]
   const boxRows = () => {
-    const [first, ...more] = draft.split('\n').flatMap((line) => pieces(line, columns - 2))
+    const words = draft || (aMessageIsQueued ? 'Press up to edit queued messages' : '')
+    const [first, ...more] = words.split('\n').flatMap((line) => pieces(line, columns - 2))
     const inShell = first.startsWith('!')
-    return [
-      rule,
+    const rows = [
       `${inShell ? '!' : '❯'} ${inShell ? first.slice(1).trimStart() : first}`,
-      ...more.map((row) => `  ${row}`),
-      rule
+      ...more.map((row) => `  ${row}`)
+    ]
+    const hidden = fullscreen
+      ? Math.max(0, rows.length + ROWS_FULLSCREEN_KEEPS_AROUND_THE_BOX - windowRows)
+      : 0
+    const top = hidden ? `─── ↑ ${hidden} more `.padEnd(columns, '─') : rule
+    return [top, ...rows.slice(hidden), rule]
+  }
+  const rowsUnderTheConversation = () => {
+    if (dialog && !dialogWaits) return dialogRows()
+    const note = putAside === undefined ? [] : ['  draft stashed']
+    return [
+      ...(dialogWaits && !hidesThePlan() ? dialogRows() : []),
+      ...(dialogWaits ? waitingLine().map((row) => `  ${row}`) : []),
+      ...(fullscreen ? note : []),
+      ...boxRows(),
+      '  ? for shortcuts',
+      ...(fullscreen ? [] : note)
     ]
   }
 
@@ -133,16 +153,8 @@ module.exports = function claudeMessageBox({
       changed()
     },
     rows() {
-      if (dialog && !dialogWaits) return dialogRows()
-      const note = putAside === undefined ? [] : ['  draft stashed']
-      return [
-        ...(dialogWaits && !hidesThePlan() ? dialogRows() : []),
-        ...(dialogWaits ? waitingLine().map((row) => `  ${row}`) : []),
-        ...(fullscreen ? note : []),
-        ...boxRows(),
-        '  ? for shortcuts',
-        ...(fullscreen ? [] : note)
-      ]
+      const drawn = [...conversation.map((row) => `  ${row}`), ...rowsUnderTheConversation()]
+      return drawn.slice(-Math.min(windowRows, drawn.length))
     },
     draft: () => draft,
     putAside: () => putAside

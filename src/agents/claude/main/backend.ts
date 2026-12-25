@@ -509,7 +509,7 @@ export class ClaudeBackend implements SessionBackend {
       screen: (tabId) => d.screenLines(tabId),
       couldNotBringTheDraftBack: (tabId) =>
         d.notice(
-          `Koloft put the unsent message in ${this.titleOf(tabId) ?? 'a session'} aside to answer it, and could not put it back. It is still there: press Ctrl+S in that session’s empty message box, or send what the box holds now, and it comes back.`
+          `Your unsent message is put aside. Ctrl+S in the empty message box brings it back: ${this.titleOf(tabId) ?? 'a session'}`
         )
     })
   }

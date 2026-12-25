@@ -6885,6 +6885,11 @@ below was one run.
       shows once you send or clear what you're typing.` stands in for it. With `chat:stash` on
       another key the line names that key and Ctrl+S does nothing. An open slash menu covers the
       line and the note in fullscreen.
+    - A draft of 60 lines in a 40-row window (2.1.358): the classic view scrolls the box's top
+      rule, its `❯` row and the waiting line off the screen, so only indented rows, the bottom
+      rule and the footer are left; fullscreen draws the top rule as `─── ↑ 46 more ───` with an
+      indented row under it. Ctrl+S put it aside and brought it back in both.
+    - With a message queued, the empty box holds the hint `Press up to edit queued messages`.
     - Esc with a draft in the box declines the dialog and keeps the draft, but with a slash or
       `@` menu open, or in vim's insert mode, it only closes the menu or leaves insert mode.
     - A letter typed 0.1 or 0.5 s after Ctrl+S goes into the box and the dialog waits again; the

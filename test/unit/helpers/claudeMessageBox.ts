@@ -10,6 +10,9 @@ export interface ClaudeLook {
   dialogsWaitForADraft?: boolean
   fullscreen?: boolean
   columns?: number
+  windowRows?: number
+  conversation?: string[]
+  aMessageIsQueued?: boolean
 }
 
 export interface ClaudeMessageBox {

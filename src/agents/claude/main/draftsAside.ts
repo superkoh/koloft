@@ -14,8 +14,10 @@ const THE_BOX_IS_BACK_AND_EMPTY_WITHIN_MS = 10_000
 
 export interface DraftsAsideDeps {
   screen(tabId: string): Promise<string[] | undefined>
-  couldNotBringBack(tabId: string): void
+  couldNotBringTheDraftBack(tabId: string): void
 }
+
+type WhyItTakesNoKeys = 'unsent-words-in-the-way' | 'cannot-read-it' | 'no-ask'
 
 export class DraftsAside {
   private aside = new Map<string, AskServices>()
@@ -33,21 +35,25 @@ export class DraftsAside {
     tab: string,
     s: AskServices,
     stillWanted: () => boolean
-  ): Promise<'unsent-words-in-the-way' | 'cannot-read-it' | undefined> {
+  ): Promise<WhyItTakesNoKeys | undefined> {
     let putAside = false
-    let why: 'unsent-words-in-the-way' | 'cannot-read-it' | undefined
-    let waited = false
+    let why: WhyItTakesNoKeys = 'cannot-read-it'
+    let wasDrawn = false
+    let wasGone = false
     const giveUpAt = Date.now() + THE_BOX_IS_GONE_WITHIN_MS
     while (stillWanted() && Date.now() < giveUpAt) {
       const box = await this.box(tab)
       if (box === 'none') {
-        if (waited) await sleep(A_DIALOG_TAKES_KEYS_AFTER_THE_BOX_IS_GONE_MS)
-        return undefined
+        if (wasGone) return undefined
+        wasGone = true
+        if (wasDrawn) await sleep(A_DIALOG_TAKES_KEYS_AFTER_THE_BOX_IS_GONE_MS)
+        continue
       }
-      waited = true
+      wasDrawn = true
+      wasGone = false
       if (box === 'cannot-read-it') why = box
       else {
-        why = box.holdsText || putAside ? 'unsent-words-in-the-way' : undefined
+        why = box.holdsText || putAside ? 'unsent-words-in-the-way' : 'no-ask'
         if (box.itsDraftCanBePutAside && box.holdsText && !putAside) {
           putAside = await s.type([PUTS_A_DRAFT_ASIDE_OR_BRINGS_IT_BACK], stillWanted)
           if (putAside) this.aside.set(tab, s)
@@ -55,7 +61,7 @@ export class DraftsAside {
       }
       await sleep(THE_BOX_IS_LOOKED_AT_EVERY_MS)
     }
-    return stillWanted() ? why : undefined
+    return why
   }
 
   // CC§14
@@ -70,7 +76,7 @@ export class DraftsAside {
       const anotherDialogHidesTheBox = !isBack && s.status() === 'approval'
       if (!this.aside.has(tab) || anotherDialogHidesTheBox) return
       this.aside.delete(tab)
-      if (!isBack) this.d.couldNotBringBack(tab)
+      if (!isBack) this.d.couldNotBringTheDraftBack(tab)
     } finally {
       this.bringsBackUntil.delete(tab)
     }

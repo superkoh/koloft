@@ -5,9 +5,12 @@ import { typeKeys } from '../../../../src/core/typeKeys'
 import {
   asksWhatKoloftCannotSee,
   SessionAsks,
+  SHOWS_NO_DIALOG,
   STARTED_IN_THE_TERMINAL,
   UNSENT_WORDS_IN_THE_WAY
 } from '../../../../src/plugins/sessions/main/sessionAsks'
+import { AskButtons, answeredWith } from '../../../../src/plugins/discord/main/buttons'
+import { ANSWER_NOT_TAKEN, dialogView } from '../../../../src/plugins/sessions/main/dialog'
 import { agentsAsking } from '../../helpers/agentAsks'
 import { claudeMessageBox, type ClaudeLook } from '../../helpers/claudeMessageBox'
 
@@ -16,6 +19,7 @@ const NO_HOOK_FOLDER = ''
 const EVERY_WAIT_OF_KOLOFT_IS_OVER_MS = 40_000
 const KOLOFT_SEES_A_CLOSED_DIALOG_AFTER_MS = 50
 const DRAFT = 'half a message\nand its second line'
+const A_DRAFT_TALLER_THAN_THE_WINDOW = Array.from({ length: 60 }, (_, n) => `line ${n}`).join('\n')
 const OTHER_DRAFT = 'words put aside before'
 const ESC = '\x1b'
 const CTRL_S = '\x13'
@@ -34,6 +38,12 @@ const BASH: Ask = {
   rows: ['make', '', '1. Yes', '2. No'],
   reply: 'yes',
   lastKey: '1'
+}
+const ABOUT_STASHES = 'echo "tab to stash, then: draft stashed"'
+const BASH_ABOUT_STASHES: Ask = {
+  ...BASH,
+  payload: { tool_name: 'Bash', tool_input: { command: ABOUT_STASHES } },
+  rows: [ABOUT_STASHES, '', '1. Yes', '2. No']
 }
 const PLAN: Ask = {
   payload: { tool_name: 'ExitPlanMode', tool_input: { plan: 'Ship it.' } },
@@ -61,7 +71,8 @@ function claudeTab(look: Tab = {}) {
   const sent: string[] = []
   const pressed: string[] = []
   const reachedTheDialog: string[] = []
-  const replies: string[] = []
+  const announced: string[] = []
+  const cardSettledWith: string[] = []
   const toldTheDraftIsStillAside: string[] = []
   let status: SessionStatus = 'working'
   let personPressedAt = 0
@@ -97,11 +108,28 @@ function claudeTab(look: Tab = {}) {
       ),
     ownerTouchedSince: (_tab, at) => personPressedAt >= at
   })
-  asks.listen({ answered: (_tab, reply) => void replies.push(reply) })
+  const discordCard = new AskButtons({
+    owner: () => undefined,
+    openAskId: (tab) => asks.askNow(tab)?.id,
+    answer: async () => undefined,
+    respond: async () => undefined,
+    followUp: async () => undefined,
+    edit: async (_placed, card) => void cardSettledWith.push(card.footer!)
+  })
+  asks.listen({
+    asksChanged: (tab) => void discordCard.check(tab),
+    answered: (tab, reply) => {
+      announced.push(reply)
+      discordCard.answered(tab, reply)
+    }
+  })
   const close = (next?: Ask): void => {
     box.closeDialog()
     status = next ? 'approval' : 'waiting'
-    setTimeout(() => asks.dialogGone(TAB, false), KOLOFT_SEES_A_CLOSED_DIALOG_AFTER_MS)
+    setTimeout(() => {
+      asks.dialogGone(TAB, false)
+      void discordCard.check(TAB)
+    }, KOLOFT_SEES_A_CLOSED_DIALOG_AFTER_MS)
     if (next) ask(next)
   }
   function ask(asked: Ask, next?: Ask): void {
@@ -115,15 +143,24 @@ function claudeTab(look: Tab = {}) {
       }
     })
     given(TAB, asked.payload)
+    const open = asks.askNow(TAB)!
+    const card = discordCard.attach(TAB, open.id, dialogView(open, 'Claude'), {
+      accent: 0,
+      header: '',
+      body: ''
+    })
+    discordCard.placed(card, { channelId: 'channel', messageId: 'message' })
   }
   return {
     box,
     sent,
     pressed,
     reachedTheDialog,
-    replies,
+    announced,
+    cardSettledWith,
     toldTheDraftIsStillAside,
     ask,
+    dialogEndsAndAnotherOpens: close,
     dialogOpen: () => asks.dialogOpen(TAB),
     screenCanBeRead: (canBeRead: boolean) => void (screenReads = canBeRead),
     personPresses(...keys: string[]): void {
@@ -171,7 +208,29 @@ describe('an answer from Koloft to a Claude dialog, while the message box holds 
       'yes',
       { oneReadFailsAfterEachCtrlS: true },
       DRAFT
-    ]
+    ],
+    [
+      'a yes over a message taller than the window',
+      BASH,
+      'yes',
+      { windowRows: 40 },
+      A_DRAFT_TALLER_THAN_THE_WINDOW
+    ],
+    [
+      'a yes over a message taller than the window in fullscreen',
+      BASH,
+      'yes',
+      { windowRows: 40, fullscreen: true },
+      A_DRAFT_TALLER_THAN_THE_WINDOW
+    ],
+    [
+      'a yes, while the emptied box shows the hint about a queued message,',
+      BASH,
+      'yes',
+      { aMessageIsQueued: true },
+      DRAFT
+    ],
+    ['a yes to a command whose own text talks of stashes', BASH_ABOUT_STASHES, 'yes', {}, DRAFT]
   ] as const)
     it(`${what} reaches the dialog as the same keys as with an empty box, and the message is back in the box, not sent`, async () => {
       const tab = claudeTab(look)
@@ -187,6 +246,15 @@ describe('an answer from Koloft to a Claude dialog, while the message box holds 
 
   for (const [what, look, before] of [
     ['a version whose dialog takes keys over a draft', { dialogsWaitForADraft: false }, [DRAFT]],
+    [
+      'such a version with a window full of conversation above the dialog',
+      {
+        dialogsWaitForADraft: false,
+        windowRows: 40,
+        conversation: Array.from({ length: 60 }, (_, n) => `said ${n}`)
+      },
+      [DRAFT]
+    ],
     ['a box that is empty', {}, []],
     ['an empty box and a message the person put aside', {}, [OTHER_DRAFT, CTRL_S]]
   ] as const)
@@ -202,7 +270,7 @@ describe('an answer from Koloft to a Claude dialog, while the message box holds 
     })
 
   for (const closingShows of [true, false])
-    it(`with another message already put aside, a yes presses nothing, both messages stay, and whoever answered is told so; the approval stays open, and a yes goes in once the box is free (its closing ${closingShows ? 'shows' : 'cannot be seen'})`, async () => {
+    it(`with another message already put aside, a yes presses nothing, both messages stay, and whoever answered is told so; the approval and its Discord card stay open, and a yes goes in once the box is free (its closing ${closingShows ? 'shows' : 'cannot be seen'})`, async () => {
       const tab = claudeTab({ closingShows })
       tab.personPresses(OTHER_DRAFT, CTRL_S, DRAFT)
       tab.ask(BASH)
@@ -210,13 +278,14 @@ describe('an answer from Koloft to a Claude dialog, while the message box holds 
       expect(await tab.answerAndSettle('yes')).toBe(UNSENT_WORDS_IN_THE_WAY)
       expect(tab.pressed).toEqual([])
       expect([tab.box.draft(), tab.box.putAside()]).toEqual([DRAFT, OTHER_DRAFT])
-      expect(tab.replies.at(-1)).toBe('')
+      expect([tab.announced, tab.cardSettledWith]).toEqual([[], []])
       expect(tab.dialogOpen()).toBe(true)
 
       tab.personPresses('\x15')
       await vi.advanceTimersByTimeAsync(2000)
       expect(await tab.answerAndSettle('yes')).toBeUndefined()
       expect(tab.reachedTheDialog).toEqual(['1'])
+      expect(tab.cardSettledWith).toEqual([`-# ${answeredWith('yes')}`])
       expect(tab.box.putAside()).toBe(OTHER_DRAFT)
     })
 
@@ -317,4 +386,36 @@ describe('an answer from Koloft to a Claude dialog, while the message box holds 
     expect(tab.reachedTheDialog).toEqual([ESC])
     expect(tab.pressed).toEqual([ESC])
   })
+
+  for (const closingShows of [true, false])
+    it(`when the approval ends and another one opens while Koloft waits for the box, no key goes into the new one, whoever answered is told the old one is gone, and the message is back once the new one is answered (its closing ${closingShows ? 'shows' : 'cannot be seen'})`, async () => {
+      const tab = claudeTab({ closingShows })
+      tab.personPresses(DRAFT)
+      tab.ask(BASH)
+      vi.advanceTimersByTime(1)
+      const answering = tab.answer('yes')
+      await vi.advanceTimersByTimeAsync(300)
+      expect(tab.box.putAside()).toBe(DRAFT)
+      tab.dialogEndsAndAnotherOpens(BASH_ABOUT_STASHES)
+      await vi.advanceTimersByTimeAsync(EVERY_WAIT_OF_KOLOFT_IS_OVER_MS)
+      expect(await answering).toBe(SHOWS_NO_DIALOG)
+      expect([tab.reachedTheDialog, tab.announced]).toEqual([[], []])
+
+      expect(await tab.answerAndSettle('yes')).toBeUndefined()
+      expect(tab.reachedTheDialog).toEqual(['1'])
+      expect([tab.box.draft(), tab.box.putAside()]).toEqual([DRAFT, undefined])
+    })
+
+  for (const [reply, keys, outcome] of [
+    ['yes', [], SHOWS_NO_DIALOG],
+    ['no', [ESC], ANSWER_NOT_TAKEN]
+  ] as const)
+    it(`when the box stays on screen, empty, with no dialog, a ${reply} presses ${keys.length ? 'one Esc' : 'nothing, and whoever answered is told there is no approval'}`, async () => {
+      const tab = claudeTab()
+      tab.ask(BASH)
+      tab.box.closeDialog()
+      vi.advanceTimersByTime(1)
+      expect(await tab.answerAndSettle(reply)).toBe(outcome)
+      expect(tab.pressed).toEqual(keys)
+    })
 })
