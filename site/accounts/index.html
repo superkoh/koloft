@@ -165,7 +165,10 @@
             Say yes, and the session usually starts again at once, in the same conversation, with
             them. When it cannot (Codex is busy, say), they count from the session's next start
           </li>
-          <li>Say no (or press <kbd>Esc</kbd>), and Codex goes on without them</li>
+          <li>
+            Say no (or press <kbd>Esc</kbd>), and Codex goes on without them. In a folder Codex does
+            not trust yet, the session can start again once, to go by your own settings
+          </li>
           <li>
             You are asked once per project. When the project brings a new or changed one, Koloft
             asks about that
@@ -695,10 +698,10 @@
           you add accounts for GitHub, GitHub Enterprise, GitLab, Bitbucket, Azure DevOps, Gitea /
           Forgejo / Codeberg, or any other git server, and
           <mark class="hl">pick one per repository</mark>. The <code>Open Connectors</code> button
-          in Settings ▸ Accounts takes you there. Every Claude Code and Codex session in a folder
-          with a pick pushes and fetches as that account; on GitHub and GitHub Enterprise,
-          <code>gh</code> (GitHub's command-line tool) runs as it too. Koloft never touches your own
-          git and gh setup: a folder with no pick, and every session in it, keeps using it. Only
+          in Settings ▸ Accounts takes you there. Every session in a folder with a pick pushes and
+          fetches as that account; on GitHub and GitHub Enterprise, <code>gh</code> (GitHub's
+          command-line tool) runs as it too. Koloft never touches your own git and gh setup: a
+          folder with no pick, and every session in it, keeps using it. Only
           <a href="../agents/#gh"><code>koloft gh</code></a> needs a pick.
         </p>
         <h3>Adding one</h3>
