@@ -1233,7 +1233,10 @@ export const useStore = create<AppState>((set, get) => ({
   setInstructionAsks: (instructionAsks) => set({ instructionAsks }),
   setPageAsks: (pageAsks) => set({ pageAsks }),
   setInbox: (inbox) => set({ inbox }),
-  setCentrePage: (centrePage) => set({ centrePage }),
+  setCentrePage: (centrePage) => {
+    selectOnceListed = null
+    set({ centrePage })
+  },
   setSettings: (settings) => set({ settings }),
   setSettingsOpen: (settingsOpen) =>
     set((s) =>
