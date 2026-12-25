@@ -41,8 +41,15 @@ export const CODEX_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT: readonly string[] = [
 ]
 
 // CODEX§15
+const codexLoginFile = (userData: string, name: string): string =>
+  path.join(codexHomeOf(userData, name), 'auth.json')
+
 export const codexKeyOnDisk = (userData: string, name: string): boolean =>
-  readJson(path.join(codexHomeOf(userData, name), 'auth.json')).auth_mode === 'apikey'
+  readJson(codexLoginFile(userData, name)).auth_mode === 'apikey'
+
+export function deleteCodexKeyOnDisk(userData: string, name: string): void {
+  if (codexKeyOnDisk(userData, name)) fs.rmSync(codexLoginFile(userData, name))
+}
 
 export function codexHomes(userData: string): string[] {
   try {
@@ -323,6 +330,11 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     }
   }
 
+  async function homeLoginOfANewAccount(name: string): Promise<SignInCommand> {
+    deleteCodexKeyOnDisk(app.getPath('userData'), name)
+    return homeLogin(name)
+  }
+
   return {
     pickCodexHome,
     listedModelsOf,
@@ -331,14 +343,17 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
       act: async (_kind, name, action) =>
         action === USE_A_SAVED_RESET ? codexUseReset(name) : NO_SUCH_ACTION,
       signIn: (_kind, name, again) =>
-        deps.signInInATab('codex-home', name, again, { homeLogin, probeHomeAccount }),
+        deps.signInInATab('codex-home', name, again, {
+          homeLogin: again ? homeLogin : homeLoginOfANewAccount,
+          probeHomeAccount
+        }),
       cancelSignIn: () => {},
       pickForThisStart: () => answerOfTerminalPick('codex', () => terminalPickOf(pickCodexHome())),
       takeWhyAStartFoundNoAccount: () => undefined,
       probeAll: probeCodexAccounts,
       addSecret: (_kind, name, secret) =>
         addHomeKey('codex-home', name, secret, { storeHomeKey, probeHomeAccount }, deps),
-      forget: () => {},
+      forget: (_kind, name) => deleteCodexKeyOnDisk(app.getPath('userData'), name),
       folderSaysItRunsOnAKey: (_kind, name) => codexKeyOnDisk(app.getPath('userData'), name)
     } satisfies AgentAccounts
   }
