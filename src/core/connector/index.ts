@@ -99,6 +99,7 @@ export {
   missingSecretMessage,
   noWorkspaceAccountMessage,
   resolveConnectorAccount,
+  type AccountToChoose,
   type ExtractedAccountFlag,
   type ResolveConnectorAccountInput
 } from './routing'

@@ -13,6 +13,7 @@ export const GH_TOKEN_VARIABLES = [
   'GH_ENTERPRISE_TOKEN',
   'GITHUB_ENTERPRISE_TOKEN'
 ]
+export const NO_SIGN_IN_FOR_OTHER_SERVERS = 'koloft-no-sign-in-for-this-server'
 const GIT_AUTH_POLL_MS = 50
 
 function requestFns(requestDir: string): string {
@@ -111,6 +112,10 @@ else
   export GH_TOKEN="$tok" GH_HOST=github.com
 fi`
 
+// PLATFORM§49
+export const GH_BORROWS_NO_OTHER_SIGN_IN = `case "$GH_HOST" in *.ghe.com) export GH_TOKEN="$tok" GH_ENTERPRISE_TOKEN= ;; esac
+export GH_TOKEN="\${GH_TOKEN:-${NO_SIGN_IN_FOR_OTHER_SERVERS}}" GH_ENTERPRISE_TOKEN="\${GH_ENTERPRISE_TOKEN:-${NO_SIGN_IN_FOR_OTHER_SERVERS}}"`
+
 // PLATFORM§49 ADR-0036
 export function machineGhWrapperScript(): string {
   return ghWrapper(MACHINE_TOKEN_FROM_HELPER)
@@ -149,13 +154,13 @@ case "$plat" in
 esac
 case "$1 $2" in
   ${GH_AUTH_SUBCOMMANDS.map((s) => `"auth ${s}"`).join('|')})
-    echo "koloft: this repository uses the Koloft git account $acct; manage it in Koloft Settings ▸ Accounts ▸ Git accounts." >&2
+    echo "koloft: this repository uses the Koloft git account $acct; manage it in Koloft Settings ▸ Connectors ▸ Git accounts." >&2
     exit 1
     ;;
 esac
 ${fetchToken}
 if [ -z "$tok" ]; then
-  echo "koloft: Koloft did not hand over the token for $acct; sign in again in Settings ▸ Accounts." >&2
+  echo "koloft: Koloft did not hand over the token for $acct; sign in again in Settings ▸ Connectors." >&2
   exit 1
 fi
 ${GH_TOKEN_EXPORTS}

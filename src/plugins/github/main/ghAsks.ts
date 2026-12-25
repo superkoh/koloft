@@ -256,12 +256,34 @@ export function setsAValueKoloftCannotCarry(args: readonly string[]): boolean {
 }
 
 const OWNER_AND_NAME_ON_ANY_HOST = /^(?:[a-z+]+:\/\/[^/]+\/|[^/]+:)([^/]+\/[^/]+?)(?:\.git)?\/?$/
+
+export function ownerSlashNameOnAnyHost(url: string): string | undefined {
+  return OWNER_AND_NAME_ON_ANY_HOST.exec(url)?.[1]
+}
+
+const GITHUB_SERVER = 'github.com'
+
+function serverOf(url: string): string {
+  const [, server = ''] = /^(?:[a-z+]+:\/\/)?(?:[^@/]*@)?([^/:]+)/.exec(url) ?? []
+  return server.toLowerCase()
+}
+
+function mayBeOn(server: string, url: string): boolean {
+  const its = serverOf(url)
+  const isAnSshAlias = !its.includes('.')
+  return its === server || isAnSshAlias
+}
+
 const REMOTE_NAMES_GH_TRIES_FIRST = ['upstream', 'github', 'origin']
 
 export const REMOTES_GH_READS = ['config', '--get-regexp', '^remote\\..*\\.(url|gh-resolved)$']
 
 // PLATFORM§32
-export function repoGhActsOn(configOut: string, by: FolderRepo): string | undefined {
+export function repoGhActsOn(
+  configOut: string,
+  by: FolderRepo,
+  server = GITHUB_SERVER
+): string | undefined {
   const remotes = new Map<string, { url?: string; resolved?: string }>()
   for (const line of configOut.split('\n')) {
     const [, name, key, value] = /^remote\.(.+)\.(url|gh-resolved) (.+)$/.exec(line) ?? []
@@ -279,12 +301,15 @@ export function repoGhActsOn(configOut: string, by: FolderRepo): string | undefi
     .filter(([, remote]) => remote.url)
     .sort(([a], [b]) => place(a) - place(b) || (a < b ? -1 : 1))
     .map(([, remote]) => remote)
+    .filter((remote) => server === GITHUB_SERVER || mayBeOn(server, remote.url!))
   const resolved = by === 'set-default' ? inOrder.find((r) => r.resolved) : undefined
   if (resolved && resolved.resolved !== 'base') return resolved.resolved
   const url = (resolved ?? inOrder[0])?.url
   if (!url) return undefined
   const repo = parseGithubRemote(url)
   if (repo) return slug(repo)
-  const unclear = inOrder.some((remote) => parseGithubRemote(remote.url!))
-  return unclear ? undefined : OWNER_AND_NAME_ON_ANY_HOST.exec(url)?.[1]
+  const isOnServer = (u: string): boolean =>
+    server === GITHUB_SERVER ? !!parseGithubRemote(u) : serverOf(u) === server
+  const unclear = !isOnServer(url) && inOrder.some((remote) => isOnServer(remote.url!))
+  return unclear ? undefined : ownerSlashNameOnAnyHost(url)
 }

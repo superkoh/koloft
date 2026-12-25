@@ -11,12 +11,15 @@ import {
   agyTranscriptOf,
   installAgy,
   installCodex,
+  fakeGhEnvFile,
   installFakeGh,
   seedSettings,
+  setGithubFixture,
   trustInAgy,
   type E2EEnv
 } from './helpers/env'
 import { expectBranchGone, runGit, setupGitFixture } from './helpers/gitFixture'
+import { addAccount, BOB_TOKEN, cloneOf, withFakeGithubFor } from './helpers/githubAccounts'
 import { installHalfWayWorktreeRemoval, installStallingGit } from './helpers/gitSpawnLog'
 import {
   codexAnswers,
@@ -53,10 +56,12 @@ import {
   chooseBackend,
   closeActiveTab,
   gitInit,
+  gitMark,
   killSession,
   newSessionInWith,
   notesOnDisk,
   notesPath,
+  openGitPanel,
   openMenu,
   openSessionTerminal,
   openWorktreeSession,
@@ -81,6 +86,8 @@ const CENTER = '.term-island .term-wrap'
 const PANEL = '.wb-panel .wb-term'
 const BOUND_CHANNEL = { guildId: '111', channelId: '222', name: 'koloft-all' }
 const KOLOFT_SHIM_WAITS_UP_TO_10S_PLUS_ROOM_MS = 30_000
+const A_PICKED_ACCOUNT_SHOWS_WITHIN_MS = 30_000
+const A_PULL_REQUESTS_CHECKS_SHOW_WITHIN_MS = 30_000
 const HOLD_KID_BEFORE_IT_BINDS_MS = 5_000
 const ASSIST_TITLES_PAST_THE_SHIMS_TEN_SECONDS_MS = 15_000
 const ASSIST_GIVES_UP_WELL_AFTER_THE_SLOW_TITLE_MS = 40_000
@@ -1644,35 +1651,87 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       }
     })
 
-  test('with GitHub on, koloft gh in a session runs gh in that session’s workspace on this Mac and prints what gh said', async ({
-    env
-  }) => {
-    test.setTimeout(180_000)
-    installFakeGh(env, {
-      issues: [
-        {
-          number: 7,
-          title: 'koloft-gh-ran-here',
-          url: 'https://github.com/acme/app/issues/7',
-          updatedAt: '2026-11-01T00:00:00Z'
+  for (const backend of SESSION_BACKENDS)
+    test(`koloft gh in a ${backend} session is refused while no GitHub account is picked for its workspace, though this Mac has one and the sidebar counts and the pull request’s checks show as ever; once the owner picks it where the refusal says, the same command runs as that account`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installAgent(env, backend)
+      const github = await withFakeGithubFor(env)
+      addAccount(env, github, 'bob', BOB_TOKEN)
+      github.setAccess(BOB_TOKEN, 'acme/app', 'push')
+      cloneOf(`${github.url}/acme/app.git`, env.workspaces.a)
+      setGithubFixture(env, {
+        [env.workspaces.a]: {
+          owner: 'acme',
+          repo: 'app',
+          branch: 'feature/login',
+          pr: 5,
+          issues: 12,
+          prs: 3
         }
-      ]
-    })
-    const app = await launchApp(env)
-    try {
-      const page = await app.firstWindow()
-      await waitBooted(page)
-      await startSessionIn(page, 'ws-a')
+      })
+      installFakeGh(env, {
+        checks: [
+          {
+            name: 'check',
+            bucket: 'pass',
+            link: 'https://github.com/acme/app/actions/runs/1/job/2',
+            workflow: 'CI'
+          }
+        ],
+        issues: [
+          {
+            number: 7,
+            title: 'koloft-gh-ran-here',
+            url: 'https://github.com/acme/app/issues/7',
+            updatedAt: '2026-11-01T00:00:00Z'
+          }
+        ]
+      })
+      const ghRanAs = (): string => fs.readFileSync(fakeGhEnvFile(env), 'utf8')
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
 
-      expect(await koloftInSession(page, 'gh issue list')).toBe('0')
-      expect(await shownTermText(page, CENTER)).toContain('koloft-gh-ran-here')
-      expect(fs.readFileSync(path.join(env.home, 'fake-gh-calls.txt'), 'utf8')).toContain(
-        'issue list'
-      )
-    } finally {
-      await quitAndClose(app)
-    }
-  })
+        expect(await koloftInSession(page, 'gh issue list --search login')).toBe('1')
+        const refused = await shownTermText(page, CENTER)
+        expect(refused).toContain('no GitHub account is picked for this workspace')
+        expect(refused).toContain('rest the pointer on this workspace in the sidebar')
+        await expect(gitMark(page, 'ws-a').locator('.ws-gh > button')).toHaveText(['12', '3'])
+        await expect(page.locator('.wb-gh .ci')).toHaveClass(/\bpass\b/, {
+          timeout: A_PULL_REQUESTS_CHECKS_SHOW_WITHIN_MS
+        })
+        expect(ghRanAs()).toContain('args=pr checks 5')
+        expect(ghRanAs()).not.toContain('args=issue list')
+
+        const card = await openGitPanel(page, 'ws-a')
+        await card.locator('.tbu-act', { hasText: 'Pick account' }).click()
+        await card.locator('.tbu-act', { hasText: /^bob/ }).click()
+        await expect(card.locator('.tbu-pop-head', { hasText: 'as bob' })).toBeVisible({
+          timeout: A_PICKED_ACCOUNT_SHOWS_WITHIN_MS
+        })
+        await page.mouse.move(1, 1)
+        await expect(card).toHaveCount(0)
+
+        expect(await koloftInSession(page, 'gh issue list --search login')).toBe('0')
+        const answered = await shownTermText(page, CENTER)
+        expect(answered).toMatch(
+          /<<<KOLOFT-UNTRUSTED-START-(\w+)>>>[^]*koloft-gh-ran-here[^]*<<<KOLOFT-UNTRUSTED-END-\1>>>/
+        )
+        expect(ghRanAs()).toMatch(
+          new RegExp(
+            `^GH_TOKEN=${BOB_TOKEN} GH_ENTERPRISE_TOKEN=\\S+ GH_HOST=github\\.com args=issue list --search login$`,
+            'm'
+          )
+        )
+      } finally {
+        await quitAndClose(app)
+        await github.close()
+      }
+    })
 
   for (const backend of SESSION_BACKENDS)
     test(`with GitHub turned off in Settings ▸ Connectors, a new ${backend} session's koloft help and koloft skill say nothing of koloft gh, and koloft gh and koloft todo are refused with the reason`, async ({
