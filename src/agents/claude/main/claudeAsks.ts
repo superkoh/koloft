@@ -33,6 +33,7 @@ import {
   type DropHandlerFor
 } from '../../../main/jsonDrops'
 import { pidAlive } from '../../../main/leftovers'
+import { DraftsAside } from './draftsAside'
 
 // CC§14
 export function questionsOf(p: AskPayload): Question[] {
@@ -278,6 +279,8 @@ export interface ClaudeAskDeps {
   showsDialogsClosing(tabId: string): boolean
   onThisMac(tabId: string): boolean
   onScreenNoSoonerThan(tabId: string): number
+  screen(tabId: string): Promise<string[] | undefined>
+  couldNotBringTheDraftBack(tabId: string): void
 }
 
 function readUnlessItsHookJustEnded(file: string): AskPayload | undefined {
@@ -300,7 +303,14 @@ export class ClaudeAsks implements AgentAsks {
   private drawnDialog = new Map<string, { hook?: string; answeredAt?: number }>()
   private unwatchedKeysSent = new Map<string, { at: number; id: string }>()
 
-  constructor(private d: ClaudeAskDeps) {}
+  private drafts: DraftsAside
+
+  constructor(private d: ClaudeAskDeps) {
+    this.drafts = new DraftsAside({
+      screen: (tab) => d.screen(tab),
+      couldNotBringBack: (tab) => d.couldNotBringTheDraftBack(tab)
+    })
+  }
 
   listenToAsks(events: AskEvents): () => void {
     this.listeners.push(events)
@@ -504,7 +514,6 @@ export class ClaudeAsks implements AgentAsks {
     if ('refused' in keys) return keys
     if (takesSeveralPicks(ask.payload) && ownerTouchedIt)
       return { refused: 'started-in-the-terminal' }
-    ask.keysSent = true
     const unwatched = watch ? undefined : { at: Infinity, id: ask.id }
     if (unwatched) {
       this.asks.delete(tab)
@@ -517,11 +526,18 @@ export class ClaudeAsks implements AgentAsks {
     }
     s.answered(reply)
     const startedAt = Date.now()
-    const stillWanted = watch
-      ? (): boolean => this.asks.get(tab) === ask && !s.ownerTouchedSince(startedAt)
-      : undefined
+    const untouched = (): boolean => !s.ownerTouchedSince(startedAt)
+    const stillWanted = watch ? (): boolean => this.asks.get(tab) === ask && untouched() : undefined
     ask.typing = true
     try {
+      const takesKeys = await this.drafts.letsTheDialogTakeKeys(tab, s, stillWanted ?? untouched)
+      if (!takesKeys && !isDeepStrictEqual(keys.keys, [ESC])) {
+        typingFailed()
+        s.answered('')
+        void this.drafts.bringBack(tab)
+        return { refused: 'unsent-words-in-the-way' }
+      }
+      ask.keysSent = true
       if (!(await s.type(keys.keys, stillWanted))) {
         const open = this.asks.get(tab) === ask
         typingFailed()
@@ -600,6 +616,7 @@ export class ClaudeAsks implements AgentAsks {
     this.unwatchedKeysSent.delete(tab)
     const ask = this.asks.get(tab)
     if (ask && !ask.hook && (closed || ask.typedAt !== undefined)) this.asks.delete(tab)
+    void this.drafts.bringBack(tab)
   }
 
   forgetAsks(tab: string): void {
@@ -608,6 +625,7 @@ export class ClaudeAsks implements AgentAsks {
     this.askHooks.delete(tab)
     this.drawnDialog.delete(tab)
     this.unwatchedKeysSent.delete(tab)
+    this.drafts.forget(tab)
     if (this.answerable.delete(tab) && this.d.regDir()) markAnswerable(this.d.regDir(), tab, false)
   }
 

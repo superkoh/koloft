@@ -248,6 +248,8 @@ export interface ClaudeBackendDeps {
   workspaceInstructions?(workspace: string): Promise<string[]>
   keptPickOf(sessionId: string | undefined): OwnPick | undefined
   showsDialogsClosing(tabId: string): boolean
+  screenLines(tabId: string): Promise<string[] | undefined>
+  notice(text: string): void
 }
 
 // CC§17
@@ -503,7 +505,12 @@ export class ClaudeBackend implements SessionBackend {
       onScreenNoSoonerThan: (tabId) => {
         const host = d.tracker.remoteOf(tabId)?.host
         return host ? d.machines.newInTheMirrorSince(host) : Date.now()
-      }
+      },
+      screen: (tabId) => d.screenLines(tabId),
+      couldNotBringTheDraftBack: (tabId) =>
+        d.notice(
+          `Koloft put the unsent message in ${this.titleOf(tabId) ?? 'a session'} aside to answer it, and could not put it back. It is still there: press Ctrl+S in that session’s empty message box, or send what the box holds now, and it comes back.`
+        )
     })
   }
 

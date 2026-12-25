@@ -58,6 +58,7 @@ export type AnswerOutcome =
         | 'on-its-way'
         | 'started-in-the-terminal'
         | 'picks-may-still-be-ticked'
+        | 'unsent-words-in-the-way'
         | 'not-this-ask'
     }
   | { refused: 'does-not-fit-the-questions'; questions: Question[] }
