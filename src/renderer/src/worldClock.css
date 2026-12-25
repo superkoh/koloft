@@ -71,9 +71,10 @@
 }
 .wc-add {
   flex: 0 0 auto;
-  opacity: 0.5;
+  opacity: 0;
 }
-.center-top:hover .wc-add,
+.wc:hover .wc-add,
+.wc-add:focus-visible,
 .wc-add[aria-expanded='true'] {
   opacity: 1;
 }
