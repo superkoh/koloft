@@ -81,7 +81,7 @@ const GROUPS: { title: string; items: Shortcut[] }[] = [
         name: 'Next waiting session',
         uses: [
           {
-            what: 'Shows the session that has waited longest for you, in any workspace, and clears its red dot.'
+            what: 'Shows the next session that waits for your answer, in any workspace, the longest wait first. Looking at it does not clear its red dot.'
           },
           { where: 'Nothing waiting', what: 'Nothing.' }
         ]
