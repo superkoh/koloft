@@ -232,7 +232,6 @@ export interface ClaudeBackendDeps {
     playwrightServers: string[]
   ): string | undefined
   playwrightMcp(cwd: string): Promise<string[]>
-  ptysChanged(): void
   resumeProbes: ResumeProbes
   worktreesBeingPrepared: WorktreesBeingPrepared
   events(tabId: string, event: SessionEvent): void
@@ -2122,7 +2121,6 @@ export class ClaudeBackend implements SessionBackend {
       launch.fallbackCwd ?? (store?.isListedWorkspace(spec.root) ? spec.root : undefined)
     if (workspace) this.launchedInWorkspace.set(handle.id, workspace)
     else this.launchedInWorkspace.delete(handle.id)
-    this.d.ptysChanged()
     return { ok: true, id: handle.id, cwd: plan.cwd }
   }
 

@@ -141,6 +141,7 @@ import {
   runOnBastion,
   runOnTarget,
   runOnTargetAsRoot,
+  runOnTargetWhileServing,
   servePageOnTarget,
   startSshLab,
   stopMachine,
@@ -1421,6 +1422,105 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     } finally {
       await server.close()
     }
+  })
+
+  // PLATFORM§17 PLATFORM§33
+  test('E-SSH-73: the agent of a session on a machine behind the jump host goes on with playwright-cli on its page at its first command after the ssh link dropped and came back, and after Koloft was closed and opened, while a command run with Koloft closed says the browser could not be reached; a page on the machine’s own localhost is not there after that, so the command runs on no other page and asks to open it again', async ({
+    env
+  }) => {
+    const port = await portFreeOnTheMac()
+    await withLab(env, async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
+      let page = firstWindow
+      servePageOnTarget(lab, port, '<title>of the machine</title>')
+      await addMachine(page, 'kt-key', 'kuser')
+      await startSessionIn(page, 'kt-key', { remote: true })
+      const tabNow = async (): Promise<string> =>
+        (await page.evaluate(() => window.api.sessions.list())).find((s) => s.alive && s.sessionId)
+          ?.tabId ?? ''
+      const address = async (): Promise<string> =>
+        runOnTarget(lab, 'kuser', `cat .koloft/tabs/${await tabNow()}.cdp 2>/dev/null; true`)
+      const hasAnAddressOtherThan = (old: string): Promise<void> =>
+        expect
+          .poll(async () => (await address()).replace(old, ''), { timeout: 90_000 })
+          .toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]{32}$/)
+      const types = async (command: string): Promise<void> =>
+        page.evaluate(
+          ([id, line]) => window.api.terminal.write(id, `${line}\r`),
+          [await tabNow(), `/sh ${command}`]
+        )
+      const isThere = (file: string): boolean =>
+        runOnTarget(lab, 'kuser', `ls ${file} 2>/dev/null; true`) !== ''
+      let links = 0
+      const theAgentHearsWhatIsTyped = async (): Promise<void> => {
+        const heard = `/home/kuser/heard-${++links}`
+        await expect
+          .poll(
+            async () => {
+              if (!isThere(heard)) await types(`touch ${heard}`)
+              return isThere(heard)
+            },
+            { intervals: [2000], timeout: 90_000 }
+          )
+          .toBe(true)
+      }
+      let commands = 0
+      const starts = async (command: string): Promise<() => Promise<string>> => {
+        const file = `/home/kuser/said-${++commands}`
+        await types(`{ ${command}; } > ${file}.part 2>&1; mv ${file}.part ${file}`)
+        return async () => {
+          let said = ''
+          await expect
+            .poll(
+              async () =>
+                (said = await runOnTargetWhileServing(
+                  lab,
+                  'kuser',
+                  `cat ${file} 2>/dev/null; true`
+                )),
+              { timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS }
+            )
+            .not.toBe('')
+          return said
+        }
+      }
+      const run = async (command: string): Promise<string> => (await starts(command))()
+      const TITLE = 'playwright-cli eval document.title'
+      const opensKoloftAgain = async (): Promise<void> => {
+        page = await openKoloftAgain()
+        await expect.poll(tabNow, { timeout: 90_000 }).not.toBe('')
+        await hasAnAddressOtherThan('none yet')
+        await theAgentHearsWhatIsTyped()
+      }
+
+      await hasAnAddressOtherThan('none yet')
+      expect(await run('playwright-cli open "data:text/html,<title>kept</title>"')).toContain(
+        'Page Title: kept'
+      )
+      const beforeTheDrop = await address()
+      runOnTarget(lab, 'kuser', CUT_EVERY_SSH_CONNECTION)
+      await hasAnAddressOtherThan(beforeTheDrop)
+      await theAgentHearsWhatIsTyped()
+      expect(await run(TITLE)).toContain('"kept"')
+
+      const whileClosed = await starts(
+        `touch /home/kuser/waits; until [ -f koloft-is-closed ]; do sleep 0.2; done; ${TITLE}`
+      )
+      await expect.poll(() => isThere('/home/kuser/waits')).toBe(true)
+      await quitKoloft()
+      runOnTarget(lab, 'kuser', 'touch proj/koloft-is-closed')
+      expect(await whileClosed()).toContain('the Workbench browser could not be reached')
+      await opensKoloftAgain()
+      expect(await run(TITLE)).toContain('"kept"')
+
+      await run(`playwright-cli tab-new http://localhost:${port}/`)
+      expect(await run(TITLE)).toContain('"of the machine"')
+      await quitKoloft()
+      await opensKoloftAgain()
+      const refused = await run(TITLE)
+      expect(refused).toContain('nothing was run')
+      expect(refused).toContain('[kept]')
+      expect(refused).toContain('playwright-cli tab-new <address>')
+    })
   })
 
   // ADR-0048 ADR-0064 PLATFORM§17 PLATFORM§33 CC§24

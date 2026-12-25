@@ -53,6 +53,7 @@ export class CdpOps {
       stage: async (sessionId, targetId) => {
         await this.op('stage', sessionId, { targetId })
       },
+      askForStrip: (sessionId) => void this.op('report', sessionId),
       setAttached: (sessionId, targetIds) => {
         const payload: BrowserCdpAttached = { sessionId, targetIds }
         d.push(CHANNELS.cdpAttached, payload)

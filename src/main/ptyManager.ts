@@ -365,6 +365,7 @@ export class PtyManager extends EventEmitter {
 
     const handle: PtyHandle = { ...about, proc }
     this.ptys.set(id, handle)
+    this.emit('opened')
 
     const sourcedFiles: string[] = []
     const shortEnoughToType = (command: string): string => {
