@@ -130,7 +130,7 @@ import {
   type ClaudeOnMachineDeps
 } from './claudeLaunch'
 import { publicClaudeSession } from './publicClaudeSession'
-import { forgetClaudeProbe, probeClaude } from './claudeProbe'
+import type { ClaudeForATab, ClaudeProgram } from './claudeProgram'
 import {
   heldByOneClaudeOnMachineSince,
   heldByOneClaudeSince,
@@ -209,7 +209,8 @@ export interface ClaudeBackendDeps {
   pty: PtyManager
   tracker: SessionTracker
   hosts: Hosts<Host & Machine>
-  launchHere: ClaudeHereDeps
+  program: ClaudeProgram
+  launchHere: Omit<ClaudeHereDeps, 'claudeIn'>
   launchOnMachine: ClaudeOnMachineDeps
   store(): ClaudeSessionStore | null
   remoteTargets(): { host: string; paths: string[] }[]
@@ -229,7 +230,8 @@ export interface ClaudeBackendDeps {
     tabId: string,
     allowKoloft: boolean,
     conductor: boolean,
-    playwrightServers: string[]
+    playwrightServers: string[],
+    claude?: ClaudeForATab
   ): string | undefined
   playwrightMcp(cwd: string): Promise<string[]>
   resumeProbes: ResumeProbes
@@ -631,13 +633,16 @@ export class ClaudeBackend implements SessionBackend {
       : { firstPrompt: withHandover(handOver, task) }
   }
 
-  async availability(): Promise<BackendAvailability> {
-    const { found } = await probeClaude()
-    return { id: 'claude', available: found, reason: found ? undefined : 'Not installed' }
+  availability(): Promise<BackendAvailability> {
+    return this.d.program.availability()
   }
 
   forgetAvailability(): void {
-    forgetClaudeProbe()
+    this.d.program.forgetAvailability()
+  }
+
+  hasSessions(): boolean {
+    return this.d.tracker.list().length > 0 || this.members().size > 0
   }
 
   list(): BackendSessionInfo[] {
@@ -2050,7 +2055,11 @@ export class ClaudeBackend implements SessionBackend {
           launch,
           keptPick?.model
         )
-      : await launchClaudeHere(this.d.launchHere, launch, keptPick?.model)
+      : await launchClaudeHere(
+          { ...this.d.launchHere, claudeIn: (folder) => this.d.program.forATabIn(folder) },
+          launch,
+          keptPick?.model
+        )
     if (!plan.ok) return plan
     const machine = plan.machine
     const playwrightServers = machine ? [] : await this.d.playwrightMcp(plan.spawnCwd)
@@ -2063,7 +2072,8 @@ export class ClaudeBackend implements SessionBackend {
             tabId,
             plan.extraEnv?.KOLOFT_AGENT_PLUGIN !== undefined,
             plan.conductor === true,
-            playwrightServers
+            playwrightServers,
+            plan.claude
           )
       },
       cwd: plan.spawnCwd,

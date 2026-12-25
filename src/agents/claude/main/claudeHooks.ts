@@ -32,6 +32,7 @@ import {
   statusLogOf
 } from '../../../main/hookFiles'
 import { playwrightOutputDir } from '../../../main/browserControlEnv'
+import type { ClaudeForATab } from './claudeProgram'
 
 export interface ClaudeHookPaths {
   hookScript: string
@@ -372,6 +373,11 @@ const NOTIFICATIONS_WAITING_ON_THE_PERSON = [
   'elicitation_url_dialog'
 ].join('|')
 
+interface TabSettings extends Record<string, unknown> {
+  env: Record<string, string>
+  hooks: Record<string, unknown[]>
+}
+
 // CC§6 CC§9 CC§14
 export function hookSettings(
   hookScript: string,
@@ -386,11 +392,11 @@ export function hookSettings(
     quote?: (s: string) => string
     dialogs?: 'wait-for-answer' | 'record-only'
   } = {}
-): Record<string, unknown> {
+): TabSettings {
   const cmd = (event: string): string =>
     `${quote(hookScript)} ${quote(regDir)} ${quote(tabId)} ${event}`
   const shellAfter = { matcher: 'Bash', hooks: [{ type: 'command', command: cmd('shell-after') }] }
-  const settings: Record<string, unknown> = {
+  const settings: TabSettings = {
     skipDangerousModePermissionPrompt: true,
     env: { CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '' },
     hooks: {
@@ -472,6 +478,31 @@ const toolNamePartOf = (server: string): string => server.replace(/[^A-Za-z0-9_-
 // ADR-0048 CC§24
 export const allowEveryToolOf = (server: string): string => `mcp__${toolNamePartOf(server)}`
 
+// CC§44
+function setForItsProgram(
+  settings: TabSettings,
+  { koloftsCopy, toldInTheTab }: ClaudeForATab
+): void {
+  if (koloftsCopy) {
+    settings.disableDeepLinkRegistration = 'disable'
+    settings.env = {
+      ...settings.env,
+      DISABLE_AUTOUPDATER: '1',
+      ...(koloftsCopy.updatesPlugins && { FORCE_AUTOUPDATE_PLUGINS: '1' })
+    }
+  }
+  if (toldInTheTab)
+    settings.hooks.SessionStart.push({
+      matcher: 'startup|resume',
+      hooks: [
+        {
+          type: 'command',
+          command: `printf %s ${shq(JSON.stringify({ systemMessage: toldInTheTab }))}`
+        }
+      ]
+    })
+}
+
 // CC§6
 export function writeTabHookSettings(
   paths: ClaudeHookPaths,
@@ -479,7 +510,8 @@ export function writeTabHookSettings(
   statusLine?: StatusLineSetting,
   allowKoloft = false,
   conductor = false,
-  playwrightServers: string[] = []
+  playwrightServers: string[] = [],
+  claude: ClaudeForATab = {}
 ): string {
   fs.rmSync(statusLogOf(paths.regDir, tabId), { force: true })
   fs.rmSync(path.join(paths.regDir, `${tabId}.json`), { force: true })
@@ -495,6 +527,7 @@ export function writeTabHookSettings(
   }
   // CC§13 ADR-0028
   if (conductor) settings.crossSessionInbound = 'accept'
+  setForItsProgram(settings, claude)
   const out = path.join(paths.settingsDir, `${tabId}.json`)
   fs.writeFileSync(out, JSON.stringify(settings))
   return out

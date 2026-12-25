@@ -32,6 +32,7 @@ import { mirrorProjectsRoot } from './claudeMirror'
 import { worktreeNameAround } from '../../../main/resumePlan'
 import { claudeArgv } from './claudeArgs'
 import { modelToResumeOn } from './resumeModel'
+import type { ClaudeForATab } from './claudeProgram'
 import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
 import {
   acceptClaudeTrust,
@@ -95,6 +96,7 @@ export type ClaudeLaunchPlan =
         KOLOFT_DOCS_PLUGIN?: string
       }
       envSetForThisTab?: Record<string, string>
+      claude?: ClaudeForATab
       machine?: MachineTab
     }
 
@@ -104,6 +106,7 @@ export interface MachineAccount {
 }
 
 export interface ClaudeHereDeps {
+  claudeIn(folder: string): Promise<ClaudeForATab>
   writeConductorMarker(tabId: string, role: string): void
   handOverOwnerWords(tabId: string, words: string): void
   leaveBesideFirstPrompt(tabId: string, text: string): void
@@ -134,10 +137,10 @@ export interface ClaudeOnMachineDeps {
 async function onTheNewestOfItsModel(
   spec: ClaudeLaunch,
   pickedSinceItsLastReply?: string,
-  machine?: Machine
+  on: { machine?: Machine; koloftsCopy?: string } = {}
 ): Promise<ClaudeLaunch> {
   if (!spec.resumeSessionId || spec.model) return spec
-  const model = await modelToResumeOn(spec.resumeSessionId, machine, pickedSinceItsLastReply)
+  const model = await modelToResumeOn(spec.resumeSessionId, on, pickedSinceItsLastReply)
   return { ...spec, model }
 }
 
@@ -146,7 +149,10 @@ export async function launchClaudeHere(
   asked: ClaudeLaunch,
   modelPickedSinceItsLastReply?: string
 ): Promise<ClaudeLaunchPlan> {
-  const spec = await onTheNewestOfItsModel(asked, modelPickedSinceItsLastReply)
+  const cwd = resolveSpawnCwd(asked.cwd ?? asked.root)
+  const claude = await d.claudeIn(cwd)
+  const koloftsCopy = claude.koloftsCopy?.binary
+  const spec = await onTheNewestOfItsModel(asked, modelPickedSinceItsLastReply, { koloftsCopy })
   const args = claudeArgv(process.env.KOLOFT_CLAUDE_CMD || 'claude', {
     resumeSessionId: spec.resumeSessionId,
     worktree: spec.worktree,
@@ -166,7 +172,6 @@ export async function launchClaudeHere(
     ? undefined
     : pictureFolderIn(spec.firstPrompt ?? '', (folder) => folder === d.pastedPicturesDir())
   if (pictures) trustFolder(pictures)
-  const cwd = resolveSpawnCwd(spec.cwd ?? spec.root)
   const launchCommand = `exec ${aboveItsTools(args.argv).join(' ')}`
   const worktree = spec.worktree ?? worktreeNameAround(cwd)
   // ADR-0029
@@ -195,6 +200,7 @@ export async function launchClaudeHere(
     ok: true,
     spawnCwd: cwd,
     cwd,
+    claude,
     conductor,
     launchCommand: (tabId) => {
       if (role) d.writeConductorMarker(tabId, role)
@@ -226,7 +232,8 @@ export async function launchClaudeHere(
     envSetForThisTab: {
       // CC§12
       CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1',
-      CLAUDE_CODE_DECSTBM: '1'
+      CLAUDE_CODE_DECSTBM: '1',
+      ...(koloftsCopy && { KOLOFT_CLAUDE_PROGRAM: koloftsCopy })
     }
   }
 }
@@ -405,7 +412,7 @@ export async function launchClaudeOnMachine(
 ): Promise<ClaudeLaunchPlan> {
   await machine.ready()
   await machine.reachOrThrow()
-  const spec = await onTheNewestOfItsModel(asked, modelPickedSinceItsLastReply, machine)
+  const spec = await onTheNewestOfItsModel(asked, modelPickedSinceItsLastReply, { machine })
   const settings = d.settings()
   const agentTools = d.agentTools()
   const sid = spec.resumeSessionId ?? crypto.randomUUID()

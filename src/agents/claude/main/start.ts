@@ -11,6 +11,7 @@ import { problemOf } from '../../../main/remote/ssh'
 import { agent } from '../agent'
 import { ClaudeBackend, machineHookSettings } from './backend'
 import { ClaudeDialogWatch } from './claudeDialogWatch'
+import { ClaudeProgram, type ClaudeForATab } from './claudeProgram'
 import { CLAUDE_INSTALL_COMMAND, claudeAccountsOf } from './claudeAccounts'
 import { pickMachineAccount } from './claudeAccountEnv'
 import { claudeCatalog, ownersClaudePlaywrightMcp } from './claudeCatalog'
@@ -39,9 +40,23 @@ import createTranscriptSearchWorker from './transcriptSearchWorker?nodeWorker'
 const leavesNothingToCleanUp = (): void => {}
 
 export const start: StartAgent = (koloft) => {
-  const { userData, pty } = koloft
+  const { userData, pty, testedVersions } = koloft
   let store: ClaudeSessionStore | null = null
   let backend: ClaudeBackend | undefined
+  let sayToast: (message: string) => void = console.error
+  let quitting = false
+  const program = new ClaudeProgram({
+    userData,
+    list: testedVersions,
+    say: (message) => sayToast(message)
+  })
+  testedVersions.afterEachRead(
+    (listChanged) =>
+      void program.followTheTestedVersions(listChanged, {
+        isUsed: () => koloft.isTurnedOn(agent.id) && !!backend?.hasSessions(),
+        isEnding: () => quitting
+      })
+  )
   const loaded = (): ClaudeBackend => {
     if (!backend) throw new Error('Claude Code sessions did not load')
     return backend
@@ -54,7 +69,8 @@ export const start: StartAgent = (koloft) => {
         tabId: string,
         allowKoloft: boolean,
         conductor: boolean,
-        playwrightServers?: string[]
+        playwrightServers?: string[],
+        claude?: ClaudeForATab
       ) => string)
     | undefined
   const plainShim = {
@@ -92,7 +108,8 @@ export const start: StartAgent = (koloft) => {
     claudeBackend: {
       picked: (tabId, skipFlag) => loaded().picked(tabId, skipFlag),
       forgetAvailability: () => loaded().forgetAvailability(),
-      availability: () => loaded().availability()
+      availability: () => loaded().availability(),
+      envForAOneShot: () => program.envForAOneShot()
     },
     loginEnvReady: koloft.loginEnvReady,
     cronTestMs: koloft.cronTestMs,
@@ -112,7 +129,12 @@ export const start: StartAgent = (koloft) => {
         const env = await pickedAccountEnv()
         if (!env) return null
         const binary = pty.shimDir ? path.join(pty.shimDir, 'claude') : 'claude'
-        return { binary, env, model, done: leavesNothingToCleanUp }
+        return {
+          binary,
+          env: { ...env, ...(await program.envForAOneShot()) },
+          model,
+          done: leavesNothingToCleanUp
+        }
       },
       catalog: claudeCatalog,
       tools: claudeTools,
@@ -148,6 +170,7 @@ export const start: StartAgent = (koloft) => {
       shimRegDir = ready.shimRegDir
     },
     sessions: (k) => {
+      sayToast = k.stored.error
       const regDir = k.stored.hookRegDir
       tracker.leftBehind = k.leftBehind
       tracker.machineTmp = (host) => machineTmpFrom(k.machines.heartbeatSaid(host, agent.id))
@@ -158,7 +181,8 @@ export const start: StartAgent = (koloft) => {
         tabId: string,
         allowKoloft: boolean,
         conductor: boolean,
-        playwrightServers?: string[]
+        playwrightServers?: string[],
+        claude?: ClaudeForATab
       ): string => {
         const statusline = k.builtInStatusLine()
         return writeTabHookSettings(
@@ -167,7 +191,8 @@ export const start: StartAgent = (koloft) => {
           statusline ? statusLineSetting(statusline) : undefined,
           allowKoloft,
           conductor,
-          playwrightServers
+          playwrightServers,
+          claude
         )
       }
       writeHookSettings = hookSettings
@@ -187,6 +212,7 @@ export const start: StartAgent = (koloft) => {
         showsDialogsClosing: (tabId) => dialogs.showsDialogsClosing(tabId),
         screenLines: k.screenLines,
         notice: k.notice,
+        program,
         launchHere: {
           writeConductorMarker: (tabId, role) => writeConductorMarker(regDir, tabId, role),
           handOverOwnerWords: (tabId, words) =>
@@ -292,6 +318,7 @@ export const start: StartAgent = (koloft) => {
     },
     workspacesRescanned: () => backend?.watchRemoteHookMirrors(),
     quitting: () => {
+      quitting = true
       store?.dispose()
       savedUsage.flushSync()
     }

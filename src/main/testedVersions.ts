@@ -37,6 +37,7 @@ export interface VersionsBuiltIn {
 
 export interface VersionsNow {
   wanted: string
+  isListed: boolean
   allTakenBack: readonly string[]
   takenBack(version: string): boolean
 }
@@ -107,13 +108,18 @@ export class TestedVersions {
     const goodHere = listed
       .filter((entry) => !isNewer(entry.koloft, this.from.koloftVersion))
       .map((entry) => entry.version)
-      .filter((version) => !isNewer(builtIn.minimum, version))
+      .filter((version) => !isNewer(builtIn.minimum, version) && !takenBack.includes(version))
     const wanted =
       [builtIn.tested, ...goodHere]
         .filter((version) => !takenBack.includes(version))
         .sort(cmpVersion)
         .at(-1) ?? builtIn.tested
-    return { wanted, allTakenBack: takenBack, takenBack: (version) => takenBack.includes(version) }
+    return {
+      wanted,
+      isListed: goodHere.length > 0,
+      allTakenBack: takenBack,
+      takenBack: (version) => takenBack.includes(version)
+    }
   }
 
   afterEachRead(listener: (listChanged: boolean) => void): void {

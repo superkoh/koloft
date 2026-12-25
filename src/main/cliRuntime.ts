@@ -15,12 +15,13 @@ export interface CliRuntime {
   version: string
   verified: boolean
   isKoloftsCopy: boolean
+  newerOfTheirs?: string
 }
 
 export interface OwnCopyChoice {
   binary: string
   theirsGoesFirst(version: string): boolean
-  argsThatOnlyReadTheSettings: string[]
+  argsThatOnlyReadTheSettings?: string[]
 }
 
 export interface CliSpec {
@@ -88,7 +89,8 @@ export async function resolveCliRuntime(
       throw new Error(
         e instanceof LoginShellError && e.reason === 'incomplete'
           ? `The shell did not return a complete ${spec.name} environment.`
-          : `Could not load the shell environment for ${spec.name}. Check that your login shell starts successfully.`
+          : `Could not load the shell environment for ${spec.name}. Check that your login shell starts successfully.`,
+        { cause: e }
       )
     }
   }
@@ -104,12 +106,13 @@ export async function resolveCliRuntime(
     if (found && ownCopy.theirsGoesFirst(found.version)) return found
     try {
       const own = await versionOf(spec, ownCopy.binary, env)
-      if (found && isNewer(found.version, own.version))
+      const newerOfTheirs = found && isNewer(found.version, own.version) ? found.version : undefined
+      if (newerOfTheirs && ownCopy.argsThatOnlyReadTheSettings)
         await exec(own.binary, ownCopy.argsThatOnlyReadTheSettings, {
           env,
           timeout: VERSION_TIMEOUT_MS
         })
-      return { ...own, isKoloftsCopy: true }
+      return { ...own, isKoloftsCopy: true, newerOfTheirs }
     } catch {
       continue
     }
@@ -121,7 +124,7 @@ async function versionOf(
   spec: CliSpec,
   binary: string,
   env: NodeJS.ProcessEnv
-): Promise<Omit<CliRuntime, 'isKoloftsCopy'>> {
+): Promise<Omit<CliRuntime, 'isKoloftsCopy' | 'newerOfTheirs'>> {
   let stdout: string
   try {
     stdout = (

@@ -33,6 +33,9 @@ export class AgentProgram {
   binary?: string
   version?: string
   env?: NodeJS.ProcessEnv
+  isKoloftsCopy = false
+  newerOfTheirs?: string
+  whyUnavailable?: unknown
   private probed?: { at: number; reply: BackendAvailability }
   private probing?: Promise<BackendAvailability>
   private probingForATab = false
@@ -51,17 +54,22 @@ export class AgentProgram {
     env,
     version,
     verified,
-    isKoloftsCopy
+    isKoloftsCopy,
+    newerOfTheirs
   }: CliRuntime): BackendAvailability {
     this.binary = binary
     this.fileProbed = programFileAt(binary)
     this.version = version
     this.env = this.facts.envItRunsIn(env)
+    this.isKoloftsCopy = isKoloftsCopy
+    this.newerOfTheirs = newerOfTheirs
+    this.whyUnavailable = undefined
     return { id: this.facts.id, available: true, version, verified, isKoloftsCopy }
   }
 
   private runNothingFromNowOn(error: unknown): BackendAvailability {
     this.runNothing()
+    this.whyUnavailable = error
     const { id } = this.facts
     return {
       id,
@@ -74,6 +82,8 @@ export class AgentProgram {
     this.binary = undefined
     this.version = undefined
     this.env = undefined
+    this.isKoloftsCopy = false
+    this.newerOfTheirs = undefined
   }
 
   private probe(forATab: boolean): Promise<() => BackendAvailability> {

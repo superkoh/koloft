@@ -65,7 +65,7 @@ export interface OwnCopyFacts {
   spec: Omit<CliSpec, 'testedLine'>
   minVersion: string
   howToUpdate: string
-  argsThatOnlyReadTheSettings: string[]
+  argsThatOnlyReadTheSettings?: string[]
   versionsNow(): VersionsNow
   makersTeam: string
   userData: string
@@ -209,7 +209,7 @@ export class OwnCopy implements AgentCli {
     return path.join(this.facts.userData, ownCopyFolderName(this.facts.spec.command))
   }
 
-  private folderOf(version: string): string {
+  folderOf(version: string): string {
     return path.join(this.folder, version)
   }
 
