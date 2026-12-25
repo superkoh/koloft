@@ -24,7 +24,7 @@ import {
   wheelWouldTypeArrowKeysForAnEndedProgram
 } from '../terminalScreens'
 import { loadMonoFonts, monoFontsLoaded } from '../monoFonts'
-import { theKeysAreInADialog } from '../dialogOpen'
+import { theKeysAreInADialogOverTheWindow } from '../dialogOpen'
 import { CLEAR_TO_LINE_START, TO_LINE_END, TO_LINE_START } from '@shared/lineEditKeys'
 
 let sessionScreen = window.api.sessionScreenAtLoad
@@ -91,7 +91,8 @@ function ownerTypesInAnotherField(): boolean {
   return at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || at.isContentEditable
 }
 
-const ownerTypesInADialog = (): boolean => theKeysAreInADialog() && ownerTypesInAnotherField()
+const ownerTypesInADialogOverTheWindow = (): boolean =>
+  theKeysAreInADialogOverTheWindow() && ownerTypesInAnotherField()
 
 function isInsideSomethingOfNoWidth(el: Element | null): boolean {
   for (let at = el; at; at = at.parentElement) if (at.clientWidth === 0) return true
@@ -553,7 +554,7 @@ function LiveTerminal({
         if (!term) return
         safeFit()
         const leaveTheOwnerTyping =
-          ownerTypesInADialog() || (firstShow.current && ownerTypesInAnotherField())
+          ownerTypesInADialogOverTheWindow() || (firstShow.current && ownerTypesInAnotherField())
         firstShow.current = false
         try {
           if (autoFocus && !leaveTheOwnerTyping) term.focus()
@@ -578,7 +579,7 @@ function LiveTerminal({
     answeredFocusSignal.current = focusSignal
     const raf = requestAnimationFrame(() => {
       try {
-        if (!ownerTypesInADialog()) termRef.current?.focus()
+        if (!ownerTypesInADialogOverTheWindow()) termRef.current?.focus()
       } catch {}
     })
     return () => cancelAnimationFrame(raf)
