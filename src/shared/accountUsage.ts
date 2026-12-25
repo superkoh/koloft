@@ -175,9 +175,19 @@ export function limitsFull(limits: WindowLimits): boolean {
   return limits.reached === true || heaviestOf(limits.windows) >= 1
 }
 
-function backAtOf(windows: UsedWindow[]): number {
+const UNKNOWN_END = 0
+
+function limitEndsAt(windows: UsedWindow[]): number {
+  const ends = windows.filter((w) => w.used >= 1).map((w) => w.resetsAt ?? 0)
+  return ends.length > 0 && ends.every((end) => end > 0) ? Math.max(...ends) : UNKNOWN_END
+}
+
+// CODEX§15
+function blockedUntil(windows: UsedWindow[], readAtMs: number): number {
+  const end = limitEndsAt(windows)
+  if (end !== UNKNOWN_END) return end
   const full = windows.filter((w) => w.used >= 1)
-  return Math.max(0, ...(full.length ? full : windows).map((w) => w.resetsAt ?? 0))
+  return Math.max((readAtMs + STALE_MS) / 1000, ...full.map((w) => w.resetsAt ?? 0))
 }
 
 export interface HomeRoom {
@@ -190,14 +200,13 @@ export interface HomeRoom {
 
 // AGY§23
 export function homeRoom(
-  a: Pick<AccountView, 'limits' | 'quota'>,
+  a: Pick<AccountView, 'limits' | 'quota' | 'quotaAt'>,
   nowSec: number
 ): HomeRoom | undefined {
   if (!a.limits && !a.quota?.length) return undefined
   const windows: UsedWindow[] = a.limits?.windows ?? a.quota ?? []
-  const backAt = backAtOf(windows)
   const full = a.limits ? limitsFull(a.limits) : heaviestOf(windows) >= 1
-  const walled = full && !resetElapsed(backAt, nowSec)
+  const walled = full && nowSec < blockedUntil(windows, a.limits?.at ?? a.quotaAt ?? 0)
   const stopped = windows.filter(
     (w) => w.minutes === FIVE_HOUR_MINUTES && windowStopped(w.used, w.resetsAt ?? 0, nowSec)
   )
@@ -205,7 +214,7 @@ export function homeRoom(
     keepsResumedSession:
       !walled && windows.every((w) => windowKeepsResumedSession(w.used, w.resetsAt ?? 0, nowSec)),
     walled,
-    backAt,
+    backAt: limitEndsAt(windows),
     longWindows: windows.filter((w) => w.minutes !== FIVE_HOUR_MINUTES),
     ...(stopped.length > 0 && {
       fiveHourStoppedUntil: Math.max(...stopped.map((w) => w.resetsAt || Infinity))
@@ -213,7 +222,10 @@ export function homeRoom(
   }
 }
 
-export function homeWalled(a: Pick<AccountView, 'limits' | 'quota'>, nowSec: number): boolean {
+export function homeWalled(
+  a: Pick<AccountView, 'limits' | 'quota' | 'quotaAt'>,
+  nowSec: number
+): boolean {
   return !!homeRoom(a, nowSec)?.walled
 }
 

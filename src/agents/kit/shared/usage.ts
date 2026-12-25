@@ -4,7 +4,7 @@ import { sublineSpoken, sublineText } from '@shared/usageWords'
 import type { UsageLine } from '@core/agent/usageShape'
 
 export function keyTakesOver(
-  usable: readonly Pick<AccountView, 'apiKey' | 'limits' | 'quota'>[],
+  usable: readonly Pick<AccountView, 'apiKey' | 'limits' | 'quota' | 'quotaAt'>[],
   nowSec: number
 ): boolean {
   return usable.some((a) => a.apiKey) && usable.every((a) => a.apiKey || homeWalled(a, nowSec))
