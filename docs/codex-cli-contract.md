@@ -5622,15 +5622,33 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   the turn.
 - **On a remote tab the TUI can still count its task as running more than a second after
   Koloft has seen `turn/completed`** (2026-12-11, Codex CLI 0.169.0 on the Docker lab
-  machine behind the jump host, a stand-in Responses server, the TUI in tmux there with
-  `--remote` through Koloft on the Mac; E-SSH-58 run 11 times with a wait for Koloft's
+  machine behind the jump host, a stand-in Responses server, the TUI on the Mac with
+  `--remote` through Koloft; E-SSH-58 run 11 times with a wait for Koloft's
   turn to read over). Twice, `/new` typed right after Koloft read the turn over and CR
   sent 1 s later were refused ("'/new' is disabled while a task is in progress"). In
   one of them the rollout's `task_complete` was at 55.674, Koloft read the turn over at
   55.98 and the CR went at 57.05. The TUI had drawn the turn's last reply but not its
   "Worked for …" line yet; that line came after the refusal. With a wait for that line
-  as well, 30 runs in a row had no refusal. Whether the time goes in the SSH hops back to the TUI
-  or inside the TUI is not probed yet, and a local tab was not measured.
+  as well, 30 runs in a row had no refusal.
+- **That time goes inside the TUI, on the Mac, when the machine's project is under `/home`**
+  (2026-12-25, a turn with one command the person approves, a stand-in model).
+  - On the lab machine (`/home/kuser/proj`), with every frame logged: Koloft sent the TUI
+    `turn/completed` with nothing queued before it, and the TUI sent its next request
+    1.3–1.8 s later on 0.177.3 (every one of 7 runs) and 1.7–2.2 s later on 0.180.0 (every
+    one of 6). A tab on this Mac: 0–0.4 s (one run).
+  - With no Koloft and no SSH: the TUI on an app-server on the same Mac, a relay between
+    them that only renames the project folder in each frame. Named `/home/kuser/proj`,
+    "Worked for …" came 0.73–0.84 s after `turn/completed` on 0.177.3 (3 runs) and 0.91 s on
+    0.180.0 (2 runs); named `/srv/kuser/proj`, 0.01 s (0.177.3, 2 runs); named
+    `/home/kuser/proj` with the TUI not allowed to look up `/home` (`sandbox-exec`, `deny
+    file-read-metadata`), 0.0 s (0.177.3, one run). So the time is the TUI looking the
+    machine's folder up on the Mac, where one look under `/home` takes about 15 ms
+    (PLATFORM§105).
+  - A turn of 8 commands with nothing to approve, then 300 streamed pieces, ended 0.34 s late
+    on 0.177.3 and 0.01 s late on 0.180.0 (one run each). Typed letters showed in 3–4 ms in
+    every case.
+  - `/new` and CR sent inside that time: refused on 0.177.3 (6 of 18 runs of E-SSH-66), taken
+    on 0.180.0 (12 of 12).
 - **CR runs the popup's first entry**: `/co` + CR compacted. **Esc after typing closes
   the popup and keeps the text, and CR then runs exactly what was typed**: `/co`, Esc,
   CR showed "Unrecognized command '/co'" and sent nothing; `/compact`, Esc, CR and

@@ -125,6 +125,21 @@ export async function writesOnlyAfterThePersonSaysYes(
   await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
 }
 
+const CODEX_PRINTS_ONCE_ITS_TASK_ENDED = 'Worked for'
+const CODEX_SHOWS_WHILE_ITS_TASK_RUNS = 'esc to interrupt'
+
+// CODEX§21
+export async function codexsOwnScreenShowsItsTurnEnded(page: Page, tabId: string): Promise<void> {
+  const showsIt = async (): Promise<boolean> => {
+    const screen = await terminalText(page, tabId)
+    return (
+      screen.includes(CODEX_PRINTS_ONCE_ITS_TASK_ENDED) &&
+      !screen.includes(CODEX_SHOWS_WHILE_ITS_TASK_RUNS)
+    )
+  }
+  await expect.poll(showsIt, { timeout: 60_000 }).toBe(true)
+}
+
 export interface OldConversation {
   prompt: string
   approver?: 'user' | 'auto_review'
@@ -249,6 +264,7 @@ export async function oldConversationsGoBackToThePerson({
   const forked = await restored(A_MODEL_APPROVES)
   const parent = await threadOnceBound(forked)
   await asksThePerson(forked, 1)
+  await codexsOwnScreenShowsItsTurnEnded(page, forked)
   await page.evaluate((id) => window.api.terminal.write(id, '/fork'), forked)
   await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
   await page.evaluate((id) => window.api.terminal.write(id, '\r'), forked)
