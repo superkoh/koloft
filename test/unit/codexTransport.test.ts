@@ -162,7 +162,7 @@ describe('Codex stdio reads', () => {
     await expect(client.request('thread/resume', { threadId: 't' })).rejects.toThrow(
       'does not allow thread/resume'
     )
-    await client.loadThreadIntoThisHome('t')
+    await client.loadThreadIntoThisHome('t', {})
     const after = await client.request<{ seen: string[] }>('thread/list')
     expect(after.seen.slice(-2)).toEqual(['thread/resume', 'thread/list'])
   })
@@ -732,6 +732,48 @@ describe('Codex TUI transport', () => {
     socket.send(JSON.stringify({ id: 2, method: 'thread/read', params: { threadId: 'original' } }))
     expect(await reply).toMatchObject({ id: 2, result: { params: { threadId: 'original' } } })
     expect(errors.map((e) => e.message)).toEqual(['observer failed'])
+  })
+
+  // ADR-0069
+  it('a request that opens a conversation waits until Koloft has looked at its project and reaches Codex as Koloft changed it; what the TUI sends meanwhile, one more such request too, arrives after it in the order typed, and no other request is looked at', async () => {
+    const looks: { method: string; go(): void }[] = []
+    const transport = await createCodexTransport({
+      binary,
+      cwd: directory,
+      onFrame: () => {},
+      beforeAThreadOpens: (method, params) =>
+        new Promise((resolve) =>
+          looks.push({ method, go: () => resolve({ ...params, looked: looks.length }) })
+        )
+    })
+    cleanups.push(() => transport.stop())
+    const socket = await connect(transport.url)
+    await handshake(socket)
+    const answers: CodexFrame[] = []
+    socket.on('message', (bytes) => answers.push(JSON.parse(bytes.toString()) as CodexFrame))
+    const typed = [
+      ['a', 'thread/read'],
+      ['b', 'thread/start'],
+      ['c', 'turn/start'],
+      ['d', 'thread/fork'],
+      ['e', 'turn/interrupt']
+    ]
+    for (const [id, method] of typed)
+      socket.send(JSON.stringify({ id, method, params: { threadId: id } }))
+    await vi.waitFor(() => expect(looks).toHaveLength(1))
+    expect(answers.map(({ id }) => id)).not.toContain('b')
+    looks[0].go()
+    await vi.waitFor(() => expect(looks).toHaveLength(2))
+    looks[1].go()
+    await vi.waitFor(() => expect(answers).toHaveLength(typed.length))
+    expect(looks.map(({ method }) => method)).toEqual(['thread/start', 'thread/fork'])
+    expect(answers.map(({ id, result }) => [id, (result as { params: object }).params])).toEqual([
+      ['a', { threadId: 'a' }],
+      ['b', { threadId: 'b', looked: 1 }],
+      ['c', { threadId: 'c' }],
+      ['d', { threadId: 'd', looked: 2 }],
+      ['e', { threadId: 'e' }]
+    ])
   })
 
   // CODEX§1

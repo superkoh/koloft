@@ -13,6 +13,7 @@ import { stringsIn, textsIn } from './workbenchState'
 import { registerSettings } from '@core/settings'
 import { AGENT_SETTING_DEFAULTS, AGENT_SETTINGS_KEPT_ON_RESET } from '@core/agent/registry'
 import { cleanVersions } from '@core/ownerInstructions'
+import { cleanProjectSettingsAnswers } from '@core/projectSettings'
 import { cleanSwitches } from '@core/switches'
 import { HINT_IDS } from '@core/hints'
 import { PLUGINS } from '@plugins/list'
@@ -38,6 +39,7 @@ const APP_KEPT_ON_RESET: readonly (keyof AppSettings)[] = [
   'gitSuggestionsDismissed',
   'gitMachines',
   'sessionDefaults',
+  'projectSettingsAnswers',
   'koloftPicks',
   'everyWorkspaceInstructions'
 ]
@@ -49,6 +51,7 @@ const APP_WRITTEN_BY_MAIN_ONLY: readonly (keyof AppSettings)[] = [
   'gitSuggestionsDismissed',
   'gitMachines',
   'sessionDefaults',
+  'projectSettingsAnswers',
   'everyWorkspaceInstructions'
 ]
 
@@ -87,6 +90,7 @@ export function sanitizeLoadedSettings(raw: unknown): Settings {
   merged.assist = sanitizeAssist(merged.assist)
   merged.newProjectFolders = textsIn(merged.newProjectFolders)
   merged.sessionDefaults = sanitizeSessionDefaults(merged.sessionDefaults)
+  merged.projectSettingsAnswers = cleanProjectSettingsAnswers(merged.projectSettingsAnswers)
   merged.koloftPicks = cleanPicks(merged.koloftPicks)
   merged.everyWorkspaceInstructions = cleanVersions(merged.everyWorkspaceInstructions)
   merged.workbenchWidth = sanitizeWorkbenchWidth(

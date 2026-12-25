@@ -34,6 +34,7 @@ import { startToolShimAsKoloftDoes as startToolShim } from './agentShims'
 import { standInMachine, type MachineSaid } from './standInMachine'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './storedSessionsUnwired'
+import { THE_OWNER_AGREED_TO_EVERY_PROJECT } from './projectSettingsAnswers'
 import { NO_VERSION_LIST } from './noVersionList'
 
 export const MACHINE = 'devbox'
@@ -543,6 +544,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
     screenLines: async () => undefined,
+    ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
     builtInStatusLine: () => c.builtInStatusLine ?? true,
     browserEndpoint: () => c.browserEndpoint ?? '',
     openShimRoot: path.join(world.home, 'codex-open'),

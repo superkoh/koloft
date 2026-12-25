@@ -16,7 +16,7 @@ import { everyWorkspaceBlock, workspaceBlock } from '../../../../src/plugins/ses
 import { butlersBlock } from '../../../../src/plugins/butler/api'
 import { WORKSPACE_TEXT_MAX_BYTES } from '../../../../src/plugins/sessions/shared/workspaceInstructions'
 import { sanitizeLoadedSettings } from '../../../../src/shared/settingsOps'
-import type { InstructionAskView } from '../../../../src/plugins/sessions/shared/instructionAsks'
+import type { InstructionsChange } from '../../../../src/plugins/sessions/shared/instructionAsks'
 import type { ButlerSetting } from '../../../../src/plugins/butler/shared/types'
 
 const WS_A = '/Users/me/ws-a'
@@ -36,7 +36,7 @@ function world(answer: OwnersAnswer = 'agreed') {
   ])
   const butler = { value: { name: 'Alfred' } as ButlerSetting }
   const everyWorkspace = { value: [] as InstructionsVersion[] }
-  const asked: Omit<InstructionAskView, 'id'>[] = []
+  const asked: InstructionsChange[] = []
   const store = {
     read: async (dir: string) => defaults.get(dir) ?? { picks: {} },
     write: async (
