@@ -260,7 +260,8 @@ const CLIENT_METHODS_OBSERVED = [
   ...THREAD_OPENERS,
   'thread/unsubscribe',
   'thread/settings/update',
-  'turn/start'
+  'turn/start',
+  'turn/steer'
 ]
 const SERVER_METHODS_OBSERVED = [
   'item/started',
@@ -398,6 +399,7 @@ export class CodexObservation {
   private editing = new Map<string, string>()
   private startedToolItems = new Set<string>()
   private queuedByKoloft = new Map<string, QueuedByKoloft>()
+  private steersNotReadYet = new Set<string>()
   private serverWasReplaced = false
   private endedUnseen = new Map<string, string>()
   private unseen = new UnseenTurns((threadId, news) =>
@@ -678,6 +680,9 @@ export class CodexObservation {
         this.requests.set(id, { method, generation: this.generation, threadId: this.threadId })
       }
       if (method === 'turn/start' && p.threadId === this.threadId) this.unsubscribed = false
+      // CODEX§17
+      if (method === 'turn/steer' && typeof p.clientUserMessageId === 'string')
+        this.steersNotReadYet.add(p.clientUserMessageId)
       // CODEX§11
       if (method === 'thread/settings/update')
         this.approverPickedInThisTab =
@@ -798,6 +803,7 @@ export class CodexObservation {
       item.type === 'userMessage' &&
       typeof item.clientId === 'string'
     ) {
+      this.steersNotReadYet.delete(item.clientId)
       const sent = this.queuedByKoloft.get(item.clientId)
       if (sent) {
         sent.started = true
@@ -927,7 +933,11 @@ export class CodexObservation {
             ...(turnError && { error: turnError })
           }
         })
-      if (cutShort === 'interrupted') this.emit({ type: 'interrupted', threadId: this.threadId })
+      // CODEX§17
+      const theScreenStartsTheNextTurn = this.steersNotReadYet.size > 0
+      this.steersNotReadYet.clear()
+      if (cutShort === 'interrupted' && !theScreenStartsTheNextTurn)
+        this.emit({ type: 'interrupted', threadId: this.threadId })
     } else if (method === 'thread/name/updated' && typeof p.threadName === 'string') {
       this.emit({ type: 'title', title: p.threadName })
     } else if (method === 'thread/tokenUsage/updated') {

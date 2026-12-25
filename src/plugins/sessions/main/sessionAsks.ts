@@ -207,6 +207,7 @@ export class SessionAsks {
       resolve(taken)
     }
     this.awaitingTaken.set(tab, waiting.add(settle))
+    const messagesWaitForItsTurn = !this.d.agents.queueDrained(tab)
     const sent = await send().catch((e: unknown) => {
       settle(false)
       throw e
@@ -219,18 +220,21 @@ export class SessionAsks {
     if (!(await took)) return ANSWER_NOT_TAKEN
     return sent.thenSay === undefined
       ? undefined
-      : this.sayOnceTheTurnIsOver(tab, sent.thenSay, say)
+      : this.sayOnceTheTurnIsOver(tab, sent.thenSay, say, messagesWaitForItsTurn)
   }
 
-  // CC§14 CODEX§3 AGY§14
+  // CC§14 CODEX§3 CODEX§17 AGY§14
   private async sayOnceTheTurnIsOver(
     tab: string,
     words: string,
-    say: SaysWords | undefined
+    say: SaysWords | undefined,
+    messagesWaitForItsTurn: boolean
   ): Promise<string | undefined> {
     const asksAgain = (): boolean => this.dialogOpen(tab) || this.d.awaitsInput(tab)
     const takesAMessage = (): boolean =>
-      !asksAgain() && this.d.turnOver(tab) && this.d.status(tab) !== 'approval'
+      !asksAgain() &&
+      (messagesWaitForItsTurn || this.d.turnOver(tab)) &&
+      this.d.status(tab) !== 'approval'
     const giveUpAt = Date.now() + THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
     while (!asksAgain() && !takesAMessage() && Date.now() < giveUpAt)
       await sleep(THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS)
