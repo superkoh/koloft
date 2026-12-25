@@ -415,6 +415,7 @@ export class ClaudeBackend implements SessionBackend {
   readonly id = 'claude'
   readonly worktreeRecords = KEEPS_NO_WORKTREE_RECORDS
   private hookRegDir = ''
+  private readsAgainWhatAskedBefore = false
   private statusLogCursors = new Map<string, AppendCursor>()
   private statusLogDraining = new Map<string, boolean>()
   private statusLogsHeld = new Map<
@@ -505,7 +506,9 @@ export class ClaudeBackend implements SessionBackend {
         const host = d.tracker.remoteOf(tabId)?.host
         return host ? d.machines.newInTheMirrorSince(host) : Date.now()
       },
-      asksInTheBrowser: (tabId, question) => d.tracker.asksInTheBrowser(tabId, question),
+      asksInTheBrowser: (tabId, question) => {
+        if (!this.readsAgainWhatAskedBefore) d.tracker.asksInTheBrowser(tabId, question)
+      },
       screen: (tabId) => d.screenLines(tabId),
       couldNotBringTheDraftBack: (tabId) =>
         d.notice(
@@ -1496,12 +1499,13 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (openTurnFrom >= 0) {
       this.d.tracker.theTurnOpenAtTheCatchUpGoesOn(tabId)
+      this.readsAgainWhatAskedBefore = true
       for (const line of itsSession.slice(openTurnFrom))
         this.handleStatusLine(
           { ...line, fromBeforeThisRun: fromBeforeThisRun.has(line) },
           'itsEvent'
         )
-      this.d.tracker.asksInTheBrowser(tabId)
+      this.readsAgainWhatAskedBefore = false
       return
     }
     const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)

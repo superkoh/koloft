@@ -231,11 +231,15 @@ const TASK_LABEL_FIELD: Record<string, string> = {
 }
 const UNACKED_TOOL_CAP = 64
 
+const asInAToolName = (text = ''): string => text.replace(/[^a-zA-Z0-9-]+/g, '_')
+
 // CC§8
 const callsTheServerToSignInTo =
-  (question = '') =>
+  (question?: string) =>
   (call: { name: string }): boolean =>
-    question.replace(/[^\w-]/g, '_').includes(`__${/^mcp__(.+?)__/.exec(call.name)?.[1]}__`)
+    asInAToolName(question).startsWith(
+      asInAToolName(`MCP server ${/^mcp__(.+?)__/.exec(call.name)?.[1]} needs`)
+    )
 
 // CC§2
 const NEVER_RAN = ["The user doesn't want to proceed with this tool use", '[Tool call skipped:']
@@ -888,7 +892,7 @@ export class SessionTracker extends EventEmitter<{
     if (t && turnOf(event)) {
       t.compacting = false
       t.idleCompaction = false
-      if (event.type !== 'notify') this.asksInTheBrowser(tabId)
+      if (event.type === 'stop') this.asksInTheBrowser(tabId)
     }
     if (event.type === 'prompt' && t) {
       if (!t.promptSinceLastStop) t.openWhenTheNextPromptCame = t.turns.open()
@@ -1612,6 +1616,7 @@ export class SessionTracker extends EventEmitter<{
   }
 
   untrack(tabId: string): void {
+    this.asksInTheBrowser(tabId)
     const t = this.tracked.get(tabId)
     if (t) this.cleanup(t)
     this.tracked.delete(tabId)
@@ -2121,7 +2126,6 @@ export class SessionTracker extends EventEmitter<{
     }
     const linesOfATurnItsStopEnded =
       aStopHadComeBeforeTheseLines && (!t.turns.open() || this.aStopCameBeforeItsLines(t))
-    if (sawInterrupt) this.asksInTheBrowser(t.info.tabId)
     if (sawInterrupt) await this.interruptTurn(t)
     else if (caughtUpBeforeTheseLines && !linesOfATurnItsStopEnded)
       this.resumeWorkingIfStale(

@@ -1251,11 +1251,6 @@ describe('ClaudeBackend: a tool whose MCP server asks the person to sign in in t
       then: ['waiting']
     },
     {
-      end: 'the person sent a new prompt',
-      happens: (c: SignInPicked) => c.writeLine({ event: 'prompt' }),
-      then: []
-    },
-    {
       end: 'a /clear put another session in the tab',
       happens: (c: SignInPicked) =>
         c.writeLine({
@@ -1288,6 +1283,25 @@ describe('ClaudeBackend: a tool whose MCP server asks the person to sign in in t
     expect(c.waitsFor).toEqual([signInTo('notes')])
   })
 
+  it('still waits for the sign-in when a prompt comes in the middle of the turn, as queued words, a message of another session or the end of a background task do, until the tool that asked has its result', async () => {
+    const c = await signInPicked(NOTES_BOX)
+    c.heard.length = 0
+    c.writeLine({ event: 'prompt' })
+    await vi.waitFor(() => expect(c.heard).toContain('prompt'), its)
+    expect(c.waitsFor).toEqual([signInTo('notes')])
+    await c.ends(NOTES)
+    expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
+  })
+
+  it('still waits for the sign-in when a command beside that tool ends before Claude has written down the call that asked', async () => {
+    const c = await signInPicked(NOTES_BOX, [callOf('Bash')])
+    await c.ends('Bash')
+    expect(c.waitsFor).toEqual([signInTo('notes')])
+    c.transcriptGets(said(callOf(NOTES), 0))
+    await c.ends(NOTES)
+    expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
+  })
+
   it('waits no longer once the tool that asked has its result, though a tool of another MCP server still runs', async () => {
     const c = await signInPicked(NOTES_BOX, [callOf(NOTES), callOf('mcp__other__list')])
     await c.ends(NOTES)
@@ -1302,11 +1316,30 @@ describe('ClaudeBackend: a tool whose MCP server asks the person to sign in in t
     expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
   })
 
-  it('knows the tools of a server whose name has a space and a dot, which Claude writes as underscores in their names', async () => {
-    const c = await signInPicked(theSignInBox('my notes.app'), [callOf('mcp__my_notes_app__find')])
-    expect(c.waitsFor).toEqual([signInTo('my notes.app')])
-    await c.ends('mcp__my_notes_app__find')
-    expect(c.waitsFor).toEqual([signInTo('my notes.app'), undefined])
+  it.each([
+    { server: 'my notes.app', tool: 'mcp__my_notes_app__find' },
+    { server: 'claude.ai Notes (EU)', tool: 'mcp__claude_ai_Notes_EU__search' }
+  ])(
+    'knows $tool as a tool of the server "$server", whose name Claude writes there with underscores',
+    async ({ server, tool }) => {
+      const c = await signInPicked(theSignInBox(server), [callOf(tool)])
+      expect(c.waitsFor).toEqual([signInTo(server)])
+      await c.ends(tool)
+      expect(c.waitsFor).toEqual([signInTo(server), undefined])
+    }
+  )
+
+  it('still waits for the sign-in to "my notes" when a tool of the server "notes" ends', async () => {
+    const c = await signInPicked(theSignInBox('my notes'), [callOf(NOTES)])
+    await c.ends(NOTES)
+    expect(c.waitsFor).toEqual([signInTo('my notes')])
+  })
+
+  it('no longer waits, and says so, once Claude has quit in a tab that stays open', async () => {
+    const c = await signInPicked(NOTES_BOX)
+    c.tracker.untrack(tabId)
+    expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
+    expect(c.tracker.infoOf(tabId)).toBeUndefined()
   })
 
   it('does not wait for the person in the browser after any other question', async () => {
@@ -1321,7 +1354,7 @@ describe('ClaudeBackend: a tool whose MCP server asks the person to sign in in t
     expect(c.waitsFor).toEqual([])
   })
 
-  it('does not wait for a sign-in asked earlier in a turn that still runs when Koloft, started again, takes the tab back', async () => {
+  it('never says it waits for a sign-in asked earlier in a turn that still runs when Koloft, started again, takes the tab back', async () => {
     const t = aTab()
     appendLive(t.transcript, human('look it up', 0), said(callOf(NOTES), 0), resultOf(NOTES))
     t.writeLine({ event: 'prompt' })
@@ -1333,6 +1366,7 @@ describe('ClaudeBackend: a tool whose MCP server asks the person to sign in in t
       logBytesWhenKoloftLeft: t.statusLogBytes()
     })
     expect(t.heard).toContain('asked')
+    expect(t.waitsFor).toEqual([])
     expect(t.tracker.infoOf(tabId)?.asksInTheBrowser).toBeUndefined()
   })
 })
