@@ -182,6 +182,7 @@ import {
 import { GIT_REF_RE } from '../../../main/gitSteps'
 import {
   dirExistsSync,
+  dirProbeOn,
   gitProbes,
   MachineOutOfReach,
   occupantName,
@@ -1995,7 +1996,7 @@ export class ClaudeBackend implements SessionBackend {
     return planResume(
       row,
       {
-        dirExists: (p) => startsInTheWorkspaceWhenGone || host.dirExists(host.keyed(p)),
+        dirExists: (p) => startsInTheWorkspaceWhenGone || dirProbeOn(host)(p),
         halfMade: (tree) => isAHalfMadeWorktree(tree, this.d.hosts.machineOf(host.keyed(tree))),
         occupantOf: (dir) => this.occupantBesides(sessionId, host.keyed(dir)),
         recorded: (dir) => !!this.d.resumeProbes.recorded?.(host.keyed(dir)),

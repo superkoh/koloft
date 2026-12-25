@@ -90,6 +90,8 @@ export function machineOutOfReach(r: { code: number | null; stderr: string }): b
   return r.code === SSH_LINK_BROKE_EXIT && !needsSignIn(r) && !refusedByAFullMaster(r)
 }
 
+export class WantsSignIn extends Error {}
+
 const NO_RSYNC_THERE =
   /\brsync: (command |inaccessible or )?not found|(command not found|unknown command): rsync\b/i
 

@@ -88,6 +88,8 @@ import {
   rsyncPull,
   listenOverSsh,
   masterCommandOutlivingKoloft,
+  needsSignIn,
+  problemOf,
   runMasterCommand,
   runSsh,
   runSshBytes,
@@ -217,8 +219,8 @@ import {
 } from '@shared/workbenchState'
 import {
   dirExistsSync,
+  dirProbeOn,
   gitProbes,
-  MachineOutOfReach,
   worktreeHomeRoot,
   worktreeNameAround,
   type ResumeProbes
@@ -295,6 +297,7 @@ import {
   BACKEND_OF_SIGN_IN_FOLDER,
   unseenTurnOf,
   isAccountKind,
+  signInFirstNotice,
   type SignInFolderKind,
   type GitPlatform,
   type GitTokenAdd
@@ -1816,7 +1819,8 @@ function machineTreeIo(cwd: string): TreeIo {
     git: async (dir, args) => {
       const r = await machine.gitRun(dir, args)
       if (r.code === 0) return r.stdout.trimEnd()
-      throw Object.assign(new Error(r.stderr || 'git failed'), { code: r.code ?? undefined })
+      const said = needsSignIn(r) ? problemOf(r) : r.stderr
+      throw Object.assign(new Error(said || 'git failed'), { code: r.code ?? undefined })
     },
     exists: (p) => machine.dirExists(p),
     real: (p) => p,
@@ -1844,10 +1848,7 @@ const machineRemoteDeps = {
 function machineProbes(cwd: string): ResumeProbes {
   const host = hosts.of(cwd)
   return {
-    dirExists: (p) =>
-      host.dirExistsOrThrow(host.keyed(p)).catch((error) => {
-        throw new MachineOutOfReach(errorText(error))
-      }),
+    dirExists: dirProbeOn(host),
     halfMade: (tree) => isAHalfMadeWorktree(tree, hosts.machineOf(cwd)),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
     recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
@@ -5159,6 +5160,11 @@ function couldNotStart(title: string, reason?: string): string {
   return `Could not start “${title}” — ${reason || 'click it to try again.'}`
 }
 
+function machineOfRow(row: SessionRow): string {
+  const holds = workspaceMgr?.rows().find((w) => w.rows.some((r) => r.id === row.id))
+  return parseRemoteKey(holds?.workspace.path ?? row.cwd)?.host ?? 'its machine'
+}
+
 // CC§11
 async function resumeRow(
   row: SessionRow,
@@ -5172,14 +5178,17 @@ async function resumeRow(
     }
   }
   if (plan.action === 'unavailable') {
+    const machine = machineOfRow(row)
     return {
       ok: false,
       error:
         plan.reason === 'running'
           ? `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
           : plan.reason === 'unreachable'
-            ? couldNotStart(row.title, `${parseRemoteKey(row.cwd)?.host} cannot be reached.`)
-            : `Could not start “${row.title}” — its folder is gone.`
+            ? couldNotStart(row.title, `${machine} cannot be reached.`)
+            : plan.reason === 'sign-in-first'
+              ? couldNotStart(row.title, signInFirstNotice(machine))
+              : `Could not start “${row.title}” — its folder is gone.`
     }
   }
   const res = await sessionBackends.resume({

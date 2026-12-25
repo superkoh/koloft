@@ -1795,6 +1795,9 @@ export interface SessionResumeRequest {
 export const UNREACHABLE_NOTICE =
   "This session's machine cannot be reached — try again once it is back."
 
+export const signInFirstNotice = (machine: string): string =>
+  `Sign in to ${machine} first: start a new session there, sign in in its tab, then open this one again.`
+
 export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed'
 
 export type SessionResumeResult =
@@ -1822,5 +1825,6 @@ export type ResumePlan =
     }
   | {
       action: 'unavailable'
-      reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'agent-not-loaded'
+      reason:
+        'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'sign-in-first' | 'agent-not-loaded'
     }

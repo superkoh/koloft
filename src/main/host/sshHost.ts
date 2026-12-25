@@ -57,10 +57,12 @@ import {
   ensureControlDir,
   gaveNoAnswer,
   machineOutOfReach,
+  needsSignIn,
   noteMasterRoomWhenItEnds,
   problemOf,
   sshLinkBroke,
   sshOptions,
+  WantsSignIn,
   type BytesResult
 } from '../remote/ssh'
 import {
@@ -729,6 +731,7 @@ export class SshHost implements Host, Machine {
 
   async dirExistsOrThrow(dir: string): Promise<boolean> {
     const r = await this.testDir(dir)
+    if (needsSignIn(r)) throw new WantsSignIn(problemOf(r))
     if (sshLinkBroke(r)) throw new Error(problemOf(r))
     return r.code === 0
   }

@@ -1,5 +1,10 @@
 import { isSessionKind, resumeFailureMessage, type SessionBackend } from './agentUi'
-import { UNREACHABLE_NOTICE, type ResumePlan, type SessionResumeRequest } from '@shared/types'
+import {
+  signInFirstNotice,
+  UNREACHABLE_NOTICE,
+  type ResumePlan,
+  type SessionResumeRequest
+} from '@shared/types'
 import { basename } from '@shared/preview'
 import { notLoadedLine } from '@shared/sessionBackend'
 import { markRestoreLaunch, useStore, type Tab } from './store'
@@ -36,6 +41,7 @@ type Unavailable = Extract<ResumePlan, { action: 'unavailable' }>['reason']
 const NOTICE_FOR: Record<Unavailable, (backend: SessionBackend) => string> = {
   running: stillRunningNotice,
   unreachable: () => UNREACHABLE_NOTICE,
+  'sign-in-first': () => signInFirstNotice('this session’s machine'),
   'agent-not-loaded': notLoadedLine,
   'not-found': () => GONE_NOTICE,
   'no-cwd': () => UNAVAILABLE_NOTICE
