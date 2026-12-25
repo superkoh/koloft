@@ -173,6 +173,7 @@ describe('the tab script of a Codex session on a machine', () => {
       instance: 'i',
       machineName: 'm-1',
       version: '1.0.0',
+      knownBadVersions: [],
       cwd: '/w',
       trust: [],
       env: {},
@@ -498,6 +499,7 @@ function start(
           instance: 'i',
           machineName: 'm-1',
           version: '1.0.0',
+          knownBadVersions: [],
           cwd: m.cwd,
           trust: trust.folders,
           env: {},
@@ -513,10 +515,12 @@ function start(
       : `exec ${machineAppServerCmd('i')}`
   const file = path.join(m.home, `start-${tab}.sh`)
   fs.writeFileSync(file, script)
+  const said = fs.openSync(path.join(m.home, `start-${tab}.said`), 'w')
   const child = spawn('/bin/sh', [file], {
     env: { PATH: `${pathBefore}/usr/bin:/bin`, HOME: m.home },
-    stdio: 'ignore'
+    stdio: ['ignore', said, said]
   })
+  fs.closeSync(said)
   return new Promise((resolve) =>
     child.on('exit', (code) => {
       for (const end of ['pid', 'keeper']) {
@@ -883,6 +887,7 @@ exec ${JSON.stringify(process.execPath)} -e 'require("net").createServer().liste
         instance: 'i',
         machineName: 'm-1',
         version,
+        knownBadVersions: [],
         cwd: m.cwd,
         trust: [],
         env: {},
@@ -1406,7 +1411,29 @@ describe('seeing to Codex on a machine', () => {
     expect(ran.stdout).toContain('installing node')
     expect(read(home, 'curl-asked')).toMatch(/https:\/\/nodejs\.org\/dist\//)
   })
+
+  // ADR-0067
+  it('a tab for which no good Codex installs, on a machine that has only one the list calls bad, opens on that one and says it has a known problem', async () => {
+    const m = aMachine()
+    fs.writeFileSync(path.join(m.home, '.koloft', 'm-1', ENSURE_CODEX_FILE), ENSURE_CODEX_SH)
+    const BAD = '0.178.0'
+    fs.writeFileSync(
+      path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex'),
+      `#!/bin/sh\n[ "$1" = --version ] && { echo codex-cli ${BAD}; exit 0; }\n${A_CODEX_WHOSE_TAB_SERVER_STAYS_UP}`
+    )
+    const bin = path.join(m.home, '.local', 'bin')
+    fs.mkdirSync(bin, { recursive: true })
+    const onTheMachine = { npm: 'exit 1', gh: 'exit 0', node: 'echo v22.12.0' }
+    for (const [name, does] of Object.entries(onTheMachine))
+      fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${does}\n`, { mode: 0o755 })
+    const given = { version: '0.180.0', knownBadVersions: ['0.170.0', BAD] }
+    expect(await start(m, 'a tab', 'T', undefined, { given })).toBe(0)
+    expect(read(m.home, 'start-T.said')).toMatch(new RegExp(`${BAD} has a known problem`))
+  })
 })
+
+const asTheScreenSentIt: MachineUpstreamOptions['beforeAThreadOpens'] = async (_method, params) =>
+  params
 
 describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and its app-server on a machine', () => {
   // ADR-0039 CODEX§16
@@ -1437,6 +1464,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         machineCwd: () => '/home/someone/proj',
         threadOnScreen: () => undefined,
         newThreadsRunWith: {},
+        beforeAThreadOpens: asTheScreenSentIt,
         rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: noServerDiesHere,
@@ -1520,6 +1548,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         machineCwd: () => '/home/someone/proj',
         threadOnScreen: () => undefined,
         newThreadsRunWith: {},
+        beforeAThreadOpens: asTheScreenSentIt,
         rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: noServerDiesHere,
@@ -1567,6 +1596,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         machineCwd: () => '/home/someone/proj',
         threadOnScreen: () => 'thread-1',
         newThreadsRunWith: {},
+        beforeAThreadOpens: asTheScreenSentIt,
         rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: noServerDiesHere,
@@ -1797,7 +1827,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     openThreadId,
     answersAResume,
     line,
-    newThreadsRunWith = {}
+    newThreadsRunWith = {},
+    beforeAThreadOpens = asTheScreenSentIt
   }: {
     startServerAgain?: (sock: string) => Promise<ServerStartedAgain>
     screenJoined?: boolean
@@ -1805,6 +1836,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     answersAResume?: AnswersAResume
     line?: (sock: string) => ChildProcessWithoutNullStreams
     newThreadsRunWith?: MachineUpstreamOptions['newThreadsRunWith']
+    beforeAThreadOpens?: MachineUpstreamOptions['beforeAThreadOpens']
   } = {}): Promise<ARelay> {
     pingsComeWithoutTheirWait()
     const sock = path.join(tempFolderGoneAfterTheTest('kcm-again-'), 's.sock')
@@ -1828,6 +1860,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         machineCwd: () => '/home/someone/proj',
         threadOnScreen: () => openThreadId,
         newThreadsRunWith,
+        beforeAThreadOpens,
         rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: () => {
@@ -2071,6 +2104,42 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       /"(approvalPolicy|approvalsReviewer|sandbox|permissions)"/
     )
   }, 15_000)
+
+  // ADR-0069 CODEX§11
+  it.each([
+    { comesBackTo: 'the same server', looks: 0 },
+    { comesBackTo: 'a server started again', looks: 1 }
+  ])(
+    'when the line drops and comes back to $comesBackTo, Koloft looks at the project of the conversation on screen $looks times before it opens it there again',
+    async ({ comesBackTo, looks }) => {
+      const looked: string[] = []
+      const held = { developerInstructions: 'held back' }
+      let again: ListeningServer | undefined
+      const tab = await aRelayToAServerOnTheMachine({
+        screenJoined: true,
+        openThreadId: 'thread-1',
+        beforeAThreadOpens: async (method, params) => {
+          looked.push(method)
+          return { ...params, ...held }
+        },
+        startServerAgain: async (sock) => {
+          again = await listenAt(sock)
+          return 'started'
+        }
+      })
+      if (comesBackTo === 'the same server') tab.lines()[0].kill('SIGKILL')
+      else tab.first.gone()
+      const resumed = (): Frame | undefined =>
+        (again ?? tab.first).got.find((frame) => frame.method === 'thread/resume')
+      await vi.waitFor(() => expect(resumed()).toBeDefined(), {
+        timeout: A_RECONNECT_AND_ITS_START_MS
+      })
+      expect(looked).toEqual(Array(looks).fill('thread/resume'))
+      expect(resumed()!.params).toMatchObject({ threadId: 'thread-1', ...(looks && held) })
+      expect(tab.errors).toEqual([])
+    },
+    15_000
+  )
 
   it('fails the tab with “Codex on the machine is no longer running” when its tab script fails to start the server again', async () => {
     const tab = await aTabWhoseServerTheKeeperStopped(async () => ({ failed: '' }))
@@ -2437,6 +2506,7 @@ function aMachineWithATab(codex = `#!/bin/sh\n${RUN_THE_FAKE}`): Machine {
       instance: 'i',
       machineName: 'm-1',
       version: '1.0.0',
+      knownBadVersions: [],
       cwd: m.cwd,
       trust: [],
       env: {},
@@ -2489,6 +2559,7 @@ async function anOpenTab(
       machineCwd: () => m.cwd,
       threadOnScreen: () => threadId,
       newThreadsRunWith: {},
+      beforeAThreadOpens: asTheScreenSentIt,
       rejoined: () => void timesRejoined++,
       startServerAgain: () => startAgainThere(m),
       stopServer,

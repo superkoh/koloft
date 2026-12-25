@@ -232,7 +232,6 @@ export interface ClaudeBackendDeps {
     playwrightServers: string[]
   ): string | undefined
   playwrightMcp(cwd: string): Promise<string[]>
-  ptysChanged(): void
   resumeProbes: ResumeProbes
   worktreesBeingPrepared: WorktreesBeingPrepared
   events(tabId: string, event: SessionEvent): void
@@ -248,6 +247,8 @@ export interface ClaudeBackendDeps {
   workspaceInstructions?(workspace: string): Promise<string[]>
   keptPickOf(sessionId: string | undefined): OwnPick | undefined
   showsDialogsClosing(tabId: string): boolean
+  screenLines(tabId: string): Promise<string[] | undefined>
+  notice(text: string): void
 }
 
 // CC§17
@@ -503,7 +504,12 @@ export class ClaudeBackend implements SessionBackend {
       onScreenNoSoonerThan: (tabId) => {
         const host = d.tracker.remoteOf(tabId)?.host
         return host ? d.machines.newInTheMirrorSince(host) : Date.now()
-      }
+      },
+      screen: (tabId) => d.screenLines(tabId),
+      couldNotBringTheDraftBack: (tabId) =>
+        d.notice(
+          `Your unsent message is put aside. Ctrl+S in the empty message box brings it back: ${this.titleOf(tabId) ?? 'a session'}`
+        )
     })
   }
 
@@ -938,6 +944,14 @@ export class ClaudeBackend implements SessionBackend {
       remoteHostOf: (tab) => this.d.tracker.remoteOf(tab)?.host,
       liveRegistryOn: (host) => this.d.liveRegistryOn(host)
     })
+  }
+
+  async projectSettingsIn(): Promise<null> {
+    return null
+  }
+
+  toldBesidesTheWorkspace(): string[] {
+    return []
   }
 
   async trustsFolder(dir: string): Promise<boolean> {
@@ -2107,7 +2121,6 @@ export class ClaudeBackend implements SessionBackend {
       launch.fallbackCwd ?? (store?.isListedWorkspace(spec.root) ? spec.root : undefined)
     if (workspace) this.launchedInWorkspace.set(handle.id, workspace)
     else this.launchedInWorkspace.delete(handle.id)
-    this.d.ptysChanged()
     return { ok: true, id: handle.id, cwd: plan.cwd }
   }
 

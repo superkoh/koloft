@@ -32,8 +32,12 @@ import {
 } from './helpers/env'
 import { startEchoServer } from './helpers/fixtureServer'
 import { ownerWrites } from './helpers/instructions'
-import { startAgyInWsAAndEndItsFirstTurn } from './helpers/localAgents'
 import {
+  LOCAL_AGENTS_RUNNING_A_SHELL_LINE,
+  startAgyInWsAAndEndItsFirstTurn
+} from './helpers/localAgents'
+import {
+  agentShell,
   closeActiveTab,
   gitInit,
   gitWorktreeAdd,
@@ -73,6 +77,7 @@ const SEVERAL_TIMES_THAT_REST_MS = 12_000
 const A_SECOND_COPY_WOULD_HAVE_STARTED_MS = 12_000
 const TWO_MINUTES_OF_STEPS_MS = 400_000
 const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
+const A_CLI_STEP_FINISHES_WITHIN_MS = 60_000
 const KEY_OF_THE_TERMINAL_HOSTS = 'koloft-dev-terminal-hosts'
 
 const row = (page: Page, tabId: string): Locator =>
@@ -518,6 +523,68 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
       await app.close().catch(() => {})
     }
   })
+
+  // ADR-0062 PLATFORM§17
+  for (const agent of LOCAL_AGENTS_RUNNING_A_SHELL_LINE)
+    test(`${agent.id}: when Koloft crashes, a playwright-cli command of a session that runs on says the Workbench browser could not be reached; once Koloft is back, with another session on screen, the agent’s first command works by itself on its page, and says which page that is`, async ({
+      env
+    }) => {
+      test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
+      agent.install(env)
+      codexScreenReconnectsAsTheRealOne(env)
+      const site = await startEchoServer()
+      const typed = agent.typed ?? ((command: string) => `/sh ${command}`)
+      const titleSaidInto = (file: string): string =>
+        `playwright-cli eval document.title > '${file}.part' 2>&1; mv '${file}.part' '${file}'`
+      const saidIn = async (file: string): Promise<string> => {
+        await expect
+          .poll(() => fs.existsSync(file), { timeout: A_CLI_STEP_FINISHES_WITHIN_MS })
+          .toBe(true)
+        return fs.readFileSync(file, 'utf8')
+      }
+      let { app, page, pid } = await opens(env)
+      try {
+        const tab = await agent.start(page, env)
+        const run = agentShell(page, tab, A_CLI_STEP_FINISHES_WITHIN_MS, agent.typed)
+        const url = site.page('/kept', '<title>the agent’s page</title>')
+        await run(`playwright-cli open ${url}`)
+        const koloftIsGone = path.join(env.home, 'koloft-is-gone')
+        const whileAway = path.join(env.home, 'said-while-koloft-was-away')
+        await type(
+          page,
+          tab,
+          `${typed(`until [ -f '${koloftIsGone}' ]; do sleep 0.2; done; ${titleSaidInto(whileAway)}`)}\r`
+        )
+        const { tab: onScreen } = await claudeTitled(page, env, 'ws-b', 'On screen')
+        await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+
+        process.kill(pid, 'SIGKILL')
+        await ends(pid)
+        fs.writeFileSync(koloftIsGone, '')
+        expect(await saidIn(whileAway)).toContain('the Workbench browser could not be reached')
+
+        ;({ app, page, pid } = await opens(env))
+        await expect
+          .poll(async () => (await openNow(page)).tabs.map((t) => t.id), {
+            timeout: RESUMED_WITHIN_MS
+          })
+          .toEqual(expect.arrayContaining([tab, onScreen]))
+        if (agent.id === 'codex')
+          await expect
+            .poll(() => codexScreenReconnects(env), { timeout: RESUMED_WITHIN_MS })
+            .toBe(1)
+        await expect.poll(() => activeTab(page), { timeout: RESUMED_WITHIN_MS }).toBe(onScreen)
+        const onceBack = path.join(env.home, 'said-once-koloft-was-back')
+        await type(page, tab, `${typed(titleSaidInto(onceBack))}\r`)
+        const said = await saidIn(onceBack)
+        expect(said).toContain('"the agent’s page"')
+        expect(said).toContain('is open again')
+        expect(said).toContain(url)
+      } finally {
+        await app.close().catch(() => {})
+        await site.close()
+      }
+    })
 
   test('“Stop all & quit” leaves nothing Koloft started on this Mac; the next launch resumes the session but opens no terminal again; and with nothing in hand Koloft quits with no question and stops everything too', async ({
     env

@@ -68,7 +68,7 @@ import {
   type HttpsTurnedAway,
   type RepoRemotes
 } from './gitSshRemotes'
-import { GH_TOKEN_VARIABLES } from './gitCredentialScripts'
+import { GH_TOKEN_VARIABLES, NO_SIGN_IN_FOR_OTHER_SERVERS } from './gitCredentialScripts'
 import { CredentialManager, type GcmAccount, type GcmSignIn } from './gitCredentialManager'
 import { GitRepoKeys } from './gitRepoKey'
 import { GitMachineAccounts, throughTempStore, type MachineRun } from './gitMachineAccounts'
@@ -86,6 +86,11 @@ const PICKED_WITHOUT_ASKING: GitAccountSuggestion['kind'][] = [
   'only-one-can-push',
   'default-can-push'
 ]
+
+// PLATFORM§49
+function ghReadsGhTokenFor(host: string): boolean {
+  return host === 'github.com' || host.endsWith('.ghe.com')
+}
 
 export function newGitRequestDir(): string {
   return `/tmp/koloft-git-${process.pid}-${randomUUID()}`
@@ -589,22 +594,32 @@ export class GitAccountService {
     }
   }
 
-  private async envFor(account: GitAccount | undefined): Promise<NodeJS.ProcessEnv | undefined> {
-    const token = account?.platform === 'github' ? await this.token(account) : null
+  async accountOf(root: string): Promise<GitAccount | undefined> {
+    return this.pickFor(await this.keys.resolve(root))
+  }
+
+  // PLATFORM§49
+  async ghEnvOf(id: string): Promise<NodeJS.ProcessEnv | undefined> {
+    const token = await this.ghToken(id)
     if (!token) return undefined
+    const { host } = this.account(id)!
     const env: NodeJS.ProcessEnv = { ...process.env }
     for (const k of GH_TOKEN_VARIABLES) delete env[k]
-    return { ...env, GH_TOKEN: token, GH_HOST: 'github.com' }
+    const [itsOwn, otherServers] = ghReadsGhTokenFor(host)
+      ? ['GH_TOKEN', 'GH_ENTERPRISE_TOKEN']
+      : ['GH_ENTERPRISE_TOKEN', 'GH_TOKEN']
+    return { ...env, [itsOwn]: token, [otherServers]: NO_SIGN_IN_FOR_OTHER_SERVERS, GH_HOST: host }
   }
 
   async ghEnv(root: string): Promise<NodeJS.ProcessEnv | undefined> {
-    return this.envFor(this.pickFor(await this.keys.resolve(root)))
+    const a = await this.accountOf(root)
+    return a?.platform === 'github' ? this.ghEnvOf(a.id) : undefined
   }
 
   // ADR-0036
   async machineGh(root: string, args: string[]): Promise<GhResult | null> {
     const at = parseRemoteKey(root)
-    const a = at && this.pickFor(await this.keys.resolve(root))
+    const a = at && (await this.accountOf(root))
     if (!at || !a || !isGhPlatform(a.platform)) return null
     return this.onMachine.gh(at.host, at.path, args)
   }
@@ -612,18 +627,6 @@ export class GitAccountService {
   // PLATFORM§33
   machineLoginPath(machine: string): Promise<string> {
     return this.onMachine.loginPath(machine)
-  }
-
-  async ghEnvForRepo(
-    slug: string | undefined,
-    workspaces: string[]
-  ): Promise<NodeJS.ProcessEnv | undefined> {
-    for (const ws of slug ? workspaces.filter((w) => !this.machineOf(w)) : []) {
-      const picked = this.pickFor(this.keys.known(ws))
-      const repo = picked && (await this.d.repoOf(ws))
-      if (repo && `${repo.owner}/${repo.name}` === slug) return this.envFor(picked)
-    }
-    return this.envFor(this.accountsIn().find((a) => a.platform === 'github' && a.default))
   }
 
   private newAccount(

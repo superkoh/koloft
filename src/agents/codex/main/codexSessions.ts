@@ -51,6 +51,7 @@ import {
   DEFAULT_MAX_FRAME,
   SERVER_PID_FILE,
   type CodexProcessOptions,
+  type BeforeAThreadOpens,
   type CodexTransport,
   type CodexTransportOptions,
   type KeptServer
@@ -58,6 +59,7 @@ import {
 import {
   codexLaunchLine,
   codexTabScript,
+  HELD_FOLDER,
   CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   HAS_CODEX_HOME_CMD,
   machineAppServerCmd,
@@ -75,13 +77,17 @@ import {
   type LoginParams,
   type MachineLogin,
   type MachineUpstreamOptions,
-  type NewThreadsRunWith
+  type NewThreadsRunWith,
+  renewStandingScript
 } from './codexMachine'
 import { codexUsageFolders } from './codexMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import { assertSafeNames, writeTabPassFile } from '../../../main/remote/launch'
 import { problemOf, sshLinkBroke, type BytesResult } from '../../../main/remote/ssh'
 import type { Machine } from '../../../main/host/machine'
+import { readProjectDocs, theProjectIsHeldBack, withTheProjectHeldBack } from './codexProjectDocs'
+import { REMOTE_HOOK_DIR } from '../../../main/remote/paths'
+import { THIS_MAC } from '../../../main/sessionWorktrees'
 import {
   AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS,
   CODEX_ASKS_AND_WAITS,
@@ -90,6 +96,8 @@ import {
   hookOverrides,
   EVERY_KEY_SHOWS_AT_ONCE,
   launchChoiceArgs,
+  limitsWithoutTheProject,
+  machineUsersOwnCodexFolder,
   NO_UPDATE_NOTICE_AT_START,
   permissionConfig,
   permissionsWithNonePicked,
@@ -102,8 +110,36 @@ import {
   trustedInPlace,
   whoApproves,
   whoThePersonLetsApprove,
-  type KoloftHook
+  type KoloftHook,
+  type ProjectSettings
 } from './codexLaunchConfig'
+import {
+  configWithoutTheProject,
+  couldNotReadTheProject,
+  couldNotSetTheLimits,
+  couldNotTellThatItIsHeldBack,
+  writableFoldersNamedIn,
+  foldersToHold,
+  heldInARequest,
+  heldOverride,
+  limitsOfANewThread,
+  limitsTheProjectGave,
+  noLongerAsksAboutEachCommand,
+  projectLayers,
+  readRulesFiles,
+  serversThatOnlyTheProjectStarts,
+  settingsThatLetCodexDoMore,
+  OFF_WITHOUT_THE_PROJECT,
+  couldNotReadItsAgentsMd,
+  type RulesFile
+} from './codexProjectSettings'
+import type {
+  AgreedTo,
+  ProjectSetting,
+  ProjectSettingsQuestion,
+  ProjectSettingsQuestions
+} from '@core/projectSettings'
+import { realpathSafe } from '../../../main/projectInfo'
 import { permissionFlags, PERMISSIONS, type Permissions } from '../shared/permissions'
 import {
   CODEX_REPLY_LANGUAGE_ENV,
@@ -149,9 +185,8 @@ import {
 } from './codexQuestions'
 import { PICK_THE_NEW_MODEL, readForModelRetirement } from './modelRetirement'
 import { TurnsLeftRunning } from './turnsLeftRunning'
-import { codexOwnCopy } from './codexRuntime'
+import { codexOwnCopy, codexVersionsNow, type ListOfTestedVersions } from './codexRuntime'
 import type { AgentCli } from '@agents/kit/main/ownCopy'
-import { testedCodexVersion } from '../shared/codexMinimum'
 import { minorLineOf } from '../../../main/cliRuntime'
 import type { KoloftSessions } from '../../../main/agentServices'
 import { CODEX_SANDBOX_IS_READ_ONLY } from './codexShim'
@@ -188,7 +223,12 @@ import {
   type StoredSessionDeps
 } from '@agents/kit/main/storedSessions'
 import { promptParts, type LaunchIdentity } from '../../../main/launchPrompt'
-import { standingFor, writeStandingFiles } from '../../../main/standingInstructions'
+import {
+  renewBothStandingFiles,
+  standingFor,
+  TOLD_TO_NONE_YET,
+  writeStandingFiles
+} from '../../../main/standingInstructions'
 import type { HistoryStore } from '../../../main/historyWatch'
 
 // CODEX§14
@@ -449,6 +489,7 @@ export interface CodexSessionDeps extends StoredSessionDeps {
   browserEndpoint(tabId: string): string
   openShimRoot: string
   userData: string
+  testedVersions: ListOfTestedVersions
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
   docsSkillsFolder(): string | undefined
@@ -462,6 +503,8 @@ export interface CodexSessionDeps extends StoredSessionDeps {
     ghWrapper: string
   }
   screenLines(tabId: string): Promise<string[] | undefined>
+  projectSettings: ProjectSettingsQuestions
+  standingTextOf(tabId: string): Promise<string | undefined>
 }
 
 type ServerOptions = Omit<CodexProcessOptions, 'started'> & { skillRoots?: string[] }
@@ -476,6 +519,10 @@ interface CodexRun extends StoredRun {
   shim?: OpenShim
   agentTools?: boolean
   serverOptions?: ServerOptions
+  foldersHeldAtStart: string[]
+  heldBack?: string
+  projectOfItsThread?: ProjectHere
+  lookedJustBeforeItsStart?: { cwd: string; at: number }
   thePersonLetsApprove: string
   startsWhatWaited?: boolean
 }
@@ -483,6 +530,8 @@ interface CodexRun extends StoredRun {
 interface CodexTabFacts {
   kept: KeptServer
   serverOptions: ServerOptions
+  foldersHeldAtStart?: string[]
+  heldBack?: string
   thePersonLetsApprove?: string
   approverPickedInThisTab?: string
   cwd: string
@@ -533,6 +582,57 @@ interface ConfigRead {
   realCwd?: string
   config?: Record<string, unknown>
   layers?: unknown
+  rules?: RulesFile[]
+  unread?: string
+  mayHoldSettings?: boolean
+}
+
+interface ProjectPlace {
+  cwd: string
+  workspace: string
+  home: string
+  bypassing: boolean
+}
+
+interface TabSoFar {
+  trustedOnMachine?: string[]
+  heldAtStart?: string[]
+}
+
+interface ProjectHere extends ConfigRead {
+  workspace: string
+  realCwd: string
+  accountOnAMachine: Record<string, unknown>
+  project: ProjectSettings
+  withoutTheProject: Record<string, unknown>
+  settings: ProjectSetting[]
+  agreed: AgreedTo
+  neverTrusted: string[]
+  held?: { folders: string[]; newThreadsRunWith: Partial<Permissions> }
+}
+
+const A_LOOK_STAYS_FRESH_MS = 5000
+
+const limitsWhileHeld = (
+  { permission }: Pick<CodexRun, 'permission'>,
+  { newThreadsRunWith }: NonNullable<ProjectHere['held']>
+): Partial<Permissions> => (permission && PERMISSIONS[permission]) ?? newThreadsRunWith
+
+// CODEX§26
+function foldersKoloftLetsItWriteIn(
+  { machine, serverOptions }: CodexRun,
+  { layers }: ProjectHere
+): string[] {
+  if (!machine) return writableFoldersNamedIn(serverOptions?.configOverrides ?? [])
+  const home = machineUsersHome(layers)
+  return home ? [REMOTE_HOOK_DIR.replace('$HOME', home)] : []
+}
+
+const machineUsersHome = (configLayers: unknown): string | undefined => {
+  const own = machineUsersOwnCodexFolder(
+    (Array.isArray(configLayers) ? configLayers : []).map(record)
+  )
+  return own && path.posix.dirname(own)
 }
 
 // CODEX§28
@@ -541,11 +641,17 @@ async function configReadThrough(
   cwd: string
 ): Promise<ConfigRead> {
   const readConfig = (): Promise<unknown> =>
-    withServer((rpc) => rpc.request('config/read', { cwd, includeLayers: true }))
+    withServer(async (rpc) => {
+      const { config, layers } = record(
+        await rpc.request('config/read', { cwd, includeLayers: true })
+      )
+      const rules = await readRulesFiles((method, params) => rpc.request(method, params), layers)
+      return { config: record(config), layers, rules }
+    })
   return readConfig()
     .catch(readConfig)
-    .then((read) => ({ config: record(record(read).config), layers: record(read).layers }))
-    .catch(() => ({}))
+    .then((read) => read as ConfigRead)
+    .catch((error) => ({ unread: errorText(error) }))
 }
 
 export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLaunch> {
@@ -575,7 +681,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     protected deps: CodexSessionDeps
   ) {
     super(file, codexSessionKey, deps)
-    this.cli = codexOwnCopy(deps.userData)
+    this.cli = codexOwnCopy(deps.userData, deps.testedVersions)
     this.machineServers = new PrivateRecordFile(() =>
       path.join(path.dirname(file), MACHINE_SERVERS_FILE)
     )
@@ -647,7 +753,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected untestedNotice(version: string): string {
-    return `Codex ${version} is newer than the version Koloft was tested with (${minorLineOf(testedCodexVersion())}.x). It may misbehave.`
+    return `Codex ${version} is newer than the version Koloft was tested with (${minorLineOf(codexVersionsNow(this.deps.testedVersions).wanted)}.x). It may misbehave.`
   }
 
   private machineDeps(): CodexMachineDeps {
@@ -701,6 +807,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       }
       if (!bound || bound.explicitStop || bound.stopping) return
       void this.settleApproverOnce(bound, event)
+      void this.settleLimitsAfterTheAnswer(bound, event)
       void this.learnCommandsStillRunning(bound, event.thread.id)
       const itsServerRanBefore = !bound.info || bound.info.nativeSessionId === event.thread.id
       if (itsServerRanBefore) void this.learnTurnsStillRunningUnseen(bound)
@@ -810,7 +917,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
             thread,
             change: 'switch',
             approver: nonEmptyString(joined?.approvalsReviewer),
-            approverIsTheirPick: false
+            approverIsTheirPick: false,
+            limits: {}
           })
       })
     )
@@ -975,14 +1083,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     machine: string,
     threadId: string,
     tabId: string
-  ): Promise<string> {
+  ): Promise<{ serverKey: string; heldAtItsStart?: string[] }> {
     await this.sweptOnce(machine)
     const stopped = await this.stopWhatIsStillToStop(machine)
     const r = await this.machine(machine).run(
       serverOfThreadCmd(this.machineDeps().instance, threadId)
     )
     const [key = '', ...env] = r.code === 0 ? r.stdout.toString('utf8').trim().split('\n') : []
-    if (!key) return tabId
+    if (!key) return { serverKey: tabId }
     assertSafeNames(key)
     if (stopped && this.stillToStop(machine).includes(key))
       throw new Error(
@@ -993,7 +1101,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         )
       )
     if ([...this.runs.values()].some((r) => r.machine === machine && r.serverKey === key))
-      return tabId
+      return { serverKey: tabId }
     const value = (name: string): string | undefined =>
       env.find((l) => l.startsWith(`${name}=`))?.slice(name.length + 1)
     const earlier = value(TAB_ID_ENV)
@@ -1007,7 +1115,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     )
       letSpeakFor(earlier, pass, tabId)
     markAttached(tabId, true)
-    return key
+    const held = env.filter((l) => l.startsWith(HELD_FOLDER))
+    return { serverKey: key, heldAtItsStart: held.map((l) => l.slice(HELD_FOLDER.length)) }
   }
 
   // ADR-0062
@@ -1039,6 +1148,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     try {
       transport = await this.transportOf(observer, () => run, {
         ...known.serverOptions,
+        beforeAThreadOpens: this.beforeAThreadOpens(() => run),
         outlivesKoloft: known.kept
       })
     } catch (error) {
@@ -1064,10 +1174,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       shim: known.shim,
       agentTools: known.agentTools,
       serverOptions: known.serverOptions,
+      foldersHeldAtStart: known.foldersHeldAtStart ?? [],
+      heldBack: known.heldBack,
       thePersonLetsApprove,
       releaseTools: tools.release
     }
     this.runs.set(tabId, run)
+    if (run.heldBack || run.foldersHeldAtStart.length) void this.askAgainAboutTheProject(run)
     void this.bringBackTheScreen(run)
   }
 
@@ -1095,6 +1208,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return {
       kept,
       serverOptions: run.serverOptions,
+      foldersHeldAtStart: run.foldersHeldAtStart,
+      heldBack: run.heldBack,
       thePersonLetsApprove: run.thePersonLetsApprove,
       approverPickedInThisTab: run.observer.approverPickedInThisTab,
       cwd: run.cwd,
@@ -1385,15 +1500,282 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     version: string
   ): Promise<ConfigRead> {
     const there = this.machine(machine)
-    await there.ready()
-    const realCwd = await there
-      .sh(CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ, [version, cwd], {
-        timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
-      })
-      .then((r) => r.stdout.toString('utf8').split('\n')[0] || cwd)
-      .catch(() => cwd)
-    const read = await configReadThrough((ask) => this.withMachineRpc(machine, ask), realCwd)
-    return { realCwd, ...read }
+    const [realCwd = '', projectFolder] = await there
+      .ready()
+      .then(() =>
+        there.sh(CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ, [version, cwd], {
+          timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
+        })
+      )
+      .then((r) => r.stdout.toString('utf8').split('\n'))
+      .catch((): string[] => [])
+    const read = await configReadThrough((ask) => this.withMachineRpc(machine, ask), realCwd || cwd)
+    return { realCwd: realCwd || cwd, mayHoldSettings: projectFolder !== '', ...read }
+  }
+
+  // CODEX§11 CODEX§16 CODEX§17 CODEX§38 ADR-0069
+  private async projectHere(
+    { cwd, workspace, home, bypassing }: ProjectPlace,
+    version: string,
+    { trustedOnMachine = [], heldAtStart = [] }: TabSoFar = {}
+  ): Promise<ProjectHere> {
+    const machine = parseRemoteKey(cwd)?.host
+    const bareCwd = barePath(cwd)
+    const outsideEveryProject = (): Promise<Record<string, unknown> | undefined> =>
+      this.configAt(home, OUTSIDE_EVERY_PROJECT).then(({ config }) => config)
+    const [read, accountOnAMachine] = machine
+      ? await Promise.all([
+          this.machineConfigAt(machine, bareCwd, version),
+          outsideEveryProject().then((read) => read ?? AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS)
+        ])
+      : [await this.localProjectAt(home, cwd), {}]
+    const { realCwd = bareCwd, layers, rules = [], unread } = read
+    const thePersonsHome = machine ? machineUsersHome(layers) : realpathSafe(os.homedir())
+    const thePersonsOwn = thePersonsHome && path.posix.join(thePersonsHome, '.codex')
+    const trustedNow = trustedOnMachine.map((dir) => (dir === bareCwd ? realCwd : dir))
+    const project = projectSettings(layers, trustedNow)
+    const withoutTheProject = layers
+      ? configWithoutTheProject(layers)
+      : (!machine && (await outsideEveryProject())) || {}
+    const account = machine ? accountOnAMachine : withoutTheProject
+    const settings = bypassing
+      ? []
+      : settingsThatLetCodexDoMore(layers, rules, account, thePersonsOwn)
+    const agreed = settings.length
+      ? this.deps.projectSettings.agreedTo(workspace, this.id, settings)
+      : 'yes'
+    const neverTrusted = projectLayers(layers, thePersonsOwn)
+      .filter(({ loads }) => !loads)
+      .map(({ codexFolder }) => path.posix.dirname(codexFolder))
+      .filter((dir) => !trustedNow.includes(dir))
+    const here = {
+      ...read,
+      workspace,
+      realCwd,
+      accountOnAMachine,
+      project,
+      withoutTheProject,
+      settings,
+      agreed,
+      neverTrusted
+    }
+    const answered = settings.length > 0 && agreed !== 'not answered'
+    const codexTrustsItAlready = async (): Promise<boolean> =>
+      projectLayers(layers, thePersonsOwn).length > 0
+        ? !neverTrusted.length
+        : trustedNow.includes(realCwd) ||
+          (machine
+            ? this.trustsFolder(cwd)
+            : codexTrustsFolder(codexConfigFile(this.envFor(home, this.processEnv)), cwd))
+    const cannotTell = !!unread && !!read.mayHoldSettings
+    const folders = foldersToHold([bareCwd, realCwd], thePersonsHome)
+    const heldUntilItStartsAgain =
+      heldAtStart.length > 0 && folders.every((dir) => heldAtStart.includes(dir))
+    if (bypassing || (agreed === 'yes' && !cannotTell && !heldUntilItStartsAgain)) return here
+    return {
+      ...here,
+      ...(layers !== undefined && { config: withoutTheProject }),
+      held: {
+        folders,
+        newThreadsRunWith: limitsWithoutTheProject(account, project, {
+          trusted: answered || (await codexTrustsItAlready()),
+          codexReadsTheAccount: !machine
+        })
+      }
+    }
+  }
+
+  // ADR-0069
+  private async toldThatItIsHeldBack(
+    machine: string | undefined,
+    { realCwd, withoutTheProject, project }: ProjectHere
+  ): Promise<string> {
+    const files = await readProjectDocs(
+      machine ? this.machine(machine) : THIS_MAC,
+      realCwd,
+      withoutTheProject,
+      project.trustedOrNot
+    ).catch((error) => {
+      this.deps.error(couldNotReadItsAgentsMd(errorText(error)))
+      return []
+    })
+    return theProjectIsHeldBack(files)
+  }
+
+  private async localProjectAt(home: string, cwd: string): Promise<ConfigRead> {
+    const realCwd = realpathSafe(cwd)
+    const read = await this.configAt(home, cwd)
+    const folders = foldersToHold([realCwd], os.homedir())
+    return {
+      ...read,
+      realCwd,
+      mayHoldSettings: folders.some((dir) => fs.existsSync(path.join(dir, '.codex')))
+    }
+  }
+
+  // ADR-0069
+  private beforeAThreadOpens(run: () => CodexRun | undefined): BeforeAThreadOpens {
+    return async (method, params) => {
+      const tab = run()
+      if (!tab || tab.bypassing) return params
+      const cwd = this.whereItOpens(tab.cwd, params)
+      const here = await this.projectAsAThreadOpens(tab, cwd)
+      tab.projectOfItsThread = here
+      const held = params.ephemeral !== true && !!here.held
+      const heldBack = held ? await this.toldThatItIsHeldBack(tab.machine, here) : undefined
+      if (params.ephemeral !== true)
+        await this.tellThroughItsHooks(tab, method, heldBack).catch((error) =>
+          this.deps.error(couldNotTellThatItIsHeldBack(errorText(error)))
+        )
+      if (!here.held) return params
+      if (this.runs.get(tab.tabId) === tab && !tab.stopping) this.askAboutTheProject(tab, here)
+      const { folders } = here.held
+      const { project, withoutTheProject } = here
+      const overrides = tab.serverOptions?.configOverrides ?? []
+      return {
+        ...params,
+        ...(heldBack && {
+          developerInstructions: withTheProjectHeldBack(
+            params.developerInstructions,
+            overrides,
+            withoutTheProject,
+            heldBack
+          )
+        }),
+        ...(method === 'thread/start'
+          ? limitsOfANewThread(params, project.trustedOrNot, limitsWhileHeld(tab, here.held))
+          : { runtimeWorkspaceRoots: params.runtimeWorkspaceRoots ?? [barePath(cwd)] }),
+        ...(!folders.every((dir) => tab.foldersHeldAtStart.includes(dir)) && {
+          config: {
+            ...record(params.config),
+            projects: heldInARequest(folders),
+            mcp_servers: {
+              ...record(record(params.config).mcp_servers),
+              ...serversThatOnlyTheProjectStarts(overrides, withoutTheProject)
+            }
+          }
+        })
+      }
+    }
+  }
+
+  private async projectAsAThreadOpens(tab: CodexRun, cwd: string): Promise<ProjectHere> {
+    const { lookedJustBeforeItsStart: look, projectOfItsThread } = tab
+    tab.lookedJustBeforeItsStart = undefined
+    if (projectOfItsThread && look?.cwd === cwd && Date.now() - look.at < A_LOOK_STAYS_FRESH_MS)
+      return projectOfItsThread
+    const workspace = cwd === tab.cwd ? tab.workspace : this.workspaceFor(cwd)
+    const here = await this.projectHere(
+      { cwd, workspace, home: tab.home, bypassing: false },
+      this.binaryVersion!,
+      { heldAtStart: tab.foldersHeldAtStart }
+    )
+    this.sayWhenUnread(here)
+    return here
+  }
+
+  private whereItOpens(tabsCwd: string, params: Record<string, unknown>): string {
+    const machine = parseRemoteKey(tabsCwd)?.host
+    const named = nonEmptyString(params.cwd)
+    if (named) return machine ? this.machineDeps().keyed(machine, named) : named
+    const threadId = nonEmptyString(params.threadId)
+    return (threadId && this.history.get(this.keyOf(threadId, machine))?.cwd) || tabsCwd
+  }
+
+  private sayWhenUnread({ held, unread }: ProjectHere): void {
+    if (held && unread) this.deps.error(couldNotReadTheProject(unread))
+  }
+
+  // ADR-0063 ADR-0069
+  toldBesidesTheWorkspace(tabId: string): string[] {
+    const heldBack = this.runs.get(tabId)?.heldBack
+    return heldBack ? [heldBack] : []
+  }
+
+  // ADR-0063 ADR-0069
+  private async tellThroughItsHooks(
+    run: CodexRun,
+    method: string,
+    heldBack: string | undefined
+  ): Promise<void> {
+    const before = run.heldBack
+    if (!before && !heldBack) return
+    run.heldBack = heldBack
+    try {
+      const text = await this.deps.standingTextOf(run.tabId)
+      if (text === undefined) return
+      const itsRequestSaysIt = method === 'thread/start' || before === heldBack
+      const standing = { text, ...(!itsRequestSaysIt && { resumes: TOLD_TO_NONE_YET }) }
+      if (run.machine) {
+        const script = renewStandingScript(this.machineDeps().instance, run.serverKey!, standing)
+        const { code, stderr } = await this.machine(run.machine).sh(script, [])
+        if (code !== 0) throw new Error(stderr)
+      } else if (this.deps.hookRegDir)
+        renewBothStandingFiles(this.deps.hookRegDir, run.tabId, standing)
+    } catch (error) {
+      run.heldBack = before
+      throw error
+    }
+  }
+
+  protected override onceItRuns(run: CodexRun): void {
+    if (run.projectOfItsThread?.held) this.askAboutTheProject(run, run.projectOfItsThread)
+  }
+
+  // ADR-0069
+  private askAboutTheProject(
+    run: CodexRun,
+    { workspace, agreed, settings, neverTrusted }: ProjectHere
+  ): void {
+    if (agreed !== 'not answered') return
+    this.deps.projectSettings.ask(run.tabId, workspace, this.id, {
+      settings,
+      offWithoutThem: OFF_WITHOUT_THE_PROJECT,
+      startsAgainAfterANoToo: neverTrusted.length > 0
+    })
+  }
+
+  async projectSettingsIn(workspace: string): Promise<ProjectSettingsQuestion | null> {
+    await this.binaryOrThrow()
+    const home = this.deps.pickHome()?.home
+    if (!home) return null
+    const place = { cwd: workspace, workspace, home, bypassing: false }
+    const { settings, unread } = await this.projectHere(place, this.binaryVersion!)
+    if (unread) throw new Error(unread)
+    return settings.length
+      ? { settings, offWithoutThem: OFF_WITHOUT_THE_PROJECT, startsAgainAfterANoToo: false }
+      : null
+  }
+
+  private async askAgainAboutTheProject(run: CodexRun): Promise<void> {
+    const here = await this.projectHere(run, this.binaryVersion!)
+    if (!run.stopping && !run.explicitStop) this.askAboutTheProject(run, here)
+  }
+
+  // ADR-0069 CODEX§11
+  private async settleLimitsAfterTheAnswer(
+    run: CodexRun,
+    { thread, change, limits }: Omit<ThreadOpened, 'type'>
+  ): Promise<void> {
+    const { transport, projectOfItsThread: here } = run
+    if (!here || change !== 'switch') return
+    const { project, withoutTheProject, held, settings, agreed, accountOnAMachine } = here
+    const answered = settings.length > 0 && agreed !== 'not answered'
+    const now = { ...(held ? withoutTheProject : here.config), ...accountOnAMachine }
+    const update =
+      (held &&
+        limitsTheProjectGave(
+          limits,
+          project.trustedOrNot,
+          limitsWhileHeld(run, held),
+          withoutTheProject,
+          foldersKoloftLetsItWriteIn(run, here)
+        )) ||
+      (answered && noLongerAsksAboutEachCommand(limits, now))
+    if (!update) return
+    await transport
+      .request('thread/settings/update', { threadId: thread.id, ...update })
+      .catch((error) => this.deps.error(couldNotSetTheLimits(errorText(error))))
   }
 
   // ADR-0028 CODEX§17
@@ -1752,7 +2134,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     await this.binaryOrThrow()
     const rpc = this.rpc(undefined)
     try {
-      await rpc.loadThreadIntoThisHome(threadId)
+      const { thread } = record(await rpc.request('thread/read', { threadId, includeTurns: false }))
+      const cwd = nonEmptyString(record(thread).cwd)
+      const folders = foldersToHold(cwd ? [cwd, realpathSafe(cwd)] : [])
+      await rpc.loadThreadIntoThisHome(threadId, { config: { projects: heldInARequest(folders) } })
     } finally {
       await rpc.close().catch(() => {})
     }
@@ -1855,6 +2240,18 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const endpoint = machine ? '' : this.deps.browserEndpoint(tabId)
     const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
     const koloftPrompt = !!agent && this.deps.koloftPrompt(this.id, opts.quietTurnEnds)
+    const permission = this.permissionOf(opts)
+    const permissions = PERMISSIONS[permission]
+    const place: ProjectPlace = { cwd, workspace, home, bypassing: permission === 'bypass' }
+    if (machine) await this.machine(machine).ready()
+    let here = await this.projectHere(place, version, { trustedOnMachine })
+    if (here.agreed === 'yes' && here.settings.length && here.neverTrusted.length) {
+      for (const dir of here.neverTrusted) trust(dir, this.envFor(home, processEnv))
+      here = await this.projectHere(place, version, { trustedOnMachine })
+    }
+    this.sayWhenUnread(here)
+    const { config, layers, accountOnAMachine, project, held } = here
+    const trustedJustNow = trustedOnMachine.includes(barePath(cwd))
     const instructions = promptParts(
       !conductor && koloftPrompt,
       role,
@@ -1867,26 +2264,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       workspaceParts: ctx.workspaceParts,
       resumes: opts.resumeSessionId && this.nativeId(opts.resumeSessionId)
     })
-    // CODEX§16 CODEX§17 CODEX§38
-    const [{ realCwd, config, layers }, accountOnAMachine] = machine
-      ? await Promise.all([
-          this.machineConfigAt(machine, barePath(cwd), version),
-          this.configAt(home, OUTSIDE_EVERY_PROJECT).then(
-            (read) => read.config ?? AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS
-          )
-        ])
-      : [await this.configAt(home, cwd), {}]
-    const trustedJustNow = trustedOnMachine.includes(barePath(cwd))
-    const project = projectSettings(layers, trustedJustNow && realCwd ? [realCwd] : [])
     const approver = whoApproves(accountOnAMachine, project)
     const approverConfig = `approvals_reviewer=${JSON.stringify(approver)}`
     const browser = endpoint && config ? this.browserOverrides(config) : []
     const stillWaiting =
       opts.resumeSessionId && this.koloftsWordsStillWaiting(opts.resumeSessionId, home)
-    const serverKey =
+    const { serverKey, heldAtItsStart } =
       machine && opts.resumeSessionId
         ? await this.serverStillRunning(machine, this.nativeId(opts.resumeSessionId), tabId)
-        : tabId
+        : { serverKey: tabId, heldAtItsStart: undefined }
     const sentWords = serverKey === tabId && stillWaiting ? await stillWaiting : undefined
     this.assertStarting()
     let bound: CodexRun | undefined
@@ -1916,8 +2302,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const shellWrote = this.shellWroteFile(serverKey, machine)
     if (shellWrote) fs.rmSync(shellWrote, { force: true })
     const observer = this.observerOf(observe, shellWrote, machine, () => bound)
-    const permission = this.permissionOf(opts)
-    const permissions = PERMISSIONS[permission]
     const builtInStatusLine = this.deps.builtInStatusLine()
     const processOptions: CodexProcessOptions = {
       binary,
@@ -1939,6 +2323,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       },
       cwd,
       configOverrides: [
+        ...(held ? [heldOverride(held.folders)] : []),
         ...(builtInStatusLine ? [STATUS_LINE_CONFIG] : []),
         ...browser,
         ...commandsKeepKoloftsVariables(config?.shell_environment_policy),
@@ -1954,7 +2339,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const hooks: KoloftHook[] = [...CODEX_REPLY_LANGUAGE_HOOKS, ...CODEX_SHELL_WRITES_HOOKS]
     let transport: CodexTransport | undefined
     try {
-      const noPermissionPickedThere = !!machine && !permissions
+      const noPermissionPickedThere = !!machine && !permissions && !held
       const [hookTrust, , trustedThere, loginPath] = machine
         ? await Promise.all([
             this.koloftHookStates(hooks, binary, processEnv),
@@ -1968,7 +2353,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       // CODEX§16
       const newThreadsRunWith = noPermissionPickedThere
         ? permissionsWithNonePicked(accountOnAMachine, project, trustedThere)
-        : permissions
+        : (permissions ?? held?.newThreadsRunWith)
       // ADR-0031
       const trusted = machine
         ? new Set(hookTrust.map((h) => h.command))
@@ -1990,8 +2375,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         configOverrides: serverConfig,
         ...(!machine && { skillRoots })
       }
+      const foldersHeldAtStart = heldAtItsStart ?? held?.folders ?? []
+      const beforeAThreadOpens = this.beforeAThreadOpens(() => bound)
       transport = await this.transportOf(observer, () => bound, {
         ...serverOptions,
+        beforeAThreadOpens,
         ...(machine
           ? {
               upstream: (frame, failure, serverReplaced) =>
@@ -2003,7 +2391,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                     home,
                     observer,
                     () => bound?.cwd ?? cwd,
-                    { ...newThreadsRunWith, approver }
+                    { ...newThreadsRunWith, approver },
+                    beforeAThreadOpens
                   ),
                   frame,
                   failure,
@@ -2023,6 +2412,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         NO_UPDATE_NOTICE_AT_START,
         '-c',
         EVERY_KEY_SHOWS_AT_ONCE,
+        ...(held ? ['-c', heldOverride(held.folders)] : []),
         ...TUI_FEATURES,
         ...(opts.resumeSessionId
           ? []
@@ -2039,6 +2429,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
               '-c',
               this.machineLaunchLine(machine, tabId, aboveItsTools([binary, ...argv]), {
                 version,
+                knownBadVersions: codexVersionsNow(this.deps.testedVersions).allTakenBack,
                 cwd: barePath(cwd),
                 trust: trustedOnMachine,
                 env: processOptions.sessionEnv ?? {},
@@ -2047,6 +2438,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 ownerWords: opts.ownerWords,
                 sentWords,
                 standing,
+                foldersHeld: held?.folders,
                 agentTools: !!agent,
                 docsSkill: this.deps.docsWritingOn(),
                 loginPath,
@@ -2101,6 +2493,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         shim: openShim?.shim,
         agentTools: !!agent,
         serverOptions,
+        foldersHeldAtStart,
+        projectOfItsThread: here,
+        lookedJustBeforeItsStart: heldAtItsStart ? undefined : { cwd, at: Date.now() },
         thePersonLetsApprove: whoThePersonLetsApprove(accountOnAMachine, project),
         startsWhatWaited: sentWords !== undefined,
         releaseTools: openShim?.release ?? ((): void => {})
@@ -2174,7 +2569,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     home: string,
     observer: CodexObservation,
     cwdNow: () => string,
-    newThreadsRunWith: NewThreadsRunWith = {}
+    newThreadsRunWith: NewThreadsRunWith = {},
+    beforeAThreadOpens: BeforeAThreadOpens = async (_method, params) => params
   ): MachineUpstreamOptions {
     const there = this.machine(machine)
     const { instance } = this.machineDeps()
@@ -2191,6 +2587,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       machineCwd: () => barePath(cwdNow()),
       threadOnScreen: () => observer.threadOnScreen(),
       newThreadsRunWith,
+      beforeAThreadOpens,
       rejoined: () => {
         const run = this.runs.get(tabId)
         if (run) void this.learnTurnsStillRunningUnseen(run)

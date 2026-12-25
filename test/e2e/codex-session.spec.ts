@@ -59,6 +59,14 @@ import {
 import { setupChangeFixture } from './helpers/filesFixture'
 import { expectBranchGone } from './helpers/gitFixture'
 import { koloftInSession } from './helpers/remoteTab'
+import {
+  aNoIsNotAskedAgainAndTheWorkspaceMenuTakesItBack,
+  aYesStartsItAgainWithTheProjectsSettings,
+  bringsItsOwnCodexSettings,
+  codexTrustsItAlready,
+  serversTheScreenJoins,
+  type CodexInAProject
+} from './helpers/projectSettings'
 import { showRunHistory } from './helpers/cron'
 import {
   anOldSessionAsksAgainUntilThePersonPicksTheModel,
@@ -194,6 +202,14 @@ async function aCodexTabBesideAClaudeOne(page: Page, env: E2EEnv): Promise<Codex
     senderTab: (await sender.getAttribute('data-tab-id'))!
   }
 }
+const inWorkspaceA = (page: Page, env: E2EEnv): CodexInAProject => ({
+  page,
+  wsName: 'ws-a',
+  folder: env.workspaces.a,
+  servers: () => serversTheScreenJoins(env),
+  screens: () => codexCalls(env),
+  wire: () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+})
 async function restoreFromTheFirstMenuOpenedAfterLaunch(page: Page): Promise<void> {
   await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
   const restore = page.locator('.menu .mi', { hasText: 'Restore session' })
@@ -444,6 +460,41 @@ test.describe('Codex sessions through the real method chooser, process transport
       await waitBooted(page)
       const started = await startCodex(page, env)
       expect(modelPicks(env)).toEqual([{ pid: started.pid, kept: false }])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0069
+  test('a Codex tab in a project whose own .codex folder starts a program runs without it, told the project’s AGENTS.md by Koloft, and asks over the tab; koloft session answer cannot answer that; “Use them” starts the same conversation again with the project’s settings', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    bringsItsOwnCodexSettings(env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await aYesStartsItAgainWithTheProjectsSettings(inWorkspaceA(page, env))
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0069
+  test('after “Start without them” in a project Codex already trusts, the running Codex goes on and the next Codex tab there starts without its settings and asks nothing, and “Project’s settings…” in the workspace’s menu turns them on for the tabs started after it', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    bringsItsOwnCodexSettings(env.workspaces.a)
+    codexTrustsItAlready(env.home, env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await aNoIsNotAskedAgainAndTheWorkspaceMenuTakesItBack(inWorkspaceA(page, env))
     } finally {
       await quitAndClose(app)
     }

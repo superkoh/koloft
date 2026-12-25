@@ -7,7 +7,7 @@ export const TEXT: readonly TextBlock[] = [
   },
   {
     slot: 'owners-ai-folder-koloft',
-    text: ' Your folder holds no repository, so give koloft gh --repo <owner>/<name>, or a full GitHub URL.'
+    text: ' Your folder holds no repository, so give koloft gh --repo <owner>/<name>, or a full GitHub URL. It uses the GitHub account of the workspace that holds that --repo, else the default account; koloft gh accounts lists them, and koloft gh --account <name> … picks one.'
   },
   {
     slot: 'owners-ai-koloft',

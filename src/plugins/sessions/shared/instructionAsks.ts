@@ -1,7 +1,7 @@
 import { diffLines } from '@shared/editDiff'
+import type { ProjectSettingsAsk } from './projectSettingsAsk'
 
-export interface InstructionAskView {
-  id: string
+export interface InstructionsChange {
   tabId: string
   by: string
   what: string
@@ -10,7 +10,14 @@ export interface InstructionAskView {
   forEveryWorkspace?: true
 }
 
-export const nothingChangesUntilYouAgree = (ask: Pick<InstructionAskView, 'forEveryWorkspace'>) =>
+export type InstructionAsk = InstructionsChange | ProjectSettingsAsk
+
+export type InstructionAskView = InstructionAsk & { id: string }
+
+export const asksAboutProjectSettings = (ask: InstructionAsk): ask is ProjectSettingsAsk =>
+  'settings' in ask
+
+export const nothingChangesUntilYouAgree = (ask: Pick<InstructionsChange, 'forEveryWorkspace'>) =>
   ask.forEveryWorkspace
     ? 'Nothing changes until you agree. Sessions started afterwards, in every workspace that does not leave them out, follow the new text.'
     : 'Nothing changes until you agree. Sessions started afterwards follow the new text.'

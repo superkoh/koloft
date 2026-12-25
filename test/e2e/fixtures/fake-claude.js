@@ -670,6 +670,39 @@ function startAfterDelay() {
   }
 }
 
+// CC§14
+function messageBoxDrawnUnderTheOutput(fixture) {
+  const print = process.stdout.write.bind(process.stdout)
+  let rowsDrawn = 0
+  const erase = () => {
+    if (rowsDrawn) print(`\r\x1b[${rowsDrawn - 1}A\x1b[J`)
+  }
+  const draw = () => {
+    const rows = box.rows()
+    rowsDrawn = rows.length
+    print(rows.join('\r\n'))
+  }
+  const box = require(fixture)({
+    changed: () => {
+      erase()
+      draw()
+    },
+    sent: (line) => send(line)
+  })
+  process.stdout.write = (text) => {
+    if (text.startsWith('\x1b')) return print(text)
+    erase()
+    print(text.replace(/(?:\r\n)?(?:> )?$/, '\r\n'))
+    draw()
+    return true
+  }
+  return box
+}
+const messageBoxFile = path.join(home, 'fake-claude-message-box')
+const messageBox = fs.existsSync(messageBoxFile)
+  ? messageBoxDrawnUnderTheOutput(fs.readFileSync(messageBoxFile, 'utf8').trim())
+  : undefined
+
 // CC§12
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
 // PLATFORM§35
@@ -1082,7 +1115,7 @@ function interruptTheTurn(rejectedToolUseId) {
 // CC§13 CC§14
 function keysOnTheDialog(
   answerOnceDone,
-  { shownState = 'state=blocked:kind=permission', escEndsTheTurn = false } = {}
+  { shownState = 'state=blocked:kind=permission', escEndsTheTurn = false, rows = [] } = {}
 ) {
   return new Promise((resolve) => {
     reportState(shownState)
@@ -1092,9 +1125,11 @@ function keysOnTheDialog(
       const answer = escEndsTheTurn && key === ESC_ALONE ? INTERRUPTED : answerOnceDone(key)
       if (answer === undefined) return
       dialogKey = null
+      messageBox?.closeDialog()
       reportState(answer === INTERRUPTED ? 'state=idle' : 'state=working')
       resolve(answer)
     }
+    messageBox?.openDialog({ rows, takeKeys: (keys) => dialogKey(keys) })
   })
 }
 const keyOnTheDialog = () => keysOnTheDialog((key) => key)
@@ -1225,6 +1260,7 @@ const send = (line) =>
   linesSentBeforeTheStart ? linesSentBeforeTheStart.push(line) : handleLine(line)
 // CC§12 CC§18
 function takeKeys(chunk) {
+  if (messageBox) return messageBox.press(chunk)
   let rest = unread + chunk
   unread = ''
   while (rest) {
@@ -2254,7 +2290,13 @@ function handleLine(line, peerMessage) {
     ])
     process.stdout.write(`[fake-claude] asking: ${name}\r\n`)
     const key = keysOnTheDialog(dialogKeys, {
-      escEndsTheTurn: name === 'Bash' || name === 'AskUserQuestion'
+      escEndsTheTurn: name === 'Bash' || name === 'AskUserQuestion',
+      rows: [
+        input.questions?.[0].question ?? input.command ?? input.plan,
+        ...(input.questions?.[0].options.map((o) => o.label) ?? ['Yes', 'No']).map(
+          (label, i) => `${i + 1}. ${label}`
+        )
+      ]
     })
     const thisDialog = dialogKey
     const first = await Promise.race([
@@ -2272,6 +2314,7 @@ function handleLine(line, peerMessage) {
     const hookAnswered = decision.behavior === 'allow' || decision.behavior === 'deny'
     if (hookAnswered && dialogKey === thisDialog) {
       dialogKey = null
+      messageBox?.closeDialog()
       reportState('state=working')
     }
     let picked

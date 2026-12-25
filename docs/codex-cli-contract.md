@@ -684,8 +684,8 @@ that was run here. It treats every version up to that minor line as verified (`v
 `src/main/cliRuntime.ts`) and warns on anything newer. A recheck on a newer Codex moves the
 tested version, not the minimum, unless it finds the new build breaking a Koloft tab: then
 the tested version stays until Koloft handles it (0.171.0, below, until its file pane was
-turned off). A patch release moves it only when it fixes something Koloft needs: each move
-makes every Koloft download Codex again. The
+turned off). Between Koloft releases a signed list moves it (ADR-0067): each version that
+passes its check is listed, a patch release too. The
 owner raised the
 minimum from 0.153.4 to 0.161.0 on 2026-10-08 without redoing the live checks on 0.161;
 since then, on 0.162.0–0.162.1 (2026-10-09 to 2026-10-11, each entry dated where it
@@ -2671,6 +2671,54 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     saying `user`): a thread made as `auto_review` resumed as `auto_review`; one that
     `thread/settings/update` had changed resumed with the new reviewer, `user` or
     `auto_review`, with or without a turn after the change.
+- **`-c projects={"<folder>"={trust_level="untrusted"}}` holds a project's `.codex` back for one
+  start.** 2026-12-24, all 28 released versions from 0.161.0 to 0.180.0, the native binary of
+  each darwin-arm64 npm package on this Mac, `app-server`, throwaway homes, a stand-in model;
+  one run per cell, the same on all 28 unless said:
+  - Against a home that says `trusted`: the project's rules files, MCP servers, writable
+    folders, `approval_policy`, `sandbox_mode`, model and `AGENTS.md` were all off; its skills
+    stayed. No file of the home was written. The next start without the value had them all.
+  - The folder must be named by its real path, and each folder above it too: one trusted folder
+    above brings the ones below back. The dotted key (`-c projects."<folder>".trust_level=`)
+    does the same on the command line. In the `config` of one `thread/start`, `thread/resume` or
+    `thread/fork` only the nested object does; the dotted key there changes nothing.
+  - A home folder that is trusted, also one that is a git repository itself, brings a held project
+    below it back on neither 0.161.0 nor 0.180.0 (same day, one run each). Nor does a trusted
+    main repository bring back a held git worktree that lives elsewhere.
+  - A held project shows in `config/read` with its settings and a `disabledReason`. One the
+    person marked untrusted in their own file says "is marked as untrusted"; one never answered
+    for says something else.
+  - In a folder held this way, a thread that names no limits gets `untrusted` as its approval
+    policy, as any folder set to untrusted does: every command that is not known to be safe asks.
+  - `mcp_servers` in a request come merged with the project's. A `-c mcp_servers.<name>.<key>`
+    for a server only the project starts fails a held `thread/start` (no `command`); naming that
+    server with a `command` and `enabled = false` in the request lets it start.
+  - A held `thread/resume` keeps the model and the `AGENTS.md` text already in the conversation,
+    and its writable folders, unless the request names `runtimeWorkspaceRoots`. It keeps
+    `never` and `danger-full-access`, too: `thread/settings/update` takes them back. 0.161.0,
+    0.162.0 and 0.162.1 answer such a resume with `workspaceWrite` in place of
+    `dangerFullAccess`.
+  - A `config.toml` of the project that cannot be parsed fails `config/read` and an ordinary
+    `thread/start`; a held one starts.
+  - The app-server's `fs/readDirectory` and `fs/readFile` read the project's rules files on every
+    version, with "os error 2" in the message for a folder that is not there.
+- **What the real screen names when it opens a conversation in such a tab.** The same day, a real
+  Koloft tab, throwaway home, the same stand-in. 0.180.0 names the approval policy and sandbox in
+  its first `thread/start` only when they are given on its command line, nothing on `/new`, and
+  the model and `runtimeWorkspaceRoots` in `thread/fork`. 0.161.0 names model, approval policy
+  and sandbox each time, as its own config says: after a pull its `/new` named the project's
+  model, `never` and `danger-full-access`. 0.180.0 opens a second conversation of its own for
+  the title (`:read-only`, `never`).
+- **The same over SSH.** The same day, the Docker lab, a 0.180.0 screen on this Mac and an
+  app-server 0.161.0, 0.178.0 or 0.180.0 on the Linux machine: the value held on each, before
+  and after a yes and a no, with `/new`, `/fork` and a restart.
+
+- **A role file cannot bring a program.** 2026-12-24, 0.161.0 and 0.180.0 with
+  `features.multi_agent_v2=true`, the stand-in model calling `spawn_agent`: a trusted project's
+  `.codex/agents/helper.toml` with an `mcp_servers` entry, `approval_policy = "never"` and
+  `sandbox_mode = "danger-full-access"` gave the child its instructions, and the MCP program never
+  started. The source of both (`core/src/agent/role.rs`) takes only the instructions, the model and
+  its settings from the file, and features and skills it turns off.
 
 ## 12. Files a turn touched, and a command that opens a file
 
@@ -5339,6 +5387,13 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   `Question 1/1`). That an answer typed by Koloft never lands in that hidden window is
   **inferred, not checked**: Koloft types a digit only when the owner pressed no key since
   the question came, and an answer from Discord or the butler comes later than 0.9 s.
+- **An unsent draft holds back neither an approval nor a question.** 2026-12-24, codex-cli
+  0.180.0 (the npm `darwin-arm64` build), Koloft's launch shape in a python pty with `pyte`, a
+  throwaway `HOME` and `CODEX_HOME`, the stand-in Responses server answering after 5.5 s.
+  `my draft` was typed 3.8 s before the box and the key sent 2 s after it, 2 runs per case: `y`
+  ran the command, Esc cancelled it, `2` answered a question `["Green"]`. No key landed in the
+  draft, which stayed in the composer and was not sent. A letter typed at the open box was
+  dropped, with or without a draft.
 - **An MCP server's form does not count down: left alone for 150 s, it stayed until a key
   answered it.**
   2026-12-08, codex-cli 0.169.0 and 0.174.0 (the npm `darwin-arm64` build): five runs, one
@@ -6025,6 +6080,11 @@ folder. Linux: Debian 12 arm64 in Docker.
   `current` links to its release. The person's `~/.local/bin/codex` and `~/.zprofile` stay
   as they are only when `PATH` holds `CODEX_INSTALL_DIR` and no other `codex`; else the
   script edits the shell profile. `CODEX_NON_INTERACTIVE=1` keeps it from asking.
+- **It checks what it downloaded.** With a stand-in `curl` that added one byte to the archive,
+  `install.sh` for 0.180.0 said the checksum did not match, tried GitHub's copy, got the same,
+  exited 1 and left no program (2026-12-24, one run).
+- **OpenAI signs every program and library in the package** (0.180.0, `codesign -dv`): "Developer
+  ID Application: OpenAI OpCo, LLC", team `2DC432GLL2` (2026-12-24).
 - **It never leaves the Mac without a working Codex**: no network, a folder that cannot be
   written, SIGTERM at 0.8 s and SIGKILL at 0.8, 2.5 and 4.5 s each left the old one working,
   and the next install worked.
@@ -6042,6 +6102,14 @@ folder. Linux: Debian 12 arm64 in Docker.
   and one on 0.180.0, both app-servers killed at once: `bin/codex` was missing while npm ran,
   and in 1 of 2 rounds one tab never got its server back. With one install and server start at
   a time (ADR-0066) both came back in 6 of 6 rounds, each on its own version.
+- **`npm install -g` can break a working Codex and still exit 0.** 0.178.0 → 0.180.0 through a
+  stand-in registry (macOS, 2026-12-24, one run each): the platform package (`codex-darwin-arm64`)
+  answering 503, or with one changed byte, gave exit 0 and a `codex` that only throws; the old
+  one was gone. For the changed byte stderr said "seems to be corrupted"; for the 503 it said
+  nothing. The same byte in the small package gave exit 1 with `EINTEGRITY`, and 0.178.0 stayed.
+- **The screen works with an older app-server.** A 0.180.0 screen (`--remote`) on an app-server of
+  0.178.0 and of 0.161.0 did two turns and one shell command, the same as on one of 0.180.0
+  (2026-12-24, one run each, a stand-in Responses server, no account).
 - **`codex app-server daemon`** (0.179.0) runs from its own `packages/app-server-daemon`: an
   exact install beside it, and `codex update`, left the same process running.
 
@@ -7170,6 +7238,30 @@ stdin/stdout shapes were also read from the binary, which embeds a JSON schema p
   A text that said only "this replaces your instructions" made the model drop the task its
   old instructions gave it, to send its result to another session (2 of 4 kept it); a
   text that names the parts it replaces and says that task still holds kept it, 6 of 6.
+- **Told by a line of Koloft's instructions to read an `AGENTS.md` that Codex had not loaded, a
+  real model did not.** 2026-12-24, 0.180.0, `gpt-6.3-astra`, the project held back with
+  `-c projects=` (§11), its `AGENTS.md` asking for one word at the end of every reply. With the
+  line, "say hi" and "what is 2+2": no file read, no word, 0 of 3; without it 0 of 2. With the
+  file's text itself in `developer_instructions`: 2 of 2. A task that works in the project was
+  not tried.
+- **How Codex finds the files.** The same day, 0.161.0 and 0.180.0, a stand-in model, one run per
+  cell, the same on both: from the nearest folder up that holds a `project_root_markers` entry
+  (`.git`; the home's list, never the project's) down to the working folder, one file per folder:
+  `AGENTS.override.md`, else `AGENTS.md`, else a name of `project_doc_fallback_filenames`. No such
+  folder: the working folder alone. The names and `project_doc_max_bytes` also count from a
+  trusted project's own file. The limit is in bytes for all of them together, blank files left
+  out. A link is followed, also out of the project. No deeper folder is read.
+- **`developerInstructions` in a request takes the place of the server's.** The same day, 0.161.0
+  and 0.180.0, a text of 40,000 characters: whole in the first turn of a `thread/start`. In
+  `thread/fork` and `thread/resume` the conversation kept the text it had, and the new one came in
+  with the next compaction, whole. A `UserPromptSubmit` hook's text of 28,000 characters was cut
+  in the middle.
+- **`thread/inject_items` with a user message worded as Codex words `AGENTS.md`** reached the
+  model in Codex's own place. The same day, 0.161.0 and 0.180.0: after `thread/compact/start` it
+  was gone, while `developer_instructions` came back. In a conversation begun with the project's
+  `AGENTS.md` and resumed with the project held back, Codex wrote "The previously provided
+  AGENTS.md instructions no longer apply." after the injected text, at the next turn. Resumed
+  again with the project allowed, it wrote the project's text anew.
 
 Koloft dependents: the repo's own `.codex/config.toml` and
 `scripts/trust-codex-hooks.mjs` (ADR-0053).

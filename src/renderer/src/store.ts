@@ -226,7 +226,7 @@ interface AppState {
 
   activateTab: (id: string) => void
   revealTab: (id: string) => void
-  restartActiveSession: () => void
+  restartActiveSession: (saidIfItMustWait?: string) => void
 
   setSessions: (s: SessionInfo[]) => void
   setLeftovers: (l: Record<string, LeftoverProcess[]>) => void
@@ -1005,7 +1005,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
   revealTab: (id) => set({ revealRow: { tabId: id } }),
 
-  restartActiveSession: () => {
+  restartActiveSession: (saidIfItMustWait) => {
     const { tabs, activeTabId, sessions } = get()
     const tab = tabs.find((t) => t.id === activeTabId)
     if (!tab) return
@@ -1040,18 +1040,34 @@ export const useStore = create<AppState>((set, get) => ({
       restarting.add(res.id)
       setTimeout(() => restarting.delete(res.id), RESTART_COOLDOWN_MS)
     }
+    const noLongerRuns = (): void =>
+      set((s) => ({
+        tabs: s.tabs.map((x) =>
+          x.id === oldId ? { ...x, alive: false, respawning: undefined } : x
+        )
+      }))
     const relaunch = (launch: CreateTabOptions): void => {
       restarting.add(oldId)
+      if (!tab.ended) {
+        restartedPtys.add(oldId)
+        set((s) => ({
+          tabs: s.tabs.map((x) => (x.id === oldId ? { ...x, respawning: true as const } : x))
+        }))
+      }
       window.api.terminal.kill(oldId, true)
       void window.api.terminal
         .create(launch)
         .then((res) => {
+          if (!res.ok) noLongerRuns()
           if (!res.ok && res.code === 'model') return get().showNotice(res.notice)
           if (!res.ok) return get().showToast(RELAUNCH_REFUSED_NOTICE)
           if (!get().tabs.some((x) => x.id === oldId)) return window.api.terminal.kill(res.id)
           swapTo(res, { sessionId: undefined })
         })
-        .catch((e) => get().showToast(ipcErrorText(e)))
+        .catch((e) => {
+          noLongerRuns()
+          get().showToast(ipcErrorText(e))
+        })
         .finally(() => restarting.delete(oldId))
     }
     const begin = async (resumeId: string, cwd: string, live: boolean): Promise<void> => {
@@ -1072,6 +1088,8 @@ export const useStore = create<AppState>((set, get) => ({
       if (!hasTranscript || !backend) {
         restarting.delete(oldId)
         if (tab.ended && tab.launch) return relaunch(tab.launch)
+        if (saidIfItMustWait && tab.launch)
+          return tab.launch.firstPrompt ? get().showToast(saidIfItMustWait) : relaunch(tab.launch)
         sayNoConversation(live)
         return
       }
@@ -1098,11 +1116,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (!get().tabs.some((x) => x.id === oldId)) return
         lastSessionId.set(oldId, resumeId)
         if (why) get().showToast(why)
-        set((s) => ({
-          tabs: s.tabs.map((x) =>
-            x.id === oldId ? { ...x, alive: false, respawning: undefined } : x
-          )
-        }))
+        noLongerRuns()
       }
       const firstPrompt = tab.ended?.unexpected === true ? CARRY_ON : undefined
       void window.api.sessions
@@ -1131,7 +1145,7 @@ export const useStore = create<AppState>((set, get) => ({
         .finally(() => restarting.delete(oldId))
     }
     if (sessionId) return void begin(sessionId, sess?.treeRoot ?? tab.cwd, liveAgent)
-    if (tab.ended && tab.launch) return relaunch(tab.launch)
+    if ((tab.ended || saidIfItMustWait) && tab.launch) return relaunch(tab.launch)
     restarting.add(oldId)
     void window.api.sessions
       .list()

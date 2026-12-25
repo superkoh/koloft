@@ -8,6 +8,7 @@ import { shq } from '../../../src/shared/shellQuote'
 import { addKeychainEntry, seedSettings, type E2EEnv } from './env'
 import { portFreeOnTheMac } from './fixtureServer'
 import { writeExec } from './remote'
+import { recordingGh } from './writeAsks'
 
 const FIXTURES = path.join(__dirname, '..', 'fixtures')
 const IMAGE_SOURCES = ['sshd.Dockerfile', 'sshd-entrypoint.sh', 'fake-claude.js']
@@ -489,6 +490,14 @@ export function installOnTarget(lab: SshLab, file: string, at: string): void {
   dk(labExec(lab.target, ['chmod', '755', at]))
 }
 
+const GH_THE_LAB_MACHINE_HAS = '/usr/local/bin/gh'
+
+export function installRecordingGhOnTarget(env: E2EEnv, lab: SshLab): void {
+  const script = path.join(env.home, 'gh-for-the-machine')
+  writeExec(script, recordingGh('/tmp').script)
+  installOnTarget(lab, script, GH_THE_LAB_MACHINE_HAS)
+}
+
 export function installFakeCodexOnTarget(lab: SshLab): void {
   const dir = '/usr/local/lib/fake-codex'
   dk(labExec(lab.target, ['mkdir', '-p', `${dir}/node_modules`]))
@@ -531,6 +540,20 @@ export function startFakeResponsesOnTarget(
     labExec(
       lab.target,
       ['node', at, String(FAKE_RESPONSES_PORT), command, log, ...thenCommands],
+      ['-d', '-u', 'kuser']
+    )
+  )
+}
+
+export const FAKE_MESSAGES_PORT = 8092
+
+export function startFakeMessagesOnTarget(lab: SshLab, log: string, commands: string[]): void {
+  const at = '/usr/local/lib/fake-messages-running-commands.js'
+  dk(['cp', path.join(FIXTURES, 'fake-messages-running-commands.js'), `${lab.target}:${at}`])
+  dk(
+    labExec(
+      lab.target,
+      ['node', at, String(FAKE_MESSAGES_PORT), log, ...commands],
       ['-d', '-u', 'kuser']
     )
   )
@@ -638,7 +661,7 @@ function claudeTokenFromKeychain(): string {
   }
 }
 
-const LINUX_CLAUDE = process.env.KOLOFT_SMOKE_CLAUDE_LINUX ?? ''
+export const LINUX_CLAUDE = process.env.KOLOFT_SMOKE_CLAUDE_LINUX ?? ''
 const CLAUDE_TOKEN = process.env.KOLOFT_SMOKE_OAUTH_TOKEN || claudeTokenFromKeychain()
 export const HAVE_LINUX_CLAUDE_BINARY = fs.existsSync(LINUX_CLAUDE)
 export const NEEDS_LINUX_CLAUDE_BINARY =
@@ -689,7 +712,6 @@ export function useRealClaudeOnTheMachine(
   fs.writeFileSync(env.keychainFile, JSON.stringify(keychain))
 }
 
-const FAKE_MESSAGES_PORT = 8092
 const PLAYWRIGHT_MCP = '@playwright/mcp@0.0.88'
 export const PLAYWRIGHT_MCP_THE_OWNER_ADDED = {
   playwright: { command: 'playwright-mcp', args: [] as string[] }

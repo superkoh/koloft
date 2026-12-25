@@ -17,9 +17,10 @@ vi.mock('electron', async () => {
 const codex = vi.hoisted(() => ({
   transports: [] as { sessionEnv?: Record<string, string>; configOverrides?: string[] }[]
 }))
-vi.mock('../../src/agents/codex/main/codexRuntime', async () => {
+vi.mock('../../src/agents/codex/main/codexRuntime', async (importOriginal) => {
   const { cliThatNeedsNoUpdate } = await import('./helpers/cliRuntimeStandIn')
   return {
+    ...(await importOriginal<object>()),
     codexOwnCopy: () =>
       cliThatNeedsNoUpdate(async () => ({
         binary: '/fixture/codex',
@@ -96,6 +97,8 @@ import { SessionRuntime } from '../../src/core/agent/sessionRuntime'
 import type { TreeIo } from '../../src/main/sessionWorktrees'
 import { worktreesOfOneAgent } from './helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './helpers/storedSessionsUnwired'
+import { THE_OWNER_AGREED_TO_EVERY_PROJECT } from './helpers/projectSettingsAnswers'
+import { NO_VERSION_LIST } from './helpers/noVersionList'
 
 const execFileAsync = promisify(execFile)
 const TAB = 'pty-t1'
@@ -300,10 +303,12 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
     screenLines: async () => undefined,
+    ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
     builtInStatusLine: () => true,
     browserEndpoint: () => '',
     openShimRoot: path.join(home, 'codex-open'),
     userData: path.join(home, 'userData'),
+    testedVersions: NO_VERSION_LIST,
     playwrightBin: path.join(home, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',

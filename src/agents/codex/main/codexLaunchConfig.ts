@@ -62,7 +62,7 @@ export const FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF = {
   omit_skill_descriptions: false
 }
 
-const stringList = (raw: unknown): string[] =>
+export const stringList = (raw: unknown): string[] =>
   (Array.isArray(raw) ? raw : []).filter((v): v is string => typeof v === 'string')
 
 const mergedList = (own: unknown, ours: string[]): string =>
@@ -179,7 +179,7 @@ export const hookOverrides = (hooks: KoloftHook[]): string[] =>
         .join(',')}]`
   )
 
-const STRICTEST_FIRST: {
+export const STRICTEST_FIRST: {
   approval_policy: Permissions['approval'][]
   sandbox_mode: Permissions['sandbox'][]
   approvals_reviewer: string[]
@@ -214,27 +214,35 @@ const SANDBOX_OF_A_BUILT_IN_PROFILE: Record<string, Permissions['sandbox']> = {
 }
 
 // CODEX§11
-function withItsProfileAsTheSandbox(raw: unknown): Record<string, unknown> {
+export function withItsProfileAsTheSandbox(raw: unknown): Record<string, unknown> {
   const config = record(raw)
   const profile = nonEmptyString(config.default_permissions)
   if (!profile) return config
   return { ...config, sandbox_mode: SANDBOX_OF_A_BUILT_IN_PROFILE[profile] ?? profile }
 }
 
+export function machineUsersOwnCodexFolder(
+  configLayers: Record<string, unknown>[]
+): string | undefined {
+  const koloftsFile = configLayers
+    .map(({ name }) => record(name))
+    .find((n) => n.type === 'user')?.file
+  return koloftsFile
+    ? path.resolve(String(koloftsFile), FROM_KOLOFTS_CONFIG_FILE_TO_THE_MACHINE_USERS_CODEX_FOLDER)
+    : undefined
+}
+
 // CODEX§11
 export function projectSettings(configLayers: unknown, trustedJustNow: string[]): ProjectSettings {
-  const farthestFirst = (Array.isArray(configLayers) ? configLayers : [])
-    .map(record)
+  const layers = (Array.isArray(configLayers) ? configLayers : []).map(record)
+  const farthestFirst = layers
     .map(({ name, config, disabledReason }) => ({
       ...record(name),
       config: withItsProfileAsTheSandbox(config),
       disabledReason
     }))
     .reverse() as Record<string, unknown>[]
-  const koloftsFile = farthestFirst.find(({ type }) => type === 'user')?.file
-  const machineUsersOwn =
-    koloftsFile &&
-    path.resolve(String(koloftsFile), FROM_KOLOFTS_CONFIG_FILE_TO_THE_MACHINE_USERS_CODEX_FOLDER)
+  const machineUsersOwn = machineUsersOwnCodexFolder(layers)
   const outsideProjects = {}
   const trusted = {}
   const trustedOrNot = Array.isArray(configLayers)
@@ -269,11 +277,12 @@ export function permissionsWithNonePicked(
   project: ProjectSettings,
   trustedThere: boolean
 ): Partial<Permissions> {
+  const profile = nonEmptyString(account.default_permissions)
   const accountSandbox =
     account.sandbox_mode ??
-    (account.default_permissions && project.trustedOrNot.sandbox_mode
-      ? 'workspace-write'
-      : undefined)
+    (profile &&
+      (SANDBOX_OF_A_BUILT_IN_PROFILE[profile] ??
+        (project.trustedOrNot.sandbox_mode ? 'workspace-write' : undefined)))
   const sandbox =
     settled('sandbox_mode', accountSandbox, project) ??
     (trustedThere ? 'workspace-write' : undefined)
@@ -283,6 +292,39 @@ export function permissionsWithNonePicked(
   return {
     approval: STRICTEST_FIRST.approval_policy.find((v) => v === approval),
     sandbox: STRICTEST_FIRST.sandbox_mode.find((v) => v === sandbox)
+  }
+}
+
+// ADR-0065 ADR-0069 CODEX§11
+export function limitsWithoutTheProject(
+  account: Record<string, unknown>,
+  project: ProjectSettings,
+  { trusted, codexReadsTheAccount }: { trusted: boolean; codexReadsTheAccount: boolean }
+): Partial<Permissions> {
+  const { approval_policy, sandbox_mode, default_permissions: profile } = account
+  const { trustedOrNot } = project
+  const { approval, sandbox } = permissionsWithNonePicked(
+    trusted
+      ? {
+          ...account,
+          approval_policy: approval_policy ?? (trustedOrNot.approval_policy && 'on-request'),
+          sandbox_mode:
+            sandbox_mode ?? (!profile && trustedOrNot.sandbox_mode ? 'workspace-write' : undefined)
+        }
+      : account,
+    { ...project, trusted: {}, ...(!trusted && { trustedOrNot: {} }) },
+    trusted
+  )
+  const noFlagSays = (key: 'approval_policy' | 'sandbox_mode'): boolean =>
+    account[key] != null && !(STRICTEST_FIRST[key] as unknown[]).includes(account[key])
+  const approvalIsLeftToCodex =
+    (codexReadsTheAccount && noFlagSays('approval_policy')) || (!trusted && approval_policy == null)
+  const sandboxIsLeftToCodex =
+    codexReadsTheAccount &&
+    (noFlagSays('sandbox_mode') || (!!profile && trustedOrNot.sandbox_mode == null))
+  return {
+    ...(!approvalIsLeftToCodex && { approval }),
+    ...(!sandboxIsLeftToCodex && { sandbox })
   }
 }
 

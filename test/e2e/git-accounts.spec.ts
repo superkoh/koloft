@@ -573,7 +573,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     }
   })
 
-  test('GA-10: a GitHub Enterprise server with a port takes a pasted token; in a repository picked for it, git sends that token and gh gets it as the Enterprise token for that server', async ({
+  test('GA-10: a GitHub Enterprise server with a port takes a pasted token; in a repository picked for it, git sends that token, and gh and koloft gh get it as the Enterprise token for that server, koloft gh with nothing in the github.com token that would let gh use this Mac’s own sign-in; a koloft gh command that names github.com is refused', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -623,6 +623,19 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
       expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toContain(
         `GH_TOKEN= GH_ENTERPRISE_TOKEN=${GHES_ERIN_TOKEN} GH_HOST=${host}`
       )
+
+      expect(await run('koloft gh pr list --state merged')).toContain('KOLOFT-UNTRUSTED-END-')
+      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toMatch(
+        new RegExp(
+          `^GH_TOKEN=(?!${GHES_ERIN_TOKEN})\\S+ GH_ENTERPRISE_TOKEN=${GHES_ERIN_TOKEN} GH_HOST=${host} args=pr list --state merged$`,
+          'm'
+        )
+      )
+
+      expect(await run('koloft gh api --hostname github.com user')).toContain(
+        'the command names github.com'
+      )
+      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).not.toContain('args=api --hostname')
     } finally {
       await quitAndClose(app)
       await ghes.close()

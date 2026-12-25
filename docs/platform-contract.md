@@ -1416,6 +1416,28 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   relay stopped and started again at the same port and path, playwright MCP 0.0.88 connected
   again by itself at its next call; `playwright-cli` 0.1.25 said the browser is not open,
   "please run open first", and worked after one more `open`. Measured 2026-12-21.
+- **When its server goes away, `playwright-cli`'s daemon ends at once and leaves no trace
+  that a page was open**: 50 ms after the connection was cut its `<session>.session` file
+  was gone, as after `close`; only `<session>.err` stays, after both. To go on, what the
+  command does to the pages differs:
+  - `open` with no address is `goto about:blank` on the first page it is shown, so it
+    takes the agent off its page. `attach --cdp=<address>` opens, reloads and navigates
+    nothing (a value set in the page was still there); it takes a snapshot of the first
+    page, which is then the current one, whichever was current before.
+  - So after `attach` the refs `e2`, `e3`, … are counted anew, and a ref from before can
+    name another element.
+  - With no page shown, `attach` makes one, and prints `- Page URL: about:blank`.
+  - The output of `tab-new`, `tab-select`, `tab-close` and `tab-list` lists the pages, one
+    `- <index>: [<title>](<address>)` a line with `(current) ` before the current one's
+    title; `tab-new` with an address prints that list twice. `open` and `attach` list the
+    pages only when there is more than one.
+  - With nothing behind the address, `attach` and `open` end with an error in the time the
+    tool takes to start (0.7 s in a VM), and no browser of its own is started. A refusal's
+    WebSocket close reason is in the error's text.
+
+  (Measured 2026-12-24, @playwright/cli 0.1.25 on Node 24, macOS: a headless Chrome behind
+  a small TCP forwarder that was cut and opened again, and Koloft killed and opened again
+  in a VM, and on Linux in the Docker SSH lab.)
 - **Playwright never lets a page's paused service worker go; it only detaches from it.**
   On each page session it sends `Target.setAutoAttach` with `waitForDebuggerOnStart:
   true`; for a `service_worker` announced there it sends `Target.detachFromTarget` and
@@ -2585,6 +2607,27 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `gh issue -R acme/app new --help` prints the create help. Their title and body come from
   `-t`/`--title`, `-b`/`--body` and `-F`/`--body-file` (`-` is standard input).
   (2026-11-09, gh 2.89.0, by hand.)
+- **`-R`/`--repo` may even come before the first word**: `gh -R o/r issue delete 1 --help`,
+  `gh --repo=o/r secret set X --help` and `gh --repo o/r repo deploy-key delete 1 --help`
+  each print that command's help, though `gh` itself lists no such flag. `gh secret remove`
+  and `gh variable remove` are other names for `delete` (ALIASES in their `--help`); the
+  other `delete` commands list none. In `gh repo edit`, `-h` is `--homepage`, not help.
+  (2026-12-23, gh 2.102.0, by hand, no request sent.)
+- **Which repository gh acts on in a folder** (read in cli/cli v2.104.0
+  `pkg/cmd/root/root.go`, `pkg/cmd/factory/default.go`, `context/context.go`,
+  `context/remote.go` and `pkg/cmdutil/repo_override.go`, 2026-12-23, not run): remotes are
+  tried in the order `upstream`, `github`, `origin`, then the rest. The commands that have
+  `-R` take `-R`, then `GH_REPO`. After those, all but `secret` and `variable` take the
+  remote whose `remote.<name>.gh-resolved` is set (`base` means that remote, `owner/name`
+  means that repository, both written by `gh repo set-default`), then, with no terminal,
+  the first remote. `gh repo delete` and `gh repo edit` do the same with no repository
+  named, but read neither `-R` nor `GH_REPO`. `gh variable` takes the first remote and never
+  reads `gh-resolved`; `gh secret set` and `delete` do so too with one remote, and with more
+  than one refuse, or ask at a terminal. So in a fork's clone a plain `gh variable set`
+  changes the parent, not `origin`. `{owner}`, `{repo}`, `:owner` and `:repo` in a `gh api`
+  endpoint are filled in as for the commands that read `gh-resolved`.
+- **`gh api` sends POST once it has a field or `--input` and no `--method`**, else GET
+  (`pkg/cmd/api/api.go`, v2.104.0, read 2026-12-23).
 - **A commit status** (`gh api -X POST repos/o/r/statuses/<sha> -f state=… -f context=…
   -f description=…`) is written by any login with push access and read back with its
   context, state, description and time. A later write with the same context on the same
@@ -3997,6 +4040,13 @@ playwright-cli runs on the Node Koloft ships (ADR-0059), where neither trap appl
   `GH_ENTERPRISE_TOKEN=x`, `gh api user` sent `GET /api/v3/user` with `Authorization:
   token x`; with only `GH_TOKEN` set it sent no `Authorization` at all and did not fail
   (a real server would answer 401).
+- **A server the set variable is not for falls back to the machine's own sign-in.** With
+  `hosts.yml` signed in to github.com, a server and `acme.ghe.com`: `GH_ENTERPRISE_TOKEN` and
+  `GH_HOST=<server>` alone, `gh auth token -h github.com` and `-h acme.ghe.com` printed the
+  tokens of `hosts.yml`; `GH_TOKEN` and `GH_HOST=github.com` alone, `-h <server>` did too.
+  With the other variable set to any made-up word, gh printed that word, never the token of
+  `hosts.yml`. (2026-12-24, gh 2.104.0 on macOS, made-up tokens in a scratch `HOME` and
+  `GH_CONFIG_DIR`, no request sent.)
 - **`gh auth login --web --hostname <server>`** with stdin not a terminal asks
   `POST https://<server>/login/device/code`. When the server answers, stderr is the same
   two lines as on github.com (§47) with `https://<server>/login/device`, and the finished
@@ -5812,3 +5862,16 @@ signals `-pgid` only while the check says the group is there.
   wget; the first run, which also opened the connection through a jump host, took 583 ms.
 - Measured 2026-12-22 in the Docker ssh lab (Debian 12 with curl, then with wget in its
   place; Alpine 3.13) against a fake GitHub API on the Mac, five runs each.
+
+## §104 `codesign` tells whether a program is still as one maker signed it
+
+How established: 2026-12-24, macOS 27.2 arm64, `/usr/bin/codesign --verify --strict -R '=anchor
+apple generic and certificate leaf[subject.OU] = "<team>"' <program>`, once each, on the 303 MB
+program of Codex 0.180.0.
+
+- **Exit 0 only for the maker's own, unchanged program.** Another team in the requirement and
+  the same program signed again ad hoc exit 3; one changed byte, and a file with no signature,
+  exit 1.
+- **It took 0.14 s** with the program already read once, and follows a symbolic link to it.
+- `codesign` is part of macOS itself (`otool -L` shows system frameworks only), not a stand-in
+  that asks for the Xcode command line tools.

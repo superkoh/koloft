@@ -19,35 +19,17 @@ import {
   missingSecretMessage,
   resolveConnectorAccount,
   wrapUntrustedOutput,
+  type ConfirmExternalWrite,
   type ConnectorAccountMeta,
   type ConnectorDefinition,
   type ConnectorRunContext,
-  type ConnectorRunResult,
-  type WriteConfirmationPreview
+  type ConnectorRunResult
 } from '@core/connector'
 import { pluginStateOf } from '@core/switches'
 import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import type { ConnectorAccountStore } from './connectorAccountStore'
 import type { ConnectorRegistry } from './connectorRegistry'
 import type { ConnectorSecretStore } from './connectorSecretStore'
-
-export type ExternalWriteDecision = 'approved' | 'declined' | 'timed-out' | 'stopped-waiting'
-
-export type ExternalWriteOutcome =
-  | { decision: 'approved'; result: ConnectorRunResult }
-  | { decision: Exclude<ExternalWriteDecision, 'approved'> }
-
-export interface ExternalWriteRequest {
-  connector: ConnectorDefinition
-  account: ConnectorAccountMeta
-  preview: WriteConfirmationPreview
-  caller: AgentCaller
-}
-
-export type ConfirmExternalWrite = (
-  request: ExternalWriteRequest,
-  execute: () => Promise<ConnectorRunResult>
-) => Promise<ExternalWriteOutcome>
 
 export interface ConnectorCommandRouterDeps {
   registry: ConnectorRegistry

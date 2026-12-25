@@ -1,3 +1,4 @@
+import type { ProjectSettingsAnswers } from '@core/projectSettings'
 import type { SessionRoute } from './sessionRoute'
 import { turnErrorLine } from './turns'
 import type { TokenCounts } from './pricing'
@@ -401,6 +402,7 @@ export interface AppSettings {
   gitSuggestionsDismissed: string[]
   gitMachines: Record<string, GitMachine>
   sessionDefaults: Record<string, SessionDefaults>
+  projectSettingsAnswers: ProjectSettingsAnswers
   koloftPicks: Partial<Record<BackendId, OwnPick>>
   everyWorkspaceInstructions: InstructionsVersion[]
 }
@@ -512,6 +514,7 @@ export const APP_DEFAULT_SETTINGS: AppSettings = {
   gitSuggestionsDismissed: [],
   gitMachines: {},
   sessionDefaults: {},
+  projectSettingsAnswers: {},
   koloftPicks: {},
   everyWorkspaceInstructions: []
 }
@@ -1149,7 +1152,7 @@ export interface BrowserStripTarget {
 
 export interface BrowserCdpOp {
   opId: string
-  kind: 'mount' | 'create' | 'close' | 'stage'
+  kind: 'mount' | 'create' | 'close' | 'stage' | 'report'
   sessionId: string
   targetId?: string
   url?: string
@@ -1741,6 +1744,7 @@ export interface WorkspaceRows {
     plugins?: Readonly<Record<string, unknown>>
     gitAccount?: WorkspaceGitAccount
     gitPickable?: boolean
+    answeredAboutItsSettings?: boolean
     remote?: { host: string; path: string; connected: boolean; problem?: string }
     claim?: WorkspaceClaim
   }
