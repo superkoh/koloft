@@ -32,7 +32,7 @@ import {
   realFilesHere,
   type RealFilesOnMachine
 } from '../../../main/realFiles'
-import { ClaudeTouchedFiles, toolFilePath } from './claudeTouchedFiles'
+import { ClaudeTouchedFiles, toolFilePath, withoutMcpServer } from './claudeTouchedFiles'
 import { claudeToolDid } from './claudeToolDid'
 import { noteQuestions } from './claudeQuestions'
 import { PLACEHOLDER_SESSION_TITLE, TitleSources } from './titleSources'
@@ -230,6 +230,9 @@ const TASK_LABEL_FIELD: Record<string, string> = {
   Agent: 'description'
 }
 const UNACKED_TOOL_CAP = 64
+
+const isAnMcpCallOfTheMainThread = (call: { name: string; main: boolean }): boolean =>
+  call.main && withoutMcpServer(call.name) !== call.name
 
 // CC§2
 const NEVER_RAN = ["The user doesn't want to proceed with this tool use", '[Tool call skipped:']
@@ -639,6 +642,7 @@ interface Tracked {
   info: SessionInfo
   compacting?: boolean
   idleCompaction?: boolean
+  waitsForASignIn?: boolean
   launchCwd: string
   readOffset: number
   tailBuf: Buffer[]
@@ -881,6 +885,7 @@ export class SessionTracker extends EventEmitter<{
     if (t && turnOf(event)) {
       t.compacting = false
       t.idleCompaction = false
+      if (event.type !== 'notify') t.waitsForASignIn = false
     }
     if (event.type === 'prompt' && t) {
       if (!t.promptSinceLastStop) t.openWhenTheNextPromptCame = t.turns.open()
@@ -946,8 +951,17 @@ export class SessionTracker extends EventEmitter<{
     return true
   }
 
+  // CC§8
+  asksToSignIn(tabId: string): void {
+    const t = this.tracked.get(tabId)
+    if (!t) return
+    t.waitsForASignIn = true
+    this.recordHookTurn(tabId, 'approval')
+  }
+
   // CC§14
   dialogAnswered(tabId: string): void {
+    if (this.tracked.get(tabId)?.waitsForASignIn) return
     if (this.runtime.turn(tabId) !== 'working') this.recordHookTurn(tabId, 'working')
   }
 
@@ -1814,6 +1828,7 @@ export class SessionTracker extends EventEmitter<{
     t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = false
     t.lastTurnError = undefined
     if (!keepBindMs) {
+      t.waitsForASignIn = false
       t.aStopIsComingForTheTurnOpenAtTheCatchUp = false
       t.bindMs = Date.now()
       t.promptedSinceBind = false
@@ -2104,6 +2119,7 @@ export class SessionTracker extends EventEmitter<{
     }
     const linesOfATurnItsStopEnded =
       aStopHadComeBeforeTheseLines && (!t.turns.open() || this.aStopCameBeforeItsLines(t))
+    if (sawInterrupt) t.waitsForASignIn = false
     if (sawInterrupt) await this.interruptTurn(t)
     else if (caughtUpBeforeTheseLines && !linesOfATurnItsStopEnded)
       this.resumeWorkingIfStale(
@@ -2204,7 +2220,7 @@ export class SessionTracker extends EventEmitter<{
   // PLATFORM§28
   private resumeWorkingIfStale(t: Tracked, sawUserPrompt: boolean, sawAssistant: boolean): void {
     const s = t.info.status
-    if (!s || s === 'working') return
+    if (!s || s === 'working' || t.waitsForASignIn) return
     if (sawUserPrompt) {
       this.applyStatus(t, 'working')
       return
@@ -2257,6 +2273,15 @@ export class SessionTracker extends EventEmitter<{
       if (!open) continue
       t.openTools.delete(b.tool_use_id)
       const { main, ...call } = open
+      if (
+        t.waitsForASignIn &&
+        isAnMcpCallOfTheMainThread(open) &&
+        ![...t.openTools.values()].some(isAnMcpCallOfTheMainThread) &&
+        obj.toolCallEnded !== 'stopped_during_run'
+      ) {
+        t.waitsForASignIn = false
+        this.applyStatus(t, 'working')
+      }
       const did =
         main && !neverRan(call.name, b, obj) ? claudeToolDid(call.name, call.input) : undefined
       t.info.lastAction = did ?? t.info.lastAction

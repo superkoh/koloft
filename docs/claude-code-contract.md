@@ -3739,9 +3739,8 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   "Interrupted" and no `Stop` in the next 15 s. After `Sign in with browser`, 2.1.351
   called `BROWSER` with the sign-in address, showed "Opening your browser to sign in to
   MCP server …", said `working` on 7501 and fired no hook for the 76 s watched (one run,
-  its callback answered wrongly), so Koloft shows such a session working while it waits
-  on the person. A 403 with a static `Authorization` header failed at once on both builds
-  with no box. The "needs additional permissions … Re-authenticate now?" box for a
+  its callback answered wrongly). A 403 with a static `Authorization` header failed at once
+  on both builds with no box. The "needs additional permissions … Re-authenticate now?" box for a
   signed-in server was not reached. A `PermissionRequest` hook answering it the way
   Koloft's `ask` hook does (`allow`, the `tool_input` with `answers`, `hookAnswer` in
   `claudeAsks.ts`) closed it with no key on 2.1.351, one run each: `Not now` gave
@@ -3757,9 +3756,23 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   re-authenticate)", then `Stop`, 7501 `done`. With `--permission-mode default` and an allow
   rule for the server, three runs each: the box, its `PermissionRequest` and
   `permission_prompt` as above. `Not now` (one run): `PostToolUseFailure`, `Stop`. `Sign in
-  with browser` left undone (one run): no hook for the 71 s watched, 7501 `working` (issue
-  #3661). The same with the sign-in finished (one run, the callback answered 200): the server
+  with browser` left undone (one run): no hook for the 71 s watched, 7501 `working`. The
+  same with the sign-in finished (one run, the callback answered 200): the server
   got `/token` and a second `tools/call`, then `PostToolUse`, `Stop` and 7501 `done`.
+- **What the transcript of a turn with that sign-in box holds: only the tool's own result
+  says the sign-in is over.** 2026-12-25, CC 2.1.358 linux-arm64 in Docker
+  (`--network none`), a stand-in Messages API and the 401 server, one run per case. The
+  assistant line with the `mcp__…` `tool_use` lands about 0.12 s after the box's
+  `PermissionRequest`, so a new assistant line does not mean the box was answered.
+  - `Not now`: `PostToolUseFailure` and the `tool_result` line (`is_error`) 0.12 s after
+    the key, then `Stop`.
+  - `Sign in with browser`, left undone: 7501 `working`, no hook and no line for the 14 s
+    watched.
+  - The sign-in finished: `PostToolUse` and the `tool_result` line right after the
+    callback, then `Stop`.
+  - Esc at the box, or while the browser sign-in is open: 7501 `idle`, a `tool_result`
+    line with `toolCallEnded: "stopped_during_run"` together with `[Request interrupted by
+    user for tool use]`, no `Stop`.
 
 **How a background task shows up in the transcript.** Checked "against real
 transcripts and the CLI's own result schemas" on claude 2.1.222; the forked-skill

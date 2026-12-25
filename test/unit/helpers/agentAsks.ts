@@ -75,6 +75,7 @@ export function agentsAsking(
     showsDialogsClosing: (t) => side.showsDialogsClosing(t),
     onThisMac: () => true,
     onScreenNoSoonerThan: () => Date.now(),
+    asksToSignIn: () => {},
     screen: (t) => side.screen(t),
     couldNotBringTheDraftBack: (t) => side.couldNotBringTheDraftBack(t)
   })

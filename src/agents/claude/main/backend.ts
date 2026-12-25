@@ -505,6 +505,7 @@ export class ClaudeBackend implements SessionBackend {
         const host = d.tracker.remoteOf(tabId)?.host
         return host ? d.machines.newInTheMirrorSince(host) : Date.now()
       },
+      asksToSignIn: (tabId) => d.tracker.asksToSignIn(tabId),
       screen: (tabId) => d.screenLines(tabId),
       couldNotBringTheDraftBack: (tabId) =>
         d.notice(

@@ -48,7 +48,7 @@ import { lifecycle } from '../../helpers/sessionBackendStub'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '../../../../src/core/agent/leavesTheMachine'
 import { markAttached } from '../../../../src/main/tabIds'
 import { mirrorProjectsRoot } from '../../../../src/agents/claude/main/claudeMirror'
-import { human, said, text } from '../../helpers/sessionTracker'
+import { appendLive, human, said, text } from '../../helpers/sessionTracker'
 import { SessionTracker } from '../../../../src/agents/claude/main/sessionTracker'
 import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
 import { tmuxSessionName } from '../../../../src/main/remote/launch'
@@ -1109,6 +1109,213 @@ describe('ClaudeBackend: a local tab binds once both of its start notes are on d
     await vi.waitFor(() => expect(t.events).toEqual([[tabId, { type: 'bound', key: sessionId }]]), {
       timeout: 5000
     })
+  })
+})
+
+// CC§8 CC§14
+describe('ClaudeBackend: a tool whose MCP server asks the person to sign in in the browser', () => {
+  const THE_SIGN_IN_BOX = {
+    tool_name: 'AskUserQuestion',
+    tool_input: {
+      questions: [
+        {
+          question: 'MCP server "notes" needs you to sign in to use this tool. Sign in now?',
+          options: [{ label: 'Not now' }, { label: 'Sign in with browser' }]
+        }
+      ],
+      metadata: { source: 'mcp_step_up_reauth' }
+    }
+  }
+  const THE_CALL = 'toolu_notes'
+  const A_COMMAND_BESIDE_IT = 'toolu_ls'
+  const its = { timeout: 5000 }
+
+  async function askedWith(ask: object) {
+    const cwd = tempFolderGoneAfterTheTest('koloft-mcp-sign-in-')
+    const transcript = path.join(cwd, `${sessionId}.jsonl`)
+    const runtime = new SessionRuntime()
+    const tracker = new SessionTracker(runtime)
+    onTestFinished(() => tracker.untrack(tabId))
+    const heard: string[] = []
+    const t = backendWithDirs([], {
+      pty: { get: () => ({ alive: true }), pidOf: () => undefined, clearResumeIntent: () => {} },
+      tracker,
+      sessionRebound: () => {},
+      events: (id: string, event: SessionEvent) => {
+        t.backend.observe(id, event)
+        heard.push(event.type)
+      }
+    } as unknown as Partial<ClaudeBackendDeps>)
+    appendLive(transcript, human('look it up in my notes', 0))
+    tracker.track(tabId, cwd)
+    tracker.bindSession(tabId, transcript, sessionId, cwd)
+    await vi.waitFor(() => expect(tracker.infoOf(tabId)?.title).toBeTruthy(), its)
+    t.watch()
+    t.writeLine({ event: 'prompt' })
+    await vi.waitFor(() => expect(runtime.statusOf(tabId)).toBe('working'), its)
+
+    const shown: string[] = []
+    runtime.on('status', ({ next }) => shown.push(next))
+    const toolsDone: string[] = []
+    tracker.on('tool-done', ({ name }) => toolsDone.push(name))
+    const boxAnswered = (): void => {
+      runtime.showDialog(tabId, false)
+      t.backend.dialogAnsweredOnScreen(tabId)
+      tracker.dialogAnswered(tabId)
+    }
+    const claudeSaysItNeedsYou = async (): Promise<void> => {
+      heard.length = 0
+      t.writeLine({
+        event: 'notify',
+        message: 'Claude needs your permission',
+        sessionId: tracker.infoOf(tabId)?.sessionId
+      })
+      await vi.waitFor(() => expect(heard).toContain('notify'), its)
+    }
+    runtime.showDialog(tabId, true)
+    t.writeLine({ event: 'ask', ask })
+    await vi.waitFor(() => expect(t.backend.askNow(tabId)).toBeDefined(), its)
+    appendLive(transcript, {
+      type: 'assistant',
+      isSidechain: false,
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'tool_use', id: THE_CALL, name: 'mcp__notes__search', input: {} },
+          { type: 'tool_use', id: A_COMMAND_BESIDE_IT, name: 'Bash', input: { command: 'ls' } }
+        ],
+        usage: { input_tokens: 1, output_tokens: 1 }
+      }
+    })
+    await vi.waitFor(() => expect(tracker.infoOf(tabId)?.usage).toBeTruthy(), its)
+    return {
+      shown,
+      boxAnswered,
+      claudeSaysItNeedsYou,
+      hookLine: t.writeLine,
+      transcriptGets: (...lines: unknown[]) => appendLive(transcript, ...lines),
+      hasReadTheResultOf: (name: string) =>
+        vi.waitFor(() => expect(toolsDone).toContain(name), its),
+      anotherBoxIsAnswered: async () => {
+        runtime.showDialog(tabId, true)
+        await claudeSaysItNeedsYou()
+        boxAnswered()
+      }
+    }
+  }
+  type Asked = Awaited<ReturnType<typeof askedWith>>
+
+  const resultOf = (id: string, more: object = {}, block: object = {}): object => ({
+    type: 'user',
+    isSidechain: false,
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: id, content: 'text', ...block }]
+    },
+    ...more
+  })
+  const CUT_SHORT_BY_ESC = [
+    resultOf(THE_CALL, { toolCallEnded: 'stopped_during_run' }, { is_error: true }),
+    human('[Request interrupted by user for tool use]', 0)
+  ]
+
+  it.each([
+    {
+      end: 'the sign-in is done and the tool has its result',
+      happens: (c: Asked) => c.transcriptGets(resultOf(THE_CALL)),
+      then: 'working'
+    },
+    {
+      end: 'the tool failed, as after "Not now"',
+      happens: (c: Asked) => c.transcriptGets(resultOf(THE_CALL, {}, { is_error: true })),
+      then: 'working'
+    },
+    {
+      end: 'the person pressed Esc',
+      happens: (c: Asked) => c.transcriptGets(...CUT_SHORT_BY_ESC),
+      then: 'waiting'
+    },
+    {
+      end: 'the person pressed Esc and the two lines that say so are read one after the other',
+      happens: async (c: Asked) => {
+        c.transcriptGets(CUT_SHORT_BY_ESC[0])
+        await c.hasReadTheResultOf('mcp__notes__search')
+        c.transcriptGets(CUT_SHORT_BY_ESC[1])
+      },
+      then: 'waiting'
+    },
+    {
+      end: 'the turn stopped',
+      happens: (c: Asked) => c.hookLine({ event: 'stop' }),
+      then: 'waiting'
+    },
+    {
+      end: 'the person sent a new prompt',
+      happens: (c: Asked) => c.hookLine({ event: 'prompt' }),
+      then: 'working'
+    },
+    {
+      end: 'a /clear put another session in the tab',
+      happens: (c: Asked) =>
+        c.hookLine({
+          event: 'start',
+          source: 'clear',
+          sessionId: '5b1f2c1e-7d1c-4d0b-9a53-0c8a5f1f7a11'
+        }),
+      then: 'waiting'
+    }
+  ])(
+    'waits for you from the box on, with no moment of working once it is answered, until $end: then it is $then, and a box answered after that makes it work again as ever',
+    async ({ happens, then }) => {
+      const c = await askedWith(THE_SIGN_IN_BOX)
+      c.boxAnswered()
+      expect(c.shown).toEqual(['approval'])
+      await happens(c)
+      await vi.waitFor(() => expect(c.shown).toEqual(['approval', then]), its)
+      await c.anotherBoxIsAnswered()
+      expect(c.shown).toEqual(['approval', then, 'approval', 'working'])
+    }
+  )
+
+  it('still waits for you when Claude also says it needs you, as it does while the box stays open for some seconds, and when a command run beside that tool ends during the sign-in', async () => {
+    const c = await askedWith(THE_SIGN_IN_BOX)
+    await c.claudeSaysItNeedsYou()
+    c.boxAnswered()
+    c.transcriptGets(resultOf(A_COMMAND_BESIDE_IT))
+    await c.hasReadTheResultOf('Bash')
+    c.transcriptGets(...CUT_SHORT_BY_ESC)
+    await vi.waitFor(() => expect(c.shown.at(-1)).toBe('waiting'), its)
+    expect(c.shown).toEqual(['approval', 'waiting'])
+  })
+
+  it('still waits for you when a tool of another MCP server called in the same turn ends first, and works again only once the tool that asked has its result', async () => {
+    const c = await askedWith(THE_SIGN_IN_BOX)
+    c.boxAnswered()
+    c.transcriptGets(
+      said({ type: 'tool_use', id: 'toolu_other', name: 'mcp__other__list', input: {} }, 0),
+      resultOf('toolu_other')
+    )
+    await c.hasReadTheResultOf('mcp__other__list')
+    const aLaterReadSoTheStatusOfTheFirstIsSettled = async (): Promise<void> => {
+      c.transcriptGets(resultOf(A_COMMAND_BESIDE_IT))
+      await c.hasReadTheResultOf('Bash')
+    }
+    await aLaterReadSoTheStatusOfTheFirstIsSettled()
+    expect(c.shown).toEqual(['approval'])
+    c.transcriptGets(resultOf(THE_CALL))
+    await vi.waitFor(() => expect(c.shown).toEqual(['approval', 'working']), its)
+  })
+
+  it.each([
+    {
+      what: 'any other question',
+      ask: { ...THE_SIGN_IN_BOX, tool_input: { questions: THE_SIGN_IN_BOX.tool_input.questions } }
+    },
+    { what: 'a sign-in a subagent asks for', ask: { ...THE_SIGN_IN_BOX, agent_id: 'a1' } }
+  ])('$what goes back to working as soon as its box is answered', async ({ ask }) => {
+    const c = await askedWith(ask)
+    c.boxAnswered()
+    expect(c.shown).toEqual(['approval', 'working'])
   })
 })
 
