@@ -189,7 +189,7 @@ test.describe('the command palette (⌘P) jumps to any session, workspace or act
     await expect.poll(typedIntoTheSession).toBe('hello')
   })
 
-  test('⌘P closed with nothing picked, by an Esc held down or by a click beside it, lets the owner type on where they were, in the session or in the note, and the session never gets that Esc', async ({
+  test('⌘P closed with nothing picked, by an Esc held down or by a click beside it, lets the owner type on where they were, in the session or in the note; the session never gets that Esc, nor what is typed while the Inbox hides it', async ({
     app,
     page
   }) => {
@@ -230,6 +230,14 @@ test.describe('the command palette (⌘P) jumps to any session, workspace or act
     await expect(notesArea(page)).toBeFocused()
     await page.keyboard.type(' milk')
     await expect(notesArea(page)).toHaveValue('buy milk')
+
+    await page.locator('.ibx-entry').click()
+    await expect(page.locator('.inbox-page')).toBeVisible()
+    await expect.poll(() => focusOwner(page)).toBe('body')
+    await thinkAgainWith(holdEsc)
+    await page.waitForTimeout(TIME_FOR_THE_KEYBOARD_TO_MOVE_MS)
+    await page.keyboard.type('unseen')
+    expect(await typedIntoTheSession()).toBe('fix the login page')
   })
 
   test('the keyboard moved from ⌘P to the note by its shortcut stays in the note when a click beside ⌘P closes it', async ({

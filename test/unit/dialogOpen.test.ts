@@ -92,6 +92,22 @@ describe('giveTheKeysBackAfterADialog', () => {
   })
 
   it.each([
+    ['a repeat of the held Esc still gives them back when it is let go', true],
+    ['a new press of Esc, the first one’s release never seen, gives nothing back', false]
+  ])('%s', async (_what, repeat) => {
+    const terminal = button()
+    const { backdrop } = dialogWithAField()
+    giveTheKeysBackAfterADialog(terminal, true, noPlaceExpected)
+    backdrop.remove()
+    await domSettled()
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', repeat, bubbles: true })
+    )
+    await letGoOf('Escape')
+    expect(document.activeElement).toBe(repeat ? terminal : document.body)
+  })
+
+  it.each([
     ['Esc', true],
     ['a click', false]
   ])(
