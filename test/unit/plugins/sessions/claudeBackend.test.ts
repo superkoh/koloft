@@ -36,6 +36,7 @@ import {
 } from '../../helpers/halfMadeWorktree'
 import type { SshHost } from '../../../../src/main/host/sshHost'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
+import { WantsSignIn } from '../../../../src/main/remote/ssh'
 import { saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
 import {
   FROM_SESSION_FIELD,
@@ -1200,12 +1201,20 @@ describe('ClaudeBackend: a message one Claude Code session sent another with its
   })
 })
 
-describe('ClaudeBackend: resuming a session on a remote machine into a worktree another Claude Code tab there works in', () => {
+describe('ClaudeBackend: resuming a session on a remote machine that ran in a worktree there', () => {
   const SID = '0d7c1f40-1a5e-4b8e-9a51-6f0d2c3e4b5a'
   const TREE = '/srv/repo/.claude/worktrees/w1'
   const NOT_HALF_MADE = { code: 1, stdout: Buffer.from(''), stderr: '' }
 
-  function planWith(other: { cwd: string; treeRoot: string; alive: boolean }) {
+  const NOBODY_ELSE = { cwd: '/srv/elsewhere', treeRoot: '/srv/elsewhere', alive: false }
+
+  function planWith(
+    other: { cwd: string; treeRoot: string; alive: boolean },
+    {
+      lookForItsFolder = async () => true,
+      ranInAWorktree = true
+    }: { lookForItsFolder?: () => Promise<boolean>; ranInAWorktree?: boolean } = {}
+  ) {
     const backend: ClaudeBackend = new ClaudeBackend({
       tracker: {
         list: () => [
@@ -1225,13 +1234,15 @@ describe('ClaudeBackend: resuming a session on a remote machine into a worktree 
           id === SID
             ? {
                 id: SID,
-                cwd: TREE,
-                worktreeState: {
-                  worktreePath: TREE,
-                  worktreeName: 'w1',
-                  originalCwd: '/srv/repo',
-                  worktreeBranch: 'worktree-w1'
-                }
+                cwd: ranInAWorktree ? TREE : '/srv/repo',
+                worktreeState: ranInAWorktree
+                  ? {
+                      worktreePath: TREE,
+                      worktreeName: 'w1',
+                      originalCwd: '/srv/repo',
+                      worktreeBranch: 'worktree-w1'
+                    }
+                  : undefined
               }
             : undefined,
         workspaceOf: () => 'ssh://lab/srv/repo',
@@ -1239,7 +1250,8 @@ describe('ClaudeBackend: resuming a session on a remote machine into a worktree 
       }),
       hosts: {
         of: () => ({
-          dirExists: async () => true,
+          dirExists: () => lookForItsFolder().catch(() => false),
+          dirExistsOrThrow: lookForItsFolder,
           keyed: (p: string) => `ssh://lab${p}`
         }),
         machineOf: () => ({
@@ -1252,7 +1264,27 @@ describe('ClaudeBackend: resuming a session on a remote machine into a worktree 
     return backend.resumePlan(SID)
   }
 
-  it('asks where to resume while that tab works in the worktree, also after it moved into a subfolder of it, and not once its tab has exited', async () => {
+  it('says to sign in first, when the session ran in a worktree and the machine wants a sign-in, instead of opening a tab, and says the machine cannot be reached when it is down; a session that ran in no worktree opens its tab, which asks for the sign-in', async () => {
+    const wantsASignIn = async (): Promise<boolean> => {
+      throw new WantsSignIn('dev@lab: Permission denied (publickey,password).')
+    }
+    const down = async (): Promise<boolean> => {
+      throw new Error('ssh: connect to host lab port 22: Operation timed out')
+    }
+    expect(await planWith(NOBODY_ELSE, { lookForItsFolder: wantsASignIn })).toEqual({
+      action: 'unavailable',
+      reason: 'sign-in-first'
+    })
+    expect(await planWith(NOBODY_ELSE, { lookForItsFolder: down })).toEqual({
+      action: 'unavailable',
+      reason: 'unreachable'
+    })
+    expect(
+      await planWith(NOBODY_ELSE, { lookForItsFolder: wantsASignIn, ranInAWorktree: false })
+    ).toMatchObject({ action: 'direct', cwd: '/srv/repo' })
+  })
+
+  it('asks where to resume while another Claude Code tab there works in the worktree, also after it moved into a subfolder of it, and not once its tab has exited', async () => {
     await expect(planWith({ cwd: TREE, treeRoot: TREE, alive: true })).resolves.toMatchObject({
       action: 'dialog',
       occupiedBy: 'Other session at work'

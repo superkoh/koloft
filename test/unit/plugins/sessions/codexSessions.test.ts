@@ -76,7 +76,7 @@ import {
 } from '../../../../src/core/agent/sessionBackends'
 import { startToolShimAsKoloftDoes as startToolShim } from '../../helpers/agentShims'
 import { whatCodexCommandsSee, type CodexVariableLimits } from '../../helpers/codexCommandEnv'
-import { standInMachine, type StandInSetup } from '../../helpers/standInMachine'
+import { standInMachine, type MachineSaid, type StandInSetup } from '../../helpers/standInMachine'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
 import { seedRepo } from '../../helpers/gitShim'
 import {
@@ -92,6 +92,7 @@ import {
   MACHINE as LAB,
   machineIo,
   machineIoThatWantsASignIn,
+  SHARED_CONNECTION_IS_FULL,
   WANTS_A_SIGN_IN
 } from '../../helpers/anotherMachine'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
@@ -874,14 +875,14 @@ describe('CodexSessions', () => {
     })
   })
 
-  it('opening a remote session by its id before Koloft has read that machine’s list reads it and finds the session; a machine out of reach is said to be so, and only a machine that answered without the session makes it one that can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
+  it('opening a remote session by its id before Koloft has read that machine’s list reads it and finds the session; a machine out of reach is said to be so, one that wants a sign-in is said to want it first, and only a machine that answered without the session makes it one that can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
     let linkUp = false
-    deps.machine = fakeMachine({
-      run: () =>
-        linkUp
-          ? { code: 0 }
-          : { code: 255, stdout: '', stderr: 'ssh: connect to host box: timed out' }
-    })
+    let answersSsh: MachineSaid = {
+      code: 255,
+      stdout: '',
+      stderr: 'ssh: connect to host box: timed out'
+    }
+    deps.machine = fakeMachine({ run: () => (linkUp ? { code: 0 } : answersSsh) })
     mocks.request.mockImplementation(async (_method, params) => ({
       data: params.archived ? [] : [{ id: A, cwd: '/srv/repo' }]
     }))
@@ -894,6 +895,8 @@ describe('CodexSessions', () => {
     )
     const planFor = (id: string) => backend.resumePlan(codexSessionKey(id, 'box'))
     expect(await planFor(A)).toEqual({ action: 'unavailable', reason: 'unreachable' })
+    answersSsh = WANTS_A_SIGN_IN
+    expect(await planFor(A)).toEqual({ action: 'unavailable', reason: 'sign-in-first' })
     linkUp = true
     expect(await planFor(A)).toEqual({ action: 'direct', cwd: keyedOn('box', '/srv/repo') })
     expect(await planFor(B)).toEqual({ action: 'unavailable', reason: 'not-found' })
@@ -3981,6 +3984,61 @@ describe('CodexSessions', () => {
     const cwd = anAccountAndAProjectOnAMachineSay(setsNothing, WIDER_THAN_THE_ACCOUNT, true, link)
     await sessions.launch({ kind: 'codex', cwd })
     expect(permissionFlagsOfTheLastScreen()).toEqual(['-a on-request', '-s workspace-write'])
+  })
+
+  // CODEX§16
+  it('on a machine that wants a sign-in, the tab opens, for its ssh asks, and the person is told in plain words that the project’s Codex settings wait for that sign-in; the next session after it reads them and nothing more is said, also when ssh is refused again while the Codex app-server line Koloft opened there still answers', async () => {
+    let signedIn = false
+    let sshAnswers: MachineSaid = WANTS_A_SIGN_IN
+    mocks.request.mockImplementation(async (method: string, _params: unknown, home?: string) => {
+      if (method !== 'config/read') return historyOrTrustedHooks(method)
+      if (home === '/homes/work') return { config: {}, layers: [] }
+      if (!signedIn) throw new Error('Codex app-server exited (255)')
+      const config = { sandbox_mode: 'read-only' }
+      const name = { type: 'project', dotCodexFolder: path.join(repo, '.codex') }
+      return { config, layers: [{ name, version: 'sha256:1', config }] }
+    })
+    const cwd = newTabsMayOpenOnAMachine({
+      sh: (script) => {
+        if (script !== CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ) return { code: 0 }
+        return sshAnswers
+      }
+    })
+
+    await sessions.launch({ kind: 'codex', cwd })
+    expect(deps.pty.create).toHaveBeenCalledOnce()
+    const told = vi.mocked(deps.error).mock.calls.map(([line]) => line)
+    expect(told).toEqual([expect.stringMatching(/sign in first.*next Codex session reads them/)])
+    expect(told[0]).not.toMatch(/exited|255/)
+
+    signedIn = true
+    sshAnswers = { code: 0, stdout: `${repo}\n${repo}\n` }
+    await sessions.launch({ kind: 'codex', cwd })
+    expect(permissionFlagsOfTheLastScreen()).toContain('-s read-only')
+
+    sshAnswers = WANTS_A_SIGN_IN
+    await sessions.launch({ kind: 'codex', cwd })
+    expect(permissionFlagsOfTheLastScreen()).toContain('-s read-only')
+    expect(deps.error).toHaveBeenCalledOnce()
+  })
+
+  // PLATFORM§33
+  it('on a machine somebody is signed in to whose shared connection is full, a new tab says the project’s Codex settings could not be read, never that the machine wants a sign-in first', async () => {
+    mocks.request.mockImplementation(async (method: string, _params: unknown, home?: string) => {
+      if (method !== 'config/read') return historyOrTrustedHooks(method)
+      if (home === '/homes/work') return { config: {}, layers: [] }
+      throw new Error('Codex app-server exited (255)')
+    })
+    const cwd = newTabsMayOpenOnAMachine({
+      sh: (script) =>
+        script === CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ
+          ? SHARED_CONNECTION_IS_FULL
+          : { code: 0 }
+    })
+    await sessions.launch({ kind: 'codex', cwd })
+    const told = vi.mocked(deps.error).mock.calls.map(([line]) => line)
+    expect(told).toEqual([expect.stringContaining('could not read this project')])
+    expect(told[0]).not.toMatch(/sign in/)
   })
 
   // ADR-0065 CODEX§16

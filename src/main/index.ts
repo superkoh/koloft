@@ -88,8 +88,6 @@ import {
   rsyncPull,
   listenOverSsh,
   masterCommandOutlivingKoloft,
-  needsSignIn,
-  problemOf,
   runMasterCommand,
   runSsh,
   runSshBytes,
@@ -1819,8 +1817,7 @@ function machineTreeIo(cwd: string): TreeIo {
     git: async (dir, args) => {
       const r = await machine.gitRun(dir, args)
       if (r.code === 0) return r.stdout.trimEnd()
-      const said = needsSignIn(r) ? problemOf(r) : r.stderr
-      throw Object.assign(new Error(said || 'git failed'), { code: r.code ?? undefined })
+      throw Object.assign(new Error(r.stderr || 'git failed'), { code: r.code ?? undefined })
     },
     exists: (p) => machine.dirExists(p),
     real: (p) => p,
@@ -5161,8 +5158,7 @@ function couldNotStart(title: string, reason?: string): string {
 }
 
 function machineOfRow(row: SessionRow): string {
-  const holds = workspaceMgr?.rows().find((w) => w.rows.some((r) => r.id === row.id))
-  return parseRemoteKey(holds?.workspace.path ?? row.cwd)?.host ?? 'its machine'
+  return parseRemoteKey(workspaceMgr?.workspaceOf(row.id) ?? row.cwd)?.host ?? 'its machine'
 }
 
 // CC§11
@@ -5178,18 +5174,18 @@ async function resumeRow(
     }
   }
   if (plan.action === 'unavailable') {
-    const machine = machineOfRow(row)
-    return {
-      ok: false,
-      error:
-        plan.reason === 'running'
-          ? `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
-          : plan.reason === 'unreachable'
-            ? couldNotStart(row.title, `${machine} cannot be reached.`)
-            : plan.reason === 'sign-in-first'
-              ? couldNotStart(row.title, signInFirstNotice(machine))
-              : `Could not start “${row.title}” — its folder is gone.`
-    }
+    if (plan.reason === 'running')
+      return {
+        ok: false,
+        error: `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
+      }
+    const why =
+      plan.reason === 'unreachable'
+        ? `${machineOfRow(row)} cannot be reached.`
+        : plan.reason === 'sign-in-first'
+          ? signInFirstNotice(machineOfRow(row))
+          : 'its folder is gone.'
+    return { ok: false, error: couldNotStart(row.title, why) }
   }
   const res = await sessionBackends.resume({
     sessionId: row.id,

@@ -191,6 +191,8 @@ interface RowScope {
   remotePlaces: Map<string, Place>
 }
 
+export type MachineNotListed = 'unreachable' | 'sign-in-first'
+
 export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry, P = undefined> {
   abstract readonly id: BackendId
   protected runs = new Map<string, R>()
@@ -358,7 +360,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   abstract machineOfTab(tabId: string): string | undefined
   abstract machinesWithTabs(): string[]
   abstract sessionsRunningOnTheMachine(workspace: string): string[]
-  abstract relistMachine(host: string): Promise<boolean>
+  abstract relistMachine(host: string): Promise<true | MachineNotListed>
   abstract endOnTheMachine(host: string, key: string): Promise<boolean>
   abstract goneFromTheMachine(host: string, key: string): boolean
   abstract deliver(tabId: string, text: string): Promise<boolean>

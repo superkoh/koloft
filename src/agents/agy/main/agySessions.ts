@@ -185,10 +185,12 @@ import {
   type HistoryEntry,
   ownerTextFor,
   type HistoryListing,
+  type MachineNotListed,
   type StartContext,
   type StoredRun,
   type StoredSessionDeps
 } from '@agents/kit/main/storedSessions'
+import { WantsSignIn } from '../../../main/remote/ssh'
 import { promptParts, type LaunchIdentity } from '../../../main/launchPrompt'
 import { standingFor, writeStandingFiles } from '../../../main/standingInstructions'
 
@@ -1050,10 +1052,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
   }
 
-  private relisting = new Map<string, Promise<boolean>>()
+  private relisting = new Map<string, Promise<true | MachineNotListed>>()
 
-  relistMachine(host: string): Promise<boolean> {
-    const listed = (this.relisting.get(host) ?? Promise.resolve(true)).then(() =>
+  relistMachine(host: string): Promise<true | MachineNotListed> {
+    const listed = (this.relisting.get(host) ?? Promise.resolve()).then(() =>
       this.listMachine(host)
     )
     this.relisting.set(host, listed)
@@ -1061,16 +1063,17 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   // AGY§8
-  private async listMachine(host: string): Promise<boolean> {
+  private async listMachine(host: string): Promise<true | MachineNotListed> {
     await this.refreshing
     const { remote } = this.deps
-    if (this.shuttingDown) return false
+    if (this.shuttingDown) return 'unreachable'
     const startedAt = Date.now()
     let rows: SummaryRow[]
     try {
       rows = await agyConversations(remote.machine(host))
     } catch (error) {
-      return !(error instanceof AgyMachineOutOfReach)
+      if (error instanceof WantsSignIn) return 'sign-in-first'
+      return error instanceof AgyMachineOutOfReach ? 'unreachable' : true
     }
     if (this.shuttingDown || (this.listedAt.get(host) ?? 0) > startedAt) return true
     const entries = historyEntries(rows).map((e) => ({ ...e, cwd: remote.keyed(host, e.cwd) }))

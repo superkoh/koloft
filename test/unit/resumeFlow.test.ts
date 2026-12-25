@@ -91,6 +91,17 @@ describe('planToStep (D6/D8 routing)', () => {
     expect(UNREACHABLE_NOTICE).not.toBe(UNAVAILABLE_NOTICE)
   })
 
+  it('says to sign in to the machine first, in a new session’s tab there, and then open this one again, never that the machine cannot be reached, when it only wants a sign-in', () => {
+    const step = planToStep({ action: 'unavailable', reason: 'sign-in-first' }, target)
+    expect(step).toMatchObject({
+      kind: 'notice',
+      message: expect.stringMatching(
+        /^Sign in to .*new session there.*in its tab.*open this one again/
+      )
+    })
+    expect(step).toMatchObject({ message: expect.not.stringMatching(/reached|no longer exists/) })
+  })
+
   it('names the agent whose session data could not be loaded and points at Settings ▸ Sessions, never says that the folder is gone', () => {
     for (const backendId of SESSION_BACKENDS)
       expect(

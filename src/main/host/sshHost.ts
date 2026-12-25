@@ -678,7 +678,8 @@ export class SshHost implements Host, Machine {
     const r = await this.sh(network ? NETWORK_GIT : GIT, ['-C', this.bare(root), ...args], {
       timeoutMs: GIT_STEP_TIMEOUT_MS
     })
-    return { code: r.code, stdout: r.stdout.toString('utf8'), stderr: r.stderr }
+    const stderr = needsSignIn(r) ? problemOf(r) : r.stderr
+    return { code: r.code, stdout: r.stdout.toString('utf8'), stderr }
   }
 
   get name(): string {
