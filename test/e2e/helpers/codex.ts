@@ -126,18 +126,15 @@ export async function writesOnlyAfterThePersonSaysYes(
 }
 
 const CODEX_PRINTS_ONCE_ITS_TASK_ENDED = 'Worked for'
-const CODEX_SHOWS_WHILE_ITS_TASK_RUNS = 'esc to interrupt'
+const CODEX_STARTS_EACH_PROMPT_AND_ITS_INPUT_BOX_WITH = /^› /m
 
 // CODEX§21
 export async function codexsOwnScreenShowsItsTurnEnded(page: Page, tabId: string): Promise<void> {
-  const showsIt = async (): Promise<boolean> => {
+  const lastTurn = async (): Promise<string> => {
     const screen = await terminalText(page, tabId)
-    return (
-      screen.includes(CODEX_PRINTS_ONCE_ITS_TASK_ENDED) &&
-      !screen.includes(CODEX_SHOWS_WHILE_ITS_TASK_RUNS)
-    )
+    return screen.split(CODEX_STARTS_EACH_PROMPT_AND_ITS_INPUT_BOX_WITH).at(-2) ?? ''
   }
-  await expect.poll(showsIt, { timeout: 60_000 }).toBe(true)
+  await expect.poll(lastTurn, { timeout: 60_000 }).toContain(CODEX_PRINTS_ONCE_ITS_TASK_ENDED)
 }
 
 export interface OldConversation {
@@ -250,6 +247,7 @@ export async function oldConversationsGoBackToThePerson({
   const first = await restored(A_MODEL_APPROVES_AS_THE_PROJECTS_FILE_SAID)
   const thread = await threadOnceBound(first)
   await asksThePerson(first, 1)
+  await codexsOwnScreenShowsItsTurnEnded(page, first)
   await pickApproveForMe(page, first)
   await closeActiveTab(app, page)
   await expect.poll(() => termIds(page), within).not.toContain(first)
