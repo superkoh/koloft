@@ -34,6 +34,10 @@ import {
 } from '../../../../src/agents/claude/main/claudeAsks'
 
 const TAB = 'pty-x-1'
+const A_SCREEN_WITH_NO_MESSAGE_BOX = {
+  screen: async () => [],
+  couldNotBringTheDraftBack: () => {}
+}
 
 const agentsOf = new WeakMap<SessionAsks, AgentsWithAsks>()
 const toolDone = (asks: SessionAsks, tab: string, call: ToolCall): void => {
@@ -1132,7 +1136,8 @@ describe('Claude Code: an ask its hook holds for an answer from Discord', () => 
       permissionClass: () => 'prompting',
       showsDialogsClosing: () => false,
       onThisMac: (tab) => tab === 'here',
-      onScreenNoSoonerThan: () => Date.now()
+      onScreenNoSoonerThan: () => Date.now(),
+      ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     const marker = (tab: string): boolean => fs.existsSync(path.join(dir, `${tab}.answerable`))
     claude.answersMayComeFromElsewhere('here', true)
@@ -1149,7 +1154,8 @@ describe('Claude Code: an ask its hook holds for an answer from Discord', () => 
       permissionClass: () => 'prompting',
       showsDialogsClosing: () => false,
       onThisMac: () => true,
-      onScreenNoSoonerThan: () => Date.now()
+      onScreenNoSoonerThan: () => Date.now(),
+      ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     claude.answersMayComeFromElsewhere('here', true)
     const asked: { tab: string; id: string }[] = []
@@ -1256,7 +1262,8 @@ describe('Claude Code: an ask read from its transcript', () => {
       permissionClass: () => 'prompting',
       showsDialogsClosing: () => false,
       onThisMac: () => true,
-      onScreenNoSoonerThan: () => Date.now()
+      onScreenNoSoonerThan: () => Date.now(),
+      ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     const ask = QUESTION as AskPayload
     claude.heard(TAB, { type: 'asked', ask })
@@ -1296,7 +1303,8 @@ describe('Claude Code: a question in a tab on another machine', () => {
       permissionClass: () => 'prompting',
       showsDialogsClosing: () => false,
       onThisMac: () => false,
-      onScreenNoSoonerThan: () => pullBefore
+      onScreenNoSoonerThan: () => pullBefore,
+      ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     let tabs = 0
     const answer = async (ask: unknown, reply: string, keyAt: number) => {

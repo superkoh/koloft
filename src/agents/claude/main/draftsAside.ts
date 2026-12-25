@@ -23,36 +23,39 @@ export class DraftsAside {
 
   constructor(private d: DraftsAsideDeps) {}
 
-  private async box(tab: string): Promise<PromptBox | undefined> {
+  private async box(tab: string): Promise<PromptBox | 'none' | 'cannot-read-it'> {
     const lines = await this.d.screen(tab)
-    return lines && promptBox(lines)
+    return lines ? (promptBox(lines) ?? 'none') : 'cannot-read-it'
   }
 
   // CC§14
-  async letsTheDialogTakeKeys(
+  async whyTheDialogTakesNoKeys(
     tab: string,
     s: AskServices,
     stillWanted: () => boolean
-  ): Promise<boolean> {
+  ): Promise<'unsent-words-in-the-way' | 'cannot-read-it' | undefined> {
     let putAside = false
-    let wordsInTheWay = false
+    let why: 'unsent-words-in-the-way' | 'cannot-read-it' | undefined
     let waited = false
     const giveUpAt = Date.now() + THE_BOX_IS_GONE_WITHIN_MS
     while (stillWanted() && Date.now() < giveUpAt) {
       const box = await this.box(tab)
-      if (!box) {
+      if (box === 'none') {
         if (waited) await sleep(A_DIALOG_TAKES_KEYS_AFTER_THE_BOX_IS_GONE_MS)
-        return true
+        return undefined
       }
       waited = true
-      wordsInTheWay = box.holdsText
-      if (box.itsDraftCanBePutAside && box.holdsText && !putAside) {
-        putAside = await s.type([PUTS_A_DRAFT_ASIDE_OR_BRINGS_IT_BACK], stillWanted)
-        if (putAside) this.aside.set(tab, s)
+      if (box === 'cannot-read-it') why = box
+      else {
+        why = box.holdsText || putAside ? 'unsent-words-in-the-way' : undefined
+        if (box.itsDraftCanBePutAside && box.holdsText && !putAside) {
+          putAside = await s.type([PUTS_A_DRAFT_ASIDE_OR_BRINGS_IT_BACK], stillWanted)
+          if (putAside) this.aside.set(tab, s)
+        }
       }
       await sleep(THE_BOX_IS_LOOKED_AT_EVERY_MS)
     }
-    return !stillWanted() || !(wordsInTheWay || putAside)
+    return stillWanted() ? why : undefined
   }
 
   // CC§14
@@ -76,18 +79,20 @@ export class DraftsAside {
   // CC§14
   private async isBack(tab: string, s: AskServices): Promise<boolean> {
     let pressed = false
-    let box: PromptBox | undefined
+    let nothingIsAsideAnyMore = false
     while (this.aside.has(tab) && Date.now() < this.bringsBackUntil.get(tab)!) {
       const quietSince = Date.now() - A_KEY_OF_THE_OWNER_SHOWS_ON_SCREEN_WITHIN_MS
       const ownerIsQuiet = (): boolean => !s.ownerTouchedSince(quietSince)
-      box = await this.box(tab)
-      if (box?.holdsText && !box.aDraftIsPutAside) return true
-      if (!box) pressed = false
-      else if (!box.holdsText && !pressed)
-        pressed = await s.type([PUTS_A_DRAFT_ASIDE_OR_BRINGS_IT_BACK], ownerIsQuiet)
+      const box = await this.box(tab)
+      if (box === 'none') pressed = false
+      else if (box !== 'cannot-read-it') {
+        nothingIsAsideAnyMore = !box.aDraftIsPutAside
+        if (box.holdsText && nothingIsAsideAnyMore) return true
+        if (!box.holdsText && !pressed)
+          pressed = await s.type([PUTS_A_DRAFT_ASIDE_OR_BRINGS_IT_BACK], ownerIsQuiet)
+      }
       await sleep(THE_BOX_IS_LOOKED_AT_EVERY_MS)
     }
-    const nothingIsAsideAnyMore = !!box && !box.aDraftIsPutAside
     return nothingIsAsideAnyMore
   }
 

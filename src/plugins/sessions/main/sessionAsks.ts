@@ -33,7 +33,7 @@ export const STARTED_IN_THE_TERMINAL =
 export const PICKS_MAY_STILL_BE_TICKED =
   'Koloft already pressed picks into this question and the session did not take them, so some may still be ticked. Koloft leaves it to you in the terminal.'
 export const UNSENT_WORDS_IN_THE_WAY =
-  'Its message box holds words nobody has sent, and the session takes no answer while they are there. Koloft could not put them aside without losing something, so nothing was answered. Send or clear them in its terminal, then answer again.'
+  'Its message box holds words somebody typed and has not sent, and the session takes no answer while they are there. Koloft could not put them aside without losing something, so nothing was answered. Once that person has sent or cleared them in its terminal, answer again.'
 
 export type AgentWithAsks = AgentAsks & { readonly id: BackendId }
 

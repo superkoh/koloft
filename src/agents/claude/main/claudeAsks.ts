@@ -530,12 +530,19 @@ export class ClaudeAsks implements AgentAsks {
     const stillWanted = watch ? (): boolean => this.asks.get(tab) === ask && untouched() : undefined
     ask.typing = true
     try {
-      const takesKeys = await this.drafts.letsTheDialogTakeKeys(tab, s, stillWanted ?? untouched)
-      if (!takesKeys && !isDeepStrictEqual(keys.keys, [ESC])) {
+      const why = await this.drafts.whyTheDialogTakesNoKeys(tab, s, stillWanted ?? untouched)
+      const refused = isDeepStrictEqual(keys.keys, [ESC]) ? undefined : why
+      if (refused || !untouched()) {
+        const open = unwatched
+          ? this.unwatchedKeysSent.get(tab) === unwatched
+          : this.asks.get(tab) === ask
         typingFailed()
         s.answered('')
+        if (!open) return { refused: 'no-ask' }
+        this.asks.set(tab, ask)
+        if (!refused) return { refused: 'started-in-the-terminal' }
         void this.drafts.bringBack(tab)
-        return { refused: 'unsent-words-in-the-way' }
+        return { refused }
       }
       ask.keysSent = true
       if (!(await s.type(keys.keys, stillWanted))) {
