@@ -43,6 +43,23 @@ function watchTheDomUntil(done: () => boolean, then: () => void): () => void {
   return () => watch.disconnect()
 }
 
+export function giveTheKeysBackAfterADialog(
+  el: HTMLElement,
+  escIsStillDown: boolean,
+  whenItCannotTakeThem: () => void
+): void {
+  const giveOnceWhateverWaitedHadItsTurn = (): void => {
+    setTimeout(() => {
+      if (aDialogIsOpen() || !keysWentNowhere()) return
+      el.focus()
+      if (document.activeElement !== el) whenItCannotTakeThem()
+    })
+  }
+  if (escIsStillDown)
+    window.addEventListener('keyup', giveOnceWhateverWaitedHadItsTurn, { once: true })
+  else watchTheDomUntil(() => !aDialogIsOpen(), giveOnceWhateverWaitedHadItsTurn)
+}
+
 const anotherAskBoxOnScreen = (el: HTMLElement): HTMLElement | undefined =>
   [...document.querySelectorAll<HTMLElement>('.modal-backdrop.in-session')].find(
     (box) => !box.contains(el) && box.checkVisibility?.() !== false

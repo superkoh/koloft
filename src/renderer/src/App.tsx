@@ -2094,6 +2094,7 @@ export default function App(): JSX.Element {
             <CommandPalette
               actions={paletteActions()}
               onClose={closePalette}
+              onKeysHaveNoPlace={returnFocus}
               onRouted={paletteRouted}
               onOpenHit={openSearchHit}
               choices={{ local: paletteChoice('local'), ssh: paletteChoice('ssh') }}
