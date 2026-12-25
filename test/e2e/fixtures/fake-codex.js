@@ -997,7 +997,13 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           )
           return snippet ? [{ snippet, thread }] : []
         })
-        result(id, { data, nextCursor: null, backwardsCursor: null })
+        const answer = () => result(id, { data, nextCursor: null, backwardsCursor: null })
+        if (!flag('fake-codex-search-waits')) return answer()
+        const looks = setInterval(() => {
+          if (flag('fake-codex-search-waits')) return
+          clearInterval(looks)
+          answer()
+        }, 50)
         return
       }
       if (method === 'thread/searchOccurrences') {
