@@ -341,8 +341,6 @@ async function* everyPage(
 
 const THREADS_CHECKED_AT_ONCE = 8
 
-export const MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS = 3000
-
 // CODEX§24
 const CODEX_OWN_BLOCK =
   /<\/?(environment_context|cwd|shell|current_date|timezone|INSTRUCTIONS)>|AGENTS\.md instructions for /
@@ -1979,7 +1977,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   ): Promise<void> {
     const wanted = new Set(keys)
     const machines = new Set(keys.flatMap((key) => hostOfKey(key) ?? []))
-    const searched = Promise.all(
+    await Promise.all(
       [...machines]
         .filter((machine) => !!this.deps.machine?.connected(machine))
         .map(async (machine) => {
@@ -1994,15 +1992,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           if (!signal.aborted) hits.forEach(found)
         })
     )
-    let gaveUp: ReturnType<typeof setTimeout> | undefined
-    await Promise.race([
-      searched,
-      new Promise<void>((resolve) => {
-        gaveUp = setTimeout(resolve, MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS)
-        signal.addEventListener('abort', () => resolve(), { once: true })
-      })
-    ])
-    clearTimeout(gaveUp)
   }
 
   // CODEX§11

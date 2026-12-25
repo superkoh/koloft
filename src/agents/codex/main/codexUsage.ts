@@ -40,10 +40,12 @@ export function codexSearch(sessions: () => CodexSessions | null): AgentSearch {
     rows: (workspaces) => sessions()?.searchable(workspaces) ?? [],
     snippets: (rows, term, found, signal) => {
       const own = sessions()
-      if (!own) return { streamed: Promise.resolve(), said: Promise.resolve([]) }
+      const streamed = Promise.resolve()
+      if (!own) return { streamed, machinesAnswered: streamed, said: Promise.resolve([]) }
       const keys = rows.map(({ row }) => row.id)
       return {
-        streamed: own.searchMachines(keys, term, signal, (hit) =>
+        streamed,
+        machinesAnswered: own.searchMachines(keys, term, signal, (hit) =>
           found(hit.id, snippetAround(hit.snippet, term))
         ),
         said: own.searchSnippets(term, signal)
