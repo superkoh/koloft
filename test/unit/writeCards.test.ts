@@ -13,8 +13,6 @@ import {
   WRITE_ALLOWED_ON_THE_COMPUTER,
   WRITE_ASK_ID_PREFIX,
   WRITE_BODY_PREVIEW_LIMIT,
-  WRITE_DECLINED,
-  WRITE_DECLINED_ON_THE_COMPUTER,
   WRITE_SENDING,
   WRITE_SESSION_STOPPED_WAITING,
   WRITE_STOPPED_WAITING,
@@ -229,10 +227,10 @@ describe('Discord WriteCards', () => {
         end: { how: 'left-to-the-session' as const, at },
         expectedFooter: '-# ✅ Allowed. The session is running it now.'
       })),
-      { end: { how: 'declined', at: 'phone' }, expectedFooter: `-# ${WRITE_DECLINED}` },
+      { end: { how: 'declined', at: 'phone' }, expectedFooter: '-# ⏹ Declined. Nothing was done.' },
       {
         end: { how: 'declined', at: 'computer' },
-        expectedFooter: `-# ${WRITE_DECLINED_ON_THE_COMPUTER}`
+        expectedFooter: '-# ⏹ Declined, on the computer. Nothing was done.'
       },
       { end: { how: 'timeout' }, expectedFooter: `-# ${WRITE_STOPPED_WAITING}` },
       { end: { how: 'stopped-waiting' }, expectedFooter: `-# ${WRITE_SESSION_STOPPED_WAITING}` },

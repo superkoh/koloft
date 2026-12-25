@@ -1,0 +1,179 @@
+import { execFileSync } from 'node:child_process'
+import type { AgentReply } from '../../../src/core/command'
+import { Commands } from '../../../src/core/commands'
+import type { WriteAsk, WriteAskEnd } from '../../../src/core/connector'
+import { GH_SIGNED_OUT, type GhResult } from '../../../src/core/gh'
+import { isUnderAnyRoot } from '../../../src/core/isUnderAnyRoot'
+import { WriteAsks } from '../../../src/main/connectors'
+import { accountKey } from '../../../src/main/gitAccountChecks'
+import { GithubRepos } from '../../../src/main/githubRepos'
+import { startGithubMain } from '../../../src/plugins/github/main/githubMain'
+import { PLUGINS } from '../../../src/plugins/list'
+import { gitAccountId } from '../../../src/shared/gitAccountOps'
+import { formatRemoteKey, parseRemoteKey } from '../../../src/shared/remoteKey'
+import type { GitAccountView, SessionInfo } from '../../../src/shared/types'
+
+export const MACHINE = 'box'
+export const ON_A_MACHINE = {
+  workspace: formatRemoteKey(MACHINE, '/srv/app'),
+  cwd: '/srv/app/sub'
+}
+const silent = { stdout: '', stderr: '' }
+export const KEY_NOT_READABLE_THERE: GhResult = { ...silent, code: GH_SIGNED_OUT, missing: false }
+export const NO_GH_THERE: GhResult = { ...silent, code: 127, missing: true }
+export const ACCOUNT_GONE_THERE = null
+
+export const git = (cwd: string, ...args: string[]): string =>
+  execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+  })
+
+export function account(login: string, over: Partial<GitAccountView> = {}): GitAccountView {
+  const host = over.host ?? 'github.com'
+  return {
+    id: gitAccountId(host, login),
+    platform: host === 'github.com' ? 'github' : 'ghes',
+    url: `https://${host}`,
+    host,
+    login,
+    default: false,
+    status: 'ok',
+    addedAt: 1,
+    usedBy: [],
+    ...over
+  }
+}
+
+export interface Accounts {
+  known: GitAccountView[]
+  picked: Record<string, GitAccountView>
+  keyNotReadable: Set<string>
+}
+
+export interface Setup {
+  cwd?: string
+  workspace?: string
+  butler?: boolean
+  pinned?: string[]
+  login?: string
+  known?: GitAccountView[]
+  picked?: Record<string, GitAccountView>
+  repositoriesWithNoPick?: string[]
+  keyNotReadable?: GitAccountView[]
+  owner?: 'allows' | 'declines'
+  whileItWaits?: (accounts: Accounts) => void
+  gh?: { ok: boolean; out: string }
+  machineAnswers?: GhResult | null
+}
+
+export interface GhRun {
+  on: 'this Mac' | 'a machine'
+  where: string
+  args: string[]
+  signedInAs?: string
+}
+
+export interface KoloftWithGithub {
+  call(verb: string, args: string[]): Promise<AgentReply>
+  dialogs: WriteAsk[]
+  ends: WriteAskEnd[]
+  ran: GhRun[]
+  foldersGitReadIn: string[]
+}
+
+export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGithub {
+  const { cwd, workspace = setup.cwd } = setup
+  const only = setup.login ? account(setup.login, { default: true }) : undefined
+  const accounts: Accounts = {
+    known: setup.known ?? (only ? [only] : []),
+    picked: setup.picked ?? (only ? { [workspace]: only } : {}),
+    keyNotReadable: new Set(setup.keyNotReadable?.map((a) => a.id))
+  }
+  const pickedIn = (folder: string): GitAccountView | undefined => {
+    const [itsRepository] = [
+      ...Object.keys(accounts.picked),
+      ...(setup.repositoriesWithNoPick ?? [])
+    ]
+      .filter((repository) => isUnderAnyRoot(folder, [repository]))
+      .sort((a, b) => b.length - a.length)
+    return accounts.picked[itsRepository]
+  }
+  const said = setup.gh ?? { ok: true, out: 'done' }
+  const dialogs: WriteAsk[] = []
+  const ends: WriteAskEnd[] = []
+  const ran: GhRun[] = []
+  const foldersGitReadIn: string[] = []
+
+  const writeAsks = new WriteAsks({
+    show: () => {},
+    owner: { waitsOnTheOwner: () => {}, ownerAnswered: () => {} }
+  })
+  writeAsks.listen({
+    asked: (id, ask) => {
+      dialogs.push(ask)
+      setup.whileItWaits?.(accounts)
+      setTimeout(() => writeAsks.answer(id, setup.owner !== 'declines'))
+    },
+    running: () => {},
+    ended: (_id, end) => ends.push(end)
+  })
+
+  const repos = new GithubRepos({
+    git: async (where, args) => {
+      foldersGitReadIn.push(where)
+      try {
+        return git(parseRemoteKey(where)?.path ?? where, ...args)
+      } catch {
+        return null
+      }
+    }
+  })
+  const commands = new Commands(PLUGINS)
+  startGithubMain({
+    commands,
+    repos: () => repos,
+    pinnedWorkspaces: async () => [],
+    restampRows: () => {},
+    browserCookies: async () => [],
+    accounts: {
+      ready: async () => {},
+      picked: (where) => {
+        const a = pickedIn(where)
+        return a && accountKey(a.id, a.machine)
+      },
+      of: async (where) => pickedIn(where),
+      all: () => accounts.known,
+      ghEnvOf: async (id) => {
+        const a = accounts.known.find((known) => known.id === id && !known.machine)
+        return a && !accounts.keyNotReadable.has(id) ? { GH_TOKEN: a.login } : undefined
+      },
+      machineGh: async (where, args) => {
+        const a = pickedIn(where)
+        if (!a) return null
+        if (setup.machineAnswers !== undefined) return setup.machineAnswers
+        ran.push({ on: 'a machine', where, args, signedInAs: a.login })
+        return said.ok
+          ? { code: 0, stdout: said.out, stderr: '', missing: false }
+          : { code: 1, stdout: '', stderr: said.out, missing: false }
+      }
+    },
+    ghOnThisMac: async (args, env, where) => {
+      ran.push({ on: 'this Mac', where, args, signedInAs: env.GH_TOKEN })
+      return said
+    },
+    confirmExternalWrite: writeAsks.confirm,
+    butlerSide: () => setup.butler ?? false,
+    workspaceOfTab: () => workspace,
+    pinnedPaths: () => setup.pinned ?? []
+  })
+  const session = { title: 'Fix login' } as SessionInfo
+  return {
+    call: (verb, args) => commands.dispatch(verb, args, { tabId: 'tab-1', cwd, session }),
+    dialogs,
+    ends,
+    ran,
+    foldersGitReadIn
+  }
+}

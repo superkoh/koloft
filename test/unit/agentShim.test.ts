@@ -603,9 +603,15 @@ describe('how long koloft waits for an answer to a gh command', () => {
   const ON_THE_LIST = ['gh', 'repo', 'delete', 'o/r']
   const OTHERS_ON_THE_LIST = [
     ['gh-ask', 'repo', 'delete', 'o/r'],
-    ['gh', 'api', '-XDELETE', 'repos/o/r/keys/7']
+    ['gh', 'api', '-XDELETE', 'repos/o/r/keys/7'],
+    ['gh', '--account', 'bob', 'repo', 'delete', 'o/r'],
+    ['gh', 'repo', '--account=bob', 'delete', 'o/r'],
+    ['gh', 'repo', 'delete', 'o/r', '--account', 'bob'],
+    ['gh', 'api', '--account', 'bob', '-XDELETE', 'repos/o/r/keys/7'],
+    ['gh', '--account=bob', 'api', 'repos/o/r/keys/7', '-X', 'DELETE']
   ]
   const EVERYDAY = [
+    ['gh', '--account', 'bob', 'pr', 'view', '5'],
     ['gh', 'pr', 'view', '5'],
     ['gh', 'issue', 'comment', '5', '--body', 'delete the keys']
   ]

@@ -1,37 +1,32 @@
-import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import type { AgentReply } from '../../../../src/core/command'
-import { Commands } from '../../../../src/core/commands'
-import type { WriteAsk, WriteAskEnd } from '../../../../src/core/connector'
-import type { GhSignIn } from '../../../../src/core/gh'
+import type { WriteAsk } from '../../../../src/core/connector'
 import { knowPluginStates } from '../../../../src/core/switches'
-import { WriteAsks } from '../../../../src/main/connectors'
-import { startGithubMain } from '../../../../src/plugins/github/main/githubMain'
-import { PLUGINS } from '../../../../src/plugins/list'
-import { formatRemoteKey, parseRemoteKey } from '../../../../src/shared/remoteKey'
-import type { SessionInfo } from '../../../../src/shared/types'
+import { formatRemoteKey } from '../../../../src/shared/remoteKey'
 import {
   ASKED_COMMANDS,
   NEVER_ASKED_COMMANDS,
   REPO_OF_THE_FOLDER,
   THE_VALUE
 } from '../../helpers/ghHardToUndo'
+import {
+  account,
+  git,
+  koloftWithGithub,
+  MACHINE,
+  ON_A_MACHINE,
+  type Accounts,
+  type KoloftWithGithub,
+  type Setup
+} from '../../helpers/githubPlugin'
 
 const DELETE_REPO = ['repo', 'delete', 'o/r', '--yes']
 const OWN_SIGN_IN_HERE = "this Mac's own gh sign-in"
 
 let root: string
 let folder: string
-
-const git = (cwd: string, ...args: string[]): string =>
-  execFileSync('git', ['-C', cwd, ...args], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
-  })
 
 function clone(name: string, config: Record<string, string>): string {
   const dir = path.join(root, name)
@@ -50,96 +45,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 afterEach(() => knowPluginStates({}))
 
-interface Setup {
-  cwd?: string
-  workspace?: string
-  butler?: boolean
-  login?: string
-  owner?: 'allows' | 'declines'
-  whileItWaits?: (accounts: { login?: string }) => void
-  gh?: { ok: boolean; out: string }
-}
-
-function koloft(setup: Setup = {}): {
-  call(verb: string, args: string[]): Promise<AgentReply>
-  dialogs: WriteAsk[]
-  ends: WriteAskEnd[]
-  ran: { where: string; args: string[]; signedInAs?: string }[]
-} {
-  const cwd = setup.cwd ?? folder
-  const workspace = setup.workspace ?? cwd
-  const accounts = { login: setup.login }
-  const said = setup.gh ?? { ok: true, out: 'done' }
-  const dialogs: WriteAsk[] = []
-  const ends: WriteAskEnd[] = []
-  const ran: { where: string; args: string[]; signedInAs?: string }[] = []
-  const signIn = (): GhSignIn | undefined =>
-    accounts.login ? { login: accounts.login, env: { GH_TOKEN: accounts.login } } : undefined
-
-  const writeAsks = new WriteAsks({
-    show: () => {},
-    owner: { waitsOnTheOwner: () => {}, ownerAnswered: () => {} }
-  })
-  writeAsks.listen({
-    asked: (id, ask) => {
-      dialogs.push(ask)
-      setup.whileItWaits?.(accounts)
-      setTimeout(() => writeAsks.answer(id, setup.owner !== 'declines'))
-    },
-    running: () => {},
-    ended: (_id, end) => ends.push(end)
-  })
-
-  const commands = new Commands(PLUGINS)
-  startGithubMain({
-    commands,
-    repos: () => ({
-      fixture: null,
-      repoOf: async () => null,
-      ghFor: () => null,
-      ghOfRepo: async () => null,
-      git: async (where, args) => {
-        try {
-          return git(parseRemoteKey(where)?.path ?? where, ...args)
-        } catch {
-          return null
-        }
-      }
-    }),
-    pinnedWorkspaces: async () => [],
-    restampRows: () => {},
-    browserCookies: async () => [],
-    accounts: {
-      ready: async () => {},
-      picked: () => undefined,
-      ghSignIn: async () => signIn(),
-      ghSignInForRepo: async () => signIn(),
-      ghLoginOfFolder: async () => accounts.login,
-      machineGh: async (where, args) => {
-        if (!accounts.login) return null
-        ran.push({ where, args, signedInAs: accounts.login })
-        return said.ok
-          ? { code: 0, stdout: said.out, stderr: '', missing: false }
-          : { code: 1, stdout: '', stderr: said.out, missing: false }
-      }
-    },
-    ghOnThisMac: async (args, env, where) => {
-      ran.push({ where, args, signedInAs: env?.GH_TOKEN })
-      return said
-    },
-    confirmExternalWrite: writeAsks.confirm,
-    butlerSide: () => setup.butler ?? false,
-    workspaceOfTab: () => workspace,
-    pinnedPaths: () => []
-  })
-  const session = { title: 'Fix login' } as SessionInfo
-  return {
-    call: (verb, args) => commands.dispatch(verb, args, { tabId: 'tab-1', cwd, session }),
-    dialogs,
-    ends,
-    ran
-  }
-}
+const koloft = (setup: Setup = {}): KoloftWithGithub => koloftWithGithub({ cwd: folder, ...setup })
 
 function expectDialog(shown: WriteAsk | undefined, dialogNames: string, target?: string): void {
   const action = shown?.preview.actionSummary.toLowerCase() ?? '(no dialog)'
@@ -163,7 +69,7 @@ describe('a session that runs one of the few hard-to-undo gh commands', () => {
 
   it('koloft gh shows the same dialog for each of them, or refuses the command before any dialog, and runs nothing the owner did not allow', async () => {
     for (const { words, dialogNames, target } of ASKED_COMMANDS) {
-      const k = koloft({ owner: 'declines' })
+      const k = koloft({ login: 'bob', owner: 'declines' })
       expect((await k.call('gh', words)).exit, shownAs(words)).not.toBe(0)
       expect(k.ran, shownAs(words)).toEqual([])
       const mustNotReachTheDialog =
@@ -179,7 +85,7 @@ describe('a session that runs one of the few hard-to-undo gh commands', () => {
   it.each(NEVER_ASKED_COMMANDS.map((words) => ({ words, typed: shownAs(words) })))(
     'gh $typed: goes through with no dialog, run as plain gh or as koloft gh',
     async ({ words }) => {
-      const k = koloft()
+      const k = koloft({ login: 'bob' })
       expect((await k.call('gh-ask', words)).exit).toBe(0)
       await k.call('gh', words)
       expect(k.dialogs).toEqual([])
@@ -232,7 +138,7 @@ describe('a session that runs one of the few hard-to-undo gh commands', () => {
 
   it('koloft gh still runs an everyday command whose text starts with a dash and a line break', async () => {
     const words = ['release', 'create', 'v1', '--notes', '-\nfirst item']
-    const k = koloft()
+    const k = koloft({ login: 'bob' })
     expect((await k.call('gh', words)).exit).toBe(0)
     expect(k.dialogs).toEqual([])
     expect(k.ran.map((r) => r.args)).toEqual([words])
@@ -328,13 +234,30 @@ describe('the repository in the dialog when the command names none', () => {
     expect(k.dialogs[0].preview.target).toBe(mixed)
   })
 
+  it('with a GitHub Enterprise account is the remote on that server, not a github.com upstream, for koloft gh and plain gh alike', async () => {
+    const cwd = clone('enterprise-fork', {
+      ...UPSTREAM_AND_ORIGIN,
+      'remote.origin.url': 'git@ghe.example.com:me/enterprise-app.git'
+    })
+    const erin = account('erin', { host: 'ghe.example.com' })
+    for (const words of [
+      ['secret', 'delete', 'NPM_TOKEN'],
+      ['issue', 'delete', '12']
+    ])
+      for (const verb of ['gh', 'gh-ask']) {
+        const k = koloft({ cwd, known: [erin], picked: { [cwd]: erin } })
+        await k.call(verb, words)
+        expect(k.dialogs.map((d) => d.preview.target)).toEqual(['me/enterprise-app'])
+      }
+  })
+
   it('is the folder’s path in a folder with no remote, on this Mac and on a machine', async () => {
     const plain = clone('no-remote', {})
     const here = koloft({ cwd: plain })
     await here.call('gh-ask', SET)
     expect(here.dialogs[0].preview.target).toBe(plain)
 
-    const there = koloft({ cwd: plain, workspace: formatRemoteKey('box', plain) })
+    const there = koloft({ cwd: plain, workspace: formatRemoteKey(MACHINE, plain) })
     await there.call('gh-ask', SET)
     expect(there.dialogs[0].preview.target).toBe(plain)
   })
@@ -343,10 +266,15 @@ describe('the repository in the dialog when the command names none', () => {
 describe('the account in the dialog of a plain gh', () => {
   it.each([
     ['the Koloft account of the folder', { login: 'bob' }, 'bob'],
+    [
+      'the Koloft account and its server when that is not github.com',
+      { picked: { '/': account('octo', { host: 'ghe.corp.com' }) } },
+      'octo (ghe.corp.com)'
+    ],
     ['this Mac’s own sign-in when no account is picked', {}, OWN_SIGN_IN_HERE],
     [
       'the machine’s own sign-in when no account is picked there',
-      { workspace: formatRemoteKey('box', '/srv/app'), cwd: '/srv/app' },
+      ON_A_MACHINE,
       "the machine's own gh sign-in"
     ]
   ] as [string, Setup, string][])('is %s', async (_title, setup, label) => {
@@ -373,7 +301,7 @@ describe('the answer a plain gh gets', () => {
 
   it('with the GitHub switch off it goes through with no dialog, while koloft gh is refused', async () => {
     knowPluginStates({ github: { on: false } })
-    const k = koloft({ owner: 'declines' })
+    const k = koloft({ login: 'bob', owner: 'declines' })
     expect(await k.call('gh-ask', DELETE_REPO)).toEqual({ exit: 0, text: '' })
     expect((await k.call('gh', DELETE_REPO)).exit).not.toBe(0)
     expect(k.dialogs).toEqual([])
@@ -382,34 +310,60 @@ describe('the answer a plain gh gets', () => {
 })
 
 describe('koloft gh with one of the hard-to-undo commands', () => {
-  const ON_A_MACHINE = { workspace: formatRemoteKey('box', '/srv/app'), cwd: '/srv/app/sub' }
+  const BOB = account('bob', { default: true })
+  const CAROL = account('carol')
+  const ERIN_ON_A_SERVER = account('erin', { host: 'ghe.example.com' })
+  const ON_THIS_MAC: Setup = { login: 'bob' }
+  const ON_THE_MACHINE: Setup = { ...ON_A_MACHINE, login: 'bob' }
+  const IN_THE_BUTLERS_FOLDER: Setup = { butler: true, known: [BOB, CAROL] }
+  const DELETE_AS_CAROL = [...DELETE_REPO, '--account', 'carol']
 
   it.each([
-    ['this Mac', { login: 'bob' }, 'bob'],
-    ['this Mac with no account picked', {}, undefined],
-    ['a machine', { ...ON_A_MACHINE, login: 'bob' }, 'bob'],
-    ['the butler’s folder', { butler: true, login: 'bob' }, 'bob']
-  ] as [string, Setup, string | undefined][])(
+    ['this Mac', ON_THIS_MAC, DELETE_REPO, 'bob'],
+    ['a machine', ON_THE_MACHINE, DELETE_REPO, 'bob'],
+    [
+      'this Mac with a GitHub Enterprise account',
+      { known: [ERIN_ON_A_SERVER], picked: { '/': ERIN_ON_A_SERVER } },
+      DELETE_REPO,
+      'erin',
+      'erin (ghe.example.com)'
+    ],
+    ['the butler’s folder, on the default account', IN_THE_BUTLERS_FOLDER, DELETE_REPO, 'bob'],
+    [
+      'the butler’s folder, on the account named after the command',
+      IN_THE_BUTLERS_FOLDER,
+      DELETE_AS_CAROL,
+      'carol'
+    ],
+    [
+      'the butler’s folder, on the account named before the command',
+      IN_THE_BUTLERS_FOLDER,
+      ['--account=carol', ...DELETE_REPO],
+      'carol'
+    ]
+  ] as [string, Setup, string[], string, string?][])(
     'on %s runs once, after Allow, as the account the dialog named, and hands back what gh said',
-    async (_where, setup, signedInAs) => {
+    async (_where, setup, typed, signedInAs, shown = signedInAs) => {
       let ranBeforeTheAnswer = -1
       const k = koloft({
         ...setup,
         gh: { ok: true, out: '✓ Deleted repository o/r' },
         whileItWaits: () => (ranBeforeTheAnswer = k.ran.length)
       })
-      expect(await k.call('gh', DELETE_REPO)).toEqual({ exit: 0, text: '✓ Deleted repository o/r' })
+      expect(await k.call('gh', typed)).toEqual({ exit: 0, text: '✓ Deleted repository o/r' })
       expect(ranBeforeTheAnswer).toBe(0)
-      expect(k.dialogs.map((d) => d.accountLabel)).toEqual([signedInAs ?? OWN_SIGN_IN_HERE])
+      expect(k.dialogs.map((d) => [d.accountLabel, d.preview.accountLabel])).toEqual([
+        [shown, shown]
+      ])
       expect(k.ran).toMatchObject([{ args: DELETE_REPO, signedInAs }])
       expect(k.ends).toEqual([{ how: 'sent', at: 'computer' }])
     }
   )
 
   it.each([
-    ['this Mac', {}],
-    ['a machine', { ...ON_A_MACHINE, login: 'bob' }],
-    ['the butler’s folder', { butler: true }]
+    ['this Mac', ON_THIS_MAC],
+    ['a machine', ON_THE_MACHINE],
+    ['the butler’s folder', IN_THE_BUTLERS_FOLDER]
   ] as [string, Setup][])(
     'on %s runs nothing after Decline, and tells the session not to retry and not to go around it',
     async (_where, setup) => {
@@ -423,40 +377,106 @@ describe('koloft gh with one of the hard-to-undo commands', () => {
     }
   )
 
+  const pickCarolInstead = ({ picked }: Accounts): void => {
+    for (const folder of Object.keys(picked)) picked[folder] = CAROL
+  }
+  const unpick = ({ picked }: Accounts): void => {
+    for (const folder of Object.keys(picked)) delete picked[folder]
+  }
+  const expire = (a: Accounts): void => {
+    a.known = a.known.map((known) => ({ ...known, status: 'expired' }))
+    for (const folder of Object.keys(a.picked))
+      a.picked[folder] = { ...a.picked[folder], status: 'expired' }
+  }
+
   it.each([
     [
       'the GitHub switch was turned off',
-      {},
+      ON_THIS_MAC,
+      DELETE_REPO,
       () => knowPluginStates({ github: { on: false } }),
       /turned off/
     ],
     [
-      'the account changed',
-      { login: 'bob' },
-      (accounts: { login?: string }) => (accounts.login = 'carol'),
+      'another account was picked for the workspace',
+      { ...ON_THIS_MAC, known: [BOB, CAROL] },
+      DELETE_REPO,
+      pickCarolInstead,
       /account .*changed/
     ],
     [
-      'the account changed on a machine',
-      { ...ON_A_MACHINE, login: 'bob' },
-      (accounts: { login?: string }) => (accounts.login = 'carol'),
+      'another account was picked on the machine',
+      ON_THE_MACHINE,
+      DELETE_REPO,
+      pickCarolInstead,
+      /account .*changed/
+    ],
+    [
+      'the workspace was left with no account',
+      ON_THIS_MAC,
+      DELETE_REPO,
+      unpick,
+      /no GitHub account is picked/
+    ],
+    [
+      'the machine’s workspace was left with no account',
+      ON_THE_MACHINE,
+      DELETE_REPO,
+      unpick,
+      /no GitHub account is picked/
+    ],
+    ['the account expired', ON_THIS_MAC, DELETE_REPO, expire, /"bob" has expired/],
+    [
+      'the account on the machine expired',
+      ON_THE_MACHINE,
+      DELETE_REPO,
+      expire,
+      /"bob" has expired/
+    ],
+    [
+      'the account’s key went away',
+      ON_THIS_MAC,
+      DELETE_REPO,
+      ({ keyNotReadable }) => keyNotReadable.add(BOB.id),
+      /"bob" could not be read/
+    ],
+    [
+      'the account the butler named expired',
+      IN_THE_BUTLERS_FOLDER,
+      DELETE_AS_CAROL,
+      expire,
+      /"carol" has expired/
+    ],
+    [
+      'the account the butler named was removed',
+      IN_THE_BUTLERS_FOLDER,
+      DELETE_AS_CAROL,
+      (a) => (a.known = [BOB]),
+      /no GitHub account matches "carol"/
+    ],
+    [
+      'the butler’s default account became another one',
+      IN_THE_BUTLERS_FOLDER,
+      DELETE_REPO,
+      (a) => (a.known = [account('bob'), account('carol', { default: true })]),
       /account .*changed/
     ]
-  ] as [string, Setup, Setup['whileItWaits'], RegExp][])(
+  ] as [string, Setup, string[], (accounts: Accounts) => void, RegExp][])(
     'does nothing after Allow when %s while the owner was reading, and says why',
-    async (_what, setup, whileItWaits, why) => {
+    async (_what, setup, typed, whileItWaits, why) => {
       const k = koloft({ ...setup, whileItWaits })
-      const reply = await k.call('gh', DELETE_REPO)
+      const reply = await k.call('gh', typed)
       expect(reply.exit).toBe(1)
       expect(reply.text).toMatch(why)
+      expect(k.dialogs).toHaveLength(1)
       expect(k.ran).toEqual([])
       expect(k.ends).toMatchObject([{ how: 'failed', error: expect.stringMatching(why) }])
     }
   )
 
   it.each([
-    ['this Mac', { login: 'bob' }],
-    ['a machine', { ...ON_A_MACHINE, login: 'bob' }]
+    ['this Mac', ON_THIS_MAC],
+    ['a machine', ON_THE_MACHINE]
   ] as [string, Setup][])(
     'on %s shows GitHub’s own refusal in the dialog and hands it to the session',
     async (_where, setup) => {
@@ -469,13 +489,42 @@ describe('koloft gh with one of the hard-to-undo commands', () => {
     }
   )
 
-  it('on a machine with no account picked is refused before any dialog', async () => {
-    const k = koloft(ON_A_MACHINE)
-    const reply = await k.call('gh', DELETE_REPO)
-    expect(reply.exit).toBe(1)
-    expect(reply.text).toContain('no GitHub account')
-    expect(k.dialogs).toEqual([])
-  })
+  const EXPIRED = account('bob', { default: true, status: 'expired' })
+  it.each([
+    ['on this Mac with no account picked', {}, /no GitHub account is picked/],
+    ['on a machine with no account picked', ON_A_MACHINE, /no GitHub account is picked/],
+    [
+      'on this Mac with an expired account',
+      { known: [EXPIRED], picked: { '/': EXPIRED } },
+      /has expired/
+    ],
+    [
+      'on a machine with an expired account',
+      { ...ON_A_MACHINE, picked: { [ON_A_MACHINE.workspace]: EXPIRED } },
+      /has expired/
+    ],
+    [
+      'on this Mac with an account whose key cannot be read',
+      { login: 'bob', keyNotReadable: [BOB] },
+      /could not be read/
+    ],
+    ['in the butler’s folder with no account at all', { butler: true }, /no GitHub accounts/],
+    [
+      'in the butler’s folder with an expired account',
+      { butler: true, known: [EXPIRED] },
+      /has expired/
+    ]
+  ] as [string, Setup, RegExp][])(
+    '%s is refused with no dialog, and nothing runs',
+    async (_where, setup, why) => {
+      const k = koloft(setup)
+      const reply = await k.call('gh', DELETE_REPO)
+      expect(reply.exit).toBe(1)
+      expect(reply.text).toMatch(why)
+      expect(k.dialogs).toEqual([])
+      expect(k.ran).toEqual([])
+    }
+  )
 
   it.each([
     ['a typed secret', ['secret', 'set', 'NPM_TOKEN', '--body', THE_VALUE]],
@@ -486,7 +535,7 @@ describe('koloft gh with one of the hard-to-undo commands', () => {
   ])(
     'refuses %s before any dialog, and points to plain gh without repeating the value',
     async (_what, words) => {
-      const k = koloft()
+      const k = koloft({ login: 'bob' })
       const reply = await k.call('gh', words)
       expect(reply.exit).toBe(1)
       expect(reply.text).toContain(`plain gh ${words[0]} set`)
@@ -499,7 +548,7 @@ describe('koloft gh with one of the hard-to-undo commands', () => {
   it.each([[['secret', 'set', '-f', '.env']], [['variable', 'set', '--env-file', 'vars.env']]])(
     'asks, then runs %j, as the values are in a file gh reads itself',
     async (words) => {
-      const k = koloft()
+      const k = koloft({ login: 'bob' })
       expect((await k.call('gh', words)).exit).toBe(0)
       expect(k.dialogs).toHaveLength(1)
       expect(k.ran.map((r) => r.args)).toEqual([words])
