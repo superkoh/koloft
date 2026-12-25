@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -282,16 +281,13 @@ export function CommandPalette({
     setHotKey(null)
   }
 
-  const closeWithNothingPicked = useCallback(
-    (byEsc: boolean): void => {
-      const at = document.activeElement
-      const keysMovedOn = at !== document.body && !at?.closest('.palette')
-      onClose()
-      if (hadTheKeysBefore instanceof HTMLElement && !keysMovedOn)
-        giveTheKeysBackAfterADialog(hadTheKeysBefore, byEsc, onKeysHaveNoPlace)
-    },
-    [onClose, hadTheKeysBefore, onKeysHaveNoPlace]
-  )
+  const closeWithNothingPicked = (byEsc: boolean): void => {
+    const at = document.activeElement
+    const keysMovedOn = at !== document.body && !at?.closest('.palette')
+    onClose()
+    if (hadTheKeysBefore instanceof HTMLElement && !keysMovedOn)
+      giveTheKeysBackAfterADialog(hadTheKeysBefore, byEsc, onKeysHaveNoPlace)
+  }
 
   // PLATFORM§25
   useLayoutEffect(() => {
@@ -336,7 +332,7 @@ export function CommandPalette({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [mode, closeWithNothingPicked])
+  })
 
   useEffect(() => {
     listRef.current?.querySelector('.hot')?.scrollIntoView({ block: 'nearest' })

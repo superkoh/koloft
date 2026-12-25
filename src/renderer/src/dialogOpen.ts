@@ -55,13 +55,16 @@ export function giveTheKeysBackAfterADialog(
       if (keysWentNowhere()) whenItCannotTakeThem()
     })
   }
-  const onKeyUp = (e: KeyboardEvent): void => {
-    if (e.key !== 'Escape') return
-    window.removeEventListener('keyup', onKeyUp)
-    giveOnceWhateverWaitedHadItsTurn()
+  if (!escIsStillDown)
+    return void watchTheDomUntil(() => !aDialogIsOpen(), giveOnceWhateverWaitedHadItsTurn)
+  const onEscUpOrANewEsc = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape' || e.repeat) return
+    window.removeEventListener('keyup', onEscUpOrANewEsc)
+    window.removeEventListener('keydown', onEscUpOrANewEsc, true)
+    if (e.type === 'keyup') giveOnceWhateverWaitedHadItsTurn()
   }
-  if (escIsStillDown) window.addEventListener('keyup', onKeyUp)
-  else watchTheDomUntil(() => !aDialogIsOpen(), giveOnceWhateverWaitedHadItsTurn)
+  window.addEventListener('keyup', onEscUpOrANewEsc)
+  window.addEventListener('keydown', onEscUpOrANewEsc, true)
 }
 
 const anotherAskBoxOnScreen = (el: HTMLElement): HTMLElement | undefined =>

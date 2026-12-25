@@ -398,7 +398,8 @@ export default function App(): JSX.Element {
   }, [])
 
   const focusTheSessionOnScreen = useCallback((): void => {
-    if (!useStore.getState().workbenchFull) returnFocus()
+    const { workbenchFull, centrePage } = useStore.getState()
+    if (!workbenchFull && !centrePage) returnFocus()
   }, [returnFocus])
 
   const toggleWorkbench = useCallback((): void => {
