@@ -1,24 +1,50 @@
 import fs from 'fs'
 import path from 'path'
-import { isPlaceholderSessionTitle } from '@shared/types'
-import { SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
+import { isPlaceholderSessionTitle, UNREACHABLE_NOTICE } from '@shared/types'
+import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
+import { turnErrorLine } from '@shared/turns'
+import { firstFreeNameIfAny, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
+import { errorText } from '@core/errorText'
 import { branchExists, type GitOut } from '@core/worktree'
 import type {
   BackendSessionRow,
   ResumeFailure,
   ResumePlan,
-  SessionResumeRequest
+  SessionResumeRequest,
+  SessionResumeResult
 } from '@shared/types'
 
 export const THE_SESSION_FOLDER_IS_MISSING = 'The session folder is missing.'
 
+export class MachineOutOfReach extends Error {
+  constructor(message: string = UNREACHABLE_NOTICE) {
+    super(message)
+  }
+}
+
 export class ResumeRefused extends Error {
   constructor(
     readonly code: ResumeFailure,
-    message: string = code
+    message: string = code,
+    readonly reason?: string
   ) {
     super(message)
   }
+}
+
+const WHERE_GIT_SAYS_WHAT_WENT_WRONG = /^(?:fatal|error): /m
+
+export function rebuildRefused(error: unknown): ResumeRefused {
+  const said = errorText(error)
+  const from = Math.max(0, said.search(WHERE_GIT_SAYS_WHAT_WENT_WRONG))
+  const reason = turnErrorLine(said.slice(from)) || undefined
+  return new ResumeRefused('rebuild-failed', undefined, reason)
+}
+
+export function resumeFailed(error: unknown): Extract<SessionResumeResult, { ok: false }> {
+  return error instanceof ResumeRefused
+    ? { ok: false, code: error.code, reason: error.reason }
+    : { ok: false, code: 'backend', message: errorText(error) }
 }
 
 export async function rebuildsTheWorktree(
@@ -30,6 +56,7 @@ export async function rebuildsTheWorktree(
 
 export interface ResumeProbes {
   dirExists(p: string): boolean | Promise<boolean>
+  halfMade(tree: string): Promise<boolean>
   occupantOf(dir: string): string | null
   recorded?(dir: string): boolean
   branchExists(repoDir: string, branch: string): Promise<boolean>
@@ -44,10 +71,14 @@ export function dirExistsSync(p: string): boolean {
   }
 }
 
-export function gitProbes(git: GitOut): Omit<ResumeProbes, 'dirExists' | 'occupantOf'> {
+export function gitProbes(git: GitOut): Pick<ResumeProbes, 'branchExists' | 'headAt'> {
+  const failed = (_said: string, noAnswer?: boolean): void => {
+    if (noAnswer) throw new MachineOutOfReach()
+  }
   return {
-    branchExists: (repoDir, branch) => branchExists(git, repoDir, branch),
-    headAt: async (repoDir) => (await git(repoDir, ['rev-parse', 'HEAD']))?.trim() || null
+    branchExists: (repoDir, branch) => branchExists(git, repoDir, branch, failed),
+    headAt: async (repoDir) =>
+      (await git(repoDir, ['rev-parse', 'HEAD'], undefined, failed))?.trim() || null
   }
 }
 
@@ -58,10 +89,13 @@ export function occupantName(s: { title: string; sessionId: string }): string {
 
 // CC§3
 export function worktreeHomeRoot(worktreePath: string): string | null {
-  if (!path.isAbsolute(worktreePath)) return null
-  const home = path.dirname(worktreePath)
+  const remote = parseRemoteKey(worktreePath)
+  const tree = remote?.path ?? worktreePath
+  if (!path.isAbsolute(tree)) return null
+  const home = path.dirname(tree)
   const root = path.dirname(path.dirname(home))
-  return path.join(root, SESSION_WORKTREES_FOLDER) === home ? root : null
+  if (path.join(root, SESSION_WORKTREES_FOLDER) !== home) return null
+  return remote ? formatRemoteKey(remote.host, root) : root
 }
 
 export function worktreeFolderAround(dir: string): string | undefined {
@@ -76,15 +110,32 @@ export function worktreeNameAround(dir: string): string | undefined {
   return tree && path.basename(tree)
 }
 
-const RENAME_SUFFIX_CAP = 100
+// CC§3
+function freeWorktreeName(
+  base: string,
+  repo: string,
+  home: string,
+  probes: ResumeProbes
+): Promise<string | undefined> {
+  const taken = async (name: string): Promise<boolean> =>
+    name === base ||
+    !!probes.recorded?.(`${home}/${name}`) ||
+    (await probes.dirExists(`${home}/${name}`)) ||
+    (await probes.branchExists(repo, `worktree-${name}`))
+  return firstFreeNameIfAny(base, taken)
+}
 
 // CC§3
-async function freeWorktreeName(base: string, home: string, probes: ResumeProbes): Promise<string> {
-  const taken = async (dir: string): Promise<boolean> =>
-    !!probes.recorded?.(dir) || (await probes.dirExists(dir))
-  let n = 2
-  while (n < RENAME_SUFFIX_CAP && (await taken(`${home}/${base}-${n}`))) n++
-  return `${base}-${n}`
+export async function halfMadeByGit(
+  cwd: string,
+  probes: Pick<ResumeProbes, 'halfMade' | 'branchExists'>
+): Promise<boolean> {
+  const root = worktreeHomeRoot(cwd)
+  return (
+    !!root &&
+    (await probes.halfMade(cwd)) &&
+    (await probes.branchExists(root, `worktree-${path.basename(cwd)}`))
+  )
 }
 
 // CC§3
@@ -98,7 +149,18 @@ async function planUnboundRebuild(cwd: string, probes: ResumeProbes): Promise<Re
   return { action: 'rebuild', worktreeName, worktreePath: cwd, branch, baseRef, resumeCwd: cwd }
 }
 
-export async function planResume(
+export function planResume(
+  row: BackendSessionRow | undefined,
+  probes: ResumeProbes,
+  bucketDir?: string
+): Promise<ResumePlan> {
+  return planWithProbes(row, probes, bucketDir).catch((error): ResumePlan => {
+    if (!(error instanceof MachineOutOfReach)) throw error
+    return { action: 'unavailable', reason: 'unreachable' }
+  })
+}
+
+async function planWithProbes(
   row: BackendSessionRow | undefined,
   probes: ResumeProbes,
   bucketDir?: string
@@ -106,7 +168,8 @@ export async function planResume(
   if (!row) return { action: 'unavailable', reason: 'not-found' }
   const ws = row.worktreeState
   if (!ws) {
-    if (await probes.dirExists(row.cwd)) return { action: 'direct', cwd: row.cwd }
+    if ((await probes.dirExists(row.cwd)) && !(await halfMadeByGit(row.cwd, probes)))
+      return { action: 'direct', cwd: row.cwd }
     return planUnboundRebuild(row.cwd, probes)
   }
   // CC§2 CC§3
@@ -115,7 +178,11 @@ export async function planResume(
       ? ws.worktreePath
       : ws.originalCwd
 
-  if (!(await probes.dirExists(ws.worktreePath))) {
+  const occupiedBy = probes.occupantOf(ws.worktreePath)
+  if (
+    !(await probes.dirExists(ws.worktreePath)) ||
+    (!occupiedBy && (await probes.halfMade(ws.worktreePath)))
+  ) {
     // CC§3
     const branchLives = await probes.branchExists(ws.originalCwd, ws.worktreeBranch)
     return {
@@ -128,7 +195,6 @@ export async function planResume(
     }
   }
 
-  const occupiedBy = probes.occupantOf(ws.worktreePath)
   // CC§3
   if (!occupiedBy) return { action: 'direct', cwd: resumeCwd }
   return {
@@ -137,6 +203,11 @@ export async function planResume(
     worktreeName: ws.worktreeName,
     occupiedBy,
     resumeCwd,
-    renamedName: await freeWorktreeName(ws.worktreeName, path.dirname(ws.worktreePath), probes)
+    renamedName: await freeWorktreeName(
+      ws.worktreeName,
+      ws.originalCwd,
+      path.dirname(ws.worktreePath),
+      probes
+    )
   }
 }

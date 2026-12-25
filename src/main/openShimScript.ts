@@ -13,6 +13,13 @@ export const NEWID_FN = `newid() {
   echo "$u"
 }`
 
+// ADR-0062
+export const KOLOFT_PID_FILE_ENV = 'KOLOFT_PID_FILE'
+const pidIn = (file: string): string => `kill -0 "$(cat ${file} 2>/dev/null)" 2>/dev/null`
+export const KOLOFT_IS_RUNNING = pidIn(`"$${KOLOFT_PID_FILE_ENV}"`)
+export const koloftIsRunning = (pidFile: string | undefined): string =>
+  pidFile ? pidIn(shq(pidFile)) : 'true'
+
 export const OPEN_SHIM_HEAD = `#!/usr/bin/env bash
 : koloft open shim
 self_dir="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
@@ -76,10 +83,10 @@ write_drop() {
 export const TAB_OPEN_SHIM_SENT = 'koloft-open:sent'
 
 // CODEX§12
-function tabOpenShimScript(requestDir: string): string {
+function tabOpenShimScript(requestDir: string, koloftPidFile: string | undefined): string {
   const dir = shq(requestDir)
   return `${OPEN_SHIM_HEAD}
-[ -d ${dir} ] || passthrough "$@"
+[ -d ${dir} ] && ${koloftIsRunning(koloftPidFile)} || passthrough "$@"
 ${OPEN_SHIM_TARGET}
 if write_drop ${dir} ""; then echo ${TAB_OPEN_SHIM_SENT}; else echo koloft-open:blocked; fi
 exit 0
@@ -99,9 +106,39 @@ const ZSH_DOTFILES = ['.zshenv', '.zprofile', '.zshrc', '.zlogin', '.zlogout']
 const ZSH_FILES_AFTER_PATH_HELPER = ['.zprofile', '.zshrc', '.zlogin']
 const USER_ZDOTDIR_VAR = 'koloft_user_zdotdir'
 const FOUND_ZDOTDIR_VAR = 'koloft_found_zdotdir'
+const USER_BASH_ENV_VAR = 'koloft_user_bash_env'
 
-export function unlessInAKoloftRunsShim(file: string | undefined): string | undefined {
-  return file && OPEN_SHIM_FOLDER.test(path.basename(path.dirname(file))) ? undefined : file
+const SHELL_FILE_VARS = ['ZDOTDIR', 'BASH_ENV'] as const
+
+function usersValueBehind(name: string, found: string): string | undefined {
+  const [file, variable] =
+    name === 'ZDOTDIR'
+      ? [path.join(found, '.zshenv'), USER_ZDOTDIR_VAR]
+      : [found, USER_BASH_ENV_VAR]
+  const itsLine = new RegExp(`^${variable}='((?:[^']|'\\\\'')*)'$`, 'm')
+  try {
+    const line = fs.readFileSync(file, 'utf8').match(itsLine)
+    return line?.[1].replace(/'\\''/g, "'") || undefined
+  } catch {
+    return undefined
+  }
+}
+
+const isAKoloftRunsShim = (dir: string): boolean => OPEN_SHIM_FOLDER.test(path.basename(dir))
+const inAKoloftRunsShim = (file: string): boolean => isAKoloftRunsShim(path.dirname(file))
+
+export function forgetAnOuterKoloftsShell(env: NodeJS.ProcessEnv): void {
+  for (const name of SHELL_FILE_VARS) {
+    const file = env[name]
+    if (!file || !inAKoloftRunsShim(file)) continue
+    const users = usersValueBehind(name, file)
+    if (users && !inAKoloftRunsShim(users)) env[name] = users
+    else delete env[name]
+  }
+  if (env.PATH)
+    env.PATH = env.PATH.split(':')
+      .filter((dir) => !isAKoloftRunsShim(dir))
+      .join(':')
 }
 
 // PLATFORM§2 CODEX§12
@@ -137,9 +174,21 @@ export function bashEnvFileIn(shimDir: string): string {
   return path.join(shimDir, 'bash_env')
 }
 
+function wordBashExpandsAsItDoesBashEnv(value: string): string {
+  const tilde = /^~[\w.+-]*\//.exec(value)?.[0] ?? ''
+  const loneQuotesEscaped = value
+    .slice(tilde.length)
+    .replace(/\\.|["\\]/gs, (found) => (found.length === 2 ? found : `\\${found}`))
+  return `${tilde}"${loneQuotesEscaped}"`
+}
+
 // CODEX§12
-function bashEnvScript(shimDir: string): string {
-  return `if shopt -q login_shell && [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi\nexport PATH=${shq(shimDir)}:"$PATH"\n`
+function bashEnvScript(shimDir: string, userBashEnv: string | undefined): string {
+  const shimFirst = `export PATH=${shq(shimDir)}:"$PATH"\n`
+  if (!userBashEnv)
+    return `if shopt -q login_shell && [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi\n${shimFirst}`
+  const own = wordBashExpandsAsItDoesBashEnv(userBashEnv)
+  return `${USER_BASH_ENV_VAR}=${shq(userBashEnv)}\nif [ -r ${own} ]; then . ${own}; fi\n${shimFirst}`
 }
 
 export interface OpenShim {
@@ -152,7 +201,9 @@ export interface OpenShim {
 export function writeOpenShim(
   root: string,
   token: string,
-  userZdotdir: string | undefined
+  userZdotdir: string | undefined,
+  userBashEnv?: string,
+  koloftPidFile?: string
 ): OpenShim {
   const shimDir = path.join(root, token)
   const zdotDir = path.join(shimDir, 'zdot')
@@ -164,18 +215,30 @@ export function writeOpenShim(
   }
   try {
     fs.mkdirSync(zdotDir, { recursive: true })
-    fs.writeFileSync(path.join(shimDir, 'open'), tabOpenShimScript(shim.requestDir), {
-      mode: 0o755
-    })
+    fs.writeFileSync(
+      path.join(shimDir, 'open'),
+      tabOpenShimScript(shim.requestDir, koloftPidFile),
+      {
+        mode: 0o755
+      }
+    )
     for (const name of ZSH_DOTFILES)
       fs.writeFileSync(path.join(zdotDir, name), zdotFile(name, userZdotdir, zdotDir, shimDir))
-    fs.writeFileSync(shim.bashEnv, bashEnvScript(shimDir))
+    fs.writeFileSync(shim.bashEnv, bashEnvScript(shimDir, userBashEnv))
     fs.mkdirSync(shim.requestDir, { mode: 0o700 })
   } catch (error) {
     removeOpenShim(shim)
     throw error
   }
   return shim
+}
+
+// ADR-0052 ADR-0062
+export function onlyOursAfterKoloftWasGone(requestDir: string): void {
+  fs.mkdirSync(requestDir, { recursive: true, mode: 0o700 })
+  const { uid, mode } = fs.lstatSync(requestDir)
+  if (uid !== process.getuid!() || mode & 0o077)
+    throw new Error(`${requestDir} belongs to someone else now`)
 }
 
 export function removeOpenShim(shim: OpenShim): void {

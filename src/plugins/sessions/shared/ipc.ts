@@ -5,6 +5,7 @@ export const CHANNELS = {
   update: 'sessions:update',
   activity: 'sessions:activity',
   list: 'sessions:list',
+  staysOpenInATab: 'sessions:staysOpenInATab',
   resumePlan: 'sessions:resumePlan',
   resume: 'sessions:resume',
   archive: 'sessions:archive',
@@ -16,12 +17,15 @@ export const CHANNELS = {
   noAccountToResume: 'sessions:noAccountToResume',
   leftovers: 'sessions:leftovers',
   stopLeftover: 'sessions:stopLeftover',
+  stopBackground: 'sessions:stopBackground',
   ports: 'sessions:ports',
   search: 'sessions:search',
   searchHits: 'sessions:search-hits',
   relocated: 'session:relocated',
   attentionList: 'attention:list',
   activeTab: 'attention:active-tab',
+  clearAttention: 'attention:clear',
+  pagesWaiting: 'attention:pages-waiting',
   activateTab: 'attention:activate-tab',
   attentionChanged: 'attention:changed',
   defaultsRead: 'sessionDefaults:read',
@@ -30,7 +34,14 @@ export const CHANNELS = {
   instructionAsks: 'instructions:asks',
   instructionAsksList: 'instructions:list',
   instructionAnswer: 'instructions:answer',
+  projectSettingsRead: 'projectSettings:read',
+  projectSettingsAnswer: 'projectSettings:answer',
   worktrees: 'workspace:worktrees'
 } as const
 
 export type { InstructionsSaveResult } from '@core/ownerInstructions'
+
+export interface ForceCloseResult {
+  ok: boolean
+  ownerToldWhy: boolean
+}

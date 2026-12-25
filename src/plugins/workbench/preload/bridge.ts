@@ -1,4 +1,5 @@
 import type { PreloadIpc } from '@core/ipc'
+import type { PreviewProblem } from '@shared/preview'
 import type {
   BrowserAudioState,
   BrowserAuthChallenge,
@@ -8,9 +9,11 @@ import type {
   BrowserJsDialog,
   BrowserOpenRequest,
   BrowserOverlayOpen,
+  BrowserPageFullscreen,
   BrowserPagesInUse,
   BrowserPermissionAsk,
   BrowserPermissionRefusal,
+  PopupEvent,
   ExtensionInfo,
   ExtensionPermissionRequest,
   ExtensionPopupAnchor,
@@ -40,6 +43,7 @@ export interface WorkbenchBridge {
   }
   preview: {
     readText(path: string): Promise<string>
+    problem(path: string): Promise<PreviewProblem | null>
     openFileDialog(): Promise<string | null>
     onOpenRequest(cb: (r: OpenRequest) => void): () => void
   }
@@ -98,6 +102,8 @@ export interface WorkbenchBridge {
   browserGuestLimit: number
   browser: {
     onOpenRequest(cb: (r: BrowserOpenRequest) => void): () => void
+    callPopup(guestId: number, what: string, ...args: unknown[]): Promise<unknown>
+    onPopupEvent(cb: (e: PopupEvent) => void): () => void
     onDownload(cb: (d: BrowserDownload) => void): () => void
     onDownloadEvent(cb: (e: BrowserDownloadEvent) => void): () => void
     cancelDownload(id: string): void
@@ -110,7 +116,7 @@ export interface WorkbenchBridge {
     onAudioState(cb: (s: BrowserAudioState) => void): () => void
     setMuted(guestId: number, muted: boolean): void
     copyText(text: string): void
-    onFullscreen(cb: (on: boolean) => void): () => void
+    onFullscreen(cb: (f: BrowserPageFullscreen) => void): () => void
     onBlockedScheme(cb: (url: string) => void): () => void
     onAuthChallenge(cb: (c: BrowserAuthChallenge) => void): () => void
     answerAuthChallenge(id: string, answer: BrowserDialogAnswer): void
@@ -158,6 +164,7 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
   },
   preview: {
     readText: (p) => ipc.invoke(CHANNELS.readText, p),
+    problem: (p) => ipc.invoke(CHANNELS.previewProblem, p),
     openFileDialog: () => ipc.invoke(CHANNELS.openFileDialog),
     onOpenRequest: (cb) => ipc.listen(CHANNELS.openFile, cb)
   },
@@ -192,6 +199,8 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
   browserGuestLimit: ipc.sendSync(CHANNELS.guestLimit),
   browser: {
     onOpenRequest: (cb) => ipc.listen(CHANNELS.pageOpen, cb),
+    callPopup: (guestId, what, ...args) => ipc.invoke(CHANNELS.popupCall, guestId, what, ...args),
+    onPopupEvent: (cb) => ipc.listen(CHANNELS.popupEvent, cb),
     onDownload: (cb) => ipc.listen(CHANNELS.download, cb),
     onDownloadEvent: (cb) => ipc.listen(CHANNELS.downloadEvent, cb),
     cancelDownload: (id) => ipc.send(CHANNELS.downloadCancel, id),
@@ -215,7 +224,7 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
     overlayReady: () => ipc.send(CHANNELS.overlayReady),
     setOverlayGuest: (guestId, on) => ipc.send(CHANNELS.overlayGuest, guestId, on),
     setGuestOwner: (guestId, ownerTabId) => ipc.send(CHANNELS.guestOwner, guestId, ownerTabId),
-    reportComposing: (on) => ipc.send(CHANNELS.hostComposing, on),
+    reportComposing: (on) => ipc.send(CHANNELS.userComposing, on),
     onTakeInputMethodBack: (cb) => ipc.listen(CHANNELS.takeInputMethodBack, cb),
     takeInputMethodBackInPage: (guestId) => ipc.send(CHANNELS.takeInputMethodBackInPage, guestId),
     onMemoryCritical: (cb) => ipc.listen(CHANNELS.memoryCritical, cb),

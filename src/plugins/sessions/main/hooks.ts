@@ -3,10 +3,9 @@ import fs from 'fs'
 import path from 'path'
 import type { SentNote } from '@core/agent/sessionBackends'
 import { openingsKoloftMustHaveSent } from '@core/hookMoments'
-import { writeWholeBeforeVisible } from '../../../main/jsonDrops'
 import {
-  OWNER_ASLEEP_FILE,
-  ownerAsleepMarker,
+  SENT_NOTES_KEPT_PER_TAB,
+  SENT_NOTES_TRIMMED_ONCE_PAST,
   sentIdsFile,
   sentWordsFile,
   sentWordsLine
@@ -18,7 +17,12 @@ export interface HookDirs {
   regDir: string
 }
 
-export function pruneStale(dir: string, maxAgeMs = 12 * 60 * 60 * 1000, everyEntry = false): void {
+export function pruneStale(
+  dir: string,
+  maxAgeMs = 12 * 60 * 60 * 1000,
+  everyEntry = false,
+  stillNeeded: (name: string) => boolean = () => false
+): void {
   let names: string[]
   try {
     names = fs.readdirSync(dir)
@@ -28,6 +32,7 @@ export function pruneStale(dir: string, maxAgeMs = 12 * 60 * 60 * 1000, everyEnt
   const now = Date.now()
   for (const name of names) {
     if (!everyEntry && !name.endsWith('.json') && !name.endsWith('.jsonl')) continue
+    if (stillNeeded(name)) continue
     const full = path.join(dir, name)
     try {
       if (now - fs.statSync(full).mtimeMs > maxAgeMs)
@@ -37,7 +42,7 @@ export function pruneStale(dir: string, maxAgeMs = 12 * 60 * 60 * 1000, everyEnt
 }
 
 const TAB_MARKER =
-  /^(.+)\.(answerable|conductor|said|said\.task-first|typed|discord-ids|discord-said|allow|notice(\.\w+)*)$/
+  /^(.+)\.(answerable|conductor|said|said\.task-first|said\.said-to-the-starter|typed|level|discord-ids|discord-said|allow|beside-first|launched|standing|notice(\.\w+)*)$/
 
 // ADR-0004
 function pruneMarkersOfDeadTabs(regDir: string, peerOwnsTab: (tabId: string) => boolean): void {
@@ -61,8 +66,8 @@ export function setupHooks(peerOwnsTab: (tabId: string) => boolean): HookDirs {
 
   fs.mkdirSync(settingsDir, { recursive: true })
   fs.mkdirSync(regDir, { recursive: true })
-  pruneStale(regDir)
-  pruneStale(settingsDir)
+  const ofAPeersTab = (name: string): boolean => peerOwnsTab(name.split('.')[0])
+  for (const dir of [regDir, settingsDir]) pruneStale(dir, undefined, false, ofAPeersTab)
   pruneMarkersOfDeadTabs(regDir, peerOwnsTab)
 
   return { hookDir, settingsDir, regDir }
@@ -70,18 +75,22 @@ export function setupHooks(peerOwnsTab: (tabId: string) => boolean): HookDirs {
 
 // ADR-0028
 export function opensAsOnlyKoloftSends(text: string): boolean {
-  return openingsKoloftMustHaveSent().some((o) => text.startsWith(o))
+  return openingsKoloftMustHaveSent().some(
+    (o) => text.startsWith(o) || text === o.trimEnd() || text.startsWith(`${o.trimEnd()}\n`)
+  )
 }
 
 export function noteSent(regDir: string, tabId: string, note: SentNote): void {
-  if ('id' in note) fs.appendFileSync(sentIdsFile(regDir, tabId), `${note.id}\n`)
-  else fs.appendFileSync(sentWordsFile(regDir, tabId), sentWordsLine(note.words))
-}
-
-export function markOwnerAsleep(regDir: string, awakeTabs: string[] | null): void {
-  const file = path.join(regDir, OWNER_ASLEEP_FILE)
-  if (awakeTabs) writeWholeBeforeVisible(file, ownerAsleepMarker(awakeTabs))
-  else fs.rmSync(file, { force: true })
+  const [file, line] =
+    'id' in note
+      ? [sentIdsFile(regDir, tabId), `${note.id}\n`]
+      : [sentWordsFile(regDir, tabId), sentWordsLine(note.words)]
+  fs.appendFileSync(file, line)
+  const lines = fs.readFileSync(file, 'utf8').split('\n').slice(0, -1)
+  if (lines.length <= SENT_NOTES_TRIMMED_ONCE_PAST) return
+  const kept = lines.slice(-SENT_NOTES_KEPT_PER_TAB)
+  fs.writeFileSync(`${file}.new`, kept.map((l) => `${l}\n`).join(''))
+  fs.renameSync(`${file}.new`, file)
 }
 
 export function forgetAssistMarkers(regDir: string, tabId: string): void {

@@ -29,7 +29,8 @@ const CODEX_FLAGS_FOLLOWED_BY_A_VALUE = [
   '--cd',
   '--add-dir',
   '-a',
-  '--ask-for-approval'
+  '--ask-for-approval',
+  '--env'
 ].join('|')
 
 // CODEX§18

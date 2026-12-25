@@ -11,6 +11,7 @@ import {
 import { expect } from './app'
 import { centerTerm, readCalls, runIn } from './p1'
 import type { E2EEnv } from './env'
+import { BROWSER_PARTITION } from '../../../src/shared/types'
 
 export const BROWSER = {
   surface: '.wb-panel',
@@ -265,6 +266,21 @@ export async function guestByUrl(
   }
 }
 
+export async function guestByTitle(app: ElectronApplication, title: string): Promise<Page> {
+  let found: Page | undefined
+  await expect
+    .poll(
+      async () => {
+        for (const guest of guestPages(app))
+          if ((await guest.title().catch(() => '')) === title) found = guest
+        return !!found
+      },
+      { timeout: 20_000, message: `no guest page titled ${title}` }
+    )
+    .toBe(true)
+  return found!
+}
+
 // PLATFORM§18
 export async function guestType(guest: Page, selector: string, text: string): Promise<void> {
   const field = guest.locator(selector)
@@ -310,6 +326,60 @@ export async function guestContents(app: ElectronApplication): Promise<GuestCont
         crashed: w.isCrashed()
       }))
   )
+}
+
+export async function popupPages(app: ElectronApplication): Promise<string[]> {
+  return app.evaluate(
+    ({ webContents, session }, partition) =>
+      webContents
+        .getAllWebContents()
+        .filter((w) => w.getType() === 'window' && w.session === session.fromPartition(partition))
+        .map((w) => w.getTitle() || w.getURL()),
+    BROWSER_PARTITION
+  )
+}
+
+interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+// PLATFORM§8
+export async function popupDrawnAt(app: ElectronApplication, title: string): Promise<Box | null> {
+  return app.evaluate(({ BrowserWindow }, wanted) => {
+    const KEPT_IN_THE_WINDOW_PX = 1
+    for (const win of BrowserWindow.getAllWindows()) {
+      const [width, height] = win.getContentSize()
+      for (const view of win.contentView.children as Electron.WebContentsView[]) {
+        if (view.webContents?.getTitle() !== wanted) continue
+        const box = view.getBounds()
+        if (width - box.x > KEPT_IN_THE_WINDOW_PX && height - box.y > KEPT_IN_THE_WINDOW_PX)
+          return box
+      }
+    }
+    return null
+  }, title)
+}
+
+export async function mouseAwayFromHoverTips(page: Page): Promise<void> {
+  await page.mouse.move(1, 1)
+}
+
+export async function expectPopupFillsItsTab(
+  app: ElectronApplication,
+  page: Page,
+  title: string
+): Promise<void> {
+  await mouseAwayFromHoverTips(page)
+  await expect(async () => {
+    const tab = (await page.locator('.wb-panel div.bguest:visible').boundingBox())!
+    const drawn = await popupDrawnAt(app, title)
+    expect(drawn).not.toBeNull()
+    for (const side of ['x', 'y', 'width', 'height'] as const)
+      expect(Math.abs(drawn![side] - tab[side]), side).toBeLessThanOrEqual(1)
+  }).toPass({ timeout: 20_000 })
 }
 
 export async function crashGuest(app: ElectronApplication, urlPart: string): Promise<void> {
@@ -485,6 +555,35 @@ export async function cdpEndpointOf(env: E2EEnv): Promise<string> {
 
 export async function connectCdp(_page: Page, url: string): Promise<Browser> {
   return await chromium.connectOverCDP(url)
+}
+
+// PLATFORM§10
+export async function inputMethodIn(
+  guest: Page
+): Promise<{ openAWord(): Promise<void>; pickTheWord(): Promise<void> }> {
+  const cdp = await guest.context().newCDPSession(guest)
+  return {
+    openAWord: async () => {
+      await cdp.send('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 })
+    },
+    pickTheWord: async () => {
+      await cdp.send('Input.insertText', { text: '你' })
+    }
+  }
+}
+
+// PLATFORM§10
+export async function countHandBacksInTheWindow(page: Page): Promise<() => Promise<number>> {
+  type Counting = Window & { __handBacks: number }
+  await page.evaluate(() => {
+    const w = window as unknown as Counting
+    w.__handBacks = 0
+    new MutationObserver((changes) => {
+      for (const change of changes)
+        for (const added of change.addedNodes) if (added.nodeName === 'TEXTAREA') w.__handBacks++
+    }).observe(document.body, { childList: true })
+  })
+  return () => page.evaluate(() => (window as unknown as Counting).__handBacks)
 }
 
 // PLATFORM§17

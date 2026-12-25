@@ -3,6 +3,7 @@ import { SessionBackends, type SessionBackend } from '../../../../src/core/agent
 import { rowsKeptInMemory } from '../../../../src/agents/kit/main/rowsKeptInMemory'
 import { sessionEventFromHook } from '../../../../src/agents/claude/main/sessionTracker'
 import {
+  BACKEND_LABEL,
   effectiveBackend,
   identityOf,
   launchMenus,
@@ -19,7 +20,13 @@ import { agyBackend } from '../../../../src/agents/agy/main/backend'
 import type { AgySessions } from '../../../../src/agents/agy/main/agySessions'
 import type { ResumeProbes } from '../../../../src/main/resumePlan'
 import { KEEPS_NO_WORKTREE_RECORDS } from '../../../../src/core/agent/worktreeRecords'
-import type { BackendId, BackendSessionInfo, BackendSessionRow } from '@shared/types'
+import type {
+  BackendId,
+  BackendSessionInfo,
+  BackendSessionRow,
+  CreateTabOptions,
+  SessionResumeRequest
+} from '@shared/types'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { agentManifest } from '@core/agent/registry'
 import { coversTerminalWhileResuming } from '../../../../src/renderer/src/agentUi'
@@ -220,6 +227,160 @@ describe('session backend boundary', () => {
     ).resolves.toMatchObject({ ok: true })
   })
 
+  // CC§3
+  it('a worktree name Koloft picked takes the next free -N when the machine has it taken or another launch into the same repo is starting in it, whichever path that launch came by, until that tab ends; a name typed by hand keeps its name and holds it', async () => {
+    const registry = new SessionBackends(lifecycle())
+    let tabs = 0
+    const open = new Set<string>()
+    const asked: (string | undefined)[] = []
+    for (const id of SESSION_BACKENDS)
+      registry.register({
+        ...stubBackend(id),
+        hasTab: (tabId) => open.has(tabId),
+        create: async (o) => {
+          asked.push(o.worktree)
+          const tab = `tab-${++tabs}`
+          open.add(tab)
+          return { ok: true as const, id: tab, cwd: '/repo' }
+        }
+      })
+    registry.worktreeRootOf = async (workspace) => workspace.replace(/\/app$/, '')
+    registry.worktreeNameTakenAt = async (_root, name) => name === 'issue-7'
+    const picked = (kind: BackendId, cwd = '/repo') =>
+      registry.create({ kind, cwd, worktree: 'issue-7', anyFreeWorktreeName: true })
+    const [first, second] = await Promise.all([picked('claude'), picked('codex', '/repo/app')])
+    await registry.create({ kind: 'agy', cwd: '/repo', worktree: 'issue-7' })
+    await registry.create({ kind: 'claude', cwd: '/repo/app', worktree: 'typed' })
+    const takenNow = await registry.worktreeNamesTakenIn('/repo')
+    expect(await takenNow('typed')).toBe(true)
+    expect(await takenNow('issue-7-3')).toBe(true)
+    expect(await takenNow('issue-7-4')).toBe(false)
+    open.delete('tab-1')
+    registry.tabExited({ tabId: 'tab-1', exitCode: 0, crashed: false }, () => undefined)
+    open.delete('tab-2')
+    const third = await picked('claude')
+    expect(asked).toEqual(['issue-7-2', 'issue-7-3', 'issue-7', 'typed', 'issue-7-2'])
+    expect([first, second, third].map((r) => r.ok && r.worktree)).toEqual([
+      'issue-7-2',
+      'issue-7-3',
+      'issue-7-2'
+    ])
+  })
+
+  // CC§3
+  it.each(SESSION_BACKENDS)(
+    'a worktree name typed by hand whose old branch could be reopened starts %s in the reopened folder, trusted, with no worktree left to make; a name with nothing to reopen, one Koloft picked and a scheduled one are handed over as they are, and the last two never reopen a branch',
+    async (kind) => {
+      const registry = new SessionBackends(lifecycle())
+      const asked: Pick<CreateTabOptions, 'cwd' | 'worktree' | 'trustFolder'>[] = []
+      registry.register({
+        ...stubBackend(kind),
+        create: async ({ cwd, worktree, trustFolder }) => {
+          asked.push({ cwd, worktree, trustFolder })
+          return { ok: true as const, id: `tab-${asked.length}`, cwd: cwd! }
+        }
+      })
+      registry.worktreeRootOf = async (workspace) => workspace.replace(/\/app$/, '')
+      registry.reopenLeftWorktree = async (root, name) =>
+        name === 'left' ? `${root}/.claude/worktrees/${name}` : undefined
+      const typed = { kind, cwd: '/repo/app' }
+      await expect(registry.create({ ...typed, worktree: 'left' })).resolves.toMatchObject({
+        cwd: '/repo/.claude/worktrees/left'
+      })
+      await registry.create({ ...typed, worktree: 'fresh' })
+      await registry.create({ ...typed, worktree: 'left', anyFreeWorktreeName: true })
+      await registry.create({ ...typed, worktree: 'left', scheduled: true })
+      expect(asked).toEqual([
+        { cwd: '/repo/.claude/worktrees/left', worktree: undefined, trustFolder: true },
+        { cwd: '/repo/app', worktree: 'fresh', trustFolder: undefined },
+        { cwd: '/repo/app', worktree: 'left', trustFolder: undefined },
+        { cwd: '/repo/app', worktree: 'left', trustFolder: undefined }
+      ])
+    }
+  )
+
+  it.each(SESSION_BACKENDS)(
+    'a %s launch whose picked worktree name and all its numbered copies are taken is refused with one line naming it, starts nothing, and the next launch under another name works',
+    async (kind) => {
+      const registry = new SessionBackends(lifecycle())
+      const asked: (string | undefined)[] = []
+      registry.register({
+        ...stubBackend(kind),
+        hasTab: () => true,
+        create: async (o) => {
+          asked.push(o.worktree)
+          return { ok: true as const, id: `tab-${asked.length}`, cwd: '/repo' }
+        }
+      })
+      let looks = 0
+      registry.worktreeNameTakenAt = async (_root, name) => {
+        if (++looks > 1000) throw new Error('kept looking for a free name for ever')
+        return name.startsWith('issue-7')
+      }
+      const picked = (worktree: string) =>
+        registry.create({ kind, cwd: '/repo', worktree, anyFreeWorktreeName: true })
+      await registry.create({ kind, cwd: '/repo', worktree: 'issue-7-100' })
+      await expect(picked('issue-7')).rejects.toThrow(/^No free .*"issue-7".*$/)
+      expect(asked).toEqual(['issue-7-100'])
+      await expect(picked('issue-8')).resolves.toMatchObject({ ok: true })
+      expect(asked).toEqual(['issue-7-100', 'issue-8'])
+    }
+  )
+
+  it('a session another session or a scheduled task started comes back without being told to end its turns asking, however it is resumed, and a scheduled one started in a worktree is not told either', async () => {
+    const registry = new SessionBackends(lifecycle())
+    const started = { ok: true as const, id: 'tab', cwd: '/repo' }
+    const create = vi.fn(async (_: CreateTabOptions) => started)
+    const resume = vi.fn(async (_: SessionResumeRequest) => started)
+    registry.register({ ...stubBackend('agy'), create, resume })
+    const helper = sessionKey({ backendId: 'agy', sourceId: 'local', nativeSessionId: 'helper' })
+    const owners = sessionKey({ backendId: 'agy', sourceId: 'local', nativeSessionId: 'owners' })
+    registry.endsItsTurnsQuietly = (id) => id === helper
+    await registry.resume({ sessionId: helper, cwd: '/repo' })
+    await registry.resume({ sessionId: owners, cwd: '/repo' })
+    await registry.create({ kind: 'agy', cwd: '/repo', resumeSessionId: helper })
+    await registry.create({ kind: 'agy', cwd: '/repo', resumeSessionId: owners })
+    await registry.create({ kind: 'agy', cwd: '/repo', quietTurnEnds: true })
+    await registry.create({ kind: 'agy', cwd: '/repo', worktree: 'nightly', scheduled: true })
+    expect(resume.mock.calls.map(([r]) => r.quietTurnEnds)).toEqual([true, false])
+    expect(create.mock.calls.map(([o]) => o.quietTurnEnds)).toEqual([true, false, true, true])
+  })
+
+  it('while the owner has turned off sessions asking what’s next, a session of any agent the owner starts or resumes is not told to end its turns asking, and once it is back on the next one is', async () => {
+    const registry = new SessionBackends(lifecycle())
+    const started = { ok: true as const, id: 'tab', cwd: '/repo' }
+    const create = vi.fn(async (_: CreateTabOptions) => started)
+    const resume = vi.fn(async (_: SessionResumeRequest) => started)
+    for (const backend of SESSION_BACKENDS)
+      registry.register({ ...stubBackend(backend), create, resume })
+    let ownerWants = false
+    registry.ownerWantsWhatIsNextAsked = () => ownerWants
+    const startsAndResumesEach = async (): Promise<void> => {
+      for (const backend of SESSION_BACKENDS) {
+        const owners = sessionKey({ backendId: backend, sourceId: 'local', nativeSessionId: 'o' })
+        await registry.create({ kind: backend, cwd: '/repo' })
+        await registry.create({ kind: backend, cwd: '/repo', resumeSessionId: owners })
+        await registry.resume({ sessionId: owners, cwd: '/repo' })
+      }
+    }
+    const told = (quiet: boolean) => ({
+      create: Array(2 * SESSION_BACKENDS.length).fill(quiet),
+      resume: Array(SESSION_BACKENDS.length).fill(quiet)
+    })
+    const quietTurnEndsHandedOver = () => ({
+      create: create.mock.calls.map(([o]) => o.quietTurnEnds),
+      resume: resume.mock.calls.map(([r]) => r.quietTurnEnds)
+    })
+    await startsAndResumesEach()
+    expect(quietTurnEndsHandedOver()).toEqual(told(true))
+
+    create.mockClear()
+    resume.mockClear()
+    ownerWants = true
+    await startsAndResumesEach()
+    expect(quietTurnEndsHandedOver()).toEqual(told(false))
+  })
+
   it('asks whether a panel is open only of the agent that lists a session in that tab, with the screen it was handed, and cannot say for a tab whose session is not listed yet', async () => {
     const registry = new SessionBackends(lifecycle())
     const asked: string[] = []
@@ -309,6 +470,25 @@ describe('session lifecycle tap (one place turns a bind or an exit into attentio
     expect(new Set(ids).size).toBe(4)
     expect(ids.every((id) => typeof id === 'string' && id.length > 0)).toBe(true)
   })
+
+  it('a thing an agent says its session did is passed on as work it did; the line it takes back, with nothing done, is not', () => {
+    const sink = lifecycle()
+    const registry = new SessionBackends(sink)
+    registry.observe('tab', { type: 'did', what: undefined })
+    expect(sink.didSomething).not.toHaveBeenCalled()
+    registry.observe('tab', { type: 'did', what: 'Ran npm test' })
+    expect(sink.didSomething.mock.calls).toEqual([['tab']])
+  })
+
+  it('a turn that starts waiting on a busy model tells the owner once a turn; the wait ending, or a second wait in that turn, tells nobody', () => {
+    const registry = new SessionBackends(lifecycle())
+    const told: string[] = []
+    registry.modelBusy = (tabId) => told.push(tabId)
+    registry.observe('tab', { type: 'model-busy', busy: true, tell: true })
+    registry.observe('tab', { type: 'model-busy', busy: false, tell: false })
+    registry.observe('tab', { type: 'model-busy', busy: true, tell: false })
+    expect(told).toEqual(['tab'])
+  })
 })
 
 describe('coversTerminalWhileResuming (which resuming tabs get the "Resuming" cover over their terminal)', () => {
@@ -363,12 +543,14 @@ describe('mightNotTakeAMessageWhileItsTurnRuns (the flag that picks the names th
         NO_RESUME_IS_PLANNED_HERE,
         () => NO_RESUME_IS_PLANNED_HERE,
         async () => {},
-        async () => undefined
+        async () => undefined,
+        () => false
       ),
       agy: agyBackend(
         sessionsOf<AgySessions>('agy'),
         NO_RESUME_IS_PLANNED_HERE,
-        () => NO_RESUME_IS_PLANNED_HERE
+        () => NO_RESUME_IS_PLANNED_HERE,
+        () => false
       )
     }
     const theTurnRuns = async () => false
@@ -520,6 +702,52 @@ describe("the owner's words an agent's hooks quote", () => {
   })
 })
 
+describe('ending a session on its machine with no tab', () => {
+  it("answers what the session's own agent answers about whether it told the owner why, and an agent whose sessions could not load told nobody", async () => {
+    const registry = new SessionBackends(lifecycle())
+    const ends: [string, string][] = []
+    registry.register({
+      ...stubBackend(SESSION_BACKENDS[0]),
+      endOnTheMachine: async (host, key) => {
+        ends.push([host, key])
+        return true
+      }
+    })
+    const keyOf = (backendId: BackendId): string =>
+      sessionKey({ backendId, sourceId: 'local', nativeSessionId: 'running-there' })
+
+    await expect(registry.endOnTheMachine('devbox', keyOf(SESSION_BACKENDS[0]))).resolves.toBe(true)
+    expect(ends).toEqual([['devbox', keyOf(SESSION_BACKENDS[0])]])
+    await expect(registry.endOnTheMachine('devbox', keyOf(SESSION_BACKENDS[1]))).resolves.toBe(
+      false
+    )
+  })
+})
+
+describe('an agent whose sessions could not load at startup', () => {
+  it('says for its sessions that the agent is not loaded, never that the session is not found; finds no live tab and no transcript, reads a folder as trusted, and refuses a new session with a rejected promise that names the agent and points at Settings ▸ Sessions', async () => {
+    const registry = new SessionBackends(lifecycle())
+    registry.register(stubBackend(SESSION_BACKENDS[0]))
+    const unloaded = SESSION_BACKENDS[1]
+    const why = `${BACKEND_LABEL[unloaded]} session data could not be loaded; see Settings ▸ Sessions.`
+    const key = sessionKey({ backendId: unloaded, sourceId: 'local', nativeSessionId: 'old' })
+    await expect(registry.resumePlan(key)).resolves.toEqual({
+      action: 'unavailable',
+      reason: 'agent-not-loaded'
+    })
+    expect(registry.aliveTabFor(key)).toBeUndefined()
+    expect(registry.noAccountToResume(key)).toBeNull()
+    expect(registry.transcriptExists(key)).toBe(false)
+    expect(registry.noUsableAccount(unloaded)).toBe(why)
+    let started: Promise<unknown> | undefined
+    expect(() => {
+      started = registry.create({ kind: unloaded, cwd: '/repo' })
+    }).not.toThrow()
+    await expect(started).rejects.toThrow(why)
+    expect(registry.trustsFolder(unloaded, '/repo')).toBe(true)
+  })
+})
+
 describe('the rows every agent gives for a workspace', () => {
   const rowsOf = (id: BackendId): Pick<SessionBackend, 'rowsPass' | 'members' | 'usedFolders'> =>
     rowsKeptInMemory({
@@ -566,5 +794,15 @@ describe('the rows every agent gives for a workspace', () => {
     expect([...withoutTheFirst.rows.members()]).toEqual(
       SESSION_BACKENDS.slice(1).map((id) => `${id}-row`)
     )
+  })
+})
+
+describe('turn-ended lastReply forwarding', () => {
+  it('passes lastReply from SessionEvent.turn-ended straight into SessionLifecycle.turnEnded without altering turn.reply', () => {
+    const lc = lifecycle()
+    const registry = new SessionBackends(lc)
+    const turn = { said: [], reply: 'Step 1.\n\nDone.', at: 1 }
+    registry.observe('tab-1', { type: 'turn-ended', turn, lastReply: 'Done.' })
+    expect(lc.turnEnded).toHaveBeenCalledWith('tab-1', turn, false, 'Done.')
   })
 })

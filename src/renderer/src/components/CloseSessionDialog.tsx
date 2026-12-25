@@ -6,7 +6,11 @@ import {
   FULL_CLOSE_CHECKING,
   FULL_CLOSE_TITLE,
   fullCloseBody,
-  fullCloseRefusedBody
+  fullCloseRefusedBody,
+  QUIT_TITLE,
+  quitLead,
+  quitNotes,
+  quitWorkLines
 } from '../closeSession'
 import { requestCloseTab } from '../closeFlow'
 
@@ -82,7 +86,7 @@ export function CloseSessionDialog(): JSX.Element | null {
         <div className="modal-header">{CLOSE_CONFIRM_TITLE}</div>
         <div className="modal-body">
           <p className="field-hint">
-            {closeConfirmBody(confirm.title, confirm.status, unsaved?.files ?? [])}
+            {closeConfirmBody(confirm.title, confirm.status, unsaved?.files, confirm.also)}
           </p>
         </div>
         <div className="modal-foot">
@@ -143,7 +147,7 @@ export function FullCloseDialog(): JSX.Element | null {
         <div className="modal-header">{FULL_CLOSE_TITLE}</div>
         <div className="modal-body">
           <p className="field-hint">
-            {refused ? fullCloseRefusedBody(shown.title) : fullCloseBody(shown.title, shown.status)}
+            {refused ? fullCloseRefusedBody(shown.title) : fullCloseBody(shown)}
           </p>
           {left === null && <p className="field-hint">{FULL_CLOSE_CHECKING}</p>}
           {left?.map((what, i) => (
@@ -158,6 +162,58 @@ export function FullCloseDialog(): JSX.Element | null {
           </button>
           <button ref={goRef} className="mini danger" disabled={left === null} onClick={go}>
             {refused ? 'Close tab only' : 'Close for good'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function QuitDialog(): JSX.Element | null {
+  const question = useStore((s) => s.quitAsked)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const stopRef = useRef<HTMLButtonElement>(null)
+  const keepRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (question) keepRef.current?.focus()
+  }, [question])
+
+  const leave = (answer: () => void): void => {
+    useStore.getState().setQuitAsked(null)
+    answer()
+  }
+  const cancel = (): void => leave(() => window.api.app.declineQuit())
+  const quit = (sessionsRunOn: boolean): void =>
+    leave(() => {
+      question?.beforeQuitting?.()
+      window.api.app.approveQuit(sessionsRunOn)
+    })
+  useDialogKeys(!!question, [cancelRef, stopRef, keepRef], cancel)
+
+  if (!question) return null
+  return (
+    <div className="modal-backdrop" onClick={cancel}>
+      <div className="modal lifecycle-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">{QUIT_TITLE}</div>
+        <div className="modal-body">
+          <p className="field-hint">{quitLead(question)}</p>
+          <p className="field-hint close-left">{quitWorkLines(question)}</p>
+          {quitNotes(question).map((note) => (
+            <p key={note} className="field-hint">
+              {note}
+            </p>
+          ))}
+        </div>
+        <div className="modal-foot">
+          <button ref={cancelRef} className="mini" onClick={cancel}>
+            Cancel
+          </button>
+          <button ref={stopRef} className="mini danger" onClick={() => quit(false)}>
+            Stop all &amp; quit
+          </button>
+          <button ref={keepRef} className="btn-primary" onClick={() => quit(true)}>
+            Keep running &amp; quit
           </button>
         </div>
       </div>

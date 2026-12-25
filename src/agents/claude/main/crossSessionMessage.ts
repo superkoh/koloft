@@ -12,9 +12,51 @@ const MS_UNTIL_A_SENDER_MAY_SEND_ONE_MORE = 2000
 
 // CC§13
 export function crossSessionLine(mode: ModeClass, body: string, id: string): string {
-  const content = `<cross-session-message from-mode="${mode}">\n${body}\n(Koloft message ${id})\n${CLOSING_TAG}`
+  return messageLine(
+    `<cross-session-message from-mode="${mode}">\n${body}\n(Koloft message ${id})\n${CLOSING_TAG}`
+  )
+}
+
+export function messageLine(content: string): string {
   return JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n'
 }
+
+export interface KoloftMessage {
+  id: string
+  mode: string
+  said: string
+  content: string
+}
+
+const KOLOFTS_ENVELOPE = new RegExp(
+  `^<cross-session-message from-mode="([a-z]+)">\\n([\\s\\S]*)\\n\\(Koloft message ([A-Za-z0-9-]+)\\)\\n${CLOSING_TAG}$`
+)
+
+export function koloftMessageIn(content: string): KoloftMessage | undefined {
+  const [, mode, said, id] = KOLOFTS_ENVELOPE.exec(content) ?? []
+  return id === undefined ? undefined : { id, mode: mode!, said: said!, content }
+}
+
+export interface ClaudeMessage {
+  fromSocket: string
+  fromName: string
+  said: string
+  content: string
+  arrivedAt: number
+}
+
+const CLAUDES_ENVELOPE = new RegExp(
+  `^<cross-session-message from="uds:([^"]+)"(?:(?: [a-z-]+="[^"]*")*? from-name="([^"]*)")?[^\\n]*>\\n([\\s\\S]*)\\n${CLOSING_TAG}$`
+)
+
+export function claudeMessageIn(content: string, arrivedAt: number): ClaudeMessage | undefined {
+  const [, fromSocket, fromName = 'a session', said = ''] = CLAUDES_ENVELOPE.exec(content) ?? []
+  return fromSocket === undefined ? undefined : { fromSocket, fromName, said, content, arrivedAt }
+}
+
+// CC§13
+export const asItIsOnceRead = (content: string): string =>
+  content.replace(/^(<cross-session-message[^>]*?) hop-chain="[^"]*"/, '$1')
 
 // CC§11 CC§13
 export function writeLine(socketPath: string, line: string): Promise<void> {

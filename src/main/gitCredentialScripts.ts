@@ -1,4 +1,9 @@
 import { shq } from '@shared/shellQuote'
+import {
+  ASK_THE_OWNER_FIRST,
+  GH_ASK_WITHOUT_SENDING_VALUES_FN,
+  GH_ROUGH_LOOK_FN
+} from './ghAskFirst'
 import { NEWID_FN } from './openShimScript'
 
 export const GIT_AUTH_WAITS_MS = 10_000
@@ -8,6 +13,7 @@ export const GH_TOKEN_VARIABLES = [
   'GH_ENTERPRISE_TOKEN',
   'GITHUB_ENTERPRISE_TOKEN'
 ]
+export const NO_SIGN_IN_FOR_OTHER_SERVERS = 'koloft-no-sign-in-for-this-server'
 const GIT_AUTH_POLL_MS = 50
 
 function requestFns(requestDir: string): string {
@@ -106,6 +112,10 @@ else
   export GH_TOKEN="$tok" GH_HOST=github.com
 fi`
 
+// PLATFORM§49
+export const GH_BORROWS_NO_OTHER_SIGN_IN = `case "$GH_HOST" in *.ghe.com) export GH_TOKEN="$tok" GH_ENTERPRISE_TOKEN= ;; esac
+export GH_TOKEN="\${GH_TOKEN:-${NO_SIGN_IN_FOR_OTHER_SERVERS}}" GH_ENTERPRISE_TOKEN="\${GH_ENTERPRISE_TOKEN:-${NO_SIGN_IN_FOR_OTHER_SERVERS}}"`
+
 // PLATFORM§49 ADR-0036
 export function machineGhWrapperScript(): string {
   return ghWrapper(MACHINE_TOKEN_FROM_HELPER)
@@ -115,7 +125,7 @@ function ghWrapper(fetchToken: string, beforeAll = ''): string {
   return `#!/bin/sh
 : koloft gh wrapper
 self="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
-${beforeAll}real=""
+${GH_ROUGH_LOOK_FN}${GH_ASK_WITHOUT_SENDING_VALUES_FN}${beforeAll}real=""
 IFS=:
 set -f
 for d in $PATH; do
@@ -135,7 +145,7 @@ if [ "$KOLOFT_GH_HANDED_OFF_PID" = "$$" ] && [ "$KOLOFT_GH_HANDED_OFF_TO" = "$re
   echo "koloft: the gh wrapper came back to itself through $real; that gh runs this one again, so take it off PATH or let it run the real gh." >&2
   exit 1
 fi
-export KOLOFT_GH_HANDED_OFF_PID="$$" KOLOFT_GH_HANDED_OFF_TO="$real"
+${ASK_THE_OWNER_FIRST}export KOLOFT_GH_HANDED_OFF_PID="$$" KOLOFT_GH_HANDED_OFF_TO="$real"
 acct="$(git config --get koloft.account 2>/dev/null)"
 plat="$(git config --get koloft.platform 2>/dev/null)"
 case "$plat" in
@@ -144,13 +154,13 @@ case "$plat" in
 esac
 case "$1 $2" in
   ${GH_AUTH_SUBCOMMANDS.map((s) => `"auth ${s}"`).join('|')})
-    echo "koloft: this repository uses the Koloft git account $acct; manage it in Koloft Settings ▸ Accounts ▸ Git accounts." >&2
+    echo "koloft: this repository uses the Koloft git account $acct; manage it in Koloft Settings ▸ Connectors ▸ Git accounts." >&2
     exit 1
     ;;
 esac
 ${fetchToken}
 if [ -z "$tok" ]; then
-  echo "koloft: Koloft did not hand over the token for $acct; sign in again in Settings ▸ Accounts." >&2
+  echo "koloft: Koloft did not hand over the token for $acct; sign in again in Settings ▸ Connectors." >&2
   exit 1
 fi
 ${GH_TOKEN_EXPORTS}

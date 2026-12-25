@@ -12,6 +12,7 @@ import {
   type E2EEnv
 } from './helpers/env'
 import { codexCalls, codexRows } from './helpers/codex'
+import { declineEachQuestionThatEndsATurn } from './helpers/workbench'
 import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
@@ -39,7 +40,7 @@ const LIVE_TOAST = 'Nothing to restart yet — this session has no conversation.
 function claudeTokenFromKeychain(): string {
   const account = process.env.KOLOFT_SMOKE_ACCOUNT
   if (!account) return ''
-  const service = process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'koloft-claude-oauth'
+  const service = process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'test-koloft-claude-oauth'
   try {
     return execFileSync('security', ['find-generic-password', '-s', service, '-a', account, '-w'], {
       encoding: 'utf8',
@@ -54,7 +55,7 @@ const REAL_CLAUDE = process.env.KOLOFT_SMOKE_CLAUDE ?? ''
 const CLAUDE_TOKEN = process.env.KOLOFT_SMOKE_OAUTH_TOKEN || claudeTokenFromKeychain()
 const HAVE_REAL_CLAUDE = fs.existsSync(REAL_CLAUDE) && !!CLAUDE_TOKEN
 const NEEDS_REAL_CLAUDE =
-  'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+  'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
 const A_REAL_MODEL_TURN_MS = 180_000
 const NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY = 0
 // CC§7
@@ -412,6 +413,7 @@ test.describe('the ⇧⌘R transcript gate against the REAL claude: opt-in, it s
     gitInit(env.workspaces.a)
     useRealClaude(env)
     const { app, page } = await launch(env)
+    const stopDeclining = declineEachQuestionThatEndsATurn(page)
     try {
       await startSessionIn(page, WS_A)
       const live = await registeredIn(env, env.workspaces.a)
@@ -438,6 +440,7 @@ test.describe('the ⇧⌘R transcript gate against the REAL claude: opt-in, it s
       await expect(page.locator('.term-island .term-wrap')).toHaveCount(1)
       await expect(wsRows(page, WS_A)).toHaveCount(1)
     } finally {
+      stopDeclining()
       await app.close().catch(() => {})
     }
   })

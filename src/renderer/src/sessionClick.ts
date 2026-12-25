@@ -1,8 +1,15 @@
 import type { SessionRow } from '@shared/types'
 import { isRemoteKey } from '@shared/remoteKey'
 import { adoptionSettled } from './adoption'
-import { resumeInFlight, resumeSession, wakeTab } from './resumeFlow'
-import { endedTabOf, isOrphanRow, liveTabOf, nextWaitingTab } from './sessionRows'
+import { resumeInFlight, resumeSession, wakeTab, type ResumeTarget } from './resumeFlow'
+import {
+  askingInTurnAfter,
+  endedTabOf,
+  everyWorkspaceRows,
+  isOrphanRow,
+  liveTabOf,
+  tabOfMark
+} from './sessionRows'
 import { useStore } from './store'
 
 export function offerForceCloseUnlessMainHasBoundIt(row: SessionRow): void {
@@ -14,6 +21,14 @@ export function offerForceCloseUnlessMainHasBoundIt(row: SessionRow): void {
         useStore.getState().setOrphanConfirm(row.id)
     })
   })
+}
+
+async function resumeUnlessItStaysOpen(row: SessionRow): Promise<void> {
+  const st = useStore.getState()
+  st.setResumeLaunch({ id: row.id, title: row.title })
+  if (!(await window.api.sessions.staysOpenInATab(row.id))) return resumeSession(row)
+  if (useStore.getState().resumeLaunch?.id === row.id) st.setResumeLaunch(null)
+  offerForceCloseUnlessMainHasBoundIt(row)
 }
 
 export function visitTab(tabId: string): void {
@@ -28,11 +43,29 @@ export function visitAndReveal(tabId: string): void {
   useStore.getState().revealTab(tabId)
 }
 
-export function visitNextWaiting(): void {
+export function visitNextAsking(): void {
   const st = useStore.getState()
-  const tabId = nextWaitingTab(st.attention, st.activeTabId, st.tabs)
-  if (tabId === st.activeTabId) st.revealTab(tabId)
-  else if (tabId) visitAndReveal(tabId)
+  const activeTab = st.tabs.find((t) => t.id === st.activeTabId)
+  for (const mark of askingInTurnAfter(st.attention, activeTab)) {
+    const tab = tabOfMark(mark, st.tabs)
+    if (tab?.id === st.activeTabId) return st.revealTab(tab.id)
+    if (tab) return visitAndReveal(tab.id)
+    if (mark.sessionId && openRowOfSession(mark.sessionId)) return
+  }
+}
+
+export function openRowOfSession(sessionId: string): boolean {
+  for (const ws of everyWorkspaceRows(useStore.getState())) {
+    const row = ws.rows.find((r) => r.id === sessionId)
+    if (!row) continue
+    openSessionRow(row, ws.workspace.path)
+    return true
+  }
+  return false
+}
+
+export function openSessionById(target: Pick<ResumeTarget, 'id' | 'backendId' | 'title'>): void {
+  if (!openRowOfSession(target.id)) void resumeSession({ ...target, restore: true })
 }
 
 export function openSessionRow(row: SessionRow, wsPath: string): void {
@@ -53,17 +86,14 @@ export function openSessionRow(row: SessionRow, wsPath: string): void {
         void resumeSession(row)
         return
       }
-      offerForceCloseUnlessMainHasBoundIt(row)
+      void resumeUnlessItStaysOpen(row)
       return
     }
     const tabId = liveTabOf(row.id, st.sessions, st.tabs)
     if (tabId) visitTab(tabId)
     return
   }
-  if (resumeInFlight(row.id)) {
-    const t = st.tabs.find((x) => x.sessionId === row.id && x.alive)
-    if (t) st.activateTab(t.id)
-    return
-  }
-  void resumeSession(row)
+  const opening = st.tabs.find((t) => t.sessionId === row.id && (t.alive || t.respawning))
+  if (opening) st.activateTab(opening.id)
+  else if (!resumeInFlight(row.id)) void resumeSession(row)
 }

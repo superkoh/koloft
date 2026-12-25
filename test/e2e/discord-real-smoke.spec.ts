@@ -16,10 +16,10 @@ import {
   startSessionIn,
   terminalText,
   waitBooted,
-  wsRows,
-  picksFor
+  wsRows
 } from './helpers/p1'
 import { startFakeDiscord, type FakeDiscord, type FakeThread } from './helpers/fakeDiscord'
+import { withBobSignedIn } from './helpers/githubAccounts'
 import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
 import { BUTLER_OFF_ITS_AGENT_LOG } from '../../src/shared/butlerStart'
@@ -30,7 +30,7 @@ import { lastCodexTurnPermissions } from './helpers/codexRollout'
 function claudeTokenFromKeychain(): string {
   const account = process.env.KOLOFT_SMOKE_ACCOUNT
   if (!account) return ''
-  const service = process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'koloft-claude-oauth'
+  const service = process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'test-koloft-claude-oauth'
   try {
     return execFileSync('security', ['find-generic-password', '-s', service, '-a', account, '-w'], {
       encoding: 'utf8',
@@ -49,7 +49,7 @@ const SIGNED_IN_CODEX_HOME = process.env.KOLOFT_SMOKE_CODEX_HOME ?? ''
 const HAVE_REAL_CODEX =
   fs.existsSync(REAL_CODEX) && fs.existsSync(path.join(SIGNED_IN_CODEX_HOME, 'auth.json'))
 const NEEDS_REAL_CLAUDE =
-  'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+  'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
 const NEEDS_REAL_CODEX =
   'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, its refresh token swapped for a dummy)'
 
@@ -73,7 +73,7 @@ function seedConductor(env: E2EEnv, backend: 'claude' | 'codex'): void {
   gitInit(env.workspaces.a)
   seedSettings(env, {
     hintsOff: true,
-    assist: { backend },
+    assist: { butler: { backend } },
     discord: {
       userId: OWNER.id,
       userName: OWNER.username,
@@ -159,6 +159,15 @@ function repliesAfter(fake: FakeDiscord, count: number): string[] {
   return conductorSaid(fake).slice(count)
 }
 
+const WORDS_ONLY_ENGLISH_USES =
+  /\b(the|and|it|its|to|for|you|what|when|now|this|with|after|back|has|i'm|i'll|i've)\b/gi
+const DIFFERENT_ENGLISH_WORDS_THAT_SHOW_ENGLISH = 2
+function readsAsEnglish(text: string): boolean {
+  const prose = text.replace(/`[^`]*`|«[^»]*»|„[^“”]*[“”]|“[^”]*”|"[^"]*"/g, ' ')
+  const words = new Set((prose.match(WORDS_ONLY_ENGLISH_USES) ?? []).map((w) => w.toLowerCase()))
+  return words.size >= DIFFERENT_ENGLISH_WORDS_THAT_SHOW_ENGLISH
+}
+
 interface Rec {
   type?: string
   message?: { role?: string; content?: unknown }
@@ -226,7 +235,7 @@ async function keepWhatHappened(env: E2EEnv, fake: FakeDiscord): Promise<void> {
 
 function seededButlerBackend(env: E2EEnv): BackendId {
   const settings = JSON.parse(fs.readFileSync(path.join(env.userData, 'settings.json'), 'utf8'))
-  return (settings as { assist: { backend: BackendId } }).assist.backend
+  return (settings as { assist: { butler: { backend: BackendId } } }).assist.butler.backend
 }
 
 function linesKoloftLogs(app: ElectronApplication): string[] {
@@ -469,9 +478,11 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
     test.setTimeout(A_REAL_MODEL_TURN_MS + 120_000)
     const fake = await realClaudeConductor(env)
     const log = fakeGhSaysMerged(env)
-    await withConductor(env, fake, async () => {
-      await checksGithubItself(fake, log)
-    })
+    await withBobSignedIn(env, () =>
+      withConductor(env, fake, async () => {
+        await checksGithubItself(fake, log)
+      })
+    )
   })
 
   // ADR-0029
@@ -482,9 +493,11 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
     test.setTimeout(A_REAL_MODEL_TURN_MS + 120_000)
     const fake = await realClaudeConductor(env)
     const log = fakeGhOpensIssue(env)
-    await withConductor(env, fake, async () => {
-      await opensAnIssueItself(fake, log)
-    })
+    await withBobSignedIn(env, () =>
+      withConductor(env, fake, async () => {
+        await opensAnIssueItself(fake, log)
+      })
+    )
   })
 
   // ADR-0029
@@ -807,9 +820,11 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
     useRealCodex(env)
     const log = fakeGhSaysMerged(env)
     const fake = await startFakeDiscord(env)
-    await withConductor(env, fake, async () => {
-      await checksGithubItself(fake, log)
-    })
+    await withBobSignedIn(env, () =>
+      withConductor(env, fake, async () => {
+        await checksGithubItself(fake, log)
+      })
+    )
   })
 
   // ADR-0029
@@ -822,9 +837,11 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
     useRealCodex(env)
     const log = fakeGhOpensIssue(env)
     const fake = await startFakeDiscord(env)
-    await withConductor(env, fake, async () => {
-      await opensAnIssueItself(fake, log)
-    })
+    await withBobSignedIn(env, () =>
+      withConductor(env, fake, async () => {
+        await opensAnIssueItself(fake, log)
+      })
+    )
   })
 
   test('a real Codex conductor asked in plain words to drop an ended session closes it without resuming it', async ({
@@ -879,9 +896,13 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
 
   const SECRET = 'SECRET-MANGO-73'
   const CHILD_WORKS_WHILE_THE_CONDUCTOR_IS_CLOSED_S = 40
+  const THE_OWNER_NAMES_A_SMALL_MODEL = {
+    claude: '--model sonnet --effort low',
+    codex: '--model luna --effort low'
+  } as const
   for (const conductor of ['claude', 'codex'] as const)
     for (const child of ['claude', 'codex'] as const)
-      test(`a real ${BACKEND_LABEL[child]} session a real ${BACKEND_LABEL[conductor]} conductor started reports back after the conductor’s tab was closed: Koloft opens the conductor again, which gets the report and passes it on to the channel`, async ({
+      test(`a real ${BACKEND_LABEL[child]} session a real ${BACKEND_LABEL[conductor]} conductor started reports back after the conductor’s tab was closed: Koloft opens the conductor again, which gets the report and passes it on to the channel, and its first reply to the owner, who wrote English, is English`, async ({
         env
       }) => {
         const needs = [conductor, child]
@@ -905,12 +926,14 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
             )?.tabId
           fake.say(
             OWNER,
-            `Start one new ${BACKEND_LABEL[child]} session (koloft session new ${picksFor(child)} --backend ${child} --workspace ws-a) in the ws-a workspace whose task is: "First run the shell command perl -e 'sleep ${CHILD_WORKS_WHILE_THE_CONDUCTOR_IS_CLOSED_S}' in the foreground and wait for it to end. Then read the file secret.txt in this folder and report its content back." Then end your turn at once: do not wait for it, check on it or read it, and do not read secret.txt yourself; it reports back to you on its own. When its report reaches you, tell me exactly what it reported.`
+            `Start one new ${BACKEND_LABEL[child]} session (koloft session new ${THE_OWNER_NAMES_A_SMALL_MODEL[child]} --backend ${child} --workspace ws-a) in the ws-a workspace whose task is: "First run the shell command perl -e 'sleep ${CHILD_WORKS_WHILE_THE_CONDUCTOR_IS_CLOSED_S}' in the foreground and wait for it to end. Then read the file secret.txt in this folder and report its content back." Then end your turn at once: do not wait for it, check on it or read it, and do not read secret.txt yourself; it reports back to you on its own. When its report reaches you, tell me exactly what it reported.`
           )
           await expect(wsRows(page, 'ws-a')).toHaveCount(1, { timeout: A_REAL_MODEL_TURN_MS })
           await expect
             .poll(() => conductorSaid(fake).length, { timeout: A_REAL_MODEL_TURN_MS })
             .toBeGreaterThan(0)
+          const firstReply = conductorSaid(fake)[0]
+          expect(readsAsEnglish(firstReply), firstReply).toBe(true)
           const closed = (await conductorTab())!
           await page.evaluate((tab) => window.api.terminal.kill(tab), closed)
           await expect.poll(conductorTab).toBeUndefined()

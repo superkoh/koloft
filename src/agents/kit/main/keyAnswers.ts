@@ -7,6 +7,7 @@ import {
   takenAfterTheNoKey,
   yesOrNo,
   type AgentAsks,
+  type AskEvents,
   type AnswerKeys,
   type AnswerOutcome,
   type AskReadings,
@@ -23,6 +24,8 @@ export interface StoredApproval {
   file?: string
   read?: true
   plan?: true
+  tool?: { name: string; nameWithoutItsServer: string }
+  input?: string
 }
 
 export interface StoredQuestion {
@@ -41,7 +44,9 @@ export function pendingAskOf(a: StoredAsk): PendingAsk {
     ? { file: { path: a.file, reads: !!a.read } }
     : a.command
       ? { command: a.command }
-      : {}
+      : a.tool
+        ? { tool: a.tool, ...(a.input !== undefined && { input: a.input }) }
+        : {}
   return {
     id,
     what: {
@@ -120,8 +125,11 @@ export class KeyAnswers {
       if (this.onItsWay(tab)) return { refused: 'on-its-way' }
       s.answered(reply)
       const key = yesOrNo(reply) === 'yes' ? this.keys.yes : this.keys.no
-      await this.pressOnce(tab, () => this.press(s, [key]))
-      return takenAfterTheNoKey(reply)
+      const stillWanted = (): boolean => openAsk()?.id === ask.id
+      if (await this.pressOnce(tab, () => this.press(s, [key], stillWanted)))
+        return takenAfterTheNoKey(reply)
+      s.answered('')
+      return { refused: 'not-this-ask' }
     }
     if (!ask) return { refused: s.awaitsInput() ? 'cannot-answer-this-kind' : 'no-ask' }
     const refuses = refusesTheQuestions(ask.questions, reply)
@@ -145,6 +153,29 @@ export class KeyAnswers {
     if (await this.pressOnce(tab, () => this.press(s, keys, stillWanted))) return { taken: 'watch' }
     s.answered('')
     return { refused: 'started-in-the-terminal' }
+  }
+
+  // CODEX§20 AGY§14
+  async closeQuestions(
+    tab: string,
+    openAsk: () => StoredAsk | undefined,
+    s: AskServices,
+    inPlace: () => Promise<boolean>
+  ): Promise<boolean> {
+    const ask = openAsk()
+    const stillTheSame = (): boolean => {
+      const now = openAsk()
+      return !!now && 'questions' in now && now.id === ask?.id && !s.ownerTouchedSince(now.shownBy)
+    }
+    if (!stillTheSame() || this.onItsWay(tab)) return false
+    if (await inPlace()) {
+      s.goingIn()
+      return true
+    }
+    if (!stillTheSame() || this.onItsWay(tab) || !ask || !('questions' in ask)) return false
+    const keys = this.keys.refuse(ask.questions)
+    const stillWanted = (): boolean => !s.ownerTouchedSince(ask.shownBy)
+    return this.pressOnce(tab, () => this.press(s, keys, stillWanted))
   }
 
   gone(tab: string): void {
@@ -174,11 +205,45 @@ export interface StoredAskDeps {
   openAsk(tabId: string): StoredAsk | undefined
   keys: AnswerKeys
   answerInPlace(tabId: string, reply: string): Promise<AnsweredInPlace | false>
+  closeQuestionsInPlace(tabId: string): Promise<boolean>
   askWentUnanswered(tabId: string): boolean
+  watchAsks(mayHaveChanged: (tabId: string) => void): () => void
+  asksStill(tabId: string, askId: string): boolean
+}
+
+// CODEX§3 AGY§10
+function askSwaps(d: Pick<StoredAskDeps, 'openAsk' | 'asksStill'>): {
+  listen(events: AskEvents): () => boolean
+  check(tabId: string): void
+  forget(tabId?: string): void
+} {
+  const listeners = new Set<AskEvents>()
+  const shown = new Map<string, string>()
+  return {
+    listen: (events) => {
+      listeners.add(events)
+      return () => listeners.delete(events) && !listeners.size
+    },
+    check: (tabId) => {
+      const ask = d.openAsk(tabId)
+      const id = ask && String(ask.id)
+      const before = shown.get(tabId)
+      if (id === before) return
+      if (id === undefined) shown.delete(tabId)
+      else shown.set(tabId, id)
+      if (before !== undefined && !d.asksStill(tabId, before))
+        for (const l of listeners) l.gone(tabId)
+      for (const l of listeners) l.changed(tabId)
+      if (ask) for (const l of listeners) l.asked(tabId, pendingAskOf(ask))
+    },
+    forget: (tabId) => (tabId === undefined ? shown.clear() : void shown.delete(tabId))
+  }
 }
 
 export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
   const keys = new KeyAnswers(d.keys)
+  const swaps = askSwaps(d)
+  let stopWatching: (() => void) | undefined
   const now = (tabId: string): PendingAsk | undefined => {
     const ask = d.openAsk(tabId)
     return ask && pendingAskOf(ask)
@@ -200,12 +265,31 @@ export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
         () => d.answerInPlace(tabId, reply)
       ),
     takesAReplyNow: (tabId) => !!d.openAsk(tabId),
+    closeItsQuestionsForAMessage: (tabId, s) =>
+      keys.closeQuestions(
+        tabId,
+        () => d.openAsk(tabId),
+        s,
+        () => d.closeQuestionsInPlace(tabId)
+      ),
     waitsOnAnAnswerItsHookHolds: () => false,
     askGone: (tabId) => keys.gone(tabId),
     toolRan: () => false,
-    forgetAsks: (tabId) => keys.gone(tabId),
+    forgetAsks: (tabId) => {
+      keys.gone(tabId)
+      swaps.forget(tabId)
+    },
     answersMayComeFromElsewhere: () => {},
     askWentUnanswered: (tabId) => d.askWentUnanswered(tabId),
-    listenToAsks: () => () => {}
+    listenToAsks: (events) => {
+      const leave = swaps.listen(events)
+      stopWatching ??= d.watchAsks(swaps.check)
+      return () => {
+        if (!leave()) return
+        stopWatching?.()
+        stopWatching = undefined
+        swaps.forget()
+      }
+    }
   }
 }

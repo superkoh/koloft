@@ -6,18 +6,22 @@ import {
   centerTerm,
   clickAppMenuItem,
   focusOwner,
+  holdAnimationFramesLikeABusyMachine,
   islandBorderColors,
   litIsland,
   openSessionTerminal,
   panelTerm,
+  releaseHeldFrames,
   startSessionIn
 } from './helpers/p1'
 import {
   BROWSER_MENU_IDS,
   addressField,
+  countHandBacksInTheWindow,
   crashGuest,
   guestByUrl,
   guestContents,
+  inputMethodIn,
   newWebTab,
   rendererZoomFactor,
   typeInAddressBar
@@ -104,41 +108,6 @@ async function aPageTheOwnerTypesInAndAnotherSessionsPage(
 // PLATFORM§10
 function activeTag(page: Page): Promise<string> {
   return page.evaluate(() => (document.activeElement as HTMLElement | null)?.tagName ?? 'NONE')
-}
-
-async function holdAnimationFramesLikeABusyMachine(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const realRequest = window.requestAnimationFrame.bind(window)
-    const realCancel = window.cancelAnimationFrame.bind(window)
-    const held = new Map<number, FrameRequestCallback>()
-    let nextHeldId = -1
-    window.requestAnimationFrame = (cb: FrameRequestCallback): number => {
-      const id = nextHeldId--
-      held.set(id, cb)
-      return id
-    }
-    window.cancelAnimationFrame = (id: number): void => {
-      if (!held.delete(id)) realCancel(id)
-    }
-    ;(window as unknown as { __releaseHeldFrames: () => void }).__releaseHeldFrames = () => {
-      window.requestAnimationFrame = realRequest
-      window.cancelAnimationFrame = realCancel
-      const now = performance.now()
-      const due = [...held.values()]
-      held.clear()
-      for (const cb of due) {
-        try {
-          cb(now)
-        } catch {}
-      }
-    }
-  })
-}
-
-async function releaseHeldFrames(page: Page): Promise<void> {
-  await page.evaluate(() =>
-    (window as unknown as { __releaseHeldFrames: () => void }).__releaseHeldFrames()
-  )
 }
 
 async function clickNonFocusableFoldIconKeepingPick(page: Page): Promise<void> {
@@ -388,10 +357,7 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     test.setTimeout(300_000)
     const { own, line, heard, forgetWhatWasHeard, aFieldOfTheOtherPageLosesTheCaret } =
       await aPageTheOwnerTypesInAndAnotherSessionsPage(app, page, 'fx08')
-    const composition = (type: string): Promise<void> =>
-      line.evaluate((el, t) => {
-        el.dispatchEvent(new CompositionEvent(t, { bubbles: true }))
-      }, type)
+    const { openAWord, pickTheWord } = await inputMethodIn(own)
 
     await line.click({ timeout: 20_000 })
     await own.keyboard.type('abc')
@@ -408,12 +374,12 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     ).toEqual([1, 2])
 
     await own.keyboard.type('d')
-    await composition('compositionstart')
+    await openAWord()
     await forgetWhatWasHeard()
     await aFieldOfTheOtherPageLosesTheCaret()
     await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
     expect(await heard()).toEqual([])
-    await composition('compositionend')
+    await pickTheWord()
     await expect.poll(heard).toEqual(A_HAND_BACK_AS_THE_LINE_FIELD_HEARS_IT)
 
     const block = own.locator('#block')
@@ -461,5 +427,30 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     expect(await activeTag(page)).toBe('WEBVIEW')
     await aFieldOfTheOtherPageLosesTheCaret()
     await expectNoToastAtAnyMomentOfAWindow(page)
+  })
+
+  // PLATFORM§10
+  test('T-FX-10: the owner leaving a page field for the terminal, with a word open in the field and a hand-back held for it, ends the word, and the hand-back then goes to the terminal, once, while the page field hears nothing', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(300_000)
+    const { own, line, heard, forgetWhatWasHeard, aFieldOfTheOtherPageLosesTheCaret } =
+      await aPageTheOwnerTypesInAndAnotherSessionsPage(app, page, 'fx10')
+    const { openAWord } = await inputMethodIn(own)
+
+    await line.click({ timeout: 20_000 })
+    await own.keyboard.type('abc')
+    await openAWord()
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    const handBacksInTheWindow = await countHandBacksInTheWindow(page)
+    await forgetWhatWasHeard()
+    await centerTerm(page).click()
+    await expect.poll(() => focusOwner(page)).toBe('tui')
+    await expect.poll(handBacksInTheWindow).toBe(1)
+    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    expect(await handBacksInTheWindow()).toBe(1)
+    expect(await heard()).toEqual([])
   })
 })

@@ -4,12 +4,10 @@ import { slot } from '@core/ui'
 import type { ConductorOpenResult, PaletteRequest, SessionInfo, SessionRow } from '@shared/types'
 import type { PluginPaletteAction } from '@shared/paletteFeatures'
 import type { PluginRouteKind } from '@shared/sessionRoute'
-import type { ClaimsWorkspace, LandingAfterClose } from './store'
+import type { ClaimsWorkspace } from './store'
 import type { HintWords } from './components/hintPic'
 import type { LaunchSeed, WorktreeItem } from './newSession'
 import type { Settings, WorkspaceRows } from '@shared/types'
-
-export const LANDING_AFTER_CLOSE = slot<LandingAfterClose>('landing-after-close')
 
 export const WORKSPACE_CLAIM = slot<ClaimsWorkspace>('workspace-claim')
 
@@ -30,7 +28,7 @@ export interface RowExtras {
 
 export interface RowExtrasFill {
   row: string
-  useExtras: () => RowExtras
+  useExtras: (on: boolean) => RowExtras
 }
 
 export const ROW_EXTRAS = slot<RowExtrasFill>('row-extras')
@@ -50,7 +48,12 @@ export interface PluginSetUp {
 
 export const PLUGIN_SET_UP = slot<PluginSetUp>('plugin-set-up')
 
-export const OWNER_REACH = slot<string>('owner-reach')
+export interface OwnerReach {
+  name: string
+  connected: (settings: Settings) => boolean
+}
+
+export const OWNER_REACH = slot<OwnerReach>('owner-reach')
 
 export type MarkOf = (
   wsPath: string,
@@ -75,11 +78,11 @@ export interface PageAsk {
 }
 
 export interface OwnerAsks {
-  useWatch: () => void
-  useAsked: () => readonly { tabId: string }[]
-  useOverTerminal: () => (tabId: string) => OverTerminal | undefined
-  usePageAsk: (ownerTab: string | null) => PageAsk | undefined
-  useHeldGuests: () => readonly number[]
+  useWatch: (on: boolean) => void
+  useAsked: (on: boolean) => readonly { tabId: string }[]
+  useOverTerminal: (on: boolean) => (tabId: string) => OverTerminal | undefined
+  usePageAsk: (ownerTab: string | null, on: boolean) => PageAsk | undefined
+  useHeldGuests: (on: boolean) => readonly number[]
 }
 
 export const OWNER_ASKS = slot<OwnerAsks>('owner-asks')

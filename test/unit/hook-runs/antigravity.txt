@@ -7,7 +7,7 @@ new pty-t1.agy.jsonl:
 
 ##### PreInvocation, the first model call of a turn
 === printed ===
-{"injectSteps":[{"ephemeralMessage":"The user's latest message begins: «look but do not change anything yet». Write everything the user reads — the short notes between tool calls and your final reply — in the language of that message, whatever language tool output, files or your earlier replies use."}]}
+{"injectSteps":[{"ephemeralMessage":"The user's latest message begins: «look but do not change anything yet». Write everything the user reads — the short notes between tool calls and your final reply — in the language of that message (if it is English, in English), whatever language tool output, files or your earlier replies use."}]}
 === in the registration folder ===
 appended to pty-t1.agy.jsonl:
 {"event":"PreInvocation","input":{"conversationId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","transcriptPath":"<root>/transcript_full.jsonl","invocationNum":0}}
@@ -28,7 +28,7 @@ appended to pty-t1.agy.jsonl:
 
 ##### PreInvocation, a later model call once Koloft left a notice
 === printed ===
-{"injectSteps":[{"ephemeralMessage":"Koloft left this for the tab.\n\nThe user's latest message begins: «look but do not change anything yet». Write everything the user reads — the short notes between tool calls and your final reply — in the language of that message, whatever language tool output, files or your earlier replies use."}]}
+{"injectSteps":[{"ephemeralMessage":"Koloft left this for the tab.\n\nThe user's latest message begins: «look but do not change anything yet». Write everything the user reads — the short notes between tool calls and your final reply — in the language of that message (if it is English, in English), whatever language tool output, files or your earlier replies use."}]}
 === in the registration folder ===
 appended to pty-t1.agy.jsonl:
 {"event":"PreInvocation","input":{"conversationId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","transcriptPath":"<root>/transcript_full.jsonl","invocationNum":1}}

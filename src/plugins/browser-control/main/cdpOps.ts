@@ -4,14 +4,22 @@ import { CDP_OP_BUDGET_MS } from '@shared/cdpBudget'
 import { CHANNELS } from '../shared/ipc'
 import {
   guestDrivenFromAnotherMachine,
+  machineMayHavePopup,
   openForMachine,
+  sessionDrivingAPageReachedFrom,
   sessionDrivingGuest,
   type RelayDeps
 } from './cdpRelay'
 
 export interface CdpOpsDeps extends Pick<
   RelayDeps,
-  'sessionForTab' | 'anotherLiveKoloftOwns' | 'cameThroughAForward'
+  | 'sessionForTab'
+  | 'anotherLiveKoloftOwns'
+  | 'cameThroughAForward'
+  | 'addressItWasOpenedFrom'
+  | 'pagesThatReachEachOther'
+  | 'relayListensOn'
+  | 'addressThatOutlivesKoloft'
 > {
   push(channel: string, ...args: unknown[]): boolean
 }
@@ -23,6 +31,8 @@ export class CdpOps {
   constructor(private d: CdpOpsDeps) {
     this.relay = {
       anotherLiveKoloftOwns: d.anotherLiveKoloftOwns,
+      relayListensOn: d.relayListensOn,
+      addressThatOutlivesKoloft: d.addressThatOutlivesKoloft,
       sessionForTab: d.sessionForTab,
       mount: async (sessionId, targetId) => {
         const r = await this.op('mount', sessionId, { targetId })
@@ -43,18 +53,21 @@ export class CdpOps {
       stage: async (sessionId, targetId) => {
         await this.op('stage', sessionId, { targetId })
       },
+      askForStrip: (sessionId) => void this.op('report', sessionId),
       setAttached: (sessionId, targetIds) => {
         const payload: BrowserCdpAttached = { sessionId, targetIds }
         d.push(CHANNELS.cdpAttached, payload)
       },
-      cameThroughAForward: d.cameThroughAForward
+      cameThroughAForward: d.cameThroughAForward,
+      addressItWasOpenedFrom: d.addressItWasOpenedFrom,
+      pagesThatReachEachOther: d.pagesThatReachEachOther
     }
   }
 
   op(
     kind: BrowserCdpOp['kind'],
     sessionId: string,
-    extra: { targetId?: string; url?: string } = {}
+    extra: Pick<BrowserCdpOp, 'targetId' | 'url' | 'popup'> = {}
   ): Promise<BrowserCdpOpResult> {
     const opId = crypto.randomUUID()
     return new Promise<BrowserCdpOpResult>((resolve) => {
@@ -67,8 +80,14 @@ export class CdpOps {
         resolve(res)
       })
       const payload: BrowserCdpOp = { opId, kind, sessionId, ...extra }
-      this.d.push(CHANNELS.cdpOp, payload)
+      if (!this.d.push(CHANNELS.cdpOp, payload))
+        this.done({ opId, ok: false, error: 'could not reach the Koloft window' })
     })
+  }
+
+  windowGone(): void {
+    for (const opId of [...this.pending.keys()])
+      this.done({ opId, ok: false, error: 'the Koloft window closed or reloaded' })
   }
 
   done(res: unknown): void {
@@ -80,12 +99,27 @@ export class CdpOps {
     pending(r)
   }
 
+  async openPopupForItsDriver(
+    guestId: number,
+    url: string,
+    popup: number
+  ): Promise<'shown' | 'refused' | 'nobody-drives'> {
+    const onMachine = guestDrivenFromAnotherMachine(guestId)
+    if (onMachine && !(await machineMayHavePopup(popup, url))) return 'refused'
+    const driver = onMachine
+      ? sessionDrivingAPageReachedFrom(guestId)
+      : sessionDrivingGuest(guestId)
+    if (!driver) return 'nobody-drives'
+    return (await this.op('create', driver, { url, popup })).ok ? 'shown' : 'refused'
+  }
+
   openAsDrivingAgentsTab(guestId: number, url: string): boolean {
-    const driver = sessionDrivingGuest(guestId)
     if (guestDrivenFromAnotherMachine(guestId)) {
+      const driver = sessionDrivingAPageReachedFrom(guestId)
       if (driver) void openForMachine(driver, url, this.relay.create).catch(() => {})
       return true
     }
+    const driver = sessionDrivingGuest(guestId)
     if (driver) void this.op('create', driver, { url })
     return driver !== null
   }

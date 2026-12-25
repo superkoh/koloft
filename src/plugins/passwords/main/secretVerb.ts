@@ -2,16 +2,20 @@ import { loopbackHttp, urlOrNull } from '@shared/browserRoute'
 import type { SecretAskShape } from '@shared/types'
 import type { WebPage } from '@core/webPage'
 import type { Commands } from '@core/commands'
-import { SECRET_VERB } from './sudoShim'
-import { answered, EXIT_USAGE, refused, type AgentReply, type AgentVerb } from '@core/command'
+import {
+  answered,
+  EXIT_USAGE,
+  refused,
+  SECRET_VERB,
+  type AgentReply,
+  type AgentVerb
+} from '@core/command'
 import type { SecretAnswer, SecretAsk } from './secretAsks'
 
 export const SECRET_USAGE =
   'koloft: usage: koloft secret page <css selector> | koloft secret url "<sign-in address>"'
 export const NOT_IN_TIME = 'koloft: the owner did not answer in time; nothing was passed on.'
 export const OWNER_DECLINED = 'koloft: the owner turned this down; nothing was passed on.'
-export const OWNER_ASLEEP =
-  'koloft: the owner is asleep and cannot give a password or a code now. Skip this step, go on with the rest, and say in your report that it waits for the owner.'
 export const NO_SUCH_FIELD =
   "koloft: no single field matches that selector in this session's Workbench pages. Give a selector that matches exactly one input box."
 export const PAGE_CHANGED =
@@ -31,7 +35,6 @@ const A_SUBMITTED_PAGE_MOVES_ON_MS = 3000
 export interface SecretVerbDeps {
   sessionTab(tabId: string): string
   ask(a: SecretAsk): Promise<SecretAnswer>
-  ownerAsleep(): boolean
   machine(tabId: string): string | undefined
   pages(tabId: string): WebPage[]
   showSignIn(tabId: string, url: string): void
@@ -107,7 +110,6 @@ async function askOwner(
   ask: SecretAsk,
   meanwhile?: () => void
 ): Promise<Given | AgentReply> {
-  if (d.ownerAsleep()) return refused(OWNER_ASLEEP)
   const answer = d.ask(ask)
   meanwhile?.()
   const a = await answer

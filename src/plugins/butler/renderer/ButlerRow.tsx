@@ -3,12 +3,19 @@ import { createPortal } from 'react-dom'
 import { IconAssist, IconClose } from '@renderer/icons'
 import { butlerName, butlerTitle, renamedButler } from '../shared/names'
 import { attentionReason } from '@shared/types'
-import { assistBackendsFor, assistRowBackend } from '@shared/assistPicks'
+import { butlerBackend, butlerBackends } from '@shared/assistPicks'
 import { butlerStart } from '@shared/butlerStart'
 import { settingsPaneName } from '@shared/settingsPanes'
 import { useInstalledBackends } from '@renderer/useInstalledBackends'
 import { useStore } from '@renderer/store'
-import { rowStateClass, shownRows, statusWithSecrets } from '@renderer/sessionRows'
+import {
+  failedTurnLine,
+  mostPressing,
+  rowStateClass,
+  shownRows,
+  statusWithSecrets,
+  unreadMarkClass
+} from '@renderer/sessionRows'
 import { useAskedTabs } from '@renderer/ownerAsks'
 import { assistInputs } from '@renderer/assistInputs'
 import { SessionBackendIcon } from '@renderer/components/SessionBackendIcon'
@@ -37,14 +44,14 @@ function useButlerFolderRows(): JSX.Element[] | null {
 }
 
 export function ButlerRow(): JSX.Element {
-  const fills = useFillsOf(ROW_EXTRAS, (f) =>
-    f.row === BUTLER_ROW_PART ? f.useExtras() : undefined
+  const fills = useFillsOf(ROW_EXTRAS, (f, on) =>
+    f.row === BUTLER_ROW_PART ? f.useExtras(on) : undefined
   ).filter((f): f is RowExtras => !!f)
   const moreMenu = fills.flatMap((f) => f.menu)
   const where = fills.map((f) => f.where).join('')
   const children = useButlerFolderRows()
   const setUp = useStore(butlerSetUp)
-  const backend = useStore((s) => assistRowBackend('butler', assistInputs(s)))
+  const backend = useStore((s) => butlerBackend(assistInputs(s)))
   const name = useStore((s) => s.settings.butler.name)
   const butlerKeys = useStore((s) => s.settings.butlerSession.sessionIds)
   const sessions = useStore((s) => s.sessions)
@@ -55,13 +62,16 @@ export function ButlerRow(): JSX.Element {
   const opened = useButler((s) => s.openedTab)
   const askToSetUp = (): void => useButler.setState({ setUpAsked: true })
   const [menu, setMenu] = useState<{ left: number; top: number } | null>(null)
-  useDismissOnOutside(!!menu, setMenu)
+  useDismissOnOutside(!!menu, setMenu, 'butler-row')
 
   const tabId = butlerTabOf(sessions, opened, tabs)
   const sess = tabId ? sessions.find((s) => s.tabId === tabId) : undefined
-  const calling = attention.find(
-    (e) => (!!tabId && e.tabId === tabId) || (!!e.sessionId && butlerKeys.includes(e.sessionId))
+  const calling = mostPressing(
+    attention.filter(
+      (e) => (!!tabId && e.tabId === tabId) || (!!e.sessionId && butlerKeys.includes(e.sessionId))
+    )
   )
+  const callingClass = unreadMarkClass(calling)
 
   const item = (label: string, run: () => void, cls = 'mi', key?: string): JSX.Element => (
     <div
@@ -98,6 +108,7 @@ export function ButlerRow(): JSX.Element {
       !!tabId && !sess,
       sess?.turnOver
     ) + (tabId && tabId === activeTabId ? ' active' : '')
+  const failed = failedTurnLine(stateClass, calling)
 
   const title = (
     <>
@@ -121,19 +132,26 @@ export function ButlerRow(): JSX.Element {
         </div>
       ) : (
         <div
-          className={'ws-tab ' + stateClass}
+          className={'ws-tab ' + stateClass + (failed ? ' failed' : '')}
           data-tab-id={tabId}
           onClick={() => void openButler()}
           onContextMenu={showMenu}
         >
           <div className="ws-tab-main">
             {title}
-            {calling && <span className="ws-tab-unread" title={attentionReason(calling)} />}
+            {calling && callingClass && (
+              <span className={callingClass} title={attentionReason(calling)} />
+            )}
           </div>
           <div className="ws-tab-sub">
             <SessionBackendIcon backend={sess?.backendId ?? backend} />
             <span>{where}</span>
           </div>
+          {failed && (
+            <div className="ws-tab-act" title={failed}>
+              {failed}
+            </div>
+          )}
           {!tabId && <WhyButlerCannotStart />}
         </div>
       )}
@@ -141,7 +159,7 @@ export function ButlerRow(): JSX.Element {
       {/* ADR-0013 */}
       {createPortal(
         menu && (
-          <div className="menu" style={{ left: menu.left, top: menu.top }}>
+          <div className="menu" data-menu="butler-row" style={{ left: menu.left, top: menu.top }}>
             {menuItems}
           </div>
         ),
@@ -160,7 +178,7 @@ function WhyButlerCannotStart(): JSX.Element | null {
   const { installed } = useInstalledBackends()
   if (!accounts || !installed) return null
   const start = butlerStart(
-    assistBackendsFor('butler', { assist, sessionMethods, accounts }),
+    butlerBackends({ assist, sessionMethods, accounts }),
     { enabled: sessionMethods.enabled, installed, accounts },
     name
   )

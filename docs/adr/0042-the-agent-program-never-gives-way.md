@@ -28,9 +28,10 @@ critical twice in a row does Koloft lower anything: in each agent tab on this Ma
 not the one last on screen, the processes under the agent — its builds, test runners,
 browsers. The pressure read is this Mac's alone, so a tab on another machine — a Mac
 with `taskpolicy` included — never gives way: its tools run there and hold none of this
-Mac's memory. It never lowers a process whose parent is Koloft (the tab's own terminal
-process and the Codex server, whatever their command line says at that moment), nor one
-named like an agent. A tab that comes on screen is lifted at once; one whose sidebar row
+Mac's memory. It never lowers a process whose parent is Koloft or its terminal
+host (the Codex server and the tab's own terminal process, whatever their command line
+says at that moment), nor one named like an agent. The terminal host starts through
+`taskpolicy -a` too: it carries every key and every line of every terminal here. A tab that comes on screen is lifted at once; one whose sidebar row
 the owner clicks, or that the owner types into, stays lifted after they leave it, until
 memory leaves critical, when everything is lifted. A lift reads the process table again
 and lifts what Koloft lowered and everything under those, since a lowered tool's later

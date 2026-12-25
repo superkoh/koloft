@@ -5,6 +5,7 @@ import { useStore } from '../../store'
 import { plural } from '../../sessionRows'
 import { OwnerInstructionsEditor } from '../OwnerInstructionsEditor'
 import { SessionMethodsSection } from './SessionMethodsSection'
+import { DefaultModelSection } from './DefaultModelSection'
 import { useEscConsumer } from './escScope'
 
 const EVERY_WORKSPACE = 'Instructions for every workspace'
@@ -37,7 +38,7 @@ function EveryWorkspaceInstructions(): JSX.Element {
         <OwnerInstructionsEditor
           title={`${EVERY_WORKSPACE} · written by you`}
           placeholder="What should every session always know or do? One rule a line."
-          status={`Every session started from now on follows this, in every workspace that does not leave it out. A resumed conversation keeps the text it started with until it next compacts. ${butler} does not get it.`}
+          status={`Every session started from now on follows this, in every workspace that does not leave it out. A session opened again follows it from its next turn. ${butler} does not get it.`}
           inUse={text}
           maxBytes={EVERY_WORKSPACE_TEXT_MAX_BYTES}
           save={(typed, opened) => window.api.sessionDefaults.saveEveryWorkspace(typed, opened)}
@@ -61,6 +62,7 @@ export function SessionsPane(): JSX.Element {
       </div>
 
       <SessionMethodsSection />
+      <DefaultModelSection />
       <EveryWorkspaceInstructions />
     </>
   )

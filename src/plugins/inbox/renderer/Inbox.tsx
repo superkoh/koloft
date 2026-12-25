@@ -9,12 +9,10 @@ import {
   type MouseEvent
 } from 'react'
 import {
-  INBOX_LEVELS,
   answersComplete,
   cardsIn,
   facetsOf,
   inboxCounts,
-  levelOf,
   pickToPress,
   visibleActions,
   whereKeys,
@@ -26,35 +24,32 @@ import {
   type InboxCounts,
   type InboxLevel,
   type InboxLink,
+  type InboxOption,
+  type InboxPlace,
   type InboxSort,
   type InboxState
 } from '@shared/inbox'
 import { useStore } from '@renderer/store'
 import { IconInbox } from '@renderer/icons'
 import { isComposing } from '@renderer/keys'
-import { openSessionRow, visitTab } from '@renderer/sessionClick'
-import { everyWorkspaceRows, relTime } from '@renderer/sessionRows'
+import { openRowOfSession, visitTab } from '@renderer/sessionClick'
+import { relTime } from '@renderer/sessionRows'
 import { useDismissOnOutside } from '@renderer/components/menuPlace'
 import { INBOX_PAGE } from '../plugin'
 import './inbox.css'
 
+const INBOX_MENU = 'inbox'
+
 const TAB_NAME: Record<InboxState, string> = {
   'needs-you': 'Needs you',
-  'in-progress': 'In progress',
   closed: 'Done'
 }
 const LEVEL_NAME: Record<InboxLevel, string> = { high: 'High', normal: 'Normal', low: 'Low' }
-const OUTCOME = {
-  done: ['✓', 'Done'],
-  failed: ['✕', 'Failed'],
-  elsewhere: ['→', 'Done elsewhere']
-} as const
 const SORTS: [InboxSort, string, string][] = [
   ['priority', 'Priority', 'High first, then oldest first'],
   ['newest', 'Newest', 'Newest first'],
   ['oldest', 'Oldest', 'Oldest first']
 ]
-const COUNTDOWN_TICK_MS = 250
 const CLOCK_TICK_MS = 60_000
 const motionReduced = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches
 const FLY_MS = 620
@@ -62,11 +57,21 @@ const SLIDE_MS = 380
 const MOST_BUTTONS_IN_A_ROW = 3
 const ONE_TURN_MS = 6000
 
-type Menu =
-  | { kind: 'level'; card: string }
-  | { kind: 'more'; card: string }
-  | { kind: 'filter'; name: string }
-  | null
+type Menu = { kind: 'more'; card: string } | { kind: 'filter'; name: string } | null
+type FocusTarget = { cardId: string; seq: number }
+
+let pendingFocus: FocusTarget | null = null
+let focusSeq = 0
+const focusListeners = new Set<(target: FocusTarget) => void>()
+
+function receiveFocus(cardId: string): void {
+  const target: FocusTarget = { cardId, seq: ++focusSeq }
+  pendingFocus = target
+  const st = useStore.getState()
+  st.setSettingsOpen(false)
+  st.setCentrePage(INBOX_PAGE)
+  for (const listener of focusListeners) listener(target)
+}
 
 function greeting(hour: number): string {
   if (hour >= 5 && hour < 12) return 'Good morning'
@@ -82,10 +87,6 @@ function lede(needs: number, high: number, working: number): string {
   return `${needs} thing${needs > 1 ? 's need' : ' needs'} you${high ? `, ${high} of them high` : ''}.${busy}`
 }
 
-function secondsLeft(until: number | undefined, now: number): number {
-  return Math.max(0, Math.ceil(((until ?? now) - now) / 1000))
-}
-
 function ordered(
   card: InboxCard,
   acts: InboxAction[]
@@ -94,34 +95,30 @@ function ordered(
   const all = [
     ...acts.filter((a) => a.style === 'main'),
     ...acts.filter((a) => a.id === rec && a.style !== 'main'),
-    ...acts.filter((a) => a.style !== 'main' && a.id !== rec && a.style !== 'danger'),
-    ...acts.filter((a) => a.style === 'danger' && a.id !== rec)
+    ...acts.filter((a) => a.style !== 'main' && a.id !== rec)
   ]
-  if (!all.some((a) => a.style === 'danger') && all.length <= MOST_BUTTONS_IN_A_ROW)
-    return { out: all, more: [] }
-  const safe = all.filter((a) => a.style !== 'danger')
-  return {
-    out: safe.slice(0, 2),
-    more: [...safe.slice(2), ...all.filter((a) => a.style === 'danger')]
-  }
+  if (all.length <= MOST_BUTTONS_IN_A_ROW) return { out: all, more: [] }
+  return { out: all.slice(0, 2), more: all.slice(2) }
 }
 
-function openSessionRef(ref: string): void {
+async function openSessionRef(ref: string): Promise<void> {
   const st = useStore.getState()
   st.setCentrePage(null)
-  if (st.tabs.some((t) => t.id === ref)) return visitTab(ref)
+  const directTab = st.tabs.find((t) => t.id === ref || t.sessionId === ref)
+  if (directTab) return visitTab(directTab.id)
   const live = st.sessions.find((s) => s.sessionId === ref && s.alive && s.tabId)
   if (live?.tabId) return visitTab(live.tabId)
-  for (const ws of everyWorkspaceRows(st)) {
-    const row = ws.rows.find((r) => r.id === ref)
-    if (row) return openSessionRow(row, ws.workspace.path)
-  }
-  st.showToast('That session is not in the sidebar any more.')
+  const fromMain = await window.api.sessions.list().catch(() => [])
+  const bound = fromMain.find((s) => s.alive && (s.sessionId === ref || s.tabId === ref))
+  if (bound?.tabId) return visitTab(bound.tabId)
+  if (!openRowOfSession(ref)) st.showToast('That session is not in the sidebar any more.')
 }
 
 function openLink(l: InboxLink): void {
   if (l.to.type === 'browser') window.api.browser.openExternal(l.to.url)
-  else openSessionRef(l.to.session)
+  else if (l.to.type === 'settings') useStore.getState().openSettingsPane(l.to.pane)
+  else if (l.to.type === 'model-setting') useStore.getState().openModelSetting(l.to.setting)
+  else void openSessionRef(l.to.session)
 }
 
 function byText(card: InboxCard): string {
@@ -153,7 +150,7 @@ function waitingLine({ badge, high, byState }: InboxCounts): string {
 function lastArrival(cards: InboxCard[]): number {
   let at = 0
   for (const c of cards)
-    if (c.state === 'needs-you' && levelOf(c) !== 'low') at = Math.max(at, c.stateSince)
+    if (c.state === 'needs-you' && c.level !== 'low') at = Math.max(at, c.stateSince)
   return at
 }
 
@@ -165,6 +162,7 @@ export function InboxRow(): JSX.Element {
   const turn = useRef<Animation>(undefined)
   const arrivedUpTo = useRef(Date.now())
   const arrival = lastArrival(cards)
+  useEffect(() => window.api?.inbox?.onFocus?.(receiveFocus), [])
   useEffect(() => {
     if (arrival <= arrivedUpTo.current) return
     arrivedUpTo.current = arrival
@@ -211,19 +209,45 @@ export function InboxPage(): JSX.Element {
   const [sort, setSort] = useState<InboxSort>('priority')
   const [menu, setMenu] = useState<Menu>(null)
   const [answers, setAnswers] = useState<Record<string, InboxAnswers>>({})
-  const [openId, setOpenId] = useState<Record<string, string | undefined>>({})
+  const [openId, setOpenId] = useState<Record<string, string | undefined>>(() =>
+    pendingFocus ? { 'needs-you': pendingFocus.cardId } : {}
+  )
+  const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(() => pendingFocus)
   const [now, setNow] = useState(Date.now())
   const page = useRef<HTMLDivElement>(null)
   const seen = useRef(new Map<string, { rect: DOMRect; el: HTMLElement; tab: InboxState }>())
 
   const ready = new Set(snapshot.ready)
-  const waiting = snapshot.cards.some((c) => c.press?.step === 'waiting')
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), waiting ? COUNTDOWN_TICK_MS : CLOCK_TICK_MS)
+    const t = setInterval(() => setNow(Date.now()), CLOCK_TICK_MS)
     return () => clearInterval(t)
-  }, [waiting])
+  }, [])
 
-  useDismissOnOutside(!!menu, setMenu)
+  useEffect(() => {
+    const onFocus = (target: FocusTarget): void => setFocusTarget(target)
+    focusListeners.add(onFocus)
+    if (pendingFocus) setFocusTarget(pendingFocus)
+    return () => {
+      focusListeners.delete(onFocus)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!focusTarget) return
+    setTab('needs-you')
+    setFilters({})
+    setMenu(null)
+    setOpenId((o) => ({ ...o, 'needs-you': focusTarget.cardId }))
+    if (pendingFocus?.seq === focusTarget.seq) pendingFocus = null
+    const id = focusTarget.cardId
+    const raf = requestAnimationFrame(() => {
+      const targetEl = page.current?.querySelector<HTMLElement>(`[data-cid="${CSS.escape(id)}"]`)
+      targetEl?.scrollIntoView({ block: 'nearest' })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [focusTarget])
+
+  useDismissOnOutside(!!menu, setMenu, INBOX_MENU)
 
   const minute = Math.floor(now / CLOCK_TICK_MS)
   const { counts, facets, list, keys } = useMemo(() => {
@@ -300,11 +324,24 @@ export function InboxPage(): JSX.Element {
   }
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>): void => {
-    if ((e.target as HTMLElement).tagName === 'INPUT' || tab === 'closed' || !picked) return
+    if (
+      e.metaKey ||
+      e.ctrlKey ||
+      e.altKey ||
+      (e.target as HTMLElement).tagName === 'INPUT' ||
+      tab === 'closed' ||
+      !picked
+    )
+      return
     const i = list.indexOf(picked)
     if (e.key === 'ArrowDown' && list[i + 1]) setOpenId((o) => ({ ...o, [tab]: list[i + 1].id }))
     else if (e.key === 'ArrowUp' && list[i - 1]) setOpenId((o) => ({ ...o, [tab]: list[i - 1].id }))
-    else if (['1', '2', '3'].includes(e.key) && !picked.press && ready.has(picked.source)) {
+    else if (
+      ['1', '2', '3'].includes(e.key) &&
+      !picked.press &&
+      !picked.askingWhere &&
+      ready.has(picked.source)
+    ) {
       const n = Number(e.key) - 1
       const auto = pickToPress(picked)
       if (auto) {
@@ -336,6 +373,7 @@ export function InboxPage(): JSX.Element {
       <span className="ibx-fwrap" key={name} onClick={(e) => e.stopPropagation()}>
         <button
           className={'ibx-pill' + (v ? ' on' : '') + (open ? ' open' : '')}
+          data-menu={INBOX_MENU}
           onClick={() => setMenu(open ? null : { kind: 'filter', name })}
         >
           <span className="fk">{label}</span>
@@ -355,7 +393,7 @@ export function InboxPage(): JSX.Element {
           )}
         </button>
         {open && (
-          <div className="ibx-pop">
+          <div className="ibx-pop" data-menu={INBOX_MENU}>
             <div className={'ibx-opt' + (v ? '' : ' cur')} onClick={() => set(undefined)}>
               <span>All</span>
               <b>{opts.reduce((n, o) => n + o.n, 0)}</b>
@@ -421,6 +459,7 @@ export function InboxPage(): JSX.Element {
                   'ibx-pill' + (tab === 'closed' ? ' dis' : '') + (sortOpen ? ' open' : '')
                 }
                 title={tab === 'closed' ? 'Done is always newest first' : undefined}
+                data-menu={INBOX_MENU}
                 onClick={() =>
                   tab !== 'closed' && setMenu(sortOpen ? null : { kind: 'filter', name: 'sort' })
                 }
@@ -432,7 +471,7 @@ export function InboxPage(): JSX.Element {
                 <span className="fcaret" />
               </button>
               {sortOpen && (
-                <div className="ibx-pop">
+                <div className="ibx-pop" data-menu={INBOX_MENU}>
                   {SORTS.map(([v, l, d]) => (
                     <div
                       key={v}
@@ -450,7 +489,7 @@ export function InboxPage(): JSX.Element {
               )}
             </span>
             {filterPill('source', 'Source')}
-            {/* ADR-0049 */}
+            {/* ADR-0058 */}
             {keys.map((key) => filterPill(key, key[0].toUpperCase() + key.slice(1)))}
           </div>
         </div>
@@ -483,11 +522,7 @@ export function InboxPage(): JSX.Element {
                   onAnswer={(b, v) => setAnswer(c.id, b, v)}
                 />
               ))}
-              {!list.length && (
-                <p className="ibx-quiet">
-                  {tab === 'needs-you' ? 'All clear.' : 'Nothing is in progress.'}
-                </p>
-              )}
+              {!list.length && <p className="ibx-quiet">All clear.</p>}
             </>
           )}
         </div>
@@ -528,18 +563,9 @@ function flyTo(from: DOMRect, ghost: HTMLElement, to: DOMRect): void {
     .catch(() => ghost.remove())
 }
 
-function Head({
-  card,
-  menu,
-  setMenu
-}: {
-  card: InboxCard
-  menu: Menu
-  setMenu: (m: Menu) => void
-}): JSX.Element {
-  const lvl = levelOf(card)
+function Head({ card }: { card: InboxCard }): JSX.Element {
+  const lvl = card.level
   const where = tagOf(card)
-  const open = menu?.kind === 'level' && menu.card === card.id
   return (
     <div className="ibx-head">
       <div className="ibx-hl">
@@ -549,50 +575,15 @@ function Head({
         </span>
       </div>
       <button
-        className={'ibx-dots' + (open ? ' on' : '')}
+        className="ibx-dismiss"
+        disabled={!!card.press}
         onClick={(e) => {
           e.stopPropagation()
-          setMenu(open ? null : { kind: 'level', card: card.id })
+          window.api.inbox.dismiss(card.id)
         }}
       >
-        ⋯
+        Dismiss
       </button>
-      {open && (
-        <div className="ibx-menu" onClick={(e) => e.stopPropagation()}>
-          {INBOX_LEVELS.map((l) => (
-            <div
-              key={l}
-              className={'ibx-mi' + (l === lvl ? ' cur' : '')}
-              onClick={() => {
-                window.api.inbox.level(card.id, l === card.level ? null : l)
-                setMenu(null)
-              }}
-            >
-              {LEVEL_NAME[l]}
-              {l === card.level && <small>source</small>}
-            </div>
-          ))}
-          <div className="ibx-msep" />
-          <div
-            className="ibx-mi"
-            onClick={() => {
-              window.api.inbox.top(card.id)
-              setMenu(null)
-            }}
-          >
-            Move to top
-          </div>
-          <div
-            className="ibx-mi"
-            onClick={() => {
-              window.api.inbox.dismiss(card.id)
-              setMenu(null)
-            }}
-          >
-            Dismiss
-          </div>
-        </div>
-      )}
     </div>
   )
 }
@@ -607,28 +598,112 @@ function Note({ card, ready }: { card: InboxCard; ready: boolean }): JSX.Element
     )
   const n = card.note
   if (!n) return null
-  if (n.kind === 'changed' || n.kind === 'reply')
-    return (
-      <div className={'ibx-note ' + n.kind}>
-        <span className="m">{n.kind === 'reply' ? '↩' : '↻'}</span>
-        <span>
-          {n.kind === 'reply' && <b>The session it started replied — </b>}
-          {n.text}
-        </span>
-      </div>
-    )
-  const outcome = n.outcome ?? 'failed'
-  const [mark, word] = OUTCOME[outcome]
   return (
-    <div className={'ibx-note ' + outcome}>
-      <span className="m">{mark}</span>
+    <div className="ibx-note failed">
+      <span className="m">✕</span>
       <span>
-        <b>{word}</b> — {n.text}
+        <b>Failed</b> — {n.text}
       </span>
       {n.retry && card.lastPress && (
         <button onClick={() => window.api.inbox.retry(card.id)}>Try again ›</button>
       )}
     </div>
+  )
+}
+
+function Choice({
+  option,
+  multi,
+  on,
+  recommended,
+  disabled,
+  onClick
+}: {
+  option: Omit<InboxOption, 'id'>
+  multi?: boolean
+  on: boolean
+  recommended?: boolean
+  disabled: boolean
+  onClick: () => void
+}): JSX.Element {
+  return (
+    <button
+      className={'ibx-choice' + (multi ? ' multi' : '') + (on ? ' on' : '')}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <span className="ibx-choice-text">
+        {option.label}
+        {option.detail && <i>{option.detail}</i>}
+      </span>
+      {recommended && <span className="rec">recommended</span>}
+    </button>
+  )
+}
+
+function AskWhere({
+  cardId,
+  places,
+  ready,
+  when,
+  links
+}: {
+  cardId: string
+  places: InboxPlace[]
+  ready: boolean
+  when: JSX.Element
+  links: JSX.Element | false
+}): JSX.Element {
+  const [workspace, setWorkspace] = useState(places.length === 1 ? places[0].workspace : null)
+  const [ticked, setTicked] = useState(false)
+  const place = places.find((p) => p.workspace === workspace)
+  return (
+    <>
+      <div className="ibx-blk">
+        <div className="ibx-q">Start the session in which workspace?</div>
+        <div className="ibx-opts ibx-places">
+          {places.map((p) => (
+            <Choice
+              key={p.workspace}
+              option={{ label: p.name }}
+              on={p === place}
+              disabled={!ready}
+              onClick={() => {
+                setWorkspace(p.workspace)
+                setTicked(false)
+              }}
+            />
+          ))}
+        </div>
+      </div>
+      {place?.tick && (
+        <div className="ibx-blk ibx-opts">
+          <Choice
+            option={place.tick}
+            multi
+            on={ticked}
+            disabled={!ready}
+            onClick={() => setTicked(!ticked)}
+          />
+        </div>
+      )}
+      <div className="ibx-foot">
+        {when}
+        <div className="ibx-acts">
+          {links}
+          <button className="ibx-btn" onClick={() => window.api.inbox.cancelWhere(cardId)}>
+            Cancel
+          </button>
+          <button
+            className="ibx-btn main"
+            disabled={!ready || !place}
+            onClick={() => place && window.api.inbox.startIn(cardId, place.workspace, ticked)}
+          >
+            Start
+          </button>
+        </div>
+      </div>
+    </>
   )
 }
 
@@ -701,22 +776,15 @@ function Block({
             </div>
             <div className="ibx-opts">
               {q.options.map((o) => (
-                <button
+                <Choice
                   key={o.id}
-                  className={
-                    'ibx-choice' +
-                    (q.multi ? ' multi' : '') +
-                    (Array.isArray(a) && a.includes(o.id) ? ' on' : '')
-                  }
+                  option={o}
+                  multi={q.multi}
+                  on={Array.isArray(a) && a.includes(o.id)}
+                  recommended={q.recommended === o.id}
                   disabled={busy}
                   onClick={() => onPick(b.id, q.id, o.id, q.multi)}
-                >
-                  <span className="ibx-choice-text">
-                    {o.label}
-                    {o.detail && <i>{o.detail}</i>}
-                  </span>
-                  {q.recommended === o.id && <span className="rec">recommended</span>}
-                </button>
+                />
               ))}
               {q.ownAnswer && (
                 <input
@@ -778,22 +846,16 @@ function Card({
   const stop = (e: MouseEvent): void => e.stopPropagation()
   const actsRow = useRef<HTMLDivElement>(null)
 
-  const undo = p?.step === 'waiting' && (
-    <button className="ibx-undo" onClick={() => window.api.inbox.undo(card.id)}>
-      <span className="ibx-ring" />
-      Undo · <b>{secondsLeft(p.until, now)}</b> s
-    </button>
-  )
-  const spinning = p?.step === 'working' && (
+  const spinning = p && (
     <span className="ibx-wait">
       <span className="ibx-spin" />
-      {pressed?.busyText ?? 'Working…'}
+      {pressed?.busyText ?? 'Starting session…'}
     </span>
   )
   const button = (a: InboxAction): JSX.Element => (
     <button
       key={a.id}
-      className={'ibx-btn' + (a.style === 'main' ? ' main' : a.style === 'danger' ? ' danger' : '')}
+      className={'ibx-btn' + (a.style === 'main' ? ' main' : '')}
       disabled={!can(a)}
       onClick={(e) => {
         e.stopPropagation()
@@ -807,19 +869,18 @@ function Card({
 
   if (!open) {
     const first = out[0]
-    const needsOpen = !first || first.style === 'danger' || !!first.takes?.length
+    const needsOpen = !first || !!first.takes?.length || !!card.askingWhere
     const openUnlessInActs = (e: MouseEvent): void => {
       if (!actsRow.current?.contains(e.target as Node)) onOpen()
     }
     return (
       <div className="ibx-item" data-cid={card.id} onClick={openUnlessInActs}>
-        <Head card={card} menu={menu} setMenu={setMenu} />
+        <Head card={card} />
         <div className="ibx-what">{card.title}</div>
         <div className="ibx-foot">
           {when}
           <div className="ibx-acts" ref={actsRow}>
-            {undo ||
-              spinning ||
+            {spinning ||
               (needsOpen ? (
                 <button className="ibx-btn" onClick={onOpen}>
                   Open
@@ -833,7 +894,7 @@ function Card({
     )
   }
 
-  const busy = !!p || !ready
+  const busy = !!p || !ready || !!card.askingWhere
   const links = card.links.length > 0 && (
     <span className="ibx-links">
       {card.links.map((l, i) => (
@@ -845,28 +906,7 @@ function Card({
   )
   const moreOpen = menu?.kind === 'more' && menu.card === card.id
   let row: JSX.Element
-  if (p?.step === 'confirm' && pressed)
-    row = (
-      <div className="ibx-confirm">
-        <span>{pressed.confirm}</span>
-        <button className="ibx-btn" onClick={() => window.api.inbox.undo(card.id)}>
-          Cancel
-        </button>
-        <button className="ibx-btn danger" onClick={() => window.api.inbox.confirm(card.id)}>
-          {pressed.label}
-        </button>
-      </div>
-    )
-  else if (p?.step === 'waiting' && pressed)
-    row = (
-      <div className="ibx-acts">
-        <span className="ibx-wait">
-          {pressed.label} in <b>{secondsLeft(p.until, now)}</b> s…
-        </span>
-        {undo}
-      </div>
-    )
-  else if (p?.step === 'working')
+  if (p)
     row = (
       <div className="ibx-acts">
         {spinning}
@@ -890,6 +930,7 @@ function Card({
           <button
             className="ibx-btn"
             disabled={!ready}
+            data-menu={INBOX_MENU}
             onClick={(e) => {
               stop(e)
               setMenu(moreOpen ? null : { kind: 'more', card: card.id })
@@ -900,13 +941,9 @@ function Card({
         )}
         {[...out].reverse().map(button)}
         {moreOpen && (
-          <div className="ibx-menu up" onClick={stop}>
+          <div className="ibx-menu up" data-menu={INBOX_MENU} onClick={stop}>
             {more.map((a) => (
-              <div
-                key={a.id}
-                className={'ibx-mi' + (a.style === 'danger' ? ' danger' : '')}
-                onClick={() => can(a) && onPress(a)}
-              >
+              <div key={a.id} className="ibx-mi" onClick={() => can(a) && onPress(a)}>
                 {a.label}
               </div>
             ))}
@@ -919,7 +956,7 @@ function Card({
     <div className="ibx-item focus" data-cid={card.id}>
       <span className="ibx-focus-edge" aria-hidden />
       <Note card={card} ready={ready} />
-      <Head card={card} menu={menu} setMenu={setMenu} />
+      <Head card={card} />
       <div className="ibx-what">{card.title}</div>
       <div className={'ibx-body' + (p ? ' busy' : '')}>
         {card.blocks.map((b, i) => (
@@ -943,10 +980,20 @@ function Card({
           </div>
         )}
       </div>
-      <div className="ibx-foot">
-        {when}
-        {row}
-      </div>
+      {card.askingWhere ? (
+        <AskWhere
+          cardId={card.id}
+          places={card.askingWhere}
+          ready={ready}
+          when={when}
+          links={links}
+        />
+      ) : (
+        <div className="ibx-foot">
+          {when}
+          {row}
+        </div>
+      )}
     </div>
   )
 }
@@ -964,9 +1011,17 @@ function DoneRow({ card, now }: { card: InboxCard; now: number }): JSX.Element {
         </span>
       </div>
       <div className="ibx-what">{card.title}</div>
-      {card.note?.kind === 'reply' && <div className="ibx-dreply">↩ {card.note.text}</div>}
       <div className="ibx-foot">
         <span className="ibx-time">{relTime(card.closedAt ?? card.stateSince, now)}</span>
+        {card.links.length > 0 && (
+          <span className="ibx-links">
+            {card.links.map((l, i) => (
+              <button key={i} className="ibx-link" onClick={() => openLink(l)}>
+                {l.label} ›
+              </button>
+            ))}
+          </span>
+        )}
         <span className="ibx-dby">{byText(card)}</span>
       </div>
     </div>

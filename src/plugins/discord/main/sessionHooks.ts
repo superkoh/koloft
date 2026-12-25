@@ -1,11 +1,14 @@
 import {
+  ATTENTION_CHANGED,
   DIALOG_CLOSED,
+  MODEL_BUSY,
   SESSION_BOUND,
   SESSION_STARTED,
   STATE_CHANGED,
   TAB_EXITED,
   TOOL_DONE,
   TURN_ENDED,
+  TURN_STARTED,
   type MadeLater,
   type Moments,
   type SessionStarted
@@ -47,9 +50,17 @@ export function discordFollowsEachTurn<Ask>(
   moments: Moments,
   d: {
     relay: MadeLater<{
-      turnEnded(tabId: string, turn: Turn): void
+      turnStarted(tabId: string): void
+      startedOver(tabId: string): void
+      turnEnded(
+        tabId: string,
+        turn: Turn,
+        onlyAnsweredANudge: boolean,
+        endedAfterTheNextBegan: boolean
+      ): void
       stoppedAsking(tabId: string): void
       askedAtItsState(tabId: string, ask: Ask): void
+      modelBusy(tabId: string): void
     }>
     typing: MadeLater<{ refresh(tabId: string): void }>
     rooms: MadeLater<{
@@ -62,13 +73,32 @@ export function discordFollowsEachTurn<Ask>(
     askUnreadablySoon(tabId: string): void
   }
 ): void {
-  moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn }) => d.relay()?.turnEnded(tabId, turn))
-  moments.listen(plugin.id, SESSION_BOUND, ({ tabId }) => d.typing()?.refresh(tabId))
+  moments.listen(
+    plugin.id,
+    TURN_ENDED,
+    ({ tabId, turn, onlyAnsweredANudge, endedAfterTheNextBegan }) =>
+      d.relay()?.turnEnded(tabId, turn, onlyAnsweredANudge, !!endedAfterTheNextBegan)
+  )
+  moments.listen(plugin.id, MODEL_BUSY, (tabId) => d.relay()?.modelBusy(tabId))
+  moments.listen(plugin.id, TURN_STARTED, (tabId) => {
+    d.relay()?.turnStarted(tabId)
+    d.typing()?.refresh(tabId)
+  })
+  moments.listen(plugin.id, SESSION_BOUND, ({ tabId, startedOver }) => {
+    if (startedOver) d.relay()?.startedOver(tabId)
+    d.typing()?.refresh(tabId)
+  })
   moments.listen(
     plugin.id,
     SESSION_BOUND,
-    ({ tabId, key, idleCompaction }) =>
-      void d.rooms()?.bound(tabId, key, async () => !idleCompaction && (await d.noTurnsYet(key))),
+    ({ tabId, key, idleCompaction, startedOver }) =>
+      void d
+        .rooms()
+        ?.bound(
+          tabId,
+          key,
+          async () => !idleCompaction && (startedOver || (await d.noTurnsYet(key)))
+        ),
     [],
     ROOMS_FOLLOW_A_NEW_CONVERSATION_WHILE_DISCORD_IS_OFF
   )
@@ -85,6 +115,14 @@ export function discordFollowsEachTurn<Ask>(
   })
   moments.listen(plugin.id, TOOL_DONE, ({ tabId }) => void d.buttons()?.check(tabId))
   moments.listen(plugin.id, DIALOG_CLOSED, (tabId) => void d.buttons()?.check(tabId))
+}
+
+export function whoNeedsTheAwayOwnerGetsARoom(
+  moments: Moments,
+  awayRooms: MadeLater<{ marked(): void; tabExited(tabId: string): void }>
+): void {
+  moments.listen(plugin.id, ATTENTION_CHANGED, () => awayRooms()?.marked())
+  moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => awayRooms()?.tabExited(tabId))
 }
 
 export function closeRoomsOfEndedTabs(moments: Moments, d: EndedTabParts): void {
@@ -110,4 +148,4 @@ const ROOMS_FOLLOW_A_NEW_CONVERSATION_WHILE_DISCORD_IS_OFF = true
 const RELAYED = `${DISCORD_PREFIX} `
 
 export const withoutTheRelayTag = (said: string): string =>
-  said.startsWith(RELAYED) ? said.slice(RELAYED.length) : said
+  said.trim() === DISCORD_PREFIX ? '' : said.startsWith(RELAYED) ? said.slice(RELAYED.length) : said

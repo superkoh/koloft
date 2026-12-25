@@ -74,7 +74,7 @@ describe('saving the bot token from the Workbench page', () => {
     expect(bot.reloads).toBe(1)
   })
 
-  it('reloads the page even when the Keychain refuses the token, so it does not stay on screen', async () => {
+  it('reloads the page even when saving the token fails, so it does not stay on screen', async () => {
     const bot = page(BOT, TOKEN)
     expect(await saveTokenFromPage([bot], false, async () => false)).toBe(NOT_SAVED)
     expect(bot.reloads).toBe(1)

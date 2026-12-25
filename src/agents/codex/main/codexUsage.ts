@@ -1,8 +1,10 @@
 import path from 'path'
 import { jsonlUnder } from '@agents/kit/main/usageFiles'
-import { storedSessionsSearch, storedSessionsUsage } from '@agents/kit/main/storedUsage'
+import { storedSessionsUsage } from '@agents/kit/main/storedUsage'
 import type { AgentUsage, UsageFile, UsagePlaces } from '@core/agent/usage'
 import type { AgentSearch } from '@core/agent/search'
+import { snippetAround } from '@core/snippetAround'
+import type { CodexSessions } from './codexSessions'
 import { CODEX_ROLLOUT_FOLDERS, mirrorCodexHome } from './codexMirror'
 
 // CODEX§13
@@ -33,6 +35,19 @@ export function codexUsage(
   )
 }
 
-export function codexSearch(sessions: Parameters<typeof storedSessionsSearch>[0]): AgentSearch {
-  return storedSessionsSearch(sessions)
+export function codexSearch(sessions: () => CodexSessions | null): AgentSearch {
+  return {
+    rows: (workspaces) => sessions()?.searchable(workspaces) ?? [],
+    snippets: (rows, term, found, signal) => {
+      const own = sessions()
+      if (!own) return { streamed: Promise.resolve(), said: Promise.resolve([]) }
+      const keys = rows.map(({ row }) => row.id)
+      return {
+        streamed: own.searchMachines(keys, term, signal, (hit) =>
+          found(hit.id, snippetAround(hit.snippet, term))
+        ),
+        said: own.searchSnippets(term, signal)
+      }
+    }
+  }
 }

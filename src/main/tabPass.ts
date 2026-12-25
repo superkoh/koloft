@@ -1,18 +1,60 @@
 import crypto from 'crypto'
 
-// ADR-0052 CODEX§38 AGY§34 PLATFORM§74
+// ADR-0052 CC§35 CODEX§38 AGY§34 PLATFORM§74
 export const TAB_PASS_ENV = 'KOLOFT_TAB_PASS'
+export const TAB_ID_ENV = 'KOLOFT_TAB_ID'
 
-const seedOfThisRun = crypto.randomBytes(32)
+const passes = new Map<string, string>()
 const keylessTabs = new Set<string>()
+const joinedBy = new Map<string, string>()
 
 export function passOf(tabId: string): string {
-  return crypto.createHmac('sha256', seedOfThisRun).update(tabId).digest('hex')
+  let pass = passes.get(tabId)
+  if (!pass) passes.set(tabId, (pass = crypto.randomBytes(32).toString('hex')))
+  return pass
+}
+
+export function takeBackPass(tabId: string, pass: string): void {
+  passes.set(tabId, pass)
+}
+
+export function dropPass(tabId: string): void {
+  passes.delete(tabId)
+  for (const [earlier, joined] of joinedBy)
+    if (joined === tabId) {
+      joinedBy.delete(earlier)
+      passes.delete(earlier)
+    }
+}
+
+// ADR-0039 ADR-0052
+export function letSpeakFor(earlierTabId: string, pass: string, tabId: string): void {
+  if (passes.has(earlierTabId) && !joinedBy.has(earlierTabId)) return
+  passes.set(earlierTabId, pass)
+  joinedBy.set(earlierTabId, tabId)
+}
+
+export function tabSpeakingAs(tabId: string): string {
+  return joinedBy.get(tabId) ?? tabId
+}
+
+export function earlierTabIdsSpeakingFor(tabId: string): string[] {
+  return [...joinedBy].filter(([, joined]) => joined === tabId).map(([earlier]) => earlier)
+}
+
+// ADR-0008 ADR-0062
+export function browserControlPathOf(tabId: string): string {
+  return crypto
+    .createHmac('sha256', passOf(tabId))
+    .update('browser control')
+    .digest('hex')
+    .slice(0, 32)
 }
 
 export function holdsPass(tabId: string, pass: unknown): boolean {
-  if (typeof pass !== 'string') return false
-  const want = Buffer.from(passOf(tabId))
+  const known = passes.get(tabId)
+  if (!known || typeof pass !== 'string') return false
+  const want = Buffer.from(known)
   const got = Buffer.from(pass)
   return got.length === want.length && crypto.timingSafeEqual(got, want)
 }

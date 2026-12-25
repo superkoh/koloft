@@ -97,8 +97,8 @@ describe('listSkills: what the task field offers after you type / (BB-M16)', () 
     skillAt(`${WS}/.agent/skills`, 'agent-project')
     skillAt(`${CODEX_HOME}/skills`, 'codex-home')
     skillAt(`${HOME}/.agents/skills`, 'agents-home')
-    const names = (backend: BackendId, at: SkillPlaces = onThisMac(backend)): string[] =>
-      listSkills(fakeFs(disk), backend, at).map((s) => s.name)
+    const names = (backend: BackendId): string[] =>
+      listSkills(fakeFs(disk), backend, onThisMac(backend)).map((s) => s.name)
 
     it('Claude Code: .claude skills and commands, as /name', () => {
       expect(names('claude')).toEqual(['/cc-project', '/cc-command', '/cc-home'])
@@ -111,10 +111,6 @@ describe('listSkills: what the task field offers after you type / (BB-M16)', () 
         '$agents-home',
         '$codex-home'
       ])
-    })
-
-    it('Codex on a machine whose CODEX_HOME holds only Koloft’s own skill: no CODEX_HOME folder is read', () => {
-      expect(names('codex', AT)).toEqual(['$agents-project', '$codex-project', '$agents-home'])
     })
 
     it('Antigravity: .agent, .agents and _agents skills in the project, as /name — none from the home, as the form cannot tell which account folder a run will get', () => {

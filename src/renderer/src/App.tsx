@@ -1,6 +1,7 @@
 import { NewSessionDialog } from './components/NewSessionDialog'
 import { SessionBackendIcon } from './components/SessionBackendIcon'
 import type { AgentChoice } from './agentChoice'
+import { A_WEB_PAGE } from './popupPage'
 import { UNAVAILABLE, type SessionLaunchOptions } from './components/SessionLaunchButtons'
 import { WelcomeLaunch } from './components/WelcomeLaunch'
 import { backendAvailable, BACKEND_LABEL, launchMenus } from '@shared/sessionBackend'
@@ -9,6 +10,7 @@ import { ofEachAgent } from '@core/agent/registry'
 import {
   coversTerminalWhileResuming,
   hasWorkbench,
+  ipcErrorText,
   isSessionKind,
   launchErrorMessage,
   type SessionBackend
@@ -27,7 +29,9 @@ import { createPortal } from 'react-dom'
 import { useShallow } from 'zustand/react/shallow'
 import {
   IconAddProject,
+  IconAskWhatIsNext,
   IconChevronRight,
+  IconClose,
   IconKeepAwake,
   IconNotifications,
   IconOpenedPage,
@@ -47,13 +51,15 @@ import type {
   SessionSearchHit,
   WorkspaceRows
 } from '@shared/types'
-import { SIDEBAR_MIN, endedRowNote } from '@shared/types'
+import { SIDEBAR_MIN, endedRowNote, sessionsAskingTheOwner } from '@shared/types'
+import { openerLabel } from '@shared/pickAgain'
 import {
   useStore,
   openInterceptedFile,
   workbenchOwnerLive,
   consumeRestartExit,
   keptTabsToClose,
+  launchAndAddTab,
   launchToStartAgain,
   conversationTabFor,
   tabForSession,
@@ -62,6 +68,7 @@ import {
   panelTabId,
   panelIsOpen,
   noteWakingOutput,
+  notePromptBeforeBind,
   tabAsItsAgent,
   tabEverBound,
   welcomeWorkbenchKey,
@@ -85,13 +92,12 @@ import {
   rowLookups,
   selectionRoot,
   sessionsNeedYou,
-  waitingTabs,
   welcomeQuietLine,
   welcomeTarget
 } from './sessionRows'
 import { beginLayoutDrag, endLayoutDrag } from './resizeGate'
 import { unexpectedExitNotice, unexpectedExitWanted } from './closeSession'
-import { lastLinesOnceWritten, writeOnScreen } from './terminalScreens'
+import { lastLinesOnceWritten, markProgramEnded, writeOnScreen } from './terminalScreens'
 import { requestCloseSession, requestCloseTab } from './closeFlow'
 import {
   allDirty,
@@ -114,11 +120,18 @@ import {
   RESTORE_FAILED_NOTICE,
   wakeTab
 } from './resumeFlow'
-import { openSessionRow, visitAndReveal, visitNextWaiting, visitTab } from './sessionClick'
+import { openSessionRow, visitAndReveal, visitNextAsking, visitTab } from './sessionClick'
 import { adoptionIsSettled, adoptionSettled, markAdoptionSettled, preAdoptExits } from './adoption'
-import { CloseSessionDialog, FullCloseDialog } from './components/CloseSessionDialog'
+import { CloseSessionDialog, FullCloseDialog, QuitDialog } from './components/CloseSessionDialog'
 import { useOverTerminal, useWatchOwnerAsks } from './ownerAsks'
-import { instructionAskOf, InstructionsAskDialog } from './components/InstructionsChange'
+import {
+  instructionAskOf,
+  InstructionsAskDialog,
+  WorkspaceProjectSettingsDialog
+} from './components/InstructionsChange'
+import { startAgainWithTheAnswer } from './projectSettings'
+import { noSettingsToAskAbout } from '@plugins/sessions/shared/projectSettingsAsk'
+import type { ProjectSettingsAskView } from '@plugins/sessions/shared/projectSettingsAsk'
 import { fillsOf, fillsOfOnOrOff, OpenCentrePage, PartsAt, useShowsGlobalNote } from './pluginUi'
 import {
   PALETTE_HAND_OFF,
@@ -135,14 +148,16 @@ import { NOTES_TAB, notesOwner } from '@shared/cwdKey'
 import { saveTab } from './editRegistry'
 import { commandTarget } from '@shared/shortcutDispatch'
 import { TerminalView } from './components/TerminalView'
-import { repairAllWebgl, scheduleWebglRepair } from './webglRepair'
+import { repairAllWebgl } from './webglRepair'
 import { WorkspaceSidebar } from './components/WorkspaceSidebar'
 import { NotesIsland } from './components/NotesIsland'
 import { someAccountCanRunAssist } from './assistInputs'
-import { pickerRows, pullable, skipPicker, type PickerMode } from './workspacePicker'
+import { fastForwards, pickerRows, pullable, skipPicker, type PickerMode } from './workspacePicker'
 import { RestoreDialog } from './components/RestoreDialog'
 import { PastSessions } from './components/PastSessions'
 import { SessionDefaultsDialog } from './components/SessionDefaultsDialog'
+import { WorkspaceConnectorsDialog } from './components/WorkspaceConnectorsPicker'
+import type { ConnectorSetupMeta } from '@core/connector'
 import { RemoteWorkspaceDialog } from './components/RemoteWorkspaceDialog'
 import { hostOf, isRemoteKey } from '@shared/remoteKey'
 import { WorkbenchPane } from './components/WorkbenchPane'
@@ -172,6 +187,7 @@ import { NewProjectDialog, type ProjectSeed } from './components/NewProjectDialo
 import type { PendingStart, TypedStart } from './newSession'
 import { pendingOptions, projectOptions, projectParentKey } from './aiStart'
 import type { PaletteAction } from './palette'
+import { tellPicturesNotSent } from './picturesNotSent'
 import {
   PALETTE_FEATURES,
   type CorePaletteAction,
@@ -181,8 +197,6 @@ import { GLOBAL_SCOPE } from '@shared/scope'
 
 const RECENT_MAX = 3
 const CENTER_TERMINAL_MAX_COLS = 140
-
-const LAUNCH_REFUSED_NOTICE = 'Could not start the session — invalid launch arguments'
 
 const NO_WORKSPACE_NOTICE = 'No workspace yet — add one first (⇧⌘O)'
 const NO_GIT_NOTICE = 'no git repository among your workspaces — no worktrees here'
@@ -204,7 +218,7 @@ function caretInNote(): boolean {
 // PLATFORM§10
 let windowFocused = true
 function guestHasCaret(): boolean {
-  return windowFocused && document.activeElement?.tagName === 'WEBVIEW'
+  return windowFocused && !!document.activeElement?.matches(A_WEB_PAGE)
 }
 
 function panelActionTab(): string | undefined {
@@ -296,6 +310,9 @@ export default function App(): JSX.Element {
   const workspaceRows = useStore((s) => s.workspaceRows)
   const toast = useStore((s) => s.toast)
   const toastReveal = useStore((s) => s.toastReveal)
+  const notice = useStore((s) => s.notice)
+  const noticeOpens = notice?.opens
+  const defaultsOf = useStore((s) => s.sessionDefaultsOf)
   const overlay = useStore((s) => s.overlay)
   const showOverlay = useStore((s) => s.showOverlay)
   const closeOverlay = useStore((s) => s.closeOverlay)
@@ -310,10 +327,20 @@ export default function App(): JSX.Element {
   const setSettings = useStore((s) => s.setSettings)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const keepAwake = useStore((s) => s.settings.keepAwake)
-  const asleep = useStore((s) => s.settings.ownerAsleepSince !== null)
-  const heldAwake = keepAwake || asleep
+  const asksWhatIsNext = useStore((s) => s.settings.sessionsAskWhatIsNext)
   const overTerminalOf = useOverTerminal()
   const instructionAsks = useStore((s) => s.instructionAsks)
+  const [projectSettingsAsks, setProjectSettingsAsks] = useState<ProjectSettingsAskView[]>([])
+  const openProjectSettings = async (wsPath: string): Promise<void> => {
+    const { showToast } = useStore.getState()
+    try {
+      const asks = await window.api.projectSettings.read(wsPath)
+      if (asks.length) setProjectSettingsAsks(asks)
+      else showToast(noSettingsToAskAbout)
+    } catch (error) {
+      showToast(ipcErrorText(error))
+    }
+  }
   const centrePage = useStore((s) => s.centrePage)
   const setWorkbenchWidth = useStore((s) => s.setWorkbenchWidth)
   const setTabWorkbenchWidth = useStore((s) => s.setTabWorkbenchWidth)
@@ -324,7 +351,7 @@ export default function App(): JSX.Element {
   const setNotesHeight = useStore((s) => s.setNotesHeight)
   const notesFolded = useStore((s) => s.settings.notesFolded)
   const sidebarHidden = useStore((s) => s.settings.sidebarHidden)
-  const waitingCount = useStore((s) => waitingTabs(s.attention, s.tabs).length)
+  const waitingCount = useStore((s) => sessionsAskingTheOwner(s.attention).length)
   const selectedWs = useStore((s) => s.selectedWs)
   const [notesFocus, setNotesFocus] = useState(0)
   const [nbDragging, setNbDragging] = useState(false)
@@ -341,7 +368,8 @@ export default function App(): JSX.Element {
   } | null>(null)
   const [newProject, setNewProject] = useState<{ id: number; seed: ProjectSeed } | null>(null)
   const [restoreWs, setRestoreWs] = useState<string | null>(null)
-  const [defaultsWs, setDefaultsWs] = useState<string | null>(null)
+  const [connectorsWs, setConnectorsWs] = useState<string | null>(null)
+  const [connectorSetups, setConnectorSetups] = useState<ConnectorSetupMeta[]>([])
   const [addMenu, setAddMenu] = useState(false)
   const [remoteDialog, setRemoteDialog] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -416,20 +444,9 @@ export default function App(): JSX.Element {
   )
 
   const startSession = useCallback(
-    async (opts: SessionLaunchOptions, backend: SessionBackend): Promise<void> => {
-      const launch = { kind: backend, ...opts }
-      const res = await window.api.terminal.create(launch)
-      if (!res.ok) throw new Error(LAUNCH_REFUSED_NOTICE)
-      addTab({
-        id: res.id,
-        kind: backend,
-        title: BACKEND_LABEL[backend],
-        cwd: res.cwd,
-        alive: true,
-        launch: launchToStartAgain(launch, res.cwd)
-      })
-    },
-    [addTab]
+    (opts: SessionLaunchOptions, backend: SessionBackend): Promise<void> =>
+      launchAndAddTab({ kind: backend, ...opts }),
+    []
   )
 
   const requestNew = useCallback(
@@ -585,7 +602,7 @@ export default function App(): JSX.Element {
       }
       if (e.key !== 't' && e.key !== 'T') return
       if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-      if (!focusedWorkbench()) return
+      if (!focusedWorkbench() || aDialogIsOpen()) return
       e.preventDefault()
       dispatchPanel('browser-new-tab')
     }
@@ -611,6 +628,7 @@ export default function App(): JSX.Element {
         else toggleFull()
       } else if (target.to === 'browser') {
         if (target.cmd === 'browser-new-tab' || target.cmd === 'browser-close-tab') {
+          if (aDialogIsOpen()) return
           const tabId = panelActionTab()
           if (!tabId) return
           const st = useStore.getState()
@@ -636,25 +654,29 @@ export default function App(): JSX.Element {
   }, [dispatchPanel])
 
   useEffect(() => {
-    return window.api.app.onQuitRequested(() => {
+    return window.api.app.onQuitRequested((question) => {
+      const { setQuitAsked } = useStore.getState()
+      const nothingToSave = (beforeQuitting?: () => void): void => {
+        if (question) {
+          window.api.app.holdQuit()
+          return setQuitAsked({ ...question, beforeQuitting })
+        }
+        beforeQuitting?.()
+        window.api.app.approveQuit()
+      }
+      setQuitAsked(null)
       void flushNotes().then(() => {
         const dirty = allDirty()
-        if (dirty.length === 0) {
-          window.api.app.approveQuit()
-          return
-        }
+        if (dirty.length === 0) return nothingToSave()
         window.api.app.holdQuit()
         useStore.getState().setUnsavedPrompt({
           files: labelPaths(dirty),
           onCancel: () => window.api.app.declineQuit(),
-          onDiscard: () => {
-            discardAll(dirty)
-            window.api.app.approveQuit()
-          },
+          onDiscard: () => nothingToSave(() => discardAll(dirty)),
           onSave: async () => {
             const ok = await saveAll(dirty)
             useStore.getState().setUnsavedPrompt(null)
-            if (ok) window.api.app.approveQuit()
+            if (ok) nothingToSave()
             else window.api.app.declineQuit()
           }
         })
@@ -709,7 +731,7 @@ export default function App(): JSX.Element {
   }, [returnFocus, setNotesFolded, setSidebarHidden])
 
   useEffect(() => {
-    return window.api.shortcuts.onNextWaitingSession(visitNextWaiting)
+    return window.api.shortcuts.onNextWaitingSession(visitNextAsking)
   }, [])
 
   useEffect(() => {
@@ -739,7 +761,7 @@ export default function App(): JSX.Element {
     return window.api.browser.onOpenRequest((r) => {
       const st = useStore.getState()
       if (isWorkspaceWorkbenchKey(r.tabId)) {
-        st.openWorkbenchTarget(r.tabId, { url: r.url, source: r.source })
+        st.openWorkbenchTarget(r.tabId, { url: r.url, source: r.source, popup: r.popup })
         return
       }
       const named = { ...r, tabId: conversationTabFor(r.tabId) }
@@ -750,7 +772,8 @@ export default function App(): JSX.Element {
       }
       const landing = sess?.sessionId ? sess.tabId : undefined
       if (!landing) {
-        if (r.osFallback) {
+        if (r.popup !== undefined) void window.api.browser.callPopup(r.popup, 'close')
+        else if (r.osFallback) {
           st.landOverlay(r.url, overlayPresentation(r, st.tabs, st.sessions))
         } else window.api.extensions.openDropped(r.url)
         return
@@ -758,6 +781,7 @@ export default function App(): JSX.Element {
       st.openWorkbenchTarget(landing, {
         url: r.url,
         source: r.source,
+        popup: r.popup,
         fromShim: r.osFallback !== undefined
       })
     })
@@ -972,14 +996,35 @@ export default function App(): JSX.Element {
         ...(t.sessionId ? { sessionId: t.sessionId, resuming: true } : {})
       })
     })
+    const offShellBack = window.api.terminal.onShellBack((shell) =>
+      useStore.getState().adoptTerminalTab(shell)
+    )
     const offFeeds = fillsOf(WINDOW_FEED).map((feed) => feed(adoptionSettled))
     return () => {
       offSpawned()
+      offShellBack()
       for (const off of offFeeds) off()
     }
   }, [])
 
   useEffect(() => window.api.toast.onShow((text) => useStore.getState().showToast(text)), [])
+  useEffect(() => window.api.toast.onNotice((notice) => useStore.getState().showNotice(notice)), [])
+
+  useEffect(() => {
+    let alive = true
+    let gotUpdate = false
+    const off = window.api.connectors.onSetupSessions((next) => {
+      gotUpdate = true
+      if (alive) setConnectorSetups(next)
+    })
+    void window.api.connectors.listSetupSessions().then((next) => {
+      if (alive && !gotUpdate) setConnectorSetups(next)
+    })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
 
   useEffect(() => {
     return window.api.tabs.onKilledByMain((tabId) => {
@@ -991,6 +1036,8 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => window.api.tabs.onSlept((tabId) => useStore.getState().setTabAsleep(tabId)), [])
+
+  useEffect(() => window.api.tabs.onPromptBeforeBind(notePromptBeforeBind), [])
 
   useEffect(() => {
     const tab = useStore.getState().tabs.find((t) => t.id === activeTabId)
@@ -1030,6 +1077,7 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     const off = window.api.terminal.onExit((e) => {
+      markProgramEnded(e.id)
       const runStarted = fillsOf(STARTED_BEFORE_EXIT)
         .map((started) => started(e.id))
         .some(Boolean)
@@ -1044,7 +1092,7 @@ export default function App(): JSX.Element {
       if (unexpectedExitWanted(tab, e, runStarted)) {
         const notice = unexpectedExitNotice(e, tab.kind, tabEverBound(tab.id))
         useStore.getState().showToast(notice)
-        if (useStore.getState().keepEndedTab(e.id, endedRowNote(e))) {
+        if (useStore.getState().keepEndedTab(e.id, endedRowNote(e), e.unexpected)) {
           void lastLinesOnceWritten(e.id, LAST_SCREEN_LINES_LOGGED).then((lines) => {
             window.api.terminal.logUnexpectedExit({ id: e.id, lines })
             writeOnScreen(e.id, `\x1b[0m\r\n[Koloft] ${notice}\r\n`)
@@ -1077,11 +1125,13 @@ export default function App(): JSX.Element {
       try {
         const inv = await window.api.tabs.list()
         const tabs = inv.tabs.filter((t) => !preAdoptExits.has(t.id))
-        if (!tabs.length) return
         for (const t of tabs) {
           if (t.resumeSessionId && !t.sessionId) rearmResume(t.resumeSessionId)
         }
-        useStore.getState().adoptTabs(tabs, inv.activeTabBeforeReload)
+        if (tabs.length) useStore.getState().adoptTabs(tabs, inv.activeTabBeforeReload)
+        for (const shell of inv.shells)
+          if (!preAdoptExits.has(shell.id)) useStore.getState().adoptTerminalTab(shell)
+        if (!tabs.length) return
         const live = await window.api.sessions.list()
         useStore.getState().setSessions(live)
         for (const s of live) {
@@ -1196,6 +1246,7 @@ export default function App(): JSX.Element {
     }
     const pluginRoute = route && fillsOfOnOrOff(PALETTE_ROUTE).find((r) => r.kind === route.kind)
     if (pluginRoute) {
+      tellPicturesNotSent(pictures.length)
       void pluginRoute.run(prompt).then((error) => {
         if (error) showToast(error)
       })
@@ -1224,6 +1275,7 @@ export default function App(): JSX.Element {
       })
     }
     if (route?.kind === 'feature') {
+      tellPicturesNotSent(pictures.length)
       paletteActions()
         .find((a) => a.key === route.key)
         ?.run()
@@ -1233,8 +1285,10 @@ export default function App(): JSX.Element {
       const row = workspaceRows
         .find((w) => w.workspace.path === route.path)
         ?.rows.find((r) => r.id === route.id)
-      if (row) openSessionRow(row, route.path)
-      else handOff(route.title, null)
+      if (row) {
+        tellPicturesNotSent(pictures.length)
+        openSessionRow(row, route.path)
+      } else handOff(route.title, null)
       return
     }
     if (route?.kind === 'assist') {
@@ -1259,7 +1313,7 @@ export default function App(): JSX.Element {
       path: route.path,
       worktree: route.worktree
     }
-    if (pullable(ws)) {
+    if (fastForwards(ws)) {
       requestNew('main', ws.workspace.path, pending, backend)
       return
     }
@@ -1311,6 +1365,9 @@ export default function App(): JSX.Element {
     activeTab ? s.sessions.find((x) => x.tabId === activeTab.id)?.title : undefined
   )
   const signInTabId = useStore((s) => s.signIn?.tabId)
+  const activeConnectorSetup = activeTab
+    ? connectorSetups.find((s) => s.tabId === activeTab.id)
+    : undefined
   const landedTab = tabs.find((t) => t.id === shown.id) ?? activeTab
   const landed = useStore(
     useShallow((s) => {
@@ -1416,10 +1473,10 @@ export default function App(): JSX.Element {
     (sid: string) => tabForSession(useStore.getState(), sid),
     []
   )
-  const createCdpTab = useCallback((sid: string, url: string) => {
+  const createCdpTab = useCallback((sid: string, url: string, popup?: number) => {
     const st = useStore.getState()
     const owner = tabForSession(st, sid)
-    return owner ? st.openCdpTab(owner, url) : Promise.resolve(null)
+    return owner ? st.openCdpTab(owner, url, popup) : Promise.resolve(null)
   }, [])
   // PLATFORM§9
   const staged =
@@ -1430,10 +1487,6 @@ export default function App(): JSX.Element {
     if (panelShown) setPanelMounted(true)
   }, [panelShown])
 
-  // PLATFORM§20 PLATFORM§23
-  useEffect(() => {
-    scheduleWebglRepair()
-  }, [panelShown, panelFull])
   const [vDragging, setVDragging] = useState(false)
   const [sbDragging, setSbDragging] = useState(false)
   const dockRef = useRef<HTMLDivElement>(null)
@@ -1624,7 +1677,9 @@ export default function App(): JSX.Element {
             launchable={launchable}
             onNewWorktreeSession={newWorktreeSessionIn}
             onRestoreSession={setRestoreWs}
-            onSessionDefaults={setDefaultsWs}
+            onSessionDefaults={(wsPath) => useStore.getState().setSessionDefaultsOf({ wsPath })}
+            onProjectSettings={(wsPath) => void openProjectSettings(wsPath)}
+            onWorkspaceConnectors={setConnectorsWs}
           />
           {updateOffer && (
             <button
@@ -1666,27 +1721,35 @@ export default function App(): JSX.Element {
         <div className="side-me">
           <TopbarUsage />
           <button
-            className={'tb-ico' + (heldAwake ? ' on' : '')}
-            aria-disabled={asleep}
+            className={'tb-ico' + (asksWhatIsNext ? ' on' : '')}
             onClick={() => {
-              if (asleep) return
+              const on = !asksWhatIsNext
+              setSettings({ ...useStore.getState().settings, sessionsAskWhatIsNext: on })
+              void window.api.settings.set({ sessionsAskWhatIsNext: on })
+            }}
+            title={
+              asksWhatIsNext
+                ? 'Sessions ask you what’s next after each turn — click to stop (open sessions stop fully once restarted)'
+                : 'Have sessions ask you what’s next after each turn'
+            }
+            aria-label="Sessions ask what’s next"
+            aria-pressed={asksWhatIsNext}
+          >
+            <IconAskWhatIsNext size={20} />
+          </button>
+          <button
+            className={'tb-ico' + (keepAwake ? ' on' : '')}
+            onClick={() => {
               const on = !keepAwake
               setSettings({ ...useStore.getState().settings, keepAwake: on })
               void window.api.settings.set({ keepAwake: on })
             }}
-            title={
-              asleep
-                ? "Kept awake while you're asleep"
-                : keepAwake
-                  ? 'Keeping Mac awake — click to allow sleep'
-                  : 'Keep Mac awake'
-            }
+            title={keepAwake ? 'Keeping Mac awake — click to allow sleep' : 'Keep Mac awake'}
             aria-label="Keep Mac awake"
-            aria-pressed={heldAwake}
+            aria-pressed={keepAwake}
           >
             <IconKeepAwake size={20} />
           </button>
-          <PartsAt place="sidebar-foot" />
           <button
             className="tb-ico"
             onClick={() => setSettingsOpen(true)}
@@ -1721,6 +1784,39 @@ export default function App(): JSX.Element {
                   <button className="mini" onClick={() => closeTab(signInTabId)}>
                     Cancel
                   </button>
+                </div>
+              )}
+              {activeConnectorSetup && (
+                <div className="wb-bar connector-setup-bar" role="status">
+                  <span className="wb-title">
+                    {activeConnectorSetup.completed ? (
+                      <>
+                        <span className="acct-badge good">Connected</span>
+                        <span className="nm">{activeConnectorSetup.completed.label}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="nm">
+                          {activeTab?.title ?? activeConnectorSetup.connectorName}
+                        </span>
+                        <span className="acct-note">
+                          Guided setup · credentials go straight to Keychain
+                        </span>
+                      </>
+                    )}
+                  </span>
+                  {activeConnectorSetup.completed ? (
+                    <button
+                      className="btn-primary mini"
+                      onClick={() => closeTab(activeConnectorSetup.tabId)}
+                    >
+                      Close setup tab
+                    </button>
+                  ) : (
+                    <button className="mini" onClick={() => closeTab(activeConnectorSetup.tabId)}>
+                      Cancel
+                    </button>
+                  )}
                 </div>
               )}
               <div className="terminals">
@@ -1791,6 +1887,7 @@ export default function App(): JSX.Element {
                           key={instructionAsk.id}
                           ask={instructionAsk}
                           shown={t.id === shown.id}
+                          answered={(agreed) => startAgainWithTheAnswer(instructionAsk, agreed)}
                         />
                       )}
                     </div>
@@ -1982,7 +2079,7 @@ export default function App(): JSX.Element {
       {waitingCount > 0 && (
         <button
           className="aux-ico waiting-bell"
-          onClick={visitNextWaiting}
+          onClick={visitNextAsking}
           title={`${sessionsNeedYou(waitingCount)} — click for the next one (⌘J)`}
           aria-label="Next waiting session"
         >
@@ -2042,11 +2139,25 @@ export default function App(): JSX.Element {
               onClose={() => setRemoteDialog(false)}
             />
           )}
-          {defaultsWs && (
+          {defaultsOf && (
             <SessionDefaultsDialog
-              key={defaultsWs}
-              wsPath={defaultsWs}
-              onClose={() => setDefaultsWs(null)}
+              key={`${defaultsOf.wsPath}\n${defaultsOf.backend ?? ''}`}
+              wsPath={defaultsOf.wsPath}
+              backend={defaultsOf.backend}
+              onClose={() => useStore.getState().setSessionDefaultsOf(null)}
+            />
+          )}
+          {projectSettingsAsks.length > 0 && (
+            <WorkspaceProjectSettingsDialog
+              asks={projectSettingsAsks}
+              onDone={() => setProjectSettingsAsks([])}
+            />
+          )}
+          {connectorsWs && (
+            <WorkspaceConnectorsDialog
+              key={connectorsWs}
+              wsPath={connectorsWs}
+              onClose={() => setConnectorsWs(null)}
             />
           )}
           <ResumeDialog />
@@ -2063,7 +2174,8 @@ export default function App(): JSX.Element {
             />
           )}
           <UnsavedDialog />
-          {toast && (
+          <QuitDialog />
+          {toast ? (
             <div
               className={'toast' + (toastReveal ? ' link' : '')}
               onClick={() => {
@@ -2074,6 +2186,30 @@ export default function App(): JSX.Element {
             >
               <span className="toast-msg">{toast}</span>
             </div>
+          ) : (
+            notice && (
+              <div className="toast notice" role="alert">
+                <span className="toast-msg" title={notice.text}>
+                  {notice.text}
+                </span>
+                {noticeOpens && (
+                  <button
+                    className="mini"
+                    onClick={() => useStore.getState().openModelSetting(noticeOpens)}
+                  >
+                    {openerLabel(noticeOpens)}
+                  </button>
+                )}
+                <span
+                  className="modal-close"
+                  role="button"
+                  aria-label="Close"
+                  onClick={() => useStore.getState().dismissNotice()}
+                >
+                  <IconClose size={14} />
+                </span>
+              </div>
+            )
           )}
           {windowDialog && (
             <BrowserModal

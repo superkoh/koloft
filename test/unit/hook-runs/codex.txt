@@ -1,6 +1,6 @@
 ##### prompt, typed by the owner
 === printed ===
-{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"The user's latest message begins: «look but do not change anything yet». Write everything the user reads — the short notes between tool calls and your final reply — in the language of that message, whatever language tool output, files or your earlier replies use."}}
+{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"The user's latest message begins: «look but do not change anything yet». Write everything the user reads — the short notes between tool calls and your final reply — in the language of that message (if it is English, in English), whatever language tool output, files or your earlier replies use."}}
 
 === in the registration folder ===
 new pty-t1.codex-said:
@@ -8,7 +8,7 @@ look but do not change anything yet
 
 ##### tool (after any tool call)
 === printed ===
-{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"The user's latest message begins: «look but do not change anything yet». Write everything the user reads — the short notes between tool calls and your final reply — in the language of that message, whatever language tool output, files or your earlier replies use."}}
+{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"The user's latest message begins: «look but do not change anything yet». Write everything the user reads — the short notes between tool calls and your final reply — in the language of that message (if it is English, in English), whatever language tool output, files or your earlier replies use."}}
 
 === in the registration folder ===
 (nothing)

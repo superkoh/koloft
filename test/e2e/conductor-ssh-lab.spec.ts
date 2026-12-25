@@ -7,6 +7,7 @@ import { defaultControlDir } from '../../src/main/remote/ssh'
 import { ownerSays } from '../../src/shared/agentGuide'
 import { STARTED_IN_THE_TERMINAL } from '../../src/plugins/sessions/main/sessionAsks'
 import {
+  A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS,
   addWorkspace,
   newSessionInWith,
   openMenu,
@@ -14,6 +15,8 @@ import {
   terminalText,
   termIds,
   waitBooted,
+  waitRemoteFakeClaudeStartupTurnsEnded,
+  waitStartupTurnOver,
   wsGroup
 } from './helpers/p1'
 import {
@@ -40,7 +43,6 @@ const OWNER = { id: '555', username: 'letian' }
 const CHANNEL = '222'
 const CHANNEL_NAME = 'koloft-all'
 const BACKGROUND_CONNECT_MS = 45_000
-const A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS = 60_000
 const A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS = 180_000
 const PAST_TWO_IDLE_MIRROR_PULLS_YET_BEFORE_CLAUDES_IDLE_NOTICE_MS = 45_000
 const CONDUCTOR_SCREEN_DRAWS_AFTER_IT_IS_SHOWN_MS = 2000
@@ -50,6 +52,7 @@ const HINT_UNDER_REAL_AGYS_INPUT_BOX = '? for shortcuts'
 const STAND_IN_LOG = '/tmp/stand-in-model.jsonl'
 const NEVER_MADE = 'never-made-by-a-refused-command.txt'
 const RESULT_CARD_OF_A_FAKES_KOLOFT_LINE = '⌨️ **Alfred** ran /koloft session '
+const NEVER_IN_ONE_CASE_MS = 24 * 60 * 60_000
 const ARROW_DOWN = '\x1b[B'
 
 test.describe.configure({ timeout: 420_000 })
@@ -177,12 +180,20 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
   }) => {
     await withRemoteWorkspaceConductor(
       env,
-      () => undefined,
+      () => {
+        env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(NEVER_IN_ONE_CASE_MS)
+      },
       async ({ page, lab, fake }) => {
         await startSessionIn(page, 'kt-key', { remote: true })
+        await waitStartupTurnOver(page, 'kt-key')
         const remote = (await page.evaluate(() => window.api.sessions.list())).find(
           (s) => s.alive && !s.overseer
         )!
+        await waitRemoteFakeClaudeStartupTurnsEnded(
+          page,
+          path.join(env.userData, 'remote', 'kt-key', 'projects'),
+          [remote.sessionId]
+        )
         const transcript = (): string => transcriptOnTarget(lab, remote.sessionId)
         const remoteStatus = async (): Promise<string | undefined> =>
           (await page.evaluate(() => window.api.sessions.list())).find(
@@ -293,7 +304,7 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
   })
 
   // AGY§11 AGY§29
-  test('E-SSH-C4: a REAL agy on the machine asks to run a command, and other words from the butler’s koloft session answer press its no key alone through ssh and tmux and reach its model as the next prompt once that turn is over, the command never run; it then asks questions there, each showing its row waiting for approval; the butler’s koloft session answer, said from Discord, answers one; one the owner already pressed a key on in its tab is left to the owner, who answers it there; and one is answered on its Inbox card (downloads agy, spends nothing)', async ({
+  test('E-SSH-C4: a REAL agy on the machine asks to run a command, and other words from the butler’s koloft session answer press its no key alone through ssh and tmux and reach its model as the next prompt once that turn is over, the command never run; it then asks questions there, each showing its row waiting for approval; the butler’s koloft session answer, said from Discord, answers one; and one the owner already pressed a key on in its tab is left to the owner, who answers it there (downloads agy, spends nothing)', async ({
     env
   }) => {
     test.setTimeout(A_FIRST_AGY_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
@@ -399,16 +410,6 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         expect(answers().some((a) => a.includes('Small'))).toBe(false)
         await page.evaluate((t) => window.api.terminal.write(t, '\r'), tabId)
         await doneWith('Large')
-
-        await asks('Which drink?|Tea|Coffee')
-        await page.locator('.ibx-entry').click()
-        await page
-          .locator('.inbox-page .ibx-item', {
-            has: page.locator('.ibx-q', { hasText: 'Which drink?' })
-          })
-          .locator('.ibx-choice', { hasText: 'Coffee' })
-          .click({ timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
-        await doneWith('Coffee')
       }
     )
   })

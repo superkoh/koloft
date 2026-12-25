@@ -56,11 +56,17 @@ if (argv[0] === '-p' && !typedInATerminal) {
     JSON.stringify({ argv, account: accountEnv() }) + '\n'
   )
   const assistReply = path.join(sentinelHome, 'fake-claude-assist-reply')
-  if (fs.existsSync(assistReply)) {
+  const assistReplies = path.join(sentinelHome, 'fake-claude-assist-replies.json')
+  if (fs.existsSync(assistReply) || fs.existsSync(assistReplies)) {
     fs.appendFileSync(path.join(sentinelHome, 'fake-claude-assist-asked.txt'), input + '\n')
     const waitMsFile = path.join(sentinelHome, 'fake-claude-assist-ms')
     if (fs.existsSync(waitMsFile)) sleepBlockingMs(Number(fs.readFileSync(waitMsFile, 'utf8')))
-    process.stdout.write(fs.readFileSync(assistReply, 'utf8'))
+    const replyToThis = fs.existsSync(assistReplies)
+      ? Object.entries(JSON.parse(fs.readFileSync(assistReplies, 'utf8'))).find(([words]) =>
+          input.includes(words)
+        )?.[1]
+      : fs.readFileSync(assistReply, 'utf8')
+    process.stdout.write(replyToThis ?? '')
     process.exit(0)
   }
   const WRITTEN_LIST = 'Files the agent wrote this turn:\n'
@@ -272,6 +278,10 @@ function busyTicks() {
   return BUSY_TICKS_BY_DEFAULT
 }
 
+function itsBusyTurnIsToldToEnd() {
+  return fs.existsSync(path.join(home, `fake-claude-busy-over-${sessionId}`))
+}
+
 function nextFreshLaunchTitleFromFile() {
   if (argVal('--resume') || launchedInTheButlersFolder) return null
   const f = path.join(home, 'fake-claude-next-title')
@@ -322,10 +332,13 @@ const EVENT_KEY = {
   end: 'SessionEnd',
   prompt: 'UserPromptSubmit',
   stop: 'Stop',
+  stopFailure: 'StopFailure',
   notify: 'Notification',
   ask: 'PermissionRequest',
   compacting: 'PreCompact'
 }
+// CC§13
+const envOfAToolHook = () => ({ ...process.env, CLAUDE_CODE_MESSAGING_SOCKET: peerSocket })
 function fireToolHooks(event, payload) {
   for (const group of hooks?.[event] ?? []) {
     if (group.matcher !== '*' && group.matcher !== payload.tool_name) continue
@@ -333,7 +346,8 @@ function fireToolHooks(event, payload) {
       try {
         cp.execSync(hook.command, {
           input: JSON.stringify({ session_id: sessionId, ...payload }),
-          stdio: ['pipe', 'ignore', 'ignore']
+          stdio: ['pipe', 'ignore', 'ignore'],
+          env: envOfAToolHook()
         })
       } catch {}
   }
@@ -384,8 +398,12 @@ function keepGoingIfStopped(out, payload) {
   fireHook('stop', { ...payload, stop_hook_active: true })
 }
 
+// CC§2
+const ALWAYS_HAS_A_TIME = new Set(['user', 'assistant', 'attachment'])
 function append(lines) {
-  fs.appendFileSync(transcript, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  const timestamp = new Date().toISOString()
+  const timed = lines.map((l) => (ALWAYS_HAS_A_TIME.has(l.type) ? { timestamp, ...l } : l))
+  fs.appendFileSync(transcript, timed.map((l) => JSON.stringify(l)).join('\n') + '\n')
 }
 
 function git(args, at) {
@@ -415,6 +433,30 @@ function appendWorktreeState() {
   ])
 }
 
+const promptCacheFile = path.join(home, 'fake-claude-prompt-cache')
+
+function promptCacheAfterTheLastReply() {
+  try {
+    return JSON.parse(fs.readFileSync(promptCacheFile, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+// CC§3
+const LEVEL_WHEN_NONE_IS_NAMED = 'xhigh'
+const LEVELS_THE_KEYS_REACH = ['low', 'medium', 'high', 'xhigh']
+let level = argVal('--effort') || LEVEL_WHEN_NONE_IS_NAMED
+function setLevel(next) {
+  if (next === level) return
+  level = next
+  renderStatuslineWithoutBlockingSessionStart()
+}
+function moveLevel(by) {
+  const at = LEVELS_THE_KEYS_REACH.indexOf(level)
+  if (at >= 0) setLevel(LEVELS_THE_KEYS_REACH[at + by] ?? level)
+}
+
 // CC§6 PLATFORM§36
 function renderStatuslineWithoutBlockingSessionStart() {
   if (!statusLine || statusLine.type !== 'command' || !statusLine.command) return
@@ -424,7 +466,7 @@ function renderStatuslineWithoutBlockingSessionStart() {
     transcript_path: transcript,
     cwd,
     model: { id: PRICED_MODEL_ID, display_name: 'Opus 4.8' },
-    effort: { level: 'xhigh' },
+    effort: { level },
     workspace: { current_dir: cwd, project_dir: cwd, added_dirs: [] },
     version: FAKE_CLAUDE_VERSION,
     cost: {
@@ -446,7 +488,8 @@ function renderStatuslineWithoutBlockingSessionStart() {
       },
       used_percentage: 21,
       remaining_percentage: 79
-    }
+    },
+    prompt_cache: promptCacheAfterTheLastReply()
   }
   try {
     const child = cp.exec(
@@ -464,7 +507,7 @@ function renderStatuslineWithoutBlockingSessionStart() {
         } catch {}
       }
     )
-    child.stdin.write(JSON.stringify(payload))
+    child.stdin.write(JSON.stringify(payload) + '\n')
     child.stdin.end()
   } catch {}
 }
@@ -502,6 +545,11 @@ function lazyTranscript() {
   return !resumeId && fs.existsSync(path.join(home, 'fake-claude-lazy'))
 }
 
+// CC§3
+function resumesWithNoTurnAsTheRealOneDoes() {
+  return !!resumeId && fs.existsSync(path.join(home, 'fake-claude-resume-runs-no-turn'))
+}
+
 // CC§1
 const startCwd = resumeId ? launchCwd : cwd
 
@@ -531,6 +579,18 @@ function startupTurn() {
     return
   }
 
+  if (resumesWithNoTurnAsTheRealOneDoes()) {
+    fireHook('start', {
+      session_id: sessionId,
+      transcript_path: transcript,
+      cwd: startCwd,
+      hook_event_name: 'SessionStart',
+      source: 'resume'
+    })
+    process.stdout.write(`\r\n[fake-claude] session ${sessionId} resumed in ${cwd}\r\n> `)
+    return
+  }
+
   fireHook('start', {
     session_id: sessionId,
     transcript_path: transcript,
@@ -550,7 +610,10 @@ function startupTurn() {
 
   // ADR-0020
   if (firstPrompt) {
-    setImmediate(() => handleLine(firstPrompt))
+    const taskLine = path.join(home, 'fake-claude-task-line')
+    const inPlaceOfTheTask = fs.existsSync(taskLine) && fs.readFileSync(taskLine, 'utf8').trim()
+    if (inPlaceOfTheTask !== false) fs.unlinkSync(taskLine)
+    setImmediate(() => handleLine(inPlaceOfTheTask || firstPrompt))
     renderStatuslineWithoutBlockingSessionStart()
     process.stdout.write(`\r\n[fake-claude] session ${sessionId} ready in ${cwd}\r\n> `)
     return
@@ -607,6 +670,39 @@ function startAfterDelay() {
   }
 }
 
+// CC§14
+function messageBoxDrawnUnderTheOutput(fixture) {
+  const print = process.stdout.write.bind(process.stdout)
+  let rowsDrawn = 0
+  const erase = () => {
+    if (rowsDrawn) print(`\r\x1b[${rowsDrawn - 1}A\x1b[J`)
+  }
+  const draw = () => {
+    const rows = box.rows()
+    rowsDrawn = rows.length
+    print(rows.join('\r\n'))
+  }
+  const box = require(fixture)({
+    changed: () => {
+      erase()
+      draw()
+    },
+    sent: (line) => send(line)
+  })
+  process.stdout.write = (text) => {
+    if (text.startsWith('\x1b')) return print(text)
+    erase()
+    print(text.replace(/(?:\r\n)?(?:> )?$/, '\r\n'))
+    draw()
+    return true
+  }
+  return box
+}
+const messageBoxFile = path.join(home, 'fake-claude-message-box')
+const messageBox = fs.existsSync(messageBoxFile)
+  ? messageBoxDrawnUnderTheOutput(fs.readFileSync(messageBoxFile, 'utf8').trim())
+  : undefined
+
 // CC§12
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
 // PLATFORM§35
@@ -661,7 +757,7 @@ function fireWaitingHook(event, payload) {
     child.stdout.on('data', (c) => (out += c))
     child.on('error', () => resolve(''))
     child.on('close', () => {
-      waitingHook = null
+      if (waitingHook === child) waitingHook = null
       resolve(out)
     })
     child.stdin.end(JSON.stringify({ ...payload, session_id: sessionId }))
@@ -767,13 +863,22 @@ function openEnvRoutingPastShimToRecordingFakeOpen() {
 // CC§11
 const peerSocket = path.join(require('os').tmpdir(), `kfc-${process.pid}.sock`)
 const peerEntry = path.join(home, '.claude', 'sessions', `${process.pid}.json`)
-function registerPeer() {
-  const procStart = cp
+function startAsClaudeWritesIt() {
+  const stat = `/proc/${process.pid}/stat`
+  if (fs.existsSync(stat)) {
+    const text = fs.readFileSync(stat, 'utf8')
+    return text.slice(text.lastIndexOf(')') + 2).split(' ')[19]
+  }
+  return cp
     .execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], {
-      env: { ...process.env, TZ: 'UTC' }
+      env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }
     })
     .toString()
     .trim()
+}
+const startedAt = Date.now()
+function registerPeer(sessionSince) {
+  const procStart = startAsClaudeWritesIt()
   const name = argVal('--name')
   fs.mkdirSync(path.dirname(peerEntry), { recursive: true })
   fs.writeFileSync(
@@ -783,9 +888,36 @@ function registerPeer() {
       sessionId,
       procStart,
       messagingSocketPath: peerSocket,
+      tmux: tmuxPane(),
+      startedAt,
+      sessionSince,
       ...(name ? { name } : {})
     })
   )
+}
+// CC§11
+function tmuxPane() {
+  if (!process.env.TMUX || !process.env.TMUX_PANE) return undefined
+  try {
+    return (
+      cp
+        .execFileSync(
+          'tmux',
+          [
+            'display-message',
+            '-p',
+            '-t',
+            process.env.TMUX_PANE,
+            '#{session_name}:#{window_id}.#{pane_id}'
+          ],
+          { timeout: 1000 }
+        )
+        .toString()
+        .trim() || undefined
+    )
+  } catch {
+    return undefined
+  }
 }
 // CC§17
 function hookContext(output) {
@@ -816,11 +948,32 @@ function lastPlanAsked() {
     .at(-1)
 }
 let turnHeld = false
+let dialogOnScreen = false
+const waitedOnTheDialog = []
+const SAID_BY_KOLOFT = '(From Koloft:) '
+const DISCORD_LINE = '[Discord] '
+const backgroundStillRunning = new Map()
 // CC§13
 const SHORTEST_REPLY_AFTER_A_SEND_MS = 700
 // CC§13
+function appendToTheQueueLog(operation, more) {
+  append([
+    {
+      type: 'queue-operation',
+      operation,
+      timestamp: new Date().toISOString(),
+      sessionId,
+      ...more
+    }
+  ])
+}
+const takeFromTheQueue = (content) =>
+  appendToTheQueueLog('remove', { reason: 'absorbed_mid_turn', content })
+// CC§13 CC§14
 function peerTurn(content) {
+  if (dialogOnScreen) return void waitedOnTheDialog.push(content)
   if (turnHeld) {
+    takeFromTheQueue(content)
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: content })
     append([
       {
@@ -834,7 +987,17 @@ function peerTurn(content) {
     return
   }
   const plan = content.includes(ASKED_FOR_THE_PLAN_AGAIN) ? lastPlanAsked() : undefined
-  if (plan !== undefined) return handleLine(`/plan ${plan}`)
+  if (plan !== undefined) {
+    takeFromTheQueue(content)
+    return handleLine(`/plan ${plan}`)
+  }
+  const asksWhenKoloftSpeaks = path.join(home, 'fake-claude-asks-when-koloft-speaks')
+  const koloftSpeaks = content.includes(SAID_BY_KOLOFT) || content.includes(DISCORD_LINE)
+  if (koloftSpeaks && fs.existsSync(asksWhenKoloftSpeaks)) {
+    takeFromTheQueue(content)
+    return handleLine(fs.readFileSync(asksWhenKoloftSpeaks, 'utf8').trim(), content)
+  }
+  appendToTheQueueLog('dequeue')
   const context = hookContext(
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: content })
   )
@@ -870,7 +1033,13 @@ function peerTurn(content) {
       cwd
     }
   ])
-  fireHook('stop', { hook_event_name: 'Stop' })
+  // CC§8
+  fireHook('stop', {
+    hook_event_name: 'Stop',
+    ...(backgroundStillRunning.size
+      ? { background_tasks: [...backgroundStillRunning.values()] }
+      : {})
+  })
   process.stdout.write('[fake-claude] took a peer message\r\n> ')
 }
 fs.rmSync(peerSocket, { force: true })
@@ -881,10 +1050,14 @@ require('net')
     c.on('end', () => {
       c.end()
       fs.appendFileSync(path.join(home, 'fake-claude-peer.jsonl'), got)
-      for (const line of got.split('\n').filter(Boolean)) peerTurn(JSON.parse(line).message.content)
+      for (const line of got.split('\n').filter(Boolean)) {
+        const { content } = JSON.parse(line).message
+        appendToTheQueueLog('enqueue', { content })
+        peerTurn(content)
+      }
     })
   })
-  .listen(peerSocket, registerPeer)
+  .listen(peerSocket, () => registerPeer())
 process.on('exit', () => {
   fs.rmSync(peerEntry, { force: true })
   fs.rmSync(peerSocket, { force: true })
@@ -942,7 +1115,7 @@ function interruptTheTurn(rejectedToolUseId) {
 // CC§13 CC§14
 function keysOnTheDialog(
   answerOnceDone,
-  { shownState = 'state=blocked:kind=permission', escEndsTheTurn = false } = {}
+  { shownState = 'state=blocked:kind=permission', escEndsTheTurn = false, rows = [] } = {}
 ) {
   return new Promise((resolve) => {
     reportState(shownState)
@@ -952,9 +1125,11 @@ function keysOnTheDialog(
       const answer = escEndsTheTurn && key === ESC_ALONE ? INTERRUPTED : answerOnceDone(key)
       if (answer === undefined) return
       dialogKey = null
+      messageBox?.closeDialog()
       reportState(answer === INTERRUPTED ? 'state=idle' : 'state=working')
       resolve(answer)
     }
+    messageBox?.openDialog({ rows, takeKeys: (keys) => dialogKey(keys) })
   })
 }
 const keyOnTheDialog = () => keysOnTheDialog((key) => key)
@@ -993,7 +1168,7 @@ function questionDialogKeys(questions) {
           ...(s.words && !s.wordsUnticked ? [s.words] : [])
         ].join(', ')
       : s.words || q.labels[s.pick - 1]
-  const answers = () => questions.map((q, i) => answerOf(q, state[i])).join(', ')
+  const answers = () => questions.map((q, i) => answerOf(q, state[i]))
   const press = (key) => {
     const q = questions[at]
     const s = state[at]
@@ -1051,7 +1226,8 @@ function questionDialogKeys(questions) {
       row = 0
       return undefined
     }
-    if (at === questions.length) return reviewPage && key === '1' ? answers() : undefined
+    if (at === questions.length)
+      return reviewPage && (key === '1' || key === '\r') ? answers() : undefined
     press(key)
     return at === questions.length && !reviewPage ? answers() : undefined
   }
@@ -1064,6 +1240,8 @@ const ERASE_KEYS = ['\x7f', '\b']
 const CLEAR_THE_LINE = '\x15'
 const CTRL_C = '\x03'
 const CTRL_D = '\x04'
+// CC§3
+const KEYS_THAT_MOVE_THE_LEVEL = { '\x1b[1;2A': 1, '\x1b[1;2B': -1 }
 const SECOND_QUIT_PRESS_WITHIN_MS = 800
 let typed = ''
 let pasting = false
@@ -1082,6 +1260,7 @@ const send = (line) =>
   linesSentBeforeTheStart ? linesSentBeforeTheStart.push(line) : handleLine(line)
 // CC§12 CC§18
 function takeKeys(chunk) {
+  if (messageBox) return messageBox.press(chunk)
   let rest = unread + chunk
   unread = ''
   while (rest) {
@@ -1097,7 +1276,9 @@ function takeKeys(chunk) {
       break
     }
     if (rest[0] === ESC_ALONE && !pasting) {
-      rest = rest.slice(rest.match(ESCAPE_SEQUENCE)[0].length)
+      const [sequence] = rest.match(ESCAPE_SEQUENCE)
+      if (sequence in KEYS_THAT_MOVE_THE_LEVEL) moveLevel(KEYS_THAT_MOVE_THE_LEVEL[sequence])
+      rest = rest.slice(sequence.length)
       continue
     }
     const key = String.fromCodePoint(rest.codePointAt(0))
@@ -1160,14 +1341,14 @@ function compact(trigger, firstRecord, lastRecord) {
   ])
 }
 
-function handleLine(line) {
+function handleLine(line, peerMessage) {
   const text = line.replace(ESC, '').trim()
   if (worktreeChoicePending) {
     // CC§4
     if (text === '2') return removeWorktree(() => shutdown('prompt_input_exit'))
     return shutdown('prompt_input_exit')
   }
-  if (text.startsWith('[Discord] ')) return handleLine(`/answer ${text}`)
+  if (text.startsWith(DISCORD_LINE)) return handleLine(`/answer ${text}`)
   if (text === '/exit' || text === 'exit' || text === '/quit') return exitSession()
   // CC§1 CC§2
   if (text === '/clear') {
@@ -1175,7 +1356,7 @@ function handleLine(line) {
     sessionId = require('crypto').randomUUID()
     transcript = path.join(projDir, sessionId + '.jsonl')
     fs.writeFileSync(transcript, '')
-    registerPeer()
+    registerPeer(Date.now())
     fireHook('start', {
       session_id: sessionId,
       transcript_path: transcript,
@@ -1284,6 +1465,45 @@ function handleLine(line) {
     process.stdout.write(`\r\n[fake-claude] compacted while idle\r\n> `)
     return
   }
+  // CC§3
+  if (text.startsWith('/effort ')) {
+    const asked = text.slice('/effort '.length).trim()
+    const kept = asked === 'max' ? 'this session only' : 'saved as your default for new sessions'
+    const said =
+      asked === 'auto' ? 'Effort level set to auto' : `Set effort level to ${asked} (${kept})`
+    append([
+      {
+        type: 'user',
+        timestamp: new Date().toISOString(),
+        message: {
+          role: 'user',
+          content: `<local-command-stdout>${said}</local-command-stdout>`
+        },
+        cwd
+      }
+    ])
+    setLevel(asked === 'auto' ? LEVEL_WHEN_NONE_IS_NAMED : asked)
+    process.stdout.write(`\r\n[fake-claude] ${said}\r\n> `)
+    return
+  }
+  // CC§2 CC§17
+  if (/^\/nosuch(\s|$)/.test(text)) {
+    const refused = [
+      'Unknown command: /nosuch',
+      `Args from unknown skill: ${text.slice('/nosuch'.length).trim()}`
+    ]
+    append(
+      refused.map((content) => ({
+        type: 'system',
+        subtype: 'informational',
+        level: 'warning',
+        content,
+        cwd
+      }))
+    )
+    process.stdout.write(`[fake-claude] ${refused[0]}\r\n> `)
+    return
+  }
   // CC§2
   if (text === '/context') {
     append([
@@ -1311,6 +1531,7 @@ function handleLine(line) {
     sessionId = target
     transcript = path.join(projDir, sessionId + '.jsonl')
     if (!fs.existsSync(transcript)) fs.writeFileSync(transcript, '')
+    registerPeer(Date.now())
     fireHook('start', {
       session_id: sessionId,
       transcript_path: transcript,
@@ -1624,17 +1845,20 @@ function handleLine(line) {
     const toolShell = cp.spawn(
       '/bin/sh',
       ['-c', `snap=shell-snapshots; eval "sleep ${seconds}"; true`],
-      { stdio: ['ignore', outputFd, 'ignore'] }
+      { stdio: ['ignore', outputFd, 'ignore'], detached: true }
     )
     fs.closeSync(outputFd)
-    fireHook('stop', {
-      hook_event_name: 'Stop',
-      background_tasks: [
-        { id: 'bash_e2e', type: 'shell', status: 'running', description: 'npm test' }
-      ]
+    process.on('exit', () => {
+      try {
+        process.kill(-toolShell.pid)
+      } catch {}
     })
+    const listed = { id: 'bash_e2e', type: 'shell', status: 'running', description: 'npm test' }
+    backgroundStillRunning.set(listed.id, listed)
+    fireHook('stop', { hook_event_name: 'Stop', background_tasks: [listed] })
 
     toolShell.on('exit', () => {
+      backgroundStillRunning.delete(listed.id)
       const done = usageMeta()
       append([
         {
@@ -1724,6 +1948,7 @@ function handleLine(line) {
       {
         type: 'user',
         timestamp: new Date().toISOString(),
+        origin: { kind: 'human' },
         message: { role: 'user', content: text },
         cwd
       },
@@ -1749,6 +1974,23 @@ function handleLine(line) {
         ...call,
         tool_response: { stdout: out, stderr: err }
       })
+      const done = usageMeta()
+      append([
+        {
+          type: 'assistant',
+          version: FAKE_CLAUDE_VERSION,
+          requestId: done.requestId,
+          timestamp: new Date().toISOString(),
+          message: {
+            role: 'assistant',
+            id: done.id,
+            model: done.model,
+            content: [{ type: 'text', text: `Ran ${command}.` }],
+            usage: done.usage
+          },
+          cwd
+        }
+      ])
       fireHook('stop', { hook_event_name: 'Stop' })
       process.stdout.write(`[fake-claude] ran ${command}\r\n> `)
     })
@@ -1862,7 +2104,7 @@ function handleLine(line) {
     const busy = setInterval(() => {
       ticks += 1
       process.stdout.write(`[fake-claude] busy ${ticks}\r\n`)
-      if (ticks >= lastTick) {
+      if (ticks >= lastTick || itsBusyTurnIsToldToEnd()) {
         clearInterval(busy)
         const meta = usageMeta()
         append([
@@ -1884,6 +2126,46 @@ function handleLine(line) {
         fireHook('stop', { hook_event_name: 'Stop' })
         process.stdout.write('[fake-claude] busy finished\r\n> ')
       }
+    }, BUSY_TICK_MS)
+    return
+  }
+  // CC§34
+  if (text === '/rate-limited') {
+    fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: text })
+    append([{ type: 'user', message: { role: 'user', content: text }, cwd }])
+    let ticks = 0
+    const lastTick = busyTicks()
+    const retrying = setInterval(() => {
+      ticks += 1
+      process.stdout.write(`[fake-claude] retrying ${ticks}\r\n`)
+      if (ticks < lastTick) return
+      clearInterval(retrying)
+      const line = `API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later.`
+      append([
+        {
+          type: 'assistant',
+          version: FAKE_CLAUDE_VERSION,
+          timestamp: new Date().toISOString(),
+          message: {
+            role: 'assistant',
+            model: '<synthetic>',
+            stop_reason: 'stop_sequence',
+            content: [{ type: 'text', text: line }]
+          },
+          error: 'rate_limit',
+          isApiErrorMessage: true,
+          apiErrorStatus: 429,
+          cwd
+        }
+      ])
+      fireHook('stopFailure', {
+        transcript_path: transcript,
+        cwd,
+        hook_event_name: 'StopFailure',
+        error: 'rate_limit',
+        last_assistant_message: line
+      })
+      process.stdout.write(`[fake-claude] ${line}\r\n> `)
     }, BUSY_TICK_MS)
     return
   }
@@ -1961,9 +2243,28 @@ function handleLine(line) {
     return
   }
   // CC§14
-  const ask = async (name, input, allowed, keyed, dialogKeys = (key) => key) => {
+  const ask = async (...asked) => {
+    dialogOnScreen = true
+    try {
+      return await askOnce(...asked)
+    } finally {
+      dialogOnScreen = false
+      for (const content of waitedOnTheDialog.splice(0)) peerTurn(content)
+    }
+  }
+  const askOnce = async (
+    name,
+    input,
+    allowed,
+    keyed,
+    dialogKeys = (key) => key,
+    toolUseResult = () => undefined
+  ) => {
     const toolUseId = `toolu_ask_${Date.now()}`
-    fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
+    fireHook('prompt', {
+      hook_event_name: 'UserPromptSubmit',
+      ...(peerMessage !== undefined && { prompt: peerMessage })
+    })
     const showFirst = path.join(home, 'fake-claude-open-before-ask')
     if (fs.existsSync(showFirst)) {
       const target = fs.readFileSync(showFirst, 'utf8').trim()
@@ -1988,21 +2289,44 @@ function handleLine(line) {
       }
     ])
     process.stdout.write(`[fake-claude] asking: ${name}\r\n`)
-    const out = await fireWaitingHook('ask', {
-      hook_event_name: 'PermissionRequest',
-      tool_name: name,
-      tool_input: input
+    const key = keysOnTheDialog(dialogKeys, {
+      escEndsTheTurn: name === 'Bash' || name === 'AskUserQuestion',
+      rows: [
+        input.questions?.[0].question ?? input.command ?? input.plan,
+        ...(input.questions?.[0].options.map((o) => o.label) ?? ['Yes', 'No']).map(
+          (label, i) => `${i + 1}. ${label}`
+        )
+      ]
     })
+    const thisDialog = dialogKey
+    const first = await Promise.race([
+      fireWaitingHook('ask', {
+        hook_event_name: 'PermissionRequest',
+        tool_name: name,
+        tool_input: input
+      }).then((out) => ({ out })),
+      key.then((pressed) => ({ pressed }))
+    ])
     let decision = {}
     try {
-      decision = JSON.parse(out).hookSpecificOutput.decision
+      decision = JSON.parse(first.out).hookSpecificOutput.decision
     } catch {}
+    const hookAnswered = decision.behavior === 'allow' || decision.behavior === 'deny'
+    if (hookAnswered && dialogKey === thisDialog) {
+      dialogKey = null
+      messageBox?.closeDialog()
+      reportState('state=working')
+    }
     let picked
-    if (decision.behavior === 'allow') picked = allowed(decision.updatedInput)
+    if ('pressed' in first) {
+      // CC§14
+      const aNo = first.pressed === INTERRUPTED || (name === 'Bash' && first.pressed !== '1')
+      if (aNo) waitingHook?.kill('SIGTERM')
+      if (first.pressed === INTERRUPTED) return interruptTheTurn(toolUseId)
+      picked = await keyed(first.pressed)
+    } else if (decision.behavior === 'allow') picked = allowed(decision.updatedInput)
     else if (decision.behavior === 'deny') picked = `Denied: ${decision.message}`
     else {
-      const key = keysOnTheDialog(dialogKeys, { escEndsTheTurn: name === 'Bash' })
-      const thisDialog = dialogKey
       process.stdout.write('[fake-claude] dialog on screen: press a key\r\n')
       // CC§14
       setTimeout(() => {
@@ -2024,6 +2348,7 @@ function handleLine(line) {
           role: 'user',
           content: [{ type: 'tool_result', tool_use_id: toolUseId, content: picked }]
         },
+        toolUseResult: toolUseResult(),
         cwd
       },
       {
@@ -2053,20 +2378,28 @@ function handleLine(line) {
         multiSelect: q.multiSelect
       }))
     }
-    const pickedText = (answer) => `Picked: ${answer}`
+    let answers
+    const picked = (given) => {
+      answers = given
+      return `Picked: ${Object.values(given).join(', ')}`
+    }
     return ask(
       'AskUserQuestion',
       input,
-      (updated) => pickedText(Object.values(updated.answers).join(', ')),
-      pickedText,
-      questionDialogKeys(questions)
+      (updated) => picked(updated.answers),
+      (given) => picked(Object.fromEntries(questions.map((q, i) => [q.question, given[i]]))),
+      questionDialogKeys(questions),
+      () => answers && { ...input, answers, annotations: {} }
     )
   }
   if (text.startsWith('/bash ')) {
     const command = text.slice('/bash '.length)
     const ran = `Ran: ${command}`
     const runs = async () => {
-      if (command.startsWith('slow ')) await untilExists(path.join(home, 'go-run'))
+      if (command.startsWith('slow ')) {
+        dialogOnScreen = false
+        await untilExists(path.join(home, 'go-run'))
+      }
       return ran
     }
     return ask(
@@ -2114,7 +2447,8 @@ function handleLine(line) {
     }
   ])
   fireHook('stop', { hook_event_name: 'Stop' })
-  if (!fs.existsSync(cwd)) renderStatuslineWithoutBlockingSessionStart()
+  if (!fs.existsSync(cwd) || fs.existsSync(promptCacheFile))
+    renderStatuslineWithoutBlockingSessionStart()
   process.stdout.write(`[fake-claude] handled: ${text}\r\n> `)
 }
 // CC§12

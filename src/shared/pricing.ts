@@ -15,13 +15,13 @@ export interface LongContextTier {
   outPerM: number
 }
 
-export type PriceList = (model: string) => ModelPricing | undefined
+export type PriceList = (model: string, day?: string) => ModelPricing | undefined
 
 export function firstPriceOf(lists: readonly PriceList[]): PriceList {
-  return (model) => {
+  return (model, day) => {
     if (!model) return undefined
     for (const priceOf of lists) {
-      const found = priceOf(model)
+      const found = priceOf(model, day)
       if (found) return found
     }
     return undefined

@@ -10,6 +10,7 @@ import {
   boundSessionId,
   centerTerm,
   clickAppMenuItem,
+  nativeIdInRow,
   newSessionInWith,
   openWorktreeSession,
   runIn,
@@ -126,6 +127,37 @@ function blockTop(page: Page, rel: string): Promise<number> {
   return blockOf(page, rel).evaluate((el) => (el as HTMLElement).offsetTop)
 }
 
+async function jumpToTheMiddleOfAndLetTheStreamSeeIt(page: Page, rel: string): Promise<void> {
+  await stream(page).evaluate(async (el, rel) => {
+    const block = el.querySelector<HTMLElement>(`.cv-blk[data-path="${rel}"]`)!
+    el.scrollTop = block.offsetTop + block.offsetHeight / 2 - el.clientHeight / 2
+    await new Promise<void>((seen) => {
+      const notifiedAfterTheStreamsOwnObserver = new IntersectionObserver(
+        () => {
+          notifiedAfterTheStreamsOwnObserver.disconnect()
+          seen()
+        },
+        { root: el }
+      )
+      notifiedAfterTheStreamsOwnObserver.observe(block)
+    })
+  }, rel)
+}
+
+function activeFindMatch(page: Page): Promise<{ line: string | null; inView: boolean } | null> {
+  return page.evaluate(() => {
+    const r = [...(CSS.highlights.get('find-active') ?? [])][0] as Range | undefined
+    const s = document.querySelector('.wb-panel .cv-stream')
+    if (!r || !s) return null
+    const box = r.getBoundingClientRect()
+    const view = s.getBoundingClientRect()
+    return {
+      line: r.startContainer.parentElement?.closest('.idiff-code')?.textContent ?? null,
+      inView: box.height > 0 && box.top >= view.top && box.bottom <= view.bottom
+    }
+  })
+}
+
 async function openChanges(page: Page, ws = 'ws-a', method?: AgentName): Promise<void> {
   await startSessionIn(page, ws, { method })
   await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
@@ -234,6 +266,25 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     await seg.locator('button', { hasText: '↗ New tab' }).click()
     await expect(wbTabs(page)).toHaveCount(tabsBefore + 1)
     await expect(page.locator(WORKBENCH.viewSegOn)).toHaveText('Rendered', { timeout: 20_000 })
+  })
+
+  test('a changed file with a Chinese name shows its changed line in its block, not "No diff available."', async ({
+    page,
+    env
+  }) => {
+    const fx = setupChangeFixture(env.workspaces.a)
+    const doc = path.join(fx.root, '文档.md')
+    fs.writeFileSync(doc, '第一行\n')
+    fx.commitAll()
+    fs.appendFileSync(doc, '改了这一行\n')
+    await openChanges(page)
+
+    await expect(rowOf(page, '文档.md').locator('.ft-delta .add')).toHaveText('+1', {
+      timeout: 30_000
+    })
+    const block = blockOf(page, '文档.md')
+    await expect(block.locator('.idiff-add')).toHaveText(/改了这一行/, { timeout: 30_000 })
+    await expect(block.getByText('No diff available.')).toHaveCount(0)
   })
 
   test('WB-C03: ⤢ expands one file to full context, leaves the others alone, and ↻ collapses it', async ({
@@ -651,6 +702,31 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     expect(await scrollTop(page)).toBe(anchoredTop)
   })
 
+  test('WB-C09b: after a row click in one session’s Changes, the first row click in another session’s Changes scrolls the stream to that file', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    setupChangeFixture(env.workspaces.a).modifyTracked(5)
+    setupChangeFixture(env.workspaces.b).modifyTracked(7)
+
+    await openChanges(page, 'ws-a')
+    await waitStream(page, 5)
+    await rowOf(page, 'src/change-4.ts').click()
+    await expect.poll(() => scrollTop(page), { timeout: 20_000 }).toBeGreaterThan(0)
+
+    await openChanges(page, 'ws-b')
+    await waitStream(page, 7)
+    const target = 'src/change-2.ts'
+    const offTarget = async (): Promise<number> =>
+      Math.abs((await scrollTop(page)) - (await blockTop(page, target)))
+    expect(await offTarget()).toBeGreaterThan(2)
+
+    await rowOf(page, target).click()
+    await expect(rowOf(page, target)).toHaveClass(/\bactive\b/)
+    await expect.poll(offTarget, { timeout: 20_000 }).toBeLessThanOrEqual(2)
+  })
+
   test('WB-C10: the badge counts every change, not the filtered ones, and survives ↻', async ({
     page,
     env
@@ -898,7 +974,7 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     })
 
   for (const agent of ['Claude', 'Codex', 'Antigravity'] as const)
-    test(`after /clear in a ${agent} tab the Ownership filter's session choice drops the files the old session wrote, and lists only what the new session writes`, async ({
+    test(`after /clear in a ${agent} tab the Ownership filter's session choice drops the files the old session wrote and lists only what the new session writes, and a /resume back to the old session lists its files again before it writes anything`, async ({
       env
     }) => {
       const fx = setupChangeFixture(env.workspaces.a)
@@ -913,8 +989,11 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
           .poll(() => shownPaths(page), { timeout: 30_000 })
           .toEqual(['src/agent-notes.ts'])
 
-        const row = wsRows(page, 'ws-a').first()
+        const tabId = await wsRows(page, 'ws-a').first().getAttribute('data-tab-id')
+        const row = page.locator(`.ws-tab[data-tab-id="${tabId}"]`)
         const old = await sessionInRow(page, row)
+        const oldNative = await nativeIdInRow(page, row)
+        expect(oldNative).toBeTruthy()
         await runIn(page, centerTerm(page), '/clear')
         await untilTheRowHoldsANewSession(page, row, old)
         await expect.poll(() => shownPaths(page), { timeout: 30_000 }).toEqual([])
@@ -923,6 +1002,13 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
         await expect
           .poll(() => shownPaths(page), { timeout: 30_000 })
           .toEqual(['src/agent-notes-b.ts'])
+
+        const cleared = await sessionInRow(page, row)
+        await runIn(page, centerTerm(page), `/resume ${oldNative}`)
+        await untilTheRowHoldsANewSession(page, row, cleared)
+        await expect
+          .poll(() => shownPaths(page), { timeout: 30_000 })
+          .toEqual(['src/agent-notes.ts'])
       } finally {
         await quitAndClose(app)
       }
@@ -1015,7 +1101,52 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     await expect(bar.locator('.find-count')).toHaveText(/^1\/\d+$/)
   })
 
-  test('with ⌘F on a match in a lower block, an edit to a file above that adds a match and then removes it keeps the same match current', async ({
+  test('⌘F on a match in a block not drawn yet moves the stream once, straight to the matched line — not first to the middle of the block and again once it draws', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.slow()
+    setupChangeFixture(env.workspaces.a).bigChange()
+    await openChanges(page)
+    await waitStream(page, 6, 60_000)
+
+    const first = blockOf(page, 'bulk/part-1.ts')
+    const far = blockOf(page, 'bulk/part-6.ts')
+    await expect(first.locator(CV.diffRow).first()).toBeVisible()
+    await expect(far.locator(CV.undrawn)).toHaveCount(1)
+
+    await first.locator(CV.diffRow).first().click()
+    await sendShortcut(app, 'shortcut:find')
+    const bar = page.locator('.find-bar')
+    await expect(bar.locator('.find-input')).toBeFocused()
+
+    await stream(page).evaluate((el) => {
+      const tops: number[] = []
+      ;(window as unknown as { __streamTops: number[] }).__streamTops = tops
+      el.addEventListener('scroll', () => tops.push(el.scrollTop))
+    })
+    const tops = (): Promise<number[]> =>
+      page.evaluate(() => (window as unknown as { __streamTops: number[] }).__streamTops)
+
+    const lastRowFarFromTheBlockMiddle = 'export const part6rewritten_900 = 900'
+    await bar.locator('.find-input').fill(lastRowFarFromTheBlockMiddle)
+    await expect(bar.locator('.find-count')).toHaveText('1/1')
+    await expect
+      .poll(() => activeFindMatch(page), { timeout: 30_000 })
+      .toEqual({ line: lastRowFarFromTheBlockMiddle, inView: true })
+    await expect(far.locator(CV.undrawn)).toHaveCount(0)
+    await expect
+      .poll(async () => {
+        const seen = await tops()
+        return seen.length > 0 && seen[seen.length - 1] === (await scrollTop(page))
+      })
+      .toBe(true)
+
+    expect([...new Set(await tops())]).toEqual([await scrollTop(page)])
+  })
+
+  test('with ⌘F on a match in a lower block, an edit to a file above that adds a match and then removes it, and one that drops a line above it in its own file, keep the same match current', async ({
     app,
     page,
     env
@@ -1050,8 +1181,75 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     fs.writeFileSync(parts[0], part1 + 'export const morerewritten_7 = 7\n')
     await expect.poll(current, { timeout: 30_000 }).toEqual({ count: '5/7', line: userIsOn })
 
+    const part4 = fs.readFileSync(parts[3], 'utf8')
+    fs.writeFileSync(parts[3], part4.slice(part4.indexOf('\n') + 1))
+    await expect.poll(current, { timeout: 30_000 }).toEqual({ count: '5/7', line: userIsOn })
+
     fs.writeFileSync(parts[0], part1)
     await expect.poll(current, { timeout: 30_000 }).toEqual({ count: '4/6', line: userIsOn })
+  })
+
+  test('with ⌘F on a match in a file’s second diff block, a new block appearing above it in the same file, that block going away again, and an edit in the top context of the match’s own block keep the same match current', async ({
+    app,
+    page,
+    env
+  }) => {
+    const fx = setupChangeFixture(env.workspaces.a)
+    const rel = 'src/find-hold.ts'
+    const file = path.join(fx.root, rel)
+    const plain = (n: number): string => `export const hold_${n} = ${n}`
+    const found = (n: number): string => `export const hold_${n} = 'keepme ${n}'`
+    const body = (edits: Record<number, string>): string =>
+      Array.from({ length: 120 }, (_, i) => edits[i + 1] ?? plain(i + 1)).join('\n') + '\n'
+    fs.writeFileSync(file, body({}))
+    fx.commitAll('find-hold baseline')
+    const twoBlocks = {
+      50: found(50),
+      52: found(52),
+      88: found(88),
+      90: found(90),
+      92: found(92)
+    }
+    fs.writeFileSync(file, body(twoBlocks))
+
+    await openChanges(page)
+    await waitStream(page, 1)
+    const block = blockOf(page, rel)
+    const hunkHeads = block.locator('.cv-hunk-hd')
+    await expect(hunkHeads).toHaveCount(2)
+    await expect(hunkHeads.nth(1)).toHaveText(/^@@ -85,/)
+
+    await block.locator(CV.diffRow).first().click()
+    await sendShortcut(app, 'shortcut:find')
+    const bar = page.locator('.find-bar')
+    await expect(bar.locator('.find-input')).toBeFocused()
+    await page.keyboard.type('keepme')
+    await expect(bar.locator('.find-count')).toHaveText('1/5')
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Enter')
+
+    const current = async (): Promise<{ count: string; line: string | null }> => ({
+      count: (await bar.locator('.find-count').textContent()) ?? '',
+      line: await page.evaluate(() => {
+        const r = [...(CSS.highlights.get('find-active') ?? [])][0] as Range | undefined
+        return r?.startContainer.parentElement?.closest('.idiff-code')?.textContent ?? null
+      })
+    })
+    const userIsOn = found(90)
+    await expect.poll(current).toEqual({ count: '4/5', line: userIsOn })
+
+    fs.writeFileSync(file, body({ ...twoBlocks, 10: `export const hold_10 = 'moved'` }))
+    await expect(hunkHeads).toHaveCount(3, { timeout: 30_000 })
+    await expect(hunkHeads.nth(0)).toHaveText(/^@@ -7,/)
+    await expect.poll(current, { timeout: 30_000 }).toEqual({ count: '4/5', line: userIsOn })
+
+    fs.writeFileSync(file, body(twoBlocks))
+    await expect(hunkHeads).toHaveCount(2, { timeout: 30_000 })
+    await expect.poll(current, { timeout: 30_000 }).toEqual({ count: '4/5', line: userIsOn })
+
+    fs.writeFileSync(file, body({ ...twoBlocks, 86: found(86) }))
+    await expect(hunkHeads.nth(1)).toHaveText(/^@@ -83,/, { timeout: 30_000 })
+    await expect(hunkHeads).toHaveCount(2)
+    await expect.poll(current, { timeout: 30_000 }).toEqual({ count: '5/6', line: userIsOn })
   })
 
   test('scrolling through more changed rows than the stream keeps drawn forgets the earliest blocks, and a forgotten block keeps the height it was drawn at, so scrolling back does not move the stream', async ({
@@ -1082,6 +1280,140 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     expect(r.drawn).not.toContain(-1)
     expect(r.forgotten).toBeGreaterThan(0)
     expect(r.after).toEqual(r.drawn)
+  })
+
+  test('past the drawn-row budget the stream forgets the block looked at longest ago: a block scrolled back to stays drawn when the stream jumps on past it, and a block passed once is the one forgotten', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    const linesSoThreeBlocksFitTheBudgetAndFourDoNot = 650
+    fx.paths.bulk
+      .slice(0, 4)
+      .forEach((abs, i) =>
+        fs.writeFileSync(
+          abs,
+          Array.from(
+            { length: linesSoThreeBlocksFitTheBudgetAndFourDoNot },
+            (_, n) => `export const part${i + 1}looked_${n + 1} = ${n + 1}`
+          ).join('\n') + '\n'
+        )
+      )
+    await openChanges(page)
+    await waitStream(page, 4, 60_000)
+
+    const [b1, b2, b3, b4] = [1, 2, 3, 4].map((n) => blockOf(page, `bulk/part-${n}.ts`))
+    await expect(b1.locator(CV.diffRow).first()).toBeVisible()
+    for (const b of [b2, b3, b4]) await expect(b.locator(CV.undrawn)).toHaveCount(1)
+
+    await jumpToTheMiddleOfAndLetTheStreamSeeIt(page, 'bulk/part-2.ts')
+    await expect(b2.locator(CV.undrawn)).toHaveCount(0)
+    await jumpToTheMiddleOfAndLetTheStreamSeeIt(page, 'bulk/part-3.ts')
+    await expect(b3.locator(CV.undrawn)).toHaveCount(0)
+    for (const b of [b1, b2]) await expect(b.locator(CV.undrawn)).toHaveCount(0)
+
+    await jumpToTheMiddleOfAndLetTheStreamSeeIt(page, 'bulk/part-1.ts')
+    await b1
+      .locator('.idiff')
+      .first()
+      .evaluate((el) => {
+        ;(el as HTMLElement & { __koloftProbe?: string }).__koloftProbe = 'drawn before'
+      })
+
+    await jumpToTheMiddleOfAndLetTheStreamSeeIt(page, 'bulk/part-4.ts')
+    await expect(b4.locator(CV.undrawn)).toHaveCount(0)
+    await expect(b1.locator(CV.undrawn)).toHaveCount(0)
+    await expect(b2.locator(CV.undrawn)).toHaveCount(1)
+    await expect(b3.locator(CV.undrawn)).toHaveCount(0)
+
+    await jumpToTheMiddleOfAndLetTheStreamSeeIt(page, 'bulk/part-1.ts')
+    expect(
+      await b1
+        .locator('.idiff')
+        .first()
+        .evaluate((el) => (el as HTMLElement & { __koloftProbe?: string }).__koloftProbe ?? null)
+    ).toBe('drawn before')
+  })
+
+  test('select all and copy in the stream copies the text of every block, the blocks not drawn yet too, each of their lines on its own line', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    setupChangeFixture(env.workspaces.a).bigChange()
+    await openChanges(page)
+    await waitStream(page, 6, 60_000)
+    await expect(blockOf(page, 'bulk/part-1.ts').locator(CV.diffRow).first()).toBeVisible()
+
+    const r = await stream(page).evaluate((el) => {
+      document.getSelection()!.selectAllChildren(el)
+      const undrawn = [...el.querySelectorAll<HTMLElement>('.cv-blk')].filter((b) =>
+        b.querySelector('.cv-undrawn')
+      )
+      let copied = ''
+      const whatTheCopyPuts = (e: ClipboardEvent): void => {
+        copied = e.defaultPrevented
+          ? (e.clipboardData?.getData('text/plain') ?? '')
+          : (document.getSelection()?.toString() ?? '')
+      }
+      window.addEventListener('copy', whatTheCopyPuts)
+      el.dispatchEvent(
+        new ClipboardEvent('copy', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: new DataTransfer()
+        })
+      )
+      window.removeEventListener('copy', whatTheCopyPuts)
+      return {
+        undrawn: undrawn.map((b) => b.dataset.path),
+        undrawnRows: undrawn.reduce((n, b) => n + Number(b.dataset.rows), 0),
+        copied,
+        codeStillHidden: [...el.querySelectorAll<HTMLElement>('.cv-undrawn-code')].every(
+          (c) => c.hidden
+        )
+      }
+    })
+
+    expect(r.undrawn).toEqual([2, 3, 4, 5, 6].map((n) => `bulk/part-${n}.ts`))
+    expect(r.codeStillHidden).toBe(true)
+    expect(r.copied).toContain('export const part1rewritten_1 = 1')
+    const lines = r.copied.split('\n')
+    for (const n of [2, 3, 4, 5, 6]) {
+      expect(lines).toContain(`export const part${n}_1 = 1`)
+      expect(lines).toContain(`export const part${n}rewritten_900 = 900`)
+    }
+    expect(
+      lines.filter((l) => /^export const part[2-6](rewritten)?_\d+ = \d+$/.test(l))
+    ).toHaveLength(r.undrawnRows)
+  })
+
+  test('a jump of the stream’s scroll position, as a fast scrollbar drag makes, lands on a block whose rows are already drawn in the first frame painted there', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    setupChangeFixture(env.workspaces.a).bigChange()
+    await openChanges(page)
+    await waitStream(page, 6, 60_000)
+    const far = blockOf(page, 'bulk/part-5.ts')
+    await expect(blockOf(page, 'bulk/part-1.ts').locator(CV.diffRow).first()).toBeVisible()
+    await expect(far.locator(CV.undrawn)).toHaveCount(1)
+
+    const inTheFirstFrame = await stream(page).evaluate((el) => {
+      const block = el.querySelector<HTMLElement>('.cv-blk[data-path="bulk/part-5.ts"]')!
+      el.scrollTop = block.offsetTop + block.offsetHeight / 2 - el.clientHeight / 2
+      return new Promise<{ rows: boolean; placeholder: boolean }>((painted) =>
+        requestAnimationFrame(() =>
+          painted({
+            rows: !!block.querySelector('.idiff-row'),
+            placeholder: !!block.querySelector('.cv-undrawn')
+          })
+        )
+      )
+    })
+    expect(inTheFirstFrame).toEqual({ rows: true, placeholder: false })
   })
 
   test('WB-C17: one Changes refresh resolves the baseline exactly once — also when a file tab watches a changed file — and a no-op directory event reruns no aggregate diff', async ({

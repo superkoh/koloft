@@ -2,9 +2,9 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { resolveCliRuntime, type CliSpec } from '../../src/main/cliRuntime'
+import { minorLineOf, resolveCliRuntime, type CliSpec } from '../../src/main/cliRuntime'
 import { MIN_AGY_VERSION, TESTED_AGY_LINE } from '../../src/agents/agy/main/agyMinimum'
-import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from '../../src/agents/codex/main/codexMinimum'
+import { MIN_CODEX_VERSION, TESTED_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 import { isNewer } from '../../src/main/releaseNotes'
 
 let directory: string
@@ -94,12 +94,12 @@ describe('resolveCliRuntime when the login shell names a function or alias of th
 
 describe('the tested line of each agent', () => {
   it.each([
-    { agent: 'Codex', min: MIN_CODEX_VERSION, tested: TESTED_CODEX_LINE },
+    { agent: 'Codex', min: MIN_CODEX_VERSION, tested: minorLineOf(TESTED_CODEX_VERSION) },
     { agent: 'Antigravity', min: MIN_AGY_VERSION, tested: TESTED_AGY_LINE }
   ])(
     'never sits below the minimum, or the oldest $agent Koloft accepts would warn as untested',
     ({ min, tested }) => {
-      expect(isNewer(min.split('.').slice(0, 2).join('.'), tested)).toBe(false)
+      expect(isNewer(minorLineOf(min), tested)).toBe(false)
     }
   )
 })

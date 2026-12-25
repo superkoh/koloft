@@ -13,6 +13,7 @@ import {
 const setState = vi.fn()
 const osOpen = vi.fn()
 const openExternal = vi.fn()
+const callPopup = vi.fn(async () => {})
 let disk: Record<string, SessionWorkbenchState> = {}
 const get = vi.fn(async (sessionId: string) => disk[sessionId] ?? { open: true, tabs: [] })
 const githubTarget = vi.fn(
@@ -24,7 +25,7 @@ vi.stubGlobal('window', {
     workbench: { get, setState },
     github: { target: githubTarget },
     os: { open: osOpen },
-    browser: { openExternal },
+    browser: { openExternal, callPopup },
     settings: { set: vi.fn() },
     terminal: { kill: vi.fn() }
   }
@@ -81,6 +82,7 @@ beforeEach(() => {
   get.mockClear()
   osOpen.mockClear()
   openExternal.mockClear()
+  callPopup.mockClear()
   disk = {}
   useStore.setState({
     tabs: [
@@ -124,6 +126,25 @@ describe('openWorkbenchTarget (FR-13/15/57 — one dedup, one cap, one source fo
     expect(set.activeId).toBe(FILES_TAB_ID)
     expect(useStore.getState().workbenchOpen[TAB]).toBe(false)
     expect(useStore.getState().workbenchLoad).toEqual({})
+  })
+
+  it('a popup is closed when no tab can show it — its session has no Workbench, or what its Workbench held cannot be read — and left open when one can', async () => {
+    const openPopup = (tabId: string, popup: number): void =>
+      useStore
+        .getState()
+        .openWorkbenchTarget(tabId, { url: 'http://localhost:1/a', source: 'user', popup })
+    openPopup(TAB, 1)
+    expect(strip().tabs.map((t) => t.popup)).toEqual([undefined, 1])
+    expect(callPopup).not.toHaveBeenCalled()
+
+    openPopup('a-tab-that-is-gone', 2)
+    expect(callPopup.mock.calls).toEqual([[2, 'close']])
+
+    useStore.setState({ workbenchFetched: {} })
+    get.mockRejectedValueOnce(new Error('unreadable')).mockRejectedValueOnce(new Error('again'))
+    openPopup(TAB2, 3)
+    await vi.waitFor(() => expect(callPopup).toHaveBeenLastCalledWith(3, 'close'))
+    expect(strip(TAB2)).toBeUndefined()
   })
 
   it('an agent’s own open expands that session’s panel and asks it to show the page, without switching sessions (WB-T02)', () => {

@@ -1,5 +1,6 @@
 import type { SessionStatus } from '@shared/types'
 import type { ToolCall } from '@core/moment'
+import type { ModeClass } from './sessionBackends'
 
 export interface Option {
   label: string
@@ -25,6 +26,15 @@ export type AskWhat =
       reason?: string
     }
 
+export const PLAN_IS_IN_ITS_SESSION = 'Open the session to read the plan.'
+
+export function questionText(q: Pick<Question, 'question' | 'options'>): string {
+  const options = q.options.map(
+    (o, i) => `${i + 1}. ${o.label}${o.description ? ` — ${o.description}` : ''}`
+  )
+  return [q.question, ...options].join('\n')
+}
+
 export interface PendingAsk {
   id: string
   what: AskWhat
@@ -48,6 +58,7 @@ export type AnswerOutcome =
         | 'on-its-way'
         | 'started-in-the-terminal'
         | 'picks-may-still-be-ticked'
+        | 'unsent-words-in-the-way'
         | 'not-this-ask'
     }
   | { refused: 'does-not-fit-the-questions'; questions: Question[] }
@@ -65,6 +76,7 @@ export interface AskServices {
 export type AskReadings = Pick<AskServices, 'status' | 'awaitsInput'>
 
 export interface AskEvents {
+  gone(tabId: string): void
   changed(tabId: string): void
   asked(tabId: string, ask: PendingAsk): void
 }
@@ -80,6 +92,7 @@ export interface AgentAsks {
     s: AskServices
   ): Promise<AnswerOutcome>
   takesAReplyNow(tabId: string, s: AskServices): boolean
+  closeItsQuestionsForAMessage(tabId: string, s: AskServices, from: ModeClass): Promise<boolean>
   waitsOnAnAnswerItsHookHolds(tabId: string): boolean
   askGone(tabId: string, closed: boolean): void
   toolRan(tabId: string, call: ToolCall): boolean
@@ -91,9 +104,12 @@ export interface AgentAsks {
 
 export const A_TAKEN_ANSWER_SHOWS_WITHIN_MS = 15_000
 
-export const YES = /^(y|yes|ok|okay|approve|1)[.!]?$/i
-export const NO = /^(n|no|deny|3)[.!]?$/i
-const REFUSAL = /^(no|deny)[.!]?$/i
+export const AN_ASK_IS_READY_FOR_KEYS_WITHIN_MS = 6_000
+
+export const YES =
+  /^(y|yes|yes[,，]?\s*please|sure|go\s+ahead|ok|okay|approve|1|好|好的|可以|行|同意)[.!。！]?$/i
+export const NO = /^(n|no|deny|3)[.!。！]?$/i
+const REFUSAL = /^(no|deny)[.!。！]?$/i
 
 export const ESC = '\x1b'
 

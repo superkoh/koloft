@@ -112,7 +112,7 @@ function harness(world: World) {
   const deps: TodoVerbDeps = {
     allowed: (tabId) => tabId === BUTLER_TAB,
     sidebar: () => world.sidebar,
-    pinnedWorkspaces: () =>
+    pinnedWorkspaces: async () =>
       world.sidebar
         .filter((w) => !w.workspace.claim)
         .map((w) => ({ path: w.workspace.path, missing: w.workspace.missing })),
@@ -279,6 +279,29 @@ describe('koloft todo', () => {
     expect(sessions).not.toContain('helper title')
     expect(sessions.match(/nothing left in its worktree/g)).toHaveLength(2)
     expect([...checked].sort()).toEqual(['asking', 'asleep', 'clean', 'dirty', 'done', 'rested'])
+  })
+
+  // CODEX§21
+  it('leaves out a conversation that works on in a tab showing another one, and lists one that asks there as asking the owner', async () => {
+    const shown = row('shown', { running: true, backendId: 'codex' })
+    const works = row('works', { backendId: 'codex' })
+    const asks = row('asks', { backendId: 'codex' })
+    const { run } = harness({
+      sidebar: sidebarOf([[SHOP, [shown, works, asks]]]),
+      sessions: [
+        {
+          ...live(shown, 'idle'),
+          unseen: [
+            { sessionId: 'works', title: works.title, status: 'working' },
+            { sessionId: 'asks', title: asks.title, status: 'approval' }
+          ]
+        }
+      ]
+    })
+    const sessions = section((await run([])).text, 'SESSIONS')
+    expect(sessions).toContain('Asking the owner a question:\n- "asks title" · Codex')
+    expect(sessions).not.toContain('works title')
+    expect(sessions).not.toContain('Closed')
   })
 
   it('never calls a worktree clean, or a closed session’s worktree empty, when Koloft could not check it', async () => {
@@ -594,6 +617,49 @@ describe('koloft todo note', () => {
     })
     await run(['note', 'notes', '--'])
     expect(notes).toEqual({ 'octo/shop': 'Issues assigned to alice.' })
+  })
+
+  const folderNoteBeforeTheRepo = (notes: Record<string, string>) =>
+    harness({
+      sidebar: sidebarOf([
+        [SHOP, []],
+        [SHOP_COPY, []],
+        [NOTES_WS, []]
+      ]),
+      sessions: [],
+      repos: { [SHOP]: 'octo/shop', [SHOP_COPY]: 'octo/shop' },
+      notes
+    })
+
+  it('a note written for a folder before it had a GitHub repository becomes the note of that repository, for every workspace of it, once Koloft sees the repository', async () => {
+    const shared = 'to-do note (for every workspace of octo/shop): "Issues assigned to alice."'
+    const listed = folderNoteBeforeTheRepo({
+      [SHOP]: 'Issues assigned to alice.',
+      [NOTES_WS]: 'The TODO.md file.'
+    })
+    expect((await listed.run([])).text.split(shared)).toHaveLength(3)
+    expect(listed.notes).toEqual({
+      'octo/shop': 'Issues assigned to alice.',
+      [NOTES_WS]: 'The TODO.md file.'
+    })
+    const asked = folderNoteBeforeTheRepo({ [SHOP]: 'Issues assigned to alice.' })
+    expect((await asked.run(['note', 'shop-2'])).text).toBe('Issues assigned to alice.')
+    expect(asked.notes).toEqual({ 'octo/shop': 'Issues assigned to alice.' })
+  })
+
+  it('removing the note of a repository also removes the older notes its folders kept from before it had the repository, so none of them comes back', async () => {
+    const { run, notes } = folderNoteBeforeTheRepo({
+      [SHOP]: 'Issues assigned to alice.',
+      [SHOP_COPY]: 'The TODO.md file.',
+      'octo/shop': 'Issues and pull requests assigned to alice.'
+    })
+    expect((await run(['note', 'shop'])).text).toBe('Issues and pull requests assigned to alice.')
+    await run(['note', 'shop', '--'])
+    expect(notes).toEqual({})
+    await run([])
+    expect((await run(['note', 'shop-2'])).text).toBe(
+      'The repository octo/shop has no to-do note yet.'
+    )
   })
 })
 

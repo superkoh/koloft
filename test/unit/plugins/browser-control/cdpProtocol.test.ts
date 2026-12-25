@@ -132,6 +132,14 @@ describe('the browser-level commands the relay answers itself', () => {
     await cmd(5, 'Browser.getVersion')
     expect(reply(5)).toHaveProperty('result')
   })
+
+  // PLATFORM§17
+  it('refuses the command Playwright’s newCDPSession starts with by saying newCDPSession is not supported and naming a page method to use instead', async () => {
+    await cmd(4, 'Target.attachToBrowserTarget')
+    const message = (reply(4) as { error?: { message?: string } }).error?.message
+    expect(message).toMatch(/newCDPSession.*(not supported|unsupported)/)
+    expect(message).toMatch(/page\.(evaluate|route|on)\b/)
+  })
 })
 
 describe('attaching (the handshake Playwright actually performs)', () => {

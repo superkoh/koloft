@@ -14,7 +14,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
 - `npm run test:unit:changed` — the same, only the files reachable from what this
   branch changed against `main` (vitest `--changed`).
 - `npm run test:e2e`   — Playwright drives the real built app. Needs
-  `npm run build` first — Playwright never builds (root AGENTS.md).
+  `npm run build` first — Playwright never builds (root AGENTS.md). On an Apple-silicon
+  Mac with `tart` on PATH it launches the app in the test VM `koloft-e2e`, except the
+  files that need this Mac (ADR-0057); the VM's first start clones and prepares it.
 - `npm test`           — both.
 - `node scripts/real-window-mac.mjs tart|here` — the real-window layer (below); never
   part of `npm test`.
@@ -25,17 +27,23 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   it renders with `@testing-library/react` and calls `cleanup` in `afterEach` (vitest
   globals are off, so nothing cleans up for it) — sessionBackendIcon.test.tsx. Every
   other file runs in plain Node.
-- There is no global `$HOME` sandbox (vitest has no setupFiles). Anything a module
+- In every unit file the callback `fs.watch` is a polling stand-in
+  (`setup/pollingFsWatch.ts`, vitest's one setup file), since the real one loses events
+  while the process opens and closes other watchers (platform ledger §40), which the
+  suite does all the time. `fs.promises.watch` is not replaced. The real watcher is
+  tested in e2e only; `vi.spyOn(fs, 'watch')` still works over the stand-in.
+- There is no global `$HOME` sandbox. Anything a module
   reads once as it loads — `HOME`, the session timing knobs (`KOLOFT_*_MS`, read through
   `envMs` in sessionRuntime.ts and sessionTracker.ts; an explicit 0 counts), `TZ` — is
   set *before dynamically importing* the module under test (pattern:
-  sessionTracker.test.ts; schedule.test.ts simply sets `TZ` on its first line).
+  `useSessionTrackers` in helpers/sessionTracker.ts; schedule.test.ts simply sets `TZ` on
+  its first line).
 - Module-level state survives a store reset. The renderer store and editRegistry keep
   per-tab state, so give each case its own tab ids (restartSession.test.ts); a module
   with a one-shot latch is imported fresh per test with `vi.resetModules`
   (updater.test.ts).
-- node-pty is built for Electron and cannot load under plain Node: `vi.mock('node-pty')`
-  and check what reaches `spawn` (ptyManager.test.ts).
+- `PtyManager` takes `FakeTerminals` (helpers/fakeTerminals.ts) or real ones
+  (`terminalsOfThisProcess`, helpers/realTerminals.ts).
 - A suite that covers a script Koloft writes to disk (`shim`, `openShim`, `hooks`)
   or a process it inspects (`claudeLiveness`) executes the real thing, with fake
   binaries on PATH recording argv. Never reimplement the script logic inside a test.
@@ -59,16 +67,21 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   block with the app down instead (workbench-layout
   `unseedWorkbenchDefaultWhileAppDown`) — a seeded `false` would pass against a build
   that still ships it open.
+- In the test VM a spec's cases are spread over several workers and run at the same time
+  as each other (the entry runs that half with `--fully-parallel`, as many at once as the
+  VM's size allows); on this Mac, and on a machine without the VM, a file's cases run in
+  order in one worker. So a case never counts on another case of its file having run
+  first; cases that must run in order in one worker go in a describe with
+  `test.describe.configure({ mode: 'default' })`.
 - The `app`/`page` fixtures launch before the test body runs. Main reads its launch
   env, its Chromium args and layout.json/userData once at startup, so a case that
   needs `env.launchEnv`, `env.extraArgs`, a seeder (`seedWorkbench*`, `seedJsonl`,
   `setupGitFixture`, `setGuestLimit`, …) or two launches on one home asks only for
   `env` and calls `launchApp` / `launchSettled` itself.
-- The `app` fixture ends its app with `quitAndClose`. A plain `app.close()` hangs once
-  any editor text is unsaved, because the renderer then holds the quit for the
-  unsaved-changes question — so an app you launched yourself that may have unsaved text
-  ends with `quitAndClose` (`closeDiscardingEdits` is the same call, named for that
-  case).
+- `app.close()` ends an app `launchApp` started as "Stop all & quit" does: no question,
+  and nothing runs on. `quitAndClose` (or `closeDiscardingEdits`, for unsaved text) lets a
+  failed close pass. A case about sessions that run on ends the app by ⌘Q's question, a
+  SIGKILL or an update's restart.
 
 ### Sessions, terminals and the fake claude
 
@@ -91,50 +104,67 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     fresh launch outside the butler's folder, used once), `-no-status` (binds but never reports a run-state),
     `-exit` (exits with that code, no hook), `-crash-after-end` (the next exit
     fires SessionEnd as usual, then exits 1.5 s later with that code; used once), `-lazy` (no transcript until the first
-    typed line), `-hang` (never binds, and has no signal handler, so the SIGHUP that
+    typed line), `-resume-runs-no-turn` (a `--resume` launch fires only its SessionStart,
+    as the real one does, in place of the canned startup turn, CC§3), `-hang` (never binds, and has no signal handler, so the SIGHUP that
     closes its tab kills it), `-trust-question` (holds a session id: resuming that id, it
     asks CC's folder-trust question before it binds; ↓ then Enter answers yes, deletes
     the file and starts, Enter alone exits 1), `-bg-ms` (how long `/bg-reported`'s and `/bg-shell`'s background work runs,
     5 s when absent), `-remove-ms` (how long removing a worktree at `/exit` takes; a
     SIGHUP meanwhile leaves it unremoved), `-remove-fails` (that removal prints CC's
     failure line and leaves the worktree), `-drop-key` (a dialog drops the next key it
-    gets, then deletes the file), `-open-before-ask` (holds a path: the next `/ask` runs
-    `koloft open` on it inside its turn, before the question, then deletes the file).
+    gets, then deletes the file), `-message-box` (`claudeDrawsItsMessageBox`: shows its box,
+    where text makes a dialog wait, CC§14), `-open-before-ask` (holds a path: the next `/ask` runs
+    `koloft open` on it inside its turn, before the question, then deletes the file),
+    `-prompt-cache` (JSON sent as the status line's `prompt_cache`, `null` while absent;
+    while it exists every ordinary prompt's Stop is followed by a status line run, CC§6),
+    `-asks-when-koloft-speaks` (holds a typed line, such as an `/ask`: a peer message with
+    Koloft's own opening, or (fake-claude only) the owner's `[Discord]` words, runs that
+    line in its place, its UserPromptSubmit hook given that message, so a conductor's hook
+    waits on the question it asks then; fake-codex and fake-agy read their own
+    `fake-codex-…` and `fake-agy-…` file for Koloft's opening, from the home they run in),
+    `-task-line` (holds a typed line, such as an `/ask`: the next launch in that home given a
+    task after `--`, whichever session it is, runs that line in its place, inside the turn
+    the task opens, then deletes the file).
   - typed lines: `/write <path>` (a Write, Stop 2.5 s later — the file on disk proves
     the transcript has it), `/answer <text>` (`<text>` as the prompt, `Answer to: <text>`
     as the reply's text, then Stop), `[Discord] <text>` (answered like `/answer` with the
     whole line), `/long <n>` (a
     reply of `line 1` … `line <n>`), `/ask <question>|<option>|…` (more questions after
     `||`; a question starting `+` takes several picks; the dialog takes CC's keys, one
-    per read: Down and Up move its highlight over the options, the own-words row and
-    the chat row as CC's do, a digit on the own-words row is typed there and Ctrl+U
-    empties it, Shift+Tab on an option row or the review page goes back a question,
+    per read: Down and Up move its highlight as 2.1.337's do, a digit on the own-words
+    row is typed there and Ctrl+U empties it, Shift+Tab on an option row or the review page goes back a question,
+    `1` or Enter on the review page sends, and a lone Esc ends the turn as on `/bash`'s,
     CC§14) and `/bash <command>`
     (fire PermissionRequest without blocking, and reply `Picked: <answer>` / `Ran: <command>`
-    on allow, `Denied: <message>` on deny; a hook that answers nothing — every remote tab's —
+    on allow, `Denied: <message>` on deny; while a waiting hook holds it the dialog takes
+    keys too, as CC's does: Esc or a no ends that hook, a yes leaves it waiting, CC§14;
+    a hook that answers nothing — every remote tab's —
     leaves the dialog on screen: it fires a permission Notification and takes one key, a
     digit picks that option and `1` runs the command; a command starting `slow ` runs on
     only once `<home>/go-run` exists; a lone Esc on it ends the turn as CC's Esc does: an `is_error` tool_result and `[Request interrupted by user for
     tool use]`, no Stop, CC§2), `/plan <text>` (asks to approve `<text>` as a plan, the
-    way `/bash` asks; its dialog waits for Shift+Tab, which approves, CC§14), `/busy` (a turn held open ~30 s, or as many ms as `<home>/fake-claude-busy-ms` holds), `/hold` (a turn held
+    way `/bash` asks; its dialog waits for Shift+Tab, which approves, CC§14), `/busy` (a turn held open ~30 s, or as many ms as `<home>/fake-claude-busy-ms` holds),
+    `/rate-limited` (a turn held as long as `/busy`'s, then ended by a 429 as CC's is: the
+    error line, an `isApiErrorMessage` record, StopFailure and no Stop, CC§34), `/hold` (a turn held
     open until a lone Esc, which ends it with `[Request interrupted by user]` and no
     Stop), `/need-approval`,
     `/scratch <name>`, `/later <line>` (takes `<line>` as typed once `<home>/go-later`
-    exists, then deletes that file — for a line the owner must not type, since a typed
-    Enter is the owner back from asleep), `/move-to-background` (a start for a session that never writes a
+    exists, then deletes that file, so the spec picks the moment), `/move-to-background` (a start for a session that never writes a
     transcript, then `continued-in` to a new id whose Stop follows), `/open <target>`, `/open-later <target>` (fires once
     `<home>/go-open` exists), `/koloft <args>` (runs the agent command, then prints its
     output and `koloft exit=<code>`, with no hook and no transcript line), `/sh <command>`
-    (the same for any shell command, as Claude's Bash tool would run it with the
-    session's env, ending `sh exit=<code>`), `/run <command>` (the same command as a
+    (any shell command, with the session's env,
+    ending `sh exit=<code>`), `/run <command>` (the same command as a
     Bash tool call: its PreToolUse and PostToolUse hooks around it, then Stop; ends
     `ran <command>`), `/send-message uds:<socket> <text>` (a SendMessage, CC§13: writes
     `<text>` to that socket as another session's message from its own, then its
     PostToolUse, and its Stop 0.7 s later, the shortest gap measured), `/clear`,
     `/compact` (PreCompact, a compact SessionStart, then the "Compacted" line Claude
     writes), `/compact-while-idle` (Claude compacting a finished session on its own:
-    the `idle_prompt` Notification, then an `auto` PreCompact and a compact
-    SessionStart, with no prompt and no Stop around them), `/context` (the two records Claude writes for it), `/resume <id>`, `/exit` (also
+    the `idle_prompt` Notification, an `auto` PreCompact and a compact SessionStart,
+    no prompt and no Stop), `/context` (the two records Claude writes),
+    `/effort <level>` (the record the real one prints, CC§3, and a status line run with
+    that level, `xhigh` for `auto`; argv and `settings.json` stay as they were), `/resume <id>`, `/exit` (also
     `exit` and `/quit`; in a `-w` worktree with uncommitted files it first asks keep or
     remove, and a typed `2` removes; a removal prints what CC prints, CC§4),
     `/enter-worktree <name>`, `/exit-worktree`, `/bg-work`, `/bg-reported`,
@@ -146,11 +176,11 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     the real one does, and writes `ESC[?2004h` as it starts (CC§12): Enter (`\r`) sends
     the line (a line sent before it binds waits for the bind), Shift+Enter (`\n`) adds a
     new line to it, Backspace and Ctrl+U erase, Ctrl+C empties a line, and Ctrl+C or
-    Ctrl+D pressed twice within 0.8 s on an empty line quits as `/exit` does. Esc and
-    escape sequences (arrows, focus reports, OSC replies) are dropped. A bracketed paste
-    (`ESC[200~` … `ESC[201~`) waits, as in the real input box, until the Enter after
-    it, and is then one prompt together with what was typed after it; fake-codex
-    keeps one in its composer the same way.
+    Ctrl+D pressed twice within 0.8 s on an empty line quits as `/exit` does. Shift+Up
+    and Shift+Down move the level its status line shows (`--effort`, else `xhigh`; CC§3)
+    one step. Esc and other escape sequences (arrows, focus reports, OSC replies) are
+    dropped. A bracketed paste (`ESC[200~` … `ESC[201~`) waits, as in the real box, for the
+    next Enter and is then one prompt with what was typed after it; fake-codex does the same.
   - every launch writes one line to `env.claudeCalls` (argv, cwd, session id,
     injected auth, every account variable as `account`, the terminal width it started at)
     before any delay — except a `-p` Koloft runs itself (the title
@@ -170,7 +200,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     transcript as a `hook_additional_context` record; reply `Peer said: <content>`, then
     Stop; during a `/hold` turn it is taken into that turn instead, as CC's is: the hook
     fires and a `queued_command` attachment lands, with no reply and no Stop; while
-    `<home>/fake-claude-peer-turn-held` exists, it starts a turn that never ends), except one
+    `<home>/fake-claude-peer-turn-held` exists, it starts a turn that never ends; while a
+    dialog is open it waits until that closes, CC§14; `koloftMessagesIn` reads what
+    arrived and what was taken, CC§13), except one
     asking it to approve the same plan again, which asks its transcript's last plan once
     more, as `/plan` does. A `--name` shows as its registry name.
   - its canned startup turn writes NOTES.md into its cwd, so a git fixture it runs in
@@ -222,7 +254,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   without it agy reads as not installed. It asks agy's trust question unless the owner's
   `~/.gemini` settings trust the folder (`trustInAgy`), logs every launch to
   `<home>/fake-agy-calls.jsonl` (the account probe's `-p /usage` and `--version` too),
-  and serves agy's local API. On the fake remote machine `installRemoteAgy`
+  and serves agy's local API. `/model <id>` typed with an id picks it at once, where the
+  real one takes keys in its list: the title script's next input has the new model, with no
+  message sent (AGY§21). On the fake remote machine `installRemoteAgy`
   (helpers/remote.ts) puts it at `.local/bin/agy` and trusts the remote folder. The real
   agy needs no account on the Docker lab machine: fixtures/fake-gemini.js
   (`startFakeGeminiOnTarget`, helpers/docker.ts) answers it there in place of Google.
@@ -239,14 +273,16 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   (helpers/blackbox.ts); `clickAppMenuItem` waits for the shortcut listeners, not for
   the first rows push. Find a dialog by its visible title.
 - The test window never has OS focus. Read focus from `focusOwner` /
-  `document.activeElement`, never `document.hasFocus()` (platform ledger §10). Every
-  finished turn leaves an attention mark, seen through `pendingAttention(page)`, and
-  only the session working again clears it — looking at the tab clears only a mark that
-  is only news (`fyi`). No OS
+  `document.activeElement`, never `document.hasFocus()` (platform ledger §10). A test
+  run counts the owner as away, so every finished turn leaves an attention mark nobody
+  has seen — a hollow ring on its row (`.ws-tab-unread.just-done`), read through
+  `pendingAttention(page)` — and only the session working again clears it. Only a
+  session that asks the owner gets a red dot and is counted by the bell and the Dock. No OS
   notification or Dock badge is ever shown; what one would have said is recorded
-  instead and read with `osOutlets(app)` (helpers/app.ts). A case about what a user
-  watching the tab is spared (the sound, the notification) calls
-  `pretendWindowFocused(app)`: main then reads its window as focused.
+  instead and read with `osOutlets(app)` (helpers/app.ts). A case about what an owner
+  watching the tab sees or is spared (the ring, the sound, the notification) calls
+  `ownerWatchesTheWindow(app, env)`: main then reads its window as focused and the
+  owner as at the Mac.
 - Never reach real OS UI or the developer's own state. No native dialog: stub and count
   it (restart-session `countConfirmationsInsteadOfShowingThem`). File pickers answer
   from a queue (`answerFileDialog`; an empty queue means "cancelled"); add workspaces
@@ -283,7 +319,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   version; on a version with none the pixel part is reported as not compared), and
   structure and screen-reader text, which every Mac compares. After a change meant to show,
   remake them with `npm run build`, then
-  `npx playwright test test/e2e/*-screens.spec.ts --update-snapshots`, and look at the
+  `npm run test:e2e -- test/e2e/*-screens.spec.ts --update-snapshots`, and look at the
   changed files before committing them.
 
 ### Selectors
@@ -337,6 +373,13 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   at a roomy `<home>/machine-reading.json`, so the developer Mac's own memory never reaches a
   test; a spec wanting memory at warning or critical rewrites that file (machine-room,
   memory-drops-hidden-pages). The hand-test sandbox drops it and reads the real Mac.
+  Also always on: `KOLOFT_TEST_PRESENCE_FILE`, pointing at `<home>/owner-presence`
+  (`active`, `idle` or `locked` in place of whether the owner's hands are on Koloft;
+  while the file is not there the owner counts as away, so Discord posts and no finished
+  turn counts as seen). And `KOLOFT_NUDGE_AFTER_MS`, set to a day: how long a stopped
+  session is left alone before Koloft tells it to ask. At the product's five
+  seconds every spec's sessions would be told, watched or not; a spec about
+  the nudge sets it short in `env.launchEnv` before it launches (stopped-nudge).
 - Per spec, read once at startup, so set in `env.launchEnv` before launching by hand:
   `KOLOFT_BROWSER_TAB_CAP`, `KOLOFT_BROWSER_GUEST_LIMIT`, `KOLOFT_GITHUB_FIXTURE`,
   `KOLOFT_EXT_INSTALL_DIRS`, `KOLOFT_TEST_NO_ADOPT`, `KOLOFT_TEST_CLAUDE_PROBE`,
@@ -346,11 +389,13 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   `KOLOFT_CRON_BIND_DEADLINE_MS`, `KOLOFT_LOGIN_TIMEOUT_MS` (how long a Claude guided
   sign-in waits for its token), `KOLOFT_INSTRUCTIONS_ASK_MS` (how long an agent's
   proposed change to the Instructions waits for the owner), `KOLOFT_GIT_TIMEOUT_MS`, `KOLOFT_TEST_REAL_WINDOW`
-  (real-window layer), `KOLOFT_TEST_PRESENCE_FILE`
-  (`active`, `idle` or `locked` in place of whether the owner's hands are on Koloft;
-  without it a test run counts the owner as away, so Discord posts as before),
-  `KOLOFT_AWAY_DIGEST_MS` (how long the away digest gathers before it goes to the
-  butler), `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
+  (real-window layer, which also writes `active` to the presence file, so the real
+  window's focus alone says what the owner sees),
+  `KOLOFT_STOPS_WHAT_RESTS_MS`,
+  `KOLOFT_AWAY_LOOK_MS` (how long after a session starts to need the away owner Koloft
+  looks again, and only then opens its room on Discord), `KOLOFT_HELD_ASKS_CHECK_MS` (how
+  often a Discord card held while the owner was at the Mac is checked again),
+  `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
   the stuck watch writes it down), the session timing knobs
   (`KOLOFT_*_MS`, see Unit layer), and the fakes' `KOLOFT_FAKE_*` inputs. The files behind
   `KOLOFT_FILE_DIALOG_FILE`, `KOLOFT_UPDATE_FIXTURE`, `KOLOFT_TEST_MACHINE_FILE` and
@@ -368,13 +413,15 @@ A hand test is a case no suite answers. Split it into steps, and give each step 
 first of these that can do it; only a step none of them can do goes to the owner:
 
 1. The hand-test sandbox, `npm run handtest` (test/handtest/sandbox.ts; its usage text
-   says how). It lends a Claude account from the installed Koloft: the token goes into
+   says how). It runs on a Claude token from the test-only Keychain item
+   `test-koloft-claude-oauth`, which no Koloft build reads (an app's own sign-ins are
+   sealed and open to it alone, ADR-0001): the token goes into
    a 0600 file in the sandbox's home, is never printed, and goes with `stop`. Local
    Claude tabs run there; local Codex tabs only when `start`'s `codex` says `lent:` (a
    Codex login is lent only while sharing it cannot sign the installed Koloft out,
-   CODEX§15); a remote Claude tab with `--remote`; a remote
-   Codex tab there is not set up, as the lab machine has no CA certificates, so Codex on
-   it cannot reach OpenAI (CODEX§16). `--discord` puts it on the real Discord as the dev
+   CODEX§15); a remote Claude tab with `--remote`; a remote Codex tab there is not
+   probed yet (the lab machine reaches OpenAI, CODEX§16; E-SSH-24, E-SSH-25).
+   `--discord` puts it on the real Discord as the dev
    build's test bot, so the owner's only step is a press on the phone. Drive it with
    `npm run handtest -- drive <home> <script.ts>`: the script, kept in your scratch folder,
    default-exports a function of test/handtest/driver.ts's `Driver`, and what it returns
@@ -399,7 +446,8 @@ The owner's step goes through your question tool (root AGENTS.md), one case at a
 the question, the outcomes as options. Only the questions of the butler and of the
 helpers in its folder reach the owner's Discord as cards in its channel
 (discord-flow), and those of a session with a room of its own as cards in that room
-(discord-real-smoke); any other session's question shows only at the Mac. To show the
+(discord-real-smoke); any other session's question shows only at the Mac while the owner
+is there, and gets that session a room once the owner is away (discord-flow). To show the
 owner a picture with the question, `koloft open <shot>` before asking, in the same turn:
 it reaches their Discord just before the card (discord-room-copies). After the
 owner answers, check their step in a log or file yourself.

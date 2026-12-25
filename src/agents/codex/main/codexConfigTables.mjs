@@ -12,8 +12,15 @@ export function tableEnd(lines, start) {
   return end
 }
 
+const HEADER_BEFORE_A_COMMENT = /^\[(?:"(?:[^"\\]|\\.)*"|'[^']*'|[\w. \t-])*\](?=\s*#)/
+
+export function withoutHeaderComment(line) {
+  const trimmed = line.trim()
+  return HEADER_BEFORE_A_COMMENT.exec(trimmed)?.[0] ?? trimmed
+}
+
 function tableAt(lines, header) {
-  const start = lines.findIndex((line) => line.trim() === header)
+  const start = lines.findIndex((line) => withoutHeaderComment(line) === header)
   return start < 0 ? undefined : { start, end: tableEnd(lines, start) }
 }
 
@@ -23,18 +30,21 @@ function tableBody(text, header) {
   return at && lines.slice(at.start + 1, at.end).map((line) => line.trim())
 }
 
+const lineEndOf = (text) => /\r?\n/.exec(text)?.[0] ?? '\n'
+
 export function appendTable(text, table) {
-  const gap = text === '' ? '' : text.endsWith('\n') ? '\n' : '\n\n'
-  return `${text}${gap}${table}`
+  const eol = lineEndOf(text)
+  const gap = text === '' ? '' : text.endsWith('\n') ? eol : eol + eol
+  return `${text}${gap}${table.replace(/\r?\n/g, eol)}`
 }
 
 function withTableLine(text, header, line, keyOfLine) {
-  const lines = text.split('\n')
+  const lines = text.split(/\r?\n/)
   const at = tableAt(lines, header)
   if (!at) return appendTable(text, `${header}\n${line}\n`)
   const body = lines.slice(at.start + 1, at.end).filter((l) => !keyOfLine.test(l))
-  lines.splice(at.start, at.end - at.start, header, line, ...body)
-  return lines.join('\n')
+  lines.splice(at.start + 1, at.end - at.start - 1, line, ...body)
+  return lines.join(lineEndOf(text))
 }
 
 export function folderTrustLevel(text, realDir) {

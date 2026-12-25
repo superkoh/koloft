@@ -49,7 +49,7 @@ function screenScaleOf(wc: WebContents): number {
 
 // PLATFORM§8 PLATFORM§9 PLATFORM§16
 export async function pictureOfPart(wc: WebContents, box: Box, ratio: number): Promise<Buffer> {
-  const zoom = ratio / screenScaleOf(wc)
+  const zoom = wc.hostWebContents ? ratio / screenScaleOf(wc) : wc.getZoomFactor()
   const rect = {
     x: Math.round(box.x * zoom),
     y: Math.round(box.y * zoom),

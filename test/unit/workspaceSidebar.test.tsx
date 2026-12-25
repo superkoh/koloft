@@ -9,6 +9,7 @@ import type {
   WorkspaceRows
 } from '../../src/shared/types'
 import type { LaunchMenu } from '../../src/shared/sessionBackend'
+import { NOTES_TAB, notesOwner } from '../../src/shared/cwdKey'
 
 const drawn: Record<string, number> = {}
 
@@ -25,6 +26,8 @@ vi.mock('../../src/plugins/butler/renderer/ButlerRow', () => ({
 }))
 
 const { useStore } = await import('../../src/renderer/src/store')
+const { beginEdit, endEdit, isTabDirty, setText } =
+  await import('../../src/renderer/src/editRegistry')
 const { WorkspaceSidebar } = await import('../../src/renderer/src/components/WorkspaceSidebar')
 
 beforeAll(() => {
@@ -92,6 +95,8 @@ describe('WorkspaceSidebar (C2): a row redraws only when what it shows changes',
         onNewWorktreeSession={() => {}}
         onRestoreSession={() => {}}
         onSessionDefaults={() => {}}
+        onProjectSettings={() => {}}
+        onWorkspaceConnectors={() => {}}
       />
     )
     const claudeRow = container.querySelector('[data-tab-id="pty-claude"]')!
@@ -127,6 +132,8 @@ describe('WorkspaceSidebar (C2): every row names its agent', () => {
         onNewWorktreeSession={() => {}}
         onRestoreSession={() => {}}
         onSessionDefaults={() => {}}
+        onProjectSettings={() => {}}
+        onWorkspaceConnectors={() => {}}
       />
     )
     expect((drawn.claude ?? 0) - before).toBe(2)
@@ -148,6 +155,8 @@ function renderSidebar(): HTMLElement {
       onNewWorktreeSession={() => {}}
       onRestoreSession={() => {}}
       onSessionDefaults={() => {}}
+      onProjectSettings={() => {}}
+      onWorkspaceConnectors={() => {}}
     />
   ).container
 }
@@ -179,7 +188,10 @@ describe('WorkspaceSidebar (C2): sessions whose tools give way while memory is c
 
   it('clicking a live session’s row tells Koloft the owner wants that session at full speed', () => {
     const free = vi.fn(async () => true)
-    Object.assign(window, { api: { ...window.api, machine: { free } } })
+    const staysOpenInATab = async (): Promise<boolean> => true
+    Object.assign(window, {
+      api: { ...window.api, machine: { free }, sessions: { staysOpenInATab } }
+    })
     useStore.setState({
       workspaceRows: [workspace('/repo', [row('claude-row', 'claude', true)])],
       sessions: [claudeOn('working')],
@@ -214,5 +226,220 @@ describe('WorkspaceSidebar (C2): sessions whose tools give way while memory is c
     )
 
     expect(sub()).toContain('≈1.1 GB')
+  })
+})
+
+describe('WorkspaceSidebar (C2): the Session unreachable box', () => {
+  const unreachableBox = (): Element | undefined =>
+    [...document.querySelectorAll('.modal')].find((m) =>
+      m.textContent?.includes('Session unreachable')
+    )
+  const openOnAnOrphan = (): void => {
+    useStore.setState({
+      workspaceRows: [workspace('/repo', [row('orphan', 'claude', true)])],
+      sessions: [],
+      tabs: [],
+      attention: [],
+      machine: roomy,
+      toast: null,
+      orphanConfirm: 'orphan'
+    })
+    renderSidebar()
+    expect(unreachableBox()).toBeDefined()
+  }
+
+  it('closes by itself once the session has a live tab again, so Force Close cannot stop a working tab', () => {
+    openOnAnOrphan()
+
+    act(() =>
+      useStore.setState({
+        sessions: [{ ...claudeOn('working'), tabId: 'pty-back', sessionId: 'orphan' }],
+        tabs: [{ id: 'pty-back', sessionId: 'orphan', alive: true } as never]
+      })
+    )
+
+    expect(unreachableBox()).toBeUndefined()
+  })
+
+  it('adds no note of its own when a failed Force Close was already explained, and warns when it was not', async () => {
+    for (const ownerToldWhy of [true, false]) {
+      cleanup()
+      const forceClose = vi.fn(async () => ({ ok: false, ownerToldWhy }))
+      Object.assign(window, {
+        api: { ...window.api, sessions: { ...window.api?.sessions, forceClose } }
+      })
+      openOnAnOrphan()
+
+      await act(async () => {
+        fireEvent.click(
+          [...unreachableBox()!.querySelectorAll('button')].find(
+            (b) => b.textContent === 'Force Close'
+          )!
+        )
+      })
+
+      expect(forceClose).toHaveBeenCalledWith('orphan')
+      expect(useStore.getState().toast, `ownerToldWhy: ${ownerToldWhy}`).toBe(
+        ownerToldWhy ? null : 'Could not force close — the session may be running outside Koloft.'
+      )
+    }
+  })
+
+  it('adds no note when the session stopped on its own while Force Close was on its way', async () => {
+    const forceClose = vi.fn(async () => {
+      useStore.setState({ workspaceRows: [workspace('/repo', [row('orphan', 'claude', false)])] })
+      return { ok: false, ownerToldWhy: false }
+    })
+    Object.assign(window, {
+      api: { ...window.api, sessions: { ...window.api?.sessions, forceClose } }
+    })
+    openOnAnOrphan()
+
+    await act(async () => {
+      fireEvent.click(
+        [...unreachableBox()!.querySelectorAll('button')].find(
+          (b) => b.textContent === 'Force Close'
+        )!
+      )
+    })
+
+    expect(forceClose).toHaveBeenCalledWith('orphan')
+    expect(useStore.getState().toast).toBeNull()
+  })
+})
+
+describe('WorkspaceSidebar (C2): stopping a background command from its row’s card', () => {
+  it('the button turns to Stopping at once, and when the stop fails the card says why and offers it again', async () => {
+    let answer: (why: string | null) => void = () => {}
+    const stopBackground = vi.fn(() => new Promise<string | null>((resolve) => (answer = resolve)))
+    Object.assign(window, {
+      api: { ...window.api, sessions: { ...window.api?.sessions, stopBackground } }
+    })
+    useStore.setState({
+      workspaceRows: [workspace('/repo', [row('claude-row', 'claude', true)])],
+      sessions: [
+        {
+          ...claudeOn('waiting'),
+          background: [
+            { id: 'b1', kind: 'waiter', label: 'npm test', state: 'waiting', stoppable: true }
+          ]
+        }
+      ],
+      tabs: [],
+      attention: [],
+      machine: roomy
+    })
+    const container = renderSidebar()
+    fireEvent.click(container.querySelector('[data-tab-id="pty-claude"] .ws-tab-parked')!)
+    const button = (): HTMLButtonElement =>
+      [...document.querySelectorAll<HTMLButtonElement>('.tbu-pop.parked .tbu-act')].find((b) =>
+        b.textContent?.endsWith('npm test')
+      )!
+
+    fireEvent.click(button())
+    expect(stopBackground).toHaveBeenCalledWith('pty-claude', 'b1')
+    expect(button().textContent).toBe('Stopping npm test')
+    expect(button().disabled).toBe(true)
+
+    await act(async () => answer('That command did not stop when Koloft asked it to.'))
+    expect(document.querySelector('.tbu-pop.parked')?.textContent).toContain(
+      'That command did not stop when Koloft asked it to.'
+    )
+    expect(button().textContent).toBe('Stop npm test')
+    expect(button().disabled).toBe(false)
+  })
+})
+
+describe('WorkspaceSidebar (C2): removing a workspace whose note holds unsaved text', () => {
+  const WS = '/removed-with-a-note'
+  const NOTE = notesOwner(WS)
+  afterEach(() => {
+    endEdit(NOTE, NOTES_TAB)
+    useStore.setState({ unsavedPrompt: null, workspaceRows: [] })
+  })
+
+  const removeQuestion = (): Element | undefined =>
+    [...document.querySelectorAll('.modal')].find((m) => m.textContent?.includes('will be closed'))
+
+  async function askToRemove(runningThatNoRowShows: number) {
+    const remove = vi.fn(async () => ({
+      running: runningThatNoRowShows,
+      jobs: 0,
+      removed: runningThatNoRowShows === 0
+    }))
+    const removeConfirmed = vi.fn(async () => {})
+    const write = vi.fn(async () => ({ ok: true, mtimeMs: 2, size: 9 }))
+    Object.assign(window, {
+      api: { ...window.api, workspace: { remove, removeConfirmed }, edit: { write } }
+    })
+    useStore.setState({
+      workspaceRows: [workspace(WS, [])],
+      sessions: [],
+      tabs: [],
+      attention: [],
+      machine: roomy
+    })
+    beginEdit(NOTE, NOTES_TAB, {
+      path: '/data/notes.md',
+      text: 'old',
+      eol: 'lf',
+      stamp: { mtimeMs: 1, size: 3 },
+      readOnly: null
+    })
+    setText(NOTE, NOTES_TAB, 'new words')
+    const container = renderSidebar()
+    fireEvent.contextMenu(container.querySelector('.ws-head')!)
+    await act(async () => {
+      fireEvent.click(
+        [...document.querySelectorAll('.menu .mi')].find((i) =>
+          i.textContent?.includes('Remove workspace')
+        )!
+      )
+    })
+    return { remove, removeConfirmed, prompt: useStore.getState().unsavedPrompt! }
+  }
+
+  const answerTheQuestion = (button: string): Promise<void> =>
+    act(async () => {
+      fireEvent.click(
+        [...removeQuestion()!.querySelectorAll('button')].find((b) => b.textContent === button)!
+      )
+    })
+
+  it('a session just starting, which no row shows, is asked about after Discard together with the text, which is still there: Cancel keeps both the workspace and the text, going on drops the text and removes', async () => {
+    const { remove, removeConfirmed, prompt } = await askToRemove(1)
+    expect(remove).not.toHaveBeenCalled()
+    await act(async () => prompt.onDiscard!())
+    expect(removeQuestion()?.textContent).toContain('1 running session will be closed')
+    expect(removeQuestion()?.textContent).toContain('1 file has unsaved changes')
+    expect(isTabDirty(NOTE, NOTES_TAB)).toBe(true)
+
+    await answerTheQuestion('Cancel')
+    expect(removeQuestion()).toBeUndefined()
+    expect(isTabDirty(NOTE, NOTES_TAB)).toBe(true)
+    expect(removeConfirmed).not.toHaveBeenCalled()
+
+    await act(async () => prompt.onDiscard!())
+    await answerTheQuestion('Discard & remove')
+    expect(isTabDirty(NOTE, NOTES_TAB)).toBe(false)
+    expect(removeConfirmed).toHaveBeenCalledWith(WS)
+  })
+
+  it('after Save, a session just starting, which no row shows, is asked about with no word of unsaved text, and closed only on that answer', async () => {
+    const { removeConfirmed, prompt } = await askToRemove(1)
+    await act(async () => prompt.onSave!())
+    expect(removeQuestion()?.textContent).toContain('1 running session will be closed')
+    expect(removeQuestion()?.textContent).not.toContain('unsaved')
+    expect(removeConfirmed).not.toHaveBeenCalled()
+    await answerTheQuestion('Close & remove')
+    expect(removeConfirmed).toHaveBeenCalledWith(WS)
+  })
+
+  it('with nothing running, Discard drops the text and the workspace goes at once, with no second question', async () => {
+    const { remove, prompt } = await askToRemove(0)
+    await act(async () => prompt.onDiscard!())
+    expect(remove).toHaveBeenCalledWith(WS)
+    expect(isTabDirty(NOTE, NOTES_TAB)).toBe(false)
+    expect(removeQuestion()).toBeUndefined()
   })
 })

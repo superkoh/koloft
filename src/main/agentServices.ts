@@ -1,3 +1,4 @@
+import type { ProjectSettingsQuestions } from '@core/projectSettings'
 import type {
   AccountKind,
   AccountMeta,
@@ -8,8 +9,10 @@ import type {
   SignInCommand,
   SignInFolderKind,
   SignInProgress,
-  SignInStart
+  SignInStart,
+  OwnPick
 } from '@shared/types'
+import type { ListedModel } from '@shared/modelNames'
 import type { SessionEvent } from '@shared/sessionEvent'
 import type { AgentMain } from '@core/agent/agentsMain'
 import type { CommandOutput } from '@core/agent/commandOutput'
@@ -28,13 +31,19 @@ import type { Machine } from './host/machine'
 import type { LaunchIdentity } from './launchPrompt'
 import type { StatuslinePaths } from './statuslineParts'
 import type { SavedHomeUsageOf } from './savedHomeUsage'
+import type { RanOn } from './sessionAccounts'
 import type { OpenShim } from './openShimScript'
 import type { InstallTab, RunningInstall } from './toolInstall'
+import type { TestedVersions } from './testedVersions'
 
 export interface HomeAccountsDeps {
   app: { getPath(name: 'userData'): string }
   accountViews(): AccountView[]
-  allLimitedNotice(a: AccountView, backend: BackendId): string | undefined
+  allLimitedNotice(
+    a: AccountView,
+    backend: BackendId,
+    accounts: readonly AccountView[]
+  ): string | undefined
   findAccount(name: string, kind: AccountKind): AccountMeta | undefined
   foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean): void
   listAccounts(): AccountMeta[]
@@ -44,7 +53,7 @@ export interface HomeAccountsDeps {
   usageViews: Map<string, Omit<AccountView, keyof AccountMeta>>
   viewKey(name: string, kind: AccountKind): string
   sessionAccounts():
-    { of(backend: BackendId, sessionId: string | undefined): string | undefined } | undefined
+    { of(backend: BackendId, sessionId: string | undefined): RanOn | undefined } | undefined
   signInInATab(
     kind: SignInFolderKind,
     name: string,
@@ -69,10 +78,14 @@ export interface OpensSignInsWithoutATab {
 export interface KoloftForAgents {
   userData: string
   appVersion: string
+  testedVersions: Pick<TestedVersions, 'of' | 'afterEachRead'>
+  isTurnedOn(backend: BackendId): boolean
   homeAccounts: HomeAccountsDeps
   keychainRead(kind: AccountKind, name: string): Promise<string | null>
   keychainWrite(kind: AccountKind, name: string, secret: string): Promise<boolean>
   isGitCheckout(dir: string): Promise<boolean>
+  keptPickOf(backend: BackendId, sessionId: string | undefined): OwnPick | undefined
+  listedModels(backend: BackendId, account: string): Promise<ListedModel[] | undefined>
   oneShotsEnded(): boolean
   runtime: SessionRuntime
   pty: PtyManager
@@ -90,6 +103,7 @@ export interface KoloftForAgents {
 
 export interface KoloftWorkspaces {
   pinnedPaths(): string[]
+  listedPaths(): string[]
   remoteTargets(): { host: string; paths: string[] }[]
   kept: KeptInLayout
   rereadRows(): void
@@ -104,7 +118,6 @@ export interface KoloftStoredSessions {
   pty: PtyManager
   runtime: SessionRuntime
   projectInfo(p: string): ProjectInfo
-  projectRules(workspace: string): Promise<string | undefined>
   workspaceInstructions(workspace: string): Promise<string[]>
   remoteDirExists(dir: string): Promise<boolean>
   remoteTreeIo(cwd: string): TreeIo
@@ -120,7 +133,7 @@ export interface KoloftStoredSessions {
   events(tabId: string, event: SessionEvent): void
   error(message: string): void
   noAccountMessage(backend: BackendId): string
-  koloftPrompt(backend: BackendId, rules?: string): string
+  koloftPrompt(backend: BackendId, quietTurnEnds?: boolean): string
   hookRegDir: string
 }
 
@@ -133,6 +146,8 @@ export interface KoloftMachines {
   connected(host: string): boolean
   nextPull(host: string): Promise<void>
   newInTheMirrorSince(host: string): number
+  sizeInTheMirrorBeforeThisRun(file: string): number
+  mirrorPulledThisRun(host: string): boolean
   pokeNow(host: string): void
   setupLine(): string | undefined
   hookSettings(tabId: string): string | undefined
@@ -154,9 +169,10 @@ export interface ToolShimAsk {
   backend: BackendId
   cannotWriteTheRequest: string
   userZdotdir: string | undefined
+  userBashEnv?: string
   open(target: string): void
   agent: ((dir: string, name: string, raw: unknown) => void) | undefined
-  rules: string | undefined
+  takesBack?: OpenShim
 }
 
 export interface ToolShim {
@@ -179,6 +195,7 @@ export interface KoloftSessions {
   browserEndpoint(tabId: string): string
   noteKoloftSent(tabId: string, note: SentNote): Promise<void>
   screenLines(tabId: string): Promise<string[] | undefined>
+  notice(text: string): void
   playwrightBin: string
   fallbackBin: string | undefined
   gitBin: string | undefined
@@ -195,14 +212,18 @@ export interface KoloftSessions {
     configEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
     ghWrapper: string
   }
-  projectPrompt(agent: BackendId, rules: string): string
-  projectPromptFile(agent: BackendId, folder: string, rules: string): string | undefined
   pastedPicturesDir(): string
   leftBehind(sessionId: string): boolean
   sessionOfTab(tabId: string): Pick<SessionInfo, 'sessionId'> | undefined
   sessionRebound(prevId: string, nextId: string, source: string): void
   messaged(tabId: string, fromSessionId: string): void
-  ptysChanged(): void
+  projectSettings: ProjectSettingsQuestions
+  standingTextOf(tabId: string): Promise<string | undefined>
+  sentItself(toTabId: string, fromSessionId: string): void
+  tellFromKoloft(tabId: string, text: string): Promise<boolean>
+  isKoloftsOwnSession(sessionId: string): boolean
+  handedOverAgain(tabId: string, message: string): void
+  mayNotHaveArrived(tabId: string, message: string, why: string): void
   relocated(moved: { tabId: string; dir: string; backendId: BackendId }): void
   toolDone(tabId: string, call: ToolCall): void
   commandOutput(tabId: string, output: CommandOutput): void

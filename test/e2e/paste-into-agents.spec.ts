@@ -44,7 +44,9 @@ import {
   commentOnPlan,
   expectOnePromptFromTheChecks,
   expectOnePromptFromTheComment,
+  expectOnePromptFromTheMention,
   expectOnePromptFromThePassage,
+  mentionPlanThenAsk,
   openInBrowse,
   putCommentOnFirstHunkInSession,
   sendFailingChecks,
@@ -151,6 +153,27 @@ for (const agent of AGENTS) {
         const note = `${agent.label} make it 5 tries`
         await commentOnPlan(page, note)
         await expectOnePromptFromThePassage(() => agent.prompts(env), note)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+    // AGY§15
+    test(`a Browse row’s @ Inject into terminal puts @ and its path in the ${agent.label} input box, and the words typed after it go with it as one message`, async ({
+      env
+    }) => {
+      agent.install(env)
+      seedSettings(env, { hintsOff: true })
+      const plan = writePlan(env.workspaces.a)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgent(page, agent)
+
+        const words = `${agent.label} summarize this file`
+        await mentionPlanThenAsk(page, plan, words)
+        await expectOnePromptFromTheMention(() => agent.prompts(env), words)
       } finally {
         await quitAndClose(app)
       }
@@ -308,6 +331,26 @@ for (const agent of OTHER_AGENTS_ON_THE_MACHINE) {
         const note = `${agent.label} on the machine make it 5 tries`
         await commentOnPlan(page, note)
         await expectOnePromptFromThePassage(() => prompts(env), note)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+    test(`a remote Browse row’s @ Inject into terminal reaches ${agent.label} on the machine as @ and the path inside the workspace, and the words typed after it go with it as one message`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      agent.install(env)
+      seedSettings(env, { hintsOff: true })
+      const { app, page } = await launchWithRemote(env)
+      try {
+        writePlan(remoteDir(env))
+        await addRemoteWorkspace(page, env)
+        await startOnTheMachine(page, agent)
+
+        const words = `${agent.label} on the machine summarize this file`
+        await mentionPlanThenAsk(page, `${remoteKey(env)}/${PLAN_REL}`, words)
+        await expectOnePromptFromTheMention(() => prompts(env), words)
       } finally {
         await quitAndClose(app)
       }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import type { AccountView, WindowLimits, UsageSnapshot } from '../../src/shared/types'
+import type { AccountMeta, AccountView, WindowLimits, UsageSnapshot } from '../../src/shared/types'
 import {
   hardLimited,
   meterLevel,
@@ -17,7 +17,8 @@ import {
   noAccountMessage,
   NO_USABLE_ACCOUNT,
   launchLine,
-  launchUsageProbe
+  launchUsageProbe,
+  endpointAccountThatSetsAModel
 } from '../../src/shared/accountUsage'
 import {
   FABLE_STOP,
@@ -481,10 +482,28 @@ describe('autoProbeDue', () => {
     expect(autoProbeDue([codex({ at: NOW_MS - 60 * M })], null, NOW_MS)).toBe(true)
     expect(autoProbeDue([codex({ at: NOW_MS - 1_000 })], null, NOW_MS)).toBe(false)
   })
+  it('an Antigravity sign-in counts by its quota reading, and an API-key account, which never gets a reading, is no reason to probe', () => {
+    const agy = (quotaAt?: number): AccountView =>
+      view({ name: 'agy', kind: 'agy-home', quota: [], ...(quotaAt && { quotaAt }) })
+    const codexKey = view({ name: 'codex-key', kind: 'codex-home', apiKey: true })
+    const agyKey = view({ name: 'agy-key', kind: 'agy-home', apiKey: true })
+    expect(
+      autoProbeDue([aged('alpha', 1_000), agy(NOW_MS - 1_000), codexKey, agyKey], null, NOW_MS)
+    ).toBe(false)
+    expect(autoProbeDue([aged('alpha', 1_000), agy(NOW_MS - 60 * M)], null, NOW_MS)).toBe(true)
+    expect(autoProbeDue([aged('alpha', 1_000), agy()], null, NOW_MS)).toBe(true)
+  })
   it('a row whose last read failed is a reason to probe however fresh the usage it still shows', () => {
     const failed = view({ name: 'a', usage: snap({ at: NOW_MS - 1_000 }), probeError: 'network' })
     expect(autoProbeDue([failed], null, NOW_MS)).toBe(true)
     expect(autoProbeDue([failed], NOW_MS - M, NOW_MS)).toBe(false)
+    const failedKey = view({
+      name: 'k',
+      kind: 'codex-home',
+      apiKey: true,
+      probeError: 'network'
+    })
+    expect(autoProbeDue([aged('alpha', 1_000), failedKey], null, NOW_MS)).toBe(true)
   })
   it('rows that can never carry a number are not a reason to probe', () => {
     const rows = [
@@ -942,5 +961,29 @@ describe('sublineFor — the resident reset subline has a state for every situat
       epoch: NOW_SEC + 100,
       tone: 'faint'
     })
+  })
+})
+
+describe('endpointAccountThatSetsAModel — which account a scheduled task says set its model', () => {
+  const account = (over: Partial<AccountMeta>): AccountMeta => ({
+    name: 'work',
+    kind: 'oauth',
+    enabled: true,
+    fable: 'unknown',
+    status: 'ok',
+    addedAt: 0,
+    ...over
+  })
+  const accounts = [
+    account({}),
+    account({ kind: 'custom', baseUrl: 'https://llm.example', model: 'glm' })
+  ]
+
+  it('names nothing for a tab on a sign-in account, though an endpoint account of the same name sets a model', () => {
+    expect(endpointAccountThatSetsAModel({ name: 'work', kind: 'oauth' }, accounts)).toBeUndefined()
+  })
+
+  it('names the endpoint account a tab really runs on when it sets a model', () => {
+    expect(endpointAccountThatSetsAModel({ name: 'Work', kind: 'custom' }, accounts)).toBe('Work')
   })
 })

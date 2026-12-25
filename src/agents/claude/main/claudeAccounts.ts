@@ -10,7 +10,12 @@ import {
 } from '@shared/types'
 import { ACCOUNT_KINDS_OF, noAccountLine } from '@shared/accountUsage'
 import { stripTerminalCodes } from '@core/terminalCodes'
-import { NO_SUCH_ACTION, type AgentAccounts, type StartAsk } from '@core/agent/agentsMain'
+import {
+  NO_SUCH_ACTION,
+  type AgentAccounts,
+  type StartAsk,
+  type StartPick
+} from '@core/agent/agentsMain'
 import {
   findAccount,
   keychainRead,
@@ -22,14 +27,19 @@ import {
 } from '../../../main/accounts'
 import { loadSettings } from '../../../main/settings'
 import {
+  MARK_OUTPUT_END,
+  MARK_LAUNCHED,
   MARK_OUTPUT_START,
+  ShellBeforeSignIn,
   afterOutputStart,
+  beforeOutputEnd,
   outputStartCarry,
   plainTerminalTail
 } from '../../../main/signInOutput'
 import type { PtyManager } from '../../../main/ptyManager'
 import type { OpensSignInsWithoutATab } from '../../../main/agentServices'
 import type { LaunchedSession } from '../../../main/accountPicker'
+import type { RanOn } from '../../../main/sessionAccounts'
 import type { InstallTab, RunningInstall } from '../../../main/toolInstall'
 import { probeAccount, shouldSkipFable } from './claudeAccountProbe'
 import {
@@ -45,11 +55,13 @@ import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
 interface LoginWatch {
   name: string
   again: boolean
+  cancelsSeen: number
   buf: string
   sawUrl: boolean
   done: boolean
   giveUp: NodeJS.Timeout
-  installing?: { carry: string }
+  installing: boolean
+  beforeOutput?: { carry: string; shell: ShellBeforeSignIn }
 }
 const LOGIN_TIMEOUT_MS = 10 * 60_000
 const LOGIN_TIMED_OUT = 'Sign-in timed out'
@@ -58,6 +70,8 @@ const INSTALL_SILENCE_LONGER_THAN_EITHER_SILENT_DOWNLOAD_AT_2_MBIT_MS = 30 * 60_
 const INSTALL_STALLED = `The Claude Code install did not finish: it printed nothing for ${INSTALL_SILENCE_LONGER_THAN_EITHER_SILENT_DOWNLOAD_AT_2_MBIT_MS / 60_000} minutes`
 const INSTALL_FAILED = 'Installing Claude Code failed'
 const ENDED_WITH_NO_TOKEN = 'setup-token exited without printing a token'
+const NEVER_STARTED = 'Sign-in timed out: the shell never started setup-token'
+const SHELL_ENDED_FIRST = 'The shell ended before setup-token started'
 const LOGIN_BUF_MAX = 8192
 const LOGIN_PTY_COLS_WIDER_THAN_TOKEN = 800
 const ACCOUNT_PROBE_TIMEOUT_MS = 10_000
@@ -89,9 +103,9 @@ export interface ClaudeAccountDeps {
   savedUsage: UsageSnapshots
   tracker: {
     launchedSessions(): LaunchedSession[]
-    setPickedAccount(tabId: string, account: string): void
+    setPickedAccount(tabId: string, account: string, kind: AccountKind): void
   }
-  sessionAccounts: { of(backend: 'claude', sessionId: string | undefined): string | undefined }
+  sessionAccounts: { of(backend: 'claude', sessionId: string | undefined): RanOn | undefined }
   claudeBackend: {
     picked(tabId: string, skipFlag: boolean): void
     forgetAvailability(): void
@@ -101,11 +115,19 @@ export interface ClaudeAccountDeps {
   cronTestMs(name: string, dflt: number): number
   setupLine(): string | undefined
   PLAIN_KOLOFT_SHIM: Parameters<PtyManager['create']>[0]['koloftShim']
-  installThen(backend: 'claude', then: (binary: string) => string, testInstaller?: string): string
+  installThen(
+    backend: 'claude',
+    installCommand: string,
+    then: (binary: string) => string,
+    testInstaller?: string
+  ): string
   installStarted(backend: 'claude', install: RunningInstall): void
   installTabOf(backend: 'claude'): InstallTab | null
   signInsWithoutATab: OpensSignInsWithoutATab
 }
+
+// CC§10
+export const CLAUDE_INSTALL_COMMAND = 'curl -fsSL https://claude.ai/install.sh | bash'
 
 export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   const {
@@ -131,6 +153,10 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   } = deps
 
   const loginWatchers = new Map<string, LoginWatch>()
+  const cancels = new Map<string, number>()
+  const cancelsOf = (name: string): number => cancels.get(name) ?? 0
+  const cancelledSince = (name: string, cancelsSeen: number): boolean =>
+    cancelsOf(name) !== cancelsSeen
 
   function foldProbeResult(
     name: string,
@@ -151,6 +177,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     pushAccounts()
   }
 
+  const onASignIn = (on?: Partial<RanOn>): boolean => (on?.kind ?? 'oauth') === 'oauth'
   const picker = new AccountPicker(
     {
       listAccounts,
@@ -162,8 +189,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
           skipFable: shouldSkipFable(a, Date.now())
         }),
       onProbeOutcome: foldProbeResult,
-      launchedSessions: () => tracker.launchedSessions(),
-      recordPick: (tabId, account) => tracker.setPickedAccount(tabId, account),
+      launchedSessions: () => tracker.launchedSessions().filter((s) => onASignIn(s)),
+      recordPick: (tabId, account, kind) => tracker.setPickedAccount(tabId, account, kind),
       now: () => Date.now()
     },
     savedUsage
@@ -178,7 +205,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   }> {
     let res: PickResponse
     try {
-      res = await picker.pick(tabId, sessionAccounts?.of('claude', resumeSessionId))
+      const ranOn = sessionAccounts?.of('claude', resumeSessionId)
+      res = await picker.pick(tabId, onASignIn(ranOn) ? ranOn?.name : undefined)
     } catch {
       res = { account: null, reason: 'no-usable' }
     }
@@ -199,7 +227,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
 
   const shimAccountRefusals = new Map<string, string>()
 
-  async function pickForThisStart(obj: StartAsk): Promise<object> {
+  async function pickForThisStart(obj: StartAsk): Promise<StartPick> {
     const { res, endpoint } = await pickForLaunch(obj.tabId, obj.resumeSessionId)
     const accountIssue = res.account === null && noAccountLine(listAccounts(), 'claude')
     if (accountIssue) shimAccountRefusals.set(obj.tabId, accountIssue)
@@ -212,7 +240,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       payload.model = endpoint.model
       if (claudeCodeGuessesWindowOf(endpoint.model)) payload.disable1mContext = true
     }
-    return payload
+    const secret = res.account ? await keychainRead(res.kind, res.account) : null
+    return { answer: payload, secret: secret ?? undefined }
   }
 
   async function probeAll(): Promise<void> {
@@ -287,25 +316,31 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   function feedLoginWatcher(tabId: string, data: string): void {
     const w = loginWatchers.get(tabId)
     if (!w || w.done) return
-    if (w.installing) {
-      const seen = w.installing.carry + data
+    if (w.beforeOutput) {
+      const seen = w.beforeOutput.carry + data
       const rest = afterOutputStart(seen)
       if (rest === null) {
-        w.installing.carry = outputStartCarry(seen)
-        w.giveUp.refresh()
-        w.buf = (w.buf + stripTerminalCodes(data)).slice(-LOGIN_BUF_MAX)
+        w.beforeOutput.carry = outputStartCarry(seen)
+        w.beforeOutput.shell.feed(data)
+        if (w.installing) w.giveUp.refresh()
         return
       }
-      clearTimeout(w.giveUp)
-      w.giveUp = giveUpLoginAfter(tabId, loginTimeoutMs(), LOGIN_TIMED_OUT)
-      w.installing = undefined
+      if (w.installing) {
+        clearTimeout(w.giveUp)
+        w.giveUp = giveUpLoginAfter(tabId, loginTimeoutMs(), LOGIN_TIMED_OUT)
+        w.installing = false
+      }
+      w.beforeOutput = undefined
       w.buf = ''
       data = rest
     }
     w.buf = (w.buf + stripTerminalCodes(data)).slice(-LOGIN_BUF_MAX)
+    const ended = beforeOutputEnd(w.buf)
+    if (ended !== null) w.buf = ended
     const m = TOKEN_RE.exec(w.buf)
     if (!m) {
-      if (!w.sawUrl) {
+      if (ended !== null) failLogin(tabId, ENDED_WITH_NO_TOKEN)
+      else if (!w.sawUrl) {
         const u = AUTH_URL_RE.exec(w.buf)
         if (u) {
           w.sawUrl = true
@@ -315,7 +350,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       return
     }
     endLoginWatch(tabId, w)
-    void completeLogin(tabId, w.name, m[0], w.again)
+    void completeLogin(tabId, w.name, m[0], w.again, w.cancelsSeen)
   }
 
   function endLoginWatch(tabId: string, w: LoginWatch): void {
@@ -328,13 +363,23 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   function failLogin(tabId: string, why: string, terminalKept = true): void {
     const w = loginWatchers.get(tabId)
     if (!w || w.done) return
-    endLoginWatch(tabId, w)
-    const tail = plainTerminalTail(w.buf)
+    if (terminalKept) {
+      w.done = true
+      clearTimeout(w.giveUp)
+    } else endLoginWatch(tabId, w)
+    const shell = w.beforeOutput?.shell
+    const said =
+      !shell || shell.launched
+        ? why
+        : why === LOGIN_TIMED_OUT || why === INSTALL_STALLED
+          ? NEVER_STARTED
+          : SHELL_ENDED_FIRST
+    const tail = shell ? shell.tail() : plainTerminalTail(w.buf)
     sendLoginProgress(
       {
         phase: 'failed',
         name: w.name,
-        tail: `${why}${tail ? `\n${tail}` : ''}`,
+        tail: `${said}${tail ? `\n${tail}` : ''}`,
         ...(terminalKept && { tabId, cwd: ptyMgr.get(tabId)?.cwd })
       },
       w.again
@@ -359,7 +404,21 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     } catch {}
   }
 
-  function startGuidedLogin(name: string, installFirst: boolean, again: boolean): string {
+  function startGuidedLogin(
+    name: string,
+    installFirst: boolean,
+    again: boolean,
+    cancelsSeen: number
+  ): string {
+    const setupCommand = setupLine()
+    const launchCommand = installFirst
+      ? `${MARK_LAUNCHED}; ${installThen(
+          'claude',
+          CLAUDE_INSTALL_COMMAND,
+          (claude) => `${MARK_OUTPUT_START}; exec ${claude} setup-token`,
+          process.env.KOLOFT_TEST_TOOL_INSTALLER
+        )}`
+      : `${MARK_OUTPUT_START}; claude setup-token; ${MARK_OUTPUT_END}`
     const handle = ptyMgr.create({
       kind: 'shell',
       koloftShim: PLAIN_KOLOFT_SHIM,
@@ -367,18 +426,13 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       // CC§7
       cols: LOGIN_PTY_COLS_WIDER_THAN_TOKEN,
       rows: 50,
-      setupCommand: setupLine(),
-      launchCommand: installFirst
-        ? installThen(
-            'claude',
-            (claude) => `${MARK_OUTPUT_START}; exec ${claude} setup-token`,
-            process.env.KOLOFT_TEST_TOOL_INSTALLER
-          )
-        : 'claude setup-token'
+      setupCommand,
+      launchCommand
     })
     loginWatchers.set(handle.id, {
       name,
       again,
+      cancelsSeen,
       buf: '',
       sawUrl: false,
       done: false,
@@ -392,7 +446,13 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
             INSTALL_STALLED
           )
         : giveUpLoginAfter(handle.id, loginTimeoutMs(), LOGIN_TIMED_OUT),
-      ...(installFirst && { installing: { carry: '' } })
+      installing: installFirst,
+      beforeOutput: {
+        carry: '',
+        shell: new ShellBeforeSignIn(
+          [setupCommand, launchCommand].filter((line): line is string => !!line)
+        )
+      }
     })
     signInsWithoutATab.opened(handle.id, {
       said: (data) => feedLoginWatcher(handle.id, data),
@@ -418,8 +478,10 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
         : 'unknown'
       : validateNewAccount(name, 'oauth')
     if (v !== 'ok') return v
+    const cancelsSeen = cancelsOf(name)
     claudeBackend.forgetAvailability()
     const installFirst = !(await claudeBackend.availability()).available
+    if (cancelledSince(name, cancelsSeen)) return 'ok'
     const installing = installFirst ? installTabOf('claude') : null
     if (installing) return installing
     const stillInstalling = installFirst
@@ -428,42 +490,54 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     if (stillInstalling) {
       stillInstalling.name = name
       stillInstalling.again = reauth === true
+      stillInstalling.cancelsSeen = cancelsSeen
       sendLoginProgress({ phase: 'starting', name }, stillInstalling.again)
       return 'ok'
     }
     for (const id of loginWatchers.keys()) cancelGuidedLogin(id)
-    startGuidedLogin(name, installFirst, reauth === true)
+    startGuidedLogin(name, installFirst, reauth === true, cancelsSeen)
     return 'ok'
   }
 
-  function cancelLogins(): void {
-    for (const id of [...loginWatchers.keys()]) cancelGuidedLogin(id)
+  function cancelLoginOf(name: string): void {
+    cancels.set(name, cancelsOf(name) + 1)
+    for (const [id, w] of [...loginWatchers]) if (w.name === name) cancelGuidedLogin(id)
   }
 
   async function completeLogin(
     tabId: string,
     name: string,
     token: string,
-    again: boolean
+    again: boolean,
+    cancelsSeen: number
   ): Promise<void> {
     const result = await probeAccount('oauth', token, { timeoutMs: ACCOUNT_PROBE_TIMEOUT_MS })
-    if (!result.ok && result.error === 'expired') {
+    const closedAsCancelled = (): boolean => {
+      if (!cancelledSince(name, cancelsSeen)) return false
+      try {
+        ptyMgr.kill(tabId)
+      } catch {}
+      return true
+    }
+    if (closedAsCancelled()) return
+    const failedWithItsTerminalKept = (tail: string): void => {
+      const kept = ptyMgr.get(tabId)
       sendLoginProgress(
-        {
-          phase: 'failed',
-          name,
-          tail:
-            'The captured token was rejected — usually that means the capture was incomplete. ' +
-            'Use “Paste token” instead, or “Show terminal” to see the raw output.',
-          tabId,
-          cwd: ptyMgr.get(tabId)?.cwd
-        },
+        { phase: 'failed', name, tail, ...(kept?.alive && { tabId, cwd: kept.cwd }) },
         again
       )
-      return
     }
-    const stored = await keychainWrite('oauth', name, token)
-    if (!stored) return
+    if (!result.ok && result.error === 'expired')
+      return failedWithItsTerminalKept(
+        'The captured token was rejected — usually that means the capture was incomplete. ' +
+          'Use “Paste token” instead, or “Show terminal” to see the raw output.'
+      )
+    if (!(await keychainWrite('oauth', name, token))) {
+      if (closedAsCancelled()) return
+      return failedWithItsTerminalKept(
+        'Koloft could not save the token to your Keychain. Unlock the Keychain, then sign in again.'
+      )
+    }
     const prev = findAccount(name, 'oauth')
     upsertAccountMeta({
       name,
@@ -503,14 +577,13 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
         ? { ok: true, progress: { kind: 'oauth', name, again, phase: 'starting' } }
         : { ok: false, error: started }
     },
-    cancelSignIn: () => cancelLogins(),
+    cancelSignIn: (_kind, name) => cancelLoginOf(name),
     act: async () => NO_SUCH_ACTION,
     takeWhyAStartFoundNoAccount: (tabId) => {
       const why = shimAccountRefusals.get(tabId)
       shimAccountRefusals.delete(tabId)
       return why
-    },
-    standInForTheVeryHardModel: () => picker.standInForTheVeryHardModel()
+    }
   }
 
   return {

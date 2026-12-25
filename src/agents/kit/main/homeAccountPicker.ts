@@ -1,5 +1,5 @@
-import { homeRoom, usableAccounts, type HomeRoom } from '@shared/accountUsage'
-import type { AccountView, SignInFolderKind } from '@shared/types'
+import { homeRoom, homeWalled, usableAccounts, type HomeRoom } from '@shared/accountUsage'
+import type { AccountView, ModelOnAccounts, QuotaBucket, SignInFolderKind } from '@shared/types'
 import {
   SCORE_PER_LIVE_SESSION,
   liveSessionsPerAccount,
@@ -20,20 +20,71 @@ function bindingWeek(room: HomeRoom, nowSec: number): { use: number; resetsAt: n
   )
 }
 
+export type QuotaThatCounts = (quota: QuotaBucket[]) => QuotaBucket[]
+
+const everyBucket: QuotaThatCounts = (quota) => quota
+
+type AccountsThatCount = (name: string) => boolean
+
+const everyAccount: AccountsThatCount = () => true
+
+export const accountsWithItsModel = (onAccounts: ModelOnAccounts | undefined): AccountsThatCount =>
+  onAccounts ? (name) => Object.hasOwn(onAccounts, name) : everyAccount
+
+export const modelOnTheAccount = (
+  model: string | undefined,
+  onAccounts: ModelOnAccounts | undefined,
+  account: string
+): string | undefined =>
+  onAccounts && Object.hasOwn(onAccounts, account) ? onAccounts[account] : model
+
 export class HomeAccountPicker {
   private turn = 0
 
   constructor(
     private kind: SignInFolderKind,
-    private savedUsageOf: SavedHomeUsageOf = () => undefined
+    private savedUsageOf: SavedHomeUsageOf = () => undefined,
+    private setUpFolder: (name: string) => void = () => {}
   ) {}
 
   pick(
     accounts: AccountView[],
     resumedOn?: string,
-    launched: LaunchedSession[] = []
+    launched: LaunchedSession[] = [],
+    quotaThatCounts: QuotaThatCounts = everyBucket,
+    accountsThatCount: AccountsThatCount = everyAccount
   ): AccountView | undefined {
-    const usable = withSavedHomeUsage(usableAccounts(accounts, [this.kind]), this.savedUsageOf)
+    const signedIn = usableAccounts(accounts, [this.kind])
+    const counted = signedIn.filter((a) => accountsThatCount(a.name))
+    const usable = withSavedHomeUsage(counted.length ? counted : signedIn, this.savedUsageOf).map(
+      (a) => (a.quota ? { ...a, quota: quotaThatCounts(a.quota) } : a)
+    )
+    return this.firstWhoseFolderSetsUp(usable, resumedOn, launched)
+  }
+
+  private firstWhoseFolderSetsUp(
+    usable: AccountView[],
+    ...how: [resumedOn: string | undefined, launched: LaunchedSession[]]
+  ): AccountView | undefined {
+    const picked = this.pickByRoom(usable, ...how)
+    if (!picked) return undefined
+    try {
+      this.setUpFolder(picked.name)
+      return picked
+    } catch (error) {
+      const others = usable.filter((a) => a !== picked)
+      const next = this.firstWhoseFolderSetsUp(others, ...how)
+      if (!next || homeWalled(next, Math.floor(Date.now() / 1000))) throw error
+      console.error(`[koloft] passed over the account ${picked.name}:`, error)
+      return next
+    }
+  }
+
+  private pickByRoom(
+    usable: AccountView[],
+    resumedOn: string | undefined,
+    launched: LaunchedSession[]
+  ): AccountView | undefined {
     if (usable.length === 0) return undefined
     const nowSec = Math.floor(Date.now() / 1000)
     const all = usable.map((a) => ({ a, room: homeRoom(a, nowSec) }))
@@ -68,9 +119,13 @@ export class HomeAccountPicker {
     return soonest(rooms, ({ room }) => room?.backAt || Infinity).a
   }
 
-  peek(accounts: AccountView[]): AccountView | undefined {
+  peek(
+    accounts: AccountView[],
+    quotaThatCounts?: QuotaThatCounts,
+    accountsThatCount?: AccountsThatCount
+  ): AccountView | undefined {
     const turn = this.turn
-    const picked = this.pick(accounts)
+    const picked = this.pick(accounts, undefined, [], quotaThatCounts, accountsThatCount)
     this.turn = turn
     return picked
   }

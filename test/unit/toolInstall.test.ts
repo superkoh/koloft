@@ -1,19 +1,28 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { envOutsideATab } from './helpers/envOutsideATab'
 import { execFileSync } from 'child_process'
 import { describe, it, expect } from 'vitest'
 import { RunningInstalls, installThen, pathWithInstallDir } from '../../src/main/toolInstall'
+import type { KoloftForAgents } from '../../src/main/agentServices'
+import { CLAUDE_INSTALL_COMMAND } from '../../src/agents/claude/main/claudeAccounts'
+import { start as startCodex } from '../../src/agents/codex/main/start'
+import { start as startAgy } from '../../src/agents/agy/main/start'
 
 function runInstallThen(installerScript: string, then: (binary: string) => string): string {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'install-ended-'))
   try {
     const installer = path.join(home, 'installer')
     fs.writeFileSync(installer, installerScript, { mode: 0o755 })
-    return execFileSync('/bin/sh', ['-c', `${installThen('codex', then, installer)}; true`], {
-      env: { ...process.env, HOME: home },
-      encoding: 'utf8'
-    })
+    return execFileSync(
+      '/bin/sh',
+      ['-c', `${installThen('codex', 'exit 1', then, installer)}; true`],
+      {
+        env: { ...envOutsideATab(), HOME: home },
+        encoding: 'utf8'
+      }
+    )
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }
@@ -57,16 +66,28 @@ describe('RunningInstalls', () => {
 
 // CC§10 CODEX§22 AGY§3
 describe('installThen', () => {
-  it('runs each agent’s official installer, then its program from the folder that installer fills', () => {
+  it('runs each agent’s official installer, Codex’s asked for the version the list says at that moment, then its program from the folder that installer fills', () => {
+    let listed = '0.190.0'
+    const koloft = {
+      userData: '/no/such/folder',
+      homeAccounts: {},
+      testedVersions: {
+        of: () => ({ wanted: listed, takenBack: () => false }),
+        afterEachRead: () => {}
+      }
+    } as unknown as KoloftForAgents
+    const codex = startCodex(koloft).main
+    const agy = startAgy(koloft).main
+    listed = '0.193.0'
     const then = (binary: string): string => `exec ${binary} login`
     const mark = `printf '\\033]7600;koloft-install-ended\\007'`
-    expect(installThen('claude', then)).toBe(
+    expect(installThen('claude', CLAUDE_INSTALL_COMMAND, then)).toBe(
       `sh -c 'trap '\\''exit 130'\\'' INT QUIT; curl -fsSL https://claude.ai/install.sh | bash'; ${mark}; [ -x "$HOME/.local/bin/claude" ] && exec "$HOME/.local/bin/claude" login`
     )
-    expect(installThen('codex', then)).toBe(
-      `sh -c 'trap '\\''exit 130'\\'' INT QUIT; curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh'; ${mark}; [ -x "$HOME/.local/bin/codex" ] && exec "$HOME/.local/bin/codex" login`
+    expect(installThen('codex', codex.installCommand(), then)).toBe(
+      `sh -c 'trap '\\''exit 130'\\'' INT QUIT; curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_RELEASE=0.193.0 CODEX_NON_INTERACTIVE=1 sh'; ${mark}; [ -x "$HOME/.local/bin/codex" ] && exec "$HOME/.local/bin/codex" login`
     )
-    expect(installThen('agy', then)).toBe(
+    expect(installThen('agy', agy.installCommand(), then)).toBe(
       `sh -c 'trap '\\''exit 130'\\'' INT QUIT; curl -fsSL https://antigravity.google/cli/install.sh | bash'; ${mark}; [ -x "$HOME/.local/bin/agy" ] && exec "$HOME/.local/bin/agy" login`
     )
   })

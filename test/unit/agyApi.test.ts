@@ -1,10 +1,15 @@
+import fs from 'fs'
 import http from 'http'
+import type { AddressInfo } from 'net'
+import os from 'os'
+import path from 'path'
 import { spawnSync } from 'child_process'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgyApi, agentStateUpdate, type PendingInteraction } from '../../src/agents/agy/main/agyApi'
 
 const TOKEN = 'csrf-123'
 const SERVICE = '/exa.language_server_pb.LanguageServerService/'
+const OUTLASTS_THE_CALL_TIME_LIMIT_MS = 30_000
 
 interface Call {
   method: string
@@ -15,6 +20,7 @@ interface Call {
 let calls: Call[]
 let trajectory: unknown
 let backgroundTasksReply: unknown
+let takesSendsWithoutAnswering: boolean
 let stream: (res: http.ServerResponse) => void
 let httpsPort: http.Server
 let apiPort: http.Server
@@ -45,6 +51,7 @@ beforeAll(async () => {
         res.writeHead(401)
         return res.end('invalid CSRF token')
       }
+      if (method === 'SendUserCascadeMessage' && takesSendsWithoutAnswering) return
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(
         method === 'GetCascadeTrajectory'
@@ -66,10 +73,11 @@ beforeEach(() => {
   calls = []
   trajectory = { trajectoryId: 't1', steps: [] }
   backgroundTasksReply = {}
+  takesSendsWithoutAnswering = false
   stream = (res) => res.end()
 })
 
-const api = (): AgyApi => new AgyApi(process.pid, TOKEN)
+const api = (): AgyApi => new AgyApi({ pid: process.pid }, TOKEN)
 const sent = (method: string): unknown[] =>
   calls.filter((c) => c.method === method).map((c) => c.body)
 const waiting = (requestedInteraction: unknown): unknown => ({
@@ -96,7 +104,7 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
         { plannerResponse: {} }
       ]
     }
-    expect(await api().send('c1', 'hello')).toBe(true)
+    await api().send('c1', 'hello')
     expect(sent('SendUserCascadeMessage')).toEqual([
       {
         cascadeId: 'c1',
@@ -106,9 +114,23 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
     ])
     calls = []
     trajectory = { trajectoryId: 't1', steps: [{ plannerResponse: {} }] }
-    expect(await api().send('c1', 'hello')).toBe(false)
+    await expect(api().send('c1', 'hello')).rejects.toThrow()
     expect(sent('SendUserCascadeMessage')).toEqual([])
   })
+
+  it(
+    'counts a message agy took but did not answer in time as sent: it posts it once and does not fail, so Koloft neither posts it again nor types it (AGY§16)',
+    async () => {
+      trajectory = {
+        trajectoryId: 't1',
+        steps: [{ userInput: { userConfig: { plannerConfig: { planModel: 'M36' } } } }]
+      }
+      takesSendsWithoutAnswering = true
+      await expect(api().send('c1', 'hello')).resolves.toBeUndefined()
+      expect(sent('SendUserCascadeMessage')).toHaveLength(1)
+    },
+    OUTLASTS_THE_CALL_TIME_LIMIT_MS
+  )
 
   it('reads a waiting step as a command, a file or a question, and a conversation with nothing waiting as no ask', async () => {
     trajectory = waiting({ permission: { resource: { action: 'command', target: 'ls -la' } } })
@@ -330,8 +352,47 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
     })
   })
 
-  it('fails when the process serves no API', async () => {
+  it('fails when the process serves no API, saying it listens on no TCP port', async () => {
     const gone = spawnSync('/usr/bin/true').pid
-    await expect(new AgyApi(gone, TOKEN).pending('c1')).rejects.toThrow(/not found/)
+    await expect(new AgyApi({ pid: gone }, TOKEN).pending('c1')).rejects.toThrow(
+      new RegExp(`not found.*${gone}.*no TCP port`)
+    )
+  })
+
+  it("fails naming each port the process listens on with that port's own answer when none takes the call, and never says the CSRF token", async () => {
+    const wrong = 'csrf-wrong-456'
+    const said = await new AgyApi({ pid: process.pid }, wrong).pending('c1').then(
+      () => 'answered',
+      (error: Error) => error.message
+    )
+    const https = (httpsPort.address() as AddressInfo).port
+    const agy = (apiPort.address() as AddressInfo).port
+    expect(said).toMatch(new RegExp(`\\b${https}\\b.*\\b400\\b`))
+    expect(said).toMatch(new RegExp(`\\b${agy}\\b.*\\b401\\b`))
+    expect(said).not.toContain(wrong)
+  })
+
+  it("fails with lsof's own words when lsof cannot list the process's ports, not as a process with no port", async () => {
+    const broken = spawnSync('/usr/bin/true').pid
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-api-lsof-'))
+    fs.writeFileSync(
+      path.join(bin, 'lsof'),
+      `#!/bin/sh\ncase "$*" in *" -p ${broken} "*) echo 'lsof: status error on /dev/kmem' >&2; exit 2 ;; esac\nexec /usr/sbin/lsof "$@"\n`,
+      { mode: 0o755 }
+    )
+    const path0 = process.env.PATH
+    process.env.PATH = `${bin}:${path0}`
+    try {
+      const said = await new AgyApi({ pid: broken }, TOKEN).pending('c1').then(
+        () => 'answered',
+        (error: Error) => error.message
+      )
+      expect(said).toMatch(/not found/)
+      expect(said).toContain('status error on /dev/kmem')
+      expect(said).not.toMatch(/no TCP port/)
+    } finally {
+      process.env.PATH = path0
+      fs.rmSync(bin, { recursive: true, force: true })
+    }
   })
 })

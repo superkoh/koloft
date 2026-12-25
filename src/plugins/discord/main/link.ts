@@ -68,6 +68,7 @@ export const COMPONENT_INTERACTION = 3
 export const FORM_SUBMIT_INTERACTION = 5
 const REPLY_TO_INTERACTION = 4
 const ONLY_THE_SENDER_SEES_IT = 64
+const NO_PUSH = 1 << 12
 const THREAD_FOLDS_AFTER_A_DAY_MINUTES = 1440
 const THREAD_NAME_LIMIT = 100
 
@@ -445,11 +446,30 @@ export class DiscordLink {
     })
   }
 
+  // PLATFORM§39
+  async postWithoutPush(channelId: string, content: string): Promise<unknown> {
+    return this.api().request('POST', `/channels/${channelId}/messages`, {
+      content,
+      allowed_mentions: NO_MENTIONS,
+      flags: NO_PUSH
+    })
+  }
+
   async card(channelId: string, card: Card): Promise<string[]> {
+    const api = this.api()
     const ids: string[] = []
-    for (const message of cardMessages(card)) {
-      const sent = (await this.postMessage(channelId, message)) as { id?: string } | undefined
-      if (sent?.id) ids.push(sent.id)
+    try {
+      for (const message of cardMessages(card)) {
+        const sent = (await this.postMessage(channelId, message)) as { id?: string } | undefined
+        if (sent?.id) ids.push(sent.id)
+      }
+    } catch (error) {
+      const surelyNotPosted = error instanceof DiscordHttpError ? error.status < 500 : !this.rest
+      // PLATFORM§39
+      if (surelyNotPosted)
+        for (const id of ids)
+          void api.request('DELETE', `/channels/${channelId}/messages/${id}`).catch(() => undefined)
+      throw error
     }
     return ids
   }
@@ -482,7 +502,7 @@ export class DiscordLink {
     return THREAD_TYPES.includes(c.type) && c.owner_id === this.botId
   }
 
-  archiveThread(threadId: string): Promise<unknown> {
+  async archiveThread(threadId: string): Promise<unknown> {
     return this.api().request('PATCH', `/channels/${threadId}`, { archived: true })
   }
 
@@ -500,7 +520,7 @@ export class DiscordLink {
   }
 
   // PLATFORM§39
-  addToThread(threadId: string, userId: string): Promise<unknown> {
+  async addToThread(threadId: string, userId: string): Promise<unknown> {
     return this.api().request('PUT', `/channels/${threadId}/thread-members/${userId}`)
   }
 
@@ -539,12 +559,12 @@ export class DiscordLink {
     await Promise.all(sends)
   }
 
-  respond(i: DiscordInteraction, body: unknown): Promise<unknown> {
+  async respond(i: DiscordInteraction, body: unknown): Promise<unknown> {
     return this.api().request('POST', `/interactions/${i.id}/${i.token}/callback`, body)
   }
 
   // PLATFORM§39
-  followUp(i: DiscordInteraction, privateText: string): Promise<unknown> {
+  async followUp(i: DiscordInteraction, privateText: string): Promise<unknown> {
     return this.api().request(
       'POST',
       `/webhooks/${i.applicationId}/${i.token}`,
@@ -571,7 +591,7 @@ export class DiscordLink {
     }
   }
 
-  react(channelId: string, messageId: string, emoji: string, on: boolean): Promise<unknown> {
+  async react(channelId: string, messageId: string, emoji: string, on: boolean): Promise<unknown> {
     return this.api().request(
       on ? 'PUT' : 'DELETE',
       `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}/@me`

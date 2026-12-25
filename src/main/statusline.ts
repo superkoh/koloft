@@ -3,18 +3,32 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { shq } from '@shared/shellQuote'
+import {
+  LEVEL_CHANGED_EVENT,
+  LEVEL_SHOWN_SUFFIX,
+  READ_ITS_TMUX_SESSION_INTO_TM,
+  STATUS_LOG_SUFFIX
+} from './hookFiles'
 import { REMOTE_ENV_LINES } from './remote/install'
 import { REMOTE_COMPILE_CACHE } from './remote/paths'
+import { shippedNode } from './shippedFiles'
 import { bundlePath, compileCacheIn, EXEC_MARKER, type StatuslinePaths } from './statuslineParts'
 
 export {
   bundlePath,
   EXEC_MARKER,
   statusLineSetting,
-  unpackedModulePath,
   type StatusLineSetting,
   type StatuslinePaths
 } from './statuslineParts'
+
+// CC§6 AGY§11 PLATFORM§36
+const PROMPT_CACHE_SEGMENT_COMMAND = String.raw`p=$(sed -n 's/.*"prompt_cache":{\([^}]*\).*/\1/p')
+case $p in ''|*'"caching_observed":false'*) exit 0 ;; *'"warm":false'*) echo 'cache cold'; exit 0 ;; esac
+e=$(expr "$p" : '.*"expires_at":\([0-9][0-9]*\)')
+[ -n "$e" ] || exit 0
+s=$((e - $(date +%s)))
+if [ "$s" -gt 0 ]; then echo "cache $(((s + 59) / 60))m"; else echo 'cache cold'; fi`
 
 // CC§6
 export const DEFAULT_THEME = {
@@ -44,6 +58,11 @@ export const DEFAULT_THEME = {
       { id: 'c2bac7fd-4ed4-4c7b-a07b-42de719cb731', type: 'version' },
       { id: 'caf386ef-9bb2-4a6b-84f1-f02ff9292b43', type: 'model' },
       { id: '5a7c1e02-3b6d-4f8e-9c21-7d0e4b9a6f13', type: 'thinking-effort' },
+      {
+        id: 'ec3f5b06-7289-41e6-a252-0d5b3674a952',
+        type: 'custom-command',
+        commandPath: PROMPT_CACHE_SEGMENT_COMMAND
+      },
       { id: '2d3200c7-33ee-40c8-9910-76db5eb917c9', type: 'session-cost' },
       {
         id: 'c789245c-7aca-443c-9606-047a87f4f5d6',
@@ -88,6 +107,22 @@ function perInstallWrapperName(): string {
   return `run-${perInstallHash()}.sh`
 }
 
+// CC§3 CC§6
+const REPORT_A_CHANGED_LEVEL_FN = `report_a_changed_level() {
+  [ -n "$2" ] || return
+  shown="$1/$2${LEVEL_SHOWN_SUFFIX}"
+  model='"model":\\{"id":"([^" ]+)"'; [[ $input =~ $model ]] || return; model="\${BASH_REMATCH[1]}"
+  level='"effort":\\{"level":"([a-z]+)"'; [[ $input =~ $level ]] || return; level="\${BASH_REMATCH[1]}"
+  before=""; [ -f "$shown" ] && read -r before < "$shown"
+  [ "$before" = "$model $level" ] && return
+  if [ "\${before% *}" = "$model" ]; then
+    session='"session_id":"([^"]+)"'; [[ $input =~ $session ]] || return; session="\${BASH_REMATCH[1]}"
+    ${READ_ITS_TMUX_SESSION_INTO_TM}
+    printf '{"tabId":"%s","event":"${LEVEL_CHANGED_EVENT}","sessionId":"%s","tmux":"%s","level":"%s","at":%s}\\n' "$2" "$session" "$tm" "$level" "$(date +%s)" >> "$1/$2${STATUS_LOG_SUFFIX}"
+  fi
+  printf '%s\\n' "$model $level" > "$shown"
+}`
+
 interface WrapperParts {
   head: string
   node: string
@@ -98,6 +133,10 @@ interface WrapperParts {
 
 function wrapperScript(p: WrapperParts): string {
   return `#!/usr/bin/env bash
+# PLATFORM§36
+IFS= read -r -t 10 input
+${REPORT_A_CHANGED_LEVEL_FN}
+report_a_changed_level "$1" "$2" 2>/dev/null
 ${p.head}
 # PLATFORM§36
 export NODE_COMPILE_CACHE=${p.cacheDir}
@@ -105,7 +144,7 @@ export NODE_COMPILE_CACHE=${p.cacheDir}
 # CC§6 PLATFORM§36
 [ -n "$COLUMNS" ] && export CCSTATUSLINE_WIDTH="$COLUMNS"
 # CC§6 PLATFORM§2 PLATFORM§36
-${p.node} ${p.bundle} --config ${p.config} <&0 &
+printf '%s' "$input" | ${p.node} ${p.bundle} --config ${p.config} &
 pid=$!
 ( sleep 10; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 & wd=$!
 wait "$pid"; rc=$?
@@ -116,8 +155,8 @@ exit $rc
 
 function localWrapperScript(config: string, cacheDir: string): string {
   return wrapperScript({
-    head: `${EXEC_MARKER}${process.execPath}\nexport ELECTRON_RUN_AS_NODE=1`,
-    node: shq(process.execPath),
+    head: `${EXEC_MARKER}${process.execPath}`,
+    node: shq(shippedNode()),
     bundle: shq(bundlePath()),
     config: shq(config),
     cacheDir: shq(cacheDir)

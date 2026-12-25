@@ -7,6 +7,7 @@ import {
   type AccountKind,
   type AccountView,
   type CronEffort,
+  type ModelOnAccounts,
   type QuotaBucket,
   type SignInCommand
 } from '@shared/types'
@@ -19,7 +20,13 @@ import {
   launchLine,
   windowLabel
 } from '@shared/accountUsage'
-import { HomeAccountPicker } from '../../kit/main/homeAccountPicker'
+import {
+  HomeAccountPicker,
+  accountsWithItsModel,
+  type QuotaThatCounts
+} from '../../kit/main/homeAccountPicker'
+import { setUpAccountFolder } from '../../kit/main/accountFolder'
+import { agent } from '../agent'
 import {
   addHomeKey,
   answerOfTerminalPick,
@@ -32,6 +39,7 @@ import { record } from '@core/unknownValue'
 import { oneShotsEnded, untilKoloftQuits } from '../../../main/oneShotsAtQuit'
 import { readJson, writeWholeBeforeVisible } from '../../../main/jsonDrops'
 import { AGY_APP_DIR } from './agyStore'
+import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
 import { runsPlaywrightMcp } from '../../../main/browserControlEnv'
 
 const AGY_HOMES = 'agy-homes'
@@ -94,6 +102,10 @@ function linkTo(own: string, owners: string): void {
 
 // AGY§4
 export function prepareAgyHome(home: string, ownersGemini: string): void {
+  setUpAccountFolder(agent.name, home, () => linkAgyHome(home, ownersGemini))
+}
+
+function linkAgyHome(home: string, ownersGemini: string): void {
   for (const dir of [AGY_APP_DIR, 'config'])
     fs.mkdirSync(path.join(home, dir), { recursive: true, mode: 0o700 })
   for (const folder of SHARED_FOLDERS) {
@@ -153,6 +165,8 @@ const KOLOFT_KEYS = ['title', 'statusLine', 'modelProvider'] as const
 
 // AGY§26
 const AGY_KOLOFT_ALLOW_RULE = 'command(koloft)'
+// AGY§26
+const RULES_NOT_THE_USERS = 'koloftPermissionsNotTheUsers'
 
 const strings = (list: unknown): string[] =>
   Array.isArray(list) ? list.filter((s): s is string => typeof s === 'string') : []
@@ -171,6 +185,76 @@ export function ownersPlaywrightMcp(ownersGemini: string): string[] {
     const entry = record(servers[name])
     return entry.disabled !== true && runsPlaywrightMcp(entry.command, entry.args)
   })
+}
+
+// AGY§31
+export const OWNERS_SKILLS = 'config/skills'
+export const SKILLS_LIST = 'config/skills.json'
+export const SKILL_FILE = 'SKILL.md'
+
+export interface OwnersSkills {
+  folder: string
+  elsewhere: string[]
+}
+
+export interface RealSkill {
+  folder: string
+  file: string
+}
+
+const inside = (parent: string, p: string): boolean => p.startsWith(`${parent}/`)
+
+// AGY§26 AGY§31
+export function ownersSkillsFrom(folder: string, skills: RealSkill[]): OwnersSkills {
+  const elsewhere = skills.flatMap((skill) =>
+    !inside(folder, skill.folder)
+      ? [skill.folder]
+      : skill.file && !inside(skill.folder, skill.file) && !inside(folder, skill.file)
+        ? [skill.file]
+        : []
+  )
+  return { folder, elsewhere: [...new Set(elsewhere)] }
+}
+
+// AGY§26 AGY§31
+export function ownersSkillsHere(ownersGemini: string): OwnersSkills | undefined {
+  try {
+    const folder = fs.realpathSync(path.join(ownersGemini, OWNERS_SKILLS))
+    const skills = fs
+      .readdirSync(folder)
+      .filter((name) => !name.startsWith('.'))
+      .flatMap((name) => {
+        try {
+          return [
+            {
+              folder: fs.realpathSync(path.join(folder, name)),
+              file: fs.realpathSync(path.join(folder, name, SKILL_FILE))
+            }
+          ]
+        } catch {
+          return []
+        }
+      })
+    return ownersSkillsFrom(folder, skills)
+  } catch {
+    return undefined
+  }
+}
+
+// AGY§26 AGY§31
+export const readableOwnersSkills = (owners: OwnersSkills | undefined): string[] =>
+  owners ? [owners.folder, ...owners.elsewhere] : []
+
+// AGY§31
+export const skillsListNaming = (folder: string): Record<string, unknown> => ({
+  entries: [{ path: folder }]
+})
+
+// AGY§31
+export function writeSkillsList(home: string, owners: OwnersSkills | undefined): void {
+  const file = path.join(home, SKILLS_LIST)
+  if (owners) writeAgyJson(file, skillsListNaming(owners.folder))
+  else fs.rmSync(file, { force: true })
 }
 
 // AGY§27
@@ -204,27 +288,62 @@ export function mergedAgySettings(
     merged.statusLine = { type: 'command', command: k.statusLine, stack_with_default: true }
   else if (owners.statusLine) merged.statusLine = owners.statusLine
   if (k.apiKey) merged.modelProvider = 'gemini'
+  const ownLists = record(own.permissions)
+  const ownersLists = record(owners.permissions)
   const permissions = { ...record(merged.permissions) }
-  const ownerSetsPermissions = 'permissions' in owners
-  const koloftWholeServer = k.playwrightServers.map(allowEveryToolOf)
-  const allow = strings(permissions.allow).filter(
-    (r) => ownerSetsPermissions || (r !== AGY_KOLOFT_ALLOW_RULE && !koloftWholeServer.includes(r))
+  const listNames = [
+    ...new Set(['allow', ...Object.keys(ownLists), ...Object.keys(ownersLists)])
+  ].filter(
+    (name) => name === 'allow' || Array.isArray(ownLists[name]) || Array.isArray(ownersLists[name])
   )
-  const usersRules = Object.entries(permissions)
-    .filter(([list]) => ownerSetsPermissions || list !== 'allow')
-    .flatMap(([, rules]) => strings(rules))
+  const notTheUsers = record(own[RULES_NOT_THE_USERS])
+  const everyRuleOfOurs = [
+    AGY_KOLOFT_ALLOW_RULE,
+    ...k.playwrightServers.map(allowEveryToolOf),
+    ...k.foldersToReadWithoutAsking.map(readAnythingIn)
+  ]
+  const notTheUsersBefore = (name: string): string[] =>
+    RULES_NOT_THE_USERS in own
+      ? strings(notTheUsers[name])
+      : 'permissions' in owners
+        ? strings(ownLists[name])
+        : name === 'allow'
+          ? everyRuleOfOurs
+          : []
+  const usersOwn: Record<string, unknown[]> = Object.fromEntries(
+    listNames.map((name) => [
+      name,
+      strings(ownLists[name]).filter((r) => !notTheUsersBefore(name).includes(r))
+    ])
+  )
+  const rulesNamingAServer = [
+    ...Object.values(ownersLists).flatMap(strings),
+    ...listNames.filter((name) => name !== 'allow').flatMap((name) => strings(usersOwn[name]))
+  ]
   const ours = [
     ...(k.allowKoloft ? [AGY_KOLOFT_ALLOW_RULE] : []),
     ...(k.workbenchBrowser ? k.playwrightServers : [])
-      .filter((s) => !usersRules.some((r) => namesServer(r, s)))
+      .filter((s) => !rulesNamingAServer.some((r) => namesServer(r, s)))
       .map(allowEveryToolOf),
     ...k.foldersToReadWithoutAsking.map(readAnythingIn)
   ]
-  for (const rule of ours) if (!allow.includes(rule)) allow.push(rule)
-  if (allow.length) permissions.allow = allow
-  else delete permissions.allow
+  const notTheUsersNow: Record<string, unknown[]> = {}
+  for (const name of listNames) {
+    const list = [
+      ...new Set([
+        ...(Array.isArray(ownersLists[name]) ? ownersLists[name] : []),
+        ...usersOwn[name],
+        ...(name === 'allow' ? ours : [])
+      ])
+    ]
+    if (list.length) permissions[name] = list
+    else delete permissions[name]
+    const koloftsPart = list.filter((r) => !usersOwn[name].includes(r))
+    if (koloftsPart.length) notTheUsersNow[name] = koloftsPart
+  }
   if (Object.keys(permissions).length) merged.permissions = permissions
   else delete merged.permissions
+  merged[RULES_NOT_THE_USERS] = notTheUsersNow
   return merged
 }
 
@@ -295,18 +414,27 @@ export function agyQuotaFrom(stdout: string): QuotaBucket[] | undefined {
     const buckets = Array.isArray(group.buckets) ? group.buckets : []
     return buckets.flatMap((b) => {
       const bucket = record(b)
-      const left = bucket.remaining_fraction
-      if (typeof left !== 'number') return []
+      const left =
+        typeof bucket.remaining_fraction === 'number'
+          ? bucket.remaining_fraction
+          : bucket.remaining_amount === 0
+            ? 0
+            : undefined
+      if (left === undefined) return []
       const reset =
         typeof bucket.reset_time === 'string'
           ? Math.floor(Date.parse(bucket.reset_time) / 1000)
           : NaN
-      const minutes = typeof bucket.window === 'string' ? WINDOW_MINUTES[bucket.window] : undefined
+      const minutes =
+        typeof bucket.window === 'string' && Object.hasOwn(WINDOW_MINUTES, bucket.window)
+          ? WINDOW_MINUTES[bucket.window]
+          : undefined
       const label = [group.name, minutes ? windowLabel(minutes) : bucket.name]
         .filter((n) => typeof n === 'string' && n)
         .join(' · ')
       return [
         {
+          ...(typeof bucket.id === 'string' && bucket.id ? { id: bucket.id } : {}),
           label: label || 'Quota',
           used: Math.max(0, Math.min(1, 1 - left)),
           ...(Number.isFinite(reset) ? { resetsAt: reset } : {}),
@@ -315,6 +443,24 @@ export function agyQuotaFrom(stdout: string): QuotaBucket[] | undefined {
       ]
     })
   })
+}
+
+// AGY§23
+const GEMINI_BUCKET_IDS_START = 'gemini-'
+// AGY§23
+const OTHER_MAKERS_BUCKET_IDS_START = '3p-'
+
+// AGY§21 AGY§23
+function drawsOnOtherMakersQuota(model: string | undefined): boolean {
+  return !!model && model.includes('-') && !model.toLowerCase().startsWith('gemini')
+}
+
+// AGY§21 AGY§23
+export function quotaAModelDrawsOn(model: string | undefined): QuotaThatCounts {
+  const otherGroup = drawsOnOtherMakersQuota(model)
+    ? GEMINI_BUCKET_IDS_START
+    : OTHER_MAKERS_BUCKET_IDS_START
+  return (quota) => quota.filter((b) => !b.id?.startsWith(otherGroup))
 }
 
 // AGY§6
@@ -365,6 +511,27 @@ export function mergedAgyHooks(
   return { ...rest, [KOLOFT_HOOK_ENTRY]: koloft }
 }
 
+// AGY§42
+export const AGENT_WITH_NO_TOOLS = 'koloft-no-tools'
+
+// AGY§42
+const AGENT_WITH_NO_TOOLS_FILE = `---
+name: ${AGENT_WITH_NO_TOOLS}
+description: Answers from the message alone
+excludeDefaultComponents: true
+tools: []
+---
+# Answer
+Answer from the message alone.
+`
+
+// AGY§42
+function writeTheAgentWithNoTools(dir: string): void {
+  const folder = path.join(dir, 'config', 'agents', AGENT_WITH_NO_TOOLS)
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
+  fs.writeFileSync(path.join(folder, 'agent.md'), AGENT_WITH_NO_TOOLS_FILE)
+}
+
 // AGY§6 AGY§8 AGY§20
 export function oneShotAgyHome(
   home: string,
@@ -383,6 +550,7 @@ export function oneShotAgyHome(
       fs.writeFileSync(copy, before, { mode: 0o600 })
     }
     if (apiKey) writeAgyJson(settingsFile(dir), { modelProvider: 'gemini' })
+    writeTheAgentWithNoTools(dir)
   } catch (err) {
     endAgyOneShots(dir)
     throw err
@@ -450,16 +618,13 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     usageViews,
     viewKey
   } = deps
-  const agyPicker = new HomeAccountPicker('agy-home', savedHomeUsageOf)
+  const agyPicker = new HomeAccountPicker('agy-home', savedHomeUsageOf, agyHomeFor)
   const agyProbedAt = new Map<string, number>()
-  const preparedAgyHomes = new Set<string>()
 
   // AGY§4
   function agyHomeFor(name: string): string {
     const home = agyHomeOf(app.getPath('userData'), name)
-    if (preparedAgyHomes.has(home)) return home
     prepareAgyHome(home, ownersGemini())
-    preparedAgyHomes.add(home)
     return home
   }
 
@@ -468,16 +633,25 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
   }
 
   // ADR-0030
-  function pickAgyHome(resumeSessionId?: string, onlyAsking?: boolean): AgyHomePick | undefined {
+  function pickAgyHome(
+    resumeSessionId?: string,
+    onlyAsking?: boolean,
+    model?: string,
+    onAccounts?: ModelOnAccounts
+  ): AgyHomePick | undefined {
     const agySessions = deps.agySessions()
     const sessionAccounts = deps.sessionAccounts()
     const views = accountViews()
+    const counts = quotaAModelDrawsOn(model)
+    const withIt = accountsWithItsModel(onAccounts)
     const picked = onlyAsking
-      ? agyPicker.peek(views)
+      ? agyPicker.peek(views, counts, withIt)
       : agyPicker.pick(
           views,
-          sessionAccounts?.of('agy', resumeSessionId),
-          agySessions?.launchedSessions()
+          sessionAccounts?.of('agy', resumeSessionId)?.name,
+          agySessions?.launchedSessions(),
+          counts,
+          withIt
         )
     const stale = (a: AccountView): boolean =>
       Date.now() - (agyProbedAt.get(a.name) ?? 0) >
@@ -489,7 +663,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
         account: picked.name,
         home: agyHomeFor(picked.name),
         banner: launchLine(picked, Date.now()),
-        notice: allLimitedNotice(picked, 'agy')
+        notice: allLimitedNotice(picked, 'agy', views)
       }
     )
   }
@@ -499,20 +673,28 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     const acct = findAccount(name, 'agy-home')
     if (!acct) return
     agyProbedAt.set(name, Date.now())
-    const home = agyHomeFor(name)
-    const apiKey = await agyApiKeyOf(name)
-    const signedIn = agySignedIn(home, !!apiKey)
-    foldHomeSignIn(name, 'agy-home', signedIn)
     const key = viewKey(name, 'agy-home')
-    if (apiKey) usageViews.set(key, { apiKey: true })
-    else if (signedIn) {
-      const quota = await agyUsage(home)
-      if (!quota) agyProbedAt.set(name, Date.now())
-      usageViews.set(
-        key,
-        quota ? { quota, quotaAt: Date.now() } : { ...usageViews.get(key), probeError: 'network' }
-      )
-    } else usageViews.set(key, { ...usageViews.get(key), probeError: undefined })
+    try {
+      const home = agyHomeFor(name)
+      const apiKey = await agyApiKeyOf(name)
+      const signedIn = agySignedIn(home, !!apiKey)
+      foldHomeSignIn(name, 'agy-home', signedIn)
+      if (apiKey) usageViews.set(key, { apiKey: true })
+      else if (signedIn) {
+        const quota = await agyUsage(home)
+        if (!Array.isArray(quota)) agyProbedAt.set(name, Date.now())
+        usageViews.set(
+          key,
+          Array.isArray(quota)
+            ? { quota, quotaAt: Date.now() }
+            : { ...usageViews.get(key), probeError: quota }
+        )
+      } else usageViews.set(key, {})
+    } catch (err) {
+      console.error(`[koloft] could not probe the Antigravity account ${name}:`, err)
+      agyProbedAt.set(name, Date.now())
+      usageViews.set(key, { ...usageViews.get(key), probeError: 'unknown' })
+    }
     pushHomeAccount(name, 'agy-home')
   }
 
@@ -521,11 +703,17 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     return ((await agySessions?.availability())?.available && agySessions?.cliBinary) || undefined
   }
 
-  async function agyUsage(home: string): Promise<QuotaBucket[] | undefined> {
+  async function agyUsage(home: string): Promise<QuotaBucket[] | 'program-missing' | 'network'> {
     const agySessions = deps.agySessions()
-    const binary = await agyBinary()
-    if (!binary) return undefined
-    return readAgyQuota(binary, { ...agySessions?.defaultEnv, ...agyAccountEnv() }, home)
+    const availability = await agySessions?.availability()
+    if (availability?.available === false && availability.reason === AGY_NOT_INSTALLED)
+      return 'program-missing'
+    const binary = availability?.available && agySessions?.cliBinary
+    if (!binary) return 'network'
+    return (
+      (await readAgyQuota(binary, { ...agySessions?.defaultEnv, ...agyAccountEnv() }, home)) ??
+      'network'
+    )
   }
 
   let agyProbeRound: Promise<void> | null = null
@@ -581,10 +769,15 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
       cancelSignIn: () => {},
       act: async () => NO_SUCH_ACTION,
       pickForThisStart: () =>
-        answerOfTerminalPick('agy', () => {
-          const picked = terminalPickOf(pickAgyHome())
-          return picked && (agyApiKeyRoute(picked.home) ? { ...picked, kind: 'apikey' } : picked)
-        }),
+        answerOfTerminalPick(
+          'agy',
+          () => {
+            const picked = terminalPickOf(pickAgyHome())
+            return picked && (agyApiKeyRoute(picked.home) ? { ...picked, kind: 'apikey' } : picked)
+          },
+          (picked) =>
+            picked.kind === 'apikey' ? agyApiKeyOf(picked.account) : Promise.resolve(undefined)
+        ),
       takeWhyAStartFoundNoAccount: () => undefined,
       probeAll: probeAgyAccounts,
       addSecret: (_kind, name, secret) =>
@@ -596,8 +789,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
           deps
         ),
       forget: () => {},
-      folderSaysItRunsOnAKey: (_kind, name) => agyKeyOnDisk(app.getPath('userData'), name),
-      standInForTheVeryHardModel: () => null
+      folderSaysItRunsOnAKey: (_kind, name) => agyKeyOnDisk(app.getPath('userData'), name)
     } satisfies AgentAccounts
   }
 }

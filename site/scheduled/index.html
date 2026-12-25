@@ -99,8 +99,9 @@
           <li>
             a name, and what to run: any message, or a skill. Type <code>/</code> (for Codex,
             <code>$</code>) and the form lists the skills that agent can run in this folder, written
-            the way that agent names them. For Antigravity it lists only the skills kept in the
-            folder itself, but a message that starts with any skill's <code>/name</code> runs that
+            the way that agent names them. For Antigravity it lists the skills kept in the folder
+            itself and in <code>~/.gemini/config/skills</code> (on the other machine, for a remote
+            folder); a message that starts with any other skill's <code>/name</code> still runs that
             skill. A run's row in the sidebar shows the job's name.
           </li>
           <li>
@@ -108,13 +109,13 @@
             a day and time, or a set wait after each run (see <a href="#once-after">below</a>)
           </li>
           <li>
-            the model, and how hard it thinks. Pick a model from a short list, or type another under
-            <code>Other…</code>. Antigravity shows only the thinking levels its model takes. Some
-            Antigravity accounts do not have Gemini 4 Carbon or Gemini 4 Neon. A job set to one of
-            them runs on another model, maybe at a lower thinking level, when your account does not
-            have it, or when Koloft cannot read which models the account has. The note that says the
-            run started tells you so. A model left on <code>Default</code>, or thinking left on
-            <code>Same as usual</code>, is what a new session in this folder would use (see
+            the model, and how hard it thinks. Pick a model from the same list as in a folder's
+            <a href="../sessions/#model-list">Session defaults…</a>, and a thinking level that model
+            takes. Koloft never runs a job on another model than the one it is set to: when none of
+            your accounts of its agent that are on and signed in has that model, or runs it at that
+            thinking level, the run does not start, and History says why. A model left on
+            <code>Default</code>, or thinking left on <code>Same as usual</code>, is what a new
+            session in this folder would use (see
             <a href="../sessions/#session-defaults">Session defaults…</a>).
           </li>
           <li>the permission it gets</li>
@@ -133,6 +134,19 @@
           starts with <code>/</code> (or, for Codex, with <code>$</code> too) gets no such line, so
           its command or skill still runs. This is the same for all three agents, on your Mac and in
           a <a href="../remote/">remote folder</a>.
+        </p>
+        <p>
+          When the job says When done ▸ Close it and runs in Claude Code or Antigravity, the message
+          also ends with one line after yours:
+          <code
+            >If anything in this run needs the owner's decision, ask the owner with &lt;its question
+            tool&gt;, unless the task says not to ask.</code
+          >
+          So a run that finds something only you can decide asks you, and its tab stays open for
+          your answer; a run with nothing to ask, or whose task says not to ask, closes as before.
+          While a run waits for your answer, the job's next times are skipped, as for any run still
+          open. A message that starts with
+          <code>/</code> does not get it, and nor does a Codex run.
         </p>
 
         <div class="typed-table">
@@ -168,7 +182,7 @@
           </table>
         </div>
 
-        <figure class="shot" style="--ar: 1280 / 664; --ar-phone: 774 / 402">
+        <figure class="shot" style="--ar: 1280 / 792; --ar-phone: 774 / 402">
           <div class="frame">
             <picture>
               <source
@@ -180,9 +194,9 @@
               <img
                 src="../img/g-scheduled-jobs.webp"
                 width="1280"
-                height="702"
+                height="792"
                 loading="lazy"
-                alt="Koloft's Scheduled jobs window for one folder: two jobs, a nightly test report and a morning dependency check, each with an on switch, its first message, when it runs next, and a Run now button"
+                alt="Koloft's Scheduled jobs window for one folder, on its Jobs page beside a History page: two jobs, a nightly test report and a morning dependency check, each with an on switch, its first message, when it runs next, and a Run now button"
               />
             </picture>
           </div>
@@ -208,23 +222,27 @@
                 <td>Once</td>
                 <td>
                   Pick a day and a time. At that time one run starts and the job turns itself off.
-                  It stays in the list; give it a new time and it is on again. If that time is
-                  missed or skipped (see History below), no run happens, and the job still turns
-                  itself off.
+                  Once that run's session has started, the job leaves the list. Its run stays in
+                  <a href="#history">History</a>. There you can run the job again, edit the job or
+                  delete the job. Give the job a new time and it is back in the list. If the time
+                  you picked is missed or skipped, or the run could not start, the job turns itself
+                  off too, but stays in the list.
                 </td>
               </tr>
               <tr>
                 <td>After each run…</td>
                 <td>
                   Pick a wait, in minutes or hours. The wait starts when the last run is over (it
-                  closed itself, you closed it, it could not start, or its agent quit with an
-                  error), or, with When done set to Close it, when its turn is done and only a
-                  session it started keeps it open; then the next run starts. While a run is open
-                  for any other reason, nothing new starts, Run now included. A run that has let the
-                  next one go never holds the job up again, even if it starts working again later.
-                  Saving the job or turning it on starts the wait again. It is never missed: if the
-                  wait ran out while Koloft was closed or asleep, the run starts as soon as Koloft
-                  is back.
+                  closed itself, you closed it, its tab went to sleep, it could not start, or its
+                  agent quit with an error); then the next run starts. With When done set to Close
+                  it, the wait also starts once the turn is done and all that keeps the run open is
+                  a session it started, or background work that only waits (see
+                  <a href="#when-done">below</a>). While a run is open for any other reason, nothing
+                  new starts, Run now included. A run that has let the next one go never holds the
+                  job up again, even if it starts working again later; the one limit is that at most
+                  three runs left open by work that only waits can be open at once. Saving the job
+                  or turning it on starts the wait again. It is never missed: if the wait ran out
+                  while Koloft was closed or asleep, the run starts as soon as Koloft is back.
                 </td>
               </tr>
             </tbody>
@@ -268,7 +286,7 @@
   session in it      folder itself
 </pre>
 
-        <h2>When it is done</h2>
+        <h2 id="when-done">When it is done</h2>
         <p>The job's When done row has two choices:</p>
         <div class="typed-table">
           <table>
@@ -300,21 +318,21 @@
           A job set to Close it says "closes when done" in the list. When its run closes, a small
           message pops up: "⏰ <i>name</i> finished and closed".
         </p>
-        <figure class="shot" style="--ar: 1280 / 730; --pos: 50% 100%; --ar-phone: 774 / 670">
+        <figure class="shot" style="--ar: 1280 / 470; --ar-phone: 848 / 416">
           <div class="frame">
             <picture>
               <source
                 media="(max-width: 760px)"
                 srcset="../img/u-cron-close-phone2.webp"
-                width="774"
-                height="670"
+                width="848"
+                height="416"
               />
               <img
                 src="../img/u-cron-close.webp"
                 width="1280"
-                height="870"
+                height="470"
                 loading="lazy"
-                alt="The Scheduled jobs window after a run: the nightly test report job reads last run today 13:10, done — closed itself, and History · all jobs below has one line, Nightly test report, Done — closed itself"
+                alt="The Scheduled jobs window on its History page, with the pickers All workspaces and All jobs and one run: today 14:09, Nightly test report, Done — closed itself, and under it in small print the folder tidewatch and the name of the run's worktree"
               />
             </picture>
           </div>
@@ -323,7 +341,13 @@
         <p>A run stays open, and says why, when:</p>
         <ul class="dash">
           <li>it stops to ask you something, such as asking for your OK</li>
-          <li>it still has work running in the background</li>
+          <li>
+            it still has work running in the background. When all that is left only waits, such as a
+            quiet server, a monitor, a timer, a helper with nothing to do, or a command its session
+            was already asked to check (see <a href="../sessions/#background">sessions</a>), the run
+            does not hold up the job: its next run still starts, as long as fewer than three such
+            runs of the job are open. But a program it left running still holds up the job.
+          </li>
           <li>
             a session it started (or one that session started) is still in the sidebar, even one
             that only waits on you. When this is the only reason, the run does not hold up the job:
@@ -331,15 +355,27 @@
           </li>
           <li>closing it would lose a change that is not committed, or a commit</li>
           <li>a file in its Workbench is not saved</li>
+          <li>
+            its turn stopped on an error (see <code>Turn failed</code> below). It stays open until
+            you close it, its agent quits, or a later turn in it goes well and it closes as usual
+          </li>
         </ul>
+        <h3 id="history">History</h3>
         <p>
-          History, at the bottom of the window, lists every job's runs, newest first (<code
-            >History · all jobs</code
-          >). Each line shows when it ran, then the job's name, then what happened. Click a job's
-          name on its card: the card is highlighted and History shows that job alone (<code
-            >History · &lt;job&gt;</code
-          >). Click it again to see all jobs. A line there reads one of:
+          The window has two pages: <code>Jobs</code> and <code>History</code>. History shows the
+          runs of every folder: the runs still open first, then the rest, newest first. Two pickers,
+          <code>All workspaces</code> and <code>All jobs</code>, narrow it to one folder or one job.
+          Click a job on the Jobs page, and History opens on that job alone. Each run shows when it
+          ran, the job's name and what happened, with its folder in small print below.
         </p>
+        <p>
+          Click a run that had a session, and that session opens: its tab when it is still open, or
+          the same conversation again when it has closed. When the run closed itself and its copy of
+          the folder is gone, Koloft makes the copy again. This works for all three agents, on your
+          Mac and in a <a href="../remote/">remote folder</a>. Delete a job, or remove its folder
+          from Koloft, and its history goes too.
+        </p>
+        <p>The line for each run says one of these:</p>
         <div class="typed-table">
           <table>
             <thead>
@@ -365,6 +401,17 @@
                 </td>
               </tr>
               <tr>
+                <td>Done — still waiting on <i>what</i></td>
+                <td>
+                  The run's turn is over, and all that is left is background work that only waits,
+                  such as <code>monitor · tail -f bot.log</code> (with more than one, the line adds
+                  <code>and N more</code>). A message pops up once: "⏰ <i>name</i> finished but was
+                  not closed: still waiting on …". The next run still starts on time (see the limit
+                  of three below). Once that work stops or ends and nothing else keeps the run open,
+                  the run cleans up within about a minute.
+                </td>
+              </tr>
+              <tr>
                 <td>Done — 1 session it started is still open</td>
                 <td>
                   The run's turn is over, but a session it started is still in the sidebar, so the
@@ -387,11 +434,30 @@
                 </td>
               </tr>
               <tr>
+                <td>Turn failed: <i>why</i></td>
+                <td>
+                  The run's turn stopped on an error, such as a rate limit, and the run is still
+                  open. The line ends with the error, and its dot is red. A Close it run is not
+                  closed, and a message pops up: "⏰ <i>name</i> stopped on an error and was not
+                  closed: …".
+                </td>
+              </tr>
+              <tr>
                 <td>Closed by you</td>
                 <td>
-                  You closed the run yourself. The line then ends with
+                  You closed the run yourself. The small print below it then ends with
                   <code>· folder removed</code>, or <code>· folder kept: …</code> and what is left
                   in it.
+                </td>
+              </tr>
+              <tr>
+                <td>Done — went to sleep</td>
+                <td>
+                  A Leave it open run finished, nobody looked at its tab for about half an hour, and
+                  the tab went to sleep like any idle tab. Its row stays in the sidebar and a click
+                  wakes it. The next run starts on time. A run that slept before its task was done,
+                  such as one that stopped to ask you something, reads just
+                  <code>Went to sleep</code>.
                 </td>
               </tr>
               <tr>
@@ -400,8 +466,8 @@
                   The agent quit with an error after the run started, and nobody closed it. A run on
                   a remote machine says the agent's own exit code there (255 shows as 254); one
                   killed there reads 128 plus the signal's number, such as
-                  <code>exited (code 137)</code>. The folder line follows, as for Closed by you,
-                  once you close the run's tab.
+                  <code>exited (code 137)</code>. Once you close the run's tab, the small print
+                  below says what happened to its folder, as for Closed by you.
                 </td>
               </tr>
               <tr>
@@ -429,7 +495,15 @@
                 <td>Skipped — the last run was still open</td>
                 <td>
                   The time came, but the last run was still open. A run kept open only by a session
-                  it started does not count.
+                  it started, or by background work that only waits, does not count.
+                </td>
+              </tr>
+              <tr>
+                <td>Skipped — 3 runs are still waiting on work they left</td>
+                <td>
+                  The time came, but three runs of this job are still open, each kept open by
+                  nothing but background work that only waits. Once one of the three ends, or you
+                  close it, the next run starts as usual.
                 </td>
               </tr>
               <tr>
@@ -441,7 +515,44 @@
         </div>
         <p>
           When a run is missed or skipped more than once in a row, the line says how many times,
-          such as "Missed 3 times — Koloft was closed or asleep".
+          such as "Missed 3 times — Koloft was closed or asleep". Of several skips in a row, only
+          the first pops up a message; a skipped <code>Run now</code> always does.
+        </p>
+        <p>
+          A run that could not start for the same reason as the line just before it joins that line
+          too, such as "Could not start 3 times — Codex is turned off in Settings ▸ Sessions", and
+          only the first of them pops up a message. This is for runs Koloft turns down before it
+          starts anything, for example because the agent is off, there is no account it can use, the
+          folder is gone, or the model cannot run. It stops once a run of the job starts, or once
+          you dismiss its Inbox card or change the job; then the next one gets a new line. A run you
+          start with
+          <code>Run now</code>, or one whose agent was started but quit before it began, always gets
+          a line of its own.
+        </p>
+        <p id="inbox">
+          A run that could not start, or was missed, also puts a card in your
+          <a href="../sessions/#inbox">Inbox</a>. <code>Scheduled task “…” could not start</code> is
+          marked High and says why. <code>Missed scheduled task “…”</code> has a
+          <code>Run in a new session</code> button, which starts a new session with the job's task.
+          More of the same kind for this job are added to the card that is already there. Once a run
+          of the job starts, or you turn the job off, delete it or remove its folder, the card moves
+          to <code>Done</code>. A run you start with <code>Run now</code> puts up no card. This
+          works for every agent, on your Mac and in a <a href="../remote/">remote folder</a>.
+        </p>
+        <p>
+          Sometimes a Close it run's turn is over, but it cannot close: for example, closing it
+          would lose a change or a commit, or a session it started has stopped but is still open.
+          Then, about five seconds later, Koloft sends the run a message. The message says what
+          keeps the run open, and tells the run to ask you what to do, unless the task says not to
+          ask. This works for all three agents, on your Mac and in a
+          <a href="../remote/">remote folder</a>.
+        </p>
+        <p>
+          Koloft may also fail to check whether the run can close at all. After three checks in a
+          row fail, it says so once: a message pops up, and the run's line reads "Done — not closed:
+          could not check whether it can close — …" with the error. The run is told too, with the
+          same kind of message as above. While the run sits still, Koloft checks again each minute.
+          Once its turn is over, a check works and nothing else holds it, the run closes.
         </p>
         <p>
           If you quit Koloft while a run that had started working is open and awake (not asleep),
@@ -458,15 +569,17 @@
             start again what was cut off, and finish it.</code
           >
           It goes on, then closes or stays open as its job says. If the message cannot reach it, the
-          run counts as finished. A Claude or Antigravity run in a
-          <a href="../remote/">remote folder</a> is not told: it kept working on the machine while
-          Koloft was closed, comes back still working, and ends its turn on its own.
+          run counts as finished. A run that kept working while Koloft was closed,
+          <a href="../sessions/#quit-koloft">on your Mac</a> or on the machine of a
+          <a href="../remote/">remote folder</a>, is not told: it goes on and ends its turn on its
+          own. If the agent of a run in a remote folder died there meanwhile, that run is told.
         </p>
         <p>
           Close it works the same for a Claude or Codex job, on this Mac and in a
           <a href="../remote/">remote folder</a>. On a remote machine, Koloft cannot see programs
           the run left going in the background. The run's copy there goes once its session has left
-          the machine; otherwise the line says <code>folder kept: machine unreachable</code> or
+          the machine; otherwise the small print below the run's line says
+          <code>folder kept: machine unreachable</code> or
           <code>still running on the machine</code>.
         </p>
 
@@ -475,14 +588,13 @@
           <li>
             <s class="struck">type into your session</s>
             <span class="why"
-              >(it hands the first message to the agent once, as the session starts, and nothing
-              after that)</span
+              >(each run starts a session of its own, and the job's task goes there)</span
             >
           </li>
           <li>
             <s class="struck">run a missed time later</s>
             <span class="why"
-              >(Jobs run only while Koloft is open. A time that came while Koloft was closed is
+              >(Jobs start only while Koloft is open. A time that came while Koloft was closed is
               missed, even by a minute. If the Mac was asleep, a run up to five minutes late still
               happens; later than that, it is missed. After each run… jobs do not follow the clock:
               see <a href="#once-after">above</a>.)</span
@@ -492,8 +604,9 @@
             <s class="struck">pile up runs</s>
             <span class="why"
               >(if the last run is still open, the next one is skipped, and an After each run… job
-              waits; a run that closed itself, or one kept open only by a session it started, is not
-              in the way)</span
+              waits; a run that closed itself or went to sleep, or one kept open only by a session
+              it started, is not in the way, and neither are up to three runs kept open only by work
+              that only waits)</span
             >
           </li>
         </ul>

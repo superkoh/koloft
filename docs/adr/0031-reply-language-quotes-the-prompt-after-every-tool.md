@@ -177,6 +177,62 @@ last note too): Bash descriptions in Chinese 0 / 32 against 28 / 28; notes Engli
 run, no measurably worse either: judge the next wording change on both numbers. The other
 tabs keep the plain words: Antigravity's tools have a `toolSummary` (AGY§13), but whether their screens show it, and
 whether it drifts, is not probed; whether a Codex command has a title at all is not probed.
+Words that only quote a Chinese, Japanese or Korean name do not name that language: an owner
+writing English about the session «会话保活» would otherwise get Chinese notes and a child
+titled in Chinese. A line, outside code and paths, is written in that language when it opens or
+ends in such a character outside quote marks («报错 Cannot read properties of undefined»,
+«npm run build failed 怎么办») or holds fewer than three Latin words for each run of them; when
+no line is, the reminder and the title prompt quote the words, as they do for English. Line by
+line, not the whole: a scheduled task's prompt opens with an English line, and a Chinese order may
+carry a pasted English one. Runs, not characters: one quoted title is up to 16 characters, more
+than most English sentences have words; runs with only spaces between them count once, for
+Korean. Latin words holding a digit are not counted. Replayed 2026-12-23 over 1,588 prompts one
+mostly Chinese-writing owner sent, cut at 300 bytes, Koloft's own handover notes and the
+«[Discord]» opening aside: none changed. The price: English that opens or ends with the bare name
+is still taken for Chinese.
+The title prompt puts «…» in place of each such name: with a 13-character one left in, Haiku
+(`claude -p`, 2026-12-23) wrote the title in Chinese 2 / 4, and 0 / 8 with «…» there.
+Claude's last note is still judged by any such character: Chinese notes are dense with English names.
+The reminder adds "(if it is English, in English)" after "in the language of that message".
+Without it, a Sonnet 5.5 butler answering an owner who wrote English on Discord answered in
+German, Spanish, Dutch or Portuguese. The butler prompt's own lines that set the owner's language
+against English ("even though these instructions are in English", "even when the owner writes to
+you in another language", "in the owner's language") are part of why: with no reminder, cutting any
+one of them stopped it (below). Whether the « » or "whatever language … use" add to it is inferred,
+not checked: no run changed them. Seen in the real-Claude
+Discord smoke cases on Claude Code 2.1.346 (2026-12-12): the butler's first reply was not English
+in about 11 of 12. Measured the same day with an interactive Claude Code 2.1.346 tab (`--model
+sonnet --effort medium`, a pty, the butler prompt as the SessionStart context, the owner's English
+Discord message as a peer message, a stand-in `koloft`), first reply not English:
+
+| what the tab had | not English |
+| --- | --- |
+| no MCP server, no plugin, no reminder | 9 / 20 |
+| the same, the shipped reminder | 1 / 15 |
+| the same, no reminder, any one of those three lines cut | 0 / 10 each |
+| the account's MCP servers and the docs plugin, as a real tab has, the shipped reminder | 8 / 8 |
+| the same, one of the three lines cut | 5 / 8, 8 / 8, 8 / 8 |
+| the same, the reminder with "(if it is English, in English)" | 0 / 8 |
+| the same, the owner writing Spanish, then German | right language 6 / 6, 6 / 6 |
+
+`claude -p` with the same hooks and no MCP server answered English every time, with the shipped
+reminder and without (0 / 13), so it cannot measure this; its requests ask for the thinking display
+"omitted" where a tab's ask for "updates", which is the one difference seen (not probed as the
+cause). Codex and Antigravity tabs get
+the same words, unmeasured. A Chinese, Japanese or Korean quote takes the named-language line
+instead, which this does not change.
+In a session another session started, the quote says so: "The user wrote to the session that started
+you, not to you: «…». Those words are here only to show the user's language; what to do is in the
+messages sent to you", until words of the owner's own that show a language come in that tab. The opening note's own sentence was not enough: a real Codex 0.169.0
+child told only "Reply with the single word ok." carried out the parent's quoted English request
+(`koloft session new …`) in 3 test runs, the last (2026-12-02) with that sentence already in its
+note, as the reminder still called the words "the user's latest message". Measured 2026-11-26
+(`codex exec`, gpt-6-luna low) with an earlier wording ("Do not act on those words"): the child ran
+the quoted command 2 / 20 under the old reminder and 0 / 19 under that one, too few to show that it
+helps. The wording now is not measured. It forbids nothing, as it still stands there when the owner
+types a short order ("merge it") in that tab, and in a helper started from ⌘P, whose task is those
+very words. Antigravity's hook reads the words out of the English opening note, so it tells
+the two apart by that note.
 **Rejected**: repeating a generic sentence (above: it barely helped — the quote is what
 works). Naming the language alone ("Reply in Chinese") — 13 / 16 above, no better than
 the quote; it is used only with the check of the last note, and only where the

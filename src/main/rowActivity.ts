@@ -1,6 +1,8 @@
 import { basename } from '@shared/preview'
 import { oneLine } from '@core/whatItDid'
-import type { PendingAsk } from '@core/agent/ask'
+import { PLAN_IS_IN_ITS_SESSION, questionText, type PendingAsk } from '@core/agent/ask'
+
+const THE_OWNER_MAY_PICK_SEVERAL = '(the owner may pick several)'
 
 export function askLine({ what }: PendingAsk): string {
   if (what.kind === 'questions') {
@@ -12,4 +14,16 @@ export function askLine({ what }: PendingAsk): string {
   if (what.command) return `Wants to run: ${oneLine(what.command)}`
   if (what.tool) return `Wants to use: ${oneLine(what.tool.nameWithoutItsServer || 'a tool')}`
   return what.reason ? `Asks: ${oneLine(what.reason)}` : 'Asks for your approval'
+}
+
+export function questionInFull({ what }: PendingAsk): string | undefined {
+  if (what.kind !== 'questions') return undefined
+  return what.questions
+    .map((q) => questionText(q) + (q.picksSeveral ? `\n${THE_OWNER_MAY_PICK_SEVERAL}` : ''))
+    .join('\n\n')
+}
+
+export function planInFull({ what }: PendingAsk): string | undefined {
+  if (what.kind !== 'plan') return undefined
+  return what.plan?.trim() || PLAN_IS_IN_ITS_SESSION
 }

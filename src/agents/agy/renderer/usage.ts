@@ -1,4 +1,5 @@
-import type { AccountView, QuotaBucket } from '@shared/types'
+import type { AccountView, ProbeErrorKind, QuotaBucket } from '@shared/types'
+import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
 import { METERED_NOTE, homeWalled, meterLevel, usableAccounts } from '@shared/accountUsage'
 import { probeErrorLabel, resetLabel } from '@shared/usageWords'
 import type {
@@ -10,6 +11,10 @@ import type {
 } from '@core/agent/usageShape'
 import { API_KEY_BADGE, NO_LINE, keyTakesOver, pillSpoken } from '@agents/kit/shared/usage'
 import { agent } from '../agent'
+
+function failureLabel(e: ProbeErrorKind): string {
+  return e === 'program-missing' ? AGY_NOT_INSTALLED : probeErrorLabel(e)
+}
 
 function heaviest(quota: readonly QuotaBucket[]): number {
   return Math.max(0, ...quota.map((q) => q.used))
@@ -29,7 +34,7 @@ function paneOf(a: AccountView, nowMs: number): UsageBody {
       : a.apiKey && !a.probeError
         ? METERED_NOTE
         : a.probeError
-          ? probeErrorLabel(a.probeError)
+          ? failureLabel(a.probeError)
           : 'Not probed yet'
   return { instead: [instead], after: [] }
 }
@@ -40,7 +45,7 @@ function topBarOf(a: AccountView, nowMs: number): UsageBody {
   if (a.apiKey && !a.probeError) return { instead: [METERED_NOTE], after: [] }
   if (!a.quota?.length)
     return {
-      instead: [a.probeError ? probeErrorLabel(a.probeError) : 'Not probed yet'],
+      instead: [a.probeError ? failureLabel(a.probeError) : 'Not probed yet'],
       after: []
     }
   return { instead: null, after: firstResets(a.quota, nowMs) }
@@ -64,7 +69,7 @@ function account(a: AccountView, nowMs: number): UsageAccount {
     })),
     pane: paneOf(a, nowMs),
     topBar: topBarOf(a, nowMs),
-    failureBesideBars: quota.length > 0 && a.probeError ? probeErrorLabel(a.probeError) : null,
+    failureBesideBars: quota.length > 0 && a.probeError ? failureLabel(a.probeError) : null,
     action: null
   }
 }

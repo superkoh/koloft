@@ -3,6 +3,7 @@ import path from 'path'
 import { isDeepStrictEqual } from 'util'
 import type { AskPayload, SessionEvent } from '@shared/sessionEvent'
 import type { ToolCall } from '@core/moment'
+import type { ModeClass } from '@core/agent/sessionBackends'
 import { keysFor, typedPieces } from '@core/typeKeys'
 import { CLEAR_TO_LINE_START } from '@shared/lineEditKeys'
 import { str } from '@core/whatItDid'
@@ -26,7 +27,13 @@ import {
   type Question
 } from '@core/agent/ask'
 import { toolFilePath, withoutMcpServer, WRITE_TOOLS } from './claudeTouchedFiles'
-import { watchJsonDrops, writeWholeBeforeVisible } from '../../../main/jsonDrops'
+import {
+  watchAndSweepJsonDrops,
+  writeWholeBeforeVisible,
+  type DropHandlerFor
+} from '../../../main/jsonDrops'
+import { pidAlive } from '../../../main/leftovers'
+import { DraftsAside, type DraftsAsideDeps } from './draftsAside'
 
 // CC§14
 export function questionsOf(p: AskPayload): Question[] {
@@ -119,13 +126,14 @@ export function hookAnswer(
 }
 
 // CC§14
-function drawsTabs(qs: Question[]): boolean {
+function endsWithASubmit(qs: Question[]): boolean {
   return qs.length !== 1 || qs[0]!.picksSeveral
 }
 
 // CC§14
 const NEXT_QUESTION_AFTER_TICKS = '\t'
 const SUBMIT_ON_THE_REVIEW_PAGE = '1'
+const SUBMIT_A_LONE_MANY_PICK_QUESTION = '\r'
 const SHIFT_TAB = 'Shift-Tab'
 const PASSES_SO_A_STALLED_READ_CANNOT_SWALLOW_THE_WAY_BACK = 2
 
@@ -141,20 +149,24 @@ function takesSeveralPicks(p: AskPayload): boolean {
 // CC§14
 function backToTheFirstQuestion(qs: Question[]): string[] {
   const toTheBottomRow = Math.max(...qs.map((q) => q.options.length + rowsUnderTheOptions(q)))
-  const ontoAnOption = Math.max(...qs.map(rowsUnderTheOptions))
-  const pass = [
+  const ontoAnOptionOfEachKindOfQuestion = [...new Set(qs.map(rowsUnderTheOptions))]
+  const pass = ontoAnOptionOfEachKindOfQuestion.flatMap((ups) => [
     ...presses('Down', toTheBottomRow),
-    ...presses('Up', ontoAnOption),
+    ...presses('Up', ups),
     ...presses(SHIFT_TAB, qs.length)
-  ]
+  ])
   return Array<string[]>(PASSES_SO_A_STALLED_READ_CANNOT_SWALLOW_THE_WAY_BACK).fill(pass).flat()
 }
+
+// CC§14
+const A_LETTER_TYPED_ON_AN_OPTION_GOES_INTO_THE_OWN_WORDS_FIELD = 'x'
 
 // CC§14
 function emptyTheOwnWordsField(q: Question): string[] {
   return [
     ...presses('Down', q.options.length + rowsUnderTheOptions(q)),
     ...presses('Up', rowsUnderTheOptions(q) - 1),
+    A_LETTER_TYPED_ON_AN_OPTION_GOES_INTO_THE_OWN_WORDS_FIELD,
     CLEAR_TO_LINE_START
   ]
 }
@@ -167,13 +179,14 @@ function intoTheFieldOfAFreshQuestion(q: Question): string[] {
 // CC§14
 function questionKeys(q: Question, line: string, emptyItFirst: boolean): string[] {
   const picks = picksFor(q, line)
-  const moveOn = q.picksSeveral ? [NEXT_QUESTION_AFTER_TICKS] : []
   if (picks) {
     const ontoAnOption = emptyItFirst ? [...emptyTheOwnWordsField(q), ...presses('Up', 1)] : []
+    const moveOn = q.picksSeveral ? [NEXT_QUESTION_AFTER_TICKS] : []
     return [...ontoAnOption, ...picks.map(String), ...moveOn]
   }
   const intoTheField = emptyItFirst ? emptyTheOwnWordsField(q) : intoTheFieldOfAFreshQuestion(q)
-  return [...intoTheField, ...typedPieces(line), ...moveOn, '\r']
+  const moveOn = q.picksSeveral ? [...presses('Up', 1), NEXT_QUESTION_AFTER_TICKS] : ['\r']
+  return [...intoTheField, ...typedPieces(line), ...moveOn]
 }
 
 // CC§14
@@ -207,9 +220,10 @@ export function claudeKeysFor(
     const answers = qs.flatMap((q, i) =>
       questionKeys(q, lines[i]!, keysPressedSinceAsked || i === 0)
     )
-    if (!drawsTabs(qs)) return { keys: answers }
+    if (!endsWithASubmit(qs)) return { keys: answers }
     const wayBack = keysPressedSinceAsked ? backToTheFirstQuestion(qs) : []
-    return { keys: [...wayBack, ...answers, SUBMIT_ON_THE_REVIEW_PAGE] }
+    const submit = qs.length === 1 ? SUBMIT_A_LONE_MANY_PICK_QUESTION : SUBMIT_ON_THE_REVIEW_PAGE
+    return { keys: [...wayBack, ...answers, submit] }
   }
   if (p.tool_name === 'ExitPlanMode' && YES.test(text))
     return { keys: [...emptyThePlanFeedbackRowFromAnyRow(), ...keysFor([SHIFT_TAB])] }
@@ -224,14 +238,26 @@ function claudeResultComesAtOnce(p: AskPayload, reply: string): boolean {
 }
 
 // CC§14
+const answerableMarker = (regDir: string, tabId: string): string =>
+  path.join(regDir, `${tabId}.answerable`)
+
+// CC§14
 export function markAnswerable(regDir: string, tabId: string, on: boolean): void {
-  const file = path.join(regDir, `${tabId}.answerable`)
+  const file = answerableMarker(regDir, tabId)
   if (on) fs.writeFileSync(file, '')
   else fs.rmSync(file, { force: true })
 }
 
+// CC§14
+export const A_HOOK_COMES_AFTER_ITS_DIALOG_CLOSED_WITHIN_MS = 2_000
 const ASK_SUFFIX = '.ask.json'
 const ANSWER_SUFFIX = '.answer.json'
+
+function askFileParts(name: string): { tab: string; hook: string } | undefined {
+  if (!name.endsWith(ASK_SUFFIX)) return undefined
+  const [tab, hook] = name.slice(0, -ASK_SUFFIX.length).split('.')
+  return hook ? { tab: tab!, hook } : undefined
+}
 
 const AN_ASK_TRAILS_ITS_STATUS_POLLS = 8
 const AN_ASK_POLL_MS = 250
@@ -247,22 +273,39 @@ interface OpenClaudeAsk {
   keysSent?: boolean
 }
 
-export interface ClaudeAskDeps {
+export interface ClaudeAskDeps extends DraftsAsideDeps {
   regDir(): string
+  permissionClass(tabId: string): ModeClass
   showsDialogsClosing(tabId: string): boolean
   onThisMac(tabId: string): boolean
+  onScreenNoSoonerThan(tabId: string): number
+}
+
+function readUnlessItsHookJustEnded(file: string): AskPayload | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as AskPayload
+  } catch {
+    return undefined
+  }
 }
 
 export class ClaudeAsks implements AgentAsks {
   private asks = new Map<string, OpenClaudeAsk>()
   private askHooks = new Map<string, Set<string>>()
-  private answerable = new Set<string>()
+  private answerable = new Map<string, number>()
   private listeners: AskEvents[] = []
   private watcher: fs.FSWatcher | null = null
   private taken = 0
   private given = new Map<string, { payload: AskPayload; raw: string; id?: string }>()
+  private askFilesRaised = new Map<string, string>()
+  private drawnDialog = new Map<string, { hook?: string; answeredAt?: number }>()
+  private unwatchedKeysSent = new Map<string, { at: number; id: string }>()
 
-  constructor(private d: ClaudeAskDeps) {}
+  private drafts: DraftsAside
+
+  constructor(private d: ClaudeAskDeps) {
+    this.drafts = new DraftsAside(d)
+  }
 
   listenToAsks(events: AskEvents): () => void {
     this.listeners.push(events)
@@ -325,17 +368,49 @@ export class ClaudeAsks implements AgentAsks {
     }
   }
 
-  // CC§14
+  // CC§14 PLATFORM§28
   private watchAsks(): fs.FSWatcher | null {
-    return watchJsonDrops(this.d.regDir(), (name) => {
-      if (!name.endsWith(ASK_SUFFIX)) return null
-      const [tab, hook] = name.slice(0, -ASK_SUFFIX.length).split('.')
-      if (!hook) return null
-      if (fs.existsSync(path.join(this.d.regDir(), name)))
-        return (obj): void => this.onAsk(tab, obj as AskPayload, hook)
-      if (this.askHooks.get(tab)?.delete(hook)) for (const l of this.listeners) l.changed(tab)
-      return null
-    })
+    const dir = this.d.regDir()
+    const askFileWritten =
+      (writtenNoSoonerThan: number): DropHandlerFor =>
+      (name) => {
+        const parts = askFileParts(name)
+        if (!parts) return null
+        const { tab, hook } = parts
+        if (fs.existsSync(path.join(dir, name)))
+          return (obj, full): void => {
+            const st = fs.statSync(full, { throwIfNoEntry: false })
+            if (!st || st.mtimeMs < writtenNoSoonerThan) return
+            const written = `${st.ino}:${st.mtimeMs}`
+            if (this.askFilesRaised.get(name) === written) return
+            this.askFilesRaised.set(name, written)
+            this.onAsk(tab, obj as AskPayload, hook)
+          }
+        this.askFilesRaised.delete(name)
+        if (this.askHooks.get(tab)?.delete(hook)) for (const l of this.listeners) l.changed(tab)
+        return null
+      }
+    const askOfALiveHookSinceItsTabWasMarked: DropHandlerFor = (name) => {
+      const parts = askFileParts(name)
+      const markedAt = parts && this.answerable.get(parts.tab)
+      return markedAt !== undefined && pidAlive(Number(parts!.hook))
+        ? askFileWritten(markedAt)(name)
+        : null
+    }
+    return watchAndSweepJsonDrops(dir, askFileWritten(0), askOfALiveHookSinceItsTabWasMarked)
+  }
+
+  takeBack(tab: string): void {
+    const dir = this.d.regDir()
+    if (fs.existsSync(answerableMarker(dir, tab))) this.answerable.set(tab, Date.now())
+    for (const name of fs.readdirSync(dir)) {
+      const parts = askFileParts(name)
+      if (parts?.tab !== tab || !pidAlive(Number(parts.hook))) continue
+      const ask = readUnlessItsHookJustEnded(path.join(dir, name))
+      if (!ask) continue
+      this.asks.delete(tab)
+      this.onAsk(tab, ask, parts.hook)
+    }
   }
 
   heard(tab: string, event: SessionEvent): void {
@@ -345,6 +420,12 @@ export class ClaudeAsks implements AgentAsks {
   }
 
   onAsk(tab: string, payload: AskPayload, hook?: string): void {
+    const drawn = this.drawnDialog.get(tab)
+    if (hook && drawn && drawn.hook === undefined) drawn.hook = hook
+    const answeredBeforeItsHook =
+      drawn?.answeredAt !== undefined &&
+      Date.now() - drawn.answeredAt < A_HOOK_COMES_AFTER_ITS_DIALOG_CLOSED_WITHIN_MS
+    if (hook && drawn?.hook === hook && answeredBeforeItsHook) return this.release(tab, hook)
     const raw = JSON.stringify(payload)
     const before = this.asks.get(tab)
     const same = before && before.hook === hook && before.raw === raw
@@ -354,9 +435,11 @@ export class ClaudeAsks implements AgentAsks {
       return
     }
     if (before?.hook && before.hook !== hook) this.release(tab, before.hook)
-    const ask: OpenClaudeAsk = { id: String(++this.taken), payload, hook, raw, at: Date.now() }
+    const at = this.d.onScreenNoSoonerThan(tab)
+    const ask: OpenClaudeAsk = { id: String(++this.taken), payload, hook, raw, at }
     if (!hook && given?.raw === raw) given.id = ask.id
     this.asks.set(tab, ask)
+    this.unwatchedKeysSent.delete(tab)
     if (hook) this.askHooks.set(tab, (this.askHooks.get(tab) ?? new Set()).add(hook))
     for (const l of this.listeners) l.changed(tab)
     const pending = this.pending(ask)
@@ -400,10 +483,14 @@ export class ClaudeAsks implements AgentAsks {
     s: AskServices
   ): Promise<AnswerOutcome> {
     const ask = this.openAsk(tab)
-    if (!ask)
-      return {
-        refused: s.status() === 'approval' || s.awaitsInput() ? 'cannot-read-it' : 'no-ask'
-      }
+    if (!ask) {
+      const waits = s.status() === 'approval' || s.awaitsInput()
+      const sent = this.unwatchedKeysSent.get(tab)
+      const sentToThisAsk = sent && (askId === undefined || askId === sent.id)
+      if (waits && sentToThisAsk && Date.now() - sent.at < A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
+        return { refused: 'on-its-way' }
+      return { refused: waits ? 'cannot-read-it' : 'no-ask' }
+    }
     if (askId !== undefined && ask.id !== askId) return { refused: 'not-this-ask' }
     if (ask.hook) {
       const held = hookAnswer(ask.payload, reply)
@@ -422,9 +509,19 @@ export class ClaudeAsks implements AgentAsks {
     if ('refused' in keys) return keys
     if (takesSeveralPicks(ask.payload) && ownerTouchedIt)
       return { refused: 'started-in-the-terminal' }
+    const inTheWay = await this.clearTheWay(tab, ask, keys.keys, s)
+    if (inTheWay) return { refused: inTheWay }
     ask.keysSent = true
-    if (watch) ask.typedAt = Date.now()
-    else this.asks.delete(tab)
+    const unwatched = watch ? undefined : { at: Infinity, id: ask.id }
+    if (unwatched) {
+      this.asks.delete(tab)
+      this.unwatchedKeysSent.set(tab, unwatched)
+    } else ask.typedAt = Date.now()
+    const typingFailed = (): void => {
+      ask.typedAt = undefined
+      if (unwatched && this.unwatchedKeysSent.get(tab) === unwatched)
+        this.unwatchedKeysSent.delete(tab)
+    }
     s.answered(reply)
     const startedAt = Date.now()
     const stillWanted = watch
@@ -434,33 +531,111 @@ export class ClaudeAsks implements AgentAsks {
     try {
       if (!(await s.type(keys.keys, stillWanted))) {
         const open = this.asks.get(tab) === ask
-        ask.typedAt = undefined
+        typingFailed()
         s.answered('')
         return { refused: open ? 'started-in-the-terminal' : 'no-ask' }
       }
     } catch (error) {
-      ask.typedAt = undefined
+      typingFailed()
       throw error
     } finally {
       ask.typing = false
     }
-    if (!watch) return { taken: 'now' }
+    if (unwatched) {
+      unwatched.at = Date.now()
+      return { taken: 'now' }
+    }
     ask.typedAt = Date.now()
     return ask.payload.tool_name === 'AskUserQuestion'
       ? { taken: 'watch' }
       : takenAfterTheNoKey(reply)
   }
 
+  private async clearTheWay(tab: string, ask: OpenClaudeAsk, keys: string[], s: AskServices) {
+    const startedAt = Date.now()
+    const isOpen = (): boolean => this.asks.get(tab) === ask
+    const untouched = (): boolean => !s.ownerTouchedSince(startedAt)
+    ask.typing = true
+    ask.typedAt = startedAt
+    try {
+      const why = await this.drafts.whyTheDialogTakesNoKeys(tab, s, () => isOpen() && untouched())
+      if (!isOpen()) return 'no-ask'
+      if (!untouched()) return why === 'unsent-words-in-the-way' ? why : 'started-in-the-terminal'
+      if (!why || isDeepStrictEqual(keys, [ESC])) return undefined
+      void this.drafts.bringBack(tab)
+      return why
+    } finally {
+      ask.typing = false
+      ask.typedAt = undefined
+    }
+  }
+
+  // CC§12 CC§14
+  dialogDrawn(tab: string): void {
+    this.drawnDialog.set(tab, {})
+  }
+
+  // CC§12 CC§14
+  answeredOnScreen(tab: string): void {
+    const drawn = this.drawnDialog.get(tab)
+    if (!drawn) return
+    drawn.answeredAt = Date.now()
+    if (drawn.hook && this.asks.get(tab)?.hook === drawn.hook) this.answerHook(tab, {})
+  }
+
+  // CC§13 CC§14
+  async closeItsQuestionsForAMessage(
+    tab: string,
+    s: AskServices,
+    from: ModeClass
+  ): Promise<boolean> {
+    if (from !== this.d.permissionClass(tab)) return false
+    const ask = this.openAsk(tab)
+    const untouched =
+      ask?.payload.tool_name === 'AskUserQuestion' &&
+      !ask.typing &&
+      ask.typedAt === undefined &&
+      !s.ownerTouchedSince(ask.at)
+    if (!ask || !untouched) return false
+    if (ask.hook) {
+      this.answerHook(tab, decision({ behavior: 'deny', interrupt: true }))
+      return true
+    }
+    if (s.turnOver() && !s.awaitsInput()) return false
+    const startedAt = Date.now()
+    ask.typedAt = startedAt
+    ask.typing = true
+    try {
+      const pressed = await s.type(
+        [ESC],
+        () => this.asks.get(tab) === ask && !s.ownerTouchedSince(startedAt)
+      )
+      if (pressed) ask.keysSent = true
+      else ask.typedAt = undefined
+      return pressed
+    } catch {
+      ask.typedAt = undefined
+      return false
+    } finally {
+      ask.typing = false
+    }
+  }
+
   askGone(tab: string, closed: boolean): void {
     this.given.delete(tab)
+    this.unwatchedKeysSent.delete(tab)
     const ask = this.asks.get(tab)
     if (ask && !ask.hook && (closed || ask.typedAt !== undefined)) this.asks.delete(tab)
+    void this.drafts.bringBack(tab)
   }
 
   forgetAsks(tab: string): void {
     this.given.delete(tab)
     this.answerHook(tab, {})
     this.askHooks.delete(tab)
+    this.drawnDialog.delete(tab)
+    this.unwatchedKeysSent.delete(tab)
+    this.drafts.forget(tab)
     if (this.answerable.delete(tab) && this.d.regDir()) markAnswerable(this.d.regDir(), tab, false)
   }
 
@@ -468,7 +643,7 @@ export class ClaudeAsks implements AgentAsks {
   answersMayComeFromElsewhere(tab: string, on: boolean): void {
     if (!this.d.regDir() || (on && !this.d.onThisMac(tab)) || on === this.answerable.has(tab))
       return
-    if (on) this.answerable.add(tab)
+    if (on) this.answerable.set(tab, Date.now())
     else this.answerable.delete(tab)
     markAnswerable(this.d.regDir(), tab, on)
   }

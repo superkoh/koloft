@@ -1,27 +1,49 @@
 import type { Assist } from '@core/assistModels'
 import type { SessionsAssistJobId } from '../shared/assistJobs'
-import { isUsableNewWorktreeName, NEW_WORKTREE_NAME_MAX_CHARS } from '@shared/worktreeName'
+import { NEW_WORKTREE_NAME_MAX_CHARS, newWorktreeNameFrom } from '@shared/worktreeName'
 
 const NAME_MAX_CHARS = 40
 const TASK_MAX_CHARS_SENT_FOR_A_TITLE = 4000
 
-const TITLE_SYSTEM = 'You write short titles.'
+export const TITLE_SYSTEM = 'You write short titles.'
 
+const FULL_WIDTH_SENTENCE_MARK = /[、。！，：；？]/g
 const CODE_AND_PATHS = /`[^`]*`|\S*\/\S*/g
 const LANGUAGE_THE_LETTERS_TELL: [RegExp, string][] = [
   [/\p{Script=Hiragana}/u, 'Japanese'],
   [/\p{Script=Hangul}/u, 'Korean'],
   [/\p{Script=Han}/u, 'Chinese']
 ]
+const QUOTED_NAME = /[\u3040-\ud7ff]+(?: +[\u3040-\ud7ff]+)*/g
+const OPENS_OR_ENDS_IN_SUCH_LETTERS =
+  /^[ ,.:;!?()*#>-]*[\u3040-\ud7ff]|[\u3040-\ud7ff][ ,.:;!?()*#>-]*$/
+const WORD_WITH_A_DIGIT = /[!#-&(-~]*[0-9][!#-&(-~]*/g
+const LATIN_WORD = /[A-Za-z]{2,}/g
+const LATIN_WORDS_AROUND_A_QUOTED_NAME = 3
+
+function onlyQuotesNames(line: string): boolean {
+  const said = line.replace(WORD_WITH_A_DIGIT, ' ').replace(FULL_WIDTH_SENTENCE_MARK, ',')
+  const names = said.match(QUOTED_NAME)?.length ?? 0
+  const latin = said.match(LATIN_WORD)?.length ?? 0
+  return (
+    !OPENS_OR_ENDS_IN_SUCH_LETTERS.test(said) && latin >= names * LATIN_WORDS_AROUND_A_QUOTED_NAME
+  )
+}
 
 // ADR-0031
 function languageLine(ownerWords: string | undefined): string {
   if (!ownerWords) return 'Write it in the language of the task. '
   const words = ownerWords.replace(CODE_AND_PATHS, ' ')
-  const language = LANGUAGE_THE_LETTERS_TELL.find(([letters]) => letters.test(words))?.[1]
-  return language
-    ? `Write it in ${language}, whatever language the task is in. `
-    : `Write it in the language of these words of the person, whatever language the task is in: «${ownerWords}». `
+  const quotesNames = words.split('\n').every(onlyQuotesNames)
+  const language = quotesNames
+    ? undefined
+    : LANGUAGE_THE_LETTERS_TELL.find(([letters]) => letters.test(words))?.[1]
+  if (language) return `Write it in ${language}, whatever language the task is in. `
+  const shown =
+    quotesNames && words.search(QUOTED_NAME) >= 0
+      ? ownerWords.replace(QUOTED_NAME, '…')
+      : ownerWords
+  return `Write it in the language of these words of the person, whatever language the task is in: «${shown}». `
 }
 
 const titleInstructions = (ownerWords: string | undefined): string =>
@@ -78,12 +100,7 @@ const NAME_LIKE_LINE = /^(?:[-*#>]+\s+)?[*`"'“‘]*([A-Za-z0-9][A-Za-z0-9_-]*)
 
 function worktreeNameFromReply(reply: string): string | null {
   const bare = nonEmptyLines(reply).flatMap((line) => NAME_LIKE_LINE.exec(line)?.[1] ?? [])
-  const name = (bare.find((n) => n.includes('-')) ?? bare[0] ?? '')
-    .toLowerCase()
-    .replace(/_+/g, '-')
-    .slice(0, NEW_WORKTREE_NAME_MAX_CHARS)
-    .replace(/-+$/, '')
-  return isUsableNewWorktreeName(name) ? name : null
+  return newWorktreeNameFrom(bare.find((n) => n.includes('-')) ?? bare[0] ?? '')
 }
 
 const nullWhenAborted = (signal: AbortSignal): Promise<null> =>

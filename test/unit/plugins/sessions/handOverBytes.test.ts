@@ -3,26 +3,6 @@ import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
 
-const terminal = vi.hoisted(() => {
-  const spawned: { file: string; args: string[]; env: NodeJS.ProcessEnv }[] = []
-  return {
-    spawned,
-    spawn: (file: string, args: string[], opts: { env: NodeJS.ProcessEnv }) => {
-      spawned.push({ file, args, env: opts.env })
-      return {
-        pid: process.pid,
-        onData() {},
-        onExit() {},
-        write() {},
-        resize() {},
-        kill() {},
-        process: 'zsh'
-      }
-    }
-  }
-})
-vi.mock('node-pty', () => ({ spawn: terminal.spawn }))
-
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
   const nos = await import('node:os')
@@ -33,17 +13,12 @@ vi.mock('electron', async () => {
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
 
-vi.mock('../../../../src/main/cliRuntime', () => ({
-  resolveCliRuntime: async (spec: {
-    command: string
-    environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
-  }) => ({
-    binary: `/fixture/${spec.command}`,
-    env: spec.environment({ ...process.env }),
-    version: '999.0.0',
-    verified: true
-  })
-}))
+vi.mock('../../../../src/main/cliRuntime', async (importOriginal) =>
+  (await import('../../helpers/cliRuntimeStandIn')).everyCliIsAStandIn(
+    await importOriginal(),
+    () => ({ ...process.env })
+  )
+)
 
 const appServer = vi.hoisted(() => ({ started: [] as unknown[] }))
 vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOriginal) => {
@@ -54,7 +29,13 @@ vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOrigina
     ...real,
     createCodexTransport: async (options: unknown) => {
       appServer.started.push(options)
-      return { url: 'unix:///test/rpc.sock', stop: async () => {}, request: async () => ({}) }
+      return {
+        url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
+        stop: async () => {},
+        request: async () => ({})
+      }
     },
     CodexRpc: CodexRpcThatListsNoHooks
   }
@@ -85,6 +66,7 @@ import {
   sameOnEveryRun,
   type World
 } from '../../helpers/agentTabs'
+import { FakeTerminals } from '../../helpers/fakeTerminals'
 
 const PINNED = './hand-over-bytes'
 const NEW_TAB = 'pty-new'
@@ -101,7 +83,8 @@ const MARKS = [
   STARTERS_WORDS,
   CALLERS_OWN_WORDS,
   '长长长',
-  'task-first'
+  'task-first',
+  'said-to-the-starter'
 ]
 const PICKED = ['--model', 'any', '--effort', 'low']
 const NO_RESUME_IS_PLANNED_HERE = {} as ResumeProbes
@@ -139,12 +122,13 @@ const KINDS: (Kind & { file: string; says: string })[] = [
 ]
 
 let world: World
+let opened: FakeTerminals
 let stops: (() => Promise<void>)[]
 
 beforeEach(() => {
   world = makeWorld()
   stops = []
-  terminal.spawned.length = 0
+  opened = new FakeTerminals()
   appServer.started.length = 0
 })
 
@@ -154,7 +138,7 @@ afterEach(async () => {
 })
 
 function koloftsTerminals(): PtyManager {
-  const terminals = new PtyManager()
+  const terminals = new PtyManager(opened)
   terminals.shimDir = '/koloft/shim'
   terminals.regDir = world.regDir
   terminals.openDir = '/koloft/opens'
@@ -238,9 +222,15 @@ async function bench(scene: Scene): Promise<Bench> {
       NO_RESUME_IS_PLANNED_HERE,
       () => NO_RESUME_IS_PLANNED_HERE,
       async () => {},
-      async () => undefined
+      async () => undefined,
+      () => false
     ),
-    agy: agyBackend(agy, NO_RESUME_IS_PLANNED_HERE, () => NO_RESUME_IS_PLANNED_HERE)
+    agy: agyBackend(
+      agy,
+      NO_RESUME_IS_PLANNED_HERE,
+      () => NO_RESUME_IS_PLANNED_HERE,
+      () => false
+    )
   }
 
   const everyone = [...scene.callers, ...(scene.butler ? [scene.butler] : [])]
@@ -266,83 +256,100 @@ async function bench(scene: Scene): Promise<Bench> {
   const turnsOf = new Map(everyone.map((c) => [c.sessionId, c.turns ?? []]))
   const read: string[] = []
 
-  const verbs = sessionVerb({
-    workspaceOf: (tab) => open.find((s) => s.tabId === tab)?.cwd,
-    allSessions: () => open,
-    tabOpen: (tab) => open.some((s) => s.tabId === tab),
-    pinnedWorkspaces: () => [
-      { path: world.repo, missing: false },
-      { path: ON_THE_MACHINE, missing: false }
-    ],
-    peerNames: () => async () => null,
-    turnedOff: () => null,
-    projectRules: async () => undefined,
-    pickFacts: async () => ({
-      standInForTheVeryHardModel: null,
-      listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]
-    }),
-    launch: async (options) => {
-      const made = await agents[options.kind].create({ ...options, tabId: NEW_TAB })
-      return made.ok ? made.id : null
-    },
-    handOverLaunch: (backend, handOver, task) => agents[backend].handOverLaunch(handOver, task),
-    assist: async () => null,
-    startedSessions: started,
-    closable: () => [],
-    whatIsLeft: async () => [],
-    closeSoon: () => {},
-    overseer: {
-      is: (tab) => tab === BUTLER_TAB,
-      target: (ref) => (ref === butlerTarget?.key ? butlerTarget : undefined),
-      folder: () => path.join(world.home, 'butler'),
-      ...butlersWords
-    },
-    speaksForTheOwner: () => false,
-    sidebar: () => [
-      {
-        workspace: { path: world.repo, missing: false, isGit: false, hasHistory: true },
-        rows: []
+  const verbs = sessionVerb(
+    {
+      workspaceOf: (tab) => open.find((s) => s.tabId === tab)?.cwd,
+      allSessions: () => open,
+      tabOpen: (tab) => open.some((s) => s.tabId === tab),
+      pinnedWorkspaces: async () => [
+        { path: world.repo, missing: false },
+        { path: ON_THE_MACHINE, missing: false }
+      ],
+      peerNames: () => async () => null,
+      turnedOff: () => null,
+      sessionMethods: () => ({
+        defaultBackend: 'claude',
+        enabled: { claude: true, codex: true, agy: true }
+      }),
+      noUsableAccount: () => null,
+      installedBackends: async () => [
+        { id: 'claude', available: true },
+        { id: 'codex', available: true },
+        { id: 'agy', available: true }
+      ],
+      pickFor: async (_backend, named) => ({ ok: true, pick: named, onAccounts: {} }),
+      launch: async (options) => {
+        const made = await agents[options.kind].create({ ...options, tabId: NEW_TAB })
+        return made.ok ? made.id : null
       },
-      {
-        workspace: { path: ON_THE_MACHINE, missing: false, isGit: false, hasHistory: true },
-        rows: []
-      }
-    ],
-    worktrees: async () => [],
-    readTurns: async (key, n) => {
-      read.push(WHO[key] ?? key)
-      return (turnsOf.get(key) ?? []).slice(-n)
+      launchForTheOwner: async () => {
+        throw new Error('no session is started for the owner in this bench')
+      },
+      handOverLaunch: (backend, handOver, task) => agents[backend].handOverLaunch(handOver, task),
+      assist: async () => null,
+      startedSessions: started,
+      closable: () => [],
+      whatIsLeft: async () => [],
+      closeSoon: () => {},
+      overseer: {
+        is: (tab) => tab === BUTLER_TAB,
+        peerName: () => butlerTarget?.key ?? '',
+        target: (ref) => (ref === butlerTarget?.key ? butlerTarget : undefined),
+        folder: () => path.join(world.home, 'butler'),
+        ...butlersWords
+      },
+      speaksForTheOwner: () => false,
+      sidebar: () => [
+        {
+          workspace: { path: world.repo, missing: false, isGit: false, hasHistory: true },
+          rows: []
+        },
+        {
+          workspace: { path: ON_THE_MACHINE, missing: false, isGit: false, hasHistory: true },
+          rows: []
+        }
+      ],
+      worktrees: async () => [],
+      worktreeNamesTakenIn: async () => async () => false,
+      readTurns: async (key, n) => {
+        read.push(WHO[key] ?? key)
+        return (turnsOf.get(key) ?? []).slice(-n)
+      },
+      readTurnsInOrder: async () => [],
+      transcriptPlaces: () => undefined,
+      ownerWordsItQuotes: (backend, tabId) => {
+        if (backend !== 'claude') return null
+        if (!tabId) return { words: undefined }
+        const dir = remoteTabs.has(tabId) ? mirrorHookDir(world.userData, MACHINE) : world.regDir
+        return { words: quotedPrompt(dir, tabId) }
+      },
+      resume: async () => {
+        throw new Error('no resume in this bench')
+      },
+      ready: async () => true,
+      bound: async () => true,
+      asking: () => false,
+      closeTheQuestionOfANudge: async () => false,
+      nothingCameAfterItsQuestionClosed: () => {},
+      send: async () => {
+        throw new Error('no message is sent in this bench')
+      },
+      mightNotTakeAMessageNow: async () => false,
+      press: async () => {},
+      modeOf: () => 'prompting',
+      opensAsOnlyKoloftSends,
+      stop: () => {},
+      answer: async () => undefined,
+      undelivered: () => {},
+      command: async () => '',
+      screen: async () => ({ error: 'no screen' }),
+      rowNote: () => undefined,
+      announceStarting: async () => [],
+      announceStarted: async () => [],
+      ownersWords: withoutTheRelayTag
     },
-    transcriptPlaces: () => undefined,
-    ownerWordsItQuotes: (backend, tabId) => {
-      if (backend !== 'claude') return null
-      if (!tabId) return { words: undefined }
-      const dir = remoteTabs.has(tabId) ? mirrorHookDir(world.userData, MACHINE) : world.regDir
-      return { words: quotedPrompt(dir, tabId) }
-    },
-    resume: async () => {
-      throw new Error('no resume in this bench')
-    },
-    ready: async () => true,
-    bound: async () => true,
-    asking: () => false,
-    send: async () => {
-      throw new Error('no message is sent in this bench')
-    },
-    mightNotTakeAMessageNow: async () => false,
-    press: async () => {},
-    modeOf: () => 'prompting',
-    opensAsOnlyKoloftSends,
-    stop: () => {},
-    answer: async () => undefined,
-    undelivered: () => {},
-    command: async () => '',
-    screen: async () => ({ error: 'no screen' }),
-    rowNote: () => undefined,
-    announceStarting: async () => [],
-    announceStarted: async () => [],
-    ownersWords: withoutTheRelayTag
-  })
+    () => {}
+  )
 
   const caller = open.find((s) => s.tabId === scene.from)!
   let reply = ''
@@ -359,7 +366,10 @@ async function bench(scene: Scene): Promise<Bench> {
         [
           `The caller is told: ${reply}`,
           `Turns read: ${read.length ? read.join(', ') : '(none)'}`,
-          ...carrying(terminal.spawned, 'the terminal'),
+          ...carrying(
+            opened.opened.map(({ asked: { file, args, env } }) => ({ file, args, env })),
+            'the terminal'
+          ),
           ...carrying(appServer.started, "Codex's app-server"),
           ...carrying(onTheMachine.ran, 'run on the machine'),
           ...carrying(codexRan, 'run on the machine for Codex'),
@@ -438,7 +448,7 @@ describe('what a session started by koloft session new ends with in its agent’
         ["a Claude Code caller whose hook kept the owner's words", CLAUDE_CALLER_WITH_WORDS],
         ['a Claude Code caller whose hook kept none', CLAUDE_CALLER_WITH_NONE]
       ] as const) {
-        terminal.spawned.length = 0
+        opened.opened.length = 0
         appServer.started.length = 0
         const b = await bench({ callers: [caller], from: CALLER_TAB })
         await b.run(newSession(kind.backend, kind.remote))
@@ -647,7 +657,7 @@ describe("where a hand-over takes the owner's last words from, by the kind of th
     it(file, async () => {
       const sections: string[] = []
       for (const [says, scene] of cells) {
-        terminal.spawned.length = 0
+        opened.opened.length = 0
         appServer.started.length = 0
         const b = await bench(scene)
         await b.run(newSession('claude', false))

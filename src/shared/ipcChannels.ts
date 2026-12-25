@@ -16,6 +16,7 @@ export const CH = {
     processTitle: 'terminal:processTitle',
     cwd: 'terminal:cwd',
     spawned: 'terminal:spawned',
+    shellBack: 'terminal:shell-back',
     screen: 'terminal:screen',
     screenDone: 'terminal:screen-done',
     unexpectedExit: 'terminal:unexpected-exit'
@@ -27,6 +28,7 @@ export const CH = {
     quitApproved: 'app:quit-approved',
     quitHeld: 'app:quit-held',
     quitDeclined: 'app:quit-declined',
+    openLoginItems: 'app:open-login-items',
     version: 'app:version'
   },
   tabs: {
@@ -35,14 +37,16 @@ export const CH = {
   },
   tab: {
     killedByMain: 'tab:killedByMain',
-    slept: 'tab:slept'
+    slept: 'tab:slept',
+    promptBeforeBind: 'tab:promptBeforeBind'
   },
   usage: {
     read: 'usage:read',
     changed: 'usage:changed'
   },
   toast: {
-    show: 'toast:show'
+    show: 'toast:show',
+    notice: 'toast:notice'
   },
   machine: {
     state: 'machine:state',
@@ -86,6 +90,9 @@ export const CH = {
     get: 'settings:get',
     set: 'settings:set',
     update: 'settings:update'
+  },
+  models: {
+    choices: 'models:choices'
   },
   accounts: {
     list: 'accounts:list',
@@ -152,6 +159,31 @@ export const CH = {
   },
   webgl: {
     repair: 'webgl:repair'
+  },
+  writeAsks: {
+    list: 'writeAsks:list',
+    asks: 'writeAsks:asks',
+    answer: 'writeAsks:answer',
+    dismiss: 'writeAsks:dismiss'
+  },
+  connectors: {
+    list: 'connectors:list',
+    update: 'connectors:update',
+    makeDefault: 'connectors:make-default',
+    remove: 'connectors:remove',
+    check: 'connectors:check',
+    setBinding: 'connectors:set-binding',
+    workspaceBindings: 'connectors:workspace-bindings',
+    setInbox: 'connectors:set-inbox',
+    setInboxEveryMin: 'connectors:set-inbox-every-min',
+    startSetup: 'connectors:start-setup',
+    submitSecret: 'connectors:submit-secret',
+    listSetupSessions: 'connectors:setup-sessions-list',
+    setupSessions: 'connectors:setup-sessions',
+    listPasteAsks: 'connectors:paste-asks-list',
+    pasteAsks: 'connectors:paste-asks',
+    submitPasteAsk: 'connectors:submit-paste-ask',
+    cancelPasteAsk: 'connectors:cancel-paste-ask'
   }
 } as const
 

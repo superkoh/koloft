@@ -1,5 +1,11 @@
 #!/bin/sh
 : koloft agy title
+name_tmux_session() {
+  printf '%s' "$2" > "$1"
+  tmux rename-session -t "$TMUX_PANE" "$2" 2>/dev/null && return 0
+  if [ -n "$3" ]; then printf '%s' "$3" > "$1"; else rm -f "$1"; fi
+}
+tmux_name_now() { tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null; }
 input="$(cat)"
 log="$KOLOFT_AGY_LOG"
 if [ -n "$log" ]; then
@@ -7,18 +13,22 @@ if [ -n "$log" ]; then
   [ "${#logged}" -gt 4096 ] && logged="$(printf '%s' "$logged" | LC_ALL=C sed -E 's/"role" *: *"(([^"\\]|\\.){160,})"/"role":""/g')"
   printf '%s\n' "$logged" >> "$log" 2>/dev/null
 fi
-if [ "$KOLOFT_TMUX_FOLLOW" = 1 ] && [ -n "$TMUX" ]; then
-  id="$(printf '%s' "$input" | tr -d '\n' | sed -n 's/.*"conversation_id" *: *"\([0-9a-f-][0-9a-f-]*\)".*/\1/p')"
-  if [ -n "$id" ]; then
-    # ADR-0044 PLATFORM§35
-    nf="$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux"
-    printf 'k-%s' "$id" > "$nf"
-    now="$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null)"
-    if [ "$now" != "k-$id" ] && ! tmux rename-session -t "$TMUX_PANE" "k-$id" 2>/dev/null; then
-      if [ -n "$now" ]; then printf '%s' "$now" > "$nf"; else rm -f "$nf"; fi
-    fi
-    [ -n "$log" ] && printf '%s' "$(basename "$log")" > "$(dirname "$log")/k-$id.agy-log"
+id="$(printf '%s' "$input" | tr -d '\n' | sed -n 's/.*"conversation_id" *: *"\([0-9a-f-][0-9a-f-]*\)".*/\1/p')"
+notice="$KOLOFT_NOTICE"
+shown="$notice.shown"; left="$notice.left"
+was="$([ -n "$notice" ] && cat "$shown" 2>/dev/null)"
+if [ -n "$id" ] && [ -n "$notice" ] && [ "$was" != "$id" ]; then
+  if [ -n "$was" ]; then
+    { grep -v -x -F "$id" "$left" 2>/dev/null; printf '%s\n' "$was"; } > "$left.$$" && mv -f "$left.$$" "$left"
   fi
+  printf '%s' "$id" > "$shown.$$" && mv -f "$shown.$$" "$shown"
+fi
+if [ "$KOLOFT_TMUX_FOLLOW" = 1 ] && [ -n "$TMUX" ]; then
+  # ADR-0044 PLATFORM§35
+  [ -n "$id" ] && name_tmux_session "$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux" "k-$id" "$(tmux_name_now)"
+  tmux_name="$(tmux_name_now)"
+  [ -n "$log" ] && [ -n "$tmux_name" ] && printf '{"tmux":"%s"}\n' "$tmux_name" >> "$log" 2>/dev/null
+  [ -n "$log" ] && [ -n "$id" ] && [ "$tmux_name" = "k-$id" ] && printf '%s' "$(basename "$log")" > "$(dirname "$log")/k-$id.agy-log"
 fi
 [ -n "$KOLOFT_AGY_OWNER_TITLE" ] && printf '%s' "$input" | sh -c "$KOLOFT_AGY_OWNER_TITLE"
 exit 0

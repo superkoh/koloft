@@ -19,11 +19,12 @@ import {
   setExtensionEnabled,
   uninstallExtension
 } from './extensionManager'
-import { hostComposing } from './hostComposition'
+import { userComposing } from './userComposition'
 import type { PageDialogs } from './pageDialogs'
 import type { PageDownloads } from './pageDownloads'
 import type { PageRouting } from './pageRouting'
 import type { PageTools } from './pageTools'
+import type { PopupTabs } from './popupTabs'
 import type { SitePermissions } from './sitePermissions'
 import type { WebPages } from './webPages'
 
@@ -34,11 +35,15 @@ export interface PageChannelDeps {
   pageDownloads: PageDownloads
   pageRouting: PageRouting
   pageTools: PageTools
+  popupTabs: PopupTabs
   openExternal(url: string): void
 }
 
 export function registerPageChannels(ipc: MainIpc, deps: PageChannelDeps): void {
   const { webPages, sitePermissions, pageDialogs, pageDownloads, pageRouting, pageTools } = deps
+  ipc.handle(CHANNELS.popupCall, (guestId: unknown, what: unknown, ...args: unknown[]) =>
+    deps.popupTabs.call(guestId, what, ...args)
+  )
   ipc.onEvent(CHANNELS.guestLimit, (e) => {
     e.returnValue = pageTools.guestLimit()
   })
@@ -50,9 +55,9 @@ export function registerPageChannels(ipc: MainIpc, deps: PageChannelDeps): void 
     webPages.recordOwner(guestId, ownerTabId)
   })
   ipc.on(CHANNELS.overlayReady, () => pageRouting.overlayReady())
-  ipc.on(CHANNELS.hostComposing, (on: unknown) => hostComposing(on === true))
+  ipc.on(CHANNELS.userComposing, (on: unknown) => userComposing(on === true))
   // PLATFORM§10
-  ipc.onEvent(CHANNELS.pageFieldLeft, (e) => {
+  ipc.onEvent(CHANNELS.inputMethodBackNeeded, (e) => {
     if (e.sender.session !== session.fromPartition(BROWSER_PARTITION)) return
     ipc.push(CHANNELS.takeInputMethodBack)
   })

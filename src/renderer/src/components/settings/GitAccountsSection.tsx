@@ -88,7 +88,7 @@ function rowNote(a: GitAccountView): string {
 
 function tokenError(r: GitTokenAddResult, platform: GitPlatform): string | null {
   if (r.ok) return null
-  if (r.error === 'machine') return r.message
+  if ('message' in r) return r.message
   const who = gitPlatformName(platform)
   if (r.error === 'bad-url') return 'That server address does not look right.'
   if (r.error === 'rejected')
@@ -128,8 +128,9 @@ export function GitAccountsSection(): JSX.Element {
   const remoteHosts = useStore((s) =>
     s.workspaceRows.flatMap((r) => (r.workspace.remote ? [r.workspace.remote.host] : [])).join('\n')
   )
-  const [machine, setMachine] = useState<string | undefined>(focusMachine)
+  const [machine, setMachine] = useState<string | undefined>()
   const headRef = useRef<HTMLDivElement>(null)
+  const latestSignIn = useRef(0)
   const machines = [
     ...new Set([
       ...remoteHosts.split('\n').filter(Boolean),
@@ -209,8 +210,10 @@ export function GitAccountsSection(): JSX.Element {
       return
     }
     setAdding({ step: 'login', platform, url, progress: { phase: 'checking' }, again })
-    const r = await window.api.gitAccounts.loginStart(platform, url, machine)
-    if (r.ok) return
+    const thisSignIn = ++latestSignIn.current
+    window.api.gitAccounts.loginCancel()
+    const r = await window.api.gitAccounts.loginStart(platform, url, machine, again)
+    if (r.ok || thisSignIn !== latestSignIn.current) return
     if (r.error === 'machine') {
       const progress = { phase: 'failed' as const, message: r.message }
       setAdding({ step: 'login', platform, url, progress, again })
@@ -271,6 +274,7 @@ export function GitAccountsSection(): JSX.Element {
                 key={a.id}
                 account={a}
                 where={where}
+                onMachine={machine !== undefined}
                 removal={removal?.id === a.id ? removal : null}
                 onAskRemove={() => setRemoval((cur) => unlessBusy(cur) ?? { id: a.id })}
                 onCancelRemove={() => setRemoval(null)}
@@ -326,7 +330,7 @@ export function GitAccountsSection(): JSX.Element {
           platform={adding.platform}
           url={adding.url}
           why={adding.why}
-          login={adding.again}
+          again={adding.again}
           onClose={() => setAdding(null)}
         />
       )}
@@ -397,6 +401,7 @@ function GitHostBox({
 function GitAccountRow({
   account: a,
   where,
+  onMachine,
   removal,
   onAskRemove,
   onCancelRemove,
@@ -406,6 +411,7 @@ function GitAccountRow({
 }: {
   account: GitAccountView
   where: string
+  onMachine: boolean
   removal: Removal | null
   onAskRemove(): void
   onCancelRemove(): void
@@ -446,7 +452,20 @@ function GitAccountRow({
           <IconClose size={12} />
         </button>
       </div>
-      {removal?.problem && (
+      {removal?.problem && !onMachine && (
+        <div className="acct-confirm">
+          <span className="acct-login-state bad">
+            Koloft could not remove its Keychain token, so the account is kept. Try again to retry.
+          </span>
+          <button className="mini" onClick={() => onRemove(false)}>
+            Try again
+          </button>
+          <button className="mini" onClick={onCancelRemove}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {removal?.problem && onMachine && (
         <div className="acct-confirm">
           <span>
             Koloft could not reach {where} ({removal.problem}), so <b>{a.login}</b> is still there.
@@ -627,18 +646,18 @@ function GitTokenBox({
   platform,
   url,
   why,
-  login,
+  again,
   onClose
 }: {
   machine: string | undefined
   platform: GitPlatform
   url: string
   why?: string
-  login?: string
+  again?: string
   onClose(): void
 }): JSX.Element {
   const [secret, setSecret] = useState('')
-  const [username, setUsername] = useState(login ?? '')
+  const [username, setUsername] = useState(again ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const host = gitHostOf(url)
@@ -659,7 +678,8 @@ function GitTokenBox({
       url,
       token: secret.trim(),
       ...(needsUser && { username: username.trim() }),
-      ...(machine && { machine })
+      ...(machine && { machine }),
+      ...(again && { again })
     })
     setBusy(false)
     // ADR-0002

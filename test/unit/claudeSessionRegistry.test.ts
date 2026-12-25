@@ -3,9 +3,13 @@ import { execFileSync, spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { envOutsideATab } from './helpers/envOutsideATab'
 import {
-  LIVE_REGISTRY_ON_A_MACHINE_SH,
+  LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH,
   claudePeerNames,
+  heldByOneClaudeOnMachineSince,
+  heldByOneClaudeSince,
+  heldOnMachineOutsideKoloft,
   claudeShowsAPanel,
   claudeShowsAPanelOnMachine,
   messagingSocketOf,
@@ -153,51 +157,135 @@ describe("claude's own session registry: the socket a session takes messages on"
   })
 })
 
+// CC§11
+describe("claude's own session registry: since when one claude alone runs a session on this Mac", () => {
+  it('is since that claude started, or since it moved to the session by /resume or /clear; an entry a hard-killed claude left does not count, and there is no answer while two run it', async () => {
+    const write = (pid: number, more: object): void =>
+      fs.writeFileSync(
+        path.join(dir, `${pid}.json`),
+        JSON.stringify({ pid, sessionId: SID, procStart: START, ...more })
+      )
+    const startOf = async (pid: number): Promise<string | null> => (pid === 12345 ? null : START)
+    write(12345, { startedAt: 1000 })
+    expect(await heldByOneClaudeSince(SID, dir, startOf)).toBeNull()
+    write(29948, { startedAt: 5000 })
+    expect(await heldByOneClaudeSince(SID, dir, startOf)).toBe(5000)
+    write(29948, { startedAt: 5000, sessionSince: 9000 })
+    expect(await heldByOneClaudeSince(SID, dir, startOf)).toBe(9000)
+    write(30001, { startedAt: 7000 })
+    expect(await heldByOneClaudeSince(SID, dir, startOf)).toBeNull()
+  })
+})
+
 // CC§5 CC§11
 describe('the registry of a claude on another machine, read through ssh', () => {
-  const readOnMachine = (home: string): string =>
-    execFileSync('sh', ['-c', LIVE_REGISTRY_ON_A_MACHINE_SH], {
-      env: { ...process.env, HOME: home }
+  const listOnMachine = (home: string, locale: Record<string, string> = {}): string =>
+    execFileSync('sh', ['-c', LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH], {
+      env: { ...envOutsideATab(), HOME: home, ...locale }
     }).toString()
-
-  it('gives the socket of the claude running in the tab, not the entry a hard-killed claude left behind nor a /fork copy’s', () => {
+  const startAsTheMachineReportsIt = (pid: number): string => {
+    const stat = `/proc/${pid}/stat`
+    if (!fs.existsSync(stat)) {
+      const utc = { ...process.env, LC_ALL: 'C', TZ: 'UTC' }
+      return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { env: utc })
+        .toString()
+        .trim()
+    }
+    const text = fs.readFileSync(stat, 'utf8')
+    return text.slice(text.lastIndexOf(')') + 2).split(' ')[19]
+  }
+  const write = (pid: number | undefined, fields: Record<string, string | number>): void => {
     const sessions = path.join(dir, '.claude', 'sessions')
     fs.mkdirSync(sessions, { recursive: true })
-    const write = (pid: number | undefined, kind: string): void =>
-      fs.writeFileSync(
-        path.join(sessions, `${pid}.json`),
-        JSON.stringify(
-          { pid, sessionId: SID, kind, messagingSocketPath: `/tmp/cc-socks/${pid}.sock` },
-          null,
-          2
-        )
-      )
+    fs.writeFileSync(
+      path.join(sessions, `${pid}.json`),
+      JSON.stringify({ pid, sessionId: SID, kind: 'interactive', ...fields }, null, 2)
+    )
+  }
+  const A_START_THE_PID_NEVER_HAD = 'Thu Sep 24 08:00:00 2026'
+
+  it('gives the socket of the claude running in the tab, not the entry a hard-killed claude left behind, one whose pid another process now has, nor a /fork copy’s, whatever language the machine’s shell runs in', () => {
+    const socket = (pid: number | undefined): string => `/tmp/cc-socks/${pid}.sock`
     const gone = spawnSync('true').pid
-    write(gone, 'interactive')
-    write(process.ppid, 'bg')
-    expect(tabSocketOnMachine(readOnMachine(dir), SID)).toBeNull()
-    write(process.pid, 'interactive')
-    fs.writeFileSync(path.join(sessions, `${process.pid}.0123abcd.key`), 'not json')
-    expect(tabSocketOnMachine(readOnMachine(dir), SID)).toBe(`/tmp/cc-socks/${process.pid}.sock`)
+    write(gone, { procStart: START, messagingSocketPath: socket(gone) })
+    write(process.ppid, {
+      procStart: startAsTheMachineReportsIt(process.ppid),
+      kind: 'bg',
+      messagingSocketPath: socket(process.ppid)
+    })
+    write(process.pid, {
+      procStart: A_START_THE_PID_NEVER_HAD,
+      messagingSocketPath: socket(process.pid)
+    })
+    expect(tabSocketOnMachine(listOnMachine(dir), SID)).toBeNull()
+    write(process.pid, {
+      procStart: startAsTheMachineReportsIt(process.pid),
+      messagingSocketPath: socket(process.pid)
+    })
+    fs.writeFileSync(path.join(dir, '.claude', 'sessions', `${process.pid}.0123abcd.key`), 'x')
+    expect(tabSocketOnMachine(listOnMachine(dir), SID)).toBe(socket(process.pid))
+    const chinese = { LANG: 'zh_CN.UTF-8', LC_ALL: 'zh_CN.UTF-8' }
+    expect(tabSocketOnMachine(listOnMachine(dir, chinese), SID)).toBe(socket(process.pid))
   })
 
   it('finds nothing on a machine where claude never ran', () => {
-    expect(tabSocketOnMachine(readOnMachine(dir), SID)).toBeNull()
+    expect(tabSocketOnMachine(listOnMachine(dir), SID)).toBeNull()
   })
 
-  it('says a panel is open while the claude running in the tab reads waiting, not while a hard-killed one’s entry still does, and cannot say without an entry', () => {
-    const sessions = path.join(dir, '.claude', 'sessions')
-    fs.mkdirSync(sessions, { recursive: true })
-    const write = (pid: number | undefined, status: string): void =>
-      fs.writeFileSync(
-        path.join(sessions, `${pid}.json`),
-        JSON.stringify({ pid, sessionId: SID, kind: 'interactive', status })
-      )
-    expect(claudeShowsAPanelOnMachine(readOnMachine(dir), SID)).toBeUndefined()
-    write(spawnSync('true').pid, 'waiting')
-    write(process.pid, 'idle')
-    expect(claudeShowsAPanelOnMachine(readOnMachine(dir), SID)).toBe(false)
-    write(process.pid, 'waiting')
-    expect(claudeShowsAPanelOnMachine(readOnMachine(dir), SID)).toBe(true)
+  describe('whether a claude Koloft did not start still runs the session there', () => {
+    it('a live one in a plain terminal holds it; an entry a hard-killed one left or one whose pid another process now has does not', () => {
+      write(spawnSync('true').pid, { procStart: START })
+      write(process.ppid, { procStart: A_START_THE_PID_NEVER_HAD })
+      expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(false)
+      write(process.pid, { procStart: startAsTheMachineReportsIt(process.pid) })
+      fs.writeFileSync(path.join(dir, '.claude', 'sessions', `${process.pid}.ab12.key`), 'x')
+      expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(true)
+      expect(heldOnMachineOutsideKoloft(listOnMachine(dir), 'another-session')).toBe(false)
+    })
+
+    it('one in the tmux of the Koloft tab for that session is Koloft’s own, while one in the owner’s own tmux or in a window opened inside another session’s Koloft tmux holds it', () => {
+      const procStart = startAsTheMachineReportsIt(process.pid)
+      write(process.pid, { procStart, tmux: `k-${SID}:@0.%0` })
+      expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(false)
+      write(process.pid, { procStart, tmux: 'work:@1.%3' })
+      expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(true)
+      write(process.pid, { procStart, tmux: 'k-424b6fd0-a45c-489b-a221-8346f11d37ed:@1.%1' })
+      expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(true)
+    })
+
+    it('a live /fork or /background copy does not hold it, as claude --resume joins that copy', () => {
+      const procStart = startAsTheMachineReportsIt(process.pid)
+      write(process.pid, { procStart, kind: 'bg' })
+      expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(false)
+    })
+
+    it('finds nothing on a machine where claude never ran', () => {
+      expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(false)
+    })
+  })
+
+  it('says since when one claude alone runs the session: since it started, or since it moved to the session by /resume or /clear, whatever a hard-killed one left; there is no answer while two run it', () => {
+    const since = (): number | null => heldByOneClaudeOnMachineSince(listOnMachine(dir), SID)
+    const procStart = startAsTheMachineReportsIt(process.pid)
+    write(spawnSync('true').pid, { procStart: START, startedAt: 1000 })
+    expect(since()).toBeNull()
+    write(process.pid, { procStart, startedAt: 5000 })
+    expect(since()).toBe(5000)
+    write(process.pid, { procStart, startedAt: 5000, sessionSince: 9000 })
+    expect(since()).toBe(9000)
+    write(process.ppid, { procStart: startAsTheMachineReportsIt(process.ppid), startedAt: 7000 })
+    expect(since()).toBeNull()
+  })
+
+  it('says a panel is open while the claude running in the tab reads waiting, not while the entry of a hard-killed one or of one whose pid another process now has still does, and cannot say without an entry', () => {
+    const procStart = startAsTheMachineReportsIt(process.pid)
+    expect(claudeShowsAPanelOnMachine(listOnMachine(dir), SID)).toBeUndefined()
+    write(spawnSync('true').pid, { procStart: START, status: 'waiting' })
+    write(process.ppid, { procStart: A_START_THE_PID_NEVER_HAD, status: 'waiting' })
+    expect(claudeShowsAPanelOnMachine(listOnMachine(dir), SID)).toBeUndefined()
+    write(process.pid, { procStart, status: 'idle' })
+    expect(claudeShowsAPanelOnMachine(listOnMachine(dir), SID)).toBe(false)
+    write(process.pid, { procStart, status: 'waiting' })
+    expect(claudeShowsAPanelOnMachine(listOnMachine(dir), SID)).toBe(true)
   })
 })

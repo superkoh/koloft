@@ -6,6 +6,7 @@ export interface FileAcc {
   added: number
   removed: number
   wroteAt: number
+  onlyInHistory?: true
 }
 
 const MAX_FILES = 300
@@ -15,15 +16,23 @@ export function noteWrite(
   abs: string,
   added: number,
   removed: number,
-  at: number
+  at: number,
+  fromHistory = false
 ): void {
   const cur = files.get(abs)
   if (cur && cur.access === 'wrote') {
     cur.added += added
     cur.removed += removed
     cur.wroteAt = Math.max(cur.wroteAt, at)
+    if (!fromHistory) delete cur.onlyInHistory
   } else {
-    files.set(abs, { access: 'wrote', added, removed, wroteAt: at })
+    files.set(abs, {
+      access: 'wrote',
+      added,
+      removed,
+      wroteAt: at,
+      ...(fromHistory && { onlyInHistory: true as const })
+    })
   }
 }
 
@@ -40,10 +49,15 @@ export function touchedItem(src: string, acc: FileAcc): PreviewItem {
   if (acc.added) item.added = acc.added
   if (acc.removed) item.removed = acc.removed
   if (acc.access === 'wrote') item.wroteAt = acc.wroteAt
+  if (acc.onlyInHistory) item.onlyInHistory = true
   return item
 }
 
-export function wroteEvent(touched: Map<string, FileAcc>, last: string, liveWrites: number) {
+export function wroteEvent(
+  touched: Map<string, FileAcc>,
+  last: string | undefined,
+  liveWrites: number
+) {
   return {
     type: 'files-changed' as const,
     files: capTouched([...touched].map(([src, acc]) => touchedItem(src, acc))),

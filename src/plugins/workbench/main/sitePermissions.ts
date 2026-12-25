@@ -56,7 +56,7 @@ export class SitePermissions {
     }
     const id = crypto.randomUUID()
     this.pending.set(id, { guestId, origin, permission, answer: callback })
-    this.d.push(CHANNELS.permissionAsk, { id, origin, permission })
+    this.d.push(CHANNELS.permissionAsk, { id, origin, permission, guestId })
   }
 
   answer(id: unknown, granted: unknown): void {
@@ -68,6 +68,13 @@ export class SitePermissions {
       this.answers.set(key, granted === true)
     }
     pending.answer(granted === true)
+    for (const [otherId, other] of [...this.pending]) {
+      const answered = this.remembered(other.origin, other.permission)
+      if (answered === undefined) continue
+      this.pending.delete(otherId)
+      other.answer(answered)
+      this.d.push(CHANNELS.permissionDrop, otherId)
+    }
   }
 
   cancel(id: unknown): void {
@@ -129,10 +136,11 @@ export class SitePermissions {
     }
     if (decision.kind === 'refuse') {
       callback(false)
-      if (decision.tell) {
+      if (decision.tell && !this.d.isOverlay(page)) {
         this.d.push(CHANNELS.permissionRefused, {
           origin: decision.origin,
-          permission: decision.permission
+          permission: decision.permission,
+          guestId: page.id
         })
       }
       return

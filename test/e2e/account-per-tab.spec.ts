@@ -37,11 +37,13 @@ import {
   panelTerm,
   runIn,
   sendShortcut,
+  switchToRow,
   terminalText,
   wsRows,
   type AgentName
 } from './helpers/p1'
 import { untilTheActiveTabsTranscriptIsWritten } from './helpers/restartNoAccount'
+import { TITLE_SYSTEM } from '../../src/plugins/sessions/main/sessionTitle'
 
 test.setTimeout(240_000)
 
@@ -57,6 +59,7 @@ const KEYCHAIN_OF_A_DEV_BUILD = {
   custom: 'koloft-dev-custom-endpoint',
   'agy-home': 'koloft-dev-agy-home'
 } as const
+const KEYCHAIN_THAT_HOLDS_NO_ACCOUNT = 'koloft-dev-terminal-hosts'
 
 type Kind = 'oauth' | 'apikey' | 'custom' | 'codex-home' | 'agy-home'
 
@@ -163,8 +166,15 @@ const claudeCalls = (env: E2EEnv): ClaudeCall[] =>
     (c) => path.basename(path.dirname(c.cwd)) !== 'conductors'
   )
 
-const assistCalls = (env: E2EEnv): { account: Record<string, string> }[] =>
-  jsonl(path.join(env.home, 'fake-claude-print-calls.jsonl'))
+interface PrintCall {
+  argv: string[]
+  account: Record<string, string>
+}
+
+const titleCalls = (env: E2EEnv): PrintCall[] =>
+  jsonl<PrintCall>(path.join(env.home, 'fake-claude-print-calls.jsonl')).filter((c) =>
+    c.argv.includes(TITLE_SYSTEM)
+  )
 
 interface CodexServer {
   argv: string[]
@@ -350,12 +360,19 @@ test.describe('which account each kind of tab starts on, with which environment 
           )
         )
       }
-      await expect
-        .poll(() => assistCalls(env).length, { timeout: A_LAUNCH_IS_LOGGED_WITHIN_MS })
-        .toBeGreaterThan(0)
+      await switchToRow(
+        page,
+        wsRows(page, HERE).filter({ hasText: /^Fake session: project notes/ })
+      )
+      const title = await afterOneMore(
+        page,
+        () => titleCalls(env),
+        () =>
+          runIn(page, centerTerm(page), '/koloft session new --backend claude -- Tidy up the notes')
+      )
       t.cell('Assist’s one-shot claude -p (the title of a new session)', [
         '  its account environment:',
-        ...sorted(assistCalls(env)[0].account).map((l) => `  ${l}`)
+        ...sorted(title.account).map((l) => `  ${l}`)
       ])
     } finally {
       await quitAndClose(app)
@@ -657,10 +674,10 @@ test.describe('which account each kind of tab starts on, with which environment 
       const tabId = (await wsRows(page, HERE).getAttribute('data-tab-id'))!
       const withNoSpaces = async (): Promise<string> =>
         (await terminalText(page, tabId)).replace(/\s+/g, '')
-      await expect.poll(withNoSpaces, { timeout: 30_000 }).toContain('koloft:couldnotread')
+      await expect.poll(withNoSpaces, { timeout: 30_000 }).toContain('koloft:Koloftcouldnotopen')
       t.cell('Claude Code on this Mac, its account’s secret gone from the Keychain', [
         `  claude started: ${claudeCalls(env).length > callsBefore ? 'yes' : 'no'}`,
-        `  the refusal names the account and the Keychain: ${/koloft:couldnotread[^.]*made-up-gone[^.]*Keychain/.test(await withNoSpaces()) ? 'yes' : 'no'}`
+        `  the refusal names the account: ${/koloft:Koloftcouldnotopenthesign-inofmade-up-gone/.test(await withNoSpaces()) ? 'yes' : 'no'}`
       ])
       let refusal = ''
       await newSessionInWith(page, THERE, 'Claude')
@@ -709,6 +726,7 @@ test.describe('what each kind of account leaves in the Keychain (the test keycha
         Record<string, string>
       >
       return Object.keys(all)
+        .filter((svc) => svc !== KEYCHAIN_THAT_HOLDS_NO_ACCOUNT)
         .sort()
         .flatMap((svc) =>
           Object.keys(all[svc])

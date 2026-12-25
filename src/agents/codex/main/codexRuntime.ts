@@ -1,38 +1,59 @@
-import { execFile } from 'child_process'
-import { promisify } from 'util'
+import path from 'path'
 import { codexEnvironment } from './codexTransport'
-import { resolveCliRuntime, type CliRuntime, type CliSpec } from '../../../main/cliRuntime'
-import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from './codexMinimum'
+import type { CliSpec } from '../../../main/cliRuntime'
+import type { TestedVersions, VersionsNow } from '../../../main/testedVersions'
+import { OwnCopy } from '@agents/kit/main/ownCopy'
+import { agent } from '../agent'
+import {
+  codexInstallCommand,
+  CODEX_NOT_INSTALLED,
+  MIN_CODEX_VERSION,
+  TESTED_CODEX_VERSION
+} from '../shared/codexMinimum'
 
-const exec = promisify(execFile)
-
-export type CodexRuntime = CliRuntime
-
-const CODEX: CliSpec = {
+const CODEX: Omit<CliSpec, 'testedLine'> = {
   command: 'codex',
   testCommandEnv: 'KOLOFT_CODEX_CMD',
   name: 'Codex',
   cliName: 'Codex CLI',
-  notInstalled: `Install Codex CLI ${MIN_CODEX_VERSION} or newer to start Codex sessions.`,
+  notInstalled: CODEX_NOT_INSTALLED,
   environment: (env) => codexEnvironment(env),
-  version: /codex-cli (\d+)\.(\d+)\.(\d+)/,
-  // CODEX§7
-  testedLine: TESTED_CODEX_LINE
+  version: /codex-cli (\d+)\.(\d+)\.(\d+)/
 }
-
-export function resolveCodexRuntime(
-  options: { env?: NodeJS.ProcessEnv; shell?: string } = {}
-): Promise<CodexRuntime> {
-  return resolveCliRuntime(CODEX, options)
-}
-
-const CODEX_UPDATE_TIMEOUT_MS = 5 * 60_000
 
 // CODEX§22
-export async function updateCodex(runtime: CodexRuntime): Promise<void> {
-  await exec(runtime.binary, ['update'], {
-    env: runtime.env,
-    timeout: CODEX_UPDATE_TIMEOUT_MS,
-    maxBuffer: 1024 * 1024
-  }).catch(() => undefined)
-}
+const OPENAI_SIGNS_AS_TEAM = '2DC432GLL2'
+
+export type ListOfTestedVersions = Pick<TestedVersions, 'of'>
+
+// CODEX§7
+export const codexVersionsNow = (list: ListOfTestedVersions): VersionsNow =>
+  list.of(agent.id, { tested: TESTED_CODEX_VERSION, minimum: MIN_CODEX_VERSION })
+
+const PATH_WITH_NO_CODEX_OF_THE_PERSONS = '/usr/bin:/bin:/usr/sbin:/sbin'
+
+export const codexOwnCopy = (userData: string, list: ListOfTestedVersions): OwnCopy =>
+  new OwnCopy({
+    spec: CODEX,
+    minVersion: MIN_CODEX_VERSION,
+    howToUpdate: 'Run "codex update"',
+    // CODEX§22
+    argsThatOnlyReadTheSettings: ['features', 'list'],
+    versionsNow: () => codexVersionsNow(list),
+    makersTeam: OPENAI_SIGNS_AS_TEAM,
+    userData,
+    // CODEX§22
+    programOnceComplete: (folder) => path.join(folder, 'packages/standalone/current/bin/codex'),
+    download: (into, version, loginEnv) => {
+      const bin = path.join(into, 'bin')
+      return {
+        command: codexInstallCommand(version),
+        env: {
+          ...loginEnv,
+          CODEX_HOME: into,
+          CODEX_INSTALL_DIR: bin,
+          PATH: `${PATH_WITH_NO_CODEX_OF_THE_PERSONS}:${bin}`
+        }
+      }
+    }
+  })

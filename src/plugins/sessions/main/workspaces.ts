@@ -30,7 +30,7 @@ import { dirExists } from '../../../main/fileTree'
 import { dirExistsSync } from '../../../main/resumePlan'
 import { isGitCheckoutAsync } from '../../../main/projectInfo'
 import { replacesTheConversation } from '../../../main/hookRouting'
-import { isRemoteKey, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
+import { barePath, isRemoteKey, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
 import {
   isWorkspaceWorkbenchKey,
   workspaceOfWorkbenchKey,
@@ -68,6 +68,7 @@ export interface WorkspaceManagerDeps {
   saveLayout(layout: LayoutV6): void
   projectInfo(p: string): ProjectInfo
   runningBindings(): Map<string, string>
+  tabsIn?(wsPath: string): string[]
   killTab(tabId: string): void
   pushRows(payload: WorkspaceRows[]): void
   freshness?(wsPath: string): WorkspaceFreshness | undefined
@@ -83,6 +84,7 @@ export interface WorkspaceManagerDeps {
   sessionsRunningOnTheMachine?(wsPath: string): string[]
   endOnTheMachine?(host: string, sessionKey: string): void
   hiddenRow?(id: string): boolean
+  answeredAboutItsSettings?(wsPath: string): boolean
   parentOf?(rowId: string): string | undefined
   conductorsRoot?: string
   scratchRoots?: readonly string[]
@@ -90,8 +92,8 @@ export interface WorkspaceManagerDeps {
 }
 
 // PLATFORM§1
-function gitWorktreeEntries(root: string): Promise<WorktreeEntry[]> {
-  return new Promise((resolve) => {
+async function gitWorktreeEntries(root: string): Promise<WorktreeEntry[]> {
+  const entries = await new Promise<WorktreeEntry[]>((resolve) => {
     execFile(
       'git',
       ['-C', root, 'worktree', 'list', '--porcelain'],
@@ -99,6 +101,7 @@ function gitWorktreeEntries(root: string): Promise<WorktreeEntry[]> {
       (err, stdout) => resolve(err ? [] : parseWorktreeEntries(stdout))
     )
   })
+  return Promise.all(entries.map(async (e) => ({ ...e, gone: !(await dirExists(e.dir)) })))
 }
 
 const NO_LINKED_WORKTREES_STAMP = 0
@@ -227,13 +230,6 @@ export class WorkspaceManager {
     return this.layout.workspaces.some((ws) => ws.path === wsPath)
   }
 
-  pinnedPaths(): { path: string; missing: boolean }[] {
-    return this.layout.workspaces.map((ws) => ({
-      path: ws.path,
-      missing: !isRemoteKey(ws.path) && !dirExistsSync(ws.path)
-    }))
-  }
-
   pinnedPathList(): string[] {
     return this.layout.workspaces.map((ws) => ws.path)
   }
@@ -282,7 +278,7 @@ export class WorkspaceManager {
   async worktrees(wsPath: string): Promise<WorktreeInfo[]> {
     const root = this.scope(wsPath).scanPath
     return (await this.worktreeEntries(wsPath))
-      .filter((e) => e.dir !== root)
+      .filter((e) => e.dir !== root && !e.gone)
       .map((e) => ({ name: path.basename(e.dir), dir: e.dir, branch: e.branch }))
   }
 
@@ -477,7 +473,7 @@ export class WorkspaceManager {
     dirOk: Map<string, boolean>
   ): string | undefined {
     if (!dir) return undefined
-    if (remote) return dir
+    if (remote) return barePath(dir)
     let ok = dirOk.get(dir)
     if (ok === undefined) dirOk.set(dir, (ok = dirExistsSync(dir)))
     return ok ? dir : undefined
@@ -520,12 +516,9 @@ export class WorkspaceManager {
 
   private runningTabsOf(wsPath: string): string[] {
     const bindings = this.deps.runningBindings()
-    const entry = this.rowsCache.find((e) => e.workspace.path === wsPath)
-    if (!entry) return []
-    return entry.rows
-      .filter((r) => r.running || r.pending)
-      .map((r) => (r.pending ? r.id : bindings.get(r.id)))
-      .filter((t): t is string => !!t)
+    const rows = this.rowsCache.find((e) => e.workspace.path === wsPath)?.rows ?? []
+    const tabsOfRows = rows.flatMap((r) => (r.pending ? r.id : (bindings.get(r.id) ?? [])))
+    return [...new Set([...tabsOfRows, ...(this.deps.tabsIn?.(wsPath) ?? [])])]
   }
 
   machineRunningWithNoTab(sessionKey: string): string | undefined {
@@ -715,7 +708,8 @@ export class WorkspaceManager {
         freshness: this.deps.freshness?.(e.workspace.path),
         plugins: this.deps.pluginData?.(e.workspace.path),
         gitAccount: this.deps.gitAccount?.(e.workspace.path),
-        ...(this.deps.gitPickable?.(e.workspace.path) && { gitPickable: true })
+        ...(this.deps.gitPickable?.(e.workspace.path) && { gitPickable: true }),
+        answeredAboutItsSettings: this.deps.answeredAboutItsSettings?.(e.workspace.path)
       },
       rows: e.rows.map((r) => {
         const where = whereNow(r)

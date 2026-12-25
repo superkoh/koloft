@@ -1,11 +1,18 @@
 import type { Terminal } from '@xterm/xterm'
+import { MOUSE_AND_FOCUS_REPORTS_OFF } from '@shared/endedProgramModes'
 
 interface Shown {
   term: Terminal
   sizedToPane: boolean
+  programEnded?: true
 }
 
 const shown = new Map<string, Shown>()
+
+export function wheelWouldTypeArrowKeysForAnEndedProgram(id: string, term: Terminal): boolean {
+  return !!shown.get(id)?.programEnded && term.buffer.active.type === 'alternate'
+}
+
 const awaitingAScreen = new Map<string, ((term: Terminal) => void)[]>()
 const LONGEST_WAIT_FOR_OUTPUT_ALREADY_SENT_MS = 1000
 const ATTRIBUTE_RESET_THAT_MARKS_WHAT_IS_WRITTEN = '\x1b[0m'
@@ -83,6 +90,13 @@ export async function lastLinesOnceWritten(id: string, count: number): Promise<s
 
 export function writeOnScreen(id: string, text: string): void {
   shown.get(id)?.term.write(text)
+}
+
+export function markProgramEnded(id: string): void {
+  const s = shown.get(id)
+  if (!s) return
+  s.programEnded = true
+  s.term.write(MOUSE_AND_FOCUS_REPORTS_OFF)
 }
 
 export function screenSizedToPane(id: string): void {

@@ -21,11 +21,13 @@ import {
   launchApp,
   osOutlets,
   pendingAttention,
-  pretendWindowFocused,
+  ownerWatchesTheWindow,
   quitAndClose
 } from './helpers/app'
 import {
   E2E_CODEX_ACCOUNT,
+  codexTrustsWorkspaceA,
+  codexTrustsWorkspaceAAndAsksAnywhereElse,
   installCodex,
   installFakeGh,
   seedNoClaudeAccountButStillSetUp,
@@ -43,7 +45,9 @@ import {
   commentOnPlan,
   expectOnePromptFromTheChecks,
   expectOnePromptFromTheComment,
+  expectOnePromptFromTheMention,
   expectOnePromptFromThePassage,
+  mentionPlanThenAsk,
   openInBrowse,
   putCommentOnFirstHunkInSession,
   sendFailingChecks,
@@ -53,17 +57,46 @@ import {
   writePlan
 } from './helpers/workbench'
 import { setupChangeFixture } from './helpers/filesFixture'
+import { expectBranchGone } from './helpers/gitFixture'
+import { koloftInSession } from './helpers/remoteTab'
 import {
+  aNoIsNotAskedAgainAndTheWorkspaceMenuTakesItBack,
+  aYesStartsItAgainWithTheProjectsSettings,
+  bringsItsOwnCodexSettings,
+  codexTrustsItAlready,
+  serversTheScreenJoins,
+  type CodexInAProject
+} from './helpers/projectSettings'
+import { showRunHistory } from './helpers/cron'
+import {
+  anOldSessionAsksAgainUntilThePersonPicksTheModel,
+  ASKS_TO_RUN_AN_MCP_TOOL,
   claudeRows,
   codexAnswers,
   codexCalls,
   codexRows,
+  backgroundTerminalsEnded,
   fakeCodexLog,
+  MCP_TOOL_APPROVAL_LINE,
+  modelPicks,
+  seedAnOldCodexSessionWhereAModelApproves,
   startCodex,
+  threadsLetGo,
+  toolApprovalAnswers,
   type CodexCall,
   type CodexWireLine
 } from './helpers/codex'
+import {
+  holdTheQueueOfTurnsCutOffIn,
+  messagesWaitForAnApproval,
+  messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll,
+  onceOpenAgainTheyRunAndThenTheNextOne,
+  promptsAnswered,
+  WAYS_A_CUT_LEAVES_THE_QUEUE,
+  type CodexTabWithASender
+} from './helpers/codexQueue'
 import { portOffset } from '../../src/shared/worktreeName'
+import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
 import { turnedOffLine } from '../../src/shared/sessionBackend'
 import {
   addWorkspace,
@@ -93,12 +126,13 @@ import {
   settingsOnDisk,
   snap,
   startSessionIn,
-  staysOnTheFolderPageNotTheButler,
+  showsTheFolderPage,
   switchToRow,
   termIds,
   terminalText,
   TWO_LINE_PROMPT,
   waitBooted,
+  waitStartupTurnOver,
   worktreeDialog,
   wsRows
 } from './helpers/p1'
@@ -109,9 +143,15 @@ const LONGER_THAN_OLD_15S_RESUME_DEADLINE_MS = 16_000
 const SLOW_VERSION_PROBE_MS = 10_000
 const LAUNCH_MUST_NOT_WAIT_FOR_PROBE_MS = 4000
 const CODEX_TRANSPORT_STOP_WORST_CASE_MS = 4000
+const PS_SLOW_BUT_IN_TIME_S = 3
+const PS_PAST_ITS_LIMIT_S = 7
+const ONE_3_S_PS_READ_AND_TWO_SECONDS_FOR_THE_STOP_AND_THE_ROW_MS = 5000
+const WELL_PAST_TWO_FAILED_PS_READS_AND_THE_STOP_MS = 30_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const A_REMOVAL_WOULD_HAVE_FINISHED_MS = 3000
+const OPEN_PAST_ITS_TURN_MS = 6_000
+const PRINTS_PAST_THE_MARK = 'for i in $(seq 20); do echo tick; sleep 1; done'
 
 function codexOpenOutputs(env: E2EEnv): string[] {
   return fs
@@ -122,7 +162,7 @@ function codexOpenOutputs(env: E2EEnv): string[] {
     .filter((item) => item?.type === 'commandExecution' && item.id.startsWith('open-'))
     .map((item) => item.aggregatedOutput)
 }
-function codexPrompts(env: E2EEnv): string[] {
+function clientTexts(env: E2EEnv, method: string): string[] {
   const file = path.join(env.home, 'fake-codex-wire.jsonl')
   if (!fs.existsSync(file)) return []
   return fs
@@ -131,13 +171,15 @@ function codexPrompts(env: E2EEnv): string[] {
     .flatMap((line) => {
       try {
         const { direction, frame } = JSON.parse(line)
-        const text = frame?.method === 'turn/start' ? frame.params?.input?.[0]?.text : undefined
+        const text = frame?.method === method ? frame.params?.input?.[0]?.text : undefined
         return direction === 'client' && typeof text === 'string' ? [text] : []
       } catch {
         return []
       }
     })
 }
+const codexPrompts = (env: E2EEnv): string[] => clientTexts(env, 'turn/start')
+const codexQueued = (env: E2EEnv): string[] => clientTexts(env, 'thread/queue/add')
 async function startCodexInWorktree(page: Page, env: E2EEnv, name: string): Promise<CodexCall> {
   const before = codexCalls(env).length
   await newIn(page, true)
@@ -147,6 +189,27 @@ async function startCodexInWorktree(page: Page, env: E2EEnv, name: string): Prom
   await expect(codexRows(page).filter({ hasText: 'Starting…' })).toHaveCount(0)
   return codexCalls(env)[before]
 }
+async function aCodexTabBesideAClaudeOne(page: Page, env: E2EEnv): Promise<CodexTabWithASender> {
+  await startSessionIn(page, 'ws-b')
+  const sender = wsRows(page, 'ws-b').first()
+  await expect(sender).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+  const { sessionId } = await startCodex(page, env)
+  return {
+    page,
+    home: env.home,
+    codexTab: (await codexRows(page).getAttribute('data-tab-id'))!,
+    codexId: sessionId,
+    senderTab: (await sender.getAttribute('data-tab-id'))!
+  }
+}
+const inWorkspaceA = (page: Page, env: E2EEnv): CodexInAProject => ({
+  page,
+  wsName: 'ws-a',
+  folder: env.workspaces.a,
+  servers: () => serversTheScreenJoins(env),
+  screens: () => codexCalls(env),
+  wire: () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+})
 async function restoreFromTheFirstMenuOpenedAfterLaunch(page: Page): Promise<void> {
   await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
   const restore = page.locator('.menu .mi', { hasText: 'Restore session' })
@@ -161,6 +224,50 @@ async function newIn(
   await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
   const item = worktree ? 'New worktree session' : method ? `New ${method} session` : 'New session'
   await page.locator('.menu .mi', { hasText: item }).click()
+}
+async function closeACodexTabWhilePsTakes(env: E2EEnv, seconds: number): Promise<number> {
+  installCodex(env)
+  seedSettings(env, { hintsOff: true })
+  const slowPs = path.join(env.fakeBin, 'ps')
+  const slowReads = path.join(env.home, 'ps-slow-reads.txt')
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await startCodex(page, env)
+    const servingTheTab = (): number[] =>
+      fakeCodexLog<{ pid: number; tabId: string | null }>(env, 'fake-codex-server-calls.jsonl')
+        .filter((call) => call.tabId && processAlive(call.pid))
+        .map((call) => call.pid)
+    await expect.poll(servingTheTab).toHaveLength(1)
+    const [server] = servingTheTab()
+    fs.writeFileSync(
+      slowPs,
+      `#!/bin/sh\necho slow >> '${slowReads}'\nsleep ${seconds}\nexec /bin/ps "$@"\n`,
+      { mode: 0o755 }
+    )
+    const closedAt = Date.now()
+    await sendShortcut(app, 'shortcut:close-tab')
+    const failed = page.locator('.toast-msg', { hasText: 'Could not read the process table' })
+    let saidItFailed = false
+    await expect
+      .poll(
+        async () => {
+          if (await failed.count()) saidItFailed = true
+          return /\bcold\b/.test((await codexRows(page).getAttribute('class')) ?? '')
+        },
+        { timeout: WELL_PAST_TWO_FAILED_PS_READS_AND_THE_STOP_MS, intervals: [200] }
+      )
+      .toBe(true)
+    const msToCold = Date.now() - closedAt
+    expect(saidItFailed).toBe(false)
+    expect(fs.readFileSync(slowReads, 'utf8')).toContain('slow')
+    await expect.poll(() => processAlive(server)).toBe(false)
+    return msToCold
+  } finally {
+    fs.rmSync(slowPs, { force: true })
+    await quitAndClose(app)
+  }
 }
 test.describe('Codex sessions through the real method chooser, process transport, saved history and UI lifecycle, with only the external CLI faked', () => {
   test('two saved Codex sessions remain switchable through native startup prompts and a new session', async ({
@@ -232,7 +339,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('/new in a Codex tab binds its one row to the new thread, as /clear does in Claude, and the old thread waits in Restore session, which resumes it', async ({
+  test('/new in a Codex tab binds its one row to the new thread, as /clear does in Claude, and the old thread waits in Restore session, which resumes it in a tab of its own once Codex let it go', async ({
     env
   }) => {
     installCodex(env)
@@ -242,8 +349,9 @@ test.describe('Codex sessions through the real method chooser, process transport
       const page = await app.firstWindow()
       await waitBooted(page)
       fs.writeFileSync(path.join(env.home, 'fake-codex-next-title'), 'Before new')
+      fs.writeFileSync(path.join(env.home, 'fake-codex-holds-a-left-thread-ms'), '0')
       const before = await startCodex(page, env)
-      await expect(codexRows(page).filter({ hasText: 'Before new' })).toHaveCount(1)
+      await waitStartupTurnOver(page, 'ws-a', 'Before new')
       const tabs = await termIds(page)
 
       fs.writeFileSync(path.join(env.home, 'fake-codex-next-title'), 'After new')
@@ -257,6 +365,9 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(codexRows(page)).toHaveClass(/\bactive\b/)
       await expect(codexRows(page)).toHaveCount(1)
       expect(await termIds(page)).toEqual(tabs)
+      await expect
+        .poll(() => threadsLetGo(fakeCodexLog(env, 'fake-codex-wire.jsonl')))
+        .toEqual([before.sessionId])
 
       await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
       await page.locator('.menu .mi', { hasText: 'Restore session' }).click()
@@ -269,6 +380,121 @@ test.describe('Codex sessions through the real method chooser, process transport
         sessionId: before.sessionId
       })
       await expect(codexRows(page)).toHaveCount(2)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§21
+  test('a Codex conversation left by /new while it works keeps its own row, working and then asking the owner with the red dot; closing the tab or quitting names it; a click on the row brings its question back in the same tab, where a yes lets it finish', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    fs.writeFileSync(path.join(env.home, 'fake-codex-draws-its-box'), '')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const titleOfTheNext = path.join(env.home, 'fake-codex-next-title')
+      fs.writeFileSync(titleOfTheNext, 'Old work')
+      const started = await startCodex(page, env)
+      await waitStartupTurnOver(page, 'ws-a', 'Old work')
+      const tabs = await termIds(page)
+      const old = codexRows(page).filter({ hasText: 'Old work' })
+      const fresh = codexRows(page).filter({ hasText: 'New work' })
+      const redDot = old.locator('.ws-tab-unread:not(.just-done)')
+
+      await runIn(page, centerTerm(page), 'approve later')
+      await expect(old).toHaveClass(/st-working/)
+      fs.writeFileSync(titleOfTheNext, 'New work')
+      await runIn(page, centerTerm(page), '/new')
+      await waitStartupTurnOver(page, 'ws-a', 'New work')
+      await expect(fresh).toHaveClass(/\bactive\b/)
+      await expect(old).toHaveClass(/st-working/)
+      await expect(old).not.toHaveClass(/\bactive\b/)
+
+      await sendShortcut(app, 'shortcut:close-tab')
+      const confirm = page.locator('.lifecycle-modal')
+      await expect(confirm).toContainText('"Old work" is still working')
+      await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+      fs.writeFileSync(path.join(env.home, 'fake-codex-approve-now'), '')
+      await expect(old).toHaveClass(/st-approval/)
+      await expect(old.locator('.ws-tab-act')).toHaveText('Wants to run: echo approved')
+      await expect(redDot).toHaveCount(1)
+      await expect(fresh).toHaveClass(/st-waiting/)
+      await app.evaluate(({ app }) => void setImmediate(() => app.quit()))
+      const question = page.locator('.modal').filter({ hasText: 'Quit Koloft?' })
+      await expect(question).toContainText('Old work · waiting for approval')
+      await page.keyboard.press('Escape')
+      await expect(question).toHaveCount(0)
+
+      await old.click()
+      await expect(old).toHaveClass(/\bactive\b/)
+      await expect.poll(() => terminalText(page, tabs[0])).toContain('Approve command?')
+      expect(await termIds(page)).toEqual(tabs)
+      expect(codexCalls(env).map((call) => [call.pid, call.method])).toEqual([
+        [started.pid, 'thread/start'],
+        [started.pid, 'thread/start'],
+        [started.pid, 'thread/resume']
+      ])
+      await runIn(page, centerTerm(page), 'y')
+      await expect(old).toHaveClass(/st-waiting/)
+      await expect(redDot).toHaveCount(0)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§14
+  test('a Codex tab whose start stops before the thread opens at Codex’s question about a retiring model gets "1. Try new model" picked by Koloft, and then starts and binds', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    fs.writeFileSync(path.join(env.home, 'fake-codex-retiring-model'), '')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const started = await startCodex(page, env)
+      expect(modelPicks(env)).toEqual([{ pid: started.pid, kept: false }])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0069
+  test('a Codex tab in a project whose own .codex folder starts a program runs without it, told the project’s AGENTS.md by Koloft, and asks over the tab; koloft session answer cannot answer that; “Use them” starts the same conversation again with the project’s settings', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    bringsItsOwnCodexSettings(env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await aYesStartsItAgainWithTheProjectsSettings(inWorkspaceA(page, env))
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0069
+  test('after “Start without them” in a project Codex already trusts, the running Codex goes on and the next Codex tab there starts without its settings and asks nothing, and “Project’s settings…” in the workspace’s menu turns them on for the tabs started after it', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    bringsItsOwnCodexSettings(env.workspaces.a)
+    codexTrustsItAlready(env.home, env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await aNoIsNotAskedAgainAndTheWorkspaceMenuTakesItBack(inWorkspaceA(page, env))
     } finally {
       await quitAndClose(app)
     }
@@ -947,7 +1173,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(codexRows(page)).toHaveClass(/cold/)
       await expect.poll(() => fs.existsSync(first.cwd)).toBe(false)
-      expect(branches()).toBe('')
+      await expectBranchGone(env.workspaces.a, 'worktree-codex-clean')
 
       await codexRows(page).click()
       await expect.poll(() => codexCalls(env).length).toBe(2)
@@ -1184,7 +1410,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('a Codex that fails before any session binds leaves no mark behind once you close its kept tab, so the Dock badge counts nothing no row can show, and you stay on the folder page instead of the butler', async ({
+  test('a Codex that fails before any session binds leaves no mark behind once you close its kept tab, so the Dock badge counts nothing no row can show, and you stay on the folder page', async ({
     env
   }) => {
     installCodex(env)
@@ -1200,7 +1426,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       )
       await closeKeptTab(page, wsRows(page, 'ws-a'))
       await expect.poll(() => termIds(page)).toHaveLength(0)
-      await staysOnTheFolderPageNotTheButler(page, env, 'ws-a')
+      await showsTheFolderPage(page, 'ws-a')
       await page.waitForTimeout(CODEX_TRANSPORT_STOP_WORST_CASE_MS)
       expect(await pendingAttention(page)).toEqual([])
     } finally {
@@ -1231,6 +1457,36 @@ test.describe('Codex sessions through the real method chooser, process transport
       await runIn(page, centerTerm(page), '/new')
       await expect(row).toHaveClass(/st-waiting/)
       await expect(badge).toHaveCount(0)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§4
+  test("a command Codex leaves running in the background, its own or a helper agent's, is stopped from its row's card: Koloft asks Codex to end it in the thread that ran it, Codex says it did, and the row's badge goes", async ({
+    env
+  }) => {
+    installCodex(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+      const badge = codexRows(page).locator('.ws-tab-parked')
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(badge).toBeVisible({ timeout: 15_000 })
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 600' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 10_000 })
+      await runIn(page, centerTerm(page), '/helper-bg sleep 700')
+      await expect(badge).toBeVisible({ timeout: 15_000 })
+      await expect(codexRows(page)).not.toHaveClass(/\bst-bg-run\b/, { timeout: 10_000 })
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 700' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 10_000 })
+      expect(
+        backgroundTerminalsEnded(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
+      ).toEqual([true, true])
     } finally {
       await quitAndClose(app)
     }
@@ -1281,6 +1537,51 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(page.locator('.tbu-pop.parked')).toContainText('agent · lint_checker · working')
       await page.keyboard.press('Escape')
       await expect(stillRunning).toHaveCount(0, { timeout: 15_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§4
+  test('a command Codex leaves running past the mark after its turn, printing nothing, is named once to the session to check; what the session keeps rests parked with how long it has run, and the Stop on its card ends it, while one that keeps printing is never named', async ({
+    env
+  }) => {
+    test.setTimeout(150_000)
+    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(OPEN_PAST_ITS_TURN_MS)
+    installCodex(env)
+    const toldToCheck = (): string[] =>
+      codexQueued(env).filter((p) => p.includes('These background commands are still running'))
+    const timesTold = (): number => toldToCheck().length
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+      const row = codexRows(page)
+      const badge = row.locator('.ws-tab-parked')
+
+      await runIn(page, centerTerm(page), `/bg ${PRINTS_PAST_THE_MARK}`)
+      await expect(badge).toBeVisible()
+      await page.waitForTimeout(OPEN_PAST_ITS_TURN_MS + 2 * ONLY_WAITING_CHECKED_EVERY_MS)
+      expect(timesTold()).toBe(0)
+      await expect(badge).toHaveCount(0, { timeout: 30_000 })
+
+      await runIn(page, centerTerm(page), '/bg sleep 120')
+      await expect.poll(timesTold, { timeout: 60_000 }).toBe(1)
+      expect(toldToCheck()[0]).toContain(' · sleep 120\n')
+      expect(toldToCheck()[0]).not.toContain('tick')
+      await expect(badge).toHaveText('⏸ 1', { timeout: 15_000 })
+      await expect(row).toHaveClass(/st-waiting/)
+      await badge.click()
+      await expect(page.locator('.tbu-pop.parked')).toContainText('waiting · sleep 120 · running')
+      await page.keyboard.press('Escape')
+
+      await page.waitForTimeout(ONLY_WAITING_CHECKED_EVERY_MS * 2)
+      expect(timesTold()).toBe(1)
+
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 120' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 10_000 })
     } finally {
       await quitAndClose(app)
     }
@@ -1369,6 +1670,41 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
+  // ADR-0065 CODEX§11
+  test('an old Codex session where a model approves asks the person again once resumed, and runs a risky command only after the yes; once the person picks “Approve for me” there, it runs one with nobody asked, also after its tab was closed and opened again', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    seedAnOldCodexSessionWhereAModelApproves(env.launchEnv.CODEX_HOME!, env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await anOldSessionAsksAgainUntilThePersonPicksTheModel(
+        { app, page },
+        'ws-a',
+        env.workspaces.a,
+        () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('closing a local Codex tab on a Mac so busy that ps takes 3 s to answer takes its row cold after one such read, sooner than two would take, says nothing failed, and stops its app-server', async ({
+    env
+  }) => {
+    const msToCold = await closeACodexTabWhilePsTakes(env, PS_SLOW_BUT_IN_TIME_S)
+    expect(msToCold).toBeLessThan(ONE_3_S_PS_READ_AND_TWO_SECONDS_FOR_THE_STOP_AND_THE_ROW_MS)
+  })
+
+  test('closing a local Codex tab on a Mac so busy that ps takes 7 s, past the 5 s Koloft gives one read, still takes its row cold, says nothing failed, and stops its app-server', async ({
+    env
+  }) => {
+    await closeACodexTabWhilePsTakes(env, PS_PAST_ITS_LIMIT_S)
+  })
+
   // CODEX§3 CODEX§25
   test('Esc on a Codex approval takes its row off waiting for approval at once, and Esc in the middle of a turn takes it off working at once', async ({
     env
@@ -1394,6 +1730,85 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(row).toHaveClass(/st-working/)
       await page.keyboard.press('Escape')
       await expect.poll(interruptions).toBe(2)
+      await expect(row).toHaveClass(/st-waiting/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§17
+  test('a koloft session send to a Codex tab that waits for an approval leaves the approval open and runs once that turn is over; after the owner ends a turn with Esc the next send makes the tab take its next turns with nobody typing: first the message that waited, then the one just sent, each once', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll(
+        await aCodexTabBesideAClaudeOne(page, env)
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0028 CODEX§17
+  for (const { left, holdsItsQueue } of WAYS_A_CUT_LEAVES_THE_QUEUE)
+    test(`a Codex session cut off while it waited for an approval, ${left}, takes the messages sent to it before the cut as its next turns once Koloft opens it again, and after them what another session sends it, with nobody typing, each once, in order and none flagged as not sent by Koloft`, async ({
+      env
+    }) => {
+      installCodex(env)
+      seedSettings(env, { hintsOff: true })
+      if (holdsItsQueue) holdTheQueueOfTurnsCutOffIn(env.home)
+      let app = await launchApp(env)
+      try {
+        let page = await app.firstWindow()
+        await waitBooted(page)
+        const tab = await aCodexTabBesideAClaudeOne(page, env)
+        const answeredBefore = promptsAnswered(env.home).length
+        await messagesWaitForAnApproval(tab)
+        await quitAndClose(app)
+
+        app = await launchApp(env)
+        page = await app.firstWindow()
+        await waitBooted(page)
+        await onceOpenAgainTheyRunAndThenTheNextOne(page, env.home, tab.codexId, answeredBefore)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  // CODEX§26
+  test('a Codex MCP tool approval shows its question and tool parameters on the row; answering 3 (Always allow) with koloft session answer gives the app-server Codex’s always-allow answer, and the row goes back to waiting', async ({
+    env
+  }) => {
+    installCodex(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-b')
+      const helperRow = wsRows(page, 'ws-b').first()
+      await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const helperTab = (await helperRow.getAttribute('data-tab-id'))!
+
+      await startCodex(page, env)
+      const row = codexRows(page)
+      const codexId = (await page.evaluate(() => window.api.sessions.list())).find(
+        (s) => s.backendId === 'codex'
+      )!.sessionId
+      await runIn(page, centerTerm(page), ASKS_TO_RUN_AN_MCP_TOOL)
+      await expect(row).toHaveClass(/st-approval/)
+      await expect(row.locator('.ws-tab-act')).toHaveText(MCP_TOOL_APPROVAL_LINE)
+      expect(await koloftInSession(page, helperTab, `session answer ${codexId} 3`)).toBe('0')
+      await expect
+        .poll(
+          () => toolApprovalAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')),
+          { timeout: 20_000 }
+        )
+        .toEqual([{ action: 'accept', _meta: { persist: 'always' } }])
       await expect(row).toHaveClass(/st-waiting/)
     } finally {
       await quitAndClose(app)
@@ -1436,7 +1851,8 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§34
-  test('a Codex screen whose connection drops mid-turn connects again to a new app-server for the same thread: the cut-off turn no longer shows as working, and the tab is live again and answers the next prompt', async ({
+  // CODEX§47
+  test('a Codex screen whose connection drops mid-turn connects again to the same app-server, which still runs that turn: the row goes on showing it working, no second server starts, and the tab is live again and answers the next prompt', async ({
     env
   }) => {
     installCodex(env)
@@ -1451,7 +1867,12 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(codexRows(page)).toHaveClass(/st-working/)
       await runIn(page, centerTerm(page), '/drop')
       await expect.poll(() => fakeCodexLog(env, 'fake-codex-reconnects.jsonl')).toHaveLength(1)
-      await expect(codexRows(page)).toHaveClass(/st-waiting/, { timeout: 30_000 })
+      await expect(codexRows(page)).toHaveClass(/st-working/)
+      expect(
+        fakeCodexLog<{ argv: string[] }>(env, 'fake-codex-server-calls.jsonl').filter(({ argv }) =>
+          argv.includes('--listen')
+        )
+      ).toHaveLength(1)
       await runIn(page, centerTerm(page), 'after the drop')
       const answers = (): string[] =>
         codexAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
@@ -1596,7 +2017,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('a Codex session’s unread red dot survives a Koloft restart on its row, which comes back running, and stays when the row is clicked in a focused window', async ({
+  test('the hollow ring of a Codex turn nobody saw survives a Koloft restart on its row, which comes back running, and goes out when the row is clicked in a focused window with the owner at the Mac, the mark kept', async ({
     env
   }) => {
     installCodex(env)
@@ -1606,7 +2027,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await waitBooted(page)
       await startCodex(page, env)
       const first = codexCalls(env)[0]
-      await expect(codexRows(page).locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(codexRows(page).locator('.ws-tab-unread.just-done')).toHaveCount(1)
       await quitAndClose(app)
 
       app = await launchApp(env)
@@ -1615,12 +2036,13 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect.poll(() => codexCalls(env).length, { timeout: 30_000 }).toBe(2)
       expect(codexCalls(env)[1].sessionId).toBe(first.sessionId)
       await expect(codexRows(page)).toHaveClass(/st-waiting/, { timeout: 30_000 })
-      await expect(codexRows(page).locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(codexRows(page).locator('.ws-tab-unread.just-done')).toHaveCount(1)
 
-      await pretendWindowFocused(app)
+      await ownerWatchesTheWindow(app, env)
       await codexRows(page).click()
       await expect(codexRows(page)).toHaveClass(/\bactive\b/)
-      await expect(codexRows(page).locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(codexRows(page).locator('.ws-tab-unread')).toHaveCount(0)
+      expect(await pendingAttention(page)).toMatchObject([{ kind: 'turn-done', seen: true }])
       expect(codexCalls(env)).toHaveLength(2)
     } finally {
       await quitAndClose(app)
@@ -1691,11 +2113,13 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('Codex recovers a worktree preparation interrupted before any session bound', async ({
+  // CODEX§11
+  test('Codex recovers a worktree preparation interrupted before any session bound, and in a workspace Codex trusts it starts there without asking whether to trust the worktree', async ({
     env
   }) => {
     installCodex(env)
     gitInit(env.workspaces.a)
+    codexTrustsWorkspaceAAndAsksAnywhereElse(env)
     const name = 'interrupted-codex'
     const { resourceId, cwd, baseline, saved } = seedWorktreeInterruptedBeforeAnySessionBound(
       env,
@@ -2207,11 +2631,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     installCodex(env)
     gitInit(env.workspaces.a)
     seedSettings(env, { hintsOff: true, skipPermissions: true })
-    fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-    fs.writeFileSync(
-      path.join(env.home, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-    )
+    codexTrustsWorkspaceA(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -2223,13 +2643,14 @@ test.describe('Codex sessions through the real method chooser, process transport
       await dlg.locator('.chip', { hasText: /^Codex$/ }).click()
       await dlg.locator('input[aria-label="Name"]').fill('Nightly report')
       await dlg.locator('[aria-label="What to run"]').fill(TASK)
-      await dlg.locator('.chip', { hasText: /^GPT-6-Luna$/ }).click()
+      await dlg.locator('.chip', { hasText: /^Luna$/ }).click()
       await dlg.locator('.chip', { hasText: /^High$/ }).click()
       await expect(dlg.locator('.chip', { hasText: 'Opus' })).toHaveCount(0)
+      await expect(dlg.locator('.chip', { hasText: /^(GPT-|Other…)/ })).toHaveCount(0)
       await expect(dlg.locator('.chip.on', { hasText: 'Same as my other sessions' })).toHaveCount(1)
       await expect(dlg.locator('.field-hint.warn')).toHaveCount(0)
       await dlg.locator('.modal-foot .btn-primary').click()
-      await expect(dlg.locator('.job-task')).toHaveText(`${TASK} · gpt-6-luna · high`)
+      await expect(dlg.locator('.job-task')).toHaveText(`${TASK} · luna · high`)
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
 
       await expect.poll(() => codexCalls(env).length, { timeout: 30_000 }).toBe(1)
@@ -2261,11 +2682,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     installCodex(env)
     gitInit(env.workspaces.a)
     seedSettings(env, { hintsOff: true })
-    fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-    fs.writeFileSync(
-      path.join(env.home, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-    )
+    codexTrustsWorkspaceA(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -2282,6 +2699,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
 
       await expect.poll(() => codexCalls(env).length, { timeout: 30_000 }).toBe(1)
+      await showRunHistory(dlg)
       await expect(dlg.locator('.hist-row').first()).toContainText('Done — closed itself', {
         timeout: 30_000
       })
@@ -2302,12 +2720,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     installCodex(env)
     gitInit(env.workspaces.a)
     seedSettings(env, { hintsOff: true })
-    fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-    fs.writeFileSync(
-      path.join(env.home, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-    )
-    fs.writeFileSync(path.join(env.home, 'fake-codex-asks-trust'), '')
+    codexTrustsWorkspaceAAndAsksAnywhereElse(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -2344,11 +2757,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     fs.writeFileSync(path.join(env.workspaces.a, '.gitignore'), 'build/\n')
     gitCommitAll(env.workspaces.a)
     seedSettings(env, { hintsOff: true })
-    fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-    fs.writeFileSync(
-      path.join(env.home, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-    )
+    codexTrustsWorkspaceA(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -2368,11 +2777,6 @@ test.describe('Codex sessions through the real method chooser, process transport
       const tree = first.cwd
       expect(path.basename(path.dirname(tree))).toBe('worktrees')
       const branch = `worktree-${path.basename(tree)}`
-      const branchListed = (): string =>
-        execFileSync('git', ['branch', '--list', branch], {
-          cwd: env.workspaces.a,
-          encoding: 'utf8'
-        }).trim()
       fs.mkdirSync(path.join(tree, 'build'))
       fs.writeFileSync(path.join(tree, 'build', 'out.txt'), 'made by the run')
       await expect(dlg.locator('.job-last')).toContainText('done — waiting for you', {
@@ -2387,10 +2791,11 @@ test.describe('Codex sessions through the real method chooser, process transport
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(codexRows(page)).toHaveClass(/\bcold\b/, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-      expect(branchListed()).toBe('')
+      await expectBranchGone(env.workspaces.a, branch)
 
       await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
       await page.locator('.menu .mi', { hasText: 'Scheduled jobs' }).click()
+      await showRunHistory(dlg)
       await expect(dlg.locator('.hist-row').first().locator('.hist-folder')).toHaveText(
         ' · folder removed',
         { timeout: 30_000 }
@@ -2452,6 +2857,27 @@ test.describe('Codex sessions through the real method chooser, process transport
       const note = 'Codex make it 5 tries'
       await commentOnPlan(page, note)
       await expectOnePromptFromThePassage(() => codexPrompts(env), note)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§25
+  test('a Browse row’s @ Inject into terminal puts @ and its path in the Codex composer, and the words typed after it go with it as one message', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    const plan = writePlan(env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+
+      const words = 'Codex summarize this file'
+      await mentionPlanThenAsk(page, plan, words)
+      await expectOnePromptFromTheMention(() => codexPrompts(env), words)
     } finally {
       await quitAndClose(app)
     }

@@ -14,17 +14,9 @@ vi.mock('electron', async () => {
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
 
-vi.mock('../../src/main/cliRuntime', () => ({
-  resolveCliRuntime: async (spec: {
-    command: string
-    environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
-  }) => ({
-    binary: `/fixture/${spec.command}`,
-    env: spec.environment({ HOME: process.env.HOME, PATH: '/usr/bin:/bin' }),
-    version: '999.0.0',
-    verified: true
-  })
-}))
+vi.mock('../../src/main/cliRuntime', async (importOriginal) =>
+  (await import('./helpers/cliRuntimeStandIn')).everyCliIsAStandIn(await importOriginal())
+)
 
 const codexServer = vi.hoisted(() => ({ started: [] as { configOverrides?: string[] }[] }))
 vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => {
@@ -43,6 +35,8 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
       )
       return {
         url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
         stop: async () => {
           await upstream?.stop()
         },

@@ -86,6 +86,7 @@ describe('routeJob: what Koloft Assist is told', () => {
         "settings-welcome | Settings ▸ Welcome | 欢迎, 入门, getting started",
         "settings-sessions | Settings ▸ Sessions | 会话设置",
         "settings-accounts | Settings ▸ Accounts | 账号, 账户, token",
+        "settings-connectors | Settings ▸ Connectors | 连接器, connector, git, github, gmail, slack",
         "settings-usage | Settings ▸ Usage | 用量, 花费, 费用, cost, spend",
         "settings-appearance | Settings ▸ Appearance | 外观, 字号, 字体, 主题, 深色, font",
         "settings-shortcuts | Settings ▸ Shortcuts | 快捷键, keyboard, hotkey",
@@ -150,7 +151,16 @@ describe('parseRoute: an answer is checked before anything uses it', () => {
       const r = parseRoute(reply({ workspace: 1, worktree }), LIST)
       return r?.kind === 'workspace' ? r.worktree : undefined
     }
-    expect(tree({ new: 'Fix-Login' })).toEqual({ kind: 'new', name: 'Fix-Login-2' })
+    expect(tree({ new: 'Fix-Login' })).toEqual({ kind: 'new', name: 'fix-login-2' })
+    expect(tree({ new: 'Fix_The_Very_Long_Sidebar_Title_Bug_Now' })).toEqual({
+      kind: 'new',
+      name: 'fix-the-very-long-sidebar-titl'
+    })
+    expect(tree({ new: '_scratch-notes' })).toEqual({ kind: 'new', name: 'scratch-notes' })
+    expect(tree({ new: 'bump-electron-to-version-35.0.1-now' })).toEqual({
+      kind: 'new',
+      name: 'bump-electron-to-version-35.0'
+    })
     expect(tree({ new: '../x' })).toBeNull()
     expect(tree({ new: 'main' })).toBeNull()
     expect(tree({ existing: 'redis-cache' })).toBeNull()

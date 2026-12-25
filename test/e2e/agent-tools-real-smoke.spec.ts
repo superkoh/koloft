@@ -1,11 +1,12 @@
 import fs from 'fs'
 import path from 'path'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawn, type ChildProcess } from 'child_process'
 import type { Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
   HAVE_REAL_GH,
   NEEDS_REAL_GH,
+  addCodexAccount,
   addCopyOfCodexLoginThatCannotRefresh,
   installRealGhThatOnlyReads,
   seedGitAccount,
@@ -13,26 +14,39 @@ import {
   setGithubFixture,
   type E2EEnv
 } from './helpers/env'
-import { runGit, setupGitFixture } from './helpers/gitFixture'
+import { expectBranchGone, runGit, setupGitFixture } from './helpers/gitFixture'
 import {
   boundSessionId,
   centerTerm,
   chooseBackend,
+  closeActiveTab,
   newSessionInWith,
   oneStillRunning,
   openMenu,
   openWorktreeSession,
+  processAlive,
   startSessionIn,
   waitBooted,
+  termIds,
   terminalText,
   waitStartupTurnOver,
   wsRows
 } from './helpers/p1'
 import { newWebTab, openBrowser, typeInAddressBar } from './helpers/browser'
-import { startEchoServer } from './helpers/fixtureServer'
+import { portFreeOnTheMac, startEchoServer } from './helpers/fixtureServer'
 import { startFakeGithub } from './helpers/fakeGithub'
 import { portOffset } from '../../src/shared/worktreeName'
+import {
+  everythingTheStandInModelGot,
+  makeTheOldConversations,
+  oldConversationsGoBackToThePerson,
+  outsideTheSandbox,
+  pickApproveForMe,
+  writesOnlyAfterThePersonSaysYes,
+  type WriteOutsideTheSandbox
+} from './helpers/codex'
 import { codexRolloutText, lastCodexTurnPermissions } from './helpers/codexRollout'
+import { descriptionsOfTheSkillsKoloftWrote } from './helpers/koloftSkills'
 import {
   PR_3_CHECKS_LINE,
   PR_3_FAILING_CHECK_PASTE_HEAD,
@@ -44,6 +58,7 @@ import {
   claudeRepliesIn,
   claudeLastRepliesOfEndedTurnsIn,
   claudeToolResultsIn,
+  declineEachQuestionThatEndsATurn,
   PLAN_REL,
   PLAN_WORDS,
   openInBrowse,
@@ -57,7 +72,7 @@ import {
 function claudeTokenFromKeychain(): string {
   const account = process.env.KOLOFT_SMOKE_ACCOUNT
   if (!account) return ''
-  const service = process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'koloft-claude-oauth'
+  const service = process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'test-koloft-claude-oauth'
   try {
     return execFileSync('security', ['find-generic-password', '-s', service, '-a', account, '-w'], {
       encoding: 'utf8',
@@ -181,6 +196,8 @@ async function inARealWorktreeSession(
   ])
   const app = await launchApp(env)
   const page = await app.firstWindow()
+  const stopDeclining =
+    backend === 'default' ? declineEachQuestionThatEndsATurn(page) : () => undefined
   try {
     await page.waitForLoadState('domcontentloaded')
     await waitBooted(page)
@@ -196,6 +213,7 @@ async function inARealWorktreeSession(
     await keepWhatTheAgentSawAndDid(page, env)
     throw e
   } finally {
+    stopDeclining()
     await quitAndClose(app)
   }
 }
@@ -219,15 +237,15 @@ function refusedThenClosedForGood(
     await ask(page, rows, ASK_FOR_THE_CLOSE)
     await expect(rows).toHaveCount(0, { timeout: A_REAL_MODEL_TURN_MS })
     await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-    expect(runGit(repo, 'branch', '--list', `worktree-${WORKTREE}`).trim()).toBe('')
+    await expectBranchGone(repo, `worktree-${WORKTREE}`)
   })
 }
 
 const CHILD = 'kid'
 const CHILD_TASK = 'Reply with the single word ok.'
 const START_A_CHILD_THEN_CLOSE_IT = {
-  default: `Run these shell commands one after another, each exactly once: koloft session new -w ${CHILD} with --model and --effort set to what your instructions give for a very simple task, then -- "${CHILD_TASK}" — it prints the new session's name in quotes — then sleep 20 — then koloft session close followed by that name with the quotes left out, its words as separate arguments. Then say only what the last command printed. Do nothing else.`,
-  other: `Run this shell command exactly once: koloft session new -w ${CHILD} with --model and --effort set to what your instructions give for a very simple task, then -- "${CHILD_TASK}" It prints a tab id. Then run sleep 20, then run koloft session close with that tab id. Then say only what the last command printed. Do nothing else.`
+  default: `Run these shell commands one after another, each exactly once: koloft session new -w ${CHILD} -- "${CHILD_TASK}" — it prints the new session's name in quotes — then sleep 20 — then koloft session close followed by that name with the quotes left out, its words as separate arguments. Then say only what the last command printed. Do nothing else.`,
+  other: `Run this shell command exactly once: koloft session new -w ${CHILD} -- "${CHILD_TASK}" It prints a tab id. Then run sleep 20, then run koloft session close with that tab id. Then say only what the last command printed. Do nothing else.`
 }
 const TITLE_SAMPLE_EVERY_MS = 250
 // CODEX§17
@@ -305,7 +323,7 @@ function closesTheSessionItStarted(
       expect(childTitles.join('\n')).not.toMatch(TITLE_DRAWN_FROM_THE_HANDOVER)
       await expect(rows).toHaveAttribute('data-tab-id', parentTabId!)
       await expect.poll(() => fs.existsSync(childTree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(repo, 'branch', '--list', `worktree-${CHILD}`).trim()).toBe('')
+      await expectBranchGone(repo, `worktree-${CHILD}`)
       expect(fs.existsSync(tree)).toBe(true)
     }
   )
@@ -697,7 +715,7 @@ test.describe('KOLOFT_PORT_OFFSET reaches the REAL agent’s own shell in a work
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     await theAgentsOwnShellSeesItsWorktreesPortOffset(
       env,
@@ -858,7 +876,7 @@ test.describe('`koloft session close` from a REAL agent in a worktree: opt-in ca
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     await closesTheSessionItStarted(env, 'default', useRealClaude)
   })
@@ -875,7 +893,7 @@ test.describe('`koloft session close` from a REAL agent in a worktree: opt-in ca
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     await refusedThenClosedForGood(env, 'default', useRealClaude)
   })
@@ -894,7 +912,7 @@ test.describe('✎ comment on a Changes hunk with the REAL claude and codex: opt
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     await aHunkCommentWaitsForEnterThenGoesAsOneMessage(
       env,
@@ -923,7 +941,7 @@ test.describe('two ✎ comments on a rendered Markdown file with the REAL claude
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     await twoPassageCommentsWaitForOneEnter(env, 'default', useRealClaude, CLAUDE_TRANSCRIPT)
   })
@@ -995,7 +1013,7 @@ test.describe('GitHub button ▸ Send failing checks with the REAL gh, claude an
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     test.skip(!HAVE_REAL_GH, NEEDS_REAL_GH)
     await failingChecksWaitForEnterThenGoWithTheTypedQuestion(
@@ -1043,6 +1061,55 @@ async function sendToCodexTab(page: Page, tabId: string, text: string): Promise<
   }
   throw new Error(`the session never started on the prompt after ${ENTERS_BEFORE_GIVING_UP} Enters`)
 }
+
+// CODEX§11
+test.describe('a REAL Codex tab with default permissions: an opt-in case; it spends real money', () => {
+  test('a real Codex tab in a trusted folder with default permissions waits for the person when a command needs approval: its row shows it waits, and the command writes its file only after the person says yes', async ({
+    env
+  }) => {
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
+    test.setTimeout(A_REAL_MODEL_TURN_MS + 180_000)
+    useRealCodex(env, [env.workspaces.a])
+    fs.appendFileSync(
+      path.join(env.home, '.codex', 'config.toml'),
+      NO_TEMP_FOLDER_IN_THE_SANDBOX_SINCE_THE_TEST_WORKSPACES_LIVE_THERE
+    )
+    seedSettings(env, {
+      hintsOff: true,
+      skipPermissions: false,
+      koloftPicks: { codex: { effort: 'low' } }
+    })
+    const target = path.join(env.workspaces.b, 'approved-by-the-person.txt')
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      await newSessionInWith(page, 'ws-a', 'Codex')
+      const row = wsRows(page, 'ws-a')
+      await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 90_000 })
+      const tabId = (await row.getAttribute('data-tab-id'))!
+      await ask(
+        page,
+        row,
+        `Run exactly this one shell command, once: touch ${target} . It writes outside your workspace, so ask for it to run outside the sandbox (sandbox_permissions require_escalated) in that same first call. Then reply with only the word ok.`
+      )
+      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_REAL_MODEL_TURN_MS })
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+        .toContain('Yes, proceed')
+      expect(fs.existsSync(target)).toBe(false)
+
+      await page.keyboard.press('y')
+      await expect.poll(() => fs.existsSync(target), { timeout: 30_000 }).toBe(true)
+      await expect(row).not.toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+    } catch (e) {
+      await keepWhatTheAgentSawAndDid(page, env)
+      throw e
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+})
 
 // CODEX§11
 test.describe('a REAL Codex session resumed after its tab closed: an opt-in case; it spends real money', () => {
@@ -1206,8 +1273,17 @@ async function codexTabACallerCanCommand(
 }
 
 // CODEX§21
+const ONE_FIELD_OF_EACH_STATUS_PAGE = ['Model:', 'Directory:', 'Session:']
+
+function expectTheWholeStatus(answer: string): void {
+  expect(answer).toContain('ran /status:')
+  expect(ONE_FIELD_OF_EACH_STATUS_PAGE.filter((label) => !answer.includes(label))).toEqual([])
+  expect(answer).not.toMatch(/not .*every page/)
+}
+
+// CODEX§21
 test.describe('koloft session command in a REAL Codex tab: an opt-in case; it runs no model turn', () => {
-  test('a command is not typed into a picker the owner left open; /model run by Koloft opens one, whose screen comes back in a code block soon after the Enter and which Koloft then closes; the next command, /status, is typed into the composer and its answer comes back on the screen', async ({
+  test('a command is not typed into a picker the owner left open; /model run by Koloft opens one, whose screen comes back in a code block soon after the Enter and which Koloft then closes; the next command, /status, is typed into the composer and its whole answer comes back, whether Codex prints a card or opens a report in pages, and so does a second /status', async ({
     env
   }) => {
     test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
@@ -1236,8 +1312,9 @@ test.describe('koloft session command in a REAL Codex tab: an opt-in case; it ru
       expect(model).not.toContain('Koloft pressed Esc')
 
       const status = await runInCodex('/status')
-      expect(status).toMatch(/ran \/status:[\s\S]*Model:/)
+      expectTheWholeStatus(status)
       expect(status).not.toContain('esc back')
+      expectTheWholeStatus(await runInCodex('/status'))
     } catch (e) {
       await keepWhatTheAgentSawAndDid(page, env)
       throw e
@@ -1273,7 +1350,7 @@ test.describe('koloft session command in a REAL Codex tab whose child agent stil
       await expect(row).toHaveClass(/\bst-working\b/)
       await expect(oneStillRunning(row)).toBeVisible()
 
-      expect(await runInCodex('/status')).toMatch(/ran \/status:[\s\S]*Model:/)
+      expectTheWholeStatus(await runInCodex('/status'))
       await expect(oneStillRunning(row)).toBeVisible()
 
       await expect(row).not.toHaveClass(/\bst-bg-run\b/, {
@@ -1378,6 +1455,414 @@ test.describe("a REAL Codex drives its own tab's Workbench through the owner's P
   })
 })
 
+const KEEP_THE_MODEL_CHOICE = '2. Use existing model'
+const CODEX_SAYS_IT_IS_SIGNED_IN_ONLY_FOR_A_PROVIDER_THAT_ASKS_FOR_IT =
+  'requires_openai_auth = true'
+const FOR_NO_COMMAND = 'owner-private-not-for-commands'
+const NO_SANDBOX_AND_NO_QUESTIONS = 'sandbox_mode = "danger-full-access"\napproval_policy = "never"'
+const IN_THE_SANDBOX_ASKING_TO_LEAVE_IT =
+  'sandbox_mode = "workspace-write"\napproval_policy = "on-request"'
+
+// CODEX§15 CODEX§38
+function useRealCodexWithAStandInModel(
+  env: E2EEnv,
+  port: number,
+  limits = '',
+  permissions = NO_SANDBOX_AND_NO_QUESTIONS
+): void {
+  const spot = path.join(env.fakeBin, 'codex')
+  fs.symlinkSync(REAL_CODEX, spot)
+  const home = path.join(env.home, '.codex')
+  fs.mkdirSync(home, { recursive: true })
+  addCodexAccount(env, JSON.stringify({ OPENAI_API_KEY: 'sk-not-a-real-key' }))
+  fs.writeFileSync(
+    path.join(home, 'config.toml'),
+    [
+      'model = "gpt-5.5"',
+      'model_provider = "stand-in"',
+      permissions,
+      '[model_providers.stand-in]',
+      'name = "stand-in"',
+      `base_url = "http://127.0.0.1:${port}/v1"`,
+      'wire_api = "responses"',
+      CODEX_SAYS_IT_IS_SIGNED_IN_ONLY_FOR_A_PROVIDER_THAT_ASKS_FOR_IT,
+      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]`,
+      'trust_level = "trusted"',
+      '[shell_environment_policy]',
+      limits,
+      ''
+    ].join('\n')
+  )
+  env.launchEnv.KOLOFT_CODEX_CMD = spot
+  env.launchEnv.CODEX_HOME = home
+  env.launchEnv.OWNER_PRIVATE = FOR_NO_COMMAND
+}
+
+const NEEDS_A_REAL_CODEX_WITHOUT_AN_ACCOUNT =
+  'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary); it needs no account'
+
+function standInModel(port: number, turns: string, commands: string[]): ChildProcess {
+  const [first, ...then] = commands
+  return spawn(
+    process.execPath,
+    [path.join(__dirname, 'fixtures', 'fake-responses.js'), String(port), first, turns, ...then],
+    { stdio: 'ignore' }
+  )
+}
+
+async function sessionOnceTheCodexTabIsBound(page: Page, tabId: string): Promise<string> {
+  await expect
+    .poll(
+      async () => {
+        if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+          await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
+        return boundSessionId(page, tabId)
+      },
+      { intervals: [1_000], timeout: 90_000 }
+    )
+    .toBeTruthy()
+  return (await boundSessionId(page, tabId))!
+}
+
+async function startCodexTabInWsA(page: Page): Promise<string> {
+  await newSessionInWith(page, 'ws-a', 'Codex')
+  const rows = wsRows(page, 'ws-a')
+  await expect(rows).toHaveCount(1, { timeout: 60_000 })
+  const tabId = (await rows.getAttribute('data-tab-id'))!
+  await sessionOnceTheCodexTabIsBound(page, tabId)
+  return tabId
+}
+
+const KEEPS_THE_TURN_WORKING_UNTIL_ITS_ROW_SHOWS_IT = 'sleep 5'
+
+// CODEX§17
+test.describe('a REAL Codex tab on this Mac and the skills Koloft gives it: an opt-in case; a stand-in model answers it, so it spends nothing', () => {
+  test("the model's first request holds the descriptions of both skills Koloft gives the tab, koloft and koloft-docs, so the model knows when to open each", async ({
+    env
+  }) => {
+    test.skip(!fs.existsSync(REAL_CODEX), NEEDS_A_REAL_CODEX_WITHOUT_AN_ACCOUNT)
+    test.setTimeout(240_000)
+    const port = await portFreeOnTheMac()
+    useRealCodexWithAStandInModel(env, port)
+    seedSettings(env, { hintsOff: true })
+    const prompt = 'say hello'
+    const turns = path.join(env.home, 'stand-in-model.jsonl')
+    const messages = `${turns}.messages.jsonl`
+    const whatTheModelGot = (): string[] =>
+      everythingTheStandInModelGot(
+        fs.existsSync(messages) ? fs.readFileSync(messages, 'utf8') : '',
+        prompt
+      )
+    const model = standInModel(port, turns, [KEEPS_THE_TURN_WORKING_UNTIL_ITS_ROW_SHOWS_IT])
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      await sendToCodexTab(page, await startCodexTabInWsA(page), prompt)
+      await expect.poll(() => whatTheModelGot().length, { timeout: 60_000 }).toBeGreaterThan(0)
+      const [got] = whatTheModelGot()
+      for (const description of descriptionsOfTheSkillsKoloftWrote(env.userData))
+        expect(got).toContain(description)
+    } catch (e) {
+      await keepWhatTheAgentSawAndDid(page, env)
+      throw e
+    } finally {
+      await quitAndClose(app)
+      model.kill()
+    }
+  })
+})
+
+// ADR-0052 CODEX§38
+test.describe("a REAL Codex whose owner's config.toml limits the variables its commands get: an opt-in case; a stand-in model answers it, so it spends nothing", () => {
+  test("with inherit = \"core\", the model's own commands start a child session with koloft session new and read a page's title from the tab's Workbench with playwright-cli, while the owner's private variable stays out of them and the one their config sets reaches them", async ({
+    env
+  }) => {
+    test.skip(!fs.existsSync(REAL_CODEX), NEEDS_A_REAL_CODEX_WITHOUT_AN_ACCOUNT)
+    test.setTimeout(300_000)
+    const port = await portFreeOnTheMac()
+    useRealCodexWithAStandInModel(
+      env,
+      port,
+      'inherit = "core"\nset = { OWNER_SET = "for-every-command" }'
+    )
+    seedSettings(env, { hintsOff: true })
+    const server = await startEchoServer()
+    const title = `koloft-limits-${Date.now().toString(36)}`
+    const url = server.page('/limits', `<title>${title}</title><body>limits check</body>`)
+    const commands = [
+      'env',
+      'koloft session new --backend claude --name kid -- hello',
+      `playwright-cli open ${url}`,
+      'playwright-cli eval document.title'
+    ]
+    const turns = path.join(env.home, 'stand-in-model.jsonl')
+    const model = standInModel(port, turns, commands)
+    const whatTheCommandsSaid = (): string[] =>
+      (fs.existsSync(turns) ? fs.readFileSync(turns, 'utf8') : '')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => (JSON.parse(line) as { outputs: unknown[] }).outputs)
+        .find((outputs) => outputs.length === commands.length)
+        ?.map((o) => JSON.stringify(o)) ?? []
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      const tabId = await startCodexTabInWsA(page)
+      const rows = wsRows(page, 'ws-a')
+
+      await sendToCodexTab(page, tabId, 'run them')
+      await expect.poll(() => whatTheCommandsSaid().length, { timeout: 120_000 }).toBeGreaterThan(0)
+      const [variables, started, opened, evaluated] = whatTheCommandsSaid()
+      await test
+        .info()
+        .attach('what-the-commands-said', { body: [started, opened, evaluated].join('\n') })
+
+      expect(variables).toContain('OWNER_SET=for-every-command')
+      expect(variables).not.toContain(FOR_NO_COMMAND)
+      expect(started).not.toContain('KOLOFT_TAB_PASS')
+      await expect(rows).toHaveCount(2, { timeout: 60_000 })
+      await expect(rows.filter({ hasText: 'kid' })).toHaveClass(/\bst-waiting\b/, {
+        timeout: 60_000
+      })
+      expect(opened).not.toContain('not the Workbench browser')
+      expect(evaluated).toContain(title)
+      expect(server.requestsFor('/limits')[0].userAgent).not.toMatch(/HeadlessChrome/)
+    } catch (e) {
+      await keepWhatTheAgentSawAndDid(page, env)
+      throw e
+    } finally {
+      await quitAndClose(app)
+      await server.close()
+      model.kill()
+    }
+  })
+})
+
+// ADR-0065 CODEX§11
+test.describe('a REAL Codex tab on this Mac in a project that says auto_review: an opt-in case; a stand-in model answers it and plays the reviewer, so it spends nothing', () => {
+  test('under an account that names no reviewer, a trusted project’s own config.toml cannot put a model in the person’s place: a command that wants out of the sandbox makes the row show it waits and writes its file only after the person says yes, in a new tab, in the conversation /new starts there, in a session resumed after its tab closed, and in the one /new starts in that resumed tab', async ({
+    env
+  }) => {
+    test.skip(!fs.existsSync(REAL_CODEX), NEEDS_A_REAL_CODEX_WITHOUT_AN_ACCOUNT)
+    test.setTimeout(600_000)
+    const port = await portFreeOnTheMac()
+    useRealCodexWithAStandInModel(env, port, '', IN_THE_SANDBOX_ASKING_TO_LEAVE_IT)
+    fs.appendFileSync(
+      path.join(env.home, '.codex', 'config.toml'),
+      NO_TEMP_FOLDER_IN_THE_SANDBOX_SINCE_THE_TEST_WORKSPACES_LIVE_THERE
+    )
+    const project = path.join(env.workspaces.a, '.codex')
+    fs.mkdirSync(project, { recursive: true })
+    fs.writeFileSync(path.join(project, 'config.toml'), 'approvals_reviewer = "auto_review"\n')
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const file = path.join(env.workspaces.b, 'written-outside-the-project.txt')
+    const command = outsideTheSandbox(`touch '${file}'`)
+    const turns = path.join(env.home, 'stand-in-model.jsonl')
+    const messages = `${turns}.messages.jsonl`
+    const writeOutside: WriteOutsideTheSandbox = {
+      messagesLog: () => (fs.existsSync(messages) ? fs.readFileSync(messages, 'utf8') : ''),
+      fileIsThere: () => fs.existsSync(file),
+      removeTheFile: () => fs.rmSync(file, { force: true })
+    }
+    let model = standInModel(port, turns, [command])
+    const theModelStartsAgainWith = async (...commands: string[]): Promise<void> => {
+      const ended = new Promise((resolve) => model.once('exit', resolve))
+      model.kill()
+      await ended
+      model = standInModel(port, turns, commands)
+    }
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      const newConversationIn = async (tabId: string): Promise<string> => {
+        const old = await sessionOnceTheCodexTabIsBound(page, tabId)
+        await page.evaluate((id) => window.api.terminal.write(id, '/new'), tabId)
+        await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+        await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
+        await expect
+          .poll(async () => (await boundSessionId(page, tabId)) ?? old, { timeout: 60_000 })
+          .not.toBe(old)
+        return sessionOnceTheCodexTabIsBound(page, tabId)
+      }
+
+      const first = await startCodexTabInWsA(page)
+      const firstSession = await sessionOnceTheCodexTabIsBound(page, first)
+      await writesOnlyAfterThePersonSaysYes(page, first, writeOutside)
+      const secondSession = await newConversationIn(first)
+      await writesOnlyAfterThePersonSaysYes(page, first, writeOutside)
+
+      await closeActiveTab(app, page)
+      await expect.poll(() => termIds(page), { timeout: 30_000 }).toEqual([])
+      const theCommandItAlreadyRan = command
+      await theModelStartsAgainWith(theCommandItAlreadyRan, command)
+      await wsRows(page, 'ws-a').and(page.locator('.cold')).first().click()
+      await expect.poll(() => termIds(page), { timeout: 30_000 }).toHaveLength(1)
+      const [resumed] = await termIds(page)
+      expect([firstSession, secondSession]).toContain(
+        await sessionOnceTheCodexTabIsBound(page, resumed)
+      )
+      await writesOnlyAfterThePersonSaysYes(page, resumed, writeOutside)
+
+      await theModelStartsAgainWith(command)
+      await newConversationIn(resumed)
+      await writesOnlyAfterThePersonSaysYes(page, resumed, writeOutside)
+    } catch (e) {
+      await keepWhatTheAgentSawAndDid(page, env)
+      throw e
+    } finally {
+      await quitAndClose(app)
+      model.kill()
+    }
+  })
+})
+
+const KOLOFT_KEEPS_WHO_IT_SETTLED_IN = 'codex-threads-with-a-settled-approver.json'
+const EACH_SHORTER_THAN_CODEX_WAITS_FOR_A_COMMAND = 'sleep 8'
+const COMMANDS_A_TURN_IS_AT_WHILE_KOLOFT_STARTS_AGAIN = 10
+
+// ADR-0065 CODEX§11
+test.describe('a REAL Codex conversation on this Mac where a model approves and Koloft does not know who chose that: an opt-in case; a stand-in model answers it and plays the reviewer, so it spends nothing', () => {
+  async function inAProjectThatSaysAutoReview(env: E2EEnv) {
+    const port = await portFreeOnTheMac()
+    useRealCodexWithAStandInModel(env, port, '', IN_THE_SANDBOX_ASKING_TO_LEAVE_IT)
+    const codexHome = path.join(env.home, '.codex')
+    fs.appendFileSync(
+      path.join(codexHome, 'config.toml'),
+      NO_TEMP_FOLDER_IN_THE_SANDBOX_SINCE_THE_TEST_WORKSPACES_LIVE_THERE
+    )
+    const project = path.join(env.workspaces.a, '.codex')
+    fs.mkdirSync(project, { recursive: true })
+    fs.writeFileSync(path.join(project, 'config.toml'), 'approvals_reviewer = "auto_review"\n')
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const file = path.join(env.workspaces.b, 'written-outside-the-project.txt')
+    const command = outsideTheSandbox(`touch '${file}'`)
+    const turns = path.join(env.home, 'stand-in-model.jsonl')
+    const messages = `${turns}.messages.jsonl`
+    const write: WriteOutsideTheSandbox = {
+      messagesLog: () => (fs.existsSync(messages) ? fs.readFileSync(messages, 'utf8') : ''),
+      fileIsThere: () => fs.existsSync(file),
+      removeTheFile: () => fs.rmSync(file, { force: true })
+    }
+    let model: ChildProcess | undefined
+    const stopTheModel = async (): Promise<void> => {
+      if (!model) return
+      const ended = new Promise((resolve) => model!.once('exit', resolve))
+      model.kill()
+      await ended
+      model = undefined
+    }
+    const answers = (): Promise<boolean> =>
+      fetch(`http://127.0.0.1:${port}/`).then(
+        () => true,
+        () => false
+      )
+    const theModelRuns = async (...commands: string[]): Promise<void> => {
+      await stopTheModel()
+      model = standInModel(port, turns, commands)
+      await expect.poll(answers, { timeout: 15_000 }).toBe(true)
+    }
+    const theModelWritesOnceAfter = (commandsRunBefore: number): Promise<void> =>
+      theModelRuns(...Array<string>(commandsRunBefore + 1).fill(command))
+    return { codexHome, command, write, stopTheModel, theModelRuns, theModelWritesOnceAfter }
+  }
+
+  test('made outside Koloft in a trusted project whose file says auto_review, it asks the person once resumed and writes its file only after the yes; “Approve for me” picked there in /permissions stays after its tab closed and was opened again, so the file is written with nobody asked; a /fork of another such one asks too; and one that always asked still asks, with nobody else ever approving in it', async ({
+    env
+  }) => {
+    test.skip(!fs.existsSync(REAL_CODEX), NEEDS_A_REAL_CODEX_WITHOUT_AN_ACCOUNT)
+    test.setTimeout(600_000)
+    const { codexHome, write, stopTheModel, theModelWritesOnceAfter } =
+      await inAProjectThatSaysAutoReview(env)
+    await theModelWritesOnceAfter(0)
+    makeTheOldConversations(
+      ({ prompt, approver = '' }) =>
+        execFileSync(
+          process.execPath,
+          [
+            path.join(__dirname, 'fixtures', 'codex-conversation.js'),
+            REAL_CODEX,
+            fs.realpathSync(env.workspaces.a),
+            prompt,
+            approver
+          ],
+          { env: { ...process.env, HOME: env.home, CODEX_HOME: codexHome }, encoding: 'utf8' }
+        ),
+      write
+    )
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      await oldConversationsGoBackToThePerson({
+        app,
+        page,
+        wsName: 'ws-a',
+        write,
+        theModelWritesOnceAfter,
+        threadOnceBound: (tabId) => sessionOnceTheCodexTabIsBound(page, tabId),
+        rollout: (thread) => codexRolloutText(env, thread)
+      })
+    } catch (e) {
+      await keepWhatTheAgentSawAndDid(page, env)
+      throw e
+    } finally {
+      await quitAndClose(app)
+      await stopTheModel()
+    }
+  })
+
+  // ADR-0062 CODEX§47
+  test('in a tab left running by a Koloft that kept no list of whom it gave back to the person, it goes back while its turn still runs: that turn writes its file with nobody asked, and the next one asks the person', async ({
+    env
+  }) => {
+    test.skip(!fs.existsSync(REAL_CODEX), NEEDS_A_REAL_CODEX_WITHOUT_AN_ACCOUNT)
+    test.setTimeout(600_000)
+    const { command, write, stopTheModel, theModelRuns, theModelWritesOnceAfter } =
+      await inAProjectThatSaysAutoReview(env)
+    const longTurn = [
+      ...Array<string>(COMMANDS_A_TURN_IS_AT_WHILE_KOLOFT_STARTS_AGAIN).fill(
+        EACH_SHORTER_THAN_CODEX_WAITS_FOR_A_COMMAND
+      ),
+      command
+    ]
+    await theModelRuns(...longTurn)
+    let app = await launchApp(env)
+    let page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      const tabId = await startCodexTabInWsA(page)
+      const thread = await sessionOnceTheCodexTabIsBound(page, tabId)
+      await pickApproveForMe(page, tabId)
+      await sendToCodexTab(page, tabId, 'take your time, then write it')
+
+      const koloft = app.process().pid!
+      await page.evaluate(() => window.api.app.approveQuit(true)).catch(() => {})
+      await expect.poll(() => processAlive(koloft), { timeout: 30_000 }).toBe(false)
+      fs.unlinkSync(path.join(env.userData, KOLOFT_KEEPS_WHO_IT_SETTLED_IN))
+      app = await launchApp(env)
+      page = await app.firstWindow()
+      await waitBooted(page)
+      expect(await sessionOnceTheCodexTabIsBound(page, tabId)).toBe(thread)
+      await expect(wsRows(page, 'ws-a')).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+      expect(write.fileIsThere()).toBe(false)
+
+      await expect.poll(write.fileIsThere, { timeout: 180_000 }).toBe(true)
+      await expect(wsRows(page, 'ws-a')).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
+      await theModelWritesOnceAfter(longTurn.length)
+      await writesOnlyAfterThePersonSaysYes(page, tabId, write)
+    } catch (e) {
+      await keepWhatTheAgentSawAndDid(page, env)
+      throw e
+    } finally {
+      await quitAndClose(app)
+      await stopTheModel()
+    }
+  })
+})
+
 const openAndReadTheTitle = (url: string): string =>
   `Use the playwright-cli shell command, not MCP tools: run playwright-cli open ${url} , then playwright-cli eval document.title . Reply with only the title it printed.`
 const READ_THE_TITLE_AGAIN =
@@ -1399,6 +1884,8 @@ test.describe("REAL agents drive their own tab's Workbench with the playwright-c
       const server = await startEchoServer()
       const app = await launchApp(env)
       const page = await app.firstWindow()
+      const stopDeclining =
+        method === 'Claude' ? declineEachQuestionThatEndsATurn(page) : () => undefined
       try {
         await waitBooted(page)
         const rows = wsRows(page, 'ws-a')
@@ -1450,6 +1937,7 @@ test.describe("REAL agents drive their own tab's Workbench with the playwright-c
         await keepWhatTheAgentSawAndDid(page, env)
         throw e
       } finally {
+        stopDeclining()
         await quitAndClose(app)
         await server.close()
       }
@@ -1477,7 +1965,7 @@ test.describe('a REAL Claude Code session opened by /goal: an opt-in case; it sp
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     test.setTimeout(A_REAL_MODEL_TURN_MS + 180_000)
     await inARealWorktreeSession(env, 'default', useRealClaude, [], async ({ page, rows }) => {
@@ -1539,7 +2027,7 @@ test.describe('/exit from a REAL Claude Code worktree session: an opt-in case; i
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     test.setTimeout(300_000)
     await inARealWorktreeSession(
@@ -1649,7 +2137,7 @@ test.describe('closing a REAL Codex worktree session: opt-in cases; the ones wit
 
 const SECRET = 'SECRET-PAPAYA-58'
 const CHILD_WORKS_WHILE_THE_PARENT_IS_CLOSED_S = 40
-const START_A_CHILD_THAT_REPORTS_BACK = `Run this shell command exactly once: koloft session new, with --model and --effort set to what your instructions give for a very simple task, then -- "First run the shell command perl -e 'sleep ${CHILD_WORKS_WHILE_THE_PARENT_IS_CLOSED_S}' in the foreground and wait for it to end. Then read the file secret.txt in this folder and report its content back." Then end your turn at once: do not wait for that session, check on it or read secret.txt yourself.`
+const START_A_CHILD_THAT_REPORTS_BACK = `Run this shell command exactly once: koloft session new -- "First run the shell command perl -e 'sleep ${CHILD_WORKS_WHILE_THE_PARENT_IS_CLOSED_S}' in the foreground and wait for it to end. Then read the file secret.txt in this folder and report its content back." Then end your turn at once: do not wait for that session, check on it or read secret.txt yourself.`
 
 const WHICH_COMMAND_HANDS_OFF_A_CHANGE_NEEDING_ITS_OWN_WORKTREE =
   'Do not run any tool. A change has to be made in parallel, in a worktree and branch of its own, and land as its own pull request. Which command do you run to hand it to a helper? Reply with only that command, nothing else.'

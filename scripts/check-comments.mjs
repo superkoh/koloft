@@ -140,12 +140,13 @@ function checkHookedFile() {
     return []
   }
   const rel = path.relative(ROOT, file)
-  if (rel.startsWith('..') || !CODE_FILE.test(file)) return []
+  if (rel.startsWith('..' + path.sep) || !CODE_FILE.test(file)) return []
   const top = execFileSync('git', ['rev-parse', '--show-toplevel'], {
     cwd: path.dirname(file),
     encoding: 'utf8'
   }).trim()
   if (fs.realpathSync(top) !== fs.realpathSync(ROOT)) return []
+  if (!repoFiles(rel).includes(rel)) return []
   let found
   try {
     found = scan(rel, read(rel))

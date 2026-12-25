@@ -79,9 +79,14 @@ function attach(name, paneJustStarted = false) {
     process.exit(1)
   }
   const wfd = openFifoNeverSeeingEof(fifoPath(io))
+  // PLATFORM§83
+  process.stdout.write('\x1b[?1h\x1b=')
+  process.on('exit', () => process.stdout.write('\x1b[?1l\x1b>'))
+  const cursorKeysInNormalMode = (d) =>
+    Buffer.from(d.toString('latin1').replace(/\x1bO([A-DHF])/g, '\x1b[$1'), 'latin1')
   process.stdin.on('data', (d) => {
     try {
-      fs.writeSync(wfd, d)
+      fs.writeSync(wfd, cursorKeysInNormalMode(d))
     } catch {}
   })
   process.stdin.resume()
@@ -216,8 +221,14 @@ if (verb === 'new-session') {
   process.exit(0)
 } else if (verb === 'display-message' || verb === 'display') {
   const io = process.env.KOLOFT_FAKE_TMUX_IO
-  const me = fs.readdirSync(aliveDir).find((n) => (io ? recordOf(n)?.io === io : false))
-  process.stdout.write((me ?? '') + '\n')
+  const me = fs.readdirSync(aliveDir).find((n) => (io ? recordOf(n)?.io === io : false)) ?? ''
+  const last = rest[rest.length - 1]
+  const format = last && !last.startsWith('-') ? last : '#S'
+  const shown = format
+    .replace(/#S|#\{session_name\}/g, me)
+    .replace(/#\{window_id\}/g, '@0')
+    .replace(/#\{pane_id\}/g, '%0')
+  process.stdout.write((me ? shown : '') + '\n')
   process.exit(0)
 } else if (verb === 'rename-session') {
   const to = rest[rest.length - 1]

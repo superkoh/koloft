@@ -7,6 +7,7 @@ import { useSettingsUpdate } from './useSettingsUpdate'
 
 export function AboutPane(): JSX.Element {
   const openUpdateCheck = useStore((s) => s.openUpdateCheck)
+  const butler = useStore((s) => s.settings.butler.name)
   const update = useSettingsUpdate()
   const [version, setVersion] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -71,8 +72,9 @@ export function AboutPane(): JSX.Element {
           <div className="set-lab">
             <b>Reset to defaults</b>
             <small>
-              Fonts, notifications, session display and pane sizes go back to factory values.{' '}
-              <b className="set-keep">Accounts and multi-account mode are kept.</b>
+              Fonts, notifications, pane sizes, every plugin and connector switch and the rest go
+              back to factory values.{' '}
+              <b className="set-keep">{`Kept: everything on the Accounts, Sessions and Assist pages, your Git accounts, each workspace's Session defaults, your answers about a project's own settings, ${butler} and your Discord setup.`}</b>
             </small>
           </div>
           <button className="mini danger" disabled={confirming} onClick={() => setConfirming(true)}>
@@ -81,7 +83,7 @@ export function AboutPane(): JSX.Element {
         </div>
         {confirming && (
           <div className="set-confirm">
-            <span>Reset settings to factory values? Accounts and multi-account mode are kept.</span>
+            <span>{`Reset settings to factory values? Accounts, the Sessions and Assist pages, workspace defaults, ${butler} and your Discord setup are kept; plugin and connector switches go back to how they first were.`}</span>
             <button className="mini danger" onClick={reset}>
               Reset
             </button>

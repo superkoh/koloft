@@ -3,9 +3,18 @@ import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
+import { codexCalls } from './helpers/codex'
 import {
+  bringsItsOwnCodexSettings,
+  ITS_SERVER,
+  projectQuestion,
+  startCodexInAProject,
+  serversTheScreenJoins,
+  startedWithoutTheProject
+} from './helpers/projectSettings'
+import {
+  clickAppMenuItem,
   closeActiveTab,
-  picksFor,
   settingsOnDisk,
   startSessionIn,
   terminalText,
@@ -44,6 +53,10 @@ import {
   STOPPED_WAITING
 } from '../../src/plugins/discord/main/instructionCards'
 import { SESSION_CLOSED } from '../../src/plugins/discord/main/buttons'
+import {
+  USE_THEM,
+  usesThemFromItsNextStart
+} from '../../src/plugins/sessions/shared/projectSettingsAsk'
 import { INSTRUCTIONS_CHANGED_MEANWHILE } from '../../src/plugins/sessions/shared/instructionAsks'
 
 test.setTimeout(240_000)
@@ -53,12 +66,7 @@ const OWNER = { id: '555', username: 'letian' }
 const CHANNEL = '222'
 const STARTS_AND_ANSWERS_MS = 90_000
 const A_CARD_WOULD_HAVE_LANDED_MS = 3000
-const AWAY_DIGEST_GATHERS_MS = 500
-
-const butlerGot = (env: E2EEnv): string => {
-  const peerLog = path.join(env.home, 'fake-claude-peer.jsonl')
-  return fs.existsSync(peerLog) ? fs.readFileSync(peerLog, 'utf8') : ''
-}
+const KOLOFT_LOOKS_AGAIN_AFTER_MS = 500
 const WRITTEN = 'Answer in Chinese.'
 
 function seedBinding(env: E2EEnv, more: Parameters<typeof seedSettings>[1] = {}): void {
@@ -182,6 +190,43 @@ const withOneSession = (env: E2EEnv, body: Body): Promise<void> =>
     await body(page, fake, app)
   })
 
+// ADR-0069
+test('a Codex tab in a project whose own .codex folder starts a program asks on a card while the owner is away; “Use them” there closes the question at the Mac, leaves the running Codex as it is and says the settings count from the next start, and the next start has them', async ({
+  env
+}) => {
+  seedBinding(env, { skipPermissions: false })
+  installCodex(env)
+  const folder = env.workspaces.a
+  bringsItsOwnCodexSettings(folder)
+  const withoutTheProject = (): boolean[] =>
+    serversTheScreenJoins(env).map((server) => startedWithoutTheProject(server, folder))
+  await withDiscord(env, async (page, fake, app) => {
+    await startCodexInAProject(
+      { page, wsName: 'ws-a', screens: () => codexCalls(env) },
+      'st-approval'
+    )
+    const itsCards = (): FakePost[] =>
+      fake.posted.filter((p) => p.content.includes("Use this project's Codex settings?"))
+    await expect.poll(() => itsCards().length, { timeout: STARTS_AND_ANSWERS_MS }).toBe(1)
+    const [card] = itsCards()
+    expect(card.channelId).toBe(CHANNEL)
+    expect(card.content.split('\n')[0]).toContain('ws-a')
+    expect(card.content).toContain('ws-a brings settings')
+    expect(card.content).toContain(ITS_SERVER)
+    await expect(projectQuestion(page)).toBeVisible()
+
+    press(fake, card, USE_THEM)
+    await endsAs(fake, card, `✅ ${usesThemFromItsNextStart('codex')}`)
+    await expect(projectQuestion(page)).toHaveCount(0)
+    expect(withoutTheProject()).toEqual([true])
+
+    await clickAppMenuItem(app, page, 'restart-session')
+    await expect.poll(() => codexCalls(env).length, { timeout: STARTS_AND_ANSWERS_MS }).toBe(2)
+    expect(withoutTheProject()).toEqual([true, false])
+    await expect(projectQuestion(page)).toHaveCount(0)
+  })
+})
+
 test.describe('Discord: the owner agrees on the phone to an agent’s proposed change to the Instructions', () => {
   test('on this Mac, a Claude Code, Codex and Antigravity session with no room each post their change to the butler’s channel, naming the session and its workspace; Don’t change writes nothing, Change them writes the line, and the box at the Mac goes either way', async ({
     env
@@ -243,7 +288,7 @@ test.describe('Discord: the owner agrees on the phone to an agent’s proposed c
     seedBinding(env)
     await withDiscord(env, async (page, fake) => {
       const line = 'Keep helpers short.'
-      fake.say(OWNER, `/koloft session new ${picksFor('claude')} --name Tidy -- sort it`)
+      fake.say(OWNER, '/koloft session new --name Tidy -- sort it')
       const helper = await liveSession(page, (s) => s.title === 'Tidy')
       await typeIn(page, helper.tabId, `/koloft instructions add -- ${line}`)
       const card = await cardFor(fake, line)
@@ -368,11 +413,11 @@ test.describe('Discord: the owner agrees on the phone to an agent’s proposed c
     })
   })
 
-  test('the butler’s away digest leaves out a session whose Instructions card is already in its channel, and still names another session that changed', async ({
+  test('while the owner is away, a session whose Instructions card is already in the butler’s channel gets no room for it, and another session that asks a question gets one', async ({
     env
   }) => {
     seedBinding(env)
-    env.launchEnv.KOLOFT_AWAY_DIGEST_MS = String(AWAY_DIGEST_GATHERS_MS)
+    env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(KOLOFT_LOOKS_AGAIN_AFTER_MS)
     await withOneSession(env, async (page, fake) => {
       await startSessionIn(page, 'ws-b')
       const tabIn = async (ws: string): Promise<string> =>
@@ -381,12 +426,20 @@ test.describe('Discord: the owner agrees on the phone to an agent’s proposed c
       const line = 'Asked while away.'
       await typeIn(page, wsA, `/koloft instructions add -- ${line}`)
       await cardFor(fake, line)
-      const before = butlerGot(env).length
-      await typeIn(page, wsB, 'one more turn')
+      const rooms = (): typeof fake.threads => fake.threads.filter((t) => t.parent_id === CHANNEL)
+      await typeIn(page, wsB, '/ask Which colour?|Red|Green')
+      await expect.poll(() => rooms().length, { timeout: STARTS_AND_ANSWERS_MS }).toBe(1)
       await expect
-        .poll(() => butlerGot(env).slice(before), { timeout: STARTS_AND_ANSWERS_MS })
-        .toMatch(/workspace ws-b\) finished its turn/)
-      expect(butlerGot(env)).not.toMatch(/workspace ws-a\) waits for an answer or an approval/)
+        .poll(
+          () =>
+            fake.posted
+              .filter((p) => p.channelId === rooms()[0].id)
+              .map((p) => p.content)
+              .join('\n'),
+          { timeout: STARTS_AND_ANSWERS_MS }
+        )
+        .toContain('Which colour?')
+      expect(rooms()).toHaveLength(1)
     })
   })
 

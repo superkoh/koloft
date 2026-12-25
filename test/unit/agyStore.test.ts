@@ -8,16 +8,18 @@ import {
   ancestryOfAgyConversation,
   annotationFile,
   diffCounts,
+  doneToolCalls,
   lastDiffFor,
   listAgyConversations,
   ownersWords,
   readAgyConversationTitle,
   readAgyTurns,
+  readAgyTurnsInOrder,
   saidInTranscript,
   TranscriptFollower
 } from '../../src/agents/agy/main/agyStore'
 import type { Turn } from '../../src/shared/turns'
-import { appendTranscript, ownerTyped, writeSummaries } from './helpers/agyStore'
+import { appendTranscript, ownerTyped, writeSummaries, type StepFixture } from './helpers/agyStore'
 
 let gemini: string
 let transcript: string
@@ -200,6 +202,27 @@ describe('the transcript (AGY§8)', () => {
     expect(ownersWords('  /compact \n')).toBe('/compact')
   })
 
+  it("pairs each tool call with agy's result line for it by order, with that line's step and time, past any other line between them; a response short of a result line pairs none of its calls, so no result goes to the wrong call", async () => {
+    const write = (p: string) => ({ name: 'write_file', args: { Path: JSON.stringify(p) } })
+    appendTranscript(transcript, [
+      { step_index: 0, type: 'USER_INPUT', content: ownerTyped('go') },
+      { step_index: 1, type: 'PLANNER_RESPONSE', tool_calls: [write('/a'), write('/b')] },
+      { step_index: 2, type: 'GENERIC', status: 'DONE', created_at: '2026-12-07T13:31:44Z' },
+      { step_index: 3, type: 'EPHEMERAL_MESSAGE' },
+      { step_index: 4, type: 'GENERIC', status: 'DONE' },
+      { step_index: 5, type: 'PLANNER_RESPONSE', tool_calls: [write('/lost'), write('/c')] },
+      { step_index: 6, type: 'GENERIC', status: 'DONE' },
+      { step_index: 7, type: 'PLANNER_RESPONSE', tool_calls: [write('/d')] },
+      { step_index: 8, type: 'GENERIC', status: 'CANCELED' }
+    ])
+    const done = await doneToolCalls(transcript, new Set(['write_file']))
+    expect(done.map((c) => [JSON.parse(String(c.args.Path)), c.step])).toEqual([
+      ['/a', 2],
+      ['/b', 4]
+    ])
+    expect(done[0].at).toBe(Date.parse('2026-12-07T13:31:44Z'))
+  })
+
   it('pairs each owner message with the replies after it, skipping tool steps, and keeps the last n turns', async () => {
     appendTranscript(transcript, [
       { type: 'USER_INPUT', content: ownerTyped('first'), created_at: '2026-10-16T08:00:00Z' },
@@ -227,6 +250,94 @@ describe('the transcript (AGY§8)', () => {
     ])
     expect((await readAgyTurns(transcript, 5)).map((t) => [t.said, t.reply])).toEqual([
       [[], 'done']
+    ])
+  })
+
+  // AGY§14
+  it('each question agy asked stands between the words before and after it, with its options and what the owner picked or wrote, past another tool called with it; a skipped, cancelled or dropped one has no answer', async () => {
+    const fruit = { question: 'Which fruit?', options: ['Apple', 'Banana'], is_multi_select: false }
+    const size = { question: 'Which size?', options: ['Small'], is_multi_select: false }
+    const ask = (...questions: object[]) => ({
+      name: 'ask_question',
+      args: { questions: JSON.stringify(questions), toolSummary: '"Asking"' }
+    })
+    const look = { name: 'run_command', args: { CommandLine: '"ls"' } }
+    const stamped = (body: string): string =>
+      `Created At: 2026-12-21T10:00:00-08:00\nCompleted At: 2026-12-21T10:00:09-08:00\nDuration: 9s\n${body}`
+    const answered = (body: string) => ({ type: 'GENERIC', status: 'DONE', content: stamped(body) })
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('buy fruit') },
+      { type: 'PLANNER_RESPONSE', content: 'Two things.', tool_calls: [look, ask(fruit, size)] },
+      answered('A1: not a question'),
+      answered('A1: Banana\nA2: a full crate,\nripe ones only'),
+      { type: 'PLANNER_RESPONSE', tool_calls: [ask(size)] },
+      answered('A1: User Skipped'),
+      { type: 'PLANNER_RESPONSE', content: 'Bought.' },
+      { type: 'USER_INPUT', content: ownerTyped('and more') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [ask(fruit)] },
+      { type: 'GENERIC', status: 'ERROR', content: stamped('user cancelled ask_question') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [ask(fruit)] },
+      { type: 'GENERIC', status: 'CANCELED', content: stamped('Step was canceled') }
+    ])
+    const fruitAnswered = (answer?: string) => ['Which fruit?', ['Apple', 'Banana'], answer]
+    const sizeAnswered = (answer?: string) => ['Which size?', ['Small'], answer]
+    const lines = (await readAgyTurnsInOrder(transcript, 5)).map((t) =>
+      t.lines.map((l) =>
+        l.who === 'question'
+          ? l.questions.map((q) => [q.question, q.options.map((o) => o.label), q.answer])
+          : [l.who, l.text]
+      )
+    )
+    const andMore = [['owner', 'and more'], [fruitAnswered()], [fruitAnswered()]]
+    expect(lines).toEqual([
+      [
+        ['owner', 'buy fruit'],
+        ['assistant', 'Two things.'],
+        [fruitAnswered('Banana'), sizeAnswered('a full crate,\nripe ones only')],
+        [sizeAnswered()],
+        ['assistant', 'Bought.']
+      ],
+      andMore
+    ])
+    expect((await readAgyTurnsInOrder(transcript, 1)).map((t) => t.lines.length)).toEqual([
+      andMore.length
+    ])
+  })
+
+  // AGY§14
+  it('a question agy asked is listed once and keeps its answer when agy writes other steps, or the owner’s next message, before its result', async () => {
+    const ask = (question: string): StepFixture => ({
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [
+        {
+          name: 'ask_question',
+          args: { questions: JSON.stringify([{ question, options: ['Yes', 'No'] }]) }
+        }
+      ]
+    })
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('ship it') },
+      ask('Run the tests?'),
+      { type: 'EPHEMERAL_MESSAGE', content: 'a note to the model' },
+      { type: 'CHECKPOINT', content: 'a summary' },
+      { type: 'SYSTEM_MESSAGE', content: 'a command ended' },
+      { type: 'GENERIC', status: 'DONE', content: 'A1: Yes' },
+      ask('Tag it?'),
+      { type: 'USER_INPUT', content: ownerTyped('and tell the team') },
+      { type: 'GENERIC', status: 'DONE', content: 'A1: No' },
+      { type: 'PLANNER_RESPONSE', content: 'Shipped.' }
+    ])
+    const asked = (await readAgyTurnsInOrder(transcript, 5))
+      .flatMap((t) => t.lines)
+      .map((l) =>
+        l.who === 'question' ? l.questions.map((q) => `${q.question} ${q.answer}`)[0] : l.text
+      )
+    expect(asked).toEqual([
+      'ship it',
+      'Run the tests? Yes',
+      'Tag it? No',
+      'and tell the team',
+      'Shipped.'
     ])
   })
 
@@ -399,11 +510,11 @@ describe('the transcript (AGY§8)', () => {
   it('a transcript it cannot read gives no turn and the tokens read before, neither the last turn again nor zero tokens', async () => {
     const follower = new TranscriptFollower(transcript)
     const none = { input: 0, output: 0, cacheRead: 0 }
-    expect(await follower.catchUp()).toEqual({ turns: [], tokens: none })
+    expect(await follower.catchUp()).toMatchObject({ turns: [], tokens: none })
     appendTranscript(transcript, [{ type: 'PLANNER_RESPONSE', content: 'kept', input_tokens: 9 }])
     expect((await follower.catchUp()).turns.map((t) => t.reply)).toEqual(['kept'])
     fs.renameSync(transcript, transcript + '.away')
-    expect(await follower.catchUp()).toEqual({ turns: [], tokens: { ...none, input: 9 } })
+    expect(await follower.catchUp()).toMatchObject({ turns: [], tokens: { ...none, input: 9 } })
     fs.renameSync(transcript + '.away', transcript)
     appendTranscript(transcript, [{ type: 'PLANNER_RESPONSE', content: 'more', input_tokens: 1 }])
     expect((await follower.catchUp()).tokens.input).toBe(10)
@@ -460,5 +571,159 @@ describe('the transcript (AGY§8)', () => {
       agentName: 'teamwork_interviewer',
       killed: true
     })
+  })
+
+  // AGY§14
+  it('marks a turn cutShort as interrupted when its ask_question was skipped on every question or cancelled, and clears it on the next turn', async () => {
+    const follower = new TranscriptFollower(transcript)
+    const askCall = { name: 'ask_question', args: { questions: '[]' } }
+    const stamped = (body: string) =>
+      `Created At: 2026-12-11T16:30:55-08:00\nCompleted At: 2026-12-11T16:30:56-08:00\n${body}`
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('one question') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped') },
+      { type: 'PLANNER_RESPONSE', content: 'Okay, pausing.' }
+    ])
+    expect((await follower.catchUp()).turns).toMatchObject([
+      { reply: 'Okay, pausing.', cutShort: 'interrupted' }
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('two questions') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped\nA2: User Skipped') },
+      { type: 'PLANNER_RESPONSE', content: 'Both skipped.' }
+    ])
+    expect((await follower.catchUp()).turns).toMatchObject([
+      { reply: 'Both skipped.', cutShort: 'interrupted' }
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('cancelled via api') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      {
+        type: 'GENERIC',
+        status: 'ERROR',
+        error: 'user cancelled ask_question',
+        content: stamped('Encountered error in step execution: user cancelled ask_question')
+      },
+      { type: 'PLANNER_RESPONSE', content: 'Cancelled.' }
+    ])
+    expect((await follower.catchUp()).turns).toMatchObject([
+      { reply: 'Cancelled.', cutShort: 'interrupted' }
+    ])
+
+    appendTranscript(transcript, [{ type: 'PLANNER_RESPONSE', content: 'Follow-up without user.' }])
+    expect((await follower.catchUp()).turns).toMatchObject([
+      { reply: 'Cancelled.\n\nFollow-up without user.', cutShort: 'interrupted' }
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('carry on') },
+      { type: 'PLANNER_RESPONSE', content: 'Back to work.' }
+    ])
+    const [next] = (await follower.catchUp()).turns
+    expect(next.reply).toBe('Back to work.')
+    expect(next.cutShort).toBeUndefined()
+  })
+
+  // AGY§14
+  it('does not mark a turn interrupted when any question was answered, when a later ask_question in the same turn was answered, or when another tool printed User Skipped', async () => {
+    const follower = new TranscriptFollower(transcript)
+    const askCall = { name: 'ask_question', args: { questions: '[]' } }
+    const cmdCall = { name: 'run_command', args: { CommandLine: 'echo' } }
+    const stamped = (body: string) =>
+      `Created At: 2026-12-11T16:30:55-08:00\nCompleted At: 2026-12-11T16:30:56-08:00\n${body}`
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('partial skip') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: Apple\nA2: User Skipped') },
+      { type: 'PLANNER_RESPONSE', content: 'Using Apple.' },
+      { type: 'USER_INPUT', content: ownerTyped('empty answer') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: ') },
+      { type: 'PLANNER_RESPONSE', content: 'Got empty.' },
+      { type: 'USER_INPUT', content: ownerTyped('skipped then answered') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: Banana') },
+      { type: 'PLANNER_RESPONSE', content: 'Using Banana.' },
+      { type: 'USER_INPUT', content: ownerTyped('other tool') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [cmdCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped') },
+      { type: 'PLANNER_RESPONSE', content: 'Command printed that.' }
+    ])
+    const { turns } = await follower.catchUp()
+    expect(turns.map((t) => [t.reply, t.cutShort])).toEqual([
+      ['Using Apple.', undefined],
+      ['Got empty.', undefined],
+      ['Using Banana.', undefined],
+      ['Command printed that.', undefined]
+    ])
+  })
+
+  // AGY§8
+  it('tracks lastReply per turn as the text after the last tool call, falling back to the last spoken segment before a trailing tool call', async () => {
+    const follower = new TranscriptFollower(transcript)
+    const readCall = { name: 'read_file', args: { Path: '/repo/a.ts' } }
+    const writeCall = { name: 'write_file', args: { Path: '/repo/b.ts' } }
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('multi-step') },
+      { type: 'PLANNER_RESPONSE', content: 'Checking a.ts.', tool_calls: [readCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'contents' },
+      { type: 'PLANNER_RESPONSE', content: 'Done.\n\nSummary here.' },
+      { type: 'USER_INPUT', content: ownerTyped('single') },
+      { type: 'PLANNER_RESPONSE', content: 'Only one reply.' },
+      { type: 'USER_INPUT', content: ownerTyped('ends on tool') },
+      { type: 'PLANNER_RESPONSE', content: 'Step 1.', tool_calls: [readCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' },
+      { type: 'PLANNER_RESPONSE', content: 'Step 2.', tool_calls: [writeCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' },
+      { type: 'USER_INPUT', content: ownerTyped('tool only') },
+      { type: 'PLANNER_RESPONSE', content: '', tool_calls: [writeCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' }
+    ])
+
+    const { turns } = await follower.catchUp()
+    expect(turns.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Checking a.ts.\n\nDone.\n\nSummary here.', 'Done.\n\nSummary here.'],
+      ['Only one reply.', 'Only one reply.'],
+      ['Step 1.\n\nStep 2.', 'Step 2.'],
+      ['', '']
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('bg task') },
+      { type: 'PLANNER_RESPONSE', content: 'Started the tests, I will report.' }
+    ])
+    const first = (await follower.catchUp()).turns
+    expect(first.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Started the tests, I will report.', 'Started the tests, I will report.']
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'SYSTEM_MESSAGE', content: 'Background task finished.' },
+      { type: 'PLANNER_RESPONSE', content: 'All tests pass.' }
+    ])
+    const woken = (await follower.catchUp()).turns
+    expect(woken.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Started the tests, I will report.\n\nAll tests pass.', 'All tests pass.']
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('blocked stop') },
+      { type: 'PLANNER_RESPONSE', content: 'Full report: A, B, C.' },
+      { type: 'SYSTEM_MESSAGE', content: 'Stop hook blocked termination.' },
+      { type: 'PLANNER_RESPONSE', content: 'Noted.' }
+    ])
+    const keptBeforeStop = (await follower.catchUp()).turns
+    expect(keptBeforeStop.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Full report: A, B, C.\n\nNoted.', 'Full report: A, B, C.\n\nNoted.']
+    ])
   })
 })

@@ -12,7 +12,7 @@ import { IconClose } from '../icons'
 import type { ArtifactView } from '@shared/types'
 import { opensAsWebTab } from '@shared/browserRoute'
 import { basename, previewKindForPath, stateAfterReadError } from '@shared/preview'
-import { barePath, resolveOnHost } from '@shared/remoteKey'
+import { barePath, parseRemoteKey, resolveOnHost } from '@shared/remoteKey'
 import { openWebPage, previewLinkTarget } from '../store'
 import { fileExists } from '../fileExists'
 import { PreviewViewer, type MdHeading } from './PreviewViewer'
@@ -88,7 +88,7 @@ const VIEW_SCROLLER = '.code-body, .md-body, .idiff'
 const GIVE_UP_RESTORE_MS = 4000
 const HEADING_AT_TOP_SLACK_PX = 8
 
-type TextState = 'loading' | 'ok' | 'binary' | 'tooLarge' | 'missing' | 'error'
+type TextState = 'loading' | 'ok' | 'binary' | 'tooLarge' | 'missing' | 'error' | 'unreachable'
 
 export interface ArtifactCaps {
   views: ArtifactView[]
@@ -348,7 +348,7 @@ export function ArtifactPane({
     return () => {
       cancelled = true
     }
-  }, [path, isBinaryKind, reloadTick, editText])
+  }, [path, isBinaryKind, reloadTick, pdfReloadToken, editText])
 
   useEffect(() => {
     if (isBinaryKind || baseUnresolved(base)) return
@@ -549,12 +549,12 @@ export function ArtifactPane({
       return
     }
     if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href)) {
-      openWebPage(href, tabId)
+      openWebPage(href, tabId, path)
       return
     }
     const inside = insideWorkspaceFence(previewLinkTarget(href, path))
     if (!inside) return
-    if (opensAsWebTab(inside)) openWebPage(inside, tabId)
+    if (opensAsWebTab(inside)) openWebPage(inside, tabId, path)
     else onNavigate(tabId, inside)
   }
 
@@ -572,12 +572,19 @@ export function ArtifactPane({
     if (state === 'binary') return <div className="code-state">Binary file — not previewable.</div>
     if (state === 'tooLarge') return <div className="code-state">File too large to preview.</div>
     if (state === 'error') return <div className="code-state">Failed to read file.</div>
+    if (state === 'unreachable')
+      return (
+        <div className="code-state">
+          Could not reach {parseRemoteKey(path)?.host} to read this file.
+        </div>
+      )
     if (isBinaryKind) {
       return (
         <PreviewViewer
           key={path}
           item={{ kind: kind!, src: path, label: basename(path) }}
           tick={kind === 'pdf' ? pdfReloadToken : reloadTick}
+          onUnreadable={setState}
         />
       )
     }

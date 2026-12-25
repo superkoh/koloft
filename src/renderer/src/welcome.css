@@ -639,6 +639,7 @@
   box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.9);
   transform: rotate(3deg);
   animation: wlPhone 0.8s var(--wl-move) 1700ms both;
+  overflow-wrap: anywhere;
 }
 .wl-phone-head {
   padding-bottom: 8px;

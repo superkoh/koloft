@@ -6,6 +6,7 @@ import {
   closeConfirmBody,
   closeTabIntent,
   CLOSE_CONFIRM_TITLE,
+  fullCloseBody,
   fullCloseTarget,
   unexpectedExitNotice,
   unexpectedExitWanted,
@@ -112,6 +113,35 @@ describe('closeTabIntent (D3 ⌘W gate)', () => {
     })
   })
 
+  // CODEX§21
+  it('asks before closing a tab at rest that a conversation left while it worked still runs in, naming that conversation, by a plain close and by a close for good', () => {
+    const left = { sessionId: 'sid-left', title: 'Fix login', status: 'working' as const }
+    const holdsIt = [sess('t1', { status: 'waiting', unseen: [left] })]
+    expect(closeTabIntent(tab('t1'), holdsIt)).toEqual({
+      kind: 'confirm',
+      status: 'working',
+      title: 'Fix login'
+    })
+    const target = fullCloseTarget(tab('t1'), holdsIt)
+    expect(target).toMatchObject({ sessionId: 'sid-t1', title: 'Refactor session management' })
+    const body = fullCloseBody(target!)
+    expect(body).toMatch(/^"Fix login" is still working/)
+    expect(body).toContain('Closing "Refactor session management" for good')
+  })
+
+  // CODEX§21
+  it('names the busy conversation on screen first, then each one left working in that tab that closing also stops', () => {
+    const left = (title: string) => ({ sessionId: title, title, status: 'working' as const })
+    const unseen = [left('Fix login'), left('Write docs')]
+    const holdsThem = [sess('t1', { status: 'approval', unseen })]
+    const intent = closeTabIntent(tab('t1'), holdsThem)
+    if (intent.kind !== 'confirm') throw new Error('it did not ask')
+    const inOrder =
+      /^"Refactor session management" has a pending permission prompt\..*also stops "Fix login", "Write docs"\./
+    expect(closeConfirmBody(intent.title, intent.status, [], intent.also)).toMatch(inOrder)
+    expect(fullCloseBody(fullCloseTarget(tab('t1'), holdsThem)!)).toMatch(inOrder)
+  })
+
   it('does nothing with no active tab', () => {
     expect(closeTabIntent(undefined, [sess('t1', { status: 'working' })])).toEqual({ kind: 'none' })
   })
@@ -123,7 +153,7 @@ describe('fullCloseTarget (which tab ⌘W closes for good)', () => {
       tabId: 't1',
       sessionId: 'sid-t1',
       title: 'Refactor session management',
-      status: 'working'
+      busy: { status: 'working', title: 'Refactor session management' }
     })
     expect(fullCloseTarget(tab('t1'), [sess('t1', { status: 'waiting' })])).toEqual({
       tabId: 't1',
@@ -148,6 +178,47 @@ describe('fullCloseTarget (which tab ⌘W closes for good)', () => {
   it('leaves to a plain tab close a tab whose old session id may belong to a session it already left', () => {
     expect(
       fullCloseTarget({ ...tab('t1'), sessionId: 'old' }, [sess('t1', { sessionId: '' })])
+    ).toBeNull()
+  })
+
+  it('allows an unexpectedly ended agent tab with a session id to close for good without restarting it, while still excluding scheduled runs, the butler and plain ended tabs', () => {
+    expect(
+      fullCloseTarget(
+        {
+          ...tab('t1'),
+          sessionId: 'sid-ended',
+          ended: { note: 'exit 1', unexpected: true, row: { title: 'Fix auth' } }
+        },
+        []
+      )
+    ).toEqual({
+      tabId: 't1',
+      sessionId: 'sid-ended',
+      title: 'Fix auth'
+    })
+    expect(
+      fullCloseTarget({ ...tab('t1'), ended: { note: 'exit 1', unexpected: true } }, [])
+    ).toBeNull()
+    expect(
+      fullCloseTarget(
+        {
+          ...tab('t1'),
+          sessionId: 'sid-cron',
+          jobId: 'j1',
+          ended: { note: 'exit 1', unexpected: true }
+        },
+        []
+      )
+    ).toBeNull()
+    expect(
+      fullCloseTarget(
+        {
+          ...tab('t1'),
+          sessionId: 'sid-butler',
+          ended: { note: 'exit 1', unexpected: true, overseer: true }
+        },
+        []
+      )
     ).toBeNull()
   })
 

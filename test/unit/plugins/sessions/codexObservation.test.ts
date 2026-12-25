@@ -1,11 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   CodexObservation,
   userThread,
   type CodexEvent
 } from '../../../../src/agents/codex/main/codexObservation'
+import { TurnsLeftRunning } from '../../../../src/agents/codex/main/turnsLeftRunning'
 import { SessionRuntime, turnOf, type StatusEdge } from '../../../../src/core/agent/sessionRuntime'
 import { AttentionTracker } from '../../../../src/plugins/sessions/main/attention'
+import { filesToldToASessionThatWroteThemAll } from '../../helpers/toldToAnotherSession'
 import { PLAN_READY, type AttentionKind, type BackgroundItem } from '../../../../src/shared/types'
 
 const A = '11111111-1111-4111-8111-111111111111'
@@ -14,7 +19,7 @@ const thread = (id = A) => ({ id, cwd: '/repo', status: { type: 'idle' }, source
 
 const TAB = 'tab'
 
-function fixture() {
+function fixture(leftRunning?: ConstructorParameters<typeof CodexObservation>[2]) {
   const runtime = new SessionRuntime()
   const events: CodexEvent[] = []
   const edges: StatusEdge[] = []
@@ -24,16 +29,21 @@ function fixture() {
   })
   runtime.on('status', (edge: StatusEdge) => {
     edges.push(edge)
+    attention.asking(edge.tabId, edge.next === 'approval')
     attention.onStatusChange(edge.tabId, edge.prev, edge.next)
   })
-  const observer = new CodexObservation((event) => {
-    events.push(event)
-    if (event.type === 'bound') return runtime.forget(TAB)
-    if (event.type === 'turn-failed') return
-    const turn = turnOf(event)
-    if (turn) runtime.recordTurn(TAB, turn)
-    else if (event.type === 'background-changed') runtime.setBackground(TAB, event.items)
-  })
+  const observer = new CodexObservation(
+    (event) => {
+      events.push(event)
+      if (event.type === 'bound') return runtime.forget(TAB)
+      if (event.type === 'turn-failed' || event.type === 'left-turn') return
+      const turn = turnOf(event)
+      if (turn) runtime.recordTurn(TAB, turn)
+      else if (event.type === 'background-changed') runtime.setBackground(TAB, event.items)
+    },
+    undefined,
+    leftRunning
+  )
   const bound = () =>
     events.flatMap((e) => (e.type === 'bound' ? [{ thread: e.thread, change: e.change }] : []))
   const background = (): BackgroundItem[] | undefined =>
@@ -112,7 +122,7 @@ describe('CodexObservation: messages Koloft queued', () => {
     f.server('turn/started', { turn: { id: 't3' } })
     f.server('item/started', { ...userMessage('koloft-cut'), turnId: 't3' })
     expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
-    f.observer.serverReplaced()
+    f.observer.serverReplaced('cut off')
     expect(f.observer.takeQueuedCutOffByAReplacedServer().map((cut) => cut.text)).toEqual([
       'the report'
     ])
@@ -127,9 +137,25 @@ describe('CodexObservation: messages Koloft queued', () => {
     f.observer.queuedMessage('koloft-again', 'the report', true)
     f.server('turn/started', { turn: { id: 't1' } })
     f.server('item/started', { ...userMessage('koloft-again'), turnId: 't1' })
-    f.observer.serverReplaced()
+    f.observer.serverReplaced('cut off')
     expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([
       expect.objectContaining({ text: 'the report', sentAgain: true })
+    ])
+  })
+
+  // CODEX§34
+  it('of two messages whose turns were never seen to end, only the one that started the turn the app-server died in is handed back, as the turn before it was over by then', () => {
+    const f = fixture()
+    f.bind()
+    f.observer.queuedMessage('koloft-over', 'the first report')
+    f.observer.queuedMessage('koloft-cut', 'the second report')
+    f.server('turn/started', { turn: { id: 't1' } })
+    f.server('item/started', { ...userMessage('koloft-over'), turnId: 't1' })
+    f.server('turn/started', { turn: { id: 't2' } })
+    f.server('item/started', { ...userMessage('koloft-cut'), turnId: 't2' })
+    f.observer.serverReplaced('cut off')
+    expect(f.observer.takeQueuedCutOffByAReplacedServer().map((cut) => cut.text)).toEqual([
+      'the second report'
     ])
   })
 
@@ -140,9 +166,40 @@ describe('CodexObservation: messages Koloft queued', () => {
     f.observer.queuedMessage('koloft-cut', 'the report')
     f.server('turn/started', { turn: { id: 't1' } })
     f.server('item/started', { ...userMessage('koloft-cut'), turnId: 't1' })
-    f.observer.serverReplaced()
+    f.observer.serverReplaced('cut off')
     f.bind(B, 2)
     expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
+  })
+})
+
+// CODEX§34
+describe('CodexObservation: an app-server replaced under a tab with no turn running', () => {
+  const taken = (f: ReturnType<typeof fixture>) => {
+    f.observer.queuedMessage('koloft-a', 'the report')
+    f.server('turn/started', { turn: { id: 't1' } })
+    f.server('item/started', {
+      item: { type: 'userMessage', id: 'u1', clientId: 'koloft-a', content: [] },
+      turnId: 't1'
+    })
+  }
+
+  it('does not have a message the new server is working on sent a second time', () => {
+    const f = fixture()
+    f.bind()
+    f.observer.serverReplaced('none')
+    taken(f)
+    expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
+  })
+
+  it('still has the message sent again that an earlier server was working on when it died', () => {
+    const f = fixture()
+    f.bind()
+    taken(f)
+    f.observer.serverReplaced('cut off')
+    f.observer.serverReplaced('none')
+    expect(f.observer.takeQueuedCutOffByAReplacedServer().map((cut) => cut.text)).toEqual([
+      'the report'
+    ])
   })
 })
 
@@ -176,9 +233,215 @@ describe('CodexObservation: a TUI that reconnects', () => {
     f.bind()
     f.server('turn/started', { turn: { id: 't1' } })
     expect(f.status()).toBe('working')
-    f.observer.serverReplaced()
+    f.observer.serverReplaced('cut off')
     expect(f.status()).toBe('waiting')
   })
+
+  it.each([
+    [
+      'an approval',
+      'waitingOnApproval',
+      'item/commandExecution/requestApproval',
+      { command: 'npm test' }
+    ],
+    [
+      'an answer',
+      'waitingOnUserInput',
+      'item/tool/requestUserInput',
+      { questions: [{ id: 'colour', question: 'Which?', options: [{ label: 'Red' }] }] }
+    ]
+  ])(
+    'once a new app-server took over from one lost while the line to its machine was broken, %s the old one waited for is no longer asked, and the row ends rather than asks again when the screen is back on the idle thread',
+    (_what, flag, method, params) => {
+      const f = fixture()
+      f.bind()
+      f.server('turn/started', { turn: { id: 't1' } })
+      f.server(method, params, 7)
+      f.server('thread/status/changed', { status: { type: 'active', activeFlags: [flag] } })
+      expect(f.status()).toBe('approval')
+      expect(f.observer.asksStill('7')).toBe(true)
+
+      f.observer.serverReplaced('may have ended')
+      expect(f.observer.asksStill('7')).toBe(false)
+      expect(f.observer.openApproval()).toBeUndefined()
+      expect(f.observer.openQuestion()).toBeUndefined()
+      expect(f.status()).toBe('working')
+
+      f.bind(A, 2, 'thread/resume')
+      expect(f.status()).toBe('waiting')
+    }
+  )
+})
+
+// CODEX§21
+describe('CodexObservation: a conversation the tab moved away from while it worked', () => {
+  const CHILD = '33333333-3333-4333-8333-333333333333'
+  const helper = (kind: 'started' | 'interrupted') => ({
+    item: {
+      type: 'subAgentActivity',
+      id: 'call',
+      kind,
+      agentThreadId: CHILD,
+      agentPath: '/root/x'
+    }
+  })
+  const newsOf = (f: ReturnType<typeof fixture>) =>
+    f.events.flatMap((e) => (e.type === 'left-turn' ? [[e.threadId, e.news]] : []))
+  const leftWorking = (whileOnScreen: (f: ReturnType<typeof fixture>) => void = () => {}) => {
+    const f = fixture()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'left' } })
+    whileOnScreen(f)
+    f.bind(B, 2)
+    return f
+  }
+
+  it('is told as working, as asking what it or a sub-agent of it asks until that is answered, and as ended, all under its own thread, while the conversation on screen stays as it is', () => {
+    const f = leftWorking((onScreen) => onScreen.server('item/started', helper('started')))
+    const onScreen = f.status()
+    f.server('item/commandExecution/requestApproval', { command: 'npm test' }, 7)
+    f.server('serverRequest/resolved', { requestId: 7 })
+    const colour = { question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Green' }] }
+    f.server(
+      'item/tool/requestUserInput',
+      { threadId: CHILD, questions: [{ id: 'colour', header: 'Colour', ...colour }] },
+      8
+    )
+    f.server('serverRequest/resolved', { threadId: CHILD, requestId: 8 })
+    f.server('turn/completed', { turn: { id: 'left', status: 'completed' } })
+    expect(newsOf(f)).toEqual([
+      [A, { turn: 'working' }],
+      [A, { turn: 'approval', ask: { id: 7, command: 'npm test' } }],
+      [A, { turn: 'working' }],
+      [
+        A,
+        {
+          turn: 'approval',
+          ask: expect.objectContaining({
+            id: 8,
+            questions: [expect.objectContaining({ question: 'Which colour?' })]
+          })
+        }
+      ],
+      [A, { turn: 'working' }],
+      [A, { turn: 'ended' }]
+    ])
+    expect(f.status()).toBe(onScreen)
+    expect(f.turnDone()).toBe(0)
+  })
+
+  it('is told as asking from the start when it was asking as the tab moved away', () => {
+    const f = leftWorking((onScreen) =>
+      onScreen.server('item/commandExecution/requestApproval', { command: 'npm test' }, 7)
+    )
+    expect(newsOf(f)).toEqual([[A, { turn: 'approval', ask: { id: 7, command: 'npm test' } }]])
+    expect(f.status()).not.toBe('approval')
+  })
+
+  it.each([
+    [
+      'a failed turn as ended with why',
+      { status: 'failed', error: { message: 'quota hit' } },
+      { turn: 'ended', failed: 'quota hit' }
+    ],
+    ['an interrupted turn as gone, never as ended', { status: 'interrupted' }, { turn: 'gone' }]
+  ])('tells %s', (_how, turn, news) => {
+    const f = leftWorking()
+    f.server('turn/completed', { turn: { id: 'left', ...turn } })
+    expect(newsOf(f).at(-1)).toEqual([A, news])
+  })
+
+  it('whose own turn was over as the tab moved away keeps asking what its sub-agent asked, and reads neither asking nor working once that is answered and the sub-agent has ended', () => {
+    const f = fixture()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    f.server('item/started', helper('started'))
+    f.server('turn/started', { threadId: CHILD, turn: { id: 'child' } })
+    f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+    f.server('item/commandExecution/requestApproval', { threadId: CHILD, command: 'ls' }, 7)
+    f.bind(B, 2)
+    expect(f.observer.unseenNow()).toEqual([{ threadId: A, asks: true }])
+    f.server('serverRequest/resolved', { threadId: CHILD, requestId: 7 })
+    f.server('turn/completed', { threadId: CHILD, turn: { id: 'child', status: 'completed' } })
+    expect(f.observer.unseenNow()).toEqual([])
+  })
+
+  it('keeps asking what a sub-agent of it asked, though its own turn ends or its next one starts first, until that is answered', () => {
+    const f = leftWorking((onScreen) => onScreen.server('item/started', helper('started')))
+    const asks = () => f.observer.unseenNow().map((left) => left.asks)
+    f.server('item/commandExecution/requestApproval', { threadId: CHILD, command: 'ls' }, 7)
+    f.server('turn/completed', { turn: { id: 'left', status: 'completed' } })
+    expect(asks()).toEqual([true])
+    f.server('turn/started', { turn: { id: 'next' } })
+    expect(asks()).toEqual([true])
+    f.server('serverRequest/resolved', { threadId: CHILD, requestId: 7 })
+    expect(asks()).toEqual([false])
+    f.server('turn/completed', { turn: { id: 'next', status: 'completed' } })
+    expect(asks()).toEqual([])
+  })
+
+  // CODEX§4
+  it.each([
+    [
+      'closes',
+      {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'close',
+          tool: 'closeAgent',
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [CHILD],
+          agentsStates: { [CHILD]: { status: 'running' } }
+        }
+      }
+    ],
+    ['interrupts', helper('interrupted')]
+  ])(
+    'no longer asks what a sub-agent of it asked once it %s that sub-agent, though the sub-agent has said nothing of its end yet',
+    (_how, item) => {
+      const f = leftWorking((onScreen) => onScreen.server('item/started', helper('started')))
+      f.server('item/commandExecution/requestApproval', { threadId: CHILD, command: 'ls' }, 7)
+      expect(f.observer.unseenNow()).toEqual([{ threadId: A, asks: true }])
+      f.server('item/completed', item)
+      expect(newsOf(f).at(-1)).toEqual([A, { turn: 'working' }])
+      expect(f.observer.unseenNow()).toEqual([{ threadId: A, asks: false }])
+    }
+  )
+
+  it('with two turns live stays working until the last of them ends', () => {
+    const f = leftWorking((onScreen) => onScreen.server('turn/started', { turn: { id: 'next' } }))
+    f.server('turn/completed', { turn: { id: 'left', status: 'completed' } })
+    expect(newsOf(f)).toEqual([[A, { turn: 'working' }]])
+    expect(f.observer.unseenNow()).toEqual([{ threadId: A, asks: false }])
+    f.server('turn/completed', { turn: { id: 'next', status: 'completed' } })
+    expect(newsOf(f).at(-1)).toEqual([A, { turn: 'ended' }])
+    expect(f.observer.unseenNow()).toEqual([])
+  })
+
+  it('is held by the tab, left working or idle, until its server closes it or is replaced', () => {
+    const f = leftWorking()
+    expect([A, B, CHILD].map((id) => f.observer.holds(id))).toEqual([true, true, false])
+    f.server('thread/closed', {})
+    expect(f.observer.holds(A)).toBe(false)
+    expect(newsOf(f).at(-1)).toEqual([A, { turn: 'gone' }])
+
+    f.bind(CHILD, 3)
+    expect(f.observer.holds(B)).toBe(true)
+    f.observer.serverReplaced('none')
+    expect([B, CHILD].map((id) => f.observer.holds(id))).toEqual([false, true])
+  })
+
+  // CODEX§34
+  it.each(['none', 'cut off', 'may have ended'] as const)(
+    'left at work is told as gone and no longer held once its server is replaced, when what is said of the turn on screen is “%s”',
+    (itsTurn) => {
+      const f = leftWorking()
+      f.observer.serverReplaced(itsTurn)
+      expect(newsOf(f).at(-1)).toEqual([A, { turn: 'gone' }])
+      expect(f.observer.holds(A)).toBe(false)
+    }
+  )
 })
 
 describe('CodexObservation', () => {
@@ -653,6 +916,123 @@ describe('CodexObservation', () => {
     expect(f.turnDone()).toBe(1)
   })
 
+  it('says a background command printed only once its turn is over, so output inside the turn never counts as a sign of life', () => {
+    const f = fixture()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    const command = { type: 'commandExecution', id: 'tick', command: 'tick', status: 'inProgress' }
+    f.server('item/started', { item: command, turnId: 'main' })
+    const delta = () =>
+      f.server('item/commandExecution/outputDelta', { turnId: 'main', itemId: 'tick', delta: 'x' })
+    const printed = () => f.events.filter((e) => e.type === 'background-printed')
+    delta()
+    expect(printed()).toEqual([])
+    f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+    const [shown] = f.background() ?? []
+    delta()
+    expect(printed()).toEqual([{ type: 'background-printed', ids: [shown.id] }])
+  })
+
+  // CODEX§4
+  describe("a command a child agent leaves running is listed with a Stop that goes to the child's thread", () => {
+    const command = {
+      type: 'commandExecution',
+      id: 'call_c3',
+      command: 'npm run dev',
+      processId: '19270',
+      source: 'unifiedExecStartup',
+      status: 'inProgress'
+    }
+    const listedWithStop = [
+      expect.objectContaining({ kind: 'command', label: 'npm run dev', stoppable: true })
+    ]
+    const commandIn = (f: ReturnType<typeof fixture>) =>
+      f.background()?.find((item) => item.kind === 'command')
+
+    it('a child spawned by a tool call: once its turn ends', () => {
+      const f = fixture()
+      f.bind()
+      f.server('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'spawn',
+          tool: 'spawnAgent',
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [B],
+          agentsStates: { [B]: { status: 'pendingInit' } }
+        }
+      })
+      f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+      f.server('item/started', { threadId: B, item: command })
+      expect(commandIn(f)).toBeUndefined()
+      f.server('turn/completed', { threadId: B, turn: { id: 'child', status: 'completed' } })
+      expect(f.background()?.filter((item) => item.kind === 'command')).toEqual(listedWithStop)
+      expect(f.observer.processOf(commandIn(f)!.id)).toEqual({ threadId: B, processId: '19270' })
+    })
+
+    it('a child announced as sub-agent activity, whose end Codex sends before its last turn completes; its prints and its end still count', () => {
+      const f = fixture()
+      f.bind()
+      const activity = (kind: string) => ({
+        item: { type: 'subAgentActivity', id: 'call', kind, agentThreadId: B, agentPath: '/root/x' }
+      })
+      f.server('item/started', activity('started'))
+      f.server('item/completed', activity('started'))
+      f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+      f.server('item/started', { threadId: B, item: command })
+      f.server('item/started', activity('completed'))
+      f.server('thread/status/changed', { threadId: B, status: { type: 'idle' } })
+      f.server('turn/completed', { threadId: B, turn: { id: 'child', status: 'completed' } })
+      f.server('item/completed', activity('completed'))
+      expect(f.background()).toEqual(listedWithStop)
+      const { id } = commandIn(f)!
+      expect(f.observer.processOf(id)).toEqual({ threadId: B, processId: '19270' })
+      f.server('item/commandExecution/outputDelta', { threadId: B, itemId: 'call_c3', delta: 'x' })
+      expect(f.events.filter((e) => e.type === 'background-printed')).toEqual([
+        { type: 'background-printed', ids: [id] }
+      ])
+      f.server('item/completed', {
+        threadId: B,
+        item: { ...command, status: 'failed', exitCode: -1 }
+      })
+      expect(f.background()).toEqual([])
+    })
+
+    it('and goes with its child when the session closes that child, as Codex ends the command then without a word', () => {
+      const f = fixture()
+      f.bind()
+      f.server('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'spawn',
+          tool: 'spawnAgent',
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [B],
+          agentsStates: { [B]: { status: 'pendingInit' } }
+        }
+      })
+      f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+      f.server('item/started', { threadId: B, item: command })
+      f.server('turn/completed', { threadId: B, turn: { id: 'child', status: 'completed' } })
+      expect(commandIn(f)).toBeDefined()
+      f.server('thread/status/changed', { threadId: B, status: { type: 'notLoaded' } })
+      f.server('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'close',
+          tool: 'closeAgent',
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [B],
+          agentsStates: { [B]: { status: 'completed' } }
+        }
+      })
+      expect(f.background()).toEqual([])
+    })
+  })
+
   it('does not import arbitrary system-thread activity as a child or block completion', () => {
     const f = fixture()
     f.bind()
@@ -760,6 +1140,59 @@ describe('CodexObservation', () => {
     expect(f.background()).toEqual([expect.objectContaining({ kind: 'agent', state: 'waiting' })])
     expect(degraded()).toEqual([])
     expect(told()).toEqual(['quota used up'])
+  })
+
+  // CODEX§45
+  it('tells that a turn waits on a model at capacity, known by the error kind or the error words, marks a later wait in the same turn as told already, and ends a wait once the turn moves on; a dropped stream is no busy model, and no end of the wait either', () => {
+    const f = fixture()
+    const busy = () => f.events.flatMap((e) => (e.type === 'model-busy' ? [e.busy] : []))
+    const atCapacity = 'Selected model is at capacity. Please try a different model.'
+    const streamDropped = { responseStreamDisconnected: { httpStatusCode: null } }
+    const retry = (turnId: string, codexErrorInfo: unknown, additionalDetails: string) =>
+      f.server('error', {
+        error: { message: 'Reconnecting... 1/5', codexErrorInfo, additionalDetails },
+        willRetry: true,
+        turnId
+      })
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    retry('main', 'serverOverloaded', atCapacity)
+    retry('main', streamDropped, 'stream disconnected before completion')
+    retry('main', streamDropped, atCapacity)
+    expect(busy()).toEqual([true])
+    f.server('item/started', { turnId: 'main', item: { type: 'agentMessage', id: 'm1' } })
+    expect(busy()).toEqual([true, false])
+    retry('main', streamDropped, atCapacity)
+    f.server('thread/tokenUsage/updated', { turnId: 'main', tokenUsage: {} })
+    retry('main', streamDropped, atCapacity)
+    f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+    expect(busy()).toEqual([true, false, true, false, true, false])
+    expect(f.events.flatMap((e) => (e.type === 'model-busy' && e.busy ? [e.tell] : []))).toEqual([
+      true,
+      false,
+      false
+    ])
+    f.server('turn/started', { turn: { id: 'next' } })
+    retry('next', streamDropped, 'stream disconnected before completion')
+    expect(busy()).toEqual([true, false, true, false, true, false])
+    expect(f.status()).toBe('working')
+  })
+
+  // CODEX§45
+  it('a tab that opens another thread while waiting on a busy model ends that wait, so the other thread’s own wait is told', () => {
+    const f = fixture()
+    const busy = () => f.events.flatMap((e) => (e.type === 'model-busy' ? [e.busy] : []))
+    const atCapacity = {
+      error: { message: 'Reconnecting... 1/5', codexErrorInfo: 'serverOverloaded' },
+      willRetry: true
+    }
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    f.server('error', { ...atCapacity, turnId: 'main' })
+    f.bind(B, 2, 'thread/resume')
+    expect(busy()).toEqual([true, false])
+    f.server('error', { ...atCapacity, threadId: B, turnId: 'other' })
+    expect(busy()).toEqual([true, false, true])
   })
 
   it('does not misreport a snapshot waiting for user input as work in progress', () => {
@@ -971,6 +1404,33 @@ describe('CodexObservation', () => {
     ])
   })
 
+  it('says on the row that the session used an MCP tool once the call finishes, by the tool name alone as a Claude Code row does, and nothing while it still runs', () => {
+    const f = fixture()
+    const did = () => f.events.flatMap((e) => (e.type === 'did' ? [e.what] : []))
+    const call = {
+      type: 'mcpToolCall',
+      id: 'mcp-1',
+      server: 'github',
+      tool: 'create_issue',
+      arguments: { title: 'Flaky test' },
+      result: null,
+      error: null,
+      durationMs: null
+    }
+    f.bind()
+    f.server('item/started', { item: { ...call, status: 'inProgress' } })
+    expect(did()).toEqual([])
+    f.server('item/completed', {
+      item: {
+        ...call,
+        status: 'completed',
+        result: { content: [{ type: 'text', text: 'ok' }], structuredContent: null },
+        durationMs: 40
+      }
+    })
+    expect(did()).toEqual(['Used create_issue'])
+  })
+
   it('a patch Codex asks to apply names the file it would change', () => {
     const f = fixture()
     f.bind()
@@ -1019,31 +1479,24 @@ describe('CodexObservation', () => {
     expect(f.files()?.files.map((file) => file.src)).toEqual(['/repo/b.txt'])
   })
 
-  it('lists the files of a resumed session from the old turns in the resume reply, as history rather than live writes', () => {
+  const added = (file: string) =>
+    patch('completed', [{ path: file, kind: { type: 'add' }, diff: 'x\n' }])
+  const resumedAfter = (...items: object[]) => {
     const f = fixture()
+    const turns = [{ id: 'old-turn', status: 'completed', items }]
     f.observer.receive('client', { id: 1, method: 'thread/resume', params: {} })
-    f.observer.receive('server', {
-      id: 1,
-      result: {
-        thread: {
-          ...thread(),
-          turns: [
-            {
-              id: 'old-turn',
-              status: 'completed',
-              items: [
-                { type: 'userMessage', id: 'u' },
-                patch('completed', [{ path: '/repo/old.txt', kind: { type: 'add' }, diff: 'x\n' }])
-                  .item,
-                command('cat docs/a.md', [
-                  { type: 'read', command: 'cat docs/a.md', name: 'a.md', path: '/repo/docs/a.md' }
-                ]).item
-              ]
-            }
-          ]
-        }
-      }
-    })
+    f.observer.receive('server', { id: 1, result: { thread: { ...thread(), turns } } })
+    return f
+  }
+
+  it('lists the files of a resumed session from the old turns in the resume reply, as history rather than live writes', () => {
+    const f = resumedAfter(
+      { type: 'userMessage', id: 'u' },
+      added('/repo/old.txt').item,
+      command('cat docs/a.md', [
+        { type: 'read', command: 'cat docs/a.md', name: 'a.md', path: '/repo/docs/a.md' }
+      ]).item
+    )
     expect(f.files()).toEqual({
       type: 'files-changed',
       files: [
@@ -1052,7 +1505,8 @@ describe('CodexObservation', () => {
           label: 'old.txt',
           access: 'wrote',
           added: 1,
-          wroteAt: expect.any(Number)
+          wroteAt: expect.any(Number),
+          onlyInHistory: true
         },
         { src: '/repo/docs/a.md', label: 'a.md', access: 'read' }
       ],
@@ -1060,6 +1514,16 @@ describe('CodexObservation', () => {
       lastWritten: '/repo/old.txt',
       liveWrites: 0
     })
+  })
+
+  it('another open session is told only of what a resumed session writes now, a file from its old turns written again included, not of the rest of its old files', async () => {
+    const f = resumedAfter(added('/repo/old.txt').item, added('/repo/again.txt').item)
+    f.server('item/completed', added('/repo/again.txt'))
+    f.server('item/completed', added('/repo/new.txt'))
+    expect(await filesToldToASessionThatWroteThemAll('/repo', f.files()!)).toEqual([
+      'again.txt',
+      'new.txt'
+    ])
   })
 
   it('turns an open command Codex ran into an open request, but only one with a single target, like the open shim', () => {
@@ -1155,6 +1619,42 @@ describe('CodexObservation — what each turn said', () => {
     ])
   })
 
+  it('an ended turn says when it failed or was interrupted, carries the error on both stop and turn-ended, and says nothing of how it ended when it completed', () => {
+    const f = fixture()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'failed' } })
+    f.server('item/completed', { item: userMessage('go') })
+    f.server('item/completed', { item: agentMessage('On it.', 'final_answer') })
+    f.server('thread/status/changed', { status: { type: 'systemError' } })
+    f.server('error', { willRetry: false, error: { message: 'stream cut' } })
+    f.server('turn/completed', {
+      turn: { id: 'failed', status: 'failed', error: { message: 'stream disconnected' } }
+    })
+    for (const status of ['interrupted', 'completed']) {
+      f.server('turn/started', { turn: { id: status } })
+      f.server('item/completed', { item: userMessage('go') })
+      f.server('item/completed', { item: agentMessage('On it.', 'final_answer') })
+      f.server('turn/completed', { turn: { id: status, status } })
+    }
+    expect(
+      f.events.flatMap((e) =>
+        e.type === 'turn-ended'
+          ? [{ cutShort: e.turn.cutShort ?? 'not cut short', error: e.turn.error }]
+          : []
+      )
+    ).toEqual([
+      { cutShort: 'failed', error: 'stream disconnected' },
+      { cutShort: 'interrupted', error: undefined },
+      { cutShort: 'not cut short', error: undefined }
+    ])
+    expect(f.events.filter((e) => e.type === 'stop')).toEqual([
+      { type: 'stop' },
+      { type: 'stop', failed: 'stream disconnected' },
+      { type: 'stop' },
+      { type: 'stop' }
+    ])
+  })
+
   it('a resumed thread starts with the turns its resume reply carried', () => {
     const f = fixture()
     f.observer.receive('client', { id: 1, method: 'thread/resume' })
@@ -1184,5 +1684,557 @@ describe('CodexObservation — what each turn said', () => {
     f.server('item/completed', { item: agentMessage('woke up', 'final_answer') })
     f.server('turn/completed', { turn: { id: 't2' } })
     expect(ended(f)).toEqual([{ said: [], reply: 'woke up' }])
+  })
+
+  it('turn-ended carries lastReply as the text after the last tool item, ignoring reasoning and stale background completions, and falls back to the last spoken segment before a trailing tool call', () => {
+    const f = fixture()
+    f.bind()
+    const lastReplies = () =>
+      f.events.flatMap((e) =>
+        e.type === 'turn-ended'
+          ? [
+              {
+                reply: e.turn.reply,
+                lastReply: e.lastReply,
+                cutShort: e.turn.cutShort,
+                error: e.turn.error
+              }
+            ]
+          : []
+      )
+
+    f.server('turn/started', { turn: { id: 't1' } })
+    f.server('item/completed', { turnId: 't1', item: userMessage('check') })
+    f.server('item/completed', {
+      turnId: 't1',
+      item: agentMessage('Checking files.', 'commentary')
+    })
+    f.server('item/started', {
+      turnId: 't1',
+      item: { type: 'commandExecution', id: 'bg1', status: 'inProgress', command: 'sleep 10' }
+    })
+    f.server('item/completed', {
+      turnId: 't1',
+      item: agentMessage('Final answer.', 'final_answer')
+    })
+    f.server('item/completed', { turnId: 't1', item: { type: 'reasoning', id: 'r1' } })
+    f.server('turn/completed', { turn: { id: 't1', status: 'completed' } })
+
+    f.server('turn/started', { turn: { id: 't2' } })
+    f.server('item/completed', { turnId: 't2', item: userMessage('simple') })
+    f.server('item/completed', {
+      turnId: 't2',
+      item: agentMessage('Just one reply.', 'final_answer')
+    })
+    f.server('item/completed', {
+      turnId: 't1',
+      item: { type: 'commandExecution', id: 'bg1', status: 'completed', command: 'sleep 10' }
+    })
+    f.server('turn/completed', { turn: { id: 't2', status: 'completed' } })
+
+    f.server('turn/started', { turn: { id: 't3' } })
+    f.server('item/completed', { turnId: 't3', item: userMessage('ends on tool') })
+    f.server('item/completed', { turnId: 't3', item: agentMessage('Step 1.', 'commentary') })
+    f.server('item/completed', {
+      turnId: 't3',
+      item: { type: 'commandExecution', id: 'c1', status: 'completed', command: 'ls' }
+    })
+    f.server('item/completed', { turnId: 't3', item: agentMessage('Step 2.', 'commentary') })
+    f.server('item/completed', {
+      turnId: 't3',
+      item: { type: 'fileChange', id: 'fc1', status: 'completed', changes: [] }
+    })
+    f.server('turn/completed', { turn: { id: 't3', status: 'completed' } })
+
+    f.server('turn/started', { turn: { id: 't4' } })
+    f.server('item/completed', { turnId: 't4', item: userMessage('fails mid-turn') })
+    f.server('item/completed', { turnId: 't4', item: agentMessage('Step 1.', 'commentary') })
+    f.server('item/completed', {
+      turnId: 't4',
+      item: { type: 'mcpToolCall', id: 'm1', status: 'completed' }
+    })
+    f.server('item/completed', { turnId: 't4', item: agentMessage('Step 2.', 'commentary') })
+    f.server('turn/completed', {
+      turn: { id: 't4', status: 'failed', error: { message: 'stream cut' } }
+    })
+
+    f.server('turn/started', { turn: { id: 't5' } })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: userMessage('background completes mid-reply')
+    })
+    f.server('item/completed', { turnId: 't5', item: agentMessage('Starting bg.', 'commentary') })
+    f.server('item/started', {
+      turnId: 't5',
+      item: { type: 'commandExecution', id: 'bg2', status: 'inProgress', command: 'sleep 2' }
+    })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: agentMessage('Findings: A, B.', 'commentary')
+    })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: { type: 'commandExecution', id: 'bg2', status: 'completed', command: 'sleep 2' }
+    })
+    f.server('item/started', {
+      turnId: 't5',
+      item: { type: 'subAgentActivity', id: 'sa1', kind: 'completed', agentThreadId: B }
+    })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: { type: 'subAgentActivity', id: 'sa1', kind: 'completed', agentThreadId: B }
+    })
+    f.server('item/completed', { turnId: 't5', item: agentMessage('That is all.', 'final_answer') })
+    f.server('turn/completed', { turn: { id: 't5', status: 'completed' } })
+
+    expect(lastReplies()).toEqual([
+      {
+        reply: 'Checking files.\n\nFinal answer.',
+        lastReply: 'Final answer.',
+        cutShort: undefined,
+        error: undefined
+      },
+      {
+        reply: 'Just one reply.',
+        lastReply: undefined,
+        cutShort: undefined,
+        error: undefined
+      },
+      {
+        reply: 'Step 1.\n\nStep 2.',
+        lastReply: 'Step 2.',
+        cutShort: undefined,
+        error: undefined
+      },
+      {
+        reply: 'Step 1.\n\nStep 2.',
+        lastReply: 'Step 2.',
+        cutShort: 'failed',
+        error: 'stream cut'
+      },
+      {
+        reply: 'Starting bg.\n\nFindings: A, B.\n\nThat is all.',
+        lastReply: 'Findings: A, B.\n\nThat is all.',
+        cutShort: undefined,
+        error: undefined
+      }
+    ])
+  })
+})
+
+// CODEX§16
+describe('CodexObservation: a turn on a machine that ended while Koloft was closed', () => {
+  const folders: string[] = []
+  afterEach(() => {
+    for (const dir of folders.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const sessionStore = (): string => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-turns-left-'))
+    folders.push(dir)
+    return path.join(dir, 'sessions.json')
+  }
+  const machineFor = (store: string) => {
+    let there: () => Promise<unknown> = async () => []
+    const m = {
+      reads: [] as string[],
+      start: () =>
+        fixture({
+          turns: TurnsLeftRunning.besideTheStore(store),
+          readTurns: (threadId: string) => {
+            m.reads.push(threadId)
+            return there()
+          }
+        }),
+      holds: (turns: object[]) => {
+        there = async () => turns
+      },
+      answers: (read: () => Promise<unknown>) => {
+        there = read
+      }
+    }
+    return m
+  }
+  const settled = () => new Promise((resolve) => setImmediate(resolve))
+
+  const said = (id: string, text: string) => ({
+    type: 'userMessage',
+    id,
+    clientId: null,
+    content: [{ type: 'text', text, text_elements: [] }]
+  })
+  const spoke = (id: string, text: string, phase = 'final_answer') => ({
+    type: 'agentMessage',
+    id,
+    text,
+    phase
+  })
+  const earlier = {
+    id: 'earlier',
+    status: 'completed',
+    completedAt: 1791012000,
+    items: [said('u0', 'say hi'), spoke('a0', 'hi')]
+  }
+  const leftRunning = (status: string, extra: object = {}) =>
+    status === 'interrupted'
+      ? { id: 'left', status, completedAt: null, items: [said('u1', 'check the logs')], ...extra }
+      : {
+          id: 'left',
+          status,
+          completedAt: 1791012578,
+          items: [
+            said('u1', 'check the logs'),
+            spoke('a1', 'Looking.', 'commentary'),
+            { type: 'commandExecution', id: 'c1', status: 'completed', command: 'tail log' },
+            spoke('a2', 'All clear.')
+          ],
+          ...extra
+        }
+  const later = {
+    id: 'later',
+    status: 'completed',
+    completedAt: 1791012600,
+    items: [said('u2', 'and the queue?'), spoke('a3', 'Empty.')]
+  }
+
+  type Machine = ReturnType<typeof machineFor>
+  const workWhenKoloftQuits = (m: Machine) => {
+    const f = m.start()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'earlier' } })
+    f.server('turn/completed', { turn: { id: 'earlier', status: 'completed' } })
+    f.server('turn/started', { turn: { id: 'left' } })
+    return f
+  }
+  const quitWhile = (m: Machine, leftTurnEnds?: string) => {
+    const f = workWhenKoloftQuits(m)
+    if (leftTurnEnds) f.server('turn/completed', { turn: { id: 'left', status: leftTurnEnds } })
+  }
+  const resumeA = (m: Machine) => {
+    const f = m.start()
+    f.observer.receive('client', {
+      id: 1,
+      method: 'thread/resume',
+      params: { threadId: A, excludeTurns: true }
+    })
+    f.observer.receive('server', { id: 1, result: { thread: { ...thread(), turns: [] } } })
+    return f
+  }
+  const reopen = async (m: Machine) => {
+    const f = resumeA(m)
+    await settled()
+    return f
+  }
+  const told = (f: ReturnType<typeof fixture>) =>
+    f.events.flatMap((e) =>
+      e.type === 'turn-ended'
+        ? [
+            {
+              said: e.turn.said.map((line) => [line.who, line.text]),
+              reply: e.turn.reply,
+              lastReply: e.lastReply,
+              cutShort: e.turn.cutShort,
+              error: e.turn.error
+            }
+          ]
+        : []
+    )
+  const wentWorkingThenEnded = (f: ReturnType<typeof fixture>) =>
+    f.edges.map((edge) => edge.next).slice(-2)
+
+  it('the turn working when Koloft quit, which ran to its end with no screen, is told when the reopened tab resumes its thread, whose resume reply carries no turns: working, then ended, with the owner’s prompt, the reply and the last words after its last tool', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('completed')])
+    const f = await reopen(m)
+    expect(m.reads).toEqual([A])
+    expect(wentWorkingThenEnded(f)).toEqual(['working', 'waiting'])
+    expect(f.status()).toBe('waiting')
+    expect(f.turnDone()).toBe(1)
+    expect(f.events.filter((e) => e.type === 'stop').at(-1)).toEqual({ type: 'stop' })
+    expect(told(f)).toEqual([
+      {
+        said: [['owner', 'check the logs']],
+        reply: 'Looking.\n\nAll clear.',
+        lastReply: 'All clear.',
+        cutShort: undefined,
+        error: undefined
+      }
+    ])
+  })
+
+  it('a turn working when Koloft quit that failed with no screen is told as ended with that failure', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('failed', { error: { message: 'stream disconnected' } })])
+    const f = await reopen(m)
+    expect(wentWorkingThenEnded(f)).toEqual(['working', 'waiting'])
+    expect(f.turnDone()).toBe(1)
+    expect(f.events.filter((e) => e.type === 'stop').at(-1)).toEqual({
+      type: 'stop',
+      failed: 'stream disconnected'
+    })
+    expect(told(f)).toEqual([
+      {
+        said: [['owner', 'check the logs']],
+        reply: 'Looking.\n\nAll clear.',
+        lastReply: 'All clear.',
+        cutShort: 'failed',
+        error: 'stream disconnected'
+      }
+    ])
+  })
+
+  it('a turn working when Koloft quit that failed with no screen before it said anything is still told, as a failed turn with no words', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([
+      earlier,
+      {
+        id: 'left',
+        status: 'failed',
+        completedAt: 1791012578,
+        error: { message: 'quota hit' },
+        items: []
+      }
+    ])
+    const f = await reopen(m)
+    expect(f.turnDone()).toBe(1)
+    expect(f.events.filter((e) => e.type === 'stop').at(-1)).toEqual({
+      type: 'stop',
+      failed: 'quota hit'
+    })
+    expect(told(f)).toEqual([
+      { said: [], reply: '', lastReply: undefined, cutShort: 'failed', error: 'quota hit' }
+    ])
+  })
+
+  it('is told once only: resuming that thread again after another restart tells nothing', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('completed')])
+    expect(told(await reopen(m))).toHaveLength(1)
+    const again = await reopen(m)
+    expect(told(again)).toEqual([])
+    expect(again.turnDone()).toBe(0)
+    expect(again.events.some((e) => e.type === 'prompt')).toBe(false)
+  })
+
+  it('a turn working when Koloft quit that came back interrupted, cut off by the next start ending the server left behind, is not told', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('interrupted')])
+    const f = await reopen(m)
+    expect(m.reads).toEqual([A])
+    expect(told(f)).toEqual([])
+    expect(f.turnDone()).toBe(0)
+    expect(f.events.some((e) => e.type === 'prompt')).toBe(false)
+    expect(f.status()).toBe('waiting')
+  })
+
+  it('only the turn open at the quit is told, never an earlier turn of the thread nor one the thread ran after it', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('completed'), later])
+    const f = await reopen(m)
+    expect(f.turnDone()).toBe(1)
+    expect(told(f).map((turn) => turn.said)).toEqual([[['owner', 'check the logs']]])
+  })
+
+  it('a turn that ended while Koloft watched it tells nothing more when Koloft quits and the tab is reopened', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m, 'completed')
+    m.holds([earlier, leftRunning('completed')])
+    const f = await reopen(m)
+    expect(told(f)).toEqual([])
+    expect(f.turnDone()).toBe(0)
+    expect(f.events.some((e) => e.type === 'prompt')).toBe(false)
+  })
+
+  it('a turn the machine still runs at the reopen, or one whose turns could not be read, is not told yet, and is told once a later resume finds it ended', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('inProgress')])
+    const running = await reopen(m)
+    expect(told(running)).toEqual([])
+    expect(running.turnDone()).toBe(0)
+    m.answers(async () => {
+      throw new Error('ssh: connect to host box: timed out')
+    })
+    const unreadable = await reopen(m)
+    expect(told(unreadable)).toEqual([])
+    m.holds([earlier, leftRunning('completed')])
+    const ended = await reopen(m)
+    expect(m.reads).toEqual([A, A, A])
+    expect(ended.turnDone()).toBe(1)
+    expect(told(ended).map((turn) => turn.said)).toEqual([[['owner', 'check the logs']]])
+  })
+
+  const readHeldBack = (m: Machine): (() => void) => {
+    let answer!: () => void
+    m.answers(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve([earlier, leftRunning('completed')])
+        })
+    )
+    return () => answer()
+  }
+
+  it('is not told when a newer turn starts on the tab while its turns are read, even one that already ended by then', async () => {
+    for (const meanwhile of [
+      (f: ReturnType<typeof fixture>) => f.server('turn/started', { turn: { id: 'next' } }),
+      (f: ReturnType<typeof fixture>) => {
+        f.server('turn/started', { turn: { id: 'next' } })
+        f.server('turn/completed', { turn: { id: 'next', status: 'completed' } })
+      }
+    ]) {
+      const m = machineFor(sessionStore())
+      quitWhile(m)
+      const answer = readHeldBack(m)
+      const f = resumeA(m)
+      meanwhile(f)
+      const turnsDoneBefore = f.turnDone()
+      answer()
+      await settled()
+      expect(m.reads).toEqual([A])
+      expect(told(f).map((turn) => turn.said)).not.toContainEqual([['owner', 'check the logs']])
+      expect(f.turnDone()).toBe(turnsDoneBefore)
+    }
+  })
+
+  it('is not told while the tab has moved to another thread by the time its turns are read, and is told on that thread’s next resume', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    const answer = readHeldBack(m)
+    const f = resumeA(m)
+    f.bind(B, 2)
+    answer()
+    await settled()
+    expect(told(f)).toEqual([])
+    expect(f.turnDone()).toBe(0)
+    m.holds([earlier, leftRunning('completed')])
+    const back = await reopen(m)
+    expect(back.turnDone()).toBe(1)
+    expect(told(back).map((turn) => turn.said)).toEqual([[['owner', 'check the logs']]])
+  })
+
+  it('a turn the machine still ran at the reopen, which then ends while the owner watches the tab, is not told again after another restart', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('inProgress')])
+    const watching = await reopen(m)
+    expect(told(watching)).toEqual([])
+    watching.server('turn/completed', { turn: { id: 'left', status: 'completed' } })
+    m.holds([earlier, leftRunning('completed')])
+    const later = await reopen(m)
+    expect(told(later)).toEqual([])
+    expect(later.turnDone()).toBe(0)
+  })
+
+  // CODEX§21
+  it('a turn the tab moved away from while it worked has its text told once the tab goes back to its thread, and once only; its end is announced there only when it still ran, never again when that was told while unseen, whether seen to end or found ended after a reconnect', async () => {
+    for (const end of ['back on screen', 'unseen', 'found ended'] as const) {
+      const endsUnseen = end !== 'back on screen'
+      const m = machineFor(sessionStore())
+      const f = workWhenKoloftQuits(m)
+      const ends = () =>
+        f.server('turn/completed', { turn: { id: 'left', status: 'completed', items: [] } })
+      const goesBack = (requestId: number) => {
+        const status = endsUnseen ? { type: 'idle' } : { type: 'active', activeFlags: [] }
+        const params = { threadId: A, excludeTurns: true }
+        f.observer.receive('client', { id: requestId, method: 'thread/resume', params })
+        f.observer.receive('server', {
+          id: requestId,
+          result: { thread: { ...thread(), status, turns: [] } }
+        })
+      }
+      f.bind(B, 2)
+      if (end === 'unseen') ends()
+      if (end === 'found ended') f.observer.foundLoaded(thread())
+      expect(
+        f.events.some((e) => e.type === 'left-turn' && e.news.turn === 'ended'),
+        end
+      ).toBe(endsUnseen)
+      m.holds([earlier, leftRunning(endsUnseen ? 'completed' : 'inProgress')])
+      const toldBefore = told(f).length
+      const prompts = () => f.events.filter((e) => e.type === 'prompt').length
+      const [turnsDoneBefore, promptsBefore] = [f.turnDone(), prompts()]
+      goesBack(3)
+      await settled()
+      if (!endsUnseen) {
+        expect(f.status()).toBe('working')
+        f.server('item/completed', { item: spoke('a2', 'All clear.') })
+        ends()
+      }
+      expect(f.status()).toBe('waiting')
+      if (endsUnseen) expect(prompts(), end).toBe(promptsBefore)
+      expect(f.turnDone(), end).toBe(turnsDoneBefore + (endsUnseen ? 0 : 1))
+      expect(
+        told(f)
+          .slice(toldBefore)
+          .map((turn) => turn.lastReply ?? turn.reply),
+        end
+      ).toEqual(['All clear.'])
+      f.bind(B, 4, 'thread/resume')
+      f.bind(A, 5, 'thread/resume')
+      await settled()
+      expect(told(f)).toHaveLength(toldBefore + 1)
+    }
+  })
+
+  // CODEX§21
+  it('a queued turn that started unseen, after the one the tab moved away from had ended, is seen to end once the tab is back on its thread', async () => {
+    const m = machineFor(sessionStore())
+    const f = workWhenKoloftQuits(m)
+    f.bind(B, 2)
+    f.server('turn/completed', { turn: { id: 'left', status: 'completed' } })
+    f.server('turn/started', { turn: { id: 'later' } })
+    m.holds([earlier, leftRunning('completed'), { ...later, status: 'inProgress' }])
+    const status = { type: 'active', activeFlags: [] }
+    f.observer.receive('client', { id: 3, method: 'thread/resume', params: { threadId: A } })
+    f.observer.receive('server', {
+      id: 3,
+      result: { thread: { ...thread(), status, turns: [] } }
+    })
+    await settled()
+    expect(f.status()).toBe('working')
+    const doneBefore = f.turnDone()
+    f.server('turn/completed', { turn: { id: 'later', status: 'completed' } })
+    expect(f.status()).toBe('waiting')
+    expect(f.turnDone()).toBe(doneBefore + 1)
+  })
+
+  // CODEX§34
+  it('a turn that may have ended while the line to its machine was broken, before its server was replaced, keeps the tab working until the screen is back on an idle thread and is told then, and the message from Koloft that started it is never sent again, not even once a later server is cut off', async () => {
+    const m = machineFor(sessionStore())
+    m.holds([leftRunning('completed')])
+    const f = m.start()
+    f.bind()
+    f.observer.queuedMessage('koloft-a', 'check the logs')
+    f.server('turn/started', { turn: { id: 'left' } })
+    f.server('item/started', {
+      item: { type: 'userMessage', id: 'u1', clientId: 'koloft-a', content: [] },
+      turnId: 'left'
+    })
+    f.observer.serverReplaced('may have ended')
+    expect(f.status()).toBe('working')
+    f.bind(A, 2, 'thread/resume')
+    expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
+    await settled()
+    expect(told(f).map((turn) => turn.said)).toEqual([[['owner', 'check the logs']]])
+    expect(f.status()).toBe('waiting')
+    f.observer.serverReplaced('cut off')
+    expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
+  })
+
+  it('with two turns live, the one still working after the other ended is the one told after the quit', async () => {
+    const m = machineFor(sessionStore())
+    const f = workWhenKoloftQuits(m)
+    f.server('turn/started', { turn: { id: 'later' } })
+    f.server('turn/completed', { turn: { id: 'later', status: 'completed' } })
+    m.holds([earlier, leftRunning('completed'), later])
+    const back = await reopen(m)
+    expect(back.turnDone()).toBe(1)
+    expect(told(back).map((turn) => turn.said)).toEqual([[['owner', 'check the logs']]])
   })
 })

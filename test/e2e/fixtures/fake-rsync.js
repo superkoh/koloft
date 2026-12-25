@@ -38,6 +38,11 @@ function mirrorRewritingOnlyChangedBytesLikeInplace(fromDir, toDir) {
   }
 }
 
+const COPIES_HANG = path.join(STATE, 'copies-hang')
+const WAIT_STEP_MS = 100
+const step = new Int32Array(new SharedArrayBuffer(4))
+while (fs.existsSync(COPIES_HANG)) Atomics.wait(step, 0, 0, WAIT_STEP_MS)
+
 const pullsHeldBack = fs.existsSync(path.join(STATE, 'mirror-hold'))
 if (fs.existsSync(from) && !pullsHeldBack) mirrorRewritingOnlyChangedBytesLikeInplace(from, dst)
 process.exit(0)

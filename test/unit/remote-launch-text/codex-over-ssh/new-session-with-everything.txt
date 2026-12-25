@@ -2,7 +2,7 @@
 /bin/sh
 === its arguments ===
 -c
-h=$(COPYFILE_DISABLE=1 tar cf - --no-xattrs -C '<home>/userData/remote/tabs/pty-t1' . | ssh -o ControlPath=<home>/ssh-control/%C 'devbox' 'umask 077; find "$HOME/.koloft/tabs" -name \*.pass -mmin +1 -delete 2>/dev/null; sh -c '\''eval "$(printf %s "$0" | base64 -d)"'\'' c2V0IC0tIApleHBvcnQgUEFUSD0iJEhPTUUvLmxvY2FsL2JpbjokSE9NRS8ua29sb2Z0L25vZGUvYmluOi9vcHQvaG9tZWJyZXcvYmluOi91c3IvbG9jYWwvYmluOiRQQVRIIgppZiBbIC16ICIkTENfQUxMJExDX0NUWVBFIiBdOyB0aGVuCiAgY2FzZSAiJChsb2NhbGUgY2hhcm1hcCAyPi9kZXYvbnVsbCkiIGluCiAgQU5TSV9YMy40LTE5Njh8VVMtQVNDSUkpCiAgICBrb2xvZnRfdT0kKGxvY2FsZSAtYSAyPi9kZXYvbnVsbCB8IGF3ayAneyBsID0gdG9sb3dlcigkMCkgfQogICAgICBsIH4gL15jXC51dGYtPzgkLyAmJiBjID09ICIiIHsgYyA9ICQwIH0KICAgICAgbCB+IC9eZW5fdXNcLnV0Zi0/OCQvICYmIGUgPT0gIiIgeyBlID0gJDAgfQogICAgICBsIH4gL1wudXRmLT84JC8gJiYgdSA9PSAiIiB7IHUgPSAkMCB9CiAgICAgIEVORCB7IHByaW50IChjICE9ICIiID8gYyA6IChlICE9ICIiID8gZSA6IHUpKSB9JykKICAgIGlmIFsgLW4gIiRrb2xvZnRfdSIgXTsgdGhlbgogICAgICBjYXNlICIke0xBTkc6LUN9IiBpbgogICAgICBDfFBPU0lYKSBMQ19DVFlQRT0ka29sb2Z0X3U7IGV4cG9ydCBMQ19DVFlQRSA7OwogICAgICAqKSBMQU5HPSRrb2xvZnRfdTsgZXhwb3J0IExBTkcgOzsKICAgICAgZXNhYwogICAgZmkKICAgIHVuc2V0IGtvbG9mdF91IDs7CiAgZXNhYwpmaQprb2xvZnRfZ2l0PSInaW5jbHVkZS5wYXRoPSRIT01FLy5rb2xvZnQvZ2l0LWFjY291bnRzL2NvbmZpZyciOyBjYXNlICIkR0lUX0NPTkZJR19QQVJBTUVURVJTIiBpbiAqIiRrb2xvZnRfZ2l0IiopIDs7ICopIEdJVF9DT05GSUdfUEFSQU1FVEVSUz0iJHtHSVRfQ09ORklHX1BBUkFNRVRFUlM6KyRHSVRfQ09ORklHX1BBUkFNRVRFUlMgfSRrb2xvZnRfZ2l0IjsgZXhwb3J0IEdJVF9DT05GSUdfUEFSQU1FVEVSUyA7OyBlc2FjOyB1bnNldCBrb2xvZnRfZ2l0CmNkICIkSE9NRS8ua29sb2Z0L3RhYnMiIDI+L2Rldi9udWxsIHx8IGV4aXQgMApydW5uaW5nPSQocHMgLUEgLW8gYXJncz0gMj4vZGV2L251bGwpIHx8IHJ1bm5pbmc9JChmb3IgcCBpbiAvcHJvYy9bMC05XSovY21kbGluZTsgZG8gdHIgJ1wwMDAnICcgJyA8ICIkcCI7IGVjaG87IGRvbmUgMj4vZGV2L251bGwpClsgLW4gIiRydW5uaW5nIiBdIHx8IGV4aXQgMApydW5uaW5nPSQocHJpbnRmICclc1xuJyAiJHJ1bm5pbmciIHwgc2VkICcvXlteIF0qdG11eCAvZCcpCmZvciBmIGluICouZW52ICouYXV0aC5qc29uOyBkbwogIFsgLWYgIiRmIiBdICYmIFsgLW4gIiQoZmluZCAiJGYiIC1tbWluICs2MCAyPi9kZXYvbnVsbCkiIF0gfHwgY29udGludWUKICBjYXNlICIkZiIgaW4gKi5lbnYpIHRhYj0ke2YlLmVudn0gOzsgKikgdGFiPSR7ZiUuYXV0aC5qc29ufSA7OyBlc2FjCiAgY2FzZSAiJHJ1bm5pbmciIGluICoiLy5rb2xvZnQvdGFicy8kdGFiLnNoIiopIGNvbnRpbnVlIDs7IGVzYWMKICBybSAtZiAiJGYiCmRvbmUKZnJlc2g9JChmaW5kIC4gLW1heGRlcHRoIDEgLXR5cGUgZiAtbW1pbiAtMTAwODAgMj4vZGV2L251bGwpIHx8IGV4aXQgMApmcmVzaD0iJGZyZXNoCiQoZmluZCAiJEhPTUUvLmtvbG9mdC9ob29rLXNlc3Npb25zIiAtbWF4ZGVwdGggMSAtdHlwZSBmIC1tbWluIC0xMDA4MCAyPi9kZXYvbnVsbCkiCmZvciBmIGluICouc2g7IGRvCiAgWyAtZiAiJGYiIF0gfHwgY29udGludWUKICB0YWI9JHtmJS5zaH0KICBjYXNlICIkcnVubmluZyRmcmVzaCIgaW4gKiIvJHRhYi4iKikgY29udGludWUgOzsgZXNhYwogIHM9JChjYXQgIiR0YWIuc3RhcnRlZC1ieSIgMj4vZGV2L251bGwpCiAgWyAtbiAiJHMiIF0gJiYgY2FzZSAiJHJ1bm5pbmciIGluICoiLyRzLiIqKSBjb250aW51ZSA7OyBlc2FjCiAgZm9yIGcgaW4gIiR0YWIiLio7IGRvIGNhc2UgIiRnIiBpbiAiJHRhYi5qc29uIikgOzsgKikgcm0gLWYgIiRnIiA7OyBlc2FjOyBkb25lCiAgcm0gLWYgIiRIT01FLy5rb2xvZnQvaG9vay1zZXNzaW9ucy8kdGFiIi4qCmRvbmUKZXhpdCAw; test -d "$HOME/.koloft/m-0000000000000000" && mkdir -p "$HOME/.koloft/tabs" && tar xmf - -C "$HOME/.koloft/tabs" && echo koloft-tab-in'); case "$h" in *koloft-tab-in*) ;; *) COPYFILE_DISABLE=1 tar czf - --no-xattrs -C '<home>' . | ssh -o ControlPath=<home>/ssh-control/%C 'devbox' 'umask 077; mkdir -p "$HOME/.koloft" && cd "$HOME/.koloft" && rm -rf m.tmp.pty-t1 && mkdir m.tmp.pty-t1 && tar xzf - -C m.tmp.pty-t1 && sh -c "test -d m-0000000000000000 || mv m.tmp.pty-t1 m-0000000000000000; rm -rf m.tmp.pty-t1"' && COPYFILE_DISABLE=1 tar cf - --no-xattrs -C '<home>/userData/remote/tabs/pty-t1' . | ssh -o ControlPath=<home>/ssh-control/%C 'devbox' 'umask 077; find "$HOME/.koloft/tabs" -name \*.pass -mmin +1 -delete 2>/dev/null; sh -c '\''eval "$(printf %s "$0" | base64 -d)"'\'' c2V0IC0tIApleHBvcnQgUEFUSD0iJEhPTUUvLmxvY2FsL2JpbjokSE9NRS8ua29sb2Z0L25vZGUvYmluOi9vcHQvaG9tZWJyZXcvYmluOi91c3IvbG9jYWwvYmluOiRQQVRIIgppZiBbIC16ICIkTENfQUxMJExDX0NUWVBFIiBdOyB0aGVuCiAgY2FzZSAiJChsb2NhbGUgY2hhcm1hcCAyPi9kZXYvbnVsbCkiIGluCiAgQU5TSV9YMy40LTE5Njh8VVMtQVNDSUkpCiAgICBrb2xvZnRfdT0kKGxvY2FsZSAtYSAyPi9kZXYvbnVsbCB8IGF3ayAneyBsID0gdG9sb3dlcigkMCkgfQogICAgICBsIH4gL15jXC51dGYtPzgkLyAmJiBjID09ICIiIHsgYyA9ICQwIH0KICAgICAgbCB+IC9eZW5fdXNcLnV0Zi0/OCQvICYmIGUgPT0gIiIgeyBlID0gJDAgfQogICAgICBsIH4gL1wudXRmLT84JC8gJiYgdSA9PSAiIiB7IHUgPSAkMCB9CiAgICAgIEVORCB7IHByaW50IChjICE9ICIiID8gYyA6IChlICE9ICIiID8gZSA6IHUpKSB9JykKICAgIGlmIFsgLW4gIiRrb2xvZnRfdSIgXTsgdGhlbgogICAgICBjYXNlICIke0xBTkc6LUN9IiBpbgogICAgICBDfFBPU0lYKSBMQ19DVFlQRT0ka29sb2Z0X3U7IGV4cG9ydCBMQ19DVFlQRSA7OwogICAgICAqKSBMQU5HPSRrb2xvZnRfdTsgZXhwb3J0IExBTkcgOzsKICAgICAgZXNhYwogICAgZmkKICAgIHVuc2V0IGtvbG9mdF91IDs7CiAgZXNhYwpmaQprb2xvZnRfZ2l0PSInaW5jbHVkZS5wYXRoPSRIT01FLy5rb2xvZnQvZ2l0LWFjY291bnRzL2NvbmZpZyciOyBjYXNlICIkR0lUX0NPTkZJR19QQVJBTUVURVJTIiBpbiAqIiRrb2xvZnRfZ2l0IiopIDs7ICopIEdJVF9DT05GSUdfUEFSQU1FVEVSUz0iJHtHSVRfQ09ORklHX1BBUkFNRVRFUlM6KyRHSVRfQ09ORklHX1BBUkFNRVRFUlMgfSRrb2xvZnRfZ2l0IjsgZXhwb3J0IEdJVF9DT05GSUdfUEFSQU1FVEVSUyA7OyBlc2FjOyB1bnNldCBrb2xvZnRfZ2l0CmNkICIkSE9NRS8ua29sb2Z0L3RhYnMiIDI+L2Rldi9udWxsIHx8IGV4aXQgMApydW5uaW5nPSQocHMgLUEgLW8gYXJncz0gMj4vZGV2L251bGwpIHx8IHJ1bm5pbmc9JChmb3IgcCBpbiAvcHJvYy9bMC05XSovY21kbGluZTsgZG8gdHIgJ1wwMDAnICcgJyA8ICIkcCI7IGVjaG87IGRvbmUgMj4vZGV2L251bGwpClsgLW4gIiRydW5uaW5nIiBdIHx8IGV4aXQgMApydW5uaW5nPSQocHJpbnRmICclc1xuJyAiJHJ1bm5pbmciIHwgc2VkICcvXlteIF0qdG11eCAvZCcpCmZvciBmIGluICouZW52ICouYXV0aC5qc29uOyBkbwogIFsgLWYgIiRmIiBdICYmIFsgLW4gIiQoZmluZCAiJGYiIC1tbWluICs2MCAyPi9kZXYvbnVsbCkiIF0gfHwgY29udGludWUKICBjYXNlICIkZiIgaW4gKi5lbnYpIHRhYj0ke2YlLmVudn0gOzsgKikgdGFiPSR7ZiUuYXV0aC5qc29ufSA7OyBlc2FjCiAgY2FzZSAiJHJ1bm5pbmciIGluICoiLy5rb2xvZnQvdGFicy8kdGFiLnNoIiopIGNvbnRpbnVlIDs7IGVzYWMKICBybSAtZiAiJGYiCmRvbmUKZnJlc2g9JChmaW5kIC4gLW1heGRlcHRoIDEgLXR5cGUgZiAtbW1pbiAtMTAwODAgMj4vZGV2L251bGwpIHx8IGV4aXQgMApmcmVzaD0iJGZyZXNoCiQoZmluZCAiJEhPTUUvLmtvbG9mdC9ob29rLXNlc3Npb25zIiAtbWF4ZGVwdGggMSAtdHlwZSBmIC1tbWluIC0xMDA4MCAyPi9kZXYvbnVsbCkiCmZvciBmIGluICouc2g7IGRvCiAgWyAtZiAiJGYiIF0gfHwgY29udGludWUKICB0YWI9JHtmJS5zaH0KICBjYXNlICIkcnVubmluZyRmcmVzaCIgaW4gKiIvJHRhYi4iKikgY29udGludWUgOzsgZXNhYwogIHM9JChjYXQgIiR0YWIuc3RhcnRlZC1ieSIgMj4vZGV2L251bGwpCiAgWyAtbiAiJHMiIF0gJiYgY2FzZSAiJHJ1bm5pbmciIGluICoiLyRzLiIqKSBjb250aW51ZSA7OyBlc2FjCiAgZm9yIGcgaW4gIiR0YWIiLio7IGRvIGNhc2UgIiRnIiBpbiAiJHRhYi5qc29uIikgOzsgKikgcm0gLWYgIiRnIiA7OyBlc2FjOyBkb25lCiAgcm0gLWYgIiRIT01FLy5rb2xvZnQvaG9vay1zZXNzaW9ucy8kdGFiIi4qCmRvbmUKZXhpdCAw; test -d "$HOME/.koloft/m-0000000000000000" && mkdir -p "$HOME/.koloft/tabs" && tar xmf - -C "$HOME/.koloft/tabs" && echo koloft-tab-in' >/dev/null ;; esac || { echo '[Koloft] could not connect or push files — see the error above'; rm -rf '<home>/userData/remote/tabs/pty-t1'; exit 4; }; rm -rf '<home>/userData/remote/tabs/pty-t1'; ssh -tt -o ControlPath=<home>/ssh-control/%C 'devbox' "sh \"\$HOME/.koloft/tabs/pty-t1.sh\" start"; c=$?; [ "$c" = 0 ] || { echo "[Koloft] Codex did not start on the machine (exit $c) — see above"; exit "$c"; }; clear; exec '/usr/sbin/taskpolicy' '-a' '/fixture/codex' '--remote' 'unix:///test/rpc.sock' '-C' '/home/me/proj' '-c' 'tui.status_line=["context-used","five-hour-limit","weekly-limit","git-branch","codex-version","model-with-reasoning","estimated-thread-cost","pull-request-number","current-dir"]' '-c' 'check_for_update_on_startup=false' '-c' 'disable_paste_burst=true' '-c' 'features.tui_workspace=false' '-c' 'features.default_mode_request_user_input=true' '-a' 'on-request' '-s' 'workspace-write' '-m' 'pinned-model' '-c' 'model_reasoning_effort="xhigh"' 'FIRST PROMPT'
+h=$(COPYFILE_DISABLE=1 tar cf - --no-xattrs -C '<home>/userData/remote/tabs/pty-t1' . | ssh -o ControlPath=<home>/ssh-control/%C 'devbox' 'umask 077; find "$HOME/.koloft/tabs" -name \*.pass -mmin +1 -delete 2>/dev/null; sh -c '\''eval "$(printf %s "$0" | base64 -d)"'\'' c2V0IC0tIApleHBvcnQgUEFUSD0iJEhPTUUvLmxvY2FsL2JpbjokSE9NRS8ua29sb2Z0L25vZGUvYmluOi9vcHQvaG9tZWJyZXcvYmluOi91c3IvbG9jYWwvYmluOiRQQVRIIgppZiBbIC16ICIkTENfQUxMJExDX0NUWVBFIiBdOyB0aGVuCiAgY2FzZSAiJChsb2NhbGUgY2hhcm1hcCAyPi9kZXYvbnVsbCkiIGluCiAgQU5TSV9YMy40LTE5Njh8VVMtQVNDSUkpCiAgICBrb2xvZnRfdT0kKGxvY2FsZSAtYSAyPi9kZXYvbnVsbCB8IGF3ayAneyBsID0gdG9sb3dlcigkMCkgfQogICAgICBsIH4gL15jXC51dGYtPzgkLyAmJiBjID09ICIiIHsgYyA9ICQwIH0KICAgICAgbCB+IC9eZW5fdXNcLnV0Zi0/OCQvICYmIGUgPT0gIiIgeyBlID0gJDAgfQogICAgICBsIH4gL1wudXRmLT84JC8gJiYgdSA9PSAiIiB7IHUgPSAkMCB9CiAgICAgIEVORCB7IHByaW50IChjICE9ICIiID8gYyA6IChlICE9ICIiID8gZSA6IHUpKSB9JykKICAgIGlmIFsgLW4gIiRrb2xvZnRfdSIgXTsgdGhlbgogICAgICBjYXNlICIke0xBTkc6LUN9IiBpbgogICAgICBDfFBPU0lYKSBMQ19DVFlQRT0ka29sb2Z0X3U7IGV4cG9ydCBMQ19DVFlQRSA7OwogICAgICAqKSBMQU5HPSRrb2xvZnRfdTsgZXhwb3J0IExBTkcgOzsKICAgICAgZXNhYwogICAgZmkKICAgIHVuc2V0IGtvbG9mdF91IDs7CiAgZXNhYwpmaQprb2xvZnRfZ2l0PSInaW5jbHVkZS5wYXRoPSRIT01FLy5rb2xvZnQvZ2l0LWFjY291bnRzL2NvbmZpZyciOyBjYXNlICIkR0lUX0NPTkZJR19QQVJBTUVURVJTIiBpbiAqIiRrb2xvZnRfZ2l0IiopIDs7ICopIEdJVF9DT05GSUdfUEFSQU1FVEVSUz0iJHtHSVRfQ09ORklHX1BBUkFNRVRFUlM6KyRHSVRfQ09ORklHX1BBUkFNRVRFUlMgfSRrb2xvZnRfZ2l0IjsgZXhwb3J0IEdJVF9DT05GSUdfUEFSQU1FVEVSUyA7OyBlc2FjOyB1bnNldCBrb2xvZnRfZ2l0CmNkICIkSE9NRS8ua29sb2Z0L3RhYnMiIDI+L2Rldi9udWxsIHx8IGV4aXQgMApydW5uaW5nPSQocHMgLUEgLW8gYXJncz0gMj4vZGV2L251bGwpIHx8IHJ1bm5pbmc9JChmb3IgcCBpbiAvcHJvYy9bMC05XSovY21kbGluZTsgZG8gdHIgJ1wwMDAnICcgJyA8ICIkcCI7IGVjaG87IGRvbmUgMj4vZGV2L251bGwpClsgLW4gIiRydW5uaW5nIiBdIHx8IGV4aXQgMAprb2xvZnRfdG11eD0kKHByaW50ZiAnJXNcbicgIiRydW5uaW5nIiB8IHNlZCAtbiAnL15bXiBdKnRtdXggLUwga29sb2Z0IC9wJykKcnVubmluZz0kKHByaW50ZiAnJXNcbicgIiRydW5uaW5nIiB8IHNlZCAnL15bXiBdKnRtdXggL2QnKQpmb3IgZiBpbiAqLmVudiAqLmF1dGguanNvbjsgZG8KICBbIC1mICIkZiIgXSAmJiBbIC1uICIkKGZpbmQgIiRmIiAtbW1pbiArNjAgMj4vZGV2L251bGwpIiBdIHx8IGNvbnRpbnVlCiAgY2FzZSAiJGYiIGluICouZW52KSB0YWI9JHtmJS5lbnZ9IDs7ICopIHRhYj0ke2YlLmF1dGguanNvbn0gOzsgZXNhYwogIGNhc2UgIiRydW5uaW5nIiBpbiAqIi8ua29sb2Z0L3RhYnMvJHRhYi5zaCIqKSBjb250aW51ZSA7OyBlc2FjCiAgcm0gLWYgIiRmIgpkb25lCmZyZXNoPSQoZmluZCAuIC1tYXhkZXB0aCAxIC10eXBlIGYgLW1taW4gLTEwMDgwIDI+L2Rldi9udWxsKSB8fCBleGl0IDAKZnJlc2g9IiRmcmVzaAokKGZpbmQgIiRIT01FLy5rb2xvZnQvaG9vay1zZXNzaW9ucyIgLW1heGRlcHRoIDEgLXR5cGUgZiAtbW1pbiAtMTAwODAgMj4vZGV2L251bGwpIgpmb3IgZiBpbiAqLnNoOyBkbwogIFsgLWYgIiRmIiBdIHx8IGNvbnRpbnVlCiAgdGFiPSR7ZiUuc2h9CiAgY2FzZSAiJHJ1bm5pbmckZnJlc2giIGluICoiLyR0YWIuIiopIGNvbnRpbnVlIDs7IGVzYWMKICBzPSQoY2F0ICIkdGFiLnN0YXJ0ZWQtYnkiIDI+L2Rldi9udWxsKQogIFsgLW4gIiRzIiBdICYmIGNhc2UgIiRydW5uaW5nIiBpbiAqIi8kcy4iKikgY29udGludWUgOzsgZXNhYwogIGZvciBnIGluICIkdGFiIi4qOyBkbyBjYXNlICIkZyIgaW4gIiR0YWIuanNvbiIpIDs7ICopIHJtIC1mICIkZyIgOzsgZXNhYzsgZG9uZQogIHJtIC1mICIkSE9NRS8ua29sb2Z0L2hvb2stc2Vzc2lvbnMvJHRhYiIuKgpkb25lCmZvciBnIGluICIkSE9NRS8ua29sb2Z0L2hvb2stc2Vzc2lvbnMiL3B0eS0qLSouKjsgZG8KICBbIC1mICIkZyIgXSB8fCBjb250aW51ZQogIHRhYj0ke2cjIyovfTsgdGFiPSR7dGFiJSUuKn0KICBbICIkdGFiIiA9ICIkc2VlbiIgXSAmJiBjb250aW51ZQogIHNlZW49JHRhYgogIFsgLWYgIiR0YWIuc2giIF0gJiYgY29udGludWUKICBjYXNlICIkcnVubmluZyRmcmVzaCIgaW4gKiIvJHRhYi4iKikgY29udGludWUgOzsgZXNhYwogIHJtIC1mICIkSE9NRS8ua29sb2Z0L2hvb2stc2Vzc2lvbnMvJHRhYiIuKgpkb25lCmFza2VkPQpmb3IgZyBpbiAiJEhPTUUvLmtvbG9mdC9ob29rLXNlc3Npb25zIi9rLSo7IGRvCiAgWyAtZiAiJGciIF0gJiYgWyAtbiAiJChmaW5kICIkZyIgLW1taW4gKzEwMDgwIDI+L2Rldi9udWxsKSIgXSB8fCBjb250aW51ZQogIGlmIFsgLXogIiRhc2tlZCIgXTsgdGhlbgogICAgYXNrZWQ9MQogICAgY29tbWFuZCAtdiB0aW1lb3V0ID4vZGV2L251bGwgfHwgZXhpdCAwCiAgICBsaXZlPSQodGltZW91dCA1IHRtdXggLUwga29sb2Z0IGxzIC1GICcjUycgMj4mMSkgfHwgY2FzZSAiJGxpdmUiIGluICoibm8gc2VydmVyIHJ1bm5pbmcgb24iKnwqImVycm9yIGNvbm5lY3RpbmcgdG8iKiIoTm8gc3VjaCBmaWxlIG9yIGRpcmVjdG9yeSkiKikgWyAteiAiJGtvbG9mdF90bXV4IiBdIHx8IGV4aXQgMDsgbGl2ZT0gOzsgKikgZXhpdCAwIDs7IGVzYWMKICBmaQogIG49JHtnIyMqL307IG49JHtuJSUuKn0KICBjYXNlICIKJGxpdmUKIiBpbiAqIgokbgoiKikgOzsgKikgcm0gLWYgIiRnIiA7OyBlc2FjCmRvbmUKZXhpdCAw; test -d "$HOME/.koloft/m-0000000000000000" && mkdir -p "$HOME/.koloft/tabs" && tar xmf - -C "$HOME/.koloft/tabs" && echo koloft-tab-in'); case "$h" in *koloft-tab-in*) ;; *) COPYFILE_DISABLE=1 tar czf - --no-xattrs -C '<home>' . | ssh -o ControlPath=<home>/ssh-control/%C 'devbox' 'umask 077; mkdir -p "$HOME/.koloft" && cd "$HOME/.koloft" && rm -rf m.tmp.pty-t1 && mkdir m.tmp.pty-t1 && tar xzf - -C m.tmp.pty-t1 && sh -c "test -d m-0000000000000000 || mv m.tmp.pty-t1 m-0000000000000000; rm -rf m.tmp.pty-t1"' && COPYFILE_DISABLE=1 tar cf - --no-xattrs -C '<home>/userData/remote/tabs/pty-t1' . | ssh -o ControlPath=<home>/ssh-control/%C 'devbox' 'umask 077; find "$HOME/.koloft/tabs" -name \*.pass -mmin +1 -delete 2>/dev/null; sh -c '\''eval "$(printf %s "$0" | base64 -d)"'\'' c2V0IC0tIApleHBvcnQgUEFUSD0iJEhPTUUvLmxvY2FsL2JpbjokSE9NRS8ua29sb2Z0L25vZGUvYmluOi9vcHQvaG9tZWJyZXcvYmluOi91c3IvbG9jYWwvYmluOiRQQVRIIgppZiBbIC16ICIkTENfQUxMJExDX0NUWVBFIiBdOyB0aGVuCiAgY2FzZSAiJChsb2NhbGUgY2hhcm1hcCAyPi9kZXYvbnVsbCkiIGluCiAgQU5TSV9YMy40LTE5Njh8VVMtQVNDSUkpCiAgICBrb2xvZnRfdT0kKGxvY2FsZSAtYSAyPi9kZXYvbnVsbCB8IGF3ayAneyBsID0gdG9sb3dlcigkMCkgfQogICAgICBsIH4gL15jXC51dGYtPzgkLyAmJiBjID09ICIiIHsgYyA9ICQwIH0KICAgICAgbCB+IC9eZW5fdXNcLnV0Zi0/OCQvICYmIGUgPT0gIiIgeyBlID0gJDAgfQogICAgICBsIH4gL1wudXRmLT84JC8gJiYgdSA9PSAiIiB7IHUgPSAkMCB9CiAgICAgIEVORCB7IHByaW50IChjICE9ICIiID8gYyA6IChlICE9ICIiID8gZSA6IHUpKSB9JykKICAgIGlmIFsgLW4gIiRrb2xvZnRfdSIgXTsgdGhlbgogICAgICBjYXNlICIke0xBTkc6LUN9IiBpbgogICAgICBDfFBPU0lYKSBMQ19DVFlQRT0ka29sb2Z0X3U7IGV4cG9ydCBMQ19DVFlQRSA7OwogICAgICAqKSBMQU5HPSRrb2xvZnRfdTsgZXhwb3J0IExBTkcgOzsKICAgICAgZXNhYwogICAgZmkKICAgIHVuc2V0IGtvbG9mdF91IDs7CiAgZXNhYwpmaQprb2xvZnRfZ2l0PSInaW5jbHVkZS5wYXRoPSRIT01FLy5rb2xvZnQvZ2l0LWFjY291bnRzL2NvbmZpZyciOyBjYXNlICIkR0lUX0NPTkZJR19QQVJBTUVURVJTIiBpbiAqIiRrb2xvZnRfZ2l0IiopIDs7ICopIEdJVF9DT05GSUdfUEFSQU1FVEVSUz0iJHtHSVRfQ09ORklHX1BBUkFNRVRFUlM6KyRHSVRfQ09ORklHX1BBUkFNRVRFUlMgfSRrb2xvZnRfZ2l0IjsgZXhwb3J0IEdJVF9DT05GSUdfUEFSQU1FVEVSUyA7OyBlc2FjOyB1bnNldCBrb2xvZnRfZ2l0CmNkICIkSE9NRS8ua29sb2Z0L3RhYnMiIDI+L2Rldi9udWxsIHx8IGV4aXQgMApydW5uaW5nPSQocHMgLUEgLW8gYXJncz0gMj4vZGV2L251bGwpIHx8IHJ1bm5pbmc9JChmb3IgcCBpbiAvcHJvYy9bMC05XSovY21kbGluZTsgZG8gdHIgJ1wwMDAnICcgJyA8ICIkcCI7IGVjaG87IGRvbmUgMj4vZGV2L251bGwpClsgLW4gIiRydW5uaW5nIiBdIHx8IGV4aXQgMAprb2xvZnRfdG11eD0kKHByaW50ZiAnJXNcbicgIiRydW5uaW5nIiB8IHNlZCAtbiAnL15bXiBdKnRtdXggLUwga29sb2Z0IC9wJykKcnVubmluZz0kKHByaW50ZiAnJXNcbicgIiRydW5uaW5nIiB8IHNlZCAnL15bXiBdKnRtdXggL2QnKQpmb3IgZiBpbiAqLmVudiAqLmF1dGguanNvbjsgZG8KICBbIC1mICIkZiIgXSAmJiBbIC1uICIkKGZpbmQgIiRmIiAtbW1pbiArNjAgMj4vZGV2L251bGwpIiBdIHx8IGNvbnRpbnVlCiAgY2FzZSAiJGYiIGluICouZW52KSB0YWI9JHtmJS5lbnZ9IDs7ICopIHRhYj0ke2YlLmF1dGguanNvbn0gOzsgZXNhYwogIGNhc2UgIiRydW5uaW5nIiBpbiAqIi8ua29sb2Z0L3RhYnMvJHRhYi5zaCIqKSBjb250aW51ZSA7OyBlc2FjCiAgcm0gLWYgIiRmIgpkb25lCmZyZXNoPSQoZmluZCAuIC1tYXhkZXB0aCAxIC10eXBlIGYgLW1taW4gLTEwMDgwIDI+L2Rldi9udWxsKSB8fCBleGl0IDAKZnJlc2g9IiRmcmVzaAokKGZpbmQgIiRIT01FLy5rb2xvZnQvaG9vay1zZXNzaW9ucyIgLW1heGRlcHRoIDEgLXR5cGUgZiAtbW1pbiAtMTAwODAgMj4vZGV2L251bGwpIgpmb3IgZiBpbiAqLnNoOyBkbwogIFsgLWYgIiRmIiBdIHx8IGNvbnRpbnVlCiAgdGFiPSR7ZiUuc2h9CiAgY2FzZSAiJHJ1bm5pbmckZnJlc2giIGluICoiLyR0YWIuIiopIGNvbnRpbnVlIDs7IGVzYWMKICBzPSQoY2F0ICIkdGFiLnN0YXJ0ZWQtYnkiIDI+L2Rldi9udWxsKQogIFsgLW4gIiRzIiBdICYmIGNhc2UgIiRydW5uaW5nIiBpbiAqIi8kcy4iKikgY29udGludWUgOzsgZXNhYwogIGZvciBnIGluICIkdGFiIi4qOyBkbyBjYXNlICIkZyIgaW4gIiR0YWIuanNvbiIpIDs7ICopIHJtIC1mICIkZyIgOzsgZXNhYzsgZG9uZQogIHJtIC1mICIkSE9NRS8ua29sb2Z0L2hvb2stc2Vzc2lvbnMvJHRhYiIuKgpkb25lCmZvciBnIGluICIkSE9NRS8ua29sb2Z0L2hvb2stc2Vzc2lvbnMiL3B0eS0qLSouKjsgZG8KICBbIC1mICIkZyIgXSB8fCBjb250aW51ZQogIHRhYj0ke2cjIyovfTsgdGFiPSR7dGFiJSUuKn0KICBbICIkdGFiIiA9ICIkc2VlbiIgXSAmJiBjb250aW51ZQogIHNlZW49JHRhYgogIFsgLWYgIiR0YWIuc2giIF0gJiYgY29udGludWUKICBjYXNlICIkcnVubmluZyRmcmVzaCIgaW4gKiIvJHRhYi4iKikgY29udGludWUgOzsgZXNhYwogIHJtIC1mICIkSE9NRS8ua29sb2Z0L2hvb2stc2Vzc2lvbnMvJHRhYiIuKgpkb25lCmFza2VkPQpmb3IgZyBpbiAiJEhPTUUvLmtvbG9mdC9ob29rLXNlc3Npb25zIi9rLSo7IGRvCiAgWyAtZiAiJGciIF0gJiYgWyAtbiAiJChmaW5kICIkZyIgLW1taW4gKzEwMDgwIDI+L2Rldi9udWxsKSIgXSB8fCBjb250aW51ZQogIGlmIFsgLXogIiRhc2tlZCIgXTsgdGhlbgogICAgYXNrZWQ9MQogICAgY29tbWFuZCAtdiB0aW1lb3V0ID4vZGV2L251bGwgfHwgZXhpdCAwCiAgICBsaXZlPSQodGltZW91dCA1IHRtdXggLUwga29sb2Z0IGxzIC1GICcjUycgMj4mMSkgfHwgY2FzZSAiJGxpdmUiIGluICoibm8gc2VydmVyIHJ1bm5pbmcgb24iKnwqImVycm9yIGNvbm5lY3RpbmcgdG8iKiIoTm8gc3VjaCBmaWxlIG9yIGRpcmVjdG9yeSkiKikgWyAteiAiJGtvbG9mdF90bXV4IiBdIHx8IGV4aXQgMDsgbGl2ZT0gOzsgKikgZXhpdCAwIDs7IGVzYWMKICBmaQogIG49JHtnIyMqL307IG49JHtuJSUuKn0KICBjYXNlICIKJGxpdmUKIiBpbiAqIgokbgoiKikgOzsgKikgcm0gLWYgIiRnIiA7OyBlc2FjCmRvbmUKZXhpdCAw; test -d "$HOME/.koloft/m-0000000000000000" && mkdir -p "$HOME/.koloft/tabs" && tar xmf - -C "$HOME/.koloft/tabs" && echo koloft-tab-in' >/dev/null ;; esac || { echo '[Koloft] could not connect or push files — see the error above'; rm -rf '<home>/userData/remote/tabs/pty-t1'; exit 4; }; rm -rf '<home>/userData/remote/tabs/pty-t1'; ssh -tt -o ControlPath=<home>/ssh-control/%C 'devbox' "sh \"\$HOME/.koloft/tabs/pty-t1.sh\" start"; c=$?; [ "$c" = 0 ] || { echo "[Koloft] Codex did not start on the machine (exit $c) — see above"; exit "$c"; }; clear; exec '/usr/sbin/taskpolicy' '-a' '/fixture/codex' '--remote' 'unix:///test/rpc.sock' '-C' '/home/me/proj' '-c' 'tui.status_line=["context-used","five-hour-limit","weekly-limit","git-branch","codex-version","model-with-reasoning","estimated-thread-cost","pull-request-number","current-dir"]' '-c' 'check_for_update_on_startup=false' '-c' 'disable_paste_burst=true' '-c' 'features.tui_workspace=false' '-c' 'features.default_mode_request_user_input=true' '-c' 'features.omit_skill_descriptions=false' '-c' 'approvals_reviewer="user"' '-a' 'on-request' '-s' 'workspace-write' '-m' 'pinned-model' '-c' 'model_reasoning_effort="xhigh"' 'FIRST PROMPT'
 === file pty-t1.pass ===
 KOLOFT_TAB_PASS=<pass>
 
@@ -29,20 +29,121 @@ if [ -z "$LC_ALL$LC_CTYPE" ]; then
 fi
 koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
 [ -f "$HOME/.koloft/tabs/pty-t1.pass" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.pass"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.pass"; }
-sh "$M/ensure-codex.sh" '999.0.0' || exit $?
+S="$HOME/.koloft/cx/table-instance/pty-t1"
+stop_here_if_its_server_runs() {
+[ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null || return 0
+[ "$2" = again ] && exit 7
+exit 0
+}
+stop_here_if_its_server_runs "$@"
+turn="$HOME/.koloft/codex-cli.turn"
+another_tab_is_starting_as() {
+  [ "$1" != $$ ] && case "$({ tr '\0' ' ' <"/proc/$1/cmdline" || ps -p "$1" -o args=; } 2>/dev/null)" in
+    */.koloft/tabs/*".sh start"*) true ;; *) false ;;
+  esac
+}
+give_up_the_turn() { [ "$(readlink "$turn")" != $$ ] || rm -f "$turn"; }
+trap give_up_the_turn EXIT
+told= left_behind=0
+until ln -s $$ "$turn" 2>/dev/null; do
+  holder="$(readlink "$turn")"
+  if another_tab_is_starting_as "$holder"; then
+    [ -n "$told" ] || echo '[Koloft] another Codex tab is starting on this machine; this one goes next'
+    told=1
+  else
+    left_behind=$((left_behind + 1))
+    [ "$left_behind" -lt 20 ] || break
+    if mv "$turn" "$turn.$$" 2>/dev/null; then
+      moved="$(readlink "$turn.$$")"
+      [ "$moved" = "$holder" ] || ln -s "$moved" "$turn" 2>/dev/null
+      rm -f "$turn.$$"
+      continue
+    fi
+  fi
+  sleep 0.2
+done
+stop_here_if_its_server_runs "$@"
+KOLOFT_KNOWN_BAD_CODEX='' sh "$M/ensure-codex.sh" '999.0.0' || exit $?
 PATH="$HOME/.koloft/codex-cli/bin:$PATH"; export PATH
 H="$HOME/.koloft/codex-home"
 mkdir -p "$H" "$HOME/.koloft/cx/table-instance" && chmod 700 "$H" "$HOME/.koloft/cx/table-instance" || exit 3
 rm -f "$HOME/.koloft/codex-home/auth.json"
+o="$HOME/.codex" k="$HOME/.koloft/codex-home"
+for f in "$k/AGENTS.md" "$k/config.toml"; do [ -L "$f" ] && [ ! -e "$f" ] && rm -f "$f"; done
+if [ -f "$o/AGENTS.md" ] || [ -f "$o/config.toml" ]; then mkdir -p "$k" && chmod 700 "$k"; fi
+if [ -f "$o/AGENTS.md" ] && [ ! -e "$k/AGENTS.md" ] && [ ! -L "$k/AGENTS.md" ]; then ln -s "$o/AGENTS.md" "$k/AGENTS.md"; fi
+if [ -f "$o/config.toml" ] && [ -w "$o/config.toml" ] && [ -w "$o" ] && [ ! -L "$k/config.toml" ]; then
+  m="$k/config.toml.moving.$$"
+  mv "$k/config.toml" "$m" 2>/dev/null
+  if [ -L "$m" ]; then
+    rm -f "$m"
+  elif [ -f "$m" ]; then
+    if awk 'function without_header_comment(t) {
+  gsub(/^[ \t]+|[ \t\r]+$/, "", t)
+  if (match(t, /^\[("([^"\\]|\\.)*"|\047[^\047]*\047|[A-Za-z0-9_. \t-])*\]/) && substr(t, RLENGTH + 1) ~ /^[ \t]*#/) return substr(t, 1, RLENGTH)
+  return t
+}
+{ t = without_header_comment($0) }
+FILENAME == ARGV[1] { have[t] = 1; next }
+t ~ /^\[/ { keep = t ~ /^\[projects\./ && !(t in have); if (keep) have[t] = 1 }
+keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { echo; cat "$m.projects"; } >> "$o/config.toml"; }; then
+      mv "$m" "$k/config.toml.before-shared"
+    else
+      mv "$m" "$k/config.toml"
+    fi
+    rm -f "$m.projects"
+  fi
+  [ -e "$k/config.toml" ] || ln -s "$o/config.toml" "$k/config.toml" 2>/dev/null
+fi
 mkdir -p "$H/rules" && printf '%s\n' 'prefix_rule(pattern=["playwright-cli"], decision="allow")' > "$H/rules/koloft-browser.rules" || exit 3
 mkdir -p "$H/skills"; { diff -r "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft-docs.new-$$" && cp -R "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs.new-$$" && rm -rf "$H/skills/koloft-docs" && mv "$H/skills/koloft-docs.new-$$" "$H/skills/koloft-docs"; }; }; rm -rf "$H/skills/koloft"
+also_in_agents() { [ -e "$HOME/.agents/skills/$1" ]; }
+for f in "$H/skills"/*; do
+  [ -L "$f" ] && { [ ! -e "$f" ] || also_in_agents "${f##*/}"; } && rm -f "$f"
+done
+for f in "$HOME/.codex/skills"/*; do
+  n="${f##*/}"
+  case "$n" in koloft | koloft-docs) continue ;; esac
+  [ -d "$f" ] && ! also_in_agents "$n" && [ ! -e "$H/skills/$n" ] && ln -sn "$f" "$H/skills/$n" 2>/dev/null
+done
 cd '/home/me/proj' || exit 3
-if d=$(cd '/home/me/proj' 2>/dev/null && pwd -P); then grep -qxF "[projects.\"$d\"]" "$H/config.toml" 2>/dev/null || printf '\n[projects."%s"]\ntrust_level = "trusted"\n' "$d" >> "$H/config.toml"; fi
-S="$HOME/.koloft/cx/table-instance/pty-t1"
-rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
+set_table_line() (
+  umask 077
+  koloft_config="$H/config.toml"
+  [ -L "$koloft_config" ] && koloft_config=$(realpath "$koloft_config" 2>/dev/null || readlink -f "$koloft_config" 2>/dev/null || readlink "$koloft_config")
+  koloft_tmp="$koloft_config.koloft.$$"
+  touch "$koloft_config" && h="$1" l="$2" k="$3" awk 'function without_header_comment(t) {
+  gsub(/^[ \t]+|[ \t\r]+$/, "", t)
+  if (match(t, /^\[("([^"\\]|\\.)*"|\047[^\047]*\047|[A-Za-z0-9_. \t-])*\]/) && substr(t, RLENGTH + 1) ~ /^[ \t]*#/) return substr(t, 1, RLENGTH)
+  return t
+}
+NR == 1 && /\r$/ { e = "\r" }
+{ t = without_header_comment($0) }
+t ~ /^\[/ { s = 0; d = 0 }
+d { next }
+t == ENVIRON["h"] && f { d = 1; next }
+t == ENVIRON["h"] && ENVIRON["k"] == "" { f = 1; print; next }
+t == ENVIRON["h"] { sub(/\r$/, ""); print $0 e; print ENVIRON["l"] e; s = 1; f = 1; next }
+s && t ~ ENVIRON["k"] { next }
+{ print }
+END { if (!f) printf "%s\n%s\n%s\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$koloft_config" > "$koloft_tmp" && { cmp -s "$koloft_tmp" "$koloft_config" || mv "$koloft_tmp" "$koloft_config"; }
+  rm -f "$koloft_tmp"
+)
+if d=$(cd '/home/me/proj' 2>/dev/null && pwd -P); then set_table_line "[projects.\"$(printf '%s' "$d" | sed 's/[\\"]/\\&/g')\"]" 'trust_level = "trusted"' '^trust_level[ \t]*='; fi
+if [ "$2" = again ]; then
+  rm -f "$S.sock" "$S.pid" "$S.log" "$S.keeper" "$S.thread" "$S.started-by"
+else
+  rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
+fi
+if [ ! -e "$S.said" ]; then
 printf '%s' 'The owner'\''s own words, with a '\'' in them' > "$S.said"
 printf '%s' '' > "$S.said.task-first"
+printf '%s' '' > "$S.said.said-to-the-starter"
+fi
 PATH="$PATH":'/opt/login-shell/bin:/home/linuxbrew/.linuxbrew/bin'
+stopped_for_good() { [ -e "$HOME/.koloft/cx/table-instance/stopped-pty-t1" ]; }
+stopped_for_good && exit 6
+trap '' HUP
 (
   KOLOFT_TAB_ID='pty-t1'; export KOLOFT_TAB_ID
   CODEX_HOME="$H"; PATH="$M/browser-bin/:$M/bin/:$PATH"; export CODEX_HOME PATH
@@ -50,10 +151,13 @@ PATH="$PATH":'/opt/login-shell/bin:/home/linuxbrew/.linuxbrew/bin'
   KOLOFT_SHELL_WROTE="$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"; KOLOFT_CODEX_DISCORD_SAID="$HOME/.koloft/hook-sessions/pty-t1.discord-said"
   export KOLOFT_CODEX_REPLY_LANGUAGE KOLOFT_CODEX_SAID KOLOFT_NOTICE KOLOFT_SHELL_WROTE KOLOFT_CODEX_DISCORD_SAID
   KOLOFT_HOLD_TAB=pty-t1; export KOLOFT_HOLD_TAB
-  command -v setsid >/dev/null 2>&1 && exec setsid nohup codex app-server --listen "unix://$S.sock" -c 'tui.status_line=["context-used","five-hour-limit","weekly-limit","git-branch","codex-version","model-with-reasoning","estimated-thread-cost","pull-request-number","current-dir"]' -c 'sandbox_workspace_write.network_access=true' -c 'developer_instructions="OWNER TEXT"' -c 'features.default_mode_request_user_input=true' -c 'allow_login_shell=false' -c 'cli_auth_credentials_store="ephemeral"'
-  exec nohup codex app-server --listen "unix://$S.sock" -c 'tui.status_line=["context-used","five-hour-limit","weekly-limit","git-branch","codex-version","model-with-reasoning","estimated-thread-cost","pull-request-number","current-dir"]' -c 'sandbox_workspace_write.network_access=true' -c 'developer_instructions="OWNER TEXT"' -c 'features.default_mode_request_user_input=true' -c 'allow_login_shell=false' -c 'cli_auth_credentials_store="ephemeral"'
+  command -v setsid >/dev/null 2>&1 && exec setsid nohup codex app-server --listen "unix://$S.sock" -c 'tui.status_line=["context-used","five-hour-limit","weekly-limit","git-branch","codex-version","model-with-reasoning","estimated-thread-cost","pull-request-number","current-dir"]' -c 'sandbox_workspace_write.network_access=true' -c 'approvals_reviewer="user"' -c 'developer_instructions="OWNER TEXT"' -c 'features.default_mode_request_user_input=true' -c 'allow_login_shell=false' -c 'cli_auth_credentials_store="ephemeral"'
+  exec nohup codex app-server --listen "unix://$S.sock" -c 'tui.status_line=["context-used","five-hour-limit","weekly-limit","git-branch","codex-version","model-with-reasoning","estimated-thread-cost","pull-request-number","current-dir"]' -c 'sandbox_workspace_write.network_access=true' -c 'approvals_reviewer="user"' -c 'developer_instructions="OWNER TEXT"' -c 'features.default_mode_request_user_input=true' -c 'allow_login_shell=false' -c 'cli_auth_credentials_store="ephemeral"'
 ) </dev/null >"$S.log" 2>&1 &
 echo $! > "$S.pid"
+if stopped_for_good; then kill -s KILL $! 2>/dev/null; rm -f "$S".*; exit 6; fi
+trap - HUP
+printf %s pty-t1 > "$S.started-by"
 i=0
 while [ ! -e "$S.sock" ]; do
   i=$((i + 1))
@@ -62,10 +166,283 @@ while [ ! -e "$S.sock" ]; do
   fi
   sleep 0.1
 done
+give_up_the_turn
+keeper() { node "$M/codex-keeper.js" "$S" 1800000; }
+command -v setsid >/dev/null 2>&1 && keeper() { setsid node "$M/codex-keeper.js" "$S" 1800000; }
+command -v node >/dev/null 2>&1 && (trap '' HUP; keeper </dev/null >/dev/null 2>&1 &)
+i=0
+while command -v node >/dev/null 2>&1 && [ ! -s "$S.keeper" ] && [ "$i" -lt 30 ]; do i=$((i + 1)); sleep 0.1; done
 exit 0
 
 === run over ssh, in this order ===
-sh -c 'eval "$(printf %s "$0" | base64 -d)"' <base64 of the script below>
+sh -c 'echo koloft-answer-starts-here; eval "$(printf %s "$0" | base64 -d)"' <base64 of the script below>
+set -- '999.0.0' '/home/me/proj'
+export PATH="$HOME/.local/bin:$HOME/.koloft/node/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+if [ -z "$LC_ALL$LC_CTYPE" ]; then
+  case "$(locale charmap 2>/dev/null)" in
+  ANSI_X3.4-1968|US-ASCII)
+    koloft_u=$(locale -a 2>/dev/null | awk '{ l = tolower($0) }
+      l ~ /^c\.utf-?8$/ && c == "" { c = $0 }
+      l ~ /^en_us\.utf-?8$/ && e == "" { e = $0 }
+      l ~ /\.utf-?8$/ && u == "" { u = $0 }
+      END { print (c != "" ? c : (e != "" ? e : u)) }')
+    if [ -n "$koloft_u" ]; then
+      case "${LANG:-C}" in
+      C|POSIX) LC_CTYPE=$koloft_u; export LC_CTYPE ;;
+      *) LANG=$koloft_u; export LANG ;;
+      esac
+    fi
+    unset koloft_u ;;
+  esac
+fi
+koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
+d=$(cd "$2" 2>/dev/null && pwd -P)
+printf '%s\n' "$d"
+until [ -z "$d" ] || [ -f "$d/.codex/config.toml" ] || { [ "$d" != "$HOME" ] && [ -d "$d/.codex/rules" ]; }; do d="${d%/*}"; done
+printf '%s\n' "$d"
+[ -n "$d" ] || [ -f "$HOME/.codex/config.toml" ] || exit 0
+export PATH="$HOME/.local/bin:$HOME/.koloft/node/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+if [ -z "$LC_ALL$LC_CTYPE" ]; then
+  case "$(locale charmap 2>/dev/null)" in
+  ANSI_X3.4-1968|US-ASCII)
+    koloft_u=$(locale -a 2>/dev/null | awk '{ l = tolower($0) }
+      l ~ /^c\.utf-?8$/ && c == "" { c = $0 }
+      l ~ /^en_us\.utf-?8$/ && e == "" { e = $0 }
+      l ~ /\.utf-?8$/ && u == "" { u = $0 }
+      END { print (c != "" ? c : (e != "" ? e : u)) }')
+    if [ -n "$koloft_u" ]; then
+      case "${LANG:-C}" in
+      C|POSIX) LC_CTYPE=$koloft_u; export LC_CTYPE ;;
+      *) LANG=$koloft_u; export LANG ;;
+      esac
+    fi
+    unset koloft_u ;;
+  esac
+fi
+koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
+PATH="$HOME/.koloft/codex-cli/bin:$PATH"; export PATH
+command -v codex >/dev/null 2>&1 && exit 0
+#!/bin/sh
+export PATH="$HOME/.local/bin:$HOME/.koloft/node/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+if [ -z "$LC_ALL$LC_CTYPE" ]; then
+  case "$(locale charmap 2>/dev/null)" in
+  ANSI_X3.4-1968|US-ASCII)
+    koloft_u=$(locale -a 2>/dev/null | awk '{ l = tolower($0) }
+      l ~ /^c\.utf-?8$/ && c == "" { c = $0 }
+      l ~ /^en_us\.utf-?8$/ && e == "" { e = $0 }
+      l ~ /\.utf-?8$/ && u == "" { u = $0 }
+      END { print (c != "" ? c : (e != "" ? e : u)) }')
+    if [ -n "$koloft_u" ]; then
+      case "${LANG:-C}" in
+      C|POSIX) LC_CTYPE=$koloft_u; export LC_CTYPE ;;
+      *) LANG=$koloft_u; export LANG ;;
+      esac
+    fi
+    unset koloft_u ;;
+  esac
+fi
+koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
+PATH="$HOME/.koloft/codex-cli/bin:$PATH"; export PATH
+want="$1"
+say() { printf '[Koloft] %s\n' "$*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+fetch() { if command -v curl >/dev/null 2>&1; then curl -fsSL -o "$2" "$1"; else wget -qO "$2" "$1"; fi; }
+fetch_checked() {
+  fetch "$1/$2" "$4/$2" || return 1
+  fetch "$1/$3" "$4/sums.txt" || return 1
+  grep " $2$" "$4/sums.txt" > "$4/sum.txt" || return 1
+  ( cd "$4" && if have sha256sum; then sha256sum -c sum.txt; else shasum -a 256 -c sum.txt; fi ) >/dev/null 2>&1 \
+    || { say "the $5 download failed its checksum"; return 1; }
+}
+
+pm=""
+for c in apt-get dnf yum apk brew; do
+  if have "$c"; then pm="$c"; break; fi
+done
+
+apt_updated=0
+apt_update() {
+  [ "$pm" = apt-get ] && [ "$apt_updated" = 0 ] || return 0
+  apt_updated=1
+  eval "$1 apt-get update"
+}
+installs_with_no_question() { [ "$pm" = brew ] || [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; }
+install_pkg() {
+  names="$(printf %s "$1" | sed 's/ / and /g')"
+  case "$1" in *" "*) are=are ;; *) are=is ;; esac
+  if [ -z "$pm" ]; then say "no package manager found; please install $names yourself"; return 1; fi
+  case "$pm" in
+    brew) cmd="brew install $1" ;;
+    apt-get) cmd="apt-get install -y $1" ;;
+    dnf|yum) cmd="$pm install -y $1" ;;
+    apk) cmd="apk add $1" ;;
+  esac
+  if installs_with_no_question; then
+    as_root="sudo -n"
+    if [ "$pm" = brew ] || [ "$(id -u)" = 0 ]; then as_root=; fi
+    say "installing $names (${as_root:+sudo }$pm)"
+    apt_update "$as_root"
+    $as_root env DEBIAN_FRONTEND=noninteractive $cmd
+    return $?
+  fi
+  if ! have sudo; then
+    say "$names $are missing, and this machine has no sudo to install with. Run this on the machine as root, then start the session again:"
+    [ "$pm" = apt-get ] && cmd="apt-get update && $cmd"
+    printf '  %s\n' "$cmd"
+    return 1
+  fi
+  say "installing $names needs this machine's sudo password — type it below (sudo allows three tries)"
+  sudo_p="sudo -p '[Koloft] sudo password for %u: '"
+  apt_update "$sudo_p"
+  if eval "$sudo_p env DEBIAN_FRONTEND=noninteractive $cmd"; then return 0; fi
+  say "$names $are missing, and installing needs your password. Run this on the machine, then start the session again:"
+  printf '  sudo %s\n' "$cmd"
+  return 1
+}
+failed_lately() { [ -n "$(find "$1" -mmin -1440 2>/dev/null)" ]; }
+have_a_fetcher() {
+  have curl || have wget && return 0
+  curl_failed="$HOME/.koloft/curl.failed"
+  if ! failed_lately "$curl_failed" && installs_with_no_question; then
+    install_pkg curl && return 0
+    : > "$curl_failed"
+  fi
+  say "no curl or wget on this machine to download $1 with: $2"
+  return 1
+}
+ca_ok() {
+  for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem /etc/ssl/ca-bundle.pem; do [ -s "$f" ] && return 0; done
+  return 1
+}
+codex_ok() { [ "$(codex --version 2>/dev/null)" = "codex-cli $want" ]; }
+needed=
+have bash || needed=bash
+ca_ok || needed="${needed:+$needed }ca-certificates"
+have curl || have wget || have npm || codex_ok || needed="${needed:+$needed }curl"
+if [ -n "$needed" ]; then
+  install_pkg "$needed" || install_failed=1
+  ca_ok || {
+    say "this machine has no CA certificates (the ca-certificates package), so Codex cannot reach OpenAI from here — it would only say \"workspace routing discovery failed\". Install ca-certificates there, then start the session again."
+    exit 4
+  }
+  [ -z "$install_failed" ] || exit 4
+fi
+have rsync || { installs_with_no_question && install_pkg rsync; } || say "this machine has no rsync, so a koloft command Codex runs here gets no answer. Install rsync here to change that."
+if ! have bwrap && [ "$(uname -s)" = Linux ] && installs_with_no_question; then
+  install_pkg bubblewrap || :
+fi
+if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] && ! grep -rqs /usr/bin/bwrap /etc/apparmor.d; then
+  say "this machine's AppArmor blocks the sandbox Codex runs commands in (kernel.apparmor_restrict_unprivileged_userns = 1 and no AppArmor profile for /usr/bin/bwrap), so each command Codex runs there fails with \"bwrap: loopback\". To fix it, load an AppArmor profile that allows userns for /usr/bin/bwrap on the machine (needs root), then start the session again."
+fi
+GH_VERSION=2.102.0
+gh_platform() {
+  case "$(uname -s)" in Linux) gh_os=linux; gh_ext=tar.gz ;; Darwin) gh_os=macOS; gh_ext=zip ;; *) return 1 ;; esac
+  case "$(uname -m)" in x86_64|amd64) gh_arch=amd64 ;; aarch64|arm64) gh_arch=arm64 ;; *) return 1 ;; esac
+}
+install_gh() {
+  name="gh_${GH_VERSION}_${gh_os}_${gh_arch}"
+  base="https://github.com/cli/cli/releases/download/v$GH_VERSION"
+  tmp="$HOME/.koloft/gh.tmp.$$"
+  rm -rf "$tmp" && mkdir -p "$tmp" || return 1
+  fetch_checked "$base" "$name.$gh_ext" "gh_${GH_VERSION}_checksums.txt" "$tmp" gh || return 1
+  if [ "$gh_ext" = zip ]; then unzip -q "$tmp/$name.zip" -d "$tmp" || return 1
+  else tar xzf "$tmp/$name.tar.gz" -C "$tmp" || return 1; fi
+  mkdir -p "$HOME/.local/bin" && mv "$tmp/$name/bin/gh" "$HOME/.local/bin/gh" || return 1
+  rm -rf "$tmp"
+}
+gh_failed="$HOME/.koloft/gh-$GH_VERSION.failed"
+if ! have gh && ! failed_lately "$gh_failed" && have_a_fetcher gh "sessions on this machine have no gh"; then
+  say "installing gh $GH_VERSION, the GitHub CLI (about 40 MB, once)"
+  gh_platform && install_gh || {
+    rm -rf "$HOME/.koloft/gh.tmp.$$"; : > "$gh_failed"
+    say "gh could not be installed: sessions on this machine have no gh (Koloft tries again in a day)"
+  }
+fi
+without_node="Codex cannot be installed on this machine"
+codex_ok && without_node="a Codex session here ends when Koloft quits"
+NODE_VERSION=22.12.0
+node_ok() {
+  have node || return 1
+  v="$(node -v 2>/dev/null | sed 's/^v//' | cut -d. -f1)"
+  [ "${v:-0}" -ge 20 ] 2>/dev/null
+}
+node_platform() {
+  os="$(uname -s | tr 'A-Z' 'a-z')"
+  arch="$(uname -m)"
+  case "$arch" in x86_64|amd64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) say "no node build for $arch"; return 1 ;; esac
+  case "$os" in linux|darwin) ;; *) say "no node build for $os"; return 1 ;; esac
+  if [ "$os" = linux ] && ldd --version 2>&1 | grep -qi musl; then say "musl libc: the official node build does not run here"; return 1; fi
+  ext=tar.gz
+  have xz && ext=tar.xz
+  return 0
+}
+install_node() {
+  base="$1"
+  name="$2"
+  tmp="$HOME/.koloft/node.tmp.$$"
+  rm -rf "$tmp" && mkdir -p "$tmp/x" || return 1
+  fetch_checked "$base" "$name.$ext" SHASUMS256.txt "$tmp" node || return 1
+  tar xf "$tmp/$name.$ext" -C "$tmp/x" || return 1
+  rm -rf "$HOME/.koloft/node" && mv "$tmp/x/$name" "$HOME/.koloft/node" || return 1
+  rm -rf "$tmp"
+}
+node_runs() { "$HOME/.koloft/node/bin/node" -v >/dev/null 2>&1; }
+no_build_runs="$HOME/.koloft/node-$NODE_VERSION.no-build-runs"
+if ! node_ok && [ ! -f "$no_build_runs" ] && have_a_fetcher node "$without_node"; then
+  say "installing node $NODE_VERSION for Codex (about 30 MB, once)"
+  if ! node_platform || ! install_node "https://nodejs.org/dist/v$NODE_VERSION" "node-v$NODE_VERSION-$os-$arch"; then
+    rm -rf "$HOME/.koloft/node.tmp.$$"; say "node could not be installed: $without_node"
+  elif node_runs; then
+    :
+  elif [ "$os-$arch" = linux-x64 ] \
+    && say "the official node build does not run here (its C library is too old); trying the build for older Linux" \
+    && install_node "https://unofficial-builds.nodejs.org/download/release/v$NODE_VERSION" "node-v$NODE_VERSION-linux-x64-glibc-217" \
+    && node_runs; then
+    :
+  else
+    rm -rf "$HOME/.koloft/node" "$HOME/.koloft/node.tmp.$$"; : > "$no_build_runs"
+    say "node $NODE_VERSION does not run on this machine (its C library is too old): $without_node"
+  fi
+fi
+codex_ok && exit 0
+run_the_one_there_or_stop() {
+  there=$(codex --version 2>/dev/null | sed -n 's/^codex-cli //p')
+  awk -v there="$there" -v least=0.161.0 'BEGIN { split(there, t, "."); split(least, l, "."); for (i = 1; i <= 3; i++) if (t[i] + 0 != l[i] + 0) exit (t[i] + 0 < l[i] + 0) }' || {
+    say "$1"
+    [ -z "$there" ] || say "Koloft needs Codex 0.161.0 or newer, and this machine has $there"
+    exit 4
+  }
+  say "Codex $want did not install on this machine, so this session runs the Codex $there it has"
+  case " $KOLOFT_KNOWN_BAD_CODEX " in
+    *" $there "*) say "Codex $there has a known problem with Koloft, and a good version could not be installed yet. It may misbehave." ;;
+  esac
+  exit 0
+}
+have npm || run_the_one_there_or_stop "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"
+say "installing Codex $want on this machine (once per Codex version)"
+new="$HOME/.koloft/codex-cli.new"
+old="$HOME/.koloft/codex-cli.old"
+rm -rf "$new" "$old"
+mkdir -p "$new"
+npm install -g --prefix "$new" "@openai/codex@$want" </dev/null 2>"$new/npm.log"
+cat "$new/npm.log" 2>/dev/null
+if [ "$("$new/bin/codex" --version 2>/dev/null)" = "codex-cli $want" ]; then
+  [ ! -e "$HOME/.koloft/codex-cli" ] || mv "$HOME/.koloft/codex-cli" "$old"
+  mv "$new" "$HOME/.koloft/codex-cli"
+  rm -rf "$old"
+  codex_ok && exit 0
+fi
+wrong_checksum=
+grep -qe EINTEGRITY -e 'seems to be corrupted' "$new/npm.log" 2>/dev/null && wrong_checksum=1
+rm -rf "$new"
+if [ -n "$wrong_checksum" ]; then
+  say "the download of Codex $want does not match its checksum, so it was deleted and nothing was started. Start the session again to download it once more"
+  exit 4
+fi
+run_the_one_there_or_stop "Codex $want did not install; see the output above"
+
+--- the next one ---
+sh -c 'echo koloft-answer-starts-here; eval "$(printf %s "$0" | base64 -d)"' <base64 of the script below>
 set -- 
 export PATH="$HOME/.local/bin:$HOME/.koloft/node/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if [ -z "$LC_ALL$LC_CTYPE" ]; then
@@ -106,13 +483,15 @@ stop_one() {
   if [ -f "$p" ]; then
     pid=$(cat "$p")
     case "$(ps -p "$pid" -o args= 2>/dev/null)" in
-      *app-server*)
+      *app-server*|*/.koloft/tabs/*".sh start"*)
         all=$(tree_of "$pid")
         signal_and_wait TERM 6
         signal_and_wait KILL 10 ;;
     esac
   fi
+  k="$1"; case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *"/codex-keeper.js $D/$k "*) true ;; *) false ;; esac && kill "$(cat "$D/$k.keeper")" 2>/dev/null
   rm -f "$D/$1".*
 }
-for p in "$D"/*.pid; do [ -f "$p" ] && stop_one "$(basename "$p" .pid)"; done
+for p in "$D"/*.pid; do [ -f "$p" ] || continue; k="$(basename "$p" .pid)"; if case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *"/codex-keeper.js $D/$k "*) true ;; *) false ;; esac; then echo "$k"; else stop_one "$k"; fi; done
+find "$D" -name 'stopped-*' -mmin +60 -delete 2>/dev/null
 exit 0

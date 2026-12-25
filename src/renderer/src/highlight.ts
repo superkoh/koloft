@@ -158,12 +158,12 @@ export function langForFence(info: string): string {
     .trim()
     .toLowerCase()
     .split(/[\s{,:]/, 1)[0]
-  return FENCE_LANG[name] ?? 'text'
+  return Object.hasOwn(FENCE_LANG, name) ? FENCE_LANG[name] : 'text'
 }
 
 export function langForPath(p: string): string {
   const base = basename(p).toLowerCase()
-  if (BASENAME_LANG[base]) return BASENAME_LANG[base]
+  if (Object.hasOwn(BASENAME_LANG, base)) return BASENAME_LANG[base]
   return EXT_LANG[extOf(p)] ?? 'text'
 }
 

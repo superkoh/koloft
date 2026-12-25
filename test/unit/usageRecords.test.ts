@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { UsageCache, usageFilesOf, statOf, type AgentWithUsage } from '../../src/main/usageCache'
 import type { ScannedFile, UsageFile } from '../../src/core/agent/usage'
 import { claudeUsage } from '../../src/agents/claude/main/claudeUsage'
+import { mirrorProjectsRoot } from '../../src/agents/claude/main/claudeMirror'
 import { codexUsage as codexUsageOf } from '../../src/agents/codex/main/codexUsage'
 import { agyUsage } from '../../src/agents/agy/main/agyUsage'
 import { mirrorCodexHome } from '../../src/agents/codex/main/codexMirror'
@@ -180,13 +181,15 @@ const agyStep = (i: number, type: string, at: string, tokens?: [number, number, 
 
 interface Homes {
   transcripts: { file: string; workspace: string }[]
+  projectsRoot: string
   codexHome: string
   geminiDir: string
   userData: string
 }
 
 function seed(): Homes {
-  const claudeProjects = path.join(root, 'home', '.claude', 'projects', '-ws')
+  const projectsRoot = path.join(root, 'home', '.claude', 'projects')
+  const claudeProjects = path.join(projectsRoot, '-ws')
   const parent = path.join(claudeProjects, 'c-parent.jsonl')
   const fork = path.join(claudeProjects, 'c-fork.jsonl')
   const quiet = path.join(claudeProjects, 'c-quiet.jsonl')
@@ -278,6 +281,35 @@ function seed(): Homes {
     })
   ])
   write(quiet, [claudeUser('c-quiet', '2026-10-15T21:00:00.000Z', 'hello')])
+  const noWorkspace = path.join(projectsRoot, '-no-workspace')
+  write(path.join(noWorkspace, 'c-outside.jsonl'), [
+    claudeCall({
+      session: 'c-outside',
+      id: 'msg_f',
+      req: 'req_f',
+      at: '2026-10-15T21:30:00.000Z',
+      model: 'claude-fable-5-2',
+      tokens: [4, 9, 0, 3000]
+    }),
+    claudeCall({
+      session: 'c-outside',
+      id: 'msg_out',
+      req: 'req_out',
+      at: '2026-10-15T21:31:00.000Z',
+      tokens: [20, 200, 0, 4000]
+    })
+  ])
+  write(path.join(noWorkspace, 'c-outside', 'subagents', 'agent-b1.jsonl'), [
+    claudeCall({
+      session: 'c-outside',
+      id: 'msg_out_sub',
+      req: 'req_out_sub',
+      at: '2026-10-15T21:32:00.000Z',
+      model: 'claude-haiku-5-5',
+      tokens: [70, 80, 0, 900],
+      sidechain: true
+    })
+  ])
 
   const codexHome = path.join(root, 'home', '.codex')
   const day = path.join(codexHome, 'sessions', '2026', '10', '15')
@@ -341,6 +373,28 @@ function seed(): Homes {
   fs.mkdirSync(path.join(app, 'brain', 'g-empty'), { recursive: true })
 
   const userData = path.join(root, 'userData')
+  const mirrored = path.join(mirrorProjectsRoot(userData, MACHINE), '-home-me-app')
+  const onTheMachine = path.join(mirrored, 'c-remote.jsonl')
+  write(onTheMachine, [
+    claudeCall({
+      session: 'c-remote',
+      id: 'msg_r',
+      req: 'req_r',
+      at: '2026-10-15T21:00:00.000Z',
+      tokens: [30, 300, 0, 5000]
+    })
+  ])
+  write(path.join(mirrored, 'c-remote', 'subagents', 'agent-r1.jsonl'), [
+    claudeCall({
+      session: 'c-remote',
+      id: 'msg_r_sub',
+      req: 'req_r_sub',
+      at: '2026-10-15T21:01:00.000Z',
+      model: 'claude-haiku-5-5',
+      tokens: [90, 100, 0, 1100],
+      sidechain: true
+    })
+  ])
   const remote = {
     codexHome: mirrorCodexHome(userData, MACHINE),
     geminiDir: mirrorAgyGemini(userData, MACHINE)
@@ -371,8 +425,10 @@ function seed(): Homes {
     transcripts: [
       { file: fork, workspace: '/ws' },
       { file: parent, workspace: '/ws' },
-      { file: quiet, workspace: '/ws' }
+      { file: quiet, workspace: '/ws' },
+      { file: onTheMachine, workspace: 'ssh://box/home/me/app' }
     ],
+    projectsRoot,
     codexHome,
     geminiDir,
     userData
@@ -436,10 +492,13 @@ function everyAgentsUsage(homes: Homes): AgentWithUsage[] {
   return [
     {
       id: 'claude',
-      usage: claudeUsage(() => ({
-        transcriptFiles: () => homes.transcripts,
-        sessionPlaces: () => claudePlaces
-      }))
+      usage: claudeUsage(
+        () => ({
+          transcriptFiles: () => homes.transcripts,
+          sessionPlaces: () => claudePlaces
+        }),
+        homes.projectsRoot
+      )
     },
     {
       id: 'codex',
@@ -524,6 +583,19 @@ describe("usage records read from every agent's own files, on this Mac and from 
 
   it('reads them into records per session, day and model, placed and priced', async () => {
     await expect(rowsText(got.read) + '\n').toMatchFileSnapshot(path.join(GOLDEN, 'rows.txt'))
+  })
+
+  it("counts each Claude Code call once and with its subagents': in its workspace, in the SSH workspace of a machine, or in no workspace when its folder is none", () => {
+    const spent: Record<string, Record<string, number>> = {}
+    for (const r of got.read.rows.filter((r) => r.backend === 'claude')) {
+      const place = (spent[r.workspace] ??= {})
+      place[r.sessionId] = (place[r.sessionId] ?? 0) + r.outTok
+    }
+    expect(spent).toEqual({
+      '/ws': { 'c-parent': 120 + 40 + 40 + 30 + 60, 'c-fork': 9 + 40 },
+      'ssh://box/home/me/app': { 'c-remote': 300 + 100 },
+      '': { 'c-outside': 200 + 80 }
+    })
   })
 })
 

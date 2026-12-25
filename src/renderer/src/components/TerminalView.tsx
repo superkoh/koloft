@@ -14,11 +14,17 @@ import { enrollWebgl, hideWebgl, releaseWebgl, showWebgl } from '../webglPool'
 import {
   disposeThenReturnGpuMemory,
   forgetWebglThatLeftItsAtlasAsItWas,
+  keepAtlasThroughResizesUntilItIsHuge,
   registerWebglRepair,
   unregisterWebglRepair
 } from '../webglRepair'
-import { registerScreen, screenSizedToPane } from '../terminalScreens'
+import {
+  registerScreen,
+  screenSizedToPane,
+  wheelWouldTypeArrowKeysForAnEndedProgram
+} from '../terminalScreens'
 import { loadMonoFonts, monoFontsLoaded } from '../monoFonts'
+import { theKeysAreInADialogOverTheWindow } from '../dialogOpen'
 import { CLEAR_TO_LINE_START, TO_LINE_END, TO_LINE_START } from '@shared/lineEditKeys'
 
 let sessionScreen = window.api.sessionScreenAtLoad
@@ -85,6 +91,14 @@ function ownerTypesInAnotherField(): boolean {
   return at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || at.isContentEditable
 }
 
+const ownerTypesInADialogOverTheWindow = (): boolean =>
+  theKeysAreInADialogOverTheWindow() && ownerTypesInAnotherField()
+
+function isInsideSomethingOfNoWidth(el: Element | null): boolean {
+  for (let at = el; at; at = at.parentElement) if (at.clientWidth === 0) return true
+  return false
+}
+
 function LiveTerminal({
   fontFamily,
   id,
@@ -100,6 +114,7 @@ function LiveTerminal({
   fileLinksFrom
 }: TerminalViewProps & { fontFamily: string }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
+  const onScreenRef = useRef(true)
   const fileLinksFromRef = useRef(fileLinksFrom)
   fileLinksFromRef.current = fileLinksFrom
   const onUserInputRef = useRef(onUserInput)
@@ -156,8 +171,8 @@ function LiveTerminal({
 
   const forceRepaint = useCallback((): void => {
     const term = termRef.current
-    if (!term || repaintedRef.current) return
-    repaintedRef.current = true
+    if (!term || repaintedRef.current || !onScreenRef.current) return
+    repaintedRef.current = !isInsideSomethingOfNoWidth(ref.current)
     if (!isSyncWindowOpen(term)) {
       repaint()
       return
@@ -259,6 +274,7 @@ function LiveTerminal({
       reg[id] = term
     }
     const unregisterScreen = registerScreen(id, term)
+    term.attachCustomWheelEventHandler(() => !wheelWouldTypeArrowKeysForAnEndedProgram(id, term))
     repaintedRef.current = false
 
     // PLATFORM§20
@@ -276,6 +292,7 @@ function LiveTerminal({
             releaseWebgl(id)
           })
           t.loadAddon(webgl)
+          keepAtlasThroughResizesUntilItIsHuge(webgl)
           webglRef.current = webgl
           registerWebglRepair(id, webgl, () => {
             const t2 = termRef.current
@@ -477,14 +494,14 @@ function LiveTerminal({
     const vis = new IntersectionObserver(
       (entries) => {
         const visible = entries[entries.length - 1].isIntersecting
+        onScreenRef.current = visible
         window.api.terminal.onScreen(id, visible)
-        if (!visible) {
+        if (entries.some((e) => !e.isIntersecting)) {
           wasHidden = true
           repaintedRef.current = false
           stopWaitingForSyncFrame()
-          return
         }
-        if (!wasHidden) return
+        if (!visible || !wasHidden) return
         wasHidden = false
         fitWhenSettled()
         forceRepaint()
@@ -536,7 +553,8 @@ function LiveTerminal({
         const term = termRef.current
         if (!term) return
         safeFit()
-        const leaveTheOwnerTyping = firstShow.current && ownerTypesInAnotherField()
+        const leaveTheOwnerTyping =
+          ownerTypesInADialogOverTheWindow() || (firstShow.current && ownerTypesInAnotherField())
         firstShow.current = false
         try {
           if (autoFocus && !leaveTheOwnerTyping) term.focus()
@@ -561,7 +579,7 @@ function LiveTerminal({
     answeredFocusSignal.current = focusSignal
     const raf = requestAnimationFrame(() => {
       try {
-        termRef.current?.focus()
+        if (!ownerTypesInADialogOverTheWindow()) termRef.current?.focus()
       } catch {}
     })
     return () => cancelAnimationFrame(raf)

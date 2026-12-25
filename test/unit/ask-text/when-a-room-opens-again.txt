@@ -1,6 +1,6 @@
 # When the session’s room opens again while the same ask to run a command is still open
 
-## Claude Code, its ask held by its hook (a tab on this Mac that Discord or the owner-asleep butler answers)
+## Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)
 cards posted before: 1
 cards posted after the room opened again: 2
 
@@ -22,7 +22,7 @@ cards posted after the room opened again: 2
 
 # The same, for an ask Koloft cannot read: waits for an approval whose request never arrives
 
-## Claude Code, its ask held by its hook (a tab on this Mac that Discord or the owner-asleep butler answers)
+## Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)
 never asks this: Claude Code's ask is its hook's input itself; no state of it comes first (CC§14)
 
 ## Claude Code, its ask not held (a tab on this Mac nobody answers from elsewhere; a tab on another machine, whose hook only records, takes this path too: inferred, not checked): Koloft answers by keys

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
@@ -8,13 +8,15 @@ import { once } from 'events'
 import { PassThrough } from 'stream'
 import {
   answerStreamOf,
+  backgroundOptions,
   defaultControlDir,
   ensureControlDir,
   listenOverSsh,
   problemOf,
   runSsh,
   runSshBytes,
-  sshOptions
+  sshOptions,
+  writeToMachineSocket
 } from '../../src/main/remote/ssh'
 import { remoteAnswerCommand, remoteShCommand } from '../../src/main/remote/install'
 
@@ -121,6 +123,169 @@ describe('when the shared connection to a machine has no room for another comman
     await runSsh('full-box', 'true', opts)
     expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C', '%C-spill', '%C'])
   })
+
+  // PLATFORM§33 CC§13
+  it("a message for a session's socket on the machine rides whichever connection the machine is on, and never moves it either way, since a socket that is not there gets the very words a full connection gives", async () => {
+    const opts = { controlDir: tmp }
+    const host = 'socket-box'
+    const deliver = (): Promise<void> =>
+      writeToMachineSocket(host, '/tmp/session.sock', '{"type":"message"}\n', opts)
+    const noSocketThere =
+      'echo "Stdio forwarding request failed: Session open refused by peer" >&2; exit 255'
+    sshThat(noSocketThere)
+    await expect(deliver()).rejects.toThrow()
+    sshThat('exit 0')
+    await runSsh(host, 'true', opts)
+    sshThat(
+      'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2; exit 255'
+    )
+    await runSsh(host, 'true', opts)
+    sshThat('exit 0')
+    await deliver()
+    sshThat(noSocketThere)
+    await expect(deliver()).rejects.toThrow()
+    sshThat('exit 0')
+    await runSsh(host, 'true', opts)
+    expect(socketsUsed()).toEqual(['%C', '%C', '%C', '%C-spill', '%C-spill', '%C-spill'])
+  })
+
+  describe('a live stream Koloft listens on there', () => {
+    const opts = { controlDir: tmp }
+    const refusal =
+      'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2'
+    const breakNow = path.join(tmp, 'stream-break-now')
+    beforeEach(() => {
+      fs.rmSync(breakNow, { force: true })
+      sshThat(
+        [
+          'case "$*" in',
+          `  *move-off*) ${refusal}; exit 255;;`,
+          `  *refused-listen*) ${refusal};;`,
+          '  *listen*) ;;',
+          '  *) exit 0;;',
+          'esac',
+          "trap 'exit 255' TERM",
+          'echo koloft-answer-starts-here',
+          'echo listening',
+          'case "$*" in',
+          '  *drops*) exit 255;;',
+          `  *breaks-later*) while [ ! -f ${JSON.stringify(breakNow)} ]; do /bin/sleep 0.05; done; exit 255;;`,
+          'esac',
+          'while :; do /bin/sleep 0.05; done'
+        ].join('\n')
+      )
+    })
+    const nextBackgroundCommandUses = (host: string): string =>
+      /ControlPath=\S+\/(%C\S*)/.exec(backgroundOptions(host, tmp).join(' '))?.[1] ?? ''
+    const listen = async (
+      host: string,
+      cmd: string
+    ): Promise<{ stop: () => void; ended: Promise<void> }> => {
+      let heard!: () => void
+      const listening = new Promise<void>((resolve) => (heard = resolve))
+      let ended!: () => void
+      const end = new Promise<void>((resolve) => (ended = resolve))
+      const stop = listenOverSsh(host, cmd, opts, heard, ended)
+      await listening
+      return { stop, ended: end }
+    }
+
+    // PLATFORM§33
+    it('one Koloft stops while the machine is on the connection of its own leaves the machine there, though ssh then exits as a broken link does', async () => {
+      const host = 'stream-stopped-box'
+      await runSsh(host, 'move-off', opts)
+      const stream = await listen(host, 'listen-stays')
+      stream.stop()
+      await stream.ended
+      await runSsh(host, 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C-spill'])
+    })
+
+    it('one whose link breaks on its own while the machine is on the connection of its own moves the machine back', async () => {
+      const host = 'stream-broke-box'
+      await runSsh(host, 'move-off', opts)
+      const stream = await listen(host, 'listen-drops')
+      await stream.ended
+      await runSsh(host, 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C'])
+    })
+
+    it('one refused by a full shared connection moves the machine to a connection of its own, even when Koloft stops it afterwards', async () => {
+      const host = 'stream-turned-away-box'
+      const stream = await listen(host, 'refused-listen-stays')
+      stream.stop()
+      await stream.ended
+      await runSsh(host, 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C-spill'])
+    })
+
+    // PLATFORM§33
+    it('one refused by a full shared connection that then goes on over a connection of its own moves the machine at once, while it still runs, and its own later break does not move the machine back', async () => {
+      const host = 'stream-turned-away-runs-on-box'
+      const stream = await listen(host, 'refused-listen-breaks-later')
+      await vi.waitFor(() => expect(nextBackgroundCommandUses(host)).toBe('%C-spill'))
+      await runSsh(host, 'true', opts)
+      fs.writeFileSync(breakNow, '')
+      await stream.ended
+      await runSsh(host, 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C-spill'])
+    })
+  })
+
+  describe('only a command started since the machine last moved can move it again', () => {
+    const go = path.join(tmp, 'spill-go')
+    const opts = { controlDir: tmp }
+    const refusal =
+      'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2; exit 255'
+    const waitForGo = `while [ ! -f ${JSON.stringify(go)} ]; do /bin/sleep 0.05; done`
+    beforeEach(() => {
+      fs.rmSync(go, { force: true })
+      sshThat(
+        [
+          'case "$*" in',
+          `  *drops-late*) ${waitForGo}; exit 255;;`,
+          `  *refused-late*) ${waitForGo}; ${refusal};;`,
+          '  *drops-now*) exit 255;;',
+          `  *refused*) ${refusal};;`,
+          'esac'
+        ].join('\n')
+      )
+    })
+    const started = (calls: number): Promise<void> =>
+      vi.waitFor(() => expect(socketsUsed()).toHaveLength(calls))
+
+    it('one refused late, started on the shared connection before the machine moved off it and back', async () => {
+      const late = runSsh('stale-box', 'refused-late', opts)
+      await started(1)
+      await runSsh('stale-box', 'refused', opts)
+      await runSsh('stale-box', 'drops-now', opts)
+      fs.writeFileSync(go, '')
+      await late
+      await runSsh('stale-box', 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C', '%C-spill', '%C'])
+    })
+
+    it('one started on the shared connection before another was refused there', async () => {
+      const late = runSsh('late-on-shared', 'drops-late', opts)
+      await runSsh('late-on-shared', 'refused', opts)
+      fs.writeFileSync(go, '')
+      await late
+      await runSsh('late-on-shared', 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C', '%C-spill'])
+    })
+
+    it('one started on the connection of its own before that one failed and the shared one refused again', async () => {
+      await runSsh('late-on-spill', 'refused', opts)
+      const late = runSsh('late-on-spill', 'drops-late', opts)
+      await started(2)
+      await runSsh('late-on-spill', 'drops-now', opts)
+      await runSsh('late-on-spill', 'refused', opts)
+      fs.writeFileSync(go, '')
+      await late
+      await runSsh('late-on-spill', 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C-spill', '%C', '%C-spill'])
+    })
+  })
 })
 
 describe('what the sidebar says when a machine cannot be reached', () => {
@@ -153,6 +318,27 @@ describe('what the sidebar says when a machine cannot be reached', () => {
       problemOf({ code: 1, stderr: 'rsync(73905): error: unexpected tag 103 (0x6e6f6320)\n' })
     ).toMatch(/prints text when it starts/)
   })
+
+  it.each([
+    ['bash', 'bash: line 1: rsync: command not found'],
+    ['sh', 'sh: 1: rsync: not found'],
+    ['zsh', 'zsh:1: command not found: rsync'],
+    ['tcsh', 'rsync: Command not found.'],
+    ['fish', 'fish: Unknown command: rsync'],
+    ['ksh', 'ksh: rsync: not found'],
+    ['mksh', 'mksh: rsync: inaccessible or not found']
+  ])(
+    'says a machine whose login shell is %s has no rsync and what to do about it, not rsync’s own last word',
+    (_shell, itSays) => {
+      const said = problemOf({
+        code: 12,
+        stderr: `${itSays}\nrsync(73905): error: unexpected end of file\n`
+      })
+      expect(said).toMatch(/has no rsync/)
+      expect(said).toMatch(/start a session there/)
+      expect(said).not.toContain('unexpected end of file')
+    }
+  )
 })
 
 describe("U-SSH-2: remote command result code is null on a local timeout, 127 for a missing binary, else the command's own", () => {

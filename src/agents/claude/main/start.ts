@@ -1,8 +1,8 @@
-import os from 'os'
 import path from 'path'
 import type { SearchSnippet } from '@shared/types'
 import type { StartAgent } from '../../../main/agentServices'
 import { saidFile, seedHandedOverOwnerWords } from '../../../main/hookFiles'
+import { writeStandingFiles } from '../../../main/standingInstructions'
 import { SavedUsage } from '../../../main/savedUsage'
 import { loadSettings } from '../../../main/settings'
 import { statusLineSetting } from '../../../main/statuslineParts'
@@ -11,7 +11,7 @@ import { problemOf } from '../../../main/remote/ssh'
 import { agent } from '../agent'
 import { ClaudeBackend, machineHookSettings } from './backend'
 import { ClaudeDialogWatch } from './claudeDialogWatch'
-import { claudeAccountsOf } from './claudeAccounts'
+import { CLAUDE_INSTALL_COMMAND, claudeAccountsOf } from './claudeAccounts'
 import { pickMachineAccount } from './claudeAccountEnv'
 import { claudeCatalog, ownersClaudePlaywrightMcp } from './claudeCatalog'
 import { claudeTools } from './claudeShim'
@@ -21,14 +21,19 @@ import { toolShellsSaid } from './machineToolShells'
 import { claudeSearch, claudeUsage } from './claudeUsage'
 import { mirrorProjectsRoot } from './claudeMirror'
 import {
-  LIVE_REGISTRY_ON_A_MACHINE_SH,
+  LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH,
   whenMessagingSocket,
   whenMessagingSocketOnMachine
 } from './claudeSessionRegistry'
-import { writeClaudeHookScript, writeConductorMarker, writeTabHookSettings } from './claudeHooks'
+import {
+  leaveBesideFirstPrompt,
+  writeClaudeHookScript,
+  writeConductorMarker,
+  writeTabHookSettings
+} from './claudeHooks'
 import { writeLineInTurn } from './crossSessionMessage'
 import { ClaudeSessionStore, liveSessionsOf } from './claudeSessionStore'
-import { SessionTracker } from './sessionTracker'
+import { PROJECTS_ROOT, SessionTracker } from './sessionTracker'
 import createTranscriptSearchWorker from './transcriptSearchWorker?nodeWorker'
 
 const leavesNothingToCleanUp = (): void => {}
@@ -61,11 +66,14 @@ export const start: StartAgent = (koloft) => {
     reply: (tabId, text) => pty.write(tabId, text),
     dialogShown: (tabId, onScreen) => koloft.runtime.showDialog(tabId, onScreen),
     closed: (tabId, stateAfter) => {
+      if (stateAfter === 'working') backend?.dialogAnsweredOnScreen(tabId)
       koloft.dialogClosed(tabId)
       if (stateAfter === 'working') tracker.dialogAnswered(tabId)
-    }
+    },
+    drawn: (tabId) => backend?.dialogDrawn(tabId)
   })
   tracker.pidOf = (tabId) => pty.pidOf(tabId)
+  tracker.ranOnOf = (id) => koloft.homeAccounts.sessionAccounts()?.of(agent.id, id)
   tracker.dialogJustClosed = (tabId) => dialogs.justClosedADialog(tabId)
   const savedUsage = new SavedUsage(path.join(userData, 'usage-snapshots.json'))
   const { pickForLaunch, pickedAccountEnv, accounts } = claudeAccountsOf({
@@ -99,18 +107,19 @@ export const start: StartAgent = (koloft) => {
   return {
     main: {
       id: agent.id,
-      oneShotTarget: async () => {
+      installCommand: () => CLAUDE_INSTALL_COMMAND,
+      oneShotTarget: async (model) => {
         const env = await pickedAccountEnv()
         if (!env) return null
         const binary = pty.shimDir ? path.join(pty.shimDir, 'claude') : 'claude'
-        return { binary, env, done: leavesNothingToCleanUp }
+        return { binary, env, model, done: leavesNothingToCleanUp }
       },
       catalog: claudeCatalog,
       tools: claudeTools,
       machinePackage: claudeMachinePackage,
       heartbeat: claudeHeartbeat,
       accounts,
-      usage: claudeUsage(() => store),
+      usage: claudeUsage(() => store, PROJECTS_ROOT),
       search: claudeSearch(
         () => store,
         (files, term, found) => {
@@ -143,6 +152,8 @@ export const start: StartAgent = (koloft) => {
       tracker.leftBehind = k.leftBehind
       tracker.machineTmp = (host) => machineTmpFrom(k.machines.heartbeatSaid(host, agent.id))
       tracker.realFilesOn = k.stored.realFilesOn
+      const koloftPrompt = (quietTurnEnds?: boolean): string =>
+        k.stored.koloftPrompt(agent.id, quietTurnEnds)
       const hookSettings = (
         tabId: string,
         allowKoloft: boolean,
@@ -162,7 +173,9 @@ export const start: StartAgent = (koloft) => {
       writeHookSettings = hookSettings
       // CC§11
       const liveRegistryOn = async (host: string): Promise<string> => {
-        const r = await k.machines.machine(host).sh(LIVE_REGISTRY_ON_A_MACHINE_SH, [])
+        const r = await k.machines
+          .machine(host)
+          .sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [])
         if (r.code !== 0) throw new Error(problemOf(r))
         return r.stdout.toString('utf8')
       }
@@ -172,45 +185,54 @@ export const start: StartAgent = (koloft) => {
         hosts: k.hosts,
         store: () => store,
         showsDialogsClosing: (tabId) => dialogs.showsDialogsClosing(tabId),
+        screenLines: k.screenLines,
+        notice: k.notice,
         launchHere: {
           writeConductorMarker: (tabId, role) => writeConductorMarker(regDir, tabId, role),
           handOverOwnerWords: (tabId, words) =>
             seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
+          leaveBesideFirstPrompt: (tabId, text) => leaveBesideFirstPrompt(regDir, tabId, text),
+          writeStandingFiles: (tabId, standing) => writeStandingFiles(regDir, tabId, standing),
+          koloftPrompt,
           agentPlugin: () => (k.agentTools.enabled() ? k.agentTools.pluginFolder() : undefined),
-          projectPromptFile: (folder, rules) => k.projectPromptFile(agent.id, folder, rules),
           docsPlugin: k.docsPluginFolder,
           assistOf: k.assistOf,
           pastedPicturesDir: k.pastedPicturesDir
         },
         launchOnMachine: {
           realPath: k.machines.realPath,
-          settings: () => ({ skipPermissions: k.skipPermissions() }),
+          settings: () => ({
+            skipPermissions: k.skipPermissions(),
+            browserControl: loadSettings().browserControl
+          }),
           pickAccount: (launchKey, resumeSessionId) =>
             pickMachineAccount(() => pickForLaunch(launchKey, resumeSessionId)),
           noAccountMessage: () => k.stored.noAccountMessage(agent.id),
           agentTools: k.agentTools.enabled,
-          projectPrompt: (rules) => k.projectPrompt(agent.id, rules),
+          koloftPrompt,
           docsWritingOn: k.docsWritingOn,
-          hookSettings: (tabId, dir, allowKoloft) =>
-            machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft)
+          hookSettings: (tabId, dir, allowKoloft, playwrightServers) =>
+            machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft, playwrightServers)
         },
         liveRegistryOn,
         remoteTargets: k.machines.targets,
         sessionRebound: k.sessionRebound,
         machines: k.machines,
-        projectRules: k.stored.projectRules,
         workspaceInstructions: k.stored.workspaceInstructions,
+        keptPickOf: (sessionId) => koloft.keptPickOf(agent.id, sessionId),
         userData: () => userData,
         setupLine: k.machines.setupLine,
         hookSettings,
         playwrightMcp: async (cwd) =>
           loadSettings().browserControl ? ownersClaudePlaywrightMcp(cwd) : [],
-        ptysChanged: k.ptysChanged,
         resumeProbes: k.resumeProbes,
         worktreesBeingPrepared: k.stored.worktreesOfEveryAgent.preparing,
         events: k.stored.events,
         messaged: k.messaged,
+        sentItself: k.sentItself,
         error: k.stored.error,
+        tellFromKoloft: k.tellFromKoloft,
+        isKoloftsOwnSession: k.isKoloftsOwnSession,
         messages: {
           writeLineInTurn,
           remoteControlDir: k.machines.controlDir,
@@ -218,20 +240,29 @@ export const start: StartAgent = (koloft) => {
           liveClaudeRegistryOn: liveRegistryOn,
           whenMessagingSocket,
           whenMessagingSocketOnMachine,
-          noteKoloftSent: k.noteKoloftSent
+          noteKoloftSent: k.noteKoloftSent,
+          handedOverAgain: k.handedOverAgain,
+          mayNotHaveArrived: k.mayNotHaveArrived
         }
       })
       backend = built
       return {
         backend: built,
         registered: () => {
-          tracker.on('turn-ended', ({ tabId, turn }) =>
-            k.stored.events(tabId, { type: 'turn-ended', turn })
+          tracker.on('turn-ended', ({ tabId, ...ended }) =>
+            k.stored.events(tabId, { type: 'turn-ended', ...ended })
           )
-          tracker.on('update', () => k.stored.changed())
+          tracker.on('update', () => {
+            k.stored.changed()
+            built.noteFactsForTheNextKoloft()
+          })
           tracker.on('relocated', (moved) => k.relocated(moved))
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))
+          tracker.on('did', ({ tabId, what }) => k.stored.events(tabId, { type: 'did', what }))
           tracker.on('command-output', ({ tabId, ...output }) => k.commandOutput(tabId, output))
+          tracker.on('command-ran-locally-or-unknown', ({ tabId }) =>
+            built.sendItsTaskAgainUnlessATurnBegan(tabId)
+          )
           built.watchShimRegistrations(shimRegDir)
           built.watchLocalHooks(regDir)
         }
@@ -239,13 +270,14 @@ export const start: StartAgent = (koloft) => {
     },
     workspacesBuilt: (w) => {
       store = new ClaudeSessionStore({
-        projectsRoot: path.join(os.homedir(), '.claude', 'projects'),
+        projectsRoot: PROJECTS_ROOT,
         headCache: {
           file: path.join(userData, 'transcript-heads.json'),
           version: koloft.appVersion
         },
         remoteProjectsRoot: (host) => mirrorProjectsRoot(userData, host),
         pinnedPaths: w.pinnedPaths,
+        listedPaths: w.listedPaths,
         remoteTargets: w.remoteTargets,
         kept: w.kept,
         rereadRows: w.rereadRows,

@@ -293,6 +293,22 @@ describe('Settings ▸ Accounts forms the screenshots cannot reach keep every wo
     await pinned('sign-in-box-states')
   })
 
+  it('Cancel sign-in in a box opened again while its background sign-in runs ends that sign-in by the name it started with', async () => {
+    const ended: string[] = []
+    const endSignIn = accounts.endSignIn
+    accounts.endSignIn = (kind, name) => ended.push(`${kind} "${name}"`)
+    try {
+      useStore.getState().beginLogin('oauth')
+      useStore.getState().setLoginProgress({ phase: 'browser', name: 'night' })
+      render(<AccountsPane />)
+      await settle()
+      fireEvent.click(formButton(/^Cancel sign-in$/))
+      expect(ended).toEqual(['oauth "night"'])
+    } finally {
+      accounts.endSignIn = endSignIn
+    }
+  })
+
   for (const kind of ACCOUNT_KINDS.filter((k) =>
     AGENT_IDS.some((id) =>
       agentManifest(id).accountKinds.some((own) => own.id === k && own.isASignInFolder)

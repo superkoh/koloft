@@ -64,7 +64,7 @@
         <div class="kicker">Features</div>
         <h1>Everything Koloft does, <em>and where it works.</em></h1>
         <p>
-          34 features, grouped by what you are doing. Where it matters, a card says whether it works
+          37 features, grouped by what you are doing. Where it matters, a card says whether it works
           with Claude Code and Codex on your Mac, and in a remote folder over SSH. Koloft also runs
           Google's Antigravity CLI; the
           <a href="../sessions/">docs pages</a> say what each does for it.
@@ -221,10 +221,11 @@
               <h3>Lights and red dots</h3>
             </div>
             <p>
-              Breathing orange: working. Amber: waiting for your OK, or for a password, a code or a
-              sign-in. Green: its turn is done. A red dot means it is your move, and stays until the
-              session works again. In the sidebar, a short line under an open row says what it did
-              last, or what it asks.
+              Breathing orange: working. Amber: it asks you something, like your OK or a password.
+              Green: its turn is done. A hollow ring says a turn ended, or the session stopped by
+              itself, and you have not looked yet. A red dot means it is asking you, and goes once
+              you answer. In the sidebar, a short line under an open row says what it did last, what
+              it asks, or the error that stopped its turn.
             </p>
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>
@@ -238,13 +239,33 @@
           </article>
           <article class="fcard">
             <div class="ftop">
+              <svg class="icon" aria-hidden="true"><use href="../icons.svg#sessions" /></svg>
+              <h3>Background commands, and a Stop button</h3>
+            </div>
+            <p>
+              Click the mark on a row to see what its session left running, and stop one command
+              with one click. When a background command has seemed to only wait for 30 minutes and
+              its turn is over, Koloft asks its session once to check it; after that it shows as
+              waiting, not working.
+            </p>
+            <ul class="kinds">
+              <li class="yes">✓ Claude Code</li>
+              <li class="yes">✓ Codex</li>
+              <li class="yes">✓ Remote</li>
+            </ul>
+            <a class="more" href="../sessions/#background"
+              >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
+            ></a>
+          </article>
+          <article class="fcard">
+            <div class="ftop">
               <svg class="icon" aria-hidden="true"><use href="../icons.svg#jump" /></svg>
-              <h3>The bell and ⌘J: the one that waited longest</h3>
+              <h3>The bell and ⌘J: the one that asked longest</h3>
             </div>
             <p>
               Nine tabs and no idea which to look at? The bell by the sidebar button counts the
-              sessions waiting for you. Click it, or press ⌘J, to go to the one that has waited
-              longest; the next click goes to the next one.
+              sessions asking you. Click it, or press ⌘J, to go to the one that has asked longest;
+              the next click goes to the next one.
             </p>
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>
@@ -259,22 +280,20 @@
           <article class="fcard">
             <div class="ftop">
               <svg class="icon" aria-hidden="true"><use href="../icons.svg#cards" /></svg>
-              <h3>One Inbox for all that waits</h3>
+              <h3>An Inbox for what waits outside sessions</h3>
             </div>
             <p>
-              A question, a request for your OK, a finished turn that needs you, a session that
-              stopped: each becomes a card in the Inbox, at the top of the sidebar. Answer it right
-              on the card, with 5 seconds to undo. An agent can post its own card, like a pull
-              request ready to merge.
+              The Inbox, at the top of the sidebar, holds what waits outside your sessions: a
+              scheduled job that could not start or was missed, a git account on this Mac that needs
+              signing in again, or a card an agent put up, like a pull request ready to merge. A
+              button on a job's or an agent's card starts a new session to deal with it.
             </p>
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>
               <li class="yes">✓ Codex</li>
-              <li class="part">◐ Remote</li>
+              <li class="yes">✓ Remote</li>
             </ul>
-            <p class="fnote">
-              The Close it for good button on a stopped session's card is only on this Mac.
-            </p>
+
             <a class="more" href="../sessions/#inbox"
               >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
             ></a>
@@ -286,7 +305,7 @@
             </div>
             <p>
               Sessions an agent starts hang under the one that started them. Fold the tree and the
-              parent shows how many inside need you.
+              parent shows how many inside are asking you.
             </p>
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>
@@ -306,7 +325,7 @@
             <p>
               After about half an hour of quiet a session’s program goes to sleep; its row, tab,
               screen and Workbench stay. Click it, or send it a message, and it wakes in the same
-              tab. Quit and reopen Koloft: running ones run again, sleeping ones stay asleep.
+              tab. Quit and reopen Koloft: sleeping ones stay asleep.
             </p>
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>
@@ -315,6 +334,26 @@
             </ul>
 
             <a class="more" href="../sessions/"
+              >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
+            ></a>
+          </article>
+          <article class="fcard">
+            <div class="ftop">
+              <svg class="icon" aria-hidden="true"><use href="../icons.svg#start" /></svg>
+              <h3>Work goes on without Koloft</h3>
+            </div>
+            <p>
+              Koloft restarts for an update, or crashes: your sessions and the shells beside them
+              keep running, and you are back in the same tabs when it opens. Quit it while they
+              work, and it asks: keep them running, or stop them all.
+            </p>
+            <ul class="kinds">
+              <li class="yes">✓ Claude Code</li>
+              <li class="yes">✓ Codex</li>
+              <li class="part">◐ Remote</li>
+            </ul>
+            <p class="fnote">In a remote folder, the session goes on there; a shell there ends.</p>
+            <a class="more" href="../sessions/#quit-koloft"
               >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
             ></a>
           </article>
@@ -334,27 +373,6 @@
             </ul>
 
             <a class="more" href="../sessions/#keep-running"
-              >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
-            ></a>
-          </article>
-          <article class="fcard">
-            <div class="ftop">
-              <svg class="icon" aria-hidden="true"><use href="../icons.svg#moon" /></svg>
-              <h3>Work goes on through the night</h3>
-            </div>
-            <p>
-              Click the moon at the bottom of the sidebar before bed. Sessions go on without you:
-              Koloft answers their questions by telling them to pick what they recommend, gives
-              their OKs, and tells them to leave for you only what cannot be undone. When you are
-              back, your butler tells you what happened, if anything did.
-            </p>
-            <ul class="kinds">
-              <li class="yes">✓ Claude Code</li>
-              <li class="yes">✓ Codex</li>
-              <li class="yes">✓ Remote</li>
-            </ul>
-
-            <a class="more" href="../sessions/#asleep"
               >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
             ></a>
           </article>
@@ -531,7 +549,7 @@
               <li class="yes">✓ Remote</li>
             </ul>
 
-            <a class="more" href="../sessions/#git-panel"
+            <a class="more" href="../workbench/#github"
               >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
             ></a>
           </article>
@@ -583,8 +601,9 @@
               <li class="part">◐ Remote</li>
             </ul>
             <p class="fnote">
-              In a remote folder, Claude Code only, with a playwright-cli Koloft fetches there with
-              npm; it can never open your Mac's files or its local web servers.
+              In a remote folder, through a playwright-cli that Koloft fetches there with npm
+              (Node's package tool); it cannot open your Mac's files or a web server at your Mac's
+              own address.
             </p>
             <a class="more" href="../agents/"
               >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
@@ -618,8 +637,8 @@
               <h3>It hands work to a sibling</h3>
             </div>
             <p>
-              koloft session new -w tests starts a sibling session in its own worktree, on the model
-              and effort the agent picks for that task; when it is done, its reply comes back to the
+              koloft session new -w tests starts a sibling session in its own worktree, on your
+              default model unless you named another; when it is done, its reply comes back to the
               session that asked.
             </p>
             <ul class="kinds">
@@ -641,8 +660,8 @@
               Write Instructions for a folder in its Session defaults…, or for every folder in
               Settings ▸ Sessions (a folder can leave those out), and each new session there gets
               them at the end of what Koloft tells its agent. Ask a session to remember a rule and
-              it can propose the line. Nothing changes until you agree; sessions you start after
-              that follow it. Your butler has Instructions of its own.
+              it can propose the line. Nothing changes until you agree; sessions you start or open
+              again after that follow it. Your butler has Instructions of its own.
             </p>
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>
@@ -715,9 +734,9 @@
             </ul>
             <p class="fnote">
               Questions from your butler and its helpers come to the channel when you are away from
-              Koloft. A session in your folders asks only at the Mac until it has a room; tell your
-              butler what to pick, and it answers. While you are away, your butler hears when a
-              session finishes or waits, and tells you if you are needed.
+              Koloft. While you use Koloft, a session in your folders asks only at the Mac until it
+              has a room; tell your butler what to pick, and it answers. While you are away, a
+              session with a question for you, or whose turn fails, can get a room of its own.
             </p>
             <a class="more" href="../discord/"
               >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
@@ -816,12 +835,15 @@
             </div>
             <p>
               Under each Claude session: which account, how much context is used, the branch, the
-              worktree, the model, and what the session has cost. Codex sessions get a status line
-              too, made of Codex's own items: context used, the 5-hour and weekly limits left (when
-              the account has them), branch, Codex version, model and its reasoning level, pull
-              request number and folder, and for Enterprise accounts an estimated cost. Antigravity
-              sessions get Koloft's own status line. Turn off Settings ▸ Appearance ▸ Built-in
-              status line to get your own back.
+              worktree, the model, and what the session has cost. After its first reply, the line
+              also shows how many minutes its prompt cache (what Claude keeps ready from the chat so
+              far, so the next turn costs less) had left when the line was last drawn; it turns to
+              <code>cache cold</code> when the cache runs out. Codex sessions get a status line too,
+              made of Codex's own items: context used, the 5-hour and weekly limits left (when the
+              account has them), branch, Codex version, model and its reasoning level, pull request
+              number and folder, and for Enterprise accounts an estimated cost. Antigravity sessions
+              get Koloft's own status line. Turn off Settings ▸ Appearance ▸ Built-in status line to
+              get your own back.
             </p>
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>

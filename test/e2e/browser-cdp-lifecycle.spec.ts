@@ -1,3 +1,4 @@
+import path from 'path'
 import type { Browser, ElectronApplication, Page } from '@playwright/test'
 import { test, expect } from './helpers/app'
 import type { E2EEnv } from './helpers/env'
@@ -21,7 +22,9 @@ import {
   openBrowser,
   openTabs,
   openViaAgent,
-  tabTitles
+  pictureCentre,
+  tabTitles,
+  windowStates
 } from './helpers/browser'
 import { openPluginPage } from './helpers/extensions'
 import { startEchoServer } from './helpers/fixtureServer'
@@ -186,7 +189,8 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
     })
   })
 
-  test('a page that a session’s agent opens from a link or window.open lands in that session’s Workbench, not in the session on screen', async ({
+  test('a page that a session’s agent opens from a link or window.open, also one opened empty and given its address after or a report the page made itself, lands in that session’s Workbench as one tab that talks to the page that opened it and that the agent can use, take a picture of and reload, not in the session on screen and not in a window', async ({
+    app,
     page,
     env
   }) => {
@@ -199,20 +203,71 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
           const ctx = clientA.contexts()[0]
           const opener = await ctx.newPage()
           const blank = server.page('/pop-blank', '<title>PopBlank</title>b')
-          const win = server.page('/pop-win', '<title>PopWin</title>w')
-          await opener.goto(
-            server.page(
-              '/opener',
-              `<title>Opener</title><a id="blank" target="_blank" href="${blank}">blank</a>` +
-                `<button id="win" onclick="window.open('${win}')">win</button>`
-            )
+          const win = server.page(
+            '/pop-win',
+            '<title>PopWin</title><body style="background:rgb(200,10,10)"><script>' +
+              'opener.postMessage("PopWin is here", "*")</script>'
           )
-          await opener.click('#blank')
-          await opener.click('#win')
+          const later = server.page(
+            '/pop-later',
+            `<title>PopLater</title><button onclick="this.textContent = 'pressed'">press</button>`
+          )
+          const sized = server.page('/pop-sized', '<title>PopSized</title>s')
+          const openerUrl = server.page(
+            '/opener',
+            `<title>Opener</title><a id="blank" target="_blank" href="${blank}">blank</a>` +
+              `<button id="win" onclick="window.popped = window.open('${win}')">win</button><p id="heard"></p>` +
+              '<button id="later">later</button><button id="sized">sized</button><button id="made">made</button><script>' +
+              'document.getElementById("made").onclick = () => { window.open(URL.createObjectURL(' +
+              'new Blob(["<title>PopMade</title><h1>made by the page</h1>"], { type: "text/html" }))) };' +
+              'addEventListener("message", (e) => { document.getElementById("heard").textContent = e.data });' +
+              `document.getElementById("later").onclick = () => { const w = window.open(""); w.location = "${later}" };` +
+              'document.getElementById("sized").onclick = () => {' +
+              'const w = window.open("", "_blank", "width=400,height=300"); w.document.write("Loading");' +
+              `w.location.href = "${sized}" }</script>`
+          )
+          await opener.goto(openerUrl)
+          const windowsBefore = (await windowStates(app)).length
+          for (const id of ['blank', 'win', 'later', 'sized']) await opener.click(`#${id}`)
 
           await expect
-            .poll(() => ctx.pages().map((p) => p.url()), { timeout: 30_000 })
-            .toEqual(expect.arrayContaining([blank, win]))
+            .poll(
+              () =>
+                ctx
+                  .pages()
+                  .map((p) => p.url())
+                  .sort(),
+              { timeout: 30_000 }
+            )
+            .toEqual([openerUrl, blank, win, later, sized].sort())
+          const operated = ctx
+            .pages()
+            .find((p) => p.url() === later)!
+            .locator('button')
+          await operated.click()
+          await expect(operated).toHaveText('pressed')
+          for (const opened of ['/pop-blank', '/pop-win', '/pop-later', '/pop-sized'])
+            expect(server.count(opened), opened).toBe(1)
+
+          await opener.click('#made')
+          const made = (): Page | undefined => ctx.pages().find((p) => /^blob:/.test(p.url()))
+          await expect.poll(() => !!made(), { timeout: 30_000 }).toBe(true)
+          await expect(made()!.locator('h1')).toHaveText('made by the page')
+
+          await expect(opener.locator('#heard')).toHaveText('PopWin is here')
+          const winPage = ctx.pages().find((p) => p.url() === win)!
+          const picture = path.join(env.home, 'popup.png')
+          await winPage.screenshot({ path: picture })
+          const [red, green, blue] = await pictureCentre(app, picture)
+          expect(red).toBeGreaterThan(150)
+          expect(Math.max(green, blue)).toBeLessThan(80)
+          await winPage.reload()
+          expect(server.count('/pop-win')).toBe(2)
+          expect(await winPage.title()).toBe('PopWin')
+          expect(
+            await opener.evaluate(() => (window as unknown as { popped: Window }).popped.closed)
+          ).toBe(false)
+          expect((await windowStates(app)).length).toBe(windowsBefore)
           await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/)
           await openBrowser(page)
           await expect(openTabs(page)).toHaveCount(0)
@@ -220,7 +275,17 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
           await wsRows(page, 'ws-a').first().click()
           await expect
             .poll(() => tabTitles(page), { timeout: 30_000 })
-            .toEqual(expect.arrayContaining(['Opener', 'PopBlank', 'PopWin']))
+            .toEqual(
+              expect.arrayContaining([
+                'Opener',
+                'PopBlank',
+                'PopWin',
+                'PopLater',
+                'PopSized',
+                'PopMade'
+              ])
+            )
+          await expect(openTabs(page)).toHaveCount(6)
         } finally {
           await clientA.close()
         }

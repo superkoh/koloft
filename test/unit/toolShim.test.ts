@@ -5,11 +5,14 @@ import { randomUUID } from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { startToolShim } from '../../src/main/toolShim'
+import { startToolShimAsKoloftDoes as startToolShim } from './helpers/agentShims'
 import type { ToolShim, ToolShimAsk, ToolShimFolders } from '../../src/main/agentServices'
 import { writeWholeBeforeVisible } from '../../src/main/jsonDrops'
-import { SHORT_TMP_DIR, ownedByThisRun } from '../../src/main/leftovers'
+import { SHORT_TMP_DIR, followTerminalHosts, ownedByThisRun } from '../../src/main/leftovers'
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
+import { rewriteSudoShimsOfOpenToolShims } from '../../src/main/toolShim'
+import { knowPluginStates } from '../../src/core/switches'
+import { ASKPASS_NAME, writeAgentToolsSudoShims } from '../../src/plugins/passwords/main/sudoShim'
 
 const SWEEPS_BEFORE_GIVING_UP_MS = 3000
 const ANOTHER_SWEEP_HAS_RUN_MS = 1500
@@ -30,8 +33,7 @@ const A_CODEX_TAB: ToolShimAsk = {
   cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST.codex,
   userZdotdir: undefined,
   open: () => {},
-  agent: undefined,
-  rules: undefined
+  agent: undefined
 }
 
 beforeEach(() => {
@@ -136,4 +138,122 @@ describe('startToolShim', () => {
     },
     SWEEPS_BEFORE_GIVING_UP_MS + ANOTHER_SWEEP_HAS_RUN_MS + SETUP_UNDER_LOAD_MS
   )
+})
+
+describe('Passwords and sign-in flipped while an agent tab is open', () => {
+  const sudoFilesIn = (dir: string): string[] =>
+    fs
+      .readdirSync(dir)
+      .filter((n) => n === 'sudo' || n === ASKPASS_NAME)
+      .sort()
+
+  afterEach(() => {
+    knowPluginStates({})
+  })
+
+  it.each(['codex', 'agy'] as const)(
+    'an open %s tab’s tool folder loses Koloft’s sudo and its password helper when the switch goes off, and gets them back when it goes on',
+    (backend) => {
+      started = startToolShim(foldersWith(path.join(base, 'open')), {
+        ...A_CODEX_TAB,
+        backend,
+        cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST[backend],
+        agent: vi.fn()
+      })
+      const { shimDir } = started.shim
+      expect(sudoFilesIn(shimDir)).toEqual([ASKPASS_NAME, 'sudo'].sort())
+      knowPluginStates({ passwords: { on: false } })
+      rewriteSudoShimsOfOpenToolShims(writeAgentToolsSudoShims)
+      expect(sudoFilesIn(shimDir)).toEqual([])
+      knowPluginStates({})
+      rewriteSudoShimsOfOpenToolShims(writeAgentToolsSudoShims)
+      expect(sudoFilesIn(shimDir)).toEqual([ASKPASS_NAME, 'sudo'].sort())
+    }
+  )
+
+  it('a tab that has ended is no longer touched when the switch flips', () => {
+    const ended = startToolShim(foldersWith(path.join(base, 'open')), {
+      ...A_CODEX_TAB,
+      agent: vi.fn()
+    })
+    const { shimDir } = ended.shim
+    ended.release()
+    const writeSudoShims = vi.fn()
+    rewriteSudoShimsOfOpenToolShims(writeSudoShims)
+    expect(writeSudoShims).not.toHaveBeenCalledWith(shimDir)
+  })
+
+  it('a tool folder started with no agent to answer koloft requests never gets sudo when the switch flips', () => {
+    started = startToolShim(foldersWith(path.join(base, 'open')), A_CODEX_TAB)
+    const { shimDir } = started.shim
+    const writeSudoShims = vi.fn()
+    rewriteSudoShimsOfOpenToolShims(writeSudoShims)
+    expect(writeSudoShims).not.toHaveBeenCalledWith(shimDir)
+    expect(sudoFilesIn(shimDir)).toEqual([])
+  })
+})
+
+describe('the tool folder of a tab that ran on without Koloft', () => {
+  const leftByTheKoloftBefore = (): ToolShim['shim'] => {
+    const { shim } = startToolShim(foldersWith(path.join(base, 'open')), {
+      ...A_CODEX_TAB,
+      agent: vi.fn()
+    })
+    onTestFinished(() => {
+      fs.rmSync(shim.shimDir, { recursive: true, force: true })
+      fs.rmSync(shim.requestDir, { recursive: true, force: true })
+    })
+    return shim
+  }
+  const takenBack = (shim: ToolShim['shim'], agent = vi.fn()): ToolShim =>
+    (started = startToolShim(foldersWith(path.join(base, 'open')), {
+      ...A_CODEX_TAB,
+      agent,
+      takesBack: shim
+    }))
+
+  it('is the same one when the next Koloft takes the tab back, and a request written there is answered', async () => {
+    const shim = leftByTheKoloftBefore()
+    const agent = vi.fn()
+    expect(takenBack(shim, agent).shim).toEqual(shim)
+    const request = { argv: ['session', 'list'], cwd: base }
+    writeWholeBeforeVisible(path.join(shim.requestDir, 'req-1.json'), JSON.stringify(request))
+    await vi.waitFor(
+      () => expect(agent).toHaveBeenCalledWith(shim.requestDir, 'req-1.json', request),
+      { timeout: SWEEPS_BEFORE_GIVING_UP_MS }
+    )
+  })
+
+  // ADR-0052 ADR-0062
+  it('has its request folder in /tmp made again, for the owner alone, when it was cleared meanwhile', () => {
+    const shim = leftByTheKoloftBefore()
+    fs.rmSync(shim.requestDir, { recursive: true })
+    takenBack(shim)
+    expect(fs.statSync(shim.requestDir).mode & 0o777).toBe(0o700)
+  })
+
+  // ADR-0052 ADR-0062
+  it.each([
+    ['open to others', (dir: string): void => fs.chmodSync(dir, 0o777)],
+    [
+      'a link to somewhere else',
+      (dir: string): void => {
+        fs.rmSync(dir, { recursive: true })
+        fs.symlinkSync(base, dir)
+      }
+    ]
+  ])('is refused, and nothing in it read, when its request folder is now %s', (_what, change) => {
+    const shim = leftByTheKoloftBefore()
+    change(shim.requestDir)
+    expect(() => takenBack(shim)).toThrow('belongs to someone else')
+  })
+
+  it('belongs to the terminal host that keeps the tab, not to the Koloft that made it, so the next Koloft does not clear it as left over', () => {
+    const host = process.ppid
+    followTerminalHosts({ own: () => host, all: () => [host], holderFile: () => undefined })
+    onTestFinished(() =>
+      followTerminalHosts({ own: () => undefined, all: () => [], holderFile: () => undefined })
+    )
+    expect(path.basename(leftByTheKoloftBefore().shimDir)).toMatch(new RegExp(`^${host}-`))
+  })
 })

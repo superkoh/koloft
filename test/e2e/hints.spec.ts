@@ -22,6 +22,7 @@ import {
   REMOTE_WS_NAME
 } from './helpers/remote'
 import { layoutState, seedWorkbenchDefault, WORKBENCH } from './helpers/workbench'
+import { sessionsAskingTheOwner } from '../../src/shared/types'
 
 const BACKDROP_OUTSET_PX = 4
 const QUEUED_HINT_HOLD_BACK_MS = 1900
@@ -371,7 +372,7 @@ test.describe('Contextual hints · one card at a time, anchored at its subject, 
       await expect
         .poll(
           async () => {
-            const pending = (await pendingAttention(page)).length
+            const pending = sessionsAskingTheOwner(await pendingAttention(page)).length
             const shown = (await count.count()) ? Number(await count.textContent()) : 0
             return pending > 0 && shown === pending
           },
@@ -537,7 +538,8 @@ test.describe('Contextual hints · one card at a time, anchored at its subject, 
       const { app, page, ws } = await startFor(env, tab, { panelOpen: false })
       try {
         await startTabAndLetItSettle(page, tab, ws)
-        await runIn(page, centerTerm(page), '/write hinted.md')
+        const startupTurnWroteAFile = tab.agent === 'Claude'
+        if (!startupTurnWroteAFile) await runIn(page, centerTerm(page), '/write hinted.md')
         await expect(card(page, 'workbench')).toBeVisible({
           timeout: A_REMOTE_ROW_FOLLOWS_WITHIN_MS
         })

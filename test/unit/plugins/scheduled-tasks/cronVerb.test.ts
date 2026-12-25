@@ -40,6 +40,16 @@ function runnerWith(jobs: CronJob[]): CronRunner {
     store: { load: () => ({ jobs, notes: {} }), save: () => {} },
     isPinned: (p: string) => p === HERE || p === ELSEWHERE,
     gitDirExists: () => false,
+    inbox: {
+      register: () => ({
+        post: () => ({ status: 'created' as const, id: 'c1', warnings: [] }),
+        withdraw: () => false,
+        remove: () => false,
+        list: () => [],
+        markSynced: () => {},
+        unregister: () => {}
+      })
+    },
     push: () => {}
   } as unknown as RunnerDeps
   return new CronRunner(deps)
@@ -58,7 +68,7 @@ function cron(
   const verb = cronVerb({
     runner: () => runner,
     pinnedWorkspaceOf: () => HERE,
-    resolveWorkspace: (ref) =>
+    resolveWorkspace: async (ref) =>
       ref === 'elsewhere'
         ? { ok: true, value: ELSEWHERE }
         : { ok: false, error: `no workspace "${ref}"` },
@@ -240,33 +250,23 @@ describe('koloft cron: changing tasks', () => {
     expect('autoClose' in c.runner.state().jobs[0]).toBe(false)
   })
 
-  it('refuses an --effort the Antigravity model would exit on and names the levels it takes, while an edit that leaves --effort out of an older such task still goes through', async () => {
+  it('saves an --effort as given, never refusing or dropping one, as the run checks it against the accounts’ lists', async () => {
     const c = cron([job({ backend: 'agy', effort: 'xhigh' })], { backend: 'agy' })
     expect(
-      await c.run('add', '--name', 'n2', '--daily', '04:00', '--effort', 'medium', '--', 'Go')
-    ).toEqual({
-      text: 'koloft cron: the default model does not take --effort medium; it takes low, high.',
-      exit: 1
-    })
-    expect(
-      await c.run('edit', 'nightly', '--model', 'gemini-4-argon-low', '--effort', 'high')
-    ).toEqual({
-      text: 'koloft cron: gemini-4-argon-low does not take --effort high; it takes low.',
-      exit: 1
-    })
+      (await c.run('add', '--name', 'n2', '--daily', '04:00', '--effort', 'medium', '--', 'Go'))
+        .exit
+    ).toBe(0)
+    expect(c.runner.state().jobs.find((j) => j.name === 'n2')).toMatchObject({ effort: 'medium' })
     expect((await c.run('edit', 'nightly', '--name', 'renamed')).exit).toBe(0)
-    expect(c.runner.state().jobs[0]).toMatchObject({ name: 'renamed', backend: 'agy' })
-    expect('effort' in c.runner.state().jobs[0]).toBe(false)
+    expect(c.runner.state().jobs[0]).toMatchObject({ name: 'renamed', effort: 'xhigh' })
+    expect(
+      (await c.run('edit', 'renamed', '--model', 'gemini-4-argon-low', '--effort', 'high')).exit
+    ).toBe(0)
+    expect(c.runner.state().jobs[0]).toMatchObject({ model: 'gemini-4-argon-low', effort: 'high' })
   })
 
-  it('takes xhigh for Gemini 4 Neon, and reads an id ending -xhigh as that one level', async () => {
+  it('takes xhigh for Gemini 4 Neon', async () => {
     const c = cron([job({ backend: 'agy' })], { backend: 'agy' })
-    expect(
-      await c.run('edit', 'nightly', '--model', 'gemini-4-neon-xhigh', '--effort', 'high')
-    ).toEqual({
-      text: 'koloft cron: gemini-4-neon-xhigh does not take --effort high; it takes xhigh.',
-      exit: 1
-    })
     expect(
       (await c.run('edit', 'nightly', '--model', 'gemini-4-neon', '--effort', 'xhigh')).exit
     ).toBe(0)
@@ -365,14 +365,15 @@ describe('koloft cron: changing tasks', () => {
     expect((await c.run('show', 'Nightly', 'tests')).text).toMatch(/^2\. Nightly tests\nId: j2/)
   })
 
-  it('run refused for want of an account answers with the reason the account check gave', async () => {
+  it.each([
+    ['for want of an account', 'no-account', 'the reason the account check gave'],
+    ['because no account has its model', 'model', 'No Codex account has Luna (set in: this task)']
+  ] as const)('run refused %s answers with the real reason', async (_case, reason, why) => {
     const c = cron([job()])
-    const why = 'the reason the account check gave'
-    vi.spyOn(c.runner, 'runNow').mockResolvedValue({ ok: false, reason: 'no-account', why })
-    expect(await c.run('run', '1')).toMatchObject({
-      exit: 1,
-      text: `koloft cron: nightly did not start: ${why}`
-    })
+    vi.spyOn(c.runner, 'runNow').mockResolvedValue({ ok: false, reason, why })
+    const reply = await c.run('run', '1')
+    expect(reply).toMatchObject({ exit: 1, text: `koloft cron: nightly did not start: ${why}` })
+    expect(reply.text).not.toContain('exited before it started')
   })
 
   it('a bad command line exits with the usage code', async () => {
@@ -388,6 +389,71 @@ describe('koloft cron: changing tasks', () => {
       exit: 2,
       text: 'koloft cron: say what to do: use list, show, add, edit, rm, on, off, run. Run "koloft help" to see how.'
     })
+  })
+})
+
+describe('koloft cron: one-time tasks that ran and left the list', () => {
+  const ran = (id: string, name: string, over: Partial<CronJob> = {}): CronJob =>
+    job({
+      id,
+      name,
+      schedule: { kind: 'once', date: '2026-09-02', at: '09:00' },
+      enabled: false,
+      leftTheList: true,
+      history: [
+        { dueAt: new Date(2026, 8, 2, 9, 0).getTime(), state: 'finished', sessionId: `s-${id}` }
+      ],
+      ...over
+    })
+
+  it('list leaves them out while every other task keeps the number it had, and the number of one that left still finds it, so a number read before it ran never means another task', async () => {
+    const c = cron([
+      job({ name: 'first' }),
+      ran('gone', 'one shot'),
+      job({ id: 'j3', name: 'second' })
+    ])
+    const { text } = await c.run('list')
+    expect(text.split('\n').map((l) => l.split(' · ')[0])).toEqual(['1. first', '3. second'])
+    expect((await c.run('show', '2')).text).toMatch(/^2\. one shot\nId: gone\n/)
+    expect((await c.run('edit', '3', '--name', 'renamed')).text).toMatch(
+      /^Changed task 3\. renamed/
+    )
+    expect(await c.run('rm', '2')).toEqual({
+      text: 'Removed one shot and its history.',
+      exit: 0
+    })
+  })
+
+  it('show, run, edit and rm still find one by its name or its id; a new time puts it back on the list, and rm says its history goes too', async () => {
+    const c = cron([job({ name: 'first' }), ran('gone', 'one shot'), ran('again', 'second shot')])
+    for (const ref of ['one shot', 'gone'])
+      expect((await c.run('show', ref)).text).toMatch(/\nId: gone\n[^]*session s-gone/)
+    const runNow = vi.spyOn(c.runner, 'runNow').mockResolvedValue({ ok: true })
+    await c.run('run', 'one shot')
+    await c.run('run', 'gone')
+    expect(runNow.mock.calls).toEqual([['gone'], ['gone']])
+
+    expect((await c.run('edit', 'again', '--once', '2026-09-03@09:00')).text).toMatch(
+      /^Changed task 3\. second shot/
+    )
+    expect((await c.run('list')).text).toMatch(/\n3\. second shot · /)
+
+    expect(await c.run('rm', 'one shot')).toEqual({
+      text: 'Removed one shot and its history.',
+      exit: 0
+    })
+    expect(c.runner.state().jobs.map((j) => j.id)).toEqual(['j1', 'again'])
+  })
+
+  it('a name also on the list means the listed task; shared only by several that left, it is refused with the id of each, newest first', async () => {
+    const twice = [ran('older', 'report'), ran('newer', 'report')]
+    const c = cron([...twice, job({ id: 'listed', name: 'report' })])
+    expect((await c.run('show', 'report')).text).toMatch(/\nId: listed\n/)
+
+    const refused = await cron(twice).run('rm', 'report')
+    expect(refused.exit).toBe(1)
+    expect(refused.text).toMatch(/newer, older/)
+    expect((await cron(twice).run('show', 'older')).text).toMatch(/\nId: older\n/)
   })
 })
 
@@ -470,5 +536,16 @@ describe('koloft cron: printing tasks', () => {
     expect(runs[2]).toMatch(
       new RegExp(`^ {4}2025-12-31T02:00${zone} · session s-1 · Done — closed itself$`)
     )
+  })
+
+  it('show prints the newest 20 past runs of a task that keeps more', () => {
+    const history: CronJob['history'] = Array.from({ length: 30 }, (_, i) => ({
+      dueAt: new Date(2026, 8, 2, 9, 59 - i).getTime(),
+      state: 'closed'
+    }))
+    const runs = formatShow(job({ history }), 1, [], NOW).split('Recent runs:\n')[1].split('\n')
+    expect(runs).toHaveLength(20)
+    expect(runs[0]).toContain('T09:59')
+    expect(runs[19]).toContain('T09:40')
   })
 })

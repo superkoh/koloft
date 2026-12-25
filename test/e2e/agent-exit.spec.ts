@@ -1,5 +1,7 @@
 import fs from 'fs'
 import path from 'path'
+import type { Page } from '@playwright/test'
+import type { Terminal } from '@xterm/xterm'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
   agySessionCalls,
@@ -28,8 +30,7 @@ import {
   terminalText,
   waitBooted,
   wsGroup,
-  wsRows,
-  picksFor
+  wsRows
 } from './helpers/p1'
 
 test.setTimeout(120_000)
@@ -64,6 +65,18 @@ const AGENT = {
     calls: (env: E2EEnv): number => agySessionCalls(env).length
   }
 } as const
+
+const PRINTF_FULLSCREEN_SCREEN_WITH_MOUSE_AND_FOCUS_REPORTS =
+  '\\033[?1049h\\033[?1000h\\033[?1002h\\033[?1003h\\033[?1004h\\033[?1006h'
+const WHEEL_TICKS_OF_SEVERAL_LINES = 300
+
+const screenModes = (page: Page, id: string): Promise<{ mouse: string; buffer: string }> =>
+  page.evaluate((tabId) => {
+    const term = (window as unknown as { __koloftTerms: Record<string, Terminal> }).__koloftTerms[
+      tabId
+    ]
+    return { mouse: term.modes.mouseTrackingMode, buffer: term.buffer.active.type }
+  }, id)
 
 const startupExitFile = (env: E2EEnv, backend: keyof typeof AGENT): string =>
   path.join(env.home, `fake-${backend}-exit`)
@@ -124,7 +137,7 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
       }
     })
 
-  test('a Claude that dies before it starts keeps a row whose Close ends it for good; a tab the user closes logs nothing', async ({
+  test('a Claude that dies before it starts keeps a row with no Close for good, whose menu puts ⌘W beside Close and whose tip says ⌘W only closes it, and that Close ends it; a tab the user closes logs nothing', async ({
     env
   }) => {
     const app = await launchApp(env)
@@ -144,8 +157,14 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
       await expect.poll(() => loggedExits(env)).toHaveLength(1)
       expect(loggedExits(env)[0]).toMatch(/ claude tab \S+ exited with code 1 /)
 
+      await page.mouse.move(0, 0)
+      await expect(kept).toHaveAttribute('title', /⌘W closes it$/)
       await openMenu(page, kept)
-      expect(await menuItemTexts(page)).toEqual(['Start again⇧⌘R', 'Close⌘W'])
+      expect(await menuItemTexts(page)).toEqual([
+        'Start again⇧⌘R',
+        'Hand to a new session',
+        'Close⌘W'
+      ])
       await page.locator('.menu .mi', { hasText: /^Close/ }).click()
       await expect(kept).toHaveCount(0, { timeout: 20_000 })
       await expect.poll(() => termIds(page)).toHaveLength(0)
@@ -200,6 +219,66 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
     }
   })
 
+  // CC§12
+  test('a fullscreen Claude that turned on mouse and focus reports and then died leaves a screen a mouse drag selects text on, and whose wheel types nothing into the dead program', async ({
+    env
+  }) => {
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      const row = wsRows(page, 'ws-a')
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 30_000 })
+      const [tabId] = await termIds(page)
+      await page.evaluate(
+        ([id, line]) => window.api.terminal.write(id, line),
+        [tabId, `/sh printf '${PRINTF_FULLSCREEN_SCREEN_WITH_MOUSE_AND_FOCUS_REPORTS}'\r`]
+      )
+      await expect.poll(() => terminalText(page, tabId)).toContain('sh exit=0')
+      expect(await screenModes(page, tabId)).toEqual({ mouse: 'any', buffer: 'alternate' })
+
+      fs.writeFileSync(path.join(env.home, 'fake-claude-crash-after-end'), '3')
+      await runIn(page, centerTerm(page), '/exit')
+      await expect(row.locator('.ws-tab-sub')).toHaveText('main · exited (code 3)', {
+        timeout: 20_000
+      })
+      await expect
+        .poll(() => terminalText(page, tabId))
+        .toContain('[Koloft] Claude session ended unexpectedly (exit code 3)')
+      expect(await screenModes(page, tabId)).toEqual({ mouse: 'none', buffer: 'alternate' })
+
+      await page.evaluate((id) => {
+        const w = window as unknown as {
+          __koloftTerms: Record<string, Terminal>
+          __sentByEndedScreen: string[]
+        }
+        w.__sentByEndedScreen = []
+        w.__koloftTerms[id].onData((d) => w.__sentByEndedScreen.push(d))
+      }, tabId)
+      const screen = (await centerTerm(page).boundingBox())!
+      await page.mouse.move(screen.x + screen.width / 2, screen.y + screen.height / 2)
+      await page.mouse.wheel(0, -WHEEL_TICKS_OF_SEVERAL_LINES)
+      await page.mouse.move(screen.x + 10, screen.y + 10)
+      await page.mouse.down()
+      await page.mouse.move(screen.x + screen.width / 2, screen.y + screen.height / 2, {
+        steps: 10
+      })
+      await page.mouse.up()
+      expect(
+        await page.evaluate((id) => {
+          const w = window as unknown as {
+            __koloftTerms: Record<string, Terminal>
+            __sentByEndedScreen: string[]
+          }
+          return { selected: w.__koloftTerms[id].hasSelection(), sent: w.__sentByEndedScreen }
+        }, tabId)
+      ).toEqual({ selected: true, sent: [] })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   for (const backend of ['claude', 'codex', 'agy'] as const)
     test(`when ${AGENT[backend].label} that koloft session new started dies before it starts, its row stays; ⇧⌘R starts it again in the same tab, still listed under the session that started it`, async ({
       env
@@ -218,7 +297,7 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
         await runIn(
           page,
           centerTerm(page),
-          `/koloft session new ${picksFor(backend)} --backend ${backend} --name kid -- hello`
+          `/koloft session new --backend ${backend} --name kid -- hello`
         )
         const kid = wsRows(page, 'ws-a').filter({ hasText: 'kid' })
         await expect(kid.locator('.ws-tab-sub')).toContainText('exited (code 1)', {

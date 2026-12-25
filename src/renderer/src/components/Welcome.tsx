@@ -182,6 +182,9 @@ export function Welcome({
   const skipPermissions = useStore((s) => s.settings.skipPermissions)
   const methods = useStore((s) => s.settings.sessionMethods)
   const phoneReach = useStore((s) => fillsOfNotTurnedOff(OWNER_REACH, s.settings)[0])
+  const phoneConnected = useStore((s) => !!phoneReach?.connected(s.settings))
+  const butler = useStore((s) => s.settings.butler.name)
+  const butlerChannel = butler.toLowerCase().replace(/\s+/g, '-')
 
   const [step, setStep] = useState<Step>(1)
   const [found, setFound] = useState<DiscoveredFolder[] | null>(null)
@@ -547,7 +550,7 @@ export function Welcome({
             </Chip>
             <Title plain="One sign-in." script="Koloft does the rest." />
             <p className="wl-sub">
-              Koloft adds its own account and names it. Your Mac’s logins stay untouched.
+              {`${accounts && !signedIn(pick) && !again ? 'Koloft adds its own account and names it. ' : ''}Your Mac’s logins stay untouched.`}
             </p>
             <div className="wl-seg" role="tablist">
               {SESSION_BACKENDS.filter((b) => methods.enabled[b]).map((b) => (
@@ -602,9 +605,10 @@ export function Welcome({
               )}
               {signError && <div className="wl-sign-text bad">{signError}</div>}
               <div className="wl-sign-note">
-                {again
-                  ? `This signs “${again}” in again.`
-                  : `The account is named “${accountName}”.`}{' '}
+                {!signedIn(pick) &&
+                  (again
+                    ? `This signs “${again}” in again. `
+                    : `The account is named “${accountName}”. `)}
                 Add more in Settings ▸ Accounts: each new session then takes the one with the most
                 left.
               </div>
@@ -658,22 +662,33 @@ export function Welcome({
               {phoneReach && (
                 <>
                   <div className="wl-phone">
-                    <div className="wl-phone-head"># alfred</div>
+                    <div className="wl-phone-head">{`# ${butlerChannel}`}</div>
                     <div className="wl-phone-msg">
                       <span className="wl-phone-av">
                         <IconAssist size={13} />
                       </span>
                       <div>
-                        <b>Alfred</b>
-                        <p>
-                          Hi, I’m Alfred. Connect {phoneReach} any time, and I’ll ask you here when
-                          a session needs you.
-                        </p>
+                        <b>{butler}</b>
+                        {phoneConnected ? (
+                          <p>{`Hi, I’m ${butler}. Tell me what you need here, and I’ll get a session on it.`}</p>
+                        ) : (
+                          <p>
+                            {`Hi, I’m ${butler}. Connect `}
+                            {phoneReach.name}
+                            {
+                              ' any time, then tell me what you need here and I’ll get a session on it.'
+                            }
+                          </p>
+                        )}
                       </div>
                     </div>
                   </div>
                   <div className="wl-cue c-al">
-                    <b>Alfred</b> on your phone, once you connect {phoneReach}
+                    <b>{butler}</b>
+                    {phoneConnected
+                      ? ' on your phone, through '
+                      : ' on your phone, once you connect '}
+                    {phoneReach.name}
                   </div>
                 </>
               )}

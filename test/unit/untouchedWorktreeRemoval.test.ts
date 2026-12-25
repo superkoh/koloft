@@ -1,8 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { execFile, execFileSync } from 'child_process'
-import { promisify } from 'util'
+import { execFileSync } from 'child_process'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BackgroundFile } from '../../src/main/backgroundFile'
 import { SessionStore, sessionKeyOn } from '../../src/agents/kit/main/sessionStore'
@@ -11,7 +10,6 @@ import {
   SessionWorktrees,
   type WorktreesOfEveryAgent
 } from '../../src/agents/kit/main/sessionWorktrees'
-import type { TreeIo } from '../../src/main/sessionWorktrees'
 import { worktreeRecordsOfEveryAgent } from '../../src/core/agent/worktreeRecords'
 import { TreeRemovals } from '../../src/main/treeRemovals'
 import { localGitOut } from '../../src/main/host/localHost'
@@ -22,10 +20,10 @@ import type { BackendId } from '../../src/shared/types'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
 import type { SessionInfo } from '../../src/shared/types'
+import { MACHINE, machineIo } from './helpers/anotherMachine'
 
 const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
 
-const MACHINE = 'lab'
 const ANOTHER_MACHINE = 'box'
 
 function claudeCodeWithTabs(tabs: Partial<SessionInfo>[]): ClaudeBackend {
@@ -33,21 +31,6 @@ function claudeCodeWithTabs(tabs: Partial<SessionInfo>[]): ClaudeBackend {
     tracker: { list: () => tabs },
     store: () => undefined
   } as unknown as ClaudeBackendDeps)
-}
-
-function shOnMachine(script: string, args: string[]): Promise<string | null> {
-  return new Promise((resolve) =>
-    execFile('sh', ['-c', script, 'sh', ...args], (error, stdout) => resolve(error ? null : stdout))
-  )
-}
-
-const machineIo: TreeIo = {
-  git: async (dir, args) =>
-    (await promisify(execFile)('git', ['-C', barePath(dir), ...args])).stdout.trimEnd(),
-  exists: async (p) => fs.existsSync(barePath(p)),
-  real: (p) => p,
-  keyed: (listed) => formatRemoteKey(MACHINE, listed),
-  machine: { runScript: shOnMachine }
 }
 
 const gitOnTheirHost: GitOut = (dir, args, timeoutMs, onFailure) =>

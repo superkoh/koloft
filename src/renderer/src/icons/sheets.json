@@ -181,12 +181,12 @@
     null,
     null
   ],
-  "sheet-7.png": [
+  "sheet-9.png": [
     null,
     null,
-    "ownerAsleep",
     null,
     null,
+    "plugins",
     null,
     null,
     null,
@@ -207,12 +207,12 @@
     null,
     null
   ],
-  "sheet-9.png": [
+  "sheet-11.png": [
+    "askWhatIsNext",
     null,
     null,
     null,
     null,
-    "plugins",
     null,
     null,
     null,

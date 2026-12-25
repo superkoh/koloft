@@ -22,10 +22,12 @@ function refused(r: GitRunResult, what: string): { ok: false; reason: string } {
   }
 }
 
+const OUTSIDE_SESSION_WORKTREES = ['--', ':/', `:(top,exclude)${SESSION_WORKTREES_FOLDER}`]
+
 export async function commitAll(run: GitRun, message: string): Promise<GitStepResult> {
   const text = message.trim()
   if (!text) return { ok: false, reason: 'Write a commit message first.' }
-  const added = await run(['add', '-A'])
+  const added = await run(['add', '-A', ...OUTSIDE_SESSION_WORKTREES])
   if (added.code !== 0) return refused(added, 'commit')
   const made = await run(['commit', '-q', '-m', text])
   return made.code === 0 ? { ok: true } : refused(made, 'commit')
@@ -67,7 +69,13 @@ export async function readHead(run: GitRun): Promise<GitHead | null> {
 export async function readReadiness(run: GitRun): Promise<GitReadiness | null> {
   const [head, status, origin] = await Promise.all([
     readHead(run),
-    run(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal']),
+    run([
+      '--no-optional-locks',
+      'status',
+      '--porcelain',
+      '--untracked-files=normal',
+      ...OUTSIDE_SESSION_WORKTREES
+    ]),
     run(['config', '--get', `remote.${PUSH_REMOTE}.url`])
   ])
   if (!head || status.code !== 0) return null

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { execFileSync } from 'child_process'
 import {
   addPrWorktree,
@@ -23,7 +23,7 @@ function git(dir: string, ...args: string[]): string {
 }
 
 beforeEach(() => {
-  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-steps-')))
+  const tmp = fs.realpathSync(tempFolderGoneAfterTheTest('koloft-steps-'))
   origin = path.join(tmp, 'origin.git')
   repo = path.join(tmp, 'repo')
   git(tmp, 'init', '-q', '--bare', origin)
@@ -49,6 +49,13 @@ describe('Commit…', () => {
       'a.txt',
       'new.txt'
     ])
+  })
+
+  it("leaves Koloft's session worktrees out of the commit when the project does not ignore them", async () => {
+    git(repo, 'worktree', 'add', '-q', path.join(repo, '.claude/worktrees/fix'), '-b', 'wt-fix')
+    fs.writeFileSync(path.join(repo, 'main-change.txt'), 'main\n')
+    expect(await commitAll(run, 'Main change')).toEqual({ ok: true })
+    expect(git(repo, 'show', '--name-only', '--format=', 'HEAD')).toBe('main-change.txt')
   })
 
   it('refuses an empty message without touching git', async () => {
@@ -136,13 +143,18 @@ describe('what the Workbench git menu asks git when it opens', () => {
     expect(await readReadiness(run)).toMatchObject({ commitable: true })
   })
 
+  it('reads a checkout whose only new folder is a Koloft session worktree as nothing to commit, as Commit… leaves it out', async () => {
+    git(repo, 'worktree', 'add', '-q', path.join(repo, '.claude/worktrees/fix'), '-b', 'wt-fix')
+    expect(await readReadiness(run)).toMatchObject({ commitable: false })
+  })
+
   it('reads a repo whose only remote is not named origin as nowhere to push', async () => {
     git(repo, 'remote', 'rename', 'origin', 'upstream')
     expect(await readReadiness(run)).toMatchObject({ hasPushRemote: false })
   })
 
   it('answers nothing outside a git repository', async () => {
-    const plain = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-plain-')))
+    const plain = fs.realpathSync(tempFolderGoneAfterTheTest('koloft-plain-'))
     expect(await readReadiness((args) => localGitRun(plain, args))).toBeNull()
   })
 })

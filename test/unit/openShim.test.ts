@@ -12,8 +12,9 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
-import { setupShim } from '../../src/main/shim'
-import { everyAgentsShimScripts } from './helpers/agentShims'
+import { everyAgentsShimScripts, setupShimAsKoloftDoes as setupShim } from './helpers/agentShims'
+import { envOutsideATab } from './helpers/envOutsideATab'
+import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 
 let shimDir: string
 let openDir: string
@@ -92,12 +93,12 @@ function runOpenShim(
     cwd,
     timeout: EXEC_LOOP_FAILS_LOUD_TIMEOUT_MS,
     env: {
-      ...process.env,
+      ...envOutsideATab(),
       PATH: (pathDirs ?? [shimDir, recordingRealOpenDir, '/usr/bin', '/bin']).join(':'),
       PWD: cwd,
       KOLOFT_TAB_ID: 'tab-open',
       KOLOFT_OPEN_DIR: openDir,
-      KOLOFT_PID: String(process.pid),
+      KOLOFT_PID_FILE: fileNamingTheRunningKoloft(base, process.pid),
       KOLOFT_ARGS_OUT: argsOut,
       ...envPatch
     },
@@ -237,16 +238,16 @@ describe('open shim: passthrough', () => {
     expect(realArgs).toEqual(['doc.md'])
   })
 
-  it('with the owning Koloft process dead (stale env in a tmux/nohup survivor) everything passes through', () => {
-    const { regs, realArgs } = runOpenShim(['doc.md'], fixtures, { KOLOFT_PID: deadPid })
-    expect(regs).toEqual([])
-    expect(realArgs).toEqual(['doc.md'])
-  })
-
-  it('without KOLOFT_PID everything passes through', () => {
-    const { regs, realArgs } = runOpenShim(['doc.md'], fixtures, { KOLOFT_PID: '' })
-    expect(regs).toEqual([])
-    expect(realArgs).toEqual(['doc.md'])
+  it('while no Koloft is there everything passes through: it crashed, it quit and its terminal went on, or the tab never had one', () => {
+    for (const KOLOFT_PID_FILE of [
+      fileNamingTheRunningKoloft(base, deadPid),
+      path.join(base, 'gone-as-koloft-quit'),
+      ''
+    ]) {
+      const { regs, realArgs } = runOpenShim(['doc.md'], fixtures, { KOLOFT_PID_FILE })
+      expect(regs, KOLOFT_PID_FILE).toEqual([])
+      expect(realArgs, KOLOFT_PID_FILE).toEqual(['doc.md'])
+    }
   })
 
   it("skips a peer Koloft instance's open shim on PATH instead of exec-looping through it", () => {

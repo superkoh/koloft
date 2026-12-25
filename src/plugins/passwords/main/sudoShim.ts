@@ -1,8 +1,8 @@
 import fs from 'fs'
 import path from 'path'
+import { SECRET_VERB } from '@core/command'
 import { passwordsOn } from '../api'
 
-export const SECRET_VERB = 'secret'
 export const ASKPASS_NAME = 'koloft-askpass'
 
 const A_TERMINAL_OPENS = '(exec </dev/tty) 2>/dev/null'
@@ -70,3 +70,11 @@ export function writeSudoShims(dir: string, files: Record<string, string>): void
     fs.chmodSync(file, 0o755)
   }
 }
+
+export const writeSudoShimsWhereAnyTerminalIsTheOwners = (dir: string): void =>
+  writeSudoShims(dir, SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS)
+
+export const writeAgentToolsSudoShims = (dir: string): void => writeSudoShims(dir, SUDO_SHIM_FILES)
+
+export const sudoShimFilesForTheMachine = (): Record<string, string> =>
+  passwordsOn() ? SUDO_SHIM_FILES : {}

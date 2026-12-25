@@ -1,5 +1,5 @@
 # When a Discord message counts as an answer, for one ask to run a command
-## Claude Code, its ask held by its hook (a tab on this Mac that Discord or the owner-asleep butler answers)
+## Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)
 cards posted: 1
 --- replied "yes" in the session's Discord room ---
 Discord said: reacted ✅

@@ -1,6 +1,12 @@
 import { shq } from '@shared/shellQuote'
-import { parseWorktreeEntries, type WorktreeEntry } from '../workspaceOps'
-import { REMOTE_HOOK_DIR, REMOTE_TABS_DIR, remotePtsFile, remoteShellPidFile } from './paths'
+import { FOLDER_GONE_LINE, parseWorktreeEntries, type WorktreeEntry } from '../workspaceOps'
+import {
+  REMOTE_HOOK_DIR,
+  REMOTE_LAST_LOOK_FILE,
+  REMOTE_TABS_DIR,
+  remotePtsFile,
+  remoteShellPidFile
+} from './paths'
 import { TAB_PASS_ENV } from '../tabPass'
 import { ECHO_THE_MARK } from './ssh'
 import {
@@ -87,6 +93,8 @@ export function remoteAnswerCommand(script: string, args: string[] = []): string
   return remoteShCommand(script, args, ECHO_THE_MARK)
 }
 
+const TRIES_AGAIN_AFTER_MINUTES = 24 * 60
+
 export const INSTALL_PKG = `say() { printf '[Koloft] %s\\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 ${FETCH_FN}
@@ -109,32 +117,48 @@ apt_update() {
   apt_updated=1
   eval "$1 apt-get update"
 }
+installs_with_no_question() { [ "$pm" = brew ] || [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; }
 install_pkg() {
-  if [ -z "$pm" ]; then say "no package manager found; please install $1 yourself"; return 1; fi
+  names="$(printf %s "$1" | sed 's/ / and /g')"
+  case "$1" in *" "*) are=are ;; *) are=is ;; esac
+  if [ -z "$pm" ]; then say "no package manager found; please install $names yourself"; return 1; fi
   case "$pm" in
     brew) cmd="brew install $1" ;;
     apt-get) cmd="apt-get install -y $1" ;;
     dnf|yum) cmd="$pm install -y $1" ;;
     apk) cmd="apk add $1" ;;
   esac
-  if [ "$pm" = brew ] || [ "$(id -u)" = 0 ]; then
-    say "installing $1 ($pm)"
-    apt_update ""
-    DEBIAN_FRONTEND=noninteractive $cmd
+  if installs_with_no_question; then
+    as_root="sudo -n"
+    if [ "$pm" = brew ] || [ "$(id -u)" = 0 ]; then as_root=; fi
+    say "installing $names (\${as_root:+sudo }$pm)"
+    apt_update "$as_root"
+    $as_root env DEBIAN_FRONTEND=noninteractive $cmd
     return $?
   fi
-  if sudo -n true >/dev/null 2>&1; then
-    say "installing $1 (sudo $pm)"
-    apt_update "sudo -n"
-    sudo -n env DEBIAN_FRONTEND=noninteractive $cmd
-    return $?
+  if ! have sudo; then
+    say "$names $are missing, and this machine has no sudo to install with. Run this on the machine as root, then start the session again:"
+    [ "$pm" = apt-get ] && cmd="apt-get update && $cmd"
+    printf '  %s\\n' "$cmd"
+    return 1
   fi
-  say "installing $1 needs this machine's sudo password — type it below (sudo allows three tries)"
+  say "installing $names needs this machine's sudo password — type it below (sudo allows three tries)"
   sudo_p="sudo -p '[Koloft] sudo password for %u: '"
   apt_update "$sudo_p"
   if eval "$sudo_p env DEBIAN_FRONTEND=noninteractive $cmd"; then return 0; fi
-  say "$1 is missing and installing it needs your password. Run this on the machine, then start the session again:"
+  say "$names $are missing, and installing needs your password. Run this on the machine, then start the session again:"
   printf '  sudo %s\\n' "$cmd"
+  return 1
+}
+failed_lately() { [ -n "$(find "$1" -mmin -${TRIES_AGAIN_AFTER_MINUTES} 2>/dev/null)" ]; }
+have_a_fetcher() {
+  have curl || have wget && return 0
+  curl_failed="$HOME/.koloft/curl.failed"
+  if ! failed_lately "$curl_failed" && installs_with_no_question; then
+    install_pkg curl && return 0
+    : > "$curl_failed"
+  fi
+  say "no curl or wget on this machine to download $1 with: $2"
   return 1
 }`
 
@@ -170,7 +194,7 @@ install_node() {
 }
 node_runs() { "$HOME/.koloft/node/bin/node" -v >/dev/null 2>&1; }
 no_build_runs="$HOME/.koloft/node-$NODE_VERSION.no-build-runs"
-if ! node_ok && [ ! -f "$no_build_runs" ]; then
+if ! node_ok && [ ! -f "$no_build_runs" ] && have_a_fetcher node "${without}"; then
   say "installing node $NODE_VERSION for ${forWhat} (about 30 MB, once)"
   if ! node_platform || ! install_node "https://nodejs.org/dist/v$NODE_VERSION" "node-v$NODE_VERSION-$os-$arch"; then
     rm -rf "$HOME/.koloft/node.tmp.$$"; say "node could not be installed: ${without}"
@@ -187,7 +211,7 @@ if ! node_ok && [ ! -f "$no_build_runs" ]; then
   fi
 fi`
 
-const GH_TRIES_AGAIN_AFTER_MINUTES = 24 * 60
+const NO_GH = 'sessions on this machine have no gh'
 
 // PLATFORM§44
 export const INSTALL_GH = `GH_VERSION=${VENDOR_RELEASE.gh.version}
@@ -207,12 +231,11 @@ install_gh() {
   rm -rf "$tmp"
 }
 gh_failed="$HOME/.koloft/gh-$GH_VERSION.failed"
-if ! have gh && [ -z "$(find "$gh_failed" -mmin -${GH_TRIES_AGAIN_AFTER_MINUTES} 2>/dev/null)" ]; then
-  have curl || have wget || { { [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; } && install_pkg curl; } || :
+if ! have gh && ! failed_lately "$gh_failed" && have_a_fetcher gh "${NO_GH}"; then
   say "installing gh $GH_VERSION, the GitHub CLI (about 40 MB, once)"
   gh_platform && install_gh || {
     rm -rf "$HOME/.koloft/gh.tmp.$$"; : > "$gh_failed"
-    say "gh could not be installed: sessions on this machine have no gh (Koloft tries again in a day)"
+    say "gh could not be installed: ${NO_GH} (Koloft tries again in a day)"
   }
 fi`
 
@@ -229,11 +252,13 @@ export function ensureSh(ensures: EnsureOnTheMachine[]): string {
 ${REMOTE_ENV_LINES}
 ${INSTALL_PKG}
 
-have bash || install_pkg bash || exit 4
-
 program="$1"
+needed=
+for tool in bash tmux rsync; do have "$tool" || needed="\${needed:+$needed }$tool"; done
+have "\${program:-${takenWithNoWord[0]?.command ?? ''}}" || have curl || have wget || needed="\${needed:+$needed }curl"
+[ -z "$needed" ] || install_pkg "$needed" || exit 4
+
 ${ensures.map((ensure) => `${ensure.functions}\n`).join('')}official_install() {
-  have curl || have wget || install_pkg curl || { say "need curl or wget to install $1"; exit 4; }
   say "installing $1 (official installer)"
   if have curl; then curl -fsSL "$2" | bash
   else wget -qO- "$2" | bash; fi
@@ -249,9 +274,6 @@ ${installNode(
 )}
 
 ${INSTALL_GH}
-
-have tmux || install_pkg tmux || exit 4
-have rsync || install_pkg rsync || exit 4
 exit 0
 `
 }
@@ -305,8 +327,15 @@ export function heartbeatCmd(
   extraDirs: string[] = [],
   shellTabs: string[] = []
 ): string {
+  const each = (half: (piece: HeartbeatPiece) => string): string =>
+    pieces
+      .map(half)
+      .filter(Boolean)
+      .map((shell) => `${shell}; `)
+      .join('')
   return remoteAnswerCommand(
-    pieces.map((piece) => `${piece.shell}; `).join('') +
+    `date +%s 2>/dev/null > "${REMOTE_LAST_LOOK_FILE}"; ` +
+      each((piece) => piece.shell) +
       `${FINGERPRINT}; n=$1; shift; ` +
       `while [ "$n" -gt 0 ]; do echo "${STAMP_LINE}$(fp "$1" 2>/dev/null)"; shift; n=$((n - 1)); done; ` +
       `${EVERY_FILE_STAMPED}; ` +
@@ -320,11 +349,15 @@ export function heartbeatCmd(
       `mkdir -p "${REMOTE_HOOK_DIR}" 2>/dev/null; echo "${HOOKS_LINE}$(${HOOK_DIR_SUM})"; ` +
       `m=$1; shift; while [ "$m" -gt 0 ]; do echo "${EXTRA_LINE}$([ -d "$HOME/$1" ] && stamped "$HOME/$1" | cksum)"; shift; m=$((m - 1)); done; ` +
       `${EACH_SHELLS_FOREGROUND_AND_FOLDER}; ` +
-      pieces.map((piece) => `${piece.shellAfterTheShellTabs}; `).join('') +
+      each((piece) => piece.shellAfterTheShellTabs) +
       'tmux -L koloft ls -F "#S" 2>/dev/null; ' +
       'for p in "$@"; do echo "== $p"; echo "real $(cd "$p" 2>/dev/null && pwd -P)"; ' +
       '[ -e "$p/.git" ] && echo git; ' +
-      'git -C "$p" worktree list --porcelain 2>/dev/null; done; exit 0',
+      'git -C "$p" worktree list --porcelain 2>/dev/null | while IFS= read -r l; do ' +
+      'printf "%s\\n" "$l"; case $l in "worktree "*) [ -d "${l#worktree }" ] || echo "' +
+      FOLDER_GONE_LINE +
+      '";; esac; ' +
+      'done; done; exit 0',
     [
       String(watched.length),
       ...watched,
@@ -344,13 +377,53 @@ const HOOK_DIR_LOOKED_AT_EVERY_S = 0.2
 const SAYS_STILL_HERE_EVERY_N_LOOKS = 25
 const ENDS_AFTER_N_LOOKS_SO_A_LOST_LINK_LEAVES_NO_LOOP_FOR_LONG = 3000
 
-// PLATFORM§37
+const REQUEST_LINE = 'request'
+const REQUEST_TAKEN_BACK_LINE = 'request-taken-back'
+const NO_SUCH_FILE = '-'
+const SAY_THE_REQUESTS = `said_as() { v="$(base64 2>/dev/null < "$1" | tr -d '\\n')"; printf ' %s' "\${v:-${NO_SUCH_FILE}}"; }
+still=
+for r in "${REMOTE_HOOK_DIR}"/req-*.json; do
+  [ -s "$r" ] || continue
+  f=\${r##*/}
+  still="$still $f "
+  case "$said" in *" $f "*) continue ;; esac
+  tab="$(LC_ALL=C sed -n 's/^{"tabId":"\\([A-Za-z0-9-]*\\)".*/\\1/p' "$r" 2>/dev/null)"
+  started="$(cat "${REMOTE_TABS_DIR}/$tab.started-by" 2>/dev/null)"
+  h="\${started:-\${tab:-none}}"
+  echo "${REQUEST_LINE} $f $h$(said_as "$r")$(said_as "${REMOTE_HOOK_DIR}/$h.json")$(said_as "${REMOTE_HOOK_DIR}/$h.said")"
+done
+for f in $said; do
+  case "$still" in *" $f "*) ;; *) echo "${REQUEST_TAKEN_BACK_LINE} $f" ;; esac
+done
+said="$still"`
+
+export interface RequestOnTheBell {
+  name: string
+  takenBack: boolean
+  hooksWriteAs: string
+  request: string
+  sessionNote?: string
+  ownerWords?: string
+}
+
+export function requestOnTheBell(line: string): RequestOnTheBell | undefined {
+  const [kind, name = '', hooksWriteAs = '', ...files] = line.split(' ')
+  const takenBack = kind === REQUEST_TAKEN_BACK_LINE
+  if (!takenBack && (kind !== REQUEST_LINE || !/^[A-Za-z0-9-]+$/.test(hooksWriteAs)))
+    return undefined
+  const [request, sessionNote, ownerWords] = files.map((said) =>
+    said === NO_SUCH_FILE ? undefined : Buffer.from(said, 'base64').toString('utf8')
+  )
+  return { name, takenBack, hooksWriteAs, request: request ?? '', sessionNote, ownerWords }
+}
+
+// PLATFORM§33 PLATFORM§37
 export function hookBellCmd(): string {
   return remoteShCommand(
-    `${EVERY_FILE_STAMPED}; mkdir -p "${REMOTE_HOOK_DIR}" 2>/dev/null; was=; n=0; i=0; ` +
+    `${EVERY_FILE_STAMPED}; mkdir -p "${REMOTE_HOOK_DIR}" 2>/dev/null; was=; said=; n=0; i=0; ` +
       `while [ "$i" -lt ${ENDS_AFTER_N_LOOKS_SO_A_LOST_LINK_LEAVES_NO_LOOP_FOR_LONG} ]; do i=$((i + 1)); ` +
       `now="$(${HOOK_DIR_SUM})"; ` +
-      `if [ "$now" != "$was" ]; then was="$now"; n=0; echo "${HOOKS_CHANGED}"; ` +
+      `if [ "$now" != "$was" ]; then was="$now"; n=0; ${SAY_THE_REQUESTS}; echo "${HOOKS_CHANGED}"; ` +
       `else n=$((n + 1)); [ "$n" -ge ${SAYS_STILL_HERE_EVERY_N_LOOKS} ] && n=0 && echo "${STILL_HERE}"; fi; ` +
       `sleep ${HOOK_DIR_LOOKED_AT_EVERY_S} || exit 1; done`
   )
@@ -465,6 +538,30 @@ ${REMOTE_ENV_LINES}
 ${utilShellPath('${BASH_SOURCE%/*}')}
 `
 
+export const UTIL_SH_LOGIN_FILE = 'util-login.sh'
+
+// PLATFORM§37
+export const UTIL_SH_LOGIN = `koloft_m=\${ENV%/*}
+ENV=$KOLOFT_LOGIN_ENV
+unset KOLOFT_LOGIN_ENV
+[ -n "$ENV" ] || unset ENV
+[ -r /etc/profile ] && command . /etc/profile
+[ -r "$HOME/.profile" ] && command . "$HOME/.profile"
+if [ -n "\${ENV+set}" ]; then eval "koloft_rc=\\"$ENV\\""
+else
+  case "\${KSH_VERSION-}" in
+  *MIRBSD*) koloft_rc=$HOME/.mkshrc ;;
+  *"PD KSH"*|'') koloft_rc= ;;
+  *) koloft_rc=$HOME/.kshrc ;;
+  esac
+fi
+[ -r "$koloft_rc" ] && command . "$koloft_rc"
+unset koloft_rc
+${REMOTE_ENV_LINES}
+${utilShellPath('$koloft_m')}
+unset koloft_m
+`
+
 // PLATFORM§37
 export const UTIL_SH = `#!/bin/sh
 M=$(cd "$(dirname "$0")" && pwd)
@@ -477,6 +574,11 @@ export KOLOFT_UTIL KOLOFT_TAB_ID PATH
 cd "$1" 2>/dev/null || cd
 ${onATerminalEvenWhenSshGaveNone('$3', '$4', '$2', `sh '$M/util.sh' . $2`)}
 mkdir -p "${REMOTE_TABS_DIR}" 2>/dev/null && echo $$ > "${remoteShellPidFile('$2')}"
-case "\${SHELL:-/bin/sh}" in */bash) exec "$SHELL" --init-file "$M/${UTIL_BASH_LOGIN_FILE}" -i ;; esac
+case "\${SHELL:-/bin/sh}" in
+*/bash) exec "$SHELL" --init-file "$M/${UTIL_BASH_LOGIN_FILE}" -i ;;
+*/sh|*/dash|*/ash|*/ksh|*/ksh93|*/mksh)
+  KOLOFT_LOGIN_ENV=\${ENV-}; ENV="$M/${UTIL_SH_LOGIN_FILE}"; export KOLOFT_LOGIN_ENV ENV
+  exec "\${SHELL:-/bin/sh}" -i ;;
+esac
 exec "\${SHELL:-/bin/sh}" -l
 `

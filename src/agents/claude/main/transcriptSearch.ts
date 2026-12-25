@@ -21,9 +21,14 @@ function spokenText(line: string): string | null {
     return null
   }
   if (!record || typeof record !== 'object') return null
-  const r = record as { type?: unknown; isMeta?: unknown; message?: { content?: unknown } }
+  const r = record as {
+    type?: unknown
+    isMeta?: unknown
+    thinkingDisplay?: unknown
+    message?: { content?: unknown }
+  }
   if ((r.type !== 'user' && r.type !== 'assistant') || r.isMeta === true) return null
-  return messageText(r.message?.content)
+  return messageText(r.message?.content, r.thinkingDisplay)
 }
 
 export async function searchTranscript(file: string, term: string): Promise<SearchSnippet | null> {

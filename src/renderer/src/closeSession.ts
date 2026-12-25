@@ -2,12 +2,15 @@ import { BACKEND_LABEL } from '@shared/sessionBackend'
 import { SHIM_FOUND_NO_ACCOUNT_EXIT } from '@shared/accountUsage'
 import { agentUi } from '@agents/uis'
 import { isSessionKind, type SessionBackend } from './agentUi'
-import type { SessionInfo, TabKind, TerminalExit } from '@shared/types'
+import { plural } from './sessionRows'
+import type { QuitQuestion, SessionInfo, TabKind, TerminalExit, WorkInHand } from '@shared/types'
 
 export type BusyStatus = 'working' | 'approval'
 
 export type CloseIntent =
-  { kind: 'none' } | { kind: 'close' } | { kind: 'confirm'; status: BusyStatus; title: string }
+  | { kind: 'none' }
+  | { kind: 'close' }
+  | { kind: 'confirm'; status: BusyStatus; title: string; also?: string[] }
 
 export const CLOSE_CONFIRM_TITLE = 'Close running session?'
 
@@ -18,35 +21,58 @@ export function closeTabIntent(
   if (!tab) return { kind: 'none' }
   if (tab.ended) return { kind: 'close' }
   const bound = sessions.find((s) => s.tabId === tab.id && s.alive && !!s.sessionId)
-  if (bound && (bound.status === 'working' || bound.status === 'approval')) {
-    return { kind: 'confirm', status: bound.status, title: bound.title || tab.title }
+  const unseen = bound?.unseen ?? []
+  const [first, ...others] =
+    bound && (bound.status === 'working' || bound.status === 'approval')
+      ? [{ status: bound.status, title: bound.title || tab.title }, ...unseen]
+      : unseen
+  if (!first) return { kind: 'close' }
+  return {
+    kind: 'confirm',
+    status: first.status,
+    title: first.title,
+    ...(others.length && { also: others.map((o) => o.title) })
   }
-  return { kind: 'close' }
 }
 
-function busyLead(title: string, status: BusyStatus): string {
-  return status === 'approval'
-    ? `"${title}" has a pending permission prompt. Closing will discard it.`
-    : `"${title}" is still working on a task. Closing will interrupt the current turn.`
+type BusyTab = Omit<Extract<CloseIntent, { kind: 'confirm' }>, 'kind'>
+
+function busyLead(title: string, status: BusyStatus, also: string[] = []): string {
+  const lead =
+    status === 'approval'
+      ? `"${title}" has a pending permission prompt. Closing will discard it.`
+      : `"${title}" is still working on a task. Closing will interrupt the current turn.`
+  return also.length ? `${lead} It also stops ${also.map((t) => `"${t}"`).join(', ')}.` : lead
 }
 
-export function closeConfirmBody(title: string, status: BusyStatus, dirty: string[] = []): string {
+export function closeConfirmBody(
+  title: string,
+  status: BusyStatus,
+  dirty: string[] = [],
+  also?: string[]
+): string {
   const files = dirty.length
     ? ` It also has unsaved changes in ${unsavedFilesPhrase(dirty)}, which closing will lose.`
     : ''
-  return `${busyLead(title, status)}${files} The session stays in the list and can be resumed anytime.`
+  return `${busyLead(title, status, also)}${files} The session stays in the list and can be resumed anytime.`
 }
 
 export interface FullCloseTarget {
   tabId: string
   sessionId: string
   title: string
-  status?: BusyStatus
+  busy?: BusyTab
 }
 
 export function fullCloseTarget(
   tab:
-    | (Parameters<typeof closeTabIntent>[0] & {
+    | (Omit<NonNullable<Parameters<typeof closeTabIntent>[0]>, 'ended'> & {
+        ended?: {
+          note?: string
+          unexpected?: boolean
+          overseer?: boolean
+          row?: { title?: string }
+        }
         jobId?: string
         sessionId?: string
         resuming?: boolean
@@ -55,30 +81,72 @@ export function fullCloseTarget(
     | undefined,
   sessions: SessionInfo[]
 ): FullCloseTarget | null {
-  if (!tab || !isSessionKind(tab.kind) || tab.ended || tab.jobId !== undefined) return null
+  const allowedEnded = !tab?.ended || tab.ended.unexpected === true
+  if (!tab || !isSessionKind(tab.kind) || !allowedEnded || tab.jobId !== undefined) return null
   const bound = sessions.find((s) => s.tabId === tab.id)
-  if (bound?.overseer) return null
-  const sessionId = bound?.sessionId || ((tab.resuming || tab.asleep) && tab.sessionId)
+  if (bound?.overseer || tab.ended?.overseer) return null
+  const sessionId = bound?.sessionId || ((tab.resuming || tab.asleep || tab.ended) && tab.sessionId)
   if (!sessionId) return null
   const intent = closeTabIntent(tab, sessions)
   return {
     tabId: tab.id,
     sessionId,
-    title: bound?.title || tab.title,
-    ...(intent.kind === 'confirm' && { status: intent.status })
+    title: bound?.title || tab.ended?.row?.title || tab.title,
+    ...(intent.kind === 'confirm' && {
+      busy: { status: intent.status, title: intent.title, also: intent.also }
+    })
   }
 }
 
 export const FULL_CLOSE_TITLE = 'Close session for good?'
 export const FULL_CLOSE_CHECKING = 'Checking what closing would lose…'
 
-export function fullCloseBody(title: string, status?: BusyStatus): string {
-  const busy = status ? `${busyLead(title, status)} ` : ''
-  return `${busy}Closing "${title}" for good ends it, takes its row out of the list and deletes its git worktree and branch if it has one. It cannot be resumed from the list afterwards.`
+export function fullCloseBody({ title, busy }: Pick<FullCloseTarget, 'title' | 'busy'>): string {
+  const lead = busy ? `${busyLead(busy.title, busy.status, busy.also)} ` : ''
+  return `${lead}Closing "${title}" for good ends it, takes its row out of the list and deletes its git worktree and branch if it has one. It cannot be resumed from the list afterwards.`
 }
 
 export function fullCloseRefusedBody(title: string): string {
   return `Koloft cannot close "${title}" for good. You can still close just its tab: the session stays in the list.`
+}
+
+export const QUIT_TITLE = 'Quit Koloft?'
+
+const WORK_SAID: Record<WorkInHand, string> = {
+  working: 'working',
+  approval: 'waiting for approval',
+  background: 'background command running'
+}
+
+export function quitLead({ sessions, terminals }: QuitQuestion): string {
+  const have = sessions.length + terminals.length === 1 ? 'has' : 'have'
+  const who = [
+    ...(sessions.length ? [plural(sessions.length, 'session')] : []),
+    ...(terminals.length ? [plural(terminals.length, 'terminal')] : [])
+  ]
+  return `${who.join(' and ')} still ${have} work in hand:`
+}
+
+export function quitWorkLines({ sessions, terminals }: QuitQuestion): string {
+  return [
+    ...sessions.map(({ title, work }) => `${title} · ${WORK_SAID[work]}`),
+    ...terminals.map((command) => `${command} · terminal`)
+  ].join('\n')
+}
+
+export function quitNotes(question: QuitQuestion): string[] {
+  const { stopEitherWay, remoteSessionsOpen, someNotBackYet } = question
+  const agents = stopEitherWay.join(' and ')
+  return [
+    'Keep them running and the work goes on without Koloft. Open Koloft again and you are back in the same tabs. Until then Discord, scheduled tasks, the koloft command and git push with an account from Koloft do not work.',
+    ...(agents
+      ? [`${agents} sessions on this Mac stop either way. They resume when you open Koloft again.`]
+      : []),
+    ...(remoteSessionsOpen ? ['Sessions on remote machines are not stopped.'] : []),
+    ...(someNotBackYet
+      ? ['Stop all also stops sessions you left running that are not back in a tab yet.']
+      : [])
+  ]
 }
 
 export const UNSAVED_TITLE = 'Unsaved changes'

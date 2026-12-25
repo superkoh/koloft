@@ -6,7 +6,15 @@ import { koloftReadMemoryPressure, memoryPressure, seedSettings } from './helper
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 import { centerTerm, runIn, startSessionIn, switchToRow, waitBooted, wsRows } from './helpers/p1'
-import { BROWSER, cdpEndpointOf, connectCdp, guestByUrl, guestContents } from './helpers/browser'
+import {
+  BROWSER,
+  cdpEndpointOf,
+  connectCdp,
+  guestByTitle,
+  guestByUrl,
+  guestContents,
+  popupPages
+} from './helpers/browser'
 import { hostResolverSwitch, startEchoServer, type FixtureServer } from './helpers/fixtureServer'
 import { wbFrozenTabs, wbTabByTitle } from './helpers/workbench'
 import { REMOTE_WS_NAME, killFakeRemote, launchWithRemote, machineHome } from './helpers/remote'
@@ -137,7 +145,7 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     await expect(wbFrozenTabs(page)).toHaveCount(0)
   })
 
-  test('a hidden page stays when an agent is connected to its session’s browser, or its session waits for the owner to fill in a field on a page, while a hidden page nobody uses goes in the same moment', async ({
+  test('a hidden page stays when an agent is connected to its session’s browser, its session waits for the owner to fill in a field on a page, or it opened a popup that is still open, which stays too, and so does a report whose page was closed, as it could not be loaded again, while a hidden page nobody uses goes in the same moment', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -163,17 +171,38 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
       await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
 
       await startSessionIn(page, 'ws-a')
+      await openAndShow(page, 'opens-a-popup')
+      const opener = await guestByUrl(app, '/opens-a-popup')
+      await opener.evaluate((url) => {
+        ;(window as unknown as { popup: Window | null }).popup = window.open(url)
+      }, pageNamed('its-popup'))
+      await expect(loadedTab(page, 'its-popup')).toHaveCount(1)
+      await openAndShow(
+        page,
+        'makes-a-report',
+        '<button onclick="window.open(window.URL.createObjectURL(new Blob([`<title>its-report</title><h1>total</h1>`], { type: `text/html` })))">report</button>'
+      )
+      await (await guestByUrl(app, '/makes-a-report')).click('button')
+      await expect(loadedTab(page, 'its-report')).toHaveCount(1)
+      await loadedTab(page, 'makes-a-report').locator(BROWSER.tabCloseIn).click()
+      await expect(loadedTab(page, 'makes-a-report')).toHaveCount(0)
       await openAndShow(page, 'unused')
       await openAndShow(page, 'on-screen')
       await expect
         .poll(() => pagesAlive(app))
-        .toEqual(['asked', 'beside-the-asked', 'driven', 'on-screen', 'unused'])
+        .toEqual(['asked', 'beside-the-asked', 'driven', 'on-screen', 'opens-a-popup', 'unused'])
 
       memoryPressure(env, 4)
       await expect
         .poll(() => pagesAlive(app), { timeout: TWO_READINGS_FIVE_SECONDS_APART_PLUS_ROOM_MS })
-        .toEqual(['asked', 'beside-the-asked', 'driven', 'on-screen'])
+        .toEqual(['asked', 'beside-the-asked', 'driven', 'on-screen', 'opens-a-popup'])
       expect(await driven.title()).toBe('driven')
+      expect((await popupPages(app)).sort()).toEqual(['its-popup', 'its-report'])
+      await loadedTab(page, 'its-report').click()
+      await expect((await guestByTitle(app, 'its-report')).locator('h1')).toHaveText('total')
+      expect(
+        await opener.evaluate(() => (window as unknown as { popup: Window }).popup.closed)
+      ).toBe(false)
     } finally {
       await agent?.close().catch(() => {})
       await quitAndClose(app)

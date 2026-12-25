@@ -25,7 +25,7 @@ import { ACCOUNT_KINDS_OF, needsSignInAgain } from '@shared/accountUsage'
 import { ageLabel } from '../accountMeter'
 import { PaneBadges, PaneUsage, usageOf } from '../usageFromShape'
 import { InstallChoice } from '../InstallChoice'
-import { GitAccountsSection } from './GitAccountsSection'
+import { useSettingsGo } from './settingsNav'
 import { Switch } from './Switch'
 import { useEscConsumer } from './escScope'
 import { useSettingsUpdate } from './useSettingsUpdate'
@@ -53,6 +53,7 @@ const openSignInTabOf = (
 }
 
 export function AccountsPane(): JSX.Element {
+  const go = useSettingsGo()
   const settings = useStore((s) => s.settings)
   const login = useStore((s) => s.accountLogin)
   const beginLogin = useStore((s) => s.beginLogin)
@@ -280,7 +281,17 @@ export function AccountsPane(): JSX.Element {
           {section(agent)}
         </Fragment>
       ))}
-      <GitAccountsSection />
+      <div className="set-row">
+        <div className="set-lab">
+          <b>Code hosting &amp; connectors</b>
+          <small>
+            Git accounts and external service connectors have moved to Settings ▸ Connectors.
+          </small>
+        </div>
+        <button className="mini" onClick={() => go('connectors')}>
+          Open Connectors
+        </button>
+      </div>
     </>
   )
 }
@@ -321,7 +332,7 @@ export function LoginDialog(): JSX.Element | null {
   }
 
   const cancel = (): void => {
-    window.api.accounts.endSignIn(kind, name.trim())
+    window.api.accounts.endSignIn(kind, progress?.name ?? name.trim())
     clearLogin()
   }
 
@@ -413,7 +424,7 @@ export function LoginDialog(): JSX.Element | null {
 
       <span className="field-hint">
         Koloft runs the official <code>{command}</code> in the <b>background</b> — no terminal tab.
-        Once you authorize in the browser, the token goes straight into your Keychain and the
+        Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the
         account joins the pool: no copy-paste, and you never leave this panel.
         {reauthName &&
           ' The new token replaces the existing entry; this row keeps its place and its enabled state.'}

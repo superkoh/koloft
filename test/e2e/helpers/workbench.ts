@@ -1,9 +1,9 @@
 import fs from 'fs'
 import path from 'path'
 import type { Locator, Page } from '@playwright/test'
-import { expect } from './app'
+import { expect, test } from './app'
 import type { E2EEnv, FakeGhCheck } from './env'
-import { encodeCwd, layoutOnDisk, withMember } from './p1'
+import { centerTerm, encodeCwd, layoutOnDisk, withMember } from './p1'
 import { assertFixtureDir } from './fixtureGuard'
 import { PNG_1X1 } from './filesFixture'
 import type { LayoutV2, PersistedTab, SessionWorkbenchState } from '../../../src/shared/types'
@@ -40,6 +40,8 @@ export const WORKBENCH = {
 
   readingTitle: '.wb-panel .fv-artifact-hd .wb-title',
   readingBody: '.wb-panel .fv-read .wb-artifact',
+  readingReload: '.wb-panel .fv-artifact-hd .icobtn[aria-label="Reload"]',
+  readingState: '.wb-panel .fv-read .wb-artifact .code-state',
 
   browseSection: '.wb-panel .bv-sec',
   browseRows: '.wb-panel .bv-body .ft-node',
@@ -498,6 +500,29 @@ export async function expectOnePromptFromThePassage(
   expect(fromNote()[0]).toBe(paste + note + TYPED_AFTER_THE_PASTE)
 }
 
+export async function mentionPlanThenAsk(
+  page: Page,
+  planPath: string,
+  words: string
+): Promise<void> {
+  await openInBrowse(page, planPath)
+  await browseRow(page, planPath).click({ button: 'right' })
+  await rowMenu(page).getByText('@ Inject into terminal', { exact: true }).click()
+  await expect(rowMenu(page)).toHaveCount(0)
+  await centerTerm(page).click()
+  await page.keyboard.type(words)
+  await page.keyboard.press('Enter')
+}
+
+export async function expectOnePromptFromTheMention(
+  prompts: () => string[],
+  words: string
+): Promise<void> {
+  const fromWords = (): string[] => prompts().filter((p) => p.includes(words))
+  await expect.poll(fromWords, { timeout: 30_000 }).toHaveLength(1)
+  expect(fromWords()[0]).toBe(`@${PLAN_REL} ${words}`)
+}
+
 // CC§18
 export function outsideThePaste(prompt: string): string {
   return prompt.replace(/<pasted_content id="([^"]+)">[\s\S]*?<\/pasted_content id="\1">/g, '')
@@ -551,15 +576,81 @@ export function claudeRepliesIn(jsonl: string): string[] {
   return jsonlRecords(jsonl).flatMap(replyTextsOf)
 }
 
-// CC§2 CC§21
+const CLAUDE_QUESTION_TOOL = 'AskUserQuestion'
+
+function questionsAskedIn(record: TranscriptRecord): [string, string][] {
+  const content = record.type === 'assistant' ? record.message?.content : undefined
+  return Array.isArray(content)
+    ? content.flatMap(
+        (part: {
+          type?: string
+          id?: string
+          name?: string
+          input?: { questions?: { question?: unknown }[] }
+        }) =>
+          part?.type === 'tool_use' && part.name === CLAUDE_QUESTION_TOOL && part.id
+            ? [
+                [
+                  part.id,
+                  (part.input?.questions ?? [])
+                    .map((q) => (typeof q?.question === 'string' ? q.question : ''))
+                    .join('\n')
+                ] as [string, string]
+              ]
+            : []
+      )
+    : []
+}
+
+function declinedQuestionIn(
+  record: TranscriptRecord,
+  asked: Map<string, string>
+): string | undefined {
+  const content = record.type === 'user' ? record.message?.content : undefined
+  if (!Array.isArray(content)) return undefined
+  const declined = content.find(
+    (part: { type?: string; tool_use_id?: string; is_error?: boolean }) =>
+      part?.type === 'tool_result' && part.is_error === true && asked.has(part.tool_use_id ?? '')
+  ) as { tool_use_id: string } | undefined
+  return declined && asked.get(declined.tool_use_id)
+}
+
+const CLAUDE_TOOL_INTERRUPT = '[Request interrupted by user for tool use]'
+
+function isToolInterrupt(record: TranscriptRecord): boolean {
+  const content = record.type === 'user' ? record.message?.content : undefined
+  return (
+    Array.isArray(content) &&
+    content.some(
+      (part: { type?: string; text?: unknown }) =>
+        part?.type === 'text' && part.text === CLAUDE_TOOL_INTERRUPT
+    )
+  )
+}
+
+// CC§2 CC§14 CC§21 CC§37
 export function claudeLastRepliesOfEndedTurnsIn(jsonl: string): string[] {
   const ended: string[] = []
   let lastReply = ''
   let stopWasBlocked = false
+  const asked = new Map<string, string>()
+  let declinedBeforeItsInterrupt: string | undefined
   for (const record of jsonlRecords(jsonl)) {
-    if (record.type === 'user' && !record.isMeta && typeof record.message?.content === 'string')
+    for (const [id, question] of questionsAskedIn(record)) asked.set(id, question)
+    const declined = declinedQuestionIn(record, asked)
+    if (declined !== undefined) {
+      declinedBeforeItsInterrupt = declined
+      continue
+    }
+    if (declinedBeforeItsInterrupt !== undefined && isToolInterrupt(record)) {
+      ended.push(lastReply || declinedBeforeItsInterrupt)
+      declinedBeforeItsInterrupt = undefined
+      continue
+    }
+    if (record.type === 'user' && !record.isMeta && typeof record.message?.content === 'string') {
       lastReply = ''
-    else if (
+      declinedBeforeItsInterrupt = undefined
+    } else if (
       record.attachment?.type === 'hook_blocking_error' &&
       record.attachment.hookEvent === 'Stop'
     )
@@ -567,9 +658,53 @@ export function claudeLastRepliesOfEndedTurnsIn(jsonl: string): string[] {
     else if (record.type === 'system' && record.subtype === 'stop_hook_summary') {
       if (!stopWasBlocked) ended.push(lastReply)
       stopWasBlocked = false
+      declinedBeforeItsInterrupt = undefined
     } else lastReply = replyTextsOf(record).at(-1) ?? lastReply
   }
   return ended
+}
+
+const A_QUESTION_ON_A_ROW_IS_LOOKED_FOR_EVERY_MS = 1_000
+const A_QUESTION_LINE = 'Asks: '
+const A_QUESTION_WITH_NO_TEXT_LINE = 'Asks you a question'
+const A_PLAN_LINE = 'Asks: Approve this plan?'
+
+// CC§14 CC§37
+export function declineEachQuestionThatEndsATurn(page: Page): () => void {
+  let looking = true
+  const escSent = new Set<string>()
+  void (async () => {
+    while (looking) {
+      const asking = await page
+        .evaluate(() =>
+          window.api.sessions
+            .list()
+            .then((all) => all.flatMap((s) => (s.asking ? [[s.tabId, s.asking]] : [])))
+        )
+        .catch((): string[][] => [])
+      if (!looking || page.isClosed()) return
+      const questions = asking.filter(
+        ([, line]) =>
+          (line.startsWith(A_QUESTION_LINE) && line !== A_PLAN_LINE) ||
+          line === A_QUESTION_WITH_NO_TEXT_LINE
+      )
+      const open = new Set(questions.map(([tabId, line]) => `${tabId}\n${line}`))
+      for (const key of escSent) if (!open.has(key)) escSent.delete(key)
+      for (const [tabId, line] of questions) {
+        const key = `${tabId}\n${line}`
+        if (escSent.has(key)) continue
+        escSent.add(key)
+        test.info().annotations.push({ type: 'declined with Esc', description: line })
+        await page
+          .evaluate((id) => window.api.terminal.write(id, '\x1b'), tabId)
+          .catch(() => undefined)
+      }
+      await new Promise((r) => setTimeout(r, A_QUESTION_ON_A_ROW_IS_LOOKED_FOR_EVERY_MS))
+    }
+  })()
+  return () => {
+    looking = false
+  }
 }
 
 export function claudeToolResultsIn(jsonl: string): string[] {

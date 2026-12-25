@@ -2,7 +2,8 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import { spawnSync } from 'child_process'
+import { envOutsideATab } from './helpers/envOutsideATab'
+import { spawn, spawnSync } from 'child_process'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -19,11 +20,13 @@ vi.mock('electron', async () => {
 
 import os from 'os'
 import {
+  bundlePath,
   setupStatusline,
   statusLineSetting,
   remoteWrapperScript,
   DEFAULT_THEME
 } from '../../src/main/statusline'
+import { REMOTE_ENV_LINES } from '../../src/main/remote/install'
 import { AGY_STATUSLINE_JS, setupAgyStatusline } from '../../src/agents/agy/main/agyStatusline'
 import { AGY_COST_ENV } from '../../src/agents/agy/main/agyHooks'
 import { agyStatuslineScript } from '../../src/agents/agy/main/agyTab'
@@ -42,6 +45,7 @@ const PAYLOAD = JSON.stringify({
   transcript_path: '/tmp/does-not-exist.jsonl',
   cwd: '/tmp',
   model: { id: 'claude-opus-4-8', display_name: 'Opus 4.8' },
+  effort: { level: 'medium' },
   workspace: { current_dir: '/tmp', project_dir: '/tmp', added_dirs: [] },
   version: '2.1.224',
   cost: {
@@ -77,13 +81,12 @@ describe('built-in statusline', () => {
     expect(JSON.parse(fs.readFileSync(config, 'utf8'))).toEqual(theme)
   })
 
-  it('regenerates an executable wrapper with absolute paths baked in, stdin re-attached to the backgrounded render and a watchdog for a render hung on stdin', () => {
+  it('regenerates an executable wrapper with absolute paths baked in and a watchdog for a render that hangs', () => {
     expect(fs.statSync(wrapper).mode & 0o755).toBe(0o755)
     const script = fs.readFileSync(wrapper, 'utf8')
     expect(script).toContain(process.execPath)
     expect(script).toContain(`--config '${config}'`)
     expect(script).toContain(path.join('node_modules', 'ccstatusline', 'dist', 'ccstatusline.js'))
-    expect(script).toContain('<&0 &')
     expect(script).toMatch(/sleep 10; kill/)
   })
 
@@ -132,7 +135,7 @@ describe('built-in statusline', () => {
       input: PAYLOAD,
       encoding: 'utf8',
       // CC§6
-      env: { ...process.env, COLUMNS: '120' },
+      env: { ...envOutsideATab(), COLUMNS: '120' },
       timeout: 25_000
     })
     expect(res.status).toBe(0)
@@ -141,6 +144,73 @@ describe('built-in statusline', () => {
     expect(Date.now() - started).toBeLessThan(8000)
     expect(res.stdout).toContain('[')
   }, 30_000)
+
+  // CC§6
+  it('draws what the bundle draws from the same line, given the tab it draws for or, as a session of an older Koloft runs it, nothing', () => {
+    const regDir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-sl-reg-'))
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-sl-cwd-'))
+    try {
+      const drawnBy = (command: string, args: string[], env = {}): string =>
+        spawnSync(command, args, {
+          cwd,
+          input: `${PAYLOAD}\n`,
+          encoding: 'utf8',
+          env: { ...envOutsideATab(), COLUMNS: '120', ...env },
+          timeout: 25_000
+        }).stdout
+      const drawn = drawnBy(process.execPath, [bundlePath(), '--config', config], {
+        CCSTATUSLINE_WIDTH: '120'
+      })
+      expect(drawn).toContain('medium')
+      expect(drawnBy(wrapper, [regDir, 'pty-t1'])).toBe(drawn)
+      expect(drawnBy(wrapper, [])).toBe(drawn)
+      expect(fs.readdirSync(cwd)).toEqual([])
+    } finally {
+      fs.rmSync(regDir, { recursive: true, force: true })
+      fs.rmSync(cwd, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  // PLATFORM§36
+  it('draws at once when Claude Code keeps its stdin open after the line', async () => {
+    const started = Date.now()
+    const run = spawn(wrapper, [], { env: { ...envOutsideATab(), COLUMNS: '120' } })
+    let drawn = ''
+    run.stdout.on('data', (d: Buffer) => (drawn += String(d)))
+    run.stdin.on('error', () => {})
+    run.stdin.write(`${PAYLOAD}\n`)
+    try {
+      await new Promise((r) => run.stdout.on('end', r))
+      expect(Date.now() - started).toBeLessThan(8000)
+      expect(drawn).toMatch(/Opus.4\.8/)
+    } finally {
+      run.kill()
+      run.stdin.destroy()
+    }
+  }, 30_000)
+
+  it('writes nothing in the hook folder while the level it shows stays the same', () => {
+    const regDir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-sl-reg-'))
+    const draw = (cost: number): void => {
+      const input = `${JSON.stringify({ ...JSON.parse(PAYLOAD), cost: { total_cost_usd: cost } })}\n`
+      const env = { ...envOutsideATab(), COLUMNS: '120' }
+      expect(spawnSync(wrapper, [regDir, 'pty-t1'], { input, env, timeout: 25_000 }).status).toBe(0)
+    }
+    const written = (): [string, number][] =>
+      fs.readdirSync(regDir).map((name) => [name, fs.statSync(path.join(regDir, name)).mtimeMs])
+    try {
+      draw(0.1)
+      const longAgo = new Date(Date.now() - 3600_000)
+      for (const name of fs.readdirSync(regDir))
+        fs.utimesSync(path.join(regDir, name), longAgo, longAgo)
+      const before = written()
+      draw(0.2)
+      draw(0.3)
+      expect(written()).toEqual(before)
+    } finally {
+      fs.rmSync(regDir, { recursive: true, force: true })
+    }
+  }, 60_000)
 })
 
 function isolatedEnv(
@@ -148,14 +218,20 @@ function isolatedEnv(
   extra: Record<string, string> = {}
 ): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {
-    ...process.env,
+    ...envOutsideATab(),
     HOME: home,
-    ANT_ACCOUNT: '',
     COLUMNS: '120',
     ...extra
   }
   delete env.CLAUDE_CONFIG_DIR
   return env
+}
+
+// PLATFORM§80
+function folderToRemoveInAFreshParent(prefix: string): string {
+  const gone = path.join(fs.mkdtempSync(path.join(os.tmpdir(), prefix)), 'cwd')
+  fs.mkdirSync(gone)
+  return gone
 }
 
 function seedClaudeEffort(home: string, effortLevel: string): void {
@@ -259,7 +335,7 @@ describe('Antigravity statusline', () => {
   it('still renders Antigravity’s statusline with exit 0 when the session’s working directory was removed', () => {
     const command = setupAgyStatusline({ wrapper, config })
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-gone-home-'))
-    const gone = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-gone-cwd-'))
+    const gone = folderToRemoveInAFreshParent('koloft-agy-gone-cwd-')
     seedClaudeEffort(home, 'low')
     const payload = JSON.stringify({
       cwd: gone,
@@ -286,12 +362,12 @@ describe('Antigravity statusline', () => {
       expect(agyRes.stdout).not.toContain('low')
     } finally {
       fs.rmSync(home, { recursive: true, force: true })
-      fs.rmSync(gone, { recursive: true, force: true })
+      fs.rmSync(path.dirname(gone), { recursive: true, force: true })
     }
   }, 30_000)
 
   it('still renders Claude Code’s statusline with exit 0 when the session’s working directory and input cwd were removed', () => {
-    const goneCc = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-cc-gone-cwd-'))
+    const goneCc = folderToRemoveInAFreshParent('koloft-cc-gone-cwd-')
     const payload = JSON.stringify({
       ...JSON.parse(PAYLOAD),
       cwd: goneCc,
@@ -304,14 +380,14 @@ describe('Antigravity statusline', () => {
         {
           input: payload,
           encoding: 'utf8',
-          env: { ...process.env, COLUMNS: '120' },
+          env: { ...envOutsideATab(), COLUMNS: '120' },
           timeout: 25_000
         }
       )
       expect(ccRes.status).toBe(0)
       expect(ccRes.stdout).toMatch(/Opus.4\.8/)
     } finally {
-      fs.rmSync(goneCc, { recursive: true, force: true })
+      fs.rmSync(path.dirname(goneCc), { recursive: true, force: true })
     }
   }, 30_000)
 
@@ -329,7 +405,7 @@ describe('Antigravity statusline', () => {
     fs.symlinkSync(process.execPath, path.join(bin, 'node'))
     const costFile = path.join(home, 'agy-cost')
     fs.writeFileSync(costFile, '1.25')
-    const gone = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-remote-gone-'))
+    const gone = folderToRemoveInAFreshParent('koloft-agy-remote-gone-')
     const env = { HOME: home, PATH: '/usr/bin:/bin', COLUMNS: '120', [AGY_COST_ENV]: costFile }
     try {
       const alive = spawnSync('/bin/sh', [path.join(dir, 'agy.sh')], {
@@ -372,7 +448,7 @@ describe('Antigravity statusline', () => {
       expect(removed.stdout).toContain('$1.25')
     } finally {
       fs.rmSync(home, { recursive: true, force: true })
-      fs.rmSync(gone, { recursive: true, force: true })
+      fs.rmSync(path.dirname(gone), { recursive: true, force: true })
     }
   }, 60_000)
 })
@@ -394,27 +470,44 @@ describe('U-SL-1: remote statusline wrapper, run for real — a machine without 
     fs.rmSync(home, { recursive: true, force: true })
   })
 
-  const render = (): ReturnType<typeof spawnSync> =>
-    spawnSync('/bin/bash', [path.join(dir, 'run.sh')], {
-      input: PAYLOAD,
+  const render = (
+    args: string[] = [],
+    { script = 'run.sh', input = PAYLOAD } = {}
+  ): ReturnType<typeof spawnSync> =>
+    spawnSync('/bin/bash', [path.join(dir, script), ...args], {
+      input,
       encoding: 'utf8',
       env: { HOME: home, PATH: '/usr/bin:/bin', COLUMNS: '120' },
       timeout: 20_000
     })
 
-  it('a machine with no node stays silent instead of failing the render', () => {
-    const res = render()
-    expect(res.status).toBe(0)
-    expect(res.stdout).toBe('')
+  it('a machine with no node stays silent instead of failing the render, and still reports a level that moved', () => {
+    const script = 'run-where-no-node-is.sh'
+    const noNode = `${REMOTE_ENV_LINES}\nexport PATH=/usr/bin:/bin`
+    fs.writeFileSync(
+      path.join(dir, script),
+      remoteWrapperScript().replace(REMOTE_ENV_LINES, () => noNode)
+    )
+    const hooks = path.join(home, 'hook-sessions')
+    fs.mkdirSync(hooks)
+    for (const level of ['medium', 'high']) {
+      const input = `${JSON.stringify({ ...JSON.parse(PAYLOAD), effort: { level } })}\n`
+      const res = render([hooks, 'pty-t1'], { script, input })
+      expect(res.status).toBe(0)
+      expect(res.stdout).toBe('')
+    }
+    const reported = fs.readFileSync(path.join(hooks, 'pty-t1.status.jsonl'), 'utf8')
+    expect(JSON.parse(reported)).toMatchObject({ tabId: 'pty-t1', level: 'high' })
   })
 
-  it('runs the packaged bundle with the packaged theme on the node it installed', () => {
+  it('runs the packaged bundle with the packaged theme on the node it installed, handed the line Claude Code sent', () => {
     const bin = path.join(home, '.koloft', 'node', 'bin')
     fs.mkdirSync(bin, { recursive: true })
     const argvOut = path.join(home, 'argv.txt')
+    const stdinOut = path.join(home, 'stdin.txt')
     fs.writeFileSync(
       path.join(bin, 'node'),
-      `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' "$@" > '${argvOut}'\nexit 0\n`,
+      `#!/bin/sh\ncat > '${stdinOut}'\nprintf '%s\\n' "$@" > '${argvOut}'\nexit 0\n`,
       { mode: 0o755 }
     )
     const res = render()
@@ -425,5 +518,6 @@ describe('U-SL-1: remote statusline wrapper, run for real — a machine without 
       '--config',
       path.join(dir, 'theme.json')
     ])
+    expect(JSON.parse(fs.readFileSync(stdinOut, 'utf8'))).toEqual(JSON.parse(PAYLOAD))
   })
 })

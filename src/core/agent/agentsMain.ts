@@ -2,6 +2,7 @@
 import type {
   AccountAddResult,
   McpServer,
+  ModelOnAccounts,
   SignInNews,
   SignInProgress,
   SignInStart
@@ -16,7 +17,6 @@ import {
   type AccountKindId,
   type AgentId
 } from './registry'
-import type { ModelPick } from './manifest'
 import type { AgentUsage } from './usage'
 import type { AgentSearch } from './search'
 
@@ -24,6 +24,7 @@ export interface OneShotTarget {
   binary: string
   env: NodeJS.ProcessEnv
   args?: string[]
+  model: string | undefined
   done(): void
 }
 
@@ -31,20 +32,22 @@ export interface AgentOneShot {
   argv(job: AssistJob, launch: ModelAndEffort): string[]
   stdin(job: AssistJob): string
   answerFrom(stdout: string): string | null
-  saysItHasNoSuchModel: RegExp
+  stdoutSaysItsModelIsAtCapacity: RegExp
+  argsThatTurnEveryToolOff: readonly string[]
 }
 
 export interface AgentCatalog {
   moreSkillFoldersEveryAccountReadsOnThisMac(): readonly string[]
+  moreSkillFoldersInTheHomeOfAMachine(): readonly string[]
   mcpServersOn(folders: readonly string[]): Promise<McpServer[]>
-  listedModels(): Promise<ListedModel[] | undefined>
+  listedModelsOf(account: string): Promise<ListedModel[] | undefined>
   oneShot: AgentOneShot
 }
 
 export interface SkillPackage {
   name: string
   description: string
-  koloftPromptFor: ((agent: AgentId) => string) | null
+  koloftPromptFor: ((agent: AgentId, quietTurnEnds: boolean) => string) | null
 }
 
 export interface AgentTools {
@@ -59,6 +62,7 @@ export interface AgentShimScript {
 
 export interface EnsureOnTheMachine {
   word: string | undefined
+  command: string
   functions: string
   install: string
   whichNodeWillDo: string
@@ -88,8 +92,15 @@ export interface StartAsk {
   resumeSessionId?: string
 }
 
+export interface StartPick {
+  answer: object
+  secret?: string
+}
+
+export const NO_START_PICK: StartPick = { answer: {} }
+
 export interface AgentAccounts {
-  pickForThisStart(ask: StartAsk): Promise<object>
+  pickForThisStart(ask: StartAsk): Promise<StartPick>
   probeAll(): Promise<void>
   addSecret(
     kind: AccountKindId,
@@ -103,14 +114,17 @@ export interface AgentAccounts {
   cancelSignIn(kind: AccountKindId, name: string): void
   act(kind: AccountKindId, name: string, action: string): Promise<string>
   takeWhyAStartFoundNoAccount(tabId: string): string | undefined
-  standInForTheVeryHardModel(): ModelPick | null
 }
 
 type SignInListener = (news: SignInNews, heldFailureChanged: boolean) => void
 
 export interface AgentMain {
   id: AgentId
-  oneShotTarget(): Promise<OneShotTarget | null>
+  installCommand(): string
+  oneShotTarget(
+    model: string | undefined,
+    onAccounts: ModelOnAccounts
+  ): Promise<OneShotTarget | null>
   catalog: AgentCatalog
   tools: AgentTools
   machinePackage: AgentMachinePackage
@@ -172,20 +186,34 @@ export class AgentsMain {
     return why
   }
 
-  async oneShotTarget(id: AgentId): Promise<OneShotTarget | null> {
-    return (await this.built.get(id)?.oneShotTarget()) ?? null
+  async oneShotTarget(
+    id: AgentId,
+    model: string | undefined,
+    onAccounts: ModelOnAccounts
+  ): Promise<OneShotTarget | null> {
+    return (await this.built.get(id)?.oneShotTarget(model, onAccounts)) ?? null
+  }
+
+  installCommand(id: AgentId): string {
+    const agent = this.built.get(id)
+    if (!agent) throw new Error(`No agent ${id} is running here.`)
+    return agent.installCommand()
   }
 
   oneShot(id: AgentId): AgentOneShot | undefined {
     return this.built.get(id)?.catalog.oneShot
   }
 
-  async listedModels(id: AgentId): Promise<ListedModel[] | undefined> {
-    return this.built.get(id)?.catalog.listedModels()
+  async listedModelsOf(id: AgentId, account: string): Promise<ListedModel[] | undefined> {
+    return this.built.get(id)?.catalog.listedModelsOf(account)
   }
 
   moreSkillFoldersEveryAccountReadsOnThisMac(id: AgentId): readonly string[] {
     return this.built.get(id)?.catalog.moreSkillFoldersEveryAccountReadsOnThisMac() ?? []
+  }
+
+  moreSkillFoldersInTheHomeOfAMachine(id: AgentId): readonly string[] {
+    return this.built.get(id)?.catalog.moreSkillFoldersInTheHomeOfAMachine() ?? []
   }
 
   shimScripts(): AgentShimScript[] {
@@ -230,13 +258,9 @@ export class AgentsMain {
     return id && this.built.get(id)
   }
 
-  async pickForThisStart(id: AgentId | undefined, ask: StartAsk): Promise<object> {
+  async pickForThisStart(id: AgentId | undefined, ask: StartAsk): Promise<StartPick> {
     const agent = id && this.built.get(id)
-    return agent ? agent.accounts.pickForThisStart(ask) : {}
-  }
-
-  standInForTheVeryHardModel(id: AgentId): ModelPick | null {
-    return this.built.get(id)?.accounts.standInForTheVeryHardModel() ?? null
+    return agent ? agent.accounts.pickForThisStart(ask) : NO_START_PICK
   }
 
   async probeAllAccounts(): Promise<void> {

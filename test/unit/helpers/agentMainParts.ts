@@ -5,7 +5,7 @@ import type { AgentMachinePackage } from '../../../src/core/agent/agentsMain'
 export const NO_USAGE: AgentUsage = {
   filesIn: async () => [],
   placesNow: () => ({ workspaceOf: () => undefined, titleOf: () => undefined }),
-  recordsOf: () => new Map()
+  recordsOf: async () => new Map()
 }
 
 export const NO_SEARCH: AgentSearch = {
@@ -19,6 +19,7 @@ export const NOTHING_FOR_THE_MACHINE: AgentMachinePackage = {
 }
 
 export const PARTS_THE_TEST_DOES_NOT_USE = {
+  installCommand: () => '',
   usage: NO_USAGE,
   search: NO_SEARCH,
   machinePackage: NOTHING_FOR_THE_MACHINE,

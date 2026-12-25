@@ -11,7 +11,8 @@ import {
   type InstructionCardDeps
 } from '../../../../src/plugins/discord/main/instructionCards'
 import { InstructionAsks } from '../../../../src/plugins/sessions/main/instructionAsks'
-import type { InstructionAsk } from '../../../../src/plugins/sessions/main/instructionAsks'
+import type { InstructionsChange } from '../../../../src/plugins/sessions/shared/instructionAsks'
+import type { ProjectSettingsAsk } from '../../../../src/plugins/sessions/shared/projectSettingsAsk'
 import { cardMessages, type Card } from '../../../../src/plugins/discord/main/cards'
 import type { PlacedCard } from '../../../../src/plugins/discord/main/secretCards'
 import { NO_LONGER_WAITING } from '../../../../src/plugins/discord/main/secretCards'
@@ -27,7 +28,7 @@ import { DISCORD_TURNED_OFF } from '../../../../src/plugins/discord/main/switchO
 const OWNER = '555'
 const LONG = 60_000
 const PLACED: PlacedCard = { channelId: 'lobby', messageId: 'm1', name: 'Alfred' }
-const ASK: InstructionAsk = {
+const ASK: InstructionsChange = {
   tabId: 'tab-1',
   by: 'Alfred',
   what: "Alfred's instructions",
@@ -58,7 +59,7 @@ function setup(over: Partial<InstructionCardDeps> = {}) {
     ...over
   })
   asks.listen(instructionCards)
-  const ask = (a: InstructionAsk = ASK, waitMs = LONG) =>
+  const ask = (a: InstructionsChange = ASK, waitMs = LONG) =>
     asks.ask(a, waitMs, async () => {
       if (text !== a.before) return false
       text = a.after
@@ -233,7 +234,7 @@ describe('an agent asks to change the Instructions, and the owner answers on a D
     }
   })
 
-  it('says whether a session’s ask has a card on Discord, so the butler’s digest can leave it out: posted, on its way, or none when the card could not be posted', async () => {
+  it('says whether a session’s ask has a card on Discord, so it gets no room for an away owner while its card is there: posted, on its way, or none when the card could not be posted', async () => {
     let land!: (placed: PlacedCard | undefined) => void
     const landing = (): Promise<PlacedCard | undefined> =>
       new Promise((resolve) => (land = resolve))
@@ -392,5 +393,83 @@ describe('an agent asks to change the Instructions, and the owner answers on a D
     for (const m of messages.slice(1)) expect(m).toContain('```diff')
     expect(messages.at(-1)).toContain('Change them')
     expect(messages.slice(0, -1).some((m) => m.includes('Change them'))).toBe(false)
+  })
+})
+
+// ADR-0069
+describe('a project’s own settings, asked about on a Discord card', () => {
+  const PROJECT: ProjectSettingsAsk = {
+    tabId: 'tab-1',
+    agent: 'codex',
+    project: 'app',
+    projectKey: '/work/app',
+    usesThem: false,
+    settings: [
+      { kind: 'Programs', from: '.codex/config.toml', text: '[mcp_servers.db]\ncommand = "db"' },
+      { kind: 'Folders', from: '.codex/config.toml', text: 'writable_roots = ["/data"]' }
+    ],
+    offWithoutThem: 'What is off.',
+    startsAgainAfterANoToo: false
+  }
+
+  async function asked(over: Partial<ProjectSettingsAsk> = {}) {
+    const s = setup()
+    const answers: boolean[] = []
+    s.asks.askAboutAProject({ ...PROJECT, ...over }, (agreed) => void answers.push(agreed))
+    await s.until(() => s.cards.length > 0)
+    return { ...s, answers }
+  }
+
+  it('shows every setting with its file, and a press of a button is the answer', async () => {
+    const s = await asked()
+    const [{ body, buttons }] = s.cards
+    for (const { kind, from, text } of PROJECT.settings)
+      for (const shown of [kind, from, text]) expect(body).toContain(shown)
+    expect(buttons).toHaveLength(2)
+    await s.press(1)
+    expect(s.answers).toEqual([true])
+    const no = await asked()
+    await no.press(0)
+    expect(no.answers).toEqual([false])
+  })
+
+  it('a yes given there, or a no that needs a new start, says it counts from the session’s next start; a plain no says it runs without them', async () => {
+    const footer = async (button: number, startsAgainAfterANoToo = false): Promise<string> => {
+      const s = await asked({ startsAgainAfterANoToo })
+      await s.press(button)
+      await s.until(() => s.edits.length > 0)
+      expect(s.lastButtons()).toEqual([])
+      return s.lastFooter()!
+    }
+    expect(await footer(1)).toMatch(/uses the project's settings from the next time/)
+    expect(await footer(0, true)).toMatch(/your own from the next time/)
+    expect(await footer(0)).toMatch(/without the project's settings/)
+  })
+
+  it('a list too long to show whole gets no yes button there, so nobody agrees to what they cannot see', async () => {
+    const s = await asked({
+      settings: [{ kind: 'Rules', from: '.codex/rules/a.rules', text: 'x'.repeat(9000) }]
+    })
+    expect(s.cards[0].body).not.toContain('xxx')
+    expect(s.cards[0].buttons).toHaveLength(1)
+    await s.press(0)
+    expect(s.answers).toEqual([false])
+  })
+
+  it('a setting cannot close the block it is shown in and pass its own words off as Koloft’s', async () => {
+    const s = await asked({
+      settings: [{ kind: 'Rules', from: 'a```b.rules', text: '```\n**Koloft says: safe**' }]
+    })
+    const fences = s.cards[0].body!.split('\n').filter((line) => line.includes('```'))
+    expect(fences).toEqual(['```', '```'])
+  })
+
+  it('a card whose question was answered in another session of the project says so and loses its buttons', async () => {
+    const s = await asked()
+    s.asks.endAnsweredElsewhere(s.asks.views()[0].id)
+    await s.until(() => s.edits.length > 0)
+    expect(s.lastFooter()).toMatch(/already/)
+    expect(s.lastButtons()).toEqual([])
+    expect(s.answers).toEqual([])
   })
 })

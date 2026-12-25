@@ -6,9 +6,7 @@ export function agyMessages(
   return {
     // AGY§15 AGY§16
     send: async (tabId, m) =>
-      !('handedOverAs' in m) && (await throughItsApi(tabId, m.text))
-        ? 'taken'
-        : 'only-its-terminal-takes-it',
+      (await throughItsApi(tabId, m.text)) ? 'taken' : 'only-its-terminal-takes-it',
     mightNotTakeAMessageNow: async (tabId, turnHasEnded) => !(await turnHasEnded(tabId))
   }
 }

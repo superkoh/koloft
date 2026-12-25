@@ -3,30 +3,35 @@ import os from 'os'
 import path from 'path'
 import { execFile } from 'child_process'
 import { setTimeout as sleep } from 'timers/promises'
+import { tmuxSessionName } from '../../../main/remote/launch'
+import { psEnvironment } from '../../../main/processTable'
 
 const REGISTRY_DIR = path.join(os.homedir(), '.claude', 'sessions')
 const REGISTRY_IS_READ_AGAIN_AFTER_MS = 500
-// CC§11
+// CC§11 PLATFORM§3
 function processStartUtc(pid: number): Promise<string | null> {
   return new Promise((resolve) => {
     execFile(
       'ps',
       ['-o', 'lstart=', '-p', String(pid)],
-      { env: { ...process.env, TZ: 'UTC' }, timeout: 3000 },
+      { env: psEnvironment(), timeout: 3000 },
       (err, stdout) => resolve(err ? null : stdout.trim() || null)
     )
   })
 }
 
 const sameStart = (a: string, b: string): boolean =>
-  a.replace(/\s+/g, ' ') === b.replace(/\s+/g, ' ')
+  a.trim().replace(/\s+/g, ' ') === b.trim().replace(/\s+/g, ' ')
 
 interface RegistryEntry {
   pid: number
   procStart: string
+  kind?: string
   name?: string
   messagingSocketPath?: string
   status?: string
+  startedAt?: unknown
+  sessionSince?: unknown
 }
 
 // CC§11
@@ -44,9 +49,12 @@ function readRegistry(dir: string): Map<string, RegistryEntry[]> {
       pid?: unknown
       sessionId?: unknown
       procStart?: unknown
+      kind?: unknown
       name?: unknown
       messagingSocketPath?: unknown
       status?: unknown
+      startedAt?: unknown
+      sessionSince?: unknown
     }
     try {
       entry = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))
@@ -59,12 +67,15 @@ function readRegistry(dir: string): Map<string, RegistryEntry[]> {
     entries.push({
       pid: entry.pid,
       procStart: entry.procStart,
+      kind: typeof entry.kind === 'string' ? entry.kind : undefined,
       name: typeof entry.name === 'string' && entry.name ? entry.name : undefined,
       messagingSocketPath:
         typeof entry.messagingSocketPath === 'string' && entry.messagingSocketPath
           ? entry.messagingSocketPath
           : undefined,
-      status: typeof entry.status === 'string' ? entry.status : undefined
+      status: typeof entry.status === 'string' ? entry.status : undefined,
+      startedAt: entry.startedAt,
+      sessionSince: entry.sessionSince
     })
     bySession.set(entry.sessionId, entries)
   }
@@ -72,14 +83,16 @@ function readRegistry(dir: string): Map<string, RegistryEntry[]> {
 }
 
 // CC§11
+async function isLive(entry: RegistryEntry, startOf: typeof processStartUtc): Promise<boolean> {
+  const started = await startOf(entry.pid)
+  return !!started && sameStart(started, entry.procStart)
+}
+
 async function liveEntry(
   entries: RegistryEntry[] | undefined,
   startOf: typeof processStartUtc
 ): Promise<RegistryEntry | null> {
-  for (const entry of entries ?? []) {
-    const started = await startOf(entry.pid)
-    if (started && sameStart(started, entry.procStart)) return entry
-  }
+  for (const entry of entries ?? []) if (await isLive(entry, startOf)) return entry
   return null
 }
 
@@ -100,13 +113,16 @@ export async function runningClaudePid(
 }
 
 // CC§11
-export const OLD_CLAUDE_GOES_WITHIN_MS = 2000
+export const OLD_CLAUDE_GOES_WITHIN_MS = 10_000
 const OLD_CLAUDE_READ_AGAIN_AFTER_MS = 50
 
 export function claudePidsHolding(sessionId: string, dir = REGISTRY_DIR): Set<number> {
   return new Set((readRegistry(dir).get(sessionId) ?? []).map((entry) => entry.pid))
 }
 
+const isABackgroundCopy = (entry: { kind?: unknown }): boolean => entry.kind === 'bg'
+
+// CC§5
 export async function runningClaudePidBesides(
   sessionId: string,
   leaving: Set<number>,
@@ -115,7 +131,9 @@ export async function runningClaudePidBesides(
   startOf = processStartUtc
 ): Promise<number | null> {
   for (;;) {
-    const entries = readRegistry(dir).get(sessionId) ?? []
+    const entries = (readRegistry(dir).get(sessionId) ?? []).filter(
+      (entry) => !isABackgroundCopy(entry)
+    )
     const left = until - Date.now()
     const old = left > 0 ? entries.filter((entry) => leaving.has(entry.pid)) : []
     const other = await liveEntry(
@@ -133,6 +151,27 @@ export async function messagingSocketOf(
   startOf = processStartUtc
 ): Promise<string | null> {
   return (await liveEntryOf(sessionId, dir, startOf))?.messagingSocketPath ?? null
+}
+
+// CC§11
+function theOnlyOneTookOverAt(
+  live: { startedAt?: unknown; sessionSince?: unknown }[]
+): number | null {
+  const [only, another] = live
+  if (!only || another) return null
+  const at = only.sessionSince ?? only.startedAt
+  return typeof at === 'number' ? at : null
+}
+
+export async function heldByOneClaudeSince(
+  sessionId: string,
+  dir = REGISTRY_DIR,
+  startOf = processStartUtc
+): Promise<number | null> {
+  const live: RegistryEntry[] = []
+  for (const entry of readRegistry(dir).get(sessionId) ?? [])
+    if (await isLive(entry, startOf)) live.push(entry)
+  return theOnlyOneTookOverAt(live)
 }
 
 // CC§11
@@ -165,16 +204,16 @@ export async function claudeShowsAPanelInTab(
   return registry === undefined ? undefined : claudeShowsAPanelOnMachine(registry, sessionId)
 }
 
-async function socketWithin(
+async function readWithin<T>(
   ms: number,
   everyMs: number,
-  read: () => Promise<string | null>
-): Promise<string | null> {
+  read: () => Promise<T | null>
+): Promise<T | null> {
   const deadline = Date.now() + ms
   for (;;) {
-    const socket = await read()
+    const found = await read()
     const left = deadline - Date.now()
-    if (socket || left <= 0) return socket
+    if (found || left <= 0) return found
     await sleep(Math.min(everyMs, left))
   }
 }
@@ -186,50 +225,84 @@ export function whenMessagingSocket(
   dir = REGISTRY_DIR,
   startOf = processStartUtc
 ): Promise<string | null> {
-  return socketWithin(ms, REGISTRY_IS_READ_AGAIN_AFTER_MS, () =>
+  return readWithin(ms, REGISTRY_IS_READ_AGAIN_AFTER_MS, () =>
     messagingSocketOf(sessionId, dir, startOf)
   )
 }
 
-// CC§11
-export const LIVE_REGISTRY_ON_A_MACHINE_SH = `for f in "$HOME"/.claude/sessions/*.json; do p=\${f##*/}; kill -0 "\${p%.json}" 2>/dev/null && cat "$f" && printf '\\0'; done; :`
+// CC§11 PLATFORM§3
+export const LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH = `for f in "$HOME"/.claude/sessions/*.json; do p=\${f##*/}; p=\${p%.json}; kill -0 "$p" 2>/dev/null || continue; if [ -r "/proc/$p/stat" ]; then read -r s < "/proc/$p/stat" || continue; s=\${s##*) }; set -- $s; [ $# -ge 20 ] || continue; shift 19; t=$1; else t=$(LC_ALL=C TZ=UTC ps -o lstart= -p "$p" 2>/dev/null); fi; [ -n "$t" ] || continue; cat "$f" 2>/dev/null; printf '\\0%s\\0' "$t"; done; :`
+
+const inKoloftsTmuxForTheSession = (pane: unknown, sessionId: string): boolean =>
+  typeof pane === 'string' && pane.startsWith(`${tmuxSessionName(sessionId)}:`)
 
 interface EntryOnMachine {
   sessionId?: unknown
+  procStart?: unknown
   kind?: unknown
+  tmux?: unknown
   messagingSocketPath?: unknown
   status?: unknown
+  startedAt?: unknown
+  sessionSince?: unknown
+}
+
+// CC§11
+function liveEntriesOnMachine(listing: string, sessionId: string): EntryOnMachine[] {
+  const parts = listing.split('\0')
+  const live: EntryOnMachine[] = []
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    let entry: EntryOnMachine
+    try {
+      entry = JSON.parse(parts[i])
+    } catch {
+      continue
+    }
+    if (entry.sessionId !== sessionId || typeof entry.procStart !== 'string') continue
+    if (sameStart(parts[i + 1], entry.procStart)) live.push(entry)
+  }
+  return live
+}
+
+// CC§5
+function tabEntriesOnMachine(listing: string, sessionId: string): EntryOnMachine[] {
+  return liveEntriesOnMachine(listing, sessionId).filter((entry) => !isABackgroundCopy(entry))
 }
 
 // CC§5 CC§11
-function tabEntriesOnMachine(liveRegistry: string, sessionId: string): EntryOnMachine[] {
-  return liveRegistry.split('\0').flatMap((text) => {
-    let entry: EntryOnMachine
-    try {
-      entry = JSON.parse(text)
-    } catch {
-      return []
-    }
-    return entry.sessionId === sessionId && entry.kind !== 'bg' ? [entry] : []
-  })
+export function heldOnMachineOutsideKoloft(listing: string, sessionId: string): boolean {
+  return tabEntriesOnMachine(listing, sessionId).some(
+    (entry) => !inKoloftsTmuxForTheSession(entry.tmux, sessionId)
+  )
 }
 
-export function tabSocketOnMachine(liveRegistry: string, sessionId: string): string | null {
-  for (const { messagingSocketPath } of tabEntriesOnMachine(liveRegistry, sessionId))
+export function tabSocketOnMachine(listing: string, sessionId: string): string | null {
+  for (const { messagingSocketPath } of tabEntriesOnMachine(listing, sessionId))
     if (typeof messagingSocketPath === 'string' && messagingSocketPath) return messagingSocketPath
   return null
 }
 
 // CC§11
 export function claudeShowsAPanelOnMachine(
-  liveRegistry: string,
+  listing: string,
   sessionId: string
 ): boolean | undefined {
   return panelFromStatus(
-    tabEntriesOnMachine(liveRegistry, sessionId)
+    tabEntriesOnMachine(listing, sessionId)
       .map((entry) => entry.status)
       .find((status): status is string => typeof status === 'string')
   )
+}
+
+export function onceOneClaudeHoldsIt(
+  ms: number,
+  since: () => Promise<number | null>
+): Promise<number | null> {
+  return readWithin(ms, REGISTRY_IS_READ_AGAIN_AFTER_MS, since)
+}
+
+export function heldByOneClaudeOnMachineSince(listing: string, sessionId: string): number | null {
+  return theOnlyOneTookOverAt(liveEntriesOnMachine(listing, sessionId))
 }
 
 const REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS = 1000
@@ -237,10 +310,10 @@ const REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS = 1000
 export function whenMessagingSocketOnMachine(
   sessionId: string,
   ms: number,
-  readLiveRegistry: () => Promise<string>
+  readListing: () => Promise<string>
 ): Promise<string | null> {
-  return socketWithin(ms, REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS, async () =>
-    tabSocketOnMachine(await readLiveRegistry(), sessionId)
+  return readWithin(ms, REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS, async () =>
+    tabSocketOnMachine(await readListing(), sessionId)
   )
 }
 

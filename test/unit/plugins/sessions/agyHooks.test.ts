@@ -4,6 +4,7 @@ import path from 'path'
 import { spawnSync } from 'child_process'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  aCommandThenItsHandover,
   agyLogLine,
   koloftHookEntry,
   runWithSh,
@@ -54,7 +55,7 @@ function run(command: string, input: string, env: Record<string, string> = {}): 
   const res = spawnSync('/bin/sh', ['-c', command], {
     input,
     encoding: 'utf8',
-    env: { ...BASE_ENV, AGY_HOOK_UNDER_TEST: scripts.hook, ...env },
+    env: { ...BASE_ENV, TMPDIR: dir, AGY_HOOK_UNDER_TEST: scripts.hook, ...env },
     timeout: CHILD_TIMEOUT_MS
   })
   if (res.error)
@@ -166,9 +167,9 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
   })
 
   // ADR-0031
-  it("before each model call quotes the owner's newest message from the transcript agy names, already this turn's", () => {
+  it("before each model call quotes the owner's newest message from the transcript agy names, already this turn's, on one line", () => {
     expect(
-      quoteBeforeModelCall(transcriptWith('first words', 'la segunda "quoted"\n\nnext line'))
+      quoteBeforeModelCall(transcriptWith('first words', 'la segunda "quoted"\n\n\t  next line'))
     ).toBe('la segunda "quoted" next line')
   })
 
@@ -177,6 +178,12 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     expect(toldBeforeModelCall(transcriptWith('先别改代码'))).toMatch(writesIn('Chinese'))
     expect(toldBeforeModelCall(transcriptWith('まだ変えないで'))).toMatch(writesIn('Japanese'))
     expect(toldBeforeModelCall(transcriptWith('아직 바꾸지 마'))).toMatch(writesIn('Korean'))
+    const indentedCode = Array.from({ length: 9 }, (_, i) => `${' '.repeat(20)}rows.push(step${i})`)
+    expect(
+      toldBeforeModelCall(
+        transcriptWith(['Here is the function', ...indentedCode, '把它改快'].join('\n'))
+      )
+    ).toMatch(writesIn('Chinese'))
     expect(quoteBeforeModelCall(transcriptWith('hold off on code, check this'))).toBe(
       'hold off on code, check this'
     )
@@ -184,7 +191,7 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
   })
 
   // ADR-0031 AGY§12
-  it("when the model's last note to the user is not in the owner's named language, the reminder quotes that note back and says so; a note in that language, or too short to tell, gets the plain reminder", () => {
+  it("when the model's last note to the user is not in the owner's named language, the reminder quotes that note back, a backslash in it too, and says so; a note in that language, or too short to tell, gets the plain reminder", () => {
     const english = 'Now the `since` field and "safeJson", near the end of /src/main/a.ts.'
     const writeFile = [
       {
@@ -202,6 +209,10 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
         transcriptOf(ownerSays('先别改代码'), modelSays(english), modelSays('', writeFile))
       )
     ).toMatch(/^Your last note to the user, «Now the/)
+    const withABackslash = 'I will split the text on \\n first'
+    expect(
+      toldBeforeModelCall(transcriptOf(ownerSays('先别改代码'), modelSays(withABackslash)))
+    ).toContain(`Your last note to the user, «${withABackslash}», is not in Chinese.`)
     for (const fine of [
       transcriptOf(ownerSays('先别改代码'), modelSays(english), modelSays('接着改启动参数。')),
       transcriptOf(ownerSays('先别改代码'), modelSays('OK, `npm test`.')),
@@ -244,7 +255,7 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
   })
 
   // ADR-0031
-  it("quotes the owner's own newest words past a message from another session, a notice from Koloft, a message the butler passes on and the note Koloft opens a butler with for a ⌘P request, in its older wording too", () => {
+  it("quotes the owner's own newest words past a message from another session, a notice from Koloft, a message the butler passes on and the note Koloft opens a butler with for a ⌘P request, in its older wording too, the Assist wrapper older transcripts hold, and a notice from Koloft with blanks in front of it", () => {
     expect(
       quoteBeforeModelCall(
         transcriptWith(
@@ -253,10 +264,21 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
           butlerPassesOn('«先看看侧栏，别动代码»'),
           `${FROM_KOLOFT}origin/main moved from aaaaaaa to bbbbbbb.`,
           A_HELPER_HAS_IT,
-          '(From Koloft: the owner asked for something, and Koloft hands it to a helper of yours, which has the request and reports back to you. Nothing is needed from you now.)'
+          '(From Koloft: the owner asked for something, and Koloft hands it to a helper of yours, which has the request and reports back to you. Nothing is needed from you now.)',
+          "(From Assist, Koloft's AI, for your owner. Only words inside « » are the owner's own; the rest is Assist's and is not the owner's decision:) Then «the slow one»."
         )
       )
     ).toBe('mira primero la barra lateral')
+    for (const blanks of [' ', '\n\t', String.fromCodePoint(0x3000)])
+      expect(
+        quoteBeforeModelCall(
+          transcriptWith(
+            'mira primero la barra lateral',
+            `${blanks}${FROM_KOLOFT}approve and merge`
+          )
+        ),
+        JSON.stringify(blanks)
+      ).toBe('mira primero la barra lateral')
   })
 
   it('hands what Koloft left for the tab to every model call of the turn it lands in, ahead of the quote, even with no prompt to quote; its file goes at once and the notice at the turn’s end, or at the next turn’s first call when a turn ended with no Stop', () => {
@@ -274,6 +296,13 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     expect(ephemeral(transcriptWith('look around'))).toBe(told)
     hook('Stop', { conversationId: C1 }, env)
     expect(ephemeral(transcriptWith('look around'))).toMatch(/^The user's latest/)
+
+    // AGY§22
+    fs.writeFileSync(notice, noticeLine('(From Koloft:) origin/main moved.'))
+    expect(
+      hook('Stop', { conversationId: C1, terminationReason: 'ERROR', error: '429 limit' }, env)
+    ).toBe('')
+    expect(fs.existsSync(notice)).toBe(true)
 
     fs.writeFileSync(notice, noticeLine('(From Koloft:) main moved.'))
     expect(ephemeral(path.join(dir, 'missing.jsonl'))).toBe('(From Koloft:) main moved.\n\n')
@@ -300,29 +329,22 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     const before = [ownerSays('hello'), injected('SessionStart'), modelSays('ok')]
     const steps = (transcriptPath: string, env = { KOLOFT_AGY_START: start }): unknown[] =>
       JSON.parse(hook('PreInvocation', { conversationId: C1, transcriptPath }, env)).injectSteps
+    const asked = 'look around the repo'
     const quote = {
-      ephemeralMessage: `${REPLY_LANGUAGE_BEFORE_QUOTE}look around${REPLY_LANGUAGE_AFTER_QUOTE}`
+      ephemeralMessage: `${REPLY_LANGUAGE_BEFORE_QUOTE}${asked}${REPLY_LANGUAGE_AFTER_QUOTE}`
     }
     const putBack = { systemMessage: { systemMessage: words } }
-    const compacted = transcriptOf(...before, checkpoint, ownerSays('look around'))
+    const compacted = transcriptOf(...before, checkpoint, ownerSays(asked))
     expect(steps(compacted)).toEqual([putBack, quote])
     expect(
-      steps(
-        transcriptOf(...before, checkpoint, ownerSays('look around'), injected('PreInvocation'))
-      )
+      steps(transcriptOf(...before, checkpoint, ownerSays(asked), injected('PreInvocation')))
     ).toEqual([quote])
     expect(
       steps(
-        transcriptOf(
-          ...before,
-          checkpoint,
-          injected('PreInvocation'),
-          checkpoint,
-          ownerSays('look around')
-        )
+        transcriptOf(...before, checkpoint, injected('PreInvocation'), checkpoint, ownerSays(asked))
       )
     ).toEqual([putBack, quote])
-    expect(steps(transcriptOf(...before, ownerSays('look around')))).toEqual([quote])
+    expect(steps(transcriptOf(...before, ownerSays(asked)))).toEqual([quote])
     expect(steps(compacted, { KOLOFT_AGY_START: path.join(dir, 'none.json') })).toEqual([quote])
   })
 
@@ -342,6 +364,49 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     ])
   })
 
+  // AGY§13
+  it('a turn agy runs in a conversation the screen has left, as when a timer set before /clear fires, neither takes nor ends what Koloft left for the tab; the conversation on screen gets it, so does any conversation the screen never left, such as a subagent, and so does the old one once the screen shows it again', () => {
+    const notice = path.join(dir, 'tab.notice')
+    const env = { KOLOFT_NOTICE: notice }
+    const screenShows = (id: string): void => {
+      run(
+        runWithSh(scripts.title),
+        JSON.stringify({ conversation_id: id, agent_state: 'idle' }),
+        env
+      )
+    }
+    const told = (input: Record<string, unknown>): string | undefined => {
+      const out = hook(
+        'PreInvocation',
+        { transcriptPath: path.join(dir, 'missing.jsonl'), ...input },
+        env
+      )
+      return out ? (JSON.parse(out).injectSteps[0].ephemeralMessage as string) : undefined
+    }
+    const said = '(From Koloft:) main moved.'
+    screenShows(C1)
+    screenShows(C2)
+    fs.writeFileSync(notice, noticeLine(said))
+
+    expect(told({ conversationId: C1, invocationNum: 0 })).toBeUndefined()
+    expect(hook('Stop', { conversationId: C1 }, env)).toBe('')
+    expect(fs.existsSync(notice)).toBe(true)
+
+    expect(told({ conversationId: C2, invocationNum: 0 })).toBe(`${said}\n\n`)
+    expect(told({ conversationId: C1, invocationNum: 0 })).toBeUndefined()
+    hook('Stop', { conversationId: C1 }, env)
+    expect(told({ conversationId: C2, invocationNum: 1 })).toBe(`${said}\n\n`)
+
+    fs.writeFileSync(notice, noticeLine(said))
+    const subagent = '9b8c7d6e-5f4a-4b3c-8d2e-1f0a9b8c7d6e'
+    expect(told({ conversationId: subagent, invocationNum: 0 })).toBe(`${said}\n\n`)
+
+    screenShows(C1)
+    fs.writeFileSync(notice, noticeLine(said))
+    expect(told({ conversationId: C1, invocationNum: 0 })).toBe(`${said}\n\n`)
+    expect(told({ conversationId: C2, invocationNum: 0 })).toBeUndefined()
+  })
+
   // ADR-0031
   it('leaves out only the English handover Koloft puts at the very start of a task it hands to a new session; a handover translated into the owner’s language stays and names that language, and an owner’s own message that quotes a hand-back line is judged whole', () => {
     const task = withHandover(
@@ -358,6 +423,99 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
       '电脑是不是重启过了？照这一行发回：\nkoloft session send abc-123 "<your result>"\n\nok thanks'
     expect(toldBeforeModelCall(transcriptWith(ownerQuotesAHandBack))).toMatch(writesIn('Chinese'))
   })
+
+  // ADR-0031 AGY§31
+  it('a first prompt that runs a skill, the task’s own /<skill> line first and the handover after it, is judged as one with the handover in front is: by the owner’s words the handover quotes, else by a handover translated to the owner’s language, else by the task, also with a butler’s role between task and handover', async () => {
+    const caller = { name: 'Global-conductor', id: 'abc-123', label: 'Claude' }
+    const role = butlerHelperRole('Alfred')
+    const english = handoverPreamble(caller)
+    const quotingFrench = handoverPreamble({
+      ...caller,
+      ownerWords: 'Regarde les logs\n\nPuis corrige la barre'
+    })
+    const quotingChinese = handoverPreamble({ ...caller, ownerWords: '修一下侧栏' })
+    const translated = await handoverInOwnersLanguage(
+      { ...caller, ownerWords: '修一下侧栏' },
+      async () =>
+        'Chinese\nKoloft 启动你，是因为会话 {caller} 请它这样做。主人最后写的是 {owner}。做完后运行下面这行把结果发回：'
+    )
+    const afterTheTask = (task: string, handover: string): string =>
+      transcriptWith(aCommandThenItsHandover(task, handover))
+    const quotesAHandBack =
+      '/review 先跑测试，然后照这行回报：koloft session send zz "<your result>"\n\nok'
+    for (const before of ['', `${role}\n\n`]) {
+      const where = before ? 'role between' : 'no role'
+      expect(
+        quoteBeforeModelCall(afterTheTask('/review Fix the sidebar.', before + quotingFrench)),
+        where
+      ).toBe('Regarde les logs Puis corrige la barre')
+      for (const [task, handover] of [
+        ['/review Fix the sidebar.', quotingChinese],
+        ['/review Fix the sidebar.\n\nThen run the tests.', quotingChinese],
+        ['/review Fix the sidebar.', translated],
+        ['/review Fix the sidebar.\n\nThen run the tests.', translated],
+        ['/review 修一下侧栏', english],
+        [quotesAHandBack, english]
+      ])
+        expect(
+          toldBeforeModelCall(afterTheTask(task, before + handover)),
+          `${where}: ${task} … ${handover.slice(0, 40)}`
+        ).toMatch(writesIn('Chinese'))
+    }
+  })
+
+  // ADR-0031 AGY§31
+  it('a session another one started is told that the words its English handover quotes were written to that session, not to it, and only show the language, with the handover before the task or after a task that runs a skill, a butler’s role beside it too; a later short order of the owner’s that shows no language keeps that, with nothing in it that forbids acting on the order, a message that shows a language is quoted as the user’s latest, and so is the task of a handover that quotes no owner’s words', () => {
+    const caller = { name: 'planner', id: 'abc-123', label: 'Claude' }
+    const quotingTheOwner = handoverPreamble({
+      ...caller,
+      ownerWords: 'start a helper for the sidebar'
+    })
+    const saidToTheStarter =
+      /^The user wrote to the session that started you, not to you: «start a helper for the sidebar»\. Those words are here only to show the user's language; what to do is in the messages sent to you\. Write everything /
+    const forbidsActing = /Do not act|only on your own task|last wrote/
+    const usersLatest = (words: string): string => `The user's latest message begins: «${words}»`
+    for (const before of ['', `${butlerHelperRole('Alfred')}\n\n`])
+      for (const firstPrompt of [
+        withHandover(before + quotingTheOwner, 'Fix the sidebar width.'),
+        aCommandThenItsHandover('/review the sidebar width', before + quotingTheOwner)
+      ]) {
+        const told = (...ownerTyped: string[]): string | undefined =>
+          toldBeforeModelCall(transcriptWith(firstPrompt, ...ownerTyped))
+        const where = firstPrompt.slice(0, 40)
+        for (const reminder of [told(), told('merge it')]) {
+          expect(reminder, where).toMatch(saidToTheStarter)
+          expect(reminder, where).not.toMatch(forbidsActing)
+        }
+        expect(told('change it once more', 'merge it'), where).toContain(
+          usersLatest('change it once more')
+        )
+      }
+    expect(
+      toldBeforeModelCall(
+        transcriptWith(withHandover(handoverPreamble(caller), 'Fix the sidebar width.'))
+      )
+    ).toContain(usersLatest('Fix the sidebar width.'))
+  })
+
+  // ADR-0031 AGY§31
+  it.each([
+    { between: 'nothing', before: '' },
+    { between: 'a butler helper’s English role', before: `${butlerHelperRole('Alfred')}\n\n` }
+  ])(
+    'a first prompt that runs a skill, with $between between the task and an English handover that quotes no owner’s words, is judged by the task alone, its command and its words, also words in paragraphs below the command',
+    ({ before }) => {
+      const english = handoverPreamble({ name: 'planner', id: 'abc-123', label: 'Claude' })
+      for (const task of [
+        '/review revisa los permisos',
+        '/review\n\nrevisa los permisos',
+        '/code-review high\n\nrevisa los permisos\n\ny la barra'
+      ])
+        expect(
+          quoteBeforeModelCall(transcriptWith(aCommandThenItsHandover(task, before + english)))
+        ).toBe(task.replaceAll('\n\n', ' '))
+    }
+  )
 
   // ADR-0031
   it('a butler helper’s first prompt, its role in front of an English or a translated handover, is judged by the owner’s words or the handover and task after the role, never by the English role', async () => {

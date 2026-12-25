@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { SessionInfo } from '@shared/types'
-import { refused, splitAtDashes, type AgentReply } from '@core/command'
+import { answered, GH_ASK_VERB, refused, splitAtDashes, type AgentReply } from '@core/command'
 import type { Commands } from '@core/commands'
 import { watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
 import { anotherLiveInstanceOwns } from './ptyManager'
@@ -18,7 +18,7 @@ export interface AgentRequest {
 export const AGENT_TOOLS_OFF =
   "koloft: Koloft's agent tools are not on for this session: the owner turned them off in Koloft's Settings."
 const UNKNOWN_TAB = 'koloft: Koloft does not know this session.'
-export const NOT_ITS_PASS = `koloft: Koloft could not tell this request comes from the session it names: ${TAB_PASS_ENV} is missing here, or is not that session's.`
+export const NOT_ITS_PASS = `koloft: Koloft could not tell this request comes from the session it names: ${TAB_PASS_ENV} is missing here, or is not that session's. If a setting of this agent limits which environment variables its commands get, tell the owner to let KOLOFT_* through there and restart this session.`
 const UNREADABLE = 'koloft: Koloft could not read this request.'
 
 export function parseAgentRequest(raw: unknown): AgentRequest | null {
@@ -142,7 +142,8 @@ export class AgentRequests {
   ): Promise<AgentReply> {
     if (!req) return refused(UNREADABLE)
     if (!tabId) return refused(UNKNOWN_TAB)
-    if (!this.deps.enabled(tabId)) return refused(AGENT_TOOLS_OFF)
+    if (!this.deps.enabled(tabId))
+      return req.argv[0] === GH_ASK_VERB ? answered('') : refused(AGENT_TOOLS_OFF)
     const session = this.deps.session(tabId)
     if (!session) return refused(UNKNOWN_TAB)
     const [verb = 'help', ...args] = asksForHelp(req.argv) ? ['help'] : req.argv

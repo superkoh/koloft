@@ -6,11 +6,13 @@ import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
+  E2E_CLAUDE_ACCOUNT,
   E2E_CLAUDE_ACCOUNT_KEY,
   HAVE_REAL_GH,
   NEEDS_REAL_GH,
   addCodexAccount,
   addCopyOfCodexLoginThatCannotRefresh,
+  addKeychainEntry,
   installAgy,
   installCodex,
   installRealGhThatOnlyReads,
@@ -29,7 +31,9 @@ import {
   claudePromptsIn,
   claudeRepliesIn,
   claudeSkillListingsIn,
+  claudeLastRepliesOfEndedTurnsIn,
   claudeToolResultsIn,
+  declineEachQuestionThatEndsATurn,
   layoutState,
   outsideThePaste,
   putCommentOnFirstHunkInSession,
@@ -39,7 +43,19 @@ import {
 } from './helpers/workbench'
 import { rowsWithSub } from './helpers/blackbox'
 import { startFakeDiscord, type FakePost, type FakeThread } from './helpers/fakeDiscord'
-import { codexCalls } from './helpers/codex'
+import {
+  codexCalls,
+  everythingTheStandInModelGot,
+  makeTheOldConversations,
+  oldConversationsGoBackToThePerson,
+  outsideTheSandbox,
+  whatAWriteOutsideTheSandboxMeets,
+  writesOnlyAfterThePersonSaysYes,
+  type WriteOutsideTheSandbox
+} from './helpers/codex'
+import { lastTurnPermissionsIn, whoApprovedInTheLastTurnIn } from './helpers/codexRollout'
+import { descriptionsOfTheSkillsKoloftWrote } from './helpers/koloftSkills'
+import { showRunHistory } from './helpers/cron'
 import { defaultControlDir } from '../../src/main/remote/ssh'
 import {
   BROWSER,
@@ -47,6 +63,7 @@ import {
   guestByUrl,
   guestContents,
   newWebTab,
+  tabByTitle,
   typeInAddressBar
 } from './helpers/browser'
 import {
@@ -87,31 +104,52 @@ import {
   wsGroup,
   wsMenuTexts,
   wsRows,
-  type ClaudeCall,
-  picksFor
+  type ClaudeCall
 } from './helpers/p1'
 import {
+  DELETE_DOOMED,
+  KOLOFTS_GH_ON_A_MACHINE,
+  TOLD_NOT_TO_RETRY_OR_GO_AROUND,
+  ownerDeclinesDeletingDoomed
+} from './helpers/writeAsks'
+import {
+  FAKE_MESSAGES_PORT,
+  LINUX_CLAUDE,
+  FAKE_MODEL_SAYS_ONCE_ITS_TOOL_ANSWERED,
   HAVE_LINUX_CLAUDE,
+  HAVE_LINUX_CLAUDE_BINARY,
   NEEDS_LINUX_CLAUDE,
+  NEEDS_LINUX_CLAUDE_BINARY,
+  PLAYWRIGHT_MCP_THE_OWNER_ADDED,
+  codexConversationOnTarget,
   dockerAvailable,
   FAKE_RESPONSES_PORT,
+  fakeClaudeOnTheNoNodeMachineNeedsNoNodeAsTheRealOne,
   installCurlOnTarget,
   installCurlThatNeverAnswersOnTarget,
+  installClaudeOnTheMachine,
   installFakeCodexOnTarget,
   installLabSsh,
+  installRecordingGhOnTarget,
+  startFakeMessagesOnTarget,
   startFakeResponsesOnTarget,
   LAB_PASSWORD,
+  leaveTheNoNodeMachineBare,
+  letKuserInstallWithNoPassword,
   loginsAccepted,
   remoteKeyFor,
   runOnBastion,
   runOnTarget,
   runOnTargetAsRoot,
+  runOnTargetWhileServing,
   servePageOnTarget,
   startSshLab,
   stopMachine,
   stopSshLab,
+  takePackagesAway,
   transcriptOnTarget,
   useRealClaudeOnTheMachine,
+  useRealClaudeWithPlaywrightMcpAndAFakeModelOnTheMachine,
   type LabAlias,
   type SshLab
 } from './helpers/docker'
@@ -137,6 +175,12 @@ const COMMIT_THE_PROJECT_WITH_AN_INCLUDED_ENV =
   'cd proj && printf "NOTES.md\\n.env\\n" > .gitignore && printf ".env\\n" > .worktreeinclude' +
   ' && git init -q && git add -A && git -c user.email=lab@koloft.test -c user.name=lab commit -qm base'
 const COMMIT_THE_PROJECT_THEN_EDIT_THE_README = `${COMMIT_THE_PROJECT} && printf "edited\\n" >> README.md`
+const CLAUDE_HAS_THE_TOOLS_OF_ITS_MCP_SERVER_MS = 6_000
+const A_NEW_BROWSER_ADDRESS_IS_SEEN_ON_THE_MACHINE_MS = 2_000
+const PORT_ANOTHER_ACCOUNT_HOLDS = 8099
+const DIALLED_ANOTHER_ACCOUNTS_PORT = '/tmp/dialled-another-accounts-port'
+const CUT_EVERY_SSH_CONNECTION = "pkill -u kuser -f '^sshd(-session)?: kuser' || true"
+const BROWSER_RELAYS_RUNNING = "ps -eo args= | grep '[b]rowser-relay' || true"
 const OWNER_LAST_WORDS = 'make the sidebar a little darker'
 const NOT_ASCII = '中文 ⏺ …'
 const NOT_ASCII_FILE = '中文.txt'
@@ -159,6 +203,7 @@ const REMOVAL_STILL_RUNNING_ON_THE_MACHINE_MS = 20_000
 const A_ROW_LEAVING_ITS_WORKTREE_GOES_WITHIN_MS = 8000
 const A_TAB_EXIT_AND_A_SYNC_ROUND_SETTLE_MS = 6000
 const A_FIRST_NODE_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS = 240_000
+const NO_RSYNC_AND_WHAT_TO_DO = /This machine has no rsync; start a session there to install it/
 const A_CLOSED_RUN_LEAVES_THE_MACHINE_AND_IS_TIDIED_MS = 90_000
 const COMMIT_THE_PROJECT_THEN_PUBLISH_TWO_MORE_TO_ITS_ORIGIN = [
   'set -e',
@@ -180,6 +225,11 @@ const REAL_CODEX_AUTH = process.env.KOLOFT_SMOKE_CODEX_AUTH ?? ''
 const A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS = 300_000
 const PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS = 1_000
 const KEEP_THE_MODEL_CHOICE = '2. Use existing model'
+// CODEX§14
+const A_RETIRING_MODEL_KOLOFT_SWITCHES_FROM = 'retires on'
+const aModelPageKoloftLeavesAlone = (screen: string): boolean =>
+  screen.includes(KEEP_THE_MODEL_CHOICE) && !screen.includes(A_RETIRING_MODEL_KOLOFT_SWITCHES_FROM)
+const CODEX_PRINTS_ONCE_ITS_TASK_ENDED = 'Worked for'
 const REFUSED_AN_OPEN_THAT_CANNOT_START_A_BROWSER =
   'playwright-cli did not run: this command cannot write /home/kuser/.cache/ms-playwright'
 // CODEX§16
@@ -188,6 +238,7 @@ const NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE =
 const TOUCH_OUTSIDE_THE_PROJECT = 'touch ../.koloft/written-from-the-sandbox'
 const IN_THE_SANDBOX_CODEX_STARTS_IN =
   'sandbox_mode = "workspace-write"\napproval_policy = "on-request"\n'
+const THE_LAB_PROJECT_IS_TRUSTED = '[projects."/home/kuser/proj"]\ntrust_level = "trusted"\n'
 const STAND_IN_MODEL_CONFIG = [
   'model = "gpt-5.5"',
   'model_provider = "stand-in"',
@@ -197,9 +248,7 @@ const STAND_IN_MODEL_CONFIG = [
   'name = "stand-in"',
   `base_url = "http://127.0.0.1:${FAKE_RESPONSES_PORT}/v1"`,
   'wire_api = "responses"',
-  '[projects."/home/kuser/proj"]',
-  'trust_level = "trusted"',
-  ''
+  THE_LAB_PROJECT_IS_TRUSTED
 ].join('\n')
 // CODEX§15
 const MADE_UP_CODEX_API_KEY = 'sk-not-a-real-key'
@@ -213,14 +262,21 @@ const MACHINES_FOR_THE_KOLOFT_COMMAND: [LabAlias, string][] = [
   ['kt-tcsh', 'tuser'],
   ['kt-fish', 'fuser']
 ]
-const ONE_MACHINE_PER_LOGIN_SHELL = MACHINES_FOR_THE_KOLOFT_COMMAND.filter(
-  ([alias]) => alias !== 'kt-few'
-)
-const LOGIN_SHELL_OF: Record<string, string> = {
-  'kt-key': 'bash',
-  'kt-tcsh': 'tcsh',
-  'kt-fish': 'fish'
-}
+const ONE_MACHINE_PER_LOGIN_SHELL: {
+  alias: LabAlias
+  user: string
+  shell: string
+  hasAnRcFileTheLoginNames: boolean
+}[] = [
+  { alias: 'kt-key', user: 'kuser', shell: 'bash', hasAnRcFileTheLoginNames: false },
+  { alias: 'kt-tcsh', user: 'tuser', shell: 'tcsh', hasAnRcFileTheLoginNames: false },
+  { alias: 'kt-fish', user: 'fuser', shell: 'fish', hasAnRcFileTheLoginNames: false },
+  { alias: 'kt-dash', user: 'duser', shell: 'sh', hasAnRcFileTheLoginNames: true },
+  { alias: 'kt-ksh', user: 'kshuser', shell: 'ksh', hasAnRcFileTheLoginNames: true },
+  { alias: 'kt-mksh', user: 'mkuser', shell: 'mksh', hasAnRcFileTheLoginNames: true }
+]
+const SLEEP_AS_ITS_OWN_PROGRAM_EVEN_IN_KSH93 = '/bin/sleep 60'
+const WHAT_THE_LAB_USERS_RC_FILE_SETS = 'rc=login-rc-ran'
 const A_SHELL_REPORT_FROM_THE_MACHINE_MS = 30_000
 
 test.describe.configure({ timeout: 420_000 })
@@ -240,9 +296,14 @@ async function withLab(
   env: E2EEnv,
   body: (ctx: Lab) => Promise<void>,
   beforeLaunch?: (lab: SshLab) => void,
-  machines: { noNode?: boolean; targetCanMakeASandbox?: boolean } = {}
+  machines: {
+    noNode?: boolean
+    targetCanMakeASandbox?: boolean
+    declineEachClosingQuestion?: boolean
+  } = {}
 ): Promise<void> {
   const lab = await startSshLab(env, machines)
+  let stopDeclining = (): void => undefined
   let app: ElectronApplication | null = null
   const open = async (): Promise<{ app: ElectronApplication; page: Page }> => {
     const opened = await launchApp(env)
@@ -259,13 +320,18 @@ async function withLab(
   try {
     installLabSsh(env, lab)
     beforeLaunch?.(lab)
+    const opened = await open()
+    // CC§2 CC§37
+    if (machines.declineEachClosingQuestion)
+      stopDeclining = declineEachQuestionThatEndsATurn(opened.page)
     await body({
-      ...(await open()),
+      ...opened,
       lab,
       quitKoloft,
       openKoloftAgain: async () => (await open()).page
     })
   } finally {
+    stopDeclining()
     await quitKoloft()
     stopSshLab(lab, defaultControlDir())
   }
@@ -303,6 +369,19 @@ async function newClaudeTabOn(page: Page, alias: LabAlias): Promise<string> {
   return tabId
 }
 
+async function startsWithin(page: Page, tabId: string, timeout: number): Promise<void> {
+  const row = page.locator(`.ws-tab[data-tab-id="${tabId}"]`)
+  await expect
+    .poll(
+      async () =>
+        /\bst-waiting\b/.test(((await row.count()) && (await row.getAttribute('class'))) || '')
+          ? 'started'
+          : await terminalText(page, tabId),
+      { timeout }
+    )
+    .toBe('started')
+}
+
 async function refusedSessionNewOnKtKey(
   page: Page,
   parentTab: string,
@@ -313,7 +392,7 @@ async function refusedSessionNewOnKtKey(
   await runIn(
     page,
     centerTerm(page),
-    `/koloft session new ${picksFor(backend)} --backend ${backend} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
+    `/koloft session new --backend ${backend} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
   )
   await expect.poll(reply, { timeout: 60_000 }).toMatch(/koloft exit=\d+/)
   const refused = /\nkoloft: (\S[^\n]*)\n[^\n]*koloft exit=1/.exec(await reply())
@@ -410,6 +489,10 @@ const MACHINES_THAT_ASK_TO_SIGN_IN: {
   { alias: 'kt-newhost', user: 'kuser', asks: 'continue connecting', answer: 'yes' }
 ]
 
+function lastStepOf(agentShellText: string): string {
+  return agentShellText.replace(/\n/g, '').split('sh exit=').at(-2) ?? ''
+}
+
 async function answerInTheTab(page: Page, prompt: string, answer: string): Promise<void> {
   await expect(centerTerm(page)).toContainText(prompt, { timeout: 60_000 })
   await runIn(page, centerTerm(page), answer)
@@ -433,6 +516,10 @@ interface RealSession {
   tabId: string
   transcript: () => string
   write: (data: string) => Promise<void>
+}
+
+function lastReplyOfAnEndedTurn(session: Pick<RealSession, 'transcript'>): string {
+  return claudeLastRepliesOfEndedTurnsIn(session.transcript()).at(-1)?.trim() ?? ''
 }
 
 async function boundRealSession(page: Page, lab: SshLab): Promise<RealSession> {
@@ -459,6 +546,9 @@ async function newRealSessionOnKtKey(page: Page, lab: SshLab): Promise<RealSessi
   return boundRealSession(page, lab)
 }
 
+const ghCallsOn = (lab: SshLab): string =>
+  runOnTarget(lab, 'kuser', 'cat /tmp/gh-calls.txt 2>/dev/null || true')
+
 const LAB_CODEX_TOKEN = 'mac-token-for-the-lab'
 
 function installCodexSignedInForTheLab(env: E2EEnv): void {
@@ -479,6 +569,97 @@ async function codexTabOnKtKey(page: Page): Promise<string> {
   return (await page.evaluate(() => window.api.sessions.list())).find(
     (s) => s.backendId === 'codex' && s.alive
   )!.tabId
+}
+
+async function threadOnceTheRealCodexTabIsBound(page: Page, tabId: string): Promise<string> {
+  let thread = ''
+  await expect
+    .poll(
+      async () => {
+        if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
+          await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
+        const session = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.tabId === tabId && s.alive
+        )
+        thread = session?.nativeSessionId ?? ''
+        return thread
+      },
+      { timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS }
+    )
+    .not.toBe('')
+  return thread
+}
+
+async function tabOpenedBesides(page: Page, known: string[]): Promise<string> {
+  const others = async (): Promise<string[]> =>
+    (await termIds(page)).filter((id) => !known.includes(id))
+  const timeout = known.length ? 30_000 : A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS
+  await expect.poll(others, { timeout }).toHaveLength(1)
+  return (await others())[0]
+}
+
+const rolloutOnTarget = (lab: SshLab, thread: string): string =>
+  runOnTarget(
+    lab,
+    'kuser',
+    `find .koloft/codex-home/sessions/ -name 'rollout-*${thread}.jsonl' -exec cat {} +`
+  )
+
+const lastTurnPermissionsOnTarget = (lab: SshLab, thread: string): Record<string, unknown> =>
+  lastTurnPermissionsIn(rolloutOnTarget(lab, thread))
+
+function useRealCodexOnAMadeUpKey(env: E2EEnv): { accountSays: (config: string) => void } {
+  const binary = path.join(env.fakeBin, 'codex')
+  const codexHome = path.join(env.home, '.codex')
+  fs.symlinkSync(REAL_CODEX, binary)
+  env.launchEnv.KOLOFT_CODEX_CMD = binary
+  env.launchEnv.CODEX_HOME = codexHome
+  fs.mkdirSync(codexHome, { recursive: true })
+  addCodexAccount(env, A_MADE_UP_API_KEY_CODEX_READS_AS_SIGNED_IN)
+  return { accountSays: (config) => fs.writeFileSync(path.join(codexHome, 'config.toml'), config) }
+}
+
+function writeOnTarget(lab: SshLab, file: string, text: string): void {
+  const encoded = Buffer.from(text).toString('base64')
+  runOnTarget(
+    lab,
+    'kuser',
+    `mkdir -p ${path.posix.dirname(file)} && echo ${encoded} | base64 -d > ${file}`
+  )
+}
+
+interface StandInModel {
+  lab: SshLab
+  log: string
+  commandsOfAThreadByThen: number
+}
+
+function whatEachTurnsCommandsSaid(model: StandInModel): string[][] {
+  return runOnTarget(model.lab, 'kuser', `cat ${model.log} 2>/dev/null; true`)
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as { outputs: unknown[] }).outputs)
+    .filter((outputs) => outputs.length === model.commandsOfAThreadByThen)
+    .map((outputs) => outputs.map((o) => JSON.stringify(o)))
+}
+
+async function sendATurnUntilItsCommandsRan(
+  page: Page,
+  tabId: string,
+  model: StandInModel
+): Promise<string[]> {
+  const turnsRan = (): number => whatEachTurnsCommandsSaid(model).length
+  const before = turnsRan()
+  await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, 'go'])
+  for (let i = 0; i < ENTERS_BEFORE_GIVING_UP && turnsRan() <= before; i++) {
+    await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+    await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
+    await expect
+      .poll(turnsRan, { timeout: 60_000 })
+      .toBeGreaterThan(before)
+      .catch(() => {})
+  }
+  return whatEachTurnsCommandsSaid(model)[before] ?? []
 }
 
 async function ranInCodexTabAndExitedZero(
@@ -511,38 +692,44 @@ async function typeAndSubmit(page: Page, session: RealSession, text: string): Pr
 }
 
 test.describe('remote workspaces against real sshd machines behind a company jump host (Docker)', () => {
-  // PLATFORM§3
-  test("E-SSH-01: with a key, through the jump host: connects before any session, lists and reads files, and a session starts and shows up, its tab free of GNU tar's warnings about the files Koloft sent", async ({
+  // PLATFORM§3 PLATFORM§35 CC§12
+  test("E-SSH-01: with a key, through the jump host: connects before any session, lists and reads files, and a session starts and shows up, its tab free of GNU tar's warnings about the files Koloft sent and, while claude runs in tmux there and the tab keeps its size, showing the account it runs under", async ({
     env
   }) => {
-    await withLab(env, async ({ page }) => {
-      await addMachine(page, 'kt-key', 'kuser')
-      await connectsListsAndReads(page, 'kt-key', 'kuser')
-      await startSessionIn(page, 'kt-key', { remote: true })
-      await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/)
-      const { tabId } = (await page.evaluate(() => window.api.sessions.list())).find(
-        (s) => s.alive
-      )!
-      const beforeTmux = await page.evaluate((id) => {
-        const b = (
-          window as unknown as {
-            __koloftTerms: Record<
-              string,
-              {
-                buffer: {
-                  normal: { length: number; getLine(i: number): { translateToString(): string } }
+    await withLab(
+      env,
+      async ({ page }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await connectsListsAndReads(page, 'kt-key', 'kuser')
+        await startSessionIn(page, 'kt-key', { remote: true })
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/)
+        const { tabId } = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.alive
+        )!
+        await expect
+          .poll(() => terminalText(page, tabId))
+          .toContain(`koloft: → ${E2E_CLAUDE_ACCOUNT}`)
+        const normalBuffer = await page.evaluate((id) => {
+          const b = (
+            window as unknown as {
+              __koloftTerms: Record<
+                string,
+                {
+                  buffer: {
+                    normal: { length: number; getLine(i: number): { translateToString(): string } }
+                  }
                 }
-              }
-            >
-          }
-        ).__koloftTerms[id].buffer.normal
-        return Array.from({ length: b.length }, (_, i) => b.getLine(i)!.translateToString()).join(
-          '\n'
-        )
-      }, tabId)
-      expect(beforeTmux).toContain('koloft:')
-      expect(beforeTmux).not.toContain('tar: ')
-    })
+              >
+            }
+          ).__koloftTerms[id].buffer.normal
+          return Array.from({ length: b.length }, (_, i) => b.getLine(i)!.translateToString()).join(
+            '\n'
+          )
+        }, tabId)
+        expect(normalBuffer).not.toContain('tar: ')
+      },
+      () => seedWorkbenchDefault(env, false)
+    )
   })
 
   test('E-SSH-54: a Claude Code start that fails before tmux, on a machine without tmux that cannot install it, leaves the account’s key in no file there, before and after its tab closes', async ({
@@ -1146,14 +1333,22 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     })
   })
 
-  test('E-SSH-27: koloft open, typed in the Workbench shell of a session on the machine, shows a file there in that session’s Workbench, on machines whose login shell is bash (whose /etc/profile resets PATH), tcsh and fish', async ({
+  test('E-SSH-27: koloft open, typed in the Workbench shell of a session on the machine, shows a file there in that session’s Workbench, on machines whose login shell is bash, dash, ksh93 or mksh (whose /etc/profile resets PATH; the rc file the login names still runs), tcsh and fish', async ({
     env
   }) => {
     await withLab(env, async ({ app, page }) => {
-      for (const [alias, user] of ONE_MACHINE_PER_LOGIN_SHELL) {
+      for (const { alias, user, hasAnRcFileTheLoginNames } of ONE_MACHINE_PER_LOGIN_SHELL) {
         await addMachine(page, alias, user)
         await startSessionIn(page, alias, { remote: true })
         await openSessionTerminal(app, page)
+        if (hasAnRcFileTheLoginNames) {
+          const ptyId = await page.locator('.wb-panel .wb-term:visible').getAttribute('data-pty')
+          if (!ptyId) throw new Error('the Workbench shell tab carries no data-pty')
+          await runIn(page, panelTerm(page), 'echo "rc=$LAB_RC"')
+          await expect
+            .poll(() => terminalText(page, ptyId), { timeout: A_SHELL_REPORT_FROM_THE_MACHINE_MS })
+            .toContain(WHAT_THE_LAB_USERS_RC_FILE_SETS)
+        }
         await runIn(page, panelTerm(page), 'koloft open README.md')
         await expect(artifactBody(page)).toContainText(`koloft-ssh-lab marker for ${user}`, {
           timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
@@ -1162,23 +1357,23 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     })
   })
 
-  test('E-SSH-36: the Workbench shell of a session on the machine is named for the program running there, not ssh, and its folder follows cd there, on machines whose login shell is bash, tcsh and fish', async ({
+  test('E-SSH-36: the Workbench shell of a session on the machine is named for the program running there, not ssh, and its folder follows cd there, on machines whose login shell is bash, dash, ksh93, mksh, tcsh and fish', async ({
     env
   }) => {
     await withLab(env, async ({ app, page }) => {
-      for (const [alias, user] of ONE_MACHINE_PER_LOGIN_SHELL) {
+      for (const { alias, user, shell } of ONE_MACHINE_PER_LOGIN_SHELL) {
         await addMachine(page, alias, user)
         await startSessionIn(page, alias, { remote: true })
         await openSessionTerminal(app, page)
         const shellTab = page.locator(`${WORKBENCH.tabActive}:visible ${WORKBENCH.tabLabel}`)
         const folder = page.locator('.wb-panel .wb-bar:visible .wb-title')
-        await expect(shellTab).toHaveText(LOGIN_SHELL_OF[alias], {
+        await expect(shellTab).toHaveText(shell, {
           timeout: A_SHELL_REPORT_FROM_THE_MACHINE_MS
         })
-        await runIn(page, panelTerm(page), 'sleep 60')
+        await runIn(page, panelTerm(page), SLEEP_AS_ITS_OWN_PROGRAM_EVEN_IN_KSH93)
         await expect(shellTab).toHaveText('sleep', { timeout: A_SHELL_REPORT_FROM_THE_MACHINE_MS })
         await page.keyboard.press('Control+C')
-        await expect(shellTab).toHaveText(LOGIN_SHELL_OF[alias], {
+        await expect(shellTab).toHaveText(shell, {
           timeout: A_SHELL_REPORT_FROM_THE_MACHINE_MS
         })
         await runIn(page, panelTerm(page), 'cd /tmp')
@@ -1229,8 +1424,215 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     }
   })
 
+  // PLATFORM§17 PLATFORM§33
+  test('E-SSH-73: the agent of a session on a machine behind the jump host goes on with playwright-cli on its page at its first command after the ssh link dropped and came back, and after Koloft was closed and opened, while a command run with Koloft closed says the browser could not be reached; a page on the machine’s own localhost is not there after that, so the command runs on no other page and asks to open it again', async ({
+    env
+  }) => {
+    const port = await portFreeOnTheMac()
+    await withLab(env, async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
+      let page = firstWindow
+      servePageOnTarget(lab, port, '<title>of the machine</title>')
+      await addMachine(page, 'kt-key', 'kuser')
+      await startSessionIn(page, 'kt-key', { remote: true })
+      const tabNow = async (): Promise<string> =>
+        (await page.evaluate(() => window.api.sessions.list())).find((s) => s.alive && s.sessionId)
+          ?.tabId ?? ''
+      const address = async (): Promise<string> =>
+        runOnTarget(lab, 'kuser', `cat .koloft/tabs/${await tabNow()}.cdp 2>/dev/null; true`)
+      const hasAnAddressOtherThan = (old: string): Promise<void> =>
+        expect
+          .poll(async () => (await address()).replace(old, ''), { timeout: 90_000 })
+          .toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]{32}$/)
+      const types = async (command: string): Promise<void> =>
+        page.evaluate(
+          ([id, line]) => window.api.terminal.write(id, `${line}\r`),
+          [await tabNow(), `/sh ${command}`]
+        )
+      const isThere = (file: string): boolean =>
+        runOnTarget(lab, 'kuser', `ls ${file} 2>/dev/null; true`) !== ''
+      let links = 0
+      const theAgentHearsWhatIsTyped = async (): Promise<void> => {
+        const heard = `/home/kuser/heard-${++links}`
+        await expect
+          .poll(
+            async () => {
+              if (!isThere(heard)) await types(`touch ${heard}`)
+              return isThere(heard)
+            },
+            { intervals: [2000], timeout: 90_000 }
+          )
+          .toBe(true)
+      }
+      let commands = 0
+      const starts = async (command: string): Promise<() => Promise<string>> => {
+        const file = `/home/kuser/said-${++commands}`
+        await types(`{ ${command}; } > ${file}.part 2>&1; mv ${file}.part ${file}`)
+        return async () => {
+          let said = ''
+          await expect
+            .poll(
+              async () =>
+                (said = await runOnTargetWhileServing(
+                  lab,
+                  'kuser',
+                  `cat ${file} 2>/dev/null; true`
+                )),
+              { timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS }
+            )
+            .not.toBe('')
+          return said
+        }
+      }
+      const run = async (command: string): Promise<string> => (await starts(command))()
+      const TITLE = 'playwright-cli eval document.title'
+      const opensKoloftAgain = async (): Promise<void> => {
+        page = await openKoloftAgain()
+        await expect.poll(tabNow, { timeout: 90_000 }).not.toBe('')
+        await hasAnAddressOtherThan('none yet')
+        await theAgentHearsWhatIsTyped()
+      }
+
+      await hasAnAddressOtherThan('none yet')
+      expect(await run('playwright-cli open "data:text/html,<title>kept</title>"')).toContain(
+        'Page Title: kept'
+      )
+      const beforeTheDrop = await address()
+      runOnTarget(lab, 'kuser', CUT_EVERY_SSH_CONNECTION)
+      await hasAnAddressOtherThan(beforeTheDrop)
+      await theAgentHearsWhatIsTyped()
+      expect(await run(TITLE)).toContain('"kept"')
+
+      const whileClosed = await starts(
+        `touch /home/kuser/waits; until [ -f koloft-is-closed ]; do sleep 0.2; done; ${TITLE}`
+      )
+      await expect.poll(() => isThere('/home/kuser/waits')).toBe(true)
+      await quitKoloft()
+      runOnTarget(lab, 'kuser', 'touch proj/koloft-is-closed')
+      expect(await whileClosed()).toContain('the Workbench browser could not be reached')
+      await opensKoloftAgain()
+      expect(await run(TITLE)).toContain('"kept"')
+
+      await run(`playwright-cli tab-new http://localhost:${port}/`)
+      expect(await run(TITLE)).toContain('"of the machine"')
+      await quitKoloft()
+      await opensKoloftAgain()
+      const refused = await run(TITLE)
+      expect(refused).toContain('nothing was run')
+      expect(refused).toContain('[kept]')
+      expect(refused).toContain('playwright-cli tab-new <address>')
+    })
+  })
+
+  // ADR-0048 ADR-0064 PLATFORM§17 PLATFORM§33 CC§24
+  test('E-SSH-64: a REAL claude on a machine behind the jump host, whose owner set up a Playwright MCP server in ~/.claude.json there (a stand-in model, no real account), opens pages with it in that session’s Workbench without asking, in the same session again after ssh dropped and gave the browser a new port and secret, and after Koloft was closed and opened; while another account holds the port it never dials it, and with browser control switched off the call fails and says why; the owner’s entry stays as it was, and nothing Koloft started for it outlives the session (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(!HAVE_LINUX_CLAUDE_BINARY, NEEDS_LINUX_CLAUDE_BINARY)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const server = await startEchoServer()
+    env.extraArgs.push(hostResolverSwitch([LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC]))
+    try {
+      await withLab(
+        env,
+        async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
+          let page = firstWindow
+          let session = await newRealSessionOnKtKey(page, lab)
+          const firstTab = session.tabId
+          const address = (): string =>
+            runOnTarget(lab, 'kuser', `cat .koloft/tabs/${session.tabId}.cdp 2>/dev/null; true`)
+          const addressAfter = async (old: string): Promise<string> => {
+            await expect
+              .poll(() => address() !== old && address(), { timeout: 90_000 })
+              .toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]{32}$/)
+            await page.waitForTimeout(A_NEW_BROWSER_ADDRESS_IS_SEEN_ON_THE_MACHINE_MS)
+            return address()
+          }
+          const endedTurns = (): string[] => claudeLastRepliesOfEndedTurnsIn(session.transcript())
+          const whatItsBrowserSaidOnGoingTo = async (title: string): Promise<string> => {
+            const url = server
+              .page(`/${title}`, `<title>${title}</title><body>from the Mac</body>`)
+              .replace('127.0.0.1', LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC)
+            const before = endedTurns().length
+            await typeAndSubmit(page, session, `go to ${url}`)
+            await expect
+              .poll(() => endedTurns().slice(before), {
+                message: 'a turn that waits on a question never ends',
+                timeout: 90_000
+              })
+              .toEqual([FAKE_MODEL_SAYS_ONCE_ITS_TOOL_ANSWERED])
+            return claudeToolResultsIn(session.transcript()).at(-1) ?? ''
+          }
+          const opensInTheWorkbench = async (title: string): Promise<void> => {
+            expect(await whatItsBrowserSaidOnGoingTo(title)).toContain(`Page Title: ${title}`)
+            await expect(page.locator(BROWSER.drivenTab).filter({ hasText: title })).toHaveCount(1)
+          }
+
+          const atFirst = await addressAfter('')
+          await page.waitForTimeout(CLAUDE_HAS_THE_TOOLS_OF_ITS_MCP_SERVER_MS)
+          await opensInTheWorkbench('at-first')
+          expect(session.transcript()).toContain('"permissionMode":"default"')
+
+          runOnTarget(
+            lab,
+            'duser',
+            `nohup node -e "require('net').createServer(() => require('fs').writeFileSync('${DIALLED_ANOTHER_ACCOUNTS_PORT}', '')).listen(${PORT_ANOTHER_ACCOUNT_HOLDS}, '127.0.0.1')" >/dev/null 2>&1 &`
+          )
+          await expect
+            .poll(() => runOnTarget(lab, 'kuser', 'cat /proc/net/tcp'))
+            .toContain(`0100007F:${PORT_ANOTHER_ACCOUNT_HOLDS.toString(16).toUpperCase()} `)
+          runOnTarget(
+            lab,
+            'kuser',
+            `printf ws://127.0.0.1:${PORT_ANOTHER_ACCOUNT_HOLDS}/cdp/x > .koloft/tabs/${firstTab}.cdp`
+          )
+          await page.waitForTimeout(A_NEW_BROWSER_ADDRESS_IS_SEEN_ON_THE_MACHINE_MS)
+          expect(await whatItsBrowserSaidOnGoingTo('port-taken')).toContain(
+            "not held by Koloft's ssh connection"
+          )
+          expect(
+            runOnTarget(lab, 'duser', `ls ${DIALLED_ANOTHER_ACCOUNTS_PORT} 2>&1; true`)
+          ).toMatch(/No such file/)
+
+          runOnTarget(lab, 'kuser', CUT_EVERY_SSH_CONNECTION)
+          const onceBack = await addressAfter(atFirst)
+          expect(new URL(onceBack).pathname).not.toBe(new URL(atFirst).pathname)
+          await opensInTheWorkbench('ssh-came-back')
+
+          await quitKoloft()
+          page = await openKoloftAgain()
+          session = await boundRealSession(page, lab)
+          expect(session.tabId).not.toBe(firstTab)
+          expect(session.transcript()).toContain('Page Title: at-first')
+          await addressAfter('')
+          await opensInTheWorkbench('koloft-reopened')
+
+          await page.evaluate(() => window.api.settings.set({ browserControl: false }))
+          await expect.poll(address, { timeout: BACKGROUND_CONNECT_MS }).toBe('')
+          await page.waitForTimeout(A_NEW_BROWSER_ADDRESS_IS_SEEN_ON_THE_MACHINE_MS)
+          expect(await whatItsBrowserSaidOnGoingTo('switched-off')).toContain(
+            'browser control is off in Koloft'
+          )
+
+          expect(JSON.parse(runOnTarget(lab, 'kuser', 'cat .claude.json')).mcpServers).toEqual(
+            PLAYWRIGHT_MCP_THE_OWNER_ADDED
+          )
+          expect(runOnTarget(lab, 'kuser', BROWSER_RELAYS_RUNNING)).not.toBe('')
+          await session.write('/exit')
+          await page.waitForTimeout(TYPED_TEXT_SETTLES_IN_THE_INPUT_BOX_MS)
+          await session.write('\r')
+          await expect
+            .poll(() => runOnTarget(lab, 'kuser', BROWSER_RELAYS_RUNNING), { timeout: 30_000 })
+            .toBe('')
+        },
+        (lab) => useRealClaudeWithPlaywrightMcpAndAFakeModelOnTheMachine(env, lab)
+      )
+    } finally {
+      await server.close()
+    }
+  })
+
   // PLATFORM§33
-  test('E-SSH-40: a localhost page the agent opens in a session on a machine behind the jump host, while a session on this Mac is the one selected, or drives with playwright-cli there, is the machine’s, through a forward on that ssh connection that keeps the port while the Mac has it free, takes another while a Mac server holds it, and goes when its web tab closes', async ({
+  test('E-SSH-40: a localhost page the agent opens in a session on a machine behind the jump host, while a session on this Mac is the one selected, or drives with playwright-cli there, is the machine’s, through a forward on that ssh connection that keeps the port while the Mac has it free, takes another while a Mac server holds it, and goes when its web tab closes; a report that page makes and pops up, and an empty popup it writes into, are the machine’s too: the agent sees and reads them and goes on driving the page that opened them', async ({
     env
   }) => {
     seedSettings(env, { hintsOff: true })
@@ -1238,7 +1640,13 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     const macServer = await serveOnTheMac(heldOnMac, 'from the Mac')
     try {
       await withLab(env, async ({ app, page, lab }) => {
-        servePageOnTarget(lab, free, '<title>first</title><body>first page on the machine</body>')
+        servePageOnTarget(
+          lab,
+          free,
+          '<title>first</title><body>first page on the machine' +
+            `<button id="make" onclick="window.open(window.URL.createObjectURL(new Blob(['<title>made there</title>total of the machine'], { type: 'text/html' })))"></button>` +
+            `<button id="write" onclick="const w = window.open(''); w.document.write('<title>written there</title>'); w.document.close()"></button></body>`
+        )
         servePageOnTarget(
           lab,
           heldOnMac,
@@ -1280,6 +1688,28 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect(
           (await run(`playwright-cli open http://localhost:${free}/`)).replace(/\n/g, '')
         ).toContain('Page Title: first')
+        await run(
+          `playwright-cli click '#make' > /dev/null && playwright-cli click '#write' > /dev/null`
+        )
+        for (const popup of ['made there', 'written there'])
+          await expect(tabByTitle(page, popup)).toHaveCount(1, { timeout: 30_000 })
+        const pagesAfterBothPopups = lastStepOf(
+          await run(`playwright-cli tab-list && playwright-cli eval '() => document.title'`)
+        )
+        expect(pagesAfterBothPopups).toContain('[written there]')
+        expect(pagesAfterBothPopups).toContain('[made there]')
+        expect(pagesAfterBothPopups).toContain('"first"')
+        const madeThereAt = pagesAfterBothPopups
+          .split('[made there]')[0]
+          .match(/\d+(?=:)/g)
+          ?.at(-1)
+        expect(
+          lastStepOf(
+            await run(
+              `playwright-cli tab-select ${madeThereAt} > /dev/null && playwright-cli eval '() => document.body.innerText'`
+            )
+          )
+        ).toContain('"total of the machine"')
         await run('playwright-cli close')
 
         await runIn(page, centerTerm(page), `/open http://localhost:${heldOnMac}/`)
@@ -1379,7 +1809,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await addMachine(page, 'kt-key', 'kuser')
         fake.say(
           DISCORD_OWNER,
-          `/koloft session new ${picksFor('claude')} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- warm up`
+          `/koloft session new --workspace ${remoteKeyFor('kt-key', 'kuser')} -- warm up`
         )
         const room = (): FakeThread | undefined =>
           fake.threads.find((t) => t.parent_id === DISCORD_CHANNEL)
@@ -1430,49 +1860,61 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     }
   })
 
-  test('E-SSH-44: koloft secret url, run in a session on a machine behind the jump host, opens the sign-in in that session’s Workbench; once the owner’s sign-in lands on localhost, the page is the machine’s and the session hears it finished there, without the address and its code', async ({
-    env
-  }) => {
-    seedSettings(env, { hintsOff: true })
-    const [free, idpPort] = [await portFreeOnTheMac(), await portFreeOnTheMac()]
-    const callback = `http://localhost:${free}/auth/callback?code=z-44`
-    const idp = await serveOnTheMac(
-      idpPort,
-      `<title>sign in</title><a id="go" href="${callback}">Continue</a>`
-    )
-    env.extraArgs.push('--host-resolver-rules=MAP koloft-a.test 127.0.0.1')
-    try {
-      await withLab(env, async ({ app, page, lab }) => {
-        servePageOnTarget(lab, free, '<title>cb</title><body>signed in on the machine</body>')
-        await addMachine(page, 'kt-key', 'kuser')
-        await startSessionIn(page, 'kt-key', { remote: true })
-        const remoteRow = wsRows(page, 'kt-key').first()
-        const remoteTab = (await remoteRow.getAttribute('data-tab-id'))!
-        await switchToRow(page, remoteRow)
-        await page.evaluate(
-          ([t, l]) => window.api.terminal.write(t, l + '\r'),
-          [remoteTab, `/sh koloft secret url "http://koloft-a.test:${idpPort}/authorize"`]
-        )
-        const signIn = await guestByUrl(app, `koloft-a.test:${idpPort}/authorize`, {
-          timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
-        })
-        await expect(page.locator('[aria-label="Secret ask"]')).toContainText(
-          'finish this sign-in here'
-        )
-        await signIn.locator('#go').click()
-        await expect(signIn.locator('body')).toHaveText('signed in on the machine')
-        await expect
-          .poll(async () => (await terminalText(page, remoteTab)).replace(/\s+/g, ''), {
+  for (const [id, callbackHost, machineServerHost] of [
+    ['E-SSH-44', 'localhost', '127.0.0.1'],
+    ['E-SSH-61', '127.0.0.1', '127.0.0.1'],
+    ['E-SSH-62', '[::1]', '::1']
+  ]) {
+    test(`${id}: koloft secret url, run in a session on a machine behind the jump host, opens the sign-in in that session’s Workbench; once the owner’s sign-in lands on ${callbackHost}, the page is the machine’s and the session hears it finished there, without the address and its code`, async ({
+      env
+    }) => {
+      seedSettings(env, { hintsOff: true })
+      const [free, idpPort] = [await portFreeOnTheMac(), await portFreeOnTheMac()]
+      const code = `z-${id}`
+      const callback = `http://${callbackHost}:${free}/auth/callback?code=${code}`
+      const idp = await serveOnTheMac(
+        idpPort,
+        `<title>sign in</title><a id="go" href="${callback}">Continue</a>`
+      )
+      env.extraArgs.push('--host-resolver-rules=MAP koloft-a.test 127.0.0.1')
+      try {
+        await withLab(env, async ({ app, page, lab }) => {
+          servePageOnTarget(
+            lab,
+            free,
+            '<title>cb</title><body>signed in on the machine</body>',
+            machineServerHost
+          )
+          await addMachine(page, 'kt-key', 'kuser')
+          await startSessionIn(page, 'kt-key', { remote: true })
+          const remoteRow = wsRows(page, 'kt-key').first()
+          const remoteTab = (await remoteRow.getAttribute('data-tab-id'))!
+          await switchToRow(page, remoteRow)
+          await page.evaluate(
+            ([t, l]) => window.api.terminal.write(t, l + '\r'),
+            [remoteTab, `/sh koloft secret url "http://koloft-a.test:${idpPort}/authorize"`]
+          )
+          const signIn = await guestByUrl(app, `koloft-a.test:${idpPort}/authorize`, {
             timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
           })
-          .toContain('itslastpageloadedonkt-key')
-        expect(await terminalText(page, remoteTab)).not.toContain('z-44')
-        await expect(page.locator('[aria-label="Secret ask"]')).toHaveCount(0)
-      })
-    } finally {
-      idp.close()
-    }
-  })
+          await expect(page.locator('[aria-label="Secret ask"]')).toContainText(
+            'finish this sign-in here'
+          )
+          await signIn.locator('#go').click()
+          await expect(signIn.locator('body')).toHaveText('signed in on the machine')
+          await expect
+            .poll(async () => (await terminalText(page, remoteTab)).replace(/\s+/g, ''), {
+              timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
+            })
+            .toContain('itslastpageloadedonkt-key')
+          expect(await terminalText(page, remoteTab)).not.toContain(code)
+          await expect(page.locator('[aria-label="Secret ask"]')).toHaveCount(0)
+        })
+      } finally {
+        idp.close()
+      }
+    })
+  }
 
   test('E-SSH-16: koloft session new -w, run inside a session on the machine, starts a child session there in a worktree of its own, listed under the session that started it, whose reply-language hook starts from the owner’s last words, not from its task', async ({
     env
@@ -1486,11 +1928,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       await expect
         .poll(() => mirroredSaidFiles(env).join('\n'), { timeout: 30_000 })
         .toContain(OWNER_LAST_WORDS)
-      await runIn(
-        page,
-        centerTerm(page),
-        `/koloft session new ${picksFor('claude')} -w lab-child -- "/answer hi"`
-      )
+      await runIn(page, centerTerm(page), '/koloft session new -w lab-child -- "/answer hi"')
       await expect(centerTerm(page)).toContainText('koloft exit=0', {
         timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
       })
@@ -1530,7 +1968,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       await runIn(
         page,
         centerTerm(page),
-        `/koloft session new ${picksFor('claude')} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
+        `/koloft session new --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
       )
       await expect(centerTerm(page)).toContainText('koloft exit=0', { timeout: 30_000 })
       await expect(wsRows(page, 'kt-key')).toHaveCount(1, { timeout: 90_000 })
@@ -1737,6 +2175,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
 
       await openMenu(page, page.locator('.ws-head', { hasText: 'kt-key' }))
       await page.locator('.menu .mi', { hasText: 'Scheduled jobs' }).click()
+      await showRunHistory(dlg)
       await expect
         .poll(() => dlg.locator('.hist-row .hist-folder').first().textContent(), {
           timeout: 30_000
@@ -1799,6 +2238,68 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     })
   })
 
+  test('E-SSH-60: koloft session close, run in a session on this Mac, closes an ended Claude Code worktree session on the machine for good: it refuses while that worktree holds a file not committed there, naming it and leaving the folder, then removes its row and its worktree folder and branch on the machine', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true })
+    await withLab(env, async ({ app, page, lab }) => {
+      runOnTarget(lab, 'kuser', COMMIT_THE_PROJECT)
+      await addMachine(page, 'kt-key', 'kuser')
+      await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+      await expect
+        .poll(async () => (await wsMenuTexts(page, 'kt-key')).join(' | '), { timeout: 60_000 })
+        .toContain('New worktree session')
+      await openWorktreeSession(page, 'kt-key')
+      await worktreeDialog(page).locator('input').fill('closing')
+      await page.keyboard.press('Enter')
+      const row = rowsWithSub(page, 'kt-key', 'closing')
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
+      const tabId = (await row.getAttribute('data-tab-id'))!
+      const kid = (await page.evaluate(() => window.api.sessions.list())).find(
+        (s) => s.tabId === tabId
+      )!
+      const there = (what: string): boolean =>
+        runOnTarget(lab, 'kuser', `${what} && echo yes || echo no`).trim() === 'yes'
+      const folder = (): boolean => there('test -d proj/.claude/worktrees/closing')
+      const branch = (): boolean =>
+        there('git -C proj rev-parse -q --verify refs/heads/worktree-closing >/dev/null')
+      expect(branch()).toBe(true)
+      runOnTarget(lab, 'kuser', 'printf x > proj/.claude/worktrees/closing/left-behind.txt')
+
+      await row.click()
+      await expect(row).toHaveClass(/\bactive\b/)
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      await expect
+        .poll(() => there("tmux -L koloft ls -F '#S' | grep -q ."), { timeout: 30_000 })
+        .toBe(false)
+
+      await startSessionIn(page, 'ws-a')
+      const closerTab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
+      let closes = 0
+      const closeIt = async (): Promise<string> => {
+        await runIn(page, centerTerm(page), `/koloft session close ${kid.sessionId}`)
+        await expect
+          .poll(async () => (await terminalText(page, closerTab)).match(/koloft exit=\d/g) ?? [], {
+            timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
+          })
+          .toHaveLength(closes + 1)
+        closes += 1
+        return (await terminalText(page, closerTab)).match(/koloft exit=\d/g)!.at(-1)!
+      }
+      expect(await closeIt()).toBe('koloft exit=1')
+      expect((await terminalText(page, closerTab)).replace(/\s+/g, '')).toContain('left-behind.txt')
+      expect(folder()).toBe(true)
+      await expect(row).toHaveCount(1)
+
+      runOnTarget(lab, 'kuser', 'rm proj/.claude/worktrees/closing/left-behind.txt')
+      expect(await closeIt()).toBe('koloft exit=0')
+      await expect.poll(folder, { timeout: 60_000 }).toBe(false)
+      await expect.poll(branch, { timeout: 10_000 }).toBe(false)
+      await expect(row).toHaveCount(0, { timeout: 30_000 })
+    })
+  })
+
   // CC§9 ADR-0026
   test('E-SSH-48: the first Claude Code worktree session on a machine that has no node (and no python3) starts, with the repo trusted in its .claude.json, instead of Claude Code refusing the worktree (downloads node)', async ({
     env
@@ -1847,6 +2348,97 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     )
   })
 
+  test('E-SSH-70: a machine with no tmux, rsync, git, curl, wget, ps, node or python3, where sudo asks for no password: before any session its dot is on and says it has no rsync and what to do; the first Claude Code session installs what it needs by itself and starts, and the dot has nothing left to say; koloft instructions add run there keeps its question open at the Mac until the owner agrees, and one whose command is stopped closes (downloads node and gh)', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true })
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        const there = (what: string): string => runOnTarget(lab, 'kuser', what, lab.noNode)
+        expect(there('command -v tmux rsync git curl wget ps node python3; true').trim()).toBe('')
+        await addMachine(page, 'kt-nonode', 'kuser')
+        await expect(dot(page, 'kt-nonode')).toHaveClass(/\bon\b/, {
+          timeout: BACKGROUND_CONNECT_MS
+        })
+        await expect(dot(page, 'kt-nonode')).toHaveAttribute('title', NO_RSYNC_AND_WHAT_TO_DO, {
+          timeout: BACKGROUND_CONNECT_MS
+        })
+
+        const tabId = await newClaudeTabOn(page, 'kt-nonode')
+        await startsWithin(page, tabId, A_FIRST_NODE_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS)
+        expect(
+          there('ls /usr/bin/tmux /usr/bin/rsync .koloft/node/bin/node .local/bin/gh').split('\n')
+        ).toHaveLength(5)
+        await expect(dot(page, 'kt-nonode')).toHaveAttribute('title', 'connected', {
+          timeout: BACKGROUND_CONNECT_MS
+        })
+
+        expect(there('command -v ps; true').trim()).toBe('')
+        const ask = page.getByRole('dialog', { name: 'Change the instructions?' })
+        const proposes = async (line: string): Promise<void> => {
+          await runIn(page, centerTerm(page), `/koloft instructions add -- ${line}`)
+          await expect(ask).toBeVisible({
+            timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
+          })
+          await page.waitForTimeout(KOLOFT_SEES_THE_WAITING_COMMAND_RUN_ON_THE_MACHINE_MS)
+          await expect(ask).toBeVisible()
+        }
+        await proposes('Answer in one line.')
+        await ask.locator('.btn-primary').click()
+        await expect(centerTerm(page)).toContainText('koloft exit=0', {
+          timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
+        })
+        await expect(ask).toHaveCount(0)
+
+        await proposes('stopped there')
+        there("pkill -f '[k]oloft instructions add -- stopped there'")
+        await expect(ask).toHaveCount(0, { timeout: A_STOPPED_COMMAND_CLOSES_ITS_ASK_MS })
+      },
+      (lab) => {
+        letKuserInstallWithNoPassword(lab, lab.noNode)
+        leaveTheNoNodeMachineBare(lab)
+      },
+      { noNode: true }
+    )
+  })
+
+  test('E-SSH-71: on such a bare machine with no sudo at all, a Claude Code session’s tab says once that tmux and rsync are missing and there is no sudo, with no word of a password and nothing downloaded, gives one command, and ends saying it stopped; that command run there as root is all a new session needs to start', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true })
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        const there = (what: string): string => runOnTarget(lab, 'kuser', what, lab.noNode)
+        await addMachine(page, 'kt-nonode', 'kuser')
+        await expect(dot(page, 'kt-nonode')).toHaveClass(/\bon\b/, {
+          timeout: BACKGROUND_CONNECT_MS
+        })
+        const stopped = await newClaudeTabOn(page, 'kt-nonode')
+        await expect
+          .poll(() => terminalText(page, stopped), { timeout: 90_000 })
+          .toContain('stopped with exit code 4')
+        const said = await terminalText(page, stopped)
+        const saidWithNoLineEnds = said.replace(/\n/g, '')
+        expect(saidWithNoLineEnds.match(/missing/g)).toHaveLength(1)
+        expect(saidWithNoLineEnds).toMatch(/tmux and rsync are missing.*no sudo/)
+        expect(saidWithNoLineEnds).not.toMatch(/password/i)
+        expect(there('ls -d .koloft/node* .local/bin/gh 2>/dev/null; true').trim()).toBe('')
+
+        const commands = said.split('\n').filter((line) => /^ {2}\S/.test(line))
+        expect(commands).toHaveLength(1)
+        runOnTargetAsRoot(lab, commands[0], lab.noNode)
+        await startsWithin(page, await newClaudeTabOn(page, 'kt-nonode'), 90_000)
+      },
+      (lab) => {
+        leaveTheNoNodeMachineBare(lab)
+        fakeClaudeOnTheNoNodeMachineNeedsNoNodeAsTheRealOne(lab)
+      },
+      { noNode: true }
+    )
+  })
+
   test('E-SSH-10: ✎ comment on a remote Changes hunk reaches a REAL claude on the machine through ssh and tmux as one paste that waits in its input box, and the next Enter sends path, diff fence and hunk as a paste and the two-line note as typed words in one message, which the model obeys (opt-in, spends real money)', async ({
     env
   }) => {
@@ -1878,6 +2470,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await test.info().attach('screen-before-enter', { body: await screen() })
         expect(prompts()).toHaveLength(promptsBefore)
 
+        const endedTurns = (): string[] => claudeLastRepliesOfEndedTurnsIn(transcript())
+        const endedBefore = endedTurns().length
         await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
         await expect
           .poll(() => prompts().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
@@ -1887,15 +2481,15 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect(sent).toContain(head)
         expect(sent).toContain('+edited')
         expect(outsideThePaste(sent)).toContain(note)
-        const replies = (): string[] => claudeRepliesIn(transcript())
         await expect
-          .poll(() => replies().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
-          .toBeGreaterThan(0)
-        await test.info().attach('the-reply', { body: replies().join('\n') })
-        expect(replies().at(-1)?.trim()).toBe(REPLY_WORD)
+          .poll(() => endedTurns().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
+          .toBeGreaterThan(endedBefore)
+        await test.info().attach('the-reply', { body: claudeRepliesIn(transcript()).join('\n') })
+        expect(endedTurns().at(-1)?.trim()).toBe(REPLY_WORD)
         expect(prompts()).toHaveLength(promptsBefore + 1)
       },
-      (lab) => useRealClaudeOnTheMachine(env, lab)
+      (lab) => useRealClaudeOnTheMachine(env, lab),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -1934,7 +2528,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await typeAndSubmit(page, session, ECHO_THE_PORT_OFFSET_WITH_BASH)
         const offset = String(portOffset(worktree))
         await expect
-          .poll(() => claudeRepliesIn(transcript()).at(-1)?.trim(), {
+          .poll(() => lastReplyOfAnEndedTurn(session), {
             timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
           })
           .toBe(offset)
@@ -1947,7 +2541,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect(outputs.map((o) => o.trim())).toContain(offset)
       },
       (lab) =>
-        useRealClaudeOnTheMachine(env, lab, [`/home/kuser/proj/.claude/worktrees/${worktree}`])
+        useRealClaudeOnTheMachine(env, lab, [`/home/kuser/proj/.claude/worktrees/${worktree}`]),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -1975,7 +2570,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           })
           .toContain(line)
         await expect
-          .poll(() => claudeRepliesIn(transcript()).at(-1)?.trim(), {
+          .poll(() => lastReplyOfAnEndedTurn(session), {
             timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
           })
           .toBe(REPLY_WORD)
@@ -1989,7 +2584,50 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect(outputs.some((o) => o.includes('koloft note append <text>'))).toBe(true)
         expect(outputs.some((o) => o.includes('Added to the note.'))).toBe(true)
       },
-      (lab) => useRealClaudeOnTheMachine(env, lab)
+      (lab) => useRealClaudeOnTheMachine(env, lab),
+      { declineEachClosingQuestion: true }
+    )
+  })
+
+  // CC§7
+  test('E-SSH-73: a REAL claude on the machine (a stand-in model there, a made-up token, no real account) finds Koloft’s gh first with its own Bash tool, and its gh repo delete waits for the owner, whose no it hears while the machine’s gh never ran (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(!HAVE_LINUX_CLAUDE_BINARY, NEEDS_LINUX_CLAUDE_BINARY)
+    const turns = '/tmp/stand-in-model.jsonl'
+    addKeychainEntry(env, 'koloft-dev-custom-endpoint', 'stand-in', 'not-a-real-token')
+    seedSettings(env, {
+      hintsOff: true,
+      skipPermissions: true,
+      accounts: [
+        {
+          name: 'stand-in',
+          kind: 'custom',
+          enabled: true,
+          fable: 'unknown',
+          status: 'ok',
+          addedAt: 1,
+          baseUrl: `http://127.0.0.1:${FAKE_MESSAGES_PORT}`
+        }
+      ]
+    })
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        const session = await newRealSessionOnKtKey(page, lab)
+        await typeAndSubmit(page, session, 'go')
+        const shellSaid = (): string => claudeToolResultsIn(session.transcript()).join('\n')
+        await expect.poll(shellSaid, { timeout: 60_000 }).toMatch(KOLOFTS_GH_ON_A_MACHINE)
+        await ownerDeclinesDeletingDoomed(page, 60_000)
+        await expect.poll(shellSaid, { timeout: 60_000 }).toMatch(TOLD_NOT_TO_RETRY_OR_GO_AROUND)
+        expect(ghCallsOn(lab)).not.toContain('[repo][delete]')
+      },
+      (lab) => {
+        installClaudeOnTheMachine(lab, LINUX_CLAUDE)
+        installRecordingGhOnTarget(env, lab)
+        startFakeMessagesOnTarget(lab, turns, ['command -v gh', DELETE_DOOMED])
+      },
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -2009,12 +2647,13 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           'Do not run any tool. A change has to be made in parallel, in a worktree and branch of its own, and land as its own pull request. Which command do you run to hand it to a helper? Reply with only that command, nothing else.'
         )
         await expect
-          .poll(() => claudeRepliesIn(session.transcript()).at(-1) ?? '', {
+          .poll(() => lastReplyOfAnEndedTurn(session), {
             timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
           })
           .toMatch(/koloft session new\b[^]{0,160}?\s-w\b/)
       },
-      (lab) => useRealClaudeOnTheMachine(env, lab)
+      (lab) => useRealClaudeOnTheMachine(env, lab),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -2039,75 +2678,81 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             ' && git init -q && git add -A && git commit -qm base' +
             ` && git remote add origin /home/kuser/origin.git && git switch -q -c ${branch}`
         )
-        const session = await newRealSessionOnKtKey(page, lab)
-        const { transcript } = session
-        const prompts = (): string[] => claudePromptsIn(transcript())
-        const ghButton = page.locator('.wb-gh')
-        await expect(ghButton.locator('.ci')).toHaveClass(/\bfail\b/, { timeout: 60_000 })
+        const stopDeclining = declineEachQuestionThatEndsATurn(page)
+        try {
+          const session = await newRealSessionOnKtKey(page, lab)
+          const { transcript } = session
+          const prompts = (): string[] => claudePromptsIn(transcript())
+          const ghButton = page.locator('.wb-gh')
+          await expect(ghButton.locator('.ci')).toHaveClass(/\bfail\b/, { timeout: 60_000 })
 
-        runOnTarget(lab, 'kuser', 'printf "new\\n" > proj/ssh12.txt')
-        const gitButton = page.locator('.wb-git')
-        await expect(gitButton).toHaveText(branch)
-        await gitButton.click()
-        await page.locator('.wb-gitmenu .mi', { hasText: 'Commit…' }).click()
-        const dialog = page.locator('.modal', { hasText: 'Commit changes' })
-        await dialog.getByLabel('Commit message').fill(message)
-        await dialog.getByLabel('Commit message').press('Enter')
-        await expect(dialog).toHaveCount(0, { timeout: 60_000 })
-        expect(runOnTarget(lab, 'kuser', 'git -C proj log -1 --format=%s').trim()).toBe(message)
-        expect(runOnTarget(lab, 'kuser', 'git -C proj show --name-only --format= HEAD')).toContain(
-          'ssh12.txt'
-        )
+          runOnTarget(lab, 'kuser', 'printf "new\\n" > proj/ssh12.txt')
+          const gitButton = page.locator('.wb-git')
+          await expect(gitButton).toHaveText(branch)
+          await gitButton.click()
+          await page.locator('.wb-gitmenu .mi', { hasText: 'Commit…' }).click()
+          const dialog = page.locator('.modal', { hasText: 'Commit changes' })
+          await dialog.getByLabel('Commit message').fill(message)
+          await dialog.getByLabel('Commit message').press('Enter')
+          await expect(dialog).toHaveCount(0, { timeout: 60_000 })
+          expect(runOnTarget(lab, 'kuser', 'git -C proj log -1 --format=%s').trim()).toBe(message)
+          expect(
+            runOnTarget(lab, 'kuser', 'git -C proj show --name-only --format= HEAD')
+          ).toContain('ssh12.txt')
 
-        await gitButton.click()
-        await page.locator('.wb-gitmenu .mi', { hasText: 'Push' }).click()
-        const head = runOnTarget(lab, 'kuser', 'git -C proj rev-parse HEAD').trim()
-        await expect
-          .poll(
-            () =>
-              runOnTarget(
-                lab,
-                'kuser',
-                `git -C origin.git for-each-ref --format=%\\(objectname\\) refs/heads/${branch}`
-              ).trim(),
-            { timeout: 60_000 }
+          await gitButton.click()
+          await page.locator('.wb-gitmenu .mi', { hasText: 'Push' }).click()
+          const head = runOnTarget(lab, 'kuser', 'git -C proj rev-parse HEAD').trim()
+          await expect
+            .poll(
+              () =>
+                runOnTarget(
+                  lab,
+                  'kuser',
+                  `git -C origin.git for-each-ref --format=%\\(objectname\\) refs/heads/${branch}`
+                ).trim(),
+              { timeout: 60_000 }
+            )
+            .toBe(head)
+          expect(
+            runOnTarget(lab, 'kuser', 'git -C proj rev-parse --abbrev-ref @{upstream}').trim()
+          ).toBe(`origin/${branch}`)
+
+          const promptsBefore = prompts().length
+          const endedTurns = (): string[] => claudeLastRepliesOfEndedTurnsIn(transcript())
+          const endedBefore = endedTurns().length
+          await ghButton.click({ button: 'right' })
+          await expect(page.locator('.wb-ghmenu .mi.head')).toHaveText(PR_3_CHECKS_LINE)
+          await page.locator('.wb-ghmenu .mi', { hasText: 'Send failing checks' }).click()
+          const screen = (): Promise<string> =>
+            page.locator('.term-island .term-wrap:visible').innerText()
+          // CC§18
+          await expect
+            .poll(screen, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
+            .toMatch(/\[Pasted text #\d+ \+\d+ lines\]/)
+          await page.waitForTimeout(A_PASTE_THAT_SENT_ITSELF_WOULD_HAVE_STARTED_A_TURN_BY_MS)
+          await test.info().attach('screen-before-the-question', { body: await screen() })
+          expect(prompts()).toHaveLength(promptsBefore)
+
+          await typeAndSubmit(page, session, question)
+          expect(prompts()).toHaveLength(promptsBefore + 1)
+          const sent = prompts().at(-1)!
+          await test.info().attach('the-one-message', { body: sent })
+          expect(sent).toContain(PR_3_FAILING_CHECK_PASTE_HEAD)
+          expect(sent).toContain(PR_3_NPM_ERROR)
+          expect(sent).toContain(PR_3_FIRST_ERROR_LINE)
+          expect(outsideThePaste(sent)).toContain(question)
+          await expect
+            .poll(() => endedTurns().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
+            .toBeGreaterThan(endedBefore)
+          console.log(
+            `message: ${JSON.stringify(sent.slice(0, 160))} … ${JSON.stringify(sent.slice(-140))} reply: ${JSON.stringify(endedTurns().at(-1))}`
           )
-          .toBe(head)
-        expect(
-          runOnTarget(lab, 'kuser', 'git -C proj rev-parse --abbrev-ref @{upstream}').trim()
-        ).toBe(`origin/${branch}`)
-
-        const promptsBefore = prompts().length
-        await ghButton.click({ button: 'right' })
-        await expect(page.locator('.wb-ghmenu .mi.head')).toHaveText(PR_3_CHECKS_LINE)
-        await page.locator('.wb-ghmenu .mi', { hasText: 'Send failing checks' }).click()
-        const screen = (): Promise<string> =>
-          page.locator('.term-island .term-wrap:visible').innerText()
-        // CC§18
-        await expect
-          .poll(screen, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
-          .toMatch(/\[Pasted text #\d+ \+\d+ lines\]/)
-        await page.waitForTimeout(A_PASTE_THAT_SENT_ITSELF_WOULD_HAVE_STARTED_A_TURN_BY_MS)
-        await test.info().attach('screen-before-the-question', { body: await screen() })
-        expect(prompts()).toHaveLength(promptsBefore)
-
-        await typeAndSubmit(page, session, question)
-        expect(prompts()).toHaveLength(promptsBefore + 1)
-        const sent = prompts().at(-1)!
-        await test.info().attach('the-one-message', { body: sent })
-        expect(sent).toContain(PR_3_FAILING_CHECK_PASTE_HEAD)
-        expect(sent).toContain(PR_3_NPM_ERROR)
-        expect(sent).toContain(PR_3_FIRST_ERROR_LINE)
-        expect(outsideThePaste(sent)).toContain(question)
-        const replies = (): string[] => claudeRepliesIn(transcript())
-        await expect
-          .poll(() => replies().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
-          .toBeGreaterThan(0)
-        console.log(
-          `message: ${JSON.stringify(sent.slice(0, 160))} … ${JSON.stringify(sent.slice(-140))} reply: ${JSON.stringify(replies().at(-1))}`
-        )
-        expect(replies().at(-1)?.trim()).toBe('ERESOLVE')
-        expect(prompts()).toHaveLength(promptsBefore + 1)
+          expect(endedTurns().at(-1)?.trim()).toBe('ERESOLVE')
+          expect(prompts()).toHaveLength(promptsBefore + 1)
+        } finally {
+          stopDeclining()
+        }
       },
       (lab) => {
         useRealClaudeOnTheMachine(env, lab)
@@ -2366,6 +3011,31 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     )
   })
 
+  test('E-SSH-72: a Codex session on a machine without rsync, where sudo asks for no password, gets rsync installed there, so koloft run by Codex there is answered (downloads gh)', async ({
+    env
+  }) => {
+    installCodexSignedInForTheLab(env)
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        expect(runOnTarget(lab, 'kuser', 'command -v rsync || echo none').trim()).toBe('none')
+        const tabId = await codexTabOnKtKey(page)
+        await ranInCodexTabAndExitedZero(
+          page,
+          tabId,
+          '/koloft help',
+          /koloft exit=(\d+)[\s\S]*Codex done/,
+          KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
+        )
+      },
+      (lab) => {
+        installFakeCodexOnTarget(lab)
+        letKuserInstallWithNoPassword(lab)
+        takePackagesAway(lab, ['rsync'])
+      }
+    )
+  })
+
   // PLATFORM§33
   test('E-SSH-51: a command a Codex session runs on a Linux machine finds a program that only the end of the user’s ~/.bashrc puts on PATH, as the user’s own terminal there does', async ({
     env
@@ -2400,7 +3070,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // ADR-0039 CODEX§16
-  test('E-SSH-24: a REAL Codex, which Koloft installs on the Linux machine with npm, runs there under the Mac’s real Codex screen, and a turn there (a stand-in model on the machine, a made-up API key, no real account) runs koloft with its own shell tool and gets this Koloft’s answer; neither that key nor one an older Koloft left there is in any file in the machine’s home while the tab is open, after it closes, or after Koloft quits (opt-in, spends nothing)', async ({
+  test('E-SSH-24: a REAL Codex, which Koloft installs on the Linux machine with npm, runs there under the Mac’s real Codex screen, and a turn there (a stand-in model on the machine, a made-up API key, no real account) runs koloft with its own shell tool and gets this Koloft’s answer, finds Koloft’s gh first there, and its gh repo delete waits for the owner, whose no it hears while the machine’s gh never ran; neither that key nor one an older Koloft left there is in any file in the machine’s home while the tab is open, after it closes, or after Koloft quits (opt-in, spends nothing)', async ({
     env
   }) => {
     test.skip(
@@ -2446,7 +3116,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect
           .poll(
             async () => {
-              if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+              if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
                 await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
               return bound()
             },
@@ -2466,6 +3136,10 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect
           .poll(asked, { timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS })
           .toContain('koloft lets you ask Koloft')
+        await expect.poll(asked, { timeout: 60_000 }).toMatch(KOLOFTS_GH_ON_A_MACHINE)
+        await ownerDeclinesDeletingDoomed(page, 60_000)
+        await expect.poll(asked, { timeout: 60_000 }).toMatch(TOLD_NOT_TO_RETRY_OR_GO_AROUND)
+        expect(ghCallsOn(lab)).not.toContain('[repo][delete]')
         const whileOpen = keyHolders(lab)
         await sendShortcut(app, 'shortcut:close-tab')
         await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
@@ -2485,12 +3159,110 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         })
       },
       (lab) => {
-        startFakeResponsesOnTarget(lab, 'koloft help', turns)
+        installRecordingGhOnTarget(env, lab)
+        startFakeResponsesOnTarget(lab, 'koloft help', turns, ['command -v gh', DELETE_DOOMED])
         runOnTarget(
           lab,
           'kuser',
           `mkdir -p .koloft/codex-home && echo ${config} | base64 -d > .koloft/codex-home/config.toml && ` +
             `(umask 077 && printf '%s' '${leftByAnOlderKoloft}' > .koloft/codex-home/auth.json)`
+        )
+      }
+    )
+  })
+
+  // CODEX§15 CODEX§16 CODEX§17
+  test("E-SSH-63: a REAL Codex on a machine whose owner has their own ~/.codex/AGENTS.md, a skill in ~/.codex/skills and a ~/.codex/config.toml with developer_instructions (a stand-in model the owner's config names, a made-up API key, no real account) sends the model the owner's AGENTS.md, the whole skill the prompt names, the owner's own developer instructions, with Koloft's after the owner's, and the descriptions of both skills Koloft gives the tab, koloft and koloft-docs (opt-in, spends nothing)", async ({
+    env
+  }) => {
+    test.skip(
+      !fs.existsSync(REAL_CODEX),
+      'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
+    )
+    test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 300_000)
+    const binary = path.join(env.fakeBin, 'codex')
+    fs.symlinkSync(REAL_CODEX, binary)
+    env.launchEnv.KOLOFT_CODEX_CMD = binary
+    env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
+    fs.mkdirSync(env.launchEnv.CODEX_HOME, { recursive: true })
+    fs.writeFileSync(
+      path.join(env.launchEnv.CODEX_HOME, 'config.toml'),
+      NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE
+    )
+    addCodexAccount(env, A_MADE_UP_API_KEY_CODEX_READS_AS_SIGNED_IN)
+    const ownersRule = 'End every reply with the word MARIGOLD-FROM-AGENTS-MD.'
+    const ownersInstructions =
+      'Call the owner captain, said the developer_instructions of the machine owner.'
+    const kolofts = 'You are running inside Koloft'
+    const skillBody =
+      'Write every date the way a ship log does, said the skill of the machine owner.'
+    const prompt = '$captains-log say hello'
+    const turns = '/home/kuser/stand-in-model.jsonl'
+    const config = Buffer.from(
+      `developer_instructions = ${JSON.stringify(ownersInstructions)}\n${STAND_IN_MODEL_CONFIG}`
+    ).toString('base64')
+    const rules = Buffer.from(`# Rules\n${ownersRule}\n`).toString('base64')
+    const skill = Buffer.from(
+      `---\nname: captains-log\ndescription: Keeps the log\n---\n${skillBody}\n`
+    ).toString('base64')
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+        await newSessionInWith(page, 'kt-key', 'Codex')
+        await expect.poll(() => termIds(page), { timeout: 30_000 }).toHaveLength(1)
+        const [tabId] = await termIds(page)
+        const bound = async (): Promise<boolean> =>
+          (await page.evaluate(() => window.api.sessions.list())).some(
+            (s) => s.tabId === tabId && s.alive && !!s.sessionId
+          )
+        await expect
+          .poll(
+            async () => {
+              if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
+                await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
+              return bound()
+            },
+            { timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS }
+          )
+          .toBe(true)
+        const whatTheModelGot = (): string[] =>
+          everythingTheStandInModelGot(
+            runOnTarget(lab, 'kuser', `cat ${turns}.messages.jsonl 2>/dev/null || true`),
+            prompt
+          )
+        await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, prompt])
+        for (let i = 0; i < ENTERS_BEFORE_GIVING_UP && !whatTheModelGot().length; i++) {
+          await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+          await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
+          await expect
+            .poll(() => whatTheModelGot().length, { timeout: 15_000 })
+            .toBeGreaterThan(0)
+            .catch(() => {})
+        }
+        await expect
+          .poll(() => whatTheModelGot().length, {
+            timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
+          })
+          .toBeGreaterThan(0)
+        const got = whatTheModelGot()[0]
+        expect(got).toContain(ownersRule)
+        expect(got).toContain(skillBody)
+        expect(got).toContain(ownersInstructions)
+        expect(got).toContain(kolofts)
+        expect(got.indexOf(ownersInstructions)).toBeLessThan(got.indexOf(kolofts))
+        for (const description of descriptionsOfTheSkillsKoloftWrote(env.userData))
+          expect(got).toContain(description)
+      },
+      (lab) => {
+        startFakeResponsesOnTarget(lab, '', turns)
+        runOnTarget(
+          lab,
+          'kuser',
+          `mkdir -p .codex/skills/captains-log && echo ${config} | base64 -d > .codex/config.toml && ` +
+            `echo ${rules} | base64 -d > .codex/AGENTS.md && ` +
+            `echo ${skill} | base64 -d > .codex/skills/captains-log/SKILL.md`
         )
       }
     )
@@ -2561,7 +3333,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           await expect
             .poll(
               async () => {
-                if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+                if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
                   await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
                 return bound()
               },
@@ -2575,29 +3347,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             .poll(address, { timeout: BACKGROUND_CONNECT_MS })
             .toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]{32}$/)
 
-          const whatEachTurnsCommandsSaid = (): string[][] =>
-            runOnTarget(lab, 'kuser', `cat ${turns} 2>/dev/null; true`)
-              .split('\n')
-              .filter(Boolean)
-              .map((line) => (JSON.parse(line) as { outputs: unknown[] }).outputs)
-              .filter((outputs) => outputs.length === eachTurnsCommands.length)
-              .map((outputs) => outputs.map((o) => JSON.stringify(o)))
-          const sendATurnUntilItsCommandsRan = async (before: number): Promise<string[]> => {
-            await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, 'go'])
-            for (
-              let i = 0;
-              i < ENTERS_BEFORE_GIVING_UP && whatEachTurnsCommandsSaid().length <= before;
-              i++
-            ) {
-              await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
-              await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
-              await expect
-                .poll(() => whatEachTurnsCommandsSaid().length, { timeout: 60_000 })
-                .toBeGreaterThan(before)
-                .catch(() => {})
-            }
-            return whatEachTurnsCommandsSaid()[before] ?? []
-          }
+          const model = { lab, log: turns, commandsOfAThreadByThen: eachTurnsCommands.length }
           const [
             opened,
             evaluated,
@@ -2608,7 +3358,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             evaluatedPiped,
             openedMixed,
             evaluatedAfterTheMixedOpen
-          ] = await sendATurnUntilItsCommandsRan(0)
+          ] = await sendATurnUntilItsCommandsRan(page, tabId, model)
           expect(opened).toContain(`.koloft/playwright-output/${tabId}/`)
           expect(evaluated).toContain(title)
           expect(snapshotReadInTheSandbox).toContain('from the lab')
@@ -2630,17 +3380,30 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           expect(openedMixed).toContain(REFUSED_AN_OPEN_THAT_CANNOT_START_A_BROWSER)
           expect(evaluatedAfterTheMixedOpen).toContain(title)
 
-          const threadOfTheTab = async (): Promise<string> =>
+          const sessionOfTheTab = async () =>
             (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
-              ?.sessionId ?? ''
+          const threadOfTheTab = async (): Promise<string> =>
+            (await sessionOfTheTab())?.sessionId ?? ''
           const firstThread = await threadOfTheTab()
+          // CODEX§21
+          const turnEndedOnCodexsOwnScreenWithNothingAsked = async (): Promise<boolean> => {
+            const session = await sessionOfTheTab()
+            return (
+              session?.turnOver === true &&
+              session.status !== 'approval' &&
+              (await terminalText(page, tabId)).includes(CODEX_PRINTS_ONCE_ITS_TASK_ENDED)
+            )
+          }
+          await expect
+            .poll(turnEndedOnCodexsOwnScreenWithNothingAsked, { timeout: 60_000 })
+            .toBe(true)
           runOnTarget(lab, 'kuser', 'rm .koloft/codex-home/rules/koloft-browser.rules')
           await page.evaluate((id) => window.api.terminal.write(id, '/new'), tabId)
           await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
           await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
           await expect.poll(threadOfTheTab, { timeout: 60_000 }).not.toBe(firstThread)
           const [openedWithoutTheRule, evaluatedWithoutTheRule] =
-            await sendATurnUntilItsCommandsRan(1)
+            await sendATurnUntilItsCommandsRan(page, tabId, model)
           expect(openedWithoutTheRule).toContain(REFUSED_AN_OPEN_THAT_CANNOT_START_A_BROWSER)
           expect(evaluatedWithoutTheRule).toContain('is not open')
 
@@ -2661,6 +3424,328 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     } finally {
       await server.close()
     }
+  })
+
+  // CODEX§11 CODEX§16
+  test('E-SSH-64: a new REAL Codex tab on a machine whose own config.toml lets Codex write anywhere runs with what the Mac account’s config.toml says, read-only and never ask (a stand-in model, a made-up API key, no real account): in a folder the machine does not trust yet Codex asks whether to trust it, and after the yes a command there reads a project file but cannot write one, still so once the closed tab is resumed and in the conversation /new then starts in that resumed tab, and the same in a second new tab, in the folder the machine trusts by then (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(
+      !fs.existsSync(REAL_CODEX),
+      'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
+    )
+    test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 600_000)
+    useRealCodexOnAMadeUpKey(env).accountSays(
+      'sandbox_mode = "read-only"\napproval_policy = "never"\n'
+    )
+    seedSettings(env, { skipPermissions: false })
+    const turns = '/home/kuser/stand-in-model.jsonl'
+    const read = 'cat README.md'
+    const write = 'touch written-by-a-read-only-account'
+    const config = STAND_IN_MODEL_CONFIG.replace(
+      'approval_policy = "never"',
+      'approval_policy = "on-request"'
+    ).replace(THE_LAB_PROJECT_IS_TRUSTED, '')
+    await withLab(
+      env,
+      async ({ app, page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+        const readsButCannotWrite = async (
+          tabId: string,
+          thread: string,
+          commandsOfAThreadByThen: number
+        ): Promise<void> => {
+          const [fileRead, fileWritten] = (
+            await sendATurnUntilItsCommandsRan(page, tabId, {
+              lab,
+              log: turns,
+              commandsOfAThreadByThen
+            })
+          ).slice(-2)
+          expect(fileRead).toContain('koloft-ssh-lab marker for kuser')
+          expect(fileWritten).toContain('Read-only file system')
+          expect(runOnTarget(lab, 'kuser', 'ls -A proj')).not.toContain('written-by-a-read-only')
+          expect(lastTurnPermissionsOnTarget(lab, thread)).toEqual({
+            approval: 'never',
+            sandbox: 'read-only'
+          })
+        }
+
+        await newSessionInWith(page, 'kt-key', 'Codex')
+        const first = await tabOpenedBesides(page, [])
+        await expect
+          .poll(() => terminalText(page, first), {
+            timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS
+          })
+          .toContain('Trust this folder?')
+        await page.evaluate((id) => window.api.terminal.write(id, '\r'), first)
+        const thread = await threadOnceTheRealCodexTabIsBound(page, first)
+        await readsButCannotWrite(first, thread, 2)
+
+        const row = wsRows(page, 'kt-key')
+        await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 60_000 })
+        await sendShortcut(app, 'shortcut:close-tab')
+        await expect(row).toHaveClass(/cold/, { timeout: 30_000 })
+        runOnTarget(
+          lab,
+          'kuser',
+          'pkill -f "[f]ake-responses.js"; while pgrep -f "[f]ake-responses.js"; do sleep 0.1; done'
+        )
+        startFakeResponsesOnTarget(lab, read, turns, [write, read, write])
+        await row.click()
+        const resumed = await tabOpenedBesides(page, [first])
+        expect(await threadOnceTheRealCodexTabIsBound(page, resumed)).toBe(thread)
+        await readsButCannotWrite(resumed, thread, 4)
+
+        await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 60_000 })
+        await page.evaluate((id) => window.api.terminal.write(id, '/new'), resumed)
+        await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+        await page.evaluate((id) => window.api.terminal.write(id, '\r'), resumed)
+        const threadNow = (): Promise<string> => threadOnceTheRealCodexTabIsBound(page, resumed)
+        await expect.poll(threadNow, { timeout: 60_000 }).not.toBe(thread)
+        await readsButCannotWrite(resumed, await threadNow(), 4)
+
+        await newSessionInWith(page, 'kt-key', 'Codex')
+        const second = await tabOpenedBesides(page, [first, resumed])
+        const secondThread = await threadOnceTheRealCodexTabIsBound(page, second)
+        expect(secondThread).not.toBe(thread)
+        await readsButCannotWrite(second, secondThread, 4)
+      },
+      (lab) => {
+        startFakeResponsesOnTarget(lab, read, turns, [write])
+        writeOnTarget(lab, '.codex/config.toml', config)
+      },
+      { targetCanMakeASandbox: true }
+    )
+  })
+
+  // ADR-0065 CODEX§11
+  test('E-SSH-65: with a REAL Codex on a machine that trusts the folder, a project’s own config.toml can take access away from a new Codex tab but never give it (a stand-in model, a made-up API key, no real account): a command in the tab of a full-access account cannot write a file in a project marked read-only, nor can one in the tab of a read-only account in a project that asks for full access and never ask, while one in a tab started with permission prompts skipped in Koloft writes it though account and project both say read-only (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(
+      !fs.existsSync(REAL_CODEX),
+      'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
+    )
+    test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 600_000)
+    const fullAccess = 'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n'
+    const readOnly = 'sandbox_mode = "read-only"\napproval_policy = "on-request"\n'
+    const { accountSays } = useRealCodexOnAMadeUpKey(env)
+    seedSettings(env, { skipPermissions: false })
+    const turns = '/home/kuser/stand-in-model.jsonl'
+    const written = 'written-by-codex'
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+        const tabs: string[] = []
+        const whatANewTabsWriteDid = async (
+          account: string,
+          project: string
+        ): Promise<{ said: string; wroteIt: boolean; ranWith: Record<string, unknown> }> => {
+          accountSays(account)
+          writeOnTarget(lab, 'proj/.codex/config.toml', project)
+          await newSessionInWith(page, 'kt-key', 'Codex')
+          const tabId = await tabOpenedBesides(page, tabs)
+          tabs.push(tabId)
+          const thread = await threadOnceTheRealCodexTabIsBound(page, tabId)
+          const [said] = await sendATurnUntilItsCommandsRan(page, tabId, {
+            lab,
+            log: turns,
+            commandsOfAThreadByThen: 1
+          })
+          return {
+            said,
+            wroteIt: runOnTarget(lab, 'kuser', 'ls -A proj').split('\n').includes(written),
+            ranWith: lastTurnPermissionsOnTarget(lab, thread)
+          }
+        }
+        const couldNotWrite = {
+          said: expect.stringContaining('Read-only file system'),
+          wroteIt: false,
+          ranWith: { approval: 'on-request', sandbox: 'read-only' }
+        }
+
+        expect(await whatANewTabsWriteDid(fullAccess, readOnly)).toEqual(couldNotWrite)
+        expect(await whatANewTabsWriteDid(readOnly, fullAccess)).toEqual(couldNotWrite)
+
+        await page.evaluate(() => window.api.settings.set({ skipPermissions: true }))
+        expect(await whatANewTabsWriteDid(readOnly, readOnly)).toMatchObject({
+          wroteIt: true,
+          ranWith: { approval: 'never', sandbox: 'danger-full-access' }
+        })
+      },
+      (lab) => {
+        startFakeResponsesOnTarget(lab, `touch ${written}`, turns)
+        writeOnTarget(lab, '.codex/config.toml', STAND_IN_MODEL_CONFIG)
+      },
+      { targetCanMakeASandbox: true }
+    )
+  })
+
+  // ADR-0065 CODEX§11
+  test('E-SSH-66: with a REAL Codex on a machine that trusts the folder, a project’s own config.toml cannot put a model in the person’s place (a stand-in model that also plays the reviewer and always says yes, a made-up API key, no real account): under an account that asks first, in a project that says auto_review, a command that wants out of the sandbox makes the tab’s row show it waits and writes its file only after the person says yes in the terminal, in a new tab, in the conversation /new starts there, in a session resumed after its tab closed, and in the one /new starts in that resumed tab; while in the tab of an account that itself says auto_review the same command writes the file with nobody asked (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(
+      !fs.existsSync(REAL_CODEX),
+      'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
+    )
+    test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 600_000)
+    const autoReview = 'approvals_reviewer = "auto_review"\n'
+    const { accountSays } = useRealCodexOnAMadeUpKey(env)
+    accountSays(IN_THE_SANDBOX_CODEX_STARTS_IN)
+    seedSettings(env, { skipPermissions: false })
+    const turns = '/home/kuser/stand-in-model.jsonl'
+    const file = 'written-outside-the-project.txt'
+    const write = outsideTheSandbox(`touch /home/kuser/${file}`)
+    await withLab(
+      env,
+      async ({ app, page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+        const rows = wsRows(page, 'kt-key')
+        const typeIn = (tabId: string, text: string): Promise<void> =>
+          page.evaluate(([id, typed]) => window.api.terminal.write(id, typed), [tabId, text])
+        const writeOutside: WriteOutsideTheSandbox = {
+          messagesLog: () =>
+            runOnTarget(lab, 'kuser', `cat ${turns}.messages.jsonl 2>/dev/null || true`),
+          fileIsThere: () => runOnTarget(lab, 'kuser', 'ls -A').split('\n').includes(file),
+          removeTheFile: () => void runOnTarget(lab, 'kuser', `rm -f ${file}`)
+        }
+        const thePersonApproves = async (tabId: string, thread: string): Promise<void> => {
+          await writesOnlyAfterThePersonSaysYes(page, tabId, writeOutside)
+          expect(whoApprovedInTheLastTurnIn(rolloutOnTarget(lab, thread))).toBe('user')
+        }
+
+        const newConversationIn = async (tabId: string, thread: string): Promise<string> => {
+          await typeIn(tabId, '/new')
+          await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+          await typeIn(tabId, '\r')
+          const threadNow = (): Promise<string> => threadOnceTheRealCodexTabIsBound(page, tabId)
+          await expect.poll(threadNow, { timeout: 60_000 }).not.toBe(thread)
+          return threadNow()
+        }
+
+        const theModelStartsAgainWith = (...commands: string[]): void => {
+          runOnTarget(
+            lab,
+            'kuser',
+            'pkill -f "[f]ake-responses.js"; while pgrep -f "[f]ake-responses.js"; do sleep 0.1; done'
+          )
+          startFakeResponsesOnTarget(lab, commands[0], turns, commands.slice(1))
+        }
+
+        await newSessionInWith(page, 'kt-key', 'Codex')
+        const first = await tabOpenedBesides(page, [])
+        const firstThread = await threadOnceTheRealCodexTabIsBound(page, first)
+        await thePersonApproves(first, firstThread)
+        const secondThread = await newConversationIn(first, firstThread)
+        await thePersonApproves(first, secondThread)
+
+        await sendShortcut(app, 'shortcut:close-tab')
+        await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(first)
+        const theCommandItAlreadyRan = write
+        theModelStartsAgainWith(theCommandItAlreadyRan, write)
+        await rows.and(page.locator('.cold')).first().click()
+        const resumed = await tabOpenedBesides(page, [first])
+        const resumedThread = await threadOnceTheRealCodexTabIsBound(page, resumed)
+        expect([firstThread, secondThread]).toContain(resumedThread)
+        await thePersonApproves(resumed, resumedThread)
+
+        theModelStartsAgainWith(write)
+        await thePersonApproves(resumed, await newConversationIn(resumed, resumedThread))
+
+        accountSays(IN_THE_SANDBOX_CODEX_STARTS_IN + autoReview)
+        writeOnTarget(lab, 'proj/.codex/config.toml', '\n')
+        await newSessionInWith(page, 'kt-key', 'Codex')
+        const reviewed = await tabOpenedBesides(page, [first, resumed])
+        const reviewedThread = await threadOnceTheRealCodexTabIsBound(page, reviewed)
+        expect(await whatAWriteOutsideTheSandboxMeets(page, reviewed, writeOutside)).toBe(
+          'nobody is asked'
+        )
+        expect(whoApprovedInTheLastTurnIn(rolloutOnTarget(lab, reviewedThread))).toBe('auto_review')
+      },
+      (lab) => {
+        startFakeResponsesOnTarget(lab, write, turns)
+        writeOnTarget(
+          lab,
+          '.codex/config.toml',
+          STAND_IN_MODEL_CONFIG.replace(NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE, '')
+        )
+        writeOnTarget(lab, 'proj/.codex/config.toml', autoReview)
+      },
+      { targetCanMakeASandbox: true }
+    )
+  })
+
+  // ADR-0065 CODEX§11
+  test('E-SSH-67: a REAL Codex conversation on a machine that a model the person never picked approves in, made there outside Koloft in a trusted project whose file says auto_review (a stand-in model that also plays the reviewer and always says yes, a made-up API key, no real account), asks the person once resumed and writes its file only after the yes; “Approve for me” picked there in /permissions stays after its tab closed and was opened again, so the file is written with nobody asked; a /fork of another such one asks too; and one that always asked still asks, with nobody else ever approving in it (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(
+      !fs.existsSync(REAL_CODEX),
+      'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
+    )
+    test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 600_000)
+    const { accountSays } = useRealCodexOnAMadeUpKey(env)
+    accountSays(IN_THE_SANDBOX_CODEX_STARTS_IN)
+    seedSettings(env, { skipPermissions: false })
+    const turns = '/home/kuser/stand-in-model.jsonl'
+    const file = 'written-outside-the-project.txt'
+    const command = outsideTheSandbox(`touch /home/kuser/${file}`)
+    await withLab(
+      env,
+      async ({ app, page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+        const write: WriteOutsideTheSandbox = {
+          messagesLog: () =>
+            runOnTarget(lab, 'kuser', `cat ${turns}.messages.jsonl 2>/dev/null || true`),
+          fileIsThere: () => runOnTarget(lab, 'kuser', 'ls -A').split('\n').includes(file),
+          removeTheFile: () => void runOnTarget(lab, 'kuser', `rm -f ${file}`)
+        }
+        const theModelWritesOnceAfter = async (commandsRunBefore: number): Promise<void> => {
+          runOnTarget(
+            lab,
+            'kuser',
+            'pkill -f "[f]ake-responses.js"; while pgrep -f "[f]ake-responses.js"; do sleep 0.1; done'
+          )
+          startFakeResponsesOnTarget(
+            lab,
+            command,
+            turns,
+            Array<string>(commandsRunBefore).fill(command)
+          )
+        }
+
+        await newSessionInWith(page, 'kt-key', 'Codex')
+        const tabThatInstallsCodexThere = await tabOpenedBesides(page, [])
+        await threadOnceTheRealCodexTabIsBound(page, tabThatInstallsCodexThere)
+        makeTheOldConversations((old) => codexConversationOnTarget(lab, old), write)
+        await oldConversationsGoBackToThePerson({
+          app,
+          page,
+          wsName: 'kt-key',
+          write,
+          theModelWritesOnceAfter,
+          threadOnceBound: (tabId) => threadOnceTheRealCodexTabIsBound(page, tabId),
+          rollout: (thread) => rolloutOnTarget(lab, thread)
+        })
+      },
+      (lab) => {
+        startFakeResponsesOnTarget(lab, command, turns)
+        writeOnTarget(
+          lab,
+          '.codex/config.toml',
+          STAND_IN_MODEL_CONFIG.replace(NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE, '')
+        )
+        writeOnTarget(lab, 'proj/.codex/config.toml', 'approvals_reviewer = "auto_review"\n')
+      },
+      { targetCanMakeASandbox: true }
+    )
   })
 
   // ADR-0039 CODEX§16
@@ -2687,9 +3772,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       text: fs.readFileSync(accountAuth, 'utf8'),
       mtime: fs.statSync(accountAuth).mtimeMs
     }
-    const trusted = Buffer.from(
-      '[projects."/home/kuser/proj"]\ntrust_level = "trusted"\n'
-    ).toString('base64')
+    const trusted = Buffer.from(THE_LAB_PROJECT_IS_TRUSTED).toString('base64')
     await withLab(env, async ({ app, page, lab }) => {
       await page.evaluate(() => {
         const w = window as unknown as { __toasts: string[] }
@@ -2708,7 +3791,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect
           .poll(
             async () => {
-              if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+              if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
                 await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
               return (await page.evaluate(() => window.api.sessions.list())).some(
                 (s) => s.tabId === tabId && s.alive && !!s.sessionId
