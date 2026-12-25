@@ -3133,7 +3133,7 @@ app.whenReady().then(() => {
 
   const hookDirs = setupHooks((tabId) => anotherLiveInstanceOwns(tabId, pidAlive))
   const statusline = setupStatusline()
-  const playwrightBin = setupPlaywrightCli()
+  const playwrightBin = setupPlaywrightCli(cdpEnvDir())
   playwrightCliBin = playwrightBin
   fallbackBin = bundledGhDir()
   if (fallbackBin) process.env.PATH = pathWithDirLast(process.env.PATH, fallbackBin)
@@ -3206,6 +3206,7 @@ app.whenReady().then(() => {
   })
   guard.start()
 
+  ptyMgr.on('opened', () => writeRelayEnv(ptyTabIds()))
   ptyMgr.on('data', (d: { id: string; data: string }) => {
     // CC§12
     if (sleepers.has(d.id)) return
@@ -3424,7 +3425,6 @@ app.whenReady().then(() => {
     handedOverAgain: (tabId, message) => sessionCommand.handedOverAgain(tabId, message),
     mayNotHaveArrived: (tabId, message, why) =>
       sessionCommand.mayNotHaveArrived(tabId, message, why),
-    ptysChanged: () => writeRelayEnv(ptyTabIds()),
     relocated: (moved) => pushToSessions.relocated(moved),
     toolDone: (tabId, call) => {
       const endsTheAsk = sessionBackends
@@ -5613,7 +5613,6 @@ function registerIpc(): void {
       })
       if (handle.utilMachine) remoteSync?.typedInto(handle.utilMachine)
       if (handle.util) terminalOutput.keepForAReload(handle.id)
-      writeRelayEnv(ptyTabIds())
       return { ok: true, id: handle.id, cwd: launch.cwd }
     }
   )

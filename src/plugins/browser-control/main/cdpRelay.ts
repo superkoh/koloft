@@ -16,6 +16,7 @@ export interface RelayDeps {
   create(sessionId: string, url: string): Promise<RelayTarget>
   close(sessionId: string, targetId: string): Promise<void>
   stage(sessionId: string, targetId: string): Promise<void>
+  askForStrip(sessionId: string): void
   setAttached(sessionId: string, targetIds: string[]): void
   cameThroughAForward(guestId: number, url: string): boolean
   addressItWasOpenedFrom(guestId: number): string | undefined
@@ -609,12 +610,15 @@ function refuse(ws: WebSocket, reason: string): void {
 
 const SESSION_BIND_WAIT_MS = 15_000
 
-async function waitForSession(d: RelayDeps, tabId: string): Promise<string | null> {
+const ROUNDS_BEFORE_ASKING_AGAIN = 5
+
+async function waitForSessionAndItsPages(d: RelayDeps, tabId: string): Promise<string | null> {
   const deadline = Date.now() + SESSION_BIND_WAIT_MS
-  for (;;) {
+  for (let round = 0; ; round++) {
     const sessionId = d.sessionForTab(tabId)
-    if (sessionId) return sessionId
+    if (sessionId && snapshots.has(sessionId)) return sessionId
     if (Date.now() > deadline) return null
+    if (sessionId && round % ROUNDS_BEFORE_ASKING_AGAIN === 0) d.askForStrip(sessionId)
     await new Promise((r) => setTimeout(r, 200))
   }
 }
@@ -648,9 +652,11 @@ async function onConnection(ws: WebSocket, url: string): Promise<void> {
   }
   ws.on('close', drop)
   ws.on('error', drop)
-  const sessionId = await waitForSession(d, tabId)
+  const sessionId = await waitForSessionAndItsPages(d, tabId)
   if (closed || ws.readyState !== ws.OPEN) return
   if (!enabled) return refuse(ws, 'the Koloft browser endpoint is off')
+  if (!sessionId && d.sessionForTab(tabId))
+    return refuse(ws, 'the Koloft window did not say which pages this session has')
   if (!sessionId) return refuse(ws, 'that tab has no session')
   if (clients.has(tabId)) return refuse(ws, 'this endpoint already has a client')
 
