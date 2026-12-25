@@ -185,6 +185,8 @@ export const start: StartAgent = (koloft) => {
         hosts: k.hosts,
         store: () => store,
         showsDialogsClosing: (tabId) => dialogs.showsDialogsClosing(tabId),
+        screenLines: k.screenLines,
+        notice: k.notice,
         launchHere: {
           writeConductorMarker: (tabId, role) => writeConductorMarker(regDir, tabId, role),
           handOverOwnerWords: (tabId, words) =>

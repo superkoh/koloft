@@ -5387,6 +5387,13 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   `Question 1/1`). That an answer typed by Koloft never lands in that hidden window is
   **inferred, not checked**: Koloft types a digit only when the owner pressed no key since
   the question came, and an answer from Discord or the butler comes later than 0.9 s.
+- **An unsent draft holds back neither an approval nor a question.** 2026-12-24, codex-cli
+  0.180.0 (the npm `darwin-arm64` build), Koloft's launch shape in a python pty with `pyte`, a
+  throwaway `HOME` and `CODEX_HOME`, the stand-in Responses server answering after 5.5 s.
+  `my draft` was typed 3.8 s before the box and the key sent 2 s after it, 2 runs per case: `y`
+  ran the command, Esc cancelled it, `2` answered a question `["Green"]`. No key landed in the
+  draft, which stayed in the composer and was not sent. A letter typed at the open box was
+  dropped, with or without a draft.
 - **An MCP server's form does not count down: left alone for 150 s, it stayed until a key
   answered it.**
   2026-12-08, codex-cli 0.169.0 and 0.174.0 (the npm `darwin-arm64` build): five runs, one
