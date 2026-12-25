@@ -2083,7 +2083,7 @@ export class SessionTracker extends EventEmitter<{
     const caughtUpBeforeTheseLines = t.caughtUp
     if (!t.caughtUp) {
       const history = t.turns.open()
-      if (history && history.at < t.bindMs && !(t.remote && t.fresh)) {
+      if (history && history.at < t.bindMs && !t.fresh) {
         t.turns.end(history)
         t.historyTurnAwaitsItsStop = t.promptedSinceBind
         if ((t.remote || t.ranWithoutKoloft) && history !== t.historyTurnEnded) {
@@ -2226,8 +2226,7 @@ export class SessionTracker extends EventEmitter<{
     const content = obj.message?.content
     if (!isBackgroundSpawnAck(tur) || !Array.isArray(content)) return
     const ts = Date.parse(obj.timestamp ?? '')
-    const live =
-      t.caughtUp || (t.remote && t.fresh) || (isFinite(ts) && ts >= t.bindMs && ts <= Date.now())
+    const live = t.caughtUp || t.fresh || (isFinite(ts) && ts >= t.bindMs && ts <= Date.now())
     if (!live) return
     const toolUseIds: string[] = []
     for (const b of content) {

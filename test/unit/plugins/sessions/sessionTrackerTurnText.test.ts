@@ -875,6 +875,56 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ])
   })
 
+  const ANNOUNCED = 'is announced once, with its reply, at its Stop'
+  // CC§2
+  it.each([
+    { source: 'startup', where: 'on this Mac', onDisk: 'its prompt', outcome: ANNOUNCED },
+    { source: 'startup', where: 'on this Mac', onDisk: 'its prompt and reply', outcome: ANNOUNCED },
+    { source: 'clear', where: 'on this Mac', onDisk: 'its prompt and reply', outcome: ANNOUNCED },
+    {
+      source: 'startup',
+      where: 'on a remote machine',
+      onDisk: 'its prompt and reply',
+      outcome: ANNOUNCED
+    },
+    {
+      source: 'resume',
+      where: 'on this Mac',
+      onDisk: 'its prompt and reply',
+      outcome: 'is old history, never announced'
+    }
+  ])(
+    'a turn with $onDisk already in the transcript when the tab is tied to a session $where whose start hook says "$source" $outcome',
+    async ({ source, where, onDisk, outcome }) => {
+      const cwd = makeWorkspace({})
+      const tracker = newTracker()
+      const ended = turnsEnded(tracker)
+      const tab = 'tabTiedLate'
+      const sid = '35180000-0001-4000-8222-222222222222'
+      const justBeforeTheTie = { timestamp: new Date(Date.now() - 500).toISOString() }
+      const prompt = { ...(human('fix the login', 0) as object), ...justBeforeTheTie }
+      const reply = said(text('Fixed.'), 0, justBeforeTheTie)
+      const replyIsOnDisk = onDisk === 'its prompt and reply'
+      const remote = { host: 'devbox', projectsRoot, tmuxName: `k-${sid}` }
+      tracker.track(tab, cwd, where === 'on a remote machine' ? remote : undefined)
+      const file = writeJsonl(cwd, sid, replyIsOnDisk ? [prompt, reply] : [prompt])
+      tracker.bindSession(tab, file, sid, cwd, '', source)
+      tracker.receive(tab, { type: 'prompt' })
+      await waitFor(tracker, (x) => x.tabId === tab && x.title === 'fix the login')
+
+      tracker.receive(tab, { type: 'stop' })
+      if (!replyIsOnDisk) {
+        const REPLY_LANDS_AFTER_THE_STOP_HOOK_MS = 80
+        await new Promise((r) => setTimeout(r, REPLY_LANDS_AFTER_THE_STOP_HOOK_MS))
+        appendLive(file, reply)
+      }
+      const expected = outcome === ANNOUNCED ? [{ said: ['fix the login'], reply: 'Fixed.' }] : []
+      await expect.poll(() => ended, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toEqual(expected)
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(ended).toEqual(expected)
+    }
+  )
+
   const whatComesWhileATurnWaitsForItsLastWords: [
     string,
     (t: SessionTracker, append: (...lines: unknown[]) => void) => void,
