@@ -219,8 +219,9 @@ const theProfileNow = (line: string): void => {
 }
 
 function noteWhatRunsBehindTheTabs(): void {
-  const behind = sessions['updateBehind'].bind(sessions)
-  sessions['updateBehind'] = (forATab) => {
+  const program = sessions['program']
+  const behind = program['updateBehind'].bind(program)
+  program['updateBehind'] = (forATab) => {
     const ended = behind(forATab)
     behindTheTabs.push(ended)
     return ended
