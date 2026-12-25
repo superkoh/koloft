@@ -100,6 +100,8 @@ export const start: StartAgent = (koloft) => {
           return name && codexHomeOf(userData, name)
         },
         assistOf: k.assistOf,
+        projectSettings: k.projectSettings,
+        standingTextOf: k.standingTextOf,
         skipPermissions: k.skipPermissions,
         replyLanguageScript: () => replyLanguageScript,
         builtInStatusLine: () => !!k.builtInStatusLine(),

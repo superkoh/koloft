@@ -58,11 +58,13 @@ import { noticeFile, noticeLine } from '../../src/main/hookFiles'
 import { tabPackageDir } from '../../src/main/remote/paths'
 import {
   LAUNCHED_WITH_SUFFIX,
+  renewBothStandingFiles,
   renewStandingFile,
   STANDING_SUFFIX,
   standingFiles,
   THE_STANDING_INSTRUCTIONS_CHANGED,
   TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER,
+  TOLD_TO_NONE_YET,
   writeStandingFiles
 } from '../../src/main/standingInstructions'
 import {
@@ -531,6 +533,23 @@ it.each(HOOKS.filter(([agent]) => agent !== 'Claude Code'))(
     expect(toldAtEachOf3Turns(TAB, CHILD)).toEqual(NEVER)
   }
 )
+
+// CODEX§27 ADR-0063 ADR-0069
+it('when the text changes as a Codex conversation is resumed or forked, whose request cannot bring it before the next compaction, it is told once at its next turn, a fork too; when it changes as a new conversation starts, whose request brings it, that one is told nothing', () => {
+  const hooks = codexHooks(world.regDir)
+  const told = (conversation: string): boolean =>
+    hooks.turn(TAB, conversation).includes(TOLD_THE_NEW_TEXT)
+  writeStandingFiles(world.regDir, TAB, { text: OLD })
+  expect(told(C)).toBe(false)
+  hooks.answers!(A_FORK)
+  renewBothStandingFiles(world.regDir, TAB, { text: NEW, resumes: TOLD_TO_NONE_YET })
+  for (const conversation of [C, A_FORK])
+    expect([told(conversation), told(conversation)]).toEqual([true, false])
+
+  writeStandingFiles(world.regDir, TAB, { text: OLD })
+  renewBothStandingFiles(world.regDir, TAB, { text: NEW })
+  expect(told(D)).toBe(false)
+})
 
 // CODEX§27 ADR-0063
 it('a Codex fork, whose rollout names the conversation it was forked from, is told nothing even with a reply already in it', () => {

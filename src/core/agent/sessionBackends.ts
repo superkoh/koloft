@@ -17,6 +17,7 @@ import type {
   SessionRow
 } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
+import type { ProjectSettingsQuestion } from '../projectSettings'
 import type { AgentAsks } from './ask'
 import type { Turn, TurnInOrder } from '@shared/turns'
 import {
@@ -113,6 +114,8 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   occupantOf(dir: string): string | null
   accountUsable(): boolean
   trustsFolder(dir: string): boolean | Promise<boolean>
+  projectSettingsIn(workspace: string): Promise<ProjectSettingsQuestion | null>
+  toldBesidesTheWorkspace(tabId: string): string[]
   turns(key: string, n: number): Promise<Turn[]>
   turnsInOrder(key: string, n: number): Promise<TurnInOrder[]>
   transcriptPlaces(key: string): TranscriptPlaces | undefined
@@ -279,6 +282,19 @@ export class SessionBackends {
     return this.ownerOfSession(key)?.transcriptExists(key) ?? false
   }
 
+  async projectSettingsIn(
+    workspace: string
+  ): Promise<{ agent: BackendId; question: ProjectSettingsQuestion }[]> {
+    const brought = await Promise.all(
+      this.builtInListOrder().map(async (backend) => {
+        if (!(await backend.availability()).available) return []
+        const question = await backend.projectSettingsIn(workspace)
+        return question ? [{ agent: backend.id, question }] : []
+      })
+    )
+    return brought.flat()
+  }
+
   trustsFolder(backend: BackendId, dir: string): boolean | Promise<boolean> {
     return this.adapters.get(backend)?.trustsFolder(dir) ?? true
   }
@@ -336,6 +352,10 @@ export class SessionBackends {
 
   workspaceOfTab(tabId: string): string | undefined {
     return this.ownerOfTab(tabId)?.workspaceOfTab(tabId)
+  }
+
+  toldBesidesTheWorkspace(tabId: string): string[] {
+    return this.ownerOfTab(tabId)?.toldBesidesTheWorkspace(tabId) ?? []
   }
 
   tabsIn(workspace: string): string[] {

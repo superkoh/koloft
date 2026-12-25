@@ -12,7 +12,7 @@ KOLOFT_DOCS_PLUGIN=<home>/koloft/docs-plugin
 
 === file pty-t1.standing ===
 5f24703148010818587d1abd119b1ba8d3ee329ef135d472afc180d1d0a965d9
-Your standing instructions from Koloft and the owner changed since this conversation began. The text below replaces every part of them that starts with \"You are running inside Koloft\", \"Written by the owner\" or \"Connectors assigned to this workspace\". A task Koloft started you for, and how to send its result back, still hold. Follow the new text from this reply on, also where your earlier replies did otherwise.\n\n<Koloft's \"prompt\" for claude>\n\n
+Your standing instructions from Koloft and the owner changed since this conversation began. The text below replaces every part of them that starts with \"You are running inside Koloft\", \"Written by the owner\", \"Connectors assigned to this workspace\" or \"This project's own settings\". A task Koloft started you for, and how to send its result back, still hold. Follow the new text from this reply on, also where your earlier replies did otherwise.\n\n<Koloft's \"prompt\" for claude>\n\n
 
 === Claude Code's own file in the home folder ===
 {

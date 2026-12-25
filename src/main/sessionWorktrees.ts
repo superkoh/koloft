@@ -182,7 +182,7 @@ else drop_what_the_stopped_add_left; printf '${FAILED}\\n%s' "$said"; fi`
 const CHECKOUT_OF_A_HUGE_REPO_FITS_IN_MS = 5 * GIT_STEP_TIMEOUT_MS
 const COPY_OF_HUGE_INCLUDES_FITS_IN_MS = 5 * GIT_STEP_TIMEOUT_MS
 
-const THIS_MAC: ScriptRunner = {
+export const THIS_MAC: ScriptRunner = {
   runScript: (script, args, timeoutMs) =>
     execFileAsync('sh', ['-c', script, 'sh', ...args], { timeout: timeoutMs }).then(
       (r) => r.stdout,

@@ -97,6 +97,7 @@ import { SessionRuntime } from '../../src/core/agent/sessionRuntime'
 import type { TreeIo } from '../../src/main/sessionWorktrees'
 import { worktreesOfOneAgent } from './helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './helpers/storedSessionsUnwired'
+import { THE_OWNER_AGREED_TO_EVERY_PROJECT } from './helpers/projectSettingsAnswers'
 import { NO_VERSION_LIST } from './helpers/noVersionList'
 
 const execFileAsync = promisify(execFile)
@@ -302,6 +303,7 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
     screenLines: async () => undefined,
+    ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
     builtInStatusLine: () => true,
     browserEndpoint: () => '',
     openShimRoot: path.join(home, 'codex-open'),

@@ -66,12 +66,17 @@ export function extractAccountFlag(args: readonly string[]): Parsed<ExtractedAcc
   return { ok: true, value: { ...(accountRef !== undefined && { accountRef }), rest } }
 }
 
-function findByRef(
-  accounts: readonly ConnectorAccountMeta[],
+export type AccountToChoose = Pick<
+  ConnectorAccountMeta,
+  'id' | 'connectorId' | 'label' | 'isDefault' | 'status' | 'offline'
+>
+
+function findByRef<A extends AccountToChoose>(
+  accounts: readonly A[],
   ref: string,
   connectorName: string,
   verb: string
-): Parsed<ConnectorAccountMeta> {
+): Parsed<A> {
   const byId = accounts.find((a) => a.id === ref)
   if (byId) return { ok: true, value: byId }
   const exactLabel = accounts.filter((a) => a.label === ref)
@@ -88,21 +93,21 @@ function findByRef(
   )
 }
 
-export interface ResolveConnectorAccountInput {
+export interface ResolveConnectorAccountInput<A extends AccountToChoose = ConnectorAccountMeta> {
   connectorId: string
   connectorName: string
   verb: string
   isButler: boolean
   workspaceKey: string
   accountRef?: string
-  accounts: readonly ConnectorAccountMeta[]
+  accounts: readonly A[]
   bindings: Readonly<Record<string, Readonly<Record<string, string>>>>
-  guessedAccount?: ConnectorAccountMeta
+  guessedAccount?: A
 }
 
-export function resolveConnectorAccount(
-  input: ResolveConnectorAccountInput
-): Parsed<ConnectorAccountMeta> {
+export function resolveConnectorAccount<A extends AccountToChoose>(
+  input: ResolveConnectorAccountInput<A>
+): Parsed<A> {
   const serviceAccounts = input.accounts.filter((a) => a.connectorId === input.connectorId)
   if (!input.isButler) {
     if (input.accountRef !== undefined) return fail(accountFlagRefusedMessage(input.connectorName))
@@ -139,7 +144,7 @@ export function resolveConnectorAccount(
 
 export function formatAccountsList(
   connectorName: string,
-  accounts: readonly ConnectorAccountMeta[]
+  accounts: readonly AccountToChoose[]
 ): string {
   if (accounts.length === 0) return `No ${connectorName} accounts connected.`
   return accounts

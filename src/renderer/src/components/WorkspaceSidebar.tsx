@@ -559,6 +559,7 @@ function SidebarFloating({
   onNewWorktreeSession,
   onRestoreSession,
   onSessionDefaults,
+  onProjectSettings,
   onWorkspaceConnectors,
   hasConnectorAccounts,
   onRemoveWorkspace
@@ -569,6 +570,7 @@ function SidebarFloating({
   onNewWorktreeSession: (wsPath: string) => void
   onRestoreSession: (wsPath: string) => void
   onSessionDefaults: (wsPath: string) => void
+  onProjectSettings: (wsPath: string) => void
   onWorkspaceConnectors: (wsPath: string) => void
   hasConnectorAccounts: boolean
   onRemoveWorkspace: (wsPath: string) => void
@@ -855,6 +857,20 @@ function SidebarFloating({
               >
                 Session defaults…
               </div>
+              {rows.some(
+                ({ workspace }) =>
+                  workspace.path === target.wsPath && workspace.answeredAboutItsSettings
+              ) && (
+                <div
+                  className="mi"
+                  onClick={() => {
+                    setMenu(null)
+                    onProjectSettings(target.wsPath)
+                  }}
+                >
+                  Project&apos;s settings…
+                </div>
+              )}
               {hasConnectorAccounts && (
                 <div
                   className="mi"
@@ -1127,6 +1143,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   onNewWorktreeSession,
   onRestoreSession,
   onSessionDefaults,
+  onProjectSettings,
   onWorkspaceConnectors
 }: {
   onNewSession: (wsPath: string, backend?: BackendId) => void
@@ -1134,6 +1151,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   onNewWorktreeSession: (wsPath: string) => void
   onRestoreSession: (wsPath: string) => void
   onSessionDefaults: (wsPath: string) => void
+  onProjectSettings: (wsPath: string) => void
   onWorkspaceConnectors: (wsPath: string) => void
 }): JSX.Element {
   const hasConnectorAccounts = useHasConnectorAccounts()
@@ -1580,6 +1598,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             onNewWorktreeSession={onNewWorktreeSession}
             onRestoreSession={onRestoreSession}
             onSessionDefaults={onSessionDefaults}
+            onProjectSettings={onProjectSettings}
             onWorkspaceConnectors={onWorkspaceConnectors}
             hasConnectorAccounts={hasConnectorAccounts}
             onRemoveWorkspace={(path) => void removeWorkspace(path)}

@@ -442,6 +442,7 @@ import {
 } from './toolInstall'
 import { forgetAnOuterKoloftsShell } from './openShimScript'
 import { renewStandingFile, standingText } from './standingInstructions'
+import { promptParts } from './launchPrompt'
 
 type SessionsStarted = PluginsStarted['sessions']
 type SessionVerbDeps = PluginStartDeps['sessions']['session']
@@ -2137,6 +2138,8 @@ const defaultsOfProjects = projectDefaults({
   now: Date.now
 })
 
+const THE_OWNERS_ANSWER_ON_ITS_SETTINGS = "your answer about the project's settings"
+
 const connectorSetupFolder = (): string =>
   path.join(app.getPath('userData'), 'conductors', 'connector-setup')
 
@@ -2453,9 +2456,9 @@ const githubMain: PluginStartDeps['github']['main'] = {
   accounts: {
     ready: loginEnvReady,
     picked: (root) => gitAccounts?.pickedAccount(root),
-    ghSignIn: async (root) => gitAccounts?.ghSignIn(root),
-    ghSignInForRepo: async (repo, pinned) => gitAccounts?.ghSignInForRepo(repo, pinned),
-    ghLoginOfFolder: async (root) => gitAccounts?.ghLoginOfFolder(root),
+    of: async (root) => gitAccounts?.accountOf(root),
+    all: () => gitAccounts?.views() ?? [],
+    ghEnvOf: async (id) => gitAccounts?.ghEnvOf(id),
     machineGh: async (root, args) => (await gitAccounts?.machineGh(root, args)) ?? null
   },
   ghOnThisMac: ghRead,
@@ -2793,7 +2796,7 @@ async function takeBackTerminal(back: TerminalBack): Promise<void> {
     await sessionBackends
       .get(backend)
       .takeBack({ tabId: id, facts: agentFacts, logBytesWhenKoloftLeft })
-    void renewWhatItsHooksTellIt(id, backend).catch((error) =>
+    void renewWhatItsHooksTellIt(id).catch((error) =>
       console.error('[koloft] a session that ran on was not given its new instructions:', error)
     )
   } catch (error) {
@@ -2805,13 +2808,22 @@ async function takeBackTerminal(back: TerminalBack): Promise<void> {
 }
 
 // ADR-0063
-async function renewWhatItsHooksTellIt(tabId: string, backend: BackendId): Promise<void> {
+async function standingTextOf(tabId: string): Promise<string | undefined> {
   await workspaceMgr?.firstScan
   const workspace = sessionBackends.workspaceOfTab(tabId)
-  if (!workspace || !hookRegDir) return
+  const backend = sessionBackends.ownerOfTab(tabId)?.id
+  if (!workspace || !backend) return undefined
   const quiet = sessionBackends.isToldToEndQuietly(sessionOfTab(tabId)?.sessionId)
-  const koloftsPart = agentToolsOn() && koloftPrompt(backend, quiet)
-  renewStandingFile(hookRegDir, tabId, standingText(koloftsPart, await instructionsOf(workspace)))
+  const standing = standingText(
+    agentToolsOn() && koloftPrompt(backend, quiet),
+    await instructionsOf(workspace)
+  )
+  return promptParts(...sessionBackends.toldBesidesTheWorkspace(tabId), standing).join('\n\n')
+}
+
+async function renewWhatItsHooksTellIt(tabId: string): Promise<void> {
+  const text = await standingTextOf(tabId)
+  if (text !== undefined && hookRegDir) renewStandingFile(hookRegDir, tabId, text)
 }
 
 const opensLater = new Set<string>()
@@ -3404,6 +3416,8 @@ app.whenReady().then(() => {
     sessionRebound: (prevId, nextId, source) =>
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
+    projectSettings: projectSettingsAsks,
+    standingTextOf,
     sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
     tellFromKoloft: (tabId, text) => sessionCommand.tellFromKoloft(tabId, text),
     isKoloftsOwnSession: (sessionId) => sessionBackends.isKoloftsOwnSession(sessionId),
@@ -3451,6 +3465,7 @@ app.whenReady().then(() => {
     pluginData: startedPlugins.github.rowData,
     gitAccount: (wsPath) => gitAccounts?.workspaceAccount(wsPath),
     gitPickable: (wsPath) => !!gitAccounts?.pickableOnMachine(wsPath),
+    answeredAboutItsSettings: (wsPath) => projectSettingsAsks.hasAnswersFor(wsPath),
     onRescanned: (wsPaths) => {
       void freshness?.refreshLocal(wsPaths)
       void gitAccounts?.refreshRepoKeys(wsPaths).then(() => workspaceMgr?.restampLive())
@@ -4032,6 +4047,7 @@ app.whenReady().then(() => {
     killTab: (tabId) => void killTabPty(tabId),
     stillWorking: (tabId) => runtime.stillWorking(tabId),
     parkedWork: (tabId) => {
+      if (projectSettingsAsks.asksOn(tabId).length) return [THE_OWNERS_ANSWER_ON_ITS_SETTINGS]
       const parked = runtime.parkedWork(tabId)
       if (!parked.length) return []
       const sessionId = sessionOfTab(tabId)?.sessionId
@@ -6183,6 +6199,17 @@ const startedPlugins: PluginsStarted = startPlugins(
         askBeforeAsksAreMade: showAskOnItsRow
       },
       commands: sessionsCommands,
+      projectSettings: {
+        saved: () => loadSettings().projectSettingsAnswers,
+        save: (projectSettingsAnswers) => {
+          commitSettings({ projectSettingsAnswers })
+          workspaceMgr?.restampLive()
+        },
+        projectOf: (workspace) => {
+          const key = projectInfoOnHost(workspace).root
+          return { key, name: basename(key) }
+        }
+      },
       eachState: {
         attention: {
           stateChanged: ({ tabId, prev, next }) => {
@@ -6473,6 +6500,7 @@ const {
   attention,
   buildAsks: buildSessionAsks,
   buildInstructionAsks,
+  projectSettingsAsks,
   buildHandOver,
   buildWorkspaces,
   sessionCommand,

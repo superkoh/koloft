@@ -84,6 +84,7 @@ export interface WorkspaceManagerDeps {
   sessionsRunningOnTheMachine?(wsPath: string): string[]
   endOnTheMachine?(host: string, sessionKey: string): void
   hiddenRow?(id: string): boolean
+  answeredAboutItsSettings?(wsPath: string): boolean
   parentOf?(rowId: string): string | undefined
   conductorsRoot?: string
   scratchRoots?: readonly string[]
@@ -707,7 +708,8 @@ export class WorkspaceManager {
         freshness: this.deps.freshness?.(e.workspace.path),
         plugins: this.deps.pluginData?.(e.workspace.path),
         gitAccount: this.deps.gitAccount?.(e.workspace.path),
-        ...(this.deps.gitPickable?.(e.workspace.path) && { gitPickable: true })
+        ...(this.deps.gitPickable?.(e.workspace.path) && { gitPickable: true }),
+        answeredAboutItsSettings: this.deps.answeredAboutItsSettings?.(e.workspace.path)
       },
       rows: e.rows.map((r) => {
         const where = whereNow(r)
