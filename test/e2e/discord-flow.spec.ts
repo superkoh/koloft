@@ -8,9 +8,9 @@ import {
   asLiteralRegex,
   installAgy,
   installCodex,
-  installGhForWorkspaceA,
   trustInAgy,
   seedSettings,
+  setGithubFixture,
   type E2EEnv
 } from './helpers/env'
 import {
@@ -43,6 +43,13 @@ import {
 import { startEchoServer } from './helpers/fixtureServer'
 import { runGit } from './helpers/gitFixture'
 import {
+  addAccount,
+  BOB_TOKEN,
+  CAROL_TOKEN,
+  cloneOf,
+  withFakeGithubFor
+} from './helpers/githubAccounts'
+import {
   addRemoteWorkspace,
   agyReady,
   boundRemoteSession,
@@ -55,8 +62,10 @@ import {
   machineHome,
   mirrorProjectsRoot,
   remoteDir,
-  REMOTE_WS_NAME
+  REMOTE_WS_NAME,
+  writeExec
 } from './helpers/remote'
+import { recordingGh } from './helpers/writeAsks'
 import {
   CODEX_HOOK_OUTPUT_LOG,
   codexAnswers,
@@ -1863,36 +1872,65 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   for (const backend of SESSION_BACKENDS) {
-    test(`a ${backend} butler runs any gh command through koloft gh as it is, a merge too, and is refused gh auth, a plain gh in its own folder too, and an issue in Chinese, without gh running`, async ({
+    test(`a ${backend} butler lists the GitHub accounts, runs gh through koloft gh as the one it names, else as the one picked for the workspace of the repository, a merge too, and is refused gh auth, a plain gh in its own folder too, and an issue in Chinese, without gh running`, async ({
       env
     }) => {
       installLocalAgents(env, [backend])
       seedConductor(env, backend)
-      const ghLog = installGhForWorkspaceA(env, '{"state":"MERGED"}')
+      const github = await withFakeGithubFor(env)
+      cloneOf('https://github.com/acme/app.git', env.workspaces.a)
+      setGithubFixture(env, { [env.workspaces.a]: { owner: 'acme', repo: 'app' } })
+      addAccount(env, github, 'bob', BOB_TOKEN)
+      addAccount(env, github, 'carol', CAROL_TOKEN, [env.workspaces.a])
+      const gh = recordingGh(env.home)
+      writeExec(path.join(env.fakeBin, 'gh'), gh.script)
       const fake = await startFakeDiscord(env)
       const { app, page } = await connectedButler(env, fake, backend)
-      const plainGhSaid = path.join(env.home, 'plain-gh.txt')
-      try {
-        fake.say(OWNER, '/koloft gh auth token')
+      const saidTo = (command: string): string =>
+        path.join(env.home, `plain-gh-${command.split(' ')[0]}.txt`)
+      const plainGh = (command: string): void => {
+        const file = saidTo(command)
         fake.say(
           OWNER,
-          `${backend === 'agy' ? '/bash' : '/sh'} gh auth token >'${plainGhSaid}' 2>&1; echo exit=$? >>'${plainGhSaid}'`
+          `${backend === 'agy' ? '/bash' : '/sh'} gh ${command} >'${file}' 2>&1; echo exit=$? >>'${file}'`
         )
+      }
+      try {
+        fake.say(OWNER, '/koloft gh auth token')
+        plainGh('auth token')
         fake.say(OWNER, '/koloft gh issue create --repo acme/app --title 搜索框失去焦点 --body x')
+        plainGh('accounts')
+        plainGh('pr view 389 --repo acme/app --account bob')
         fake.say(OWNER, '/koloft gh pr merge 389 --squash --repo acme/app')
         await expect
-          .poll(() => fileText(ghLog), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-          .toBe('pr merge 389 --squash --repo acme/app\n')
-        await expect.poll(() => fileText(plainGhSaid)).toMatch(/runs gh's own[\s\S]*exit=[1-9]/)
+          .poll(() => gh.callsWithTokenStartingWith('[pr][merge]'), {
+            timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+          })
+          .toEqual([`token=${CAROL_TOKEN} [pr][merge][389][--squash][--repo][acme/app]`])
+        await expect
+          .poll(() => fileText(saidTo('pr view')), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+          .toMatch(/<<<KOLOFT-UNTRUSTED-START-[^]*exit=0/)
+        expect(gh.callsWithTokenStartingWith('[pr][view]')).toEqual([
+          `token=${BOB_TOKEN} [pr][view][389][--repo][acme/app]`
+        ])
+        await expect.poll(() => fileText(saidTo('accounts'))).toContain('exit=0')
+        expect(fileText(saidTo('accounts'))).toContain('bob (id: github.com/bob, ok, default)')
+        expect(fileText(saidTo('accounts'))).toContain('carol (id: github.com/carol, ok)')
+        await expect
+          .poll(() => fileText(saidTo('auth token')))
+          .toMatch(/runs gh's own[\s\S]*exit=[1-9]/)
+        for (const words of ['[auth]', '[issue]', '[accounts]'])
+          expect(gh.callsStartingWith(words)).toEqual([])
         if (backend !== 'codex') {
           const conductorTab = await tabOf(page, butlerSessionOnDisk(env)!.sessionIds[0])
           await expect
             .poll(() => terminalText(page, conductorTab))
-            .toMatch(/runs gh's own[\s\S]*\{"state":"MERGED"\}/)
+            .toMatch(/runs gh's own[\s\S]*koloft exit=0/)
         }
       } finally {
         await quitAndClose(app)
         await fake.close()
+        await github.close()
       }
     })
   }

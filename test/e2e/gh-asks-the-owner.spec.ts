@@ -476,7 +476,7 @@ test.describe('Koloft asks the owner before a session does something on GitHub t
       const second = await waitDiscordCard(fake, 'acme/kept')
       pressCard(fake, second, 'Decline')
       await sessionIsToldNotToRetryOrGoAround(page, tabId)
-      await expectCardEnded(fake, second, '⏹ Declined.')
+      await expectCardEnded(fake, second, '⏹ Declined. Nothing was done.')
       await expect(ghDialogs(page)).toHaveCount(0)
       expect(gh.callsStartingWith('[repo][delete]')).toEqual([DELETE_WORDS])
     } finally {

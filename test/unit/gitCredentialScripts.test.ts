@@ -217,6 +217,7 @@ describe('gh wrapper', () => {
     const r = await run(gh(), ['auth', 'login'], inPickedRepo)
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('Koloft git account github.com/bob')
+    expect(r.stderr).toContain('Settings ▸ Connectors')
     expect(fs.existsSync(ghLog)).toBe(false)
   })
 
@@ -258,6 +259,7 @@ describe('gh wrapper', () => {
     })
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('did not hand over the token for github.com/eve')
+    expect(r.stderr).toContain('Settings ▸ Connectors')
     expect(fs.existsSync(ghLog)).toBe(false)
   })
 

@@ -4040,6 +4040,13 @@ playwright-cli runs on the Node Koloft ships (ADR-0059), where neither trap appl
   `GH_ENTERPRISE_TOKEN=x`, `gh api user` sent `GET /api/v3/user` with `Authorization:
   token x`; with only `GH_TOKEN` set it sent no `Authorization` at all and did not fail
   (a real server would answer 401).
+- **A server the set variable is not for falls back to the machine's own sign-in.** With
+  `hosts.yml` signed in to github.com, a server and `acme.ghe.com`: `GH_ENTERPRISE_TOKEN` and
+  `GH_HOST=<server>` alone, `gh auth token -h github.com` and `-h acme.ghe.com` printed the
+  tokens of `hosts.yml`; `GH_TOKEN` and `GH_HOST=github.com` alone, `-h <server>` did too.
+  With the other variable set to any made-up word, gh printed that word, never the token of
+  `hosts.yml`. (2026-12-24, gh 2.104.0 on macOS, made-up tokens in a scratch `HOME` and
+  `GH_CONFIG_DIR`, no request sent.)
 - **`gh auth login --web --hostname <server>`** with stdin not a terminal asks
   `POST https://<server>/login/device/code`. When the server answers, stderr is the same
   two lines as on github.com (§47) with `https://<server>/login/device`, and the finished

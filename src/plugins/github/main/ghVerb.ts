@@ -9,7 +9,13 @@ import {
   type AgentVerb
 } from '@core/command'
 import type { Commands } from '@core/commands'
-import { WRITE_DECLINED_REFUSAL } from '@core/connector'
+import {
+  accountFlagRefusedMessage,
+  BUTLER_ONLY_ACCOUNTS_REFUSAL,
+  extractAccountFlag,
+  wrapUntrustedOutput
+} from '@core/connector'
+import { plugin } from '../plugin'
 import { readGhArgs } from './ghArgs'
 import { ghAskOf, setsAValueKoloftCannotCarry, type GhAsk } from './ghAsks'
 
@@ -70,14 +76,39 @@ export interface GhRan {
   out: string
 }
 
+export interface GhNotRun {
+  notRun: string
+}
+
 export interface GithubVerbDeps {
-  run(args: string[], tabId: string, cwd: string): Promise<GhRan>
-  runOnceAllowed(ask: GhAsk, args: string[], caller: AgentCaller): Promise<GhRan | 'not-allowed'>
-  writesInEnglishOnly(tabId: string): boolean
+  run(
+    args: string[],
+    accountRef: string | undefined,
+    caller: AgentCaller
+  ): Promise<GhRan | GhNotRun>
+  runOnceAllowed(
+    ask: GhAsk,
+    args: string[],
+    accountRef: string | undefined,
+    caller: AgentCaller
+  ): Promise<GhRan | GhNotRun>
+  isButler(tabId: string): boolean
+  accountsList(): string
+}
+
+const LISTS_ACCOUNTS = 'accounts'
+const REPO_COMMANDS_WITH_THEIR_OWN = /^(autolink|deploy-key|gitignore|license)$/
+const PRINTS_WHAT_OTHERS_WROTE =
+  /^(api|search|status|view|list|ls|diff|checks|\w+-list|read-\w+|preview|get|watch|logs|download)$/
+
+function printsWhatOthersWrote(args: string[]): boolean {
+  const [group, sub = '', its = ''] = readGhArgs(args).words
+  const named = group === 'repo' && REPO_COMMANDS_WITH_THEIR_OWN.test(sub) ? its : sub
+  return [group, named].some((word) => PRINTS_WHAT_OTHERS_WROTE.test(word))
 }
 
 // PLATFORM§32
-function flagValuesOf(args: string[], long: string, short: string): string[] {
+export function flagValuesOf(args: string[], long: string, short: string): string[] {
   return args.flatMap((a, i) => {
     if (a === long || a === short) return args[i + 1] === undefined ? [] : [args[i + 1]]
     if (a.startsWith(`${long}=`)) return [a.slice(long.length + 1)]
@@ -131,16 +162,23 @@ export function registerGithubCommand(commands: Commands, d: GithubVerbDeps): vo
 
 // ADR-0029
 export function githubVerb(d: GithubVerbDeps): AgentVerb {
-  return async (args, caller) => {
+  return async (typed, caller) => {
+    const flag = extractAccountFlag(typed)
+    if (!flag.ok) return refused(flag.error, EXIT_USAGE)
+    const { accountRef, rest: args } = flag.value
+    const butler = d.isButler(caller.tabId)
+    if (accountRef !== undefined && !butler) return refused(accountFlagRefusedMessage(plugin.name))
     const [command] = args
     if (!command || command.startsWith('-')) return refused(GH_USAGE, EXIT_USAGE)
+    if (command === LISTS_ACCOUNTS)
+      return butler ? answered(d.accountsList()) : refused(BUTLER_ONLY_ACCOUNTS_REFUSAL)
     if (!GH_OWN_COMMANDS.has(command)) return refused(GH_REFUSED)
     if (jqFilters(args).some((f) => READS_THE_ENVIRONMENT.test(f))) return refused(GH_JQ_READS_ENV)
     // PLATFORM§32
     if (args.includes(HANDS_THE_REST_TO_ANOTHER_PROGRAM)) return refused(GH_PASSES_THROUGH)
     // ADR-0050
     if (
-      d.writesInEnglishOnly(caller.tabId) &&
+      butler &&
       opensAnIssueOrPullRequest(args) &&
       (await textItOpensWith(args, caller.cwd)).some((t) => CHINESE_JAPANESE_OR_KOREAN.test(t))
     )
@@ -148,11 +186,12 @@ export function githubVerb(d: GithubVerbDeps): AgentVerb {
     if (setsAValueKoloftCannotCarry(args)) return refused(valueGoesThroughPlainGh(command))
     const ask = ghAskOf(args)
     const ran = ask
-      ? await d.runOnceAllowed(ask, args, caller)
-      : await d.run(args, caller.tabId, caller.cwd)
-    if (ran === 'not-allowed') return refused(WRITE_DECLINED_REFUSAL)
-    const { ok, out } = ran
-    if (!ok) return refused(`koloft: gh ${args.slice(0, 2).join(' ')}: ${out}`)
-    return answered(cutForATurn(out, '; ask for less, e.g. --json with fewer fields'))
+      ? await d.runOnceAllowed(ask, args, accountRef, caller)
+      : await d.run(args, accountRef, caller)
+    if ('notRun' in ran) return refused(ran.notRun)
+    const cut = cutForATurn(ran.out, '; ask for less, e.g. --json with fewer fields')
+    const othersWrote = !ran.ok || printsWhatOthersWrote(args)
+    const said = ran.out.trim() && othersWrote ? wrapUntrustedOutput(cut) : cut
+    return ran.ok ? answered(said) : refused(`koloft: gh ${args.slice(0, 2).join(' ')}: ${said}`)
   }
 }
