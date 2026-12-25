@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -160,6 +161,7 @@ export function CommandPalette({
   const [grown, setGrown] = useState({ typed: '', rows: SESSION_ROWS_PER_BATCH })
   const [pictures, setPictures] = useState<PastedPicture[]>([])
   const [saving, setSaving] = useState(0)
+  const [hadTheKeysBefore] = useState(() => document.activeElement)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const asking = useRef<ReturnType<typeof askRoute> | null>(null)
@@ -277,6 +279,11 @@ export function CommandPalette({
     setHotKey(null)
   }
 
+  const closeWithNothingPicked = useCallback((): void => {
+    onClose()
+    if (hadTheKeysBefore instanceof HTMLElement) hadTheKeysBefore.focus()
+  }, [onClose, hadTheKeysBefore])
+
   // PLATFORM§25
   useLayoutEffect(() => {
     inputRef.current?.focus()
@@ -312,7 +319,7 @@ export function CommandPalette({
       if (e.key !== 'Escape') return
       e.preventDefault()
       if (mode === 'thinking') stopAsking()
-      if (mode === 'ask') onClose()
+      if (mode === 'ask') closeWithNothingPicked()
       else {
         setMode('ask')
         setHotKey(null)
@@ -320,7 +327,7 @@ export function CommandPalette({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [mode, onClose])
+  }, [mode, closeWithNothingPicked])
 
   useEffect(() => {
     listRef.current?.querySelector('.hot')?.scrollIntoView({ block: 'nearest' })
@@ -501,7 +508,7 @@ export function CommandPalette({
   )
 
   return (
-    <div className="modal-backdrop palette-top" onClick={onClose}>
+    <div className="modal-backdrop palette-top" onClick={closeWithNothingPicked}>
       <div
         className="modal palette"
         role="dialog"
