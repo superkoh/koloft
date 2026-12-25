@@ -401,27 +401,44 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     expect(turns.map((t) => t.reply)).toEqual(['I made hello.txt with one line.', '4^7 is larger.'])
   })
 
-  it('says of each turn whether Claude used a tool in it, of an open tab and read back from disk', async () => {
-    const cwd = makeWorkspace({})
-    const sid = '36363636-3636-4363-8363-363636363636'
-    const file = writeJsonl(cwd, sid, [
-      human('look around', 1),
-      said(text('I will look around.'), 2),
-      human('go on', 3),
-      said({ type: 'tool_use', id: 'toolu_1', name: 'Read', input: {} }, 4),
-      toolResult(5),
-      said(text('Done.'), 6)
-    ])
-    const tracker = newTracker()
-    tracker.track('tabTools', cwd)
-    tracker.bindSession('tabTools', file, sid, cwd)
-    await expect
-      .poll(() => tracker.turnsOf(sid, 5)?.map((t) => !!t.usedATool), {
-        timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS
-      })
-      .toEqual([false, true])
-    expect((await transcriptTurns(file, 5)).map((t) => !!t.usedATool)).toEqual([false, true])
-  })
+  const readsAFile = [
+    said({ type: 'tool_use', id: 'toolu_1', name: 'Read', input: {} }, 2),
+    toolResult(3),
+    said(text('I read it.'), 4)
+  ]
+  it.each([
+    [
+      'a turn after one that used none',
+      [human('look around', 0), said(text('I will.'), 1), human('go on', 1), ...readsAFile],
+      [false, true]
+    ],
+    [
+      'a turn whose prompt left no line, so that the tool came before any words, and not the next one',
+      [
+        { type: 'user', timestamp: at(1), message: { role: 'user', content: '/bg-reported' } },
+        ...readsAFile,
+        human('thanks', 5),
+        said(text('You are welcome.'), 6)
+      ],
+      [true, false]
+    ]
+  ])(
+    'says that Claude used a tool in %s; of an open tab and read back from disk',
+    async (_turn, records, usedATool) => {
+      const cwd = makeWorkspace({})
+      const sid = '36363636-3636-4363-8363-363636363636'
+      const file = writeJsonl(cwd, sid, records)
+      const tracker = newTracker()
+      tracker.track('tabTools', cwd)
+      tracker.bindSession('tabTools', file, sid, cwd)
+      await expect
+        .poll(() => tracker.turnsOf(sid, 5)?.map((t) => !!t.usedATool), {
+          timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS
+        })
+        .toEqual(usedATool)
+      expect((await transcriptTurns(file, 5)).map((t) => !!t.usedATool)).toEqual(usedATool)
+    }
+  )
 
   // CC§2
   it('neither the "/compact" line nor the summary Claude writes for a compaction is something the owner said', async () => {

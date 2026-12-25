@@ -102,6 +102,7 @@ export class TurnLog {
   private lines = new WeakMap<Turn, TurnLine[]>()
   private questions = new Map<string, AskedLine>()
   private askedBetweenTurns: AskedLine[] = []
+  private toolUsedBeforeItsTurnOpened = false
 
   add(line: SaidLine, joinsOpenTurn = false, recordTail = true, alreadyOver?: Turn): void {
     const open = this.open()
@@ -142,6 +143,7 @@ export class TurnLog {
 
   toolUsed(): void {
     const open = this.open()
+    this.toolUsedBeforeItsTurnOpened = !open
     if (!open) return
     open.usedATool = true
     this.tails.toolUsed(open)
@@ -207,6 +209,8 @@ export class TurnLog {
 
   private start(): Turn {
     const turn: Turn = { said: [], reply: '', at: 0 }
+    if (this.toolUsedBeforeItsTurnOpened) turn.usedATool = true
+    this.toolUsedBeforeItsTurnOpened = false
     const latest = this.turns[this.turns.length - 1]
     const askedBefore: TurnLine[] = this.askedBetweenTurns.splice(0)
     if (latest && saidNothing(latest)) {
