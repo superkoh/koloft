@@ -84,7 +84,7 @@ export interface JsonlTail {
 }
 
 // CC§2
-export const CONVERSATION_RECORD = /"userType":/
+export const CONVERSATION_RECORD = /"userType":"[^"]*","entrypoint":/
 
 // CC§2 CC§4 CC§9
 export function extractJsonlTail(lines: Iterable<string>): JsonlTail {

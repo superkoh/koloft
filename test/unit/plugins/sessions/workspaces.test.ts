@@ -1426,6 +1426,13 @@ function conversationOf(cwd: string, id: string, turns: Turn[], lastReply = 'don
   return records.map((r) => JSON.stringify(r)).join('\n') + '\n'
 }
 
+function searchable(): string[] {
+  return claude
+    .searchableRows()
+    .map((c) => c.row.id)
+    .sort()
+}
+
 describe('WorkspaceManager: a session an agent started from inside another session', () => {
   const OVER_THE_FIRST_TAIL_READ = 'x'.repeat(200 * 1024)
 
@@ -1436,14 +1443,25 @@ describe('WorkspaceManager: a session an agent started from inside another sessi
     return file
   }
 
-  const searchable = (): string[] =>
-    claude
-      .searchableRows()
-      .map((c) => c.row.id)
-      .sort()
-
-  it.each<{ who: string; turns: Turn[]; lastReply?: string; offered: boolean }>([
+  it.each<{
+    who: string
+    turns: Turn[]
+    lastReply?: string
+    endsWith?: object
+    offered: boolean
+  }>([
     { who: 'agent only', turns: ['by an agent'], offered: false },
+    {
+      who: 'agent only, then a tool’s own userType',
+      turns: ['by an agent'],
+      endsWith: {
+        type: 'call-started',
+        tool: 'mcp__crm__find',
+        input: { userType: 'admin' },
+        sessionId: 's1'
+      },
+      offered: false
+    },
     {
       who: 'agent only, last record over 64 KB',
       turns: ['by an agent'],
@@ -1459,8 +1477,9 @@ describe('WorkspaceManager: a session an agent started from inside another sessi
     { who: 'person, then agent', turns: ['by a person', 'by an agent'], offered: true }
   ])(
     'a session with turns by ($who) is offered to restore and to search: $offered; its tokens count for the workspace either way',
-    async ({ turns, lastReply, offered }) => {
+    async ({ turns, lastReply, endsWith, offered }) => {
       const file = writeConversation('s1', turns, lastReply)
+      if (endsWith) fs.appendFileSync(file, JSON.stringify(endsWith) + '\n')
       startRows()
       await mgr.firstScan
 
@@ -2136,7 +2155,7 @@ describe('remote workspace: reading the mirror', () => {
     expect(claude.historyRows(RKEY)).toEqual([])
   })
 
-  it('neither lists nor offers to restore a session an agent started on the machine, until someone has it open in Koloft there: then it has a row like any running one', async () => {
+  it('neither lists, finds nor offers to restore a session an agent started on the machine, until someone has it open in Koloft there: then it has a row and is found like any running one', async () => {
     writeMirrorJsonl('outer')
     fs.writeFileSync(mirrorJsonlPath('inner'), conversationOf(RPATH, 'inner', ['by an agent']))
     const openInKoloftThere = new Set(['outer'])
@@ -2146,6 +2165,7 @@ describe('remote workspace: reading the mirror', () => {
     expect(latest(RKEY).rows.map((r) => r.id)).toEqual(['outer'])
     expect(latest(RKEY).workspace.hasHistory).toBe(false)
     expect(claude.historyRows(RKEY)).toEqual([])
+    expect(searchable()).toEqual(['outer'])
 
     openInKoloftThere.add('inner')
     mgr.onRemoteChanged()
@@ -2159,6 +2179,7 @@ describe('remote workspace: reading the mirror', () => {
         ['outer', true]
       ])
     )
+    expect(searchable()).toEqual(['inner', 'outer'])
   })
 
   it('counts a session of another agent the machine reports as alive as running, whatever key its row goes by', async () => {

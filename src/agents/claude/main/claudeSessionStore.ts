@@ -232,7 +232,7 @@ export class ClaudeSessionStore implements SessionRowsSource {
   searchableRows(): SearchCandidate[] {
     return [...this.allRowsCache].flatMap(([workspacePath, rows]) =>
       rows
-        .filter((row) => !this.startedByAnotherSession.get(row.id) || this.isMember(row.id))
+        .filter((r) => !this.startedByAnotherSession.get(r.id) || r.running || this.isMember(r.id))
         .map((row) => ({ row, workspacePath, file: this.transcriptFileById.get(row.id) }))
     )
   }
