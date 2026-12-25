@@ -50,7 +50,7 @@ import {
   withoutBlankEdges
 } from './messageText'
 import { saidNoWithoutTheWords } from './dialog'
-import type { AnswerReader, SaysWords } from './sessionAsks'
+import { UNSENT_WORDS_IN_THE_WAY, type AnswerReader, type SaysWords } from './sessionAsks'
 import { freshWorktreeName } from '@shared/sessionRoute'
 import {
   formatRemoteKey,
@@ -1717,8 +1717,9 @@ export function sessionVerb(
         (e) => e !== undefined && !saidNoWithoutTheWords(e)
       )
       if (!error) return answered(`Answered ${t.name}.`)
+      const keysWouldDoHarm = error === UNSENT_WORDS_IN_THE_WAY
       return refused(
-        saidNoWithoutTheWords(error)
+        saidNoWithoutTheWords(error) || keysWouldDoHarm
           ? `koloft session answer: ${t.name}: ${error}`
           : `koloft session answer: ${t.name}: ${error} ${seeAndPress(ref)}`
       )

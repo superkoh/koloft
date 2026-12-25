@@ -247,6 +247,8 @@ export interface ClaudeBackendDeps {
   workspaceInstructions?(workspace: string): Promise<string[]>
   keptPickOf(sessionId: string | undefined): OwnPick | undefined
   showsDialogsClosing(tabId: string): boolean
+  screenLines(tabId: string): Promise<string[] | undefined>
+  notice(text: string): void
 }
 
 // CC§17
@@ -502,7 +504,12 @@ export class ClaudeBackend implements SessionBackend {
       onScreenNoSoonerThan: (tabId) => {
         const host = d.tracker.remoteOf(tabId)?.host
         return host ? d.machines.newInTheMirrorSince(host) : Date.now()
-      }
+      },
+      screen: (tabId) => d.screenLines(tabId),
+      couldNotBringTheDraftBack: (tabId) =>
+        d.notice(
+          `Your unsent message is put aside. Ctrl+S in the empty message box brings it back: ${this.titleOf(tabId) ?? 'a session'}`
+        )
     })
   }
 

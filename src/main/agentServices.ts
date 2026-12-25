@@ -194,6 +194,7 @@ export interface KoloftSessions {
   browserEndpoint(tabId: string): string
   noteKoloftSent(tabId: string, note: SentNote): Promise<void>
   screenLines(tabId: string): Promise<string[] | undefined>
+  notice(text: string): void
   playwrightBin: string
   fallbackBin: string | undefined
   gitBin: string | undefined

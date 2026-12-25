@@ -112,7 +112,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     5 s when absent), `-remove-ms` (how long removing a worktree at `/exit` takes; a
     SIGHUP meanwhile leaves it unremoved), `-remove-fails` (that removal prints CC's
     failure line and leaves the worktree), `-drop-key` (a dialog drops the next key it
-    gets, then deletes the file), `-open-before-ask` (holds a path: the next `/ask` runs
+    gets, then deletes the file), `-message-box` (`claudeDrawsItsMessageBox`: shows its box,
+    where text makes a dialog wait, CC§14), `-open-before-ask` (holds a path: the next `/ask` runs
     `koloft open` on it inside its turn, before the question, then deletes the file),
     `-prompt-cache` (JSON sent as the status line's `prompt_cache`, `null` while absent;
     while it exists every ordinary prompt's Stop is followed by a status line run, CC§6),
@@ -130,9 +131,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     whole line), `/long <n>` (a
     reply of `line 1` … `line <n>`), `/ask <question>|<option>|…` (more questions after
     `||`; a question starting `+` takes several picks; the dialog takes CC's keys, one
-    per read: Down and Up move its highlight over the options, the own-words row and
-    the chat row as 2.1.337's do, a digit on the own-words row is typed there and Ctrl+U
-    empties it, Shift+Tab on an option row or the review page goes back a question,
+    per read: Down and Up move its highlight as 2.1.337's do, a digit on the own-words
+    row is typed there and Ctrl+U empties it, Shift+Tab on an option row or the review page goes back a question,
     `1` or Enter on the review page sends, and a lone Esc ends the turn as on `/bash`'s,
     CC§14) and `/bash <command>`
     (fire PermissionRequest without blocking, and reply `Picked: <answer>` / `Ran: <command>`
@@ -153,7 +153,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     transcript, then `continued-in` to a new id whose Stop follows), `/open <target>`, `/open-later <target>` (fires once
     `<home>/go-open` exists), `/koloft <args>` (runs the agent command, then prints its
     output and `koloft exit=<code>`, with no hook and no transcript line), `/sh <command>`
-    (any shell command, as Claude's Bash tool runs it with the session's env,
+    (any shell command, with the session's env,
     ending `sh exit=<code>`), `/run <command>` (the same command as a
     Bash tool call: its PreToolUse and PostToolUse hooks around it, then Stop; ends
     `ran <command>`), `/send-message uds:<socket> <text>` (a SendMessage, CC§13: writes
