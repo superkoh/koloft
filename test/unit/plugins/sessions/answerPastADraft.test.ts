@@ -6,7 +6,6 @@ import {
   asksWhatKoloftCannotSee,
   SessionAsks,
   SHOWS_NO_DIALOG,
-  STARTED_IN_THE_TERMINAL,
   UNSENT_WORDS_IN_THE_WAY
 } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { AskButtons, answeredWith } from '../../../../src/plugins/discord/main/buttons'
@@ -17,6 +16,7 @@ import { claudeMessageBox, type ClaudeLook } from '../../helpers/claudeMessageBo
 const TAB = 'pty-x-1'
 const NO_HOOK_FOLDER = ''
 const EVERY_WAIT_OF_KOLOFT_IS_OVER_MS = 40_000
+const THE_PERSON_STOPPED_TYPING_MS = 2000
 const KOLOFT_SEES_A_CLOSED_DIALOG_AFTER_MS = 50
 const DRAFT = 'half a message\nand its second line'
 const A_DRAFT_TALLER_THAN_THE_WINDOW = Array.from({ length: 60 }, (_, n) => `line ${n}`).join('\n')
@@ -313,18 +313,33 @@ describe('an answer from Koloft to a Claude dialog, while the message box holds 
     expect(tab.toldTheDraftIsStillAside).toEqual([])
   })
 
-  it('when the person is typing something new by the time the dialog closes, Koloft presses nothing over it, both messages stay, and the person is told once where the first one is', async () => {
-    const tab = claudeTab()
-    tab.personPresses(DRAFT)
+  for (const [what, words, look] of [
+    ['something new', 'new words', {}],
+    ['a command, whose menu covers the note in fullscreen,', '/comp', { fullscreen: true }]
+  ] as const)
+    it(`when the person is typing ${what} by the time the dialog closes, Koloft presses nothing over it, both messages stay, and the person is told once where the first one is`, async () => {
+      const tab = claudeTab(look)
+      tab.personPresses(DRAFT)
+      tab.ask(BASH)
+      vi.advanceTimersByTime(1)
+      const answering = tab.answer('yes')
+      while (!tab.reachedTheDialog.length) await vi.advanceTimersByTimeAsync(10)
+      tab.personPresses(words)
+      await vi.advanceTimersByTimeAsync(EVERY_WAIT_OF_KOLOFT_IS_OVER_MS)
+      expect(await answering).toBeUndefined()
+      expect([tab.box.draft(), tab.box.putAside()]).toEqual([words, DRAFT])
+      expect(tab.toldTheDraftIsStillAside).toEqual([TAB])
+    })
+
+  it('a half typed command put aside in fullscreen comes back, though its menu then covers the note, and the person is told nothing', async () => {
+    const tab = claudeTab({ fullscreen: true })
+    tab.personPresses('/co', ESC)
     tab.ask(BASH)
     vi.advanceTimersByTime(1)
-    const answering = tab.answer('yes')
-    while (!tab.reachedTheDialog.length) await vi.advanceTimersByTimeAsync(10)
-    tab.personPresses('new words')
-    await vi.advanceTimersByTimeAsync(EVERY_WAIT_OF_KOLOFT_IS_OVER_MS)
-    expect(await answering).toBeUndefined()
-    expect([tab.box.draft(), tab.box.putAside()]).toEqual(['new words', DRAFT])
-    expect(tab.toldTheDraftIsStillAside).toEqual([TAB])
+    expect(await tab.answerAndSettle('yes')).toBeUndefined()
+    expect(tab.pressed).toEqual([CTRL_S, '1', CTRL_S])
+    expect([tab.box.draft(), tab.box.putAside()]).toEqual(['/co', undefined])
+    expect(tab.toldTheDraftIsStillAside).toEqual([])
   })
 
   it('when the person sends another message once the dialog closed, which brings the first one back, Koloft leaves it there and tells nothing', async () => {
@@ -343,18 +358,18 @@ describe('an answer from Koloft to a Claude dialog, while the message box holds 
   })
 
   for (const closingShows of [true, false])
-    it(`when the person goes on typing while the answer waits for the box, no key of the answer lands in their words, and whoever answered is told the approval was left to them (its closing ${closingShows ? 'shows' : 'cannot be seen'})`, async () => {
+    it(`when the person goes on typing while the answer waits, Koloft presses nothing, their words stay where they are, and whoever answered is told about the unsent words (its closing ${closingShows ? 'shows' : 'cannot be seen'})`, async () => {
       const tab = claudeTab({ closingShows })
-      tab.personPresses(OTHER_DRAFT, CTRL_S, DRAFT)
+      tab.personPresses(DRAFT)
       tab.ask(BASH)
       vi.advanceTimersByTime(1)
       const answering = tab.answer('yes')
       await vi.advanceTimersByTimeAsync(1000)
       tab.personPresses(' more')
       await vi.advanceTimersByTimeAsync(EVERY_WAIT_OF_KOLOFT_IS_OVER_MS)
-      const outcome = await answering
-      expect([tab.box.draft(), tab.box.putAside()]).toEqual([`${DRAFT} more`, OTHER_DRAFT])
-      expect(outcome).toBe(STARTED_IN_THE_TERMINAL)
+      expect(await answering).toBe(UNSENT_WORDS_IN_THE_WAY)
+      expect(tab.pressed).toEqual([])
+      expect([tab.box.draft(), tab.box.putAside()]).toEqual([`${DRAFT} more`, undefined])
     })
 
   for (const closingShows of [true, false])
@@ -391,8 +406,8 @@ describe('an answer from Koloft to a Claude dialog, while the message box holds 
     it(`when the approval ends and another one opens while Koloft waits for the box, no key goes into the new one, whoever answered is told the old one is gone, and the message is back once the new one is answered (its closing ${closingShows ? 'shows' : 'cannot be seen'})`, async () => {
       const tab = claudeTab({ closingShows })
       tab.personPresses(DRAFT)
+      vi.advanceTimersByTime(THE_PERSON_STOPPED_TYPING_MS)
       tab.ask(BASH)
-      vi.advanceTimersByTime(1)
       const answering = tab.answer('yes')
       await vi.advanceTimersByTimeAsync(300)
       expect(tab.box.putAside()).toBe(DRAFT)

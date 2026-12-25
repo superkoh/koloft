@@ -1,12 +1,10 @@
-import type { AskServices } from '@core/agent/ask'
+import { AN_ASK_IS_READY_FOR_KEYS_WITHIN_MS, type AskServices } from '@core/agent/ask'
 import { sleep } from '@core/sleep'
 import { promptBox, type PromptBox } from '../shared/inputBox'
 
 // CC§14
 const PUTS_A_DRAFT_ASIDE_OR_BRINGS_IT_BACK = '\x13'
 const THE_BOX_IS_LOOKED_AT_EVERY_MS = 100
-// CC§14
-const THE_BOX_IS_GONE_WITHIN_MS = 6_000
 // CC§14
 const A_DIALOG_TAKES_KEYS_AFTER_THE_BOX_IS_GONE_MS = 300
 const A_KEY_OF_THE_OWNER_SHOWS_ON_SCREEN_WITHIN_MS = 1_500
@@ -18,6 +16,9 @@ export interface DraftsAsideDeps {
 }
 
 type WhyItTakesNoKeys = 'unsent-words-in-the-way' | 'cannot-read-it' | 'no-ask'
+
+const ownerIsQuiet = (s: AskServices): boolean =>
+  !s.ownerTouchedSince(Date.now() - A_KEY_OF_THE_OWNER_SHOWS_ON_SCREEN_WITHIN_MS)
 
 export class DraftsAside {
   private aside = new Map<string, AskServices>()
@@ -40,7 +41,7 @@ export class DraftsAside {
     let why: WhyItTakesNoKeys = 'cannot-read-it'
     let wasDrawn = false
     let wasGone = false
-    const giveUpAt = Date.now() + THE_BOX_IS_GONE_WITHIN_MS
+    const giveUpAt = Date.now() + AN_ASK_IS_READY_FOR_KEYS_WITHIN_MS
     while (stillWanted() && Date.now() < giveUpAt) {
       const box = await this.box(tab)
       if (box === 'none') {
@@ -54,7 +55,7 @@ export class DraftsAside {
       if (box === 'cannot-read-it') why = box
       else {
         why = box.holdsText || putAside ? 'unsent-words-in-the-way' : 'no-ask'
-        if (box.itsDraftCanBePutAside && box.holdsText && !putAside) {
+        if (box.itsDraftCanBePutAside && box.holdsText && !putAside && ownerIsQuiet(s)) {
           putAside = await s.type([PUTS_A_DRAFT_ASIDE_OR_BRINGS_IT_BACK], stillWanted)
           if (putAside) this.aside.set(tab, s)
         }
@@ -87,15 +88,13 @@ export class DraftsAside {
     let pressed = false
     let nothingIsAsideAnyMore = false
     while (this.aside.has(tab) && Date.now() < this.bringsBackUntil.get(tab)!) {
-      const quietSince = Date.now() - A_KEY_OF_THE_OWNER_SHOWS_ON_SCREEN_WITHIN_MS
-      const ownerIsQuiet = (): boolean => !s.ownerTouchedSince(quietSince)
       const box = await this.box(tab)
       if (box === 'none') pressed = false
       else if (box !== 'cannot-read-it') {
-        nothingIsAsideAnyMore = !box.aDraftIsPutAside
+        nothingIsAsideAnyMore = !box.aDraftIsPutAside && (pressed || !box.aMenuMayCoverThatNote)
         if (box.holdsText && nothingIsAsideAnyMore) return true
         if (!box.holdsText && !pressed)
-          pressed = await s.type([PUTS_A_DRAFT_ASIDE_OR_BRINGS_IT_BACK], ownerIsQuiet)
+          pressed = await s.type([PUTS_A_DRAFT_ASIDE_OR_BRINGS_IT_BACK], () => ownerIsQuiet(s))
       }
       await sleep(THE_BOX_IS_LOOKED_AT_EVERY_MS)
     }

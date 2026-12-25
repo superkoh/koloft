@@ -117,10 +117,13 @@ module.exports = function claudeMessageBox({
   const rowsUnderTheConversation = () => {
     if (dialog && !dialogWaits) return dialogRows()
     const note = putAside === undefined ? [] : ['  draft stashed']
+    const aboveTheBox = [
+      ...(dialogWaits ? waitingLine().map((row) => `  ${row}`) : []),
+      ...(fullscreen ? note : [])
+    ]
     return [
       ...(dialogWaits && !hidesThePlan() ? dialogRows() : []),
-      ...(dialogWaits ? waitingLine().map((row) => `  ${row}`) : []),
-      ...(fullscreen ? note : []),
+      ...(fullscreen && slashMenuOpen() ? [`  ${draft}  a command`] : aboveTheBox),
       ...boxRows(),
       '  ? for shortcuts',
       ...(fullscreen ? [] : note)

@@ -40,6 +40,7 @@ const OLDER_A_HELPER_HAS_IT =
 import { ownerSays } from '../../../../src/shared/agentGuide'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
 import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
+import { UNSENT_WORDS_IN_THE_WAY } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { everyAgentsHandOver } from '../../helpers/agentHandOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
 import { textItCannotHold } from '../../../../src/plugins/sessions/main/messageText'
@@ -3535,6 +3536,13 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       { tabId: 'cx', reply: 'yes', byASession: true },
       { tabId: 'cx', reply: 'no', byASession: true }
     ])
+  })
+
+  it('an answer refused because the message box holds words somebody has not sent does not say how to press keys, which would land in those words', async () => {
+    const h = harness(live, {}, [], conducting({ answer: () => UNSENT_WORDS_IN_THE_WAY }))
+    expect((await h.verb(['answer', 'fix-login', 'yes'], from('butler'))).text).toBe(
+      `koloft session answer: fix-login: ${UNSENT_WORDS_IN_THE_WAY}`
+    )
   })
 
   // CODEX§21

@@ -560,7 +560,7 @@ export class ClaudeAsks implements AgentAsks {
     try {
       const why = await this.drafts.whyTheDialogTakesNoKeys(tab, s, () => isOpen() && untouched())
       if (!isOpen()) return 'no-ask'
-      if (!untouched()) return 'started-in-the-terminal'
+      if (!untouched()) return why === 'unsent-words-in-the-way' ? why : 'started-in-the-terminal'
       if (!why || isDeepStrictEqual(keys, [ESC])) return undefined
       void this.drafts.bringBack(tab)
       return why

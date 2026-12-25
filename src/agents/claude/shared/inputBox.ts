@@ -10,6 +10,7 @@ export function inputBoxDraft(lines: string[]): string | undefined {
 export interface PromptBox {
   holdsText: boolean
   aDraftIsPutAside: boolean
+  aMenuMayCoverThatNote: boolean
   itsDraftCanBePutAside: boolean
 }
 
@@ -19,6 +20,7 @@ const FIRST_ROW_OF_THE_BOX = /^[❯!]/
 const BLANK_OR_A_FURTHER_ROW_OF_THE_BOX = /^(?: {2}|$)/
 const AN_OPTION_OF_A_DIALOG = /^\s*(?:❯|\d+\.\s)/
 const HINT_IN_AN_EMPTY_BOX = /^Press up to edit queued messages$/
+const OPENS_A_MENU = /^\/\S*$|(?:^|\s)@\S*$/
 const ROWS_ITS_NOTES_TAKE_ABOVE_THE_BOX = 7
 const A_DIALOG_WAITS_FOR_THE_DRAFT = /.*(send or clear .*)/i
 const A_DRAFT_IS_PUT_ASIDE = /draft stashed/i
@@ -65,6 +67,7 @@ export function promptBox(lines: string[]): PromptBox | undefined {
   return {
     holdsText: words !== '' && !HINT_IN_AN_EMPTY_BOX.test(words),
     aDraftIsPutAside,
+    aMenuMayCoverThatNote: OPENS_A_MENU.test(words),
     itsDraftCanBePutAside:
       (noRoomForTheWaitingLine || A_DIALOG_WAITS_FOR_THE_DRAFT.test(above)) &&
       !aDraftIsPutAside &&
