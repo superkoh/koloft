@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, cleanup } from '@testing-library/react'
-import type { AccountView, WindowLimits, UsageSnapshot } from '../../src/shared/types'
+import type {
+  AccountView,
+  SignInFolderKind,
+  WindowLimits,
+  UsageSnapshot
+} from '../../src/shared/types'
 import { CAP, STALE_MS } from '../../src/shared/accountUsage'
+import { HomeAccountPicker } from '../../src/agents/kit/main/homeAccountPicker'
 import { FABLE_STOP } from '../../src/agents/claude/shared/usageMeters'
 import {
   ShapePill,
@@ -173,6 +179,60 @@ describe('a Codex or Antigravity account whose full window has reset', () => {
       groups.flatMap((g) => g.rows.map((r) => [r.a.name, r.u.action?.offered]))
     )
     expect(resetOffered).toMatchObject({ 'codex-back': false, 'codex-out': true })
+  })
+})
+
+describe('a Codex or Antigravity account at a limit with no known end', () => {
+  afterEach(() => vi.useRealTimers())
+
+  const anHourAgo = NOW_MS - 60 * 60_000
+  const outOfCredits = (resetsAt: number): Partial<AccountView> => ({
+    kind: 'codex-home',
+    limits: { windows: [{ minutes: 300, used: 0.3, resetsAt }], reached: true, at: anHourAgo }
+  })
+  const fullWithNoResetTime: Partial<AccountView> = {
+    kind: 'agy-home',
+    quota: [{ label: 'Gemini · 5h', minutes: 300, used: 1 }],
+    quotaAt: anHourAgo
+  }
+  const accounts = [
+    view({ name: 'codex-not-read-since', ...outOfCredits(NOW_SEC - 60) }),
+    view({
+      name: 'codex-reads-fail',
+      ...outOfCredits(NOW_SEC + 3_600),
+      probeError: 'network'
+    }),
+    view({ name: 'agy-not-read-since', ...fullWithNoResetTime }),
+    view({ name: 'agy-reads-fail', ...fullWithNoResetTime, probeError: 'network' })
+  ]
+
+  it('is walled an hour after that reading, but not once reads fail, on its row, in the pill’s count, in the pool and for the account picker alike', () => {
+    vi.useFakeTimers({ now: NOW_MS, toFake: ['Date'] })
+    const groups = shownGroups(accounts, NOW_MS)
+    const walled = Object.fromEntries(
+      groups.flatMap((g) => g.rows.map((r) => [r.a.name, r.u.walled]))
+    )
+    expect(walled).toEqual({
+      'codex-not-read-since': true,
+      'codex-reads-fail': false,
+      'agy-not-read-since': true,
+      'agy-reads-fail': false
+    })
+    expect(groupsSpoken(groups)).toBe(
+      '2 Codex accounts, 1 walled; 2 Antigravity accounts, 1 walled'
+    )
+    expect(groups.find((g) => g.id === 'codex')?.group.total).toMatchObject({
+      walled: 1,
+      usable: 1
+    })
+    const passedOverForTheKey = Object.fromEntries(
+      accounts.map((a) => {
+        const picker = new HomeAccountPicker(a.kind as SignInFolderKind)
+        const key = view({ name: 'key', kind: a.kind, apiKey: true })
+        return [a.name, picker.pick([key, a])?.name === 'key']
+      })
+    )
+    expect(passedOverForTheKey).toEqual(walled)
   })
 })
 

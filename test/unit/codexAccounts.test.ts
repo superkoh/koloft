@@ -14,7 +14,12 @@ import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
 import { HomeAccountPicker, modelOnTheAccount } from '../../src/agents/kit/main/homeAccountPicker'
 import { allLimitedNotice } from '../../src/main/accountPicker'
 import { FAILED_READ_RETRY_MS, windowLabel } from '../../src/shared/accountUsage'
-import type { AccountView } from '../../src/shared/types'
+import type {
+  AccountView,
+  QuotaBucket,
+  SignInFolderKind,
+  WindowLimits
+} from '../../src/shared/types'
 import { NO_SUCH_ACTION, type AgentAccounts } from '../../src/core/agent/agentsMain'
 
 const account = (name: string, over: Partial<AccountView> = {}): AccountView => ({
@@ -323,13 +328,99 @@ describe('picking a Codex account', () => {
     })
   })
 
-  it('when every account is used up, one whose reset time is unknown is not taken for the first to reset', () => {
+  it('when every account is used up, one whose limit has no known end is not taken for the first to reset, and its end is said as "?"', () => {
     const picker = new HomeAccountPicker('codex-home')
-    const unknown = account('unknown', { limits: used(1) })
+    const full = account('full', { limits: used(1) })
+    const outOfCredits = account('no-credits', {
+      limits: {
+        windows: [{ minutes: 300, used: 0.1, resetsAt: 1_890_000_000 }],
+        reached: true,
+        at: 1
+      }
+    })
     const soon = account('soon', {
       limits: { windows: [{ minutes: 300, used: 1, resetsAt: 1_900_000_000 }], at: 1 }
     })
-    expect(picker.pick([unknown, soon])?.name).toBe('soon')
+    for (const unknown of [full, outOfCredits]) {
+      expect(picker.pick([unknown, soon])?.name).toBe('soon')
+      expect(allLimitedNotice(unknown, 'codex', [unknown])).toContain('the first to reset (?)')
+    }
+  })
+
+  describe('at a limit, by how long ago that was read', () => {
+    const inSec = (seconds: number): number => Math.floor(Date.now() / 1000) + seconds
+    const HOUR = 3_600
+    const fiveHours = (used: number, resetsAt = 0) => ({ minutes: 300, used, resetsAt })
+    const week = (used: number, resetsAt = 0) => ({ minutes: 10080, used, resetsAt })
+    type Reading = (readAt: number) => Partial<AccountView>
+    const codex =
+      (windows: WindowLimits['windows'], reached?: true): Reading =>
+      (at) => ({ kind: 'codex-home', limits: { windows, at, ...(reached && { reached }) } })
+    const agy =
+      (...windows: Omit<QuotaBucket, 'label'>[]): Reading =>
+      (quotaAt) => ({
+        kind: 'agy-home',
+        quota: windows.map((w) => ({ label: `${w.minutes}m`, ...w })),
+        quotaAt
+      })
+    const runsOn = (
+      reading: Reading,
+      minutesAgo: number,
+      since: 'no read since' | 'reads failed since'
+    ): string | undefined => {
+      const subscription = account('subscription', {
+        ...reading(Date.now() - minutesAgo * 60_000),
+        ...(since === 'reads failed since' && { probeError: 'network' })
+      })
+      const kind = subscription.kind as SignInFolderKind
+      const key = account('key', { kind, apiKey: true })
+      return new HomeAccountPicker(kind).pick([key, subscription])?.name
+    }
+
+    it.each<[string, Reading]>([
+      ['Codex, a limit reached and no window reported', codex([], true)],
+      [
+        'Codex, a limit reached while the window that is not full has already reset',
+        codex([fiveHours(0.3, inSec(-HOUR))], true)
+      ],
+      [
+        'Codex, a limit reached while the window that is not full resets in an hour',
+        codex([fiveHours(0.3, inSec(HOUR))], true)
+      ],
+      ['Codex, a full window with no reset time', codex([week(1)])],
+      [
+        'Codex, a full window with no reset time beside a full one that has already reset',
+        codex([fiveHours(1, inSec(-HOUR)), week(1)])
+      ],
+      [
+        'Antigravity, a full window with no reset time beside one that is not full',
+        agy({ minutes: 10080, used: 1 }, fiveHours(0.3, inSec(HOUR)))
+      ]
+    ])(
+      '%s: its end is unknown, so it stays out for the paid API key until it is read again, but once reads fail only until 15 minutes after the last good one',
+      (_limit, reading) => {
+        expect(runsOn(reading, 60, 'no read since')).toBe('key')
+        expect(runsOn(reading, 14, 'reads failed since')).toBe('key')
+        expect(runsOn(reading, 16, 'reads failed since')).toBe('subscription')
+      }
+    )
+
+    it.each<[string, Reading]>([
+      [
+        'Codex, both windows full, one already reset',
+        codex([fiveHours(1, inSec(-HOUR)), week(1, inSec(HOUR))])
+      ],
+      [
+        'Codex, one full window with no reset time, another that resets in an hour',
+        codex([fiveHours(1), week(1, inSec(HOUR))])
+      ],
+      [
+        'Antigravity, one full window with no reset time, another that resets in an hour',
+        agy({ minutes: 300, used: 1 }, week(1, inSec(HOUR)))
+      ]
+    ])('%s: it stays out for that hour even while reads fail', (_limit, reading) => {
+      expect(runsOn(reading, 16, 'reads failed since')).toBe('key')
+    })
   })
 })
 
