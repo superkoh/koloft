@@ -634,8 +634,9 @@ mimics this section (SessionEnd `other` on SIGTERM too, like the real one).
   2.1.281) found 0 with a `summary` record and 78 with an `ai-title`.
 - **A session a claude ran under another session has `"nestedSession":true` on each of its
   conversation records, and `/resume` hides it while both the first and the last of those
-  records carry the mark.** Measured 2026-12-25 on CC 2.1.358 darwin-arm64: scratch
-  `HOME` and `CLAUDE_CONFIG_DIR`, a stand-in Messages API, a python pty, `--debug-file`.
+  records carry the mark.** Measured 2026-12-25 on CC 2.1.358, darwin-arm64 and
+  linux-arm64 (Docker, `--network none`), the same on both: scratch `HOME` and
+  `CLAUDE_CONFIG_DIR`, a stand-in Messages API, a python pty, `--debug-file`.
   - A claude started with `CLAUDECODE`, `CLAUDE_CODE_CHILD_SESSION`,
     `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT` and `CLAUDE_PID` set wrote
     `"userType":"external","entrypoint":"cli","nestedSession":true,"cwd":…` on every
@@ -648,12 +649,12 @@ mimics this section (SessionEnd `other` on SIGTERM too, like the real one).
   - Resumed by a claude with none of those names, one turn: the new records have no mark
     and `/resume` lists the session. The other way round, a plain session resumed for one
     turn with those names set gets marked records at its end and stays listed.
-  - Transcripts written by hand, three turns each, marked or not, some with a last record
+  - Transcripts written by hand (darwin-arm64 only), three turns each, marked or not, some with a last record
     of 200 KB: marked-marked-marked and marked-plain-marked were hidden,
     marked-marked-plain and plain-marked-marked were listed. The same fields with
     `nestedSession` put before `userType` were all listed, so CC matches the text in the
     order it writes it.
-  - Not run: linux-arm64 (a remote tab's side) and `/resume` across several folders.
+  - Not run: `/resume` across several folders.
 - **2.1.319 knows one more record type, `resume-head-vouch`**
   (`{"type":"resume-head-vouch","sessionId":…,"sum":…}`), appended when a resume loads
   the transcript through a new side file `<slug>/<id>/resume-head.jsonl`. That load runs
