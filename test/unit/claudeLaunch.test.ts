@@ -558,13 +558,13 @@ describe.each([
   const modelNamedFor = async (
     sessionId: string,
     asked: { model?: string } = {},
-    program?: ClaudeProgram
+    setup: Pick<ClaudeSetup, 'program' | 'keptPickOf'> = {}
   ): Promise<string> => {
     const { started, pty } = recordingPty(TAB)
     const cwd = machine ? ON_THE_MACHINE : world.repo
     const backend = claudeBackendIn(world, pty, {
       machine: { run: claudesFilesReadThere() },
-      program
+      ...setup
     })
     expect(await backend.resume({ sessionId, cwd, ...asked })).toMatchObject({ ok: true })
     const line = lineThatStarted(started)
@@ -698,6 +698,14 @@ describe.each([
     expect(await modelNamedFor(conversation(records))).toBe(named)
   })
 
+  const theCopyRunsIt = (): ClaudeProgram => {
+    const binary = path.join(world.home, 'the copy')
+    fs.writeFileSync(binary, 'models: "claude-opus-5-5","claude-sonnet-5-6"\n')
+    return {
+      forATabIn: async () => ({ koloftsCopy: { binary, updatesPlugins: false } })
+    } as unknown as ClaudeProgram
+  }
+
   // CC§44
   it.runIf(!machine).each([
     { ran: 'an Opus the copy knows', model: 'claude-opus-5-5', named: 'opus' },
@@ -706,17 +714,36 @@ describe.each([
       ran: 'a model newer than the copy, of a family Koloft does not know either',
       model: 'claude-saga-1',
       named: 'claude-saga-1'
+    },
+    {
+      ran: 'a gateway’s claude-sonnet-4-5-thinking',
+      model: 'claude-sonnet-4-5-thinking',
+      named: 'no model'
+    },
+    {
+      ran: 'a gateway’s claude-sonnet-5-proxy',
+      model: 'claude-sonnet-5-proxy',
+      named: 'no model'
     }
   ])(
     'one last answered by $ran names $named when Koloft’s own copy of Claude Code runs it',
     async ({ model, named }) => {
-      const binary = path.join(world.home, 'the copy')
-      fs.writeFileSync(binary, 'models: "claude-opus-5-5","claude-sonnet-5-6"\n')
-      const runsTheCopy = {
-        forATabIn: async () => ({ koloftsCopy: { binary, updatesPlugins: false } })
-      } as unknown as ClaudeProgram
       const sessionId = conversation([reply(model)])
-      expect(await modelNamedFor(sessionId, {}, runsTheCopy)).toBe(named)
+      expect(await modelNamedFor(sessionId, {}, { program: theCopyRunsIt() })).toBe(named)
+    }
+  )
+
+  // CC§44
+  it.runIf(!machine).each([
+    { pick: 'opus', named: 'claude-opus-7' },
+    { pick: 'sonnet', named: 'sonnet' },
+    { pick: 'claude-opus-5-5', named: 'opus' }
+  ])(
+    'one last answered by an Opus newer than Koloft’s own copy, with $pick picked in it, names $named when the copy runs it',
+    async ({ pick, named }) => {
+      const sessionId = conversation([reply('claude-opus-7')])
+      const setup = { program: theCopyRunsIt(), keptPickOf: () => ({ model: pick }) }
+      expect(await modelNamedFor(sessionId, {}, setup)).toBe(named)
     }
   )
 

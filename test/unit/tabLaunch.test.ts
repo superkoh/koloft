@@ -351,7 +351,7 @@ type Landing = { handed: string[]; dropped?: string[] } | { takesNothing: string
 
 type LaunchFeature = Exclude<
   keyof ClaudeLaunch,
-  'root' | 'cwd' | 'fallbackCwd' | 'resumeSessionId' | 'workspaceParts'
+  'root' | 'cwd' | 'fallbackCwd' | 'resumeSessionId' | 'workspaceParts' | 'scheduled'
 >
 
 const CONDUCTORS_RUN_ON_THIS_MAC: Landing = {

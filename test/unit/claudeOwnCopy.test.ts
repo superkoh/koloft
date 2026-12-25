@@ -86,6 +86,7 @@ const NEXT = '9.5.4'
 const NEWER = '9.5.9'
 const A_NEWER_KOLOFT = '0.91.0'
 const ACCOUNT = 'work'
+const A_SESSION_ID = '01a2a53f-fb7f-7000-8000-000000000001'
 const ONLY_A_NEWER_CLAUDE_KNOWS_IT = 'a-value-only-a-newer-claude-knows'
 const KOLOFT_HAS_NOTED_THE_FILES_IT_LOOKED_AT_MS = 200
 
@@ -309,19 +310,26 @@ const settingsOfTab = (tabId: string) =>
     hooks: { SessionStart: { matcher?: string; hooks: { command: string }[] }[] }
   }
 
-function whatTheTabSays(tabId: string): string[] {
+async function whatAHookPrints(command: string): Promise<string> {
+  const running = promisify(execFile)('/bin/sh', ['-c', command], {
+    env: { HOME: world.home, PATH: '/usr/bin:/bin' }
+  })
+  const { stdin } = running.child
+  stdin!.on('error', () => {})
+  stdin!.end(JSON.stringify({ session_id: 'made-up', source: 'startup', cwd: world.repo }))
+  return (await running).stdout
+}
+
+async function whatTheTabSays(tabId: string): Promise<string[]> {
   const { SessionStart } = settingsOfTab(tabId).hooks
-  return SessionStart.filter(({ matcher }) => new RegExp(`^(${matcher || '.*'})$`).test('startup'))
-    .flatMap(({ hooks }) => hooks)
-    .map(({ command }) =>
-      execFileSync('/bin/sh', ['-c', command], {
-        encoding: 'utf8',
-        env: { HOME: world.home, PATH: '/usr/bin:/bin' },
-        input: JSON.stringify({ session_id: 'made-up', source: 'startup', cwd: world.repo })
-      })
-    )
-    .filter((printed) => printed.trim().startsWith('{'))
-    .flatMap((printed) => (JSON.parse(printed) as { systemMessage?: string }).systemMessage ?? [])
+  const printed = await Promise.all(
+    SessionStart.filter(({ matcher }) => new RegExp(`^(${matcher || '.*'})$`).test('startup'))
+      .flatMap(({ hooks }) => hooks)
+      .map(({ command }) => whatAHookPrints(command))
+  )
+  return printed
+    .filter((text) => text.trim().startsWith('{'))
+    .flatMap((text) => (JSON.parse(text) as { systemMessage?: string }).systemMessage ?? [])
 }
 
 const theCopyArrives = (): Promise<unknown> => koloftsCopyArrives(backend, LISTED)
@@ -412,7 +420,7 @@ describe.each<{ why: string; says?: ListSays }>([
     await whatRunsBehindTheTabsEnded()
     expect(installs()).toEqual([])
     expect(timesTheirsWasTold('update')).toBe(0)
-    expect(whatTheTabSays('tab')).toEqual([])
+    expect(await whatTheTabSays('tab')).toEqual([])
     expect(settingsOfTab('tab')).not.toHaveProperty('disableDeepLinkRegistration')
     expect(settingsOfTab('tab').env).not.toHaveProperty('DISABLE_AUTOUPDATER')
   })
@@ -508,6 +516,34 @@ describe('once the list names a version', () => {
     expect(terminals.started).toEqual([])
     expect(timesTheirsWasTold('update')).toBe(0)
   })
+
+  it.each([
+    { ended: 'opened', theDownloadDoes: 'true', first: { ok: true } },
+    { ended: 'failed', theDownloadDoes: 'exit 1', first: { ok: false } }
+  ])(
+    'a session that waits for the copy to be resumed is not opened a second time meanwhile, and can be resumed again once the first has $ended',
+    async ({ theDownloadDoes, first }) => {
+      const resumed = () => backend.resume({ sessionId: A_SESSION_ID, cwd: world.repo })
+      thePersonHas(TOO_OLD)
+      theDownload.does(theDownloadDoes)
+      theDownload.holds()
+      await theListNames(LISTED)
+      const waiting = resumed()
+      await vi.waitFor(() => expect(linesOf('installer-works')).toEqual(['working']))
+      expect(await resumed()).toMatchObject({
+        ok: false,
+        message: expect.stringContaining('already opening')
+      })
+      expect(terminals.started).toEqual([])
+
+      theDownload.goesOn()
+      expect(await waiting).toMatchObject(first)
+      expect(terminals.started).toHaveLength(first.ok ? 1 : 0)
+      thePersonHas(OLDER)
+      expect(await resumed()).toMatchObject({ ok: true })
+      expect(terminals.started).toHaveLength(first.ok ? 2 : 1)
+    }
+  )
 
   it('a tab is refused as not installed, and Claude Code is not available, on a Mac that has none', async () => {
     await theListNames(LISTED)
@@ -612,7 +648,7 @@ describe('a person’s own Claude Code newer than the listed version', () => {
       await theListNames(LISTED)
       for (const tabId of ['first', 'second']) {
         expect(await aTabThatStartsRuns(tabId)).toBe(personsClaude())
-        expect(whatTheTabSays(tabId)).toEqual([
+        expect(await whatTheTabSays(tabId)).toEqual([
           expect.stringMatching(new RegExp(`your own.*${NEWER}.*${LISTED}.*settings`))
         ])
         expect(settingsOfTab(tabId)).not.toHaveProperty('disableDeepLinkRegistration')
@@ -628,7 +664,7 @@ describe('a person’s own Claude Code newer than the listed version', () => {
       given()
       await theListNames(LISTED)
       expect(await aTabThatStartsRuns('tab')).toBe(copyOf(LISTED))
-      expect(whatTheTabSays('tab')).toEqual([])
+      expect(await whatTheTabSays('tab')).toEqual([])
     }
   )
 
@@ -646,7 +682,7 @@ describe('a person’s own Claude Code newer than the listed version', () => {
       thePersonHas(NEWER)
       inTheirNewerClaude[0].given()
       expect(await aTabThatStartsRuns('next')).toBe(personsClaude())
-      expect(whatTheTabSays('next')).toEqual([
+      expect(await whatTheTabSays('next')).toEqual([
         expect.stringMatching(new RegExp(`your own.*${NEWER}.*${LISTED}`))
       ])
     }
@@ -664,9 +700,36 @@ describe('a person’s own Claude Code newer than the listed version', () => {
     expect.stringMatching(new RegExp(`${listed}.*${NEWER}.*new`))
   ]
 
+  it.each<{ first: string; asked: Partial<CreateTabOptions> }>([
+    { first: 'the butler', asked: { conductor: true } },
+    { first: 'a scheduled run', asked: { scheduled: true } },
+    { first: 'a session another one started', asked: { ownerWords: 'fix it' } }
+  ])(
+    'is not said in $first, and still is in the first tab the person opens after it, with sessions told not to ask what is next',
+    async ({ asked }) => {
+      thePersonHas(NEWER)
+      koloftHas(LISTED)
+      await theListNames(LISTED)
+      await startTab('first', { quietTurnEnds: true, ...asked })
+      expect(await whatTheTabSays('first')).toEqual([])
+      await startTab('the person’s', { quietTurnEnds: true })
+      expect(await whatTheTabSays('the person’s')).toEqual(saysBoth(LISTED))
+    }
+  )
+
+  it('is said in exactly one of several tabs that start at the same time', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    await theListNames(LISTED)
+    const tabs = Array.from({ length: 8 }, (_, i) => `tab-${i}`)
+    await Promise.all(
+      tabs.map((tabId) => backend.create({ kind: 'claude', cwd: world.repo, tabId }))
+    )
+    const said = await Promise.all(tabs.map(whatTheTabSays))
+    expect(said.flat()).toEqual(saysBoth(LISTED))
+  })
+
   it.each([
-    { first: 'the butler', starts: () => startTab('first', { conductor: true }) },
-    { first: 'a quiet session', starts: () => startTab('first', { quietTurnEnds: true }) },
     {
       first: 'a launch refused for its model name',
       starts: async () =>
@@ -699,7 +762,7 @@ describe('a person’s own Claude Code newer than the listed version', () => {
       await theListNames(LISTED)
       await starts()
       expect(await aTabThatStartsRuns('the person’s')).toBe(copyOf(LISTED))
-      expect(whatTheTabSays('the person’s')).toEqual(saysBoth(LISTED))
+      expect(await whatTheTabSays('the person’s')).toEqual(saysBoth(LISTED))
     }
   )
 
@@ -709,18 +772,18 @@ describe('a person’s own Claude Code newer than the listed version', () => {
     koloftHas(NEXT)
     await theListNames(LISTED)
     expect(await aTabThatStartsRuns('first')).toBe(copyOf(LISTED))
-    expect(whatTheTabSays('first')).toEqual(saysBoth(LISTED))
+    expect(await whatTheTabSays('first')).toEqual(saysBoth(LISTED))
     await startTab('second')
-    expect(whatTheTabSays('second')).toEqual([])
+    expect(await whatTheTabSays('second')).toEqual([])
 
     await whatRunsBehindTheTabsEnded()
     koloftStarts()
     expect(await aTabThatStartsRuns('after a restart')).toBe(copyOf(LISTED))
-    expect(whatTheTabSays('after a restart')).toEqual([])
+    expect(await whatTheTabSays('after a restart')).toEqual([])
 
     await theListNames(LISTED, NEXT)
     expect(await aTabThatStartsRuns('next version')).toBe(copyOf(NEXT))
-    expect(whatTheTabSays('next version')).toEqual(saysBoth(NEXT))
+    expect(await whatTheTabSays('next version')).toEqual(saysBoth(NEXT))
   })
 })
 
@@ -837,6 +900,23 @@ describe('what Koloft starts itself beside a tab', () => {
       expect(await ranInTheTab).toBe(copyOf(LISTED))
     }
   )
+
+  it('a tab that finds the program is now a version the list took back waits for the copy, while a question and the look whether Claude Code is there do not', async () => {
+    thePersonHas(OLDER)
+    theDownload.holds()
+    await theListSays({ claude: good(LISTED), bad: { claude: [NEWER] } })
+    await backend.availability()
+    await setTimeout(KOLOFT_HAS_NOTED_THE_FILES_IT_LOOKED_AT_MS)
+    thePersonHas(NEWER)
+    const tab = startTab('tab')
+    await vi.waitFor(() => expect(linesOf('installer-works')).toEqual(['working']))
+    expect(await backend.availability()).toMatchObject({ available: true })
+    expect(await aQuestionOfKoloftsRuns()).toBe(personsClaude())
+    expect(terminals.started).toEqual([])
+    const ranInTheTab = whatRan(() => tab)
+    theDownload.goesOn()
+    expect(await ranInTheTab).toBe(copyOf(LISTED))
+  })
 
   it('a sign-in with a person’s own below the minimum, and a copy that cannot be had, leaves theirs alone: nothing is installed over it', async () => {
     thePersonHas(TOO_OLD)
