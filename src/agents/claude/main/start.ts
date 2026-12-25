@@ -108,7 +108,7 @@ export const start: StartAgent = (koloft) => {
     claudeBackend: {
       picked: (tabId, skipFlag) => loaded().picked(tabId, skipFlag),
       forgetAvailability: () => loaded().forgetAvailability(),
-      availability: () => loaded().availability(),
+      availability: async () => ({ available: await program.isInstalled() }),
       envForAOneShot: () => program.envForAOneShot()
     },
     loginEnvReady: koloft.loginEnvReady,

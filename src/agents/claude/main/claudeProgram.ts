@@ -86,17 +86,18 @@ export class ClaudeProgram {
     return claudeVersionsNow(this.d.list).isListed
   }
 
-  private get shellGaveNoAnswer(): boolean {
+  private get shellFailure(): LoginShellError | undefined {
     const { whyUnavailable } = this.program
     const cause = whyUnavailable instanceof Error ? whyUnavailable.cause : undefined
-    return cause instanceof LoginShellError && cause.reason !== 'exited'
+    return cause instanceof LoginShellError ? cause : undefined
   }
 
   async availability(): Promise<BackendAvailability> {
     if (this.mayRunItsCopy) {
       const reply = await this.program.availability()
-      if (reply.available || !this.shellGaveNoAnswer) return reply
-      return { id: agent.id, available: true }
+      const { shellFailure } = this
+      const mayBeInstalled = shellFailure && shellFailure.reason !== 'exited'
+      return mayBeInstalled ? { id: agent.id, available: true } : reply
     }
     const { found } = await probeClaude()
     return {
@@ -104,6 +105,11 @@ export class ClaudeProgram {
       available: found,
       reason: found ? undefined : CLAUDE_NOT_INSTALLED
     }
+  }
+
+  async isInstalled(): Promise<boolean> {
+    const { available, reason } = await this.availability()
+    return available || reason !== CLAUDE_NOT_INSTALLED
   }
 
   forgetAvailability(): void {
@@ -115,7 +121,7 @@ export class ClaudeProgram {
     if (!this.mayRunItsCopy) return THE_PERSONS_OWN
     const { available, reason } = await this.program.availabilityForATab()
     if (!available) {
-      if (this.shellGaveNoAnswer) return THE_PERSONS_OWN
+      if (this.shellFailure) return THE_PERSONS_OWN
       throw new Error(reason)
     }
     const { binary, version, env, isKoloftsCopy, newerOfTheirs } = this.program

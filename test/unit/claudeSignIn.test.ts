@@ -50,7 +50,8 @@ const zshDrawsItsPrompt = (prompt: string): string =>
   `\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m${' '.repeat(79)}\r \r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J${prompt}`
 
 function signInsWithFakeTerminals(
-  availability: () => Promise<{ available: boolean }> = async () => ({ available: true })
+  availability: () => Promise<{ available: boolean }> = async () => ({ available: true }),
+  envForAOneShot: () => Promise<Record<string, string>> = async () => ({})
 ) {
   let next = 0
   const alive = new Set<string>()
@@ -73,7 +74,8 @@ function signInsWithFakeTerminals(
     claudeBackend: {
       picked: () => {},
       forgetAvailability: () => {},
-      availability
+      availability,
+      envForAOneShot
     },
     cronTestMs: (_name: string, dflt: number) => dflt,
     setupLine: () => SETUP_LINE_WITH_A_PATH_IN_THE_USERS_FOLDER,

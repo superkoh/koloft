@@ -4,7 +4,8 @@ import type { Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installCodex, seedSettings, type E2EEnv } from './helpers/env'
 import {
-  LIST_PUBLIC_KEY,
+  installerThatPutsTheAskedVersionInPlace,
+  koloftReadsItsListFrom,
   listMade,
   startListServer,
   type ListSays
@@ -16,17 +17,6 @@ import { TESTED_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum
 
 const NEWER_THAN_ANY_TESTED = '999.0.0'
 const NOTICE = 'newer than the version Koloft was tested with'
-
-function installerThatPutsTheAskedVersionInPlace(env: E2EEnv): void {
-  const installer = path.join(env.home, 'codex-installer')
-  const script = path.join(__dirname, 'fixtures', 'fake-tool-installer.js')
-  fs.writeFileSync(
-    installer,
-    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`,
-    { mode: 0o755 }
-  )
-  env.launchEnv.KOLOFT_TEST_TOOL_INSTALLER = installer
-}
 
 function thePersonsOwnCodexIsOnTheirPath(env: E2EEnv): string {
   installCodex(env)
@@ -121,9 +111,7 @@ test('for a person who uses Codex, a new version on the signed list is downloade
   const server = await startListServer()
   const start = Date.now()
   server.serves(listMade(start, listed(FIRST)))
-  env.launchEnv.KOLOFT_AGENT_VERSIONS_URL = server.url
-  env.launchEnv.KOLOFT_AGENT_VERSIONS_KEY = LIST_PUBLIC_KEY
-  env.launchEnv.KOLOFT_AGENT_VERSIONS_EVERY_MS = '1000'
+  koloftReadsItsListFrom(server, env)
   const app = await launchApp(env)
   try {
     const page = await app.firstWindow()

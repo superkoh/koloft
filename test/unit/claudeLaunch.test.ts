@@ -31,6 +31,7 @@ import type { CreateTabOptions } from '@shared/types'
 import { ClaudeBackend, machineHookSettings } from '../../src/agents/claude/main/backend'
 import { writeTabHookSettings } from '../../src/agents/claude/main/claudeHooks'
 import { machineClaudeArgs } from '../../src/agents/claude/main/claudeLaunch'
+import type { ClaudeProgram } from '../../src/agents/claude/main/claudeProgram'
 import { crossSessionLine } from '../../src/agents/claude/main/crossSessionMessage'
 import type { LaunchedSession } from '../../src/main/accountPicker'
 import { AccountPicker } from '../../src/agents/claude/main/claudeAccountPicker'
@@ -556,11 +557,15 @@ describe.each([
   }
   const modelNamedFor = async (
     sessionId: string,
-    asked: { model?: string } = {}
+    asked: { model?: string } = {},
+    program?: ClaudeProgram
   ): Promise<string> => {
     const { started, pty } = recordingPty(TAB)
     const cwd = machine ? ON_THE_MACHINE : world.repo
-    const backend = claudeBackendIn(world, pty, { machine: { run: claudesFilesReadThere() } })
+    const backend = claudeBackendIn(world, pty, {
+      machine: { run: claudesFilesReadThere() },
+      program
+    })
     expect(await backend.resume({ sessionId, cwd, ...asked })).toMatchObject({ ok: true })
     const line = lineThatStarted(started)
     expect(line).toMatch(new RegExp(`--resume'? '?${sessionId}`))
@@ -692,6 +697,28 @@ describe.each([
   ])('one $ran names $named', async ({ records, named }) => {
     expect(await modelNamedFor(conversation(records))).toBe(named)
   })
+
+  // CC§44
+  it.runIf(!machine).each([
+    { ran: 'an Opus the copy knows', model: 'claude-opus-5-5', named: 'opus' },
+    { ran: 'an Opus newer than the copy', model: 'claude-opus-7', named: 'claude-opus-7' },
+    {
+      ran: 'a model newer than the copy, of a family Koloft does not know either',
+      model: 'claude-saga-1',
+      named: 'claude-saga-1'
+    }
+  ])(
+    'one last answered by $ran names $named when Koloft’s own copy of Claude Code runs it',
+    async ({ model, named }) => {
+      const binary = path.join(world.home, 'the copy')
+      fs.writeFileSync(binary, 'models: "claude-opus-5-5","claude-sonnet-5-6"\n')
+      const runsTheCopy = {
+        forATabIn: async () => ({ koloftsCopy: { binary, updatesPlugins: false } })
+      } as unknown as ClaudeProgram
+      const sessionId = conversation([reply(model)])
+      expect(await modelNamedFor(sessionId, {}, runsTheCopy)).toBe(named)
+    }
+  )
 
   it('keeps the model its caller names', async () => {
     expect(await modelNamedFor(conversation([reply('claude-opus-5-5')]), { model: 'haiku' })).toBe(

@@ -80,8 +80,6 @@ export async function modelToResumeOn(
   const last = await answered.catch(() => undefined)
   if (last === THE_SETTINGS_DECIDE) return undefined
   const model = newestOfItsFamily(pickedSinceItsLastReply) ? pickedSinceItsLastReply : last
-  const newest = newestOfItsFamily(model)
-  return newest && koloftsCopy && (await wouldBeSwappedWithoutAWord(koloftsCopy, model!))
-    ? model
-    : newest
+  if (model && koloftsCopy && (await wouldBeSwappedWithoutAWord(koloftsCopy, model))) return model
+  return newestOfItsFamily(model)
 }

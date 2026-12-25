@@ -99,6 +99,7 @@ import { worktreesOfOneAgent } from './helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './helpers/storedSessionsUnwired'
 import { THE_OWNER_AGREED_TO_EVERY_PROJECT } from './helpers/projectSettingsAnswers'
 import { NO_VERSION_LIST } from './helpers/noVersionList'
+import { claudeProgramWithNoVersionList } from './helpers/claudeProgramWithNoVersionList'
 
 const execFileAsync = promisify(execFile)
 const TAB = 'pty-t1'
@@ -189,6 +190,7 @@ async function claudeTab(
           }
         })
     ),
+    program: claudeProgramWithNoVersionList(userData),
     launchHere: {
       writeConductorMarker: (tabId: string, role: string) =>
         writeConductorMarker(regDir, tabId, role),
