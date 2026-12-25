@@ -376,8 +376,11 @@
         <ul class="dash">
           <li>
             <code>koloft gh</code> — run one of <code>gh</code>'s own commands (<code>gh</code> is
-            GitHub's command-line tool) with the GitHub account Koloft picked for the folder, in the
-            session's own folder, and print what it said. Refused: <code>gh auth</code>,
+            GitHub's command-line tool) with the GitHub or GitHub Enterprise account
+            <a href="../accounts/#git-accounts">picked for the folder</a>, in the session's own
+            folder, and print what it said. It never uses the sign-in <code>gh</code> itself has on
+            your Mac: with no account picked, or one that expired, it does not run and says what to
+            do. Your butler can also name one of your accounts. Refused: <code>gh auth</code>,
             <code>alias</code>, <code>extension</code>, <code>config</code> and
             <code>copilot</code>, aliases and extensions, a <code>--jq</code> filter that reads the
             environment, and a <code>--</code>, since each could reach the GitHub sign-in. Your
@@ -386,6 +389,32 @@
             English
           </li>
         </ul>
+        <p id="gh-asks">
+          Some GitHub commands are hard to undo. Before a session runs one of these, with
+          <code>koloft gh</code> or with plain <code>gh</code>,
+          <mark class="hl">Koloft asks you first</mark>:
+        </p>
+        <ul class="dash">
+          <li>delete a repository, or make it public or private</li>
+          <li>
+            set or delete a secret or a variable (values a repository keeps for its automatic jobs).
+            <code>koloft gh</code> takes no typed value for one; plain <code>gh</code> does
+          </li>
+          <li>add or delete a key</li>
+          <li>delete an issue, a release or a project board</li>
+        </ul>
+        <p>
+          A box titled <code>Confirm external write</code> opens over the session's terminal. It
+          says which session asks, the account, the action and the repository.
+          <code>Decline</code> and nothing runs; <code>Allow</code> and the command runs. While you
+          are away, the question can come to <a href="../discord/#yes-no-cards">Discord</a> too.
+          Every agent gets this, on your Mac and in a remote folder. It is there to catch a slip,
+          not to lock anything: an agent that goes around Koloft's <code>gh</code> is not stopped.
+          Koloft does not ask about other <code>gh</code> commands, such as merging a pull request
+          or deleting a branch, nor about what you type yourself in a Workbench shell. While Koloft
+          is closed, a session that kept running cannot run a command on this list. With "Let agents
+          use Koloft" off, Koloft does not ask.
+        </p>
         <p>
           Your <a href="../accounts/#butler">butler</a>, Koloft's own AI that you talk to from the
           sidebar or from Discord, uses the same commands. What only it and its helpers do with
@@ -448,8 +477,10 @@
           <li>
             GitHub off: the GitHub button leaves the Workbench, the open issue and pull request
             counts leave the sidebar and the <a href="../sessions/#git-panel">git panel</a>, the
-            <kbd>⇧⌘N</kbd> dialog lists no issues or pull requests, and <code>koloft gh</code> is
-            refused. The branch button, with <code>Commit…</code> and <code>Push</code>, stays
+            <kbd>⇧⌘N</kbd> dialog lists no issues or pull requests, <code>koloft gh</code> is
+            refused, and Koloft no longer <a href="#gh-asks">asks you first</a> about a plain
+            <code>gh</code> command. The branch button, with <code>Commit…</code> and
+            <code>Push</code>, stays
           </li>
           <li>
             Todo needs GitHub, so turning GitHub off turns Todo off too. Then the refusal reads

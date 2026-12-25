@@ -123,7 +123,7 @@
             card above its accounts there opens a tab that runs the tool's official installer. While
             this Mac has none of the three, the start page of a folder on this Mac shows an install
             card for each, in place of the New session button. Each Koloft version says how old each
-            agent may be, and updates an older one for you (see
+            agent may be, and gets a newer one when yours is older (see
             <a href="#updates">Updates</a> below).
           </li>
           <li>
@@ -135,8 +135,9 @@
             <mark class="hl">come with Koloft</mark>. If your Mac already has its own, Koloft uses
             yours. Sign in to gh yourself (<code>gh auth login</code>), or add a
             <a href="../accounts/#git-accounts">git account</a> in Koloft and pick it for the
-            folder. That gives you a folder's open issue and pull request counts, a branch's checks,
-            and <code>koloft gh</code> for your sessions and your butler
+            folder. Both give you a folder's open issue and pull request counts and a branch's
+            checks. <code>koloft gh</code>, for your sessions and your butler, needs an account
+            added in Koloft
           </li>
           <li>
             if you like: a Discord account, for the <a href="../discord/">butler on Discord</a>
@@ -155,11 +156,47 @@
           <a href="../changelog/">changelog</a>.
         </p>
         <p>
-          Koloft also keeps the agents new enough. If yours is older than this version works with,
-          Koloft runs the tool's own update for you, such as <code>claude update</code> or
-          <code>codex update</code>. For Claude, this runs in the tab each time a session starts.
-          For Codex and Antigravity CLI, it runs once each time Koloft opens, with a small message.
-          If that does not bring it up to date, Koloft asks you to run the update yourself.
+          Koloft also keeps the agents new enough. If your Claude Code or Antigravity CLI is older
+          than this version works with, Koloft runs the tool's own update for you:
+          <code>claude update</code> or <code>agy update</code>. For Claude, this runs in the tab
+          each time a session starts. For Antigravity CLI, it runs once each time Koloft opens, with
+          a small message. If that does not bring it up to date, Koloft asks you to run the update
+          yourself.
+        </p>
+        <h3 id="codex-copy">Koloft's own copy of Codex</h3>
+        <p>
+          Codex works another way: Koloft runs
+          <mark class="hl">the Codex version it was tested with</mark>. If yours is another one,
+          Koloft downloads a copy for itself (about 170 MB) with Codex's official installer, and
+          keeps it in its own folder.
+        </p>
+        <ul class="dash">
+          <li>
+            Your own Codex stays as it is, and <code>codex</code> in Terminal still runs yours
+          </li>
+          <li>
+            You usually do not wait: sessions start on your Codex while the copy downloads, and
+            later ones run the copy. When yours is older than Koloft works with, a new session waits
+            for the download, up to 5 minutes
+          </li>
+          <li>
+            Every hour, Koloft reads a small signed list of tested versions. So a new version can
+            reach you, or a bad one can be taken back, without a Koloft update. An open tab keeps
+            the version it started on
+          </li>
+          <li>Koloft runs the copy only when it carries the signature of OpenAI, who make Codex</li>
+          <li>
+            If your Codex is newer, and your settings hold a value the tested version cannot read,
+            Koloft stays on yours
+          </li>
+          <li>
+            The Codex row in Settings ▸ Sessions names the version, with
+            <code>Koloft’s own copy</code> after it when it runs the copy
+          </li>
+        </ul>
+        <p>
+          On a remote folder's machine, Koloft installs the version the tab on your Mac runs (see
+          <a href="../remote/#installs">what Koloft installs there</a>).
         </p>
 
         <h2 id="what-it-talks-to">What it talks to</h2>
@@ -215,6 +252,13 @@
                 </td>
               </tr>
               <tr>
+                <td><code>raw.githubusercontent.com</code></td>
+                <td>
+                  the list of tested agent versions, when Koloft opens and every hour (see
+                  <a href="#codex-copy">Koloft's own copy of Codex</a>)
+                </td>
+              </tr>
+              <tr>
                 <td>your folder's<br />git remote</td>
                 <td>
                   often <code>github.com</code>; every 5 minutes, to see if your branch is behind
@@ -228,11 +272,12 @@
                 </td>
                 <td>
                   the official installers of <code>claude</code>, <code>codex</code> and
-                  <code>agy</code>, only when you ask for a tool this Mac lacks: its Install button
-                  on the welcome, its "Click to install." card (when you set up Assist, in its part
-                  of Settings ▸ Accounts, or on the start page of a folder on this Mac while this
-                  Mac has none of the three), or signing in to it (on the welcome or in Settings ▸
-                  Accounts)
+                  <code>agy</code>. The one of <code>codex</code> also fetches
+                  <a href="#codex-copy">Koloft's own copy</a>. Otherwise only when you ask for a
+                  tool this Mac lacks: its Install button on the welcome, its "Click to install."
+                  card (when you set up Assist, in its part of Settings ▸ Accounts, or on the start
+                  page of a folder on this Mac while this Mac has none of the three), or signing in
+                  to it (on the welcome or in Settings ▸ Accounts)
                 </td>
               </tr>
               <tr>
@@ -291,8 +336,8 @@
           </li>
           <li>the git check can be turned off in Settings ▸ Appearance ▸ Auto-fetch git remotes</li>
           <li>
-            when Koloft runs <code>claude update</code> or <code>codex update</code> for you, the
-            tool fetches its own update, from the place it was installed from
+            when Koloft runs <code>claude update</code> or <code>agy update</code> for you, the tool
+            fetches its own update, from the place it was installed from
           </li>
           <li>
             for a remote folder, <code>bash</code>, <code>tmux</code> and <code>rsync</code>
@@ -310,8 +355,9 @@
             channel, with a session's name and, when Koloft knows it, what the session asked, for
             one that stopped by surprise or waits for you at the Mac; the 🔑 cards for a session's
             password or code; the 👆 cards, with pictures of the page, for a robot check; and the
-            cards that ask you to agree to a change to your instructions. Files you send are fetched
-            from Discord's own file host
+            cards that ask you to agree to a change to your instructions, to a GitHub command that
+            is hard to undo, or to a project's Codex settings. Files you send are fetched from
+            Discord's own file host
           </li>
         </ul>
         <p>
@@ -333,8 +379,8 @@
           <dd>
             <span
               >No. It runs the real <code>claude</code>, <code>codex</code> and
-              <code>agy</code> tools you already have, and shows their own screen, untouched. Koloft
-              adds the list, the Workbench and the note around it.</span
+              <code>agy</code> tools, and shows their own screen, untouched. Koloft adds the list,
+              the Workbench and the note around it.</span
             >
           </dd>
           <dt><span>Does it cost anything?</span></dt>

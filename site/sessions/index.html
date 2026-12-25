@@ -417,8 +417,10 @@
                 <td>
                   it asks you something: a question, your OK, a password, a code or a sign-in (see
                   <a href="../agents/#secrets">passwords and codes</a>), a
-                  <a href="#instructions-ask">change to its Instructions</a>, or a permission a web
-                  page in its Workbench wants
+                  <a href="#instructions-ask">change to its Instructions</a>, a
+                  <a href="../agents/#gh-asks">GitHub command that is hard to undo</a>, a
+                  <a href="../accounts/#codex-project">project's Codex settings</a>, or a permission
+                  a web page in its Workbench wants
                 </td>
               </tr>
               <tr>
@@ -551,8 +553,10 @@
             A small <mark class="hl">red dot</mark> after a session's name means it is asking you
             something right now: a question, a request for your OK, a password, a code or a sign-in
             (see <a href="../agents/#secrets">passwords and codes</a>), a
-            <a href="#instructions-ask">change to its Instructions</a>, or a permission a web page
-            in its Workbench wants. It sits beside the light; it does not replace it.
+            <a href="#instructions-ask">change to its Instructions</a>, a
+            <a href="../agents/#gh-asks">GitHub command that is hard to undo</a>, a
+            <a href="../accounts/#codex-project">project's Codex settings</a>, or a permission a web
+            page in its Workbench wants. It sits beside the light; it does not replace it.
           </li>
           <li>
             Answer it, or close its question box with <kbd>Esc</kbd>, and the dot goes out. Looking
@@ -934,8 +938,9 @@
             way as a <a href="../workbench/#pick">picked part of a page</a>. If the copy fails,
             Koloft says <code>A pasted picture could not be copied to …</code>, and the line names
             the file on this Mac. The picture is left behind when <kbd>⌘P</kbd> jumps to a session
-            or a workspace, does an action like "open settings", or sets up Discord. Assist sees
-            only your words, not the picture.
+            or a workspace, does an action like "open settings", or sets up Discord; a message then
+            says <code>The picture you pasted was not sent</code>. Assist sees only your words, not
+            the picture.
           </li>
           <li>
             When none of your accounts can run <a href="../accounts/#assist">Assist</a>, the button
@@ -1003,6 +1008,12 @@
             <a href="../remote/">remote folder</a> too. <kbd>⌘N</kbd> still starts in the folder.
           </li>
           <li>
+            In the <kbd>⇧⌘N</kbd> dialog, type the name of an old worktree whose folder is gone. If
+            its branch is still there with commits of its own, the worktree comes back on that
+            branch, commits and all, and a message says so. Every agent does this, on your Mac and
+            in a remote folder.
+          </li>
+          <li>
             Claude Code removes its worktree when it exits, if nothing in it changed. If something
             did, Claude asks you: keep it or remove it.
           </li>
@@ -1021,7 +1032,7 @@
             <code>worktree deleted; click to rebuild and resume</code>; a click makes the worktree
             again and resumes the same session in it. Restarting it (<kbd>⇧⌘R</kbd>) does the same.
             When the worktree cannot be made again, a box titled
-            <code>Could not rebuild the worktree</code> offers
+            <code>Could not rebuild the worktree</code> usually says why, and offers
             <code>Resume in main without isolation</code>: the same session goes on in the folder
             itself, so every file it touches lands there. Claude, Codex and Antigravity all do this.
           </li>
@@ -1178,6 +1189,13 @@
             <span class="why"
               >— the model and thinking its new sessions start on, and
               <a href="#instructions">instructions</a> for them</span
+            >
+          </li>
+          <li>
+            <a href="../accounts/#codex-project">Project's settings…</a>
+            <span class="why"
+              >— change your answer about a project's Codex settings (there once you have
+              answered)</span
             >
           </li>
           <li>
