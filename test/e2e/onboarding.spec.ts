@@ -997,7 +997,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
-  test('T-OB-26: the agent clicked last on screen 3, though not signed in, is what an empty folder’s button offers once Skip setup closes the welcome; on a welcome shown again the one Tab picked last takes its place at Esc, a Tab that belongs to an input method picking none; which agents are on never changes', async ({
+  test('T-OB-26: the agent clicked last on screen 3, though not signed in, is what an empty folder’s button offers once Skip setup closes the welcome; on a welcome shown again the one Tab picked last takes its place at Esc, while Shift+Tab, a Tab that belongs to an input method and one pressed as the welcome fades out pick none; which agents are on never changes', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -1032,11 +1032,16 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await expect(tag).toContainText('Codex')
       await ask.press('Tab')
       await expect(tag).toContainText('Claude')
-      await expect(ask).toBeFocused()
+      await ask.press('Shift+Tab')
+      await expect(primary(page)).toBeFocused()
+      await expect(tag).toContainText('Claude')
+      await ask.focus()
       await pressTabWhileComposingThenCommit(page, 'nihao', '你好')
       await expect(ask).toHaveValue('你好')
       await expect(tag).toContainText('Claude')
-      await page.keyboard.press('Escape')
+      await expect(ask).toBeFocused()
+      const closeWithATabRightBehindIt = [page.keyboard.press('Escape'), page.keyboard.press('Tab')]
+      await Promise.all(closeWithATabRightBehindIt)
 
       await expect(welcome(page)).toHaveCount(0, { timeout: 20_000 })
       await expect(emptyFolderButton(page)).toHaveText('＋ New Claude session', { timeout: 20_000 })
