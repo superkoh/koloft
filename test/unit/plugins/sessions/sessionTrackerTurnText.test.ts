@@ -401,6 +401,28 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     expect(turns.map((t) => t.reply)).toEqual(['I made hello.txt with one line.', '4^7 is larger.'])
   })
 
+  it('says of each turn whether Claude used a tool in it, of an open tab and read back from disk', async () => {
+    const cwd = makeWorkspace({})
+    const sid = '36363636-3636-4363-8363-363636363636'
+    const file = writeJsonl(cwd, sid, [
+      human('look around', 1),
+      said(text('I will look around.'), 2),
+      human('go on', 3),
+      said({ type: 'tool_use', id: 'toolu_1', name: 'Read', input: {} }, 4),
+      toolResult(5),
+      said(text('Done.'), 6)
+    ])
+    const tracker = newTracker()
+    tracker.track('tabTools', cwd)
+    tracker.bindSession('tabTools', file, sid, cwd)
+    await expect
+      .poll(() => tracker.turnsOf(sid, 5)?.map((t) => !!t.usedATool), {
+        timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS
+      })
+      .toEqual([false, true])
+    expect((await transcriptTurns(file, 5)).map((t) => !!t.usedATool)).toEqual([false, true])
+  })
+
   // CC§2
   it('neither the "/compact" line nor the summary Claude writes for a compaction is something the owner said', async () => {
     const cwd = makeWorkspace({})

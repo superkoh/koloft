@@ -198,6 +198,8 @@ export interface RunnerDeps {
   sessionsItStartedOpen(tabId: string): Promise<number>
   closeForGood(tabId: string, root: string, worktree?: string): Promise<void>
   tellToCarryOn(tabId: string): Promise<CarryOn>
+  itsOnlyTurnUsedNoTool(tabId: string): Promise<boolean>
+  tellItDidNothing(tabId: string): Promise<boolean>
   turnUnderWay(tabId: string): boolean
   failedTurn?(tabId: string): string | undefined
   toast(text: string): void
@@ -408,6 +410,7 @@ export class CronRunner {
   private cardCounts = new Map<string, number>()
   private lastNotedKept = new Map<string, string>()
   private awaitingCloseCheck = new Set<string>()
+  private toldIfItDidNothing = new Set<string>()
   private closeChecksFailedInARow = new Map<string, number>()
   private saidCouldNotCheck = new Map<string, string>()
   private killedRuns = new Map<string, string>()
@@ -500,6 +503,7 @@ export class CronRunner {
     this.runEpoch.delete(run.tabId)
     this.lastNotedKept.delete(run.tabId)
     this.awaitingCloseCheck.delete(run.tabId)
+    this.toldIfItDidNothing.delete(run.tabId)
     this.closeChecksFailedInARow.delete(run.tabId)
     this.saidCouldNotCheck.delete(run.tabId)
     this.cutOffByTheRestart.delete(run.tabId)
@@ -667,6 +671,7 @@ export class CronRunner {
         ...mark
       }
       this.live.set(res.tabId, run)
+      this.toldIfItDidNothing.add(res.tabId)
       this.runEpoch.set(res.tabId, epoch)
       this.launched(job, run)
       this.refreshFolders()
@@ -1088,6 +1093,7 @@ export class CronRunner {
       if (itsTurnEnded) back.itsTurnEndedSince = true
       return
     }
+    if (next === 'approval') this.toldIfItDidNothing.delete(tabId)
     let changed = false
     if (itsTurnEnded && run.state === 'running') {
       const failed = this.d.failedTurn?.(tabId)
@@ -1196,6 +1202,11 @@ export class CronRunner {
         stillWaitingOn(waitsOn)
       )
     if (!busy && left.length === 0) {
+      if (await this.tellIfItDidNothing(tabId)) {
+        if (this.isStillDone(run)) this.checkAgainLater(run)
+        return
+      }
+      if (!this.isStillDone(run)) return
       this.dropRun(run)
       const folder = run.worktree && runFolder(job.workspacePath, run.worktree)
       if (folder) this.inFlight.add(folder)
@@ -1218,6 +1229,12 @@ export class CronRunner {
     }
     if (left.length > 0) this.keepOpen(run, job, left)
     this.checkAgainLater(run)
+  }
+
+  private async tellIfItDidNothing(tabId: string): Promise<boolean> {
+    if (!this.toldIfItDidNothing.delete(tabId)) return false
+    const didNothing = await this.d.itsOnlyTurnUsedNoTool(tabId).catch(() => false)
+    return didNothing && this.d.tellItDidNothing(tabId).catch(() => false)
   }
 
   private couldNotCheck(run: LiveRun, job: CronJob, error: unknown): void {

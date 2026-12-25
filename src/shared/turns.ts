@@ -28,6 +28,7 @@ export interface Turn {
   at: number
   cutShort?: TurnCutShort
   error?: string
+  usedATool?: true
 }
 
 export interface TurnInOrder extends Pick<Turn, 'cutShort' | 'error'> {
@@ -141,7 +142,9 @@ export class TurnLog {
 
   toolUsed(): void {
     const open = this.open()
-    if (open) this.tails.toolUsed(open)
+    if (!open) return
+    open.usedATool = true
+    this.tails.toolUsed(open)
   }
 
   lastReply(turn: Turn): string {

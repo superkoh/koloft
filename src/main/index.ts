@@ -1149,9 +1149,7 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
   askingAgain.add(tabId)
   try {
     if (!(await tabReady(tabId, RESUMED_TAB_READY_MS, false))) return
-    const host = remoteHostOfTab(tabId)
-    const pulled = host && remoteSync?.nextPullDone(host)
-    if (pulled) await Promise.race([pulled, sleep(RESUMED_TAB_READY_MS)])
+    await nextMirrorPullOf(tabId)
     const status = runtime.statusOf(tabId)
     const notNow =
       status === 'working' ||
@@ -1857,6 +1855,12 @@ function machineProbes(cwd: string): ResumeProbes {
 
 function remoteHostOfTab(tabId: string): string | undefined {
   return ptyMgr.get(tabId)?.remoteHost
+}
+
+async function nextMirrorPullOf(tabId: string): Promise<void> {
+  const host = remoteHostOfTab(tabId)
+  const pulled = host && remoteSync?.nextPullDone(host)
+  if (pulled) await Promise.race([pulled, sleep(RESUMED_TAB_READY_MS)])
 }
 
 function projectRows(): WorkspaceRows[] {
@@ -4066,6 +4070,8 @@ app.whenReady().then(() => {
         ? 'told'
         : 'undelivered'
     },
+    itsOnlyTurnUsedNoTool,
+    tellItDidNothing: (tabId) => sessionCommand.tellFromKoloft(tabId, ITS_FIRST_TURN_USED_NO_TOOL),
     turnUnderWay: (tabId) => {
       const status = runtime.statusOf(tabId)
       return status === 'working' || status === 'approval'
@@ -4994,6 +5000,16 @@ async function sessionsTheRunStartedStillOpen(tabId: string): Promise<number> {
 
 const A_RESTART_CUT_THE_RUN_OFF =
   'Koloft restarted while this scheduled run was working, which also stopped any helper or command you had running in the background. Carry on with the task: check what got done, start again what was cut off, and finish it.'
+
+const ITS_FIRST_TURN_USED_NO_TOOL =
+  'Your first turn in this scheduled run ended without using a single tool. Carry on with the task and finish it. If the task needs no tool and your answer is complete, say so.'
+
+async function itsOnlyTurnUsedNoTool(tabId: string): Promise<boolean> {
+  await nextMirrorPullOf(tabId)
+  const sessionId = sessionOfTab(tabId)?.sessionId
+  const turns = sessionId ? await sessionBackends.turns(sessionId, 2) : []
+  return turns.length === 1 && !turns[0].usedATool && !turns[0].cutShort
+}
 
 async function closeTheRunFully(tabId: string, root: string, worktree?: string): Promise<void> {
   nudge.forget(tabId, true)

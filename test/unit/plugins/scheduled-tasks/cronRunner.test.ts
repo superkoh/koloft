@@ -81,6 +81,7 @@ function makeHarness(
     turnUnderWay: boolean
     left: string[]
     startedOpen: number
+    onlyTurnUsedNoTool: boolean
     quitting: boolean
     inUse: string[]
   }
@@ -95,6 +96,7 @@ function makeHarness(
   killTab: ReturnType<typeof vi.fn>
   closeForGood: ReturnType<typeof vi.fn>
   tellToCarryOn: ReturnType<typeof vi.fn>
+  tellItDidNothing: ReturnType<typeof vi.fn>
   notify: ReturnType<typeof vi.fn>
   inbox: Inbox
   highNotices: HighCardNotice[]
@@ -121,6 +123,7 @@ function makeHarness(
     turnUnderWay: false,
     left: [] as string[],
     startedOpen: 0,
+    onlyTurnUsedNoTool: false,
     quitting: false,
     inUse: [] as string[]
   }
@@ -142,6 +145,7 @@ function makeHarness(
   const killTab = vi.fn()
   const closeForGood = vi.fn(async () => {})
   const tellToCarryOn = vi.fn(async (): Promise<CarryOn> => 'told')
+  const tellItDidNothing = vi.fn(async () => true)
   const notify = vi.fn()
   const highNotices: HighCardNotice[] = []
   const inbox = new Inbox({
@@ -179,6 +183,8 @@ function makeHarness(
     sessionsItStartedOpen: async () => flags.startedOpen,
     closeForGood,
     tellToCarryOn,
+    itsOnlyTurnUsedNoTool: async () => flags.onlyTurnUsedNoTool,
+    tellItDidNothing,
     turnUnderWay: () => flags.turnUnderWay,
     toast: (t: string) => {
       toasts.push(t)
@@ -232,6 +238,7 @@ function makeHarness(
     killTab,
     closeForGood,
     tellToCarryOn,
+    tellItDidNothing,
     notify,
     inbox,
     highNotices,
@@ -1397,6 +1404,69 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.toasts.at(-1)).toBe('⏰ Nightly report finished and closed')
 
     expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+  })
+
+  async function firstTurnEndedWithNoTool(
+    job: Partial<CronJob>,
+    over: Partial<RunnerDeps> = {},
+    before: SessionStatus = 'working'
+  ): Promise<ReturnType<typeof makeHarness>> {
+    const h = makeHarness([makeJob(job)], over)
+    h.flags.onlyTurnUsedNoTool = true
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    if (before !== 'working') h.runner.onStatus('tab-1', 'working', before)
+    h.runner.onStatus('tab-1', before, 'waiting')
+    await flush()
+    return h
+  }
+
+  it('with "Close it" on, a run whose first turn used no tool is told so once and left open, and closes when its next turn ends, though that one used no tool either', async () => {
+    const h = await firstTurnEndedWithNoTool({ autoClose: true })
+    expect(h.tellItDidNothing.mock.calls).toEqual([['tab-1']])
+    expect(h.closeForGood).not.toHaveBeenCalled()
+
+    h.runner.onStatus('tab-1', 'waiting', 'working')
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(h.closeForGood).not.toHaveBeenCalled()
+
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    expect(h.tellItDidNothing).toHaveBeenCalledTimes(1)
+  })
+
+  it('with "Close it" on, a run told that its first turn used no tool, which starts no turn after that, still closes at the next check', async () => {
+    const h = await firstTurnEndedWithNoTool({ autoClose: true })
+    expect(h.closeForGood).not.toHaveBeenCalled()
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    expect(h.tellItDidNothing).toHaveBeenCalledTimes(1)
+  })
+
+  it('with "Close it" on, a run whose first turn used no tool closes as usual when Koloft cannot read its turns or cannot reach it', async () => {
+    const gone = async (): Promise<boolean> => Promise.reject(new Error('gone'))
+    for (const over of [
+      { itsOnlyTurnUsedNoTool: gone },
+      { tellItDidNothing: gone },
+      { tellItDidNothing: async () => false }
+    ]) {
+      const h = await firstTurnEndedWithNoTool({ autoClose: true }, over)
+      expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('a run is told nothing when its first turn used a tool or asked the owner, which closes it at once, or when it is not set to "Close it", which leaves it open', async () => {
+    const usedATool = await firstTurnEndedWithNoTool(
+      { autoClose: true },
+      { itsOnlyTurnUsedNoTool: async () => false }
+    )
+    const asked = await firstTurnEndedWithNoTool({ autoClose: true }, {}, 'approval')
+    const leftOpen = await firstTurnEndedWithNoTool({})
+    expect([usedATool, asked, leftOpen].map((h) => h.closeForGood.mock.calls.length)).toEqual([
+      1, 1, 0
+    ])
+    for (const h of [usedATool, asked, leftOpen]) expect(h.tellItDidNothing).not.toHaveBeenCalled()
   })
 
   it('with "Close it" on, the update sent as the turn ends already says the run is closing, before Koloft has looked at its folder', async () => {
