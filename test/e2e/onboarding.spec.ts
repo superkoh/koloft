@@ -17,6 +17,7 @@ import {
 } from './helpers/env'
 import { codexCalls } from './helpers/codex'
 import {
+  agentRow,
   expectNoCodexWhileTheCheckIsOutNorAfter,
   seedJsonl,
   settingsOnDisk,
@@ -31,6 +32,7 @@ const BEAT_FOR_A_MODAL_THAT_MUST_NOT_OPEN_MS = 3000
 const SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS = 1500
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
+const CHROMIUM_KEYCODE_OF_A_KEY_THE_INPUT_METHOD_TOOK = 229
 const FAKE_INSTALLER = path.join(__dirname, 'fixtures', 'fake-tool-installer.js')
 
 function codexInstalledOnlyLater(env: E2EEnv): string {
@@ -163,12 +165,40 @@ function emptyFolderButton(page: Page): Locator {
   return page.locator('.w-empty button[data-default="true"]')
 }
 
+// PLATFORM§18
+async function pressTabWhileComposingThenCommit(
+  page: Page,
+  pinyin: string,
+  word: string
+): Promise<void> {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.imeSetComposition', {
+    text: pinyin,
+    selectionStart: pinyin.length,
+    selectionEnd: pinyin.length
+  })
+  const tab = {
+    key: 'Tab',
+    code: 'Tab',
+    windowsVirtualKeyCode: CHROMIUM_KEYCODE_OF_A_KEY_THE_INPUT_METHOD_TOOK
+  }
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...tab })
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...tab })
+  await cdp.send('Input.insertText', { text: word })
+}
+
 async function showWelcomeAgain(page: Page): Promise<void> {
   await page.locator('.tb-ico[title="Settings"]').click()
   await page.locator('.set-ni', { hasText: 'Welcome' }).click()
   await page
     .locator('.settings-modal .set-row button.mini', { hasText: 'Show welcome again' })
     .click()
+}
+
+async function openDefaultMethod(page: Page): Promise<Locator> {
+  await page.locator('.tb-ico[title="Settings"]').click()
+  await page.getByRole('tab', { name: 'Sessions', exact: true }).click()
+  return page.getByRole('button', { name: 'Default session method' })
 }
 
 test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
@@ -967,7 +997,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
-  test('T-OB-26: the agent clicked last on screen 3, though not signed in, is what an empty folder’s button offers once Skip setup closes the welcome; on a welcome shown again the one Tab picked last takes its place at Esc; which agents are on never changes', async ({
+  test('T-OB-26: the agent clicked last on screen 3, though not signed in, is what an empty folder’s button offers once Skip setup closes the welcome; on a welcome shown again the one Tab picked last takes its place at Esc, a Tab that belongs to an input method picking none; which agents are on never changes', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -1001,6 +1031,10 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await ask.press('Tab')
       await expect(tag).toContainText('Codex')
       await ask.press('Tab')
+      await expect(tag).toContainText('Claude')
+      await expect(ask).toBeFocused()
+      await pressTabWhileComposingThenCommit(page, 'nihao', '你好')
+      await expect(ask).toHaveValue('你好')
       await expect(tag).toContainText('Claude')
       await page.keyboard.press('Escape')
 
@@ -1037,9 +1071,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await expect.poll(() => codexCalls(env).length, { timeout: 40_000 }).toBe(1)
       expect(codexCalls(env)[0].argv).toContain('explain this project')
       await expect(welcome(page)).toHaveCount(0, { timeout: 20_000 })
-      await page.locator('.tb-ico[title="Settings"]').click()
-      await page.getByRole('tab', { name: 'Sessions', exact: true }).click()
-      await expect(page.getByRole('button', { name: 'Default session method' })).toHaveText('Codex')
+      await expect(await openDefaultMethod(page)).toHaveText('Codex')
       await expect
         .poll(() => settingsOnDisk(env).sessionMethods, { timeout: 20_000 })
         .toMatchObject({ defaultBackend: 'codex' })
@@ -1048,7 +1080,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
-  test('T-OB-28: an agent the welcome shows by itself, as the one used last and then on the jump back to sign it in, never becomes the default, not even after another was picked by hand: that one does', async ({
+  test('T-OB-28: the default is the agent the person chose last: never one the welcome shows by itself, as the one used last or on the jump back to sign it in, not even after another was picked by hand; and one set in Settings while the welcome stands aside for a sign-in stays, whatever was picked on the welcome before', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -1103,6 +1135,28 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await expect
         .poll(() => settingsOnDisk(env).sessionMethods, { timeout: 20_000 })
         .toEqual({ ...sessionMethods, defaultBackend: 'agy' })
+
+      fs.writeFileSync(path.join(env.home, 'fake-codex-login-waits'), '')
+      await showWelcomeAgain(page)
+      await advanceTo(page, 3)
+      await welcome(page).locator('.wl-seg button', { hasText: 'Codex' }).click()
+      await expect(primary(page)).toHaveText(/Sign in to Codex/)
+      await primary(page).click()
+      await expect(page.locator('.wl-aside')).toBeVisible({ timeout: 20_000 })
+      const defaultMethod = await openDefaultMethod(page)
+      await defaultMethod.click()
+      await agentRow(page, 'Claude').click()
+      await expect(defaultMethod).toHaveText('Claude')
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.settings-modal')).toHaveCount(0)
+      await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
+      await expectStep(page, 3)
+      await welcome(page).locator('.wl-skip').click()
+
+      await expect(welcome(page)).toHaveCount(0, { timeout: 20_000 })
+      await openDefaultMethod(page)
+      await expect(defaultMethod).toHaveText('Claude')
+      expect(settingsOnDisk(env).sessionMethods).toEqual(sessionMethods)
     } finally {
       await quitAndClose(app)
     }

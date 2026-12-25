@@ -200,7 +200,6 @@ export function Welcome({
   const [leaving, setLeaving] = useState(false)
   const started = useRef(false)
   const pinTried = useRef(false)
-  const pickedByHand = useRef<BackendId | null>(null)
 
   useEffect(() => {
     ;(document.activeElement as HTMLElement | null)?.blur()
@@ -262,16 +261,13 @@ export function Welcome({
   }, [signingFor, waiting, accounts])
 
   const pickByHand = (b: BackendId): void => {
-    pickedByHand.current = b
     setAgent(b)
+    update({ sessionMethods: normalizeSessionMethods({ ...methods, defaultBackend: b }) })
   }
 
   const finish = (): void => {
     if (leaving) return
     setLeaving(true)
-    const defaultBackend = pickedByHand.current
-    if (defaultBackend)
-      update({ sessionMethods: normalizeSessionMethods({ ...methods, defaultBackend }) })
     setTimeout(() => {
       setWelcomeReplay(false)
       update({ onboardingSeen: true })
@@ -725,7 +721,7 @@ export function Welcome({
                 spellCheck={false}
                 autoFocus
                 onKeyDown={(e) => {
-                  if (e.key !== 'Tab') return
+                  if (e.key !== 'Tab' || e.nativeEvent.isComposing) return
                   e.preventDefault()
                   pickByHand(nextAgent(pick, methods))
                 }}
