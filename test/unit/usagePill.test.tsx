@@ -183,7 +183,7 @@ describe('a full limit whose reset time has passed, before the next reading, is 
     const [g] = shownGroups(accounts, NOW_MS)
     return {
       bars: g.rows[0].u.bars.map((b) => [b.label, b.used, b.closeness]),
-      under: g.rows[0].u.bars.map((b) => b.under.text),
+      underSpoken: g.rows[0].u.bars.map((b) => b.under.spoken),
       pool: g.group.total?.cells,
       spoken: g.group.spoken
     }
@@ -209,7 +209,6 @@ describe('a full limit whose reset time has passed, before the next reading, is 
       ['7d', 0.3, ''],
       ['fable', 0, '']
     ])
-    expect([seen.under[0], seen.under[2]]).toEqual(['due', 'due'])
     expect(seen.pool?.map((c) => c?.used)).toEqual([0.25, 0.4, 0.2])
     expect(seen.spoken).toBe('2 accounts, pool 40%, highest 50%, 2 usable')
     expect(pill(accounts).slice(0, 2)).toMatchObject([
@@ -228,6 +227,7 @@ describe('a full limit whose reset time has passed, before the next reading, is 
             { minutes: 300, used: fiveHour, resetsAt },
             { minutes: 10080, used: week, resetsAt: AHEAD }
           ],
+          reached: fiveHour >= 1,
           at: NOW_MS
         }
       })
@@ -243,6 +243,34 @@ describe('a full limit whose reset time has passed, before the next reading, is 
       { total: false, fill: '', height: '30%' }
     ])
   })
+
+  it.each([1, 0.3])(
+    'a screen reader hears "reset due" for every Claude Code and Codex limit past its reset, last measured at %d',
+    (used) => {
+      const claude = view({
+        usage: snap({
+          ...{ u5: used, u7: used, uoi: used, r5: PASSED, r7: PASSED, roi: PASSED },
+          ...(used >= 1 && { s5: 'rejected', s7: 'rejected', soi: 'rejected' })
+        })
+      })
+      const codex = view({
+        kind: 'codex-home',
+        limits: {
+          windows: [
+            { minutes: 300, used, resetsAt: PASSED },
+            { minutes: 10080, used, resetsAt: PASSED }
+          ],
+          at: NOW_MS
+        }
+      })
+      expect(only([claude]).underSpoken).toEqual([
+        '5h reset due',
+        '7d reset due',
+        'fable reset due'
+      ])
+      expect(only([codex]).underSpoken).toEqual(['5h reset due', '7d reset due'])
+    }
+  )
 
   it('Antigravity: the bucket that reset and the pill, while the bucket still ahead keeps its number', () => {
     const accounts = [
