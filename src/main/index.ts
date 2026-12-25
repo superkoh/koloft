@@ -3378,6 +3378,7 @@ app.whenReady().then(() => {
     browserEndpoint: relayEndpoint,
     noteKoloftSent: messaging.noteKoloftSent,
     screenLines,
+    notice: (text) => sendToRenderer(CH.toast.notice, { text }),
     playwrightBin,
     fallbackBin,
     gitBin: gitFirstBin,

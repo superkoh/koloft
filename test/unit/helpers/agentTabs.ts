@@ -358,6 +358,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     isKoloftsOwnSession: c.isKoloftsOwnSession ?? (() => false),
     liveRegistryOn: c.liveRegistryOn,
     showsDialogsClosing: () => false,
+    screenLines: async () => [],
     messages: c.messages,
     keptPickOf: c.keptPickOf ?? (() => undefined)
   } as unknown as ClaudeBackendDeps)

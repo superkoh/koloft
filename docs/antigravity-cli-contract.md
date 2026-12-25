@@ -1681,6 +1681,14 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `[Rejected] implementation_plan.md\nuse pnpm instead` reached the model as
   `<USER_REQUEST>\n[Rejected] implementation_plan.md\nuse pnpm instead\n</USER_REQUEST>`
   (1 run, 1.5.24). The plan-review state itself was not reached in this run.
+- **An unsent draft does not hold a box back, and `y` answers nothing.** 2026-12-24, agy 1.5.10
+  and 1.6.4 linux-arm64 in Docker with no network, a stand-in Gemini server answering after
+  5.5 s, `altScreenMode: "always"`, a python pty with `pyte` (8 of the 1.6.4 runs in tmux).
+  `my draft` was typed 3.8 s before the box and the key sent 2 s after it, 2 to 9 runs per case
+  and version: on a command box `1` ran it, `4` declined and Esc interrupted; on a question `2`
+  answered. No key landed in the draft, which was in the input box again afterwards and was not
+  sent. A letter typed at the open box was dropped. `y` on a command box did nothing, with or
+  without a draft (14 runs), and `1` then still answered. macOS was not run.
 
 ## §15 Typing into it
 
