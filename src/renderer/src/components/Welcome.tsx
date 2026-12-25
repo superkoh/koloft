@@ -261,6 +261,7 @@ export function Welcome({
   }, [signingFor, waiting, accounts])
 
   const pickByHand = (b: BackendId): void => {
+    if (leaving) return
     setAgent(b)
     update({ sessionMethods: normalizeSessionMethods({ ...methods, defaultBackend: b }) })
   }
@@ -721,7 +722,7 @@ export function Welcome({
                 spellCheck={false}
                 autoFocus
                 onKeyDown={(e) => {
-                  if (e.key !== 'Tab' || e.nativeEvent.isComposing) return
+                  if (e.key !== 'Tab' || e.shiftKey || e.nativeEvent.isComposing) return
                   e.preventDefault()
                   pickByHand(nextAgent(pick, methods))
                 }}
