@@ -19,6 +19,7 @@ import type {
 import { CHANNELS, type ForceCloseResult, type InstructionsSaveResult } from '../shared/ipc'
 import type { InstructionAskView } from '../shared/instructionAsks'
 import type { InstructionAsks } from './instructionAsks'
+import type { ProjectSettingsAsks } from './projectSettingsAsks'
 import type { WorktreeRecordsOfEveryAgent } from '@core/agent/worktreeRecords'
 
 export interface Backends {
@@ -61,6 +62,7 @@ export interface ChannelDeps {
   writeDefaults(workspacePath: string, raw: unknown): Promise<void>
   saveEveryWorkspace(text: string, opened: string): InstructionsSaveResult
   instructionAsks(): Pick<InstructionAsks, 'views' | 'answer'>
+  projectSettings: Pick<ProjectSettingsAsks, 'ofWorkspace' | 'answerFromTheMenu'>
   worktrees(workspacePath: string): Promise<WorktreeInfo[]>
   dirExistsOrThrow(dir: string): Promise<boolean>
 }
@@ -185,9 +187,16 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
         : { ok: false, error: 'Koloft could not read the text.' }
   )
   ipc.handle(CHANNELS.instructionAsksList, () => deps.instructionAsks().views())
-  ipc.on(CHANNELS.instructionAnswer, (id: unknown, agreed: unknown) => {
+  ipc.handle(CHANNELS.instructionAnswer, (id: unknown, agreed: unknown): void => {
     if (typeof id === 'string' && typeof agreed === 'boolean')
       deps.instructionAsks().answer(id, agreed)
+  })
+  ipc.handle(CHANNELS.projectSettingsRead, (workspacePath: string) =>
+    deps.projectSettings.ofWorkspace(workspacePath)
+  )
+  ipc.handle(CHANNELS.projectSettingsAnswer, (id: unknown, agreed: unknown): void => {
+    if (typeof id === 'string' && typeof agreed === 'boolean')
+      deps.projectSettings.answerFromTheMenu(id, agreed)
   })
   ipc.handle(CHANNELS.worktrees, async (p: string) => {
     const trees = await deps.worktrees(p)

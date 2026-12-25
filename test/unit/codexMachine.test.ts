@@ -1432,6 +1432,9 @@ describe('seeing to Codex on a machine', () => {
   })
 })
 
+const asTheScreenSentIt: MachineUpstreamOptions['beforeAThreadOpens'] = async (_method, params) =>
+  params
+
 describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and its app-server on a machine', () => {
   // ADR-0039 CODEX§16
   it("signs the server in with the Mac account's token once the TUI says initialized, holds the TUI's frames until that login completes, answers a token refresh itself, and runs the TUI's command in the machine's folder", async () => {
@@ -1461,6 +1464,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         machineCwd: () => '/home/someone/proj',
         threadOnScreen: () => undefined,
         newThreadsRunWith: {},
+        beforeAThreadOpens: asTheScreenSentIt,
         rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: noServerDiesHere,
@@ -1544,6 +1548,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         machineCwd: () => '/home/someone/proj',
         threadOnScreen: () => undefined,
         newThreadsRunWith: {},
+        beforeAThreadOpens: asTheScreenSentIt,
         rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: noServerDiesHere,
@@ -1591,6 +1596,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         machineCwd: () => '/home/someone/proj',
         threadOnScreen: () => 'thread-1',
         newThreadsRunWith: {},
+        beforeAThreadOpens: asTheScreenSentIt,
         rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: noServerDiesHere,
@@ -1821,7 +1827,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     openThreadId,
     answersAResume,
     line,
-    newThreadsRunWith = {}
+    newThreadsRunWith = {},
+    beforeAThreadOpens = asTheScreenSentIt
   }: {
     startServerAgain?: (sock: string) => Promise<ServerStartedAgain>
     screenJoined?: boolean
@@ -1829,6 +1836,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     answersAResume?: AnswersAResume
     line?: (sock: string) => ChildProcessWithoutNullStreams
     newThreadsRunWith?: MachineUpstreamOptions['newThreadsRunWith']
+    beforeAThreadOpens?: MachineUpstreamOptions['beforeAThreadOpens']
   } = {}): Promise<ARelay> {
     pingsComeWithoutTheirWait()
     const sock = path.join(tempFolderGoneAfterTheTest('kcm-again-'), 's.sock')
@@ -1852,6 +1860,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         machineCwd: () => '/home/someone/proj',
         threadOnScreen: () => openThreadId,
         newThreadsRunWith,
+        beforeAThreadOpens,
         rejoined: () => {},
         stopServer: async () => {},
         startServerAgain: () => {
@@ -2095,6 +2104,42 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       /"(approvalPolicy|approvalsReviewer|sandbox|permissions)"/
     )
   }, 15_000)
+
+  // ADR-0069 CODEX§11
+  it.each([
+    { comesBackTo: 'the same server', looks: 0 },
+    { comesBackTo: 'a server started again', looks: 1 }
+  ])(
+    'when the line drops and comes back to $comesBackTo, Koloft looks at the project of the conversation on screen $looks times before it opens it there again',
+    async ({ comesBackTo, looks }) => {
+      const looked: string[] = []
+      const held = { developerInstructions: 'held back' }
+      let again: ListeningServer | undefined
+      const tab = await aRelayToAServerOnTheMachine({
+        screenJoined: true,
+        openThreadId: 'thread-1',
+        beforeAThreadOpens: async (method, params) => {
+          looked.push(method)
+          return { ...params, ...held }
+        },
+        startServerAgain: async (sock) => {
+          again = await listenAt(sock)
+          return 'started'
+        }
+      })
+      if (comesBackTo === 'the same server') tab.lines()[0].kill('SIGKILL')
+      else tab.first.gone()
+      const resumed = (): Frame | undefined =>
+        (again ?? tab.first).got.find((frame) => frame.method === 'thread/resume')
+      await vi.waitFor(() => expect(resumed()).toBeDefined(), {
+        timeout: A_RECONNECT_AND_ITS_START_MS
+      })
+      expect(looked).toEqual(Array(looks).fill('thread/resume'))
+      expect(resumed()!.params).toMatchObject({ threadId: 'thread-1', ...(looks && held) })
+      expect(tab.errors).toEqual([])
+    },
+    15_000
+  )
 
   it('fails the tab with “Codex on the machine is no longer running” when its tab script fails to start the server again', async () => {
     const tab = await aTabWhoseServerTheKeeperStopped(async () => ({ failed: '' }))
@@ -2514,6 +2559,7 @@ async function anOpenTab(
       machineCwd: () => m.cwd,
       threadOnScreen: () => threadId,
       newThreadsRunWith: {},
+      beforeAThreadOpens: asTheScreenSentIt,
       rejoined: () => void timesRejoined++,
       startServerAgain: () => startAgainThere(m),
       stopServer,

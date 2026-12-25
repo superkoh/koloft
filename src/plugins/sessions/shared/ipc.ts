@@ -34,6 +34,8 @@ export const CHANNELS = {
   instructionAsks: 'instructions:asks',
   instructionAsksList: 'instructions:list',
   instructionAnswer: 'instructions:answer',
+  projectSettingsRead: 'projectSettings:read',
+  projectSettingsAnswer: 'projectSettings:answer',
   worktrees: 'workspace:worktrees'
 } as const
 

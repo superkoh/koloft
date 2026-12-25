@@ -557,8 +557,8 @@ describe('what the first connect of a new Koloft run does with the Codex servers
     return key ? [key, ...env.sort()] : []
   }
 
-  // ADR-0039 CODEX§47 PLATFORM§100
-  it('a resume finds the server that still holds its thread, with the tab id and pass that server started with and nothing else of its environment, only while that server listens and its own keeper lives; of a process on that pid that is not that server, it reads no tab id or pass', async () => {
+  // ADR-0039 ADR-0069 CODEX§47 PLATFORM§100
+  it('a resume finds the server that still holds its thread, with the tab id and pass that server started with and nothing else of its environment, and the folders it was started without the settings of, only while that server listens and its own keeper lives; of a process on that pid that is not that server, it reads no tab id or pass', async () => {
     const lab = aLab(onTestFinished, expect)
     const { home, D } = aMachineHome(lab)
     const keeper = (key: string): number => aKeeperOf(lab, home, D, key)
@@ -592,6 +592,7 @@ describe('what the first connect of a new Koloft run does with the Codex servers
     try {
       fs.writeFileSync(`${D}/held.thread`, 'another-thread\nthe-thread\n')
       fs.writeFileSync(`${D}/held.keeper`, String(keeper('held')))
+      fs.writeFileSync(`${D}/held.held`, '/work/my app\n/work\n')
       fs.writeFileSync(`${D}/keeperGone.thread`, 'its-thread\n')
       fs.writeFileSync(`${D}/keeperGone.keeper`, String(aGonePid()))
       fs.writeFileSync(`${D}/noSocket.thread`, 'lonely-thread\n')
@@ -600,7 +601,13 @@ describe('what the first connect of a new Koloft run does with the Codex servers
       fs.writeFileSync(`${D}/strange.keeper`, String(keeper('strange')))
       await expect
         .poll(() => answerOf(home, 'the-thread'))
-        .toEqual(['held', 'KOLOFT_TAB_ID=pty-earlier', 'KOLOFT_TAB_PASS=the-servers-own-pass'])
+        .toEqual([
+          'held',
+          'KOLOFT_TAB_ID=pty-earlier',
+          'KOLOFT_TAB_PASS=the-servers-own-pass',
+          'held=/work',
+          'held=/work/my app'
+        ])
       expect(answerOf(home, 'a-thread-on-a-reused-pid')).toEqual(['strange'])
       for (const thread of ['the-', 'its-thread', 'lonely-thread', 'no-such-thread'])
         expect(answerOf(home, thread)).toEqual([])
