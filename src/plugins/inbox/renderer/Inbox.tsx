@@ -114,9 +114,13 @@ async function openSessionRef(ref: string): Promise<void> {
   if (!openRowOfSession(ref)) st.showToast('That session is not in the sidebar any more.')
 }
 
+function hasAWorkspaceOn(machine: string): boolean {
+  return useStore.getState().workspaceRows.some((r) => r.workspace.remote?.host === machine)
+}
+
 function openLink(l: InboxLink): void {
   if (l.to.type === 'browser') window.api.browser.openExternal(l.to.url)
-  else if (l.to.type === 'settings' && l.to.machine)
+  else if (l.to.type === 'settings' && l.to.machine && hasAWorkspaceOn(l.to.machine))
     useStore.getState().openGitAccounts(undefined, l.to.machine)
   else if (l.to.type === 'settings') useStore.getState().openSettingsPane(l.to.pane)
   else if (l.to.type === 'model-setting') useStore.getState().openModelSetting(l.to.setting)
