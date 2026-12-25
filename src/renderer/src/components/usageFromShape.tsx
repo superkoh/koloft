@@ -1,6 +1,13 @@
 import { Fragment, useState, type JSX } from 'react'
 import type { AccountView } from '@shared/types'
-import { ACCOUNT_KINDS_OF, CAP, STALE_MS, meterLevel, type MeterLevel } from '@shared/accountUsage'
+import {
+  ACCOUNT_KINDS_OF,
+  CAP,
+  STALE_MS,
+  emptyOncePastReset,
+  meterLevel,
+  type MeterLevel
+} from '@shared/accountUsage'
 import { agentManifest } from '@core/agent/registry'
 import type { AgentId } from '@core/agent/registry'
 import type {
@@ -37,12 +44,14 @@ function uiOf(a: AccountView): (typeof AGENT_UIS)[number] {
 }
 
 export function usageOf(a: AccountView, nowMs: number): UsageAccount {
-  return uiOf(a).usage.account(a, nowMs)
+  return uiOf(a).usage.account(emptyOncePastReset(a, nowMs), nowMs)
 }
 
 export function shownGroups(accounts: readonly AccountView[], nowMs: number): ShownGroup[] {
   return AGENT_UIS.map((ui) => {
-    const mine = accounts.filter((a) => ACCOUNT_KINDS_OF[ui.id].includes(a.kind))
+    const mine = accounts
+      .filter((a) => ACCOUNT_KINDS_OF[ui.id].includes(a.kind))
+      .map((a) => emptyOncePastReset(a, nowMs))
     const group = ui.usage.group(mine, nowMs)
     const rows = mine.filter((a) => a.enabled).map((a) => ({ a, u: ui.usage.account(a, nowMs) }))
     return {
