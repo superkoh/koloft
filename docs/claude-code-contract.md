@@ -6856,6 +6856,44 @@ below was one run.
     Ctrl+S then a key 1 s later answered, the draft out of the box (4 of 4 per build, Bash and
     question), and Ctrl+S on an empty box then a key 0.3 s later answered (4 of 4 per build).
     An answer held by a hook is not touched by the draft (next bullet).
+  - **A draft can be put aside, the dialog answered and the draft brought back, as long as
+    nothing is put aside already.** 2026-12-24, CC 2.1.293, 2.1.337, 2.1.339 and 2.1.358
+    darwin-arm64, the TUI in a python pty with `pyte`, a throwaway `HOME` and
+    `CLAUDE_CONFIG_DIR`, a made-up API key, a stand-in Messages API; 2.1.358 linux-arm64 the
+    same way in Docker with no network, tmux 3.3a and Koloft's `tmux.conf`. 2.1.339 and 2.1.358
+    behaved alike. 1 or 2 runs per case unless a count is given.
+    - The sign to read: while the dialog waits, the prompt box is drawn (a rule at column 0, a
+      row starting `❯`, or `!` in shell mode, a rule). Once the dialog takes keys no box is
+      drawn. 2.1.293 and 2.1.337 never draw a box beside an open dialog, draft or not; the
+      draft is back in the box afterwards.
+    - After Ctrl+S the box is empty at once and gone after 0.71 s (Bash, question, plan in the
+      classic view) or 1.51 s (plan in fullscreen). On Bash and question dialogs a key sent the
+      moment the box was gone answered (12 of 12). A plan dropped Esc sent 0 or 0.05 s after
+      and took it from 0.1 s on (10 of 10).
+    - There is one place to put a draft: a second Ctrl+S with other text in the box overwrites
+      the first draft, which is lost. `draft stashed` is drawn while something is there: under
+      the box in the classic view, on the row above its top rule in fullscreen. The waiting
+      line then has no `ctrl+s to stash`.
+    - Ctrl+S on an empty box brings the draft back, also while the turn goes on, and never sends
+      it. With nothing put aside, or at an open dialog that takes keys, it does nothing. When
+      the person sends other words, Claude Code brings the draft back by itself (`draft
+      restored`).
+    - Came back whole: several lines, a `[Pasted text #1 +29 lines]` paste, Chinese, shell mode,
+      a slash command with its menu open, a draft in vim mode.
+    - The waiting line wraps at 40 columns in the classic view and is cut with `…` in
+      fullscreen. A plan in fullscreen is not drawn at all; `Claude has a question for you. It
+      shows once you send or clear what you're typing.` stands in for it. With `chat:stash` on
+      another key the line names that key and Ctrl+S does nothing. An open slash menu covers the
+      line and the note in fullscreen.
+    - A draft of 60 lines in a 40-row window (2.1.358): the classic view scrolls the box's top
+      rule, its `❯` row and the waiting line off the screen, so only indented rows, the bottom
+      rule and the footer are left; fullscreen draws the top rule as `─── ↑ 46 more ───` with an
+      indented row under it. Ctrl+S put it aside and brought it back in both.
+    - With a message queued, the empty box holds the hint `Press up to edit queued messages`.
+    - Esc with a draft in the box declines the dialog and keeps the draft, but with a slash or
+      `@` menu open, or in vim's insert mode, it only closes the menu or leaves insert mode.
+    - A letter typed 0.1 or 0.5 s after Ctrl+S goes into the box and the dialog waits again; the
+      draft stays put aside.
   - Text typed at an open Bash dialog on 2.1.339 — letters, typed Chinese, a bracketed paste of
     either — goes into the prompt box and the dialog then waits as above (`1` appended, 4 of 4);
     letters then CR sent them as a queued message (`❯ use pnpm` in the conversation, no model
