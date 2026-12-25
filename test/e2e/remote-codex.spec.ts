@@ -101,7 +101,7 @@ import {
 import {
   holdTheQueueOfTurnsCutOffIn,
   messagesWaitForAnApproval,
-  messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll,
+  messagesWaitForATurnAndRunByThemselvesOnceItEndsOrIsStoppedWithEsc,
   onceOpenAgainTheyRunAndThenTheNextOne,
   promptsAnswered,
   WAYS_A_CUT_LEAVES_THE_QUEUE,
@@ -2004,14 +2004,14 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // CODEX§17
-  test('E-RC-34: a koloft session send to a remote Codex tab that waits for an approval leaves the approval open and runs once that turn is over; after the owner ends a turn with Esc the next send makes the tab take its next turns with nobody typing: first the message that waited, then the one just sent, each once', async ({
+  test('E-RC-34: a koloft session send to a remote Codex tab that waits for an approval leaves the approval open and runs once that turn is over; when the owner stops a turn with Esc, while it works or waits for an approval, the messages that waited for it run at once, each once, in order, with nobody typing or sending anything more', async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
     seedSettings(env, { hintsOff: true })
     const { app, page } = await launchWithRemote(env)
     try {
-      await messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll(
+      await messagesWaitForATurnAndRunByThemselvesOnceItEndsOrIsStoppedWithEsc(
         await aRemoteCodexTabBesideAClaudeOneHere(page, env)
       )
     } finally {

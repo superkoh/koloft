@@ -36,7 +36,12 @@ function fixture(leftRunning?: ConstructorParameters<typeof CodexObservation>[2]
     (event) => {
       events.push(event)
       if (event.type === 'bound') return runtime.forget(TAB)
-      if (event.type === 'turn-failed' || event.type === 'left-turn') return
+      if (
+        event.type === 'turn-failed' ||
+        event.type === 'left-turn' ||
+        event.type === 'interrupted'
+      )
+        return
       const turn = turnOf(event)
       if (turn) runtime.recordTurn(TAB, turn)
       else if (event.type === 'background-changed') runtime.setBackground(TAB, event.items)
