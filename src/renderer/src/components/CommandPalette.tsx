@@ -75,7 +75,11 @@ function countLine(n: number): string {
   return n === 1 ? '1 conversation' : `${n} conversations`
 }
 
-function countSoFar(n: number): string {
+type SearchLeft = 'all' | 'machines' | 'none'
+
+function searchLine(left: SearchLeft, n: number): string {
+  if (left === 'all') return 'Searching…'
+  if (left === 'none') return countLine(n)
   return `${countLine(n)} ${n ? 'so far' : 'yet'} · a machine is still answering`
 }
 
@@ -159,7 +163,7 @@ export function CommandPalette({
   const [composing, setComposing] = useState(false)
   const [mode, setMode] = useState<'ask' | 'thinking' | 'search'>('ask')
   const [hits, setHits] = useState<SessionSearchHit[]>([])
-  const [searchLeft, setSearchLeft] = useState<'all' | 'machines' | 'none'>('all')
+  const [searchLeft, setSearchLeft] = useState<SearchLeft>('all')
   const [listOpen, setListOpen] = useState(false)
   const [grown, setGrown] = useState({ typed: '', rows: SESSION_ROWS_PER_BATCH })
   const [pictures, setPictures] = useState<PastedPicture[]>([])
@@ -444,13 +448,7 @@ export function CommandPalette({
     if (mode === 'search')
       return (
         <div className="pal-results" ref={listRef}>
-          <div className="pal-count">
-            {searchLeft === 'all'
-              ? 'Searching…'
-              : searchLeft === 'machines'
-                ? countSoFar(hits.length)
-                : countLine(hits.length)}
-          </div>
+          <div className="pal-count">{searchLine(searchLeft, hits.length)}</div>
           <div className="restore-list" role="listbox" aria-label="Conversations">
             {hits.map((h, i) => (
               <button
