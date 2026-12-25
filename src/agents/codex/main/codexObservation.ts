@@ -117,6 +117,7 @@ export type CodexEvent =
   | ThreadOpened
   | { type: 'turn-failed'; message: string }
   | { type: 'left-turn'; threadId: string; news: UnseenTurnNews }
+  | { type: 'interrupted'; threadId: string }
 
 const TURN_EVENT: Record<Turn, CodexEvent> = {
   working: { type: 'prompt' },
@@ -926,6 +927,7 @@ export class CodexObservation {
             ...(turnError && { error: turnError })
           }
         })
+      if (cutShort === 'interrupted') this.emit({ type: 'interrupted', threadId: this.threadId })
     } else if (method === 'thread/name/updated' && typeof p.threadName === 'string') {
       this.emit({ type: 'title', title: p.threadName })
     } else if (method === 'thread/tokenUsage/updated') {
