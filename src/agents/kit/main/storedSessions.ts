@@ -50,12 +50,10 @@ import {
   ResumeRefused,
   THE_SESSION_FOLDER_IS_MISSING
 } from '../../../main/resumePlan'
-import type { CliRuntime } from '../../../main/cliRuntime'
-import { runtimeToStartOn, type AgentCli } from './ownCopy'
+import type { AgentCli } from './ownCopy'
+import { AgentProgram } from './agentProgram'
 import { ownerPartsOver, ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
-import { forgetAgentsInLoginShell } from '../../../main/loginShell'
 import type { LaunchedSession } from '../../../main/accountPicker'
-import { isNewer } from '../../../main/releaseNotes'
 import { pathWithDirFirst, pathWithDirLast } from '../../../main/toolInstall'
 import {
   turnOf,
@@ -67,23 +65,9 @@ import { rereadWhenRowsInMemoryChange } from './rowsInMemoryChanged'
 import { couldNotStopThere, isStandInTitle } from './stopFailedThere'
 import { LongOpenCommands } from './longOpenCommands'
 
-const AVAILABILITY_FAILURE_MS = 60_000
 export const EMIT_THROTTLE_MS = 500
 // CODEX§2 AGY§8
 const NEW_SESSION_LIST_LAG_MS = 30_000
-
-const binaryGone = (error: unknown): boolean =>
-  (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
-
-async function programFileAt(binary: string): Promise<string | undefined> {
-  try {
-    const file = await fs.promises.realpath(binary)
-    const { ino, mtimeMs } = await fs.promises.stat(file)
-    return `${file} ${ino} ${mtimeMs}`
-  } catch {
-    return undefined
-  }
-}
 
 export const hostOfKey = (key: string): string | undefined => {
   const sourceId = identityOf(key)?.sourceId
@@ -199,15 +183,6 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   protected listedAt = new Map<string | undefined, number>()
   private lastRunAt = new Map<string, number>()
   private places = new Map<string, Place>()
-  private probed?: { at: number; reply: BackendAvailability }
-  private probing?: Promise<BackendAvailability>
-  private probingForATab = false
-  private probedBefore = false
-  private programProbed?: Promise<string | undefined>
-  protected binary?: string
-  protected binaryVersion?: string
-  protected processEnv?: NodeJS.ProcessEnv
-  private lastNotice?: string
   protected refreshing?: Promise<void>
   private historyError?: Error
   private launchingKeys = new Set<string>()
@@ -257,11 +232,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     })
   }
 
-  protected abstract readonly cli: AgentCli
+  protected abstract readonly program: AgentProgram
 
   protected abstract listHistory(): Promise<HistoryListing<H>>
   protected abstract startRun(ctx: StartContext, prepared: P): Promise<R>
-  protected abstract untestedNotice(version: string): string
 
   protected prepare(_opts: CreateTabOptions): P {
     return undefined as P
@@ -296,38 +270,14 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return `This ${this.label} session is archived.`
   }
 
-  private runFromNowOn({
-    binary,
-    env,
-    version,
-    verified,
-    isKoloftsCopy
-  }: CliRuntime): BackendAvailability {
-    this.binary = binary
-    this.programProbed = programFileAt(binary)
-    this.binaryVersion = version
-    this.processEnv = this.withShippedTools(env)
-    return { id: this.id, available: true, version, verified, isKoloftsCopy }
-  }
-
-  private probe(forATab: boolean): Promise<() => BackendAvailability> {
-    const whenTooOld = forATab || !this.probedBefore
-    this.probedBefore = true
-    return runtimeToStartOn(this.cli, { whenTooOld, whenTakenBack: forATab }, this.deps.error).then(
-      (runtime) => () => this.runFromNowOn(runtime),
-      (error) => () => this.runNothingFromNowOn(error)
-    )
-  }
-
-  private runNothingFromNowOn(error: unknown): BackendAvailability {
-    this.binary = undefined
-    this.binaryVersion = undefined
-    this.processEnv = undefined
-    return {
+  protected programOf(cli: AgentCli, untestedNotice: (version: string) => string): AgentProgram {
+    return new AgentProgram({
       id: this.id,
-      available: false,
-      reason: error instanceof Error ? error.message : `${this.label} CLI is unavailable.`
-    }
+      cli,
+      untestedNotice,
+      envItRunsIn: (env) => this.withShippedTools(env),
+      say: (message) => this.deps.error(message)
+    })
   }
 
   // ADR-0033
@@ -340,7 +290,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   }
 
   get defaultEnv(): NodeJS.ProcessEnv | undefined {
-    return this.processEnv
+    return this.program.env
   }
   abstract permissionAResumeKeeps(key: string): LaunchPermission | undefined
   abstract transcriptExists(key: string): Promise<boolean>
@@ -379,102 +329,23 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.emitTimer = setTimeout(() => this.changed(), wait)
   }
 
-  // ADR-0066
-  async availabilityForATab(): Promise<BackendAvailability> {
-    const { binary, probed } = this
-    const programChanged = !!binary && (await programFileAt(binary)) !== (await this.programProbed)
-    if (programChanged) this.forgetAvailability()
-    const joinsALookThatWasNotForATab = !!this.probing && !this.probingForATab
-    const isFine = ({ available, version }: BackendAvailability): boolean =>
-      available && !(version && this.cli.takenBack(version))
-    const force = !!probed && !isFine(probed.reply)
-    const reply = await this.availability({ force, forATab: true })
-    return isFine(reply) || !joinsALookThatWasNotForATab
-      ? reply
-      : this.availability({ force: true, forATab: true })
+  availabilityForATab(): Promise<BackendAvailability> {
+    return this.program.availabilityForATab()
   }
 
-  async availability(
-    opts: { force?: boolean; forATab?: boolean } = {}
-  ): Promise<BackendAvailability> {
-    const probed = this.probed
-    if (
-      !opts.force &&
-      probed &&
-      (probed.reply.available || Date.now() - probed.at < AVAILABILITY_FAILURE_MS)
-    )
-      return probed.reply
-    if (this.probing) return this.probing
-    const look = this.probe(!!opts.forATab).then((takeUp) => {
-      const wasForgottenMeanwhile = this.probing !== look
-      if (wasForgottenMeanwhile) return this.availability(opts)
-      this.probing = undefined
-      const reply = takeUp()
-      this.probed = { at: Date.now(), reply }
-      return reply
-    })
-    this.probing = look
-    this.probingForATab = !!opts.forATab
-    return look
-  }
-
-  // ADR-0066
-  private async updateBehind(forATab: boolean): Promise<void> {
-    const due = (): boolean =>
-      this.cli.runsAnotherThanWanted(this.binaryVersion) && this.cli.updateIsDue(forATab)
-    if (!due()) return
-    const look = (): Promise<CliRuntime | undefined> => this.cli.find().catch(() => undefined)
-    let there = await look()
-    if (!there || !due()) return
-    if (this.cli.runsAnotherThanWanted(there.version)) {
-      if (!(await this.cli.update(there))) return
-      there = await look()
-    }
-    await this.probing
-    if (there && !isNewer(this.cli.minVersion, there.version))
-      this.probed = { at: Date.now(), reply: this.runFromNowOn(there) }
-  }
-
-  // ADR-0067
-  async followTheTestedVersions(listChanged: boolean, isTurnedOn: boolean): Promise<void> {
-    if (listChanged) this.forgetAvailability()
-    const { version } = await this.availability()
-    if (this.shuttingDown) return
-    if (version) await this.cli.noteUsed(version)
-    const isUsedInKoloft = this.runs.size > 0 || this.store.listMembers().length > 0
-    if (isTurnedOn && isUsedInKoloft) await this.updateBehind(false)
-    if (version) await this.cli.removeCopiesNobodyUses()
+  availability(opts?: { force?: boolean }): Promise<BackendAvailability> {
+    return this.program.availability(opts)
   }
 
   forgetAvailability(): void {
-    if (this.probing) this.probedBefore = false
-    this.probed = undefined
-    this.probing = undefined
-    forgetAgentsInLoginShell()
+    this.program.forgetAvailability()
   }
 
-  protected forgetProbe(): void {
-    this.forgetAvailability()
-    this.binary = undefined
-    this.binaryVersion = undefined
-    this.processEnv = undefined
-  }
-
-  protected noteBinaryGone(error: unknown): void {
-    if (binaryGone(error)) this.forgetProbe()
-  }
-
-  private noticeAbout(version: string | undefined): string | undefined {
-    if (!version) return undefined
-    if (this.cli.takenBack(version))
-      return `${this.cli.product} ${version} has a known problem with Koloft, and a good version could not be downloaded yet. It may misbehave.`
-    return this.cli.isNewerThanTested(version) ? this.untestedNotice(version) : undefined
-  }
-
-  private warnOnce(notice: string | undefined): void {
-    if (!notice || this.lastNotice === notice) return
-    this.lastNotice = notice
-    this.deps.error(notice)
+  followTheTestedVersions(listChanged: boolean, isTurnedOn: boolean): Promise<void> {
+    return this.program.followTheTestedVersions(listChanged, {
+      isUsed: () => isTurnedOn && (this.runs.size > 0 || this.store.listMembers().length > 0),
+      isEnding: () => this.shuttingDown
+    })
   }
 
   leftSomeRunningWithNoTab(): boolean {
@@ -798,7 +669,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
 
   private async readHistory(): Promise<void> {
     if (this.shuttingDown) return
-    let onThisMac = !!this.binary
+    let onThisMac = !!this.program.binary
     if (!onThisMac) {
       const available = await this.availability()
       onThisMac = available.available
@@ -813,7 +684,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     try {
       listing = await this.listHistory()
     } catch (error) {
-      this.noteBinaryGone(error)
+      this.program.noteGone(error)
       this.historyError = error instanceof Error ? error : new Error(String(error))
       return
     }
@@ -1004,10 +875,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     if (opts.resumeSessionId && this.aliveTabFor(opts.resumeSessionId))
       throw new Error(`This ${this.label} session is already open.`)
     const prepared = this.prepare(opts)
-    const version = this.binaryVersion
-    const notice = this.noticeAbout(version)
-    if (version) void this.cli.noteUsed(version)
-    void this.updateBehind(true)
+    const warnAboutTheProgram = this.program.startsATab()
     const starting = { tabId: '', account: this.launchAccount(prepared) }
     if (starting.account && opts.modelOnAccounts)
       opts = {
@@ -1051,7 +919,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       this.starting.delete(starting)
     }
     this.changed()
-    this.warnOnce(notice)
+    warnAboutTheProgram()
     return { id: run.tabId, cwd }
   }
 
