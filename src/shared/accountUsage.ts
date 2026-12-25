@@ -197,6 +197,7 @@ function blockedUntil(a: HomeUsage, windows: UsedWindow[]): number {
 export interface HomeRoom {
   keepsResumedSession: boolean
   walled: boolean
+  mayStillBeRefused: boolean
   backAt: number
   longWindows: UsedWindow[]
   fiveHourStoppedUntil?: number
@@ -208,13 +209,17 @@ export function homeRoom(a: HomeUsage, nowSec: number): HomeRoom | undefined {
   const windows: UsedWindow[] = a.limits?.windows ?? a.quota ?? []
   const full = a.limits ? limitsFull(a.limits) : heaviestOf(windows) >= 1
   const walled = full && nowSec < blockedUntil(a, windows)
+  const mayStillBeRefused = full && !walled && limitEndsAt(windows) === UNKNOWN_END
   const stopped = windows.filter(
     (w) => w.minutes === FIVE_HOUR_MINUTES && windowStopped(w.used, w.resetsAt ?? 0, nowSec)
   )
   return {
     keepsResumedSession:
-      !walled && windows.every((w) => windowKeepsResumedSession(w.used, w.resetsAt ?? 0, nowSec)),
+      !walled &&
+      !mayStillBeRefused &&
+      windows.every((w) => windowKeepsResumedSession(w.used, w.resetsAt ?? 0, nowSec)),
     walled,
+    mayStillBeRefused,
     backAt: limitEndsAt(windows),
     longWindows: windows.filter((w) => w.minutes !== FIVE_HOUR_MINUTES),
     ...(stopped.length > 0 && {

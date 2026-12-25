@@ -421,6 +421,64 @@ describe('picking a Codex account', () => {
     ])('%s: it stays out for that hour even while reads fail', (_limit, reading) => {
       expect(runsOn(reading, 16, 'reads failed since')).toBe('key')
     })
+
+    describe('back only because reads fail, so it may still be refused', () => {
+      const nowMs = Date.now()
+      const back = (name: string, reading: Reading): AccountView =>
+        account(name, { ...reading(nowMs - 16 * 60_000), probeError: 'network' })
+      const measured = (name: string, reading: Reading): AccountView =>
+        account(name, reading(nowMs))
+      const pick = (pool: AccountView[], resumedOn?: string): string | undefined =>
+        new HomeAccountPicker(pool[0].kind as SignInFolderKind).pick(pool, resumedOn)?.name
+      const outOfCredits = codex([fiveHours(0.1, inSec(HOUR)), week(0.1, inSec(HOUR))], true)
+      const fullWeek = agy({ minutes: 10080, used: 1 }, fiveHours(0.1, inSec(HOUR)))
+      type WindowsOf = (windows: WindowLimits['windows']) => Reading
+      const agyOf: WindowsOf = (windows) => agy(...windows)
+      const ofEachAgent: [string, Reading, WindowsOf][] = [
+        ['Codex', outOfCredits, codex],
+        [
+          'Codex, its own 5 hours nearly used and back first',
+          codex([fiveHours(0.95, inSec(60)), week(0.1, inSec(HOUR))], true),
+          codex
+        ],
+        ['Antigravity', fullWeek, agyOf],
+        [
+          'Antigravity, its own 5 hours nearly used and back first',
+          agy({ minutes: 10080, used: 1 }, fiveHours(0.95, inSec(60))),
+          agyOf
+        ]
+      ]
+
+      it.each(ofEachAgent)(
+        '%s: a new session goes to it only after an account with room, one never measured and one whose 5 hours are nearly used',
+        (_agent, reading, windowsOf) => {
+          const refused = back('refused', reading)
+          const others = {
+            room: measured('other', windowsOf([week(0.8, inSec(HOUR))])),
+            'never measured': account('other', { kind: refused.kind }),
+            '5 hours nearly used': measured('other', windowsOf([fiveHours(0.95, inSec(HOUR))])),
+            '5 hours nearly used, back at an unknown time': measured(
+              'other',
+              windowsOf([fiveHours(0.95)])
+            )
+          }
+          const picked = Object.entries(others).map(([is, other]) => [is, pick([refused, other])])
+          expect(picked).toEqual(Object.keys(others).map((is) => [is, 'other']))
+        }
+      )
+
+      it.each([ofEachAgent[0], ofEachAgent[2]])(
+        '%s: a session resumed on it moves to an account with room, and stays when there is none',
+        (_agent, reading, windowsOf) => {
+          const refused = back('refused', reading)
+          const roomy = measured('other', windowsOf([week(0.8, inSec(HOUR))]))
+          const walled = measured('other', windowsOf([week(1, inSec(HOUR))]))
+          expect(pick([refused, roomy], 'refused')).toBe('other')
+          expect(pick([walled, refused], 'refused')).toBe('refused')
+          expect(pick([back('other', reading), refused], 'refused')).toBe('refused')
+        }
+      )
+    })
   })
 })
 
