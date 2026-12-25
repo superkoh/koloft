@@ -24,6 +24,7 @@ import {
   wheelWouldTypeArrowKeysForAnEndedProgram
 } from '../terminalScreens'
 import { loadMonoFonts, monoFontsLoaded } from '../monoFonts'
+import { aDialogIsOpen, focusOnceNoDialogIsOpen } from '../dialogOpen'
 import { CLEAR_TO_LINE_START, TO_LINE_END, TO_LINE_START } from '@shared/lineEditKeys'
 
 let sessionScreen = window.api.sessionScreenAtLoad
@@ -545,6 +546,7 @@ function LiveTerminal({
     if (active) {
       showWebgl(id)
       let inner = 0
+      let stopWaitingOnTheDialog = (): void => {}
       const raf = requestAnimationFrame(() => {
         const term = termRef.current
         if (!term) return
@@ -552,7 +554,9 @@ function LiveTerminal({
         const leaveTheOwnerTyping = firstShow.current && ownerTypesInAnotherField()
         firstShow.current = false
         try {
-          if (autoFocus && !leaveTheOwnerTyping) term.focus()
+          if (autoFocus && term.textarea && aDialogIsOpen())
+            stopWaitingOnTheDialog = focusOnceNoDialogIsOpen(term.textarea)
+          else if (autoFocus && !leaveTheOwnerTyping) term.focus()
         } catch {}
         inner = requestAnimationFrame(() => {
           forceRepaint()
@@ -562,6 +566,7 @@ function LiveTerminal({
         hideWebgl(id)
         cancelAnimationFrame(raf)
         cancelAnimationFrame(inner)
+        stopWaitingOnTheDialog()
       }
     }
     return undefined
