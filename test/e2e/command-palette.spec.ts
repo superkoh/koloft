@@ -13,8 +13,11 @@ import {
   sshCommands
 } from './helpers/remote'
 import {
+  clickAppMenuItem,
   focusOwner,
+  holdAnimationFramesLikeABusyMachine,
   newSessionInWith,
+  releaseHeldFrames,
   resumedId,
   seedJsonl,
   sendShortcut,
@@ -24,6 +27,7 @@ import {
   waitForAllCalls,
   wsRows
 } from './helpers/p1'
+import { workbenchPanel } from './helpers/workbench'
 
 test.afterEach(({ env }) => killFakeRemote(env))
 
@@ -36,35 +40,6 @@ async function openPalette(app: ElectronApplication, page: Page): Promise<void> 
   await sendShortcut(app, 'shortcut:command-palette')
   await expect(palette(page)).toBeVisible()
   await expect(palette(page).getByRole('textbox', { name: 'Ask or jump' })).toBeFocused()
-}
-
-async function holdFrames(page: Page): Promise<() => Promise<void>> {
-  await page.evaluate(() => {
-    const request = window.requestAnimationFrame.bind(window)
-    const cancel = window.cancelAnimationFrame.bind(window)
-    const held = new Map<number, FrameRequestCallback>()
-    let lastHeldId = 0
-    window.requestAnimationFrame = (callback) => {
-      held.set(--lastHeldId, callback)
-      return lastHeldId
-    }
-    window.cancelAnimationFrame = (id) => {
-      if (!held.delete(id)) cancel(id)
-    }
-    Object.assign(window, {
-      __letFramesRun: () => {
-        window.requestAnimationFrame = request
-        request((now) => {
-          for (const [id, callback] of held) {
-            held.delete(id)
-            callback(now)
-          }
-        })
-      }
-    })
-  })
-  return () =>
-    page.evaluate(() => (window as unknown as { __letFramesRun: () => void }).__letFramesRun())
 }
 
 function codexCalls(env: E2EEnv): { argv: string[]; sessionId: string }[] {
@@ -155,7 +130,7 @@ test.describe('the command palette (⌘P) jumps to any session, workspace or act
     }
   })
 
-  test('⌘P opened before the session just clicked is on screen keeps every letter typed in it, and Esc hands the keyboard to that session', async ({
+  test('⌘P opened before the session just clicked is on screen keeps every letter typed in it, also once the keyboard was handed back to a terminal earlier', async ({
     app,
     page
   }) => {
@@ -163,24 +138,24 @@ test.describe('the command palette (⌘P) jumps to any session, workspace or act
     await waitBooted(page)
     await startSessionIn(page, 'ws-a')
     await startSessionIn(page, 'ws-b')
+    await expect(workbenchPanel(page)).toBeVisible()
+    await clickAppMenuItem(app, page, 'toggle-browser')
+    await expect(workbenchPanel(page)).toBeHidden()
+    await expect.poll(() => focusOwner(page)).toBe('tui')
     const switchingMask = page.locator('.terminals > .empty')
     await expect(switchingMask).toHaveCount(0)
 
-    const letFramesRun = await holdFrames(page)
+    await holdAnimationFramesLikeABusyMachine(page)
     await wsRows(page, 'ws-a').click()
     await expect(switchingMask).toBeVisible()
     await openPalette(app, page)
     await page.keyboard.type('sett')
-    await letFramesRun()
+    await releaseHeldFrames(page)
     await expect(switchingMask).toHaveCount(0)
     await page.keyboard.type('ings')
     await expect(palette(page).getByRole('textbox', { name: 'Ask or jump' })).toHaveValue(
       'settings'
     )
-
-    await page.keyboard.press('Escape')
-    await expect(palette(page)).toHaveCount(0)
-    await expect.poll(() => focusOwner(page)).toBe('tui')
   })
 
   test('a word that matches a long history lists the first batch of sessions, and ↓ past the last one or scrolling to the end brings in the rest', async ({

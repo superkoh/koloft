@@ -1,9 +1,14 @@
 import { A_WEB_PAGE } from './popupPage'
 
+const A_DIALOG =
+  '.modal-backdrop:not(.in-session), .bmodal-backdrop:not(.on-page), .bmodal-backdrop.on-page:focus-within'
+
 export function aDialogIsOpen(): boolean {
-  return !!document.querySelector(
-    '.modal-backdrop:not(.in-session), .bmodal-backdrop:not(.on-page), .bmodal-backdrop.on-page:focus-within'
-  )
+  return !!document.querySelector(A_DIALOG)
+}
+
+export function theKeysAreInADialog(): boolean {
+  return !!document.activeElement?.closest(A_DIALOG)
 }
 
 const underAnAskBox = (at: Element): boolean =>

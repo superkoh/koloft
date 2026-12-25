@@ -24,7 +24,7 @@ import {
   wheelWouldTypeArrowKeysForAnEndedProgram
 } from '../terminalScreens'
 import { loadMonoFonts, monoFontsLoaded } from '../monoFonts'
-import { aDialogIsOpen, focusOnceNoDialogIsOpen } from '../dialogOpen'
+import { theKeysAreInADialog } from '../dialogOpen'
 import { CLEAR_TO_LINE_START, TO_LINE_END, TO_LINE_START } from '@shared/lineEditKeys'
 
 let sessionScreen = window.api.sessionScreenAtLoad
@@ -90,6 +90,8 @@ function ownerTypesInAnotherField(): boolean {
   if (!(at instanceof HTMLElement) || at.closest('.xterm')) return false
   return at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || at.isContentEditable
 }
+
+const ownerTypesInADialog = (): boolean => theKeysAreInADialog() && ownerTypesInAnotherField()
 
 function isInsideSomethingOfNoWidth(el: Element | null): boolean {
   for (let at = el; at; at = at.parentElement) if (at.clientWidth === 0) return true
@@ -546,17 +548,15 @@ function LiveTerminal({
     if (active) {
       showWebgl(id)
       let inner = 0
-      let stopWaitingOnTheDialog = (): void => {}
       const raf = requestAnimationFrame(() => {
         const term = termRef.current
         if (!term) return
         safeFit()
-        const leaveTheOwnerTyping = firstShow.current && ownerTypesInAnotherField()
+        const leaveTheOwnerTyping =
+          ownerTypesInADialog() || (firstShow.current && ownerTypesInAnotherField())
         firstShow.current = false
         try {
-          if (autoFocus && term.textarea && aDialogIsOpen())
-            stopWaitingOnTheDialog = focusOnceNoDialogIsOpen(term.textarea)
-          else if (autoFocus && !leaveTheOwnerTyping) term.focus()
+          if (autoFocus && !leaveTheOwnerTyping) term.focus()
         } catch {}
         inner = requestAnimationFrame(() => {
           forceRepaint()
@@ -566,7 +566,6 @@ function LiveTerminal({
         hideWebgl(id)
         cancelAnimationFrame(raf)
         cancelAnimationFrame(inner)
-        stopWaitingOnTheDialog()
       }
     }
     return undefined
@@ -579,7 +578,7 @@ function LiveTerminal({
     answeredFocusSignal.current = focusSignal
     const raf = requestAnimationFrame(() => {
       try {
-        termRef.current?.focus()
+        if (!ownerTypesInADialog()) termRef.current?.focus()
       } catch {}
     })
     return () => cancelAnimationFrame(raf)
