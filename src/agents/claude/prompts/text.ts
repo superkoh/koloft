@@ -11,12 +11,13 @@ export const SLOT_FILLS = {
   // CC§13
   'session-started-reached-by-its-own-tool':
     'Started session "{{session-name}}" in a new tab. Talk to it with SendMessage to "{{session-name}}".',
+  'butler-questions': '',
   'discord-setup-question-tool-note': ''
 }
 
 export const SLOT_ADDITIONS = {
   'koloft-help-session-new-examples': `
-    Example: koloft session new --name "Fix docs links" --backend claude --model sonnet --effort low -- "Fix the broken links in docs/."`,
+    Example: koloft session new --name "Fix docs links" --backend claude -- "Fix the broken link in docs/setup.md."`,
   'koloft-help-own-message-tool': `
     Claude to Claude on the same machine: use your SendMessage tool with its name. ListAgents shows the sessions on this machine; SendMessage cannot reach one on another machine, so use "koloft session send" for that.`,
   'koloft-help-send-but-own-message-tool':

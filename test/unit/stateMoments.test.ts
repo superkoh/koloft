@@ -11,9 +11,11 @@ import {
 import { PLUGINS } from '../../src/plugins/list'
 import { followEachState } from '../../src/plugins/sessions/main/sessionHooks'
 import { butlerFollowsEachTurn } from '../../src/plugins/butler/main/sessionHooks'
-import { cardEachTurnAndQuestion } from '../../src/plugins/inbox/main/sessionHooks'
 import { followEachRun } from '../../src/plugins/scheduled-tasks/main/sessionHooks'
-import { discordFollowsEachTurn } from '../../src/plugins/discord/main/sessionHooks'
+import {
+  discordFollowsEachTurn,
+  whoNeedsTheAwayOwnerGetsARoom
+} from '../../src/plugins/discord/main/sessionHooks'
 
 function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
   moments: Moments
@@ -31,22 +33,20 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
       dialogGone: say('asks.dialogGone')
     }),
     slash: { turnOver: say('slash.turnOver') },
+    nudge: { dialogOpened: say('nudge.dialogOpened'), dialogClosed: say('nudge.dialogClosed') },
+    replies: {
+      turnStopped: say('replies.turnStopped')
+    },
     attention: {
       stateChanged: ({ tabId, prev, next }: StateChanged) =>
         say('attention.stateChanged')(tabId, prev, next)
     }
   })
-  butlerFollowsEachTurn(moments, {
-    butler: () => null,
-    digest: () => ({ turnEnded: () => {}, prompted: () => {}, marked: say('digest.marked') }),
-    tookTheTurn: () => false,
-    asleep: { awakeTabsChanged: () => {}, asks: async (tabId) => say('asleep.asks')(tabId) },
-    butlerTabChanged: () => {}
-  })
-  cardEachTurnAndQuestion(moments, {
-    inbox: { turnEnded: () => {}, asked: () => {}, rebound: () => {}, sync: say('inbox.sync') },
-    tookTheTurn: () => false
-  })
+  butlerFollowsEachTurn(moments, { butler: () => null, butlerTabChanged: () => {} })
+  whoNeedsTheAwayOwnerGetsARoom(moments, () => ({
+    marked: say('awayRooms.marked'),
+    tabExited: () => {}
+  }))
   followEachRun(
     moments,
     () => ({
@@ -59,9 +59,12 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
   )
   discordFollowsEachTurn<string>(moments, {
     relay: () => ({
+      turnStarted: () => {},
+      startedOver: () => {},
       turnEnded: () => {},
       stoppedAsking: say('relay.stoppedAsking'),
-      askedAtItsState: say('relay.askedAtItsState')
+      askedAtItsState: say('relay.askedAtItsState'),
+      modelBusy: () => {}
     }),
     typing: () => ({ refresh: say('typing.refresh') }),
     rooms: () => null,
@@ -79,7 +82,9 @@ describe('what each plugin does when a session changes state, finishes a tool, e
     const { moments, calls } = wired()
     void moments.announce(STATE_CHANGED, { tabId: 't1', prev: 'approval', next: 'waiting' })
     expect(calls).toEqual([
+      'nudge.dialogClosed t1',
       'asks.dialogGone t1 false',
+      'replies.turnStopped t1',
       'attention.stateChanged t1 approval waiting',
       'cron.onStatus t1 approval waiting',
       'relay.stoppedAsking t1',
@@ -87,7 +92,26 @@ describe('what each plugin does when a session changes state, finishes a tool, e
     ])
   })
 
-  it('a question on a tab the owner answers on Discord wakes the asleep watch and sends the agent’s question as a card, or a note when it cannot be read', async () => {
+  it('a session stopping from working or approval clears who is waiting on it, while other state edges do not', () => {
+    for (const [edge, expected] of [
+      [{ tabId: 't1', prev: 'working', next: 'waiting' }, ['replies.turnStopped t1']],
+      [{ tabId: 't1', prev: 'working', next: 'idle' }, ['replies.turnStopped t1']],
+      [{ tabId: 't1', prev: 'approval', next: 'idle' }, ['replies.turnStopped t1']],
+      [{ tabId: 't1', prev: undefined, next: 'working' }, []],
+      [{ tabId: 't1', prev: 'waiting', next: 'working' }, []],
+      [{ tabId: 't1', prev: 'idle', next: 'working' }, []],
+      [{ tabId: 't1', prev: 'waiting', next: 'idle' }, []],
+      [{ tabId: 't1', prev: 'working', next: 'approval' }, []],
+      [{ tabId: 't1', prev: 'approval', next: 'working' }, []],
+      [{ tabId: 't1', prev: undefined, next: 'waiting' }, []]
+    ] as const) {
+      const { moments, calls } = wired()
+      void moments.announce(STATE_CHANGED, edge)
+      expect(calls.filter((c) => c.startsWith('replies.'))).toEqual(expected)
+    }
+  })
+
+  it('a question tells the nudger a dialog opened before attention marks it, so attention reads whether it is the nudge’s from the new dialog; on a tab the owner answers on Discord it sends the agent’s question as a card, or a note when it cannot be read', async () => {
     for (const [pendingAsk, sent] of [
       ['allow rm?', 'relay.askedAtItsState t1 allow rm?'],
       [undefined, 'askUnreadablySoon t1']
@@ -96,8 +120,8 @@ describe('what each plugin does when a session changes state, finishes a tool, e
       void moments.announce(STATE_CHANGED, { tabId: 't1', prev: 'working', next: 'approval' })
       await settle()
       expect(calls).toEqual([
+        'nudge.dialogOpened t1',
         'attention.stateChanged t1 working approval',
-        'asleep.asks t1',
         'cron.onStatus t1 working approval',
         'buttons.check t1',
         'typing.refresh t1',
@@ -127,10 +151,10 @@ describe('what each plugin does when a session changes state, finishes a tool, e
     expect(calls).toEqual(['asks.dialogGone t1 true', 'buttons.check t1'])
   })
 
-  it('a turn over for good reaches slash commands; changed marks reach the away digest before the Inbox', () => {
+  it('a turn over for good reaches slash commands; changed marks reach the rooms opened for an away owner', () => {
     const { moments, calls } = wired()
     void moments.announce(TURN_OVER, { tabId: 't1', over: true })
     void moments.announce(ATTENTION_CHANGED, [])
-    expect(calls).toEqual(['slash.turnOver t1 true', 'digest.marked', 'inbox.sync'])
+    expect(calls).toEqual(['slash.turnOver t1 true', 'awayRooms.marked'])
   })
 })

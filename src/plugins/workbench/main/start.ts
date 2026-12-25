@@ -3,14 +3,20 @@ import type { BuildLater, PluginStart } from '@core/pluginStart'
 import { HTML_HEADERS, setupBrowserPartition, type BrowserPartitionDeps } from './browserPartition'
 import { pushOpenFile, registerChannels } from './channels'
 import { fileNotFoundHtml } from './dirListing'
-import { onExtensionsChanged, setupExtensions, type ExtensionHost } from './extensionManager'
-import { compositionDone } from './userComposition'
+import {
+  adoptGuest,
+  onExtensionsChanged,
+  setupExtensions,
+  type ExtensionHost
+} from './extensionManager'
+import { compositionDone, userIsComposing } from './userComposition'
 import { PageDialogs } from './pageDialogs'
 import { PageDownloads } from './pageDownloads'
 import { PageRouting, type PageRoutingDeps } from './pageRouting'
 import { pagePushes, registerPageChannels } from './pageChannels'
 import { pagesInUse, type PagesInUseDeps } from './pagesInUse'
 import { PageTools, type PageToolsDeps } from './pageTools'
+import { PopupTabs } from './popupTabs'
 import { ReaderDocs, type ReaderDocsDeps } from './readerDocs'
 import { pickDocsOfEachTurn } from './sessionHooks'
 import { SitePermissions, type SitePermissionsDeps } from './sitePermissions'
@@ -20,6 +26,7 @@ import { registerWorkbenchCommands } from './workbenchVerbs'
 type BuiltHere =
   | 'push'
   | 'pages'
+  | 'popupTabs'
   | 'openFile'
   | 'isOverlay'
   | 'takeGesture'
@@ -52,10 +59,18 @@ function buildPages(ipc: MainIpc, d: WorkbenchPagesDeps) {
   const pageDialogs = new PageDialogs({
     push,
     isOverlay: (page) => webPages.isOverlay(page),
-    ownerOf: (page) => webPages.ownerOf(page)
+    ownerOf: (page) => webPages.ownerOf(page),
+    tabPageBehind: (page) => webPages.tabPageBehind(page)
   })
   const pushOpenRequest = pushOpenFile(ipc)
-  const pageRouting = new PageRouting({ ...d, push, pages: webPages, openFile: pushOpenRequest })
+  const popupTabs = new PopupTabs({ push, mainWindow: d.mainWindow })
+  const pageRouting = new PageRouting({
+    ...d,
+    push,
+    pages: webPages,
+    popupTabs,
+    openFile: pushOpenRequest
+  })
   const pageTools = new PageTools({ ...d, push, pages: webPages })
   const pageDownloads = new PageDownloads({ push })
   const inUse: PagesInUseDeps = {
@@ -72,6 +87,7 @@ function buildPages(ipc: MainIpc, d: WorkbenchPagesDeps) {
     pageDownloads,
     pageRouting,
     pageTools,
+    popupTabs,
     pagesInUse: () => pagesInUse(inUse),
     pushOpenRequest,
     pushToPages: pagePushes(ipc)
@@ -82,9 +98,12 @@ export const start: PluginStart<
   WorkbenchStartDeps,
   ReturnType<typeof buildPages> & {
     readerDocs: ReaderDocs
-    setUpBrowserPartition: BuildLater<Omit<BrowserPartitionDeps, 'permissions' | 'downloads'>>
+    setUpBrowserPartition: BuildLater<
+      Omit<BrowserPartitionDeps, 'permissions' | 'downloads' | 'mayNotLoad'>
+    >
     setUpExtensions: BuildLater<Pick<ExtensionHost, 'window'>>
     compositionDone: typeof compositionDone
+    userIsComposing: typeof userIsComposing
     fileNotFoundHtml: typeof fileNotFoundHtml
     HTML_HEADERS: typeof HTML_HEADERS
   }
@@ -102,18 +121,22 @@ export const start: PluginStart<
       setupBrowserPartition({
         ...later,
         permissions: pages.sitePermissions,
-        downloads: pages.pageDownloads
+        downloads: pages.pageDownloads,
+        mayNotLoad: (guestId) => pages.pageRouting.mayNotLoad(guestId)
       }),
     setUpExtensions: ({ window }) => {
       // PLATFORM§15
       setupExtensions({
         window,
+        isTabPage: (page) => pages.webPages.isTabPage(page),
         openTab: (url) => pages.pageRouting.openExtensionTab(url),
         ask: (request) => pages.pushToPages.extensionAsks(request)
       })
+      pages.webPages.onEveryTabPage(adoptGuest)
       onExtensionsChanged(() => pages.pushToPages.extensionsChanged())
     },
     compositionDone,
+    userIsComposing,
     fileNotFoundHtml,
     HTML_HEADERS
   }

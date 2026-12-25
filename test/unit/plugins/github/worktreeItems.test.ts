@@ -127,7 +127,7 @@ describe('itemAim (#218 — where an issue or pull request session starts)', () 
     expect(seededItemExtras(issue.launch, ' ', '')).toEqual(itemLaunchExtras(issueOnGithub))
   })
 
-  it('⌘P starts where Assist pointed: the main checkout of a folder that is not git, a new worktree, or a new worktree for the issue with its lines first; a worktree that already exists is never reused, its name gets the next free -N', () => {
+  it('⌘P starts where Assist pointed: the main checkout of a folder that is not git, a new worktree, or a new worktree for the issue with its lines first; a worktree that already exists is never reused, its name gets the next free -N, and main may move it further when the machine has it taken', () => {
     const said = { prompt: ' fix login ', title: 'Login fix' }
     const typed = { firstPrompt: 'fix login', name: 'Login fix' }
     const listed = [wt('auth'), wt('issue-218')]
@@ -138,16 +138,19 @@ describe('itemAim (#218 — where an issue or pull request session starts)', () 
     expect(pendingLaunch('/repo', { kind: 'new', name: 'login' }, said, listed, null)).toEqual({
       cwd: '/repo',
       worktree: 'login',
+      anyFreeWorktreeName: true,
       ...typed
     })
     expect(pendingLaunch('/repo', { kind: 'new', name: 'auth' }, said, listed, null)).toEqual({
       cwd: '/repo',
       worktree: 'auth-2',
+      anyFreeWorktreeName: true,
       ...typed
     })
     expect(pendingLaunch('/repo', { kind: 'issue', number: 218 }, said, [], issue.launch)).toEqual({
       cwd: '/repo',
       worktree: 'issue-218',
+      anyFreeWorktreeName: true,
       ...seededItemExtras(issue.launch, ' fix login ', 'Login fix')
     })
     expect(
@@ -155,11 +158,13 @@ describe('itemAim (#218 — where an issue or pull request session starts)', () 
     ).toEqual({
       cwd: '/repo',
       worktree: 'issue-218-2',
+      anyFreeWorktreeName: true,
       ...seededItemExtras(issue.launch, ' fix login ', 'Login fix')
     })
     expect(pendingLaunch('/repo', { kind: 'issue', number: 9 }, said, [], null)).toEqual({
       cwd: '/repo',
       worktree: 'issue-9',
+      anyFreeWorktreeName: true,
       ...typed
     })
   })

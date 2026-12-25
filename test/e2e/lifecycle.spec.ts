@@ -1,21 +1,32 @@
 import fs from 'fs'
 import path from 'path'
 import { execFileSync } from 'child_process'
-import type { Page } from '@playwright/test'
-import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import {
+  test,
+  expect,
+  everyDialogAndToastFromNowOn,
+  launchApp,
+  pendingAttention,
+  quitAndClose
+} from './helpers/app'
 import { seedSettings, type E2EEnv } from './helpers/env'
 import {
+  type AgentName,
   centerTerm,
+  chooseBackend,
   closeKeptTab,
   closeMenu,
   FAKE_SESSION_TITLE,
   type ClaudeCall,
   gitInit,
+  gitRepoWithAnIncludedEnv,
   gitWorktreeAdd,
   killSession,
-  landsOnTheButler,
+  landsOnTheWorkspaceRow,
   layoutOnDisk,
   menuItemTexts,
+  newSessionInWith,
   openMenu,
   openSessionTerminal,
   openWorktreeSession,
@@ -36,6 +47,7 @@ import {
   termIds,
   waitBooted,
   waitForCalls,
+  waitStartupTurnOver,
   wsRows
 } from './helpers/p1'
 import {
@@ -44,6 +56,23 @@ import {
   sessionWorkbenchOnDisk,
   wbTabs
 } from './helpers/workbench'
+import {
+  addRemoteWorkspace,
+  agyReady,
+  killFakeRemote,
+  launchWithRemote,
+  REMOTE_WS_NAME
+} from './helpers/remote'
+import {
+  EVERY_TAB_KIND_BUT_LOCAL_CLAUDE,
+  kindName,
+  koloftInSession,
+  startRemoteTab,
+  type TabKind
+} from './helpers/remoteTab'
+import { EVERY_KIND_OF_TAB, aliveSessions, type SessionKind } from './helpers/sessionKinds'
+import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
+import type { BackendId } from '../../src/shared/types'
 
 const SILENCE_LONGER_THAN_TWO_LIVENESS_SWEEPS_OF_2500_MS = 8000
 const ROOM_FOR_A_WRONG_REMOVAL_OR_REBIND_MS = 5000
@@ -52,9 +81,13 @@ const ROOM_FOR_A_LATER_TRANSITION_MS = 3000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const NO_SLEEP_DURING_THE_CHECKS_MS = 600_000
+const ROOM_FOR_AN_AGENT_STARTED_HERE_OR_OVER_SSH_TO_SHOW_MS = 10_000
 const BIND_LATER_THAN_THE_QUIT_MS = 15_000
 const QUITS_WITHIN_MS = 30_000
 const CLOSED_PROGRAM_ENDS_WITHIN_MS = 20_000
+const STOPS_SLOWLY_S = 3
+const SEEN_WELL_BEFORE_A_SLOW_STOP_ENDS_MS = 1500
+const A_CLOSED_TAB_GOES_WITHIN_MS = 30_000
 
 function openTabsOnDisk(env: E2EEnv): unknown {
   try {
@@ -62,6 +95,39 @@ function openTabsOnDisk(env: E2EEnv): unknown {
   } catch {
     return null
   }
+}
+
+async function launchBooted(env: E2EEnv): Promise<{ app: ElectronApplication; page: Page }> {
+  const app = await launchApp(env)
+  const page = await app.firstWindow()
+  await waitBooted(page)
+  return { app, page }
+}
+
+async function startLocalTab(page: Page, backend: BackendId): Promise<void> {
+  await newSessionInWith(page, 'ws-a', BACKEND_LABEL[backend] as AgentName)
+  await untilItsFirstTurnIsOver(page, backend)
+}
+
+async function untilItsFirstTurnIsOver(page: Page, backend: BackendId): Promise<void> {
+  const row = wsRows(page, 'ws-a').first()
+  if (backend === 'agy') {
+    await agyReady(page)
+    await runIn(page, centerTerm(page), 'first words')
+    await expect(row.locator('.ws-tab-unread')).toHaveCount(1, { timeout: 60_000 })
+    await expect(row).toHaveClass(/\bst-(waiting|idle)\b/)
+  } else await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+}
+
+async function liveSessionIn(page: Page, row: Locator): Promise<string | undefined> {
+  const tabId = await row.getAttribute('data-tab-id')
+  const all = await page.evaluate(() => window.api.sessions.list())
+  return all.find((s) => s.tabId === tabId && s.alive && s.sessionId)?.sessionId
+}
+
+async function aliveTabs(page: Page): Promise<string[]> {
+  const all = await page.evaluate(() => window.api.sessions.list())
+  return all.filter((s) => s.alive).map((s) => s.tabId)
 }
 
 async function startSession(
@@ -95,7 +161,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     killSession(hard.pid, env)
     await expect(hardRow).toHaveClass(/\bcold\b/, { timeout: 30_000 })
     await closeKeptTab(page, hardRow)
-    await landsOnTheButler(page)
+    await landsOnTheWorkspaceRow(page, 'ws-a')
 
     await switchToRow(page, gracefulRow)
     await runIn(page, centerTerm(page), '/open http://127.0.0.1:1/graceful')
@@ -259,7 +325,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     expect(layoutOnDisk(env).members).toContain(call.sessionId)
   })
 
-  test('T-LIFE-05: a session that dies keeps its tab selected and says killed by signal in a toast and on its row; ⌘W then lands on the butler and leaves a cold, unselected row', async ({
+  test('T-LIFE-05: a session that dies keeps its tab selected and says killed by signal in a toast and on its row; ⌘W then selects its workspace row and leaves a cold, unselected row', async ({
     app,
     page,
     env
@@ -280,7 +346,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     await snap(page, 'T-LIFE-05')
 
     await sendShortcut(app, 'shortcut:close-tab')
-    await landsOnTheButler(page)
+    await landsOnTheWorkspaceRow(page, 'ws-a')
     await expect(row).toHaveClass(/\bcold\b/, { timeout: 40_000 })
     await expect(row).not.toHaveClass(/\bactive\b/)
     await expect(row.locator('.ws-tab-sub')).toHaveText('main')
@@ -566,7 +632,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     }
   })
 
-  test('the could-not-rebuild resume dialog focuses Cancel, never "Resume in main without isolation", and Esc cancels the resume', async ({
+  test('the could-not-rebuild resume dialog focuses Cancel, never "Resume in main without isolation", has no reason row when there is no reason to give, and Esc cancels the resume', async ({
     env
   }) => {
     test.setTimeout(120_000)
@@ -594,6 +660,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
         timeout: 20_000
       })
       await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+      await expect(dialog.locator('.ev-row')).toHaveCount(0)
 
       await page.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)
@@ -607,8 +674,46 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     }
   })
 
-  for (const ending of ['quits', 'crashes'] as const) {
-    test(`T-LIFE-09: after Koloft ${ending} and opens again, every session is as it was — a running one runs again (and is selected if it was), a sleeping one stays asleep until clicked, a closed one stays cold`, async ({
+  test('another session waking one whose deleted worktree cannot be rebuilt is told why, not to click it', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    gitInit(env.workspaces.a)
+    const worktreePath = gitWorktreeAdd(env.workspaces.a, 'gone')
+    execFileSync('git', ['worktree', 'lock', worktreePath], { cwd: env.workspaces.a })
+    fs.rmSync(worktreePath, { recursive: true })
+    const asleep = seedJsonl(env, env.workspaces.a, {
+      summary: 'Locked away',
+      cwd: env.workspaces.a,
+      worktreeState: { worktreeName: 'gone', worktreePath, originalCwd: env.workspaces.a }
+    })
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect(wsRows(page, 'ws-a')).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      await startSessionIn(page, 'ws-b')
+      await expect(wsRows(page, 'ws-b')).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const [caller] = await termIds(page)
+
+      expect(await koloftInSession(page, caller, `session resume ${asleep}`)).toBe('1')
+      const unwrapped = (s: string): string => s.replace(/\s+/g, '')
+      expect(unwrapped(await terminalText(page, caller))).toContain(
+        unwrapped(
+          `Could not start “Locked away” — fatal: '${worktreePath}' is a missing but locked worktree`
+        )
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  for (const [ending, runningOnes] of [
+    ['quits', 'runs again'],
+    ['crashes', 'went on all the while, one waiting for an approval still waiting,']
+  ] as const) {
+    test(`T-LIFE-09: after Koloft ${ending} and opens again, every session is as it was — a running one ${runningOnes} (and is selected if it was), a sleeping one stays asleep until clicked, a closed one stays cold`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -626,7 +731,8 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
         await page1.locator('.menu .mi', { hasText: /^Close$/ }).click()
         await expect(row1(page1, 'Closed D')).toHaveClass(/\bcold\b/)
         await startSession(page1, env, { title: 'Running C', wsName: 'ws-b' })
-        await runIn(page1, centerTerm(page1), '/need-approval')
+        await waitStartupTurnOver(page1, 'ws-b', 'Running C')
+        await runIn(page1, centerTerm(page1), '/bash true')
         await expect(row1(page1, 'Running C')).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
         await startSession(page1, env, { title: 'Running A' })
         await startSession(page1, env, { title: 'Asleep B', wsName: 'ws-b' })
@@ -652,7 +758,9 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
           })
         if (ending === 'crashes') process.kill(app1.process().pid!, 'SIGKILL')
         else await quitAndClose(app1)
-        await expect.poll(() => processAlive(a.pid) || processAlive(c.pid)).toBe(false)
+        await expect
+          .poll(() => [a.pid, c.pid].map(processAlive))
+          .toEqual(ending === 'crashes' ? [true, true] : [false, false])
       } finally {
         await app1.close().catch(() => {})
       }
@@ -663,22 +771,25 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
         const page2 = await app2.firstWindow()
         await page2.waitForLoadState('domcontentloaded')
         const row = (title: string) => row1(page2, title)
-        const calls = await waitForCalls(env, 6)
+        const callsBefore = ending === 'crashes' ? 4 : 6
+        const calls = await waitForCalls(env, callsBefore)
         expect(calls.slice(4).map(resumedId).sort()).toEqual(
-          [calls[1].sessionId, calls[2].sessionId].sort()
+          ending === 'crashes' ? [] : [calls[1].sessionId, calls[2].sessionId].sort()
         )
         await expect(row('Running A')).toHaveClass(/\bactive\b/, { timeout: 30_000 })
         await expect(row('Running A')).toHaveClass(/\bst-(working|waiting|idle)\b/)
-        await expect(row('Running C')).toHaveClass(/\bst-(working|waiting|idle|approval)\b/)
+        await expect(row('Running C')).toHaveClass(
+          ending === 'crashes' ? /\bst-approval\b/ : /\bst-(working|waiting|idle|approval)\b/
+        )
         await expect(row('Asleep B')).toHaveClass(/\bst-idle\b/)
         await expect(row('Asleep B')).not.toHaveClass(/\bactive\b/)
         await expect(row('Closed D')).toHaveClass(/\bcold\b/)
         await page2.waitForTimeout(ROOM_FOR_A_RESPAWN_MS)
-        expect(readCalls(env)).toHaveLength(6)
+        expect(readCalls(env)).toHaveLength(callsBefore)
 
         await row('Asleep B').click()
-        const woken = await waitForCalls(env, 7)
-        expect(resumedId(woken[6])).toBe(calls[3].sessionId)
+        const woken = await waitForCalls(env, callsBefore + 1)
+        expect(resumedId(woken[callsBefore])).toBe(calls[3].sessionId)
         await expect(row('Asleep B')).toHaveClass(/\bactive\b/)
         await expect(row('Asleep B')).toHaveClass(/\bst-(working|waiting|idle)\b/)
         await expect(row('Closed D')).toHaveClass(/\bcold\b/)
@@ -691,6 +802,404 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
       }
     })
   }
+
+  test.describe('Closing the session on screen, on every kind of session tab', () => {
+    test.afterEach(({ env }) => killFakeRemote(env))
+    const localClaude: TabKind = { backend: 'claude', remote: false, install: () => {} }
+    for (const kind of [localClaude, ...EVERY_TAB_KIND_BUT_LOCAL_CLAUDE])
+      test(`a ${kindName(kind)} session closed with ⌘W while on screen selects the row of its workspace, not the other session still open`, async ({
+        env
+      }) => {
+        test.setTimeout(300_000)
+        kind.install(env)
+        seedSettings(env, { hintsOff: true })
+        const { app, page } = kind.remote ? await launchWithRemote(env) : await launchBooted(env)
+        const wsName = kind.remote ? REMOTE_WS_NAME : 'ws-a'
+        try {
+          if (kind.remote) await startRemoteTab(page, env, kind.backend)
+          else if (kind.backend === 'claude') await startSessionIn(page, 'ws-a')
+          else await startLocalTab(page, kind.backend)
+          const closing = wsRows(page, wsName).first()
+          await startSessionIn(page, 'ws-b')
+          await switchToRow(page, closing)
+
+          await sendShortcut(app, 'shortcut:close-tab')
+
+          await landsOnTheWorkspaceRow(page, wsName)
+          await expect(wsRows(page, 'ws-b').first()).not.toHaveClass(/\bactive\b/)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+
+    for (const kind of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE.filter((k) => k.backend === 'agy'))
+      test(`a ${kindName(kind)} tab closed with ⌘W at its prompt, before anything is typed and so before it holds a conversation, selects the row of its workspace, not the other session still open`, async ({
+        env
+      }) => {
+        test.setTimeout(300_000)
+        kind.install(env)
+        seedSettings(env, { hintsOff: true })
+        const { app, page } = kind.remote ? await launchWithRemote(env) : await launchBooted(env)
+        const wsName = kind.remote ? REMOTE_WS_NAME : 'ws-a'
+        try {
+          await startSessionIn(page, 'ws-b')
+          if (kind.remote) await addRemoteWorkspace(page, env)
+          await newSessionInWith(page, wsName, BACKEND_LABEL[kind.backend] as AgentName)
+          await agyReady(page)
+          await page.waitForTimeout(ROOM_FOR_AN_AGENT_STARTED_HERE_OR_OVER_SSH_TO_SHOW_MS)
+          expect(await aliveTabs(page)).toHaveLength(1)
+
+          await sendShortcut(app, 'shortcut:close-tab')
+
+          await landsOnTheWorkspaceRow(page, wsName)
+          await expect(wsRows(page, 'ws-b').first()).not.toHaveClass(/\bactive\b/)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+  })
+
+  test.describe('Clicking a session’s row right after closing its tab, on every kind of local session tab', () => {
+    const clickInTheFrameItsTabGoes = (row: Locator, tabId: string): Promise<void> =>
+      row.evaluate(
+        (el: HTMLElement, { id, within }) =>
+          new Promise<void>((clicked, stillOpen) => {
+            const terms = (window as unknown as { __koloftTerms: Record<string, unknown> })
+              .__koloftTerms
+            const since = performance.now()
+            const look = (): void => {
+              if (!(id in terms)) {
+                el.click()
+                clicked()
+              } else if (performance.now() - since < within) requestAnimationFrame(look)
+              else {
+                const dialogs = [...document.querySelectorAll('.modal')].map((m) => m.textContent)
+                stillOpen(
+                  new Error(
+                    `the tab was still open ${within} ms after the close; its row: "${el.className}"; dialogs: ${JSON.stringify(dialogs)}`
+                  )
+                )
+              }
+            }
+            look()
+          }),
+        { id: tabId, within: A_CLOSED_TAB_GOES_WITHIN_MS }
+      )
+
+    async function closeItClickItsRowAtOnceAndSeeItOpenAgain(
+      page: Page,
+      env: E2EEnv,
+      kind: SessionKind,
+      closing: { sessionId: string; tabId: string },
+      close: (row: Locator) => Promise<void>,
+      whileItStops?: (row: Locator) => Promise<void>
+    ): Promise<void> {
+      expect(kind.launches(env)).toHaveLength(1)
+      const row = wsRows(page, 'ws-a').first()
+      const dialogsAndToasts = await everyDialogAndToastFromNowOn(page)
+
+      await Promise.all([clickInTheFrameItsTabGoes(row, closing.tabId), close(row)])
+      await whileItStops?.(row)
+
+      await expect
+        .poll(
+          async () =>
+            (await aliveSessions(page)).map((s) => ({
+              sessionId: s.sessionId,
+              inTheClosedTab: s.tabId === closing.tabId
+            })),
+          { timeout: 60_000 }
+        )
+        .toEqual([{ sessionId: closing.sessionId, inTheClosedTab: false }])
+      await expect(row).toHaveClass(/\bactive\b/)
+      if (whileItStops) await page.waitForTimeout(ROOM_FOR_A_RESPAWN_MS)
+      const [before, ...opened] = kind.launches(env)
+      expect(opened.map((launch) => launch.cwd)).toEqual([before.cwd])
+      expect(await dialogsAndToasts()).toEqual([])
+    }
+
+    async function theOneOpenSession(page: Page): Promise<{ sessionId: string; tabId: string }> {
+      await expect.poll(async () => (await aliveSessions(page)).length).toBe(1)
+      return (await aliveSessions(page))[0]
+    }
+
+    const withCmdW =
+      (app: ElectronApplication) =>
+      async (row: Locator): Promise<void> => {
+        await expect(row).toHaveClass(/\bactive\b/)
+        await sendShortcut(app, 'shortcut:close-tab')
+      }
+
+    const fromItsMenu =
+      (page: Page) =>
+      async (row: Locator): Promise<void> => {
+        await openMenu(page, row)
+        await page.locator('.menu .mi', { hasText: /^Close$/ }).click()
+      }
+
+    async function leaveItUntilItSleeps(
+      page: Page,
+      env: E2EEnv,
+      { sessionId }: { sessionId: string }
+    ): Promise<void> {
+      await page.locator('.ws-head', { hasText: 'ws-b' }).click()
+      await expect
+        .poll(() => openTabsOnDisk(env), { timeout: 40_000 })
+        .toMatchObject({ tabs: [{ sessionId, asleep: true }] })
+      await expect.poll(async () => (await aliveSessions(page)).length).toBe(0)
+    }
+
+    const localKind = (backend: BackendId): SessionKind =>
+      EVERY_KIND_OF_TAB.find((k) => !k.remote && k.backend === backend)!
+
+    test('a local Claude Code session closed with ⌘W and clicked at once opens again: the same session in the same folder, with no dialog and no note at any moment', async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      const claude = localKind('claude')
+      seedSettings(env, { hintsOff: true })
+      const { app, page } = await launchBooted(env)
+      try {
+        await claude.start(page, env)
+        await waitStartupTurnOver(page, claude.ws)
+        const open = await theOneOpenSession(page)
+        await closeItClickItsRowAtOnceAndSeeItOpenAgain(page, env, claude, open, withCmdW(app))
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+    for (const kind of EVERY_KIND_OF_TAB.filter((k) => !k.remote && k.backend !== 'claude'))
+      for (const { state, unsaved, asleep } of [
+        { state: 'with unsaved work in it, closed with ⌘W', unsaved: 'unsaved work' },
+        { state: 'untouched, so closing deletes it, closed with ⌘W' },
+        { state: 'untouched, so closing deletes it, closed while it sleeps', asleep: true }
+      ])
+        test(`a ${kind.name} session in a worktree Koloft made for it, ${state} and clicked at once opens again: the same session in the same folder, with no dialog and no note at any moment`, async ({
+          env
+        }) => {
+          test.setTimeout(180_000)
+          kind.install(env)
+          seedSettings(env, { hintsOff: true })
+          if (asleep) {
+            env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+            env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+          }
+          const repo = env.workspaces.a
+          gitRepoWithAnIncludedEnv(repo)
+          const { app, page } = await launchBooted(env)
+          try {
+            const dialog = await openWorktreeSession(page, 'ws-a')
+            await dialog.locator('input').fill('reopened')
+            await chooseBackend(page, BACKEND_LABEL[kind.backend] as AgentName)
+            await untilItsFirstTurnIsOver(page, kind.backend)
+            const worktree = path.join(repo, '.claude', 'worktrees', 'reopened')
+            const work = path.join(worktree, 'work.txt')
+            if (unsaved) fs.writeFileSync(work, unsaved)
+
+            const open = await theOneOpenSession(page)
+            if (asleep) await leaveItUntilItSleeps(page, env, open)
+            const close = asleep ? fromItsMenu(page) : withCmdW(app)
+
+            await closeItClickItsRowAtOnceAndSeeItOpenAgain(page, env, kind, open, close)
+
+            expect(kind.launches(env)[1].cwd).toBe(fs.realpathSync(worktree))
+            expect(
+              execFileSync('git', ['branch', '--show-current'], { cwd: worktree, encoding: 'utf8' })
+            ).toBe('worktree-reopened\n')
+            if (unsaved) expect(fs.readFileSync(work, 'utf8')).toBe(unsaved)
+          } finally {
+            await quitAndClose(app)
+          }
+        })
+
+    test('a click on the row of a local Codex session whose closed tab takes seconds to stop shows "Resuming session…" at once, and a second click still opens it once, with no note', async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      const codex = localKind('codex')
+      codex.install(env)
+      seedSettings(env, { hintsOff: true })
+      const { app, page } = await launchBooted(env)
+      const slowPs = path.join(env.fakeBin, 'ps')
+      try {
+        await codex.start(page, env)
+        const open = await theOneOpenSession(page)
+        fs.writeFileSync(slowPs, `#!/bin/sh\nsleep ${STOPS_SLOWLY_S}\nexec /bin/ps "$@"\n`, {
+          mode: 0o755
+        })
+        await closeItClickItsRowAtOnceAndSeeItOpenAgain(
+          page,
+          env,
+          codex,
+          open,
+          withCmdW(app),
+          async (row) => {
+            await expect(
+              page.locator('.terminals .empty', { hasText: 'Resuming session…' })
+            ).toBeVisible({ timeout: SEEN_WELL_BEFORE_A_SLOW_STOP_ENDS_MS })
+            expect(codex.launches(env)).toHaveLength(1)
+            await row.click()
+          }
+        )
+      } finally {
+        fs.rmSync(slowPs, { force: true })
+        await quitAndClose(app)
+      }
+    })
+  })
+
+  test.describe('A session on screen that ends by itself, or is closed for good, on every kind of session tab', () => {
+    test.afterEach(({ env }) => killFakeRemote(env))
+    const closeForGoodWithCmdW = async (
+      app: ElectronApplication,
+      page: Page,
+      ws: string
+    ): Promise<void> => {
+      await sendShortcut(app, 'shortcut:close-session')
+      const go = page
+        .locator('.modal', { hasText: 'Close session for good?' })
+        .getByRole('button', { name: 'Close for good' })
+      await expect(go).toBeEnabled({ timeout: 30_000 })
+      await go.click()
+      await expect(wsRows(page, ws)).toHaveCount(0, { timeout: 60_000 })
+    }
+    const ENDINGS: {
+      name: string
+      end: (
+        app: ElectronApplication,
+        page: Page,
+        ws: string,
+        pid: number,
+        env: E2EEnv
+      ) => Promise<void>
+    }[] = [
+      {
+        name: 'ends itself with /exit',
+        end: async (_app, page, ws) => {
+          await runIn(page, centerTerm(page), '/exit')
+          await expect(wsRows(page, ws)).toHaveCount(0, { timeout: 90_000 })
+        }
+      },
+      {
+        name: 'is killed and then closed for good with ⌘W',
+        end: async (app, page, ws, pid, env) => {
+          const row = wsRows(page, ws).first()
+          killSession(pid, env)
+          await expect(row.locator('.ws-tab-sub')).toContainText(/killed|exited/, {
+            timeout: 60_000
+          })
+          await expect(row).toHaveClass(/\bactive\b/)
+          await closeForGoodWithCmdW(app, page, ws)
+        }
+      },
+      {
+        name: 'is closed for good with ⌘W while running',
+        end: closeForGoodWithCmdW
+      }
+    ]
+    for (const kind of EVERY_KIND_OF_TAB)
+      for (const ending of ENDINGS)
+        test(`a ${kind.name} session on screen that ${ending.name} selects the row of its workspace, not the other session still open`, async ({
+          env
+        }) => {
+          test.setTimeout(300_000)
+          kind.install(env)
+          seedSettings(env, { hintsOff: true })
+          const { app, page } = kind.remote ? await launchWithRemote(env) : await launchBooted(env)
+          try {
+            if (kind.remote) await addRemoteWorkspace(page, env)
+            await kind.start(page, env)
+            await expect.poll(() => kind.launches(env).length).toBe(1)
+            const pid = kind.launches(env)[0].pid
+            const onScreen = wsRows(page, kind.ws).first()
+            await startSessionIn(page, 'ws-b')
+            await switchToRow(page, onScreen)
+
+            await ending.end(app, page, kind.ws, pid, env)
+
+            await landsOnTheWorkspaceRow(page, kind.ws)
+            await expect(wsRows(page, 'ws-b').first()).not.toHaveClass(/\bactive\b/)
+          } finally {
+            await quitAndClose(app)
+          }
+        })
+  })
+
+  test.describe('T-LIFE-09 on every other kind of session tab', () => {
+    test.afterEach(({ env }) => killFakeRemote(env))
+    for (const kind of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE)
+      for (const ending of ['quits', 'crashes'] as const) {
+        test(`T-LIFE-09: a ${kindName(kind)} tab asleep when Koloft ${ending} is still asleep when it opens again, with no agent started for it, and clicking it wakes the same session in that one row`, async ({
+          env
+        }) => {
+          test.setTimeout(300_000)
+          kind.install(env)
+          seedSettings(env, { hintsOff: true })
+          env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+          env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+          const launch = (): Promise<{ app: ElectronApplication; page: Page }> =>
+            kind.remote ? launchWithRemote(env) : launchBooted(env)
+          const sleeperWs = kind.remote ? REMOTE_WS_NAME : 'ws-a'
+          const sleeper = (page: Page): Locator => wsRows(page, sleeperWs).first()
+          const other = (page: Page): Locator => wsRows(page, 'ws-b').first()
+          let sessionId: string | undefined
+
+          const first = await launch()
+          try {
+            const { page } = first
+            if (kind.remote) await startRemoteTab(page, env, kind.backend)
+            else await startLocalTab(page, kind.backend)
+            await expect.poll(() => liveSessionIn(page, sleeper(page))).toBeTruthy()
+            sessionId = await liveSessionIn(page, sleeper(page))
+            await startSessionIn(page, 'ws-b')
+            await expect(other(page)).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 30_000 })
+            await other(page).click()
+            await expect
+              .poll(() => openTabsOnDisk(env), { timeout: 60_000 })
+              .toMatchObject({
+                tabs: expect.arrayContaining([
+                  expect.objectContaining({ sessionId, kind: kind.backend, asleep: true })
+                ])
+              })
+            await expect(sleeper(page)).toHaveClass(/\bst-idle\b/)
+            if (ending === 'crashes') process.kill(first.app.process().pid!, 'SIGKILL')
+            else await quitAndClose(first.app)
+          } finally {
+            await first.app.close().catch(() => {})
+          }
+
+          env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(NO_SLEEP_DURING_THE_CHECKS_MS)
+          const second = await launch()
+          try {
+            const { page } = second
+            await expect(other(page)).toHaveClass(/\bactive\b/, { timeout: 30_000 })
+            await expect(other(page)).toHaveClass(/\bst-(working|waiting|idle)\b/, {
+              timeout: 30_000
+            })
+            await expect(sleeper(page)).toHaveClass(/\bst-idle\b/, { timeout: 30_000 })
+            const otherTab = await other(page).getAttribute('data-tab-id')
+            await page.waitForTimeout(ROOM_FOR_AN_AGENT_STARTED_HERE_OR_OVER_SSH_TO_SHOW_MS)
+            await expect(sleeper(page)).toHaveClass(/\bst-idle\b/)
+            await expect(sleeper(page)).not.toHaveClass(/\b(active|cold)\b/)
+            expect(await aliveTabs(page)).toEqual([otherTab])
+
+            await sleeper(page).click()
+            await expect
+              .poll(() => liveSessionIn(page, sleeper(page)), { timeout: 90_000 })
+              .toBe(sessionId)
+            await expect(sleeper(page)).toHaveClass(/\bactive\b/)
+            await expect(sleeper(page)).toHaveClass(/\bst-(working|waiting|idle)\b/, {
+              timeout: 60_000
+            })
+            await expect(wsRows(page, sleeperWs)).toHaveCount(1)
+            expect(await aliveTabs(page)).toHaveLength(2)
+          } finally {
+            await quitAndClose(second.app)
+          }
+        })
+      }
+  })
 
   for (const ending of ['quits', 'crashes'] as const) {
     test(`a session still resuming when Koloft ${ending} — not yet bound — comes back running when Koloft opens again`, async ({
@@ -724,11 +1233,16 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
       try {
         const page2 = await app2.firstWindow()
         await page2.waitForLoadState('domcontentloaded')
-        const calls = await waitForCalls(env, 3)
-        expect(resumedId(calls[2])).toBe(first!.sessionId)
+        const launches = ending === 'crashes' ? 2 : 3
+        const calls = await waitForCalls(env, launches)
+        expect(resumedId(calls[launches - 1])).toBe(first!.sessionId)
         const row = page2.locator('.ws .ws-tab', { hasText: FAKE_SESSION_TITLE })
         await expect(row).toHaveClass(/\bst-(working|waiting|idle)\b/, { timeout: 30_000 })
         await expect(row).toHaveClass(/\bactive\b/)
+        await expect
+          .poll(() => liveSessionIn(page2, row), { timeout: 30_000 })
+          .toBe(first!.sessionId)
+        expect(readCalls(env)).toHaveLength(launches)
       } finally {
         await app2.close().catch(() => {})
       }

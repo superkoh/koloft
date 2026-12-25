@@ -23,6 +23,7 @@ import {
 import { startFakeDiscord, type FakeDiscord, type PostFailure } from './helpers/fakeDiscord'
 import { guestByUrl } from './helpers/browser'
 import { startEchoServer } from './helpers/fixtureServer'
+import { ATTENTION_REASON, type BackendId, type SessionInfo } from '../../src/shared/types'
 
 test.setTimeout(150_000)
 
@@ -32,10 +33,10 @@ const CONDUCTOR_STARTS_MS = 60_000
 const SUDO_BOX = '.term-wrap .secret-modal'
 const SECRET_BAR = '[role="alertdialog"][aria-label="Secret ask"]'
 
-function seedBinding(env: E2EEnv): void {
+function seedBinding(env: E2EEnv, butler: BackendId = 'claude'): void {
   seedSettings(env, {
     hintsOff: true,
-    assist: { backend: 'claude' },
+    assist: { backend: butler },
     discord: {
       userId: OWNER.id,
       userName: OWNER.username,
@@ -90,7 +91,7 @@ async function answerTheSudoBox(page: Page, tab: string, typed: string): Promise
 }
 
 test.describe('a session’s password ask that cannot reach the owner on Discord is marked at the Mac as if the owner were there', () => {
-  test('with no Discord set up, an ask made while the owner is away raises the attention mark, a notification and an Inbox card that sends the owner to the session’s tab, and the answer in the box clears them', async ({
+  test('with no Discord set up, an ask made while the owner is away raises the attention mark and a notification without posting an Inbox card, and the answer in the box clears them', async ({
     env
   }) => {
     seedSettings(env, { hintsOff: true })
@@ -103,12 +104,7 @@ test.describe('a session’s password ask that cannot reach the owner on Discord
       await expect(page.locator(SUDO_BOX)).toBeVisible({ timeout: 30_000 })
       await markedAtTheMac(app, page)
       expect(await marksAsking(page)).toEqual([tab])
-      await page.locator('.ibx-entry').click()
-      await expect(
-        page.locator('.inbox-page .ibx-what', { hasText: /is waiting for you in its tab/ })
-      ).toBeVisible()
-      await page.locator('.inbox-page .ibx-link', { hasText: /^Open session/ }).click()
-      await expect(page.locator('.inbox-page')).toHaveCount(0)
+      expect((await page.evaluate(() => window.api.inbox.list())).cards).toEqual([])
       await expect(page.locator(SUDO_BOX)).toBeVisible()
       await answerTheSudoBox(page, tab, 'pw')
     } finally {
@@ -253,6 +249,70 @@ test.describe('a session’s password ask that cannot reach the owner on Discord
     }
   })
 })
+
+async function butlerRow(page: Page): Promise<SessionInfo> {
+  const all = await page.evaluate(() => window.api.sessions.list())
+  return all.find((s) => s.overseer && s.alive)!
+}
+
+async function doneMarks(page: Page): Promise<string[]> {
+  return (await pendingAttention(page)).filter((m) => m.kind === 'turn-done').map((m) => m.tabId)
+}
+
+async function doneNotices(app: ElectronApplication): Promise<number> {
+  return (await osOutlets(app)).notifications.filter((n) =>
+    n.body.startsWith(ATTENTION_REASON['turn-done'])
+  ).length
+}
+
+async function butlerRepliesTo(fake: FakeDiscord, words: string): Promise<void> {
+  fake.say(OWNER, words)
+  await expect
+    .poll(() => fake.posted.some((p) => p.channelId === CHANNEL && p.content.includes(words)), {
+      timeout: CONDUCTOR_STARTS_MS
+    })
+    .toBe(true)
+}
+
+async function butlersTurnIsMarkedWithANotice(app: ElectronApplication, page: Page): Promise<void> {
+  const { tabId } = await butlerRow(page)
+  await expect.poll(() => doneMarks(page), { timeout: 30_000 }).toEqual([tabId])
+  await expect.poll(() => doneNotices(app)).toBe(1)
+}
+
+for (const { butler, label, how } of [
+  { butler: 'claude', label: 'Claude', how: 'forbidden' },
+  { butler: 'codex', label: 'Codex', how: 'unreachable' }
+] as const)
+  test(`a reply of the ${label} butler’s that Discord does not take (${how}) leaves its finished turn marked at the Mac with a notification; the next turn clears that mark and, its reply taken, leaves none`, async ({
+    env
+  }) => {
+    if (butler === 'codex') installCodex(env)
+    seedBinding(env, butler)
+    const fake = await startFakeDiscord(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect.poll(() => fake.identifies).toBe(1)
+      await waitConductorStarted(env, CONDUCTOR_STARTS_MS)
+      await butlerRepliesTo(fake, 'first words')
+      fake.failPostsIn[CHANNEL] = how
+      fake.say(OWNER, 'second words')
+      await postFailed(fake, how)
+      await butlersTurnIsMarkedWithANotice(app, page)
+
+      delete fake.failPostsIn[CHANNEL]
+      await butlerRepliesTo(fake, 'third words')
+      await expect.poll(() => doneMarks(page)).toEqual([])
+      await expect.poll(async () => (await butlerRow(page)).status).toBe('waiting')
+      expect(await doneMarks(page)).toEqual([])
+      expect(await doneNotices(app)).toBe(1)
+    } finally {
+      await quitAndClose(app)
+      await fake.close()
+    }
+  })
 
 test('a question card of the butler’s that Discord refuses still leaves its question marked at the Mac', async ({
   env

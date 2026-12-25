@@ -4,11 +4,13 @@ import type { McpServer } from '@shared/types'
 import type { ListedModel } from '@shared/sessionPicks'
 import type { AgentCatalog, AgentOneShot } from '@core/agent/agentsMain'
 import { withSystemFirst, type ModelAndEffort } from '@core/assistModels'
+import { parsedLines } from '@agents/kit/main/usageLines'
 import { textOrNull } from '../../../main/mcpServers'
 
-// CODEX§15
+// CODEX§15 CODEX§43
 const CODEX_ONE_SHOT = (launch: ModelAndEffort): string[] => [
   'exec',
+  '--json',
   '--skip-git-repo-check',
   '--ephemeral',
   '--ignore-user-config',
@@ -24,12 +26,49 @@ const CODEX_ONE_SHOT = (launch: ModelAndEffort): string[] => [
   '-'
 ]
 
+// CODEX§48
+const CODEX_WITH_NO_TOOLS = [
+  ...[
+    'shell_tool',
+    'code_mode_host',
+    'view_image',
+    'image_generation',
+    'apps',
+    'plugins',
+    'goals',
+    'sleep_tool'
+  ].flatMap((feature) => ['--disable', feature]),
+  ...[
+    'web_search="disabled"',
+    'agents.enabled=false',
+    'features.multi_agent_v2.disable_native_tools=true',
+    'tools.experimental_request_user_input.enabled=false'
+  ].flatMap((setting) => ['-c', setting])
+]
+
+// CODEX§43
+const lastAgentMessage = (stdout: string): string | null =>
+  parsedLines(stdout).findLast(
+    (e) =>
+      e?.type === 'item.completed' &&
+      e.item?.type === 'agent_message' &&
+      typeof e.item.text === 'string'
+  )?.item.text ?? null
+
+// CODEX§43 CODEX§45
+export const WORDS_OF_A_MODEL_AT_CAPACITY = 'Selected model is at capacity'
+
 // CODEX§15
 export const codexOneShot: AgentOneShot = {
   argv: (_job, launch) => CODEX_ONE_SHOT(launch),
   stdin: withSystemFirst,
-  answerFrom: (stdout) => stdout,
-  saysItHasNoSuchModel: /model is not supported/
+  answerFrom: lastAgentMessage,
+  // CODEX§43
+  stdoutSaysItsModelIsAtCapacity: new RegExp(
+    `^\\{"type":"error","message":"[^\\n]*${WORDS_OF_A_MODEL_AT_CAPACITY}`,
+    'm'
+  ),
+  argsThatTurnEveryToolOff: CODEX_WITH_NO_TOOLS
 }
 
 const CODEX_TABLE = /^[ \t]*\[[ \t]*(?:"[^"\n]*"|[^\]\s"])+[ \t]*\]/gm
@@ -50,14 +89,16 @@ export function codexServers(configToml: string | null): McpServer[] {
 
 export const codexCatalog = (
   sharedConfig: () => string,
-  listedModels: () => Promise<ListedModel[] | undefined>
+  listedModelsOf: (account: string) => Promise<ListedModel[] | undefined>
 ): AgentCatalog => ({
   // CODEX§15 CODEX§17
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [
     path.join(path.dirname(sharedConfig()), 'skills')
   ],
+  // CODEX§16 CODEX§17
+  moreSkillFoldersInTheHomeOfAMachine: () => ['.codex/skills'],
   // CODEX§15
   mcpServersOn: async () => codexServers(await textOrNull(sharedConfig())),
-  listedModels,
+  listedModelsOf,
   oneShot: codexOneShot
 })

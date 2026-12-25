@@ -1,14 +1,38 @@
 import type { Page } from '@playwright/test'
-import { BACKEND_LABEL } from '../../../src/shared/sessionBackend'
+import { BACKEND_LABEL, SESSION_BACKENDS } from '../../../src/shared/sessionBackend'
 import type { BackendId } from '../../../src/shared/types'
 import { expect } from './app'
-import { seedSettings, type E2EEnv } from './env'
-import { newSessionInWith, startSessionIn, terminalText, wsRows } from './p1'
+import { installAgentFor, seedSettings, type E2EEnv } from './env'
+import { newSessionInWith, startSessionIn, terminalText, wsRows, type AgentName } from './p1'
 import { OTHER_AGENTS_ON_THE_MACHINE, REMOTE_WS_NAME, addRemoteWorkspace } from './remote'
 
 const KOLOFT_SHIM_WAITS_UP_TO_10S_PLUS_ROOM_MS = 30_000
 
-function onTheMachine(backend: Exclude<BackendId, 'claude'>) {
+export interface TabKind {
+  backend: BackendId
+  remote: boolean
+  install: (env: E2EEnv) => void
+}
+
+export const EVERY_TAB_KIND_BUT_LOCAL_CLAUDE: TabKind[] = [
+  ...SESSION_BACKENDS.filter((backend) => backend !== 'claude').map((backend) => ({
+    backend,
+    remote: false,
+    install: (env: E2EEnv) =>
+      installAgentFor(env, BACKEND_LABEL[backend] as AgentName, env.workspaces.a)
+  })),
+  { backend: 'claude', remote: true, install: () => {} },
+  ...OTHER_AGENTS_ON_THE_MACHINE.map((agent) => ({
+    backend: SESSION_BACKENDS.find((b) => BACKEND_LABEL[b] === agent.label)!,
+    remote: true,
+    install: agent.install
+  }))
+]
+
+export const kindName = (kind: TabKind): string =>
+  `${kind.remote ? 'remote' : 'local'} ${BACKEND_LABEL[kind.backend]}`
+
+export function onTheMachine(backend: Exclude<BackendId, 'claude'>) {
   return OTHER_AGENTS_ON_THE_MACHINE.find((a) => a.label === BACKEND_LABEL[backend])!
 }
 
@@ -50,4 +74,70 @@ export async function koloftInSession(page: Page, tabId: string, args: string): 
     })
     .toBe(before + 1)
   return (await koloftExits(page, tabId))[before]
+}
+
+const COLOUR = 'Which colour do you prefer?'
+// CC§2
+const A_SLASH_LINE_WITH_NO_ORIGIN_IS_NOT_PRINTED: string[] = []
+const ASKS_WHICH_COLOUR: Record<
+  BackendId,
+  { line: string; printed: string[]; options: string[]; reply: string }
+> = {
+  claude: {
+    printed: A_SLASH_LINE_WITH_NO_ORIGIN_IS_NOT_PRINTED,
+    line: `/ask ${COLOUR}|Red|Green`,
+    options: ['1. Red — The Red one', '2. Green — The Green one'],
+    reply: 'Picked: Green'
+  },
+  codex: {
+    line: 'ask me',
+    printed: ['owner: ask me'],
+    options: ['1. Red — Choose red.', '2. Green — Choose green.'],
+    reply: 'Codex fixture answered: ask me'
+  },
+  agy: {
+    line: `/ask ${COLOUR}|Red|Green`,
+    printed: [`owner: /ask ${COLOUR}|Red|Green`],
+    options: ['1. Red', '2. Green'],
+    reply: 'Picked: Green'
+  }
+}
+const A_QUESTION_SHOWS_OR_ITS_TURN_ENDS_WITHIN_MS = 60_000
+
+export async function aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered(
+  page: Page,
+  wsName: string,
+  askingTab: string,
+  backend: BackendId
+): Promise<void> {
+  const sessions = () => page.evaluate(() => window.api.sessions.list())
+  const type = (keys: string): Promise<void> =>
+    page.evaluate(([id, k]) => window.api.terminal.write(id, k), [askingTab, keys])
+  const row = page.locator(`.ws .ws-tab[data-tab-id="${askingTab}"]`)
+  const { line, printed, options, reply } = ASKS_WHICH_COLOUR[backend]
+  const within = { timeout: A_QUESTION_SHOWS_OR_ITS_TURN_ENDS_WITHIN_MS }
+
+  await type(line + '\r')
+  await expect(row).toHaveClass(/\bst-approval\b/, within)
+  await type('2')
+  await expect(row).toHaveClass(/\bst-waiting\b/, within)
+
+  await startSessionIn(page, wsName, {
+    remote: wsName === REMOTE_WS_NAME,
+    ...(backend !== 'claude' && { method: 'Claude' as const })
+  })
+  const open = (await sessions()).filter((s) => s.alive)
+  const reader = open.find((s) => s.tabId !== askingTab)!.tabId
+  const asker = open.find((s) => s.tabId === askingTab)!
+  const id = asker.nativeSessionId ?? asker.sessionId
+  await expect
+    .poll(async () => {
+      await koloftInSession(page, reader, `session read ${id}`)
+      return terminalText(page, reader)
+    }, within)
+    .toContain(
+      [...printed, `question: ${COLOUR}`, ...options, 'owner: Green', `assistant: ${reply}`].join(
+        '\n'
+      )
+    )
 }

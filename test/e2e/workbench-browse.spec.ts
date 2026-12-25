@@ -6,6 +6,8 @@ import type { E2EEnv } from './helpers/env'
 import {
   boundSessionId,
   centerTerm,
+  clickAppMenuItem,
+  focusOwner,
   runIn,
   startSessionIn,
   termIds,
@@ -18,16 +20,19 @@ import { LINE42_MARKER, seedOutsideDir, setupChangeFixture } from './helpers/fil
 import {
   WORKBENCH,
   activeKind,
+  artifactBody,
   browseRow,
   browseSection,
   claudePrompts,
   expectOnePromptFromTheMention,
   mentionPlanThenAsk,
+  openFileTab,
   openInBrowse,
   rowMenu,
   rowMenuItems,
   seedScratchpad,
   showBrowse,
+  showChanges,
   wbActiveTab,
   wbTabs,
   workbenchPanel,
@@ -483,19 +488,23 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     const tree = page.locator('.wb-panel .bv-sec[data-section="tree"]')
     const kids = tree.locator(`.ft-node[data-path^="${dir}/"]`)
     const more = tree.locator('.ft-node[data-kind="more"]')
+    const lastFile = path.join(dir, `f${String(BIG_FOLDER_FILES - 1).padStart(4, '0')}.txt`)
     await browseRow(page, dir).click()
-    await expect(kids).toHaveCount(500, { timeout: 30_000 })
-    await expect(more).toHaveText(/Show 500 more · 703 not shown/)
+    await expect(more).toHaveText(/Show 500 more · 703 not shown/, { timeout: 30_000 })
     await more.click()
-    await expect(kids).toHaveCount(1000)
+    await expect(more).toHaveText(/Show 203 more · 203 not shown/)
     await more.click()
-    await expect(kids).toHaveCount(BIG_FOLDER_FILES)
     await expect(more).toHaveCount(0)
+    await page.locator('.wb-panel .bv-body').evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+    })
+    await expect(browseRow(page, lastFile)).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => rowInsideScrollingTreeBody(page, lastFile)).toBe(true)
 
     await browseRow(page, dir).click()
     await expect(kids).toHaveCount(0)
     await browseRow(page, dir).click()
-    await expect(kids).toHaveCount(500, { timeout: 30_000 })
+    await expect(more).toHaveText(/Show 500 more · 703 not shown/, { timeout: 30_000 })
 
     const late = path.join(dir, 'f1100.txt')
     await searchToggle(page).click()
@@ -505,10 +514,13 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await searchToggle(page).click()
     const revealed = browseRow(page, late)
     await expect(revealed).toHaveClass(/\bactive\b/, { timeout: 25_000 })
-    await expect(kids).toHaveCount(501)
+    await expect.poll(() => rowInsideScrollingTreeBody(page, late), { timeout: 15_000 }).toBe(true)
+    await expect(more).toHaveText(/Show 500 more · 702 not shown/)
 
     const written = path.join(dir, 'a-new.txt')
     fs.writeFileSync(written, 'n\n')
+    await expect(more).toHaveText(/Show 500 more · 703 not shown/, { timeout: 25_000 })
+    await browseRow(page, dir).evaluate((el) => el.scrollIntoView({ block: 'start' }))
     await expect(browseRow(page, written)).toBeVisible({ timeout: 25_000 })
   })
 
@@ -874,4 +886,458 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
       )
       .toBeLessThanOrEqual(2)
   })
+
+  test('WB-R14: Back to source from a page opened in Browse leaves Changes on the row the owner last picked there', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    fx.modifyTracked(7)
+    fx.modifyHtml()
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await showChanges(page)
+
+    const changesRow = (rel: string): Locator =>
+      page.locator(`.wb-panel .cv-row[data-path="${rel}"]`)
+    const htmlRow = changesRow(fx.rel(fx.paths.html))
+    const pickedRow = changesRow(fx.rel(fx.paths.changeable[6]))
+    await expect(pickedRow).toBeVisible({ timeout: 40_000 })
+    await expect(htmlRow).toBeVisible()
+    await pickedRow.click()
+    await expect(pickedRow).toHaveClass(/\bactive\b/)
+
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.html)
+    await browseRow(page, fx.paths.html).click()
+    await expect.poll(() => activeKind(page), { timeout: 30_000 }).toBe('web')
+    await backToSource(page).click()
+    await expect(page.locator(WORKBENCH.tabFiles)).toHaveClass(/\bon\b/, { timeout: 20_000 })
+    await expect(filesBody(page)).toHaveAttribute('data-view', 'browse')
+
+    await halfBtn(page, 'Changes').click()
+    await expect(filesBody(page)).toHaveAttribute('data-view', 'changes', { timeout: 20_000 })
+    await expect(pickedRow).toHaveClass(/\bactive\b/, { timeout: 20_000 })
+    await expect(htmlRow).not.toHaveClass(/\bactive\b/)
+  })
+
+  test('WB-R15: a Changes Filter menu or a Browse search row left open hands Esc on to the session once a web tab is shown, and ⌘⇧F then lands on Browse with the search row still open', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.html)
+    await browseRow(page, fx.paths.html).click()
+    const webTab = await shownWebTabId(page)
+
+    await showChanges(page)
+    await filterButton(page).click()
+    await expect(filterMenu(page)).toBeVisible({ timeout: 20_000 })
+    await showTab(page, webTab)
+    await escGoesOnToTheSession(page)
+
+    await showBrowse(page)
+    await searchToggle(page).click()
+    await expect(searchInput(page)).toBeVisible({ timeout: 20_000 })
+    await showTab(page, webTab)
+    await escGoesOnToTheSession(page)
+
+    await clickAppMenuItem(app, page, 'find-files')
+    await expect(page.locator(WORKBENCH.tabFiles)).toHaveClass(/\bon\b/, { timeout: 20_000 })
+    await expect(filesBody(page)).toHaveAttribute('data-view', 'browse', { timeout: 20_000 })
+    await expect(searchInput(page)).toBeFocused({ timeout: 20_000 })
+  })
+
+  test('WB-R17: a Changes Filter menu never shows over Browse when the agent opens a file there, from Changes or from behind a web tab, and a Browse outline left on hands Esc on to the session from Changes', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    const outlined = path.join(fx.root, 'outlined.md')
+    fs.writeFileSync(outlined, '# One\n\nFirst part.\n\n## Two\n\nSecond part.\n')
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.html)
+    await browseRow(page, fx.paths.html).click()
+    const webTab = await shownWebTabId(page)
+
+    const openFilter = async (): Promise<void> => {
+      await showChanges(page)
+      await filterButton(page).click()
+      await expect(filterMenu(page)).toBeVisible({ timeout: 20_000 })
+    }
+
+    await openFilter()
+    await runIn(page, centerTerm(page), '/open README.koloft.md')
+    await expect(readingTitle(page)).toHaveText('README.koloft.md', { timeout: 25_000 })
+    await expect(filesBody(page)).toHaveAttribute('data-view', 'browse')
+    await expect(filterMenu(page)).toHaveCount(0)
+
+    await openFilter()
+    await showTab(page, webTab)
+    await runIn(page, centerTerm(page), '/open outlined.md')
+    await expect(readingTitle(page)).toHaveText('outlined.md', { timeout: 25_000 })
+    await expect(page.locator(WORKBENCH.tabFiles)).toHaveClass(/\bon\b/)
+    await expect(filterMenu(page)).toHaveCount(0)
+
+    await expect(outlineButton(page)).toBeEnabled({ timeout: 20_000 })
+    await outlineButton(page).click()
+    await expect(outlineButton(page)).toHaveClass(/\bon\b/)
+    await halfBtn(page, 'Changes').click()
+    await expect(filesBody(page)).toHaveAttribute('data-view', 'changes', { timeout: 20_000 })
+    await caretOnThePanel(page)
+    await page.keyboard.press('Escape')
+    await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('tui')
+  })
+
+  test('WB-R16: a page opened from a link in Browse’s reading area has a Back to source button that returns to Browse and to the file that held the link; one opened from a Browse row returns to Browse as it is', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    const linksMd = path.join(fx.root, 'backlink-links.md')
+    fs.writeFileSync(linksMd, `# Links\n\n[the report](${fx.rel(fx.paths.html)})\n`)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await browseRow(page, linksMd).click()
+    await expect(readingTitle(page)).toHaveText('backlink-links.md', { timeout: 25_000 })
+
+    await readingBody(page).locator('a', { hasText: 'the report' }).click()
+    const webTab = await shownWebTabId(page)
+    await showBrowse(page)
+    await browseRow(page, fx.paths.readme).click()
+    await expect(readingTitle(page)).toHaveText('README.koloft.md', { timeout: 25_000 })
+    await showTab(page, webTab)
+    await expect(backToSource(page)).toBeVisible({ timeout: 20_000 })
+    await backToSource(page).click()
+    await expect(page.locator(WORKBENCH.tabFiles)).toHaveClass(/\bon\b/, { timeout: 20_000 })
+    await expect(filesBody(page)).toHaveAttribute('data-view', 'browse')
+    await expect(readingTitle(page)).toHaveText('backlink-links.md', { timeout: 20_000 })
+
+    await expandTo(page, fx.root, fx.paths.html)
+    await browseRow(page, fx.paths.html).click()
+    await expect(wbActiveTab(page)).toHaveAttribute('data-wb-tab-id', webTab, { timeout: 30_000 })
+    await backToSource(page).click()
+    await expect(page.locator(WORKBENCH.tabFiles)).toHaveClass(/\bon\b/, { timeout: 20_000 })
+    await expect(filesBody(page)).toHaveAttribute('data-view', 'browse')
+    await expect(readingTitle(page)).toHaveText('backlink-links.md')
+  })
+
+  test('WB-R18: an image zoomed in Browse’s reading area is put away once another tab is shown: Esc on a web tab goes on to the session, and a file tab never shows the image', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.html)
+    await browseRow(page, fx.paths.html).click()
+    const webTab = await shownWebTabId(page)
+
+    const zoomTheLogo = async (): Promise<void> => {
+      await showBrowse(page)
+      await expandTo(page, fx.root, fx.paths.binary)
+      await browseRow(page, fx.paths.binary).click()
+      await expect(readingTitle(page)).toHaveText(/logo\.png$/, { timeout: 25_000 })
+      await readingBody(page).locator('.img-wrap img').dispatchEvent('click')
+      await expect(zoomedImage(page)).toBeVisible({ timeout: 20_000 })
+    }
+
+    await zoomTheLogo()
+    await showTab(page, webTab)
+    await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
+    await page.keyboard.press('Escape')
+    await expect
+      .configure({ soft: true })
+      .poll(() => focusOwner(page), { timeout: 15_000 })
+      .toBe('tui')
+
+    await zoomTheLogo()
+    await openFileTab(page, env, fx.paths.readme)
+    await expect(artifactBody(page)).toContainText('Baseline for the Files phase', {
+      timeout: 25_000
+    })
+    await expect(zoomedImage(page)).toHaveCount(0)
+  })
+
+  test('WB-R19: Esc closes an outline that is drawn, while one switched on but not drawn, because Diff is shown, hands Esc on to the session, in Browse and in a file tab', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    fx.modifyMarkdown()
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await openGuideWithItsOutline(page, fx)
+
+    const switchToDiffAndPressEsc = async (): Promise<void> => {
+      await expect(viewButton(page, 'Diff')).toBeEnabled({ timeout: 20_000 })
+      await viewButton(page, 'Diff').click()
+      await expect(outlineButton(page)).toBeDisabled({ timeout: 20_000 })
+      await expect(outlineButton(page)).toHaveClass(/\bon\b/)
+      await caretOnThePanel(page)
+      await page.keyboard.press('Escape')
+    }
+
+    await escClosesTheDrawnOutline(page)
+    await switchOutlineOn(page)
+    await switchToDiffAndPressEsc()
+    await expect
+      .configure({ soft: true })
+      .poll(() => focusOwner(page), { timeout: 15_000 })
+      .toBe('tui')
+
+    await openFileTab(page, env, fx.paths.markdown)
+    await switchOutlineOn(page)
+    await escClosesTheDrawnOutline(page)
+    await switchOutlineOn(page)
+    await switchToDiffAndPressEsc()
+    await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('tui')
+  })
+
+  test('WB-R20: Esc on a web tab’s More menu closes the menu and leaves the Browse outline on', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.html)
+    await browseRow(page, fx.paths.html).click()
+    const webTab = await shownWebTabId(page)
+    await openGuideWithItsOutline(page, fx)
+
+    await showTab(page, webTab)
+    const moreMenu = page.locator('.wb-panel .bmenu[role="menu"]')
+    await page.locator('.wb-panel .bnav[aria-label="More"]').click()
+    await expect(moreMenu).toBeVisible({ timeout: 20_000 })
+    await page.keyboard.press('Escape')
+    await expect(moreMenu).toHaveCount(0)
+    await showBrowse(page)
+    await expect(readingTitle(page)).toHaveText(/guide\.md$/)
+    await expect(outlineButton(page)).toHaveClass(/\bon\b/)
+  })
+
+  test('WB-R21: an image zoomed in Browse’s reading area is put away once another file is opened there from the Browse tree', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.binary)
+    await browseRow(page, fx.paths.binary).click()
+    await expect(readingTitle(page)).toHaveText(/logo\.png$/, { timeout: 25_000 })
+    await readingBody(page).locator('.img-wrap img').dispatchEvent('click')
+    await expect(zoomedImage(page)).toBeVisible({ timeout: 20_000 })
+
+    await browseRow(page, fx.paths.readme).click()
+    await expect(readingTitle(page)).toHaveText('README.koloft.md', { timeout: 25_000 })
+    await expect(readingBody(page)).toContainText('Baseline for the Files phase', {
+      timeout: 25_000
+    })
+    await expect(zoomedImage(page)).toHaveCount(0)
+  })
+
+  test('WB-R22: an image zoomed in Browse’s reading area is put away once Files switches to Changes: Esc there goes on to the session, and Browse shows no zoom when it comes back', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.binary)
+    await browseRow(page, fx.paths.binary).click()
+    await expect(readingTitle(page)).toHaveText(/logo\.png$/, { timeout: 25_000 })
+    await readingBody(page).locator('.img-wrap img').dispatchEvent('click')
+    await expect(zoomedImage(page)).toBeVisible({ timeout: 20_000 })
+
+    await halfBtn(page, 'Changes').click()
+    await expect(filesBody(page)).toHaveAttribute('data-view', 'changes', { timeout: 20_000 })
+    await caretOnThePanel(page)
+    await page.keyboard.press('Escape')
+    await expect
+      .configure({ soft: true })
+      .poll(() => focusOwner(page), { timeout: 15_000 })
+      .toBe('tui')
+
+    await halfBtn(page, 'Browse').click()
+    await expect(filesBody(page)).toHaveAttribute('data-view', 'browse', { timeout: 20_000 })
+    await expect(readingTitle(page)).toHaveText(/logo\.png$/, { timeout: 20_000 })
+    await expect(readingBody(page).locator('.img-wrap img')).toBeVisible({ timeout: 20_000 })
+    await expect(zoomedImage(page)).toHaveCount(0)
+  })
+
+  test('WB-R23: Back to source goes back to the Files view the page came from — Changes scrolled to its file for a Changes-opened page, Browse with the linking file for a page opened from a link there — whichever view Files shows meanwhile', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    fx.modifyTracked(7)
+    fx.modifyMarkdown()
+    fx.modifyHtml()
+    const linksMd = path.join(fx.root, 'backlink-links.md')
+    fs.writeFileSync(linksMd, `# Links\n\n[the report](${fx.rel(fx.paths.html)})\n`)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await showChanges(page)
+
+    const htmlRel = fx.rel(fx.paths.html)
+    const htmlRow = page.locator(`.wb-panel .cv-row[data-path="${htmlRel}"]`)
+    await expect(htmlRow).toBeVisible({ timeout: 40_000 })
+    await page.locator(`.wb-panel .cv-blk[data-path="${htmlRel}"] .cv-split`).click()
+    const fromChanges = await shownWebTabId(page)
+
+    await browseReady(page, fx.root)
+    await showTab(page, fromChanges)
+    await backToSource(page).click()
+    await expect(page.locator(WORKBENCH.tabFiles)).toHaveClass(/\bon\b/, { timeout: 20_000 })
+    await expect(filesBody(page)).toHaveAttribute('data-view', 'changes', { timeout: 20_000 })
+    await expect(htmlRow).toHaveClass(/\bactive\b/, { timeout: 20_000 })
+    await expect
+      .poll(
+        async () => {
+          const at = await streamAt(page, htmlRel)
+          return Math.abs(at.scrollTop - at.blockTop)
+        },
+        { timeout: 20_000 }
+      )
+      .toBeLessThanOrEqual(2)
+
+    await closeTabById(page, fromChanges)
+    await browseReady(page, fx.root)
+    await browseRow(page, linksMd).click()
+    await expect(readingTitle(page)).toHaveText('backlink-links.md', { timeout: 25_000 })
+    await readingBody(page).locator('a', { hasText: 'the report' }).click()
+    const fromLink = await shownWebTabId(page)
+
+    await showChanges(page)
+    await showTab(page, fromLink)
+    await backToSource(page).click()
+    await expect(page.locator(WORKBENCH.tabFiles)).toHaveClass(/\bon\b/, { timeout: 20_000 })
+    await expect(filesBody(page)).toHaveAttribute('data-view', 'browse', { timeout: 20_000 })
+    await expect(readingTitle(page)).toHaveText('backlink-links.md', { timeout: 20_000 })
+  })
+
+  test('WB-R22: a picture on this Mac deleted while Browse’s reading area shows it says "This file no longer exists." with Close tab, as a deleted text file does, never a broken picture', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.binary)
+    await browseRow(page, fx.paths.binary).click()
+    await expect(readingTitle(page)).toHaveText(/logo\.png$/, { timeout: 25_000 })
+    const picture = readingBody(page).locator('.img-wrap img')
+    await expect
+      .poll(() => picture.evaluate((el) => (el as HTMLImageElement).naturalWidth), {
+        timeout: 25_000
+      })
+      .toBe(1)
+
+    fs.rmSync(fx.paths.binary)
+    await page.locator(WORKBENCH.readingReload).click()
+    const why = page.locator(WORKBENCH.readingState)
+    await expect(why).toContainText('This file no longer exists.', { timeout: 25_000 })
+    await expect(picture).toHaveCount(0)
+    await why.getByRole('button', { name: 'Close tab' }).click()
+    await expect(page.locator(`${WORKBENCH.panel} .fv-read .fv-empty`)).toBeVisible()
+  })
 })
+
+const filesBody = (page: Page): Locator => page.locator('.wb-panel .fv')
+const backToSource = (page: Page): Locator => page.locator('.wb-panel .wb-backlink button')
+const filterButton = (page: Page): Locator =>
+  page.locator('.wb-panel .wb-bar button', { hasText: /^Filter/ })
+const filterMenu = (page: Page): Locator => page.locator('.wb-panel .fv-filters')
+const zoomedImage = (page: Page): Locator => page.locator('.wb-panel .wb-zoom')
+
+async function shownWebTabId(page: Page): Promise<string> {
+  await expect.poll(() => activeKind(page), { timeout: 30_000 }).toBe('web')
+  const id = await wbActiveTab(page).getAttribute('data-wb-tab-id')
+  expect(id).toBeTruthy()
+  return id!
+}
+
+async function showTab(page: Page, id: string): Promise<void> {
+  await page.locator(`${WORKBENCH.tab}[data-wb-tab-id="${id}"]`).click()
+  await expect(wbActiveTab(page)).toHaveAttribute('data-wb-tab-id', id, { timeout: 20_000 })
+}
+
+async function closeTabById(page: Page, id: string): Promise<void> {
+  const tab = page.locator(`${WORKBENCH.tab}[data-wb-tab-id="${id}"]`)
+  await tab.locator(WORKBENCH.tabCloseIn).click()
+  await expect(tab).toHaveCount(0, { timeout: 20_000 })
+}
+
+async function caretOnThePanel(page: Page): Promise<void> {
+  await workbenchPanel(page).focus()
+  await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
+}
+
+async function escGoesOnToTheSession(page: Page): Promise<void> {
+  await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
+  await page.keyboard.press('Escape')
+  await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('tui')
+}
+
+function viewButton(page: Page, label: 'Rendered' | 'Diff'): Locator {
+  return page.locator('.wb-panel .seg[aria-label="View mode"] button:visible', {
+    hasText: new RegExp(`^${label}$`)
+  })
+}
+
+function outlineButton(page: Page): Locator {
+  return page.locator('.wb-panel .icobtn[aria-label="Outline"]:visible')
+}
+
+async function switchOutlineOn(page: Page): Promise<void> {
+  await viewButton(page, 'Rendered').click()
+  await expect(outlineButton(page)).toBeEnabled({ timeout: 20_000 })
+  await outlineButton(page).click()
+  await expect(outlineButton(page)).toHaveClass(/\bon\b/)
+}
+
+async function escClosesTheDrawnOutline(page: Page): Promise<void> {
+  const drawn = page.locator('.wb-panel .outline-list:visible')
+  await expect(drawn).toBeVisible({ timeout: 20_000 })
+  await caretOnThePanel(page)
+  await page.keyboard.press('Escape')
+  await expect(drawn).toHaveCount(0, { timeout: 15_000 })
+  await expect(outlineButton(page)).not.toHaveClass(/\bon\b/)
+  expect(await focusOwner(page)).toBe('panel')
+}
+
+async function openGuideWithItsOutline(
+  page: Page,
+  fx: ReturnType<typeof setupChangeFixture>
+): Promise<void> {
+  await showBrowse(page)
+  await expandTo(page, fx.root, fx.paths.markdown)
+  await browseRow(page, fx.paths.markdown).click()
+  await expect(readingTitle(page)).toHaveText(/guide\.md$/, { timeout: 25_000 })
+  await switchOutlineOn(page)
+}

@@ -63,10 +63,14 @@ describe('ProgramStatusParser (OSC 7501)', () => {
     )
   })
 
-  it('turns working into a prompt, idle, done and error into a stop, and blocked into a question or approval', () => {
+  it('turns working into a prompt, idle and done into a stop, error into a failed stop with its message, and blocked into a question or approval', () => {
     expect(statusEvent({ state: 'working' })).toEqual({ type: 'prompt' })
-    for (const state of ['idle', 'done', 'error'])
-      expect(statusEvent({ state })).toEqual({ type: 'stop' })
+    for (const state of ['idle', 'done']) expect(statusEvent({ state })).toEqual({ type: 'stop' })
+    expect(statusEvent({ state: 'error' })).toEqual({ type: 'stop', failed: '' })
+    expect(statusEvent({ state: 'error', msg: 'Error 500\n  retry later' })).toEqual({
+      type: 'stop',
+      failed: 'Error 500 retry later'
+    })
     expect(statusEvent({ state: 'blocked', kind: 'permission' })).toEqual({
       type: 'notify',
       need: 'approval'

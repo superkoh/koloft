@@ -1,4 +1,4 @@
-import { execFile } from 'child_process'
+import { execFile, execFileSync } from 'child_process'
 
 export interface ProcessRow {
   pid: number
@@ -20,6 +20,7 @@ export interface ProcessTable {
 
 export interface ProcessTables {
   fresh(): Promise<ProcessTable | null>
+  startedByNow(): Promise<ProcessTable | null>
   eachRound(periodMs: number): Promise<ProcessTable | null>
 }
 
@@ -84,15 +85,25 @@ export function psEnvironment(): NodeJS.ProcessEnv {
   return { ...env, LC_CTYPE: LC_ALL ?? env.LC_CTYPE, LC_TIME: 'C', TZ: 'UTC' }
 }
 
+const psOptions = () => ({
+  env: psEnvironment(),
+  maxBuffer: 8 * 1024 * 1024,
+  timeout: PS_DEADLINE_MS,
+  encoding: 'utf8' as const
+})
+
 function readPs(): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile(
-      'ps',
-      ['-axo', PS_COLUMNS],
-      { env: psEnvironment(), maxBuffer: 8 * 1024 * 1024, timeout: PS_DEADLINE_MS },
-      (err, stdout) => resolve(err ? null : stdout)
-    )
+    execFile('ps', ['-axo', PS_COLUMNS], psOptions(), (err, stdout) => resolve(err ? null : stdout))
   })
+}
+
+export function processTableNow(): ProcessTable | null {
+  try {
+    return parseProcessTable(execFileSync('ps', ['-axo', PS_COLUMNS], psOptions()), Date.now())
+  } catch {
+    return null
+  }
 }
 
 const newEachRound = (periodMs: number): number => periodMs / 2
@@ -123,7 +134,11 @@ export function processTables(ps: () => Promise<string | null> = readPs): Proces
   }
   const recent = async (maxAgeMs: number): Promise<ProcessTable | null> =>
     latest && Date.now() - latest.at < maxAgeMs ? latest : (reading ?? start())
-  return { fresh, eachRound: (periodMs) => recent(newEachRound(periodMs)) }
+  return {
+    fresh,
+    startedByNow: () => reading ?? start(),
+    eachRound: (periodMs) => recent(newEachRound(periodMs))
+  }
 }
 
 export const sharedProcessTable = processTables()

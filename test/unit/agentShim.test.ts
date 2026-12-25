@@ -4,17 +4,23 @@ import os from 'os'
 import path from 'path'
 import { spawn } from 'child_process'
 
-vi.mock('node-pty', () => ({ spawn: vi.fn() }))
-
 import {
   SHARED_FOLDER_AGENT_SHIM,
   REMOTE_AGENT_SHIM,
+  buildRemoteAgentShim,
+  buildSharedFolderAgentShim,
+  folderAgentShim,
+  verbsWaitingForOwner,
   writeAgentShim
 } from '../../src/main/agentShim'
+import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '../../src/core/plugin'
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
+import { writeAgentToolsSudoShims } from '../../src/plugins/passwords/main/sudoShim'
 import { AGENT_SHIM_WAITS_MS, answered, refused } from '../../src/core/command'
+import { CONNECTOR_WRITE_ASK_WAIT_MS } from '../../src/core/connector'
 import { AgentRequests, replyJson, REQUEST_NAME } from '../../src/main/agentRequests'
 import { passOf } from '../../src/main/tabPass'
+import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import { testCommands } from './helpers/testCommands'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../src/main/jsonDrops'
 import type { SessionInfo } from '../../src/shared/types'
@@ -53,14 +59,17 @@ const session = (tabId: string): SessionInfo => ({
   updatedAt: 1
 })
 
-function listen(dir: string): void {
-  watcher = new AgentRequests({
+const koloftsSide = (): AgentRequests =>
+  new AgentRequests({
     commands,
     tab: () => ({ util: false }),
     session,
     enabled: () => true,
     alive: () => true
-  }).watch(dir)
+  })
+
+function listen(dir: string): void {
+  watcher = koloftsSide().watch(dir)
 }
 
 function run(
@@ -101,7 +110,68 @@ const claudeEnv = (): Record<string, string> => ({
   KOLOFT_AGENT_DIR: agentDir,
   KOLOFT_TAB_ID: TAB,
   KOLOFT_TAB_PASS: passOf(TAB),
-  KOLOFT_PID: String(process.pid)
+  KOLOFT_PID_FILE: fileNamingTheRunningKoloft(base, process.pid)
+})
+
+describe('koloft command while Koloft is away and its tab goes on', () => {
+  // ADR-0062
+  it('says at once that Koloft is not running, in a tab with a folder of its own or the shared one, leaving no request behind, and works again once the next Koloft is there', async () => {
+    const pidFile = path.join(base, 'the-koloft-there-is')
+    const shim = path.join(shimDir, 'koloft-own')
+    const itsText = folderAgentShim('agy', agentDir, '/tmp/guide.txt', 'cannot write', pidFile)
+    fs.writeFileSync(shim, itsText, { mode: 0o755 })
+    const from = Date.now()
+    const inTheSharedOne = { ...claudeEnv(), KOLOFT_PID_FILE: pidFile }
+    for (const asked of [
+      run(shim, ['echo', 'hi'], {}),
+      run(path.join(shimDir, 'koloft'), ['echo', 'hi'], inTheSharedOne)
+    ])
+      expect(await asked).toEqual({
+        status: 1,
+        stdout: '',
+        stderr: 'koloft: Koloft is not running.\n'
+      })
+    expect(Date.now() - from).toBeLessThan(AGENT_SHIM_WAITS_MS)
+    expect(fs.readdirSync(agentDir)).toEqual([])
+
+    fs.writeFileSync(pidFile, String(process.pid))
+    const asked = run(shim, ['echo', 'hi'], { KOLOFT_TAB_PASS: passOf(TAB) })
+    const [request] = await vi.waitUntil(() => {
+      const names = fs.readdirSync(agentDir).filter((name) => /^req-.*\.json$/.test(name))
+      return names.length && names
+    })
+    const raw = JSON.parse(fs.readFileSync(path.join(agentDir, request), 'utf8'))
+    await koloftsSide().answerFor(TAB, agentDir, request, raw)
+    expect(await asked).toMatchObject({ status: 0, stdout: 'hi\n' })
+  })
+})
+
+describe('koloft command still waiting for an answer when Koloft leaves', () => {
+  // ADR-0062
+  it.each(['quits', 'restarts'])(
+    'ends at once and says so when Koloft %s, in a tab with a folder of its own or the shared one',
+    async (how) => {
+      const pidFile = path.join(base, 'the-koloft-there-is')
+      const itsOwn = path.join(shimDir, 'koloft-own')
+      const itsText = folderAgentShim('agy', agentDir, '/tmp/guide.txt', 'cannot write', pidFile)
+      fs.writeFileSync(itsOwn, itsText, { mode: 0o755 })
+      for (const shim of [itsOwn, path.join(shimDir, 'koloft')]) {
+        fs.writeFileSync(pidFile, String(process.pid))
+        const asked = run(shim, ['session', 'answer'], { ...claudeEnv(), KOLOFT_PID_FILE: pidFile })
+        await vi.waitUntil(() => fs.readdirSync(agentDir).length)
+        const from = Date.now()
+        if (how === 'quits') fs.rmSync(pidFile)
+        else fs.writeFileSync(pidFile, String(process.ppid))
+        expect(await asked).toEqual({
+          status: 1,
+          stdout: '',
+          stderr: 'koloft: Koloft quit before it answered. Ask again once it is open.\n'
+        })
+        expect(Date.now() - from).toBeLessThan(AGENT_SHIM_WAITS_MS)
+        for (const left of fs.readdirSync(agentDir)) fs.rmSync(path.join(agentDir, left))
+      }
+    }
+  )
 })
 
 describe('koloft command in a Claude session', () => {
@@ -229,6 +299,20 @@ exit 0
     ])
   })
 
+  // ADR-0039 ADR-0052
+  it('run by a Codex server an earlier tab started, outside tmux, sends the tab id and pass that server started with', async () => {
+    const r = await runOnTheMachine('', {
+      KOLOFT_TAB_ID: 'first-tab',
+      KOLOFT_TAB_PASS: 'first-pass',
+      TMUX: '',
+      TMUX_PANE: ''
+    })
+    expect(r.stdout).toBe('hi\n')
+    expect(r.raws).toEqual([
+      expect.objectContaining({ tabId: 'first-tab', pass: 'first-pass', tmux: '' })
+    ])
+  })
+
   it('finds its tmux session by the processes it runs under, so a TMUX_PANE naming another tab’s pane does not hand it that tab’s pass', async () => {
     const r = await runOnTheMachine('', { KOLOFT_TAB_PASS: 'mine', TMUX_PANE: '%3' })
     expect(r.raws).toEqual([expect.objectContaining({ tabId: TAB, pass: 'mine', tmux: 'k-mine' })])
@@ -249,6 +333,50 @@ exit 0
     ])
     expect(fs.readdirSync(hookDir)).toEqual([])
   })
+
+  const ONLY_NO_ANSWER = /^koloft: Koloft did not answer\.\n$/
+  it.each([
+    {
+      when: 'Koloft last reached that machine 7 minutes ago, it says so and that its computer is asleep or offline or Koloft is closed',
+      lastLookMinutesAgo: 7,
+      said: /^koloft: Koloft did not answer\. .*\b7 minutes ago\b.*asleep or offline.*Koloft is closed.*\n$/
+    },
+    {
+      when: 'Koloft reached that machine moments ago, it says only that Koloft did not answer',
+      lastLookMinutesAgo: 0,
+      said: ONLY_NO_ANSWER
+    },
+    {
+      when: 'Koloft never left a mark on that machine, it says only that Koloft did not answer',
+      lastLookMinutesAgo: undefined,
+      said: ONLY_NO_ANSWER
+    }
+  ])(
+    'when nobody answers and $when, exits 1 and takes its request back',
+    async ({ lastLookMinutesAgo, said }) => {
+      const hookDir = path.join(base, '.koloft', 'hook-sessions')
+      fs.mkdirSync(hookDir, { recursive: true })
+      if (lastLookMinutesAgo !== undefined) {
+        const lookedAt = Math.floor(Date.now() / 1000) - lastLookMinutesAgo * 60
+        fs.writeFileSync(path.join(base, '.koloft', 'last-look'), `${lookedAt}\n`)
+      }
+      const remoteShim = path.join(base, 'koloft-on-the-machine')
+      fs.writeFileSync(remoteShim, REMOTE_AGENT_SHIM, { mode: 0o755 })
+      const sleepThatTakesNoTime = path.join(shimDir, 'sleep')
+      fs.writeFileSync(sleepThatTakesNoTime, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+
+      const r = await run(remoteShim, ['session', 'list'], {
+        HOME: base,
+        PATH: `${shimDir}:/usr/bin:/bin`,
+        KOLOFT_TAB_ID: TAB
+      })
+      expect(r.status).toBe(1)
+      expect(r.stdout).toBe('')
+      expect(r.stderr).toMatch(said)
+      expect(fs.readdirSync(hookDir)).toEqual([])
+    },
+    30_000
+  )
 
   it('killed while it waits, it takes its request back, so no answer is ever written for nobody', async () => {
     const hookDir = path.join(base, '.koloft', 'hook-sessions')
@@ -274,7 +402,13 @@ describe('koloft command in a Codex session', () => {
   beforeEach(() => {
     requestDir = path.join(base, 'codex-requests')
     fs.mkdirSync(requestDir)
-    writeAgentShim(shimDir, requestDir, 'codex', CANNOT_WRITE_THE_REQUEST.codex)
+    writeAgentShim(
+      shimDir,
+      requestDir,
+      'codex',
+      CANNOT_WRITE_THE_REQUEST.codex,
+      writeAgentToolsSudoShims
+    )
   })
 
   afterEach(() => {
@@ -315,14 +449,6 @@ describe('koloft command in a Codex session', () => {
       expect(guide.stdout).toBe(agentGuide() + '\n')
     }
   })
-
-  it("prints the guide with its project's own rules for picking a model, quotes and $ kept as written", async () => {
-    const rules = 'Code: "opus", high — not $HOME or `whoami`.'
-    writeAgentShim(shimDir, requestDir, 'codex', CANNOT_WRITE_THE_REQUEST.codex, rules)
-    const guide = await run(path.join(shimDir, 'koloft'), ['help'], {})
-    expect(guide.stdout).toBe(agentGuide(rules) + '\n')
-    expect(guide.stdout).toContain(rules)
-  })
 })
 
 describe('koloft command in a Codex or Antigravity session says which agent it runs in, and what stops it', () => {
@@ -336,7 +462,8 @@ describe('koloft command in a Codex or Antigravity session says which agent it r
         shimDir,
         path.join(base, `${backend}-requests`),
         backend,
-        CANNOT_WRITE_THE_REQUEST[backend]
+        CANNOT_WRITE_THE_REQUEST[backend],
+        writeAgentToolsSudoShims
       )
       const r = await run(path.join(shimDir, 'koloft'), ['note'], {})
       expect(r.status).toBe(1)
@@ -352,7 +479,13 @@ describe('koloft command in a Codex or Antigravity session says which agent it r
     async (backend, said) => {
       const requestDir = path.join(base, `${backend}-requests`)
       fs.mkdirSync(requestDir, { mode: 0o555 })
-      writeAgentShim(shimDir, requestDir, backend, CANNOT_WRITE_THE_REQUEST[backend])
+      writeAgentShim(
+        shimDir,
+        requestDir,
+        backend,
+        CANNOT_WRITE_THE_REQUEST[backend],
+        writeAgentToolsSudoShims
+      )
       try {
         const r = await run(path.join(shimDir, 'koloft'), ['note'], {})
         expect(r.status).toBe(1)
@@ -362,4 +495,199 @@ describe('koloft command in a Codex or Antigravity session says which agent it r
       }
     }
   )
+})
+
+describe('koloft connector-setup in a Codex session whose sandbox is read-only', () => {
+  it.each([['capture'], ['oauth'], ['ask-paste']])(
+    'connector-setup %s fails at once with the plain read-only line instead of waiting for the owner',
+    async (sub) => {
+      const requestDir = path.join(base, 'codex-read-only-requests')
+      fs.mkdirSync(requestDir, { mode: 0o555 })
+      writeAgentShim(
+        shimDir,
+        requestDir,
+        'codex',
+        CANNOT_WRITE_THE_REQUEST.codex,
+        writeAgentToolsSudoShims
+      )
+      try {
+        const began = Date.now()
+        const r = await run(path.join(shimDir, 'koloft'), ['connector-setup', sub], {})
+        expect(r.status).toBe(1)
+        expect(r.stderr).toBe(`${CANNOT_WRITE_THE_REQUEST.codex}\n`)
+        expect(Date.now() - began).toBeLessThan(AGENT_SHIM_WAITS_MS)
+        expect(fs.readdirSync(requestDir)).toEqual([])
+      } finally {
+        fs.chmodSync(requestDir, 0o700)
+      }
+    }
+  )
+})
+
+describe('dynamic waitsForOwner long-wait branches in local and remote shims', () => {
+  const samplePlugins: PluginManifest[] = [
+    {
+      formatVersion: PLUGIN_FORMAT_VERSION,
+      id: 'service-a',
+      name: 'Service A',
+      does: 'Test connector A',
+      mandatory: false,
+      needs: [],
+      kind: 'connector',
+      commands: [{ verb: 'mail', waitsForOwner: true }, { verb: 'plain' }]
+    },
+    {
+      formatVersion: PLUGIN_FORMAT_VERSION,
+      id: 'service-b',
+      name: 'Service B',
+      does: 'Test connector B',
+      mandatory: false,
+      needs: [],
+      kind: 'connector',
+      commands: [{ verb: 'chat', waitsForOwner: true }]
+    }
+  ]
+
+  it('collects waitsForOwner verbs without duplicates and rejects unsafe shell characters', () => {
+    expect(verbsWaitingForOwner(samplePlugins)).toEqual(['mail', 'chat'])
+    expect(() =>
+      verbsWaitingForOwner([
+        {
+          formatVersion: PLUGIN_FORMAT_VERSION,
+          id: 'bad',
+          name: 'Bad',
+          does: 'Bad',
+          mandatory: false,
+          needs: [],
+          commands: [{ verb: 'bad;rm', waitsForOwner: true }]
+        }
+      ])
+    ).toThrow(/Unsafe verb/)
+  })
+
+  it('emits an 11-minute wait limit in shared, folder, and remote shims for waitsForOwner commands and executes cleanly', async () => {
+    const sharedScript = buildSharedFolderAgentShim(samplePlugins)
+    const remoteScript = buildRemoteAgentShim(samplePlugins)
+    const folderScript = folderAgentShim(
+      'codex',
+      agentDir,
+      '/tmp/guide.txt',
+      'cannot write',
+      undefined,
+      samplePlugins
+    )
+
+    expect(sharedScript).toContain('case "$1" in mail|chat) limit=13200 ;; esac')
+    expect(folderScript).toContain('case "$1" in mail|chat) limit=13200 ;; esac')
+    expect(remoteScript).toContain('case "$1" in mail|chat) limit=2640 ;; esac')
+
+    const localShim = path.join(shimDir, 'koloft-long-wait')
+    fs.writeFileSync(localShim, sharedScript, { mode: 0o755 })
+    const localCommands = testCommands({
+      mail: (args) => answered(`mail:${args.join(' ')}`)
+    })
+    watcher = new AgentRequests({
+      commands: localCommands,
+      tab: () => ({ util: false }),
+      session,
+      enabled: () => true,
+      alive: () => true
+    }).watch(agentDir)
+    const r = await run(localShim, ['mail', 'send'], claudeEnv())
+    expect(r.status).toBe(0)
+    expect(r.stdout).toBe('mail:send\n')
+  })
+})
+
+describe('how long koloft waits for an answer to a gh command', () => {
+  const ON_THE_LIST = ['gh', 'repo', 'delete', 'o/r']
+  const OTHERS_ON_THE_LIST = [
+    ['gh-ask', 'repo', 'delete', 'o/r'],
+    ['gh', 'api', '-XDELETE', 'repos/o/r/keys/7'],
+    ['gh', '--account', 'bob', 'repo', 'delete', 'o/r'],
+    ['gh', 'repo', '--account=bob', 'delete', 'o/r'],
+    ['gh', 'repo', 'delete', 'o/r', '--account', 'bob'],
+    ['gh', 'api', '--account', 'bob', '-XDELETE', 'repos/o/r/keys/7'],
+    ['gh', '--account=bob', 'api', 'repos/o/r/keys/7', '-X', 'DELETE']
+  ]
+  const EVERYDAY = [
+    ['gh', '--account', 'bob', 'pr', 'view', '5'],
+    ['gh', 'pr', 'view', '5'],
+    ['gh', 'issue', 'comment', '5', '--body', 'delete the keys']
+  ]
+  const GIVES_UP = { status: 1, stdout: '', stderr: 'koloft: Koloft did not answer.\n' }
+  const THE_OWNER_HAS_S = CONNECTOR_WRITE_ASK_WAIT_MS / 1000
+
+  async function waits(
+    shim: string,
+    words: string[],
+    env: Record<string, string>,
+    requestsIn: string,
+    answerAfterS = Infinity
+  ): Promise<{ status: number; stdout: string; stderr: string; seconds: number }> {
+    const slept = path.join(base, 'slept')
+    const sleepThatStartsNoProcess = path.join(base, 'sleep-that-starts-no-process')
+    const answer = replyJson(answered('allowed'))
+    fs.writeFileSync(
+      sleepThatStartsNoProcess,
+      `exec 9>'${slept}'
+slept_ms=0
+sleep() {
+  local s req
+  printf -v s %.3f "$1"
+  slept_ms=$((slept_ms + 10#\${s/./}))
+  echo "$slept_ms" >&9
+  [ "$slept_ms" = ${answerAfterS * 1000} ] || return 0
+  for req in '${requestsIn}'/req-*.json; do
+    printf %s '${answer}' > '${requestsIn}'/res-"\${req##*/req-}"
+  done
+}
+`
+    )
+    const r = await run(shim, words, { ...env, BASH_ENV: sleepThatStartsNoProcess })
+    const seconds = Number(fs.readFileSync(slept, 'utf8').trim().split('\n').at(-1)) / 1000
+    return { ...r, seconds }
+  }
+
+  async function expectWaits(
+    shim: string,
+    env: Record<string, string>,
+    requestsIn: string,
+    everydayS: number
+  ): Promise<void> {
+    for (const words of EVERYDAY)
+      expect(await waits(shim, words, env, requestsIn), words.join(' ')).toEqual({
+        ...GIVES_UP,
+        seconds: everydayS
+      })
+
+    const answeredLate: [string[], number][] = [
+      [ON_THE_LIST, THE_OWNER_HAS_S + 1],
+      ...OTHERS_ON_THE_LIST.map((words): [string[], number] => [words, 2 * everydayS])
+    ]
+    for (const [words, late] of answeredLate)
+      expect(await waits(shim, words, env, requestsIn, late), words.join(' ')).toEqual({
+        status: 0,
+        stdout: 'allowed\n',
+        stderr: '',
+        seconds: late
+      })
+  }
+
+  it('on this Mac the usual 10 seconds for an everyday one, while one the owner is asked about still takes an answer that comes after the 10 minutes the owner has', async () => {
+    await expectWaits(path.join(shimDir, 'koloft'), claudeEnv(), agentDir, 10)
+  })
+
+  it('on a remote machine 60 seconds for an everyday one, while one the owner is asked about still takes an answer that comes after the 10 minutes the owner has, and gives up soon after', async () => {
+    const shim = path.join(base, 'koloft-on-the-machine')
+    fs.writeFileSync(shim, REMOTE_AGENT_SHIM, { mode: 0o755 })
+    const requestsIn = path.join(base, '.koloft', 'hook-sessions')
+    const env = { HOME: base, KOLOFT_TAB_ID: TAB }
+    await expectWaits(shim, env, requestsIn, 60)
+
+    const { seconds, ...unanswered } = await waits(shim, ON_THE_LIST, env, requestsIn)
+    expect(unanswered).toEqual(GIVES_UP)
+    expect(seconds).toBeGreaterThan(THE_OWNER_HAS_S)
+    expect(seconds).toBeLessThan(THE_OWNER_HAS_S + 120)
+  })
 })

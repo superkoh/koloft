@@ -7,6 +7,7 @@ import { launchMode, RemoteSync, type RemoteTarget } from '../../src/main/remote
 import { HOOKS_CHANGED } from '../../src/main/remote/install'
 import type { RunResult } from '../../src/main/remote/ssh'
 import { claudeRecordsFolder } from '../../src/agents/claude/main/claudeMirror'
+import { encodeCwd } from '../../src/shared/cwdKey'
 
 let runs: string[]
 let rsyncs: string[]
@@ -21,7 +22,10 @@ let rsyncGate: Promise<void>
 let hookPullGate: Promise<void>
 let target: RemoteTarget
 let sync: RemoteSync
+let bellSaid: string[]
+let bellSilent: string[]
 interface Bell {
+  says: (line: string) => void
   ring: () => void
   end: () => void
   stopped: boolean
@@ -50,6 +54,7 @@ function make(): RemoteSync {
     },
     listen: (_host, _cmd, onLine, onEnd) => {
       const bell: Bell = {
+        says: onLine,
         ring: () => onLine(HOOKS_CHANGED),
         end: () => {
           bell.stopped = true
@@ -65,7 +70,9 @@ function make(): RemoteSync {
     targets: () => [target],
     heartbeatPieces: () => [],
     onChange: (host) => changes.push(host),
-    onLeft: (host, ids) => lefts.push(`${host}:${ids.join(',')}`)
+    onLeft: (host, ids) => lefts.push(`${host}:${ids.join(',')}`),
+    onBellSaid: (host, line) => bellSaid.push(`${host}: ${line}`),
+    onBellSilent: (host) => bellSilent.push(host)
   })
 }
 
@@ -86,6 +93,8 @@ beforeEach(() => {
   hookPullGate = Promise.resolve()
   changes = []
   lefts = []
+  bellSaid = []
+  bellSilent = []
   bells = []
   target = {
     host: 'devbox',
@@ -271,7 +280,7 @@ it("hands on each agent's lines of the machine's heartbeat, stamped with when th
 
 // AGY§29
 it('says what is new in the mirror appeared on the machine after the round before the last one that pulled it began, skipping a failed heartbeat and a round whose pull failed', async () => {
-  const pullFails = { code: 23, stdout: '', stderr: 'rsync error' }
+  const pullFails = { code: 12, stdout: '', stderr: 'rsync error' }
   const asked: number[] = []
   const answered = (): Promise<RunResult> => {
     asked.push(Date.now())
@@ -288,6 +297,29 @@ it('says what is new in the mirror appeared on the machine after the round befor
   expect(runs).toHaveLength(4)
   expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
 })
+
+// AGY§29 PLATFORM§34
+for (const code of [23, 24])
+  it(`a round whose hook pull exits ${code}, which counts as pulled, leaves what is new in the mirror dated from the last round whose pull copied everything, and the next such round moves it on`, async () => {
+    const asked: number[] = []
+    answerWhenQueueEmpty = () => {
+      asked.push(Date.now())
+      rsyncAnswer =
+        asked.length === 2 ? { code, stdout: '', stderr: 'some files vanished' } : ok('')
+      return Promise.resolve(ok(''))
+    }
+    const afterRound = async (n: number): Promise<void> => {
+      while (asked.length < n) await tick(100)
+      await tick(1)
+    }
+    sync.start()
+    await afterRound(2)
+    expect(sync.mirrorPulledThisRun('devbox')).toBe(true)
+    await afterRound(3)
+    expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
+    await afterRound(4)
+    expect(sync.newInTheMirrorSince('devbox')).toBe(asked[2])
+  })
 
 it('says the same while the hook pull that brings the lines in is still running as once it is over', async () => {
   const asked: number[] = []
@@ -372,14 +404,32 @@ it('pulls the slug of the path the machine resolved, not the one that was pinned
   expect(rsyncFlags[2]).toContain('--include=/-mnt-disk2-api*/')
 })
 
+function copiedByRealRsync(flags: string[], filesOnTheMachine: string[]): string[] {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-mirror-'))
+  try {
+    const src = path.join(root, 'src')
+    for (const f of filesOnTheMachine) {
+      fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true })
+      fs.writeFileSync(path.join(src, f), 'x')
+    }
+    const dst = path.join(root, 'dst')
+    const r = spawnSync('rsync', ['-a', ...flags, `${src}/`, `${dst}/`], { encoding: 'utf8' })
+    expect(r.stderr).toBe('')
+    return fs
+      .readdirSync(dst, { recursive: true, encoding: 'utf8' })
+      .filter((f) => fs.statSync(path.join(dst, f)).isFile())
+      .sort()
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+}
+
 // CC§2 PLATFORM§34
 it("mirrors the workspace's transcripts, their title files and each session's own folder (subagent transcripts), and nothing of other projects", async () => {
   sync.start()
   await tick(1)
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-mirror-'))
-  try {
-    const src = path.join(root, 'src')
-    for (const f of [
+  expect(
+    copiedByRealRsync(rsyncFlags[0], [
       '-home-koh-api/s1.jsonl',
       '-home-koh-api/s1.title',
       '-home-koh-api/notes.txt',
@@ -387,28 +437,56 @@ it("mirrors the workspace's transcripts, their title files and each session's ow
       '-home-koh-api--wt/s2.jsonl',
       '-srv-www/s3.jsonl',
       '-srv-www/s3/subagents/agent-b.jsonl'
-    ]) {
-      fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true })
-      fs.writeFileSync(path.join(src, f), 'x')
-    }
-    const dst = path.join(root, 'dst')
-    const r = spawnSync('rsync', ['-a', ...rsyncFlags[0], `${src}/`, `${dst}/`], {
-      encoding: 'utf8'
-    })
-    expect(r.stderr).toBe('')
-    const mirrored = fs
-      .readdirSync(dst, { recursive: true, encoding: 'utf8' })
-      .filter((f) => fs.statSync(path.join(dst, f)).isFile())
-      .sort()
-    expect(mirrored).toEqual([
-      '-home-koh-api--wt/s2.jsonl',
-      '-home-koh-api/s1.jsonl',
-      '-home-koh-api/s1.title',
-      '-home-koh-api/s1/subagents/agent-a.jsonl'
     ])
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true })
-  }
+  ).toEqual([
+    '-home-koh-api--wt/s2.jsonl',
+    '-home-koh-api/s1.jsonl',
+    '-home-koh-api/s1.title',
+    '-home-koh-api/s1/subagents/agent-a.jsonl'
+  ])
+})
+
+const CLAUDE_CODE_CUTS_A_FOLDER_NAME_TO_ITS_FIRST_CHARS = 200
+const folderClaudeCodeWritesFor = (cwd: string, suffixItAdds: string): string =>
+  `${encodeCwd(cwd).slice(0, CLAUDE_CODE_CUTS_A_FOLDER_NAME_TO_ITS_FIRST_CHARS)}-${suffixItAdds}`
+const LONG_WORKSPACE = `/home/koh/${'a-very-long-folder-name-'.repeat(9)}api`
+const OTHER_LONG_PROJECT = `/home/koh/${'another-long-folder-name-'.repeat(9)}web`
+
+// CC§2 PLATFORM§34
+it('mirrors the transcripts of a workspace whose Claude Code folder name was cut to its first 200 characters plus a suffix, and of its worktrees, beside a short workspace, and nothing of other projects', async () => {
+  expect(encodeCwd(LONG_WORKSPACE).length).toBeGreaterThan(
+    CLAUDE_CODE_CUTS_A_FOLDER_NAME_TO_ITS_FIRST_CHARS
+  )
+  target = { ...target, paths: ['/home/koh/api', LONG_WORKSPACE] }
+  sync.start()
+  await tick(1)
+  const long = folderClaudeCodeWritesFor(LONG_WORKSPACE, 'ezjn6r')
+  const longWorktree = folderClaudeCodeWritesFor(
+    `${LONG_WORKSPACE}/.claude/worktrees/fix`,
+    '1r7vc7'
+  )
+  const otherLong = folderClaudeCodeWritesFor(OTHER_LONG_PROJECT, 'q8w2zx')
+  expect(
+    copiedByRealRsync(rsyncFlags[0], [
+      `${long}/s1.jsonl`,
+      `${long}/s1.title`,
+      `${long}/s1/subagents/agent-a.jsonl`,
+      `${longWorktree}/s2.jsonl`,
+      '-home-koh-api/s3.jsonl',
+      '-home-koh-api--claude-worktrees-wt/s4.jsonl',
+      '-srv-www/s5.jsonl',
+      `${otherLong}/s6.jsonl`
+    ])
+  ).toEqual(
+    [
+      `${long}/s1.jsonl`,
+      `${long}/s1.title`,
+      `${long}/s1/subagents/agent-a.jsonl`,
+      `${longWorktree}/s2.jsonl`,
+      '-home-koh-api/s3.jsonl',
+      '-home-koh-api--claude-worktrees-wt/s4.jsonl'
+    ].sort()
+  )
 })
 
 it('asks about every folder pinned on the machine, and again at once after a poke', async () => {
@@ -617,6 +695,101 @@ it('while a session on the machine works or was just typed into, a hook landing 
   bells[bells.length - 1].ring()
   await tick(500)
   expect(runs.length).toBe(afterSilenced)
+})
+
+it('hands on a request the open line to the machine says, at once and whole, while the round under way is still stuck copying the session files and has not come to the hook folder', async () => {
+  let transcripts = '1 10'
+  answerWhenQueueEmpty = () =>
+    Promise.resolve(ok(`transcripts ${transcripts}\nhooks 7 70\nk-aaa\n`))
+  sync.start()
+  await tick(1)
+  transcripts = '2 11'
+  rsyncGate = new Promise(() => {})
+  const copied = rsyncs.length
+  await tick(2000)
+  expect(rsyncs.slice(copied)).toEqual(['devbox .claude/projects'])
+
+  liveBells()[0].says('request req-r1.json pty-a e30= - -')
+  liveBells()[0].ring()
+  expect(bellSaid).toEqual(['devbox: request req-r1.json pty-a e30= - -'])
+  await tick(5000)
+  expect(rsyncs.slice(copied)).toEqual(['devbox .claude/projects'])
+  expect(bellSilent).toEqual([])
+})
+
+const HEARTBEAT_RAN_OUT_OF_TIME: RunResult = { code: null, stdout: '', stderr: '' }
+const LINK_BROKE: RunResult = { code: 255, stdout: '', stderr: 'broken pipe' }
+const LONGER_THAN_A_MACHINE_STAYS_FAST_MS = 60_000
+
+it.each([
+  ['come through', ok('')],
+  ['fail another way', { code: 23, stdout: '', stderr: 'rsync error' }],
+  [
+    'are refused by a full connection',
+    {
+      code: 255,
+      stdout: '',
+      stderr: 'mux_client_request_session: session request failed: Session open refused by peer'
+    }
+  ]
+])(
+  'keeps the one open line to a machine that went quiet while its copies run out of time, and closes it, saying so, once they %s',
+  async (_how, copiesNow) => {
+    sync.start()
+    await tick(1)
+    const line = liveBells()[0]
+    target = { ...target, busy: false }
+    rsyncAnswer = { code: null, stdout: '', stderr: '' }
+    await tick(LONGER_THAN_A_MACHINE_STAYS_FAST_MS)
+    expect(liveBells()).toEqual([line])
+    expect(bells).toHaveLength(1)
+    expect(bellSilent).toEqual([])
+
+    rsyncAnswer = copiesNow
+    await tick(10_000)
+    expect(liveBells()).toEqual([])
+    expect(bellSilent).toEqual(['devbox'])
+  }
+)
+
+it('keeps the open line across a heartbeat that ran out of time, still handing on what it says, and closes it, saying so, once the link broke, or once no agent tab is left there', async () => {
+  const roundAnswers = async (answer: RunResult): Promise<void> => {
+    answerWhenQueueEmpty = () => Promise.resolve(answer)
+    sync.pokeNow('devbox')
+    await tick(1)
+  }
+  sync.start()
+  await tick(1)
+  const line = liveBells()[0]
+  await roundAnswers(HEARTBEAT_RAN_OUT_OF_TIME)
+  expect(sync.connected('devbox')).toBe(false)
+  expect(liveBells()).toEqual([line])
+  line.says('request-taken-back req-r1.json')
+  expect(bellSaid).toEqual(['devbox: request-taken-back req-r1.json'])
+  expect(bellSilent).toEqual([])
+
+  await roundAnswers(LINK_BROKE)
+  expect(liveBells()).toEqual([])
+  expect(bellSilent).toEqual(['devbox'])
+
+  await roundAnswers(ok('k-aaa\n'))
+  expect(liveBells()).toHaveLength(1)
+  target = { ...target, agentTabs: false }
+  await roundAnswers(HEARTBEAT_RAN_OUT_OF_TIME)
+  expect(liveBells()).toEqual([])
+  expect(bellSilent).toEqual(['devbox', 'devbox'])
+})
+
+it('says that the open line fell silent when it ends on its own, and when the sync stops', async () => {
+  sync.start()
+  await tick(1)
+  liveBells()[0].end()
+  expect(bellSilent).toEqual(['devbox'])
+  sync.pokeNow('devbox')
+  await tick(1)
+  expect(liveBells()).toHaveLength(1)
+  sync.stop()
+  expect(bellSilent).toEqual(['devbox', 'devbox'])
 })
 
 it('pulls a folder only when the heartbeat shows its files changed, and again after a failed pull or a poke', async () => {
@@ -1044,6 +1217,76 @@ it('a wait for the first round ends when the sync stops before that round runs, 
   await tick(1)
   expect(runs).toEqual([])
   expect(done).toBe(true)
+})
+
+describe('the hook mirror as Koloft found it before its first pull of this run', () => {
+  let mirror: string
+  let log: string
+  let hookPull: RunResult
+  let hooksPulled: string[]
+  const pullExits = (code: number): RunResult => ({ code, stdout: '', stderr: 'rsync error' })
+
+  beforeEach(() => {
+    hooksPulled = []
+    sync.stop()
+    mirror = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-sync-mirror-'))
+    log = path.join(mirror, 'pty-a.status.jsonl')
+    fs.writeFileSync(log, '{"event":"prompt"}\n')
+    target.mirrorHookDir = mirror
+    hookPull = ok('')
+    sync = new RemoteSync({
+      run: () => Promise.resolve(ok('')),
+      rsync: (_host, remoteDir) =>
+        Promise.resolve(remoteDir === '.koloft/hook-sessions' ? hookPull : ok('')),
+      listen: () => () => {},
+      targets: () => [target],
+      heartbeatPieces: () => [],
+      onChange: () => {},
+      onHooksPulled: (host) => hooksPulled.push(host)
+    })
+  })
+
+  afterEach(() => {
+    fs.rmSync(mirror, { recursive: true, force: true })
+  })
+
+  it('remembers the size of each mirrored file as it was before the first pull, not what any pull of this run brought in, and a file the mirror did not hold then as empty', async () => {
+    const heldAtTheQuit = fs.statSync(log).size
+    sync.start()
+    await tick(1)
+    fs.appendFileSync(log, '{"event":"stop"}\n')
+    fs.writeFileSync(path.join(mirror, 'pty-b.status.jsonl'), '{"event":"prompt"}\n')
+    await tick(2000)
+    expect(sync.sizeInTheMirrorBeforeThisRun(log)).toBe(heldAtTheQuit)
+    expect(sync.sizeInTheMirrorBeforeThisRun(path.join(mirror, 'pty-b.status.jsonl'))).toBe(0)
+  })
+
+  for (const code of [12, 255])
+    it(`says the mirror was pulled this run only once a pull of the hook folder ran, not while the machine answers its heartbeat and that pull fails with exit ${code}`, async () => {
+      hookPull = pullExits(code)
+      sync.start()
+      await tick(1)
+      expect(sync.connected('devbox')).toBe(true)
+      expect(sync.mirrorPulledThisRun('devbox')).toBe(false)
+      expect(hooksPulled).toEqual([])
+      const heldAtTheQuit = fs.statSync(log).size
+      fs.appendFileSync(log, '{"event":"stop"}\n')
+      hookPull = ok('')
+      await tick(2000)
+      expect(sync.mirrorPulledThisRun('devbox')).toBe(true)
+      expect(hooksPulled).toContain('devbox')
+      expect(sync.sizeInTheMirrorBeforeThisRun(log)).toBe(heldAtTheQuit)
+    })
+
+  // PLATFORM§34
+  for (const code of [23, 24])
+    it(`says the mirror was pulled this run when the pull of the hook folder exits ${code}, having copied every file but one it could not read or that vanished`, async () => {
+      hookPull = pullExits(code)
+      sync.start()
+      await tick(1)
+      expect(sync.mirrorPulledThisRun('devbox')).toBe(true)
+      expect(hooksPulled).toEqual(['devbox'])
+    })
 })
 
 describe('pokeNow', () => {

@@ -3,9 +3,42 @@ import { execFileSync } from 'child_process'
 import fs from 'fs'
 import http from 'http'
 import path from 'path'
+import { app } from 'electron'
 import { codexWires } from './codexWires'
+
+vi.mock('electron', async () => {
+  const nfs = await import('node:fs')
+  const nos = await import('node:os')
+  const npath = await import('node:path')
+  const base = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-ask-text-'))
+  return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
+})
+
+vi.mock('../../../src/main/cliRuntime', async (importOriginal) =>
+  (await import('./cliRuntimeStandIn')).everyCliIsAStandIn(await importOriginal())
+)
+
+vi.mock('../../../src/agents/codex/main/codexTransport', async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import('../../../src/agents/codex/main/codexTransport')>()
+  const { CodexRpcThatListsNoHooks } = await import('./codexRpcStub')
+  const { codexWires } = await import('./codexWires')
+  return {
+    ...real,
+    createCodexTransport: async (options: (typeof codexWires)[number]) => {
+      codexWires.push(options)
+      return {
+        url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
+        stop: async () => {},
+        request: async () => ({})
+      }
+    },
+    CodexRpc: CodexRpcThatListsNoHooks
+  }
+})
 import type { BackendId } from '@shared/types'
-import { UNDO_MS, type InboxAnswers } from '@shared/inbox'
 import {
   agySessionsIn,
   claudeBackendIn,
@@ -14,14 +47,7 @@ import {
   ON_THE_MACHINE,
   type World
 } from './agentTabs'
-import {
-  AskSurfaces,
-  CHANNEL,
-  holdAsksOf,
-  runAskHook,
-  SESSION_TITLE,
-  writeHookScript
-} from './askSurfaces'
+import { AskSurfaces, CHANNEL, holdAsksOf, runAskHook, writeHookScript } from './askSurfaces'
 import { codexBackend } from '../../../src/agents/codex/main/backend'
 import { agyBackend } from '../../../src/agents/agy/main/backend'
 import type { ResumeProbes } from '../../../src/main/resumePlan'
@@ -35,23 +61,38 @@ const THREAD = '22222222-2222-4222-8222-222222222222'
 const CODEX_REQUEST_ID = 7
 const ESC = '\x1b'
 const SETTLES_MS = 100
-const A_FIRST_INBOX_CARD_IS_ASKED_AGAIN_AFTER_MS = 1800
 const A_HOOK_SEES_ITS_ANSWER_WITHIN_MS = 2500
 const A_REPLY_IS_SEEN_WITHIN_MS = 10_000
 const AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS = 10_000
 const PAST_THE_WAIT_FOR_A_TAKEN_ANSWER_MS = 1000
+const A_HOOK_ENDS_ON_SIGTERM_WITHIN_MS = 2000
 // PLATFORM§28
 const A_FOLDER_WATCH_GOES_LIVE_WITHIN_MS = 500
 export const A_SITUATION_TAKES_UP_TO_MS = 120_000
 export const A_REFUSALS_TAKE_UP_TO_MS = 240_000
 
+export const WORDS_FOR_QUESTIONS_AND_PLANS =
+  'the words each place shows for a question or a plan, from each agent’s own raw ask, pinned so that moving the asks behind one interface changes no character'
+export const WORDS_FOR_COMMANDS_AND_FILES =
+  'the words each place shows for an approval of a command or a file, from each agent’s own raw ask, pinned so that moving the asks behind one interface changes no character'
+export const REFUSALS_NO_SITUATION_SHOWS =
+  'every sentence Koloft refuses an answer with that the situations do not show, for each kind of tab'
+export const EVERY_OTHER_REFUSAL =
+  'an answer on its way, one never taken, an old card, someone else, nothing to answer, nothing readable, the owner already at the keys'
+
 type Kind = 'claude-held' | 'claude-keys' | 'codex' | 'agy-api' | 'agy-keys'
 
 const KINDS: Kind[] = ['claude-held', 'claude-keys', 'codex', 'agy-api', 'agy-keys']
 
+const AGENTS_OF_THE_REFUSAL_FILES = ['claude', 'codex', 'agy']
+
+export const kindsOf = (agent: string): Kind[] => KINDS.filter((k) => k.split('-')[0] === agent)
+
+export const kindsOfNoRefusalFile = (): Kind[] =>
+  KINDS.filter((k) => !AGENTS_OF_THE_REFUSAL_FILES.includes(k.split('-')[0]))
+
 const SECTION_TITLE: Record<Kind, string> = {
-  'claude-held':
-    'Claude Code, its ask held by its hook (a tab on this Mac that Discord or the owner-asleep butler answers)',
+  'claude-held': 'Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)',
   'claude-keys':
     'Claude Code, its ask not held (a tab on this Mac nobody answers from elsewhere; a tab on another machine, whose hook only records, takes this path too: inferred, not checked): Koloft answers by keys',
   codex:
@@ -582,7 +623,10 @@ export function useAskTable(): void {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   })
 
-  afterAll(() => server.close())
+  afterAll(() => {
+    server.close()
+    fs.rmSync(app.getPath('userData'), { recursive: true, force: true })
+  })
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -638,7 +682,16 @@ async function raiseClaude(kind: Kind, ask: ClaudeAsk): Promise<Raised> {
   const askOnce = async (): Promise<void> => {
     const before = surfaces.asks.askNow(tab)?.id
     const hook = runAskHook(script, world, tab, payload)
-    stops.push(() => hook.child.kill())
+    stops.push(async () => {
+      hook.child.kill()
+      const ended = await Promise.race([
+        hook.printed.then(() => true),
+        sleep(A_HOOK_ENDS_ON_SIGTERM_WITHIN_MS).then(() => false)
+      ])
+      if (ended) return
+      hook.child.kill('SIGKILL')
+      await hook.printed
+    })
     const n = hooks.push(hook.printed) - 1
     printed.push(undefined)
     void hook.printed.then((out) => {
@@ -983,10 +1036,6 @@ const field = (label: string, value: string | undefined): string => {
     : `${label}: ${text}`
 }
 
-const OWNER_ASLEEP_LINE = new RegExp(
-  `"${SESSION_TITLE}" (asked (?:the owner|to be allowed:) "[\\s\\S]*?"); Koloft`
-)
-
 async function settledDiscordCard(): Promise<void> {
   await vi.waitFor(() => expect(surfaces.cards.length).toBeGreaterThan(0), {
     timeout: A_REPLY_IS_SEEN_WITHIN_MS
@@ -1000,38 +1049,12 @@ async function surfacesOf(kind: Kind, s: Situation): Promise<string> {
   await settledDiscordCard()
   const card = surfaces.cards.at(-1)
   surfaces.markAsking(tab)
-  await vi.waitFor(() => expect(surfaces.inboxCards().length).toBeGreaterThan(0), {
-    timeout: A_REPLY_IS_SEEN_WITHIN_MS
-  })
-  if (surfaces.inboxCards()[0].title.includes('is waiting for you in its tab'))
-    await sleep(A_FIRST_INBOX_CARD_IS_ASKED_AGAIN_AFTER_MS)
-  const inbox = surfaces.inboxCards()[0]
-  const quotes = inbox.blocks.flatMap((b) => (b.type === 'quote' ? [`${b.who}: ${b.text}`] : []))
-  const choices = inbox.blocks.flatMap((b) =>
-    b.type === 'choice'
-      ? b.questions.map(
-          (q) =>
-            `“${q.text}”: options ${q.options.map((o) => o.label).join(' | ')}; several picks: ${q.multi ? 'yes' : 'no'}; own-words box: ${q.ownAnswer ? 'yes' : 'no'}`
-        )
-      : []
-  )
-  const texts = inbox.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : []))
-  const report = await surfaces.ownerAsleepReport(tab)
   const shown = [
     field('the raw ask', raised.raw),
     field("the session row's small line", surfaces.wiring.askingOf(tab)),
     field('Discord card: body', card?.body),
     field('Discord card: footnote', card?.footer),
     field('Discord card: buttons', card?.buttons?.map((b) => b.label).join(' | ')),
-    field('Inbox card: title', inbox.title),
-    field('Inbox card: quote', quotes.join('\n')),
-    field('Inbox card: questions', choices.join('\n')),
-    field('Inbox card: text', texts.join('\n')),
-    field('Inbox card: buttons', inbox.actions.map((a) => a.label).join(' | ')),
-    field(
-      "the butler's owner-asleep report, the part that says what was asked",
-      report && (OWNER_ASLEEP_LINE.exec(report)?.[1] ?? `(not in the expected shape) ${report}`)
-    ),
     field("this ask's id", raised.ids())
   ]
   if (card?.buttons?.length) shown.push(await pressFirstButton(raised, card))
@@ -1182,26 +1205,6 @@ export async function pinSituation(file: string): Promise<void> {
 }
 
 export const titleOf = (file: string): string => SITUATIONS.find((s) => s.file === file)!.title
-
-export async function heldAskAnsweredFromTheInbox(
-  file: string,
-  action: string,
-  answers: InboxAnswers
-): Promise<string[]> {
-  const raised = await raise(
-    'claude-held',
-    SITUATIONS.find((s) => s.file === file)!
-  )
-  surfaces.markAsking(raised.tab)
-  await vi.waitFor(() => expect(surfaces.inboxCards()[0]?.actions.length).toBeGreaterThan(0), {
-    timeout: A_FIRST_INBOX_CARD_IS_ASKED_AGAIN_AFTER_MS + A_REPLY_IS_SEEN_WITHIN_MS
-  })
-  surfaces.pressInbox(surfaces.inboxCards()[0], action, answers)
-  await vi.waitFor(async () => expect(await raised.reached()).not.toEqual([]), {
-    timeout: UNDO_MS + A_REPLY_IS_SEEN_WITHIN_MS
-  })
-  return raised.reached()
-}
 
 export async function pinWhenACardIsPosted(): Promise<void> {
   const parts: string[] = ['# When the Discord card is posted, for one ask to run a command']
@@ -1382,54 +1385,21 @@ async function discordCardOfTheFirstAsk(kind: Kind): Promise<string> {
   ].join('\n')
 }
 
-async function inboxCardOfTheFirstAsk(kind: Kind): Promise<string> {
-  const raised = await raise(kind, RUN_A_COMMAND)
-  const { tab } = raised
-  await settledDiscordCard()
-  surfaces.markAsking(tab)
-  await vi.waitFor(() => expect(surfaces.inboxCards()[0]?.actions.length).toBeGreaterThan(0), {
-    timeout: A_FIRST_INBOX_CARD_IS_ASKED_AGAIN_AFTER_MS + A_REPLY_IS_SEEN_WITHIN_MS
-  })
-  surfaces.pressInbox(surfaces.inboxCards()[0], 'allow')
-  const how = await raised.answeredElsewhere()
-  await raised.askedAgain()
-  const second = surfaces.asks.askNow(tab)?.id
-  const reachedBefore = (await raised.reached()).length
-  await sleep(UNDO_MS + SETTLES_MS)
-  await vi.waitFor(() => expect(surfaces.inboxCards()[0]?.press?.step).not.toBe('working'))
-  const inbox = surfaces.inboxCards()[0]
-  return [
-    `--- the first Inbox card's "Allow" pressed; within its ${UNDO_MS / 1000} s undo, the first ask ${how}, and the same ask came again ---`,
-    field('the Inbox card', `${inbox.state}, ${inbox.status}`),
-    field('the Inbox card notes', inbox.note?.text),
-    field('what reached the agent', (await raised.reached()).slice(reachedBefore).join('\n')),
-    field(
-      'the second ask',
-      surfaces.asks.askNow(tab)?.id === second ? 'still open' : 'no longer open'
-    )
-  ].join('\n')
-}
-
 export async function pinAnOldCardAfterTheSameAskAgain(): Promise<void> {
   const parts: string[] = [
     '# A card of an ask that is gone, pressed while the same ask is open again: the old card must not answer the new ask'
   ]
   for (const kind of KINDS)
-    parts.push(
-      sameOnEveryRun(
-        `## ${SECTION_TITLE[kind]}\n${await discordCardOfTheFirstAsk(kind)}\n${await inboxCardOfTheFirstAsk(kind)}`
-      )
-    )
+    parts.push(sameOnEveryRun(`## ${SECTION_TITLE[kind]}\n${await discordCardOfTheFirstAsk(kind)}`))
   await expect(parts.join('\n\n') + '\n').toMatchFileSnapshot(
     `${PINNED}/two-asks-with-the-same-text.txt`
   )
 }
 
-export async function pinRefusals(): Promise<void> {
+export async function pinRefusals(kind: Kind): Promise<void> {
   const parts: string[] = [
-    '# Refusals that no single situation above shows: an answer on its way, one never taken, an old card, someone else, nothing to answer, nothing readable, the owner already at the keys'
+    '# Refusals that no single situation above shows: an answer on its way, one never taken, an old card, someone else, nothing to answer, nothing readable, the owner already at the keys',
+    sameOnEveryRun(`## ${SECTION_TITLE[kind]}\n${await refusalsOf(kind)}`)
   ]
-  for (const kind of KINDS)
-    parts.push(sameOnEveryRun(`## ${SECTION_TITLE[kind]}\n${await refusalsOf(kind)}`))
-  await expect(parts.join('\n\n') + '\n').toMatchFileSnapshot(`${PINNED}/refusals.txt`)
+  await expect(parts.join('\n\n') + '\n').toMatchFileSnapshot(`${PINNED}/refusals-${kind}.txt`)
 }

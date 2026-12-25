@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 // ADR-0040
 const RUNS = 2
 const LEVEL = 'high'
-const MODEL = 'claude-opus-5-5'
+const MODEL = 'claude-opus-5-6'
 const RUN_TIME_LIMIT_MINUTES = 25
 const PARENT_SESSION_VARS = [
   'CLAUDECODE',
@@ -25,6 +25,9 @@ function freshSessionEnv() {
 
 // CC§20
 const holdsTheFindingsBlock = (text) => text.includes('```json')
+
+// CC§20
+const theModelCallFailed = (text) => text.startsWith('API Error:')
 
 // CC§9
 const AUTO_MODE_SKIPPED_AN_ACTION = '[auto_mode_unchecked]'
@@ -90,7 +93,9 @@ function review(n) {
             ? 'no result line'
             : result.is_error
               ? 'claude reported an error'
-              : 'its answer holds no findings block'
+              : theModelCallFailed(answer)
+                ? 'the model API call failed'
+                : 'its answer holds no findings block'
       console.log(
         `${head} failed (${why})\n\n${errorsOf(result)}${(answer || stderr || stdout).trim()}\n`
       )

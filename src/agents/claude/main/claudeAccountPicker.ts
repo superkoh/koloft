@@ -1,5 +1,4 @@
 import type { AccountKind, AccountMeta, UsageSnapshot } from '@shared/types'
-import type { ModelPick } from '@core/agent/manifest'
 import {
   accountLine,
   fiveHourStopped,
@@ -26,7 +25,6 @@ export const PROBE_TIMEOUT_MS = 10_000
 export const METERED_MAX_AGE_MS = 120_000
 export const FABLE_EXHAUSTED_LINE =
   'koloft: this account has no fable allowance left -- running fable now will be billed to usage credits'
-const STAND_IN_WHEN_NO_ACCOUNT_HAS_FABLE_LEFT: ModelPick = { model: 'opus', effort: 'xhigh' }
 
 export interface PickDeps {
   listAccounts(): AccountMeta[]
@@ -35,7 +33,7 @@ export interface PickDeps {
   probe(a: AccountMeta, secret: string): Promise<ProbeResult>
   onProbeOutcome(name: string, kind: AccountKind, result: ProbeResult): void
   launchedSessions(): LaunchedSession[]
-  recordPick(tabId: string, account: string): void
+  recordPick(tabId: string, account: string, kind: AccountKind): void
   now(): number
 }
 
@@ -157,22 +155,6 @@ export class AccountPicker {
     return this.deps.now() - snap.at <= maxAgeMs ? snap : undefined
   }
 
-  private fableLeft(): boolean {
-    const nowSec = Math.floor(this.deps.now() / 1000)
-    const subs = this.eligible('oauth')
-    return (
-      subs.length === 0 ||
-      subs.some((a) => {
-        const snap = this.snapshotFor(a)
-        return !snap || fableFree(snap, nowSec)
-      })
-    )
-  }
-
-  standInForTheVeryHardModel(): ModelPick | null {
-    return this.fableLeft() ? null : STAND_IN_WHEN_NO_ACCOUNT_HAS_FABLE_LEFT
-  }
-
   private roundRobin(accounts: AccountMeta[]): AccountMeta {
     const a = accounts[this.rrCursor % accounts.length]
     this.rrCursor = (this.rrCursor + 1) % Math.max(1, accounts.length)
@@ -194,7 +176,7 @@ export class AccountPicker {
     }
 
     const res = this.keepResumed(subs, resumedOn) ?? this.decide(subs, apis, tabId)
-    if (tabId && res.account) this.deps.recordPick(tabId, res.account)
+    if (tabId && res.account) this.deps.recordPick(tabId, res.account, res.kind)
     return res
   }
 

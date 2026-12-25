@@ -4,10 +4,11 @@ import os from 'os'
 import path from 'path'
 import { execFileSync, spawnSync } from 'child_process'
 import { SshHost, type TabsOnMachineDeps } from '../../src/main/host/sshHost'
-import { killSessionCmd, renameSessionCmd } from '../../src/main/remote/launch'
+import { killSessionCmd, LEFT_TO_ANOTHER_TAB, renameSessionCmd } from '../../src/main/remote/launch'
 import { tabPackageDir } from '../../src/main/remote/paths'
 import { diffBase as localDiffBase } from '../../src/main/gitStatus'
 import { localHost } from '../../src/main/host/localHost'
+import type { Host } from '../../src/main/host/host'
 import { GithubRepos } from '../../src/main/githubRepos'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
@@ -16,6 +17,8 @@ import { shellOnThisMacAsTheMachine } from './helpers/agentTabs'
 import { agentsWithTheirCatalogs } from './helpers/agentCatalogs'
 import { barePath } from '../../src/shared/remoteKey'
 import { removeTree } from '../../src/plugins/sessions/main/sessionClose'
+import { sectionsByPath, splitAggregateDiff } from '../../src/renderer/src/components/changesModel'
+import { SENT_NOTES_KEPT_PER_TAB, SENT_NOTES_TRIMMED_ONCE_PAST } from '../../src/main/hookFiles'
 
 const MACHINE = 'devbox'
 let home: string
@@ -30,6 +33,11 @@ const runOnMachine = shellOnThisMacAsTheMachine(
 
 const machine = (run = runOnMachine, tabs: Partial<TabsOnMachineDeps> = {}): SshHost =>
   new SshHost(MACHINE, {
+    moreSkillFoldersInTheHome: (backend) =>
+      agentsWithTheirCatalogs({
+        codexConfig: '/no-codex/config.toml',
+        ownersGemini: '/no-gemini'
+      }).moreSkillFoldersInTheHomeOfAMachine(backend),
     run,
     shell: () => ({ spawnCwd: '/' }),
     watch: () => {},
@@ -190,6 +198,76 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       )
     })
 
+    describe.each(['core.quotePath=true', 'diff.mnemonicPrefix=true', 'diff.noprefix=true'])(
+      'with %s in the owner’s git config, here and on the machine alike',
+      (setting) => {
+        const local = localHost(new GithubRepos({}), {} as never)
+        const write = (rel: string, body: string): void => {
+          fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true })
+          fs.writeFileSync(path.join(repo, rel), body)
+        }
+
+        beforeEach(() => {
+          write('文档.md', '一\n')
+          write('说明/旧名.md', '一\n二\n三\n四\n')
+          write('删除.md', '没了\n')
+          write('b/plain.txt', 'one\n')
+          git('add', '-A')
+          git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'names')
+          git('config', ...setting.split('='))
+          write('文档.md', '一\n改了\n')
+          git('mv', '说明/旧名.md', '说明/新名.md')
+          write('说明/新名.md', '一\n二\n三\n四\n五\n')
+          fs.rmSync(path.join(repo, '删除.md'))
+          write('b/plain.txt', 'one\ntwo\n')
+        })
+
+        it('Changes shows the own diff of each changed, renamed and deleted file, Chinese names included, and says the plain old name of a renamed one', async () => {
+          const diffsInChanges = async (host: Host, root: string): Promise<unknown> => {
+            const { status } = await host.gitChanges(root, 'head')
+            const { text, toplevel } = await host.gitDiff(root)
+            const shown = sectionsByPath(splitAggregateDiff(text), Object.keys(status), toplevel)
+            return Object.fromEntries(
+              Object.entries(shown).map(([p, s]) => [
+                path.relative(repo, barePath(p)),
+                { lines: s.text.match(/^[-+](?![-+]).*$/gm), renameFrom: s.renameFrom }
+              ])
+            )
+          }
+          const wanted = {
+            '文档.md': { lines: ['+改了'], renameFrom: null },
+            '说明/新名.md': { lines: ['+五'], renameFrom: '说明/旧名.md' },
+            '删除.md': { lines: ['-没了'], renameFrom: null },
+            'b/plain.txt': { lines: ['+two'], renameFrom: null }
+          }
+          expect({
+            here: await diffsInChanges(local, repo),
+            onTheMachine: await diffsInChanges(machine(), keyed(repo))
+          }).toEqual({ here: wanted, onTheMachine: wanted })
+        })
+
+        it('the diff of one file, tracked or untracked, with its default or its full context, names it by its plain name', async () => {
+          write('新建.md', '新\n')
+          const headers = async (host: Host, root: string): Promise<string[]> => {
+            const diffs = [
+              await host.gitFileDiff(`${root}/文档.md`),
+              await host.gitFileDiffFull(`${root}/文档.md`),
+              await host.gitFileDiff(`${root}/新建.md`, undefined, true),
+              await host.gitFileDiffFull(`${root}/新建.md`, undefined, true)
+            ]
+            return diffs.flatMap((d) => d.text.match(/^(diff --git|\+\+\+) .*$/gm) ?? [])
+          }
+          const changed = ['diff --git a/文档.md b/文档.md', '+++ b/文档.md']
+          const added = ['diff --git a/新建.md b/新建.md', '+++ b/新建.md']
+          const wanted = [...changed, ...changed, ...added, ...added]
+          expect({
+            here: await headers(local, repo),
+            onTheMachine: await headers(machine(), keyed(repo))
+          }).toEqual({ here: wanted, onTheMachine: wanted })
+        })
+      }
+    )
+
     it('says the workspace folder is missing when the machine says it is gone, and empty outside a repo', async () => {
       expect(await machine().gitChanges(keyed(path.join(repo, 'gone')), 'merge-base')).toEqual({
         base: null,
@@ -300,7 +378,7 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       ])
     })
 
-    it("offers a Codex or Antigravity task the machine's own folders for that agent, read on the machine (#675)", async () => {
+    it("offers a task the machine's own folders for its agent, read on the machine: the owner's ~/.codex/skills there for Codex, and for no other agent (#675, #1617)", async () => {
       const put = (file: string, text = '---\ndescription: d\n---'): void => {
         fs.mkdirSync(path.dirname(file), { recursive: true })
         fs.writeFileSync(file, text)
@@ -310,11 +388,13 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       put(path.join(repo, '.codex', 'skills', 'codex-only', 'SKILL.md'))
       put(path.join(repo, '.claude', 'skills', 'claude-only', 'SKILL.md'))
       put(path.join(home, '.agents', 'skills', 'mine', 'SKILL.md'))
+      put(path.join(home, '.codex', 'skills', 'owners', 'SKILL.md'), '---\nname: owners\n---')
 
-      const names = async (backend: 'codex' | 'agy'): Promise<string[]> =>
+      const names = async (backend: 'claude' | 'codex' | 'agy'): Promise<string[]> =>
         (await machine().listSkills(keyed(repo), backend)).map((s) => s.name)
-      expect(await names('codex')).toEqual(['$codex-only', '$shared', '$mine'])
+      expect(await names('codex')).toEqual(['$codex-only', '$shared', '$mine', '$owners'])
       expect(await names('agy')).toEqual(['/agy-only'])
+      expect(await names('claude')).toEqual(['/claude-only'])
     })
 
     it('answers a koloft request on the machine: the reply lands whole beside it and the request goes, while a request whose command already gave up gets no reply, and one that wants no answer just goes', async () => {
@@ -330,6 +410,40 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
 
       expect(fs.readdirSync(hookDir)).toEqual(['res-r1.json'])
       expect(fs.readFileSync(path.join(hookDir, 'res-r1.json'), 'utf8')).toBe(reply)
+    })
+
+    // PLATFORM§33
+    it.each([
+      ['before any of the reply', ''],
+      ['when half of the reply', '{"exit":0,"text":"do']
+    ])(
+      'when the ssh that writes a reply is cut off %s went over, leaves no reply for the waiting command to read, nor a half file, and leaves its request',
+      async (_when, wentOver) => {
+        const hookDir = path.join(home, '.koloft', 'hook-sessions')
+        fs.mkdirSync(hookDir, { recursive: true })
+        fs.writeFileSync(path.join(hookDir, 'req-r1.json'), '{}')
+        const cutOff = machine((cmd, opts) =>
+          runOnMachine(cmd, { ...opts, input: Buffer.from(wentOver) })
+        )
+
+        await cutOff.answerRequest('r1', '{"exit":0,"text":"done"}')
+
+        expect(fs.readdirSync(hookDir)).toEqual(['req-r1.json'])
+      }
+    )
+
+    it('a reply still on its way when the command that asked gave up leaves no file on the machine', async () => {
+      const hookDir = path.join(home, '.koloft', 'hook-sessions')
+      const request = path.join(hookDir, 'req-r1.json')
+      fs.mkdirSync(hookDir, { recursive: true })
+      fs.writeFileSync(request, '{}')
+      const commandGivesUpMeanwhile = machine((cmd, opts) =>
+        runOnMachine(`(sleep 1; rm -f '${request}'; cat) | (${cmd})`, opts)
+      )
+
+      await commandGivesUpMeanwhile.answerRequest('r1', '{"exit":0,"text":"done"}')
+
+      expect(fs.readdirSync(hookDir)).toEqual([])
     })
 
     it("leaves Koloft's notice under every tab id the tab ran under, merges a new one in only while no copy has been taken, else writes it fresh to every copy, and drops every copy", async () => {
@@ -464,6 +578,135 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
     })
   }
 )
+
+describe('the notes Koloft keeps on the machine of what it sent a remote tab', () => {
+  const hookDir = (): string => path.join(home, '.koloft', 'hook-sessions')
+  const idsFile = (tab: string): string => path.join(hookDir(), `${tab}.discord-ids`)
+  const wordsFile = (tab: string): string => path.join(hookDir(), `${tab}.discord-said`)
+  const linesOf = (file: string): string[] => fs.readFileSync(file, 'utf8').split('\n').slice(0, -1)
+  const seeded = (file: string, count: number): string[] => {
+    const lines = Array.from({ length: count }, (_, i) => `before-${i}`)
+    fs.mkdirSync(hookDir(), { recursive: true })
+    fs.writeFileSync(file, lines.map((l) => `${l}\n`).join(''))
+    return lines
+  }
+
+  it("adds a sent message's id as one line, and its words as one escaped line, to the file of every tab it went to", async () => {
+    const words = 'two\nlines, "quoted" and a back\\slash'
+
+    await machine().noteSent(['pty-a', 'pty-b'], { id: 'm-1' })
+    await machine().noteSent(['pty-a', 'pty-b'], { id: 'm-2' })
+    await machine().noteSent(['pty-a', 'pty-b'], { words })
+
+    for (const tab of ['pty-a', 'pty-b']) {
+      expect(linesOf(idsFile(tab))).toEqual(['m-1', 'm-2'])
+      const said = linesOf(wordsFile(tab))
+      expect(said).toHaveLength(1)
+      expect(JSON.parse(`"${said[0]}"`)).toBe(words)
+    }
+  })
+
+  it.each([
+    ['ids', idsFile, (i: number) => ({ id: `new-${i}` })],
+    ['words', wordsFile, (i: number) => ({ words: `new-${i}` })]
+  ] as const)(
+    "leaves a tab's %s file whole up to the limit, and cuts it back to the newest notes once it passes it",
+    async (_kind, fileOf, note) => {
+      const file = fileOf('pty-a')
+      const before = seeded(file, SENT_NOTES_TRIMMED_ONCE_PAST - 1)
+
+      await machine().noteSent(['pty-a'], note(1))
+      expect(linesOf(file)).toEqual([...before, 'new-1'])
+
+      await machine().noteSent(['pty-a'], note(2))
+      expect(linesOf(file)).toEqual([
+        ...before.slice(-(SENT_NOTES_KEPT_PER_TAB - 2)),
+        'new-1',
+        'new-2'
+      ])
+      expect(fs.readdirSync(hookDir())).toEqual([path.basename(file)])
+    }
+  )
+
+  it('loses no note when many are sent at once, to a tab whose file is cut meanwhile and to one whose file is not', async () => {
+    const sentAtOnce = Array.from({ length: 20 }, (_, i) => `at-once-${i}`)
+    seeded(idsFile('pty-near-the-cut'), SENT_NOTES_TRIMMED_ONCE_PAST - sentAtOnce.length / 2)
+
+    await Promise.all(
+      sentAtOnce.map((id) => machine().noteSent(['pty-near-the-cut', 'pty-fresh'], { id }))
+    )
+
+    const cut = linesOf(idsFile('pty-near-the-cut'))
+    expect(cut.filter((l) => l.startsWith('at-once-')).sort()).toEqual([...sentAtOnce].sort())
+    expect(cut.length).toBeLessThanOrEqual(SENT_NOTES_TRIMMED_ONCE_PAST)
+    expect(linesOf(idsFile('pty-fresh')).sort()).toEqual([...sentAtOnce].sort())
+    expect(fs.readdirSync(hookDir()).sort()).toEqual([
+      'pty-fresh.discord-ids',
+      'pty-near-the-cut.discord-ids'
+    ])
+  }, 30_000)
+
+  const lockOf = (file: string): string => `${file}.lock`
+  const lockHeldBy = (file: string, pid: number): void => fs.symlinkSync(String(pid), lockOf(file))
+  const pidOfARunThatIsOver = (): number => spawnSync('/usr/bin/true').pid!
+  const pidOfARunStillGoing = process.pid
+  const LONGEST_A_NOTE_MAY_TAKE_PAST_A_DEAD_LOCK_MS = 2_000
+  const WHILE_THE_OTHER_RUN_STILL_WRITES_MS = 1_000
+
+  it('still lands a note, without the wait a held lock costs, after a run that was killed left its lock behind', async () => {
+    const file = idsFile('pty-a')
+    seeded(file, 1)
+    lockHeldBy(file, pidOfARunThatIsOver())
+
+    const started = Date.now()
+    await machine().noteSent(['pty-a'], { id: 'after-the-kill' })
+
+    expect(Date.now() - started).toBeLessThan(LONGEST_A_NOTE_MAY_TAKE_PAST_A_DEAD_LOCK_MS)
+    expect(linesOf(file)).toEqual(['before-0', 'after-the-kill'])
+    expect(fs.readdirSync(hookDir())).toEqual(['pty-a.discord-ids'])
+  }, 30_000)
+
+  it('waits while another run that is still going holds the lock, and lands its note once that run lets go', async () => {
+    const file = idsFile('pty-a')
+    seeded(file, 1)
+    lockHeldBy(file, pidOfARunStillGoing)
+
+    const noted = machine().noteSent(['pty-a'], { id: 'after-the-wait' })
+    await new Promise((r) => setTimeout(r, WHILE_THE_OTHER_RUN_STILL_WRITES_MS))
+    expect(linesOf(file)).toEqual(['before-0'])
+    expect(fs.readlinkSync(lockOf(file))).toBe(String(pidOfARunStillGoing))
+    fs.rmSync(lockOf(file))
+    await noted
+
+    expect(linesOf(file)).toEqual(['before-0', 'after-the-wait'])
+    expect(fs.readdirSync(hookDir())).toEqual(['pty-a.discord-ids'])
+  }, 30_000)
+
+  it('fails a note, rather than break in or hang, when a run that is still going keeps the lock, and still lands it for the other tabs', async () => {
+    const held = idsFile('pty-held')
+    seeded(held, 1)
+    lockHeldBy(held, pidOfARunStillGoing)
+
+    await expect(
+      machine().noteSent(['pty-held', 'pty-free'], { id: 'while-held' })
+    ).rejects.toThrow()
+
+    expect(fs.readlinkSync(lockOf(held))).toBe(String(pidOfARunStillGoing))
+    expect(linesOf(held)).toEqual(['before-0'])
+    expect(linesOf(idsFile('pty-free'))).toEqual(['while-held'])
+  }, 30_000)
+
+  it('fails a note, rather than hang, when nothing can be written in the folder the notes are kept in', async () => {
+    fs.mkdirSync(hookDir(), { recursive: true })
+    fs.chmodSync(hookDir(), 0o555)
+    try {
+      await expect(machine().noteSent(['pty-a'], { id: 'm-1' })).rejects.toThrow()
+    } finally {
+      fs.chmodSync(hookDir(), 0o755)
+    }
+    expect(fs.readdirSync(hookDir())).toEqual([])
+  }, 30_000)
+})
 
 function withOrigin(): string {
   const origin = path.join(home, 'origin.git')
@@ -752,6 +995,25 @@ printf '%s\\n' "\${5:-the session tmux picked}" >> ${JSON.stringify(killed)}
       expect(fs.readFileSync(killed, 'utf8')).toBe(`k-${cleared}\n`)
     })
 
+    it.each([
+      ['ended the cleared one', 0, `${LEFT_TO_ANOTHER_TAB}${tmux}\nk-${cleared}`],
+      ['found nothing else to end', 1, `${LEFT_TO_ANOTHER_TAB}${tmux}`]
+    ])(
+      "a kill that left the name before the /clear to another tab's session, and %s, leaves that tab's conversation to be attached to",
+      async (_what, code, stdout) => {
+        const host = machine(
+          (cmd, opts) =>
+            cmd === killSessionCmd(tmux, undefined, 'pty-1')
+              ? Promise.resolve({ code, stdout: Buffer.from(stdout), stderr: '' })
+              : runOnMachine(cmd, opts),
+          { alive: () => new Set([live, cleared]) }
+        )
+
+        expect(await host.tmux.end(tmux, 'pty-1')).toBeUndefined()
+        expect(await openedNext(host, live)).toBe('attach')
+      }
+    )
+
     it("an empty name file, caught mid-write, never sends tmux a kill with no name, which would end a session tmux picks: another tab's", async () => {
       const killed = tmuxWhoseOnlySessionIs(`k-${cleared}`)
       tabNameFile('pty-1', '')
@@ -930,7 +1192,7 @@ describe('the skills a scheduled task is offered, read where its workspace is (B
         '$agents-home home',
         '$codex-home home'
       ])
-      expect(await names('agy')).toEqual(['/agent-named project', '/under project'])
+      expect(await names('agy')).toEqual(['/agent-named project', '/under project', '/g home'])
     } finally {
       process.env.HOME = homeBefore
     }

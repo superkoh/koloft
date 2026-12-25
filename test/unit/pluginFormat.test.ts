@@ -28,43 +28,43 @@ interface Probe {
   probe: true
 }
 
-type V2SmallJobKind = 'smallAndQuick' | 'judgesAReply' | 'picksFromAList'
+type V7SmallJobKind = 'smallAndQuick' | 'picksFromAList'
 
-type V2UiPlace =
+type V7UiPlace =
   | 'sidebar-head'
   | 'sidebar-row'
-  | 'sidebar-foot'
   | 'centre-page'
   | 'below-terminal'
   | 'dialog'
   | 'palette-item'
   | 'settings-page'
 
-interface V2TextBlock {
+interface V7TextBlock {
   slot: string
   text: string
   when?: string
   whenAgentFlag?: keyof AgentFlags
 }
 
-interface V2Manifest {
-  formatVersion: 2
+interface V7Manifest {
+  formatVersion: 7
   id: string
   name: string
   does: string
   mandatory: boolean
   needs: readonly string[]
+  kind?: 'connector'
   offUntilSetUp?: string
-  text?: readonly V2TextBlock[]
+  text?: readonly V7TextBlock[]
   slotsEachAgentFills?: readonly string[]
   slotsAnyAgentAddsTo?: readonly string[]
   skills?: readonly { name: string; group: string }[]
-  commands?: readonly { verb: string }[]
+  commands?: readonly { verb: string; waitsForOwner?: true }[]
   channels?: readonly string[]
   moments?: { announces?: readonly string[]; listens?: readonly string[] }
   settings?: { page?: { label: string; words: readonly string[] }; keys: readonly string[] }
   ui?: readonly (
-    | { place: Exclude<V2UiPlace, 'palette-item'>; id: string }
+    | { place: Exclude<V7UiPlace, 'palette-item'>; id: string }
     | {
         place: 'palette-item'
         id: string
@@ -74,7 +74,7 @@ interface V2Manifest {
       }
   )[]
   hints?: readonly string[]
-  assistJobs?: readonly { id: string; name: string; does: string; kind: V2SmallJobKind }[]
+  assistJobs?: readonly { id: string; kind: V7SmallJobKind }[]
   mcpServers?: readonly { name: string; command: string; args: readonly string[] }[]
   hookMomentRules?: readonly (
     | {
@@ -88,25 +88,24 @@ interface V2Manifest {
         ifNotSentByKoloft: string
         countsAs: 'the-owners-words-after-the-opening' | 'not-the-owners-words'
       }
-    | { moment: 'turn-about-to-end'; whileSwitchIsOn: string; say: string }
   )[]
 }
 
-interface V2Reply {
+interface V7Reply {
   text: string
   exit: number
 }
 
-interface V2Caller {
+interface V7Caller {
   tabId: string
   cwd: string
   session: SessionInfo
   stillWaiting?(): boolean
 }
 
-type V2Verb = (args: string[], caller: V2Caller) => V2Reply | Promise<V2Reply>
+type V7Verb = (args: string[], caller: V7Caller) => V7Reply | Promise<V7Reply>
 
-interface V2MainIpc {
+interface V7MainIpc {
   handle<A extends unknown[]>(channel: string, handler: (...args: A) => unknown): void
   on<A extends unknown[]>(channel: string, listener: (...args: A) => void): void
   onEvent<A extends unknown[]>(
@@ -116,52 +115,52 @@ interface V2MainIpc {
   push(channel: string, ...args: unknown[]): boolean
 }
 
-interface V2PreloadIpc {
+interface V7PreloadIpc {
   invoke<T>(channel: string, ...args: unknown[]): Promise<T>
   send(channel: string, ...args: unknown[]): void
   sendSync<T>(channel: string, ...args: unknown[]): T
   listen<A extends unknown[]>(channel: string, listener: (...args: A) => void): () => void
 }
 
-type V2HandOver = (raw: unknown) => readonly unknown[]
+type V7HandOver = (raw: unknown) => readonly unknown[]
 
-interface V2SettingKey<T> {
+interface V7SettingKey<T> {
   default: T
   clean: (raw: unknown, handed: readonly unknown[]) => T
   keptOnReset?: true
   writtenByMainOnly?: true
-  retires?: Readonly<Record<string, V2HandOver>>
-  handsTo?: Readonly<Record<string, V2HandOver>>
+  retires?: Readonly<Record<string, V7HandOver>>
+  handsTo?: Readonly<Record<string, V7HandOver>>
 }
 
-interface V2Slot<T> {
+interface V7Slot<T> {
   name: string
   filledWith?: T
 }
 
-interface V2SlotFill {
-  slot: V2Slot<unknown>
+interface V7SlotFill {
+  slot: V7Slot<unknown>
   value: unknown
 }
 
-interface V2Moment<T> {
+interface V7Moment<T> {
   readonly name: string
   readonly carries?: T
   readonly heardWhileOff?: true
 }
 
-interface V2PromptContext {
+interface V7PromptContext {
   agent?: BackendId
   facts?: readonly string[]
   values?: Readonly<Record<string, string>>
 }
 
-interface V2PromptState {
+interface V7PromptState {
   on: Readonly<Record<string, boolean>>
   facts: readonly string[]
 }
 
-interface V2TabEnded {
+interface V7TabEnded {
   exitCode: number
   signal?: number
   unexpected?: true
@@ -172,70 +171,70 @@ interface V2TabEnded {
   left?: { treeRoot?: string; sessionId?: string }
 }
 
-type V2RunState = 'working' | 'waiting' | 'approval' | 'idle'
+type V7RunState = 'working' | 'waiting' | 'approval' | 'idle'
 
-interface V2PluginCore {
-  commands: { register: (handlers: Readonly<Record<string, V2Verb>>) => void }
+interface V7PluginCore {
+  commands: { register: (handlers: Readonly<Record<string, V7Verb>>) => void }
   moments: {
     listen: <T>(
       pluginId: string,
-      moment: V2Moment<T>,
+      moment: V7Moment<T>,
       hear: (moment: T) => unknown,
       afterPlugins?: readonly string[],
       heardWhileOff?: boolean
     ) => () => void
-    announce: <T>(moment: V2Moment<T>, m: T) => Promise<string[]>
+    announce: <T>(moment: V7Moment<T>, m: T) => Promise<string[]>
   }
-  ipc: V2MainIpc
+  ipc: V7MainIpc
 }
 
 interface PinnedFormats {
-  2: {
-    start: (core: V2PluginCore, deps: Probe) => Probe
+  7: {
+    start: (core: V7PluginCore, deps: Probe) => Probe
     buildLater: (deps: Probe) => Probe
     stopOnQuit: () => void
-    manifest: V2Manifest
-    register: (handlers: Readonly<Record<string, V2Verb>>) => void
-    answered: (text: string) => V2Reply
-    refused: (text: string, exit?: number) => V2Reply
-    mainIpc: V2MainIpc
-    preloadIpc: V2PreloadIpc
-    settingKey: V2SettingKey<Probe>
-    settingKeys: Readonly<Record<string, V2SettingKey<unknown>>>
-    setting: <T>(key: V2SettingKey<T>) => V2SettingKey<T>
+    manifest: V7Manifest
+    register: (handlers: Readonly<Record<string, V7Verb>>) => void
+    answered: (text: string) => V7Reply
+    refused: (text: string, exit?: number) => V7Reply
+    mainIpc: V7MainIpc
+    preloadIpc: V7PreloadIpc
+    settingKey: V7SettingKey<Probe>
+    settingKeys: Readonly<Record<string, V7SettingKey<unknown>>>
+    setting: <T>(key: V7SettingKey<T>) => V7SettingKey<T>
     pluginUi: {
       parts?: Readonly<Record<string, ComponentType>>
-      fills?: readonly V2SlotFill[]
+      fills?: readonly V7SlotFill[]
     }
-    slot: <T>(name: string) => V2Slot<T>
-    fill: <T>(into: V2Slot<T>, value: T) => V2SlotFill
-    moment: V2Moment<Probe>
+    slot: <T>(name: string) => V7Slot<T>
+    fill: <T>(into: V7Slot<T>, value: T) => V7SlotFill
+    moment: V7Moment<Probe>
     hears: (moment: Probe) => unknown
     listen: <T>(
       pluginId: string,
-      moment: V2Moment<T>,
+      moment: V7Moment<T>,
       hear: (moment: T) => unknown,
       afterPlugins?: readonly string[],
       heardWhileOff?: boolean
     ) => () => void
-    announce: <T>(moment: V2Moment<T>, m: T) => Promise<string[]>
-    promptContext: V2PromptContext
-    composePrompt: (slot: string, context?: V2PromptContext) => string
-    fillSlots: (text: string, context?: V2PromptContext) => string
+    announce: <T>(moment: V7Moment<T>, m: T) => Promise<string[]>
+    promptContext: V7PromptContext
+    composePrompt: (slot: string, context?: V7PromptContext) => string
+    fillSlots: (text: string, context?: V7PromptContext) => string
     fillsGained: (
       slots: readonly string[],
-      was: V2PromptState,
-      now: V2PromptState,
+      was: V7PromptState,
+      now: V7PromptState,
       values: Readonly<Record<string, string>> | undefined,
       agent?: BackendId
     ) => string[]
-    pluginStateOf: (id: string) => { on: boolean; offBecause?: V2Manifest }
+    pluginStateOf: (id: string) => { on: boolean; offBecause?: V7Manifest }
     carries: {
       FILE_OPENED: { tabId: string; target: string; view?: 'render' | 'diff' | 'source' }
       SESSION_STARTING: { helper: boolean }
       SESSION_STARTED: { by: string; tabId: string; workspace: string; name?: string }
-      TAB_EXITED: V2TabEnded
-      TAB_TORN_DOWN: V2TabEnded
+      TAB_EXITED: V7TabEnded
+      TAB_TORN_DOWN: V7TabEnded
       TAB_FORGOTTEN: string
       TURN_STARTED: string
       TURN_ENDED: {
@@ -244,11 +243,16 @@ interface PinnedFormats {
           said: { who: 'owner' | 'peer' | 'assistant'; text: string; at: number }[]
           reply: string
           at: number
+          cutShort?: 'failed' | 'interrupted'
+          error?: string
         }
+        onlyAnsweredANudge: boolean
+        endedAfterTheNextBegan?: boolean
       }
+      MODEL_BUSY: string
       QUESTION_ASKED: { tabId: string; id: string }
       SESSION_BOUND: { tabId: string; key: string; idleCompaction: boolean; startedOver?: boolean }
-      STATE_CHANGED: { tabId: string; prev: V2RunState | undefined; next: V2RunState }
+      STATE_CHANGED: { tabId: string; prev: V7RunState | undefined; next: V7RunState }
       TOOL_DONE: {
         tabId: string
         call: { name: string; input: Record<string, unknown> }
@@ -258,12 +262,17 @@ interface PinnedFormats {
       ATTENTION_CHANGED: readonly {
         title?: string
         sessionId?: string
+        asked?: string
+        questionInFull?: string
+        planInFull?: string
+        error?: string
         tabId: string
-        kind: 'turn-done' | 'approval' | 'exited'
+        kind: 'turn-done' | 'turn-failed' | 'approval' | 'exited'
         at: number
-        fyi?: boolean
+        seen?: boolean
         wasAsking?: boolean
         stoppedByRestart?: boolean
+        questionOfANudge?: boolean
       }[]
       TAB_STOPPING: { tabId: string; restarting: boolean }
       DIALOG_CLOSED: string
@@ -307,7 +316,7 @@ type WhatEachMomentCarries = {
 const HEARD_WHILE_OFF = true
 
 const PINNED_MOMENT_NAMES: Record<keyof PinnedFormats, Pinned['heardWhileOff']> = {
-  2: {
+  7: {
     'file-opened': false,
     'session-starting': false,
     'session-started': false,
@@ -316,6 +325,7 @@ const PINNED_MOMENT_NAMES: Record<keyof PinnedFormats, Pinned['heardWhileOff']> 
     'tab-forgotten': HEARD_WHILE_OFF,
     'turn-started': false,
     'turn-ended': false,
+    'model-busy': false,
     'question-asked': false,
     'session-bound': false,
     'state-changed': false,

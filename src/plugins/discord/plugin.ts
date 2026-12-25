@@ -1,13 +1,16 @@
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 import {
+  ATTENTION_CHANGED,
   DIALOG_CLOSED,
   FILE_OPENED,
+  MODEL_BUSY,
   SESSION_BOUND,
   SESSION_STARTED,
   STATE_CHANGED,
   TAB_EXITED,
   TOOL_DONE,
-  TURN_ENDED
+  TURN_ENDED,
+  TURN_STARTED
 } from '@core/moment'
 import { TEXT } from './prompts/text'
 import { TEXT as SKILL_TEXT } from './skill/text'
@@ -41,10 +44,13 @@ export const plugin: PluginManifest = {
       SESSION_STARTED.name,
       TAB_EXITED.name,
       TURN_ENDED.name,
+      TURN_STARTED.name,
+      MODEL_BUSY.name,
       SESSION_BOUND.name,
       STATE_CHANGED.name,
       TOOL_DONE.name,
-      DIALOG_CLOSED.name
+      DIALOG_CLOSED.name,
+      ATTENTION_CHANGED.name
     ]
   }
 }

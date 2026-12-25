@@ -10,7 +10,8 @@ export const plugin: PluginManifest = {
   does: 'koloft gh, PR and issue counts in the sidebar, PRs in the Workbench, a worktree from a PR, a session from an issue.',
   mandatory: false,
   needs: ['sessions'],
-  commands: [{ verb: 'gh' }],
+  kind: 'connector',
+  commands: [{ verb: 'gh', waitsForOwner: true }],
   hints: ['github'],
   text: [...TEXT, ...SKILL_TEXT],
   channels: Object.values(CHANNELS)

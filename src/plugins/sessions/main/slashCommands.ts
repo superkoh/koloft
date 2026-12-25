@@ -1,13 +1,13 @@
 import type { BackendId } from '@shared/types'
-import type { Turn } from '@shared/turns'
+import { formatFailedTurnReply, type Turn } from '@shared/turns'
 import { waitingForAnswer } from '@shared/slashCommands'
 import type { CommandOutput } from '@core/agent/commandOutput'
-import type { AgentManifest } from '@core/agent/manifest'
+import type { AgentManifest, ReportInPages, ReportPage } from '@core/agent/manifest'
 import { sleep } from '@core/sleep'
 import { A_COMMAND_WITH_ITS_CHOICE_AFTER_IT, agentManifest } from '@core/agent/registry'
 import { ESC } from '@shared/lineEditKeys'
 import { errorText } from '@core/errorText'
-import { withoutBlankEdges } from './messageText'
+import { codeBlock, withoutBlankEdges } from './messageText'
 
 export const WAITS_FOR_IDLE_MS = 10 * 60_000
 export const NOTHING_CAME_BACK_MS = 8000
@@ -22,6 +22,10 @@ const ESC_PRESSES_AT_MOST = 3
 // CODEX§21 AGY§23
 export const SCREEN_SHOWS_THE_OUTPUT_MS = 1200
 export const AN_ENTER_LANDS_WITHIN_MS = 2000
+// CODEX§21
+const A_PAGE_TURNS_WITHIN_MS = 3000
+const A_TURNING_PAGE_IS_READ_EVERY_MS = 100
+const THE_REPORT_IS_BACK_AFTER_A_QUESTION_WITHIN_MS = 500
 
 export interface SlashTarget {
   name: string
@@ -77,6 +81,7 @@ interface Pending {
   outputs: CommandOutput[]
   worked: boolean
   turnEnded: boolean
+  report?: 'being read' | 'read'
   reply?: string
   newKey?: string
   pressedEsc: boolean
@@ -102,8 +107,23 @@ const SCREEN_LINES_IN_A_RESULT = 40
 
 const withoutSpaces = (text: string): string => text.replace(/\s/g, '')
 
-function screenBlock(shown: string[]): string {
-  return `\`\`\`\n${shown.slice(-SCREEN_LINES_IN_A_RESULT).join('\n')}\n\`\`\``
+const screenBlock = (shown: string[]): string => codeBlock(shown.slice(-SCREEN_LINES_IN_A_RESULT))
+
+const holdTheSameFields = (a: ReportPage, b: ReportPage): boolean =>
+  a.rowsByField.size === b.rowsByField.size &&
+  [...a.rowsByField.keys()].every((field) => b.rowsByField.has(field))
+
+const holdTheSameRows = (a: ReportPage, b: ReportPage): boolean =>
+  holdTheSameFields(a, b) &&
+  [...a.rowsByField].every(([field, rows]) => b.rowsByField.get(field) === rows)
+
+const MAYBE_NOT_ALL_OF_IT = 'Koloft may not have read every page of it in full.'
+
+function joinedPages(pages: ReportPage[], readEveryPage: boolean): string {
+  const rowsByField = new Map(pages.flatMap((page) => [...page.rowsByField]))
+  const report = codeBlock([pages[0].title, '', ...rowsByField.values()])
+  const readAllOfIt = readEveryPage && !pages.some((page) => page.cutOffByTheWindow)
+  return readAllOfIt ? report : `${report}\n${MAYBE_NOT_ALL_OF_IT}`
 }
 
 // CODEX§21
@@ -127,7 +147,7 @@ function resultOf(
   const said = details.length && !p.worked ? details : printed
   const body: string[] = []
   if (p.newKey) body.push(`It is a new conversation now, with the id ${p.newKey}.`)
-  if (p.reply && !p.target.overseer) body.push(p.reply)
+  if (p.reply && !p.target.overseer && !p.report) body.push(p.reply)
   else if (said.length) body.push(said.join('\n\n'))
   if (!body.length && p.reply) return undefined
   if (!body.length && p.worked) body.push('Done.')
@@ -183,7 +203,7 @@ export class SlashCommands {
         if (panel) return false
         const screenNeeded =
           this.d.ownerHasUnsentWords(tab) || !this.itsTranscriptHoldsWhatItPrints(tab)
-        const lines = screenNeeded ? await this.d.screen(tab).catch(() => undefined) : undefined
+        const lines = screenNeeded ? await this.screenOf(tab) : undefined
         ownersWords = !!lines && this.holdsTheOwnersUnsentWords(tab, lines)
         if (ownersWords) return false
         const before = this.itsTranscriptHoldsWhatItPrints(tab) ? undefined : lines
@@ -248,6 +268,10 @@ export class SlashCommands {
     return this.pending.get(tab) === p && !p.outputs.length && !p.worked && !switchedConversation
   }
 
+  private screenOf(tab: string): Promise<string[] | undefined> {
+    return this.d.screen(tab).catch(() => undefined)
+  }
+
   private manifestOf(tab: string): AgentManifest | undefined {
     const backend = this.d.backendOf(tab)
     return backend && agentManifest(backend)
@@ -266,7 +290,7 @@ export class SlashCommands {
   private checkTheEnterLanded(tab: string, p: Pending): void {
     const enterAgainIfStillTyped = async (): Promise<void> => {
       if (!this.unanswered(tab, p)) return
-      const lines = await this.d.screen(tab).catch(() => undefined)
+      const lines = await this.screenOf(tab)
       if (!lines || !this.unanswered(tab, p)) return
       const anotherEnterRunsIt =
         this.stillInTheBox(tab, p.text, lines) &&
@@ -291,13 +315,26 @@ export class SlashCommands {
   // CC§2 CODEX§21 AGY§23
   private async readTheScreen(tab: string, p: Pending, nothingCameBack: boolean): Promise<void> {
     const quiet = (): boolean => this.unanswered(tab, p) && this.noTurnRuns(tab)
-    if (!quiet()) return
-    const lines = await this.d.screen(tab).catch(() => undefined)
+    const report = this.manifestOf(tab)?.reportInPages
+    const opensAReport = p.text === report?.openedBy
+    if (opensAReport) await this.afterTheQuestionOnScreen(tab)
+    const aReportOnScreenIsItsAnswer = (): boolean =>
+      quiet() ||
+      (opensAReport &&
+        this.pending.get(tab) === p &&
+        !p.outputs.length &&
+        !this.d.ownerPressedAKeySince(tab, p.typedAt))
+    if (!aReportOnScreenIsItsAnswer()) return
+    const lines = await this.screenOf(tab)
     const shown = withoutBlankEdges(lines ?? [])
     const refused = !!this.manifestOf(tab)?.pureFunctions.refusedTheCommandLeftInItsBox(
       shown,
       p.text
     )
+    const firstPage = report?.pageOn(shown)
+    if (report && firstPage && aReportOnScreenIsItsAnswer())
+      return this.readEveryPage(tab, p, report, firstPage)
+    if (!quiet()) return
     const output =
       shown.length > 0 &&
       shown.join('\n') !== p.screenBeforeTyping &&
@@ -316,6 +353,63 @@ export class SlashCommands {
     await this.closeWhatItDrew(tab, p, panel, !output)
   }
 
+  // CODEX§21
+  private async readEveryPage(
+    tab: string,
+    p: Pending,
+    report: ReportInPages,
+    firstPage: ReportPage
+  ): Promise<void> {
+    const pages = [firstPage]
+    const printed: CommandOutput = { kind: 'printed', text: joinedPages(pages, false) }
+    p.outputs.push(printed)
+    p.report = 'being read'
+    const asking = (): boolean => this.d.asking(tab)
+    while (await this.press(tab, p, [report.nextPageKey], undefined, asking)) {
+      const page = await this.pageAfter(tab, report, pages[pages.length - 1])
+      if (!page) break
+      const backAtAPageItRead = pages.some((read) => holdTheSameFields(read, page))
+      if (!backAtAPageItRead) pages.push(page)
+      printed.text = joinedPages(pages, backAtAPageItRead)
+      if (backAtAPageItRead) break
+    }
+    p.report = 'read'
+    if (this.pending.get(tab) === p) this.settleSoon(tab, p)
+    await this.afterTheQuestionOnScreen(tab)
+    const lines = await this.screenOf(tab)
+    const stillOpen = lines ? !!report.pageOn(lines) : !this.koloftReachedTheTabSince(tab, p)
+    if (stillOpen) await this.press(tab, p, [report.closeKey], undefined, asking)
+  }
+
+  private async afterTheQuestionOnScreen(tab: string): Promise<void> {
+    const asking = (): boolean => this.d.asking(tab)
+    if (!asking()) return
+    await this.d.ready(tab, () => !asking(), WAITS_FOR_IDLE_MS)
+    await sleep(THE_REPORT_IS_BACK_AFTER_A_QUESTION_WITHIN_MS)
+  }
+
+  private async pageAfter(
+    tab: string,
+    report: ReportInPages,
+    before: ReportPage
+  ): Promise<ReportPage | undefined> {
+    const until = Date.now() + A_PAGE_TURNS_WITHIN_MS
+    let lastLook: ReportPage | undefined
+    while (Date.now() < until) {
+      await sleep(A_TURNING_PAGE_IS_READ_EVERY_MS)
+      const lines = await this.screenOf(tab)
+      const page = lines && report.pageOn(lines)
+      const drawnInFull = !!page && !!lastLook && holdTheSameRows(page, lastLook)
+      if (drawnInFull && !holdTheSameFields(page, before)) return page
+      lastLook = page
+    }
+    return undefined
+  }
+
+  private koloftReachedTheTabSince(tab: string, p: Pending): boolean {
+    return this.d.timesKoloftReached(tab) !== p.koloftReachedBefore
+  }
+
   private backToAnEmptyBox(tab: string): string[] {
     return [...(this.manifestOf(tab)?.inputBoxKeys.backToAnEmptyBox ?? [ESC])]
   }
@@ -326,8 +420,7 @@ export class SlashCommands {
     panel: boolean | undefined,
     noOutputRead: boolean
   ): Promise<void> {
-    const koloftReachedTheTab = (): boolean =>
-      this.d.timesKoloftReached(tab) !== p.koloftReachedBefore
+    const koloftReachedTheTab = (): boolean => this.koloftReachedTheTabSince(tab, p)
     const pressed =
       panel !== false &&
       (await this.press(
@@ -377,7 +470,8 @@ export class SlashCommands {
   private settleSoon(tab: string, p: Pending, ms = MORE_OUTPUT_SETTLES_MS): void {
     clearTimeout(p.settle)
     p.settle = setTimeout(() => {
-      if (this.pending.get(tab) === p && !p.mirrorPull && this.noTurnRuns(tab)) this.finish(tab)
+      const allRead = !p.mirrorPull && p.report !== 'being read'
+      if (this.pending.get(tab) === p && allRead && this.noTurnRuns(tab)) this.finish(tab)
     }, ms)
   }
 
@@ -429,7 +523,8 @@ export class SlashCommands {
     const p = this.pending.get(tab)
     if (!p || turn.at < p.typedAt) return
     if (this.theOwnersTurn(tab, p)) return this.finishBeforeTheOwnersTurn(tab)
-    if (turn.reply.trim()) p.reply = turn.reply
+    if (turn.cutShort === 'failed') p.reply = formatFailedTurnReply(turn)
+    else if (turn.reply.trim()) p.reply = turn.reply
     if (!p.worked) return
     p.turnEnded = true
     if (!p.mirrorPull) this.settleSoon(tab, p)
@@ -452,8 +547,7 @@ export class SlashCommands {
     const p = this.take(tab)
     if (!p) return
     const readable = p.outputs.length > 0 || p.worked || !!p.reply || !!p.newKey
-    const screen =
-      readable || p.screen ? Promise.resolve(p.screen) : this.d.screen(tab).catch(() => undefined)
+    const screen = readable || p.screen ? Promise.resolve(p.screen) : this.screenOf(tab)
     void screen.then((lines) => {
       const result = resultOf(p, lines)
       if (result) p.to.result(result)

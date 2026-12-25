@@ -50,16 +50,27 @@ its session (from its first attach on) trusts neither: it takes the
 first of the two names, then the name the tab was sent with, whose tmux session, under exactly
 that name, was started by this tab or by the tab that started its session; when none is, it
 falls back to the name it read before, unless tmux says another tab started that session, and
-then it attaches to nothing. Its kill, last, tries the names in both files in the same order
+then it attaches to nothing. A tab knows that tab from `~/.koloft/tabs/<tab>.started-by`,
+and a tab's start writes its own id there first, before anything else it runs, so a tab that
+started its own session does the same check: a session under its name that tmux says another
+tab started is not its own, as when that tab resumed the conversation while the link was down,
+however this tab's agent ended. Only a tab's first attach after a restart knows no such tab
+yet, and it must reach the session the tab before it started. Its kill, last, tries the names in both files in the same order
 and skips only a session tmux says another tab started, so a session whose starter tmux cannot
 tell is still ended.
 When the rename fails (another session has that name, PLATFORM§35), the file goes back to
 the name the tab's session still has, so a reconnect still attaches to it and a close does
 not end the other session. Claude Code's hook puts back what the file held, as Koloft
 learns a Claude tab's real name from that hook's report. Antigravity's title script
-asks tmux for the pane's session name instead: Koloft sets its tab's name
-to `k-<new id>` itself, and a tab's first rename finds no file to put back, so with no file
-a close would aim at the session that has the new name.
+asks tmux for the pane's session name instead, as a tab's first rename finds no file to put
+back. After the rename it asks once more and logs the answer for Koloft in a line of its own:
+the file is no source for that, as it holds the new name while a rename that will fail is
+tried, and two runs of the script may overlap. The title line itself is logged first, before
+any tmux call, or a slow run could log an old state after a newer one. At the first title
+line of a conversation Koloft takes the name to be `k-<id>`, all it gets from a script too
+old to log the name, until the name line right after it says otherwise. So a tab with a
+conversation can still have its first `m-` name; Koloft's quit leaves it running like any
+other.
 **Rejected**: renaming in the hook script on any report whose session id differs from the
 tmux name (as the Antigravity hook does). A fork's Stop would then rename the parent tab's
 tmux session to the fork's id whenever the fork's hook runs with the tab's `TMUX` (not

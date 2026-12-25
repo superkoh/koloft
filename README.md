@@ -38,10 +38,11 @@ shell.
   Codex themselves wrote to disk, and Koloft keeps only a list of which sessions are its
   own. A session you started from a plain terminal is one right-click ▸
   `Restore session…` away.
-- **Red dots** — a small red dot after a session's name means it is calling you: its
-  turn is done, it waits for your OK, or it quit on its own. The number on the Dock icon
-  counts the dots, and ⌘J (`View ▸ Next Waiting Session`) takes you to the session with
-  the oldest one.
+- **Red dots** — a small red dot after a session's name means it is asking you
+  something: a question, your OK, a password, or a permission. A turn that ended while
+  you looked away, or a session that quit on its own, gets a hollow ring instead, which
+  goes when you look. The number on the Dock icon counts only the red dots, and ⌘J
+  (`View ▸ Next Waiting Session`) takes you to the session that has asked longest.
 - **Sessions sleep, wake and come back** — about half an hour after a session goes
   quiet it goes to sleep: its program stops, but its row, tab, screen and Workbench stay,
   and a click or a message wakes it in the same tab. Quit Koloft and open it again, and
@@ -229,7 +230,7 @@ file, or open a server at the Mac's own address.
 
 ## Building it yourself
 
-macOS on Apple Silicon, Node 22.12 or newer.
+macOS on Apple Silicon, and Node 22 (22.22.2 or newer), 24 (24.15 or newer), or 26 and up.
 
 ```bash
 git clone https://github.com/superkoh/koloft.git
@@ -282,9 +283,20 @@ unsigned build.
 Everything lives in **Settings** (⌘, or the gear at the left of the title bar):
 
 - **Welcome** — the first-run walkthrough and the tips, re-openable any time.
-- **Sessions** — which tool a new session runs by default: Claude Code, or OpenAI's Codex
-  CLI once it is installed (on by default; a switch here turns it off).
-- **Accounts** — turn on multi-account mode and add accounts.
+- **Sessions** — three parts:
+  - Session methods: the default method a new session starts with (⏎ starts it; ⇧⏎
+    picks another), and a switch for each of Claude, Codex and Antigravity. All three
+    are on by default; the last one on cannot be turned off. Each row says which
+    account it runs on (from Accounts) and what Koloft found on this Mac: the version,
+    or why it is not there.
+  - Default model: for each method that is on, the model and thinking a new session
+    starts on, unless its workspace's Session defaults, a scheduled task, you or your
+    instructions name another. `Default` and `Same as usual` leave it to the agent.
+  - Instructions for every workspace: rules you write that every session in every
+    workspace follows, before that workspace's own. A workspace can leave them out in
+    its Session defaults; the butler does not get them.
+- **Accounts** — the accounts sessions run on. Every session runs on an account added
+  here, never on the login already on this Mac.
   - Claude: run the official `claude setup-token` login from inside the app, or paste an
     OAuth token. An API key or custom endpoint (another server that speaks the same API)
     added by an older Koloft still works as a backup, used only when you have no
@@ -302,6 +314,10 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
   - Antigravity: `Sign in with Google` runs the agent's own sign-in in a terminal tab,
     and each account keeps it in its own folder. A pasted Gemini API key is the same
     backup as Codex's.
+- **Connectors** — outside services Koloft works with. Under "Code hosting (Git &
+  GitHub)":
+  - the GitHub switch: off stops the agents' GitHub commands and the pull request views
+    in the sidebar and the Workbench; git push and pull in a terminal keep working;
   - Git accounts: add one for GitHub or GitHub Enterprise (a one-time code and the
     server's sign-in page in your own browser, or a pasted token), GitLab.com, Bitbucket
     or Gitea / Forgejo / Codeberg (sign in on the site), your own GitLab or Azure DevOps
@@ -309,9 +325,6 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
     without checking). Tokens live in the Keychain. Pick one per repository in its git
     panel's `Account` part; a folder with no pick keeps the machine's own git and gh
     setup.
-
-  With the mode off, sessions run a bare `claude` or `codex` on whatever login the
-  machine already has.
 - **Appearance** — terminal font and size, the built-in statusline and its cost/context
   widgets, auto-fetching git remotes for the "behind origin" hint.
 - **Shortcuts** — every key and what it does, which depends on where the caret is.
@@ -353,7 +366,7 @@ and approvals go to your own bot. The only hosts it ever reaches on its own are:
 | --- | --- |
 | `api.anthropic.com` | sends each subscription account a one-token message and reads its remaining rate-limit allowance off the reply, so the balancer can pick the least-loaded one: when Koloft opens, as a session starts (a reading from the last 30 seconds is reused), when Settings opens, when the topbar usage panel opens and its last reading is over 5 minutes old, and on `Refresh usage`; a Claude API key added by an older Koloft is only checked that it still works (an old custom endpoint is checked the same way, at its own server) |
 | `api.github.com`, `github.com` | checks for a newer Koloft and downloads its `.dmg`; through `gh`, reads a GitHub workspace's open issue and pull request counts, and the statusline asks `gh` about the branch's pull request; for a **remote** workspace's machine that lacks them, downloads `gh` itself and Git Credential Manager; signs in a GitHub git account and checks its token |
-| `gitlab.com`, `api.bitbucket.org`, `dev.azure.com`, `codeberg.org`, or your own git server | the server of a git account you add, only after you add one there. To check the token and read the username: when it is added, when Koloft starts, every 6 hours, when `Settings ▸ Accounts` opens, and when the server turns the token down during a git call (an account added as "Other server" is never checked). To see whether the account can push to a workspace's repository: when a workspace is added, and when the git panel's Account list opens. Bitbucket also reaches `bitbucket.org` for the browser sign-in |
+| `gitlab.com`, `api.bitbucket.org`, `dev.azure.com`, `codeberg.org`, or your own git server | the server of a git account you add, only after you add one there. To check the token and read the username: when it is added, when Koloft starts, every 6 hours, when `Settings ▸ Connectors` opens, and when the server turns the token down during a git call (an account added as "Other server" is never checked). To see whether the account can push to a workspace's repository: when a workspace is added, and when the git panel's Account list opens. Bitbucket also reaches `bitbucket.org` for the browser sign-in |
 | your workspace's git remote (often `github.com`) | every 5 minutes, to see whether the branch is behind — `Settings ▸ Appearance` turns auto-fetch off |
 | `claude.ai`, `chatgpt.com`, `antigravity.google` | the official installers of `claude`, `codex` and `agy`, only when you ask for a tool this Mac lacks: its Install button on the welcome, its "Click to install." card (when you set up Assist, or on the start page of a folder on this Mac while this Mac has none of the three), or signing in to it (on the welcome or in Settings ▸ Accounts) |
 | `claude.ai`, `antigravity.google`, `nodejs.org`, `unofficial-builds.nodejs.org` | only for a **remote** workspace, and only to install what that machine is missing — `claude` and `agy` from their official installers, Node from `nodejs.org` (or, on an old Linux, the unofficial build); `codex` and `playwright-cli` come from `npm`, which fetches them from npm's own site; `bash`, `tmux`, `rsync` and `python3` come from the machine's own package manager |

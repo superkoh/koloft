@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawnSync } from 'child_process'
 import type { Frame, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { EDIT, editReady, typeAtEnd } from './helpers/editPane'
@@ -17,6 +17,7 @@ import {
   pickIntoSession,
   picturePath,
   startPick,
+  tabByTitle,
   typeAfterThePick,
   typeInAddressBar
 } from './helpers/browser'
@@ -67,6 +68,7 @@ import {
   gitInit,
   layoutOnDisk,
   menuItemTexts,
+  nativeIdInRow,
   newSessionInWith,
   oneStillRunning,
   openMenu,
@@ -120,6 +122,13 @@ const PAGE_HOST_THAT_IS_NOT_THE_MAC = 'remote-page.test'
 const NAME_OF_THIS_MAC_THAT_IS_NOT_LOCALHOST = 'mac-only.localhost'
 const TURN_LONGER_THAN_ONE_MIRROR_PULL = '/busy'
 const YES_THROUGH_A_LINE_MODE_TMUX = '1\r'
+const PAST_THE_32_MB_A_MACHINE_FILE_IS_PREVIEWED_UP_TO = 32 * 1024 * 1024 + 1
+const COULD_NOT_REACH_THE_MACHINE = `Could not reach ${REMOTE_HOST} to read this file.`
+
+function writeTooLargeToPreview(file: string, head: Buffer | string): void {
+  fs.writeFileSync(file, head)
+  fs.truncateSync(file, PAST_THE_32_MB_A_MACHINE_FILE_IS_PREVIEWED_UP_TO)
+}
 
 const heartbeats = (env: E2EEnv): string[] =>
   sshCommands(env, 'end').filter((c) => c.includes('tmux -L koloft ls'))
@@ -499,10 +508,10 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     bound?: (page: Page) => Promise<unknown>
   }[] = [{ label: 'Claude' }, ...OTHER_AGENTS_ON_THE_MACHINE]
   for (const agent of EVERY_AGENT_ON_THE_MACHINE) {
-    test(`after /clear in a ${agent.label} tab on the machine, Changes' Ownership ▸ This session wrote drops the files the old session wrote, and lists only what the new session writes`, async ({
+    test(`after /clear in a ${agent.label} tab on the machine, Changes' Ownership ▸ This session wrote drops the files the old session wrote, and lists only what the new session writes, and a /resume back to the old session lists its files again before it writes anything`, async ({
       env
     }) => {
-      test.setTimeout(300_000)
+      test.setTimeout(420_000)
       agent.install?.(env)
       seedSettings(env, { hintsOff: true })
       const { app, page } = await launchWithRemote(env)
@@ -533,15 +542,29 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
         await pickChip(page, 'Ownership', 'session')
         await expect.poll(() => shownPaths(page), { timeout: 30_000 }).toEqual(['old-session.txt'])
 
-        const old = await sessionInRow(page, row)
+        const tab = page.locator(`.ws-tab[data-tab-id="${await row.getAttribute('data-tab-id')}"]`)
+        const old = await sessionInRow(page, tab)
+        const oldNative = await nativeIdInRow(page, tab)
+        expect(oldNative).toBeTruthy()
         await runIn(page, centerTerm(page), '/clear')
-        await untilTheRowHoldsANewSession(page, row, old, A_CLI_STEP_FINISHES_WITHIN_MS)
+        await untilTheRowHoldsANewSession(page, tab, old, A_CLI_STEP_FINISHES_WITHIN_MS)
         await expect.poll(() => shownPaths(page), { timeout: 30_000 }).toEqual([])
 
         await runIn(page, centerTerm(page), '/write new-session.txt')
         await expect
           .poll(() => shownPaths(page), { timeout: A_WRITE_REACHES_CHANGES_MS })
           .toEqual(['new-session.txt'])
+        if (agent.label === 'Claude')
+          await expect(centerTerm(page)).toContainText('wrote new-session.txt', {
+            timeout: A_CLI_STEP_FINISHES_WITHIN_MS
+          })
+
+        const cleared = await sessionInRow(page, tab)
+        await runIn(page, centerTerm(page), `/resume ${oldNative}`)
+        await untilTheRowHoldsANewSession(page, tab, cleared, A_CLI_STEP_FINISHES_WITHIN_MS)
+        await expect
+          .poll(() => shownPaths(page), { timeout: A_WRITE_REACHES_CHANGES_MS })
+          .toEqual(['old-session.txt'])
       } finally {
         await quitAndClose(app)
       }
@@ -1261,7 +1284,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     }
   })
 
-  test('E-RW-25: a page on the machine opens as a web page in a web tab, with the stylesheet and picture next to it, from a Browse row and from a markdown link', async ({
+  test('E-RW-25: a page on the machine opens as a web page in a web tab, with the stylesheet and picture next to it, from a Browse row and from a markdown link, whose Back to source returns to Browse and to that markdown file', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -1310,12 +1333,28 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
         .click({ timeout: 30_000 })
       await expect(wbActiveTab(page)).toContainText('from a link', { timeout: 30_000 })
       await shownWhole('linked.html')
+      const linkedTab = (await wbActiveTab(page).getAttribute('data-wb-tab-id')) ?? ''
+      expect(linkedTab).not.toBe('')
+
+      await showBrowse(page)
+      await browseRow(page, `${remoteKey(env)}/style.css`).click()
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('style.css', {
+        timeout: 30_000
+      })
+      await page.locator(`${WORKBENCH.tab}[data-wb-tab-id="${linkedTab}"]`).click()
+      await expect(wbActiveTab(page)).toContainText('from a link', { timeout: 30_000 })
+      await page.locator('.wb-panel .wb-backlink button').click({ timeout: 30_000 })
+      await expect(page.locator(WORKBENCH.tabFiles)).toHaveClass(/\bon\b/, { timeout: 20_000 })
+      await expect(page.locator('.wb-panel .fv')).toHaveAttribute('data-view', 'browse')
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('doc.md', {
+        timeout: 30_000
+      })
     } finally {
       await quitAndClose(app)
     }
   })
 
-  test('E-RW-57: a picture on the machine shows in the Workbench — inside a markdown file there, opened on its own, and zoomed — read from the machine over ssh', async ({
+  test('E-RW-57: a picture on the machine shows in the Workbench — inside a markdown file there, opened on its own, and zoomed until another file opens in the reading area — read from the machine over ssh', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -1343,7 +1382,15 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       const own = artifactBody(page).locator('.img-wrap img')
       await shown(own)
       await own.click()
-      await shown(page.locator('.wb-zoom img'))
+      const zoomed = page.locator('.wb-panel .wb-zoom')
+      await shown(zoomed.locator('img'))
+
+      await browseRow(page, `${remoteKey(env)}/doc.md`).click()
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('doc.md', {
+        timeout: 30_000
+      })
+      await shown(artifactBody(page).locator('.md-body img'))
+      await expect(zoomed).toHaveCount(0)
 
       expect(sshCommands(env, 'end').some((c) => c.includes(pic))).toBe(true)
     } finally {
@@ -1391,6 +1438,112 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       expect(loadEnds).toBe('refused')
       expect(sshCalls(env).some((c) => c.argv.includes(REMOTE_HOST))).toBe(true)
       expect(sshCalls(env).some((c) => c.argv.includes(elsewhere))).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('E-RW-65: a picture on the machine that cannot be shown says why in the reading area, as a text file does — too large, the machine out of reach, or gone with Close tab — never a broken picture, and Reload shows it again once the machine answers', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      const dir = remoteDir(env)
+      const pic = path.join(dir, 'pic.png')
+      fs.writeFileSync(pic, Buffer.from(PNG_1X1, 'base64'))
+      writeTooLargeToPreview(path.join(dir, 'big.png'), Buffer.from(PNG_1X1, 'base64'))
+      await openRemoteSessionWorkbench(page, env)
+
+      const picture = page.locator(`${WORKBENCH.readingBody} .img-wrap img`)
+      const why = page.locator(WORKBENCH.readingState)
+      const reload = page.locator(WORKBENCH.readingReload)
+      const pictureShown = (): Promise<void> =>
+        expect
+          .poll(() => picture.evaluate((el) => (el as HTMLImageElement).naturalWidth), {
+            timeout: 30_000
+          })
+          .toBe(1)
+
+      await openInBrowse(page, `${remoteKey(env)}/big.png`)
+      await expect(why).toHaveText('File too large to preview.', { timeout: 30_000 })
+      await expect(picture).toHaveCount(0)
+
+      await openInBrowse(page, `${remoteKey(env)}/pic.png`)
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('pic.png', {
+        timeout: 30_000
+      })
+      await pictureShown()
+      await expect(why).toHaveCount(0)
+
+      breakConnection(env)
+      await reload.click()
+      await expect(why).toHaveText(COULD_NOT_REACH_THE_MACHINE, { timeout: 30_000 })
+      await expect(picture).toHaveCount(0)
+
+      healConnection(env)
+      await reload.click()
+      await pictureShown()
+      await expect(why).toHaveCount(0)
+
+      fs.rmSync(pic)
+      await reload.click()
+      await expect(why).toContainText('This file no longer exists.', { timeout: 30_000 })
+      await expect(picture).toHaveCount(0)
+      await why.getByRole('button', { name: 'Close tab' }).click()
+      await expect(page.locator(`${WORKBENCH.panel} .fv-read .fv-empty`)).toBeVisible()
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('E-RW-66: a PDF on the machine that cannot be shown says why in the reading area in place of the PDF view — too large, the machine out of reach on its first open, or gone with Close tab — and Reload shows it once the machine answers', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      const dir = remoteDir(env)
+      const pdf = path.join(dir, 'tiny.pdf')
+      const aPdf = '%PDF-1.4\n%%EOF\n'
+      fs.writeFileSync(pdf, aPdf)
+      writeTooLargeToPreview(path.join(dir, 'big.pdf'), aPdf)
+      await openRemoteSessionWorkbench(page, env)
+
+      const pdfView = page.locator(`${WORKBENCH.readingBody} webview`)
+      const why = page.locator(WORKBENCH.readingState)
+      const reload = page.locator(WORKBENCH.readingReload)
+
+      await openInBrowse(page, `${remoteKey(env)}/big.pdf`)
+      await expect(why).toHaveText('File too large to preview.', { timeout: 30_000 })
+      await expect(pdfView).toHaveCount(0)
+
+      breakConnection(env)
+      await openInBrowse(page, `${remoteKey(env)}/tiny.pdf`)
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('tiny.pdf', {
+        timeout: 30_000
+      })
+      await expect(why).toHaveText(COULD_NOT_REACH_THE_MACHINE, { timeout: 30_000 })
+      await expect(pdfView).toHaveCount(0)
+
+      healConnection(env)
+      await reload.click()
+      await expect(pdfView).toHaveCount(1, { timeout: 30_000 })
+      const viewer = await guestByUrl(app, /^koloft-file:\/\/m[0-9a-f]+\/.*\/tiny\.pdf$/, {
+        timeout: 30_000
+      })
+      expect(
+        await viewer.evaluate(() =>
+          fetch(location.href).then((r) => [r.status, r.headers.get('content-type')])
+        )
+      ).toEqual([200, 'application/pdf'])
+      await expect(why).toHaveCount(0)
+
+      fs.rmSync(pdf)
+      await reload.click()
+      await expect(why).toContainText('This file no longer exists.', { timeout: 30_000 })
+      await expect(why.getByRole('button', { name: 'Close tab' })).toBeVisible()
+      await expect(pdfView).toHaveCount(0)
     } finally {
       await quitAndClose(app)
     }
@@ -1555,6 +1708,62 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await expect(running).toHaveCount(0, { timeout: 90_000 })
       await expect(row).toHaveClass(/\bst-waiting\b/)
       await expect(row).not.toHaveClass(/\bst-bg-run\b/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('a background command on the machine that only waits, quiet past the mark, holds the turn until Koloft tells the session once to check it, then is parked with how long it has been quiet, as on a local tab', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_HEARTBEAT_MS = 6_000
+    const COMMAND_OUTLASTING_THE_CASE_MS = 240_000
+    env.launchEnv.KOLOFT_SERVER_QUIET_MS = String(QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_HEARTBEAT_MS)
+    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(
+      2 * QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_HEARTBEAT_MS
+    )
+    const { app, page } = await launchWithRemote(env)
+    try {
+      expect(await addRemoteWorkspace(page, env)).toEqual({ code: 'added', path: remoteKey(env) })
+      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+      const row = wsRows(page, REMOTE_WS_NAME).first()
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+      fs.writeFileSync(
+        path.join(machineHome(env), 'fake-claude-bg-ms'),
+        String(COMMAND_OUTLASTING_THE_CASE_MS)
+      )
+      const peer = path.join(machineHome(env), 'fake-claude-peer.jsonl')
+      const timesTold = (): number =>
+        fs.existsSync(peer)
+          ? fs.readFileSync(peer, 'utf8').split('These background commands').length - 1
+          : 0
+      await runIn(page, centerTerm(page), '/bg-shell')
+      await expect(oneStillRunning(row)).toBeVisible({ timeout: 60_000 })
+      await expect.poll(timesTold, { timeout: 90_000 }).toBe(1)
+      const badge = row.locator('.ws-tab-parked')
+      await expect(badge).toHaveText('⏸ 1', { timeout: 60_000 })
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      await badge.click()
+      await expect(page.locator('.tbu-pop.parked')).toContainText('waiting · npm test · quiet <1m')
+      await page.keyboard.press('Escape')
+      expect(timesTold()).toBe(1)
+
+      const tasks = path.join(machineHome(env), '.claude-tmp')
+      const writers = (): string =>
+        spawnSync(
+          'lsof',
+          [
+            '-t',
+            ...fs.readdirSync(tasks).map((s) => path.join(tasks, s, 'tasks', 'bash_e2e.output'))
+          ],
+          { encoding: 'utf8' }
+        ).stdout.trim()
+      expect(writers()).not.toBe('')
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop npm test' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 60_000 })
+      expect(writers()).toBe('')
     } finally {
       await quitAndClose(app)
     }
@@ -1823,7 +2032,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
   })
 
   // PLATFORM§33
-  test("E-RW-41: Koloft's playwright-cli, run by Claude Code on the machine, drives that tab's Workbench browser through the address Koloft writes there but never opens a file or a local server of the Mac, and switching browser control off takes the address away", async ({
+  test("E-RW-41: Koloft's playwright-cli, run by Claude Code on the machine, drives that tab's Workbench browser through the address Koloft writes there but never opens a file or a local server of the Mac, not through a popup opened empty either, nor sees a popup the owner's page of the Mac opened and wrote into, or a report it made, also once that page is closed, and switching browser control off takes the address away", async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -1871,14 +2080,71 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
         `playwright-cli eval "() => { location.href = '${onTheMac.replace(NAME_OF_THIS_MAC_THAT_IS_NOT_LOCALHOST, '127.0.0.2')}' }"`
       )
       expect(lastStep(await unwrapped('playwright-cli eval "() => location.href"'))).toContain(url)
-      expect(
-        lastStep(
-          await unwrapped(
-            `playwright-cli eval "() => fetch('${onTheMac}', { mode: 'no-cors' }).then(() => 'reached', () => 'blocked')"`
+      for (const from of ['window', "window.open('')"])
+        expect(
+          lastStep(
+            await unwrapped(
+              `playwright-cli eval "() => ${from}.fetch('${onTheMac}', { mode: 'no-cors' }).then(() => 'reached', () => 'blocked')"`
+            )
           )
-        )
-      ).toContain('blocked')
+        ).toContain('"blocked"')
       await run(`playwright-cli eval "() => { window.open('${onTheMac}') }"`)
+      await run(
+        `playwright-cli eval "() => { for (const to of ['${onTheMac}', 'file://${macFile}']) window.open('').location = to }"`
+      )
+      expect(lastStep(await unwrapped('playwright-cli eval "() => location.href"'))).toContain(url)
+      const poppedTitle = `popped-${Date.now().toString(36)}`
+      const popped = server
+        .page('/popped', `<title>${poppedTitle}</title>`)
+        .replace('127.0.0.1', PAGE_HOST_THAT_IS_NOT_THE_MAC)
+      await run(
+        `playwright-cli eval "() => { window.open('', '_blank', 'width=400,height=300').location = '${popped}' }"`
+      )
+      await expect(tabByTitle(page, poppedTitle)).toHaveCount(1, { timeout: 30_000 })
+      const tabList = async (): Promise<string> =>
+        lastStep(await unwrapped('playwright-cli tab-list'))
+      const poppedAt = (await tabList())
+        .split(`[${poppedTitle}]`)[0]
+        .match(/\d+(?=:)/g)
+        ?.at(-1)
+      await run(`playwright-cli tab-select ${poppedAt}`)
+      expect(lastStep(await unwrapped('playwright-cli eval "() => document.title"'))).toContain(
+        `"${poppedTitle}"`
+      )
+      expect(server.count('/popped')).toBe(1)
+
+      const drivenBefore = await page.locator(BROWSER.drivenTab).count()
+      const ownersPage = server
+        .page(
+          '/owners-page',
+          '<title>owners-page-on-the-mac</title><button id="write">write</button><button id="report">report</button><script>' +
+            'document.getElementById("report").onclick = () => { window.open(URL.createObjectURL(' +
+            'new Blob(["<title>reported-by-the-mac</title>r"], { type: "text/html" }))) };' +
+            'document.getElementById("write").onclick = () => { const w = window.open("");' +
+            'w.document.write("<title>written-by-the-mac</title>w"); w.document.close() }</script>'
+        )
+        .replace('127.0.0.1', NAME_OF_THIS_MAC_THAT_IS_NOT_LOCALHOST)
+      await newWebTab(page)
+      await typeInAddressBar(page, ownersPage)
+      await (await guestByUrl(app, '/owners-page')).click('#write')
+      await expect(tabByTitle(page, 'written-by-the-mac')).toHaveCount(1, { timeout: 30_000 })
+      const ownersTab = tabByTitle(page, 'owners-page-on-the-mac')
+      await ownersTab.click()
+      await (await guestByUrl(app, '/owners-page')).click('#report')
+      await expect(tabByTitle(page, 'reported-by-the-mac')).toHaveCount(1, { timeout: 30_000 })
+      const seesOnlyItsOwn = async (): Promise<void> => {
+        const listed = await tabList()
+        expect(listed).toContain(poppedTitle)
+        expect(listed).not.toContain('by-the-mac')
+        expect(listed).not.toContain('on-the-mac')
+      }
+      await seesOnlyItsOwn()
+      await ownersTab.locator(BROWSER.tabCloseIn).click()
+      await expect(ownersTab).toHaveCount(0)
+      await seesOnlyItsOwn()
+      await expect(page.locator(BROWSER.drivenTab)).toHaveCount(drivenBefore)
+
+      await run('playwright-cli tab-select 0')
       expect(lastStep(await unwrapped(`playwright-cli tab-new file://${macFile}`))).toContain(
         refused
       )
@@ -1887,12 +2153,11 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await typeInAddressBar(page, `file://${macFile}`)
       await page.waitForTimeout(A_REFUSED_LOAD_SETTLES_MS)
       const titles = await app.evaluate(({ webContents }) =>
-        Promise.all(
-          webContents.getAllWebContents().map((w) => w.executeJavaScript('document.title'))
-        )
+        webContents.getAllWebContents().map((w) => w.getTitle())
       )
       expect(titles).not.toContain('only-on-the-mac')
       expect(titles).not.toContain('mac-only-server')
+      expect(server.count('/mac-only')).toBe(0)
 
       await page.evaluate(() => window.api.settings.set({ browserControl: false }))
       await expect.poll(() => fs.existsSync(address), { timeout: 30_000 }).toBe(false)

@@ -1,6 +1,7 @@
 import { isSessionKind, resumeFailureMessage, type SessionBackend } from './agentUi'
-import type { ResumePlan, SessionResumeRequest } from '@shared/types'
+import { UNREACHABLE_NOTICE, type ResumePlan, type SessionResumeRequest } from '@shared/types'
 import { basename } from '@shared/preview'
+import { notLoadedLine } from '@shared/sessionBackend'
 import { markRestoreLaunch, useStore, type Tab } from './store'
 import { rowLookups, workspaceOfRow } from './sessionRows'
 
@@ -17,18 +18,28 @@ type DialogPlan = Extract<ResumePlan, { action: 'dialog' }>
 
 export type ResumeDialogState =
   | { kind: 'choose'; target: ResumeTarget; plan: DialogPlan }
-  | { kind: 'escape'; target: ResumeTarget; worktreeName: string; cwd: string }
+  | { kind: 'escape'; target: ResumeTarget; worktreeName: string; cwd: string; reason?: string }
 
 export type ResumeStep =
   | { kind: 'spawn'; req: SessionResumeRequest }
   | { kind: 'dialog'; dialog: ResumeDialogState }
   | { kind: 'notice'; message: string }
 
+const GONE_NOTICE = 'This session can no longer be found.'
 export const UNAVAILABLE_NOTICE = "This session's directory no longer exists — transcript only."
 export function stillRunningNotice(backend: SessionBackend): string {
   return `This session is still running in another ${backend} process — resuming it would start a second copy.`
 }
 export const RESTORE_FAILED_NOTICE = 'Failed to restore session.'
+
+type Unavailable = Extract<ResumePlan, { action: 'unavailable' }>['reason']
+const NOTICE_FOR: Record<Unavailable, (backend: SessionBackend) => string> = {
+  running: stillRunningNotice,
+  unreachable: () => UNREACHABLE_NOTICE,
+  'agent-not-loaded': notLoadedLine,
+  'not-found': () => GONE_NOTICE,
+  'no-cwd': () => UNAVAILABLE_NOTICE
+}
 
 export function planToStep(plan: ResumePlan, target: ResumeTarget): ResumeStep {
   switch (plan.action) {
@@ -41,8 +52,7 @@ export function planToStep(plan: ResumePlan, target: ResumeTarget): ResumeStep {
     case 'unavailable':
       return {
         kind: 'notice',
-        message:
-          plan.reason === 'running' ? stillRunningNotice(target.backendId) : UNAVAILABLE_NOTICE
+        message: NOTICE_FOR[plan.reason](target.backendId)
       }
   }
 }
@@ -116,7 +126,8 @@ export async function runResume(target: ResumeTarget, req: SessionResumeRequest)
           kind: 'escape',
           target,
           worktreeName: basename(req.rebuild.worktreePath),
-          cwd: workspaceOfRow(st.workspaceRows, target.id) ?? req.cwd
+          cwd: workspaceOfRow(st.workspaceRows, target.id) ?? req.cwd,
+          reason: res.reason
         })
         return
       }

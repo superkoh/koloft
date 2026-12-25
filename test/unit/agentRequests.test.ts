@@ -3,8 +3,6 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-vi.mock('node-pty', () => ({ spawn: vi.fn() }))
-
 import { agentGuide } from '../../src/shared/agentGuide'
 import {
   AGENT_TOOLS_OFF,
@@ -27,12 +25,11 @@ let dir: string
 let calls: { args: string[]; caller: AgentCaller }[]
 let tabs: Map<string, TabFacts>
 let on: boolean
-let rulesOf: Map<string, string>
 
 function requests(extra: Partial<AgentRequestDeps> = {}): AgentRequests {
   return new AgentRequests({
     commands: testCommands({
-      help: helpVerb(async (tabId) => rulesOf.get(tabId)),
+      help: helpVerb,
       echo: (args, caller) => {
         calls.push({ args, caller })
         return answered(args.join(' '))
@@ -77,7 +74,6 @@ beforeEach(() => {
   calls = []
   tabs = new Map([[tabOf(process.pid, 1), { util: false }]])
   on = true
-  rulesOf = new Map()
 })
 
 afterEach(() => {
@@ -92,16 +88,6 @@ describe('koloft requests from a session', () => {
     await r.answer(dir, 'req-b.json', { ...from(tabId), argv: [], cwd: '/w' })
     expect(reply('a')).toEqual({ exit: 0, text: agentGuide() })
     expect(reply('b')).toEqual({ exit: 0, text: agentGuide() })
-  })
-
-  it('help in a session of a workspace with its own rules for picking a model answers with the guide that carries them, --help too', async () => {
-    const r = requests()
-    const tabId = tabOf(process.pid, 1)
-    rulesOf.set(tabId, 'Code: opus, high.')
-    await r.answer(dir, 'req-a.json', { ...from(tabId), argv: ['help'], cwd: '/w' })
-    await r.answer(dir, 'req-b.json', { ...from(tabId), argv: ['--help'], cwd: '/w' })
-    expect(reply('a')).toEqual({ exit: 0, text: agentGuide('Code: opus, high.') })
-    expect(reply('b')).toEqual({ exit: 0, text: agentGuide('Code: opus, high.') })
   })
 
   it('a --help among the words answers with the guide and runs nothing, so it is never taken as an answer or a message; after -- it is a word', async () => {
@@ -204,11 +190,17 @@ describe('koloft requests from a session', () => {
     expect(calls).toEqual([])
   })
 
-  it('refuses every command while agent tools are off', async () => {
+  it('refuses every command while agent tools are off, except gh-ask, which goes through so that plain gh still runs', async () => {
     on = false
     const tabId = tabOf(process.pid, 1)
     await requests().answer(dir, 'req-a.json', { ...from(tabId), argv: ['echo'], cwd: '/w' })
+    await requests().answer(dir, 'req-b.json', {
+      ...from(tabId),
+      argv: ['gh-ask', 'repo', 'delete', 'o/r'],
+      cwd: '/w'
+    })
     expect(reply('a')).toEqual({ exit: 1, text: AGENT_TOOLS_OFF })
+    expect(reply('b')).toEqual({ exit: 0, text: '' })
     expect(calls).toEqual([])
   })
 

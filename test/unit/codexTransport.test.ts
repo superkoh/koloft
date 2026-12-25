@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { execFileSync, spawn, spawnSync } from 'child_process'
+import net from 'net'
 import fs from 'fs/promises'
 import os from 'os'
 import path from 'path'
 import { once } from 'events'
 import WebSocket from 'ws'
-import type { CodexFrame } from '../../src/agents/codex/main/codexTransport'
+import type {
+  CodexFrame,
+  KeptServer,
+  TurnOfAReplacedServer
+} from '../../src/agents/codex/main/codexTransport'
 import { remoteAnswerCommand } from '../../src/main/remote/install'
+import { sharedProcessTable } from '../../src/main/processTable'
 
 const PROCESS_SAMPLE_MS = 1000
 process.env.KOLOFT_CODEX_PROCESS_SAMPLE_MS = String(PROCESS_SAMPLE_MS)
@@ -22,8 +29,8 @@ type CodexRpc = InstanceType<typeof CodexRpc>
 let directory: string
 let binary: string
 const cleanups: (() => Promise<void>)[] = []
-const LONGER_THAN_ONE_PROCESS_SAMPLE_MS = PROCESS_SAMPLE_MS * 1.5
 const CHILD_SIGTERM_HANDLER_INSTALL_MS = 100
+const TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS = 2 * PROCESS_SAMPLE_MS + 2000
 const LINEAR_SLACK_FAR_BELOW_THE_SQUARE_OF_THE_RATIO = 3
 const RUNS_SO_ONE_BUSY_MOMENT_CANNOT_DECIDE = 3
 const PLUGIN_LIST_PAST_32_MB = 33 * 1024 * 1024
@@ -101,6 +108,23 @@ function processAlive(pid: number): boolean {
   }
 }
 
+function aProcessSampleSees(pid: number): Promise<void> {
+  const takeRound = sharedProcessTable.eachRound
+  return new Promise((resolve) => {
+    const sampling = vi
+      .spyOn(sharedProcessTable, 'eachRound')
+      .mockImplementation(async (periodMs) => {
+        const table = await takeRound(periodMs)
+        if (table?.byPid.has(pid)) {
+          sampling.mockRestore()
+          setTimeout(resolve)
+        }
+        return table
+      })
+    cleanups.push(async () => sampling.mockRestore())
+  })
+}
+
 function nextFrame(socket: WebSocket): Promise<CodexFrame> {
   return once(socket, 'message').then(([bytes]) => JSON.parse(bytes.toString()) as CodexFrame)
 }
@@ -138,7 +162,7 @@ describe('Codex stdio reads', () => {
     await expect(client.request('thread/resume', { threadId: 't' })).rejects.toThrow(
       'does not allow thread/resume'
     )
-    await client.loadThreadIntoThisHome('t')
+    await client.loadThreadIntoThisHome('t', {})
     const after = await client.request<{ seen: string[] }>('thread/list')
     expect(after.seen.slice(-2)).toEqual(['thread/resume', 'thread/list'])
   })
@@ -286,13 +310,17 @@ require(${JSON.stringify(binary)});
   })
 
   // CODEX§5
-  it('remembers detached tool ownership after the app-server is killed', async () => {
+  it('remembers a detached tool child that a process sample saw, after the app-server is killed', async () => {
     const client = rpc()
     const tree = await client.request<{ pid: number; child: number }>('thread/read', {
       mode: 'tree'
     })
-    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_ONE_PROCESS_SAMPLE_MS))
+    await Promise.all([
+      aProcessSampleSees(tree.child),
+      new Promise((resolve) => setTimeout(resolve, CHILD_SIGTERM_HANDLER_INSTALL_MS))
+    ])
     await expect(client.request('thread/read', { mode: 'crash' })).rejects.toThrow('exited')
+    expect(processAlive(tree.child)).toBe(true)
     await client.close()
     expect(() => process.kill(tree.child, 0)).toThrow()
   })
@@ -315,6 +343,60 @@ require(${JSON.stringify(binary)});
     }
     await client.close()
     expect(() => process.kill(tree.child, 0)).toThrow()
+  })
+
+  // CODEX§5
+  it('a stop whose every read of the process list fails, as one past the five-second limit of ps does, ends the app-server and succeeds; the detached tool child an older sample saw gets no signal until a later sample confirms it is still that process, and then ends', async () => {
+    const client = rpc()
+    const tree = await client.request<{ pid: number; child: number }>('thread/read', {
+      mode: 'tree'
+    })
+    await Promise.all([
+      aProcessSampleSees(tree.child),
+      new Promise((resolve) => setTimeout(resolve, CHILD_SIGTERM_HANDLER_INSTALL_MS))
+    ])
+    const psThatFails = path.join(directory, 'ps-that-fails')
+    await fs.mkdir(psThatFails)
+    await fs.writeFile(path.join(psThatFails, 'ps'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const pathBefore = process.env.PATH
+    const psAnswersAgain = (): void => {
+      process.env.PATH = pathBefore
+    }
+    process.env.PATH = `${psThatFails}:${pathBefore}`
+    cleanups.push(async () => psAnswersAgain())
+    expect(await sharedProcessTable.fresh()).toBeNull()
+    const signalsToTheChild: (string | number | undefined)[] = []
+    const realKill = process.kill.bind(process)
+    const killing = vi.spyOn(process, 'kill').mockImplementation((pid, sig) => {
+      if (pid === tree.child && sig !== 0) signalsToTheChild.push(sig)
+      return realKill(pid, sig)
+    })
+    try {
+      await client.close()
+    } finally {
+      killing.mockRestore()
+    }
+    expect(processAlive(tree.pid)).toBe(false)
+    expect(signalsToTheChild).toEqual([])
+    psAnswersAgain()
+    await vi.waitFor(() => expect(processAlive(tree.child)).toBe(false), {
+      timeout: TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS,
+      interval: 100
+    })
+  })
+
+  it('a stop of an app-server whose processes all stay in its own group reads the process list once, so a slow ps delays it by one read, not one per check that it ended', async () => {
+    const client = rpc()
+    await client.request('thread/list')
+    const readFromNow = sharedProcessTable.fresh
+    const readStartedByNow = sharedProcessTable.startedByNow
+    const reads = [
+      vi.spyOn(sharedProcessTable, 'fresh').mockImplementation(() => readFromNow()),
+      vi.spyOn(sharedProcessTable, 'startedByNow').mockImplementation(() => readStartedByNow())
+    ]
+    cleanups.push(async () => reads.forEach((read) => read.mockRestore()))
+    await client.close()
+    expect(reads.reduce((sum, read) => sum + read.mock.calls.length, 0)).toBe(1)
   })
 })
 
@@ -397,14 +479,14 @@ describe('Codex TUI transport', () => {
   })
 
   // CODEX§34
-  it('an app-server that dies after it served the TUI drops the TUI without an error notice, and the TUI that connects again gets a new app-server', async () => {
+  it('an app-server that dies after it served the TUI drops the TUI without an error notice, says a turn may have been cut off, and the TUI that connects again gets a new app-server', async () => {
     const errors: Error[] = []
-    let replaced = 0
+    const replaced: TurnOfAReplacedServer[] = []
     const transport = await createCodexTransport({
       binary,
       cwd: directory,
       onFrame: () => {},
-      onServerReplaced: () => replaced++,
+      onServerReplaced: (itsTurn) => replaced.push(itsTurn),
       onError: (e) => errors.push(e)
     })
     cleanups.push(() => transport.stop())
@@ -421,7 +503,7 @@ describe('Codex TUI transport', () => {
       id: 3,
       result: { seen: ['initialize', 'initialized', 'thread/read'] }
     })
-    expect(replaced).toBe(1)
+    expect(replaced).toEqual(['cut off'])
     expect(errors).toEqual([])
   })
 
@@ -449,32 +531,42 @@ describe('Codex TUI transport', () => {
     expect(errors.map((e) => e.message)).toEqual([expect.stringContaining('app-server exited')])
   })
 
-  // CODEX§34
-  it('a remote screen that connects again gets a new line to the same app-server on the machine, and a remote app-server that dies ends the connection, since only the machine can start one', async () => {
+  const aRemoteAppServer = async () => {
+    const told: TurnOfAReplacedServer[] = []
+    const errors: Error[] = []
+    const count = { lines: 0, upstreams: 0 }
     let failure!: (error: Error) => void
-    let lines = 0
-    let upstreams = 0
+    let serverReplaced!: (itsTurn: TurnOfAReplacedServer) => void
     const transport = await createCodexTransport({
       binary,
       cwd: directory,
       onFrame: () => {},
-      upstream: (frame, failed) => {
+      onServerReplaced: (itsTurn) => told.push(itsTurn),
+      onError: (e) => errors.push(e),
+      upstream: (frame, failed, replaced) => {
         failure = failed
-        upstreams++
+        serverReplaced = replaced
+        count.upstreams++
         return {
           ready: Promise.resolve(),
           limit: DEFAULT_MAX_FRAME,
           write: (raw) => {
             const f = JSON.parse(raw.toString()) as CodexFrame
-            if (f.method === 'initialize')
+            if (f.id !== undefined)
               frame(readFrame(Buffer.from(JSON.stringify({ id: f.id, result: {} })))!)
           },
           stop: () => Promise.resolve(),
-          newScreen: () => lines++
+          newScreen: () => count.lines++
         }
       }
     })
     cleanups.push(() => transport.stop())
+    return { transport, told, errors, count, failure, serverReplaced }
+  }
+
+  // CODEX§34
+  it('a remote screen that connects again gets a new line to the same app-server on the machine, and a remote app-server that is gone for good ends the connection and says why', async () => {
+    const { transport, errors, count, failure } = await aRemoteAppServer()
     const socket = await connect(transport.url)
     await handshake(socket)
     const closed = once(socket, 'close')
@@ -482,11 +574,37 @@ describe('Codex TUI transport', () => {
     await closed
     const again = await connect(transport.url)
     await handshake(again)
-    expect({ lines, upstreams }).toEqual({ lines: 1, upstreams: 1 })
+    expect(count).toEqual({ lines: 1, upstreams: 1 })
     const dropped = once(again, 'close')
-    failure(new Error('Codex on the machine is no longer running'))
+    const goneForGood = new Error('Codex on the machine is no longer running')
+    failure(goneForGood)
     await dropped
+    expect(errors).toEqual([goneForGood])
     await expect(connect(transport.url)).rejects.toThrow()
+  })
+
+  // CODEX§34
+  it('a remote app-server replaced with no turn running leaves the screen connected, since a screen that is cut off never sends the prompt it was typed; one replaced in the middle of a turn, or of one that may have ended unseen, has the screen connect again, since only that takes the turn off it', async () => {
+    const { transport, told, errors, count, serverReplaced } = await aRemoteAppServer()
+    let socket = await connect(transport.url)
+    await handshake(socket)
+
+    serverReplaced('none')
+    const reply = nextFrame(socket)
+    socket.send(JSON.stringify({ id: 2, method: 'thread/read', params: {} }))
+    expect(await reply).toEqual({ id: 2, result: {} })
+    expect(count.lines).toBe(0)
+
+    for (const itsTurn of ['cut off', 'may have ended'] as const) {
+      const dropped = once(socket, 'close')
+      serverReplaced(itsTurn)
+      await dropped
+      socket = await connect(transport.url)
+      await handshake(socket)
+    }
+    expect(count).toEqual({ lines: 2, upstreams: 1 })
+    expect(told).toEqual(['none', 'cut off', 'may have ended'])
+    expect(errors).toEqual([])
   })
 
   it('an app-server that dies before it ever answered the TUI ends the connection', async () => {
@@ -614,6 +732,48 @@ describe('Codex TUI transport', () => {
     socket.send(JSON.stringify({ id: 2, method: 'thread/read', params: { threadId: 'original' } }))
     expect(await reply).toMatchObject({ id: 2, result: { params: { threadId: 'original' } } })
     expect(errors.map((e) => e.message)).toEqual(['observer failed'])
+  })
+
+  // ADR-0069
+  it('a request that opens a conversation waits until Koloft has looked at its project and reaches Codex as Koloft changed it; what the TUI sends meanwhile, one more such request too, arrives after it in the order typed, and no other request is looked at', async () => {
+    const looks: { method: string; go(): void }[] = []
+    const transport = await createCodexTransport({
+      binary,
+      cwd: directory,
+      onFrame: () => {},
+      beforeAThreadOpens: (method, params) =>
+        new Promise((resolve) =>
+          looks.push({ method, go: () => resolve({ ...params, looked: looks.length }) })
+        )
+    })
+    cleanups.push(() => transport.stop())
+    const socket = await connect(transport.url)
+    await handshake(socket)
+    const answers: CodexFrame[] = []
+    socket.on('message', (bytes) => answers.push(JSON.parse(bytes.toString()) as CodexFrame))
+    const typed = [
+      ['a', 'thread/read'],
+      ['b', 'thread/start'],
+      ['c', 'turn/start'],
+      ['d', 'thread/fork'],
+      ['e', 'turn/interrupt']
+    ]
+    for (const [id, method] of typed)
+      socket.send(JSON.stringify({ id, method, params: { threadId: id } }))
+    await vi.waitFor(() => expect(looks).toHaveLength(1))
+    expect(answers.map(({ id }) => id)).not.toContain('b')
+    looks[0].go()
+    await vi.waitFor(() => expect(looks).toHaveLength(2))
+    looks[1].go()
+    await vi.waitFor(() => expect(answers).toHaveLength(typed.length))
+    expect(looks.map(({ method }) => method)).toEqual(['thread/start', 'thread/fork'])
+    expect(answers.map(({ id, result }) => [id, (result as { params: object }).params])).toEqual([
+      ['a', { threadId: 'a' }],
+      ['b', { threadId: 'b', looked: 1 }],
+      ['c', { threadId: 'c' }],
+      ['d', { threadId: 'd', looked: 2 }],
+      ['e', { threadId: 'e' }]
+    ])
   })
 
   // CODEX§1
@@ -795,4 +955,271 @@ describe('Codex TUI transport', () => {
     await transport.stop()
     await expect(fs.stat(transport.url.slice('unix://'.length))).rejects.toThrow()
   })
+})
+
+// ADR-0062 CODEX§47
+describe('the Codex server of a tab that outlives Koloft', () => {
+  const FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE = path.join(
+    __dirname,
+    '..',
+    'e2e',
+    'fixtures',
+    'fake-codex.js'
+  )
+  const A_SERVER_STARTS_WITHIN_MS = 10_000
+
+  const keptTransport = (outlivesKoloft: true | KeptServer, ownersEnv: NodeJS.ProcessEnv = {}) =>
+    createCodexTransport({
+      binary: FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE,
+      cwd: directory,
+      env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex'), ...ownersEnv },
+      outlivesKoloft,
+      onFrame: () => {}
+    })
+
+  const argsOf = (pid: number): string =>
+    execFileSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' })
+
+  async function reaches(url: string, headers: Record<string, string>): Promise<boolean> {
+    const socket = new WebSocket(url, { headers })
+    cleanups.push(async () => socket.terminate())
+    return once(socket, 'open').then(
+      () => true,
+      () => false
+    )
+  }
+
+  it(
+    'starts as a server of its own on a port only its token opens, which the screen reaches through Koloft; the token is in no process list, and the server stops with the tab',
+    async () => {
+      const transport = await keptTransport(true)
+      cleanups.push(() => transport.stop())
+      const kept = transport.kept()!
+      expect(processAlive(kept.server.pid)).toBe(true)
+      expect(Number(await fs.readFile(path.join(kept.relayDir, 'server.pid'), 'utf8'))).toBe(
+        kept.server.pid
+      )
+      const where = `ws://127.0.0.1:${kept.server.port}`
+      expect(await reaches(where, {})).toBe(false)
+      expect(await reaches(where, { authorization: 'Bearer nope' })).toBe(false)
+      expect(await reaches(where, { authorization: `Bearer ${kept.server.token}` })).toBe(true)
+      expect(argsOf(kept.server.pid)).not.toContain(kept.server.token)
+
+      const screen = await connect(transport.url)
+      await handshake(screen)
+      const started = nextFrame(screen)
+      screen.send(JSON.stringify({ id: 2, method: 'thread/start', params: { cwd: directory } }))
+      expect(await started).toMatchObject({ id: 2, result: { thread: { cwd: directory } } })
+
+      await transport.stop()
+      await expect.poll(() => processAlive(kept.server.pid)).toBe(false)
+    },
+    A_SERVER_STARTS_WITHIN_MS * 2
+  )
+
+  it.each(['FORCE_COLOR', 'CLICOLOR_FORCE'])(
+    'starts and answers the screen when the owner has %s=1 set, which makes Codex write its address in colour',
+    async (forcesColour) => {
+      const transport = await keptTransport(true, { [forcesColour]: '1' })
+      cleanups.push(() => transport.stop())
+      await handshake(await connect(transport.url))
+    },
+    A_SERVER_STARTS_WITHIN_MS * 2
+  )
+
+  it(
+    'is taken back by the next Koloft, whose screen joins the same server and finds its thread there, and no second server starts',
+    async () => {
+      const first = await keptTransport(true)
+      cleanups.push(() => first.stop())
+      const kept = first.kept()!
+      const screen = await connect(first.url)
+      await handshake(screen)
+      const started = nextFrame(screen)
+      screen.send(JSON.stringify({ id: 2, method: 'thread/start', params: { cwd: directory } }))
+      const threadId = ((await started) as { result: { thread: { id: string } } }).result.thread.id
+      const itsTurnEnded = new Promise<void>((ended) =>
+        screen.on('message', (raw) => {
+          if (JSON.parse(raw.toString()).method === 'turn/completed') ended()
+        })
+      )
+      const input = [{ type: 'text', text: 'before the restart' }]
+      screen.send(JSON.stringify({ id: 3, method: 'turn/start', params: { threadId, input } }))
+      await itsTurnEnded
+      screen.terminate()
+
+      const next = await keptTransport(JSON.parse(JSON.stringify(kept)))
+      cleanups.push(() => next.stop())
+      expect(next.url).toBe(first.url)
+      const again = await connect(next.url)
+      await handshake(again)
+      const resumed = nextFrame(again)
+      again.send(
+        JSON.stringify({ id: 2, method: 'thread/resume', params: { threadId, excludeTurns: true } })
+      )
+      expect(await resumed).toMatchObject({ id: 2, result: { thread: { id: threadId } } })
+      expect(next.kept()?.server.pid).toBe(kept.server.pid)
+      const servers = (
+        await fs.readFile(path.join(directory, 'fake-codex-server-calls.jsonl'), 'utf8')
+      )
+        .split('\n')
+        .filter(Boolean)
+      expect(servers).toHaveLength(1)
+
+      await next.stop()
+      await expect.poll(() => processAlive(kept.server.pid)).toBe(false)
+    },
+    A_SERVER_STARTS_WITHIN_MS * 2
+  )
+
+  // CODEX§34
+  it(
+    'a server that dies after the screen joined it drops the screen, and the screen that connects again reaches the server started in its place with its first message',
+    async () => {
+      const errors: Error[] = []
+      let replaced = 0
+      const transport = await createCodexTransport({
+        binary: FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE,
+        cwd: directory,
+        env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex') },
+        outlivesKoloft: true,
+        onFrame: () => {},
+        onServerReplaced: () => replaced++,
+        onError: (e) => errors.push(e)
+      })
+      cleanups.push(() => transport.stop())
+      const crashed = transport.kept()!.server.pid
+      const screen = await connect(transport.url)
+      await handshake(screen)
+      const dropped = once(screen, 'close')
+      process.kill(crashed, 'SIGKILL')
+      await dropped
+      const again = await connect(transport.url)
+      const answered = nextFrame(again)
+      again.send(
+        JSON.stringify({
+          id: 1,
+          method: 'initialize',
+          params: { clientInfo: { name: 'test', version: '1' } }
+        })
+      )
+      expect(await answered).toMatchObject({ id: 1, result: expect.anything() })
+      expect(transport.kept()!.server.pid).not.toBe(crashed)
+      expect(replaced).toBe(1)
+      expect(errors).toEqual([])
+    },
+    A_SERVER_STARTS_WITHIN_MS * 2
+  )
+
+  const A_START_TIME_OF_ANOTHER_PROCESS = 'Mon Jan  1 00:00:00 2001'
+
+  async function aPortThatCountsWhoComes(): Promise<{ port: number; came: () => number }> {
+    let came = 0
+    const listener = net.createServer((socket) => {
+      came++
+      socket.destroy()
+    })
+    await new Promise<void>((listening) => listener.listen(0, '127.0.0.1', listening))
+    cleanups.push(() => new Promise<void>((closed) => listener.close(() => closed())))
+    return { port: (listener.address() as net.AddressInfo).port, came: () => came }
+  }
+
+  function aProcessWithAChildInItsGroup(): { pid: number; group: () => number[] } {
+    const leader = spawn(
+      process.execPath,
+      [
+        '-e',
+        "require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 600000)'], { stdio: 'ignore' }); setTimeout(() => {}, 600000)"
+      ],
+      { detached: true, stdio: 'ignore' }
+    )
+    const pid = leader.pid!
+    cleanups.push(async () => {
+      try {
+        process.kill(-pid, 'SIGKILL')
+      } catch {}
+    })
+    const group = (): number[] =>
+      execFileSync('ps', ['-axo', 'pid=,pgid='], { encoding: 'utf8' })
+        .split('\n')
+        .map((line) => line.trim().split(/\s+/).map(Number))
+        .filter(([, pgid]) => pgid === pid)
+        .map(([member]) => member)
+    return { pid, group }
+  }
+
+  const STOPPING_A_RUN_GIVES_UP_WITHIN_MS = 15_000
+
+  async function takenBackFrom(server: KeptServer['server']): Promise<string[]> {
+    const errors: Error[] = []
+    const relayDir = await fs.mkdtemp(path.join(directory, 'relay-'))
+    const made = await createCodexTransport({
+      binary: FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE,
+      cwd: directory,
+      env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex') },
+      outlivesKoloft: { relayDir, server },
+      onFrame: () => {},
+      onError: (error) => void errors.push(error)
+    }).catch((error: Error) => {
+      errors.push(error)
+      return undefined
+    })
+    if (made) cleanups.push(() => made.stop().catch(() => {}))
+    await expect.poll(() => errors.length).toBeGreaterThan(0)
+    await expect
+      .poll(
+        () =>
+          fs.stat(relayDir).then(
+            () => true,
+            () => false
+          ),
+        { timeout: STOPPING_A_RUN_GIVES_UP_WITHIN_MS }
+      )
+      .toBe(false)
+    return errors.map((error) => error.message)
+  }
+
+  it(
+    'after a restart, a remembered server whose pid is now another process, started at another time, counts as gone: taking it back fails, and Koloft neither reaches its port nor signals that process or its group',
+    async () => {
+      const someoneElse = aProcessWithAChildInItsGroup()
+      await expect.poll(() => someoneElse.group()).toHaveLength(2)
+      const port = await aPortThatCountsWhoComes()
+      const errors = await takenBackFrom({
+        pid: someoneElse.pid,
+        started: A_START_TIME_OF_ANOTHER_PROCESS,
+        port: port.port,
+        token: 'tok',
+        owned: [[someoneElse.pid, A_START_TIME_OF_ANOTHER_PROCESS]]
+      })
+      await new Promise((settled) => setTimeout(settled, TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS))
+      expect(someoneElse.group()).toHaveLength(2)
+      expect(port.came()).toBe(0)
+      expect(errors).toContain('Codex app-server exited while Koloft was away')
+    },
+    A_SERVER_STARTS_WITHIN_MS +
+      STOPPING_A_RUN_GIVES_UP_WITHIN_MS +
+      TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS
+  )
+
+  it(
+    'after a restart, a remembered server whose pid is gone counts as gone: taking it back fails, and Koloft does not reach its port',
+    async () => {
+      const port = await aPortThatCountsWhoComes()
+      const gone = spawnSync('/usr/bin/true').pid
+      const errors = await takenBackFrom({
+        pid: gone,
+        started: A_START_TIME_OF_ANOTHER_PROCESS,
+        port: port.port,
+        token: 'tok',
+        owned: []
+      })
+      await new Promise((settled) => setTimeout(settled, TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS))
+      expect(port.came()).toBe(0)
+      expect(errors).toContain('Codex app-server exited while Koloft was away')
+    },
+    A_SERVER_STARTS_WITHIN_MS +
+      STOPPING_A_RUN_GIVES_UP_WITHIN_MS +
+      TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS
+  )
 })

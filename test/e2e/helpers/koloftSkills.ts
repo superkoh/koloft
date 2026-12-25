@@ -1,6 +1,8 @@
 import fs from 'fs'
 import path from 'path'
 import type { BackendId } from '../../../src/shared/types'
+import type { E2EEnv } from './env'
+import { readCalls } from './p1'
 
 const DOCS_PLUGIN = 'docs-plugin'
 
@@ -71,10 +73,28 @@ export function sessionPromptsHandedOut(home: string): Record<BackendId, string[
   }
 }
 
+export function promptsEachLaunchGot(env: E2EEnv, backend: BackendId, home: string): string[] {
+  return backend === 'claude'
+    ? readCalls(env).map(({ argv }) =>
+        fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
+      )
+    : sessionPromptsHandedOut(home)[backend]
+}
+
 export const PASSWORDS_IN_THE_SKILL = 'get a password, code or sign-in from the owner'
 
 export const agentPluginSays = (userData: string, words: string): boolean =>
   koloftSkillsUnder(path.join(userData, 'agent-plugin')).some((skill) => skill.includes(words))
+
+export function descriptionsOfTheSkillsKoloftWrote(userData: string): string[] {
+  return [
+    ['agent-plugin', 'koloft'],
+    [DOCS_PLUGIN, 'koloft-docs']
+  ].map(([plugin, skill]) => {
+    const text = fs.readFileSync(path.join(userData, plugin, 'skills', skill, 'SKILL.md'), 'utf8')
+    return JSON.parse(/^description: (".+")$/m.exec(text)![1]) as string
+  })
+}
 
 export function koloftSkillsUnder(dir: string): string[] {
   return pathsUnderWhileTheAppWrites(dir)

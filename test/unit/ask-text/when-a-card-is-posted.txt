@@ -1,6 +1,6 @@
 # When the Discord card is posted, for one ask to run a command
 
-## Claude Code, its ask held by its hook (a tab on this Mac that Discord or the owner-asleep butler answers)
+## Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)
 Koloft's list of open asks took it
 a Discord card was posted
 its state went nowhere → approval

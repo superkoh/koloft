@@ -32,6 +32,8 @@ export const BROWSER_BIN_DIR = 'browser-bin/'
 export const SESSION_TAB_BIN_DIRS = `$M/${BROWSER_BIN_DIR}:$M/${SESSION_BIN_DIR}`
 export const STATUS_LINE_DIR = 'statusline/'
 export const REMOTE_HOOK_DIR = `${REMOTE_HOME}/hook-sessions`
+export const REMOVE_THE_OWNER_ASLEEP_SWITCH_AN_OLDER_KOLOFT_LEFT = `rm -f "${REMOTE_HOOK_DIR}/owner-asleep"`
+export const REMOTE_LAST_LOOK_FILE = `${REMOTE_HOME}/last-look`
 export const REMOTE_COMPILE_CACHE = `${REMOTE_HOME}/vcache`
 export function remotePtsFile(tabId: string): string {
   return `${REMOTE_HOME}/tabs/${tabId}.pts`
@@ -45,6 +47,9 @@ export function remoteShellPidFile(tabId: string): string {
 }
 export function remoteBrowserAddressFile(tabId: string): string {
   return `${REMOTE_TABS_DIR}/${tabId}.cdp`
+}
+export function remoteHeldByFile(tabId: string): string {
+  return `${REMOTE_TABS_DIR}/${tabId}.held-by`
 }
 export function browserForwardFile(userData: string, host: string): string {
   return path.join(remoteBase(userData, host), 'browser-forward.json')

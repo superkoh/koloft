@@ -8,12 +8,15 @@ const runtimes = new WeakMap<SessionTracker, SessionRuntime>()
 
 const NOTHING_FOLLOWS_A_SESSION = {
   prompted: () => {},
+  didSomething: () => {},
   bound: () => {},
   exited: () => {},
   clearAttention: () => {},
   open: () => {},
   turnEnded: () => {},
-  asked: () => {}
+  asked: () => {},
+  promptBeforeBind: () => {},
+  unseenTurn: () => {}
 }
 
 export function trackerWiredAsTheAppWiresIt(): SessionTracker {

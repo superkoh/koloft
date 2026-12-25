@@ -2,7 +2,7 @@
 import type { AgentFlags, SmallJobKind } from './agent/manifest'
 import type { HookMomentRule } from './hookMoments'
 
-export const PLUGIN_FORMAT_VERSION = 2
+export const PLUGIN_FORMAT_VERSION = 7
 
 export interface TextBlock {
   slot: string
@@ -13,6 +13,7 @@ export interface TextBlock {
 
 export interface PluginCommand {
   verb: string
+  waitsForOwner?: true
 }
 
 export interface PluginMoments {
@@ -33,7 +34,6 @@ export interface PluginSettings {
 export type UiPlace =
   | 'sidebar-head'
   | 'sidebar-row'
-  | 'sidebar-foot'
   | 'centre-page'
   | 'below-terminal'
   | 'dialog'
@@ -52,8 +52,6 @@ export type UiEntry =
 
 export interface PluginAssistJob {
   id: string
-  name: string
-  does: string
   kind: SmallJobKind
 }
 
@@ -75,6 +73,7 @@ export interface PluginManifest {
   does: string
   mandatory: boolean
   needs: readonly string[]
+  kind?: 'connector'
   offUntilSetUp?: string
   text?: readonly TextBlock[]
   slotsEachAgentFills?: readonly string[]

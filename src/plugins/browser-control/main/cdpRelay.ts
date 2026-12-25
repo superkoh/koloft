@@ -4,9 +4,10 @@ import crypto from 'crypto'
 import { app, webContents } from 'electron'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { CdpProtocol, stripDiff, type RelayBackend, type RelayTarget } from './cdpProtocol'
-import { inputEmulation } from './cdpInput'
+import { emulateInput, emulatesInput } from './cdpInput'
 import { compositionDone, hiddenFromClients, holdDebugger } from '@plugins/workbench/api'
-import { loopbackPortOf, machinePageOf, urlOrNull } from '@shared/browserRoute'
+import { loopbackPortOf, machinePageOf, madeInsideAPage, urlOrNull } from '@shared/browserRoute'
+import { within } from '@core/within'
 import { namesThisMacsServer, reachesThisMacsServer } from '@core/thisMacsServers'
 
 export interface RelayDeps {
@@ -15,15 +16,30 @@ export interface RelayDeps {
   create(sessionId: string, url: string): Promise<RelayTarget>
   close(sessionId: string, targetId: string): Promise<void>
   stage(sessionId: string, targetId: string): Promise<void>
+  askForStrip(sessionId: string): void
   setAttached(sessionId: string, targetIds: string[]): void
   cameThroughAForward(guestId: number, url: string): boolean
+  addressItWasOpenedFrom(guestId: number): string | undefined
   anotherLiveKoloftOwns(tabId: string): boolean
+  pagesThatReachEachOther(guestId: number): number[]
+  relayListensOn(port: number | null): void
+  addressThatOutlivesKoloft(tabId: string): { port?: number; path: string }
 }
 
 // PLATFORM§9
 const FORWARD_TIMEOUT_OUTLASTS_CLIENT_TIMEOUTS_MS = 180_000
 
-const SCHEMES_A_MACHINE_MAY_OPEN = new Set(['http:', 'https:', 'about:', 'data:', 'blob:'])
+// PLATFORM§17
+const CLIENT_ACTION_TIMEOUT_MS = 5_000
+const CLIENT_WAITS_BETWEEN_TRIES_OF_ONE_ACTION_AT_MOST_MS = 500
+const QUIET_THAT_ENDS_AN_ACTION_MS = 2 * CLIENT_WAITS_BETWEEN_TRIES_OF_ONE_ACTION_AT_MOST_MS
+const AN_ACTION_STARTS_ON_THE_CLIENT_BEFORE_THE_RELAY_SEES_IT_BY_AT_MOST_MS = 500
+const INPUT_IS_DROPPED_THIS_LONG_INTO_AN_ACTION_MS =
+  CLIENT_ACTION_TIMEOUT_MS - AN_ACTION_STARTS_ON_THE_CLIENT_BEFORE_THE_RELAY_SEES_IT_BY_AT_MOST_MS
+const INPUT_DROPPED_FOR_A_WORD =
+  'the person at the Mac is typing a word with an input method, so this input was dropped before your action timed out and never reached the page; try the action again'
+
+const SCHEMES_A_MACHINE_MAY_OPEN = new Set(['http:', 'https:', 'about:', 'data:'])
 const NO_MAC_FILES_FOR_A_MACHINE =
   'a session on another machine cannot reach files or servers of the Mac Koloft runs on'
 const NO_MAC_ADDRESS_FOR_A_MACHINE = `${NO_MAC_FILES_FOR_A_MACHINE}; only localhost, 127.0.0.1 and [::1] mean the machine`
@@ -35,7 +51,8 @@ function showsTheMachinesOwnLocalhost(url: string, guestId: number | null): bool
 
 function showsThisMac(url: string, guestId: number | null): boolean {
   const u = urlOrNull(url)
-  if (u?.protocol === 'view-source:') return showsThisMac(u.pathname, guestId)
+  if (u?.protocol === 'view-source:' || u?.protocol === 'blob:')
+    return showsThisMac(u.pathname, guestId)
   return (
     u?.protocol === 'file:' ||
     machinePageOf(url) !== null ||
@@ -49,6 +66,12 @@ async function opensThisMac(url: string, pageLoadForwardsLocalhost: boolean): Pr
   if (!u || !SCHEMES_A_MACHINE_MAY_OPEN.has(u.protocol)) return true
   if (pageLoadForwardsLocalhost && loopbackPortOf(url) !== null) return false
   return await reachesThisMacsServer(url)
+}
+
+async function madeOnThisMac(url: string, guestId: number): Promise<boolean> {
+  const maker = new URL(url).pathname
+  if (showsThisMac(maker, guestId)) return true
+  return !showsTheMachinesOwnLocalhost(maker, guestId) && (await reachesThisMacsServer(maker))
 }
 
 async function reachesThisMac(method: string, params: unknown): Promise<boolean> {
@@ -85,9 +108,14 @@ interface Client {
       onMessage: (...a: never[]) => void
       onDetach: () => void
       release: () => void
+      frameSessions: Map<string, string>
+      inputWorlds: Map<string, number>
     }
   >
 }
+
+const BLANK = 'about:blank'
+const OPAQUE_ORIGIN = 'null'
 
 let deps: RelayDeps | null = null
 let server: WebSocketServer | null = null
@@ -128,10 +156,34 @@ function swapIds<T>(value: T, from: string | undefined, to: string | undefined):
 const clients = new Map<string, Client>()
 const snapshots = new Map<string, RelayTarget[]>()
 const machineTabs = new Set<string>()
-const machineDrivenGuests = new Set<number>()
+const NET_ERR_ABORTED = -3
+const machineDrivenGuests = new Map<number, { mayShowTheMac: boolean }>()
+
+function pagesReachedFrom(guestId: number): Electron.WebContents[] {
+  const reached = deps?.pagesThatReachEachOther(guestId) ?? []
+  return reached.flatMap((id) => webContents.fromId(id) ?? [])
+}
+
+function contentAddressOf(page: Electron.WebContents): string {
+  const url = page.getURL()
+  if (url && url !== BLANK && !madeInsideAPage(url)) return url
+  if (page.isCrashed()) return ''
+  const { origin } = page.mainFrame
+  return origin === OPAQUE_ORIGIN ? (deps?.addressItWasOpenedFrom(page.id) ?? '') : `${origin}/`
+}
+
+function shownWithinReachOf(guestId: number): { url: string; id: number }[] {
+  return pagesReachedFrom(guestId)
+    .filter(({ id }) => id === guestId || machineDrivenGuests.get(id)?.mayShowTheMac !== false)
+    .map((page) => ({ url: contentAddressOf(page), id: page.id }))
+}
 
 function visibleTo(client: Client, list: RelayTarget[]): RelayTarget[] {
-  return asTargets(client.onMachine ? list.filter((t) => !showsThisMac(t.url, t.guestId)) : list)
+  const reachesTheMac = (t: RelayTarget): boolean =>
+    showsThisMac(t.url, t.guestId) ||
+    (t.guestId !== null &&
+      shownWithinReachOf(t.guestId).some(({ url, id }) => showsThisMac(url, id)))
+  return asTargets(client.onMachine ? list.filter((t) => !reachesTheMac(t)) : list)
 }
 
 export function guestDrivenFromAnotherMachine(guestId: number): boolean {
@@ -139,12 +191,28 @@ export function guestDrivenFromAnotherMachine(guestId: number): boolean {
 }
 
 function fenceForGood(guestId: number): void {
-  if (machineDrivenGuests.has(guestId)) return
-  machineDrivenGuests.add(guestId)
-  webContents.fromId(guestId)?.once('destroyed', () => machineDrivenGuests.delete(guestId))
+  const page = webContents.fromId(guestId)
+  if (!page || machineDrivenGuests.has(guestId)) return
+  const fence = { mayShowTheMac: true }
+  machineDrivenGuests.set(guestId, fence)
+  let startedBehindTheFence = ''
+  page.on('did-start-navigation', ({ url, isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) startedBehindTheFence = url
+  })
+  page.on('did-navigate', () => {
+    fence.mayShowTheMac = true
+  })
+  page.on('did-fail-load', (_e, code, _text, url, isMainFrame) => {
+    const thePageStays = !isMainFrame || code === NET_ERR_ABORTED
+    if (!thePageStays && url === startedBehindTheFence) fence.mayShowTheMac = false
+  })
+  page.once('destroyed', () => machineDrivenGuests.delete(guestId))
 }
 
-const OPAQUE_ORIGIN = 'null'
+function fenceAllReachedFrom(guestId: number): void {
+  for (const page of pagesReachedFrom(guestId)) fenceForGood(page.id)
+}
+
 const originsOpenedForAMachine = new Set<string>()
 
 export function notePageOpenedForAMachine(url: string): void {
@@ -155,8 +223,6 @@ export function notePageOpenedForAMachine(url: string): void {
 export function originDrivenFromAnotherMachine(origin: string): boolean {
   return originsOpenedForAMachine.has(origin)
 }
-
-const BLANK = 'about:blank'
 
 export async function openForMachine(
   sessionId: string,
@@ -172,6 +238,19 @@ export async function openForMachine(
       .loadURL(url)
       .catch(() => {})
   return t
+}
+
+export async function machineMayHavePopup(popup: number, url: string): Promise<boolean> {
+  fenceForGood(popup)
+  return !(await (madeInsideAPage(url) ? madeOnThisMac(url, popup) : opensThisMac(url, true)))
+}
+
+export function sessionDrivingAPageReachedFrom(guestId: number): string | null {
+  for (const page of pagesReachedFrom(guestId)) {
+    const driver = sessionDrivingGuest(page.id)
+    if (driver) return driver
+  }
+  return null
 }
 
 export function cdpEnvDir(): string {
@@ -190,7 +269,9 @@ function pathFor(tabId: string): string {
 // ADR-0008
 export function relayEndpoint(tabId: string): string {
   if (!enabled || !port) return ''
-  return `ws://127.0.0.1:${port}/cdp/${pathFor(tabId)}`
+  const lasting = machineTabs.has(tabId) ? undefined : deps?.addressThatOutlivesKoloft(tabId)
+  if (lasting) paths.set(tabId, lasting.path)
+  return `ws://127.0.0.1:${lasting?.port ?? port}/cdp/${pathFor(tabId)}`
 }
 
 export function relayEndpointOnMachine(tabId: string): string {
@@ -261,6 +342,24 @@ function backendFor(client: Client): RelayBackend {
     await compositionDone()
     if (clients.get(client.tabId) !== client) throw new Error('the client disconnected')
   }
+  let commandsUnderway = 0
+  let lastCommandEndedAt = -Infinity
+  let actionStartedAt = 0
+  // PLATFORM§17
+  const commandArrives = (): void => {
+    const now = performance.now()
+    if (commandsUnderway === 0 && now - lastCommandEndedAt > QUIET_THAT_ENDS_AN_ACTION_MS)
+      actionStartedAt = now
+    commandsUnderway++
+  }
+  const commandEnds = (): void => {
+    commandsUnderway--
+    lastCommandEndedAt = performance.now()
+  }
+  const inputOnlyBeforeTheClientGivesUp = async (): Promise<void> => {
+    const left = actionStartedAt + INPUT_IS_DROPPED_THIS_LONG_INTO_AN_ACTION_MS - performance.now()
+    await within(compositionDone(), Math.max(0, left), INPUT_DROPPED_FOR_A_WORD)
+  }
   return {
     targets: () =>
       client.sessionId ? visibleTo(client, snapshots.get(client.sessionId) ?? []) : [],
@@ -296,11 +395,15 @@ function backendFor(client: Client): RelayBackend {
       if (client.attached.has(targetId)) return
       const wc = guestOf(guestId)
       if (client.onMachine) fenceForGood(guestId)
-      const showsTheMac = async (): Promise<boolean> =>
-        showsThisMac(wc.getURL(), guestId) ||
-        (!showsTheMachinesOwnLocalhost(wc.getURL(), guestId) &&
-          (await reachesThisMacsServer(wc.getURL())))
+      const showsTheMac = async (): Promise<boolean> => {
+        const shown = shownWithinReachOf(guestId)
+        if (shown.some(({ url, id }) => showsThisMac(url, id))) return true
+        const elsewhere = shown.filter(({ url, id }) => !showsTheMachinesOwnLocalhost(url, id))
+        const answers = elsewhere.map(({ url }) => reachesThisMacsServer(url))
+        return (await Promise.all(answers)).includes(true)
+      }
       await fence(showsTheMac)
+      if (client.onMachine) fenceAllReachedFrom(guestId)
       let release: () => void
       try {
         release = holdDebugger(wc)
@@ -310,6 +413,7 @@ function backendFor(client: Client): RelayBackend {
       try {
         await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
       } catch {}
+      const frameSessions = new Map<string, string>()
       const onMessage = (
         _e: unknown,
         method: string,
@@ -317,6 +421,12 @@ function backendFor(client: Client): RelayBackend {
         sessionId?: string
       ): void => {
         if (hiddenFromClients(method, params, sessionId)) return
+        const child = noteFrameSession(frameSessions, method, params)
+        // PLATFORM§16
+        if (child)
+          void wc.debugger
+            .sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }, child)
+            .catch(() => {})
         client.protocol.fromGuest(
           targetId,
           method,
@@ -350,7 +460,9 @@ function backendFor(client: Client): RelayBackend {
         guestId,
         onMessage: onMessage as never,
         onDetach: onDetach as never,
-        release
+        release,
+        frameSessions,
+        inputWorlds: new Map()
       })
       publishAttached(client)
     },
@@ -369,54 +481,113 @@ function backendFor(client: Client): RelayBackend {
       publishAttached(client)
     },
     forward: async (targetId, guestId, method, params, sessionId) => {
-      await fence(
-        () => reachesThisMac(method, params),
-        method === 'Page.navigate' ? NO_MAC_ADDRESS_FOR_A_MACHINE : NO_MAC_FILES_FOR_A_MACHINE
-      )
-      await afterUsersWord()
-      // PLATFORM§9
-      if (method === 'Page.captureScreenshot') {
-        await d.stage(client.sessionId, tabIdFor(targetId))
-      }
-      const wc = guestOf(guestId)
-      // PLATFORM§16
-      if (method === 'Page.reload' && !sessionId) {
-        if ((params as { ignoreCache?: boolean }).ignoreCache) {
-          wc.reloadIgnoringCache()
-        } else wc.reload()
-        return {}
-      }
-      const frameId = frameIds.get(targetId)
-      const emulated = inputEmulation(method, params)
-      const sendMethod = emulated ? 'Runtime.evaluate' : method
-      const sent = emulated
-        ? { expression: emulated, returnByValue: true }
-        : (swapIds(params, targetId, frameId) as object)
-      const call = sessionId
-        ? wc.debugger.sendCommand(sendMethod, sent, sessionId)
-        : wc.debugger.sendCommand(sendMethod, sent)
-      let timer: NodeJS.Timeout | undefined
+      commandArrives()
       try {
-        const result = await Promise.race([
-          call,
-          new Promise<never>((_ok, fail) => {
-            timer = setTimeout(
-              () =>
-                fail(
-                  new Error(
-                    `${method} did not answer within ${FORWARD_TIMEOUT_OUTLASTS_CLIENT_TIMEOUTS_MS}ms`
-                  )
-                ),
-              FORWARD_TIMEOUT_OUTLASTS_CLIENT_TIMEOUTS_MS
-            )
-          })
-        ])
-        return emulated ? {} : swapIds(result, frameId, targetId)
+        return await forwardNow(targetId, guestId, method, params, sessionId)
       } finally {
-        if (timer) clearTimeout(timer)
+        commandEnds()
       }
     }
   }
+  async function forwardNow(
+    targetId: string,
+    guestId: number,
+    method: string,
+    params: unknown,
+    sessionId?: string
+  ): Promise<unknown> {
+    await fence(
+      () => reachesThisMac(method, params),
+      method === 'Page.navigate' ? NO_MAC_ADDRESS_FOR_A_MACHINE : NO_MAC_FILES_FOR_A_MACHINE
+    )
+    if (method.startsWith('Input.')) await inputOnlyBeforeTheClientGivesUp()
+    await afterUsersWord()
+    // PLATFORM§9
+    if (method === 'Page.captureScreenshot') {
+      await d.stage(client.sessionId, tabIdFor(targetId))
+    }
+    const wc = guestOf(guestId)
+    // PLATFORM§16
+    if (method === 'Page.reload' && !sessionId) {
+      if ((params as { ignoreCache?: boolean }).ignoreCache) {
+        wc.reloadIgnoringCache()
+      } else wc.reload()
+      return {}
+    }
+    const frameId = frameIds.get(targetId)
+    const send = (m: string, p: object, s: string | undefined): Promise<unknown> =>
+      s ? wc.debugger.sendCommand(m, p, s) : wc.debugger.sendCommand(m, p)
+    const held = client.attached.get(targetId)
+    const emulated = emulatesInput(method)
+    const call = emulated
+      ? emulateInput(
+          {
+            send,
+            frameSessions: held?.frameSessions ?? new Map(),
+            inputWorlds: held?.inputWorlds ?? new Map()
+          },
+          method,
+          params,
+          sessionId
+        )
+      : send(
+          method,
+          swapIds(leavesServiceWorkersAlone(method, params), targetId, frameId) as object,
+          sessionId
+        )
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const result = await Promise.race([
+        call,
+        new Promise<never>((_ok, fail) => {
+          timer = setTimeout(
+            () =>
+              fail(
+                new Error(
+                  `${method} did not answer within ${FORWARD_TIMEOUT_OUTLASTS_CLIENT_TIMEOUTS_MS}ms`
+                )
+              ),
+            FORWARD_TIMEOUT_OUTLASTS_CLIENT_TIMEOUTS_MS
+          )
+        })
+      ])
+      return emulated ? {} : swapIds(result, frameId, targetId)
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+}
+
+function noteFrameSession(
+  frameSessions: Map<string, string>,
+  method: string,
+  params: unknown
+): string | null {
+  const p = (params ?? {}) as {
+    sessionId?: string
+    targetInfo?: { targetId?: string; type?: string }
+  }
+  if (!p.sessionId) return null
+  if (
+    method === 'Target.attachedToTarget' &&
+    p.targetInfo?.type === 'iframe' &&
+    p.targetInfo.targetId
+  ) {
+    frameSessions.set(p.targetInfo.targetId, p.sessionId)
+    return p.sessionId
+  }
+  if (method === 'Target.detachedFromTarget') {
+    for (const [frame, session] of frameSessions)
+      if (session === p.sessionId) frameSessions.delete(frame)
+  }
+  return null
+}
+
+// PLATFORM§16
+function leavesServiceWorkersAlone(method: string, params: unknown): unknown {
+  const p = params as { autoAttach: boolean; filter?: object[] }
+  if (method !== 'Target.setAutoAttach' || !p.autoAttach) return params
+  return { ...p, filter: [{ type: 'service_worker', exclude: true }, ...(p.filter ?? [{}])] }
 }
 
 function publishAttached(client: Client): void {
@@ -439,12 +610,15 @@ function refuse(ws: WebSocket, reason: string): void {
 
 const SESSION_BIND_WAIT_MS = 15_000
 
-async function waitForSession(d: RelayDeps, tabId: string): Promise<string | null> {
+const ROUNDS_BEFORE_ASKING_AGAIN = 5
+
+async function waitForSessionAndItsPages(d: RelayDeps, tabId: string): Promise<string | null> {
   const deadline = Date.now() + SESSION_BIND_WAIT_MS
-  for (;;) {
+  for (let round = 0; ; round++) {
     const sessionId = d.sessionForTab(tabId)
-    if (sessionId) return sessionId
+    if (sessionId && snapshots.has(sessionId)) return sessionId
     if (Date.now() > deadline) return null
+    if (sessionId && round % ROUNDS_BEFORE_ASKING_AGAIN === 0) d.askForStrip(sessionId)
     await new Promise((r) => setTimeout(r, 200))
   }
 }
@@ -478,9 +652,11 @@ async function onConnection(ws: WebSocket, url: string): Promise<void> {
   }
   ws.on('close', drop)
   ws.on('error', drop)
-  const sessionId = await waitForSession(d, tabId)
+  const sessionId = await waitForSessionAndItsPages(d, tabId)
   if (closed || ws.readyState !== ws.OPEN) return
   if (!enabled) return refuse(ws, 'the Koloft browser endpoint is off')
+  if (!sessionId && d.sessionForTab(tabId))
+    return refuse(ws, 'the Koloft window did not say which pages this session has')
   if (!sessionId) return refuse(ws, 'that tab has no session')
   if (clients.has(tabId)) return refuse(ws, 'this endpoint already has a client')
 
@@ -535,6 +711,7 @@ export function setRelayEnabled(on: boolean, openTabIds: string[] = []): void {
     server?.close()
     server = null
     port = 0
+    deps?.relayListensOn(null)
     writeRelayEnv(openTabIds)
     return
   }
@@ -544,7 +721,10 @@ export function setRelayEnabled(on: boolean, openTabIds: string[] = []): void {
   wss.on('connection', (ws, req) => void onConnection(ws, req.url ?? ''))
   wss.on('listening', () => {
     const addr = wss.address()
-    if (addr && typeof addr === 'object') port = addr.port
+    if (addr && typeof addr === 'object') {
+      port = addr.port
+      deps?.relayListensOn(port)
+    }
     writeRelayEnv(openTabIds)
   })
   wss.on('error', () => {
@@ -552,6 +732,7 @@ export function setRelayEnabled(on: boolean, openTabIds: string[] = []): void {
     if (server === wss) server = null
     enabled = false
     port = 0
+    deps?.relayListensOn(null)
     for (const tabId of [...clients.keys()]) dropClient(tabId)
     writeRelayEnv(openTabIds)
   })

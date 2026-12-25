@@ -38,7 +38,7 @@ const fieldPage = (keptAfterSubmit: boolean, moves = false): WebPage => {
 async function said(
   args: string[],
   answer: SecretAnswer,
-  over: { asleep?: boolean; pages?: WebPage[]; machine?: string } = {}
+  over: { pages?: WebPage[]; machine?: string } = {}
 ): Promise<string> {
   const asked: SecretAsk[] = []
   const verb = secretVerb({
@@ -47,7 +47,6 @@ async function said(
       asked.push(a)
       return answer
     },
-    ownerAsleep: () => !!over.asleep,
     machine: () => over.machine,
     pages: () => over.pages ?? [],
     showSignIn: () => undefined,
@@ -76,7 +75,6 @@ describe('the full text of koloft secret and of the sudo files it rests on, pinn
       await said(SUDO, { ended: 'declined' }),
       await said(SUDO, { ended: 'timeout' }),
       await said(SUDO, { doneInKoloft: true }),
-      await said(SUDO, { typed: 'pw' }, { asleep: true }),
       await said(['sudo'], { typed: 'pw' }),
       await said(['page', '#pw'], { typed: 'pw' }, { pages: [fieldPage(false)] }),
       await said(['page', '#pw'], { typed: 'pw' }, { pages: [fieldPage(true)] }),
@@ -110,7 +108,7 @@ describe('the full text of koloft secret and of the sudo files it rests on, pinn
     const tapSaid = async (
       args: string[],
       answer: SecretAnswer,
-      over: { asleep?: boolean; pages?: TapPage[] } = {}
+      over: { pages?: TapPage[] } = {}
     ): Promise<string> => {
       const asked: (SecretAsk & { taps: TapRounds })[] = []
       const verb = pageVerb({
@@ -119,7 +117,6 @@ describe('the full text of koloft secret and of the sudo files it rests on, pinn
           asked.push(a)
           return answer
         },
-        ownerAsleep: () => !!over.asleep,
         pages: () => over.pages ?? [tapPage(1)],
         draw: async () => ({ name: 'grid.png', data: Buffer.from('grid') }),
         sleep: async () => undefined
@@ -156,7 +153,6 @@ describe('the full text of koloft secret and of the sudo files it rests on, pinn
         )
         return { ended: 'declined' }
       },
-      ownerAsleep: () => false,
       pages: () => [tapPage(1, false)],
       draw: async () => ({ name: 'grid.png', data: Buffer.from('grid') }),
       sleep: async () => undefined
@@ -167,7 +163,6 @@ describe('the full text of koloft secret and of the sudo files it rests on, pinn
       await tapSaid(TAP, { doneInKoloft: true }),
       await tapSaid(TAP, { ended: 'declined' }),
       await tapSaid(TAP, { ended: 'timeout' }),
-      await tapSaid(TAP, { passed: true }, { asleep: true }),
       await tapSaid(TAP, { passed: true }, { pages: [tapPage(0)] }),
       await tapSaid(TAP, { passed: true }, { pages: [tapPage(1), tapPage(1)] }),
       await tapSaid(['tap', 'iframe'], { passed: true }),

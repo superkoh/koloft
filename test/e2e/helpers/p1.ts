@@ -6,7 +6,9 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { expect, launchApp, pendingAttention } from './app'
 import { seedSettings, type E2EEnv } from './env'
 import { assertFixtureDir } from './fixtureGuard'
-import { TIER_PICKS, pickFlags } from '../../../src/shared/sessionPicks'
+import { runGit } from './gitFixture'
+import { BACKEND_LABEL } from '../../../src/shared/sessionBackend'
+export { processAlive } from './processAlive'
 import type {
   BackendAvailability,
   BackendId,
@@ -14,9 +16,6 @@ import type {
   DiscordSettings,
   SessionWorkbenchState
 } from '../../../src/shared/types'
-
-export const picksFor = (backend: BackendId): string =>
-  pickFlags(TIER_PICKS[backend]['very simple'])
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..')
 export const SCREEN_DIR = path.join(REPO_ROOT, 'test-results', 'p1-screens')
@@ -26,6 +25,14 @@ export async function snap(page: Page, caseId: string): Promise<string> {
   const file = path.join(SCREEN_DIR, `${caseId}.png`)
   await page.screenshot({ path: file })
   return file
+}
+
+export function toolFolderOfTheOneTab(env: E2EEnv, backend: BackendId): string {
+  if (backend === 'claude') return path.join(env.userData, 'shim')
+  const root = path.join(env.userData, `${backend}-open`)
+  const folders = fs.readdirSync(root)
+  expect(folders).toHaveLength(1)
+  return path.join(root, folders[0])
 }
 
 export interface ClaudeCall {
@@ -115,13 +122,6 @@ export async function waitConductorStarted(env: E2EEnv, timeout: number): Promis
 export function resumedId(call: ClaudeCall): string | undefined {
   const i = call.argv.indexOf('--resume')
   return i >= 0 ? call.argv[i + 1] : undefined
-}
-
-export function processAlive(pid: number): boolean {
-  const res = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' })
-  if (res.status !== 0) return false
-  const stat = res.stdout.trim()
-  return stat.length > 0 && !stat.startsWith('Z')
 }
 
 export function killSession(pid: number, env: E2EEnv): void {
@@ -250,6 +250,77 @@ export function gitWorktreeAdd(repo: string, name: string): string {
   return fs.realpathSync(wt)
 }
 
+export function worktreesGitMakesFromNowOn(repo: string): () => string[] {
+  assertFixtureDir('worktreesGitMakesFromNowOn', repo)
+  const made = path.join(repo, '.git', 'worktrees-made')
+  fs.mkdirSync(path.join(repo, '.git', 'hooks'), { recursive: true })
+  fs.writeFileSync(
+    path.join(repo, '.git', 'hooks', 'post-checkout'),
+    `#!/bin/sh
+head_before=$1
+case "$head_before" in *[!0]*) ;; *) pwd -P >> "${made}" ;; esac
+`,
+    { mode: 0o755 }
+  )
+  return () =>
+    fs.existsSync(made) ? fs.readFileSync(made, 'utf8').split('\n').filter(Boolean) : []
+}
+
+const LEFT_WORK_FILE = 'left-work.txt'
+export type FolderGone = 'removed with git' | 'deleted while git holds it locked'
+
+// CC§3
+export const howTheAgentLeftItsFolder = (backend: BackendId): FolderGone =>
+  backend === 'claude' ? 'deleted while git holds it locked' : 'removed with git'
+
+export function worktreeBranchLeftWithACommit(
+  repo: string,
+  name: string,
+  folder: FolderGone = 'removed with git'
+): string {
+  const wt = gitWorktreeAdd(repo, name)
+  fs.writeFileSync(path.join(wt, LEFT_WORK_FILE), 'work left on the branch')
+  gitCommitAll(wt)
+  if (folder === 'removed with git') runGit(repo, 'worktree', 'remove', '--force', wt)
+  else {
+    runGit(repo, 'worktree', 'lock', wt)
+    fs.rmSync(wt, { recursive: true })
+  }
+  return runGit(repo, 'rev-parse', `worktree-${name}`)
+}
+
+export async function typedWorktreeNameReopensItsOldBranch(
+  page: Page,
+  wsName: string,
+  name: string,
+  backend: BackendId
+): Promise<void> {
+  const dlg = await openWorktreeSession(page, wsName)
+  await dlg.getByRole('textbox', { name: 'Worktree', exact: true }).fill(name)
+  await expect(
+    dlg.locator('.field-hint', { hasText: `Create a worktree named ${name}` })
+  ).toBeVisible()
+  await Promise.all([
+    expect(
+      page.locator('.toast .toast-msg', {
+        hasText: `Worktree ${name} is back on its old branch worktree-${name}`
+      })
+    ).toBeVisible({ timeout: 60_000 }),
+    chooseBackend(page, backend === 'claude' ? 'default' : (BACKEND_LABEL[backend] as AgentName))
+  ])
+}
+
+export function expectOldBranchCheckedOutWithItsCommit(
+  repo: string,
+  name: string,
+  work: string
+): void {
+  const tree = path.join(repo, '.claude', 'worktrees', name)
+  expect(runGit(tree, 'branch', '--show-current')).toBe(`worktree-${name}\n`)
+  expect(runGit(tree, 'rev-parse', 'HEAD')).toBe(work)
+  expect(fs.existsSync(path.join(tree, LEFT_WORK_FILE))).toBe(true)
+}
+
 // CC§2
 export function encodeCwd(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, '-')
@@ -273,6 +344,27 @@ export function hookContextsIn(transcript: string): string[] {
         return []
       }
     })
+}
+
+const KOLOFTS_ENVELOPE =
+  /<cross-session-message [^>]*>\n([\s\S]*)\n\(Koloft message \S+\)\n<\/cross-session-message>/
+
+// CC§13
+export function koloftMessagesIn(transcript: string): { queued: string[]; read: string[] } {
+  const queued: string[] = []
+  const read: string[] = []
+  if (!fs.existsSync(transcript)) return { queued, read }
+  for (const line of fs.readFileSync(transcript, 'utf8').split('\n').filter(Boolean)) {
+    const r = JSON.parse(line) as {
+      operation?: string
+      content?: string
+      origin?: { kind: string }
+      message?: { content: string }
+    }
+    if (r.operation === 'enqueue') queued.push(KOLOFTS_ENVELOPE.exec(r.content!)?.[1] ?? '')
+    if (r.origin?.kind === 'peer') read.push(KOLOFTS_ENVELOPE.exec(r.message!.content)?.[1] ?? '')
+  }
+  return { queued, read }
 }
 
 // CC§11
@@ -308,6 +400,15 @@ export async function sessionInRow(page: Page, row: Locator): Promise<string | u
   return boundSessionId(page, await row.getAttribute('data-tab-id'))
 }
 
+export async function nativeIdInRow(page: Page, row: Locator): Promise<string | undefined> {
+  const tabId = await row.getAttribute('data-tab-id')
+  return page.evaluate(
+    (id) =>
+      window.api.sessions.list().then((all) => all.find((s) => s.tabId === id)?.nativeSessionId),
+    tabId
+  )
+}
+
 export async function untilTheRowHoldsANewSession(
   page: Page,
   row: Locator,
@@ -328,7 +429,8 @@ export async function untilTheRowHoldsANewSession(
 
 export async function agyConversationOnceFirstTurnEnded(
   page: Page,
-  tabId?: string
+  tabId?: string,
+  timeout = 30_000
 ): Promise<{ tabId: string; id: string }> {
   let found: { tabId: string; id: string } | undefined
   await expect
@@ -346,7 +448,7 @@ export async function agyConversationOnceFirstTurnEnded(
         found = s && { tabId: s.tabId, id: s.nativeSessionId! }
         return !!found
       },
-      { timeout: 30_000 }
+      { timeout }
     )
     .toBe(true)
   return found!
@@ -439,7 +541,7 @@ export function runClaudeElsewhere(env: E2EEnv, sessionId: string, home = env.ho
   const pid = other.pid
   if (!pid) throw new Error('could not start the stand-in claude process')
   const procStart = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
-    env: { ...process.env, TZ: 'UTC' }
+    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }
   })
     .toString()
     .trim()
@@ -512,15 +614,28 @@ export async function sendShortcut(app: ElectronApplication, channel: string): P
   }, channel)
 }
 
+const A_CLOSED_TAB_GOES_OR_ASKS_TO_CONFIRM_WITHIN_MS = 30_000
+
 export async function closeActiveTab(app: ElectronApplication, page: Page): Promise<void> {
-  await page.locator('.ws .ws-tab.active').first().click()
-  await sendShortcut(app, 'shortcut:close-tab')
+  const active = page.locator('.ws .ws-tab.active').first()
+  await active.click()
+  const tabId = await active.getAttribute('data-tab-id')
+  if (!tabId) throw new Error('the active row has no open tab to close')
+  const tab = page.locator(`.ws .ws-tab.active[data-tab-id="${tabId}"]`)
   const confirm = page.locator('.modal', { hasText: 'Close running session?' })
-  if (await confirm.isVisible({ timeout: 4000 }).catch(() => false))
-    await confirm
-      .locator('button', { hasText: /^Close$/ })
-      .first()
-      .click()
+  await sendShortcut(app, 'shortcut:close-tab')
+  await expect
+    .poll(async () => (await confirm.isVisible()) || (await tab.count()) === 0, {
+      message: `closing tab ${tabId} neither closed it nor asked "Close running session?"`,
+      timeout: A_CLOSED_TAB_GOES_OR_ASKS_TO_CONFIRM_WITHIN_MS
+    })
+    .toBe(true)
+  if (!(await confirm.isVisible())) return
+  await confirm
+    .locator('button', { hasText: /^Close$/ })
+    .first()
+    .click()
+  await expect(tab).toHaveCount(0, { timeout: A_CLOSED_TAB_GOES_OR_ASKS_TO_CONFIRM_WITHIN_MS })
 }
 
 export async function clickAppMenuItem(
@@ -632,17 +747,16 @@ export async function landsOnTheButler(page: Page): Promise<void> {
   await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
 }
 
-const BUTLER_WOULD_HAVE_OPENED_BY_MS = 3000
+export async function showsTheFolderPage(page: Page, wsName: string): Promise<void> {
+  await expect(page.locator('.w-empty .big')).toHaveText(wsName)
+}
 
-export async function staysOnTheFolderPageNotTheButler(
-  page: Page,
-  env: E2EEnv,
-  wsName: string
-): Promise<void> {
-  await page.waitForTimeout(BUTLER_WOULD_HAVE_OPENED_BY_MS)
+export async function landsOnTheWorkspaceRow(page: Page, wsName: string): Promise<void> {
+  await expect(page.locator('.ws-head', { hasText: wsName })).toHaveClass(/\bactive\b/, {
+    timeout: 60_000
+  })
   await expect(page.locator('.w-empty .big')).toHaveText(wsName)
   await expect(butlerRow(page)).not.toHaveClass(/\bactive\b/)
-  expect(readAllCalls(env).length - readCalls(env).length).toBe(0)
 }
 
 export function wsRows(page: Page, wsName: string): Locator {
@@ -755,7 +869,8 @@ export async function waitStartupTurnOver(
   title = FAKE_SESSION_TITLE
 ): Promise<void> {
   const titled = wsRows(page, wsName).filter({ hasText: title })
-  const tabId = await titled.getAttribute('data-tab-id', { timeout: 60_000 })
+  const tiedToItsTab = titled.and(page.locator('[data-tab-id]'))
+  const tabId = await tiedToItsTab.getAttribute('data-tab-id', { timeout: 60_000 })
   await expect
     .poll(async () => (await pendingAttention(page)).some((e) => e.tabId === tabId), {
       timeout: 60_000
@@ -764,7 +879,71 @@ export async function waitStartupTurnOver(
   await expect(titled).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
 }
 
+const FAKE_STARTUP_REPLY = 'Creating NOTES.md.'
+export const A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS = 60_000
+const PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS = 7000
+
+function mirroredOnThisMac(mirrorProjects: string, sessionId: string): string {
+  if (!fs.existsSync(mirrorProjects)) return ''
+  const file = fs
+    .readdirSync(mirrorProjects)
+    .map((dir) => path.join(mirrorProjects, dir, `${sessionId}.jsonl`))
+    .find((f) => fs.existsSync(f))
+  return file ? fs.readFileSync(file, 'utf8') : ''
+}
+
+export async function waitRemoteFakeClaudeStartupTurnsEnded(
+  page: Page,
+  mirrorProjects: string,
+  sessionIds: string[]
+): Promise<void> {
+  for (const sessionId of sessionIds)
+    await expect
+      .poll(() => mirroredOnThisMac(mirrorProjects, sessionId), {
+        timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+      })
+      .toContain(FAKE_STARTUP_REPLY)
+  await page.waitForTimeout(
+    PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS
+  )
+}
+
 const SESSION_BOUND_ICON = '.aux-ico[aria-label="Workbench"]'
+
+export async function holdAnimationFramesLikeABusyMachine(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const realRequest = window.requestAnimationFrame.bind(window)
+    const realCancel = window.cancelAnimationFrame.bind(window)
+    const held = new Map<number, FrameRequestCallback>()
+    let nextHeldId = -1
+    window.requestAnimationFrame = (cb: FrameRequestCallback): number => {
+      const id = nextHeldId--
+      held.set(id, cb)
+      return id
+    }
+    window.cancelAnimationFrame = (id: number): void => {
+      if (!held.delete(id)) realCancel(id)
+    }
+    ;(window as unknown as { __releaseHeldFrames: () => void }).__releaseHeldFrames = () => {
+      window.requestAnimationFrame = realRequest
+      window.cancelAnimationFrame = realCancel
+      const now = performance.now()
+      const due = [...held.values()]
+      held.clear()
+      for (const cb of due) {
+        try {
+          cb(now)
+        } catch {}
+      }
+    }
+  })
+}
+
+export async function releaseHeldFrames(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    (window as unknown as { __releaseHeldFrames: () => void }).__releaseHeldFrames()
+  )
+}
 
 export function focusOwner(page: Page): Promise<string> {
   return page.evaluate(() => {
@@ -826,6 +1005,36 @@ export async function launchWithWebGL(
   await page.waitForLoadState('domcontentloaded')
   await waitBooted(page)
   return { app, page }
+}
+
+// PLATFORM§20
+export async function wipeGlyphTexturesTheWayTheGpuLosesThem(
+  page: Page,
+  id: string
+): Promise<void> {
+  await page.evaluate((id) => {
+    const t = (window as unknown as { __koloftTerms: Record<string, any> }).__koloftTerms[id]
+    const renderer = t._core._renderService._renderer.value
+    const gl = renderer._gl as WebGL2RenderingContext
+    renderer._glyphRenderer.value._atlasTextures.forEach(
+      (tex: { texture: WebGLTexture }, unit: number) => {
+        gl.activeTexture(gl.TEXTURE0 + unit)
+        gl.bindTexture(gl.TEXTURE_2D, tex.texture)
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA,
+          1,
+          1,
+          0,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          new Uint8Array(4)
+        )
+      }
+    )
+    t.refresh(0, t.rows - 1)
+  }, id)
 }
 
 export async function writeTo(page: Page, tabId: string, text: string): Promise<void> {
@@ -942,14 +1151,15 @@ export const listeningPortsOf = (page: Page, tabId: string): Promise<number[] | 
 export function agentShell(
   page: Page,
   tabId: string,
-  stepTimeoutMs: number
+  stepTimeoutMs: number,
+  typed: (command: string) => string = (command) => `/sh ${command}`
 ): (command: string) => Promise<string> {
   let steps = 0
   return async (command) => {
     steps += 1
     await page.evaluate(
       ([id, line]) => window.api.terminal.write(id, line),
-      [tabId, `/sh ${command}\r`]
+      [tabId, `${typed(command)}\r`]
     )
     await expect
       .poll(async () => (await terminalText(page, tabId)).split('sh exit=').length - 1, {
@@ -1177,7 +1387,7 @@ export const ENDED_ROW_NOTE = /· (exited \(code \d+\)|killed \(signal \d+\))$/
 export async function closeKeptTab(page: Page, row: Locator): Promise<void> {
   await expect(row.locator('.ws-tab-sub')).toHaveText(ENDED_ROW_NOTE, { timeout: 40_000 })
   await openMenu(page, row)
-  await page.locator('.menu .mi', { hasText: /^Close/ }).click()
+  await page.locator('.menu .mi', { hasText: /^Close(?! for good)/ }).click()
   await expect(row.locator('.ws-tab-sub', { hasText: ENDED_ROW_NOTE })).toHaveCount(0, {
     timeout: 20_000
   })
@@ -1224,4 +1434,13 @@ export async function fetchNowInGitPanel(page: Page, wsName: string): Promise<vo
   await panel.locator('.tbu-act', { hasText: 'Fetch now' }).click()
   await page.mouse.move(1, 1)
   await expect(panel).toHaveCount(0)
+}
+
+export async function turnOffSessionsAskingWhatIsNext(page: Page): Promise<void> {
+  const button = page.locator('.tb-ico[aria-label="Sessions ask what’s next"]')
+  await button.click()
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await expect
+    .poll(() => page.evaluate(() => window.api.settings.get().then((s) => s.sessionsAskWhatIsNext)))
+    .toBe(false)
 }

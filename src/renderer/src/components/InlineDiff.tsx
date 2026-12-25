@@ -32,7 +32,10 @@ export const InlineDiff = memo(function InlineDiff({
   const bodyRef = useRef<HTMLDivElement>(null)
   const { rows, oldText, newText } = parsed
   const truncated = rows.length > MAX_INLINE_ROWS
-  const shown = truncated ? rows.slice(0, MAX_INLINE_ROWS) : rows
+  const shown = useMemo(
+    () => (truncated ? rows.slice(0, MAX_INLINE_ROWS) : rows),
+    [rows, truncated]
+  )
   const hasDel = useMemo(() => rows.some((r) => r.kind === 'del'), [rows])
   const [hl, setHl] = useState<Hl | null>(null)
   const colorQueue = useRef({})
@@ -82,6 +85,21 @@ export const InlineDiff = memo(function InlineDiff({
     [rowsHtml]
   )
 
+  const rowKeys = useMemo(() => {
+    let oldAbove = 0
+    const copiesAbove = new Map<string, number>()
+    return shown.map((r) => {
+      if (r.kind !== 'add') {
+        oldAbove = r.oldNo ?? oldAbove
+        return `${r.kind}|${r.oldNo}|${r.text}`
+      }
+      const key = `add|${oldAbove}|${r.text}`
+      const n = copiesAbove.get(key) ?? 0
+      copiesAbove.set(key, n + 1)
+      return `${key}|${n}`
+    })
+  }, [shown])
+
   const jumpedLine = useRef<number | null>(null)
   useEffect(() => {
     if (!line || jumpedLine.current === line) return
@@ -95,7 +113,11 @@ export const InlineDiff = memo(function InlineDiff({
   return (
     <div className="idiff" ref={bodyRef}>
       {shown.map((r, i) => (
-        <div key={i} className={'idiff-row idiff-' + r.kind} data-newno={r.newNo ?? undefined}>
+        <div
+          key={rowKeys[i]}
+          className={'idiff-row idiff-' + r.kind}
+          data-newno={r.newNo ?? undefined}
+        >
           <span className="idiff-num">{r.oldNo ?? ''}</span>
           <span className="idiff-num">{r.newNo ?? ''}</span>
           <span className="idiff-sign">

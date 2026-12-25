@@ -1,8 +1,9 @@
 export const AWAY_AFTER_MS = 5 * 60_000
-export const OWNER_ASLEEP_FILE = 'owner-asleep'
 // PLATFORM§60
 const INPUT_IS_THE_MACS_WITHIN_SECONDS = 1
 const HANDS_RECHECKED_AFTER_MS = 1000
+
+const STAYED = { cameBack: false }
 
 const HANDS_ON = new Set(['mouseDown', 'mouseMove', 'mouseWheel', 'rawKeyDown', 'keyDown'])
 
@@ -29,13 +30,15 @@ export class Presence {
     this.lastHands = this.d.now() - this.d.macIdleSeconds() * 1000
   }
 
-  handsOn(): void {
+  handsOn(): { cameBack: boolean } {
     const now = this.d.now()
-    if (now - this.lastAsked < HANDS_RECHECKED_AFTER_MS) return
+    if (now - this.lastAsked < HANDS_RECHECKED_AFTER_MS) return STAYED
     this.lastAsked = now
-    if (this.d.macIdleSeconds() > INPUT_IS_THE_MACS_WITHIN_SECONDS) return
+    if (this.d.macIdleSeconds() > INPUT_IS_THE_MACS_WITHIN_SECONDS) return STAYED
+    const cameBack = this.away()
     this.lastHands = now
     this.locked = false
+    return { cameBack }
   }
 
   screenLocked(): void {
@@ -51,41 +54,25 @@ export class Presence {
   }
 }
 
-export type OwnerWhere = 'at-the-mac' | 'away' | 'asleep'
-
-export type SleepChanged = (since: number | null, sleptAt: number | null) => void
+export type OwnerWhere = 'at-the-mac' | 'away'
 
 export interface OwnerPresenceDeps extends PresenceDeps {
-  asleepSince: number | null
-  wake(): void
   awayForTests?(): boolean | undefined
 }
 
 export class OwnerPresence {
   private readonly hands: Presence
-  private since: number | null
-  private readonly sleepListeners: SleepChanged[] = []
 
   constructor(private readonly d: OwnerPresenceDeps) {
     this.hands = new Presence(d)
-    this.since = d.asleepSince
-  }
-
-  asleepSince(): number | null {
-    return this.since
-  }
-
-  asleep(): boolean {
-    return this.since !== null
   }
 
   away(): boolean {
-    if (this.asleep()) return false
     return this.d.awayForTests?.() ?? this.hands.away()
   }
 
   where(): OwnerWhere {
-    return this.asleep() ? 'asleep' : this.away() ? 'away' : 'at-the-mac'
+    return this.away() ? 'away' : 'at-the-mac'
   }
 
   lastHandsAt(): number {
@@ -96,26 +83,11 @@ export class OwnerPresence {
     this.hands.macLastUsed()
   }
 
-  handsOn(): void {
-    this.hands.handsOn()
+  handsOn(): { cameBack: boolean } {
+    return this.hands.handsOn()
   }
 
   screenLocked(): void {
     this.hands.screenLocked()
-  }
-
-  ownerWrote(): void {
-    if (this.asleep()) this.d.wake()
-  }
-
-  asleepSinceIs(since: number | null): void {
-    const sleptAt = this.since
-    if (since === sleptAt) return
-    this.since = since
-    for (const listener of this.sleepListeners) listener(since, sleptAt)
-  }
-
-  listenToSleep(listener: SleepChanged): void {
-    this.sleepListeners.push(listener)
   }
 }

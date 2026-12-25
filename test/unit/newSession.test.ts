@@ -105,7 +105,7 @@ describe('primaryKind / primaryLabel (D6 button morph)', () => {
     expect(primaryLabel('pull')).toBe('Pull & Start')
   })
 
-  it.each<FreshLineState>(['hidden', 'checking', 'ok', 'stale-blocked', 'offline'])(
+  it.each<FreshLineState>(['hidden', 'checking', 'ok', 'stale-blocked', 'offline', 'machine-away'])(
     'stays plain Start on %s',
     (line) => {
       expect(primaryKind(line, 'idle')).toBe('start')
@@ -193,6 +193,15 @@ describe('freshLineCopy (M4 wording)', () => {
     ).toEqual({
       strong: 'main is 3 commits behind origin/main',
       rest: " (last fetch 1 h ago) — can't reach origin. Start uses the current HEAD."
+    })
+  })
+
+  it('names the machine that is not connected, dated by its last successful fetch', () => {
+    expect(
+      freshLineCopy('machine-away', fresh({ fetchedAt: NOW - 60 * MIN }), NOW, 'devbox')
+    ).toEqual({
+      strong: 'main is 3 commits behind origin/main',
+      rest: ' (last fetch 1 h ago) — devbox is not connected. Start uses the current HEAD.'
     })
   })
 
@@ -480,7 +489,7 @@ describe('worktree preparation recovery', () => {
 
   it('does not pull the repository before recovering a saved baseline', () => {
     const aim = worktreeAim([resource], resource.name, { where: 'field' })
-    const line = freshLineState(fresh(), false, worktreeBaseMode(aim), NOW)
+    const line = freshLineState(fresh(), false, worktreeBaseMode(aim), NOW, false)
     expect(line).toBe('hidden')
     expect(primaryKind(line, 'idle')).toBe('start')
   })

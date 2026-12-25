@@ -6,8 +6,15 @@ import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import type { SessionEvent } from '@shared/sessionEvent'
 import { docsWritingOn } from '@plugins/docs-writing/api'
 import { saidFile, seedHandedOverOwnerWords } from '../../../src/main/hookFiles'
-import { writeConductorMarker } from '../../../src/agents/claude/main/claudeHooks'
+import {
+  leaveBesideFirstPrompt,
+  writeConductorMarker
+} from '../../../src/agents/claude/main/claudeHooks'
 import type { StatuslinePaths } from '../../../src/main/statuslineParts'
+import {
+  writeStandingFiles,
+  type StandingInstructions
+} from '../../../src/main/standingInstructions'
 import { AgySessions, type AgySessionDeps } from '../../../src/agents/agy/main/agySessions'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../../src/agents/claude/main/backend'
 import type { MachineAccount } from '../../../src/agents/claude/main/claudeLaunch'
@@ -18,14 +25,17 @@ import { GithubRepos } from '../../../src/main/githubRepos'
 import type { RemoteTab } from '../../../src/main/host/host'
 import { Hosts } from '../../../src/main/host/hosts'
 import { localHost } from '../../../src/main/host/localHost'
+import type { Machine } from '../../../src/main/host/machine'
 import { signInThroughATabThatCanAskFirst, SshHost } from '../../../src/main/host/sshHost'
 import { answerOf, type BytesResult } from '../../../src/main/remote/ssh'
 import { tabPushed } from '../../../src/main/remote/launch'
-import { keepSkillsIn, projectPrompt, projectPromptFile } from '../../../src/main/agentPlugin'
-import { startToolShim } from '../../../src/main/toolShim'
+import { keepSkillsIn } from '../../../src/main/agentPlugin'
+import { startToolShimAsKoloftDoes as startToolShim } from './agentShims'
 import { standInMachine, type MachineSaid } from './standInMachine'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './storedSessionsUnwired'
+import { THE_OWNER_AGREED_TO_EVERY_PROJECT } from './projectSettingsAnswers'
+import { NO_VERSION_LIST } from './noVersionList'
 
 export const MACHINE = 'devbox'
 export const MACHINE_PACKAGE = 'm-0000000000000000'
@@ -39,6 +49,7 @@ export interface World {
   regDir: string
   userData: string
   controlDir: string
+  instructionsOf?: (workspace: string) => string[]
   gone(): Promise<void>
 }
 
@@ -71,36 +82,28 @@ const SESSION_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 const ONE_TIME_TOKEN = /(--csrf_token=|ANTIGRAVITY_SERVER_CSRF_TOKEN=')[0-9a-f]{48}/g
 const TAB_PASS = /KOLOFT_TAB_PASS=[A-Za-z0-9_-]+/g
 const TOOL_FOLDER_OF_ONE_TAB = /\d+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
-const PROMPT_FILE_NAMED_BY_ITS_TEXT = /agent-prompts\/[0-9a-f]{16}\.md/g
 
 export const sameOnEveryRun = (text: string, world: World): string =>
   text
     .replaceAll(world.home, '<home>')
     .replace(TOOL_FOLDER_OF_ONE_TAB, '<tool folder of this tab>')
-    .replace(PROMPT_FILE_NAMED_BY_ITS_TEXT, 'agent-prompts/<hash of the prompt text>.md')
     .replace(SESSION_ID, '<session id>')
     .replace(ONE_TIME_TOKEN, '$1<token>')
     .replace(TAB_PASS, 'KOLOFT_TAB_PASS=<pass>')
 
-export function filesUnder(dir: string, pinnedElsewhere?: { name: RegExp; where: string }): string {
+export function filesUnder(dir: string): string {
   if (!fs.existsSync(dir)) return ''
   return fs
     .readdirSync(dir, { recursive: true, encoding: 'utf8' })
     .sort()
     .map((rel) => path.join(dir, rel))
     .filter((p) => fs.statSync(p).isFile())
-    .map((p) => {
-      const name = path.basename(p)
-      const text = pinnedElsewhere?.name.test(name)
-        ? `(its text is pinned in ${pinnedElsewhere.where})`
-        : fs.readFileSync(p, 'utf8')
-      return `=== file ${name} ===\n${text}`
-    })
+    .map((p) => `=== file ${path.basename(p)} ===\n${fs.readFileSync(p, 'utf8')}`)
     .join('\n')
 }
 
-export const standInForKoloftsPrompt = (backend: string, rules?: string): string =>
-  `<Koloft's "prompt" for ${backend}${rules ? ', with the project rules' : ''}>`
+export const standInForKoloftsPrompt = (backend: string): string =>
+  `<Koloft's "prompt" for ${backend}>`
 
 type SshRun = (cmd: string, opts?: { timeoutMs?: number; input?: Buffer }) => Promise<BytesResult>
 
@@ -202,7 +205,7 @@ export function recordingPty(tabId: string): { started: TabStarted[]; pty: unkno
           extraEnv: args.extraEnv,
           envSetForThisTab: args.envSetForThisTab
         })
-        return { id, startedAt: 0 }
+        return { id, startedAt: 0, proc: { pid: undefined } }
       },
       get: () => undefined,
       pidOf: () => undefined,
@@ -225,16 +228,19 @@ export interface MachineSetup {
   loginPath?: () => Promise<string>
   agentTools?: boolean
   skipPermissions?: boolean
+  browserControl?: boolean
   machinePackageName?: () => string
   hookSettings?: (
     tabId: string,
     machineDir: string,
-    allowKoloft: boolean
+    allowKoloft: boolean,
+    playwrightServers: string[]
   ) => Record<string, unknown>
 }
 
 export function machineIn(world: World, name: string, m: MachineSetup): SshHost {
   return new SshHost(name, {
+    moreSkillFoldersInTheHome: () => [],
     run: m.run,
     shell: () => ({ spawnCwd: '/' }),
     watch: () => {},
@@ -257,27 +263,37 @@ export function machineIn(world: World, name: string, m: MachineSetup): SshHost 
 export interface ClaudeSetup {
   machine: MachineSetup
   withPlugin?: boolean
-  projectRules?: string
   remoteTab?: RemoteTab
   workspaceOfEverySession?: string
+  store?: ReturnType<ClaudeBackendDeps['store']>
   tracker?: Partial<ClaudeBackendDeps['tracker']>
+  realTracker?: ClaudeBackendDeps['tracker']
+  keptPickOf?: ClaudeBackendDeps['keptPickOf']
   events?: ClaudeBackendDeps['events']
+  error?: ClaudeBackendDeps['error']
+  tellFromKoloft?: ClaudeBackendDeps['tellFromKoloft']
+  isKoloftsOwnSession?: ClaudeBackendDeps['isKoloftsOwnSession']
   hookSettings?: ClaudeBackendDeps['hookSettings']
   liveRegistryOn?: ClaudeBackendDeps['liveRegistryOn']
   messages?: ClaudeBackendDeps['messages']
+  remoteTargets?: ClaudeBackendDeps['remoteTargets']
+  machines?: Partial<ClaudeBackendDeps['machines']>
 }
 
 export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): ClaudeBackend {
   return new ClaudeBackend({
     pty,
-    tracker: {
+    tracker: c.realTracker ?? {
       track: () => {},
       movePick: () => {},
+      setOwnPick: () => {},
+      ranOnOf: () => undefined,
       bindSession: () => {},
       untrack: () => {},
       list: () => [],
       infoOf: () => undefined,
       remoteOf: () => c.remoteTab,
+      theNextStopEndsATurnReadAsHistory: () => {},
       ...c.tracker
     },
     hosts: new Hosts(
@@ -289,40 +305,63 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
         writeConductorMarker(world.regDir, tabId, role),
       handOverOwnerWords: (tabId: string, words: string) =>
         seedHandedOverOwnerWords(saidFile(world.regDir, tabId), words),
+      leaveBesideFirstPrompt: (tabId: string, text: string) =>
+        leaveBesideFirstPrompt(world.regDir, tabId, text),
+      writeStandingFiles: (tabId: string, standing: StandingInstructions) =>
+        writeStandingFiles(world.regDir, tabId, standing),
+      koloftPrompt: () => standInForKoloftsPrompt('claude'),
       agentPlugin: () =>
         c.withPlugin === false ? undefined : path.join(world.home, 'koloft', 'agent-plugin'),
-      projectPromptFile: (folder: string, rules: string) =>
-        projectPromptFile('claude', folder, rules),
       docsPlugin: () => path.join(world.home, 'koloft', 'docs-plugin'),
       assistOf: () => undefined,
       pastedPicturesDir: () => path.join(world.userData, 'palette-pictures')
     },
     launchOnMachine: {
       realPath: (_machine: string, p: string) => p,
-      settings: () => ({ skipPermissions: c.machine.skipPermissions ?? false }),
+      settings: () => ({
+        skipPermissions: c.machine.skipPermissions ?? false,
+        browserControl: c.machine.browserControl ?? false
+      }),
       agentTools: () => c.machine.agentTools ?? true,
-      projectPrompt: (rules: string) => projectPrompt('claude', rules),
+      koloftPrompt: () => standInForKoloftsPrompt('claude'),
       docsWritingOn,
       pickAccount: c.machine.pickAccount ?? (async () => ({ env: {}, banner: '' })),
       noAccountMessage: c.machine.noAccountMessage ?? (() => NO_USABLE_ACCOUNT.claude),
       hookSettings: c.machine.hookSettings ?? (() => ({}))
     },
     store: () =>
-      c.workspaceOfEverySession ? { workspaceOf: () => c.workspaceOfEverySession } : null,
-    machines: { connected: () => false, alive: () => new Set(), pokeNow: () => {} },
+      c.store ??
+      (c.workspaceOfEverySession
+        ? { workspaceOf: () => c.workspaceOfEverySession, isMember: () => true }
+        : null),
+    machines: {
+      connected: () => false,
+      alive: () => new Set(),
+      pokeNow: () => {},
+      newInTheMirrorSince: () => 0,
+      sizeInTheMirrorBeforeThisRun: () => 0,
+      mirrorPulledThisRun: () => true,
+      ...c.machines
+    },
     resumeProbes: { recorded: () => false },
     worktreesBeingPrepared: new Map(),
     userData: () => world.userData,
+    remoteTargets: c.remoteTargets ?? (() => []),
+    workspaceInstructions: async (workspace: string) => world.instructionsOf?.(workspace),
     setupLine: () => undefined,
     hookSettings: c.hookSettings ?? (() => undefined),
     playwrightMcp: async () => [],
     ptysChanged: () => {},
     events: c.events ?? (() => {}),
-    error: () => {},
-    projectRules: async () => c.projectRules,
+    sessionRebound: () => {},
+    error: c.error ?? (() => {}),
+    tellFromKoloft: c.tellFromKoloft ?? (async () => false),
+    isKoloftsOwnSession: c.isKoloftsOwnSession ?? (() => false),
     liveRegistryOn: c.liveRegistryOn,
     showsDialogsClosing: () => false,
-    messages: c.messages
+    screenLines: async () => [],
+    messages: c.messages,
+    keptPickOf: c.keptPickOf ?? (() => undefined)
   } as unknown as ClaudeBackendDeps)
 }
 
@@ -343,6 +382,7 @@ export interface AgySetup extends WiredIntoTheApp {
   builtInStatusLine?: StatuslinePaths
   events?: (tabId: string, event: SessionEvent) => void
   runtime?: SessionRuntime
+  error?: (message: string) => void
 }
 
 export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessions {
@@ -367,6 +407,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
   let sessions: AgySessions | undefined
   const deps: AgySessionDeps = {
     ...STORED_SESSIONS_UNWIRED,
+    workspaceInstructions: async (workspace) => world.instructionsOf?.(workspace) ?? [],
     pty: pty as AgySessionDeps['pty'],
     runtime: a.runtime ?? new SessionRuntime(),
     projectInfo: (p) => ({
@@ -393,6 +434,8 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
     docsWritingOn,
     pickHome: () => ({ account: 'work', home: accountHome }),
     apiKeyOf: async () => a.apiKey,
+    keptPickOf: () => undefined,
+    listedModels: async () => undefined,
     playwrightBin: tools,
     startToolShim,
     browserEndpoint: () => '',
@@ -412,6 +455,8 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
       connected: () => true,
       nextPull: async () => undefined,
       newInTheMirrorSince: () => 0,
+      sizeInTheMirrorBeforeThisRun: () => 0,
+      mirrorPulledThisRun: () => true,
       setupLine: () => undefined,
       hookSettings: () => undefined
     }
@@ -423,11 +468,14 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
 export interface CodexSetup extends WiredIntoTheApp {
   run(machine: string, readable: string): MachineSaid
   ranOnTheMachine: string[]
+  realMachine?: (name: string) => Machine
+  testedVersions?: CodexSessionDeps['testedVersions']
   agentTools?: boolean
   builtInStatusLine?: boolean
   browserEndpoint?: string
   events?: (tabId: string, event: SessionEvent) => void
   runtime?: SessionRuntime
+  error?: (message: string) => void
 }
 
 export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): CodexSessions {
@@ -441,6 +489,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     ].filter(Boolean)
   const sessions: CodexSessions = new CodexSessions(path.join(world.home, 'sessions.json'), {
     ...STORED_SESSIONS_UNWIRED,
+    workspaceInstructions: async (workspace) => world.instructionsOf?.(workspace) ?? [],
     pty: pty as CodexSessionDeps['pty'],
     runtime: c.runtime ?? new SessionRuntime(),
     projectInfo: (p) => ({
@@ -453,6 +502,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
       instance: 'table-instance',
       connected: () => true,
       machine: (name) =>
+        c.realMachine?.(name) ??
         standInMachine(name, {
           run: (cmd) => {
             const readable = readableCommand(cmd)
@@ -485,7 +535,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     pinnedWorkspaces: () => c.pinnedWorkspaces?.() ?? [],
     rereadRows: () => c.rereadRows?.(),
     events: (tabId, event) => c.events?.(tabId, event),
-    error: () => {},
+    error: (message) => c.error?.(message),
     noAccountMessage: (backend) => NO_USABLE_ACCOUNT[backend],
     koloftPrompt: standInForKoloftsPrompt,
     hookRegDir: world.regDir,
@@ -493,9 +543,13 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     homeOf: () => undefined,
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
+    screenLines: async () => undefined,
+    ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
     builtInStatusLine: () => c.builtInStatusLine ?? true,
     browserEndpoint: () => c.browserEndpoint ?? '',
     openShimRoot: path.join(world.home, 'codex-open'),
+    userData: world.userData,
+    testedVersions: c.testedVersions ?? NO_VERSION_LIST,
     playwrightBin: path.join(world.home, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',

@@ -1,8 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { execFile, execFileSync } from 'child_process'
-import { promisify } from 'util'
+import { execFileSync } from 'child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BackgroundFile } from '../../src/main/backgroundFile'
 import { SessionStore, sessionKeyOn } from '../../src/agents/kit/main/sessionStore'
@@ -12,27 +11,18 @@ import {
   type WorktreesOfEveryAgent
 } from '../../src/agents/kit/main/sessionWorktrees'
 import { worktreesOfOneAgent } from './helpers/worktreesOfOneAgent'
-import type { TreeIo } from '../../src/main/sessionWorktrees'
+import {
+  gitThatWaitsAfterItsNextWorktreeAdd,
+  gitWhoseNextWorktreeAddIsStoppedMidCheckout,
+  restorePath,
+  someoneElseMakesTheFolderJustBeforeGitCall
+} from './helpers/gitShim'
+import { MACHINE, machineHost, machineIo, machineThatAnswers } from './helpers/anotherMachine'
+import { filesIn, leaveHalfMade, NO_GIT_FILE_BUT_STILL_LISTED } from './helpers/halfMadeWorktree'
+import { reopenLeftWorktree, type TreeIo } from '../../src/main/sessionWorktrees'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
 
 const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
-
-const MACHINE = 'lab'
-
-function shOnMachine(script: string, args: string[]): Promise<string | null> {
-  return new Promise((resolve) =>
-    execFile('sh', ['-c', script, 'sh', ...args], (error, stdout) => resolve(error ? null : stdout))
-  )
-}
-
-const machineIo: TreeIo = {
-  git: async (dir, args) =>
-    (await promisify(execFile)('git', ['-C', barePath(dir), ...args])).stdout.trimEnd(),
-  exists: async (p) => fs.existsSync(barePath(p)),
-  real: (p) => p,
-  keyed: (listed) => formatRemoteKey(MACHINE, listed),
-  machine: { runScript: shOnMachine }
-}
 
 const alone = (): WorktreesOfEveryAgent => worktreesOfOneAgent(() => store)
 
@@ -40,12 +30,14 @@ const SIDES = [
   {
     where: 'on this Mac',
     make: (s = store, every = alone()) => new SessionWorktrees(s, every),
-    at: (p: string) => p
+    at: (p: string) => p,
+    machine: undefined
   },
   {
     where: 'on another machine over ssh',
     make: (s = store, every = alone()) => new SessionWorktrees(s, every, () => machineIo),
-    at: (p: string) => formatRemoteKey(MACHINE, p)
+    at: (p: string) => formatRemoteKey(MACHINE, p),
+    machine: machineThatAnswers
   }
 ]
 
@@ -241,10 +233,143 @@ describe.each(SIDES)(
   }
 )
 
+describe.each(SIDES)(
+  'a git worktree add stopped before its checkout ended, in a workspace $where',
+  (side) => {
+    const treeOf = (name: string): string => path.join(repo, '.claude', 'worktrees', name)
+
+    beforeEach(() => {
+      worktrees = side.make()
+    })
+
+    afterEach(() => {
+      restorePath()
+    })
+
+    it('a rebuild leaves no folder behind and keeps the branch with its commits, so the next rebuild makes the worktree', async () => {
+      const resource = await worktrees.create(side.at(repo), 'one')
+      const tree = barePath(resource.worktreePath)
+      fs.writeFileSync(path.join(tree, 'new.txt'), 'committed')
+      git('-C', tree, 'add', 'new.txt')
+      git('-C', tree, 'commit', '-m', 'Worktree change')
+      const latest = git('-C', tree, 'rev-parse', 'HEAD')
+      fs.rmSync(tree, { recursive: true })
+      const stopped = gitWhoseNextWorktreeAddIsStoppedMidCheckout(directory, tree)
+
+      await expect(worktrees.rebuild(resource.id)).rejects.toThrow()
+      expect(fs.existsSync(stopped)).toBe(true)
+      expect(fs.existsSync(tree)).toBe(false)
+      expect(git('rev-parse', 'refs/heads/worktree-one')).toBe(latest)
+
+      const rebuilt = await worktrees.rebuild(resource.id)
+      expect(rebuilt.state).toBe('ready')
+      expect(git('-C', tree, 'rev-parse', 'HEAD')).toBe(latest)
+      expect(fs.readFileSync(path.join(tree, 'new.txt'), 'utf8')).toBe('committed')
+    })
+
+    it('a new worktree leaves no folder behind and keeps its branch and its recovery record, and recovering that record makes the worktree on that branch', async () => {
+      const stopped = gitWhoseNextWorktreeAddIsStoppedMidCheckout(directory, treeOf('one'))
+
+      await expect(worktrees.create(side.at(repo), 'one')).rejects.toThrow()
+      expect(fs.existsSync(stopped)).toBe(true)
+      expect(fs.existsSync(treeOf('one'))).toBe(false)
+      expect(git('branch', '--list', '--format=%(refname:short)', 'worktree-one')).toBe(
+        'worktree-one'
+      )
+      const [record] = store.listResources()
+      expect(record.state).toBe('failed')
+
+      const recovered = await worktrees.rebuild(record.id)
+      expect(recovered.state).toBe('ready')
+      expect(git('-C', treeOf('one'), 'branch', '--show-current')).toBe('worktree-one')
+      expect(fs.readFileSync(path.join(treeOf('one'), 'file.txt'), 'utf8')).toBe('initial\n')
+    })
+
+    it('a new worktree started from another worktree that has commits of its own leaves no folder behind and that other worktree, its branch and its commits untouched, and recovering the new one makes it at those commits', async () => {
+      const first = await worktrees.create(side.at(repo), 'one')
+      const firstTree = barePath(first.worktreePath)
+      fs.writeFileSync(path.join(firstTree, 'new.txt'), 'committed')
+      git('-C', firstTree, 'add', 'new.txt')
+      git('-C', firstTree, 'commit', '-m', 'Worktree change')
+      const latest = git('-C', firstTree, 'rev-parse', 'HEAD')
+      const stopped = gitWhoseNextWorktreeAddIsStoppedMidCheckout(directory, treeOf('two'))
+
+      await expect(worktrees.prepareRenamed(first.id, 'two')).rejects.toThrow()
+      expect(fs.existsSync(stopped)).toBe(true)
+      expect(fs.existsSync(treeOf('two'))).toBe(false)
+      expect(git('rev-parse', 'refs/heads/worktree-one')).toBe(latest)
+      expect(git('-C', firstTree, 'rev-parse', 'HEAD')).toBe(latest)
+      expect(fs.readFileSync(path.join(firstTree, 'new.txt'), 'utf8')).toBe('committed')
+
+      const record = store.listResources().find((r) => r.worktreeName === 'two')!
+      await worktrees.rebuild(record.id)
+      expect(git('-C', treeOf('two'), 'branch', '--show-current')).toBe('worktree-two')
+      expect(git('-C', treeOf('two'), 'rev-parse', 'HEAD')).toBe(latest)
+    })
+  }
+)
+
+describe.each(SIDES)(
+  'a folder someone else makes, with a file in it, where a worktree is being made, $where',
+  (side) => {
+    afterEach(restorePath)
+
+    const treeOf = (name: string): string => path.join(repo, '.claude', 'worktrees', name)
+
+    it.each([
+      {
+        making: 'a new worktree',
+        begin: async (name: string) => () => worktrees.create(side.at(repo), name)
+      },
+      {
+        making: 'a missing worktree again',
+        begin: async (name: string) => {
+          const { id } = await worktrees.create(side.at(repo), name)
+          fs.rmSync(treeOf(name), { recursive: true })
+          return () => worktrees.rebuild(id)
+        }
+      }
+    ])(
+      'is never deleted and its file stays as it is at whichever moment of making $making it appears, and the making is refused unless it made that very folder a worktree',
+      async ({ begin }) => {
+        worktrees = side.make()
+        const theirFile = { name: 'theirs.txt', text: 'only copy' }
+        let refused = 0
+        for (let nth = 1, appeared = true; appeared; nth++) {
+          const tree = treeOf(`round-${nth}`)
+          const make = await begin(`round-${nth}`)
+          const itAppeared = someoneElseMakesTheFolderJustBeforeGitCall(
+            directory,
+            tree,
+            nth,
+            theirFile
+          )
+          const [ended] = await Promise.allSettled([make()])
+          restorePath()
+          appeared = itAppeared()
+          if (!appeared) {
+            expect(ended.status).toBe('fulfilled')
+          } else if (ended.status === 'fulfilled') {
+            expect(filesIn(tree)).toMatchObject({ [theirFile.name]: theirFile.text })
+            expect(git('-C', tree, 'rev-parse', '--show-toplevel')).toBe(tree)
+          } else {
+            expect(filesIn(tree)).toEqual({ [theirFile.name]: theirFile.text })
+            refused++
+          }
+        }
+        expect(refused).toBeGreaterThan(0)
+      }
+    )
+  }
+)
+
 const LONG_ENOUGH_TO_ADOPT_A_FOLDER_MS = 1000
+const GIT_ADDS_A_WORKTREE_WITHIN_MS = 15_000
 
 describe('while one agent is still making a worktree folder over ssh, after its git worktree add', () => {
-  async function caughtAfterAdd(addThenFails = false) {
+  afterEach(restorePath)
+
+  async function caughtAfterAdd(thenEndsWith?: { code: number; saying: string }) {
     const otherStore = new SessionStore(path.join(directory, 'other-sessions.json'), storeKey)
     const everyAgent: WorktreesOfEveryAgent = { recorded: () => true, preparing: new Map() }
     const at = formatRemoteKey(MACHINE, repo)
@@ -258,27 +383,12 @@ describe('while one agent is still making a worktree folder over ssh, after its 
       theirs.worktreePath
     )
     fs.rmSync(barePath(theirs.worktreePath), { recursive: true })
-    let added!: () => void
-    const addedNow = new Promise<void>((resolve) => (added = resolve))
-    let finish!: () => void
-    const finished = new Promise<void>((resolve) => (finish = resolve))
-    const slowIo: TreeIo = {
-      ...machineIo,
-      git: async (dir, args) => {
-        const out = await machineIo.git(dir, args)
-        if (args[0] === 'worktree' && args[1] === 'add') {
-          added()
-          await finished
-          if (addThenFails) throw new Error('Copying the included files failed')
-        }
-        return out
-      }
-    }
+    const { added, finish } = gitThatWaitsAfterItsNextWorktreeAdd(directory, thenEndsWith)
     const order: string[] = []
-    const building = new SessionWorktrees(otherStore, everyAgent, () => slowIo)
+    const building = new SessionWorktrees(otherStore, everyAgent, () => machineIo)
       .rebuild(theirs.id)
       .finally(() => order.push('built'))
-    await addedNow
+    await vi.waitFor(() => expect(fs.existsSync(added)).toBe(true), GIT_ADDS_A_WORKTREE_WITHIN_MS)
     const mine = new SessionWorktrees(store, everyAgent, () => machineIo)
     return { at, ours, mine, building, order, finish }
   }
@@ -294,11 +404,14 @@ describe('while one agent is still making a worktree folder over ssh, after its 
   })
 
   it('when that making fails, the agent waiting on it fails too and does not take the half-made folder', async () => {
-    const { ours, mine, building, finish } = await caughtAfterAdd(true)
+    const { ours, mine, building, finish } = await caughtAfterAdd({
+      code: 1,
+      saying: 'The post-checkout hook failed'
+    })
     const waiting = mine.rebuild(ours.id)
     finish()
-    await expect(building).rejects.toThrow('Copying the included files failed')
-    await expect(waiting).rejects.toThrow('Copying the included files failed')
+    await expect(building).rejects.toThrow('The post-checkout hook failed')
+    await expect(waiting).rejects.toThrow('The post-checkout hook failed')
   })
 
   it('another agent making a new worktree of that name is told the making is in progress', async () => {
@@ -368,6 +481,204 @@ it('an agent that found the folder missing just before another agent finished re
     'ready'
   ])
 })
+
+// CC§3 PLATFORM§30
+describe.each(SIDES)(
+  'reopening the worktree left whose folder is gone, in a workspace $where',
+  (side) => {
+    let tree: string
+    const inTree = (...args: string[]): string => git('-C', tree, ...args)
+    const commit = (dir: string, file: string): string => {
+      fs.writeFileSync(path.join(dir, file), 'committed')
+      git('-C', dir, 'add', file)
+      git('-C', dir, 'commit', '-m', `Add ${file}`)
+      return git('-C', dir, 'rev-parse', 'HEAD')
+    }
+    const deletedWhileLocked = (): void => {
+      git('worktree', 'lock', tree)
+      fs.rmSync(tree, { recursive: true })
+    }
+    const allOnOriginsDefaultBranch = (): void => {
+      git('update-ref', 'refs/remotes/origin/main', 'worktree-left')
+      git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    }
+    const branches = (): string[] => git('branch', '--format=%(refname:short)').split('\n').sort()
+    const reopen = (
+      name = 'left',
+      machine: Parameters<typeof reopenLeftWorktree>[3] = side.machine
+    ) =>
+      reopenLeftWorktree(
+        { git: machineHost.gitOut, dirExists: machineHost.dirExistsOrThrow, held: () => false },
+        side.at(repo),
+        name,
+        machine
+      )
+
+    beforeEach(() => {
+      tree = path.join(repo, '.claude', 'worktrees', 'left')
+      git('worktree', 'add', '-b', 'worktree-left', tree)
+    })
+
+    it.each([
+      { was: 'on its own branch worktree-left', then: () => {} },
+      {
+        was: 'on fix/abc, both with commits',
+        then: () => inTree('switch', '-c', 'fix/abc'),
+        branch: 'fix/abc'
+      },
+      {
+        was: 'on fix/abc with no commit of its own',
+        then: () => inTree('switch', '-c', 'fix/abc', 'main')
+      },
+      {
+        was: 'stopped in the middle of a rebase',
+        then: () => {
+          fs.writeFileSync(path.join(repo, 'left-work.txt'), 'a conflict')
+          git('add', 'left-work.txt')
+          git('commit', '-m', 'The same file on main')
+          expect(() => inTree('rebase', 'main')).toThrow()
+        }
+      },
+      {
+        was: 'at the commit a detached main is at',
+        then: (work: string) => git('checkout', '--detach', work)
+      },
+      { was: 'and now typed as Left', then: () => {}, name: 'Left' }
+    ])(
+      'a folder deleted while git held it locked, $was, is there again under its own name, on the branch that holds its work',
+      async ({ then, name, branch = 'worktree-left' }) => {
+        const work = commit(tree, 'left-work.txt')
+        then(work)
+        deletedWhileLocked()
+        commit(repo, 'later.txt')
+        expect(await reopen(name)).toEqual({ tree: side.at(tree), branch })
+        expect(inTree('branch', '--show-current')).toBe(branch)
+        expect(inTree('rev-parse', 'HEAD')).toBe(work)
+        expect(inTree('status', '--porcelain')).toBe('')
+      }
+    )
+
+    it.each([
+      { left: 'all on the main checkout’s branch too' },
+      {
+        left: 'all on origin’s default branch too',
+        leave: () => {
+          commit(tree, 'merged.txt')
+          allOnOriginsDefaultBranch()
+        }
+      },
+      {
+        left: 'all on main too, as are fix/abc’s',
+        leave: () => inTree('switch', '-c', 'fix/abc'),
+        kept: ['fix/abc']
+      }
+    ])(
+      'worktree-left whose commits are $left is not reopened: it alone is deleted, and the name makes a new worktree at the current commit',
+      async ({ leave, kept = [] }) => {
+        leave?.()
+        deletedWhileLocked()
+        const now = commit(repo, 'later.txt')
+        expect(await reopen()).toBeUndefined()
+        expect(branches()).toEqual([...kept, 'main'])
+        await side.make().create(side.at(repo), 'left')
+        expect(inTree('rev-parse', 'HEAD')).toBe(now)
+      }
+    )
+
+    it('a commit no branch holds is refused each time, with how to keep it, and git’s record of it stays', async () => {
+      inTree('switch', '--detach')
+      const work = commit(tree, 'left-work.txt').slice(0, 7)
+      deletedWhileLocked()
+      const before = [git('worktree', 'list', '--porcelain'), branches()]
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await expect(reopen()).rejects.toThrow(
+          new RegExp(`on commit ${work}, .*"git branch <new name> ${work}"`)
+        )
+        expect([git('worktree', 'list', '--porcelain'), branches()]).toEqual(before)
+      }
+      expect(fs.existsSync(tree)).toBe(false)
+    })
+
+    it('when making the folder got no answer, the next try still finds the renamed branch it was on', async () => {
+      git('branch', '-m', 'worktree-left', 'fix/abc')
+      commit(tree, 'left-work.txt')
+      deletedWhileLocked()
+      const noAnswer = { ...machineThatAnswers, runScript: async () => null }
+      await expect(reopen('left', noAnswer)).rejects.toThrow('No answer')
+      expect(await reopen()).toEqual({ tree: side.at(tree), branch: 'fix/abc' })
+    })
+
+    it.each([
+      { its: 'with commits of its own', arrange: () => {} },
+      { its: 'with no commit of its own', arrange: allOnOriginsDefaultBranch }
+    ])(
+      'a folder whose making was interrupted is finished in place on its branch, $its, and nothing in it is lost',
+      async ({ arrange }) => {
+        const halfMade = leaveHalfMade(repo, tree, NO_GIT_FILE_BUT_STILL_LISTED)
+        arrange()
+        expect(await reopen()).toEqual({ tree: side.at(tree), branch: 'worktree-left' })
+        halfMade.expectItsCommittedFilesBackInPlace({ branch: 'worktree-left' })
+      }
+    )
+
+    it('a branch another worktree has checked out is refused with git’s reason; it stays at its commit though it has none of its own, and no folder is made', async () => {
+      const elsewhere = path.join(directory, 'elsewhere')
+      git('worktree', 'remove', tree)
+      git('worktree', 'add', elsewhere, 'worktree-left')
+      const before = git('rev-parse', 'worktree-left')
+      commit(repo, 'later.txt')
+      await expect(reopen()).rejects.toThrow(
+        /'worktree-left' is already (used by worktree|checked out) at/
+      )
+      expect(git('rev-parse', 'worktree-left')).toBe(before)
+      expect(git('-C', elsewhere, 'status', '--porcelain', '--branch')).toBe('## worktree-left')
+      expect(fs.existsSync(tree)).toBe(false)
+    })
+
+    it('does nothing while the folder is there, and nothing when no such branch is left', async () => {
+      const before = git('rev-parse', 'worktree-left')
+      commit(repo, 'later.txt')
+      fs.writeFileSync(path.join(tree, 'file.txt'), 'unfinished edit')
+      expect(await reopen()).toBeUndefined()
+      expect(git('rev-parse', 'worktree-left')).toBe(before)
+      expect(fs.readFileSync(path.join(tree, 'file.txt'), 'utf8')).toBe('unfinished edit')
+
+      git('worktree', 'remove', '--force', tree)
+      git('branch', '-D', 'worktree-left')
+      expect(await reopen()).toBeUndefined()
+      expect(fs.existsSync(tree)).toBe(false)
+      expect(git('branch', '--list', 'worktree-left')).toBe('')
+    })
+
+    it.each([
+      { left: 'that is there', arrange: () => git('worktree', 'lock', tree), held: false },
+      { left: 'gone but held by another agent', arrange: () => deletedWhileLocked(), held: true }
+    ])(
+      'typing Left where names keep their case never touches the worktree left $left',
+      async ({ arrange, held }) => {
+        arrange()
+        const state = () => [
+          git('worktree', 'list', '--porcelain'),
+          branches(),
+          fs.existsSync(path.join(tree, 'file.txt'))
+        ]
+        const before = state()
+        const dirExists = async (dir: string): Promise<boolean> => {
+          const { dir: parent, base } = path.parse(barePath(dir))
+          return fs.existsSync(parent) && fs.readdirSync(parent).includes(base)
+        }
+        const reopened = reopenLeftWorktree(
+          { git: machineHost.gitOut, dirExists, held: (at) => held && at === side.at(tree) },
+          side.at(repo),
+          'Left',
+          side.machine
+        )
+        expect(await reopened).toBeUndefined()
+        expect(state()).toEqual(before)
+      }
+    )
+  }
+)
 
 describe.each(SIDES)('the files .worktreeinclude lists, in a workspace $where', (side) => {
   beforeEach(() => {

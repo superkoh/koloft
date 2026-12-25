@@ -1,4 +1,5 @@
 import { mapAtMost } from '@core/mapAtMost'
+import { sizesOfTheFilesIn } from './mirrorSizes'
 import { within } from '@core/within'
 import type { FolderSplitByWorkspace } from '@core/agent/mirrorFolders'
 import { problemOf, refusedByAFullMaster, type RunResult } from './ssh'
@@ -29,6 +30,8 @@ const A_WORKING_BELL_LIVES_AT_LEAST_MS = 10_000
 const BELL_TRIED_AGAIN_AFTER_A_QUICK_END_MS = 60_000
 const LONGEST_WAIT_FOR_A_FRESH_GIT_ANSWER_MS = 3000
 const EXTRA_PULLS_BESIDE_THE_TRANSCRIPTS_AND_HOOKS = 2
+// PLATFORM§34
+const RSYNC_CODES_THAT_STILL_COPIED_THE_OTHER_FILES = new Set([0, 23, 24])
 
 const failedRun = (e: unknown): RunResult => ({ code: null, stdout: '', stderr: String(e) })
 
@@ -60,6 +63,8 @@ export interface RemoteSyncDeps {
   onChange(host: string): void
   onLeft?(host: string, sessionIds: string[]): void
   onHooksPulled?(host: string): void
+  onBellSaid?(host: string, line: string): void
+  onBellSilent?(host: string): void
   onConnected?(host: string): void
   onConnectedRound?(host: string): void
   onShells?(host: string, shells: ShellReport[]): void
@@ -119,6 +124,9 @@ export class RemoteSync {
   private hosts = new Map<string, HostState>()
   private watches = new Map<string, Map<string, Watch>>()
   private stampsOfUnwatched = new Map<string, Map<string, string>>()
+  private mirroredSizesBeforeThisRun = new Map<string, number>()
+  private mirrorsSizedBeforeThisRun = new Set<string>()
+  private mirrorsPulledThisRun = new Set<string>()
   private stopped = true
 
   constructor(private deps: RemoteSyncDeps) {}
@@ -131,9 +139,9 @@ export class RemoteSync {
 
   stop(): void {
     this.stopped = true
-    for (const st of this.hosts.values()) {
+    for (const [host, st] of this.hosts) {
       if (st.timer) clearTimeout(st.timer)
-      this.silenceBell(st)
+      this.silenceBell(host, st)
       this.roundOver(st)
       letGo(st.waitingForGit.splice(0))
     }
@@ -224,6 +232,21 @@ export class RemoteSync {
     return this.hosts.get(host)?.hookLinesPulledNowAreNewSince ?? 0
   }
 
+  sizeInTheMirrorBeforeThisRun(file: string): number {
+    return this.mirroredSizesBeforeThisRun.get(file) ?? 0
+  }
+
+  mirrorPulledThisRun(host: string): boolean {
+    return this.mirrorsPulledThisRun.has(host)
+  }
+
+  private noteTheMirrorAsThisRunFoundIt(host: string, mirror: string): void {
+    if (this.mirrorsSizedBeforeThisRun.has(host)) return
+    this.mirrorsSizedBeforeThisRun.add(host)
+    for (const [file, size] of sizesOfTheFilesIn(mirror))
+      this.mirroredSizesBeforeThisRun.set(file, size)
+  }
+
   nextPullDone(host: string): Promise<void> {
     return new Promise((done) => this.state(host).waitingForNextPull.push(done))
   }
@@ -292,10 +315,15 @@ export class RemoteSync {
     const stop = this.deps.listen(
       host,
       hookBellCmd(),
-      (line) => line === HOOKS_CHANGED && st.stopBell === stop && this.rung(host, st),
+      (line) => {
+        if (st.stopBell !== stop) return
+        if (line === HOOKS_CHANGED) this.rung(host, st)
+        else this.deps.onBellSaid?.(host, line)
+      },
       () => {
         if (st.stopBell !== stop) return
         st.stopBell = undefined
+        this.deps.onBellSilent?.(host)
         if (Date.now() - startedAt < A_WORKING_BELL_LIVES_AT_LEAST_MS)
           st.bellAfter = Date.now() + BELL_TRIED_AGAIN_AFTER_A_QUICK_END_MS
       }
@@ -303,10 +331,12 @@ export class RemoteSync {
     st.stopBell = stop
   }
 
-  private silenceBell(st: HostState): void {
+  private silenceBell(host: string, st: HostState): void {
     const stop = st.stopBell
+    if (!stop) return
     st.stopBell = undefined
-    stop?.()
+    stop()
+    this.deps.onBellSilent?.(host)
   }
 
   private next(host: string, st: HostState, delay: number): void {
@@ -356,7 +386,7 @@ export class RemoteSync {
       for (const [host, st] of this.hosts) {
         if (hosts.has(host)) continue
         if (st.timer) clearTimeout(st.timer)
-        this.silenceBell(st)
+        this.silenceBell(host, st)
         this.roundOver(st)
         letGo(st.waitingForGit.splice(0))
         this.hosts.delete(host)
@@ -380,7 +410,10 @@ export class RemoteSync {
       letGo(st.waitingForGit.splice(0))
       return this.roundOver(st)
     }
+    this.noteTheMirrorAsThisRunFoundIt(host, target.mirrorHookDir)
     st.running = true
+    let copiesRanOutOfTime = false
+    let heartbeatRanOutOfTime = false
     const waiting = st.waitingForNextPull.splice(0)
     const gitWanted = st.waitingForGit.splice(0)
     try {
@@ -435,6 +468,7 @@ export class RemoteSync {
         st.connected = false
         st.failures++
         st.problem = problemOf(hb)
+        heartbeatRanOutOfTime = hb.code === null
       }
       letGo(gitWanted.splice(0))
       if (st.connected) {
@@ -496,8 +530,13 @@ export class RemoteSync {
         ]
         const failed = pulls.find((r) => r && r.code !== 0)
         st.problem = failed && problemOf(failed)
-        if (!hooks || hooks.code === 0) {
-          st.lookedAt = askedAt
+        copiesRanOutOfTime = pulls.some((r) => r?.code === null)
+        if (
+          !hooks ||
+          (hooks.code !== null && RSYNC_CODES_THAT_STILL_COPIED_THE_OTHER_FILES.has(hooks.code))
+        ) {
+          if (!hooks || hooks.code === 0) st.lookedAt = askedAt
+          this.mirrorsPulledThisRun.add(host)
           this.deps.onHooksPulled?.(host)
         }
       }
@@ -524,8 +563,8 @@ export class RemoteSync {
       st.rang = false
       if (target.busy) st.fastUntil = Date.now() + STAY_FAST_AFTER_WORK_OR_INPUT_MS
       const fast = Date.now() < st.fastUntil
-      if (st.connected && target.agentTabs && fast) this.startBell(host, st)
-      else this.silenceBell(st)
+      if (st.connected && target.agentTabs && (fast || copiesRanOutOfTime)) this.startBell(host, st)
+      else if (!heartbeatRanOutOfTime || !target.agentTabs) this.silenceBell(host, st)
       const steady = fast
         ? FAST_INTERVAL_MS
         : target.hasTabs

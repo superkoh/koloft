@@ -35,7 +35,14 @@ describe('whether a tab shows a menu or a panel, as each agent answers it', () =
       tracker: { infoOf: () => ({ sessionId: SID }) as ClaudeSessionInfo },
       liveRegistryOn: async (host) => {
         asked.push(host)
-        return JSON.stringify({ sessionId: SID, kind: 'interactive', status: 'waiting' }) + '\0'
+        return (
+          JSON.stringify({
+            sessionId: SID,
+            kind: 'interactive',
+            procStart: '54022809',
+            status: 'waiting'
+          }) + '\x0054022809\0'
+        )
       }
     })
     expect(await claude.showsAPanel(TAB)).toBe(true)

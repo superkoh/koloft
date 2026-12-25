@@ -43,6 +43,8 @@ export interface AgentSide {
   pendingQuestion(tabId: string): CodexQuestion | undefined
   answerInPlace(tabId: string, reply: string): Promise<SentInPlace | false>
   showsDialogsClosing(tabId: string): boolean
+  screen(tabId: string): Promise<string[] | undefined>
+  couldNotBringTheDraftBack(tabId: string): void
 }
 
 const takenInPlace = (sent: SentInPlace): AnsweredInPlace => ({
@@ -63,13 +65,18 @@ export function agentsAsking(
     pendingQuestion: () => undefined,
     answerInPlace: async () => false,
     showsDialogsClosing: () => false,
+    screen: async () => [],
+    couldNotBringTheDraftBack: () => {},
     ...more
   }
   const claude = new ClaudeAsks({
     regDir: () => regDir,
+    permissionClass: () => 'prompting',
     showsDialogsClosing: (t) => side.showsDialogsClosing(t),
     onThisMac: () => true,
-    onScreenNoSoonerThan: () => Date.now()
+    onScreenNoSoonerThan: () => Date.now(),
+    screen: (t) => side.screen(t),
+    couldNotBringTheDraftBack: (t) => side.couldNotBringTheDraftBack(t)
   })
   const watchers = new Set<(tabId: string) => void>()
   const storedAgent = (id: BackendId, keys: AnswerKeys): AgentAsks =>
@@ -92,6 +99,7 @@ export function agentsAsking(
         const sent = await side.answerInPlace(t, reply)
         return sent && takenInPlace(sent)
       },
+      closeQuestionsInPlace: async () => false,
       askWentUnanswered: () => false
     })
   const byAgent: Record<BackendId, AgentWithAsks> = {

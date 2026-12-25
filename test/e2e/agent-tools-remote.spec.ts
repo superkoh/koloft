@@ -2,15 +2,17 @@ import fs from 'fs'
 import path from 'path'
 import type { Page } from '@playwright/test'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
+import { agentManifest } from '../../src/core/agent/registry'
 import type { BackendId, CronJob, SessionInfo } from '../../src/shared/types'
 import { test, expect, quitAndClose } from './helpers/app'
-import { agyTranscriptOf, seedSettings, type E2EEnv } from './helpers/env'
+import { agyTranscriptOf, installFakeGh, seedSettings, type E2EEnv } from './helpers/env'
 import {
   sessionPromptsHandedOut,
   agentPluginSays,
   docsSkillHandedOut,
   filesNamedUnder,
   koloftSkillsUnder,
+  promptsEachLaunchGot,
   PASSWORDS_IN_THE_SKILL
 } from './helpers/koloftSkills'
 import { DISCORD_PREFIX } from '../../src/plugins/discord/api'
@@ -18,32 +20,47 @@ import type { CodexWireLine } from './helpers/codex'
 import { setupChangeFixture } from './helpers/filesFixture'
 import { WORKBENCH } from './helpers/workbench'
 import {
+  closeActiveTab,
   messagingSocketIn,
   notesOnDisk,
   notesPath,
   openMenu,
   processAlive,
   readCalls,
+  resumedId,
   startSessionIn,
   terminalText,
+  turnOffSessionsAskingWhatIsNext,
   wsGroup,
-  picksFor,
+  wsRows,
   type ClaudeCall
 } from './helpers/p1'
-import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/remoteTab'
+import {
+  aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered,
+  installOnTheMachine,
+  koloftInSession,
+  startRemoteTab
+} from './helpers/remoteTab'
 import { switchPlugin } from './helpers/extensions'
+import { itsSkillRunsAndItKnowsWhoStartedIt, TASK_THAT_RUNS_A_SKILL } from './helpers/handOver'
 import {
   REMOTE_WS_NAME,
+  copiesOfTheSessionFilesStarted,
   killFakeRemote,
   launchWithRemote,
+  letCopiesThrough,
   machineAgyCalls,
   machineCodexLog,
   machineClaudeTranscript,
   machineHome,
+  makeCopiesHang,
+  mirrorProjectsRoot,
   promptContextsOnTheMachine,
   remoteDir,
-  remoteKey
+  remoteKey,
+  sshCommands
 } from './helpers/remote'
+import { HOOKS_CHANGED } from '../../src/main/remote/install'
 import { crossSessionLine, writeLine } from '../../src/agents/claude/main/crossSessionMessage'
 import { FROM_KOLOFT } from '../../src/plugins/sessions/shared/messageOpenings'
 import { NOT_FROM_THE_RELAY } from '../../src/plugins/discord/shared/hookRules'
@@ -233,24 +250,29 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
     }
   })
 
-  test('with GitHub on and no GitHub account picked on the machine, koloft gh in a session there says so instead of running gh on this Mac', async ({
+  test('with GitHub on and no GitHub account picked on the machine, koloft gh in a session there is refused, saying where the owner picks one, and gh runs neither there nor on this Mac', async ({
     env
   }) => {
     test.setTimeout(240_000)
     installOnTheMachine(env, 'claude')
+    installFakeGh(env, {})
     const { app, page } = await launchWithRemote(env)
     try {
       const tab = await startRemoteTab(page, env, 'claude')
 
       expect(await koloftInSession(page, tab, 'gh issue list')).not.toBe('0')
-      expect(await terminalText(page, tab)).toContain('Koloft has picked no GitHub account')
+      expect((await terminalText(page, tab)).replace(/\s/g, '')).toContain(
+        'no GitHub account is picked for this workspace. Ask the owner to'.replace(/\s/g, '')
+      )
+      const ghRan = path.join(env.home, 'fake-gh-calls.txt')
+      expect(fs.existsSync(ghRan) ? fs.readFileSync(ghRan, 'utf8') : '').not.toContain('issue list')
     } finally {
       await quitAndClose(app)
     }
   })
 
   for (const backend of SESSION_BACKENDS)
-    test(`with GitHub turned off in Settings ▸ Plugins, a new ${backend} session on the machine gets a koloft help and a koloft skill with no koloft gh, and koloft gh and koloft todo are refused with the reason`, async ({
+    test(`with GitHub turned off in Settings ▸ Connectors, a new ${backend} session on the machine gets a koloft help and a koloft skill with no koloft gh, and koloft gh and koloft todo are refused with the reason`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -263,7 +285,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         expect(await koloftInSession(page, tab, 'gh auth status')).not.toBe('0')
         expect(await koloftInSession(page, tab, 'todo')).not.toBe('0')
         const said = await terminalText(page, tab)
-        expect(said).toContain('koloft: GitHub is turned off in Settings ▸ Plugins.')
+        expect(said).toContain('koloft: GitHub is turned off in Settings ▸ Connectors.')
         expect(said).toContain('koloft: Todo is off because GitHub is turned off')
         expect(await koloftInSession(page, tab, 'help')).toBe('0')
         const help = await terminalText(page, tab)
@@ -272,6 +294,26 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         const skills = koloftSkillsUnder(machineHome(env))
         expect(skills.length).toBeGreaterThan(0)
         for (const skill of skills) expect(skill).not.toContain('koloft gh ')
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`koloft session read of a ${backend} session on the machine, run from a Claude session beside it, prints the question the owner answered in its tab where it was asked: its words, its options, then what the owner picked`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installOnTheMachine(env, backend)
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const tab = await startRemoteTab(page, env, backend)
+        await aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered(
+          page,
+          REMOTE_WS_NAME,
+          tab,
+          backend
+        )
       } finally {
         await quitAndClose(app)
       }
@@ -399,8 +441,80 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
       }
     })
 
+  // CC§37 AGY§36
+  for (const backend of SESSION_BACKENDS.filter(
+    (b) => agentManifest(b).flags.endsEachTurnAskingWhenTold
+  ))
+    test(`a ${backend} session on the machine is told to end every turn asking the owner what comes next, and a child it starts there with koloft session new is not`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installOnTheMachine(env, backend)
+      const prompts = (): string[] => promptsEachLaunchGot(env, backend, machineHome(env))
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const parentTab = await startRemoteTab(page, env, backend)
+        await expect.poll(() => prompts().length, { timeout: 60_000 }).toBe(1)
+        expect(prompts()[0]).toContain('ENDING A TURN')
+        expect(await koloftInSession(page, parentTab, 'session new -- say hi')).toBe('0')
+        await expect.poll(() => prompts().length, { timeout: 90_000 }).toBe(2)
+        expect(prompts()[1]).toContain('HELPERS')
+        expect(prompts()[1]).not.toContain('ENDING A TURN')
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  // CC§37 AGY§36
+  for (const backend of SESSION_BACKENDS.filter(
+    (b) => agentManifest(b).flags.endsEachTurnAskingWhenTold
+  ))
+    test(`a ${backend} session started on the machine after the owner turned off sessions asking what’s next is not told to end its turns asking`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installOnTheMachine(env, backend)
+      const prompts = (): string[] => promptsEachLaunchGot(env, backend, machineHome(env))
+      const { app, page } = await launchWithRemote(env)
+      try {
+        await turnOffSessionsAskingWhatIsNext(page)
+        await startRemoteTab(page, env, backend)
+        await expect.poll(() => prompts().length, { timeout: 60_000 }).toBe(1)
+        expect(prompts()[0]).toContain('HELPERS')
+        expect(prompts()[0]).not.toContain('ENDING A TURN')
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  // CC§37 AGY§17
+  test('a Claude Code session on the machine that started while sessions asked what’s next is not told to end its turns asking once it resumes there after the owner turned that off', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installOnTheMachine(env, 'claude')
+    const prompts = (): string[] => promptsEachLaunchGot(env, 'claude', machineHome(env))
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await startRemoteTab(page, env, 'claude')
+      await expect.poll(() => prompts().length, { timeout: 60_000 }).toBe(1)
+      expect(prompts()[0]).toContain('ENDING A TURN')
+      await turnOffSessionsAskingWhatIsNext(page)
+      const row = wsRows(page, REMOTE_WS_NAME).first()
+      await closeActiveTab(app, page)
+      await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      await row.click()
+      await expect.poll(() => prompts().length, { timeout: 90_000 }).toBe(2)
+      expect(resumedId(readCalls(env)[1])).toBe(readCalls(env)[0].sessionId)
+      expect(prompts()[1]).toContain('HELPERS')
+      expect(prompts()[1]).not.toContain('ENDING A TURN')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   for (const backend of SESSION_BACKENDS)
-    test(`a ${backend} child on the machine, named by koloft session new --name and titled so on its row, reports to the ${backend} session on the machine that started it after that session’s tab was closed: koloft session send with the id from its first message starts the parent again on the machine and delivers the report marked with who sent it`, async ({
+    test(`a ${backend} child on the machine, named by koloft session new --name and titled so on its row,${backend === 'codex' ? '' : ' started on a /<skill> task that stays its first words and told once who started it,'} reports to the ${backend} session on the machine that started it after that session’s tab was closed: koloft session send with the id from its first message starts the parent again on the machine and delivers the report marked with who sent it`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -420,7 +534,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
           await koloftInSession(
             page,
             parentTab,
-            `session new ${picksFor(backend)} --name "Kid on the machine" -- report back when done`
+            `session new --name "Kid on the machine" -- ${backend === 'codex' ? 'report back when done' : TASK_THAT_RUNS_A_SKILL}`
           )
         ).toBe('0')
         const kidRow = wsGroup(page, REMOTE_WS_NAME).locator(
@@ -432,6 +546,13 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         const kid = await sessionOf(page, kidTab)
         expect(kid?.backendId).toBe(backend)
         expect(kid?.host).toBe('ssh')
+        if (backend !== 'codex')
+          await itsSkillRunsAndItKnowsWhoStartedIt(page, env, {
+            backend,
+            tabId: kidTab,
+            parentId,
+            remote: true
+          })
 
         await page.evaluate((tab) => window.api.terminal.kill(tab), parentTab)
         await expect
@@ -449,6 +570,37 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
           .toMatch(/\(From the session \\".+\\", id \S+:\) all done/)
         expect(parentStartedAgainOnTheMachine(env, backend, parentId)).toBe(true)
       } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`koloft help run by a ${backend} session on the machine is answered while every copy from the machine hangs, the one of the session files included`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installOnTheMachine(env, backend)
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const tab = await startRemoteTab(page, env, backend)
+        await expect.poll(async () => (await sessionOf(page, tab))?.nativeSessionId).toBeTruthy()
+        await expect
+          .poll(() => sshCommands(env).some((c) => c.includes(HOOKS_CHANGED)), { timeout: 30_000 })
+          .toBe(true)
+        makeCopiesHang(env)
+        const copiesBefore = copiesOfTheSessionFilesStarted(env)
+        const stillCopying = machineClaudeTranscript(env, 'still-copying')
+        fs.mkdirSync(path.dirname(stillCopying), { recursive: true })
+        fs.writeFileSync(stillCopying, '{}\n')
+        await expect
+          .poll(() => copiesOfTheSessionFilesStarted(env), { timeout: 30_000 })
+          .toBeGreaterThan(copiesBefore)
+
+        expect(await koloftInSession(page, tab, 'help')).toBe('0')
+        expect(await terminalText(page, tab)).toContain('koloft session new')
+        expect(filesNamedUnder(mirrorProjectsRoot(env), path.basename(stillCopying))).toEqual([])
+      } finally {
+        letCopiesThrough(env)
         await quitAndClose(app)
       }
     })

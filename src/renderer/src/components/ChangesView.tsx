@@ -12,6 +12,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type RefObject
 } from 'react'
+import { flushSync } from 'react-dom'
 import type { ArtifactView, GitNumstatMap, GitStatusMap, SessionInfo } from '@shared/types'
 import { opensAsWebTab } from '@shared/browserRoute'
 import { parseUnifiedDiff, type ParsedDiff } from '@shared/unifiedDiff'
@@ -21,6 +22,7 @@ import { InlineDiff, MAX_INLINE_ROWS } from './InlineDiff'
 import { GIT_LETTER, type ChangeFilters } from './filesModel'
 import { installSlideOnHover } from './filesSide'
 import { keepCaretInSessionTerminal } from '../keys'
+import { FIND_WANTS_HIDDEN_TEXT_SHOWN } from '../useDomFind'
 import { CommentBox, type CommentTarget } from './CommentBox'
 import {
   CHANGES_MSG,
@@ -33,6 +35,7 @@ import {
   groupByDir,
   hunkPrompt,
   isBigDiff,
+  keepBlockKeys,
   mergeSections,
   nearViewport,
   passesFilters,
@@ -44,7 +47,8 @@ import {
   writtenPaths,
   type ChangeEntry,
   type DiffSection,
-  type HunkPrompt
+  type HunkPrompt,
+  type KeyedBlock
 } from './changesModel'
 import '../changesView.css'
 import '../fileTree.css'
@@ -69,6 +73,14 @@ export interface ChangesViewProps {
   onScrollRequest: (rel: string) => void
   commentTo: CommentTarget
   streamRef: RefObject<HTMLDivElement | null>
+  lastRead: RefObject<ChangesRead | null>
+}
+
+export interface ChangesRead {
+  root: string
+  agg: Record<string, DiffSection>
+  perFile: Record<string, DiffSection>
+  load: LoadState
 }
 
 const MSG = CHANGES_MSG
@@ -84,6 +96,7 @@ interface LoadState {
   files: number
   pending: boolean
   backfill: boolean
+  fromLastTime: boolean
 }
 
 const IDLE_LOAD: LoadState = {
@@ -93,11 +106,30 @@ const IDLE_LOAD: LoadState = {
   notRepo: false,
   files: 0,
   pending: false,
-  backfill: false
+  backfill: false,
+  fromLastTime: false
 }
 
 function scrollStreamOnly(stream: HTMLElement, block: HTMLElement): void {
   stream.scrollTop = block.offsetTop
+}
+
+function blocksNearView(stream: HTMLElement, view: DOMRect): HTMLElement[] {
+  const kids = stream.children
+  let lo = 0
+  let hi = kids.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (kids[mid].getBoundingClientRect().bottom < view.top - HIGHLIGHT_LEAD_IN) lo = mid + 1
+    else hi = mid
+  }
+  const near: HTMLElement[] = []
+  for (let i = lo; i < kids.length; i++) {
+    const el = kids[i] as HTMLElement
+    if (!nearViewport(el.getBoundingClientRect(), view)) break
+    near.push(el)
+  }
+  return near
 }
 
 export function ChangesView(props: ChangesViewProps): JSX.Element {
@@ -119,22 +151,25 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     onContextMenu,
     onScrollRequest,
     commentTo,
-    streamRef
+    streamRef,
+    lastRead
   } = props
 
-  const [agg, setAgg] = useState<Record<string, DiffSection>>({})
-  const [perFile, setPerFile] = useState<Record<string, DiffSection>>({})
+  const readBefore = lastRead.current?.root === root ? lastRead.current : null
+  const [agg, setAgg] = useState<Record<string, DiffSection>>(readBefore?.agg ?? {})
+  const [perFile, setPerFile] = useState<Record<string, DiffSection>>(readBefore?.perFile ?? {})
   const [expanded, setExpanded] = useState<Record<string, string>>({})
   const [expandCut, setExpandCut] = useState<Record<string, boolean>>({})
   const [opened, setOpened] = useState<Record<string, boolean>>({})
   const [blockView, setBlockView] = useState<Record<string, 'diff' | 'source'>>({})
   const [seen, setSeen] = useState<Record<string, true>>({})
-  const [load, setLoad] = useState<LoadState>(IDLE_LOAD)
+  const [load, setLoad] = useState<LoadState>(readBefore?.load ?? IDLE_LOAD)
   const [retryNonce, setRetryNonce] = useState(0)
   const [current, setCurrent] = useState<string | null>(null)
 
   const streamEl = useRef<HTMLDivElement>(null)
   const seq = useRef(0)
+  const newestShown = useRef(0)
   const perFileRef = useRef(perFile)
   perFileRef.current = perFile
   const expandedRef = useRef(expanded)
@@ -166,7 +201,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     setCurrent(null)
     setLoad(IDLE_LOAD)
   }, [])
-  useEffect(() => resetStream(), [root, resetStream])
+  useEffect(() => () => resetStream(), [root, resetStream])
   useEffect(() => {
     if (baseUnresolved(base)) resetStream()
   }, [base, resetStream])
@@ -197,6 +232,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
 
   const trigger = useRef({ refreshNonce, retryNonce, base, root })
   const failed = useRef(false)
+  const askedToList = useRef<ReadonlySet<string>>(new Set())
   const rootTheBaselineIsFor = useRef(root)
   useEffect(() => {
     // ADR-0024
@@ -216,19 +252,27 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
 
     const mine = ++seq.current
     const arg = baseArg(base)
-    let cancelled = false
+    const outOfDate = (): boolean => mine < newestShown.current
 
     void (async () => {
       let res: Awaited<ReturnType<typeof window.api.fs.gitDiff>>
       try {
         res = await window.api.fs.gitDiff(root, arg)
       } catch {
-        if (cancelled || mine !== seq.current) return
+        if (outOfDate() || mine !== seq.current) return
         failed.current = true
-        setLoad((l) => ({ ...l, done: true, failed: true, pending: false, backfill: false }))
+        setLoad((l) => ({
+          ...l,
+          done: true,
+          failed: true,
+          pending: false,
+          backfill: false,
+          fromLastTime: false
+        }))
         return
       }
-      if (cancelled || mine !== seq.current) return
+      if (outOfDate()) return
+      newestShown.current = mine
       const { text, truncated, notRepo, toplevel } = res
       const paths = Object.keys(git)
       const secs = splitAggregateDiff(text)
@@ -237,14 +281,19 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         ? []
         : paths.filter((p) => git[p] === 'untracked' && !map[p]).slice(0, UNTRACKED_DIFF_SPAWN_CAP)
       setAgg((prev) => mergeSections(prev, map))
+      const unlisted = secs.map((s) => `${toplevel}/${s.rel}`).filter((p) => !map[p])
+      const listNotYetAskedForThem = unlisted.some((p) => !askedToList.current.has(p))
+      askedToList.current = new Set(unlisted)
+      if (listNotYetAskedForThem) onReread()
       setLoad({
         done: true,
         failed: false,
         truncated,
         notRepo,
         files: secs.length,
-        pending: false,
-        backfill: wanted.length > 0
+        pending: mine !== seq.current,
+        backfill: wanted.length > 0,
+        fromLastTime: false
       })
 
       const acc: Record<string, DiffSection> = {}
@@ -262,10 +311,11 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
               .catch(() => [p, '', false] as const)
           )
         )
-        if (cancelled || mine !== seq.current) return
+        if (outOfDate()) return
         for (const [p, diff, cut] of got) {
           const [only] = splitAggregateDiff(diff)
           if (only) acc[p] = cut ? { ...only, truncated: true } : only
+          else delete acc[p]
         }
         setPerFile((prev) => mergeSections(prev, { ...acc }))
       }
@@ -282,7 +332,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
               .catch(() => null)
           )
         )
-        if (cancelled || mine !== seq.current) return
+        if (outOfDate()) return
         setExpanded((prev) => {
           const next = { ...prev }
           for (const hit of got) if (hit && next[hit[0]] !== undefined) next[hit[0]] = hit[1]
@@ -296,14 +346,24 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         })
       }
     })()
-
-    return () => {
-      cancelled = true
-    }
   }, [active, root, base, refreshNonce, retryNonce, git, numstat])
+  useEffect(() => {
+    if (!load.done || load.pending || load.failed) return
+    lastRead.current = { root, agg, perFile, load: { ...load, pending: true, fromLastTime: true } }
+  }, [agg, perFile, load, lastRead])
+  useEffect(
+    () => () => {
+      newestShown.current = ++seq.current
+    },
+    [active, root, base, refreshNonce, retryNonce]
+  )
 
   const obs = useRef<IntersectionObserver | null>(null)
   const watched = useRef(new Map<string, HTMLElement>())
+  const lookedAt = useRef(new Map<string, number>())
+  const looks = useRef(0)
+  const seenRef = useRef(seen)
+  seenRef.current = seen
 
   const markVisible = useCallback((els: Iterable<HTMLElement>): void => {
     const stream = streamEl.current
@@ -328,6 +388,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         !!document.getSelection()?.containsNode(el, true)
       )
     }
+    for (const el of blocksNearView(stream, view)) {
+      const p = el.dataset.abs
+      if (p) lookedAt.current.set(p, ++looks.current)
+    }
     setSeen((prev) => {
       const next = { ...prev }
       let changed = false
@@ -336,7 +400,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         next[p] = true
         changed = true
       }
-      for (const p of blocksPastBudget(Object.keys(next), rowsOf, stays)) {
+      const lookedLongestAgoFirst = Object.keys(next).sort(
+        (a, b) => (lookedAt.current.get(a) ?? 0) - (lookedAt.current.get(b) ?? 0)
+      )
+      for (const p of blocksPastBudget(lookedLongestAgoFirst, rowsOf, stays)) {
         delete next[p]
         changed = true
       }
@@ -361,7 +428,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
       watched.current.set(p, el)
       ensureObs()?.observe(el)
       return () => {
-        if (watched.current.get(p) === el) watched.current.delete(p)
+        if (watched.current.get(p) === el) {
+          watched.current.delete(p)
+          lookedAt.current.delete(p)
+        }
         obs.current?.unobserve(el)
       }
     },
@@ -383,16 +453,73 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     []
   )
 
-  const anchored = useRef(0)
   useEffect(() => {
     const stream = streamEl.current
-    if (!anchor || !stream || anchor.nonce === anchored.current) return
+    if (!stream) return
+    const drawBeforeThisFramePaints = (): void => {
+      const due = blocksNearView(stream, stream.getBoundingClientRect()).filter((el) => {
+        const p = el.dataset.abs
+        return p && el.dataset.ready === '1' && !seenRef.current[p]
+      })
+      if (due.length) flushSync(() => markVisible(due))
+    }
+    const drawTheBlockFindLandsIn = (e: Event): void => {
+      const block = (e.target as Element).closest<HTMLElement>('.cv-blk')
+      const p = block?.dataset.abs
+      if (!block || !p || seenRef.current[p]) return
+      block.style.contentVisibility = 'visible'
+      block.style.contain = 'layout style paint'
+      lookedAt.current.set(p, ++looks.current)
+      flushSync(() => setSeen((prev) => (prev[p] ? prev : { ...prev, [p]: true })))
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          block.style.removeProperty('content-visibility')
+          block.style.removeProperty('contain')
+        })
+      )
+    }
+    stream.addEventListener('scroll', drawBeforeThisFramePaints, { passive: true })
+    stream.addEventListener(FIND_WANTS_HIDDEN_TEXT_SHOWN, drawTheBlockFindLandsIn)
+    return () => {
+      stream.removeEventListener('scroll', drawBeforeThisFramePaints)
+      stream.removeEventListener(FIND_WANTS_HIDDEN_TEXT_SHOWN, drawTheBlockFindLandsIn)
+    }
+  }, [markVisible])
+
+  // PLATFORM§24
+  useEffect(() => {
+    const copyUndrawnToo = (e: ClipboardEvent): void => {
+      const stream = streamEl.current
+      const sel = document.getSelection()
+      if (!stream || !sel || sel.isCollapsed || !e.clipboardData) return
+      const undrawn = [...stream.querySelectorAll<HTMLElement>('.cv-undrawn-code')].filter((el) =>
+        sel.containsNode(el, true)
+      )
+      if (!undrawn.length) return
+      for (const el of undrawn) el.hidden = false
+      const text = sel.toString()
+      for (const el of undrawn) el.hidden = true
+      e.clipboardData.setData('text/plain', text)
+      e.preventDefault()
+    }
+    document.addEventListener('copy', copyUndrawnToo)
+    return () => document.removeEventListener('copy', copyUndrawnToo)
+  }, [])
+
+  const anchored = useRef(0)
+  useEffect(() => {
+    if (!anchor) anchored.current = 0
+    const stream = streamEl.current
+    if (!anchor || !stream || !load.done || anchor.nonce === anchored.current) return
     const el = stream.querySelector<HTMLElement>(`.cv-blk[data-path="${CSS.escape(anchor.rel)}"]`)
     if (!el) return
-    anchored.current = anchor.nonce
+    if (!load.fromLastTime) anchored.current = anchor.nonce
     setCurrent(anchor.rel)
     scrollStreamOnly(stream, el)
-  }, [anchor, groups])
+  }, [anchor, groups, load.done, load.fromLastTime])
+  const stayWhereThePersonGoes = (): void => {
+    if (anchor && load.fromLastTime) anchored.current = anchor.nonce
+  }
 
   const toggleExpand = useCallback(
     (path: string): void => {
@@ -545,7 +672,12 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
           ))}
         </div>
       </div>
-      <div className="cv-stream" ref={streamEl}>
+      <div
+        className="cv-stream"
+        ref={streamEl}
+        onWheel={stayWhereThePersonGoes}
+        onPointerDown={stayWhereThePersonGoes}
+      >
         {banner}
         {shown.length === 0
           ? !gitFailed && (
@@ -791,6 +923,19 @@ function Hunks({
   onToggleExpand: (path: string) => void
   onComment: (prompt: HunkPrompt) => void
 }): JSX.Element {
+  const shownKeys = useRef<{ blocks: KeyedBlock[]; next: number }>({ blocks: [], next: 0 })
+  const keyed = useMemo(() => {
+    let next = shownKeys.current.next
+    const blocks = keepBlockKeys(
+      shownKeys.current.blocks,
+      hunks.map((h) => h.header),
+      () => next++
+    )
+    return { blocks, next }
+  }, [hunks])
+  useLayoutEffect(() => {
+    shownKeys.current = keyed
+  }, [keyed])
   const [commentedHunk, setCommentedHunk] = useState<string | null>(null)
   const commenting = hunks.findIndex((h) => h.text === commentedHunk)
   const [note, setNote] = useState('')
@@ -801,7 +946,7 @@ function Hunks({
   return (
     <>
       {hunks.map((h, i) => (
-        <Fragment key={i}>
+        <Fragment key={keyed.blocks[i].key}>
           <div className="cv-hunk">
             <span className="cv-hunk-hd">{h.header}</span>
             {i === 0 && (
@@ -886,7 +1031,7 @@ function UndrawnRows({
       rows
         .slice(0, shown)
         .map((r) => r.text || ' ')
-        .join(''),
+        .join('\n'),
     [rows, shown]
   )
   return (

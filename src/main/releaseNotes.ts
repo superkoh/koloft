@@ -18,6 +18,8 @@ function parseVersion(v: string): number[] {
   return core.split('.').map((n) => parseInt(n, 10) || 0)
 }
 
+export const isPlainVersion = (version: string): boolean => /^\d+\.\d+\.\d+$/.test(version)
+
 export function cmpVersion(a: string, b: string): number {
   const x = parseVersion(a)
   const y = parseVersion(b)

@@ -2,31 +2,51 @@ import fs from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import type { ToolShim, ToolShimAsk, ToolShimFolders } from './agentServices'
-import { writeAgentShim } from './agentShim'
+import { writeAgentShim, type WriteSudoShims } from './agentShim'
 import {
   SHORT_TMP_DIR,
   OPEN_REQUEST_FOLDER,
   OPEN_SHIM_FOLDER,
+  fileNamingTheKoloftThatRuns,
   ownedByThisRun,
   removeFoldersLeftByEndedRuns
 } from './leftovers'
 import { oncePerName, watchAndSweepJsonDrops, type DropHandlerFor } from './jsonDrops'
 import { openDropHandler } from '@core/openDrop'
-import { removeOpenShim, writeOpenShim } from './openShimScript'
+import { onlyOursAfterKoloftWasGone, removeOpenShim, writeOpenShim } from './openShimScript'
+
+const openAgentShimDirs = new Set<string>()
+
+export function rewriteSudoShimsOfOpenToolShims(writeSudoShims: WriteSudoShims): void {
+  for (const dir of openAgentShimDirs) writeSudoShims(dir)
+}
+
+function linkShippedTools(
+  shimDir: string,
+  { playwrightBin, gitBin, ghWrapper }: ToolShimFolders
+): void {
+  fs.symlinkSync(path.join(playwrightBin, 'playwright-cli'), path.join(shimDir, 'playwright-cli'))
+  // PLATFORM§2
+  if (gitBin) fs.symlinkSync(path.join(gitBin, 'git'), path.join(shimDir, 'git'))
+  fs.symlinkSync(ghWrapper, path.join(shimDir, 'gh'))
+}
 
 // CODEX§12
-export function startToolShim(deps: ToolShimFolders, opts: ToolShimAsk): ToolShim {
+export function startToolShim(
+  deps: ToolShimFolders,
+  opts: ToolShimAsk,
+  writeSudoShims: WriteSudoShims
+): ToolShim {
   removeFoldersLeftByEndedRuns(deps.openShimRoot, OPEN_SHIM_FOLDER)
   removeFoldersLeftByEndedRuns(SHORT_TMP_DIR, OPEN_REQUEST_FOLDER)
-  const shim = writeOpenShim(deps.openShimRoot, ownedByThisRun(randomUUID()), opts.userZdotdir)
+  const token = ownedByThisRun(randomUUID())
+  const koloftPidFile = fileNamingTheKoloftThatRuns()
+  const shim =
+    opts.takesBack ??
+    writeOpenShim(deps.openShimRoot, token, opts.userZdotdir, opts.userBashEnv, koloftPidFile)
   try {
-    fs.symlinkSync(
-      path.join(deps.playwrightBin, 'playwright-cli'),
-      path.join(shim.shimDir, 'playwright-cli')
-    )
-    // PLATFORM§2
-    if (deps.gitBin) fs.symlinkSync(path.join(deps.gitBin, 'git'), path.join(shim.shimDir, 'git'))
-    fs.symlinkSync(deps.ghWrapper, path.join(shim.shimDir, 'gh'))
+    if (opts.takesBack) onlyOursAfterKoloftWasGone(shim.requestDir)
+    else linkShippedTools(shim.shimDir, deps)
     const { agent } = opts
     if (agent)
       writeAgentShim(
@@ -34,7 +54,8 @@ export function startToolShim(deps: ToolShimFolders, opts: ToolShimAsk): ToolShi
         shim.requestDir,
         opts.backend,
         opts.cannotWriteTheRequest,
-        opts.rules
+        writeSudoShims,
+        koloftPidFile
       )
     const opens = oncePerName(() => openDropHandler(opts.open))
     const isOpenDrop = (name: string): boolean =>
@@ -48,9 +69,11 @@ export function startToolShim(deps: ToolShimFolders, opts: ToolShimAsk): ToolShi
       return opens(name)
     }
     const drops = watchAndSweepJsonDrops(shim.requestDir, handlerFor, undefined, isOpenDrop)
+    if (agent) openAgentShimDirs.add(shim.shimDir)
     return {
       shim,
       release: () => {
+        openAgentShimDirs.delete(shim.shimDir)
         drops?.close()
         removeOpenShim(shim)
       }

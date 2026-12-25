@@ -1,11 +1,12 @@
 export const QUIT_ANSWER_GRACE_MS = 5000
 
-export type QuitDecision = 'allow' | 'ask' | 'wait'
+export type QuitDecision = 'allow' | 'ask' | 'wait' | 'nobody-answered'
 
 let approved = false
 let askedAt: number | null = null
 let pendingAction: (() => void) | null = null
 let pendingDecline: (() => void) | null = null
+let ownersAnswer: boolean | undefined
 
 // PLATFORM§5
 export function quitDecision(now: number): QuitDecision {
@@ -14,11 +15,24 @@ export function quitDecision(now: number): QuitDecision {
     askedAt = now
     return 'ask'
   }
-  return now - askedAt >= QUIT_ANSWER_GRACE_MS ? 'allow' : 'wait'
+  return now - askedAt >= QUIT_ANSWER_GRACE_MS ? 'nobody-answered' : 'wait'
 }
 
-export function approve(): void {
+export function approve(sessionsRunOnWithoutKoloft: boolean | undefined): void {
   approved = true
+  ownersAnswer = sessionsRunOnWithoutKoloft
+}
+
+export function sessionsRunOnAfterThisQuit(): boolean {
+  return ownersAnswer === true
+}
+
+export function ownerChoseToStopAll(): boolean {
+  return ownersAnswer === false
+}
+
+export function quitsForAnUpdate(): boolean {
+  return pendingAction !== null
 }
 
 let askRenderer: () => boolean = () => false
@@ -36,19 +50,24 @@ export function withApproval(
     action()
     return 'ran'
   }
+  pendingAction = action
+  pendingDecline = onDecline ?? null
   if (!askRenderer()) {
-    approved = true
+    pendingAction = null
+    pendingDecline = null
+    approve(true)
     action()
     return 'ran'
   }
-  pendingAction = action
-  pendingDecline = onDecline ?? null
   askedAt = now
   return 'waiting'
 }
 
-export function approveAndRun(fallback: () => void): void {
-  approved = true
+export function approveAndRun(
+  fallback: () => void,
+  sessionsRunOnWithoutKoloft: boolean | undefined
+): void {
+  approve(quitsForAnUpdate() || sessionsRunOnWithoutKoloft)
   const run = pendingAction ?? fallback
   pendingAction = null
   pendingDecline = null
@@ -66,4 +85,5 @@ export function declineQuit(): void {
 export function reset(): void {
   approved = false
   askedAt = null
+  ownersAnswer = undefined
 }

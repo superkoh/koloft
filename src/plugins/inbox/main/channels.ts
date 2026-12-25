@@ -1,32 +1,26 @@
 import type { MainIpc } from '@core/ipc'
 import { errorText } from '@core/errorText'
-import { INBOX_LEVELS, type InboxAnswers, type InboxLevel, type InboxSnapshot } from '@shared/inbox'
+import type { InboxAnswers, InboxSnapshot } from '@shared/inbox'
 import { CHANNELS } from '../shared/ipc'
 
 export interface Cards {
   snapshot(): InboxSnapshot
   press(cardId: string, actionId: string, answers: InboxAnswers): void
-  confirm(cardId: string): void
-  undo(cardId: string): void
+  startIn(cardId: string, workspace: string, ticked: boolean): void
+  cancelWhere(cardId: string): void
   retry(cardId: string): void
   dismiss(cardId: string): void
-  moveToTop(cardId: string): void
-  setYourLevel(cardId: string, level: InboxLevel | null): void
   clearNotes(): void
 }
 
 export interface ChannelDeps {
   cards: Cards
-  sync(): void
   toast(text: string): void
 }
 
 export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   const { cards } = deps
-  ipc.handle(CHANNELS.list, () => {
-    deps.sync()
-    return cards.snapshot()
-  })
+  ipc.handle(CHANNELS.list, () => cards.snapshot())
   const onCard =
     (act: (cardId: string, ...rest: unknown[]) => void) =>
     (cardId: unknown, ...rest: unknown[]): void => {
@@ -45,12 +39,14 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     })
   )
   ipc.on(
-    CHANNELS.confirm,
-    onCard((id) => cards.confirm(id))
+    CHANNELS.startIn,
+    onCard((id, workspace, ticked) => {
+      if (typeof workspace === 'string') cards.startIn(id, workspace, ticked === true)
+    })
   )
   ipc.on(
-    CHANNELS.undo,
-    onCard((id) => cards.undo(id))
+    CHANNELS.cancelWhere,
+    onCard((id) => cards.cancelWhere(id))
   )
   ipc.on(
     CHANNELS.retry,
@@ -60,17 +56,6 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     CHANNELS.dismiss,
     onCard((id) => cards.dismiss(id))
   )
-  ipc.on(
-    CHANNELS.top,
-    onCard((id) => cards.moveToTop(id))
-  )
-  ipc.on(
-    CHANNELS.level,
-    onCard((id, level) => {
-      if (level === null || INBOX_LEVELS.includes(level as InboxLevel))
-        cards.setYourLevel(id, level as InboxLevel | null)
-    })
-  )
   ipc.on(CHANNELS.clearNotes, () => cards.clearNotes())
 }
 
@@ -78,3 +63,8 @@ export const pushChanged =
   (ipc: MainIpc) =>
   (snapshot: InboxSnapshot): boolean =>
     ipc.push(CHANNELS.changed, snapshot)
+
+export const pushFocus =
+  (ipc: MainIpc) =>
+  (cardId: string): boolean =>
+    ipc.push(CHANNELS.focus, cardId)

@@ -13,17 +13,9 @@ vi.mock('electron', async () => {
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
 
-vi.mock('../../src/main/cliRuntime', () => ({
-  resolveCliRuntime: async (spec: {
-    command: string
-    environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
-  }) => ({
-    binary: `/fixture/${spec.command}`,
-    env: spec.environment({ HOME: process.env.HOME, PATH: '/usr/bin:/bin' }),
-    version: '999.0.0',
-    verified: true
-  })
-}))
+vi.mock('../../src/main/cliRuntime', async (importOriginal) =>
+  (await import('./helpers/cliRuntimeStandIn')).everyCliIsAStandIn(await importOriginal())
+)
 
 vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/agents/codex/main/codexTransport')>()
@@ -39,6 +31,8 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
       )
       return {
         url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
         stop: async () => {
           await upstream?.stop()
         },
@@ -58,6 +52,7 @@ import {
   markStartedBeforeTabPasses,
   TAB_PASS_ENV
 } from '../../src/main/tabPass'
+import { LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX } from '../../src/main/standingInstructions'
 import {
   agySessionsIn,
   claudeBackendIn,
@@ -82,7 +77,6 @@ import {
 const TAB = 'pty-t1'
 const RUNNING_THERE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const PINNED = './remote-launch-text'
-const RULES = 'Docs: sonnet, low.'
 const ACCOUNT: MachineAccount = {
   env: { ANT_ACCOUNT: 'work', CLAUDE_CODE_OAUTH_TOKEN: 'token-of-the-koloft-account' },
   banner: 'koloft: account work'
@@ -93,6 +87,7 @@ const EVERYTHING_A_LAUNCH_CARRIES: Partial<CreateTabOptions> = {
   effort: 'xhigh',
   permission: 'acceptEdits',
   firstPrompt: 'FIRST PROMPT',
+  besideFirstPrompt: 'TOLD BESIDE THE FIRST PROMPT',
   ownerWords: "The owner's own words, with a ' in them",
   name: 'PinnedName',
   ownerText: 'OWNER TEXT',
@@ -127,11 +122,7 @@ const ranOverSsh = (ran: string[]): string =>
 const pin = (text: string, name: string): Promise<void> =>
   expect(sameOnEveryRun(text, world)).toMatchFileSnapshot(`${PINNED}/${name}.txt`)
 
-const tabFiles = (): string =>
-  filesUnder(tabPackageDir(world.userData, TAB), {
-    name: /\.prompt\.md$/,
-    where: 'prompt-text/session/claude-project-prompt-file.txt'
-  })
+const tabFiles = (): string => filesUnder(tabPackageDir(world.userData, TAB))
 
 const typedIntoTheTab = (tab: TabStarted): string =>
   [
@@ -274,9 +265,9 @@ describe('what Koloft sends to another machine for a tab of each agent and types
   describe('Claude Code over SSH', () => {
     it('a new session', async () => pin(await claudeOverSsh({}), 'claude-over-ssh/new-session'))
 
-    it('a new session with everything a launch can carry, in a project with its own rules', async () =>
+    it('a new session with everything a launch can carry', async () =>
       pin(
-        await claudeOverSsh(EVERYTHING_A_LAUNCH_CARRIES, {}, { projectRules: RULES }),
+        await claudeOverSsh(EVERYTHING_A_LAUNCH_CARRIES),
         'claude-over-ssh/new-session-with-everything'
       ))
 
@@ -317,12 +308,9 @@ describe('what Koloft sends to another machine for a tab of each agent and types
     it('a new session', async () =>
       pin(await claudeOnThisMac({}), 'claude-on-this-mac/new-session'))
 
-    it('a new session with everything a launch can carry, in a project with its own rules', async () =>
+    it('a new session with everything a launch can carry', async () =>
       pin(
-        await claudeOnThisMac(
-          { ...EVERYTHING_A_LAUNCH_CARRIES, worktree: undefined },
-          { projectRules: RULES }
-        ),
+        await claudeOnThisMac({ ...EVERYTHING_A_LAUNCH_CARRIES, worktree: undefined }),
         'claude-on-this-mac/new-session-with-everything'
       ))
   })
@@ -397,7 +385,7 @@ describe('what Koloft sends to another machine for a tab of each agent and types
       const { ran, sessions } = codexWith()
       await sessions.launch({ kind: 'codex', cwd: ON_THE_MACHINE, tabId: TAB })
       await sessions.stop(TAB)
-      const stoppedTheServer = ran.filter((cmd) => cmd.endsWith('stop_one "$1"\nexit 0'))
+      const stoppedTheServer = ran.filter((cmd) => cmd.includes('stop_one "$each"'))
       expect(stoppedTheServer).toHaveLength(1)
       await pin(ranOverSsh(stoppedTheServer), 'codex-over-ssh/tab-closed')
     })
@@ -627,15 +615,18 @@ describe('the order a launch on another machine keeps', () => {
     expect(claude.started[0].typedLine).toContain('a=attach')
   })
 
-  it('attaching to a session still running there, Claude Code sends only the script, the pass and the tmux name, since only the claude already running reads its settings, prompt and owner text, and Antigravity sends none of its own files, only the script and the pass, and neither sends the account', async () => {
+  it('attaching to a session still running there, Claude Code sends only the script, the pass, the tmux name and the newest instructions for its hooks to tell it, since only the claude already running reads its settings, prompt and owner text, and Antigravity sends none of its own files, only the script, the pass and those instructions, and neither sends the account', async () => {
     const stillRunning = { alive: () => new Set([RUNNING_THERE]) }
     await claudeTabOn(claudeWith(stillRunning), { resumeSessionId: RUNNING_THERE })
-    expect(filesOfTheTab()).toEqual([`${TAB}.pass`, `${TAB}.sh`, `${TAB}.tmux`])
+    const instructions = [LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX]
+    const sent = (...suffixes: string[]): string[] =>
+      [...suffixes, ...instructions].map((suffix) => TAB + suffix).sort()
+    expect(filesOfTheTab()).toEqual(sent('.pass', '.sh', '.tmux'))
     fs.rmSync(tabPackageDir(world.userData, TAB), { recursive: true })
     await agyTabOn(agyWith(stillRunning), {
       resumeSessionId: agySessionKey(RUNNING_THERE, MACHINE)
     })
-    expect(filesOfTheTab()).toEqual([`${TAB}.pass`, `${TAB}.sh`])
+    expect(filesOfTheTab()).toEqual(sent('.pass', '.sh'))
   })
 
   // ADR-0052

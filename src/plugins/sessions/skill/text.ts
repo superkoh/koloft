@@ -8,7 +8,8 @@ import {
 } from '@shared/sessionBackend'
 import { listsModels } from '@shared/sessionPicks'
 import { agentManifest } from '@core/agent/registry'
-import { EVERY_KIND, PICKED_FLAGS } from '../prompts/text'
+import { OWNER_QUOTE_MARKS } from '@core/ownerWords'
+import { EVERY_KIND } from '../prompts/text'
 
 const ALL_KINDS = kindsOf(SESSION_BACKENDS, 'and')
 const KINDS_WITH_A_MESSAGE_TOOL_OF_THEIR_OWN = kindsOf(
@@ -24,10 +25,6 @@ const KINDS_THAT_MIGHT_NOT_TAKE_A_MESSAGE_WHILE_THEIR_TURN_RUNS = kindsOf(
   'or'
 )
 const KINDS_WHOSE_MODELS_KOLOFT_LISTS = kindsOf(SESSION_BACKENDS.filter(listsModels), 'or')
-const KINDS_WITH_A_STAND_IN_FOR_THEIR_NORMAL_MODEL = kindsOf(
-  SESSION_BACKENDS.filter((b) => agentManifest(b).normalTaskFamilyEveryAccountHas),
-  'or'
-)
 const BACKEND_CHOICE = SESSION_BACKENDS.join('|')
 const OWN_KIND = SESSION_BACKENDS.map((b) => `${BACKEND_LABEL[b]} starts ${BACKEND_LABEL[b]}`).join(
   ', '
@@ -43,7 +40,7 @@ koloft session list [--workspace <workspace>]
     List every session the workspace shows in Koloft's sidebar: first the open ones, with name and state (working, asking the owner a question, finished its turn, or idle), the id of each one you reach with "koloft session send", and the path of its transcript, the file that holds its whole conversation, every turn and tool call, from its first turn on: a file you can read where you run, or machine:path for one only on a machine you reach with ssh; then the rest, closed or asleep, with the machine each runs on, when it was last active and its id. A session started with "koloft session new" says who started it: "started by: you", or the name of the session that did.
 
 koloft session read <id or name> [--last <number>]
-    Print what was said in a session's last turns (1 if you leave out --last, at most 20): the owner's messages, messages from other sessions, and the session's replies. Works for ${ALL_KINDS} sessions, open or closed.
+    Print what was said in a session's last turns (1 if you leave out --last, at most 20): in the order it was said: the owner's messages, messages from other sessions and from Koloft, each question the session asked in a question box with its options and the owner's answer, and the session's replies. Works for ${ALL_KINDS} sessions, open or closed.
     Example: koloft session read "Fix docs links" --last 3
 
 koloft workspace list
@@ -56,8 +53,8 @@ koloft instructions set [--workspace <workspace> | --every-workspace] -- "<the w
     With --every-workspace: the instructions the sessions of every workspace get before their own workspace's; any session may read them and propose a change.
     Example: koloft instructions add -- "Run npm test before you say a change is done."
 
-koloft session new [--name <name>] [--workspace <workspace>] [-w <worktree name>] [--backend ${BACKEND_CHOICE}] ${PICKED_FLAGS} -- "<first message>"
-    Pick the model and effort that fit the task, every time. {{koloft-help-pick-model}} ${whenAny(KINDS_WHOSE_MODELS_KOLOFT_LISTS, (kinds) => `A ${kinds} model is named by its family, and Koloft starts the newest version of it the account has; a full model id works too. `)}When the account cannot run the very hard model${whenAny(KINDS_WITH_A_STAND_IN_FOR_THEIR_NORMAL_MODEL, (kinds) => `, or ${kinds}'s normal one`)}, Koloft starts the next best one and says so.
+koloft session new [--name <name>] [--workspace <workspace>] [-w <worktree name>] [--backend ${BACKEND_CHOICE}] [--model <model>] [--effort <effort>] -- "<first message>"
+    Leave out --model and --effort unless the owner named a model or effort for this session, in a message, the instructions or the project's files: Koloft then starts it on the owner's default for that workspace. ${whenAny(KINDS_WHOSE_MODELS_KOLOFT_LISTS, (kinds) => `A ${kinds} model may be named by its family, and Koloft starts the newest version of it the account has; a full model id starts that very model. `)}When no account can run the model or effort, nothing starts and Koloft says why: tell the owner, and do not pick another yourself.
     Start a sibling session of your own kind (${OWN_KIND}) unless --backend picks another, and print the name to reach it by. The session's name is also the title the owner sees in Koloft{{koloft-help-session-title}}: leave --name out and Koloft makes a short title from the first message, or give a short phrase in the owner's language. It starts in this workspace, on the same machine as you, or in the one --workspace names, which may be on another machine (SSH). Unless you are the owner's butler or talk to it with your own message tool (see below), you also get its tab id; its session id shows in "koloft session list" once it starts, and "koloft session send" takes either. -w starts it in a new git worktree of its own (a separate copy of the repository), never in one that already exists: a name already taken gets -2, -3 and so on. The new session is told to report back to you; if it ends its first turn without doing so, Koloft hands its reply to you as a message from it.{{koloft-help-session-new-examples}}
 
 How to talk to a session you started:{{koloft-help-own-message-tool}}
@@ -95,7 +92,7 @@ koloft session stop <id or name>
     Example: koloft session stop "Fix docs links"
 
 koloft session close [<id or name>]
-    Close a session for good: Koloft ends it, closes its tab and takes it off the sidebar list. If it runs in its own git worktree, Koloft also deletes that worktree and its branches. With no id or name it closes the session you run it in; run that as your very last step, only when the owner asked for it. With an id or name it closes a session started with "koloft session new" by you, or by a session you started, and so on down (open, or already ended), once you have its result; or, when the owner asks, any other session, on this computer or another machine, open or ended (an open one is ended first, so do not stop it yourself). Do not resume a session to ask it to close itself. If anything in the worktree is not committed, or a commit is on no other branch and no remote branch, nothing is closed and Koloft lists what is left. Koloft has no merge button: to bring a worktree session's work into the main checkout, commit it in the worktree, merge its branch in the main checkout, then close. From inside the worktree, git aimed at the main checkout may be refused{{koloft-help-git-at-the-main-checkout-refused-by}}: then start a session in the main checkout with koloft session new ${PICKED_FLAGS} -- "<task>" (from a worktree session, without -w it starts there), ask it to merge the branch, and close it once it reports the merge done.
+    Close a session for good: Koloft ends it, closes its tab and takes it off the sidebar list. If it runs in its own git worktree, Koloft also deletes that worktree and its branches. With no id or name it closes the session you run it in; run that as your very last step, only when the owner asked for it. With an id or name it closes a session started with "koloft session new" by you, or by a session you started, and so on down (open, or already ended), once you have its result; or, when the owner asks, any other session, on this computer or another machine, open or ended (an open one is ended first, so do not stop it yourself). Do not resume a session to ask it to close itself. If anything in the worktree is not committed, or a commit is on no other branch and no remote branch, nothing is closed and Koloft lists what is left. Koloft has no merge button: to bring a worktree session's work into the main checkout, commit it in the worktree, merge its branch in the main checkout, then close. From inside the worktree, git aimed at the main checkout may be refused{{koloft-help-git-at-the-main-checkout-refused-by}}: then start a session in the main checkout with koloft session new -- "<task>" (from a worktree session, without -w it starts there), ask it to merge the branch, and close it once it reports the merge done.
     Example: koloft session close "Fix docs links"`
 
 // CC§3 CODEX§12 AGY§25
@@ -110,6 +107,26 @@ ${SESSIONS}{{koloft-help-inbox}}{{koloft-help-passwords}}{{koloft-help-chat}}{{k
 const KOLOFT_SKILL =
   "Use the koloft command to ask Koloft, the app this session runs in, to {{koloft-skill-workbench}}{{koloft-skill-cron}}list, start, message, run slash commands in, see the screen of, press keys in, answer, resume and stop sessions, read what a session said, close this session and its worktree for good, read or change the owner's instructions for this workspace{{koloft-skill-or-list}}.{{koloft-skill-web-pages}} Read this before running any koloft{{koloft-skill-web-pages-command}} command."
 
+const KOLOFT_HELP_INBOX = `
+
+INBOX
+
+The Inbox is the owner's list of things outside open sessions that need their attention, a page in Koloft. A session's own questions, approvals and unexpected stops stay on its sidebar row — do not post an Inbox card for those. Post a card only when something needs follow-up outside this session (for example, a finished report or pull request with buttons that start a new session to act on it). Cards stay in the Inbox after your session closes, and sessions in the same workspace (across worktrees) share one key namespace while different workspaces stay isolated. Every button on a card starts a new session with the task you give (with the owner's own words between ${OWNER_QUOTE_MARKS}) and moves the card straight to Done.
+
+koloft inbox post <key> -- '<card JSON>'
+    Post a card, or replace an open card with that key in this workspace (alias: add). Once a card has been closed or dismissed, posting the same key again is a no-op — use a new key for a new update. Fields: title (one line, required); level (high, normal or low: high only when something is blocked until the owner acts, low for news); status (a few words); blocks, a list of: {"type":"text","text":"…"}, {"type":"quote","who":"…","text":"…"}, {"type":"facts","items":[{"text":"…","tone":"good|bad"}]}, {"type":"chain","steps":[{"text":"…"}]}, {"type":"choice","id":"…","questions":[{"id":"…","text":"…","multi":false,"ownAnswer":true,"options":[{"id":"…","label":"…"}]}]}, {"type":"input","id":"…","placeholder":"…","required":false}; actions, buttons, each {"id":"…","label":"…","style":"main|normal","takes":["<block id>"],"run":{"type":"new-session","task":"<what the new session is told; {answer:<block id>} puts in what the owner picked or wrote>"}} (workspace defaults to this session's workspace); links: {"label":"…","to":{"type":"browser","url":"https://…"}} or {"type":"session","session":"<id>"} or {"type":"settings","pane":"accounts"}. Text is the owner's language.
+    Example: koloft inbox post pr-812 -- '{"title":"Pull request 812 is ready to merge","level":"normal","blocks":[{"type":"facts","items":[{"text":"checks pass","tone":"good"}]}],"actions":[{"id":"merge","label":"Merge it","style":"main","run":{"type":"new-session","task":"Merge pull request 812."}}],"links":[{"label":"Pull request","to":{"type":"browser","url":"https://github.com/o/r/pull/812"}}]}'
+
+koloft inbox close <key> [-- "<status>"]
+    Withdraw an open card in this workspace to Done (for example, when the matter was settled elsewhere).
+    Example: koloft inbox close pr-812 -- "Merged"
+
+koloft inbox delete <key>
+    Delete a card and its dedup record in this workspace, when it was posted by mistake.
+
+koloft inbox list [needs-you|closed]
+    List this workspace's cards.`
+
 export const TEXT: readonly TextBlock[] = [
   { slot: 'koloft-help', text: KOLOFT_HELP },
   {
@@ -119,5 +136,6 @@ export const TEXT: readonly TextBlock[] = [
 
 `
   },
+  { slot: 'koloft-help-inbox', text: KOLOFT_HELP_INBOX },
   { slot: 'koloft-skill', text: KOLOFT_SKILL }
 ]

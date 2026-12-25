@@ -12,17 +12,34 @@ export function codexRolloutText(env: E2EEnv, sessionId: string): string {
   return rollout ? fs.readFileSync(path.join(root, rollout), 'utf8') : ''
 }
 
-// CODEX§11
-export function lastCodexTurnPermissions(env: E2EEnv, sessionId: string): Record<string, unknown> {
-  const turn = codexRolloutText(env, sessionId)
+interface TurnContext {
+  approval_policy?: unknown
+  approvals_reviewer?: unknown
+  sandbox_policy?: { type?: unknown }
+}
+
+const lastTurnIn = (rollout: string): TurnContext | undefined =>
+  rollout
     .split('\n')
     .filter((line) => line.includes('"turn_context"'))
-    .map(
-      (line) =>
-        JSON.parse(line) as {
-          payload: { approval_policy?: unknown; sandbox_policy?: { type?: unknown } }
-        }
-    )
+    .map((line) => JSON.parse(line) as { payload: TurnContext })
     .at(-1)?.payload
+
+// CODEX§11
+export function lastTurnPermissionsIn(rollout: string): Record<string, unknown> {
+  const turn = lastTurnIn(rollout)
   return { approval: turn?.approval_policy, sandbox: turn?.sandbox_policy?.type }
+}
+
+// CODEX§11
+export const whoApprovedInTheLastTurnIn = (rollout: string): unknown =>
+  lastTurnIn(rollout)?.approvals_reviewer
+
+// CODEX§11
+export const everyApproverIn = (rollout: string): string[] => [
+  ...new Set([...rollout.matchAll(/"approvals_reviewer":"(\w+)"/g)].map(([, who]) => who))
+]
+
+export function lastCodexTurnPermissions(env: E2EEnv, sessionId: string): Record<string, unknown> {
+  return lastTurnPermissionsIn(codexRolloutText(env, sessionId))
 }

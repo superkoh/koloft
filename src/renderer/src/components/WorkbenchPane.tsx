@@ -27,6 +27,7 @@ import { BrowserActions } from './BrowserActions'
 import { BrowserAddressBar } from './BrowserAddressBar'
 import { PICK_MSG_PAGE_NOT_SHOWN, useElementPick } from './useElementPick'
 import type { GuestElement } from './BrowserGuest'
+import { guestElements, guestId, tabsWithAPopupOpen } from '../guestElements'
 import { stopEndsMount } from './browserMount'
 import {
   BOX_FIRST_FOCUSABLE,
@@ -61,7 +62,7 @@ import {
 } from '../editRegistry'
 import { historyKey, loadHistory, remember, saveHistory } from '../browserHistory'
 import { workspaceOfTab } from '../sessionRows'
-import { useStore } from '../store'
+import { useActiveOpenFile, useStore } from '../store'
 import {
   FILES_TAB_ID,
   activateTab,
@@ -69,6 +70,7 @@ import {
   cycleTab,
   dialogHasLiveOwner,
   emptyTabSet,
+  forgetPopup,
   mayDropForMemory,
   moveTab,
   navigateTab,
@@ -97,7 +99,6 @@ import {
   WebGuestHost,
   WebPageState,
   guestHistory,
-  guestId,
   guestUrl,
   type GuestEvents,
   type TabRuntime
@@ -157,7 +158,12 @@ export interface WorkbenchPaneProps {
   tabForSession: (sessionId: string) => string | undefined
   cdpOps: BrowserCdpOp[]
   onCdpDone: (opId: string) => void
-  onCdpCreate: (sessionId: string, url: string) => Promise<string | null>
+  onCdpCreate: (sessionId: string, url: string, popup?: number) => Promise<string | null>
+}
+
+function pagesWaitIn(tabIds: string[]): void {
+  useStore.getState().setPageAsks(tabIds.map((tabId) => ({ tabId })))
+  window.api.attention.pagesWaiting(tabIds)
 }
 
 export const WorkbenchPane = memo(function WorkbenchPane({
@@ -202,7 +208,9 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const [dlOpen, setDlOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [newMenuOpen, setNewMenuOpen] = useState(false)
-  const perms = useBrowserPermissions()
+  const perms = useBrowserPermissions(
+    (r) => (pageOfGuest(r.guestId)?.owner ?? ownerTab) === ownerTab
+  )
   const [audio, setAudio] = useState<TabAudio>({})
   const [fullscreenGuests, setFullscreenGuests] = useState<ReadonlySet<number>>(() => new Set())
   const [zoom, setZoom] = useState<string | null>(null)
@@ -216,7 +224,9 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   useEffect(() => subscribeDirty(bumpEdit), [])
 
   const files = useFilesController(ownerTab, treeRoot)
+  const readingSrc = useActiveOpenFile()?.src
   const refreshFiles = files.refresh
+  const closeFilesMenu = files.setMenu
   const { git, numstat, base, head, rootMissing, watchDead, firstReadFailed, reread } =
     useGitChangeSet(treeRoot, visible, files.baseChoice, files.refreshNonce)
   const openWebHere = useRef<(url: string) => void>(() => {})
@@ -266,7 +276,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const commentTo = useCommentTarget(session, onReturnFocus)
 
   const addressRef = useRef<HTMLInputElement>(null)
-  const els = useRef(new Map<string, GuestElement>())
+  const els = useRef(guestElements)
   const bodies = useRef(new Map<string, HTMLElement>())
   // PLATFORM§9
   const mountOrder = useRef<string[]>([])
@@ -284,6 +294,9 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const sessionCold = !!ownerTab && !liveTabs.has(ownerTab)
   const ofWorkspace = isWorkspaceWorkbenchKey(ownerTab)
   const canTerminal = !sessionCold && !ofWorkspace
+  const filesOnScreen = set.activeId === FILES_TAB_ID
+  const browseOnScreen = filesOnScreen && files.view === 'browse'
+  useEffect(() => closeFilesMenu(null), [filesOnScreen, files.view, closeFilesMenu])
   const liveTabsRef = useRef(liveTabs)
   liveTabsRef.current = liveTabs
 
@@ -303,12 +316,19 @@ export const WorkbenchPane = memo(function WorkbenchPane({
 
   const guestIdOf = useCallback((id: string): number => guestId(els.current.get(id)), [])
 
-  const ownerOfGuest = useCallback((gid: number): string | undefined => {
-    for (const [tabId, el] of els.current) {
-      if (guestId(el) === gid) return webIndexRef.current.get(tabId)?.owner
-    }
-    return undefined
-  }, [])
+  const pageOfGuest = useCallback(
+    (gid: number): { owner: string; tab: WorkbenchTab } | undefined => {
+      for (const [tabId, el] of els.current) {
+        if (guestId(el) === gid) return webIndexRef.current.get(tabId)
+      }
+      return undefined
+    },
+    []
+  )
+  const ownerOfGuest = useCallback(
+    (gid: number): string | undefined => pageOfGuest(gid)?.owner,
+    [pageOfGuest]
+  )
 
   const pinnedIds = useMemo(() => new Set(Object.values(pinned).flat()), [pinned])
   const pinnedRef = useRef(pinnedIds)
@@ -352,7 +372,9 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       next.push(id)
       const limit = globalLiveGuestLimit()
       while (next.length > limit) {
-        const victim = next.find((x) => x !== id && !pinnedRef.current.has(x))
+        const openers = tabsWithAPopupOpen()
+        const tied = (x: string): boolean => openers.has(x) || !!els.current.get(x)?.openerGuestId
+        const victim = next.find((x) => x !== id && !pinnedRef.current.has(x) && !tied(x))
         if (!victim) break
         next.splice(next.indexOf(victim), 1)
       }
@@ -647,7 +669,11 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       onUpdate(
         ownerTab,
         (prev) => {
-          box.r = openTab(prev, { ...opts, isDirty: (id) => isTabDirty(ownerTab, id) })
+          box.r = openTab(prev, {
+            ...opts,
+            isDirty: (id) => isTabDirty(ownerTab, id),
+            popupOpeners: tabsWithAPopupOpen()
+          })
           return box.r.set
         },
         () => {
@@ -762,12 +788,10 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const pageAskOwner = (ask: BrowserPermissionAsk): string | null =>
     ownerOfGuest(ask.guestId) ?? ownerTab
   const pagePerms = routePageAsks(perms.asks, pageAskOwner, ownerTab, visible)
+  const refusedPage = perms.refusal ? pageOfGuest(perms.refusal.guestId) : undefined
   const { waitingIn } = pagePerms
-  useEffect(() => {
-    const { setPageAsks } = useStore.getState()
-    setPageAsks(waitingIn.map((tabId) => ({ tabId })))
-    return () => setPageAsks([])
-  }, [waitingIn.join('\n')])
+  useEffect(() => pagesWaitIn(waitingIn), [waitingIn.join('\n')])
+  useEffect(() => () => pagesWaitIn([]), [])
   const permissionAskWaitsHere = !!pagePerms.shown
   useEffect(() => {
     if (!permissionAskWaitsHere || !ownerTab) return
@@ -936,20 +960,20 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       newMenuOpen ||
       partMenuOpen ||
       !!files.menu ||
-      files.outlineOpen ||
-      (!!activeTab && !!outlineOpen[activeTab.id])
+      (browseOnScreen && files.outlineOpen && files.readingCaps.hasOutline) ||
+      (!!activeTab && !!outlineOpen[activeTab.id] && activeCaps.hasOutline)
     if (anyMenu) {
       setMenuOpen(false)
       setDlOpen(false)
       setNewMenuOpen(false)
       closePartMenus()
       files.setMenu(null)
-      files.setOutlineOpen(false)
+      if (browseOnScreen) files.setOutlineOpen(false)
       if (activeTab) setOutlineOpen((prev) => ({ ...prev, [activeTab.id]: false }))
       rootRef.current?.focus()
       return
     }
-    if (files.searchOpen) {
+    if (browseOnScreen && files.searchOpen) {
       const inSearchRow = !!document.activeElement?.closest?.('.ft-search')
       if (!inSearchRow) files.toggleSearch()
       rootRef.current?.focus()
@@ -960,6 +984,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     zoom,
     findOpen,
     closeFind,
+    browseOnScreen,
     menuOpen,
     dlOpen,
     newMenuOpen,
@@ -968,6 +993,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     files,
     activeTab,
     outlineOpen,
+    activeCaps.hasOutline,
     onEscapeFellThrough
   ])
 
@@ -1014,8 +1040,11 @@ export const WorkbenchPane = memo(function WorkbenchPane({
         openFind()
         break
       case 'find-files':
-        if (set.activeId !== FILES_TAB_ID) activate(FILES_TAB_ID)
-        files.toggleSearch()
+        if (browseOnScreen) files.toggleSearch()
+        else {
+          activate(FILES_TAB_ID)
+          files.openSearch()
+        }
         break
       case 'cycle-next':
       case 'cycle-prev': {
@@ -1088,7 +1117,6 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     if (resetOwner.current === ownerTab) return
     resetOwner.current = ownerTab
     cancelPrompts()
-    setZoom(null)
   }, [ownerTab, cancelPrompts])
 
   useEffect(() => {
@@ -1234,6 +1262,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   useEffect(() => {
     closeFind()
   }, [activeTab?.id, ownerTab])
+  useLayoutEffect(() => setZoom(null), [activeTab?.id, ownerTab, readingSrc, files.view])
 
   useWatchlessRefresh(watchDead && visible, session, WATCHLESS_REFRESH_THROTTLE_MS, reread)
 
@@ -1258,12 +1287,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
           url: decision.target,
           source: 'user',
           sourceTabId: FILES_TAB_ID,
-          sourcePath: path
+          sourcePath: files.view === 'changes' ? path : undefined,
+          openedFromChanges: files.view === 'changes'
         },
         (r) => applyLive(r.tabId, decision.target)
       )
     },
-    [openHere, applyLive]
+    [openHere, applyLive, files.view]
   )
   const splitToFileTab = useCallback(
     (path: string, view: ArtifactView, scrollTop: number): void => {
@@ -1332,12 +1362,14 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       saveHistory(remember(loadHistory(), url, '', ws))
     }
     return {
-      element: (_owner, tabId, el) => {
+      element: (owner, tabId, el) => {
         if (el) {
           els.current.set(tabId, el)
           return
         }
         els.current.delete(tabId)
+        if (webIndexRef.current.get(tabId)?.tab.popup !== undefined)
+          latest.current.onUpdate(owner, (prev) => forgetPopup(prev, tabId))
         countedUrl.current.delete(tabId)
         setAudio((prev) => {
           if (!(tabId in prev)) return prev
@@ -1509,10 +1541,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
                     title="Back to source"
                     onClick={() => {
                       activate(backlink)
+                      if (backlink !== FILES_TAB_ID) return
+                      const fromChanges = !!activeTab?.openedFromChanges
+                      files.setView(fromChanges ? 'changes' : 'browse')
                       const from = activeTab?.sourcePath
-                      if (backlink === FILES_TAB_ID && from) {
-                        files.scrollToFile(relOf(from, treeRoot))
-                      }
+                      if (!from) return
+                      if (fromChanges) files.scrollToFile(relOf(from, treeRoot))
+                      else files.openInReadingArea(from)
                     }}
                   >
                     ← Back to source
@@ -1611,7 +1646,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
         onDismissRefusal={perms.dismissRefusal}
         onEscapeHatch={(origin) => {
           perms.dismissRefusal()
-          onExternalOpen(activeTab?.url || origin)
+          onExternalOpen(refusedPage?.tab.url || origin)
         }}
       />
 
@@ -1623,13 +1658,14 @@ export const WorkbenchPane = memo(function WorkbenchPane({
           const onScreen = visible && owner === ownerTab && tab.id === set.activeId && !sessionCold
           return (
             <WebGuestHost
-              key={`${tab.id}:${runtime[tab.id]?.mountToken ?? 0}`}
+              key={`${tab.id}:${runtime[tab.id]?.mountToken ?? 0}:${tab.popup ?? ''}`}
               owner={owner}
               tabId={tab.id}
               url={runtime[tab.id]?.pendingUrl || tab.url || ''}
               /* PLATFORM§9 */
               visible={onScreen || staged.has(tab.id)}
               staged={staged.has(tab.id) && !onScreen}
+              popup={tab.popup}
               events={guestEvents}
             />
           )

@@ -4,6 +4,7 @@ import { ownerTyped, ResourceGuard } from '../../src/main/resourceGuard'
 import type { TaggedProcess } from '../../src/main/machineTrees'
 
 const KOLOFT = 1
+const TERMINAL_HOST = 2
 const STARTED = 'Thu Nov 12 00:51:03 2026'
 
 const proc = (
@@ -22,19 +23,25 @@ const proc = (
 })
 
 const TWO_TABS_EACH_RUNNING_A_TOOL = (): TaggedProcess[] => [
-  proc(10, KOLOFT, 'away'),
+  proc(10, TERMINAL_HOST, 'away'),
   proc(11, 10, undefined),
-  proc(20, KOLOFT, 'watched'),
+  proc(20, TERMINAL_HOST, 'watched'),
   proc(21, 20, undefined)
 ]
 
 function setup(rows: TaggedProcess[], tabs = ['away', 'watched']) {
-  const world = { pressure: 1, rows, tabs, lookedAt: 'watched' as string | null }
+  const world = {
+    pressure: 1,
+    rows,
+    tabs,
+    lookedAt: 'watched' as string | null,
+    terminalHost: TERMINAL_HOST as number | undefined
+  }
   const ways: string[] = []
   const lines: string[] = []
   const states: MachineState[] = []
   const guard = new ResourceGuard({
-    koloftPid: KOLOFT,
+    koloftPids: () => [KOLOFT, world.terminalHost],
     read: async () => ({ pressure: world.pressure }),
     log: (line) => lines.push(line),
     agentTabsOnThisMac: () => world.tabs,
@@ -59,6 +66,17 @@ describe('giving way while memory stays critical', () => {
     await critical()
     expect(ways).toEqual(['-b 11'])
     expect(guard.state().slowed).toEqual(['away'])
+  })
+
+  it('never slows the first process of a tab opened by a terminal host that took over from one that died, only the tools under it', async () => {
+    const { ways, world, critical } = setup([
+      proc(10, 3, 'away'),
+      proc(11, 10, undefined),
+      proc(20, 3, 'watched')
+    ])
+    world.terminalHost = 3
+    await critical()
+    expect(ways).toEqual(['-b 11'])
   })
 
   it('does nothing at a single critical reading, nor at warning however long it lasts', async () => {
@@ -97,7 +115,10 @@ describe('giving way while memory stays critical', () => {
   })
 
   it('a tab with no tool running carries no mark', async () => {
-    const { guard, critical } = setup([proc(10, KOLOFT, 'away'), proc(20, KOLOFT, 'watched')])
+    const { guard, critical } = setup([
+      proc(10, TERMINAL_HOST, 'away'),
+      proc(20, TERMINAL_HOST, 'watched')
+    ])
     await critical()
     expect(guard.state()).toMatchObject({ critical: true, slowed: [] })
   })
@@ -178,10 +199,10 @@ describe('getting a slowed tab back to full speed', () => {
     ])
     await critical()
     world.rows = [
-      proc(10, KOLOFT, 'away'),
+      proc(10, TERMINAL_HOST, 'away'),
       proc(11, 999, undefined),
       proc(15, 998, undefined, { started: 'Thu Nov 12 01:00:00 2026' }),
-      proc(20, KOLOFT, 'watched'),
+      proc(20, TERMINAL_HOST, 'watched'),
       proc(21, 20, undefined)
     ]
     ways.length = 0
@@ -207,6 +228,12 @@ describe('getting a slowed tab back to full speed', () => {
     ways.length = 0
     await guard.free('away')
     expect(ways).toEqual(['-B 11'])
+  })
+
+  it('tools slowed by a Koloft that has gone are lifted by the next one that takes their tabs back, which never slowed them itself', async () => {
+    const { guard, ways } = setup(TWO_TABS_EACH_RUNNING_A_TOOL())
+    guard.liftWhatRanOnWithoutKoloft(['away'])
+    await vi.waitFor(() => expect(ways).toEqual(['-B 11']))
   })
 
   it('a slowed tab that comes on screen is lifted at once, without waiting for the next look', async () => {
@@ -273,7 +300,11 @@ describe('getting a slowed tab back to full speed', () => {
     const { guard, ways, world, critical } = setup(TWO_TABS_EACH_RUNNING_A_TOOL())
     await critical()
     world.tabs = ['watched']
-    world.rows = [proc(11, 999, undefined), proc(20, KOLOFT, 'watched'), proc(21, 20, undefined)]
+    world.rows = [
+      proc(11, 999, undefined),
+      proc(20, TERMINAL_HOST, 'watched'),
+      proc(21, 20, undefined)
+    ]
     ways.length = 0
     guard.forget('away')
     await guard.tick()

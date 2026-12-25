@@ -2,6 +2,7 @@ import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 import {
   ATTENTION_CHANGED,
   DIALOG_CLOSED,
+  MODEL_BUSY,
   QUESTION_ASKED,
   SESSION_BOUND,
   SESSION_STARTED,
@@ -28,12 +29,15 @@ export const plugin: PluginManifest = {
   name: 'Sessions core',
   does: 'Sessions, messages between them, worktrees, handoffs, and how a session’s question reaches you.',
   mandatory: true,
-  needs: [],
+  needs: ['inbox'],
   commands: [
     { verb: 'help' },
     { verb: 'session' },
     { verb: 'workspace' },
-    { verb: 'instructions' }
+    { verb: 'instructions' },
+    { verb: 'inbox' },
+    { verb: 'connector-setup', waitsForOwner: true },
+    { verb: 'gh-ask', waitsForOwner: true }
   ],
   text: [...TEXT, ...SKILL_TEXT],
   slotsEachAgentFills: [
@@ -63,6 +67,7 @@ export const plugin: PluginManifest = {
       TAB_FORGOTTEN.name,
       TURN_STARTED.name,
       TURN_ENDED.name,
+      MODEL_BUSY.name,
       QUESTION_ASKED.name,
       SESSION_BOUND.name,
       STATE_CHANGED.name,

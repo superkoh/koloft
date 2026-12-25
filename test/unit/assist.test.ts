@@ -1,15 +1,21 @@
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { koloftAssist } from '../../src/main/assist'
-import { agyTokenFile, oneShotAgyHome } from '../../src/agents/agy/main/agyAccounts'
-import type { AssistSetting, BackendId } from '../../src/shared/types'
-import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
+import { koloftAssist, type AssistDeps } from '../../src/main/assist'
+import type { FeedCard, FeedItem } from '../../src/core/connector'
+import { feedJudge } from '../../src/main/connectors'
+import {
+  AGENT_WITH_NO_TOOLS,
+  agyTokenFile,
+  oneShotAgyHome
+} from '../../src/agents/agy/main/agyAccounts'
+import type { BackendId } from '../../src/shared/types'
 import { EVERY_AGENTS_ONE_SHOT } from './helpers/agentOneShots'
+import { everyAccountHasTheJobsModel } from './helpers/assistModels'
 
 function recordingBinary(name: string, reply: string): { bin: string; log: string } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-'))
+  const dir = tempFolderGoneAfterTheTest('koloft-assist-')
   const bin = path.join(dir, name)
   const log = path.join(dir, 'calls')
   const replyFile = path.join(dir, 'reply')
@@ -26,6 +32,9 @@ function recordingBinary(name: string, reply: string): { bin: string; log: strin
 
 const nothingToCleanUp = (): void => {}
 
+const codexAnswers = (text: string): string =>
+  JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } })
+
 const REAL_ONE_SHOTS = { oneShot: (backend: BackendId) => EVERY_AGENTS_ONE_SHOT[backend] }
 
 const read = (file: string): string | null =>
@@ -37,97 +46,187 @@ const JOB = {
   prompt: 'Task:\nfix the login crash'
 }
 
-const picksOf = (assist: AssistSetting) => () => ({
-  assist,
-  sessionMethods: DEFAULT_SETTINGS.sessionMethods,
-  accounts: []
-})
-
-function assistWith(
-  assist: AssistSetting,
-  bins: Partial<Record<BackendId, string>>,
-  off: BackendId[] = []
-) {
+function assistWith(bins: Partial<Record<BackendId, string>>, off: BackendId[] = []) {
   return koloftAssist({
-    picks: picksOf(assist),
     enabled: (backend) => !off.includes(backend),
     ...REAL_ONE_SHOTS,
-    target: async (backend) => {
+    modelFor: everyAccountHasTheJobsModel,
+    target: async (backend, model) => {
       const binary = bins[backend]
       if (!binary) return null
       const env = backend === 'codex' ? { CODEX_HOME: '/homes/work' } : {}
-      return { binary, env, done: nothingToCleanUp }
-    },
-    onThisAccount: async (_backend, asked) => asked
+      return { binary, env, model, done: nothingToCleanUp }
+    }
   })
 }
 
+const AGY_ANSWERS = (text: string): string => JSON.stringify({ status: 'SUCCESS', response: text })
+
+const ran = (log: string): boolean => read(log + '.argv') !== null
+
+async function withAssistTimeout<T>(
+  ms: number,
+  use: (fresh: typeof koloftAssist) => T
+): Promise<T> {
+  vi.resetModules()
+  process.env.KOLOFT_ASSIST_TIMEOUT_MS = String(ms)
+  try {
+    const { koloftAssist: fresh } = await import('../../src/main/assist')
+    return use(fresh)
+  } finally {
+    delete process.env.KOLOFT_ASSIST_TIMEOUT_MS
+  }
+}
+
 describe('Koloft Assist', () => {
-  it('runs with nothing chosen, on whichever tool has an account', async () => {
-    const codex = recordingBinary('codex', 'From Codex')
-    expect((await assistWith({}, { codex: codex.bin })(JOB))?.trim()).toBe('From Codex')
-  })
-
-  it('answers nothing when neither tool has a Koloft account to run on', async () => {
-    expect(await assistWith({ backend: 'codex' }, {})(JOB)).toBeNull()
-  })
-
-  it('runs on the other tool when the chosen one has no usable account', async () => {
+  it('runs on Claude, then Codex, then Antigravity: the first agent that is on and has an account answers, and the ones after it never run', async () => {
     const claude = recordingBinary('claude', 'From Claude')
-    const reply = await assistWith({ backend: 'codex' }, { claude: claude.bin })(JOB)
-    expect(reply?.trim()).toBe('From Claude')
+    const codex = recordingBinary('codex', codexAnswers('From Codex'))
+    const agy = recordingBinary('agy', AGY_ANSWERS('From Antigravity'))
+    expect(
+      (await assistWith({ claude: claude.bin, codex: codex.bin, agy: agy.bin })(JOB))?.trim()
+    ).toBe('From Claude')
+    expect([ran(codex.log), ran(agy.log)]).toEqual([false, false])
+    expect((await assistWith({ codex: codex.bin, agy: agy.bin })(JOB))?.trim()).toBe('From Codex')
+    expect(ran(agy.log)).toBe(false)
+    expect(await assistWith({ agy: agy.bin })(JOB)).toBe('From Antigravity')
   })
 
-  it('runs on the next tool when making the chosen one’s target throws', async () => {
-    const claude = recordingBinary('claude', 'From Claude')
+  it('answers nothing when no agent has a Koloft account to run on', async () => {
+    expect(await assistWith({})(JOB)).toBeNull()
+  })
+
+  it('runs on the next agent when making one’s target throws', async () => {
+    const codex = recordingBinary('codex', codexAnswers('From Codex'))
     const reply = await koloftAssist({
-      picks: picksOf({ backend: 'agy' }),
       enabled: () => true,
       ...REAL_ONE_SHOTS,
-      target: async (backend) => {
-        if (backend === 'agy') throw new Error('ENOSPC: no space left on device, mkdtemp')
-        if (backend === 'claude') return { binary: claude.bin, env: {}, done: nothingToCleanUp }
+      modelFor: everyAccountHasTheJobsModel,
+      target: async (backend, model) => {
+        if (backend === 'claude') throw new Error('ENOSPC: no space left on device, mkdtemp')
+        if (backend === 'codex')
+          return { binary: codex.bin, env: {}, model, done: nothingToCleanUp }
         return null
-      },
-      onThisAccount: async (_backend, asked) => asked
+      }
     })(JOB)
-    expect(reply?.trim()).toBe('From Claude')
+    expect(reply?.trim()).toBe('From Codex')
   })
 
-  it('never runs the next tool of a job cancelled while the target that throws was being made', async () => {
-    const claude = recordingBinary('claude', 'From Claude')
+  it('never runs the next agent of a job cancelled while the target that throws was being made', async () => {
+    const codex = recordingBinary('codex', codexAnswers('From Codex'))
     const cancel = new AbortController()
     const reply = await koloftAssist({
-      picks: picksOf({ backend: 'agy' }),
       enabled: () => true,
       ...REAL_ONE_SHOTS,
-      target: async (backend) => {
-        if (backend === 'agy') {
+      modelFor: everyAccountHasTheJobsModel,
+      target: async (backend, model) => {
+        if (backend === 'claude') {
           cancel.abort()
           throw new Error('ENOSPC: no space left on device, mkdtemp')
         }
-        return backend === 'claude' ? { binary: claude.bin, env: {}, done: nothingToCleanUp } : null
-      },
-      onThisAccount: async (_backend, asked) => asked
+        return backend === 'codex'
+          ? { binary: codex.bin, env: {}, model, done: nothingToCleanUp }
+          : null
+      }
     })({ ...JOB, signal: cancel.signal })
     expect(reply).toBeNull()
-    expect(read(claude.log + '.argv')).toBeNull()
+    expect(ran(codex.log)).toBe(false)
   })
 
-  it('never runs a tool turned off in Settings ▸ Sessions, even when it is the chosen one', async () => {
-    const codex = recordingBinary('codex', 'From Codex')
+  it('never runs an agent turned off in Settings ▸ Sessions', async () => {
+    const codex = recordingBinary('codex', codexAnswers('From Codex'))
     const claude = recordingBinary('claude', 'From Claude')
-    const reply = await assistWith({ backend: 'codex' }, { codex: codex.bin, claude: claude.bin }, [
-      'codex'
-    ])(JOB)
-    expect(reply?.trim()).toBe('From Claude')
-    expect(read(codex.log + '.argv')).toBeNull()
+    const reply = await assistWith({ codex: codex.bin, claude: claude.bin }, ['claude'])(JOB)
+    expect(reply?.trim()).toBe('From Codex')
+    expect(ran(claude.log)).toBe(false)
+  })
+
+  it('runs on the next agent when a run fails, without running the failed agent again', async () => {
+    const dir = tempFolderGoneAfterTheTest('koloft-assist-fails-')
+    const claude = path.join(dir, 'claude')
+    const runs = path.join(dir, 'runs')
+    fs.writeFileSync(
+      claude,
+      `#!/bin/sh\ncat > /dev/null\necho x >> ${JSON.stringify(runs)}\necho "There's an issue with the selected model (haiku)." >&2\nexit 1\n`,
+      { mode: 0o755 }
+    )
+    const codex = recordingBinary('codex', codexAnswers('From Codex'))
+    const reply = await assistWith({ claude, codex: codex.bin })(JOB)
+    expect(reply?.trim()).toBe('From Codex')
+    expect(read(runs)?.trim().split('\n')).toHaveLength(1)
+  })
+
+  it('runs on the next agent when a run ends fine but holds no answer', async () => {
+    const codex = recordingBinary('codex', 'nothing but chatter')
+    const agy = recordingBinary('agy', AGY_ANSWERS('From Antigravity'))
+    const reply = await assistWith({ codex: codex.bin, agy: agy.bin })(JOB)
+    expect(reply).toBe('From Antigravity')
+    expect(ran(codex.log)).toBe(true)
+  })
+
+  it('runs on the next agent when no account of an agent has its small-job model, never asking that agent for a target', async () => {
+    const codex = recordingBinary('codex', codexAnswers('From Codex'))
+    const targets: BackendId[] = []
+    const reply = await koloftAssist({
+      enabled: () => true,
+      ...REAL_ONE_SHOTS,
+      modelFor: async (backend, table) =>
+        backend === 'claude' ? null : everyAccountHasTheJobsModel(backend, table),
+      target: async (backend, model) => {
+        targets.push(backend)
+        return { binary: codex.bin, env: {}, model, done: nothingToCleanUp }
+      }
+    })(JOB)
+    expect(reply?.trim()).toBe('From Codex')
+    expect(targets).toEqual(['codex'])
+  })
+
+  it('calls no AI when no agent’s accounts have its small-job model, so the job goes its way without AI', async () => {
+    const targets: BackendId[] = []
+    const reply = await koloftAssist({
+      enabled: () => true,
+      ...REAL_ONE_SHOTS,
+      modelFor: async () => null,
+      target: async (backend) => {
+        targets.push(backend)
+        return null
+      }
+    })(JOB)
+    expect(reply).toBeNull()
+    expect(targets).toEqual([])
+  })
+
+  // CC§9 CODEX§15 AGY§21
+  it('checks each agent’s own small-job model for the job on its accounts, then asks for an account to run on with the model found and the accounts that list it', async () => {
+    const checked: unknown[] = []
+    const asked: unknown[] = []
+    const onAccounts = { work: 'gemini-4.1-hydrogen' }
+    await koloftAssist({
+      enabled: () => true,
+      ...REAL_ONE_SHOTS,
+      modelFor: async (backend, table) => {
+        checked.push([backend, table])
+        return backend === 'agy'
+          ? { ok: true, pick: { model: 'gemini-4.1-hydrogen', effort: 'low' }, onAccounts }
+          : null
+      },
+      target: async (backend, model, on) => {
+        asked.push([backend, model, on])
+        return null
+      }
+    })({ ...JOB, row: 'route' })
+    expect(checked).toEqual([
+      ['claude', { model: 'sonnet', effort: 'low' }],
+      ['codex', { model: 'gpt-6.1-sol', effort: 'low' }],
+      ['agy', { model: 'gemini-4-hydrogen', effort: 'low' }]
+    ])
+    expect(asked).toEqual([['agy', 'gemini-4.1-hydrogen', onAccounts]])
   })
 
   // CC§9
   it('on Claude, runs one Haiku print with the job’s system prompt and no tools, the prompt on stdin', async () => {
     const claude = recordingBinary('claude', 'Fix Login Crash')
-    const reply = await assistWith({ backend: 'claude' }, { claude: claude.bin })(JOB)
+    const reply = await assistWith({ claude: claude.bin })(JOB)
     expect(reply?.trim()).toBe('Fix Login Crash')
     const argv = read(claude.log + '.argv')!.split('\n')
     expect(argv.slice(0, 3)).toEqual(['-p', '--model', 'haiku'])
@@ -135,15 +234,23 @@ describe('Koloft Assist', () => {
     expect(read(claude.log + '.stdin')).toBe(JOB.prompt)
   })
 
-  // CODEX§15
-  it('on Codex, runs one throwaway gpt-6-luna exec at low effort with no approvals in the picked account’s home, the system text ahead of the prompt on stdin', async () => {
-    const codex = recordingBinary('codex', 'Fix Login Crash')
-    const reply = await assistWith({ backend: 'codex' }, { codex: codex.bin })(JOB)
-    expect(reply?.trim()).toBe('Fix Login Crash')
+  // CODEX§15 CODEX§43
+  it('on Codex, runs one throwaway gpt-6-luna exec at low effort with no approvals in the picked account’s home, the system text ahead of the prompt on stdin, and answers with its last message', async () => {
+    const codex = recordingBinary(
+      'codex',
+      [
+        JSON.stringify({ type: 'thread.started', thread_id: 't' }),
+        codexAnswers('Thinking it over'),
+        codexAnswers('Fix Login Crash'),
+        JSON.stringify({ type: 'turn.completed' })
+      ].join('\n')
+    )
+    const reply = await assistWith({ codex: codex.bin })(JOB)
+    expect(reply).toBe('Fix Login Crash')
     const argv = read(codex.log + '.argv')!
       .trim()
       .split('\n')
-    expect(argv[0]).toBe('exec')
+    expect(argv.slice(0, 2)).toEqual(['exec', '--json'])
     expect(argv).toContain('--ephemeral')
     expect(argv[argv.indexOf('-m') + 1]).toBe('gpt-6-luna')
     const settings = argv.flatMap((a, i) => (argv[i - 1] === '-c' ? [a] : []))
@@ -154,178 +261,239 @@ describe('Koloft Assist', () => {
     expect(read(codex.log + '.home')?.trim()).toBe('/homes/work')
   })
 
-  it('runs a job on the model and effort its row picked, and on the row’s own tool', async () => {
-    const claude = recordingBinary('claude', 'NEWS')
-    const codex = recordingBinary('codex', 'NEWS')
-    await assistWith(
-      { backend: 'codex', rows: { turn: { backend: 'claude', model: 'opus', effort: 'high' } } },
-      { claude: claude.bin, codex: codex.bin }
-    )({ ...JOB, row: 'turn' })
-    expect(
-      read(claude.log + '.argv')!
-        .split('\n')
-        .slice(0, 5)
-    ).toEqual(['-p', '--model', 'opus', '--effort', 'high'])
-    expect(read(codex.log + '.argv')).toBeNull()
+  describe('judging a piece of news from outside leaves the model no working tool', () => {
+    const NEWS: FeedItem = {
+      id: 'thread-1',
+      othersMark: '1',
+      anyMark: '1',
+      at: 1,
+      why: 'it was sent to you',
+      level: 'normal'
+    }
+    const CARD: FeedCard = {
+      card: { title: 'Mail from Ann' },
+      facts: { from: 'ann@acme.test' },
+      forJudge: 'Can you look at this?'
+    }
+
+    async function argvOfTheJudgeOn(
+      backend: BackendId,
+      reply: (text: string) => string
+    ): Promise<string[]> {
+      const { bin, log } = recordingBinary(backend, reply('{"keep":true}'))
+      const judge = feedJudge(assistWith({ [backend]: bin }))
+      const verdict = await judge('No newsletters', NEWS, CARD, new AbortController().signal)
+      expect(verdict).toEqual({ keep: true })
+      return read(log + '.argv')!.split('\n')
+    }
+    const valuesOf = (argv: string[], flag: string): string[] =>
+      argv.flatMap((a, i) => (argv[i - 1] === flag ? [a] : []))
+
+    // CC§9
+    it('on Claude, with an empty list of tools', async () => {
+      const argv = await argvOfTheJudgeOn('claude', (text) => text)
+      expect(valuesOf(argv, '--tools')).toEqual([''])
+    })
+
+    // CODEX§48
+    it('on Codex, with every feature that brings a tool turned off', async () => {
+      const argv = await argvOfTheJudgeOn('codex', codexAnswers)
+      expect(valuesOf(argv, '--disable').sort()).toEqual([
+        'apps',
+        'code_mode_host',
+        'goals',
+        'image_generation',
+        'plugins',
+        'shell_tool',
+        'sleep_tool',
+        'view_image'
+      ])
+      expect(valuesOf(argv, '-c')).toEqual(
+        expect.arrayContaining([
+          'web_search="disabled"',
+          'agents.enabled=false',
+          'features.multi_agent_v2.disable_native_tools=true',
+          'tools.experimental_request_user_input.enabled=false'
+        ])
+      )
+    })
+
+    // AGY§42
+    it('on Antigravity, as the custom agent that has no tools', async () => {
+      const argv = await argvOfTheJudgeOn('agy', AGY_ANSWERS)
+      expect(valuesOf(argv, '--agent')).toEqual([AGENT_WITH_NO_TOOLS])
+    })
   })
 
   // AGY§21
-  it('runs a job on the model its account has in place of the picked one, without the thinking level that model does not take', async () => {
-    const agy = recordingBinary('agy', JSON.stringify({ status: 'SUCCESS', response: 'NEWS' }))
+  it('runs a job on the picked account’s own id of the model, at the thinking level the check kept', async () => {
+    const agy = recordingBinary('agy', AGY_ANSWERS('NEWS'))
     const reply = await koloftAssist({
-      picks: picksOf({
-        backend: 'agy',
-        rows: { turn: { backend: 'agy', model: 'gemini-4-neon', effort: 'xhigh' } }
-      }),
-      enabled: () => true,
+      enabled: (backend) => backend === 'agy',
       ...REAL_ONE_SHOTS,
-      target: async () => ({ binary: agy.bin, env: {}, done: nothingToCleanUp }),
-      onThisAccount: async () => ({ model: 'gemini-4-argon' })
-    })({ ...JOB, row: 'turn' })
+      modelFor: async () => ({
+        ok: true,
+        pick: { model: 'gemini-4.1-neon' },
+        onAccounts: { work: 'gemini-4-neon', home: 'gemini-4.1-neon' }
+      }),
+      target: async () => ({
+        binary: agy.bin,
+        env: {},
+        model: 'gemini-4-neon',
+        done: nothingToCleanUp
+      })
+    })({ ...JOB, row: 'route' })
     expect(reply).toBe('NEWS')
     const argv = read(agy.log + '.argv')!
       .trim()
       .split('\n')
-    expect(argv.slice(argv.indexOf('json') + 1)).toEqual(['--model', 'gemini-4-argon'])
+    expect(argv.slice(argv.indexOf('json') + 1)).toEqual(['--model', 'gemini-4-neon'])
   })
 
   it('removes the throwaway folder, and the copy of the sign-in token in it, of a job cancelled while its target was being made', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-cancelled-'))
+    const root = tempFolderGoneAfterTheTest('koloft-assist-cancelled-')
     const home = path.join(root, 'agy-homes', 'work')
     fs.mkdirSync(path.dirname(agyTokenFile(home)), { recursive: true })
     fs.writeFileSync(agyTokenFile(home), 'made-up token', { mode: 0o600 })
-    const agy = recordingBinary('agy', JSON.stringify({ status: 'SUCCESS', response: 'NEWS' }))
+    const agy = recordingBinary('agy', AGY_ANSWERS('NEWS'))
     const cancel = new AbortController()
     let shotDir = ''
     const reply = await koloftAssist({
-      picks: picksOf({ backend: 'agy' }),
-      enabled: () => true,
+      enabled: (backend) => backend === 'agy',
       ...REAL_ONE_SHOTS,
-      target: async () => {
+      modelFor: everyAccountHasTheJobsModel,
+      target: async (_backend, model) => {
         const shot = oneShotAgyHome(home, path.join(root, 'agy-one-shots'), false)
         shotDir = shot.dir
         cancel.abort()
-        return { binary: agy.bin, env: {}, args: [`--gemini_dir=${shot.dir}`], done: shot.done }
-      },
-      onThisAccount: async (_backend, asked) => asked
+        return {
+          binary: agy.bin,
+          env: {},
+          args: [`--gemini_dir=${shot.dir}`],
+          model,
+          done: shot.done
+        }
+      }
     })({ ...JOB, signal: cancel.signal })
     expect(reply).toBeNull()
-    expect(read(agy.log + '.argv')).toBeNull()
+    expect(ran(agy.log)).toBe(false)
     await vi.waitFor(() => expect(fs.existsSync(shotDir)).toBe(false))
   })
 
-  it('counts the wait for the account’s models toward the job’s time limit', async () => {
-    const LIMIT_MS = 1000
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-wait-'))
-    const bin = path.join(dir, 'claude')
-    fs.writeFileSync(
-      bin,
-      `#!/bin/sh\ncat > /dev/null\nsleep ${(0.6 * LIMIT_MS) / 1000}\necho ok\n`,
-      {
-        mode: 0o755
-      }
-    )
-    vi.resetModules()
-    process.env.KOLOFT_ASSIST_TIMEOUT_MS = String(LIMIT_MS)
-    try {
-      const { koloftAssist: fresh } = await import('../../src/main/assist')
-      const answerAfterWaiting = (waitMs: number): Promise<string | null> =>
+  describe('one time limit for the whole job', () => {
+    it('runs on the next agent when one gives no answer within its own time limit', async () => {
+      const LIMIT_MS = 3000
+      const dir = tempFolderGoneAfterTheTest('koloft-assist-silent-')
+      const claude = path.join(dir, 'claude')
+      fs.writeFileSync(claude, '#!/bin/sh\ncat > /dev/null\nexec sleep 30\n', { mode: 0o755 })
+      const codex = recordingBinary('codex', codexAnswers('From Codex'))
+      const started = Date.now()
+      const reply = await withAssistTimeout(LIMIT_MS, (fresh) =>
         fresh({
-          picks: picksOf({ backend: 'claude' }),
           enabled: () => true,
           ...REAL_ONE_SHOTS,
-          target: async () => ({ binary: bin, env: {}, done: nothingToCleanUp }),
-          onThisAccount: (_backend, asked) =>
-            new Promise((done) => setTimeout(() => done(asked), waitMs))
+          modelFor: everyAccountHasTheJobsModel,
+          target: async (backend, model) =>
+            backend === 'claude'
+              ? { binary: claude, env: {}, model, done: nothingToCleanUp }
+              : backend === 'codex'
+                ? { binary: codex.bin, env: {}, model, done: nothingToCleanUp }
+                : null
         })(JOB)
-      expect((await answerAfterWaiting(0))?.trim()).toBe('ok')
-      expect(await answerAfterWaiting(0.7 * LIMIT_MS)).toBeNull()
-    } finally {
-      delete process.env.KOLOFT_ASSIST_TIMEOUT_MS
-    }
+      )
+      expect(reply?.trim()).toBe('From Codex')
+      expect(Date.now() - started).toBeLessThan(2 * LIMIT_MS)
+    }, 10_000)
+
+    it('starts no further agent once too little of the job’s time is left, counting the wait for each agent’s model check', async () => {
+      const LIMIT_MS = 1500
+      const asked: BackendId[] = []
+      const reply = await withAssistTimeout(LIMIT_MS, (fresh) =>
+        fresh({
+          enabled: () => true,
+          ...REAL_ONE_SHOTS,
+          modelFor: async (backend) => {
+            asked.push(backend)
+            await new Promise((done) => setTimeout(done, 0.8 * LIMIT_MS))
+            return null
+          },
+          target: async () => null
+        })(JOB)
+      )
+      expect(reply).toBeNull()
+      expect(asked).toEqual(['claude'])
+    })
+
+    it('starts no run, and gives back the agent’s target, when too little of the job’s time is left once its model check and target are ready', async () => {
+      const LIMIT_MS = 1500
+      const claude = recordingBinary('claude', 'From Claude')
+      let givenBack = 0
+      const reply = await withAssistTimeout(LIMIT_MS, (fresh) =>
+        fresh({
+          enabled: () => true,
+          ...REAL_ONE_SHOTS,
+          modelFor: async (backend, table) => {
+            await new Promise((done) => setTimeout(done, 0.8 * LIMIT_MS))
+            return everyAccountHasTheJobsModel(backend, table)
+          },
+          target: async (backend, model) =>
+            backend === 'claude'
+              ? {
+                  binary: claude.bin,
+                  env: {},
+                  model,
+                  done: () => {
+                    givenBack += 1
+                  }
+                }
+              : null
+        })(JOB)
+      )
+      expect(reply).toBeNull()
+      expect(ran(claude.log)).toBe(false)
+      expect(givenBack).toBe(1)
+    })
   })
 
-  describe('a model the account does not take', () => {
-    function codexWithout(model: string): { bin: string; models: () => string[] } {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-refused-'))
-      const bin = path.join(dir, 'codex')
-      const asked = path.join(dir, 'asked')
-      fs.writeFileSync(
-        bin,
-        `#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' "$*" >> ${JSON.stringify(asked)}\n` +
-          `case "$*" in *${model}*) echo "ERROR: The '${model}' model is not supported when using Codex with a ChatGPT account." >&2; exit 1 ;; esac\necho ACT\n`,
-        { mode: 0o755 }
-      )
-      return {
-        bin,
-        models: () =>
-          (read(asked) ?? '')
-            .trim()
-            .split('\n')
-            .map((argv) => argv.match(/-m (\S+)/)?.[1] ?? '')
-      }
-    }
-
-    // CODEX§15
-    it('runs once more on the model every account takes, when the refused one came from Koloft’s own table', async () => {
-      const codex = codexWithout('gpt-6.1-sol')
-      const reply = await assistWith(
-        { backend: 'codex' },
-        { codex: codex.bin }
-      )({
-        ...JOB,
-        row: 'turn'
-      })
-      expect(reply?.trim()).toBe('ACT')
-      expect(codex.models()).toEqual(['gpt-6.1-sol', 'gpt-6-luna'])
+  // CODEX§43
+  describe('a Codex model at capacity', () => {
+    const SAYS_AT_CAPACITY = JSON.stringify({
+      type: 'error',
+      message: 'Reconnecting... 1/5 (Selected model is at capacity. Please try a different model.)'
     })
 
-    // AGY§21
-    it('on Antigravity, which names no model that every account takes, runs once more with no model named', async () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-refused-'))
-      const bin = path.join(dir, 'agy')
+    it('stops the run as soon as it says so and runs the job on the next agent', async () => {
+      const dir = tempFolderGoneAfterTheTest('koloft-assist-busy-')
+      const codex = path.join(dir, 'codex')
       const runs = path.join(dir, 'runs')
       fs.writeFileSync(
-        bin,
-        `#!/bin/sh\ncase "$*" in *--model*) echo "named a model" >> ${JSON.stringify(runs)}; echo "invalid model selection" >&2; exit 1 ;; esac\n` +
-          `echo "named none" >> ${JSON.stringify(runs)}\necho '{"status":"SUCCESS","response":"ACT"}'\n`,
+        codex,
+        `#!/bin/sh\ncat > /dev/null\necho x >> ${JSON.stringify(runs)}\necho '${SAYS_AT_CAPACITY}'\nexec sleep 30\n`,
         { mode: 0o755 }
       )
-      const reply = await assistWith({ backend: 'agy' }, { agy: bin })(JOB)
-      expect(reply).toBe('ACT')
-      expect(read(runs)?.trim().split('\n')).toEqual(['named a model', 'named none'])
-    })
-
-    it('does not run again after a failure that is not about the model', async () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-auth-'))
-      const bin = path.join(dir, 'codex')
-      const runs = path.join(dir, 'runs')
-      fs.writeFileSync(
-        bin,
-        `#!/bin/sh\ncat > /dev/null\necho x >> ${JSON.stringify(runs)}\necho "ERROR: not signed in" >&2\nexit 1\n`,
-        { mode: 0o755 }
-      )
-      const reply = await assistWith({ backend: 'codex' }, { codex: bin })({ ...JOB, row: 'turn' })
-      expect(reply).toBeNull()
+      const agy = recordingBinary('agy', AGY_ANSWERS('From Antigravity'))
+      const started = Date.now()
+      const reply = await assistWith({ codex, agy: agy.bin })({ ...JOB, row: 'route' })
+      expect(reply).toBe('From Antigravity')
       expect(read(runs)?.trim().split('\n')).toHaveLength(1)
+      expect(Date.now() - started).toBeLessThan(5_000)
     })
 
-    it('answers nothing, with no second run, when the owner picked that model', async () => {
-      const codex = codexWithout('gpt-6-astra')
-      const reply = await assistWith(
-        { backend: 'codex', rows: { turn: { backend: 'codex', model: 'gpt-6-astra' } } },
-        { codex: codex.bin }
-      )({ ...JOB, row: 'turn' })
-      expect(reply).toBeNull()
-      expect(codex.models()).toEqual(['gpt-6-astra'])
+    it('takes an answer that only quotes the words', async () => {
+      const codex = recordingBinary(
+        'codex',
+        codexAnswers('Codex said: Selected model is at capacity. Please try a different model.')
+      )
+      const reply = await assistWith({ codex: codex.bin })({ ...JOB, row: 'route' })
+      expect(reply).toBe('Codex said: Selected model is at capacity. Please try a different model.')
     })
   })
 
   describe('a Codex one-shot that is late', () => {
-    const LIMIT_MS = 1000
+    const LIMIT_MS = 2500
 
     function codexThatAnswersOnTry(answers: string[]): { bin: string; tries: () => number } {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-late-'))
+      const dir = tempFolderGoneAfterTheTest('koloft-assist-late-')
       const bin = path.join(dir, 'codex')
       const count = path.join(dir, 'tries')
       const cases = answers.map((step, i) => `  ${i + 1}) ${step} ;;`).join('\n')
@@ -339,48 +507,90 @@ describe('Koloft Assist', () => {
       return { bin, tries: () => read(count)?.trim().split('\n').length ?? 0 }
     }
 
-    async function lateAssist(codex: string) {
-      vi.resetModules()
-      process.env.KOLOFT_ASSIST_TIMEOUT_MS = String(LIMIT_MS)
-      try {
-        const { koloftAssist: fresh } = await import('../../src/main/assist')
-        return fresh({
-          picks: picksOf({
-            backend: 'codex',
-            rows: { title: { backend: 'codex', model: 'gpt-6-luna' } }
-          }),
-          enabled: () => true,
+    const lateAssist = (codex: string, limitMs = LIMIT_MS, before?: AssistDeps['modelFor']) =>
+      withAssistTimeout(limitMs, (fresh) =>
+        fresh({
+          enabled: (backend) => backend !== 'agy',
           ...REAL_ONE_SHOTS,
-          target: async () => ({ binary: codex, env: {}, done: nothingToCleanUp }),
-          onThisAccount: async (_backend, asked) => asked
+          modelFor: async (backend, table) =>
+            backend === 'claude'
+              ? (before?.(backend, table) ?? null)
+              : everyAccountHasTheJobsModel(backend, table),
+          target: async (backend, model) =>
+            backend === 'codex' ? { binary: codex, env: {}, model, done: nothingToCleanUp } : null
         })
-      } finally {
-        delete process.env.KOLOFT_ASSIST_TIMEOUT_MS
-      }
-    }
+      )
 
     // CODEX§15
-    it('starts a second try at the time limit and answers with whichever comes back first', async () => {
-      const codex = codexThatAnswersOnTry(['exec sleep 30', 'echo From the second try'])
-      const reply = await (await lateAssist(codex.bin))(JOB)
+    it('starts a second try one time limit after the first and answers with whichever comes back first', async () => {
+      const codex = codexThatAnswersOnTry([
+        'exec sleep 30',
+        `echo '${codexAnswers('From the second try')}'`
+      ])
+      const assist = await lateAssist(codex.bin)
+      const started = Date.now()
+      const reply = await assist(JOB)
       expect(reply?.trim()).toBe('From the second try')
       expect(codex.tries()).toBe(2)
-    })
+      expect(Date.now() - started).toBeGreaterThanOrEqual(LIMIT_MS)
+    }, 10_000)
 
     it('still takes the first try’s answer when it comes in after the second try started', async () => {
       const codex = codexThatAnswersOnTry([
-        `until [ "$(count_tries)" -ge 2 ]; do sleep 0.05; done; sleep ${(0.4 * LIMIT_MS) / 1000}; echo From the first try`,
+        `until [ "$(count_tries)" -ge 2 ]; do sleep 0.05; done; sleep ${(0.4 * LIMIT_MS) / 1000}; echo '${codexAnswers('From the first try')}'`,
         'exec sleep 30'
       ])
       const reply = await (await lateAssist(codex.bin))(JOB)
       expect(reply?.trim()).toBe('From the first try')
       expect(codex.tries()).toBe(2)
-    })
+    }, 10_000)
 
     it('does not try again when the first try fails before the time limit', async () => {
-      const codex = codexThatAnswersOnTry(['exit 1', 'echo From the second try'])
+      const codex = codexThatAnswersOnTry([
+        'exit 1',
+        `echo '${codexAnswers('From the second try')}'`
+      ])
       expect(await (await lateAssist(codex.bin))(JOB)).toBeNull()
       expect(codex.tries()).toBe(1)
+    })
+
+    describe('after an agent before it used part of the job’s time', () => {
+      const ROOMY_LIMIT_MS = 3000
+      const JOB_ENDS_BY_MS = 2 * ROOMY_LIMIT_MS
+      const SLACK_MS = 1000
+      const claudeChecksFor =
+        (ms: number): AssistDeps['modelFor'] =>
+        () =>
+          new Promise((done) => setTimeout(() => done(null), ms))
+
+      async function timedLateRun(
+        claudeMs: number
+      ): Promise<{ reply: string | null; tries: number; tookMs: number }> {
+        const codex = codexThatAnswersOnTry([
+          'exec sleep 30',
+          `echo '${codexAnswers('From the second try')}'`
+        ])
+        const assist = await lateAssist(codex.bin, ROOMY_LIMIT_MS, claudeChecksFor(claudeMs))
+        const started = Date.now()
+        const reply = await assist(JOB)
+        return { reply, tries: codex.tries(), tookMs: Date.now() - started }
+      }
+
+      // CODEX§15
+      it('still gets its second try while a whole time limit and a little more is left, and ends by the job’s deadline', async () => {
+        const run = await timedLateRun(0.1 * ROOMY_LIMIT_MS)
+        expect(run.reply?.trim()).toBe('From the second try')
+        expect(run.tries).toBe(2)
+        expect(run.tookMs).toBeLessThan(JOB_ENDS_BY_MS + SLACK_MS)
+      }, 15_000)
+
+      // CODEX§15
+      it('gets one plain run with no second try once less than that is left, and still ends by the job’s deadline', async () => {
+        const run = await timedLateRun(0.5 * ROOMY_LIMIT_MS)
+        expect(run.reply).toBeNull()
+        expect(run.tries).toBe(1)
+        expect(run.tookMs).toBeLessThan(JOB_ENDS_BY_MS + SLACK_MS)
+      }, 15_000)
     })
   })
 })

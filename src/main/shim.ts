@@ -1,14 +1,10 @@
 import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import { keychainNamespace } from '@shared/types'
 import type { AgentShimScript } from '@core/agent/agentsMain'
-import { OPEN_SHIM_HEAD, OPEN_SHIM_TARGET } from './openShimScript'
-import { SHARED_FOLDER_AGENT_SHIM } from './agentShim'
-import {
-  SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS,
-  writeSudoShims
-} from '@plugins/passwords/main/sudoShim'
+import { KOLOFT_IS_RUNNING, OPEN_SHIM_HEAD, OPEN_SHIM_TARGET } from './openShimScript'
+import { buildSharedFolderAgentShim, type WriteSudoShims } from './agentShim'
+import { removeSecretsLeftInPicks } from './pickRequests'
 import { ghWrapperScript, gitCredentialHelperScript } from './gitCredentialScripts'
 
 export interface ShimPaths {
@@ -24,7 +20,7 @@ export interface ShimPaths {
 // CC§12
 const OPEN_SHIM_SCRIPT = `${OPEN_SHIM_HEAD}
 [ -n "$KOLOFT_TAB_ID" ] && [ -n "$KOLOFT_OPEN_DIR" ] || passthrough "$@"
-[ -n "$KOLOFT_PID" ] && kill -0 "$KOLOFT_PID" 2>/dev/null || passthrough "$@"
+${KOLOFT_IS_RUNNING} || passthrough "$@"
 ${OPEN_SHIM_TARGET}
 mkdir -p "$KOLOFT_OPEN_DIR" 2>/dev/null || passthrough "$@"
 write_drop "$KOLOFT_OPEN_DIR" "$KOLOFT_TAB_ID" || passthrough "$@"
@@ -56,7 +52,8 @@ function pruneStale(dir: string, maxAgeMs = STALE_REGISTRATION_AGE_MS): void {
 export function setupShim(
   gitAuthDir: string,
   koloftGhFolder: string,
-  agentShims: readonly AgentShimScript[]
+  agentShims: readonly AgentShimScript[],
+  writeSudoShims: WriteSudoShims
 ): ShimPaths {
   const base = app.getPath('userData')
   const shimDir = path.join(base, 'shim')
@@ -73,14 +70,12 @@ export function setupShim(
   pruneStale(regDir)
   pruneStale(openDir, OPEN_REQUEST_STILL_WANTED_MS)
   pruneStale(pickDir, STALE_PICK_AGE_MS)
+  removeSecretsLeftInPicks(pickDir)
   pruneStale(agentDir, STALE_PICK_AGE_MS)
-
-  const ns = keychainNamespace(app.getName())
-  if (!/^[a-z0-9-]+$/.test(ns)) throw new Error(`unsafe keychain namespace: ${ns}`)
 
   for (const { command, script } of agentShims) {
     const shimPath = path.join(shimDir, command)
-    fs.writeFileSync(shimPath, script.replaceAll('__KOLOFT_KEYCHAIN_NS__', ns), { mode: 0o755 })
+    fs.writeFileSync(shimPath, script, { mode: 0o755 })
     fs.chmodSync(shimPath, 0o755)
   }
 
@@ -91,9 +86,9 @@ export function setupShim(
   fs.rmSync(path.join(shimDir, 'muse'), { force: true })
 
   const agentShimPath = path.join(shimDir, 'koloft')
-  fs.writeFileSync(agentShimPath, SHARED_FOLDER_AGENT_SHIM, { mode: 0o755 })
+  fs.writeFileSync(agentShimPath, buildSharedFolderAgentShim(), { mode: 0o755 })
   fs.chmodSync(agentShimPath, 0o755)
-  writeSudoShims(shimDir, SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS)
+  writeSudoShims(shimDir)
 
   const gitHelper = path.join(shimDir, 'git-credential-koloft')
   fs.writeFileSync(gitHelper, gitCredentialHelperScript(gitAuthDir), { mode: 0o755 })

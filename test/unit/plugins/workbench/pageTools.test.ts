@@ -25,7 +25,7 @@ async function toastsOfAPick(machine: string | undefined): Promise<unknown[]> {
       toasts.push(text)
       return true
     },
-    pages: {} as never,
+    pages: { isTabPage: () => true } as never,
     machineOfTab: () => machine,
     savePickOn: async () => {
       throw new Error('no room left')

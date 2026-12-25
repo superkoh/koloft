@@ -25,6 +25,7 @@ import {
   tabLabel,
   type WorkbenchTabSet
 } from '../../src/renderer/src/components/workbenchTabs'
+import { sanitizeTab } from '@shared/workbenchState'
 
 function webTabs(n: number, base = 'http://localhost:5173/t'): WorkbenchTabSet {
   let set = emptyTabSet()
@@ -522,6 +523,89 @@ describe('the ← Back to source backlink (FR-56)', () => {
     })
     expect(closeTab(r.set, FILES_TAB_ID).tabs[1].sourceTabId).toBe(FILES_TAB_ID)
   })
+
+  it('a page already open with no source — typed in, opened by the agent, or restored — takes the Files tab it is opened again from as its source', () => {
+    const page = { kind: 'web', url: 'file:///ws/page.html', source: 'user' } as const
+    const typed = openTab(emptyTabSet(), page)
+    const fromFiles = openTab(typed.set, {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/a.md'
+    })
+    expect(fromFiles.created).toBe(false)
+    expect(fromFiles.tabId).toBe(typed.tabId)
+    expect(fromFiles.set.activeId).toBe(typed.tabId)
+    expect(fromFiles.set.tabs[1]).toMatchObject({
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/a.md'
+    })
+  })
+
+  it('a page opened again from the Files tab keeps the file tab it was first opened from', () => {
+    const source = openTab(emptyTabSet(), { kind: 'file', path: '/ws/page.md', source: 'user' })
+    const page = { kind: 'web', url: 'file:///ws/page.html', source: 'user' } as const
+    const first = openTab(source.set, { ...page, sourceTabId: source.tabId })
+    const again = openTab(first.set, {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/a.md',
+      openedFromChanges: true
+    })
+    expect(again.created).toBe(false)
+    expect(again.set.tabs.find((t) => t.id === first.tabId)).toMatchObject({
+      sourceTabId: source.tabId,
+      sourcePath: undefined,
+      openedFromChanges: undefined
+    })
+  })
+
+  it('a page opened from Changes remembers it came from Changes, and one opened from Browse does not', () => {
+    const page = { kind: 'web', url: 'file:///ws/page.html', source: 'user' } as const
+    const fromChanges = openTab(emptyTabSet(), {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/page.html',
+      openedFromChanges: true
+    })
+    expect(fromChanges.set.tabs[1].openedFromChanges).toBe(true)
+    const fromBrowse = openTab(emptyTabSet(), {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      openedFromChanges: false
+    })
+    expect(fromBrowse.set.tabs[1].openedFromChanges).toBeUndefined()
+  })
+
+  it('a page opened again from the other Files view takes that view as where it came from, with its file', () => {
+    const page = { kind: 'web', url: 'file:///ws/page.html', source: 'user' } as const
+    const fromChanges = openTab(emptyTabSet(), {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/page.html',
+      openedFromChanges: true
+    })
+    const fromLink = openTab(fromChanges.set, {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/a.md'
+    })
+    expect(fromLink.created).toBe(false)
+    expect(fromLink.set.tabs[1]).toMatchObject({
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/a.md',
+      openedFromChanges: undefined
+    })
+    const backFromChanges = openTab(fromLink.set, {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/page.html',
+      openedFromChanges: true
+    })
+    expect(backFromChanges.set.tabs[1]).toMatchObject({
+      sourcePath: '/ws/page.html',
+      openedFromChanges: true
+    })
+  })
 })
 
 describe('retargetTab (FR-34)', () => {
@@ -804,6 +888,21 @@ describe('persistence round-trip (WB-P01)', () => {
     expect(persistTabs(mixedSet()).some((t) => (t.kind as string) === 'files')).toBe(false)
   })
 
+  it('a popup’s tab comes back as an ordinary web tab at its address, and one that never had an address, or shows a file its page made (a blob: address), does not come back, while a blank tab the user opened does', () => {
+    let set = openTab(emptyTabSet(), { kind: 'web', url: 'about:blank', source: 'user' }).set
+    set = openTab(set, { kind: 'web', url: 'http://x.test/a', source: 'user', popup: 7 }).set
+    set = openTab(set, { kind: 'web', url: 'about:blank', source: 'user', popup: 8 }).set
+    set = openTab(set, {
+      kind: 'web',
+      url: 'blob:http://x.test/0b8a3c52-9d1f',
+      source: 'user',
+      popup: 9
+    }).set
+    const back = restoreTabSet(persistTabs(set)).tabs.filter((t) => t.kind === 'web')
+    expect(back.map((t) => t.url)).toEqual(['about:blank', 'http://x.test/a'])
+    expect(back.map((t) => t.popup)).toEqual([undefined, undefined])
+  })
+
   it('WB-P01: comes back in the same order with files pinned back in front', () => {
     const set = restoreTabSet(persistTabs(mixedSet()))
     expect(kinds(set)).toEqual(['files', 'web', 'file'])
@@ -811,6 +910,24 @@ describe('persistence round-trip (WB-P01)', () => {
     expect(set.tabs[1].title).toBe('Page A')
     expect(set.tabs[2].path).toBe('/ws/src/b.ts')
     expect(set.tabs[2].view).toBe('source')
+  })
+
+  it('gives the agent back the pages it opened itself, and no page the owner opened or one stored with no word of who did', () => {
+    let set = openTab(emptyTabSet(), {
+      kind: 'web',
+      url: 'http://x.test/agent',
+      source: 'agent',
+      openedByAgent: true
+    }).set
+    set = openTab(set, { kind: 'web', url: 'http://x.test/owner', source: 'user' }).set
+    const stored = [
+      ...persistTabs(set),
+      { kind: 'web', title: '', url: 'http://x.test/old' },
+      { kind: 'web', title: '', url: 'http://x.test/odd', openedByAgent: 'yes' }
+    ]
+    const back = restoreTabSet(stored.map((t) => sanitizeTab(t)!))
+    expect(urls(back)).toContain('http://x.test/odd')
+    expect(cdpVisibleTabs(back).map((t) => t.url)).toEqual(['http://x.test/agent'])
   })
 
   it('WB-P01: lands on files with every unread mark and backlink gone', () => {
@@ -1202,6 +1319,57 @@ describe('a terminal tab (R2/R19)', () => {
   })
 })
 
+describe('a popup a page opened and still talks to', () => {
+  const ADDRESS = 'http://x.test/a'
+
+  it('gets its own tab though another tab shows the same address, since only that one page has the opener', () => {
+    const ordinary = openTab(emptyTabSet(), { kind: 'web', url: ADDRESS, source: 'user' })
+    const popup = openTab(ordinary.set, { kind: 'web', url: ADDRESS, source: 'user', popup: 7 })
+    expect(popup.created).toBe(true)
+    expect(popup.set.activeId).not.toBe(ordinary.tabId)
+  })
+
+  it('comes to the front in the tab it already has when its opener uses its name again, whatever address it goes to', () => {
+    const popup = openTab(emptyTabSet(), { kind: 'web', url: ADDRESS, source: 'user', popup: 7 })
+    const elsewhere = openTab(popup.set, { kind: 'web', url: 'http://x.test/b', source: 'user' })
+    const again = openTab(elsewhere.set, {
+      kind: 'web',
+      url: 'http://x.test/c',
+      source: 'user',
+      popup: 7
+    })
+    expect(again).toMatchObject({ created: false, tabId: popup.tabId })
+    expect(again.set.activeId).toBe(popup.tabId)
+    expect(again.set.tabs).toHaveLength(elsewhere.set.tabs.length)
+  })
+
+  it('in a full strip, a new tab closes a tab that has nothing to do with popups first, then a popup, and the page that has a popup open last, however long ago each was looked at', () => {
+    const page = (id: string, popup?: number): void => {
+      set = openTab(set, { id, kind: 'web', url: `http://x.test/${id}`, source: 'user', popup }).set
+    }
+    let set = emptyTabSet()
+    page('opener')
+    for (let i = 1; i <= KIND_TAB_CAP - 3; i++) page(`popup${i}`, i)
+    page('ordinary')
+    page('on-screen')
+
+    const closed: (string | undefined)[] = []
+    for (let i = 0; i < KIND_TAB_CAP - 1; i++) {
+      const next = openTab(set, {
+        kind: 'web',
+        url: `http://x.test/new${i}`,
+        source: 'cdp',
+        popup: 100 + i,
+        pinned: new Set(set.tabs.filter((t) => t.url?.includes('/new')).map((t) => t.id)),
+        popupOpeners: new Set(['opener'])
+      })
+      closed.push(next.evicted?.id)
+      set = next.set
+    }
+    expect(closed).toEqual(['ordinary', 'popup1', 'popup2', 'popup3', 'popup4', 'popup5', 'opener'])
+  })
+})
+
 describe('a terminal tab’s cwd label (R19)', () => {
   it('keeps the last two segments of a deep path, marked as elided', () => {
     expect(shortAuxCwd('/Users/me/Projects/app/.claude/worktrees/bugfix')).toBe(
@@ -1241,7 +1409,7 @@ describe('the vanished-root notice (R4): the only sign a shell opened somewhere 
 })
 
 describe('what a CDP client is shown', () => {
-  it('lists only the web tabs the agent opened (its open command, or a page it created) — never one the user opened, one the user ⌘-clicked open in the background, or one restored from disk', () => {
+  it('lists only the web tabs the agent opened (its open command, or a page it created) — never one the user opened or one the user ⌘-clicked open in the background', () => {
     let set = openTab(emptyTabSet(), {
       kind: 'web',
       url: 'file:///tmp/mine.html',
@@ -1264,9 +1432,6 @@ describe('what a CDP client is shown', () => {
       'http://localhost:8000/a',
       'http://localhost:8000/b'
     ])
-
-    const restored = restoreTabSet(persistTabs(set))
-    expect(cdpVisibleTabs(restored)).toEqual([])
   })
 
   it('an agent open that lands on a tab the user already has keeps that tab the user’s', () => {

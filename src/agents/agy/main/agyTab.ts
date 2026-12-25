@@ -1,15 +1,21 @@
 import { shq } from '@shared/shellQuote'
 import { record } from '@core/unknownValue'
 import { agent } from '../agent'
-import { AGY_APP_DIR, TOP_LEVEL_ROWS } from './agyStore'
+import { AGY_APP_DIR, AGY_LIST_JS, TOP_LEVEL_ROWS } from './agyStore'
 import {
   AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
   AGY_KEY_ENV,
+  OWNERS_SKILLS,
+  ownersSkillsFrom,
   SHARED_FILES,
-  SHARED_FOLDERS
+  SHARED_FOLDERS,
+  SKILL_FILE,
+  SKILLS_LIST,
+  type OwnersSkills
 } from './agyAccounts'
 import { AGY_COST_ENV, AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
 import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
+import { type StandingInstructions } from '../../../main/standingInstructions'
 import { CSRF_ENV, CSRF_ENV_TAKEN_SINCE, CSRF_FLAG, CSRF_HEADER, SERVICE } from './agyApi'
 import { AGY_VERSION_FILE } from './agyMinimum'
 import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
@@ -51,7 +57,6 @@ export const AGY_REMOTE_BRAIN = `${AGY_REMOTE_GEMINI}/${AGY_APP_DIR}/brain`
 
 export const AGY_HOOK_FILE = 'agy-hook.sh'
 export const AGY_TITLE_FILE = 'agy-title.sh'
-export const AGY_LIST_FILE = 'agy-list.mjs'
 export const AGY_STATUSLINE_FILE = `${STATUS_LINE_DIR}agy.sh`
 
 const REMOTE_GEMINI = `$HOME/${AGY_REMOTE_GEMINI}`
@@ -79,6 +84,8 @@ export function agyCostName(tabId: string): string {
 // AGY§11
 export const AGY_KEEP_COST_SH = `f="${REMOTE_TABS_DIR}/$1"; cat > "$f.$$" && mv -f "$f.$$" "$f" || rm -f "$f.$$"`
 
+export const AGY_DROP_COST_SH = `rm -f "${REMOTE_TABS_DIR}/$1"`
+
 // AGY§11
 export function agyLogPointer(conversationId: string): string {
   return `k-${conversationId}${AGY_LOG_POINTER_SUFFIX}`
@@ -94,6 +101,7 @@ export interface AgyMachineLaunch {
   resumeId?: string
   env: Record<string, string>
   portOffset?: number
+  standing?: StandingInstructions
   program: TabProgram
 }
 
@@ -114,6 +122,7 @@ export interface AgyTabSpec {
   apiToken: string
   settings: string
   hooks: string
+  skillsList?: string
   onboarding?: string
   start?: string
   koloftSkill: boolean
@@ -148,6 +157,8 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     ...SHARED_FOLDERS.map((d) => `mkdir -p "$G/${d}"; ${link(d)}`),
     ...SHARED_FILES.map((f) => `mkdir -p "$(dirname "$G/${f}")"; ${link(f)}`),
     `mv -f "$T.settings.json" "${own}/settings.json" && mv -f "$T.hooks.json" "$A/config/hooks.json"`,
+    // AGY§31
+    s.skillsList ? `mv -f "$T.skills.json" "$A/${SKILLS_LIST}"` : `rm -f "$A/${SKILLS_LIST}"`,
     seed('onboarding.json', `${own}/cache/onboarding.json`),
     // PLATFORM§75
     `[ -n "$${AGY_SIGN_IN_FROM_KOLOFT}" ] && { [ -f "${own}/antigravity-oauth-token" ] || ( umask 077; printf '%s' "$${AGY_SIGN_IN_FROM_KOLOFT}" > "${own}/antigravity-oauth-token" ); }; unset ${AGY_SIGN_IN_FROM_KOLOFT}`,
@@ -181,6 +192,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     files: {
       [file('settings.json')]: s.settings,
       [file('hooks.json')]: s.hooks,
+      ...(s.skillsList ? { [file('skills.json')]: s.skillsList } : {}),
       ...(s.onboarding ? { [file('onboarding.json')]: s.onboarding } : {}),
       ...(s.start ? { [file('start.json')]: s.start } : {})
     }
@@ -189,8 +201,9 @@ export function agyTab(s: AgyTabSpec): TabProgram {
 
 const CONFIG_SPLIT = '\u0001'
 const ACCOUNT_SPLIT = '\u0002'
+const SKILL_SPLIT = '\u0003'
 
-// AGY§4 AGY§5
+// AGY§4 AGY§5 AGY§31
 export function readAgyConfigCmd(account: string): string {
   const f = (p: string): string => `cat "${p}" 2>/dev/null; printf '${CONFIG_SPLIT}'`
   return remoteAnswerCommand(
@@ -200,7 +213,9 @@ export function readAgyConfigCmd(account: string): string {
       f(`${REMOTE_GEMINI}/config/hooks.json`),
       f(`$A/${AGY_APP_DIR}/settings.json`),
       `for s in "${REMOTE_HOME}/agy"/*/${AGY_APP_DIR}/settings.json; do cat "$s" 2>/dev/null; printf '${ACCOUNT_SPLIT}'; done`,
-      `printf '${CONFIG_SPLIT}%s' "$HOME"`
+      `printf '${CONFIG_SPLIT}%s${CONFIG_SPLIT}' "$HOME"`,
+      `d="${REMOTE_GEMINI}/${OWNERS_SKILLS}"`,
+      `if [ -d "$d" ]; then (cd -P "$d" && pwd -P); printf '${CONFIG_SPLIT}'; for f in "$d"/*/${SKILL_FILE}; do if [ -f "$f" ]; then printf '%s${SKILL_SPLIT}%s\\n' "$(cd -P "\${f%/*}" && pwd -P)" "$(realpath "$f" 2>/dev/null || readlink -f "$f" 2>/dev/null)"; fi; done; fi`
     ].join('\n')
   )
 }
@@ -211,6 +226,7 @@ export interface RemoteAgyConfig {
   ownSettings: Record<string, unknown>
   accountsSettings: Record<string, unknown>[]
   home: string
+  ownersSkills: OwnersSkills | undefined
 }
 
 export function parseAgyConfig(stdout: string): RemoteAgyConfig {
@@ -221,14 +237,32 @@ export function parseAgyConfig(stdout: string): RemoteAgyConfig {
       return {}
     }
   }
-  const [ownersSettings, ownersHooks, ownSettings, accounts = '', home = ''] =
-    stdout.split(CONFIG_SPLIT)
+  const [
+    ownersSettings,
+    ownersHooks,
+    ownSettings,
+    accounts = '',
+    home = '',
+    skillsFolder = '',
+    skillFiles = ''
+  ] = stdout.split(CONFIG_SPLIT)
+  const lines = (text: string): string[] => text.split('\n').filter(Boolean)
+  const [folder] = lines(skillsFolder)
   return {
     ownersSettings: parsed(ownersSettings),
     ownersHooks: parsed(ownersHooks),
     ownSettings: parsed(ownSettings),
     accountsSettings: accounts.split(ACCOUNT_SPLIT).filter(Boolean).map(parsed),
-    home
+    home,
+    ownersSkills: folder
+      ? ownersSkillsFrom(
+          folder,
+          lines(skillFiles).map((line) => {
+            const [skillFolder, file = ''] = line.split(SKILL_SPLIT)
+            return { folder: skillFolder, file }
+          })
+        )
+      : undefined
   }
 }
 
@@ -266,12 +300,11 @@ exec "${REMOTE_NODE}" --no-warnings --experimental-sqlite --input-type=module -e
 }
 
 // AGY§8
-export function listAgyCmd(machineName: string): string {
-  const script = `${REMOTE_HOME}/$1/${AGY_LIST_FILE}`
+export function listAgyCmd(): string {
   return remoteAnswerCommand(
-    `[ -x "${REMOTE_NODE}" ] && [ -f "${script}" ] || { echo "Koloft's files are not on this machine yet." >&2; exit 1; }
-exec "${REMOTE_NODE}" --no-warnings --experimental-sqlite "${script}" "${REMOTE_GEMINI}/${AGY_APP_DIR}" "$2"`,
-    [machineName, TOP_LEVEL_ROWS]
+    `[ -x "${REMOTE_NODE}" ] || { echo "Koloft's Node is not on this machine yet." >&2; exit 1; }
+exec "${REMOTE_NODE}" --no-warnings --experimental-sqlite --input-type=module -e ${shq(AGY_LIST_JS)} "${REMOTE_GEMINI}/${AGY_APP_DIR}" "$1"`,
+    [TOP_LEVEL_ROWS]
   )
 }
 
@@ -289,7 +322,10 @@ export const AGY_HELD_ELSEWHERE_EXIT = 1
 
 const AGY_SEND = 'send'
 const AGY_RENAME = 'rename'
-export type AgyApiAction = typeof AGY_SEND | typeof AGY_RENAME
+const AGY_CANCEL_STEP = 'cancel-step'
+const AGY_LIST_TASKS = 'tasks'
+export type AgyApiAction =
+  typeof AGY_SEND | typeof AGY_RENAME | typeof AGY_CANCEL_STEP | typeof AGY_LIST_TASKS
 
 const LOCALHOST_CALL_TIMEOUT_MS = 3_000
 const NO_SEND_STARTS_AFTER_MS = 15_000
@@ -339,8 +375,12 @@ const holders = procs
   .filter((p) => tree.has(p.pid) && !isTheRelay(p.args))
   .map((p) => ({ ...p, token: tokenOf(p) }))
   .filter((p) => p.token)
+const fail = async (why) => {
+  await new Promise((done) => process.stderr.write(why + '\\n', done))
+  process.exit(1)
+}
 const agy = holders.find((p) => !holders.some((h) => h.pid === p.ppid))
-if (!agy) process.exit(1)
+if (!agy) await fail('no agy with an API token runs in tmux session ' + tmuxName)
 const token = agy.token
 function ports() {
   const listed = out('lsof', ['-nP', '-a', '-p', agy.pid, '-iTCP', '-sTCP:LISTEN', '-Fn'])
@@ -375,38 +415,50 @@ const post = async (port, method, body) => {
     signal: AbortSignal.timeout(${LOCALHOST_CALL_TIMEOUT_MS})
   })
   const t = await r.text()
-  if (r.status !== 200) throw new Error(t)
+  if (r.status !== 200) throw new Error(method + ' ' + r.status + ': ' + t.slice(0, 200))
   return t ? JSON.parse(t) : {}
 }
+const why = (e) => e.message + (e.cause?.message ? ' (' + e.cause.message + ')' : '')
+const refused = []
+const oneCall = {
+  '${AGY_RENAME}': () => [
+    'UpdateConversationAnnotations',
+    { cascadeId, annotations: { title: text }, mergeAnnotations: true }
+  ],
+  '${AGY_CANCEL_STEP}': () => ['CancelCascadeSteps', { cascadeId, stepIndices: [Number(text)] }],
+  '${AGY_LIST_TASKS}': () => ['ListBackgroundTasks', { cascadeId }]
+}[action]
 for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0))) {
-  if (action === '${AGY_RENAME}') {
+  if (oneCall) {
+    let reply
     try {
       await post(port, 'GetStatus', {})
-      await post(port, 'UpdateConversationAnnotations', {
-        cascadeId,
-        annotations: { title: text },
-        mergeAnnotations: true
-      })
-      process.exit(0)
-    } catch {
+      reply = await post(port, ...oneCall())
+    } catch (e) {
+      refused.push('port ' + port + ': ' + why(e))
       continue
     }
+    await new Promise((done) => process.stdout.write(JSON.stringify(reply), done))
+    process.exit(0)
   }
   let cascadeConfig
   try {
     await post(port, 'GetStatus', {})
     const steps = (await post(port, 'GetCascadeTrajectory', { cascadeId })).trajectory?.steps ?? []
     cascadeConfig = steps.map((s) => s?.userInput?.userConfig).filter(Boolean).pop()
-  } catch {
+  } catch (e) {
+    refused.push('port ' + port + ': ' + why(e))
     continue
   }
-  if (!cascadeConfig || Date.now() - started > ${NO_SEND_STARTS_AFTER_MS}) process.exit(1)
+  if (!cascadeConfig) await fail('its conversation holds no settings to send with')
+  if (Date.now() - started > ${NO_SEND_STARTS_AFTER_MS})
+    await fail('finding its API took over ${NO_SEND_STARTS_AFTER_MS} ms, too late to send')
   await post(port, 'SendUserCascadeMessage', { cascadeId, items: [{ text }], cascadeConfig }).then(
     () => process.exit(0),
-    () => process.exit(1)
+    (e) => (e.name === 'TimeoutError' ? process.exit(0) : fail(why(e)))
   )
 }
-process.exit(1)
+await fail('no port of agy ' + agy.pid + ' took it' + (refused.length ? ': ' + refused.join('; ') : ', as it listens on none'))
 `
 
 // AGY§16 AGY§29

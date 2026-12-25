@@ -28,10 +28,11 @@ import { ArtifactPane, NO_CAPS, sameCaps, type ArtifactCaps } from './ArtifactPa
 import { useEditProbe } from './EditPane'
 import { FullWidthButton } from './WorkbenchBars'
 import { keepCaretInSessionTerminal } from '../keys'
-import { ChangesView } from './ChangesView'
+import { ChangesView, type ChangesRead } from './ChangesView'
 import type { CommentTarget } from './CommentBox'
 import { BrowseView } from './BrowseView'
 import { clampSideWidth, readSideWidth, storeSideWidth } from './filesSide'
+import { FILES_TAB_ID } from './workbenchTabs'
 import {
   DEFAULT_FILTERS,
   GIT_LETTER,
@@ -48,8 +49,6 @@ import {
 } from './filesModel'
 import '../fileTree.css'
 
-export const READING_TAB_ID = 'files:reading'
-
 export interface FilesController {
   tabId: string | null
   view: FilesTab
@@ -62,6 +61,7 @@ export interface FilesController {
   setMenu: (m: FilesMenu | null) => void
   searchOpen: boolean
   toggleSearch: () => void
+  openSearch: () => void
   searchFocusNonce: number
   anchor: { rel: string; nonce: number } | null
   scrollToFile: (rel: string) => void
@@ -188,6 +188,13 @@ export function useFilesController(tabId: string | null, root: string | null): F
     setSearchFocusNonce((n) => n + 1)
   }, [])
 
+  const openSearch = useCallback((): void => {
+    setViewRaw('browse')
+    setMenu(null)
+    setSearchOpen(true)
+    setSearchFocusNonce((n) => n + 1)
+  }, [])
+
   const toggleBookmark = useCallback(
     (path: string): void => {
       if (!root) return
@@ -224,6 +231,7 @@ export function useFilesController(tabId: string | null, root: string | null): F
       setMenu,
       searchOpen,
       toggleSearch,
+      openSearch,
       searchFocusNonce,
       anchor,
       scrollToFile,
@@ -252,6 +260,7 @@ export function useFilesController(tabId: string | null, root: string | null): F
       menu,
       searchOpen,
       toggleSearch,
+      openSearch,
       searchFocusNonce,
       anchor,
       scrollToFile,
@@ -502,6 +511,13 @@ export const FilesBody = memo(function FilesBody({
   commentTo
 }: FilesBodyProps): JSX.Element {
   const contentRef = useRef<HTMLDivElement>(null)
+  const lastChangesRead = useRef<ChangesRead | null>(null)
+  useEffect(
+    () => () => {
+      lastChangesRead.current = null
+    },
+    [root, base, c.baseChoice]
+  )
   const [newFileDir, setNewFileDir] = useState<string | null>(null)
   const openFile = useActiveOpenFile()
   const activeTabId = useStore((s) => s.activeTabId)
@@ -607,6 +623,7 @@ export const FilesBody = memo(function FilesBody({
           onScrollRequest={c.scrollToFile}
           commentTo={commentTo}
           streamRef={contentRef}
+          lastRead={lastChangesRead}
         />
       ) : (
         <div className="fv-browse">
@@ -782,7 +799,7 @@ function ReadingArea({
       </div>
       <div className="wb-host fv-read-host">
         <ArtifactPane
-          tabId={READING_TAB_ID}
+          tabId={FILES_TAB_ID}
           path={file.src}
           view={c.readingView}
           wsRoot={root}

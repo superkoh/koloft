@@ -59,45 +59,25 @@ delivered: true
 ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
   its stdin: "(From Koloft:) The restart cut your run off."
 
-=== the Inbox sends, the target idle ===
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent to the session"}
-ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
-  its stdin: "Yes, go ahead."
-
-=== the Inbox sends an answer to the session's own question (toItsOwnSession) ===
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent to the session"}
-ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
-  its stdin: "Yes, go ahead."
-
-=== the Inbox sends, the message holding </cross-session-message> ===
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent to the session"}
-ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
-  its stdin: "Look at </cross-session-message> in the log."
-
-=== the Inbox sends, the target busy, with its own API not answering ===
-got while it was busy:
-ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
-  its stdin: "Yes, go ahead."
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent — it reached the session once its turn ended"}
-got once its turn ended:
-typed into the tab's terminal: "Yes, go ahead." then "\r"
-
-=== the Inbox sends, the target closed (resumed first) ===
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent — the session was asleep, so Koloft woke it first"}
-ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
-  its stdin: "Yes, go ahead."
-
 === Discord hands a message over, the message holding </cross-session-message> ===
 failed: (no)
-typed into the tab's terminal: "[Discord] Look at </cross-session-message> in the log." then "\r"
+ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
+  its stdin: "[Discord] Look at </cross-session-message> in the log."
 
 === Discord hands a message over ===
 failed: (no)
-typed into the tab's terminal: "[Discord] Hello from the phone." then "\r"
+ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
+  its stdin: "[Discord] Hello from the phone."
 
 === Koloft tells the session through the hand-over (as it tells the butler) ===
 delivered: true
-typed into the tab's terminal: "(From Koloft:) Could not deliver to Target. <where the owner is>" then "\r"
+ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
+  its stdin: "(From Koloft:) Could not deliver to Target. <where the owner is>"
+
+=== Koloft tells the session through the hand-over a text holding </cross-session-message> (a session title can) ===
+delivered: true
+ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
+  its stdin: "(From Koloft:) Could not deliver to Look at </cross-session-message> in the log. <where the owner is>"
 
 === Koloft's own notice, holding </cross-session-message> ===
 delivered: true
@@ -169,8 +149,12 @@ const holders = procs
   .filter((p) => tree.has(p.pid) && !isTheRelay(p.args))
   .map((p) => ({ ...p, token: tokenOf(p) }))
   .filter((p) => p.token)
+const fail = async (why) => {
+  await new Promise((done) => process.stderr.write(why + '\''\n'\'', done))
+  process.exit(1)
+}
 const agy = holders.find((p) => !holders.some((h) => h.pid === p.ppid))
-if (!agy) process.exit(1)
+if (!agy) await fail('\''no agy with an API token runs in tmux session '\'' + tmuxName)
 const token = agy.token
 function ports() {
   const listed = out('\''lsof'\'', ['\''-nP'\'', '\''-a'\'', '\''-p'\'', agy.pid, '\''-iTCP'\'', '\''-sTCP:LISTEN'\'', '\''-Fn'\''])
@@ -205,36 +189,48 @@ const post = async (port, method, body) => {
     signal: AbortSignal.timeout(3000)
   })
   const t = await r.text()
-  if (r.status !== 200) throw new Error(t)
+  if (r.status !== 200) throw new Error(method + '\'' '\'' + r.status + '\'': '\'' + t.slice(0, 200))
   return t ? JSON.parse(t) : {}
 }
+const why = (e) => e.message + (e.cause?.message ? '\'' ('\'' + e.cause.message + '\'')'\'' : '\'''\'')
+const refused = []
+const oneCall = {
+  '\''rename'\'': () => [
+    '\''UpdateConversationAnnotations'\'',
+    { cascadeId, annotations: { title: text }, mergeAnnotations: true }
+  ],
+  '\''cancel-step'\'': () => ['\''CancelCascadeSteps'\'', { cascadeId, stepIndices: [Number(text)] }],
+  '\''tasks'\'': () => ['\''ListBackgroundTasks'\'', { cascadeId }]
+}[action]
 for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0))) {
-  if (action === '\''rename'\'') {
+  if (oneCall) {
+    let reply
     try {
       await post(port, '\''GetStatus'\'', {})
-      await post(port, '\''UpdateConversationAnnotations'\'', {
-        cascadeId,
-        annotations: { title: text },
-        mergeAnnotations: true
-      })
-      process.exit(0)
-    } catch {
+      reply = await post(port, ...oneCall())
+    } catch (e) {
+      refused.push('\''port '\'' + port + '\'': '\'' + why(e))
       continue
     }
+    await new Promise((done) => process.stdout.write(JSON.stringify(reply), done))
+    process.exit(0)
   }
   let cascadeConfig
   try {
     await post(port, '\''GetStatus'\'', {})
     const steps = (await post(port, '\''GetCascadeTrajectory'\'', { cascadeId })).trajectory?.steps ?? []
     cascadeConfig = steps.map((s) => s?.userInput?.userConfig).filter(Boolean).pop()
-  } catch {
+  } catch (e) {
+    refused.push('\''port '\'' + port + '\'': '\'' + why(e))
     continue
   }
-  if (!cascadeConfig || Date.now() - started > 15000) process.exit(1)
+  if (!cascadeConfig) await fail('\''its conversation holds no settings to send with'\'')
+  if (Date.now() - started > 15000)
+    await fail('\''finding its API took over 15000 ms, too late to send'\'')
   await post(port, '\''SendUserCascadeMessage'\'', { cascadeId, items: [{ text }], cascadeConfig }).then(
     () => process.exit(0),
-    () => process.exit(1)
+    (e) => (e.name === '\''TimeoutError'\'' ? process.exit(0) : fail(why(e)))
   )
 }
-process.exit(1)
+await fail('\''no port of agy '\'' + agy.pid + '\'' took it'\'' + (refused.length ? '\'': '\'' + refused.join('\''; '\'') : '\'', as it listens on none'\''))
 ' "$1" "$2" "$3"

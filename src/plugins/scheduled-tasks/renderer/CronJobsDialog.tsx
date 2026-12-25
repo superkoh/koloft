@@ -9,6 +9,7 @@ import type {
   SkillSuggestion
 } from '@shared/types'
 import { basename } from '@shared/preview'
+import { scopeName } from '@shared/scope'
 import { SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { cronBackend, slugOf } from '@shared/cronNames'
 import { agentManifest } from '@core/agent/registry'
@@ -17,6 +18,7 @@ import {
   BACKEND_PRODUCT,
   SKILL_PREFIX,
   effectiveBackend,
+  identityOf,
   SESSION_BACKENDS
 } from '@shared/sessionBackend'
 import { describeSchedule, describeWhen, isStepKind, nextRun, stepMs } from '@shared/schedule'
@@ -31,7 +33,6 @@ import {
   oncePassed,
   whenLine
 } from '@shared/cronHistory'
-import { effortsFor, NAMED_MODELS, namedModel } from '@shared/cronModels'
 import {
   effortOf,
   emptyFields,
@@ -39,14 +40,14 @@ import {
   scheduleToFields,
   suggest,
   validate,
-  toModelFields,
   type JobFields,
   type WhenKind
 } from './cronForm'
 import { setCron, useCron } from './state'
-import { modelValue } from '@renderer/modelPick'
+import { useModelChoices } from '@renderer/useModelChoices'
 import { isComposing } from '@renderer/keys'
 import { useStore } from '@renderer/store'
+import { openSessionById, visitAndReveal } from '@renderer/sessionClick'
 import { mixesBackends } from '@renderer/sessionRows'
 import { ModelAndThinking, useFieldFocus } from '@renderer/components/ModelAndThinking'
 import { Switch } from '@renderer/components/settings/Switch'
@@ -103,30 +104,48 @@ const trustHint = (backend: BackendId): string =>
 
 const MANY_RUN_FOLDERS = 10
 
+type View = 'jobs' | 'history'
+
+const VIEWS: { view: View; label: string }[] = [
+  { view: 'jobs', label: 'Jobs' },
+  { view: 'history', label: 'History' }
+]
+
+interface RunRow {
+  key: string
+  job: CronJob
+  at: number
+  when: string
+  dot: string
+  text: string
+  worktree?: string
+  folder?: string
+  open?: () => void
+}
+
 function histDot(h: HistoryLine): string {
   if (h.state === 'skipped') return 'dot skip'
   if (h.state === 'failed' || h.state === 'quit') return 'dot bad'
-  if (h.state === 'finished') return 'dot ok'
+  if (h.state === 'finished' || h.state === 'slept') return 'dot ok'
   return 'dot'
 }
 
 export function CronJobsDialog({
   wsPath,
   initialJobId,
+  editAtOnce,
   onClose
 }: {
   wsPath: string
   initialJobId?: string
+  editAtOnce?: boolean
   onClose: () => void
 }): JSX.Element {
   const cron = useCron()
   const settings = useStore((s) => s.settings)
-  const isGit = useStore(
-    (s) => s.workspaceRows.find((w) => w.workspace.path === wsPath)?.workspace.isGit === true
-  )
 
   const jobs = cron.jobs
-    .filter((j) => j.workspacePath === wsPath)
+    .filter((j) => j.workspacePath === wsPath && !j.leftTheList)
     .slice()
     .sort((a, b) => a.createdAt - b.createdAt)
 
@@ -139,10 +158,12 @@ export function CronJobsDialog({
     })
   )
 
-  const [selectedId, setSelectedId] = useState<string | null>(initialJobId ?? null)
-  const selected = jobs.find((j) => j.id === selectedId)
-  const [confirmId, setConfirmId] = useState<string | null>(null)
-  const [form, setForm] = useState<{ mode: 'new' } | { mode: 'edit'; id: string } | null>(null)
+  const [view, setView] = useState<View>('jobs')
+  const [historyOf, setHistoryOf] = useState<{ wsPath?: string; jobId?: string }>({})
+  const [confirmAt, setConfirmAt] = useState<string | null>(null)
+  const [form, setForm] = useState<
+    { mode: 'new' } | { mode: 'edit'; id: string; wsPath: string } | null
+  >(null)
   const [fields, setFields] = useState<JobFields>(emptyFields())
   const [touched, setTouched] = useState(false)
   const [autoCloseBeforeAfter, setAutoCloseBeforeAfter] = useState<boolean | null>(null)
@@ -151,7 +172,14 @@ export function CronJobsDialog({
   const [trusted, setTrusted] = useState<boolean | null>(null)
   const [hot, setHot] = useState(0)
   const { inputCls, focusProps } = useFieldFocus()
+  const modelChoices = useModelChoices(fields.backend)
+  const efforts = modelChoices.effortsOf(fields.model || undefined)
   const nameRef = useRef<HTMLInputElement>(null)
+  const editing = form?.mode === 'edit' ? cron.jobs.find((j) => j.id === form.id) : undefined
+  const formWs = form?.mode === 'edit' ? form.wsPath : wsPath
+  const isGit = useStore(
+    (s) => s.workspaceRows.find((w) => w.workspace.path === formWs)?.workspace.isGit === true
+  )
 
   useEffect(() => {
     const stateWhenAsked = useCron.getState()
@@ -168,7 +196,7 @@ export function CronJobsDialog({
     let live = true
     setSkills([])
     void window.api.cron
-      .skills(wsPath, fields.backend)
+      .skills(formWs, fields.backend)
       .then((s) => {
         if (live) setSkills(s)
       })
@@ -176,13 +204,13 @@ export function CronJobsDialog({
     return () => {
       live = false
     }
-  }, [form, wsPath, fields.backend])
+  }, [form, formWs, fields.backend])
 
   useEffect(() => {
     let live = true
     setTrusted(null)
     void window.api.cron
-      .trusted(wsPath, fields.backend)
+      .trusted(formWs, fields.backend)
       .then((t) => {
         if (live) setTrusted(t)
       })
@@ -190,7 +218,7 @@ export function CronJobsDialog({
     return () => {
       live = false
     }
-  }, [wsPath, fields.backend])
+  }, [formWs, fields.backend])
 
   useEffect(() => {
     if (form) nameRef.current?.focus()
@@ -222,7 +250,7 @@ export function CronJobsDialog({
       ...scheduleToFields(job.schedule),
       name: job.name,
       task: job.task,
-      ...toModelFields(f.backend, own.model),
+      model: own.model ?? '',
       effort: own.effort ?? '',
       permission: job.permission,
       autoClose: job.autoClose === true
@@ -230,8 +258,16 @@ export function CronJobsDialog({
     setTouched(false)
     setServerErrors([])
     setAutoCloseBeforeAfter(null)
-    setForm({ mode: 'edit', id: job.id })
+    setForm({ mode: 'edit', id: job.id, wsPath: job.workspacePath })
   }
+
+  const editStillAsked = useRef(editAtOnce)
+  useEffect(() => {
+    const job = editStillAsked.current && cron.jobs.find((j) => j.id === initialJobId)
+    if (!job) return
+    editStillAsked.current = false
+    edit(job)
+  }, [cron.jobs])
 
   const newJob = (): void => {
     setFields(emptyFields(defaultBackend))
@@ -247,8 +283,7 @@ export function CronJobsDialog({
     setFields((f) => ({ ...f, ...p }))
   }
 
-  const editing = form?.mode === 'edit' ? jobs.find((j) => j.id === form.id) : undefined
-  const result = validate(fields, new Date(), editing?.schedule)
+  const result = validate(fields, new Date(), editing?.schedule, efforts)
   const errors = result.ok ? {} : result.errors
   const err = (k: keyof JobFields): string | undefined => (touched ? errors[k] : undefined)
 
@@ -256,7 +291,7 @@ export function CronJobsDialog({
     if (!result.ok || !form) return
     const input: CronSaveInput = {
       ...result.input,
-      workspacePath: wsPath,
+      workspacePath: formWs,
       enabled: editing ? editing.enabled : true
     }
     if (form.mode === 'edit') input.id = form.id
@@ -317,9 +352,42 @@ export function CronJobsDialog({
     return backend ? BACKEND_LABEL[backend] : ''
   }
 
+  const jobActs = (job: CronJob, at: string, runNow: JSX.Element): JSX.Element =>
+    confirmAt === at ? (
+      <div className="job-acts asking">
+        <span className="field-hint">Delete this job and its history? Its sessions are kept.</span>
+        <button
+          className="mini danger"
+          onClick={() => {
+            setConfirmAt(null)
+            void window.api.cron.delete(job.id)
+          }}
+        >
+          Delete
+        </button>
+        <button className="mini" onClick={() => setConfirmAt(null)}>
+          Keep
+        </button>
+      </div>
+    ) : (
+      <div className="job-acts">
+        {runNow}
+        <button className="ibtn" aria-label={`Edit ${job.name}`} onClick={() => edit(job)}>
+          <IconEdit size={15} />
+        </button>
+        <button
+          className="ibtn danger"
+          aria-label={`Delete ${job.name}`}
+          onClick={() => setConfirmAt(at)}
+        >
+          <IconDelete size={15} />
+        </button>
+      </div>
+    )
+
   const renderCard = (job: CronJob): JSX.Element => (
     <div
-      className={'job-row' + (job.enabled ? '' : ' off') + (job.id === selected?.id ? ' on' : '')}
+      className={'job-row' + (job.enabled ? '' : ' off') + (job.id === initialJobId ? ' on' : '')}
       key={job.id}
     >
       <Switch
@@ -331,7 +399,10 @@ export function CronJobsDialog({
       />
       <div
         className="job-main"
-        onClick={() => setSelectedId(job.id === selected?.id ? null : job.id)}
+        onClick={() => {
+          setHistoryOf({ wsPath, jobId: job.id })
+          setView('history')
+        }}
       >
         <div className="job-name">{job.name}</div>
         <div className="job-task">
@@ -349,43 +420,17 @@ export function CronJobsDialog({
         <div className="job-when">{whenLine(job, new Date(), cron.live)}</div>
         <div className="job-last">{lastLine(job)}</div>
       </div>
-      {confirmId === job.id ? (
-        <div className="job-acts">
-          <span className="field-hint">{`Delete "${job.name}"? Its runs stay in the sidebar.`}</span>
-          <button
-            className="mini danger"
-            onClick={() => {
-              setConfirmId(null)
-              void window.api.cron.delete(job.id)
-            }}
-          >
-            Delete
-          </button>
-          <button className="mini" onClick={() => setConfirmId(null)}>
-            Keep
-          </button>
-        </div>
-      ) : (
-        <div className="job-acts">
-          <button
-            className="mini"
-            disabled={!cronBackend(job)}
-            onClick={() => void window.api.cron.runNow(job.id)}
-          >
-            <IconPlay size={11} />
-            Run now
-          </button>
-          <button className="ibtn" aria-label={`Edit ${job.name}`} onClick={() => edit(job)}>
-            <IconEdit size={15} />
-          </button>
-          <button
-            className="ibtn danger"
-            aria-label={`Delete ${job.name}`}
-            onClick={() => setConfirmId(job.id)}
-          >
-            <IconDelete size={15} />
-          </button>
-        </div>
+      {jobActs(
+        job,
+        job.id,
+        <button
+          className="mini"
+          disabled={!cronBackend(job)}
+          onClick={() => void window.api.cron.runNow(job.id)}
+        >
+          <IconPlay size={11} />
+          Run now
+        </button>
       )}
     </div>
   )
@@ -435,14 +480,7 @@ export function CronJobsDialog({
                 <button
                   key={b}
                   className={'chip' + (fields.backend === b ? ' on' : '')}
-                  onClick={() =>
-                    patch({
-                      backend: b,
-                      ...(fields.model === 'other' || namedModel(b, fields.model)
-                        ? {}
-                        : { model: '' })
-                    })
-                  }
+                  onClick={() => patch({ backend: b, ...(b !== fields.backend && { model: '' }) })}
                 >
                   {BACKEND_LABEL[b]}
                 </button>
@@ -625,17 +663,13 @@ export function CronJobsDialog({
       </div>
 
       <ModelAndThinking
-        models={NAMED_MODELS[fields.backend]}
+        choices={modelChoices}
         model={fields.model}
-        modelOther={fields.modelOther}
         unsetModel="Default"
         onModel={(model) => patch({ model })}
-        onModelOther={(modelOther) => patch({ modelOther })}
-        otherInput={{ className: inputCls('modelOther'), ...focusProps('modelOther') }}
         modelHint={MODEL_HINT}
-        modelError={err('modelOther')}
-        efforts={effortsFor(fields.backend, modelValue(fields))}
-        effort={effortOf(fields)}
+        efforts={efforts}
+        effort={effortOf(fields, efforts)}
         unsetEffort="Same as usual"
         onEffort={(effort) => patch({ effort })}
         effortHint={effortHint(label)}
@@ -691,77 +725,144 @@ export function CronJobsDialog({
     </div>
   )
 
-  const renderHistory = (): JSX.Element | null => {
-    if (jobs.length === 0) return null
-    const now = new Date()
-    type Row = {
-      key: string
-      job: string
-      at: number
-      when: string
-      dot: string
-      text: string
-      worktree?: string
-      folder?: string
-    }
-    const waiting: Row[] = []
-    const past: Row[] = []
-    for (const job of selected ? [selected] : jobs) {
-      for (const live of liveRunsOf(cron.live, job.id)) {
-        if (live.state !== 'done') continue
-        const words = liveWords(job, live)
-        waiting.push({
-          key: `${job.id}-live-${live.tabId}`,
-          job: job.name,
-          at: live.dueAt,
-          when: describeWhen(new Date(live.dueAt), now),
-          dot: 'dot ok',
-          text: live.kept
-            ? `Done — not closed: ${live.kept}`
-            : words.charAt(0).toUpperCase() + words.slice(1),
-          worktree: live.worktree
-        })
+  const rowsOf = (job: CronJob, now: Date): { open: RunRow[]; past: RunRow[] } => ({
+    open: liveRunsOf(cron.live, job.id).map((live) => {
+      const words = liveWords(job, live)
+      return {
+        key: `${job.id}-live-${live.tabId}`,
+        job,
+        at: live.dueAt,
+        when: describeWhen(new Date(live.dueAt), now),
+        dot: live.state === 'failed' ? 'dot bad' : live.state === 'done' ? 'dot ok' : 'dot',
+        text: live.kept
+          ? `Done — not closed: ${live.kept}`
+          : words.charAt(0).toUpperCase() + words.slice(1),
+        worktree: live.worktree,
+        open: () => visitAndReveal(live.tabId)
       }
-      job.history.forEach((h, i) =>
-        past.push({
-          key: `${job.id}-${h.dueAt}-${i}`,
-          job: job.name,
-          at: histEnd(h),
-          when: histWhen(h, now),
-          dot: histDot(h),
-          text: histText(h),
-          worktree: h.worktree,
-          folder: histFolder(h)
-        })
-      )
-    }
-    const newestFirst = (a: Row, b: Row): number => b.at - a.at
-    const rows = [...waiting.sort(newestFirst), ...past.sort(newestFirst)]
+    }),
+    past: job.history.map((h, i) => {
+      const id = h.sessionId
+      const backendId = id && identityOf(id)?.backendId
+      return {
+        key: `${job.id}-${h.dueAt}-${i}`,
+        job,
+        at: histEnd(h),
+        when: histWhen(h, now),
+        dot: histDot(h),
+        text: histText(h),
+        worktree: h.worktree,
+        folder: histFolder(h),
+        open:
+          id && backendId ? () => openSessionById({ id, backendId, title: job.name }) : undefined
+      }
+    })
+  })
+
+  const renderRow = (r: RunRow): JSX.Element => {
+    const { open } = r
+    return (
+      <div
+        className={'hist-row' + (open ? ' opens' : '')}
+        key={r.key}
+        title={open && "Open this run's session"}
+        onClick={
+          open &&
+          (() => {
+            onClose()
+            open()
+          })
+        }
+      >
+        <span className="hist-when">{r.when}</span>
+        <div className="hist-main">
+          <div className="hist-line">
+            <span className="hist-job">{r.job.name}</span>
+            <span className="hist-state">
+              <span className={r.dot} />
+              {r.text}
+            </span>
+          </div>
+          <div className="hist-under">
+            {scopeName(r.job.workspacePath)}
+            {r.job.schedule.kind === 'once' && ' · once'}
+            {r.worktree && <span className="hist-wt">{` · ${r.worktree}`}</span>}
+            {r.folder && <span className="hist-folder">{` · ${r.folder}`}</span>}
+          </div>
+        </div>
+        {r.job.leftTheList && (
+          <div className="hist-acts" onClick={(e) => e.stopPropagation()}>
+            {jobActs(
+              r.job,
+              r.key,
+              <button
+                className="ibtn"
+                aria-label={`Run ${r.job.name} now`}
+                disabled={!cronBackend(r.job)}
+                onClick={() => void window.api.cron.runNow(r.job.id)}
+              >
+                <IconPlay size={13} />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const renderHistory = (): JSX.Element => {
+    const now = new Date()
+    const workspaces = [...new Set(cron.jobs.map((j) => j.workspacePath))]
+    const ofWs = workspaces.find((ws) => ws === historyOf.wsPath)
+    const inWorkspace = cron.jobs.filter((j) => !ofWs || j.workspacePath === ofWs)
+    const ofJob = inWorkspace.find((j) => j.id === historyOf.jobId)
+    const rows = (ofJob ? [ofJob] : inWorkspace).map((j) => rowsOf(j, now))
+    const newestFirst = (a: RunRow, b: RunRow): number => b.at - a.at
+    const shown = [
+      ...rows.flatMap((r) => r.open).sort(newestFirst),
+      ...rows.flatMap((r) => r.past).sort(newestFirst)
+    ]
+    const jobLabel = (j: CronJob): string =>
+      ofWs ? j.name : `${j.name} · ${scopeName(j.workspacePath)}`
     return (
       <div className="hist">
-        <span className="flabel">
-          {selected ? `History · ${selected.name}` : 'History · all jobs'}
-        </span>
-        <div className="hist-list">
-          {rows.map((r) => (
-            <div className="hist-row" key={r.key}>
-              <span className="hist-when">{r.when}</span>
-              {!selected && <span className="hist-job">{r.job}</span>}
-              <span className="hist-state">
-                <span className={r.dot} />
-                {r.text}
-              </span>
-              {r.worktree && <span className="hist-wt">{` · ${r.worktree}`}</span>}
-              {r.folder && <span className="hist-folder">{` · ${r.folder}`}</span>}
-            </div>
-          ))}
+        <div className="inline">
+          <select
+            aria-label="Workspace"
+            value={ofWs ?? ''}
+            onChange={(e) => setHistoryOf({ wsPath: e.target.value || undefined })}
+          >
+            <option value="">All workspaces</option>
+            {workspaces.map((ws) => (
+              <option key={ws} value={ws}>
+                {scopeName(ws)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Job"
+            value={ofJob?.id ?? ''}
+            onChange={(e) => setHistoryOf({ wsPath: ofWs, jobId: e.target.value || undefined })}
+          >
+            <option value="">All jobs</option>
+            {inWorkspace.map((j) => (
+              <option key={j.id} value={j.id}>
+                {jobLabel(j)}
+              </option>
+            ))}
+          </select>
         </div>
+        {shown.length > 0 ? (
+          <div className="hist-list">{shown.map(renderRow)}</div>
+        ) : (
+          <p className="field-hint">No runs yet.</p>
+        )}
       </div>
     )
   }
 
   const header =
-    `Scheduled jobs · ${basename(wsPath)}` +
+    (view === 'history' && !form ? 'Scheduled jobs' : `Scheduled jobs · ${basename(formWs)}`) +
     (form ? (form.mode === 'new' ? ' · new' : ' · edit') : '')
 
   return (
@@ -783,11 +884,30 @@ export function CronJobsDialog({
             renderForm()
           ) : (
             <>
-              {jobs.length > 0 && <div className="job-list">{jobs.map(renderCard)}</div>}
-              <button className="mini" onClick={newJob}>
-                ＋ New job
-              </button>
-              {renderHistory()}
+              <div className="seg" role="group" aria-label="View">
+                {VIEWS.map((v) => (
+                  <button
+                    key={v.view}
+                    className={view === v.view ? 'on' : ''}
+                    onClick={() => {
+                      setHistoryOf({})
+                      setView(v.view)
+                    }}
+                  >
+                    {v.label}
+                  </button>
+                ))}
+              </div>
+              {view === 'history' ? (
+                renderHistory()
+              ) : (
+                <>
+                  {jobs.length > 0 && <div className="job-list">{jobs.map(renderCard)}</div>}
+                  <button className="mini" onClick={newJob}>
+                    ＋ New job
+                  </button>
+                </>
+              )}
             </>
           )}
         </div>
@@ -802,7 +922,7 @@ export function CronJobsDialog({
                   void window.api.cron.delete(id)
                 }}
               >
-                Delete job
+                Delete job and history
               </button>
             )}
             <span style={{ flex: 1 }} />

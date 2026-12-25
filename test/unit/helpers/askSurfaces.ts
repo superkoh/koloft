@@ -4,7 +4,6 @@ import fs from 'fs'
 import path from 'path'
 import type { AttentionEvent, BackendId } from '@shared/types'
 import type { AskPayload } from '@shared/sessionEvent'
-import type { InboxAnswers, InboxCard, InboxSnapshot } from '@shared/inbox'
 import {
   ATTENTION_CHANGED,
   Moments,
@@ -12,14 +11,10 @@ import {
   STATE_CHANGED,
   type StateChanged
 } from '../../../src/core/moment'
-import { Commands } from '../../../src/core/commands'
-import type { MainIpc } from '../../../src/core/ipc'
 import { PLUGINS } from '../../../src/plugins/list'
 import { SessionRuntime } from '../../../src/core/agent/sessionRuntime'
 import { SessionBackends, type SessionLifecycle } from '../../../src/core/agent/sessionBackends'
 import { SessionAsks } from '../../../src/plugins/sessions/main/sessionAsks'
-import { dialogView } from '../../../src/plugins/sessions/main/dialog'
-import { BACKEND_LABEL } from '@shared/sessionBackend'
 import type { SessionBackend } from '../../../src/core/agent/sessionBackends'
 import { followEachState, followEachTurn } from '../../../src/plugins/sessions/main/sessionHooks'
 import { markAnswerable } from '../../../src/agents/claude/main/claudeAsks'
@@ -33,9 +28,6 @@ import type {
   DiscordMessage
 } from '../../../src/plugins/discord/main/link'
 import { discordFollowsEachTurn } from '../../../src/plugins/discord/main/sessionHooks'
-import { start as startInbox } from '../../../src/plugins/inbox/main/start'
-import { CHANNELS as INBOX_CHANNELS } from '../../../src/plugins/inbox/shared/ipc'
-import { morningReport } from '../../../src/plugins/butler/main/ownerAsleep'
 import { askWiring } from '../../../src/main/askWiring'
 import type { World } from './agentTabs'
 
@@ -44,7 +36,7 @@ export const CHANNEL = 'channel-1'
 export const SESSION_TITLE = 'Fix the docs'
 const ASKED_AT = 1_700_000_000_000
 
-export class FakeTerminals extends EventEmitter {
+export class FakePtyManager extends EventEmitter {
   readonly reached: string[] = []
   readonly created: {
     id: string
@@ -71,11 +63,11 @@ export class FakeTerminals extends EventEmitter {
     argv?: string[]
     processEnv?: NodeJS.ProcessEnv
     envSetForThisTab?: Record<string, string>
-  }): { id: string; startedAt: number } => {
+  }): { id: string; startedAt: number; proc: { pid: number } } => {
     const id = args.id ?? this.nextId()
     this.live.set(id, args.kind ?? 'agent')
     this.created.push({ ...args, id })
-    return { id, startedAt: 0 }
+    return { id, startedAt: 0, proc: { pid: process.pid } }
   }
 
   get = (tabId: string): { alive: boolean; kind: string } | undefined => {
@@ -83,7 +75,6 @@ export class FakeTerminals extends EventEmitter {
     return kind ? { alive: true, kind } : undefined
   }
 
-  pidOf = (): number => process.pid
   kill = (): void => {}
   wakeReady = (): void => {}
   clearResumeIntent = (): void => {}
@@ -111,7 +102,7 @@ export interface SurfacesOptions {
 export class AskSurfaces {
   readonly runtime = new SessionRuntime()
   readonly moments = new Moments(PLUGINS)
-  readonly terminals: FakeTerminals
+  readonly terminals: FakePtyManager
   readonly asks: SessionAsks
   readonly wiring: ReturnType<typeof askWiring>
   readonly backends: SessionBackends
@@ -137,14 +128,17 @@ export class AskSurfaces {
     readonly world: World,
     private readonly o: SurfacesOptions
   ) {
-    this.terminals = new FakeTerminals('pty')
+    this.terminals = new FakePtyManager('pty')
     const lifecycle: SessionLifecycle = {
       prompted: () => {},
+      didSomething: () => {},
       bound: () => {},
       exited: () => {},
       clearAttention: () => {},
       open: () => {},
       turnEnded: () => {},
+      promptBeforeBind: () => {},
+      unseenTurn: () => {},
       asked: (tabId, id) => {
         this.timeline.push(`Claude Code's hook reported an ask (id ${id})`)
         void this.moments.announce(QUESTION_ASKED, { tabId, id })
@@ -153,8 +147,7 @@ export class AskSurfaces {
     this.backends = new SessionBackends(lifecycle)
     this.wiring = askWiring({
       runtime: () => this.runtime,
-      agents: () => this.backends,
-      view: (agent, ask) => dialogView(ask, BACKEND_LABEL[agent])
+      agents: () => this.backends
     })
     this.asks = new SessionAsks({
       showsPromptBeforeBind: () => false,
@@ -172,15 +165,17 @@ export class AskSurfaces {
       void this.moments.announce(STATE_CHANGED, t)
     })
     followEachTurn(this.moments, {
-      judge: { prompted: () => {}, turnEnded: () => {} },
       slash: { turnEnded: () => {}, bound: () => {} },
       replies: { turnEnded: () => false },
+      lastReplyOf: () => undefined,
       asks: () => this.asks,
       askBeforeAsksAreMade: () => {}
     })
     followEachState(this.moments, {
       asks: () => this.asks,
       slash: { turnOver: () => {} },
+      nudge: { dialogOpened: () => {}, dialogClosed: () => {} },
+      replies: { turnStopped: () => {} },
       attention: { stateChanged: () => {} }
     })
     this.buttons = new AskButtons({
@@ -237,7 +232,6 @@ export class AskSurfaces {
       },
       owner: () => OWNER,
       ownerAway: () => this.ownerAway,
-      ownerWrote: () => {},
       butlerName: () => 'Alfred',
       destinationOf: (channelId) => (channelId === CHANNEL ? destination : undefined),
       channels: () => [],
@@ -254,6 +248,10 @@ export class AskSurfaces {
         },
         delivering: () => false
       },
+      turnOver: (tabId) => this.runtime.turnOver(tabId),
+      ownerTookOver: () => {},
+      ownerSpoke: () => {},
+      replyNotTaken: () => {},
       attachmentsDir: path.join(world.home, 'discord-attachments')
     })
     discordFollowsEachTurn(this.moments, {
@@ -266,49 +264,6 @@ export class AskSurfaces {
       pendingAskOf: this.wiring.pendingAskOf,
       askUnreadablySoon: (tabId) => this.relay.asksUnreadably(tabId)
     })
-    const ipc = {
-      handle: (channel: string, handler: (...args: unknown[]) => unknown) =>
-        void this.ipcHandlers.set(channel, handler),
-      on: (channel: string, listener: (...args: unknown[]) => void) =>
-        void this.ipcListeners.set(channel, listener),
-      onEvent: () => {},
-      push: () => true
-    } as unknown as MainIpc
-    const { koloftInbox } = startInbox(
-      { commands: new Commands(PLUGINS), moments: this.moments, ipc },
-      {
-        cards: {
-          now: () => ASKED_AT,
-          startSession: async () => ({ ok: true }) as never,
-          sendFrom: async () => undefined as never,
-          quitting: () => true
-        },
-        koloft: {
-          marks: () => this.marks,
-          sessionOfTab: (tabId) =>
-            o.backendOf(tabId)
-              ? {
-                  sessionId: o.sessionIdOf(tabId) ?? tabId,
-                  title: SESSION_TITLE,
-                  backend: o.backendOf(tabId)!
-                }
-              : undefined,
-          liveTabOf: (ref) => {
-            const tabId = this.liveTab
-            return tabId && (o.sessionIdOf(tabId) ?? tabId) === ref
-              ? { tabId, backend: o.backendOf(tabId)! }
-              : undefined
-          },
-          pendingAskOf: this.wiring.shownAskOf,
-          answer: (tabId, reply, askId) => this.asks.answerSession(tabId, reply, { askId }),
-          butlerSide: () => false,
-          watching: () => null
-        },
-        tookTheTurn: () => false,
-        toast: () => {}
-      }
-    )
-    this.asks.listen({ asked: (tabId) => koloftInbox.asked(tabId) })
     this.stopWatching = this.asks.watchAsks()
   }
 
@@ -338,11 +293,6 @@ export class AskSurfaces {
     void this.moments.announce(ATTENTION_CHANGED, this.marks)
   }
 
-  inboxCards(): InboxCard[] {
-    const list = this.ipcHandlers.get(INBOX_CHANNELS.list)
-    return (list?.() as InboxSnapshot | undefined)?.cards ?? []
-  }
-
   async pressButton(card: Card, n: number, userId = OWNER): Promise<void> {
     const customId = card.buttons?.[n]?.id
     const i = {
@@ -368,10 +318,6 @@ export class AskSurfaces {
     }
   }
 
-  pressInbox(card: InboxCard, action: string, answers: InboxAnswers = {}): void {
-    this.ipcListeners.get(INBOX_CHANNELS.press)?.(card.id, action, answers)
-  }
-
   message(content: string, attachments: DiscordAttachment[] = []): DiscordMessage {
     const m: DiscordMessage = {
       id: `owner-message-${++this.messages}`,
@@ -383,12 +329,6 @@ export class AskSurfaces {
     }
     this.relay.onMessage(m)
     return m
-  }
-
-  async ownerAsleepReport(tabId: string): Promise<string | undefined> {
-    const asked = await this.wiring.ownerAsleepAsked(tabId)
-    if (!asked) return undefined
-    return morningReport(60_000, [], [{ title: SESSION_TITLE, asked }])
   }
 }
 

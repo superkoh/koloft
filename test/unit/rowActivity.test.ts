@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { askLine } from '../../src/main/rowActivity'
+import { PLAN_IS_IN_ITS_SESSION } from '../../src/core/agent/ask'
+import { askLine, planInFull, questionInFull } from '../../src/main/rowActivity'
 import { whatOf } from '../../src/agents/claude/main/claudeAsks'
 import { pendingAskOf, type StoredAsk } from '../../src/agents/kit/main/keyAnswers'
 import type { AskPayload } from '../../src/shared/sessionEvent'
@@ -145,6 +146,21 @@ describe('every tool event of each agent and the line it puts on the row, word f
       'a sub-agent that started with no path',
       { type: 'subAgentActivity', kind: 'started' },
       'Started a helper: helper'
+    ],
+    [
+      'a finished MCP tool call, named by its tool alone as a Claude Code row names one',
+      {
+        type: 'mcpToolCall',
+        id: 'm1',
+        server: 'github',
+        tool: 'create_issue',
+        arguments: { title: 'x' },
+        status: 'completed',
+        result: { content: [], structuredContent: null },
+        error: null,
+        durationMs: 12
+      },
+      'Used create_issue'
     ],
     [
       'a sub-agent that finished',
@@ -360,5 +376,46 @@ describe('what a row says while the session waits on you', () => {
     expect(storedAskLine({ id: 5, reason: 'Write outside the folder' })).toBe(
       'Asks: Write outside the folder'
     )
+  })
+
+  it('the question kept to hand back holds every question with its options, what each means and whether several may be picked, and nothing is kept for a plan or an approval', () => {
+    const inFull = (p: AskPayload): string | undefined =>
+      questionInFull({ id: '1', what: whatOf(p) })
+    expect(
+      inFull({
+        tool_name: 'AskUserQuestion',
+        tool_input: {
+          questions: [
+            {
+              question: 'Ship it?',
+              options: [{ label: 'Yes', description: 'merge now' }, { label: 'No' }]
+            },
+            { question: 'Second?', options: ['a'], multiSelect: true }
+          ]
+        }
+      })
+    ).toBe('Ship it?\n1. Yes — merge now\n2. No\n\nSecond?\n1. a\n(the owner may pick several)')
+    expect(inFull({ tool_name: 'ExitPlanMode', tool_input: { plan: '1. a' } })).toBeUndefined()
+    expect(inFull({ tool_name: 'Bash', tool_input: { command: 'ls' } })).toBeUndefined()
+  })
+
+  it('the plan kept to hand back holds the trimmed plan or the fallback line, and nothing for questions or tool approvals', () => {
+    const keptPlan = (p: AskPayload): string | undefined => planInFull({ id: '1', what: whatOf(p) })
+    expect(keptPlan({ tool_name: 'ExitPlanMode', tool_input: { plan: '  1. Ship it  ' } })).toBe(
+      '1. Ship it'
+    )
+    expect(keptPlan({ tool_name: 'ExitPlanMode', tool_input: { plan: '   ' } })).toBe(
+      PLAN_IS_IN_ITS_SESSION
+    )
+    expect(planInFull(pendingAskOf({ id: 1, command: 'plan.md', plan: true }))).toBe(
+      PLAN_IS_IN_ITS_SESSION
+    )
+    expect(
+      keptPlan({
+        tool_name: 'AskUserQuestion',
+        tool_input: { questions: [{ question: 'Pick?', options: ['A'] }] }
+      })
+    ).toBeUndefined()
+    expect(keptPlan({ tool_name: 'Bash', tool_input: { command: 'ls' } })).toBeUndefined()
   })
 })

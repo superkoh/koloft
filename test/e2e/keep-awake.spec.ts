@@ -1,5 +1,6 @@
 import { execFileSync } from 'child_process'
-import { test, expect } from './helpers/app'
+import type { Page } from '@playwright/test'
+import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { waitBooted } from './helpers/p1'
 
 function caffeinateChildrenOf(pid: number): string[] {
@@ -72,41 +73,47 @@ test.describe('keep awake (caffeinate)', () => {
     await expect.poll(() => caffeinateChildrenOf(mainPid), { timeout: 10_000 }).toHaveLength(1)
     await expect(btn).toHaveClass(/\bon\b/)
   })
+})
 
-  test('with Keep Mac awake off, owner asleep holds the Mac awake and the cup and the View menu tick read on, greyed out; waking lets it sleep again and leaves the setting off', async ({
-    app,
-    page
+test.describe('sessions ask what’s next (the switch beside Keep Mac awake)', () => {
+  const askSwitch = (page: Page) => page.locator('.tb-ico[aria-label="Sessions ask what’s next"]')
+  const saved = (page: Page): Promise<boolean> =>
+    page.evaluate(() => window.api.settings.get().then((s) => s.sessionsAskWhatIsNext))
+
+  test('is on in a new profile, a click turns it off and saves that, it is still off after a relaunch, and a second click turns it back on', async ({
+    env
   }) => {
-    await waitBooted(page)
-    const mainPid = app.process().pid!
-    const cup = page.locator('.tb-ico[aria-label="Keep Mac awake"]')
-    const moon = page.locator('.tb-ico[aria-label="Owner asleep"]')
-    const menuTick = (): Promise<{ checked: boolean; enabled: boolean }> =>
-      app.evaluate(({ Menu }) => {
-        const item = Menu.getApplicationMenu()!.getMenuItemById('keep-awake')!
-        return { checked: item.checked, enabled: item.enabled }
-      })
-    await expect.poll(() => caffeinateChildrenOf(mainPid), { timeout: 10_000 }).toHaveLength(1)
-    await cup.click()
-    await expect.poll(() => caffeinateChildrenOf(mainPid), { timeout: 10_000 }).toEqual([])
+    const first = await launchApp(env)
+    try {
+      const page = await first.firstWindow()
+      await waitBooted(page)
+      const btn = askSwitch(page)
+      await expect(btn).toHaveClass(/\bon\b/)
+      await expect(btn).toHaveAttribute('aria-pressed', 'true')
+      expect(await saved(page)).toBe(true)
 
-    await moon.click()
-    await expect.poll(() => caffeinateChildrenOf(mainPid), { timeout: 10_000 }).toHaveLength(1)
-    await expect(cup).toHaveClass(/\bon\b/)
-    await expect(cup).toHaveAttribute('aria-disabled', 'true')
-    await expect.poll(menuTick).toEqual({ checked: true, enabled: false })
-    await cup.click({ force: true })
-    expect(await page.evaluate(() => window.api.settings.get().then((s) => s.keepAwake))).toBe(
-      false
-    )
+      await btn.click()
+      await expect(btn).not.toHaveClass(/\bon\b/)
+      await expect(btn).toHaveAttribute('aria-pressed', 'false')
+      await expect.poll(() => saved(page)).toBe(false)
+    } finally {
+      await quitAndClose(first)
+    }
 
-    await moon.click()
-    await expect.poll(() => caffeinateChildrenOf(mainPid), { timeout: 10_000 }).toEqual([])
-    await expect(cup).not.toHaveClass(/\bon\b/)
-    await expect(cup).toHaveAttribute('aria-disabled', 'false')
-    await expect.poll(menuTick).toEqual({ checked: false, enabled: true })
-    expect(await page.evaluate(() => window.api.settings.get().then((s) => s.keepAwake))).toBe(
-      false
-    )
+    const second = await launchApp(env)
+    try {
+      const page = await second.firstWindow()
+      await waitBooted(page)
+      const btn = askSwitch(page)
+      await expect(btn).toHaveAttribute('aria-pressed', 'false')
+      await expect(btn).not.toHaveClass(/\bon\b/)
+
+      await btn.click()
+      await expect(btn).toHaveClass(/\bon\b/)
+      await expect(btn).toHaveAttribute('aria-pressed', 'true')
+      await expect.poll(() => saved(page)).toBe(true)
+    } finally {
+      await quitAndClose(second)
+    }
   })
 })

@@ -48,7 +48,7 @@ export interface ProjectFile {
 export interface TodoVerbDeps {
   allowed(tabId: string): boolean
   sidebar(): WorkspaceRows[]
-  pinnedWorkspaces(): PinnedWorkspace[]
+  pinnedWorkspaces(): Promise<PinnedWorkspace[]>
   sessions(): SessionInfo[]
   asking(tabId: string): boolean
   asleep(sessionId: string): boolean
@@ -113,13 +113,15 @@ const GROUP_TITLES: Record<SessionGroup, string> = {
 
 type TabState = Pick<TodoVerbDeps, 'asking' | 'asleep'>
 
-function isBusy({ live, row }: PlacedRow, d: TabState): boolean {
+function isBusy({ live, row, unseen }: PlacedRow, d: TabState): boolean {
+  if (unseen) return unseen.status === 'working'
   if (!live) return row.running && !d.asleep(row.id)
   return live.status === 'working' && !d.asking(live.tabId)
 }
 
 function groupOf(c: Candidate, d: TabState): SessionGroup {
-  const { live, row } = c.placed
+  const { live, row, unseen } = c.placed
+  if (unseen) return 'asking'
   if (live) return d.asking(live.tabId) || live.status === 'approval' ? 'asking' : 'turnDone'
   if (row.running) return 'asleep'
   const { check } = c
@@ -240,6 +242,22 @@ function pullSection(
   })
 }
 
+type Notes = Pick<TodoVerbDeps, 'notes' | 'saveNote'>
+
+function moveFolderNoteToRepo(d: Notes, repo: string | null, path: string): void {
+  const notes = d.notes()
+  const folderNote = notes[path]
+  if (!repo || folderNote === undefined || notes[repo] !== undefined) return
+  d.saveNote(repo, folderNote)
+  d.saveNote(path, '')
+}
+
+async function foldersOf(d: TodoVerbDeps, repo: string): Promise<string[]> {
+  const pinned = await d.pinnedWorkspaces()
+  const repos = await Promise.all(pinned.map((w) => d.repoOf(w.path).catch(() => null)))
+  return pinned.filter((_, i) => repos[i] === repo).map((w) => w.path)
+}
+
 function workspaceLine(
   w: WorkspaceFacts,
   notes: Record<string, string>,
@@ -313,7 +331,6 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
   const now = d.now()
   const sidebar = d.sidebar().filter((w) => !w.workspace.claim)
   const all = placedRows(sidebar, d.sessions())
-  const notes = d.notes()
   const [workspaces, trees, servers] = await Promise.all([
     Promise.all(
       sidebar.map(async ({ workspace, rows }): Promise<WorkspaceFacts> => ({
@@ -327,6 +344,8 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
     Promise.all(sidebar.map((w) => d.worktrees(w.workspace.path).catch(() => []))),
     d.servers().catch(() => [])
   ])
+  for (const w of workspaces) moveFolderNoteToRepo(d, w.repo, w.path)
+  const notes = d.notes()
   const treeOf = (p: PlacedRow): { dir: string; branch?: string } | undefined =>
     trees[sidebar.findIndex((w) => w.workspace.path === p.workspace)]?.find(
       (t) => t.dir === p.row.cwd
@@ -427,16 +446,20 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
 async function noteVerb(d: TodoVerbDeps, rest: string[]): Promise<AgentReply> {
   const { before, after } = splitAtDashes(rest)
   if (before.length !== 1) return refused(NOTE_USAGE, EXIT_USAGE)
-  const found = resolveWorkspace(before[0], d.pinnedWorkspaces())
+  const found = resolveWorkspace(before[0], await d.pinnedWorkspaces())
   if (!found.ok) return refused(`koloft todo note: ${found.error}`)
   const repo = await d.repoOf(found.value.path).catch(() => null)
-  const key = repo ?? found.value.path
-  const what = repo ? `repository ${repo}` : `workspace ${workspaceLabel(found.value.path)}`
+  const { path } = found.value
+  const key = repo ?? path
+  const what = repo ? `repository ${repo}` : `workspace ${workspaceLabel(path)}`
+  const folders = repo ? await foldersOf(d, repo) : []
+  for (const folder of folders) moveFolderNoteToRepo(d, repo, folder)
   if (!rest.includes('--')) {
     const note = d.notes()[key]
     return answered(note === undefined ? `The ${what} has no to-do note yet.` : note)
   }
   d.saveNote(key, after)
+  for (const folder of folders) if (d.notes()[folder] !== undefined) d.saveNote(folder, '')
   return answered(
     after ? `Saved the to-do note of the ${what}.` : `Removed the to-do note of the ${what}.`
   )
@@ -444,7 +467,7 @@ async function noteVerb(d: TodoVerbDeps, rest: string[]): Promise<AgentReply> {
 
 async function fileVerb(d: TodoVerbDeps, rest: string[]): Promise<AgentReply> {
   if (rest.length !== 2) return refused(FILE_USAGE, EXIT_USAGE)
-  const found = resolveWorkspace(rest[0], d.pinnedWorkspaces())
+  const found = resolveWorkspace(rest[0], await d.pinnedWorkspaces())
   if (!found.ok) return refused(`koloft todo file: ${found.error}`)
   const files = await listedFiles(d, found.value.path)
   const file = files.find((f) => f.name === rest[1])

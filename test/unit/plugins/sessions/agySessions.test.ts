@@ -1,45 +1,46 @@
+import { describe, it, expect, onTestFinished, vi } from 'vitest'
 import fs from 'fs'
-import http from 'http'
+import type { AddressInfo } from 'net'
 import os from 'os'
 import path from 'path'
-import { execFileSync, spawnSync } from 'child_process'
 import { pathToFileURL } from 'url'
-import { EventEmitter } from 'events'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  AgySessions,
-  type AgyHomePick,
-  type AgySessionDeps
-} from '../../../../src/agents/agy/main/agySessions'
-import { AGY_ANSWER_KEYS } from '../../../../src/agents/agy/main/backend'
+import { AGY_ANSWER_KEYS, agyBackend } from '../../../../src/agents/agy/main/backend'
+import { dirExistsSync, gitProbes } from '../../../../src/main/resumePlan'
+import { isAHalfMadeWorktree } from '../../../../src/main/sessionWorktrees'
+import { localGitOut } from '../../../../src/main/host/localHost'
+import { seedRepo } from '../../helpers/gitShim'
+import { commitIncludeRules, HALF_MADE_SHAPES, leaveHalfMade } from '../../helpers/halfMadeWorktree'
 import { storedAgentAsks } from '../../../../src/agents/kit/main/keyAnswers'
-import { BackgroundFile } from '../../../../src/main/backgroundFile'
 import { agySessionKey } from '../../../../src/agents/agy/main/agySessionKey'
-import {
-  agyTranscript,
-  annotationFile,
-  type SummaryRow
-} from '../../../../src/agents/agy/main/agyStore'
-import type {
-  AgyMachineLaunch,
-  AgyMachinePlan,
-  RemoteAgyConfig
-} from '../../../../src/agents/agy/main/agyTab'
+import { type SummaryRow } from '../../../../src/agents/agy/main/agyStore'
+import type { AgyMachineLaunch, AgyMachinePlan } from '../../../../src/agents/agy/main/agyTab'
+import { AGY_DROP_COST_SH, AGY_KEEP_COST_SH } from '../../../../src/agents/agy/main/agyTab'
 import type { Machine } from '../../../../src/main/host/machine'
-import { TAB_TMUX_NAME_SH } from '../../../../src/main/remote/launch'
-import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
 import { PROGRAM_STATUS_REPLY } from '../../../../src/main/programStatus'
 import type { SessionEvent } from '../../../../src/shared/sessionEvent'
-import { NO_USABLE_ACCOUNT } from '../../../../src/shared/accountUsage'
-import { koloftPrompt } from '../../../../src/plugins/sessions/api'
-import { keepSkillsIn } from '../../../../src/main/agentPlugin'
-import { startToolShim } from '../../../../src/main/toolShim'
-import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
-import { appendConversation, ownerTyped, writeSummaries } from '../../helpers/agyStore'
-import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
-import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
-const mocks = vi.hoisted(() => ({ runtime: vi.fn() }))
-vi.mock('../../../../src/main/cliRuntime', () => ({ resolveCliRuntime: mocks.runtime }))
+import type { CronEffort } from '../../../../src/shared/efforts'
+import type { ListedModel } from '../../../../src/shared/modelNames'
+import {
+  appendConversation,
+  ownerTyped,
+  writeSummaries,
+  type StepFixture
+} from '../../helpers/agyStore'
+import { runWithATimeLimit } from '../../helpers/childWithATimeLimit'
+import { mocks } from '../../helpers/cliRuntimeStandIn'
+import { MIN_AGY_VERSION } from '../../../../src/agents/agy/main/agyMinimum'
+
+const overSsh = vi.hoisted(() => ({
+  send: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
+  linkUp: true,
+  OutOfReach: class extends Error {}
+}))
+
+vi.mock('../../../../src/main/cliRuntime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../src/main/cliRuntime')>()),
+  resolveCliRuntime: (await import('../../helpers/cliRuntimeStandIn')).mocks.runtime
+}))
+
 vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
   launchAgy: async (_on: Machine, spec: AgyMachineLaunch): Promise<AgyMachinePlan> => {
     machine.launches.push(spec)
@@ -63,362 +64,87 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
       )?.title
     )
   },
-  agyConversations: async () => machine.rows as SummaryRow[],
-  agySend: async () => false
+  AgyMachineOutOfReach: overSsh.OutOfReach,
+  agyConversations: async () => {
+    if (!overSsh.linkUp) throw new overSsh.OutOfReach()
+    return machine.rows as SummaryRow[]
+  },
+  agySend: (...args: unknown[]) => overSsh.send(...args),
+  agyBackgroundTasks: async () => {
+    throw new Error('agy API not found')
+  }
 }))
 
-const A = '3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d'
-const B = '7a2d4e6f-1b3c-4d5e-8f9a-0b1c2d3e4f5a'
-const CHILD = 'c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f'
-const ESC = '\x1b'
-const osc = (body: string): string => `${ESC}]7501;${body}${ESC}\\`
-const b64 = (text: string): string => Buffer.from(text, 'utf8').toString('base64')
-const state = (s: string, extra = ''): string => osc(`state=${s}${extra}:app=antigravity`)
-const SERVICE = '/exa.language_server_pb.LanguageServerService/'
-const REAL_PATH = process.env.PATH
-const REMOTE_WS = 'ssh://devbox/home/me/proj'
-const LISTED_TITLE_READ_SETTLES_MS = 300
-const TITLE_LANDS_AFTER_THE_TURN_MS = 1500
-const STANDING_CRON = {
-  name: 'schedule',
-  args: { CronExpression: '0 * * * *', IsDaemon: true, Prompt: 'Check the build' }
-}
-const LOTS_OF_CRON_FIRINGS = 8000
-const TIMER = { name: 'schedule', args: { DurationSeconds: 1800, Prompt: 'Look again' } }
-const killTask = (TaskId: string): Record<string, unknown> => ({
-  name: 'manage_task',
-  args: { Action: 'kill', TaskId }
-})
-const daemon = (CommandLine: string): Record<string, unknown> => ({
-  name: 'run_command',
-  args: { CommandLine, IsDaemon: true, WaitMsBeforeAsync: 500, toolSummary: 'Dev server startup' }
-})
-const command = (CommandLine: string): Record<string, unknown> => ({
-  name: 'run_command',
-  args: { CommandLine, WaitMsBeforeAsync: 500, toolSummary: 'Probe command' }
-})
+import {
+  A,
+  B,
+  CHILD,
+  ESC,
+  osc,
+  b64,
+  state,
+  REMOTE_WS,
+  STANDING_CRON,
+  LOTS_OF_CRON_FIRINGS,
+  TIMER,
+  killTask,
+  daemon,
+  command,
+  home,
+  repo,
+  gemini,
+  sessions,
+  pty,
+  runtime,
+  ownPicks,
+  created,
+  fake,
+  machine,
+  mirror,
+  apiCalls,
+  events,
+  tabEnv,
+  say,
+  sent,
+  hook,
+  snapshotsHere,
+  title,
+  hooksTaken,
+  launch,
+  boundTab,
+  FLASH_HIGH_AS_AGY_REPORTS_IT,
+  callsAroundTheFlashPriceRise,
+  namedWithNoVersion,
+  MADE_AT_STEP,
+  writesBeforeTheResume,
+  storedMember,
+  server,
+  koloftQuitWithTheMirrorAsItIsNow,
+  koloftRelaunchedWithWhatItRemembered,
+  useAgySessions
+} from '../../helpers/agySessions'
+import { filesToldToASessionThatWroteThemAll } from '../../helpers/toldToAnotherSession'
 
-let home: string
-let repo: string
-let gemini: string
-let sessions: AgySessions
-let pty: EventEmitter & { write: ReturnType<typeof vi.fn>; type: ReturnType<typeof vi.fn> }
-let runtime: SessionRuntime
-let created: {
-  id: string
-  argv: string[]
-  env: NodeJS.ProcessEnv
-  setForTab: Record<string, string>
-}[]
-let agentTools: boolean
-let projectRules: string | undefined
-let browserEndpoint: string
-let picked: AgyHomePick | undefined
-let apiKey: string | undefined
-let skipPermissions: boolean
-let assist: { role: string } | undefined
-let machine: {
-  launches: AgyMachineLaunch[]
-  ended: string[]
-  config: RemoteAgyConfig
-  rows: unknown[]
-  titles: Record<string, string | undefined>
-  titleReads: number
-  held: boolean
-  alive: Set<string>
-  attach: boolean
-  tmuxThere: string | null
-}
-let mirror: string
-let mirrorLookedBefore: number
+useAgySessions()
 
-let server: http.Server
-let apiAnswers: boolean
-let trajectory: unknown
-let backgroundTasks: unknown
-let streamHandler: ((res: http.ServerResponse) => void) | undefined
-let apiCalls: { method: string; body: unknown }[]
-
-const streamFrame = (value: unknown): Buffer => {
-  const body = Buffer.from(JSON.stringify(value))
-  const head = Buffer.alloc(5)
-  head.writeUInt8(0, 0)
-  head.writeUInt32BE(body.length, 1)
-  return Buffer.concat([head, body])
+function koloftLogLinesAbout(): (tabId: string) => string[] {
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => spy.mockRestore())
+  return (tabId) =>
+    spy.mock.calls.map((args) => args.map(String).join(' ')).filter((l) => l.includes(tabId))
 }
 
-beforeAll(async () => {
-  server = http.createServer((req, res) => {
-    const chunks: Buffer[] = []
-    req.on('data', (c: Buffer) => chunks.push(c))
-    req.on('end', () => {
-      if (!apiAnswers) {
-        res.writeHead(503)
-        return res.end('down')
-      }
-      const method = req.url!.slice(SERVICE.length)
-      if (method === 'StreamAgentStateUpdates')
-        return streamHandler ? streamHandler(res) : res.end()
-      apiCalls.push({ method, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(
-        method === 'GetCascadeTrajectory'
-          ? JSON.stringify({ trajectory })
-          : method === 'ListBackgroundTasks'
-            ? JSON.stringify(backgroundTasks)
-            : '{}'
-      )
-    })
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-})
-
-afterAll(() => {
-  server.close()
-})
-
-const events = (type: SessionEvent['type']): SessionEvent[] =>
-  vi
-    .mocked(sessions['deps'].events)
-    .mock.calls.map(([, e]) => e)
-    .filter((e) => e.type === type)
-
-const tabEnv = (tabId: string): NodeJS.ProcessEnv => {
-  const c = created.find((one) => one.id === tabId)!
-  return { ...c.env, ...c.setForTab }
-}
-const say = (tabId: string, data: string): void => {
-  pty.emit('data', { id: tabId, data })
-}
-const sent = (method: string): unknown[] =>
-  apiCalls.filter((c) => c.method === method).map((c) => c.body)
-
-function hook(tabId: string, event: string, input: Record<string, unknown> = {}): string {
-  const hooks = JSON.parse(
-    fs.readFileSync(path.join(picked!.home, 'config', 'hooks.json'), 'utf8')
-  ).koloft
-  const [first] = hooks[event]
-  const command: string = (first.hooks ?? [first])[0].command
-  return execFileSync('/bin/sh', ['-c', command], {
-    input: JSON.stringify({ conversationId: A, workspacePaths: [repo], ...input }),
-    env: tabEnv(tabId),
-    encoding: 'utf8'
-  })
-}
-
-const snapshotsHere = (): string =>
-  `read_file(${path.join(fs.realpathSync(os.tmpdir()), 'koloft-playwright')})`
-
-function title(tabId: string, input: Record<string, unknown>): void {
-  const settings = JSON.parse(
-    fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
-  )
-  execFileSync('/bin/sh', ['-c', settings.title.command], {
-    input: JSON.stringify({ agent_state: 'idle', ...input }),
-    env: tabEnv(tabId),
-    encoding: 'utf8'
-  })
-}
-
-async function hooksTaken(tabId: string): Promise<void> {
-  const log = tabEnv(tabId).KOLOFT_AGY_LOG!
-  const size = fs.statSync(log).size
-  await vi.waitFor(() => expect(sessions['runs'].get(tabId)?.log['offset']).toBe(size), {
-    timeout: 2000
-  })
-}
-
-beforeEach(() => {
-  vi.clearAllMocks()
-  home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sessions-')))
-  repo = path.join(home, 'repo')
-  fs.mkdirSync(repo)
-  gemini = path.join(home, '.gemini')
-  const tools = path.join(home, 'tools')
-  fs.mkdirSync(tools)
-  fs.writeFileSync(path.join(tools, 'playwright-cli'), '')
-  fs.writeFileSync(path.join(tools, 'gh'), '')
-  const bin = path.join(home, 'bin')
-  fs.mkdirSync(bin)
-  fs.writeFileSync(
-    path.join(bin, 'lsof'),
-    `#!/bin/sh\nif [ "$1" = "-t" ]; then cat '${path.join(home, 'lock-holders')}' 2>/dev/null; exit 0; fi\nexec /usr/sbin/lsof "$@"\n`,
-    { mode: 0o755 }
-  )
-  process.env.PATH = `${bin}:${REAL_PATH}`
-  mocks.runtime.mockResolvedValue({
-    binary: '/fixture/agy',
-    env: { HOME: home, PATH: '/usr/bin:/bin' },
-    version: '1.4.0',
-    verified: true
-  })
-  created = []
-  agentTools = false
-  browserEndpoint = ''
-  picked = { account: 'work', home: path.join(home, 'agy-homes', 'work') }
-  apiKey = undefined
-  mirrorLookedBefore = 0
-  skipPermissions = false
-  assist = undefined
-  apiAnswers = false
-  trajectory = undefined
-  backgroundTasks = {}
-  streamHandler = undefined
-  apiCalls = []
-  machine = {
-    launches: [],
-    ended: [],
-    config: {
-      ownersSettings: {},
-      ownersHooks: {},
-      ownSettings: {},
-      accountsSettings: [],
-      home: '/home/me'
-    },
-    rows: [],
-    titles: {},
-    titleReads: 0,
-    held: false,
-    alive: new Set(),
-    attach: false,
-    tmuxThere: null
-  }
-  mirror = path.join(home, 'mirror-hooks')
-  fs.mkdirSync(mirror)
-  let tab = 0
-  pty = Object.assign(new EventEmitter(), {
-    nextId: vi.fn(() => `pty-${++tab}`),
-    create: vi.fn(
-      (args: {
-        id: string
-        argv: string[]
-        processEnv: NodeJS.ProcessEnv
-        envSetForThisTab?: Record<string, string>
-      }) => {
-        created.push({
-          id: args.id,
-          argv: args.argv,
-          env: args.processEnv,
-          setForTab: args.envSetForThisTab ?? {}
-        })
-        return { id: args.id, startedAt: Date.now() }
-      }
-    ),
-    pidOf: vi.fn(() => process.pid),
-    write: vi.fn(),
-    type: vi.fn(async () => undefined),
-    wakeReady: vi.fn(),
-    kill: vi.fn(),
-    clearResumeIntent: vi.fn()
-  })
-  runtime = new SessionRuntime()
-  const deps: AgySessionDeps = {
-    ...STORED_SESSIONS_UNWIRED,
-    pty: pty as unknown as AgySessionDeps['pty'],
-    runtime,
-    projectInfo: (p) => ({ root: p.startsWith('ssh://') ? REMOTE_WS : repo, treeRoot: p }),
-    remoteDirExists: async () => true,
-    worktreesOfEveryAgent: worktreesOfOneAgent(() => sessions.store),
-    changed: vi.fn(),
-    pinnedWorkspaces: () => [],
-    rereadRows: () => {},
-    events: vi.fn((tabId, event) => sessions.observe(tabId, event)),
-    error: vi.fn(),
-    noAccountMessage: (backend) => NO_USABLE_ACCOUNT[backend],
-    koloftPrompt,
-    openShimRoot: path.join(home, 'agy-open'),
-    scriptsDir: path.join(home, 'scripts'),
-    ownersGemini: () => gemini,
-    keepSkillsIn,
-    docsWritingOn,
-    pickHome: () => picked,
-    apiKeyOf: async () => apiKey,
-    playwrightBin: tools,
-    startToolShim,
-    browserEndpoint: () => browserEndpoint,
-    builtInStatusLine: () => undefined,
-    skipPermissions: () => skipPermissions,
-    assistOf: () => assist,
-    agent: { enabled: () => agentTools, answer: vi.fn() },
-    projectRules: async () => projectRules,
-    gitAccounts: { configEnv: (env) => env, ghWrapper: path.join(tools, 'gh') },
-    remote: {
-      machine: () =>
-        ({
-          packageName: () => 'm-test',
-          tabFiles: (tabId: string) => ({
-            dir: path.join(home, 'remote', 'tabs', tabId),
-            pushedLine: () => ''
-          }),
-          runScript: async (script: string) =>
-            script === TAB_TMUX_NAME_SH ? machine.tmuxThere : null,
-          tmux: {
-            end: async (name: string) => {
-              machine.ended.push(name)
-              return undefined
-            },
-            endedByKoloft: async (id: string) => machine.ended.includes(`k-${id}`)
-          }
-        }) as unknown as Machine,
-      saidWhenTheMachineWantsAPasswordFirst: () => 'sign in there first',
-      hosts: () => ['devbox'],
-      keyed: (host, p) => `ssh://${host}${p}`,
-      mirrorDir: () => mirror,
-      mirrorGemini: () => path.join(home, 'mirror-gemini'),
-      alive: () => machine.alive,
-      connected: () => true,
-      nextPull: async () => undefined,
-      newInTheMirrorSince: () => mirrorLookedBefore,
-      setupLine: () => undefined,
-      hookSettings: () => undefined
-    }
-  }
-  sessions = new AgySessions(path.join(home, 'agy-sessions.json'), deps)
-})
-
-afterEach(async () => {
-  await sessions.stopAll()
-  process.env.PATH = REAL_PATH
-  await BackgroundFile.whenAllWritten()
-  fs.rmSync(home, { recursive: true, force: true })
-})
-
-async function launch(
-  extra: Partial<Parameters<AgySessions['launch']>[0]> = {}
-): Promise<{ id: string }> {
-  return sessions.launch({ kind: 'agy', cwd: repo, ...extra })
-}
-
-async function boundTab(): Promise<string> {
-  const { id } = await launch()
-  title(id, {
-    conversation_id: A,
-    model: { id: 'gemini-3.1-pro-low' },
-    context_window: { used_percentage: 12 }
-  })
-  say(id, state('idle'))
-  expect(sessions.list()[0]?.nativeSessionId).toBe(A)
-  return id
-}
-
-function storedMember(id: string, permission?: 'bypass'): void {
-  sessions.store.upsertMember({
-    id,
-    key: agySessionKey(id),
-    workspacePath: repo,
-    cwd: repo,
-    title: 'Saved',
-    createdAt: 1,
-    updatedAt: 1,
-    ...(permission ? { permission } : {})
-  })
-}
+const tokenOf = (tabId: string): string =>
+  created
+    .find((c) => c.id === tabId)!
+    .argv.find((a) => a.startsWith('--csrf_token='))!
+    .slice('--csrf_token='.length)
 
 describe('AgySessions launch', () => {
   it("starts agy on the account's own folder with a token for its API, the model and effort it was given, and the first prompt typed in", async () => {
     await launch({ model: 'gemini-3.1-pro-high', effort: 'high', firstPrompt: 'hello' })
     expect(created[0].argv).toEqual([
-      `--gemini_dir=${picked!.home}`,
+      `--gemini_dir=${fake.picked!.home}`,
       expect.stringMatching(/^--csrf_token=[0-9a-f]{48}$/),
       '--model',
       'gemini-3.1-pro-high',
@@ -465,6 +191,17 @@ describe('AgySessions launch', () => {
     expect(sessions.showsPromptBeforeBind(id)).toBe(true)
   })
 
+  it('names a tab as one of its workspace while it starts and once its session is bound, until it is being stopped', async () => {
+    const { id } = await launch()
+    expect(sessions.tabsIn(repo)).toEqual([id])
+    const bound = await boundTab()
+    expect(sessions.list().find((s) => s.nativeSessionId)?.tabId).toBe(bound)
+    expect(sessions.tabsIn(repo)).toEqual([id, bound])
+    const stopping = sessions.stop(bound)
+    expect(sessions.tabsIn(repo)).toEqual([id])
+    await stopping
+  })
+
   it('asks before every action by default, "edit without asking" starts accept-edits mode, and a resume opens the stored conversation with the permission it had', async () => {
     await launch()
     await launch({ permission: 'acceptEdits' })
@@ -478,7 +215,7 @@ describe('AgySessions launch', () => {
   })
 
   it('skips every ask when "Skip permission prompts" is on in Accounts, here and on a remote machine, but never over a permission picked for this launch, and a session started that way asks again on resume once the setting is off', async () => {
-    skipPermissions = true
+    fake.skipPermissions = true
     const id = await boundTab()
     await launch({ permission: 'acceptEdits' })
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
@@ -487,7 +224,7 @@ describe('AgySessions launch', () => {
     expect(machine.launches[0].program.run).toContain("'--dangerously-skip-permissions'")
     expect(sessions.launchedBypassingChecks(id)).toBe(true)
     await sessions.stop(id)
-    skipPermissions = false
+    fake.skipPermissions = false
     await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
     expect(created[3].argv.slice(2)).toEqual([`--conversation=${A}`])
   })
@@ -510,10 +247,10 @@ describe('AgySessions launch', () => {
     await launch()
     expect(created[0].env.WSL_INTEROP).toBe('koloft')
     expect(created[0].env.GEMINI_API_KEY).toBeUndefined()
-    apiKey = 'key-1'
+    fake.apiKey = 'key-1'
     await launch()
     expect(created[1].env.GEMINI_API_KEY).toBe('key-1')
-    const settings = path.join(picked!.home, 'antigravity-cli', 'settings.json')
+    const settings = path.join(fake.picked!.home, 'antigravity-cli', 'settings.json')
     expect(JSON.parse(fs.readFileSync(settings, 'utf8')).modelProvider).toBe('gemini')
   })
 
@@ -551,8 +288,42 @@ describe('AgySessions launch', () => {
     expect(env.AGY_ADC_AUTH).toBeUndefined()
   })
 
+  // AGY§3
+  it.each([
+    { after: 'lifted it to', version: MIN_AGY_VERSION },
+    { after: 'left it at', version: '0.0.1' }
+  ])(
+    'an agy older than Koloft supports is updated by "agy update", once per app run and told to the owner; once the update $after $version, a tab starts or is refused with what to do',
+    async ({ version }) => {
+      const binary = path.join(home, 'old-agy')
+      const calls = path.join(home, 'old-agy-calls')
+      fs.writeFileSync(binary, `#!/bin/sh\necho "$*" >> "${calls}"\n`, { mode: 0o755 })
+      const at = (v: string): object => ({
+        binary,
+        env: { HOME: home, PATH: '/usr/bin:/bin' },
+        version: v,
+        verified: true
+      })
+      mocks.runtime.mockResolvedValueOnce(at('0.0.1')).mockResolvedValue(at(version))
+      const lifted = version === MIN_AGY_VERSION
+      const error = vi.mocked(sessions['deps'].error)
+      const refused = `Koloft needs Antigravity CLI ${MIN_AGY_VERSION} or newer, and this Mac has ${version}. Run "agy update", then try again.`
+      if (lifted) await launch()
+      else await expect(launch()).rejects.toThrow(refused)
+      expect(error.mock.calls[0][0]).toBe(
+        `Antigravity CLI 0.0.1 is older than ${MIN_AGY_VERSION}, the oldest this Koloft supports. Updating it now…`
+      )
+      expect(await sessions.availability({ force: true })).toMatchObject(
+        lifted ? { available: true, version } : { available: false, reason: refused }
+      )
+      expect(fs.readFileSync(calls, 'utf8')).toBe('update\n')
+      expect(error).toHaveBeenCalledTimes(lifted ? 1 : 2)
+      expect(created).toHaveLength(lifted ? 1 : 0)
+    }
+  )
+
   it('does not start without a usable account', async () => {
-    picked = undefined
+    fake.picked = undefined
     await expect(launch()).rejects.toThrow(/No Antigravity account/)
     expect(created).toEqual([])
   })
@@ -561,12 +332,34 @@ describe('AgySessions launch', () => {
     const seen: (string | undefined)[][] = []
     sessions['deps'].pickHome = () => {
       seen.push(sessions.launchedSessions().map((s) => s.account))
-      return { ...picked!, notice: 'Every Antigravity account is at its limit' }
+      return { ...fake.picked!, notice: 'Every Antigravity account is at its limit' }
     }
     await Promise.all([launch(), launch()])
     expect(seen).toEqual([[], ['work']])
     expect(sessions.launchedSessions().map((s) => s.account)).toEqual(['work', 'work'])
     expect(sessions['deps'].error).toHaveBeenCalledWith('Every Antigravity account is at its limit')
+  })
+
+  // AGY§23
+  it('picks the account for the model the tab will run, the one a resumed conversation comes back on included, so the quota of that model’s group decides', async () => {
+    const asked: (string | undefined)[] = []
+    sessions['deps'].pickHome = (_resumeSessionId, _onlyAsking, model) => {
+      asked.push(model)
+      return fake.picked
+    }
+    await launch({ model: 'claude-opus-5-5' })
+    await launch()
+    storedMember(A)
+    ownPicks.note([
+      {
+        backendId: 'agy',
+        sessionId: agySessionKey(A),
+        ownPick: { model: 'gemini-4-neon' },
+        alive: true
+      }
+    ])
+    await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
+    expect(asked).toEqual(['claude-opus-5-5', undefined, 'gemini-4-neon'])
   })
 
   it("writes the folder into agy's own trust list only when Koloft was told to trust it", async () => {
@@ -678,16 +471,72 @@ describe('AgySessions launch', () => {
     expect(after).toContain(trusted)
   })
 
-  it("hands agy Koloft's instructions, with its workspace's own rules for picking a model, when a conversation starts only when agent tools are on", async () => {
-    agentTools = true
-    projectRules = 'Code: high.'
+  it('a session whose worktree folder an interrupted rebuild left half made starts again there on a click only once that folder is whole, with the work left in it kept', async () => {
+    seedRepo(repo)
+    commitIncludeRules(repo)
+    const { id, worktreePath } = await sessions.worktrees.create(repo, 'half')
+    const key = agySessionKey(A)
+    storedMember(A)
+    sessions.store.updateMember(key, { cwd: worktreePath, worktreeResourceId: id })
+    const half = leaveHalfMade(repo, worktreePath, HALF_MADE_SHAPES[1])
+    const probes = {
+      dirExists: dirExistsSync,
+      halfMade: (tree: string) => isAHalfMadeWorktree(tree),
+      occupantOf: () => null,
+      ...gitProbes(localGitOut)
+    }
+    const backend = agyBackend(
+      sessions,
+      probes,
+      () => probes,
+      () => false
+    )
+
+    expect(await backend.resumePlan(key)).toMatchObject({ action: 'rebuild' })
+    expect(created).toEqual([])
+    expect(
+      await backend.resume({ sessionId: key, cwd: worktreePath, mode: 'rebuild' })
+    ).toMatchObject({ ok: true, cwd: worktreePath })
+    expect(created.map((c) => c.argv)).toEqual([expect.arrayContaining([`--conversation=${A}`])])
+    half.expectFinishedInPlace({ branch: 'worktree-half' })
+  })
+
+  it('a launch in a new worktree on a remote machine whose terminal fails to start says why it failed, even when taking the worktree back fails because the machine is out of reach', async () => {
+    const tree = `${REMOTE_WS}/.claude/worktrees/foo`
+    const made = {
+      id: crypto.randomUUID(),
+      originalCwd: REMOTE_WS,
+      worktreePath: tree,
+      worktreeName: 'foo',
+      worktreeBranch: 'worktree-foo',
+      originalHeadCommit: '0'.repeat(40),
+      state: 'ready' as const,
+      managed: true
+    }
+    vi.spyOn(sessions.worktrees, 'create').mockResolvedValueOnce(made)
+    const leftWorktree = vi.fn(async () => {})
+    sessions['deps'].leftWorktree = leftWorktree
+    sessions['deps'].remoteDirExists = async (dir) => {
+      if (dir === tree) throw new Error('devbox is out of reach')
+      return true
+    }
+    vi.mocked(sessions['deps'].pty.create).mockImplementationOnce(() => {
+      throw new Error('posix_spawnp failed.')
+    })
+
+    await expect(sessions.launch({ kind: 'agy', cwd: REMOTE_WS, worktree: 'foo' })).rejects.toThrow(
+      'posix_spawnp failed.'
+    )
+    expect(leftWorktree).toHaveBeenCalledWith(made)
+  })
+
+  it("hands agy Koloft's instructions when a conversation starts only when agent tools are on", async () => {
+    fake.agentTools = true
     const on = await launch()
-    projectRules = undefined
-    agentTools = false
+    fake.agentTools = false
     const off = await launch()
     const told = JSON.parse(hook(on.id, 'SessionStart'))
     expect(told.injectSteps[0].systemMessage.systemMessage).toContain('koloft help')
-    expect(told.injectSteps[0].systemMessage.systemMessage).toContain('    Code: high.')
     expect(hook(off.id, 'SessionStart')).toBe('')
   })
 
@@ -695,15 +544,15 @@ describe('AgySessions launch', () => {
   it('lets agy run koloft commands without an ask only when agent tools are on, here and on a remote machine', async () => {
     const allowHere = (): unknown =>
       JSON.parse(
-        fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
+        fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
       ).permissions
-    agentTools = true
+    fake.agentTools = true
     await launch()
     expect(allowHere()).toEqual({ allow: ['command(koloft)', snapshotsHere()] })
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     const there = JSON.parse(machine.launches[0].program.files['pty-r.settings.json'])
     expect(there.permissions.allow).toContain('command(koloft)')
-    agentTools = false
+    fake.agentTools = false
     await launch()
     expect(allowHere()).toEqual({ allow: [snapshotsHere()] })
     machine.config = { ...machine.config, ownSettings: there }
@@ -714,7 +563,7 @@ describe('AgySessions launch', () => {
 
   // AGY§26
   it("lets agy read the page snapshots playwright-cli writes outside the project with no ask, here naming the temp folder by its real path since agy matches the real path of what it reads, and on a remote machine by that machine's home since agy takes no ~ there", async () => {
-    agentTools = false
+    fake.agentTools = false
     const realTemp = path.join(home, 'real-temp')
     const linkedTemp = path.join(home, 'linked-temp')
     fs.mkdirSync(realTemp)
@@ -729,7 +578,7 @@ describe('AgySessions launch', () => {
     }
     expect(
       JSON.parse(
-        fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
+        fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
       ).permissions
     ).toEqual({ allow: [`read_file(${realTemp}/koloft-playwright)`] })
     machine.config = { ...machine.config, home: '/home/someone' }
@@ -744,36 +593,36 @@ describe('AgySessions launch', () => {
   it("lets the owner's Playwright MCP run every tool without an ask only in a tab that has the Workbench browser", async () => {
     const allowHere = (): unknown =>
       JSON.parse(
-        fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
+        fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
       ).permissions
     fs.mkdirSync(path.join(gemini, 'config'), { recursive: true })
     fs.writeFileSync(
       path.join(gemini, 'config', 'mcp_config.json'),
       JSON.stringify({ mcpServers: { pw: { command: 'npx', args: ['@playwright/mcp'] } } })
     )
-    browserEndpoint = 'ws://127.0.0.1:9/cdp/x'
+    fake.browserEndpoint = 'ws://127.0.0.1:9/cdp/x'
     await launch()
     expect(allowHere()).toEqual({ allow: ['mcp(pw/*)', snapshotsHere()] })
-    expect(created.at(-1)!.setForTab.PLAYWRIGHT_MCP_CDP_ENDPOINT).toBe(browserEndpoint)
-    browserEndpoint = ''
+    expect(created.at(-1)!.setForTab.PLAYWRIGHT_MCP_CDP_ENDPOINT).toBe(fake.browserEndpoint)
+    fake.browserEndpoint = ''
     await launch()
     expect(allowHere()).toEqual({ allow: [snapshotsHere()] })
   })
 
   // AGY§31
   it("puts the koloft skill as real files in the account's own agy folder, here and from the machine package on a remote machine, only when agent tools are on, and the koloft-docs skill always", async () => {
-    const skillsHere = (): string => path.join(picked!.home, 'antigravity-cli', 'skills')
+    const skillsHere = (): string => path.join(fake.picked!.home, 'antigravity-cli', 'skills')
     const skillHere = (): string => path.join(skillsHere(), 'koloft', 'SKILL.md')
     const docsHere = (): string => path.join(skillsHere(), 'koloft-docs', 'references', 'core.md')
     const fromPackage = '"$M/agent-plugin/skills/koloft"'
     const docsFromPackage = '"$M/docs-plugin/skills/koloft-docs"'
-    agentTools = true
+    fake.agentTools = true
     await launch()
     expect(fs.lstatSync(skillHere()).isFile()).toBe(true)
     expect(fs.readFileSync(skillHere(), 'utf8')).toMatch(/^---\nname: koloft\n/)
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     expect(machine.launches[0].program.run).toContain(fromPackage)
-    agentTools = false
+    fake.agentTools = false
     await launch()
     expect(fs.existsSync(skillHere())).toBe(false)
     expect(fs.lstatSync(docsHere()).isFile()).toBe(true)
@@ -781,6 +630,75 @@ describe('AgySessions launch', () => {
     expect(machine.launches[1].program.run).not.toContain(fromPackage)
     expect(machine.launches[1].program.run).toContain(docsFromPackage)
     expect(machine.launches[1].program.run).toContain('"$A/antigravity-cli/skills/koloft"')
+  })
+
+  // AGY§26 AGY§31
+  it("hands agy the owner's own skills in ~/.gemini/config/skills, which it skips when run on the account's folder: the account's skills.json names that folder by its real path, and agy reads it, each skill folder in it linked from elsewhere and each SKILL.md linked from elsewhere (that file alone) with no ask, here and on a remote machine; with no such folder, or once it is gone, there is neither", async () => {
+    fake.agentTools = false
+    const skillsList = (): string => path.join(fake.picked!.home, 'config', 'skills.json')
+    const allowHere = (): string[] =>
+      JSON.parse(
+        fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
+      ).permissions.allow
+    await launch()
+    expect(fs.existsSync(skillsList())).toBe(false)
+    expect(allowHere()).toEqual([snapshotsHere()])
+
+    const real = fs.realpathSync(home)
+    const dotfiles = path.join(real, 'dotfiles', 'skills')
+    const elsewhere = path.join(real, 'elsewhere', 'linked')
+    const stowed = path.join(real, 'stow', 'stowed')
+    const bigFolder = path.join(real, 'big')
+    for (const dir of [path.join(dotfiles, 'plain'), path.join(dotfiles, 'stowed'), elsewhere])
+      fs.mkdirSync(dir, { recursive: true })
+    for (const dir of [stowed, bigFolder]) fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dotfiles, 'plain', 'SKILL.md'), '---\nname: plain\n---\n')
+    fs.writeFileSync(path.join(elsewhere, 'SKILL.md'), '---\nname: linked\n---\n')
+    fs.writeFileSync(path.join(stowed, 'SKILL.md'), '---\nname: stowed\n---\n')
+    fs.symlinkSync(path.join(stowed, 'SKILL.md'), path.join(dotfiles, 'stowed', 'SKILL.md'))
+    fs.symlinkSync(elsewhere, path.join(dotfiles, 'linked'))
+    fs.symlinkSync(bigFolder, path.join(dotfiles, 'big'))
+    fs.mkdirSync(path.join(gemini, 'config'), { recursive: true })
+    fs.symlinkSync(dotfiles, path.join(gemini, 'config', 'skills'))
+    await launch()
+    expect(JSON.parse(fs.readFileSync(skillsList(), 'utf8'))).toEqual({
+      entries: [{ path: dotfiles }]
+    })
+    expect(allowHere().sort()).toEqual(
+      [
+        snapshotsHere(),
+        `read_file(${dotfiles})`,
+        `read_file(${elsewhere})`,
+        `read_file(${stowed}/SKILL.md)`
+      ].sort()
+    )
+    fs.unlinkSync(path.join(gemini, 'config', 'skills'))
+    await launch()
+    expect(fs.existsSync(skillsList())).toBe(false)
+    expect(allowHere()).toEqual([snapshotsHere()])
+
+    await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
+    expect(machine.launches[0].program.files['pty-r.skills.json']).toBeUndefined()
+    expect(machine.launches[0].program.run).toContain('rm -f "$A/config/skills.json"')
+    machine.config = {
+      ...machine.config,
+      home: '/home/someone',
+      ownersSkills: {
+        folder: '/home/someone/.gemini/config/skills',
+        elsewhere: ['/home/someone/shared/s']
+      }
+    }
+    await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r2' })
+    const { files, run } = machine.launches[1].program
+    expect(JSON.parse(files['pty-r2.skills.json'])).toEqual({
+      entries: [{ path: '/home/someone/.gemini/config/skills' }]
+    })
+    expect(run).toContain('mv -f "$T.skills.json" "$A/config/skills.json"')
+    expect(JSON.parse(files['pty-r2.settings.json']).permissions.allow).toEqual([
+      'read_file(/home/someone/.koloft/playwright-output)',
+      'read_file(/home/someone/.gemini/config/skills)',
+      'read_file(/home/someone/shared/s)'
+    ])
   })
 
   // AGY§9 AGY§24
@@ -800,17 +718,185 @@ describe('AgySessions launch', () => {
   })
 })
 
+// AGY§21
+describe.each([
+  { where: 'on this Mac', cwd: () => repo, host: undefined },
+  { where: 'on another machine', cwd: () => REMOTE_WS, host: 'devbox' }
+])('an Antigravity conversation opened again $where', ({ cwd, host }) => {
+  const LISTED: ListedModel[] = [
+    { id: 'gemini-4-neon', efforts: ['low', 'medium', 'high', 'xhigh'] },
+    { id: 'gemini-4.2-neon', efforts: ['low', 'medium', 'high'] },
+    { id: 'gemini-3.8-flash', efforts: ['low', 'medium', 'high'] }
+  ]
+  type Shown = { id: string; effort?: string }
+  const NEON_HIGH: Shown = { id: 'Gemini 4 Neon (High)', effort: 'high' }
+  const NEON_LOW: Shown = { id: 'Gemini 4 Neon (Low)', effort: 'low' }
+  const FLASH_LOW: Shown = { id: 'Gemini 3.8 Flash (Low)', effort: 'low' }
+
+  const agyShows = async (tabId: string, conversation: string, models: (Shown | null)[]) => {
+    const lines = models.map((model) => ({
+      conversation_id: conversation,
+      agent_state: 'idle',
+      model: model && { display_name: model.id, ...model }
+    }))
+    if (host) {
+      const log = path.join(mirror, `${tabId}.agy.jsonl`)
+      fs.appendFileSync(log, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+      sessions.mirrorPulled(host)
+    } else {
+      for (const line of lines) title(tabId, line)
+      await hooksTaken(tabId)
+    }
+    await vi.waitFor(
+      () => {
+        const shown = sessions.list().find((s) => s.tabId === tabId)
+        expect(shown?.nativeSessionId).toBe(conversation)
+        expect(sessions['emitTimer']).toBeUndefined()
+      },
+      { timeout: 3000 }
+    )
+  }
+
+  const openedAgainOn = async (
+    conversation: string,
+    asked: { effort?: CronEffort } = {}
+  ): Promise<string[]> => {
+    await koloftRelaunchedWithWhatItRemembered()
+    const { id } = await sessions.resume({
+      sessionId: agySessionKey(conversation, host),
+      cwd: cwd(),
+      ...asked
+    })
+    const line = host
+      ? machine.launches.at(-1)!.program.run.replaceAll("'", '')
+      : created.at(-1)!.argv.join(' ')
+    expect(line).toContain(`--conversation=${conversation}`)
+    await agyShows(id, conversation, [null])
+    await sessions.stop(id)
+    return [...line.matchAll(/--(?:model|effort) \S+/g)].map(([flag]) => flag)
+  }
+
+  const ranOnce = async (
+    asked: { model?: string; effort?: CronEffort },
+    shown: (Shown | null)[]
+  ): Promise<void> => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: cwd(), ...asked })
+    await agyShows(id, A, shown)
+    await sessions.stop(id)
+  }
+
+  it.each<{
+    was: string
+    asked: { model?: string; effort?: CronEffort }
+    shown: (Shown | null)[]
+    listed?: () => Promise<ListedModel[] | undefined>
+    named: string[]
+  }>([
+    {
+      was: 'opened on Neon at high names the newest Neon its account lists, at high',
+      asked: { model: 'gemini-4-neon', effort: 'high' },
+      shown: [null, NEON_HIGH],
+      named: ['--model gemini-4.2-neon', '--effort high']
+    },
+    {
+      was: 'moved with /model to Flash at low names Flash at low, with no message sent since',
+      asked: { model: 'gemini-4-neon', effort: 'high' },
+      shown: [NEON_HIGH, FLASH_LOW],
+      named: ['--model gemini-3.8-flash', '--effort low']
+    },
+    {
+      was: 'moved with /model to another level of the same model names that level',
+      asked: { model: 'gemini-4-neon', effort: 'high' },
+      shown: [NEON_HIGH, NEON_LOW],
+      named: ['--model gemini-4.2-neon', '--effort low']
+    },
+    {
+      was: 'opened with nothing named, then moved with /model to Flash at low, names Flash at low',
+      asked: {},
+      shown: [NEON_HIGH, FLASH_LOW],
+      named: ['--model gemini-3.8-flash', '--effort low']
+    },
+    {
+      was: 'opened with nothing named names nothing, though agy itself renamed the model it runs once its list was in',
+      asked: {},
+      shown: [null, { id: 'Gemini 4 Neon (Low)' }, { id: 'Gemini Neon (Low)', effort: 'low' }],
+      named: []
+    },
+    {
+      was: 'opened at a level the newest of its family does not take names that newest and no level',
+      asked: { model: 'gemini-4-neon', effort: 'xhigh' },
+      shown: [{ id: 'Gemini 4 Neon (Xhigh)', effort: 'xhigh' }],
+      named: ['--model gemini-4.2-neon']
+    },
+    {
+      was: 'whose family its account no longer lists names no model',
+      asked: { model: 'gemini-3-carbon' },
+      shown: [{ id: 'Gemini 3 Carbon (Medium)', effort: 'medium' }],
+      named: []
+    },
+    {
+      was: 'whose account’s model list cannot be read names no model',
+      asked: { model: 'gemini-4-neon' },
+      shown: [{ id: 'Gemini 4 Neon (Medium)', effort: 'medium' }],
+      listed: async () => undefined,
+      named: []
+    }
+  ])('one $was', async ({ asked, shown, listed, named }) => {
+    fake.listedModels = listed ?? (async () => LISTED)
+    await ranOnce(asked, shown)
+    expect(await openedAgainOn(A)).toEqual(named)
+  })
+
+  it('keeps its model and level from one opening to the next, and /clear carries them to the new conversation', async () => {
+    fake.listedModels = async () => LISTED
+    const { id } = await sessions.launch({
+      kind: 'agy',
+      cwd: cwd(),
+      model: 'gemini-4-neon',
+      effort: 'high'
+    })
+    await agyShows(id, A, [NEON_HIGH])
+    await agyShows(id, B, [NEON_HIGH])
+    await sessions.stop(id)
+    const named = ['--model gemini-4.2-neon', '--effort high']
+    expect(await openedAgainOn(B)).toEqual(named)
+    expect(await openedAgainOn(B)).toEqual(named)
+  })
+
+  it('one opened again with a level named that the newest of its family does not take gets that level and no model', async () => {
+    fake.listedModels = async () => LISTED
+    await ranOnce({ model: 'gemini-4-neon', effort: 'high' }, [NEON_HIGH])
+    expect(await openedAgainOn(A, { effort: 'xhigh' })).toEqual(['--effort xhigh'])
+  })
+
+  it.runIf(host)(
+    'one still running there, attached to again, leaves what is remembered of it as it was, though the newest of its family does not take its level',
+    async () => {
+      fake.listedModels = async () => LISTED
+      await ranOnce({ model: 'gemini-4-neon', effort: 'xhigh' }, [
+        { id: 'Gemini 4 Neon (Xhigh)', effort: 'xhigh' }
+      ])
+      machine.attach = true
+      await openedAgainOn(A)
+      expect(ownPicks.of('agy', agySessionKey(A, host))).toEqual({
+        model: 'gemini-4-neon',
+        effort: 'xhigh'
+      })
+    }
+  )
+})
+
 describe('The butler on Antigravity', () => {
   // ADR-0029
   it('asks as the owner’s permission setting says, like any tab, trusts its folder, and is told its role instead of the session guide', async () => {
-    agentTools = true
-    assist = { role: 'You are the butler.' }
+    fake.agentTools = true
+    fake.assist = { role: 'You are the butler.' }
     const { id } = await launch()
     expect(created[0].argv).not.toContain('--dangerously-skip-permissions')
     expect(sessions.trustsFolder(repo)).toBe(true)
     const told = JSON.parse(hook(id, 'SessionStart'))
     expect(told.injectSteps[0].systemMessage.systemMessage).toBe('You are the butler.')
-    skipPermissions = true
+    fake.skipPermissions = true
     await launch()
     expect(created[1].argv).toContain('--dangerously-skip-permissions')
   })
@@ -818,7 +904,7 @@ describe('The butler on Antigravity', () => {
   // ADR-0029
   it('no session runs a tool gate, the butler included', async () => {
     const plain = await launch()
-    assist = { role: 'r' }
+    fake.assist = { role: 'r' }
     const butler = await launch()
     for (const { id } of [plain, butler])
       expect(hook(id, 'PreToolUse', { toolCall: { name: 'invoke_subagent', args: {} } })).toBe('')
@@ -943,7 +1029,7 @@ describe('AgySessions binding (AGY§9 AGY§10 AGY§11)', () => {
   // AGY§8 AGY§19
   it("the tab's Scratchpad is agy's own folder for the conversation it holds, under the account folder agy runs with, so it is the very path agy writes its plans to, and follows the tab to the next conversation after /clear", async () => {
     const id = await boundTab()
-    const brain = path.join(picked!.home, 'antigravity-cli', 'brain')
+    const brain = path.join(fake.picked!.home, 'antigravity-cli', 'brain')
     expect(sessions.list()[0].scratchpadDir).toBe(path.join(brain, A))
     title(id, { conversation_id: B })
     say(id, state('idle'))
@@ -1016,2210 +1102,6 @@ describe('AgySessions binding (AGY§9 AGY§10 AGY§11)', () => {
     expect(sessions.list()[0].lastAction).toBe('Wrote mine.md')
     hook(id, 'Stop', { conversationId: CHILD, parentConversationId: A, fullyIdle: true })
     await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-  })
-})
-
-describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
-  it("turns agy's status frames into a turn starting, an approval or a question waiting, and the turn ending", async () => {
-    const id = await boundTab()
-    say(id, state('working'))
-    expect(runtime.statusOf(id)).toBe('working')
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: ls')}`))
-    say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
-    say(id, state('error', `:msg=${b64('Error 500')}`))
-    const shown = vi
-      .mocked(sessions['deps'].events)
-      .mock.calls.map(([, e]) => e)
-      .filter((e) => ['prompt', 'notify', 'stop'].includes(e.type))
-    expect(shown).toEqual([
-      { type: 'stop' },
-      { type: 'prompt' },
-      { type: 'notify', need: 'approval' },
-      { type: 'notify', need: 'input' },
-      { type: 'stop' }
-    ])
-  })
-
-  it('names a new conversation with the title agy makes up for it in its list, without waiting for a /rename', async () => {
-    const id = await boundTab()
-    writeSummaries(gemini, [
-      {
-        conversation_id: A,
-        title: 'Tidy the readme',
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
-      }
-    ])
-    say(id, state('working'))
-    say(id, state('done'))
-    await vi.waitFor(() => expect(sessions.list()[0].title).toBe('Tidy the readme'))
-    expect(sessions.rows(repo)[0].title).toBe('Tidy the readme')
-  })
-
-  it('takes the title agy makes up even when it reaches agy’s list a few seconds after a short turn ends', async () => {
-    const id = await boundTab()
-    say(id, state('working'))
-    say(id, state('done'))
-    await new Promise((resolve) => setTimeout(resolve, TITLE_LANDS_AFTER_THE_TURN_MS))
-    writeSummaries(gemini, [
-      {
-        conversation_id: A,
-        title: 'Tidy the readme',
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
-      }
-    ])
-    await vi.waitFor(() => expect(sessions.list()[0].title).toBe('Tidy the readme'), {
-      timeout: 3000
-    })
-  })
-
-  it('picks up a title that lands more than a second into the first turn without waiting for the turn to end, even from annotations while step_count is still 0', async () => {
-    const id = await boundTab()
-    say(id, state('working'))
-    await new Promise((resolve) => setTimeout(resolve, TITLE_LANDS_AFTER_THE_TURN_MS))
-    writeSummaries(gemini, [
-      {
-        conversation_id: A,
-        title: '',
-        step_count: 0,
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
-      }
-    ])
-    const ann = annotationFile(gemini, A)
-    fs.mkdirSync(path.dirname(ann), { recursive: true })
-    fs.writeFileSync(ann, 'title:"First turn title"')
-    await vi.waitFor(() => expect(sessions.list()[0].title).toBe('First turn title'), {
-      timeout: 3000
-    })
-    expect(sessions.rows(repo)[0].title).toBe('First turn title')
-  })
-
-  it('syncs a placeholder live title when refreshHistory reads a real title, without clobbering an already-known title with a preview', async () => {
-    await boundTab()
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    writeSummaries(gemini, [
-      {
-        conversation_id: A,
-        title: 'Refreshed title',
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
-      }
-    ])
-    await sessions.refreshHistory()
-    expect(sessions.rows(repo)[0].title).toBe('Refreshed title')
-    expect(sessions.list()[0].title).toBe('Refreshed title')
-
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    writeSummaries(gemini, [
-      {
-        conversation_id: A,
-        title: '',
-        preview: 'first prompt preview text',
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
-      }
-    ])
-    await sessions.refreshHistory()
-    expect(sessions.rows(repo)[0].title).toBe('Refreshed title')
-    expect(sessions.list()[0].title).toBe('Refreshed title')
-  })
-
-  it('picks up a remote Antigravity conversation title mid-turn through agyConversationTitle and does not restart the working chase on repeat working state updates', async () => {
-    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
-    const log = path.join(mirror, `${id}.agy.jsonl`)
-    fs.writeFileSync(
-      log,
-      [
-        JSON.stringify({ conversation_id: A, agent_state: 'working' }),
-        JSON.stringify({ conversation_id: A, agent_state: 'working' })
-      ].join('\n') + '\n'
-    )
-    sessions.mirrorPulled('devbox')
-    expect(sessions.list()[0]?.nativeSessionId).toBe(A)
-    await new Promise((resolve) => setTimeout(resolve, TITLE_LANDS_AFTER_THE_TURN_MS))
-    const readsBeforeTitle = machine.titleReads
-    expect(readsBeforeTitle).toBeGreaterThanOrEqual(1)
-    expect(readsBeforeTitle).toBeLessThanOrEqual(2)
-    machine.titles[A] = 'Remote first turn title'
-    await vi.waitFor(() => expect(sessions.list()[0].title).toBe('Remote first turn title'), {
-      timeout: 3000
-    })
-  })
-
-  // AGY§16
-  it('a launch given a name keeps it over the title agy makes up, and renames the conversation in agy to it once agy has listed its own', async () => {
-    apiAnswers = true
-    const { id } = await launch({ name: 'Docs pass' })
-    title(id, { conversation_id: A })
-    say(id, state('idle'))
-    say(id, state('working'))
-    say(id, state('done'))
-    const listed = (rowTitle: string): void =>
-      writeSummaries(gemini, [
-        {
-          conversation_id: A,
-          title: rowTitle,
-          workspace_uris: JSON.stringify([pathToFileURL(repo).href])
-        }
-      ])
-    listed('Tidy the readme')
-    await vi.waitFor(
-      () =>
-        expect(sent('UpdateConversationAnnotations')).toContainEqual({
-          cascadeId: A,
-          annotations: { title: 'Docs pass' },
-          mergeAnnotations: true
-        }),
-      { timeout: 3000 }
-    )
-    expect(sessions.list()[0].title).toBe('Docs pass')
-    listed('Docs pass')
-    say(id, state('working'))
-    say(id, state('done'))
-    await sessions.refreshHistory()
-    await vi.waitFor(() => expect(sessions.rows(repo)[0].title).toBe('Docs pass'))
-    expect(sessions.list()[0].title).toBe('Docs pass')
-  })
-
-  it("the owner's own /rename in agy before Koloft has renamed the conversation wins over the name given at launch", async () => {
-    apiAnswers = true
-    const { id } = await launch({ name: 'Docs pass' })
-    title(id, { conversation_id: A })
-    say(id, state('idle'))
-    title(id, { conversation_id: A, conversation_title: 'My own title' })
-    writeSummaries(gemini, [
-      {
-        conversation_id: A,
-        title: 'My own title',
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
-      }
-    ])
-    say(id, state('working'))
-    say(id, state('done'))
-    await new Promise((resolve) => setTimeout(resolve, LISTED_TITLE_READ_SETTLES_MS))
-    expect(sessions.list()[0].title).toBe('My own title')
-    await sessions.refreshHistory()
-    expect(sessions.rows(repo)[0].title).toBe('My own title')
-    expect(sent('UpdateConversationAnnotations')).toEqual([])
-  })
-
-  it('a name given at launch is dropped once /clear moves the tab to a new conversation, which takes the title agy makes up', async () => {
-    apiAnswers = true
-    const { id } = await launch({ name: 'Docs pass' })
-    title(id, { conversation_id: A })
-    say(id, state('idle'))
-    title(id, { conversation_id: B })
-    say(id, state('idle'))
-    writeSummaries(gemini, [
-      {
-        conversation_id: B,
-        title: 'Next thing',
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
-      }
-    ])
-    say(id, state('working'))
-    say(id, state('done'))
-    await vi.waitFor(() => expect(sessions.list()[0].title).toBe('Next thing'), { timeout: 3000 })
-    expect(sent('UpdateConversationAnnotations')).toEqual([])
-  })
-
-  it("hands on a finished turn's reply with the owner's own words, and its tokens and cost for the model agy reports", async () => {
-    const id = await boundTab()
-    appendConversation(gemini, A, [
-      { type: 'USER_INPUT', content: ownerTyped('fix the docs') },
-      {
-        type: 'PLANNER_RESPONSE',
-        content: 'Fixed.',
-        input_tokens: 1000,
-        output_tokens: 200,
-        cache_read_tokens: 500
-      }
-    ])
-    say(id, state('working') + state('done', `:msg=${b64('Fixed.')}`))
-    await vi.waitFor(() => expect(events('usage')).toHaveLength(1))
-    const [ended] = events('turn-ended') as Extract<SessionEvent, { type: 'turn-ended' }>[]
-    expect(ended.turn.said.map((s) => s.text)).toEqual(['fix the docs'])
-    expect(ended.turn.reply).toBe('Fixed.')
-    const [{ usage }] = events('usage') as Extract<SessionEvent, { type: 'usage' }>[]
-    expect(usage).toMatchObject({
-      inTok: 1000,
-      outTok: 200,
-      cacheReadTok: 500,
-      cacheWriteTok: 0,
-      ctxPct: 0.12,
-      model: 'gemini-3.1-pro-low'
-    })
-    expect(usage.costUsd).toBeCloseTo((1000 * 2 + 200 * 12 + 500 * 0.2) / 1e6, 10)
-    const costFile = tabEnv(id).KOLOFT_AGY_COST!
-    await vi.waitFor(() => expect(fs.readFileSync(costFile, 'utf8')).toBe(String(usage.costUsd)))
-  })
-
-  // ADR-0031 AGY§12
-  it("tells the model the language of the owner's latest words before each model call, so agy replies in it", async () => {
-    const id = await boundTab()
-    appendConversation(gemini, A, [
-      { type: 'USER_INPUT', content: ownerTyped('先别改代码，帮我查一下') }
-    ])
-    const out = hook(id, 'PreInvocation', { transcriptPath: agyTranscript(gemini, A) })
-    expect(JSON.parse(out).injectSteps[0].ephemeralMessage).toMatch(/^The user writes Chinese\. /)
-  })
-
-  it('lists each file agy wrote or edited, with its added and removed lines, and not a file it only read', async () => {
-    const id = await boundTab()
-    const made = path.join(repo, 'new.md')
-    fs.writeFileSync(made, 'a\nb\nc\n')
-    hook(id, 'PostToolUse', { toolCall: { name: 'view_file', args: { AbsolutePath: made } } })
-    hook(id, 'PostToolUse', {
-      toolCall: {
-        name: 'write_to_file',
-        args: { TargetFile: made, CodeContent: JSON.stringify('a\nb\nc\n') }
-      }
-    })
-    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(1))
-    const edited = path.join(repo, 'old.md')
-    fs.writeFileSync(edited, 'y\nz\nw\n')
-    appendConversation(gemini, A, [
-      {
-        type: 'GENERIC',
-        content: `Edited file://${edited}\n[diff_block_start]\n@@ -1,2 +1,3 @@\n-x\n+y\n+z\n w\n[diff_block_end]`
-      }
-    ])
-    hook(id, 'PostToolUse', {
-      toolCall: { name: 'replace_file_content', args: { TargetFile: JSON.stringify(edited) } }
-    })
-    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(2))
-    const files = Object.fromEntries(sessions.list()[0].files!.map((f) => [f.src, f]))
-    expect(files[made]).toMatchObject({ access: 'wrote', added: 3 })
-    expect(files[edited]).toMatchObject({ access: 'wrote', added: 2, removed: 1 })
-    expect(sessions.list()[0]).toMatchObject({ lastWritten: edited, liveWrites: 2 })
-  })
-
-  // AGY§13
-  it("lists a file agy 1.4.7 wrote with write_file, from its Path, with the Content's lines as added", async () => {
-    const id = await boundTab()
-    const made = path.join(repo, 'made.txt')
-    fs.writeFileSync(made, 'one\ntwo\n')
-    hook(id, 'PostToolUse', {
-      toolCall: { name: 'write_file', args: { Path: made, Content: 'one\ntwo\n' } }
-    })
-    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(1))
-    expect(sessions.list()[0].files![0]).toMatchObject({ src: made, access: 'wrote', added: 2 })
-    expect(sessions.list()[0]).toMatchObject({ lastWritten: made, liveWrites: 1 })
-  })
-
-  // AGY§13
-  it('lists a file agy 1.4.7 edited with edit_file, from its Path, counting only the lines where Target and Replacement differ', async () => {
-    const id = await boundTab()
-    const edited = path.join(repo, 'edited.txt')
-    fs.writeFileSync(edited, 'one\nTWO\n2b\nthree')
-    hook(id, 'PostToolUse', {
-      toolCall: {
-        name: 'edit_file',
-        args: { Path: edited, Target: 'one\ntwo\nthree', Replacement: 'one\nTWO\n2b\nthree' }
-      }
-    })
-    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(1))
-    expect(sessions.list()[0].files![0]).toMatchObject({
-      src: edited,
-      access: 'wrote',
-      added: 2,
-      removed: 1
-    })
-    expect(sessions.list()[0]).toMatchObject({ lastWritten: edited, liveWrites: 1 })
-  })
-
-  // AGY§13
-  it('does not list a write or edit that agy reports as failed', async () => {
-    const id = await boundTab()
-    const missed = path.join(repo, 'missed.txt')
-    const made = path.join(repo, 'made.txt')
-    fs.writeFileSync(made, 'one\n')
-    hook(id, 'PostToolUse', {
-      toolCall: { name: 'edit_file', args: { Path: missed, Target: 'absent', Replacement: 'x' } },
-      error: 'target not found'
-    })
-    hook(id, 'PostToolUse', {
-      toolCall: { name: 'write_file', args: { Path: made, Content: 'one\n' } },
-      error: ''
-    })
-    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(1))
-    expect(sessions.list()[0].files![0]).toMatchObject({ src: made })
-    expect(sessions.list()[0]).toMatchObject({ lastWritten: made, liveWrites: 1 })
-  })
-
-  it('shows work agy keeps doing after its turn, such as a subagent, until a Stop says it is fully idle', async () => {
-    const id = await boundTab()
-    hook(id, 'Stop', { fullyIdle: false, terminationReason: 'NO_TOOL_CALL' })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toHaveLength(1))
-    expect(sessions.list()[0].background![0]).toMatchObject({ kind: 'agent', state: 'working' })
-    hook(id, 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-  })
-
-  it("names each command agy left running in the background after its turn, in place of the plain Background work, until it ends; one that finished inside the turn or was declined, so agy's own task list lacks it, never shows, and one the list has stays through the next turn even if no model call followed it", async () => {
-    apiAnswers = true
-    const id = await boundTab()
-    hook(id, 'PreToolUse', { toolCall: command('sleep 45; echo done'), stepIdx: 2 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'PreToolUse', { toolCall: command('echo fast'), stepIdx: 4 })
-    hook(id, 'PostToolUse', { toolCall: command('echo fast'), stepIdx: 4, error: '' })
-    hook(id, 'PreInvocation', { invocationNum: 2 })
-    hook(id, 'Stop', { fullyIdle: false, terminationReason: 'NO_TOOL_CALL' })
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    hook(id, 'PreToolUse', { toolCall: command('rm -rf build'), stepIdx: 6 })
-    backgroundTasks = { tasks: [{ conversationId: A, task: { taskId: `${A}/task-2` } }] }
-    title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-2`, kind: 'command', label: 'sleep 45; echo done', state: 'working' }
-      ])
-    )
-    hook(id, 'PostToolUse', { toolCall: command('sleep 45; echo done'), stepIdx: 2, error: '' })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-    hook(id, 'PreToolUse', { toolCall: command('npm test'), stepIdx: 10 })
-    backgroundTasks = { tasks: [{ conversationId: A, task: { taskId: `${A}/task-10` } }] }
-    title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toMatchObject([{ label: 'npm test' }])
-    )
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    await hooksTaken(id)
-    expect(sessions.list()[0].background).toMatchObject([{ label: 'npm test' }])
-  })
-
-  it("shows a command agy runs as a daemon as a parked server once the turn is over and agy's own task list has it, through /clear, until it exits, agy kills it or the list loses it, as after a kill from /tasks, which no hook reports; a command still asking, which agy's list lacks, is not one", async () => {
-    apiAnswers = true
-    const id = await boundTab()
-    const listed = (...steps: number[]): void => {
-      backgroundTasks = {
-        tasks: steps.map((n) => ({ conversationId: A, task: { taskId: `${A}/task-${n}` } }))
-      }
-    }
-    const serverIds = (): string[] => (sessions.list()[0].background ?? []).map((item) => item.id)
-    const turnOver = async (conversationId: string, asks: number): Promise<void> => {
-      title(id, { conversation_id: conversationId, agent_state: 'idle', task_count: 1 })
-      await vi.waitFor(() => expect(sent('ListBackgroundTasks')).toHaveLength(asks))
-      await hooksTaken(id)
-    }
-    hook(id, 'PreToolUse', { toolCall: daemon('python3 -m http.server 8077'), stepIdx: 2 })
-    hook(id, 'PreToolUse', { toolCall: daemon('npm run watch'), stepIdx: 4 })
-    hook(id, 'PreToolUse', {
-      toolCall: { name: 'run_command', args: { CommandLine: 'sleep 25', WaitMsBeforeAsync: 500 } },
-      stepIdx: 6
-    })
-    title(id, { conversation_id: A, agent_state: 'tool_use', tool_confirmation_pending: true })
-    await hooksTaken(id)
-    expect(sessions.list()[0].background).toBeUndefined()
-    listed(2, 4)
-    await turnOver(A, 1)
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        {
-          id: `${A}/task-2`,
-          kind: 'server',
-          label: 'python3 -m http.server 8077',
-          state: 'waiting'
-        },
-        { id: `${A}/task-4`, kind: 'server', label: 'npm run watch', state: 'waiting' }
-      ])
-    )
-    expect(runtime.statusOf(id)).toBe('waiting')
-    title(id, { conversation_id: B })
-    say(id, state('idle'))
-    await vi.waitFor(() => expect(sessions.list()[0].nativeSessionId).toBe(B))
-    expect(serverIds()).toHaveLength(2)
-    hook(id, 'PostToolUse', { conversationId: A, toolCall: daemon('x'), stepIdx: 2 })
-    await hooksTaken(id)
-    expect(serverIds()).toEqual([`${A}/task-4`])
-    hook(id, 'PreToolUse', { conversationId: B, toolCall: daemon('npm run dev'), stepIdx: 3 })
-    hook(id, 'PostToolUse', {
-      conversationId: B,
-      stepIdx: 5,
-      error: '',
-      toolCall: killTask('task-3')
-    })
-    listed(4)
-    await turnOver(B, 3)
-    expect(serverIds()).toEqual([`${A}/task-4`])
-    listed()
-    await turnOver(B, 4)
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-  })
-
-  it('keeps a tab that set a standing cron, which agy reports fully idle, from closing as idle until the cron has fired for the last time', async () => {
-    const id = await boundTab()
-    hook(id, 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' })
-    await hooksTaken(id)
-    expect(await runtime.stillWorking(id)).toBe(false)
-    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' })
-    await hooksTaken(id)
-    expect(await runtime.stillWorking(id)).toBe(true)
-    hook(id, 'PostToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
-    await hooksTaken(id)
-    expect(await runtime.stillWorking(id)).toBe(false)
-  })
-
-  it('keeps holding the tab for a timer after /clear moves it on, since the timer still fires in the old conversation, and lets go once it has', async () => {
-    const id = await boundTab()
-    hook(id, 'PreToolUse', { toolCall: TIMER, stepIdx: 2 })
-    hook(id, 'Stop', { fullyIdle: false, terminationReason: 'NO_TOOL_CALL' })
-    await hooksTaken(id)
-    title(id, { conversation_id: B })
-    say(id, state('idle'))
-    await vi.waitFor(() => expect(sessions.list()[0].nativeSessionId).toBe(B))
-    expect(await runtime.stillWorking(id)).toBe(true)
-    hook(id, 'PostToolUse', { toolCall: TIMER, stepIdx: 2 })
-    await hooksTaken(id)
-    expect(await runtime.stillWorking(id)).toBe(false)
-  })
-
-  it('lets go of a standing cron agy killed, by its full or its short task id, and not after a kill that failed', async () => {
-    const id = await boundTab()
-    hook(id, 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' })
-    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 5 })
-    hook(id, 'PreInvocation', { invocationNum: 2 })
-    hook(id, 'PostToolUse', {
-      stepIdx: 8,
-      error: 'no such task',
-      toolCall: killTask(`${A}/task-2`)
-    })
-    hook(id, 'PostToolUse', { stepIdx: 9, error: '', toolCall: killTask(`${A}/task-2`) })
-    await hooksTaken(id)
-    expect(await runtime.stillWorking(id)).toBe(true)
-    hook(id, 'PostToolUse', { stepIdx: 10, error: '', toolCall: killTask('task-5') })
-    await hooksTaken(id)
-    expect(await runtime.stillWorking(id)).toBe(false)
-  })
-
-  it('tracks concurrent command, subagent, and non-daemon schedule without suppressing subagents or timers, and prunes declined schedule calls', async () => {
-    const id = await boundTab()
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: command('sleep 30'), stepIdx: 2 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'PreToolUse', {
-      stepIdx: 3,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'self', Role: 'Verify tests', Prompt: 'Run unit tests' }] }
-      }
-    })
-    hook(id, 'SessionStart', { conversationId: CHILD })
-    hook(id, 'PreToolUse', { toolCall: TIMER, stepIdx: 4 })
-    hook(id, 'Stop', { fullyIdle: false, terminationReason: 'NO_TOOL_CALL' })
-    say(id, state('done'))
-    expect(runtime.statusOf(id)).toBe('working')
-    expect(runtime.turnOver(id)).toBe(true)
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'Verify tests', state: 'working' },
-        { id: `${A}/task-2`, kind: 'command', label: 'sleep 30', state: 'working' },
-        { id: `${A}/task-4`, kind: 'monitor', label: 'Timer (30m): Look again', state: 'waiting' }
-      ])
-    )
-    hook(id, 'PostToolUse', { toolCall: command('sleep 30'), stepIdx: 2, error: '' })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'Verify tests', state: 'working' },
-        { id: `${A}/task-4`, kind: 'monitor', label: 'Timer (30m): Look again', state: 'waiting' }
-      ])
-    )
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 6 })
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    await hooksTaken(id)
-    expect(sessions.list()[0].background?.some((b) => b.id === `${A}/task-6`)).toBe(false)
-
-    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
-    hook(id, 'PostToolUse', { toolCall: TIMER, stepIdx: 4 })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-    expect(await runtime.stillWorking(id)).toBe(false)
-  })
-
-  it('tracks manage_subagents kill/kill_all, send_message wakeups, swarm teammates, and standing daemon cron monitors', async () => {
-    const id = await boundTab()
-    const CHILD2 = 'd5e6f7a8-b9c0-4d1e-8f2a-3b4c5d6e7f8a'
-    hook(id, 'PreToolUse', {
-      stepIdx: 1,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: {
-          Subagents: [
-            { TypeName: 'teamwork_explorer', Role: 'Survey 1', Prompt: 'Read' },
-            { TypeName: 'teamwork_worker', Role: 'Worker 1', Prompt: 'Edit' }
-          ]
-        }
-      }
-    })
-    const SCOUT = 'e6f7a8b9-c0d1-4e2f-8a3b-4c5d6e7f8a9b'
-    hook(id, 'SessionStart', { conversationId: CHILD })
-    hook(id, 'SessionStart', { conversationId: CHILD2 })
-    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
-    hook(id, 'PreToolUse', {
-      stepIdx: 20,
-      toolCall: { name: 'swarm', args: { action: 'add', name: 'scout', brief: 'Survey' } }
-    })
-    hook(id, 'PostToolUse', {
-      stepIdx: 20,
-      error: '',
-      toolCall: { name: 'swarm', args: { action: 'add', name: 'scout' } }
-    })
-    hook(id, 'SessionStart', { conversationId: SCOUT })
-    hook(id, 'PreToolUse', {
-      conversationId: SCOUT,
-      stepIdx: 1,
-      toolCall: { name: 'swarm_wait', args: { since: 1 } }
-    })
-    hook(id, 'Stop', { conversationId: SCOUT, fullyIdle: true })
-    hook(id, 'Stop', { fullyIdle: false })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'teamwork_explorer: Survey 1', state: 'working' },
-        { id: CHILD2, kind: 'agent', label: 'teamwork_worker: Worker 1', state: 'working' },
-        {
-          id: `${A}/task-2`,
-          kind: 'monitor',
-          label: 'Cron (0 * * * *): Check the build',
-          state: 'waiting'
-        },
-        { id: 'teammates', kind: 'teammate', label: '1 idle', state: 'waiting' }
-      ])
-    )
-    hook(id, 'PostToolUse', {
-      stepIdx: 3,
-      error: '',
-      toolCall: { name: 'manage_subagents', args: { Action: 'kill', ConversationIds: [CHILD] } }
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background?.some((b) => b.id === CHILD)).toBe(false)
-    )
-    hook(id, 'PreToolUse', {
-      stepIdx: 4,
-      toolCall: { name: 'post_message', args: { text: '@scout resume' } }
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background?.find((b) => b.id === SCOUT)).toEqual({
-        id: SCOUT,
-        kind: 'agent',
-        label: 'scout',
-        state: 'working'
-      })
-    )
-    hook(id, 'PostToolUse', {
-      stepIdx: 5,
-      error: '',
-      toolCall: { name: 'manage_subagents', args: { Action: 'kill_all' } }
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        {
-          id: `${A}/task-2`,
-          kind: 'monitor',
-          label: 'Cron (0 * * * *): Check the build',
-          state: 'waiting'
-        }
-      ])
-    )
-    say(id, state('done'))
-    expect(runtime.statusOf(id)).toBe('waiting')
-  })
-
-  it('drains hook log before emitting stop on OSC 7501 done so status never flickers working -> waiting -> working', async () => {
-    const id = await boundTab()
-    const transitions: string[] = []
-    runtime.on('status', ({ next }) => transitions.push(next))
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: command('sleep 20'), stepIdx: 2 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'Stop', { fullyIdle: false })
-    say(id, state('done'))
-    expect(transitions).toEqual(['working'])
-    expect(runtime.statusOf(id)).toBe('working')
-    expect(runtime.turnOver(id)).toBe(true)
-  })
-
-  it('reconstructs rich TaskSnapshot items from ListBackgroundTasks and handles StreamAgentStateUpdates compaction, tasks, and Esc fullyIdle recovery', async () => {
-    apiAnswers = true
-    let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
-      res.writeHead(200, { 'content-type': 'application/connect+json' })
-      pushStream = (msg) => res.write(streamFrame(msg))
-    }
-    const id = await boundTab()
-    say(id, state('working'))
-    await vi.waitFor(() => expect(pushStream).toBeDefined())
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_RUNNING',
-        activeHook: { hookName: 'context_summary' }
-      }
-    })
-    await vi.waitFor(() => expect(events('compacting')).toHaveLength(1))
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: true,
-        backgroundTasksUpdate: {
-          totalLength: 1,
-          backgroundTasks: [
-            {
-              taskSnapshot: {
-                taskId: `${A}/task-9`,
-                toolName: 'run_command',
-                description: 'vite dev',
-                isDaemon: true,
-                startTime: Date.now() - 120_000
-              }
-            }
-          ]
-        }
-      }
-    })
-    await vi.waitFor(() => expect(events('compacted')).toHaveLength(1))
-    expect(sessions.list()[0].background).toMatchObject([
-      { id: `${A}/task-9`, kind: 'server', label: 'vite dev', state: 'waiting' }
-    ])
-    expect(sessions.list()[0].background![0].ageMs).toBeGreaterThanOrEqual(120_000)
-
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: false,
-        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
-      }
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        {
-          id: 'agy-background',
-          kind: 'agent',
-          label: 'Active background task',
-          state: 'working'
-        }
-      ])
-    )
-
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: true,
-        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
-      }
-    })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-  })
-
-  it('falls back to local conversation_summaries parent_conversation_id to attribute child hooks whose SessionStart was missed', async () => {
-    const id = await boundTab()
-    writeSummaries(gemini, [
-      { conversation_id: A, workspace_uris: JSON.stringify([pathToFileURL(repo).href]) },
-      {
-        conversation_id: CHILD,
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href]),
-        parent_conversation_id: A
-      }
-    ])
-    hook(id, 'PreInvocation', { conversationId: CHILD, invocationNum: 0 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'Subagent', state: 'working' }
-      ])
-    )
-    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-  })
-
-  it('clears working teamwork children on Stop(fullyIdle: true) and StreamAgentStateUpdates(CASCADE_RUN_STATUS_IDLE) while keeping parked teammates, and exits working without 7501 idle', async () => {
-    apiAnswers = true
-    let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
-      res.writeHead(200, { 'content-type': 'application/connect+json' })
-      pushStream = (msg) => res.write(streamFrame(msg))
-    }
-    const id = await boundTab()
-    const CHILD2 = 'd5e6f7a8-b9c0-4d1e-8f2a-3b4c5d6e7f8a'
-    await vi.waitFor(() => expect(pushStream).toBeDefined())
-    say(id, state('working'))
-    hook(id, 'PreToolUse', {
-      stepIdx: 1,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'teamwork_worker', Role: 'Worker 1' }] }
-      }
-    })
-    const SCOUT = 'e6f7a8b9-c0d1-4e2f-8a3b-4c5d6e7f8a9b'
-    hook(id, 'SessionStart', { conversationId: CHILD })
-    hook(id, 'PreToolUse', {
-      stepIdx: 10,
-      toolCall: { name: 'swarm', args: { action: 'add', name: 'scout', brief: 'Watch' } }
-    })
-    hook(id, 'PostToolUse', {
-      stepIdx: 10,
-      error: '',
-      toolCall: { name: 'swarm', args: { action: 'add', name: 'scout' } }
-    })
-    hook(id, 'SessionStart', { conversationId: SCOUT })
-    hook(id, 'PreToolUse', {
-      conversationId: SCOUT,
-      stepIdx: 1,
-      toolCall: { name: 'swarm_wait', args: { since: 1 } }
-    })
-    hook(id, 'Stop', { conversationId: SCOUT, fullyIdle: true })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'teamwork_worker: Worker 1', state: 'working' },
-        { id: 'teammates', kind: 'teammate', label: '1 idle', state: 'waiting' }
-      ])
-    )
-    hook(id, 'Stop', { fullyIdle: true })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: 'teammates', kind: 'teammate', label: '1 idle', state: 'waiting' }
-      ])
-    )
-    say(id, state('done'))
-    expect(runtime.statusOf(id)).toBe('waiting')
-
-    say(id, state('working'))
-    hook(id, 'PreToolUse', {
-      stepIdx: 2,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'teamwork_worker', Role: 'Worker 2' }] }
-      }
-    })
-    hook(id, 'SessionStart', { conversationId: CHILD2 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background?.some((b) => b.id === CHILD2)).toBe(true)
-    )
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: true,
-        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
-      }
-    })
-    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
-    expect(sessions.list()[0].background).toEqual([
-      { id: 'teammates', kind: 'teammate', label: '1 idle', state: 'waiting' }
-    ])
-  })
-
-  it('a turn that ended reaching the stream only after the terminal has started the next one leaves that next turn working until the stream shows it running and then idle', async () => {
-    apiAnswers = true
-    let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
-      res.writeHead(200, { 'content-type': 'application/connect+json' })
-      pushStream = (msg) => res.write(streamFrame(msg))
-    }
-    const id = await boundTab()
-    await vi.waitFor(() => expect(pushStream).toBeDefined())
-    const running = { update: { conversationId: A, status: 'CASCADE_RUN_STATUS_RUNNING' } }
-    say(id, state('working'))
-    pushStream(running)
-    say(id, state('done'))
-    say(id, state('working'))
-    expect(runtime.statusOf(id)).toBe('working')
-
-    pushStream(running)
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: true,
-        backgroundTasksUpdate: {
-          totalLength: 1,
-          backgroundTasks: [
-            {
-              taskSnapshot: {
-                taskId: `${A}/task-9`,
-                toolName: 'run_command',
-                description: 'vite dev',
-                isDaemon: true,
-                startTime: Date.now()
-              }
-            }
-          ]
-        }
-      }
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toMatchObject([{ id: `${A}/task-9` }])
-    )
-    expect(runtime.statusOf(id)).toBe('working')
-
-    pushStream(running)
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: true,
-        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
-      }
-    })
-    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
-  })
-
-  it('a turn whose reply came while a command still ran in the background, which agy then carries on by itself once that command ends with no status frame of its own, shows working again until its done', async () => {
-    apiAnswers = true
-    let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
-      res.writeHead(200, { 'content-type': 'application/connect+json' })
-      pushStream = (msg) => res.write(streamFrame(msg))
-    }
-    const id = await boundTab()
-    await vi.waitFor(() => expect(pushStream).toBeDefined())
-    const running = { update: { conversationId: A, status: 'CASCADE_RUN_STATUS_RUNNING' } }
-    say(id, state('working'))
-    pushStream(running)
-    pushStream({ update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE' } })
-    await vi.waitFor(() => expect(runtime.statusOf(id)).not.toBe('working'))
-
-    pushStream({
-      update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', backgroundTasksUpdate: {} }
-    })
-    pushStream(running)
-    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('working'))
-
-    pushStream({
-      update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', fullyIdle: true }
-    })
-    say(id, state('done'))
-    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
-
-    const daemon = {
-      totalLength: 1,
-      backgroundTasks: [
-        {
-          taskSnapshot: {
-            taskId: `${A}/task-9`,
-            toolName: 'run_command',
-            description: 'vite dev',
-            isDaemon: true,
-            startTime: Date.now()
-          }
-        }
-      ]
-    }
-    say(id, state('working'))
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_RUNNING',
-        backgroundTasksUpdate: daemon
-      }
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toMatchObject([{ id: `${A}/task-9` }])
-    )
-    say(id, state('done'))
-    say(id, state('working'))
-    const seen: string[] = []
-    runtime.on('status', (e) => e.tabId === id && seen.push(e.next))
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: true,
-        backgroundTasksUpdate: daemon
-      }
-    })
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_RUNNING',
-        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
-      }
-    })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-    expect(seen).toEqual([])
-    expect(runtime.statusOf(id)).toBe('working')
-  })
-
-  it('a next turn the stream shows running before the terminal has even ended the last one is still ended by its own stream IDLE', async () => {
-    apiAnswers = true
-    let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
-      res.writeHead(200, { 'content-type': 'application/connect+json' })
-      pushStream = (msg) => res.write(streamFrame(msg))
-    }
-    const id = await boundTab()
-    await vi.waitFor(() => expect(pushStream).toBeDefined())
-    say(id, state('working'))
-    pushStream({ update: { conversationId: A, status: 'CASCADE_RUN_STATUS_RUNNING' } })
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: true,
-        backgroundTasksUpdate: {
-          totalLength: 1,
-          backgroundTasks: [
-            {
-              taskSnapshot: {
-                taskId: `${A}/task-9`,
-                toolName: 'run_command',
-                description: 'vite dev',
-                isDaemon: true,
-                startTime: Date.now()
-              }
-            }
-          ]
-        }
-      }
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toMatchObject([{ id: `${A}/task-9` }])
-    )
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_RUNNING',
-        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
-      }
-    })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-    say(id, state('done'))
-    say(id, state('working'))
-    expect(runtime.statusOf(id)).toBe('working')
-
-    pushStream({
-      update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', fullyIdle: true }
-    })
-    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
-  })
-
-  it('prunes declined or synchronous invoke_subagent pendingSpawns and unconfirmed non-daemon schedules on Stop(fullyIdle: true)', async () => {
-    const id = await boundTab()
-    hook(id, 'PreToolUse', {
-      stepIdx: 1,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'self', Role: 'Declined helper' }] }
-      }
-    })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toHaveLength(1))
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-
-    hook(id, 'PreToolUse', {
-      stepIdx: 2,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'self', Role: 'Sync helper' }] }
-      }
-    })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toHaveLength(1))
-    hook(id, 'PostToolUse', {
-      stepIdx: 2,
-      error: '',
-      toolCall: { name: 'invoke_subagent', args: {} }
-    })
-    hook(id, 'Stop', { fullyIdle: false })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background?.some((b) => b.label === 'Sync helper')).toBe(false)
-    )
-    hook(id, 'Stop', { fullyIdle: true })
-
-    hook(id, 'PreToolUse', { toolCall: TIMER, stepIdx: 3 })
-    await hooksTaken(id)
-    expect(await runtime.stillWorking(id)).toBe(false)
-    hook(id, 'Stop', { fullyIdle: true })
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    await hooksTaken(id)
-    expect(sessions.list()[0].background).toBeUndefined()
-    expect(await runtime.stillWorking(id)).toBe(false)
-  })
-
-  it('reveals child-owned schedules and commands on child Stop without holding invisible timers', async () => {
-    const id = await boundTab()
-    hook(id, 'PreToolUse', {
-      stepIdx: 1,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'self', Role: 'Scheduler' }] }
-      }
-    })
-    hook(id, 'SessionStart', { conversationId: CHILD })
-    hook(id, 'PreToolUse', { conversationId: CHILD, stepIdx: 2, toolCall: TIMER })
-    hook(id, 'PreInvocation', { conversationId: CHILD, invocationNum: 1 })
-    hook(id, 'PreToolUse', {
-      conversationId: CHILD,
-      stepIdx: 3,
-      toolCall: command('sleep 10')
-    })
-    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        {
-          id: `${CHILD}/task-2`,
-          kind: 'monitor',
-          label: 'Timer (30m): Look again',
-          state: 'waiting'
-        }
-      ])
-    )
-    expect(await runtime.stillWorking(id)).toBe(true)
-    hook(id, 'PostToolUse', { conversationId: CHILD, stepIdx: 2, toolCall: TIMER })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-    expect(await runtime.stillWorking(id)).toBe(false)
-  })
-
-  it('prevents phantom children on send_message to unknown recipients and rolls back parked wakeups on send_message error', async () => {
-    const id = await boundTab()
-    hook(id, 'PreToolUse', {
-      stepIdx: 1,
-      toolCall: { name: 'send_message', args: { Recipient: 'bogus-peer', Message: 'hi' } }
-    })
-    hook(id, 'PostToolUse', {
-      stepIdx: 1,
-      error: 'recipient not found',
-      toolCall: { name: 'send_message', args: { Recipient: 'bogus-peer' } }
-    })
-    await hooksTaken(id)
-    expect(sessions.list()[0].background).toBeUndefined()
-
-    const SCOUT = 'e6f7a8b9-c0d1-4e2f-8a3b-4c5d6e7f8a9b'
-    hook(id, 'PreToolUse', {
-      stepIdx: 10,
-      toolCall: { name: 'swarm', args: { action: 'add', name: 'scout', brief: 'Wait' } }
-    })
-    hook(id, 'PostToolUse', {
-      stepIdx: 10,
-      error: '',
-      toolCall: { name: 'swarm', args: { action: 'add', name: 'scout' } }
-    })
-    hook(id, 'SessionStart', { conversationId: SCOUT })
-    hook(id, 'PreToolUse', {
-      conversationId: SCOUT,
-      stepIdx: 1,
-      toolCall: { name: 'swarm_wait', args: { since: 1 } }
-    })
-    hook(id, 'Stop', { conversationId: SCOUT, fullyIdle: true })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: 'teammates', kind: 'teammate', label: '1 idle', state: 'waiting' }
-      ])
-    )
-    hook(id, 'PreToolUse', {
-      stepIdx: 2,
-      toolCall: { name: 'post_message', args: { text: '@scout go' } }
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: SCOUT, kind: 'agent', label: 'scout', state: 'working' }
-      ])
-    )
-    hook(id, 'PostToolUse', {
-      stepIdx: 2,
-      error: 'busy',
-      toolCall: { name: 'post_message', args: { text: '@scout go' } }
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: 'teammates', kind: 'teammate', label: '1 idle', state: 'waiting' }
-      ])
-    )
-    hook(id, 'PostToolUse', {
-      stepIdx: 3,
-      error: '',
-      toolCall: { name: 'swarm', args: { action: 'kill', name: 'scout' } }
-    })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-  })
-
-  it('upgrades existing PreToolUse commands and schedules with isDaemon, kind, state, and description in applyApiTasks', async () => {
-    apiAnswers = true
-    const id = await boundTab()
-    hook(id, 'PreToolUse', { toolCall: command('npm run dev'), stepIdx: 2 })
-    hook(id, 'PreToolUse', { toolCall: TIMER, stepIdx: 4 })
-    backgroundTasks = {
-      tasks: [
-        {
-          conversationId: A,
-          task: {
-            taskId: `${A}/task-2`,
-            toolName: 'run_command',
-            description: 'vite dev server',
-            isDaemon: true,
-            startTime: Date.now() - 10_000
-          }
-        },
-        {
-          conversationId: A,
-          task: {
-            taskId: `${A}/task-4`,
-            toolName: 'schedule',
-            toolSummary: 'Standing monitor',
-            isDaemon: true
-          }
-        }
-      ]
-    }
-    title(id, { conversation_id: A, agent_state: 'idle', task_count: 2 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toMatchObject([
-        { id: `${A}/task-2`, kind: 'server', label: 'vite dev server', state: 'waiting' },
-        { id: `${A}/task-4`, kind: 'monitor', label: 'Standing monitor', state: 'waiting' }
-      ])
-    )
-  })
-
-  it('retries resolveChildFromDb across SQLite write lag and never drops Stop in a burst of >20 child hooks', async () => {
-    const id = await boundTab()
-    writeSummaries(gemini, [
-      { conversation_id: A, workspace_uris: JSON.stringify([pathToFileURL(repo).href]) }
-    ])
-    hook(id, 'PreInvocation', { conversationId: CHILD, invocationNum: 0 })
-    await hooksTaken(id)
-    await new Promise((resolve) => setTimeout(resolve, 100))
-
-    writeSummaries(gemini, [
-      { conversation_id: A, workspace_uris: JSON.stringify([pathToFileURL(repo).href]) },
-      {
-        conversation_id: CHILD,
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href]),
-        parent_conversation_id: A
-      }
-    ])
-    hook(id, 'PreToolUse', { conversationId: CHILD, toolCall: command('echo hi'), stepIdx: 1 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'Subagent', state: 'working' }
-      ])
-    )
-
-    const CHILD2 = 'd5e6f7a8-b9c0-4d1e-8f2a-3b4c5d6e7f8a'
-    writeSummaries(gemini, [
-      { conversation_id: A, workspace_uris: JSON.stringify([pathToFileURL(repo).href]) },
-      {
-        conversation_id: CHILD2,
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href]),
-        parent_conversation_id: A
-      }
-    ])
-    const lines = [
-      { event: 'PreInvocation', input: { conversationId: CHILD2, invocationNum: 0 } },
-      ...Array.from({ length: 22 }, (_, i) => ({
-        event: 'PreToolUse',
-        input: {
-          conversationId: CHILD2,
-          stepIdx: i + 1,
-          toolCall: { name: 'read_file', args: { Path: '/tmp/a' } }
-        }
-      })),
-      { event: 'Stop', input: { conversationId: CHILD2, fullyIdle: true } }
-    ]
-    fs.appendFileSync(
-      tabEnv(id).KOLOFT_AGY_LOG!,
-      lines.map((l) => JSON.stringify(l) + '\n').join('')
-    )
-    await hooksTaken(id)
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(sessions.list()[0].background?.some((b) => b.id === CHILD2)).toBe(false)
-  })
-
-  it('cancels pending compacting timer across bindTo (/clear) so compacting does not leak to the new conversation', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout'] })
-    try {
-      apiAnswers = true
-      let pushStream!: (msg: unknown) => void
-      streamHandler = (res) => {
-        res.writeHead(200, { 'content-type': 'application/connect+json' })
-        pushStream = (msg) => res.write(streamFrame(msg))
-      }
-      const id = await boundTab()
-      say(id, state('working'))
-      await vi.waitFor(() => expect(pushStream).toBeDefined())
-      pushStream({
-        update: {
-          conversationId: A,
-          status: 'CASCADE_RUN_STATUS_RUNNING',
-          activeHook: { hookName: 'context_summary' }
-        }
-      })
-      await vi.waitFor(() => expect(sessions['runs'].get(id)?.compacting).toBeDefined())
-      title(id, { conversation_id: B, agent_state: 'idle' })
-      await vi.waitFor(() => expect(sessions.list()[0].nativeSessionId).toBe(B))
-      await vi.advanceTimersByTimeAsync(1000)
-      expect(events('compacting')).toEqual([])
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('does not resurrect a stopped child on subsequent PostToolUse when conversation_summaries has parent_conversation_id', async () => {
-    const id = await boundTab()
-    writeSummaries(gemini, [
-      { conversation_id: A, workspace_uris: JSON.stringify([pathToFileURL(repo).href]) },
-      {
-        conversation_id: CHILD,
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href]),
-        parent_conversation_id: A
-      }
-    ])
-    hook(id, 'PreToolUse', {
-      stepIdx: 1,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'self', Role: 'Timer child' }] }
-      }
-    })
-    hook(id, 'SessionStart', { conversationId: CHILD })
-    hook(id, 'PreToolUse', { conversationId: CHILD, stepIdx: 2, toolCall: TIMER })
-    hook(id, 'PreInvocation', { conversationId: CHILD, invocationNum: 1 })
-    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        {
-          id: `${CHILD}/task-2`,
-          kind: 'monitor',
-          label: 'Timer (30m): Look again',
-          state: 'waiting'
-        }
-      ])
-    )
-    hook(id, 'PostToolUse', { conversationId: CHILD, stepIdx: 2, toolCall: TIMER })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-    expect(await runtime.stillWorking(id)).toBe(false)
-    hook(id, 'PostToolUse', {
-      conversationId: CHILD,
-      parentConversationId: A,
-      stepIdx: 3,
-      toolCall: command('echo late')
-    })
-    await hooksTaken(id)
-    expect(sessions.list()[0].background).toBeUndefined()
-  })
-
-  it('attributes buffered[0] PreToolUse(schedule) when resolveChildFromDb resolves SQLite write lag', async () => {
-    const id = await boundTab()
-    writeSummaries(gemini, [
-      { conversation_id: A, workspace_uris: JSON.stringify([pathToFileURL(repo).href]) }
-    ])
-    hook(id, 'PreToolUse', { conversationId: CHILD, stepIdx: 2, toolCall: TIMER })
-    await hooksTaken(id)
-    await new Promise((resolve) => setTimeout(resolve, 100))
-
-    writeSummaries(gemini, [
-      { conversation_id: A, workspace_uris: JSON.stringify([pathToFileURL(repo).href]) },
-      {
-        conversation_id: CHILD,
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href]),
-        parent_conversation_id: A
-      }
-    ])
-    hook(id, 'PreInvocation', { conversationId: CHILD, invocationNum: 1 })
-    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        {
-          id: `${CHILD}/task-2`,
-          kind: 'monitor',
-          label: 'Timer (30m): Look again',
-          state: 'waiting'
-        }
-      ])
-    )
-    expect(await runtime.stillWorking(id)).toBe(true)
-    hook(id, 'PostToolUse', { conversationId: CHILD, stepIdx: 2, toolCall: TIMER })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-    expect(await runtime.stillWorking(id)).toBe(false)
-  })
-
-  it('never promotes or holds wakeupPending for unconfirmed IsDaemon schedules or commands declined before confirmation', async () => {
-    const id = await boundTab()
-    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
-    hook(id, 'Stop', { fullyIdle: true })
-    await hooksTaken(id)
-    expect(sessions.list()[0].background).toBeUndefined()
-    expect(await runtime.stillWorking(id)).toBe(false)
-
-    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 3 })
-    title(id, { conversation_id: A, agent_state: 'tool_use', tool_confirmation_pending: true })
-    await hooksTaken(id)
-    expect(await runtime.stillWorking(id)).toBe(false)
-    title(id, { conversation_id: A, agent_state: 'idle' })
-    await hooksTaken(id)
-    expect(sessions.list()[0].background).toBeUndefined()
-    expect(await runtime.stillWorking(id)).toBe(false)
-
-    hook(id, 'PreToolUse', { toolCall: daemon('npm run dev'), stepIdx: 4 })
-    hook(id, 'Stop', { fullyIdle: true })
-    await hooksTaken(id)
-    expect(sessions.list()[0].background).toBeUndefined()
-  })
-
-  it('preserves async invoke_subagent attribution and label when PostToolUse arrives before SessionStart', async () => {
-    const id = await boundTab()
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    hook(id, 'PreToolUse', {
-      stepIdx: 1,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'research', Role: 'Async explorer' }] }
-      }
-    })
-    hook(id, 'PostToolUse', {
-      stepIdx: 1,
-      error: '',
-      toolCall: { name: 'invoke_subagent', args: {} }
-    })
-    hook(id, 'Stop', { fullyIdle: false })
-    hook(id, 'SessionStart', { conversationId: CHILD })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'research: Async explorer', state: 'working' }
-      ])
-    )
-    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-
-    const CHILD2 = 'd5e6f7a8-b9c0-4d1e-8f2a-3b4c5d6e7f8a'
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    hook(id, 'PreToolUse', {
-      stepIdx: 2,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'research', Role: 'Same-turn async' }] }
-      }
-    })
-    hook(id, 'PostToolUse', {
-      stepIdx: 2,
-      error: '',
-      toolCall: { name: 'invoke_subagent', args: {} }
-    })
-    hook(id, 'SessionStart', { conversationId: CHILD2 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD2, kind: 'agent', label: 'research: Same-turn async', state: 'working' }
-      ])
-    )
-  })
-
-  it('exits blocked approval and clears child working commands on StreamAgentStateUpdates CASCADE_RUN_STATUS_IDLE with fullyIdle true', async () => {
-    apiAnswers = true
-    let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
-      res.writeHead(200, { 'content-type': 'application/connect+json' })
-      pushStream = (msg) => res.write(streamFrame(msg))
-    }
-    const id = await boundTab()
-    await vi.waitFor(() => expect(pushStream).toBeDefined())
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: command('rm -rf dist'), stepIdx: 1 })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: rm -rf dist')}`))
-    expect(runtime.statusOf(id)).toBe('approval')
-    expect(sessions.openApproval(id)).toBeDefined()
-
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: true,
-        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
-      }
-    })
-    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
-    expect(sessions.openApproval(id)).toBeUndefined()
-
-    say(id, state('working'))
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    hook(id, 'SessionStart', { conversationId: CHILD })
-    hook(id, 'PreToolUse', { conversationId: CHILD, stepIdx: 3, toolCall: command('sleep 30') })
-    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: false })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'Subagent', state: 'working' },
-        { id: `${CHILD}/task-3`, kind: 'command', label: 'sleep 30', state: 'working' }
-      ])
-    )
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: true,
-        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
-      }
-    })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-    expect(runtime.statusOf(id)).toBe('waiting')
-  })
-
-  it('prunes unconfirmed declined daemon schedules and commands on StreamAgentStateUpdates CASCADE_RUN_STATUS_IDLE with fullyIdle true even when backgroundTasksTotal is omitted', async () => {
-    apiAnswers = true
-    let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
-      res.writeHead(200, { 'content-type': 'application/connect+json' })
-      pushStream = (msg) => res.write(streamFrame(msg))
-    }
-    const id = await boundTab()
-    await vi.waitFor(() => expect(pushStream).toBeDefined())
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: daemon('npm run dev'), stepIdx: 1 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'Stop', { fullyIdle: true })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'server', label: 'npm run dev', state: 'waiting' }
-      ])
-    )
-
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
-    hook(id, 'PreToolUse', { toolCall: daemon('evil-daemon'), stepIdx: 3 })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve Schedule')}`))
-    expect(runtime.statusOf(id)).toBe('approval')
-
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: true
-      }
-    })
-    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
-
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: command('sleep 5'), stepIdx: 4 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'Stop', { fullyIdle: false })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'server', label: 'npm run dev', state: 'waiting' },
-        { id: `${A}/task-4`, kind: 'command', label: 'sleep 5', state: 'working' }
-      ])
-    )
-  })
-
-  it('does not let a child steal its own or a sibling grandchild PendingSpawn across DB lag or concurrent SessionStart', async () => {
-    const id = await boundTab()
-    const CHILD2 = 'd5e6f7a8-b9c0-4d1e-8f2a-3b4c5d6e7f8a'
-    const GRANDCHILD = 'e6f7a8b9-c0d1-4e2f-8a3b-4c5d6e7f8a9b'
-    const GRANDCHILD2 = 'f7a8b9c0-d1e2-4f3a-8b4c-5d6e7f8a9b0c'
-
-    writeSummaries(gemini, [
-      { conversation_id: A, workspace_uris: JSON.stringify([pathToFileURL(repo).href]) },
-      {
-        conversation_id: CHILD,
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href]),
-        parent_conversation_id: A
-      }
-    ])
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    hook(id, 'SessionStart', { conversationId: CHILD })
-    hook(id, 'PreToolUse', {
-      conversationId: CHILD,
-      stepIdx: 1,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'coder', Role: 'Sibling grandchild' }] }
-      }
-    })
-    hook(id, 'SessionStart', { conversationId: CHILD2 })
-    hook(id, 'SessionStart', { conversationId: GRANDCHILD, parentConversationId: CHILD })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'Subagent', state: 'working' },
-        { id: CHILD2, kind: 'agent', label: 'Subagent', state: 'working' },
-        { id: GRANDCHILD, kind: 'agent', label: 'coder: Sibling grandchild', state: 'working' }
-      ])
-    )
-    hook(id, 'Stop', { conversationId: GRANDCHILD, fullyIdle: true })
-    hook(id, 'Stop', { conversationId: CHILD2, fullyIdle: true })
-    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
-    hook(id, 'Stop', { fullyIdle: true })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-
-    const CHILD3 = '12345678-1234-4234-8234-1234567890ab'
-    hook(id, 'PreToolUse', {
-      conversationId: CHILD3,
-      stepIdx: 1,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'coder', Role: 'DB lag grandchild' }] }
-      }
-    })
-    await hooksTaken(id)
-    writeSummaries(gemini, [
-      { conversation_id: A, workspace_uris: JSON.stringify([pathToFileURL(repo).href]) },
-      {
-        conversation_id: CHILD3,
-        workspace_uris: JSON.stringify([pathToFileURL(repo).href]),
-        parent_conversation_id: A
-      }
-    ])
-    hook(id, 'PreInvocation', { conversationId: CHILD3, invocationNum: 1 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD3, kind: 'agent', label: 'Subagent', state: 'working' },
-        {
-          id: `${CHILD3}/subagent-1-0`,
-          kind: 'agent',
-          label: 'coder: DB lag grandchild',
-          state: 'working'
-        }
-      ])
-    )
-    hook(id, 'SessionStart', { conversationId: GRANDCHILD2, parentConversationId: CHILD3 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD3, kind: 'agent', label: 'Subagent', state: 'working' },
-        { id: GRANDCHILD2, kind: 'agent', label: 'coder: DB lag grandchild', state: 'working' }
-      ])
-    )
-  })
-
-  it('consumes recentSpawns when SessionStart upgrades a generic fromTitle child', async () => {
-    const id = await boundTab()
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    hook(id, 'PreToolUse', {
-      stepIdx: 1,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'research', Role: 'Async upgraded' }] }
-      }
-    })
-    hook(id, 'PostToolUse', {
-      stepIdx: 1,
-      error: '',
-      toolCall: { name: 'invoke_subagent', args: {} }
-    })
-    title(id, {
-      conversation_id: A,
-      agent_state: 'working',
-      subagents: [{ conversation_id: CHILD, name: 'self', state: 'working' }]
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'Subagent', state: 'working' }
-      ])
-    )
-    hook(id, 'SessionStart', { conversationId: CHILD })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'research: Async upgraded', state: 'working' }
-      ])
-    )
-    expect(sessions['runs'].get(id)?.recentSpawns).toBeUndefined()
-  })
-
-  it('prunes unconfirmed declined commands and schedules in askCommands catch fallback when ListBackgroundTasks returns 503', async () => {
-    apiAnswers = true
-    backgroundTasks = {
-      tasks: [
-        {
-          conversationId: A,
-          task: {
-            taskId: `${A}/task-1`,
-            toolName: 'run_command',
-            description: 'sleep 60',
-            isDaemon: false
-          }
-        }
-      ]
-    }
-    const id = await boundTab()
-    hook(id, 'PreToolUse', { toolCall: command('sleep 60'), stepIdx: 1 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
-      ])
-    )
-
-    apiAnswers = false
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
-    hook(id, 'PreToolUse', { toolCall: daemon('npm run bad'), stepIdx: 3 })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve Schedule')}`))
-    title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
-    await vi.waitFor(() => expect(sessions['runs'].get(id)?.schedules?.size ?? 0).toBe(0))
-    expect(sessions['runs'].get(id)?.commands?.has(`${A}/task-3`)).toBe(false)
-
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: command('echo ok'), stepIdx: 4 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'Stop', { fullyIdle: false })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' },
-        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working' }
-      ])
-    )
-  })
-
-  it('prunes declined commands, schedules, and invoke_subagent pendingSpawns on StreamAgentStateUpdates fullyIdle false during approval', async () => {
-    apiAnswers = true
-    let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
-      res.writeHead(200, { 'content-type': 'application/connect+json' })
-      pushStream = (msg) => res.write(streamFrame(msg))
-    }
-    backgroundTasks = {
-      tasks: [
-        {
-          conversationId: A,
-          task: {
-            taskId: `${A}/task-1`,
-            toolName: 'run_command',
-            description: 'sleep 60',
-            isDaemon: false
-          }
-        }
-      ]
-    }
-    const id = await boundTab()
-    await vi.waitFor(() => expect(pushStream).toBeDefined())
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: command('sleep 60'), stepIdx: 1 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'Stop', { fullyIdle: false })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
-      ])
-    )
-
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
-    hook(id, 'PreToolUse', { toolCall: daemon('npm run bad'), stepIdx: 3 })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve Schedule')}`))
-    expect(runtime.statusOf(id)).toBe('approval')
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: false
-      }
-    })
-    await vi.waitFor(() => expect(sessions.openApproval(id)).toBeUndefined())
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: command('echo ok'), stepIdx: 4 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'Stop', { fullyIdle: false })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' },
-        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working' }
-      ])
-    )
-
-    say(id, state('working'))
-    hook(id, 'PreToolUse', {
-      stepIdx: 5,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'research', Role: 'Declined sub' }] }
-      }
-    })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve Subagent')}`))
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: false
-      }
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' },
-        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working' }
-      ])
-    )
-  })
-
-  it('clears unattributedBackground and consumes recentSpawns across non-generic fromTitle names and early PreInvocation hooks', async () => {
-    const id = await boundTab()
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    hook(id, 'PreToolUse', {
-      stepIdx: 1,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'teamwork_worker', Role: 'Check logs' }] }
-      }
-    })
-    hook(id, 'PostToolUse', {
-      stepIdx: 1,
-      error: '',
-      toolCall: { name: 'invoke_subagent', args: {} }
-    })
-    hook(id, 'Stop', { fullyIdle: false })
-    title(id, {
-      conversation_id: A,
-      agent_state: 'working',
-      subagents: [{ conversation_id: CHILD, name: 'explorer', state: 'working' }]
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'explorer', state: 'working' }
-      ])
-    )
-    expect(sessions['runs'].get(id)?.unattributedBackground).toBe(false)
-    hook(id, 'SessionStart', { conversationId: CHILD })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'teamwork_worker: Check logs', state: 'working' }
-      ])
-    )
-    expect(sessions['runs'].get(id)?.recentSpawns).toBeUndefined()
-    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-
-    const CHILD2 = 'd5e6f7a8-b9c0-4d1e-8f2a-3b4c5d6e7f8a'
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    hook(id, 'PreToolUse', {
-      stepIdx: 2,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'research', Role: 'Early invocation' }] }
-      }
-    })
-    hook(id, 'PostToolUse', {
-      stepIdx: 2,
-      error: '',
-      toolCall: { name: 'invoke_subagent', args: {} }
-    })
-    title(id, {
-      conversation_id: A,
-      agent_state: 'working',
-      subagents: [{ conversation_id: CHILD2, name: 'self', state: 'working' }]
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD2, kind: 'agent', label: 'Subagent', state: 'working' }
-      ])
-    )
-    hook(id, 'PreInvocation', { conversationId: CHILD2, invocationNum: 0 })
-    hook(id, 'SessionStart', { conversationId: CHILD2 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD2, kind: 'agent', label: 'research: Early invocation', state: 'working' }
-      ])
-    )
-    expect(sessions['runs'].get(id)?.recentSpawns).toBeUndefined()
-  })
-
-  it('prunes unconfirmed child STANDING_CRON schedules on child Stop with fullyIdle true', async () => {
-    const id = await boundTab()
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    hook(id, 'PreToolUse', {
-      stepIdx: 1,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'research', Role: 'Cron child' }] }
-      }
-    })
-    hook(id, 'SessionStart', { conversationId: CHILD })
-    hook(id, 'PreToolUse', { conversationId: CHILD, stepIdx: 2, toolCall: STANDING_CRON })
-    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
-    hook(id, 'Stop', { fullyIdle: true })
-    await hooksTaken(id)
-    expect(sessions.list()[0].background).toBeUndefined()
-    expect(await runtime.stillWorking(id)).toBe(false)
-  })
-
-  it('prunes declined STANDING_CRON and daemon commands when PTY state idle arrives before StreamAgentStateUpdates fullyIdle false', async () => {
-    apiAnswers = true
-    let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
-      res.writeHead(200, { 'content-type': 'application/connect+json' })
-      pushStream = (msg) => res.write(streamFrame(msg))
-    }
-    backgroundTasks = {
-      tasks: [
-        {
-          conversationId: A,
-          task: {
-            taskId: `${A}/task-1`,
-            toolName: 'run_command',
-            description: 'sleep 60',
-            isDaemon: false
-          }
-        }
-      ]
-    }
-    const id = await boundTab()
-    await vi.waitFor(() => expect(pushStream).toBeDefined())
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: command('sleep 60'), stepIdx: 1 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'Stop', { fullyIdle: false })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
-      ])
-    )
-
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
-    hook(id, 'PreToolUse', { toolCall: daemon('npm run bad'), stepIdx: 3 })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve Schedule')}`))
-    expect(runtime.statusOf(id)).toBe('approval')
-
-    say(id, state('idle'))
-    await vi.waitFor(() => expect(sessions.openApproval(id)).toBeUndefined())
-    expect(sessions['runs'].get(id)?.exitedAskToIdle).toBe(true)
-    expect(sessions['runs'].get(id)?.schedules?.size ?? 0).toBe(0)
-    expect(sessions['runs'].get(id)?.commands?.has(`${A}/task-3`)).toBe(false)
-
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: false
-      }
-    })
-    await vi.waitFor(() => expect(sessions['runs'].get(id)?.exitedAskToIdle).toBe(false))
-
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: command('echo ok'), stepIdx: 4 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'Stop', { fullyIdle: false })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' },
-        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working' }
-      ])
-    )
-  })
-
-  it('prunes declined STANDING_CRON and daemon commands when PTY state idle arrives before title idle with ListBackgroundTasks 503', async () => {
-    apiAnswers = true
-    backgroundTasks = {
-      tasks: [
-        {
-          conversationId: A,
-          task: {
-            taskId: `${A}/task-1`,
-            toolName: 'run_command',
-            description: 'sleep 60',
-            isDaemon: false
-          }
-        }
-      ]
-    }
-    const id = await boundTab()
-    hook(id, 'PreToolUse', { toolCall: command('sleep 60'), stepIdx: 1 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
-      ])
-    )
-
-    apiAnswers = false
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
-    hook(id, 'PreToolUse', { toolCall: daemon('npm run bad'), stepIdx: 3 })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve Schedule')}`))
-    expect(runtime.statusOf(id)).toBe('approval')
-
-    say(id, state('idle'))
-    expect(sessions['runs'].get(id)?.exitedAskToIdle).toBe(true)
-    title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
-    await vi.waitFor(() => expect(sessions['runs'].get(id)?.exitedAskToIdle).toBe(false))
-    await new Promise((r) => setTimeout(r, 50))
-    expect(sessions['runs'].get(id)?.schedules?.size ?? 0).toBe(0)
-    expect(sessions['runs'].get(id)?.commands?.has(`${A}/task-3`)).toBe(false)
-
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: command('echo ok'), stepIdx: 4 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'Stop', { fullyIdle: false })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' },
-        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working' }
-      ])
-    )
-  })
-
-  it('prunes declined invoke_subagent pendingSpawns when PTY state idle arrives before StreamAgentStateUpdates fullyIdle false', async () => {
-    apiAnswers = true
-    let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
-      res.writeHead(200, { 'content-type': 'application/connect+json' })
-      pushStream = (msg) => res.write(streamFrame(msg))
-    }
-    backgroundTasks = {
-      tasks: [
-        {
-          conversationId: A,
-          task: {
-            taskId: `${A}/task-1`,
-            toolName: 'run_command',
-            description: 'sleep 60',
-            isDaemon: false
-          }
-        }
-      ]
-    }
-    const id = await boundTab()
-    await vi.waitFor(() => expect(pushStream).toBeDefined())
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: command('sleep 60'), stepIdx: 1 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'Stop', { fullyIdle: false })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
-      ])
-    )
-
-    say(id, state('working'))
-    hook(id, 'PreToolUse', {
-      stepIdx: 2,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'research', Role: 'Declined sub' }] }
-      }
-    })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve Subagent')}`))
-    expect(runtime.statusOf(id)).toBe('approval')
-
-    say(id, state('idle'))
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
-      ])
-    )
-    expect(sessions['runs'].get(id)?.exitedAskToIdle).toBe(true)
-
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: false
-      }
-    })
-    await vi.waitFor(() => expect(sessions['runs'].get(id)?.exitedAskToIdle).toBe(false))
-
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: command('echo ok'), stepIdx: 3 })
-    hook(id, 'PreInvocation', { invocationNum: 1 })
-    hook(id, 'Stop', { fullyIdle: false })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' },
-        { id: `${A}/task-3`, kind: 'command', label: 'echo ok', state: 'working' }
-      ])
-    )
-  })
-
-  it('scopes unconfirmed pruning to the main conversation id in emitState and StreamAgentStateUpdates fullyIdle false', async () => {
-    apiAnswers = true
-    let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
-      res.writeHead(200, { 'content-type': 'application/connect+json' })
-      pushStream = (msg) => res.write(streamFrame(msg))
-    }
-    const id = await boundTab()
-    await vi.waitFor(() => expect(pushStream).toBeDefined())
-    hook(id, 'PreInvocation', { invocationNum: 0 })
-    hook(id, 'PreToolUse', {
-      stepIdx: 1,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'research', Role: 'Active child' }] }
-      }
-    })
-    hook(id, 'SessionStart', { conversationId: CHILD })
-    hook(id, 'PreToolUse', { conversationId: CHILD, stepIdx: 2, toolCall: STANDING_CRON })
-    hook(id, 'PreToolUse', {
-      conversationId: CHILD,
-      stepIdx: 3,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { Subagents: [{ TypeName: 'coder', Role: 'Grandchild spawn' }] }
-      }
-    })
-    hook(id, 'Stop', { fullyIdle: false })
-
-    say(id, state('working'))
-    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 4 })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve Schedule')}`))
-    say(id, state('idle'))
-
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: false
-      }
-    })
-    await vi.waitFor(() => expect(sessions['runs'].get(id)?.exitedAskToIdle).toBe(false))
-    expect(sessions['runs'].get(id)?.schedules?.has(`${A}/task-4`)).toBe(false)
-    expect(sessions['runs'].get(id)?.schedules?.has(`${CHILD}/task-2`)).toBe(true)
-    expect(sessions['runs'].get(id)?.pendingSpawns).toEqual([
-      {
-        id: `${CHILD}/subagent-3-0`,
-        parentId: CHILD,
-        stepIdx: '3',
-        label: 'coder: Grandchild spawn'
-      }
-    ])
-
-    hook(id, 'PreInvocation', { conversationId: CHILD, invocationNum: 1 })
-    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: false })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'research: Active child', state: 'working' },
-        {
-          id: `${CHILD}/subagent-3-0`,
-          kind: 'agent',
-          label: 'coder: Grandchild spawn',
-          state: 'working'
-        },
-        {
-          id: `${CHILD}/task-2`,
-          kind: 'monitor',
-          label: 'Cron (0 * * * *): Check the build',
-          state: 'waiting'
-        }
-      ])
-    )
-  })
-
-  it('tracks flat agy 1.5.11 invoke_subagent, grandchild SessionStart without parentConversationId, woken PreInvocation, reviewing title settles, and omitted protojson fullyIdle', async () => {
-    apiAnswers = true
-    let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
-      res.writeHead(200, { 'content-type': 'application/connect+json' })
-      pushStream = (msg) => res.write(streamFrame(msg))
-    }
-    const GRAND = 'f7a8b9c0-d1e2-4f3a-8b4c-5d6e7f8a9b0c'
-    const id = await boundTab()
-    await vi.waitFor(() => expect(pushStream).toBeDefined())
-    say(id, state('working'))
-    hook(id, 'PreToolUse', {
-      stepIdx: 1,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { TypeName: 'teamwork', Role: 'Teamwork Multi-Agent Team', Prompt: 'Build M1' }
-      }
-    })
-    hook(id, 'PostToolUse', {
-      stepIdx: 1,
-      error: '',
-      toolCall: { name: 'invoke_subagent', args: { TypeName: 'teamwork' } }
-    })
-    hook(id, 'SessionStart', { conversationId: CHILD })
-    hook(id, 'PreToolUse', {
-      conversationId: CHILD,
-      stepIdx: 2,
-      toolCall: {
-        name: 'invoke_subagent',
-        args: { TypeName: 'teamwork_interviewer', Role: 'Task Interviewer', Prompt: 'Ask 5' }
-      }
-    })
-    hook(id, 'PostToolUse', {
-      conversationId: CHILD,
-      stepIdx: 2,
-      error: '',
-      toolCall: { name: 'invoke_subagent', args: { TypeName: 'teamwork_interviewer' } }
-    })
-    hook(id, 'SessionStart', { conversationId: GRAND })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: CHILD, kind: 'agent', label: 'Teamwork Multi-Agent Team', state: 'working' },
-        {
-          id: GRAND,
-          kind: 'agent',
-          label: 'teamwork_interviewer: Task Interviewer',
-          state: 'working'
-        }
-      ])
-    )
-    hook(id, 'Stop', { conversationId: GRAND, fullyIdle: true })
-    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-
-    hook(id, 'PreInvocation', { conversationId: GRAND, invocationNum: 0 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        {
-          id: GRAND,
-          kind: 'agent',
-          label: 'teamwork_interviewer: Task Interviewer',
-          state: 'working'
-        }
-      ])
-    )
-    hook(id, 'Stop', { conversationId: GRAND, fullyIdle: true })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        backgroundTasksUpdate: {
-          totalLength: 1,
-          backgroundTasks: [
-            {
-              taskSnapshot: {
-                taskId: `${A}/task-9`,
-                toolName: 'run_command',
-                description: 'sleep 25'
-              }
-            }
-          ]
-        }
-      }
-    })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-9`, kind: 'command', label: 'sleep 25', state: 'working' }
-      ])
-    )
-    expect(runtime.statusOf(id)).toBe('working')
-
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: true,
-        backgroundTasksUpdate: {}
-      }
-    })
-    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
-    expect(runtime.statusOf(id)).toBe('waiting')
-
-    const brain = path.join(gemini, 'antigravity-cli', 'brain', A)
-    fs.mkdirSync(brain, { recursive: true })
-    fs.writeFileSync(path.join(brain, 'plan.md'), '# Plan')
-    fs.writeFileSync(
-      path.join(brain, 'plan.md.metadata.json'),
-      JSON.stringify({ requestFeedback: true, updatedAt: '1' })
-    )
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve plan')}`))
-    await vi.waitFor(() => expect(sessions.openApproval(id)?.plan).toBe(true))
-    pushStream({
-      update: {
-        conversationId: A,
-        status: 'CASCADE_RUN_STATUS_IDLE',
-        fullyIdle: true
-      }
-    })
-    await new Promise((r) => setTimeout(r, 50))
-    expect(sessions.openApproval(id)?.plan).toBe(true)
-    expect(runtime.statusOf(id)).toBe('approval')
   })
 })
 
@@ -3397,9 +1279,11 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
 
   // AGY§26
   it("keeps a read ask a read when agy's API names it, and declines it through the API with no key pressed", async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     const file = '/elsewhere/outside.txt'
-    trajectory = waitingStep({ permission: { resource: { action: 'read_file', target: file } } })
+    fake.trajectory = waitingStep({
+      permission: { resource: { action: 'read_file', target: file } }
+    })
     const id = await boundTab()
     say(id, state('blocked', `:kind=permission:msg=${b64(`Approve ReadFile: Read: ${file}`)}`))
     await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
@@ -3417,8 +1301,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
   })
 
   it("answers an approval through agy's API when it answers, and presses no key", async () => {
-    apiAnswers = true
-    trajectory = waitingStep({
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({
       permission: { resource: { action: 'command', target: 'npm test' } }
     })
     const id = await boundTab()
@@ -3437,8 +1321,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
 
   // AGY§14
   it("other words to an approval go through agy's API as a no that carries them, taken at once with no key pressed and nothing left to say after", async () => {
-    apiAnswers = true
-    trajectory = waitingStep({
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({
       permission: { resource: { action: 'command', target: 'npm i' } }
     })
     const id = await boundTab()
@@ -3459,8 +1343,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
   })
 
   it("answers each question of an ask through the API, a picked option by its id and the owner's own words as a write-in", async () => {
-    apiAnswers = true
-    trajectory = waitingStep({
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({
       askQuestion: {
         questions: [
           {
@@ -3511,6 +1395,109 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     ])
     expect(pty.write).not.toHaveBeenCalled()
     expect(pty.type).not.toHaveBeenCalled()
+  })
+
+  it('a question answered through the API keeps the next ask that came while the answer was on its way', async () => {
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({
+      askQuestion: {
+        questions: [{ question: 'Which fruit?', options: [{ id: 'a', text: 'Apple' }] }]
+      }
+    })
+    const id = await boundTab()
+    say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
+    let letTheAnswerIn!: () => void
+    fake.interactionHeldUntil = new Promise((resolve) => (letTheAnswerIn = resolve))
+    const answering = sessions.answer(id, '1')
+    await vi.waitFor(() => expect(sent('HandleCascadeUserInteraction')).toHaveLength(1))
+    fake.trajectory = waitingStep({
+      askQuestion: {
+        questions: [{ question: 'Which size?', options: [{ id: 's', text: 'Small' }] }]
+      }
+    })
+    say(id, state('working'))
+    say(id, state('blocked', `:kind=question:msg=${b64('Which size?')}`))
+    await vi.waitFor(() =>
+      expect(sessions.openQuestion(id)?.questions[0].question).toBe('Which size?')
+    )
+    letTheAnswerIn()
+    expect(await answering).toEqual({ taken: 'now' })
+    expect(sessions.openQuestion(id)?.questions[0].question).toBe('Which size?')
+  })
+
+  it('a question answered through the API closes even when agy shows it again while the answer is on its way', async () => {
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({
+      askQuestion: {
+        questions: [{ question: 'Which fruit?', options: [{ id: 'a', text: 'Apple' }] }]
+      }
+    })
+    const id = await boundTab()
+    hook(id, 'PreToolUse', {
+      toolCall: {
+        name: 'ask_question',
+        args: { questions: [{ question: 'Which fruit?', options: ['Apple'] }] }
+      }
+    })
+    await hooksTaken(id)
+    const blocked = state('blocked', `:kind=question:msg=${b64('Which fruit?')}`)
+    say(id, blocked)
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
+    let letTheAnswerIn!: () => void
+    fake.interactionHeldUntil = new Promise((resolve) => (letTheAnswerIn = resolve))
+    const answering = sessions.answer(id, '1')
+    await vi.waitFor(() => expect(sent('HandleCascadeUserInteraction')).toHaveLength(1))
+    const shownBefore = sessions['runs'].get(id)?.waiting
+    say(id, blocked)
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
+    expect(sessions['runs'].get(id)?.waiting).not.toBe(shownBefore)
+    letTheAnswerIn()
+    expect(await answering).toEqual({ taken: 'now' })
+    expect(sessions.openQuestion(id)).toBeUndefined()
+  })
+
+  it('answers a question through the API when the answer comes while Koloft is still reading the question from the API', async () => {
+    fake.apiAnswers = true
+    fake.trajectoryHeldUntil = new Promise((resolve) => (fake.letTheTrajectoryGo = resolve))
+    fake.trajectory = waitingStep({
+      askQuestion: {
+        questions: [
+          {
+            question: 'Which fruit?',
+            options: [
+              { id: 'a', text: 'Apple' },
+              { id: 'b', text: 'Banana' }
+            ]
+          }
+        ]
+      }
+    })
+    const id = await boundTab()
+    hook(id, 'PreToolUse', {
+      toolCall: {
+        name: 'ask_question',
+        args: { questions: [{ question: 'Which fruit?', options: ['Apple', 'Banana'] }] }
+      }
+    })
+    await hooksTaken(id)
+    say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
+    await vi.waitFor(() =>
+      expect(apiCalls.some((c) => c.method === 'GetCascadeTrajectory')).toBe(true)
+    )
+    const answering = sessions.answer(id, '2')
+    fake.letTheTrajectoryGo()
+    expect(await answering).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([
+      {
+        cascadeId: A,
+        interaction: {
+          trajectoryId: 't9',
+          stepIndex: 2,
+          askQuestion: { responses: [{ question: 'Which fruit?', selectedOptionIds: ['b'] }] }
+        }
+      }
+    ])
   })
 
   it('reads a question from the tool call when the API does not answer, and leaves it open for the keys the relay presses', async () => {
@@ -3566,8 +1553,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(await sessions.answer(id, '1, 2')).toBe(false)
 
     say(id, state('working'))
-    apiAnswers = true
-    trajectory = waitingStep({
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({
       askQuestion: {
         questions: [
           {
@@ -3599,8 +1586,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
   })
 
   it('a plan waiting for review carries its own text, and approving it sends agy "[Approved] <plan>" through its API, with the conversation\'s own settings', async () => {
-    apiAnswers = true
-    trajectory = waitingStep({})
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({})
     const brain = path.join(gemini, 'antigravity-cli', 'brain', A)
     fs.mkdirSync(brain, { recursive: true })
     fs.writeFileSync(path.join(brain, 'implementation_plan.md'), '# Plan\n\n1. Do the thing.\n')
@@ -3652,8 +1639,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
 
   // AGY§14
   it('other words to a plan reject it in one message, "[Rejected] <plan>" with the words on the next line, and leave nothing to say after', async () => {
-    apiAnswers = true
-    trajectory = waitingStep({})
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({})
     const brain = path.join(gemini, 'antigravity-cli', 'brain', A)
     fs.mkdirSync(brain, { recursive: true })
     fs.writeFileSync(
@@ -3670,13 +1657,71 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
   })
 
   it("delivers a message Koloft sends to the tab through agy's API, and says so when it could not", async () => {
-    apiAnswers = true
-    trajectory = waitingStep({})
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({})
     const id = await boundTab()
     expect(await sessions.deliver(id, 'hi')).toBe(true)
     expect(sent('SendUserCascadeMessage')).toMatchObject([{ items: [{ text: 'hi' }] }])
-    apiAnswers = false
+    fake.apiAnswers = false
     expect(await sessions.deliver(id, 'again')).toBe(false)
+  })
+
+  it("runs a tab whose agy's process id is not known yet, and reaches that agy's API once it is", async () => {
+    const terminal: { pid: number | undefined } = { pid: undefined }
+    const create = pty.create.getMockImplementation() as (args: unknown) => object
+    pty.create.mockImplementationOnce((args: unknown) => ({ ...create(args), proc: terminal }))
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({})
+    const { id } = await launch()
+    title(id, { conversation_id: A, model: { id: 'gemini-3.1-pro-low' } })
+    say(id, state('idle'))
+    expect(runtime.statusOf(id)).toBe('waiting')
+    expect(await sessions.deliver(id, 'too early')).toBe(false)
+
+    terminal.pid = process.pid
+    expect(await sessions.deliver(id, 'hi')).toBe(true)
+    expect(sent('SendUserCascadeMessage')).toMatchObject([{ items: [{ text: 'hi' }] }])
+  })
+
+  it("a message agy's API does not take leaves one line in Koloft's log naming the tab and what the API answered, never the message or the tab's API token, and a message it takes leaves none", async () => {
+    const linesAbout = koloftLogLinesAbout()
+    fake.trajectory = waitingStep({})
+    const id = await boundTab()
+    expect(await sessions.deliver(id, 'the private words')).toBe(false)
+    const [line, ...more] = linesAbout(id)
+    expect(more).toEqual([])
+    expect(line).toMatch(/^\[koloft\]/)
+    expect(line).toMatch(
+      new RegExp(`\\b${(server.address() as AddressInfo).port}\\b.*\\b503\\b.*\\bdown\\b`)
+    )
+    expect(line).not.toContain('the private words')
+    expect(line).not.toContain(tokenOf(id))
+
+    fake.apiAnswers = true
+    expect(await sessions.deliver(id, 'the private words')).toBe(true)
+    expect(linesAbout(id)).toEqual([line])
+  })
+
+  it("says a different why in Koloft's log for a tab Koloft does not run, a tab with no conversation yet, and a conversation with no settings to send a message with", async () => {
+    const linesAbout = koloftLogLinesAbout()
+    expect(await sessions.deliver('pty-nobody', 'x')).toBe(false)
+    const { id } = await launch()
+    expect(await sessions.deliver(id, 'x')).toBe(false)
+    title(id, { conversation_id: A, model: { id: 'gemini-3.1-pro-low' } })
+    say(id, state('idle'))
+    expect(sessions.list()[0]?.nativeSessionId).toBe(A)
+    fake.apiAnswers = true
+    fake.trajectory = { trajectoryId: 't9', steps: [{ plannerResponse: {} }] }
+    expect(await sessions.deliver(id, 'x')).toBe(false)
+    expect(sent('SendUserCascadeMessage')).toEqual([])
+
+    const nobody = linesAbout('pty-nobody')
+    const tab = linesAbout(id)
+    expect(nobody).toHaveLength(1)
+    expect(tab).toHaveLength(2)
+    expect([...nobody, ...tab].every((l) => l.startsWith('[koloft]'))).toBe(true)
+    const whys = [nobody[0].split('pty-nobody')[1], ...tab.map((l) => l.split(id)[1])]
+    expect(new Set(whys).size).toBe(3)
   })
 })
 
@@ -3723,6 +1768,169 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       .mocked(sessions['deps'].events)
       .mock.calls.map(([, e]) => e)
       .filter((e) => ['prompt', 'notify', 'stop'].includes(e.type))
+  const titleSays = (agentState: string, taskCount?: number): Record<string, unknown> => ({
+    conversation_id: A,
+    agent_state: agentState,
+    ...(taskCount ? { task_count: taskCount } : {}),
+    ...(agentState === 'tool_use' ? { tool_confirmation_pending: true } : {})
+  })
+
+  it("a message the machine's agy API does not take leaves one line in Koloft's log naming the tab and why, never the message, and one it takes leaves none", async () => {
+    const linesAbout = koloftLogLinesAbout()
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(id, [titleSays('idle')])
+    await vi.waitFor(() => expect(sessions.list()[0].nativeSessionId).toBe(A))
+
+    expect(await sessions.deliver(id, 'the private words')).toBe(true)
+    expect(overSsh.send).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.any(String),
+      A,
+      'the private words'
+    )
+    expect(linesAbout(id)).toEqual([])
+
+    overSsh.send.mockRejectedValueOnce(
+      new Error('ssh: connect to host 10.0.0.9: Connection refused')
+    )
+    expect(await sessions.deliver(id, 'the private words')).toBe(false)
+
+    const [line, ...more] = linesAbout(id)
+    expect(more).toEqual([])
+    expect(line).toMatch(/^\[koloft\].*Connection refused/)
+    expect(line).not.toContain('the private words')
+  })
+
+  // ADR-0044
+  it("while another tmux session on the machine has the conversation's name, a message to the tab goes to the tmux session the tab really has, and only that name finds the tab; once a later rename works both go by the new name; a machine whose title script tells no name has the tab under the conversation's name, and before any title the tab keeps its launch name, also once a hook named its conversation", async () => {
+    Object.assign(pty, { get: () => ({ alive: true }) })
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const firstName = `m-${id}-t`
+    const messageGoesTo = async (tabId: string): Promise<unknown> => {
+      expect(await sessions.deliver(tabId, 'hello')).toBe(true)
+      return overSsh.send.mock.lastCall?.[1]
+    }
+    const tabUnder = (name: string): string | undefined => sessions.tabOfTmuxSession('devbox', name)
+
+    mirrored(id, [{ event: 'SessionStart', input: { conversationId: A } }])
+    expect(await messageGoesTo(id)).toBe(firstName)
+    expect([firstName, `k-${A}`].map(tabUnder)).toEqual([id, undefined])
+
+    mirrored(id, [titleSays('idle'), { tmux: firstName }])
+    expect(await messageGoesTo(id)).toBe(firstName)
+    expect([firstName, `k-${A}`].map(tabUnder)).toEqual([id, undefined])
+
+    mirrored(id, [titleSays('working'), titleSays('idle')])
+    expect(await messageGoesTo(id)).toBe(firstName)
+
+    mirrored(id, [titleSays('idle'), { tmux: `k-${A}` }])
+    expect(await messageGoesTo(id)).toBe(`k-${A}`)
+    expect([firstName, `k-${A}`].map(tabUnder)).toEqual([undefined, id])
+
+    mirrored(id, [{ ...titleSays('idle'), conversation_id: B }, { tmux: `k-${A}` }])
+    expect(await messageGoesTo(id)).toBe(`k-${A}`)
+    expect([`k-${A}`, `k-${B}`].map(tabUnder)).toEqual([id, undefined])
+
+    const older = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(older.id, [{ ...titleSays('idle'), conversation_id: CHILD }])
+    expect(await messageGoesTo(older.id)).toBe(`k-${CHILD}`)
+    expect(tabUnder(`k-${CHILD}`)).toBe(older.id)
+  })
+
+  // AGY§13
+  it.each([
+    {
+      first: 'command',
+      call: command('sleep 60'),
+      before: [titleSays('tool_use'), titleSays('working')],
+      after: [titleSays('tool_use', 1), titleSays('working', 1)],
+      item: { kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
+    },
+    {
+      first: 'timer',
+      call: TIMER,
+      before: [],
+      after: [titleSays('tool_use', 1), titleSays('working', 1)],
+      item: { kind: 'monitor', label: 'Timer (30m): Look again', state: 'waiting' }
+    }
+  ])(
+    'a remote tab shows a background $first agy started when the next command of the same reply is declined, never shows the declined one, and drops the first once it ends',
+    async ({ call, before, after, item }) => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const first = { conversationId: A, stepIdx: 2, toolCall: call }
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+        { event: 'PreToolUse', input: first },
+        ...before,
+        {
+          event: 'PreToolUse',
+          input: { conversationId: A, stepIdx: 3, toolCall: command('echo declined-one') }
+        },
+        ...after,
+        titleSays('idle', 1)
+      ])
+      expect(sessions.list()[0].background).toEqual([{ id: `${A}/task-2`, ...item }])
+
+      mirrored(id, [{ event: 'PostToolUse', input: first }, titleSays('idle', 1)])
+      expect(sessions.list()[0].background).toBeUndefined()
+      mirrored(id, [titleSays('idle')])
+      expect(sessions.list()[0].background).toBeUndefined()
+    }
+  )
+
+  // AGY§13 AGY§26
+  it.each([
+    { declined: 'command', call: command('echo declined-one') },
+    {
+      declined: 'file write',
+      call: { name: 'write_to_file', args: { TargetFile: '/home/me/proj/a.txt' } }
+    }
+  ])(
+    'a remote tab declining a $declined after a background command of the same reply, while its ask is open, shows the background command and never the declined call',
+    async ({ call }) => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const first = { conversationId: A, stepIdx: 2, toolCall: command('sleep 60') }
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+        { event: 'PreToolUse', input: first },
+        titleSays('tool_use'),
+        titleSays('working'),
+        { event: 'PreToolUse', input: { conversationId: A, stepIdx: 3, toolCall: call } },
+        titleSays('tool_use', 1)
+      ])
+      await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('approval'))
+      mirrored(id, [titleSays('idle', 1)])
+      expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
+      mirrored(id, [{ event: 'PostToolUse', input: first }, titleSays('idle', 1)])
+      expect(sessions.list()[0].background).toBeUndefined()
+    }
+  )
+
+  // AGY§13
+  it('a remote tab shows only the background commands of a reply before its declined command, even when the title input still counts a task that just ended', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const step = (stepIdx: number, line: string): Record<string, unknown> => ({
+      conversationId: A,
+      stepIdx,
+      toolCall: command(line)
+    })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+      { event: 'PreToolUse', input: step(2, 'sleep 3') },
+      { event: 'PreToolUse', input: step(3, 'sleep 60') },
+      { event: 'PreToolUse', input: step(4, 'echo declined-one') },
+      titleSays('tool_use', 2),
+      titleSays('working', 2),
+      { event: 'PostToolUse', input: step(2, 'sleep 3') },
+      titleSays('idle', 2)
+    ])
+    expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
+    mirrored(id, [titleSays('idle', 1)])
+    expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
+  })
 
   // AGY§8
   it('a remembered conversation on that machine stays while its list cannot be read, and leaves once the machine lists without it', async () => {
@@ -3737,7 +1945,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
   })
 
   // AGY§29
-  it('a conversation of the workspace whose tmux session that machine still lists is one running there, and ending it there ends that tmux session; one the machine does not list, or another agent’s session the machine lists, is not', async () => {
+  it('a conversation of the workspace whose tmux session that machine still lists is one running there, and ending it there ends that tmux session; one the machine does not list, or another agent’s session the machine lists, is not; and one that stops there leaves the owner told nothing', async () => {
     remoteMember(A)
     remoteMember(B)
     machine.rows = undefined as never
@@ -3751,12 +1959,50 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(sessions.goneFromTheMachine('devbox', agySessionKey(A, 'devbox'))).toBe(false)
     expect(sessions.goneFromTheMachine('devbox', agySessionKey(B, 'devbox'))).toBe(true)
 
-    sessions.endOnTheMachine('devbox', agySessionKey(A, 'devbox'))
-    await vi.waitFor(() => expect(machine.ended).toEqual([`k-${A}`]))
+    expect(await sessions.endOnTheMachine('devbox', agySessionKey(A, 'devbox'))).toBe(false)
+    expect(machine.ended).toEqual([`k-${A}`])
+    expect(sessions['deps'].error).not.toHaveBeenCalled()
+  })
+
+  it('ending a conversation on its machine when the machine will not stop it shows the owner why, naming the machine and the problem, and answers that the owner was told', async () => {
+    remoteMember(A)
+    const deps = sessions['deps']
+    const there = deps.remote.machine('devbox')
+    vi.spyOn(deps.remote, 'machine').mockReturnValue({
+      ...there,
+      tmux: { ...there.tmux, end: async () => 'ssh exited with 255' }
+    } as Machine)
+
+    const told = await sessions.endOnTheMachine('devbox', agySessionKey(A, 'devbox'))
+
+    expect(told).toBe(true)
+    expect(deps.error).toHaveBeenCalledWith(
+      expect.stringContaining('on devbox: ssh exited with 255')
+    )
+  })
+
+  it('ending a conversation on its machine when reaching the machine fails shows the owner that failure and answers that the owner was told', async () => {
+    remoteMember(A)
+    const deps = sessions['deps']
+    const there = deps.remote.machine('devbox')
+    vi.spyOn(deps.remote, 'machine').mockReturnValue({
+      ...there,
+      tmux: {
+        ...there.tmux,
+        end: async () => {
+          throw new Error('ssh: connect to host devbox: Connection refused')
+        }
+      }
+    } as Machine)
+
+    const told = await sessions.endOnTheMachine('devbox', agySessionKey(A, 'devbox'))
+
+    expect(told).toBe(true)
+    expect(deps.error).toHaveBeenCalledWith(expect.stringContaining('Connection refused'))
   })
 
   it("starts agy on that machine over ssh, on the account's own folder there with Koloft's title and hook scripts from its machine package, the owner's own settings and hooks kept, the API key in the tab's env, and the folder trusted when asked", async () => {
-    apiKey = 'key-1'
+    fake.apiKey = 'key-1'
     machine.config = {
       ...machine.config,
       ownersSettings: { theme: 'dark', trustedWorkspaces: ['/elsewhere'] },
@@ -3808,6 +2054,251 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     )
   })
 
+  // AGY§11
+  it("keeps each turn's cost in the tab's cost file there while the tab is open, writes none for a turn that ends as the tab closes, and removes the file once the tab is closed", async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const costFile = `${id}.agy-cost`
+    const costCalls = (): string[] =>
+      machine.sh
+        .filter((c) => c.args[0] === costFile)
+        .map((c) =>
+          c.script === AGY_KEEP_COST_SH ? 'keep' : c.script === AGY_DROP_COST_SH ? 'drop' : '?'
+        )
+    const turn = (said: string): void => {
+      appendConversation(path.join(home, 'mirror-gemini'), A, [
+        { type: 'USER_INPUT', content: ownerTyped(said) },
+        { type: 'PLANNER_RESPONSE', content: 'Done.', input_tokens: 1000, output_tokens: 200 }
+      ])
+      mirrored(id, [
+        { conversation_id: A, agent_state: 'working', model: FLASH_HIGH_AS_AGY_REPORTS_IT },
+        { event: 'PreInvocation', input: { conversationId: A } },
+        { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
+      ])
+    }
+    turn('first')
+    await vi.waitFor(() => expect(costCalls()).toEqual(['keep']))
+    let pulled!: () => void
+    const pull = new Promise<void>((resolve) => (pulled = resolve))
+    const waiting = vi.fn(() => pull)
+    sessions['deps'].remote.nextPull = waiting
+    turn('second')
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalled())
+    const closed = sessions.stop(id)
+    pulled()
+    await closed
+    await vi.waitFor(() => expect(events('usage')).toHaveLength(2))
+    expect(costCalls()).toEqual(['keep', 'drop'])
+  })
+
+  // AGY§8 AGY§21
+  it("a remote tab whose model agy names with no version has, in the tab's cost file there, what the version its calls ran on costs, and no cost once a turn runs on a version with no price", async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const tabsThere = path.join(home, '.koloft', 'tabs')
+    fs.mkdirSync(tabsThere, { recursive: true })
+    const { remote } = sessions['deps']
+    const there = remote.machine('devbox')
+    vi.spyOn(remote, 'machine').mockReturnValue({
+      ...there,
+      sh: async (script: string, args: string[], opts?: { input?: Buffer }) => ({
+        code: 0,
+        stdout: Buffer.from(
+          runWithATimeLimit('/bin/sh', ['-c', script, 'sh', ...args], {
+            input: opts?.input?.toString('utf8'),
+            env: { HOME: home, PATH: '/usr/bin:/bin' }
+          })
+        ),
+        stderr: ''
+      })
+    } as unknown as Machine)
+    const costThere = (): string => {
+      const file = path.join(tabsThere, `${id}.agy-cost`)
+      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+    }
+    const turnOn = async (family: string, model: string): Promise<void> => {
+      const before = events('usage').length
+      appendConversation(path.join(home, 'mirror-gemini'), A, [
+        { type: 'USER_INPUT', content: ownerTyped('fix the docs') },
+        {
+          type: 'PLANNER_RESPONSE',
+          content: 'Done.',
+          model,
+          input_tokens: 1000,
+          output_tokens: 200
+        }
+      ])
+      mirrored(id, [
+        {
+          conversation_id: A,
+          agent_state: 'working',
+          model: namedWithNoVersion(family, 'low')
+        },
+        { event: 'PreInvocation', input: { conversationId: A } },
+        { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
+      ])
+      await vi.waitFor(() => expect(events('usage')).toHaveLength(before + 1))
+    }
+
+    await turnOn('Neon', 'gemini-4-neon-low')
+    await vi.waitFor(() => expect(Number(costThere())).toBeCloseTo((1000 * 3 + 200 * 15) / 1e6, 10))
+    await turnOn('Flash', 'gemini-3.7-flash-low')
+    await vi.waitFor(() => expect(costThere()).toBe(''))
+  })
+
+  // AGY§21
+  it("a remote Gemini 3.8 Flash session's cost, like a local one's, adds the old price for an answer made before midnight of 2027-01-01 on this Mac's clock to the new price for one made from it on", async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const { lastSecondBefore, atMidnight, oldUsd, newUsd } = callsAroundTheFlashPriceRise()
+    appendConversation(path.join(home, 'mirror-gemini'), A, [
+      { type: 'USER_INPUT', content: ownerTyped('fix the docs') },
+      lastSecondBefore,
+      atMidnight
+    ])
+    mirrored(id, [
+      { conversation_id: A, agent_state: 'working', model: FLASH_HIGH_AS_AGY_REPORTS_IT },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
+    ])
+    await vi.waitFor(() => expect(events('usage')).toHaveLength(1))
+    const [{ usage }] = events('usage') as Extract<SessionEvent, { type: 'usage' }>[]
+    expect(usage.costUsd).toBeCloseTo(oldUsd + newUsd, 10)
+  })
+
+  // AGY§12 AGY§22
+  it('a remote Stop with terminationReason ERROR marks the stop failed and tags any pre-error reply as cutShort failed so it is never nudged', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    appendConversation(path.join(home, 'mirror-gemini'), A, [
+      { type: 'USER_INPUT', content: ownerTyped('check the build') },
+      { type: 'PLANNER_RESPONSE', content: 'Let me inspect the logs first.' }
+    ])
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      {
+        event: 'Stop',
+        input: {
+          conversationId: A,
+          terminationReason: 'ERROR',
+          error: 'API error 429: rate limit exceeded',
+          fullyIdle: true
+        }
+      },
+      { conversation_id: A, agent_state: 'idle' }
+    ])
+    expect(shown()).toEqual([
+      { type: 'prompt' },
+      { type: 'stop', failed: 'API error 429: rate limit exceeded' }
+    ])
+    expect(runtime.failedTurn(id)).toBe('API error 429: rate limit exceeded')
+    await vi.waitFor(() =>
+      expect(events('turn-ended')).toEqual([
+        {
+          type: 'turn-ended',
+          turn: expect.objectContaining({
+            reply: 'Let me inspect the logs first.',
+            cutShort: 'failed',
+            error: 'API error 429: rate limit exceeded'
+          })
+        }
+      ])
+    )
+  })
+
+  // AGY§12 AGY§22
+  it('if a new remote turn starts before the failed turn finishes pulling its transcript, the failure stays pinned on the failed turn and leaves the still-running turn unread until it stops', async () => {
+    let pulled!: () => void
+    const pull = new Promise<void>((resolve) => (pulled = resolve))
+    const waiting = vi.fn(() => pull)
+    sessions['deps'].remote.nextPull = waiting
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      {
+        event: 'Stop',
+        input: {
+          conversationId: A,
+          terminationReason: 'ERROR',
+          error: 'Error 500',
+          fullyIdle: true
+        }
+      },
+      { conversation_id: A, agent_state: 'idle' }
+    ])
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalled())
+    appendConversation(path.join(home, 'mirror-gemini'), A, [
+      { type: 'USER_INPUT', content: ownerTyped('cancelled earlier') },
+      { type: 'PLANNER_RESPONSE', content: 'Cancelled part.' },
+      { type: 'USER_INPUT', content: ownerTyped('first') },
+      { type: 'PLANNER_RESPONSE', content: 'Looking into it first.' },
+      { type: 'USER_INPUT', content: ownerTyped('second') },
+      { type: 'PLANNER_RESPONSE', content: 'Working on it...' }
+    ])
+    mirrored(id, [{ event: 'PreInvocation', input: { conversationId: A } }])
+    pulled()
+    await vi.waitFor(() =>
+      expect(events('turn-ended')).toEqual([
+        {
+          type: 'turn-ended',
+          turn: expect.objectContaining({ reply: 'Cancelled part.' }),
+          endedAfterTheNextBegan: true
+        },
+        {
+          type: 'turn-ended',
+          turn: expect.objectContaining({
+            reply: 'Looking into it first.',
+            cutShort: 'failed',
+            error: 'Error 500'
+          }),
+          endedAfterTheNextBegan: true
+        }
+      ])
+    )
+    sessions['deps'].remote.nextPull = async () => {}
+    appendConversation(path.join(home, 'mirror-gemini'), A, [
+      { type: 'PLANNER_RESPONSE', content: 'All fixed.' }
+    ])
+    mirrored(id, [{ event: 'Stop', input: { conversationId: A, fullyIdle: true } }])
+    await vi.waitFor(() => expect(events('turn-ended')).toHaveLength(3))
+    expect(events('turn-ended')[2]).toEqual({
+      type: 'turn-ended',
+      turn: expect.objectContaining({ reply: 'Working on it...\n\nAll fixed.' })
+    })
+    expect(events('turn-ended')[2]).not.toMatchObject({ turn: { cutShort: 'failed' } })
+  })
+
+  // AGY§12 AGY§22
+  it('a remote turn that ends normally but is read only after the next turn began says so, so the running turn is not taken as ended', async () => {
+    let pulled!: () => void
+    const pull = new Promise<void>((resolve) => (pulled = resolve))
+    const waiting = vi.fn(() => pull)
+    sessions['deps'].remote.nextPull = waiting
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      { event: 'Stop', input: { conversationId: A, fullyIdle: true } },
+      { conversation_id: A, agent_state: 'idle' }
+    ])
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalled())
+    appendConversation(path.join(home, 'mirror-gemini'), A, [
+      { type: 'USER_INPUT', content: ownerTyped('first') },
+      { type: 'PLANNER_RESPONSE', content: 'First done.' },
+      { type: 'USER_INPUT', content: ownerTyped('second') },
+      { type: 'PLANNER_RESPONSE', content: 'Working on it...' }
+    ])
+    mirrored(id, [{ event: 'PreInvocation', input: { conversationId: A } }])
+    pulled()
+    await vi.waitFor(() =>
+      expect(events('turn-ended')).toEqual([
+        {
+          type: 'turn-ended',
+          turn: expect.objectContaining({ reply: 'First done.' }),
+          endedAfterTheNextBegan: true
+        }
+      ])
+    )
+  })
+
   it('shows its state from the log the machine mirrors back: the first hook binds the tab, a model call is working, an open ask waits for approval and is answered by keys, Stop ends the turn', async () => {
     const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     mirrored(id, [
@@ -3841,6 +2332,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       openAsk: (tabId) => sessions.openAsk(tabId),
       keys: AGY_ANSWER_KEYS,
       answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
+      closeQuestionsInPlace: (tabId) => sessions.closeQuestions(tabId),
       askWentUnanswered: () => false,
       watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
       asksStill: () => false
@@ -3849,7 +2341,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       vi.mocked(sessions['deps'].events).mockClear()
       const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
       const readAt = Date.now()
-      mirrorLookedBefore = readAt - 2000
+      fake.mirrorLookedBefore = readAt - 2000
       mirrored(id, [
         { event: 'SessionStart', input: { conversationId: A } },
         { event: 'PreInvocation', input: { conversationId: A } },
@@ -3890,6 +2382,78 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       await sessions.stop(id)
     }
   })
+
+  // AGY§11 AGY§29
+  it.each([
+    ['once Koloft showed the first', true],
+    ['in the pull that also brought the first', false]
+  ])(
+    'a second question agy asks there, in the same mirror pull that ends the first one the owner answered in the terminal, %s, still takes an outside answer, as the keys on the first came before it',
+    async (_when, firstShown) => {
+      const asks = storedAgentAsks({
+        openAsk: (tabId) => sessions.openAsk(tabId),
+        keys: AGY_ANSWER_KEYS,
+        answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
+        closeQuestionsInPlace: (tabId) => sessions.closeQuestions(tabId),
+        askWentUnanswered: () => false,
+        watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
+        asksStill: () => false
+      })
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const ask = (stepIdx: number, question: string) => ({
+        event: 'PreToolUse',
+        input: {
+          conversationId: A,
+          stepIdx,
+          toolCall: {
+            name: 'ask_question',
+            args: { questions: [{ question, options: ['Red', 'Green'] }] }
+          }
+        }
+      })
+      fake.mirrorLookedBefore = Date.now() - 2000
+      const first = [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A } },
+        ask(1, 'Which colour?'),
+        { conversation_id: A, agent_state: 'tool_use' }
+      ]
+      if (firstShown) {
+        mirrored(id, first)
+        await vi.waitFor(() =>
+          expect(sessions.openQuestion(id)?.questions).toMatchObject([
+            { question: 'Which colour?' }
+          ])
+        )
+      }
+      const keyOnTheFirstAt = Date.now() - 10
+      mirrored(id, [
+        ...(firstShown ? [] : first),
+        { conversation_id: A, agent_state: 'working' },
+        {
+          event: 'PostToolUse',
+          input: { conversationId: A, stepIdx: 1, toolCall: { name: 'ask_question', args: {} } }
+        },
+        ask(2, 'Which shape?'),
+        { conversation_id: A, agent_state: 'tool_use' }
+      ])
+      await vi.waitFor(() =>
+        expect(sessions.openQuestion(id)?.questions).toMatchObject([{ question: 'Which shape?' }])
+      )
+      const typed: string[] = []
+      const outcome = await asks.answer(id, undefined, 'Green', {
+        status: () => runtime.statusOf(id),
+        awaitsInput: () => runtime.awaitsInput(id),
+        turnOver: () => runtime.turnOver(id),
+        type: async (keys) => (typed.push(...keys), true),
+        ownerTouchedSince: (at) => keyOnTheFirstAt >= at,
+        answered: () => {},
+        goingIn: () => {}
+      })
+      expect(outcome).toEqual({ taken: 'watch' })
+      expect(typed).toEqual(['2'])
+    }
+  )
 
   // AGY§11 AGY§13
   it('a question agy asks there stays a question when an earlier call ends while it is open, as a schedule ends when its timer fires', async () => {
@@ -4045,7 +2609,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     })
   })
 
-  it("closing the tab ends the machine's tmux session by the name agy's title script gave it, by the conversation's name before that, and by the tab's launch name before it binds; quitting Koloft leaves a tab with a conversation running to attach to again, and ends one with none under its launch name alone", async () => {
+  it("closing the tab ends the machine's tmux session by the name agy's title script gave it, by the conversation's name when only a title that tells no name came, and by the tab's launch name before any title, bound by a hook or not; quitting Koloft leaves a tab with a conversation running, also one whose tmux session still has its launch name, and ends one with none under its launch name alone", async () => {
     const first = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     machine.tmuxThere = `k-${B}`
     await sessions.stop(first.id)
@@ -4053,25 +2617,61 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     const second = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     mirrored(second.id, [{ event: 'SessionStart', input: { conversationId: A } }])
     await sessions.stop(second.id)
+    const older = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(older.id, [titleSays('idle')])
+    await sessions.stop(older.id)
     const third = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     await sessions.stop(third.id)
-    expect(machine.ended).toEqual([`k-${B}`, `k-${A}`, `m-${third.id}-t`])
+    const closed = [`k-${B}`, `m-${second.id}-t`, `k-${A}`, `m-${third.id}-t`]
+    expect(machine.ended).toEqual(closed)
     const talking = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     mirrored(talking.id, [{ event: 'SessionStart', input: { conversationId: A } }])
+    const neverRenamed = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(neverRenamed.id, [
+      { ...titleSays('idle'), conversation_id: B },
+      { tmux: `m-${neverRenamed.id}-t` }
+    ])
     const untouched = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     machine.tmuxThere = `k-${B}`
     await sessions.stopAll()
-    expect(machine.ended).toEqual([`k-${B}`, `k-${A}`, `m-${third.id}-t`, `m-${untouched.id}-t`])
+    expect(machine.ended).toEqual([...closed, `m-${untouched.id}-t`])
   })
 
-  it('a tab whose tmux session left the machine closes once the machine still lacks it a moment later', async () => {
+  it("a tab whose tmux session left the machine closes once the machine still lacks it a moment later, also when the tab shows a newer conversation by then; a tab whose own session has another name stays open, its session running, when another tmux session that had its conversation's name leaves", async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
-      mirrored(id, [{ event: 'SessionStart', input: { conversationId: A } }])
+      mirrored(id, [titleSays('idle'), { tmux: `k-${A}` }])
       sessions.noticeRemoteExits('devbox', [A])
       await vi.runAllTimersAsync()
       expect(sessions.list()).toEqual([])
+      expect(machine.ended).toEqual([`k-${A}`])
+
+      const movedOn = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      mirrored(movedOn.id, [
+        { ...titleSays('idle'), conversation_id: CHILD },
+        { tmux: `k-${CHILD}` },
+        { ...titleSays('idle'), conversation_id: B },
+        { tmux: `k-${CHILD}` }
+      ])
+      sessions.noticeRemoteExits('devbox', [B])
+      await vi.runAllTimersAsync()
+      expect(sessions.list().map((s) => s.nativeSessionId)).toEqual([B])
+      expect(machine.ended).toEqual([`k-${A}`])
+      sessions.noticeRemoteExits('devbox', [CHILD])
+      await vi.runAllTimersAsync()
+      expect(sessions.list()).toEqual([])
+      expect(machine.ended).toEqual([`k-${A}`, `k-${CHILD}`])
+
+      const neverRenamed = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      mirrored(neverRenamed.id, [
+        { ...titleSays('idle'), conversation_id: B },
+        { tmux: `m-${neverRenamed.id}-t` }
+      ])
+      sessions.noticeRemoteExits('devbox', [B])
+      await vi.runAllTimersAsync()
+      expect(sessions.list().map((s) => s.nativeSessionId)).toEqual([B])
+      expect(machine.ended).toEqual([`k-${A}`, `k-${CHILD}`])
     } finally {
       vi.useRealTimers()
     }
@@ -4091,6 +2691,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { type: 'USER_INPUT', content: ownerTyped('before the restart') },
       { type: 'PLANNER_RESPONSE', content: 'Already told.' }
     ])
+    koloftQuitWithTheMirrorAsItIsNow()
     const { id } = await sessions.resume({
       sessionId: agySessionKey(A, 'devbox'),
       cwd: REMOTE_WS
@@ -4107,6 +2708,324 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(
       vi.mocked(sessions['deps'].events).mock.calls.filter(([, e]) => e.type === 'turn-ended')
     ).toEqual([])
+  })
+
+  describe('a conversation that ran on there while Koloft was closed, taken back once Koloft reopens', () => {
+    const AGY_LOG_END_READ_ON_ATTACH_BYTES = 256 * 1024
+    const logLines = (lines: unknown[]): string =>
+      lines.map((l) => JSON.stringify(l) + '\n').join('')
+    const hookLine = (event: string, input: Record<string, unknown> = {}): unknown => ({
+      event,
+      input: { conversationId: A, ...input }
+    })
+    const promptSent = hookLine('PreInvocation')
+    const turnEnded = hookLine('Stop', { fullyIdle: true })
+    const turnFailed = hookLine('Stop', {
+      terminationReason: 'ERROR',
+      error: 'API error 429: rate limit exceeded',
+      fullyIdle: true
+    })
+    const asked = (words: string): StepFixture => ({
+      type: 'USER_INPUT',
+      content: ownerTyped(words)
+    })
+    const answered = (words: string): StepFixture => ({ type: 'PLANNER_RESPONSE', content: words })
+    const OLDER = [asked('an older question'), answered('an older answer')]
+    const OPEN_AT_THE_QUIT = [asked('the question open at the quit'), answered('the answer to it')]
+    const RUN_WHILE_CLOSED = [asked('a later question'), answered('a later answer')]
+    const BEFORE_THE_QUIT = [hookLine('SessionStart'), promptSent, turnEnded, promptSent]
+    const oldLog = (): string => path.join(mirror, 'pty-old.agy.jsonl')
+    const reported = (): unknown[] =>
+      events('turn-ended').map((e) => {
+        const { turn } = e as Extract<SessionEvent, { type: 'turn-ended' }>
+        return {
+          said: turn.said.map((l) => l.text),
+          reply: turn.reply,
+          ...(turn.cutShort && { cutShort: turn.cutShort, error: turn.error })
+        }
+      })
+    const theOneOpenAtTheQuit = {
+      said: ['the question open at the quit'],
+      reply: 'the answer to it'
+    }
+
+    function koloftQuitThenTheConversationRanOn(
+      beforeTheQuit: unknown[],
+      whileClosed: unknown[],
+      conversation: StepFixture[]
+    ): void {
+      machine.attach = true
+      machine.alive.add(A)
+      machine.held = true
+      remoteMember(A)
+      fs.writeFileSync(path.join(mirror, `k-${A}.agy-log`), 'pty-old.agy.jsonl')
+      fs.writeFileSync(oldLog(), logLines(beforeTheQuit))
+      appendConversation(path.join(home, 'mirror-gemini'), A, conversation)
+      koloftQuitWithTheMirrorAsItIsNow()
+      fs.appendFileSync(oldLog(), logLines(whileClosed))
+    }
+
+    async function takeItBack(): Promise<string> {
+      const { id } = await sessions.resume({
+        sessionId: agySessionKey(A, 'devbox'),
+        cwd: REMOTE_WS
+      })
+      await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
+      return id
+    }
+
+    function aLiveTurn(words: string): void {
+      appendConversation(path.join(home, 'mirror-gemini'), A, [
+        asked(words),
+        answered(`Answer to: ${words}`)
+      ])
+      fs.appendFileSync(oldLog(), logLines([promptSent, turnEnded]))
+      sessions.mirrorPulled('devbox')
+    }
+
+    it('reports the turn that was open when Koloft quit and ended while it was closed once, with its own words, as a turn just ended, and then the turns that run after the attach as they come', async () => {
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [turnEnded],
+        [...OLDER, ...OPEN_AT_THE_QUIT]
+      )
+      const id = await takeItBack()
+      await vi.waitFor(() => expect(reported()).toEqual([theOneOpenAtTheQuit]))
+      expect(shown()).toEqual([{ type: 'prompt' }, { type: 'stop' }])
+      expect(runtime.statusOf(id)).not.toBe('working')
+      aLiveTurn('a live question')
+      await vi.waitFor(() =>
+        expect(reported()).toEqual([
+          theOneOpenAtTheQuit,
+          { said: ['a live question'], reply: 'Answer to: a live question' }
+        ])
+      )
+    })
+
+    // AGY§12 AGY§22
+    it('reports the turn that was open when Koloft quit and ended with an error while it was closed as failed, with that error', async () => {
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [turnFailed],
+        [...OLDER, ...OPEN_AT_THE_QUIT]
+      )
+      const id = await takeItBack()
+      await vi.waitFor(() =>
+        expect(reported()).toEqual([
+          {
+            ...theOneOpenAtTheQuit,
+            cutShort: 'failed',
+            error: 'API error 429: rate limit exceeded'
+          }
+        ])
+      )
+      expect(runtime.failedTurn(id)).toBe('API error 429: rate limit exceeded')
+    })
+
+    it('of the turns that ran while Koloft was closed, reports only the end of the one open when Koloft quit, with its own words, never one that started after it', async () => {
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [turnEnded, promptSent, turnEnded, promptSent, turnFailed],
+        [...OLDER, ...OPEN_AT_THE_QUIT, ...RUN_WHILE_CLOSED, ...RUN_WHILE_CLOSED]
+      )
+      await takeItBack()
+      await vi.waitFor(() => expect(reported()).toEqual([theOneOpenAtTheQuit]))
+      aLiveTurn('a live question')
+      await vi.waitFor(() => expect(reported()).toHaveLength(2))
+      expect(reported()).toEqual([
+        theOneOpenAtTheQuit,
+        { said: ['a live question'], reply: 'Answer to: a live question' }
+      ])
+    })
+
+    it('reports the end of the turn open when Koloft quit with its own words, and leaves a turn started after it while Koloft was closed running and unreported', async () => {
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [turnEnded, promptSent],
+        [...OLDER, ...OPEN_AT_THE_QUIT, RUN_WHILE_CLOSED[0]]
+      )
+      const id = await takeItBack()
+      await vi.waitFor(() => expect(reported()).toEqual([theOneOpenAtTheQuit]))
+      expect(runtime.statusOf(id)).toBe('working')
+      expect(shown().at(-1)).toEqual({ type: 'prompt' })
+    })
+
+    it('reports nothing of a turn open when Koloft quit that was stopped with Esc while it was closed, and does not take the end of the turn after it as its end', async () => {
+      koloftQuitThenTheConversationRanOn(
+        [...BEFORE_THE_QUIT, { conversation_id: A, agent_state: 'working' }],
+        [{ conversation_id: A, agent_state: 'idle' }, promptSent, turnEnded],
+        [...OLDER, asked('the question open at the quit'), ...RUN_WHILE_CLOSED]
+      )
+      await takeItBack()
+      aLiveTurn('a live question')
+      await vi.waitFor(() => expect(reported()).not.toEqual([]))
+      expect(reported()).toEqual([
+        { said: ['a live question'], reply: 'Answer to: a live question' }
+      ])
+    })
+
+    it('reports the turn that was open when Koloft quit even when the log grew by more than one read of its end while Koloft was closed', async () => {
+      const cronFiringsLongerThanOneReadOfTheLog = logLines([turnEnded]).repeat(
+        LOTS_OF_CRON_FIRINGS
+      )
+      expect(cronFiringsLongerThanOneReadOfTheLog.length).toBeGreaterThan(
+        AGY_LOG_END_READ_ON_ATTACH_BYTES
+      )
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [turnEnded],
+        [...OLDER, ...OPEN_AT_THE_QUIT]
+      )
+      fs.appendFileSync(oldLog(), cronFiringsLongerThanOneReadOfTheLog)
+      await takeItBack()
+      await vi.waitFor(() => expect(reported()).toEqual([theOneOpenAtTheQuit]))
+    })
+
+    it('when the first pull of the hook folder in this run failed and the mirror still holds the log as it was before Koloft quit, reports of what the next good pull brings only the end of the turn open when Koloft quit', async () => {
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [],
+        [...OLDER, ...OPEN_AT_THE_QUIT, ...RUN_WHILE_CLOSED]
+      )
+      machine.mirrorPulledThisRun = false
+      await takeItBack()
+      fs.appendFileSync(oldLog(), logLines([turnEnded, promptSent, turnEnded]))
+      machine.mirrorPulledThisRun = true
+      sessions.mirrorPulled('devbox')
+      await vi.waitFor(() => expect(reported()).toEqual([theOneOpenAtTheQuit]))
+      aLiveTurn('a live question')
+      await vi.waitFor(() => expect(reported()).toHaveLength(2))
+      expect(reported()).toEqual([
+        theOneOpenAtTheQuit,
+        { said: ['a live question'], reply: 'Answer to: a live question' }
+      ])
+    })
+
+    it('does not report again the end of the turn open when Koloft quit when the same conversation is taken back a second time in the same run', async () => {
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [turnEnded],
+        [...OLDER, ...OPEN_AT_THE_QUIT]
+      )
+      const first = await takeItBack()
+      await vi.waitFor(() => expect(reported()).toEqual([theOneOpenAtTheQuit]))
+      await sessions.stop(first)
+      const itsTmuxStillRunsThere = (): void => void machine.ended.splice(0)
+      itsTmuxStillRunsThere()
+      await takeItBack()
+      aLiveTurn('a live question')
+      await vi.waitFor(() => expect(reported()).toHaveLength(2))
+      expect(reported()).toEqual([
+        theOneOpenAtTheQuit,
+        { said: ['a live question'], reply: 'Answer to: a live question' }
+      ])
+    })
+  })
+
+  // AGY§8
+  it('a conversation resumed there lists the files it wrote before, under that machine, from the transcript the machine mirrors back', async () => {
+    machine.attach = true
+    machine.alive.add(A)
+    machine.held = true
+    remoteMember(A)
+    fs.writeFileSync(path.join(mirror, `k-${A}.agy-log`), 'pty-old.agy.jsonl')
+    fs.writeFileSync(path.join(mirror, 'pty-old.agy.jsonl'), '')
+    appendConversation(
+      path.join(home, 'mirror-gemini'),
+      A,
+      writesBeforeTheResume('/home/me/proj/made.txt', '/home/me/proj/edited.md', '/home/me/gone')
+    )
+    await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
+    await vi.waitFor(() => expect(sessions.list()[0]?.files).toHaveLength(2))
+    expect(sessions.list()[0].files!.map((f) => [f.src, f.added, f.removed])).toEqual([
+      [`${REMOTE_WS}/made.txt`, 2, undefined],
+      [`${REMOTE_WS}/edited.md`, 2, 1]
+    ])
+    expect(sessions.list()[0].liveWrites ?? 0).toBe(0)
+  })
+
+  // AGY§8 AGY§12
+  it.each(['before', 'after'] as const)(
+    'another open session is told of the file a conversation resumed there writes now, its lines counted once, and not of the files it wrote before, when the write is seen %s the mirrored transcript that already has it is read',
+    async (seen) => {
+      let transcriptIsMirrored = (): void => {}
+      const pull = new Promise<void>((resolve) => (transcriptIsMirrored = resolve))
+      sessions['deps'].remote.nextPull = () => pull
+      machine.attach = true
+      machine.alive.add(A)
+      machine.held = true
+      remoteMember(A)
+      const log = path.join(mirror, 'pty-old.agy.jsonl')
+      fs.writeFileSync(path.join(mirror, `k-${A}.agy-log`), 'pty-old.agy.jsonl')
+      fs.writeFileSync(log, '')
+      const made = '/home/me/proj/made.txt'
+      appendConversation(
+        path.join(home, 'mirror-gemini'),
+        A,
+        writesBeforeTheResume(made, '/home/me/proj/edited.md', '/home/me/gone')
+      )
+      await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
+      await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
+
+      const now = () =>
+        events('files-changed').at(-1) as Extract<SessionEvent, { type: 'files-changed' }>
+      const theTranscriptIsRead = async (): Promise<void> => {
+        transcriptIsMirrored()
+        await vi.waitFor(() => expect(now().files).toHaveLength(2))
+      }
+      const theWriteIsSeen = async (): Promise<void> => {
+        const input = {
+          conversationId: A,
+          stepIdx: MADE_AT_STEP,
+          error: '',
+          toolCall: { name: 'write_file', args: { Path: made, Content: 'one\ntwo\n' } }
+        }
+        fs.appendFileSync(log, JSON.stringify({ event: 'PostToolUse', input }) + '\n')
+        sessions.mirrorPulled('devbox')
+        await vi.waitFor(() => expect(now().liveWrites).toBe(1))
+      }
+      if (seen === 'before') await theWriteIsSeen()
+      await theTranscriptIsRead()
+      if (seen === 'after') await theWriteIsSeen()
+
+      expect(await filesToldToASessionThatWroteThemAll(REMOTE_WS, now())).toEqual(['made.txt'])
+      expect(now().files.find((f) => f.label === 'made.txt')).toMatchObject({ added: 2 })
+    }
+  )
+
+  // AGY§13
+  it('attaching to a conversation tmux still runs there shows a background command started before the restart when the next command of that reply was declined', async () => {
+    machine.attach = true
+    machine.alive.add(A)
+    machine.held = true
+    remoteMember(A)
+    fs.writeFileSync(path.join(mirror, `k-${A}.agy-log`), 'pty-old.agy.jsonl')
+    const hookLine = (event: string, input: Record<string, unknown>): Record<string, unknown> => ({
+      event,
+      input: { conversationId: A, ...input }
+    })
+    fs.writeFileSync(
+      path.join(mirror, 'pty-old.agy.jsonl'),
+      [
+        hookLine('SessionStart', {}),
+        hookLine('PreInvocation', { invocationNum: 0 }),
+        hookLine('PreToolUse', { stepIdx: 2, toolCall: command('sleep 60') }),
+        titleSays('tool_use'),
+        titleSays('working'),
+        hookLine('PreToolUse', { stepIdx: 3, toolCall: command('echo declined-one') }),
+        titleSays('tool_use', 1),
+        titleSays('working', 1),
+        titleSays('idle', 1)
+      ]
+        .map((l) => JSON.stringify(l) + '\n')
+        .join('')
+    )
+    koloftQuitWithTheMirrorAsItIsNow()
+    await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
+    await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
+    expect(sessions.list()[0].background).toEqual([
+      { id: `${A}/task-2`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
+    ])
   })
 
   it('attaching to a conversation tmux still runs there holds the tab for a standing cron set before the restart, however long ago, and not for one killed before it', async () => {
@@ -4128,6 +3047,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
         line('Stop', { fullyIdle: true }).repeat(LOTS_OF_CRON_FIRINGS) +
         line('Stop', { fullyIdle: true })
     )
+    koloftQuitWithTheMirrorAsItIsNow()
     const { id } = await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
     await vi.waitFor(() => expect(shown()).toEqual([{ type: 'stop' }]))
     expect(await runtime.stillWorking(id)).toBe(true)
@@ -4169,8 +3089,13 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { conversation_id: A, agent_state: 'idle', task_count: 2 }
     ])
     expect(background(counting)).toEqual([
-      { id: `${A}/task-2`, kind: 'server', label: 'npm run dev', state: 'waiting' },
-      { id: `${A}/task-4`, kind: 'command', label: 'sleep 45', state: 'working' }
+      {
+        id: `${A}/task-2`,
+        kind: 'server',
+        label: 'npm run dev',
+        state: 'waiting'
+      },
+      { id: `${A}/task-4`, kind: 'command', label: 'sleep 45', state: 'working', stoppable: true }
     ])
     mirrored(counting, [{ conversation_id: A, agent_state: 'idle' }])
     expect(background(counting)).toBeUndefined()
@@ -4211,7 +3136,12 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
     await vi.waitFor(() =>
       expect(sessions.list()[0]?.background).toEqual([
-        { id: `${A}/task-6`, kind: 'server', label: 'npm run watch', state: 'waiting' }
+        {
+          id: `${A}/task-6`,
+          kind: 'server',
+          label: 'npm run watch',
+          state: 'waiting'
+        }
       ])
     )
   })
@@ -4257,6 +3187,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
         .map((l) => JSON.stringify(l) + '\n')
         .join('')
     )
+    koloftQuitWithTheMirrorAsItIsNow()
     const { id } = await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
     await vi.waitFor(() => expect(sessions.openApproval(id)).toMatchObject({ command: 'ls' }))
     expect(shown()).toEqual([{ type: 'notify', need: 'approval' }])
@@ -4305,6 +3236,39 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       })
     ])
     expect(sessions.rows(repo)).toEqual([])
+  })
+
+  it('opening a remote conversation by its id before the background sync has reached the machine asks the machine itself and finds it; a machine out of reach is said to be so', async () => {
+    machine.connected = false
+    machine.rows = [
+      {
+        conversation_id: B,
+        title: 'Remote work',
+        preview: '',
+        workspace_uris: JSON.stringify(['file:///home/me/proj']),
+        last_modified_time: '2026-10-16 08:00:00+00:00',
+        step_count: 2,
+        born: 1_700_000_000_000
+      }
+    ]
+    const probes = {
+      dirExists: async () => true,
+      halfMade: async () => false,
+      occupantOf: () => null,
+      ...gitProbes(localGitOut)
+    }
+    const backend = agyBackend(
+      sessions,
+      probes,
+      () => probes,
+      () => false
+    )
+    const plan = () => backend.resumePlan(agySessionKey(B, 'devbox'))
+    onTestFinished(() => void (overSsh.linkUp = true))
+    overSsh.linkUp = false
+    expect(await plan()).toEqual({ action: 'unavailable', reason: 'unreachable' })
+    overSsh.linkUp = true
+    expect(await plan()).toEqual({ action: 'direct', cwd: REMOTE_WS })
   })
 
   it("with no agy on this Mac, the machine's conversations are still listed under its remote workspace, and this Mac's own are not", async () => {
@@ -4446,6 +3410,144 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     )
     expect(runtime.statusOf(reattached.id)).toBe('working')
     expect(runtime.turnOver(reattached.id)).toBe(true)
+  })
+
+  // AGY§13
+  it.each(['subagent', 'command'])(
+    'a remote tab shows a subagent and a background command started in one reply side by side after the turn, and when the %s ends first each leaves the row as it ends, even with the title input still saying the subagent runs',
+    async (first) => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const helper = {
+        name: 'invoke_subagent',
+        args: { TypeName: 'self', Role: 'Check the logs', Prompt: 'Read the logs and report' }
+      }
+      const sleep = { conversationId: A, stepIdx: 3, toolCall: command('sleep 60') }
+      const titleSays = (status: string, commands: number): Record<string, unknown> => ({
+        conversation_id: A,
+        agent_state: 'idle',
+        ...(commands ? { task_count: commands } : {}),
+        subagents: [{ name: 'self', role: 'Read the logs and report', status }]
+      })
+      const shown = (): unknown => sessions.list()[0].background
+      const sleeping = {
+        id: `${A}/task-3`,
+        kind: 'command',
+        label: 'sleep 60',
+        state: 'working',
+        stoppable: true
+      }
+      const helping = { id: CHILD, kind: 'agent', label: 'Check the logs', state: 'working' }
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+        { event: 'PreToolUse', input: { conversationId: A, stepIdx: 2, toolCall: helper } },
+        { event: 'PostToolUse', input: { conversationId: A, stepIdx: 2, toolCall: helper } },
+        { event: 'SessionStart', input: { conversationId: CHILD } },
+        { event: 'PreToolUse', input: sleep },
+        { event: 'PreInvocation', input: { conversationId: CHILD, invocationNum: 0 } },
+        { event: 'PreInvocation', input: { conversationId: A, invocationNum: 1 } },
+        { event: 'Stop', input: { conversationId: A, fullyIdle: false } },
+        titleSays('running', 1)
+      ])
+      expect(shown()).toEqual([helping, sleeping])
+      expect(runtime.statusOf(id)).toBe('working')
+      expect(runtime.turnOver(id)).toBe(true)
+
+      if (first === 'subagent') {
+        mirrored(id, [
+          { event: 'Stop', input: { conversationId: CHILD, fullyIdle: true } },
+          { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+          { event: 'Stop', input: { conversationId: A, fullyIdle: false } },
+          titleSays('running', 1)
+        ])
+        expect(shown()).toEqual([sleeping])
+        mirrored(id, [titleSays('completed', 1)])
+        expect(shown()).toEqual([sleeping])
+        expect(runtime.statusOf(id)).toBe('working')
+        mirrored(id, [
+          { event: 'PostToolUse', input: sleep },
+          { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+          { event: 'Stop', input: { conversationId: A, fullyIdle: true } },
+          titleSays('completed', 0)
+        ])
+      } else {
+        mirrored(id, [
+          { event: 'PostToolUse', input: sleep },
+          titleSays('running', 0),
+          { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+          { event: 'Stop', input: { conversationId: A, fullyIdle: false } },
+          titleSays('running', 0)
+        ])
+        expect(shown()).toEqual([helping])
+        expect(runtime.statusOf(id)).toBe('working')
+        mirrored(id, [
+          { event: 'Stop', input: { conversationId: CHILD, fullyIdle: true } },
+          { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+          { event: 'Stop', input: { conversationId: A, fullyIdle: true } },
+          titleSays('running', 0)
+        ])
+        expect(shown()).toBeUndefined()
+        mirrored(id, [titleSays('completed', 0)])
+      }
+      expect(shown()).toBeUndefined()
+      expect(runtime.statusOf(id)).toBe('waiting')
+    }
+  )
+
+  // AGY§11 AGY§13
+  it('a remote tab shows from the title input alone a subagent its hooks have not named yet, after an earlier subagent ended', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'SessionStart', input: { conversationId: CHILD } },
+      { event: 'Stop', input: { conversationId: CHILD, fullyIdle: true } },
+      { event: 'Stop', input: { conversationId: A, fullyIdle: true } },
+      {
+        conversation_id: A,
+        agent_state: 'idle',
+        subagents: [{ name: 'self', role: 'First look', status: 'completed' }]
+      }
+    ])
+    expect(sessions.list()[0].background).toBeUndefined()
+    mirrored(id, [
+      {
+        conversation_id: A,
+        agent_state: 'idle',
+        subagents: [
+          { name: 'self', role: 'First look', status: 'completed' },
+          { name: 'self', role: 'Second look', status: 'running' }
+        ]
+      }
+    ])
+    expect(sessions.list()[0].background).toEqual([
+      { id: 'title-subagent:1', kind: 'agent', label: 'Second look', state: 'working' }
+    ])
+  })
+
+  // AGY§11 AGY§13
+  it('a subagent known only from the title input keeps the Role it was first named by when later title inputs give its Prompt, short or long, in that field', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const titleSays = (role: string): Record<string, unknown> => ({
+      conversation_id: A,
+      agent_state: 'working',
+      subagents: [{ name: 'self', role, status: 'running' }]
+    })
+    const row = (label: string): unknown => [
+      { id: 'title-subagent:0', kind: 'agent', label, state: 'working' }
+    ]
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      titleSays('probe helper')
+    ])
+    expect(sessions.list()[0].background).toEqual(row('probe helper'))
+    mirrored(id, [titleSays('Find every config reader')])
+    expect(sessions.list()[0].background).toEqual(row('probe helper'))
+    mirrored(id, [
+      titleSays(
+        'Look through the repo for every place that reads the config file.\nReport each one.'
+      )
+    ])
+    expect(sessions.list()[0].background).toEqual(row('probe helper'))
   })
 
   it('StoredSessions handles compacting and compacted events for both active and idle auto-compaction', async () => {
@@ -4792,7 +3894,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { conversation_id: A, agent_state: 'idle', task_count: 1 }
     ])
     expect(sessions.list()[0].background).toEqual([
-      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
     ])
   })
 
@@ -4833,7 +3935,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { event: 'Stop', input: { conversationId: A, fullyIdle: false } }
     ])
     expect(sessions.list()[0].background).toEqual([
-      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
     ])
   })
 
@@ -4910,7 +4012,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
     await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
     expect(sessions.list()[0].background).toEqual([
-      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
     ])
   })
 

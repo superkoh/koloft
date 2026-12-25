@@ -6,10 +6,12 @@ import {
   centerTerm,
   clickAppMenuItem,
   focusOwner,
+  holdAnimationFramesLikeABusyMachine,
   islandBorderColors,
   litIsland,
   openSessionTerminal,
   panelTerm,
+  releaseHeldFrames,
   startSessionIn
 } from './helpers/p1'
 import {
@@ -106,41 +108,6 @@ async function aPageTheOwnerTypesInAndAnotherSessionsPage(
 // PLATFORM§10
 function activeTag(page: Page): Promise<string> {
   return page.evaluate(() => (document.activeElement as HTMLElement | null)?.tagName ?? 'NONE')
-}
-
-async function holdAnimationFramesLikeABusyMachine(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const realRequest = window.requestAnimationFrame.bind(window)
-    const realCancel = window.cancelAnimationFrame.bind(window)
-    const held = new Map<number, FrameRequestCallback>()
-    let nextHeldId = -1
-    window.requestAnimationFrame = (cb: FrameRequestCallback): number => {
-      const id = nextHeldId--
-      held.set(id, cb)
-      return id
-    }
-    window.cancelAnimationFrame = (id: number): void => {
-      if (!held.delete(id)) realCancel(id)
-    }
-    ;(window as unknown as { __releaseHeldFrames: () => void }).__releaseHeldFrames = () => {
-      window.requestAnimationFrame = realRequest
-      window.cancelAnimationFrame = realCancel
-      const now = performance.now()
-      const due = [...held.values()]
-      held.clear()
-      for (const cb of due) {
-        try {
-          cb(now)
-        } catch {}
-      }
-    }
-  })
-}
-
-async function releaseHeldFrames(page: Page): Promise<void> {
-  await page.evaluate(() =>
-    (window as unknown as { __releaseHeldFrames: () => void }).__releaseHeldFrames()
-  )
 }
 
 async function clickNonFocusableFoldIconKeepingPick(page: Page): Promise<void> {

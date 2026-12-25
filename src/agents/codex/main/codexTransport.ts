@@ -1,15 +1,18 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
-import { randomUUID } from 'crypto'
+import { record } from '@core/unknownValue'
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'child_process'
+import { createHash, randomBytes, randomUUID } from 'crypto'
+import { once } from 'events'
 import fs from 'fs/promises'
 import { sleep } from '@core/sleep'
 import http from 'http'
 import os from 'os'
 import path from 'path'
 import type { Duplex } from 'stream'
+import { stripVTControlCharacters } from 'util'
 import WebSocket, { WebSocketServer } from 'ws'
 import { BROWSER_TAB_ENV } from '@shared/browserTabEnv'
-import { SHORT_TMP_DIR, ownedByThisRun } from '../../../main/leftovers'
-import { answerStreamOf } from '../../../main/remote/ssh'
+import { SHORT_TMP_DIR, ownedByThisRun, pidAlive } from '../../../main/leftovers'
+import { answerStreamOf, markEndedByKoloft } from '../../../main/remote/ssh'
 import { sharedProcessTable, type ProcessRow } from '../../../main/processTable'
 import { envMs } from '@core/agent/sessionRuntime'
 import { misleadsWhatStartsInsideAnAgentsSession } from '@core/agent/registry'
@@ -23,6 +26,7 @@ export interface CodexProcessOptions {
   sessionEnv?: Record<string, string>
   configOverrides?: readonly string[]
   args?: string[]
+  started?: (child: ChildProcessWithoutNullStreams) => void
   timeoutMs?: number
   maxFrameBytes?: number
 }
@@ -37,23 +41,40 @@ export interface CodexUpstream {
 
 class CodexServerExited extends Error {}
 
+export class CodexRefused extends Error {}
+
+export type TurnOfAReplacedServer = 'none' | 'cut off' | 'may have ended'
+
 export type CodexUpstreamFactory = (
   frame: (read: ReadFrame) => void,
-  failure: (error: Error) => void
+  failure: (error: Error) => void,
+  serverReplaced: (itsTurn: TurnOfAReplacedServer) => void
 ) => CodexUpstream
+
+export interface KeptServer {
+  relayDir: string
+  server: ListeningServerFacts
+}
+
+export type BeforeAThreadOpens = (
+  method: string,
+  params: Record<string, unknown>
+) => Promise<Record<string, unknown>>
 
 export interface CodexTransportOptions extends CodexProcessOptions {
   upstream?: CodexUpstreamFactory
+  beforeAThreadOpens?: BeforeAThreadOpens
+  outlivesKoloft?: true | KeptServer
   skillRoots?: string[]
   onFrame(direction: 'client' | 'server', frame: CodexFrame): void
   observes?(direction: 'client' | 'server', head: CodexFrameHead): boolean
   onDisconnect?(): void
-  onServerReplaced?(): void
+  onServerReplaced?(itsTurn: TurnOfAReplacedServer): void
   onError?(error: Error): void
 }
 
 const DEFAULT_TIMEOUT = 15_000
-const MOST_APP_SERVER_REPLACEMENTS_PER_TAB = 3
+export const MOST_APP_SERVER_REPLACEMENTS_PER_TAB = 3
 // CODEX§1
 const LARGEST_CODEX_REPLY_MEASURED_BYTES = 24_187_552
 const ROOM_FOR_THE_PLUGIN_LIST_TO_GROW = 5
@@ -135,10 +156,12 @@ function headOf({ id, method }: Record<string, unknown>): CodexFrameHead {
   return typeof id === 'string' || typeof id === 'number' ? { replyTo: id } : {}
 }
 
-async function processRows(): Promise<ProcessRow[]> {
-  const table = await sharedProcessTable.fresh()
-  if (!table) throw new Error('Could not read the process table')
-  return table.rows
+const SIGTERM_GRACE_MS = 1200
+const SIGKILL_GRACE_MS = 2000
+const LAST_STOP_ROUND = 2
+
+function outsideGroup(root: number, owned: ProcessRow[]): number[] {
+  return owned.filter((row) => row.pgid !== root).map((row) => row.pid)
 }
 
 const processObservers = new Set<(rows: ProcessRow[]) => void>()
@@ -175,6 +198,121 @@ function signal(pid: number, value: NodeJS.Signals): void {
   }
 }
 
+export type OwnedProcesses = [pid: number, started: string][]
+
+class OwnedTree {
+  readonly owned: Map<number, string>
+  private unwatch?: () => void
+
+  constructor(
+    readonly root: number,
+    private exited: () => boolean,
+    owned: OwnedProcesses = [],
+    private sampled: (rows: ProcessRow[]) => void = () => {},
+    private takesItsGroup = true
+  ) {
+    this.owned = new Map(owned)
+  }
+
+  watch(): void {
+    this.unwatch?.()
+    this.unwatch = watchProcesses((rows) => {
+      this.sampled(rows)
+      this.ownedProcesses(rows)
+    })
+  }
+
+  // CODEX§5 PLATFORM§91
+  async stop(endInput: () => void): Promise<void> {
+    this.unwatch?.()
+    const root = this.root
+    const before = await sharedProcessTable.startedByNow()
+    const ownedBefore = before ? this.ownedProcesses(before.rows) : []
+    let outsideTheGroup = outsideGroup(root, ownedBefore)
+    let groupLastSeen = ownedBefore.some((row) => row.pgid === root)
+    const allInTheGroup = !!before && !outsideTheGroup.length
+    endInput()
+    const termed = new Set<number>()
+    for (let round = 0; round <= LAST_STOP_ROUND; round++) {
+      let termedNow = false
+      if (this.takesItsGroup && (!this.exited() || groupLastSeen) && pidAlive(-root)) {
+        signal(-root, round === 0 ? 'SIGTERM' : 'SIGKILL')
+        termedNow ||= round === 0
+      }
+      for (const pid of outsideTheGroup) {
+        signal(pid, termed.has(pid) ? 'SIGKILL' : 'SIGTERM')
+        termedNow ||= !termed.has(pid)
+        termed.add(pid)
+      }
+      const ended = (): boolean =>
+        this.exited() &&
+        (!this.takesItsGroup || !pidAlive(-root)) &&
+        !outsideTheGroup.some(pidAlive)
+      const deadline = Date.now() + (termedNow ? SIGTERM_GRACE_MS : SIGKILL_GRACE_MS)
+      while (!ended() && Date.now() < deadline) await sleep(40)
+      if (allInTheGroup) {
+        if (ended()) return
+        continue
+      }
+      const table = await sharedProcessTable.fresh()
+      const left = table ? this.ownedProcesses(table.rows) : undefined
+      if (left && !left.length) return
+      if (!left && ended()) {
+        this.endLeftoversOnceASampleSeesThem()
+        return
+      }
+      outsideTheGroup = left ? outsideGroup(root, left) : []
+      groupLastSeen = !!left?.some((row) => row.pgid === root)
+    }
+    this.watch()
+    throw new Error('Could not confirm that the Codex run stopped')
+  }
+
+  private endLeftoversOnceASampleSeesThem(): void {
+    const termed = new Set<number>()
+    this.unwatch = watchProcesses((rows) => {
+      const left = this.ownedProcesses(rows, false)
+      if (!left.length) return this.unwatch?.()
+      for (const row of left)
+        try {
+          signal(row.pid, termed.has(row.pid) ? 'SIGKILL' : 'SIGTERM')
+          termed.add(row.pid)
+        } catch (error) {
+          console.error(`[koloft] Could not end process ${row.pid} a Codex run left: ${error}`)
+        }
+    })
+  }
+
+  ownedProcesses(rows: ProcessRow[], takesInItsGroup = true): ProcessRow[] {
+    const root = this.root
+    const current = new Map(rows.map((row) => [row.pid, row]))
+    for (const [pid, started] of this.owned) {
+      if (current.get(pid)?.started !== started) this.owned.delete(pid)
+    }
+    const exited = this.exited()
+    for (const row of rows) {
+      if (
+        (takesInItsGroup && this.takesItsGroup && row.pgid === root) ||
+        (!exited && row.pid === root)
+      )
+        this.owned.set(row.pid, row.started)
+    }
+    let changed = true
+    while (changed) {
+      changed = false
+      for (const row of rows) {
+        if (this.owned.has(row.ppid) && !this.owned.has(row.pid)) {
+          this.owned.set(row.pid, row.started)
+          changed = true
+        }
+      }
+    }
+    return rows.filter(
+      (row) => this.owned.get(row.pid) === row.started && !row.state.startsWith('Z')
+    )
+  }
+}
+
 class CodexProcess implements CodexUpstream {
   readonly child: ChildProcessWithoutNullStreams
   readonly ready: Promise<void>
@@ -183,8 +321,7 @@ class CodexProcess implements CodexUpstream {
   private stopping?: Promise<void>
   private failed = false
   private exited = false
-  private owned = new Map<number, string>()
-  private unwatch?: () => void
+  private tree?: OwnedTree
 
   constructor(
     readonly options: CodexProcessOptions,
@@ -198,11 +335,11 @@ class CodexProcess implements CodexUpstream {
       detached: true,
       stdio: 'pipe'
     })
+    options.started?.(this.child)
     this.ready = new Promise((resolve, reject) => {
       this.child.once('spawn', () => {
-        this.unwatch = watchProcesses((rows) => {
-          this.ownedProcesses(rows)
-        })
+        this.tree = new OwnedTree(this.child.pid!, () => this.exited)
+        this.tree.watch()
         resolve()
       })
       this.child.once('error', reject)
@@ -268,13 +405,10 @@ class CodexProcess implements CodexUpstream {
   }
 
   stop(): Promise<void> {
+    markEndedByKoloft(this.child)
     if (!this.stopping)
       this.stopping = this.stopOwnedProcesses().catch((error) => {
         this.stopping = undefined
-        if (this.child.pid)
-          this.unwatch = watchProcesses((rows) => {
-            this.ownedProcesses(rows)
-          })
         throw error
       })
     return this.stopping
@@ -282,56 +416,215 @@ class CodexProcess implements CodexUpstream {
 
   private async stopOwnedProcesses(): Promise<void> {
     await this.ready.catch(() => {})
-    this.unwatch?.()
-    const root = this.child.pid
-    if (!root) return
-    const findOwned = async (): Promise<ProcessRow[]> => this.ownedProcesses(await processRows())
-    // CODEX§5
-    let alive = await findOwned()
-    this.child.stdin.end()
-    for (const phase of ['SIGTERM', 'SIGKILL'] as const) {
-      if (alive.length) {
-        if (alive.some((row) => row.pgid === root)) signal(-root, phase)
-        for (const row of alive) if (row.pgid !== root) signal(row.pid, phase)
-      }
-      const deadline = Date.now() + (phase === 'SIGTERM' ? 1200 : 2000)
-      while (alive.length && Date.now() < deadline) {
-        await sleep(40)
-        alive = await findOwned()
-      }
-      if (!alive.length) {
-        this.child.stdout.destroy()
-        this.child.stderr.destroy()
-        return
-      }
-    }
-    throw new Error('Could not confirm that the Codex run stopped')
+    if (!this.tree) return
+    await this.tree.stop(() => this.child.stdin.end())
+    this.child.stdout.destroy()
+    this.child.stderr.destroy()
+  }
+}
+
+export interface ListeningServerFacts {
+  pid: number
+  started: string
+  port: number
+  token: string
+  owned: OwnedProcesses
+}
+
+const LISTENING_LINE = /listening on: ws:\/\/127\.0\.0\.1:(\d+)/
+const SERVER_LOG_LOOK_MS = 50
+export const SERVER_PID_FILE = 'server.pid'
+const SERVER_LOG_FILE = 'server.log'
+
+// CODEX§47
+class ListeningCodexServer implements CodexUpstream {
+  readonly ready: Promise<void>
+  private facts?: ListeningServerFacts
+  private tree?: OwnedTree
+  private ws?: WebSocket
+  private queue: (string | Buffer)[] = []
+  private queuedBytes = 0
+  private stopping?: Promise<void>
+  private exited = false
+  private failed = false
+
+  constructor(
+    readonly options: CodexProcessOptions,
+    private dir: string,
+    private frame: (read: ReadFrame) => void,
+    private failure: (error: Error) => void,
+    adopt?: ListeningServerFacts
+  ) {
+    this.ready = (adopt ? this.adopt(adopt) : this.spawn()).then(() => {
+      if (this.queue.length && !this.ws) this.connect()
+    })
+    void this.ready.catch(() => {})
   }
 
-  private ownedProcesses(rows: ProcessRow[]): ProcessRow[] {
-    const root = this.child.pid
-    if (!root) return []
-    const current = new Map(rows.map((row) => [row.pid, row]))
-    for (const [pid, started] of this.owned) {
-      if (current.get(pid)?.started !== started) this.owned.delete(pid)
-    }
-    for (const row of rows) {
-      if (row.pgid === root || (!this.exited && row.pid === root))
-        this.owned.set(row.pid, row.started)
-    }
-    let changed = true
-    while (changed) {
-      changed = false
-      for (const row of rows) {
-        if (this.owned.has(row.ppid) && !this.owned.has(row.pid)) {
-          this.owned.set(row.pid, row.started)
-          changed = true
-        }
-      }
-    }
-    return rows.filter(
-      (row) => this.owned.get(row.pid) === row.started && !row.state.startsWith('Z')
+  get limit(): number {
+    return this.options.maxFrameBytes ?? DEFAULT_MAX_FRAME
+  }
+
+  serverFacts(): ListeningServerFacts | undefined {
+    return this.facts && { ...this.facts, owned: [...(this.tree?.owned ?? [])] }
+  }
+
+  private async adopt(facts: ListeningServerFacts): Promise<void> {
+    this.facts = facts
+    const table = await sharedProcessTable.fresh()
+    const row = table?.rows.find((r) => r.pid === facts.pid)
+    const anotherProcess = !!row && !!facts.started && row.started !== facts.started
+    this.tree = new OwnedTree(
+      facts.pid,
+      () => this.exited || !pidAlive(facts.pid),
+      facts.owned,
+      (rows) => {
+        const row = rows.find((r) => r.pid === facts.pid)
+        if (!row || (facts.started && row.started !== facts.started)) this.gone()
+      },
+      !anotherProcess
     )
+    if (anotherProcess || (table && !row)) {
+      this.gone()
+      throw new CodexServerExited('Codex app-server exited while Koloft was away')
+    }
+    this.tree.watch()
+  }
+
+  private async spawn(): Promise<void> {
+    const token = randomBytes(32).toString('hex')
+    const configArgs = (this.options.configOverrides ?? []).flatMap((value) => ['-c', value])
+    const logFile = path.join(this.dir, SERVER_LOG_FILE)
+    const log = await fs.open(logFile, 'w', 0o600)
+    let child: ChildProcess
+    let spawned: Promise<unknown>
+    try {
+      child = spawn(
+        this.options.binary,
+        [
+          'app-server',
+          '--listen',
+          'ws://127.0.0.1:0',
+          '--ws-auth',
+          'capability-token',
+          '--ws-token-sha256',
+          createHash('sha256').update(token).digest('hex'),
+          ...configArgs
+        ],
+        {
+          cwd: this.options.cwd,
+          env: { ...codexEnvironment(this.options.env), ...this.options.sessionEnv },
+          detached: true,
+          stdio: ['ignore', 'ignore', log.fd]
+        }
+      )
+      spawned = once(child, 'spawn')
+      child.on('error', (error) => this.fail(error))
+      child.on('exit', () => this.gone())
+    } finally {
+      await log.close()
+    }
+    await spawned
+    const pid = child.pid!
+    const deadline = Date.now() + (this.options.timeoutMs ?? DEFAULT_TIMEOUT)
+    let port: number | undefined
+    while (port === undefined) {
+      if (this.exited) throw new CodexServerExited('Codex app-server exited as it started')
+      const said = await fs.readFile(logFile, 'utf8').catch(() => '')
+      const found = LISTENING_LINE.exec(stripVTControlCharacters(said))
+      if (found) port = Number(found[1])
+      else if (Date.now() > deadline) {
+        signal(-pid, 'SIGKILL')
+        throw new Error('Codex app-server did not say where it listens')
+      } else await sleep(SERVER_LOG_LOOK_MS)
+    }
+    const started = (await sharedProcessTable.fresh())?.rows.find((row) => row.pid === pid)?.started
+    this.facts = { pid, started: started ?? '', port, token, owned: [] }
+    this.tree = new OwnedTree(pid, () => this.exited)
+    this.tree.watch()
+    await fs.writeFile(path.join(this.dir, SERVER_PID_FILE), String(pid), { mode: 0o600 })
+  }
+
+  private gone(): void {
+    if (this.exited) return
+    this.exited = true
+    if (!this.stopping) this.fail(new CodexServerExited('Codex app-server exited'))
+  }
+
+  private fail(error: Error): void {
+    if (this.failed || this.stopping) return
+    this.failed = true
+    this.ws?.terminate()
+    this.failure(error)
+  }
+
+  write(raw: string | Buffer): void {
+    if (this.stopping || this.failed || this.exited) throw new Error('Codex connection is closed')
+    const ws = this.ws
+    if (ws?.readyState === WebSocket.OPEN) {
+      if (ws.bufferedAmount > this.limit * 2)
+        throw new Error('Codex input queue exceeds the size limit')
+      ws.send(raw, { binary: false })
+      return
+    }
+    this.queuedBytes += Buffer.byteLength(raw)
+    if (this.queuedBytes > this.limit * 2)
+      throw new Error('Codex input queue exceeds the size limit')
+    this.queue.push(raw)
+    if (!ws) this.connect()
+  }
+
+  // CODEX§47
+  newScreen(): void {
+    this.queue = []
+    this.queuedBytes = 0
+    const ws = this.ws
+    this.ws = undefined
+    ws?.terminate()
+  }
+
+  private connect(): void {
+    const facts = this.facts
+    if (!facts) return
+    const ws = new WebSocket(`ws://127.0.0.1:${facts.port}`, {
+      headers: { authorization: `Bearer ${facts.token}` },
+      maxPayload: this.limit
+    })
+    this.ws = ws
+    ws.on('open', () => {
+      if (this.ws !== ws) return
+      const queued = this.queue
+      this.queue = []
+      this.queuedBytes = 0
+      for (const raw of queued) ws.send(raw, { binary: false })
+    })
+    ws.on('message', (data, binary) => {
+      if (this.ws !== ws || binary) return
+      try {
+        const read = readFrame(data as Buffer)
+        if (read) this.frame(read)
+      } catch (error) {
+        this.fail(asError(error))
+      }
+    })
+    ws.on('error', () => {})
+    ws.on('close', () => {
+      if (this.ws !== ws || this.stopping) return
+      this.ws = undefined
+      this.fail(new CodexServerExited('Codex app-server closed the connection'))
+    })
+  }
+
+  stop(): Promise<void> {
+    this.stopping ??= (async () => {
+      await this.ready.catch(() => {})
+      this.ws?.terminate()
+      await this.tree?.stop(() => {})
+    })().catch((error) => {
+      this.stopping = undefined
+      throw error
+    })
+    return this.stopping
   }
 }
 
@@ -382,7 +675,7 @@ function settleRequest<K>(pending: Map<K, PendingRequest>, id: K, parse: () => C
   clearTimeout(request.timer)
   if (frame.error) {
     const error = frame.error as { message?: string; code?: number }
-    request.reject(new Error(error.message ?? `Codex RPC error ${error.code ?? ''}`))
+    request.reject(new CodexRefused(error.message ?? `Codex RPC error ${error.code ?? ''}`))
   } else request.resolve(frame.result)
 }
 
@@ -398,6 +691,8 @@ const OWN_REQUEST_ID_PREFIX = 'koloft-'
 
 export interface CodexTransport {
   url: string
+  relayDir: string
+  kept(): KeptServer | undefined
   stop(): Promise<void>
   request(method: string, params: unknown, timeoutMs?: number): Promise<unknown>
 }
@@ -405,9 +700,17 @@ export interface CodexTransport {
 export async function createCodexTransport(
   options: CodexTransportOptions
 ): Promise<CodexTransport> {
-  const directory = await fs.mkdtemp(path.join(SHORT_TMP_DIR, `koloft-cx-${ownedByThisRun('')}`))
+  const outlives = options.outlivesKoloft
+  const takenBack = outlives === true ? undefined : outlives
+  const directory =
+    takenBack?.relayDir ??
+    (await fs.mkdtemp(path.join(SHORT_TMP_DIR, `koloft-cx-${ownedByThisRun('')}`)))
   await fs.chmod(directory, 0o700)
   const socketPath = path.join(directory, 'rpc.sock')
+  if (takenBack) await fs.rm(socketPath, { force: true })
+  let adopt = takenBack?.server
+  let listening: ListeningCodexServer | undefined
+  let serverGone = false
   const server = http.createServer((_req, res) => {
     res.writeHead(404).end()
   })
@@ -478,7 +781,14 @@ export async function createCodexTransport(
       upstream.write(raw)
     )
   const upstreamOf: CodexUpstreamFactory =
-    options.upstream ?? ((frame, failure) => new CodexProcess(options, frame, failure))
+    options.upstream ??
+    (outlives
+      ? (frame, failure) => {
+          listening = new ListeningCodexServer(options, directory, frame, failure, adopt)
+          adopt = undefined
+          return listening
+        }
+      : (frame, failure) => new CodexProcess(options, frame, failure))
   const startUpstream = (): CodexUpstream => {
     const started: CodexUpstream = upstreamOf(
       (read) => {
@@ -518,10 +828,16 @@ export async function createCodexTransport(
         console.error(`[koloft] Codex app-server behind ${directory} failed: ${error.message}`)
         // CODEX§34
         if (error instanceof CodexServerExited && serverMetAScreen && canReplaceTheServer()) {
+          serverGone = true
           client?.terminate()
           return
         }
         fail(error)
+      },
+      // CODEX§34
+      (itsTurn) => {
+        tell(() => options.onServerReplaced?.(itsTurn))
+        if (itsTurn !== 'none') client?.terminate()
       }
     )
     return started
@@ -535,20 +851,22 @@ export async function createCodexTransport(
     await upstream.stop().catch(report)
     if (stopping) return
     upstream = startUpstream()
-    tell(options.onServerReplaced)
+    tell(() => options.onServerReplaced?.('cut off'))
   }
   // CODEX§34
   const screenLeft = (): void => {
     if (!serverMetAScreen) return
     serverMetAScreen = false
     rejectAll(own, new Error('Codex connection is closed'))
-    if (options.upstream) upstream.newScreen?.()
+    if (upstream.newScreen && !serverGone) upstream.newScreen()
     else if (!canReplaceTheServer())
       void stop('Codex app-server was replaced too many times').catch(report)
-    else
+    else {
+      serverGone = false
       replacing = replaceUpstream()
         .catch((error) => fail(asError(error)))
         .finally(() => (replacing = undefined))
+    }
   }
   let upstream = startUpstream()
   server.on('error', fail)
@@ -570,16 +888,35 @@ export async function createCodexTransport(
         console.error(`[koloft] Codex screen connection to ${directory} failed: ${error.message}`)
         report(error)
       })
-      ws.on('message', (bytes, binary) => {
+      let waitBehindAThreadThatOpens: Buffer[] | undefined
+      const hear = (raw: Buffer): void => {
+        if (waitBehindAThreadThatOpens) waitBehindAThreadThatOpens.push(raw)
+        else heard(raw)
+      }
+      const heard = (raw: Buffer, changed?: Record<string, unknown>): void => {
         if (client !== ws) return
         try {
-          if (binary) throw new Error('Codex protocol requires text frames')
-          const raw = bytes as Buffer
           const read = readFrame(raw)
           if (!read) return
           const { method } = read.head
           if (method === 'initialize') serverMetAScreen = true
-          const line = raw.includes(NEWLINE) ? JSON.stringify(read.parse()) : raw
+          if (!changed && options.beforeAThreadOpens && OPENS_A_THREAD.includes(String(method))) {
+            const behind: Buffer[] = (waitBehindAThreadThatOpens = [])
+            void options
+              .beforeAThreadOpens(String(method), record(read.parse().params))
+              .then((params) => heard(raw, { ...read.parse(), params }))
+              .catch((error) => fail(asError(error)))
+              .finally(() => {
+                waitBehindAThreadThatOpens = undefined
+                behind.forEach(hear)
+              })
+            return
+          }
+          const line = changed
+            ? JSON.stringify(changed)
+            : raw.includes(NEWLINE)
+              ? JSON.stringify(read.parse())
+              : raw
           observe('client', read)
           // CODEX§1
           upstream.write(line)
@@ -591,6 +928,11 @@ export async function createCodexTransport(
         } catch (error) {
           fail(asError(error))
         }
+      }
+      ws.on('message', (bytes, binary) => {
+        if (client !== ws) return
+        if (binary) return fail(new Error('Codex protocol requires text frames'))
+        hear(bytes as Buffer)
       })
       ws.on('close', (code, reason) => {
         console.error(
@@ -621,12 +963,18 @@ export async function createCodexTransport(
     })
     await fs.chmod(socketPath, 0o600)
     // CODEX§9
-    return { url: `unix://${socketPath}`, stop, request }
+    const kept = (): KeptServer | undefined => {
+      const server = listening?.serverFacts()
+      return server && { relayDir: directory, server }
+    }
+    return { url: `unix://${socketPath}`, relayDir: directory, kept, stop, request }
   } catch (error) {
     await stop().catch(report)
     throw error
   }
 }
+
+const OPENS_A_THREAD = ['thread/start', 'thread/resume', 'thread/fork']
 
 const METHODS_A_SIDE_CONNECTION_MAY_SEND_NEVER_A_TURN = [
   'thread/list',
@@ -636,6 +984,8 @@ const METHODS_A_SIDE_CONNECTION_MAY_SEND_NEVER_A_TURN = [
   'thread/turns/list',
   'thread/read',
   'thread/loaded/list',
+  // CODEX§17
+  'thread/queue/list',
   'account/read',
   'account/rateLimits/read',
   // CODEX§15
@@ -643,7 +993,10 @@ const METHODS_A_SIDE_CONNECTION_MAY_SEND_NEVER_A_TURN = [
   'model/list',
   'config/read',
   // CODEX§27
-  'hooks/list'
+  'hooks/list',
+  // CODEX§11
+  'fs/readDirectory',
+  'fs/readFile'
 ]
 
 export class CodexRpc {
@@ -697,9 +1050,9 @@ export class CodexRpc {
   }
 
   // CODEX§15
-  async loadThreadIntoThisHome(threadId: string): Promise<void> {
+  async loadThreadIntoThisHome(threadId: string, held: Record<string, unknown>): Promise<void> {
     await this.initialized
-    await this.send('thread/resume', { threadId })
+    await this.send('thread/resume', { threadId, ...held })
   }
 
   private send(method: string, params: unknown): Promise<unknown> {

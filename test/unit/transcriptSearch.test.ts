@@ -18,8 +18,8 @@ afterEach(() => {
 
 const user = (content: unknown, extra: object = {}) =>
   JSON.stringify({ type: 'user', message: { role: 'user', content }, ...extra })
-const assistant = (content: unknown) =>
-  JSON.stringify({ type: 'assistant', message: { role: 'assistant', content } })
+const assistant = (content: unknown, extra: object = {}) =>
+  JSON.stringify({ type: 'assistant', message: { role: 'assistant', content }, ...extra })
 
 function transcript(name: string, lines: string[]): string {
   const file = path.join(dir, name + '.jsonl')
@@ -37,15 +37,25 @@ describe('searchTranscript', () => {
     })
   })
 
-  it('finds words in any text block of a reply, the second one included', async () => {
+  // CC§36
+  it('finds words in any text block of a reply, the second one included, and in a thinking block shown as updates, never in one holding a summary of its reasoning', async () => {
     const file = transcript('a', [
-      assistant([
-        { type: 'text', text: 'First I read the file.' },
-        { type: 'tool_use', id: 't1', name: 'Read', input: {} },
-        { type: 'text', text: 'The tokenizer was the culprit.' }
-      ])
+      assistant(
+        [
+          { type: 'text', text: 'First I read the file.' },
+          { type: 'tool_use', id: 't1', name: 'Read', input: {} },
+          { type: 'text', text: 'The tokenizer was the culprit.' },
+          { type: 'thinking', thinking: 'I fixed the lexer too.', signature: 's' }
+        ],
+        { thinkingDisplay: 'updates' }
+      ),
+      assistant([{ type: 'thinking', thinking: 'I am weighing the parser.', signature: 's' }], {
+        thinkingDisplay: 'summarized'
+      })
     ])
     expect((await searchTranscript(file, 'tokenizer'))?.match).toBe('tokenizer')
+    expect((await searchTranscript(file, 'lexer'))?.match).toBe('lexer')
+    expect(await searchTranscript(file, 'weighing')).toBeNull()
   })
 
   it('ignores tool output, tool calls and Koloft or Claude meta records', async () => {

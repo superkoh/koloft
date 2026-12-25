@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'child_process'
+import { execFile, spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import readline from 'readline'
 import { pipeline, Transform, type Readable, type TransformCallback } from 'stream'
@@ -45,10 +45,12 @@ export function refusedByAFullMaster(r: { stderr: string }): boolean {
   return r.stderr.includes(MASTER_FULL)
 }
 
-const spilledHosts = new Set<string>()
+const connectionMovesOfHost = new Map<string, number>()
+const movesOf = (host: string): number => connectionMovesOfHost.get(host) ?? 0
+const onSpill = (moves: number): boolean => moves % 2 === 1
 
 export function backgroundOptions(host: string, controlDir: string): string[] {
-  return sshOptions(controlDir, true, spilledHosts.has(host) ? SPILL_MASTER : SHARED_MASTER)
+  return sshOptions(controlDir, true, onSpill(movesOf(host)) ? SPILL_MASTER : SHARED_MASTER)
 }
 
 export const SSH_LINK_BROKE_EXIT = 255
@@ -58,9 +60,16 @@ export function sshLinkBroke(r: { code: number | null }): boolean {
 }
 
 // PLATFORM§33
-function noteMasterRoom<R extends { code: number | null; stderr: string }>(host: string, r: R): R {
-  if (refusedByAFullMaster(r)) spilledHosts.add(host)
-  else if (r.code === SSH_LINK_BROKE_EXIT) spilledHosts.delete(host)
+function noteMasterRoom<R extends { code: number | null; stderr: string }>(
+  host: string,
+  movesAtStart: number,
+  r: R,
+  endedByKoloft = false
+): R {
+  if (movesOf(host) !== movesAtStart) return r
+  const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r)
+  const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT && !endedByKoloft
+  if (moveToSpill || moveBack) connectionMovesOfHost.set(host, movesAtStart + 1)
   return r
 }
 
@@ -73,15 +82,24 @@ export function needsSignIn(r: { code: number | null; stderr: string }): boolean
   return r.code === SSH_LINK_BROKE_EXIT && NEEDS_SOMEONE_TO_SIGN_IN.test(r.stderr)
 }
 
+export function gaveNoAnswer(r: { code: number | null; stderr: string }): boolean {
+  return sshLinkBroke(r) && !needsSignIn(r)
+}
+
 export function machineOutOfReach(r: { code: number | null; stderr: string }): boolean {
   return r.code === SSH_LINK_BROKE_EXIT && !needsSignIn(r) && !refusedByAFullMaster(r)
 }
+
+const NO_RSYNC_THERE =
+  /\brsync: (command |inaccessible or )?not found|(command not found|unknown command): rsync\b/i
 
 export function problemOf(r: { code: number | null; stderr: string }): string {
   if (refusedByAFullMaster(r))
     return 'Too many tabs share one connection to this machine (its sshd MaxSessions) — close some, or raise MaxSessions there'
   if (SHELL_PRINTS_AT_LOGIN.test(r.stderr))
     return "This machine's shell prints text when it starts (see ~/.bashrc there); session sync needs it to print nothing"
+  if (NO_RSYNC_THERE.test(r.stderr))
+    return 'This machine has no rsync; start a session there to install it, or install it there yourself'
   const last = r.stderr
     .split('\n')
     .map((l) => l.trim())
@@ -208,6 +226,7 @@ export function runSshBytes(
   opts: { controlDir: string; timeoutMs?: number; input?: Buffer; maxBuffer?: number }
 ): Promise<BytesResult> {
   const sent = markedFirst(remoteCmd)
+  const movesAtStart = movesOf(host)
   const args = [
     ...(opts.input ? [] : ['-n']),
     ...backgroundOptions(host, opts.controlDir),
@@ -218,7 +237,7 @@ export function runSshBytes(
     timeoutMs: opts.timeoutMs ?? 10_000,
     maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024,
     input: opts.input
-  }).then((r) => noteMasterRoom(host, { ...r, stdout: answerOf(sent, r.stdout) }))
+  }).then((r) => noteMasterRoom(host, movesAtStart, { ...r, stdout: answerOf(sent, r.stdout) }))
 }
 
 // PLATFORM§33
@@ -239,21 +258,41 @@ export function listenOverSsh(
   const child = spawn('ssh', ['-n', ...backgroundOptions(host, opts.controlDir), host, sent], {
     stdio: ['ignore', 'pipe', 'pipe']
   })
-  let stderr = ''
+  noteMasterRoomWhenItEnds(host, child)
   let answering = false
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
     if (answering) onLine(line)
     else answering = line.endsWith(ANSWER_STARTS)
   })
-  child.stderr
-    .setEncoding('utf8')
-    .on('data', (chunk: string) => (stderr = (stderr + chunk).slice(-STDERR_TAIL_KEPT)))
   child.on('error', () => {})
-  child.on('close', (code) => {
-    noteMasterRoom(host, { code, stderr })
-    onEnd()
+  child.on('close', onEnd)
+  return () => {
+    markEndedByKoloft(child)
+    child.kill()
+  }
+}
+
+const endedByKoloft = new WeakSet<ChildProcess>()
+
+// PLATFORM§33
+export function markEndedByKoloft(ssh: ChildProcess): void {
+  const stillRunning =
+    ssh.exitCode === null && ssh.signalCode === null && !ssh.stdout?.readableEnded
+  if (stillRunning) endedByKoloft.add(ssh)
+}
+
+// PLATFORM§33
+export function noteMasterRoomWhenItEnds(host: string, child: ChildProcess): void {
+  const movesAtStart = movesOf(host)
+  if (child.spawnargs.some((a) => a.endsWith(`/${SPILL_MASTER}`)) !== onSpill(movesAtStart)) return
+  let stderr = ''
+  child.stderr?.on('data', (chunk: Buffer) => {
+    stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_TAIL_KEPT)
+    if (refusedByAFullMaster({ stderr })) noteMasterRoom(host, movesAtStart, { code: null, stderr })
   })
-  return () => child.kill()
+  child.on('close', (code) =>
+    noteMasterRoom(host, movesAtStart, { code, stderr }, endedByKoloft.has(child))
+  )
 }
 
 // PLATFORM§33 CC§13
@@ -283,6 +322,7 @@ export function rsyncPull(
   opts: { controlDir: string; timeoutMs?: number }
 ): Promise<RunResult> {
   fs.mkdirSync(localDir, { recursive: true })
+  const movesAtStart = movesOf(host)
   return run(
     'rsync',
     [
@@ -295,5 +335,5 @@ export function rsyncPull(
       `${localDir}/`
     ],
     opts.timeoutMs ?? 12_000
-  ).then((r) => noteMasterRoom(host, r))
+  ).then((r) => noteMasterRoom(host, movesAtStart, r))
 }

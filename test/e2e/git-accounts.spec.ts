@@ -15,7 +15,7 @@ import {
 } from './helpers/env'
 import { startFakeGithub, type FakeGithub } from './helpers/fakeGithub'
 import { startFakeForge } from './helpers/fakeForge'
-import { openSettings } from './helpers/extensions'
+import { closeSettings, openConnectorsPane } from './helpers/extensions'
 import {
   addWorkspace,
   agentShell,
@@ -125,7 +125,7 @@ function seedGcmAccount(
   login: string,
   token: string,
   picks: string[]
-): void {
+): string {
   const namespace = `koloft-dev-git-e2e-${login}`
   fs.writeFileSync(
     fakeGcmStoreFile(env),
@@ -138,6 +138,7 @@ function seedGcmAccount(
     ],
     gitPicks: picks.map((ws) => ({ repo: fs.realpathSync(path.join(ws, '.git')), account: id }))
   })
+  return namespace
 }
 
 function rowOn(page: Page, login: string, hostLabel: string): Locator {
@@ -170,6 +171,21 @@ function accountHead(panel: Locator): Locator {
   return panel.locator('.tbu-pop-head', { hasText: 'GitHub' }).locator('.age')
 }
 
+function signedInAsAnother(login: string, account: string): string {
+  return `You signed in as ${login}. This account is ${account}. Nothing was changed.`
+}
+
+function expiredCard(page: Page, login: string): Locator {
+  return page.locator('.inbox-page .ibx-item', {
+    has: page.locator('.ibx-what', { hasText: `GitHub account expired: ${login}` })
+  })
+}
+
+async function openInbox(page: Page): Promise<void> {
+  await page.locator('.ibx-entry').click()
+  await expect(page.locator('.inbox-page')).toBeVisible()
+}
+
 function gitAccountRow(page: Page, login: string): Locator {
   return page.locator('.acct-row', { has: page.locator('.acct-name', { hasText: login }) })
 }
@@ -183,7 +199,7 @@ async function launched(env: E2EEnv): Promise<{ app: ElectronApplication; page: 
 }
 
 async function startAddingGithubAccount(page: Page): Promise<void> {
-  await openSettings(page)
+  await openConnectorsPane(page)
   await page.getByRole('button', { name: 'Add account', exact: true }).click()
   await page.getByRole('button', { name: 'Next', exact: true }).click()
 }
@@ -318,7 +334,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         await run(`git -C ${env.workspaces.b} config --get koloft.account; echo "other=[$?]"`)
       ).toContain('other=[1]')
 
-      await openSettings(page)
+      await openConnectorsPane(page)
       const row = gitAccountRow(page, 'bob')
       await expect(row.locator('.acct-note').last()).toContainText('used by 1 workspace')
       await row.locator('.acct-x').click()
@@ -348,7 +364,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         timeout: ACCOUNT_SHOWS_WITHIN_MS
       })
       await page.mouse.move(1, 1)
-      await openSettings(page)
+      await openConnectorsPane(page)
       await expect(gitAccountRow(page, 'bob').locator('.acct-status')).toHaveText(
         'NEEDS SIGN-IN AGAIN'
       )
@@ -443,7 +459,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     const host = new URL(forge.url).host
     const { app, page } = await launched(env)
     try {
-      await openSettings(page)
+      await openConnectorsPane(page)
       await page.getByRole('button', { name: 'Add account', exact: true }).click()
       await page.getByRole('button', { name: 'Gitea / Forgejo / Codeberg' }).click()
       await page.getByPlaceholder('Server URL (e.g. https://codeberg.org)').fill(forge.url)
@@ -486,7 +502,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
       expect(quiet.every((c) => c.namespace === signIn.namespace && c.wwwauth)).toBe(true)
       await page.mouse.move(1, 1)
 
-      await openSettings(page)
+      await openConnectorsPane(page)
       await giteaBob.locator('.acct-x').click()
       await giteaBob.getByRole('button', { name: 'Remove', exact: true }).click()
       await expect(giteaBob).toHaveCount(0)
@@ -518,7 +534,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     repoOn(mine, `http://alice@${host}/grp/sub/app.git`)
     const { app, page } = await launched(env)
     try {
-      await openSettings(page)
+      await openConnectorsPane(page)
       await page.getByRole('button', { name: 'Add account', exact: true }).click()
       await page.getByRole('button', { name: 'GitLab', exact: true }).click()
       await page.getByPlaceholder('Server URL — leave empty for gitlab.com').fill(forge.url)
@@ -557,7 +573,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     }
   })
 
-  test('GA-10: a GitHub Enterprise server with a port takes a pasted token; in a repository picked for it, git sends that token and gh gets it as the Enterprise token for that server', async ({
+  test('GA-10: a GitHub Enterprise server with a port takes a pasted token; in a repository picked for it, git sends that token, and gh and koloft gh get it as the Enterprise token for that server, koloft gh with nothing in the github.com token that would let gh use this Mac’s own sign-in; a koloft gh command that names github.com is refused', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -569,7 +585,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     installFakeGh(env, {})
     const { app, page } = await launched(env)
     try {
-      await openSettings(page)
+      await openConnectorsPane(page)
       await page.getByRole('button', { name: 'Add account', exact: true }).click()
       await page.getByRole('button', { name: 'GitHub Enterprise', exact: true }).click()
       await page.getByPlaceholder('Server URL (e.g. https://github.example.com)').fill(ghes.url)
@@ -607,13 +623,26 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
       expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toContain(
         `GH_TOKEN= GH_ENTERPRISE_TOKEN=${GHES_ERIN_TOKEN} GH_HOST=${host}`
       )
+
+      expect(await run('koloft gh pr list --state merged')).toContain('KOLOFT-UNTRUSTED-END-')
+      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toMatch(
+        new RegExp(
+          `^GH_TOKEN=(?!${GHES_ERIN_TOKEN})\\S+ GH_ENTERPRISE_TOKEN=${GHES_ERIN_TOKEN} GH_HOST=${host} args=pr list --state merged$`,
+          'm'
+        )
+      )
+
+      expect(await run('koloft gh api --hostname github.com user')).toContain(
+        'the command names github.com'
+      )
+      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).not.toContain('args=api --hostname')
     } finally {
       await quitAndClose(app)
       await ghes.close()
     }
   })
 
-  test('GA-11: an account on any other server is a username and a token, kept without checking; when the server turns its token down during a git call, it is marked to sign in again, and Sign in again keeps its username so the new token goes on the same row', async ({
+  test('GA-11: an account on any other server is a username and a token, kept without checking; when the server turns its token down during a git call, it is marked to sign in again; Sign in again with another username is refused, and with the username it kept the new token goes on the same row', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -623,7 +652,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     repoOn(env.workspaces.a, `${forge.url}/acme/app.git`)
     const { app, page } = await launched(env)
     try {
-      await openSettings(page)
+      await openConnectorsPane(page)
       await page.getByRole('button', { name: 'Add account', exact: true }).click()
       await page.getByRole('button', { name: 'Other server', exact: true }).click()
       await page.getByPlaceholder('Server URL (e.g. https://git.example.com)').fill(forge.url)
@@ -651,13 +680,24 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         username: 'carol',
         password: 'stale_token'
       })
-      await openSettings(page)
+      await openConnectorsPane(page)
       await expect(carol.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN', {
         timeout: ACCOUNT_SHOWS_WITHIN_MS
       })
 
       await carol.locator('.acct-relogin', { hasText: 'Sign in again' }).click()
-      await expect(page.getByPlaceholder('Your username on that server')).toHaveValue('carol')
+      const username = page.getByPlaceholder('Your username on that server')
+      await expect(username).toHaveValue('carol')
+      await username.fill('mallory')
+      await page.getByPlaceholder('Paste a token', { exact: true }).fill('mallory_token')
+      await page.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(page.locator('.acct-add-err')).toHaveText(signedInAsAnother('mallory', 'carol'))
+      await expect(rowOn(page, 'mallory', host)).toHaveCount(0)
+      await expect(carol.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN')
+      expect(keychainOf(env, `koloft-dev-git-${host}`, 'mallory')).toBeUndefined()
+      expect(keychainOf(env, `koloft-dev-git-${host}`, 'carol')).toBe('stale_token')
+
+      await username.fill('carol')
       await page.getByPlaceholder('Paste a token', { exact: true }).fill('fresh_token')
       await page.getByRole('button', { name: 'Save', exact: true }).click()
       await expect(carol).not.toContainText('NEEDS SIGN-IN AGAIN', {
@@ -781,7 +821,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         .toContain(`${forge.url}/user/settings/keys`)
       await page.mouse.move(1, 1)
 
-      await openSettings(page)
+      await openConnectorsPane(page)
       const bob = rowOn(page, 'bob', `${new URL(forge.url).host} · Gitea`)
       await bob.locator('.acct-x').click()
       await bob.getByRole('button', { name: 'Remove', exact: true }).click()
@@ -802,7 +842,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     seedGitAccount(env, 'bob', BOB_TOKEN)
     const { app, page } = await launched(env)
     try {
-      await openSettings(page)
+      await openConnectorsPane(page)
       const row = gitAccountRow(page, 'bob')
       await row.locator('.acct-x').click()
       fs.chmodSync(env.keychainFile, 0o400)
@@ -819,6 +859,88 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
       await row.getByRole('button', { name: 'Try again', exact: true }).click()
       await expect(row).toHaveCount(0)
       expect(keychainEntry(env, 'bob')).toBeUndefined()
+    } finally {
+      await quitAndClose(app)
+      await github.close()
+    }
+  })
+
+  test('GA-16: an account signed in through the login tool, whose sign-in the login tool cannot erase, stays in the list and says so, offering only Try again, which removes it once the login tool can erase', async ({
+    env
+  }) => {
+    withFakeGcm(env)
+    const forge = await startFakeForge('gitea')
+    const namespace = seedGcmAccount(env, 'gitea', forge.url, 'bob', GITEA_BOB_TOKEN, [])
+    const { app, page } = await launched(env)
+    try {
+      await openConnectorsPane(page)
+      const row = rowOn(page, 'bob', `${new URL(forge.url).host} · Gitea`)
+      await row.locator('.acct-x').click()
+      fs.chmodSync(fakeGcmStoreFile(env), 0o400)
+      try {
+        await row.getByRole('button', { name: 'Remove', exact: true }).click()
+        await expect(row.locator('.acct-confirm .acct-login-state.bad')).toContainText(
+          'could not remove'
+        )
+        await expect(row.getByRole('button', { name: 'Remove from list anyway' })).toHaveCount(0)
+        expect(gcmCalls(env).some((c) => c.op === 'erase' && c.namespace === namespace)).toBe(true)
+        expect(gcmStore(env)[namespace]).toBeDefined()
+      } finally {
+        fs.chmodSync(fakeGcmStoreFile(env), 0o600)
+      }
+      await row.getByRole('button', { name: 'Try again', exact: true }).click()
+      await expect(row).toHaveCount(0)
+      expect(gcmStore(env)[namespace]).toBeUndefined()
+    } finally {
+      await quitAndClose(app)
+      await forge.close()
+    }
+  })
+
+  test('GA-17: with the GitHub switch off, an account GitHub no longer accepts gets one High card in the Inbox, still one after a restart; its link opens the account in Settings ▸ Connectors, where signing in again as someone else is refused and changes nothing, and signing in as the right one takes the card away', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    const github = await withFakeGithub(env)
+    seedGitAccount(env, 'bob', 'gho_revoked')
+    seedSettings(env, { hintsOff: true, pluginsOn: { github: false } })
+    let { app, page } = await launched(env)
+    try {
+      await openInbox(page)
+      await expect(expiredCard(page, 'bob')).toHaveCount(1, { timeout: ACCOUNT_SHOWS_WITHIN_MS })
+      await quitAndClose(app)
+      ;({ app, page } = await launched(env))
+      await openInbox(page)
+      const card = expiredCard(page, 'bob')
+      await expect(card).toHaveCount(1)
+      await expect(card).toContainText('Git accounts')
+      await expect(card.locator('.ibx-lvp')).toHaveText('High')
+
+      await card.locator('.ibx-link', { hasText: 'Open Connectors' }).click()
+      await expect(page.locator('.set-ni.on')).toHaveText('Connectors')
+      const bob = gitAccountRow(page, 'bob')
+      await expect(bob.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN')
+
+      github.addUser('gho_fake_bob', { login: 'mallory' })
+      await bob.locator('.acct-relogin', { hasText: 'Sign in again' }).click()
+      await expect(page.getByText('ABCD-1234')).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
+      fs.writeFileSync(path.join(env.home, 'approve-gh-login'), '')
+      await expect(page.locator('.acct-login-tail')).toHaveText(
+        signedInAsAnother('mallory', 'bob'),
+        { timeout: ACCOUNT_SHOWS_WITHIN_MS }
+      )
+      await expect(gitAccountRow(page, 'mallory')).toHaveCount(0)
+      await expect(bob.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN')
+      expect(keychainEntry(env, 'mallory')).toBeUndefined()
+      expect(keychainEntry(env, 'bob')).toBe('gho_revoked')
+
+      github.addUser('gho_fake_bob', { login: 'bob' })
+      await page.getByRole('button', { name: 'Try again', exact: true }).click()
+      await expect(bob).toContainText('Signed in', { timeout: ACCOUNT_SHOWS_WITHIN_MS })
+      expect(keychainEntry(env, 'bob')).toBe('gho_fake_bob')
+      await closeSettings(page)
+      await expect(page.locator('.inbox-page')).toBeVisible()
+      await expect(card).toHaveCount(0)
     } finally {
       await quitAndClose(app)
       await github.close()

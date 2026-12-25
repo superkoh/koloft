@@ -103,6 +103,7 @@ function managerAndStore({
     sessionsOnDiskOrRunning,
     memberDropped,
     pinnedPaths: () => manager.pinnedPathList(),
+    listedPaths: () => manager.listedPathList(),
     remoteTargets: () => manager.remoteTargets(),
     kept: manager.keptInLayout,
     rereadRows: () => manager.refresh(),
@@ -248,17 +249,17 @@ beforeEach(() => {
 })
 
 describe('pinned paths before the first rescan', () => {
-  it('lists every pin, with missing derived, before rows() has anything', () => {
+  it('lists every pin, with missing derived, before rows() has anything', async () => {
     expect(mgr.rows()).toEqual([])
-    expect(mgr.pinnedPaths()).toEqual([
+    expect(await mgr.pinnedPathsCheckedOffTheMainThread()).toEqual([
       { path: repo, missing: false },
       { path: plain, missing: false }
     ])
   })
 
-  it('marks a pin whose directory is gone as missing', () => {
+  it('marks a pin whose directory is gone as missing', async () => {
     fs.rmSync(plain, { recursive: true, force: true })
-    expect(mgr.pinnedPaths()).toEqual([
+    expect(await mgr.pinnedPathsCheckedOffTheMainThread()).toEqual([
       { path: repo, missing: false },
       { path: plain, missing: true }
     ])
@@ -478,7 +479,10 @@ describe('WorkspaceManager: cold-row title parity with the live tracker', () => 
     )
     own('s1')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.title)).toEqual(['改名后的标题']))
+    await vi.waitFor(
+      () => expect(latest(repo).rows.map((r) => r.title)).toEqual(['改名后的标题']),
+      { timeout: 5000 }
+    )
   })
 })
 
@@ -741,6 +745,50 @@ describe('WorkspaceManager: transcript bucket origin (§1✎)', () => {
     expect(claude.bucketDirOf('wt-1')).toBe(wtDir)
     expect(claude.bucketDirOf('never-seen')).toBeUndefined()
   })
+
+  // CC§2
+  it('a session id with a transcript in two buckets is listed from the copy written last, not the larger one, whichever bucket holds it', async () => {
+    const { repoDir, wtDir } = gitRepoWithWorktree('twins')
+    const copyIn = (dir: string, id: string): string =>
+      path.join(projectsRoot, encodeCwd(dir), id + '.jsonl')
+    const nowSec = Math.floor(Date.now() / 1000)
+    const twins: [string, { older: string; newer: string }][] = [
+      ['twin-a', { older: repoDir, newer: wtDir }],
+      ['twin-b', { older: wtDir, newer: repoDir }]
+    ]
+    for (const [id, { older, newer }] of twins) {
+      writeJsonl(older, id)
+      writeJsonl(newer, id)
+      fs.appendFileSync(
+        copyIn(older, id),
+        JSON.stringify({ type: 'summary', summary: 'x'.repeat(20_000) }) + '\n'
+      )
+      setMtime(older, id, nowSec - 60)
+      setMtime(newer, id, nowSec - 10)
+      expect(fs.statSync(copyIn(older, id)).size).toBeGreaterThan(
+        fs.statSync(copyIn(newer, id)).size
+      )
+    }
+    disposeRows()
+    layout = { ...layout, workspaces: [{ path: repoDir }] }
+    mgr = managerAndStore({
+      projectsRoot,
+      remoteProjectsRoot: (host: string) => path.join(root, 'remote', host, 'projects'),
+      loadLayout: () => layout,
+      saveLayout: (l) => {
+        layout = l
+      },
+      projectInfo: projectInfoFor,
+      runningBindings: () => bindings,
+      killTab: () => {},
+      pushRows: (p) => pushed.push(p)
+    })
+    startRows()
+
+    await vi.waitFor(() => expect(claude.transcriptFileOf('twin-b')).toBeDefined())
+    expect(claude.transcriptFileOf('twin-a')).toBe(copyIn(wtDir, 'twin-a'))
+    expect(claude.transcriptFileOf('twin-b')).toBe(copyIn(repoDir, 'twin-b'))
+  })
 })
 
 describe('WorkspaceManager: archive (decided 2026-08-09 — Close session retired)', () => {
@@ -999,7 +1047,9 @@ describe('WorkspaceManager: pending launches', () => {
     expect(fs.existsSync(path.join(projectsRoot, encodeCwd(wtDir)))).toBe(false)
   })
 
-  it('counts a pending launch as a live session for workspace removal', async () => {
+  it('counts for removal, once each, a starting tab, a session that bound after the last scan, whose row still reads cold, and a live tab here that no row shows', async () => {
+    writeJsonl(repo, 's1')
+    own('s1')
     const killed: string[] = []
     disposeRows()
     mgr = managerAndStore({
@@ -1011,16 +1061,19 @@ describe('WorkspaceManager: pending launches', () => {
       },
       projectInfo: projectInfoFor,
       runningBindings: () => bindings,
+      tabsIn: (p) => (p === repo ? ['tab-1', 'tab-2', 'tab-3'] : ['tab-of-the-other-workspace']),
       killTab: (t) => killed.push(t),
       pushRows: (p) => pushed.push(p)
     })
     startRows()
     claude.launchStarted('tab-1', repo)
-    await vi.waitFor(() => expect(latest(repo).rows).toHaveLength(1))
+    await vi.waitFor(() => expect(latest(repo).rows).toHaveLength(2))
+    bindings.set('s1', 'tab-2')
+    expect(latest(repo).rows.find((r) => r.id === 's1')?.running).toBe(false)
 
-    expect(mgr.remove(repo)).toEqual({ running: 1, jobs: 0, removed: false })
+    expect(mgr.remove(repo)).toEqual({ running: 3, jobs: 0, removed: false })
     mgr.removeConfirmed(repo)
-    expect(killed).toEqual(['tab-1'])
+    expect(killed.sort()).toEqual(['tab-1', 'tab-2', 'tab-3'])
     expect(layout.workspaces.map((w) => w.path)).toEqual([plain])
   })
 
@@ -1431,16 +1484,21 @@ describe('WorkspaceManager: Keep running marks', () => {
 })
 
 describe('WorkspaceManager: worktrees() stale-dir filter (T-NEW-07 successor)', () => {
-  it('drops an entry git still lists after its checkout directory was deleted', async () => {
+  // PLATFORM§30
+  it('drops an entry git still lists after its checkout directory was deleted, a locked one too, which git never marks prunable', async () => {
     const { repoDir, wtDir } = gitRepoWithWorktree('alive')
     const git = (...args: string[]): void => {
       execFileSync('git', ['-C', repoDir, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
         stdio: 'ignore'
       })
     }
-    const goneDir = path.join(repoDir, '.claude', 'worktrees', 'gone')
-    git('worktree', 'add', '-q', '-b', 'worktree-gone', goneDir)
-    fs.rmSync(goneDir, { recursive: true, force: true })
+    git('worktree', 'lock', wtDir)
+    const worktreesDir = path.join(repoDir, '.claude', 'worktrees')
+    git('worktree', 'add', '-q', '-b', 'worktree-gone', path.join(worktreesDir, 'gone'))
+    git('worktree', 'add', '-q', '-b', 'worktree-killed', path.join(worktreesDir, 'killed'))
+    git('worktree', 'lock', path.join(worktreesDir, 'killed'))
+    fs.rmSync(path.join(worktreesDir, 'gone'), { recursive: true })
+    fs.rmSync(path.join(worktreesDir, 'killed'), { recursive: true })
 
     const list = await mgr.worktrees(repoDir)
     expect(list.map((w) => w.name)).toEqual(['alive'])
@@ -1756,7 +1814,10 @@ describe('remote workspace: pinning', () => {
 
   it('never calls a remote pin missing, and offers no worktrees until the machine speaks', async () => {
     mgr.add(RKEY)
-    expect(mgr.pinnedPaths()).toContainEqual({ path: RKEY, missing: false })
+    expect(await mgr.pinnedPathsCheckedOffTheMainThread()).toContainEqual({
+      path: RKEY,
+      missing: false
+    })
     expect(await mgr.worktrees(RKEY)).toEqual([])
   })
 
@@ -2035,6 +2096,23 @@ describe('remote workspace: reading the mirror', () => {
         .rows.map((r) => r.worktree)
         .sort()
     ).toEqual(['feature', 'main'])
+  })
+
+  // PLATFORM§30
+  it('keeps the row of a session whose worktree folder is gone while git on the machine still lists it, as when its disk is unplugged, but does not offer that worktree', async () => {
+    const wtPath = `${RPATH}/.claude/worktrees/unplugged`
+    writeMirrorJsonl('wt1', wtPath)
+    layout.workspaces = [{ path: RKEY }]
+    own('wt1')
+    mgr = remoteMgr({
+      remoteGit: () => ({
+        isGit: true,
+        worktrees: [{ dir: RPATH }, { dir: wtPath, branch: 'worktree-unplugged', gone: true }]
+      })
+    })
+    startRows()
+    await vi.waitFor(() => expect(latest(RKEY).rows.map((r) => r.worktree)).toEqual(['unplugged']))
+    expect(await mgr.worktrees(RKEY)).toEqual([])
   })
 
   it('reports which workspace a session belongs to, and what to mirror', async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ResumePlan } from '@shared/types'
-import { SESSION_BACKENDS } from '@shared/sessionBackend'
+import { UNREACHABLE_NOTICE, type ResumePlan } from '@shared/types'
+import { BACKEND_LABEL, SESSION_BACKENDS } from '@shared/sessionBackend'
 import {
   existingRequest,
   mainRequest,
@@ -75,6 +75,30 @@ describe('planToStep (D6/D8 routing)', () => {
       message: UNAVAILABLE_NOTICE
     })
     expect(UNAVAILABLE_NOTICE).toBe("This session's directory no longer exists — transcript only.")
+  })
+
+  it('says the session can no longer be found, never that a folder is gone, when its file is gone', () => {
+    expect(planToStep({ action: 'unavailable', reason: 'not-found' }, target)).toEqual({
+      kind: 'notice',
+      message: 'This session can no longer be found.'
+    })
+  })
+
+  it('says the machine cannot be reached, never that the folder is gone, when the session’s machine is unreachable', () => {
+    const step = planToStep({ action: 'unavailable', reason: 'unreachable' }, target)
+    expect(step).toMatchObject({ kind: 'notice', message: UNREACHABLE_NOTICE })
+    expect(UNREACHABLE_NOTICE).toMatch(/cannot be reached/)
+    expect(UNREACHABLE_NOTICE).not.toBe(UNAVAILABLE_NOTICE)
+  })
+
+  it('names the agent whose session data could not be loaded and points at Settings ▸ Sessions, never says that the folder is gone', () => {
+    for (const backendId of SESSION_BACKENDS)
+      expect(
+        planToStep({ action: 'unavailable', reason: 'agent-not-loaded' }, { ...target, backendId })
+      ).toEqual({
+        kind: 'notice',
+        message: `${BACKEND_LABEL[backendId]} session data could not be loaded; see Settings ▸ Sessions.`
+      })
   })
 
   it('a session still running in another process is never opened a second time, and the notice names the process of that session’s own agent', () => {
@@ -252,9 +276,9 @@ describe('the click-time placeholder: the store holds the target before the firs
 })
 
 describe('a rebuild that fails', () => {
-  it('offers the resume in the workspace the row sits in, not the deleted worktree the request ran from', async () => {
+  it('says why, and offers the resume in the workspace the row sits in, not the deleted worktree the request ran from', async () => {
     const api = stubApi() as unknown as { resume: () => Promise<unknown> }
-    api.resume = async () => ({ ok: false, code: 'rebuild-failed' })
+    api.resume = async () => ({ ok: false, code: 'rebuild-failed', reason: 'fatal: no room' })
     useStore.setState({
       workspaceRows: [{ workspace: { path: '/repo' }, rows: [{ id: target.id }] }] as never,
       resumeDialog: null
@@ -267,7 +291,8 @@ describe('a rebuild that fails', () => {
       kind: 'escape',
       target,
       worktreeName: 'session-tab',
-      cwd: '/repo'
+      cwd: '/repo',
+      reason: 'fatal: no room'
     })
     useStore.setState({ workspaceRows: [], resumeDialog: null })
   })

@@ -15,9 +15,15 @@ vi.mock('electron', async () => {
 })
 
 import { app } from 'electron'
-import { setupShim, type ShimPaths } from '../../src/main/shim'
-import { CANNOT_WRITE_THE_REQUEST, everyAgentsShimScripts } from './helpers/agentShims'
-import { startToolShim } from '../../src/main/toolShim'
+import type { ShimPaths } from '../../src/main/shim'
+import { followTerminalHosts } from '../../src/main/leftovers'
+import {
+  CANNOT_WRITE_THE_REQUEST,
+  everyAgentsShimScripts,
+  setupShimAsKoloftDoes as setupShim,
+  startToolShimAsKoloftDoes as startToolShim
+} from './helpers/agentShims'
+import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import type { ToolShim } from '../../src/main/agentServices'
 import { knowPluginStates } from '../../src/core/switches'
 
@@ -27,10 +33,10 @@ const BUTLER_FOLDER = '/fixture/butler-folder'
 const PLAYWRIGHT_BIN = '/fixture/playwright-bin'
 const GIT_BIN = '/fixture/git-bin'
 const GH_WRAPPER = '/fixture/shim/gh'
+const HOLDER_FILE = '/fixture/the-koloft-there-is'
 const USER_ZDOTDIR = '/fixture/users-zdotdir'
-const RULES = 'Docs: sonnet, low.'
 const TAB = 'tab-pinned'
-const ACCOUNT_TOKEN_IN_THE_FAKE_KEYCHAIN = 'secret-from-the-fake-keychain'
+const ACCOUNT_TOKEN_KOLOFT_HANDS_OVER = 'secret-koloft-hands-over'
 const SHELL_GENERATED = new Set(['PWD', 'OLDPWD', 'SHLVL', '_'])
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
 const ALL_RUNS_OF_ONE_AGENT_END_WITHIN_MS = 30_000
@@ -115,6 +121,7 @@ exit 44
 `
 
 beforeAll(() => {
+  followTerminalHosts({ own: () => undefined, all: () => [], holderFile: () => HOLDER_FILE })
   shared = setupShim(GIT_REQUEST_DIR, BUTLER_FOLDER, everyAgentsShimScripts())
   scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-shim-folder-runs-')))
   fakeBin = path.join(scratch, 'bin')
@@ -214,8 +221,7 @@ describe('the shim folder Koloft writes for each Codex or Antigravity tab on thi
         cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST[backend],
         userZdotdir: USER_ZDOTDIR,
         open: () => {},
-        agent: agentTools ? () => {} : undefined,
-        rules: RULES
+        agent: agentTools ? () => {} : undefined
       }
     )
     started.push(shim)
@@ -232,7 +238,7 @@ describe('the shim folder Koloft writes for each Codex or Antigravity tab on thi
 
   const GUIDE = {
     'koloft-guide.txt':
-      "Koloft's agent guide with the project rules: its text is pinned by agentGuide.test.ts"
+      "Koloft's agent guide: its text is pinned by promptText.test.ts as help/koloft-help"
   }
 
   it.each(['codex', 'agy'] as const)(
@@ -294,6 +300,7 @@ interface Run {
   inATab?: boolean
   path?: 'without the real program'
   keychain?: Record<string, string>
+  handsOver?: string
   version?: { now: string; updatesTo?: string }
 }
 
@@ -316,7 +323,12 @@ async function runShim(run: Run): Promise<string> {
     KOLOFT_FAKE_DIR: dir,
     KOLOFT_TAB_ID: TAB,
     KOLOFT_SESSION_DIR: sessions,
-    ...(run.inATab === false ? {} : { KOLOFT_PICK_DIR: pickDir, KOLOFT_PID: String(process.pid) }),
+    ...(run.inATab === false
+      ? {}
+      : {
+          KOLOFT_PICK_DIR: pickDir,
+          KOLOFT_PID_FILE: fileNamingTheRunningKoloft(scratch, process.pid)
+        }),
     ...run.env
   }
   let asked: string | undefined
@@ -328,7 +340,10 @@ async function runShim(run: Run): Promise<string> {
       if (!written.endsWith('\n')) return
       asked = written
       if (run.answer === 'none' || run.answer === undefined) return
-      const res = path.join(pickDir, `res-${req.slice('req-'.length)}`)
+      const id = req.slice('req-'.length, -'.json'.length)
+      if (run.handsOver !== undefined)
+        fs.writeFileSync(path.join(pickDir, `tok-${id}`), run.handsOver, { mode: 0o600 })
+      const res = path.join(pickDir, `res-${id}.json`)
       fs.writeFileSync(`${res}.tmp`, JSON.stringify(run.answer))
       fs.renameSync(`${res}.tmp`, res)
     } catch {}
@@ -393,7 +408,6 @@ const LOGIN_SHELL_CLAUDE_SIGN_INS = {
   ANTHROPIC_AUTH_TOKEN: 'exported-by-a-profile'
 }
 const UTIL = { KOLOFT_UTIL: '1' }
-const KEYCHAIN = { acct1: ACCOUNT_TOKEN_IN_THE_FAKE_KEYCHAIN }
 
 describe('what each shim on this Mac does when it runs, as far as it is one agent’s own, pinned so that moving the code changes no character', () => {
   it(
@@ -419,7 +433,7 @@ describe('what each shim on this Mac does when it runs, as far as it is one agen
               warning: 'every account is at its limit',
               skipFlag: true
             },
-            keychain: KEYCHAIN
+            handsOver: ACCOUNT_TOKEN_KOLOFT_HANDS_OVER
           },
           {
             title: 'a print run on an API key account',
@@ -427,7 +441,7 @@ describe('what each shim on this Mac does when it runs, as far as it is one agen
             args: ['-p', 'say hi'],
             env: LOGIN_SHELL_CLAUDE_SIGN_INS,
             answer: { account: 'acct1', kind: 'apikey', banner: 'koloft: → acct1' },
-            keychain: KEYCHAIN
+            handsOver: ACCOUNT_TOKEN_KOLOFT_HANDS_OVER
           },
           {
             title:
@@ -441,7 +455,7 @@ describe('what each shim on this Mac does when it runs, as far as it is one agen
               model: 'their-model',
               disable1mContext: true
             },
-            keychain: KEYCHAIN
+            handsOver: ACCOUNT_TOKEN_KOLOFT_HANDS_OVER
           },
           {
             title: 'an account Koloft already picked',
@@ -581,7 +595,7 @@ describe('what each shim on this Mac does when it runs, as far as it is one agen
             args: ['-p', 'say hi'],
             env: UTIL,
             answer: { account: 'acct1', home: '/koloft/agy-homes/acct1', kind: 'apikey' },
-            keychain: KEYCHAIN
+            handsOver: ACCOUNT_TOKEN_KOLOFT_HANDS_OVER
           },
           {
             title: 'the key account’s key is not in the Keychain',
@@ -628,4 +642,39 @@ describe('what each shim on this Mac does when it runs, as far as it is one agen
       ),
     ALL_RUNS_OF_ONE_AGENT_END_WITHIN_MS
   )
+})
+
+describe('a shim on this Mac takes the sign-in Koloft hands it with the pick, and never reads the Keychain itself', () => {
+  const HANDED = 'handed-over-by-koloft'
+  const PASS = { KOLOFT_TAB_PASS: 'pass-of-this-tab' }
+
+  it('a Claude Code session gets the handed sign-in and proves its tab with the pass', async () => {
+    const told = await runShim({
+      title: 'claude',
+      bin: 'claude',
+      args: [],
+      env: PASS,
+      answer: { account: 'acct1', kind: 'oauth' },
+      keychain: { acct1: 'what-the-keychain-would-say' },
+      handsOver: HANDED
+    })
+    expect(told).toContain(`CLAUDE_CODE_OAUTH_TOKEN=${HANDED}`)
+    expect(told).toContain('"pass":"pass-of-this-tab"')
+    expect(told).not.toContain('--- asked the Keychain ---')
+  })
+
+  it('agy -p in a Koloft shell tab on a key account gets the handed key', async () => {
+    const told = await runShim({
+      title: 'agy',
+      bin: 'agy',
+      args: ['-p', 'say hi'],
+      env: { ...UTIL, ...PASS },
+      answer: { account: 'acct1', home: '/koloft/agy-homes/acct1', kind: 'apikey' },
+      keychain: { acct1: 'what-the-keychain-would-say' },
+      handsOver: HANDED
+    })
+    expect(told).toContain(`GEMINI_API_KEY=${HANDED}`)
+    expect(told).toContain('"pass":"pass-of-this-tab"')
+    expect(told).not.toContain('--- asked the Keychain ---')
+  })
 })

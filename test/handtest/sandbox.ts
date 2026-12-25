@@ -39,11 +39,15 @@ import { AGY_INSTALLER_URL } from '../../src/agents/agy/shared/agyInstaller'
 import { keychainService } from '../../src/shared/types'
 import { DISCORD_API_URL } from '../../src/plugins/discord/main/link'
 
-const DEV_BOT_KEYCHAIN = 'koloft-dev-discord-bot'
+const TEST_ONLY_BOT_KEYCHAIN = 'test-koloft-discord-bot'
+const TEST_ONLY_CLAUDE_KEYCHAIN = 'test-koloft-claude-oauth'
+
+const IDLE_AFTER_A_SECOND_WHEN_SLEEP_IS_SHORTENED_MS = 1_000
 
 const USAGE = `Starts a hidden dev build of Koloft with the real claude and codex, in a home of its own.
 
-  npm run handtest -- start [--account <name>] [--port <n>] [--remote] [--agy]
+  npm run handtest -- start [--account <name>] [--port <n>] [--remote] [--agy] [--nudge-after <ms>]
+                         [--sleep-after <ms>] [--test-feed <file>]
   npm run handtest -- drive <home> <script.ts>
   npm run handtest -- menu <home> <menu item id>
   npm run handtest -- stop <home>
@@ -58,16 +62,25 @@ drive runs a script whose default export takes the Driver of test/handtest/drive
 prints what it returns as JSON. menu clicks an app-menu item (an id from
 src/main/menu.ts, like command-palette), since the hidden window gets no real ⌘ keys.
 stop quits it and deletes the home.
-  --account  the Claude account from the installed Koloft's Settings ▸ Accounts it runs on
-             (the first enabled one when left out)
+  --account  the Claude account it runs on, its token from the test-only Keychain item
+             ${TEST_ONLY_CLAUDE_KEYCHAIN} (no Koloft build reads or moves it)
+             (the one that item holds when left out)
   --remote   also start the Docker SSH lab with the real claude on it, as a remote workspace
              (a Linux claude from KOLOFT_SMOKE_CLAUDE_LINUX, or downloaded to match the local one)
   --agy      also install the real agy with its official installer, into the sandbox home;
              sign in to Antigravity from the sandbox's Settings ▸ Accounts
   --discord <file>  connect to the real Discord as the dev build's test bot (its token from
-             the Keychain item ${DEV_BOT_KEYCHAIN}, never the installed app's), with
+             the test-only Keychain item ${TEST_ONLY_BOT_KEYCHAIN}, never an app's), with
              the butler bound to a test channel: a JSON file of userId, userName, guildId,
              channelId and channelName
+  --nudge-after <ms>  how long a stopped session is left alone before Koloft tells it to ask
+             (left out: a day, so no session is told while a hand test runs)
+  --sleep-after <ms>  how long a session waiting on the owner stays awake before it sleeps,
+             idle after a second and asleep that long later (left out: the app's own times)
+  --test-feed <file>  turn on the test connector ("Test Service" in Settings ▸ Connectors), its
+             news for the Inbox read from this JSON file on every look: per account name, the
+             items (TestFeedFile in src/main/connectors/testConnector.ts); connect an account
+             there with "I already have a key" and test-key:<account name>:<any word>
 Run npm run build first.`
 
 const REPO = path.resolve(__dirname, '..', '..')
@@ -136,6 +149,22 @@ function commitAll(env: E2EEnv, dir: string): void {
     execFileSync('git', args, { cwd: dir, env: env.launchEnv })
 }
 
+function testOnlyClaudeAccount(): string | undefined {
+  try {
+    const item = execFileSync(
+      'security',
+      ['find-generic-password', '-s', TEST_ONLY_CLAUDE_KEYCHAIN],
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore']
+      }
+    )
+    return /"acct"<blob>="([^"]+)"/.exec(item)?.[1]
+  } catch {
+    return undefined
+  }
+}
+
 async function useRealClaude(env: E2EEnv, account: string): Promise<string> {
   const claude = await onLoginPath('claude')
   if (!claude) throw new Error('no claude on the login PATH')
@@ -146,7 +175,7 @@ async function useRealClaude(env: E2EEnv, account: string): Promise<string> {
     env,
     keychainService('koloft-dev', 'oauth'),
     account,
-    keychainSecret(keychainService('koloft', 'oauth'), account)
+    keychainSecret(TEST_ONLY_CLAUDE_KEYCHAIN, account)
   )
   const claudeJson = path.join(env.home, '.claude.json')
   fs.writeFileSync(claudeJson, '{}')
@@ -231,7 +260,12 @@ interface TestBinding {
 function useRealDiscord(env: E2EEnv, file: string): void {
   const bot = JSON.parse(fs.readFileSync(file, 'utf8')) as TestBinding
   env.launchEnv.KOLOFT_DISCORD_API_URL = DISCORD_API_URL
-  addKeychainEntry(env, DEV_BOT_KEYCHAIN, 'bot', keychainSecret(DEV_BOT_KEYCHAIN, 'bot'))
+  addKeychainEntry(
+    env,
+    'koloft-dev-discord-bot',
+    'bot',
+    keychainSecret(TEST_ONLY_BOT_KEYCHAIN, 'bot')
+  )
   seedSettings(env, {
     assist: { backend: 'claude' },
     discord: {
@@ -301,16 +335,27 @@ async function start(opt: {
   remote: boolean
   agy: boolean
   discord?: string
+  nudgeAfterMs?: string
+  sleepAfterMs?: string
+  testFeed?: string
 }): Promise<void> {
   if (!fs.existsSync(MAIN_ENTRY)) throw new Error(`${MAIN_ENTRY} not found — run npm run build`)
   for (const port of [Number(opt.port), mainInspectorPort(opt.port)])
     if (!(await portIsFree(port))) throw new Error(`port ${port} is taken`)
   const installed = installedSettings()
-  const account =
-    opt.account ?? installed.accounts?.find((a) => a.kind === 'oauth' && a.enabled)?.name
-  if (!account) throw new Error('the installed Koloft has no Claude account to lend')
+  const account = opt.account ?? testOnlyClaudeAccount()
+  if (!account) throw new Error(`no Claude token in the Keychain item ${TEST_ONLY_CLAUDE_KEYCHAIN}`)
   const env = setupE2EEnv()
   delete env.launchEnv.KOLOFT_TEST_MACHINE_FILE
+  if (opt.nudgeAfterMs) env.launchEnv.KOLOFT_NUDGE_AFTER_MS = opt.nudgeAfterMs
+  if (opt.sleepAfterMs) {
+    env.launchEnv.KOLOFT_IDLE_MS = String(IDLE_AFTER_A_SECOND_WHEN_SLEEP_IS_SHORTENED_MS)
+    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = opt.sleepAfterMs
+  }
+  if (opt.testFeed) {
+    env.launchEnv.KOLOFT_TEST_CONNECTOR = '1'
+    env.launchEnv.KOLOFT_TEST_CONNECTOR_FEED_FILE = path.resolve(opt.testFeed)
+  }
   let lab: SshLab | undefined
   try {
     writeGitIdentity(env.home)
@@ -405,7 +450,7 @@ async function evaluate(webSocketDebuggerUrl: string, expression: string): Promi
 
 async function approveQuit(port: string): Promise<void> {
   const page = await koloftPage(port)
-  if (page) await evaluate(page.webSocketDebuggerUrl, 'window.api.app.approveQuit()')
+  if (page) await evaluate(page.webSocketDebuggerUrl, 'window.api.app.approveQuit(false)')
 }
 
 function readState(home: string): State | undefined {
@@ -457,6 +502,9 @@ const { positionals, values } = parseArgs({
     remote: { type: 'boolean', default: false },
     agy: { type: 'boolean', default: false },
     discord: { type: 'string' },
+    'nudge-after': { type: 'string' },
+    'sleep-after': { type: 'string' },
+    'test-feed': { type: 'string' },
     at: { type: 'string' }
   }
 })
@@ -468,7 +516,10 @@ if (command === 'start') {
     port: values.port,
     remote: values.remote,
     agy: values.agy,
-    discord: values.discord
+    discord: values.discord,
+    nudgeAfterMs: values['nudge-after'],
+    sleepAfterMs: values['sleep-after'],
+    testFeed: values['test-feed']
   })
 } else if (command === 'stop' && home) {
   if (values.at) {

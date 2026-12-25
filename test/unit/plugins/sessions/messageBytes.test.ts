@@ -6,46 +6,6 @@ import net from 'net'
 import path from 'path'
 import { app } from 'electron'
 
-const terminal = vi.hoisted(() => {
-  interface Proc {
-    pid: number
-    written: string[]
-    said?: (data: string) => void
-    onData(cb: (data: string) => void): void
-    onExit(): void
-    write(data: string): void
-    resize(): void
-    kill(): void
-    process: string
-  }
-  const procs: Proc[] = []
-  const spawned: { env: NodeJS.ProcessEnv; proc: Proc }[] = []
-  return {
-    procs,
-    spawned,
-    spawn: (_file: string, _args: string[], opts: { env: NodeJS.ProcessEnv }): Proc => {
-      const proc: Proc = {
-        pid: process.pid,
-        written: [],
-        onData(cb) {
-          proc.said = cb
-        },
-        onExit() {},
-        write(data) {
-          proc.written.push(data)
-        },
-        resize() {},
-        kill() {},
-        process: 'zsh'
-      }
-      procs.push(proc)
-      spawned.push({ env: opts.env, proc })
-      return proc
-    }
-  }
-})
-vi.mock('node-pty', () => ({ spawn: terminal.spawn }))
-
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
   const nos = await import('node:os')
@@ -56,17 +16,12 @@ vi.mock('electron', async () => {
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
 
-vi.mock('../../../../src/main/cliRuntime', () => ({
-  resolveCliRuntime: async (spec: {
-    command: string
-    environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
-  }) => ({
-    binary: `/fixture/${spec.command}`,
-    env: spec.environment({ ...process.env }),
-    version: '999.0.0',
-    verified: true
-  })
-}))
+vi.mock('../../../../src/main/cliRuntime', async (importOriginal) =>
+  (await import('../../helpers/cliRuntimeStandIn')).everyCliIsAStandIn(
+    await importOriginal(),
+    () => ({ ...process.env })
+  )
+)
 
 const appServer = vi.hoisted(() => ({
   transports: [] as { onFrame: (side: string, frame: unknown) => void }[],
@@ -83,6 +38,8 @@ vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOrigina
       appServer.transports.push(options)
       return {
         url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
         stop: async () => {},
         request: async (method: string, params: unknown) => {
           if (method !== 'thread/queue/add') return {}
@@ -100,6 +57,7 @@ import { Commands } from '../../../../src/core/commands'
 import { PLUGINS } from '../../../../src/plugins/list'
 import { PtyManager } from '../../../../src/main/ptyManager'
 import { sessionMessaging } from '../../../../src/main/sessionMessaging'
+import { LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX } from '../../../../src/main/standingInstructions'
 import { sessionVerb, type Target } from '../../../../src/plugins/sessions/main/sessionVerbs'
 import { HandOver, type Recipient } from '../../../../src/plugins/sessions/main/handOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
@@ -115,7 +73,6 @@ import type { SentNote, SessionMessages } from '../../../../src/core/agent/sessi
 import type { ResumeProbes } from '../../../../src/main/resumePlan'
 import { butlersWords } from '../../../../src/plugins/butler/main/sessionHooks'
 import { withoutTheRelayTag } from '../../../../src/plugins/discord/main/sessionHooks'
-import { INBOX_SENDER } from '../../../../src/plugins/inbox/main/inbox'
 import { backendIdOf } from '../../../../src/shared/sessionBackend'
 import type { AgentReply } from '../../../../src/core/command'
 import type { BackendId, SessionInfo, SessionRow } from '../../../../src/shared/types'
@@ -133,6 +90,7 @@ import {
   sameOnEveryRun,
   type World
 } from '../../helpers/agentTabs'
+import { FakeTerminals, type FakeTerminal } from '../../helpers/fakeTerminals'
 
 const PINNED = './message-bytes'
 const SENDER_TAB = 'pty-sender'
@@ -175,6 +133,7 @@ const CELLS: (Kind & { file: string; says: string })[] = [
 ]
 
 let world: World
+let opened: FakeTerminals
 let got: string[]
 let apiServer: http.Server
 let apiPort = 0
@@ -246,8 +205,7 @@ beforeEach(() => {
   appServer.transports.length = 0
   appServer.asked.length = 0
   appServer.refuses = false
-  terminal.procs.length = 0
-  terminal.spawned.length = 0
+  opened = new FakeTerminals()
   const bin = path.join(world.home, 'bin')
   fs.mkdirSync(bin)
   fs.writeFileSync(
@@ -307,7 +265,7 @@ async function writeLineAndSeeItTaken(
 
 const procStart = (): string =>
   execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], {
-    env: { ...process.env, TZ: 'UTC' },
+    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
     encoding: 'utf8'
   }).trim()
 
@@ -330,7 +288,7 @@ function registerClaude(
 }
 
 function koloftsTerminals(): PtyManager {
-  const terminals = new PtyManager()
+  const terminals = new PtyManager(opened)
   terminals.shimDir = '/koloft/shim'
   terminals.regDir = world.regDir
   terminals.openDir = '/koloft/opens'
@@ -386,12 +344,10 @@ function scriptsRunOnTheMachine(): { of(ran: string): string; listed(): string[]
   }
 }
 
-const tabWrote = (proc: (typeof terminal.procs)[number], from: number): string[] =>
-  proc.written.slice(from)
+const tabWrote = (proc: FakeTerminal, from: number): string[] => proc.written.slice(from)
 
 interface Stage {
   verb(args: string[], fromTab: string): Promise<string>
-  sendFrom: ReturnType<typeof sessionVerb>['sendFrom']
   tellFromKoloft: ReturnType<typeof sessionVerb>['tellFromKoloft']
   turnEnded(said: string, reply: string): boolean
   waitsOnSender(): boolean
@@ -473,7 +429,7 @@ async function stage(kind: Kind): Promise<Stage> {
     })
     stops.push(() => agy!.stopAll())
     await agy.launch({ kind: 'agy', cwd, tabId: TARGET_TAB, trustFolder: true })
-    const proc = terminal.procs.at(-1)!
+    const proc = opened.last
     if (kind.remote) {
       fs.writeFileSync(
         path.join(world.home, 'mirror-hooks', `${TARGET_TAB}.agy.jsonl`),
@@ -481,7 +437,7 @@ async function stage(kind: Kind): Promise<Stage> {
       )
       agy.mirrorPulled(MACHINE)
     } else {
-      const env = terminal.spawned.at(-1)!.env
+      const env = opened.last.asked.env
       const settings = JSON.parse(
         fs.readFileSync(
           path.join(world.home, 'agy-homes', 'work', 'antigravity-cli', 'settings.json'),
@@ -493,14 +449,14 @@ async function stage(kind: Kind): Promise<Stage> {
         env,
         encoding: 'utf8'
       })
-      proc.said?.(`${ESC}]7501;state=idle:app=antigravity${ESC}\\`)
+      proc.said(`${ESC}]7501;state=idle:app=antigravity${ESC}\\`)
     }
     await vi.waitFor(() =>
       expect(agy!.list().find((s) => s.tabId === TARGET_TAB)?.nativeSessionId).toBe(TARGET_SESSION)
     )
   }
-  const proc = terminal.spawned.at(-1)!.proc
-  proc.said?.(THE_SHELL_STARTS_READING)
+  const proc = opened.last
+  proc.said(THE_SHELL_STARTS_READING)
   ptyMgr.agentBound(TARGET_TAB)
   let typedFrom = proc.written.length
 
@@ -544,6 +500,9 @@ async function stage(kind: Kind): Promise<Stage> {
   const noteKoloftSent = (tab: string, note: SentNote): Promise<void> =>
     messaging.noteKoloftSent(tab, note)
   const NO_RESUME_IS_PLANNED_HERE = {} as ResumeProbes
+  const noSessionIsOpenedAgainHere = (): never => {
+    throw new Error('no session is opened again in this bench')
+  }
   const agents: Record<BackendId, SessionMessages> = {
     claude: claudeBackendIn(world, ptyMgr, {
       machine: { run: recordingSsh().run },
@@ -558,15 +517,18 @@ async function stage(kind: Kind): Promise<Stage> {
         liveClaudeRegistryOn: async () =>
           JSON.stringify({
             sessionId: TARGET_SESSION,
+            procStart: '54022809',
             messagingSocketPath: SOCKET_ON_THE_MACHINE
-          }) + '\0',
+          }) + '\x0054022809\0',
         whenMessagingSocket: (sessionId, ms) => whenMessagingSocket(sessionId, ms, registry),
         whenMessagingSocketOnMachine: async (sessionId, ms, readLiveRegistry) => {
           const { whenMessagingSocketOnMachine } =
             await import('../../../../src/agents/claude/main/claudeSessionRegistry')
           return whenMessagingSocketOnMachine(sessionId, ms, readLiveRegistry)
         },
-        noteKoloftSent
+        noteKoloftSent,
+        handedOverAgain: noSessionIsOpenedAgainHere,
+        mayNotHaveArrived: noSessionIsOpenedAgainHere
       }
     }),
     codex:
@@ -619,82 +581,100 @@ async function stage(kind: Kind): Promise<Stage> {
   })
 
   const started = new StartedSessions(() => path.join(world.home, 'started-sessions.json'))
-  const verbs = sessionVerb({
-    workspaceOf: (tab) => sessionOfTab(tab)?.cwd,
-    allSessions: everyone,
-    tabOpen: (tab) => everyone().some((s) => s.tabId === tab),
-    pinnedWorkspaces: () => [{ path: world.repo, missing: false }],
-    peerNames: () => async () => null,
-    turnedOff: () => null,
-    projectRules: async () => undefined,
-    pickFacts: async () => ({ standInForTheVeryHardModel: null }),
-    launch: async () => null,
-    handOverLaunch: () => {
-      throw new Error('no session is started in this bench')
+  const verbs = sessionVerb(
+    {
+      workspaceOf: (tab) => sessionOfTab(tab)?.cwd,
+      allSessions: everyone,
+      tabOpen: (tab) => everyone().some((s) => s.tabId === tab),
+      pinnedWorkspaces: async () => [{ path: world.repo, missing: false }],
+      peerNames: () => async () => null,
+      turnedOff: () => null,
+      sessionMethods: () => ({
+        defaultBackend: 'claude',
+        enabled: { claude: true, codex: true, agy: true }
+      }),
+      noUsableAccount: () => null,
+      installedBackends: async () => [
+        { id: 'claude', available: true },
+        { id: 'codex', available: true },
+        { id: 'agy', available: true }
+      ],
+      pickFor: async (_backend, named) => ({ ok: true, pick: named, onAccounts: {} }),
+      launch: async () => null,
+      launchForTheOwner: async () => null,
+      handOverLaunch: () => {
+        throw new Error('no session is started in this bench')
+      },
+      assist: async () => null,
+      startedSessions: started,
+      closable: () => [],
+      whatIsLeft: async () => [],
+      closeSoon: () => {},
+      overseer: {
+        is: (tab) => tab === BUTLER_TAB,
+        peerName: () => BUTLER_SESSION,
+        target: (ref) => (ref === BUTLER_SESSION ? butlerTarget : undefined),
+        folder: () => path.join(world.home, 'butler'),
+        ...butlersWords
+      },
+      speaksForTheOwner: (tab) => tab === BUTLER_TAB,
+      sidebar: () => [
+        {
+          workspace: { path: cwd, missing: false, isGit: true, hasHistory: true },
+          rows: [
+            {
+              id: TARGET_SESSION,
+              nativeSessionId: TARGET_SESSION,
+              title: 'Target',
+              cwd,
+              worktree: 'main',
+              running: open.now,
+              invalidCwd: false,
+              mtime: 1,
+              backendId: kind.backend,
+              host: kind.remote ? 'ssh' : 'local'
+            } as SessionRow
+          ]
+        }
+      ],
+      worktrees: async () => [],
+      worktreeNamesTakenIn: async () => async () => false,
+      readTurns: async () => [],
+      readTurnsInOrder: async () => [],
+      transcriptPlaces: () => undefined,
+      ownerWordsItQuotes: (backend) => (backend === 'claude' ? { words: undefined } : null),
+      resume: tracked(async () => {
+        open.now = true
+        return TARGET_TAB
+      }),
+      ready: tracked(async (tab, ms, turnEnded) => {
+        if (tab !== TARGET_TAB || !turnEnded || !turn.busy) return true
+        if (ms <= 0 || turn.dies) return false
+        inFlight--
+        await new Promise<void>((wake) => turn.waiting.push(wake))
+        return true
+      }),
+      bound: async (tab) => tab !== TARGET_TAB || conversation.started,
+      asking: () => false,
+      closeTheQuestionOfANudge: async () => false,
+      nothingCameAfterItsQuestionClosed: () => {},
+      send: tracked(messaging.forSessionVerbs.send),
+      mightNotTakeAMessageNow: messaging.forSessionVerbs.mightNotTakeAMessageNow,
+      press: tracked(messaging.forSessionVerbs.press),
+      modeOf: messaging.forSessionVerbs.modeOf,
+      opensAsOnlyKoloftSends: messaging.forSessionVerbs.opensAsOnlyKoloftSends,
+      stop: () => {},
+      answer: async () => undefined,
+      undelivered: (_callerTab, t, why) => void undelivered.push(`to ${t.name}: ${why}`),
+      command: async () => '',
+      screen: async () => ({ error: 'no screen' }),
+      rowNote: () => undefined,
+      announceStarting: async () => [],
+      announceStarted: async () => [],
+      ownersWords: withoutTheRelayTag
     },
-    assist: async () => null,
-    startedSessions: started,
-    closable: () => [],
-    whatIsLeft: async () => [],
-    closeSoon: () => {},
-    overseer: {
-      is: (tab) => tab === BUTLER_TAB,
-      target: (ref) => (ref === BUTLER_SESSION ? butlerTarget : undefined),
-      folder: () => path.join(world.home, 'butler'),
-      ...butlersWords
-    },
-    speaksForTheOwner: (tab) => tab === BUTLER_TAB,
-    sidebar: () => [
-      {
-        workspace: { path: cwd, missing: false, isGit: true, hasHistory: true },
-        rows: [
-          {
-            id: TARGET_SESSION,
-            nativeSessionId: TARGET_SESSION,
-            title: 'Target',
-            cwd,
-            worktree: 'main',
-            running: open.now,
-            invalidCwd: false,
-            mtime: 1,
-            backendId: kind.backend,
-            host: kind.remote ? 'ssh' : 'local'
-          } as SessionRow
-        ]
-      }
-    ],
-    worktrees: async () => [],
-    readTurns: async () => [],
-    transcriptPlaces: () => undefined,
-    ownerWordsItQuotes: (backend) => (backend === 'claude' ? { words: undefined } : null),
-    resume: tracked(async () => {
-      open.now = true
-      return TARGET_TAB
-    }),
-    ready: tracked(async (tab, ms, turnEnded) => {
-      if (tab !== TARGET_TAB || !turnEnded || !turn.busy) return true
-      if (ms <= 0 || turn.dies) return false
-      inFlight--
-      await new Promise<void>((wake) => turn.waiting.push(wake))
-      return true
-    }),
-    bound: async (tab) => tab !== TARGET_TAB || conversation.started,
-    asking: () => false,
-    send: tracked(messaging.forSessionVerbs.send),
-    mightNotTakeAMessageNow: messaging.forSessionVerbs.mightNotTakeAMessageNow,
-    press: tracked(messaging.forSessionVerbs.press),
-    modeOf: messaging.forSessionVerbs.modeOf,
-    opensAsOnlyKoloftSends: messaging.forSessionVerbs.opensAsOnlyKoloftSends,
-    stop: () => {},
-    answer: async () => undefined,
-    undelivered: (_callerTab, t, why) => void undelivered.push(`to ${t.name}: ${why}`),
-    command: async () => '',
-    screen: async () => ({ error: 'no screen' }),
-    rowNote: () => undefined,
-    announceStarting: async () => [],
-    announceStarted: async () => [],
-    ownersWords: withoutTheRelayTag
-  })
+    () => {}
+  )
   const commands = new Commands(PLUGINS)
   commands.register({ session: verbs.verb })
 
@@ -709,10 +689,11 @@ async function stage(kind: Kind): Promise<Stage> {
 
   const scripts = scriptsRunOnTheMachine()
 
+  const LEFT_BY_ITS_LAUNCH = [LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX].map((s) => TARGET_TAB + s)
   const sentNotes = (): string[] =>
     fs
       .readdirSync(world.regDir)
-      .filter((f) => f.startsWith(TARGET_TAB))
+      .filter((f) => f.startsWith(TARGET_TAB) && !LEFT_BY_ITS_LAUNCH.includes(f))
       .flatMap((f) => {
         const file = path.join(world.regDir, f)
         const text = fs.readFileSync(file, 'utf8')
@@ -729,7 +710,6 @@ async function stage(kind: Kind): Promise<Stage> {
       } as never)
       return `exit ${reply.exit}: ${reply.text}`
     },
-    sendFrom: verbs.sendFrom,
     tellFromKoloft: verbs.tellFromKoloft,
     turnEnded: (said, reply) =>
       verbs.turnEnded(TARGET_TAB, { said: [{ who: 'owner', text: said, at: 1 }], reply, at: 1 }),
@@ -901,51 +881,6 @@ async function everyCase(kind: Kind): Promise<string> {
     ])
   )
 
-  out.push(
-    section('the Inbox sends, the target idle', [
-      `the Inbox sees: ${JSON.stringify(await s.sendFrom(INBOX_SENDER, TARGET_SESSION, 'Yes, go ahead.', false))}`,
-      ...(await s.drain())
-    ])
-  )
-
-  out.push(
-    section("the Inbox sends an answer to the session's own question (toItsOwnSession)", [
-      `the Inbox sees: ${JSON.stringify(await s.sendFrom(INBOX_SENDER, TARGET_SESSION, 'Yes, go ahead.', true))}`,
-      ...(await s.drain())
-    ])
-  )
-
-  out.push(
-    section('the Inbox sends, the message holding </cross-session-message>', [
-      `the Inbox sees: ${JSON.stringify(await s.sendFrom(INBOX_SENDER, TARGET_SESSION, WITH_THE_CLOSING_TAG, false))}`,
-      ...(await s.drain())
-    ])
-  )
-
-  s.setApi(false)
-  s.setBusy(true)
-  const inboxBusy = s.sendFrom(INBOX_SENDER, TARGET_SESSION, 'Yes, go ahead.', false)
-  const inboxBusyNow = await s.drain()
-  s.setBusy(false)
-  out.push(
-    section('the Inbox sends, the target busy, with its own API not answering', [
-      'got while it was busy:',
-      ...inboxBusyNow,
-      `the Inbox sees: ${JSON.stringify(await inboxBusy)}`,
-      'got once its turn ended:',
-      ...(await s.drain())
-    ])
-  )
-  s.setApi(true)
-
-  s.shut()
-  out.push(
-    section('the Inbox sends, the target closed (resumed first)', [
-      `the Inbox sees: ${JSON.stringify(await s.sendFrom(INBOX_SENDER, TARGET_SESSION, 'Yes, go ahead.', false))}`,
-      ...(await s.drain())
-    ])
-  )
-
   const refusedHandOver = await new Promise<string | undefined>((settle) =>
     s.handOver.hand(s.recipient, {
       clientId: 'koloft-discord-1233',
@@ -976,6 +911,16 @@ async function everyCase(kind: Kind): Promise<string> {
       `delivered: ${await s.handOver.tell(s.recipient, `${FROM_KOLOFT}Could not deliver to Target.`)}`,
       ...(await s.drain())
     ])
+  )
+
+  out.push(
+    section(
+      'Koloft tells the session through the hand-over a text holding </cross-session-message> (a session title can)',
+      [
+        `delivered: ${await s.handOver.tell(s.recipient, `${FROM_KOLOFT}Could not deliver to ${WITH_THE_CLOSING_TAG}`)}`,
+        ...(await s.drain())
+      ]
+    )
   )
 
   out.push(

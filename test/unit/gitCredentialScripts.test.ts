@@ -6,9 +6,13 @@ import { spawn } from 'child_process'
 import {
   GIT_AUTH_WAITS_MS,
   ghWrapperScript,
-  gitCredentialHelperScript
+  gitCredentialHelperScript,
+  machineGhWrapperScript
 } from '../../src/main/gitCredentialScripts'
 import { GitAuthRequests, type GitAuthRequest } from '../../src/main/gitAuthRequests'
+import { SHARED_FOLDER_AGENT_SHIM } from '../../src/main/agentShim'
+import { ghAskOf } from '../../src/plugins/github/main/ghAsks'
+import { ASKED_COMMANDS, NEVER_ASKED_COMMANDS, THE_VALUE } from './helpers/ghHardToUndo'
 
 let root: string
 let requestDir: string
@@ -24,6 +28,7 @@ let asked: GitAuthRequest[]
 const ERASE_RETURNS_WITHOUT_WAITING_MS = 2000
 const A_LOST_WATCH_EVENT_IS_SWEPT_UP_MS = 5000
 const A_LOOP_IS_KILLED_AFTER_MS = 3000
+const A_SLOW_LOOK_AT_THIS_TAKES_FAR_LONGER_THAN_MS = 4000
 const BOB = 'github.com/bob'
 const CAROL_ON_GHES = 'ghe.example.com:8443/carol'
 
@@ -212,6 +217,7 @@ describe('gh wrapper', () => {
     const r = await run(gh(), ['auth', 'login'], inPickedRepo)
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('Koloft git account github.com/bob')
+    expect(r.stderr).toContain('Settings ▸ Connectors')
     expect(fs.existsSync(ghLog)).toBe(false)
   })
 
@@ -253,6 +259,7 @@ describe('gh wrapper', () => {
     })
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('did not hand over the token for github.com/eve')
+    expect(r.stderr).toContain('Settings ▸ Connectors')
     expect(fs.existsSync(ghLog)).toBe(false)
   })
 
@@ -355,5 +362,276 @@ describe('gh wrapper', () => {
     expect(fs.readFileSync(ghLog, 'utf8')).toBe(
       'argv=pr list token= host= github_token= enterprise=\n'
     )
+  })
+})
+
+describe('plain gh in a session asks the owner before one of the few hard-to-undo commands', () => {
+  const TAB = { KOLOFT_TAB_ID: 'tab-1' }
+  const ALLOWED = 0
+  const NOT_ALLOWED = 3
+  const DELETE_REPO = ['repo', 'delete', 'o/r', '--yes']
+  const WHERE = [
+    { where: 'this Mac', folder: 'asks on this Mac', shell: '/bin/sh' },
+    { where: 'a remote machine', folder: 'asks on a machine', shell: '/bin/dash' }
+  ]
+  type Place = (typeof WHERE)[number]
+  let askingGhDir: string
+  let runs = 0
+
+  const RECORDS_ITS_WORDS = (name: string): string =>
+    `{ for a in "$@"; do printf '%s\\0' "$a"; done; printf '\\n\\0'; } >> "$RUN/${name}"
+cat > "$RUN/${name}-stdin"`
+
+  beforeAll(() => {
+    const wrappers: Record<string, string> = {
+      '/bin/sh': ghWrapperScript(requestDir, butlerFolder),
+      '/bin/dash': machineGhWrapperScript()
+    }
+    for (const { folder, shell } of WHERE) {
+      const dir = path.join(root, folder)
+      fs.mkdirSync(dir)
+      fs.writeFileSync(path.join(dir, 'gh'), wrappers[shell], { mode: 0o755 })
+      fs.writeFileSync(
+        path.join(dir, 'koloft'),
+        `#!/bin/sh\n${RECORDS_ITS_WORDS('koloft')}\n[ "$OWNER" = 0 ] || echo "Koloft's own words" >&2\nexit "$OWNER"\n`,
+        { mode: 0o755 }
+      )
+    }
+    askingGhDir = path.join(root, 'the real gh')
+    fs.mkdirSync(askingGhDir)
+    fs.writeFileSync(
+      path.join(askingGhDir, 'gh'),
+      `#!/bin/sh\n${RECORDS_ITS_WORDS('gh')}\necho "$GH_TOKEN" > "$RUN/gh-token"\n`,
+      { mode: 0o755 }
+    )
+  })
+
+  interface PlainGh extends Run {
+    askedWith: string[][]
+    ghRanWith: string[][]
+    ghRead: string
+    koloftRead: string
+    ghToken: string
+  }
+
+  async function plainGh(
+    { folder, shell }: Place,
+    words: string[],
+    opts: { owner?: number; env?: NodeJS.ProcessEnv; input?: string; cwd?: string } = {}
+  ): Promise<PlainGh> {
+    const dir = path.join(root, `run-${++runs}`)
+    fs.mkdirSync(dir)
+    const read = (name: string): string => {
+      const file = path.join(dir, name)
+      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+    }
+    const callsOf = (name: string): string[][] =>
+      read(name)
+        .split('\n\0')
+        .slice(0, -1)
+        .map((call) => call.split('\0').slice(0, -1))
+    const r = await run(
+      shell,
+      [path.join(root, folder, 'gh'), ...words],
+      {
+        PATH: `${path.join(root, folder)}:${askingGhDir}:/usr/bin:/bin`,
+        RUN: dir,
+        OWNER: String(opts.owner ?? ALLOWED),
+        ...TAB,
+        ...opts.env
+      },
+      opts.input,
+      opts.cwd
+    )
+    return {
+      ...r,
+      askedWith: callsOf('koloft'),
+      ghRanWith: callsOf('gh'),
+      ghRead: read('gh-stdin'),
+      koloftRead: read('koloft-stdin'),
+      ghToken: read('gh-token').trim()
+    }
+  }
+
+  describe.each(WHERE)('on $where', (place) => {
+    it.concurrent.each(ASKED_COMMANDS.map(({ words }) => ({ words, typed: words.join(' ') })))(
+      'gh $typed: Koloft is asked once, with words that show the owner the same dialog and hold no value, and the real gh then gets every word',
+      async ({ words }) => {
+        const r = await plainGh(place, words)
+        expect(r.askedWith).toHaveLength(1)
+        const [[verb, ...sent]] = r.askedWith
+        expect(verb).toBe('gh-ask')
+        expect(ghAskOf(sent)).toEqual(ghAskOf(words))
+        expect(sent.join('\n')).not.toContain(THE_VALUE)
+        expect(r.ghRanWith).toEqual([words])
+      }
+    )
+
+    it.concurrent.each(NEVER_ASKED_COMMANDS.map((words) => ({ words, typed: words.join(' ') })))(
+      'gh $typed: runs without a word to Koloft',
+      async ({ words }) => {
+        const r = await plainGh(place, words)
+        expect(r.askedWith).toEqual([])
+        expect(r.ghRanWith).toEqual([words])
+      }
+    )
+
+    it.each([
+      [['secret', 'set', 'NPM_TOKEN', '--body', THE_VALUE]],
+      [['secret', 'set', 'NPM_TOKEN', `--body=${THE_VALUE}`]],
+      [['secret', 'set', 'NPM_TOKEN', '-b', THE_VALUE]],
+      [['secret', 'set', 'NPM_TOKEN', `-b${THE_VALUE}`]],
+      [['secret', 'set', 'NPM_TOKEN', `-b=${THE_VALUE}`]],
+      [['secret', 'set', 'NPM_TOKEN', '-ub', THE_VALUE]],
+      [['secret', 'set', 'NPM_TOKEN', `-ub${THE_VALUE}`]],
+      [['secret', '-R', 'o/r', 'set', 'NPM_TOKEN', '-b', `line one\n${THE_VALUE}`]],
+      [['-R', 'o/r', 'variable', 'set', 'REGION', '-b', THE_VALUE]],
+      [['secret', '--body', THE_VALUE, 'set', 'NPM_TOKEN']],
+      [['variable', 'set', `REGION=${THE_VALUE}`]],
+      ...[
+        ['-f', `value=${THE_VALUE}`],
+        [`-fvalue=${THE_VALUE}`],
+        [`-F=value=${THE_VALUE}`],
+        ['--field', `value=${THE_VALUE}`],
+        [`--raw-field=value=${THE_VALUE}`],
+        ['-if', `value=${THE_VALUE}`],
+        [`-iFvalue=${THE_VALUE}`],
+        ['-H', `Authorization: token ${THE_VALUE}`],
+        [`-HAuthorization: token ${THE_VALUE}`],
+        ['--header', `Authorization: token ${THE_VALUE}`],
+        [`--header=Authorization: token ${THE_VALUE}`],
+        ['-iH', `Authorization: token ${THE_VALUE}`]
+      ].map((field) => [['api', 'repos/o/r/actions/variables', '-f', 'name=REGION', ...field]])
+    ])('the value in %j never reaches Koloft, and gh still gets it', async (words) => {
+      const r = await plainGh(place, words)
+      expect(r.askedWith).toHaveLength(1)
+      expect(r.askedWith[0].join('\n')).not.toContain(THE_VALUE)
+      expect(ghAskOf(r.askedWith[0].slice(1))).toEqual(ghAskOf(words))
+      expect(r.ghRanWith).toEqual([words])
+    })
+
+    it('a value piped in reaches the real gh byte for byte, and Koloft never sees it', async () => {
+      const piped = `${THE_VALUE}\n\n  two\n`
+      const r = await plainGh(place, ['secret', 'set', 'NPM_TOKEN'], { input: piped })
+      expect(r.askedWith).toHaveLength(1)
+      expect(r.koloftRead).toBe('')
+      expect(r.ghRead).toBe(piped)
+    })
+
+    it('when the owner does not allow it nothing runs, and the session hears only what Koloft said', async () => {
+      const r = await plainGh(place, DELETE_REPO, { owner: NOT_ALLOWED })
+      expect(r).toMatchObject({ status: 1, stderr: "Koloft's own words\n", ghRanWith: [] })
+    })
+
+    it.each([1, 2, 127, 143])(
+      'when Koloft cannot be asked (its command ends with %i) nothing runs, and it says so',
+      async (owner) => {
+        const r = await plainGh(place, DELETE_REPO, { owner })
+        expect(r.status).not.toBe(0)
+        expect(r.stderr).toContain('could not be asked')
+        expect(r.ghRanWith).toEqual([])
+      }
+    )
+
+    it.each([
+      ['the owner types it in a Workbench shell', { KOLOFT_UTIL: '1' }],
+      ['it runs outside a Koloft tab', { KOLOFT_TAB_ID: '' }]
+    ])('when %s, it runs without asking', async (_who, env) => {
+      const r = await plainGh(place, DELETE_REPO, { env, owner: NOT_ALLOWED })
+      expect(r.askedWith).toEqual([])
+      expect(r.ghRanWith).toEqual([DELETE_REPO])
+    })
+
+    it('with no koloft next to the wrapper it runs without asking', async () => {
+      const folder = `${place.folder}, no koloft`
+      fs.mkdirSync(path.join(root, folder))
+      fs.copyFileSync(path.join(root, place.folder, 'gh'), path.join(root, folder, 'gh'))
+      const r = await plainGh({ ...place, folder }, DELETE_REPO, { owner: NOT_ALLOWED })
+      expect(r.askedWith).toEqual([])
+      expect(r.ghRanWith).toEqual([DELETE_REPO])
+    })
+
+    // PLATFORM§32
+    it('a repository named in GH_REPO is the one the owner sees, unless the command names another', async () => {
+      const seen = async (words: string[]): Promise<unknown> => {
+        const r = await plainGh(place, words, { env: { GH_REPO: 'from/env' } })
+        expect(r.ghRanWith).toEqual([words])
+        return ghAskOf(r.askedWith[0].slice(1))
+      }
+      expect(await seen(['secret', 'set', 'NPM_TOKEN'])).toMatchObject({ target: 'from/env' })
+      expect(await seen(['secret', 'set', 'NPM_TOKEN', '-R', 'o/r'])).toMatchObject({
+        target: 'o/r'
+      })
+      for (const words of [
+        ['repo', 'delete'],
+        ['repo', 'edit', '--visibility', 'private']
+      ])
+        expect(await seen(words), 'gh repo does not read GH_REPO').toEqual(ghAskOf(words))
+    })
+
+    it('a gh of someone else’s that takes itself off PATH and runs gh again does not make it ask twice', async () => {
+      const polite = path.join(root, `${place.folder}, polite`)
+      fs.mkdirSync(polite)
+      const ours = path.join(root, place.folder)
+      fs.writeFileSync(
+        path.join(polite, 'gh'),
+        `#!/bin/sh\nPATH='${ours}:${askingGhDir}:/usr/bin:/bin' exec gh "$@"\n`,
+        { mode: 0o755 }
+      )
+      const r = await plainGh(place, DELETE_REPO, {
+        env: { PATH: `${ours}:${polite}:${askingGhDir}:/usr/bin:/bin` }
+      })
+      expect(r.askedWith).toHaveLength(1)
+      expect(r.ghRanWith).toEqual([DELETE_REPO])
+    })
+  })
+
+  it('a gh api call with text close to the most a command line takes is not held up', async () => {
+    const paragraph = 'delete the keys '.repeat(7500)
+    const words = ['api', 'repos/o/r/issues/5/comments']
+    for (const field of ['a', 'b', 'c', 'd', 'e']) words.push(`-f${field}=${paragraph}`)
+    const r = await run(
+      '/bin/sh',
+      [path.join(root, WHERE[0].folder, 'gh'), ...words],
+      {
+        PATH: `${path.join(root, WHERE[0].folder)}:${realGhDir}:/usr/bin:/bin`,
+        LANG: 'en_US.UTF-8',
+        ...TAB
+      },
+      '',
+      root,
+      A_SLOW_LOOK_AT_THIS_TAKES_FAR_LONGER_THAN_MS
+    )
+    expect(r.status).toBe(0)
+  })
+
+  it('after Allow in a picked repository the real gh still runs on the account’s token', async () => {
+    const r = await plainGh(WHERE[0], DELETE_REPO, { env: inPickedRepo })
+    expect(r.askedWith).toHaveLength(1)
+    expect(r.ghToken).toBe('gho_bob')
+  })
+
+  it('in the butler’s folder it is handed to koloft gh, which asks, and is not asked about twice', async () => {
+    const r = await plainGh(WHERE[0], DELETE_REPO, { cwd: butlerFolder })
+    expect(r.askedWith).toEqual([['gh', ...DELETE_REPO]])
+    expect(r.ghRanWith).toEqual([])
+  })
+
+  it('while Koloft is not running, everyday commands and gh api calls still run, and only the hard-to-undo ones do not', async () => {
+    const folder = 'koloft is not running'
+    const dir = path.join(root, folder)
+    fs.mkdirSync(dir)
+    fs.copyFileSync(path.join(root, WHERE[0].folder, 'gh'), path.join(dir, 'gh'))
+    fs.writeFileSync(path.join(dir, 'koloft'), SHARED_FOLDER_AGENT_SHIM, { mode: 0o755 })
+    const env = { KOLOFT_AGENT_DIR: requestDir, KOLOFT_PID_FILE: path.join(root, 'no-pid-file') }
+    for (const words of [
+      ['pr', 'list'],
+      ['api', 'repos/o/r'],
+      ['api', 'repos/o/r/issues/5/comments', '-f', 'body=hi']
+    ])
+      expect((await plainGh({ ...WHERE[0], folder }, words, { env })).ghRanWith).toEqual([words])
+    const r = await plainGh({ ...WHERE[0], folder }, DELETE_REPO, { env })
+    expect(r.ghRanWith).toEqual([])
+    expect(r.stderr).toContain('could not be asked')
   })
 })

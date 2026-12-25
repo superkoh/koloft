@@ -1,5 +1,4 @@
 export { A_HELPER_HAS_IT } from '../shared/messageOpenings'
-export { dialogView } from './dialog'
 export {
   everyWorkspaceBlock,
   ownerPartsOf,
@@ -7,7 +6,6 @@ export {
 } from './everyWorkspaceInstructions'
 export {
   forgetAssistMarkers,
-  markOwnerAsleep,
   noteSent,
   opensAsOnlyKoloftSends,
   pruneStale,
@@ -29,7 +27,7 @@ export { envMs } from '@core/agent/sessionRuntime'
 export { worktreeNameForTask } from './sessionTitle'
 export { A_REMOVAL_UNDER_WAY_IS_WAITED_FOR_MS, findSessionRow } from './sessionVerbs'
 export { toCaller } from './slashCommands'
-export { judgeTurn, waitsOnOtherWork } from './turnNews'
+export { waitsOnItsOwnBackground, waitsOnOtherWork } from './otherWork'
 export { savedFromTheDialog, workspaceBlock } from './workspaceInstructions'
 export { scratchRootsAround } from './workspaces'
 export { sessionsChangedIn } from './sessionsChanged'

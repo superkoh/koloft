@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { needsInstall, worktreeOf } from './worktree-deps-state.mjs'
+import { needsInstall, vendorBehind, worktreeOf } from './worktree-deps-state.mjs'
+import { MAY_HAVE_UNQUOTED_GLOB } from './unquoted-globs.mjs'
 
 // ADR-0053 CODEX§27 AGY§12
 
@@ -35,12 +36,14 @@ function systemMessageIn(stdout) {
 
 function sessionStart() {
   const worktree = worktreeOf(cwd)
-  if (!needsInstall(worktree)) return
+  const install = needsInstall(worktree)
+  if (!install && !vendorBehind(worktree)) return
   spawn(process.execPath, [path.join(ROOT, 'scripts', 'worktree-deps.mjs'), '--here'], {
     cwd: worktree.root,
     detached: true,
     stdio: 'ignore'
   }).unref()
+  if (!install) return
   const said = `This worktree's node_modules started installing in the background as this session began (log: ${worktree.log}). Until it finishes, Node resolves packages from the parent checkout: before building or testing here, check that the log has ended. A push waits for it on its own.`
   if (agent === 'codex') tellCodex('SessionStart', said)
   else console.log(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: said } }] }))
@@ -54,7 +57,8 @@ function shellCommand() {
 
 function beforeShellCommand() {
   const command = shellCommand()
-  if (typeof command !== 'string' || !COULD_PUSH.test(command)) return
+  if (typeof command !== 'string') return
+  if (!COULD_PUSH.test(command) && !MAY_HAVE_UNQUOTED_GLOB.test(command)) return
   const r = runScript('push-checks.mjs', [], { cwd, tool_input: { command } })
   if (r.status === 2) {
     const reason = r.stderr.trim()
@@ -63,7 +67,14 @@ function beforeShellCommand() {
     process.exit(2)
   }
   const said = systemMessageIn(r.stdout)
-  if (said && agent === 'codex') tellCodex('PreToolUse', said)
+  if (!said) return
+  if (agent === 'codex') return tellCodex('PreToolUse', said)
+  tellAgyAtItsNextModelCall(said)
+}
+
+function tellAgyAtItsNextModelCall(said) {
+  if (input.artifactDirectoryPath)
+    fs.appendFileSync(path.join(input.artifactDirectoryPath, AGY_NOTES_FILE), `${said}\n`)
 }
 
 function editedFiles() {
@@ -86,8 +97,7 @@ function afterFileEdit() {
   if (problems.length === 0) return
   const said = problems.join('\n')
   if (agent === 'codex') return tellCodex('PostToolUse', said)
-  if (input.artifactDirectoryPath)
-    fs.appendFileSync(path.join(input.artifactDirectoryPath, AGY_NOTES_FILE), `${said}\n`)
+  tellAgyAtItsNextModelCall(said)
 }
 
 function beforeModelCall() {

@@ -96,7 +96,7 @@ function useGitAccountView(
     <div className="tbu-row">
       <button
         className="mini"
-        title={`Paste a token for ${login} — opens Settings ▸ Accounts`}
+        title={`Paste a token for ${login} — opens Settings ▸ Connectors`}
         onClick={toTokenBox}
       >
         Use a token
@@ -112,7 +112,10 @@ function useGitAccountView(
         text: `${acct.login} needs to sign in again — pushes and gh calls fail until then.`
       })
     if (acct.pushBlockedByOrg)
-      notes.push({ warn: true, text: orgBlockedText(acct.pushBlockedByOrg, acct.login) })
+      notes.push({
+        warn: true,
+        text: orgBlockedText(acct.pushBlockedByOrg, acct.login, acct.pushNeedsSso)
+      })
     if (acct.ssh?.kind === 'https-refused')
       notes.push({
         warn: true,
@@ -186,7 +189,7 @@ function useGitAccountView(
         <div className="tbu-sep" />
         <button className="tbu-act" onClick={toSettings}>
           <IconPlus size={14} />
-          Add account…<span className="k">Settings ▸ Accounts</span>
+          Add account…<span className="k">Settings ▸ Connectors</span>
         </button>
       </>
     )
@@ -536,6 +539,7 @@ export function FreshnessPopover({
       {confirm !== null && (
         <PullConfirm
           count={confirm}
+          pullStillApplies={eligible && !offline}
           onCancel={() => setConfirm(null)}
           onConfirm={() => void doPull()}
         />

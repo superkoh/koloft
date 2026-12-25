@@ -5,9 +5,6 @@ import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
 import { inputBoxDraft } from './shared/inputBox'
 import { claudePriceOf } from './shared/claudePrices'
 
-// CC§9
-const MODEL_EVERY_ACCOUNT_TAKES = 'haiku'
-
 export const agent = {
   id: 'claude',
   name: 'Claude',
@@ -17,8 +14,6 @@ export const agent = {
   command: 'claude',
   // CC§7
   signInCommand: 'claude setup-token',
-  // CC§10
-  installCommand: 'curl -fsSL https://claude.ai/install.sh | bash',
   nodePackageFolderNames: ['claude-code'],
   wordsThatNameMe: {
     anyCase: ['claude', 'anthropic', 'fable', 'opus', 'sonnet', 'haiku', 'sk-ant'],
@@ -54,7 +49,7 @@ export const agent = {
   // CC§30
   instructionFolders: ['.claude/rules'],
   // CC§9
-  trustQuestion: 'Quick safety check: Is this a project you created or one you trust?',
+  trustQuestion: 'Trust this folder?',
   // CC§13
   textItsMessagesCannotHold: '</cross-session-message>',
   ownLogFolderNames: [],
@@ -73,21 +68,16 @@ export const agent = {
   },
   // CC§9
   envNameOfItsSessionIdInCommandsItRuns: 'CLAUDE_CODE_SESSION_ID',
-  modelEveryAccountTakes: MODEL_EVERY_ACCOUNT_TAKES,
   namedModels: [
-    { id: 'fable', label: 'Fable' },
     { id: 'opus', label: 'Opus' },
-    { id: 'sonnet', label: 'Sonnet' }
+    { id: 'sonnet', label: 'Sonnet' },
+    { id: 'haiku', label: 'Haiku' },
+    { id: 'fable', label: 'Fable' }
   ],
-  picksByTaskTier: {
-    'very simple': { model: 'sonnet', effort: 'low' },
-    normal: { model: 'opus', effort: 'medium' },
-    'very hard': { model: 'fable', effort: 'high' }
-  },
+  brandWordStartingItsModelIds: 'claude',
   // CC§9
   smallJobModels: {
-    smallAndQuick: { model: MODEL_EVERY_ACCOUNT_TAKES },
-    judgesAReply: { model: 'haiku' },
+    smallAndQuick: { model: 'haiku' },
     picksFromAList: { model: 'sonnet', effort: 'low' }
   },
   ownSettings: { fablePriority: { default: true, keptOnReset: true } },
@@ -138,9 +128,14 @@ export const agent = {
     // CC§14
     aMouseClickCanAnswerItsDialog: true,
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    // CC§9
     aOneShotRunSometimesAnswersLate: false,
     // CC§32
-    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false
+    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false,
+    // CC§37
+    endsEachTurnAskingWhenTold: true,
+    // CC§38
+    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

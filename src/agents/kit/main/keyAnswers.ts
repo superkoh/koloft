@@ -125,8 +125,11 @@ export class KeyAnswers {
       if (this.onItsWay(tab)) return { refused: 'on-its-way' }
       s.answered(reply)
       const key = yesOrNo(reply) === 'yes' ? this.keys.yes : this.keys.no
-      await this.pressOnce(tab, () => this.press(s, [key]))
-      return takenAfterTheNoKey(reply)
+      const stillWanted = (): boolean => openAsk()?.id === ask.id
+      if (await this.pressOnce(tab, () => this.press(s, [key], stillWanted)))
+        return takenAfterTheNoKey(reply)
+      s.answered('')
+      return { refused: 'not-this-ask' }
     }
     if (!ask) return { refused: s.awaitsInput() ? 'cannot-answer-this-kind' : 'no-ask' }
     const refuses = refusesTheQuestions(ask.questions, reply)
@@ -150,6 +153,29 @@ export class KeyAnswers {
     if (await this.pressOnce(tab, () => this.press(s, keys, stillWanted))) return { taken: 'watch' }
     s.answered('')
     return { refused: 'started-in-the-terminal' }
+  }
+
+  // CODEX§20 AGY§14
+  async closeQuestions(
+    tab: string,
+    openAsk: () => StoredAsk | undefined,
+    s: AskServices,
+    inPlace: () => Promise<boolean>
+  ): Promise<boolean> {
+    const ask = openAsk()
+    const stillTheSame = (): boolean => {
+      const now = openAsk()
+      return !!now && 'questions' in now && now.id === ask?.id && !s.ownerTouchedSince(now.shownBy)
+    }
+    if (!stillTheSame() || this.onItsWay(tab)) return false
+    if (await inPlace()) {
+      s.goingIn()
+      return true
+    }
+    if (!stillTheSame() || this.onItsWay(tab) || !ask || !('questions' in ask)) return false
+    const keys = this.keys.refuse(ask.questions)
+    const stillWanted = (): boolean => !s.ownerTouchedSince(ask.shownBy)
+    return this.pressOnce(tab, () => this.press(s, keys, stillWanted))
   }
 
   gone(tab: string): void {
@@ -179,6 +205,7 @@ export interface StoredAskDeps {
   openAsk(tabId: string): StoredAsk | undefined
   keys: AnswerKeys
   answerInPlace(tabId: string, reply: string): Promise<AnsweredInPlace | false>
+  closeQuestionsInPlace(tabId: string): Promise<boolean>
   askWentUnanswered(tabId: string): boolean
   watchAsks(mayHaveChanged: (tabId: string) => void): () => void
   asksStill(tabId: string, askId: string): boolean
@@ -238,6 +265,13 @@ export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
         () => d.answerInPlace(tabId, reply)
       ),
     takesAReplyNow: (tabId) => !!d.openAsk(tabId),
+    closeItsQuestionsForAMessage: (tabId, s) =>
+      keys.closeQuestions(
+        tabId,
+        () => d.openAsk(tabId),
+        s,
+        () => d.closeQuestionsInPlace(tabId)
+      ),
     waitsOnAnAnswerItsHookHolds: () => false,
     askGone: (tabId) => keys.gone(tabId),
     toolRan: () => false,

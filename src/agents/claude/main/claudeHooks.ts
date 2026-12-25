@@ -3,22 +3,30 @@ import path from 'path'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { shq } from '@shared/shellQuote'
 import {
-  ASLEEP_PUSHED_SUFFIX,
+  CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII,
+  JSON_STRING_BODY,
+  NOT_VISIBLE_ASCII_ERE,
   languageFns,
   type ArmBodies,
   messageArms,
+  NAME_THE_TMUX_SESSION_FN,
   QUOTE_PROMPT_FN,
   QUOTE_UNLESS_KOLOFT_SAVED_THE_OWNERS_WORDS,
   REMIND_AFTER_A_TOOL,
   REMIND_REPLY_LANGUAGE_FN,
   SHELL_WRITES_FNS,
   SHELL_WROTE_EVENT,
+  SHELL_WROTE_SINCE_SNAPSHOT_FN,
   shellCall,
   STALE_PR_STATUS_FN,
   type WhatTheUserReads
 } from '@agents/kit/main/hookScriptParts'
 import {
+  HANDED_OVER_TASK_COMES_FIRST,
+  levelShownFile,
+  noticeLine,
   NOTICE_SUFFIX,
+  READ_ITS_TMUX_SESSION_INTO_TM,
   SENT_IDS_SUFFIX,
   STATUS_LOG_SUFFIX,
   statusLogOf
@@ -44,6 +52,13 @@ const ARMS: ArmBodies = {
     `\n          if [ -n "$sent" ]; then save_quote; else ${flag}; fi ;;`
 }
 
+export const BESIDE_FIRST_PROMPT_SUFFIX = '.beside-first'
+const HOOK_CONTEXT_REACHES_THE_MODEL_WHOLE_UP_TO_CHARS = 10_000
+const CHARS_LEFT_FOR_THE_REPLY_LANGUAGE_WORDS = 1_500
+// CC§17
+export const HANDOVER_CHARS_A_HOOK_PASSES_WHOLE =
+  HOOK_CONTEXT_REACHES_THE_MODEL_WHOLE_UP_TO_CHARS - CHARS_LEFT_FOR_THE_REPLY_LANGUAGE_WORDS
+
 export const START_IN_STATUS_LOG = 'inStatusLog'
 export const FROM_SESSION_FIELD = 'fromSession'
 export const TO_SESSION_FIELD = 'toSession'
@@ -52,7 +67,7 @@ export const SENT_TO_A_SESSION_EVENT = 'sent'
 const ASK_WAITS_UP_TO_AN_HOUR_S = 3600
 const ASK_GIVES_UP_A_MINUTE_BEFORE_CLAUDE_ENDS_IT_S = ASK_WAITS_UP_TO_AN_HOUR_S - 60
 
-// CC§1
+// CC§1 CC§8
 export const HOOK_SCRIPT = `#!/usr/bin/env bash
 SECONDS=0
 reg="$1"; tab="$2"; event="$3"
@@ -62,6 +77,7 @@ reg="$1"; tab="$2"; event="$3"
 [ "$event" = "ask" ] && { [ ! -f "$reg/$tab.answerable" ] || [ -f "$reg/$tab.typed" ]; } && event="asked"
 said="$reg/$tab.said"
 notice="$reg/$tab${NOTICE_SUFFIX}"
+tab_files="$reg/$tab"
 log="$reg/$tab${STATUS_LOG_SUFFIX}"
 ${languageFns(NOTES_COMMAND_TITLES_AND_REPLY)}
 ${REMIND_REPLY_LANGUAGE_FN}
@@ -71,10 +87,7 @@ if [ "$event" = "tool" ]; then
 fi
 input="$(cat | tr -d '\\n')"
 mkdir -p "$reg" 2>/dev/null
-tm=""
-if [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ]; then
-  tm="$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null | tr -d '"\\\\[:cntrl:]')"
-fi
+${READ_ITS_TMUX_SESSION_INTO_TM}
 session_id() {
   printf '%s' "$input" |
     grep -o '"session_id"[[:space:]]*:[[:space:]]*"[^"]*"' |
@@ -98,9 +111,25 @@ session_taking_messages() {
 ${QUOTE_PROMPT_FN}
 ${STALE_PR_STATUS_FN}
 ${SHELL_WRITES_FNS}
+${SHELL_WROTE_SINCE_SNAPSHOT_FN}
+${NAME_THE_TMUX_SESSION_FN}
 log_ask() {
   printf '{"tabId":"%s","event":"ask","sessionId":"%s","tmux":"%s","ask":%s}\\n' "$tab" "$(session_id)" "$tm" "$input" >> "$log"
 }
+log_shell_wrote() {
+  [ -n "$1" ] && printf '{"tabId":"%s","event":"${SHELL_WROTE_EVENT}","sessionId":"%s","tmux":"%s"%s}\\n' "$tab" "$(session_id)" "$tm" "$1" >> "$log"
+}
+# CC§28
+shell_wrote_by_finished_background_commands() {
+  case "$input" in *'<tool-use-id>'*) ;; *) return 0 ;; esac
+  for key in $(printf '%s' "$input" | grep -o '<tool-use-id>[A-Za-z0-9_-]*</tool-use-id>' | sed 's/<[^>]*>//g'); do
+    log_shell_wrote "$(shell_wrote_since_snapshot "$key")"
+  done
+}
+# CC§1
+case "$event" in
+  start|compacting) case "$input" in *'"agent_id":'*) exit 0 ;; esac ;;
+esac
 case "$event" in
   start|end)
     sid="$(session_id)"
@@ -116,11 +145,7 @@ case "$event" in
     if [ "$event" = "start" ] && [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ] && [ -n "$sid" ]; then
       # ADR-0044
       nf="$HOME/.koloft/tabs/$tab.tmux"
-      was="$(cat "$nf" 2>/dev/null)"
-      printf 'k-%s' "$sid" > "$nf"
-      if ! tmux rename-session -t "$TMUX_PANE" "k-$sid" 2>/dev/null; then
-        if [ -n "$was" ]; then printf '%s' "$was" > "$nf"; else rm -f "$nf"; fi
-      fi
+      name_tmux_session "$nf" "k-$sid" "$(cat "$nf" 2>/dev/null)"
     fi
     logged=""
     [ "$event" = "start" ] && logged=',"${START_IN_STATUS_LOG}":true'
@@ -131,7 +156,10 @@ case "$event" in
     # CC§1
     if [ "$event" = "start" ] && [ "$src" = "compact" ]; then
       printf '{"tabId":"%s","event":"compacted","sessionId":"%s","tmux":"%s"}\\n' "$tab" "$sid" "$tm" >> "$log"
+      # CC§23
+      rebuilt_from_its_launch "$sid"
     fi
+    [ "$event" = "start" ] && [ "$src" = "resume" ] && has_no_note "$sid" && may_have_begun_under_older_instructions "$sid"
     # CC§13
     if [ "$event" = "start" ] && [ -f "$reg/$tab.conductor" ]; then cat "$reg/$tab.conductor"; fi
     ;;
@@ -142,20 +170,22 @@ case "$event" in
     ;;
   ask)
     # CC§14
-    ask="$reg/$tab.$$.ask.json"; answer="$reg/$tab.$$.answer.json"; tick="$reg/$tab.$$.tick"
-    trap 'rm -f "$ask" "$answer" "$tick"' EXIT
+    ask="$reg/$tab.$$.ask.json"; answer="$reg/$tab.$$.answer.json"; nap=""
+    trap '[ -n "$nap" ] && kill "$nap" 2>/dev/null; rm -f "$ask" "$answer"' EXIT
     trap 'exit 143' TERM
-    mkfifo "$tick" 2>/dev/null || exit 0
-    printf '%s' "$input" > "$ask.tmp" && mv "$ask.tmp" "$ask"
+    # PLATFORM§81
+    nap_a_second() { sleep 1 >/dev/null 2>&1 & nap=$!; wait "$nap"; }
+    { printf '%s' "$input" > "$ask.tmp" && mv "$ask.tmp" "$ask"; } 2>/dev/null || exit 0
     while [ ! -f "$answer" ]; do
+      [ -d "$reg" ] || exit 0
       if [ "$SECONDS" -ge "\${KOLOFT_ASK_GIVES_UP_AFTER_S:-${ASK_GIVES_UP_A_MINUTE_BEFORE_CLAUDE_ENDS_IT_S}}" ]; then
         rm -f "$ask"
-        read -t 1 <> "$tick"
+        nap_a_second
         [ -f "$answer" ] && break
         log_ask
         exit 0
       fi
-      read -t 1 <> "$tick"
+      nap_a_second
     done
     cat "$answer"
     ;;
@@ -173,28 +203,34 @@ case "$event" in
     to="$(printf '%s' "$input" | LC_ALL=C sed -n -E 's/.*"tool_input":\\{([^{}]*,)?"to":"([^"\\\\]*)".*/\\2/p')"
     to="\${to% \\[*\\]}"
     case "$to" in
-      '') exit 0 ;;
+      '') key='' ;;
       uds:*) key="\\"messagingSocketPath\\":\\"\${to#uds:}\\"" ;;
       *) key="\\"name\\":\\"$to\\"" ;;
     esac
-    target="$(session_taking_messages "$key")"
-    [ -n "$target" ] && printf '{"tabId":"%s","event":"${SENT_TO_A_SESSION_EVENT}","sessionId":"%s","tmux":"%s","${TO_SESSION_FIELD}":"%s"}\\n' "$tab" "$(session_id)" "$tm" "$target" >> "$log"
+    target="$([ -n "$key" ] && session_taking_messages "$key")"
+    printf '{"tabId":"%s","event":"${SENT_TO_A_SESSION_EVENT}","sessionId":"%s","tmux":"%s","${TO_SESSION_FIELD}":"%s","fromSocket":"%s","at":%s}\\n' "$tab" "$(session_id)" "$tm" "$target" "$CLAUDE_CODE_MESSAGING_SOCKET" "$(date +%s)" >> "$log"
     ;;
   shell-before) ${shellCall('tool_use_id')}; shell_before "$where" "$key" ;;
   shell-after)
     ${shellCall('tool_use_id')}
-    wrote="$(shell_wrote "$where" "$key")"
-    [ -n "$wrote" ] && printf '{"tabId":"%s","event":"${SHELL_WROTE_EVENT}","sessionId":"%s","tmux":"%s"%s}\\n' "$tab" "$(session_id)" "$tm" "$wrote" >> "$log"
+    still_running=""
+    # CC§28
+    case "$input" in
+      *'"run_in_background":true'*) ;;
+      *',"backgroundTaskId":"'*) still_running=1 ;;
+    esac
+    log_shell_wrote "$(shell_wrote "$where" "$key" "$still_running")"
     ;;
   prompt|stop|stop-failed|notify)
     [ "$event" = "stop" ] && keep_going_for_the_notice && exit 0
     # CC§34
     if [ "$event" = "stop-failed" ]; then
       case "$input" in *'"agent_id"'*) exit 0 ;; esac
-      rm -f "$notice${ASLEEP_PUSHED_SUFFIX}"
-      event="stop"
+      msg="$(printf '%s' "$input" | LC_ALL=C sed -n -E 's/.*"last_assistant_message"[[:space:]]*:[[:space:]]*"${JSON_STRING_BODY}".*/\\1/p' | LC_ALL=C sed -E 's/\\\\[nrt]/ /g' | tr -d '"\\\\[:cntrl:]')"
+      [ -n "$msg" ] || msg="$(printf '%s' "$input" | LC_ALL=C sed -n -E 's/.*"error"[[:space:]]*:[[:space:]]*"${JSON_STRING_BODY}".*/\\1/p' | LC_ALL=C sed -E 's/\\\\[nrt]/ /g' | tr -d '"\\\\[:cntrl:]')"
+    else
+      msg="$(printf '%s' "$input" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | tr -d '"\\\\[:cntrl:]')"
     fi
-    msg="$(printf '%s' "$input" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | tr -d '"\\\\[:cntrl:]')"
     sid="$(session_id)"
     # CC§8
     bgl=""
@@ -285,8 +321,9 @@ case "$event" in
         [ -n "$from" ] && from=',"${FROM_SESSION_FIELD}":"'"$from"'"'
         ;;
     esac
-    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s"%s%s%s}\\n' "$tab" "$event" "$sid" "$msg" "$tm" "$bgl" "$crons" "$from" >> "$log"
+    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s","at":%s%s%s%s}\\n' "$tab" "$event" "$sid" "$msg" "$tm" "$(date +%s)" "$bgl" "$crons" "$from" >> "$log"
     if [ "$event" = "prompt" ]; then
+      shell_wrote_by_finished_background_commands
       # CC§13 CC§19 ADR-0028
       flag=""
       id="$(printf '%s' "$input" | LC_ALL=C sed -n -E 's/.*\\\\n\\(Koloft message ([A-Za-z0-9-]+)\\)\\\\n<\\/cross-session-message>".*/\\1/p')"
@@ -295,21 +332,25 @@ case "$event" in
         *'"prompt":"<cross-session-message from-mode=\\"'*)
           [ -n "$id" ] && grep -qxF "$id" "$reg/$tab${SENT_IDS_SUFFIX}" 2>/dev/null && sent=1 ;;
       esac
-      case "$(prompt_body | LC_ALL=C sed -E 's/^<cross-session-message( [a-z-]+=\\\\"[^"\\\\]*\\\\")*>\\\\n//')" in
+      case "$(prompt_body | LC_ALL=C sed -E -e 's/^(${NOT_VISIBLE_ASCII_ERE}*<cross-session-message( [a-z-]+=\\\\"[^"\\\\]*\\\\")*>\\\\n)+//' -e ${CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII})" in
 ${messageArms('        ', ARMS)}
         *)
-          case "$input" in
-            *'"prompt":"<cross-session-message '*|*'"prompt":"<task-notification>'*|*'"prompt":"<agent-message '*) ;;
+          case "$(prompt_body | LC_ALL=C sed -E ${CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII})" in
+            '<cross-session-message '*|'<task-notification>'*|'<agent-message '*) ;;
             *)
               ${QUOTE_UNLESS_KOLOFT_SAVED_THE_OWNERS_WORDS}
               [ -f "$reg/$tab.conductor" ] && : > "$reg/$tab.typed"
               ;;
           esac ;;
       esac
+      # CC§17
+      beside="$reg/$tab${BESIDE_FIRST_PROMPT_SUFFIX}"
+      [ -f "$beside" ] && { flag="$(cat "$beside")$flag"; rm -f "$beside" "$said${HANDED_OVER_TASK_COMES_FIRST}"; }
+      conversation="$sid"
       remind_reply_language UserPromptSubmit "$flag"
     fi
     # CC§13 CC§14
-    [ "$event" = "stop" ] && rm -f "$reg/$tab.typed"
+    case "$event" in stop|stop-failed) rm -f "$reg/$tab.typed" ;; esac
     ;;
 esac
 exit 0
@@ -394,7 +435,11 @@ export function hookSettings(
       PostToolUseFailure: [shellAfter]
     }
   }
-  if (statusLine) settings.statusLine = statusLine
+  if (statusLine)
+    settings.statusLine = {
+      ...statusLine,
+      command: `${statusLine.command} ${quote(regDir)} ${quote(tabId)}`
+    }
   return settings
 }
 
@@ -406,6 +451,10 @@ function conductorMarker(regDir: string, tabId: string): string {
 export function writeConductorMarker(regDir: string, tabId: string, role: string): void {
   const output = { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: role } }
   fs.writeFileSync(conductorMarker(regDir, tabId), JSON.stringify(output))
+}
+
+export function leaveBesideFirstPrompt(regDir: string, tabId: string, text: string): void {
+  fs.writeFileSync(path.join(regDir, `${tabId}${BESIDE_FIRST_PROMPT_SUFFIX}`), noticeLine(text))
 }
 
 export function removeConductorMarker(regDir: string, tabId: string): void {
@@ -421,7 +470,7 @@ export const readAnythingIn = (folderAsTheRuleSpellsIt: string): string =>
 // CC§24
 const toolNamePartOf = (server: string): string => server.replace(/[^A-Za-z0-9_-]/g, '_')
 // ADR-0048 CC§24
-const allowEveryToolOf = (server: string): string => `mcp__${toolNamePartOf(server)}`
+export const allowEveryToolOf = (server: string): string => `mcp__${toolNamePartOf(server)}`
 
 // CC§6
 export function writeTabHookSettings(
@@ -434,6 +483,7 @@ export function writeTabHookSettings(
 ): string {
   fs.rmSync(statusLogOf(paths.regDir, tabId), { force: true })
   fs.rmSync(path.join(paths.regDir, `${tabId}.json`), { force: true })
+  fs.rmSync(levelShownFile(paths.regDir, tabId), { force: true })
   const settings = hookSettings(paths.hookScript, paths.regDir, tabId, { statusLine })
   // CC§13 ADR-0048 CC§24 CC§33
   settings.permissions = {

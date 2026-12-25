@@ -1,4 +1,32 @@
-import type { AdoptableTab, TabKind } from '@shared/types'
+import type { AdoptableTab, ShellTabBack, TabKind } from '@shared/types'
+
+export interface ShellSnapshot {
+  id: string
+  cwd: string
+  alive: boolean
+  util: boolean
+  ownerTabId?: string
+  title?: string
+}
+
+export function shellsComingBack(
+  ptys: ShellSnapshot[],
+  ownersBack: ReadonlySet<string>
+): { back: ShellTabBack[]; nobodyShows: string[] } {
+  const back: ShellTabBack[] = []
+  const nobodyShows: string[] = []
+  for (const p of ptys) {
+    if (!p.util || !p.alive) continue
+    if (!p.ownerTabId || !ownersBack.has(p.ownerTabId)) {
+      nobodyShows.push(p.id)
+      continue
+    }
+    const shell: ShellTabBack = { id: p.id, ownerTabId: p.ownerTabId, cwd: p.cwd }
+    if (p.title) shell.title = p.title
+    back.push(shell)
+  }
+  return { back, nobodyShows }
+}
 
 export interface PtySnapshot {
   id: string

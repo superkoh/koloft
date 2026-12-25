@@ -22,8 +22,6 @@ $ koloft secret sudo Password: /usr/bin/sudo -A brew services restart nginx  →
 sudo asked: Password:
   label: Your sudo password
   exit 1: koloft: the owner did not answer in time; nothing was passed on.
-$ koloft secret sudo Password: /usr/bin/sudo -A brew services restart nginx  → {"typed":"pw"}
-  exit 1: koloft: the owner is asleep and cannot give a password or a code now. Skip this step, go on with the rest, and say in your report that it waits for the owner.
 $ koloft secret sudo  → {"typed":"pw"}
   header: 🔑 **NAME** asks for your sudo password
   body: Command: `sudo`

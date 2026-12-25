@@ -1,8 +1,8 @@
 import fs from 'fs'
 import path from 'path'
-import type { BackendId, SessionStatus } from '@shared/types'
+import { MODEL_AT_CAPACITY, type BackendId, type SessionStatus } from '@shared/types'
 
-import type { Turn } from '@shared/turns'
+import { formatFailedTurnReply, type Turn } from '@shared/turns'
 import { newerSnowflake } from '@plugins/discord/shared/channels'
 import { safeDownloadName } from '@shared/downloadName'
 import { errorText } from '@core/errorText'
@@ -47,7 +47,9 @@ const THE_TURN_IT_ANSWERED_GOES_ON: ReadonlySet<string> = new Set([
   ANSWER_NOT_TAKEN,
   NO_TAKEN_WORDS_NOT_SENT
 ])
-export const HELD_ASKS_CHECKED_EVERY_MS = 30_000
+export const HELD_ASKS_CHECKED_EVERY_MS =
+  (process.env.KOLOFT_TEST_BACKGROUND === '1' && Number(process.env.KOLOFT_HELD_ASKS_CHECK_MS)) ||
+  30_000
 
 export interface Destination extends Recipient {
   channelId: string
@@ -83,7 +85,6 @@ export interface RelayDeps {
   download(url: string): Promise<Buffer>
   owner(): string | undefined
   ownerAway(): boolean
-  ownerWrote(): void
   butlerName(): string
   destinationOf(channelId: string): Destination | undefined
   channels(): CaughtUpChannel[]
@@ -95,12 +96,22 @@ export interface RelayDeps {
   withButtons(tabId: string, askId: string, view: DialogView, card: Card): Card
   askPlaced(card: Card, at: PlacedAsk | undefined): void
   handOver: Pick<HandOver, 'hand' | 'delivering'>
+  turnOver(tabId: string): boolean
+  ownerTookOver(tabId: string): void
+  ownerSpoke(tabId: string): void
+  replyNotTaken(tabId: string): void
   attachmentsDir: string
 }
 
 type DiscordAnswer = 'message' | 'turn'
+type AnswerClaim = { answer: DiscordAnswer }
 
 type SendTo = (channelId: string) => Promise<void>
+
+interface QueuedCard {
+  channelId: string
+  stillAsked(): boolean
+}
 
 function slashTextOf(content: string): string | undefined {
   const text = content.trim()
@@ -112,20 +123,60 @@ function withoutOne(texts: string[], text: string): string[] {
   return i < 0 ? texts : [...texts.slice(0, i), ...texts.slice(i + 1)]
 }
 
+function failedTurnDiscordText(turn: Turn): string {
+  return formatFailedTurnReply(turn, '⚠ Turn failed')
+}
+
+function addAfter(sending: Map<string, Promise<void>>, key: string, step: Promise<unknown>): void {
+  const done: Promise<void> = Promise.allSettled([sending.get(key), step]).then(() => {
+    if (sending.get(key) === done) sending.delete(key)
+  })
+  sending.set(key, done)
+}
+
+interface Typed {
+  quiet: boolean
+  said: string
+  putBackOnce?: boolean
+}
+
+interface RunningTurn {
+  took: Typed[]
+  joinedByWordsNotHandedOver: boolean
+}
+
+function typedIn(turn: Turn, typed: Typed[]): Set<Typed> {
+  const taken = new Set<Typed>()
+  for (const line of turn.said) {
+    let rest = line.text
+    for (const t of typed) {
+      const at = taken.has(t) ? -1 : rest.indexOf(t.said)
+      if (at < 0) continue
+      taken.add(t)
+      rest = rest.slice(0, at) + rest.slice(at + t.said.length)
+    }
+  }
+  return taken
+}
+
 export class DiscordRelay {
   private commands = 0
   private seenLive = new Set<string>()
   private posted = new Map<string, string>()
   private seenAsAsked = new Map<string, string>()
   private quietTexts = new Map<string, string[]>()
-  private quietTurns = new Set<string>()
-  private answering = new Map<string, DiscordAnswer>()
+  private typedNotStarted = new Map<string, Typed[]>()
+  private running = new Map<string, RunningTurn>()
+  private answering = new Map<string, AnswerClaim[]>()
   private turnsEnded = new Map<string, number>()
   private held = new Set<string>()
   private answerGoingIn = new Map<string, Promise<void>>()
   private unreadable = new Set<string>()
+  private replyLost = new Set<string>()
   private shownNotSent = new Map<string, SendTo[]>()
-  private sending = new Map<string, Promise<void>>()
+  private sendingByTab = new Map<string, Promise<void>>()
+  private sendingByChannel = new Map<string, Promise<void>>()
+  private queuedCards = new Map<string, QueuedCard[]>()
   private heldCheck: ReturnType<typeof setInterval> | undefined
 
   constructor(private d: RelayDeps) {
@@ -139,33 +190,74 @@ export class DiscordRelay {
   }
 
   answeringDiscord(tab: string): boolean {
-    return this.answering.has(tab)
+    return !!this.answering.get(tab)?.length
   }
 
   reaches(tab: string): boolean {
-    return this.answering.has(tab) || this.d.ownerAway()
+    return this.answeringDiscord(tab) || this.d.ownerAway()
   }
 
-  private answersDiscord(tab: string, answer: DiscordAnswer): void {
-    if (this.answering.get(tab) !== 'message') this.answering.set(tab, answer)
+  lostAReply(tab: string): boolean {
+    return this.replyLost.has(tab)
+  }
+
+  private replyNotTaken(tab: string): void {
+    const status = this.d.status(tab)
+    if (!status) return
+    this.replyLost.add(tab)
+    if (status !== 'waiting' && status !== 'idle') return
+    this.d.replyNotTaken(tab)
+    this.replyLost.delete(tab)
+  }
+
+  private answersDiscord(tab: string, answer: DiscordAnswer): AnswerClaim {
+    const claim = { answer }
+    this.answering.set(tab, [...(this.answering.get(tab) ?? []), claim])
+    return claim
+  }
+
+  private answersAnAsk(tab: string): boolean {
+    return this.d.status(tab) === 'approval' || this.d.awaitsInput(tab) || !!this.d.asks.askNow(tab)
+  }
+
+  private typedMarks(quiet: boolean): HandingMarks {
+    let typed: Typed | undefined
+    return {
+      handing: (tab, said) => {
+        typed = { quiet, said }
+        this.typedNotStarted.set(tab, [...(this.typedNotStarted.get(tab) ?? []), typed])
+      },
+      notHanded: (tab) => {
+        const left = (this.typedNotStarted.get(tab) ?? []).filter((t) => t !== typed)
+        this.typedNotStarted.set(tab, left)
+      }
+    }
+  }
+
+  plainMarks(): HandingMarks {
+    return this.typedMarks(false)
   }
 
   private answerMarks(answer: DiscordAnswer): HandingMarks {
-    let before: DiscordAnswer | undefined
-    let set: DiscordAnswer | undefined
-    let turnsEnded = 0
+    let claim: AnswerClaim | undefined
+    let startsATurn = false
+    const order = answer === 'message' ? this.plainMarks() : undefined
     return {
-      handing: (tab) => {
-        before = this.answering.get(tab)
-        this.answersDiscord(tab, answer)
-        set = this.answering.get(tab)
-        turnsEnded = this.turnsEnded.get(tab) ?? 0
+      handing: (tab, said) => {
+        startsATurn = this.d.turnOver(tab) && !this.answersAnAsk(tab)
+        order?.handing(tab, said)
+        claim = this.answersDiscord(tab, answer)
       },
-      notHanded: (tab) => {
-        if (this.answering.get(tab) !== set) return
-        const turnUsedUp = before === 'turn' && this.turnsEnded.get(tab) !== turnsEnded
-        if (before && !turnUsedUp) this.answering.set(tab, before)
-        else this.answering.delete(tab)
+      notHanded: (tab, said) => {
+        order?.notHanded(tab, said)
+        this.answering.set(
+          tab,
+          (this.answering.get(tab) ?? []).filter((c) => c !== claim)
+        )
+      },
+      handed: (tab) => {
+        if (startsATurn) this.d.ownerTookOver(tab)
+        if (answer === 'message') this.d.ownerSpoke(tab)
       }
     }
   }
@@ -195,6 +287,10 @@ export class DiscordRelay {
   roomOpened(tab: string): void {
     this.answersDiscord(tab, 'turn')
     this.held.delete(tab)
+    const askedIn = this.d.askChannelOf(tab)
+    const queued = this.queuedCards.get(tab) ?? []
+    const queuedStillAsks = queued.some((card) => card.channelId === askedIn && card.stillAsked())
+    if (this.d.asks.askNow(tab) && queuedStillAsks) return
     this.posted.delete(tab)
     this.unreadable.delete(tab)
     this.postOpenAsk(tab)
@@ -206,9 +302,20 @@ export class DiscordRelay {
     if (this.d.status(tab) === 'approval' || this.d.awaitsInput(tab)) this.asksUnreadably(tab)
   }
 
+  private posts(channelId: string, text: string, replyTo?: string): Promise<unknown>[] {
+    return splitForDiscord(toDiscordMarkdown(text)).map((part) =>
+      this.d.link.post(channelId, part, replyTo)
+    )
+  }
+
   say(channelId: string, text: string, replyTo?: string): void {
-    for (const part of splitForDiscord(toDiscordMarkdown(text)))
-      void this.d.link.post(channelId, part, replyTo).catch(() => undefined)
+    void Promise.allSettled(this.posts(channelId, text, replyTo))
+  }
+
+  private sayItsReply(tab: string, channelId: string, reply: string): void {
+    void Promise.allSettled(this.posts(channelId, reply)).then((posted) => {
+      if (posted.some((p) => p.status === 'rejected')) this.replyNotTaken(tab)
+    })
   }
 
   card(channelId: string, card: Card): Promise<void> {
@@ -238,7 +345,6 @@ export class DiscordRelay {
     if (m.authorId !== this.d.owner()) return
     const dest = this.d.destinationOf(m.channelId)
     if (!dest) return
-    this.d.ownerWrote()
     this.seenLive.add(m.id)
     this.take(dest, m)
   }
@@ -321,19 +427,69 @@ export class DiscordRelay {
     })
   }
 
-  readonly quietMarks: HandingMarks = {
-    handing: (tab, said) => {
-      this.quietTurns.add(tab)
-      this.quietTexts.set(tab, [...(this.quietTexts.get(tab) ?? []), said])
-    },
-    notHanded: (tab, said) => {
-      this.quietTurns.delete(tab)
-      this.quietTexts.set(tab, withoutOne(this.quietTexts.get(tab) ?? [], said))
+  quietMarks(): HandingMarks {
+    const order = this.typedMarks(true)
+    return {
+      handing: (tab, said) => {
+        order.handing(tab, said)
+        this.quietTexts.set(tab, [...(this.quietTexts.get(tab) ?? []), said])
+      },
+      notHanded: (tab, said) => {
+        order.notHanded(tab, said)
+        this.quietTexts.set(tab, withoutOne(this.quietTexts.get(tab) ?? [], said))
+      }
     }
   }
 
   quietTurn(tab: string): boolean {
-    return this.quietTurns.has(tab)
+    const run = this.running.get(tab)
+    return (
+      !!run &&
+      !run.joinedByWordsNotHandedOver &&
+      run.took.length > 0 &&
+      run.took.every((t) => t.quiet)
+    )
+  }
+
+  modelBusy(tab: string): void {
+    const channelId = this.d.replyChannelOf(tab)
+    if (!channelId || !this.reaches(tab) || this.quietTurn(tab)) return
+    this.say(channelId, `⚠ ${MODEL_AT_CAPACITY}.`)
+  }
+
+  turnStarted(tab: string): void {
+    const before = this.d.status(tab)
+    if (before === 'approval') return
+    const [next, ...rest] = this.typedNotStarted.get(tab) ?? []
+    this.typedNotStarted.set(tab, rest)
+    const going = before === 'working' ? this.running.get(tab) : undefined
+    if (!going) this.replyLost.delete(tab)
+    const run = going ?? { took: [], joinedByWordsNotHandedOver: false }
+    this.running.set(tab, run)
+    if (next) run.took.push(next)
+    else run.joinedByWordsNotHandedOver = true
+  }
+
+  startedOver(tab: string): void {
+    this.typedNotStarted.delete(tab)
+    this.running.delete(tab)
+  }
+
+  private typedSeenEnding(tab: string, turn: Turn, endedAfterTheNextBegan: boolean): void {
+    const run = this.running.get(tab)
+    const waiting = this.typedNotStarted.get(tab) ?? []
+    const taken = typedIn(turn, [...(run?.took ?? []), ...waiting])
+    const left = run?.took.filter((t) => !taken.has(t)) ?? []
+    const lastTaken = waiting.findLastIndex((t) => taken.has(t))
+    const stillWaiting = waiting.slice(lastTaken + 1)
+    if (run && endedAfterTheNextBegan && left.length) {
+      run.took = left
+      return void this.typedNotStarted.set(tab, stillWaiting)
+    }
+    this.running.delete(tab)
+    const putBack = left.filter((t) => !t.putBackOnce)
+    for (const t of putBack) t.putBackOnce = true
+    this.typedNotStarted.set(tab, [...putBack, ...stillWaiting])
   }
 
   private async textOf(m: DiscordMessage): Promise<string> {
@@ -351,13 +507,19 @@ export class DiscordRelay {
     return `(attached file: ${JSON.stringify(file)})`
   }
 
-  turnEnded(tabId: string, turn: Turn): void {
+  turnEnded(
+    tabId: string,
+    turn: Turn,
+    onlyAnsweredANudge = false,
+    endedAfterTheNextBegan = false
+  ): void {
     this.turnsEnded.set(tabId, (this.turnsEnded.get(tabId) ?? 0) + 1)
-    this.quietTurns.delete(tabId)
+    this.typedSeenEnding(tabId, turn, endedAfterTheNextBegan)
     this.shownNotSent.delete(tabId)
     const answers = turn.said.some((line) => line.text.startsWith(DISCORD_PREFIX))
     const reaches = answers || this.reaches(tabId)
-    if (answers || this.answering.get(tabId) === 'turn') this.answering.delete(tabId)
+    const claims = this.answering.get(tabId) ?? []
+    this.answering.set(tabId, answers ? [] : claims.filter((c) => c.answer === 'message'))
     const left = [...(this.quietTexts.get(tabId) ?? [])]
     let quiet = turn.said.length > 0
     for (const line of turn.said) {
@@ -368,7 +530,18 @@ export class DiscordRelay {
     this.quietTexts.set(tabId, left)
     if (quiet) return
     const channelId = this.d.replyChannelOf(tabId)
-    if (channelId && reaches && turn.reply.trim()) this.say(channelId, turn.reply)
+    if (!channelId || !reaches) return
+    if (turn.cutShort === 'failed') return this.say(channelId, failedTurnDiscordText(turn))
+    if (onlyAnsweredANudge || !turn.reply.trim()) return
+    const copies = this.sendingByTab.get(tabId)
+    if (!copies) return this.sayItsReply(tabId, channelId, turn.reply)
+    this.cardsWaitFor(
+      tabId,
+      channelId,
+      copies.then(() => {
+        if (this.turnsEnded.has(tabId)) this.sayItsReply(tabId, channelId, turn.reply)
+      })
+    )
   }
 
   askerName(tab: string): string {
@@ -420,11 +593,9 @@ export class DiscordRelay {
     this.shownNotSent.set(tab, [...(this.shownNotSent.get(tab) ?? []), send])
   }
 
-  cardsWaitFor(tab: string, step: Promise<unknown>): void {
-    const done: Promise<void> = Promise.allSettled([this.sending.get(tab), step]).then(() => {
-      if (this.sending.get(tab) === done) this.sending.delete(tab)
-    })
-    this.sending.set(tab, done)
+  cardsWaitFor(tab: string, channelId: string, step: Promise<unknown>): void {
+    addAfter(this.sendingByTab, tab, step)
+    addAfter(this.sendingByChannel, channelId, step)
   }
 
   private afterShownNotSent(
@@ -434,17 +605,23 @@ export class DiscordRelay {
     stillAsked: () => boolean
   ): void {
     const sends = this.shownNotSent.get(tab) ?? []
-    const before = this.sending.get(tab)
+    const before = this.sendingByChannel.get(channelId)
     if (!before && !sends.length) return post()
     this.shownNotSent.delete(tab)
+    const queued: QueuedCard = { channelId, stillAsked }
+    this.queuedCards.set(tab, [...(this.queuedCards.get(tab) ?? []), queued])
     this.cardsWaitFor(
       tab,
+      channelId,
       sends
         .reduce(
           (sent, send) => sent.then(() => send(channelId)).catch(() => undefined),
           before ?? Promise.resolve()
         )
         .then(() => {
+          const left = (this.queuedCards.get(tab) ?? []).filter((card) => card !== queued)
+          if (left.length) this.queuedCards.set(tab, left)
+          else this.queuedCards.delete(tab)
           if (stillAsked()) post()
         })
     )
@@ -519,10 +696,12 @@ export class DiscordRelay {
     this.turnsEnded.delete(tab)
     this.held.delete(tab)
     this.unreadable.delete(tab)
-    this.quietTurns.delete(tab)
+    this.replyLost.delete(tab)
+    this.startedOver(tab)
     this.quietTexts.delete(tab)
     this.shownNotSent.delete(tab)
-    this.sending.delete(tab)
+    this.sendingByTab.delete(tab)
+    this.queuedCards.delete(tab)
   }
 
   // PLATFORM§39

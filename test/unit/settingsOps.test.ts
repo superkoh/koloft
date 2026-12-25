@@ -13,6 +13,7 @@ import {
   DEFAULT_SETTINGS
 } from '@shared/settingsOps'
 import { GLOBAL_SCOPE } from '@shared/scope'
+import type { Settings } from '@shared/types'
 
 const EVERY_ACCOUNT_KIND_AS_SAVED_ON_DISK = ['oauth', 'apikey', 'custom', 'codex-home', 'agy-home']
 
@@ -28,7 +29,7 @@ describe('buildResetPatch (FR-12)', () => {
     expect(buildResetPatch()).not.toHaveProperty('discord')
   })
 
-  it('carries every non-account default — browser control, keep-awake, the Notes size and the first-run welcome and tips included', () => {
+  it('carries every non-account default — browser control, keep-awake, whether sessions ask what’s next (back on), the Notes size and the first-run welcome and tips included', () => {
     const patch = buildResetPatch()
     expect(Object.keys(patch).sort()).toEqual(
       [
@@ -45,7 +46,6 @@ describe('buildResetPatch (FR-12)', () => {
         'hintsOff',
         'hintsSeen',
         'keepAwake',
-        'ownerAsleepSince',
         'onboardingSeen',
         'notesFolded',
         'notesHeight',
@@ -54,6 +54,7 @@ describe('buildResetPatch (FR-12)', () => {
         'notifyExited',
         'notifyTurnDone',
         'pluginsOn',
+        'sessionsAskWhatIsNext',
         'sidebarHidden',
         'sidebarWidth',
         'statuslineBuiltin',
@@ -64,6 +65,7 @@ describe('buildResetPatch (FR-12)', () => {
     expect(patch.fontSize).toBe(DEFAULT_SETTINGS.fontSize)
     expect(patch.statuslineBuiltin).toBe(DEFAULT_SETTINGS.statuslineBuiltin)
     expect(patch.sidebarWidth).toBe(DEFAULT_SETTINGS.sidebarWidth)
+    expect(patch.sessionsAskWhatIsNext).toBe(true)
   })
 })
 
@@ -82,6 +84,15 @@ describe('sanitizeSettingsPatch (FR-13)', () => {
 
   it('strips the session defaults, which only the main process writes, since only it knows which repository a folder is', () => {
     const patch = { sessionDefaults: { '/x': { picks: {} } }, fontSize: 20 } as never
+    expect(sanitizeSettingsPatch(patch)).toEqual({ fontSize: 20 })
+  })
+
+  // ADR-0069
+  it('strips the owner’s answers about projects’ own settings, which only the main process writes', () => {
+    const patch = {
+      projectSettingsAnswers: { '/x': { codex: { h: true } } },
+      fontSize: 20
+    } as never
     expect(sanitizeSettingsPatch(patch)).toEqual({ fontSize: 20 })
   })
 
@@ -209,32 +220,47 @@ describe('U-OB-03: sanitizeLoadedSettings and the onboarding keys', () => {
   })
 })
 
-describe('sanitizeLoadedSettings and the Assist choice', () => {
-  it('reads a choice an older Koloft saved, its switch on or off, as the tool it named, and anything else — or none at all — as not chosen yet', () => {
+describe('sanitizeLoadedSettings and the butler’s pick', () => {
+  it('reads the "Runs on" choice an older Koloft saved, its switch on or off, as the butler’s own agent, so the butler keeps running where it ran; anything else, or none at all, as no pick', () => {
     for (const on of [true, false])
       expect(sanitizeLoadedSettings({ assist: { on, backend: 'codex' } }).assist).toEqual({
-        backend: 'codex'
+        butler: { backend: 'codex' }
       })
     for (const assist of [undefined, null, 'claude', { on: true }, { backend: 'gpt' }])
       expect(sanitizeLoadedSettings({ fontSize: 13, assist }).assist).toEqual({})
   })
 
-  it('keeps each job’s own pick, and drops a pick that names no tool, a model name no command line takes, and Max on a small job', () => {
+  it('reads an older butler row as the butler’s pick, over the "Runs on" choice, and drops the small jobs’ old picks without a word', () => {
     const rows = {
-      turn: { backend: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
-      route: { backend: 'claude', model: 'has space', effort: 'max' },
-      title: { backend: 'nope', model: 'haiku' },
-      docs: { model: 'haiku' },
-      butler: { backend: 'agy', effort: 'max' },
-      unknown: { backend: 'claude', model: 'haiku' }
+      handover: { backend: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
+      title: { backend: 'claude', model: 'haiku' },
+      butler: { backend: 'agy', model: 'neon', effort: 'max' }
     }
-    expect(sanitizeLoadedSettings({ assist: { rows } }).assist).toEqual({
-      rows: {
-        turn: { backend: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
-        route: { backend: 'claude' },
-        butler: { backend: 'agy', effort: 'max' }
-      }
+    expect(sanitizeLoadedSettings({ assist: { backend: 'claude', rows } }).assist).toEqual({
+      butler: { backend: 'agy', model: 'neon', effort: 'max' }
     })
+    expect(
+      sanitizeLoadedSettings({ assist: { backend: 'claude', rows: { title: rows.title } } }).assist
+    ).toEqual({ butler: { backend: 'claude' } })
+  })
+
+  it('keeps the butler’s pick as saved, dropping a model name no command line takes and a pick that names no agent', () => {
+    expect(
+      sanitizeLoadedSettings({
+        assist: { butler: { backend: 'codex', model: 'has space', effort: 'max' } }
+      }).assist
+    ).toEqual({ butler: { backend: 'codex', effort: 'max' } })
+    expect(sanitizeLoadedSettings({ assist: { butler: { model: 'opus' } } }).assist).toEqual({})
+  })
+
+  it('reading back the pick it upgraded changes nothing', () => {
+    for (const before of [
+      { backend: 'codex' },
+      { backend: 'claude', rows: { butler: { backend: 'agy', effort: 'max' } } }
+    ]) {
+      const once = JSON.parse(JSON.stringify(sanitizeLoadedSettings({ assist: before })))
+      expect(sanitizeLoadedSettings(once).assist).toEqual(once.assist)
+    }
   })
 
   it('About ▸ Reset leaves the choice alone', () => {
@@ -262,7 +288,7 @@ describe('sanitizeLoadedSettings and the "skip permission prompts" answer Koloft
 })
 
 describe('sanitizeLoadedSettings and the session defaults of each repository', () => {
-  it('keeps a pick with a model name a command line takes and a known effort, the trimmed rules, and drops what is left empty', () => {
+  it('keeps a pick with a model name a command line takes and a known effort, drops the rules for picking a model an older Koloft saved, and drops what is left empty, a workspace that held only rules too', () => {
     expect(
       sanitizeLoadedSettings({
         sessionDefaults: {
@@ -275,14 +301,14 @@ describe('sanitizeLoadedSettings and the session defaults of each repository', (
             },
             rules: '  Docs: sonnet, low.  '
           },
+          '/work/only-rules': { picks: {}, rules: 'Docs: sonnet, low.' },
           '/work/empty': { picks: { claude: {} }, rules: '   ' },
           '/work/junk': 3
         } as never
       }).sessionDefaults
     ).toEqual({
       'octo/app': {
-        picks: { claude: { model: 'opus', effort: 'high' }, agy: { effort: 'low' } },
-        rules: 'Docs: sonnet, low.'
+        picks: { claude: { model: 'opus', effort: 'high' }, agy: { effort: 'low' } }
       }
     })
   })
@@ -290,6 +316,53 @@ describe('sanitizeLoadedSettings and the session defaults of each repository', (
   it('About ▸ Reset leaves them alone, like the to-do notes', () => {
     expect(buildResetPatch()).not.toHaveProperty('sessionDefaults')
   })
+})
+
+describe('sanitizeLoadedSettings and Koloft’s own default model of each agent (Settings ▸ Sessions ▸ Default model)', () => {
+  it('fills nothing in for any agent, whether the owner is brand-new, updates from a Koloft that had no such setting, or cleared it', () => {
+    expect(sanitizeLoadedSettings(undefined).koloftPicks).toEqual({})
+    expect(sanitizeLoadedSettings({ fontSize: 13 }).koloftPicks).toEqual({})
+    expect(sanitizeLoadedSettings({ fontSize: 13, koloftPicks: {} }).koloftPicks).toEqual({})
+  })
+
+  it('keeps each agent’s saved pick, the Opus and High an earlier Koloft filled in for Claude and an agent switched off included, and drops a pick no command line takes or that names no agent', () => {
+    expect(
+      sanitizeLoadedSettings({
+        sessionMethods: {
+          defaultBackend: 'claude',
+          enabled: { claude: true, codex: false, agy: true }
+        },
+        koloftPicks: {
+          claude: { model: 'opus', effort: 'high' },
+          codex: { model: 'gpt-6.1-sol' },
+          agy: { model: 'has space', effort: 'ultra' },
+          nobody: { model: 'opus' }
+        }
+      }).koloftPicks
+    ).toEqual({ claude: { model: 'opus', effort: 'high' }, codex: { model: 'gpt-6.1-sol' } })
+  })
+
+  it('is written by the window, where the owner picks it', () => {
+    const patch = { koloftPicks: { codex: { model: 'gpt-6.1-sol' } } } as Partial<Settings>
+    expect(sanitizeSettingsPatch(patch)).toEqual(patch)
+  })
+
+  it('About ▸ Reset leaves it alone', () => {
+    expect(buildResetPatch()).not.toHaveProperty('koloftPicks')
+  })
+})
+
+// ADR-0069
+it('sanitizeLoadedSettings keeps the owner’s answers about projects’ own settings, and reads nothing but a plain yes or no in the file as one', () => {
+  const load = (projectSettingsAnswers: unknown): unknown =>
+    sanitizeLoadedSettings({ projectSettingsAnswers } as never).projectSettingsAnswers
+  const answers = { '/x': { codex: { a: true, b: false } } }
+  expect(load(answers)).toEqual(answers)
+  expect(load({ '/x': { codex: { a: 'yes', b: 1, c: false } } })).toEqual({
+    '/x': { codex: { c: false } }
+  })
+  for (const damaged of [undefined, 'yes', [true], { '/x': true }])
+    expect(JSON.stringify(load(damaged))).not.toContain('true')
 })
 
 describe('sanitizeLoadedSettings and where new projects go', () => {
@@ -321,6 +394,12 @@ describe('sanitizeLoadedSettings and keys Koloft no longer has', () => {
     expect(sanitizeLoadedSettings({ fontSize: 13, showUsage: true } as never)).not.toHaveProperty(
       'showUsage'
     )
+  })
+
+  it('drops the time an older build saved while its owner-asleep switch was on, so the next save clears it from disk', () => {
+    expect(
+      sanitizeLoadedSettings({ fontSize: 13, ownerAsleepSince: 1_700_000_000_000 } as never)
+    ).not.toHaveProperty('ownerAsleepSince')
   })
 })
 
@@ -439,23 +518,17 @@ describe('session methods', () => {
       enabled: { claude: true, codex: false, agy: false }
     })
   })
-  it('moves Assist off a method that is switched off, to the default method, takes back a job’s pick of it, and leaves the picks of methods that are on', () => {
-    const off = { claude: false, codex: true, agy: true }
+  it('keeps the butler’s pick of a method that is switched off, so it applies again once that method is back on', () => {
+    const pick = { backend: 'claude', model: 'opus', effort: 'high' }
     expect(
       sanitizeLoadedSettings({
-        assist: {
-          backend: 'claude',
-          rows: { turn: { backend: 'claude', model: 'opus' }, route: { backend: 'agy' } }
-        },
-        sessionMethods: { defaultBackend: 'codex', enabled: off }
+        assist: { butler: pick },
+        sessionMethods: {
+          defaultBackend: 'codex',
+          enabled: { claude: false, codex: true, agy: true }
+        }
       }).assist
-    ).toEqual({ backend: 'codex', rows: { route: { backend: 'agy' } } })
-    expect(
-      sanitizeLoadedSettings({
-        assist: { backend: 'agy' },
-        sessionMethods: { defaultBackend: 'codex', enabled: off }
-      }).assist
-    ).toEqual({ backend: 'agy' })
+    ).toEqual({ butler: pick })
   })
 })
 
@@ -530,7 +603,7 @@ describe('loading settings written before the butler', () => {
       assist: { on: false, backend: 'codex' },
       skipPermissions: true
     })
-    expect(s.assist).toEqual({ backend: 'codex' })
+    expect(s.assist).toEqual({ butler: { backend: 'codex' } })
     expect(s.skipPermissionsAgreed).toBe(true)
   })
 
@@ -614,7 +687,7 @@ describe('a settings file an older Koloft wrote', () => {
     `)
   })
 
-  it('loads every key exactly as before: each key the file holds cleaned as before, retired keys dropped, a key Koloft does not know kept, every other key at its default', () => {
+  it('loads every key exactly as before: each key the file holds cleaned as before, retired keys dropped, a key Koloft does not know kept, every other key at its default but those an upgrade fills', () => {
     const loaded = sanitizeLoadedSettings(older) as unknown as Record<string, unknown>
     const fromFile = Object.fromEntries(
       Object.keys(older)
@@ -680,7 +753,9 @@ describe('a settings file an older Koloft wrote', () => {
           },
         ],
         "assist": {
-          "backend": "claude",
+          "butler": {
+            "backend": "claude",
+          },
         },
         "butler": {
           "formerNames": [

@@ -1,7 +1,7 @@
 import path from 'path'
 import type { McpServer } from '@shared/types'
 import type { AgentCatalog, AgentOneShot } from '@core/agent/agentsMain'
-import type { ModelAndEffort } from '@core/assistModels'
+import { WORDS_NOT_PROBED, type ModelAndEffort } from '@core/assistModels'
 import { runsPlaywrightMcp } from '../../../main/browserControlEnv'
 import {
   asRecord,
@@ -49,13 +49,16 @@ export function claudePlaywrightServers(
   projectKey: string
 ): string[] {
   const doc = parsed(claudeJson)
-  const loaded = Object.assign(
-    {},
-    asRecord(doc.mcpServers),
-    ...projectFilesFarthestFirst.map((text) => asRecord(parsed(text).mcpServers)),
-    asRecord(asRecord(asRecord(doc.projects)[projectKey]).mcpServers)
-  )
-  return turnedOn(loaded)
+  return playwrightServersIn([
+    doc.mcpServers,
+    ...projectFilesFarthestFirst.map((text) => parsed(text).mcpServers),
+    asRecord(asRecord(doc.projects)[projectKey]).mcpServers
+  ])
+}
+
+// ADR-0048 CC§22 CC§24
+export function playwrightServersIn(mcpServersWeakestFirst: unknown[]): string[] {
+  return turnedOn(Object.assign({}, ...mcpServersWeakestFirst.map(asRecord)))
     .filter(([, entry]) => runsPlaywrightMcp(entry.command, entry.args))
     .map(([name]) => name)
 }
@@ -92,14 +95,15 @@ export const claudeOneShot: AgentOneShot = {
   argv: (job, launch) => CLAUDE_ONE_SHOT(job.system, launch),
   stdin: (job) => job.prompt,
   answerFrom: (stdout) => stdout,
-  // CC§9
-  saysItHasNoSuchModel: /issue with the selected model/
+  stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED,
+  argsThatTurnEveryToolOff: []
 }
 
 export const claudeCatalog: AgentCatalog = {
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [],
+  moreSkillFoldersInTheHomeOfAMachine: () => [],
   // CC§31
-  listedModels: async () => undefined,
+  listedModelsOf: async () => undefined,
   oneShot: claudeOneShot,
   // CC§22
   mcpServersOn: async (folders) => {

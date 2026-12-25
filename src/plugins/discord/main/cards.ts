@@ -30,7 +30,28 @@ export interface Card {
 }
 
 export const CONDUCTOR_ACCENT = 0x99aab5
+export const INBOX_HIGH_ACCENT = 0xed4245
 const ACCENTS = [0x5865f2, 0x57f287, 0xfee75c, 0xeb459e, 0xed4245, 0x3ba55c, 0xf47b67, 0x00a8fc]
+
+export interface InboxHighCardAlert {
+  sourceName: string
+  title: string
+  where: Record<string, string>
+}
+
+export function inboxHighCard(notice: InboxHighCardAlert, butlerName: string): Card {
+  const where = Object.values(notice.where)
+    .map((v) => v.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join(' · ')
+  const body = where ? `${notice.title}\n-# ${where}` : notice.title
+  return {
+    accent: INBOX_HIGH_ACCENT,
+    header: `**Inbox · High** · ${notice.sourceName}`,
+    body,
+    footer: `-# Reply here to ask ${butlerName} to handle it, or open Inbox on your Mac.`
+  }
+}
 
 export function accentOf(name: string): number {
   let hash = 0

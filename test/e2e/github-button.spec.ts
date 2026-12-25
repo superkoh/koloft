@@ -326,8 +326,8 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
     const { app, page } = await startWithGithub(env)
     try {
       await expect(ghButton(page).locator('.ci')).toHaveClass(/\bpass\b/, { timeout: 30_000 })
-      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toContain(
-        'GH_TOKEN=gho_e2e_bob GH_ENTERPRISE_TOKEN= GH_HOST=github.com'
+      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toMatch(
+        /^GH_TOKEN=gho_e2e_bob GH_ENTERPRISE_TOKEN=\S+ GH_HOST=github\.com args=pr checks /m
       )
     } finally {
       await app.close().catch(() => {})
@@ -426,7 +426,7 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
     }
   })
 
-  test('G15: turning GitHub off in Settings ▸ Plugins while its button shows takes the button and the sidebar counts away, keeps the branch button whose Commit… and Push still work, and turning it on brings them back, the window working throughout', async ({
+  test('G15: turning GitHub off in Settings ▸ Connectors while its button shows takes the button and the sidebar counts away, keeps the branch button whose Commit… and Push still work, and turning it on brings them back, the window working throughout', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -440,7 +440,7 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
     const counts = page.locator('.ws-gh')
     const setGithub = async (on: boolean): Promise<void> => {
       await openSettings(page)
-      await page.locator('.set-ni', { hasText: 'Plugins' }).click()
+      await page.locator('.set-ni', { hasText: 'Connectors' }).click()
       await page.getByRole('switch', { name: 'GitHub', exact: true }).setChecked(on)
       await closeSettings(page)
     }

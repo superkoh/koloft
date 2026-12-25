@@ -16,6 +16,7 @@ import { setGuestLimit } from './helpers/env'
 import { guestByUrl } from './helpers/browser'
 import {
   waitPanelAttached,
+  WORKBENCH,
   wbActiveTab,
   wbFrozenTabs,
   wbTabByTitle,
@@ -59,7 +60,9 @@ test.describe('Workbench web guests: no layout change tears one down, the tab ca
     await startSessionIn(page, 'ws-a')
     const url = server.page('/stateful', STATEFUL_PAGE)
     await agentOpen(page, url)
-    await wbTabs(page).nth(1).click()
+    await wbTabByTitle(page, /Stateful/)
+      .locator(WORKBENCH.tabLabel)
+      .click()
     await expect.poll(() => server.count('/stateful'), { timeout: 30_000 }).toBeGreaterThan(0)
 
     await inGuest(page, `document.getElementById('f').value = 'koloft-w04'; scrollTo(0, 900); 1`)

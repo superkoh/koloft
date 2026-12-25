@@ -12,6 +12,7 @@ import {
   guestByUrl,
   openTabs,
   overlayUrl,
+  popupPages,
   readExternalOpens,
   readOpenCalls
 } from './helpers/browser'
@@ -235,7 +236,7 @@ test.describe("App-level browser overlay: a page no session's Browser can show l
     }
   })
 
-  test('BB-14: window.open inside the overlay navigates in place, never into a strip', async ({
+  test('BB-14: window.open inside the overlay, also one opened empty and given its address after, navigates in place, never into a strip', async ({
     app,
     page,
     env
@@ -249,8 +250,13 @@ test.describe("App-level browser overlay: a page no session's Browser can show l
       await guest.locator('#open-popup').click()
 
       await expect.poll(() => overlayUrl(page), { timeout: 30_000 }).toBe(server.url('/next'))
+      await guest.evaluate((to) => {
+        window.open('')!.location.href = to
+      }, server.url('/b'))
+      await expect.poll(() => overlayUrl(page), { timeout: 30_000 }).toBe(server.url('/b'))
       expect(await page.locator(OVERLAY.root).count()).toBe(1)
       expect(await openTabs(page).count()).toBe(0)
+      await expect.poll(() => popupPages(app)).toEqual([])
       expect(readExternalOpens(env)).toEqual([])
     } finally {
       await server.close()

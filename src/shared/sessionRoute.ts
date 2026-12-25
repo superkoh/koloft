@@ -1,6 +1,7 @@
-import { worktreeBase } from './cronNames'
+import { ownersSessionFolderName } from './cronNames'
 import { ROUTABLE_FEATURES } from './paletteFeatures'
 import {
+  firstFreeName,
   isValidWorktreeName,
   NEW_WORKTREE_NAME_MAX_CHARS,
   newWorktreeNameFrom
@@ -175,14 +176,11 @@ export function distinctName(name: string, taken: string[]): string {
 }
 
 export function freshWorktreeName(
-  worktrees: { name: string }[],
+  taken: (name: string) => boolean | Promise<boolean>,
   now: number,
   wished?: string
-): string {
-  return distinctName(
-    wished ?? worktreeBase('session', now),
-    worktrees.map((w) => w.name)
-  )
+): Promise<string> {
+  return firstFreeName(wished ?? ownersSessionFolderName(now), taken)
 }
 
 function worktreeOf(raw: unknown, ws: RouteWorkspace): RouteWorktree | null {

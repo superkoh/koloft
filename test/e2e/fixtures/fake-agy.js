@@ -128,6 +128,8 @@ const STEP_TYPES = {
 const TOOL_STEP_TYPES = {
   write_to_file: 'CORTEX_STEP_TYPE_CODE_ACTION',
   replace_file_content: 'CORTEX_STEP_TYPE_CODE_ACTION',
+  write_file: 'CORTEX_STEP_TYPE_CODE_ACTION',
+  edit_file: 'CORTEX_STEP_TYPE_CODE_ACTION',
   run_command: 'CORTEX_STEP_TYPE_RUN_COMMAND',
   ask_question: 'CORTEX_STEP_TYPE_ASK_QUESTION',
   invoke_subagent: 'CORTEX_STEP_TYPE_INVOKE_SUBAGENT'
@@ -228,9 +230,24 @@ const csrfToken =
 const internalToken = crypto.randomUUID()
 
 const sentinel = (name) => path.join(home, name)
+const SAID_BY_KOLOFT = '(From Koloft:) '
 const VERSION = fs.existsSync(sentinel('fake-agy-version'))
   ? fs.readFileSync(sentinel('fake-agy-version'), 'utf8').trim()
-  : '1.4.0'
+  : '1.5.10'
+const versionAtLeast = (wanted) => {
+  const [a, b] = [VERSION, wanted].map((v) => v.split('.').map(Number))
+  const differs = a.findIndex((n, i) => n !== b[i])
+  return differs === -1 || a[differs] > b[differs]
+}
+// AGY§14
+const NAMES_LIKE_1_5_24 = versionAtLeast('1.5.24')
+const fileTool = (kind, file) =>
+  NAMES_LIKE_1_5_24
+    ? { name: kind === 'create' ? 'write_file' : 'edit_file', fileArg: { Path: file } }
+    : {
+        name: kind === 'create' ? 'write_to_file' : 'replace_file_content',
+        fileArg: { TargetFile: file }
+      }
 const readSentinel = (name, fallback) => {
   try {
     return fs.readFileSync(sentinel(name), 'utf8').trim()
@@ -592,10 +609,9 @@ function loadConversation(id) {
   })
 }
 
+// AGY§8
 const stringArgs = (args) =>
-  Object.fromEntries(
-    Object.entries(args).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)])
-  )
+  Object.fromEntries(Object.entries(args).map(([k, v]) => [k, JSON.stringify(v)]))
 function writeStep(c, record) {
   const index = c.nextStep++
   const full = {
@@ -606,6 +622,8 @@ function writeStep(c, record) {
     created_at: stepTime()
   }
   if (record.error) full.error = record.error
+  // AGY§21
+  if (record.type === 'PLANNER_RESPONSE') full.model = model.id
   if (record.tokens) {
     full.input_tokens = record.tokens.input
     full.cache_read_tokens = record.tokens.cacheRead
@@ -786,6 +804,7 @@ let pasteBuffer = null
 let trustCursor = 0
 const queue = []
 const backgroundTasks = new Map()
+const backgroundChildren = new Map()
 const term = {
   statusOn: process.env.AGY_CLI_OSC7501 === 'on',
   statusOff: process.env.AGY_CLI_OSC7501 === 'off',
@@ -821,6 +840,13 @@ function sendFrame(state, kind, message) {
   term.lastFrame = frame
   if (term.statusOn) process.stdout.write(frame)
 }
+// AGY§21
+function modelAsScriptsAreTold() {
+  const label = fs.existsSync(sentinel('fake-agy-model-names-without-version'))
+    ? model.display_name.replace(/ \d+(\.\d+)?(?= )/, '')
+    : model.display_name
+  return { ...model, id: label, display_name: label }
+}
 function statusInput() {
   const c = conversation
   const t = c?.totals ?? { input: 0, output: 0, cacheRead: 0, lastInput: 0 }
@@ -845,7 +871,8 @@ function statusInput() {
     conversation_title: c?.conversationTitle ?? null,
     cwd: process.cwd(),
     exceeds_200k_tokens: false,
-    model: term.agentState === 'authenticating' ? null : { ...model },
+    // AGY§21
+    model: term.agentState === 'authenticating' ? null : modelAsScriptsAreTold(),
     product: 'antigravity',
     sandbox: { enabled: flags['--sandbox'] === true },
     session_id: c?.id ?? '',
@@ -1044,15 +1071,16 @@ function beginUserTurn(turn, text) {
 async function modelCall(turn, response = {}) {
   const c = turn.conv
   const meta = { initialNumSteps: c.nextStep, invocationNum: turn.invocation }
-  const ephemeral = injectedTexts(fireHook('PreInvocation', c.id, meta), 'ephemeral')
+  const injected = fireHook('PreInvocation', c.id, meta)
+  c.systemMessages.push(...injectedTexts(injected, 'system'))
   appendJsonl(sentinel('fake-agy-injected.jsonl'), {
     event: 'request',
     conversationId: c.id,
     invocationNum: turn.invocation,
     systemMessages: c.systemMessages,
-    ephemeralMessages: ephemeral
+    ephemeralMessages: injectedTexts(injected, 'ephemeral')
   })
-  if (!printMode) await pause(turnDelayMs())
+  if (!printMode) await pause(turn.modelAnswersAfterMs ?? turnDelayMs())
   fireHook('PostInvocation', c.id, meta)
   turn.invocation++
   return writeStep(c, {
@@ -1067,7 +1095,10 @@ const stamped = (body) => {
   const now = stepTime()
   return `Created At: ${now}\nCompleted At: ${now}\n${body}`
 }
-function markIdle(c, fullyIdle = true) {
+// AGY§13 AGY§16
+const onlyDaemonsRun = (conversationId) =>
+  tasksOf(conversationId).every(({ task }) => task.isDaemon)
+function markIdle(c, fullyIdle = onlyDaemonsRun(c.id)) {
   updateSummary(c.id, { status: IDLE, not_fully_idle: fullyIdle ? 0 : 1 })
   streamPush(c, { status: IDLE, executorLoopStatus: IDLE, ...(fullyIdle && { fullyIdle }) })
 }
@@ -1075,7 +1106,7 @@ function fireStop(c, fields) {
   return fireHook('Stop', c.id, {
     error: '',
     executionNum: c.executions++,
-    fullyIdle: true,
+    fullyIdle: onlyDaemonsRun(c.id),
     ...fields
   })
 }
@@ -1090,15 +1121,15 @@ function stopBlockedWith(outs) {
   return undefined
 }
 async function finishTurn(turn, reply, options = {}) {
+  const c = turn.conv
+  await modelCall(turn, { content: reply })
+  say(reply)
   const {
-    fullyIdle = true,
+    fullyIdle = onlyDaemonsRun(c.id),
     terminationReason = 'NO_TOOL_CALL',
     ending = 'done',
     agentState = 'idle'
   } = options
-  const c = turn.conv
-  await modelCall(turn, { content: reply })
-  say(reply)
   const blocked = stopBlockedWith(fireStop(c, { fullyIdle, terminationReason }))
   if (typeof blocked === 'string') {
     appendJsonl(sentinel('fake-agy-injected.jsonl'), {
@@ -1185,7 +1216,7 @@ async function useTool(turn, tool) {
       error: verdict.denied,
       content: stamped('')
     })
-    if (tool.name === 'write_to_file' || tool.name === 'replace_file_content') say('Edited 1 file')
+    if (TOOL_STEP_TYPES[tool.name] === 'CORTEX_STEP_TYPE_CODE_ACTION') say('Edited 1 file')
     return { denied: verdict.denied }
   }
   if (tool.ask && (tool.ask.needed || verdict.forceAsk)) {
@@ -1228,8 +1259,13 @@ async function useTool(turn, tool) {
     error: result.error,
     content: stamped(result.content)
   })
-  if (!result.error && !result.background)
-    fireHook('PostToolUse', c.id, { error: '', stepIdx, toolCall })
+  if ((!result.error || result.postToolUse) && !result.background)
+    fireHook('PostToolUse', c.id, {
+      error: result.error ?? '',
+      stepIdx,
+      toolCall,
+      ...(result.hookResult !== undefined && { result: result.hookResult })
+    })
   return result
 }
 async function endToolTurn(turn, result, success, failure) {
@@ -1266,7 +1302,7 @@ function fileAsk(turn, file, kind) {
     },
     frame: [
       'permission',
-      `Approve ${create ? 'WriteToFile' : 'ReplaceFileContent'}: Write: ${file}`
+      `Approve ${NAMES_LIKE_1_5_24 ? 'Edit' : create ? 'WriteToFile' : 'ReplaceFileContent'}: Write: ${file}`
     ],
     screen: outside
       ? `${file}\n+ ${WRITTEN_BY_FAKE.trim()}\nReason: outside workspace\nAllow creation of this file?\n> 1. Yes, allow creation\n  2. Yes, and always allow non-workspace access\n  3. No, deny creation`
@@ -1337,7 +1373,13 @@ function commandAsk(cmd) {
         shellName
       }
     },
-    frame: ['permission', `Approve RunCommand: ${cmd}`.slice(0, RUN_COMMAND_MESSAGE_LENGTH)],
+    frame: [
+      'permission',
+      `Approve ${NAMES_LIKE_1_5_24 ? 'Bash' : 'RunCommand'}: ${cmd}`.slice(
+        0,
+        RUN_COMMAND_MESSAGE_LENGTH
+      )
+    ],
     screen: `Run this command?\n  ${cmd}\n> 1. Yes, run command\n  2. Yes, and always allow in this conversation (${prefix})\n  3. Yes, and always allow (Persist to settings.json)\n  4. No, cancel`,
     deniedError: `permission check failed for command ${cmd}: user denied permission`,
     onKey: (key) => {
@@ -1379,13 +1421,14 @@ function runCommandEnv(c, stepIdx, toolCall) {
     ANTIGRAVITY_AGENTAPI_EXE: process.argv[1]
   }
 }
-function runShell(shell, cmd, env, logFile) {
+function runShell(shell, cmd, env, logFile, started = () => {}) {
   return new Promise((resolve) => {
     const child = spawn(shell, ['-c', cmd], {
       cwd: process.cwd(),
       env,
       stdio: ['ignore', 'pipe', 'pipe']
     })
+    started(child)
     let output = ''
     const collect = (chunk) => {
       output += chunk
@@ -1401,8 +1444,9 @@ function runShell(shell, cmd, env, logFile) {
 async function writeScenario(turn, target) {
   const shown = target || 'fake-agy.txt'
   const file = path.resolve(process.cwd(), shown)
+  const tool = fileTool('create', file)
   const args = {
-    TargetFile: file,
+    ...tool.fileArg,
     CodeContent: WRITTEN_BY_FAKE,
     Overwrite: fs.existsSync(file),
     Description: `Write ${path.basename(file)}`,
@@ -1410,7 +1454,7 @@ async function writeScenario(turn, target) {
     toolSummary: path.basename(file)
   }
   const result = await useTool(turn, {
-    name: 'write_to_file',
+    name: tool.name,
     args,
     ask: fileAsk(turn, file, 'create'),
     run: async () => {
@@ -1437,8 +1481,9 @@ async function editScenario(turn, target) {
     `+${EDITED_LINE}`,
     ...context.map((l) => ` ${l}`)
   ].join('\n')
+  const tool = fileTool('edit', file)
   const args = {
-    TargetFile: file,
+    ...tool.fileArg,
     TargetContent: lines[0] ?? '',
     ReplacementContent: EDITED_LINE,
     StartLine: 1,
@@ -1450,7 +1495,7 @@ async function editScenario(turn, target) {
     toolSummary: path.basename(file)
   }
   const result = await useTool(turn, {
-    name: 'replace_file_content',
+    name: tool.name,
     args,
     ask: fileAsk(turn, file, 'edit'),
     run: () => {
@@ -1565,25 +1610,36 @@ async function askScenario(turn, spec) {
         if (several && key === ENTER) return ticks(ticked)
         if (/^[1-9]$/.test(key)) return pick(Number(key) - 1)
         if (key === ENTER) return pick(0)
-        if (key === ESC) return { allow: false, via: 'esc' }
+        if (key === ESC) {
+          say('(skipped)')
+          return { allow: true, option: 'User Skipped' }
+        }
         return undefined
       },
       fromApi: (interaction) => {
         const reply = interaction.askQuestion
         if (!reply) return undefined
-        if (reply.cancelled) return { allow: true, option: '', fromApi: true }
+        if (reply.cancelled) return { allow: true, cancelledByApi: true, fromApi: true }
         const ids = reply.responses?.[0]?.selectedOptionIds ?? []
         if (several) return { ...ticks(new Set(ids.map((id) => Number(id) - 1))), fromApi: true }
         const picked = pick(Number(ids[0]) - 1)
         return picked ? { ...picked, fromApi: true } : undefined
       }
     },
-    run: () => ({ content: `A1: ${tool.answer.option}` })
+    run: () =>
+      tool.answer.cancelledByApi
+        ? {
+            error: 'user cancelled ask_question',
+            postToolUse: true,
+            hookResult: '',
+            content: 'Encountered error in step execution: user cancelled ask_question'
+          }
+        : { content: `A1: ${tool.answer.option}`, hookResult: `A1: ${tool.answer.option}` }
   }
   const result = await useTool(turn, tool)
   return endToolTurn(turn, result, `Picked: ${tool.answer?.option || 'nothing'}`, question)
 }
-function backgroundCommand(c, cmd, whenItEnds) {
+function backgroundCommand(c, cmd, whenItEnds, daemon = false) {
   return {
     name: 'run_command',
     args: {
@@ -1591,7 +1647,8 @@ function backgroundCommand(c, cmd, whenItEnds) {
       Cwd: process.cwd(),
       WaitMsBeforeAsync: 0,
       toolAction: 'Running command',
-      toolSummary: cmd
+      toolSummary: cmd,
+      ...(daemon ? { IsDaemon: true } : {})
     },
     run: (stepIdx, toolCall) => {
       const tasksDir = path.join(brainDir(c.id), '.system_generated', 'tasks')
@@ -1601,10 +1658,19 @@ function backgroundCommand(c, cmd, whenItEnds) {
       const taskId = `${c.id}/task-${stepIdx}`
       backgroundTasks.set(taskId, {
         conversationId: c.id,
-        task: { taskId, toolName: 'run_command', description: cmd, stepIndex: stepIdx }
+        task: {
+          taskId,
+          toolName: 'run_command',
+          description: cmd,
+          stepIndex: stepIdx,
+          ...(daemon ? { isDaemon: true } : {})
+        }
       })
-      runShell(modelShell(), cmd, runCommandEnv(c, stepIdx, toolCall), logFile).then(() => {
-        backgroundTasks.delete(taskId)
+      runShell(modelShell(), cmd, runCommandEnv(c, stepIdx, toolCall), logFile, (child) =>
+        backgroundChildren.set(taskId, child)
+      ).then(() => {
+        backgroundChildren.delete(taskId)
+        if (!backgroundTasks.delete(taskId)) return
         fireHook('PostToolUse', c.id, { error: '', stepIdx, toolCall })
         whenItEnds()
       })
@@ -1615,14 +1681,16 @@ function backgroundCommand(c, cmd, whenItEnds) {
     }
   }
 }
-async function backgroundScenario(turn, command) {
+// AGY§13
+async function backgroundScenario(turn, command, daemon = false) {
   const c = turn.conv
   const cmd = command || 'sleep 2'
   const result = await useTool(
     turn,
-    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`))
+    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`), daemon)
   )
   if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
+  if (daemon) return finishTurn(turn, 'Started a daemon in the background')
   return finishTurn(turn, 'Started in the background', { fullyIdle: false })
 }
 const CARRY_ON_GATE = 'fake-agy-carry-on-go'
@@ -1760,7 +1828,7 @@ async function planScenario(turn) {
   say('1 artifact · /artifact to review')
 }
 async function busyScenario(turn) {
-  await pause(Number(readSentinel('fake-agy-busy-ms', '30000')))
+  turn.modelAnswersAfterMs = Number(readSentinel('fake-agy-busy-ms', '30000'))
   return finishTurn(turn, 'Done being busy')
 }
 async function compactScenario(turn) {
@@ -1801,14 +1869,34 @@ const SCENARIOS = {
   '/ask': askScenario,
   '/bg': backgroundScenario,
   '/bg-carry-on': carryOnScenario,
+  '/bg-daemon': (turn, command) => backgroundScenario(turn, command, true),
   '/subagent': subagentScenario,
   '/plan': planScenario,
   '/busy': busyScenario,
   '/fail': (turn) => failTurn(turn, EXECUTOR_500),
-  '/compact': compactScenario
+  '/speak-then-fail': async (turn) => {
+    await modelCall(turn, { content: 'Looking into it first.' })
+    say('Looking into it first.')
+    return failTurn(turn, EXECUTOR_500)
+  },
+  '/compact': compactScenario,
+  '/koloft': async (turn, argument) => {
+    const ran = await runShell(
+      modelShell(),
+      `koloft ${argument}`,
+      runCommandEnv(turn.conv, 0, null)
+    )
+    say(`${ran.output}[fake-agy] koloft exit=${ran.code}`)
+    return finishTurn(turn, `Ran koloft ${argument}`)
+  }
 }
 
-async function runTurn(text, origin = {}) {
+async function runTurn(said, origin = {}) {
+  const asksWhenKoloftSpeaks = sentinel('fake-agy-asks-when-koloft-speaks')
+  const text =
+    said.includes(SAID_BY_KOLOFT) && fs.existsSync(asksWhenKoloftSpeaks)
+      ? fs.readFileSync(asksWhenKoloftSpeaks, 'utf8').trim()
+      : said
   turnRunning = true
   turnCancelled = false
   // AGY§10
@@ -1993,6 +2081,15 @@ function slashCommand(command, argument) {
     const rows = apiKeyRoute() ? ['Loading quota summary...'] : usageRows(usageData())
     return openPanel('usage', ['Models & Quota', ...rows].join('\n'))
   }
+  // AGY§21
+  if (command === '/model' && argument) {
+    const picked = resolveModel(argument)
+    if (picked.error) return say(picked.error)
+    model = picked
+    say(`Model: ${model.display_name}`)
+    runScripts()
+    return
+  }
   if (command === '/model')
     return openPanel(
       'model',
@@ -2004,6 +2101,28 @@ function slashCommand(command, argument) {
       ].join('\n')
     )
   if (command === '/help') return openPanel('help', helpText())
+  // AGY§13
+  if (command === '/tasks') {
+    const tasks = tasksOf(conversation.id)
+    return openPanel(
+      'tasks',
+      [
+        'Background tasks',
+        ...tasks.map((t, i) => `${i ? '  ' : '> '}${t.task.description}`),
+        'k kill · esc'
+      ].join('\n'),
+      (key) => {
+        if (key !== 'k' || !tasks.length) return false
+        const { taskId } = tasks[0].task
+        backgroundTasks.delete(taskId)
+        backgroundChildren.get(taskId)?.kill()
+        panel = null
+        say(`Killed ${tasks[0].task.description}`)
+        runScripts()
+        return true
+      }
+    )
+  }
   if (command === '/config') return openPanel('config', JSON.stringify(readSettings(), null, 2))
   if (command === '/artifact') {
     if (!review) return say('No artifacts to review')
@@ -2033,7 +2152,8 @@ const INSTANT_COMMANDS = new Set([
   '/model',
   '/help',
   '/config',
-  '/artifact'
+  '/artifact',
+  '/tasks'
 ])
 function handleLine(text, origin = {}) {
   if (text.startsWith('!')) return shellEscape(text.slice(1))
@@ -2342,6 +2462,16 @@ const API_METHODS = {
     const tasks = tasksOf(body.cascadeId)
     reply(res, 200, tasks.length ? { tasks } : {})
   },
+  // AGY§13
+  CancelCascadeSteps: (body, res) => {
+    for (const step of body.stepIndices ?? []) {
+      const taskId = `${body.cascadeId}/task-${step}`
+      backgroundChildren.get(taskId)?.kill()
+      backgroundTasks.delete(taskId)
+    }
+    reply(res, 200, {})
+    runScripts()
+  },
   GetCascadeTrajectory: (body, res) => {
     if (!conversationExists(body.cascadeId)) return notFound(res, body.cascadeId)
     reply(res, 200, {
@@ -2375,7 +2505,7 @@ const API_METHODS = {
       pendingAsk &&
       pendingAsk.conv.id === body.cascadeId &&
       interaction.stepIndex === pendingAsk.position
-    if (!waiting)
+    if (!waiting || fs.existsSync(sentinel('fake-agy-api-answers-fail')))
       return reply(res, 500, {
         code: 'internal',
         message: `input not registered for step ${interaction.stepIndex}`
@@ -2442,7 +2572,7 @@ const API_METHODS = {
           executableStatus: IDLE,
           executorLoopStatus: status,
           mainTrajectoryUpdate: { stepsUpdate: { indices: steps.map((_, i) => i), steps } },
-          fullyIdle: !(live && turnRunning)
+          ...(!(live && turnRunning) && onlyDaemonsRun(id) && { fullyIdle: true })
         }
       })
     )

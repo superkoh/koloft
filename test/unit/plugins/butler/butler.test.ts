@@ -10,19 +10,35 @@ import {
 import {
   conductorFolder,
   GUIDE_MOVED_NEWS,
+  HOW_TO_ASK_NEWS,
   pluginsChangedNews
 } from '../../../../src/plugins/butler/api'
-import { butlerLinesGained, linesCameNews } from '../../../../src/plugins/butler/prompts/role'
+import {
+  butlerLinesGained,
+  butlerRole,
+  linesCameNews,
+  linesGoneNews
+} from '../../../../src/plugins/butler/prompts/role'
 import type { BackendId, ButlerSession } from '@shared/types'
 import type { InstructionsVersion } from '../../../../src/core/ownerInstructions'
 import { DISCORD_BOUND } from '../../../../src/plugins/discord/api'
 import { realpathSafe } from '../../../../src/main/projectInfo'
 import { TODO_NEWS } from '../../../../src/plugins/todo/api'
 import { FROM_KOLOFT } from '../../../../src/plugins/sessions/shared/messageOpenings'
+import { PLUGINS } from '../../../../src/plugins/list'
+import { knowPluginStates, pluginStates, whereItWasSwitched } from '../../../../src/core/switches'
+import type { SavedSettings } from '../../../../src/core/settings'
+import { DEFAULT_SETTINGS } from '../../../../src/shared/settingsOps'
 
 const DEADLINE_MS = 1000
+const HOW_TO_ASK_TOLD_TO_EACH_AGENT = [
+  ['codex', 'codex:local:old-thread', [`${FROM_KOLOFT}${HOW_TO_ASK_NEWS.text('codex')}`]],
+  ['claude', 'old-claude', []],
+  ['agy', 'agy:local:old-conv', []]
+] as const
 const CLAUDE_KEY = 's1'
 const CODEX_KEY = 'codex:local:019a-thread'
+const NEXT_CODEX_KEY = 'codex:local:019b-thread'
 const REMOVED_AGENTS_KEY = 'muse:local:00000000-0000-4000-8000-000000000001'
 
 let userData: string
@@ -50,6 +66,7 @@ let choice: AssistBackendChoice
 let release: () => void
 let promptShown: Set<string>
 let elsewhere: boolean
+let stillRunning: string | undefined
 let resumeGives: string | null | undefined
 let testRun = 0
 let todoOn: boolean
@@ -57,11 +74,18 @@ let passwordsOn: boolean
 let noticeLands: Promise<void>
 let news: ButlerDeps['news']
 let discordOn: boolean | undefined
-const PLUGIN_NAMES: Record<string, string> = {
-  todo: 'Todo',
-  passwords: 'Passwords and sign-in',
-  discord: 'Discord'
+let savedWithTheOldPermission: Set<string>
+const switchTurned = (id: string, on: boolean): { name: string; on: boolean; where: string } => {
+  const plugin = PLUGINS.find((p) => p.id === id)!
+  return { name: plugin.name, on, where: whereItWasSwitched(plugin) }
 }
+
+const saved = (s: unknown): SavedSettings => s as SavedSettings
+
+const knowSwitches = (pluginsOn: Record<string, boolean>): void =>
+  knowPluginStates(
+    pluginStates(PLUGINS, saved({ ...DEFAULT_SETTINGS, pluginsOn }), saved(DEFAULT_SETTINGS))
+  )
 
 function make(): Butler {
   const run = testRun
@@ -79,9 +103,10 @@ function make(): Butler {
     saveSession: (s) => void (session = s),
     backend: async () => choice,
     tabAlive: (tabId) => !killed.includes(tabId),
-    liveTabFor: () => undefined,
+    liveTabFor: () => stillRunning,
     runningElsewhere: async () => elsewhere,
     transcriptExists: async (_backend, key) => transcripts.has(key),
+    keepsOldPermission: (key) => savedWithTheOldPermission.has(key),
     start: async (l) => {
       started.push({
         cwd: l.cwd,
@@ -119,7 +144,7 @@ function make(): Butler {
     }),
     pluginsNews: (changed, lines) =>
       pluginsChangedNews(
-        Object.entries(changed).map(([id, on]) => ({ name: PLUGIN_NAMES[id], on })),
+        Object.entries(changed).map(([id, on]) => switchTurned(id, on)),
         lines
       ),
     showsPromptBeforeBind: (tabId) => promptShown.has(tabId),
@@ -128,6 +153,11 @@ function make(): Butler {
   const butler = new Butler(deps)
   return butler
 }
+
+const discordLines = (): string[] =>
+  butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
+
+const everyNoticeSettled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
 async function opened(c: Butler): Promise<string> {
   const before = started.length
@@ -144,6 +174,7 @@ beforeEach(() => {
   todoOn = true
   passwordsOn = true
   discordOn = undefined
+  savedWithTheOldPermission = new Set()
   noticeLands = Promise.resolve()
   news = [{ ...TODO_NEWS, on: () => todoOn }]
   userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-conductors-'))
@@ -164,10 +195,12 @@ beforeEach(() => {
   release = () => {}
   promptShown = new Set()
   elsewhere = false
+  stillRunning = undefined
   resumeGives = undefined
 })
 
 afterEach(() => {
+  knowPluginStates({})
   vi.useRealTimers()
   fs.rmSync(userData, { recursive: true, force: true })
 })
@@ -219,26 +252,29 @@ describe('the butler', () => {
     )
   })
 
-  it('the owner’s instructions go beside its role, both when it starts and when Codex or Antigravity resume it; with none written, nothing is added', async () => {
+  it('the owner’s instructions go beside its role, both when it starts and when Codex or Antigravity resume it with the role written for that agent; with none written, nothing is added', async () => {
     instructions = [
       { text: 'Old words.', at: 1, by: 'owner' },
       { text: 'Answer in Chinese.', at: 2, by: 'owner' }
     ]
-    const others = ['codex:local:t1', 'agy:local:t3']
-    session = { sessionIds: others }
+    const others = [
+      ['codex', 'codex:local:t1'],
+      ['agy', 'agy:local:t3']
+    ] as const
+    session = { sessionIds: others.map(([, key]) => key) }
     const c = make()
     await opened(c)
     expect(started[0].role).toMatch(/^Who you are/)
     expect(started[0].role).not.toContain('Answer in Chinese.')
     expect(started[0].ownerText).toBe('Written by the owner\nAnswer in Chinese.')
-    for (const key of others)
+    for (const [agent, key] of others)
       expect(c.identityOfLaunch(conductorFolder(userData), key)).toEqual({
-        role: started[0].role,
+        role: butlerRole(name, agent),
         ownerText: 'Written by the owner\nAnswer in Chinese.'
       })
     instructions = [...instructions, { text: '', at: 3, by: 'owner' }]
     expect(c.identityOfLaunch(conductorFolder(userData), 'codex:local:t1')).toEqual({
-      role: started[0].role
+      role: butlerRole(name, 'codex')
     })
   })
 
@@ -377,6 +413,101 @@ describe('the butler', () => {
     }
   )
 
+  // CODEX§17 CODEX§20
+  it.each(HOW_TO_ASK_TOLD_TO_EACH_AGENT)(
+    'a %s conversation from before the butler was told how to ask the owner is told it when resumed only on Codex, and once; one started since is told nothing',
+    async (backend, oldKey, told) => {
+      news = [HOW_TO_ASK_NEWS]
+      session = { sessionIds: [oldKey], lastSessionKey: oldKey }
+      transcripts.add(oldKey)
+      choice = { backend }
+      const c = make()
+      const back = await c.open()
+      if (!back.ok) throw new Error(back.error)
+      c.onBound(back.tabId, oldKey)
+      await everyNoticeSettled()
+      expect(notices).toEqual(told)
+      c.onPtyExit(back.tabId)
+      await c.open()
+      await everyNoticeSettled()
+      expect(resumed).toEqual([oldKey, oldKey])
+      expect(notices).toEqual(told)
+
+      const newKey = `${oldKey}-new`
+      session = { sessionIds: [] }
+      const fresh = make()
+      const freshTab = await opened(fresh)
+      fresh.onBound(freshTab, newKey)
+      fresh.onPtyExit(freshTab)
+      transcripts.add(newKey)
+      await fresh.open()
+      await everyNoticeSettled()
+      expect(resumed).toEqual([oldKey, oldKey, newKey])
+      expect(notices).toEqual(told)
+    }
+  )
+
+  // CODEX§17 CODEX§20
+  it.each(HOW_TO_ASK_TOLD_TO_EACH_AGENT)(
+    'a %s conversation the owner begins with /new or /clear in a process that outlived an update of Koloft, and so holds the old instructions, is told how to ask the owner only on Codex, and once, beside no news the conversation before it already had; one begun so in a process this Koloft started is told nothing',
+    async (backend, oldKey, told) => {
+      news = [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS]
+      session = {
+        sessionIds: [oldKey],
+        lastSessionKey: oldKey,
+        knowsTodo: [oldKey],
+        knowsAllItsOwnLines: [oldKey]
+      }
+      choice = { backend }
+      stillRunning = 'tab-from-before-the-update'
+      const c = make()
+      expect(await c.open()).toEqual({ ok: true, tabId: stillRunning })
+      c.onBound(stillRunning, oldKey)
+      await everyNoticeSettled()
+      expect(notices).toEqual(told)
+
+      const begunInTheOldProcess = `${oldKey}-2`
+      c.onBound(stillRunning, begunInTheOldProcess)
+      await everyNoticeSettled()
+      expect(notices).toEqual([...told, ...told])
+      c.onBound(stillRunning, begunInTheOldProcess)
+      await everyNoticeSettled()
+      expect(notices).toEqual([...told, ...told])
+
+      c.onPtyExit(stillRunning)
+      stillRunning = undefined
+      transcripts.add(begunInTheOldProcess)
+      const back = await c.open()
+      if (!back.ok) throw new Error(back.error)
+      expect(resumed).toEqual([begunInTheOldProcess])
+      c.onBound(back.tabId, begunInTheOldProcess)
+      c.onBound(back.tabId, `${oldKey}-3`)
+      await everyNoticeSettled()
+      expect(session.lastSessionKey).toBe(`${oldKey}-3`)
+      expect(notices).toEqual([...told, ...told])
+    }
+  )
+
+  // CC§23 CODEX§17 AGY§8
+  it.each(HOW_TO_ASK_TOLD_TO_EACH_AGENT)(
+    'a %s conversation the owner begins with /new or /clear in a process that outlived a plain restart of Koloft is told no news, as the process began with instructions that hold it all',
+    async (backend, key) => {
+      news = [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS]
+      choice = { backend }
+      const beforeTheRestart = make()
+      const tab = await opened(beforeTheRestart)
+      beforeTheRestart.onBound(tab, key)
+
+      const c = make()
+      c.onBound(tab, key)
+      expect(c.liveTab()).toBe(tab)
+      c.onBound(tab, `${key}-2`)
+      await everyNoticeSettled()
+      expect(session.lastSessionKey).toBe(`${key}-2`)
+      expect(notices).toEqual([])
+    }
+  )
+
   it('while Todo is off, a resumed conversation is told nothing of koloft todo and one started then is not counted as knowing it, so it is told once Todo is on again', async () => {
     const OLD_CODEX = 'codex:local:old-thread'
     const NEW_CODEX = 'codex:local:new-thread'
@@ -403,7 +534,7 @@ describe('the butler', () => {
     await fresh.open()
     expect(notices).toHaveLength(1)
     expect(notices[0].startsWith(`${FROM_KOLOFT}${TODO_NEWS.text()} `)).toBe(true)
-    expect(notices[0]).toContain(': Todo is now on. ')
+    expect(notices[0]).toContain(': Todo is now on in Settings ▸ Plugins. ')
     expect(notices[0]).toContain('koloft todo file <workspace> <file>')
     expect(notices[0].split('run koloft todo and do what it prints')).toHaveLength(2)
   })
@@ -452,11 +583,17 @@ describe('the butler', () => {
 
   it('what it is told when the owner changed plugins since its conversation began, pinned', () =>
     expect(
-      pluginsChangedNews([
-        { name: 'Todo', on: false },
-        { name: 'Passwords and sign-in', on: true }
-      ])
+      pluginsChangedNews([switchTurned('todo', false), switchTurned('passwords', true)])
     ).toMatchFileSnapshot('../../prompt-text/butler/plugins-changed.txt'))
+
+  it('when the owner turns GitHub off in Settings ▸ Connectors, it is told Todo went off because GitHub is off there, not sent to Todo’s own switch, which is still on', () => {
+    knowSwitches({ github: false, todo: true })
+    expect(
+      pluginsChangedNews([switchTurned('github', false), switchTurned('todo', false)])
+    ).toContain(
+      ': GitHub is now off in Settings ▸ Connectors, Todo is now off because GitHub is off in Settings ▸ Connectors. '
+    )
+  })
 
   // CC§23 CODEX§17 AGY§8
   it('running, it is told at once in one message every plugin a switch change turned on or off, and nothing when its conversation already knows; not running, it is not started for it, and is told when its conversation is resumed', async () => {
@@ -475,7 +612,7 @@ describe('the butler', () => {
       })
     )
     expect(notices).toEqual([
-      `${FROM_KOLOFT}The owner changed Settings ▸ Plugins after this conversation began: Todo is now off, Passwords and sign-in is now off. A plugin that is off takes away its commands and what your instructions say about it; run koloft help to see what you can use now. There is nothing to answer now.`
+      `${FROM_KOLOFT}The owner changed a switch in Settings after this conversation began: Todo is now off in Settings ▸ Plugins, Passwords and sign-in is now off in Settings ▸ Plugins. A plugin that is off takes away its commands and what your instructions say about it; run koloft help to see what you can use now. There is nothing to answer now.`
     ])
     c.whatItKnowsMayHaveChanged()
     expect(notices).toHaveLength(1)
@@ -488,7 +625,9 @@ describe('the butler', () => {
     transcripts.add(CLAUDE_KEY)
     expect(await c.open()).toEqual({ ok: true, tabId: `tab-resumed-${CLAUDE_KEY}` })
     expect(notices).toHaveLength(2)
-    expect(notices[1]).toContain('after this conversation began: Todo is now on. ')
+    expect(notices[1]).toContain(
+      'after this conversation began: Todo is now on in Settings ▸ Plugins. '
+    )
   })
 
   it('a switch flipped while a new conversation is still starting is told once it binds, measured against what it was started with', async () => {
@@ -504,7 +643,7 @@ describe('the butler', () => {
     expect(notices).toEqual([])
     c.onBound(opened.tabId, CLAUDE_KEY)
     await vi.waitFor(() => expect(notices).toHaveLength(1))
-    expect(notices[0]).toContain(': Todo is now off. ')
+    expect(notices[0]).toContain(': Todo is now off in Settings ▸ Plugins. ')
   })
 
   it('a message that does not get through, because the butler closed or the hand-over failed, is told again at its next resume', async () => {
@@ -515,7 +654,6 @@ describe('the butler', () => {
     noticeLands = new Promise((resolve) => (land = resolve))
     noticeArrives = false
     todoOn = false
-    c.whatItKnowsMayHaveChanged()
     c.whatItKnowsMayHaveChanged()
     expect(notices).toHaveLength(1)
     land()
@@ -533,23 +671,31 @@ describe('the butler', () => {
     transcripts.add(CLAUDE_KEY)
     await c.open()
     expect(notices).toHaveLength(2)
-    expect(notices[1]).toContain(': Todo is now off. ')
+    expect(notices[1]).toContain(': Todo is now off in Settings ▸ Plugins. ')
   })
 
-  it('two messages on their way at once that both fail leave both changes to tell at the next resume', async () => {
+  it('a change made while a message is on its way waits for it; when that message fails, both changes are told together in the next message, and when that fails too, at the next resume', async () => {
     const c = make()
     const tab = await opened(c)
     c.onBound(tab, CLAUDE_KEY)
-    let land = (): void => {}
-    noticeLands = new Promise((resolve) => (land = resolve))
+    let landFirst = (): void => {}
+    noticeLands = new Promise((resolve) => (landFirst = resolve))
     noticeArrives = false
     todoOn = false
     c.whatItKnowsMayHaveChanged()
     passwordsOn = false
     c.whatItKnowsMayHaveChanged()
-    expect(notices).toHaveLength(2)
-    expect(notices[1]).toContain(': Passwords and sign-in is now off. ')
-    land()
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).not.toContain('Passwords and sign-in is now')
+
+    let landSecond = (): void => {}
+    noticeLands = new Promise((resolve) => (landSecond = resolve))
+    landFirst()
+    await vi.waitFor(() => expect(notices).toHaveLength(2))
+    expect(notices[1]).toContain(
+      ': Todo is now off in Settings ▸ Plugins, Passwords and sign-in is now off in Settings ▸ Plugins. '
+    )
+    landSecond()
     await vi.waitFor(() =>
       expect(session.pluginsSeen).toEqual({
         key: CLAUDE_KEY,
@@ -563,7 +709,90 @@ describe('the butler', () => {
     noticeArrives = true
     transcripts.add(CLAUDE_KEY)
     await c.open()
-    expect(notices[2]).toContain(': Todo is now off, Passwords and sign-in is now off. ')
+    expect(notices.at(-1)).toContain(
+      ': Todo is now off in Settings ▸ Plugins, Passwords and sign-in is now off in Settings ▸ Plugins. '
+    )
+  })
+
+  it('only one message is on its way to the butler at a time: a change made meanwhile is sent once that message is in, telling only what the butler has not heard yet', async () => {
+    const c = make()
+    const tab = await opened(c)
+    c.onBound(tab, CLAUDE_KEY)
+    let land = (): void => {}
+    noticeLands = new Promise((resolve) => (land = resolve))
+    todoOn = false
+    c.whatItKnowsMayHaveChanged()
+    expect(notices).toHaveLength(1)
+    passwordsOn = false
+    c.whatItKnowsMayHaveChanged()
+    expect(notices).toHaveLength(1)
+
+    land()
+    await vi.waitFor(() => expect(notices).toHaveLength(2))
+    expect(notices[1]).toContain(': Passwords and sign-in is now off in Settings ▸ Plugins. ')
+    expect(notices[1]).not.toContain('Todo is now')
+    await vi.waitFor(() =>
+      expect(session.pluginsSeen).toEqual({
+        key: CLAUDE_KEY,
+        on: { todo: false, passwords: false },
+        facts: []
+      })
+    )
+  })
+
+  it('a Discord bind and unbind whose messages both fail, because the butler closed, leave its record knowing no Discord sentences, so a bind later is told them at its next resume', async () => {
+    const c = make()
+    const tab = await opened(c)
+    c.onBound(tab, CLAUDE_KEY)
+    let land = (): void => {}
+    noticeLands = new Promise((resolve) => (land = resolve))
+    facts = [DISCORD_BOUND]
+    c.whatItKnowsMayHaveChanged()
+    facts = []
+    c.whatItKnowsMayHaveChanged()
+    c.onPtyExit(tab)
+    land()
+    await everyNoticeSettled()
+    expect(session.pluginsSeen).toEqual({
+      key: CLAUDE_KEY,
+      on: { todo: true, passwords: true },
+      facts: []
+    })
+
+    facts = [DISCORD_BOUND]
+    transcripts.add(CLAUDE_KEY)
+    const toldBefore = notices.length
+    const back = await c.open()
+    if (!back.ok) throw new Error(back.error)
+    expect(notices.slice(toldBefore)).toEqual([`${FROM_KOLOFT}${linesCameNews(discordLines())}`])
+  })
+
+  it('a switch turned off and back on whose messages both fail, because the butler closed, leaves its record as the butler last heard it, so turning it off later is told at its next resume', async () => {
+    const c = make()
+    const tab = await opened(c)
+    c.onBound(tab, CLAUDE_KEY)
+    let land = (): void => {}
+    noticeLands = new Promise((resolve) => (land = resolve))
+    todoOn = false
+    c.whatItKnowsMayHaveChanged()
+    todoOn = true
+    c.whatItKnowsMayHaveChanged()
+    c.onPtyExit(tab)
+    land()
+    await everyNoticeSettled()
+    expect(session.pluginsSeen).toEqual({
+      key: CLAUDE_KEY,
+      on: { todo: true, passwords: true },
+      facts: []
+    })
+
+    todoOn = false
+    transcripts.add(CLAUDE_KEY)
+    const toldBefore = notices.length
+    const back = await c.open()
+    if (!back.ok) throw new Error(back.error)
+    expect(notices.slice(toldBefore)).toHaveLength(1)
+    expect(notices.at(-1)).toContain(': Todo is now off in Settings ▸ Plugins. ')
   })
 
   it('a conversation from before Koloft kept what it knows of the plugins is told nothing of a switch at its first resume, only of later ones', async () => {
@@ -578,20 +807,21 @@ describe('the butler', () => {
     passwordsOn = true
     c.whatItKnowsMayHaveChanged()
     await vi.waitFor(() => expect(notices).toHaveLength(1))
-    expect(notices[0]).toContain(': Passwords and sign-in is now on. ')
+    expect(notices[0]).toContain(': Passwords and sign-in is now on in Settings ▸ Plugins. ')
   })
 
-  it('what it is told when a switch turned on adds sentences to its prompt, and when sentences came with no switch turned, pinned', async () => {
+  it('what it is told when a switch turned on adds sentences to its prompt, and when sentences came or went with no switch turned, pinned', async () => {
     const off = { on: { github: false }, facts: [] }
     const on = { on: { github: true }, facts: [] }
     await expect(
-      pluginsChangedNews([{ name: 'GitHub', on: true }], butlerLinesGained(name, 'claude', off, on))
+      pluginsChangedNews([switchTurned('github', true)], butlerLinesGained(name, 'claude', off, on))
     ).toMatchFileSnapshot('../../prompt-text/butler/plugins-changed-with-lines.txt')
-    await expect(
-      linesCameNews(
-        butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
-      )
-    ).toMatchFileSnapshot('../../prompt-text/butler/lines-came.txt')
+    await expect(linesCameNews(discordLines())).toMatchFileSnapshot(
+      '../../prompt-text/butler/lines-came.txt'
+    )
+    await expect(linesGoneNews(discordLines())).toMatchFileSnapshot(
+      '../../prompt-text/butler/lines-gone.txt'
+    )
   })
 
   it('the sentences told for a plugin come from every slot plugins fill in the butler’s role: those only for the butler, those for its folder, and those about the koloft command, in the role’s order', () =>
@@ -605,7 +835,7 @@ describe('the butler', () => {
     ).toEqual([
       expect.stringContaining('koloft session list, with no options, gives you every session'),
       expect.stringContaining("What you send a project's session"),
-      expect.stringContaining('Every session you start gets the model and effort')
+      expect.stringContaining('Start a session without --model and --effort')
     ]))
 
   it('a conversation started while a plugin was off is told, with the switch, the sentences that plugin adds to its prompt; one that never had them off is told none', async () => {
@@ -619,7 +849,7 @@ describe('the butler', () => {
     await vi.waitFor(() => expect(notices).toHaveLength(1))
     expect(notices[0]).toBe(
       `${FROM_KOLOFT}${pluginsChangedNews(
-        [{ name: 'Todo', on: true }],
+        [switchTurned('todo', true)],
         butlerLinesGained(
           name,
           'claude',
@@ -629,8 +859,10 @@ describe('the butler', () => {
       )}`
     )
 
+    await everyNoticeSettled()
     passwordsOn = false
     c.whatItKnowsMayHaveChanged()
+    await everyNoticeSettled()
     passwordsOn = true
     c.whatItKnowsMayHaveChanged()
     await vi.waitFor(() => expect(notices).toHaveLength(3))
@@ -642,7 +874,7 @@ describe('the butler', () => {
     ['codex', CODEX_KEY, false],
     ['agy', 'agy:local:t3', false]
   ] as const)(
-    'a %s butler is told the owner’s Discord messages come as another session’s only when its agent shows a passed-on message so, in its role at resume and when Discord is bound while it runs',
+    'a %s butler is told the owner’s Discord messages come as another session’s only when its agent shows a passed-on message so, in its role at resume and when Discord is bound while it runs, and is told they no longer hold once it is unbound',
     async (backend, key, asAnotherSession) => {
       const fromAnotherSession = 'reach you as a message from another session'
       choice = { backend }
@@ -656,10 +888,15 @@ describe('the butler', () => {
       const role = c.identityOfLaunch(conductorFolder(userData), key)?.role ?? ''
       expect(role).toContain('start with [Discord]')
       expect(role.includes(fromAnotherSession)).toBe(asAnotherSession)
+      facts = []
+      c.whatItKnowsMayHaveChanged()
+      await vi.waitFor(() => expect(notices).toHaveLength(2))
+      expect(notices[1]).toContain('took out of your instructions')
+      expect(notices[1]).toContain('start with [Discord]')
     }
   )
 
-  it('once Discord has a bound channel, a running conversation is told Discord’s sentences once; unbound and bound again it is told nothing; one that missed them hears them at its next resume', async () => {
+  it('once Discord has a bound channel, a running conversation is told Discord’s sentences once; one that missed them hears them at its next resume; unbound, it is told once they no longer hold, and bound again, told them again', async () => {
     const relay = "The owner's Discord messages reach you"
     const c = make()
     const tab = await opened(c)
@@ -681,19 +918,34 @@ describe('the butler', () => {
     const back = await c.open()
     if (!back.ok) throw new Error(back.error)
     expect(notices).toHaveLength(2)
-    expect(notices[1]).toBe(
-      `${FROM_KOLOFT}${linesCameNews(butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] }))}`
-    )
+    expect(notices[1]).toBe(`${FROM_KOLOFT}${linesCameNews(discordLines())}`)
 
     c.onBound(back.tabId, CLAUDE_KEY)
     facts = []
     c.whatItKnowsMayHaveChanged()
+    c.whatItKnowsMayHaveChanged()
+    await vi.waitFor(() => expect(notices).toHaveLength(3))
+    expect(notices[2]).toBe(`${FROM_KOLOFT}${linesGoneNews(discordLines())}`)
     facts = [DISCORD_BOUND]
     c.whatItKnowsMayHaveChanged()
-    expect(notices).toHaveLength(2)
+    await vi.waitFor(() => expect(notices).toHaveLength(4))
+    expect(notices[3]).toBe(`${FROM_KOLOFT}${linesCameNews(discordLines())}`)
   })
 
-  it('told that Discord is off, a conversation whose channel was unbound before no longer counts as having Discord’s sentences, so it is told them when Discord is on and bound again', async () => {
+  it('when Discord is switched off, which also unbinds it for the butler, a running conversation is told only that Discord is off', async () => {
+    discordOn = true
+    facts = [DISCORD_BOUND]
+    const c = make()
+    const tab = await opened(c)
+    c.onBound(tab, CLAUDE_KEY)
+    discordOn = false
+    facts = []
+    c.whatItKnowsMayHaveChanged()
+    await vi.waitFor(() => expect(notices).toHaveLength(1))
+    expect(notices[0]).toBe(`${FROM_KOLOFT}${pluginsChangedNews([switchTurned('discord', false)])}`)
+  })
+
+  it('a conversation whose channel was unbound is not told Discord’s sentences when Discord is switched off and on again, only once a channel is bound again', async () => {
     const relay = "The owner's Discord messages reach you"
     discordOn = true
     facts = [DISCORD_BOUND]
@@ -702,16 +954,18 @@ describe('the butler', () => {
     c.onBound(tab, CLAUDE_KEY)
     facts = []
     c.whatItKnowsMayHaveChanged()
+    await everyNoticeSettled()
     discordOn = false
     c.whatItKnowsMayHaveChanged()
+    await everyNoticeSettled()
     discordOn = true
     c.whatItKnowsMayHaveChanged()
-    await vi.waitFor(() => expect(notices).toHaveLength(2))
-    expect(notices.join('')).not.toContain(relay)
+    await vi.waitFor(() => expect(notices).toHaveLength(3))
+    expect(notices.slice(1).join('')).not.toContain(relay)
     facts = [DISCORD_BOUND]
     c.whatItKnowsMayHaveChanged()
-    await vi.waitFor(() => expect(notices).toHaveLength(3))
-    expect(notices[2]).toContain(relay)
+    await vi.waitFor(() => expect(notices).toHaveLength(4))
+    expect(notices[3]).toContain(relay)
   })
 
   it('a conversation whose record is from before Koloft kept what it knows of Discord is told Discord’s sentences once a channel is bound', async () => {
@@ -808,22 +1062,6 @@ describe('the butler', () => {
     }
   )
 
-  // AGY§21
-  it('says which model it runs on in place of the picked one: under its own name, or in the same line as why it starts a new conversation', async () => {
-    const modelNote = 'This account has no gemini-4-carbon model, so it runs on gemini-4-neon.'
-    choice = { backend: 'agy', model: 'gemini-4-neon', modelNote }
-    await opened(make())
-    expect(toasts).toEqual([`Alfred: ${modelNote}`])
-
-    toasts = []
-    session = { sessionIds: [CLAUDE_KEY], lastSessionKey: CLAUDE_KEY }
-    transcripts.add(CLAUDE_KEY)
-    await opened(make())
-    expect(toasts).toEqual([
-      `Alfred now runs on Antigravity, so it starts a new conversation. ${modelNote}`
-    ])
-  })
-
   // CC§3 CODEX§11
   it('given a model and thinking, it resumes its conversation with them and remembers them; set back to the tool’s own, it starts a new conversation and says so, since the old one would keep what it was given', async () => {
     session = { sessionIds: [CLAUDE_KEY], lastSessionKey: CLAUDE_KEY }
@@ -843,6 +1081,47 @@ describe('the butler', () => {
     expect(session.carried).toEqual({ model: 'opus' })
   })
 
+  // CODEX§11
+  it('when its Codex conversation would keep a permission Skip permission prompts no longer asks for, the next open starts a new one and says why, again so when that one never came up; once one came up, the open after resumes it and says nothing', async () => {
+    const saysWhy = expect.stringMatching(/Skip permission prompts.* starts a new conversation\.$/)
+    choice = { backend: 'codex' }
+    session = { sessionIds: [CODEX_KEY], lastSessionKey: CODEX_KEY }
+    transcripts.add(CODEX_KEY)
+    savedWithTheOldPermission.add(CODEX_KEY)
+    const c = make()
+    c.onPtyExit(await opened(c))
+    expect(toasts).toEqual([saysWhy])
+
+    const cameUp = await opened(c)
+    expect(toasts).toEqual([saysWhy, saysWhy])
+    expect(resumed).toEqual([])
+    c.onBound(cameUp, NEXT_CODEX_KEY)
+    c.onPtyExit(cameUp)
+    transcripts.add(NEXT_CODEX_KEY)
+
+    expect((await c.open()).ok).toBe(true)
+    expect(resumed).toEqual([NEXT_CODEX_KEY])
+    expect(started).toHaveLength(2)
+    expect(toasts).toHaveLength(2)
+  })
+
+  // CODEX§11
+  it('a Codex butler still running on the old permission is taken over by the next open, with no second one started and nothing said; only once it has ended, even while it is still being stopped, does an open start a new conversation', async () => {
+    choice = { backend: 'codex' }
+    session = { sessionIds: [CODEX_KEY], lastSessionKey: CODEX_KEY }
+    transcripts.add(CODEX_KEY)
+    savedWithTheOldPermission.add(CODEX_KEY)
+    stillRunning = 'tab-that-ran-on'
+    const c = make()
+    expect(await c.open()).toEqual({ ok: true, tabId: stillRunning })
+    expect([started, resumed, toasts]).toEqual([[], [], []])
+
+    killed.push(stillRunning)
+    expect(await opened(c)).not.toBe(stillRunning)
+    expect(resumed).toEqual([])
+    expect(toasts).toHaveLength(1)
+  })
+
   it('when the chosen backend cannot run, it starts on the other one and says why; with neither, nothing starts', async () => {
     choice = { backend: 'codex', because: 'Alfred runs on Codex this time: why.' }
     const c = make()
@@ -851,6 +1130,19 @@ describe('the butler', () => {
     c.onPtyExit('tab-1')
     choice = { error: 'Alfred cannot start: no.' }
     expect(await c.open()).toEqual({ ok: false, error: 'Alfred cannot start: no.' })
+  })
+
+  it('when it cannot run, it does not resume its last conversation either, and adds no toast of its own to the reason it gives back', async () => {
+    session = { sessionIds: [CODEX_KEY], lastSessionKey: CODEX_KEY }
+    transcripts.add(CODEX_KEY)
+    choice = { error: 'No Codex account has Sol (set in: Alfred)' }
+    expect(await make().open('[Discord] hi')).toEqual({
+      ok: false,
+      error: 'No Codex account has Sol (set in: Alfred)'
+    })
+    expect(started).toEqual([])
+    expect(resumed).toEqual([])
+    expect(toasts).toEqual([])
   })
 
   it('refuses to open while its conversation runs in another process, and says so when its tab never comes', async () => {

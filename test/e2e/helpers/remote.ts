@@ -31,6 +31,7 @@ import {
   PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME
 } from '../../../src/main/remote/playwrightCli'
 import type { BackendId } from '../../../src/shared/types'
+import type { AgentHeartbeat } from '../../../src/core/agent/agentsMain'
 import { identityOf } from '../../../src/shared/sessionBackend'
 
 export const REMOTE_HOST = 'devbox'
@@ -53,13 +54,17 @@ export function stateDir(env: E2EEnv): string {
   return path.join(env.home, 'fake-ssh')
 }
 
+export function mirrorProjectsRoot(env: E2EEnv): string {
+  return path.join(env.userData, 'remote', REMOTE_HOST, 'projects')
+}
+
 export function mirrorProjectDir(env: E2EEnv): string {
-  return path.join(env.userData, 'remote', REMOTE_HOST, 'projects', encodeCwd(remoteDir(env)))
+  return path.join(mirrorProjectsRoot(env), encodeCwd(remoteDir(env)))
 }
 
 export interface SshCall {
   argv: string[]
-  phase: 'start' | 'end'
+  phase: 'start' | 'held' | 'end'
   exit?: number
   cols?: number | null
   ts: number
@@ -90,10 +95,14 @@ export function remoteCommandText(argv: string[]): string {
   return encoded ? Buffer.from(encoded[1], 'base64').toString('utf8') : sent
 }
 
-export function sshCommands(env: E2EEnv, phase: 'start' | 'end' = 'start'): string[] {
+export function sshCommands(env: E2EEnv, phase: SshCall['phase'] = 'start'): string[] {
   return sshCalls(env)
     .filter((c) => c.phase === phase)
     .map((c) => remoteCommandText(c.argv))
+}
+
+export function heartbeatsAnsweredAsking(env: E2EEnv, piece: AgentHeartbeat): number {
+  return sshCommands(env, 'end').filter((c) => c.includes(piece.shell)).length
 }
 
 export function tabScriptAttaches(env: E2EEnv): number {
@@ -124,6 +133,14 @@ export function rsyncCalls(env: E2EEnv): string[][] {
     })
 }
 
+export function codexServerAlive(env: E2EEnv, tabId: string): boolean {
+  return execFileSync('ps', ['-eo', 'command='], { encoding: 'utf8' })
+    .split('\n')
+    .some(
+      (line) => line.includes('--listen') && line.includes(machineHome(env)) && line.includes(tabId)
+    )
+}
+
 export function liveTmuxSessions(env: E2EEnv): string[] {
   const dir = path.join(stateDir(env), 'alive')
   if (!fs.existsSync(dir)) return []
@@ -139,6 +156,35 @@ export function liveTmuxSessions(env: E2EEnv): string[] {
 
 export function breakConnection(env: E2EEnv): void {
   fs.writeFileSync(path.join(stateDir(env), 'hb-fail'), '')
+}
+
+export function breakLinkOnCallsNaming(
+  env: E2EEnv,
+  text: string,
+  from: number,
+  long: number
+): void {
+  fs.rmSync(path.join(stateDir(env), 'link-breaks-counted'), { force: true })
+  fs.writeFileSync(
+    path.join(stateDir(env), 'link-breaks'),
+    JSON.stringify({ onCallsNaming: text, from, long })
+  )
+}
+
+export function holdCallsNamingAllOf(env: E2EEnv, ...calls: string[][]): void {
+  fs.writeFileSync(path.join(stateDir(env), 'calls-held'), JSON.stringify(calls))
+}
+
+export function holdNoCallBesidesThoseAlreadyHeld(env: E2EEnv): void {
+  holdCallsNamingAllOf(env)
+}
+
+export function letHeldCallsThrough(env: E2EEnv): void {
+  fs.rmSync(path.join(stateDir(env), 'calls-held'), { force: true })
+}
+
+export function aHeldTabScriptIsOver(env: E2EEnv): boolean {
+  return fs.existsSync(path.join(stateDir(env), 'held-tab-script-over'))
 }
 
 export function dropTabLinkWhileItsSessionDies(env: E2EEnv, pid: number): void {
@@ -161,20 +207,21 @@ export function holdMirrorPullsBack(env: E2EEnv): void {
   fs.writeFileSync(path.join(stateDir(env), 'mirror-hold'), '')
 }
 
-export function makeHookPullsWait(env: E2EEnv): void {
-  fs.writeFileSync(path.join(stateDir(env), 'hook-pulls-wait'), '')
+export function makeCopiesHang(env: E2EEnv): void {
+  fs.writeFileSync(path.join(stateDir(env), 'copies-hang'), '')
 }
 
-export function aHookPullIsWaiting(env: E2EEnv): boolean {
-  return fs.existsSync(path.join(stateDir(env), 'hook-pull-waiting'))
+export function letCopiesThrough(env: E2EEnv): void {
+  fs.rmSync(path.join(stateDir(env), 'copies-hang'), { force: true })
 }
 
-export function letHookPullsThrough(env: E2EEnv): void {
-  fs.rmSync(path.join(stateDir(env), 'hook-pulls-wait'), { force: true })
+export function copiesOfTheSessionFilesStarted(env: E2EEnv): number {
+  return rsyncCalls(env).filter((argv) => argv.some((a) => a.endsWith(':.claude/projects/'))).length
 }
 
 export function healConnection(env: E2EEnv): void {
-  fs.rmSync(path.join(stateDir(env), 'hb-fail'), { force: true })
+  for (const broken of ['hb-fail', 'link-breaks'])
+    fs.rmSync(path.join(stateDir(env), broken), { force: true })
 }
 
 export function setNextRemoteSessionTitle(env: E2EEnv, title: string): void {
