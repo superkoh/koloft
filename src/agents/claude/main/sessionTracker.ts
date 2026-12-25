@@ -858,7 +858,7 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private isInItsFirstTurn(t: Tracked): boolean {
-    return t.fresh && !t.startedBeforeThisRun && (!!t.remote || t.turns.last(2).length < 2)
+    return t.fresh && !t.startedBeforeThisRun && (!!t.remote || t.turns.holdsOneTurn())
   }
 
   setAlive(tabId: string, alive: boolean): void {
@@ -2237,7 +2237,10 @@ export class SessionTracker extends EventEmitter<{
     const content = obj.message?.content
     if (!isBackgroundSpawnAck(tur) || !Array.isArray(content)) return
     const ts = Date.parse(obj.timestamp ?? '')
-    const live = t.caughtUp || t.fresh || (isFinite(ts) && ts >= t.bindMs && ts <= Date.now())
+    const live =
+      t.caughtUp ||
+      (t.fresh && (!!t.remote || !t.startedBeforeThisRun)) ||
+      (isFinite(ts) && ts >= t.bindMs && ts <= Date.now())
     if (!live) return
     const toolUseIds: string[] = []
     for (const b of content) {
