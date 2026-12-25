@@ -12,6 +12,7 @@ import {
   defaultControlDir,
   ensureControlDir,
   listenOverSsh,
+  needsSignIn,
   problemOf,
   runSsh,
   runSshBytes,
@@ -108,8 +109,8 @@ describe('when the shared connection to a machine has no room for another comman
     fs.rmSync(calls, { force: true })
   })
 
-  // PLATFORM§33
-  it('background commands move to a connection of their own, and back once that one cannot be made', async () => {
+  // PLATFORM§33 PLATFORM§34
+  it('background commands move to a connection of their own, and back once that one cannot be made; a password machine turning that one down still reads as too many tabs, and only a refusal on the shared one as a sign-in it wants', async () => {
     const opts = { controlDir: tmp }
     sshThat(
       'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2'
@@ -119,9 +120,13 @@ describe('when the shared connection to a machine has no room for another comman
     await runSsh('full-box', 'true', opts)
     await runSsh('other-box', 'true', opts)
     sshThat('echo "Permission denied (publickey,password)." >&2; exit 255')
-    await runSsh('full-box', 'true', opts)
-    await runSsh('full-box', 'true', opts)
+    const onItsOwn = await runSsh('full-box', 'true', opts)
+    const onTheSharedOne = await runSsh('full-box', 'true', opts)
     expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C', '%C-spill', '%C'])
+    expect(problemOf(onItsOwn)).toMatch(/^Too many tabs share one connection/)
+    expect(needsSignIn(onItsOwn)).toBe(false)
+    expect(problemOf(onTheSharedOne)).toMatch(/sign in there/)
+    expect(needsSignIn(onTheSharedOne)).toBe(true)
   })
 
   // PLATFORM§33 CC§13

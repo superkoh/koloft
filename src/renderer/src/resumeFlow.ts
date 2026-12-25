@@ -1,12 +1,7 @@
 import { isSessionKind, resumeFailureMessage, type SessionBackend } from './agentUi'
-import {
-  signInFirstNotice,
-  UNREACHABLE_NOTICE,
-  type ResumePlan,
-  type SessionResumeRequest
-} from '@shared/types'
+import { UNREACHABLE_NOTICE, type ResumePlan, type SessionResumeRequest } from '@shared/types'
 import { basename } from '@shared/preview'
-import { notLoadedLine } from '@shared/sessionBackend'
+import { notLoadedLine, signInFirstNotice } from '@shared/sessionBackend'
 import { markRestoreLaunch, useStore, type Tab } from './store'
 import { rowLookups, workspaceOfRow } from './sessionRows'
 

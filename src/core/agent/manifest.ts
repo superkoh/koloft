@@ -47,6 +47,7 @@ export interface AgentFlags {
   listsTheModelsAnAccountCanRun: boolean
   aMouseClickCanAnswerItsDialog: boolean
   itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: boolean
+  itsTabOnAnotherMachineOpensOnlyOnceItsSettingsThereAreRead: boolean
   aOneShotRunSometimesAnswersLate: boolean
   aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: boolean
   endsEachTurnAskingWhenTold: boolean

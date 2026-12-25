@@ -78,8 +78,8 @@ import {
   type NoticeFile
 } from '../hookFiles'
 import type { SentNote } from '@core/agent/sessionBackends'
-import { AGENT_IDS, agentManifest, type AgentId } from '@core/agent/registry'
-import { shortProductList } from '@shared/sessionBackend'
+import { agentManifest, type AgentId } from '@core/agent/registry'
+import { whoseTabCanAskForASignIn } from '@shared/sessionBackend'
 import { listSkills, skillFolders, type SkillFs, type SkillPlaces } from '../skillList'
 import type { GitOut } from '@core/worktree'
 import type { Host, ShellLaunch } from './host'
@@ -118,12 +118,8 @@ export interface SshHostDeps {
 const NETWORK_GIT_TIMEOUT_MS = 20_000
 
 export function signInThroughATabThatCanAskFirst(refused: AgentId): string {
-  const others = shortProductList(
-    AGENT_IDS.filter((id) => id !== refused),
-    'or'
-  )
   const name = agentManifest(refused).shortProductName
-  return `This machine wants a password or a new host key first, and ${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name} tab cannot ask for it yet: sign in through a ${others} session there first`
+  return `This machine wants a password or a new host key first, and ${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name} tab cannot ask for it yet: sign in through a ${whoseTabCanAskForASignIn()} session there first`
 }
 const WHOLE_FILE_MAX_BYTES = 32 * 1024 * 1024
 const WHOLE_FILE_READ_MS = 120_000

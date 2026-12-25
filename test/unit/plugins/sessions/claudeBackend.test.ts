@@ -37,6 +37,7 @@ import {
 import type { SshHost } from '../../../../src/main/host/sshHost'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
 import { WantsSignIn } from '../../../../src/main/remote/ssh'
+import { WANTS_A_SIGN_IN } from '../../helpers/anotherMachine'
 import { saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
 import {
   FROM_SESSION_FIELD,
@@ -1208,13 +1209,29 @@ describe('ClaudeBackend: resuming a session on a remote machine that ran in a wo
 
   const NOBODY_ELSE = { cwd: '/srv/elsewhere', treeRoot: '/srv/elsewhere', alive: false }
 
-  function planWith(
+  const wantsASignIn = async (): Promise<boolean> => {
+    throw new WantsSignIn(WANTS_A_SIGN_IN.stderr)
+  }
+
+  interface ItsMachine {
+    lookForItsFolder?: () => Promise<boolean>
+    ranInAWorktree?: boolean
+    sh?: { code: number; stdout: Buffer; stderr: string }
+  }
+
+  const planWith = (
+    other: { cwd: string; treeRoot: string; alive: boolean },
+    itsMachine?: ItsMachine
+  ) => backendWith(other, itsMachine).resumePlan(SID)
+
+  function backendWith(
     other: { cwd: string; treeRoot: string; alive: boolean },
     {
       lookForItsFolder = async () => true,
-      ranInAWorktree = true
-    }: { lookForItsFolder?: () => Promise<boolean>; ranInAWorktree?: boolean } = {}
-  ) {
+      ranInAWorktree = true,
+      sh = NOT_HALF_MADE
+    }: ItsMachine = {}
+  ): ClaudeBackend {
     const backend: ClaudeBackend = new ClaudeBackend({
       tracker: {
         list: () => [
@@ -1256,18 +1273,16 @@ describe('ClaudeBackend: resuming a session on a remote machine that ran in a wo
         }),
         machineOf: () => ({
           name: 'lab',
-          sh: async () => NOT_HALF_MADE
+          sh: async () => sh
         })
       },
-      machines: { connected: () => true, alive: () => new Set() }
+      machines: { connected: () => true, alive: () => new Set() },
+      worktreesBeingPrepared: new Map()
     } as unknown as ClaudeBackendDeps)
-    return backend.resumePlan(SID)
+    return backend
   }
 
   it('says to sign in first, when the session ran in a worktree and the machine wants a sign-in, instead of opening a tab, and says the machine cannot be reached when it is down; a session that ran in no worktree opens its tab, which asks for the sign-in', async () => {
-    const wantsASignIn = async (): Promise<boolean> => {
-      throw new WantsSignIn('dev@lab: Permission denied (publickey,password).')
-    }
     const down = async (): Promise<boolean> => {
       throw new Error('ssh: connect to host lab port 22: Operation timed out')
     }
@@ -1283,6 +1298,32 @@ describe('ClaudeBackend: resuming a session on a remote machine that ran in a wo
       await planWith(NOBODY_ELSE, { lookForItsFolder: wantsASignIn, ranInAWorktree: false })
     ).toMatchObject({ action: 'direct', cwd: '/srv/repo' })
   })
+
+  it.each([
+    { does: 'restarting it', cwd: TREE, mode: undefined },
+    { does: 'making its worktree again', cwd: '/srv/repo', mode: 'rebuild' as const }
+  ])(
+    '$does on a machine that wants a sign-in, where nobody can see whether the worktree is still there, opens no tab, which would run in the main checkout once signed in if it is gone, and says to sign in first',
+    async ({ cwd, mode }) => {
+      const backend = backendWith(NOBODY_ELSE, {
+        lookForItsFolder: wantsASignIn,
+        sh: { ...WANTS_A_SIGN_IN, stdout: Buffer.from('') }
+      })
+      const opensATab = vi
+        .spyOn(backend, 'createTab')
+        .mockResolvedValue({ ok: true, id: 'pty-opened', cwd: '/srv/repo' })
+
+      const resumed = await backend.resume({ sessionId: SID, cwd: `ssh://lab${cwd}`, mode })
+
+      expect(opensATab).not.toHaveBeenCalled()
+      expect(resumed).toMatchObject({
+        ok: false,
+        message: expect.stringMatching(
+          /^Sign in to .+ first: start a new Claude Code or Codex session there/
+        )
+      })
+    }
+  )
 
   it('asks where to resume while another Claude Code tab there works in the worktree, also after it moved into a subfolder of it, and not once its tab has exited', async () => {
     await expect(planWith({ cwd: TREE, treeRoot: TREE, alive: true })).resolves.toMatchObject({

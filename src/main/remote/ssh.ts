@@ -59,6 +59,11 @@ export function sshLinkBroke(r: { code: number | null }): boolean {
   return r.code === null || r.code === SSH_LINK_BROKE_EXIT
 }
 
+// PLATFORM§34
+function saidByTheFullMasterItLeft<R extends { code: number | null; stderr: string }>(r: R): R {
+  return needsSignIn(r) ? { ...r, stderr: `${MASTER_FULL}\n${r.stderr}` } : r
+}
+
 // PLATFORM§33
 function noteMasterRoom<R extends { code: number | null; stderr: string }>(
   host: string,
@@ -66,11 +71,12 @@ function noteMasterRoom<R extends { code: number | null; stderr: string }>(
   r: R,
   endedByKoloft = false
 ): R {
-  if (movesOf(host) !== movesAtStart) return r
+  const said = onSpill(movesAtStart) ? saidByTheFullMasterItLeft(r) : r
+  if (movesOf(host) !== movesAtStart) return said
   const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r)
   const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT && !endedByKoloft
   if (moveToSpill || moveBack) connectionMovesOfHost.set(host, movesAtStart + 1)
-  return r
+  return said
 }
 
 const NEEDS_SOMEONE_TO_SIGN_IN =

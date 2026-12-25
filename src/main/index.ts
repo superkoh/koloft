@@ -55,7 +55,8 @@ import {
   talksWithItsOwnTool,
   effectiveBackend,
   turnedOffLine,
-  SESSION_BACKENDS
+  SESSION_BACKENDS,
+  signInFirstNotice
 } from '@shared/sessionBackend'
 import { listsModels, ownPickOf } from '@shared/sessionPicks'
 import {
@@ -295,7 +296,6 @@ import {
   BACKEND_OF_SIGN_IN_FOLDER,
   unseenTurnOf,
   isAccountKind,
-  signInFirstNotice,
   type SignInFolderKind,
   type GitPlatform,
   type GitTokenAdd

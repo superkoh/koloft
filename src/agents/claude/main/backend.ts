@@ -15,6 +15,7 @@ import type {
   SessionRow,
   OwnPick
 } from '@shared/types'
+import { signInFirstNotice } from '@shared/sessionBackend'
 import type { SessionEvent } from '@shared/sessionEvent'
 import {
   barePath,
@@ -1911,6 +1912,8 @@ export class ClaudeBackend implements SessionBackend {
         : await this.localWorktreePlan(sid)
       if (plan.action === 'unavailable' && plan.reason === 'unreachable')
         throw new MachineOutOfReach()
+      if (plan.action === 'unavailable' && plan.reason === 'sign-in-first')
+        throw new Error(signInFirstNotice('this session’s machine'))
       if (plan.action === 'rebuild') {
         await rebuild(plan)
       } else if (req.mode === 'rebuild') {

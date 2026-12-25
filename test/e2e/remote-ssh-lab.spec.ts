@@ -547,7 +547,7 @@ const SAYS_TO_SIGN_IN_THERE_FIRST = withNoSpacesAsTheTerminalWraps(
   /start a session on this machine and sign in there|sign in through a Claude Code or Codex session there first/
 )
 const SAYS_TO_SIGN_IN_THEN_OPEN_IT_AGAIN =
-  /Sign in to .+ first: start a new session there, sign in in its tab, then open this one again/
+  /Sign in to .+ first: start a new Claude Code or Codex session there, sign in in its tab, then open this one again/
 
 function withNoSpacesAsTheTerminalWraps(words: RegExp): RegExp {
   return new RegExp(words.source.replace(/ /g, ''))
@@ -1229,7 +1229,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           .toContain('New worktree session')
         await openWorktreeSession(firstWindow, alias)
         await worktreeDialog(firstWindow).locator('input').fill('kept')
-        await firstWindow.keyboard.press('Enter')
+        await chooseBackend(firstWindow, 'default')
         await expect(inTheWorktree(firstWindow)).toHaveClass(/\bst-waiting\b/, {
           timeout: 120_000
         })
