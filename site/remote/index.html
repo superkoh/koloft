@@ -249,6 +249,10 @@ your Mac                     the other machine
                 when neither sets them, in a folder the machine trusts, a shell command usually runs
                 in Codex's sandbox: it may write inside the folder, not outside it
               </li>
+              <li>
+                in a folder the machine trusts, these two lines in the machine's own
+                <code>~/.codex/config.toml</code> do not count
+              </li>
             </ul>
             When a Codex session starts there with "Let agents drive this Browser" on, a command
             made only of <code>playwright-cli</code> calls can run outside Codex's sandbox without

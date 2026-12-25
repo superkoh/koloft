@@ -425,8 +425,9 @@
         <ul class="dash">
           <li>an agent that goes around Koloft's <code>gh</code> is not stopped</li>
           <li>
-            Koloft does not ask when a <code>gh api</code> command (a raw call to GitHub) takes what
-            it sends from a file or from another program, since Koloft cannot read that
+            Koloft can miss a <code>gh api</code> command (a raw call to GitHub) that takes what it
+            sends from a file or from another program, since Koloft does not read that. Such a call
+            can make a repository public, or delete an issue or a project board, with no question
           </li>
           <li>
             Koloft does not ask about other <code>gh</code> commands, such as merging a pull request
@@ -436,7 +437,7 @@
         </ul>
         <p>
           While Koloft is closed, it cannot ask you, so a session that kept running cannot run one
-          of these commands.
+          of the commands Koloft asks about first.
         </p>
 
         <h2 id="plugins">Settings ▸ Plugins</h2>
