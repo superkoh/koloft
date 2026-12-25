@@ -346,6 +346,15 @@
           Each command prints its answer, so the agent sees what happened. The agent runs
           <code>koloft help</code> for the rest.
         </p>
+        <p>
+          Your <a href="../accounts/#butler">butler</a>, Koloft's own AI that you talk to from the
+          sidebar or from Discord, uses the same commands. What only it and its helpers do with
+          them, like listing every folder's sessions or passing on your words in « », is told to
+          them in their own prompt, not in the guide every session reads. Only it, with a Discord
+          channel bound, can use <code>koloft discord send</code> and <code>shot</code> to send you
+          files or a picture of a page. See
+          <a href="../accounts/#what-it-can-do">what your butler can do</a>.
+        </p>
         <h3 id="inbox">Inbox cards</h3>
         <p>
           A session can put up a card in your <a href="../sessions/#inbox">Inbox</a> for something
@@ -389,7 +398,8 @@
             English
           </li>
         </ul>
-        <p id="gh-asks">
+        <h3 id="gh-asks">GitHub commands Koloft asks you about first</h3>
+        <p>
           Some GitHub commands are hard to undo. Before a session runs one of these, with
           <code>koloft gh</code> or with plain <code>gh</code>,
           <mark class="hl">Koloft asks you first</mark>:
@@ -406,25 +416,24 @@
         <p>
           A box titled <code>Confirm external write</code> opens over the session's terminal. It
           says which session asks, the account, the action and the repository.
-          <code>Decline</code> and nothing runs; <code>Allow</code> and the command runs. With no
-          answer in 10 minutes, nothing runs. While you are away, the question can come to
+          <code>Allow</code> and the command runs. <code>Decline</code>, or no answer in 10 minutes,
+          and nothing runs. While you are away, the question can come to
           <a href="../discord/#yes-no-cards">Discord</a> too. Every agent gets this, on your Mac and
-          in a remote folder. It is there to catch a slip, not to lock anything: an agent that goes
-          around Koloft's <code>gh</code> is not stopped. Koloft does not ask about other
-          <code>gh</code> commands, such as merging a pull request or deleting a branch, nor about
-          what you type yourself in a Workbench shell. While Koloft is closed, a session that kept
-          running cannot run a command on this list. With "Let agents use Koloft" off, Koloft does
-          not ask.
+          in a remote folder.
         </p>
-        <p>
-          Your <a href="../accounts/#butler">butler</a>, Koloft's own AI that you talk to from the
-          sidebar or from Discord, uses the same commands. What only it and its helpers do with
-          them, like listing every folder's sessions or passing on your words in « », is told to
-          them in their own prompt, not in the guide every session reads. Only it, with a Discord
-          channel bound, can use <code>koloft discord send</code> and <code>shot</code> to send you
-          files or a picture of a page. See
-          <a href="../accounts/#what-it-can-do">what your butler can do</a>.
-        </p>
+        <p>It is there to catch a slip, not to lock anything:</p>
+        <ul class="dash">
+          <li>an agent that goes around Koloft's <code>gh</code> is not stopped</li>
+          <li>
+            Koloft does not ask about other <code>gh</code> commands, such as merging a pull request
+            or deleting a branch, nor about what you type yourself in a Workbench shell
+          </li>
+          <li>with "Let agents use Koloft" off, Koloft does not ask</li>
+          <li>
+            while Koloft is closed, a session that kept running cannot run a command from the list
+            above
+          </li>
+        </ul>
 
         <h2 id="plugins">Settings ▸ Plugins</h2>
         <p>

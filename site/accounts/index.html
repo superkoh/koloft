@@ -145,44 +145,6 @@
           message says why. A permission setting given to one launch (a scheduled job's, say) still
           wins.
         </p>
-        <h3 id="codex-project">A project with Codex settings of its own</h3>
-        <p>
-          A project can bring Codex settings in a <code>.codex</code> folder. Some of them let Codex
-          do more, such as rules for commands that run without asking, programs it starts, more
-          folders it may write in, or fewer limits than your own settings. With
-          <code>Skip permission prompts</code> off,
-          <mark class="hl">those count only after you say yes</mark>. This is for Codex alone, on
-          your Mac and in a remote folder.
-        </p>
-        <ul class="dash">
-          <li>
-            Codex starts at once without them, and a box over its tab asks
-            <code>Use this project's Codex settings?</code> It lists each one, with two buttons:
-            <code>Start without them</code> and <code>Use them</code>. While you are away, the
-            question can come to <a href="../discord/#yes-no-cards">Discord</a> too
-          </li>
-          <li>
-            Say yes, and the session usually starts again at once, in the same conversation, with
-            them. When it cannot (Codex is busy, say), they count from the session's next start
-          </li>
-          <li>
-            Say no (or press <kbd>Esc</kbd>), and Codex goes on without them. In a folder Codex does
-            not trust yet, the session can start again once, to go by your own settings
-          </li>
-          <li>
-            You are asked once per project. When the project brings a new or changed one, Koloft
-            asks about that
-          </li>
-          <li>
-            Until you say yes, Codex also leaves out the project's model, since it takes a
-            <code>.codex</code> folder whole or not at all. Koloft still hands it the project's
-            <code>AGENTS.md</code>
-          </li>
-          <li>
-            To change your answer, right-click the folder ▸ <code>Project's settings…</code>. It is
-            there once you have answered
-          </li>
-        </ul>
 
         <h2>Claude</h2>
         <p>
@@ -324,6 +286,44 @@
           reset and reads the account's limits again.
         </p>
 
+        <h3 id="codex-project">A project with Codex settings of its own</h3>
+        <p>
+          A project can bring Codex settings in a <code>.codex</code> folder. Some of them let Codex
+          do more, such as rules for commands that run without asking, programs it starts, more
+          folders it may write in, or fewer limits than your own settings. With
+          <code>Skip permission prompts</code> off,
+          <mark class="hl">those count only after you say yes</mark>. This is for Codex alone, on
+          your Mac and in a remote folder.
+        </p>
+        <ul class="dash">
+          <li>
+            Codex starts at once without them, and a box over its tab asks
+            <code>Use this project's Codex settings?</code> It lists each one, with two buttons:
+            <code>Start without them</code> and <code>Use them</code>. While you are away, the
+            question can come to <a href="../discord/#yes-no-cards">Discord</a> too
+          </li>
+          <li>
+            Until you say yes, Codex also leaves out the project's model, since it takes a
+            <code>.codex</code> folder whole or not at all. Koloft still hands it the project's
+            <code>AGENTS.md</code>
+          </li>
+          <li>
+            Say yes, and the session usually starts again at once, in the same conversation, with
+            them. When it cannot (Codex is busy, say), they count from the session's next start
+          </li>
+          <li>
+            Say no (or press <kbd>Esc</kbd>), and Codex goes on without them. In a folder Codex does
+            not trust yet, the session can start again once, to go by your own settings
+          </li>
+          <li>
+            You are asked once per project. When the project later brings a new setting of this
+            kind, or changes one, Koloft asks about that
+          </li>
+          <li>
+            To change your answer, right-click the folder ▸ <code>Project's settings…</code>. It is
+            there once you have answered
+          </li>
+        </ul>
         <h2>Antigravity</h2>
         <p>
           Antigravity CLI (<code>agy</code>; CLI means command-line tool) is Google's agent, the one
@@ -418,11 +418,11 @@
             <code>no price</code>.
           </li>
           <li>
-            A session in a folder of this Mac that is not in the sidebar still counts. A Claude Code
-            one goes under <code>Other</code>. A Codex or Antigravity one goes under its project's
-            name when Koloft knows where it ran, and under <code>Other</code> when it does not. On
-            another machine, Claude Code counts only in the folders you added.
+            A session in a folder of this Mac that is not in the sidebar still counts. It goes under
+            <code>Other</code>, or, for Codex and Antigravity, under its project's name when Koloft
+            knows where it ran.
           </li>
+          <li>On another machine, Claude Code counts only in the folders you added.</li>
         </ul>
 
         <h2 id="assist">Assist and your butler</h2>
@@ -701,8 +701,9 @@
           in Settings ▸ Accounts takes you there. Every session in a folder with a pick pushes and
           fetches as that account; on GitHub and GitHub Enterprise, <code>gh</code> (GitHub's
           command-line tool) runs as it too. Koloft never touches your own git and gh setup: a
-          folder with no pick, and every session in it, keeps using it. Only
-          <a href="../agents/#gh"><code>koloft gh</code></a> needs a pick.
+          folder with no pick, and every session in it, keeps using it. The one exception is
+          <a href="../agents/#gh"><code>koloft gh</code></a
+          >, the command Koloft gives your sessions for GitHub: it needs a pick.
         </p>
         <h3>Adding one</h3>
         <p>Click Add account and pick the host:</p>
