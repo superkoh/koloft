@@ -3,6 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { JSX } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { GitAccountView, GitLoginProgress, GitLoginStart } from '@shared/types'
+import type { InboxLinkTo } from '../../src/shared/inbox'
+import { Inbox } from '../../src/plugins/inbox/main/inbox'
+import { InboxPage } from '../../src/plugins/inbox/renderer/Inbox'
 import { GitAccountsSection } from '../../src/renderer/src/components/settings/GitAccountsSection'
 import { useStore } from '../../src/renderer/src/store'
 
@@ -48,22 +51,54 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   Element.prototype.scrollIntoView = scrollIntoView
   useStore.setState({ settingsOpen: false, settingsPane: null, settingsFocus: null })
 })
 
-it("Settings ▸ Connectors, opened from a card after a remote workspace's panel had opened it on its machine, shows This Mac and the account that expired there", async () => {
-  render(<SettingsWhileOpen />)
-  act(() => useStore.getState().openGitAccounts(undefined, MACHINE))
+function inboxWithACardLinkingTo(to: InboxLinkTo): void {
+  const inbox = new Inbox({
+    now: () => Date.now(),
+    startSession: async () => ({ ok: false, why: 'unused' }),
+    notifyHighCard: () => {},
+    changed: () => {}
+  })
+  inbox.register({ id: 'git-accounts', name: 'Git accounts' }).post({
+    key: 'k',
+    title: 'an account expired',
+    level: 'high',
+    links: [{ label: 'Open Connectors', to }]
+  })
+  act(() => useStore.setState({ inbox: inbox.snapshot() }))
+}
+
+it("an Inbox card's link to Settings ▸ Connectors shows the accounts of the machine it names; the link of a card that names none, opened after that, shows This Mac", async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  render(
+    <>
+      <InboxPage />
+      <SettingsWhileOpen />
+    </>
+  )
+  const openedOn = (name: string): string | null =>
+    screen.getByRole('button', { name }).getAttribute('aria-pressed')
+  const followTheLink = (): void => void fireEvent.click(screen.getByText(/^Open Connectors/))
+
+  inboxWithACardLinkingTo({ type: 'settings', pane: 'connectors', machine: MACHINE })
+  followTheLink()
   await waitFor(() => expect(screen.getByText('carol')).toBeTruthy())
   expect(screen.queryByText('bob')).toBeNull()
+  expect(openedOn(MACHINE)).toBe('true')
+  expect(useStore.getState().settingsPane).toBe('connectors')
   act(() => useStore.getState().setSettingsOpen(false))
 
-  act(() => useStore.getState().openSettingsPane('connectors'))
+  inboxWithACardLinkingTo({ type: 'settings', pane: 'connectors' })
+  followTheLink()
   await waitFor(() => expect(screen.getByText('NEEDS SIGN-IN AGAIN')).toBeTruthy())
   expect(screen.getByText('bob')).toBeTruthy()
   expect(screen.queryByText('carol')).toBeNull()
-  expect(screen.getByRole('button', { name: 'This Mac' }).getAttribute('aria-pressed')).toBe('true')
+  expect(openedOn('This Mac')).toBe('true')
+  expect(useStore.getState().settingsPane).toBe('connectors')
 })
 
 class OneSignInAtATime {
