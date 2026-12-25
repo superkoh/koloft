@@ -66,9 +66,10 @@ async function claudeTypedInTheWorkbenchShellIs(
   version: string
 ): Promise<void> {
   await openSessionTerminal(app, page)
+  const shell = (await page.locator('.wb-panel .wb-term:visible').getAttribute('data-pty'))!
   await runIn(page, panelTerm(page), 'claude --version')
   await expect
-    .poll(() => panelTerm(page).innerText(), { timeout: 30_000 })
+    .poll(() => terminalText(page, shell), { timeout: 30_000 })
     .toContain(`${version} (Claude Code)`)
 }
 
@@ -102,7 +103,7 @@ test("while the signed list names no Claude Code a tab runs the person's own; on
     expect(processAlive(first.pid)).toBe(true)
     expect(downloads(env)).toEqual(['claude'])
 
-    const claudeRow = await rowInSettings(page, 'Claude Code')
+    const claudeRow = await rowInSettings(page, 'Claude')
     await expect(claudeRow).toContainText(`${NEWER_THAN_THEIRS} · Koloft’s own copy`)
     await claudeRow.scrollIntoViewIfNeeded()
     await snap(page, 'claude-own-copy-settings-row')

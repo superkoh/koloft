@@ -6,6 +6,7 @@ import { LIST_PUBLIC_KEY, type ListServer } from './agentVersionList'
 import { expect } from './app'
 import type { E2EEnv } from './env'
 import { EXT, openSettings } from './extensions'
+import type { AgentName } from './p1'
 
 export function installerThatPutsTheAskedVersionInPlace(env: E2EEnv): void {
   const installer = path.join(env.home, 'agent-installer')
@@ -43,13 +44,10 @@ export const koloftsCopyIs = (page: Page, agent: BackendId, version: string): Pr
     .poll(() => agentOnThisMac(page, agent), { timeout: 30_000 })
     .toMatchObject({ version, isKoloftsCopy: true })
 
-export async function rowInSettings(
-  page: Page,
-  agentsName: 'Claude Code' | 'Codex'
-): Promise<Locator> {
+export async function rowInSettings(page: Page, agent: AgentName): Promise<Locator> {
   await openSettings(page)
   await page.locator(EXT.nav, { hasText: 'Sessions' }).click()
   return page.locator('.set-main .set-row', {
-    has: page.getByRole('switch', { name: `Enable ${agentsName}`, exact: true })
+    has: page.getByRole('switch', { name: `Enable ${agent}`, exact: true })
   })
 }
