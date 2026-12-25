@@ -1566,7 +1566,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         : trustedNow.includes(realCwd) ||
           (machine
             ? this.trustsFolder(cwd)
-            : codexTrustsFolder(codexConfigFile(this.envFor(home, this.processEnv)), cwd))
+            : codexTrustsFolder(codexConfigFile(this.envFor(home, this.program.env)), cwd))
     const cannotTell = !!unread && !!read.mayHoldSettings
     const folders = foldersToHold([bareCwd, realCwd], thePersonsHome)
     const heldUntilItStartsAgain =
@@ -1667,7 +1667,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const workspace = cwd === tab.cwd ? tab.workspace : this.workspaceFor(cwd)
     const here = await this.projectHere(
       { cwd, workspace, home: tab.home, bypassing: false },
-      this.binaryVersion!,
+      this.program.version!,
       { heldAtStart: tab.foldersHeldAtStart }
     )
     this.sayWhenUnread(here)
@@ -1740,7 +1740,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const home = this.deps.pickHome()?.home
     if (!home) return null
     const place = { cwd: workspace, workspace, home, bypassing: false }
-    const { settings, unread } = await this.projectHere(place, this.binaryVersion!)
+    const { settings, unread } = await this.projectHere(place, this.program.version!)
     if (unread) throw new Error(unread)
     return settings.length
       ? { settings, offWithoutThem: OFF_WITHOUT_THE_PROJECT, startsAgainAfterANoToo: false }
@@ -1748,7 +1748,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   private async askAgainAboutTheProject(run: CodexRun): Promise<void> {
-    const here = await this.projectHere(run, this.binaryVersion!)
+    const here = await this.projectHere(run, this.program.version!)
     if (!run.stopping && !run.explicitStop) this.askAboutTheProject(run, here)
   }
 
