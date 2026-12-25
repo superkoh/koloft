@@ -205,6 +205,8 @@ import {
   type WorktreesBeingPrepared
 } from '../../../main/worktreesBeingPrepared'
 
+type ClaudeTabSpec = ClaudeLaunch & { tabId?: string; cols?: number; rows?: number }
+
 export interface ClaudeBackendDeps {
   pty: PtyManager
   tracker: SessionTracker
@@ -440,6 +442,7 @@ export class ClaudeBackend implements SessionBackend {
   private leavingTab?: string
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
+  private beingResumed = new Set<string>()
   private takesMessagesOfAnyClass = new Set<string>()
   private launchedIn = new Map<string, LaunchedIn>()
   private startingIn = new Set<{ folder: string; resumes?: string; tabId?: string }>()
@@ -1840,6 +1843,7 @@ export class ClaudeBackend implements SessionBackend {
       role: opts.role,
       ownerText: opts.ownerText,
       conductor: opts.conductor,
+      scheduled: opts.scheduled,
       quietTurnEnds: opts.quietTurnEnds,
       trustFolder: opts.trustFolder || (!!opts.worktree && !opts.scheduled && !opts.resumeSessionId)
     })
@@ -2032,9 +2036,20 @@ export class ClaudeBackend implements SessionBackend {
     return ws && hostOf(ws) === 'ssh' ? ws : undefined
   }
 
-  private async createTab(
-    spec: ClaudeLaunch & { tabId?: string; cols?: number; rows?: number }
-  ): Promise<CreateTabResult> {
+  private async createTab(spec: ClaudeTabSpec): Promise<CreateTabResult> {
+    const { resumeSessionId } = spec
+    if (!resumeSessionId) return this.createTabNow(spec)
+    if (this.beingResumed.has(resumeSessionId))
+      throw new Error('This Claude Code session is already opening.')
+    this.beingResumed.add(resumeSessionId)
+    try {
+      return await this.createTabNow(spec)
+    } finally {
+      this.beingResumed.delete(resumeSessionId)
+    }
+  }
+
+  private async createTabNow(spec: ClaudeTabSpec): Promise<CreateTabResult> {
     const { tracker } = this.d
     const store = this.d.store()
     const onMachine = this.d.hosts.machineOf(spec.root)

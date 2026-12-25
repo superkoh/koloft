@@ -53,7 +53,7 @@ async function lastModelOnMachine(
   return said.trim() === THE_SETTINGS_DECIDE ? THE_SETTINGS_DECIDE : modelNamedIn(parseRecord(said))
 }
 
-const A_CLAUDE_MODEL_ID = /^claude-[a-z0-9-]+/
+const A_CLAUDE_MODEL_ID = /^(claude-[a-z]+(?:-\d+)+)(?:\[\w+\])?$/
 
 // CC§44
 async function isNamedIn(program: string, model: string): Promise<boolean> {
@@ -69,7 +69,7 @@ async function isNamedIn(program: string, model: string): Promise<boolean> {
 const namedIn = new Map<string, Promise<boolean>>()
 
 async function wouldBeSwappedWithoutAWord(program: string, model: string): Promise<boolean> {
-  const id = A_CLAUDE_MODEL_ID.exec(model)?.[0]
+  const id = A_CLAUDE_MODEL_ID.exec(model)?.[1]
   if (!id) return false
   const key = `${program} ${id}`
   const named = namedIn.get(key) ?? isNamedIn(program, id)
@@ -87,6 +87,8 @@ export async function modelToResumeOn(
   const last = await answered.catch(() => undefined)
   if (last === THE_SETTINGS_DECIDE) return undefined
   const model = newestOfItsFamily(pickedSinceItsLastReply) ? pickedSinceItsLastReply : last
-  if (model && koloftsCopy && (await wouldBeSwappedWithoutAWord(koloftsCopy, model))) return model
+  const isJustAFamily = !!model && !A_CLAUDE_MODEL_ID.test(model)
+  const meant = isJustAFamily && newestOfItsFamily(last) === newestOfItsFamily(model) ? last : model
+  if (meant && koloftsCopy && (await wouldBeSwappedWithoutAWord(koloftsCopy, meant))) return meant
   return newestOfItsFamily(model)
 }

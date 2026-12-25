@@ -60,6 +60,7 @@ export interface ClaudeLaunch {
   role?: string
   ownerText?: string
   conductor?: boolean
+  scheduled?: boolean
   quietTurnEnds?: boolean
   trustFolder?: boolean
   workspaceParts?: string[]
@@ -201,7 +202,9 @@ export async function launchClaudeHere(
     spawnCwd: cwd,
     cwd,
     claude:
-      conductor || spec.quietTurnEnds ? { ...claude, toldToThePersonOnce: undefined } : claude,
+      conductor || spec.scheduled || spec.ownerWords
+        ? { ...claude, toldToThePersonOnce: undefined }
+        : claude,
     conductor,
     launchCommand: (tabId) => {
       if (role) d.writeConductorMarker(tabId, role)

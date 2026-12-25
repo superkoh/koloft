@@ -137,6 +137,7 @@ export class ClaudeProgram {
 
   async forATabIn(folder: string): Promise<ClaudeForATab> {
     if (!this.mayRunItsCopy) return THE_PERSONS_OWN
+    await this.program.lookAgainIfAProgramChanged()
     await this.program.availability()
     if (this.couldNotTell) return THE_PERSONS_OWN
     const { available, reason } = await this.program.availabilityForATab()

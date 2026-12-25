@@ -9824,7 +9824,8 @@ also made Node or `tar` exit with an error, but leaves a program file behind.
   project's, and "disabled (config)" for `autoUpdates: false` in `~/.claude.json` (all three
   versions). `DISABLE_AUTOUPDATER: "0"` in the person's settings wins over a `1` in the
   environment, and a `1` in the `--settings` file wins over both: in 45 s the first installed
-  2.1.358, the second nothing (2.1.357).
+  2.1.358, the second nothing (2.1.357). `-p` and `setup-token` installed nothing in 48 and 50 s
+  even with that `"0"` (2.1.357, one run each).
 
 **The Keychain.** CC finds its sign-in by running `security find-generic-password` by name
 from `PATH` (2.1.293 and 2.1.357), so the Keychain sees `/usr/bin/security`, never CC's
