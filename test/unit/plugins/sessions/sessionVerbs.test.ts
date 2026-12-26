@@ -3795,6 +3795,31 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(h.turnEnded('fix', 'Something later.', 'thanks', { saidAt: Date.now() })).toBe(false)
   })
 
+  it.each([
+    {
+      during: 'its turn on the first',
+      turns: [
+        { took: ['check the links'], reply: 'Links are fine.', handed: false },
+        { took: ['fix the tests'], reply: 'All green.', handed: true }
+      ]
+    },
+    {
+      during: 'the one turn that took both',
+      turns: [{ took: ['check the links', 'fix the tests'], reply: 'Both done.', handed: false }]
+    }
+  ])(
+    'a Claude session the butler sent two messages in a row, which reports to the butler itself during $during, does not have the reply of that turn handed over again, while the answer to a message a later turn takes is, once',
+    async ({ turns }) => {
+      const h = harness(live, {}, [], conducting())
+      for (const words of ['check the links', 'fix the tests'])
+        expect((await h.verb(['send', 'fix-login', words], from('butler'))).exit).toBe(0)
+      expect((await h.verb(['send', 'cond-id', 'My own report.'], from('fix'))).exit).toBe(0)
+      for (const { took, reply, handed } of turns)
+        expect(h.turnEnded('fix', reply, took.map(ownerSays))).toBe(handed)
+      expect(h.turnEnded('fix', 'Something later.', 'thanks', { saidAt: Date.now() })).toBe(false)
+    }
+  )
+
   it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {
     const h = harness(live, {}, [], conducting())
     expect(
