@@ -1805,6 +1805,20 @@ describe('messages an Esc leaves unread in a tab (AGY§16)', () => {
     await new Promise((resolve) => setTimeout(resolve, A_START_WOULD_HAVE_REACHED_AGY_MS))
     expect(starts()).toEqual([])
   })
+
+  it('a tab moved to another conversation while Koloft looks again after the Esc starts none in the one it left, where nobody would see the turn', async () => {
+    const id = await tabWithAMessageWaiting()
+    agySays(STILL_STOPPING)
+    say(id, state('working'))
+    say(id, state('idle'))
+    await vi.waitFor(() => expect(reads()).toBeGreaterThan(1))
+    title(id, { conversation_id: B })
+    say(id, state('idle'))
+    expect(sessions.list()[0].nativeSessionId).toBe(B)
+    agySays(STOPPED_BY_ESC)
+    await new Promise((resolve) => setTimeout(resolve, A_START_WOULD_HAVE_REACHED_AGY_MS))
+    expect(starts()).toEqual([])
+  })
 })
 
 describe('AgySessions search (AGY§8)', () => {
