@@ -284,6 +284,26 @@ describe('run-state vs background work: any live background task keeps the sessi
     expect(status(tracker, 'tabB13')).toBe('working')
   })
 
+  it.each([
+    { source: 'startup', atTheTurnEnd: 'working' },
+    { source: 'resume', atTheTurnEnd: 'waiting' }
+  ])(
+    'a background task started before the tab was tied to a session whose start hook says "$source" leaves the tab $atTheTurnEnd when the turn ends',
+    async ({ source, atTheTurnEnd }) => {
+      const cwd = makeWorkspace()
+      const tracker = newTracker()
+      const justBeforeTheTie = { timestamp: new Date(Date.now() - 400).toISOString() }
+      const spawn = { ...(spawnRec('toolu_first', cwd) as object), ...justBeforeTheTie }
+      tracker.track('tabB14', cwd)
+      const file = writeJsonl(cwd, SID, [...initialLines(cwd), spawn])
+      tracker.bindSession('tabB14', file, SID, cwd, '', source)
+      await waitFor(tracker, (s) => s.tabId === 'tabB14' && s.title === 'do some work')
+      tracker.setStatus('tabB14', 'working')
+      await tracker.reportTurnEnd('tabB14')
+      expect(status(tracker, 'tabB14')).toBe(atTheTurnEnd)
+    }
+  )
+
   it('a Stop right after a granted approval still lands waiting (recovery must not eat it)', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
