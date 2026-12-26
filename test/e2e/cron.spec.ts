@@ -51,6 +51,7 @@ import {
   readCalls,
   resumedId,
   sendShortcut,
+  settingsOnDisk,
   startSessionIn,
   transcriptFile,
   waitBooted,
@@ -2257,7 +2258,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }) => {
       test.setTimeout(remote ? 360_000 : 180_000)
       setUp(env)
-      seedSettings(env, { hintsOff: true })
       env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
       const { app, page } = await launchLocalOrRemote(env, remote)
       const wsName = remote ? REMOTE_WS_NAME : 'ws-a'
@@ -2374,7 +2374,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     test.setTimeout(180_000)
     installCodex(env)
     gitInit(env.workspaces.a)
-    seedSettings(env, { hintsOff: true })
     env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
     fs.writeFileSync(
       path.join(env.home, 'fake-codex-question-gives-up-ms'),
@@ -2876,6 +2875,42 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       }
     })
   }
+
+  test('the tip about two sessions in one folder, raised by a run that closed itself while the dialog was open, is dropped unseen and does not hold back the next tip', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    seedSettings(env, { hintsSeen: [] })
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      const sharesTheFolder = wsRows(page, 'ws-a')
+      const tabId = await sharesTheFolder.getAttribute('data-tab-id')
+      await startSessionIn(page, 'ws-b')
+
+      const dlg = await openCron(page, 'ws-a')
+      await createClosingJob(dlg, { name: 'Nightly report', task: 'look around' })
+      await clickRunNow(page, 'Nightly report')
+      await expect
+        .poll(() => histStates(page), { timeout: A_RUN_CLOSES_ITSELF_WITHIN_MS })
+        .toEqual(['Done — closed itself'])
+      await expect(cronRows(page, 'ws-a')).toHaveCount(0, { timeout: 30_000 })
+      await closeCron(page)
+
+      await page.evaluate((id) => window.api.terminal.write(id!, '/need-approval\r'), tabId)
+      await expect(sharesTheFolder).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+      await expect(page.locator('.hint-card[data-hint="approval"]')).toBeVisible()
+      await expect
+        .poll(() => settingsOnDisk(env).hintsSeen, { timeout: 20_000 })
+        .toEqual(['approval'])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   for (const { agent, setUp, tabLaunches } of STORED_AGENTS) {
     const launches = (env: E2EEnv): number => tabLaunches(env).length
     test(`BB-M08 in ${agent}: a run left open at quit, whose process Koloft stops first, comes back as the open run, so Run now skips it`, async ({

@@ -1,6 +1,7 @@
 import fs from 'fs'
-import type { ElectronApplication, Page } from '@playwright/test'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
+import { cronDialog } from './helpers/cron'
 import { installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import {
   type AgentName,
@@ -8,10 +9,13 @@ import {
   clickAppMenuItem,
   focusOwner,
   newSessionInWith,
+  openMenu,
   runIn,
+  setNextSessionTitle,
   settingsOnDisk,
   snap,
   startSessionIn,
+  switchToRow,
   waitBooted
 } from './helpers/p1'
 import {
@@ -27,6 +31,7 @@ import { sessionsAskingTheOwner } from '../../src/shared/types'
 const BACKDROP_OUTSET_PX = 4
 const QUEUED_HINT_HOLD_BACK_MS = 1900
 const A_REMOTE_ROW_FOLLOWS_WITHIN_MS = 90_000
+const A_WAITING_HINT_FOLLOWS_THE_CLOSED_DIALOG_WITHIN_MS = 3_000
 
 test.afterEach(({ env }) => killFakeRemote(env))
 
@@ -188,6 +193,90 @@ async function typeIntoHiddenRow(page: Page, tabId: string, line: string): Promi
     line
   })
 }
+
+async function startOneBehindTheOther(page: Page): Promise<string> {
+  await startSessionIn(page, 'ws-a')
+  const behind = await shownTabId(page)
+  await startSessionIn(page, 'ws-b')
+  expect(await shownTabId(page)).not.toBe(behind)
+  return behind
+}
+
+async function askBehindTheShownTab(page: Page, tabId: string): Promise<void> {
+  await typeIntoHiddenRow(page, tabId, '/need-approval')
+  await expect(page.locator(rowSel(tabId))).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+}
+
+async function answerBehindTheShownTab(page: Page, tabId: string): Promise<void> {
+  await typeIntoHiddenRow(page, tabId, 'back to work')
+  await expect(page.locator(rowSel(tabId))).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+}
+
+const WINDOWS_A_HINT_WAITS_BEHIND: {
+  what: string
+  open: (page: Page) => Promise<void>
+  opened: (page: Page) => Locator
+}[] = [
+  {
+    what: 'a dialog',
+    open: async (page) => {
+      const menu = await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
+      await menu.locator('.mi', { hasText: 'Scheduled jobs' }).click()
+    },
+    opened: cronDialog
+  },
+  {
+    what: 'the welcome, shown again from Settings,',
+    open: async (page) => {
+      await page.locator('.tb-ico[title="Settings"]').click()
+      await page.locator('.set-ni', { hasText: 'Welcome' }).click()
+      await page
+        .locator('.settings-modal .set-row button.mini', { hasText: 'Show welcome again' })
+        .click()
+      await expect(page.locator('.settings-modal')).toHaveCount(0)
+    },
+    opened: (page) => page.locator('.wl')
+  }
+]
+
+const PICKED_SESSION_TITLE = 'Alpha palette target'
+
+function palette(page: Page): Locator {
+  return page.locator('.modal.palette')
+}
+
+async function openPalette(app: ElectronApplication, page: Page): Promise<void> {
+  await clickAppMenuItem(app, page, 'command-palette')
+  await expect(palette(page).getByRole('textbox', { name: 'Ask or jump' })).toBeFocused()
+}
+
+async function pickInPalette(page: Page, tabId: string): Promise<void> {
+  await page.keyboard.type(PICKED_SESSION_TITLE)
+  await expect(palette(page).locator('.cb-row')).toHaveCount(1)
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(page.locator(rowSel(tabId))).toHaveClass(/\bactive\b/)
+}
+
+const WAYS_A_SESSION_STOPS_WAITING_BEHIND_THE_PALETTE: {
+  how: string
+  noLongerWaits: (page: Page, asking: string) => Promise<void>
+  stillAsks: boolean
+}[] = [
+  {
+    how: 'picks that very session in it',
+    noLongerWaits: pickInPalette,
+    stillAsks: true
+  },
+  {
+    how: 'closes it after the question was answered',
+    noLongerWaits: async (page, asking) => {
+      await answerBehindTheShownTab(page, asking)
+      await page.keyboard.press('Escape')
+    },
+    stillAsks: false
+  }
+]
 
 async function stayAbsentPastPumpGap(page: Page, ms = 4000): Promise<void> {
   await page.waitForTimeout(ms)
@@ -383,6 +472,130 @@ test.describe('Contextual hints · one card at a time, anchored at its subject, 
       await clickAppMenuItem(app, page, 'toggle-sidebar')
       await expect(page.locator('.side')).toBeVisible()
       await expectAnchoredAt(page, rowSel(b))
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  for (const { what, open, opened } of WINDOWS_A_HINT_WAITS_BEHIND) {
+    test(`a hint raised while ${what} is open waits behind it without being used up, and closing it alone brings the hint up at its row`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      const { app, page } = await start(env)
+      try {
+        const asking = await startOneBehindTheOther(page)
+        await open(page)
+        await expect(opened(page)).toBeVisible()
+
+        await askBehindTheShownTab(page, asking)
+        await stayAbsentPastPumpGap(page)
+        await expect(opened(page)).toBeVisible()
+        expect(settingsOnDisk(env).hintsSeen).toEqual([])
+
+        await page.keyboard.press('Escape')
+        await expect(opened(page)).toHaveCount(0)
+        await expect(card(page, 'approval')).toBeVisible({
+          timeout: A_WAITING_HINT_FOLLOWS_THE_CLOSED_DIALOG_WITHIN_MS
+        })
+        await expectAnchoredAt(page, rowSel(asking))
+        await expect
+          .poll(() => settingsOnDisk(env).hintsSeen, { timeout: 20_000 })
+          .toEqual(['approval'])
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+  }
+
+  for (const { how, noLongerWaits, stillAsks } of WAYS_A_SESSION_STOPS_WAITING_BEHIND_THE_PALETTE) {
+    test(`an approval hint waiting behind the command palette is dropped unseen when the owner ${how}, and shows the next time that session asks off screen`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      const { app, page } = await start(env)
+      try {
+        setNextSessionTitle(env, PICKED_SESSION_TITLE)
+        const asking = await startOneBehindTheOther(page)
+        const other = await shownTabId(page)
+        await openPalette(app, page)
+
+        await askBehindTheShownTab(page, asking)
+        await noLongerWaits(page, asking)
+        await expect(palette(page)).toHaveCount(0)
+        await stayAbsentPastPumpGap(page)
+        expect(settingsOnDisk(env).hintsSeen).toEqual([])
+
+        await switchToRow(page, page.locator(rowSel(other)))
+        if (stillAsks) await answerBehindTheShownTab(page, asking)
+        await askBehindTheShownTab(page, asking)
+        await expect(card(page, 'approval')).toBeVisible({ timeout: 30_000 })
+        await expectAnchoredAt(page, rowSel(asking))
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+  }
+
+  test('of two sessions asking behind the command palette, the approval hint comes up at the one still waiting once the palette closes', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const { app, page } = await start(env, { hintsSeen: ['worktree'] })
+    try {
+      await startSessionIn(page, 'ws-a')
+      const answered = await shownTabId(page)
+      const stillWaits = await startOneBehindTheOther(page)
+      expect(stillWaits).not.toBe(answered)
+      await openPalette(app, page)
+
+      await askBehindTheShownTab(page, answered)
+      await askBehindTheShownTab(page, stillWaits)
+      await answerBehindTheShownTab(page, answered)
+      await expect(card(page)).toHaveCount(0)
+
+      await page.keyboard.press('Escape')
+      await expect(palette(page)).toHaveCount(0)
+      await expect(card(page, 'approval')).toBeVisible({
+        timeout: A_WAITING_HINT_FOLLOWS_THE_CLOSED_DIALOG_WITHIN_MS
+      })
+      await expectAnchoredAt(page, rowSel(stillWaits))
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('an agent-web hint raised behind the command palette is dropped unseen when the owner jumps to another session in it, and shows the next time that session opens a page', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const { app, page } = await start(env, { hintsSeen: ['workbench'] })
+    try {
+      setNextSessionTitle(env, PICKED_SESSION_TITLE)
+      const picked = await startOneBehindTheOther(page)
+      const opener = await shownTabId(page)
+      await switchToRow(page, page.locator(rowSel(picked)))
+      await toggleWorkbenchWithoutClicking(app, page)
+      await expect.poll(() => layoutState(page), { timeout: 30_000 }).toBe('T1')
+      await switchToRow(page, page.locator(rowSel(opener)))
+      await expect.poll(() => layoutState(page), { timeout: 30_000 }).toBe('T2')
+
+      await openPalette(app, page)
+      await typeIntoHiddenRow(page, opener, '/open http://127.0.0.1:1/behind')
+      await expect(page.locator(WORKBENCH.tabActive)).toHaveAttribute('title', /behind/, {
+        timeout: 30_000
+      })
+      await pickInPalette(page, picked)
+      await expect(palette(page)).toHaveCount(0)
+      await stayAbsentPastPumpGap(page)
+      expect(settingsOnDisk(env).hintsSeen).toEqual(['workbench'])
+
+      await switchToRow(page, page.locator(rowSel(opener)))
+      await typeIntoHiddenRow(page, opener, '/open http://127.0.0.1:1/in-front')
+      await expect(card(page, 'agent-web')).toBeVisible({ timeout: 30_000 })
+      await expect(page.locator(WORKBENCH.tabActive)).toHaveAttribute('title', /in-front/)
+      const landed = await page.locator(WORKBENCH.tabActive).getAttribute('data-wb-tab-id')
+      await expectAnchoredAt(page, `.wb-tab[data-wb-tab-id="${landed}"]`)
     } finally {
       await quitAndClose(app)
     }
