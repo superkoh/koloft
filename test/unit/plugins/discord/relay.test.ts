@@ -2139,7 +2139,8 @@ describe('DiscordRelay: a turn’s reply, or what the butler sends itself in the
 
   function onADiscordThatRefuses(
     status: (tab: string) => SessionStatus | undefined,
-    itsAnswer: Promise<void> = Promise.resolve()
+    itsAnswer: Promise<void> = Promise.resolve(),
+    ownerAway = () => true
   ) {
     const taken: string[] = []
     const told: { tab: string; lost: boolean }[] = []
@@ -2151,6 +2152,7 @@ describe('DiscordRelay: a turn’s reply, or what the butler sends itself in the
     }
     const { relay, handOver, conductor } = setup({}, [], {
       status,
+      ownerAway,
       replyChannelOf: () => CHANNEL,
       link: {
         post: (_channelId, text) => take(text),
@@ -2271,6 +2273,20 @@ describe('DiscordRelay: a turn’s reply, or what the butler sends itself in the
       expect(told).toHaveLength(timesTold)
     }
   )
+
+  it('a refused send is told as lost when the owner is back at the Mac by the end of its turn, whose reply then does not go to Discord', async () => {
+    let away = true
+    const { taken, told, relay } = onADiscordThatRefuses(
+      () => 'waiting',
+      undefined,
+      () => away
+    )
+    await expect(koloftDiscord(relay, ['send', '--', REFUSED])).rejects.toThrow()
+    away = false
+    relay.turnEnded(TAB, turn('The digest did not go through.', 'send the digest'))
+    expect(told).toEqual([{ tab: TAB, lost: true }])
+    expect(taken).toEqual([])
+  })
 
   describe('a refused send in a turn whose end is never reported, or is over already', () => {
     const NOT_YET_LONG_AT_REST_MS = 9_000
