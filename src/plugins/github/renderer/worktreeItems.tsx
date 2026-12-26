@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
 import { ageLabel } from '@shared/freshnessOps'
+import { thingIdOf } from '@shared/githubUrl'
 import type { GithubItem, GithubOpenItems } from '@shared/types'
 import { issueWorktreeName, type LaunchSeed, type WorktreeItem } from '@renderer/newSession'
 import type { IssueLaunch, WorktreeItemsView } from '@renderer/slots'
@@ -12,7 +13,12 @@ export function itemLaunchExtras(item: GithubItem): LaunchSeed {
   const [what, view] =
     item.kind === 'pr' ? ['pull request', 'gh pr view'] : ['issue', 'gh issue view']
   const firstPrompt = `${itemLabel(item)}\n${item.url}\n\nRead this ${what} and its comments yourself (${view} ${item.number} --comments), then work on it.`
-  return { firstPrompt, name: itemLabel(item), trustFolder: true }
+  return {
+    firstPrompt,
+    name: itemLabel(item),
+    trustFolder: true,
+    startedFor: thingIdOf(item.url)
+  }
 }
 
 function ItemHint({
