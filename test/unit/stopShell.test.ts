@@ -20,13 +20,15 @@ const groupAlive = (pid: number): boolean => {
 // CC§8
 function toolShell(
   taskId: string,
-  command = 'sleep 30 & sleep 30; :'
+  command = 'sleep 30 & sleep 30; :',
+  access: 'r' | 'w' = 'w'
 ): { pid: number; output: string } {
   const root = tempFolderGoneAfterTheTest('stop-shell-')
   const tasks = path.join(root, SID, 'tasks')
   fs.mkdirSync(tasks, { recursive: true })
   const output = path.join(tasks, `${taskId}.output`)
-  const fd = fs.openSync(output, 'w')
+  fs.writeFileSync(output, '')
+  const fd = fs.openSync(output, access)
   const child = spawn('/bin/sh', ['-c', `: ${root}/shell-snapshots/snapshot-sh.sh; ${command}`], {
     detached: true,
     stdio: ['ignore', fd, fd]
@@ -68,5 +70,14 @@ describe('stopping a background command of Claude Code', () => {
     const code = await stopToolShellHere([inside, SID, 'b3'])
     expect(whyNotStopped(code)).toBe('That command had already ended.')
     expect(groupAlive(shell.pid)).toBe(true)
+  })
+
+  // CC§8
+  it('leaves a process alone that leads its own group but only reads that output, as Claude itself does', async () => {
+    const reader = toolShell('b4', 'exec sleep 30', 'r')
+    await settled()
+    const code = await stopToolShellHere([String(reader.pid), SID, 'b4'])
+    expect(whyNotStopped(code)).toBe('That command had already ended.')
+    expect(groupAlive(reader.pid)).toBe(true)
   })
 })

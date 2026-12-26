@@ -31,23 +31,22 @@ export const TOOL_SHELL_LINES_START_WITH = [
 ]
 const LOOKED = 'looked'
 // CC§8
-export const FIRST_FD_A_SHELL_SAVES_ITS_OUTPUT_ON = 10
 const ONE_TASK_OUTPUT_PER_SHELL =
-  `$1 == "${LOOKED}" { print; next } NF >= 3 && ($2 == "1" || $2 + 0 >= ${FIRST_FD_A_SHELL_SAVES_ITS_OUTPUT_ON}) ` +
+  `$1 == "${LOOKED}" { print; next } NF >= 3 ` +
   `{ p = $1; f = $2; sub(/^[^ ]+ [^ ]+ /, ""); if (!(p in o) || f == "1") o[p] = $0 } END { for (p in o) print p, o[p] }`
 // CC§8 PLATFORM§67
 export const TOOL_SHELLS_IN_FLIGHT =
   `if [ -d /proc ]; then ts="$(find /proc/self/fd/1 /proc/[0-9]*/fd -maxdepth 1 ` +
-  `\\( -path /proc/self/fd/1 -printf '${LOOKED}\\n' \\) -o \\( \\( -name 1 -o -name '[1-9][0-9]*' \\) ` +
-  `-lname '*/tasks/*.output' -printf '%h %f %l\\n' \\) 2>/dev/null | ` +
+  `\\( -path /proc/self/fd/1 -printf '${LOOKED}\\n' \\) -o \\( ` +
+  `-lname '*/tasks/*.output' -perm -200 -printf '%h %f %l\\n' \\) 2>/dev/null | ` +
   `while read -r td tf tl; do d="\${td%/fd}"; if [ "$td" = ${LOOKED} ]; then echo ${LOOKED}; ` +
   `else { read -r st < "$d/stat"; } 2>/dev/null || continue; set -- \${st##*[!0-9A-Za-z -] }; ` +
   `[ "$3" = "\${d#/proc/}" ] && grep -qsi claude "/proc/$2/cmdline" && echo "\${d#/proc/} $tf $tl"; fi; done | awk '${ONE_TASK_OUTPUT_PER_SHELL}')"; ` +
-  `else ts="$(ps -axww -o pid= -o ppid= -o pgid= -o command= | awk '$1 == $3 { from[$1] = $2 } tolower($0) ~ /claude/ { claude[$1] = 1 } ` +
-  `END { for (p in from) if (from[p] in claude) { printf "%s%s", c, p; c = "," } }')"; ` +
-  `if [ -z "$ts" ]; then ts=${LOOKED}; else o="$(lsof -n -P -a -p "$ts" -Fpfn 2>/dev/null)"; ts=; ` +
+  `else ts="$(ps -axww -o pid= -o ppid= -o pgid= -o command= | LC_ALL=C awk '$1 == $3 { from[$1] = $2 } tolower($0) ~ /claude/ { claude[$1] = 1 } ` +
+  `END { for (p in from) if (from[p] in claude) printf ",%s", p }')"; ` +
+  `if [ -z "$ts" ]; then ts=${LOOKED}; else o="$(lsof -n -P -a -p "$$$ts" -Fpfan 2>/dev/null)"; ts=; ` +
   `[ -n "$o" ] && ts="${LOOKED}$(printf '\\n'; printf '%s\\n' "$o" | ` +
-  `awk '/^p/ { p = substr($0, 2) } /^f/ { f = substr($0, 2) } /^n.*\\/tasks\\/.*\\.output$/ { print p, f, substr($0, 2) }' | ` +
+  `awk '/^p/ { p = substr($0, 2) } /^f/ { f = substr($0, 2); w = 0 } /^a/ { w = /[wu]/ } w && /^n.*\\/tasks\\/.*\\.output$/ { print p, f, substr($0, 2) }' | ` +
   `awk '${ONE_TASK_OUTPUT_PER_SHELL}')"; fi; fi; ` +
   `printf '%s\\n' "$ts" | awk '$1 == "${LOOKED}" { print "${TOOL_SHELLS_LOOKED_FOR}"; next } NF { print "${TOOL_SHELL_LINE}" $0 }'; ` +
   `r="$(printf '%s\\n' "$ts" | awk '$1 != "${LOOKED}" && NF { printf "%s ", $1 }')"; ` +

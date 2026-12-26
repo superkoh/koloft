@@ -50,6 +50,8 @@ function onlyOfPidsAsked(lsof: string, args: string[]): string {
     .join('')
 }
 
+const LSOF_FAILED = ''
+
 function stub(outputs: { ps?: string; files?: string; listen?: string }): {
   table: ProcessTable | null
   exec: (cmd: string, args: string[]) => Promise<string>
@@ -61,8 +63,9 @@ function stub(outputs: { ps?: string; files?: string; listen?: string }): {
     calls,
     exec: async (cmd, args) => {
       calls.push([cmd, ...args])
-      const said = args.includes('-iTCP') ? outputs.listen : outputs.files
-      return onlyOfPidsAsked(said ?? '', args)
+      if (args.includes('-iTCP')) return onlyOfPidsAsked(outputs.listen ?? '', args)
+      if (outputs.files === LSOF_FAILED) return ''
+      return onlyOfPidsAsked(`p${process.pid}\nfcwd\nar\nn/\n${outputs.files ?? ''}`, args)
     }
   }
 }
@@ -91,18 +94,23 @@ describe('taskProcs', () => {
       files: [
         'p4300',
         'f1',
+        'aw',
         `n${TASKS}/bsleep.output`,
         'p4400',
         'f1',
+        'aw',
         `n${TASKS}/bsrv.output`,
         'p4500',
         'f1',
+        'aw',
         `n${TASKS}/bgit.output`,
         'p4800',
         'f1',
+        'aw',
         'n->0x9f1b2c',
         'p4900',
         'f1',
+        'aw',
         `n${TASKS}/bjobs.output`
       ].join('\n'),
       listen: 'p4401\nf12\n'
@@ -154,32 +162,50 @@ describe('taskProcs', () => {
   })
 
   // CC§8
-  it('finds a tool shell whose command sends its own output to a file (`for …; done > log 2>&1`), which leaves the task output on a saved descriptor of 10 or more, not fd 1, never by a task output it reads from', async () => {
+  it('finds a command by the task output it writes on whatever descriptor its redirects left it (saved on 10 or more by `for …; done > log 2>&1`, only stderr after `exec cmd > log`), its fd 1 first, never by a task output it reads', async () => {
     const s = stub({
       files: [
         'p4300',
         'fcwd',
+        'ar',
         'n/Users/me/proj',
         'f0',
+        'ar',
         `n${TASKS}/bother.output`,
         'f1',
+        'aw',
         'n/tmp/rollout.log',
         'f2',
+        'aw',
         'n/tmp/rollout.log',
+        'f11',
+        'ar',
+        `n${TASKS}/bother.output`,
         'f12',
-        `n${TASKS}/bloop.output`,
-        'f14',
+        'aw',
         `n${TASKS}/bloop.output`,
         'p4400',
+        'f0',
+        'au',
+        `n${TASKS}/bother.output`,
         'f1',
+        'aw',
         `n${TASKS}/bsrv.output`,
+        'p4900',
+        'f1',
+        'aw',
+        'n/tmp/jobs.log',
         'f2',
-        `n${TASKS}/bsrv.output`
+        'aw',
+        `n${TASKS}/bjobs.output`
       ].join('\n')
     })
     const r = await inspect(s)
-    expect([...(r?.shells ?? new Map()).keys()].sort()).toEqual(['bloop', 'bsrv'])
-    expect(r?.shells.get('bloop')?.pid).toBe(4300)
+    expect([...r!.shells].map(([task, { pid }]) => [task, pid])).toEqual([
+      ['bloop', 4300],
+      ['bsrv', 4400],
+      ['bjobs', 4900]
+    ])
   })
 
   it('answers null — unknown, never "nothing running" — when ps fails or the root is not a claude', async () => {
@@ -194,14 +220,16 @@ describe('taskProcs', () => {
   })
 
   it('answers null when lsof prints nothing for live tool shells, as it then failed', async () => {
-    expect(await inspect(stub({ files: '' }))).toBeNull()
+    expect(await inspect(stub({ files: LSOF_FAILED }))).toBeNull()
   })
 
-  it('a claude with no tool shells is an empty view, with no lsof asked', async () => {
-    const s = stub({ ps: ' 4242     1  4242 01:00 0:00.00 /Users/me/.local/bin/claude\n' })
+  it('a claude with no tool shells is an empty view: with no lsof asked when it has no child, and when all it ran, a hook, ended before lsof looked', async () => {
+    const claude = ' 4242     1  4242 01:00 0:00.00 /Users/me/.local/bin/claude\n'
+    const s = stub({ ps: claude })
     const r = await inspect(s)
     expect(r).toEqual({ at: 0, shells: new Map() })
     expect(s.calls).toEqual([])
+    expect(await inspect(stub({ ps: claude + OWN_STOP_HOOK_IN_FLIGHT }))).toEqual(r)
   })
 
   it('asks lsof once per process table for the tool shells of every claude in it, however many tabs read that table', async () => {
@@ -214,9 +242,11 @@ describe('taskProcs', () => {
       files: [
         'p4300',
         'f1',
+        'aw',
         `n${TASKS}/bsleep.output`,
         'p5300',
         'f1',
+        'aw',
         `n/tmp/claude-502/proj/other/tasks/bnap.output`
       ].join('\n')
     })
@@ -236,7 +266,7 @@ describe('taskProcs', () => {
     fs.mkdirSync(tasks, { recursive: true })
     fs.writeFileSync(path.join(tasks, 'bsleep.output'), '[1/9] first test\n')
     try {
-      const r = await inspect(stub({ files: `p4300\nf1\nn${tasks}/bsleep.output\n` }))
+      const r = await inspect(stub({ files: `p4300\nf1\naw\nn${tasks}/bsleep.output\n` }))
       expect(r!.shells.get('bsleep')?.outputBytes).toBe(17)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
@@ -244,13 +274,13 @@ describe('taskProcs', () => {
   })
 
   it('an output file in another session tasks dir is not one of ours', async () => {
-    const s = stub({ files: `p4300\nf1\nn/tmp/claude-502/proj/other-sid/tasks/bx.output\n` })
+    const s = stub({ files: `p4300\nf1\naw\nn/tmp/claude-502/proj/other-sid/tasks/bx.output\n` })
     const r = await inspect(s)
     expect(r!.shells.size).toBe(0)
   })
 
   // CC§5
-  it('finds the session shells under a claude the tab did not start, as when ← moved the conversation into Claude background service and the tab shows its agents view', async () => {
+  it('finds the session shells under a claude the tab did not start, as when ← moved the conversation into Claude background service and the tab shows its agents view, never that claude itself, which leads its own group and reads the output', async () => {
     const s = stub({
       ps: [
         '    1     0     1 12-03:20:11 0:00.00 /sbin/launchd',
@@ -260,7 +290,16 @@ describe('taskProcs', () => {
         ' 6100  6001  6100       02:00 0:00.01 /bin/zsh -c source ' + SNAP + ' && eval "sleep 900"',
         ' 6101  6100  6100       02:00 0:00.00 sleep 900'
       ].join('\n'),
-      files: ['p6100', 'f1', `n${TASKS}/bsleep.output`].join('\n')
+      files: [
+        'p6001',
+        'f12',
+        'ar',
+        `n${TASKS}/bsleep.output`,
+        'p6100',
+        'f1',
+        'aw',
+        `n${TASKS}/bsleep.output`
+      ].join('\n')
     })
     const r = await inspect(s)
     expect([...r!.shells.keys()]).toEqual(['bsleep'])
@@ -281,13 +320,16 @@ describe('taskProcs', () => {
         ...['p4300', 'p4310', 'p4320', 'p4321'].flatMap((p) => [
           p,
           'f1',
+          'aw',
           `n${TASKS}/bsleep.output`
         ]),
         'p4330',
         'f1',
+        'aw',
         `n${TASKS}/bleft.output`,
         'p4340',
         'f1',
+        'aw',
         `n${TASKS}/bstray.output`
       ].join('\n')
     })
@@ -309,9 +351,11 @@ describe('taskProcs', () => {
       files: [
         'p9100',
         'f1',
+        'aw',
         'n/tmp/claude-502/proj/outer/tasks/bouter.output',
         'p4300',
         'f1',
+        'aw',
         `n${TASKS}/bsleep.output`
       ].join('\n')
     })
@@ -326,7 +370,7 @@ describe('taskProcs', () => {
         ' 6001     1  6001 01:00 0:00.00 /Users/me/.local/share/claude/versions/2.1.339 --session-id sid',
         ' 6100  6001  6100 00:01 0:00.00 /bin/zsh -c source ' + SNAP + ' && eval "sleep 900"'
       ].join('\n'),
-      files: ''
+      files: LSOF_FAILED
     })
     expect(await inspect(s)).toBeNull()
   })
@@ -336,9 +380,11 @@ describe('taskProcs', () => {
       files: [
         'p4300',
         'f1',
+        'aw',
         `n/tmp/claude-502/proj/${SID}/tasks/bsleep.output`,
         'p4400',
         'f1',
+        'aw',
         `n/tmp/claude-502/proj--claude-worktrees-w/${SID}/tasks/bsrv.output`
       ].join('\n')
     })
