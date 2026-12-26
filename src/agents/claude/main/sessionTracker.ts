@@ -2191,12 +2191,10 @@ export class SessionTracker extends EventEmitter<{
 
   escCutItsTurnShortAfter(tabId: string, hookRanAtSeconds: number): boolean {
     const t = this.tracked.get(tabId)
-    if (!t) return false
-    return (
-      t.itsMachineSaysEscAt !== undefined &&
-      hookRanAtSeconds * 1000 <= t.itsMachineSaysEscAt &&
-      t.turns.open() === t.turnStoppedWithEsc
-    )
+    if (t?.itsMachineSaysEscAt === undefined) return false
+    const open = t.turns.open()
+    const aNewerTurnIsOpen = !!open && open !== t.turnStoppedWithEsc
+    return !aNewerTurnIsOpen && hookRanAtSeconds * 1000 <= t.itsMachineSaysEscAt
   }
 
   private async tailSubagents(t: Tracked): Promise<boolean> {

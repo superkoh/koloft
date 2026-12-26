@@ -18,13 +18,14 @@ import {
   projectsRoot,
   HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS,
   READ_PIECE_HOLDING_MANY_RECORDS_BYTES,
-  TURN_TEXT_WAIT_SHORTENED_MS,
   newTracker,
   runtimeOf,
   waitFor,
   human,
   said,
-  text
+  text,
+  toolCallAndItsResult,
+  turnsEnded
 } from '../../helpers/sessionTracker'
 import { queued } from '../../helpers/claudeTurnLines'
 
@@ -36,7 +37,12 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
-useSessionTrackers(TURN_TEXT_WAIT_SHORTENED_MS, READ_PIECE_HOLDING_MANY_RECORDS_BYTES)
+const LAST_WORDS_WAIT_THE_OWNER_CAN_PRESS_ESC_WITHIN_MS = 5000
+
+useSessionTrackers(
+  LAST_WORDS_WAIT_THE_OWNER_CAN_PRESS_ESC_WITHIN_MS,
+  READ_PIECE_HOLDING_MANY_RECORDS_BYTES
+)
 
 const TAB = 'tabStopped'
 const SID = '41380000-0001-4000-8222-222222222222'
@@ -55,6 +61,11 @@ const ITS_QUESTION = {
     tool_name: 'Bash',
     tool_input: { command: 'npm run build' }
   }
+}
+const A_COMMAND_THAT_OPENS_NO_TURN = {
+  type: 'user',
+  isSidechain: false,
+  message: { role: 'user', content: '/hold' }
 }
 const ESC = {
   type: 'user',
@@ -85,6 +96,7 @@ interface ClaudeTab {
   failure(): string | undefined
   questionOpen(): PendingAsk | undefined
   turnsHeardToStart(): number
+  turnsEnded: { said: string[] }[]
   messagesTakenFrom: string[]
   heldByIt: Set<string>
   hookRan(...run: HookRun): void
@@ -115,6 +127,7 @@ async function aClaudeTab(where: Where): Promise<ClaudeTab> {
 
   const tracker = newTracker()
   const runtime = runtimeOf(tracker)
+  const ended = turnsEnded(tracker)
   const shown: SessionStatus[] = []
   const messagesTakenFrom: string[] = []
   const heldByIt = new Set<string>()
@@ -193,6 +206,7 @@ async function aClaudeTab(where: Where): Promise<ClaudeTab> {
     failure: () => runtime.failedTurn(TAB),
     questionOpen: () => backend.askNow(TAB),
     turnsHeardToStart: () => turnsHeardToStart,
+    turnsEnded: ended,
     messagesTakenFrom,
     heldByIt,
     hookRan: (...run) => hooksRanReadInOneGo(run),
@@ -335,6 +349,33 @@ describe('a Claude Code turn the owner stopped with Esc, when Koloft reads the E
     expect(tab.failure()).toBeUndefined()
     expect(tab.shownSince()).toEqual([])
     expect(tab.status()).toBe('waiting')
+  })
+
+  it('a slash command stopped with Esc while the turn before still waited for its last words leaves the row stopped, with nobody waiting on it, when the late report of another session’s message is read only after that turn has ended', async () => {
+    const tab = await aClaudeTab(ON_A_MACHINE)
+    tab.hookRan('prompt', tab.itsClock())
+    await tab.shows('working')
+    for (const line of [human('read the notes', 0), ...toolCallAndItsResult('toolu_read')])
+      tab.claudeWrites(line)
+    await tab.everythingClaudeWroteIsRead()
+    tab.hookRan('stop', tab.itsClock())
+    await tab.shows('waiting')
+    tab.hookRan('prompt', tab.claudeWrites(A_COMMAND_THAT_OPENS_NO_TURN))
+    await tab.shows('working')
+    const escAt = tab.ownerPressesEsc()
+    await tab.shows('waiting')
+    expect(tab.turnsEnded).toEqual([])
+    await expect
+      .poll(() => tab.turnsEnded, { timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS })
+      .toEqual([expect.objectContaining({ said: ['read the notes'] })])
+    tab.shownSince()
+
+    tab.hookRan('prompt', escAt, { [FROM_SESSION_FIELD]: SENDER })
+    await tab.everyHookLineIsRead()
+    expect(tab.shownSince()).toEqual([])
+    expect(tab.status()).toBe('waiting')
+    expect(tab.messagesTakenFrom).toEqual([SENDER])
+    expect([...tab.heldByIt]).toEqual([])
   })
 
   it('a new line the owner sent after the Esc keeps the row working when the older line’s report comes in after it', async () => {
