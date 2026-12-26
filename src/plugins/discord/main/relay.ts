@@ -173,6 +173,7 @@ export class DiscordRelay {
   private answerGoingIn = new Map<string, Promise<void>>()
   private unreadable = new Set<string>()
   private replyLost = new Set<string>()
+  private lastSendRefused = new Set<string>()
   private shownNotSent = new Map<string, SendTo[]>()
   private sendingByTab = new Map<string, Promise<void>>()
   private sendingByChannel = new Map<string, Promise<void>>()
@@ -329,6 +330,21 @@ export class DiscordRelay {
     return this.sendParts(channelId, files, splitForDiscord(toDiscordMarkdown(text)))
   }
 
+  async sendInItsTurn(
+    tab: string,
+    channelId: string,
+    files: DiscordFile[],
+    text: string
+  ): Promise<void> {
+    try {
+      await this.send(channelId, files, text)
+      this.lastSendRefused.delete(tab)
+    } catch (error) {
+      this.lastSendRefused.add(tab)
+      throw error
+    }
+  }
+
   async sendParts(channelId: string, files: DiscordFile[], parts: string[]): Promise<void> {
     const [first = '', ...more] = parts
     await (files.length
@@ -473,6 +489,7 @@ export class DiscordRelay {
   startedOver(tab: string): void {
     this.typedNotStarted.delete(tab)
     this.running.delete(tab)
+    this.lastSendRefused.delete(tab)
   }
 
   private typedSeenEnding(tab: string, turn: Turn, endedAfterTheNextBegan: boolean): void {
@@ -528,6 +545,8 @@ export class DiscordRelay {
       else left.splice(i, 1)
     }
     this.quietTexts.set(tabId, left)
+    const postsNoReply = quiet || onlyAnsweredANudge || !turn.reply.trim()
+    if (this.lastSendRefused.delete(tabId) && postsNoReply) this.replyNotTaken(tabId)
     if (quiet) return
     const channelId = this.d.replyChannelOf(tabId)
     if (!channelId || !reaches) return
