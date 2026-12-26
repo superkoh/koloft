@@ -110,6 +110,7 @@ const WITHIN = { timeout: 45_000, intervals: [LOOKS_APART_MS] }
 const TURN_OVER = 'its turn is over'
 const A_HELPER_MAY_STILL_ASK_FOR_MS = 6_000
 const A_KEY_A_BOX_JUST_DRAWN_DROPPED = 'butthesessionstillwaitsforit'
+const BOXES_THAT_MAY_DROP_A_KEY_IN_ONE_CASE = 1
 
 export const everyFileToRead = (): [string, string][] =>
   EIGHT_ROUNDS.flatMap((_, i) =>
@@ -191,6 +192,8 @@ export async function eachAnswerReachesTheAskTheRowNames(
 ): Promise<void> {
   const story: string[] = []
   const saidYes: string[] = []
+  const sentTwice: string[] = []
+  let answered = 0
   const nothingElseRan = (when: string): void =>
     expect(whatRanOrWasRead(s), `${when}, only what got a yes ran or was read`).toEqual(
       [...saidYes].sort()
@@ -204,6 +207,7 @@ export async function eachAnswerReachesTheAskTheRowNames(
         call === 'look' ? '+look=README.md' : `+${call}=${name}`
       )
       let unanswered = calls.filter(({ call }) => call !== 'look').map(({ name }) => name)
+      const ofHelpers = calls.filter(({ call }) => call === 'helper').map(({ name }) => name)
       await typeIn(s.page, s.tabId, slowly + orders.join(' '))
       await s.page.waitForTimeout(A_PROMPT_TYPED_IS_IN_THE_BOX_MS)
       await typeIn(s.page, s.tabId, '\r')
@@ -213,7 +217,10 @@ export async function eachAnswerReachesTheAskTheRowNames(
       for (const step of steps) {
         if (everyAskWaitsBeforeAnAnswer) await everyAskWaits(s, unanswered, when)
         const named = await itsRowSettlesOn(s, unanswered, aNoMayHaveEndedTheTurn, when)
-        if (named === TURN_OVER) break
+        if (named === TURN_OVER) {
+          story.push(`${when}: ${TURN_OVER}, never answered: ${unanswered.join(', ')}`)
+          break
+        }
         nothingElseRan(when)
         if (step === 'ask it for one more command') {
           const more = `${NAMES[calls.length]}-${i + 1}`
@@ -232,6 +239,7 @@ export async function eachAnswerReachesTheAskTheRowNames(
         when = `${round}, after the ${answer} for ${named}`
         if (said.includes(A_KEY_A_BOX_JUST_DRAWN_DROPPED)) {
           story.push(`${when}: not taken, sent again`)
+          sentTwice.push(named)
           expect(
             await itsRowSettlesOn(s, unanswered, [], when),
             `${when} was not taken, the row still names it`
@@ -241,6 +249,7 @@ export async function eachAnswerReachesTheAskTheRowNames(
         }
         story.push(`${when}: exit ${exit}`)
         expect(exit, `${when}: ${said}`).toBe('0')
+        answered++
         unanswered = unanswered.filter((name) => name !== named)
         if (answer === 'yes') {
           await expect
@@ -249,12 +258,17 @@ export async function eachAnswerReachesTheAskTheRowNames(
           saidYes.push(named)
           nothingElseRan(when)
         }
-        aNoMayHaveEndedTheTurn = answer === 'no' && !everyAskWaitsBeforeAnAnswer ? [TURN_OVER] : []
+        const onlyItsOwn = ![named, ...unanswered].some((name) => ofHelpers.includes(name))
+        aNoMayHaveEndedTheTurn = answer === 'no' && onlyItsOwn ? [TURN_OVER] : []
       }
       await itsRowSettlesOn(s, [], [TURN_OVER], when)
       nothingElseRan(when)
       story.push(`${round}: over`)
     }
+    expect(
+      sentTwice.length,
+      `${sentTwice.length} of ${answered} right answers had to be sent twice (${sentTwice.join(', ')}); a box just drawn may drop a key now and then, at most ${BOXES_THAT_MAY_DROP_A_KEY_IN_ONE_CASE} in a case`
+    ).toBeLessThanOrEqual(BOXES_THAT_MAY_DROP_A_KEY_IN_ONE_CASE)
   } catch (e) {
     for (const [name, tabId] of [
       ['asking', s.tabId],
