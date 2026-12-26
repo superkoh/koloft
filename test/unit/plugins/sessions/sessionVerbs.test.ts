@@ -41,12 +41,16 @@ const OLDER_A_HELPER_HAS_IT =
 import { ownerSays } from '../../../../src/shared/agentGuide'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
 import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
-import { UNSENT_WORDS_IN_THE_WAY } from '../../../../src/plugins/sessions/main/sessionAsks'
+import {
+  NO_LONGER_OPEN,
+  ONLY_IN_THE_TERMINAL,
+  UNSENT_WORDS_IN_THE_WAY
+} from '../../../../src/plugins/sessions/main/sessionAsks'
 import { everyAgentsHandOver } from '../../helpers/agentHandOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
 import { textItCannotHold } from '../../../../src/plugins/sessions/main/messageText'
 import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionBackend'
-import { EXIT_USAGE, type AgentReply } from '../../../../src/core/command'
+import { EXIT_USAGE, type AgentCaller, type AgentReply } from '../../../../src/core/command'
 import { AGENT_SHIM_WAITS_MS } from '../../../../src/core/command'
 import type {
   BackendId,
@@ -94,6 +98,7 @@ function session(
 }
 
 type Launch = CreateTabOptions & { kind: BackendId }
+type CallerFrom = Omit<AgentCaller, 'session'>
 
 interface PickAsked {
   backend: BackendId
@@ -120,8 +125,11 @@ interface Conducting {
   answer?: (
     tabId: string,
     reply: string,
-    sayAsItsOwnMessage: SaysWords
+    sayAsItsOwnMessage: SaysWords,
+    askId?: string
   ) => string | undefined | Promise<string | undefined>
+  waitingAskId?: (tabId: string) => string | undefined
+  screen?: SessionVerbDeps['screen']
   titleReply?: string | null
   worktreeNameReply?: string | null
   translation?: string | null
@@ -150,7 +158,7 @@ function harness(
   conducting: Conducting = {},
   cold: ClosableSession[] = []
 ): {
-  verb: (args: string[], from: { tabId: string; cwd: string }) => Promise<AgentReply>
+  verb: (args: string[], from: CallerFrom) => Promise<AgentReply>
   turnEnded: (
     tabId: string,
     reply: string,
@@ -363,9 +371,9 @@ function harness(
       stop: (tabId) => {
         stopped.push(tabId)
       },
-      answer: async (tabId, reply, { byASession, sayAsItsOwnMessage }) => {
+      answer: async (tabId, reply, { byASession, sayAsItsOwnMessage, askId }) => {
         answers.push({ tabId, reply, byASession })
-        return conducting.answer?.(tabId, reply, sayAsItsOwnMessage)
+        return conducting.answer?.(tabId, reply, sayAsItsOwnMessage, askId)
       },
       undelivered: (callerTab, target, why) => {
         undelivered.push({ callerTab, name: target.name, why })
@@ -376,9 +384,11 @@ function harness(
         return `Typing ${text} into ${target.name}.`
       },
       screen: async (tabId) =>
-        tabId === 'fix'
+        conducting.screen?.(tabId) ??
+        (tabId === 'fix'
           ? { lines: ['', '$ ls', 'a.txt', '', ''], notes: [] }
-          : { error: 'no window' },
+          : { error: 'no window' }),
+      waitingAskId: async (tabId) => conducting.waitingAskId?.(tabId),
       rowNote: (key) => conducting.rooms?.[key],
       announceStarting: (starting) => moments.announce(SESSION_STARTING, starting),
       announceStarted: (started) => moments.announce(SESSION_STARTED, started),
@@ -386,7 +396,7 @@ function harness(
     },
     (tabId) => void reportedToStarter.push(tabId)
   )
-  const verb = async (args: string[], from: { tabId: string; cwd: string }): Promise<AgentReply> =>
+  const verb = async (args: string[], from: CallerFrom): Promise<AgentReply> =>
     inner.verb(args, { ...from, session: sessions.find((s) => s.tabId === from.tabId)! })
   return {
     verb,
@@ -3551,12 +3561,182 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     ])
   })
 
-  it('an answer refused because the message box holds words somebody has not sent does not say how to press keys, which would land in those words', async () => {
-    const h = harness(live, {}, [], conducting({ answer: () => UNSENT_WORDS_IN_THE_WAY }))
-    expect((await h.verb(['answer', 'fix-login', 'yes'], from('butler'))).text).toBe(
-      `koloft session answer: fix-login: ${UNSENT_WORDS_IN_THE_WAY}`
-    )
-  })
+  // AGY§14
+  it.each([
+    {
+      why: 'the message box holds words somebody has not sent, where keys would land',
+      says: 'nothing more',
+      refusal: UNSENT_WORDS_IN_THE_WAY,
+      more: ''
+    },
+    {
+      why: 'Koloft cannot say that it arrived',
+      says: 'the command that shows what is asked now',
+      refusal: ONLY_IN_THE_TERMINAL,
+      more: ' To see what it asks now, run koloft session screen fix-login.'
+    }
+  ])(
+    'an answer refused because $why says $says, and not how to press keys',
+    async ({ refusal, more }) => {
+      const h = harness(live, {}, [], conducting({ answer: () => refusal }))
+      expect((await h.verb(['answer', 'fix-login', 'yes'], from('butler'))).text).toBe(
+        `koloft session answer: fix-login: ${refusal}${more}`
+      )
+    }
+  )
+
+  // AGY§10 AGY§16
+  it.each(['screen', 'read'])(
+    'an answer is for the ask the session that answers last saw with koloft session %s: when another is open by then, also one that came after its answer went in or after it looked and saw none, it is refused and answers nothing, and says to look again, until that session does; what another session saw does not count, and only a session that never looked answers whatever is open',
+    async (look) => {
+      let open: string | undefined = 'touch a.txt'
+      const ran: string[] = []
+      const h = harness(
+        live,
+        {},
+        [],
+        conducting({
+          asking: ['fix'],
+          waitingAskId: (tab) => (tab === 'fix' ? open : undefined),
+          answer: (_tab, reply, _say, askId) => {
+            if (askId !== undefined && askId !== open) return NO_LONGER_OPEN
+            ran.push(`${open}: ${reply}`)
+            return undefined
+          }
+        })
+      )
+      const looks = (who: string) => h.verb([look, 'fix-login'], from(who))
+      const saysYes = (who: string) => h.verb(['answer', 'fix-login', 'yes'], from(who))
+      const isToldToLookAgain = async (who: string, why: string) => {
+        const before = [...ran]
+        const late = await saysYes(who)
+        expect(late.exit).not.toBe(0)
+        expect(late.text).toContain(why)
+        expect(late.text).toContain('Look again with koloft session screen fix-login')
+        expect(ran).toEqual(before)
+      }
+      await looks('butler')
+      open = 'rm -rf build'
+      await looks('cx')
+      await isToldToLookAgain('butler', NO_LONGER_OPEN)
+      await isToldToLookAgain('butler', NO_LONGER_OPEN)
+      expect((await saysYes('cx')).exit).toBe(0)
+      await looks('butler')
+      expect((await saysYes('butler')).exit).toBe(0)
+      expect((await saysYes('api')).exit).toBe(0)
+      expect(ran).toEqual(Array(3).fill('rm -rf build: yes'))
+
+      await looks('butler')
+      expect((await saysYes('butler')).exit).toBe(0)
+      open = 'touch b.txt'
+      await isToldToLookAgain('butler', NO_LONGER_OPEN)
+
+      open = undefined
+      await looks('butler')
+      open = 'touch c.txt'
+      await isToldToLookAgain('butler', 'saw no question')
+      await looks('butler')
+      expect((await saysYes('butler')).exit).toBe(0)
+      expect(ran.at(-1)).toBe('touch c.txt: yes')
+    }
+  )
+
+  // AGY§16
+  it.each([
+    { ref: 'Fix the login', lookWith: 'koloft session screen "Fix the login"' },
+    { ref: 'fix-id', lookWith: 'koloft session screen fix-id' }
+  ])(
+    'an answer to $ref refused because its session has not seen the open ask gives the command to look again with, as that session is named there, and no keys to press',
+    async ({ ref, lookWith }) => {
+      const sessions = live.map((s) => (s.tabId === 'fix' ? { ...s, title: 'Fix the login' } : s))
+      const h = harness(sessions, {}, [], conducting({ answer: () => NO_LONGER_OPEN }))
+      await h.verb(['screen', ref], from('butler'))
+      const { text } = await h.verb(['answer', ref, 'yes'], from('butler'))
+      expect(text).toContain(`${lookWith}, `)
+      expect(text).not.toContain('koloft session keys')
+    }
+  )
+
+  const askOpenIn = (sessions: SessionInfo[]) => {
+    const state = { open: 'touch a.txt', cannotReadTheAsk: false, cannotReadTheScreen: false }
+    const ran: string[] = []
+    const setup = conducting({
+      waitingAskId: () => {
+        if (state.cannotReadTheAsk) throw new Error('timed out')
+        return state.open
+      },
+      screen: async () =>
+        state.cannotReadTheScreen
+          ? { error: 'Koloft could not read its screen' }
+          : { lines: [state.open], notes: [] },
+      answer: (_tab, reply, _say, askId) => {
+        if (askId !== undefined && askId !== state.open) return NO_LONGER_OPEN
+        ran.push(`${state.open}: ${reply}`)
+        return undefined
+      }
+    })
+    const h = harness(sessions, {}, [], setup)
+    const saysYes = (who: string) => h.verb(['answer', 'fix-login', 'yes'], from(who))
+    const looks = (who: string, more: Partial<CallerFrom> = {}) =>
+      h.verb(['screen', 'fix-login'], { ...from(who), ...more })
+    const answersOnlyOnceItLooksAgain = async (who: string) => {
+      const late = await saysYes(who)
+      expect(late.exit).not.toBe(0)
+      expect(late.text).toContain('Look again with koloft session screen fix-login')
+      expect(ran).toEqual([])
+      expect((await looks(who)).exit).toBe(0)
+      expect((await saysYes(who)).exit).toBe(0)
+      expect(ran).toEqual([`${state.open}: yes`])
+    }
+    return { h, setup, state, looks, answersOnlyOnceItLooksAgain }
+  }
+
+  // AGY§16
+  it.each<{ why: string; fails: Partial<ReturnType<typeof askOpenIn>['state'] & CallerFrom> }>([
+    { why: 'the ask could not be read', fails: { cannotReadTheAsk: true } },
+    { why: 'the screen could not be read', fails: { cannotReadTheScreen: true } },
+    { why: 'the command that looked had given up', fails: { stillWaiting: () => false } }
+  ])(
+    'a look that failed, as $why, is no look at any ask, not even at one seen before: the answer after it runs nothing until that session looks again',
+    async ({ fails: { stillWaiting, ...broken } }) => {
+      const { state, looks, answersOnlyOnceItLooksAgain } = askOpenIn(live)
+      await looks('butler')
+      Object.assign(state, broken)
+      await looks('butler', { stillWaiting }).catch(() => undefined)
+      Object.assign(state, { cannotReadTheAsk: false, cannotReadTheScreen: false })
+      await answersOnlyOnceItLooksAgain('butler')
+    }
+  )
+
+  // AGY§16
+  it.each([
+    { since: 'the tab looked at was restarted', step: 'restart', whose: 'fix' },
+    { since: 'the session looked at was closed and resumed', step: 'resume', whose: 'fix' },
+    { since: 'the tab looked at was cleared', step: 'clear', whose: 'fix' },
+    { since: 'the tab of the session that looked was restarted', step: 'restart', whose: 'cx' }
+  ])(
+    'a session that looked stays one that looked, though $since: its yes for the ask it saw runs nothing of the next one until it looks again',
+    async ({ step, whose }) => {
+      const sessions = live.map((s) => ({ ...s }))
+      const { h, setup, state, looks, answersOnlyOnceItLooksAgain } = askOpenIn(sessions)
+      await looks('cx')
+      const looker = sessions.find((s) => s.tabId === 'cx')!
+      const changed = sessions.find((s) => s.tabId === whose)!
+      if (step === 'clear') {
+        changed.sessionId = 'cleared-id'
+        setup.sidebar = [
+          ...rows,
+          ...sidebar([[WS, [row('cleared-id', { title: 'fix-login', running: true })]]])
+        ]
+      } else {
+        changed.tabId = `${whose}-again`
+        if (step === 'restart') h.moveTab(whose, changed.tabId)
+        h.closeTab(whose)
+      }
+      state.open = 'rm -rf build'
+      await answersOnlyOnceItLooksAgain(looker.tabId)
+    }
+  )
 
   // CODEX§21
   it('a conversation a tab moved away from while it works is listed as working or asking, never as closed, and an answer to it is refused, saying its tab shows another session, and reaches no dialog', async () => {
