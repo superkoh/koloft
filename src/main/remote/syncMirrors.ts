@@ -12,13 +12,7 @@ export function syncMirrorsOf(
     byWorkspace: folders.filter((f): f is FolderSplitByWorkspace => !('flags' in f)),
     mirrorHookDir: mirrorHookDir(userData, host),
     extraPulls: folders.flatMap((f): ExtraPull[] =>
-      'flags' in f
-        ? [
-            f.holds === 'usage'
-              ? { from: f.from, to: f.to, flags: f.flags, failsQuietly: true }
-              : { from: f.from, to: f.to, flags: f.flags, flagsForSessions: f.flagsForSessions }
-          ]
-        : []
+      'flags' in f ? [{ ...f, failsQuietly: f.holds === 'usage' }] : []
     )
   }
 }

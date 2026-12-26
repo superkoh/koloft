@@ -1,5 +1,6 @@
 import { shq } from '@shared/shellQuote'
 import { record } from '@core/unknownValue'
+import { EVERY_SESSION } from '@core/agent/mirrorFolders'
 import { agent } from '../agent'
 import { AGY_APP_DIR, AGY_LIST_JS, TOP_LEVEL_ROWS } from './agyStore'
 import {
@@ -54,8 +55,7 @@ export const agyBrainFlags = (conversations: string[]): string[] => [
   ]),
   '--exclude=*'
 ]
-const ANY_CONVERSATION = '*'
-export const AGY_BRAIN_FLAGS = agyBrainFlags([ANY_CONVERSATION])
+export const AGY_BRAIN_FLAGS = agyBrainFlags(EVERY_SESSION)
 export const AGY_REMOTE_GEMINI = '.gemini'
 export const AGY_REMOTE_BRAIN = `${AGY_REMOTE_GEMINI}/${AGY_APP_DIR}/brain`
 

@@ -1,7 +1,7 @@
 import { mapAtMost } from '@core/mapAtMost'
 import { sizesOfTheFilesIn } from './mirrorSizes'
 import { within } from '@core/within'
-import type { FolderSplitByWorkspace } from '@core/agent/mirrorFolders'
+import { EVERY_SESSION, type FolderSplitByWorkspace } from '@core/agent/mirrorFolders'
 import { problemOf, refusedByAFullMaster, type RunResult } from './ssh'
 import {
   heartbeatCmd,
@@ -488,12 +488,15 @@ export class RemoteSync {
           const copy = (withFlags: string[]): Promise<RunResult> =>
             this.deps.rsync(host, remoteDir, localDir, withFlags).catch(failedRun)
           // PLATFORM§34
-          if (flagsForSessions && st.pullRanOutOfTime.has(which) && st.alive.size)
-            await copy(flagsForSessions([...st.alive]))
+          if (flagsForSessions && st.pullRanOutOfTime.has(which) && st.alive.size) {
+            const ofOpenSessions = await copy(flagsForSessions([...st.alive]))
+            if (ofOpenSessions.code === null) return ofOpenSessions
+          }
           const r = await copy(flags)
           st.pulled[which] = r.code === 0 ? stamp : undefined
           if (r.code === null) st.pullRanOutOfTime.add(which)
-          else st.pullRanOutOfTime.delete(which)
+          else if (RSYNC_CODES_THAT_STILL_COPIED_THE_OTHER_FILES.has(r.code))
+            st.pullRanOutOfTime.delete(which)
           return r
         }
         const transcriptsPulled = target.byWorkspace.map((folder, i) => {
@@ -504,8 +507,8 @@ export class RemoteSync {
             stamp && `${subfolders.join(' ')} ${stamp}`,
             folder.from,
             folder.to,
-            folder.flagsFor(subfolders),
-            (sessionIds) => folder.flagsForSessions(subfolders, sessionIds)
+            folder.flagsFor(subfolders, EVERY_SESSION),
+            (sessionIds) => folder.flagsFor(subfolders, sessionIds)
           )
         })
         const pullExtras = (atOnce: number): Promise<(RunResult | undefined)[]> =>
