@@ -1,5 +1,10 @@
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
+  centerTerm,
+  clickAppMenuItem,
+  holdAnimationFramesLikeABusyMachine,
+  releaseHeldFrames,
+  runIn,
   sendShortcut,
   setNextSessionTitle,
   startSessionIn,
@@ -10,7 +15,8 @@ import {
 import type { Locator, Page } from '@playwright/test'
 import fs from 'fs'
 import path from 'path'
-import { seedSettings } from './helpers/env'
+import { BROWSER_MENU_IDS } from './helpers/browser'
+import { seedSettings, type E2EEnv } from './helpers/env'
 import {
   WORKBENCH,
   artifactBody,
@@ -31,6 +37,97 @@ function mask(page: Page): Locator {
 }
 
 const XTERM_DEBOUNCED_FRAME_MS = 300
+
+const FILE_IN_S1 = 'in-s1.md'
+const FILE_IN_S2 = 'in-s2.md'
+
+async function twoSessionsEachWithItsOwnFileInTheWorkbench(page: Page, env: E2EEnv): Promise<void> {
+  await waitBooted(page)
+  for (const [ws, dir, file] of [
+    ['ws-a', env.workspaces.a, FILE_IN_S1],
+    ['ws-b', env.workspaces.b, FILE_IN_S2]
+  ]) {
+    await startSessionIn(page, ws)
+    await expect.poll(() => layoutState(page)).toBe('T2')
+    const doc = path.join(dir, file)
+    fs.writeFileSync(doc, `body of ${file}\n`)
+    await openFileTab(page, env, doc)
+    await expect(artifactBody(page)).toContainText(`body of ${file}`)
+  }
+  await expect(mask(page)).toHaveCount(0)
+}
+
+const COVERED = 'covered'
+
+type WindowThatTellsWhatTheWorkbenchShows = {
+  __workbenchShows: () => string
+  __workbenchShowed: string[]
+}
+
+async function recordWhatTheWorkbenchShows(page: Page): Promise<void> {
+  await page.evaluate((covered) => {
+    const w = window as unknown as WindowThatTellsWhatTheWorkbenchShows
+    w.__workbenchShows = () => {
+      const label = document.querySelector('.wb-panel .wb-tab.on .lb')
+      if (!label) return 'no tab'
+      const box = label.getBoundingClientRect()
+      const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+      return top?.closest('.wb-col > .empty') ? covered : (label.textContent ?? '')
+    }
+    w.__workbenchShowed = [w.__workbenchShows()]
+    new MutationObserver(() => w.__workbenchShowed.push(w.__workbenchShows())).observe(
+      document.body,
+      { subtree: true, attributes: true, childList: true, characterData: true }
+    )
+  }, COVERED)
+}
+
+const workbenchShows = (page: Page): Promise<string> =>
+  page.evaluate(() =>
+    (window as unknown as WindowThatTellsWhatTheWorkbenchShows).__workbenchShows()
+  )
+
+const workbenchShowed = (page: Page): Promise<string[]> =>
+  page.evaluate(() => (window as unknown as WindowThatTellsWhatTheWorkbenchShows).__workbenchShowed)
+
+async function pressFullWidthTheMomentTheTerminalIsShownStillUnpainted(
+  page: Page,
+  tabId: string
+): Promise<void> {
+  await page.evaluate((id) => {
+    const w = window as unknown as {
+      __koloftTerms: Record<string, { element: HTMLElement }>
+      __coveredAtThePress?: boolean
+    }
+    const wrap = w.__koloftTerms[id].element.closest<HTMLElement>('.term-wrap')!
+    new MutationObserver((_, observer) => {
+      if (wrap.style.display === 'none') return
+      observer.disconnect()
+      w.__coveredAtThePress = !!document.querySelector('.terminals > .empty')
+      document.querySelector<HTMLElement>('.wb-panel [aria-label^="Full width"]')!.click()
+    }).observe(wrap, { attributes: true, attributeFilter: ['style'] })
+  }, tabId)
+}
+
+const coveredAtThePress = (page: Page): Promise<boolean | undefined> =>
+  page.evaluate(() => (window as unknown as { __coveredAtThePress?: boolean }).__coveredAtThePress)
+
+async function s1FillsTheRowAndRestoreBringsItsTerminalBack(page: Page): Promise<void> {
+  await expect(workbenchPanel(page)).toHaveClass(/full/)
+  await expect.poll(() => workbenchShows(page)).toBe(FILE_IN_S1)
+  await expect.poll(() => layoutState(page)).toBe('T3')
+  await expect(artifactBody(page)).toContainText(`body of ${FILE_IN_S1}`)
+
+  await workbenchPanel(page).locator('[aria-label^="Restore"]').click({ timeout: 10_000 })
+  await expect.poll(() => layoutState(page)).toBe('T2')
+  await expect(mask(page)).toHaveCount(0)
+  await expect.poll(() => workbenchShows(page)).toBe(FILE_IN_S1)
+  const showed = await workbenchShowed(page)
+  const sinceItWasUncovered = showed.slice(showed.indexOf(FILE_IN_S1))
+  expect(sinceItWasUncovered, 'Restore covers the Workbench again').not.toContain(COVERED)
+  await runIn(page, centerTerm(page), '/answer painted-again')
+  await expect(centerTerm(page).locator('.xterm-rows')).toContainText('answered: painted-again')
+}
 
 test.describe('switching sessions from the sidebar: the click frame paints only the highlight and a mask, the target lands after', () => {
   test('T-SWITCH-01: the click frame paints highlight + mask; the target xterm follows later', async ({
@@ -288,6 +385,44 @@ test.describe('switching sessions from the sidebar: the click frame paints only 
     expect(batchOf(toS2, 'row-active S2')).toBe(batchOf(toS2, 'mask-on term'))
     await expect(mask(page)).toHaveCount(0)
     await expect.poll(() => layoutState(page)).toBe('T1')
+  })
+
+  test('T-SWITCH-05: ⌘⏎ pressed before the switch lands fills the row with the session switched to, never showing the one being left, and Restore works', async ({
+    app,
+    env,
+    page
+  }) => {
+    test.setTimeout(120_000)
+    await twoSessionsEachWithItsOwnFileInTheWorkbench(page, env)
+
+    await holdAnimationFramesLikeABusyMachine(page)
+    await wsRows(page, 'ws-a').first().click()
+    await expect(mask(page)).toHaveCount(1)
+    await recordWhatTheWorkbenchShows(page)
+    await clickAppMenuItem(app, page, BROWSER_MENU_IDS.focusMode)
+    await expect(workbenchPanel(page)).toHaveClass(/full/)
+    expect(await workbenchShows(page)).not.toBe(FILE_IN_S2)
+    await releaseHeldFrames(page)
+
+    await s1FillsTheRowAndRestoreBringsItsTerminalBack(page)
+    expect(await workbenchShowed(page)).not.toContain(FILE_IN_S2)
+  })
+
+  test('T-SWITCH-06: full width pressed once the session switched to is on screen but its terminal is not painted yet leaves no cover, and Restore works', async ({
+    env,
+    page
+  }) => {
+    test.setTimeout(120_000)
+    await twoSessionsEachWithItsOwnFileInTheWorkbench(page, env)
+    const rowOfS1 = wsRows(page, 'ws-a').first()
+    const tabOfS1 = (await rowOfS1.getAttribute('data-tab-id'))!
+    await recordWhatTheWorkbenchShows(page)
+
+    await pressFullWidthTheMomentTheTerminalIsShownStillUnpainted(page, tabOfS1)
+    await rowOfS1.click()
+    await expect.poll(() => coveredAtThePress(page)).toBe(true)
+
+    await s1FillsTheRowAndRestoreBringsItsTerminalBack(page)
   })
 })
 
