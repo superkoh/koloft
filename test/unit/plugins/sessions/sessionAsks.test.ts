@@ -34,6 +34,8 @@ import {
 } from '../../../../src/agents/claude/main/claudeAsks'
 
 const TAB = 'pty-x-1'
+// CODEX§3 AGY§14
+const KEY_THAT_SAYS_YES = { codex: 'y', agy: '1' } as const
 const A_SCREEN_WITH_NO_MESSAGE_BOX = {
   screen: async () => [],
   couldNotBringTheDraftBack: () => {}
@@ -710,7 +712,8 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
       expect(asked).toEqual(['0'])
       session.takesKeys = false
       const first = asks.answerSession(MANAGED, 'yes', { askId: '0' })
-      await vi.waitFor(() => expect(writes.map((w) => w.data)).toEqual(['y']))
+      const yes = KEY_THAT_SAYS_YES[backend]
+      await vi.waitFor(() => expect(writes.map((w) => w.data)).toEqual([yes]))
       asksChanged.length = 0
       approval = { id: 1, command: 'touch b.txt' }
       askMayHaveChanged(MANAGED)
@@ -719,7 +722,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
       expect(await first).toBeUndefined()
       session.takesKeys = true
       expect(await asks.answerSession(MANAGED, 'yes', { askId: '1' })).toBeUndefined()
-      expect(writes.map((w) => w.data)).toEqual(['y', 'y'])
+      expect(writes.map((w) => w.data)).toEqual([yes, yes])
     }
   )
 
@@ -875,7 +878,7 @@ describe('SessionAsks: an answer typed as keys counts only once the session show
         expect(await asks.answerSession(TAB, approval ? 'no' : '2')).toBe(ANSWER_ON_ITS_WAY)
         await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS / 2)
         expect(await asks.answerSession(TAB, approval ? 'no' : '2')).toBe(ANSWER_ON_ITS_WAY)
-        const firstKeys = approval ? ['y'] : ['1']
+        const firstKeys = [approval ? KEY_THAT_SAYS_YES[backend] : '1']
         expect(writes.map((w) => w.data)).toEqual(firstKeys)
         expect(inPlaceTries).toBe(1)
         await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
