@@ -190,13 +190,17 @@ export class GitMachineAccounts {
     return answers.length === asks.length ? answers : 'unknown'
   }
 
-  async health(machine: string, accounts: GitAccount[]): Promise<Map<string, AccountHealth>> {
+  async health(
+    machine: string,
+    accounts: GitAccount[],
+    inStep = true
+  ): Promise<Map<string, AccountHealth>> {
     const asks = accounts.flatMap((account) => {
       const url = whoAmIUrl(apiTargetOf(account))
       return url ? [{ account, url }] : []
     })
     if (!asks.length) return new Map()
-    const answers = await this.askPlatforms(machine, asks)
+    const answers = inStep ? await this.askPlatforms(machine, asks) : 'offline'
     return new Map(
       asks.map(({ account }, i) => [
         account.id,

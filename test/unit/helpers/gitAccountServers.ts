@@ -5,7 +5,7 @@ import { startFakeGithub } from '../../e2e/helpers/fakeGithub'
 
 export interface CodeServer {
   url: string
-  addUser(key: string, user: { login: string }): void
+  addUser(key: string, user: { login: string; name?: string }): void
   removeToken(key: string): void
   close(): Promise<void>
 }
@@ -16,21 +16,28 @@ function keyIn(authorization = ''): string {
 }
 
 async function startServerThatOnlySaysWhoAKeyBelongsTo(): Promise<CodeServer> {
-  const logins = new Map<string, string>()
+  const users = new Map<string, { login: string; name?: string }>()
   const server = http.createServer((req, res) => {
-    const login = logins.get(keyIn(req.headers.authorization))
-    res.writeHead(login ? 200 : 401, { 'Content-Type': 'application/json' })
+    const user = users.get(keyIn(req.headers.authorization))
+    res.writeHead(user ? 200 : 401, { 'Content-Type': 'application/json' })
     res.end(
       JSON.stringify(
-        login ? { id: 7, username: login, authenticatedUser: { providerDisplayName: login } } : {}
+        user
+          ? {
+              id: 7,
+              username: user.login,
+              name: user.name,
+              authenticatedUser: { providerDisplayName: user.login }
+            }
+          : {}
       )
     )
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    addUser: (key, { login }) => void logins.set(key, login),
-    removeToken: (key) => void logins.delete(key),
+    addUser: (key, user) => void users.set(key, user),
+    removeToken: (key) => void users.delete(key),
     close: () =>
       new Promise<void>((r) => {
         server.close(() => r())

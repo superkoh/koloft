@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { MACHINE, SIGN_IN_TO, eachCaseHasAFreshMacAndMachine } from './helpers/gitAccountsWorld'
+import {
+  A_BROWSER_SIGN_IN_AND_A_TOKEN,
+  MACHINE,
+  SIGN_IN_TO,
+  eachCaseHasAFreshMacAndMachine
+} from './helpers/gitAccountsWorld'
 import {
   EVERY_CALL_TRIED_WITHIN_MS,
   LinkToTheMachine,
   MachineWithDave,
+  accountsKoloftCannotCheck,
   anAccountCheckRuns,
   backToNormal,
   gitOnTheMachineAnswersWith,
@@ -15,7 +21,6 @@ import {
 } from './helpers/gitSignInOverABreakingLink'
 
 const A_CHECK_NEEDS_AT_MOST_MS = 500
-const A_BROWSER_SIGN_IN_AND_A_TOKEN = [SIGN_IN_TO.gitea, SIGN_IN_TO.ghes]
 
 eachCaseHasAFreshMacAndMachine()
 
@@ -54,7 +59,7 @@ describe('Sign in again to an expired account on a remote machine that fails bec
     '$way, with the link back at once: one key is left on the machine, and trying again works: the account is ok and still picked, its card is gone and only the newest key is there',
     async (w) => {
       const machine = await MachineWithDave.where('expired', w)
-      const failsAndWorksOnARetry = async (at: Break, when: string): Promise<void> => {
+      await machine.afterEveryCallThatChangesTheMachine(async (at, when) => {
         const k = await machine.asItWasBehind(new LinkToTheMachine({ ...at, backAtOnce: true }))
         const before = whatTheOwnerSees(k)
         if (!(await machine.signInFails(k, when))) return
@@ -66,9 +71,7 @@ describe('Sign in again to an expired account on a remote machine that fails bec
         ownerSees(k, backToNormal(before), afterARetry)
         await keysOnTheMachineSoonAre([['newest']], afterARetry)
         expect.soft(await gitOnTheMachineAnswersWith(w), afterARetry).toBe('newest')
-      }
-      await machine.afterEveryCallThatChangesTheMachine(failsAndWorksOnARetry)
-      await machine.atTheLastCallThatFailsIt(failsAndWorksOnARetry)
+      })
     },
     EVERY_CALL_TRIED_WITHIN_MS
   )
@@ -107,6 +110,31 @@ describe('Sign in again to an expired account on a remote machine that fails bec
         theCheckHears()
         await lateCheck
         if (failed) ownerSees(k, before, `${when}, then the check heard from the machine`)
+      })
+    },
+    EVERY_CALL_TRIED_WITHIN_MS
+  )
+
+  it(
+    'in the browser, with a link that also breaks early in the next check: the account stays expired with its card open and shows as not checked, and a check that gets through leaves no account marked that way',
+    async () => {
+      const machine = await MachineWithDave.where('expired', SIGN_IN_TO.gitea)
+      await machine.atTheLastCallThatFailsIt(async (at, when) => {
+        const link = new LinkToTheMachine(at)
+        const k = await machine.asItWasBehind(link)
+        const before = whatTheOwnerSees(k)
+        if (!(await machine.signInFails(k, when))) return
+        link.isBackButTheNextCheckLosesItsFirstCall()
+        await anAccountCheckRuns(k)
+        const afterAShakyCheck = `${when}, then a check whose first call broke`
+        ownerSees(k, before, afterAShakyCheck)
+        expect.soft(accountsKoloftCannotCheck(k), afterAShakyCheck).toContain('dave')
+
+        await anAccountCheckRuns(k)
+        const afterAGoodCheck = `${afterAShakyCheck}, then one that got through`
+        ownerSees(k, before, afterAGoodCheck)
+        expect.soft(accountsKoloftCannotCheck(k), afterAGoodCheck).toEqual([])
+        await keysOnTheMachineSoonAre([['old']], afterAGoodCheck)
       })
     },
     EVERY_CALL_TRIED_WITHIN_MS

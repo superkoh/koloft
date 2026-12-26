@@ -3,8 +3,6 @@ const fs = require('fs')
 const path = require('path')
 
 const home = process.env.KOLOFT_FAKE_GCM_HOME || process.env.HOME
-const plaintext =
-  process.env.GCM_CREDENTIAL_STORE === 'plaintext' && process.env.GCM_PLAINTEXT_STORE_PATH
 const POLL_MS = 50
 const op = process.argv[2]
 if (op === '--version') {
@@ -22,28 +20,16 @@ function readJson(file) {
 }
 
 // PLATFORM§55
-function oneFolderPerNamespace(root) {
-  const folder = path.join(root, namespace)
-  const file = path.join(folder, 'fake-gcm-credential.json')
-  return {
-    read: () => readJson(file),
-    keep: (cred) => {
-      fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
-      fs.writeFileSync(file, JSON.stringify(cred, null, 2))
-    },
-    drop: () => fs.rmSync(file, { force: true })
-  }
+const folder = path.join(process.env.GCM_PLAINTEXT_STORE_PATH, namespace)
+const file = path.join(folder, 'fake-gcm-credential.json')
+const store = {
+  read: () => readJson(file),
+  keep: (cred) => {
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
+    fs.writeFileSync(file, JSON.stringify(cred, null, 2))
+  },
+  drop: () => fs.rmSync(file, { force: true })
 }
-
-function oneFileForAll(file) {
-  const save = (cred) =>
-    fs.writeFileSync(file, JSON.stringify({ ...readJson(file), [namespace]: cred }, null, 2))
-  return { read: () => readJson(file)?.[namespace], keep: save, drop: () => save(undefined) }
-}
-
-const store = plaintext
-  ? oneFolderPerNamespace(plaintext)
-  : oneFileForAll(path.join(home, 'fake-gcm-store.json'))
 
 function fields(text) {
   const out = {}

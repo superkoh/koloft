@@ -245,9 +245,9 @@ export class GitAccountService {
       machines: () => [...this.scopes.keys()].filter((m) => m !== undefined),
       health: (a) => this.health(a),
       healthOnMachine: async (machine, accounts) => {
-        if (listLeftoverKeys(machine).length && !this.settingUpOn.has(machine))
-          await this.syncMachine(machine)
-        return this.onMachine.health(machine, accounts)
+        const syncOwed = listLeftoverKeys(machine).length > 0 && !this.settingUpOn.has(machine)
+        const inStep = !syncOwed || (await this.syncMachine(machine))
+        return this.onMachine.health(machine, accounts, inStep)
       },
       setStatus: (id, status, machine) => this.setStatus(id, status, machine),
       setOffline: (id, offline, machine) => {
@@ -723,36 +723,44 @@ export class GitAccountService {
     const before = this.account(account.id, machine)
     const key = keyOnMachine(account)
     const keyBefore = before && keyOnMachine(before)
-    const otherLeftovers = listLeftoverKeys(machine).filter((k) => k !== key)
-    if (key !== keyBefore) setLeftoverKeys(machine, [...otherLeftovers, key])
+    setLeftoverKeys(machine, [
+      ...new Set([...listLeftoverKeys(machine), key, ...(keyBefore ? [keyBefore] : [])])
+    ])
+    this.reload()
     const others = this.accountsIn(machine).filter((a) => a.id !== account.id)
-    const syncWithIt = (): Promise<boolean> => this.syncMachineNow(machine, [...others, account])
-    const done =
+    const sync = (): Promise<boolean> => this.syncMachineNow(machine, [...others, account])
+    const send = (): Promise<boolean> =>
       'token' in secret
-        ? (await syncWithIt()) && (await this.onMachine.writeToken(machine, account, secret.token))
-        : (await this.onMachine.moveGcmStore(machine, secret.store)) &&
-          (await syncWithIt()) &&
-          (await this.onMachine.helperAnswers(machine, account))
-    if (!done) {
-      if (key !== keyBefore) await this.syncAndForgetLeftovers(machine)
+        ? this.onMachine.writeToken(machine, account, secret.token)
+        : this.onMachine.moveGcmStore(machine, secret.store)
+    const overwritesTheKeyBefore = key === keyBefore
+    const setUp = overwritesTheKeyBefore
+      ? (await sync()) && (await send())
+      : (await send()) && (await sync())
+    if (
+      !setUp ||
+      (account.gcmNamespace && !(await this.onMachine.helperAnswers(machine, account)))
+    ) {
+      void this.syncMachine(machine)
       throw new Error('machine setup failed')
     }
     upsertGitAccount(account, machine)
-    setLeftoverKeys(machine, [
-      ...otherLeftovers,
-      ...(keyBefore && keyBefore !== key ? [keyBefore] : [])
-    ])
     this.changed()
     await this.forgetLeftovers(machine)
   }
 
   private async forgetLeftovers(machine: string): Promise<void> {
-    const keys = listLeftoverKeys(machine)
-    if (keys.length && (await this.onMachine.forget(machine, keys)).ok) setLeftoverKeys(machine, [])
+    const inUse = this.accountsIn(machine).map(keyOnMachine)
+    const left = listLeftoverKeys(machine)
+    const unused = left.filter((k) => !inUse.includes(k))
+    if (unused.length && !(await this.onMachine.forget(machine, unused)).ok) return
+    if (left.length) setLeftoverKeys(machine, [])
   }
 
-  private async syncAndForgetLeftovers(machine: string): Promise<void> {
-    if (await this.syncMachineNow(machine)) await this.forgetLeftovers(machine)
+  private async syncAndForgetLeftovers(machine: string): Promise<boolean> {
+    const synced = await this.syncMachineNow(machine)
+    if (synced) await this.forgetLeftovers(machine)
+    return synced
   }
 
   private async signedIn(
@@ -935,7 +943,7 @@ export class GitAccountService {
     this.accountsChanged()
   }
 
-  private inTurn(machine: string, job: () => Promise<void>): Promise<void> {
+  private inTurn<T>(machine: string, job: () => Promise<T>): Promise<T> {
     const turn = (this.machineTurns.get(machine) ?? Promise.resolve()).then(job)
     this.machineTurns.set(
       machine,
@@ -944,8 +952,8 @@ export class GitAccountService {
     return turn
   }
 
-  private syncMachine(machine: string): Promise<void> {
-    return this.inTurn(machine, () => this.syncAndForgetLeftovers(machine)).catch(() => {})
+  private syncMachine(machine: string): Promise<boolean> {
+    return this.inTurn(machine, () => this.syncAndForgetLeftovers(machine)).catch(() => false)
   }
 
   // PLATFORM§53 ADR-0035 ADR-0036

@@ -22,6 +22,7 @@ import {
 import { GitAccountChecks } from '../../../src/main/gitAccountChecks'
 import { listGitAccounts, listGitPicks } from '../../../src/main/gitAccounts'
 import type { MachineRun } from '../../../src/main/gitMachineAccounts'
+import { REMOTE_GIT_DIR } from '../../../src/main/remote/install'
 import { SSH_LINK_BROKE_EXIT } from '../../../src/main/remote/ssh'
 import { loadSettings, saveSettings } from '../../../src/main/settings'
 import { formatRemoteKey } from '../../../src/shared/remoteKey'
@@ -36,6 +37,11 @@ const KEYS = {
   newest: 'secret-of-the-try-after-that'
 }
 export type Key = keyof typeof KEYS
+const COMMIT_NAME: Record<Key, string> = {
+  old: 'Dave',
+  new: 'Dave Renamed',
+  newest: 'Dave Renamed Twice'
+}
 const KEY_NAMES = Object.keys(KEYS) as Key[]
 
 export type HowACallBreaks = 'the call never ran' | 'the call ran but its answer was lost'
@@ -54,6 +60,7 @@ export class LinkToTheMachine {
   readonly callsThatChangedTheMachine: number[] = []
   private heldAnswersToChecks = 0
   private checksMayHear: Promise<void> | undefined
+  private theNextCheckLosesACall = false
   private down = false
   private running = new Set<Promise<unknown>>()
 
@@ -79,6 +86,10 @@ export class LinkToTheMachine {
         return LINK_BROKE
       }
       if (!this.breaks) return this.runAndSeeIfItChangedTheMachine(nth, call)
+    }
+    if (insideACheck.getStore() && this.theNextCheckLosesACall) {
+      this.theNextCheckLosesACall = false
+      return LINK_BROKE
     }
     const answer = this.down ? LINK_BROKE : await runOnMachine(...call)
     if (insideACheck.getStore() && this.checksMayHear) {
@@ -116,6 +127,11 @@ export class LinkToTheMachine {
     this.beforeEachCall = undefined
   }
 
+  isBackButTheNextCheckLosesItsFirstCall(): void {
+    this.isBack()
+    this.theNextCheckLosesACall = true
+  }
+
   async cutForGood(): Promise<void> {
     this.down = true
     while (this.running.size) await Promise.all(this.running)
@@ -128,6 +144,9 @@ const whatIsOnTheMachine = (): string =>
       .filter((file) => path.basename(file) !== LOG_OF_THE_FAKE_GCM)
       .map((file) => [file, fs.readFileSync(file, 'utf8')])
   )
+
+const filesInFolderOfGitAccounts = (folder: string): string[] =>
+  fs.readdirSync(path.join(gitAccountsOnTheMachine, folder)).map((name) => `${folder}/${name}`)
 
 const folderOnTheMachine = (name: string): string => path.join(machineHome, name)
 export const repoKeyOnTheMachine = (name: string): string =>
@@ -152,6 +171,25 @@ export async function keysOnTheMachineSoonAre(oneOf: Key[][], when: string): Pro
     .soft(oneOf, `${when}: the keys on the machine are ${JSON.stringify(keys)}`)
     .toContainEqual(keys)
   return keys
+}
+
+const gitAccountsOnTheMachine = path.join(machineHome, REMOTE_GIT_DIR)
+export const gitSetupOnTheMachine = (): Record<string, string> =>
+  Object.fromEntries(
+    ['config', ...['accounts', 'picks'].flatMap(filesInFolderOfGitAccounts)].map((name) => [
+      name,
+      fs.readFileSync(path.join(gitAccountsOnTheMachine, name), 'utf8')
+    ])
+  )
+
+export async function gitSetupOnTheMachineSoonIs(
+  expected: Record<string, string>,
+  when: string
+): Promise<void> {
+  await vi
+    .waitFor(() => expect(gitSetupOnTheMachine()).toEqual(expected), CLEANED_UP_WITHIN_MS)
+    .catch(() => {})
+  expect.soft(gitSetupOnTheMachine(), `${when}: git's setup on the machine`).toEqual(expected)
 }
 
 export async function gitOnTheMachineAnswersWith(w: WayToSignIn): Promise<Key | 'no key'> {
@@ -201,6 +239,12 @@ export function ownerSees(k: RunningKoloft, expected: Seen, when: string): void 
   expect.soft(seen, `${when}: the owner sees ${JSON.stringify(seen)}`).toEqual(expected)
 }
 
+export const accountsKoloftCannotCheck = (k: RunningKoloft): string[] =>
+  k.service
+    .views()
+    .filter((a) => a.checkError)
+    .map((a) => a.login)
+
 export const backToNormal = (before: Seen): Seen => ({
   ...before,
   dave: [{ status: 'ok', default: true }],
@@ -233,11 +277,11 @@ export class MachineWithDave {
     private w: WayToSignIn,
     private dave: DaveBefore
   ) {
-    this.copy = path.join(userData, `machine-home-${w.platform}-${dave}`)
+    this.copy = path.join(userData, `machine-home-${MachineWithDave.made.size}`)
   }
 
   static async where(dave: DaveBefore, w: WayToSignIn): Promise<MachineWithDave> {
-    const name = `${w.platform} ${dave}`
+    const name = `${w.platform} ${w.way} ${dave}`
     const made = MachineWithDave.made.get(name) ?? (await MachineWithDave.make(dave, w))
     MachineWithDave.made.set(name, made)
     return made
@@ -262,7 +306,12 @@ export class MachineWithDave {
   private async signInDaveAndErinAndPickDave(): Promise<void> {
     const k = launchKoloft()
     for (const end of [
-      await this.w.signIn(k, { login: 'dave', machine: MACHINE, secret: KEYS.old }),
+      await (this.w.inPlaceOf ?? this.w).signIn(k, {
+        login: 'dave',
+        machine: MACHINE,
+        secret: KEYS.old,
+        commitName: COMMIT_NAME.old
+      }),
       await SIGN_IN_TO.other.signIn(k, { login: 'erin', machine: MACHINE })
     ])
       expect(end).toEqual({ saved: true })
@@ -303,6 +352,7 @@ export class MachineWithDave {
       login: 'dave',
       machine: MACHINE,
       secret: KEYS[key],
+      commitName: COMMIT_NAME[key],
       ...(this.dave === 'expired' && { again: 'dave' })
     })
   }
@@ -370,4 +420,6 @@ export class MachineWithDave {
 }
 
 export const keysAFailedTryMayLeave = (w: WayToSignIn, at: Break): Key[][] =>
-  !w.gcm && at.how === 'the call ran but its answer was lost' ? [['old'], ['new']] : [['old']]
+  !w.gcm && !w.inPlaceOf && at.how === 'the call ran but its answer was lost'
+    ? [['old'], ['new']]
+    : [['old']]

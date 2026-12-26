@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import fs from 'fs'
 import {
+  A_BROWSER_SIGN_IN_AND_A_TOKEN,
+  A_TOKEN_IN_PLACE_OF_A_BROWSER_SIGN_IN,
   MACHINE,
   SIGN_IN_TO,
   eachCaseHasAFreshMacAndMachine,
@@ -15,6 +17,8 @@ import {
   anAccountCheckRuns,
   backToNormal,
   gitOnTheMachineAnswersWith,
+  gitSetupOnTheMachine,
+  gitSetupOnTheMachineSoonIs,
   keysAFailedTryMayLeave,
   keysOnTheMachineSoonAre,
   ownerSees,
@@ -24,8 +28,6 @@ import {
   type DaveBefore,
   type Key
 } from './helpers/gitSignInOverABreakingLink'
-
-const A_BROWSER_SIGN_IN_AND_A_TOKEN = [SIGN_IN_TO.gitea, SIGN_IN_TO.ghes]
 
 const NEXT_THINGS: {
   next: string
@@ -54,14 +56,15 @@ const NEXT_THINGS: {
 eachCaseHasAFreshMacAndMachine()
 
 describe('what a sign-in that fails because the link broke leaves on a remote machine', () => {
-  it.each(A_BROWSER_SIGN_IN_AND_A_TOKEN)(
-    'a new sign-in ($way) added over an account that works: it is always shown as ok and git there always has a key that works; once the machine is back, the next check leaves one key, the one from before unless a new token had fully arrived',
+  it.each([...A_BROWSER_SIGN_IN_AND_A_TOKEN, A_TOKEN_IN_PLACE_OF_A_BROWSER_SIGN_IN])(
+    "a new sign-in ($way) added over an account that works: it is always shown as ok and git there always has a key that works; once the machine is back, the next check puts back git's setup from before and leaves one key, the one from before unless a new token had already replaced it",
     async (w) => {
       const machine = await MachineWithDave.where('ok', w)
-      const failsAndKeepsWorking = async (at: Break, when: string): Promise<void> => {
+      await machine.afterEveryCallThatChangesTheMachine(async (at, when) => {
         const link = new LinkToTheMachine(at)
         const k = await machine.asItWasBehind(link)
         const before = whatTheOwnerSees(k)
+        const setupBefore = gitSetupOnTheMachine()
         if (!(await machine.signInFails(k, when))) return
         ownerSees(k, before, when)
         expect
@@ -73,32 +76,37 @@ describe('what a sign-in that fails because the link broke leaves on a remote ma
         const afterACheck = `${when}, then a check`
         const [key] = await keysOnTheMachineSoonAre(keysAFailedTryMayLeave(w, at), afterACheck)
         expect.soft(await gitOnTheMachineAnswersWith(w), afterACheck).toBe(key)
+        await gitSetupOnTheMachineSoonIs(setupBefore, afterACheck)
         ownerSees(k, before, afterACheck)
-      }
-      await machine.afterEveryCallThatChangesTheMachine(failsAndKeepsWorking)
-      await machine.atTheLastCallThatFailsIt(failsAndKeepsWorking)
+      })
     },
     EVERY_CALL_TRIED_WITHIN_MS
   )
 
   it.each(A_BROWSER_SIGN_IN_AND_A_TOKEN)(
-    'a brand-new account ($way): it is not listed and gets no card, and once the machine is back, after a restart too, the next check takes its key off it',
+    'a brand-new account ($way): it is not listed and gets no card, and once the machine is back, the next check takes its key off it, whether or not Koloft restarted in between',
     async (w) => {
       const machine = await MachineWithDave.where('not there', w)
-      await machine.afterEveryCallThatChangesTheMachine(async (at, when) => {
+      const failsAndLeavesNothing = async (
+        at: Break,
+        when: string,
+        restarts = false
+      ): Promise<void> => {
         const link = new LinkToTheMachine(at)
         let k = await machine.asItWasBehind(link)
         const nothing = whatTheOwnerSees(k)
         if (!(await machine.signInFails(k, when))) return
         ownerSees(k, nothing, when)
 
-        k = await machine.restartKoloft(k)
+        if (restarts) k = await machine.restartKoloft(k)
         link.isBack()
         await anAccountCheckRuns(k)
-        const afterACheck = `${when}, then a restart and a check`
+        const afterACheck = `${when}, then ${restarts ? 'a restart and ' : ''}a check`
         await keysOnTheMachineSoonAre([[]], afterACheck)
         ownerSees(k, nothing, afterACheck)
-      })
+      }
+      await machine.afterEveryCallThatChangesTheMachine(failsAndLeavesNothing)
+      await machine.atTheLastCallThatFailsIt((at, when) => failsAndLeavesNothing(at, when, true))
     },
     EVERY_CALL_TRIED_WITHIN_MS
   )

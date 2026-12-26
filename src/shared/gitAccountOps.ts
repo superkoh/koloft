@@ -7,6 +7,7 @@ import {
   type GitRepoPick,
   type GitSshKeyState
 } from './types'
+import { stringsIn } from './workbenchState'
 
 export const GITHUB_DOT_COM = 'https://github.com'
 export const GIT_LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9._@+-]{0,99}$/
@@ -223,10 +224,8 @@ export function sanitizeGitMachines(raw: unknown): Record<string, GitMachine> {
       dismissed: Array.isArray(m.dismissed)
         ? m.dismissed.filter((r): r is string => typeof r === 'string')
         : [],
-      ...(Array.isArray(m.leftoverKeys) && {
-        leftoverKeys: m.leftoverKeys.filter(
-          (k) => typeof k === 'string' && MACHINE_KEY_PATH.test(k)
-        )
+      ...(m.leftoverKeys && {
+        leftoverKeys: stringsIn(m.leftoverKeys).filter((k) => MACHINE_KEY_PATH.test(k))
       })
     }
   }

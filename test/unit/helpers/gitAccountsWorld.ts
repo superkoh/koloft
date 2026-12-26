@@ -213,10 +213,11 @@ export interface WayToSignIn {
   platform: GitPlatform
   url: string
   gcm?: boolean
+  inPlaceOf?: WayToSignIn
   server?: CodeServer
   signIn(
     k: RunningKoloft,
-    who: { login: string; again?: string; machine?: string; secret?: string }
+    who: { login: string; again?: string; machine?: string; secret?: string; commitName?: string }
   ): Promise<EndOfSignIn>
 }
 
@@ -255,8 +256,8 @@ const pastedToken = (platform: GitPlatform, url: string, server: CodeServer): Wa
   platform,
   url,
   server,
-  signIn: (k, { login, again, machine, secret = secretOf(login) }) => {
-    server.addUser(secret, { login })
+  signIn: (k, { login, again, machine, secret = secretOf(login), commitName }) => {
+    server.addUser(secret, { login, name: commitName })
     return pasted(k, {
       platform,
       url,
@@ -280,8 +281,8 @@ const gcmBrowser = (platform: GitPlatform, url: string, server: CodeServer): Way
   url,
   server,
   gcm: true,
-  signIn: (k, { login, again, machine, secret = secretOf(login) }) => {
-    server.addUser(secret, { login })
+  signIn: (k, { login, again, machine, secret = secretOf(login), commitName }) => {
+    server.addUser(secret, { login, name: commitName })
     approveInTheBrowser(secret)
     return finishedInBrowser(k, () => k.service.loginStart(platform, url, machine, again))
   }
@@ -293,8 +294,8 @@ export const SIGN_IN_TO: Record<GitPlatform, WayToSignIn> = {
     platform: 'github',
     url: 'https://github.com',
     server: github,
-    signIn: (k, { login, again, machine, secret = secretOf(login) }) => {
-      github.addUser(secret, { login })
+    signIn: (k, { login, again, machine, secret = secretOf(login), commitName }) => {
+      github.addUser(secret, { login, name: commitName })
       process.env.KOLOFT_FAKE_GH_LOGIN_TOKEN = secret
       fs.writeFileSync(path.join(world, 'approve-gh-login'), '')
       return finishedInBrowser(k, () => k.service.loginStart('github', '', machine, again))
@@ -319,6 +320,14 @@ export const SIGN_IN_TO: Record<GitPlatform, WayToSignIn> = {
   gitlab: pastedToken('gitlab', gitlabBitbucketAndAzure.url, gitlabBitbucketAndAzure),
   bitbucket: gcmBrowser('bitbucket', 'https://bitbucket.org', gitlabBitbucketAndAzure),
   azure: pastedToken('azure', `${gitlabBitbucketAndAzure.url}/acme`, gitlabBitbucketAndAzure)
+}
+
+export const A_BROWSER_SIGN_IN_AND_A_TOKEN = [SIGN_IN_TO.gitea, SIGN_IN_TO.gitlab]
+
+export const A_TOKEN_IN_PLACE_OF_A_BROWSER_SIGN_IN: WayToSignIn = {
+  ...pastedToken('gitea', forge.url, forge),
+  way: 'a pasted token in place of a browser sign-in',
+  inPlaceOf: SIGN_IN_TO.gitea
 }
 
 export const EACH_WAY_ONCE = [
