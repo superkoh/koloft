@@ -2578,7 +2578,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     })
   })
 
-  test('E-SSH-77: koloft session close, run in a session on this Mac, on ended Claude Code worktree sessions on the machine: it refuses while nobody may open the worktree folder there, saying git could not read it and never to commit; it closes the one whose folder was moved by hand there, which stays whole where it went, and the one whose folder was removed with git, whose leftover branch goes too', async ({
+  test('E-SSH-77: koloft session close, run in a session on this Mac, on ended Claude Code worktree sessions on the machine: it refuses while nobody may open the folder that holds its worktrees there, saying git could not read the worktree and never to commit; it closes the one whose folder was moved by hand there, which stays whole where it went, and the one whose folder was removed with git, whose leftover branch goes too', async ({
     env
   }) => {
     seedSettings(env, { hintsOff: true })
@@ -2595,9 +2595,9 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       await startSessionIn(page, 'ws-a')
       const closerTab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
 
-      there('chmod 000 proj/.claude/worktrees/moving')
+      there('chmod 000 proj/.claude/worktrees')
       await closeRefusedSinceGitCannotReadItsFolder(page, closerTab, moved.sessionId, 'moving')
-      there('chmod 755 proj/.claude/worktrees/moving')
+      there('chmod 755 proj/.claude/worktrees')
       await expect(moved.row).toHaveCount(1)
 
       there('printf x > proj/.claude/worktrees/moving/draft.txt')

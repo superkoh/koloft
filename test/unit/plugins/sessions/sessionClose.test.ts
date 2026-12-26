@@ -4,7 +4,7 @@ import path from 'path'
 import { execFileSync } from 'child_process'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { localGitOut } from '../../../../src/main/host/localHost'
-import { projectInfoFor } from '../../../../src/main/projectInfo'
+import { isGone, projectInfoToCloseOnThisMac } from '../../../../src/main/sessionWorktrees'
 import {
   closingTree,
   removeTree,
@@ -36,16 +36,17 @@ function commit(cwd: string, file: string, text: string): void {
 const textLeft = async (...args: Parameters<typeof whatIsLeft>): Promise<string[]> =>
   leftText(await whatIsLeft(...args))
 
-const onDisk = async (dir: string): Promise<boolean> => fs.existsSync(dir)
-
 const run = (): { root: string; treeRoot: string; worktreeName: string } => ({
   root: repo,
   treeRoot: tree,
   worktreeName: 'run-1'
 })
 
+const closingOnThisMac = (dir: string): Promise<ClosingTree | null> =>
+  closingTree(localGitOut, projectInfoToCloseOnThisMac(dir), isGone)
+
 async function treeOf(dir: string): Promise<ClosingTree> {
-  const found = await closingTree(localGitOut, projectInfoFor(dir), onDisk)
+  const found = await closingOnThisMac(dir)
   if (!found) throw new Error(`${dir} is not a worktree`)
   return found
 }
@@ -99,12 +100,12 @@ describe('closing a session that runs in its own worktree', () => {
     const problem = await removeTree(localGitOut, await treeOf(tree))
     expect(problem).toContain(`failed to delete '${tree}': Permission denied`)
 
-    expect(await closingTree(localGitOut, projectInfoFor(tree), onDisk)).not.toBeNull()
+    expect(await closingOnThisMac(tree)).not.toBeNull()
     const byHand = problem?.match(/run: (.*)/)?.[1] ?? ''
     execFileSync('/bin/sh', ['-c', byHand])
     expect(fs.existsSync(tree)).toBe(false)
     expect(branches()).toEqual(['main'])
-    expect(await closingTree(localGitOut, projectInfoFor(tree), onDisk)).toBeNull()
+    expect((await treeOf(tree)).folderGone).toBe(true)
   })
 
   it('a worktree git refuses to remove to keep a new file is reported in git’s words with no command that would delete it', async () => {
@@ -202,22 +203,56 @@ describe('closing a session that runs in its own worktree', () => {
   })
 
   it('a session in the repository itself has no worktree to remove', async () => {
-    expect(await closingTree(localGitOut, projectInfoFor(repo), onDisk)).toBeNull()
+    expect(await closingOnThisMac(repo)).toBeNull()
+  })
+
+  it('a session in a repository of its own inside a worktree folder has no worktree to remove: that worktree is not its own', async () => {
+    fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'vendor/\n')
+    const clone = path.join(tree, 'vendor', 'lib')
+    git(repo, 'clone', '-q', path.join(directory, 'origin.git'), clone)
+    expect(await closingOnThisMac(clone)).toBeNull()
+  })
+
+  it.each([
+    ['empty', () => {}],
+    ['holding a file', () => fs.writeFileSync(path.join(tree, 'left.log'), 'left')]
+  ])(
+    'a leftover folder, %s, at the path of a worktree git already dropped does not stop the close, and is no worktree to remove',
+    async (_what, fill) => {
+      git(repo, 'worktree', 'remove', '--force', '--force', tree)
+      fs.mkdirSync(tree)
+      fill()
+      expect(await closingOnThisMac(tree)).toBeNull()
+    }
+  )
+
+  it('a worktree under a folder nobody may search stops the close, as it may still be there: git could not read it', async () => {
+    const above = path.dirname(tree)
+    fs.chmodSync(above, 0o000)
+    try {
+      expect(await textLeft(localGitOut, await treeOf(tree))).toEqual([
+        `git could not read ${tree}.`
+      ])
+    } finally {
+      fs.chmodSync(above, 0o755)
+    }
   })
 
   it.each([
     ['with git worktree move', (to: string) => void git(repo, 'worktree', 'move', tree, to)],
     ['with a plain mv git was not told about', (to: string) => fs.renameSync(tree, to)]
   ])(
-    'a worktree moved elsewhere %s leaves nothing that stops the close, and stays whole there: its branch, its files, and git still works in it',
+    'a worktree moved elsewhere %s leaves nothing that stops the close, and stays whole there: its branch, named as kept, its files, and git still works in it',
     async (_how, move) => {
       git(repo, 'worktree', 'unlock', tree)
       fs.writeFileSync(path.join(tree, 'draft.md'), 'not committed')
       const moved = path.join(directory, 'moved')
       move(moved)
-      const closing = (await closingTree(localGitOut, run(), onDisk))!
+      const closing = await treeOf(tree)
       expect(await textLeft(localGitOut, closing)).toEqual([])
-      await tidyBranchesOfAGoneTree(localGitOut, closing)
+      const { removed, kept } = await tidyBranchesOfAGoneTree(localGitOut, closing)
+      expect(removed).toBe(false)
+      expect(kept.join('\n')).toContain('worktree-run-1')
       expect(git(moved, 'branch', '--show-current')).toBe('worktree-run-1')
       expect(git(moved, 'log', '--format=%s')).toBe('.gitignore')
       expect(git(moved, 'status', '--porcelain')).toBe('?? draft.md')
@@ -232,14 +267,14 @@ describe('tidying a scheduled run’s folder (#22)', () => {
   }
 
   it('removes a clean, locked folder and its branch', async () => {
-    expect(await tidyTree(localGitOut, run(), onDisk)).toEqual({ removed: true, kept: [] })
+    expect(await tidyTree(localGitOut, run(), isGone)).toEqual({ removed: true, kept: [] })
     expect(fs.existsSync(tree)).toBe(false)
     expect(branches()).toEqual(['main'])
   })
 
   it('keeps a folder with an uncommitted file, and says so', async () => {
     fs.writeFileSync(path.join(tree, 'report.md'), 'draft')
-    const r = await tidyTree(localGitOut, run(), onDisk)
+    const r = await tidyTree(localGitOut, run(), isGone)
     expect(r.removed).toBe(false)
     expect(r.kept[0]).toMatch(/^Changes not committed:\n.*report\.md/)
     expect(fs.existsSync(tree)).toBe(true)
@@ -252,7 +287,7 @@ describe('tidying a scheduled run’s folder (#22)', () => {
 
   it('removes a folder whose removal was cut off half way, as its only changes are deleted files and HEAD still holds them (#696)', async () => {
     removalCutOffHalfWay()
-    expect(await tidyTree(localGitOut, run(), onDisk)).toEqual({ removed: true, kept: [] })
+    expect(await tidyTree(localGitOut, run(), isGone)).toEqual({ removed: true, kept: [] })
     expect(fs.existsSync(tree)).toBe(false)
     expect(branches()).toEqual(['main'])
   })
@@ -260,7 +295,7 @@ describe('tidying a scheduled run’s folder (#22)', () => {
   it('keeps a half-deleted folder that also holds a new file, and names both', async () => {
     removalCutOffHalfWay()
     fs.writeFileSync(path.join(tree, 'report.md'), 'draft')
-    const r = await tidyTree(localGitOut, run(), onDisk)
+    const r = await tidyTree(localGitOut, run(), isGone)
     expect(r.removed).toBe(false)
     expect(r.kept).toEqual(['Changes not committed:\n D .gitignore\n?? report.md'])
     expect(fs.existsSync(tree)).toBe(true)
@@ -270,7 +305,7 @@ describe('tidying a scheduled run’s folder (#22)', () => {
     removalCutOffHalfWay()
     fs.rmSync(path.join(tree, '.git'))
     fs.writeFileSync(path.join(repo, 'parent-draft.md'), 'not the run’s')
-    expect(await tidyTree(localGitOut, run(), onDisk)).toEqual({ removed: true, kept: [] })
+    expect(await tidyTree(localGitOut, run(), isGone)).toEqual({ removed: true, kept: [] })
     expect(fs.existsSync(tree)).toBe(false)
     expect(branches()).toEqual(['main'])
     expect(git(repo, 'worktree', 'list', '--porcelain')).not.toContain('run-1')
@@ -281,7 +316,7 @@ describe('tidying a scheduled run’s folder (#22)', () => {
     fs.rmSync(path.join(tree, '.git'))
     fs.rmSync(path.join(repo, '.git', 'worktrees', 'run-1'), { recursive: true })
     fs.writeFileSync(path.join(repo, 'parent-draft.md'), 'not the run’s')
-    expect(await tidyTree(localGitOut, run(), onDisk)).toEqual({
+    expect(await tidyTree(localGitOut, run(), isGone)).toEqual({
       removed: false,
       kept: [`git could not read ${tree}: its .git file is gone.`]
     })
@@ -293,7 +328,7 @@ describe('tidying a scheduled run’s folder (#22)', () => {
     removalCutOffHalfWay()
     fs.rmSync(path.join(tree, '.git'))
     fs.writeFileSync(path.join(repo, 'parent-draft.md'), 'not the run’s')
-    const closing = await closingTree(localGitOut, run(), onDisk)
+    const closing = await closingTree(localGitOut, run(), isGone)
     expect(closing?.branches).toEqual(['worktree-run-1'])
     expect(await textLeft(localGitOut, closing!)).toEqual(['Changes not committed:\n D .gitignore'])
   })
@@ -306,14 +341,14 @@ describe('tidying a scheduled run’s folder (#22)', () => {
 
   it('deletes the branch a folder removed by hand left behind', async () => {
     removeFolderKeepingBranch()
-    expect(await tidyTree(localGitOut, run(), onDisk)).toEqual({ removed: true, kept: [] })
+    expect(await tidyTree(localGitOut, run(), isGone)).toEqual({ removed: true, kept: [] })
     expect(branches()).toEqual(['main'])
   })
 
   it('keeps the branch a folder removed by hand left behind when it holds a commit no other branch has, so the row can still rebuild the run', async () => {
     commit(tree, 'only-here.txt', 'never pushed')
     removeFolderKeepingBranch()
-    const r = await tidyTree(localGitOut, run(), onDisk)
+    const r = await tidyTree(localGitOut, run(), isGone)
     expect(r.removed).toBe(false)
     expect(r.kept[0]).toContain('only-here.txt')
     expect(branches()).toEqual(['main', 'worktree-run-1'])
@@ -324,7 +359,7 @@ describe('tidying a scheduled run’s folder (#22)', () => {
     const tip = git(tree, 'rev-parse', 'HEAD')
     removeFolderKeepingBranch()
     const merged = async (): Promise<string[]> => [tip]
-    expect(await tidyTree(localGitOut, run(), onDisk, merged)).toEqual({
+    expect(await tidyTree(localGitOut, run(), isGone, merged)).toEqual({
       removed: true,
       kept: []
     })
@@ -351,6 +386,6 @@ describe('tidying a scheduled run’s folder (#22)', () => {
       }
       return localGitOut(dir, args, timeoutMs)
     }
-    expect(await tidyTree(anotherRemoverWins, run(), onDisk)).toEqual({ removed: true, kept: [] })
+    expect(await tidyTree(anotherRemoverWins, run(), isGone)).toEqual({ removed: true, kept: [] })
   })
 })

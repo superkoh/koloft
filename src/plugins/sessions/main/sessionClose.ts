@@ -37,14 +37,12 @@ export async function closingTree(
 ): Promise<ClosingTree | null> {
   if (!info.worktreeName) return null
   const named = `worktree-${path.basename(info.treeRoot)}`
-  if (await isGone(info.treeRoot)) {
-    const branches = (await branchExists(git, info.root, named)) ? [named] : []
-    return { ...info, branches, folderGone: true }
-  }
-  const [{ head, gitFileGone }, hasNamed] = await Promise.all([
-    headOfItsOwn(git, info),
+  const [gone, hasNamed] = await Promise.all([
+    isGone(info.treeRoot),
     branchExists(git, info.root, named)
   ])
+  if (gone) return { ...info, branches: hasNamed ? [named] : [], folderGone: true }
+  const { head, gitFileGone } = await headOfItsOwn(git, info)
   const branches = new Set<string>()
   if (head?.trim()) branches.add(head.trim())
   if (hasNamed) branches.add(named)
@@ -148,7 +146,6 @@ async function whatIsLeftIn(
   merged: MergedHeads | undefined,
   deletedFilesLoseNothing: boolean
 ): Promise<{ left: WorkLeft[]; onlyDeletedFiles: boolean }> {
-  if (tree.folderGone) return { left: [], onlyDeletedFiles: false }
   if (tree.gitFileGone)
     return {
       left: [headOnly(`${COULD_NOT_READ} ${tree.treeRoot}: its .git file is gone.`)],
@@ -178,6 +175,7 @@ export async function whatIsLeft(
   tree: ClosingTree,
   merged?: MergedHeads
 ): Promise<WorkLeft[]> {
+  if (tree.folderGone) return []
   return (await whatIsLeftIn(git, tree, merged, false)).left
 }
 

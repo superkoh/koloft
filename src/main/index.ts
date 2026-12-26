@@ -4811,7 +4811,7 @@ async function leftOnceRemovalsEnd(
   try {
     tree = await closingTree(hostGitOut, where, isGoneFromItsMachine)
   } catch (error) {
-    return [`Koloft could not check what is left in ${where.treeRoot}: ${(error as Error).message}`]
+    return [`Koloft could not check what is left in ${where.treeRoot}: ${errorText(error)}`]
   }
   if (!tree || tree.folderGone) return []
   const sharing = aliveSessionsIn(tree.treeRoot, target.tabId)
@@ -4917,20 +4917,20 @@ async function endAndRemove(
         `The worktree folder of ${target.title} was already gone, so Koloft closes the session and leaves its branch ${tree.branches.join(', ')} as it is.\n${kept.join('\n')}`
       )
   }
-  const leftSinceTheCheck =
-    tree && !tree.folderGone
-      ? [
-          ...anotherSessionIn((dir) => sessionBackends.occupantOf(dir), tree.treeRoot),
-          ...(koloftEndsIt ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads)) : [])
-        ]
-      : []
+  const treeThere = tree?.folderGone ? null : tree
+  const leftSinceTheCheck = treeThere
+    ? [
+        ...anotherSessionIn((dir) => sessionBackends.occupantOf(dir), treeThere.treeRoot),
+        ...(koloftEndsIt ? leftText(await whatIsLeft(hostGitOut, treeThere, mergedHeads)) : [])
+      ]
+    : []
   if (leftSinceTheCheck.length) {
     tell(
       `Koloft ended ${target.title} but did not close it: it left this after Koloft checked.\n${leftSinceTheCheck.join('\n')}`
     )
     return false
   }
-  const problem = tree && !tree.folderGone && (await removeTree(hostGitOut, tree))
+  const problem = treeThere && (await removeTree(hostGitOut, treeThere))
   if (problem) {
     tell(
       `Koloft could not finish closing ${target.title}. ${problem}\nOnce that is dealt with, close the session again.`

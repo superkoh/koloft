@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import { test, expect, everyDialogAndToastFromNowOn, launchApp, quitAndClose } from './helpers/app'
 import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
@@ -8,6 +8,7 @@ import {
   FAKE_SESSION_TITLE,
   gitInit,
   gitRepoWithAnIncludedEnv,
+  handedFromKoloft,
   howTheAgentLeftItsFolder,
   INCLUDED_ENV,
   newSessionInWith,
@@ -277,8 +278,12 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
     }
   })
 
-  for (const backend of SESSION_BACKENDS)
-    test(`koloft session close of an ended ${backend} session in a worktree refuses while the .git file in its folder leads nowhere, and while nobody may open that folder, saying git could not read it and never to commit; once the folder was removed with git it takes the row and the leftover branch away`, async ({
+  for (const backend of SESSION_BACKENDS) {
+    const removedWithGit = howTheAgentLeftItsFolder(backend) === 'removed with git'
+    const onceItIsGone = removedWithGit
+      ? 'removed with git it takes the row and the leftover branch away'
+      : 'deleted by hand it takes the row away and leaves the branch git still has registered, telling the owner and the session that started it so'
+    test(`koloft session close of an ended ${backend} session in a worktree refuses while the .git file in its folder leads nowhere, and while nobody may open that folder, saying git could not read it and never to commit; once the folder was ${onceItIsGone}`, async ({
       env
     }) => {
       test.setTimeout(180_000)
@@ -323,16 +328,27 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
         fs.chmodSync(tree, 0o755)
         await expect(kidRow).toHaveCount(1)
 
-        runGit(ws, 'worktree', 'remove', '--force', '--force', tree)
+        if (removedWithGit) runGit(ws, 'worktree', 'remove', '--force', '--force', tree)
+        else fs.rmSync(tree, { recursive: true })
+        const shown = await everyDialogAndToastFromNowOn(page)
         expect(await koloftInSession(page, parentTab, `session close ${kid.sessionId}`)).toBe('0')
         await expect(wsRows(page, 'ws-a')).toHaveCount(1, { timeout: 30_000 })
         await expect(parentRow).toHaveAttribute('data-tab-id', parentTab)
-        await expectBranchGone(ws, 'worktree-kid')
+        if (removedWithGit) return await expectBranchGone(ws, 'worktree-kid')
+        const saysTheBranchStaysAndWhy = /branch worktree-kid[^]*could not delete/
+        await expect
+          .poll(async () => (await shown()).join('\n'), { timeout: 30_000 })
+          .toMatch(saysTheBranchStaysAndWhy)
+        await expect
+          .poll(() => handedFromKoloft(env).join('\n'), { timeout: 60_000 })
+          .toMatch(saysTheBranchStaysAndWhy)
+        expect(runGit(ws, 'branch', '--list', 'worktree-kid')).toContain('worktree-kid')
       } finally {
         if (fs.existsSync(tree)) fs.chmodSync(tree, 0o755)
         await quitAndClose(app)
       }
     })
+  }
 
   for (const backend of SESSION_BACKENDS.filter((b) => b !== 'claude')) {
     const agent = AGENTS_BUT_CLAUDE[backend]

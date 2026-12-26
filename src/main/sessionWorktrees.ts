@@ -98,9 +98,9 @@ export async function isGone(folder: string, machine?: Pick<Machine, 'sh'>): Pro
   return r.code === 0
 }
 
-function isGoneOrGitCannotReadIt(tree: string): boolean {
+function isGoneOrItsDotGitIsBroken(tree: string): boolean {
   try {
-    fs.statSync(path.join(tree, '.git'))
+    fs.accessSync(path.join(tree, '.git'), fs.constants.R_OK)
     return isNoWorktree(tree)
   } catch (error) {
     return (error as NodeJS.ErrnoException).code !== 'ENOENT' || !dirExistsSync(tree)
@@ -110,7 +110,7 @@ function isGoneOrGitCannotReadIt(tree: string): boolean {
 export function projectInfoToCloseOnThisMac(dir: string): ProjectInfo {
   const tree = worktreeFolderAround(dir)
   const root = tree && worktreeHomeRoot(tree)
-  if (!root || !isGoneOrGitCannotReadIt(tree)) return projectInfoFor(dir)
+  if (!root || !isGoneOrItsDotGitIsBroken(tree)) return projectInfoFor(dir)
   return { root, treeRoot: tree, worktreeName: path.basename(tree) }
 }
 

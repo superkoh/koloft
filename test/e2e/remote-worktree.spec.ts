@@ -52,7 +52,7 @@ import {
 } from './helpers/p1'
 import { claudeStatusLineDrawnAgainAfterItsFolderIsRemoved } from './helpers/statusline'
 
-const LOOKS_FOR_A_FOLDER = 'test -d "$1"'
+const NAMES_THE_KIDS_FOLDER = '.claude/worktrees/kid'
 const EVERY_CALL_UNTIL_HEALED = 1_000
 
 test.afterEach(({ env }) => killFakeRemote(env))
@@ -410,7 +410,7 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
           '--force',
           tree
         ])
-        breakLinkOnCallsNaming(env, LOOKS_FOR_A_FOLDER, 1, EVERY_CALL_UNTIL_HEALED)
+        breakLinkOnCallsNaming(env, NAMES_THE_KIDS_FOLDER, 1, EVERY_CALL_UNTIL_HEALED)
         const cut = await koloftRunIn(page, closerTab, `session close ${kid.sessionId}`)
         expect(cut.exit).toBe('1')
         expect(cut.said).toContain('Connectionrefused')
