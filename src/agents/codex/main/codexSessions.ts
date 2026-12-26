@@ -2362,7 +2362,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ? await Promise.all([
             this.koloftHookStates(hooks, binary, processEnv),
             this.sweptOnce(machine),
-            noPermissionPickedThere && (trustedJustNow || this.machineTrusts(parseRemoteKey(cwd)!)),
+            noPermissionPickedThere &&
+              (trustedJustNow ||
+                this.trustLevelOnMachine(parseRemoteKey(cwd)!).then(
+                  (level) => level === 'trusted'
+                )),
             this.machine(machine)
               .loginPath()
               .catch(() => '')
@@ -2560,10 +2564,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const said = r.stdout.toString('utf8')
     const newline = said.indexOf('\n')
     return folderTrustLevel(said.slice(newline + 1), said.slice(0, newline).trim())
-  }
-
-  private async machineTrusts(dir: RemoteKey): Promise<boolean> {
-    return (await this.trustLevelOnMachine(dir)) === 'trusted'
   }
 
   // ADR-0039
