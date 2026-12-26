@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { once } from 'events'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import readline from 'readline'
 import { spawn, spawnSync, type ChildProcess } from 'child_process'
@@ -51,6 +52,22 @@ const withNoHomebrewOfThisMac = (script: string): string => {
   expect(script).toContain(HOMEBREW_OF_THIS_MAC_ON_THE_SCRIPTS_PATH)
   return script.replaceAll(HOMEBREW_OF_THIS_MAC_ON_THE_SCRIPTS_PATH, '')
 }
+
+const NO_PROCESS_ON_A_MAC_HAS_PID = 99_999
+
+const STARTS_EACH_IN_ITS_OWN_GROUP = `
+  const { spawn } = require('child_process')
+  const { closeSync, openSync } = require('fs')
+  const pids = JSON.parse(process.env.COMMANDS).map(({ writes, readsOnFd12, script }) => {
+    const out = writes ? openSync(writes, 'a') : 'ignore'
+    const stdio = ['ignore', out, out]
+    if (readsOnFd12) stdio.push(...Array(9).fill('ignore'), openSync(readsOnFd12, 'r'))
+    const { pid } = spawn('/bin/sh', ['-c', script], { detached: true, stdio })
+    if (writes) closeSync(out)
+    return pid
+  })
+  console.log(JSON.stringify(pids))
+`
 
 const CLAUDE_CODE_CUTS_A_FOLDER_NAME_TO_ITS_FIRST_CHARS = 200
 
@@ -986,11 +1003,15 @@ describe('the heartbeat question', () => {
 
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 
-  const ask = (paths: string[], watched: string[] = []): ReturnType<typeof parseHeartbeat> => {
+  const ask = (
+    paths: string[],
+    watched: string[] = [],
+    env: NodeJS.ProcessEnv = {}
+  ): ReturnType<typeof parseHeartbeat> => {
     const cmd = heartbeatCmd(PIECES, paths, watched)
     const res = spawnSync('sh', ['-c', cmd], {
       encoding: 'utf8',
-      env: { ...envOutsideATab(), HOME: dir }
+      env: { ...envOutsideATab(), HOME: dir, ...env }
     })
     expect(res.status).toBe(0)
     return parseHeartbeat(res.stdout, PIECES)
@@ -1386,67 +1407,99 @@ describe('the heartbeat question', () => {
   })
 
   // CC§8
-  it('lists a claude tool shell whose output is a tasks file with its programs and whether one listens, one whose command sends its own output elsewhere (`for …; done < other > log 2>&1`) once, by its own output, never its child, a subshell it forked, a stray process holding such a file, nor a shell-snapshots process writing elsewhere', async () => {
+  it('lists each command a claude runs, by the tasks file it writes, with its programs and whether one listens: one that replaced its shell and sends only its stdout elsewhere (`exec cmd > log`) too, one whose command sends its own output elsewhere (`for …; done < other > log 2>&1`) once, by its own output; never its child, a subshell it forked, a process that only reads such a file, a program left behind by a tool shell that ended, the child it detached, nor a process no claude started that writes one; and whatever bytes another command line holds', async () => {
     const tasks = path.join(fs.realpathSync(dir), 'sess-1', 'tasks')
     fs.mkdirSync(tasks, { recursive: true })
-    const shellOut = path.join(tasks, 'bshell.output')
-    const serverOut = path.join(tasks, 'bserver.output')
-    const strayOut = path.join(tasks, 'bstray.output')
-    const redirectedOut = path.join(tasks, 'bloop.output')
-    const loopLog = path.join(fs.realpathSync(dir), 'loop.log')
-    fs.writeFileSync(shellOut, 'twelve bytes')
-    const started: number[] = []
-    const holding = (file: string | null, script: string): void => {
-      const fd = file ? fs.openSync(file, 'a') : 'ignore'
-      const child = spawn('/bin/sh', ['-c', script], {
-        stdio: ['ignore', fd, 'ignore'],
-        env: envOutsideATab()
+    const outputOf = (task: string): string => path.join(tasks, `${task}.output`)
+    const log = path.join(fs.realpathSync(dir), 'elsewhere.log')
+    fs.writeFileSync(outputOf('bshell'), 'twelve bytes')
+    const leftBehind = path.join(dir, '.claude', 'worktrees', 'w', 'detaches.pl')
+    fs.mkdirSync(path.dirname(leftBehind), { recursive: true })
+    fs.writeFileSync(leftBehind, 'if (!fork) { setpgrp(0, 0); $| = 1; print $$ } sleep 60;')
+    const parents: ChildProcess[] = []
+    const groups: number[] = []
+    const startedBy = async (
+      parentName: string,
+      commands: { writes?: string; readsOnFd12?: string; script: string }[]
+    ): Promise<number[]> => {
+      const parent = spawn(process.execPath, ['-e', STARTS_EACH_IN_ITS_OWN_GROUP, parentName], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...envOutsideATab(), LC_ALL: 'C', COMMANDS: JSON.stringify(commands) }
       })
-      if (typeof fd === 'number') fs.closeSync(fd)
-      if (child.pid) started.push(child.pid)
+      parents.push(parent)
+      const [said] = await once(readline.createInterface({ input: parent.stdout }), 'line')
+      const pids: number[] = JSON.parse(said)
+      groups.push(...pids)
+      return pids
     }
-    const runsItsPerl = (pid: number): boolean =>
-      spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' }).stdout.trim() !== ''
+    const runsItsProgram = (group: number): boolean =>
+      spawnSync('pgrep', ['-g', String(group), '[Pp]erl|[Pp]ython']).status === 0
     const mine = (): ToolShellOnMachine[] =>
-      (claudesToolShells(ask([]))?.shells ?? [])
+      (claudesToolShells(ask([], [], { LC_ALL: 'en_US.UTF-8' }))?.shells ?? [])
         .filter((s) => s.output.startsWith(tasks))
         .sort((a, b) => a.output.localeCompare(b.output))
     try {
-      holding(shellOut, 'snap=shell-snapshots; perl -e "sleep 60"; :')
-      holding(
-        serverOut,
-        'snap=shell-snapshots; python3 -m http.server 0 --bind 127.0.0.1 2>/dev/null; :'
-      )
-      holding(strayOut, 'perl -e "sleep 60"; :')
-      holding(null, 'snap=shell-snapshots; perl -e "sleep 60"; :')
-      holding(
-        redirectedOut,
-        `snap=shell-snapshots; for i in 1; do (perl -e "sleep 60"; :); done < '${strayOut}' > '${loopLog}' 2>&1; :`
-      )
-      await expect.poll(() => started.every(runsItsPerl), { timeout: 10_000 }).toBe(true)
+      await startedBy('no agent', [{ writes: outputOf('bstray'), script: 'perl -e "sleep 60"; :' }])
+      const [execd, loop, , shell] = await startedBy('claude', [
+        { writes: outputOf('bexec'), script: `exec perl -e "sleep 60" > '${log}'` },
+        {
+          writes: outputOf('bloop'),
+          script: `snap=shell-snapshots; for i in 1; do (perl -e "sleep 60"; :); done < '${outputOf('bstray')}' > '${log}' 2>&1; :`
+        },
+        {
+          writes: outputOf('bserver'),
+          script: 'snap=shell-snapshots; python3 -m http.server 0 --bind 127.0.0.1 2>/dev/null; :'
+        },
+        { writes: outputOf('bshell'), script: 'snap=shell-snapshots; perl -e "sleep 60"; :' },
+        { writes: outputOf('bleft'), script: `snap=shell-snapshots; perl '${leftBehind}' & :` },
+        { readsOnFd12: outputOf('bshell'), script: 'perl -e "sleep 60"; :' },
+        { script: `perl -e "sleep 60" "$(printf '\\377 is not UTF-8')"; :` }
+      ])
+      await expect.poll(() => groups.every(runsItsProgram), { timeout: 10_000 }).toBe(true)
+      await expect
+        .poll(() => fs.readFileSync(outputOf('bleft'), 'utf8'), { timeout: 10_000 })
+        .toMatch(/^\d+$/)
+      groups.push(Number(fs.readFileSync(outputOf('bleft'), 'utf8')))
       await expect
         .poll(() => mine().map((s) => [s.output, s.listening]), { timeout: 10_000 })
         .toEqual([
-          [redirectedOut, false],
-          [serverOut, true],
-          [shellOut, false]
+          [outputOf('bexec'), false],
+          [outputOf('bloop'), false],
+          [outputOf('bserver'), true],
+          [outputOf('bshell'), false]
         ])
-      expect(mine()[0].pid).toBe(started[4])
-      const shell = mine()[2]
-      expect(shell.pid).toBe(started[0])
-      expect(shell.outputBytes).toBe(12)
-      const perl = spawnSync('pgrep', ['-P', String(started[0])], { encoding: 'utf8' })
-      expect([...shell.cpuMsByPid.keys()].sort()).toEqual(
-        [started[0], Number(perl.stdout.trim())].sort()
+      const [execdSeen, loopSeen, , shellSeen] = mine()
+      expect([...execdSeen.cpuMsByPid.keys()]).toEqual([execd])
+      expect(loopSeen.pid).toBe(loop)
+      expect(shellSeen.pid).toBe(shell)
+      expect(shellSeen.outputBytes).toBe(12)
+      const perl = spawnSync('pgrep', ['-P', String(shell)], { encoding: 'utf8' })
+      expect([...shellSeen.cpuMsByPid.keys()].sort()).toEqual(
+        [shell, Number(perl.stdout.trim())].sort()
       )
     } finally {
-      const childrenOf = (pid: number): string[] =>
-        spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' })
-          .stdout.split('\n')
-          .filter(Boolean)
-      for (const pid of childrenOf(started[4])) spawnSync('pkill', ['-P', pid])
-      for (const pid of started) spawnSync('pkill', ['-P', String(pid)])
-      for (const pid of started) spawnSync('kill', [String(pid)])
+      for (const group of groups) spawnSync('kill', ['--', `-${group}`])
+      for (const parent of parents) parent.kill()
     }
   }, 30_000)
+
+  it.runIf(process.platform === 'darwin')(
+    'says nothing runs on a remote Mac when all a claude ran had ended by the time lsof looked',
+    () => {
+      const bin = path.join(dir, 'bin')
+      fs.mkdirSync(bin)
+      fs.writeFileSync(
+        path.join(bin, 'ps'),
+        `#!/bin/sh
+case "$*" in
+-axww*) printf '%s\\n' '4242 1 4242 claude' '${NO_PROCESS_ON_A_MAC_HAS_PID} 4242 ${NO_PROCESS_ON_A_MAC_HAS_PID} sh hook.sh' ;;
+*) exec /bin/ps "$@" ;;
+esac
+`,
+        { mode: 0o755 }
+      )
+      const heard = ask([], [], { PATH: `${bin}:${process.env.PATH}` })
+      expect(claudesToolShells(heard)).toEqual({ outputs: [], shells: [] })
+    }
+  )
 })

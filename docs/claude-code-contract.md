@@ -3504,8 +3504,8 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   exactly those two in 2 ms with about 20 processes in the container, and took 6–24 ms
   over three runs with 1015 processes; Koloft's whole machine heartbeat with it took
   10–22 ms. A process left holding such a file that is not a tool shell (a stray
-  `perl … > …/tasks/b….output &`) differs from the tool shell only by its command line,
-  which lacks `shell-snapshots`. A bare `sleep 40` was refused by CC itself ("Blocked: standalone sleep 40"),
+  `perl … > …/tasks/b….output &`) differs from the tool shell by its command line,
+  which lacks `shell-snapshots`, and by not being a child of `claude`. A bare `sleep 40` was refused by CC itself ("Blocked: standalone sleep 40"),
   so a probe needs another long command.
 - **On a macOS machine reached over SSH, `ps` and `lsof` find the same tool shell.**
   Measured 2026-11-12 on CC 2.1.322 (darwin-arm64) in a throwaway tart VM of macOS 27.0
@@ -3540,6 +3540,25 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   a host with thousands of processes can push past the argument limit), 4–5 ms for fd 1
   alone, and 6–7 ms for `grep -ls` over every `/proc/*/cmdline` first and then only those
   shells' fds (not kept: one process stuck in the kernel can hold a `cmdline` read).
+- **A command that starts with `exec` keeps its place but not the tool shell's command
+  line.** Measured 2026-12-25 on CC 2.1.358, macOS 27.2, in Koloft tabs, with `run_in_background`:
+  `exec sh jobs.sh` showed in `ps` as `sh …/jobs.sh`, and `exec perl -e 'sleep 400'` as `perl -e
+  sleep 400`, with no `shell-snapshots` and no `eval`. Each was still a direct child of `claude`,
+  led its own process group (pgid = pid) and had fds 1 and 2 on `<session id>/tasks/<id>.output`.
+  `exec perl … > log 2>&1` was such a child too, but no descriptor of it named the task (fd 0
+  `/dev/null`, fds 1 and 2 the log) and no `CLAUDE*`, task or tool variable showed in
+  `ps -Eww`, so nothing ties that process to its task id. Every child of the ~20 `claude`
+  processes there, sampled every 30 ms for 60 s: tool shells, hooks, the status line and CC's
+  own `git` helper each led a group of their own; `caffeinate` sat in `claude`'s. So a group of
+  its own does not tell a command from a hook; the output file it holds does.
+- **`claude` itself opens its tasks' output files, but only to read; a command writes its
+  own.** Measured 2026-12-25 on CC 2.1.358, macOS 27.2: `lsof -Ffan` on every `claude` and its
+  children, every 0.2 s for 35 s. Each of 314 sightings of a `tasks/*.output` in a `claude` was
+  a descriptor of 10 or more with access `r`; every tool shell and `exec`'d command had fds 1
+  and 2 with access `w`. On Linux the access shows as the mode of the `/proc/<pid>/fd` link
+  (`l-wx------`), which `find -perm -200` reads (Debian bookworm, the lab image).
+  Koloft tells a running command from `claude`, and from a program left behind by an ended tool
+  shell, by this: a `claude` that kept those files open for writing would hide its commands.
 - **Age does not tell a server from long work.** Census 2026-09-23 over every
   transcript on the dev Mac: of 2244 background shells with a start and an end, 88 ran
   ≥30 min. About 28 were servers (`npm run dev`, `next start`, `port-forward`); at
