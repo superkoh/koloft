@@ -346,7 +346,13 @@ import type {
   HostId,
   WorkspaceAddResult
 } from '@shared/types'
-import { copyWorktreeIncludes, isAHalfMadeWorktree, reopenLeftWorktree } from './sessionWorktrees'
+import {
+  copyWorktreeIncludes,
+  isAHalfMadeWorktree,
+  isGone,
+  projectInfoToCloseOnThisMac,
+  reopenLeftWorktree
+} from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
 import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
@@ -1812,6 +1818,11 @@ function projectInfoOnHost(cwd: string): ProjectInfo {
   }
 }
 
+const projectInfoToClose = (dir: string): ProjectInfo =>
+  isRemoteKey(dir) ? projectInfoOnHost(dir) : projectInfoToCloseOnThisMac(dir)
+
+const isGoneFromItsMachine = (dir: string): Promise<boolean> => isGone(dir, hosts.machineOf(dir))
+
 function machineTreeIo(cwd: string): TreeIo {
   const host = parseRemoteKey(cwd)!.host
   const machine = hosts.machine(host)
@@ -2476,7 +2487,7 @@ const todoCommand: PluginStartDeps['todo'] = {
   asking: asksTheOwner,
   asleep: (sessionId) => !!sleepers.tabOf(sessionId),
   workLeft: async (row, merged) => {
-    const tree = await closingTree(hostGitOut, projectInfoFor(row.cwd))
+    const tree = await closingTree(hostGitOut, projectInfoToClose(row.cwd), isGoneFromItsMachine)
     return tree ? whatIsLeft(hostGitOut, tree, merged) : null
   },
   deleting: (row) => treeRemovals.has(row.cwd),
@@ -4770,7 +4781,8 @@ const TAB_ASKED_A_QUESTION_NOBODY_ANSWERED = 'it asked you a question nobody ans
 async function whatClosingWouldLose(
   target: ClosableSession,
   info: ProjectInfo | undefined,
-  waitUntil: number
+  waitUntil: number,
+  how: 'someone closes it' | 'closes itself' = 'someone closes it'
 ): Promise<string[]> {
   if (target.tabId && dirtyTabIds.has(target.tabId)) return [TAB_HAS_UNSAVED_EDITS]
   if (unseenTurnOf(allSessions(), target.sessionId)) return [WORKS_IN_A_TAB_SHOWING_ANOTHER]
@@ -4779,27 +4791,35 @@ async function whatClosingWouldLose(
     target.tabId && sessionBackends.ownerOfTab(target.tabId)?.askWentUnanswered(target.tabId)
       ? [TAB_ASKED_A_QUESTION_NOBODY_ANSWERED]
       : []
-  let left = await leftOnceRemovalsEnd(target, info, waitUntil)
+  let left = await leftOnceRemovalsEnd(target, info, waitUntil, how)
   if (left.length && treeRemovals.has(target.treeRoot))
-    left = await leftOnceRemovalsEnd(target, info, waitUntil)
+    left = await leftOnceRemovalsEnd(target, info, waitUntil, how)
   return [...asked, ...left]
 }
 
 async function leftOnceRemovalsEnd(
   target: ClosableSession,
   info: ProjectInfo | undefined,
-  waitUntil: number
+  waitUntil: number,
+  how: 'someone closes it' | 'closes itself'
 ): Promise<string[]> {
   if (!(await treeRemovals.settledWithin(target.treeRoot, waitUntil - Date.now())))
     return [
       `Koloft is still deleting the worktree ${target.treeRoot}. Close the session again in a minute.`
     ]
-  const where = info ?? projectInfoOnHost(target.treeRoot)
+  const where = info ?? projectInfoToClose(target.treeRoot)
   const machine = parseRemoteKey(where.treeRoot)?.host
   if (machine && !machineReach.connected(machine))
     return [`Koloft cannot reach ${machine}, so it cannot check what is left there.`]
-  const tree = await closingTree(hostGitOut, where)
+  let tree: Awaited<ReturnType<typeof closingTree>>
+  try {
+    tree = await closingTree(hostGitOut, where, isGoneFromItsMachine)
+  } catch (error) {
+    return [`Koloft could not check what is left in ${where.treeRoot}: ${errorText(error)}`]
+  }
   if (!tree) return []
+  if (tree.folderGone)
+    return how === 'closes itself' ? commitsOnlyAGoneTreeHolds(hostGitOut, tree, mergedHeads) : []
   const sharing = aliveSessionsIn(tree.treeRoot, target.tabId)
   return [
     ...sharing.map((s) => stillOpenIn(s.title, tree.treeRoot)),
@@ -4841,7 +4861,7 @@ async function endItAndItsFolder(
   workspaceMgr?.hideWhileClosing(target.sessionId)
   try {
     await treeRemovals.settled(target.treeRoot)
-    const where = info ?? projectInfoOnHost(target.treeRoot)
+    const where = info ?? projectInfoToClose(target.treeRoot)
     const close = (): Promise<boolean> => endAndRemove(target, where, tell)
     return await (where.worktreeName
       ? removingTheWorktree(
@@ -4895,25 +4915,28 @@ async function endAndRemove(
       return false
     }
   }
-  const tree = await closingTree(hostGitOut, info)
-  const alreadyRemoved =
-    !!tree &&
-    !tree.branches.length &&
-    !(await hosts.of(info.treeRoot).dirExistsOrThrow(info.treeRoot))
-  const leftSinceTheCheck =
-    tree && !alreadyRemoved
-      ? [
-          ...anotherSessionIn((dir) => sessionBackends.occupantOf(dir), tree.treeRoot),
-          ...(koloftEndsIt ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads)) : [])
-        ]
-      : []
+  const tree = await closingTree(hostGitOut, info, isGoneFromItsMachine)
+  if (tree?.folderGone) {
+    const { kept } = await tidyBranchesOfAGoneTree(hostGitOut, tree, mergedHeads)
+    if (kept.length)
+      tell(
+        `The worktree folder of ${target.title} was already gone, so Koloft closes the session and leaves ${tree.branches.length ? `its branch ${tree.branches.join(', ')}` : 'commits no branch holds'} alone.\n${kept.join('\n')}`
+      )
+  }
+  const treeThere = tree?.folderGone ? null : tree
+  const leftSinceTheCheck = treeThere
+    ? [
+        ...anotherSessionIn((dir) => sessionBackends.occupantOf(dir), treeThere.treeRoot),
+        ...(koloftEndsIt ? leftText(await whatIsLeft(hostGitOut, treeThere, mergedHeads)) : [])
+      ]
+    : []
   if (leftSinceTheCheck.length) {
     tell(
       `Koloft ended ${target.title} but did not close it: it left this after Koloft checked.\n${leftSinceTheCheck.join('\n')}`
     )
     return false
   }
-  const problem = tree && !alreadyRemoved && (await removeTree(hostGitOut, tree))
+  const problem = treeThere && (await removeTree(hostGitOut, treeThere))
   if (problem) {
     tell(
       `Koloft could not finish closing ${target.title}. ${problem}\nOnce that is dealt with, close the session again.`
@@ -4988,7 +5011,8 @@ async function whatClosingTheRunWouldLose(
   return whatClosingWouldLose(
     session,
     cronRunTree(root, worktree),
-    Date.now() + A_REMOVAL_UNDER_WAY_IS_WAITED_FOR_MS
+    Date.now() + A_REMOVAL_UNDER_WAY_IS_WAITED_FOR_MS,
+    'closes itself'
   )
 }
 
@@ -5051,7 +5075,7 @@ async function tidyRun(root: string, worktree: string, sessionId?: string): Prom
   }
   const info = cronRunTree(root, worktree)
   const result = await treeRemovals.run(info.treeRoot, () =>
-    tidyTree(hostGitOut, info, (d) => hosts.of(d).dirExistsOrThrow(d), mergedHeads)
+    tidyTree(hostGitOut, info, isGoneFromItsMachine, mergedHeads)
   )
   if (result.removed) sessionBackends.worktreeRecords.forgetUnusedAt(info.treeRoot)
   return result
@@ -6537,10 +6561,12 @@ const {
   resolveWorkspace,
   anotherSessionIn,
   closingTree,
+  commitsOnlyAGoneTreeHolds,
   leftText,
   machineUnreachable,
   removeTree,
   stillOpenIn,
+  tidyBranchesOfAGoneTree,
   tidyTree,
   whatIsLeft,
   envMs,

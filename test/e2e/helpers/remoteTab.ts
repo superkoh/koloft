@@ -82,6 +82,36 @@ export async function koloftInSession(page: Page, tabId: string, args: string): 
   return (await koloftExits(page, tabId))[before]
 }
 
+export async function koloftRunIn(
+  page: Page,
+  tabId: string,
+  args: string
+): Promise<{ exit: string; said: string }> {
+  const before = (await terminalText(page, tabId)).length
+  const since = async (): Promise<string> => (await terminalText(page, tabId)).slice(before)
+  await page.evaluate(
+    ([id, line]) => window.api.terminal.write(id, line),
+    [tabId, `/koloft ${args}\r`]
+  )
+  await expect.poll(since, { timeout: 90_000 }).toMatch(/koloft exit=\d+/)
+  const text = await since()
+  return { exit: /koloft exit=(\d+)/.exec(text)![1], said: text.replace(/\s+/g, '') }
+}
+
+export async function closeRefusedSinceGitCannotReadItsFolder(
+  page: Page,
+  closerTab: string,
+  sessionId: string,
+  worktree: string
+): Promise<void> {
+  const { exit, said } = await koloftRunIn(page, closerTab, `session close ${sessionId}`)
+  expect(exit).toBe('1')
+  expect(said).toContain('gitcouldnotread')
+  expect(said).toContain(`.claude/worktrees/${worktree}`)
+  expect(said).toContain('maystillbethere')
+  expect(said).not.toMatch(/commit/i)
+}
+
 const COLOUR = 'Which colour do you prefer?'
 // CC§2
 const A_SLASH_LINE_WITH_NO_ORIGIN_IS_NOT_PRINTED: string[] = []
