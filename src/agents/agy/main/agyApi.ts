@@ -218,6 +218,10 @@ function boxOn(screen: string[] = []): string | undefined {
   return withoutSpaces(above.slice(start).join(''))
 }
 
+// AGY§10
+export const showsChoices = (screen: string[] = []): boolean =>
+  screen.some((line) => /^\W*1\. /.test(line))
+
 const A_BOX_NOT_DRAWN_YET_IS_LOOKED_FOR_AGAIN_AFTER_MS = 500
 
 async function drawnInTheBox(

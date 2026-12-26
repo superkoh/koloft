@@ -117,6 +117,7 @@ import {
   CSRF_FLAG,
   type AgyBackgroundTask,
   replyToQuestions,
+  showsChoices,
   type InteractionReply,
   type PendingInteraction
 } from './agyApi'
@@ -473,6 +474,8 @@ function askOf(id: string, pending: PendingInteraction): AgyAsk {
     }
   return { pending, approval: { id, ...(command ? { command } : { reason: otherwise }) } }
 }
+const askIdFor = (p: PendingInteraction): string =>
+  `${p.conversationId}:${p.stepIndex}:${p.waitingSince}`
 // AGY§11
 const aSubagentAsks = (run: AgyRun): boolean =>
   !!run.subagentAsks ||
@@ -3867,8 +3870,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   private nameAsk(run: AgyRun, pending: PendingInteraction | undefined): boolean {
-    const askId =
-      pending && `${pending.conversationId}:${pending.stepIndex}:${pending.waitingSince}`
+    const askId = pending && askIdFor(pending)
     const waits = askId !== undefined && askId !== run.answeredAsk
     const before = askIdOf(run.waiting)
     if (!waits) run.waiting = undefined
@@ -3934,8 +3936,19 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   // AGY§10 AGY§29
   async askRead(tabId: string): Promise<void> {
     const run = this.runs.get(tabId)
-    if (!run || run.waiting || run.terminalState !== 'blocked') return
-    await this.askReadAgain(run)
+    if (!run || run.waiting) return
+    if (run.terminalState === 'blocked') await this.askReadAgain(run)
+    else if (run.remote) await this.askItsLogHasNotToldYet(run)
+  }
+
+  // AGY§16 AGY§29
+  private async askItsLogHasNotToldYet(run: AgyRun): Promise<void> {
+    const id = run.info?.nativeSessionId
+    if (!id || !showsChoices(await this.deps.screenLines(run.tabId))) return
+    const pending = await this.pendingIn(run, id).catch(() => undefined)
+    if (!pending || run.waiting || run.info?.nativeSessionId !== id) return
+    const askId = askIdFor(pending)
+    if (askId !== run.answeredAsk) run.waiting = askOf(askId, pending)
   }
 
   private async askReadAgain(run: AgyRun): Promise<void> {
@@ -3963,7 +3976,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const { conversationId, stepIndex } = ask.pending!
     if ('permission' in reply && !reply.permission.allow)
       this.dropTasks(run, [taskIdOfCall(`${conversationId}:${stepIndex}`)], [])
-    if (this.asksWhatItsApiTells(run)) void this.readAsk(run)
+    if (run.remote) this.readAskLater(run)
+    else if (this.asksWhatItsApiTells(run)) void this.readAsk(run)
     return true
   }
 
