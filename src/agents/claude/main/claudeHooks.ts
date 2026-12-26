@@ -33,7 +33,7 @@ import {
 } from '../../../main/hookFiles'
 import { playwrightOutputDir } from '../../../main/browserControlEnv'
 import type { ClaudeForATab } from './claudeProgram'
-import { TELL_AT_START } from './savedKeyToGateway'
+import { TOLD_AT_START_ENV } from './savedKeyToGateway'
 
 export interface ClaudeHookPaths {
   hookScript: string
@@ -374,7 +374,11 @@ const NOTIFICATIONS_WAITING_ON_THE_PERSON = [
   'elicitation_url_dialog'
 ].join('|')
 
-const WHEN_THE_TAB_STARTS_OR_RESUMES = 'startup|resume'
+// CC§44
+const asTheTabStartsOrResumes = (command: string): unknown => ({
+  matcher: 'startup|resume',
+  hooks: [{ type: 'command', command }]
+})
 
 interface TabSettings extends Record<string, unknown> {
   env: Record<string, string>
@@ -407,10 +411,7 @@ export function hookSettings(
       PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: cmd('shell-before') }] }],
       SessionStart: [
         { hooks: [{ type: 'command', command: cmd('start') }] },
-        {
-          matcher: WHEN_THE_TAB_STARTS_OR_RESUMES,
-          hooks: [{ type: 'command', command: TELL_AT_START }]
-        }
+        asTheTabStartsOrResumes(`printf %s "$${TOLD_AT_START_ENV}"`)
       ],
       SessionEnd: [{ hooks: [{ type: 'command', command: cmd('end') }] }],
       UserPromptSubmit: [{ hooks: [{ type: 'command', command: cmd('prompt') }] }],
@@ -501,10 +502,7 @@ function setForItsProgram(
     }
   }
   const tell = (command: string): void => {
-    settings.hooks.SessionStart.push({
-      matcher: WHEN_THE_TAB_STARTS_OR_RESUMES,
-      hooks: [{ type: 'command', command }]
-    })
+    settings.hooks.SessionStart.push(asTheTabStartsOrResumes(command))
   }
   const say = (words: string): string =>
     `printf %s ${shq(JSON.stringify({ systemMessage: words }))}`

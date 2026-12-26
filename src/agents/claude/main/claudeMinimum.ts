@@ -1,4 +1,4 @@
-import { ensureMinimumFn, meetsMinimumFn } from '../../../main/cliMinimums'
+import { ensureMinimumFn, isAtLeastFn } from '../../../main/cliMinimums'
 
 // CC§16
 export const MIN_CLAUDE_VERSION = '2.1.293'
@@ -12,4 +12,4 @@ export const ENSURE_CLAUDE_MINIMUM_FN = ensureMinimumFn({
   byHand: 'Run "claude update" yourself'
 })
 
-export const CLAUDE_MEETS_MINIMUM_FN = meetsMinimumFn('claude', MIN_CLAUDE_VERSION)
+export const CLAUDE_IS_AT_LEAST_FN = isAtLeastFn('claude')

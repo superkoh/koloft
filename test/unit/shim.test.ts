@@ -19,6 +19,7 @@ import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { NO_USABLE_ACCOUNT, SHIM_FOUND_NO_ACCOUNT_EXIT } from '../../src/shared/accountUsage'
 import {
   claudeOfAVersion,
+  LAUNCH_IN_PIECES,
   UPDATE_CALL,
   type ClaudeOfAVersion,
   type WhatItsUpdateDoes
@@ -49,6 +50,7 @@ let secretsKoloftHolds: string
 let gitAuthDir: string
 let gitHelper: string
 let ghWrapper: string
+let throwawayHome: string
 
 beforeAll(() => {
   gitAuthDir = path.join(os.tmpdir(), `koloft-shim-git-${process.pid}`)
@@ -70,6 +72,7 @@ beforeAll(() => {
     )
     fs.chmodSync(path.join(realBin, bin), 0o755)
   }
+  throwawayHome = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-shim-home-'))
   secretsKoloftHolds = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-handed-'))
   fs.writeFileSync(path.join(realBin, 'security'), '#!/bin/sh\nexit 44\n', { mode: 0o755 })
   fs.chmodSync(path.join(realBin, 'security'), 0o755)
@@ -80,6 +83,7 @@ afterAll(() => {
   fs.rmSync(realBin, { recursive: true, force: true })
   fs.rmSync(secretsKoloftHolds, { recursive: true, force: true })
   fs.rmSync(gitAuthDir, { recursive: true, force: true })
+  fs.rmSync(throwawayHome, { recursive: true, force: true })
 })
 
 beforeEach(() => {
@@ -106,7 +110,7 @@ function pinnedShimEnvNeverSpreadingProcessEnv(
 ): NodeJS.ProcessEnv {
   return {
     PATH: `${shimDir}:${realBin}:/usr/bin:/bin`,
-    HOME: os.homedir(),
+    HOME: throwawayHome,
     PWD: cwd,
     KOLOFT_TAB_ID: 'tab-shim',
     KOLOFT_SESSION_DIR: regDir,
@@ -185,7 +189,8 @@ function runShimPick(
   args: string[],
   answer: Record<string, unknown>,
   extraEnv: Record<string, string> = {},
-  bin: 'claude' | 'codex' | 'agy' = 'claude'
+  bin: 'claude' | 'codex' | 'agy' = 'claude',
+  itsTabClosesAfter?: () => Promise<unknown>
 ): Promise<ShimRun> {
   const cwd = os.tmpdir()
   const argsOut = path.join(base, `args-${Math.random().toString(36).slice(2)}`)
@@ -207,7 +212,8 @@ function runShimPick(
     fs.renameSync(`${resPath}.tmp`, resPath)
   }, 20)
   return new Promise((resolve) => {
-    const child = spawn(path.join(shimDir, bin), args, { cwd, env })
+    const child = spawn(path.join(shimDir, bin), args, { cwd, env, detached: !!itsTabClosesAfter })
+    void itsTabClosesAfter?.().then(() => process.kill(-child.pid!, 'SIGHUP'))
     let stderr = ''
     child.stderr.on('data', (c) => (stderr += c))
     child.on('close', (status) => {
@@ -1340,7 +1346,7 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
 
   const called = (): string[] =>
     (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n') : []).map((line) =>
-      line === UPDATE_CALL ? 'update' : 'launch'
+      line === UPDATE_CALL ? 'update' : line === LAUNCH_IN_PIECES ? line : 'launch'
     )
 
   describe('holds Claude Code to the minimum this Koloft supports', () => {
@@ -1381,9 +1387,16 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
   describe('keeps an Anthropic key saved by /login from a custom gateway account', () => {
     const LAST_THAT_SENDS_THE_SAVED_KEY = '2.1.352'
     const FIRST_THAT_KEEPS_IT = '2.1.353'
-    const A_START_IS_HELD_AT_MOST_S = 60
+    const TYPED_TEXT_IS_DROPPED_AFTER_S = 30
+    const MORE_THAN_A_DAY_MS = 25 * 60 * 60_000
     const GATEWAY_KEY = 'gateway-key-fixture'
-    const GATEWAY = {
+    type Picked = {
+      account: string
+      kind: 'custom' | 'oauth' | 'apikey'
+      banner: string
+      baseUrl: string
+    }
+    const GATEWAY: Picked = {
       account: 'glm',
       kind: 'custom',
       banner: 'koloft: → glm (custom endpoint)',
@@ -1395,32 +1408,65 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
       told(source: StartSource): Promise<string[]>
     }
 
-    const start = async (
-      version: string,
-      update: WhatItsUpdateDoes,
-      {
-        args = [],
-        answer = GATEWAY,
-        env = {}
-      }: { args?: string[]; answer?: { account: string }; env?: Record<string, string> } = {}
-    ): Promise<Started> => {
-      claude.is(version, update)
+    interface Asked {
+      args?: string[]
+      answer?: Picked
+      env?: Record<string, string>
+      itsTabClosesAfter?: () => Promise<unknown>
+    }
+
+    let home: string
+    const homes: string[] = []
+    const onAFreshHome = (): void => {
+      home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-gateway-home-'))
+      homes.push(home)
+    }
+
+    beforeEach(onAFreshHome)
+
+    afterEach(() => {
+      for (const dir of homes.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+    })
+
+    const filesKoloftKeepsAtHome = (): string[] => {
+      const dir = path.join(home, '.koloft')
+      if (!fs.existsSync(dir)) return []
+      return fs
+        .readdirSync(dir, { recursive: true, encoding: 'utf8' })
+        .map((name) => path.join(dir, name))
+    }
+
+    const openATab = async ({
+      args = [],
+      answer = GATEWAY,
+      env = {},
+      itsTabClosesAfter
+    }: Asked = {}): Promise<Started> => {
       fs.writeFileSync(path.join(secretsKoloftHolds, answer.account), GATEWAY_KEY)
       const settings = writeTabHookSettings(
         { hookScript: '/usr/bin/true', settingsDir: versionedBin, regDir: versionedBin },
         'tab-shim'
       )
-      const r = await runShimPick(args, answer, {
-        PATH: onPath(),
-        KOLOFT_HOOK_SETTINGS: settings,
-        ...env
-      })
+      const inIt = { PATH: onPath(), KOLOFT_HOOK_SETTINGS: settings, ...env, HOME: home }
+      const r = await runShimPick(args, answer, inIt, 'claude', itsTabClosesAfter)
       const handed = r.realArgs?.includes('--settings')
       return {
         ...r,
         calls: called(),
         told: async (source) => (handed ? toldByTheStartHooks(settings, source, r.realEnv!) : [])
       }
+    }
+
+    const start = (version: string, update: WhatItsUpdateDoes, asked?: Asked): Promise<Started> => {
+      claude.is(version, update)
+      fs.rmSync(calls, { force: true })
+      return openATab(asked)
+    }
+
+    const isToldTheKeyGoesOutToo = async (r: Started, source: StartSource): Promise<void> => {
+      const told = await r.told(source)
+      expect(told).toHaveLength(1)
+      expect(told[0]).toMatch(/gateway.*Anthropic key.*claude auth logout.*restart/i)
     }
 
     it.each([
@@ -1445,37 +1491,112 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
       }
     )
 
-    it.each(['says it is up to date', 'fails', 'never comes back'] as const)(
-      'when that update %s, the session starts all the same, within a minute, and as it starts or resumes, not after /clear, Claude shows once that the saved key goes out too and how to stop it',
+    it.each([
+      'says it is up to date',
+      'fails',
+      'never comes back',
+      'leaves it with no version to read'
+    ] as const)(
+      'when that update %s, the session starts all the same, before text typed into the tab would be dropped, and as it starts or resumes, not after /clear, Claude shows once that the saved key goes out too and how to stop it',
       async (update) => {
         const r = await start(LAST_THAT_SENDS_THE_SAVED_KEY, update)
         expect(r.calls).toEqual(['update', 'launch'])
-        expect(claude.secondsWaited()).toBeLessThanOrEqual(A_START_IS_HELD_AT_MOST_S)
+        expect(claude.secondsWaited()).toBeLessThan(TYPED_TEXT_IS_DROPPED_AFTER_S)
         expect(r.realEnv?.ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_KEY)
-        for (const source of ['startup', 'resume'] as const) {
-          const told = await r.told(source)
-          expect(told).toHaveLength(1)
-          expect(told[0]).toMatch(/gateway.*Anthropic key.*claude auth logout.*restart/i)
-        }
+        await isToldTheKeyGoesOutToo(r, 'startup')
+        await isToldTheKeyGoesOutToo(r, 'resume')
         expect(await r.told('clear')).toEqual([])
       }
     )
 
-    it.each<{ who: string; version?: string; over: Parameters<typeof start>[2] }>([
-      { who: `Claude Code ${FIRST_THAT_KEEPS_IT}`, version: FIRST_THAT_KEEPS_IT, over: {} },
-      {
-        who: 'an older one on a subscription',
-        over: { answer: { ...GATEWAY, kind: 'oauth' } as { account: string } }
+    it('within a day of an update that did not help, a start shows that at once with no second update; once a day has passed, the update is tried again', async () => {
+      await start(LAST_THAT_SENDS_THE_SAVED_KEY, 'fails')
+      const sameDay = await start(LAST_THAT_SENDS_THE_SAVED_KEY, {
+        liftsItTo: FIRST_THAT_KEEPS_IT
+      })
+      expect(sameDay.calls).toEqual(['launch'])
+      expect(claude.secondsWaited()).toBe(0)
+      await isToldTheKeyGoesOutToo(sameDay, 'startup')
+
+      const yesterday = new Date(Date.now() - MORE_THAN_A_DAY_MS)
+      for (const file of filesKoloftKeepsAtHome()) fs.utimesSync(file, yesterday, yesterday)
+      const nextDay = await start(LAST_THAT_SENDS_THE_SAVED_KEY, { liftsItTo: FIRST_THAT_KEEPS_IT })
+      expect(nextDay.calls).toEqual(['update', 'launch'])
+      expect(await nextDay.told('startup')).toEqual([])
+    })
+
+    it.each([
+      { meanwhile: 'still answers', inPiecesMeanwhile: false },
+      { meanwhile: 'is in pieces', inPiecesMeanwhile: true }
+    ])(
+      'a tab that starts while another tab’s update runs and the program $meanwhile waits for that update, and both start on the new one with nothing to tell',
+      async ({ inPiecesMeanwhile }) => {
+        const first = start(LAST_THAT_SENDS_THE_SAVED_KEY, {
+          liftsItTo: FIRST_THAT_KEEPS_IT,
+          afterStartsWaiting: 2,
+          inPiecesMeanwhile
+        })
+        await vi.waitFor(() => {
+          expect(called()).toEqual(['update'])
+          expect(claude.isInPieces()).toBe(inPiecesMeanwhile)
+          expect(filesKoloftKeepsAtHome().some((file) => fs.statSync(file).size > 0)).toBe(true)
+        }, A_HUNG_SHIM_IS_KILLED_AFTER_MS)
+        const both = await Promise.all([first, openATab()])
+        expect(called()).toEqual(['update', 'launch', 'launch'])
+        for (const r of both) expect(await r.told('startup')).toEqual([])
       },
+      A_CASE_WITH_A_HUNG_SHIM_ENDS_AFTER_MS
+    )
+
+    it(
+      'closing the tab while its update runs does not stop the update: the next tab waits for that one and starts on the new version',
+      async () => {
+        const itWaits = (): Promise<void> =>
+          vi.waitFor(
+            () => expect(claude.secondsWaited()).toBeGreaterThan(0),
+            A_HUNG_SHIM_IS_KILLED_AFTER_MS
+          )
+        const closed = await start(
+          LAST_THAT_SENDS_THE_SAVED_KEY,
+          { liftsItTo: FIRST_THAT_KEEPS_IT, afterStartsWaiting: 2 },
+          { itsTabClosesAfter: itWaits }
+        )
+        expect(closed.calls).toEqual(['update'])
+        const next = await openATab()
+        expect(next.calls).toEqual(['update', 'launch'])
+        expect(await next.told('startup')).toEqual([])
+      },
+      A_CASE_WITH_A_HUNG_SHIM_ENDS_AFTER_MS
+    )
+
+    it('an update that has the program in pieces when the time is up is waited for until the program answers again, and a program in pieces is never launched', async () => {
+      const r = await start(LAST_THAT_SENDS_THE_SAVED_KEY, {
+        liftsItTo: FIRST_THAT_KEEPS_IT,
+        afterSecondsWaited: TYPED_TEXT_IS_DROPPED_AFTER_S,
+        inPiecesMeanwhile: true
+      })
+      expect(r.calls).toEqual(['update', 'launch'])
+      expect(await r.told('startup')).toEqual([])
+    })
+
+    it.each<{ who: string; version?: string; asked?: Asked }>([
+      { who: `Claude Code ${FIRST_THAT_KEEPS_IT}`, version: FIRST_THAT_KEEPS_IT },
+      { who: 'an older one on a subscription', asked: { answer: { ...GATEWAY, kind: 'oauth' } } },
       {
         who: 'an older one on an Anthropic API key',
-        over: { answer: { ...GATEWAY, kind: 'apikey' } as { account: string } }
+        asked: { answer: { ...GATEWAY, kind: 'apikey' } }
       },
-      { who: 'an older one run as claude -p', over: { args: ['-p', 'hi'] } }
+      { who: 'an older one run as claude -p', asked: { args: ['-p', 'hi'] } }
     ])(
-      '$who starts with no update and nothing to tell',
-      async ({ version = LAST_THAT_SENDS_THE_SAVED_KEY, over }) => {
-        const r = await start(version, { liftsItTo: '99.0.0' }, over)
+      '$who starts with no update and nothing to tell, even in a Koloft started from inside a session that was told',
+      async ({ version = LAST_THAT_SENDS_THE_SAVED_KEY, asked }) => {
+        const outer = await start(LAST_THAT_SENDS_THE_SAVED_KEY, 'fails')
+        const inherited = Object.fromEntries(
+          Object.entries(outer.realEnv!).filter(([, text]) => text.includes('claude auth logout'))
+        )
+        expect(inherited).not.toEqual({})
+        onAFreshHome()
+        const r = await start(version, { liftsItTo: '99.0.0' }, { ...asked, env: inherited })
         expect(r.calls).toEqual(['launch'])
         expect(await r.told('startup')).toEqual([])
       }

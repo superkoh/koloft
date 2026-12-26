@@ -4,7 +4,7 @@ import { promisify } from 'util'
 
 export type StartSource = 'startup' | 'resume' | 'clear' | 'compact'
 
-export interface SessionStartHook {
+interface SessionStartHook {
   matcher?: string
   hooks: { command: string }[]
 }

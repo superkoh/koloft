@@ -7681,9 +7681,14 @@ one (`npm install -g @anthropic-ai/claude-code@2.1.250` into a user-writable pre
     under 1 s. On `latest`: 2.1.358, 3 s.
   - `DISABLE_UPDATES=1`: "Updates are disabled by your administrator", exit 0, at once.
   - No network: exit 1 after 2 s. `downloads.claude.ai` at an address that never answers: exit 1
-    after 92 s, three tries, on 2.1.293 and 2.1.352 alike. A scheduled start in Koloft may take
-    90 s (`CRON_BIND_DEADLINE_MS`).
-  - A npm or Homebrew install was not run.
+    after 92 s, three tries, on 2.1.293 and 2.1.352 alike. Koloft gives a scheduled start
+    90 s (`CRON_BIND_DEADLINE_MS`) and a resumed tab 30 s (`RESUMED_TAB_READY_MS`).
+  - A npm install (`npm install -g`, 2.1.352 → 2.1.358, in Docker): 6 s, and for 5 of them there is
+    no `claude` at its path, then one that does not run yet.
+  - Its terminal closing ends `claude update`, a `trap '' HUP` before it or not. On the npm install
+    that left no `claude` for good. Started in a process group of its own (`set -m`, bash and dash),
+    it went on and finished.
+  - A Homebrew install was not run.
 - **Version cleanup keeps every version a running claude still uses.** It lists only
   `~/.local/share/claude/versions` (plus its staging and lock folders) and keeps the
   running `execPath`, the version the launch link points at, every version with a live

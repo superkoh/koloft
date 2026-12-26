@@ -75,7 +75,7 @@ const SHIM_SCRIPT = `#!/usr/bin/env bash
 : koloft claude shim
 self_dir="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
 koloftscopy="$KOLOFT_CLAUDE_PROGRAM"
-unset KOLOFT_CLAUDE_PROGRAM
+unset KOLOFT_CLAUDE_PROGRAM ${TOLD_AT_START_ENV}
 real="$koloftscopy"
 old_ifs="$IFS"; IFS=":"
 set -f

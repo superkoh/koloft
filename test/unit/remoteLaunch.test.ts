@@ -41,7 +41,7 @@ import {
   systemToolsWithoutPerl
 } from './helpers/perlOnPath'
 import { skillTurnThatCallsATool } from './helpers/skillTurn'
-import { toldByTheStartHooks } from './helpers/toldAtStart'
+import { toldByTheStartHooks, type StartSource } from './helpers/toldAtStart'
 import { MACHINE_CLAUDE } from '../../src/agents/claude/main/advisorOnFable'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
@@ -2417,7 +2417,6 @@ ${meanwhile}
       )
       b.claude.is(version, update)
       const res = b.run()
-      b.claude.stopsAHungUpdate()
       return {
         b,
         res,
@@ -2428,7 +2427,7 @@ ${meanwhile}
       }
     }
     const WARM_UP = 'claude -p ok --max-turns 1'
-    const told = (b: Box, source: 'startup' | 'resume' | 'clear'): Promise<string[]> =>
+    const told = (b: Box, source: StartSource): Promise<string[]> =>
       toldByTheStartHooks(path.join(b.tabs, 'T.json'), source, b.env())
 
     it('an older Claude Code there is updated before the first-run warm-up and the session, saying why and without the gateway’s address or token, and then there is nothing more to tell', async () => {
@@ -2444,26 +2443,17 @@ ${meanwhile}
       expect(await told(b, 'startup')).toEqual([])
     })
 
-    it.each(['says it is up to date', 'fails', 'never comes back'] as const)(
-      'when that update %s, the session starts all the same, and as it starts or resumes, not after /clear, Claude shows once that the saved key goes out too and how to stop it',
-      async (update) => {
-        const { b, res, claudeRan } = start(LAST_THAT_SENDS_THE_SAVED_KEY, update)
-        expect(res.status).toBe(0)
-        expect(claudeRan).toEqual([UPDATE_CALL, WARM_UP, 'the session'])
-        expect(b.env().ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_KEY)
-        for (const source of ['startup', 'resume'] as const) {
-          const said = await told(b, source)
-          expect(said).toHaveLength(1)
-          expect(said[0]).toMatch(/gateway.*Anthropic key.*claude auth logout.*restart/i)
-        }
-        expect(await told(b, 'clear')).toEqual([])
+    it('when that update fails, the session starts all the same, and as it starts or resumes, not after /clear, Claude shows once that the saved key goes out too and how to stop it', async () => {
+      const { b, res, claudeRan } = start(LAST_THAT_SENDS_THE_SAVED_KEY, 'fails')
+      expect(res.status).toBe(0)
+      expect(claudeRan).toEqual([UPDATE_CALL, WARM_UP, 'the session'])
+      expect(b.env().ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_KEY)
+      for (const source of ['startup', 'resume'] as const) {
+        const said = await told(b, source)
+        expect(said).toHaveLength(1)
+        expect(said[0]).toMatch(/gateway.*Anthropic key.*claude auth logout.*restart/i)
       }
-    )
-
-    it(`Claude Code ${FIRST_THAT_KEEPS_IT} there is not updated and there is nothing to tell`, async () => {
-      const { b, claudeRan } = start(FIRST_THAT_KEEPS_IT, { liftsItTo: '99.0.0' })
-      expect(claudeRan).toEqual([WARM_UP, 'the session'])
-      expect(await told(b, 'startup')).toEqual([])
+      expect(await told(b, 'clear')).toEqual([])
     })
   })
 
