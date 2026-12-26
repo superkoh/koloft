@@ -1501,6 +1501,17 @@ function handleLine(line, peerMessage) {
     process.stdout.write(`\r\n[fake-claude] ${said}\r\n> `)
     return
   }
+  // CC§2 CC§9
+  if (text.startsWith('/rename ')) {
+    const name = text.slice('/rename '.length).trim()
+    append([
+      { type: 'custom-title', customTitle: name, sessionId },
+      { type: 'agent-name', agentName: name, sessionId },
+      ...(resolvedTitle ? [{ type: 'ai-title', aiTitle: resolvedTitle }] : [])
+    ])
+    process.stdout.write(`\r\n[fake-claude] renamed to: ${name}\r\n> `)
+    return
+  }
   // CC§2 CC§17
   if (/^\/nosuch(\s|$)/.test(text)) {
     const refused = [

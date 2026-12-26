@@ -692,8 +692,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     protected deps: CodexSessionDeps
   ) {
     super(file, codexSessionKey, deps)
+    const cli = codexOwnCopy(deps.userData, deps.testedVersions)
     this.program = this.programOf(
-      codexOwnCopy(deps.userData, deps.testedVersions),
+      () => cli,
       (version) =>
         `Codex ${version} is newer than the version Koloft was tested with (${minorLineOf(codexVersionsNow(deps.testedVersions).wanted)}.x). It may misbehave.`
     )

@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import type { Locator, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import { NOT_SENT_BY_KOLOFT } from '../../../src/plugins/sessions/shared/hookRules'
 import { expect } from './app'
 import {
@@ -11,7 +11,7 @@ import {
   type CodexHookOutput,
   type CodexWireLine
 } from './codex'
-import { koloftInSession } from './remoteTab'
+import { koloftInSession, rowOfTab, typeIn } from './remoteTab'
 
 const ESC = '\x1b'
 const within = { timeout: 60_000 }
@@ -45,12 +45,6 @@ const flaggedAsNotSentByKoloft = (home: string): string[] =>
   codexPromptContexts(fakeCodexLog<CodexHookOutput>({ home }, CODEX_HOOK_OUTPUT_LOG)).filter(
     (context) => context.includes(NOT_SENT_BY_KOLOFT)
   )
-
-const rowOfTab = (page: Page, tabId: string): Locator =>
-  page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
-
-const typeIn = (page: Page, tabId: string, keys: string): Promise<void> =>
-  page.evaluate(([tab, typed]) => window.api.terminal.write(tab, typed), [tabId, keys])
 
 const isSent = async (
   { page, codexId, senderTab }: CodexTabWithASender,

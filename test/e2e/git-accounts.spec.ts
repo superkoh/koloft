@@ -35,6 +35,7 @@ const GITEA_BOB_TOKEN = 'gitea_e2e_bob_token'
 const GITLAB_ALICE_TOKEN = 'glpat_e2e_alice'
 const GHES_ERIN_TOKEN = 'ghp_e2e_enterprise_erin'
 const FAKE_GCM = path.join(__dirname, 'fixtures', 'fake-gcm.js')
+const GCM_CREDENTIAL = 'fake-gcm-credential.json'
 const SHORT_WINDOW_HEIGHT = 360
 const TERMINAL_LINE_WRAPS = /\n/g
 const A_CLOSED_PORT = 1
@@ -108,14 +109,12 @@ function gcmCalls(env: E2EEnv): GcmCall[] {
     .map((l) => JSON.parse(l) as GcmCall)
 }
 
-function fakeGcmStoreFile(env: E2EEnv): string {
-  const dir = path.join(path.dirname(env.keychainFile), 'gcm-store')
-  fs.mkdirSync(dir, { recursive: true })
-  return path.join(dir, 'fake-gcm-store.json')
+function gcmFolder(env: E2EEnv, namespace: string): string {
+  return path.join(path.dirname(env.keychainFile), 'gcm-store', namespace)
 }
 
-function gcmStore(env: E2EEnv): Record<string, unknown> {
-  return JSON.parse(fs.readFileSync(fakeGcmStoreFile(env), 'utf8')) as Record<string, unknown>
+function gcmKeepsSignIn(env: E2EEnv, namespace: string): boolean {
+  return fs.existsSync(path.join(gcmFolder(env, namespace), GCM_CREDENTIAL))
 }
 
 function seedGcmAccount(
@@ -127,9 +126,10 @@ function seedGcmAccount(
   picks: string[]
 ): string {
   const namespace = `koloft-dev-git-e2e-${login}`
+  fs.mkdirSync(gcmFolder(env, namespace), { recursive: true })
   fs.writeFileSync(
-    fakeGcmStoreFile(env),
-    JSON.stringify({ [namespace]: { username: 'OAUTH_USER', password: token } })
+    path.join(gcmFolder(env, namespace), GCM_CREDENTIAL),
+    JSON.stringify({ username: 'OAUTH_USER', password: token })
   )
   const id = `${new URL(url).host}/${login}`
   seedSettings(env, {
@@ -511,7 +511,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
           .filter((c) => c.op === 'erase')
           .map((c) => c.namespace)
       ).toContain(signIn.namespace)
-      expect(gcmStore(env)[signIn.namespace]).toBeUndefined()
+      expect(gcmKeepsSignIn(env, signIn.namespace)).toBe(false)
       await expect(rowOn(page, 'bob', 'github.com')).toBeVisible()
     } finally {
       await quitAndClose(app)
@@ -876,7 +876,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
       await openConnectorsPane(page)
       const row = rowOn(page, 'bob', `${new URL(forge.url).host} · Gitea`)
       await row.locator('.acct-x').click()
-      fs.chmodSync(fakeGcmStoreFile(env), 0o400)
+      fs.chmodSync(gcmFolder(env, namespace), 0o500)
       try {
         await row.getByRole('button', { name: 'Remove', exact: true }).click()
         await expect(row.locator('.acct-confirm .acct-login-state.bad')).toContainText(
@@ -884,13 +884,13 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         )
         await expect(row.getByRole('button', { name: 'Remove from list anyway' })).toHaveCount(0)
         expect(gcmCalls(env).some((c) => c.op === 'erase' && c.namespace === namespace)).toBe(true)
-        expect(gcmStore(env)[namespace]).toBeDefined()
+        expect(gcmKeepsSignIn(env, namespace)).toBe(true)
       } finally {
-        fs.chmodSync(fakeGcmStoreFile(env), 0o600)
+        fs.chmodSync(gcmFolder(env, namespace), 0o700)
       }
       await row.getByRole('button', { name: 'Try again', exact: true }).click()
       await expect(row).toHaveCount(0)
-      expect(gcmStore(env)[namespace]).toBeUndefined()
+      expect(gcmKeepsSignIn(env, namespace)).toBe(false)
     } finally {
       await quitAndClose(app)
       await forge.close()

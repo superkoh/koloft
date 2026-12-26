@@ -42,6 +42,7 @@ import {
   waitPanelAttached
 } from './helpers/workbench'
 import { rowsWithSub } from './helpers/blackbox'
+import { koloftInSession } from './helpers/remoteTab'
 import { startFakeDiscord, type FakePost, type FakeThread } from './helpers/fakeDiscord'
 import {
   codexCalls,
@@ -57,6 +58,7 @@ import {
 import { lastTurnPermissionsIn, whoApprovedInTheLastTurnIn } from './helpers/codexRollout'
 import { descriptionsOfTheSkillsKoloftWrote } from './helpers/koloftSkills'
 import { showRunHistory } from './helpers/cron'
+import { closeRefusedSinceGitCannotReadItsFolder, koloftRunIn } from './helpers/remoteTab'
 import { defaultControlDir } from '../../src/main/remote/ssh'
 import {
   BROWSER,
@@ -129,6 +131,7 @@ import {
   dockerAvailable,
   FAKE_RESPONSES_PORT,
   fakeClaudeOnTheNoNodeMachineNeedsNoNodeAsTheRealOne,
+  giveTargetOldSessionsThatTakeManyCopies,
   installCurlOnTarget,
   installCurlThatNeverAnswersOnTarget,
   installClaudeOnTheMachine,
@@ -139,9 +142,11 @@ import {
   startFakeMessagesOnTarget,
   startFakeResponsesOnTarget,
   LAB_PASSWORD,
+  OLD_SESSIONS_ON_TARGET,
   leaveTheNoNodeMachineBare,
   letKuserInstallWithNoPassword,
   loginsAccepted,
+  oldSessionsCopiedFromTarget,
   remoteKeyFor,
   runOnBastion,
   runOnTarget,
@@ -160,6 +165,7 @@ import {
 } from './helpers/docker'
 
 const BACKGROUND_CONNECT_MS = 45_000
+const A_FEW_SYNC_ROUNDS_THAT_EACH_RUN_OUT_OF_TIME_MS = 45_000
 const A_RESUME_THAT_WENT_ON_WOULD_HAVE_OPENED_ITS_TAB_BY_MS = 3000
 const LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC = 'lab-page.test'
 const TEN_SYNC_ROUNDS_WITH_TABS_OPEN_MS = 20_000
@@ -559,22 +565,6 @@ function withNoSpacesAsTheTerminalWraps(words: RegExp): RegExp {
   return new RegExp(words.source.replace(/ /g, ''))
 }
 
-async function koloftRunIn(
-  page: Page,
-  tabId: string,
-  args: string
-): Promise<{ exit: string; said: string }> {
-  const before = (await terminalText(page, tabId)).length
-  const since = async (): Promise<string> => (await terminalText(page, tabId)).slice(before)
-  await page.evaluate(
-    ([id, line]) => window.api.terminal.write(id, line),
-    [tabId, `/koloft ${args}\r`]
-  )
-  await expect.poll(since, { timeout: 90_000 }).toMatch(/koloft exit=\d+/)
-  const text = await since()
-  return { exit: /koloft exit=(\d+)/.exec(text)![1], said: text.replace(/\s+/g, '') }
-}
-
 function codexAgyAndAGitProjectFor(lab: SshLab, user: string): void {
   installFakeCodexOnTarget(lab)
   installOnTarget(lab, path.join(__dirname, 'fixtures', 'fake-agy.js'), '/usr/local/bin/agy')
@@ -639,6 +629,33 @@ async function codexTabOnKtKey(page: Page): Promise<string> {
   return (await page.evaluate(() => window.api.sessions.list())).find(
     (s) => s.backendId === 'codex' && s.alive
   )!.tabId
+}
+
+async function endedWorktreeSessionOnKtKey(
+  app: ElectronApplication,
+  page: Page,
+  lab: SshLab,
+  worktree: string
+): Promise<{ row: Locator; sessionId: string }> {
+  await openWorktreeSession(page, 'kt-key')
+  await worktreeDialog(page).locator('input').fill(worktree)
+  await page.keyboard.press('Enter')
+  const row = rowsWithSub(page, 'kt-key', worktree)
+  await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
+  const tabId = (await row.getAttribute('data-tab-id'))!
+  const { sessionId } = (await page.evaluate(() => window.api.sessions.list())).find(
+    (s) => s.tabId === tabId
+  )!
+  await row.click()
+  await expect(row).toHaveClass(/\bactive\b/)
+  await sendShortcut(app, 'shortcut:close-tab')
+  await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+  await expect
+    .poll(() => runOnTarget(lab, 'kuser', "tmux -L koloft ls -F '#S' 2>/dev/null || true").trim(), {
+      timeout: 30_000
+    })
+    .toBe('')
+  return { row, sessionId }
 }
 
 async function threadOnceTheRealCodexTabIsBound(page: Page, tabId: string): Promise<string> {
@@ -2539,15 +2556,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       await expect
         .poll(async () => (await wsMenuTexts(page, 'kt-key')).join(' | '), { timeout: 60_000 })
         .toContain('New worktree session')
-      await openWorktreeSession(page, 'kt-key')
-      await worktreeDialog(page).locator('input').fill('closing')
-      await page.keyboard.press('Enter')
-      const row = rowsWithSub(page, 'kt-key', 'closing')
-      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
-      const tabId = (await row.getAttribute('data-tab-id'))!
-      const kid = (await page.evaluate(() => window.api.sessions.list())).find(
-        (s) => s.tabId === tabId
-      )!
+      const { row, sessionId } = await endedWorktreeSessionOnKtKey(app, page, lab, 'closing')
       const there = (what: string): boolean =>
         runOnTarget(lab, 'kuser', `${what} && echo yes || echo no`).trim() === 'yes'
       const folder = (): boolean => there('test -d proj/.claude/worktrees/closing')
@@ -2556,37 +2565,59 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       expect(branch()).toBe(true)
       runOnTarget(lab, 'kuser', 'printf x > proj/.claude/worktrees/closing/left-behind.txt')
 
-      await row.click()
-      await expect(row).toHaveClass(/\bactive\b/)
-      await sendShortcut(app, 'shortcut:close-tab')
-      await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
-      await expect
-        .poll(() => there("tmux -L koloft ls -F '#S' | grep -q ."), { timeout: 30_000 })
-        .toBe(false)
-
       await startSessionIn(page, 'ws-a')
       const closerTab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
-      let closes = 0
-      const closeIt = async (): Promise<string> => {
-        await runIn(page, centerTerm(page), `/koloft session close ${kid.sessionId}`)
-        await expect
-          .poll(async () => (await terminalText(page, closerTab)).match(/koloft exit=\d/g) ?? [], {
-            timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
-          })
-          .toHaveLength(closes + 1)
-        closes += 1
-        return (await terminalText(page, closerTab)).match(/koloft exit=\d/g)!.at(-1)!
-      }
-      expect(await closeIt()).toBe('koloft exit=1')
-      expect((await terminalText(page, closerTab)).replace(/\s+/g, '')).toContain('left-behind.txt')
+      const closeIt = (): ReturnType<typeof koloftRunIn> =>
+        koloftRunIn(page, closerTab, `session close ${sessionId}`)
+      const refused = await closeIt()
+      expect(refused.exit).toBe('1')
+      expect(refused.said).toContain('left-behind.txt')
       expect(folder()).toBe(true)
       await expect(row).toHaveCount(1)
 
       runOnTarget(lab, 'kuser', 'rm proj/.claude/worktrees/closing/left-behind.txt')
-      expect(await closeIt()).toBe('koloft exit=0')
+      expect((await closeIt()).exit).toBe('0')
       await expect.poll(folder, { timeout: 60_000 }).toBe(false)
       await expect.poll(branch, { timeout: 10_000 }).toBe(false)
       await expect(row).toHaveCount(0, { timeout: 30_000 })
+    })
+  })
+
+  test('E-SSH-77: koloft session close, run in a session on this Mac, on ended Claude Code worktree sessions on the machine: it refuses while nobody may open the folder that holds its worktrees there, saying git could not read the worktree and never to commit; it closes the one whose folder was moved by hand there, which stays whole where it went, and the one whose folder was removed with git, whose leftover branch goes too', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true })
+    await withLab(env, async ({ app, page, lab }) => {
+      const there = (what: string): string => runOnTarget(lab, 'kuser', what)
+      there(COMMIT_THE_PROJECT)
+      await addMachine(page, 'kt-key', 'kuser')
+      await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+      await expect
+        .poll(async () => (await wsMenuTexts(page, 'kt-key')).join(' | '), { timeout: 60_000 })
+        .toContain('New worktree session')
+      const moved = await endedWorktreeSessionOnKtKey(app, page, lab, 'moving')
+      const removed = await endedWorktreeSessionOnKtKey(app, page, lab, 'removing')
+      await startSessionIn(page, 'ws-a')
+      const closerTab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
+
+      there('chmod 000 proj/.claude/worktrees')
+      await closeRefusedSinceGitCannotReadItsFolder(page, closerTab, moved.sessionId, 'moving')
+      there('chmod 755 proj/.claude/worktrees')
+      await expect(moved.row).toHaveCount(1)
+
+      there('printf x > proj/.claude/worktrees/moving/draft.txt')
+      there('mv proj/.claude/worktrees/moving moved-by-hand')
+      there('git -C proj worktree remove --force --force .claude/worktrees/removing')
+      for (const { sessionId } of [moved, removed])
+        expect((await koloftRunIn(page, closerTab, `session close ${sessionId}`)).exit).toBe('0')
+      await expect(moved.row).toHaveCount(0, { timeout: 30_000 })
+      await expect(removed.row).toHaveCount(0, { timeout: 30_000 })
+      await expect
+        .poll(() => there('git -C proj branch --list worktree-removing'), { timeout: 30_000 })
+        .toBe('')
+      expect(there('git -C moved-by-hand status --porcelain --branch')).toBe(
+        '## worktree-moving\n?? draft.txt\n'
+      )
     })
   })
 
@@ -4200,6 +4231,55 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect(wsRows(page, 'kt-noisy')).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
       },
       (lab) => installFakeCodexOnTarget(lab)
+    )
+  })
+
+  // CC§2 PLATFORM§34
+  test('E-SSH-77: a Claude Code session open in the root of a workspace on the machine, whose old sessions take far more than one copy to come over, soon shows its own title, then the one /rename gave it, in the sidebar and in koloft session list, and koloft session read prints its answer, all while the old sessions are still coming over', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true })
+    await withLab(
+      env,
+      async ({ page }) => {
+        const soon = { timeout: A_FEW_SYNC_ROUNDS_THAT_EACH_RUN_OUT_OF_TIME_MS }
+        await startSessionIn(page, 'ws-a')
+        const [beside] = await termIds(page)
+        const besideHears = (args: string) => async (): Promise<string> => {
+          expect(await koloftInSession(page, beside, args)).toBe('0')
+          return terminalText(page, beside)
+        }
+        await addMachine(page, 'kt-key', 'kuser')
+        const tabId = await newClaudeTabOn(page, 'kt-key')
+        const type = (line: string): Promise<void> =>
+          page.evaluate(([id, l]) => window.api.terminal.write(id, l + '\r'), [tabId, line])
+        await startsWithin(page, tabId, 90_000)
+        const row = page.locator(`.ws-tab[data-tab-id="${tabId}"]`)
+        await expect(row).toContainText(FAKE_SESSION_TITLE, soon)
+        const oldOnesHere = oldSessionsCopiedFromTarget(env)
+
+        await type('/rename Plum title')
+        await expect(row).toContainText('Plum title', soon)
+        await expect
+          .poll(besideHears(`session list --workspace ${remoteKeyFor('kt-key', 'kuser')}`), soon)
+          .toContain('Plum title')
+
+        await type('/answer where are the plums')
+        const { sessionId } = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.tabId === tabId
+        )!
+        await expect
+          .poll(besideHears(`session read ${sessionId}`), soon)
+          .toContain('Answer to: where are the plums')
+
+        await expect.poll(() => oldSessionsCopiedFromTarget(env), soon).toBeGreaterThan(oldOnesHere)
+        expect(oldSessionsCopiedFromTarget(env)).toBeLessThan(OLD_SESSIONS_ON_TARGET)
+      },
+      (lab) =>
+        giveTargetOldSessionsThatTakeManyCopies(
+          lab,
+          (id) => `.claude/projects/-home-kuser-proj/${id}.jsonl`
+        )
     )
   })
 })

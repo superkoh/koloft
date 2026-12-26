@@ -2,7 +2,7 @@ import { mapAtMost } from '@core/mapAtMost'
 import { sizesOfTheFilesIn } from './mirrorSizes'
 import { within } from '@core/within'
 import type { FolderSplitByWorkspace } from '@core/agent/mirrorFolders'
-import { problemOf, refusedByAFullMaster, type RunResult } from './ssh'
+import { A_COPY_IS_STOPPED_AFTER_MS, problemOf, refusedByAFullMaster, type RunResult } from './ssh'
 import {
   heartbeatCmd,
   hookBellCmd,
@@ -33,12 +33,16 @@ const EXTRA_PULLS_BESIDE_THE_TRANSCRIPTS_AND_HOOKS = 2
 // PLATFORM§34
 const RSYNC_CODES_THAT_STILL_COPIED_THE_OTHER_FILES = new Set([0, 23, 24])
 
+const copiedAllItCould = (r: RunResult): boolean =>
+  r.code !== null && RSYNC_CODES_THAT_STILL_COPIED_THE_OTHER_FILES.has(r.code)
+
 const failedRun = (e: unknown): RunResult => ({ code: null, stdout: '', stderr: String(e) })
 
 export interface ExtraPull {
   from: string
   to: string
   flags: string[]
+  flagsForSessions?: (sessionIds: string[]) => string[]
   failsQuietly?: boolean
 }
 
@@ -56,7 +60,13 @@ export interface RemoteTarget {
 
 export interface RemoteSyncDeps {
   run(host: string, cmd: string): Promise<RunResult>
-  rsync(host: string, remoteDir: string, localDir: string, extra: string[]): Promise<RunResult>
+  rsync(
+    host: string,
+    remoteDir: string,
+    localDir: string,
+    extra: string[],
+    timeoutMs: number
+  ): Promise<RunResult>
   listen(host: string, cmd: string, onLine: (line: string) => void, onEnd: () => void): () => void
   targets(): RemoteTarget[]
   heartbeatPieces(): readonly HeartbeatPiece[]
@@ -88,6 +98,7 @@ interface HostState {
   dueAt: number
   fastUntil: number
   pulled: Record<string, string | undefined>
+  pullRanOutOfTime: Set<string>
   pullsOneAtATime: boolean
   running: boolean
   again: boolean
@@ -362,6 +373,7 @@ export class RemoteSync {
           dueAt: 0,
           fastUntil: 0,
           pulled: {},
+          pullRanOutOfTime: new Set(),
           pullsOneAtATime: false,
           running: false,
           again: false,
@@ -477,12 +489,25 @@ export class RemoteSync {
           stamp: string | undefined,
           remoteDir: string,
           localDir: string,
-          flags: string[]
+          flags: string[],
+          flagsForSessions?: (sessionIds: string[]) => string[]
         ): Promise<RunResult | undefined> => {
           if (stamp === NO_FILES_THERE) return undefined
           if (stamp !== undefined && st.pulled[which] === stamp) return undefined
-          const r = await this.deps.rsync(host, remoteDir, localDir, flags).catch(failedRun)
+          const stopAt = Date.now() + A_COPY_IS_STOPPED_AFTER_MS
+          const copy = (withFlags: string[]): Promise<RunResult> =>
+            this.deps
+              .rsync(host, remoteDir, localDir, withFlags, Math.max(1, stopAt - Date.now()))
+              .catch(failedRun)
+          // PLATFORM§34
+          if (flagsForSessions && st.pullRanOutOfTime.has(which) && st.alive.size) {
+            const ofOpenSessions = await copy(flagsForSessions([...st.alive]))
+            if (!copiedAllItCould(ofOpenSessions)) return ofOpenSessions
+          }
+          const r = await copy(flags)
           st.pulled[which] = r.code === 0 ? stamp : undefined
+          if (r.code === null) st.pullRanOutOfTime.add(which)
+          else if (copiedAllItCould(r)) st.pullRanOutOfTime.delete(which)
           return r
         }
         const transcriptsPulled = target.byWorkspace.map((folder, i) => {
@@ -493,7 +518,8 @@ export class RemoteSync {
             stamp && `${subfolders.join(' ')} ${stamp}`,
             folder.from,
             folder.to,
-            folder.flagsFor(subfolders)
+            folder.flagsFor(subfolders),
+            (sessionIds) => folder.flagsForSessions(subfolders, sessionIds)
           )
         })
         const pullExtras = (atOnce: number): Promise<(RunResult | undefined)[]> =>
@@ -503,7 +529,8 @@ export class RemoteSync {
               mirrors.extras[i],
               extras[i].from,
               extras[i].to,
-              extras[i].flags
+              extras[i].flags,
+              extras[i].flagsForSessions
             )
           )
         // PLATFORM§33 PLATFORM§34
@@ -531,10 +558,7 @@ export class RemoteSync {
         const failed = pulls.find((r) => r && r.code !== 0)
         st.problem = failed && problemOf(failed)
         copiesRanOutOfTime = pulls.some((r) => r?.code === null)
-        if (
-          !hooks ||
-          (hooks.code !== null && RSYNC_CODES_THAT_STILL_COPIED_THE_OTHER_FILES.has(hooks.code))
-        ) {
+        if (!hooks || copiedAllItCould(hooks)) {
           if (!hooks || hooks.code === 0) st.lookedAt = askedAt
           this.mirrorsPulledThisRun.add(host)
           this.deps.onHooksPulled?.(host)

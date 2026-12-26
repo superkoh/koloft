@@ -19,7 +19,7 @@ import {
 } from './helpers/gitShim'
 import { MACHINE, machineHost, machineIo, machineThatAnswers } from './helpers/anotherMachine'
 import { filesIn, leaveHalfMade, NO_GIT_FILE_BUT_STILL_LISTED } from './helpers/halfMadeWorktree'
-import { reopenLeftWorktree, type TreeIo } from '../../src/main/sessionWorktrees'
+import { isGone, reopenLeftWorktree, type TreeIo } from '../../src/main/sessionWorktrees'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
 
 const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
@@ -481,6 +481,45 @@ it('an agent that found the folder missing just before another agent finished re
     'ready'
   ])
 })
+
+it.each(SIDES)(
+  'a folder $where is gone only when nothing can hide it: not while it is there, nor while a folder above it cannot be searched, there or not',
+  async ({ at, machine }) => {
+    const above = path.join(repo, '.claude', 'worktrees')
+    const tree = path.join(above, "it's one")
+    const gone = (): Promise<boolean> => isGone(at(tree), machine)
+    const goneWhileNobodyMaySearch = async (folder: string): Promise<boolean> => {
+      fs.chmodSync(folder, 0o000)
+      try {
+        return await gone()
+      } finally {
+        fs.chmodSync(folder, 0o755)
+      }
+    }
+    fs.mkdirSync(tree, { recursive: true })
+    expect(await gone()).toBe(false)
+    expect(await goneWhileNobodyMaySearch(tree)).toBe(false)
+    expect(await goneWhileNobodyMaySearch(above)).toBe(false)
+    expect(await goneWhileNobodyMaySearch(path.dirname(above))).toBe(false)
+    fs.rmdirSync(tree)
+    expect(await goneWhileNobodyMaySearch(above)).toBe(false)
+    expect(await gone()).toBe(true)
+    fs.rmSync(path.dirname(above), { recursive: true })
+    expect(await gone()).toBe(true)
+  }
+)
+
+it.each([{ code: 255 }, { code: null }])(
+  'a machine that cannot be asked (ssh exit code $code) never says a folder is gone: asking it fails',
+  async ({ code }) => {
+    const unreachable = {
+      sh: async () => ({ code, stdout: Buffer.from(''), stderr: 'ssh: connect refused' })
+    }
+    await expect(isGone(formatRemoteKey(MACHINE, repo), unreachable)).rejects.toThrow(
+      'connect refused'
+    )
+  }
+)
 
 // CC§3 PLATFORM§30
 describe.each(SIDES)(

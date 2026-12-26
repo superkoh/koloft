@@ -34,6 +34,7 @@ import { MIN_AGY_VERSION } from '../../../../src/agents/agy/main/agyMinimum'
 
 const overSsh = vi.hoisted(() => ({
   send: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
+  call: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
   listingRefused: undefined as { code: number; stderr: string } | undefined
 }))
 
@@ -75,6 +76,7 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', async (importOriginal) => 
     return agyConversations(standInMachine('devbox', { run: () => listingRefused }))
   },
   agySend: (...args: unknown[]) => overSsh.send(...args),
+  callAgyApi: (...args: unknown[]) => overSsh.call(...args),
   agyBackgroundTasks: async () => {
     throw new Error('agy API not found')
   }
@@ -126,9 +128,16 @@ import {
   server,
   koloftQuitWithTheMirrorAsItIsNow,
   koloftRelaunchedWithWhatItRemembered,
+  koloftUpdatedWhileTheTabRanOn,
   useAgySessions
 } from '../../helpers/agySessions'
 import { filesToldToASessionThatWroteThemAll } from '../../helpers/toldToAnotherSession'
+import {
+  leaveUnread,
+  startsWhatWaits,
+  STILL_STOPPING,
+  STOPPED_BY_ESC
+} from '../../helpers/agyUnread'
 
 useAgySessions()
 
@@ -733,10 +742,16 @@ describe.each([
     { id: 'gemini-4.2-neon', efforts: ['low', 'medium', 'high'] },
     { id: 'gemini-3.8-flash', efforts: ['low', 'medium', 'high'] }
   ]
-  type Shown = { id: string; effort?: string }
+  type Shown = { id: string; display_name?: string; effort?: string }
   const NEON_HIGH: Shown = { id: 'Gemini 4 Neon (High)', effort: 'high' }
   const NEON_LOW: Shown = { id: 'Gemini 4 Neon (Low)', effort: 'low' }
   const FLASH_LOW: Shown = { id: 'Gemini 3.8 Flash (Low)', effort: 'low' }
+  // AGY§43
+  const asAgy164Shows = (id: string, { id: label, effort }: Shown): Shown => ({
+    id,
+    display_name: label,
+    effort
+  })
 
   const agyShows = async (tabId: string, conversation: string, models: (Shown | null)[]) => {
     const lines = models.map((model) => ({
@@ -810,6 +825,15 @@ describe.each([
       named: ['--model gemini-3.8-flash', '--effort low']
     },
     {
+      was: 'on agy 1.6.4, which shows an id where older ones show the label, moved with /model to Flash at low names Flash at low',
+      asked: { model: 'gemini-4-neon', effort: 'high' },
+      shown: [
+        asAgy164Shows('gemini-4-neon-high', NEON_HIGH),
+        asAgy164Shows('gemini-3.8-flash-low', FLASH_LOW)
+      ],
+      named: ['--model gemini-3.8-flash', '--effort low']
+    },
+    {
       was: 'moved with /model to another level of the same model names that level',
       asked: { model: 'gemini-4-neon', effort: 'high' },
       shown: [NEON_HIGH, NEON_LOW],
@@ -849,6 +873,38 @@ describe.each([
   ])('one $was', async ({ asked, shown, listed, named }) => {
     fake.listedModels = listed ?? (async () => LISTED)
     await ranOnce(asked, shown)
+    expect(await openedAgainOn(A)).toEqual(named)
+  })
+
+  // ADR-0062 AGY§43
+  it.runIf(!host).each<{
+    was: string
+    asSaved: (facts: Record<string, unknown>) => Record<string, unknown>
+    shownAfter: Shown
+    named: string[]
+  }>([
+    {
+      was: 'whose model nobody picked names nothing, though the Koloft before saved the id agy 1.6.4 shows as what it ran on',
+      asSaved: ({ runsOnModel: _notSavedThen, ...facts }) => ({
+        ...facts,
+        runsOn: 'neon-high high'
+      }),
+      shownAfter: asAgy164Shows('gemini-4-neon-high', NEON_HIGH),
+      named: []
+    },
+    {
+      was: 'moved with /model to Flash at low names Flash at low, though the move is the first thing the new Koloft sees of it',
+      asSaved: (facts) => facts,
+      shownAfter: asAgy164Shows('gemini-3.8-flash-low', FLASH_LOW),
+      named: ['--model gemini-3.8-flash', '--effort low']
+    }
+  ])('one that ran on while Koloft was updated, $was', async ({ asSaved, shownAfter, named }) => {
+    fake.listedModels = async () => LISTED
+    const { id } = await sessions.launch({ kind: 'agy', cwd: cwd() })
+    await agyShows(id, A, [asAgy164Shows('gemini-4-neon-high', NEON_HIGH)])
+    await koloftUpdatedWhileTheTabRanOn(id, asSaved)
+    await agyShows(id, A, [shownAfter])
+    await sessions.stop(id)
     expect(await openedAgainOn(A)).toEqual(named)
   })
 
@@ -1730,6 +1786,89 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
   })
 })
 
+describe('messages an Esc leaves unread in a tab (AGY§16)', () => {
+  const A_START_WOULD_HAVE_REACHED_AGY_MS = 500
+  const starts = (): unknown[] => sent('SendUserCascadeMessage')
+  const reads = (): number => sent('GetCascadeTrajectory').length
+
+  function agySays(answer: object): void {
+    const { status, trajectory } = answer as { status: string; trajectory: unknown }
+    fake.cascadeStatus = status
+    fake.trajectory = trajectory
+  }
+
+  async function tabWithAMessageWaiting(): Promise<string> {
+    fake.apiAnswers = true
+    const id = await boundTab()
+    agySays(STOPPED_BY_ESC)
+    leaveUnread(gemini, A, 'm1')
+    return id
+  }
+
+  it.each([
+    { while: 'agy works', before: state('working'), then: state('idle') },
+    {
+      while: 'agy waits for an approval',
+      before:
+        state('working') +
+        state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: ls')}`),
+      then: state('idle')
+    },
+    {
+      while: 'agy 1.4.0 works, which may say done before idle,',
+      before: state('working'),
+      then: state('done') + state('idle')
+    }
+  ])('an Esc while $while starts them, with nothing typed', async ({ before, then }) => {
+    const id = await tabWithAMessageWaiting()
+    say(id, before)
+    expect(starts()).toEqual([])
+    say(id, then)
+    await vi.waitFor(() => expect(starts()).toEqual([startsWhatWaits(A)]))
+    expect(pty.write).not.toHaveBeenCalled()
+  })
+
+  it('a tab whose stop begins while Koloft still waits for what agy says after the Esc starts none', async () => {
+    const id = await tabWithAMessageWaiting()
+    fake.trajectoryHeldUntil = new Promise((resolve) => (fake.letTheTrajectoryGo = resolve))
+    say(id, state('working'))
+    say(id, state('idle'))
+    await vi.waitFor(() => expect(reads()).toBe(1))
+    const stopped = sessions.stop(id)
+    fake.letTheTrajectoryGo()
+    await stopped
+    await new Promise((resolve) => setTimeout(resolve, A_START_WOULD_HAVE_REACHED_AGY_MS))
+    expect(starts()).toEqual([])
+  })
+
+  it('a tab whose stop begins while Koloft looks again, as agy has not settled after the Esc, starts none once agy has', async () => {
+    const id = await tabWithAMessageWaiting()
+    agySays(STILL_STOPPING)
+    say(id, state('working'))
+    say(id, state('idle'))
+    await vi.waitFor(() => expect(reads()).toBeGreaterThan(1))
+    const stopped = sessions.stop(id)
+    agySays(STOPPED_BY_ESC)
+    await stopped
+    await new Promise((resolve) => setTimeout(resolve, A_START_WOULD_HAVE_REACHED_AGY_MS))
+    expect(starts()).toEqual([])
+  })
+
+  it('a tab moved to another conversation while Koloft looks again after the Esc starts none in the one it left, where nobody would see the turn', async () => {
+    const id = await tabWithAMessageWaiting()
+    agySays(STILL_STOPPING)
+    say(id, state('working'))
+    say(id, state('idle'))
+    await vi.waitFor(() => expect(reads()).toBeGreaterThan(1))
+    title(id, { conversation_id: B })
+    say(id, state('idle'))
+    expect(sessions.list()[0].nativeSessionId).toBe(B)
+    agySays(STOPPED_BY_ESC)
+    await new Promise((resolve) => setTimeout(resolve, A_START_WOULD_HAVE_REACHED_AGY_MS))
+    expect(starts()).toEqual([])
+  })
+})
+
 describe('AgySessions search (AGY§8)', () => {
   it('finds a conversation by what the owner said or agy replied, not by tool output', async () => {
     writeSummaries(gemini, [
@@ -1805,6 +1944,27 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(line).toMatch(/^\[koloft\].*Connection refused/)
     expect(line).not.toContain('the private words')
   })
+
+  // AGY§16
+  it.each([
+    { while: 'agy works there', before: [titleSays('working')] },
+    { while: 'agy waits for an approval there', before: [titleSays('tool_use')] }
+  ])(
+    'an Esc while $while has the machine, once, start what waits unread in the conversation in the tmux session the tab has, with nothing typed',
+    async ({ before }) => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A } },
+        ...before
+      ])
+      await vi.waitFor(() => expect(sessions.list()[0].nativeSessionId).toBe(A))
+      expect(overSsh.call).not.toHaveBeenCalled()
+      mirrored(id, [titleSays('idle')])
+      expect(overSsh.call.mock.calls).toEqual([[expect.anything(), `k-${A}`, A, 'carry-on', '']])
+      expect(pty.write).not.toHaveBeenCalled()
+    }
+  )
 
   // ADR-0044
   it("while another tmux session on the machine has the conversation's name, a message to the tab goes to the tmux session the tab really has, and only that name finds the tab; once a later rename works both go by the new name; a machine whose title script tells no name has the tab under the conversation's name, and before any title the tab keeps its launch name, also once a hook named its conversation", async () => {
@@ -2030,6 +2190,25 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(JSON.stringify(hooks.koloft)).toContain('$HOME/.koloft/m-test/agy-hook.sh')
     expect(spec.program.run).toContain(`--gemini_dir="$HOME/.koloft/agy"/'work'`)
     expect(spec.program.run).toMatch(/set -- agy .*'-i' 'hi'\n/)
+  })
+
+  // AGY§43
+  it("a setting the owner takes out of that machine's ~/.gemini is gone from the next tab there, and one they made only in a Koloft tab there stays", async () => {
+    const settingsOfTheNextTab = async (): Promise<Record<string, unknown>> => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      return JSON.parse(machine.launches.at(-1)!.program.files[`${id}.settings.json`])
+    }
+    machine.config = { ...machine.config, ownersSettings: { toolPermission: 'strict' } }
+    const first = await settingsOfTheNextTab()
+    expect(first).toMatchObject({ toolPermission: 'strict' })
+    machine.config = {
+      ...machine.config,
+      ownersSettings: {},
+      ownSettings: { ...first, madeInATab: 'on' }
+    }
+    const next = await settingsOfTheNextTab()
+    expect(next).toMatchObject({ madeInATab: 'on' })
+    expect(next).not.toHaveProperty('toolPermission')
   })
 
   it("an account signed in with Google hands its sign-in to a tab on that machine in the tab's env, with the account's key, never as a file of its own", async () => {

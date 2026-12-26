@@ -1755,6 +1755,18 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   read the buffer through the xterm instance.
 - **xterm's CSS hard-codes the IME composition box** (`.xterm .composition-view`) to
   `background:#000`, a black box over a themed terminal while typing through an IME.
+- **With mouse tracking on, xterm reports a ⌘-click as a plain click, and holding back the
+  press holds back the whole gesture.** Only Ctrl, Alt and Shift are encoded. The link
+  layer listens on `screenElement`; the reporting, the focus and the selection listen on
+  the terminal's `element` around it, and the release and drag listeners are added only by
+  a press that was reported (read from 6.1.0-beta.302's `MouseService.ts` and
+  `Linkifier.ts`). So a `mousedown` stopped on `screenElement`, by a listener added after
+  `open()`, sends no press, drag or release, while the link under it still opens on
+  release; focus has to be given by hand. 2026-12-26, a hidden Koloft window with
+  `?1000h ?1002h ?1003h ?1006h`: of 26 gestures (click, double click, right, middle,
+  drag, wheel, Shift- and Alt-click, and ⌘ with a click, right click, drag and wheel, on a
+  file link and off one) only the ⌘-click and the ⌘-drag that start on a file link
+  changed what was sent (1 run before, 1 after).
 - **xterm turns no ⌘ key into a line edit.** With ⌘ held, ←, →, ↑ and ↓ send nothing
   to the program, and ⌘⌫ sends DEL (0x7f), the same as a plain ⌫, so it deletes one
   character. Read from xterm 6.1.0-beta.302's `src/common/input/Keyboard.ts`
@@ -3030,6 +3042,22 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   back by `--bwlimit=100`): openrsync exited 23, GNU rsync 24 ("some files vanished"),
   and both copied the other file. (2026-12-20: macOS 27.2.1, `/usr/bin/rsync` and GNU
   rsync 3.5.2, local folders, a scratch script.)
+- **A pull killed part way keeps what it copied, and a folder sorts after its siblings
+  whose name goes on.** openrsync copied `…-repo--claude-worktrees-x/` before `…-repo/`,
+  so a pull killed at Koloft's 12 s brought the worktrees' transcripts and not the main
+  checkout's. Pulled again after each kill, with `--bwlimit=2500` (KB/s) on the machine: a
+  folder of 30 files of 4 MB grew 29, 59, 88, 117 MB in four rounds and its last file was
+  still missing after them; one file of 81 MB grew 29, 58, 81 MB and was whole in the third.
+  At that speed 3.3 GB of old transcripts takes over 110 rounds. (2026-12-25: macOS 27.2,
+  `/usr/bin/rsync` with `--inplace -m --delete`, from rsync 3.2.7 in the e2e sshd image
+  through `docker exec -i`.)
+- **`--delete` with includes for one session's files keeps the rest of the copy, with a
+  warning.** `--include=/-p*/`, then `b.jsonl`, `b/` and `b/**` under it, then
+  `--exclude=*`: the pull brought those files and kept another session's transcript that
+  differed from the machine's, one the machine no longer had, and another project's
+  folder, and exited 0. For a copied folder that matches `/-p*/` and holds none of the
+  named files it printed `rsync(<pid>): warning: …/-p--wt: not empty, cannot delete`.
+  Without `--delete` the same pull printed nothing. (2026-12-25, the same setup.)
 - **A password machine with the default `MaxSessions` 10 reaches its limit at six to
   seven tabs, and three pulls at once reach it sooner.** A built Koloft: one Codex
   tab, then Claude Code tabs added one by one, the transcripts and both Codex rollout

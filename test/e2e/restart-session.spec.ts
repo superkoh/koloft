@@ -30,6 +30,7 @@ import {
   gitRepoWithAnIncludedEnv,
   gitWorktreeAdd,
   INCLUDED_ENV,
+  killSession,
   newSessionInWith,
   openMenu,
   openWorktreeSession,
@@ -409,6 +410,19 @@ async function startRemoteClaudeInAWorktreeKoloftHasNoRecordOf(
   const row = wsRows(page, wsName)
   await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 120_000 })
   return { row, sessionId: await untilTheActiveTabsTranscriptIsWritten(page), wtDir }
+}
+
+async function sessionsToldToTheWindowFromNowOn(
+  page: Page
+): Promise<() => Promise<string[] | undefined>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __sessionsToldLast?: string[] }
+    window.api.sessions.onUpdate((told) => {
+      w.__sessionsToldLast = told.map((s) => s.tabId)
+    })
+  })
+  return () =>
+    page.evaluate(() => (window as unknown as { __sessionsToldLast?: string[] }).__sessionsToldLast)
 }
 
 const SAVED_SESSIONS_FILE = { codex: 'sessions.json', agy: 'agy-sessions.json' }
@@ -1223,6 +1237,38 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
           expect(resumedId(calls[1])).toBe(sessionId)
           expect(fs.realpathSync(calls[1].cwd)).toBe(fs.realpathSync(wtDir))
           expectARealWorktreeWithItsWorkKept(wtDir)
+          await expect(row).toHaveCount(1)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+
+      test('restarting (⇧⌘R) a remote Claude Code session opened from its row, after its claude was killed on the machine, resumes the same session in its worktree folder, not in the main checkout', async ({
+        env
+      }) => {
+        const repo = gitRepoWhoseWorktreesGetAnEnv(remoteDir(env))
+        const { app, page } = await launchWithRemote(env)
+        try {
+          const { row, sessionId, wtDir } = await startRemoteClaudeInAWorktreeKoloftHasNoRecordOf(
+            page,
+            env,
+            repo,
+            'made-by-hand'
+          )
+          await closeItsTab(app, page, row)
+          await clickUntilItRuns(page, row, sessionId)
+          const [, openedFromItsRow] = await waitForCalls(env, 2)
+          expect(fs.realpathSync(openedFromItsRow.cwd)).toBe(wtDir)
+
+          const sessionsTheWindowKnows = await sessionsToldToTheWindowFromNowOn(page)
+          killSession(openedFromItsRow.pid, env)
+          await expect(row.locator('.ws-tab-sub')).toHaveText(ENDED_ROW_NOTE, { timeout: 60_000 })
+          await expect.poll(sessionsTheWindowKnows, { timeout: 60_000 }).toEqual([])
+          await triggerRestart(app)
+
+          const calls = await waitForCalls(env, 3, 90_000)
+          expect(resumedId(calls[2])).toBe(sessionId)
+          expect(fs.realpathSync(calls[2].cwd)).toBe(wtDir)
           await expect(row).toHaveCount(1)
         } finally {
           await quitAndClose(app)

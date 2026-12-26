@@ -26,10 +26,11 @@ carries its maker's own signature, looked at each time Koloft looks for the agen
 once after the download, so a copy half-way through or changed later never counts. Only the
 program Koloft starts is checked, not the ones it brings along: an agent may ship one of those
 unsigned one day, and then nobody would get a new version.
-Claude Code's copy is used only while the list names a version of it for this Koloft
-(ADR-0067): the version built in only says what Koloft was tested with. So the first
+The copies of Claude Code and of Antigravity are used only while the list names a version of
+that agent for this Koloft (ADR-0067): the version built in only says what Koloft was tested
+with. So the first
 downloads start when the first version is listed, not with an app update, and an empty list
-puts everybody back on their own. Its settings differ per project, so what the copy cannot
+puts everybody back on their own. Claude Code's settings differ per project, so what the copy cannot
 read is looked at in the folder of each new tab, not once for the Mac. The look runs with no
 network, no new process and no writes, since the folder may be one nobody has trusted yet
 (CC§44). The copy never updates itself, but plugins still do, unless the person turned

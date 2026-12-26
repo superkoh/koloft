@@ -79,6 +79,10 @@ import {
   seedRemoteWorkspace,
   tmuxName
 } from './helpers/remote'
+import {
+  aClaudeTabToSendFrom,
+  messagesRunAtOnceAfterAnEscAndTheStoppedTurnNeverAgain
+} from './helpers/agyUnread'
 import { turnOffItsOnlyAccountRestartAndSeeWhy } from './helpers/restartNoAccount'
 import {
   agyNamesItsModelsWithNoVersion,
@@ -1476,6 +1480,40 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       )
       expect(typedIntoAgy).toContain('first turn')
       expect(typedIntoAgy).not.toContain('hello from the mac')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§16 AGY§29
+  test('when the owner stops a turn of a remote Antigravity tab with Esc, while it works or waits for an approval, the messages another session sent it meanwhile run on the machine at once with nobody typing: each once, in order, those waiting together in one turn with one reply; stopped again, that turn makes way for the message that came during it, and with none left nothing runs, the stopped turn least of all', async ({
+    env
+  }) => {
+    setUp(env)
+    seedSettings(env, { skipPermissions: false })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const senderTab = await aClaudeTabToSendFrom(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      await runIn(page, centerTerm(page), 'first turn')
+      const { tabId, id } = await boundRemoteSession(page, 'agy')
+      await expect
+        .poll(() => machineTranscriptOf(env, id), { timeout: 60_000 })
+        .toContain('Answer to: first turn')
+      await expect(wsRows(page, REMOTE_WS_NAME)).toHaveClass(/\bst-waiting\b/, {
+        timeout: 60_000
+      })
+      await messagesRunAtOnceAfterAnEscAndTheStoppedTurnNeverAgain({
+        page,
+        env,
+        home: machineHome(env),
+        agyTab: tabId,
+        agyId: id,
+        senderTab
+      })
     } finally {
       await quitAndClose(app)
     }

@@ -326,6 +326,8 @@ export async function writeToMachineSocket(
     )
 }
 
+export const A_COPY_IS_STOPPED_AFTER_MS = 12_000
+
 // PLATFORM§34
 export function rsyncPull(
   host: string,
@@ -347,6 +349,6 @@ export function rsyncPull(
       `${host}:${remoteDir}/`,
       `${localDir}/`
     ],
-    opts.timeoutMs ?? 12_000
+    opts.timeoutMs ?? A_COPY_IS_STOPPED_AFTER_MS
   ).then((r) => noteMasterRoom(host, movesAtStart, r))
 }

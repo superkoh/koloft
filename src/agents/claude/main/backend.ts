@@ -835,7 +835,7 @@ export class ClaudeBackend implements SessionBackend {
     return {
       sessionId: info?.sessionId || undefined,
       transcript: info?.jsonlPath ?? undefined,
-      cwd: info?.cwd,
+      cwd: info?.treeRoot,
       shimRegistration: this.shimRegistrationOf.get(tabId),
       workspace: this.launchedInWorkspace.get(tabId),
       account: this.accountItPicked(tabId),

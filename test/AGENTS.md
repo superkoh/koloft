@@ -1,8 +1,8 @@
 # test/ — what a new test has to know
 
 Only what the spec, helper or fake you are about to use does not show. Those files are the
-reference for the rest: read them first, above all `helpers/p1.ts`, `helpers/env.ts` and
-`helpers/app.ts`, and `fixtures/fake-claude.js` for each line you can type into the fake
+reference for the rest: read them first, above all `p1.ts`, `env.ts` and `app.ts` in
+`e2e/helpers/`, and `e2e/fixtures/fake-claude.js` for each line you can type into the fake
 Claude and each file and env input that steers it (`fake-codex.js`, `fake-agy.js`,
 `fake-ssh.js` likewise).
 
@@ -100,7 +100,7 @@ A hand test is a case no suite answers. Give each step to the first of these tha
 
 1. The sandbox, `npm run handtest` (its usage text says how): a real Claude in a real app;
    `--remote` for a remote tab, `--discord` for the real Discord with the test bot.
-2. A fake server: `helpers/fakeDiscord.ts`, the GitHub fixture, the fake `gh`.
+2. A fake server: `e2e/helpers/fakeDiscord.ts`, the GitHub fixture, the fake `gh`.
 3. The real `claude`, `codex` or `gh` in a temp HOME; in Docker if it signs in or out, as a
    temp HOME does not hide the login Keychain.
 4. The Docker SSH lab, for a remote machine.

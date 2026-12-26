@@ -1,24 +1,23 @@
 import fs from 'fs'
 import path from 'path'
-import type { ElectronApplication, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { seedSettings, type E2EEnv } from './helpers/env'
 import { listMade, startListServer, type ListSays } from './helpers/agentVersionList'
 import { closeSettings } from './helpers/extensions'
 import {
   agentOnThisMac,
+  claudeTypedInTheWorkbenchShellIs,
   downloads,
+  folderKoloftsClaudeRunsFrom,
   installerThatPutsTheAskedVersionInPlace,
   koloftReadsItsListFrom,
   koloftsCopyIs,
   rowInSettings
 } from './helpers/ownCopy'
 import {
-  openSessionTerminal,
-  panelTerm,
   processAlive,
   readCalls,
-  runIn,
   snap,
   startSessionIn,
   terminalText,
@@ -41,9 +40,6 @@ function thePersonsOwnClaudeIsOnTheirPath(env: E2EEnv): string {
   return path.join(env.fakeBin, 'claude')
 }
 
-const folderKoloftsCopyRunsFrom = (env: E2EEnv, version: string): string =>
-  path.join(env.userData, 'claude-cli', version, 'claude.app/Contents/MacOS')
-
 async function startClaude(page: Page, env: E2EEnv): Promise<ClaudeCall> {
   const before = readCalls(env).length
   await startSessionIn(page, 'ws-a')
@@ -58,19 +54,6 @@ async function theTabOnScreenSays(page: Page, ...words: string[]): Promise<void>
     (await terminalText(page, tabId)).replace(/\s/g, '')
   for (const word of words)
     await expect.poll(saidWhateverTheWidth, { timeout: 30_000 }).toContain(word.replace(/\s/g, ''))
-}
-
-async function claudeTypedInTheWorkbenchShellIs(
-  app: ElectronApplication,
-  page: Page,
-  version: string
-): Promise<void> {
-  await openSessionTerminal(app, page)
-  const shell = (await page.locator('.wb-panel .wb-term:visible').getAttribute('data-pty'))!
-  await runIn(page, panelTerm(page), 'claude --version')
-  await expect
-    .poll(() => terminalText(page, shell), { timeout: 30_000 })
-    .toContain(`${version} (Claude Code)`)
 }
 
 test.setTimeout(180_000)
@@ -99,7 +82,7 @@ test("while the signed list names no Claude Code a tab runs the person's own; on
     await koloftsCopyIs(page, 'claude', NEWER_THAN_THEIRS)
     expect(readCalls(env)).toHaveLength(1)
     const second = await startClaude(page, env)
-    expect(path.dirname(second.program)).toBe(folderKoloftsCopyRunsFrom(env, NEWER_THAN_THEIRS))
+    expect(path.dirname(second.program)).toBe(folderKoloftsClaudeRunsFrom(env, NEWER_THAN_THEIRS))
     expect(processAlive(first.pid)).toBe(true)
     expect(downloads(env)).toEqual(['claude'])
 
@@ -162,7 +145,7 @@ test("with a Claude Code of the person's own that is newer than the listed one, 
 
     fs.rmSync(doctorSays)
     const copy = await startClaude(page, env)
-    expect(path.dirname(copy.program)).toBe(folderKoloftsCopyRunsFrom(env, OLDER_THAN_THEIRS))
+    expect(path.dirname(copy.program)).toBe(folderKoloftsClaudeRunsFrom(env, OLDER_THAN_THEIRS))
     await theTabOnScreenSays(page, `Claude Code ${OLDER_THAN_THEIRS}`, `Your own is ${THEIRS}`)
     await snap(page, 'claude-own-copy-theirs-is-newer')
   } finally {

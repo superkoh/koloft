@@ -4,8 +4,20 @@ import type { AddressInfo } from 'net'
 import os from 'os'
 import path from 'path'
 import { spawnSync } from 'child_process'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgyApi, agentStateUpdate, type PendingInteraction } from '../../src/agents/agy/main/agyApi'
+import { hasUnreadUserMessage } from '../../src/agents/agy/main/agyStore'
+import {
+  leaveUnread,
+  NEVER_SETTLES,
+  NO_MESSAGE_OF_THE_USERS_KNOWN_TO_WAIT,
+  NOT_KNOWN_TO_BE_STOPPED_BY_ESC,
+  RUNS_A_NEW_TURN,
+  startsWhatWaits,
+  STILL_STOPPING,
+  STOPPED_BY_ESC,
+  type AgyAnswer
+} from './helpers/agyUnread'
 
 const TOKEN = 'csrf-123'
 const SERVICE = '/exa.language_server_pb.LanguageServerService/'
@@ -19,8 +31,11 @@ interface Call {
 
 let calls: Call[]
 let trajectory: unknown
+let wholeAnswers: AgyAnswer[] | undefined
+let onceAsked: () => void
 let backgroundTasksReply: unknown
 let takesSendsWithoutAnswering: boolean
+let hangsUpOnSends: boolean
 let stream: (res: http.ServerResponse) => void
 let httpsPort: http.Server
 let apiPort: http.Server
@@ -52,6 +67,13 @@ beforeAll(async () => {
         return res.end('invalid CSRF token')
       }
       if (method === 'SendUserCascadeMessage' && takesSendsWithoutAnswering) return
+      if (method === 'SendUserCascadeMessage' && hangsUpOnSends) return void req.socket.destroy()
+      if (method === 'GetCascadeTrajectory' && wholeAnswers) {
+        onceAsked()
+        const { code, answer } = wholeAnswers.shift() ?? { answer: STOPPED_BY_ESC }
+        res.writeHead(code ?? 200, { 'content-type': 'application/json' })
+        return res.end(JSON.stringify(answer))
+      }
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(
         method === 'GetCascadeTrajectory'
@@ -74,6 +96,9 @@ beforeEach(() => {
   trajectory = { trajectoryId: 't1', steps: [] }
   backgroundTasksReply = {}
   takesSendsWithoutAnswering = false
+  hangsUpOnSends = false
+  wholeAnswers = undefined
+  onceAsked = () => {}
   stream = (res) => res.end()
 })
 
@@ -131,6 +156,106 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
     },
     OUTLASTS_THE_CALL_TIME_LIMIT_MS
   )
+
+  describe('starting what an Esc left unread', () => {
+    let gemini: string
+
+    beforeEach(() => {
+      gemini = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-api-unread-'))
+      wholeAnswers = []
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+      fs.rmSync(gemini, { recursive: true, force: true })
+    })
+
+    async function carryOn(): Promise<void> {
+      const longPastAnyLimit = Date.now() + 60_000
+      let over = false
+      const ended = (): void => void (over = true)
+      api()
+        .carryOnAfterAnEsc('c1', () => hasUnreadUserMessage(gemini, 'c1'))
+        .then(ended, ended)
+      while (!over && Date.now() < longPastAnyLimit) {
+        if (vi.getTimerCount()) await vi.advanceTimersToNextTimerAsync()
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      expect(over).toBe(true)
+    }
+
+    it("after an Esc, messages of the user's still unread are started by one empty send with the conversation's latest settings, a subagent's message among them or not", async () => {
+      leaveUnread(gemini, 'c1', 'm1', 'the-subagent')
+      leaveUnread(gemini, 'c1', 'm2')
+      leaveUnread(gemini, 'c1', 'm3')
+      await carryOn()
+      expect(sent('SendUserCascadeMessage')).toEqual([startsWhatWaits('c1')])
+    })
+
+    it('while agy still stops the turn after an Esc, Koloft looks again and starts the message once agy has settled', async () => {
+      wholeAnswers = [{ answer: STILL_STOPPING }, { answer: STILL_STOPPING }]
+      leaveUnread(gemini, 'c1', 'm1')
+      await carryOn()
+      expect(sent('SendUserCascadeMessage')).toEqual([startsWhatWaits('c1')])
+    })
+
+    it('gives up looking, and starts nothing, when agy never settles after an Esc', async () => {
+      wholeAnswers = [...NEVER_SETTLES]
+      leaveUnread(gemini, 'c1', 'm1')
+      await carryOn()
+      expect(sent('SendUserCascadeMessage')).toEqual([])
+    })
+
+    it('stops looking, and starts nothing, once a new turn runs, also when that one is stopped a moment later', async () => {
+      wholeAnswers = [{ answer: STILL_STOPPING }, { answer: RUNS_A_NEW_TURN }]
+      leaveUnread(gemini, 'c1', 'm1')
+      await carryOn()
+      expect(sent('GetCascadeTrajectory')).toHaveLength(2)
+      expect(sent('SendUserCascadeMessage')).toEqual([])
+    })
+
+    it.each([
+      { state: 'has settled', answer: STOPPED_BY_ESC },
+      { state: 'still stops the turn', answer: STILL_STOPPING }
+    ])(
+      'stops looking, and starts nothing, once agy, which $state, has read the message meanwhile',
+      async ({ answer }) => {
+        wholeAnswers = [{ answer }]
+        leaveUnread(gemini, 'c1', 'm1')
+        onceAsked = () => fs.rmSync(path.join(gemini, 'antigravity-cli'), { recursive: true })
+        await carryOn()
+        expect(sent('GetCascadeTrajectory')).toHaveLength(1)
+        expect(sent('SendUserCascadeMessage')).toEqual([])
+      }
+    )
+
+    it.each(NOT_KNOWN_TO_BE_STOPPED_BY_ESC)(
+      'starts nothing, though a message waits, when $fact',
+      async (answered) => {
+        wholeAnswers = [answered]
+        leaveUnread(gemini, 'c1', 'm1')
+        await carryOn()
+        expect(sent('GetCascadeTrajectory')).toEqual([{ cascadeId: 'c1' }])
+        expect(sent('SendUserCascadeMessage')).toEqual([])
+      }
+    )
+
+    it.each(NO_MESSAGE_OF_THE_USERS_KNOWN_TO_WAIT)(
+      'starts nothing after an Esc, so the stopped turn never runs again, and asks agy nothing, when $fact',
+      async ({ leave }) => {
+        leave(gemini, 'c1')
+        await carryOn()
+        expect(calls).toEqual([])
+      }
+    )
+
+    it('asks agy to start once even when agy hangs up on it, since a second ask would run the turn again once the first had read the messages', async () => {
+      hangsUpOnSends = true
+      leaveUnread(gemini, 'c1', 'm1')
+      await carryOn()
+      expect(sent('SendUserCascadeMessage')).toHaveLength(1)
+    })
+  })
 
   it('reads a waiting step as a command, a file or a question, and a conversation with nothing waiting as no ask', async () => {
     trajectory = waiting({ permission: { resource: { action: 'command', target: 'ls -la' } } })

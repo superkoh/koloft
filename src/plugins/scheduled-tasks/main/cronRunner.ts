@@ -410,6 +410,7 @@ export class CronRunner {
   private lastNotedKept = new Map<string, string>()
   private awaitingCloseCheck = new Set<string>()
   private firstTurn = new Map<string, 'under-way' | 'its-end-is-awaited' | 'did-nothing'>()
+  private latestCloseCheck = new WeakMap<LiveRun, symbol>()
   private closeChecksFailedInARow = new Map<string, number>()
   private saidCouldNotCheck = new Map<string, string>()
   private killedRuns = new Map<string, string>()
@@ -1193,12 +1194,15 @@ export class CronRunner {
       if (this.isStillDone(run)) this.checkAgainLater(run)
       return
     }
+    const thisCheck = Symbol()
+    this.latestCloseCheck.set(run, thisCheck)
     let checkFailed: unknown
     const held = await this.whatHoldsItOpen(run, job).catch((error: unknown) => {
       checkFailed = error
       return null
     })
-    if (!this.isStillDone(run)) return
+    const aLaterTurnIsCheckedInstead = this.latestCloseCheck.get(run) !== thisCheck
+    if (aLaterTurnIsCheckedInstead || !this.isStillDone(run)) return
     if (!held) return this.couldNotCheck(run, job, checkFailed)
     if (this.saidItCouldNotCheck(tabId)) {
       delete run.kept

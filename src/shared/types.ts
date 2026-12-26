@@ -136,6 +136,7 @@ export interface GitMachine {
   accounts: GitAccount[]
   picks: GitRepoPick[]
   dismissed: string[]
+  leftoverKeys?: string[]
 }
 
 export interface GitAccountView extends GitAccount {

@@ -45,6 +45,14 @@ export function agyTranscript(geminiDir: string, conversationId: string): string
   return path.join(agyBrain(geminiDir), conversationId, AGY_LOGS_FOLDER, 'logs', 'transcript.jsonl')
 }
 
+// AGY§16
+export function hasUnreadUserMessage(geminiDir: string, conversationId: string): boolean {
+  const dir = path.join(agyBrain(geminiDir), conversationId, AGY_LOGS_FOLDER, 'messages')
+  const senderOf = (id: string): unknown =>
+    record(JSON.parse(fs.readFileSync(path.join(dir, `${id}.json`), 'utf8'))).sender
+  return fs.readdirSync(path.join(dir, 'undelivered')).some((id) => senderOf(id) === 'user')
+}
+
 export const conversationDb = (geminiDir: string, id: string): string =>
   path.join(geminiDir, AGY_APP_DIR, 'conversations', `${id}.db`)
 

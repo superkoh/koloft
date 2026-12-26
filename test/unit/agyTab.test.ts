@@ -25,6 +25,17 @@ import {
 } from '../../src/agents/agy/main/agyTab'
 import { answerOf } from '../../src/main/remote/ssh'
 import { appendTranscript, writeSummaries } from './helpers/agyStore'
+import {
+  leaveUnread,
+  NEVER_SETTLES,
+  NO_MESSAGE_OF_THE_USERS_KNOWN_TO_WAIT,
+  NOT_KNOWN_TO_BE_STOPPED_BY_ESC,
+  startsWhatWaits,
+  STOPPED_BY_ESC,
+  RUNS_A_NEW_TURN,
+  STILL_STOPPING,
+  type AgyAnswer
+} from './helpers/agyUnread'
 
 let home: string
 
@@ -177,7 +188,11 @@ const AGY_TOKEN = 'from-the-environment'
 
 interface MachineWithAgy {
   port: number
-  run(action: AgyApiAction, stdin: string): Promise<{ code: number | null; stderr: string }>
+  run(
+    action: AgyApiAction,
+    stdin: string,
+    env?: NodeJS.ProcessEnv
+  ): Promise<{ code: number | null; stderr: string }>
   close(): void
 }
 
@@ -230,9 +245,9 @@ esac`
   fs.symlinkSync(process.execPath, path.join(nodeBin, 'node'))
   return {
     port,
-    run: async (action, stdin) => {
+    run: async (action, stdin, env) => {
       const child = spawn('/bin/sh', ['-c', agyApiCmd('k-tab', 'c1', action)], {
-        env: { HOME: home, PATH: '/usr/bin:/bin' }
+        env: { HOME: home, PATH: '/usr/bin:/bin', ...env }
       })
       let stderr = ''
       child.stderr.on('data', (d) => (stderr += d))
@@ -332,6 +347,93 @@ it('the script that hands a message to agy on a remote machine counts a message 
   } finally {
     machine.close()
   }
+})
+
+describe('the script that starts what an Esc left unread in an agy on a remote machine (AGY§16)', () => {
+  async function afterAnEsc(
+    answers: AgyAnswer[],
+    env?: NodeJS.ProcessEnv
+  ): Promise<{ posted: unknown[]; asked: number }> {
+    const posted: unknown[] = []
+    let asked = 0
+    const machine = await machineWithAgy((method, body) => {
+      if (method === 'SendUserCascadeMessage') posted.push(body)
+      if (method !== 'GetCascadeTrajectory') return { status: 200, body: {} }
+      const { code, answer } = answers[asked++] ?? { answer: STOPPED_BY_ESC }
+      return { status: code ?? 200, body: JSON.stringify(answer) }
+    })
+    try {
+      await machine.run('carry-on', '', env)
+      return { posted, asked }
+    } finally {
+      machine.close()
+    }
+  }
+  const geminiThere = (): string => path.join(home, '.gemini')
+
+  function waitsPassAtOnce(): NodeJS.ProcessEnv {
+    const preload = path.join(home, 'waits-pass-at-once.cjs')
+    fs.writeFileSync(
+      preload,
+      `const { now } = Date
+const wait = setTimeout
+let skipped = 0
+Date.now = () => now() + skipped
+globalThis.setTimeout = (done, ms, ...args) => {
+  skipped += ms
+  return wait(done, 0, ...args)
+}`
+    )
+    return { NODE_OPTIONS: `--require "${preload}"` }
+  }
+
+  it("starts messages of the user's still unread there by one empty send with the conversation's latest settings, a subagent's message among them or not", async () => {
+    leaveUnread(geminiThere(), 'c1', 'm1', 'the-subagent')
+    leaveUnread(geminiThere(), 'c1', 'm2')
+    leaveUnread(geminiThere(), 'c1', 'm3')
+    expect(await afterAnEsc([{ answer: STOPPED_BY_ESC }])).toEqual({
+      posted: [startsWhatWaits('c1')],
+      asked: 1
+    })
+  })
+
+  it('while agy there still stops the turn after an Esc, looks again and starts the message once agy has settled', async () => {
+    leaveUnread(geminiThere(), 'c1', 'm1')
+    const { posted } = await afterAnEsc([{ answer: STILL_STOPPING }, { answer: STILL_STOPPING }])
+    expect(posted).toEqual([startsWhatWaits('c1')])
+  })
+
+  it('gives up looking there, and starts nothing, when agy never settles after an Esc', async () => {
+    leaveUnread(geminiThere(), 'c1', 'm1')
+    const { posted, asked } = await afterAnEsc(NEVER_SETTLES, waitsPassAtOnce())
+    expect(posted).toEqual([])
+    expect(asked).toBeGreaterThan(1)
+    expect(asked).toBeLessThan(NEVER_SETTLES.length)
+  })
+
+  it('stops looking there, and starts nothing, once a new turn runs, also when that one is stopped a moment later', async () => {
+    leaveUnread(geminiThere(), 'c1', 'm1')
+    expect(await afterAnEsc([{ answer: STILL_STOPPING }, { answer: RUNS_A_NEW_TURN }])).toEqual({
+      posted: [],
+      asked: 2
+    })
+  })
+
+  it.each(NOT_KNOWN_TO_BE_STOPPED_BY_ESC)(
+    'starts nothing there, though a message waits, when $fact',
+    async (answered) => {
+      leaveUnread(geminiThere(), 'c1', 'm1')
+      expect(await afterAnEsc([answered])).toEqual({ posted: [], asked: 1 })
+    }
+  )
+
+  it.each(NO_MESSAGE_OF_THE_USERS_KNOWN_TO_WAIT)(
+    'starts nothing there after an Esc, so the stopped turn never runs again, when $fact',
+    async ({ leave }) => {
+      leave(geminiThere(), 'c1')
+      expect(await afterAnEsc([{ answer: STOPPED_BY_ESC }])).toEqual({ posted: [], asked: 1 })
+    }
+  )
 })
 
 it("a message the machine's agy API script does not take fails naming the machine and ssh's last words, never the message, and leaves the one line in Koloft's log to the tab that sent it (AGY§16)", async () => {

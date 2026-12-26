@@ -29,6 +29,7 @@ import {
 import { RepliesOwed } from './repliesOwed'
 import { StarterTurns } from './starterTurns'
 import { ReportsToStarters } from './reportsToStarters'
+import { howToCloseAgain } from './sessionClose'
 import { instructionsVerb, type InstructionsVerbDeps } from './instructionsVerb'
 import { inboxVerb, type InboxVerbDeps } from './inboxVerb'
 import {
@@ -1842,7 +1843,7 @@ export function sessionVerb(
       const left = await d.whatIsLeft(target, waitUntil)
       if (left.length > 0)
         return refused(
-          `koloft session close: nothing was closed.\n\n${left.join('\n\n')}\n\nCommit and push every change, end any other session in that worktree, then run koloft session close again.`
+          `koloft session close: nothing was closed.\n\n${left.join('\n\n')}\n\n${howToCloseAgain(left)}`
         )
       const started = await startedSessionsToClose(d, target, caller.tabId, waitUntil)
       d.closeSoon([target, ...started.close], (closed, text) => {
