@@ -324,6 +324,7 @@ export function tabEvictedNotice(title: string): string {
 
 const everBoundSession = new Set<string>()
 const lastSessionId = new Map<string, string>()
+const lastSessionFolder = new Map<string, string>()
 const promptShownBeforeBind = new Set<string>()
 const watchedSessionEndedIn = new Set<string>()
 const agentBeforeSessionEnded = new Map<
@@ -560,6 +561,7 @@ function tabStateMoved(oldId: string, newId: string, sessionId?: string): void {
   window.api.tabs.moved(oldId, newId)
   everBoundSession.delete(oldId)
   lastSessionId.delete(oldId)
+  lastSessionFolder.delete(oldId)
   promptShownBeforeBind.delete(oldId)
   watchedSessionEndedIn.delete(oldId)
   workspaceLastHolding.delete(oldId)
@@ -908,6 +910,7 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => {
       everBoundSession.delete(id)
       lastSessionId.delete(id)
+      lastSessionFolder.delete(id)
       promptShownBeforeBind.delete(id)
       watchedSessionEndedIn.delete(id)
       workspaceLastHolding.delete(id)
@@ -1149,7 +1152,7 @@ export const useStore = create<AppState>((set, get) => ({
         .catch(() => failed('Resume failed'))
         .finally(() => restarting.delete(oldId))
     }
-    if (sessionId) return void begin(sessionId, sess?.treeRoot ?? tab.cwd, liveAgent)
+    if (sessionId) return void begin(sessionId, lastSessionFolder.get(oldId) ?? tab.cwd, liveAgent)
     if ((tab.ended || saidIfItMustWait) && tab.launch) return relaunch(tab.launch)
     restarting.add(oldId)
     void window.api.sessions
@@ -1174,6 +1177,7 @@ export const useStore = create<AppState>((set, get) => ({
         agentBeforeSessionEnded.delete(id)
       }
       for (const x of sessions) {
+        lastSessionFolder.set(x.tabId, x.treeRoot)
         if (!x.sessionId) continue
         lastSessionId.set(x.tabId, x.sessionId)
         restoreLaunches.delete(x.tabId)
