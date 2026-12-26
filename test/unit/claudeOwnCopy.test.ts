@@ -70,6 +70,7 @@ import {
   type World
 } from './helpers/agentTabs'
 import { setupHookScripts } from './helpers/hookScripts'
+import { toldByTheStartHooks } from './helpers/toldAtStart'
 import {
   good,
   koloftsCopyArrives,
@@ -307,30 +308,13 @@ const settingsOfTab = (tabId: string) =>
   JSON.parse(fs.readFileSync(path.join(settingsDir, `${tabId}.json`), 'utf8')) as {
     env: Record<string, string>
     disableDeepLinkRegistration?: string
-    hooks: { SessionStart: { matcher?: string; hooks: { command: string }[] }[] }
   }
 
-async function whatAHookPrints(command: string): Promise<string> {
-  const running = promisify(execFile)('/bin/sh', ['-c', command], {
-    env: { HOME: world.home, PATH: '/usr/bin:/bin' }
+const whatTheTabSays = (tabId: string): Promise<string[]> =>
+  toldByTheStartHooks(path.join(settingsDir, `${tabId}.json`), 'startup', {
+    HOME: world.home,
+    PATH: '/usr/bin:/bin'
   })
-  const { stdin } = running.child
-  stdin!.on('error', () => {})
-  stdin!.end(JSON.stringify({ session_id: 'made-up', source: 'startup', cwd: world.repo }))
-  return (await running).stdout
-}
-
-async function whatTheTabSays(tabId: string): Promise<string[]> {
-  const { SessionStart } = settingsOfTab(tabId).hooks
-  const printed = await Promise.all(
-    SessionStart.filter(({ matcher }) => new RegExp(`^(${matcher || '.*'})$`).test('startup'))
-      .flatMap(({ hooks }) => hooks)
-      .map(({ command }) => whatAHookPrints(command))
-  )
-  return printed
-    .filter((text) => text.trim().startsWith('{'))
-    .flatMap((text) => (JSON.parse(text) as { systemMessage?: string }).systemMessage ?? [])
-}
 
 const theCopyArrives = (): Promise<unknown> => koloftsCopyArrives(backend, LISTED)
 

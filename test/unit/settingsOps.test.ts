@@ -69,6 +69,34 @@ describe('buildResetPatch (FR-12)', () => {
   })
 })
 
+describe('the Inbox settings as Koloft reads them from disk', () => {
+  const AT_FIRST = { matters: '', cards: 50, dismissedComeBack: 'after-7-days' }
+  const loaded = (inbox: unknown): Settings['inbox'] =>
+    sanitizeLoadedSettings({ inbox } as never).inbox
+
+  it('settings from before the Inbox had any start with no words, 50 cards and 7 days, and a reset leaves what was chosen since', () => {
+    expect(sanitizeLoadedSettings({ fontSize: 13 }).inbox).toEqual(AT_FIRST)
+    expect(buildResetPatch()).not.toHaveProperty('inbox')
+  })
+
+  it('what the owner chose is kept, and junk beside it reads as the first value of that setting alone', () => {
+    const chosen = { matters: 'Customers first', cards: 12, dismissedComeBack: 'never' }
+    expect(loaded(chosen)).toEqual(chosen)
+    expect(loaded({ ...chosen, matters: ['x'] })).toEqual({ ...chosen, matters: '' })
+    expect(loaded({ ...chosen, cards: 'many' })).toEqual({ ...chosen, cards: 50 })
+    expect(loaded({ ...chosen, dismissedComeBack: 3 })).toEqual({
+      ...chosen,
+      dismissedComeBack: 'after-7-days'
+    })
+    for (const junk of [null, 'x', 7]) expect(loaded(junk)).toEqual(AT_FIRST)
+  })
+
+  it('at most 200 cards and 2,000 characters of words', () => {
+    const { matters, cards } = loaded({ matters: 'x'.repeat(2_001), cards: 201 })
+    expect([matters.length, cards]).toEqual([2_000, 200])
+  })
+})
+
 describe('sanitizeSettingsPatch (FR-13)', () => {
   it('strips accounts but lets skipPermissions through (a legal toggle payload)', () => {
     const patch = {

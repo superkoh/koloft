@@ -14,7 +14,10 @@ import { withPictures, type PastedPicture } from '@shared/pastedPictures'
 import type { SessionLaunchOptions } from './components/SessionLaunchButtons'
 import type { ReactNode } from 'react'
 
-export type LaunchSeed = Pick<CreateTabOptions, 'firstPrompt' | 'name' | 'trustFolder'>
+export type LaunchSeed = Pick<
+  CreateTabOptions,
+  'firstPrompt' | 'name' | 'trustFolder' | 'startedFor'
+>
 
 export interface WorktreeItem {
   key: string
