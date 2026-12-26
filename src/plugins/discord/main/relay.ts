@@ -36,7 +36,7 @@ const helperOf = (helper: string, butler: string): string => `${helper} (${butle
 export const unreadableInRoom = (butler: string, lobby: string | undefined): string =>
   `Koloft cannot read this question from here. Ask ${butler}${lobby ? ` in ${lobby}` : ''} to press its keys for you.`
 export const answerItFirst = (name: string): string =>
-  `${name} asked you the question above while you were at the Mac. Answer it first; this message was not delivered.`
+  `${name} asked you the question above. Answer it first; this message was not delivered.`
 const filesAreNoAnswer = (name: string): string =>
   `${name} is waiting for an answer, so this message and its files were not delivered. Answer it first, then send the files again.`
 
@@ -163,6 +163,7 @@ export class DiscordRelay {
   private commands = 0
   private seenLive = new Set<string>()
   private posted = new Map<string, string>()
+  private lastAskInTheRoom = new Map<string, string>()
   private seenAsAsked = new Map<string, string>()
   private quietTexts = new Map<string, string[]>()
   private typedNotStarted = new Map<string, Typed[]>()
@@ -587,6 +588,7 @@ export class DiscordRelay {
 
   stoppedAsking(tab: string): void {
     this.unreadable.delete(tab)
+    if (!this.d.asks.askNow(tab)) this.posted.delete(tab)
   }
 
   sendWithNextAsk(tab: string, send: SendTo): void {
@@ -627,7 +629,13 @@ export class DiscordRelay {
     )
   }
 
-  private postAsk(tab: string, channelId: string, card: Card, stillAsked: () => boolean): void {
+  private postAsk(
+    tab: string,
+    channelId: string,
+    askId: string,
+    card: Card,
+    stillAsked: () => boolean
+  ): void {
     this.afterShownNotSent(
       tab,
       channelId,
@@ -635,8 +643,14 @@ export class DiscordRelay {
         void this.d.link
           .card(channelId, card)
           .then(
-            (ids) => ids.at(-1),
-            () => undefined
+            (ids) => {
+              if (this.posted.get(tab) === askId) this.lastAskInTheRoom.set(tab, askId)
+              return ids.at(-1)
+            },
+            () => {
+              if (this.posted.get(tab) === askId) this.posted.delete(tab)
+              return undefined
+            }
           )
           .then((messageId) => {
             if (card.buttons?.length)
@@ -651,7 +665,8 @@ export class DiscordRelay {
     const channelId = this.d.askChannelOf(tab)
     if (!channelId || this.posted.get(tab) === ask.id || this.holds(tab)) return
     this.posted.set(tab, ask.id)
-    this.postAsk(tab, channelId, this.askCard(tab, ask), this.d.asks.stillAsks(tab, ask.id))
+    const stillAsked = this.d.asks.stillAsks(tab, ask.id)
+    this.postAsk(tab, channelId, ask.id, this.askCard(tab, ask), stillAsked)
   }
 
   askedAtItsState(tab: string, ask: PendingAsk): void {
@@ -672,8 +687,15 @@ export class DiscordRelay {
       this.postOpenAsk(tab)
       return Promise.resolve(filesAreNoAnswer(dest.name))
     }
+    const askId = this.lastAskInTheRoom.get(tab)
+    if (open && open.id !== askId) {
+      this.answersDiscord(tab, 'turn')
+      this.postOpenAsk(tab)
+      return Promise.resolve(answerItFirst(dest.name))
+    }
     return this.d.asks.answerSession(tab, m.content, {
       toItsCard: open?.id === posted,
+      askId,
       sayAsItsOwnMessage: () => this.handedAsAMessage(dest, m)
     })
   }
@@ -691,6 +713,7 @@ export class DiscordRelay {
 
   forget(tab: string): void {
     this.posted.delete(tab)
+    this.lastAskInTheRoom.delete(tab)
     this.seenAsAsked.delete(tab)
     this.answering.delete(tab)
     this.turnsEnded.delete(tab)

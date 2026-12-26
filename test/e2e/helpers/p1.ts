@@ -7,6 +7,7 @@ import { expect, launchApp, pendingAttention } from './app'
 import { seedSettings, type E2EEnv } from './env'
 import { assertFixtureDir } from './fixtureGuard'
 import { runGit } from './gitFixture'
+import { CH } from '../../../src/shared/ipcChannels'
 import { BACKEND_LABEL } from '../../../src/shared/sessionBackend'
 export { processAlive } from './processAlive'
 import type {
@@ -685,6 +686,18 @@ export function layoutOnDisk(env: E2EEnv): LayoutOnDisk {
   return JSON.parse(fs.readFileSync(path.join(env.userData, 'layout.json'), 'utf8')) as LayoutOnDisk
 }
 
+export interface SavedOnThings {
+  startedFor?: string
+  branch?: { repo: string; name: string }
+}
+
+export function sessionThingsOnDisk(env: E2EEnv): Record<string, SavedOnThings> {
+  const file = path.join(env.userData, 'session-things.json')
+  return fs.existsSync(file)
+    ? (JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, SavedOnThings>)
+    : {}
+}
+
 export function settingsOnDisk(env: E2EEnv): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(path.join(env.userData, 'settings.json'), 'utf8')) as Record<
     string,
@@ -1051,6 +1064,24 @@ export async function writeTo(page: Page, tabId: string, text: string): Promise<
       }),
     { id: tabId, text }
   )
+}
+
+export async function recordInputSentTo(
+  app: ElectronApplication,
+  tabId: string
+): Promise<() => Promise<string>> {
+  type Main = typeof globalThis & { __inputSent: string[] }
+  await app.evaluate(
+    ({ ipcMain }, [channel, id]) => {
+      const main = globalThis as Main
+      main.__inputSent = []
+      ipcMain.on(channel, (_e, tab: string, input: string) => {
+        if (tab === id) main.__inputSent.push(input)
+      })
+    },
+    [CH.terminal.write, tabId] as const
+  )
+  return () => app.evaluate(() => (globalThis as Main).__inputSent.join(''))
 }
 
 export function rowTitled(page: Page, title: string): Locator {

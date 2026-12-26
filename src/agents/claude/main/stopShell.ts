@@ -10,16 +10,13 @@ export const STOP_DEADLINE_MS = 10_000
 // CC§8 PLATFORM§84
 export const STOP_TOOL_SHELL = `p=$1
 f="/$2/tasks/$3.output"
-set -f
 kill -0 "$p" 2>/dev/null || exit ${NOT_THE_SHELL_OF_THAT_TASK}
-line=$(ps -o pgid= -o command= -p "$p" 2>/dev/null)
-[ -n "$line" ] || exit ${COULD_NOT_LOOK}
-set -- $line
+set -- $(ps -o pgid= -p "$p" 2>/dev/null)
+[ -n "$1" ] || exit ${COULD_NOT_LOOK}
 [ "$1" = "$p" ] || exit ${NOT_THE_SHELL_OF_THAT_TASK}
-case "$*" in *shell-snapshots*|*sh" -c "*eval*) ;; *) exit ${NOT_THE_SHELL_OF_THAT_TASK} ;; esac
-fds=$(if [ -d "/proc/$p/fd" ]; then ls -l "/proc/$p/fd" 2>/dev/null; else lsof -n -P -a -p "$p" -Fn 2>/dev/null; fi)
+fds=$(if [ -d "/proc/$p/fd" ]; then ls -l "/proc/$p/fd" 2>/dev/null | cut -c3-; else lsof -n -P -a -p "$p" -Fan 2>/dev/null | awk '/^a/ { a = substr($0, 2) } /^n/ { print a $0 }'; fi)
 [ -n "$fds" ] || exit ${COULD_NOT_LOOK}
-printf '%s\\n' "$fds" | grep -qF "$f" || exit ${NOT_THE_SHELL_OF_THAT_TASK}
+printf '%s\\n' "$fds" | grep '^[wu]' | grep -qF "$f" || exit ${NOT_THE_SHELL_OF_THAT_TASK}
 kill -TERM -"$p" || exit ${KILL_REFUSED}
 for i in 1 2 3 4 5 6; do ps -A -o pgid= -o stat= | grep -Eq "^ *$p +[^Z]" || exit 0; sleep 0.5; done
 exit ${LIVED_ON}`
