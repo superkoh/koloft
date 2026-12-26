@@ -2566,10 +2566,10 @@ function foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean)
 }
 
 function forgetAccount(name: string, kind: AccountKind): void {
+  agentsMain.forgetAccount(kind, name)
   removeAccountMeta(name, kind)
   usageViews.delete(viewKey(name, kind))
   savedHomeUsage.delete(viewKey(name, kind))
-  agentsMain.forgetAccount(kind, name)
   pushAccounts()
 }
 
