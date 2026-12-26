@@ -1755,6 +1755,18 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   read the buffer through the xterm instance.
 - **xterm's CSS hard-codes the IME composition box** (`.xterm .composition-view`) to
   `background:#000`, a black box over a themed terminal while typing through an IME.
+- **With mouse tracking on, xterm reports a ⌘-click as a plain click, and holding back the
+  press holds back the whole gesture.** Only Ctrl, Alt and Shift are encoded. The link
+  layer listens on `screenElement`; the reporting, the focus and the selection listen on
+  the terminal's `element` around it, and the release and drag listeners are added only by
+  a press that was reported (read from 6.1.0-beta.302's `MouseService.ts` and
+  `Linkifier.ts`). So a `mousedown` stopped on `screenElement`, by a listener added after
+  `open()`, sends no press, drag or release, while the link under it still opens on
+  release; focus has to be given by hand. 2026-12-26, a hidden Koloft window with
+  `?1000h ?1002h ?1003h ?1006h`: of 26 gestures (click, double click, right, middle,
+  drag, wheel, Shift- and Alt-click, and ⌘ with a click, right click, drag and wheel, on a
+  file link and off one) only the ⌘-click and the ⌘-drag that start on a file link
+  changed what was sent (1 run before, 1 after).
 - **xterm turns no ⌘ key into a line edit.** With ⌘ held, ←, →, ↑ and ↓ send nothing
   to the program, and ⌘⌫ sends DEL (0x7f), the same as a plain ⌫, so it deletes one
   character. Read from xterm 6.1.0-beta.302's `src/common/input/Keyboard.ts`

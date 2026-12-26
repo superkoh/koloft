@@ -2571,6 +2571,20 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   the menu, runs it and leaves a bare `>` with the output under the box. So the last two
   rules hold the draft, and a command whose Enter did not land is still there. macOS:
   not probed.
+- **What a command draws comes with the emptied box, or at most a moment later, also as
+  the first thing a fresh agy gets** (agy 1.5.10 Linux arm64, Docker `--network none`,
+  tmux 120×40, the API-key route with nothing behind it, 2026-12-26; a new agy per run,
+  the command then Enter 0.05–0.3 s apart, the screen read as fast as `capture-pane`
+  answers). With a whole CPU, `/model`, `/tasks`, `/new` and `/clear` were drawn 2–17 ms
+  after the Enter (one run each). No row repeats the command: the box row goes from
+  `> /model` to a bare `>`. `/new` and `/clear` leave the screen as it was before typing.
+  - Held to 0.15 of a CPU, `/model`'s panel ("Switch Model") was drawn within 0.31 s in
+    30 of 30 runs; in some, one frame about 0.1 s long had the bare `>` and no panel yet
+    (its last row already read `esc to cancel`). `/usage` had such a frame once, 2 ms.
+  - Held to 0.03–0.1 of a CPU, where agy itself took 2–17 s to start, the box filled
+    letter by letter after the Enter, and the panel came up to 2.2 s after it (75 runs;
+    1.2 s after the Enter 70 showed the panel, 3 still had `/model` in the box and 2 a
+    bare `>` with no panel).
 - **An unknown command is shown in the box row, and its text stays in the box** (agy
   1.5.10 Linux arm64, Docker `--network none`, tmux 120×40, the API-key route against a
   stand-in Gemini server, 2026-12-03; two runs). `/stauts` then Enter drew

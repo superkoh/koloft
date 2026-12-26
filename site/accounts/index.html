@@ -92,8 +92,8 @@
           to one of them (the welcome screen "One sign-in. Koloft does the rest."). It picks the
           agent you used last. If you never used one, it picks your default agent, or, when that one
           is not on this Mac, the first switched-on agent that is. A row of buttons, one for each
-          agent switched on in Settings ▸ Sessions, lets you pick another. The account is named
-          after the agent, like
+          agent switched on in Settings ▸ Sessions, lets you pick another; the one you pick becomes
+          your default agent for new sessions. The account is named after the agent, like
           <code>Codex</code>. An account that needs signing in again is signed in again, not added
           twice. Claude's Sign in installs Claude Code first when this Mac has none, then opens your
           browser. Sign in to Codex and Antigravity's Sign in with Google install the tool first
@@ -268,7 +268,8 @@
           Mac has no <code>codex</code> yet, the dialog says so and the same tab runs its official
           installer first, then signs in. Or <code>Paste API key</code>: Koloft hands an OpenAI API
           key to <code>codex login --with-api-key</code>, which keeps it in the new account's own
-          folder. New Codex sessions pick a sign-in the way Claude sessions do with "Prefer accounts
+          folder. Delete the account, and Koloft deletes that key too; the account's past sessions
+          stay. New Codex sessions pick a sign-in the way Claude sessions do with "Prefer accounts
           with fable allowance" off (see <a href="#how-it-picks">how it picks</a>): the one that has
           used the least of its week wins, and one at its limit or past 90% of its 5 hours is passed
           over. If every sign-in with a reading is passed over, one with no reading yet (one just
@@ -739,7 +740,7 @@
           <code>Make default</code> makes it the first choice when a folder on that host picks one;
           <code>Remove</code> takes it off this Mac, and its folders go back to your own setup. When
           the server turns its token down, the row says <code>NEEDS SIGN-IN AGAIN</code> and has a
-          <code>Sign in again</code> button. For an account on this Mac, a card such as
+          <code>Sign in again</code> button. A card such as
           <code>GitHub account expired: bob</code> also comes into your
           <a href="../sessions/#inbox">Inbox</a>. If you sign in again as someone else, Koloft says
           so and changes nothing.
@@ -840,8 +841,9 @@
             folder's address and git setup alone
           </li>
           <li>
-            an account there that must be signed in again says so in its row, with no card in the
-            Inbox
+            when an account there must be signed in again, its Inbox card names the machine, like
+            <code>GitHub account expired: bob on dev@build-box</code>. The card comes only while a
+            folder on that machine is in the list
           </li>
           <li>
             if Koloft cannot reach the machine when you click <code>Remove</code>, the account stays
