@@ -4,11 +4,7 @@ import VENDOR_RELEASE from '../../../scripts/vendor-release.json'
 import { credentialRequest, gcmProviderOf } from '../gitCredentialManager'
 import { API_TIMEOUT_MS } from '../githubApi'
 import { GH_SIGNED_OUT } from '@core/gh'
-import {
-  GH_BORROWS_NO_OTHER_SIGN_IN,
-  GH_TOKEN_EXPORTS,
-  MACHINE_TOKEN_FROM_HELPER
-} from '../gitCredentialScripts'
+import { GH_TOKEN_EXPORTS, MACHINE_TOKEN_FROM_HELPER } from '../gitCredentialScripts'
 import { REMOTE_URLS } from '../gitSshRemotes'
 import { FETCH_FN, REMOTE_GIT_DIR } from './install'
 import type { RunResult } from './ssh'
@@ -371,12 +367,10 @@ export const MACHINE_GH = `cd "$1" 2>/dev/null || exit 1
 [ -n "$2" ] && PATH="$PATH:$2"
 shift 2
 acct="$(git config --get koloft.account 2>/dev/null)"
-plat="$(git config --get koloft.platform 2>/dev/null)"
 ${MACHINE_TOKEN_FROM_HELPER}
 [ -n "$tok" ] || exit ${GH_SIGNED_OUT}
 command -v gh >/dev/null 2>&1 || exit ${GH_MISSING}
 ${GH_TOKEN_EXPORTS}
-${GH_BORROWS_NO_OTHER_SIGN_IN}
 exec gh "$@"`
 
 export function machineGhMissing(code: number | null): boolean {

@@ -270,7 +270,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     }
   })
 
-  test("GA-03: picking bob for a repository makes the session's git send bob's token and its gh run as bob; gh's own sign-in is refused there; another repository keeps the user's own setup; removing bob takes it all back", async ({
+  test("GA-03: picking bob for a repository makes the session's git send bob's token and its gh run as bob, with nothing in the token for company servers that would let gh use this Mac's own sign-in; gh's own sign-in is refused there; another repository keeps the user's own setup; removing bob takes it all back", async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -326,8 +326,11 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         'koloft: this repository uses the Koloft git account github.com/bob'
       )
       await run(`PATH="${env.shimDir}:${env.fakeBin}:$PATH" gh pr view 1`)
-      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toContain(
-        `GH_TOKEN=${BOB_TOKEN} GH_ENTERPRISE_TOKEN= GH_HOST=github.com`
+      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toMatch(
+        new RegExp(
+          `^GH_TOKEN=${BOB_TOKEN} GH_ENTERPRISE_TOKEN=(?!${BOB_TOKEN})\\S+ GH_HOST=github\\.com args=pr view 1$`,
+          'm'
+        )
       )
 
       expect(
@@ -573,7 +576,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     }
   })
 
-  test('GA-10: a GitHub Enterprise server with a port takes a pasted token; in a repository picked for it, git sends that token, and gh and koloft gh get it as the Enterprise token for that server, koloft gh with nothing in the github.com token that would let gh use this Mac’s own sign-in; a koloft gh command that names github.com is refused', async ({
+  test('GA-10: a GitHub Enterprise server with a port takes a pasted token; in a repository picked for it, git sends that token, and gh and koloft gh get it as the Enterprise token for that server, with nothing in the github.com token that would let gh use this Mac’s own sign-in; a koloft gh command that names github.com is refused', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -581,6 +584,11 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     const ghes = await startFakeGithub()
     ghes.addUser(GHES_ERIN_TOKEN, { login: 'erin' })
     const host = new URL(ghes.url).host
+    const ghGotErinsTokenFor = (args: string): RegExp =>
+      new RegExp(
+        `^GH_TOKEN=(?!${GHES_ERIN_TOKEN})\\S+ GH_ENTERPRISE_TOKEN=${GHES_ERIN_TOKEN} GH_HOST=${host} args=${args}$`,
+        'm'
+      )
     repoOn(env.workspaces.a, `${ghes.url}/acme/app.git`)
     installFakeGh(env, {})
     const { app, page } = await launched(env)
@@ -620,16 +628,11 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         `koloft: this repository uses the Koloft git account ${host}/erin`
       )
       await run(`PATH="${env.shimDir}:${env.fakeBin}:$PATH" gh pr view 1`)
-      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toContain(
-        `GH_TOKEN= GH_ENTERPRISE_TOKEN=${GHES_ERIN_TOKEN} GH_HOST=${host}`
-      )
+      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toMatch(ghGotErinsTokenFor('pr view 1'))
 
       expect(await run('koloft gh pr list --state merged')).toContain('KOLOFT-UNTRUSTED-END-')
       expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toMatch(
-        new RegExp(
-          `^GH_TOKEN=(?!${GHES_ERIN_TOKEN})\\S+ GH_ENTERPRISE_TOKEN=${GHES_ERIN_TOKEN} GH_HOST=${host} args=pr list --state merged$`,
-          'm'
-        )
+        ghGotErinsTokenFor('pr list --state merged')
       )
 
       expect(await run('koloft gh api --hostname github.com user')).toContain(

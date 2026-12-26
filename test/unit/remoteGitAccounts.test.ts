@@ -780,13 +780,13 @@ exit 1`
 })
 
 describe('the gh wrapper on a machine', () => {
-  it("hands gh the picked account's token from the machine, leaves other servers to the machine's own sign-in, and refuses gh auth there", () => {
+  it("hands gh the picked account's token from the machine, never one from the environment, and refuses gh auth there", () => {
     const realDir = path.join(home, 'real')
     const wrapDir = path.join(home, 'wrap')
     for (const d of [realDir, wrapDir]) fs.mkdirSync(d)
     fs.writeFileSync(
       path.join(realDir, 'gh'),
-      '#!/bin/sh\nprintf "%s %s [%s]\\n" "$GH_HOST" "$GH_TOKEN" "$GH_ENTERPRISE_TOKEN"\n',
+      '#!/bin/sh\nprintf "%s %s\\n" "$GH_HOST" "$GH_TOKEN"\n',
       { mode: 0o755 }
     )
     fs.writeFileSync(path.join(wrapDir, 'gh'), machineGhWrapperScript(), { mode: 0o755 })
@@ -800,7 +800,7 @@ describe('the gh wrapper on a machine', () => {
     const config = path.join(home, 'picked.gitconfig')
     fs.writeFileSync(
       config,
-      `[koloft]\n\taccount = github.com/bob\n\tplatform = github\n\thelper = ${helper}\n`
+      `[koloft]\n\taccount = github.com/bob\n\tplatform = github\n\thost = github.com\n\thelper = ${helper}\n`
     )
     const env = {
       PATH: `${wrapDir}:${realDir}:/usr/bin:/bin`,
@@ -808,7 +808,7 @@ describe('the gh wrapper on a machine', () => {
       GH_TOKEN: 'USERS-OWN'
     }
     const api = spawnSync('gh', ['api', 'user'], { cwd: repo, env, encoding: 'utf8' })
-    expect(api.stdout).toBe('github.com GH-TOKEN []\n')
+    expect(api.stdout).toBe('github.com GH-TOKEN\n')
     const status = spawnSync('gh', ['auth', 'status'], { cwd: repo, env, encoding: 'utf8' })
     expect(status.status).toBe(1)
     expect(status.stderr).toContain('Settings ▸ Connectors')
@@ -823,7 +823,11 @@ describe("Koloft's own gh run on a machine", () => {
 
   function machineWhoseLoginShellSets(
     loginPath: string,
-    picked: Record<string, string> = { account: 'github.com/bob', platform: 'github' }
+    picked: Record<string, string> = {
+      account: 'github.com/bob',
+      platform: 'github',
+      host: 'github.com'
+    }
   ): {
     gh: () => ReturnType<GitMachineAccounts['gh']>
   } {
