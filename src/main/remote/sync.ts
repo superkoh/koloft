@@ -29,6 +29,7 @@ const ROUNDS_FROM_THE_BELL_AT_LEAST_APART_MS = 300
 const A_WORKING_BELL_LIVES_AT_LEAST_MS = 10_000
 const BELL_TRIED_AGAIN_AFTER_A_QUICK_END_MS = 60_000
 const LONGEST_WAIT_FOR_A_FRESH_GIT_ANSWER_MS = 3000
+const LONGEST_WAIT_FOR_A_FRESH_PULL_MS = 10_000
 const EXTRA_PULLS_BESIDE_THE_TRANSCRIPTS_AND_HOOKS = 2
 // PLATFORM§34
 const RSYNC_CODES_THAT_STILL_COPIED_THE_OTHER_FILES = new Set([0, 23, 24])
@@ -260,6 +261,17 @@ export class RemoteSync {
 
   nextPullDone(host: string): Promise<void> {
     return new Promise((done) => this.state(host).waitingForNextPull.push(done))
+  }
+
+  async hooksPulledFromNowOn(host: string): Promise<boolean> {
+    const st = this.hosts.get(host)
+    if (this.stopped || !st) return false
+    const from = Date.now()
+    const pulled = this.nextPullDone(host)
+    if (st.running) st.again = true
+    else this.next(host, st, 0)
+    await within(pulled, LONGEST_WAIT_FOR_A_FRESH_PULL_MS, host).catch(() => undefined)
+    return st.lookedAt >= from
   }
 
   firstRoundDone(host: string): Promise<void> {

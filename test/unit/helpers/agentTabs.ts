@@ -352,6 +352,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       newInTheMirrorSince: () => 0,
       sizeInTheMirrorBeforeThisRun: () => 0,
       mirrorPulledThisRun: () => true,
+      hooksPulledFromNowOn: async () => true,
       ...c.machines
     },
     resumeProbes: { recorded: () => false },

@@ -1138,6 +1138,79 @@ it('a wait for the next pull ends only after a round that started after it, sinc
   expect(done).toBe(true)
 })
 
+describe('asked to bring in what a machine’s hooks wrote up to now', () => {
+  const DOWN: RunResult = { code: 255, stdout: '', stderr: 'down' }
+  const asked = (): { said?: boolean } => {
+    const answer: { said?: boolean } = {}
+    void sync.hooksPulledFromNowOn('devbox').then((said) => (answer.said = said))
+    return answer
+  }
+
+  it('an idle machine is asked at once, and it says yes once the hook files are copied, or when they have not changed', async () => {
+    target = { ...target, busy: false, hasTabs: false }
+    let hooks = '7 70'
+    answerWhenQueueEmpty = () => Promise.resolve(ok(`transcripts 1 10\nhooks ${hooks}\nk-aaa\n`))
+    sync.start()
+    await tick(1)
+    const unchanged = asked()
+    await tick(1)
+    expect(unchanged.said).toBe(true)
+
+    hooks = '8 80'
+    let copied = (): void => {}
+    hookPullGate = new Promise((done) => (copied = done))
+    const changed = asked()
+    await tick(500)
+    expect(changed.said).toBeUndefined()
+    copied()
+    await tick(1)
+    expect(changed.said).toBe(true)
+  })
+
+  it.each([
+    ['yes when the round after it copies them', ok(''), true],
+    ['no when the round after it does not reach the machine', DOWN, false]
+  ])('a round already under way does not count: it says %s', async (_what, next, said) => {
+    sync.start()
+    await tick(1)
+    let underWayEnds = (): void => {}
+    let nextEnds = (): void => {}
+    answers.push(
+      () => new Promise<RunResult>((done) => (underWayEnds = () => done(ok('')))),
+      () => new Promise<RunResult>((done) => (nextEnds = () => done(next)))
+    )
+    await tick(2000)
+    const answer = asked()
+    await tick(100)
+    underWayEnds()
+    await tick(100)
+    expect(answer.said).toBeUndefined()
+    nextEnds()
+    await tick(1)
+    expect(answer.said).toBe(said)
+  })
+
+  it('it says no when the machine answers but its hook files cannot be copied', async () => {
+    sync.start()
+    await tick(1)
+    rsyncAnswer = { code: 12, stdout: '', stderr: 'rsync error' }
+    const answer = asked()
+    await tick(1)
+    expect(answer.said).toBe(false)
+  })
+
+  it('it says no after 10 seconds without the files', async () => {
+    sync.start()
+    await tick(1)
+    hookPullGate = new Promise(() => {})
+    const answer = asked()
+    await tick(9_900)
+    expect(answer.said).toBeUndefined()
+    await tick(200)
+    expect(answer.said).toBe(false)
+  })
+})
+
 it('a watched path is stamped on every heartbeat: the first stamp is only the baseline, a changed one fires once, and an unwatched path is no longer asked', async () => {
   const file = '/home/koh/api/notes.md'
   let stamp = '1.0 3'
