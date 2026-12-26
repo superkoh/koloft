@@ -343,6 +343,7 @@ async function bench(scene: Scene): Promise<Bench> {
       undelivered: () => {},
       command: async () => '',
       screen: async () => ({ error: 'no screen' }),
+      waitingAskId: async () => undefined,
       rowNote: () => undefined,
       announceStarting: async () => [],
       announceStarted: async () => [],

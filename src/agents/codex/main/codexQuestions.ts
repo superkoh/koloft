@@ -1,5 +1,5 @@
 import { labelsOf } from '@core/agent/ask'
-import { nonEmptyString, record } from '@core/unknownValue'
+import { jsonRecord, nonEmptyString, record } from '@core/unknownValue'
 import {
   pickWithNote,
   type AskedLine,
@@ -7,7 +7,7 @@ import {
   type TurnInOrder,
   type TurnLine
 } from '@shared/turns'
-import { itemIdOf, jsonRecord } from './codexObservation'
+import { itemIdOf } from './codexObservation'
 
 // CODEX§20
 export const ROLLOUT_LINES_ABOUT_QUESTIONS =

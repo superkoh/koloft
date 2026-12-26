@@ -196,13 +196,35 @@ const post = async (port, method, body) => {
 }
 const why = (e) => e.message + (e.cause?.message ? '\'' ('\'' + e.cause.message + '\'')'\'' : '\'''\'')
 const refused = []
+const onlyWhatWaited = (s) => {
+  const waits = s.status === '\''CORTEX_STEP_STATUS_WAITING'\''
+  const { internalMetadata, toolCall } = s.metadata ?? {}
+  if (!waits && !internalMetadata?.statusTransitions?.some((m) => m.updatedStatus === '\''CORTEX_STEP_STATUS_WAITING'\'')) return {}
+  const mcp = waits && s.requestedInteraction?.permission?.resource?.action === '\''mcp'\''
+  return {
+    status: s.status,
+    ...(waits && { requestedInteraction: s.requestedInteraction }),
+    metadata: { internalMetadata, ...(mcp && { toolCall }) }
+  }
+}
+const readAsk = async (port) => {
+  for (const id of [cascadeId, ...JSON.parse(text)]) {
+    const read = await post(port, '\''GetCascadeTrajectory'\'', { cascadeId: id }).catch((e) => {
+      if (id === cascadeId) throw e
+    })
+    const { trajectoryId, steps = [] } = read?.trajectory ?? {}
+    if (steps.some((s) => s.status === '\''CORTEX_STEP_STATUS_WAITING'\''))
+      return { now: Date.now(), conversationId: id, trajectory: { trajectoryId, steps: steps.map(onlyWhatWaited) } }
+  }
+  return {}
+}
 const oneCall = {
-  '\''rename'\'': () => [
-    '\''UpdateConversationAnnotations'\'',
-    { cascadeId, annotations: { title: text }, mergeAnnotations: true }
-  ],
-  '\''cancel-step'\'': () => ['\''CancelCascadeSteps'\'', { cascadeId, stepIndices: [Number(text)] }],
-  '\''tasks'\'': () => ['\''ListBackgroundTasks'\'', { cascadeId }]
+  '\''rename'\'': (port) =>
+    post(port, '\''UpdateConversationAnnotations'\'', { cascadeId, annotations: { title: text }, mergeAnnotations: true }),
+  '\''cancel-step'\'': (port) => post(port, '\''CancelCascadeSteps'\'', { cascadeId, stepIndices: [Number(text)] }),
+  '\''tasks'\'': (port) => post(port, '\''ListBackgroundTasks'\'', { cascadeId }),
+  '\''read-ask'\'': readAsk,
+  '\''reply'\'': (port) => post(port, '\''HandleCascadeUserInteraction'\'', JSON.parse(text))
 }[action]
 const again = () => new Promise((done) => setTimeout(done, 100, Date.now() - started < 15000))
 const anEscLeftUnread = ({ status, trajectory }) => {
@@ -217,7 +239,7 @@ for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0)))
     let reply
     try {
       await post(port, '\''GetStatus'\'', {})
-      reply = await post(port, ...oneCall())
+      reply = await oneCall(port)
     } catch (e) {
       refused.push('\''port '\'' + port + '\'': '\'' + why(e))
       continue

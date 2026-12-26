@@ -23,9 +23,3 @@ the second ask: still open
 Discord said: privately, after the button: This question is no longer open.
 what reached the agent: (nothing)
 the second ask: still open
-
-## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
---- the first card's "Yes" pressed; before Koloft passed it on, the first ask answered in its own terminal: its 7501 status went back to working, and the same ask came again ---
-Discord said: privately, after the button: This question is no longer open.
-what reached the agent: (nothing)
-the second ask: still open
