@@ -4274,41 +4274,57 @@ describe.each([
   let config: string
   let own: string
   let worktree: string
-  let theMachineAnswers: boolean
+  let codexReadsItsConfig: boolean
+  let itsOwnSettings: Record<string, unknown> | undefined
 
-  const answered = (dir: string, level: string): string =>
-    `\n[projects.${JSON.stringify(dir)}]\ntrust_level = "${level}"\n`
-  const answers = (): Record<string, string> =>
-    Object.fromEntries(
-      [
-        ...fs
-          .readFileSync(config, 'utf8')
-          .matchAll(/^\[projects\."(.+)"\]\ntrust_level = "(.+)"$/gm)
-      ].map(([, dir, level]) => [dir, level])
-    )
+  const tables = (): [string, string][] =>
+    [
+      ...fs
+        .readFileSync(config, 'utf8')
+        .matchAll(/^\[projects\.(["'])(.+)\1\]\ntrust_level = "(.+)"$/gm)
+    ].map(([, , dir, level]) => [dir, level])
+  const thePersonAnswered = (dir: string, level: string): void =>
+    fs.appendFileSync(config, `\n[projects.'${dir}']\ntrust_level = "${level}"\n`)
 
-  const starts = {
-    'a session in the folder itself': { cwd: () => repo },
-    'a session in a worktree the person made with git': { cwd: () => own },
-    'a scheduled run in its new worktree': {
-      cwd: () => repo,
-      opts: { worktree: 'w1', scheduled: true }
+  const whatCodexReads = (cwd: string): Record<string, unknown> => {
+    const answers = tables().map(([dir, level]) => [dir, { trust_level: level }])
+    const user = {
+      model: 'gpt-5',
+      ...(answers.length > 0 && { projects: Object.fromEntries(answers) })
     }
+    const layers = [{ name: { type: 'user', file: config }, config: user }]
+    if (!itsOwnSettings || cwd !== repo) return { config: user, layers }
+    const trusted = tables().some(([dir, level]) => dir === repo && level === 'trusted')
+    const project = {
+      name: { type: 'project', dotCodexFolder: path.join(repo, '.codex') },
+      config: itsOwnSettings,
+      ...(!trusted && { disabledReason: `To load it, add ${repo} as a trusted project` })
+    }
+    return { config: { ...user, ...(trusted && itsOwnSettings) }, layers: [project, ...layers] }
   }
-  const start = async (session: keyof typeof starts): Promise<void> => {
-    const { cwd, opts } = { opts: {}, ...starts[session] }
-    await sessions.launch({ kind: 'codex', cwd: at(cwd()), ...opts })
+
+  const start = async (cwd: string, opts: object = {}): Promise<void> => {
+    await sessions.launch({ kind: 'codex', cwd: at(cwd), ...opts })
     if (machine) theTabsScriptWritesItsTrustInto(codexHome)
   }
 
   beforeEach(async () => {
     codexHome = path.join(directory, machine ? 'machine-codex-home' : '.codex')
     config = path.join(codexHome, 'config.toml')
-    own = path.join(directory, 'own-checkout')
+    own = path.join(machine ? path.join(repo, '.claude', 'worktrees') : directory, 'own-checkout')
     worktree = path.join(repo, '.claude', 'worktrees', 'w1')
     for (const dir of [codexHome, own, worktree]) fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(config, THE_PERSONS_OWN)
-    theMachineAnswers = true
+    codexReadsItsConfig = true
+    itsOwnSettings = undefined
+    mocks.request.mockImplementation(async (method: string, params: { cwd: string }) => {
+      if (method === 'fs/readDirectory')
+        throw codexRefuses('No such file or directory (os error 2)')
+      if (method !== 'config/read') return historyOrTrustedHooks(method)
+      if (!codexReadsItsConfig) throw codexRefuses('config.toml:3: expected a value')
+      return whatCodexReads(params.cwd)
+    })
+    deps.pickHome = () => ({ account: 'work', home: codexHome })
     deps.pinnedWorkspaces = () => [at(repo)]
     deps.projectInfo = (p) =>
       p === at(other)
@@ -4340,12 +4356,13 @@ describe.each([
     vi.mocked(sessions['program'].availability).mockRestore()
     deps.remoteDirExists = async () => true
     deps.machine = fakeMachine({
+      sh: (script, [, dir]) =>
+        script === CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ
+          ? { code: 0, stdout: `${fs.realpathSync(dir)}\n\n` }
+          : { code: 0 },
       run: (cmd) => {
         const asked = [repo, own, worktree, other].find((dir) => cmd === realDirAndConfigCmd(dir))
-        if (!asked) return { code: 0 }
-        return theMachineAnswers
-          ? { code: 0, stdout: `${asked}\n${fs.readFileSync(config, 'utf8')}` }
-          : { code: SSH_LINK_BROKE_EXIT }
+        return { code: 0, stdout: asked && `${asked}\n${fs.readFileSync(config, 'utf8')}` }
       }
     })
   })
@@ -4353,54 +4370,110 @@ describe.each([
   afterEach(() => void vi.mocked(trustCodexFolder).mockReset())
 
   it.each([
-    { session: 'a session in the folder itself', trusted: () => [repo] },
+    { session: 'a session in the folder', cwd: () => repo, trusted: () => [repo] },
     {
       session: 'a session in a worktree the person made with git',
+      cwd: () => own,
       trusted: () => [repo, own]
     },
-    { session: 'a scheduled run in its new worktree', trusted: () => [repo, worktree] }
-  ] as const)(
-    'nobody answered for the folder: $session starts with the folder, and the worktree if it opens in one, trusted, and everything else in config.toml stays as it was',
-    async ({ session, trusted }) => {
-      await start(session)
-      expect(answers()).toEqual(Object.fromEntries(trusted().map((dir) => [dir, 'trusted'])))
+    {
+      session: 'a scheduled run in its new worktree',
+      cwd: () => repo,
+      opts: { worktree: 'w1', scheduled: true },
+      trusted: () => [repo, worktree]
+    }
+  ])(
+    'nobody answered: $session starts with the folder, and the worktree if it opens in one, trusted, and everything else in config.toml stays as it was',
+    async ({ cwd, opts, trusted }) => {
+      await start(cwd(), opts)
+      expect(tables()).toEqual(trusted().map((dir) => [dir, 'trusted']))
       expect(fs.readFileSync(config, 'utf8').startsWith(THE_PERSONS_OWN)).toBe(true)
     }
   )
 
   it.each([
-    { session: 'a session in the folder itself', no: 'folder' },
-    { session: 'a session in a worktree the person made with git', no: 'folder' },
-    { session: 'a session in a worktree the person made with git', no: 'worktree' }
-  ] as const)(
-    'the person set the $no to untrusted: $session leaves that answer as it is and trusts nothing',
-    async ({ session, no }) => {
-      const untrusted = no === 'folder' ? repo : own
-      fs.appendFileSync(config, answered(untrusted, 'untrusted'))
-      await start(session)
-      expect(answers()).toEqual({ [untrusted]: 'untrusted' })
+    {
+      answer: 'untrusted for the folder',
+      no: () => repo,
+      session: 'a git worktree of it',
+      cwd: () => own,
+      adds: () => []
+    },
+    {
+      answer: 'untrusted for a git worktree of the folder',
+      no: () => own,
+      session: 'that worktree',
+      cwd: () => own,
+      adds: () => [[repo, 'trusted']]
+    }
+  ])(
+    'the person wrote $answer, its path in single quotes: a session in $session leaves that answer alone and adds no second table for it',
+    async ({ no, cwd, adds }) => {
+      thePersonAnswered(no(), 'untrusted')
+      await start(cwd())
+      expect(tables()).toEqual([[no(), 'untrusted'], ...adds()])
     }
   )
 
-  it('the scheduled-tasks form is told Codex trusts a sidebar folder nobody answered for, not one the person set to untrusted, nor one outside the sidebar', async () => {
-    expect(await sessions.trustsFolder(at(repo))).toBe(true)
-    expect(await sessions.trustsFolder(at(other))).toBe(false)
-    fs.appendFileSync(config, answered(repo, 'untrusted'))
-    expect(await sessions.trustsFolder(at(repo))).toBe(false)
+  // ADR-0069
+  it('a project held back because the owner said no to its own .codex settings is not trusted, as every other Codex would then load them', async () => {
+    itsOwnSettings = { sandbox_mode: 'danger-full-access' }
+    deps.projectSettings = { agreedTo: () => 'no', ask: () => {} }
+    await start(repo)
+    expect(tables()).toEqual([])
   })
 
-  it.runIf(machine).each([
-    { before: 'nobody answered for', level: undefined, after: 'trusted' },
-    { before: 'the person set to untrusted', level: 'untrusted', after: 'untrusted' }
+  it.each([
+    {
+      project: 'with a .codex folder Codex does not load yet is not trusted, so Codex asks',
+      settings: { sandbox_mode: 'danger-full-access' },
+      trusted: () => []
+    },
+    { project: 'without one is trusted', settings: undefined, trusted: () => [repo] }
   ])(
-    'when its config.toml there cannot be read before the tab, a folder $before is $after once the tab’s own script ran',
-    async ({ level, after }) => {
-      if (level) fs.appendFileSync(config, answered(repo, level))
-      theMachineAnswers = false
-      await start('a session in the folder itself')
-      expect(answers()).toEqual({ [repo]: after })
+    'with “Skip permission prompts” on, where nobody is asked about a project’s own settings, a sidebar project $project',
+    async ({ settings, trusted }) => {
+      itsOwnSettings = settings
+      await start(repo, { permission: 'bypass' })
+      expect(tables()).toEqual(trusted().map((dir) => [dir, 'trusted']))
     }
   )
+
+  it('nothing is written when Codex cannot read its config there', async () => {
+    codexReadsItsConfig = false
+    await start(repo)
+    expect(fs.readFileSync(config, 'utf8')).not.toContain('[projects')
+  })
+
+  it.runIf(machine)(
+    'another repository cloned below the folder is not trusted by a session in it, nor is the folder',
+    async () => {
+      const clone = path.join(repo, 'vendor-clone')
+      fs.mkdirSync(clone)
+      await start(clone)
+      expect(tables()).toEqual([])
+    }
+  )
+
+  it.runIf(machine)(
+    'the folder was added to the sidebar through a link and the person set the folder it leads to to untrusted: a session in a git worktree of it leaves that answer alone and trusts nothing',
+    async () => {
+      const link = path.join(directory, 'link')
+      fs.symlinkSync(repo, link)
+      deps.pinnedWorkspaces = () => [at(link)]
+      deps.projectInfo = (p) => ({ root: at(link), treeRoot: p, worktreeName: 'own-checkout' })
+      thePersonAnswered(repo, 'untrusted')
+      await start(own.replace(repo, link))
+      expect(tables()).toEqual([[repo, 'untrusted']])
+    }
+  )
+
+  it('the scheduled-tasks form is told a run in the sidebar folder does not stop on Codex’s question, also when the person set it to untrusted, and that one outside the sidebar would', async () => {
+    expect(await sessions.trustsFolder(at(repo))).toBe(true)
+    thePersonAnswered(repo, 'untrusted')
+    expect(await sessions.trustsFolder(at(repo))).toBe(true)
+    expect(await sessions.trustsFolder(at(other))).toBe(false)
+  })
 })
 
 // ADR-0039 CODEX§16

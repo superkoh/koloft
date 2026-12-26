@@ -110,7 +110,7 @@ export async function aYesStartsItAgainWithTheProjectsSettings(
   const { page, folder, servers, screens, wire } = codex
   await startSessionIn(page, 'ws-b')
   await startsWithoutAndIsAsked(codex)
-  expect(trusts(servers()[0], folder)).toBe(true)
+  expect(trusts(servers()[0], folder)).toBe(false)
 
   const all = await page.evaluate(() => window.api.sessions.list())
   const codexId = all.find((s) => s.backendId === 'codex')!.sessionId

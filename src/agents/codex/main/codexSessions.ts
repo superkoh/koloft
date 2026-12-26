@@ -2545,16 +2545,25 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   // ADR-0026 ADR-0069 CODEX§11
   private sidebarFoldersNobodyAnsweredFor(
-    { workspace, cwd, resource }: StartContext,
-    { held, config, realCwd }: ProjectHere
+    { opts, workspace, cwd, resource }: StartContext,
+    { held, config, neverTrusted, realCwd }: ProjectHere
   ): string[] {
     const inTheSidebar = this.deps.pinnedWorkspaces().includes(workspace)
     const isItOrItsWorktree = cwd === workspace || !!resource
-    if (!inTheSidebar || !isItOrItsWorktree || held || !config) return []
+    const mayBringWhatNobodyWasAskedAbout =
+      this.permissionOf(opts) === 'bypass' && neverTrusted.length > 0
+    const notNow = held || !config || mayBringWhatNobodyWasAskedAbout
+    if (!inTheSidebar || !isItOrItsWorktree || notNow) return []
     const answers = record(config.projects)
-    const answerFor = (dir: string): unknown => answers[dir === cwd ? realCwd : barePath(dir)]
-    if (record(answerFor(workspace)).trust_level === UNTRUSTED) return []
-    return [...new Set([workspace, cwd])].filter((dir) => !answerFor(dir))
+    const belowTheWorkspace = cwd.length - workspace.length
+    const realWorkspace = parseRemoteKey(cwd)
+      ? realCwd.slice(0, realCwd.length - belowTheWorkspace)
+      : workspace
+    if (record(answers[realWorkspace]).trust_level === UNTRUSTED) return []
+    return [
+      ...(answers[realWorkspace] ? [] : [workspace]),
+      ...(answers[realCwd] || cwd === workspace ? [] : [cwd])
+    ]
   }
 
   // ADR-0026

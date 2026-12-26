@@ -30,7 +30,9 @@ for good.
   an answer (`config/read`): a table can be spelled several ways, and a second one for the
   same folder makes Codex refuse the whole file. A folder set to `untrusted` keeps that, and
   a project held back by ADR-0069 gets no entry, as every Codex outside Koloft would then
-  load what the person has not said yes to; Codex asks its question in neither.
+  load what the person has not said yes to; Codex asks its question in neither. With
+  "Skip permission prompts" on, Koloft does not ask about a project's own settings, so a
+  project with a `.codex` folder is left to Codex's question there.
 - the person opens a Codex or Antigravity session in a worktree Koloft made — a
   recovered one, a resumed one — whose workspace the agent already trusts: that earlier
   yes covers it, but neither agent carries a folder's trust down to that worktree
