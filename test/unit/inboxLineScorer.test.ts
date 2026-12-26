@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AssistJob } from '@core/assistModels'
-import { lineScorer, type Score, type ThingToScore } from '../../src/main/inboxLine/lineScorer'
+import { lineScorer, type Scored, type ThingToScore } from '../../src/main/inboxLine/lineScorer'
 
 const WRAPPED = /<<<KOLOFT-UNTRUSTED-START-(\S+)>>>\n([\s\S]*?)\n<<<KOLOFT-UNTRUSTED-END-\1>>>/g
 
@@ -16,8 +16,7 @@ const outsideTheWrap = (job: AssistJob): string => job.prompt.replace(WRAPPED, '
 
 type Reply = (idOf: (name: string) => string, job: AssistJob) => unknown
 
-interface Run {
-  scores: Map<string, Score>
+interface Run extends Scored {
   jobs: AssistJob[]
   read: string[]
 }
@@ -38,13 +37,13 @@ async function scored(
       ([name, thing]) => [name, { title: name, text: '', facts: {}, at: Date.now(), ...thing }]
     )
   )
-  const scores = await lineScorer(async (job) => {
+  const said = await lineScorer(async (job) => {
     for (const { id, title } of shownIn(job)) ids.set(title, id)
     const reply = replies[jobs.length]
     jobs.push(job)
     if (!reply) throw new Error('asked more often than expected')
-    const said = reply((name) => ids.get(name)!, job)
-    return typeof said === 'string' || said === null ? said : JSON.stringify(said)
+    const answer = reply((name) => ids.get(name)!, job)
+    return typeof answer === 'string' || answer === null ? answer : JSON.stringify(answer)
   })({
     things,
     matters,
@@ -54,7 +53,7 @@ async function scored(
     },
     signal: new AbortController().signal
   })
-  return { scores, jobs, read }
+  return { ...said, jobs, read }
 }
 
 const askedAbout = ({ jobs }: Run): string[][] =>
@@ -209,14 +208,17 @@ describe('an answer that is not good', () => {
     ['no score', (id) => ({ things: [{ ...OK, id: id('bug'), score: undefined }] })],
     ['a thing it was not asked about', () => ({ things: [{ ...OK, id: 'mail:other' }] })],
     ['a list with nothing in it', () => ({ things: [null] })]
-  ])('%s: it is asked once more, and then the thing stays unranked', async (_, bad) => {
-    const helped = await scored(['bug'], [bad, about('bug')])
-    expect([...helped.scores.keys()]).toEqual(['bug'])
+  ])(
+    '%s: it is asked once more, and then the thing stays unranked by an AI that did answer',
+    async (_, bad) => {
+      const helped = await scored(['bug'], [bad, about('bug')])
+      expect([...helped.scores.keys()]).toEqual(['bug'])
 
-    const run = await scored(['bug'], [bad, bad])
-    expect(run.jobs).toHaveLength(2)
-    expect(run.scores.size).toBe(0)
-  })
+      const run = await scored(['bug'], [bad, bad])
+      expect(run.jobs).toHaveLength(2)
+      expect(run).toMatchObject({ scores: new Map(), anAiAnswered: true })
+    }
+  )
 
   it('a thing missing from the answer: only the missing ones are asked about again', async () => {
     const run = await scored(['a', 'b', 'c'], [about('a', 'c'), about('b')])
@@ -224,9 +226,21 @@ describe('an answer that is not good', () => {
     expect([...run.scores.keys()].sort()).toEqual(['a', 'b', 'c'])
   })
 
-  it('no AI at all: it is not asked again, and what was ranked before that counts', async () => {
-    expect((await scored(['a'], [() => null])).scores.size).toBe(0)
+  it('no AI at all: it is not asked again and Koloft can tell that none answered; what was ranked before that counts', async () => {
+    expect(await scored(['a'], [() => null])).toMatchObject({
+      scores: new Map(),
+      anAiAnswered: false
+    })
     const run = await scored(['a', 'b'], [about('a'), () => null])
     expect([...run.scores.keys()]).toEqual(['a'])
+  })
+
+  it('no AI any more once it has read more counts as none that answered; one that then leaves the thing out did answer', async () => {
+    const gone = await scored(['a'], [toReadMoreOf('a'), () => null])
+    expect(gone.jobs).toHaveLength(2)
+    expect(gone).toMatchObject({ scores: new Map(), anAiAnswered: false })
+
+    const silent = await scored(['a'], [toReadMoreOf('a'), about(), about()])
+    expect(silent).toMatchObject({ scores: new Map(), anAiAnswered: true })
   })
 })

@@ -5,7 +5,6 @@ import type { Turn } from './turns'
 export interface ReportedTask {
   id: string
   type: string
-  since?: number
 }
 
 // CC§14

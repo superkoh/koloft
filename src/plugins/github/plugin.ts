@@ -13,6 +13,7 @@ export const plugin: PluginManifest = {
   kind: 'connector',
   commands: [{ verb: 'gh', waitsForOwner: true }],
   hints: ['github'],
+  settings: { keys: ['githubInbox'] },
   text: [...TEXT, ...SKILL_TEXT],
   channels: Object.values(CHANNELS)
 }

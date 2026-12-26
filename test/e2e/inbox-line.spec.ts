@@ -176,7 +176,7 @@ test('what waits for the owner at a service stands in one line: the most importa
     const page = await openInbox(app)
     await expectCards(page, ['ann', 'bob'])
     await expect(lineNote(page)).toContainText(['1 more thing waits behind these 2'])
-    await expect(inboxCard(page, 'ann')).toContainText('Here because a customer cannot pay')
+    await expect(inboxCard(page, 'ann')).toContainText('Here because: a customer cannot pay')
 
     const dan = mailFrom('dan', 0)
     theAiRanks(env, [[dan, { score: 99, level: 'high' }]])
@@ -334,22 +334,18 @@ test('⌘P opens Settings ▸ Inbox: fewer cards leaves only the most important 
   }
 })
 
-test('with no service that feeds the Inbox there is no Inbox page in Settings and none in ⌘P', async ({
+test('while no service feeds the Inbox its page is in Settings all the same, and ⌘P finds it', async ({
   app,
   page
 }) => {
   await waitBooted(page)
   await openSettings(page)
-  const pages = await settingsNavItems(page)
-  expect(pages).toContain('Connectors')
-  expect(pages).not.toContain('Inbox')
+  expect(await settingsNavItems(page)).toContain('Inbox')
   await closeSettings(page)
 
   const box = await openPalette(app, page)
-  await box.fill('connectors')
-  await expect(paletteRows(page).filter({ hasText: 'Settings ▸ Connectors' })).toBeVisible()
   await box.fill('what matters')
-  await expect(paletteRows(page)).toHaveCount(0)
+  await expect(paletteRows(page).filter({ hasText: 'Settings ▸ Inbox' })).toBeVisible()
 })
 
 test('a card’s button asks which workspace while none uses the account; the picked one starts the session and with the tick uses the account from then on, so the next cards start there without asking, on Claude Code, Codex and Antigravity; each card goes to Done with its session and stays there until someone else moves the thing', async ({

@@ -45,8 +45,8 @@ import {
 } from './openTabs'
 import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
-import { OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
-import { checkedOutBranchOf } from './checkedOutBranch'
+import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
+import { checkedOutBranchOf, repoOfFolder } from './checkedOutBranch'
 import { carriesTheWorkOn } from './hookRouting'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
@@ -137,7 +137,7 @@ import {
 import { releaseLock, takeLock } from '@core/instanceLock'
 import { workspacePlace } from '@shared/workspaceName'
 import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
-import { inboxSourcesOf, type SessionsOnThings } from '@core/inboxLine'
+import { inboxSourcesOf } from '@core/inboxLine'
 import {
   InboxLine,
   LINE_FIRST_LOOK_AFTER_MS,
@@ -359,7 +359,8 @@ import {
   isGone,
   projectInfoToCloseOnThisMac,
   reopenLeftWorktree,
-  THIS_MAC
+  THIS_MAC,
+  type ScriptRunner
 } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
 import { MachineRequests } from './remote/machineRequests'
@@ -1941,7 +1942,10 @@ function pinnedWorkspaceOfTab(tabId: string): string | undefined {
 
 function notesFileOfScope(scope: string): string | undefined {
   return scope === GLOBAL_SCOPE || workspaceMgr?.isPinned(scope)
-    ? ensureNotesFile(notesBaseDir(), scope)
+    ? ensureNotesFile(notesBaseDir(), scope, {
+        home: realpathSafe(os.homedir()),
+        workspacePaths: workspaceMgr?.pinnedPathList() ?? []
+      })
     : undefined
 }
 
@@ -2400,12 +2404,6 @@ const sessionDeps: SessionVerbDeps = {
   ownersWords: (said) => withoutTheRelayTag(said)
 }
 
-const NO_SESSION_IS_ON_ANYTHING: SessionsOnThings = {
-  ready: () => true,
-  on: async () => new Set(),
-  onChanged: () => () => {}
-}
-
 const inboxDeps: PluginStartDeps['inbox'] = {
   now: () => Date.now(),
   startSession: async (request) => {
@@ -2512,6 +2510,17 @@ async function pinnedPathsChecked(): Promise<{ path: string; missing: boolean }[
   return (await workspaceMgr?.pinnedPathsCheckedOffTheMainThread()) ?? []
 }
 
+async function askWhereItIs<T>(
+  folder: string,
+  ask: (folder: string, machine: ScriptRunner) => Promise<T | undefined>
+): Promise<T | undefined> {
+  const machine = hosts.machineOf(folder)
+  if (machine && !remoteSync?.connected(machine.name)) return undefined
+  return ask(folder, machine ?? THIS_MAC)
+}
+
+const INBOX_LOOK_WITHIN_MS = 30_000
+
 const githubMain: PluginStartDeps['github']['main'] = {
   repos: (wsPath) => hosts.of(wsPath).github,
   pinnedWorkspaces: pinnedPathsChecked,
@@ -2526,6 +2535,15 @@ const githubMain: PluginStartDeps['github']['main'] = {
     machineGh: async (root, args) => (await gitAccounts?.machineGh(root, args)) ?? null
   },
   ghOnThisMac: ghRead,
+  inbox: {
+    settings: () => loadSettings().githubInbox,
+    gh: (args, env) => runGh(args, env, INBOX_LOOK_WITHIN_MS),
+    checkAccount: async (id) => gitAccounts?.checkOne(id),
+    whyItCannotUse: async (wsPath, id) =>
+      gitAccounts ? gitAccounts.whyItCannotUse(wsPath, id) : 'not-signed-in',
+    pick: async (wsPath, id) => gitAccounts?.pick(wsPath, id),
+    repoOf: (wsPath) => askWhereItIs(wsPath, repoOfFolder)
+  },
   confirmExternalWrite: (request, execute) => connectorWriteAsks!.confirm(request, execute),
   butlerSide,
   workspaceOfTab: (tabId) => sessionBackends.workspaceOfTab(tabId),
@@ -3240,6 +3258,7 @@ app.whenReady().then(() => {
     accountsChanged: (views) => {
       sendToRenderer(CH.gitAccounts.update, views)
       followExpiredGitAccounts()
+      inboxLine?.followSettings()
     },
     picksChanged: () => {
       startedPlugins.github.sweepNow()
@@ -3407,11 +3426,7 @@ app.whenReady().then(() => {
     file: path.join(userData, 'session-things.json'),
     ready: openTabsKnown,
     tabs: tabsOfSessions,
-    branchOf: async (folder) => {
-      const machine = hosts.machineOf(folder)
-      if (machine && !remoteSync?.connected(machine.name)) return undefined
-      return checkedOutBranchOf(folder, machine ?? THIS_MAC)
-    },
+    branchOf: (folder) => askWhereItIs(folder, checkedOutBranchOf),
     now: () => Date.now()
   })
   connectorAccounts = new ConnectorAccountStore({
@@ -3776,7 +3791,7 @@ app.whenReady().then(() => {
   inboxLine = new InboxLine({
     inbox: inboxService,
     scorer: lineScorer(assist),
-    sessions: NO_SESSION_IS_ON_ANYTHING,
+    sessions: sessionsOnThings,
     settings: () => loadSettings().inbox,
     file: path.join(userData, 'inbox-line.json'),
     // ADR-0004
@@ -3787,6 +3802,12 @@ app.whenReady().then(() => {
         path: workspace.path,
         name: workspacePlace(workspace)
       })),
+    folderOnBranch: async (workspace, branches) => {
+      const worktrees = await sessionDeps.worktrees(workspace)
+      return folderOnOneOf(branches, workspace, worktrees, (folder) =>
+        askWhereItIs(folder, checkedOutBranchOf)
+      )
+    },
     tickMs: cronTestMs('KOLOFT_INBOX_LINE_TICK_MS', LINE_TICK_MS),
     firstLookAfterMs: cronTestMs('KOLOFT_INBOX_LINE_FIRST_LOOK_MS', LINE_FIRST_LOOK_AFTER_MS),
     minuteMs: cronTestMs('KOLOFT_INBOX_LINE_MINUTE_MS', 60_000)
@@ -5640,6 +5661,7 @@ function commitSettings(patch: Partial<Settings>): Settings {
   followKeepAwake(s.keepAwake)
   setKeepAwakeChecked(s.keepAwake)
   if (patch.inbox) inboxLine?.followSettings()
+  inboxLine?.settingsChanged(Object.keys(patch))
   return s
 }
 

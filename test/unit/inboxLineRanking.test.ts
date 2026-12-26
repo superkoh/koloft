@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { FeedSlowDown } from '@core/inboxLine'
 import {
+  A_SETTING_OF_THE_SERVICE,
   HOME,
+  DAY,
   HOUR,
   MINUTE,
   NOT_RANKED,
@@ -13,7 +15,8 @@ import {
   reopen,
   wordsOn,
   type Koloft,
-  type Mac
+  type Mac,
+  type OneAccount
 } from './helpers/inboxLine'
 
 beforeEach(() => {
@@ -45,8 +48,8 @@ describe('what the AI is asked about', () => {
     ['its title', { title: 'Another title' }, true],
     ['its text', { text: 'Another text' }, true],
     ['what people commented', { comments: 'Ann: please hurry' }, true],
-    ['only when it last moved', {}, false],
-    ['only its checked facts', { facts: { state: 'open' } }, false]
+    ['its checked facts', { facts: { kind: 'issue assigned to you' } }, true],
+    ['only when it last moved', {}, false]
   ])('a thing again when what changed is %s', async (_, change, askedAgain) => {
     const { mac, mail } = await koloftWithOneAccount()
     mail.arrives('review')
@@ -182,6 +185,21 @@ describe('the AI cannot rank', () => {
     expect(koloft.lines()).toEqual({ above: '1 new thing not ranked yet' })
   })
 
+  it('it is asked again at every look for as long as it is out, so things come in soon after it is back', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    mac.ai.isOut = true
+    mail.arrives('new')
+    await pass(3 * HOUR)
+    const looks = mac.outside.looks.length
+    const asks = mac.ai.asks.length
+    await pass(HOUR)
+    expect(mac.ai.asks.length - asks).toBe(mac.outside.looks.length - looks)
+
+    mac.ai.isOut = false
+    await nextLook()
+    expect(koloft.waitingIds()).toEqual(['new'])
+  })
+
   it('Koloft stops asking after two answers in a row without anything usable, until the next round', async () => {
     const TWO_AND_ONE_ALREADY_ON_ITS_WAY = 3
     const { mac, koloft, mail } = await koloftWithOneAccount()
@@ -205,7 +223,7 @@ describe('the AI cannot rank', () => {
     expect(koloft.waitingIds()).toEqual(['older'])
   })
 
-  it('one thing: the others come in, and only that one is asked about in the next round', async () => {
+  it('one thing: the others come in, and only that one is asked about again, not at the next look but within the hour', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()
     mail.arriveMany(3)
     mac.ai.says('mail-2', NOT_RANKED)
@@ -216,8 +234,43 @@ describe('the AI cannot rank', () => {
     mac.ai.says('mail-2', {})
     const before = mac.ai.asks.length
     await nextLook()
+    expect(mac.ai.asks).toHaveLength(before)
+    await pass(HOUR)
     expect(mac.ai.asks.slice(before).map((ask) => ask.ids)).toEqual([['mail-2']])
     expect(koloft.waitingIds()).toHaveLength(3)
+  })
+
+  it('one thing, whatever it is asked: the waits before it is asked about again grow longer and longer', async () => {
+    const { mac, mail } = await koloftWithOneAccount()
+    mail.arrives('odd')
+    mac.ai.says('odd', NOT_RANKED)
+    await pass(2 * DAY)
+    const waits = mac.ai.asks.slice(1).map(({ at }, i) => at - mac.ai.asks[i].at)
+    expect(waits.length).toBeGreaterThan(3)
+    expect(waits.length).toBeLessThan(12)
+    expect(waits).toEqual([...waits].sort((a, b) => a - b))
+    expect(waits.at(-1)).toBeGreaterThan(8 * waits[0])
+  })
+
+  it.each<[string, (all: OneAccount) => void]>([
+    ['its text changes', ({ mail }) => mail.somebodyElseMoves('odd', { text: 'Said clearly now' })],
+    [
+      'the owner writes other words about what matters',
+      ({ koloft }) => koloft.set({ matters: 'Everything odd' })
+    ]
+  ])('one thing for a day: it is asked about at once when %s', async (_, changes) => {
+    const all = await koloftWithOneAccount()
+    const { mac, koloft, mail } = all
+    mail.arrives('odd')
+    mac.ai.says('odd', NOT_RANKED)
+    await pass(DAY)
+    mac.ai.says('odd', {})
+    await nextLook()
+    expect(koloft.waitingIds()).toEqual([])
+
+    changes(all)
+    await nextLook()
+    expect(koloft.waitingIds()).toEqual(['odd'])
   })
 })
 
@@ -242,6 +295,41 @@ describe('the cards in the Inbox', () => {
     expect(koloft.waitingIds()).toEqual(['urgent', 'mail-1'])
     expect(koloft.done()).toEqual([])
     expect(koloft.lines()).toEqual({ below: '1 more thing waits behind these 2' })
+  })
+
+  it('one that holds an answer half typed keeps its place when more important things come, and gives it up once the owner left it', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount({ settings: { cards: 2 } })
+    scoredInTurn(mac, mail.arriveMany(2))
+    await nextLook()
+    const { id } = koloft.card('mail-2')
+    koloft.ownerIsAnswering('mail-2')
+    for (const urgent of ['urgent-1', 'urgent-2']) {
+      mail.arrives(urgent)
+      mac.ai.says(urgent, { score: 99 })
+    }
+    await nextLook()
+    await nextLook()
+    expect(koloft.card('mail-2').id).toBe(id)
+    expect(koloft.waitingIds()).toHaveLength(2)
+
+    koloft.ownerIsAnswering()
+    await pass(0)
+    expect(koloft.waitingIds().sort()).toEqual(['urgent-1', 'urgent-2'])
+    expect(koloft.done()).toEqual([])
+  })
+
+  it('one whose session could not be started keeps its place when more important things come, so the owner can try again', async () => {
+    const { mac, koloft, work, mail } = await koloftWithOneAccount({ settings: { cards: 1 } })
+    mac.sidebar = [{ path: '/work/app', name: 'app' }]
+    koloft.giveWorkspace('/work/app', work)
+    mail.arrives('bug')
+    await nextLook()
+    mac.whenASessionStarts = async () => ({ ok: false, why: 'No usable account' })
+    await koloft.pressReply('bug')
+    mail.arrives('urgent')
+    mac.ai.says('urgent', { score: 99 })
+    await nextLook()
+    expect(koloft.card('bug').note).toMatchObject({ text: 'No usable account', retry: true })
   })
 
   it('follow the number in Settings at once, down and up again, without asking the AI', async () => {
@@ -316,7 +404,7 @@ describe('the High notice', () => {
       }
     })
     mac.ai.says('ranked-later', { level: 'high' })
-    await nextLook()
+    await pass(HOUR)
     expect(koloft.waiting().map((c) => c.level)).toEqual(['high', 'high'])
     expect(mac.rang).toEqual([])
 
@@ -324,6 +412,43 @@ describe('the High notice', () => {
     mac.ai.says('later', { level: 'high' })
     await nextLook()
     expect(mac.rang).toEqual(['Title of later'])
+  })
+
+  it.each([
+    ['nothing else going on', false],
+    ['a look already running', true]
+  ])(
+    'does not come for the old things that a changed setting of the service brings in, with %s; for a later one it does',
+    async (_, aLookIsRunning) => {
+      const { mac, koloft, mail } = await koloftWithOneAccount()
+      const running = heldBack()
+      if (aLookIsRunning) {
+        mac.outside.onLook = () => running.wait
+        await nextLook()
+        expect(mac.outside.lookingNow).toBe(1)
+      }
+      mac.ai.says('opened-long-ago', { level: 'high' })
+      koloft.savesSettings(A_SETTING_OF_THE_SERVICE)
+      mac.outside.onLook = () => mail.arrives('opened-long-ago')
+      await running.letGo()
+      await nextLook()
+      expect(koloft.card('opened-long-ago').level).toBe('high')
+      expect(mac.rang).toEqual([])
+
+      mail.arrives('later')
+      mac.ai.says('later', { level: 'high' })
+      await nextLook()
+      expect(mac.rang).toEqual(['Title of later'])
+    }
+  )
+
+  it('never comes for a thing its service calls never High, whatever the AI says', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    mail.arrives('my-own-pull-request', { neverHigh: true })
+    mac.ai.says('my-own-pull-request', { level: 'high' })
+    await nextLook()
+    expect(koloft.card('my-own-pull-request').level).toBe('normal')
+    expect(mac.rang).toEqual([])
   })
 
   it('comes when a thing of the first look becomes High afterwards', async () => {

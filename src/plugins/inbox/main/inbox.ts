@@ -95,6 +95,7 @@ export class Inbox implements InboxService {
   private cards = new Map<string, InboxCard>()
   private settled = new Map<string, SettledRecord>()
   private seq = 0
+  private beingAnswered = new Set<string>()
 
   constructor(
     private host: InboxHost,
@@ -418,6 +419,7 @@ export class Inbox implements InboxService {
           ...(c.outcome ? { outcome: c.outcome } : {}),
           closedAt: c.closedAt,
           startingASession: !!c.press || !!c.askingWhere,
+          ownerIsNotDone: !!c.note || this.beingAnswered.has(c.id),
           ...(session ? { session } : {})
         }
       })
@@ -447,6 +449,13 @@ export class Inbox implements InboxService {
       c.note = null
       this.closeCard(c, 'withdrawn', 'Source is gone', 'inbox', 'its source unregistered')
     }
+    this.host.changed()
+  }
+
+  answering(cardIds: string[]): void {
+    const now = new Set(cardIds)
+    if (isDeepStrictEqual(now, this.beingAnswered)) return
+    this.beingAnswered = now
     this.host.changed()
   }
 

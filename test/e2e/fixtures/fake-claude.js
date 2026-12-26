@@ -971,6 +971,7 @@ const waitedOnTheDialog = []
 const SAID_BY_KOLOFT = '(From Koloft:) '
 const DISCORD_LINE = '[Discord] '
 const backgroundStillRunning = new Map()
+let stopTheShellInTheTasksMenu = () => {}
 // CC§13
 const SHORTEST_REPLY_AFTER_A_SEND_MS = 700
 // CC§13
@@ -1826,9 +1827,17 @@ function handleLine(line, peerMessage) {
     return
   }
   // CC§8
-  if (text === '/bg-shell') {
+  if (text === '/tasks x') return stopTheShellInTheTasksMenu()
+  // CC§8
+  if (text === '/bg-shell' || text === '/bg-shell exec to a file') {
+    const seconds = reportedBackgroundMs() / 1000
+    const sleeps = `sleep ${seconds}`
+    const runs = text === '/bg-shell' ? sleeps : `exec ${sleeps} > run.log 2>&1`
+    const command = text === '/bg-shell' ? 'npm test' : runs
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
     const shToolUseId = 'toolu_shell_e2e'
+    const { randomInt } = require('crypto')
+    const shTaskId = 'b' + Array.from({ length: 8 }, () => randomInt(36).toString(36)).join('')
     const meta = usageMeta()
     append([
       { type: 'user', message: { role: 'user', content: text }, cwd },
@@ -1841,9 +1850,7 @@ function handleLine(line, peerMessage) {
           role: 'assistant',
           id: meta.id,
           model: meta.model,
-          content: [
-            { type: 'tool_use', id: shToolUseId, name: 'Bash', input: { command: 'npm test' } }
-          ],
+          content: [{ type: 'tool_use', id: shToolUseId, name: 'Bash', input: { command } }],
           usage: meta.usage
         },
         cwd
@@ -1855,7 +1862,7 @@ function handleLine(line, peerMessage) {
           stdout: '',
           stderr: '',
           interrupted: false,
-          backgroundTaskId: 'bash_e2e',
+          backgroundTaskId: shTaskId,
           timedOutAfterMs: 120000
         },
         message: {
@@ -1864,7 +1871,7 @@ function handleLine(line, peerMessage) {
             {
               type: 'tool_result',
               tool_use_id: shToolUseId,
-              content: 'Command timed out and was moved to the background (ID: bash_e2e).'
+              content: `Command timed out and was moved to the background (ID: ${shTaskId}).`
             }
           ]
         },
@@ -1874,25 +1881,34 @@ function handleLine(line, peerMessage) {
     // CC§8
     const tasksDir = path.join(home, '.claude-tmp', sessionId, 'tasks')
     fs.mkdirSync(tasksDir, { recursive: true })
-    const outputFd = fs.openSync(path.join(tasksDir, 'bash_e2e.output'), 'a')
-    const seconds = reportedBackgroundMs() / 1000
-    const toolShell = cp.spawn(
-      '/bin/sh',
-      ['-c', `snap=shell-snapshots; eval "sleep ${seconds}"; true`],
-      { stdio: ['ignore', outputFd, 'ignore'], detached: true }
-    )
+    const outputFd = fs.openSync(path.join(tasksDir, `${shTaskId}.output`), 'a')
+    const toolShell = cp.spawn('/bin/sh', ['-c', `snap=shell-snapshots; eval "${runs}"; true`], {
+      stdio: ['ignore', outputFd, 'ignore'],
+      detached: true
+    })
     fs.closeSync(outputFd)
     process.on('exit', () => {
       try {
         process.kill(-toolShell.pid)
       } catch {}
     })
-    const listed = { id: 'bash_e2e', type: 'shell', status: 'running', description: 'npm test' }
+    const listed = { id: shTaskId, type: 'shell', status: 'running', description: command }
     backgroundStillRunning.set(listed.id, listed)
     fireHook('stop', { hook_event_name: 'Stop', background_tasks: [listed] })
 
+    let stoppedInTheTasksMenu = false
+    stopTheShellInTheTasksMenu = () => {
+      stoppedInTheTasksMenu = true
+      process.kill(-toolShell.pid)
+    }
     toolShell.on('exit', () => {
       backgroundStillRunning.delete(listed.id)
+      if (stoppedInTheTasksMenu) {
+        appendToTheQueueLog('enqueue', {
+          content: taskNotification(listed.id, shToolUseId, 'killed', `${command} was stopped`)
+        })
+        return
+      }
       const done = usageMeta()
       append([
         {
@@ -1901,7 +1917,7 @@ function handleLine(line, peerMessage) {
           attachment: {
             type: 'queued_command',
             prompt: taskNotification(
-              'bash_e2e',
+              shTaskId,
               shToolUseId,
               'completed',
               'Background command completed'

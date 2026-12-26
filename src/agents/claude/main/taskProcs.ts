@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import type { ReportedTask } from '@shared/sessionEvent'
 import { descendants, type ProcessTable } from '../../../main/processTable'
 import { makeExec, type Exec } from '../../../main/taskProcs'
 import { looksLikeClaude } from './claudeLiveness'
@@ -99,11 +100,18 @@ async function readClaudeShells(table: ProcessTable, exec: Exec): Promise<Claude
   return { outputOf, listening }
 }
 
-// CC§2 CC§5 CC§8
+// CC§2 CC§8
+export const isTaskOutputOf =
+  (sessionId: string, listed: readonly ReportedTask[]) =>
+  (output: string): boolean =>
+    path.dirname(output).endsWith(`/${sessionId}/tasks`) ||
+    listed.some(({ id }) => output.endsWith(`/tasks/${id}.output`))
+
+// CC§5 CC§8
 export async function inspectTaskProcs(
   table: ProcessTable | null,
   rootPid: number,
-  sessionId: string,
+  isOurs: (output: string) => boolean,
   exec: Exec = defaultExec
 ): Promise<TaskProcs | null> {
   if (!table) return null
@@ -113,10 +121,9 @@ export async function inspectTaskProcs(
   if (!read) claudeShellsOf.set(table, (read = readClaudeShells(table, exec)))
   const seen = await read
   if (!seen) return null
-  const sessionTasks = path.sep + path.join(sessionId, 'tasks')
   const found = await Promise.all(
     [...seen.outputOf].map(async ([pid, name]): Promise<[string, ShellProc] | null> => {
-      if (!path.dirname(name).endsWith(sessionTasks)) return null
+      if (!isOurs(name)) return null
       const tree = descendants(table, pid)
       return [
         path.basename(name, '.output'),

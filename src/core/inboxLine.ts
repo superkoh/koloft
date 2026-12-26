@@ -1,17 +1,12 @@
 import type { InboxCardInput } from '@shared/inbox'
-
-export interface ThingRef {
-  id: string
-  branch?: { repo: string; name: string }
-}
-
-export interface SessionsOnThings {
-  ready(): boolean
-  on(things: ThingRef[]): Promise<Set<string>>
-  onChanged(listener: () => void): () => void
-}
+import type { ThingRef } from './sessionsOnThings'
 
 export const THING_ID = /^[\w.:/#@+=-]{1,200}$/
+
+export interface TakesCareOfIt extends ThingRef {
+  name: string
+  joinsTheLineLater?: true
+}
 
 export interface LineThing extends ThingRef {
   othersAt: number
@@ -19,15 +14,20 @@ export interface LineThing extends ThingRef {
   facts: Record<string, string>
   title: string
   text: string
+  neverHigh?: true
   newestComments?: string
   why: string
   card: Omit<InboxCardInput, 'key' | 'level' | 'title'>
   workspaces?: string[]
+  takenCareOfBy?: TakesCareOfIt[]
 }
+
+export const LEAVES_WITHOUT_A_WORD = null
+export type WhyItIsGone = string | typeof LEAVES_WITHOUT_A_WORD
 
 export interface InboxFeed<Ctx> {
   look(ctx: Ctx): Promise<{ things: LineThing[] }>
-  goneBecause(ctx: Ctx, ids: string[]): Promise<Record<string, string>>
+  goneBecause(ctx: Ctx, ids: string[]): Promise<Record<string, WhyItIsGone>>
   readMore(ctx: Ctx, id: string): Promise<string>
 }
 
@@ -45,7 +45,8 @@ export interface LineAccounts<Ctx> {
   open(accountId: string, signal: AbortSignal): Promise<Ctx | null>
   couldNotLook(accountId: string): Promise<void>
   usedIn(workspace: string): string | undefined
-  useIn(workspace: string, accountId: string): boolean
+  whyNotIn(workspace: string, accountId: string): string | undefined | Promise<string | undefined>
+  useIn(workspace: string, accountId: string): boolean | Promise<boolean>
 }
 
 export interface LineSource<Ctx = unknown> {
@@ -54,6 +55,7 @@ export interface LineSource<Ctx = unknown> {
   feed: InboxFeed<Ctx>
   accounts: LineAccounts<Ctx>
   everyMin(): number
+  settingKeys?: readonly string[]
 }
 
 export const inboxSourcesOf = (startedPlugins: object): LineSource[] =>
