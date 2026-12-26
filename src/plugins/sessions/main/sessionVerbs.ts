@@ -88,11 +88,12 @@ import {
 } from '@core/command'
 import { errorText } from '@core/errorText'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
+import { within } from '@core/within'
 import type { StartSessionOutcome, StartSessionRequest } from '@plugins/inbox/api'
 import { composePrompt, fillSlots } from '@core/prompt'
 import type { Commands } from '@core/commands'
 import type { SessionStarted, SessionStarting } from '@core/moment'
-import { AGENT_SHIM_WAITS_MS } from '@core/command'
+import { A_CLOSE_IS_ANSWERED_WITHIN_MS, AGENT_SHIM_WAITS_MS } from '@core/command'
 import type { ModeClass, SessionBackends } from '@core/agent/sessionBackends'
 import { FROM_A_SESSION, FROM_KOLOFT, koloftSpeaks } from '../shared/messageOpenings'
 import {
@@ -466,6 +467,11 @@ export interface SessionVerbDeps extends Pick<
     inOrder: ClosableSession[],
     tellStarter: (closed: ClosableSession, text: string) => void
   ): void
+  closeNow(
+    inOrder: ClosableSession[],
+    askedBy: string,
+    tell: (closing: ClosableSession, text: string) => void
+  ): Promise<ClosableSession[]>
   overseer: Overseer
   speaksForTheOwner(tabId: string): boolean
   sidebar(): WorkspaceRows[]
@@ -1028,15 +1034,43 @@ async function startedSessionsToClose(
   return found
 }
 
-function startedSessionsLines({ close, kept, open }: StartedSessionsToClose): string[] {
+const titlesOf = (sessions: ClosableSession[]): string =>
+  sessions.map((s) => `"${s.title}"`).join(', ')
+
+function startedSessionsLines(
+  { close, kept, open }: StartedSessionsToClose,
+  closing = 'Also closing'
+): string[] {
   const lines = [
-    close.length &&
-      `Also closing the ended sessions it started: ${close.map((s) => `"${s.title}"`).join(', ')}.`,
+    close.length && `${closing} the ended sessions it started: ${titlesOf(close)}.`,
     kept.length &&
       `Left these ended sessions it started, since closing them would lose this:\n\n${kept.join('\n\n')}`,
     open.length && `Left these sessions it started open: ${open.join(', ')}.`
   ]
   return lines.filter((line): line is string => !!line)
+}
+
+function closeOutcome(
+  target: ClosableSession,
+  started: StartedSessionsToClose,
+  closed: ClosableSession[],
+  told: string[]
+): AgentReply {
+  if (!closed.includes(target)) return refused(`koloft session close: ${told.join('\n\n')}`)
+  const notClosed = started.close.filter((s) => !closed.includes(s))
+  return answered(
+    [
+      `Closed "${target.title}" for good: its tab if it was open, its row in the sidebar, and its git worktree and branch if it had one.`,
+      ...startedSessionsLines(
+        { ...started, close: closed.filter((s) => s !== target) },
+        'Also closed'
+      ),
+      ...(notClosed.length
+        ? [`Did not close these ended sessions it started: ${titlesOf(notClosed)}.`]
+        : []),
+      ...told
+    ].join('\n\n')
+  )
 }
 
 export const THAT_IS_YOU = 'That is you.'
@@ -1635,6 +1669,28 @@ export function sessionVerb(
     )
   }
 
+  const closeAndAnswer = async (
+    target: ClosableSession,
+    started: StartedSessionsToClose,
+    caller: AgentCaller,
+    answerBy: number,
+    tellStarter: (closed: ClosableSession, text: string) => void
+  ): Promise<AgentReply> => {
+    const told: string[] = []
+    const outcome = d
+      .closeNow([target, ...started.close], caller.tabId, (closing, text) => {
+        told.push(text)
+        tellStarter(closing, text)
+      })
+      .then((closed) => closeOutcome(target, started, closed, told))
+    const inTime = await within(outcome, answerBy - Date.now(), target.title).catch(() => null)
+    if (inTime) return inTime
+    void outcome.then(({ text }) => tellFromKoloft(caller.tabId, text))
+    return refused(
+      `koloft session close: "${target.title}" is not closed yet, Koloft is still closing it. Koloft sends you a message once it is closed, or with what stopped it. Wait for that message, and do not go by koloft session list, which may leave the session out before then.`
+    )
+  }
+
   const sessionAct = async (
     sub: string,
     rest: string[],
@@ -1831,6 +1887,7 @@ export function sessionVerb(
     if (Object.hasOwn(SESSION_ACT_USAGE, sub)) return sessionAct(sub, rest, caller, forTheOwner)
     if (sub === 'close') {
       const waitUntil = Date.now() + A_REMOVAL_UNDER_WAY_IS_WAITED_FOR_MS
+      const answerBy = Date.now() + A_CLOSE_IS_ANSWERED_WITHIN_MS
       const ref = rest.length > 0 ? rest.join(' ') : undefined
       let target: ClosableSession = caller.session
       if (ref !== undefined) {
@@ -1846,22 +1903,24 @@ export function sessionVerb(
           `koloft session close: nothing was closed.\n\n${left.join('\n\n')}\n\n${howToCloseAgain(left)}`
         )
       const started = await startedSessionsToClose(d, target, caller.tabId, waitUntil)
-      d.closeSoon([target, ...started.close], (closed, text) => {
+      const closesItself = target.tabId === caller.tabId
+      const tellStarter = (closed: ClosableSession, text: string): void => {
         const [id] = d.startedSessions.startersOf(closed)
         const starter = id === undefined ? undefined : sessionTarget(d, id)
-        if (starter?.tabId && !starter.overseer)
+        const hearsItInTheAnswer = !closesItself && starter?.tabId === caller.tabId
+        if (starter?.tabId && !starter.overseer && !hearsItInTheAnswer)
           deliverOrReport(
             caller,
             starter,
             asItsAgentTakesIt(starter.backend, `${FROM_KOLOFT}${text}`),
             starter.tabId
           )
-      })
+      }
+      if (!closesItself) return closeAndAnswer(target, started, caller, answerBy, tellStarter)
+      d.closeSoon([target, ...started.close], tellStarter)
       return answered(
         [
-          target.tabId === caller.tabId
-            ? 'Closing this session now: its tab, its row in the sidebar, and its git worktree and branch if it has one.'
-            : `Closing "${target.title}" now: its tab if it is open, its row in the sidebar, and its git worktree and branch if it has one.`,
+          'Closing this session now: its tab, its row in the sidebar, and its git worktree and branch if it has one.',
           ...startedSessionsLines(started)
         ].join('\n\n')
       )

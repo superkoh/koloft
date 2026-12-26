@@ -2292,15 +2292,20 @@ const sessionDeps: SessionVerbDeps = {
       : whatClosingWouldLose(target, undefined, waitUntil)
   },
   closeSoon: (inOrder, tellStarter) =>
-    setTimeout(async () => {
-      for (const target of inOrder) {
-        const tell = (text: string): void => {
+    setTimeout(
+      () =>
+        void closeInOrder(inOrder, (target, text) => {
           tellTheOwner(text)
           tellStarter(target, text)
-        }
-        if (!(await closeOrTell(target, tell))) return
-      }
-    }, CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS),
+        }),
+      CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS
+    ),
+  closeNow: (inOrder, askedBy, tell) =>
+    closeInOrder(inOrder, (target, text) => {
+      if (isButlerNow(askedBy)) sendToRenderer(CH.toast.show, text)
+      else tellTheOwner(text)
+      tell(target, text)
+    }),
   overseer: {
     is: isButlerNow,
     peerName: () => asPeerName(butlerNameNow()),
@@ -4889,7 +4894,11 @@ async function endAndRemove(
   const koloftEndsIt = !!liveTabId || !!runningWithNoTabOn
   if (tabId) sendToRenderer(CH.tab.killedByMain, tabId)
   if (liveTabId) {
-    await killTabPty(liveTabId)
+    const ended = await killTabPty(liveTabId)
+    if (!ended && !machine) {
+      tell(`Koloft could not end ${target.title}, so it did not close it.`)
+      return false
+    }
   } else if (runningWithNoTabOn) {
     void sessionBackends.endOnTheMachine(runningWithNoTabOn, target.sessionId)
   } else if (allSessions().some((s) => s.alive && s.sessionId === target.sessionId)) {
@@ -4999,6 +5008,18 @@ function closeOrTell(target: ClosableSession, tell: (text: string) => void): Pro
     tell(`${target.title}: ${String(error)}`)
     return false
   })
+}
+
+async function closeInOrder(
+  inOrder: ClosableSession[],
+  tell: (target: ClosableSession, text: string) => void
+): Promise<ClosableSession[]> {
+  const closed: ClosableSession[] = []
+  for (const target of inOrder) {
+    if (!(await closeOrTell(target, (text) => tell(target, text)))) break
+    closed.push(target)
+  }
+  return closed
 }
 
 async function whatClosingTheRunWouldLose(
