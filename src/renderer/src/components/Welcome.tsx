@@ -15,6 +15,7 @@ import {
   BACKEND_PRODUCT,
   SESSION_BACKENDS,
   backendAvailable,
+  normalizeSessionMethods,
   shortProductList
 } from '@shared/sessionBackend'
 import { agentManifest } from '@core/agent/registry'
@@ -258,6 +259,12 @@ export function Welcome({
     const t = setTimeout(() => setSigningIn(null), SIGN_IN_SETTLE_MS)
     return () => clearTimeout(t)
   }, [signingFor, waiting, accounts])
+
+  const pickByHand = (b: BackendId): void => {
+    if (leaving) return
+    setAgent(b)
+    update({ sessionMethods: normalizeSessionMethods({ ...methods, defaultBackend: b }) })
+  }
 
   const finish = (): void => {
     if (leaving) return
@@ -560,7 +567,7 @@ export function Welcome({
                   aria-selected={b === pick}
                   className={b === pick ? 'on' : ''}
                   onClick={() => {
-                    setAgent(b)
+                    pickByHand(b)
                     setSignError(null)
                   }}
                 >
@@ -715,15 +722,15 @@ export function Welcome({
                 spellCheck={false}
                 autoFocus
                 onKeyDown={(e) => {
-                  if (e.key !== 'Tab') return
+                  if (e.key !== 'Tab' || e.shiftKey || e.nativeEvent.isComposing) return
                   e.preventDefault()
-                  setAgent(nextAgent(pick, methods))
+                  pickByHand(nextAgent(pick, methods))
                 }}
               />
               <button
                 className="wl-agtag"
                 tabIndex={-1}
-                onClick={() => setAgent(nextAgent(pick, methods))}
+                onClick={() => pickByHand(nextAgent(pick, methods))}
               >
                 <SessionBackendIcon backend={pick} size={12} decorative />
                 {BACKEND_LABEL[pick]}

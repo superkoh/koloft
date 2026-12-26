@@ -76,6 +76,14 @@ function countLine(n: number): string {
   return n === 1 ? '1 conversation' : `${n} conversations`
 }
 
+type SearchLeft = 'all' | 'machines' | 'none'
+
+function searchLine(left: SearchLeft, n: number): string {
+  if (left === 'all') return 'Searching…'
+  if (left === 'none') return countLine(n)
+  return `${countLine(n)} ${n ? 'so far' : 'yet'} · a machine is still answering`
+}
+
 function startLabel(asksAssist: boolean, backend: string | undefined): string {
   const verb = asksAssist ? 'Ask AI' : 'Start'
   if (backend) return `${verb} · ${backend}`
@@ -158,7 +166,7 @@ export function CommandPalette({
   const [composing, setComposing] = useState(false)
   const [mode, setMode] = useState<'ask' | 'thinking' | 'search'>('ask')
   const [hits, setHits] = useState<SessionSearchHit[]>([])
-  const [searchDone, setSearchDone] = useState(false)
+  const [searchLeft, setSearchLeft] = useState<SearchLeft>('all')
   const [listOpen, setListOpen] = useState(false)
   const [grown, setGrown] = useState({ typed: '', rows: SESSION_ROWS_PER_BATCH })
   const [pictures, setPictures] = useState<PastedPicture[]>([])
@@ -299,12 +307,13 @@ export function CommandPalette({
     if (!typed || !scan) return
     const id = ++lastSearchId
     setHits([])
-    setSearchDone(false)
+    setSearchLeft('all')
     const off = window.api.sessions.onSearchHits((found) => {
       if (found.searchId !== id) return
       if (found.hits.length)
         setHits((had) => [...had, ...found.hits].sort((a, b) => b.row.mtime - a.row.mtime))
-      if (found.done) setSearchDone(true)
+      if (found.done) setSearchLeft('none')
+      else if (found.onlyMachinesLeft) setSearchLeft('machines')
     })
     let sent = false
     const timer = setTimeout(() => {
@@ -451,7 +460,7 @@ export function CommandPalette({
     if (mode === 'search')
       return (
         <div className="pal-results" ref={listRef}>
-          <div className="pal-count">{searchDone ? countLine(hits.length) : 'Searching…'}</div>
+          <div className="pal-count">{searchLine(searchLeft, hits.length)}</div>
           <div className="restore-list" role="listbox" aria-label="Conversations">
             {hits.map((h, i) => (
               <button

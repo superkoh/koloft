@@ -6,6 +6,8 @@ import { turnErrorLine } from '@shared/turns'
 import { firstFreeNameIfAny, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { errorText } from '@core/errorText'
 import { branchExists, type GitOut } from '@core/worktree'
+import type { Host } from './host/host'
+import { WantsSignIn } from './remote/ssh'
 import type {
   BackendSessionRow,
   ResumeFailure,
@@ -69,6 +71,15 @@ export function dirExistsSync(p: string): boolean {
   } catch {
     return false
   }
+}
+
+export function dirProbeOn(
+  host: Pick<Host, 'dirExistsOrThrow' | 'keyed'>
+): (dir: string) => Promise<boolean> {
+  return (dir) =>
+    host.dirExistsOrThrow(host.keyed(dir)).catch((error) => {
+      throw error instanceof WantsSignIn ? error : new MachineOutOfReach(errorText(error))
+    })
 }
 
 export function gitProbes(git: GitOut): Pick<ResumeProbes, 'branchExists' | 'headAt'> {
@@ -155,6 +166,7 @@ export function planResume(
   bucketDir?: string
 ): Promise<ResumePlan> {
   return planWithProbes(row, probes, bucketDir).catch((error): ResumePlan => {
+    if (error instanceof WantsSignIn) return { action: 'unavailable', reason: 'sign-in-first' }
     if (!(error instanceof MachineOutOfReach)) throw error
     return { action: 'unavailable', reason: 'unreachable' }
   })

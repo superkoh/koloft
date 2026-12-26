@@ -245,6 +245,7 @@ interface PinnedFormats {
           at: number
           cutShort?: 'failed' | 'interrupted'
           error?: string
+          usedATool?: true
         }
         onlyAnsweredANudge: boolean
         endedAfterTheNextBegan?: boolean

@@ -1,6 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { inspect } from 'util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { codexOwnCopy } from '../../src/agents/codex/main/codexRuntime'
 import { PtyManager } from '../../src/main/ptyManager'
@@ -80,8 +81,8 @@ describe('Codex shell runtime', () => {
       failure = error
     }
     expect(failure).toBeInstanceOf(Error)
-    expect(String(failure)).not.toContain('fixture-private')
-    expect(Object.keys(failure as object)).toEqual([])
+    expect(inspect(failure, { showHidden: true })).not.toContain('fixture-private')
+    expect({ ...(failure as object) }).toEqual({ why: 'shell-exited' })
   })
 
   it('uses the guarded fixture binary without executing profiles', async () => {
