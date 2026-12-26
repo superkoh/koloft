@@ -1,15 +1,7 @@
-import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import {
-  agySessionCalls,
-  installAgy,
-  seedSettings,
-  trustInAgy,
-  type AgyCall,
-  type E2EEnv
-} from './helpers/env'
+import { agySessionCalls, seedSettings, type AgyCall, type E2EEnv } from './helpers/env'
 import { listMade, startListServer, type ListSays } from './helpers/agentVersionList'
 import { closeSettings } from './helpers/extensions'
 import {
@@ -18,7 +10,8 @@ import {
   installerThatPutsTheAskedVersionInPlace,
   koloftReadsItsListFrom,
   koloftsCopyIs,
-  rowInSettings
+  rowInSettings,
+  thePersonsOwnAgyIsOnTheirPath
 } from './helpers/ownCopy'
 import {
   agyConversationOnceFirstTurnEnded,
@@ -37,16 +30,6 @@ const THEIRS = '999.0.0'
 const OLDER_THAN_THEIRS = '500.0.0'
 
 const listed: ListSays = { agy: [{ version: OLDER_THAN_THEIRS, koloft: '0.1.0' }] }
-
-function thePersonsOwnAgyIsOnTheirPath(env: E2EEnv): string {
-  installAgy(env)
-  trustInAgy(env, env.workspaces.a)
-  delete env.launchEnv.KOLOFT_AGY_CMD
-  env.launchEnv.SHELL = '/bin/zsh'
-  fs.writeFileSync(path.join(env.home, '.zprofile'), `export PATH="${env.fakeBin}:$PATH"\n`)
-  fs.writeFileSync(path.join(env.fakeBin, 'fake-agy-version'), THEIRS)
-  return path.join(env.fakeBin, 'agy')
-}
 
 async function startAgy(page: Page, env: E2EEnv): Promise<AgyCall> {
   const before = agySessionCalls(env).length
@@ -76,7 +59,7 @@ test("while the signed list names no Antigravity a tab runs the person's own agy
   env
 }) => {
   seedSettings(env, { hintsOff: true })
-  const personsAgy = thePersonsOwnAgyIsOnTheirPath(env)
+  const personsAgy = thePersonsOwnAgyIsOnTheirPath(env, THEIRS)
   installerThatPutsTheAskedVersionInPlace(env)
   const server = await startListServer()
   const start = Date.now()

@@ -122,6 +122,27 @@ export async function koloftRelaunchedWithWhatItRemembered(): Promise<void> {
   ownPicks = new SessionOwnPicks(path.join(home, 'session-own-picks.json'))
 }
 
+export async function koloftUpdatedWhileTheTabRanOn(
+  tabId: string,
+  asSaved: (facts: Record<string, unknown>) => Record<string, unknown>
+): Promise<void> {
+  let saved = ''
+  Object.assign(pty, {
+    get: (id: string) => ({ id, proc: { pid: process.pid } }),
+    noteAgentFacts: (_id: string, facts: unknown) => (saved = JSON.stringify(facts))
+  })
+  sessions.noteFactsForTheNextKoloft()
+  sessions['runs'].clear()
+  pty.removeAllListeners()
+  await koloftRelaunchedWithWhatItRemembered()
+  sessions = new AgySessions(path.join(home, 'agy-sessions.json'), sessions['deps'])
+  sessions.takeBack({
+    tabId,
+    facts: asSaved(JSON.parse(saved)),
+    logBytesWhenKoloftLeft: fs.statSync(tabEnv(tabId).KOLOFT_AGY_LOG!).size
+  })
+}
+
 export let server: http.Server
 export let apiCalls: { method: string; body: unknown }[]
 

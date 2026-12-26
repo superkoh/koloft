@@ -44,7 +44,7 @@ import { signInThroughATabThatCanAskFirst } from '../../src/main/host/sshHost'
 import { forgetAgentsInLoginShell } from '../../src/main/loginShell'
 import { terminalSignInsOf } from '../../src/main/terminalSignIn'
 import type { TestedVersions } from '../../src/main/testedVersions'
-import type { AccountView } from '../../src/shared/types'
+import type { AccountView, CreateTabOptions } from '../../src/shared/types'
 import type { ListSays } from '../e2e/helpers/agentVersionList'
 import { startToolShimAsKoloftDoes } from './helpers/agentShims'
 import {
@@ -77,16 +77,6 @@ const GOOGLE = 'EQHXZ8M8AV'
 const SOMEBODY_ELSE = 'ABCDE12345'
 const ONLY_A_NEWER_AGY_KNOWS_IT = 'a-value-only-a-newer-agy-knows'
 
-const ENV_THE_TESTS_SET = [
-  'SHELL',
-  'ZDOTDIR',
-  'KOLOFT_TEST_TOOL_INSTALLER',
-  'KOLOFT_TEST_BACKGROUND',
-  'KOLOFT_KEYCHAIN_FILE',
-  'KOLOFT_AGY_CMD',
-  'AGY_CLI_DISABLE_AUTO_UPDATE'
-]
-
 let world: World
 let list: TestedVersions
 let agy: StartedAgent
@@ -96,7 +86,7 @@ let behindTheTabs: Promise<void>[]
 let said: string[]
 let signInLines: string[]
 let sentToTheMachine: string[]
-let envBefore: Record<string, string | undefined>
+let assist: { role: string } | undefined
 
 const { inHome, linesOf, installs, installOf, theDownload, writeInstaller, listFor, aNewListSays } =
   ownCopyTestsOf({
@@ -262,7 +252,7 @@ const sessionsOfKoloft = (): KoloftSessions =>
     docsWritingOn: () => false,
     builtInStatusLine: () => undefined,
     skipPermissions: () => false,
-    assistOf: () => undefined,
+    assistOf: () => assist,
     browserEndpoint: () => '',
     playwrightBin: inHome('tools'),
     agentTools: { enabled: () => false, answer: () => {} },
@@ -293,8 +283,10 @@ async function koloftStartsAgain(): Promise<void> {
   koloftStarts()
 }
 
-async function startTab(tabId: string): Promise<void> {
-  expect(await backend.create({ kind: 'agy', cwd: world.repo, tabId })).toMatchObject({ ok: true })
+async function startTab(tabId: string, how: Partial<CreateTabOptions> = {}): Promise<void> {
+  expect(await backend.create({ kind: 'agy', cwd: world.repo, tabId, ...how })).toMatchObject({
+    ok: true
+  })
   const tab = terminals.started.at(-1)!
   expect(tab.id).toBe(tabId)
   await promisify(execFile)(tab.executable!, tab.argv, {
@@ -324,6 +316,9 @@ function writeIn(file: string, text: string): void {
 const theirSettingsHold = (toolPermission: string): void =>
   writeIn(path.join(personsGemini(), 'antigravity-cli/settings.json'), `{"x":"${toolPermission}"}`)
 
+const settingsOfAccount = (name: string): string =>
+  path.join(agyHomeOf(world.userData, name), 'antigravity-cli/settings.json')
+
 const theAccountIsSignedIn = (): void => {
   const home = agyHomeOf(world.userData, ACCOUNT)
   writeIn(agyTokenFile(home), '{"token":"made-up"}')
@@ -331,11 +326,11 @@ const theAccountIsSignedIn = (): void => {
 }
 
 beforeEach(() => {
-  envBefore = Object.fromEntries(ENV_THE_TESTS_SET.map((name) => [name, process.env[name]]))
   world = makeWorld()
   teamThatSigned.clear()
   behindTheTabs = []
   said = []
+  assist = undefined
   signInLines = []
   sentToTheMachine = []
   for (const tool of ['playwright-cli', 'gh']) writeIn(inHome(`tools/${tool}`), '')
@@ -345,13 +340,13 @@ beforeEach(() => {
   fs.writeFileSync(inHome('agy-of-any-version'), agyThatSays('@VERSION@'))
   fs.writeFileSync(inHome('.zshrc'), `export PATH="${path.dirname(personsAgy())}:/usr/bin:/bin"\n`)
   fs.writeFileSync(inHome('keychain.json'), '{}')
-  process.env.SHELL = '/bin/zsh'
-  process.env.ZDOTDIR = world.home
-  process.env.KOLOFT_TEST_TOOL_INSTALLER = inHome('installer')
-  process.env.KOLOFT_TEST_BACKGROUND = '1'
-  process.env.KOLOFT_KEYCHAIN_FILE = inHome('keychain.json')
-  delete process.env.KOLOFT_AGY_CMD
-  delete process.env.AGY_CLI_DISABLE_AUTO_UPDATE
+  vi.stubEnv('SHELL', '/bin/zsh')
+  vi.stubEnv('ZDOTDIR', world.home)
+  vi.stubEnv('KOLOFT_TEST_TOOL_INSTALLER', inHome('installer'))
+  vi.stubEnv('KOLOFT_TEST_BACKGROUND', '1')
+  vi.stubEnv('KOLOFT_KEYCHAIN_FILE', inHome('keychain.json'))
+  vi.stubEnv('KOLOFT_AGY_CMD', undefined)
+  vi.stubEnv('AGY_CLI_DISABLE_AUTO_UPDATE', undefined)
   forgetAgentsInLoginShell()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   noteWhatRunsBehindTheTabs()
@@ -364,9 +359,7 @@ afterEach(async () => {
   await whatRunsBehindTheTabsEnded()
   await backend.endBeforeQuit(A_QUIT_ENDS_EVERYTHING)
   vi.restoreAllMocks()
-  for (const [name, value] of Object.entries(envBefore))
-    if (value === undefined) delete process.env[name]
-    else process.env[name] = value
+  vi.unstubAllEnvs()
   forgetAgentsInLoginShell()
   await world.gone()
 })
@@ -563,6 +556,36 @@ describe('a person’s own agy newer than the listed version', () => {
     expect(said).toEqual([...saysBoth(LISTED), ...saysBoth(NEXT)])
   })
 
+  it.each<{ what: string; starts: () => Promise<void> }>([
+    { what: 'a scheduled run', starts: () => startTab('run', { scheduled: true }) },
+    {
+      what: 'a session handed the owner’s words',
+      starts: () => startTab('helper', { ownerWords: 'tidy the readme' })
+    },
+    { what: 'the butler', starts: () => startTab('butler', { conductor: true }) },
+    {
+      what: 'an Assist session',
+      starts: async () => {
+        assist = { role: 'You are Assist.' }
+        await startTab('assist')
+        assist = undefined
+      }
+    }
+  ])(
+    'is not said when $what runs the copy first, and is then said once, when a person opens a tab',
+    async ({ starts }) => {
+      thePersonHas(NEWER)
+      koloftHas(LISTED)
+      await theListNames(LISTED)
+      expect(await whatRan(starts)).toBe(copyOf(LISTED))
+      expect(said).toEqual([])
+      await startTab('opened by a person')
+      expect(said).toEqual(saysBoth(LISTED))
+      await startTab('and one more')
+      expect(said).toEqual(saysBoth(LISTED))
+    }
+  )
+
   it('that is not newer is never spoken of', async () => {
     thePersonHas(OLDER)
     koloftHas(LISTED)
@@ -599,6 +622,38 @@ describe('a person’s own agy newer than the listed version', () => {
     expect(await aTabThatStartsRuns('known values')).toBe(copyOf(LISTED))
   })
 
+  it.each<{ where: string; itGetsThere: () => Promise<void> }>([
+    {
+      where: 'was left in the account’s own folder by a tab, after they deleted it from ~/.gemini',
+      itGetsThere: async () => {
+        theirSettingsHold(ONLY_A_NEWER_AGY_KNOWS_IT)
+        await startTab('while-they-had-it')
+        fs.rmSync(path.join(personsGemini(), 'antigravity-cli/settings.json'))
+        await koloftStartsAgain()
+        await theListNames(LISTED)
+      }
+    },
+    {
+      where: 'was saved in the folder of an account other than the one tabs start on',
+      itGetsThere: async () =>
+        writeIn(settingsOfAccount('spare'), `{"y":"${ONLY_A_NEWER_AGY_KNOWS_IT}"}`)
+    }
+  ])(
+    'runs in tabs while a value the copy does not know $where, and the copy runs once it is gone from there and Koloft opens again',
+    async ({ itGetsThere }) => {
+      thePersonHas(NEWER)
+      koloftHas(LISTED)
+      await theListNames(LISTED)
+      await itGetsThere()
+      expect(await aTabThatStartsRuns('held in the account’s folder')).toBe(personsAgy())
+
+      for (const name of [ACCOUNT, 'spare']) fs.rmSync(settingsOfAccount(name), { force: true })
+      await koloftStartsAgain()
+      await theListNames(LISTED)
+      expect(await aTabThatStartsRuns('gone')).toBe(copyOf(LISTED))
+    }
+  )
+
   it('runs in the next tab once they save a value the copy does not know while Koloft is open', async () => {
     thePersonHas(NEWER)
     koloftHas(LISTED)
@@ -622,8 +677,8 @@ describe('a person’s own agy newer than the listed version', () => {
 // AGY§43 PLATFORM§104
 describe('the download from Google', () => {
   beforeEach(async () => {
-    delete process.env.KOLOFT_TEST_BACKGROUND
-    delete process.env.KOLOFT_TEST_TOOL_INSTALLER
+    vi.stubEnv('KOLOFT_TEST_BACKGROUND', undefined)
+    vi.stubEnv('KOLOFT_TEST_TOOL_INSTALLER', undefined)
     thePersonHas(OLDER)
     writeProgram(inHome('from-google/antigravity'), agyThatSays(LISTED))
     execFileSync('/usr/bin/tar', [

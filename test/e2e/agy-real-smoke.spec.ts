@@ -1,7 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { createServer, type AddressInfo } from 'net'
-import { execFileSync, spawn, spawnSync } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
 import type { Locator, Page } from '@playwright/test'
 import type { SessionUsage } from '../../src/shared/types'
 import { TESTED_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
@@ -10,13 +9,17 @@ import { listMade, startListServer } from './helpers/agentVersionList'
 import {
   agySessionCalls,
   E2E_AGY_ACCOUNT,
-  installAgy,
   ownersGemini,
+  processesNaming,
   seedSettings,
-  trustInAgy,
   type E2EEnv
 } from './helpers/env'
-import { koloftReadsItsListFrom, koloftsCopyIs } from './helpers/ownCopy'
+import { portFreeOnTheMac } from './helpers/fixtureServer'
+import {
+  koloftReadsItsListFrom,
+  koloftsCopyIs,
+  thePersonsOwnAgyIsOnTheirPath
+} from './helpers/ownCopy'
 import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
@@ -54,14 +57,6 @@ interface ModelCall {
   ran?: string
 }
 
-async function freePort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
-  const { port } = server.address() as AddressInfo
-  await new Promise((ok) => server.close(ok))
-  return port
-}
-
 const versionOfRealAgy = (home: string): string =>
   execFileSync(REAL_AGY, ['--version'], {
     env: { HOME: home, PATH: '/usr/bin:/bin', WSL_INTEROP: 'koloft' },
@@ -78,14 +73,9 @@ async function realAgyIsKoloftsCopy(
   turns(): ModelCall[]
   stop(): Promise<void>
 }> {
-  installAgy(env)
-  trustInAgy(env, env.workspaces.a)
+  thePersonsOwnAgyIsOnTheirPath(env, thePersonsOwn)
   seedSettings(env, { hintsOff: true, skipPermissions: false, koloftPicks })
-  delete env.launchEnv.KOLOFT_AGY_CMD
-  env.launchEnv.SHELL = '/bin/zsh'
   env.launchEnv.WSL_INTEROP = 'koloft'
-  fs.writeFileSync(path.join(env.home, '.zprofile'), `export PATH="${env.fakeBin}:$PATH"\n`)
-  fs.writeFileSync(path.join(env.fakeBin, 'fake-agy-version'), thePersonsOwn)
 
   const version = versionOfRealAgy(env.home)
   const folder = path.join(env.userData, 'agy-cli', version)
@@ -100,7 +90,7 @@ async function realAgyIsKoloftsCopy(
   )
   koloftReadsItsListFrom(list, env)
 
-  const port = await freePort()
+  const port = await portFreeOnTheMac()
   const log = path.join(env.home, 'stand-in-model.jsonl')
   const model = spawn(
     process.execPath,
@@ -146,9 +136,6 @@ const sessionOf = (
     id
   )
 
-const runsFrom = (folder: string): boolean =>
-  spawnSync('/usr/bin/pgrep', ['-f', folder]).status === 0
-
 function saysItDoesNotUpdateItself(env: E2EEnv): boolean {
   const logs = path.join(env.userData, 'agy-homes', E2E_AGY_ACCOUNT, 'antigravity-cli', 'log')
   return fs
@@ -188,7 +175,7 @@ test('real Antigravity, signed by Google, runs as Koloft’s own copy and does n
 
     await sendShortcut(app, 'shortcut:close-tab')
     await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
-    await expect.poll(() => runsFrom(agy.folder), { timeout: 30_000 }).toBe(false)
+    await expect.poll(() => processesNaming(agy.folder), { timeout: 30_000 }).toEqual([])
     await row.click()
     await expect
       .poll(async () => (await sessionOf(page, id))?.alive, { timeout: 60_000 })

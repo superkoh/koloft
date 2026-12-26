@@ -126,6 +126,7 @@ import {
   server,
   koloftQuitWithTheMirrorAsItIsNow,
   koloftRelaunchedWithWhatItRemembered,
+  koloftUpdatedWhileTheTabRanOn,
   useAgySessions
 } from '../../helpers/agySessions'
 import { filesToldToASessionThatWroteThemAll } from '../../helpers/toldToAnotherSession'
@@ -864,6 +865,38 @@ describe.each([
   ])('one $was', async ({ asked, shown, listed, named }) => {
     fake.listedModels = listed ?? (async () => LISTED)
     await ranOnce(asked, shown)
+    expect(await openedAgainOn(A)).toEqual(named)
+  })
+
+  // ADR-0062 AGY§43
+  it.runIf(!host).each<{
+    was: string
+    asSaved: (facts: Record<string, unknown>) => Record<string, unknown>
+    shownAfter: Shown
+    named: string[]
+  }>([
+    {
+      was: 'whose model nobody picked names nothing, though the Koloft before saved the id agy 1.6.4 shows as what it ran on',
+      asSaved: ({ runsOnModel: _notSavedThen, ...facts }) => ({
+        ...facts,
+        runsOn: 'neon-high high'
+      }),
+      shownAfter: asAgy164Shows('gemini-4-neon-high', NEON_HIGH),
+      named: []
+    },
+    {
+      was: 'moved with /model to Flash at low names Flash at low, though the move is the first thing the new Koloft sees of it',
+      asSaved: (facts) => facts,
+      shownAfter: asAgy164Shows('gemini-3.8-flash-low', FLASH_LOW),
+      named: ['--model gemini-3.8-flash', '--effort low']
+    }
+  ])('one that ran on while Koloft was updated, $was', async ({ asSaved, shownAfter, named }) => {
+    fake.listedModels = async () => LISTED
+    const { id } = await sessions.launch({ kind: 'agy', cwd: cwd() })
+    await agyShows(id, A, [asAgy164Shows('gemini-4-neon-high', NEON_HIGH)])
+    await koloftUpdatedWhileTheTabRanOn(id, asSaved)
+    await agyShows(id, A, [shownAfter])
+    await sessions.stop(id)
     expect(await openedAgainOn(A)).toEqual(named)
   })
 

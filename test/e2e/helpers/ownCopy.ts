@@ -4,7 +4,7 @@ import type { Locator, Page } from '@playwright/test'
 import type { BackendAvailability, BackendId } from '../../../src/shared/types'
 import { LIST_PUBLIC_KEY, type ListServer } from './agentVersionList'
 import { expect } from './app'
-import type { E2EEnv } from './env'
+import { installAgy, trustInAgy, type E2EEnv } from './env'
 import { EXT, openSettings } from './extensions'
 import type { AgentName } from './p1'
 
@@ -17,6 +17,16 @@ export function installerThatPutsTheAskedVersionInPlace(env: E2EEnv): void {
     { mode: 0o755 }
   )
   env.launchEnv.KOLOFT_TEST_TOOL_INSTALLER = installer
+}
+
+export function thePersonsOwnAgyIsOnTheirPath(env: E2EEnv, version: string): string {
+  installAgy(env)
+  trustInAgy(env, env.workspaces.a)
+  delete env.launchEnv.KOLOFT_AGY_CMD
+  env.launchEnv.SHELL = '/bin/zsh'
+  fs.writeFileSync(path.join(env.home, '.zprofile'), `export PATH="${env.fakeBin}:$PATH"\n`)
+  fs.writeFileSync(path.join(env.fakeBin, 'fake-agy-version'), version)
+  return path.join(env.fakeBin, 'agy')
 }
 
 export function koloftReadsItsListFrom(server: ListServer, env: E2EEnv): void {
