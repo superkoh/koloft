@@ -3153,6 +3153,11 @@ app.whenReady().then(() => {
     })
   removeRemoteTabFilesNoLiveTabNeeds()
   const expiredGitAccountCards = new ExpiredGitAccountCards(inboxService)
+  const followExpiredGitAccounts = (): void => {
+    if (!gitAccounts || !workspaceMgr) return
+    const machines = workspaceMgr.remoteTargets().map((t) => t.host)
+    expiredGitAccountCards.follow(gitAccounts.views(), machines)
+  }
   gitAccounts = new GitAccountService({
     userData: app.getPath('userData'),
     requestDir: gitRequestDir,
@@ -3170,7 +3175,7 @@ app.whenReady().then(() => {
     progress: (p) => sendToRenderer(CH.gitAccounts.loginProgress, p),
     accountsChanged: (views) => {
       sendToRenderer(CH.gitAccounts.update, views)
-      expiredGitAccountCards.follow(views)
+      followExpiredGitAccounts()
     },
     picksChanged: () => {
       startedPlugins.github.sweepNow()
@@ -3467,6 +3472,7 @@ app.whenReady().then(() => {
     gitPickable: (wsPath) => !!gitAccounts?.pickableOnMachine(wsPath),
     answeredAboutItsSettings: (wsPath) => projectSettingsAsks.hasAnswersFor(wsPath),
     onRescanned: (wsPaths) => {
+      followExpiredGitAccounts()
       void freshness?.refreshLocal(wsPaths)
       void gitAccounts?.refreshRepoKeys(wsPaths).then(() => workspaceMgr?.restampLive())
       startedPlugins.github.sweepNow()

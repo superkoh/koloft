@@ -153,14 +153,15 @@ async function claudeOnThisMac(s: Switches): Promise<string> {
   const backend = claudeBackendIn(world, pty, {
     machine: { run: recordingSsh().run },
     withPlugin: s.agentTools,
-    hookSettings: (tabId, allowKoloft, conductor, playwrightServers) =>
+    hookSettings: (tabId, allowKoloft, conductor, playwrightServers, claude) =>
       (written = writeTabHookSettings(
         hookPaths,
         tabId,
         s.statusLine ? statusLineSetting(statusline) : undefined,
         allowKoloft,
         conductor,
-        playwrightServers
+        playwrightServers,
+        claude
       ))
   })
   const made = await backend.create({ kind: 'claude', cwd: world.repo, tabId: TAB })

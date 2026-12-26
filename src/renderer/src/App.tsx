@@ -871,23 +871,30 @@ export default function App(): JSX.Element {
     return window.api.workspace.onRows(take)
   }, [setWorkspaceRows])
 
+  const showAddedWorkspace = useCallback(
+    (path: string): void => {
+      setSidebarHidden(false)
+      useStore.getState().selectAddedWorkspace(path)
+    },
+    [setSidebarHidden]
+  )
   const addWorkspace = useCallback(async (): Promise<boolean> => {
     const picked = await window.api.workspace.pickFolder()
     if (!picked) return false
     const r = await window.api.workspace.add(picked)
     if (r.code === 'rejected-worktree') showToast('Pick the repo root instead')
     else if (r.code === 'not-found') showToast('That folder does not exist')
-    else if (r.code === 'added') setSidebarHidden(false)
+    else if (r.code === 'added') showAddedWorkspace(r.path)
     return r.code === 'added' || r.code === 'exists'
-  }, [showToast, setSidebarHidden])
+  }, [showToast, showAddedWorkspace])
   const addRemoteWorkspace = useCallback(
     async (key: string): Promise<void> => {
       setRemoteDialog(false)
       const r = await window.api.workspace.add(key)
       if (r.code === 'exists') showToast('Already added')
-      else if (r.code === 'added') setSidebarHidden(false)
+      else if (r.code === 'added') showAddedWorkspace(r.path)
     },
-    [showToast, setSidebarHidden]
+    [showToast, showAddedWorkspace]
   )
   useEffect(() => window.api.shortcuts.onAddWorkspace(() => void addWorkspace()), [addWorkspace])
   useEffect(() => {
