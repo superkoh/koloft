@@ -16,11 +16,6 @@ const INSPECTION_DEADLINE_MS = 5000
 const defaultExec: Exec = makeExec(INSPECTION_DEADLINE_MS)
 
 // CC§8
-function isToolShell(command: string): boolean {
-  return /shell-snapshots/.test(command) || /(^|\/)(zsh|bash|sh) -c .*\beval\b/.test(command)
-}
-
-// CC§8
 function taskOutputHeldBy(stdout: string): Map<number, string> {
   const out = new Map<number, string>()
   let pid = 0
@@ -57,10 +52,9 @@ interface ClaudeShells {
 
 const claudeShellsOf = new WeakMap<ProcessTable, Promise<ClaudeShells | null>>()
 
-function toolShellsUnder(table: ProcessTable, pid: number): number[] {
-  return (table.childrenOf.get(pid) ?? []).filter((k) =>
-    isToolShell(table.byPid.get(k)?.command ?? '')
-  )
+// CC§8
+function childrenLeadingTheirOwnGroup(table: ProcessTable, pid: number): number[] {
+  return (table.childrenOf.get(pid) ?? []).filter((k) => table.byPid.get(k)?.pgid === k)
 }
 
 function anAncestorHoldsTheSameOutput(
@@ -80,19 +74,18 @@ function anAncestorHoldsTheSameOutput(
 
 // CC§8
 async function readClaudeShells(table: ProcessTable, exec: Exec): Promise<ClaudeShells | null> {
-  const shells = table.rows
-    .filter((row) => looksLikeClaude(row.command) && !isToolShell(row.command))
-    .flatMap((row) => toolShellsUnder(table, row.pid))
-  if (!shells.length) return { outputOf: new Map(), listening: new Set() }
-  const [files, listening] = await Promise.all([
-    exec('lsof', ['-n', '-P', '-a', '-p', shells.join(','), '-Ffn']),
-    listeningPids(
-      shells.flatMap((pid) => descendants(table, pid)),
-      exec
-    )
-  ])
+  const mayBeShells = table.rows
+    .filter((row) => looksLikeClaude(row.command))
+    .flatMap((row) => childrenLeadingTheirOwnGroup(table, row.pid))
+  if (!mayBeShells.length) return { outputOf: new Map(), listening: new Set() }
+  const files = await exec('lsof', ['-n', '-P', '-a', '-p', mayBeShells.join(','), '-Ffn'])
   if (!files.trim()) return null
-  return { outputOf: taskOutputHeldBy(files), listening }
+  const outputOf = taskOutputHeldBy(files)
+  const listening = await listeningPids(
+    [...outputOf.keys()].flatMap((pid) => descendants(table, pid)),
+    exec
+  )
+  return { outputOf, listening }
 }
 
 // CC§2 CC§5 CC§8

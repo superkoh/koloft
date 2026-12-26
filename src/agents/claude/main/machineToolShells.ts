@@ -41,8 +41,10 @@ export const TOOL_SHELLS_IN_FLIGHT =
   `\\( -path /proc/self/fd/1 -printf '${LOOKED}\\n' \\) -o \\( \\( -name 1 -o -name '[1-9][0-9]*' \\) ` +
   `-lname '*/tasks/*.output' -printf '%h %f %l\\n' \\) 2>/dev/null | ` +
   `while read -r td tf tl; do d="\${td%/fd}"; if [ "$td" = ${LOOKED} ]; then echo ${LOOKED}; ` +
-  `else grep -qs shell-snapshots "$d/cmdline" && echo "\${d#/proc/} $tf $tl"; fi; done | awk '${ONE_TASK_OUTPUT_PER_SHELL}')"; ` +
-  `else ts="$(ps -axww -o pid= -o command= | awk '/shell-snap[s]hots/ { printf "%s%s", c, $1; c = "," }')"; ` +
+  `else { read -r st < "$d/stat"; } 2>/dev/null || continue; set -- \${st##*[!0-9A-Za-z -] }; ` +
+  `[ "$3" = "\${d#/proc/}" ] && grep -qsi claude "/proc/$2/cmdline" && echo "\${d#/proc/} $tf $tl"; fi; done | awk '${ONE_TASK_OUTPUT_PER_SHELL}')"; ` +
+  `else ts="$(ps -axww -o pid= -o ppid= -o pgid= -o command= | awk '$1 == $3 { from[$1] = $2 } tolower($0) ~ /claude/ { claude[$1] = 1 } ` +
+  `END { for (p in from) if (from[p] in claude) { printf "%s%s", c, p; c = "," } }')"; ` +
   `if [ -z "$ts" ]; then ts=${LOOKED}; else o="$(lsof -n -P -a -p "$ts" -Fpfn 2>/dev/null)"; ts=; ` +
   `[ -n "$o" ] && ts="${LOOKED}$(printf '\\n'; printf '%s\\n' "$o" | ` +
   `awk '/^p/ { p = substr($0, 2) } /^f/ { f = substr($0, 2) } /^n.*\\/tasks\\/.*\\.output$/ { print p, f, substr($0, 2) }' | ` +
