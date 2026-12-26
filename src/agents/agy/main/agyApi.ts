@@ -3,7 +3,7 @@ import { execFile, type ExecFileException } from 'child_process'
 import { promisify } from 'util'
 import { errorText } from '@core/errorText'
 import { sleep } from '@core/sleep'
-import { nonEmptyString, record } from '@core/unknownValue'
+import { jsonRecord, nonEmptyString, record } from '@core/unknownValue'
 import type { QuestionAnswer } from '@core/agent/ask'
 
 const exec = promisify(execFile)
@@ -158,50 +158,185 @@ export function backgroundTasksIn(reply: unknown, conversationId: string): AgyBa
 }
 
 export interface PendingInteraction {
+  conversationId: string
   trajectoryId: string
   stepIndex: number
-  kind: 'command' | 'file' | 'question'
-  target?: string
-  read?: true
+  waitingSince: string
+  shownAt: number
+  command?: string
+  file?: { path: string; reads: boolean }
+  mcp?: { target: string; call: Record<string, unknown> }
+  otherwise?: string
   questions?: { question: string; options: { id: string; text: string }[]; multiSelect?: true }[]
 }
 
-const WAITING = 'CORTEX_STEP_STATUS_WAITING'
+export type ReadScreen = () => Promise<string[] | undefined>
 
-// AGY§16
-function pendingOf(trajectory: Record<string, unknown>): PendingInteraction | undefined {
-  const steps = Array.isArray(trajectory.steps) ? trajectory.steps : []
-  const stepIndex = steps.length - 1
-  const step = record(steps[stepIndex])
-  if (step.status !== WAITING || typeof trajectory.trajectoryId !== 'string') return undefined
-  const asked = record(step.requestedInteraction)
-  const base = { trajectoryId: trajectory.trajectoryId, stepIndex }
-  const resource = record(record(asked.permission).resource)
-  // AGY§26
-  if (['command', 'write_file', 'read_file'].includes(String(resource.action)))
+export const WAITING = 'CORTEX_STEP_STATUS_WAITING'
+
+interface WaitingStep {
+  stepIndex: number
+  step: Record<string, unknown>
+  since: string
+}
+
+function sortableTime(value: unknown): string {
+  const [seconds = '', fraction = ''] = (str(value) ?? '').replace(/Z$/, '').split('.')
+  return `${seconds}.${fraction.padEnd(9, '0')}`
+}
+
+function waitedFromTo(step: Record<string, unknown>): { since: string; left?: string } | undefined {
+  const moves = record(record(step.metadata).internalMetadata).statusTransitions
+  const all = (Array.isArray(moves) ? moves : []).map(record)
+  const at = all.findIndex((m) => m.updatedStatus === WAITING)
+  if (at < 0) return undefined
+  const next = all[at + 1]
+  return {
+    since: sortableTime(all[at]!.timestamp),
+    ...(next && { left: sortableTime(next.timestamp) })
+  }
+}
+
+const withoutSpaces = (text: string): string => text.replace(/\s+/g, '')
+
+const targetOf = (step: Record<string, unknown>): string =>
+  str(record(record(record(step.requestedInteraction).permission).resource).target) ?? ''
+
+// AGY§10
+const LINE_ABOVE_A_BOX = /─{20}/
+const FIRST_CHOICE_IN_A_BOX = /^\W*1\. Yes/
+const isDrawnWholeIn = (box: string, target: string): boolean =>
+  box.includes(`Requestingpermissionfor:${target}Runthiscommand?`) ||
+  box.includes(`Read:${target}Reason:`)
+
+// AGY§10
+function boxOn(screen: string[] = []): string | undefined {
+  const end = screen.findLastIndex((line) => FIRST_CHOICE_IN_A_BOX.test(line))
+  if (end < 0) return undefined
+  const above = screen.slice(0, end)
+  const start = above.findLastIndex((line) => LINE_ABOVE_A_BOX.test(line)) + 1
+  return withoutSpaces(above.slice(start).join(''))
+}
+
+// AGY§10
+export const showsChoices = (screen: string[] = []): boolean =>
+  screen.some((line) => /^\W*1\. /.test(line))
+
+const A_BOX_NOT_DRAWN_YET_IS_LOOKED_FOR_AGAIN_AFTER_MS = 500
+
+async function drawnInTheBox(
+  waiting: WaitingStep[],
+  readScreen: ReadScreen
+): Promise<WaitingStep[]> {
+  let box = boxOn(await readScreen())
+  if (box === undefined) {
+    await sleep(A_BOX_NOT_DRAWN_YET_IS_LOOKED_FOR_AGAIN_AFTER_MS)
+    box = boxOn(await readScreen()) ?? ''
+  }
+  const asks = waiting.map((w) => ({ w, target: withoutSpaces(targetOf(w.step)) }))
+  const read = asks.map((a) => a.target).filter((target) => target && box!.includes(target))
+  const stepsAskingFor = (target: string): WaitingStep[] =>
+    asks.filter((a) => a.target === target).map((a) => a.w)
+  const whole = read.find((target) => isDrawnWholeIn(box!, target))
+  if (whole) return stepsAskingFor(whole)
+  const longest = read.sort((a, b) => b.length - a.length)[0]
+  if (!longest) return []
+  const mayBeALongerOneCutShort = asks.some(
+    ({ target }) => target !== longest && target.includes(longest)
+  )
+  return mayBeALongerOneCutShort ? [] : stepsAskingFor(longest)
+}
+
+// AGY§10 AGY§16
+async function stepInTheBox(
+  steps: Record<string, unknown>[],
+  readScreen: ReadScreen
+): Promise<WaitingStep | undefined> {
+  let lastOneLeft = ''
+  const waiting: WaitingStep[] = []
+  for (const [stepIndex, step] of steps.entries()) {
+    const waited = waitedFromTo(step)
+    if (waited?.left && waited.left > lastOneLeft) lastOneLeft = waited.left
+    if (step.status === WAITING) waiting.push({ stepIndex, step, since: waited?.since ?? '' })
+  }
+  const drawn = waiting.length > 1 ? await drawnInTheBox(waiting, readScreen) : []
+  const maybe = drawn.length ? drawn : waiting
+  const waitedAsTheLastOneLeft = maybe.find((w) => w.since <= lastOneLeft)
+  return waitedAsTheLastOneLeft ?? maybe.sort((a, b) => (a.since < b.since ? -1 : 1))[0]
+}
+
+// AGY§16 AGY§26
+export async function pendingOf(
+  conversationId: string,
+  trajectory: Record<string, unknown>,
+  readScreen: ReadScreen,
+  itsClockIsAheadByMs = 0
+): Promise<PendingInteraction | undefined> {
+  const steps = (Array.isArray(trajectory.steps) ? trajectory.steps : []).map(record)
+  const box = await stepInTheBox(steps, readScreen)
+  if (!box || typeof trajectory.trajectoryId !== 'string') return undefined
+  const asked = record(box.step.requestedInteraction)
+  const base = {
+    conversationId,
+    trajectoryId: trajectory.trajectoryId,
+    stepIndex: box.stepIndex,
+    waitingSince: box.since,
+    shownAt: Date.parse(`${box.since}Z`) - itsClockIsAheadByMs || Date.now()
+  }
+  const questions = record(asked.askQuestion).questions
+  if (Array.isArray(questions))
     return {
       ...base,
-      kind: resource.action === 'command' ? 'command' : 'file',
-      target: typeof resource.target === 'string' ? resource.target : undefined,
-      ...(resource.action === 'read_file' && { read: true as const })
+      questions: questions.map((q) => {
+        const r = record(q)
+        return {
+          question: typeof r.question === 'string' ? r.question : '',
+          options: (Array.isArray(r.options) ? r.options : []).map((o) => {
+            const opt = record(o)
+            return { id: String(opt.id ?? ''), text: typeof opt.text === 'string' ? opt.text : '' }
+          }),
+          ...(r.isMultiSelect === true && { multiSelect: true as const })
+        }
+      })
     }
-  const questions = record(asked.askQuestion).questions
-  if (!Array.isArray(questions)) return undefined
-  return {
-    ...base,
-    kind: 'question',
-    questions: questions.map((q) => {
-      const r = record(q)
-      return {
-        question: typeof r.question === 'string' ? r.question : '',
-        options: (Array.isArray(r.options) ? r.options : []).map((o) => {
-          const opt = record(o)
-          return { id: String(opt.id ?? ''), text: typeof opt.text === 'string' ? opt.text : '' }
-        }),
-        ...(r.isMultiSelect === true && { multiSelect: true as const })
-      }
-    })
-  }
+  if (!asked.permission) return undefined
+  const permission = record(asked.permission)
+  const resource = record(permission.resource)
+  const target = str(resource.target)
+  if (target && resource.action === 'command') return { ...base, command: target }
+  if (target && (resource.action === 'write_file' || resource.action === 'read_file'))
+    return { ...base, file: { path: target, reads: resource.action === 'read_file' } }
+  if (target && resource.action === 'mcp')
+    return { ...base, mcp: { target, call: jsonRecord(toolCallOf(box.step).argumentsJson) } }
+  const named = [str(resource.action), target].filter(Boolean).join(': ')
+  return { ...base, otherwise: str(permission.actionDescription) ?? named }
+}
+
+const toolCallOf = (step: Record<string, unknown>): Record<string, unknown> =>
+  record(record(step.metadata).toolCall)
+
+export type InteractionReply =
+  | { permission: { allow: boolean; userDenyInstruction?: string } }
+  | { askQuestion: { cancelled: true } | { responses: Record<string, unknown>[] } }
+
+// AGY§14 AGY§16
+export function replyToQuestions(
+  pending: PendingInteraction,
+  answers: QuestionAnswer[]
+): InteractionReply {
+  const responses = (pending.questions ?? []).map(({ question, options }, i) => {
+    const a = answers[i]!
+    if ('words' in a) return { question, writeInResponse: a.words }
+    const picks = 'pick' in a ? [a.pick] : a.picks
+    return { question, selectedOptionIds: picks.map((n) => options[n - 1]!.id) }
+  })
+  return { askQuestion: { responses } }
+}
+
+// AGY§16
+export function interactionBody(pending: PendingInteraction, reply: InteractionReply): unknown {
+  const { conversationId, trajectoryId, stepIndex } = pending
+  return { cascadeId: conversationId, interaction: { trajectoryId, stepIndex, ...reply } }
 }
 
 // AGY§16
@@ -279,8 +414,19 @@ export class AgyApi {
     )
   }
 
-  async pending(conversationId: string): Promise<PendingInteraction | undefined> {
-    return pendingOf(await this.trajectory(conversationId))
+  // AGY§16
+  async pending(
+    conversationId: string,
+    subagents: string[],
+    readScreen: ReadScreen
+  ): Promise<PendingInteraction | undefined> {
+    const own = await pendingOf(conversationId, await this.trajectory(conversationId), readScreen)
+    if (own) return own
+    for (const id of subagents) {
+      const its = await pendingOf(id, await this.trajectory(id).catch(() => ({})), readScreen)
+      if (its) return its
+    }
+    return undefined
   }
 
   // AGY§13
@@ -337,55 +483,12 @@ export class AgyApi {
     })
   }
 
-  // AGY§14 AGY§16
-  async allow(
-    conversationId: string,
-    pending: PendingInteraction,
-    allow: boolean,
-    userDenyInstruction: string | undefined
-  ): Promise<void> {
-    await this.call('HandleCascadeUserInteraction', {
-      cascadeId: conversationId,
-      interaction: {
-        trajectoryId: pending.trajectoryId,
-        stepIndex: pending.stepIndex,
-        permission: { allow, ...(userDenyInstruction && { userDenyInstruction }) }
-      }
-    })
-  }
-
   // AGY§16
-  async answer(
-    conversationId: string,
-    pending: PendingInteraction,
-    answers: QuestionAnswer[]
-  ): Promise<void> {
-    const responses = (pending.questions ?? []).map(({ question, options }, i) => {
-      const a = answers[i]!
-      if ('words' in a) return { question, writeInResponse: a.words }
-      const picks = 'pick' in a ? [a.pick] : a.picks
-      return { question, selectedOptionIds: picks.map((n) => options[n - 1]!.id) }
-    })
-    await this.call('HandleCascadeUserInteraction', {
-      cascadeId: conversationId,
-      interaction: {
-        trajectoryId: pending.trajectoryId,
-        stepIndex: pending.stepIndex,
-        askQuestion: { responses }
-      }
-    })
-  }
-
-  // AGY§16
-  async refuse(conversationId: string, pending: PendingInteraction): Promise<void> {
-    await this.call('HandleCascadeUserInteraction', {
-      cascadeId: conversationId,
-      interaction: {
-        trajectoryId: pending.trajectoryId,
-        stepIndex: pending.stepIndex,
-        askQuestion: { cancelled: true }
-      }
-    })
+  async reply(pending: PendingInteraction, reply: InteractionReply): Promise<void> {
+    await this.call('GetStatus', {})
+    if (!this.port) throw new Error('agy API not found')
+    const body = interactionBody(pending, reply)
+    await post(this.port, this.token, 'HandleCascadeUserInteraction', body)
   }
 
   // AGY§16 AGY§17
