@@ -31,6 +31,8 @@ const A_LOOP_IS_KILLED_AFTER_MS = 3000
 const A_SLOW_LOOK_AT_THIS_TAKES_FAR_LONGER_THAN_MS = 4000
 const BOB = 'github.com/bob'
 const CAROL_ON_GHES = 'ghe.example.com:8443/carol'
+const DANA_ON_GHE_COM = 'acme.ghe.com/dana'
+const PICKED_KEY = 'gho_bob'
 
 interface Run {
   status: number | null
@@ -69,17 +71,24 @@ function run(
   })
 }
 
-function pickedFor(account: string, platform: string, host: string): NodeJS.ProcessEnv {
-  return {
-    GIT_CONFIG_COUNT: '3',
-    GIT_CONFIG_KEY_0: 'koloft.account',
-    GIT_CONFIG_VALUE_0: account,
-    GIT_CONFIG_KEY_1: 'koloft.platform',
-    GIT_CONFIG_VALUE_1: platform,
-    GIT_CONFIG_KEY_2: 'koloft.host',
-    GIT_CONFIG_VALUE_2: host
-  }
+function gitConfig(entries: [string, string][]): NodeJS.ProcessEnv {
+  return Object.fromEntries([
+    ['GIT_CONFIG_COUNT', String(entries.length)],
+    ...entries.flatMap(([key, value], i) => [
+      [`GIT_CONFIG_KEY_${i}`, key],
+      [`GIT_CONFIG_VALUE_${i}`, value]
+    ])
+  ])
 }
+
+const pickOf = (account: string, platform: string, host: string): [string, string][] => [
+  ['koloft.account', account],
+  ['koloft.platform', platform],
+  ['koloft.host', host]
+]
+
+const pickedFor = (...pick: Parameters<typeof pickOf>): NodeJS.ProcessEnv =>
+  gitConfig(pickOf(...pick))
 
 const inPickedRepo = pickedFor(BOB, 'github', 'github.com')
 
@@ -108,7 +117,7 @@ beforeAll(() => {
   rejected = []
   asked = []
   const token = (account: string): string | null =>
-    account === BOB || account === CAROL_ON_GHES ? 'gho_bob' : null
+    [BOB, CAROL_ON_GHES, DANA_ON_GHE_COM].includes(account) ? PICKED_KEY : null
   watcher = new GitAuthRequests({
     credential: async (req) => {
       asked.push(req)
@@ -219,25 +228,6 @@ describe('gh wrapper', () => {
     expect(r.stderr).toContain('Koloft git account github.com/bob')
     expect(r.stderr).toContain('Settings ▸ Connectors')
     expect(fs.existsSync(ghLog)).toBe(false)
-  })
-
-  it("inside a picked repository the next gh runs on the account's token for github.com, never on a token from the environment", async () => {
-    const r = await run(gh(), ['pr', 'view'], { ...inPickedRepo, GITHUB_TOKEN: 'mine' })
-    expect(r.status).toBe(0)
-    expect(fs.readFileSync(ghLog, 'utf8')).toBe(
-      'argv=pr view token=gho_bob host=github.com github_token= enterprise=\n'
-    )
-  })
-
-  it('a repository picked for a GitHub Enterprise account gives gh the enterprise token and that server, and no github.com token', async () => {
-    const r = await run(gh(), ['pr', 'view'], {
-      ...pickedFor(CAROL_ON_GHES, 'ghes', 'ghe.example.com:8443'),
-      GH_TOKEN: 'mine'
-    })
-    expect(r.status).toBe(0)
-    expect(fs.readFileSync(ghLog, 'utf8')).toBe(
-      'argv=pr view token= host=ghe.example.com:8443 github_token= enterprise=gho_bob\n'
-    )
   })
 
   it('a repository picked for a GitLab account leaves gh alone: no request, no refused sign-in', async () => {
@@ -362,6 +352,144 @@ describe('gh wrapper', () => {
     expect(fs.readFileSync(ghLog, 'utf8')).toBe(
       'argv=pr list token= host= github_token= enterprise=\n'
     )
+  })
+})
+
+describe("whose sign-in a session's gh uses, server by server", () => {
+  const SERVERS = ['github.com', 'acme.ghe.com', 'ghe.example.com']
+  const PICKS = [
+    { account: BOB, platform: 'github', host: 'github.com', itsServer: 'github.com' },
+    {
+      account: CAROL_ON_GHES,
+      platform: 'ghes',
+      host: 'ghe.example.com:8443',
+      itsServer: 'ghe.example.com'
+    },
+    {
+      account: DANA_ON_GHE_COM,
+      platform: 'ghes',
+      host: 'acme.ghe.com',
+      itsServer: 'acme.ghe.com'
+    }
+  ]
+  const PLACES = [
+    {
+      where: 'this Mac',
+      shell: '/bin/sh',
+      wrapper: () => ghWrapperScript(requestDir, butlerFolder)
+    },
+    { where: 'a remote machine', shell: '/bin/dash', wrapper: machineGhWrapperScript }
+  ]
+  const A_KEY_IN_THE_ENVIRONMENT = Object.fromEntries(
+    ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'].map((name) => [
+      name,
+      'key-in-the-environment'
+    ])
+  )
+  const computersKeyFor = (server: string): string => `computers-key-for-${server}`
+
+  // PLATFORM§49
+  const GH_SENDS_ITS_KEY_FOR_THE_SERVER = `#!/bin/sh
+host="$GH_HOST"
+[ "$3" = --hostname ] && host="$4"
+[ "$1 $2" = "auth git-credential" ] && host="$(sed -n 's/^host=//p')"
+case "\${host:=github.com}" in
+  github.com|*.ghe.com) key="\${GH_TOKEN:-$GITHUB_TOKEN}" ;;
+  *) key="\${GH_ENTERPRISE_TOKEN:-$GITHUB_ENTERPRISE_TOKEN}" ;;
+esac
+[ -n "$key" ] || key="${computersKeyFor('$host')}"
+printf 'host=%s\\nusername=someone\\npassword=%s\\n' "$host" "$key"
+`
+
+  let helperOnTheMachine: string
+  let ghDir: string
+
+  beforeAll(() => {
+    ghDir = path.join(root, 'gh that sends a key')
+    fs.mkdirSync(ghDir)
+    fs.writeFileSync(path.join(ghDir, 'gh'), GH_SENDS_ITS_KEY_FOR_THE_SERVER, { mode: 0o755 })
+    helperOnTheMachine = path.join(root, 'helper on the machine')
+    fs.writeFileSync(
+      helperOnTheMachine,
+      `#!/bin/sh\n[ "$2" = get ] && printf 'username=x\\npassword=${PICKED_KEY}\\n'\n`
+    )
+  })
+
+  type Who = 'the picked account' | 'the computer' | 'nobody'
+
+  function serverSees(sent: string, itsServer?: string): Who {
+    const server = /^host=([^:\n]*)/m.exec(sent)?.[1] ?? ''
+    const key = /^password=(.*)$/m.exec(sent)?.[1]
+    if (key === PICKED_KEY && server === itsServer) return 'the picked account'
+    return key === computersKeyFor(server) ? 'the computer' : 'nobody'
+  }
+
+  describe.each(PLACES)('on $where', ({ where, shell, wrapper }) => {
+    let gh: string
+
+    beforeAll(() => {
+      const dir = path.join(root, `signs in on ${where}`)
+      fs.mkdirSync(dir)
+      gh = path.join(dir, 'gh')
+      fs.writeFileSync(gh, wrapper(), { mode: 0o755 })
+    })
+
+    const inRepo = (
+      pick: [string, string][],
+      more: [string, string][] = []
+    ): NodeJS.ProcessEnv => ({
+      PATH: `${path.dirname(gh)}:${ghDir}:/usr/bin:/bin`,
+      ...gitConfig([...pick, ['koloft.helper', helperOnTheMachine], ...more])
+    })
+
+    const plainGhSends = async (env: NodeJS.ProcessEnv, server?: string): Promise<string> =>
+      (await run(shell, [gh, 'api', 'user', ...(server ? ['--hostname', server] : [])], env)).stdout
+
+    it.each(PICKS)(
+      'with $account picked, gh is that account on its own server, and signed in as nobody on every other one',
+      async ({ account, platform, host, itsServer }) => {
+        const env = {
+          ...inRepo(pickOf(account, platform, host)),
+          ...A_KEY_IN_THE_ENVIRONMENT
+        }
+        const seen: Record<string, Who> = {}
+        for (const server of SERVERS)
+          seen[server] = serverSees(
+            await plainGhSends(env, server === itsServer ? undefined : server),
+            itsServer
+          )
+        expect(seen).toEqual({
+          ...Object.fromEntries(SERVERS.map((s) => [s, 'nobody'])),
+          [itsServer]: 'the picked account'
+        })
+      }
+    )
+
+    it.each(PICKS)(
+      'with $account picked, a git set up to ask gh for passwords still gets the computer’s own password for every server that account is not for',
+      async ({ account, platform, host, itsServer }) => {
+        const env = inRepo(pickOf(account, platform, host), [
+          ['credential.helper', ''],
+          ['credential.helper', `!${shell} '${gh}' auth git-credential`]
+        ])
+        const others = SERVERS.filter((s) => s !== itsServer)
+        const seen: Record<string, Who> = {}
+        for (const server of others) {
+          const asked = `protocol=https\nhost=${server}\n\n`
+          const r = await run('git', ['credential', 'fill'], env, asked)
+          seen[server] = serverSees(r.stdout, itsServer)
+        }
+        expect(seen).toEqual(Object.fromEntries(others.map((s) => [s, 'the computer'])))
+      }
+    )
+
+    it.each([
+      { picked: 'no account', pick: [] },
+      { picked: 'a GitLab account', pick: pickOf('gitlab.com/dev', 'gitlab', 'gitlab.com') }
+    ])('with $picked picked, gh is the computer’s own sign-in everywhere', async ({ pick }) => {
+      for (const server of SERVERS)
+        expect(serverSees(await plainGhSends(inRepo(pick), server)), server).toBe('the computer')
+    })
   })
 })
 

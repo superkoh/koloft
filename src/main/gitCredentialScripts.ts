@@ -80,6 +80,7 @@ exit 0
 
 // ADR-0032
 const GH_AUTH_SUBCOMMANDS = ['login', 'logout', 'switch', 'refresh', 'setup-git', 'token', 'status']
+const GIT_ASKS_GH_FOR_A_PASSWORD = 'auth git-credential'
 
 // ADR-0029
 function inFolderRunKoloftGh(koloftGhFolder: string): string {
@@ -105,16 +106,14 @@ tok=${replyField('token')}`,
 export const MACHINE_TOKEN_FROM_HELPER =
   'tok="$(sh "$(git config --get koloft.helper 2>/dev/null)" "$acct" get </dev/null 2>/dev/null | sed -n "s/^password=//p")"'
 
-export const GH_TOKEN_EXPORTS = `unset ${GH_TOKEN_VARIABLES.join(' ')}
-if [ "$plat" = ghes ]; then
-  export GH_ENTERPRISE_TOKEN="$tok" GH_HOST="$(git config --get koloft.host 2>/dev/null)"
-else
-  export GH_TOKEN="$tok" GH_HOST=github.com
-fi`
-
 // PLATFORM§49
-export const GH_BORROWS_NO_OTHER_SIGN_IN = `case "$GH_HOST" in *.ghe.com) export GH_TOKEN="$tok" GH_ENTERPRISE_TOKEN= ;; esac
-export GH_TOKEN="\${GH_TOKEN:-${NO_SIGN_IN_FOR_OTHER_SERVERS}}" GH_ENTERPRISE_TOKEN="\${GH_ENTERPRISE_TOKEN:-${NO_SIGN_IN_FOR_OTHER_SERVERS}}"`
+export const GH_TOKEN_EXPORTS = `unset ${GH_TOKEN_VARIABLES.join(' ')}
+export GH_HOST=github.com GH_TOKEN="$tok" GH_ENTERPRISE_TOKEN=${NO_SIGN_IN_FOR_OTHER_SERVERS}
+[ "$plat" = ghes ] && GH_HOST="$(git config --get koloft.host 2>/dev/null)"
+case "$GH_HOST" in
+  github.com|*.ghe.com) ;;
+  *) GH_ENTERPRISE_TOKEN="$tok" GH_TOKEN=${NO_SIGN_IN_FOR_OTHER_SERVERS} ;;
+esac`
 
 // PLATFORM§49 ADR-0036
 export function machineGhWrapperScript(): string {
@@ -153,6 +152,7 @@ case "$plat" in
   *) exec "$real" "$@" ;;
 esac
 case "$1 $2" in
+  "${GIT_ASKS_GH_FOR_A_PASSWORD}") exec "$real" "$@" ;;
   ${GH_AUTH_SUBCOMMANDS.map((s) => `"auth ${s}"`).join('|')})
     echo "koloft: this repository uses the Koloft git account $acct; manage it in Koloft Settings ▸ Connectors ▸ Git accounts." >&2
     exit 1
