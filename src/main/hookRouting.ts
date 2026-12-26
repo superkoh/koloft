@@ -12,6 +12,11 @@ export function replacesTheConversation(source: string): boolean {
 }
 
 // CC§5
+export function carriesTheWorkOn(source: string): boolean {
+  return source !== 'resume'
+}
+
+// CC§5
 export function ownsHookReport(report: HookReport, boundSessionId: string | undefined): boolean {
   // CC§1
   if (report.event === 'start') {

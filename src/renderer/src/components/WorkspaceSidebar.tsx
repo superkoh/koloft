@@ -121,7 +121,13 @@ function handEndedSessionToNew(
   const sessionId = sess?.sessionId || ended.sessionId
   const name = `Pick up “${title}”`.slice(0, 60)
   const firstPrompt = `Pick up the work of the session “${title}”${sessionId ? ` (${sessionId})` : ''}, which stopped unexpectedly.`
-  void launchAndAddTab({ kind: backend, cwd: wsPath, name, firstPrompt })
+  void launchAndAddTab({
+    kind: backend,
+    cwd: wsPath,
+    name,
+    firstPrompt,
+    startedFor: ended.launch?.startedFor
+  })
     .then(() => window.api.attention.clear(ended.id))
     .catch((e: unknown) => useStore.getState().showToast(launchErrorMessage(e)))
 }

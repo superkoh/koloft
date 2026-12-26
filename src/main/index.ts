@@ -47,6 +47,7 @@ import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
 import { OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
 import { checkedOutBranchOf } from './checkedOutBranch'
+import { carriesTheWorkOn } from './hookRouting'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
@@ -955,10 +956,14 @@ function openTabOf(s: SessionInfo): OpenTab {
     kind: s.backendId,
     title: sidebarTitle(s) ?? s.title,
     cwd: s.remote ? formatRemoteKey(s.remote.host, s.cwd) : s.cwd,
+    treeRoot: s.remote ? formatRemoteKey(s.remote.host, s.treeRoot) : s.treeRoot,
     tabIds: tabIdsOf(s.tabId),
     startedUnder: startedUnderOf(s.tabId)
   }
 }
+
+const folderOf = (h: PtyHandle): string =>
+  h.remoteHost ? formatRemoteKey(h.remoteHost, h.cwd) : h.cwd
 
 const openTabsKnown = (): boolean => openTabsRestored && !quitCommitted
 
@@ -975,7 +980,7 @@ function awakeTabs(all: SessionInfo[]): [string, OpenTab][] {
         sessionId: h.resumeSessionId,
         kind,
         title: '',
-        cwd: h.remoteHost ? formatRemoteKey(h.remoteHost, h.cwd) : h.cwd,
+        cwd: folderOf(h),
         tabIds: tabIdsOf(h.id),
         startedUnder: startedUnderOf(h.id)
       }
@@ -987,21 +992,32 @@ function awakeTabs(all: SessionInfo[]): [string, OpenTab][] {
 const restorableSleepers = (): [string, OpenTab][] =>
   [...sleepers].filter(([tabId]) => !connectorSetupHost?.isSetupTab(tabId))
 
-function tabsOfSessions(
-  awake = awakeTabs(allSessions()),
-  asleep = restorableSleepers()
-): TabOfASession[] {
-  return [
-    ...awake.map(([tabId, t]) => ({ ...t, tabId })),
-    ...asleep.map(([tabId, t]) => ({ ...t, tabId, asleep: true as const }))
-  ]
+function tabsOfSessions(): TabOfASession[] {
+  const asleep = new Map(restorableSleepers())
+  const awake = new Map<string, OpenTab>()
+  for (const [tabId, t] of awakeTabs(allSessions()))
+    if (!asleep.has(tabId) && !awake.has(tabId)) awake.set(tabId, t)
+  const withoutASessionYet = ptyMgr.list().flatMap((h): TabOfASession[] => {
+    const kind = backendIdOf(h.kind)
+    const known = awake.has(h.id) || asleep.has(h.id) || connectorSetupHost?.isSetupTab(h.id)
+    return kind && h.alive && !h.util && !known
+      ? [{ tabId: h.id, sessionId: '', kind, folder: folderOf(h) }]
+      : []
+  })
+  const tabOf = ([tabId, t]: [string, OpenTab]): TabOfASession => ({
+    tabId,
+    sessionId: t.sessionId,
+    kind: t.kind,
+    folder: t.treeRoot ?? t.cwd,
+    asleep: asleep.has(tabId)
+  })
+  return [...[...awake, ...asleep].map(tabOf), ...withoutASessionYet]
 }
 
 function rememberOpenTabs(all = allSessions()): void {
   if (!openTabsFile || !openTabsKnown()) return
   const live = awakeTabs(all)
-  const asleep = restorableSleepers()
-  sessionsOnThings?.tabsChanged(tabsOfSessions(live, asleep))
+  sessionsOnThings?.tabsChanged()
   for (const t of savedOpenTabs.tabs) if (opensLater.has(t.sessionId)) live.push(['', t])
   const activeTab = uiActiveTabId ?? activeTabBeforeReload
   const active = activeTab
@@ -1009,7 +1025,7 @@ function rememberOpenTabs(all = allSessions()): void {
       ptyMgr.get(activeTab)?.resumeSessionId ||
       sleepers.get(activeTab)?.sessionId
     : undefined
-  openTabsFile.write(openTabsNow(live, asleep, active))
+  openTabsFile.write(openTabsNow(live, restorableSleepers(), active))
 }
 
 function onSessionsChanged(): SessionInfo[] {
@@ -3376,12 +3392,11 @@ app.whenReady().then(() => {
   sessionsOnThings = new OpenSessionsOnThings({
     file: path.join(userData, 'session-things.json'),
     ready: openTabsKnown,
-    tabs: () => tabsOfSessions(),
-    tabStillOpen: (tabId) => !!ptyMgr.get(tabId)?.alive,
-    branchOf: async (dir) => {
-      const machine = hosts.machineOf(dir)
+    tabs: tabsOfSessions,
+    branchOf: async (folder) => {
+      const machine = hosts.machineOf(folder)
       if (machine && !remoteSync?.connected(machine.name)) return undefined
-      return checkedOutBranchOf(dir, machine ?? THIS_MAC)
+      return checkedOutBranchOf(folder, machine ?? THIS_MAC)
     },
     now: () => Date.now()
   })
@@ -3471,7 +3486,7 @@ app.whenReady().then(() => {
     sessionOfTab,
     sessionRebound: (prevId, nextId, source) => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source)
-      if (source !== 'resume') sessionsOnThings?.replaced(prevId, nextId)
+      if (carriesTheWorkOn(source)) sessionsOnThings?.replaced(prevId, nextId)
     },
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     projectSettings: projectSettingsAsks,
@@ -5134,8 +5149,10 @@ function foldersInUse(leavingTabId?: string): Set<string> {
 }
 
 async function createSession(options: CreateTabOptions): Promise<CreateTabResult> {
+  const kind = backendIdOf(options.kind)
   const made = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
-  if (made.ok && options.startedFor) sessionsOnThings?.started(made.id, options.startedFor)
+  if (made.ok && kind && options.startedFor)
+    sessionsOnThings?.started(made.id, kind, options.startedFor)
   return made
 }
 
