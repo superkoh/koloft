@@ -8,6 +8,7 @@ import { projectInfoFor } from '../../../../src/main/projectInfo'
 import {
   closingTree,
   removeTree,
+  tidyBranchesOfAGoneTree,
   tidyTree,
   leftText,
   whatIsLeft,
@@ -35,8 +36,16 @@ function commit(cwd: string, file: string, text: string): void {
 const textLeft = async (...args: Parameters<typeof whatIsLeft>): Promise<string[]> =>
   leftText(await whatIsLeft(...args))
 
+const onDisk = async (dir: string): Promise<boolean> => fs.existsSync(dir)
+
+const run = (): { root: string; treeRoot: string; worktreeName: string } => ({
+  root: repo,
+  treeRoot: tree,
+  worktreeName: 'run-1'
+})
+
 async function treeOf(dir: string): Promise<ClosingTree> {
-  const found = await closingTree(localGitOut, projectInfoFor(dir))
+  const found = await closingTree(localGitOut, projectInfoFor(dir), onDisk)
   if (!found) throw new Error(`${dir} is not a worktree`)
   return found
 }
@@ -90,12 +99,12 @@ describe('closing a session that runs in its own worktree', () => {
     const problem = await removeTree(localGitOut, await treeOf(tree))
     expect(problem).toContain(`failed to delete '${tree}': Permission denied`)
 
-    expect(await closingTree(localGitOut, projectInfoFor(tree))).not.toBeNull()
+    expect(await closingTree(localGitOut, projectInfoFor(tree), onDisk)).not.toBeNull()
     const byHand = problem?.match(/run: (.*)/)?.[1] ?? ''
     execFileSync('/bin/sh', ['-c', byHand])
     expect(fs.existsSync(tree)).toBe(false)
     expect(branches()).toEqual(['main'])
-    expect(await closingTree(localGitOut, projectInfoFor(tree))).toBeNull()
+    expect(await closingTree(localGitOut, projectInfoFor(tree), onDisk)).toBeNull()
   })
 
   it('a worktree git refuses to remove to keep a new file is reported in git’s words with no command that would delete it', async () => {
@@ -193,18 +202,30 @@ describe('closing a session that runs in its own worktree', () => {
   })
 
   it('a session in the repository itself has no worktree to remove', async () => {
-    expect(await closingTree(localGitOut, projectInfoFor(repo))).toBeNull()
+    expect(await closingTree(localGitOut, projectInfoFor(repo), onDisk)).toBeNull()
   })
+
+  it.each([
+    ['with git worktree move', (to: string) => void git(repo, 'worktree', 'move', tree, to)],
+    ['with a plain mv git was not told about', (to: string) => fs.renameSync(tree, to)]
+  ])(
+    'a worktree moved elsewhere %s leaves nothing that stops the close, and stays whole there: its branch, its files, and git still works in it',
+    async (_how, move) => {
+      git(repo, 'worktree', 'unlock', tree)
+      fs.writeFileSync(path.join(tree, 'draft.md'), 'not committed')
+      const moved = path.join(directory, 'moved')
+      move(moved)
+      const closing = (await closingTree(localGitOut, run(), onDisk))!
+      expect(await textLeft(localGitOut, closing)).toEqual([])
+      await tidyBranchesOfAGoneTree(localGitOut, closing)
+      expect(git(moved, 'branch', '--show-current')).toBe('worktree-run-1')
+      expect(git(moved, 'log', '--format=%s')).toBe('.gitignore')
+      expect(git(moved, 'status', '--porcelain')).toBe('?? draft.md')
+    }
+  )
 })
 
 describe('tidying a scheduled run’s folder (#22)', () => {
-  const run = (): { root: string; treeRoot: string; worktreeName: string } => ({
-    root: repo,
-    treeRoot: tree,
-    worktreeName: 'run-1'
-  })
-  const onDisk = async (dir: string): Promise<boolean> => fs.existsSync(dir)
-
   function removeFolderKeepingBranch(): void {
     git(repo, 'worktree', 'unlock', tree)
     git(repo, 'worktree', 'remove', '--force', tree)
@@ -272,7 +293,7 @@ describe('tidying a scheduled run’s folder (#22)', () => {
     removalCutOffHalfWay()
     fs.rmSync(path.join(tree, '.git'))
     fs.writeFileSync(path.join(repo, 'parent-draft.md'), 'not the run’s')
-    const closing = await closingTree(localGitOut, run())
+    const closing = await closingTree(localGitOut, run(), onDisk)
     expect(closing?.branches).toEqual(['worktree-run-1'])
     expect(await textLeft(localGitOut, closing!)).toEqual(['Changes not committed:\n D .gitignore'])
   })

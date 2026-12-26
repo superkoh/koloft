@@ -16,6 +16,7 @@ import {
   readCalls,
   resumedId,
   runIn,
+  startSessionIn,
   closeActiveTab,
   terminalText,
   typedWorktreeNameReopensItsOldBranch,
@@ -35,7 +36,7 @@ import {
 } from './helpers/env'
 import { expectBranchGone, runGit } from './helpers/gitFixture'
 import { codexCalls, startCodex } from './helpers/codex'
-import { koloftInSession } from './helpers/remoteTab'
+import { closeRefusedSinceGitCannotReadItsFolder, koloftInSession } from './helpers/remoteTab'
 import type { Page } from '@playwright/test'
 import { BACKEND_LABEL, SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
@@ -275,6 +276,63 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
       await quitAndClose(app)
     }
   })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`koloft session close of an ended ${backend} session in a worktree refuses while the .git file in its folder leads nowhere, and while nobody may open that folder, saying git could not read it and never to commit; once the folder was removed with git it takes the row and the leftover branch away`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      const ws = env.workspaces.a
+      const tree = path.join(ws, '.claude', 'worktrees', 'kid')
+      gitInit(ws)
+      installAgentFor(env, BACKEND_LABEL[backend] as AgentName, ws)
+      seedSettings(env, { hintsOff: true })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const parentRow = wsRows(page, 'ws-a').first()
+        if (backend === 'claude') await startSessionIn(page, 'ws-a')
+        else await AGENTS_BUT_CLAUDE[backend].startIn(page, env)
+        await expect(parentRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        const parentTab = (await parentRow.getAttribute('data-tab-id'))!
+        expect(
+          await koloftInSession(page, parentTab, 'session new -w kid --name kid -- hello')
+        ).toBe('0')
+        const kidRow = wsGroup(page, 'ws-a').locator(
+          `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
+        )
+        await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+        const kidTab = (await kidRow.getAttribute('data-tab-id'))!
+        const kid = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.tabId === kidTab
+        )!
+        fs.writeFileSync(path.join(tree, 'draft.md'), 'keeps Koloft from tidying the folder')
+        expect(await koloftInSession(page, parentTab, `session stop ${kid.sessionId}`)).toBe('0')
+        await expect(kidRow).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+
+        const refused = (): Promise<void> =>
+          closeRefusedSinceGitCannotReadItsFolder(page, parentTab, kid.sessionId, 'kid')
+        const dotGit = path.join(tree, '.git')
+        const leadsToTheRepo = fs.readFileSync(dotGit, 'utf8')
+        fs.writeFileSync(dotGit, 'gitdir: /nowhere\n')
+        await refused()
+        fs.writeFileSync(dotGit, leadsToTheRepo)
+        fs.chmodSync(tree, 0o000)
+        await refused()
+        fs.chmodSync(tree, 0o755)
+        await expect(kidRow).toHaveCount(1)
+
+        runGit(ws, 'worktree', 'remove', '--force', '--force', tree)
+        expect(await koloftInSession(page, parentTab, `session close ${kid.sessionId}`)).toBe('0')
+        await expect(wsRows(page, 'ws-a')).toHaveCount(1, { timeout: 30_000 })
+        await expect(parentRow).toHaveAttribute('data-tab-id', parentTab)
+        await expectBranchGone(ws, 'worktree-kid')
+      } finally {
+        if (fs.existsSync(tree)) fs.chmodSync(tree, 0o755)
+        await quitAndClose(app)
+      }
+    })
 
   for (const backend of SESSION_BACKENDS.filter((b) => b !== 'claude')) {
     const agent = AGENTS_BUT_CLAUDE[backend]

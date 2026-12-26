@@ -2949,6 +2949,18 @@ describe('koloft session close', () => {
     expect(reply.exit).not.toBe(0)
     expect(reply.text).toContain('nothing was closed')
     for (const line of left) expect(reply.text).toContain(line)
+    expect(reply.text).toContain('Commit and push every change')
+    expect(closed).toEqual([])
+  })
+
+  it('closes nothing when git cannot read a worktree folder that is there, says so and that the folder is still there, and never says to commit', async () => {
+    const left = [`git could not read ${WS}/.claude/worktrees/kid.`]
+    const { verb, closed } = harness([session('me', 'claude')], {}, left)
+    const reply = await verb(['close'], from('me'))
+    expect(reply.exit).not.toBe(0)
+    expect(reply.text).toContain(left[0])
+    expect(reply.text).toContain('still there')
+    expect(reply.text).not.toMatch(/commit/i)
     expect(closed).toEqual([])
   })
 })
