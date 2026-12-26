@@ -8612,7 +8612,7 @@ servers `globalprobe` (top-level `mcpServers` of `~/.claude.json`), `localprobe`
   (`listJsonl` in `claudeSessionStore.ts`), rescans only for a folder named like a workspace
   (`planRescan`), and below a session reads `subagents` alone. If the folder is inside a
   project's, a remote workspace's copy takes it over ssh whole, with no size limit
-  (`projectFlags` in `claudeMirror.ts` includes every subfolder). A tab on an account Koloft
+  (`flagsFor` in `claudeMirror.ts` includes every subfolder). A tab on an account Koloft
   hands over loads no connector (above), so only a remote claude on the machine's own
   login could fill it (read from the code, not run).
 

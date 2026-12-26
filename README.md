@@ -236,15 +236,13 @@ macOS on Apple Silicon, and Node 22 (22.22.2 or newer), 24 (24.15 or newer), or 
 git clone https://github.com/superkoh/koloft.git
 cd koloft
 npm install
-npm run rebuild                        # node-pty against Electron's own Node — required
 node node_modules/electron/install.js  # fetch the Electron binary — once
 npm run dev                            # launch in dev mode
 ```
 
-The two middle steps are not optional and both fail *silently* if you skip them:
-without `rebuild` the app crashes on launch with a version mismatch, and since Electron
-42 the binary is no longer fetched during `npm install`, so the first launch otherwise
-sits on a download with nothing on screen.
+The step before `npm run dev` is not optional and fails *silently* if you skip it:
+since Electron 42 the binary is no longer fetched during `npm install`, so the first
+launch otherwise sits on a download with nothing on screen.
 
 Build / typecheck / preview / tests:
 
