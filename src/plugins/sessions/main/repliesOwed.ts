@@ -43,6 +43,17 @@ export class RepliesOwed {
     else this.toSessions.delete(tab)
   }
 
+  private add(tab: string, entry: OwedSessionEntry): OwedSessionEntry[] {
+    const before = this.toSessions.get(tab) ?? []
+    const isReplaced = (other: OwedSessionEntry): boolean =>
+      other.owner !== entry.owner ||
+      (other.asked === undefined && (entry.asked === undefined || !!other.stillBeingSent))
+    const kept = before.filter((other) => !isReplaced(other))
+    const theTurnRunningNowAnswersIt = entry.asked === undefined
+    this.toSessions.set(tab, theTurnRunningNowAnswersIt ? [entry, ...kept] : [...kept, entry])
+    return before.filter(isReplaced)
+  }
+
   owesItsReply(tab: string): boolean {
     const owed = this.newest(tab)
     return !!owed && !owed.suppressedBy?.size
@@ -59,7 +70,7 @@ export class RepliesOwed {
   }
 
   oweSession(tab: string, owed: OwedToSession): void {
-    this.toSessions.set(tab, [{ ...owed, waiting: true }])
+    this.add(tab, { ...owed, waiting: true })
   }
 
   suppressSession(tab: string, matches: (owner: string) => boolean): object | undefined {
@@ -84,18 +95,12 @@ export class RepliesOwed {
     act: () => Promise<T>,
     failed: (result: T) => boolean = () => false
   ): Promise<T> {
-    const before = this.toSessions.get(tab) ?? []
     const entry: OwedSessionEntry | undefined = owed && {
       ...owed,
       waiting: true,
       stillBeingSent: true
     }
-    const isAnsweredToo = (other: OwedSessionEntry): boolean =>
-      owed?.asked !== undefined &&
-      other.owner === owed.owner &&
-      (other.asked !== undefined || !other.stillBeingSent)
-    const replaced = before.filter((other) => !isAnsweredToo(other))
-    if (entry) this.toSessions.set(tab, [...before.filter(isAnsweredToo), entry])
+    const replaced = entry ? this.add(tab, entry) : []
     const takeBack = (): void => {
       const now = this.toSessions.get(tab)
       if (!entry || !now?.includes(entry)) return
@@ -134,14 +139,18 @@ export class RepliesOwed {
     const all = this.toSessions.get(tab) ?? []
     const messages = all.map((owed) => ({ owed, text: owed.asked }))
     const taken = [...takenBy(turn, messages)].map((message) => message.owed)
-    const newestAnswered = all.findLast((owed) => owed.asked === undefined || taken.includes(owed))
-    if (!newestAnswered) return false
-    const theNextTurnPays = newestAnswered.asked === undefined && !reply && theNextBegan
+    const newestAnswered = all.findLastIndex(
+      (owed) => owed.asked === undefined || taken.includes(owed)
+    )
+    const answered = all.slice(0, newestAnswered + 1)
+    const newest = answered.at(-1)
+    const theNextTurnPays = !!newest && newest.asked === undefined && !reply && theNextBegan
     if (theNextTurnPays) return false
-    const answered = all.slice(0, all.indexOf(newestAnswered) + 1)
-    this.keep(tab, all.slice(answered.length))
-    if (answered.some((owed) => owed.suppressedBy?.size)) return false
-    return !!reply && payOwner(newestAnswered.owner)
+    const forALaterTurn = all.slice(answered.length)
+    for (const owed of forALaterTurn) delete owed.suppressedBy
+    this.keep(tab, forALaterTurn)
+    if (!newest || !reply || answered.some((owed) => owed.suppressedBy?.size)) return false
+    return payOwner(newest.owner)
   }
 
   forget(tab: string): void {

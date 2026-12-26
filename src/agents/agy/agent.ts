@@ -107,7 +107,6 @@ export const agent = {
     sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: false,
     // AGY§16
     mightNotTakeAMessageWhileItsTurnRuns: true,
-    // AGY§15 AGY§16
     // AGY§25
     commandsItRunsCanHaveATerminalOfTheirOwn: true,
     // AGY§25
