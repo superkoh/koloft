@@ -6,6 +6,7 @@ export interface OwedToSession {
 
 interface OwedSessionEntry extends OwedToSession {
   waiting: boolean
+  notAnsweredBefore?: OwedSessionEntry
   suppressedBy?: Set<object>
 }
 
@@ -77,11 +78,16 @@ export class RepliesOwed {
     failed: (result: T) => boolean = () => false
   ): Promise<T> {
     const before = this.toSessions.get(tab)
-    const entry: OwedSessionEntry | undefined = owed ? { ...owed, waiting: true } : undefined
+    const entry: OwedSessionEntry | undefined = owed && {
+      ...owed,
+      waiting: true,
+      ...(owed.askedMaybeDuringATurn && { notAnsweredBefore: before })
+    }
     if (entry) this.toSessions.set(tab, entry)
     const takeBack = (): void => {
       if (!entry || this.toSessions.get(tab) !== entry) return
-      if (before) this.toSessions.set(tab, { ...before, waiting: before.waiting && entry.waiting })
+      const left = entry.askedMaybeDuringATurn ? entry.notAnsweredBefore : before
+      if (left) this.toSessions.set(tab, { ...left, waiting: left.waiting && entry.waiting })
       else this.toSessions.delete(tab)
     }
     try {
@@ -111,10 +117,15 @@ export class RepliesOwed {
     theNextBegan = false
   ): boolean {
     const reply = turn.reply.trim()
-    const owed = this.toSessions.get(tab)
+    let owed = this.toSessions.get(tab)
+    let askedAfterIt: OwedSessionEntry | undefined
+    while (owed && aLaterTurnAnswers(owed, turn, theNextBegan)) {
+      askedAfterIt = owed
+      owed = owed.notAnsweredBefore
+    }
     if (!owed) return false
-    if (aLaterTurnAnswers(owed, turn, theNextBegan)) return false
-    this.toSessions.delete(tab)
+    if (askedAfterIt) delete askedAfterIt.notAnsweredBefore
+    else this.toSessions.delete(tab)
     if (owed.suppressedBy?.size) return false
     return !!reply && payOwner(owed.owner)
   }
