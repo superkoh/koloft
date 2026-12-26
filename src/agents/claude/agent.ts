@@ -78,7 +78,8 @@ export const agent = {
   // CC§9
   smallJobModels: {
     smallAndQuick: { model: 'haiku' },
-    picksFromAList: { model: 'sonnet', effort: 'low' }
+    picksFromAList: { model: 'sonnet', effort: 'low' },
+    ranksForTheOwner: { model: 'opus', effort: 'low' }
   },
   ownSettings: { fablePriority: { default: true, keptOnReset: true } },
   slotFills: SLOT_FILLS,

@@ -83,7 +83,7 @@ export interface ReportInPages {
   pageOn(screen: string[]): ReportPage | undefined
 }
 
-export type SmallJobKind = 'smallAndQuick' | 'picksFromAList'
+export type SmallJobKind = 'smallAndQuick' | 'picksFromAList' | 'ranksForTheOwner'
 
 export interface AgentPureFunctions {
   effortsAModelTakes(model: string | undefined): readonly CronEffort[]

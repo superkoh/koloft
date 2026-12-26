@@ -1,5 +1,5 @@
 import type { AgentCaller } from '@core/command'
-import type { AccountInboxSetting, InboxEveryMin, InboxFeed } from './inboxFeed'
+import type { InboxFeed } from '../inboxLine'
 
 export const CONNECTOR_WRITE_ASK_WAIT_MS = 10 * 60_000
 
@@ -20,14 +20,12 @@ export interface ConnectorAccountMeta {
   authEpoch: number
   createdAt: number
   updatedAt: number
-  inbox?: AccountInboxSetting
 }
 
 export interface ConnectorStoreFile {
   version: 1
   accounts: ConnectorAccountMeta[]
   bindings: Record<string, Record<string, string>>
-  inboxEveryMin?: Record<string, InboxEveryMin>
 }
 
 export interface ConnectorAccountView {
@@ -38,7 +36,6 @@ export interface ConnectorAccountView {
   status: ConnectorAccountStatus
   offline: boolean
   usedBy: string[]
-  inbox?: AccountInboxSetting
 }
 
 export type ConnectorSetupMode = 'add' | 'reconnect'
@@ -131,7 +128,6 @@ export interface ConnectorServiceView {
   needs: readonly string[]
   supportsGuidedSetup: boolean
   paste?: ConnectorPasteViewSpec
-  inboxEveryMin?: InboxEveryMin
   accounts: ConnectorAccountView[]
 }
 
@@ -167,6 +163,12 @@ export interface ConnectorRunResult {
   ifCut?: string
 }
 
+export interface ConnectorFeedContext {
+  account: ConnectorAccountMeta
+  secret: string | null
+  signal: AbortSignal
+}
+
 export interface ConnectorDefinition {
   id: string
   name: string
@@ -174,7 +176,7 @@ export interface ConnectorDefinition {
   help: string
   requiresSecret?: boolean
   setup?: ConnectorSetupSpec
-  inboxFeed?: InboxFeed
+  inboxFeed?: InboxFeed<ConnectorFeedContext>
   checkHealth(account: ConnectorAccountMeta, secret: string | null): Promise<ConnectorHealthResult>
   classify(
     args: string[],

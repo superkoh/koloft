@@ -193,6 +193,7 @@ import {
   type CorePaletteAction,
   type PaletteFeature
 } from '@shared/paletteFeatures'
+import { paneShows } from '@shared/settingsPanes'
 import { GLOBAL_SCOPE } from '@shared/scope'
 
 const RECENT_MAX = 3
@@ -1357,19 +1358,22 @@ export default function App(): JSX.Element {
       'restore-session': !hasHistory
     }
     const fromPlugins = fillsOf(PALETTE_RUN)
-    return PALETTE_FEATURES.map(({ pane, actsOnCurrent: _, ...f }) => {
-      const plugin = fromPlugins.find((a) => a.key === f.key)
-      return {
-        ...f,
-        kind: 'action',
-        disabled: plugin ? plugin.disabled(currentWs) : disabled[f.key],
-        run: pane
-          ? () => useStore.getState().openSettingsPane(pane)
-          : plugin
-            ? () => plugin.run(currentWs)
-            : run[f.key as CorePaletteAction]
+    const { ready } = useStore.getState().inbox
+    return PALETTE_FEATURES.filter((f) => paneShows(f, ready)).map(
+      ({ pane, actsOnCurrent: _, onlyOnceAServiceFeedsTheInbox: __, ...f }) => {
+        const plugin = fromPlugins.find((a) => a.key === f.key)
+        return {
+          ...f,
+          kind: 'action',
+          disabled: plugin ? plugin.disabled(currentWs) : disabled[f.key],
+          run: pane
+            ? () => useStore.getState().openSettingsPane(pane)
+            : plugin
+              ? () => plugin.run(currentWs)
+              : run[f.key as CorePaletteAction]
+        }
       }
-    })
+    )
   }
 
   const activeTab = tabs.find((t) => t.id === activeTabId)

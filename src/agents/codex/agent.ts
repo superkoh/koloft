@@ -86,7 +86,8 @@ export const agent = {
   // CODEX§15
   smallJobModels: {
     smallAndQuick: { model: 'gpt-6-luna', effort: 'low' },
-    picksFromAList: { model: 'gpt-6.1-sol', effort: 'low' }
+    picksFromAList: { model: 'gpt-6.1-sol', effort: 'low' },
+    ranksForTheOwner: { model: 'gpt-6.2-sol', effort: 'medium' }
   },
   ownSettings: {},
   slotFills: SLOT_FILLS,

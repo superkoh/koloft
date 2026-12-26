@@ -169,11 +169,18 @@ export interface InboxCard extends InboxCardBody {
   note: InboxNote | null
   lastPress: InboxPress | null
   askingWhere?: InboxPlace[]
+  order?: number
+}
+
+export interface InboxWords {
+  above?: string
+  below?: string
 }
 
 export interface InboxSnapshot {
   cards: InboxCard[]
   ready: string[]
+  words: InboxWords[]
 }
 
 export class InboxError extends Error {}
@@ -535,6 +542,8 @@ function stillShown(card: InboxCard, now: number): boolean {
   return card.state !== 'closed' || now - (card.closedAt ?? now) <= DONE_KEPT_MS
 }
 
+const BEFORE_EVERY_ORDER = -1
+
 export function cardsIn(
   cards: InboxCard[],
   state: InboxState,
@@ -548,7 +557,12 @@ export function cardsIn(
     return here.sort((a, b) => when(b) - when(a) || b.createdAt - a.createdAt)
   if (f.sort === 'oldest')
     return here.sort((a, b) => when(a) - when(b) || a.createdAt - b.createdAt)
-  const key = (c: InboxCard): number[] => [INBOX_LEVELS.indexOf(c.level), when(c), c.createdAt]
+  const key = (c: InboxCard): number[] => [
+    INBOX_LEVELS.indexOf(c.level),
+    c.order ?? BEFORE_EVERY_ORDER,
+    when(c),
+    c.createdAt
+  ]
   return here.sort((a, b) => {
     const x = key(a)
     const y = key(b)

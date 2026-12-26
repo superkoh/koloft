@@ -266,6 +266,8 @@ export function InboxPage(): JSX.Element {
       keys: whereKeys(snapshot.cards)
     }
   }, [snapshot.cards, tab, filters, sort, minute])
+  const above = snapshot.words.flatMap((w) => w.above ?? [])
+  const below = snapshot.words.flatMap((w) => w.below ?? [])
   const picked = list.find((c) => c.id === openId[tab]) ?? list[0]
 
   useLayoutEffect(() => {
@@ -512,6 +514,9 @@ export function InboxPage(): JSX.Element {
             </>
           ) : (
             <>
+              {above.map((text) => (
+                <LineNote key={text} text={text} />
+              ))}
               {list.map((c) => (
                 <Card
                   key={c.id}
@@ -528,7 +533,10 @@ export function InboxPage(): JSX.Element {
                   onAnswer={(b, v) => setAnswer(c.id, b, v)}
                 />
               ))}
-              {!list.length && <p className="ibx-quiet">All clear.</p>}
+              {below.map((text) => (
+                <LineNote key={text} text={text} />
+              ))}
+              {!list.length && !above.length && <p className="ibx-quiet">All clear.</p>}
             </>
           )}
         </div>
@@ -594,14 +602,18 @@ function Head({ card }: { card: InboxCard }): JSX.Element {
   )
 }
 
+function LineNote({ text }: { text: string }): JSX.Element {
+  return (
+    <div className="ibx-note">
+      <span className="m">…</span>
+      <span>{text}</span>
+    </div>
+  )
+}
+
 function Note({ card, ready }: { card: InboxCard; ready: boolean }): JSX.Element | null {
   if (!ready)
-    return (
-      <div className="ibx-note">
-        <span className="m">…</span>
-        <span>This source is not ready yet — the buttons come back once it is</span>
-      </div>
-    )
+    return <LineNote text="This source is not ready yet — the buttons come back once it is" />
   const n = card.note
   if (!n) return null
   return (
