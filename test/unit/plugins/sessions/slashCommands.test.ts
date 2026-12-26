@@ -260,12 +260,18 @@ describe('a slash command typed into a session', () => {
     const NOT_YET_HANDLED_AT_THE_FIRST_LOOK_MS = SCREEN_SHOWS_THE_OUTPUT_MS + 200
     const JUST_AFTER_THE_CONVERSATION_MS = 100
 
-    async function firstCommandHandledLate(text: string, drawnOnceHandled: string[]) {
+    async function firstCommandHandledLate(
+      text: string,
+      drawnOnceHandled: string[],
+      ownerTypesOnceHandled = false
+    ) {
+      let ownerTyped = false
       let screen = SCREEN_BEFORE_TYPING
       const { slash, typed, posts, setKey } = setup({
         backendOf: () => 'agy',
         turnOver: () => false,
         takesTyping: () => true,
+        ownerPressedAKeySince: () => ownerTyped,
         screen: async () => screen
       })
       setKey(undefined)
@@ -275,6 +281,7 @@ describe('a slash command typed into a session', () => {
       slash.bound(TAB, 'conversation-1')
       await vi.advanceTimersByTimeAsync(JUST_AFTER_THE_CONVERSATION_MS)
       screen = drawnOnceHandled
+      ownerTyped = ownerTypesOnceHandled
       return { typed, posts }
     }
 
@@ -298,6 +305,19 @@ describe('a slash command typed into a session', () => {
       expect(posts).toEqual([answer])
       await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
       expect(posts).toEqual([answer])
+      expect(typed).toEqual(commandKeys('/new', 'agy'))
+    })
+
+    it('words the owner starts typing at the Mac just after /new gave the tab its conversation, and has not sent, are never posted: only the new id is, and no key is pressed', async () => {
+      const { typed, posts } = await firstCommandHandledLate(
+        '/new',
+        [RULE, '> my unsent draft', RULE],
+        true
+      )
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS * 2)
+      expect(posts).toEqual([
+        '⌨️ **fix-login** ran /new:\nIt is a new conversation now, with the id conversation-1.'
+      ])
       expect(typed).toEqual(commandKeys('/new', 'agy'))
     })
   })

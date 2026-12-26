@@ -543,7 +543,7 @@ export class SlashCommands {
 
   // AGY§8 AGY§23
   private async finishAfterOneMoreLook(tab: string, p: Pending): Promise<void> {
-    await this.readTheScreen(tab, p, false)
+    if (!this.d.ownerPressedAKeySince(tab, p.typedAt)) await this.readTheScreen(tab, p, false)
     if (this.unanswered(tab, p) && this.noTurnRuns(tab)) this.finish(tab)
   }
 
