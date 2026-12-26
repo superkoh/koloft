@@ -38,6 +38,7 @@ import { tellPicturesNotSent } from '../picturesNotSent'
 import { openSessionRow } from '../sessionClick'
 import { mixesBackends, relTime } from '../sessionRows'
 import { useStore } from '../store'
+import { giveTheKeysBackAfterADialog } from '../dialogOpen'
 import { SessionBackendIcon } from './SessionBackendIcon'
 import { startOrList, type AgentChoice } from '../agentChoice'
 import { BusyLine, SessionLaunchButtons } from './SessionLaunchButtons'
@@ -142,12 +143,14 @@ export type PaletteRouted = (
 export function CommandPalette({
   actions,
   onClose,
+  onKeysHaveNoPlace,
   onRouted,
   onOpenHit,
   choices
 }: {
   actions: PaletteAction[]
   onClose: () => void
+  onKeysHaveNoPlace: () => void
   onRouted: PaletteRouted
   onOpenHit: (hit: SessionSearchHit) => void
   choices: Record<HostId, AgentChoice>
@@ -168,6 +171,7 @@ export function CommandPalette({
   const [grown, setGrown] = useState({ typed: '', rows: SESSION_ROWS_PER_BATCH })
   const [pictures, setPictures] = useState<PastedPicture[]>([])
   const [saving, setSaving] = useState(0)
+  const [hadTheKeysBefore] = useState(() => document.activeElement)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const asking = useRef<ReturnType<typeof askRoute> | null>(null)
@@ -285,6 +289,14 @@ export function CommandPalette({
     setHotKey(null)
   }
 
+  const closeWithNothingPicked = (byEsc: boolean): void => {
+    const at = document.activeElement
+    const keysMovedOn = at !== document.body && !at?.closest('.palette')
+    onClose()
+    if (hadTheKeysBefore instanceof HTMLElement && !keysMovedOn)
+      giveTheKeysBackAfterADialog(hadTheKeysBefore, byEsc, onKeysHaveNoPlace)
+  }
+
   // PLATFORM§25
   useLayoutEffect(() => {
     inputRef.current?.focus()
@@ -321,7 +333,7 @@ export function CommandPalette({
       if (e.key !== 'Escape') return
       e.preventDefault()
       if (mode === 'thinking') stopAsking()
-      if (mode === 'ask') onClose()
+      if (mode === 'ask') closeWithNothingPicked(true)
       else {
         setMode('ask')
         setHotKey(null)
@@ -329,7 +341,7 @@ export function CommandPalette({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [mode, onClose])
+  })
 
   useEffect(() => {
     listRef.current?.querySelector('.hot')?.scrollIntoView({ block: 'nearest' })
@@ -510,7 +522,11 @@ export function CommandPalette({
   )
 
   return (
-    <div className="modal-backdrop palette-top" onClick={onClose}>
+    <div
+      className="modal-backdrop palette-top"
+      onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
+      onClick={() => closeWithNothingPicked(false)}
+    >
       <div
         className="modal palette"
         role="dialog"
