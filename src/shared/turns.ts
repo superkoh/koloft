@@ -158,6 +158,10 @@ export class TurnLog {
     return last && !this.ended.has(last) ? last : undefined
   }
 
+  holdsOneTurn(): boolean {
+    return this.turns.length === 1
+  }
+
   holdsUnended(turn: Turn | undefined): turn is Turn {
     return !!turn && this.turns.includes(turn) && !this.ended.has(turn)
   }

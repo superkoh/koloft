@@ -214,6 +214,7 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       rememberTasksItsLastTurnLeft: heard('rememberTasksItsLastTurnLeft'),
       theNextStopEndsATurnReadAsHistory: () => {},
       theTurnOpenAtTheCatchUpGoesOn: () => {},
+      itsStartIsFromBeforeThisRun: () => {},
       asksInTheBrowser: () => {},
       list: () => Object.keys(tabs).map((tabId) => ({ tabId, alive: true }))
     },
