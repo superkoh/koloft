@@ -28,6 +28,7 @@ afterAll(() => {
 import { encodeCwd } from '@shared/cwdKey'
 import { formatRemoteKey } from '@shared/remoteKey'
 import type { CreateTabOptions } from '@shared/types'
+import { accountEnv } from '../../src/agents/claude/main/claudeAccountEnv'
 import { ClaudeBackend, machineHookSettings } from '../../src/agents/claude/main/backend'
 import { writeTabHookSettings } from '../../src/agents/claude/main/claudeHooks'
 import { machineClaudeArgs } from '../../src/agents/claude/main/claudeLaunch'
@@ -346,6 +347,24 @@ describe('a Claude Code session started on another machine', () => {
     }
     expect(await scriptOnAnAccountWith({ ANTHROPIC_MODEL: 'glm-5.2' })).not.toContain('--model')
     expect(await scriptOnAnAccountWith({})).toMatch(/'--model' 'opus'|--model opus/)
+  })
+
+  // CC§7
+  it('is held to the Claude Code that keeps a saved Anthropic key to itself on a custom gateway account only, never on a subscription or an Anthropic API key', async () => {
+    const scriptOnAnAccountWith = async (env: Record<string, string>): Promise<string> =>
+      scriptOf(await startedThere(claudeOn({ pickAccount: async () => ({ env, banner: '' }) }), {}))
+    const token = 'made-up'
+    expect(
+      await scriptOnAnAccountWith(
+        accountEnv('custom', 'glm', token, { baseUrl: 'https://gateway.test' })
+      )
+    ).toContain('2.1.353')
+    expect(await scriptOnAnAccountWith(accountEnv('oauth', 'bravo', token))).not.toContain(
+      '2.1.353'
+    )
+    expect(await scriptOnAnAccountWith(accountEnv('apikey', 'main', token))).not.toContain(
+      '2.1.353'
+    )
   })
 
   // ADR-0028

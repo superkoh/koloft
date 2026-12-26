@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -24,7 +24,15 @@ import {
 } from '../../src/agents/claude/main/claudeMirror'
 import { encodeCwd } from '../../src/shared/cwdKey'
 import { AGY_VERSION_FILE, MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
-import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
+import {
+  CLAUDE_IS_AT_LEAST_FN,
+  MIN_CLAUDE_VERSION
+} from '../../src/agents/claude/main/claudeMinimum'
+import {
+  CLAUDE_STILL_UPDATING_FN,
+  UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN
+} from '../../src/agents/claude/main/savedKeyToGateway'
+import { claudeOfAVersion, UPDATE_CALL } from './helpers/claudeOfAVersion'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import { envOutsideATab } from './helpers/envOutsideATab'
 import { gitIn } from './helpers/halfMadeWorktree'
@@ -533,6 +541,44 @@ exit 0`
     expect(m.calls(t.tool)).toEqual(['update'])
     expect(res.stderr).toContain(`Run "${t.tool} update"`)
   })
+})
+
+// CC§16
+describe('ensure.sh for a remote Claude Code tab while another tab there updates Claude Code', () => {
+  it('waits for the claude that update has off its path, and installs no second one', async () => {
+    const m = machine()
+    complete(m)
+    const bin = path.join(m.home, '.local', 'bin')
+    const calls = path.join(m.logs, 'claude.log')
+    const claude = claudeOfAVersion(bin, m.home, calls)
+    m.give('claude', claude.answersInSh)
+    claude.is('2.1.352', {
+      liftsItTo: '2.1.353',
+      afterStartsWaiting: 2,
+      programMeanwhile: 'off its path'
+    })
+    const otherTab = spawn(
+      '/bin/sh',
+      [
+        '-c',
+        `${CLAUDE_IS_AT_LEAST_FN}
+${CLAUDE_STILL_UPDATING_FN}
+${UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN}
+updated_to_keep_a_saved_key_from_the_gateway claude`
+      ],
+      { env: { HOME: m.home, PATH: `${bin}:/usr/bin:/bin` }, stdio: 'ignore' }
+    )
+    const otherTabEnds = new Promise((resolve) => otherTab.on('close', resolve))
+    await vi.waitFor(() => {
+      expect(claude.programNow()).toBe('off its path')
+      expect(claude.secondsWaited()).toBeGreaterThan(0)
+    }, 10_000)
+    const res = m.run()
+    expect(res.status).toBe(0)
+    expect(m.calls('curl')).toEqual([])
+    expect(await otherTabEnds).toBe(0)
+    expect(m.calls('claude')).toEqual([UPDATE_CALL])
+  }, 60_000)
 })
 
 describe('ensure.sh for a remote Antigravity tab', () => {

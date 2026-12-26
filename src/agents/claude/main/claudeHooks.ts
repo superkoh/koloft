@@ -33,6 +33,7 @@ import {
 } from '../../../main/hookFiles'
 import { playwrightOutputDir } from '../../../main/browserControlEnv'
 import type { ClaudeForATab } from './claudeProgram'
+import { TOLD_AT_START_ENV } from './savedKeyToGateway'
 
 export interface ClaudeHookPaths {
   hookScript: string
@@ -373,6 +374,12 @@ const NOTIFICATIONS_WAITING_ON_THE_PERSON = [
   'elicitation_url_dialog'
 ].join('|')
 
+// CC§44
+const asTheTabStartsOrResumes = (command: string): unknown => ({
+  matcher: 'startup|resume',
+  hooks: [{ type: 'command', command }]
+})
+
 interface TabSettings extends Record<string, unknown> {
   env: Record<string, string>
   hooks: Record<string, unknown[]>
@@ -402,7 +409,10 @@ export function hookSettings(
     hooks: {
       // CC§15
       PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: cmd('shell-before') }] }],
-      SessionStart: [{ hooks: [{ type: 'command', command: cmd('start') }] }],
+      SessionStart: [
+        { hooks: [{ type: 'command', command: cmd('start') }] },
+        asTheTabStartsOrResumes(`printf %s "$${TOLD_AT_START_ENV}"`)
+      ],
       SessionEnd: [{ hooks: [{ type: 'command', command: cmd('end') }] }],
       UserPromptSubmit: [{ hooks: [{ type: 'command', command: cmd('prompt') }] }],
       PreCompact: [{ hooks: [{ type: 'command', command: cmd('compacting') }] }],
@@ -492,10 +502,7 @@ function setForItsProgram(
     }
   }
   const tell = (command: string): void => {
-    settings.hooks.SessionStart.push({
-      matcher: 'startup|resume',
-      hooks: [{ type: 'command', command }]
-    })
+    settings.hooks.SessionStart.push(asTheTabStartsOrResumes(command))
   }
   const say = (words: string): string =>
     `printf %s ${shq(JSON.stringify({ systemMessage: words }))}`

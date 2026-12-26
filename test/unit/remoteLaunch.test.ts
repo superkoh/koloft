@@ -24,9 +24,16 @@ import {
   writeTabPackage,
   type TabSpec
 } from '../../src/main/remote/launch'
+import { machineHookSettings } from '../../src/agents/claude/main/backend'
 import { claudeTabProgram, type ClaudeTab } from '../../src/agents/claude/main/claudeLaunch'
 import { TMUX_CONF, heartbeatCmd } from '../../src/main/remote/install'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
+import {
+  claudeOfAVersion,
+  UPDATE_CALL,
+  type ClaudeOfAVersion,
+  type WhatItsUpdateDoes
+} from './helpers/claudeOfAVersion'
 import {
   aPerlThatCannotRun,
   perlIsOn,
@@ -34,6 +41,7 @@ import {
   systemToolsWithoutPerl
 } from './helpers/perlOnPath'
 import { skillTurnThatCallsATool } from './helpers/skillTurn'
+import { toldByTheStartHooks, type StartSource } from './helpers/toldAtStart'
 import { MACHINE_CLAUDE } from '../../src/agents/claude/main/advisorOnFable'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
@@ -198,6 +206,7 @@ const spec = ({
   settings = { hooks: {} },
   claudeArgs = ['--session-id', 'sess1'],
   accountLine = 'koloft: bravo',
+  onAGateway,
   agentPlugin,
   docsPlugin = true,
   trustFolder,
@@ -220,6 +229,7 @@ const spec = ({
       claudeTabProgram(tab, {
         settings,
         accountLine,
+        onAGateway,
         claudeArgs,
         agentPlugin,
         docsPlugin,
@@ -781,8 +791,15 @@ interface Box {
   tabEnvSeenAt(n: number): boolean
   order(): string[]
   standIn(): string[]
-  run(...args: string[]): { status: number | null; stdout: string }
-  runTab(tabId: string, ...args: string[]): { status: number | null; stdout: string }
+  claude: ClaudeOfAVersion
+  run(...args: string[]): TabRun
+  runTab(tabId: string, ...args: string[]): TabRun
+}
+
+interface TabRun {
+  status: number | null
+  stdout: string
+  stderr: string
 }
 
 function leaveOutTheFoldersOfThisMacsOwnTools(tabScript: string): void {
@@ -872,11 +889,12 @@ exec sh -c "$2" 2>/dev/null
     { mode: 0o755 }
   )
   fs.mkdirSync(path.join(logs, 'c'))
+  const claude = claudeOfAVersion(bin, logs, path.join(logs, 'order'))
   const tabs = path.join(home, '.koloft', 'tabs')
   fs.writeFileSync(
     path.join(bin, 'claude'),
     `#!/bin/sh
-L=${JSON.stringify(logs)}
+${claude.answersInSh}L=${JSON.stringify(logs)}
 n=1
 while ! mkdir "$L/c/$n" 2>/dev/null; do n=$((n+1)); done
 env > "$L/env.$n"
@@ -923,10 +941,11 @@ exit ${opts.claudeExit ?? 0}
     onATerminal: () => fs.existsSync(path.join(logs, 'tty')),
     standIn: () =>
       fs.existsSync(path.join(logs, 'script')) ? read('script').trim().split('\n') : [],
+    claude,
     run: (...args) => runTab(s.tabId, ...args),
     runTab
   }
-  function runTab(tabId: string, ...args: string[]): { status: number | null; stdout: string } {
+  function runTab(tabId: string, ...args: string[]): TabRun {
     const res = spawnSync('/bin/sh', [path.join(tabs, `${tabId}.sh`), ...args], {
       encoding: 'utf8',
       env: {
@@ -940,7 +959,7 @@ exit ${opts.claudeExit ?? 0}
       },
       timeout: 30_000
     })
-    return { status: res.status, stdout: res.stdout }
+    return { status: res.status, stdout: res.stdout, stderr: res.stderr }
   }
 }
 
@@ -2371,6 +2390,71 @@ ${meanwhile}
     expect(res.status).toBe(0)
     expect(res.stdout).not.toContain('first run on this machine')
     expect(b.claudeCalls()).toHaveLength(1)
+  })
+
+  // CC§7
+  describe('keeps an Anthropic key saved by /login on the machine from a custom gateway account', () => {
+    const LAST_THAT_SENDS_THE_SAVED_KEY = '2.1.352'
+    const FIRST_THAT_KEEPS_IT = '2.1.353'
+    const GATEWAY_KEY = 'gateway-key-fixture'
+    const GATEWAY_URL = 'https://gateway.test/api'
+
+    const start = (
+      version: string,
+      update: WhatItsUpdateDoes
+    ): { b: Box; res: TabRun; claudeRan: string[] } => {
+      const b = box(
+        spec({
+          onAGateway: true,
+          env: accountEnv('custom', 'glm', GATEWAY_KEY, { baseUrl: GATEWAY_URL }),
+          settings: machineHookSettings('T', '$HOME/.koloft/m-0000000000000000', false, false)
+        })
+      )
+      fs.writeFileSync(
+        path.join(b.home, '.koloft', 'm-0000000000000000', 'hook.sh'),
+        '#!/bin/sh\nexit 0\n',
+        { mode: 0o755 }
+      )
+      b.claude.is(version, update)
+      const res = b.run()
+      return {
+        b,
+        res,
+        claudeRan: b
+          .order()
+          .filter((line) => line.startsWith('claude '))
+          .map((line) => (line.includes('--settings') ? 'the session' : line))
+      }
+    }
+    const WARM_UP = 'claude -p ok --max-turns 1'
+    const told = (b: Box, source: StartSource): Promise<string[]> =>
+      toldByTheStartHooks(path.join(b.tabs, 'T.json'), source, b.env())
+
+    it('an older Claude Code there is updated before the first-run warm-up and the session, saying why and without the gateway’s address or token, and then there is nothing more to tell', async () => {
+      const { b, res, claudeRan } = start(LAST_THAT_SENDS_THE_SAVED_KEY, {
+        liftsItTo: FIRST_THAT_KEEPS_IT
+      })
+      expect(claudeRan).toEqual([UPDATE_CALL, WARM_UP, 'the session'])
+      expect(res.stderr).toMatch(/gateway.*Anthropic key.*updating/i)
+      expect(b.claude.envOfItsUpdate()).toContain('PATH=')
+      expect(b.claude.envOfItsUpdate()).not.toContain(GATEWAY_KEY)
+      expect(b.claude.envOfItsUpdate()).not.toContain(GATEWAY_URL)
+      expect(b.env().ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_KEY)
+      expect(await told(b, 'startup')).toEqual([])
+    })
+
+    it('when that update fails, the session starts all the same, and as it starts or resumes, not after /clear, Claude shows once that the saved key goes out too and how to stop it', async () => {
+      const { b, res, claudeRan } = start(LAST_THAT_SENDS_THE_SAVED_KEY, 'fails')
+      expect(res.status).toBe(0)
+      expect(claudeRan).toEqual([UPDATE_CALL, WARM_UP, 'the session'])
+      expect(b.env().ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_KEY)
+      for (const source of ['startup', 'resume'] as const) {
+        const said = await told(b, source)
+        expect(said).toHaveLength(1)
+        expect(said[0]).toMatch(/gateway.*Anthropic key.*claude auth logout.*restart/i)
+      }
+      expect(await told(b, 'clear')).toEqual([])
+    })
   })
 
   // CC§1

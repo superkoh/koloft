@@ -3217,9 +3217,8 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   so a tab reads the user's own saved login, and the shim unsets only
   `CLAUDE_AUTH_ENV_VARS`. So up to 2.1.352, on a machine where someone once signed in with
   a Console key, a custom-endpoint tab would have sent that Anthropic key to the gateway as
-  `x-api-key`, and from 2.1.353 it sends the bearer alone (inferred, not checked: the run
-  put a made-up key in a scratch `.claude.json`; where macOS keeps a real one, the
-  keychain, was not probed, and linux-arm64, where remote tabs run, was not run). Koloft's
+  `x-api-key`, and from 2.1.353 it sends the bearer alone (the next bullet has the Keychain
+  and linux-arm64). Koloft's
   own check for a custom account (`postMessages` in `claudeAccountProbe.ts`) sends the
   bearer alone, as 2.1.353 does, so a gateway that reads only `x-api-key` answers the check
   and the session alike with 401. Two such checks in a row mark the account `expired`
@@ -3231,6 +3230,22 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   settings, and an exported `ANTHROPIC_CUSTOM_HEADERS` is not among the names a tab drops
   (`envOfItsSessionThatMisleadsWhatStartsInside` in `src/agents/claude/agent.ts`), so it
   would reach a local tab (inferred, not checked).
+- **Up to 2.1.352 the key goes out from the macOS Keychain and on Linux too, and `claude auth
+  logout` followed by a new start ends it.** 2026-12-25, made-up key and token, throwaway
+  `HOME`s, the stand-in API of the bullet above. darwin-arm64: `security` on `PATH` was a
+  stand-in holding the key as service `Claude Code`, and `sandbox-exec` barred the real one;
+  one run each on 2.1.293 and 2.1.352. linux-arm64: the e2e SSH lab image, `primaryApiKey` in
+  `.claude.json`; 2.1.293, 2.1.352 and 2.1.358.
+  - 2.1.293 and 2.1.352 sent the bearer and `x-api-key: <saved key>` on both systems; 2.1.358
+    sent the bearer only.
+  - `claude auth logout` exits 0 and takes the key away: on macOS it runs `security
+    delete-generic-password` for `Claude Code` and for `Claude Code-credentials`, the person's
+    own claude.ai sign-in; on Linux `primaryApiKey` leaves the file. It does so as well with a
+    gateway's two variables, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in its
+    environment (Linux). The next `claude` sent the bearer only.
+  - A session already open went on sending the key after a logout run beside it, and did not put
+    the key back when it ended (Linux, the TUI, 2.1.293 and 2.1.352). So the session has to be
+    restarted.
 - **The env names between 2.1.352 and 2.1.353.** 2026-12-19, darwin-arm64 and linux-arm64.
   In these builds the names sit glued together in the string tables, so a pattern over
   `strings -n 6` output takes the next name along; each `[A-Z0-9_]+` run was split before
@@ -7659,6 +7674,21 @@ one (`npm install -g @anthropic-ai/claude-code@2.1.250` into a user-writable pre
   one behind the native channel that day, after printing "npm global folder isn't
   writable" and then updating anyway. With an npm prefix that really needs `sudo`, the
   update failing is inferred, not checked. A Homebrew install was not run.
+- **`claude update` where it cannot help.** 2026-12-25, linux-arm64, native installs in the e2e
+  SSH lab image, stdin closed, one run each. `stable` was at 2.1.352 on npm, the download host
+  and the Homebrew cask, `latest` at 2.1.358.
+  - 2.1.352 with `autoUpdatesChannel` `stable`: "Claude Code is up to date (2.1.352)", exit 0,
+    under 1 s. On `latest`: 2.1.358, 3 s.
+  - `DISABLE_UPDATES=1`: "Updates are disabled by your administrator", exit 0, at once.
+  - No network: exit 1 after 2 s. `downloads.claude.ai` at an address that never answers: exit 1
+    after 92 s, three tries, on 2.1.293 and 2.1.352 alike. Koloft gives a scheduled start
+    90 s (`CRON_BIND_DEADLINE_MS`) and a resumed tab 30 s (`RESUMED_TAB_READY_MS`).
+  - A npm install (`npm install -g`, 2.1.352 → 2.1.358, in Docker): 6 s, and for 5 of them there is
+    no `claude` at its path, then one that does not run yet.
+  - Its terminal closing ends `claude update`, a `trap '' HUP` before it or not. On the npm install
+    that left no `claude` for good. Started in a process group of its own (`set -m`, bash and dash),
+    it went on and finished.
+  - A Homebrew install was not run.
 - **Version cleanup keeps every version a running claude still uses.** It lists only
   `~/.local/share/claude/versions` (plus its staging and lock folders) and keeps the
   running `execPath`, the version the launch link points at, every version with a live
@@ -9929,6 +9959,7 @@ the running session and let it finish. The older one never takes over from the n
 
 **What a copy says and hands on, run through Koloft's shim.** 2.1.357 downloaded by Koloft's
 own code beside a native 2.1.358. A SessionStart hook's `systemMessage` in the `--settings`
-file showed under the header with `tui` `default` and `fullscreen`. In the session's Bash
+file showed under the header with `tui` `default` and `fullscreen`; it does on 2.1.293 and
+2.1.352 too (2026-12-25, linux-arm64). In the session's Bash
 tool `claude --version` said 2.1.358, theirs, and so it did in a Workbench shell. The update
 switches do reach the Bash tool, so theirs started there does not update itself in that run.

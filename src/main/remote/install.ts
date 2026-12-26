@@ -93,7 +93,7 @@ export function remoteAnswerCommand(script: string, args: string[] = []): string
   return remoteShCommand(script, args, ECHO_THE_MARK)
 }
 
-const TRIES_AGAIN_AFTER_MINUTES = 24 * 60
+export const TRIES_AGAIN_AFTER_MINUTES = 24 * 60
 
 export const INSTALL_PKG = `say() { printf '[Koloft] %s\\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
