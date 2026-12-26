@@ -1,0 +1,143 @@
+import { wrapUntrustedOutput } from '@core/connector'
+import type { LineAccount, LineSource } from '@core/inboxLine'
+import type { InboxAction, InboxBlock, InboxCard, InboxPlace, PickedPlace } from '@shared/inbox'
+import type { ThingInLine } from './lineFile'
+
+export interface SidebarWorkspace {
+  path: string
+  name: string
+}
+
+export interface LinePlacesDeps {
+  source: LineSource
+  sidebar(): SidebarWorkspace[]
+  thingOf(thingId: string): ThingInLine | undefined
+}
+
+export type LineStartResult =
+  { ok: true; workspace: string; task?: string } | { ok: false; why: string }
+
+export interface LinePlaces {
+  placesFor(card: Readonly<InboxCard>): Promise<InboxPlace[]>
+  beforeStart(
+    card: Readonly<InboxCard>,
+    action: Readonly<InboxAction>,
+    picked?: Readonly<PickedPlace>
+  ): Promise<LineStartResult>
+}
+
+function textOfBlock(block: InboxBlock): string {
+  switch (block.type) {
+    case 'text':
+      return block.text
+    case 'quote':
+      return `${block.who}: ${block.text}`
+    case 'facts':
+      return block.items.map((item) => item.text).join('\n')
+    case 'chain':
+      return block.steps.map((step) => step.text).join(' → ')
+    case 'choice':
+      return block.questions.map((q) => q.text).join('\n')
+    case 'input':
+      return ''
+  }
+}
+
+const textOfCard = (card: Readonly<InboxCard>): string =>
+  [card.title, ...card.blocks.map(textOfBlock)].filter(Boolean).join('\n\n')
+
+export function accountsThatSee(thing: ThingInLine, source: LineSource): LineAccount[] {
+  const uses = new Set((thing.workspaces ?? []).map((w) => source.accounts.usedIn(w)))
+  return source.accounts
+    .inTheInbox()
+    .filter((a) => thing.accounts.includes(a.id))
+    .sort(
+      (a, b) =>
+        Number(b.canLook) - Number(a.canLook) || Number(uses.has(b.id)) - Number(uses.has(a.id))
+    )
+}
+
+export function linePlaces({ source, sidebar, thingOf }: LinePlacesDeps): LinePlaces {
+  const { accounts, name: service } = source
+  const namedInTheTick = new Map<string, LineAccount>()
+
+  const seenBy = (card: Readonly<InboxCard>): LineAccount[] => {
+    const thing = thingOf(card.key)
+    return thing ? accountsThatSee(thing, source) : []
+  }
+
+  const usesOneOf = (seen: LineAccount[], workspace: string): boolean => {
+    const used = accounts.usedIn(workspace)
+    return seen.some((a) => a.id === used)
+  }
+
+  const whereToStart = (
+    card: Readonly<InboxCard>,
+    seen: LineAccount[]
+  ): { start: string } | { ask: SidebarWorkspace[] } => {
+    const all = sidebar()
+    const assigned = all.filter((w) => usesOneOf(seen, w.path))
+    const named = thingOf(card.key)?.workspaces
+    const candidates = named ? all.filter((w) => named.includes(w.path)) : assigned
+    if (candidates.length === 1 && assigned.includes(candidates[0]))
+      return { start: candidates[0].path }
+    if (candidates.length) return { ask: candidates }
+    return { ask: assigned.length ? assigned : all }
+  }
+
+  const tickFor = (
+    { path: workspace, name }: SidebarWorkspace,
+    seen: LineAccount[]
+  ): InboxPlace => {
+    if (usesOneOf(seen, workspace)) return { workspace, name }
+    const now = accounts.usedIn(workspace)
+    const replaced = now && accounts.labelOf(now)
+    return {
+      workspace,
+      name,
+      tick: {
+        label: `Always use ${seen[0].label} in ${name}`,
+        detail: `${replaced ? `Replaces ${replaced} there. ` : ''}Without this, the session only gets what is on this card`
+      }
+    }
+  }
+
+  const taskFromTheCard = (
+    card: Readonly<InboxCard>,
+    action: Readonly<InboxAction>,
+    account: LineAccount
+  ): string =>
+    [
+      `This workspace does not use the ${service} account ${account.label}, so you cannot read more from ${service} here. Do what the button says with what is on the card.`,
+      ...(action.takes?.length ? ['The owner answered: {answers}'] : []),
+      wrapUntrustedOutput(textOfCard(card))
+    ].join('\n\n')
+
+  return {
+    placesFor: async (card) => {
+      const seen = seenBy(card)
+      if (!seen.length) return []
+      const where = whereToStart(card, seen)
+      if (!('ask' in where)) return []
+      namedInTheTick.set(card.key, seen[0])
+      return where.ask.map((w) => tickFor(w, seen))
+    },
+    beforeStart: async (card, action, picked) => {
+      const seen = seenBy(card)
+      if (!seen.length) return { ok: false, why: `This ${service} account is no longer connected.` }
+      if (!picked) {
+        const where = whereToStart(card, seen)
+        return 'start' in where
+          ? { ok: true, workspace: where.start }
+          : { ok: false, why: 'Add a workspace to the sidebar first.' }
+      }
+      const { workspace } = picked
+      const ticked = namedInTheTick.get(card.key) ?? seen[0]
+      if (picked.ticked && !accounts.useIn(workspace, ticked.id))
+        return { ok: false, why: `Koloft could not assign ${ticked.label} to that workspace.` }
+      return usesOneOf(seen, workspace)
+        ? { ok: true, workspace }
+        : { ok: true, workspace, task: taskFromTheCard(card, action, seen[0]) }
+    }
+  }
+}

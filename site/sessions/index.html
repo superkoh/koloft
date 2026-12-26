@@ -113,13 +113,16 @@
           (<code>agy</code>, the one that took over from Gemini CLI; CLI means command-line tool).
           Each already keeps every session in its own files. Koloft reads the chats from there and
           keeps only a short list of which ones belong to Koloft. Add a folder with
-          <kbd>⇧⌘O</kbd> and its sessions show up under it. Where this page says Claude and Codex,
-          what Antigravity does is on the <a href="../accounts/">accounts</a>,
+          <kbd>⇧⌘O</kbd> and its sessions show up under it. When no session is on screen, the new
+          folder's own page shows right away. Where this page says Claude and Codex, what
+          Antigravity does is on the <a href="../accounts/">accounts</a>,
           <a href="../remote/">remote</a> and <a href="../agents/">agents</a> pages.
         </p>
         <p>
           A session you started in a plain terminal is not listed by itself. To bring it back,
-          right-click the folder and pick <code>Restore session…</code>.
+          right-click the folder and pick <code>Restore session…</code>. A <code>claude</code> that
+          an agent ran in its own shell, inside another session, is usually not offered there, and
+          search usually leaves it out too.
         </p>
         <p>
           Or click the folder's name. When the folder has no sessions of its own in the list yet,
@@ -140,7 +143,8 @@
             press a digit, or <kbd>↓</kbd> <kbd>↑</kbd> and <kbd>⏎</kbd>. <kbd>⇧⏎</kbd> opens the
             same list; with exactly two agents, and the other one able to run, it starts that one at
             once. An agent that cannot run says why in the list (<code>Unavailable</code>,
-            <code>No account</code>). Pick the default in Settings ▸ Sessions ▸ Default method.
+            <code>No account</code>). Pick the default in Settings ▸ Sessions ▸ Default method. An
+            agent you pick on the welcome becomes the default too.
           </li>
           <li id="session-defaults">
             Each folder can set the model its new sessions start on, and how hard they think:
@@ -762,9 +766,11 @@
                 <td>
                   <code>GitHub account expired: bob</code>, or the same for another service, marked
                   High, when the server turns down the sign-in of a
-                  <a href="../accounts/#git-accounts">git account</a> on this Mac. Its link opens
-                  Settings ▸ Connectors. The card moves to <code>Done</code> once you have signed in
-                  again or removed the account.
+                  <a href="../accounts/#git-accounts">git account</a>. For an account on
+                  <a href="../accounts/#machine-accounts">another machine</a>, the title ends with
+                  that machine, like <code>bob on dev@build-box</code>. Its link opens Settings ▸
+                  Connectors. The card moves to <code>Done</code> once you have signed in again or
+                  removed the account.
                 </td>
               </tr>
             </tbody>
@@ -835,8 +841,9 @@
           <code>“…” needs you — its worktree changed. Click it to resume.</code> If its folder is
           gone: <code>Could not start “…” — its folder is gone.</code> For a Codex or Antigravity
           session on a machine Koloft cannot reach:
-          <code>Could not start “…” — &lt;machine&gt; cannot be reached.</code> If the session
-          crashes while Koloft is open, Koloft does not start it again.
+          <code>Could not start “…” — &lt;machine&gt; cannot be reached.</code> If that machine
+          wants a password, the message tells you to sign in there first. If the session crashes
+          while Koloft is open, Koloft does not start it again.
         </p>
         <ul class="dash">
           <li>Claude: after <code>/clear</code>, the mark moves to the new chat in that tab.</li>
@@ -876,6 +883,8 @@
             the agent answered, not the output of its tools. For Codex, Codex itself does the
             search, on your Mac and on the machine of a <a href="../remote/">remote folder</a>.
             While that machine is not connected, its Codex sessions are found by their title only.
+            While only other machines have yet to answer, the line that counts the results ends with
+            <code>a machine is still answering</code>.
           </li>
           <li>
             Or type what a new session should do, and press <kbd>⏎</kbd> (the button at the right

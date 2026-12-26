@@ -4,6 +4,7 @@ import { expect, vi } from 'vitest'
 import type { BackendAvailability, BackendId } from '../../../src/shared/types'
 import { TestedVersions } from '../../../src/main/testedVersions'
 import { LIST_PUBLIC_KEY, listMade, type ListSays } from '../../e2e/helpers/agentVersionList'
+import { THIS_TEST_RUNS } from './endsWithThisTest'
 
 export const THIS_KOLOFT = '0.90.0'
 export const WHERE_THE_PERSON_HAS_IT = 'the place of the person'
@@ -60,7 +61,7 @@ export function ownCopyTestsOf(facts: {
 into="$${facts.folderToFillIsIn}"
 echo "$1 into ${'${into:-'}${WHERE_THE_PERSON_HAS_IT}}" >> "${inHome('installs')}"
 version=$(basename "$into")
-while [ -f "${inHome('installer-holds-every-version')}" ] || [ -f "${inHome('installer-holds-')}$version" ]; do
+while { [ -f "${inHome('installer-holds-every-version')}" ] || [ -f "${inHome('installer-holds-')}$version" ]; } && ${THIS_TEST_RUNS}; do
   echo working > "${inHome('installer-works')}"
   /bin/sleep 0.02
 done

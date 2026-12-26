@@ -1,0 +1,40 @@
+# Refusals that no single situation above shows: an answer on its way, one never taken, an old card, someone else, nothing to answer, nothing readable, the owner already at the keys
+
+## Antigravity, its ask read through its API, which then stops answering (a tab on this Mac): only its terminal can answer
+### Wants to run a command, with no reason given
+--- pressed the Discord card's first button, "Yes" ---
+the card now says: (nothing)
+Discord said: privately, after the button: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
+what reached the agent: (nothing)
+--- replied "yes" in the session's Discord room ---
+Discord said: under the message: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
+handed to the session as a message: (nothing)
+what reached the agent: (nothing)
+--- answered "yes" with koloft session answer ---
+Koloft said: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
+what reached the agent: (nothing)
+--- replied "use pnpm instead" in the session's Discord room ---
+Discord said: under the message: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
+handed to the session as a message: (nothing)
+what reached the agent: (nothing)
+--- answered "use pnpm instead" with koloft session answer ---
+Koloft said: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
+what reached the agent: (nothing)
+--- after all of that ---
+the session row's small line: Wants to run: npm test
+the ask: still open
+### Asks one question that takes one pick, and takes own words
+--- pressed the Discord card's first button, "1. Red" ---
+the card now says: (nothing)
+Discord said: privately, after the button: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
+what reached the agent: (nothing)
+--- replied "1" in the session's Discord room ---
+Discord said: under the message: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
+handed to the session as a message: (nothing)
+what reached the agent: (nothing)
+--- answered "1" with koloft session answer ---
+Koloft said: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
+what reached the agent: (nothing)
+--- after all of that ---
+the session row's small line: Asks: Which colour do you prefer?
+the ask: still open

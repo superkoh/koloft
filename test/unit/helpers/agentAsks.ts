@@ -3,7 +3,6 @@ import type { AskPayload } from '@shared/sessionEvent'
 import type { AgentAsks, AnswerKeys } from '../../../src/core/agent/ask'
 import { ClaudeAsks } from '../../../src/agents/claude/main/claudeAsks'
 import { CODEX_ANSWER_KEYS } from '../../../src/agents/codex/main/codexAsk'
-import { AGY_ANSWER_KEYS } from '../../../src/agents/agy/main/backend'
 import {
   storedAgentAsks,
   type AnsweredInPlace,
@@ -82,7 +81,7 @@ export function agentsAsking(
     couldNotBringTheDraftBack: (t) => side.couldNotBringTheDraftBack(t)
   })
   const watchers = new Set<(tabId: string) => void>()
-  const storedAgent = (id: BackendId, keys: AnswerKeys): AgentAsks =>
+  const storedAgent = (id: BackendId, keys?: AnswerKeys): AgentAsks =>
     storedAgentAsks({
       watchAsks: (mayHaveChanged) => {
         const watch = (t: string): void => {
@@ -108,7 +107,7 @@ export function agentsAsking(
   const byAgent: Record<BackendId, AgentWithAsks> = {
     claude: Object.assign(claude, { id: 'claude' as const }),
     codex: { ...storedAgent('codex', CODEX_ANSWER_KEYS), id: 'codex' },
-    agy: { ...storedAgent('agy', AGY_ANSWER_KEYS), id: 'agy' }
+    agy: { ...storedAgent('agy'), id: 'agy' }
   }
   return {
     agents: {

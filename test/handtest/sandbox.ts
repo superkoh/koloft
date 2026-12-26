@@ -77,10 +77,12 @@ stop quits it and deletes the home.
              (left out: a day, so no session is told while a hand test runs)
   --sleep-after <ms>  how long a session waiting on the owner stays awake before it sleeps,
              idle after a second and asleep that long later (left out: the app's own times)
-  --test-feed <file>  turn on the test connector ("Test Service" in Settings ▸ Connectors), its
-             news for the Inbox read from this JSON file on every look: per account name, the
-             items (TestFeedFile in src/main/connectors/testConnector.ts); connect an account
-             there with "I already have a key" and test-key:<account name>:<any word>
+  --test-feed <file>  turn on the test connector ("Test Service" in Settings ▸ Connectors). What
+             waits for the owner there is read from this JSON file on every look, every 5
+             minutes: {"<account name>": {"things": […]}} (TestFeedFile and TestThing in
+             src/main/connectors/testConnector.ts). A thing with "gone": "<reason>" goes to
+             Done. Connect an account there with "I already have a key" and
+             test-key:<account name>:<any word>; Settings ▸ Inbox then shows too
 Run npm run build first.`
 
 const REPO = path.resolve(__dirname, '..', '..')

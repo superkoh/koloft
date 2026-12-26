@@ -323,8 +323,8 @@ describe('the question an Inbox card asks when its source offers workspaces', ()
     await pressUntilAsked()
     expect(button('Start').disabled).toBe(false)
 
-    const { cards } = useStore.getState().inbox
-    act(() => useStore.setState({ inbox: { cards, ready: [] } }))
+    const { inbox } = useStore.getState()
+    act(() => useStore.setState({ inbox: { ...inbox, ready: [] } }))
     expect(button('Start').disabled).toBe(true)
     expect(button('acme-site').disabled).toBe(true)
   })

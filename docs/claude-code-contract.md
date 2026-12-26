@@ -5676,12 +5676,17 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
     needs the file to exist under the cwd, the session not to be a remote workspace,
     and the remote flag `tengu_breezy_piglet` (on by default).
   - 2.1.334 drew none of this in either XTVERSION case (1 run each).
-  - In Koloft's xterm.js (6.1.0-beta.302 source, read): with mouse tracking on, every
-    mousedown also goes to the app as an SGR report, and only Ctrl, Alt and Shift are
-    encoded, so a ⌘-click reaches claude as a plain click while the link provider still
-    activates on mouseup. So a ⌘-click on a path in a wide fullscreen tab opens it both
-    in the Workbench and in claude's side view (issue #2846). The Linux build and a tab
-    over SSH were not run.
+  - A ⌘-click reaches claude as a plain click (xterm encodes only Ctrl, Alt and Shift,
+    PLATFORM§21), so on 2.1.358 it opened claude's side view as well as the Workbench.
+    2026-12-26, the real 2.1.358 in a hidden Koloft window, 140×60, fullscreen, a git
+    repo, a stand-in Messages API, a reply holding `src/util.ts:7`: `ESC[<0;17;9M` and
+    `…m` were sent and both opened, with the DOM and the WebGL renderer (1 run each); a
+    plain click opened the side view alone. With the press held back, nothing was sent,
+    only the Workbench opened, and a plain click still opened the side view (1 run each).
+  - The same day the linux-arm64 2.1.358 in a remote tab (the Docker SSH lab, inside
+    Koloft's tmux, 140×60) opened its side view on a plain click, so an SSH session is
+    not the "remote workspace" its gate names; with the press held back a ⌘-click there
+    opened only the Workbench (1 run).
 - **2.1.340 writes the same terminal control sequences as 2.1.339.** 2026-12-09,
   darwin-arm64, a python pty with `pyte` answering the OSC 7501 query, a stand-in
   Messages API, one session each from start through one turn to `/exit`: the 68 control
@@ -6511,6 +6516,15 @@ below was one run.
   `session_id`, `transcript_path`, `cwd`, `permission_mode`, `prompt_id`,
   `hook_event_name: "PermissionRequest"`, `tool_name` and `tool_input` — and no
   `tool_use_id` (`PreToolUse` and `PostToolUse` carry one).
+- **Two web fetches of one reply ask at the same time, and the hook that fires last does not
+  name the dialog on the screen; commands and file writes ask one at a time.** 2026-12-25,
+  CC 2.1.358, macOS, a scratch `HOME`, a stand-in Messages API, `--permission-mode default`,
+  a python pty that answers the 7501 query, logging hooks. Two `WebFetch` calls (5 runs):
+  both `PermissionRequest` hooks within 0–26 ms, one dialog after the other, the first one
+  the last hook's in 2 runs and the other's in 3; after `1`, 7501 went straight to `blocked`
+  for the other fetch and no new hook fired. Two `Bash` calls (1 run), or a `Bash` and a
+  `Write` (1 run): the second `PreToolUse` and `PermissionRequest` came only after the first
+  had run.
 - **With `--permission-mode bypassPermissions`, `AskUserQuestion` and `ExitPlanMode` still
   fire it; `Bash` does not** (it ran with no dialog).
 - **An `AskUserQuestion` is answered by the hook's output, with no key press:**
