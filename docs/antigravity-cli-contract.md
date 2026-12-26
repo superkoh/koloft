@@ -3306,12 +3306,19 @@ repository, like the butler's.
   `Active Workspaces`. Its only "persisted" place is `brain/<conversation-id>/scratch/`,
   which belongs to that one conversation; `/learn` is something the model may suggest to
   the user, not use. `-p` and the TUI sent the same system instruction and tools.
-- **The cwd's `AGENTS.md` reaches the model whole, as a rule**: inside `<user_rules>`
+- **The cwd's `AGENTS.md` reaches the model as a rule, whole up to about 24,000 bytes**
+  (the size: 2026-12-25, below): inside `<user_rules>`
   ("rules that you MUST ALWAYS FOLLOW WITHOUT ANY EXCEPTION…"), as
   `<RULE[<absolute path>/AGENTS.md]>…</RULE[…]>`, so the model sees where the file is.
   An untrusted folder's reached it too in `-p`; the TUI in an untrusted folder sent no
   request before its trust question was answered. `GEMINI.md` beside it is read too,
   after it. A parent folder's `AGENTS.md` was not read.
+- **Past about 24,000 bytes the end of `AGENTS.md` is cut off.** 2026-12-25, agy 1.6.4 on
+  macOS arm64, a real Google account, model `gemini-4-neon-high`, one `-p` run per size,
+  the model asked to quote the end of the file it was given. 23,900 bytes: its last line
+  was quoted. 24,100 bytes: the text ended in `<truncated 121 bytes>`; 26,000 bytes: in
+  `<truncated 2021 bytes>`, so about 23,980 bytes were shown each time. Read from the
+  model's answer, not from the request. The folder was a repository's root.
 - **A line the model adds is there from the next turn on.** With a seeded `AGENTS.md`
   ("This file is your memory folder. When the owner asks you to remember something, add
   it here as one short line…"), the fake model answered with `write_file {Path:
