@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { format } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { koloftAssist, type AssistDeps } from '../../src/main/assist'
@@ -155,6 +156,36 @@ describe('Koloft Assist', () => {
     expect(reply?.trim()).toBe('From Codex')
     expect(read(runs)?.trim().split('\n')).toHaveLength(1)
   })
+
+  it.each([
+    { stream: 'standard output', redirect: '' },
+    { stream: 'standard error', redirect: ' >&2' }
+  ])(
+    'logs why a run failed when the tool gave the reason only on $stream',
+    async ({ redirect }) => {
+      const REASON = 'authentication failed or timed out'
+      const says = JSON.stringify({
+        conversation_id: '',
+        status: 'ERROR',
+        response: '',
+        error: REASON
+      })
+      const agy = path.join(tempFolderGoneAfterTheTest('koloft-assist-reason-'), 'agy')
+      fs.writeFileSync(agy, `#!/bin/sh\ncat > /dev/null\necho '${says}'${redirect}\nexit 1\n`, {
+        mode: 0o755
+      })
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        expect(await assistWith({ agy })(JOB)).toBeNull()
+        const failures = logged.mock.calls
+          .map((args) => format(...args))
+          .filter((line) => line.startsWith('[koloft] Assist one-shot failed:'))
+        expect(failures).toEqual([expect.stringContaining(REASON)])
+      } finally {
+        logged.mockRestore()
+      }
+    }
+  )
 
   it('runs on the next agent when a run ends fine but holds no answer', async () => {
     const codex = recordingBinary('codex', 'nothing but chatter')
