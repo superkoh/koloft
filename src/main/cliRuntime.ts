@@ -15,12 +15,25 @@ export interface CliRuntime {
   version: string
   verified: boolean
   isKoloftsCopy: boolean
+  theirs?: { binary: string; version: string }
+}
+
+export type WhyNoCli =
+  'not-installed' | 'shell-failed' | 'shell-exited' | 'version-unread' | 'too-old'
+
+export class NoCli extends Error {
+  constructor(
+    readonly why: WhyNoCli,
+    message: string
+  ) {
+    super(message)
+  }
 }
 
 export interface OwnCopyChoice {
   binary: string
   theirsGoesFirst(version: string): boolean
-  argsThatOnlyReadTheSettings: string[]
+  argsThatOnlyReadTheSettings?: string[]
 }
 
 export interface CliSpec {
@@ -85,7 +98,8 @@ export async function resolveCliRuntime(
       const offPath = spec.installedOffPath?.(resolved)
       if (!binary && offPath && executable(offPath)) binary = offPath
     } catch (e) {
-      throw new Error(
+      throw new NoCli(
+        e instanceof LoginShellError && e.reason === 'exited' ? 'shell-exited' : 'shell-failed',
         e instanceof LoginShellError && e.reason === 'incomplete'
           ? `The shell did not return a complete ${spec.name} environment.`
           : `Could not load the shell environment for ${spec.name}. Check that your login shell starts successfully.`
@@ -94,7 +108,7 @@ export async function resolveCliRuntime(
   }
   const env = spec.environment(resolved)
   const theirs = async (): Promise<CliRuntime> => {
-    if (!binary || !path.isAbsolute(binary)) throw new Error(spec.notInstalled)
+    if (!binary || !path.isAbsolute(binary)) throw new NoCli('not-installed', spec.notInstalled)
     return { ...(await versionOf(spec, binary, env)), isKoloftsCopy: false }
   }
   const { ownCopiesBestFirst = [] } = options
@@ -104,12 +118,13 @@ export async function resolveCliRuntime(
     if (found && ownCopy.theirsGoesFirst(found.version)) return found
     try {
       const own = await versionOf(spec, ownCopy.binary, env)
-      if (found && isNewer(found.version, own.version))
+      const theirsIsNewer = found && isNewer(found.version, own.version)
+      if (theirsIsNewer && ownCopy.argsThatOnlyReadTheSettings)
         await exec(own.binary, ownCopy.argsThatOnlyReadTheSettings, {
           env,
           timeout: VERSION_TIMEOUT_MS
         })
-      return { ...own, isKoloftsCopy: true }
+      return { ...own, isKoloftsCopy: true, theirs: found }
     } catch {
       continue
     }
@@ -121,7 +136,7 @@ async function versionOf(
   spec: CliSpec,
   binary: string,
   env: NodeJS.ProcessEnv
-): Promise<Omit<CliRuntime, 'isKoloftsCopy'>> {
+): Promise<Omit<CliRuntime, 'isKoloftsCopy' | 'theirs'>> {
   let stdout: string
   try {
     stdout = (
@@ -133,10 +148,14 @@ async function versionOf(
       })
     ).stdout
   } catch {
-    throw new Error(`Could not run ${spec.cliName} from your shell environment.`)
+    throw new NoCli('version-unread', `Could not run ${spec.cliName} from your shell environment.`)
   }
   const parsed = spec.version.exec(stdout)
-  if (!parsed) throw new Error(`${spec.cliName} did not report a version Koloft understands.`)
+  if (!parsed)
+    throw new NoCli(
+      'version-unread',
+      `${spec.cliName} did not report a version Koloft understands.`
+    )
   const [major, minor, patch] = parsed.slice(1, 4).map(Number)
   return {
     binary,
