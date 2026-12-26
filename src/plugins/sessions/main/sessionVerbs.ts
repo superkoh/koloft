@@ -52,6 +52,7 @@ import {
 } from './messageText'
 import { saidNoWithoutTheWords } from './dialog'
 import {
+  BEHIND_ANOTHER_ASK,
   NO_LONGER_OPEN,
   ONLY_IN_THE_TERMINAL,
   UNSENT_WORDS_IN_THE_WAY,
@@ -1076,12 +1077,15 @@ const SCREEN_USAGE = `koloft session screen: give an id or name (or "me" for you
 const KEYS_USAGE = `koloft session keys: give an id or name, then the keys to press in order, like: koloft session keys fix-login Down Enter`
 
 const SAW_NO_ASK = ''
+const LOOKED_WHEN_IT_ASKED_NOTHING =
+  'Koloft saw no question in it when you last looked, so this answer went nowhere.'
 
-function lookAgain(ref: string, seen: string | undefined): string {
+const wasForAnotherAsk = (error: string): boolean =>
+  error.startsWith(NO_LONGER_OPEN) || error.startsWith(BEHIND_ANOTHER_ASK)
+
+function lookAgain(ref: string, seen: string | undefined, error: string): string {
   const why =
-    seen === SAW_NO_ASK
-      ? 'Koloft saw no question in it when you last looked, so this answer went nowhere.'
-      : NO_LONGER_OPEN
+    seen === SAW_NO_ASK ? error.replace(NO_LONGER_OPEN, LOOKED_WHEN_IT_ASKED_NOTHING) : error
   return `${why} Look again with koloft session screen ${asArgument(ref)}, then answer what it asks now.`
 }
 
@@ -1765,8 +1769,8 @@ export function sessionVerb(
         (e) => e !== undefined && !saidNoWithoutTheWords(e)
       )
       if (!error) return answered(`Answered ${t.name}.`)
-      if (error === NO_LONGER_OPEN)
-        return refused(`koloft session answer: ${t.name}: ${lookAgain(ref, seen)}`)
+      if (wasForAnotherAsk(error))
+        return refused(`koloft session answer: ${t.name}: ${lookAgain(ref, seen, error)}`)
       if (error === ONLY_IN_THE_TERMINAL)
         return refused(
           `koloft session answer: ${t.name}: ${error} To see what it asks now, run koloft session screen ${asArgument(ref)}.`

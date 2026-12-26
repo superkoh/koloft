@@ -42,6 +42,7 @@ import { ownerSays } from '../../../../src/shared/agentGuide'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
 import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
 import {
+  BEHIND_ANOTHER_ASK,
   NO_LONGER_OPEN,
   ONLY_IN_THE_TERMINAL,
   UNSENT_WORDS_IN_THE_WAY
@@ -3599,7 +3600,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
           asking: ['fix'],
           waitingAskId: (tab) => (tab === 'fix' ? open : undefined),
           answer: (_tab, reply, _say, askId) => {
-            if (askId !== undefined && askId !== open) return NO_LONGER_OPEN
+            if (askId !== undefined && askId !== open) return `${NO_LONGER_OPEN} Now: ${open}`
             ran.push(`${open}: ${reply}`)
             return undefined
           }
@@ -3612,6 +3613,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         const late = await saysYes(who)
         expect(late.exit).not.toBe(0)
         expect(late.text).toContain(why)
+        expect(late.text).toContain(open)
         expect(late.text).toContain('Look again with koloft session screen fix-login')
         expect(ran).toEqual(before)
       }
@@ -3643,15 +3645,26 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
 
   // AGY§16
   it.each([
-    { ref: 'Fix the login', lookWith: 'koloft session screen "Fix the login"' },
-    { ref: 'fix-id', lookWith: 'koloft session screen fix-id' }
+    {
+      ref: 'Fix the login',
+      why: NO_LONGER_OPEN,
+      lookWith: 'koloft session screen "Fix the login"'
+    },
+    { ref: 'fix-id', why: BEHIND_ANOTHER_ASK, lookWith: 'koloft session screen fix-id' }
   ])(
-    'an answer to $ref refused because its session has not seen the open ask gives the command to look again with, as that session is named there, and no keys to press',
-    async ({ ref, lookWith }) => {
+    'an answer to $ref refused as its session has not seen the ask on the screen ("$why") says so with the ask that waits now, gives the command to look again with, as that session is named there, and no keys to press',
+    async ({ ref, why, lookWith }) => {
+      const refusal = `${why} Now: make b`
       const sessions = live.map((s) => (s.tabId === 'fix' ? { ...s, title: 'Fix the login' } : s))
-      const h = harness(sessions, {}, [], conducting({ answer: () => NO_LONGER_OPEN }))
+      const h = harness(
+        sessions,
+        {},
+        [],
+        conducting({ waitingAskId: () => 'make a', answer: () => refusal })
+      )
       await h.verb(['screen', ref], from('butler'))
       const { text } = await h.verb(['answer', ref, 'yes'], from('butler'))
+      expect(text).toContain(refusal)
       expect(text).toContain(`${lookWith}, `)
       expect(text).not.toContain('koloft session keys')
     }

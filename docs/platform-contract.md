@@ -5906,3 +5906,19 @@ average 18.
   the rule does not help.
 - A program under that rule cannot run `/bin/ps` ("Operation not permitted") nor
   `sandbox-exec` again (`sandbox_apply: Operation not permitted`); `open -Ra TextEdit` worked.
+
+## §106 Two bash scripts that append a long line to one file at the same moment can mix them
+
+Measured 2026-12-25, bash 3.2.57 on macOS 27 and bash 5.2.15 on Debian: two scripts started
+together, each one `printf '…%s\n' "$text" >> file`, 300 pairs per size, whole lines counted
+out of 600.
+
+| line | macOS, `printf` | Linux, `printf` | both, `dd` |
+| --- | --- | --- | --- |
+| 800 characters | 600 | 600 | 600 |
+| 1,200 characters | 592 | 600 | 600 |
+| 6,000 characters | 588 | 536 | 600 |
+| 100,000 characters | 484 | 428 | 600 |
+
+`dd` is the line written to a file of its own, then `dd if=<that file> bs=1048576 >> file`: one
+read, one write, so the lines never mix.

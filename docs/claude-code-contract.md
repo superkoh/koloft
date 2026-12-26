@@ -6488,6 +6488,57 @@ How established: 2026-10-03, CC 2.1.288, interactive claude in a pty with a scra
 ran a logging script, next to logging `PreToolUse` and `PostToolUse` hooks. Each line
 below was one run.
 
+- **Several asks waiting at once: the box shows one, 7501 names it, and the hooks do not
+  say which.** Measured 2026-12-25, 2.1.358 and 2.1.293, darwin-arm64, a python pty that
+  answers the 7501 query, a stand-in Messages API, a throwaway `HOME`, logging hooks; one
+  run per line unless it says more.
+  - Two background helpers each asking for a `Bash` command, two `Read`s or two `cat`s
+    outside the folder in one reply: both hooks fire within 1–100 ms, in an order that
+    changes from run to run; only a helper's carries `agent_id`; the box says "1 of 2".
+    `1` runs the ask in the box; within 5 ms 7501 says `blocked` for the next one and no
+    new hook fires. A main read's frame comes about 36 ms before its hook, a helper's
+    about 50 ms after. Two main `Bash` calls, two `Write`s, or a `Read` and a `Bash` ask
+    one after another.
+  - A question or plan of the main agent's with a helper's ask waiting: the first box
+    stays, then the next comes. Esc or Shift+Tab on the plan box also goes straight to the
+    helper's ask. Esc on a helper's ask or on a question refuses only that one; on one of
+    two main reads 7501 goes `idle` and both are gone.
+  - `2` (allow always) on one of two reads: the second box flashes for 15 ms and answers
+    itself. On a helper's ask: the other helper's box stays.
+  - A helper that ends fires `UserPromptSubmit` and `Stop` while the other's box waits. A
+    helper's `agent_id` is its `id` in the Stop's `background_tasks`, on both versions, and
+    the helper that ended is no longer in it.
+  - Two helpers asking for the very same command: one `blocked` frame for both boxes.
+  - Hooks held open: a helper's ask draws no box and sends no frame while its hook is held;
+    a main ask draws its box held or not. A held helper's hook let go with no answer gets
+    its box and frame about 4 ms later. An answer given by a held hook reaches exactly that
+    ask (5 of 5) and leaves the box on screen as it is.
+  - A key pressed in the first 150 ms of the next box is dropped, one after 200 ms or more is
+    taken (2.1.358, two helpers and two reads, five delays each).
+  - 2.1.293: the same hooks and boxes, no 7501 frame; a `Notification` 6 s after the first box
+    drew, none for the box after it.
+- **What a permission box draws (2.1.293 and 2.1.358, 2026-12-25, 70 to 100 columns).** Under
+  a `─` line and the title, between two lines of `╌`: for `Bash` the whole command, each
+  line behind `│`, wrapped but never cut (1,200 lines, tabs, emoji and a `│` in it came
+  back equal once spaces were taken out); for `Read` `Read(<path>)`, or
+  `Read(<path> · lines 2-6)` for a part; for an MCP tool its arguments as
+  `key: value`, a long text on lines of its own behind `│`, with no `╌` lines at all when
+  it has none. A box taller than the window shows its end, and `↑ N more lines` below the
+  choices. A helper's box is drawn the same.
+- **What the words of a `blocked` frame say (2.1.358, 2026-12-25, the same set-up).**
+  `approve Bash: <the command>`, each run of white space, line breaks too, made one space;
+  a 749-character command came whole, an 800-character one gave only `permission prompt`.
+  `sed -i` is a `Bash` like any other here. A question or its labels that long give
+  `input needed`. `approve Read|Write: <path>`, `approve Update: <path>` for `Edit`, `approve Fetch: <url>`,
+  `approve Web Search`, `approve Skill`, `approve plan`, `approve shop - buy_it (MCP)` for
+  `mcp__shop__buy_it` (the server's name as written in the config, such as `my shop.ai`
+  for `mcp__my_shop_ai__…`, and the tool's `annotations.title` in place of its name when it
+  has one), `answer: <first question> (<labels joined by " · ">)`.
+  `NotebookEdit` says only `approve Edit Notebook`. The cut is by characters: 600 Chinese
+  ones came whole.
+  `Edit` that makes a new file says `approve Create: <path>`, `Write` over a file that
+  exists still `approve Write: <path>`. The path is the whole one, as in the hook's
+  `tool_input`, also when the model wrote `there.txt`, `../x` or `~/x`.
 - **It fires the moment claude draws a dialog that waits on the person.** Its input has
   `session_id`, `transcript_path`, `cwd`, `permission_mode`, `prompt_id`,
   `hook_event_name: "PermissionRequest"`, `tool_name` and `tool_input` — and no

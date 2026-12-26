@@ -2180,6 +2180,29 @@ esac
         { tabId: 'tabR1', event: 'ask', sessionId: 's1', tmux: '', ask }
       ])
     })
+
+    // PLATFORM§106
+    it('asks that many hooks record in one tab’s status log at the same moment each arrive whole, however long they are', async () => {
+      const asks = Array.from({ length: 30 }, (_, n) => ({
+        ...ask,
+        tool_input: { command: `echo ${n} ${'x'.repeat(100_000)}` }
+      }))
+      await Promise.all(
+        asks.map((one) =>
+          feed(
+            spawn(hookScript, [regDir, 'tabMany', 'asked'], {
+              stdio: ['pipe', 'pipe', 'ignore'],
+              env: hookEnv()
+            }),
+            one
+          )
+        )
+      )
+      const logged = fs.readFileSync(path.join(regDir, 'tabMany.status.jsonl'), 'utf8').split('\n')
+      const whole = asks.filter((one) => logged.some((l) => l.endsWith(`${JSON.stringify(one)}}`)))
+      expect(whole).toHaveLength(asks.length)
+      expect(logged.filter(Boolean)).toHaveLength(asks.length)
+    })
   })
 
   describe('U-HOOK-2: settings for a tab running on another machine', () => {

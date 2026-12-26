@@ -59,6 +59,7 @@ export type AnswerOutcome =
         | 'started-in-the-terminal'
         | 'unsent-words-in-the-way'
         | 'not-this-ask'
+        | 'behind-another-ask'
         | 'only-in-the-terminal'
     }
   | { refused: 'does-not-fit-the-questions'; questions: Question[] }

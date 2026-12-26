@@ -1,3 +1,4 @@
+import { A_BOX_THAT_SHOWS_NO_ASK, NO_BOX, type BoxWords } from './askBox'
 import { PROGRAM_STATUS_REPLY, ProgramStatusParser } from '../../../main/programStatus'
 
 export interface ClaudeDialogWatchDeps {
@@ -5,7 +6,7 @@ export interface ClaudeDialogWatchDeps {
   reply(tabId: string, text: string): void
   dialogShown(tabId: string, onScreen: boolean): void
   closed(tabId: string, stateAfter: string): void
-  drawn(tabId: string): void
+  box(tabId: string, words: BoxWords | undefined): void
 }
 
 interface Watched {
@@ -13,6 +14,7 @@ interface Watched {
   parser: ProgramStatusParser
   reporting: boolean
   blocked?: string
+  box?: BoxWords
   dialog: boolean
   dialogLeftAt?: number
 }
@@ -34,6 +36,7 @@ export class ClaudeDialogWatch {
     let w = this.tabs.get(tabId)
     if (w?.process !== process) {
       if (w?.dialog) this.d.dialogShown(tabId, false)
+      if (w) this.d.box(tabId, undefined)
       w = { process, parser: new ProgramStatusParser(), reporting: false, dialog: false }
       this.tabs.set(tabId, w)
     }
@@ -47,16 +50,22 @@ export class ClaudeDialogWatch {
         next !== w.blocked &&
         (next !== undefined || STATES_AFTER_A_DIALOG.has(state))
       const dialog = next !== undefined && DIALOG_KINDS.has(kind ?? '')
-      const drawn = dialog && next !== w.blocked
       w.blocked = next
+      if (next !== undefined) this.tellTheBox(tabId, w, dialog ? next : A_BOX_THAT_SHOWS_NO_ASK)
       if (dialog !== w.dialog) {
         if (!dialog) w.dialogLeftAt = Date.now()
         w.dialog = dialog
         this.d.dialogShown(tabId, dialog)
       }
+      if (next === undefined) this.tellTheBox(tabId, w, NO_BOX)
       if (left) this.d.closed(tabId, state)
-      if (drawn) this.d.drawn(tabId)
     }
+  }
+
+  private tellTheBox(tabId: string, w: Watched, words: BoxWords): void {
+    if (w.box === words) return
+    w.box = words
+    this.d.box(tabId, words)
   }
 
   showsDialogsClosing(tabId: string): boolean {
@@ -71,6 +80,7 @@ export class ClaudeDialogWatch {
 
   forget(tabId: string): void {
     if (this.tabs.get(tabId)?.dialog) this.d.dialogShown(tabId, false)
+    if (this.tabs.has(tabId)) this.d.box(tabId, undefined)
     this.tabs.delete(tabId)
   }
 

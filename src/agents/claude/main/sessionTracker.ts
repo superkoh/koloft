@@ -32,7 +32,7 @@ import {
   realFilesHere,
   type RealFilesOnMachine
 } from '../../../main/realFiles'
-import { ClaudeTouchedFiles, toolFilePath } from './claudeTouchedFiles'
+import { asInAToolName, ClaudeTouchedFiles, mcpServerOf, toolFilePath } from './claudeTouchedFiles'
 import { claudeToolDid } from './claudeToolDid'
 import { noteQuestions } from './claudeQuestions'
 import { PLACEHOLDER_SESSION_TITLE, TitleSources } from './titleSources'
@@ -231,15 +231,11 @@ const TASK_LABEL_FIELD: Record<string, string> = {
 }
 const UNACKED_TOOL_CAP = 64
 
-const asInAToolName = (text = ''): string => text.replace(/[^a-zA-Z0-9-]+/g, '_')
-
 // CC§8
 const callsTheServerToSignInTo =
   (question?: string) =>
   (call: { name: string }): boolean =>
-    asInAToolName(question).startsWith(
-      asInAToolName(`MCP server ${/^mcp__(.+?)__/.exec(call.name)?.[1]} needs`)
-    )
+    asInAToolName(question).startsWith(asInAToolName(`MCP server ${mcpServerOf(call.name)} needs`))
 
 // CC§2
 const NEVER_RAN = ["The user doesn't want to proceed with this tool use", '[Tool call skipped:']
@@ -733,6 +729,7 @@ export class SessionTracker extends EventEmitter<{
   'tool-done': [ToolCall & { tabId: string }]
   did: [{ tabId: string; what: string }]
   'browser-ask': [{ tabId: string }]
+  'waits-no-more': [{ tabId: string }]
   'command-output': [CommandOutput & { tabId: string }]
   'command-ran-locally-or-unknown': [{ tabId: string }]
   'turn-ended': [
@@ -1017,9 +1014,11 @@ export class SessionTracker extends EventEmitter<{
   private statusChanged(tabId: string, status: SessionStatus): void {
     const t = this.tracked.get(tabId)
     if (!t) return
+    const waitsNoMore = t.info.status === 'approval' && status !== 'approval'
     t.info.status = status
     t.info.updatedAt = Date.now()
     this.updateSoon()
+    if (waitsNoMore) this.emit('waits-no-more', { tabId })
   }
 
   async workStillRunning(tabId: string): Promise<boolean> {

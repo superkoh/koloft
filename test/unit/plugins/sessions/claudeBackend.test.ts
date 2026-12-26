@@ -87,6 +87,7 @@ function fakeTracker(): ClaudeBackendDeps['tracker'] {
 }
 
 const NOTES_LONG_SETTLED_BEFORE_THE_WATCH_MS = 1500
+const A_LOOK_AT_THE_SCREEN_IS_OVER_MS = 2500
 const tabId = 'pty-x-1'
 const sessionId = '3c4ac765-c402-4d6d-88ac-dca81e2a35f1'
 
@@ -117,6 +118,7 @@ function backendWithDirs(
     tracker: { ...fakeTracker(), list: () => otherTabs },
     store: () => null,
     events: (id: string, event: unknown) => events.push([id, event]),
+    screenLines: async () => [],
     ...more
   } as unknown as ClaudeBackendDeps)
   const statusLog = path.join(hookRegDir, `${tabId}.status.jsonl`)
@@ -237,7 +239,8 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       sessionOfTab: (id: string) => ({ sessionId: boundTo.get(id) }),
       whenMessagingSocketOnMachine: async () => '/its.sock'
     },
-    events: (id: string, event: unknown) => events.push([id, event])
+    events: (id: string, event: unknown) => events.push([id, event]),
+    screenLines: async () => []
   } as unknown as ClaudeBackendDeps)
   backend.watchRemoteHookMirrors()
   const mirrorDir = mirrorHookDir(userData, 'devbox')
@@ -823,6 +826,29 @@ function logOfTheClaudeStillRunningThere(world: World): string {
   return path.join(mirror, 'pty-gone.status.jsonl')
 }
 
+// CC§14
+function boxFor(command: string): string[] {
+  const around = '╌'.repeat(80)
+  const choices = [' Do you want to proceed?', ' ❯ 1. Yes', '   2. No']
+  return ['─'.repeat(80), ' Bash command', around, ` │ ${command}`, around, ...choices]
+}
+
+// CC§14
+it('while a helper’s ask is on the screen of a Claude Code that does not report its box, the end of another helper leaves the tab waiting for approval', async () => {
+  const t = backendWithDirs([], { screenLines: async () => boxFor('make a') })
+  t.writeShimRegistration()
+  t.writeHookStart()
+  t.watch()
+  const ask = { tool_name: 'Bash', tool_input: { command: 'make a' }, agent_id: 'helper-1' }
+  t.writeLine({ event: 'ask', ask })
+  t.writePrompt()
+  await vi.waitFor(() => expect(turnsOf(t.events, tabId)).toContain('prompt'), { timeout: 5000 })
+  await vi.waitFor(
+    () => expect(t.events.at(-1)).toEqual([tabId, { type: 'notify', need: 'approval' }]),
+    { timeout: 5000 }
+  )
+})
+
 function itsLines(...events: string[]): string {
   return events
     .map(
@@ -1034,7 +1060,8 @@ describe('ClaudeBackend: a tab the Koloft before an update left running', () => 
         },
         tracker,
         store: () => null,
-        events: () => {}
+        events: () => {},
+        screenLines: async () => []
       } as unknown as ClaudeBackendDeps)
       backend.watchLocalHooks(cwd)
       return { backend, tracker }
@@ -1118,6 +1145,78 @@ describe('ClaudeBackend: a local tab binds once both of its start notes are on d
   })
 })
 
+function aTab(more: Partial<ClaudeBackendDeps> = {}) {
+  const cwd = tempFolderGoneAfterTheTest('koloft-mcp-sign-in-')
+  const transcript = path.join(cwd, `${sessionId}.jsonl`)
+  const runtime = new SessionRuntime()
+  const tracker = new SessionTracker(runtime)
+  onTestFinished(() => tracker.untrack(tabId))
+  const heard: string[] = []
+  const t = backendWithDirs([], {
+    pty: {
+      get: () => ({ alive: true, cwd }),
+      pidOf: () => undefined,
+      clearResumeIntent: () => {}
+    },
+    tracker,
+    sessionRebound: () => {},
+    events: (id: string, event: SessionEvent) => {
+      t.backend.observe(id, event)
+      heard.push(event.type)
+    },
+    ...more
+  } as unknown as Partial<ClaudeBackendDeps>)
+  tracker.on('waits-no-more', ({ tabId: tab }) => t.backend.tabWaitsNoMore(tab))
+  const waitsFor: (string | undefined)[] = []
+  tracker.on('browser-ask', () => waitsFor.push(tracker.infoOf(tabId)?.asksInTheBrowser))
+  return { ...t, cwd, transcript, runtime, tracker, heard, waitsFor }
+}
+
+// CC§2 CC§14
+it.each([
+  { still: 'is on the screen', screenThen: boxFor('make b'), ends: ['waiting', 'approval'] },
+  { still: 'is gone from the screen, answered by a person', screenThen: [], ends: ['waiting'] }
+])(
+  'when the news that Claude’s own turn was stopped comes late, and the box of the helper’s ask that came up behind it $still, a tab that does not report its box ends as $ends',
+  async ({ screenThen, ends }) => {
+    const its = { timeout: 5000 }
+    const asks = (command: string, more: object = {}): object => ({
+      event: 'ask',
+      ask: { tool_name: 'Bash', tool_input: { command }, ...more }
+    })
+    let screen = boxFor('make a')
+    const t = aTab({ screenLines: async () => screen })
+    const call = { type: 'tool_use', id: 'own', name: 'Bash', input: { command: 'make a' } }
+    appendLive(t.transcript, human('build it', 0), said(call, 0))
+    t.tracker.track(tabId, t.cwd)
+    t.tracker.bindSession(tabId, t.transcript, sessionId, t.cwd)
+    await vi.waitFor(() => expect(t.tracker.infoOf(tabId)?.title).toBeTruthy(), its)
+    const statuses: string[] = []
+    t.runtime.on('status', ({ next }) => statuses.push(next))
+    t.watch()
+    t.writePrompt()
+    t.writeLine(asks('make a'))
+    t.writeLine(asks('make b', { agent_id: 'helper-1' }))
+    t.writeLine({ event: 'notify', message: 'Claude needs your permission' })
+    await vi.waitFor(() => expect(statuses.at(-1)).toBe('approval'), its)
+    const names = (command: string): void =>
+      expect(t.backend.askNow(tabId)?.what).toMatchObject({ command })
+    await vi.waitFor(() => names('make a'), its)
+    const saidToWait = (): number => t.heard.filter((e) => e === 'notify').length
+    const before = saidToWait()
+    screen = boxFor('make b')
+    await vi.waitFor(() => expect(saidToWait()).toBeGreaterThan(before), its)
+    names('make b')
+
+    statuses.length = 0
+    screen = screenThen
+    appendLive(t.transcript, human('[Request interrupted by user for tool use]', 0))
+    await vi.waitFor(() => expect(statuses).toEqual(ends), its)
+    await new Promise((r) => setTimeout(r, A_LOOK_AT_THE_SCREEN_IS_OVER_MS))
+    expect(statuses).toEqual(ends)
+  }
+)
+
 // CC§8 CC§14
 describe('ClaudeBackend: a tool whose MCP server asks the person to sign in in the browser', () => {
   const signInTo = (server: string): string =>
@@ -1154,31 +1253,6 @@ describe('ClaudeBackend: a tool whose MCP server asks the person to sign in in t
     ...more
   })
 
-  function aTab() {
-    const cwd = tempFolderGoneAfterTheTest('koloft-mcp-sign-in-')
-    const transcript = path.join(cwd, `${sessionId}.jsonl`)
-    const runtime = new SessionRuntime()
-    const tracker = new SessionTracker(runtime)
-    onTestFinished(() => tracker.untrack(tabId))
-    const heard: string[] = []
-    const t = backendWithDirs([], {
-      pty: {
-        get: () => ({ alive: true, cwd }),
-        pidOf: () => undefined,
-        clearResumeIntent: () => {}
-      },
-      tracker,
-      sessionRebound: () => {},
-      events: (id: string, event: SessionEvent) => {
-        t.backend.observe(id, event)
-        heard.push(event.type)
-      }
-    } as unknown as Partial<ClaudeBackendDeps>)
-    const waitsFor: (string | undefined)[] = []
-    tracker.on('browser-ask', () => waitsFor.push(tracker.infoOf(tabId)?.asksInTheBrowser))
-    return { ...t, cwd, transcript, runtime, tracker, heard, waitsFor }
-  }
-
   async function signInPicked(ask: object, calls: object[] = [callOf(NOTES)]) {
     const t = aTab()
     const { transcript, runtime, tracker, heard } = t
@@ -1195,6 +1269,7 @@ describe('ClaudeBackend: a tool whose MCP server asks the person to sign in in t
     const toolsDone: string[] = []
     tracker.on('tool-done', ({ name }) => toolsDone.push(name))
     runtime.showDialog(tabId, true)
+    t.backend.boxShows(tabId, 'answer: Sign in now? (Not now · Sign in with browser)')
     t.writeLine({ event: 'ask', ask })
     await vi.waitFor(() => expect(t.backend.askNow(tabId)).toBeDefined(), its)
     appendLive(transcript, {
@@ -1208,7 +1283,7 @@ describe('ClaudeBackend: a tool whose MCP server asks the person to sign in in t
     })
     await vi.waitFor(() => expect(tracker.infoOf(tabId)?.usage).toBeTruthy(), its)
     runtime.showDialog(tabId, false)
-    t.backend.dialogAnsweredOnScreen(tabId)
+    t.backend.boxShows(tabId, null)
     tracker.dialogAnswered(tabId)
     expect(statuses).toEqual(['approval', 'working'])
     return {

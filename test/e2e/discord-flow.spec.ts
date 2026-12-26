@@ -86,6 +86,7 @@ import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   ANSWER_NOT_TAKEN
 } from '../../src/plugins/sessions/main/dialog'
+import { NO_LONGER_OPEN } from '../../src/plugins/sessions/main/sessionAsks'
 
 test.setTimeout(120_000)
 
@@ -862,6 +863,52 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       fs.writeFileSync(path.join(env.home, 'go-run'), '')
       await expect.poll(() => said(fake)).toContain('Ran: slow make test')
       expect(cards()).toHaveLength(1)
+    } finally {
+      await quitAndClose(app)
+      await fake.close()
+    }
+  })
+
+  // CC§14
+  test('when two helpers of the butler’s own Claude Code each ask to run a command at once, each command gets one card in the channel; a press on a card runs its own command, and a press on the first card again, while the other command waits, is told so, is no answer to the other one and runs nothing', async ({
+    env
+  }) => {
+    env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
+    seedConductor(env, 'claude')
+    const fake = await startFakeDiscord(env)
+    const { app, page } = await connected(env, fake)
+    try {
+      const butlerTab = await tabOf(page, butlerSessionOnDisk(env)!.sessionIds[0])
+      const within = { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }
+      const ran = async (): Promise<string[]> =>
+        [...(await terminalText(page, butlerTab)).matchAll(/Ran: (make [ab])/g)].map((m) => m[1])
+      const commandsOnCards = (): string[] =>
+        questionCards(fake, 'make ').map((p) => /make [ab]/.exec(p.content)![0])
+
+      fake.say(OWNER, '/helpers make a||make b')
+      await expect.poll(commandsOnCards, within).toHaveLength(1)
+      const [first] = questionCards(fake, 'make ')
+      const [firstCommand] = commandsOnCards()
+      const secondCommand = firstCommand === 'make a' ? 'make b' : 'make a'
+      const yes = first.buttons![0]
+      expect(yes.label).toBe('Yes')
+
+      await expect
+        .poll(() => terminalText(page, butlerTab), within)
+        .toContain(`dialog on screen: approve Bash: ${firstCommand}`)
+      fake.press(OWNER, yes, CHANNEL)
+      await expect.poll(ran, within).toEqual([firstCommand])
+      await expect.poll(commandsOnCards, within).toEqual([firstCommand, secondCommand])
+
+      const callbacksBefore = fake.callbacks.length
+      fake.press(OWNER, yes, CHANNEL)
+      await expect.poll(() => fake.callbacks.length, within).toBe(callbacksBefore + 1)
+      expect(callbackText(fake.callbacks.at(-1)!)).toContain(NO_LONGER_OPEN)
+      expect(await ran()).toEqual([firstCommand])
+
+      fake.press(OWNER, questionCards(fake, secondCommand)[0].buttons![0], CHANNEL)
+      await expect.poll(ran, within).toEqual([firstCommand, secondCommand])
+      expect(commandsOnCards()).toEqual([firstCommand, secondCommand])
     } finally {
       await quitAndClose(app)
       await fake.close()

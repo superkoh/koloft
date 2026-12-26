@@ -114,8 +114,11 @@ ${STALE_PR_STATUS_FN}
 ${SHELL_WRITES_FNS}
 ${SHELL_WROTE_SINCE_SNAPSHOT_FN}
 ${NAME_THE_TMUX_SESSION_FN}
+# PLATFORM§106
 log_ask() {
-  printf '{"tabId":"%s","event":"ask","sessionId":"%s","tmux":"%s","ask":%s}\\n' "$tab" "$(session_id)" "$tm" "$input" >> "$log"
+  whole_line="$log.$$"
+  printf '{"tabId":"%s","event":"ask","sessionId":"%s","tmux":"%s","ask":%s}\\n' "$tab" "$(session_id)" "$tm" "$input" > "$whole_line" && dd if="$whole_line" bs=1048576 2>/dev/null >> "$log"
+  rm -f "$whole_line"
 }
 log_shell_wrote() {
   [ -n "$1" ] && printf '{"tabId":"%s","event":"${SHELL_WROTE_EVENT}","sessionId":"%s","tmux":"%s"%s}\\n' "$tab" "$(session_id)" "$tm" "$1" >> "$log"
