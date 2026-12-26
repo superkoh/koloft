@@ -966,6 +966,7 @@ const waitedOnTheDialog = []
 const SAID_BY_KOLOFT = '(From Koloft:) '
 const DISCORD_LINE = '[Discord] '
 const backgroundStillRunning = new Map()
+let stopTheShellInTheTasksMenu = () => {}
 // CC§13
 const SHORTEST_REPLY_AFTER_A_SEND_MS = 700
 // CC§13
@@ -1821,7 +1822,13 @@ function handleLine(line, peerMessage) {
     return
   }
   // CC§8
-  if (text === '/bg-shell') {
+  if (text === '/tasks x') return stopTheShellInTheTasksMenu()
+  // CC§8
+  if (text === '/bg-shell' || text === '/bg-shell exec to a file') {
+    const seconds = reportedBackgroundMs() / 1000
+    const sleeps = `sleep ${seconds}`
+    const runs = text === '/bg-shell' ? sleeps : `exec ${sleeps} > run.log 2>&1`
+    const command = text === '/bg-shell' ? 'npm test' : runs
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
     const shToolUseId = 'toolu_shell_e2e'
     const meta = usageMeta()
@@ -1836,9 +1843,7 @@ function handleLine(line, peerMessage) {
           role: 'assistant',
           id: meta.id,
           model: meta.model,
-          content: [
-            { type: 'tool_use', id: shToolUseId, name: 'Bash', input: { command: 'npm test' } }
-          ],
+          content: [{ type: 'tool_use', id: shToolUseId, name: 'Bash', input: { command } }],
           usage: meta.usage
         },
         cwd
@@ -1870,24 +1875,33 @@ function handleLine(line, peerMessage) {
     const tasksDir = path.join(home, '.claude-tmp', sessionId, 'tasks')
     fs.mkdirSync(tasksDir, { recursive: true })
     const outputFd = fs.openSync(path.join(tasksDir, 'bash_e2e.output'), 'a')
-    const seconds = reportedBackgroundMs() / 1000
-    const toolShell = cp.spawn(
-      '/bin/sh',
-      ['-c', `snap=shell-snapshots; eval "sleep ${seconds}"; true`],
-      { stdio: ['ignore', outputFd, 'ignore'], detached: true }
-    )
+    const toolShell = cp.spawn('/bin/sh', ['-c', `snap=shell-snapshots; eval "${runs}"; true`], {
+      stdio: ['ignore', outputFd, 'ignore'],
+      detached: true
+    })
     fs.closeSync(outputFd)
     process.on('exit', () => {
       try {
         process.kill(-toolShell.pid)
       } catch {}
     })
-    const listed = { id: 'bash_e2e', type: 'shell', status: 'running', description: 'npm test' }
+    const listed = { id: 'bash_e2e', type: 'shell', status: 'running', description: command }
     backgroundStillRunning.set(listed.id, listed)
     fireHook('stop', { hook_event_name: 'Stop', background_tasks: [listed] })
 
+    let stoppedInTheTasksMenu = false
+    stopTheShellInTheTasksMenu = () => {
+      stoppedInTheTasksMenu = true
+      process.kill(-toolShell.pid)
+    }
     toolShell.on('exit', () => {
       backgroundStillRunning.delete(listed.id)
+      if (stoppedInTheTasksMenu) {
+        appendToTheQueueLog('enqueue', {
+          content: taskNotification(listed.id, shToolUseId, 'killed', `${command} was stopped`)
+        })
+        return
+      }
       const done = usageMeta()
       append([
         {

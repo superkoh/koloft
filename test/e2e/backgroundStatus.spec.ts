@@ -11,6 +11,8 @@ const DRAIN_MAY_LAND_ON_THE_26S_BACKSTOP_MS = 60_000
 const QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS = 6_000
 const ONLY_WAITS_MS = 2 * QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS
 const OUTLASTS_THE_CASE_MS = 150_000
+const SILENCE_CAP_MS = 4_000
+const PAST_THE_CAP_AND_TWO_5S_SCANS_MS = 14_000
 
 function pidsStillWritingTheBackgroundCommand(home: string): string {
   const root = path.join(home, '.claude-tmp')
@@ -166,6 +168,42 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
     await expectWorkingLampAndRunningThroughTheFixtures5sBackgroundWindow(page)
 
     await expectDrainedThenTurnDone(page, 30_000)
+  })
+
+  // CC§8
+  test('a background command that sends its output to a file with exec, so that Koloft finds no process of it, shows the working lamp with ↻ past the silence cap, until Claude says it was stopped', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    env.launchEnv.KOLOFT_BG_SILENCE_MS = String(SILENCE_CAP_MS)
+    fs.writeFileSync(path.join(env.home, 'fake-claude-bg-ms'), String(OUTLASTS_THE_CASE_MS))
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 25_000 })
+
+      await runIn(page, centerTerm(page), '/bg-shell exec to a file')
+      const running = workingLampWithRunningMarker(page)
+      await expect(running).toBeVisible({ timeout: 15_000 })
+      expect(pidsStillWritingTheBackgroundCommand(env.home)).toBe('')
+      const seenFrom = Date.now()
+      while (Date.now() - seenFrom < PAST_THE_CAP_AND_TWO_5S_SCANS_MS) {
+        await expect(running).toBeVisible({ timeout: 1 })
+        await page.waitForTimeout(500)
+      }
+      await running.click()
+      const card = page.locator('.tbu-pop.parked')
+      await expect(card).toContainText('Turn done · still running')
+      await expect(card).toContainText(/command · exec sleep \d+ > run\.log 2>&1 · working/)
+      await page.keyboard.press('Escape')
+
+      await runIn(page, centerTerm(page), '/tasks x')
+      await expectDrainedThenTurnDone(page, 15_000)
+    } finally {
+      await quitAndClose(app)
+    }
   })
 
   test('a background command that only waits, quiet past the mark, holds the turn until Koloft tells the session once to check it; what the session keeps is parked: the dot rests and the ⏸ card says how long it has been quiet', async ({

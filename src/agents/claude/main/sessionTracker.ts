@@ -1330,19 +1330,16 @@ export class SessionTracker extends EventEmitter<{
       } else if (task.type === 'shell') {
         const label = t.ledger.labelOf(task.id) ?? task.id
         const kept = this.runtime.wasToldToCheck(t.info.tabId, task.id)
-        if (!procs && kept && t.remote) parkWaiter(task, label)
-        else if (!procs) {
-          trusted = true
-          run(task, 'command', label)
-        } else {
-          const sh = procs.shells.get(task.id)
-          if (!sh) {
-            if (Math.max(task.since ?? 0, t.remote ? t.reportedAt : 0) > t.procsAt) {
-              observed = true
-              run(task, 'command', label)
-            }
-            continue
+        const sh = procs?.shells.get(task.id)
+        if (!sh) {
+          if (t.ledger.hasEnded(task.id)) continue
+          if (!procs && kept && t.remote) parkWaiter(task, label)
+          else {
+            if (procs) observed = true
+            else trusted = true
+            run(task, 'command', label)
           }
+        } else {
           const activity = t.shellActivity.get(task.id)
           if (
             sh.listening &&
@@ -1666,9 +1663,10 @@ export class SessionTracker extends EventEmitter<{
     return t?.info.sessionId && pid ? { pid, sessionId: t.info.sessionId } : undefined
   }
 
-  shellEnded(tabId: string, taskId: string): void {
+  shellGone(tabId: string, taskId: string, stoppedByKoloft: boolean): void {
     const t = this.tracked.get(tabId)
     if (!t) return
+    if (stoppedByKoloft) t.ledger.noteEnded([taskId])
     t.procs?.shells.delete(taskId)
     t.toolShellsOnMachine = t.toolShellsOnMachine?.filter((id) => id !== taskId)
     this.setBackgroundItems(t, t.info.background?.filter((item) => item.id !== taskId) ?? [])
@@ -2276,7 +2274,7 @@ export class SessionTracker extends EventEmitter<{
     // CC§8
     if (tur.status === 'teammate_spawned') t.teammateActiveMs = Date.now()
     if (task && !t.reported.some((x) => x.id === task.id)) {
-      t.reported.push({ ...task, since: Date.now() })
+      t.reported.push(task)
     }
     const at = Math.min(isFinite(ts) ? ts : Date.now(), Date.now())
     if (at > t.lastBgActivityTs) t.lastBgActivityTs = at
@@ -2308,10 +2306,12 @@ export class SessionTracker extends EventEmitter<{
   }
 
   // CC§8
-  private ingestTaskNotification(t: Tracked, obj: TranscriptRecord): void {
+  private ingestTaskEnd(t: Tracked, obj: TranscriptRecord): void {
     const text = taskNotificationText(obj)
-    if (text === null) return
-    const gone = t.ledger.noteNotification(text)
+    const gone = new Set(text === null ? [] : t.ledger.noteNotification(text))
+    const stopped = obj.toolUseResult?.task_id
+    if (stopped) gone.add(stopped)
+    t.ledger.noteEnded(gone)
     if (gone.size) t.reported = t.reported.filter((x) => !gone.has(x.id))
   }
 
@@ -2410,7 +2410,7 @@ export class SessionTracker extends EventEmitter<{
       this.ingestSpawnAck(t, obj)
       this.ingestToolDone(t, obj)
     }
-    this.ingestTaskNotification(t, obj)
+    this.ingestTaskEnd(t, obj)
     const live = t.caughtUp || t.fresh || recTs >= t.bindMs
     const output = commandOutputOf(obj)
     this.followOwnPick(t, obj, output?.text, live)

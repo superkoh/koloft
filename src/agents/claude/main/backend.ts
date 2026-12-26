@@ -1078,7 +1078,8 @@ export class ClaudeBackend implements SessionBackend {
           )
       : await stopToolShellHere(args)
     const why = whyNotStopped(code)
-    if (why === null || why === COMMAND_ALREADY_ENDED) this.d.tracker.shellEnded(tabId, itemId)
+    if (why === null || why === COMMAND_ALREADY_ENDED)
+      this.d.tracker.shellGone(tabId, itemId, why === null)
     return why
   }
 

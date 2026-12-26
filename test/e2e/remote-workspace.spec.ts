@@ -1747,6 +1747,48 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     }
   })
 
+  // CC§8
+  test('a background command on the machine that sends its output to a file with exec, so that Koloft finds no process of it, shows the working lamp with ↻ past the silence cap, until Claude says it was stopped, as on a local tab', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const SILENCE_CAP_MS = 4_000
+    const PAST_THE_CAP_AND_TWO_5S_HEARTBEATS_MS = 16_000
+    const COMMAND_OUTLASTING_THE_CASE_MS = 240_000
+    env.launchEnv.KOLOFT_BG_SILENCE_MS = String(SILENCE_CAP_MS)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      expect(await addRemoteWorkspace(page, env)).toEqual({ code: 'added', path: remoteKey(env) })
+      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+      const row = wsRows(page, REMOTE_WS_NAME).first()
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+      fs.writeFileSync(
+        path.join(machineHome(env), 'fake-claude-bg-ms'),
+        String(COMMAND_OUTLASTING_THE_CASE_MS)
+      )
+      await runIn(page, centerTerm(page), '/bg-shell exec to a file')
+      const running = oneStillRunning(row)
+      await expect(running).toBeVisible({ timeout: 60_000 })
+      const seenFrom = Date.now()
+      while (Date.now() - seenFrom < PAST_THE_CAP_AND_TWO_5S_HEARTBEATS_MS) {
+        await expect(running).toBeVisible({ timeout: 1 })
+        await expect(row).toHaveClass(/\bst-working\b/, { timeout: 1 })
+        await page.waitForTimeout(500)
+      }
+      await running.click()
+      const card = page.locator('.tbu-pop.parked')
+      await expect(card).toContainText(/command · exec sleep \d+ > run\.log 2>&1 · working/)
+      await expect(card.getByRole('button', { name: /^Stop/ })).toHaveCount(0)
+      await page.keyboard.press('Escape')
+
+      await runIn(page, centerTerm(page), '/tasks x')
+      await expect(running).toHaveCount(0, { timeout: 60_000 })
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('a background command on the machine that only waits, quiet past the mark, holds the turn until Koloft tells the session once to check it, then is parked with how long it has been quiet, as on a local tab', async ({
     env
   }) => {
