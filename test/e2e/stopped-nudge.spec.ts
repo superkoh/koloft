@@ -1203,7 +1203,10 @@ test.describe(() => {
     }
 
     fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
-    const told = (): number => timesToldToAskAgain('claude', env.home)
+    const transcript = transcriptFile(env.home, readCalls(env)[0].cwd, sessionId)
+    const askAgain = nudgeWords({ ask: 'again' }, agentManifest('claude').questionToolName)
+    const told = (): number =>
+      koloftMessagesIn(transcript).queued.filter((m) => m.includes(askAgain)).length
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
