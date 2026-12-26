@@ -93,16 +93,6 @@ export const SHARED_FILES = [
 ]
 
 export const agySettingsFile = (dir: string): string => path.join(dir, AGY_APP_DIR, 'settings.json')
-
-// AGY§4 AGY§43
-export function settingsTabsRunOn(userData: string, ownersGemini: string): string[] {
-  const owners = readJson(agySettingsFile(ownersGemini))
-  const homes = path.join(userData, AGY_HOMES)
-  const accounts = fs.existsSync(homes) ? fs.readdirSync(homes) : []
-  const inAccounts = accounts.map((name) => readJson(agySettingsFile(path.join(homes, name))))
-  return [...new Set([{}, ...inAccounts].map((own) => agyJsonText({ ...own, ...owners })))]
-}
-
 const hooksFile = (dir: string): string => path.join(dir, 'config', 'hooks.json')
 export const agyTokenFile = (dir: string): string =>
   path.join(dir, AGY_APP_DIR, 'antigravity-oauth-token')
@@ -184,6 +174,8 @@ const KOLOFT_KEYS = ['title', 'statusLine', 'modelProvider'] as const
 const AGY_KOLOFT_ALLOW_RULE = 'command(koloft)'
 // AGY§26
 const RULES_NOT_THE_USERS = 'koloftPermissionsNotTheUsers'
+// AGY§43
+const COPIED_FROM_THE_USERS = 'koloftCopiedFromTheUsers'
 
 const strings = (list: unknown): string[] =>
   Array.isArray(list) ? list.filter((s): s is string => typeof s === 'string') : []
@@ -291,7 +283,16 @@ export function mergedAgySettings(
   owners: Record<string, unknown>,
   k: KoloftSettings
 ): Record<string, unknown> {
-  const merged: Record<string, unknown> = { ...NO_FLICKERING_RENDERING, ...own, ...owners }
+  const copiedBefore = strings(own[COPIED_FROM_THE_USERS])
+  const setInThisAccount = Object.fromEntries(
+    Object.entries(own).filter(([key]) => !copiedBefore.includes(key))
+  )
+  const merged: Record<string, unknown> = {
+    ...NO_FLICKERING_RENDERING,
+    ...setInThisAccount,
+    ...owners,
+    [COPIED_FROM_THE_USERS]: Object.keys(owners)
+  }
   for (const key of KOLOFT_KEYS) delete merged[key]
   merged.trustedWorkspaces = [
     ...new Set([

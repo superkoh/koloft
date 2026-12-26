@@ -8,12 +8,7 @@ import type { ListOfTestedVersions, VersionsNow } from '../../../main/testedVers
 import { OwnCopy, type AgentCli } from '@agents/kit/main/ownCopy'
 import { agent } from '../agent'
 import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
-import {
-  AGY_FILE_CREDENTIALS,
-  agySettingsFile,
-  settingsTabsRunOn,
-  withoutAnotherAccountsSignIn
-} from './agyAccounts'
+import { AGY_FILE_CREDENTIALS, agySettingsFile, withoutAnotherAccountsSignIn } from './agyAccounts'
 import { AGY_UPDATE_TIMEOUT_MS, MIN_AGY_VERSION, TESTED_AGY_VERSION } from './agyMinimum'
 import { AGY_APP_DIR, ownersGeminiDir } from './agyStore'
 
@@ -50,17 +45,17 @@ rm -rf "$unpacking"`
 const WITH_NOTHING_SENT_OUT = '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))'
 const SETTINGS_ARE_READ_WITHIN_MS = 8000
 
+const theirSettings = (env: NodeJS.ProcessEnv): string => agySettingsFile(ownersGeminiDir(env))
+
 // AGY§43
-async function canReadSettings(
-  binary: string,
-  env: NodeJS.ProcessEnv,
-  settings: string
-): Promise<boolean> {
+async function canReadTheirSettings(binary: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  const theirs = theirSettings(env)
+  if (!fs.existsSync(theirs)) return true
   const gemini = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'koloft-agy-settings-'))
   const log = path.join(gemini, 'agy.log')
   try {
     fs.mkdirSync(path.join(gemini, AGY_APP_DIR))
-    fs.writeFileSync(agySettingsFile(gemini), settings, { mode: 0o600 })
+    fs.copyFileSync(theirs, agySettingsFile(gemini))
     await new Promise<void>((ended) => {
       execFile(
         '/usr/bin/sandbox-exec',
@@ -90,16 +85,6 @@ async function canReadSettings(
   }
 }
 
-async function canReadTheSettingsTabsRunOn(
-  userData: string,
-  binary: string,
-  env: NodeJS.ProcessEnv
-): Promise<boolean> {
-  const everyTabs = settingsTabsRunOn(userData, ownersGeminiDir(env))
-  const read = await Promise.all(everyTabs.map((s) => canReadSettings(binary, env, s)))
-  return read.every(Boolean)
-}
-
 export const agyVersionsNow = (list: ListOfTestedVersions): VersionsNow =>
   list.of(agent.id, { tested: TESTED_AGY_VERSION, minimum: MIN_AGY_VERSION })
 
@@ -108,8 +93,8 @@ const agyOwnCopy = (userData: string, list: ListOfTestedVersions): OwnCopy =>
     spec: AGY,
     minVersion: MIN_AGY_VERSION,
     howToUpdate: 'Run "agy update"',
-    canReadTheSettings: (binary, env) => canReadTheSettingsTabsRunOn(userData, binary, env),
-    settingsFileToWatch: (env) => agySettingsFile(ownersGeminiDir(env)),
+    canReadTheSettings: canReadTheirSettings,
+    settingsFileToWatch: theirSettings,
     versionsNow: () => agyVersionsNow(list),
     makersTeam: GOOGLE_SIGNS_AS_TEAM,
     userData,
