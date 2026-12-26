@@ -216,6 +216,20 @@ describe('a session whose folder is on a pull request’s branch', () => {
   })
 })
 
+describe('a session that moves to a folder whose branch git does not tell in time', () => {
+  it('no longer counts for the branch of the folder it left', async () => {
+    const k = koloft()
+    const worktree = path.join(k.folder, 'worktree')
+    k.checkOut(ON_MAIN)
+    k.checkOut(NOT_ANSWERING, worktree)
+    k.show(tab('s1', k.folder))
+    const fromMain: ThingRef = { id: `${SHOP}#414`, branch: ON_MAIN }
+    expect(await on(k.things, fromMain)).toEqual([fromMain.id])
+    k.show(tab('s1', worktree))
+    expect(await on(k.things, fromMain)).toEqual([])
+  })
+})
+
 describe('how often git is asked', () => {
   it('on() asks git once a minute for a folder, however many sessions are in it, and then sees the branch it moved to', async () => {
     const k = koloft()

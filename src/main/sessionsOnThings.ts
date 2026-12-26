@@ -120,14 +120,20 @@ export class OpenSessionsOnThings implements SessionsOnThings {
     for (const t of tabs) if (t.sessionId) this.takeWhatItsTabWasStartedFor(t)
     const before = this.seen
     this.seen = new Map(tabs.map((t) => [idOf(t), t]))
-    const movedOrWoke = tabs.filter((t) => {
-      const was = before?.get(idOf(t))
-      return !was || was.folder !== t.folder || (was.asleep && !t.asleep)
+    const movedOut = tabs.filter((t) => {
+      const left = before?.get(idOf(t))?.folder
+      return left && t.folder && left !== t.folder
     })
-    void this.ask(movedOrWoke)
+    for (const t of movedOut)
+      this.kept.set(t.kind, idOf(t), { ...this.kept.of(t.kind, idOf(t)), branch: undefined })
+    const newOrWoke = tabs.filter((t) => {
+      const was = before?.get(idOf(t))
+      return !was?.folder || (was.asleep && !t.asleep)
+    })
+    void this.ask([...movedOut, ...newOrWoke])
     const sameSessions =
       before?.size === this.seen.size && [...this.seen.keys()].every((id) => before.has(id))
-    if (!sameSessions) this.changed()
+    if (!sameSessions || movedOut.length) this.changed()
   }
 
   turnEnded(tabId: string): void {

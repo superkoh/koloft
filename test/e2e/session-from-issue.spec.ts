@@ -207,10 +207,20 @@ test.describe('starting a worktree session from a GitHub issue or pull request (
     git(repoInside, 'checkout', '-q', '-b', 'inside')
     git(repoInside, 'remote', 'add', 'origin', 'https://git.acme.test/acme/lib.git')
 
+    fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
     const again = await launchApp(env)
     try {
       const page = await again.firstWindow()
       await waitBooted(page)
+      const foldersOf = (tabId: string): Promise<{ own?: string; agentIsIn?: string }> =>
+        page.evaluate(
+          (id) =>
+            window.api.sessions.list().then((all) => {
+              const s = all.find((one) => one.tabId === id)
+              return { own: s?.treeRoot, agentIsIn: s?.cwd }
+            }),
+          tabId
+        )
       const rowOf = (tabId: string): Locator =>
         wsRows(page, 'ws-a').and(page.locator(`[data-tab-id="${tabId}"]`))
       const restored = wsRows(page, 'ws-a').and(page.locator('[data-tab-id]')).first()
@@ -221,23 +231,16 @@ test.describe('starting a worktree session from a GitHub issue or pull request (
         startedFor: theIssue,
         branch: { repo, name: git(tree, 'symbolic-ref', '--short', 'HEAD') }
       }
+      await expect.poll(async () => (await foldersOf(restoredTab)).own, within).toBe(tree)
       await expect.poll(() => saved(started), within).toEqual(onIssueAndTree)
 
       fs.appendFileSync(
-        transcriptFile(env.home, tree, started),
+        transcriptFile(env.home, fs.realpathSync(ws), started),
         JSON.stringify({ type: 'progress', sessionId: started, cwd: repoInside }) + '\n'
       )
       await expect
-        .poll(
-          () =>
-            page.evaluate(
-              (id) =>
-                window.api.sessions.list().then((all) => all.find((s) => s.tabId === id)?.cwd),
-              restoredTab
-            ),
-          within
-        )
-        .toBe(repoInside)
+        .poll(() => foldersOf(restoredTab), within)
+        .toEqual({ own: tree, agentIsIn: repoInside })
       await page.waitForTimeout(A_FOLDER_IS_ASKED_AND_SAVED_WELL_WITHIN_MS)
       expect(saved(started)).toEqual(onIssueAndTree)
 
