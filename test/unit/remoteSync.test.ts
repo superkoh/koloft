@@ -5,7 +5,7 @@ import path from 'path'
 import { spawnSync } from 'child_process'
 import { launchMode, RemoteSync, type RemoteTarget } from '../../src/main/remote/sync'
 import { HOOKS_CHANGED } from '../../src/main/remote/install'
-import type { RunResult } from '../../src/main/remote/ssh'
+import { A_COPY_IS_STOPPED_AFTER_MS, type RunResult } from '../../src/main/remote/ssh'
 import { claudeRecordsFolder } from '../../src/agents/claude/main/claudeMirror'
 import { encodeCwd } from '../../src/shared/cwdKey'
 
@@ -825,69 +825,84 @@ it('pulls a folder only when the heartbeat shows its files changed, and again af
 })
 
 describe('while old transcripts too big for one copy are still coming over', () => {
-  const COPY_TIME_LIMIT_MS = 12_000
   const RAN_OUT_OF_TIME: RunResult = { code: null, stdout: '', stderr: '' }
+  const LINK_DROPPED: RunResult = { code: 255, stdout: '', stderr: 'broken pipe' }
   const OLD = '-home-koh-api/0-old.jsonl'
   const OPEN = '-home-koh-api/open.jsonl'
-  const broughtBy = (flags: string[]): string[] => copiedByRealRsync(flags, [OLD, OPEN])
+  let roundBeganAt: number
+  let statesWaited: number[]
 
-  // PLATFORM§34
-  it('a copy that ends because the ssh link dropped leaves the open sessions first: the next round brings what they said before it goes on with the old ones', async () => {
-    answerWhenQueueEmpty = () => Promise.resolve(ok('k-open\n'))
-    const transcriptCopiesIn = async (ms: number): Promise<string[][]> => {
-      const before = rsyncs.length
-      await tick(ms)
-      return rsyncFlags
-        .slice(before)
-        .filter((_, i) => rsyncs[before + i].endsWith('.claude/projects'))
-        .map(broughtBy)
-    }
-    rsyncAnswer = RAN_OUT_OF_TIME
-    sync.start()
-    expect(await transcriptCopiesIn(1)).toEqual([[OLD, OPEN]])
-    rsyncAnswer = { code: 255, stdout: '', stderr: 'broken pipe' }
-    expect((await transcriptCopiesIn(2000)).length).toBeGreaterThan(0)
-    rsyncAnswer = RAN_OUT_OF_TIME
-    expect((await transcriptCopiesIn(2000))[0]).toEqual([OPEN])
-  })
-
-  // PLATFORM§34
-  it('session states, which come with the hook folder, are in after one copy that ran out of time, never two, also in a round where the open sessions’ own files took it all, and the old ones go on once those files fit again', async () => {
-    let openFilesFit = false
-    let roundBeganAt = 0
-    const statesWaited: number[] = []
-    const oldOnesAskedForInRound = new Set<number>()
-    const after = (ms: number, r: RunResult): Promise<RunResult> =>
-      new Promise((done) => setTimeout(() => done(r), ms))
+  function startCopyingWith(
+    copy: (brings: string[], timeoutMs: number) => Promise<RunResult>
+  ): void {
+    statesWaited = []
     sync = new RemoteSync({
       run: () => {
         roundBeganAt = Date.now()
         return Promise.resolve(ok('k-open\n'))
       },
-      rsync: (_host, remoteDir, _localDir, flags) => {
-        if (remoteDir === '.koloft/hook-sessions') return Promise.resolve(ok(''))
-        const hasOldOnes = broughtBy(flags).includes(OLD)
-        if (hasOldOnes) oldOnesAskedForInRound.add(statesWaited.length + 1)
-        return !hasOldOnes && openFilesFit
+      rsync: (_host, remoteDir, _localDir, flags, timeoutMs) =>
+        remoteDir === '.koloft/hook-sessions'
           ? Promise.resolve(ok(''))
-          : after(COPY_TIME_LIMIT_MS, RAN_OUT_OF_TIME)
-      },
+          : copy(copiedByRealRsync(flags, [OLD, OPEN]), timeoutMs),
       listen: () => () => {},
       targets: () => [target],
       heartbeatPieces: () => [],
       onChange: () => {},
       onHooksPulled: () => statesWaited.push(Date.now() - roundBeganAt)
     })
-    const statesOfRound = async (n: number): Promise<void> => {
+    sync.start()
+  }
+
+  // PLATFORM§34
+  it('a dropped ssh link leaves the open sessions first in the next round, whether it cut the copy of the old ones or of the open ones, and one that cut the open ones ends the copying of that folder for the round', async () => {
+    let copies: string[][] = []
+    let openEnds = ok('')
+    let oldEnd = RAN_OUT_OF_TIME
+    const copiesOfTheRoundWithin = async (ms: number): Promise<string[][]> => {
+      copies = []
+      await tick(ms)
+      return copies
+    }
+    startCopyingWith((brings) => {
+      copies.push(brings)
+      return Promise.resolve(brings.includes(OLD) ? oldEnd : openEnds)
+    })
+    expect(await copiesOfTheRoundWithin(1)).toEqual([[OLD, OPEN]])
+    oldEnd = LINK_DROPPED
+    expect(await copiesOfTheRoundWithin(2000)).toEqual([[OPEN], [OLD, OPEN]])
+    openEnds = LINK_DROPPED
+    expect(await copiesOfTheRoundWithin(2000)).toEqual([[OPEN]])
+    openEnds = ok('')
+    expect(await copiesOfTheRoundWithin(2000)).toEqual([[OPEN], [OLD, OPEN]])
+  })
+
+  // PLATFORM§34
+  it('session states, which come with the hook folder, wait for no more than the time limit of one copy in a round, whatever share of it the open sessions’ own files took, and the old ones get what is left of it', async () => {
+    let openFilesTakeMs = Infinity
+    let oldOnesCopiedForMs = 0
+    const copyTaking = async (ms: number, timeoutMs: number): Promise<RunResult> => {
+      await new Promise((done) => setTimeout(done, Math.min(ms, timeoutMs)))
+      return ms <= timeoutMs ? ok('') : RAN_OUT_OF_TIME
+    }
+    const oldOnesCopiedInRound = async (n: number): Promise<number> => {
+      oldOnesCopiedForMs = 0
       for (let i = 0; i < 40 && statesWaited.length < n; i++) await tick(1000)
       expect(statesWaited).toHaveLength(n)
+      expect(statesWaited[n - 1]).toBeLessThanOrEqual(A_COPY_IS_STOPPED_AFTER_MS)
+      return oldOnesCopiedForMs
     }
-    sync.start()
-    await statesOfRound(2)
-    openFilesFit = true
-    await statesOfRound(3)
-    expect(Math.max(...statesWaited)).toBeLessThan(2 * COPY_TIME_LIMIT_MS)
-    expect(oldOnesAskedForInRound).toContain(3)
+    startCopyingWith(async (brings, timeoutMs) => {
+      if (!brings.includes(OLD)) return copyTaking(openFilesTakeMs, timeoutMs)
+      const began = Date.now()
+      const ended = await copyTaking(Infinity, timeoutMs)
+      oldOnesCopiedForMs = Date.now() - began
+      return ended
+    })
+    expect(await oldOnesCopiedInRound(1)).toBe(A_COPY_IS_STOPPED_AFTER_MS)
+    expect(await oldOnesCopiedInRound(2)).toBe(0)
+    openFilesTakeMs = A_COPY_IS_STOPPED_AFTER_MS * 0.75
+    expect(await oldOnesCopiedInRound(3)).toBe(A_COPY_IS_STOPPED_AFTER_MS * 0.25)
   })
 })
 
