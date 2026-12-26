@@ -70,8 +70,12 @@ export function agyAccountEnv(apiKey?: string): Record<string, string> {
   return { ...AGY_FILE_CREDENTIALS, ...(apiKey ? { [AGY_KEY_ENV]: apiKey } : {}) }
 }
 
+export const THEMES = `${AGY_APP_DIR}/themes`
+export const NOT_MOVED_SUFFIX = '.before-shared'
+
 // AGY§4
 export const SHARED_FOLDERS = [
+  THEMES,
   `${AGY_APP_DIR}/conversations`,
   `${AGY_APP_DIR}/brain`,
   `${AGY_APP_DIR}/annotations`,
@@ -108,6 +112,15 @@ function linkTo(own: string, owners: string): void {
 }
 
 // AGY§4
+function moveWhatIsThere(own: string, owners: string): void {
+  if (!fs.lstatSync(own, { throwIfNoEntry: false })?.isDirectory()) return
+  for (const name of fs.readdirSync(own))
+    if (!fs.existsSync(path.join(owners, name)))
+      fs.renameSync(path.join(own, name), path.join(owners, name))
+  if (fs.readdirSync(own).length) fs.renameSync(own, `${own}${NOT_MOVED_SUFFIX}`)
+}
+
+// AGY§4
 export function prepareAgyHome(home: string, ownersGemini: string): void {
   setUpAccountFolder(agent.name, home, () => linkAgyHome(home, ownersGemini))
 }
@@ -118,6 +131,7 @@ function linkAgyHome(home: string, ownersGemini: string): void {
   for (const folder of SHARED_FOLDERS) {
     const owners = path.join(ownersGemini, folder)
     fs.mkdirSync(owners, { recursive: true, mode: 0o700 })
+    if (folder === THEMES) moveWhatIsThere(path.join(home, folder), owners)
     linkTo(path.join(home, folder), owners)
   }
   for (const file of SHARED_FILES) linkTo(path.join(home, file), path.join(ownersGemini, file))

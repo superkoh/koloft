@@ -3713,6 +3713,10 @@ was not run.
   shows a warning, runs on its own default and leaves the file as it is.
 - `colorScheme` may name a file in `<gemini_dir>/antigravity-cli/themes/` (since 1.6.0). With
   that file it starts; in a folder without it the same setting opens "Settings Error" (1.6.4).
+  A `themes` that is a symlink to another folder works the same (1.6.4, 2026-12-26, macOS arm64,
+  a throwaway `HOME`, one run each): the theme in it is found, `/theme new <name>` writes
+  `<name>.json` through the link, `/theme delete <name>` removes it there, and the link stays.
+  An empty one, or a link to a folder that is not there, raises no error.
 - `-p` and `models` go on with the defaults and exit 0. The log says it: "failed to load
   cli settings, using defaults: invalid settings: …", and "CLI settings initialized" either
   way. `agy --gemini_dir=<a new folder holding only settings.json> --log-file=<file> models`

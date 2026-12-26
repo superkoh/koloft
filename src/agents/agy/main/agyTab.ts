@@ -8,7 +8,9 @@ import {
   OWNERS_SKILLS,
   ownersSkillsFrom,
   SHARED_FILES,
+  NOT_MOVED_SUFFIX,
   SHARED_FOLDERS,
+  THEMES,
   SKILL_FILE,
   SKILLS_LIST,
   type OwnersSkills
@@ -162,6 +164,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     ...(s.banner ? [`printf '%s\\n' ${shq(s.banner)}`] : []),
     `A=${remoteAgyHome(s.account)}; G="${REMOTE_GEMINI}"`,
     `mkdir -p "${own}/cache" "$A/config" "${REMOTE_HOOK_DIR}" && chmod 700 "${REMOTE_HOME}/agy"`,
+    `t="$A/${THEMES}"; [ -d "$t" ] && [ ! -L "$t" ] && { mkdir -p "$G/${THEMES}"; mv -n "$t"/* "$G/${THEMES}/"; rmdir "$t" || mv "$t" "$t${NOT_MOVED_SUFFIX}"; } 2>/dev/null`,
     ...SHARED_FOLDERS.map((d) => `mkdir -p "$G/${d}"; ${link(d)}`),
     ...SHARED_FILES.map((f) => `mkdir -p "$(dirname "$G/${f}")"; ${link(f)}`),
     `mv -f "$T.settings.json" "${own}/settings.json" && mv -f "$T.hooks.json" "$A/config/hooks.json"`,
