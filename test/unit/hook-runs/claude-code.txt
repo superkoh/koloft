@@ -130,14 +130,14 @@ appended to pty-t1.status.jsonl:
 (nothing)
 === in the registration folder ===
 appended to pty-t1.status.jsonl:
-{"tabId":"pty-t1","event":"ask","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","tmux":"","ask":{"session_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf build"}}}
+{"tabId":"pty-t1","event":"ask","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","tmux":"","at":<seconds>,"ask":{"session_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf build"}}}
 
 ##### asked (a tab on another machine only records the ask)
 === printed ===
 (nothing)
 === in the registration folder ===
 appended to pty-t1.status.jsonl:
-{"tabId":"pty-t1","event":"ask","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","tmux":"","ask":{"session_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf build"}}}
+{"tabId":"pty-t1","event":"ask","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","tmux":"","at":<seconds>,"ask":{"session_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf build"}}}
 
 ##### ask, in a tab Koloft can answer: it holds the dialog until Koloft writes the answer
 === printed ===

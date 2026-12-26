@@ -1174,7 +1174,7 @@ export function sessionVerb(
   openStarterOf(tabId: string): string | undefined
   tabOfTheStarterItsReplyWentTo(tabId: string): string | undefined
   ownerTookOver(tabId: string): void
-  messaged(tabId: string, fromSessionId: string): void
+  messaged(tabId: string, fromSessionId: string, itsTurnIsOver?: boolean): void
   sentItself(toTabId: string, fromSessionId: string): void
   startHelper(overseer: SessionInfo, task: HelperTask): Promise<Parsed<string>>
   tabMoved(oldTabId: string, newTabId: string): void
@@ -1211,8 +1211,8 @@ export function sessionVerb(
     messagedBy.set(tab, [...notAnswered, { from, text: text?.trim() }])
     if (openStarterOf(tab)?.sessionId === from) starterTurns.starterSpoke(tab)
   }
-  const tookAMessage = (tab: string, from: string): void => {
-    noteMessagedBy(tab, from)
+  const tookAMessage = (tab: string, from: string, itsTurnIsOver = false): void => {
+    if (!itsTurnIsOver) noteMessagedBy(tab, from)
     const all = d.allSessions()
     const sender = all.find((s) => s.alive && s.sessionId === from)
     const receiver = all.find((s) => s.tabId === tab)

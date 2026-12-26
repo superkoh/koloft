@@ -3432,7 +3432,8 @@ app.whenReady().then(() => {
     sessionOfTab,
     sessionRebound: (prevId, nextId, source) =>
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
-    messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
+    messaged: (tabId, fromSessionId, itsTurnIsOver) =>
+      sessionCommand.messaged(tabId, fromSessionId, itsTurnIsOver),
     projectSettings: projectSettingsAsks,
     standingTextOf,
     sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),

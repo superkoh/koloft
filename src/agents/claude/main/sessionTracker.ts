@@ -75,7 +75,7 @@ const TMP_ROOT = ((): string => {
 const SUBAGENT_SCAN_MS = envMs('KOLOFT_SUBAGENT_SCAN_MS', 5000)
 const EMIT_THROTTLE_MS = 500
 const RESUME_AFTER_STOP_MS = envMs('KOLOFT_RESUME_AFTER_STOP_MS', 2000)
-const HOOK_TIME_IS_IN_WHOLE_SECONDS_MS = 1000
+const STOP_TIME_IS_IN_WHOLE_SECONDS_MS = 1000
 const STOP_HOLD_MS = envMs('KOLOFT_STOP_HOLD_MS', 10_000)
 const BG_SILENCE_MAX_MS = envMs('KOLOFT_BG_SILENCE_MS', 10 * 60_000)
 // CC§8
@@ -639,7 +639,7 @@ const cameBeforeTheStop = (at: number, stoppedAt: number | undefined): boolean =
 
 // CC§2
 const cameAfterTheStop = (at: number, stoppedAt: number | undefined): boolean =>
-  stoppedAt !== undefined && at >= stoppedAt + HOOK_TIME_IS_IN_WHOLE_SECONDS_MS
+  stoppedAt !== undefined && at >= stoppedAt + STOP_TIME_IS_IN_WHOLE_SECONDS_MS
 
 interface KeptStop {
   at: number
@@ -708,6 +708,7 @@ interface Tracked {
   openWhenTheNextPromptCame?: TalkTurn
   turnStoppedWithEsc?: TalkTurn
   itsMachineSaysEscAt?: number
+  rowStoppedForTheEscAt?: number
   promptedSinceBind: boolean
   fresh: boolean
   historyTurnAwaitsItsStop: boolean
@@ -936,7 +937,11 @@ export class SessionTracker extends EventEmitter<{
       )
     }
     if (event.type === 'prompt' && event.cutShortBeforeItWasRead) {
-      if (t && !this.runtime.turnOver(tabId)) this.applyStatus(t, 'ended', this.judgeReported(t))
+      if (!t) return
+      t.statusSeq++
+      if (t.rowStoppedForTheEscAt === t.itsMachineSaysEscAt) return
+      this.applyStatus(t, 'working')
+      this.stopTheRowForTheEsc(t)
       return
     }
     const turn = turnOf(event)
@@ -2162,7 +2167,7 @@ export class SessionTracker extends EventEmitter<{
 
   // CC§2
   private answeredBeforeItsLastStop(t: Tracked, at: number): boolean {
-    return t.lastStopAt !== undefined && at < t.lastStopAt + HOOK_TIME_IS_IN_WHOLE_SECONDS_MS
+    return t.lastStopAt !== undefined && at < t.lastStopAt + STOP_TIME_IS_IN_WHOLE_SECONDS_MS
   }
 
   private aStopCameBeforeItsLines(t: Tracked): boolean {
@@ -2176,16 +2181,20 @@ export class SessionTracker extends EventEmitter<{
     if (this.runtime.turnSince(tabId) > t.lastInterruptTs) return
     await this.refreshProcs(t, true)
     if (this.tracked.get(tabId) !== t || this.runtime.turnSince(tabId) > t.lastInterruptTs) return
+    this.stopTheRowForTheEsc(t)
+  }
+
+  private stopTheRowForTheEsc(t: Tracked): void {
+    t.rowStoppedForTheEscAt = t.itsMachineSaysEscAt
     this.applyStatus(t, 'ended', this.judgeReported(t))
   }
 
   escCutItsTurnShortAfter(tabId: string, hookRanAtSeconds: number): boolean {
     const t = this.tracked.get(tabId)
     if (!t) return false
-    const itRanBefore = hookRanAtSeconds * 1000 + HOOK_TIME_IS_IN_WHOLE_SECONDS_MS
     return (
       t.itsMachineSaysEscAt !== undefined &&
-      itRanBefore <= t.itsMachineSaysEscAt &&
+      hookRanAtSeconds * 1000 <= t.itsMachineSaysEscAt &&
       t.turns.open() === t.turnStoppedWithEsc
     )
   }

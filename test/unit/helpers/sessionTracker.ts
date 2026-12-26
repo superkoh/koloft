@@ -19,6 +19,7 @@ export let projectsRoot: string
 export const RELOCATE_SETTLE_STRETCHED_PAST_THE_500MS_FILE_POLL_MS = '2000'
 export const TURN_TEXT_WAIT_SHORTENED_MS = 1500
 export const READ_PIECE_SMALLER_THAN_ONE_RECORD_BYTES = '100'
+export const READ_PIECE_HOLDING_MANY_RECORDS_BYTES = '65536'
 
 export const trackers: SessionTracker[] = []
 
@@ -185,13 +186,16 @@ export async function taskTurnsWhoseOnlyWordsLandAfterTheirStop(
     ])
 }
 
-export function useSessionTrackers(turnTextWaitMs = TURN_TEXT_WAIT_SHORTENED_MS): void {
+export function useSessionTrackers(
+  turnTextWaitMs = TURN_TEXT_WAIT_SHORTENED_MS,
+  readPieceBytes = READ_PIECE_SMALLER_THAN_ONE_RECORD_BYTES
+): void {
   beforeAll(async () => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-tracker-home-'))
     process.env.HOME = home
     process.env.KOLOFT_RELOCATE_SETTLE_MS = RELOCATE_SETTLE_STRETCHED_PAST_THE_500MS_FILE_POLL_MS
     process.env.KOLOFT_TURN_TEXT_WAIT_MS = String(turnTextWaitMs)
-    process.env.KOLOFT_APPEND_READ_CHUNK_BYTES = READ_PIECE_SMALLER_THAN_ONE_RECORD_BYTES
+    process.env.KOLOFT_APPEND_READ_CHUNK_BYTES = readPieceBytes
     projectsRoot = path.join(home, '.claude', 'projects')
     ;({
       scratchpadDirFor,

@@ -216,7 +216,7 @@ export interface KoloftSessions {
   leftBehind(sessionId: string): boolean
   sessionOfTab(tabId: string): Pick<SessionInfo, 'sessionId'> | undefined
   sessionRebound(prevId: string, nextId: string, source: string): void
-  messaged(tabId: string, fromSessionId: string): void
+  messaged(tabId: string, fromSessionId: string, itsTurnIsOver: boolean): void
   projectSettings: ProjectSettingsQuestions
   standingTextOf(tabId: string): Promise<string | undefined>
   sentItself(toTabId: string, fromSessionId: string): void

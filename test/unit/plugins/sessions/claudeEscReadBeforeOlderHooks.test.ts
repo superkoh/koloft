@@ -17,6 +17,8 @@ import {
   home,
   projectsRoot,
   HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS,
+  READ_PIECE_HOLDING_MANY_RECORDS_BYTES,
+  TURN_TEXT_WAIT_SHORTENED_MS,
   newTracker,
   runtimeOf,
   waitFor,
@@ -34,7 +36,7 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
-useSessionTrackers()
+useSessionTrackers(TURN_TEXT_WAIT_SHORTENED_MS, READ_PIECE_HOLDING_MANY_RECORDS_BYTES)
 
 const TAB = 'tabStopped'
 const SID = '41380000-0001-4000-8222-222222222222'
@@ -45,6 +47,7 @@ const CWD = '/home/koh/app'
 const BEFORE_THE_ESC_MS = 2500
 const TITLE_WRITTEN_LAST = 'renamed after the Esc'
 const ASKS_FOR_PERMISSION = { message: 'Claude needs your permission to use Bash' }
+const OVERLOADED = { message: 'API Error: 529 Overloaded' }
 const ITS_QUESTION = {
   ask: {
     session_id: SID,
@@ -52,6 +55,11 @@ const ITS_QUESTION = {
     tool_name: 'Bash',
     tool_input: { command: 'npm run build' }
   }
+}
+const ESC = {
+  type: 'user',
+  isSidechain: false,
+  message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] }
 }
 const ON_THIS_MAC = 'on this Mac'
 const ON_A_MACHINE = 'on a remote machine'
@@ -67,19 +75,26 @@ type Where = keyof typeof ITS_CLOCK_IS_AHEAD_BY_MS
 
 const inWholeSeconds = (ms: number): number => Math.floor(ms / 1000)
 
+type HookRun = [event: string, ranAt: number, more?: object]
+
 interface ClaudeTab {
   itsClock(): number
   status(): SessionStatus | undefined
   shows(status: SessionStatus): Promise<void>
   shownSince(): SessionStatus[]
+  failure(): string | undefined
   questionOpen(): PendingAsk | undefined
   turnsHeardToStart(): number
+  messagesTakenFrom: string[]
   heldByIt: Set<string>
-  hookRan(event: string, ranAt: number, more?: object): void
+  hookRan(...run: HookRun): void
+  hooksRanReadInOneGo(...runs: HookRun[]): void
   everyHookLineIsRead(): Promise<void>
   everythingClaudeWroteIsRead(): Promise<void>
   claudeWrites(line: unknown, writtenAt?: number): number
+  claudeWritesATurnThatFailed(writtenAt: number): void
   ownerPressesEsc(): number
+  promptAndEscReadInOneGo(prompt: unknown, sentAt: number): void
 }
 
 async function aClaudeTab(where: Where): Promise<ClaudeTab> {
@@ -101,6 +116,7 @@ async function aClaudeTab(where: Where): Promise<ClaudeTab> {
   const tracker = newTracker()
   const runtime = runtimeOf(tracker)
   const shown: SessionStatus[] = []
+  const messagesTakenFrom: string[] = []
   const heldByIt = new Set<string>()
   runtime.on('status', ({ prev, next }) => {
     shown.push(next)
@@ -121,7 +137,10 @@ async function aClaudeTab(where: Where): Promise<ClaudeTab> {
       mirrorPulledThisRun: () => true,
       newInTheMirrorSince: () => Date.now()
     },
-    messaged: (_tab: string, from: string) => heldByIt.add(from),
+    messaged: (_tab: string, from: string, itsTurnIsOver: boolean) => {
+      messagesTakenFrom.push(from)
+      if (!itsTurnIsOver) heldByIt.add(from)
+    },
     sentItself: () => sendsRead++,
     events: (id: string, event: SessionEvent) => {
       if (event.type === 'prompt') turnsHeardToStart++
@@ -141,24 +160,13 @@ async function aClaudeTab(where: Where): Promise<ClaudeTab> {
 
   const untilRead = { timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS }
   const itsMachinesTmux = onAMachine ? TMUX : ''
-  const log = (line: object): void =>
-    fs.appendFileSync(path.join(hooks, `${TAB}.status.jsonl`), JSON.stringify(line) + '\n')
-  const status = (): SessionStatus | undefined => runtime.statusOf(TAB)
-  const claudeWrites = (line: unknown, writtenAt = itsClock()): number => {
-    const timestamp = new Date(writtenAt).toISOString()
-    fs.appendFileSync(transcript, JSON.stringify({ ...(line as object), timestamp }) + '\n')
-    return writtenAt
-  }
-  return {
-    itsClock,
-    status,
-    shows: (wanted) => expect.poll(status, untilRead).toBe(wanted),
-    shownSince: () => shown.splice(0),
-    questionOpen: () => backend.askNow(TAB),
-    turnsHeardToStart: () => turnsHeardToStart,
-    heldByIt,
-    hookRan: (event, ranAt, more) =>
-      log({
+  const inOneAppend = (file: string, lines: object[]): void =>
+    fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+  const log = (...lines: object[]): void =>
+    inOneAppend(path.join(hooks, `${TAB}.status.jsonl`), lines)
+  const hooksRanReadInOneGo = (...runs: HookRun[]): void =>
+    log(
+      ...runs.map(([event, ranAt, more]) => ({
         tabId: TAB,
         event,
         sessionId: SID,
@@ -166,7 +174,29 @@ async function aClaudeTab(where: Where): Promise<ClaudeTab> {
         tmux: itsMachinesTmux,
         at: inWholeSeconds(ranAt),
         ...more
-      }),
+      }))
+    )
+  const status = (): SessionStatus | undefined => runtime.statusOf(TAB)
+  const writtenDown = (line: unknown, writtenAt: number): object => ({
+    ...(line as object),
+    timestamp: new Date(writtenAt).toISOString()
+  })
+  const claudeWrites = (line: unknown, writtenAt = itsClock()): number => {
+    inOneAppend(transcript, [writtenDown(line, writtenAt)])
+    return writtenAt
+  }
+  return {
+    itsClock,
+    status,
+    shows: (wanted) => expect.poll(status, untilRead).toBe(wanted),
+    shownSince: () => shown.splice(0),
+    failure: () => runtime.failedTurn(TAB),
+    questionOpen: () => backend.askNow(TAB),
+    turnsHeardToStart: () => turnsHeardToStart,
+    messagesTakenFrom,
+    heldByIt,
+    hookRan: (...run) => hooksRanReadInOneGo(run),
+    hooksRanReadInOneGo,
     everyHookLineIsRead: async () => {
       const before = sendsRead
       log({
@@ -185,15 +215,13 @@ async function aClaudeTab(where: Where): Promise<ClaudeTab> {
       await waitFor(tracker, (s) => s.tabId === TAB && s.title === TITLE_WRITTEN_LAST)
     },
     claudeWrites,
-    ownerPressesEsc: () =>
-      claudeWrites({
-        type: 'user',
-        isSidechain: false,
-        message: {
-          role: 'user',
-          content: [{ type: 'text', text: '[Request interrupted by user]' }]
-        }
-      })
+    claudeWritesATurnThatFailed: (writtenAt) => {
+      claudeWrites(human('read the notes', 0), writtenAt)
+      claudeWrites(said(text(OVERLOADED.message), 0, { isApiErrorMessage: true }), writtenAt)
+    },
+    ownerPressesEsc: () => claudeWrites(ESC),
+    promptAndEscReadInOneGo: (prompt, sentAt) =>
+      inOneAppend(transcript, [writtenDown(prompt, sentAt), writtenDown(ESC, itsClock())])
   }
 }
 
@@ -216,7 +244,7 @@ describe('a Claude Code turn the owner stopped with Esc, when Koloft reads the E
     { line: 'the owner’s prompt', where: ON_A_MACHINE_60S_AHEAD },
     { line: 'another session’s message', where: ON_A_MACHINE }
   ] as const)(
-    '$where, the late report of $line changes nothing on the stopped row, not even for a moment, and leaves nobody waiting on it, while the rest of Koloft hears that a turn had started; the owner’s next line shows it working, still with nobody waiting on it',
+    '$where, the late report of $line changes nothing on the stopped row, not even for a moment, and leaves nobody waiting on it, while the rest of Koloft hears that a turn had started and whose message it took; the owner’s next line shows it working, still with nobody waiting on it',
     async ({ line, where }) => {
       const tab = await aClaudeTab(where)
       const fromAnotherSession = line !== 'the owner’s prompt'
@@ -236,25 +264,76 @@ describe('a Claude Code turn the owner stopped with Esc, when Koloft reads the E
       expect(tab.shownSince()).toEqual([])
       expect(tab.status()).toBe('waiting')
       expect([...tab.heldByIt]).toEqual([])
+      expect(tab.messagesTakenFrom).toEqual(fromAnotherSession ? [SENDER] : [])
       expect(tab.turnsHeardToStart()).toBe(startsHeard + 1)
 
-      tab.hookRan('prompt', tab.itsClock())
+      tab.claudeWrites(human('now the tests', 0))
       await tab.shows('working')
       expect([...tab.heldByIt]).toEqual([])
     }
   )
 
-  it('a row that still shows working once the Esc is read, as on a remote machine whose clock runs 60 s behind, is shown stopped when the late report of the stopped prompt is read', async () => {
-    const tab = await aClaudeTab(ON_A_MACHINE_60S_BEHIND)
-    tab.hookRan('prompt', tab.itsClock() - BEFORE_THE_ESC_MS * 2)
+  it.each([
+    {
+      row: 'still showing that the turn before failed, as the prompt and the Esc were read in one go,',
+      where: ON_A_MACHINE,
+      onceTheEscIsRead: 'waiting',
+      thenShows: ['working', 'waiting']
+    },
+    {
+      row: 'still showing working, as on a remote machine whose clock runs 60 s behind,',
+      where: ON_A_MACHINE_60S_BEHIND,
+      onceTheEscIsRead: 'working',
+      thenShows: ['waiting']
+    }
+  ] as const)(
+    'a row $row goes through the stopped turn once when the late report of its prompt is read: it ends stopped, with no failure left on it, and a second late report changes nothing',
+    async ({ where, onceTheEscIsRead, thenShows }) => {
+      const tab = await aClaudeTab(where)
+      tab.hookRan('prompt', tab.itsClock() - BEFORE_THE_ESC_MS * 3)
+      await tab.shows('working')
+      if (onceTheEscIsRead === 'waiting') {
+        tab.claudeWritesATurnThatFailed(tab.itsClock() - BEFORE_THE_ESC_MS * 3)
+        tab.hookRan('stop-failed', tab.itsClock() - BEFORE_THE_ESC_MS * 2, OVERLOADED)
+        await tab.shows('waiting')
+        expect(tab.failure()).toBe(OVERLOADED.message)
+      }
+      const sentAt = tab.itsClock() - BEFORE_THE_ESC_MS
+      tab.promptAndEscReadInOneGo(human('fix the login', 0), sentAt)
+      await tab.everythingClaudeWroteIsRead()
+      expect(tab.status()).toBe(onceTheEscIsRead)
+      tab.shownSince()
+
+      tab.hookRan('prompt', sentAt)
+      await tab.everyHookLineIsRead()
+      expect(tab.shownSince()).toEqual(thenShows)
+      expect(tab.failure()).toBeUndefined()
+
+      tab.hookRan('prompt', sentAt)
+      await tab.everyHookLineIsRead()
+      expect(tab.shownSince()).toEqual([])
+    }
+  )
+
+  // CC§34
+  it('the report that the turn before failed, read in one go with the late report of the stopped prompt, does not mark the stopped row as failed', async () => {
+    const tab = await aClaudeTab(ON_A_MACHINE)
+    tab.hookRan('prompt', tab.itsClock() - BEFORE_THE_ESC_MS * 3)
     await tab.shows('working')
+    tab.claudeWritesATurnThatFailed(tab.itsClock() - BEFORE_THE_ESC_MS * 3)
     const sentAt = tab.claudeWrites(human('fix the login', 0), tab.itsClock() - BEFORE_THE_ESC_MS)
     tab.ownerPressesEsc()
-    await tab.everythingClaudeWroteIsRead()
-    expect(tab.status()).toBe('working')
+    await tab.shows('waiting')
+    tab.shownSince()
 
-    tab.hookRan('prompt', sentAt)
+    tab.hooksRanReadInOneGo(
+      ['stop-failed', sentAt - BEFORE_THE_ESC_MS, OVERLOADED],
+      ['prompt', sentAt]
+    )
     await tab.everyHookLineIsRead()
+    await tab.everythingClaudeWroteIsRead()
+    expect(tab.failure()).toBeUndefined()
+    expect(tab.shownSince()).toEqual([])
     expect(tab.status()).toBe('waiting')
   })
 
@@ -281,13 +360,17 @@ describe('a Claude Code turn the owner stopped with Esc, when Koloft reads the E
     expect(tab.questionOpen()).toBeUndefined()
   })
 
-  it('a prompt, a permission question and its notification reported in the same second as the Esc, which may have come after it, still show the row working and then asking the owner that question', async () => {
+  it('a prompt, a permission question and its notification reported in the same second as the Esc count as from before it: the row stays stopped with no question open, and shows working once Claude writes down a prompt that really came after it', async () => {
     const tab = await aTurnTheOwnerStoppedWithEsc(ON_A_MACHINE)
     tab.hookRan('prompt', tab.escAt)
-    await tab.shows('working')
     tab.hookRan('ask', tab.escAt, ITS_QUESTION)
     tab.hookRan('notify', tab.escAt, ASKS_FOR_PERMISSION)
-    await tab.shows('approval')
-    expect(JSON.stringify(tab.questionOpen())).toContain(ITS_QUESTION.ask.tool_input.command)
+    await tab.everyHookLineIsRead()
+    expect(tab.shownSince()).toEqual([])
+    expect(tab.status()).toBe('waiting')
+    expect(tab.questionOpen()).toBeUndefined()
+
+    tab.claudeWrites(human('now the tests', 0))
+    await tab.shows('working')
   })
 })

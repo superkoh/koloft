@@ -241,7 +241,7 @@ export interface ClaudeBackendDeps {
   resumeProbes: ResumeProbes
   worktreesBeingPrepared: WorktreesBeingPrepared
   events(tabId: string, event: SessionEvent): void
-  messaged(tabId: string, fromSessionId: string): void
+  messaged(tabId: string, fromSessionId: string, itsTurnIsOver: boolean): void
   sentItself(toTabId: string, fromSessionId: string): void
   error(message: string): void
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
@@ -1585,13 +1585,10 @@ export class ClaudeBackend implements SessionBackend {
     }
     const cutShortSince =
       typeof obj.at === 'number' && this.d.tracker.escCutItsTurnShortAfter(obj.tabId, obj.at)
-    if (cutShortSince) {
-      if (event?.type === 'asked' || event?.type === 'notify') return
-      if (event?.type === 'prompt')
-        return this.emit(obj.tabId, { ...event, cutShortBeforeItWasRead: true })
-    }
+    if (cutShortSince && (event?.type === 'asked' || event?.type === 'notify')) return
+    if (cutShortSince && event?.type === 'prompt') event.cutShortBeforeItWasRead = true
     if (event) this.emit(obj.tabId, event)
-    this.noteSessionMessaged(obj.tabId, obj)
+    this.noteSessionMessaged(obj.tabId, obj, cutShortSince)
   }
 
   // CC§13
@@ -1612,10 +1609,12 @@ export class ClaudeBackend implements SessionBackend {
   // CC§13
   private noteSessionMessaged(
     tabId: string,
-    report: HookReport & { [FROM_SESSION_FIELD]?: unknown; [TO_SESSION_FIELD]?: unknown }
+    report: HookReport & { [FROM_SESSION_FIELD]?: unknown; [TO_SESSION_FIELD]?: unknown },
+    itsTurnIsOver: boolean
   ): void {
     const from = report[FROM_SESSION_FIELD]
-    if (report.event === 'prompt' && typeof from === 'string') this.d.messaged(tabId, from)
+    if (report.event === 'prompt' && typeof from === 'string')
+      this.d.messaged(tabId, from, itsTurnIsOver)
     const to = report[TO_SESSION_FIELD]
     if (report.event !== SENT_TO_A_SESSION_EVENT || !to || !report.sessionId) return
     const target = this.d.tracker.list().find((s) => s.alive && s.sessionId === to)
