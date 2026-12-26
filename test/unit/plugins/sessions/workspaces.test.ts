@@ -1401,6 +1401,114 @@ describe('WorkspaceManager: restore from history (D5)', () => {
   })
 })
 
+type Turn = 'by an agent' | 'by a person'
+
+// CC§2
+function conversationOf(cwd: string, id: string, turns: Turn[], lastReply = 'done'): string {
+  const said = (turn: Turn, role: 'user' | 'assistant', content: string): object => ({
+    type: role,
+    message: { role, content },
+    timestamp: '2026-12-25T11:00:00.000Z',
+    userType: 'external',
+    entrypoint: 'cli',
+    ...(turn === 'by an agent' ? { nestedSession: true } : {}),
+    cwd,
+    sessionId: id
+  })
+  const records = [
+    { type: 'mode', mode: 'normal', sessionId: id },
+    ...turns.flatMap((turn, i) => [
+      said(turn, 'user', 'go on'),
+      said(turn, 'assistant', i === turns.length - 1 ? lastReply : 'done')
+    ]),
+    { type: 'last-prompt', lastPrompt: 'go on', sessionId: id }
+  ]
+  return records.map((r) => JSON.stringify(r)).join('\n') + '\n'
+}
+
+function searchable(): string[] {
+  return claude
+    .searchableRows()
+    .map((c) => c.row.id)
+    .sort()
+}
+
+describe('WorkspaceManager: a session an agent started from inside another session', () => {
+  const OVER_THE_FIRST_TAIL_READ = 'x'.repeat(200 * 1024)
+
+  function writeConversation(id: string, turns: Turn[], lastReply?: string): string {
+    const file = path.join(projectsRoot, encodeCwd(repo), id + '.jsonl')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, conversationOf(repo, id, turns, lastReply))
+    return file
+  }
+
+  it.each<{
+    who: string
+    turns: Turn[]
+    lastReply?: string
+    endsWith?: object
+    offered: boolean
+  }>([
+    { who: 'agent only', turns: ['by an agent'], offered: false },
+    {
+      who: 'agent only, then a tool’s own userType',
+      turns: ['by an agent'],
+      endsWith: {
+        type: 'call-started',
+        tool: 'mcp__crm__find',
+        input: { userType: 'admin' },
+        sessionId: 's1'
+      },
+      offered: false
+    },
+    {
+      who: 'agent only, last record over 64 KB',
+      turns: ['by an agent'],
+      lastReply: OVER_THE_FIRST_TAIL_READ,
+      offered: false
+    },
+    {
+      who: 'agent, person, agent',
+      turns: ['by an agent', 'by a person', 'by an agent'],
+      offered: false
+    },
+    { who: 'agent, then person', turns: ['by an agent', 'by a person'], offered: true },
+    { who: 'person, then agent', turns: ['by a person', 'by an agent'], offered: true }
+  ])(
+    'a session with turns by ($who) is offered to restore and to search: $offered; its tokens count for the workspace either way',
+    async ({ turns, lastReply, endsWith, offered }) => {
+      const file = writeConversation('s1', turns, lastReply)
+      if (endsWith) fs.appendFileSync(file, JSON.stringify(endsWith) + '\n')
+      startRows()
+      await mgr.firstScan
+
+      const ids = offered ? ['s1'] : []
+      expect(claude.historyRows(repo).map((r) => r.id)).toEqual(ids)
+      expect(latest(repo).workspace.hasHistory).toBe(offered)
+      expect(searchable()).toEqual(ids)
+      expect(claude.transcriptFiles()).toEqual([{ file, workspace: repo }])
+    }
+  )
+
+  it('stays in the sidebar and in search when the owner keeps it there or has it open in a tab', async () => {
+    writeConversation('kept', ['by an agent'])
+    writeConversation('open', ['by an agent'])
+    own('kept')
+    bindings.set('open', 'tab-1')
+    startRows()
+    await mgr.firstScan
+    expect(
+      latest(repo)
+        .rows.map((r) => r.id)
+        .sort()
+    ).toEqual(['kept', 'open'])
+
+    claude.onSessionBound('open')
+    expect(searchable()).toEqual(['kept', 'open'])
+  })
+})
+
 describe('WorkspaceManager: /clear id change (T-LIFE-07)', () => {
   const entry: SessionWorkbenchState = {
     open: true,
@@ -2045,6 +2153,33 @@ describe('remote workspace: reading the mirror', () => {
     expect(latest(RKEY).rows[0].running).toBe(true)
     expect(latest(RKEY).workspace.remote?.connected).toBe(true)
     expect(claude.historyRows(RKEY)).toEqual([])
+  })
+
+  it('neither lists, finds nor offers to restore a session an agent started on the machine, until someone has it open in Koloft there: then it has a row and is found like any running one', async () => {
+    writeMirrorJsonl('outer')
+    fs.writeFileSync(mirrorJsonlPath('inner'), conversationOf(RPATH, 'inner', ['by an agent']))
+    const openInKoloftThere = new Set(['outer'])
+    mgr = remoteMgr({ remoteRunning: () => openInKoloftThere })
+    startRows()
+    await mgr.firstScan
+    expect(latest(RKEY).rows.map((r) => r.id)).toEqual(['outer'])
+    expect(latest(RKEY).workspace.hasHistory).toBe(false)
+    expect(claude.historyRows(RKEY)).toEqual([])
+    expect(searchable()).toEqual(['outer'])
+
+    openInKoloftThere.add('inner')
+    mgr.onRemoteChanged()
+    await vi.waitFor(() =>
+      expect(
+        latest(RKEY)
+          .rows.map((r) => [r.id, r.running])
+          .sort()
+      ).toEqual([
+        ['inner', true],
+        ['outer', true]
+      ])
+    )
+    expect(searchable()).toEqual(['inner', 'outer'])
   })
 
   it('counts a session of another agent the machine reports as alive as running, whatever key its row goes by', async () => {

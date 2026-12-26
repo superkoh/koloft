@@ -1,10 +1,10 @@
-import { homeWalled, type Subline } from '@shared/accountUsage'
+import { homeWalled, type HomeUsage, type Subline } from '@shared/accountUsage'
 import type { AccountView } from '@shared/types'
 import { sublineSpoken, sublineText } from '@shared/usageWords'
 import type { UsageLine } from '@core/agent/usageShape'
 
 export function keyTakesOver(
-  usable: readonly Pick<AccountView, 'apiKey' | 'limits' | 'quota'>[],
+  usable: readonly (HomeUsage & Pick<AccountView, 'apiKey'>)[],
   nowSec: number
 ): boolean {
   return usable.some((a) => a.apiKey) && usable.every((a) => a.apiKey || homeWalled(a, nowSec))

@@ -31,6 +31,7 @@ import { fileNameOf } from '../../src/main/gitConfigFile'
 import { CredentialManager } from '../../src/main/gitCredentialManager'
 import type { MachineRun } from '../../src/main/gitMachineAccounts'
 import { machineHelperScript, machinePaths } from '../../src/main/remote/gitAccounts'
+import { SSH_LINK_BROKE_EXIT } from '../../src/main/remote/ssh'
 import { REMOTE_GIT_DIR, remoteShCommand } from '../../src/main/remote/install'
 import { rereadSettingsOnNextLoad, saveSettings } from '../../src/main/settings'
 import { Inbox } from '../../src/plugins/inbox/main/inbox'
@@ -41,12 +42,17 @@ import {
   GIT_PLATFORMS,
   type GitAccount,
   type GitLoginProgress,
+  type GitMachine,
   type GitPlatform
 } from '../../src/shared/types'
 
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
 const MACHINE = 'devbox'
+const OTHER_MACHINE = 'buildbox'
+const DAVE_HERE = 'GitHub account expired: dave'
+const DAVE_ON_MACHINE = `${DAVE_HERE} on ${MACHINE}`
+const DAVE_ON_OTHER_MACHINE = `${DAVE_HERE} on ${OTHER_MACHINE}`
 const OLD_SECRET = 'the-secret-that-stopped-working'
 const OLD_NAMESPACE = 'koloft-test-old'
 const FIXTURES = path.join(__dirname, '..', 'e2e', 'fixtures')
@@ -110,9 +116,11 @@ interface RunningKoloft {
   requestDir: string
   highNotices: string[]
   progress: GitLoginProgress[]
+  sidebarNowHasWorkspacesOn(machines: string[]): void
 }
 
 let launches = 0
+let machinesInSidebar = [MACHINE]
 
 function launchKoloft(
   savedInbox: SavedInbox | null = null,
@@ -142,13 +150,17 @@ function launchKoloft(
     repoOf: async () => null,
     openInBrowser: () => {},
     progress: (p) => progress.push(p),
-    accountsChanged: (views) => cards.follow(views),
+    accountsChanged: (views) => cards.follow(views, machinesInSidebar),
     picksChanged: () => {},
     runOnMachine,
     ...over
   })
   service.start()
-  return { service, inbox, requestDir, highNotices, progress }
+  const sidebarNowHasWorkspacesOn = (machines: string[]): void => {
+    machinesInSidebar = machines
+    cards.follow(service.views(), machinesInSidebar)
+  }
+  return { service, inbox, requestDir, highNotices, progress, sidebarNowHasWorkspacesOn }
 }
 
 async function restartKoloft(before: RunningKoloft): Promise<RunningKoloft> {
@@ -161,6 +173,15 @@ async function restartKoloft(before: RunningKoloft): Promise<RunningKoloft> {
 const openCards = (k: RunningKoloft): InboxCard[] =>
   k.inbox.all().filter((c) => c.state !== 'closed')
 const openCardIds = (k: RunningKoloft): string[] => openCards(k).map((c) => c.id)
+const openTitles = (k: RunningKoloft): string[] =>
+  openCards(k)
+    .map((c) => c.title)
+    .sort()
+const machineKeeps = (...accounts: GitAccount[]): GitMachine => ({
+  accounts,
+  picks: [],
+  dismissed: []
+})
 
 const passTime = (ms: number): unknown => vi.setSystemTime(Date.now() + ms)
 
@@ -171,6 +192,7 @@ const savedEnv = Object.fromEntries(Object.keys(TEST_ENV).map((k) => [k, process
 
 beforeEach(async () => {
   Object.assign(process.env, TEST_ENV)
+  machinesInSidebar = [MACHINE]
   await BackgroundFile.whenAllWritten()
   fs.rmSync(path.join(userData, 'settings.json'), { force: true })
   rereadSettingsOnNextLoad()
@@ -338,11 +360,16 @@ describe('the Inbox card of a code account that stopped being accepted', () => {
     }
   )
 
-  it('removing the account takes its card away', async () => {
-    saveSettings({ gitAccounts: [dave({ status: 'expired' })] })
+  it('removing an account takes away its card and no other: the same login on a remote machine and on this Mac each lose only their own', async () => {
+    saveSettings({
+      gitAccounts: [dave({ status: 'expired' })],
+      gitMachines: { [MACHINE]: machineKeeps(dave({ status: 'expired' })) }
+    })
     await gitTokenWrite('github.com', 'dave', OLD_SECRET)
     const koloft = launchKoloft()
-    expect(openCards(koloft)).toHaveLength(1)
+    expect(openTitles(koloft)).toEqual([DAVE_HERE, DAVE_ON_MACHINE])
+    expect(await koloft.service.remove(dave().id, MACHINE)).toEqual({ ok: true })
+    expect(openTitles(koloft)).toEqual([DAVE_HERE])
     expect(await koloft.service.remove(dave().id)).toEqual({ ok: true })
     expect(openCards(koloft)).toEqual([])
   })
@@ -411,38 +438,36 @@ setInterval(() => {}, 1000)`
     }
   )
 
-  it('a server that cannot be reached makes no card, and neither does an expired account kept on a remote machine', async () => {
+  it('a server or a remote machine that cannot be reached makes no card, and a card already open for an account on that machine stays', async () => {
     const gone = await startFakeForge('gitea')
     await gone.close()
     const unreachable = account('gitea', gone.url)
     saveSettings({
       gitAccounts: [unreachable],
       gitMachines: {
-        [MACHINE]: {
-          accounts: [dave({ status: 'expired', expiredAt: 5 })],
-          picks: [],
-          dismissed: []
-        }
+        [MACHINE]: machineKeeps(dave({ status: 'expired', expiredAt: 5 }), dave({ login: 'erin' }))
       }
     })
     await gitTokenWrite(unreachable.host, 'dave', OLD_SECRET)
-    const koloft = launchKoloft()
+    const koloft = launchKoloft(null, {
+      runOnMachine: async () => ({ code: SSH_LINK_BROKE_EXIT, stdout: '', stderr: '' })
+    })
+    const before = openCardIds(koloft)
+    expect(openTitles(koloft)).toEqual([DAVE_ON_MACHINE])
     koloft.service.checkAll()
     await vi.waitFor(() =>
-      expect(koloft.service.views().map((v) => [v.machine, v.checkError])).toEqual([
-        [undefined, 'offline'],
-        [MACHINE, undefined]
+      expect(koloft.service.views().map((v) => [v.machine, v.login, v.checkError])).toEqual([
+        [undefined, 'dave', 'offline'],
+        [MACHINE, 'dave', 'offline'],
+        [MACHINE, 'erin', 'offline']
       ])
     )
-    expect(koloft.inbox.all()).toEqual([])
+    expect(koloft.inbox.all().map((c) => c.id)).toEqual(before)
   })
 
-  it('an account a check finds turned down on a remote machine is marked expired there with no card, then or after a restart; the same account expiring on this Mac still gets its one card, which stays while signing in again on the machine refuses someone else and takes the right person', async () => {
+  it('an account a check finds turned down on a remote machine gets one High card whose link names that machine, still one after a restart; the same login expiring on this Mac gets a card of its own; signing in again on the machine as someone else changes nothing, as the right person takes away only its card, and a later expiry there makes a new one', async () => {
     const both = account('gitea', forge.url)
-    saveSettings({
-      gitAccounts: [both],
-      gitMachines: { [MACHINE]: { accounts: [both], picks: [], dismissed: [] } }
-    })
+    saveSettings({ gitAccounts: [both], gitMachines: { [MACHINE]: machineKeeps(both) } })
     forge.addUser('works-on-this-mac', { login: 'dave' })
     await gitTokenWrite(both.host, 'dave', 'works-on-this-mac')
     await keepOldSecret(both, MACHINE)
@@ -457,16 +482,28 @@ setInterval(() => {}, 1000)`
     }
 
     let koloft = launchKoloft()
+    expect(koloft.inbox.all()).toEqual([])
     await checkFinds('ok', 'expired')
-    expect(koloft.inbox.all()).toEqual([])
+    const [onDevbox] = openCards(koloft)
+    expect(openCards(koloft)).toHaveLength(1)
+    expect(onDevbox).toMatchObject({
+      sourceName: 'Git accounts',
+      level: 'high',
+      title: expect.stringMatching(/^Gitea.* account expired: dave on devbox$/),
+      links: [{ to: { type: 'settings', pane: 'connectors', machine: MACHINE } }]
+    })
+    expect(koloft.highNotices).toEqual([onDevbox.title])
+
+    passTime(HOUR_MS)
     koloft = await restartKoloft(koloft)
-    expect(statuses()).toEqual(['ok', 'expired'])
-    expect(koloft.inbox.all()).toEqual([])
+    expect(openCardIds(koloft)).toEqual([onDevbox.id])
+    expect(koloft.highNotices).toEqual([])
 
     forge.removeToken('works-on-this-mac')
     await checkFinds('expired', 'expired')
     const cards = openCardIds(koloft)
-    expect(cards).toHaveLength(1)
+    expect(cards).toHaveLength(2)
+    expect(cards).toContain(onDevbox.id)
 
     const signInOnMachineAs = (login: string): ReturnType<typeof pasted> => {
       forge.addUser(secretOf(login), { login })
@@ -483,10 +520,67 @@ setInterval(() => {}, 1000)`
       message: 'You signed in as mallory. This account is dave. Nothing was changed.'
     })
     expect({ accounts: listGitAccounts(MACHINE), secrets: secretsKept() }).toEqual(before)
+    expect(openCardIds(koloft)).toEqual(cards)
     expect(await signInOnMachineAs('dave')).toEqual({ saved: true })
     expect(statuses()).toEqual(['expired', 'ok'])
-    expect(openCardIds(koloft)).toEqual(cards)
+    const onThisMac = cards.filter((id) => id !== onDevbox.id)
+    expect(openCardIds(koloft)).toEqual(onThisMac)
+
+    passTime(DAY_MS)
+    forge.removeToken(secretOf('dave'))
+    await checkFinds('expired', 'expired')
+    expect(openCards(koloft)).toHaveLength(2)
+    expect(openCardIds(koloft)).toContain(onThisMac[0])
+    expect(openCardIds(koloft)).not.toContain(onDevbox.id)
   }, 30_000)
+
+  it('an account an older Koloft saved as expired on this Mac and on two remote machines gets one card for each place; the last workspace of a machine leaving the sidebar takes only its card, and one added there again brings one back', async () => {
+    saveSettings({
+      gitAccounts: [dave({ status: 'expired' })],
+      gitMachines: {
+        [MACHINE]: machineKeeps(dave({ status: 'expired' })),
+        [OTHER_MACHINE]: machineKeeps(dave({ status: 'expired' }))
+      }
+    })
+    machinesInSidebar = [MACHINE, OTHER_MACHINE]
+    let koloft = launchKoloft()
+    const everywhere = [DAVE_HERE, DAVE_ON_OTHER_MACHINE, DAVE_ON_MACHINE]
+    expect(openTitles(koloft)).toEqual(everywhere)
+    const others = openCards(koloft)
+      .filter((c) => c.title !== DAVE_ON_MACHINE)
+      .map((c) => c.id)
+
+    koloft.sidebarNowHasWorkspacesOn([OTHER_MACHINE])
+    expect(openCardIds(koloft)).toEqual(others)
+    koloft = await restartKoloft(koloft)
+    expect(openCardIds(koloft)).toEqual(others)
+    expect(listGitAccounts(MACHINE)).toHaveLength(1)
+
+    koloft.sidebarNowHasWorkspacesOn([MACHINE, OTHER_MACHINE])
+    expect(openTitles(koloft)).toEqual(everywhere)
+    expect(koloft.highNotices).toEqual([DAVE_ON_MACHINE])
+  })
+
+  it.each([
+    { away: 'an hour', ms: HOUR_MS },
+    { away: 'longer than the Inbox keeps closed cards', ms: DONE_KEPT_MS + DAY_MS }
+  ])(
+    'a dismissed card of an account on a remote machine stays closed when a workspace there comes back to the sidebar after $away and a restart',
+    async ({ ms }) => {
+      saveSettings({
+        gitMachines: { [MACHINE]: machineKeeps(dave({ status: 'expired', expiredAt: 5 })) }
+      })
+      let koloft = launchKoloft()
+      expect(openTitles(koloft)).toEqual([DAVE_ON_MACHINE])
+      koloft.inbox.dismiss(openCardIds(koloft)[0])
+      koloft.sidebarNowHasWorkspacesOn([])
+      passTime(ms)
+      koloft = await restartKoloft(koloft)
+      koloft.sidebarNowHasWorkspacesOn([MACHINE])
+      expect(openCards(koloft)).toEqual([])
+      expect(koloft.highNotices).toEqual([])
+    }
+  )
 })
 
 interface WayToSignIn {

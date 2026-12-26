@@ -70,7 +70,7 @@ export const start: StartAgent = (koloft) => {
         heartbeat: codexThreadNamesHeartbeat,
         settleMs: CODEX_HISTORY_STORE.settleMs,
         relist: async (host, firstAnswer) =>
-          (await sessions?.relistMachine(host, firstAnswer)) ?? true
+          ((await sessions?.relistMachine(host, firstAnswer)) ?? true) === true
       })
     },
     appReady: ({ hookDir }) => {
