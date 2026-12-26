@@ -105,16 +105,33 @@ tok=${replyField('token')}`,
 export const MACHINE_TOKEN_FROM_HELPER =
   'tok="$(sh "$(git config --get koloft.helper 2>/dev/null)" "$acct" get </dev/null 2>/dev/null | sed -n "s/^password=//p")"'
 
-export const GH_TOKEN_EXPORTS = `unset ${GH_TOKEN_VARIABLES.join(' ')}
-if [ "$plat" = ghes ]; then
-  export GH_ENTERPRISE_TOKEN="$tok" GH_HOST="$(git config --get koloft.host 2>/dev/null)"
-else
-  export GH_TOKEN="$tok" GH_HOST=github.com
-fi`
+const FORGET_GH_TOKENS = `unset ${GH_TOKEN_VARIABLES.join(' ')}`
+const ACCOUNTS_SERVER = '$(git config --get koloft.host 2>/dev/null)'
 
 // PLATFORM§49
-export const GH_BORROWS_NO_OTHER_SIGN_IN = `case "$GH_HOST" in *.ghe.com) export GH_TOKEN="$tok" GH_ENTERPRISE_TOKEN= ;; esac
-export GH_TOKEN="\${GH_TOKEN:-${NO_SIGN_IN_FOR_OTHER_SERVERS}}" GH_ENTERPRISE_TOKEN="\${GH_ENTERPRISE_TOKEN:-${NO_SIGN_IN_FOR_OTHER_SERVERS}}"`
+export const GH_TOKEN_EXPORTS = `${FORGET_GH_TOKENS}
+export GH_HOST="${ACCOUNTS_SERVER}" GH_TOKEN="$tok" GH_ENTERPRISE_TOKEN=${NO_SIGN_IN_FOR_OTHER_SERVERS}
+case "$GH_HOST" in
+  github.com|*.ghe.com) ;;
+  *) GH_ENTERPRISE_TOKEN="$tok" GH_TOKEN=${NO_SIGN_IN_FOR_OTHER_SERVERS} ;;
+esac`
+
+// PLATFORM§49
+const ANSWER_GIT_FOR_OTHER_SERVERS_AS_THE_COMPUTER = `if [ "$1 $2 $3" = "auth git-credential get" ]; then
+  asked=""
+  while IFS= read -r line; [ -n "$line" ]; do
+    asked="$asked$line
+"
+  done
+  exec <<ASKED
+$asked
+ASKED
+  server="${ACCOUNTS_SERVER}"
+  if ! printf '%s' "$asked" | grep -qixF -e "host=$server" -e "host=gist.$server"; then
+    ${FORGET_GH_TOKENS}
+    exec "$real" "$@"
+  fi
+fi`
 
 // PLATFORM§49 ADR-0036
 export function machineGhWrapperScript(): string {
@@ -152,6 +169,7 @@ case "$plat" in
   github|ghes) [ -n "$acct" ] || exec "$real" "$@" ;;
   *) exec "$real" "$@" ;;
 esac
+${ANSWER_GIT_FOR_OTHER_SERVERS_AS_THE_COMPUTER}
 case "$1 $2" in
   ${GH_AUTH_SUBCOMMANDS.map((s) => `"auth ${s}"`).join('|')})
     echo "koloft: this repository uses the Koloft git account $acct; manage it in Koloft Settings ▸ Connectors ▸ Git accounts." >&2
