@@ -137,8 +137,8 @@ repeats the six lines and what ran.
 - A new worktree uses the parent checkout's packages, without a word, until it has its own.
   They install in the background when a session starts in it; if you made it or entered it
   later, run `node scripts/worktree-deps.mjs --here`. That returns at once while an install
-  is running: wait until `node_modules` is there and `worktree-deps.lock` in the worktree's
-  git folder is gone.
+  is running: wait until `worktree-deps.lock` in the worktree's git folder is gone. With no
+  `node_modules` then, the install failed: read `worktree-deps.log` beside it, run it again.
 - One dev build at a time: end the older one first, its Electron process too, by process
   number and never by name. The installed Koloft can stay open.
 - Browsers stay headless: a window would take the owner's keyboard.
