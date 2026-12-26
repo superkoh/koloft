@@ -22,8 +22,8 @@ function aLaterTurnAnswers(owed: OwedToSession, turn: EndedTurn, theNextBegan: b
   if (asked !== undefined) return !took(turn, asked)
   if (message && !took(turn, message.text)) {
     const [itsPrompt] = turn.said
-    const beganBeforeTheMessage = !!itsPrompt && itsPrompt.at < message.at
-    if (theNextBegan || beganBeforeTheMessage) return true
+    const beganBeforeTheMessage = itsPrompt ? itsPrompt.at < message.at : theNextBegan
+    if (beganBeforeTheMessage) return true
   }
   return theNextBegan && !turn.reply.trim()
 }
