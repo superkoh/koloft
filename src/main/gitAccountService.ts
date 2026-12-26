@@ -995,6 +995,15 @@ export class GitAccountService {
     return this.onMachine.sync(machine, accounts, picks, texts)
   }
 
+  checkOne(id: string): Promise<void> {
+    return this.checks.checkOne(id)
+  }
+
+  canPick(wsPath: string, id: string): boolean {
+    const repo = this.keys.known(wsPath)
+    return !!repo && !!this.account(id, this.machineOf(repo))
+  }
+
   async pick(wsPath: string, id: string | null): Promise<void> {
     const repo = await this.keys.resolve(wsPath)
     if (!repo) return

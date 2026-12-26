@@ -96,8 +96,8 @@ export class OpenSessionsOnThings implements SessionsOnThings {
     return new Set(
       things
         .filter(
-          ({ id, branch }) =>
-            startedFor.has(sameThing(id)) || (branch && branches.has(sameBranch(branch)))
+          ({ id, branches: its = [] }) =>
+            startedFor.has(sameThing(id)) || its.some((branch) => branches.has(sameBranch(branch)))
         )
         .map(({ id }) => id)
     )

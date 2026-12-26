@@ -34,7 +34,12 @@ export interface ScoreAsk {
   signal: AbortSignal
 }
 
-export type LineScorer = (ask: ScoreAsk) => Promise<Map<string, Score>>
+export interface Scored {
+  scores: Map<string, Score>
+  anAiAnswered: boolean
+}
+
+export type LineScorer = (ask: ScoreAsk) => Promise<Scored>
 
 const DAY = new Intl.DateTimeFormat('en-GB', {
   weekday: 'long',
@@ -125,6 +130,7 @@ export const lineScorer =
     const byId = new Map([...things.keys()].map((key, i) => [`t${i + 1}`, key]))
     const scores = new Map<string, Score>()
     let more: Map<string, string> | undefined
+    let anAiAnswered = false
 
     const read = async (ids: string[]): Promise<Map<string, string>> => {
       const found = new Map<string, string>()
@@ -163,6 +169,7 @@ export const lineScorer =
         signal
       })
       if (answer === null) break
+      anAiAnswered = true
       const said = answerIn(answer)
       if (said.read && !more) {
         more = await read(
@@ -177,5 +184,5 @@ export const lineScorer =
         if (score) scores.set(key, score)
       }
     }
-    return scores
+    return { scores, anAiAnswered }
   }

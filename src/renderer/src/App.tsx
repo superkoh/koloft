@@ -193,7 +193,6 @@ import {
   type CorePaletteAction,
   type PaletteFeature
 } from '@shared/paletteFeatures'
-import { paneShows } from '@shared/settingsPanes'
 import { GLOBAL_SCOPE } from '@shared/scope'
 
 const RECENT_MAX = 3
@@ -1360,9 +1359,7 @@ export default function App(): JSX.Element {
       'restore-session': !hasHistory
     }
     const fromPlugins = fillsOf(PALETTE_RUN)
-    const { ready } = useStore.getState().inbox
-    const features = PALETTE_FEATURES.filter((f) => paneShows(f, ready))
-    return features.map(({ pane, actsOnCurrent: _, onlyOnceAServiceFeedsTheInbox: __, ...f }) => {
+    return PALETTE_FEATURES.map(({ pane, actsOnCurrent: _, ...f }) => {
       const plugin = fromPlugins.find((a) => a.key === f.key)
       return {
         ...f,

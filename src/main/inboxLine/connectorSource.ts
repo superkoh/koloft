@@ -55,6 +55,7 @@ export function connectorLineSource(
       },
       couldNotLook: (accountId) => checkOne(accountId, { force: true }),
       usedIn: (workspace) => accounts.getBinding(workspace, id),
+      whyNotIn: () => undefined,
       useIn: (workspace, accountId) => setBinding(workspace, id, accountId)
     }
   }

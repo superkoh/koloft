@@ -11,6 +11,7 @@ export interface SidebarWorkspace {
 export interface LinePlacesDeps {
   source: LineSource
   sidebar(): SidebarWorkspace[]
+  folderOnBranch(workspace: string, branches: string[]): Promise<string | undefined>
   thingOf(thingId: string): ThingInLine | undefined
 }
 
@@ -57,7 +58,12 @@ export function accountsThatSee(thing: ThingInLine, source: LineSource): LineAcc
     )
 }
 
-export function linePlaces({ source, sidebar, thingOf }: LinePlacesDeps): LinePlaces {
+export function linePlaces({
+  source,
+  sidebar,
+  folderOnBranch,
+  thingOf
+}: LinePlacesDeps): LinePlaces {
   const { accounts, name: service } = source
   const namedInTheTick = new Map<string, LineAccount>()
 
@@ -90,6 +96,9 @@ export function linePlaces({ source, sidebar, thingOf }: LinePlacesDeps): LinePl
     seen: LineAccount[]
   ): InboxPlace => {
     if (usesOneOf(seen, workspace)) return { workspace, name }
+    const whyNot = accounts.whyNotIn(workspace, seen[0].id)
+    if (whyNot)
+      return { workspace, name, detail: `${whyNot}, so the session only gets what is on this card` }
     const now = accounts.usedIn(workspace)
     const replaced = now && accounts.labelOf(now)
     return {
@@ -113,6 +122,13 @@ export function linePlaces({ source, sidebar, thingOf }: LinePlacesDeps): LinePl
       wrapUntrustedOutput(textOfCard(card))
     ].join('\n\n')
 
+  const whereItsWorkIs = async (card: Readonly<InboxCard>, workspace: string): Promise<string> => {
+    const { workspaces, branches } = thingOf(card.key) ?? {}
+    if (!branches || !workspaces?.includes(workspace)) return workspace
+    const names = branches.map((b) => b.name)
+    return (await folderOnBranch(workspace, names)) ?? workspace
+  }
+
   return {
     placesFor: async (card) => {
       const seen = seenBy(card)
@@ -128,16 +144,17 @@ export function linePlaces({ source, sidebar, thingOf }: LinePlacesDeps): LinePl
       if (!picked) {
         const where = whereToStart(card, seen)
         return 'start' in where
-          ? { ok: true, workspace: where.start }
+          ? { ok: true, workspace: await whereItsWorkIs(card, where.start) }
           : { ok: false, why: 'Add a workspace to the sidebar first.' }
       }
       const { workspace } = picked
       const ticked = namedInTheTick.get(card.key) ?? seen[0]
-      if (picked.ticked && !accounts.useIn(workspace, ticked.id))
+      if (picked.ticked && !(await accounts.useIn(workspace, ticked.id)))
         return { ok: false, why: `Koloft could not assign ${ticked.label} to that workspace.` }
+      const folder = await whereItsWorkIs(card, workspace)
       return usesOneOf(seen, workspace)
-        ? { ok: true, workspace }
-        : { ok: true, workspace, task: taskFromTheCard(card, action, seen[0]) }
+        ? { ok: true, workspace: folder }
+        : { ok: true, workspace: folder, task: taskFromTheCard(card, action, seen[0]) }
     }
   }
 }

@@ -20,6 +20,7 @@ import {
   type ExternalWriteRequest
 } from '@core/connector'
 import { GH_SIGNED_OUT, type GhResult } from '@core/gh'
+import type { LineSource } from '@core/inboxLine'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import { pluginStateOf } from '@core/switches'
 import { gitPlatformName, isGhPlatform } from '@shared/gitAccountOps'
@@ -36,6 +37,8 @@ import {
   type GhAsk
 } from './ghAsks'
 import { whatIsNamed } from './ghNamed'
+import type { GithubFeedContext } from './inbox/feed'
+import { githubInboxSource, type GithubInboxDeps } from './inbox/source'
 import { registerGithubCommand, type GhNotRun, type GhRan } from './ghVerb'
 import { githubLookups, type GithubLookup, type RepoSource } from './lookup'
 
@@ -86,6 +89,7 @@ export interface GithubMainDeps {
     ghEnvOf(id: string): Promise<NodeJS.ProcessEnv | undefined>
     machineGh(root: string, args: string[]): Promise<GhResult | null>
   }
+  inbox: GithubInboxDeps
   ghOnThisMac(args: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<GhRan>
   confirmExternalWrite: ConfirmExternalWrite
   butlerSide(tabId: string): boolean
@@ -105,6 +109,7 @@ const accountShown = ({ label, host }: Pick<GhAccount, 'label' | 'host'>): strin
   host === GITHUB_HOST ? label : `${label} (${host})`
 
 export interface GithubMain {
+  inboxSource: LineSource<GithubFeedContext>
   lookup(root: string): GithubLookup
   rowData(wsPath: string): Readonly<Record<string, unknown>> | undefined
   sweepNow(): void
@@ -353,6 +358,11 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
   }
 
   return {
+    inboxSource: githubInboxSource({
+      ...d.inbox,
+      pinnedPaths: d.pinnedPaths,
+      accounts: d.accounts
+    }),
     lookup,
     rowData: (wsPath) => githubCountsData(counts.get(wsPath)),
     sweepNow: () => void counts.sweep(),
