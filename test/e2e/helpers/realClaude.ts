@@ -55,8 +55,8 @@ export function signInToRealClaude(env: E2EEnv, trusted: string[]): void {
   )
 }
 
-export function screen(page: Page): Promise<string> {
-  return page.locator('.term-island .term-wrap:visible').innerText()
+export function screen(page: Page, options: { timeout?: number } = {}): Promise<string> {
+  return page.locator('.term-island .term-wrap:visible').innerText(options)
 }
 
 export const PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS = 1_000
@@ -78,9 +78,13 @@ export async function ask(page: Page, row: Locator, text: string): Promise<void>
   throw new Error(`the session never started on the prompt after ${ENTERS_BEFORE_GIVING_UP} Enters`)
 }
 
+const A_TERMINAL_THAT_IS_THERE_IS_READ_WITHIN_MS = 2_000
+
 export async function keepTheScreenAndWhatClaudeDid(page: Page, env: E2EEnv): Promise<void> {
   await test.info().attach('terminal-screen', {
-    body: await screen(page).catch(() => '(no terminal)'),
+    body: await screen(page, { timeout: A_TERMINAL_THAT_IS_THERE_IS_READ_WITHIN_MS }).catch(
+      () => '(no terminal)'
+    ),
     contentType: 'text/plain'
   })
   const projects = path.join(env.home, '.claude', 'projects')

@@ -32,10 +32,16 @@ import { claudeLastRepliesOfEndedTurnsIn } from './helpers/workbench'
 import { isNewer } from '../../src/main/releaseNotes'
 import { TESTED_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 
-const REAL_CLAUDE_THEIRS = process.env.KOLOFT_SMOKE_CLAUDE_THEIRS ?? ''
-const HAVE_REAL_CLAUDES = HAVE_REAL_CLAUDE && fs.existsSync(REAL_CLAUDE_THEIRS)
+const whereItReallyIs = (program: string): string =>
+  fs.existsSync(program) ? fs.realpathSync(program) : ''
+const isInItsApp = (program: string): boolean =>
+  program.endsWith('/claude.app/Contents/MacOS/claude')
+
+const UNDER_TEST = whereItReallyIs(REAL_CLAUDE)
+const THEIRS = whereItReallyIs(process.env.KOLOFT_SMOKE_CLAUDE_THEIRS ?? '')
+const HAVE_REAL_CLAUDES = HAVE_REAL_CLAUDE && isInItsApp(UNDER_TEST) && isInItsApp(THEIRS)
 const NEEDS_REAL_CLAUDES =
-  'set KOLOFT_SMOKE_CLAUDE (absolute path of the real program under test, inside its claude.app), KOLOFT_SMOKE_CLAUDE_THEIRS (the same of another version, to be the person’s own) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
+  'set KOLOFT_SMOKE_CLAUDE (absolute path of the real program under test, at claude.app/Contents/MacOS/claude, or of a link to it), KOLOFT_SMOKE_CLAUDE_THEIRS (the same of another version, to be the person’s own) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
 
 const NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY = 0
 test.describe.configure({ retries: NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY })
@@ -70,7 +76,7 @@ const theirCommand = (env: E2EEnv): string => path.join(env.home, '.local/bin/cl
 // CC§10
 function installTheirsAsTheMakersInstallerDoes(env: E2EEnv, version: string): void {
   const bundle = path.join('bundles', version)
-  putItsAppIn(path.join(versionsFolder(env), bundle), REAL_CLAUDE_THEIRS)
+  putItsAppIn(path.join(versionsFolder(env), bundle), THEIRS)
   const named = path.join(versionsFolder(env), version)
   fs.symlinkSync(path.join(bundle, 'claude.app/Contents/MacOS/claude'), named)
   fs.mkdirSync(path.dirname(theirCommand(env)), { recursive: true })
@@ -119,8 +125,8 @@ async function withTheVersionUnderTestAsKoloftsCopy(
   env: E2EEnv,
   body: (s: BesideTheirs) => Promise<void>
 ): Promise<void> {
-  const version = versionOf(REAL_CLAUDE, env)
-  const theirs = versionOf(REAL_CLAUDE_THEIRS, env)
+  const version = versionOf(UNDER_TEST, env)
+  const theirs = versionOf(THEIRS, env)
   expect(theirs, 'KOLOFT_SMOKE_CLAUDE_THEIRS is another version').not.toBe(version)
 
   signInToRealClaude(env, [env.workspaces.a])
@@ -139,7 +145,7 @@ async function withTheVersionUnderTestAsKoloftsCopy(
   const theirInstall = everyFileOfTheirInstall(env)
 
   const copy = path.join(folderKoloftsClaudeRunsFrom(env, version), 'claude')
-  putItsAppIn(path.resolve(copy, '../../../..'), REAL_CLAUDE)
+  putItsAppIn(path.resolve(copy, '../../../..'), UNDER_TEST)
   const server = await startListServer()
   const builtInOneThatWouldGoFirst = [TESTED_CLAUDE_VERSION].filter((v) => isNewer(v, version))
   server.serves(
