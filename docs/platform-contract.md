@@ -2458,6 +2458,30 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   with `/usr/bin/ssh` and `SshHost`'s options; a public https origin fetched in 1.6 s.
   The 0-byte `FETCH_HEAD` also came from a fetch of a missing local path with git 2.54.0
   on macOS 27, 2026-10-11.)
+- **While a rebase is stopped, HEAD is on no branch**: `git symbolic-ref -q HEAD` prints
+  nothing and exits 1. The branch being rebased is still named, as `refs/heads/<name>`,
+  in `rebase-merge/head-name`, or in `rebase-apply/head-name` with `--apply`, under
+  the git dir (`git rev-parse --git-path` finds either, in a linked worktree too).
+  (2026-12-25, git 2.54.0, macOS, both kinds stopped on a conflict.)
+- **Where a branch is pushed** is in `branch.<name>.remote`, `.merge` and `.pushRemote`.
+  `git push -u origin mine:other` writes `remote origin`, `merge refs/heads/other`; `git
+  push origin mine:other` without `-u` writes nothing, only `refs/remotes/origin/other`
+  appears. `git worktree add -b x <path> origin/main` writes `merge refs/heads/main` though
+  nothing was pushed there; `git checkout --track -b x main` writes `remote .`. The remote
+  may be an address in place of a name: `git ls-remote --get-url <remote>` prints the address
+  for both, `insteadOf` applied, while `git remote get-url` exits 2 on an address.
+  A push that moves a branch's copy, `refs/remotes/<remote>/<branch>`, writes `update by push` with
+  the pushed commit in that copy's reflog; the local branch's own reflog holds that commit too, as
+  `commit: …`. A branch only cut from there has it as `branch: Created from …` (after `branch -m`
+  also as `Branch: renamed …`), one brought up to it as `reset: …` or `pull: Fast-forward`, so they
+  are told apart. (2026-12-26, git
+  2.54.0, macOS, on throwaway repos.)
+- **`gh pr checkout` of a fork's pull request** writes both `remote` and `pushRemote`: the
+  fork's address with `merge refs/heads/<its branch>` when maintainers may push to it, else the
+  base repository with `merge refs/pull/<n>/head`; a branch named like the base's main branch is
+  checked out as `<fork owner>/<branch>`. With a remote for the head repository it is a plain
+  `checkout -b <branch> --track <remote>/<branch>`. (Read in cli/cli v2.104.0
+  `pkg/cmd/pr/checkout/checkout.go`, 2026-12-26, not run.)
 - **The `ext::` transport** is refused unless `protocol.ext.allow` permits it (the repo's
   own config is enough), and git splits its command on spaces.
 - **After a squash merge, a pruned fetch makes the branch's commits look unpushed**: the
@@ -2567,6 +2591,18 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   organization." (the wording is from public bug reports, not from the docs), with no name
   of the organization in the text; the private commit address is
   `<id>+<login>@users.noreply.github.com`.
+- **`gh api graphql --include`** prints the status line, the headers (each ending `\r\n`), an
+  empty line and the body to stdout, also when it exits 1. It exits 1 for any `errors` in a 200
+  answer, with their messages on stderr and `data` still in the body; for 401, 403 and 502 too
+  (a body that is not JSON is left out). (2026-12-26, gh 2.104.0 against a made-up server on
+  127.0.0.1, `GH_HOST=github.localhost` through `HTTP_PROXY`, no account.)
+- **GitHub's GraphQL limits**, from its docs, inferred, not checked: a used-up limit answers 200
+  with an error of type `RATE_LIMITED`, `x-ratelimit-remaining: 0` and the time it ends in
+  `x-ratelimit-reset` (seconds); a secondary limit answers 403 or 200 with "secondary rate
+  limit" in its message and sometimes `retry-after` (seconds). A field a server does not know
+  fails the whole question with `extensions.code: undefinedField` and its `fieldName`.
+  `closedByPullRequestsReferences` is in the published schemas of github.com and Enterprise
+  Server 3.19 (2026-12-26); an older Enterprise Server is not probed.
 - **`--jq` can read the environment of the `gh` process**: `gh pr view 389 --repo
   superkoh/koloft --json number --jq '$ENV.HOME'` printed the home folder. So a `--jq`
   given by someone else can print any secret in that environment. (2026-10-09, gh 2.89.0,
@@ -4075,6 +4111,14 @@ playwright-cli runs on the Node Koloft ships (ADR-0059), where neither trap appl
   With the other variable set to any made-up word, gh printed that word, never the token of
   `hosts.yml`. (2026-12-24, gh 2.104.0 on macOS, made-up tokens in a scratch `HOME` and
   `GH_CONFIG_DIR`, no request sent.)
+- **What gh does with a made-up word.** It sends it, and the 401 ends the command with exit
+  1: `gh api` says `gh: Bad credentials (HTTP 401)`, `gh issue list` adds `Try
+  authenticating with:  gh auth login -h <server>`. `gh auth git-credential get` prints the
+  word as the password and exits 0, so a git whose own config names gh as its helper would
+  send it. (2026-12-25, gh 2.102.0 and 2.104.0 on macOS, 2.102.0 on Linux; made-up tokens, a
+  fake server behind `http_unix_socket` that answers 401 to a token it does not know. The
+  same runs showed `gist.github.com` and `GitHub.com` taken as github.com, by `gh api
+  --hostname` and `gh auth git-credential get` alike.)
 - **`gh auth login --web --hostname <server>`** with stdin not a terminal asks
   `POST https://<server>/login/device/code`. When the server answers, stderr is the same
   two lines as on github.com (§47) with `https://<server>/login/device`, and the finished

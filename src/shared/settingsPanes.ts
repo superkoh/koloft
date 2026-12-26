@@ -3,6 +3,7 @@ export type AppPaneId =
   | 'sessions'
   | 'accounts'
   | 'connectors'
+  | 'inbox'
   | 'usage'
   | 'appearance'
   | 'shortcuts'
@@ -30,6 +31,11 @@ export const PANES_BEFORE_PLUGIN_PAGES: readonly (SettingsPane & { id: AppPaneId
     id: 'connectors',
     label: 'Connectors',
     words: ['连接器', 'connector', 'git', 'github', 'gmail', 'slack']
+  },
+  {
+    id: 'inbox',
+    label: 'Inbox',
+    words: ['收件箱', 'priority', 'what matters']
   },
   { id: 'usage', label: 'Usage', words: ['用量', '花费', '费用', 'cost', 'spend'] },
   {

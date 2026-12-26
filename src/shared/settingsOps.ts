@@ -9,6 +9,7 @@ import { sanitizeGitAccounts, sanitizeGitMachines, sanitizeGitPicks } from './gi
 import { sanitizeAssist } from './assistPicks'
 import { backendIdOf, normalizeSessionMethods } from './sessionBackend'
 import { cleanPicks, sanitizeSessionDefaults } from './sessionDefaults'
+import { cleanInboxSettings } from './inboxSettings'
 import { stringsIn, textsIn } from './workbenchState'
 import { registerSettings } from '@core/settings'
 import { AGENT_SETTING_DEFAULTS, AGENT_SETTINGS_KEPT_ON_RESET } from '@core/agent/registry'
@@ -38,6 +39,7 @@ const APP_KEPT_ON_RESET: readonly (keyof AppSettings)[] = [
   'gitPicks',
   'gitSuggestionsDismissed',
   'gitMachines',
+  'inbox',
   'sessionDefaults',
   'projectSettingsAnswers',
   'koloftPicks',
@@ -84,6 +86,7 @@ export function sanitizeLoadedSettings(raw: unknown): Settings {
   merged.gitPicks = sanitizeGitPicks(merged.gitPicks, merged.gitAccounts)
   merged.gitSuggestionsDismissed = stringsIn(merged.gitSuggestionsDismissed)
   merged.gitMachines = sanitizeGitMachines(merged.gitMachines)
+  merged.inbox = cleanInboxSettings(merged.inbox)
   merged.pluginsOn = cleanSwitches(PLUGINS, merged.pluginsOn)
   Object.assign(merged, PLUGIN_KEYS.clean(doc))
   const pickedAssistBefore = backendIdOf((doc.assist as { backend?: unknown } | null)?.backend)

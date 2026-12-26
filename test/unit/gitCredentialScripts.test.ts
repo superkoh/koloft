@@ -28,9 +28,20 @@ let asked: GitAuthRequest[]
 const ERASE_RETURNS_WITHOUT_WAITING_MS = 2000
 const A_LOST_WATCH_EVENT_IS_SWEPT_UP_MS = 5000
 const A_LOOP_IS_KILLED_AFTER_MS = 3000
+const THE_CALLER_KEEPS_THE_PIPE_OPEN_FOR_MS = 10_000
 const A_SLOW_LOOK_AT_THIS_TAKES_FAR_LONGER_THAN_MS = 4000
 const BOB = 'github.com/bob'
 const CAROL_ON_GHES = 'ghe.example.com:8443/carol'
+const DANA_ON_GHE_COM = 'acme.ghe.com/dana'
+const PICKED_KEY = 'gho_bob'
+const PLACES = [
+  {
+    where: 'this Mac',
+    shell: '/bin/sh',
+    wrapper: () => ghWrapperScript(requestDir, butlerFolder)
+  },
+  { where: 'a remote machine', shell: '/bin/dash', wrapper: machineGhWrapperScript }
+]
 
 interface Run {
   status: number | null
@@ -45,7 +56,8 @@ function run(
   env: NodeJS.ProcessEnv = {},
   input = '',
   cwd = root,
-  killAfterMs = 0
+  killAfterMs = 0,
+  pipeStaysOpenMs = 0
 ): Promise<Run> {
   const started = Date.now()
   return new Promise((resolve) => {
@@ -64,22 +76,35 @@ function run(
     let stderr = ''
     child.stdout.on('data', (d) => (stdout += d))
     child.stderr.on('data', (d) => (stderr += d))
-    child.on('close', (status) => resolve({ status, stdout, stderr, ms: Date.now() - started }))
-    child.stdin.end(input)
+    let closesThePipe: NodeJS.Timeout | undefined
+    child.on('close', (status) => {
+      clearTimeout(closesThePipe)
+      resolve({ status, stdout, stderr, ms: Date.now() - started })
+    })
+    if (!pipeStaysOpenMs) return void child.stdin.end(input)
+    child.stdin.write(input)
+    closesThePipe = setTimeout(() => child.stdin.end(), pipeStaysOpenMs)
   })
 }
 
-function pickedFor(account: string, platform: string, host: string): NodeJS.ProcessEnv {
-  return {
-    GIT_CONFIG_COUNT: '3',
-    GIT_CONFIG_KEY_0: 'koloft.account',
-    GIT_CONFIG_VALUE_0: account,
-    GIT_CONFIG_KEY_1: 'koloft.platform',
-    GIT_CONFIG_VALUE_1: platform,
-    GIT_CONFIG_KEY_2: 'koloft.host',
-    GIT_CONFIG_VALUE_2: host
-  }
+function gitConfig(entries: [string, string][]): NodeJS.ProcessEnv {
+  return Object.fromEntries([
+    ['GIT_CONFIG_COUNT', String(entries.length)],
+    ...entries.flatMap(([key, value], i) => [
+      [`GIT_CONFIG_KEY_${i}`, key],
+      [`GIT_CONFIG_VALUE_${i}`, value]
+    ])
+  ])
 }
+
+const pickOf = (account: string, platform: string, host: string): [string, string][] => [
+  ['koloft.account', account],
+  ['koloft.platform', platform],
+  ['koloft.host', host]
+]
+
+const pickedFor = (...pick: Parameters<typeof pickOf>): NodeJS.ProcessEnv =>
+  gitConfig(pickOf(...pick))
 
 const inPickedRepo = pickedFor(BOB, 'github', 'github.com')
 
@@ -108,7 +133,7 @@ beforeAll(() => {
   rejected = []
   asked = []
   const token = (account: string): string | null =>
-    account === BOB || account === CAROL_ON_GHES ? 'gho_bob' : null
+    [BOB, CAROL_ON_GHES, DANA_ON_GHE_COM].includes(account) ? PICKED_KEY : null
   watcher = new GitAuthRequests({
     credential: async (req) => {
       asked.push(req)
@@ -219,25 +244,6 @@ describe('gh wrapper', () => {
     expect(r.stderr).toContain('Koloft git account github.com/bob')
     expect(r.stderr).toContain('Settings ▸ Connectors')
     expect(fs.existsSync(ghLog)).toBe(false)
-  })
-
-  it("inside a picked repository the next gh runs on the account's token for github.com, never on a token from the environment", async () => {
-    const r = await run(gh(), ['pr', 'view'], { ...inPickedRepo, GITHUB_TOKEN: 'mine' })
-    expect(r.status).toBe(0)
-    expect(fs.readFileSync(ghLog, 'utf8')).toBe(
-      'argv=pr view token=gho_bob host=github.com github_token= enterprise=\n'
-    )
-  })
-
-  it('a repository picked for a GitHub Enterprise account gives gh the enterprise token and that server, and no github.com token', async () => {
-    const r = await run(gh(), ['pr', 'view'], {
-      ...pickedFor(CAROL_ON_GHES, 'ghes', 'ghe.example.com:8443'),
-      GH_TOKEN: 'mine'
-    })
-    expect(r.status).toBe(0)
-    expect(fs.readFileSync(ghLog, 'utf8')).toBe(
-      'argv=pr view token= host=ghe.example.com:8443 github_token= enterprise=gho_bob\n'
-    )
   })
 
   it('a repository picked for a GitLab account leaves gh alone: no request, no refused sign-in', async () => {
@@ -365,15 +371,165 @@ describe('gh wrapper', () => {
   })
 })
 
+describe("whose sign-in a session's gh uses, server by server", () => {
+  const PICKS = [
+    { account: BOB, platform: 'github', host: 'github.com' },
+    { account: CAROL_ON_GHES, platform: 'ghes', host: 'ghe.example.com:8443' },
+    { account: DANA_ON_GHE_COM, platform: 'ghes', host: 'acme.ghe.com' }
+  ]
+  const SERVERS = PICKS.map(({ host }) => host)
+  const NAMES_IN_A_QUESTION = [
+    ...SERVERS.map((server) => ({ name: server, server })),
+    { name: 'gist.github.com', server: 'github.com' },
+    { name: 'GitHub.com', server: 'github.com' }
+  ]
+  const A_KEY_IN_THE_ENVIRONMENT = Object.fromEntries(
+    ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'].map((name) => [
+      name,
+      'key-in-the-environment'
+    ])
+  )
+  const computersKeyFor = (server: string): string => `computers-key-for-${server}`
+
+  // PLATFORM§49
+  const hostnameFlagTakesNoPort = (server: string): string => server.split(':')[0]
+
+  // PLATFORM§49
+  const GH_SENDS_ITS_KEY_FOR_THE_SERVER = `#!/bin/sh
+if [ "$1 $2" = "pr checkout" ]; then git credential fill; exit; fi
+host="$GH_HOST"
+[ "$3" = --hostname ] && host="$4"
+if [ "$1 $2 $3" = "auth git-credential get" ]; then
+  host="$(sed -n '/^$/q;s/^host=//p' | tr A-Z a-z)"
+  host="\${host#gist.}"
+fi
+case "\${host:=github.com}" in
+  github.com|*.ghe.com) key="\${GH_TOKEN:-$GITHUB_TOKEN}" ;;
+  *) key="\${GH_ENTERPRISE_TOKEN:-$GITHUB_ENTERPRISE_TOKEN}" ;;
+esac
+[ -n "$key" ] || key="${computersKeyFor('$host')}"
+printf 'host=%s\\nusername=someone\\npassword=%s\\n' "$host" "$key"
+`
+
+  let helperOnTheMachine: string
+  let ghDir: string
+
+  beforeAll(() => {
+    ghDir = path.join(root, 'gh that sends a key')
+    fs.mkdirSync(ghDir)
+    fs.writeFileSync(path.join(ghDir, 'gh'), GH_SENDS_ITS_KEY_FOR_THE_SERVER, { mode: 0o755 })
+    helperOnTheMachine = path.join(root, 'helper on the machine')
+    fs.writeFileSync(
+      helperOnTheMachine,
+      `#!/bin/sh\n[ "$2" = get ] && printf 'username=x\\npassword=${PICKED_KEY}\\n'\n`
+    )
+  })
+
+  type Who = 'the picked account' | 'the computer' | 'nobody'
+
+  function serverSees(sent: string, pickedFor?: string): Who {
+    const server = /^host=(.*)$/m.exec(sent)?.[1] ?? ''
+    const key = /^password=(.*)$/m.exec(sent)?.[1]
+    if (key === PICKED_KEY && server === pickedFor) return 'the picked account'
+    return key === computersKeyFor(server) ? 'the computer' : 'nobody'
+  }
+
+  describe.each(PLACES)('on $where', ({ where, shell, wrapper }) => {
+    let gh: string
+
+    beforeAll(() => {
+      const dir = path.join(root, `signs in on ${where}`)
+      fs.mkdirSync(dir)
+      gh = path.join(dir, 'gh')
+      fs.writeFileSync(gh, wrapper(), { mode: 0o755 })
+    })
+
+    const inRepo = (pick: [string, string][]): NodeJS.ProcessEnv => ({
+      PATH: `${path.dirname(gh)}:${ghDir}:/usr/bin:/bin`,
+      ...gitConfig([
+        ...pick,
+        ['koloft.helper', helperOnTheMachine],
+        ['credential.helper', ''],
+        ['credential.helper', `!${shell} '${gh}' auth git-credential`]
+      ])
+    })
+
+    const plainGhSends = async (env: NodeJS.ProcessEnv, named: string[] = []): Promise<string> =>
+      (await run(shell, [gh, 'api', 'user', ...named], env)).stdout
+
+    const naming = (server: string): string[] => ['--hostname', hostnameFlagTakesNoPort(server)]
+
+    const passwordQuestion = (server: string): string => `protocol=https\nhost=${server}\n\n`
+
+    it.each(PICKS)(
+      'with $account picked, gh is that account on its own server, and signed in as nobody on every other one',
+      async ({ account, platform, host }) => {
+        const env = { ...inRepo(pickOf(account, platform, host)), ...A_KEY_IN_THE_ENVIRONMENT }
+        expect(serverSees(await plainGhSends(env), host)).toBe('the picked account')
+        for (const server of SERVERS.filter((s) => s !== host))
+          expect(serverSees(await plainGhSends(env, naming(server)), host), server).toBe('nobody')
+      }
+    )
+
+    it.each(PICKS)(
+      'with $account picked, a git set up to ask gh for passwords gets that account’s for its own server, the gists of github.com and a name in capital letters too, and the computer’s own for every other one',
+      async ({ account, platform, host }) => {
+        const env = inRepo(pickOf(account, platform, host))
+        for (const { name, server } of NAMES_IN_A_QUESTION) {
+          const r = await run('git', ['credential', 'fill'], env, passwordQuestion(name))
+          expect(serverSees(r.stdout, host), name).toBe(
+            server === host ? 'the picked account' : 'the computer'
+          )
+        }
+      }
+    )
+
+    it('a caller that keeps the pipe open gets its password at the blank line that ends the question, and the help with no question at all', async () => {
+      const onAnOpenPipe = (word: string, input: string): Promise<Run> =>
+        run(
+          shell,
+          [gh, 'auth', 'git-credential', word],
+          inRepo(pickOf(BOB, 'github', 'github.com')),
+          input,
+          root,
+          0,
+          THE_CALLER_KEEPS_THE_PIPE_OPEN_FOR_MS
+        )
+      const password = await onAnOpenPipe('get', passwordQuestion('github.com'))
+      expect(serverSees(password.stdout, 'github.com')).toBe('the picked account')
+      expect(password.ms).toBeLessThan(THE_CALLER_KEEPS_THE_PIPE_OPEN_FOR_MS)
+      const help = await onAnOpenPipe('--help', '')
+      expect(help.stdout, 'the real gh ran').not.toBe('')
+      expect(help.ms).toBeLessThan(THE_CALLER_KEEPS_THE_PIPE_OPEN_FOR_MS)
+    })
+
+    it('a git that gh itself starts, as gh pr checkout does, gets the computer’s own password for another server too, not what gh was given', async () => {
+      const env = inRepo(pickOf(BOB, 'github', 'github.com'))
+      const words = [gh, 'pr', 'checkout', '1', '--recurse-submodules']
+      for (const server of SERVERS.filter((s) => s !== 'github.com')) {
+        const r = await run(shell, words, env, passwordQuestion(server))
+        expect(serverSees(r.stdout, 'github.com'), server).toBe('the computer')
+      }
+    })
+
+    it.each([
+      { picked: 'no account', pick: [] },
+      { picked: 'a GitLab account', pick: pickOf('gitlab.com/dev', 'gitlab', 'gitlab.com') }
+    ])('with $picked picked, gh is the computer’s own sign-in everywhere', async ({ pick }) => {
+      for (const server of SERVERS)
+        expect(serverSees(await plainGhSends(inRepo(pick), naming(server))), server).toBe(
+          'the computer'
+        )
+    })
+  })
+})
+
 describe('plain gh in a session asks the owner before one of the few hard-to-undo commands', () => {
   const TAB = { KOLOFT_TAB_ID: 'tab-1' }
   const ALLOWED = 0
   const NOT_ALLOWED = 3
   const DELETE_REPO = ['repo', 'delete', 'o/r', '--yes']
-  const WHERE = [
-    { where: 'this Mac', folder: 'asks on this Mac', shell: '/bin/sh' },
-    { where: 'a remote machine', folder: 'asks on a machine', shell: '/bin/dash' }
-  ]
+  const WHERE = PLACES.map((place) => ({ ...place, folder: `asks on ${place.where}` }))
   type Place = (typeof WHERE)[number]
   let askingGhDir: string
   let runs = 0
@@ -383,14 +539,10 @@ describe('plain gh in a session asks the owner before one of the few hard-to-und
 cat > "$RUN/${name}-stdin"`
 
   beforeAll(() => {
-    const wrappers: Record<string, string> = {
-      '/bin/sh': ghWrapperScript(requestDir, butlerFolder),
-      '/bin/dash': machineGhWrapperScript()
-    }
-    for (const { folder, shell } of WHERE) {
+    for (const { folder, wrapper } of WHERE) {
       const dir = path.join(root, folder)
       fs.mkdirSync(dir)
-      fs.writeFileSync(path.join(dir, 'gh'), wrappers[shell], { mode: 0o755 })
+      fs.writeFileSync(path.join(dir, 'gh'), wrapper(), { mode: 0o755 })
       fs.writeFileSync(
         path.join(dir, 'koloft'),
         `#!/bin/sh\n${RECORDS_ITS_WORDS('koloft')}\n[ "$OWNER" = 0 ] || echo "Koloft's own words" >&2\nexit "$OWNER"\n`,

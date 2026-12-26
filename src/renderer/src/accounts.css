@@ -36,20 +36,14 @@
   align-items: center;
   gap: 9px;
 }
-.acct-inbox {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 4px;
-}
-.acct-inbox > .acct-main {
-  align-self: flex-start;
-}
 .acct-name {
   font-family: var(--mono, ui-monospace, monospace);
   font-size: 13.5px;
   font-weight: 700;
   color: var(--fg);
+}
+.acct-name + .switch {
+  margin-left: auto;
 }
 .acct-badge,
 .acct-status {
