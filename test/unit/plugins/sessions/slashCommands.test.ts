@@ -256,6 +256,72 @@ describe('a slash command typed into a session', () => {
     ])
   })
 
+  describe('in an Antigravity tab with no conversation yet, on a Mac so busy that the first command is handled only after the first look at the screen', () => {
+    const NOT_YET_HANDLED_AT_THE_FIRST_LOOK_MS = SCREEN_SHOWS_THE_OUTPUT_MS + 200
+    const JUST_AFTER_THE_CONVERSATION_MS = 100
+
+    async function firstCommandHandledLate(
+      text: string,
+      drawnOnceHandled: string[],
+      ownerTypesOnceHandled = false
+    ) {
+      let ownerTyped = false
+      let screen = SCREEN_BEFORE_TYPING
+      const { slash, typed, posts, setKey } = setup({
+        backendOf: () => 'agy',
+        turnOver: () => false,
+        takesTyping: () => true,
+        ownerPressedAKeySince: () => ownerTyped,
+        screen: async () => screen
+      })
+      setKey(undefined)
+      await slash.typeWhenIdle(child, text, CALLER)
+      await vi.advanceTimersByTimeAsync(NOT_YET_HANDLED_AT_THE_FIRST_LOOK_MS)
+      setKey('conversation-1')
+      slash.bound(TAB, 'conversation-1')
+      await vi.advanceTimersByTimeAsync(JUST_AFTER_THE_CONVERSATION_MS)
+      screen = drawnOnceHandled
+      ownerTyped = ownerTypesOnceHandled
+      return { typed, posts }
+    }
+
+    it('the panel it draws just after its new conversation is known is in the one post, with the new id, and is closed', async () => {
+      const { typed, posts } = await firstCommandHandledLate('/model', [
+        'Select model',
+        '› Gemini 3.1 Pro'
+      ])
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS * 2)
+      expect(posts).toEqual([
+        '⌨️ **fix-login** ran /model:\nIt is a new conversation now, with the id conversation-1.\n\n```\nSelect model\n› Gemini 3.1 Pro\n```'
+      ])
+      expect(typed).toEqual([...commandKeys('/model', 'agy'), '\x1b', '\x05\x15'])
+    })
+
+    it('one that draws nothing, like /new, is answered with the new id alone before the wait for nothing coming back is over, and no key is pressed after it', async () => {
+      const { typed, posts } = await firstCommandHandledLate('/new', SCREEN_BEFORE_TYPING)
+      const answer =
+        '⌨️ **fix-login** ran /new:\nIt is a new conversation now, with the id conversation-1.'
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS / 2)
+      expect(posts).toEqual([answer])
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
+      expect(posts).toEqual([answer])
+      expect(typed).toEqual(commandKeys('/new', 'agy'))
+    })
+
+    it('words the owner starts typing at the Mac just after /new gave the tab its conversation, and has not sent, are never posted: only the new id is, and no key is pressed', async () => {
+      const { typed, posts } = await firstCommandHandledLate(
+        '/new',
+        [RULE, '> my unsent draft', RULE],
+        true
+      )
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS * 2)
+      expect(posts).toEqual([
+        '⌨️ **fix-login** ran /new:\nIt is a new conversation now, with the id conversation-1.'
+      ])
+      expect(typed).toEqual(commandKeys('/new', 'agy'))
+    })
+  })
+
   it('in a tab whose agent keeps output only on screen, a screen still as it was before typing is not taken as the answer, so an answer drawn late is left to the last look', async () => {
     const { slash, typed, posts } = setup({ backendOf: () => 'codex' }, SCREEN_BEFORE_TYPING)
     await slash.typeWhenIdle(child, '/diff', CALLER)
