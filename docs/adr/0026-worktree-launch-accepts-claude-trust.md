@@ -26,13 +26,15 @@ for good.
   own at the Mac and a scheduled run's too: adding the folder is the yes. Codex alone draws
   its input box before its trust question, so a key typed early can land on the question;
   Esc there leaves a session that never starts and says nothing (`CODEX§11`). No such trap
-  was measured on the other agents, so they still ask. Codex itself says which folders have
-  an answer (`config/read`): a table can be spelled several ways, and a second one for the
-  same folder makes Codex refuse the whole file. A folder set to `untrusted` keeps that, and
-  a project held back by ADR-0069 gets no entry, as every Codex outside Koloft would then
-  load what the person has not said yes to; Codex asks its question in neither. With
-  "Skip permission prompts" on, Koloft does not ask about a project's own settings, so a
-  project with a `.codex` folder is left to Codex's question there.
+  was measured on the other agents, so they still ask. Only the folder the session runs in
+  gets the entry, which is all Codex looks for: the workspace of a worktree may hold settings
+  nobody was asked about. Codex itself says which folders have an answer (`config/read`): a
+  table can be spelled several ways, and a second one for the same folder makes Codex refuse
+  the whole file. A folder set to `untrusted`, or below one, keeps that, and a project held
+  back by ADR-0069 gets no entry, as every Codex outside Koloft would then load what the
+  person has not said yes to; Codex asks its question in neither. With "Skip permission
+  prompts" on, Koloft does not ask about a project's own settings, so a project with a
+  `.codex` folder is left to Codex's question there.
 - the person opens a Codex or Antigravity session in a worktree Koloft made — a
   recovered one, a resumed one — whose workspace the agent already trusts: that earlier
   yes covers it, but neither agent carries a folder's trust down to that worktree

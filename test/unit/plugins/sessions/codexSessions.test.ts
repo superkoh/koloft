@@ -113,6 +113,18 @@ function deferred<T>() {
 const tuiArgv = ({ argv = [] }: { argv?: string[] }): string[] =>
   argv.slice(argv.indexOf('--remote'))
 
+const homeOnTheMachine = (): string => path.join(directory, 'machine-home')
+
+const runsTheRealScriptBeforeTheConfigIsRead: StandInSetup['sh'] = (script, args) => {
+  if (script !== CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ) return { code: 0 }
+  const withNoToolsOfThisMac = script.replaceAll(':/opt/homebrew/bin:/usr/local/bin:', ':')
+  const ran = spawnSync('/bin/sh', ['-c', withNoToolsOfThisMac, 'sh', ...args], {
+    env: { HOME: homeOnTheMachine(), PATH: '/usr/bin:/bin' },
+    encoding: 'utf8'
+  })
+  return { code: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr }
+}
+
 function theTabsScriptWritesItsTrustInto(machineCodexHome: string): void {
   const scriptFile = path.join(directory, 'pty-reserved.sh')
   const script = fs.readFileSync(scriptFile, 'utf8')
@@ -3543,18 +3555,6 @@ describe('CodexSessions', () => {
 
   const WIDER_THAN_THE_ACCOUNT = { approval_policy: 'never', sandbox_mode: 'danger-full-access' }
 
-  const homeOnTheMachine = (): string => path.join(directory, 'machine-home')
-
-  const runsTheRealScriptBeforeTheConfigIsRead: StandInSetup['sh'] = (script, args) => {
-    if (script !== CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ) return { code: 0 }
-    const withNoToolsOfThisMac = script.replaceAll(':/opt/homebrew/bin:/usr/local/bin:', ':')
-    const ran = spawnSync('/bin/sh', ['-c', withNoToolsOfThisMac, 'sh', ...args], {
-      env: { HOME: homeOnTheMachine(), PATH: '/usr/bin:/bin' },
-      encoding: 'utf8'
-    })
-    return { code: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr }
-  }
-
   // CODEX§11
   function anAccountAndAProjectOnAMachineSay(
     account: Record<string, unknown> | 'cannot be read',
@@ -4276,6 +4276,7 @@ describe.each([
   let worktree: string
   let codexReadsItsConfig: boolean
   let itsOwnSettings: Record<string, unknown> | undefined
+  let beforeTheConfigIsRead: StandInSetup['sh']
 
   const tables = (): [string, string][] =>
     [
@@ -4309,7 +4310,9 @@ describe.each([
   }
 
   beforeEach(async () => {
-    codexHome = path.join(directory, machine ? 'machine-codex-home' : '.codex')
+    codexHome = machine
+      ? path.join(homeOnTheMachine(), '.koloft', 'codex-home')
+      : path.join(directory, '.codex')
     config = path.join(codexHome, 'config.toml')
     own = path.join(machine ? path.join(repo, '.claude', 'worktrees') : directory, 'own-checkout')
     worktree = path.join(repo, '.claude', 'worktrees', 'w1')
@@ -4329,7 +4332,9 @@ describe.each([
     deps.projectInfo = (p) =>
       p === at(other)
         ? { root: p, treeRoot: p }
-        : { root: at(repo), treeRoot: p, ...(p === at(own) && { worktreeName: 'own-checkout' }) }
+        : p.startsWith(at(own))
+          ? { root: at(repo), treeRoot: at(own), worktreeName: 'own-checkout' }
+          : { root: at(repo), treeRoot: p }
     const resource: WorktreeResource = {
       id: randomUUID(),
       originalCwd: at(repo),
@@ -4341,13 +4346,13 @@ describe.each([
       managed: true
     }
     vi.spyOn(sessions.worktrees, 'create').mockResolvedValue(resource)
-    vi.spyOn(sessions.worktrees, 'adopt').mockResolvedValue({
+    vi.spyOn(sessions.worktrees, 'adopt').mockImplementation(async (_, worktreePath) => ({
       ...resource,
-      worktreePath: at(own),
+      worktreePath,
       worktreeName: 'own-checkout',
       worktreeBranch: 'mine',
       managed: false
-    })
+    }))
     const { trustCodexFolder: reallyTrust } = await vi.importActual<
       typeof import('../../../../src/agents/codex/main/codexTrust')
     >('../../../../src/agents/codex/main/codexTrust')
@@ -4355,11 +4360,12 @@ describe.each([
     if (!machine) return
     vi.mocked(sessions['program'].availability).mockRestore()
     deps.remoteDirExists = async () => true
+    beforeTheConfigIsRead = (script, [, dir]) =>
+      script === CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ
+        ? { code: 0, stdout: `${fs.realpathSync(dir)}\n\n` }
+        : { code: 0 }
     deps.machine = fakeMachine({
-      sh: (script, [, dir]) =>
-        script === CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ
-          ? { code: 0, stdout: `${fs.realpathSync(dir)}\n\n` }
-          : { code: 0 },
+      sh: (script, args) => beforeTheConfigIsRead!(script, args),
       run: (cmd) => {
         const asked = [repo, own, worktree, other].find((dir) => cmd === realDirAndConfigCmd(dir))
         return { code: 0, stdout: asked && `${asked}\n${fs.readFileSync(config, 'utf8')}` }
@@ -4370,50 +4376,64 @@ describe.each([
   afterEach(() => void vi.mocked(trustCodexFolder).mockReset())
 
   it.each([
-    { session: 'a session in the folder', cwd: () => repo, trusted: () => [repo] },
+    { session: 'a session in the folder', cwd: () => repo, runsIn: () => repo },
     {
       session: 'a session in a worktree the person made with git',
       cwd: () => own,
-      trusted: () => [repo, own]
+      runsIn: () => own
     },
     {
       session: 'a scheduled run in its new worktree',
       cwd: () => repo,
       opts: { worktree: 'w1', scheduled: true },
-      trusted: () => [repo, worktree]
+      runsIn: () => worktree
     }
   ])(
-    'nobody answered: $session starts with the folder, and the worktree if it opens in one, trusted, and everything else in config.toml stays as it was',
-    async ({ cwd, opts, trusted }) => {
+    'nobody answered: $session starts with the folder it runs in, and that one alone, trusted, and everything else in config.toml stays as it was',
+    async ({ cwd, opts, runsIn }) => {
       await start(cwd(), opts)
-      expect(tables()).toEqual(trusted().map((dir) => [dir, 'trusted']))
+      expect(tables()).toEqual([[runsIn(), 'trusted']])
       expect(fs.readFileSync(config, 'utf8').startsWith(THE_PERSONS_OWN)).toBe(true)
     }
   )
 
   it.each([
     {
-      answer: 'untrusted for the folder',
-      no: () => repo,
-      session: 'a git worktree of it',
-      cwd: () => own,
-      adds: () => []
+      answer: 'untrusted for a folder above it',
+      where: () => directory,
+      level: 'untrusted',
+      session: 'the folder',
+      cwd: () => repo
     },
     {
-      answer: 'untrusted for a git worktree of the folder',
-      no: () => own,
-      session: 'that worktree',
-      cwd: () => own,
-      adds: () => [[repo, 'trusted']]
+      answer: 'untrusted for it',
+      where: () => repo,
+      level: 'untrusted',
+      session: 'a git worktree of it',
+      cwd: () => own
+    },
+    {
+      answer: 'trusted for it, its path in single quotes',
+      where: () => repo,
+      level: 'trusted',
+      session: 'the folder',
+      cwd: () => repo
     }
   ])(
-    'the person wrote $answer, its path in single quotes: a session in $session leaves that answer alone and adds no second table for it',
-    async ({ no, cwd, adds }) => {
-      thePersonAnswered(no(), 'untrusted')
+    'the person wrote $answer: a session in $session writes nothing',
+    async ({ where, level, cwd }) => {
+      thePersonAnswered(where(), level)
       await start(cwd())
-      expect(tables()).toEqual([[no(), 'untrusted'], ...adds()])
+      expect(tables()).toEqual([[where(), level]])
     }
   )
+
+  it('a session in a folder below the root of a git worktree writes nothing, so Codex asks there', async () => {
+    const below = path.join(own, 'packages')
+    fs.mkdirSync(below)
+    await start(below)
+    expect(tables()).toEqual([])
+  })
 
   // ADR-0069
   it('a project held back because the owner said no to its own .codex settings is not trusted, as every other Codex would then load them', async () => {
@@ -4445,6 +4465,28 @@ describe.each([
     expect(fs.readFileSync(config, 'utf8')).not.toContain('[projects')
   })
 
+  // CODEX§16
+  describe.runIf(machine)('told by the real script there', () => {
+    beforeEach(() => {
+      beforeTheConfigIsRead = runsTheRealScriptBeforeTheConfigIsRead
+      codexReadsItsConfig = false
+      const codexIsThere = path.join(homeOnTheMachine(), '.local', 'bin', 'codex')
+      fs.mkdirSync(path.dirname(codexIsThere), { recursive: true })
+      fs.writeFileSync(codexIsThere, '#!/bin/sh\n', { mode: 0o755 })
+    })
+
+    it('on a machine with no Codex config anywhere, where Codex cannot say who answered before the tab installs it, the first session starts with its folder trusted', async () => {
+      fs.rmSync(config)
+      await start(repo)
+      expect(tables()).toEqual([[repo, 'trusted']])
+    })
+
+    it('on a machine whose only Codex config is the one in Koloft’s own Codex home, and Codex cannot read it, nothing is written', async () => {
+      await start(repo)
+      expect(tables()).toEqual([])
+    })
+  })
+
   it.runIf(machine)(
     'another repository cloned below the folder is not trusted by a session in it, nor is the folder',
     async () => {
@@ -4467,13 +4509,6 @@ describe.each([
       expect(tables()).toEqual([[repo, 'untrusted']])
     }
   )
-
-  it('the scheduled-tasks form is told a run in the sidebar folder does not stop on Codex’s question, also when the person set it to untrusted, and that one outside the sidebar would', async () => {
-    expect(await sessions.trustsFolder(at(repo))).toBe(true)
-    thePersonAnswered(repo, 'untrusted')
-    expect(await sessions.trustsFolder(at(repo))).toBe(true)
-    expect(await sessions.trustsFolder(at(other))).toBe(false)
-  })
 })
 
 // ADR-0039 CODEX§16

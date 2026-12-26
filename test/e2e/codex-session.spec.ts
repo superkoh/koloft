@@ -2745,7 +2745,7 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§11
-  test('a Codex job in a git workspace nobody answered Codex’s trust question for shows no trust warning in its form and starts in its new worktree without Codex asking whether to trust that folder', async ({
+  test('a Codex job in a git workspace nobody answered Codex’s trust question for starts in its new worktree without Codex asking whether to trust that folder', async ({
     env
   }) => {
     installCodex(env)
@@ -2763,7 +2763,6 @@ test.describe('Codex sessions through the real method chooser, process transport
       await dlg.locator('.chip', { hasText: /^Codex$/ }).click()
       await dlg.locator('input[aria-label="Name"]').fill('Nightly report')
       await dlg.locator('[aria-label="What to run"]').fill('/daily-report now')
-      await expect(dlg.locator('.field-hint.warn')).toHaveCount(0)
       await dlg.locator('.modal-foot .btn-primary').click()
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
 

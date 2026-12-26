@@ -2169,6 +2169,11 @@ no key.
   nowhere. With only the repository's table a linked worktree inside it asked too; with a
   table for each it did not. A table that says `trust_level = "untrusted"` stops the
   question as well, and `thread/start` goes out.
+- **Whose answer counts for a folder** (0.180.0, 2026-12-26, the TUI over `--remote`, one run
+  each): a worktree's own table is enough for no question and a `thread/start`, wherever the
+  worktree lives, and so is a repository subfolder's own. `untrusted` on a repository raises no
+  question in its subfolders and worktrees either. `trusted` on a plain folder does nothing for
+  a repository cloned below it: Codex asks there, and its `.codex` stays off.
 - **`config/read` lists every folder with an answer, however its table is spelled**
   (0.180.0, 2026-12-26, `app-server --listen stdio://`, one run per spelling):
   `config.projects["<path>"].trust_level` for `[projects."<path>"]`, `[projects.'<path>']` and

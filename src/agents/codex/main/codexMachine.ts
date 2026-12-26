@@ -299,7 +299,7 @@ export const CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ = `d=$(cd "$2" 2>/dev/
 printf '%s\\n' "$d"
 until [ -z "$d" ] || [ -f "$d/.codex/config.toml" ] || { [ "$d" != "$HOME" ] && [ -d "$d/.codex/rules" ]; }; do d="\${d%/*}"; done
 printf '%s\\n' "$d"
-[ -n "$d" ] || [ -f "${OWNERS_CODEX_HOME}/config.toml" ] || exit 0
+[ -n "$d" ] || [ -f "${OWNERS_CODEX_HOME}/config.toml" ] || [ -f "${REMOTE_CODEX_HOME}/config.toml" ] || { echo 'no config there'; exit 0; }
 ${REMOTE_ENV_LINES}
 ${CODEX_FIRST_ON_PATH}
 command -v codex >/dev/null 2>&1 && exit 0

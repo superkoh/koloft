@@ -1528,9 +1528,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => undefined)
     if (found && needsSignIn(found) && !this.machineSideServers.isOpen(machine))
       return { mayHoldSettings: true, unread: READ_ONCE_SIGNED_IN }
-    const [realCwd = '', projectFolder] = found?.stdout.toString('utf8').split('\n') ?? []
+    const [realCwd = '', projectFolder, noConfigThere] =
+      found?.stdout.toString('utf8').split('\n') ?? []
     const read = await configReadThrough((ask) => this.withMachineRpc(machine, ask), realCwd || cwd)
-    return { realCwd: realCwd || cwd, mayHoldSettings: projectFolder !== '', ...read }
+    return {
+      realCwd: realCwd || cwd,
+      mayHoldSettings: projectFolder !== '',
+      ...(noConfigThere && { config: {} }),
+      ...read
+    }
   }
 
   // CODEX§11 CODEX§16 CODEX§17 CODEX§38 ADR-0069
@@ -1585,7 +1591,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ? !neverTrusted.length
         : trustedNow.includes(realCwd) ||
           (machine
-            ? this.saidToTrust(cwd)
+            ? this.trustsFolder(cwd)
             : codexTrustsFolder(codexConfigFile(this.envFor(home, this.program.env)), cwd))
     const cannotTell = !!unread && !!read.mayHoldSettings
     const folders = foldersToHold([bareCwd, realCwd], thePersonsHome)
@@ -2239,7 +2245,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     // ADR-0026 CODEX§11
     const trustNow = freshWorktree
       ? [workspace, cwd]
-      : resource?.managed && (await this.saidToTrust(workspace))
+      : resource?.managed && (await this.trustsFolder(workspace))
         ? [cwd]
         : []
     for (const dir of trustNow) trust(dir, processEnv)
@@ -2261,7 +2267,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const saidYes = here.agreed === 'yes' && here.settings.length > 0
     const trustToo = [
       ...(saidYes ? here.neverTrusted : []),
-      ...this.sidebarFoldersNobodyAnsweredFor(ctx, here)
+      ...this.sidebarFolderNobodyAnsweredFor(ctx, here)
     ].filter((dir) => !trustedOnMachine.includes(barePath(dir)))
     if (trustToo.length) {
       for (const dir of trustToo) trust(dir, this.envFor(home, processEnv))
@@ -2544,35 +2550,27 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // ADR-0026 ADR-0069 CODEX§11
-  private sidebarFoldersNobodyAnsweredFor(
+  private sidebarFolderNobodyAnsweredFor(
     { opts, workspace, cwd, resource }: StartContext,
     { held, config, neverTrusted, realCwd }: ProjectHere
   ): string[] {
     const inTheSidebar = this.deps.pinnedWorkspaces().includes(workspace)
-    const isItOrItsWorktree = cwd === workspace || !!resource
+    const isItOrItsWorktree = cwd === workspace || resource?.worktreePath === cwd
     const mayBringWhatNobodyWasAskedAbout =
       this.permissionOf(opts) === 'bypass' && neverTrusted.length > 0
     const notNow = held || !config || mayBringWhatNobodyWasAskedAbout
     if (!inTheSidebar || !isItOrItsWorktree || notNow) return []
     const answers = record(config.projects)
-    const belowTheWorkspace = cwd.length - workspace.length
-    const realWorkspace = parseRemoteKey(cwd)
-      ? realCwd.slice(0, realCwd.length - belowTheWorkspace)
-      : workspace
-    if (record(answers[realWorkspace]).trust_level === UNTRUSTED) return []
-    return [
-      ...(answers[realWorkspace] ? [] : [workspace]),
-      ...(answers[realCwd] || cwd === workspace ? [] : [cwd])
-    ]
-  }
-
-  // ADR-0026
-  trustsFolder(dir: string): boolean | Promise<boolean> {
-    return this.deps.pinnedWorkspaces().includes(dir) || this.saidToTrust(dir)
+    const saidNo = Object.keys(answers).some(
+      (dir) =>
+        record(answers[dir]).trust_level === UNTRUSTED &&
+        [realCwd, barePath(workspace)].some((at) => `${at}/`.startsWith(`${dir}/`))
+    )
+    return saidNo || answers[realCwd] ? [] : [cwd]
   }
 
   // CODEX§11
-  private saidToTrust(dir: string): boolean | Promise<boolean> {
+  trustsFolder(dir: string): boolean | Promise<boolean> {
     const onMachine = parseRemoteKey(dir)
     return onMachine
       ? this.machineTrusts(onMachine)
