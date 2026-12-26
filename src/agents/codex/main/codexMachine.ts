@@ -354,13 +354,12 @@ END { if (!f) printf "%s\\n%s\\n%s\\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$k
 `
 
 const TRUSTED_FOLDER_LINE = 'trust_level = "trusted"'
-const KEEPS_THE_ANSWER_THERE = "''"
 
 // CODEX§11 CODEX§27 ADR-0026
 export function trustLines(folders: string[], hooks: { key: string; hash: string }[]): string {
   const folderLines = folders.map(
     (dir) =>
-      `if d=$(cd ${shq(dir)} 2>/dev/null && pwd -P); then set_table_line "[projects.\\"$(printf '%s' "$d" | sed 's/[\\\\"]/\\\\&/g')\\"]" ${shq(TRUSTED_FOLDER_LINE)} ${KEEPS_THE_ANSWER_THERE}; fi\n`
+      `if d=$(cd ${shq(dir)} 2>/dev/null && pwd -P); then set_table_line "[projects.\\"$(printf '%s' "$d" | sed 's/[\\\\"]/\\\\&/g')\\"]" ${shq(TRUSTED_FOLDER_LINE)} '^trust_level[ \\t]*='; fi\n`
   )
   const hookLines = hooks.map(
     ({ key, hash }) =>

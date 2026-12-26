@@ -129,7 +129,7 @@ s && t ~ ENVIRON["k"] { next }
 END { if (!f) printf "%s\n%s\n%s\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$koloft_config" > "$koloft_tmp" && { cmp -s "$koloft_tmp" "$koloft_config" || mv "$koloft_tmp" "$koloft_config"; }
   rm -f "$koloft_tmp"
 )
-if d=$(cd '/home/me/proj' 2>/dev/null && pwd -P); then set_table_line "[projects.\"$(printf '%s' "$d" | sed 's/[\\"]/\\&/g')\"]" 'trust_level = "trusted"' ''; fi
+if d=$(cd '/home/me/proj' 2>/dev/null && pwd -P); then set_table_line "[projects.\"$(printf '%s' "$d" | sed 's/[\\"]/\\&/g')\"]" 'trust_level = "trusted"' '^trust_level[ \t]*='; fi
 if [ "$2" = again ]; then
   rm -f "$S.sock" "$S.pid" "$S.log" "$S.keeper" "$S.thread" "$S.started-by"
 else

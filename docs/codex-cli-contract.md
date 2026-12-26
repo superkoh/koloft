@@ -2169,6 +2169,12 @@ no key.
   nowhere. With only the repository's table a linked worktree inside it asked too; with a
   table for each it did not. A table that says `trust_level = "untrusted"` stops the
   question as well, and `thread/start` goes out.
+- **`config/read` lists every folder with an answer, however its table is spelled**
+  (0.180.0, 2026-12-26, `app-server --listen stdio://`, one run per spelling):
+  `config.projects["<path>"].trust_level` for `[projects."<path>"]`, `[projects.'<path>']` and
+  `"<path>" = { … }` under `[projects]`; `null` for a table with no `trust_level`, and no
+  `projects` when there is none. Two tables for one folder, one in each kind of quotes, make
+  it fail: "failed to read configuration layers: …: duplicate key".
 
 These runs started the TUI without `--remote`. Section 9 saw the same question under
 `--remote`; section 14 then checked that a `config.toml` table also stops it there.

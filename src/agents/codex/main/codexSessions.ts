@@ -139,6 +139,7 @@ import {
   settingsThatLetCodexDoMore,
   OFF_WITHOUT_THE_PROJECT,
   couldNotReadItsAgentsMd,
+  UNTRUSTED,
   type RulesFile
 } from './codexProjectSettings'
 import type {
@@ -171,13 +172,12 @@ import {
   acceptCodexHookTrust,
   codexConfigFile,
   codexHookTrusted,
-  codexTrustLevel,
   codexTrustsFolder,
+  configTrusts,
   koloftHooksIn,
   trustCodexFolder,
   type ListedHook
 } from './codexTrust'
-import { folderTrustLevel } from './codexConfigTables.mjs'
 import { CodexSideServers } from './codexSideServers'
 import { mapAtMost } from '@core/mapAtMost'
 import { seedAssistMemory } from '../../../main/assistMemory'
@@ -1585,7 +1585,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ? !neverTrusted.length
         : trustedNow.includes(realCwd) ||
           (machine
-            ? this.trustsFolder(cwd)
+            ? this.saidToTrust(cwd)
             : codexTrustsFolder(codexConfigFile(this.envFor(home, this.program.env)), cwd))
     const cannotTell = !!unread && !!read.mayHoldSettings
     const folders = foldersToHold([bareCwd, realCwd], thePersonsHome)
@@ -2237,16 +2237,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       else trustCodexFolder(dir, env)
     }
     // ADR-0026 CODEX§11
-    const inTheSidebar = this.deps.pinnedWorkspaces().includes(workspace)
-    const both = [...new Set([workspace, cwd])]
-    const trustsBoth = async (): Promise<boolean> =>
-      (await Promise.all(both.map((dir) => this.trustsFolder(dir)))).every(Boolean)
-    const trustNow =
-      freshWorktree || (inTheSidebar && (await trustsBoth()))
-        ? both
-        : resource?.managed && (await this.trustsFolder(workspace))
-          ? [cwd]
-          : []
+    const trustNow = freshWorktree
+      ? [workspace, cwd]
+      : resource?.managed && (await this.saidToTrust(workspace))
+        ? [cwd]
+        : []
     for (const dir of trustNow) trust(dir, processEnv)
     // ADR-0029
     const assist = machine ? undefined : this.deps.assistOf(cwd, opts.resumeSessionId)
@@ -2263,8 +2258,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const place: ProjectPlace = { cwd, workspace, home, bypassing: permission === 'bypass' }
     if (machine) await this.machine(machine).ready()
     let here = await this.projectHere(place, version, { trustedOnMachine })
-    if (here.agreed === 'yes' && here.settings.length && here.neverTrusted.length) {
-      for (const dir of here.neverTrusted) trust(dir, this.envFor(home, processEnv))
+    const saidYes = here.agreed === 'yes' && here.settings.length > 0
+    const trustToo = [
+      ...(saidYes ? here.neverTrusted : []),
+      ...this.sidebarFoldersNobodyAnsweredFor(ctx, here)
+    ].filter((dir) => !trustedOnMachine.includes(barePath(dir)))
+    if (trustToo.length) {
+      for (const dir of trustToo) trust(dir, this.envFor(home, processEnv))
       here = await this.projectHere(place, version, { trustedOnMachine })
     }
     this.sayWhenUnread(here)
@@ -2362,11 +2362,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ? await Promise.all([
             this.koloftHookStates(hooks, binary, processEnv),
             this.sweptOnce(machine),
-            noPermissionPickedThere &&
-              (trustedJustNow ||
-                this.trustLevelOnMachine(parseRemoteKey(cwd)!).then(
-                  (level) => level === 'trusted'
-                )),
+            noPermissionPickedThere && (trustedJustNow || this.machineTrusts(parseRemoteKey(cwd)!)),
             this.machine(machine)
               .loginPath()
               .catch(() => '')
@@ -2547,23 +2543,40 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     }
   }
 
-  // CODEX§11 ADR-0026
-  async trustsFolder(dir: string): Promise<boolean> {
-    const onMachine = parseRemoteKey(dir)
-    const level = onMachine
-      ? await this.trustLevelOnMachine(onMachine)
-      : codexTrustLevel(codexConfigFile(this.program.env), dir)
-    const inTheSidebar = this.deps.pinnedWorkspaces().includes(this.workspaceFor(dir))
-    return level ? level === 'trusted' : inTheSidebar
+  // ADR-0026 ADR-0069 CODEX§11
+  private sidebarFoldersNobodyAnsweredFor(
+    { workspace, cwd, resource }: StartContext,
+    { held, config, realCwd }: ProjectHere
+  ): string[] {
+    const inTheSidebar = this.deps.pinnedWorkspaces().includes(workspace)
+    const isItOrItsWorktree = cwd === workspace || !!resource
+    if (!inTheSidebar || !isItOrItsWorktree || held || !config) return []
+    const answers = record(config.projects)
+    const answerFor = (dir: string): unknown => answers[dir === cwd ? realCwd : barePath(dir)]
+    if (record(answerFor(workspace)).trust_level === UNTRUSTED) return []
+    return [...new Set([workspace, cwd])].filter((dir) => !answerFor(dir))
+  }
+
+  // ADR-0026
+  trustsFolder(dir: string): boolean | Promise<boolean> {
+    return this.deps.pinnedWorkspaces().includes(dir) || this.saidToTrust(dir)
   }
 
   // CODEX§11
-  private async trustLevelOnMachine(dir: RemoteKey): Promise<string | undefined> {
+  private saidToTrust(dir: string): boolean | Promise<boolean> {
+    const onMachine = parseRemoteKey(dir)
+    return onMachine
+      ? this.machineTrusts(onMachine)
+      : codexTrustsFolder(codexConfigFile(this.program.env), dir)
+  }
+
+  // CODEX§11
+  async machineTrusts(dir: RemoteKey): Promise<boolean> {
     const r = await this.machine(dir.host).run(realDirAndConfigCmd(dir.path))
-    if (r.code !== 0) return undefined
+    if (r.code !== 0) return false
     const said = r.stdout.toString('utf8')
     const newline = said.indexOf('\n')
-    return folderTrustLevel(said.slice(newline + 1), said.slice(0, newline).trim())
+    return configTrusts(said.slice(newline + 1), said.slice(0, newline).trim())
   }
 
   // ADR-0039

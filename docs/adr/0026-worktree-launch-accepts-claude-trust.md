@@ -25,9 +25,12 @@ for good.
 - any Codex session starts in a sidebar workspace or in a git worktree of it, the person's
   own at the Mac and a scheduled run's too: adding the folder is the yes. Codex alone draws
   its input box before its trust question, so a key typed early can land on the question;
-  Esc there leaves a session that never starts and says nothing (`CODEX§11`). A folder whose
-  table already says `untrusted` keeps it, as Codex asks nothing there and starts. No
-  such trap was measured on the other agents, so they still ask.
+  Esc there leaves a session that never starts and says nothing (`CODEX§11`). No such trap
+  was measured on the other agents, so they still ask. Codex itself says which folders have
+  an answer (`config/read`): a table can be spelled several ways, and a second one for the
+  same folder makes Codex refuse the whole file. A folder set to `untrusted` keeps that, and
+  a project held back by ADR-0069 gets no entry, as every Codex outside Koloft would then
+  load what the person has not said yes to; Codex asks its question in neither.
 - the person opens a Codex or Antigravity session in a worktree Koloft made — a
   recovered one, a resumed one — whose workspace the agent already trusts: that earlier
   yes covers it, but neither agent carries a folder's trust down to that worktree
