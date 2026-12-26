@@ -644,6 +644,23 @@ export class CodexObservation {
     this.asks.noBoxIsUp()
   }
 
+  aBoxUpNowIsTheOneJustAnswered(): boolean {
+    return this.asks.aBoxUpNowIsTheOneJustAnswered()
+  }
+
+  noAskWaits(): boolean {
+    return this.asks.noneWaits()
+  }
+
+  anotherAskWaitsToo(): boolean {
+    return this.asks.all().length > 1
+  }
+
+  // CODEX§49
+  theLineCameBack(): void {
+    if (this.asks.theLineCameBack()) this.anAskIsOver()
+  }
+
   itsAnswerIsOnItsWay(id: AskId): boolean {
     return this.asks.itsAnswerIsOnItsWay(id)
   }
@@ -752,6 +769,13 @@ export class CodexObservation {
       const req = this.requests.get(id)
       if (!req) return
       this.requests.delete(id)
+      const { id: opened, parentThreadId } = record(record(f.result).thread)
+      // CODEX§49
+      if (typeof opened === 'string' && typeof parentThreadId === 'string') {
+        this.asks.theScreenOpened(opened)
+        this.publishActivity()
+        return
+      }
       if (req.generation !== this.generation) return
       if (req.method === 'thread/unsubscribe') {
         this.unsubscribed =
@@ -763,13 +787,6 @@ export class CodexObservation {
         return
       }
       const result = record(f.result)
-      const { id: opened, parentThreadId } = record(result.thread)
-      // CODEX§49
-      if (typeof opened === 'string' && typeof parentThreadId === 'string') {
-        this.asks.theScreenOpened(opened)
-        this.publishActivity()
-        return
-      }
       const thread = userThread(result.thread)
       if (!thread) {
         this.degraded('Codex returned an unsupported session response.')

@@ -565,7 +565,7 @@ const ASKS_FIRST = 'is asking you something. Answer it first.'
 const A_TAB_TAKEN_BACK_WAITS_FOR_ITS_CONFIG_MS = 5000
 const SCREEN_LOOKS_AFTER_TAKING_BACK = 30
 const SCREEN_LOOK_MS = 2000
-const A_BOX_WAITS_FOR_QUIET_KEYS_MS = 1_500
+const A_DUE_BOX_COMES_WITHIN_MS = 1_500
 const BOX_LOOK_MS = 100
 
 interface CodexLaunch {
@@ -1013,7 +1013,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (!lines.some((line) => line.trim()))
       throw notNow('its screen cannot be read now. Open the Koloft window first.')
     const draft = codexComposerDraft(lines)
-    if (draft === undefined || codexShowsAPanel(lines))
+    if (
+      draft === undefined ||
+      codexShowsAPanel(lines) ||
+      this.showsABoxNobodyWaitsFor(run.tabId, lines)
+    )
       throw notNow('shows a menu. Close that menu first.')
     if (draft && !A_SWITCH_KOLOFT_LEFT_IN_THE_BOX.test(draft))
       throw notNow('has words you have not sent. Send or delete them first.')
@@ -2080,21 +2084,28 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   // CODEX§49
   async answerById(tabId: string, reply: string): Promise<AnsweredInPlace | false> {
     const sent = await this.sendById(tabId, reply)
-    if (sent === 'on-its-way') return { refused: sent }
+    if (typeof sent === 'string') return { refused: sent }
     if (!sent) return false
     return 'questions' in sent ? { taken: 'watch' } : takenAfterTheNoKey(reply)
   }
 
-  async closeQuestionsById(tabId: string): Promise<boolean> {
-    return !!(await this.sendById(tabId, CLOSES_THE_QUESTIONS))
+  async closeQuestionsById(tabId: string): Promise<boolean | 'not-now'> {
+    const sent = await this.sendById(tabId, CLOSES_THE_QUESTIONS)
+    return typeof sent === 'string' ? 'not-now' : !!sent
   }
 
   // CODEX§49
-  private async screenOnceTheBoxIsUp(tabId: string, isDue: () => boolean): Promise<string[]> {
-    const giveUpAt = Date.now() + A_BOX_WAITS_FOR_QUIET_KEYS_MS
+  private async screenOnceTheBoxIsUp(
+    tabId: string,
+    observer: CodexObservation,
+    ask: StoredAsk
+  ): Promise<string[]> {
+    const giveUpAt = Date.now() + A_DUE_BOX_COMES_WITHIN_MS
     for (;;) {
       const lines = (await this.deps.screenLines(tabId)) ?? []
-      if (!lines.length || codexShowsAnAsk(lines) || !isDue() || Date.now() > giveUpAt) return lines
+      const itsBoxIsUp = codexShowsAnAsk(lines) && !observer.aBoxUpNowIsTheOneJustAnswered()
+      const mayStillCome = observer.itsBoxIsDue(ask.id) && Date.now() <= giveUpAt
+      if (!lines.length || itsBoxIsUp || !mayStillCome) return lines
       await sleep(BOX_LOOK_MS)
     }
   }
@@ -2102,14 +2113,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private async sendById(
     tabId: string,
     reply: string | typeof CLOSES_THE_QUESTIONS
-  ): Promise<StoredAsk | 'on-its-way' | undefined> {
+  ): Promise<StoredAsk | 'on-its-way' | 'not-this-ask' | undefined> {
     const run = this.runs.get(tabId)
     const asked = run?.observer.openAsk()
     if (!run || !asked) return undefined
     const { observer, transport } = run
-    const lines = await this.screenOnceTheBoxIsUp(tabId, () => observer.itsBoxIsDue(asked.id))
+    const lines = await this.screenOnceTheBoxIsUp(tabId, observer, asked)
     const ask = observer.openAsk()
-    if (ask?.id !== asked.id) return undefined
+    if (ask?.id !== asked.id) return 'not-this-ask'
+    if (reply === CLOSES_THE_QUESTIONS && observer.anotherAskWaitsToo()) return 'not-this-ask'
     if (observer.itsAnswerIsOnItsWay(ask.id)) return 'on-its-way'
     const aBoxIsUp = codexShowsAnAsk(lines)
     if (lines.length && !aBoxIsUp) observer.noBoxIsUp()
@@ -2119,6 +2131,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if ('result' in answer) transport.answer(ask.id, answer.result)
     else transport.request('turn/interrupt', answer.interruptTurn).catch(() => undefined)
     return ask
+  }
+
+  // CODEX§49
+  showsABoxNobodyWaitsFor(tabId: string, lines: string[]): boolean {
+    return codexShowsAnAsk(lines) && !!this.runs.get(tabId)?.observer.noAskWaits()
   }
 
   asksStill(tabId: string, askId: string): boolean {
@@ -2665,6 +2682,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       rejoined: () => {
         const run = this.runs.get(tabId)
         if (!run) return
+        observer.theLineCameBack()
         void this.learnTurnsStillRunningUnseen(run)
         void this.takeUpItsHelpers(run)
       },

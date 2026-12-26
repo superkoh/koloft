@@ -831,6 +831,30 @@ describe('Codex TUI transport', () => {
   })
 
   // CODEX§49
+  it('an ask Koloft lets go while the TUI and Codex are silent reaches the TUI with the reply to Koloft’s own next request, which the TUI never sees', async () => {
+    const held: Buffer[] = []
+    let letGo = false
+    const transport = await createCodexTransport({
+      binary,
+      cwd: directory,
+      onFrame: () => {},
+      holdBack: ({ head }, forTheScreen) =>
+        head.method === 'item/tool/requestUserInput' && !!held.push(forTheScreen),
+      takeHeldFrames: () => (letGo ? held.splice(0) : [])
+    })
+    cleanups.push(() => transport.stop())
+    const socket = await connect(transport.url)
+    await handshake(socket)
+    const got: CodexFrame[] = []
+    socket.on('message', (bytes) => got.push(JSON.parse(bytes.toString())))
+    socket.send(JSON.stringify({ id: 2, method: 'thread/read', params: { mode: 'question' } }))
+    await vi.waitFor(() => expect(held).toHaveLength(1))
+    letGo = true
+    await transport.request('thread/read', {})
+    await vi.waitFor(() => expect(got.map(({ id }) => id)).toEqual([992]))
+  })
+
+  // CODEX§49
   it('an ask Koloft holds back reaches the TUI only once Koloft lets it go, right after what the TUI or Codex says next, as the TUI would have got it; an answer Koloft gives by id reaches Codex', async () => {
     const held: Buffer[] = []
     let letGo = false

@@ -74,6 +74,10 @@ export class CodexScreen {
     this.takeHeld()
   }
 
+  serverRepliedToKoloft(): void {
+    this.takeHeld()
+  }
+
   press(key: string, answer: (ask: CodexFrame) => void): void {
     const box = this.boxUp()
     if (!box) return void this.typedInTheMessageBox.push(key)

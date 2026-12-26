@@ -62,7 +62,8 @@ export function pendingAskOf(a: StoredAsk): PendingAsk {
   }
 }
 
-export type AnsweredInPlace = { taken: 'now' | 'watch' } | NoThenWords | { refused: 'on-its-way' }
+export type AnsweredInPlace =
+  { taken: 'now' | 'watch' } | NoThenWords | { refused: 'on-its-way' | 'not-this-ask' }
 
 interface KeysTyped {
   at?: number
@@ -164,7 +165,7 @@ export class KeyAnswers {
     tab: string,
     openAsk: () => StoredAsk | undefined,
     s: AskServices,
-    inPlace: () => Promise<boolean>
+    inPlace: () => Promise<boolean | 'not-now'>
   ): Promise<boolean> {
     const ask = openAsk()
     const stillTheSame = (): boolean => {
@@ -172,7 +173,9 @@ export class KeyAnswers {
       return !!now && 'questions' in now && now.id === ask?.id && !s.ownerTouchedSince(now.shownBy)
     }
     if (!stillTheSame() || this.onItsWay(tab)) return false
-    if (await inPlace()) {
+    const closed = await inPlace()
+    if (closed === 'not-now') return false
+    if (closed) {
       s.goingIn()
       return true
     }
@@ -209,7 +212,7 @@ export interface StoredAskDeps {
   openAsk(tabId: string): StoredAsk | undefined
   keys?: AnswerKeys
   answerInPlace(tabId: string, reply: string): Promise<AnsweredInPlace | false>
-  closeQuestionsInPlace(tabId: string): Promise<boolean>
+  closeQuestionsInPlace(tabId: string): Promise<boolean | 'not-now'>
   askWentUnanswered(tabId: string): boolean
   watchAsks(mayHaveChanged: (tabId: string) => void): () => void
   asksStill(tabId: string, askId: string): boolean

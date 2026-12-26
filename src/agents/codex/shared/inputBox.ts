@@ -40,11 +40,13 @@ export function codexShowsAPanel(lines: string[]): true | undefined {
 }
 
 export function codexShowsAPanelOnItsScreen(
-  screenLines: (tabId: string) => Promise<string[] | undefined>
+  screenLines: (tabId: string) => Promise<string[] | undefined>,
+  showsABoxNobodyWaitsFor: (tabId: string, lines: string[]) => boolean
 ): (tabId: string, screen?: string[]) => Promise<boolean | undefined> {
   return async (tabId, screen) => {
     const lines = screen ?? (await screenLines(tabId))
     const somethingDrawn = lines?.some((line) => line.trim())
-    return lines && somethingDrawn ? codexShowsAPanel(lines) : undefined
+    if (!lines || !somethingDrawn) return undefined
+    return codexShowsAPanel(lines) || showsABoxNobodyWaitsFor(tabId, lines) || undefined
   }
 }

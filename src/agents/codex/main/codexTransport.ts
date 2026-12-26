@@ -830,6 +830,7 @@ export async function createCodexTransport(
         // CODEX§1
         if (typeof replyTo === 'string' && replyTo.startsWith(OWN_REQUEST_ID_PREFIX)) {
           settleRequest(own, replyTo, read.parse)
+          heldFramesToTheScreen()
           return
         }
         const raw = questionThatWaitsForTheOwner(read)

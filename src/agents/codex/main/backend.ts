@@ -32,7 +32,9 @@ export function codexBackend(
       handOverLaunch: (handOver, task) => ({ role: handOver, firstPrompt: task }),
       // CODEX§6
       worktreeExitWatch: () => undefined,
-      showsAPanel: codexShowsAPanelOnItsScreen(screenLines),
+      showsAPanel: codexShowsAPanelOnItsScreen(screenLines, (tabId, lines) =>
+        sessions.showsABoxNobodyWaitsFor(tabId, lines)
+      ),
       takeBack: (tab) => sessions.takeBack(tab),
       queueDrained: (tabId) => sessions.queueDrained(tabId),
       stopBackground: (tabId, itemId) => sessions.stopBackground(tabId, itemId),

@@ -116,22 +116,26 @@ const answer = (reply: string, askId = named()?.id) =>
 const theClockIsOurs = (): unknown =>
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
 
-async function answerThoughNoBoxComes(reply: string): Promise<unknown> {
-  theClockIsOurs()
-  const said = answer(reply)
+async function inTime<T>(said: Promise<T>): Promise<T> {
   await vi.advanceTimersByTimeAsync(LONG_PAST_ANY_BRIEF_WAIT_MS)
   return said
 }
 
-function opens(threadId: string, requestId: number, method = 'thread/resume', more = {}): void {
+const asksToOpen = (threadId: string, requestId: number, method = 'thread/resume'): void =>
   screen.fromScreen({ id: requestId, method, params: { threadId } })
+
+function opens(threadId: string, requestId: number, method = 'thread/resume', more = {}): void {
+  asksToOpen(threadId, requestId, method)
+  isOpened(threadId, requestId, more)
+}
+
+const isOpened = (threadId: string, requestId: number, more = {}): void =>
   screen.fromServer({
     id: requestId,
     result: {
       thread: { id: threadId, cwd: repo, createdAt: 1, status: { type: 'active' }, ...more }
     }
   })
-}
 
 const helperStarts = (helper: string): void =>
   server('item/completed', {
@@ -150,10 +154,22 @@ function turnEnds(threadId: string, status: string): void {
   server('turn/completed', { threadId, turn: { id: `turn of ${threadId}`, status } })
 }
 
+type ServerReply = (method: string, params: { threadId?: string }) => Promise<unknown>
+
+const serverReplies = (index: number, reply: ServerReply): unknown =>
+  transports[index].request.mockImplementation(
+    async (method: string, params: { threadId?: string }) => {
+      const result = await reply(method, params)
+      screen.serverRepliedToKoloft()
+      return result
+    }
+  )
+
 function screenOf(index: number, keepsTheBoxOf?: (threadId: unknown) => boolean): void {
   wire = transports[index].options
   screen = new CodexScreen(wire, keepsTheBoxOf)
   transports[index].answer.mockImplementation(serverTakes)
+  serverReplies(index, async () => ({}))
 }
 
 async function aTabWithTwoHelpers({
@@ -211,13 +227,14 @@ describe('several asks wait in one Codex tab', () => {
       asks(2, OTHER_HELPER)
       asks(3, MAIN)
       expect(rowSays()).toBe('Wants to run: touch 1')
+      theClockIsOurs()
       await act()
       expect(reached.map(([id]) => id)).toEqual([1])
       asks(4, OTHER_HELPER)
       const answered: string[] = []
       for (let ask = named(); ask; ask = named()) {
         answered.push(rowSays()!)
-        await answer('yes')
+        await inTime(answer('yes'))
         expect(String(reached.at(-1)![0])).toBe(ask.id)
         expect(reached.at(-1)![1]).toEqual(byKey('y'))
         backend().askGone(tab, true)
@@ -273,12 +290,36 @@ describe('several asks wait in one Codex tab', () => {
     }
   )
 
-  it('a link a tool asks to open is shown at once, though another ask is in the box, as no form can answer it', async () => {
+  it('a link a tool asks to open is shown at once, though another ask is in the box, as no form can answer it; while it stays open the later asks still reach the screen, also after an Esc', async () => {
     await aTabWithTwoHelpers()
     asks(1, HELPER)
     asks(2, MAIN, { mode: 'url', message: 'Sign in', url: 'https://x.test' }, FORM)
     asks(3, MAIN, { mode: 'form', message: 'Which?', requestedSchema: { properties: {} } }, FORM)
     expect(screen.asksGot()).toEqual([1, 2])
+    pressInTheTerminal(ESC)
+    expect(screen.asksGot()).toEqual([1, 2, 3])
+    asks(4, OTHER_HELPER)
+    over(3)
+    expect(screen.asksGot()).toEqual([1, 2, 3, 4])
+    theClockIsOurs()
+    await inTime(answer('yes'))
+    expect(reached.map(([id]) => id)).toEqual([1, 4])
+  })
+
+  it('an answer that names no ask waits for the box of the one the row names; when a person answers that one at the terminal meanwhile, it is refused and does not go to the next ask', async () => {
+    await aTabWithTwoHelpers()
+    asks(1, HELPER)
+    asks(2, OTHER_HELPER)
+    theClockIsOurs()
+    screenReads = async () => NO_BOX
+    const said = backend().answer(tab, undefined, 'yes', services())
+    await vi.advanceTimersByTimeAsync(1)
+    pressInTheTerminal('n')
+    screenReads = async () => screen.lines()
+    expect(await inTime(said)).toEqual({ refused: 'not-this-ask' })
+    expect(reached).toEqual([[1, byKey('n')]])
+    expect(pressed).toEqual([])
+    expect(rowSays()).toBe('Wants to run: touch 2')
   })
 
   it('an answer for an ask that no longer waits is refused and reaches nothing, also when it ends while Koloft looks at the screen', async () => {
@@ -312,21 +353,28 @@ describe('several asks wait in one Codex tab', () => {
     expect(sent.mock.calls).toEqual([[1, { decision: 'accept' }]])
   })
 
+  const BY_ITS_KEY = 'comes once the keys are quiet: the answer waits for it and goes by its key'
+  const BY_ID = 'does not come: the answer goes by id, and no key is typed'
+  const NOTHING_DRAWN = 'no box is drawn'
+  const THE_OLD_BOX = 'the box of the ask before is still drawn'
+
   it.each([
-    ['comes once the keys are quiet: the answer waits for it and goes by its key', true],
-    ['does not come: the answer goes by id, and no key is typed', false]
+    [NOTHING_DRAWN, BY_ITS_KEY, true],
+    [NOTHING_DRAWN, BY_ID, false],
+    [THE_OLD_BOX, BY_ITS_KEY, true]
   ])(
-    'an answer right after the one before, when the next ask is at the screen but its box %s',
-    async (_what, comes) => {
+    'an answer right after the one before, while %s and the box of the next ask %s',
+    async (drawn, _what, comes) => {
       await aTabWithTwoHelpers()
       asks(1, HELPER)
       asks(2, OTHER_HELPER)
       theClockIsOurs()
+      const before = drawn === THE_OLD_BOX ? screen.lines() : NO_BOX
       await answer('yes')
       backend().askGone(tab, true)
       expect(screen.asksGot()).toEqual([1, 2])
       const quietAt = Date.now() + A_BOX_COMES_ONCE_THE_KEYS_ARE_QUIET_FOR_MS
-      screenReads = async () => (comes && Date.now() >= quietAt ? screen.lines() : NO_BOX)
+      screenReads = async () => (comes && Date.now() >= quietAt ? screen.lines() : before)
 
       const second = answer('yes')
       await vi.advanceTimersByTimeAsync(A_BOX_COMES_ONCE_THE_KEYS_ARE_QUIET_FOR_MS - 1)
@@ -357,6 +405,79 @@ describe('several asks wait in one Codex tab', () => {
       [3, { decision: 'cancel' }]
     ])
     expect(pressed).toEqual([])
+  })
+
+  it('a box left up, dead, counts as a panel, so no slash command is typed into it; the box of an ask that waits does not, in this conversation or in the one /new left', async () => {
+    await aTabWithTwoHelpers({ keepsTheBoxOf: () => true })
+    const showsAPanel = () => backend().showsAPanel(tab, screen.lines())
+    asks(1, HELPER)
+    expect(screen.boxUp()?.id).toBe(1)
+    expect(await showsAPanel()).toBeUndefined()
+    opens(NEXT_CONVERSATION, 2, 'thread/start')
+    expect(await showsAPanel()).toBeUndefined()
+    over(1)
+    expect(screen.boxUp()?.id).toBe(1)
+    expect(await showsAPanel()).toBe(true)
+    pressInTheTerminal(ESC)
+    expect(await showsAPanel()).toBeUndefined()
+  })
+})
+
+// CODEX§49
+describe('a message to a session whose Codex asks a question', () => {
+  const asksAQuestion = (id: AskId, threadId: string): void =>
+    asks(
+      id,
+      threadId,
+      { questions: [{ id: 'colour', question: 'Which?', options: [{ label: 'Red' }] }] },
+      'item/tool/requestUserInput'
+    )
+  const aMessageClosesIt = () =>
+    backend().closeItsQuestionsForAMessage(tab, services(), 'prompting')
+  const nothingWentOut = (): void => {
+    expect(pressed).toEqual([])
+    expect(transports[0].request).not.toHaveBeenCalledWith('turn/interrupt', expect.anything())
+  }
+
+  it.each([
+    ['its box is up', () => screen.lines()],
+    ['its box is not up', () => NO_BOX]
+  ])(
+    'closes nothing while another ask waits too, when %s; the question alone is closed',
+    async (_what, shown) => {
+      await aTabWithTwoHelpers()
+      theClockIsOurs()
+      screenReads = async () => shown()
+      asksAQuestion(1, MAIN)
+      asks(2, HELPER)
+      expect(await inTime(aMessageClosesIt())).toBe(false)
+      nothingWentOut()
+      over(2)
+      expect(await inTime(aMessageClosesIt())).toBe(true)
+    }
+  )
+
+  it('closes nothing when another ask comes while Koloft waits for the box of the question', async () => {
+    await aTabWithTwoHelpers()
+    theClockIsOurs()
+    screenReads = async () => NO_BOX
+    asksAQuestion(1, MAIN)
+    const closing = aMessageClosesIt()
+    await vi.advanceTimersByTimeAsync(1)
+    asks(2, HELPER)
+    expect(await inTime(closing)).toBe(false)
+    nothingWentOut()
+  })
+
+  it('closes nothing while an answer to it is on its way', async () => {
+    await aTabWithTwoHelpers()
+    transports[0].answer.mockImplementation(() => {})
+    screenReads = async () => undefined
+    asksAQuestion(1, MAIN)
+    expect(await answer('1')).toEqual({ taken: 'watch' })
+    expect(await aMessageClosesIt()).toBe(false)
+    nothingWentOut()
+    expect(transports[0].answer).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -431,7 +552,8 @@ describe('an ask whose box is not up is answered by its id, in the words Codex�
     await aTabWithTwoHelpers()
     screenReads = async () => NO_BOX
     asks(7, MAIN, params, method)
-    expect(await answerThoughNoBoxComes(reply)).toEqual({ taken: 'watch' })
+    theClockIsOurs()
+    expect(await inTime(answer(reply))).toEqual({ taken: 'watch' })
     expect(reached).toEqual([[7, result]])
     expect(pressed).toEqual([])
     expect(named()).toBeUndefined()
@@ -456,23 +578,24 @@ describe('a helper’s ask that waited while the line to Codex was away', () => 
   const PLAIN = 'Wants to run: touch 1'
   const HINT = `Open with /subagents: ${PLAIN}`
 
-  function serverHoldsAHelperThatAsks(index: number): void {
-    transports[index].request.mockImplementation(
-      async (method: string, { threadId }: { threadId?: string }) => {
-        if (method === 'thread/loaded/list') return { data: [MAIN, HELPER, OTHER_HELPER] }
-        if (method === 'thread/resume') {
-          if (threadId === HELPER) setTimeout(() => asks(1, HELPER))
-          return {}
-        }
-        if (method !== 'thread/read' || threadId === MAIN) return {}
-        const type = threadId === HELPER ? 'active' : 'idle'
-        const activeFlags = ['waitingOnApproval']
-        return { thread: { id: threadId, parentThreadId: MAIN, status: { type, activeFlags } } }
+  function serverHoldsAHelperThatAsks(index: number, listIsRead = async () => {}): void {
+    serverReplies(index, async (method, { threadId }) => {
+      if (method === 'thread/loaded/list') {
+        await listIsRead()
+        return { data: [MAIN, HELPER, OTHER_HELPER] }
       }
-    )
+      if (method === 'thread/resume') {
+        if (threadId === HELPER) setTimeout(() => asks(1, HELPER))
+        return {}
+      }
+      if (method !== 'thread/read' || threadId === MAIN) return {}
+      const type = threadId === HELPER ? 'active' : 'idle'
+      const activeFlags = ['waitingOnApproval']
+      return { thread: { id: threadId, parentThreadId: MAIN, status: { type, activeFlags } } }
+    })
   }
 
-  async function koloftStartsAgain(): Promise<void> {
+  async function koloftStartsAgain(whileItReadsTheList?: () => void): Promise<void> {
     const KEPT = {
       relayDir: '/kept/relay',
       server: { pid: 1, started: 'Mon Dec 21 10:00:00 2026', port: 1, token: 't', owned: [] }
@@ -499,7 +622,7 @@ describe('a helper’s ask that waited while the line to Codex was away', () => 
       logBytesWhenKoloftLeft: 0
     })
     screenOf(transports.length - 1)
-    serverHoldsAHelperThatAsks(transports.length - 1)
+    serverHoldsAHelperThatAsks(transports.length - 1, async () => whileItReadsTheList?.())
     opens(MAIN, 1)
     await vi.waitFor(() => expect(named()).toBeDefined())
   }
@@ -541,6 +664,110 @@ describe('a helper’s ask that waited while the line to Codex was away', () => 
     }
   })
 
+  it('two helpers opened one right after the other, before Codex replied to the first, both count as opened: their asks come to the screen and the row gives no hint', async () => {
+    await koloftStartsAgain()
+    try {
+      asksToOpen(HELPER, 2)
+      asksToOpen(OTHER_HELPER, 3)
+      isOpened(HELPER, 2, { parentThreadId: MAIN })
+      isOpened(OTHER_HELPER, 3, { parentThreadId: MAIN })
+      asks(1, HELPER)
+      expect(rowSays()).toBe(PLAIN)
+      over(1)
+      asks(2, OTHER_HELPER)
+      expect(rowSays()).toBe('Wants to run: touch 2')
+      expect(screen.asksGot()).toEqual([1, 2])
+    } finally {
+      await quit()
+    }
+  })
+
+  it('a helper the person opens while Koloft still reads the list of helpers counts as opened', async () => {
+    await koloftStartsAgain(() => opens(HELPER, 2, 'thread/resume', { parentThreadId: MAIN }))
+    try {
+      expect(rowSays()).toBe(PLAIN)
+      expect(screen.asksGot()).toEqual([1])
+    } finally {
+      await quit()
+    }
+  })
+
+  it('after /new and /resume back the hint is gone, as Codex then opens the helpers itself', async () => {
+    await koloftStartsAgain()
+    try {
+      opens(NEXT_CONVERSATION, 2, 'thread/start')
+      opens(MAIN, 3)
+      asks(1, HELPER)
+      expect(rowSays()).toBe(PLAIN)
+      expect(screen.asksGot()).toEqual([1])
+    } finally {
+      await quit()
+    }
+  })
+
+  it('an ask answered by id stays the one the row names until Codex says it is over, though a newer one reached the screen meanwhile', async () => {
+    await koloftStartsAgain()
+    try {
+      transports.at(-1)!.answer.mockImplementation(() => {})
+      expect(await answer('yes')).toEqual({ taken: 'watch' })
+      asks(2, MAIN)
+      expect(screen.asksGot()).toEqual([2])
+      expect(named()?.id).toBe('1')
+      over(1)
+      expect(named()?.id).toBe('2')
+    } finally {
+      await quit()
+    }
+  })
+
+  function theSshLinkComesBack(whatCodexAsksAgain: () => void = () => {}): void {
+    const link = wire.upstream!(
+      () => {},
+      () => {},
+      () => {}
+    ) as unknown as { o: { rejoined(): void } }
+    whatCodexAsksAgain()
+    link.o.rejoined()
+  }
+
+  async function answeredJustBeforeTheLinkDrops(asker: string): Promise<void> {
+    vi.mocked(deps.pty.nextId).mockReturnValue('pty-1')
+    await aTabWithTwoHelpers({ machine: 'box' })
+    transports[0].answer.mockImplementation(() => {})
+    asks(1, asker)
+    asks(2, OTHER_HELPER)
+    screenReads = async () => undefined
+    expect(await answer('yes')).toEqual({ taken: 'watch' })
+    transports[0].answer.mockImplementation(serverTakes)
+  }
+
+  it('an ask answered by id just before the SSH link dropped, which Codex does not ask again, leaves the row, and the next one gets its box', async () => {
+    await answeredJustBeforeTheLinkDrops(MAIN)
+    theSshLinkComesBack()
+    expect(rowSays()).toBe('Wants to run: touch 2')
+    await vi.waitFor(() => expect(screen.asksGot()).toEqual([1, 2]))
+  })
+
+  it.each([
+    ['the main agent, asked again as the link comes back', MAIN],
+    ['a helper, asked again once Koloft takes it up', HELPER]
+  ])(
+    'an ask answered by id just before the SSH link dropped, which Codex asks again, waits again and takes an answer: %s',
+    async (_whose, asker) => {
+      await answeredJustBeforeTheLinkDrops(asker)
+      theSshLinkComesBack(asker === MAIN ? () => asks(1, MAIN) : undefined)
+      if (asker === HELPER) asks(1, HELPER)
+      const answered: string[] = []
+      for (let ask = named(); ask && answered.length < 3; ask = named()) {
+        answered.push(ask.id)
+        expect(await answer('yes')).toEqual({ taken: 'watch' })
+      }
+      expect(answered.sort()).toEqual(['1', '2'])
+      expect(reached.map(([id]) => String(id)).sort()).toEqual(['1', '2'])
+      expect(reachedNothing).toEqual([])
+    }
+  )
+
   it.each([
     ['a helper', HELPER],
     ['the main agent', MAIN]
@@ -551,13 +778,7 @@ describe('a helper’s ask that waited while the line to Codex was away', () => 
       await aTabWithTwoHelpers({ machine: 'box' })
       asks(1, asker)
       serverHoldsAHelperThatAsks(0)
-      const link = wire.upstream!(
-        () => {},
-        () => {},
-        () => {}
-      ) as unknown as { o: { rejoined(): void } }
-      if (asker === MAIN) asks(1, MAIN)
-      link.o.rejoined()
+      theSshLinkComesBack(asker === MAIN ? () => asks(1, MAIN) : undefined)
       await vi.waitFor(() =>
         expect(transports[0].request).toHaveBeenCalledWith(
           'thread/resume',
