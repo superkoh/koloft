@@ -301,6 +301,7 @@ interface AppState {
   followAgentBrowser: (tabId: string) => void
   setLastWsPath: (p: string) => void
   selectWorkspace: (path: string) => void
+  selectAddedWorkspace: (path: string) => void
 
   focusPanelTerm: (ptyId: string) => void
 
@@ -763,6 +764,10 @@ function persistWorkbench(tabId: string): void {
 }
 
 let activateOnceSpawned: string | null = null
+let selectOnceListed: string | null = null
+
+const isListed = (rows: WorkspaceRows[], path: string | null): boolean =>
+  rows.some((w) => w.workspace.path === path)
 
 function landInWorkbench(tabId: string, wbTabId: string): void {
   const s = useStore.getState()
@@ -1228,7 +1233,10 @@ export const useStore = create<AppState>((set, get) => ({
   setInstructionAsks: (instructionAsks) => set({ instructionAsks }),
   setPageAsks: (pageAsks) => set({ pageAsks }),
   setInbox: (inbox) => set({ inbox }),
-  setCentrePage: (centrePage) => set({ centrePage }),
+  setCentrePage: (centrePage) => {
+    selectOnceListed = null
+    set({ centrePage })
+  },
   setSettings: (settings) => set({ settings }),
   setSettingsOpen: (settingsOpen) =>
     set((s) =>
@@ -1304,9 +1312,7 @@ export const useStore = create<AppState>((set, get) => ({
         all.filter((w) => !claimed.has(w))
       )
       const claimedWorkspaces = keepUnchangedWorkspaces(s.claimedWorkspaces, [...claimed])
-      const selectedWs = workspaceRows.some((w) => w.workspace.path === s.selectedWs)
-        ? s.selectedWs
-        : null
+      const selectedWs = isListed(workspaceRows, s.selectedWs) ? s.selectedWs : null
       if (
         gone.length === 0 &&
         workspaceRows === s.workspaceRows &&
@@ -1321,6 +1327,8 @@ export const useStore = create<AppState>((set, get) => ({
         selectedWs
       }
     })
+    if (selectOnceListed && isListed(get().workspaceRows, selectOnceListed))
+      get().selectWorkspace(selectOnceListed)
   },
   showToast: (msg, reveal) => {
     if (msg === get().notice?.text) return
@@ -1472,14 +1480,23 @@ export const useStore = create<AppState>((set, get) => ({
     get().setWorkbenchOpen(tabId, true)
   },
   setLastWsPath: (lastWsPath) => set({ lastWsPath }),
-  selectWorkspace: (path) =>
+  selectWorkspace: (path) => {
+    selectOnceListed = null
     set({
       selectedWs: path,
       activeTabId: null,
       lastWsPath: path,
       resumeLaunch: null,
+      centrePage: null,
       workbenchFull: false
-    }),
+    })
+  },
+  selectAddedWorkspace: (path) => {
+    const s = get()
+    if (s.activeTabId || s.resumeLaunch) return
+    if (isListed(s.workspaceRows, path)) s.selectWorkspace(path)
+    else selectOnceListed = path
+  },
 
   focusPanelTerm: (ptyId) => set((st) => ({ termFocus: { ptyId, n: st.termFocus.n + 1 } })),
   // PLATFORM§25
@@ -1800,6 +1817,7 @@ useStore.subscribe((state, prev) => {
 })
 
 useStore.subscribe((state) => {
-  if ((state.activeTabId || state.resumeLaunch) && state.selectedWs)
-    useStore.setState({ selectedWs: null })
+  if (!state.activeTabId && !state.resumeLaunch) return
+  selectOnceListed = null
+  if (state.selectedWs) useStore.setState({ selectedWs: null })
 })
