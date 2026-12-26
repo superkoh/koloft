@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import {
+  CLOSED_CARD_CAN_COME_BACK_FOR_MS,
   DONE_KEPT_MS,
   INBOX_LIMIT,
   answersComplete,
@@ -7,6 +8,7 @@ import {
   envelopeHead,
   fail,
   fillTemplate,
+  stillShown,
   visibleActions,
   type InboxAction,
   type InboxAnswers,
@@ -187,7 +189,8 @@ export class Inbox implements InboxService {
   private pruneCards(): void {
     const now = this.host.now()
     for (const c of this.cards.values())
-      if (c.state === 'closed' && now - (c.closedAt ?? now) > DONE_KEPT_MS) this.cards.delete(c.id)
+      if (c.state === 'closed' && now - (c.closedAt ?? now) > CLOSED_CARD_CAN_COME_BACK_FOR_MS)
+        this.cards.delete(c.id)
   }
 
   private trimSettledForSource(source: string): void {
@@ -399,8 +402,10 @@ export class Inbox implements InboxService {
   private listForSource(sourceId: string, filter?: { state?: InboxState }): InboxCardView[] {
     this.requireSource(sourceId)
     this.pruneCards()
+    const now = this.host.now()
     return this.all()
-      .filter((c) => c.source === sourceId && (!filter?.state || c.state === filter.state))
+      .filter((c) => c.source === sourceId && stillShown(c, now))
+      .filter((c) => !filter?.state || c.state === filter.state)
       .map((c) => {
         const session = autoSessionOf(c)
         return {

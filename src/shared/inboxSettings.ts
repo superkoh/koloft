@@ -15,9 +15,12 @@ export const DEFAULT_INBOX_SETTINGS: InboxSettings = {
   dismissedComeBack: 'after-7-days'
 }
 
-export function cleanInboxCards(raw: unknown): number {
+export function cleanInboxCards(
+  raw: unknown,
+  otherwise: number = DEFAULT_INBOX_SETTINGS.cards
+): number {
   const n = Math.round(Number(raw))
-  return n >= 1 ? Math.min(INBOX_CARDS_MOST, n) : DEFAULT_INBOX_SETTINGS.cards
+  return n >= 1 ? Math.min(INBOX_CARDS_MOST, n) : otherwise
 }
 
 export function cleanInboxSettings(raw: unknown): InboxSettings {

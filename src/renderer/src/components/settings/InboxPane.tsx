@@ -82,7 +82,7 @@ function WhatMatters({ matters }: { matters: string }): JSX.Element {
 
 function HowManyCards({ cards }: { cards: number }): JSX.Element {
   const { saveNow, ...field } = useDraftSavedWhenLeft(String(cards), (draft) => {
-    const next = draft.trim() ? cleanInboxCards(draft) : cards
+    const next = cleanInboxCards(draft, cards)
     save({ cards: next })
     return String(next)
   })

@@ -263,7 +263,7 @@ export function InboxPage(): JSX.Element {
       counts: inboxCounts(snapshot.cards, at),
       facets: facetsOf(snapshot.cards, tab, at),
       list: cardsIn(snapshot.cards, tab, { source, where, sort }, at),
-      keys: whereKeys(snapshot.cards)
+      keys: whereKeys(snapshot.cards, at)
     }
   }, [snapshot.cards, tab, filters, sort, minute])
   const above = snapshot.words.flatMap((w) => w.above ?? [])
