@@ -3620,6 +3620,12 @@ itself in place with 1.6.4 within 30 s of a TUI start and left the old one besid
 **Signing in.** No agy names a Keychain call of its own (`nm -u` on 1.4.0, 1.5.32, 1.6.4);
 it runs `/usr/bin/security`, so the Keychain sees that program and never agy's path. With
 `WSL_INTEROP` set, as in every Koloft tab, it uses the token file (§7).
+In a throwaway macOS 27.2 VM's desktop session, with a made-up sign-in saved as agy's one
+Keychain item (§6) and no network, 1.4.0, 1.5.32, 1.6.4 and 1.6.4 at another path each logged
+`keyringAuth: loaded token` and `authenticated via keyring`, with no box (no `SecurityAgent`
+process), and `logout` of 1.6.4 removed the item. 1.6.4 with `WSL_INTEROP` left the item alone
+and logged `Using file-based token storage because WSL environment detected`. A real sign-in
+was not run.
 
 **An older version after a newer one.** A conversation made on 1.6.4 opened on 1.4.0,
 1.5.32 and 1.6.3 with all of its history, took a turn there and one in `-p`, and opened on
