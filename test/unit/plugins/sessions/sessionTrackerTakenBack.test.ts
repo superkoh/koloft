@@ -25,6 +25,7 @@ import {
   writtenNow
 } from '../../helpers/tabTakenBack'
 import { queued, reply } from '../../helpers/claudeTurnLines'
+import { recordsOfABuiltInCommand } from '../../helpers/builtInCommandRecords'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -91,16 +92,45 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     })
 
     // CC§1 CC§2
-    const TURN_A = { ...(human(QUESTION, 3) as object), promptId: 'A' }
-    const stoppedA = (sid: string): object => statusLine(sid, 'stopped', { promptId: 'A' })
+    const inTurn = (promptId: string, record: unknown): object => ({
+      ...(record as object),
+      promptId
+    })
+    const TURN_A = inTurn('A', human(QUESTION, 3))
+    const stopped = (sid: string, promptId: string): object =>
+      statusLine(sid, 'stopped', { promptId })
+    const [B_ASKS, B_ANSWERS] = RUN_WHILE_CLOSED
+    const TURN_B = inTurn('B', B_ASKS)
     const statusesSeen = (tracker: SessionTracker): string[] => {
       const seen: string[] = []
       runtimeOf(tracker).on('status', (e) => seen.push(e.next))
       return seen
     }
 
-    it.each([
+    it.each<{
+      what: string
+      sid: string
+      lines: unknown[]
+      lineTyped?: boolean
+      compaction?: boolean
+    }>([
       { what: 'before any text', sid: 'c1c1c1c1-0000-4000-8000-000000000901', lines: [] },
+      {
+        what: 'before any text, /context run next',
+        sid: 'c1c1c1c1-0000-4000-8000-000000000904',
+        lines: recordsOfABuiltInCommand('/context', 'B', at(5))
+      },
+      {
+        what: 'before any text, /model run next',
+        sid: 'c1c1c1c1-0000-4000-8000-000000000905',
+        lines: recordsOfABuiltInCommand('/model haiku', 'B', at(5))
+      },
+      {
+        what: 'before any text, /compact run next',
+        sid: 'c1c1c1c1-0000-4000-8000-000000000906',
+        lines: recordsOfABuiltInCommand('/compact', 'B', at(5)),
+        compaction: true
+      },
       {
         what: 'after it took in a second line',
         sid: 'c1c1c1c1-0000-4000-8000-000000000902',
@@ -108,12 +138,12 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         lines: [
           ...toolCallAndItsResult('toolu_a'),
           queued('and the README', 'human', 4),
-          { ...(human('[Request interrupted by user]', 5) as object), promptId: 'A' }
+          inTurn('A', human('[Request interrupted by user]', 5))
         ]
       }
     ])(
       'a turn the person stopped with Esc $what, before Koloft quit, is neither shown working again nor ended anew at the reopen; the next prompt shows working',
-      async ({ sid, lines, lineTyped }) => {
+      async ({ sid, lines, lineTyped, compaction }) => {
         const { tracker, itsClaudeGoesOn } = await takenBack(
           sid,
           [...OLDER, TURN_A, ...lines],
@@ -121,9 +151,10 @@ describe('SessionTracker — what each turn said: the owner, another session, an
             statusLine(sid, 'start'),
             statusLine(sid, 'prompt'),
             ...(lineTyped ? [statusLine(sid, 'prompt')] : []),
-            stoppedA(sid)
+            stopped(sid, 'A'),
+            ...(compaction ? [statusLine(sid, 'compacting', { trigger: 'manual' })] : [])
           ],
-          []
+          compaction ? [statusLine(sid, 'compacted')] : []
         )
         const seen = statusesSeen(tracker)
         await settled()
@@ -134,27 +165,95 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       }
     )
 
-    it('a line that waited when the person stopped the turn before Koloft quit, and whose turn still runs at the reopen, keeps the row working until that turn is stopped too', async () => {
-      const sid = 'c1c1c1c1-0000-4000-8000-000000000903'
-      const { tracker, itsClaudeGoesOn } = await takenBack(
+    it.each([
+      {
+        now: 'runs',
+        sid: 'c1c1c1c1-0000-4000-8000-000000000903',
+        transcript: [TURN_A, TURN_B],
+        sinceItsFirstPrompt: (sid: string) => [statusLine(sid, 'prompt'), stopped(sid, 'A')],
+        shows: 'working',
+        itsId: 'B'
+      },
+      {
+        now: 'asks for permission',
+        sid: 'c1c1c1c1-0000-4000-8000-000000000907',
+        transcript: [
+          TURN_A,
+          TURN_B,
+          said({ type: 'tool_use', id: 'toolu_b', name: 'Bash', input: { command: 'rm -rf b' } }, 6)
+        ],
+        sinceItsFirstPrompt: (sid: string) => [
+          statusLine(sid, 'prompt'),
+          stopped(sid, 'A'),
+          statusLine(sid, 'notify', { message: 'Claude needs your permission to use Bash' })
+        ],
+        shows: 'approval',
+        itsId: 'B'
+      },
+      {
+        now: 'runs, itself typed in the turn of a line that waited',
+        sid: 'c1c1c1c1-0000-4000-8000-000000000908',
+        transcript: [
+          TURN_A,
+          said(text('the answer to it'), 4),
+          TURN_B,
+          inTurn('C', human('the last question', 7))
+        ],
+        sinceItsFirstPrompt: (sid: string) => [
+          statusLine(sid, 'prompt'),
+          statusLine(sid, 'stop', { at: Date.parse(at(4)) / 1000 }),
+          statusLine(sid, 'prompt'),
+          stopped(sid, 'B')
+        ],
+        shows: 'working',
+        itsId: 'C'
+      }
+    ])(
+      'the turn of a line that waited when the person stopped the turn before it, before Koloft quit, fired no prompt hook, yet at the reopen the row shows it as any open turn until it is stopped too: it $now',
+      async ({ sid, transcript, sinceItsFirstPrompt, shows, itsId }) => {
+        const { tracker, itsClaudeGoesOn } = await takenBack(
+          sid,
+          [...OLDER, ...transcript],
+          [statusLine(sid, 'start'), statusLine(sid, 'prompt'), ...sinceItsFirstPrompt(sid)],
+          []
+        )
+        const seen = statusesSeen(tracker)
+        await waitFor(tracker, (x) => x.tabId === TAB && x.status === shows)
+        await settled()
+        expect(seen).not.toContain('waiting')
+        expect(seen.at(-1)).toBe(shows)
+
+        itsClaudeGoesOn([stopped(sid, itsId)], [])
+        await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'waiting')
+      }
+    )
+
+    it('reports the turn of a line that waited when the person stopped the turn before it, and that ended while Koloft was closed, once, with its own words and reply', async () => {
+      const sid = 'c1c1c1c1-0000-4000-8000-000000000909'
+      const { tracker } = await takenBack(
         sid,
-        [...OLDER, TURN_A, { ...(human('a later question', 5) as object), promptId: 'B' }],
+        [
+          ...OLDER,
+          TURN_A,
+          said(text('Looking.'), 4),
+          inTurn('A', human('[Request interrupted by user]', 5)),
+          TURN_B,
+          B_ANSWERS
+        ],
         [
           statusLine(sid, 'start'),
           statusLine(sid, 'prompt'),
           statusLine(sid, 'prompt'),
-          stoppedA(sid)
+          stopped(sid, 'A')
         ],
-        []
+        [statusLine(sid, 'stop')]
       )
-      const seen = statusesSeen(tracker)
-      await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'working')
-      const once = seen.indexOf('working')
+      await expect
+        .poll(() => ended, untilEnded)
+        .toEqual([{ said: ['a later question'], reply: 'a later answer' }])
       await settled()
-      expect(seen.slice(once)).toEqual(['working'])
-
-      itsClaudeGoesOn([statusLine(sid, 'stopped', { promptId: 'B' })], [])
-      await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'waiting')
+      expect(ended).toHaveLength(1)
+      expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
     })
 
     it('reports the turn that was open when Koloft quit and ended with an API error while it was closed as failed, with that error', async () => {

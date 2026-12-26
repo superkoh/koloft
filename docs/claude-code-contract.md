@@ -1098,6 +1098,11 @@ Unless a bullet below says more, it is inferred, not checked.
     the interrupt record with the waiting line's new id, as 2.1.293 does, while the
     `Interrupt` hook carried the stopped turn's id (one run each). While text streamed,
     both carried the stopped turn's id.
+  - Same build and day, Esc before any text while something typed waited: with a prompt,
+    `/context` or `/compact` waiting the interrupt record was written after all (it is not
+    with nothing waiting). The two built-in commands then ran, with no UserPromptSubmit
+    and no Stop, and their records carried a new id of their own, so a new `promptId`
+    alone does not show that a turn began.
 
   Koloft dependents: the Esc guard (`interruptTurn` in
   `src/agents/claude/main/sessionTracker.ts`) compares the interrupt record's time with

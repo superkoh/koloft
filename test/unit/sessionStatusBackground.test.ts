@@ -48,6 +48,7 @@ import {
   useRunStateTrackers,
   type SessionTracker
 } from './helpers/sessionStatusBackground'
+import { recordsOfABuiltInCommand, type BuiltInCommand } from './helpers/builtInCommandRecords'
 
 useRunStateTrackers()
 
@@ -928,6 +929,32 @@ describe('the Interrupt hook as turn-end: Claude Code 2.1.335 and later name the
     await sleep(RESUME_MS + SCAN_MS * 4)
     expect(status(tracker, 'tabH1')).toBe('waiting')
   }, 12_000)
+
+  it.each<{ how: string; command: BuiltInCommand; id: string; compactedAfterMs?: number }>([
+    { how: '/context', command: '/context', id: 'tabH8' },
+    { how: '/model haiku', command: '/model haiku', id: 'tabH9' },
+    { how: 'a quick /compact', command: '/compact', id: 'tabH10', compactedAfterMs: 300 },
+    { how: 'a slower /compact', command: '/compact', id: 'tabH11', compactedAfterMs: 2000 }
+  ])(
+    'a built-in command run right after the stop opens no turn, though its records carry a new id, so the row still goes to waiting and never back to working: $how',
+    async ({ command, id, compactedAfterMs }) => {
+      const { tracker, file } = await tabInTurnA(id)
+      void tracker.turnWasStopped(id, 'A')
+      if (compactedAfterMs) tracker.receive(id, { type: 'compacting', trigger: 'manual' })
+      appendJsonl(file, recordsOfABuiltInCommand(command, 'B', new Date().toISOString()))
+      if (compactedAfterMs) {
+        await sleep(compactedAfterMs)
+        tracker.receive(id, { type: 'compacted' })
+      }
+
+      await expect
+        .poll(() => status(tracker, id), { timeout: ENDS_WITHIN_ABOUT_A_SECOND_MS })
+        .toBe('waiting')
+      await sleep(RESUME_MS + SCAN_MS * 4)
+      expect(status(tracker, id)).not.toBe('working')
+    },
+    12_000
+  )
 
   it.each([
     { where: 'on this Mac', id: 'tabH2' },

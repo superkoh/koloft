@@ -444,6 +444,15 @@ function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boo
   return raw !== null && !INTERRUPT_TEXTS.has(raw)
 }
 
+// CC§2
+const OF_A_BUILT_IN_COMMAND = /^<(command-name|local-command|bash-)/
+
+function isOfATurn(obj: TranscriptRecord): boolean {
+  if (obj.type !== 'user' || obj.isSidechain === true) return false
+  if (obj.isMeta || compactionSummary(obj)) return false
+  return !OF_A_BUILT_IN_COMMAND.test(messageText(obj.message?.content) ?? '')
+}
+
 // CC§2 CC§8
 function aTaskNotificationOpensATurn(obj: TranscriptRecord): boolean {
   return obj.type === 'user' && obj.isSidechain !== true && obj.origin?.kind === 'task-notification'
@@ -968,6 +977,7 @@ export class SessionTracker extends EventEmitter<{
       t.lastTurnError = undefined
     } else if (!t.compacting) return
     t.compacting = event.type === 'compacting'
+    if (t.stoppedByItsHook?.statusSeq === t.statusSeq) t.stoppedByItsHook.statusSeq++
     t.statusSeq++
     this.runtime.recordCompaction(tabId, event)
   }
@@ -1153,15 +1163,13 @@ export class SessionTracker extends EventEmitter<{
   }
 
   // CC§2
-  async theLineThatWaitedMayRun(tabId: string, stoppedPromptId = ''): Promise<void> {
+  async anotherTurnIsOnDiskAfter(tabId: string, stoppedPromptId = ''): Promise<boolean> {
     const t = this.tracked.get(tabId)
-    if (!t) return
+    if (!t) return false
     const seq = t.statusSeq
     await this.parse(t).catch(() => {})
-    if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
-    if (!this.readLinesOfATurnAfter(t, stoppedPromptId)) return
-    this.theTurnOpenAtTheCatchUpGoesOn(tabId)
-    this.recordHookTurn(tabId, 'working')
+    const nothingNewerSaidSo = this.tracked.get(tabId) === t && t.statusSeq === seq
+    return nothingNewerSaidSo && this.readLinesOfATurnAfter(t, stoppedPromptId)
   }
 
   private reopenTheTurnAStopIsComingFor(t: Tracked): void {
@@ -2395,7 +2403,7 @@ export class SessionTracker extends EventEmitter<{
     const recTs = Math.min(Date.parse(obj.timestamp ?? ''), Date.now())
     const mainThread = obj.isSidechain !== true
     const { promptId } = obj
-    if (obj.type === 'user' && mainThread && promptId && promptId !== t.promptIdsRead.at(-1))
+    if (promptId && promptId !== t.promptIdsRead.at(-1) && isOfATurn(obj))
       t.promptIdsRead.push(promptId)
     if (isFinite(recTs)) {
       if (!mainThread) {
