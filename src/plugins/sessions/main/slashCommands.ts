@@ -534,7 +534,17 @@ export class SlashCommands {
     const p = this.pending.get(tab)
     if (!p || key === p.keyBefore) return
     p.newKey = key
-    this.settleSoon(tab, p)
+    const itsScreenMayYetShowTheAnswer =
+      this.unanswered(tab, p) && !this.itsTranscriptHoldsWhatItPrints(tab)
+    if (!itsScreenMayYetShowTheAnswer) return this.settleSoon(tab, p)
+    clearTimeout(p.settle)
+    p.settle = setTimeout(() => void this.finishAfterOneMoreLook(tab, p), MORE_OUTPUT_SETTLES_MS)
+  }
+
+  // AGY§8 AGY§23
+  private async finishAfterOneMoreLook(tab: string, p: Pending): Promise<void> {
+    if (!this.d.ownerPressedAKeySince(tab, p.typedAt)) await this.readTheScreen(tab, p, false)
+    if (this.unanswered(tab, p) && this.noTurnRuns(tab)) this.finish(tab)
   }
 
   closed(tab: string): void {

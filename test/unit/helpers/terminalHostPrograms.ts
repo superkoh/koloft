@@ -3,6 +3,7 @@ import os from 'os'
 import path from 'path'
 import { oneNodeFile } from '../../../scripts/oneNodeFile'
 import { startTerminalHost, TerminalHost } from '../../../src/main/terminals/terminalHost'
+import { NODE_IS_TOLD_TO_END_WITH_THIS_TEST } from './endsWithThisTest'
 
 const REPO = path.resolve(__dirname, '..', '..', '..')
 
@@ -18,7 +19,7 @@ async function asOnePlainNodeProgram(dir: string, entry: string, name: string): 
     '@shared': path.join(REPO, 'src', 'shared'),
     '@core': path.join(REPO, 'src', 'core')
   })
-  fs.writeFileSync(file, code)
+  fs.writeFileSync(file, `${code}\n${NODE_IS_TOLD_TO_END_WITH_THIS_TEST}\n`)
   return file
 }
 

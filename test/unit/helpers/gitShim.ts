@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { execFileSync } from 'child_process'
+import { THIS_TEST_RUNS } from './endsWithThisTest'
 
 const ORIGINAL_PATH = process.env.PATH ?? ''
 
@@ -90,7 +91,7 @@ case " $* " in *" worktree add "*)
   if [ ! -e "${added}" ]; then
     "${realGit()}" "$@" || exit $?
     : > "${added}"
-    while [ -e "${added}" ] && [ ! -e "${goOn}" ]; do sleep 0.02; done
+    while [ -e "${added}" ] && [ ! -e "${goOn}" ] && ${THIS_TEST_RUNS}; do sleep 0.02; done
     echo "${thenEndsWith.saying}" >&2
     exit ${thenEndsWith.code}
   fi ;;

@@ -49,7 +49,8 @@ function runOnce(
             '[koloft] Assist one-shot failed:',
             target.binary,
             err.code ?? err.signal,
-            stderr.slice(-2000)
+            stderr.slice(-2000),
+            stdout.slice(-2000)
           )
         }
         resolve(err || atCapacity ? null : stdout)
