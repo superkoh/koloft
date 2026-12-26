@@ -169,7 +169,7 @@ function harness(
   waitsOnOneItDidNotStart: (sessionId: string) => boolean
   turnIsItsStarters: (tabId: string) => boolean
   ownerTookOver: (tabId: string) => void
-  messaged: (tabId: string, fromSessionId: string) => void
+  messaged: (tabId: string, fromSessionId: string, itsTurnIsOver?: boolean) => void
   sentItself: (toTabId: string, fromSessionId: string) => void
   handedOverAgain: ReturnType<typeof sessionVerb>['handedOverAgain']
   mayNotHaveArrived: ReturnType<typeof sessionVerb>['mayNotHaveArrived']
@@ -2543,6 +2543,7 @@ describe('koloft session send', () => {
   const aChildReportedItselfToItsRunningStarter = async (): Promise<{
     h: ReturnType<typeof harness>
     starterCloses: () => void
+    starter: SessionInfo
     child: SessionInfo
   }> => {
     const starterRow = row('me-session', { running: true })
@@ -2564,6 +2565,7 @@ describe('koloft session send', () => {
     h.sentItself('me', 'new-tab-session')
     return {
       h,
+      starter: all[0],
       child: all[1],
       starterCloses: () => {
         all.splice(
@@ -2614,6 +2616,19 @@ describe('koloft session send', () => {
       { handedOver: false, resumed: [], lines: [] },
       { handedOver: false, resumed: [], lines: [] }
     ])
+  })
+
+  it('a report the starter took in a turn that was already over when Koloft heard of it leaves the child not waiting on the starter, yet counts as taken: once the starter is closed, the child’s reply is not handed over a second time, nor is the starter started again for it', async () => {
+    const { h, starter, starterCloses } = await aChildReportedItselfToItsRunningStarter()
+    starter.status = 'working'
+    expect(h.waitsOnAnother('new-tab-session')).toBe(true)
+    h.turnEnded('me', '')
+    h.messaged('me', 'new-tab-session', true)
+    expect(h.waitsOnAnother('new-tab-session')).toBe(false)
+    starterCloses()
+    expect(h.turnEnded('new-tab', 'Found it, as I told you.')).toBe(false)
+    expect(h.resumed).toEqual([])
+    expect(h.lines).toEqual([])
   })
 
   it('what a starter took counts only for the child’s turn it took it in: once a starter whose first report from the child stayed untaken till that turn ended owes the child a reply again and then is closed, a take of the first that reaches Koloft after that turn ended still has Koloft hand the second turn’s reply over, starting the starter again, while a starter that took the second report, whether its take reached Koloft after the report or before it while the child’s turn ran, is not started again, the untaken first not counted against it', async () => {

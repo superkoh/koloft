@@ -668,7 +668,11 @@ async function raiseClaude(kind: Kind, ask: ClaudeAsk): Promise<Raised> {
     surfaces.runtime.recordTurn(tab, isOneKeyOf(keys, [ESC]) ? 'ended' : 'working')
   const backend = claudeBackendIn(world, surfaces.terminals, {
     machine: { run: async () => ({ code: 0, stdout: Buffer.from(''), stderr: '' }) },
-    tracker: { infoOf: () => ({ sessionId: SID }) as never, list: () => [] },
+    tracker: {
+      infoOf: () => ({ sessionId: SID }) as never,
+      list: () => [],
+      escCutItsTurnShortAfter: () => false
+    },
     events: (tabId, event) => surfaces.backends.observe(tabId, event)
   })
   backend.watchLocalHooks(world.regDir)

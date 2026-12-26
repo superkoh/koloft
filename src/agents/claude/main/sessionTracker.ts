@@ -707,6 +707,8 @@ interface Tracked {
   promptSinceLastStop: boolean
   openWhenTheNextPromptCame?: TalkTurn
   turnStoppedWithEsc?: TalkTurn
+  itsMachineSaysEscAt?: number
+  rowStoppedForTheEscAt?: number
   promptedSinceBind: boolean
   fresh: boolean
   historyTurnAwaitsItsStop: boolean
@@ -933,6 +935,14 @@ export class SessionTracker extends EventEmitter<{
         t?.lastStopAt,
         event.failed
       )
+    }
+    if (event.type === 'prompt' && event.cutShortBeforeItWasRead) {
+      if (!t) return
+      t.statusSeq++
+      if (t.rowStoppedForTheEscAt === t.itsMachineSaysEscAt) return
+      this.applyStatus(t, 'working')
+      this.stopTheRowForTheEsc(t)
+      return
     }
     const turn = turnOf(event)
     if (turn === 'working' || turn === 'approval') this.recordHookTurn(tabId, turn)
@@ -2171,7 +2181,20 @@ export class SessionTracker extends EventEmitter<{
     if (this.runtime.turnSince(tabId) > t.lastInterruptTs) return
     await this.refreshProcs(t, true)
     if (this.tracked.get(tabId) !== t || this.runtime.turnSince(tabId) > t.lastInterruptTs) return
+    this.stopTheRowForTheEsc(t)
+  }
+
+  private stopTheRowForTheEsc(t: Tracked): void {
+    t.rowStoppedForTheEscAt = t.itsMachineSaysEscAt
     this.applyStatus(t, 'ended', this.judgeReported(t))
+  }
+
+  escCutItsTurnShortAfter(tabId: string, hookRanAtSeconds: number): boolean {
+    const t = this.tracked.get(tabId)
+    if (t?.itsMachineSaysEscAt === undefined) return false
+    const open = t.turns.open()
+    const aNewerTurnIsOpen = !!open && open !== t.turnStoppedWithEsc
+    return !aNewerTurnIsOpen && hookRanAtSeconds * 1000 <= t.itsMachineSaysEscAt
   }
 
   private async tailSubagents(t: Tracked): Promise<boolean> {
@@ -2432,6 +2455,7 @@ export class SessionTracker extends EventEmitter<{
           const at = isFinite(recTs) ? recTs : Date.now()
           if (at > t.lastInterruptTs) t.lastInterruptTs = at
           t.turnStoppedWithEsc = t.turns.open()
+          t.itsMachineSaysEscAt = recordTime(obj)
           return 'interrupt'
         }
         return null
