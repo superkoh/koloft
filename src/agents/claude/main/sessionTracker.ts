@@ -674,6 +674,7 @@ interface Tracked {
   lastMainActivityTs: number
   lastTalkAt: number
   lastStopAt?: number
+  promptIdOfTheLastStop?: string
   bindMs: number
   historyBeforeMs: number
   resetMs: number
@@ -892,9 +893,11 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
-  noteWhenItStopped(tabId: string, atSeconds: unknown): void {
+  noteWhenItStopped(tabId: string, atSeconds: unknown, promptId?: string): void {
     const t = this.tracked.get(tabId)
-    if (t && typeof atSeconds === 'number') t.lastStopAt = atSeconds * 1000
+    if (!t) return
+    if (typeof atSeconds === 'number') t.lastStopAt = atSeconds * 1000
+    t.promptIdOfTheLastStop = promptId
   }
 
   receive(tabId: string, event: SessionEvent): void {
@@ -934,12 +937,12 @@ export class SessionTracker extends EventEmitter<{
         hasAPromptOfItsOwn,
         openWhenItsPromptCame,
         t?.lastStopAt,
+        t?.promptIdOfTheLastStop,
         event.failed
       )
     }
     if (event.type === 'prompt' && event.cutShortBeforeItWasRead) {
       if (!t) return
-      t.statusSeq++
       if (t.rowStoppedForTheEscAt === t.itsMachineSaysEscAt) return this.runtime.clearFailed(tabId)
       this.applyStatus(t, 'working')
       this.stopTheRowForTheEsc(t)
@@ -1061,8 +1064,9 @@ export class SessionTracker extends EventEmitter<{
     }
     const open = t.turns.open()
     const parsedError = open?.cutShort === 'failed' ? open.error : undefined
+    const aLaterPromptCame = t.promptSinceLastStop
     const turnFailed =
-      failed !== undefined
+      failed !== undefined && !aLaterPromptCame
         ? parsedError || t.lastTurnError || failed
         : open?.cutShort === 'failed'
           ? (open.error ?? '')
@@ -1084,6 +1088,7 @@ export class SessionTracker extends EventEmitter<{
     hasAPromptOfItsOwn: boolean,
     openWhenItsPromptCame: TalkTurn | undefined,
     itsMachineSaysAt: number | undefined,
+    promptId: string | undefined,
     failed?: string
   ): Promise<void> {
     const t = this.tracked.get(tabId)
@@ -1105,6 +1110,12 @@ export class SessionTracker extends EventEmitter<{
       return this.emitTurnEnded(t, readAsHistory, false)
     }
     const turn = itsSessionIsStillBound ? this.turnItsStopEnds(t, openWhenItsPromptCame) : undefined
+    if (
+      turn &&
+      turn === t.turnStoppedWithEsc &&
+      this.stoppedBeforeTheTurnEscStopped(t, turn, itsMachineSaysAt, promptId)
+    )
+      return
     const itsTurnWasCaughtUpAsHistory = t.historyTurnAwaitsItsStop
     t.historyTurnAwaitsItsStop = false
     const itsOwnStopCameAlready = t.stopsBeforeTheirLines.some((s) => s.itsTurn === turn)
@@ -2190,17 +2201,31 @@ export class SessionTracker extends EventEmitter<{
     this.applyStatus(t, 'ended', this.judgeReported(t))
   }
 
+  private saysAnotherTurnThanEscStopped(t: Tracked, promptId: string | undefined): boolean {
+    return !!promptId && !!t.promptIdStoppedWithEsc && promptId !== t.promptIdStoppedWithEsc
+  }
+
+  // CC§2
+  private stoppedBeforeTheTurnEscStopped(
+    t: Tracked,
+    turnEscStopped: TalkTurn,
+    stoppedAt: number | undefined,
+    promptId: string | undefined
+  ): boolean {
+    if (cameAfterTheStop(turnEscStopped.at, stoppedAt)) return true
+    const inTheSameSecond = stoppedAt !== undefined && turnEscStopped.at >= stoppedAt
+    return inTheSameSecond && this.saysAnotherTurnThanEscStopped(t, promptId)
+  }
+
   // CC§2
   escCutItsTurnShortAfter(tabId: string, hookRanAtSeconds: number, promptId?: string): boolean {
     const t = this.tracked.get(tabId)
     if (t?.itsMachineSaysEscAt === undefined) return false
     const open = t.turns.open()
     if (open && open !== t.turnStoppedWithEsc) return false
-    const stoppedId = t.promptIdStoppedWithEsc
-    if (promptId && promptId === stoppedId) return true
+    if (promptId && promptId === t.promptIdStoppedWithEsc) return true
     const hookRanAt = hookRanAtSeconds * 1000
-    const isOfAnotherTurn = !!promptId && !!stoppedId
-    return isOfAnotherTurn
+    return this.saysAnotherTurnThanEscStopped(t, promptId)
       ? cameAfterTheStop(t.itsMachineSaysEscAt, hookRanAt)
       : hookRanAt <= t.itsMachineSaysEscAt
   }

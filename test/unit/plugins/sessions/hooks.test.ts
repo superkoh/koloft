@@ -456,6 +456,19 @@ esac
     }
   )
 
+  // CC§2
+  it.each(['prompt', 'stop', 'stop-failed', 'notify'])(
+    'a %s report says which turn it is of when Claude names it, whatever id the owner’s own words hold, and nothing of it when Claude does not',
+    (event) => {
+      const itsTurn = '2f6d1c9e-7a35-4b0c-9d2e-3a5b7c9d1e2f'
+      const words = { session_id: 'sess-abc', message: 'x', prompt: 'say {"prompt_id":"not-this"}' }
+      fire('tabTurn', event, { prompt_id: itsTurn, ...words })
+      fire('tabTurn', event, words)
+      const reports = readStatusLog('tabTurn') as unknown as { promptId?: string }[]
+      expect(reports.map((r) => r.promptId)).toEqual([itsTurn, undefined])
+    }
+  )
+
   // CC§11 CC§13
   describe('sessions messaging each other with SendMessage', () => {
     const SENDER = '1425a153-9a1b-45b1-a727-b05f5a9c490e'

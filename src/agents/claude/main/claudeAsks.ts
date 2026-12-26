@@ -353,6 +353,10 @@ export class ClaudeAsks implements AgentAsks {
     return ask && this.pending(ask)
   }
 
+  aSubagentAsks(tab: string): boolean {
+    return !!this.openAsk(tab)?.payload.agent_id
+  }
+
   askShown(tab: string): PendingAsk | undefined {
     const open = this.openAsk(tab)
     if (open?.hook) return this.pending(open)

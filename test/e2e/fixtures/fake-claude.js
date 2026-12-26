@@ -364,12 +364,16 @@ function showWhatTheOtherStartHooksSay(source) {
       } catch {}
   }
 }
+// CC§2
+let promptId
+let turnHeld = false
 function fireHook(event, payload) {
   if (event === 'start') showWhatTheOtherStartHooksSay(payload.source)
+  if (event === 'prompt' && !turnHeld) promptId = require('crypto').randomUUID()
   const cmd = hooks?.[EVENT_KEY[event]]?.[0]?.hooks?.[0]?.command
   if (!cmd) return ''
   // CC§1
-  const body = 'session_id' in payload ? payload : { ...payload, session_id: sessionId }
+  const body = { session_id: sessionId, ...(promptId && { prompt_id: promptId }), ...payload }
   let out = ''
   try {
     out = cp.execSync(cmd, {
@@ -415,7 +419,9 @@ function keepGoingIfStopped(out, payload) {
 const ALWAYS_HAS_A_TIME = new Set(['user', 'assistant', 'attachment'])
 function append(lines) {
   const timestamp = new Date().toISOString()
-  const timed = lines.map((l) => (ALWAYS_HAS_A_TIME.has(l.type) ? { timestamp, ...l } : l))
+  const timed = lines
+    .map((l) => (ALWAYS_HAS_A_TIME.has(l.type) ? { timestamp, ...l } : l))
+    .map((l) => (promptId && l.type === 'user' ? { promptId, ...l } : l))
   fs.appendFileSync(transcript, timed.map((l) => JSON.stringify(l)).join('\n') + '\n')
 }
 
@@ -773,7 +779,7 @@ function fireWaitingHook(event, payload) {
       if (waitingHook === child) waitingHook = null
       resolve(out)
     })
-    child.stdin.end(JSON.stringify({ ...payload, session_id: sessionId }))
+    child.stdin.end(JSON.stringify({ ...payload, session_id: sessionId, prompt_id: promptId }))
   })
 }
 
@@ -960,7 +966,6 @@ function lastPlanAsked() {
     .map((c) => c.input.plan)
     .at(-1)
 }
-let turnHeld = false
 let dialogOnScreen = false
 const waitedOnTheDialog = []
 const SAID_BY_KOLOFT = '(From Koloft:) '

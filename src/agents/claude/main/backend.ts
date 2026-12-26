@@ -1572,7 +1572,7 @@ export class ClaudeBackend implements SessionBackend {
     if (part !== 'itsEvent') {
       this.noteSend(obj.tabId, obj)
       if (obj.event === 'stop' || obj.event === 'stop-failed')
-        this.d.tracker.noteWhenItStopped(obj.tabId, obj.at)
+        this.d.tracker.noteWhenItStopped(obj.tabId, obj.at, obj[PROMPT_ID_FIELD])
       // CC§8
       if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
       if (obj.event === SHELL_WROTE_EVENT)
@@ -1593,8 +1593,10 @@ export class ClaudeBackend implements SessionBackend {
         obj.at,
         askedInItsTurn?.prompt_id ?? obj[PROMPT_ID_FIELD]
       )
-    const mayOutliveTheTurn = !!askedInItsTurn?.agent_id
-    if (cutShortSince && !mayOutliveTheTurn && (askedInItsTurn || event?.type === 'notify')) return
+    const asksForTheStoppedTurn =
+      (askedInItsTurn && !askedInItsTurn.agent_id) ||
+      (event?.type === 'notify' && !this.asks.aSubagentAsks(obj.tabId))
+    if (cutShortSince && asksForTheStoppedTurn) return
     if (cutShortSince && event?.type === 'prompt') event.cutShortBeforeItWasRead = true
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj, cutShortSince)

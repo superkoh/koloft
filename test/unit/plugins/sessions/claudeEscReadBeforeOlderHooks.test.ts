@@ -4,10 +4,11 @@ import path from 'path'
 import type { ClaudeBackend, ClaudeBackendDeps } from '../../../../src/agents/claude/main/backend'
 import type { PendingAsk } from '@core/agent/ask'
 import type { SessionEvent } from '@shared/sessionEvent'
-import type { SessionStatus } from '@shared/types'
+import type { BackgroundItem, SessionStatus } from '@shared/types'
 import { encodeCwd } from '@shared/cwdKey'
 import {
   FROM_SESSION_FIELD,
+  PROMPT_ID_FIELD,
   SENT_TO_A_SESSION_EVENT,
   TO_SESSION_FIELD
 } from '../../../../src/agents/claude/main/claudeHooks'
@@ -38,6 +39,8 @@ vi.mock('electron', async () => {
 })
 
 const LAST_WORDS_WAIT_THE_OWNER_CAN_PRESS_ESC_WITHIN_MS = 5000
+const PAST_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS =
+  LAST_WORDS_WAIT_THE_OWNER_CAN_PRESS_ESC_WITHIN_MS + 1000
 
 useSessionTrackers(
   LAST_WORDS_WAIT_THE_OWNER_CAN_PRESS_ESC_WITHIN_MS,
@@ -51,17 +54,35 @@ const MACHINE = 'devbox'
 const TMUX = `k-${SID}`
 const CWD = '/home/koh/app'
 const BEFORE_THE_ESC_MS = 2500
-const TITLE_WRITTEN_LAST = 'renamed after the Esc'
 const ASKS_FOR_PERMISSION = { message: 'Claude needs your permission to use Bash' }
 const OVERLOADED = { message: 'API Error: 529 Overloaded' }
-const ITS_QUESTION = {
+// CC§2
+const THE_TURN_BEFORE = '41380000-0011-4000-8222-222222222222'
+const THE_STOPPED_TURN = '41380000-0012-4000-8222-222222222222'
+const A_NEW_TURN = '41380000-0013-4000-8222-222222222222'
+const NOT_SAID = undefined
+type TurnId = string | undefined
+const hookOf = (id: TurnId): object => ({ [PROMPT_ID_FIELD]: id })
+const recordOf = (id: TurnId, line: unknown): object => ({ ...(line as object), promptId: id })
+const asksFor = (command: string, id: TurnId, over: object = {}): object => ({
   ask: {
     session_id: SID,
+    prompt_id: id,
     hook_event_name: 'PermissionRequest',
     tool_name: 'Bash',
-    tool_input: { command: 'npm run build' }
+    tool_input: { command },
+    ...over
   }
-}
+})
+const SECONDS_EARLIER = 'seconds before the stopped one began'
+const IN_THAT_VERY_SECOND = 'in the very second the stopped one began'
+const HOW_THE_TURN_BEFORE_IS_HEARD_TO_END = [
+  { ran: SECONDS_EARLIER, before: BEFORE_THE_ESC_MS, read: 'read in one go with' },
+  { ran: SECONDS_EARLIER, before: BEFORE_THE_ESC_MS, read: 'read some time before' },
+  { ran: IN_THAT_VERY_SECOND, before: 0, read: 'read in one go with' },
+  { ran: IN_THAT_VERY_SECOND, before: 0, read: 'read some time before' }
+]
+const LEFT_RUNNING = { bgl: 'b7k2:shell' }
 const A_COMMAND_THAT_OPENS_NO_TURN = {
   type: 'user',
   isSidechain: false,
@@ -94,9 +115,11 @@ interface ClaudeTab {
   shows(status: SessionStatus): Promise<void>
   shownSince(): SessionStatus[]
   failure(): string | undefined
+  leftRunning(): BackgroundItem[]
   questionOpen(): PendingAsk | undefined
   turnsHeardToStart(): number
   turnsEnded: { said: string[] }[]
+  turnsReportedAsFailed: string[][]
   messagesTakenFrom: string[]
   heldByIt: Set<string>
   hookRan(...run: HookRun): void
@@ -105,7 +128,7 @@ interface ClaudeTab {
   everythingClaudeWroteIsRead(): Promise<void>
   claudeWrites(line: unknown, writtenAt?: number): number
   claudeWritesATurnThatFailed(writtenAt: number): void
-  ownerPressesEsc(): number
+  ownerPressesEsc(itsTurn?: TurnId): number
   promptAndEscReadInOneGo(prompt: unknown, sentAt: number): void
 }
 
@@ -128,6 +151,11 @@ async function aClaudeTab(where: Where): Promise<ClaudeTab> {
   const tracker = newTracker()
   const runtime = runtimeOf(tracker)
   const ended = turnsEnded(tracker)
+  const turnsReportedAsFailed: string[][] = []
+  tracker.on('turn-ended', (e) => {
+    if (e.turn.cutShort === 'failed' && !e.endedAfterTheNextBegan)
+      turnsReportedAsFailed.push(e.turn.said.map((l) => l.text))
+  })
   const shown: SessionStatus[] = []
   const messagesTakenFrom: string[] = []
   const heldByIt = new Set<string>()
@@ -135,6 +163,7 @@ async function aClaudeTab(where: Where): Promise<ClaudeTab> {
     shown.push(next)
     if (prev === 'working' && next === 'waiting') heldByIt.clear()
   })
+  let titlesWritten = 0
   let sendsRead = 0
   let turnsHeardToStart = 0
   const backend: ClaudeBackend = new ClaudeBackend({
@@ -204,9 +233,11 @@ async function aClaudeTab(where: Where): Promise<ClaudeTab> {
     shows: (wanted) => expect.poll(status, untilRead).toBe(wanted),
     shownSince: () => shown.splice(0),
     failure: () => runtime.failedTurn(TAB),
+    leftRunning: () => tracker.infoOf(TAB)?.background ?? [],
     questionOpen: () => backend.askNow(TAB),
     turnsHeardToStart: () => turnsHeardToStart,
     turnsEnded: ended,
+    turnsReportedAsFailed,
     messagesTakenFrom,
     heldByIt,
     hookRan: (...run) => hooksRanReadInOneGo(run),
@@ -225,26 +256,34 @@ async function aClaudeTab(where: Where): Promise<ClaudeTab> {
       await expect.poll(() => sendsRead, untilRead).toBe(before + 1)
     },
     everythingClaudeWroteIsRead: async () => {
-      claudeWrites({ type: 'custom-title', customTitle: TITLE_WRITTEN_LAST, sessionId: SID })
-      await waitFor(tracker, (s) => s.tabId === TAB && s.title === TITLE_WRITTEN_LAST)
+      const customTitle = `renamed ${++titlesWritten}`
+      claudeWrites({ type: 'custom-title', customTitle, sessionId: SID })
+      await waitFor(tracker, (s) => s.tabId === TAB && s.title === customTitle)
     },
     claudeWrites,
     claudeWritesATurnThatFailed: (writtenAt) => {
-      claudeWrites(human('read the notes', 0), writtenAt)
+      claudeWrites(recordOf(THE_TURN_BEFORE, human('read the notes', 0)), writtenAt)
       claudeWrites(said(text(OVERLOADED.message), 0, { isApiErrorMessage: true }), writtenAt)
     },
-    ownerPressesEsc: () => claudeWrites(ESC),
+    ownerPressesEsc: (...itsTurn) =>
+      claudeWrites(recordOf(itsTurn.length ? itsTurn[0] : THE_STOPPED_TURN, ESC)),
     promptAndEscReadInOneGo: (prompt, sentAt) =>
-      inOneAppend(transcript, [writtenDown(prompt, sentAt), writtenDown(ESC, itsClock())])
+      inOneAppend(transcript, [
+        writtenDown(recordOf(THE_STOPPED_TURN, prompt), sentAt),
+        writtenDown(recordOf(THE_STOPPED_TURN, ESC), itsClock())
+      ])
   }
 }
 
-async function aTurnTheOwnerStoppedWithEsc(where: Where): Promise<ClaudeTab & { escAt: number }> {
+async function aTurnTheOwnerStoppedWithEsc(
+  where: Where,
+  itsTurn: TurnId = THE_STOPPED_TURN
+): Promise<ClaudeTab & { escAt: number }> {
   const tab = await aClaudeTab(where)
-  tab.hookRan('prompt', tab.itsClock())
+  tab.hookRan('prompt', tab.itsClock(), hookOf(itsTurn))
   await tab.shows('working')
-  tab.claudeWrites(human('fix the login', 0))
-  const escAt = tab.ownerPressesEsc()
+  tab.claudeWrites(recordOf(itsTurn, human('fix the login', 0)))
+  const escAt = tab.ownerPressesEsc(itsTurn)
   await tab.shows('waiting')
   tab.shownSince()
   return { ...tab, escAt }
@@ -262,18 +301,25 @@ describe('a Claude Code turn the owner stopped with Esc, when Koloft reads the E
     async ({ line, where }) => {
       const tab = await aClaudeTab(where)
       const fromAnotherSession = line !== 'the owner’s prompt'
-      if (fromAnotherSession) tab.hookRan('prompt', tab.itsClock() - BEFORE_THE_ESC_MS * 2)
+      if (fromAnotherSession)
+        tab.hookRan('prompt', tab.itsClock() - BEFORE_THE_ESC_MS * 2, hookOf(THE_STOPPED_TURN))
       const words = fromAnotherSession
         ? queued('is the build done?', 'peer', 0)
         : human('fix the login', 0)
-      const sentAt = tab.claudeWrites(words, tab.itsClock() - BEFORE_THE_ESC_MS)
+      const sentAt = tab.claudeWrites(
+        recordOf(THE_STOPPED_TURN, words),
+        tab.itsClock() - BEFORE_THE_ESC_MS
+      )
       await tab.shows('working')
       tab.ownerPressesEsc()
       await tab.shows('waiting')
       tab.shownSince()
       const startsHeard = tab.turnsHeardToStart()
 
-      tab.hookRan('prompt', sentAt, fromAnotherSession ? { [FROM_SESSION_FIELD]: SENDER } : {})
+      tab.hookRan('prompt', sentAt, {
+        ...hookOf(THE_STOPPED_TURN),
+        ...(fromAnotherSession && { [FROM_SESSION_FIELD]: SENDER })
+      })
       await tab.everyHookLineIsRead()
       expect(tab.shownSince()).toEqual([])
       expect(tab.status()).toBe('waiting')
@@ -281,7 +327,7 @@ describe('a Claude Code turn the owner stopped with Esc, when Koloft reads the E
       expect(tab.messagesTakenFrom).toEqual(fromAnotherSession ? [SENDER] : [])
       expect(tab.turnsHeardToStart()).toBe(startsHeard + 1)
 
-      tab.claudeWrites(human('now the tests', 0))
+      tab.claudeWrites(recordOf(A_NEW_TURN, human('now the tests', 0)))
       await tab.shows('working')
       expect([...tab.heldByIt]).toEqual([])
     }
@@ -304,11 +350,14 @@ describe('a Claude Code turn the owner stopped with Esc, when Koloft reads the E
     'a row $row goes through the stopped turn once when the late report of its prompt is read: it ends stopped, with no failure left on it, and a second late report changes nothing',
     async ({ where, onceTheEscIsRead, thenShows }) => {
       const tab = await aClaudeTab(where)
-      tab.hookRan('prompt', tab.itsClock() - BEFORE_THE_ESC_MS * 3)
+      tab.hookRan('prompt', tab.itsClock() - BEFORE_THE_ESC_MS * 3, hookOf(THE_TURN_BEFORE))
       await tab.shows('working')
       if (onceTheEscIsRead === 'waiting') {
         tab.claudeWritesATurnThatFailed(tab.itsClock() - BEFORE_THE_ESC_MS * 3)
-        tab.hookRan('stop-failed', tab.itsClock() - BEFORE_THE_ESC_MS * 2, OVERLOADED)
+        tab.hookRan('stop-failed', tab.itsClock() - BEFORE_THE_ESC_MS * 2, {
+          ...hookOf(THE_TURN_BEFORE),
+          ...OVERLOADED
+        })
         await tab.shows('waiting')
         expect(tab.failure()).toBe(OVERLOADED.message)
       }
@@ -318,49 +367,108 @@ describe('a Claude Code turn the owner stopped with Esc, when Koloft reads the E
       expect(tab.status()).toBe(onceTheEscIsRead)
       tab.shownSince()
 
-      tab.hookRan('prompt', sentAt)
+      tab.hookRan('prompt', sentAt, hookOf(THE_STOPPED_TURN))
       await tab.everyHookLineIsRead()
       expect(tab.shownSince()).toEqual(thenShows)
       expect(tab.failure()).toBeUndefined()
 
-      tab.hookRan('prompt', sentAt)
+      tab.hookRan('prompt', sentAt, hookOf(THE_STOPPED_TURN))
       await tab.everyHookLineIsRead()
       expect(tab.shownSince()).toEqual([])
     }
   )
 
   // CC§34
-  it('the report that the turn before failed, read in one go with the late report of the stopped prompt, does not mark the stopped row as failed', async () => {
-    const tab = await aClaudeTab(ON_A_MACHINE)
-    tab.hookRan('prompt', tab.itsClock() - BEFORE_THE_ESC_MS * 3)
-    await tab.shows('working')
-    tab.claudeWritesATurnThatFailed(tab.itsClock() - BEFORE_THE_ESC_MS * 3)
-    const sentAt = tab.claudeWrites(human('fix the login', 0), tab.itsClock() - BEFORE_THE_ESC_MS)
-    tab.ownerPressesEsc()
-    await tab.shows('waiting')
-    tab.shownSince()
+  it.each(HOW_THE_TURN_BEFORE_IS_HEARD_TO_END)(
+    'the report that the turn before failed $ran, $read the late report of the stopped prompt, leaves no failure on the stopped row and is not told as a second end of the stopped turn',
+    async ({ read, before }) => {
+      const tab = await aClaudeTab(ON_A_MACHINE)
+      tab.hookRan('prompt', tab.itsClock() - BEFORE_THE_ESC_MS * 3, hookOf(THE_TURN_BEFORE))
+      await tab.shows('working')
+      tab.claudeWritesATurnThatFailed(tab.itsClock() - BEFORE_THE_ESC_MS * 3)
+      const sentAt = tab.claudeWrites(
+        recordOf(THE_STOPPED_TURN, human('fix the login', 0)),
+        tab.itsClock() - BEFORE_THE_ESC_MS
+      )
+      tab.ownerPressesEsc()
+      await tab.shows('waiting')
+      tab.shownSince()
 
-    tab.hooksRanReadInOneGo(
-      ['stop-failed', sentAt - BEFORE_THE_ESC_MS, OVERLOADED],
-      ['prompt', sentAt]
-    )
-    await tab.everyHookLineIsRead()
-    await tab.everythingClaudeWroteIsRead()
-    expect(tab.failure()).toBeUndefined()
-    expect(tab.shownSince()).toEqual([])
-    expect(tab.status()).toBe('waiting')
-  })
+      const failed: HookRun = [
+        'stop-failed',
+        sentAt - before,
+        { ...hookOf(THE_TURN_BEFORE), ...OVERLOADED }
+      ]
+      const prompted: HookRun = ['prompt', sentAt, hookOf(THE_STOPPED_TURN)]
+      if (read === 'read some time before') {
+        tab.hookRan(...failed)
+        await expect
+          .poll(tab.failure, { timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS })
+          .toBe(OVERLOADED.message)
+        tab.hookRan(...prompted)
+      } else tab.hooksRanReadInOneGo(failed, prompted)
+      await tab.everyHookLineIsRead()
+      await tab.everythingClaudeWroteIsRead()
+      expect(tab.failure()).toBeUndefined()
+
+      await new Promise((r) => setTimeout(r, PAST_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS))
+      expect(tab.turnsReportedAsFailed).toEqual([])
+      expect(tab.shownSince()).toEqual([])
+      expect(tab.status()).toBe('waiting')
+    }
+  )
+
+  // CC§8
+  it.each(HOW_THE_TURN_BEFORE_IS_HEARD_TO_END)(
+    'the report that the turn before ended $ran and left a command running, $read the late report of the stopped prompt, keeps that command on the row, which shows it still has work, and is not told as the end of the stopped turn',
+    async ({ read, before }) => {
+      const tab = await aClaudeTab(ON_A_MACHINE)
+      tab.hookRan('prompt', tab.itsClock() - BEFORE_THE_ESC_MS * 3, hookOf(THE_TURN_BEFORE))
+      await tab.shows('working')
+      for (const line of [human('start the build', 0), said(text('It runs.'), 0)])
+        tab.claudeWrites(recordOf(THE_TURN_BEFORE, line), tab.itsClock() - BEFORE_THE_ESC_MS * 3)
+      const sentAt = tab.claudeWrites(
+        recordOf(THE_STOPPED_TURN, human('fix the login', 0)),
+        tab.itsClock() - BEFORE_THE_ESC_MS
+      )
+      tab.ownerPressesEsc()
+      await tab.shows('waiting')
+      tab.shownSince()
+
+      const ended: HookRun = [
+        'stop',
+        sentAt - before,
+        { ...hookOf(THE_TURN_BEFORE), ...LEFT_RUNNING }
+      ]
+      const prompted: HookRun = ['prompt', sentAt, hookOf(THE_STOPPED_TURN)]
+      if (read === 'read some time before') {
+        tab.hookRan(...ended)
+        await tab.shows('working')
+        tab.hookRan(...prompted)
+      } else tab.hooksRanReadInOneGo(ended, prompted)
+      await tab.everyHookLineIsRead()
+      await tab.shows('working')
+      const itsCommand = expect.objectContaining({ id: 'b7k2', kind: 'command', state: 'working' })
+      expect(tab.leftRunning()).toEqual([itsCommand])
+
+      await new Promise((r) => setTimeout(r, PAST_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS))
+      expect(tab.turnsEnded.map((t) => t.said)).not.toContainEqual(['fix the login'])
+      expect(tab.leftRunning()).toEqual([itsCommand])
+      expect(tab.shownSince()).toEqual(['working'])
+    }
+  )
 
   it('a slash command stopped with Esc while the turn before still waited for its last words leaves the row stopped, with nobody waiting on it, when the late report of another session’s message is read only after that turn has ended', async () => {
     const tab = await aClaudeTab(ON_A_MACHINE)
-    tab.hookRan('prompt', tab.itsClock())
+    tab.hookRan('prompt', tab.itsClock(), hookOf(THE_TURN_BEFORE))
     await tab.shows('working')
     for (const line of [human('read the notes', 0), ...toolCallAndItsResult('toolu_read')])
-      tab.claudeWrites(line)
+      tab.claudeWrites(recordOf(THE_TURN_BEFORE, line))
     await tab.everythingClaudeWroteIsRead()
-    tab.hookRan('stop', tab.itsClock())
+    tab.hookRan('stop', tab.itsClock(), hookOf(THE_TURN_BEFORE))
     await tab.shows('waiting')
-    tab.hookRan('prompt', tab.claudeWrites(A_COMMAND_THAT_OPENS_NO_TURN))
+    const commandAt = tab.claudeWrites(recordOf(THE_STOPPED_TURN, A_COMMAND_THAT_OPENS_NO_TURN))
+    tab.hookRan('prompt', commandAt, hookOf(THE_STOPPED_TURN))
     await tab.shows('working')
     const escAt = tab.ownerPressesEsc()
     await tab.shows('waiting')
@@ -370,7 +478,10 @@ describe('a Claude Code turn the owner stopped with Esc, when Koloft reads the E
       .toEqual([expect.objectContaining({ said: ['read the notes'] })])
     tab.shownSince()
 
-    tab.hookRan('prompt', escAt, { [FROM_SESSION_FIELD]: SENDER })
+    tab.hookRan('prompt', escAt, {
+      ...hookOf(THE_STOPPED_TURN),
+      [FROM_SESSION_FIELD]: SENDER
+    })
     await tab.everyHookLineIsRead()
     expect(tab.shownSince()).toEqual([])
     expect(tab.status()).toBe('waiting')
@@ -380,38 +491,104 @@ describe('a Claude Code turn the owner stopped with Esc, when Koloft reads the E
 
   it('a new line the owner sent after the Esc keeps the row working when the older line’s report comes in after it', async () => {
     const tab = await aTurnTheOwnerStoppedWithEsc(ON_A_MACHINE)
-    const sentAt = tab.claudeWrites(human('now the tests', 0))
+    const sentAt = tab.claudeWrites(recordOf(A_NEW_TURN, human('now the tests', 0)))
     await tab.shows('working')
     tab.shownSince()
 
-    tab.hookRan('prompt', tab.escAt - BEFORE_THE_ESC_MS)
-    tab.hookRan('prompt', sentAt)
+    tab.hookRan('prompt', tab.escAt - BEFORE_THE_ESC_MS, hookOf(THE_STOPPED_TURN))
+    tab.hookRan('prompt', sentAt, hookOf(A_NEW_TURN))
     await tab.everyHookLineIsRead()
     expect(tab.shownSince()).toEqual([])
     expect(tab.status()).toBe('working')
   })
 
-  it('a permission question and its notification from before the Esc never make the row ask for the owner, and leave no question open', async () => {
-    const tab = await aTurnTheOwnerStoppedWithEsc(ON_A_MACHINE)
-    tab.hookRan('ask', tab.escAt - BEFORE_THE_ESC_MS, ITS_QUESTION)
-    tab.hookRan('notify', tab.escAt - BEFORE_THE_ESC_MS, ASKS_FOR_PERMISSION)
+  it.each([
+    { saying: 'that they are of the stopped turn', says: THE_STOPPED_TURN, before: 0 },
+    { saying: 'no turn, as an older hook script writes them', says: NOT_SAID, before: 0 },
+    {
+      saying: 'another turn, but written seconds earlier',
+      says: THE_TURN_BEFORE,
+      before: BEFORE_THE_ESC_MS
+    }
+  ])(
+    'late reports of a message, a permission question and its notification saying $saying count as from before the Esc, in its very second too: the row stays stopped, with no question open and nobody waiting on it, until Claude writes down a prompt that came after it',
+    async ({ says, before }) => {
+      const tab = await aTurnTheOwnerStoppedWithEsc(ON_A_MACHINE, says && THE_STOPPED_TURN)
+      const ranAt = tab.escAt - before
+      tab.hookRan('prompt', ranAt, { ...hookOf(says), [FROM_SESSION_FIELD]: SENDER })
+      tab.hookRan('ask', ranAt, asksFor('npm run build', says))
+      tab.hookRan('notify', ranAt, { ...hookOf(says), ...ASKS_FOR_PERMISSION })
+      await tab.everyHookLineIsRead()
+      expect(tab.shownSince()).toEqual([])
+      expect(tab.status()).toBe('waiting')
+      expect(tab.questionOpen()).toBeUndefined()
+      expect([...tab.heldByIt]).toEqual([])
+
+      tab.claudeWrites(recordOf(says && A_NEW_TURN, human('now the tests', 0)))
+      await tab.shows('working')
+    }
+  )
+
+  it('a permission question read before the Esc does not make the row ask for the owner when its notification is read only after it', async () => {
+    const tab = await aClaudeTab(ON_A_MACHINE)
+    const sentAt = tab.itsClock()
+    tab.hookRan('prompt', sentAt, hookOf(THE_STOPPED_TURN))
+    tab.claudeWrites(recordOf(THE_STOPPED_TURN, human('fix the login', 0)), sentAt)
+    tab.hookRan('ask', sentAt, asksFor('npm run build', THE_STOPPED_TURN))
+    await expect
+      .poll(() => JSON.stringify(tab.questionOpen()), {
+        timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS
+      })
+      .toContain('npm run build')
+    const escAt = tab.ownerPressesEsc()
+    await tab.shows('waiting')
+    tab.shownSince()
+
+    tab.hookRan('notify', escAt, { ...hookOf(THE_STOPPED_TURN), ...ASKS_FOR_PERMISSION })
     await tab.everyHookLineIsRead()
     expect(tab.shownSince()).toEqual([])
     expect(tab.status()).toBe('waiting')
-    expect(tab.questionOpen()).toBeUndefined()
   })
 
-  it('a prompt, a permission question and its notification reported in the same second as the Esc count as from before it: the row stays stopped with no question open, and shows working once Claude writes down a prompt that really came after it', async () => {
-    const tab = await aTurnTheOwnerStoppedWithEsc(ON_A_MACHINE)
-    tab.hookRan('prompt', tab.escAt)
-    tab.hookRan('ask', tab.escAt, ITS_QUESTION)
-    tab.hookRan('notify', tab.escAt, ASKS_FOR_PERMISSION)
-    await tab.everyHookLineIsRead()
-    expect(tab.shownSince()).toEqual([])
-    expect(tab.status()).toBe('waiting')
-    expect(tab.questionOpen()).toBeUndefined()
+  it.each([
+    { where: ON_THIS_MAC, line: 'another session’s message' },
+    { where: ON_A_MACHINE, line: 'another session’s message' },
+    { where: ON_THIS_MAC, line: 'the owner’s own line' }
+  ] as const)(
+    '$where, $line that starts a new turn in the very second of the Esc shows the row working and its sender waiting, though its report is read before the line itself, and then the permission question that turn asks',
+    async ({ where, line }) => {
+      const tab = await aTurnTheOwnerStoppedWithEsc(where)
+      const fromAnotherSession = line === 'another session’s message'
+      const waiting = fromAnotherSession ? [SENDER] : []
+      tab.hookRan('prompt', tab.escAt, {
+        ...hookOf(A_NEW_TURN),
+        ...(fromAnotherSession && { [FROM_SESSION_FIELD]: SENDER })
+      })
+      await tab.everyHookLineIsRead()
+      expect(tab.shownSince()).toEqual(['working'])
+      expect([...tab.heldByIt]).toEqual(waiting)
 
-    tab.claudeWrites(human('now the tests', 0))
-    await tab.shows('working')
+      const origin = { kind: fromAnotherSession ? 'peer' : 'human' }
+      tab.claudeWrites({ ...recordOf(A_NEW_TURN, human('now the tests', 0)), origin })
+      await tab.everythingClaudeWroteIsRead()
+      expect(tab.shownSince()).toEqual([])
+      expect([...tab.heldByIt]).toEqual(waiting)
+
+      tab.hookRan('ask', tab.escAt, asksFor('npm test', A_NEW_TURN))
+      tab.hookRan('notify', tab.escAt, { ...hookOf(A_NEW_TURN), ...ASKS_FOR_PERMISSION })
+      await tab.shows('approval')
+      expect(JSON.stringify(tab.questionOpen())).toContain('npm test')
+    }
+  )
+
+  // CC§14
+  it('a background agent’s permission question from before the Esc, which stops only the main turn, is still open and shown on the row', async () => {
+    const tab = await aTurnTheOwnerStoppedWithEsc(ON_A_MACHINE)
+    const ranAt = tab.escAt - BEFORE_THE_ESC_MS
+    tab.hookRan('ask', ranAt, asksFor('npm audit', THE_STOPPED_TURN, { agent_id: 'a1b2c3' }))
+    tab.hookRan('notify', ranAt, { ...hookOf(THE_STOPPED_TURN), ...ASKS_FOR_PERMISSION })
+    await tab.everyHookLineIsRead()
+    expect(JSON.stringify(tab.questionOpen())).toContain('npm audit')
+    expect(tab.status()).toBe('approval')
   })
 })
