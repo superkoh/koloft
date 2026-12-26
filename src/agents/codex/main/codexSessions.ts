@@ -62,6 +62,7 @@ import {
   codexTabScript,
   HELD_FOLDER,
   CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
+  NO_CODEX_CONFIG_THERE,
   HAS_CODEX_HOME_CMD,
   machineAppServerCmd,
   MachineCodexUpstream,
@@ -1528,13 +1529,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => undefined)
     if (found && needsSignIn(found) && !this.machineSideServers.isOpen(machine))
       return { mayHoldSettings: true, unread: READ_ONCE_SIGNED_IN }
-    const [realCwd = '', projectFolder, noConfigThere] =
+    const [realCwd = '', projectFolder, configThere] =
       found?.stdout.toString('utf8').split('\n') ?? []
     const read = await configReadThrough((ask) => this.withMachineRpc(machine, ask), realCwd || cwd)
     return {
       realCwd: realCwd || cwd,
       mayHoldSettings: projectFolder !== '',
-      ...(noConfigThere && { config: {} }),
+      ...(configThere === NO_CODEX_CONFIG_THERE && { config: {} }),
       ...read
     }
   }
@@ -2561,10 +2562,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const notNow = held || !config || mayBringWhatNobodyWasAskedAbout
     if (!inTheSidebar || !isItOrItsWorktree || notNow) return []
     const answers = record(config.projects)
-    const saidNo = Object.keys(answers).some(
-      (dir) =>
-        record(answers[dir]).trust_level === UNTRUSTED &&
-        [realCwd, barePath(workspace)].some((at) => `${at}/`.startsWith(`${dir}/`))
+    const saidNo = foldersToHold([realCwd, barePath(workspace)]).some(
+      (dir) => record(answers[dir]).trust_level === UNTRUSTED
     )
     return saidNo || answers[realCwd] ? [] : [cwd]
   }

@@ -294,12 +294,14 @@ for f in "${OWNERS_CODEX_HOME}/skills"/*; do
   [ -d "$f" ] && ! also_in_agents "$n" && [ ! -e "$H/skills/$n" ] && ln -sn "$f" "$H/skills/$n" 2>/dev/null
 done`
 
+export const NO_CODEX_CONFIG_THERE = 'no config there'
+
 // CODEX§16
 export const CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ = `d=$(cd "$2" 2>/dev/null && pwd -P)
 printf '%s\\n' "$d"
 until [ -z "$d" ] || [ -f "$d/.codex/config.toml" ] || { [ "$d" != "$HOME" ] && [ -d "$d/.codex/rules" ]; }; do d="\${d%/*}"; done
 printf '%s\\n' "$d"
-[ -n "$d" ] || [ -f "${OWNERS_CODEX_HOME}/config.toml" ] || [ -f "${REMOTE_CODEX_HOME}/config.toml" ] || { echo 'no config there'; exit 0; }
+[ -n "$d" ] || [ -f "${OWNERS_CODEX_HOME}/config.toml" ] || [ -f "${REMOTE_CODEX_HOME}/config.toml" ] || { echo '${NO_CODEX_CONFIG_THERE}'; exit 0; }
 ${REMOTE_ENV_LINES}
 ${CODEX_FIRST_ON_PATH}
 command -v codex >/dev/null 2>&1 && exit 0
