@@ -23,6 +23,7 @@ import { defaultControlDir } from '../../src/main/remote/ssh'
 import { BROWSER } from './helpers/browser'
 import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
 import { boundRemoteSession } from './helpers/remote'
+import { koloftInSession } from './helpers/remoteTab'
 import { koloftOpensAgainWithNoTabToTakeBack } from './helpers/restartTabs'
 import {
   addWorkspace,
@@ -36,6 +37,7 @@ import {
   removeWorkspaceConfirming,
   runIn,
   sendShortcut,
+  startSessionIn,
   terminalText,
   termIds,
   waitBooted,
@@ -52,14 +54,17 @@ import {
 } from './helpers/writeAsks'
 import {
   FAKE_GEMINI_PORT,
+  OLD_SESSIONS_ON_TARGET,
   agyTrustsTheProjectAndFindsKoloftsNode,
   dockerAvailable,
   everyLoginOnTargetGets,
+  giveTargetOldSessionsThatTakeManyCopies,
   installCurlOnTarget,
   installCurlThatNeverAnswersOnTarget,
   installLabSsh,
   installOnTarget,
   installRecordingGhOnTarget,
+  oldSessionsCopiedFromTarget,
   remoteKeyFor,
   runOnTarget,
   startFakeGeminiOnTarget,
@@ -73,6 +78,7 @@ const BACKGROUND_CONNECT_MS = 45_000
 const AGY_DRAWS_ITS_PROMPT_MS = 90_000
 const A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS = 300_000
 const A_TURN_THROUGH_THE_MIRROR_MS = 60_000
+const A_FEW_SYNC_ROUNDS_THAT_EACH_RUN_OUT_OF_TIME_MS = 45_000
 const TURN_LONGER_THAN_A_MIRROR_PULL_MS = 5000
 const A_PLAYWRIGHT_CLI_FETCH_AND_OPEN_MS = 120_000
 const LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC = 'lab-page.test'
@@ -1219,6 +1225,41 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser', {
           permissions: { allow: [OWNERS_RULE] }
         })
+      }
+    )
+  })
+
+  // AGY§8 PLATFORM§34
+  test('E-SSH-A21: koloft session read of an Antigravity session open on the machine, where agy’s old conversations take far more than one copy to come over, soon prints its answer, while the old ones are still coming over', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ page }) => {
+        const soon = { timeout: A_FEW_SYNC_ROUNDS_THAT_EACH_RUN_OUT_OF_TIME_MS }
+        await startSessionIn(page, 'ws-a', { method: 'Claude' })
+        const [beside] = await termIds(page)
+        await addMachine(page, 'kt-key', 'kuser')
+        await agyTabAtItsPromptOn(page, 'kt-key')
+        await runIn(page, centerTerm(page), 'where are the plums')
+        const { id } = await boundAgyOn(page, 'kt-key')
+        const oldOnesHere = oldSessionsCopiedFromTarget(env)
+        await expect
+          .poll(async () => {
+            await koloftInSession(page, beside, `session read ${id}`)
+            return terminalText(page, beside)
+          }, soon)
+          .toContain('Answer to: where are the plums')
+
+        await expect.poll(() => oldSessionsCopiedFromTarget(env), soon).toBeGreaterThan(oldOnesHere)
+        expect(oldSessionsCopiedFromTarget(env)).toBeLessThan(OLD_SESSIONS_ON_TARGET)
+      },
+      (lab) => {
+        fakeAgyOnTheMachine(lab, ['kuser'])
+        giveTargetOldSessionsThatTakeManyCopies(
+          lab,
+          (id) => `.gemini/antigravity-cli/brain/${id}/.system_generated/logs/transcript.jsonl`
+        )
       }
     )
   })

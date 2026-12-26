@@ -5,7 +5,7 @@ import path from 'path'
 import { spawnSync } from 'child_process'
 import { launchMode, RemoteSync, type RemoteTarget } from '../../src/main/remote/sync'
 import { HOOKS_CHANGED } from '../../src/main/remote/install'
-import type { RunResult } from '../../src/main/remote/ssh'
+import { A_COPY_IS_STOPPED_AFTER_MS, type RunResult } from '../../src/main/remote/ssh'
 import { claudeRecordsFolder } from '../../src/agents/claude/main/claudeMirror'
 import { encodeCwd } from '../../src/shared/cwdKey'
 
@@ -822,6 +822,88 @@ it('pulls a folder only when the heartbeat shows its files changed, and again af
   sync.pokeNow('devbox')
   await tick(1)
   expect(rsyncs.slice(-2)).toEqual(['devbox .claude/projects', 'devbox .koloft/hook-sessions'])
+})
+
+describe('while old transcripts too big for one copy are still coming over', () => {
+  const RAN_OUT_OF_TIME: RunResult = { code: null, stdout: '', stderr: '' }
+  const LINK_DROPPED: RunResult = { code: 255, stdout: '', stderr: 'broken pipe' }
+  const OLD = '-home-koh-api/0-old.jsonl'
+  const OPEN = '-home-koh-api/open.jsonl'
+  let roundBeganAt: number
+  let statesWaited: number[]
+
+  function startCopyingWith(
+    copy: (brings: string[], timeoutMs: number) => Promise<RunResult>
+  ): void {
+    statesWaited = []
+    sync = new RemoteSync({
+      run: () => {
+        roundBeganAt = Date.now()
+        return Promise.resolve(ok('k-open\n'))
+      },
+      rsync: (_host, remoteDir, _localDir, flags, timeoutMs) =>
+        remoteDir === '.koloft/hook-sessions'
+          ? Promise.resolve(ok(''))
+          : copy(copiedByRealRsync(flags, [OLD, OPEN]), timeoutMs),
+      listen: () => () => {},
+      targets: () => [target],
+      heartbeatPieces: () => [],
+      onChange: () => {},
+      onHooksPulled: () => statesWaited.push(Date.now() - roundBeganAt)
+    })
+    sync.start()
+  }
+
+  // PLATFORM§34
+  it('a dropped ssh link leaves the open sessions first in the next round, whether it cut the copy of the old ones or of the open ones, and one that cut the open ones ends the copying of that folder for the round', async () => {
+    let copies: string[][] = []
+    let openEnds = ok('')
+    let oldEnd = RAN_OUT_OF_TIME
+    const copiesOfTheRoundWithin = async (ms: number): Promise<string[][]> => {
+      copies = []
+      await tick(ms)
+      return copies
+    }
+    startCopyingWith((brings) => {
+      copies.push(brings)
+      return Promise.resolve(brings.includes(OLD) ? oldEnd : openEnds)
+    })
+    expect(await copiesOfTheRoundWithin(1)).toEqual([[OLD, OPEN]])
+    oldEnd = LINK_DROPPED
+    expect(await copiesOfTheRoundWithin(2000)).toEqual([[OPEN], [OLD, OPEN]])
+    openEnds = LINK_DROPPED
+    expect(await copiesOfTheRoundWithin(2000)).toEqual([[OPEN]])
+    openEnds = ok('')
+    expect(await copiesOfTheRoundWithin(2000)).toEqual([[OPEN], [OLD, OPEN]])
+  })
+
+  // PLATFORM§34
+  it('session states, which come with the hook folder, wait for no more than the time limit of one copy in a round, whatever share of it the open sessions’ own files took, and the old ones get what is left of it', async () => {
+    let openFilesTakeMs = Infinity
+    let oldOnesCopiedForMs = 0
+    const copyTaking = async (ms: number, timeoutMs: number): Promise<RunResult> => {
+      await new Promise((done) => setTimeout(done, Math.min(ms, timeoutMs)))
+      return ms <= timeoutMs ? ok('') : RAN_OUT_OF_TIME
+    }
+    const oldOnesCopiedInRound = async (n: number): Promise<number> => {
+      oldOnesCopiedForMs = 0
+      for (let i = 0; i < 40 && statesWaited.length < n; i++) await tick(1000)
+      expect(statesWaited).toHaveLength(n)
+      expect(statesWaited[n - 1]).toBeLessThanOrEqual(A_COPY_IS_STOPPED_AFTER_MS)
+      return oldOnesCopiedForMs
+    }
+    startCopyingWith(async (brings, timeoutMs) => {
+      if (!brings.includes(OLD)) return copyTaking(openFilesTakeMs, timeoutMs)
+      const began = Date.now()
+      const ended = await copyTaking(Infinity, timeoutMs)
+      oldOnesCopiedForMs = Date.now() - began
+      return ended
+    })
+    expect(await oldOnesCopiedInRound(1)).toBe(A_COPY_IS_STOPPED_AFTER_MS)
+    expect(await oldOnesCopiedInRound(2)).toBe(0)
+    openFilesTakeMs = A_COPY_IS_STOPPED_AFTER_MS * 0.75
+    expect(await oldOnesCopiedInRound(3)).toBe(A_COPY_IS_STOPPED_AFTER_MS * 0.25)
+  })
 })
 
 it('copies no folder the machine says holds no files, so a machine that never ran a Claude Code session shows no sync problem', async () => {

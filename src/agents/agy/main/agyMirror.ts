@@ -3,7 +3,12 @@ import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import { remoteBase } from '../../../main/remote/paths'
 import { sessionNamesHeartbeat } from '@agents/kit/main/sessionNamesOnTheMachine'
 import { AGY_APP_DIR } from './agyStore'
-import { AGY_BRAIN_FLAGS, AGY_REMOTE_BRAIN, AGY_REMOTE_GEMINI } from './agyTab'
+import {
+  AGY_BRAIN_FLAGS,
+  agyBrainFlagsForConversations,
+  AGY_REMOTE_BRAIN,
+  AGY_REMOTE_GEMINI
+} from './agyTab'
 
 const GEMINI_MIRROR = 'agy-gemini'
 
@@ -29,6 +34,7 @@ export function agyFoldersToMirror(landing: string): MirrorFolder[] {
       from: AGY_REMOTE_BRAIN,
       to: path.join(geminiDir, AGY_APP_DIR, 'brain'),
       flags: AGY_BRAIN_FLAGS,
+      flagsForSessions: agyBrainFlagsForConversations,
       holds: 'records'
     },
     {
