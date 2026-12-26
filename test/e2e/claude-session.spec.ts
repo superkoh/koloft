@@ -134,8 +134,8 @@ for (const remote of [false, true]) {
 }
 
 for (const remote of [false, true]) {
-  // CC§2
-  test(`Esc on a ${remote ? 'remote ' : ''}Claude Code permission ask takes its row off waiting for approval at once, and Esc in the middle of a turn takes it off working at once, though Claude fires no Stop for either`, async ({
+  // CC§1 CC§2
+  test(`Esc on a ${remote ? 'remote ' : ''}Claude Code permission ask takes its row off waiting for approval at once, and Esc in the middle of a turn takes it off working at once, though Claude fires no Stop for either, and so does Esc before Claude wrote any text, which its transcript never tells`, async ({
     env
   }) => {
     if (remote) installFakeRemote(env)
@@ -165,6 +165,12 @@ for (const remote of [false, true]) {
       await expect(row).toHaveClass(/\bst-working\b/, { timeout })
       await type('\x1b')
       await expect.poll(interruptions, { timeout }).toBe(2)
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout })
+
+      await type('/hold-before-any-text\r')
+      await expect(row).toHaveClass(/\bst-working\b/, { timeout })
+      await type('\x1b')
+      await expect.poll(interruptions, { timeout }).toBe(3)
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout })
     } finally {
       await quitAndClose(app)

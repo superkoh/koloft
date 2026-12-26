@@ -288,6 +288,7 @@ type StatusLine = HookReport & {
   tmux?: string
   crons?: unknown
   bgl?: string
+  promptId?: string
   fromBeforeThisRun?: boolean
 }
 type PartOfAStatusLine = 'all' | 'itsState' | 'itsEvent'
@@ -299,23 +300,28 @@ const endsATurn = (line: StatusLine): boolean =>
 function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
   openTurnFrom: number
   lastStop?: StatusLine
+  stoppedAsALineMayHaveWaited?: StatusLine
 } {
   let openTurnFrom = -1
   let aLineMayWait = false
+  let stoppedAsALineMayHaveWaited: StatusLine | undefined
   let lastStop: StatusLine | undefined
   linesOfItsSession.forEach((line, i) => {
     if (line.event === 'prompt') {
       aLineMayWait = openTurnFrom >= 0
       openTurnFrom = i
+      stoppedAsALineMayHaveWaited = undefined
     } else if (line.event === TURN_STOPPED_EVENT) {
-      if (!aLineMayWait) openTurnFrom = -1
+      stoppedAsALineMayHaveWaited = aLineMayWait ? line : undefined
+      openTurnFrom = -1
       aLineMayWait = false
     } else if (endsATurn(line)) {
       openTurnFrom = -1
+      stoppedAsALineMayHaveWaited = undefined
       lastStop = line
     }
   })
-  return { openTurnFrom, lastStop }
+  return { openTurnFrom, lastStop, stoppedAsALineMayHaveWaited }
 }
 
 function theTurnOpenAtTheQuitThatEnded(
@@ -1504,7 +1510,7 @@ export class ClaudeBackend implements SessionBackend {
     const sessionId = this.sessionIdOf(tabId)
     if (sessionId) void this.neverRead.tell(sessionId)
     const itsSession = lines.filter((l) => l.event !== 'start' && ownsHookReport(l, sessionId))
-    const { openTurnFrom, lastStop } = whereItsTurnsStand(itsSession)
+    const { openTurnFrom, lastStop, stoppedAsALineMayHaveWaited } = whereItsTurnsStand(itsSession)
     const endedWhileKoloftWasClosed = theTurnOpenAtTheQuitThatEnded(itsSession, fromBeforeThisRun)
     if (endedWhileKoloftWasClosed) {
       this.d.tracker.theNextStopEndsATurnReadAsHistory(
@@ -1526,6 +1532,8 @@ export class ClaudeBackend implements SessionBackend {
       this.readsAgainWhatAskedBefore = false
       return
     }
+    if (stoppedAsALineMayHaveWaited)
+      void this.d.tracker.theLineThatWaitedMayRun(tabId, stoppedAsALineMayHaveWaited.promptId)
     const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
     if (tasksLeft) void this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft)
   }
@@ -1558,7 +1566,6 @@ export class ClaudeBackend implements SessionBackend {
       wrote?: unknown
       level?: unknown
       at?: unknown
-      promptId?: string
     }
     obj.tabId = this.liveTabFor(obj)
     if (!obj.tabId || !this.d.pty.get(obj.tabId)?.alive) return

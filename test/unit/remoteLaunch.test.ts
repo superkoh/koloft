@@ -533,7 +533,7 @@ describe('the Workbench shell of a remote session', () => {
     expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
   })
 
-  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, and the hook files of such a tab whose script an older Koloft already removed, but keeps a hook-folder file no tab is named by, Claude Code's settings file a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
+  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, and the hook files of such a tab whose script an older Koloft already removed, but keeps a hook-folder file no tab is named by, either of Claude Code's two settings files, which a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
     const r = remote()
     typeLine(r, shellLine(r))
     const tabs = path.join(r.machineHome, '.koloft', 'tabs')
@@ -584,7 +584,7 @@ describe('the Workbench shell of a remote session', () => {
       ].map((suffix) => leave(hooks, `${id}${suffix}`))
     ]
     const ended = everyFileOf(tab(1))
-    const settingsOfEnded = leave(tabs, `${tab(1)}.json`)
+    const settingsOfEnded = ['.json', '.interrupt.json'].map((s) => leave(tabs, `${tab(1)}${s}`))
     const running = everyFileOf(tab(2))
     const takenBackFromRunning = everyFileOf(tab(3))
     const takenBackBy = path.join(tabs, `${tab(3)}.started-by`)
@@ -617,7 +617,7 @@ describe('the Workbench shell of a remote session', () => {
         `: > ${JSON.stringify(started)}; sleep 30; :`,
         path.join(tabs, `${tab(2)}.sh`),
         `--settings=${path.join(tabs, `${tab(5)}.json`)}`,
-        `--settings=${path.join(tabs, `${tab(10)}.json`)}`
+        `--settings=${path.join(tabs, `${tab(10)}.interrupt.json`)}`
       ],
       { detached: true, stdio: 'ignore' }
     )
@@ -646,7 +646,7 @@ describe('the Workbench shell of a remote session', () => {
       [...ended, ...startedTheTmuxServer, ...sweptByAnOlderKoloft].filter((f) => fs.existsSync(f))
     ).toEqual([])
     const kept = [
-      settingsOfEnded,
+      ...settingsOfEnded,
       ...sweptByAnOlderKoloftButUsedADayAgo,
       ...sweptByAnOlderKoloftButInABackgroundSession,
       ...notNamedByATab,
@@ -767,6 +767,7 @@ describe('the Workbench shell of a remote session', () => {
 })
 
 const SESSIONS_THERE = 'sessions-there'
+const A_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK = '2.1.334'
 
 interface Box {
   home: string
@@ -798,6 +799,7 @@ function box(
   opts: {
     ensureExit?: number
     claudeExit?: number
+    claudeVersion?: string
     ensureBringsNode?: boolean
     machineToolsAndNoOthers?: string
   } = {}
@@ -880,6 +882,7 @@ exec sh -c "$2" 2>/dev/null
   fs.writeFileSync(
     path.join(bin, 'claude'),
     `#!/bin/sh
+[ "$1" = --version ] && { printf '%s (Claude Code)\\n' ${JSON.stringify(opts.claudeVersion ?? A_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK)}; exit 0; }
 L=${JSON.stringify(logs)}
 n=1
 while ! mkdir "$L/c/$n" 2>/dev/null; do n=$((n+1)); done
@@ -1053,6 +1056,26 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(fs.existsSync(path.join(b.tabs, 'T.env'))).toBe(false)
     expect(res.stdout).toContain('koloft: bravo')
   })
+
+  // CC§1
+  it.each([
+    { version: '2.1.334', named: false },
+    { version: '2.1.335', named: true },
+    { version: '2.2.0', named: true },
+    { version: 'a build of my own', named: false }
+  ])(
+    "asks the machine's claude for its version, as one older than 2.1.335 stops at a warning when its settings name the Interrupt hook: $version, named: $named, every other hook as ever",
+    ({ version, named }) => {
+      const settings = { hooks: { Stop: [], Interrupt: [], SessionEnd: [] } }
+      const b = box(spec({ settings }), { claudeVersion: version })
+      expect(b.run().status).toBe(0)
+      const [flag, file] = b.argv()
+      expect(flag).toBe('--settings')
+      expect(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')).hooks).sort()).toEqual(
+        named ? ['Interrupt', 'SessionEnd', 'Stop'] : ['SessionEnd', 'Stop']
+      )
+    }
+  )
 
   // PLATFORM§76
   it('starting the agent afresh under a tmux name removes the reports an agent of an earlier tab left under that name once no process runs that tab’s script as an agent’s pane, even while the tmux server it started or its own launch shell still names it, and keeps those of a tab still running there, those under another name, and the earlier tab’s other hook files', async () => {

@@ -334,6 +334,7 @@ const EVENT_KEY = {
   prompt: 'UserPromptSubmit',
   stop: 'Stop',
   stopFailure: 'StopFailure',
+  interrupt: 'Interrupt',
   notify: 'Notification',
   ask: 'PermissionRequest',
   compacting: 'PreCompact'
@@ -1100,12 +1101,26 @@ process.stdin.on('data', (chunk) => {
 process.stdin.on('end', () => shutdown('other'))
 const ESC_ALONE = '\x1b'
 const INTERRUPTED = Symbol('interrupted')
+// CC§1
+function escStoppedTheTurn(promptId, reason = 'stop') {
+  fireHook('interrupt', {
+    transcript_path: transcript,
+    cwd,
+    prompt_id: promptId,
+    hook_event_name: 'Interrupt',
+    source: 'user',
+    reason,
+    via: 'terminal'
+  })
+  process.stdout.write('[fake-claude] Interrupted · What should Claude do instead?\r\n> ')
+}
 // CC§2 CC§13 CC§14
-function interruptTheTurn(rejectedToolUseId) {
+function interruptTheTurn({ rejectedToolUseId, promptId = require('crypto').randomUUID() }) {
   const at = new Date().toISOString()
   const said = (content) => ({
     type: 'user',
     timestamp: at,
+    promptId,
     message: { role: 'user', content },
     cwd
   })
@@ -1125,7 +1140,7 @@ function interruptTheTurn(rejectedToolUseId) {
         ]
       : [said([{ type: 'text', text: '[Request interrupted by user]' }])]
   )
-  process.stdout.write('[fake-claude] Interrupted · What should Claude do instead?\r\n> ')
+  escStoppedTheTurn(promptId, rejectedToolUseId ? 'permission_denied' : 'stop')
 }
 // CC§13 CC§14
 function keysOnTheDialog(
@@ -2198,10 +2213,11 @@ function handleLine(line, peerMessage) {
     }, BUSY_TICK_MS)
     return
   }
-  // CC§13
-  if (text === '/hold') {
+  // CC§1 CC§13
+  if (text === '/hold' || text === '/hold-before-any-text') {
+    const promptId = require('crypto').randomUUID()
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
-    append([{ type: 'user', message: { role: 'user', content: text }, cwd }])
+    append([{ type: 'user', promptId, message: { role: 'user', content: text }, cwd }])
     process.stdout.write('[fake-claude] holding the turn until Esc\r\n')
     turnHeld = true
     return void keysOnTheDialog(() => undefined, {
@@ -2209,7 +2225,8 @@ function handleLine(line, peerMessage) {
       escEndsTheTurn: true
     }).then(() => {
       turnHeld = false
-      interruptTheTurn()
+      if (text === '/hold') interruptTheTurn({ promptId })
+      else escStoppedTheTurn(promptId)
     })
   }
   if (text.startsWith('/answer ')) {
@@ -2355,7 +2372,7 @@ function handleLine(line, peerMessage) {
       // CC§14
       const aNo = first.pressed === INTERRUPTED || (name === 'Bash' && first.pressed !== '1')
       if (aNo) waitingHook?.kill('SIGTERM')
-      if (first.pressed === INTERRUPTED) return interruptTheTurn(toolUseId)
+      if (first.pressed === INTERRUPTED) return interruptTheTurn({ rejectedToolUseId: toolUseId })
       picked = await keyed(first.pressed)
     } else if (decision.behavior === 'allow') picked = allowed(decision.updatedInput)
     else if (decision.behavior === 'deny') picked = `Denied: ${decision.message}`
@@ -2370,7 +2387,7 @@ function handleLine(line, peerMessage) {
           })
       }, NOTIFICATION_TRAILS_AN_UNANSWERED_DIALOG_MS)
       const pressed = await key
-      if (pressed === INTERRUPTED) return interruptTheTurn(toolUseId)
+      if (pressed === INTERRUPTED) return interruptTheTurn({ rejectedToolUseId: toolUseId })
       picked = await keyed(pressed)
     }
     append([

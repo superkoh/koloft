@@ -6,7 +6,9 @@ import {
   text,
   at,
   runtimeOf,
-  waitFor
+  toolCallAndItsResult,
+  waitFor,
+  type SessionTracker
 } from '../../helpers/sessionTracker'
 import { markAttached } from '../../../../src/main/tabIds'
 import { MAX_READ_TURNS } from '@shared/turns'
@@ -22,7 +24,7 @@ import {
   QUESTION,
   writtenNow
 } from '../../helpers/tabTakenBack'
-import { reply } from '../../helpers/claudeTurnLines'
+import { queued, reply } from '../../helpers/claudeTurnLines'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -86,6 +88,73 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         .poll(() => tracker.turnsOf(sid, MAX_READ_TURNS)?.at(-1)?.reply, untilEnded)
         .toBe('a later answer')
       expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
+    })
+
+    // CC§1 CC§2
+    const TURN_A = { ...(human(QUESTION, 3) as object), promptId: 'A' }
+    const stoppedA = (sid: string): object => statusLine(sid, 'stopped', { promptId: 'A' })
+    const statusesSeen = (tracker: SessionTracker): string[] => {
+      const seen: string[] = []
+      runtimeOf(tracker).on('status', (e) => seen.push(e.next))
+      return seen
+    }
+
+    it.each([
+      { what: 'before any text', sid: 'c1c1c1c1-0000-4000-8000-000000000901', lines: [] },
+      {
+        what: 'after it took in a second line',
+        sid: 'c1c1c1c1-0000-4000-8000-000000000902',
+        lineTyped: true,
+        lines: [
+          ...toolCallAndItsResult('toolu_a'),
+          queued('and the README', 'human', 4),
+          { ...(human('[Request interrupted by user]', 5) as object), promptId: 'A' }
+        ]
+      }
+    ])(
+      'a turn the person stopped with Esc $what, before Koloft quit, is neither shown working again nor ended anew at the reopen; the next prompt shows working',
+      async ({ sid, lines, lineTyped }) => {
+        const { tracker, itsClaudeGoesOn } = await takenBack(
+          sid,
+          [...OLDER, TURN_A, ...lines],
+          [
+            statusLine(sid, 'start'),
+            statusLine(sid, 'prompt'),
+            ...(lineTyped ? [statusLine(sid, 'prompt')] : []),
+            stoppedA(sid)
+          ],
+          []
+        )
+        const seen = statusesSeen(tracker)
+        await settled()
+        expect(seen).toEqual([])
+
+        itsClaudeGoesOn([statusLine(sid, 'prompt')], [])
+        await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'working')
+      }
+    )
+
+    it('a line that waited when the person stopped the turn before Koloft quit, and whose turn still runs at the reopen, keeps the row working until that turn is stopped too', async () => {
+      const sid = 'c1c1c1c1-0000-4000-8000-000000000903'
+      const { tracker, itsClaudeGoesOn } = await takenBack(
+        sid,
+        [...OLDER, TURN_A, { ...(human('a later question', 5) as object), promptId: 'B' }],
+        [
+          statusLine(sid, 'start'),
+          statusLine(sid, 'prompt'),
+          statusLine(sid, 'prompt'),
+          stoppedA(sid)
+        ],
+        []
+      )
+      const seen = statusesSeen(tracker)
+      await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'working')
+      const once = seen.indexOf('working')
+      await settled()
+      expect(seen.slice(once)).toEqual(['working'])
+
+      itsClaudeGoesOn([statusLine(sid, 'stopped', { promptId: 'B' })], [])
+      await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'waiting')
     })
 
     it('reports the turn that was open when Koloft quit and ended with an API error while it was closed as failed, with that error', async () => {

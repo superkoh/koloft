@@ -1152,6 +1152,18 @@ export class SessionTracker extends EventEmitter<{
     if (t.caughtUp) this.reopenTheTurnAStopIsComingFor(t)
   }
 
+  // CC§2
+  async theLineThatWaitedMayRun(tabId: string, stoppedPromptId = ''): Promise<void> {
+    const t = this.tracked.get(tabId)
+    if (!t) return
+    const seq = t.statusSeq
+    await this.parse(t).catch(() => {})
+    if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
+    if (!this.readLinesOfATurnAfter(t, stoppedPromptId)) return
+    this.theTurnOpenAtTheCatchUpGoesOn(tabId)
+    this.recordHookTurn(tabId, 'working')
+  }
+
   private reopenTheTurnAStopIsComingFor(t: Tracked): void {
     const turn = t.openAtTheCatchUpAndEndedAsHistory
     if (turn && (t.turns.reopen(turn) || t.turns.open() === turn))

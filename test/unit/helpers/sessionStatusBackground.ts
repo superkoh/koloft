@@ -206,11 +206,17 @@ export function queueNotifRec(
 }
 
 // CC§2
-export function interruptRec(cwd: string, atMs = Date.now(), forToolUse = false): unknown {
+export function interruptRec(
+  cwd: string,
+  atMs = Date.now(),
+  forToolUse = false,
+  promptId?: string
+): unknown {
   return {
     type: 'user',
     timestamp: new Date(atMs).toISOString(),
     isSidechain: false,
+    promptId,
     message: {
       role: 'user',
       content: [
@@ -222,6 +228,18 @@ export function interruptRec(cwd: string, atMs = Date.now(), forToolUse = false)
         }
       ]
     },
+    cwd
+  }
+}
+
+// CC§2
+export function promptRec(cwd: string, content: string, promptId: string): unknown {
+  return {
+    type: 'user',
+    timestamp: new Date().toISOString(),
+    isSidechain: false,
+    promptId,
+    message: { role: 'user', content },
     cwd
   }
 }
@@ -324,9 +342,14 @@ export async function bindCaughtUp(
   tracker: SessionTracker,
   tabId: string,
   cwd: string,
-  lines: unknown[]
+  lines: unknown[],
+  onAMachine = false
 ): Promise<string> {
-  tracker.track(tabId, cwd)
+  tracker.track(
+    tabId,
+    cwd,
+    onAMachine ? { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID } : undefined
+  )
   const file = writeJsonl(cwd, SID, lines)
   tracker.bindSession(tabId, file, SID, cwd)
   await waitFor(tracker, (s) => s.tabId === tabId && s.title === 'do some work')

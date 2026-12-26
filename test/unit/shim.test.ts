@@ -14,6 +14,8 @@ vi.mock('electron', async () => {
 
 import { everyAgentsShimScripts, setupShimAsKoloftDoes as setupShim } from './helpers/agentShims'
 import { registeredByTabRoot } from '../../src/agents/claude/main/claudeShim'
+import { writeTabHookSettings } from '../../src/agents/claude/main/claudeHooks'
+import { setupHookScripts } from './helpers/hookScripts'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { NO_USABLE_ACCOUNT, SHIM_FOUND_NO_ACCOUNT_EXIT } from '../../src/shared/accountUsage'
 import { fileNamingTheRunningKoloft } from './helpers/holderFile'
@@ -1305,24 +1307,27 @@ describe('claude shim (scheduled jobs: first prompt + session name ride env vars
   })
 })
 
-describe('claude shim (holds Claude Code to the minimum this Koloft supports)', () => {
+describe('claude shim (asks Claude Code its version, and holds it to the minimum this Koloft supports)', () => {
   const OLDER_YET_LATER_AS_TEXT = '2.1.99'
   let versionedBin: string
   let versionFile: string
   let calls: string
 
-  beforeAll(() => {
-    versionedBin = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-versioned-'))
-    versionFile = path.join(versionedBin, 'version')
-    calls = path.join(versionedBin, 'calls')
+  const writeVersionedClaude = (program: string, versionFile: string): void =>
     fs.writeFileSync(
-      path.join(versionedBin, 'claude'),
+      program,
       '#!/usr/bin/env bash\ncase "$1" in\n' +
         `  --version) printf '%s (Claude Code)\\n' "$(cat ${versionFile})"; exit 0 ;;\n` +
         `  update) echo update >> ${calls}; [ -n "$UPDATES_TO" ] && printf '%s' "$UPDATES_TO" > ${versionFile}; exit 0 ;;\n` +
         `esac\necho "launch $*" >> ${calls}\n`,
       { mode: 0o755 }
     )
+
+  beforeAll(() => {
+    versionedBin = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-versioned-'))
+    versionFile = path.join(versionedBin, 'version')
+    calls = path.join(versionedBin, 'calls')
+    writeVersionedClaude(path.join(versionedBin, 'claude'), versionFile)
   })
 
   afterAll(() => fs.rmSync(versionedBin, { recursive: true, force: true }))
@@ -1330,16 +1335,22 @@ describe('claude shim (holds Claude Code to the minimum this Koloft supports)', 
   const launch = (
     version: string,
     args: string[],
-    updatesTo = ''
-  ): ShimRun & { calls: string[] } => {
+    updatesTo = '',
+    extraEnv: Record<string, string> = {}
+  ): ShimRun & { calls: string[]; settings?: string } => {
     fs.writeFileSync(versionFile, version)
     fs.rmSync(calls, { force: true })
     const r = runShim(args, {
       PATH: `${shimDir}:${versionedBin}:/usr/bin:/bin`,
-      UPDATES_TO: updatesTo
+      UPDATES_TO: updatesTo,
+      ...extraEnv
     })
     const logged = fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n') : []
-    return { ...r, calls: logged.map((l) => l.split(' ')[0]) }
+    return {
+      ...r,
+      calls: logged.map((l) => l.split(' ')[0]),
+      settings: /--settings (\S+)/.exec(logged.at(-1) ?? '')?.[1]
+    }
   }
 
   it('an older one is updated, then the session starts on the new one', () => {
@@ -1362,6 +1373,40 @@ describe('claude shim (holds Claude Code to the minimum this Koloft supports)', 
   it('a launch the shim passes straight through (claude -p) is never checked', () => {
     expect(launch(OLDER_YET_LATER_AS_TEXT, ['-p', 'hi'], '99.0.0').calls).toEqual(['launch'])
   })
+
+  // CC§1
+  it.each([
+    { starts: '2.1.334', onPath: '2.1.334', named: false },
+    { starts: '2.1.335', onPath: '2.1.335', named: true },
+    { starts: '2.2.0', onPath: '2.2.0', named: true },
+    { starts: 'one whose version cannot be read', onPath: 'a build of my own', named: false },
+    {
+      starts: '2.1.335, which its update just brought',
+      onPath: OLDER_YET_LATER_AS_TEXT,
+      updatesTo: '2.1.335',
+      named: true
+    },
+    { starts: "Koloft's own 2.1.335", onPath: '2.1.334', koloftsCopy: '2.1.335', named: true },
+    { starts: "Koloft's own 2.1.334", onPath: '2.1.335', koloftsCopy: '2.1.334', named: false }
+  ])(
+    'a claude older than 2.1.335 stops at a warning when its settings name the Interrupt hook, so they name it only for a claude known to have it, with every other hook as ever: starting $starts while PATH has $onPath, named: $named',
+    ({ onPath, updatesTo, koloftsCopy, named }) => {
+      const env: Record<string, string> = {
+        KOLOFT_HOOK_SETTINGS: writeTabHookSettings(setupHookScripts(), 'tab-shim')
+      }
+      if (koloftsCopy) {
+        env.KOLOFT_CLAUDE_PROGRAM = path.join(versionedBin, 'kolofts-claude')
+        fs.writeFileSync(path.join(versionedBin, 'its-version'), koloftsCopy)
+        writeVersionedClaude(env.KOLOFT_CLAUDE_PROGRAM, path.join(versionedBin, 'its-version'))
+      }
+      const { settings } = launch(onPath, [], updatesTo, env)
+      const { hooks } = JSON.parse(fs.readFileSync(settings!, 'utf8'))
+      expect('Interrupt' in hooks).toBe(named)
+      expect(Object.keys(hooks)).toEqual(
+        expect.arrayContaining(['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd'])
+      )
+    }
+  )
 })
 
 describe('claude shim (nested Koloft instances)', () => {
