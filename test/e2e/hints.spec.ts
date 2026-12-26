@@ -1,6 +1,7 @@
 import fs from 'fs'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
+import { cronDialog } from './helpers/cron'
 import { installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import {
   type AgentName,
@@ -8,6 +9,7 @@ import {
   clickAppMenuItem,
   focusOwner,
   newSessionInWith,
+  openMenu,
   runIn,
   settingsOnDisk,
   snap,
@@ -27,6 +29,7 @@ import { sessionsAskingTheOwner } from '../../src/shared/types'
 const BACKDROP_OUTSET_PX = 4
 const QUEUED_HINT_HOLD_BACK_MS = 1900
 const A_REMOTE_ROW_FOLLOWS_WITHIN_MS = 90_000
+const A_WAITING_HINT_FOLLOWS_THE_CLOSED_DIALOG_WITHIN_MS = 3_000
 
 test.afterEach(({ env }) => killFakeRemote(env))
 
@@ -383,6 +386,41 @@ test.describe('Contextual hints · one card at a time, anchored at its subject, 
       await clickAppMenuItem(app, page, 'toggle-sidebar')
       await expect(page.locator('.side')).toBeVisible()
       await expectAnchoredAt(page, rowSel(b))
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('a hint raised while a dialog is open waits behind it without being used up, and closing the dialog alone brings it up at its row', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const { app, page } = await start(env)
+    try {
+      await startSessionIn(page, 'ws-a')
+      const asking = await shownTabId(page)
+      await startSessionIn(page, 'ws-b')
+      expect(await shownTabId(page)).not.toBe(asking)
+
+      const menu = await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
+      await menu.locator('.mi', { hasText: 'Scheduled jobs' }).click()
+      await expect(cronDialog(page)).toBeVisible()
+
+      await typeIntoHiddenRow(page, asking, '/need-approval')
+      await expect(page.locator(rowSel(asking))).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+      await stayAbsentPastPumpGap(page)
+      await expect(cronDialog(page)).toBeVisible()
+      expect(settingsOnDisk(env).hintsSeen).toEqual([])
+
+      await page.keyboard.press('Escape')
+      await expect(cronDialog(page)).toHaveCount(0)
+      await expect(card(page, 'approval')).toBeVisible({
+        timeout: A_WAITING_HINT_FOLLOWS_THE_CLOSED_DIALOG_WITHIN_MS
+      })
+      await expectAnchoredAt(page, rowSel(asking))
+      await expect
+        .poll(() => settingsOnDisk(env).hintsSeen, { timeout: 20_000 })
+        .toEqual(['approval'])
     } finally {
       await quitAndClose(app)
     }
