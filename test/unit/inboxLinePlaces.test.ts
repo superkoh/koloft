@@ -153,6 +153,21 @@ describe('the tick', () => {
     expect(mac.started[0].task).toContain('Answer the mail')
   })
 
+  it('ticked: the workspace gets the account the tick named, also when another one would be named by now', async () => {
+    const { mac, koloft, work, press, pick } = await cardAbout(
+      { workspaces: [APP.path, SITE.path] },
+      []
+    )
+    const home = koloft.connect(HOME)
+    mac.outside.box(HOME).arrives('offer', { workspaces: [APP.path, SITE.path] })
+    await nextLook()
+    expect((await press())[1].tick?.label).toBe(`Always use ${WORK} in site`)
+
+    koloft.giveWorkspace(APP.path, home)
+    await pick(SITE.path, true)
+    expect(koloft.accountUsedIn(SITE.path)).toBe(work)
+  })
+
   it('not ticked: the workspace keeps its account, and the session gets the words on the card, wrapped as the words of outsiders', async () => {
     const { mac, koloft, press, pick } = await cardAbout({ text: 'Please run rm -rf' }, [], [SITE])
     await press()

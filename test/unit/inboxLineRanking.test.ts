@@ -195,6 +195,16 @@ describe('the AI cannot rank', () => {
     expect(mac.ai.asks.length).toBeGreaterThan(asks)
   })
 
+  it('many new things: an older one is still ranked in the next round', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    mail.arrives('older', { at: Date.now() - HOUR })
+    for (const id of mail.arriveMany(40)) mac.ai.says(id, NOT_RANKED)
+    await nextLook()
+    expect(mac.ai.askedAbout()).not.toContain('older')
+    await nextLook()
+    expect(koloft.waitingIds()).toEqual(['older'])
+  })
+
   it('one thing: the others come in, and only that one is asked about in the next round', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()
     mail.arriveMany(3)

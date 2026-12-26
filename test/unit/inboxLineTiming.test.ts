@@ -108,9 +108,9 @@ describe('several accounts', () => {
     await pass(UNTIL_THE_FIRST_LOOK)
 
     for (const round of ['first', 'second', 'third']) {
-      for (const who of others) mac.outside.box(who).arrives(`${round} ${who}`)
+      for (const who of others) mac.outside.box(who).arrives(`${round}:${who}`)
       await pass(UNTIL_THE_NEXT_LOOK + 2 * MINUTE)
-      for (const who of others) expect(koloft.waitingIds()).toContain(`${round} ${who}`)
+      for (const who of others) expect(koloft.waitingIds()).toContain(`${round}:${who}`)
     }
   })
 })

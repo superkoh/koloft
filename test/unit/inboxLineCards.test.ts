@@ -73,12 +73,64 @@ describe('a thing that waits outside', () => {
     expect(koloft.done()).toMatchObject([{ status: 'It is over' }])
   })
 
-  it('whose card the Inbox cannot take does not hold up the others', async () => {
-    const { koloft, mail } = await koloftWithOneAccount()
+  it('that two accounts see goes to Done when one says it is gone and the other cannot look now', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    koloft.connect(HOME)
+    mail.arrives('party')
+    mac.outside.box(HOME).arrives('party')
+    await nextLook()
+
+    mac.health.set(HOME, 'expired')
+    mac.outside.onLook = (who) => {
+      if (who === HOME) throw new Error('signed out')
+    }
+    await nextLook()
+    expect(koloft.waitingIds()).toEqual(['party'])
+
+    mail.changes('party', { finishedBecause: 'It is over' })
+    await nextLook()
+    expect(koloft.waitingIds()).toEqual([])
+    expect(koloft.done()).toMatchObject([{ status: 'It is over' }])
+  })
+
+  it('that two accounts see in different words has the words of the account its card names, and is ranked once', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    koloft.connect(HOME)
+    mail.arrives('party', { text: `As ${WORK} sees it` })
+    mac.outside.box(HOME).arrives('party', { text: `As ${HOME} sees it` })
+    await nextLook()
+    const asks = mac.ai.asks.length
+    for (let look = 0; look < 3; look++) {
+      await nextLook()
+      const card = koloft.card('party')
+      expect(wordsOn(card)).toContain(`As ${card.where.account} sees it`)
+    }
+    expect(mac.ai.asks).toHaveLength(asks)
+  })
+
+  it('whose card the Inbox cannot take does not take the place of the next one', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount({ settings: { cards: 1 } })
     mail.arrives('nameless', { title: '' })
+    mac.ai.says('nameless', { score: 99 })
     mail.arrives('fine')
     await nextLook()
     expect(koloft.waitingIds()).toEqual(['fine'])
+  })
+
+  it('is left out when its id is not one plain word of at most 200 characters; the rest of the look comes in', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    const usable = ['acme/app#12', 'a_b.c:d@e+f=g-h', 'x'.repeat(200)]
+    const notUsable = ['', 'two words', 'two\nlines', 'done</mail>', 'x'.repeat(201)]
+    for (const id of [...notUsable, ...usable])
+      mail.arrives(id, { title: `${id.length} characters` })
+    await nextLook()
+    expect(
+      koloft
+        .waiting()
+        .map((c) => c.key)
+        .sort()
+    ).toEqual(usable.sort())
+    expect(mac.ai.askedAbout().sort()).toEqual(usable)
   })
 
   it('with more blocks than a card holds keeps its reason and the box its button sends', async () => {

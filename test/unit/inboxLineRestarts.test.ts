@@ -69,6 +69,21 @@ describe('Koloft quits', () => {
   })
 })
 
+it('2,000 things the owner dismissed do not keep a new one out', async () => {
+  const { mac, koloft, mail } = await koloftWithOneAccount()
+  mail.arrives('dismissed')
+  await nextLook()
+  koloft.dismiss('dismissed')
+  koloft.quit()
+  const saved = JSON.parse((await mac.lineFileNow())!)
+  const [[key, thing]] = Object.entries<object>(saved.things)
+  for (let i = 1; i < 2_000; i++) saved.things[`${key}-${i}`] = { ...thing, id: `dismissed-${i}` }
+  mac.putTheLineFileBack(JSON.stringify(saved))
+
+  mail.arrives('new', { at: Date.now() - HOUR })
+  expect((await reopen(mac)).waitingIds()).toEqual(['new'])
+})
+
 describe('two Koloft windows on the same data', () => {
   it('only one looks and posts; when it quits the other takes over what was dealt with and what was ranked', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()
