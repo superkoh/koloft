@@ -46,7 +46,7 @@ const TAB_NAME: Record<InboxState, string> = {
 }
 const LEVEL_NAME: Record<InboxLevel, string> = { high: 'High', normal: 'Normal', low: 'Low' }
 const SORTS: [InboxSort, string, string][] = [
-  ['priority', 'Priority', 'High first, then oldest first'],
+  ['priority', 'Priority', 'Most important first'],
   ['newest', 'Newest', 'Newest first'],
   ['oldest', 'Oldest', 'Oldest first']
 ]
@@ -143,7 +143,7 @@ function byText(card: InboxCard): string {
 }
 
 function tagOf(card: InboxCard): string {
-  return [card.sourceName, ...Object.values(card.where)].join(' · ')
+  return [card.sourceName, ...Object.values(card.where), card.item].filter(Boolean).join(' · ')
 }
 
 function waitingLine({ badge, high, byState }: InboxCounts): string {
@@ -206,6 +206,11 @@ export function InboxRow(): JSX.Element {
     </div>
   )
 }
+
+const isAnswered = (answer: ChoiceAnswer | string): boolean =>
+  typeof answer === 'string'
+    ? !!answer
+    : Object.values(answer).some((a) => (Array.isArray(a) ? a.length > 0 : !!a.own))
 
 const sinceItCameIn = ({ id, stateSince }: InboxCard): string => `${id} ${stateSince}`
 
@@ -305,6 +310,15 @@ export function InboxPage(): JSX.Element {
     const key = sinceItCameIn(card)
     setAnswers((a) => ({ ...a, [key]: { ...a[key], [block]: value } }))
   }
+
+  const answering = snapshot.cards
+    .filter((c) => c.state === 'needs-you' && Object.values(answersOf(c)).some(isAnswered))
+    .map((c) => c.id)
+    .join(' ')
+  useEffect(() => {
+    window.api.inbox.answering(answering ? answering.split(' ') : [])
+  }, [answering])
+  useEffect(() => () => window.api.inbox.answering([]), [])
 
   const press = (card: InboxCard, action: InboxAction, given = answersOf(card)): void => {
     setMenu(null)
@@ -687,7 +701,7 @@ function AskWhere({
           {places.map((p) => (
             <Choice
               key={p.workspace}
-              option={{ label: p.name }}
+              option={{ label: p.name, detail: p.detail }}
               on={p === place}
               disabled={!ready}
               onClick={() => {

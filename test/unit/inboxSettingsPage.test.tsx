@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { inboxSourcesOf, type LineSource } from '@core/inboxLine'
-import { INBOX_LINE_SOURCE, type InboxSettings } from '@shared/inboxSettings'
+import type { InboxSettings } from '@shared/inboxSettings'
 import type { Settings } from '@shared/types'
 import { SettingsModal } from '../../src/renderer/src/components/settings/SettingsModal'
 import { useStore } from '../../src/renderer/src/store'
@@ -26,13 +26,6 @@ const A_LONG_PAUSE_MS = 60_000
 const AS_BEFORE: InboxSettings = { matters: '', cards: 30, dismissedComeBack: 'after-7-days' }
 
 let saved: InboxSettings[]
-
-const servicesFeedTheInbox = (feeds: boolean): void =>
-  act(() =>
-    useStore.setState({
-      inbox: { cards: [], ready: feeds ? [INBOX_LINE_SOURCE.id] : [], words: [] }
-    })
-  )
 
 beforeEach(() => {
   saved = []
@@ -59,7 +52,6 @@ beforeEach(() => {
     settingsPane: null,
     settings: { ...useStore.getState().settings, inbox: AS_BEFORE }
   })
-  servicesFeedTheInbox(true)
   render(<SettingsModal />)
 })
 
@@ -81,13 +73,9 @@ const type = (into: HTMLInputElement, value: string): void => {
 }
 
 describe('Settings ▸ Inbox', () => {
-  it('is in Settings only once a service feeds the Inbox, with what each plugin adds to it', async () => {
-    servicesFeedTheInbox(false)
+  it('is in Settings also while no service feeds the Inbox, with what each plugin adds to it', async () => {
+    expect(useStore.getState().inbox.ready).toEqual([])
     await doing(() => useStore.getState().setSettingsOpen(true))
-    expect(screen.getByRole('tab', { name: 'Connectors' })).toBeTruthy()
-    expect(screen.queryByRole('tab', { name: 'Inbox' })).toBeNull()
-
-    servicesFeedTheInbox(true)
     fireEvent.click(screen.getByRole('tab', { name: 'Inbox' }))
     expect(screen.getByRole('heading', { name: 'Inbox' })).toBeTruthy()
     expect(screen.getByText(PLUGIN_BLOCK)).toBeTruthy()

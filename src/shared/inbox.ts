@@ -98,6 +98,7 @@ export interface InboxCardBody {
   status: string
   level: InboxLevel
   where: Record<string, string>
+  item?: string
   happenedAt: number | null
   blocks: InboxBlock[]
   suggestion: { text: string; action?: string } | null
@@ -117,6 +118,7 @@ export type InboxAnswers = Record<string, ChoiceAnswer | string>
 export interface InboxPlace {
   workspace: string
   name: string
+  detail?: string
   tick?: Omit<InboxOption, 'id'>
 }
 
@@ -443,6 +445,7 @@ export function checkCardBody(input: InboxCardInput, warn: string[]): InboxCardB
     status: cut(input.status ?? '', INBOX_LIMIT.status, warn, 'status'),
     level: input.level,
     where,
+    item: input.item && cut(input.item, INBOX_LIMIT.whereValue, warn, 'item'),
     happenedAt: typeof input.happenedAt === 'number' ? input.happenedAt : null,
     blocks,
     suggestion,

@@ -3,8 +3,9 @@ import type { AllSettingValues } from '@core/settings'
 import { SETTINGS as browserControl } from './browser-control/shared/settings'
 import { SETTINGS as butler } from './butler/shared/settings'
 import { SETTINGS as discord } from './discord/shared/settings'
+import { SETTINGS as github } from './github/shared/settings'
 import { SETTINGS as todo } from './todo/shared/settings'
 
-export const PLUGIN_SETTINGS = { 'browser-control': browserControl, butler, discord, todo }
+export const PLUGIN_SETTINGS = { 'browser-control': browserControl, butler, discord, github, todo }
 
 export type PluginSettingValues = AllSettingValues<typeof PLUGIN_SETTINGS>

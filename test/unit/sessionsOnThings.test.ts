@@ -9,7 +9,7 @@ import { SESSION_BACKENDS, sessionKey } from '../../src/shared/sessionBackend'
 
 const SHOP = 'github.com/acme/shop'
 const ISSUE: ThingRef = { id: `${SHOP}#412` }
-const PR: ThingRef = { id: `${SHOP}#413`, branch: { repo: SHOP, name: 'fix/login' } }
+const PR: ThingRef = { id: `${SHOP}#413`, branches: [{ repo: SHOP, name: 'fix/login' }] }
 const ON_THE_PR_BRANCH: CheckedOut = { repo: SHOP, name: 'fix/login' }
 const ON_MAIN: CheckedOut = { repo: SHOP, name: 'main' }
 const A_MINUTE = 60_000
@@ -161,13 +161,28 @@ describe('a session whose folder is on a pull request’s branch', () => {
     k.checkOut({ repo: 'github.com/Acme/Shop', name: 'fix/login' })
     k.show(tab('s1', k.folder))
     const refs: ThingRef[] = [
-      { id: 'GitHub.com/acme/shop#1', branch: { repo: 'GitHub.com/acme/shop', name: 'fix/login' } },
-      { id: 'another branch', branch: { repo: SHOP, name: 'fix/logout' } },
-      { id: 'another repository', branch: { repo: 'github.com/acme/app', name: 'fix/login' } },
-      { id: 'another server', branch: { repo: 'git.acme.dev/acme/shop', name: 'fix/login' } },
+      {
+        id: 'GitHub.com/acme/shop#1',
+        branches: [{ repo: 'GitHub.com/acme/shop', name: 'fix/login' }]
+      },
+      { id: 'another branch', branches: [{ repo: SHOP, name: 'fix/logout' }] },
+      { id: 'another repository', branches: [{ repo: 'github.com/acme/app', name: 'fix/login' }] },
+      { id: 'another server', branches: [{ repo: 'git.acme.dev/acme/shop', name: 'fix/login' }] },
       { id: 'an issue' }
     ]
     expect(await on(k.things, ...refs)).toEqual(['GitHub.com/acme/shop#1'])
+  })
+
+  it('counts for a pull request known by two branches, as one from a fork is, when it is on either one', async () => {
+    const k = koloft()
+    const inTheFork: CheckedOut = { repo: 'github.com/dana-lee/shop', name: 'fix/login' }
+    const asKoloftChecksItOut: CheckedOut = { repo: SHOP, name: 'pr-398' }
+    const fromAFork: ThingRef = { id: `${SHOP}#398`, branches: [asKoloftChecksItOut, inTheFork] }
+    for (const [i, branch] of [asKoloftChecksItOut, inTheFork].entries()) {
+      k.checkOut(branch, `${k.folder}-${i}`)
+      k.show(tab(`s${i}`, `${k.folder}-${i}`))
+      expect(await on(k.things, fromAFork, PR)).toEqual([fromAFork.id])
+    }
   })
 
   it('counts asleep, not once its tab is closed, though another folder’s session stays open', async () => {
@@ -223,7 +238,7 @@ describe('a session that moves to a folder whose branch git does not tell in tim
     k.checkOut(ON_MAIN)
     k.checkOut(NOT_ANSWERING, worktree)
     k.show(tab('s1', k.folder))
-    const fromMain: ThingRef = { id: `${SHOP}#414`, branch: ON_MAIN }
+    const fromMain: ThingRef = { id: `${SHOP}#414`, branches: [ON_MAIN] }
     expect(await on(k.things, fromMain)).toEqual([fromMain.id])
     k.show(tab('s1', worktree))
     expect(await on(k.things, fromMain)).toEqual([])
@@ -314,7 +329,7 @@ describe('onChanged', () => {
       true
     )
     k.show(tab('s1', elsewhere))
-    expect(await on(k.things, PR, { id: 'main', branch: ON_MAIN })).toEqual([PR.id])
+    expect(await on(k.things, PR, { id: 'main', branches: [ON_MAIN] })).toEqual([PR.id])
   })
 
   it('fires when a machine that connects again has a folder on another branch now, not when it is on the same one, and no other folder is asked', async () => {

@@ -7,12 +7,16 @@ const execFileP = promisify(execFile)
 const GH_MAX_BUFFER = 64 * 1024 * 1024
 const GH_READ_MAX_BUFFER = 16 * 1024 * 1024
 
-export function runGh(args: string[], env?: NodeJS.ProcessEnv): Promise<GhResult> {
+export function runGh(
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+  timeout = FETCH_TIMEOUT_MS
+): Promise<GhResult> {
   return new Promise((resolve) => {
     execFile(
       'gh',
       args,
-      { timeout: FETCH_TIMEOUT_MS, maxBuffer: GH_MAX_BUFFER, ...(env && { env }) },
+      { timeout, maxBuffer: GH_MAX_BUFFER, ...(env && { env }) },
       (err, stdout, stderr) => {
         const code = (err as { code?: unknown } | null)?.code
         resolve({
