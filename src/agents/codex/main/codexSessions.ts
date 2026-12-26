@@ -212,15 +212,12 @@ import { PrivateRecordFile } from '@core/privateFile'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { portOffset } from '@shared/worktreeName'
 import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
-import {
-  pendingAskOf,
-  type StoredApproval,
-  type StoredAsk,
-  type StoredQuestion
-} from '@agents/kit/main/keyAnswers'
+import { pendingAskOf, type AnsweredInPlace, type StoredAsk } from '@agents/kit/main/keyAnswers'
+import { takenAfterTheNoKey } from '@core/agent/ask'
+import { CLOSES_THE_QUESTIONS } from './codexAsk'
 import { askLine } from '../../../main/rowActivity'
 import { EMPTY_THE_BOX } from '@shared/lineEditKeys'
-import { codexComposerDraft, codexShowsAPanel } from '../shared/inputBox'
+import { codexComposerDraft, codexShowsAnAsk, codexShowsAPanel } from '../shared/inputBox'
 import type { UnseenTurnNews } from './unseenTurns'
 import {
   StoredSessions,
@@ -568,6 +565,8 @@ const ASKS_FIRST = 'is asking you something. Answer it first.'
 const A_TAB_TAKEN_BACK_WAITS_FOR_ITS_CONFIG_MS = 5000
 const SCREEN_LOOKS_AFTER_TAKING_BACK = 30
 const SCREEN_LOOK_MS = 2000
+const A_BOX_WAITS_FOR_QUIET_KEYS_MS = 1_500
+const BOX_LOOK_MS = 100
 
 interface CodexLaunch {
   picked: { account: string; home: string }
@@ -828,6 +827,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       void this.learnCommandsStillRunning(bound, event.thread.id)
       const itsServerRanBefore = !bound.info || bound.info.nativeSessionId === event.thread.id
       if (itsServerRanBefore) void this.learnTurnsStillRunningUnseen(bound)
+      if (event.change === 'switch') void this.takeUpItsHelpers(bound)
       // CODEX§34
       if (bound.info?.nativeSessionId === event.thread.id) {
         this.rejoined(bound)
@@ -943,6 +943,25 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     )
   }
 
+  // CODEX§49
+  private async takeUpItsHelpers(run: CodexRun): Promise<void> {
+    const loaded = await run.transport.request('thread/loaded/list', {}).catch(() => undefined)
+    const { data } = record(loaded)
+    if (!Array.isArray(data)) return
+    const threads = await Promise.all(
+      data.map((threadId) =>
+        run.transport.request('thread/read', { threadId, includeTurns: false }).then(
+          (read) => record(read).thread,
+          () => undefined
+        )
+      )
+    )
+    for (const threadId of run.observer.helpersToTakeUp(threads))
+      run.transport
+        .request('thread/resume', { threadId, excludeTurns: true })
+        .catch(() => undefined)
+  }
+
   // CODEX§21
   private async threadsItsServerHolds(run: CodexRun): Promise<unknown[]> {
     const listed = await run.transport.request('thread/loaded/list', {}).catch(() => undefined)
@@ -1030,7 +1049,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     observe: (event: CodexEvent) => void,
     shellWrote: string | undefined,
     machine: string | undefined,
-    run: () => CodexRun | undefined
+    run: () => CodexRun | undefined,
+    itsScreenRanBefore = false
   ): CodexObservation {
     return new CodexObservation(
       observe,
@@ -1039,7 +1059,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
             if (machine) await this.machineDeps().nextPull(machine)
           })
         : undefined,
-      machine ? this.turnsLeftRunningOn(machine) : this.turnsLeftRunningHere(run)
+      machine ? this.turnsLeftRunningOn(machine) : this.turnsLeftRunningHere(run),
+      itsScreenRanBefore
     )
   }
 
@@ -1072,6 +1093,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         if (direction === 'server' && frame.method === 'turn/started')
           this.listenToItsThread(run(), record(frame.params).threadId)
       },
+      holdBack: (read, forTheScreen) => observer.holdBack(read, forTheScreen),
+      takeHeldFrames: () => observer.takeAsksForTheScreen(),
       observes: (direction, head) => observer.wants(direction, head),
       onDisconnect: () => {
         observer.screenLeft()
@@ -1158,7 +1181,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       observe,
       this.shellWroteFile(tabId, undefined),
       undefined,
-      () => run
+      () => run,
+      true
     )
     observer.approverPickedInThisTab = known.approverPickedInThisTab
     const thePersonLetsApprove =
@@ -2049,16 +2073,52 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     })
   }
 
-  openApproval(tabId: string): StoredApproval | undefined {
-    return this.runs.get(tabId)?.observer.openApproval()
-  }
-
-  openQuestion(tabId: string): StoredQuestion | undefined {
-    return this.runs.get(tabId)?.observer.openQuestion()
-  }
-
   openAsk(tabId: string): StoredAsk | undefined {
-    return this.openApproval(tabId) ?? this.openQuestion(tabId)
+    return this.runs.get(tabId)?.observer.openAsk()
+  }
+
+  // CODEX§49
+  async answerById(tabId: string, reply: string): Promise<AnsweredInPlace | false> {
+    const sent = await this.sendById(tabId, reply)
+    if (sent === 'on-its-way') return { refused: sent }
+    if (!sent) return false
+    return 'questions' in sent ? { taken: 'watch' } : takenAfterTheNoKey(reply)
+  }
+
+  async closeQuestionsById(tabId: string): Promise<boolean> {
+    return !!(await this.sendById(tabId, CLOSES_THE_QUESTIONS))
+  }
+
+  // CODEX§49
+  private async screenOnceTheBoxIsUp(tabId: string, isDue: () => boolean): Promise<string[]> {
+    const giveUpAt = Date.now() + A_BOX_WAITS_FOR_QUIET_KEYS_MS
+    for (;;) {
+      const lines = (await this.deps.screenLines(tabId)) ?? []
+      if (!lines.length || codexShowsAnAsk(lines) || !isDue() || Date.now() > giveUpAt) return lines
+      await sleep(BOX_LOOK_MS)
+    }
+  }
+
+  private async sendById(
+    tabId: string,
+    reply: string | typeof CLOSES_THE_QUESTIONS
+  ): Promise<StoredAsk | 'on-its-way' | undefined> {
+    const run = this.runs.get(tabId)
+    const asked = run?.observer.openAsk()
+    if (!run || !asked) return undefined
+    const { observer, transport } = run
+    const lines = await this.screenOnceTheBoxIsUp(tabId, () => observer.itsBoxIsDue(asked.id))
+    const ask = observer.openAsk()
+    if (ask?.id !== asked.id) return undefined
+    if (observer.itsAnswerIsOnItsWay(ask.id)) return 'on-its-way'
+    const aBoxIsUp = codexShowsAnAsk(lines)
+    if (lines.length && !aBoxIsUp) observer.noBoxIsUp()
+    if (aBoxIsUp && observer.onlyItsBoxCanBeUp(ask.id)) return undefined
+    const answer = observer.answerById(ask.id, reply)
+    if (!answer) return undefined
+    if ('result' in answer) transport.answer(ask.id, answer.result)
+    else transport.request('turn/interrupt', answer.interruptTurn).catch(() => undefined)
+    return ask
   }
 
   asksStill(tabId: string, askId: string): boolean {
@@ -2604,7 +2664,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       beforeAThreadOpens,
       rejoined: () => {
         const run = this.runs.get(tabId)
-        if (run) void this.learnTurnsStillRunningUnseen(run)
+        if (!run) return
+        void this.learnTurnsStillRunningUnseen(run)
+        void this.takeUpItsHelpers(run)
       },
       startServerAgain: async () => {
         const r = await there.run(startTheTabServerAgainCmd(tabId), {

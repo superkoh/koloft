@@ -39,8 +39,9 @@ export function codexBackend(
       ...storedAgentAsks({
         openAsk: (tabId) => sessions.openAsk(tabId),
         keys: CODEX_ANSWER_KEYS,
-        answerInPlace: async () => false,
-        closeQuestionsInPlace: async () => false,
+        // CODEX§49
+        answerInPlace: (tabId, reply) => sessions.answerById(tabId, reply),
+        closeQuestionsInPlace: (tabId) => sessions.closeQuestionsById(tabId),
         // CODEX§20
         askWentUnanswered: (tabId) => sessions.questionWentUnanswered(tabId),
         watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),

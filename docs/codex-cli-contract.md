@@ -272,6 +272,7 @@ the relay; 33 runs.
   workspace-write`, 3 runs) drew the first request on the wire first ("$ touch a.txt"),
   and its `y` answered that id; after it, the dialog showed the other command at once.
   Its own OSC 7501 went `blocked` once and stayed there until both were answered.
+  With more than two asks, or a model that takes a second, the order is another one: section 49.
 
 Not probed yet: `…/requestApproval` for other item kinds. `item/tool/requestUserInput`
 and `mcpServer/elicitation/request` were seen on the wire later (section 20).
@@ -5223,7 +5224,8 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   screen and drew the answer. But a line typed into the TUI 3 s after `turn/completed`
   (text, then CR 0.5 s later) never reached the app-server and was not drawn, over 35 s
   of waiting, in both runs. The same line after a digit answer started a turn at once.
-  Not tried: Esc or other keys after such an answer. So Koloft answers by the digit.
+  Not tried: Esc or other keys after such an answer. It did not show on 0.161.0 and 0.180.0
+  (section 49).
 - **`mcpServer/elicitation/request`** came from a stdio MCP server listed in
   `config.toml` whose tool, when called, sent MCP `elicitation/create` with
   `{message: "Which colour do you prefer?", requestedSchema: {type: "object",
@@ -8462,3 +8464,67 @@ Not observed: the real service, and macOS (the same code, inferred).
 
 Koloft dependents: `CODEX_WITH_NO_TOOLS` in `src/agents/codex/main/codexCatalog.ts`, which
 `koloftAssist` adds for a job that asks for no tools.
+
+## 49. Several asks at once: one box at a time, newest first, and an answer sent by the ask's id
+
+**Measured on 2026-12-26 with codex-cli 0.180.0 and 0.161.0 on macOS arm64.** Throwaway
+homes, a made-up key, a stand-in model that asks for several things in one reply, the real TUI
+in a pty with `--remote` to a logging relay in front of the real `codex app-server`. One run
+for each case and version unless a count is given; counts over 20 hold runs with the app-server
+on a Linux machine over SSH too. "By id" means that the relay, not the TUI, writes
+`{id, result}` to the app-server.
+
+- **Which box comes next depends on when the asks came.** Asks that come within about a second
+  of typing are put off and then come up oldest first. All others come up **newest first**. With
+  three asks and a model that answers after 3 s, `y`, `y`, `y` ran the first, the third, then
+  the second ask (20 of 20 runs, 10 on each version). Section 3 measured two asks from a model that
+  answered at once, so it saw only the first way.
+- **A box waits until the keys have been quiet for 1 s** (`PROMPT_TYPING_IDLE_DELAY` in the
+  source of 0.180.0, `APPROVAL_PROMPT_TYPING_IDLE_DELAY` in 0.161.0). A key that answers one
+  ask counts too: 2 s after a digit had answered a question, the next ask had no box yet
+  (0.180.0, app-server on a Linux machine over SSH, 1 run).
+- **Esc in a command's, a file's or a form's box drops every other box too.** The other asks
+  still wait at the app-server, with no box (0 of 165 next boxes; `y`, `p`, `3` and `n` bring
+  the next one, 405 of 405). A later ask gets a box, and the old ones stay without.
+- **A TUI that gets one ask at a time always shows that one.** With each next ask sent only
+  once the one before was over, the next box came after `y` and after Esc alike.
+- **An answer by id reaches exactly that ask**, with or without a box: commands and new
+  files (252 of 252 yeses, 33 of 33 noes), and one run each on both versions for a permission
+  ask, a question and a form. `serverRequest/resolved` with the id follows.
+- **What each ask takes by id** is what the TUI's keys send: a command or a new file
+  `{decision: "accept" | "cancel"}`; a permission ask `{permissions: <the request's own>,
+  scope: "turn"}`, a no `{permissions: {}, scope: "turn"}`; a form `{action: "accept", content,
+  _meta: null}` or `{action: "cancel", …}`; a question `{answers}`. No answer by id refuses a
+  question: the TUI's Esc sends `turn/interrupt`, and the same request from the relay takes the
+  question off the screen.
+- **The box of an ask answered by id closes, but for a helper's on 0.180.0.** The main agent's
+  boxes closed on both versions. A helper's box stays up on 0.180.0: a key in it runs nothing
+  and closes it, so a line typed then is lost. 0.161.0 closes it. Only a permission ask's box
+  closes for a helper too (source of 0.180.0, `app_server_events.rs`; not run). The TUI writes
+  "You approved codex to run …" only for an answer by key.
+- **The trap of section 20 did not show again:** after a question and after a form answered by
+  id, a line typed in the TUI started a turn on both versions.
+- **While a box is up, `/subagents` cannot be typed:** each letter goes into the box.
+- **An ask waits for at least 15 minutes.** Three asks, two of them never sent to the TUI, all
+  took their answer after 900 s, on both versions.
+- **A TUI that comes back over a new connection** (`codex` still running, the relay gone and
+  back): the app-server sends the main agent's asks again after the reply to `thread/resume`,
+  and the box and its keys work. It sends a helper's asks only once a client resumes that
+  helper's thread. `thread/loaded/list` and `thread/read` show each helper's `parentThreadId`
+  and `status.activeFlags: ["waitingOnApproval"]`. If the relay resumes the helper and hands the
+  ask to that TUI, the box comes, but `y` says "This conversation is read-only or unavailable; no
+  operation was sent"; on 0.161.0 the box is then lost for good. Once the person has opened
+  the helper with `/subagents` the box comes and works. No "Approval needed" line shows before.
+- **A fresh `codex resume`, and `/new` then `/resume`,** take a helper's box and its keys as
+  soon as the helper's thread has been resumed.
+- **A helper cannot ask a question:** `request_user_input` from a helper never reached the
+  relay on either version.
+- **Every such box ends with a line of its keys:** "Press enter to confirm or esc to cancel"
+  (command, file, permission), "enter to submit | esc to cancel" (tool approval, form), "enter
+  to submit answer | esc to interrupt" (question).
+
+Not observed: URL forms, and tool approvals answered by id (the shapes are the keys' own,
+section 26).
+
+Koloft dependents: `AsksInLine`, `codexAnswerById` and `CodexSessions.takeUpItsHelpers` in
+`src/agents/codex/main`, and `codexShowsAnAsk` in `src/agents/codex/shared/inputBox.ts`.

@@ -26,10 +26,12 @@ export interface StoredApproval {
   plan?: true
   tool?: { name: string; nameWithoutItsServer: string }
   input?: string
+  itsBoxComesAfter?: string
 }
 
 export interface StoredQuestion {
   id: string | number
+  itsBoxComesAfter?: string
   questions: Question[]
   shownBy: number
 }
@@ -38,7 +40,9 @@ export type StoredAsk = StoredApproval | StoredQuestion
 
 export function pendingAskOf(a: StoredAsk): PendingAsk {
   const id = String(a.id)
-  if ('questions' in a) return { id, what: { kind: 'questions', questions: a.questions } }
+  const { itsBoxComesAfter } = a
+  if ('questions' in a)
+    return { id, itsBoxComesAfter, what: { kind: 'questions', questions: a.questions } }
   if (a.plan) return { id, what: { kind: 'plan', plan: a.reason } }
   const what = a.file
     ? { file: { path: a.file, reads: !!a.read } }
@@ -49,6 +53,7 @@ export function pendingAskOf(a: StoredAsk): PendingAsk {
         : {}
   return {
     id,
+    itsBoxComesAfter,
     what: {
       kind: 'approval',
       ...what,
@@ -57,7 +62,7 @@ export function pendingAskOf(a: StoredAsk): PendingAsk {
   }
 }
 
-export type AnsweredInPlace = { taken: 'now' | 'watch' } | NoThenWords
+export type AnsweredInPlace = { taken: 'now' | 'watch' } | NoThenWords | { refused: 'on-its-way' }
 
 interface KeysTyped {
   at?: number
@@ -114,6 +119,7 @@ export class KeyAnswers {
       return { refused: 'started-in-the-terminal' }
     const done = await inPlace()
     if (done !== false) {
+      if ('refused' in done) return done
       s.goingIn()
       s.answered(reply)
       return done
@@ -216,7 +222,7 @@ function askSwaps(d: Pick<StoredAskDeps, 'openAsk' | 'asksStill'>): {
   forget(tabId?: string): void
 } {
   const listeners = new Set<AskEvents>()
-  const shown = new Map<string, string>()
+  const shown = new Map<string, { id: string; itsBoxComesAfter?: string }>()
   return {
     listen: (events) => {
       listeners.add(events)
@@ -226,11 +232,15 @@ function askSwaps(d: Pick<StoredAskDeps, 'openAsk' | 'asksStill'>): {
       const ask = d.openAsk(tabId)
       const id = ask && String(ask.id)
       const before = shown.get(tabId)
-      if (id === before) return
+      const theWayToItsBoxChanged = before?.itsBoxComesAfter !== ask?.itsBoxComesAfter
+      if (id === before?.id && !theWayToItsBoxChanged) return
       if (id === undefined) shown.delete(tabId)
-      else shown.set(tabId, id)
-      if (before !== undefined && !d.asksStill(tabId, before))
-        for (const l of listeners) l.gone(tabId)
+      else shown.set(tabId, { id, itsBoxComesAfter: ask?.itsBoxComesAfter })
+      if (id !== undefined && id === before?.id) {
+        for (const l of listeners) l.changed(tabId)
+        return
+      }
+      if (before && !d.asksStill(tabId, before.id)) for (const l of listeners) l.gone(tabId)
       for (const l of listeners) l.changed(tabId)
       if (ask) for (const l of listeners) l.asked(tabId, pendingAskOf(ask))
     },

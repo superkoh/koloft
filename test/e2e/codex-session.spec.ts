@@ -75,6 +75,7 @@ import {
   codexAnswers,
   codexCalls,
   codexRows,
+  eachAnswerReachesTheAskTheRowNames,
   backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
@@ -1810,6 +1811,33 @@ test.describe('Codex sessions through the real method chooser, process transport
         )
         .toEqual([{ action: 'accept', _meta: { persist: 'always' } }])
       await expect(row).toHaveClass(/st-waiting/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§49
+  test('two helpers and the main agent of a Codex session wait for a command each, another session says no to the first, and one more helper asks: each yes after that runs the command the row names and no other, and nothing is left in the message box', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const { codexId, senderTab } = await aCodexTabBesideAClaudeOne(page, env)
+      await eachAnswerReachesTheAskTheRowNames(
+        page,
+        {
+          row: codexRows(page),
+          id: codexId,
+          folder: env.workspaces.a,
+          home: env.home,
+          wire: () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+        },
+        (args) => koloftInSession(page, senderTab, args)
+      )
     } finally {
       await quitAndClose(app)
     }

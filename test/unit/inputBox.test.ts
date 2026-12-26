@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   codexRefusedTheCommandLeftInItsComposer,
+  codexShowsAnAsk,
   codexShowsAPanel,
   codexShowsAPanelOnItsScreen
 } from '../../src/agents/codex/shared/inputBox'
@@ -128,6 +129,33 @@ describe('Codex shows a panel: the closing key a menu, list or pager names under
         ''
       ])
     ).toBe(true)
+  })
+})
+
+// CODEX§49
+describe('Codex shows the box of an ask: the line of its keys under its last › row', () => {
+  const box = (...keys: string[]): string[] => [
+    '  Would you like to run the following command?',
+    '› 1. Yes, proceed (y)',
+    '  2. No, and tell Codex what to do differently (esc)',
+    '',
+    ...keys
+  ]
+
+  it.each([
+    ['a command, a file or a permission', '  Press enter to confirm or esc to cancel'],
+    ['a tool approval or a form', '  enter to submit | esc to cancel'],
+    ['a form that F6 declines', '  enter to submit | f6 to decline | esc to cancel'],
+    ['a question', '  tab to add notes | enter to submit answer | esc to interrupt']
+  ])('sees the box of %s, and no longer once the composer is back under it', (_what, keys) => {
+    expect(codexShowsAnAsk(box(keys))).toBe(true)
+    expect(codexShowsAnAsk([...box(keys), '', ...COMPOSER])).toBe(false)
+  })
+
+  it('takes neither a menu, nor the composer, nor a screen it cannot read for one', () => {
+    expect(codexShowsAnAsk(['› 1. GPT-6.1-Sol (current)', '  enter select · esc back'])).toBe(false)
+    expect(codexShowsAnAsk(COMPOSER)).toBe(false)
+    expect(codexShowsAnAsk([])).toBe(false)
   })
 })
 

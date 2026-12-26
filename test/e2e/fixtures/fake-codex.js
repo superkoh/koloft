@@ -41,6 +41,8 @@ const TOOL_APPROVAL_ROWS = [
   }
 ]
 const TOOL_APPROVAL_CANCEL = TOOL_APPROVAL_ROWS[3]
+// CODEX§49
+const KEEPS_THE_BOX_OF_A_HELPER_ANSWERED_BY_ID = Number(MY_VERSION.split('.')[1]) >= 180
 // CODEX§34
 const RECONNECTS_AFTER_MS = [0, 1000, 2000, 4000]
 const RECONNECTS_EVERY_MS_AFTER_THOSE = 8000
@@ -544,6 +546,44 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         )
       setTimeout(() => complete(thread, turn), held)
     }
+    // CODEX§4 CODEX§49
+    const helpersAsks = new Map()
+    const aHelperAsks = (thread, turn, command) => {
+      const threadId = crypto.randomUUID()
+      const helperTurn = { id: crypto.randomUUID(), status: 'inProgress', items: [] }
+      const tellsAbout = (kind) =>
+        event('item/completed', {
+          threadId: thread.id,
+          turnId: turn.id,
+          item: {
+            type: 'subAgentActivity',
+            id: `${kind}-${threadId}`,
+            kind,
+            agentThreadId: threadId,
+            agentPath: '/root/helper'
+          }
+        })
+      tellsAbout('started')
+      event('turn/started', { threadId, turn: helperTurn })
+      event('thread/status/changed', {
+        threadId,
+        status: { type: 'active', activeFlags: ['waitingOnApproval'] }
+      })
+      const id = `helper-approval-${helperTurn.id}`
+      helpersAsks.set(id, ({ decision }) => {
+        event('serverRequest/resolved', { threadId, requestId: id })
+        if (decision === 'accept') spawnSync('/bin/sh', ['-c', command], { cwd: thread.cwd })
+        event('thread/status/changed', { threadId, status: { type: 'idle' } })
+        const status = decision === 'cancel' ? 'interrupted' : 'completed'
+        event('turn/completed', { threadId, turn: { ...helperTurn, status } })
+        tellsAbout('completed')
+      })
+      emit({
+        id,
+        method: 'item/commandExecution/requestApproval',
+        params: { threadId, turnId: helperTurn.id, itemId: 'command-1', command, cwd: thread.cwd }
+      })
+    }
     // CODEX§17
     const startFirstOf = (thread, started) => {
       const { text, clientId } = changeQueue(thread.id, ({ waiting }) => waiting.shift())
@@ -753,6 +793,19 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         })
         return
       }
+      // CODEX§49
+      const severalAsk = /^several ask to run (.+)$/s.exec(text)?.[1].split(' | ')
+      if (severalAsk) {
+        text = `approve and run ${severalAsk.pop()}`
+        for (const command of severalAsk) aHelperAsks(thread, turn, command)
+        const looks = setInterval(() => {
+          const command = read('fake-codex-one-more-helper-asks')
+          if (!command) return
+          clearInterval(looks)
+          fs.unlinkSync(file('fake-codex-one-more-helper-asks'))
+          aHelperAsks(thread, turn, command)
+        }, 50)
+      }
       const risky = /^approve and run (.+)$/s.exec(text)?.[1]
       const runIt = () => runTool('sh', risky ?? 'echo approved', () => complete(thread, turn))
       // CODEX§11
@@ -946,6 +999,19 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         error(id, 'Not initialized')
         return
       }
+      // CODEX§49
+      const itsAnswer = !method && helpersAsks.get(id)
+      if (itsAnswer) {
+        helpersAsks.delete(id)
+        itsAnswer(frame.result ?? {})
+        return
+      }
+      if (
+        !method &&
+        pendingApproval &&
+        (id === pendingApproval.id || pendingApproval.ids?.includes(id))
+      )
+        event('serverRequest/resolved', { threadId: pendingApproval.thread.id, requestId: id })
       if (!method && pendingApproval?.ids?.includes(id) && frame.result?.decision !== 'cancel') {
         pendingApproval.ids = pendingApproval.ids.filter((x) => x !== id)
         if (pendingApproval.ids.length) return
@@ -1444,6 +1510,8 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           return
         }
         const threadId = frame.params?.threadId
+        const helper = frame.params?.item?.agentThreadId
+        if (helper && !turnOwners.has(helper)) turnOwners.set(helper, ownerOf(threadId))
         if (frame.id !== undefined) {
           unanswered.set(idKey(frame.id), { line, frame })
           const owner = ownerOf(threadId)
@@ -1687,11 +1755,45 @@ async function startTui() {
   let thread
   let turnId
   let working = false
-  let approval
-  const laterApprovals = []
+  // CODEX§49
+  let approvals = []
   let toolApproval
   let question
   let typed = ''
+  // CODEX§3 CODEX§20 CODEX§26
+  const boxRows = () => {
+    if (toolApproval) return toolApproval.rows
+    if (approvals.length)
+      return [
+        'Approve command? [y/n]',
+        `  $ ${approvals[0].command}`,
+        '› 1. Yes, proceed (y)',
+        "  2. Yes, and don't ask again (p)",
+        '  3. No, and tell Codex what to do differently (esc)',
+        '  Press enter to confirm or esc to cancel'
+      ]
+    return question?.rows
+  }
+  const print = process.stdout.write.bind(process.stdout)
+  let rowsDrawn = 0
+  const eraseTheBox = () => {
+    if (rowsDrawn) print(`${rowsDrawn > 1 ? `\x1b[${rowsDrawn - 1}A` : ''}\r\x1b[J`)
+    rowsDrawn = 0
+  }
+  const drawTheBox = () => {
+    eraseTheBox()
+    const rows = boxRows()
+    if (!rows) return
+    const widest = (process.stdout.columns ?? 80) - 1
+    print('\r\n' + rows.map((row) => row.slice(0, widest)).join('\r\n'))
+    rowsDrawn = rows.length
+  }
+  process.stdout.write = (...said) => {
+    eraseTheBox()
+    const flushed = print(...said)
+    drawTheBox()
+    return flushed
+  }
   const boxMark = () => (flag('fake-codex-draws-its-box') ? '› ' : '> ')
   const pending = new Map()
   const send = (method, params = {}) =>
@@ -1795,18 +1897,16 @@ async function startTui() {
       statusReport = undefined
     }
   }
+  // CODEX§49
+  const answerTheBox = (decision) => {
+    const { id, dead } = approvals.shift()
+    if (!dead) ws.send(JSON.stringify({ id, result: { decision } }))
+  }
   const input = async (raw) => {
     const text = raw.trim()
     if (!text) return
-    if (approval) {
-      ws.send(
-        JSON.stringify({
-          id: approval,
-          result: { decision: text.toLowerCase().startsWith('y') ? 'accept' : 'decline' }
-        })
-      )
-      approval = laterApprovals.shift()
-    } else if (text === '/exit' || text === '/quit') await exit()
+    if (approvals.length) answerTheBox(text.toLowerCase().startsWith('y') ? 'accept' : 'decline')
+    else if (text === '/exit' || text === '/quit') await exit()
     else if (text === '/permissions') {
       picksAnApprover = true
       const rows = APPROVER_ROWS.map(({ label }, i) => `  ${i + 1}. ${label}`)
@@ -1825,40 +1925,52 @@ async function startTui() {
     else await prompt(text)
   }
   const onMessage = (bytes) => {
+    hear(bytes)
+    drawTheBox()
+  }
+  const hear = (bytes) => {
     const frame = JSON.parse(bytes.toString())
     if (leftInThisTab.has(frame.params?.threadId)) return
+    const ofAHelper = !!frame.params?.threadId && frame.params.threadId !== thread?.id
     if (frame.method === 'item/commandExecution/requestApproval') {
-      if (approval) laterApprovals.push(frame.id)
-      else approval = frame.id
-      process.stdout.write('\r\nApprove command? [y/n] ')
+      const { threadId, command } = frame.params
+      approvals.splice(1, 0, { id: frame.id, threadId, command })
+    } else if (frame.method === 'serverRequest/resolved') {
+      const { requestId } = frame.params
+      const [up] = approvals
+      if (KEEPS_THE_BOX_OF_A_HELPER_ANSWERED_BY_ID && up?.id === requestId && ofAHelper)
+        up.dead = true
+      else approvals = approvals.filter(({ id }) => id !== requestId)
+      if (toolApproval?.id === requestId) toolApproval = undefined
+      if (question?.id === requestId) question = undefined
     } else if (
       frame.method === 'mcpServer/elicitation/request' &&
       frame.params._meta?.codex_approval_kind === 'mcp_tool_call'
     ) {
       // CODEX§26
       const { message, _meta } = frame.params
-      toolApproval = frame.id
       const params = _meta.tool_params_display
         .slice(0, 3)
         .map((p) => `${p.display_name}: ${p.value}`)
-      const shown = TOOL_APPROVAL_ROWS.map((row, i) => `${i + 1}. ${row.label}  ${row.description}`)
-      process.stdout.write(
-        [
-          '',
-          'Field 1/1',
-          message,
-          '',
-          ...params,
-          '',
-          ...shown,
-          'enter to submit | esc to cancel',
-          ''
-        ].join('\r\n')
+      const shown = TOOL_APPROVAL_ROWS.map(
+        (row, i) => `${i ? ' ' : '›'} ${i + 1}. ${row.label}  ${row.description}`
       )
+      toolApproval = {
+        id: frame.id,
+        rows: ['Field 1/1', message, '', ...params, '', ...shown, 'enter to submit | esc to cancel']
+      }
     } else if (frame.method === 'item/tool/requestUserInput') {
       const [q] = frame.params.questions
-      question = { id: frame.id, key: q.id, labels: q.options.map((o) => o.label) }
-      process.stdout.write('\r\n' + q.question + ' ' + question.labels.join(' / ') + ' ')
+      const labels = q.options.map((o) => o.label)
+      question = {
+        id: frame.id,
+        key: q.id,
+        labels,
+        rows: [
+          `${q.question} ${labels.join(' / ')}`,
+          'tab to add notes | enter to submit answer | esc to interrupt'
+        ]
+      }
       // CODEX§20
       const givesUpMs = Number(read('fake-codex-question-gives-up-ms')) || 0
       if (givesUpMs && !frame.params.isBlocking)
@@ -1866,18 +1978,21 @@ async function startTui() {
           if (question?.id !== frame.id) return
           ws.send(JSON.stringify({ id: frame.id, result: { answers: {} } }))
           question = undefined
+          drawTheBox()
         }, givesUpMs)
     } else if (frame.method === 'item/completed' && /^(koloft|sh)-/.test(frame.params.item.id)) {
       const { aggregatedOutput, exitCode, id } = frame.params.item
       const said = aggregatedOutput.replace(/\r?\n/g, '\r\n')
       const tool = id.slice(0, id.indexOf('-'))
       process.stdout.write(`\r\n${said}[fake-codex] ${tool} exit=${exitCode}\r\n> `)
-    } else if (frame.method === 'turn/started') {
+    } else if (frame.method === 'turn/started' && !ofAHelper) {
       working = true
       turnId = frame.params.turn.id
-    } else if (frame.method === 'turn/completed') {
+    } else if (frame.method === 'turn/completed' && !ofAHelper) {
       working = false
       toolApproval = undefined
+      question = undefined
+      approvals = approvals.filter(({ threadId }) => threadId !== thread.id)
       if (frame.params.turn.status === 'interrupted')
         process.stdout.write('\r\n■ Conversation interrupted')
       process.stdout.write('\r\nCodex done\r\n' + boxMark())
@@ -1931,10 +2046,10 @@ async function startTui() {
       if (!reconnects()) process.exit(0)
       for (const waiting of pending.values()) waiting.reject(new Error('Reconnecting to server…'))
       pending.clear()
-      approval = undefined
-      laterApprovals.length = 0
+      approvals = []
       toolApproval = undefined
       question = undefined
+      drawTheBox()
       // CODEX§47
       if (!reached && flag('fake-codex-gives-up-reconnecting')) {
         const withCtrlR = read('fake-codex-gives-up-reconnecting') === 'ctrl-r'
@@ -2000,12 +2115,12 @@ async function startTui() {
       // CODEX§3 CODEX§20 CODEX§25
       const pressEsc = () => {
         if (toolApproval) {
-          ws.send(JSON.stringify({ id: toolApproval, result: TOOL_APPROVAL_CANCEL.result }))
+          ws.send(JSON.stringify({ id: toolApproval.id, result: TOOL_APPROVAL_CANCEL.result }))
           toolApproval = undefined
-        } else if (approval) {
-          ws.send(JSON.stringify({ id: approval, result: { decision: 'cancel' } }))
-          approval = undefined
-          laterApprovals.length = 0
+        } else if (approvals.length) {
+          const dropsTheOthersToo = !approvals[0].dead
+          answerTheBox('cancel')
+          if (dropsTheOthersToo) approvals = []
         } else if (question?.note !== undefined) question.note = undefined
         else if (working) {
           question = undefined
@@ -2034,15 +2149,14 @@ async function startTui() {
                   ? TOOL_APPROVAL_CANCEL
                   : TOOL_APPROVAL_ROWS[Number(ch) - 1]
             if (row) {
-              ws.send(JSON.stringify({ id: toolApproval, result: row.result }))
+              ws.send(JSON.stringify({ id: toolApproval.id, result: row.result }))
               toolApproval = undefined
             }
             continue
           }
           // CODEX§3
-          if (approval && ['y', '1', 'p'].includes(ch)) {
-            ws.send(JSON.stringify({ id: approval, result: { decision: 'accept' } }))
-            approval = laterApprovals.shift()
+          if (approvals.length && ['y', '1', 'p', 'n', '3'].includes(ch)) {
+            answerTheBox(['n', '3'].includes(ch) ? 'cancel' : 'accept')
             continue
           }
           // CODEX§20
@@ -2104,6 +2218,7 @@ async function startTui() {
           } else if (part === '\x1b[I' || part === '\x1b[O') continue
           else if (typeIn(part) === 'stop') return
         }
+        drawTheBox()
       })
     } catch (error) {
       console.error(error.message)

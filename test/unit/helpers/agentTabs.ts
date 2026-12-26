@@ -480,6 +480,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
 }
 
 export interface CodexSetup extends WiredIntoTheApp {
+  screenLines?: CodexSessionDeps['screenLines']
   run(machine: string, readable: string): MachineSaid
   ranOnTheMachine: string[]
   realMachine?: (name: string) => Machine
@@ -557,7 +558,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     homeOf: () => undefined,
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
-    screenLines: async () => undefined,
+    screenLines: c.screenLines ?? (async () => undefined),
     ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
     builtInStatusLine: () => c.builtInStatusLine ?? true,
     browserEndpoint: () => c.browserEndpoint ?? '',

@@ -5240,13 +5240,15 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
     mocks.create.mockImplementation(async (options: CodexTransportOptions) => {
       const stop = vi.fn(async () => {})
       const request = vi.fn(async () => ({}))
-      transports.push({ options, stop, request })
+      const answer = vi.fn()
+      transports.push({ options, stop, request, answer })
       return {
         url: 'unix:///kept/relay/rpc.sock',
         relayDir: KEPT.relayDir,
         kept: () => KEPT,
         stop,
-        request
+        request,
+        answer
       }
     })
     Object.assign(deps.pty, { listenFor: vi.fn(), noteAgentFacts: vi.fn() })

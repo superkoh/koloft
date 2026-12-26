@@ -85,6 +85,7 @@ import { koloftInSession } from './helpers/remoteTab'
 import {
   anOldSessionAsksAgainUntilThePersonPicksTheModel,
   ASKS_TO_RUN_AN_MCP_TOOL,
+  eachAnswerReachesTheAskTheRowNames,
   codexAnswers,
   backgroundTerminalsEnded,
   codexOpensStatusAsAReportInPages,
@@ -2077,6 +2078,40 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         )
         .toEqual([{ action: 'accept', _meta: { persist: 'session' } }])
       await expect(row).toHaveClass(/st-waiting/, { timeout: 30_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§49
+  test('two helpers and the main agent of a remote Codex session wait for a command each, another session says no to the first, and one more helper asks: each yes after that runs on the machine the command the row names and no other, and nothing is left in the message box', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installCodexOnFakeRemote(env)
+    seedSettings(env, { hintsOff: true })
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await startSessionIn(page, 'ws-b')
+      const helperRow = wsRows(page, 'ws-b').first()
+      await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const helperTab = (await helperRow.getAttribute('data-tab-id'))!
+
+      await startRemoteCodex(page, env)
+      await waitStartupTurnOver(page, REMOTE_WS_NAME, 'Codex fixture session')
+      const { id } = await boundRemoteSession(page, 'codex')
+      await eachAnswerReachesTheAskTheRowNames(
+        page,
+        {
+          row: wsRows(page, REMOTE_WS_NAME),
+          id,
+          folder: remoteDir(env),
+          home: machineHome(env),
+          wire: () => machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+        },
+        (args) => koloftInSession(page, helperTab, args)
+      )
     } finally {
       await quitAndClose(app)
     }
