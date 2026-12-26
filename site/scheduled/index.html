@@ -547,6 +547,15 @@
           works for every agent, on your Mac and in a <a href="../remote/">remote folder</a>.
         </p>
         <p>
+          An agent may end its first turn after only saying what it will do. So when a Close it run
+          ends its first turn without using a single tool, Koloft does not close it yet, unless you
+          stopped that turn yourself. It sends the run one message, which starts
+          <code>Koloft saw you use no tool in the first turn of this scheduled run.</code> and tells
+          the agent to carry on if the task is not done. The run closes after its next turn, if
+          nothing else keeps it open. This works for all three agents, on your Mac and in a
+          <a href="../remote/">remote folder</a>.
+        </p>
+        <p>
           Sometimes a Close it run's turn is over, but it cannot close: for example, closing it
           would lose a change or a commit, or a session it started has stopped but is still open.
           Then, about five seconds later, Koloft sends the run a message. The message says what

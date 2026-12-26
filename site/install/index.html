@@ -122,10 +122,11 @@
             Mac still lacks. For any agent, Claude Code too, a "Not on this Mac. Click to install."
             card above its accounts there opens a tab that runs the tool's official installer. While
             this Mac has none of the three, the start page of a folder on this Mac shows an install
-            card for each, in place of the New session button. Koloft updates a Claude Code or
-            Antigravity CLI that is too old for it (see
-            <a href="#updates">Updates</a> below). It usually runs Codex in the version it was
-            tested with, from <a href="#codex-copy">a copy of its own</a> when yours is another one.
+            card for each, in place of the New session button. On your Mac, Koloft usually runs
+            Claude Code and Codex in the version it was tested with, from
+            <a href="#codex-copy">a copy of its own</a>
+            when yours is another one. It updates an Antigravity CLI that is too old for it (see
+            <a href="#updates">Updates</a> below).
           </li>
           <li>
             a Claude, Codex or Antigravity login to add to Koloft: every session runs on one (see
@@ -157,46 +158,61 @@
           <a href="../changelog/">changelog</a>.
         </p>
         <p>
-          Koloft also keeps the agents new enough. If your Claude Code or Antigravity CLI is older
-          than this version works with, Koloft runs the tool's own update for you:
-          <code>claude update</code> or <code>agy update</code>. For Claude, this runs in the tab
-          each time a session starts. For Antigravity CLI, it runs once each time Koloft opens, with
-          a small message. If that does not bring it up to date, Koloft asks you to run the update
-          yourself.
+          Koloft also keeps the agents on your Mac new enough. For Claude Code and Codex, it does so
+          with
+          <a href="#codex-copy">a copy of its own</a>. If your Antigravity CLI is older than this
+          version works with, Koloft runs the tool's own update for you, <code>agy update</code>,
+          once each time Koloft opens, with a small message. While Koloft has no list of tested
+          versions yet (see below), it does the same for a Claude Code that is too old:
+          <code>claude update</code> runs in the tab as a session starts. If an update does not
+          bring the tool up to date, Koloft asks you to run it yourself.
         </p>
-        <h3 id="codex-copy">Koloft's own copy of Codex</h3>
+        <h3 id="codex-copy">Koloft's own copies of Claude Code and Codex</h3>
         <p>
-          Codex works another way: Koloft runs
-          <mark class="hl">the Codex version it was tested with</mark>. If yours is another one,
-          Koloft downloads a copy for itself (about 170 MB) with Codex's official installer, and
-          keeps it in its own folder.
+          On your Mac, Koloft runs Claude Code and Codex in
+          <mark class="hl">the version it was tested with</mark>. If yours is another one, Koloft
+          downloads a copy for itself and keeps it in its own folder. Claude Code (about 120 MB)
+          comes from Anthropic's download site, Codex (about 170 MB) with its official installer.
         </p>
         <ul class="dash">
           <li>
-            Your own Codex stays as it is, and <code>codex</code> in Terminal still runs yours
+            Your own Claude Code and Codex stay as they are, and <code>claude</code> and
+            <code>codex</code> in Terminal still run yours
           </li>
           <li>
-            You usually do not wait: sessions start on your Codex while the copy downloads, and
-            later ones run the copy. When yours is older than Koloft works with, a new session waits
-            for the download, up to 5 minutes
+            You usually do not wait: sessions start on yours while the copy downloads, and later
+            ones run the copy. When yours is older than Koloft works with, a new session waits for
+            the download, up to 5 minutes
           </li>
           <li>
             Every hour, Koloft reads a small signed list of tested versions. So a new version can
             reach you, or a bad one can be taken back, without a Koloft update. An open tab keeps
             the version it started on
           </li>
-          <li>Koloft runs the copy only when it carries the signature of OpenAI, who make Codex</li>
           <li>
-            If your Codex is newer, and your settings hold a value the tested version cannot read,
-            Koloft stays on yours
+            Koloft runs a copy only when it carries its maker's signature: Anthropic's for Claude
+            Code, OpenAI's for Codex
           </li>
           <li>
-            The Codex row in Settings ▸ Sessions names the version, with
-            <code>Koloft’s own copy</code> after it when it runs the copy
+            If yours is newer, and your settings hold a value the tested version cannot read, Koloft
+            stays on yours. For Claude Code, the project's settings count too, and the tab says so
+          </li>
+          <li>
+            If your Claude Code is newer and Koloft runs its copy, the tab says so once for each
+            tested version: models and features that are new in yours may be missing
+          </li>
+          <li>
+            The Claude and Codex rows in Settings ▸ Sessions name the version, with
+            <code>Koloft’s own copy</code> after it when Koloft runs the copy
+          </li>
+          <li>
+            Koloft can do the same for Antigravity CLI, once its list names a version of it. Until
+            then, it runs yours
           </li>
         </ul>
         <p>
-          On a remote folder's machine, Koloft installs the version the tab on your Mac runs (see
+          On a remote folder's machine, Koloft installs the Codex version the tab on your Mac runs.
+          Claude Code and Antigravity CLI there are the machine's own (see
           <a href="../remote/#installs">what Koloft installs there</a>).
         </p>
 
@@ -233,7 +249,9 @@
                   request counts, a branch's checks, and what a session or your butler runs with
                   <code>koloft gh</code>; and, for a remote folder's machine that lacks them,
                   <code>gh</code> itself and the sign-in tool (Git Credential Manager); a GitHub
-                  <a href="../accounts/#git-accounts">git account</a>'s sign-in, and its token check
+                  <a href="../accounts/#git-accounts">git account</a>'s sign-in, and its token
+                  check; and Koloft's own copy of Antigravity CLI, once the list of tested versions
+                  names one
                 </td>
               </tr>
               <tr>
@@ -256,7 +274,14 @@
                 <td><code>raw.githubusercontent.com</code></td>
                 <td>
                   the list of tested agent versions, when Koloft opens and every hour (see
-                  <a href="#codex-copy">Koloft's own copy of Codex</a>)
+                  <a href="#codex-copy">Koloft's own copies</a>)
+                </td>
+              </tr>
+              <tr>
+                <td><code>downloads.claude.ai</code></td>
+                <td>
+                  <a href="#codex-copy">Koloft's own copy</a> of Claude Code, when yours is another
+                  version than the tested one
                 </td>
               </tr>
               <tr>
@@ -278,7 +303,7 @@
                   of Settings ▸ Accounts, or on the start page of a folder on this Mac while this
                   Mac has none of the three), or signing in to it (on the welcome or in Settings ▸
                   Accounts). One runs without you asking: Codex's installer also fetches
-                  <a href="#codex-copy">Koloft's own copy</a>
+                  <a href="#codex-copy">Koloft's own copy</a> of Codex
                 </td>
               </tr>
               <tr>
