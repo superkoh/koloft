@@ -607,8 +607,9 @@ function AccountRow({
               </span>
             ) : SIGN_IN_FOLDER_KINDS.includes(a.kind) ? (
               <>
-                Delete <b>{a.name}</b>? Its sign-in folder stays on disk, so its sessions stay in
-                your history.
+                Delete <b>{a.name}</b>
+                {a.apiKey && ' and its API key'}? Its sign-in folder stays on disk, so its sessions
+                stay in your history.
               </>
             ) : (
               <>

@@ -20,7 +20,7 @@ export interface ProcessTable {
 
 export interface ProcessTables {
   fresh(): Promise<ProcessTable | null>
-  startedByNow(): Promise<ProcessTable | null>
+  startedNow(): Promise<ProcessTable | null>
   eachRound(periodMs: number): Promise<ProcessTable | null>
 }
 
@@ -112,31 +112,40 @@ export function processTables(ps: () => Promise<string | null> = readPs): Proces
   let latest: ProcessTable | undefined
   let reading: Promise<ProcessTable | null> | undefined
   let readingNext: Promise<ProcessTable | null> | undefined
+  let startedThisTick: Promise<ProcessTable | null> | undefined
   const start = (): Promise<ProcessTable | null> => {
     const at = Date.now()
-    reading = ps()
+    const started = ps()
       .then((stdout) => {
         const table = stdout ? parseProcessTable(stdout, at) : null
-        if (table) latest = table
+        if (table && !(latest && latest.at > at)) latest = table
         return table
       })
       .finally(() => {
-        reading = undefined
+        if (reading === started) reading = undefined
       })
-    return reading
+    reading = started
+    return started
   }
   const fresh = (): Promise<ProcessTable | null> => {
     if (!reading) return start()
     return (readingNext ??= reading.then(() => {
       readingNext = undefined
-      return reading ?? start()
+      return start()
     }))
+  }
+  const startedNow = (): Promise<ProcessTable | null> => {
+    if (!startedThisTick) {
+      startedThisTick = start()
+      setImmediate(() => (startedThisTick = undefined))
+    }
+    return startedThisTick
   }
   const recent = async (maxAgeMs: number): Promise<ProcessTable | null> =>
     latest && Date.now() - latest.at < maxAgeMs ? latest : (reading ?? start())
   return {
     fresh,
-    startedByNow: () => reading ?? start(),
+    startedNow,
     eachRound: (periodMs) => recent(newEachRound(periodMs))
   }
 }

@@ -243,6 +243,19 @@ describe('the transcript (AGY§8)', () => {
     expect(last.map((t) => t.reply)).toEqual(['part a\n\npart b'])
   })
 
+  it('says of each turn whether agy used a tool in it', async () => {
+    const ls = { name: 'run_command', args: { CommandLine: '"ls"' } }
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('look around') },
+      { type: 'PLANNER_RESPONSE', content: 'I will look around.' },
+      { type: 'USER_INPUT', content: ownerTyped('go on') },
+      { type: 'PLANNER_RESPONSE', content: 'Looking.', tool_calls: [ls] },
+      { type: 'GENERIC', status: 'DONE', content: 'report.md' },
+      { type: 'PLANNER_RESPONSE', content: 'Done.' }
+    ])
+    expect((await readAgyTurns(transcript, 5)).map((t) => !!t.usedATool)).toEqual([false, true])
+  })
+
   it('reads a transcript that starts with a reply and no owner message, as a subagent has', async () => {
     appendTranscript(transcript, [
       { type: 'SYSTEM_MESSAGE', content: 'you are a subagent' },

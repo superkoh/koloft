@@ -472,7 +472,10 @@ export function lastTurnsOfLines(lines: string[], n: number): TurnsReadBack & { 
       log.promptWithNoLine(recordTime(obj))
     }
     for (const piece of claudeTurnPieces(obj)) {
-      if (piece === 'tool') continue
+      if (piece === 'tool') {
+        log.toolUsed()
+        continue
+      }
       endTheTurnItsRecordsEnded(log, ended)
       const before = log.open()
       const itSaidNothingYet = !!before && saidNothing(before)

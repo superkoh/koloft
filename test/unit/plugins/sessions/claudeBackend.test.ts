@@ -36,6 +36,8 @@ import {
 } from '../../helpers/halfMadeWorktree'
 import type { SshHost } from '../../../../src/main/host/sshHost'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
+import { WantsSignIn } from '../../../../src/main/remote/ssh'
+import { WANTS_A_SIGN_IN } from '../../helpers/anotherMachine'
 import { saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
 import {
   FROM_SESSION_FIELD,
@@ -1459,12 +1461,36 @@ describe('ClaudeBackend: a message one Claude Code session sent another with its
   })
 })
 
-describe('ClaudeBackend: resuming a session on a remote machine into a worktree another Claude Code tab there works in', () => {
+describe('ClaudeBackend: resuming a session on a remote machine that ran in a worktree there', () => {
   const SID = '0d7c1f40-1a5e-4b8e-9a51-6f0d2c3e4b5a'
   const TREE = '/srv/repo/.claude/worktrees/w1'
   const NOT_HALF_MADE = { code: 1, stdout: Buffer.from(''), stderr: '' }
 
-  function planWith(other: { cwd: string; treeRoot: string; alive: boolean }) {
+  const NOBODY_ELSE = { cwd: '/srv/elsewhere', treeRoot: '/srv/elsewhere', alive: false }
+
+  const wantsASignIn = async (): Promise<boolean> => {
+    throw new WantsSignIn(WANTS_A_SIGN_IN.stderr)
+  }
+
+  interface ItsMachine {
+    lookForItsFolder?: () => Promise<boolean>
+    ranInAWorktree?: boolean
+    sh?: { code: number; stdout: Buffer; stderr: string }
+  }
+
+  const planWith = (
+    other: { cwd: string; treeRoot: string; alive: boolean },
+    itsMachine?: ItsMachine
+  ) => backendWith(other, itsMachine).resumePlan(SID)
+
+  function backendWith(
+    other: { cwd: string; treeRoot: string; alive: boolean },
+    {
+      lookForItsFolder = async () => true,
+      ranInAWorktree = true,
+      sh = NOT_HALF_MADE
+    }: ItsMachine = {}
+  ): ClaudeBackend {
     const backend: ClaudeBackend = new ClaudeBackend({
       tracker: {
         list: () => [
@@ -1484,13 +1510,15 @@ describe('ClaudeBackend: resuming a session on a remote machine into a worktree 
           id === SID
             ? {
                 id: SID,
-                cwd: TREE,
-                worktreeState: {
-                  worktreePath: TREE,
-                  worktreeName: 'w1',
-                  originalCwd: '/srv/repo',
-                  worktreeBranch: 'worktree-w1'
-                }
+                cwd: ranInAWorktree ? TREE : '/srv/repo',
+                worktreeState: ranInAWorktree
+                  ? {
+                      worktreePath: TREE,
+                      worktreeName: 'w1',
+                      originalCwd: '/srv/repo',
+                      worktreeBranch: 'worktree-w1'
+                    }
+                  : undefined
               }
             : undefined,
         workspaceOf: () => 'ssh://lab/srv/repo',
@@ -1498,20 +1526,65 @@ describe('ClaudeBackend: resuming a session on a remote machine into a worktree 
       }),
       hosts: {
         of: () => ({
-          dirExists: async () => true,
+          dirExists: () => lookForItsFolder().catch(() => false),
+          dirExistsOrThrow: lookForItsFolder,
           keyed: (p: string) => `ssh://lab${p}`
         }),
         machineOf: () => ({
           name: 'lab',
-          sh: async () => NOT_HALF_MADE
+          sh: async () => sh
         })
       },
-      machines: { connected: () => true, alive: () => new Set() }
+      machines: { connected: () => true, alive: () => new Set() },
+      worktreesBeingPrepared: new Map()
     } as unknown as ClaudeBackendDeps)
-    return backend.resumePlan(SID)
+    return backend
   }
 
-  it('asks where to resume while that tab works in the worktree, also after it moved into a subfolder of it, and not once its tab has exited', async () => {
+  it('says to sign in first, when the session ran in a worktree and the machine wants a sign-in, instead of opening a tab, and says the machine cannot be reached when it is down; a session that ran in no worktree opens its tab, which asks for the sign-in', async () => {
+    const down = async (): Promise<boolean> => {
+      throw new Error('ssh: connect to host lab port 22: Operation timed out')
+    }
+    expect(await planWith(NOBODY_ELSE, { lookForItsFolder: wantsASignIn })).toEqual({
+      action: 'unavailable',
+      reason: 'sign-in-first'
+    })
+    expect(await planWith(NOBODY_ELSE, { lookForItsFolder: down })).toEqual({
+      action: 'unavailable',
+      reason: 'unreachable'
+    })
+    expect(
+      await planWith(NOBODY_ELSE, { lookForItsFolder: wantsASignIn, ranInAWorktree: false })
+    ).toMatchObject({ action: 'direct', cwd: '/srv/repo' })
+  })
+
+  it.each([
+    { does: 'restarting it', cwd: TREE, mode: undefined },
+    { does: 'making its worktree again', cwd: '/srv/repo', mode: 'rebuild' as const }
+  ])(
+    '$does on a machine that wants a sign-in, where nobody can see whether the worktree is still there, opens no tab, which would run in the main checkout once signed in if it is gone, and says to sign in first',
+    async ({ cwd, mode }) => {
+      const backend = backendWith(NOBODY_ELSE, {
+        lookForItsFolder: wantsASignIn,
+        sh: { ...WANTS_A_SIGN_IN, stdout: Buffer.from('') }
+      })
+      const opensATab = vi
+        .spyOn(backend, 'createTab')
+        .mockResolvedValue({ ok: true, id: 'pty-opened', cwd: '/srv/repo' })
+
+      const resumed = await backend.resume({ sessionId: SID, cwd: `ssh://lab${cwd}`, mode })
+
+      expect(opensATab).not.toHaveBeenCalled()
+      expect(resumed).toMatchObject({
+        ok: false,
+        message: expect.stringMatching(
+          /^Sign in to .+ first: start a new Claude Code or Codex session there/
+        )
+      })
+    }
+  )
+
+  it('asks where to resume while another Claude Code tab there works in the worktree, also after it moved into a subfolder of it, and not once its tab has exited', async () => {
     await expect(planWith({ cwd: TREE, treeRoot: TREE, alive: true })).resolves.toMatchObject({
       action: 'dialog',
       occupiedBy: 'Other session at work'

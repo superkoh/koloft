@@ -50,9 +50,10 @@ function balanceLabel(l: WindowLimits, nowMs: number): string {
 
 function sublineOf(w: LimitWindow, nowMs: number): Subline {
   if (w.resetsAt <= 0) return { kind: 'none', epoch: 0, tone: 'faint' }
-  if (w.used < 1) return { kind: 'time', epoch: w.resetsAt, tone: 'faint' }
-  return resetElapsed(w.resetsAt, Math.floor(nowMs / 1000))
-    ? { kind: 'due', epoch: w.resetsAt, tone: 'faint' }
+  if (resetElapsed(w.resetsAt, Math.floor(nowMs / 1000)))
+    return { kind: 'due', epoch: w.resetsAt, tone: 'faint' }
+  return w.used < 1
+    ? { kind: 'time', epoch: w.resetsAt, tone: 'faint' }
     : { kind: 'back', epoch: w.resetsAt, tone: 'red' }
 }
 

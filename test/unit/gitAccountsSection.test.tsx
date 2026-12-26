@@ -2,7 +2,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { JSX } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { GitAccountView, GitLoginProgress, GitLoginStart } from '@shared/types'
+import type { GitAccountView, GitLoginProgress, GitLoginStart, WorkspaceRows } from '@shared/types'
+import type { InboxLinkTo } from '../../src/shared/inbox'
+import { Inbox } from '../../src/plugins/inbox/main/inbox'
+import { InboxPage } from '../../src/plugins/inbox/renderer/Inbox'
 import { GitAccountsSection } from '../../src/renderer/src/components/settings/GitAccountsSection'
 import { useStore } from '../../src/renderer/src/store'
 
@@ -34,6 +37,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'api', {
     configurable: true,
     value: {
+      inbox: { clearNotes: () => {} },
       gitAccounts: {
         list: async () => [
           account('bob', { status: 'expired', expiredAt: 5 }),
@@ -48,22 +52,83 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   Element.prototype.scrollIntoView = scrollIntoView
-  useStore.setState({ settingsOpen: false, settingsPane: null, settingsFocus: null })
+  useStore.setState({
+    settingsOpen: false,
+    settingsPane: null,
+    settingsFocus: null,
+    workspaceRows: []
+  })
 })
 
-it("Settings ▸ Connectors, opened from a card after a remote workspace's panel had opened it on its machine, shows This Mac and the account that expired there", async () => {
-  render(<SettingsWhileOpen />)
-  act(() => useStore.getState().openGitAccounts(undefined, MACHINE))
-  await waitFor(() => expect(screen.getByText('carol')).toBeTruthy())
-  expect(screen.queryByText('bob')).toBeNull()
-  act(() => useStore.getState().setSettingsOpen(false))
+function sidebarHasAWorkspaceOn(host: string): void {
+  const workspace: WorkspaceRows['workspace'] = {
+    path: `ssh://${host}/home/me/app`,
+    missing: false,
+    isGit: true,
+    hasHistory: false,
+    remote: { host, path: '/home/me/app', connected: false }
+  }
+  act(() => useStore.setState({ workspaceRows: [{ workspace, rows: [] }] }))
+}
 
-  act(() => useStore.getState().openSettingsPane('connectors'))
-  await waitFor(() => expect(screen.getByText('NEEDS SIGN-IN AGAIN')).toBeTruthy())
-  expect(screen.getByText('bob')).toBeTruthy()
-  expect(screen.queryByText('carol')).toBeNull()
-  expect(screen.getByRole('button', { name: 'This Mac' }).getAttribute('aria-pressed')).toBe('true')
+function inboxWithACardLinkingTo(to: InboxLinkTo): { moveItToDone(): void } {
+  const inbox = new Inbox({
+    now: () => Date.now(),
+    startSession: async () => ({ ok: false, why: 'unused' }),
+    notifyHighCard: () => {},
+    changed: () => {}
+  })
+  const show = (): void =>
+    act(() => useStore.setState({ inbox: structuredClone(inbox.snapshot()) }))
+  const cards = inbox.register({ id: 'git-accounts', name: 'Git accounts' })
+  cards.post({
+    key: 'k',
+    title: 'an account expired',
+    level: 'high',
+    links: [{ label: 'Open Connectors', to }]
+  })
+  show()
+  return {
+    moveItToDone: () => {
+      cards.withdraw('k', 'Reconnected')
+      show()
+    }
+  }
+}
+
+it("an Inbox card's link to Settings ▸ Connectors shows the accounts of the machine it names while a workspace on it is in the sidebar; once none is, the same link of the card, now in Done, shows This Mac, as does the link of a card that names no machine", async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  render(
+    <>
+      <InboxPage />
+      <SettingsWhileOpen />
+    </>
+  )
+  const showInboxTab = (name: RegExp): void =>
+    void fireEvent.click(screen.getByRole('button', { name }))
+  const theLinkOpens = async (place: string, itsAccount: string, not: string): Promise<void> => {
+    fireEvent.click(screen.getByText(/^Open Connectors/))
+    await waitFor(() => expect(screen.getByText(itsAccount)).toBeTruthy())
+    expect(screen.queryByText(not)).toBeNull()
+    expect(screen.getByRole('button', { name: place }).getAttribute('aria-pressed')).toBe('true')
+    expect(useStore.getState().settingsPane).toBe('connectors')
+    act(() => useStore.getState().setSettingsOpen(false))
+  }
+
+  sidebarHasAWorkspaceOn(MACHINE)
+  const card = inboxWithACardLinkingTo({ type: 'settings', pane: 'connectors', machine: MACHINE })
+  await theLinkOpens(MACHINE, 'carol', 'bob')
+
+  card.moveItToDone()
+  sidebarHasAWorkspaceOn('another-machine')
+  showInboxTab(/^Done/)
+  await theLinkOpens('This Mac', 'bob', 'carol')
+
+  inboxWithACardLinkingTo({ type: 'settings', pane: 'connectors' })
+  showInboxTab(/^Needs you/)
+  await theLinkOpens('This Mac', 'bob', 'carol')
 })
 
 class OneSignInAtATime {
