@@ -2705,6 +2705,9 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   - `mcp_servers` in a request come merged with the project's. A `-c mcp_servers.<name>.<key>`
     for a server only the project starts fails a held `thread/start` (no `command`); naming that
     server with a `command` and `enabled = false` in the request lets it start.
+  - The TUI over `--remote` asks no trust question in a folder held this way that nobody answered
+    for, sends `thread/start` and leaves `config.toml` without a table; the same start without
+    the value asks (0.180.0, 2026-12-26, the value on both the app-server and the TUI, one run each).
   - A held `thread/resume` keeps the model and the `AGENTS.md` text already in the conversation,
     and its writable folders, unless the request names `runtimeWorkspaceRoots`. It keeps
     `never` and `danger-full-access`, too: `thread/settings/update` takes them back. 0.161.0,
