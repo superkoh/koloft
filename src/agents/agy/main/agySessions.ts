@@ -62,6 +62,7 @@ import {
   ancestryOfAgyConversation,
   diffCounts,
   doneToolCalls,
+  hasUnreadUserMessage,
   historyEntries,
   lastDiffFor,
   listAgyConversations,
@@ -146,6 +147,7 @@ import {
   agyCancelStep,
   agyRename,
   agySend,
+  callAgyApi,
   launchAgy,
   readAgyConfig
 } from './agyMachine'
@@ -3400,6 +3402,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     else if (!run.waiting?.plan) run.waiting = undefined
     if (status.state === 'working') this.turnStarted(run)
     if (status.state === 'done') void this.turnDone(run)
+    if (status.state === 'idle') this.carryOnAfterAnEsc(run)?.catch(() => undefined)
     // AGY§10 AGY§22
     const failedMsg =
       status.state === 'error' ? turnErrorLine(run.stopError || status.msg) : undefined
@@ -3408,6 +3411,17 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       failedMsg !== undefined ? { ...status, msg: failedMsg || undefined } : status
     )
     if (event) this.deps.events(run.tabId, event)
+  }
+
+  // AGY§16
+  private carryOnAfterAnEsc(run: AgyRun): Promise<void> | undefined {
+    const id = run.info?.nativeSessionId
+    if (!id || run.stopping) return undefined
+    const hasUnread = (): boolean =>
+      !run.stopping && hasUnreadUserMessage(this.geminiOf(run.cwd), id)
+    if (!run.remote) return run.api?.carryOnAfterAnEsc(id, hasUnread)
+    const machine = this.deps.remote.machine(run.remote.host)
+    return callAgyApi(machine, run.remote.tmuxName, id, 'carry-on', '')
   }
 
   private emitFailedTurn(run: AgyRun, failed: string, endedAfterTheNextBegan = false): void {

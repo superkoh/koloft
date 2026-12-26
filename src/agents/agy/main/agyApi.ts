@@ -300,6 +300,21 @@ export class AgyApi {
     })
   }
 
+  // AGY§16
+  async carryOnAfterAnEsc(cascadeId: string, hasUnread: () => boolean): Promise<void> {
+    const { status, trajectory: read } = record(
+      await this.call('GetCascadeTrajectory', { cascadeId })
+    )
+    const trajectory = record(read)
+    const cascadeConfig = latestUserConfig(trajectory)
+    const why = record([trajectory.executorMetadatas].flat().at(-1)).terminationReason
+    const stopped =
+      status === 'CASCADE_RUN_STATUS_IDLE' && why === 'EXECUTOR_TERMINATION_REASON_USER_CANCELED'
+    if (!this.port || !cascadeConfig || !stopped || !hasUnread()) return
+    const body = { cascadeId, items: [], cascadeConfig, continueExecution: true }
+    await post(this.port, this.token, 'SendUserCascadeMessage', body)
+  }
+
   // AGY§13
   async cancelStep(conversationId: string, stepIndex: number): Promise<void> {
     await this.call('CancelCascadeSteps', { cascadeId: conversationId, stepIndices: [stepIndex] })
