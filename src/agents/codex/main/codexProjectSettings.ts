@@ -287,7 +287,7 @@ export function foldersToHold(folders: (string | undefined)[], except?: string):
   return [...held]
 }
 
-const UNTRUSTED = 'untrusted'
+export const UNTRUSTED = 'untrusted'
 
 export const couldNotReadTheProject = (why: string): string =>
   `Koloft could not read this project's Codex settings, so Codex runs without them. ${why}`

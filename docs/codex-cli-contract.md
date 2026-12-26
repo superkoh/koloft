@@ -2162,7 +2162,24 @@ no key.
   `thread/start` in the log within 25 s. A second Esc there goes back to the composer;
   a message typed and sent with Enter then sits under "Queued follow-up inputs" and is
   never sent (no `thread/start`, no `turn/start` in the next 14 s), and the question
-  does not come back.
+  does not come back. **0.180.0 (2026-12-26, the darwin-arm64 npm package, the same pty and
+  flags, one run per cell unless said)**: the composer at 0.04–0.05 s, the question at
+  0.07 s; Esc at 5 s, Esc again, then a typed message and Enter: no `config/batchWrite`,
+  no `thread/start`, no `turn/start` in the 20 s after (2 runs of 2), and the message shows
+  nowhere. With only the repository's table a linked worktree inside it asked too; with a
+  table for each it did not. A table that says `trust_level = "untrusted"` stops the
+  question as well, and `thread/start` goes out.
+- **Whose answer counts for a folder** (0.180.0, 2026-12-26, the TUI over `--remote`, one run
+  each): a worktree's own table is enough for no question and a `thread/start`, wherever the
+  worktree lives, and so is a repository subfolder's own. `untrusted` on a repository raises no
+  question in its subfolders and worktrees either. `trusted` on a plain folder does nothing for
+  a repository cloned below it: Codex asks there, and its `.codex` stays off.
+- **`config/read` lists every folder with an answer, however its table is spelled**
+  (0.180.0, 2026-12-26, `app-server --listen stdio://`, one run per spelling):
+  `config.projects["<path>"].trust_level` for `[projects."<path>"]`, `[projects.'<path>']` and
+  `"<path>" = { … }` under `[projects]`; `null` for a table with no `trust_level`, and no
+  `projects` when there is none. Two tables for one folder, one in each kind of quotes, make
+  it fail: "failed to read configuration layers: …: duplicate key".
 
 These runs started the TUI without `--remote`. Section 9 saw the same question under
 `--remote`; section 14 then checked that a `config.toml` table also stops it there.
@@ -2693,6 +2710,9 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   - `mcp_servers` in a request come merged with the project's. A `-c mcp_servers.<name>.<key>`
     for a server only the project starts fails a held `thread/start` (no `command`); naming that
     server with a `command` and `enabled = false` in the request lets it start.
+  - The TUI over `--remote` asks no trust question in a folder held this way that nobody answered
+    for, sends `thread/start` and leaves `config.toml` without a table; the same start without
+    the value asks (0.180.0, 2026-12-26, the value on both the app-server and the TUI, one run each).
   - A held `thread/resume` keeps the model and the `AGENTS.md` text already in the conversation,
     and its writable folders, unless the request names `runtimeWorkspaceRoots`. It keeps
     `never` and `danger-full-access`, too: `thread/settings/update` takes them back. 0.161.0,

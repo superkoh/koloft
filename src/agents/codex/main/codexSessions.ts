@@ -62,6 +62,7 @@ import {
   codexTabScript,
   HELD_FOLDER,
   CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
+  NO_CODEX_CONFIG_THERE,
   HAS_CODEX_HOME_CMD,
   machineAppServerCmd,
   MachineCodexUpstream,
@@ -139,6 +140,7 @@ import {
   settingsThatLetCodexDoMore,
   OFF_WITHOUT_THE_PROJECT,
   couldNotReadItsAgentsMd,
+  UNTRUSTED,
   type RulesFile
 } from './codexProjectSettings'
 import type {
@@ -1527,9 +1529,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => undefined)
     if (found && needsSignIn(found) && !this.machineSideServers.isOpen(machine))
       return { mayHoldSettings: true, unread: READ_ONCE_SIGNED_IN }
-    const [realCwd = '', projectFolder] = found?.stdout.toString('utf8').split('\n') ?? []
+    const [realCwd = '', projectFolder, configThere] =
+      found?.stdout.toString('utf8').split('\n') ?? []
     const read = await configReadThrough((ask) => this.withMachineRpc(machine, ask), realCwd || cwd)
-    return { realCwd: realCwd || cwd, mayHoldSettings: projectFolder !== '', ...read }
+    return {
+      realCwd: realCwd || cwd,
+      mayHoldSettings: projectFolder !== '',
+      ...(configThere === NO_CODEX_CONFIG_THERE && { config: {} }),
+      ...read
+    }
   }
 
   // CODEX§11 CODEX§16 CODEX§17 CODEX§38 ADR-0069
@@ -2257,8 +2265,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const place: ProjectPlace = { cwd, workspace, home, bypassing: permission === 'bypass' }
     if (machine) await this.machine(machine).ready()
     let here = await this.projectHere(place, version, { trustedOnMachine })
-    if (here.agreed === 'yes' && here.settings.length && here.neverTrusted.length) {
-      for (const dir of here.neverTrusted) trust(dir, this.envFor(home, processEnv))
+    const saidYes = here.agreed === 'yes' && here.settings.length > 0
+    const trustToo = [
+      ...(saidYes ? here.neverTrusted : []),
+      ...this.sidebarFolderNobodyAnsweredFor(ctx, here)
+    ].filter((dir) => !trustedOnMachine.includes(barePath(dir)))
+    if (trustToo.length) {
+      for (const dir of trustToo) trust(dir, this.envFor(home, processEnv))
       here = await this.projectHere(place, version, { trustedOnMachine })
     }
     this.sayWhenUnread(here)
@@ -2535,6 +2548,24 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           rpc.request('thread/read', { threadId, includeTurns: true })
         ).then((reply) => record(record(reply).thread).turns)
     }
+  }
+
+  // ADR-0026 ADR-0069 CODEX§11
+  private sidebarFolderNobodyAnsweredFor(
+    { opts, workspace, cwd, resource }: StartContext,
+    { held, config, neverTrusted, realCwd }: ProjectHere
+  ): string[] {
+    const inTheSidebar = this.deps.pinnedWorkspaces().includes(workspace)
+    const isItOrItsWorktree = cwd === workspace || resource?.worktreePath === cwd
+    const mayBringWhatNobodyWasAskedAbout =
+      this.permissionOf(opts) === 'bypass' && neverTrusted.length > 0
+    const notNow = held || !config || mayBringWhatNobodyWasAskedAbout
+    if (!inTheSidebar || !isItOrItsWorktree || notNow) return []
+    const answers = record(config.projects)
+    const saidNo = foldersToHold([realCwd, barePath(workspace)]).some(
+      (dir) => record(answers[dir]).trust_level === UNTRUSTED
+    )
+    return saidNo || answers[realCwd] ? [] : [cwd]
   }
 
   // CODEX§11

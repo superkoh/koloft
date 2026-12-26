@@ -347,8 +347,7 @@ export function codexTrustsWorkspaceA(env: E2EEnv): void {
   )
 }
 
-export function codexTrustsWorkspaceAAndAsksAnywhereElse(env: E2EEnv): void {
-  codexTrustsWorkspaceA(env)
+export function codexAsksTrustInAFolderNobodyAnsweredFor(env: E2EEnv): void {
   fs.writeFileSync(path.join(env.home, 'fake-codex-asks-trust'), '')
 }
 

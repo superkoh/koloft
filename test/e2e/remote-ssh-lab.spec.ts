@@ -3742,7 +3742,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // CODEX§11 CODEX§16
-  test('E-SSH-64: a new REAL Codex tab on a machine whose own config.toml lets Codex write anywhere runs with what the Mac account’s config.toml says, read-only and never ask (a stand-in model, a made-up API key, no real account): in a folder the machine does not trust yet Codex asks whether to trust it, and after the yes a command there reads a project file but cannot write one, still so once the closed tab is resumed and in the conversation /new then starts in that resumed tab, and the same in a second new tab, in the folder the machine trusts by then (opt-in, spends nothing)', async ({
+  test('E-SSH-64: a new REAL Codex tab on a machine whose own config.toml lets Codex write anywhere runs with what the Mac account’s config.toml says, read-only and never ask (a stand-in model, a made-up API key, no real account): in a sidebar folder nobody there answered for yet Codex starts without asking whether to trust it, and a command there reads a project file but cannot write one, still so once the closed tab is resumed and in the conversation /new then starts in that resumed tab, and the same in a second new tab (opt-in, spends nothing)', async ({
     env
   }) => {
     test.skip(
@@ -3789,12 +3789,6 @@ test.describe('remote workspaces against real sshd machines behind a company jum
 
         await newSessionInWith(page, 'kt-key', 'Codex')
         const first = await tabOpenedBesides(page, [])
-        await expect
-          .poll(() => terminalText(page, first), {
-            timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS
-          })
-          .toContain('Trust this folder?')
-        await page.evaluate((id) => window.api.terminal.write(id, '\r'), first)
         const thread = await threadOnceTheRealCodexTabIsBound(page, first)
         await readsButCannotWrite(first, thread, 2)
 

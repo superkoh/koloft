@@ -185,7 +185,7 @@ d=$(cd "$2" 2>/dev/null && pwd -P)
 printf '%s\n' "$d"
 until [ -z "$d" ] || [ -f "$d/.codex/config.toml" ] || { [ "$d" != "$HOME" ] && [ -d "$d/.codex/rules" ]; }; do d="${d%/*}"; done
 printf '%s\n' "$d"
-[ -n "$d" ] || [ -f "$HOME/.codex/config.toml" ] || exit 0
+[ -n "$d" ] || [ -f "$HOME/.codex/config.toml" ] || [ -f "$HOME/.koloft/codex-home/config.toml" ] || { echo 'no config there'; exit 0; }
 export PATH="$HOME/.local/bin:$HOME/.koloft/node/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if [ -z "$LC_ALL$LC_CTYPE" ]; then
   case "$(locale charmap 2>/dev/null)" in
