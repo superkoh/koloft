@@ -454,7 +454,7 @@ const readAsk = async (port) => {
     })
     const { trajectoryId, steps = [] } = read?.trajectory ?? {}
     if (steps.some((s) => s.status === '${WAITING}'))
-      return { conversationId: id, trajectory: { trajectoryId, steps: steps.map(onlyWhatWaited) } }
+      return { now: Date.now(), conversationId: id, trajectory: { trajectoryId, steps: steps.map(onlyWhatWaited) } }
   }
   return {}
 }

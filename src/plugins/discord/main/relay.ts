@@ -36,7 +36,7 @@ const helperOf = (helper: string, butler: string): string => `${helper} (${butle
 export const unreadableInRoom = (butler: string, lobby: string | undefined): string =>
   `Koloft cannot read this question from here. Ask ${butler}${lobby ? ` in ${lobby}` : ''} to press its keys for you.`
 export const answerItFirst = (name: string): string =>
-  `${name} asked you the question above while you were at the Mac. Answer it first; this message was not delivered.`
+  `${name} asked you the question above. Answer it first; this message was not delivered.`
 const filesAreNoAnswer = (name: string): string =>
   `${name} is waiting for an answer, so this message and its files were not delivered. Answer it first, then send the files again.`
 
@@ -158,8 +158,6 @@ function typedIn(turn: Turn, typed: Typed[]): Set<Typed> {
   }
   return taken
 }
-
-const NO_ASK_REACHED_THE_ROOM = 'none'
 
 export class DiscordRelay {
   private commands = 0
@@ -590,6 +588,7 @@ export class DiscordRelay {
 
   stoppedAsking(tab: string): void {
     this.unreadable.delete(tab)
+    if (!this.d.asks.askNow(tab)) this.posted.delete(tab)
   }
 
   sendWithNextAsk(tab: string, send: SendTo): void {
@@ -648,7 +647,10 @@ export class DiscordRelay {
               this.lastAskInTheRoom.set(tab, askId)
               return ids.at(-1)
             },
-            () => undefined
+            () => {
+              if (this.posted.get(tab) === askId) this.posted.delete(tab)
+              return undefined
+            }
           )
           .then((messageId) => {
             if (card.buttons?.length)
@@ -685,9 +687,15 @@ export class DiscordRelay {
       this.postOpenAsk(tab)
       return Promise.resolve(filesAreNoAnswer(dest.name))
     }
+    const askId = this.lastAskInTheRoom.get(tab)
+    if (open && open.id !== askId) {
+      this.answersDiscord(tab, 'turn')
+      this.postOpenAsk(tab)
+      return Promise.resolve(answerItFirst(dest.name))
+    }
     return this.d.asks.answerSession(tab, m.content, {
       toItsCard: open?.id === posted,
-      askId: this.lastAskInTheRoom.get(tab) ?? (open && NO_ASK_REACHED_THE_ROOM),
+      askId,
       sayAsItsOwnMessage: () => this.handedAsAMessage(dest, m)
     })
   }

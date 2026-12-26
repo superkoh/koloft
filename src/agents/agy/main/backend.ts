@@ -57,7 +57,7 @@ export function agyBackend(
       stopBackground: (tabId, itemId) => sessions.stopBackground(tabId, itemId),
       ...asks,
       answer: async (tabId, askId, reply, s) => {
-        await sessions.askRead(tabId)
+        if (askId !== undefined) await sessions.askRead(tabId)
         return asks.answer(tabId, askId, reply, s)
       },
       ...agyMessages((tabId, text) => sessions.deliver(tabId, text))

@@ -250,7 +250,6 @@ export interface AgyRemoteDeps {
   alive(host: string): ReadonlySet<string>
   connected(host: string): boolean
   nextPull(host: string): Promise<void>
-  newInTheMirrorSince(host: string): number
   sizeInTheMirrorBeforeThisRun(file: string): number
   mirrorPulledThisRun(host: string): boolean
   setupLine(): string | undefined
@@ -345,6 +344,8 @@ interface AgyRun extends StoredRun {
   readingAsk?: Promise<void>
   readAskAgain?: boolean
   answeredAsk?: string
+  signInBlocks?: boolean
+  askReadLater?: ReturnType<typeof setTimeout>
   subagentAsks?: boolean
   touched: Map<string, FileAcc>
   liveWrites: number
@@ -354,13 +355,7 @@ interface AgyRun extends StoredRun {
   exitedAskToIdle?: boolean
   stopError?: string
   turnSeq?: number
-  lastTool?: {
-    name: string
-    args: Record<string, unknown>
-    key: string
-    onScreenNoSoonerThan: number
-  }
-  questionEnd?: { seenAt: number; inPullSince: number }
+  lastTool?: { name: string; key: string }
   schedules?: Map<string, AgySchedule>
   commands?: Map<string, AgyCommand>
   children?: Map<string, AgyChild>
@@ -422,6 +417,7 @@ const TICK_MS = 500
 const AN_ASK_READ_IS_AWAITED_FOR_MS = 10_000
 const AN_ASK_NOT_FOUND_YET_IS_READ_AGAIN_AFTER_MS = 500
 const AN_ASK_NOT_FOUND_IS_READ_AT_MOST_TIMES = 5
+const AN_ASK_STILL_NOT_FOUND_IS_READ_AGAIN_AFTER_MS = 5_000
 // AGY§10
 const A_SUBAGENTS_ASK_MESSAGE = 'Approve subagent action'
 // AGY§17
@@ -436,8 +432,8 @@ const A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AT_MOST_TIMES_UNTIL_THE_NEXT_
 const A_RENAME_REACHES_THE_MACHINES_LIST_WITHIN_MS = 30_000
 const REREAD_THE_MACHINES_TITLE_EVERY_MS = 1000
 // AGY§16 AGY§26
-function askOf(id: string, pending: PendingInteraction, shownBy: number): AgyAsk {
-  const { command, file, mcp, otherwise, questions } = pending
+function askOf(id: string, pending: PendingInteraction): AgyAsk {
+  const { command, file, mcp, otherwise, questions, shownAt: shownBy } = pending
   if (questions)
     return {
       pending,
@@ -477,6 +473,10 @@ function askOf(id: string, pending: PendingInteraction, shownBy: number): AgyAsk
     }
   return { pending, approval: { id, ...(command ? { command } : { reason: otherwise }) } }
 }
+// AGY§11
+const aSubagentAsks = (run: AgyRun): boolean =>
+  !!run.subagentAsks ||
+  (!!run.waiting?.pending && run.waiting.pending.conversationId !== run.info?.nativeSessionId)
 const askIdOf = (ask: AgyAsk | undefined): StoredAsk['id'] | undefined =>
   (ask?.question ?? ask?.approval)?.id
 // AGY§9 AGY§24
@@ -869,7 +869,10 @@ function midTurn(agentState: string | undefined): boolean {
 function remoteStatus(run: AgyRun, read: AgyLogLine): ProgramStatus | undefined {
   if ('hook' in read) {
     if (read.hook.conversationId !== run.info?.nativeSessionId) return undefined
-    if (read.hook.event === 'PreInvocation') return { state: 'working' }
+    if (read.hook.event === 'PreInvocation') {
+      const asksMidTurn = aSubagentAsks(run) && !run.turnEndedOnTerminal
+      return asksMidTurn && run.title?.confirmationPending ? undefined : { state: 'working' }
+    }
     if (read.hook.event === 'Stop') {
       if (read.hook.input.terminationReason === 'ERROR') {
         const msg = turnErrorLine(nonEmptyString(read.hook.input.error))
@@ -1735,7 +1738,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           !run.waiting?.plan))
     if (!replaying && (!conversationId || conversationId === run.info?.nativeSessionId))
       run.exitedAskToIdle = false
-    const declinedConfirm = wasConfirming || blocked
+    const declinedConfirm = (wasConfirming || blocked) && !aSubagentAsks(run)
     const canPruneSpawns =
       declinedConfirm ||
       (subagents !== undefined && !hasActiveTitleSubagent) ||
@@ -3060,14 +3063,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         const args = record(call.args)
         const key = callKey(hook)
         // AGY§12 AGY§29
-        run.lastTool = {
-          name,
-          args,
-          key,
-          onScreenNoSoonerThan: run.remote
-            ? this.remoteOnScreenSince(run, run.remote.host)
-            : Date.now()
-        }
+        run.lastTool = { name, key }
         if (name === 'send_message') {
           if (this.wakeChildrenByRecipient(run, key, argOf(args, 'Recipient'))) changed = true
         } else if (name === 'post_message') {
@@ -3076,12 +3072,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         break
       }
       case 'PostToolUse':
-        // AGY§13
-        if (run.remote && !replaying && record(input.toolCall).name === 'ask_question')
-          run.questionEnd = {
-            seenAt: Date.now(),
-            inPullSince: this.deps.remote.newInTheMirrorSince(run.remote.host)
-          }
         if (run.lastTool?.key === callKey(hook)) run.lastTool = undefined
         if (this.applySubagentPostToolUse(run, hook, true)) changed = true
         break
@@ -3093,13 +3083,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         break
     }
     return changed
-  }
-
-  // AGY§29
-  private remoteOnScreenSince(run: AgyRun, host: string): number {
-    const since = this.deps.remote.newInTheMirrorSince(host)
-    const end = run.questionEnd
-    return end?.inPullSince === since ? Math.max(since, end.seenAt) : since
   }
 
   // AGY§12
@@ -3383,6 +3366,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       run.turnEndedOnTerminal = false
     }
     run.terminalState = status.state
+    run.signInBlocks = status.state === 'blocked' && status.kind === 'auth'
     run.stoppedWithWorkLeft = false
     if (status.state === 'idle' || status.state === 'error') run.mainTurnActive = false
     if (status.state === 'working') {
@@ -3790,7 +3774,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         run.mainTurnActive = false
         const turn = this.deps.runtime.turn(run.tabId)
         if (
-          ((turn === 'approval' || turn === 'input') && !run.waiting?.plan && !run.subagentAsks) ||
+          ((turn === 'approval' || turn === 'input') &&
+            !run.waiting?.plan &&
+            !aSubagentAsks(run)) ||
           !!run.exitedAskToIdle
         ) {
           run.exitedAskToIdle = false
@@ -3804,7 +3790,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         }
         if (
           !run.waiting?.plan &&
-          !run.subagentAsks &&
+          !aSubagentAsks(run) &&
           (turn === 'working' || turn === 'approval' || turn === 'input')
         ) {
           run.stoppedWithWorkLeft = turn === 'working' && run.terminalState === 'working'
@@ -3826,47 +3812,68 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (c.shown) this.deps.events(run.tabId, { type: 'compacted' })
   }
 
-  // AGY§10 AGY§16
-  private readAsk(run: AgyRun): Promise<void> {
-    run.readAskAgain = true
-    run.readingAsk ??= this.readAskUntilFound(run).finally(() => (run.readingAsk = undefined))
-    return run.readingAsk
-  }
-
-  private async readAskUntilFound(run: AgyRun): Promise<void> {
-    const id = run.info?.nativeSessionId
-    const stillAsks = (): boolean =>
+  private asksWhatItsApiTells(run: AgyRun): boolean {
+    return (
       this.runs.get(run.tabId) === run &&
       !run.explicitStop &&
       !run.stopping &&
-      run.info?.nativeSessionId === id &&
       run.terminalState === 'blocked' &&
+      !run.signInBlocks &&
       !run.waiting?.plan
+    )
+  }
+
+  // AGY§10 AGY§16
+  private readAsk(run: AgyRun): Promise<void> {
+    run.readAskAgain = true
+    run.readingAsk ??= this.readAskUntilFound(run).finally(() => {
+      run.readingAsk = undefined
+      this.readAskLater(run)
+    })
+    return run.readingAsk
+  }
+
+  private readAskLater(run: AgyRun): void {
+    if (run.askReadLater || (run.waiting && !run.readAskAgain) || !this.asksWhatItsApiTells(run))
+      return
+    run.askReadLater = setTimeout(
+      () => {
+        run.askReadLater = undefined
+        if (this.asksWhatItsApiTells(run)) void this.readAsk(run)
+      },
+      run.readAskAgain
+        ? AN_ASK_NOT_FOUND_YET_IS_READ_AGAIN_AFTER_MS
+        : AN_ASK_STILL_NOT_FOUND_IS_READ_AGAIN_AFTER_MS
+    )
+    run.askReadLater.unref()
+  }
+
+  private async readAskUntilFound(run: AgyRun): Promise<void> {
     let readsLeft = AN_ASK_NOT_FOUND_IS_READ_AT_MOST_TIMES
-    while (id && readsLeft > 0 && stillAsks()) {
+    while (readsLeft-- > 0 && this.asksWhatItsApiTells(run)) {
+      const id = run.info?.nativeSessionId
+      if (!id) return
       run.readAskAgain = false
       const read = await this.pendingIn(run, id).then(
         (pending) => ({ pending }),
         () => undefined
       )
-      if (!stillAsks()) return
-      if (run.readAskAgain) continue
-      const pending = read?.pending
-      const askId = pending && `${pending.conversationId}:${pending.stepIndex}`
-      const found = askId !== undefined && askId !== run.answeredAsk
-      if (found && askId === askIdOf(run.waiting)) return
-      if (found) {
-        const asked = run.lastTool?.name === 'ask_question' ? run.lastTool : undefined
-        run.waiting = askOf(askId, pending!, asked?.onScreenNoSoonerThan ?? Date.now())
-        return this.changedSoon()
-      }
-      if (read) {
-        run.waiting = undefined
-        this.changedSoon()
-      }
-      readsLeft--
+      if (!this.asksWhatItsApiTells(run)) return
+      if (read && run.info?.nativeSessionId === id && this.nameAsk(run, read.pending)) return
       await sleep(AN_ASK_NOT_FOUND_YET_IS_READ_AGAIN_AFTER_MS)
     }
+  }
+
+  private nameAsk(run: AgyRun, pending: PendingInteraction | undefined): boolean {
+    const askId =
+      pending && `${pending.conversationId}:${pending.stepIndex}:${pending.waitingSince}`
+    const waits = askId !== undefined && askId !== run.answeredAsk
+    const before = askIdOf(run.waiting)
+    if (!waits) run.waiting = undefined
+    else if (askId !== before) run.waiting = askOf(askId, pending!)
+    if (askIdOf(run.waiting) !== before) this.changedSoon()
+    this.asksMayHaveChanged(run.tabId)
+    return waits
   }
 
   // AGY§16 AGY§29

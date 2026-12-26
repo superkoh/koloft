@@ -727,13 +727,16 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   | several `run_command`, or commands and `read_file` outside the folder | every step `WAITING` together | the first `WAITING`, the others `PENDING` until it is done |
   | a `write_file` or an `ask_question` among them | it and what comes after it stay `PENDING` until the ones before are done | the same |
 
-  - **Which one the box shows.** The first box is the step that began to wait first (the
-    `WAITING` entry in its `metadata.internalMetadata.statusTransitions`), unless several began
-    within about a millisecond: then it can be the lowest of them (next bullet). Each later
-    box is the step of the lowest index among those already waiting when the one before left;
-    when none was, the one that began to wait first after that. Right for 152 of 152 boxes (1.6.4
-    and 1.6.2, two to four asks, some commands slow, some the same). "The earliest to wait"
-    alone was wrong for 15 of 96. The first box is often not the first call.
+  - **Which one the box shows.** Each later box is the step of the lowest index among those
+    already waiting when the one before left; when none was, the one that began to wait
+    first after that (the `WAITING` entry in its
+    `metadata.internalMetadata.statusTransitions`). The first box is the step that began to
+    wait first, unless others began within about 2 ms: then it can be any of them, and nothing
+    in the API tells which. macOS, 1.6.4 and 1.6.2, two to four asks: right for 152 of 152
+    boxes. Linux arm64, 1.6.4, Docker, `PreToolUse` hooks that take 120 ms, four commands in
+    one reply, 80 runs, 2026-12-25: right for all 240 later boxes and for 53 of 80 first
+    ones. In the other 27 the step in the box had begun to wait 0.18 to 1.85 ms after the
+    first; it was the lowest step in 16.
   - **What the box draws** (1.6.4): the last `─` line across the screen, `Requesting
     permission for:`, the whole command indented by three spaces and wrapped, `Run this
     command?`, `> 1. Yes, run command`; for a read `Read: <path>`, `Reason: outside

@@ -41,18 +41,23 @@ export async function agyHeldElsewhere(machine: Machine, conversationId: string)
   return (await machine.run(agyHeldCmd(conversationId))).code === AGY_HELD_ELSEWHERE_EXIT
 }
 
-export async function callAgyApi(
+async function outputOfAgyApi(
   machine: Machine,
   tmuxName: string,
   conversationId: string,
   action: AgyApiAction,
   text: string
-): Promise<void> {
+): Promise<string> {
   const r = await machine.run(agyApiCmd(tmuxName, conversationId, action), {
     input: Buffer.from(text),
     timeoutMs: AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS
   })
   if (r.code !== 0) throw new Error(`its API on ${machine.name} did not take it: ${problemOf(r)}`)
+  return r.stdout.toString('utf8')
+}
+
+export async function callAgyApi(...call: Parameters<typeof outputOfAgyApi>): Promise<void> {
+  await outputOfAgyApi(...call)
 }
 
 export const agySend = (
@@ -86,19 +91,8 @@ export async function agyBackgroundTasks(
   return backgroundTasksIn(reply, conversationId)
 }
 
-async function askAgyApi(
-  machine: Machine,
-  tmuxName: string,
-  conversationId: string,
-  action: AgyApiAction,
-  text: string
-): Promise<unknown> {
-  const r = await machine.run(agyApiCmd(tmuxName, conversationId, action), {
-    input: Buffer.from(text),
-    timeoutMs: AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS
-  })
-  if (r.code !== 0) throw new Error(problemOf(r))
-  return JSON.parse(r.stdout.toString('utf8').trim().split('\n').pop() ?? '')
+async function askAgyApi(...call: Parameters<typeof outputOfAgyApi>): Promise<unknown> {
+  return JSON.parse((await outputOfAgyApi(...call)).trim().split('\n').pop() ?? '')
 }
 
 // AGY§16 AGY§29
@@ -111,7 +105,9 @@ export async function agyPendingAsk(
 ): Promise<PendingInteraction | undefined> {
   const ids = JSON.stringify(subagents)
   const read = record(await askAgyApi(machine, tmuxName, conversationId, 'read-ask', ids))
-  return pendingOf(String(read.conversationId), record(read.trajectory), readScreen)
+  const clockIsAheadByMs = typeof read.now === 'number' ? read.now - Date.now() : 0
+  const id = String(read.conversationId)
+  return pendingOf(id, record(read.trajectory), readScreen, clockIsAheadByMs)
 }
 
 // AGY§16 AGY§29

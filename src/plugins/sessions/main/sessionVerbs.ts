@@ -1204,12 +1204,12 @@ export function sessionVerb(
   const mightNotTakeItNow = (backend: BackendId, tab: string): Promise<boolean> =>
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
   const repliesOwed = new RepliesOwed()
-  const asksShown = new Map<string, string>()
-  const shownTo = (caller: AgentCaller, tab: string): string => `${caller.tabId} ${tab}`
+  const asksShown = new Map<string, Map<string, string>>()
   const showScreen = async (caller: AgentCaller, tab: string): Promise<SessionScreen> => {
     const askId = await d.waitingAskId(tab)
-    if (askId) asksShown.set(shownTo(caller, tab), askId)
-    else asksShown.delete(shownTo(caller, tab))
+    const toCallers = asksShown.get(tab) ?? new Map<string, string>()
+    if (askId) asksShown.set(tab, toCallers.set(caller.tabId, askId))
+    else toCallers.delete(caller.tabId)
     return d.screen(tab)
   }
   const onItsWay = new Map<string, number>()
@@ -1736,7 +1736,7 @@ export function sessionVerb(
         () =>
           d.answer(tab, text, {
             byASession: true,
-            askId: asksShown.get(shownTo(caller, tab)),
+            askId: asksShown.get(tab)?.get(caller.tabId),
             sayAsItsOwnMessage: sayAsTheCallersMessage
           }),
         (e) => e !== undefined && !saidNoWithoutTheWords(e)
@@ -2118,6 +2118,7 @@ export function sessionVerb(
     stopWaiting,
     tabClosed: (tabId) => {
       onItsWay.delete(tabId)
+      asksShown.delete(tabId)
       repliesOwed.forget(tabId)
       starterTurns.forget(tabId)
       messagedBy.delete(tabId)

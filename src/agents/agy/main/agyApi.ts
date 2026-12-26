@@ -3,7 +3,7 @@ import { execFile, type ExecFileException } from 'child_process'
 import { promisify } from 'util'
 import { errorText } from '@core/errorText'
 import { sleep } from '@core/sleep'
-import { nonEmptyString, record } from '@core/unknownValue'
+import { jsonRecord, nonEmptyString, record } from '@core/unknownValue'
 import type { QuestionAnswer } from '@core/agent/ask'
 
 const exec = promisify(execFile)
@@ -161,6 +161,8 @@ export interface PendingInteraction {
   conversationId: string
   trajectoryId: string
   stepIndex: number
+  waitingSince: string
+  shownAt: number
   command?: string
   file?: { path: string; reads: boolean }
   mcp?: { target: string; call: Record<string, unknown> }
@@ -256,13 +258,20 @@ async function stepInTheBox(
 export async function pendingOf(
   conversationId: string,
   trajectory: Record<string, unknown>,
-  readScreen: ReadScreen
+  readScreen: ReadScreen,
+  itsClockIsAheadByMs = 0
 ): Promise<PendingInteraction | undefined> {
   const steps = (Array.isArray(trajectory.steps) ? trajectory.steps : []).map(record)
   const box = await stepInTheBox(steps, readScreen)
   if (!box || typeof trajectory.trajectoryId !== 'string') return undefined
   const asked = record(box.step.requestedInteraction)
-  const base = { conversationId, trajectoryId: trajectory.trajectoryId, stepIndex: box.stepIndex }
+  const base = {
+    conversationId,
+    trajectoryId: trajectory.trajectoryId,
+    stepIndex: box.stepIndex,
+    waitingSince: box.since,
+    shownAt: Date.parse(`${box.since}Z`) - itsClockIsAheadByMs || Date.now()
+  }
   const questions = record(asked.askQuestion).questions
   if (Array.isArray(questions))
     return {
@@ -287,18 +296,13 @@ export async function pendingOf(
   if (target && (resource.action === 'write_file' || resource.action === 'read_file'))
     return { ...base, file: { path: target, reads: resource.action === 'read_file' } }
   if (target && resource.action === 'mcp')
-    return { ...base, mcp: { target, call: argumentsOf(box.step) } }
+    return { ...base, mcp: { target, call: jsonRecord(toolCallOf(box.step).argumentsJson) } }
   const named = [str(resource.action), target].filter(Boolean).join(': ')
   return { ...base, otherwise: str(permission.actionDescription) ?? named }
 }
 
-function argumentsOf(step: Record<string, unknown>): Record<string, unknown> {
-  try {
-    return record(JSON.parse(String(record(record(step.metadata).toolCall).argumentsJson)))
-  } catch {
-    return {}
-  }
-}
+const toolCallOf = (step: Record<string, unknown>): Record<string, unknown> =>
+  record(record(step.metadata).toolCall)
 
 export type InteractionReply =
   | { permission: { allow: boolean; userDenyInstruction?: string } }
