@@ -903,12 +903,17 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       const row = wsRows(page, REMOTE_WS_NAME)
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       const { tabId, id } = await boundRemoteSession(page, 'agy')
-      for (const { line, file } of [
-        { line: '/write ../outside-notes.txt', file: '../outside-notes.txt' },
-        { line: '/edit README.md', file: 'README.md' }
+      for (const { line, named, file } of [
+        {
+          line: '/write ../outside-notes.txt',
+          named: 'Wants to edit: outside-notes.txt',
+          file: '../outside-notes.txt'
+        },
+        { line: '/edit README.md', named: 'Wants to edit: README.md', file: 'README.md' }
       ]) {
         await page.evaluate(([t, l]) => window.api.terminal.write(t, `${l}\r`), [tabId, line])
         await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
+        await expect(row.locator('.ws-tab-act')).toHaveText(named)
         expect(await koloftInSession(page, helperTab, `session answer ${id} no`)).toBe('0')
         await expect
           .poll(() => terminalText(page, tabId), { timeout: 60_000 })

@@ -1634,6 +1634,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
 
       await page.evaluate((t) => window.api.terminal.write(t, '/bash echo declined\r'), agy.tabId)
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+      await expect(row.locator('.ws-tab-act')).toHaveText('Wants to run: echo declined')
       fake.say(OWNER, `/koloft session answer ${agy.id} "${WORDS_INSTEAD_OF_A_YES}"`)
       await expect
         .poll(() => agyTranscriptOf(env, agy.id, path.join(machineHome(env), '.gemini')), {
@@ -1650,6 +1651,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         agy.tabId
       )
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+      await expect(row.locator('.ws-tab-act')).toHaveText('Asks: Which fruits?')
       fake.say(OWNER, `/koloft session answer ${agy.id} cherry, 1`)
       await expect
         .poll(() => terminalText(page, agy.tabId), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
@@ -1661,6 +1663,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         agy.tabId
       )
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+      await expect(row.locator('.ws-tab-act')).toHaveText('Asks: Which colour?')
       fake.say(OWNER, `/koloft session answer ${agy.id} Green`)
       await expect
         .poll(() => terminalText(page, agy.tabId), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
@@ -1684,11 +1687,17 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await runIn(page, centerTerm(page), 'warm up')
       const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
       const row = wsRows(page, 'ws-a')
-      for (const [line, reply, picked] of [
-        ['/ask Which colour?|Red|Green', 'Green', 'Picked: Green'],
-        ['/ask +Which fruits?|Apple|Banana|Cherry', 'cherry, 1', 'Picked: Apple, Cherry'],
+      for (const [line, named, reply, picked] of [
+        ['/ask Which colour?|Red|Green', 'Asks: Which colour?', 'Green', 'Picked: Green'],
+        [
+          '/ask +Which fruits?|Apple|Banana|Cherry',
+          'Asks: Which fruits?',
+          'cherry, 1',
+          'Picked: Apple, Cherry'
+        ],
         [
           '/bash echo declined',
+          'Wants to run: echo declined',
           `"${WORDS_INSTEAD_OF_A_YES}"`,
           `Denied: echo declined. The user said to do this instead: ${WORDS_INSTEAD_OF_A_YES}`
         ]
@@ -1698,6 +1707,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         await expect(row).toHaveClass(/\bst-approval\b/, {
           timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
         })
+        await expect(row.locator('.ws-tab-act')).toHaveText(named)
         fake.say(OWNER, `/koloft session answer ${id} ${reply}`)
         await expect
           .poll(() => agyTranscriptOf(env, id), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })

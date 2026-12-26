@@ -588,6 +588,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
         page.evaluate(([t, k]) => window.api.terminal.write(t, k), [tabId, keys])
       await type('/ask Which colour?|Red|Green\r')
       await expect(agyRows(page)).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+      await expect(agyRows(page).locator('.ws-tab-act')).toHaveText('Asks: Which colour?')
 
       await type(A_CLICK_OF_THE_LEFT_BUTTON)
       await koloftInSession(page, helperTab, `session answer ${id} Red`)

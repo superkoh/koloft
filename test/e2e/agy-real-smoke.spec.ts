@@ -242,6 +242,7 @@ test('real Antigravity asking to run a command, and then asking a question, show
 
     await runIn(page, centerTerm(page), 'ask_question: Which colour?|Red|Green')
     await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
+    await expect(row.locator('.ws-tab-act')).toHaveText('Asks: Which colour?')
     expect(await koloftInSession(page, helperTab, `session answer ${id} Green`)).toBe('0')
     await expect.poll(() => agy.turns().at(-1)?.ran, { timeout: 60_000 }).toContain('A1: Green')
     await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })

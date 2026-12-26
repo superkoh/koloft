@@ -37,6 +37,7 @@ import {
   useRealClaudeOnTheMachine,
   type SshLab
 } from './helpers/docker'
+import { rowOfTab } from './helpers/remoteTab'
 import { startFakeDiscord, type FakeDiscord } from './helpers/fakeDiscord'
 
 const OWNER = { id: '555', username: 'letian' }
@@ -347,14 +348,19 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
             .split('\n')
             .filter(Boolean)
             .flatMap((l) => (JSON.parse(l) as { ran?: string }).ran ?? [])
-        const asks = async (question: string): Promise<string> => {
-          await typeIntoRemote(page, tabId, `ask_question: ${question}`)
+        const waitsOn = async (named: string): Promise<void> => {
           await expect
             .poll(async () => (await row())?.status, {
               timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
             })
             .toBe('approval')
-          return (await row())!.sessionId!
+          await expect(rowOfTab(page, tabId).locator('.ws-tab-act')).toHaveText(named, {
+            timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+          })
+        }
+        const asks = async (question: string): Promise<void> => {
+          await typeIntoRemote(page, tabId, `ask_question: ${question}`)
+          await waitsOn(`Asks: ${question.split('|')[0]}`)
         }
         const doneWith = async (pick: string): Promise<void> => {
           await expect
@@ -370,11 +376,7 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         }
 
         await typeIntoRemote(page, tabId, `run_command: touch ${NEVER_MADE}`)
-        await expect
-          .poll(async () => (await row())?.status, {
-            timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
-          })
-          .toBe('approval')
+        await waitsOn(`Wants to run: touch ${NEVER_MADE}`)
         const id = (await row())!.sessionId!
         fake.say(OWNER, `/koloft session answer ${id} "use pnpm instead"`)
         await expect
