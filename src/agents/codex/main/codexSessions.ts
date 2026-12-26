@@ -43,6 +43,7 @@ import {
   type ThreadOpened
 } from './codexObservation'
 import { linesOfKoloftsOwnWords } from './codexMessages'
+import { wentThroughKoloft } from '../../kit/main/messageIds'
 import {
   CodexRefused,
   CodexRpc,
@@ -323,7 +324,7 @@ export function machineImagesDir(
 }
 
 async function* everyPage(
-  rpc: CodexRpc,
+  rpc: Pick<CodexTransport, 'request'>,
   method: string,
   params: Record<string, unknown>
 ): AsyncGenerator<unknown> {
@@ -420,7 +421,10 @@ async function listThreads(rpc: CodexRpc): Promise<ListedThread[]> {
   return threads
 }
 
-type UnboundEvent = Exclude<CodexEvent, { type: 'bound' | 'turn-failed' | 'left-turn' }>
+type UnboundEvent = Exclude<
+  CodexEvent,
+  { type: 'bound' | 'turn-failed' | 'left-turn' | 'interrupted' }
+>
 
 function keyedFiles(machine: string, event: UnboundEvent): UnboundEvent {
   if (event.type !== 'files-changed') return event
@@ -798,6 +802,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       }
       if (event.type === 'left-turn') {
         if (bound && !this.shuttingDown) this.tellLeftTurn(bound, event.threadId, event.news)
+        return
+      }
+      if (event.type === 'interrupted') {
+        if (bound && !bound.explicitStop && !bound.stopping)
+          void this.startTheQueueIfKoloftsMessagesWait(bound, event.threadId)
         return
       }
       if (event.type !== 'bound') {
@@ -2743,6 +2752,17 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     } catch (error) {
       run.observer.queueRefused(clientId)
       throw error
+    }
+  }
+
+  // CODEX§17
+  private async startTheQueueIfKoloftsMessagesWait(run: CodexRun, threadId: string): Promise<void> {
+    try {
+      for await (const queued of everyPage(run.transport, 'thread/queue/list', { threadId }))
+        if (wentThroughKoloft(String(record(queued).clientUserMessageId)))
+          return void (await run.transport.request('thread/queue/start', { threadId }))
+    } catch {
+      return
     }
   }
 

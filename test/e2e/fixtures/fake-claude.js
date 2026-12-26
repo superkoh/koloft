@@ -1004,7 +1004,9 @@ function peerTurn(content) {
     takeFromTheQueue(content)
     return handleLine(`/plan ${plan}`)
   }
-  const asksWhenKoloftSpeaks = path.join(home, 'fake-claude-asks-when-koloft-speaks')
+  const forAnySession = path.join(home, 'fake-claude-asks-when-koloft-speaks')
+  const forThisSession = `${forAnySession}-${sessionId}`
+  const asksWhenKoloftSpeaks = fs.existsSync(forThisSession) ? forThisSession : forAnySession
   const koloftSpeaks = content.includes(SAID_BY_KOLOFT) || content.includes(DISCORD_LINE)
   if (koloftSpeaks && fs.existsSync(asksWhenKoloftSpeaks)) {
     takeFromTheQueue(content)

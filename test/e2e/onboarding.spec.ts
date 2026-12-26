@@ -751,7 +751,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     env
   }) => {
     test.setTimeout(120_000)
-    codexInstalledOnlyLater(env)
+    env.launchEnv.KOLOFT_TEST_TOOL_INSTALLER = FAKE_INSTALLER
     const stalls = path.join(env.home, 'fake-tool-installer-stalls')
     fs.writeFileSync(stalls, '')
     const installs = path.join(env.home, 'fake-tool-installs.txt')

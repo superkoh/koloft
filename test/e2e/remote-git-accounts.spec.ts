@@ -4,7 +4,7 @@ import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { GIT_ACCOUNT_KEYCHAIN_SERVICE, seedSettings, type E2EEnv } from './helpers/env'
-import { openConnectorsPane } from './helpers/extensions'
+import { closeSettings, openConnectorsPane } from './helpers/extensions'
 import { startFakeForge, type FakeForge } from './helpers/fakeForge'
 import { startFakeGithub } from './helpers/fakeGithub'
 import {
@@ -12,6 +12,7 @@ import {
   agentShell,
   gitInit,
   openGitPanel,
+  openMenu,
   startSessionIn,
   waitBooted,
   wsRows
@@ -79,6 +80,23 @@ async function withLab(
   }
 }
 
+async function afterARestart(
+  env: E2EEnv,
+  running: ElectronApplication,
+  body: (page: Page) => Promise<void>
+): Promise<void> {
+  await quitAndClose(running)
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    await waitBooted(page)
+    await body(page)
+  } finally {
+    await quitAndClose(app)
+  }
+}
+
 function seenFromTheLab(url: string): string {
   const u = new URL(url)
   return `${u.protocol}//${THE_MAC_REACHED_FROM_A_LAB_MACHINE}:${u.port}`
@@ -134,6 +152,24 @@ async function onMachineInSettings(page: Page, alias: LabAlias): Promise<void> {
   await openConnectorsPane(page)
   await machineSwitch(page, alias).click()
   await expect(machineSwitch(page, alias)).toHaveAttribute('aria-pressed', 'true')
+}
+
+function erinsCard(page: Page): Locator {
+  return page.locator('.inbox-page .ibx-item', {
+    has: page.getByText('GitLab account expired: erin on kt-nonode', { exact: true })
+  })
+}
+
+async function openInbox(page: Page): Promise<void> {
+  await page.locator('.ibx-entry').click()
+  await expect(page.locator('.inbox-page')).toBeVisible()
+}
+
+async function removeWorkspaceWithNoSession(page: Page, wsName: string): Promise<void> {
+  const head = page.locator('.ws-head', { hasText: wsName })
+  const menu = await openMenu(page, head)
+  await menu.locator('.mi.danger', { hasText: 'Remove workspace' }).click()
+  await expect(head).toHaveCount(0)
 }
 
 async function addOtherAccount(
@@ -552,12 +588,12 @@ test.describe('Git accounts on a remote machine (Docker SSH lab)', () => {
     }
   })
 
-  test('RGA-06: an account on the machine whose token the server no longer takes is marked to sign in again the next time Settings opens, and Sign in again with a new token puts it back to normal; neither token is kept on the Mac', async ({
+  test('RGA-06: an account on the machine whose token the server no longer takes is marked to sign in again the next time Settings opens and gets one High card in the Inbox that names the machine, still one after a restart, whose link opens Settings on that machine; removing its last workspace takes the card away and adding it again brings one back; Sign in again with a new token puts the account back to normal and takes the card away; neither token is kept on the Mac', async ({
     env
   }) => {
     const forge = await startFakeForge('gitlab')
     forge.addUser(REMOTE_ERIN_TOKEN, { login: 'erin' })
-    seedSettings(env, { gitAutoFetch: false })
+    seedSettings(env, { gitAutoFetch: false, hintsOff: true })
     const savesTheToken = async (page: Page, token: string): Promise<void> => {
       await page.getByPlaceholder('Paste a token (glpat-…)').fill(token)
       await page.getByRole('button', { name: 'Save', exact: true }).click()
@@ -565,32 +601,62 @@ test.describe('Git accounts on a remote machine (Docker SSH lab)', () => {
     try {
       await withLab(
         env,
-        async ({ page, lab }) => {
-          expect((await addWorkspace(page, remoteKeyFor('kt-nonode', 'kuser'))).code).toBe('added')
-          await onMachineInSettings(page, 'kt-nonode')
-          await page.getByRole('button', { name: 'Add account', exact: true }).click()
-          await page.getByRole('button', { name: 'GitLab', exact: true }).click()
-          await page.getByPlaceholder('Server URL — leave empty for gitlab.com').fill(forge.url)
-          await page.getByRole('button', { name: 'Next', exact: true }).click()
-          await savesTheToken(page, REMOTE_ERIN_TOKEN)
-          const erin = accountRow(page, 'erin')
-          await expect(erin).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
-          await expect(erin.locator('.acct-status')).toHaveCount(0)
-          await page.keyboard.press('Escape')
+        async ({ app, page: firstPage, lab }) => {
+          const addTheWorkspace = async (page: Page): Promise<void> => {
+            const added = await addWorkspace(page, remoteKeyFor('kt-nonode', 'kuser'))
+            expect(added.code).toBe('added')
+          }
+          await addTheWorkspace(firstPage)
+          await onMachineInSettings(firstPage, 'kt-nonode')
+          await firstPage.getByRole('button', { name: 'Add account', exact: true }).click()
+          await firstPage.getByRole('button', { name: 'GitLab', exact: true }).click()
+          await firstPage
+            .getByPlaceholder('Server URL — leave empty for gitlab.com')
+            .fill(forge.url)
+          await firstPage.getByRole('button', { name: 'Next', exact: true }).click()
+          await savesTheToken(firstPage, REMOTE_ERIN_TOKEN)
+          const added = accountRow(firstPage, 'erin')
+          await expect(added).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
+          await expect(added.locator('.acct-status')).toHaveCount(0)
+          await closeSettings(firstPage)
 
           forge.removeToken(REMOTE_ERIN_TOKEN)
-          await onMachineInSettings(page, 'kt-nonode')
-          await expect(erin.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN', {
+          await onMachineInSettings(firstPage, 'kt-nonode')
+          await expect(added.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN', {
             timeout: A_REMOTE_SHELL_STEP_FINISHES_WITHIN_MS
           })
+          await closeSettings(firstPage)
+          await openInbox(firstPage)
+          await expect(erinsCard(firstPage)).toHaveCount(1)
 
-          forge.addUser(REMOTE_ERIN_NEW_TOKEN, { login: 'erin' })
-          await erin.getByRole('button', { name: 'Sign in again' }).click()
-          await savesTheToken(page, REMOTE_ERIN_NEW_TOKEN)
-          await expect(erin.locator('.acct-status')).toHaveCount(0, {
-            timeout: ACCOUNT_SHOWS_WITHIN_MS
+          await afterARestart(env, app, async (page) => {
+            const card = erinsCard(page)
+            await openInbox(page)
+            await expect(card).toHaveCount(1)
+            await expect(card).toContainText('Git accounts')
+            await expect(card.locator('.ibx-lvp')).toHaveText('High')
+
+            await removeWorkspaceWithNoSession(page, 'kt-nonode')
+            await expect(card).toHaveCount(0)
+            await addTheWorkspace(page)
+            await expect(card).toHaveCount(1)
+
+            await card.locator('.ibx-link', { hasText: 'Open Connectors' }).click()
+            await expect(machineSwitch(page, 'kt-nonode')).toHaveAttribute('aria-pressed', 'true')
+            const erin = accountRow(page, 'erin')
+            await expect(erin.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN')
+
+            forge.addUser(REMOTE_ERIN_NEW_TOKEN, { login: 'erin' })
+            await erin.getByRole('button', { name: 'Sign in again' }).click()
+            await savesTheToken(page, REMOTE_ERIN_NEW_TOKEN)
+            await expect(erin.locator('.acct-status')).toHaveCount(0, {
+              timeout: ACCOUNT_SHOWS_WITHIN_MS
+            })
+            await expect(erin).toHaveCount(1)
+            await closeSettings(page)
+            await expect(page.locator('.inbox-page')).toBeVisible()
+            await expect(card).toHaveCount(0)
           })
-          await expect(erin).toHaveCount(1)
           expect(machineFiles(lab, lab.noNode)).toContain(REMOTE_ERIN_NEW_TOKEN)
           for (const token of [REMOTE_ERIN_TOKEN, REMOTE_ERIN_NEW_TOKEN])
             expect(filesHolding(env.home, token)).toEqual([])
