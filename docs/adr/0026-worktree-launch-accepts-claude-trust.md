@@ -1,4 +1,4 @@
-# 0026 Only a worktree session the person starts or opens, a scheduled run's worktree under a folder they trusted, a session an agent starts in a sidebar workspace, an Antigravity resume on another account in a folder an account trusts, or a Claude Code launch handed Koloft's own picture folder, writes an agent's folder trust
+# 0026 Only a worktree session the person starts or opens, a scheduled run's worktree under a folder they trusted, a session an agent starts in a sidebar workspace, any Codex session in a sidebar workspace, an Antigravity resume on another account in a folder an account trusts, or a Claude Code launch handed Koloft's own picture folder, writes an agent's folder trust
 
 **Constraint**: `claude -w <name>` in a repo Claude has never been trusted in does not
 ask the trust question — it prints an error and exits at once (`CC§9`). In a folder it
@@ -22,6 +22,12 @@ for good.
   nobody is at the terminal to answer. A worktree it starts is trusted by the first
   rule's code; a folder the sidebar does not hold (the caller's own fallback folder,
   home) gets nothing.
+- any Codex session starts in a sidebar workspace or in a git worktree of it, the person's
+  own at the Mac and a scheduled run's too: adding the folder is the yes. Codex alone draws
+  its input box before its trust question, so a key typed early can land on the question;
+  Esc there leaves a session that never starts and says nothing (`CODEX§11`). A folder whose
+  table already says `untrusted` keeps it, as Codex asks nothing there and starts. No
+  such trap was measured on the other agents, so they still ask.
 - the person opens a Codex or Antigravity session in a worktree Koloft made — a
   recovered one, a resumed one — whose workspace the agent already trusts: that earlier
   yes covers it, but neither agent carries a folder's trust down to that worktree
@@ -47,9 +53,9 @@ for good.
   task, a picture that failed to copy to the machine) gets no entry, as that folder
   would trust whatever sits under it, and no `--add-dir` either: claude then asks
   before reading the picture, in the open, instead of stopping unseen.
-Nothing else writes it: a main session the person starts at the Mac gets the agent's
-own question in the terminal, a scheduled run in a workspace the agent does not trust
-keeps the jobs form's warning and stops on the question, and a launch that fell back to
+Nothing else writes it: a Claude Code or Antigravity main session the person starts at the
+Mac gets the agent's own question in the terminal, a scheduled run in a workspace the agent
+does not trust keeps the jobs form's warning and stops on the question, and a launch that fell back to
 another folder writes nothing. The same rule holds on a remote machine, where the entry
 is written there, over ssh.
 **Rejected**: refusing the launch and telling the person to open a main session first

@@ -2162,7 +2162,13 @@ no key.
   `thread/start` in the log within 25 s. A second Esc there goes back to the composer;
   a message typed and sent with Enter then sits under "Queued follow-up inputs" and is
   never sent (no `thread/start`, no `turn/start` in the next 14 s), and the question
-  does not come back.
+  does not come back. **0.180.0 (2026-12-26, the darwin-arm64 npm package, the same pty and
+  flags, one run per cell unless said)**: the composer at 0.04–0.05 s, the question at
+  0.07 s; Esc at 5 s, Esc again, then a typed message and Enter: no `config/batchWrite`,
+  no `thread/start`, no `turn/start` in the 20 s after (2 runs of 2), and the message shows
+  nowhere. With only the repository's table a linked worktree inside it asked too; with a
+  table for each it did not. A table that says `trust_level = "untrusted"` stops the
+  question as well, and `thread/start` goes out.
 
 These runs started the TUI without `--remote`. Section 9 saw the same question under
 `--remote`; section 14 then checked that a `config.toml` table also stops it there.

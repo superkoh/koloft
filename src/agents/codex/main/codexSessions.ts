@@ -171,12 +171,13 @@ import {
   acceptCodexHookTrust,
   codexConfigFile,
   codexHookTrusted,
+  codexTrustLevel,
   codexTrustsFolder,
-  configTrusts,
   koloftHooksIn,
   trustCodexFolder,
   type ListedHook
 } from './codexTrust'
+import { folderTrustLevel } from './codexConfigTables.mjs'
 import { CodexSideServers } from './codexSideServers'
 import { mapAtMost } from '@core/mapAtMost'
 import { seedAssistMemory } from '../../../main/assistMemory'
@@ -2236,11 +2237,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       else trustCodexFolder(dir, env)
     }
     // ADR-0026 CODEX§11
-    const trustNow = freshWorktree
-      ? [workspace, cwd]
-      : resource?.managed && (await this.trustsFolder(workspace))
-        ? [cwd]
-        : []
+    const inTheSidebar = this.deps.pinnedWorkspaces().includes(workspace)
+    const both = [...new Set([workspace, cwd])]
+    const trustsBoth = async (): Promise<boolean> =>
+      (await Promise.all(both.map((dir) => this.trustsFolder(dir)))).every(Boolean)
+    const trustNow =
+      freshWorktree || (inTheSidebar && (await trustsBoth()))
+        ? both
+        : resource?.managed && (await this.trustsFolder(workspace))
+          ? [cwd]
+          : []
     for (const dir of trustNow) trust(dir, processEnv)
     // ADR-0029
     const assist = machine ? undefined : this.deps.assistOf(cwd, opts.resumeSessionId)
@@ -2537,21 +2543,27 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     }
   }
 
-  // CODEX§11
-  trustsFolder(dir: string): boolean | Promise<boolean> {
+  // CODEX§11 ADR-0026
+  async trustsFolder(dir: string): Promise<boolean> {
     const onMachine = parseRemoteKey(dir)
-    return onMachine
-      ? this.machineTrusts(onMachine)
-      : codexTrustsFolder(codexConfigFile(this.program.env), dir)
+    const level = onMachine
+      ? await this.trustLevelOnMachine(onMachine)
+      : codexTrustLevel(codexConfigFile(this.program.env), dir)
+    const inTheSidebar = this.deps.pinnedWorkspaces().includes(this.workspaceFor(dir))
+    return level ? level === 'trusted' : inTheSidebar
   }
 
   // CODEX§11
-  async machineTrusts(dir: RemoteKey): Promise<boolean> {
+  private async trustLevelOnMachine(dir: RemoteKey): Promise<string | undefined> {
     const r = await this.machine(dir.host).run(realDirAndConfigCmd(dir.path))
-    if (r.code !== 0) return false
+    if (r.code !== 0) return undefined
     const said = r.stdout.toString('utf8')
     const newline = said.indexOf('\n')
-    return configTrusts(said.slice(newline + 1), said.slice(0, newline).trim())
+    return folderTrustLevel(said.slice(newline + 1), said.slice(0, newline).trim())
+  }
+
+  private async machineTrusts(dir: RemoteKey): Promise<boolean> {
+    return (await this.trustLevelOnMachine(dir)) === 'trusted'
   }
 
   // ADR-0039

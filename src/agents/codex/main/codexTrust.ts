@@ -74,18 +74,16 @@ export function acceptCodexHookTrust(configFile: string, key: string, hash: stri
 }
 
 // CODEX§11
-export function codexTrustsFolder(configFile: string, dir: string): boolean {
+export function codexTrustLevel(configFile: string, dir: string): string | undefined {
   try {
-    return configTrusts(fs.readFileSync(configFile, 'utf8'), fs.realpathSync(dir))
+    return folderTrustLevel(fs.readFileSync(configFile, 'utf8'), fs.realpathSync(dir))
   } catch {
-    return false
+    return undefined
   }
 }
 
-// CODEX§11
-export function configTrusts(text: string, realDir: string): boolean {
-  return folderTrustLevel(text, realDir) === 'trusted'
-}
+export const codexTrustsFolder = (configFile: string, dir: string): boolean =>
+  codexTrustLevel(configFile, dir) === 'trusted'
 
 export interface ListedHook {
   key: string
