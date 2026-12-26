@@ -8,6 +8,7 @@ export interface SearchCandidate {
 
 export interface AgentSnippets {
   streamed: Promise<void>
+  machinesAnswered: Promise<void>
   said: Promise<{ id: string; snippet: string }[]>
 }
 

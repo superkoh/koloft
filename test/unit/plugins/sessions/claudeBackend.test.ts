@@ -50,7 +50,7 @@ import { lifecycle } from '../../helpers/sessionBackendStub'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '../../../../src/core/agent/leavesTheMachine'
 import { markAttached } from '../../../../src/main/tabIds'
 import { mirrorProjectsRoot } from '../../../../src/agents/claude/main/claudeMirror'
-import { human, said, text } from '../../helpers/sessionTracker'
+import { appendLive, human, said, text } from '../../helpers/sessionTracker'
 import { SessionTracker } from '../../../../src/agents/claude/main/sessionTracker'
 import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
 import { tmuxSessionName } from '../../../../src/main/remote/launch'
@@ -101,6 +101,7 @@ function backendWithDirs(
   writeTurn(): void
   writePrompt(): void
   writeLine(report: object): void
+  statusLogBytes(): number
   writeShimRegistration(): void
   watch(): void
 } {
@@ -142,6 +143,7 @@ function backendWithDirs(
     },
     writePrompt: () => logLine({ event: 'prompt' }),
     writeLine: logLine,
+    statusLogBytes: () => fs.statSync(statusLog).size,
     writeShimRegistration: () =>
       fs.writeFileSync(
         path.join(shimRegDir, `${sessionId}.json`),
@@ -212,6 +214,8 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       rememberTasksItsLastTurnLeft: heard('rememberTasksItsLastTurnLeft'),
       theNextStopEndsATurnReadAsHistory: () => {},
       theTurnOpenAtTheCatchUpGoesOn: () => {},
+      itsStartIsFromBeforeThisRun: () => {},
+      asksInTheBrowser: () => {},
       list: () => Object.keys(tabs).map((tabId) => ({ tabId, alive: true }))
     },
     hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
@@ -1111,6 +1115,262 @@ describe('ClaudeBackend: a local tab binds once both of its start notes are on d
     await vi.waitFor(() => expect(t.events).toEqual([[tabId, { type: 'bound', key: sessionId }]]), {
       timeout: 5000
     })
+  })
+})
+
+// CC§8 CC§14
+describe('ClaudeBackend: a tool whose MCP server asks the person to sign in in the browser', () => {
+  const signInTo = (server: string): string =>
+    `MCP server "${server}" needs you to sign in to use this tool. Sign in now?`
+  const theSignInBox = (server: string): object => ({
+    tool_name: 'AskUserQuestion',
+    tool_input: {
+      questions: [
+        {
+          question: signInTo(server),
+          options: [{ label: 'Not now' }, { label: 'Sign in with browser' }]
+        }
+      ],
+      metadata: { source: 'mcp_step_up_reauth' }
+    }
+  })
+  const NOTES_BOX = theSignInBox('notes')
+  const NOTES = 'mcp__notes__search'
+  const its = { timeout: 5000 }
+
+  const callOf = (name: string, id = name): object => ({
+    type: 'tool_use',
+    id,
+    name,
+    input: name === 'Bash' ? { command: 'ls' } : {}
+  })
+  const resultOf = (id: string, more: object = {}, block: object = {}): object => ({
+    type: 'user',
+    isSidechain: false,
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: id, content: 'text', ...block }]
+    },
+    ...more
+  })
+
+  function aTab() {
+    const cwd = tempFolderGoneAfterTheTest('koloft-mcp-sign-in-')
+    const transcript = path.join(cwd, `${sessionId}.jsonl`)
+    const runtime = new SessionRuntime()
+    const tracker = new SessionTracker(runtime)
+    onTestFinished(() => tracker.untrack(tabId))
+    const heard: string[] = []
+    const t = backendWithDirs([], {
+      pty: {
+        get: () => ({ alive: true, cwd }),
+        pidOf: () => undefined,
+        clearResumeIntent: () => {}
+      },
+      tracker,
+      sessionRebound: () => {},
+      events: (id: string, event: SessionEvent) => {
+        t.backend.observe(id, event)
+        heard.push(event.type)
+      }
+    } as unknown as Partial<ClaudeBackendDeps>)
+    const waitsFor: (string | undefined)[] = []
+    tracker.on('browser-ask', () => waitsFor.push(tracker.infoOf(tabId)?.asksInTheBrowser))
+    return { ...t, cwd, transcript, runtime, tracker, heard, waitsFor }
+  }
+
+  async function signInPicked(ask: object, calls: object[] = [callOf(NOTES)]) {
+    const t = aTab()
+    const { transcript, runtime, tracker, heard } = t
+    appendLive(transcript, human('look it up in my notes', 0))
+    tracker.track(tabId, t.cwd)
+    tracker.bindSession(tabId, transcript, sessionId, t.cwd)
+    await vi.waitFor(() => expect(tracker.infoOf(tabId)?.title).toBeTruthy(), its)
+    t.watch()
+    t.writeLine({ event: 'prompt' })
+    await vi.waitFor(() => expect(runtime.statusOf(tabId)).toBe('working'), its)
+
+    const statuses: string[] = []
+    runtime.on('status', ({ next }) => statuses.push(next))
+    const toolsDone: string[] = []
+    tracker.on('tool-done', ({ name }) => toolsDone.push(name))
+    runtime.showDialog(tabId, true)
+    t.writeLine({ event: 'ask', ask })
+    await vi.waitFor(() => expect(t.backend.askNow(tabId)).toBeDefined(), its)
+    appendLive(transcript, {
+      type: 'assistant',
+      isSidechain: false,
+      message: {
+        role: 'assistant',
+        content: calls,
+        usage: { input_tokens: 1, output_tokens: 1 }
+      }
+    })
+    await vi.waitFor(() => expect(tracker.infoOf(tabId)?.usage).toBeTruthy(), its)
+    runtime.showDialog(tabId, false)
+    t.backend.dialogAnsweredOnScreen(tabId)
+    tracker.dialogAnswered(tabId)
+    expect(statuses).toEqual(['approval', 'working'])
+    return {
+      ...t,
+      statuses,
+      transcriptGets: (...lines: unknown[]) => appendLive(transcript, ...lines),
+      ends: async (id: string) => {
+        const before = toolsDone.length
+        appendLive(transcript, resultOf(id))
+        await vi.waitFor(() => expect(toolsDone.length).toBe(before + 1), its)
+      },
+      claudeSaysItNeedsYou: async () => {
+        t.writeLine({ event: 'notify', message: 'Claude needs your permission' })
+        await vi.waitFor(() => expect(heard).toContain('notify'), its)
+      }
+    }
+  }
+  type SignInPicked = Awaited<ReturnType<typeof signInPicked>>
+
+  it.each([
+    {
+      end: 'the sign-in is done and the tool has its result',
+      happens: (c: SignInPicked) => c.transcriptGets(resultOf(NOTES)),
+      then: []
+    },
+    {
+      end: 'the tool failed, as after "Not now"',
+      happens: (c: SignInPicked) => c.transcriptGets(resultOf(NOTES, {}, { is_error: true })),
+      then: []
+    },
+    {
+      end: 'the person pressed Esc',
+      happens: (c: SignInPicked) =>
+        c.transcriptGets(
+          resultOf(NOTES, { toolCallEnded: 'stopped_during_run' }, { is_error: true }),
+          human('[Request interrupted by user for tool use]', 0)
+        ),
+      then: ['waiting']
+    },
+    {
+      end: 'the turn stopped',
+      happens: (c: SignInPicked) => c.writeLine({ event: 'stop' }),
+      then: ['waiting']
+    },
+    {
+      end: 'a /clear put another session in the tab',
+      happens: (c: SignInPicked) =>
+        c.writeLine({
+          event: 'start',
+          source: 'clear',
+          sessionId: '5b1f2c1e-7d1c-4d0b-9a53-0c8a5f1f7a11'
+        }),
+      then: ['waiting']
+    }
+  ])(
+    'waits for the person to sign in, though its turn is working again, until $end',
+    async ({ happens, then }) => {
+      const c = await signInPicked(NOTES_BOX)
+      expect(c.waitsFor).toEqual([signInTo('notes')])
+      happens(c)
+      await vi.waitFor(() => expect(c.waitsFor).toEqual([signInTo('notes'), undefined]), its)
+      await vi.waitFor(() => expect(c.statuses).toEqual(['approval', 'working', ...then]), its)
+    }
+  )
+
+  it('still waits for the sign-in when Claude also says it needs the person, and when a command or a tool of another MCP server called beside that tool ends first', async () => {
+    const c = await signInPicked(NOTES_BOX, [
+      callOf(NOTES),
+      callOf('Bash'),
+      callOf('mcp__other__list')
+    ])
+    await c.claudeSaysItNeedsYou()
+    await c.ends('Bash')
+    await c.ends('mcp__other__list')
+    expect(c.waitsFor).toEqual([signInTo('notes')])
+  })
+
+  it('still waits for the sign-in when a prompt comes in the middle of the turn, as queued words, a message of another session or the end of a background task do, until the tool that asked has its result', async () => {
+    const c = await signInPicked(NOTES_BOX)
+    c.heard.length = 0
+    c.writeLine({ event: 'prompt' })
+    await vi.waitFor(() => expect(c.heard).toContain('prompt'), its)
+    expect(c.waitsFor).toEqual([signInTo('notes')])
+    await c.ends(NOTES)
+    expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
+  })
+
+  it('still waits for the sign-in when a command beside that tool ends before Claude has written down the call that asked', async () => {
+    const c = await signInPicked(NOTES_BOX, [callOf('Bash')])
+    await c.ends('Bash')
+    expect(c.waitsFor).toEqual([signInTo('notes')])
+    c.transcriptGets(said(callOf(NOTES), 0))
+    await c.ends(NOTES)
+    expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
+  })
+
+  it('waits no longer once the tool that asked has its result, though a tool of another MCP server still runs', async () => {
+    const c = await signInPicked(NOTES_BOX, [callOf(NOTES), callOf('mcp__other__list')])
+    await c.ends(NOTES)
+    expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
+  })
+
+  it('waits until each of two calls to the server that asked, run side by side, has its result', async () => {
+    const c = await signInPicked(NOTES_BOX, [callOf(NOTES, 'first'), callOf(NOTES, 'second')])
+    await c.ends('first')
+    expect(c.waitsFor).toEqual([signInTo('notes')])
+    await c.ends('second')
+    expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
+  })
+
+  it.each([
+    { server: 'my notes.app', tool: 'mcp__my_notes_app__find' },
+    { server: 'claude.ai Notes (EU)', tool: 'mcp__claude_ai_Notes_EU__search' }
+  ])(
+    'knows $tool as a tool of the server "$server", whose name Claude writes there with underscores',
+    async ({ server, tool }) => {
+      const c = await signInPicked(theSignInBox(server), [callOf(tool)])
+      expect(c.waitsFor).toEqual([signInTo(server)])
+      await c.ends(tool)
+      expect(c.waitsFor).toEqual([signInTo(server), undefined])
+    }
+  )
+
+  it('still waits for the sign-in to "my notes" when a tool of the server "notes" ends', async () => {
+    const c = await signInPicked(theSignInBox('my notes'), [callOf(NOTES)])
+    await c.ends(NOTES)
+    expect(c.waitsFor).toEqual([signInTo('my notes')])
+  })
+
+  it('no longer waits, and says so, once Claude has quit in a tab that stays open', async () => {
+    const c = await signInPicked(NOTES_BOX)
+    c.tracker.untrack(tabId)
+    expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
+    expect(c.tracker.infoOf(tabId)).toBeUndefined()
+  })
+
+  it('does not wait for the person in the browser after any other question', async () => {
+    const other = structuredClone(NOTES_BOX) as { tool_input: { metadata?: object } }
+    delete other.tool_input.metadata
+    const c = await signInPicked(other)
+    expect(c.waitsFor).toEqual([])
+  })
+
+  it('does not wait for the person in the browser after a sign-in a subagent asks for', async () => {
+    const c = await signInPicked({ ...NOTES_BOX, agent_id: 'a1' }, [callOf('Agent')])
+    expect(c.waitsFor).toEqual([])
+  })
+
+  it('never says it waits for a sign-in asked earlier in a turn that still runs when Koloft, started again, takes the tab back', async () => {
+    const t = aTab()
+    appendLive(t.transcript, human('look it up', 0), said(callOf(NOTES), 0), resultOf(NOTES))
+    t.writeLine({ event: 'prompt' })
+    t.writeLine({ event: 'ask', ask: NOTES_BOX })
+    t.watch()
+    await t.backend.takeBack({
+      tabId,
+      facts: { sessionId, transcript: t.transcript, cwd: t.cwd },
+      logBytesWhenKoloftLeft: t.statusLogBytes()
+    })
+    expect(t.heard).toContain('asked')
+    expect(t.waitsFor).toEqual([])
+    expect(t.tracker.infoOf(tabId)?.asksInTheBrowser).toBeUndefined()
   })
 })
 

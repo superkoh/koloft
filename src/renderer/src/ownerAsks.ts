@@ -23,9 +23,15 @@ export function useAskedTabs(): readonly { tabId: string }[] {
   const lists = useEachAsker((asker, on) => asker.useAsked(on))
   const instructionAsks = useStore((s) => s.instructionAsks)
   const pageAsks = useStore((s) => s.pageAsks)
+  const sessions = useStore((s) => s.sessions)
   return useMemo(
-    () => [...lists.flatMap((list) => list ?? NOTHING), ...instructionAsks, ...pageAsks],
-    [...lists, instructionAsks, pageAsks]
+    () => [
+      ...lists.flatMap((list) => list ?? NOTHING),
+      ...instructionAsks,
+      ...pageAsks,
+      ...sessions.filter((s) => s.asksInTheBrowser)
+    ],
+    [...lists, instructionAsks, pageAsks, sessions]
   )
 }
 

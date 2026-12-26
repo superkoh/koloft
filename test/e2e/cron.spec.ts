@@ -958,6 +958,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           .filter((l) => l.includes(call.sessionId!))
           .map((l) => l.slice(l.indexOf(call.sessionId!) + call.sessionId!.length + 1))
       await expect.poll(notesOfItsSession).toEqual(['not told: closed itself once done'])
+      expect(readIfThere(path.join(env.home, WHAT_AGENT_WAS_TOLD.claude))).toBe('')
     } finally {
       await quitAndClose(app)
     }
@@ -1261,6 +1262,47 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       )
       .toBe(true)
     return found
+  }
+
+  const A_TURN_LONG_ENOUGH_TO_BE_SEEN_MS = 2_000
+  for (const kind of HELD_OPEN_NUDGE_KINDS) {
+    test(`${onKind(kind)}: a "Close it" run whose first turn ends without using a tool is told to carry on, does its work in the turn that follows, and closes itself only once that turn ends`, async ({
+      env
+    }) => {
+      test.setTimeout(kind.remote ? 300_000 : 180_000)
+      kind.setUp(env)
+      const home = agentHomeOf(env, kind)
+      const workDone = path.join(home, 'work-done')
+      const { app, page } = await launchLocalOrRemote(env, kind.remote)
+      try {
+        fs.writeFileSync(
+          path.join(home, `fake-${kind.backend}-busy-ms`),
+          String(A_TURN_LONG_ENOUGH_TO_BE_SEEN_MS)
+        )
+        fs.writeFileSync(
+          path.join(home, `fake-${kind.backend}-asks-when-koloft-speaks`),
+          `${kind.shell} sleep ${A_TURN_LONG_ENOUGH_TO_BE_SEEN_MS / 1000}; touch ${workDone}`
+        )
+        await openKindsWorkspace(page, env, kind)
+        const dlg = await openCron(page, wsOf(kind))
+        await createClosingJob(dlg, {
+          agent: kind.agent,
+          name: 'Night job',
+          task: '/busy',
+          permission: kind.permission
+        })
+        await clickRunNow(page, 'Night job')
+        await expect
+          .poll(async () => (await histLines(page))[0]?.state, {
+            timeout: kind.remote ? 180_000 : A_RUN_CLOSES_ITSELF_WITHIN_MS
+          })
+          .toBe('Done — closed itself')
+        expect(fs.existsSync(workDone)).toBe(true)
+      } finally {
+        await quitAndClose(app)
+        if (kind.remote) killFakeRemote(env)
+      }
+    })
   }
 
   for (const kind of HELD_OPEN_NUDGE_KINDS) {
@@ -4099,6 +4141,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
   const REMOTE_CLOSE_IT_AGENTS: {
     agent: NonNullable<JobSpec['agent']>
     setUp: (env: E2EEnv) => void
+    usesATool: Pick<JobSpec, 'task' | 'permission'>
     ranIn: (env: E2EEnv) => string[]
   }[] = [
     {
@@ -4107,6 +4150,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         installCodexOnFakeRemote(env)
         gitInit(remoteDir(env))
       },
+      usesATool: { task: '/sh ls' },
       ranIn: (env) =>
         codexCalls(env)
           .filter((c) => c.method === 'thread/start')
@@ -4118,10 +4162,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         installAgy(env)
         installRemoteAgy(env)
       },
+      usesATool: { task: '/bash ls', permission: 'Never ask' },
       ranIn: (env) => machineAgyCalls(env).map((c) => c.cwd)
     }
   ]
-  for (const { agent, setUp, ranIn } of REMOTE_CLOSE_IT_AGENTS) {
+  for (const { agent, setUp, usesATool, ranIn } of REMOTE_CLOSE_IT_AGENTS) {
     test(`BB-M19 in ${agent}: a remote job set to "Close it" closes for good once its turn ends: tab, row, and on a git folder its worktree and branch on the machine`, async ({
       env
     }) => {
@@ -4139,7 +4184,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         })
         const dlg = await openCron(page, REMOTE_WS_NAME)
         await dlg.locator('button.mini', { hasText: 'New job' }).click()
-        await fillForm(dlg, { agent, name: 'Remote report', task: 'look around' })
+        await fillForm(dlg, { agent, name: 'Remote report', ...usesATool })
         await dlg.locator('.chip', { hasText: 'Close it' }).click()
         await dlg.locator('.modal-foot .btn-primary').click()
         await clickRunNow(page, 'Remote report')

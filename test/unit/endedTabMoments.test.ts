@@ -45,6 +45,7 @@ function wired(over: Partial<EndedTabParts> = {}): { moments: Moments; calls: st
       onPtyExit: (tabId, left) => say('cron.onPtyExit')(tabId, left?.treeRoot),
       onBound: () => {},
       onStatus: () => {},
+      onTurnEnded: () => {},
       runStartedIn: (tabId) => tabId === 'started'
     }),
     ({ tabId, started }) => say('window.runStarted')(tabId, started)

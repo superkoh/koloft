@@ -2721,7 +2721,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await dlg.locator('button.mini', { hasText: 'New job' }).click()
       await dlg.locator('.chip', { hasText: /^Codex$/ }).click()
       await dlg.locator('input[aria-label="Name"]').fill('Nightly report')
-      await dlg.locator('[aria-label="What to run"]').fill('/daily-report now')
+      await dlg.locator('[aria-label="What to run"]').fill('/sh ls')
       await dlg.locator('.chip', { hasText: 'Close it' }).click()
       await dlg.locator('.modal-foot .btn-primary').click()
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
