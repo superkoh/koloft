@@ -70,6 +70,9 @@ export function agyAccountEnv(apiKey?: string): Record<string, string> {
   return { ...AGY_FILE_CREDENTIALS, ...(apiKey ? { [AGY_KEY_ENV]: apiKey } : {}) }
 }
 
+export const THEMES = `${AGY_APP_DIR}/themes`
+export const BEFORE_SHARED = '.before-shared'
+
 // AGY§4
 export const SHARED_FOLDERS = [
   `${AGY_APP_DIR}/conversations`,
@@ -108,6 +111,28 @@ function linkTo(own: string, owners: string): void {
 }
 
 // AGY§4
+function shareThemesOrLeaveThemAsTheyWere(own: string, owners: string): void {
+  try {
+    fs.mkdirSync(owners, { recursive: true, mode: 0o700 })
+    const there = fs.lstatSync(own, { throwIfNoEntry: false })
+    if (there) {
+      const kept = `${own}${BEFORE_SHARED}`
+      const sameFolder = fs.realpathSync(own) === fs.realpathSync(owners)
+      if (there.isSymbolicLink() || sameFolder || fs.existsSync(kept)) return
+      for (const name of fs.readdirSync(own)) {
+        const theirs = path.join(owners, name)
+        if (!fs.lstatSync(theirs, { throwIfNoEntry: false }))
+          fs.cpSync(path.join(own, name), theirs, { recursive: true, dereference: true })
+      }
+      fs.renameSync(own, kept)
+    }
+    fs.symlinkSync(owners, own)
+  } catch {
+    return
+  }
+}
+
+// AGY§4
 export function prepareAgyHome(home: string, ownersGemini: string): void {
   setUpAccountFolder(agent.name, home, () => linkAgyHome(home, ownersGemini))
 }
@@ -121,6 +146,7 @@ function linkAgyHome(home: string, ownersGemini: string): void {
     linkTo(path.join(home, folder), owners)
   }
   for (const file of SHARED_FILES) linkTo(path.join(home, file), path.join(ownersGemini, file))
+  shareThemesOrLeaveThemAsTheyWere(path.join(home, THEMES), path.join(ownersGemini, THEMES))
 }
 
 // AGY§5 AGY§6

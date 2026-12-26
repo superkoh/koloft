@@ -57,6 +57,9 @@ if [ "$1" = run ]; then
   mkdir -p "$(dirname "$G/config/config.json")"; [ "$(readlink "$A/config/config.json")" = "$G/config/config.json" ] || { rm -rf "$A/config/config.json"; ln -s "$G/config/config.json" "$A/config/config.json"; }
   mkdir -p "$(dirname "$G/config/mcp_config.json")"; [ "$(readlink "$A/config/mcp_config.json")" = "$G/config/mcp_config.json" ] || { rm -rf "$A/config/mcp_config.json"; ln -s "$G/config/mcp_config.json" "$A/config/mcp_config.json"; }
   mkdir -p "$(dirname "$G/GEMINI.md")"; [ "$(readlink "$A/GEMINI.md")" = "$G/GEMINI.md" ] || { rm -rf "$A/GEMINI.md"; ln -s "$G/GEMINI.md" "$A/GEMINI.md"; }
+  t="$A/antigravity-cli/themes"; g="$G/antigravity-cli/themes"; mkdir -p "$g" 2>/dev/null
+  [ -d "$t" ] && [ ! -L "$t" ] && [ ! -e "$t.before-shared" ] && [ "$(cd "$t" && pwd -P)" != "$(cd "$g" 2>/dev/null && pwd -P)" ] && ( for f in "$t"/*; do n="$g/${f##*/}"; [ ! -e "$f" ] || [ -e "$n" ] || [ -L "$n" ] || cp -RL "$f" "$n" || { rm -rf "$n"; exit 1; }; done ) 2>/dev/null && mv "$t" "$t.before-shared"
+  [ -e "$t" ] || [ -L "$t" ] || ln -s "$g" "$t"
   mv -f "$T.settings.json" "$A/antigravity-cli/settings.json" && mv -f "$T.hooks.json" "$A/config/hooks.json"
   rm -f "$A/config/skills.json"
   [ -f "$T.onboarding.json" ] && { [ -f "$A/antigravity-cli/cache/onboarding.json" ] || mv "$T.onboarding.json" "$A/antigravity-cli/cache/onboarding.json"; rm -f "$T.onboarding.json"; }

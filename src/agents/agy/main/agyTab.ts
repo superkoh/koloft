@@ -9,6 +9,8 @@ import {
   ownersSkillsFrom,
   SHARED_FILES,
   SHARED_FOLDERS,
+  THEMES,
+  BEFORE_SHARED,
   SKILL_FILE,
   SKILLS_LIST,
   type OwnersSkills
@@ -164,6 +166,9 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     `mkdir -p "${own}/cache" "$A/config" "${REMOTE_HOOK_DIR}" && chmod 700 "${REMOTE_HOME}/agy"`,
     ...SHARED_FOLDERS.map((d) => `mkdir -p "$G/${d}"; ${link(d)}`),
     ...SHARED_FILES.map((f) => `mkdir -p "$(dirname "$G/${f}")"; ${link(f)}`),
+    `t="$A/${THEMES}"; g="$G/${THEMES}"; mkdir -p "$g" 2>/dev/null`,
+    `[ -d "$t" ] && [ ! -L "$t" ] && [ ! -e "$t${BEFORE_SHARED}" ] && [ "$(cd "$t" && pwd -P)" != "$(cd "$g" 2>/dev/null && pwd -P)" ] && ( for f in "$t"/*; do n="$g/\${f##*/}"; [ ! -e "$f" ] || [ -e "$n" ] || [ -L "$n" ] || cp -RL "$f" "$n" || { rm -rf "$n"; exit 1; }; done ) 2>/dev/null && mv "$t" "$t${BEFORE_SHARED}"`,
+    `[ -e "$t" ] || [ -L "$t" ] || ln -s "$g" "$t"`,
     `mv -f "$T.settings.json" "${own}/settings.json" && mv -f "$T.hooks.json" "$A/config/hooks.json"`,
     // AGY§31
     s.skillsList ? `mv -f "$T.skills.json" "$A/${SKILLS_LIST}"` : `rm -f "$A/${SKILLS_LIST}"`,

@@ -26,6 +26,14 @@ import {
 } from '../../src/main/remote/launch'
 import { claudeTabProgram, type ClaudeTab } from '../../src/agents/claude/main/claudeLaunch'
 import { TMUX_CONF, heartbeatCmd } from '../../src/main/remote/install'
+import {
+  bothSidesHoldThemes,
+  THE_PERSONS_FOLDER_IS,
+  THEMES_STAY_AS_THEY_ARE_WHEN,
+  themesFoldersIn,
+  themesMadeInATab,
+  themesNow
+} from './helpers/agyThemes'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import {
   aPerlThatCannotRun,
@@ -1496,6 +1504,66 @@ describe('U-TAB-*: the tab script on the machine', () => {
     b.run('attach')
     expect(b.tmux().slice(-7)).toEqual(['-L', 'koloft', '-u', 'attach', '-d', '-t', 'k-sess9'])
   })
+
+  const machineWithAnAgyThatCountsItsStarts = () => {
+    const b = box(
+      spec({
+        program: agyTab({
+          tabId: 'T',
+          account: "o'brien",
+          args: [],
+          apiToken: 'x',
+          settings: '{}',
+          hooks: '{}',
+          koloftSkill: false,
+          docsSkill: true
+        })
+      })
+    )
+    const agyRan = path.join(b.logs, 'agy-ran')
+    fs.writeFileSync(
+      path.join(b.home, '.local', 'bin', 'agy'),
+      `#!/bin/sh\necho ran >> ${JSON.stringify(agyRan)}\n`,
+      { mode: 0o755 }
+    )
+    return {
+      themes: themesFoldersIn(
+        path.join(b.home, '.koloft', 'agy', "o'brien"),
+        path.join(b.home, '.gemini'),
+        path.join(b.home, 'dotfiles')
+      ),
+      start: () => b.run(),
+      timesAgyRan: () => fs.readFileSync(agyRan, 'utf8').trim().split('\n').length
+    }
+  }
+
+  // AGY§4
+  it.each(THE_PERSONS_FOLDER_IS)(
+    "an Antigravity tab copies the color themes its account's folder on the machine already holds to the person's own there (%s), a linked one as the file it leads to, where one of the same name stays as it is; keeps the whole old folder as themes.before-shared; and a later start changes nothing more",
+    (_, isALink) => {
+      const { themes, start, timesAgyRan } = machineWithAnAgyThatCountsItsStarts()
+      const shared = bothSidesHoldThemes(themes, isALink)
+      for (const starts of [1, 2]) {
+        start()
+        expect(timesAgyRan()).toBe(starts)
+        expect(themesNow(themes)).toEqual(shared)
+      }
+    }
+  )
+
+  // AGY§4
+  it.each(THEMES_STAY_AS_THEY_ARE_WHEN)(
+    "an Antigravity tab starts with the color themes of its account's folder on the machine and the person's own there left as they were when %s",
+    (_, inTheWay) => {
+      const { themes, start, timesAgyRan } = machineWithAnAgyThatCountsItsStarts()
+      themesMadeInATab(themes)
+      inTheWay(themes)
+      const before = themesNow(themes)
+      start()
+      expect(timesAgyRan()).toBe(1)
+      expect(themesNow(themes)).toEqual(before)
+    }
+  )
 
   // AGY§6
   it("an Antigravity tab started without an API key runs agy without the machine's own key or its switch to Application Default Credentials", () => {
