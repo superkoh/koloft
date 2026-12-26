@@ -8,6 +8,7 @@ import { shq } from '../../../src/shared/shellQuote'
 import { addKeychainEntry, seedSettings, type E2EEnv } from './env'
 import { portFreeOnTheMac } from './fixtureServer'
 import { writeExec } from './remote'
+import { MODEL_ASKING_SEVERAL_AT_ONCE, everyFileToRead } from './severalAsks'
 import { recordingGh } from './writeAsks'
 
 const FIXTURES = path.join(__dirname, '..', 'fixtures')
@@ -591,6 +592,30 @@ export function startFakeMessagesOnTarget(lab: SshLab, log: string, commands: st
     labExec(
       lab.target,
       ['node', at, String(FAKE_MESSAGES_PORT), log, ...commands],
+      ['-d', '-u', 'kuser']
+    )
+  )
+}
+
+export const OUTSIDE_THE_PROJECT_ON_TARGET = '/home/kuser/outside'
+
+export function startModelAskingSeveralAtOnceOnTarget(lab: SshLab, port: number): void {
+  const at = '/usr/local/lib/fake-model-asking-several-at-once.js'
+  const files = everyFileToRead().map(([file, text]) => `printf '%s' '${text}' > ${file}`)
+  runOnTarget(
+    lab,
+    'kuser',
+    [
+      `mkdir ${OUTSIDE_THE_PROJECT_ON_TARGET}`,
+      `cd ${OUTSIDE_THE_PROJECT_ON_TARGET}`,
+      ...files
+    ].join(' && ')
+  )
+  dk(['cp', MODEL_ASKING_SEVERAL_AT_ONCE, `${lab.target}:${at}`])
+  dk(
+    labExec(
+      lab.target,
+      ['node', at, String(port), OUTSIDE_THE_PROJECT_ON_TARGET],
       ['-d', '-u', 'kuser']
     )
   )

@@ -58,6 +58,14 @@ import {
   writesOnlyAfterThePersonSaysYes,
   type WriteOutsideTheSandbox
 } from './helpers/codex'
+import {
+  CODEX_ROOM_FOR_EVERY_HELPER_SINCE_THE_MODEL_CLOSES_NONE,
+  EIGHT_ROUNDS_MS,
+  WAYS_CODEX_ASKS_FOR_SEVERAL,
+  eachAnswerReachesTheAskTheRowNames,
+  filesToReadIn,
+  startModelAskingSeveralAtOnce
+} from './helpers/severalAsks'
 import { codexRolloutText, lastCodexTurnPermissions } from './helpers/codexRollout'
 import { descriptionsOfTheSkillsKoloftWrote } from './helpers/koloftSkills'
 import {
@@ -1646,6 +1654,48 @@ test.describe('a REAL Codex tab on this Mac in a project that says auto_review: 
       model.kill()
     }
   })
+})
+
+// CODEX§3 CODEX§11
+test.describe('a REAL Codex tab on this Mac that asks for several things in one reply: opt-in cases; a stand-in model answers it, so they spend nothing', () => {
+  for (const way of WAYS_CODEX_ASKS_FOR_SEVERAL)
+    test(`a real Codex asks at once for ${way.asksFor}: each yes or no from another session reaches the one its row names, then the row names the next, and nothing runs without a yes`, async ({
+      env
+    }) => {
+      test.skip(!fs.existsSync(REAL_CODEX), NEEDS_A_REAL_CODEX_WITHOUT_AN_ACCOUNT)
+      test.setTimeout(EIGHT_ROUNDS_MS)
+      const port = await portFreeOnTheMac()
+      useRealCodexWithAStandInModel(env, port, '', IN_THE_SANDBOX_ASKING_TO_LEAVE_IT)
+      fs.appendFileSync(
+        path.join(env.home, '.codex', 'config.toml'),
+        NO_TEMP_FOLDER_IN_THE_SANDBOX_SINCE_THE_TEST_WORKSPACES_LIVE_THERE +
+          CODEX_ROOM_FOR_EVERY_HELPER_SINCE_THE_MODEL_CLOSES_NONE
+      )
+      seedSettings(env, { hintsOff: true, skipPermissions: false })
+      const outside = filesToReadIn(env)
+      const model = startModelAskingSeveralAtOnce(port, outside)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startSessionIn(page, 'ws-b')
+        const tabId = await startCodexTabInWsA(page)
+        await eachAnswerReachesTheAskTheRowNames(
+          {
+            page,
+            tabId,
+            sessionId: (await boundSessionId(page, tabId))!,
+            answeringTab: (await wsRows(page, 'ws-b').getAttribute('data-tab-id'))!,
+            filesOutside: () => fs.readdirSync(outside),
+            transcripts: () => ''
+          },
+          way
+        )
+      } finally {
+        await quitAndClose(app)
+        model.kill()
+      }
+    })
 })
 
 const KOLOFT_KEEPS_WHO_IT_SETTLED_IN = 'codex-threads-with-a-settled-approver.json'
