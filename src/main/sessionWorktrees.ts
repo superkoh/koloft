@@ -6,13 +6,19 @@ import { worktreeRegisteredAt, type GitOut } from '@core/worktree'
 import { worktreeHomeOf } from '@shared/cronNames'
 import { barePath } from '@shared/remoteKey'
 import { SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
+import type { ProjectInfo } from '@shared/types'
 import { gitIgnoredAmong } from './gitIgnored'
 import { GIT_TIMEOUT_MS } from './gitStatus'
 import { GIT_STEP_TIMEOUT_MS } from './gitSteps'
 import type { Machine } from './host/machine'
-import { realpathSafe } from './projectInfo'
-import { gaveNoAnswer } from './remote/ssh'
-import { dirExistsSync, MachineOutOfReach } from './resumePlan'
+import { projectInfoFor, realpathSafe } from './projectInfo'
+import { gaveNoAnswer, problemOf, sshLinkBroke } from './remote/ssh'
+import {
+  dirExistsSync,
+  MachineOutOfReach,
+  worktreeFolderAround,
+  worktreeHomeRoot
+} from './resumePlan'
 
 const execFileAsync = promisify(execFile)
 
@@ -64,7 +70,7 @@ const IS_A_HALF_MADE_WORKTREE_SH = `${IS_NO_WORKTREE_SH}
 [ -d "$1" ] && is_no_worktree "$1"`
 
 // PLATFORM§30
-export function isNoWorktree(tree: string): boolean {
+function isNoWorktree(tree: string): boolean {
   let dotGit: string
   try {
     dotGit = fs.readFileSync(path.join(tree, '.git'), 'utf8')
@@ -73,6 +79,39 @@ export function isNoWorktree(tree: string): boolean {
   }
   const gitdir = /^gitdir: (.+)$/m.exec(dotGit)?.[1]
   return !!gitdir && !fs.existsSync(path.resolve(realpathSafe(tree), gitdir))
+}
+
+const NOTHING_CAN_BE_HIDDEN_THERE_SH = `there=$1
+while [ ! -e "$there" ]; do there=$(dirname "$there"); done
+[ "$there" != "$1" ] && [ -x "$there" ]`
+const SAYS_NOTHING_IS_THERE = new Set(['ENOENT', 'ENOTDIR'])
+
+export async function isGone(folder: string, machine?: Pick<Machine, 'sh'>): Promise<boolean> {
+  const dir = barePath(folder)
+  if (!machine)
+    return fs.promises.stat(dir).then(
+      () => false,
+      (error: NodeJS.ErrnoException) => SAYS_NOTHING_IS_THERE.has(error.code ?? '')
+    )
+  const r = await machine.sh(NOTHING_CAN_BE_HIDDEN_THERE_SH, [dir], { timeoutMs: GIT_TIMEOUT_MS })
+  if (sshLinkBroke(r)) throw new Error(problemOf(r))
+  return r.code === 0
+}
+
+function isGoneOrGitCannotReadIt(tree: string): boolean {
+  try {
+    fs.statSync(path.join(tree, '.git'))
+    return isNoWorktree(tree)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT' || !dirExistsSync(tree)
+  }
+}
+
+export function projectInfoToCloseOnThisMac(dir: string): ProjectInfo {
+  const tree = worktreeFolderAround(dir)
+  const root = tree && worktreeHomeRoot(tree)
+  if (!root || !isGoneOrGitCannotReadIt(tree)) return projectInfoFor(dir)
+  return { root, treeRoot: tree, worktreeName: path.basename(tree) }
 }
 
 export async function isAHalfMadeWorktree(

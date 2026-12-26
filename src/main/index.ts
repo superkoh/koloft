@@ -220,7 +220,6 @@ import {
   dirExistsSync,
   dirProbeOn,
   gitProbes,
-  worktreeFolderAround,
   worktreeHomeRoot,
   worktreeNameAround,
   type ResumeProbes
@@ -350,7 +349,8 @@ import type {
 import {
   copyWorktreeIncludes,
   isAHalfMadeWorktree,
-  isNoWorktree,
+  isGone,
+  projectInfoToCloseOnThisMac,
   reopenLeftWorktree
 } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
@@ -660,12 +660,13 @@ backendHooks.worktreeNameTakenAt = (root, name) =>
 const reopenedThisRun = new Map<string, string>()
 backendHooks.reopenLeftWorktree = async (root, name) => {
   const asked = `${worktreeHomeOf(root)}/${name}`
+  const dirExists = (dir: string): Promise<boolean> => hosts.of(dir).dirExistsOrThrow(dir)
   const before = reopenedThisRun.get(asked)
-  if (before && (await dirExistsOrThrow(before))) return before
+  if (before && (await dirExists(before))) return before
   if (worktreeHeld(asked)) return undefined
   const reopened = await holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(asked), () =>
     reopenLeftWorktree(
-      { git: hostGitOut, dirExists: dirExistsOrThrow, held: worktreeHeld },
+      { git: hostGitOut, dirExists, held: worktreeHeld },
       root,
       name,
       hosts.machineOf(root)
@@ -1817,15 +1818,10 @@ function projectInfoOnHost(cwd: string): ProjectInfo {
   }
 }
 
-function projectInfoToClose(dir: string): ProjectInfo {
-  const info = projectInfoOnHost(dir)
-  const tree = isRemoteKey(dir) ? undefined : worktreeFolderAround(dir)
-  const root = tree && worktreeHomeRoot(tree)
-  if (!root || (info.treeRoot === realpathSafe(tree) && !isNoWorktree(tree))) return info
-  return { root, treeRoot: tree, worktreeName: path.basename(tree) }
-}
+const projectInfoToClose = (dir: string): ProjectInfo =>
+  isRemoteKey(dir) ? projectInfoOnHost(dir) : projectInfoToCloseOnThisMac(dir)
 
-const dirExistsOrThrow = (dir: string): Promise<boolean> => hosts.of(dir).dirExistsOrThrow(dir)
+const isGoneFromItsMachine = (dir: string): Promise<boolean> => isGone(dir, hosts.machineOf(dir))
 
 function machineTreeIo(cwd: string): TreeIo {
   const host = parseRemoteKey(cwd)!.host
@@ -2491,7 +2487,7 @@ const todoCommand: PluginStartDeps['todo'] = {
   asking: asksTheOwner,
   asleep: (sessionId) => !!sleepers.tabOf(sessionId),
   workLeft: async (row, merged) => {
-    const tree = await closingTree(hostGitOut, projectInfoToClose(row.cwd), dirExistsOrThrow)
+    const tree = await closingTree(hostGitOut, projectInfoToClose(row.cwd), isGoneFromItsMachine)
     return tree ? whatIsLeft(hostGitOut, tree, merged) : null
   },
   deleting: (row) => treeRemovals.has(row.cwd),
@@ -4813,7 +4809,7 @@ async function leftOnceRemovalsEnd(
     return [`Koloft cannot reach ${machine}, so it cannot check what is left there.`]
   let tree: Awaited<ReturnType<typeof closingTree>>
   try {
-    tree = await closingTree(hostGitOut, where, dirExistsOrThrow)
+    tree = await closingTree(hostGitOut, where, isGoneFromItsMachine)
   } catch (error) {
     return [`Koloft could not check what is left in ${where.treeRoot}: ${(error as Error).message}`]
   }
@@ -4913,8 +4909,14 @@ async function endAndRemove(
       return false
     }
   }
-  const tree = await closingTree(hostGitOut, info, dirExistsOrThrow)
-  if (tree?.folderGone) await tidyBranchesOfAGoneTree(hostGitOut, tree, mergedHeads)
+  const tree = await closingTree(hostGitOut, info, isGoneFromItsMachine)
+  if (tree?.folderGone) {
+    const { kept } = await tidyBranchesOfAGoneTree(hostGitOut, tree, mergedHeads)
+    if (kept.length)
+      tell(
+        `The worktree folder of ${target.title} was already gone, so Koloft closes the session and leaves its branch ${tree.branches.join(', ')} as it is.\n${kept.join('\n')}`
+      )
+  }
   const leftSinceTheCheck =
     tree && !tree.folderGone
       ? [
@@ -5066,7 +5068,7 @@ async function tidyRun(root: string, worktree: string, sessionId?: string): Prom
   }
   const info = cronRunTree(root, worktree)
   const result = await treeRemovals.run(info.treeRoot, () =>
-    tidyTree(hostGitOut, info, dirExistsOrThrow, mergedHeads)
+    tidyTree(hostGitOut, info, isGoneFromItsMachine, mergedHeads)
   )
   if (result.removed) sessionBackends.worktreeRecords.forgetUnusedAt(info.treeRoot)
   return result

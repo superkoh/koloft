@@ -10,7 +10,7 @@ export type ClosingTree = ProjectInfo & {
   folderGone?: true
 }
 
-export type DirExistsOrThrow = (dir: string) => Promise<boolean>
+export type IsGoneOrThrows = (dir: string) => Promise<boolean>
 
 const MOST_COMMITS_LISTED = 20
 const DELETING_HUNDREDS_OF_THOUSANDS_OF_IGNORED_FILES_MS = 10 * 60_000
@@ -33,11 +33,11 @@ async function headOfItsOwn(
 export async function closingTree(
   git: GitOut,
   info: ProjectInfo,
-  dirExists: DirExistsOrThrow
+  isGone: IsGoneOrThrows
 ): Promise<ClosingTree | null> {
   if (!info.worktreeName) return null
   const named = `worktree-${path.basename(info.treeRoot)}`
-  if (!(await dirExists(info.treeRoot))) {
+  if (await isGone(info.treeRoot)) {
     const branches = (await branchExists(git, info.root, named)) ? [named] : []
     return { ...info, branches, folderGone: true }
   }
@@ -247,12 +247,12 @@ export async function tidyBranchesOfAGoneTree(
 export async function tidyTree(
   git: GitOut,
   info: ProjectInfo,
-  dirExists: DirExistsOrThrow,
+  isGone: IsGoneOrThrows,
   merged?: MergedHeads
 ): Promise<TidyResult> {
   let tree: ClosingTree | null
   try {
-    tree = await closingTree(git, info, dirExists)
+    tree = await closingTree(git, info, isGone)
   } catch (error) {
     return machineUnreachable((error as Error).message)
   }
@@ -264,6 +264,6 @@ export async function tidyTree(
   if (!kept.length) return REMOVED
   const anotherRemoverWon =
     kept.some((k) => k.startsWith('git could not')) &&
-    !(await dirExists(info.treeRoot).catch(() => true))
+    (await isGone(info.treeRoot).catch(() => false))
   return anotherRemoverWon ? REMOVED : { removed: false, kept }
 }
