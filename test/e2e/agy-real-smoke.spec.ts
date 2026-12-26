@@ -34,9 +34,9 @@ import {
 import { koloftInSession, rowOfTab } from './helpers/remoteTab'
 import { aClaudeTabToSendFrom } from './helpers/agyUnread'
 import {
-  looksAndAnswers,
   realAgysAsksOfOneReplyAreAnsweredOneByOne,
-  rowNamesTheAsk
+  rowNamesTheAsk,
+  theAskNamedTakes
 } from './helpers/agyAsksAtOnce'
 
 const REAL_AGY = process.env.KOLOFT_SMOKE_AGY ?? ''
@@ -263,7 +263,7 @@ async function aRealAgyBesideAClaudeTab(
 }
 
 // AGY§10 AGY§16
-test('real Antigravity whose model asks for four commands in one reply is answered one by one from another session: the row names the command in the box on the screen each time, a yes runs that one alone, a yes meant for one answered in the terminal meanwhile runs nothing and says it is no longer open, and the one told no never runs', async ({
+test('real Antigravity whose model asks for four commands in one reply is answered one by one from another session: the row names the command in the box on the screen each time, a yes runs that one alone, a yes meant for one answered in the terminal meanwhile runs nothing and says to look again, and the one told no never runs', async ({
   env
 }) => {
   const agy = await realAgyIsKoloftsCopy(env, OLDER_THAN_ANY)
@@ -298,7 +298,7 @@ test('a command a subagent of real Antigravity asks to run is named on the row o
     await rowNamesTheAsk(tab, 'Wants to run: touch by-subagent')
     const made = path.join(env.workspaces.a, 'by-subagent')
     expect(fs.existsSync(made)).toBe(false)
-    await looksAndAnswers(tab, 'yes')
+    await theAskNamedTakes(tab, 'Wants to run: touch by-subagent', 'yes')
     await expect.poll(() => fs.existsSync(made), { timeout: 30_000 }).toBe(true)
     await expect(rowOfTab(page, tab.agyTab)).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
   } finally {

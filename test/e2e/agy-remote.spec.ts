@@ -854,7 +854,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   })
 
   // AGY§10 AGY§16 AGY§29
-  test('several asks a remote Antigravity session opens at once are answered one by one from another session: the row names the one in the box on the screen, whichever hook came last, and a yes runs that one alone; a yes meant for one the owner answered in the terminal meanwhile runs nothing and says it is no longer open, while the next stays named; words in place of a yes reach the model as a no; a subagent’s ask is named once the main agent asks nothing; and two commands that are the same each take their own yes', async ({
+  test('several asks a remote Antigravity session opens at once are answered one by one from another session: the row names the one in the box on the screen, whichever hook came last, and a yes runs that one alone; a second yes after one look, or a yes meant for one the owner answered in the terminal meanwhile, runs nothing and says to look again, while the next stays named; words in place of a yes reach the model as a no; a subagent’s ask is named once the main agent asks nothing; and two commands that are the same each take their own yes', async ({
     env
   }) => {
     setUp(env)
@@ -871,7 +871,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect(wsRows(page, REMOTE_WS_NAME)).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       const { tabId, id } = await boundRemoteSession(page, 'agy')
       await asksOpenAtOnceAreEachNamedAndAnswered(
-        { page, env, home: machineHome(env), agyTab: tabId, agyId: id, senderTab },
+        { page, env, home: machineHome(env), agyTab: tabId, agyId: id, senderTab, overSsh: true },
         remoteDir(env)
       )
     } finally {

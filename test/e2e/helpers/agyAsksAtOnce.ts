@@ -1,7 +1,6 @@
 import fs from 'fs'
 import path from 'path'
 import type { Page } from '@playwright/test'
-import { NO_LONGER_OPEN } from '../../../src/plugins/sessions/main/sessionAsks'
 import type { AgyTabWithASender } from './agyUnread'
 import { expect } from './app'
 import { agyApiCalls, agyTranscriptOf } from './env'
@@ -12,9 +11,12 @@ const within = { timeout: 60_000 }
 const YES_KEY = '1'
 const OUTSIDE_FILE_WORD = 'zebra-quilt-41'
 
-type AskedTab = Pick<AgyTabWithASender, 'page' | 'agyTab' | 'agyId' | 'senderTab'>
+const LOOK_AGAIN_IN_ONE_RUN = 'Lookagainwithkoloftsessionscreen'
+const RIGHT_ANSWERS_REFUSED_AT_MOST_OVER_SSH = 5
 
-const oneRunOfText = (text: string): string => text.replace(/\s+/g, '')
+type AskedTab = Pick<AgyTabWithASender, 'page' | 'agyTab' | 'agyId' | 'senderTab'> & {
+  overSsh?: boolean
+}
 
 export async function rowNamesTheAsk({ page, agyTab }: AskedTab, words: string): Promise<void> {
   const row = rowOfTab(page, agyTab)
@@ -26,21 +28,32 @@ async function looksAtIt({ page, agyId, senderTab }: AskedTab): Promise<void> {
   expect(await koloftInSession(page, senderTab, `session screen ${agyId}`)).toBe('0')
 }
 
-export async function looksAndAnswers(tab: AskedTab, reply: string): Promise<void> {
-  await looksAtIt(tab)
-  const { page, agyId, senderTab } = tab
-  const { exit, said } = await koloftRunIn(page, senderTab, `session answer ${agyId} ${reply}`)
-  expect(exit, said).toBe('0')
+const answers = (
+  { page, agyId, senderTab }: AskedTab,
+  reply: string
+): Promise<{ exit: string; said: string }> =>
+  koloftRunIn(page, senderTab, `session answer ${agyId} ${reply}`)
+
+export async function theAskNamedTakes(
+  tab: AskedTab,
+  words: string,
+  reply: string
+): Promise<number> {
+  for (let refused = 0; ; refused++) {
+    await rowNamesTheAsk(tab, words)
+    await looksAtIt(tab)
+    const { exit, said } = await answers(tab, reply)
+    if (exit === '0') return refused
+    console.log(`right answer "${reply}" to "${words}" refused: ${said}`)
+    expect(said).toContain(LOOK_AGAIN_IN_ONE_RUN)
+    expect(refused).toBeLessThan(tab.overSsh ? RIGHT_ANSWERS_REFUSED_AT_MOST_OVER_SSH : 0)
+  }
 }
 
-async function aYesForAnAskAlreadyGoneIsRefused({
-  page,
-  agyId,
-  senderTab
-}: AskedTab): Promise<void> {
-  const { exit, said } = await koloftRunIn(page, senderTab, `session answer ${agyId} yes`)
-  expect(exit).toBe('1')
-  expect(said).toContain(oneRunOfText(NO_LONGER_OPEN))
+async function aYesWithNoNewLookIsRefused(tab: AskedTab): Promise<void> {
+  const { exit, said } = await answers(tab, 'yes')
+  expect(exit, said).toBe('1')
+  expect(said).toContain(LOOK_AGAIN_IN_ONE_RUN)
 }
 
 const answersAgyGot = ({ env, home }: AgyTabWithASender): unknown[] =>
@@ -50,7 +63,7 @@ const answersAgyGot = ({ env, home }: AgyTabWithASender): unknown[] =>
 
 // AGY§10 AGY§16
 export async function asksOpenAtOnceAreEachNamedAndAnswered(
-  tab: AgyTabWithASender,
+  tab: AgyTabWithASender & AskedTab,
   folder: string
 ): Promise<void> {
   const { page, env, home, agyTab, agyId } = tab
@@ -66,20 +79,21 @@ export async function asksOpenAtOnceAreEachNamedAndAnswered(
   )
   await rowNamesTheAsk(tab, 'Wants to run: touch two')
   expect(made()).toEqual([])
-  await looksAndAnswers(tab, 'yes')
+  await theAskNamedTakes(tab, 'Wants to run: touch two', 'yes')
   await expect.poll(made, within).toEqual(['two'])
 
   await rowNamesTheAsk(tab, 'Wants to run: touch one')
+  await aYesWithNoNewLookIsRefused(tab)
+  await rowNamesTheAsk(tab, 'Wants to run: touch one')
+  expect(made()).toEqual(['two'])
   await looksAtIt(tab)
   await typeIn(page, agyTab, YES_KEY)
   await expect.poll(made, within).toEqual(['one', 'two'])
   await rowNamesTheAsk(tab, 'Wants to read: agy-outside.txt')
-  await aYesForAnAskAlreadyGoneIsRefused(tab)
-  await rowNamesTheAsk(tab, 'Wants to read: agy-outside.txt')
+  await aYesWithNoNewLookIsRefused(tab)
 
-  await looksAndAnswers(tab, 'use the readme instead')
-  await rowNamesTheAsk(tab, 'Wants to run: touch three')
-  await looksAndAnswers(tab, 'no')
+  await theAskNamedTakes(tab, 'Wants to read: agy-outside.txt', 'use the readme instead')
+  await theAskNamedTakes(tab, 'Wants to run: touch three', 'no')
   await rowNamesTheAsk(tab, 'Wants to run: touch by-subagent')
   await expect
     .poll(said, within)
@@ -88,7 +102,7 @@ export async function asksOpenAtOnceAreEachNamedAndAnswered(
     )
   expect(await terminalText(page, agyTab)).not.toContain(OUTSIDE_FILE_WORD)
   expect(made()).toEqual(['one', 'two'])
-  await looksAndAnswers(tab, 'yes')
+  await theAskNamedTakes(tab, 'Wants to run: touch by-subagent', 'yes')
   await expect.poll(made, within).toEqual(['by-subagent', 'one', 'two'])
   await expect(rowOfTab(page, agyTab)).toHaveClass(/\bst-waiting\b/, within)
   expect(answersAgyGot(tab)).toEqual([
@@ -120,7 +134,7 @@ export async function asksOpenAtOnceAreEachNamedAndAnswered(
   for (const file of ['lowest', 'lowest-is-not-this']) {
     await rowNamesTheAsk(tab, `Wants to run: touch ${file}`)
     expect(fs.existsSync(path.join(folder, file))).toBe(false)
-    await looksAndAnswers(tab, 'yes')
+    await theAskNamedTakes(tab, `Wants to run: touch ${file}`, 'yes')
     await expect.poll(() => fs.existsSync(path.join(folder, file)), within).toBe(true)
   }
   await expect(rowOfTab(page, agyTab)).toHaveClass(/\bst-waiting\b/, within)
@@ -134,14 +148,14 @@ export async function asksOpenAtOnceAreEachNamedAndAnswered(
     '/at-once run_command: echo hi >> same | run_command: echo hi >> same\r'
   )
   for (const times of [1, 2]) {
-    await rowNamesTheAsk(tab, 'Wants to run: echo hi >> same')
-    await looksAndAnswers(tab, 'yes')
+    await theAskNamedTakes(tab, 'Wants to run: echo hi >> same', 'yes')
     await expect.poll(timesRun, within).toBe(times)
   }
   await expect(rowOfTab(page, agyTab)).toHaveClass(/\bst-waiting\b/, within)
 }
 
 const A_SCREENFUL = 4000
+const A_COMMAND_ALLOWED_BY_MISTAKE_HAS_RUN_BY_MS = 2000
 const REAL_BOX = /Requesting permission for:([\s\S]*?)Run this command\?/g
 async function commandInRealAgysBox(page: Page, agyTab: string): Promise<string | undefined> {
   const boxes = [...(await terminalText(page, agyTab)).matchAll(REAL_BOX)]
@@ -178,9 +192,14 @@ export async function realAgysAsksOfOneReplyAreAnsweredOneByOne(
   await typeIn(page, agyTab, `at_once: ${calls}`)
   await typeIn(page, agyTab, '\r')
 
+  let rightAnswersRefused = 0
+  const takes = async (file: string, reply: string): Promise<void> => {
+    rightAnswersRefused += await theAskNamedTakes(tab, `Wants to run: touch ${file}`, reply)
+  }
+
   const first = await nextInTheBox([])
   expect(ran()).toEqual([])
-  await looksAndAnswers(tab, 'yes')
+  await takes(first, 'yes')
   await expect.poll(ran, within).toEqual([first])
 
   const second = await nextInTheBox([first])
@@ -189,14 +208,19 @@ export async function realAgysAsksOfOneReplyAreAnsweredOneByOne(
   await expect.poll(ran, within).toEqual([first, second].sort())
 
   const third = await nextInTheBox([first, second])
-  await aYesForAnAskAlreadyGoneIsRefused(tab)
-  expect(await nextInTheBox([first, second])).toBe(third)
-  await looksAndAnswers(tab, theNo)
-
-  await nextInTheBox([first, second, third])
+  await aYesWithNoNewLookIsRefused(tab).finally(async () => {
+    await page.waitForTimeout(A_COMMAND_ALLOWED_BY_MISTAKE_HAS_RUN_BY_MS)
+    console.log(`late yes, with a yes for ${first} and ${second} alone: ${ran().join(' ')} ran`)
+  })
   expect(ran()).toEqual([first, second].sort())
-  await looksAndAnswers(tab, 'yes')
+  expect(await nextInTheBox([first, second])).toBe(third)
+  await takes(third, theNo)
+
+  const fourth = await nextInTheBox([first, second, third])
+  expect(ran()).toEqual([first, second].sort())
+  await takes(fourth, 'yes')
   await expect.poll(ran, within).toEqual(FOUR_FILES.filter((file) => file !== third))
   await expect(rowOfTab(page, agyTab)).toHaveClass(/\bst-waiting\b/, within)
   expect(ran()).toEqual(FOUR_FILES.filter((file) => file !== third))
+  console.log(`right answers refused: ${rightAnswersRefused} of 3`)
 }

@@ -602,7 +602,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   })
 
   // AGY§10 AGY§16
-  test('several asks agy opens at once are answered one by one from another session: the row names the one in the box on the screen, whichever hook came last, and a yes runs that one alone; a yes meant for one the owner answered in the terminal meanwhile runs nothing and says it is no longer open, while the next stays named; words in place of a yes reach the model as a no; a subagent’s ask is named once the main agent asks nothing; and two commands that are the same each take their own yes', async ({
+  test('several asks agy opens at once are answered one by one from another session: the row names the one in the box on the screen, whichever hook came last, and a yes runs that one alone; a second yes after one look, or a yes meant for one the owner answered in the terminal meanwhile, runs nothing and says to look again, while the next stays named; words in place of a yes reach the model as a no; a subagent’s ask is named once the main agent asks nothing; and two commands that are the same each take their own yes', async ({
     env
   }) => {
     fs.writeFileSync(path.join(env.home, 'fake-agy-version'), OPENS_SEVERAL_ASKS_AT_ONCE)
