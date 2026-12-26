@@ -1996,6 +1996,16 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     message has a file named by its id in `brain/<id>/.system_generated/messages/undelivered/`,
     gone once read, and `messages/<message id>.json` with `recipient` (the conversation) and
     `sender`: `user` for one sent this way, the `senderId` for one sent with `SendAgentMessage`.
+  - `idle` on 7501 can come before agy has settled. `GetCascadeTrajectory` asked the moment the
+    frame was read still said `CASCADE_RUN_STATUS_CANCELING`, with the `terminationReason`
+    already there, in 6 of 60 on 1.6.4 and 2 of 54 on 1.4.0 (eight containers at once), and
+    `IDLE` at most 55 ms after the frame. Asked first 0.1 s after the frame, and again while
+    `CANCELING`, 144 of 144 Escs with a message waiting ran it once and 72 of 72 without one ran
+    nothing (both versions, model awaited and approval open).
+  - 1.4.0 sometimes sends `done` ("Task complete") and then `idle` after an Esc, where 1.6.4
+    sent `idle` alone; the `terminationReason` is the same.
+  - A no by key `2` or Esc on a file to create, or by `2` on an edit, is `USER_CANCELED` too
+    (1.6.4, 1.4.0, `toolPermission: "strict"`).
   - Two calls 0.5 s apart ran the message once.
   - A no through `HandleCascadeUserInteraction` (`allow: false`, with or without
     `userDenyInstruction`, or a question `cancelled`) stops no turn: the same turn reads the
@@ -2007,9 +2017,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     takes one more Ctrl+C. `/exit` and Ctrl+D ran nothing. An agy ended before the message was
     read still has it unread after `--conversation=<id>`, with no `terminationReason`, and runs
     it with the next prompt.
-  - On 1.6.4, a line the owner sent with alt+m behind a message from the API, then an Esc: agy
-    put the line back in the box but dropped the API's message from its queue, not the line. No
-    call of ours is needed for that.
+  - A line the owner sent with alt+m behind a message from the API, then an Esc: agy puts the
+    line back in the box but drops the first unread message, the API's, from its queue and from
+    `undelivered/`, not the line. This happens without the call; the call then runs the line,
+    a copy of which stays in the box (1.6.4, 1.4.0).
   - `SignalExecutableIdle` and `WarmUpAgentProcess` answered `200` and ran nothing;
     `continueAfterInjection` is refused as no longer supported (1.6.4).
   - Not probed: agy on macOS.

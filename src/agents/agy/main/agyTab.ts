@@ -429,6 +429,7 @@ const oneCall = {
   '${AGY_CANCEL_STEP}': () => ['CancelCascadeSteps', { cascadeId, stepIndices: [Number(text)] }],
   '${AGY_LIST_TASKS}': () => ['ListBackgroundTasks', { cascadeId }]
 }[action]
+const again = () => new Promise((done) => setTimeout(done, 100, Date.now() - started < ${NO_SEND_STARTS_AFTER_MS}))
 const anEscLeftUnread = ({ status, trajectory }) => {
   const dir = process.env.HOME + '/${AGY_REMOTE_BRAIN}/' + cascadeId + '/${AGY_LOGS_FOLDER}/messages/'
   const why = trajectory.executorMetadatas?.at(-1)?.terminationReason
@@ -450,15 +451,15 @@ for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0)))
     process.exit(0)
   }
   let read
-  let cascadeConfig
   try {
     await post(port, 'GetStatus', {})
-    read = await post(port, 'GetCascadeTrajectory', { cascadeId })
-    cascadeConfig = (read.trajectory?.steps ?? []).map((s) => s?.userInput?.userConfig).filter(Boolean).pop()
+    do read = await post(port, 'GetCascadeTrajectory', { cascadeId })
+    while (action === 'carry-on' && read.status === 'CASCADE_RUN_STATUS_CANCELING' && (await again()))
   } catch (e) {
     refused.push('port ' + port + ': ' + why(e))
     continue
   }
+  const cascadeConfig = (read.trajectory?.steps ?? []).map((s) => s?.userInput?.userConfig).filter(Boolean).pop()
   if (!cascadeConfig) await fail('its conversation holds no settings to send with')
   if (Date.now() - started > ${NO_SEND_STARTS_AFTER_MS})
     await fail('finding its API took over ${NO_SEND_STARTS_AFTER_MS} ms, too late to send')
