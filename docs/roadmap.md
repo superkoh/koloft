@@ -50,7 +50,6 @@ when it works. That is what "judged against" means.
 
 - **Jump to the turn behind a hunk** — from a hunk in the Changes view to the agent turn
   that produced it.
-- **Accounts** — pick or pin a custom-endpoint account for a session (#226).
 
 ### Parked until their trigger
 
@@ -59,6 +58,8 @@ when it works. That is what "judged against" means.
   that shows up as a real problem.
 - **Branching sessions** — fork a session from the sidebar (#219): when someone asks for a
   fork outside the tool's own `/fork`.
+- **Accounts** — pick or pin a custom-endpoint account for a session (#226): when the owner
+  asks for it again.
 - **Windows, Linux and Intel Mac builds** (#229) — when user demand shows up.
 
 ### Tier 3 — guardrails
