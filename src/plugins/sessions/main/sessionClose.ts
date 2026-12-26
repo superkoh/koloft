@@ -2,12 +2,13 @@ import path from 'path'
 import { barePath, parseRemoteKey } from '@shared/remoteKey'
 import { shq } from '@shared/shellQuote'
 import type { ProjectInfo } from '@shared/types'
-import { branchExists, type GitOut, type TidyResult } from '@core/worktree'
+import { branchExists, worktreeRegisteredAt, type GitOut, type TidyResult } from '@core/worktree'
 
 export type ClosingTree = ProjectInfo & {
   branches: string[]
   gitFileGone?: true
   folderGone?: true
+  headOnNoBranch?: string
 }
 
 export type IsGoneOrThrows = (dir: string) => Promise<boolean>
@@ -30,6 +31,23 @@ async function headOfItsOwn(
   return { head: await headOf() }
 }
 
+async function isGoneFromARepoGitCanRead(
+  git: GitOut,
+  info: ProjectInfo,
+  isGone: IsGoneOrThrows
+): Promise<boolean> {
+  return (
+    (await isGone(info.treeRoot)) && (await git(info.root, ['rev-parse', '--git-dir'])) !== null
+  )
+}
+
+async function goneTree(git: GitOut, info: ProjectInfo, named: string[]): Promise<ClosingTree> {
+  const registered = await worktreeRegisteredAt(git, info.root, info.treeRoot)
+  const branches = [...new Set([registered?.branch ?? [], named].flat())]
+  const headOnNoBranch = registered && !registered.branch && registered.head
+  return { ...info, branches, folderGone: true, ...(headOnNoBranch && { headOnNoBranch }) }
+}
+
 export async function closingTree(
   git: GitOut,
   info: ProjectInfo,
@@ -38,10 +56,10 @@ export async function closingTree(
   if (!info.worktreeName) return null
   const named = `worktree-${path.basename(info.treeRoot)}`
   const [gone, hasNamed] = await Promise.all([
-    isGone(info.treeRoot),
+    isGoneFromARepoGitCanRead(git, info, isGone),
     branchExists(git, info.root, named)
   ])
-  if (gone) return { ...info, branches: hasNamed ? [named] : [], folderGone: true }
+  if (gone) return goneTree(git, info, hasNamed ? [named] : [])
   const { head, gitFileGone } = await headOfItsOwn(git, info)
   const branches = new Set<string>()
   if (head?.trim()) branches.add(head.trim())
@@ -136,7 +154,7 @@ const COULD_NOT_READ = 'git could not read'
 
 export function howToCloseAgain(left: readonly string[]): string {
   return left.some((l) => l.startsWith(COULD_NOT_READ))
-    ? 'The folder is still there, so closing could lose work Koloft cannot see. Tell the owner. Once git can read the folder again, or the owner has removed it, run koloft session close again.'
+    ? 'The folder may still be there, so closing could lose work Koloft cannot see. Tell the owner. Once git can read the folder again, or the owner has removed it, run koloft session close again.'
     : 'Commit and push every change, end any other session in that worktree, then run koloft session close again.'
 }
 
@@ -229,14 +247,25 @@ export function machineUnreachable(why?: string): TidyResult {
 const NOTHING_THERE: TidyResult = { removed: false, kept: [] }
 const REMOVED: TidyResult = { removed: true, kept: [] }
 
+export async function commitsOnlyAGoneTreeHolds(
+  git: GitOut,
+  tree: ClosingTree,
+  merged?: MergedHeads
+): Promise<string[]> {
+  const tips = [tree.headOnNoBranch ?? [], tree.branches].flat()
+  return tips.length
+    ? leftText(await commitsNotHeld(git, tree.root, tips, tree.branches, merged))
+    : []
+}
+
 export async function tidyBranchesOfAGoneTree(
   git: GitOut,
   tree: ClosingTree,
   merged?: MergedHeads
 ): Promise<TidyResult> {
-  if (!tree.branches.length) return NOTHING_THERE
-  const kept = leftText(await commitsNotHeld(git, tree.root, tree.branches, tree.branches, merged))
+  const kept = await commitsOnlyAGoneTreeHolds(git, tree, merged)
   if (kept.length) return { removed: false, kept }
+  if (!tree.branches.length) return NOTHING_THERE
   return (await deleteBranches(git, tree.root, tree.branches))
     ? REMOVED
     : { removed: false, kept: [`git could not delete ${tree.branches.join(', ')}.`] }
@@ -262,6 +291,6 @@ export async function tidyTree(
   if (!kept.length) return REMOVED
   const anotherRemoverWon =
     kept.some((k) => k.startsWith('git could not')) &&
-    (await isGone(info.treeRoot).catch(() => false))
+    (await isGoneFromARepoGitCanRead(git, info, isGone).catch(() => false))
   return anotherRemoverWon ? REMOVED : { removed: false, kept }
 }

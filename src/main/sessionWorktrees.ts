@@ -110,7 +110,7 @@ function isGoneOrItsDotGitIsBroken(tree: string): boolean {
 export function projectInfoToCloseOnThisMac(dir: string): ProjectInfo {
   const tree = worktreeFolderAround(dir)
   const root = tree && worktreeHomeRoot(tree)
-  if (!root || !isGoneOrItsDotGitIsBroken(tree)) return projectInfoFor(dir)
+  if (!root || !dirExistsSync(root) || !isGoneOrItsDotGitIsBroken(tree)) return projectInfoFor(dir)
   return { root, treeRoot: tree, worktreeName: path.basename(tree) }
 }
 

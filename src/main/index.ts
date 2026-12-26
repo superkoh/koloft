@@ -4914,7 +4914,7 @@ async function endAndRemove(
     const { kept } = await tidyBranchesOfAGoneTree(hostGitOut, tree, mergedHeads)
     if (kept.length)
       tell(
-        `The worktree folder of ${target.title} was already gone, so Koloft closes the session and leaves its branch ${tree.branches.join(', ')} as it is.\n${kept.join('\n')}`
+        `The worktree folder of ${target.title} was already gone, so Koloft closes the session and leaves ${tree.branches.length ? `its branch ${tree.branches.join(', ')}` : 'commits no branch holds'} alone.\n${kept.join('\n')}`
       )
   }
   const treeThere = tree?.folderGone ? null : tree
@@ -5002,11 +5002,15 @@ async function whatClosingTheRunWouldLose(
 ): Promise<string[]> {
   const session = sessionOfTab(tabId)
   if (!session) return [NO_SESSION_FOR_THE_RUN]
-  return whatClosingWouldLose(
+  const info = cronRunTree(root, worktree)
+  const left = await whatClosingWouldLose(
     session,
-    cronRunTree(root, worktree),
+    info,
     Date.now() + A_REMOVAL_UNDER_WAY_IS_WAITED_FOR_MS
   )
+  if (left.length) return left
+  const tree = await closingTree(hostGitOut, info, isGoneFromItsMachine)
+  return tree?.folderGone ? commitsOnlyAGoneTreeHolds(hostGitOut, tree, mergedHeads) : []
 }
 
 async function sessionsTheRunStartedStillOpen(tabId: string): Promise<number> {
@@ -6554,6 +6558,7 @@ const {
   resolveWorkspace,
   anotherSessionIn,
   closingTree,
+  commitsOnlyAGoneTreeHolds,
   leftText,
   machineUnreachable,
   removeTree,

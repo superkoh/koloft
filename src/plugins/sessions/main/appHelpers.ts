@@ -16,6 +16,7 @@ export { resolveWorkspace } from './placedRows'
 export {
   anotherSessionIn,
   closingTree,
+  commitsOnlyAGoneTreeHolds,
   leftText,
   machineUnreachable,
   removeTree,
