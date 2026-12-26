@@ -4415,10 +4415,10 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
   })
 
   it('a wordless turn that ended after the next one began leaves the reply a session owes the butler for an answered question to that next turn, handed over once; a wordless turn that took the butler’s message settles it with nothing', async () => {
-    const h = harness(live, {}, [], conducting())
+    const h = harness(live, {}, [], conducting({ waitingAsk: () => asksToRun('npm test') }))
     const toButler = (): string[] => h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)
 
-    expect((await h.verb(['answer', 'fix-login', '2'], from('butler'))).exit).toBe(0)
+    expect((await answersWhatItAsks(h, 'fix-login', ['2'], 'butler')).exit).toBe(0)
     expect(h.turnEnded('fix', '', undefined, { endedAfterTheNextBegan: true })).toBe(false)
     expect(h.turnEnded('fix', 'All green.')).toBe(true)
     expect(h.turnEnded('fix', 'Something later.')).toBe(false)
@@ -4567,9 +4567,14 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
   })
 
   it('the butler that sends a message to a session asking a question, then answers the question, is handed the reply of the turn that asked and the answer to the message, each once', async () => {
-    const h = harness(live, {}, [], conducting({ asking: ['fix'] }))
+    const h = harness(
+      live,
+      {},
+      [],
+      conducting({ asking: ['fix'], waitingAsk: () => asksToRun('npm test') })
+    )
     expect((await h.verb(['send', 'fix-login', TESTS], from('butler'))).exit).toBe(0)
-    expect((await h.verb(['answer', 'fix-login', '2'], from('butler'))).exit).toBe(0)
+    expect((await answersWhatItAsks(h, 'fix-login', ['2'], 'butler')).exit).toBe(0)
     expect(h.turnEnded('fix', 'Picked option 2.', 'typed by the owner')).toBe(true)
     expect(h.turnEnded('fix', 'All green.', ownerSays(TESTS))).toBe(true)
     expect(h.turnEnded('fix', 'Something later.', 'thanks')).toBe(false)
