@@ -21,7 +21,7 @@ const save = (patch: Partial<InboxSettings>): void =>
 
 function useDraftSavedWhenLeft(
   saved: string,
-  keep: (draft: string) => void
+  keep: (draft: string) => string
 ): {
   value: string
   onChange: (e: { target: { value: string } }) => void
@@ -31,7 +31,7 @@ function useDraftSavedWhenLeft(
   const [draft, setDraft] = useState(saved)
   useEffect(() => setDraft(saved), [saved])
   const saveNow = (): void => {
-    if (draft !== saved) keep(draft)
+    if (draft !== saved) setDraft(keep(draft))
   }
   const saveRef = useRef(saveNow)
   saveRef.current = saveNow
@@ -55,9 +55,10 @@ function useDraftSavedWhenLeft(
 }
 
 function WhatMatters({ matters }: { matters: string }): JSX.Element {
-  const { saveNow: _, ...field } = useDraftSavedWhenLeft(matters, (draft) =>
+  const { saveNow: _, ...field } = useDraftSavedWhenLeft(matters, (draft) => {
     save({ matters: draft.trim() })
-  )
+    return draft.trim()
+  })
   return (
     <div className="set-row stack">
       <div className="set-lab">
@@ -80,10 +81,10 @@ function WhatMatters({ matters }: { matters: string }): JSX.Element {
 }
 
 function HowManyCards({ cards }: { cards: number }): JSX.Element {
-  const { saveNow, onChange, ...field } = useDraftSavedWhenLeft(String(cards), (draft) => {
+  const { saveNow, ...field } = useDraftSavedWhenLeft(String(cards), (draft) => {
     const next = draft.trim() ? cleanInboxCards(draft) : cards
-    onChange({ target: { value: String(next) } })
     save({ cards: next })
+    return String(next)
   })
   return (
     <div className="set-row">
@@ -96,7 +97,6 @@ function HowManyCards({ cards }: { cards: number }): JSX.Element {
         aria-label="Cards in the Inbox"
         inputMode="numeric"
         maxLength={String(INBOX_CARDS_MOST).length}
-        onChange={onChange}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !isComposing(e)) saveNow()
         }}

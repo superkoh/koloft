@@ -10,6 +10,7 @@ export interface Handled {
   how: 'dismissed' | 'session' | 'gone'
   at: number
   othersAt: number
+  sessionSeen?: true
   sessionOverAt?: number
 }
 
@@ -39,8 +40,7 @@ export interface ThingInLine extends ThingRef {
 
 export const keyInLine = (sourceId: string, thingId: string): string => `${sourceId}:${thingId}`
 
-export const mustBeRemembered = (thing: ThingInLine): boolean =>
-  !!thing.inInbox || (!!thing.handled && thing.handled.how !== 'gone')
+const mustBeRemembered = (thing: ThingInLine): boolean => !!thing.inInbox || !!thing.handled
 
 export class LineFile {
   readonly things: Map<string, ThingInLine>

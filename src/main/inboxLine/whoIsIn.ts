@@ -6,6 +6,7 @@ const DISMISSED_COME_BACK_AFTER_MS = DONE_KEPT_MS
 
 export interface LineNow {
   things: ReadonlyMap<string, ThingInLine>
+  hasContent(key: string): boolean
   settings: InboxSettings
   sessionsOn: ReadonlySet<string>
   startingASession: ReadonlySet<string>
@@ -20,12 +21,14 @@ export interface WhoIsIn {
 }
 
 function comesBack(thing: ThingInLine, { settings, now }: LineNow): boolean {
-  const { how, at, othersAt, sessionOverAt } = thing.handled!
+  const { how, at, othersAt, sessionSeen, sessionOverAt } = thing.handled!
   if (how === 'gone') return thing.seenAt > at
-  if (how === 'session') return sessionOverAt !== undefined && thing.seenAt > sessionOverAt
+  if (sessionSeen) return sessionOverAt !== undefined && thing.seenAt > sessionOverAt
   return (
     thing.othersAt > othersAt ||
-    (settings.dismissedComeBack === 'after-7-days' && now - at >= DISMISSED_COME_BACK_AFTER_MS)
+    (how === 'dismissed' &&
+      settings.dismissedComeBack === 'after-7-days' &&
+      now - at >= DISMISSED_COME_BACK_AFTER_MS)
   )
 }
 
@@ -59,13 +62,14 @@ export function whoIsIn(line: LineNow): WhoIsIn {
       thing.ranking && !thing.ranking.skip ? [[key, thing, thing.ranking]] : []
     )
     .sort(mostImportantFirst)
-  const highs = ranked.filter(([, , { level }]) => level === 'high').length
+  const shown = ranked.filter(([key, thing]) => thing.inInbox || line.hasContent(key))
+  const highs = shown.filter(([, , { level }]) => level === 'high').length
   const placesForThese = line.settings.cards - line.otherCards - starting.length
   const cut = Math.max(highs, placesForThese)
-  const keys = ranked.map(([key]) => key)
+  const isIn = new Set(shown.slice(0, cut).map(([key]) => key))
   return {
-    in: [...starting, ...keys.slice(0, cut)],
-    wait: keys.slice(cut),
+    in: [...starting, ...isIn],
+    wait: ranked.map(([key]) => key).filter((key) => !isIn.has(key)),
     notRanked: open.filter(([, thing]) => !thing.ranking).map(([key]) => key)
   }
 }

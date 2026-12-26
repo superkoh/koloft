@@ -140,7 +140,8 @@ import {
   LINE_FIRST_LOOK_AFTER_MS,
   LINE_TICK_MS,
   connectorLineSource,
-  lineScorer
+  lineScorer,
+  type ConnectorLineDeps
 } from './inboxLine'
 import {
   CONNECTOR_FIRST_CHECK_AFTER_MS,
@@ -3731,16 +3732,17 @@ app.whenReady().then(() => {
   })
   const lineConnectors = connectorInbox
   const lineChecks = connectorChecks
+  const connectorLine: ConnectorLineDeps = {
+    accounts: connectorAccounts,
+    secrets: connectorSecrets,
+    isPluginOn: (id) => pluginStateOf(id).on,
+    isRemoving: (accountId) => lineConnectors.isRemoving(accountId),
+    checkOne: (accountId, opts) => lineChecks.checkOne(accountId, opts),
+    setBinding: (workspace, connectorId, accountId) =>
+      lineConnectors.setBinding(workspace, connectorId, accountId)
+  }
   for (const def of connectorRegistry.list()) {
-    const source = connectorLineSource(def, {
-      accounts: connectorAccounts,
-      secrets: connectorSecrets,
-      isPluginOn: (id) => pluginStateOf(id).on,
-      isRemoving: (accountId) => lineConnectors.isRemoving(accountId),
-      checkOne: (accountId, opts) => lineChecks.checkOne(accountId, opts),
-      setBinding: (workspace, connectorId, accountId) =>
-        lineConnectors.setBinding(workspace, connectorId, accountId)
-    })
+    const source = connectorLineSource(def, connectorLine)
     if (source) inboxLine.register(source)
   }
   for (const source of inboxSourcesOf(startedPlugins)) inboxLine.register(source)

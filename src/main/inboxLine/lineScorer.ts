@@ -3,6 +3,7 @@ import type { InboxFeedAssistJobId } from '@core/assistJobs'
 import type { Assist } from '@core/assistModels'
 import type { LineThing } from '@core/inboxLine'
 import { INBOX_LEVELS, type InboxLevel } from '@shared/inbox'
+import { topLevelObjects } from '@shared/sessionRoute'
 
 export const THINGS_IN_ONE_ASK = 10
 const EACH_AGENT_ANSWERS_WITHIN_MS = 60_000
@@ -33,9 +34,9 @@ export interface ScoreAsk {
   signal: AbortSignal
 }
 
-export type LineScorer = (ask: ScoreAsk) => Promise<Map<string, Score> | null>
+export type LineScorer = (ask: ScoreAsk) => Promise<Map<string, Score>>
 
-const DAY_AND_TIME = new Intl.DateTimeFormat('en-GB', {
+const DAY = new Intl.DateTimeFormat('en-GB', {
   weekday: 'long',
   day: 'numeric',
   month: 'long',
@@ -44,7 +45,7 @@ const DAY_AND_TIME = new Intl.DateTimeFormat('en-GB', {
 const CLOCK = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
 
 const SYSTEM = (matters: string, now: Date): string =>
-  `You sort the things that wait for one person, the owner. It is now ${DAY_AND_TIME.format(now).replace(',', '')}, ${CLOCK.format(now)}. The most important go into their Inbox.
+  `You sort the things that wait for one person, the owner. It is now ${DAY.format(now).replace(',', '')}, ${CLOCK.format(now)}. The most important go into their Inbox.
 
 What the owner wrote about what matters. These words come before everything else:
 <owner-words>
@@ -95,13 +96,8 @@ function shown(id: string, thing: ThingToScore, more?: string): string {
   })
 }
 
-function jsonIn(answer: string): Record<string, unknown> {
-  try {
-    return JSON.parse(/\{.*\}/s.exec(answer)?.[0] ?? '{}')
-  } catch {
-    return {}
-  }
-}
+const answerIn = (reply: string): Record<string, unknown> =>
+  topLevelObjects(reply).findLast((o) => 'things' in o || 'read' in o) ?? {}
 
 const listIn = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
 
@@ -130,15 +126,20 @@ export const lineScorer =
     const scores = new Map<string, Score>()
     let more: Map<string, string> | undefined
 
-    const read = async (ids: string[]): Promise<Map<string, string>> =>
-      new Map(
-        await Promise.all(
-          ids.map(async (id): Promise<[string, string]> => [
-            id,
-            (await readMore(byId.get(id)!).catch(() => '')).slice(0, READ_MORE_CHARS)
-          ])
-        )
+    const read = async (ids: string[]): Promise<Map<string, string>> => {
+      const found = new Map<string, string>()
+      await Promise.all(
+        ids.map(async (id) => {
+          try {
+            found.set(id, (await readMore(byId.get(id)!)).slice(0, READ_MORE_CHARS))
+          } catch (error) {
+            console.error('[koloft] could not read more for the Inbox', error)
+            byId.delete(id)
+          }
+        })
       )
+      return found
+    }
 
     const prompt = (ids: string[]): string => {
       const asked = ids.map((id) => shown(id, things.get(byId.get(id)!)!))
@@ -161,8 +162,8 @@ export const lineScorer =
         eachAgentAnswersWithinMs: EACH_AGENT_ANSWERS_WITHIN_MS,
         signal
       })
-      if (answer === null) return scores.size ? scores : null
-      const said = jsonIn(answer)
+      if (answer === null) break
+      const said = answerIn(answer)
       if (said.read && !more) {
         more = await read(
           missing.filter((id) => listIn(said.read).includes(id)).slice(0, READ_MORE_THINGS)

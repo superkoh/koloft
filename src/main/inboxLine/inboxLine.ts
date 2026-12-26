@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { coalesce } from '@core/coalesce'
 import {
   FeedSlowDown,
   type LineAccount,
@@ -15,7 +16,7 @@ import {
 } from '@shared/inbox'
 import { INBOX_LINE_SOURCE, type InboxSettings } from '@shared/inboxSettings'
 import type { InboxService, InboxSourceHandle } from '@plugins/inbox/api'
-import { LineFile, keyInLine, mustBeRemembered, type Handled, type ThingInLine } from './lineFile'
+import { LineFile, keyInLine, type Handled, type ThingInLine } from './lineFile'
 import { accountsThatSee, linePlaces, type SidebarWorkspace } from './linePlaces'
 import {
   THINGS_IN_ONE_ASK,
@@ -106,6 +107,7 @@ function inGroups<T>(all: T[], size: number): T[][] {
 }
 
 export class InboxLine {
+  private readonly id = crypto.randomUUID()
   private readonly services = new Map<string, Service>()
   private readonly timings = new Map<string, AccountTiming>()
   private readonly contents = new Map<string, LineThing>()
@@ -116,9 +118,6 @@ export class InboxLine {
   private firstLook: ReturnType<typeof setTimeout> | undefined
   private ticking: ReturnType<typeof setInterval> | undefined
   private scoring: { stop: AbortController; matters: string } | undefined
-  private scoreAgain = false
-  private placing: Promise<void> | undefined
-  private placeAgain = false
   private waitsForSessions = false
 
   constructor(private readonly deps: InboxLineDeps) {
@@ -178,6 +177,7 @@ export class InboxLine {
     if (this.scoring && this.scoring.matters !== this.deps.settings().matters)
       this.scoring.stop.abort()
     this.tick()
+    void this.place()
     void this.score()
   }
 
@@ -250,17 +250,13 @@ export class InboxLine {
     timing.running = running
     timing.startedAt = Date.now()
     try {
-      const looked = await this.lookOnce(looks, timing.startedAt, running)
+      await this.lookOnce(looks, timing.startedAt, running)
       delete timing.slowUntil
       delete timing.slowEveryMs
-      if (looked) void this.score()
     } catch (error) {
       if (error instanceof LookStopped) delete timing.startedAt
-      else if (error instanceof FeedSlowDown) {
-        const everyMs = timing.slowEveryMs ?? this.everyMs(service.source)
-        timing.slowEveryMs = Math.min(SLOWEST_LOOK_EVERY_MS, everyMs * 2)
-        timing.slowUntil = Date.now() + (error.retryAfterMs ?? timing.slowEveryMs)
-      } else {
+      else if (error instanceof FeedSlowDown) this.slowDown(service.source, timing, error)
+      else {
         console.error('[koloft] could not look at', service.source.name, error)
         await service.source.accounts.couldNotLook(account.id).catch(() => {})
       }
@@ -271,11 +267,17 @@ export class InboxLine {
     }
   }
 
+  private slowDown(source: LineSource, timing: AccountTiming, asked: FeedSlowDown): void {
+    const everyMs = timing.slowEveryMs ?? this.everyMs(source)
+    timing.slowEveryMs = Math.min(SLOWEST_LOOK_EVERY_MS, everyMs * 2)
+    timing.slowUntil = Date.now() + (asked.retryAfterMs ?? timing.slowEveryMs)
+  }
+
   private async lookOnce(
     { service: { source }, account }: LookingAt,
     startedAt: number,
     running: AbortController
-  ): Promise<boolean> {
+  ): Promise<void> {
     const file = this.file
     const goesOn = <T>(result: T): T => {
       const now = source.accounts.inTheInbox().find((a) => a.id === account.id)
@@ -291,32 +293,32 @@ export class InboxLine {
       }
     }
     const ctx = await limited(source.accounts.open(account.id, running.signal))
-    if (ctx === null || !file) return false
+    if (ctx === null || !file) return
     const { things: seen } = await limited(source.feed.look(ctx))
+    const seenBefore = keyInLine(source.id, account.id)
+    const isFirstLook = !file.accountsSeenBefore.has(seenBefore)
+    file.accountsSeenBefore.add(seenBefore)
+    for (const thing of seen) this.takeIn(file, source, account, thing, startedAt, isFirstLook)
+    file.save()
+    void this.score()
     const seenIds = new Set(seen.map((t) => t.id))
     const notSeen = [...file.things.values()].filter(
       (t) => t.source === source.id && t.accounts.includes(account.id) && !seenIds.has(t.id)
     )
-    const gone = notSeen.length
-      ? await limited(
-          source.feed.goneBecause(
-            ctx,
-            notSeen.map((t) => t.id)
-          )
-        )
-      : {}
+    if (!notSeen.length) return
+    const gone = await limited(
+      source.feed.goneBecause(
+        ctx,
+        notSeen.map((t) => t.id)
+      )
+    )
     for (const thing of notSeen) {
       const reason = gone[thing.id]
       if (reason === undefined) continue
       thing.accounts = thing.accounts.filter((id) => id !== account.id)
       if (!thing.accounts.length) thing.gone = reason
     }
-    const seenBefore = keyInLine(source.id, account.id)
-    const isFirstLook = !file.accountsSeenBefore.has(seenBefore)
-    file.accountsSeenBefore.add(seenBefore)
-    for (const thing of seen) this.takeIn(file, source, account, thing, startedAt, isFirstLook)
-    file.save()
-    return true
+    void this.place()
   }
 
   private takeIn(
@@ -371,6 +373,7 @@ export class InboxLine {
     }
     return {
       things: file.things,
+      hasContent: (key) => this.contents.has(key),
       settings: this.deps.settings(),
       sessionsOn,
       startingASession,
@@ -379,23 +382,23 @@ export class InboxLine {
     }
   }
 
-  private async score(): Promise<void> {
-    this.scoreAgain = true
-    if (this.scoring) return
-    while (this.scoreAgain && this.file) {
-      this.scoreAgain = false
-      const { matters } = this.deps.settings()
-      const stop = new AbortController()
-      this.scoring = { stop, matters }
-      void this.place()
-      try {
-        await this.scoreWhatChanged(this.file, matters, stop.signal)
-      } catch (error) {
-        console.error('[koloft] could not rank what waits for the Inbox', error)
-      }
-      this.scoring = undefined
-      await this.place()
+  private score(): Promise<void> {
+    return coalesce(`rank ${this.id}`, () => this.scoreOnce())
+  }
+
+  private async scoreOnce(): Promise<void> {
+    if (!this.file) return
+    const { matters } = this.deps.settings()
+    const stop = new AbortController()
+    this.scoring = { stop, matters }
+    void this.place()
+    try {
+      await this.scoreWhatChanged(this.file, matters, stop.signal)
+    } catch (error) {
+      console.error('[koloft] could not rank what waits for the Inbox', error)
     }
+    this.scoring = undefined
+    await this.place()
   }
 
   private async scoreWhatChanged(
@@ -421,7 +424,10 @@ export class InboxLine {
     let noAnswersInARow = 0
     const askInTurn = async (): Promise<void> => {
       for (let group = groups.shift(); group; group = groups.shift()) {
-        const asked = new Map<string, ThingToScore>(group)
+        const asked = new Map<string, ThingToScore>(
+          group.filter(([key]) => file.things.get(key)?.accounts.length)
+        )
+        if (!asked.size) continue
         const scores = await this.deps.scorer({
           things: asked,
           matters,
@@ -429,8 +435,8 @@ export class InboxLine {
           signal
         })
         if (signal.aborted || this.file !== file) return
-        noAnswersInARow = scores ? 0 : noAnswersInARow + 1
-        for (const [key, score] of scores ?? []) {
+        noAnswersInARow = scores.size ? 0 : noAnswersInARow + 1
+        for (const [key, score] of scores) {
           const thing = file.things.get(key)
           if (!thing) continue
           thing.ranking = { ...score, rankedFrom: rankedFrom(asked.get(key)!, matters) }
@@ -448,30 +454,29 @@ export class InboxLine {
     const thing = file.things.get(key)
     const source = thing && this.services.get(thing.source)?.source
     const account = source && accountsThatSee(thing, source)[0]
-    if (!account) return ''
+    if (!account) throw new Error('no account sees this any more')
     const read = async (): Promise<string> => {
       const ctx = await source.accounts.open(account.id, signal)
-      return ctx === null ? '' : source.feed.readMore(ctx, thing.id)
+      if (ctx === null) throw new Error('the account is offline')
+      return source.feed.readMore(ctx, thing.id)
     }
-    return within(read(), READ_MORE_WITHIN_MS, 'Reading more took too long')
+    try {
+      return await within(read(), READ_MORE_WITHIN_MS, 'Reading more took too long')
+    } catch (error) {
+      if (error instanceof FeedSlowDown)
+        this.slowDown(source, this.timingOf(keyInLine(source.id, account.id)), error)
+      throw error
+    }
   }
 
   private place(): Promise<void> {
-    this.placeAgain = true
-    return (this.placing ??= this.placeUntilNothingChanges().finally(() => {
-      this.placing = undefined
-    }))
-  }
-
-  private async placeUntilNothingChanges(): Promise<void> {
-    while (this.placeAgain && this.file) {
-      this.placeAgain = false
+    return coalesce(`place ${this.id}`, async () => {
       try {
-        await this.placeOnce(this.file)
+        if (this.file) await this.placeOnce(this.file)
       } catch (error) {
         console.error('[koloft] could not put the line into the Inbox', error)
       }
-    }
+    })
   }
 
   private async placeOnce(file: LineFile): Promise<void> {
@@ -489,6 +494,12 @@ export class InboxLine {
     delete thing.inInbox
     delete thing.rang
     delete thing.staysQuietWhenFirstRanked
+  }
+
+  private forget(file: LineFile, key: string): void {
+    file.things.delete(key)
+    this.contents.delete(key)
+    this.posted.delete(key)
   }
 
   private followTheInbox(file: LineFile): void {
@@ -527,19 +538,18 @@ export class InboxLine {
           continue
         }
         handle.withdraw(thing.id, thing.gone)
-        this.handled(thing, { how: 'gone', at: now, othersAt })
-        delete thing.gone
+        this.forget(file, key)
       } else if (!thing.accounts.length) {
         if (thing.inInbox) handle.remove(thing.id)
         delete thing.inInbox
-        if (thing.handled) continue
-        file.things.delete(key)
-        this.contents.delete(key)
+        if (!thing.handled) this.forget(file, key)
       } else if (sessionsOn.has(thing.id)) {
         handle.withdraw(thing.id, A_SESSION_IS_ON_IT)
-        if (thing.handled?.how === 'session') delete thing.handled.sessionOverAt
-        else this.handled(thing, { how: 'session', at: now, othersAt })
-      } else if (thing.handled?.how === 'session') thing.handled.sessionOverAt ??= now
+        if (!thing.handled) this.handled(thing, { how: 'session', at: now, othersAt })
+        if (thing.handled?.how !== 'session') continue
+        thing.handled.sessionSeen = true
+        delete thing.handled.sessionOverAt
+      } else if (thing.handled?.sessionSeen) thing.handled.sessionOverAt ??= now
     }
   }
 
@@ -574,9 +584,9 @@ export class InboxLine {
           this.handled(thing, {
             how: HOW_IT_WAS_HANDLED[result.outcome],
             at: result.closedAt,
-            othersAt: thing.shownOthersAt ?? thing.othersAt
+            othersAt: thing.shownOthersAt ?? Math.min(thing.othersAt, result.closedAt)
           })
-          this.placeAgain = true
+          void this.place()
           return
         }
       } catch (error) {

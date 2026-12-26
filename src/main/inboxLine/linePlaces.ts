@@ -51,7 +51,10 @@ export function accountsThatSee(thing: ThingInLine, source: LineSource): LineAcc
   return source.accounts
     .inTheInbox()
     .filter((a) => thing.accounts.includes(a.id))
-    .sort((a, b) => Number(uses.has(b.id)) - Number(uses.has(a.id)))
+    .sort(
+      (a, b) =>
+        Number(b.canLook) - Number(a.canLook) || Number(uses.has(b.id)) - Number(uses.has(a.id))
+    )
 }
 
 export function linePlaces({ source, sidebar, thingOf }: LinePlacesDeps): LinePlaces {
