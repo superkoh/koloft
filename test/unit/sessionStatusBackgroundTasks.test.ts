@@ -444,6 +444,26 @@ describe('run-state from the typed task list: each task judged by what it is, an
       }
     })
 
+    it(`on ${where}, a Stop press that stopped nothing, the command having just replaced itself with exec, does not rest the tab: it stays listed as running`, async () => {
+      const tabId = `tabMissed${where}`
+      let building = true
+      const { tracker, stop } = await tabWithACommand(tabId, where, () => building)
+      try {
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        await sleep(HOLD_MS + SCAN_MS * 2)
+        const edges: string[] = []
+        runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+        building = false
+        tracker.shellGone(tabId, 'btoolu_r', false)
+        await sleep(SCAN_MS * 4)
+        expect(edges).toEqual([])
+        expect(parked(tracker, tabId)).toMatchObject([{ id: 'btoolu_r', state: 'working' }])
+      } finally {
+        stop()
+      }
+    }, 12_000)
+
     it(`on ${where}, a command Koloft itself stopped is gone from the tab at once and stays gone, though Claude has not said yet that it ended`, async () => {
       const tabId = `tabStop${where}`
       let running = true
@@ -456,7 +476,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
         const edges: string[] = []
         runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
         running = false
-        tracker.shellEnded(tabId, 'btoolu_r')
+        tracker.shellGone(tabId, 'btoolu_r', true)
         expect(status(tracker, tabId)).toBe('waiting')
         expect(parked(tracker, tabId)).toBeUndefined()
         await sleep(SCAN_MS * 4)
