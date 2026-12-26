@@ -896,6 +896,7 @@ export interface BackendSessionInfo {
   lastWritten?: string
   liveWrites?: number
   lastAction?: string
+  asksInTheBrowser?: string
   modelBusy?: boolean
   account?: string
   pickedAccount?: string
@@ -1702,6 +1703,7 @@ export interface SessionSearchHit {
 export interface SessionSearchHits {
   searchId: number
   hits: SessionSearchHit[]
+  onlyMachinesLeft: boolean
   done: boolean
 }
 
@@ -1823,5 +1825,6 @@ export type ResumePlan =
     }
   | {
       action: 'unavailable'
-      reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'agent-not-loaded'
+      reason:
+        'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'sign-in-first' | 'agent-not-loaded'
     }

@@ -278,6 +278,7 @@ export const start: StartAgent = (koloft) => {
           })
           tracker.on('relocated', (moved) => k.relocated(moved))
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))
+          tracker.on('browser-ask', ({ tabId }) => built.asksChanged(tabId))
           tracker.on('did', ({ tabId, what }) => k.stored.events(tabId, { type: 'did', what }))
           tracker.on('command-output', ({ tabId, ...output }) => k.commandOutput(tabId, output))
           tracker.on('command-ran-locally-or-unknown', ({ tabId }) =>

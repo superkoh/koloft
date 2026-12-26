@@ -55,7 +55,8 @@ import {
   talksWithItsOwnTool,
   effectiveBackend,
   turnedOffLine,
-  SESSION_BACKENDS
+  SESSION_BACKENDS,
+  signInFirstNotice
 } from '@shared/sessionBackend'
 import { listsModels, ownPickOf } from '@shared/sessionPicks'
 import {
@@ -217,8 +218,8 @@ import {
 } from '@shared/workbenchState'
 import {
   dirExistsSync,
+  dirProbeOn,
   gitProbes,
-  MachineOutOfReach,
   worktreeHomeRoot,
   worktreeNameAround,
   type ResumeProbes
@@ -1089,7 +1090,8 @@ function asksThroughKoloft(tabId: string): boolean {
     !!instructionAsks?.asking(tabId) ||
     !!connectorWriteAsks?.asking(tabId) ||
     !!connectorSetupHost?.keyAskOf(tabId) ||
-    tabsWithAPageWaiting.has(tabId)
+    tabsWithAPageWaiting.has(tabId) ||
+    !!sessionOfTab(tabId)?.asksInTheBrowser
   )
 }
 function waitsOnTheOwnerNow(tabId: string): boolean {
@@ -1106,7 +1108,8 @@ function followItsAsk(tabId: string): void {
       asked:
         askingOf(tabId) ??
         connectorWriteAsks?.summaryOf(tabId) ??
-        connectorSetupHost?.keyAskOf(tabId),
+        connectorSetupHost?.keyAskOf(tabId) ??
+        sessionOfTab(tabId)?.asksInTheBrowser,
       questionInFull: questionInFullOf(tabId),
       planInFull: planInFullOf(tabId)
     },
@@ -1844,10 +1847,7 @@ const machineRemoteDeps = {
 function machineProbes(cwd: string): ResumeProbes {
   const host = hosts.of(cwd)
   return {
-    dirExists: (p) =>
-      host.dirExistsOrThrow(host.keyed(p)).catch((error) => {
-        throw new MachineOutOfReach(errorText(error))
-      }),
+    dirExists: dirProbeOn(host),
     halfMade: (tree) => isAHalfMadeWorktree(tree, hosts.machineOf(cwd)),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
     recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
@@ -2566,10 +2566,10 @@ function foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean)
 }
 
 function forgetAccount(name: string, kind: AccountKind): void {
+  agentsMain.forgetAccount(kind, name)
   removeAccountMeta(name, kind)
   usageViews.delete(viewKey(name, kind))
   savedHomeUsage.delete(viewKey(name, kind))
-  agentsMain.forgetAccount(kind, name)
   pushAccounts()
 }
 
@@ -4072,6 +4072,7 @@ app.whenReady().then(() => {
         ? 'told'
         : 'undelivered'
     },
+    tellItDidNothing: (tabId) => sessionCommand.tellFromKoloft(tabId, ITS_FIRST_TURN_USED_NO_TOOL),
     turnUnderWay: (tabId) => {
       const status = runtime.statusOf(tabId)
       return status === 'working' || status === 'approval'
@@ -5001,6 +5002,9 @@ async function sessionsTheRunStartedStillOpen(tabId: string): Promise<number> {
 const A_RESTART_CUT_THE_RUN_OFF =
   'Koloft restarted while this scheduled run was working, which also stopped any helper or command you had running in the background. Carry on with the task: check what got done, start again what was cut off, and finish it.'
 
+const ITS_FIRST_TURN_USED_NO_TOOL =
+  'Koloft saw you use no tool in the first turn of this scheduled run. If the task is not done yet, carry on and finish it. If it is done, or needs no tool, say so and do nothing more.'
+
 async function closeTheRunFully(tabId: string, root: string, worktree?: string): Promise<void> {
   nudge.forget(tabId, true)
   nudgeDeps.note(tabId, 'not told: closed itself once done')
@@ -5165,6 +5169,10 @@ function couldNotStart(title: string, reason?: string): string {
   return `Could not start “${title}” — ${reason || 'click it to try again.'}`
 }
 
+function machineOfRow(row: SessionRow): string {
+  return parseRemoteKey(workspaceMgr?.workspaceOf(row.id) ?? row.cwd)?.host ?? 'its machine'
+}
+
 // CC§11
 async function resumeRow(
   row: SessionRow,
@@ -5178,15 +5186,18 @@ async function resumeRow(
     }
   }
   if (plan.action === 'unavailable') {
-    return {
-      ok: false,
-      error:
-        plan.reason === 'running'
-          ? `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
-          : plan.reason === 'unreachable'
-            ? couldNotStart(row.title, `${parseRemoteKey(row.cwd)?.host} cannot be reached.`)
-            : `Could not start “${row.title}” — its folder is gone.`
-    }
+    if (plan.reason === 'running')
+      return {
+        ok: false,
+        error: `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
+      }
+    const why =
+      plan.reason === 'unreachable'
+        ? `${machineOfRow(row)} cannot be reached.`
+        : plan.reason === 'sign-in-first'
+          ? signInFirstNotice(machineOfRow(row))
+          : 'its folder is gone.'
+    return { ok: false, error: couldNotStart(row.title, why) }
   }
   const res = await sessionBackends.resume({
     sessionId: row.id,

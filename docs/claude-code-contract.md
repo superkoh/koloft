@@ -632,6 +632,29 @@ mimics this section (SessionEnd `other` on SIGTERM too, like the real one).
   recording `main` — so the field does not say which checkout the file belongs to.
   (V1, CC 2.1.225.) A sweep on 2026-09-24 of all 210 transcripts then on disk (CC up to
   2.1.281) found 0 with a `summary` record and 78 with an `ai-title`.
+- **A session a claude ran under another session has `"nestedSession":true` on each of its
+  conversation records, and `/resume` hides it while both the first and the last of those
+  records carry the mark.** Measured 2026-12-25 on CC 2.1.358, darwin-arm64 and
+  linux-arm64 (Docker, `--network none`), the same on both: scratch `HOME` and
+  `CLAUDE_CONFIG_DIR`, a stand-in Messages API, a python pty, `--debug-file`.
+  - A claude started with `CLAUDECODE`, `CLAUDE_CODE_CHILD_SESSION`,
+    `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT` and `CLAUDE_PID` set wrote
+    `"userType":"external","entrypoint":"cli","nestedSession":true,"cwd":…` on every
+    `user`, `assistant`, `attachment` and `system` record, from the first one on. The
+    records with no `userType` (`mode`, `last-prompt`, `cost-state`, `api-request` …)
+    carry no mark. A claude started with none of those names wrote the field nowhere. The
+    mark does not name the session that started it.
+  - `/resume` in the same folder left it out; the debug log says `filtered from /resume:
+    started by another session`.
+  - Resumed by a claude with none of those names, one turn: the new records have no mark
+    and `/resume` lists the session. The other way round, a plain session resumed for one
+    turn with those names set gets marked records at its end and stays listed.
+  - Transcripts written by hand (darwin-arm64 only), three turns each, marked or not, some with a last record
+    of 200 KB: marked-marked-marked and marked-plain-marked were hidden,
+    marked-marked-plain and plain-marked-marked were listed. The same fields with
+    `nestedSession` put before `userType` were all listed, so CC matches the text in the
+    order it writes it.
+  - Not run: `/resume` across several folders.
 - **2.1.319 knows one more record type, `resume-head-vouch`**
   (`{"type":"resume-head-vouch","sessionId":…,"sum":…}`), appended when a resume loads
   the transcript through a new side file `<slug>/<id>/resume-head.jsonl`. That load runs
@@ -3739,9 +3762,8 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   "Interrupted" and no `Stop` in the next 15 s. After `Sign in with browser`, 2.1.351
   called `BROWSER` with the sign-in address, showed "Opening your browser to sign in to
   MCP server …", said `working` on 7501 and fired no hook for the 76 s watched (one run,
-  its callback answered wrongly), so Koloft shows such a session working while it waits
-  on the person. A 403 with a static `Authorization` header failed at once on both builds
-  with no box. The "needs additional permissions … Re-authenticate now?" box for a
+  its callback answered wrongly). A 403 with a static `Authorization` header failed at once
+  on both builds with no box. The "needs additional permissions … Re-authenticate now?" box for a
   signed-in server was not reached. A `PermissionRequest` hook answering it the way
   Koloft's `ask` hook does (`allow`, the `tool_input` with `answers`, `hookAnswer` in
   `claudeAsks.ts`) closed it with no key on 2.1.351, one run each: `Not now` gave
@@ -3757,9 +3779,25 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   re-authenticate)", then `Stop`, 7501 `done`. With `--permission-mode default` and an allow
   rule for the server, three runs each: the box, its `PermissionRequest` and
   `permission_prompt` as above. `Not now` (one run): `PostToolUseFailure`, `Stop`. `Sign in
-  with browser` left undone (one run): no hook for the 71 s watched, 7501 `working` (issue
-  #3661). The same with the sign-in finished (one run, the callback answered 200): the server
+  with browser` left undone (one run): no hook for the 71 s watched, 7501 `working`. The
+  same with the sign-in finished (one run, the callback answered 200): the server
   got `/token` and a second `tools/call`, then `PostToolUse`, `Stop` and 7501 `done`.
+- **What the transcript of a turn with that sign-in box holds: only the tool's own result
+  says the sign-in is over.** 2026-12-25, CC 2.1.358 linux-arm64 in Docker
+  (`--network none`), a stand-in Messages API and the 401 server, one run per case. The
+  assistant line with the `mcp__…` `tool_use` lands about 0.12 s after the box's
+  `PermissionRequest`, so a new assistant line does not mean the box was answered. The
+  question names the server as the settings do (`MCP server "authsrv" needs you to sign
+  in to use this tool. Sign in now?`).
+  - `Not now`: `PostToolUseFailure` and the `tool_result` line (`is_error`) 0.12 s after
+    the key, then `Stop`.
+  - `Sign in with browser`, left undone: 7501 `working`, no hook and no line for the 14 s
+    watched.
+  - The sign-in finished: `PostToolUse` and the `tool_result` line right after the
+    callback, then `Stop`.
+  - Esc at the box, or while the browser sign-in is open: 7501 `idle`, a `tool_result`
+    line with `toolCallEnded: "stopped_during_run"` together with `[Request interrupted by
+    user for tool use]`, no `Stop`.
 
 **How a background task shows up in the transcript.** Checked "against real
 transcripts and the CLI's own result schemas" on claude 2.1.222; the forked-skill
@@ -4488,9 +4526,7 @@ other bullets of §9 were not re-measured on this build.
   these names: `ptyManager` drops every `CLAUDE_CODE_*` and `CLAUDECODE` before a tab
   starts. An interactive claude that an agent starts from its Bash tool inside a tab does
   carry them, so on 2.1.337 its transcript lands under `~/.claude/projects` with the
-  `nestedSession` mark; Koloft's session list does not look at that mark, so such a
-  session would show as a row in that folder's workspace (inferred from the `strings`
-  above and Koloft's code, not run).
+  `nestedSession` mark (what the mark looks like and when `/resume` hides it: §2).
 - **A claude cleans up its own background shells, but not a program that detaches
   itself.** Measured 2026-09-23 on CC 2.1.281 in tmux. A `run_in_background` `sleep
   900` ran in its own process group under claude, and SIGHUP to claude took the shell

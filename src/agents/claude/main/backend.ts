@@ -15,6 +15,7 @@ import type {
   SessionRow,
   OwnPick
 } from '@shared/types'
+import { signInFirstNotice } from '@shared/sessionBackend'
 import type { SessionEvent } from '@shared/sessionEvent'
 import {
   barePath,
@@ -182,6 +183,7 @@ import {
 import { GIT_REF_RE } from '../../../main/gitSteps'
 import {
   dirExistsSync,
+  dirProbeOn,
   gitProbes,
   MachineOutOfReach,
   occupantName,
@@ -419,6 +421,7 @@ export class ClaudeBackend implements SessionBackend {
   readonly id = 'claude'
   readonly worktreeRecords = KEEPS_NO_WORKTREE_RECORDS
   private hookRegDir = ''
+  private readsAgainWhatAskedBefore = false
   private statusLogCursors = new Map<string, AppendCursor>()
   private statusLogDraining = new Map<string, boolean>()
   private statusLogsHeld = new Map<
@@ -510,6 +513,9 @@ export class ClaudeBackend implements SessionBackend {
         const host = d.tracker.remoteOf(tabId)?.host
         return host ? d.machines.newInTheMirrorSince(host) : Date.now()
       },
+      asksInTheBrowser: (tabId, question) => {
+        if (!this.readsAgainWhatAskedBefore) d.tracker.asksInTheBrowser(tabId, question)
+      },
       screen: (tabId) => d.screenLines(tabId),
       couldNotBringTheDraftBack: (tabId) =>
         d.notice(
@@ -558,6 +564,10 @@ export class ClaudeBackend implements SessionBackend {
 
   dialogDrawn(tabId: string): void {
     this.asks.dialogDrawn(tabId)
+  }
+
+  asksChanged(tabId: string): void {
+    this.asks.asksChanged(tabId)
   }
 
   dialogAnsweredOnScreen(tabId: string): void {
@@ -1483,6 +1493,7 @@ export class ClaudeBackend implements SessionBackend {
   ): void {
     const lastStart = lines.findLast((l) => l.event === 'start' && l.source !== 'compact')
     for (const line of lines) this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
+    if (lastStart) this.d.tracker.itsStartIsFromBeforeThisRun(tabId)
     const sessionId = this.sessionIdOf(tabId)
     if (sessionId) void this.neverRead.tell(sessionId)
     const itsSession = lines.filter((l) => l.event !== 'start' && ownsHookReport(l, sessionId))
@@ -1499,11 +1510,13 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (openTurnFrom >= 0) {
       this.d.tracker.theTurnOpenAtTheCatchUpGoesOn(tabId)
+      this.readsAgainWhatAskedBefore = true
       for (const line of itsSession.slice(openTurnFrom))
         this.handleStatusLine(
           { ...line, fromBeforeThisRun: fromBeforeThisRun.has(line) },
           'itsEvent'
         )
+      this.readsAgainWhatAskedBefore = false
       return
     }
     const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
@@ -1919,6 +1932,8 @@ export class ClaudeBackend implements SessionBackend {
         : await this.localWorktreePlan(sid)
       if (plan.action === 'unavailable' && plan.reason === 'unreachable')
         throw new MachineOutOfReach()
+      if (plan.action === 'unavailable' && plan.reason === 'sign-in-first')
+        throw new Error(signInFirstNotice('this session’s machine'))
       if (plan.action === 'rebuild') {
         await rebuild(plan)
       } else if (req.mode === 'rebuild') {
@@ -2004,7 +2019,7 @@ export class ClaudeBackend implements SessionBackend {
     return planResume(
       row,
       {
-        dirExists: (p) => startsInTheWorkspaceWhenGone || host.dirExists(host.keyed(p)),
+        dirExists: (p) => startsInTheWorkspaceWhenGone || dirProbeOn(host)(p),
         halfMade: (tree) => isAHalfMadeWorktree(tree, this.d.hosts.machineOf(host.keyed(tree))),
         occupantOf: (dir) => this.occupantBesides(sessionId, host.keyed(dir)),
         recorded: (dir) => !!this.d.resumeProbes.recorded?.(host.keyed(dir)),
