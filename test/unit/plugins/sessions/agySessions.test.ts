@@ -2080,6 +2080,25 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(spec.program.run).toMatch(/set -- agy .*'-i' 'hi'\n/)
   })
 
+  // AGY§43
+  it("a setting the owner takes out of that machine's ~/.gemini is gone from the next tab there, and one they made only in a Koloft tab there stays", async () => {
+    const settingsOfTheNextTab = async (): Promise<Record<string, unknown>> => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      return JSON.parse(machine.launches.at(-1)!.program.files[`${id}.settings.json`])
+    }
+    machine.config = { ...machine.config, ownersSettings: { toolPermission: 'strict' } }
+    const first = await settingsOfTheNextTab()
+    expect(first).toMatchObject({ toolPermission: 'strict' })
+    machine.config = {
+      ...machine.config,
+      ownersSettings: {},
+      ownSettings: { ...first, madeInATab: 'on' }
+    }
+    const next = await settingsOfTheNextTab()
+    expect(next).toMatchObject({ madeInATab: 'on' })
+    expect(next).not.toHaveProperty('toolPermission')
+  })
+
   it("an account signed in with Google hands its sign-in to a tab on that machine in the tab's env, with the account's key, never as a file of its own", async () => {
     const signIn = path.join(
       home,

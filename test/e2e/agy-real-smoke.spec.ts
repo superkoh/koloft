@@ -121,8 +121,11 @@ async function realAgyIsKoloftsCopy(
 
 async function startRealAgy(page: Page): Promise<{ row: Locator; tabId: string }> {
   await newSessionInWith(page, 'ws-a', 'Antigravity')
+  const tabId = (await wsRows(page, 'ws-a')
+    .and(page.locator(':not(.cold)'))
+    .first()
+    .getAttribute('data-tab-id'))!
   const row = wsRows(page, 'ws-a').first()
-  const tabId = (await row.getAttribute('data-tab-id'))!
   await expect.poll(() => terminalText(page, tabId), { timeout: 60_000 }).toContain(READY)
   return { row, tabId }
 }
@@ -243,7 +246,7 @@ test('real Antigravity asking to run a command, and then asking a question, show
 })
 
 // AGY§43
-test('real Antigravity as Koloft’s copy, older than the person’s own: while their settings hold a value it does not know, a tab runs theirs, and once every value is one it knows, Koloft opened again runs the copy', async ({
+test('real Antigravity as Koloft’s copy, older than the person’s own: while their settings hold a value it does not know, a tab runs theirs, and once every value is one it knows, Koloft opened again runs the copy and its tab gets ready with no settings error', async ({
   env
 }) => {
   const agy = await realAgyIsKoloftsCopy(env, NEWER_THAN_ANY)
@@ -266,6 +269,8 @@ test('real Antigravity as Koloft’s copy, older than the person’s own: while 
     page = await app.firstWindow()
     await waitBooted(page)
     await koloftsCopyIs(page, 'agy', agy.version)
+    const { tabId } = await startRealAgy(page)
+    expect(await terminalText(page, tabId)).not.toContain('Settings Error')
   } finally {
     await quitAndClose(app)
     await agy.stop()

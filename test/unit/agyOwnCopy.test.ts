@@ -622,35 +622,18 @@ describe('a person’s own agy newer than the listed version', () => {
     expect(await aTabThatStartsRuns('known values')).toBe(copyOf(LISTED))
   })
 
-  it.each<{ where: string; itGetsThere: () => Promise<void> }>([
-    {
-      where: 'was left in the account’s own folder by a tab, after they deleted it from ~/.gemini',
-      itGetsThere: async () => {
-        theirSettingsHold(ONLY_A_NEWER_AGY_KNOWS_IT)
-        await startTab('while-they-had-it')
-        fs.rmSync(path.join(personsGemini(), 'antigravity-cli/settings.json'))
-        await koloftStartsAgain()
-        await theListNames(LISTED)
-      }
-    },
-    {
-      where: 'was saved in the folder of an account other than the one tabs start on',
-      itGetsThere: async () =>
-        writeIn(settingsOfAccount('spare'), `{"y":"${ONLY_A_NEWER_AGY_KNOWS_IT}"}`)
-    }
+  it.each([
+    { whose: 'the account tabs start on', account: ACCOUNT },
+    { whose: 'an account they removed', account: 'removed' }
   ])(
-    'runs in tabs while a value the copy does not know $where, and the copy runs once it is gone from there and Koloft opens again',
-    async ({ itGetsThere }) => {
+    'gives way to the copy though a value the copy does not know sits in the folder of $whose, as ~/.gemini alone decides',
+    async ({ account }) => {
       thePersonHas(NEWER)
       koloftHas(LISTED)
+      theirSettingsHold('a-value-every-agy-knows')
+      writeIn(settingsOfAccount(account), `{"y":"${ONLY_A_NEWER_AGY_KNOWS_IT}"}`)
       await theListNames(LISTED)
-      await itGetsThere()
-      expect(await aTabThatStartsRuns('held in the account’s folder')).toBe(personsAgy())
-
-      for (const name of [ACCOUNT, 'spare']) fs.rmSync(settingsOfAccount(name), { force: true })
-      await koloftStartsAgain()
-      await theListNames(LISTED)
-      expect(await aTabThatStartsRuns('gone')).toBe(copyOf(LISTED))
+      expect(await aTabThatStartsRuns('t1')).toBe(copyOf(LISTED))
     }
   )
 

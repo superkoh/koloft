@@ -116,6 +116,13 @@ describe("mergeAgySettings (agy's settings.json in an account's folder, AGY§4 A
     expect(readJson(settingsOf(home))).toEqual({
       altScreenMode: 'always',
       colorScheme: 'dark',
+      koloftCopiedFromTheUsers: [
+        'colorScheme',
+        'title',
+        'statusLine',
+        'modelProvider',
+        'trustedWorkspaces'
+      ],
       koloftPermissionsNotTheUsers: {},
       title: { type: 'command', command: '/bin/sh "/k/koloft-agy-title"' },
       statusLine: { type: 'command', command: '/k/status', stack_with_default: true },
@@ -130,6 +137,20 @@ describe("mergeAgySettings (agy's settings.json in an account's folder, AGY§4 A
       statusLine: { type: 'command', command: '/owner/status' },
       modelProvider: 'gemini'
     })
+  })
+
+  // AGY§43
+  it('drops a setting the owner takes out of ~/.gemini at the next launch, and keeps at every later launch one they made only in a Koloft tab', () => {
+    writeJson(settingsOf(owners), { colorScheme: 'dark', toolPermission: 'strict' })
+    mergeAgySettings(home, owners, koloft)
+    writeJson(settingsOf(home), { ...readJson(settingsOf(home)), madeInATab: 'on' })
+    mergeAgySettings(home, owners, koloft)
+    writeJson(settingsOf(owners), { colorScheme: 'dark' })
+    mergeAgySettings(home, owners, koloft)
+    mergeAgySettings(home, owners, koloft)
+    const now = readJson(settingsOf(home))
+    expect(now).toMatchObject({ colorScheme: 'dark', madeInATab: 'on' })
+    expect(now).not.toHaveProperty('toolPermission')
   })
 
   // AGY§26
