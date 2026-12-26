@@ -5,7 +5,8 @@ import {
   pickRemoteUrl,
   prNumbersByBranch,
   pullsUrlOf,
-  repoUrlOf
+  repoUrlOf,
+  thingIdOf
 } from '@shared/githubUrl'
 
 describe('parseGithubRemote', () => {
@@ -104,6 +105,20 @@ describe('prNumbersByBranch', () => {
 
 describe('urls', () => {
   const r = { owner: 'acme', repo: 'widgets' }
+
+  it('an issue and a pull request are known by server, repository and number, wherever in their page the address points', () => {
+    for (const server of ['github.com', 'www.github.com'])
+      expect(thingIdOf(`https://${server}/acme/widgets/issues/12`)).toBe(
+        'github.com/acme/widgets#12'
+      )
+    expect(thingIdOf('https://github.com/acme/widgets/pull/265/files#diff-1')).toBe(
+      'github.com/acme/widgets#265'
+    )
+    expect(thingIdOf('https://git.acme.dev/acme/widgets/issues/12#issuecomment-9')).toBe(
+      'git.acme.dev/acme/widgets#12'
+    )
+    expect(thingIdOf('https://github.com/acme/widgets/pulls')).toBeUndefined()
+  })
 
   it('builds the repository and pull-request-list addresses', () => {
     expect(repoUrlOf(r)).toBe('https://github.com/acme/widgets')

@@ -668,6 +668,7 @@ async function stage(kind: Kind): Promise<Stage> {
       undelivered: (_callerTab, t, why) => void undelivered.push(`to ${t.name}: ${why}`),
       command: async () => '',
       screen: async () => ({ error: 'no screen' }),
+      waitingAskId: async () => undefined,
       rowNote: () => undefined,
       announceStarting: async () => [],
       announceStarted: async () => [],

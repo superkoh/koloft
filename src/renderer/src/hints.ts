@@ -67,6 +67,13 @@ function rowTabId(s: HintSnapshot, rowId: string): string {
   return s.sessions.find((x) => x.sessionId === rowId && x.alive)?.tabId ?? rowId
 }
 
+export function asksOffScreen(
+  s: HintSnapshot['sessions'][number],
+  activeTabId: string | null
+): boolean {
+  return s.status === 'approval' && s.tabId !== activeTabId
+}
+
 export function firedHints(
   prev: HintSnapshot,
   next: HintSnapshot,
@@ -92,8 +99,7 @@ export function firedHints(
 
   const amber = next.sessions.find(
     (s) =>
-      s.status === 'approval' &&
-      s.tabId !== next.activeTabId &&
+      asksOffScreen(s, next.activeTabId) &&
       prev.sessions.find((p) => p.tabId === s.tabId)?.status !== 'approval'
   )
   if (amber) out.push({ id: 'approval', selector: rowSelector(amber.tabId) })

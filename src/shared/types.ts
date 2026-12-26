@@ -5,17 +5,16 @@ import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 import type {
-  AccountInboxSetting,
   ConnectorPasteAskView,
   ConnectorSecretSubmitResult,
   ConnectorSetupMeta,
   ConnectorSetupMode,
   ConnectorSetupStartResult,
   ConnectorsSnapshot,
-  InboxEveryMin,
   WriteAskView
 } from '@core/connector'
 import type { CronEffort } from './efforts'
+import { DEFAULT_INBOX_SETTINGS, type InboxSettings } from './inboxSettings'
 import type { ModelChoices } from './modelNames'
 import type { LaunchNotice, Notice } from './pickAgain'
 import {
@@ -402,6 +401,7 @@ export interface AppSettings {
   gitPicks: GitRepoPick[]
   gitSuggestionsDismissed: string[]
   gitMachines: Record<string, GitMachine>
+  inbox: InboxSettings
   sessionDefaults: Record<string, SessionDefaults>
   projectSettingsAnswers: ProjectSettingsAnswers
   koloftPicks: Partial<Record<BackendId, OwnPick>>
@@ -514,6 +514,7 @@ export const APP_DEFAULT_SETTINGS: AppSettings = {
   gitPicks: [],
   gitSuggestionsDismissed: [],
   gitMachines: {},
+  inbox: DEFAULT_INBOX_SETTINGS,
   sessionDefaults: {},
   projectSettingsAnswers: {},
   koloftPicks: {},
@@ -590,6 +591,8 @@ export interface CreateTabOptions {
   conductor?: boolean
   quietTurnEnds?: boolean
   trustFolder?: boolean
+  startedFor?: string
+  picksUpFrom?: string
 }
 
 export type ModelOnAccounts = Record<string, string>
@@ -1454,8 +1457,6 @@ export interface CoreApi {
     check(): Promise<void>
     setBinding(workspace: string, connectorId: string, accountId: string | null): Promise<boolean>
     workspaceBindings(workspace: string): Promise<Record<string, string>>
-    setInbox(accountId: string, setting: Partial<AccountInboxSetting>): Promise<boolean>
-    setInboxEveryMin(connectorId: string, everyMin: InboxEveryMin): Promise<void>
     startSetup(input: {
       connectorId: string
       mode: ConnectorSetupMode

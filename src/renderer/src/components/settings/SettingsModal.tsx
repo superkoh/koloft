@@ -7,6 +7,7 @@ import {
   IconClose,
   IconCopyLink,
   IconExtensions,
+  IconInbox,
   IconInfo,
   IconNotifications,
   IconPlugins,
@@ -20,6 +21,7 @@ import { useStore } from '../../store'
 import { EscScope } from './escScope'
 import { AccountsPane } from './AccountsPane'
 import { ConnectorsPane } from './ConnectorsPane'
+import { InboxPane } from './InboxPane'
 import { UsagePane } from './UsagePane'
 import { SessionsPane } from './SessionsPane'
 import { AppearancePane } from './AppearancePane'
@@ -32,7 +34,7 @@ import { AssistPane } from './AssistPane'
 import { PluginPage, PluginsPane } from './PluginsPane'
 import { pluginOfPane, pluginPane, SettingsGo } from './settingsNav'
 import { PLUGIN_SETTINGS_PAGES } from '@shared/paletteFeatures'
-import { APP_PANES, type AppPaneId } from '@shared/settingsPanes'
+import { APP_PANES, paneShows, type AppPaneId } from '@shared/settingsPanes'
 import '../../settings.css'
 
 function ClearBrowsingData(): JSX.Element {
@@ -85,6 +87,7 @@ const PANE_PARTS: Record<AppPaneId, PaneParts> = {
   sessions: { Icon: IconTerminal, Pane: SessionsPane },
   accounts: { Icon: IconAccounts, Pane: AccountsPane },
   connectors: { Icon: IconCopyLink, Pane: ConnectorsPane },
+  inbox: { Icon: IconInbox, Pane: InboxPane },
   usage: { Icon: IconUsage, Pane: UsagePane },
   appearance: { Icon: IconAppearance, Pane: AppearancePane },
   shortcuts: { Icon: IconShortcuts, Pane: ShortcutsPane },
@@ -95,7 +98,7 @@ const PANE_PARTS: Record<AppPaneId, PaneParts> = {
   about: { Icon: IconInfo, Pane: AboutPane }
 }
 
-const PANES = APP_PANES.map(({ id, label }) => ({ id, label, ...PANE_PARTS[id] }))
+const ALL_PANES = APP_PANES.map((pane) => ({ ...pane, ...PANE_PARTS[pane.id] }))
 
 function paneToOpen(asked: string | null): string {
   const page = PLUGIN_SETTINGS_PAGES.find((p) => p.id === asked)
@@ -110,6 +113,8 @@ export function SettingsModal(): JSX.Element | null {
     const phase = s.accountLogin?.progress?.phase
     return phase === 'starting' || phase === 'browser'
   })
+  const inboxSources = useStore((s) => s.inbox.ready)
+  const PANES = ALL_PANES.filter((p) => paneShows(p, inboxSources))
   const [pane, setPane] = useState('accounts')
   const modalRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLElement>(null)
