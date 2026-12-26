@@ -30,7 +30,7 @@ import {
 } from './helpers/p1'
 import {
   agySessionCalls,
-  codexTrustsWorkspaceAAndAsksAnywhereElse,
+  codexAsksTrustInAFolderNobodyAnsweredFor,
   installAgentFor,
   seedSettings,
   type E2EEnv
@@ -48,19 +48,19 @@ const same = (a: string, b: string): boolean => fs.realpathSync(a) === fs.realpa
 const AGENTS_BUT_CLAUDE: Record<
   Exclude<BackendId, 'claude'>,
   {
-    asksTrustOutsideTheWorkspace: (env: E2EEnv) => void
+    asksTrustWhereNobodyAnswered: (env: E2EEnv) => void
     startIn: (page: Page, env: E2EEnv) => Promise<void>
     launchedIn: (env: E2EEnv, dir: string) => boolean
   }
 > = {
   codex: {
-    asksTrustOutsideTheWorkspace: codexTrustsWorkspaceAAndAsksAnywhereElse,
+    asksTrustWhereNobodyAnswered: codexAsksTrustInAFolderNobodyAnsweredFor,
     startIn: async (page, env) => void (await startCodex(page, env)),
     launchedIn: (env, dir) =>
       codexCalls(env).some((c) => same(c.cwd, dir) && same(c.effectiveCwd, dir))
   },
   agy: {
-    asksTrustOutsideTheWorkspace: () => {},
+    asksTrustWhereNobodyAnswered: () => {},
     startIn: async (page, env) => {
       await newSessionInWith(page, 'ws-a', 'Antigravity')
       await expect.poll(() => agySessionCalls(env).length, { timeout: 60_000 }).toBe(1)
@@ -158,7 +158,7 @@ test.describe('typing in C8 the name of a worktree whose folder is gone but whos
       gitInit(ws)
       const work = worktreeBranchLeftWithACommit(ws, 'left', folder)
       installAgentFor(env, BACKEND_LABEL[backend] as AgentName, ws)
-      if (backend !== 'claude') AGENTS_BUT_CLAUDE[backend].asksTrustOutsideTheWorkspace(env)
+      if (backend !== 'claude') AGENTS_BUT_CLAUDE[backend].asksTrustWhereNobodyAnswered(env)
       seedSettings(env, { hintsOff: true })
       const tree = path.join(ws, '.claude', 'worktrees', 'left')
       const startedInTheTree = (): boolean =>
@@ -359,7 +359,7 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
       const ws = env.workspaces.a
       gitInit(ws)
       installAgentFor(env, BACKEND_LABEL[backend] as AgentName, ws)
-      agent.asksTrustOutsideTheWorkspace(env)
+      agent.asksTrustWhereNobodyAnswered(env)
       seedSettings(env, { hintsOff: true })
       const app = await launchApp(env)
       try {
@@ -414,7 +414,7 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
       gitInit(ws)
       const work = worktreeBranchLeftWithACommit(ws, 'kid')
       installAgentFor(env, BACKEND_LABEL[backend] as AgentName, ws)
-      agent.asksTrustOutsideTheWorkspace(env)
+      agent.asksTrustWhereNobodyAnswered(env)
       seedSettings(env, { hintsOff: true })
       const app = await launchApp(env)
       try {

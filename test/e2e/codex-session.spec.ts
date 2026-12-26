@@ -27,7 +27,7 @@ import {
 import {
   E2E_CODEX_ACCOUNT,
   codexTrustsWorkspaceA,
-  codexTrustsWorkspaceAAndAsksAnywhereElse,
+  codexAsksTrustInAFolderNobodyAnsweredFor,
   installCodex,
   installFakeGh,
   seedNoClaudeAccountButStillSetUp,
@@ -898,7 +898,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('Codex and Claude coexist; Codex has its own Workbench, and closes, resumes and restarts with it', async ({
+  test('Codex and Claude coexist; Codex has its own Workbench, and closes, resumes and restarts with it, and the owner’s config.toml gains only the trust in its sidebar folder and in Koloft’s hooks', async ({
     env
   }) => {
     installCodex(env)
@@ -980,7 +980,10 @@ test.describe('Codex sessions through the real method chooser, process transport
           .filter(
             (line) => line.trim() && !/^(\[hooks\.state\."[^"]+"\]|trusted_hash = )/.test(line)
           )
-      ).toEqual([])
+      ).toEqual([
+        `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]`,
+        'trust_level = "trusted"'
+      ])
     } finally {
       await quitAndClose(app)
     }
@@ -2114,12 +2117,12 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§11
-  test('Codex recovers a worktree preparation interrupted before any session bound, and in a workspace Codex trusts it starts there without asking whether to trust the worktree', async ({
+  test('Codex recovers a worktree preparation interrupted before any session bound, and in a sidebar workspace nobody answered Codex’s trust question for it starts there without asking whether to trust the worktree', async ({
     env
   }) => {
     installCodex(env)
     gitInit(env.workspaces.a)
-    codexTrustsWorkspaceAAndAsksAnywhereElse(env)
+    codexAsksTrustInAFolderNobodyAnsweredFor(env)
     const name = 'interrupted-codex'
     const { resourceId, cwd, baseline, saved } = seedWorktreeInterruptedBeforeAnySessionBound(
       env,
@@ -2742,13 +2745,13 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§11
-  test('a Codex job in a git workspace Codex trusts starts in its new worktree without Codex asking whether to trust that folder', async ({
+  test('a Codex job in a git workspace nobody answered Codex’s trust question for shows no trust warning in its form and starts in its new worktree without Codex asking whether to trust that folder', async ({
     env
   }) => {
     installCodex(env)
     gitInit(env.workspaces.a)
     seedSettings(env, { hintsOff: true })
-    codexTrustsWorkspaceAAndAsksAnywhereElse(env)
+    codexAsksTrustInAFolderNobodyAnsweredFor(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()

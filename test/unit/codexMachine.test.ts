@@ -206,15 +206,12 @@ describe('the trust a Codex tab on a machine writes into its config.toml there',
     expect(rewrites).toBe(1)
   })
 
-  it('trusts a folder the person once answered no for, as Koloft trusting it on this Mac does, keeping that table once with its other keys', () => {
-    const { text, folder } = trustOnTheMachine(
-      (folder) => `${projectHeader(folder)}\ntrust_level = "untrusted"\nkept = 1\n`,
-      hook
-    )
-    expect(folderTrustLevel(text, folder)).toBe('trusted')
+  it('leaves a folder the person already answered no for as they wrote it, as Koloft on this Mac does, adding no second table for it', () => {
+    const answeredNo = (folder: string): string =>
+      `${projectHeader(folder)}\ntrust_level = "untrusted"\nkept = 1\n`
+    const { text, folder } = trustOnTheMachine(answeredNo, hook)
+    expect(text.startsWith(answeredNo(folder))).toBe(true)
     expect(text.split(projectHeader(folder))).toHaveLength(2)
-    expect(text).not.toContain('untrusted')
-    expect(text).toContain('kept = 1')
   })
 
   it.each([
@@ -256,13 +253,13 @@ describe('the trust a Codex tab on a machine writes into its config.toml there',
     ['LF', '\n'],
     ['CRLF', '\r\n']
   ])(
-    'changes a table whose header the person wrote a comment after in place, keeping the comment, its other keys and the %s line ends, and a second launch leaves the file as it was',
+    'with a comment the person wrote after each header, changes the hook’s table in place and leaves the folder’s table and its answer no as they are, keeping the comments, the other keys and the %s line ends, and a second launch leaves the file as it was',
     (_, eol) => {
-      const config = (folder: string, level: string, hash: string): string =>
+      const config = (folder: string, hash: string): string =>
         [
           'model = "m"',
           `${projectHeader(folder)}# work`,
-          `trust_level = "${level}"`,
+          'trust_level = "untrusted"',
           'kept = 1',
           '',
           `${hookStateHeader(hook.key)}  # my note`,
@@ -271,10 +268,10 @@ describe('the trust a Codex tab on a machine writes into its config.toml there',
           ''
         ].join(eol)
       const { text, folder, rewrites } = trustOnTheMachine(
-        (folder) => config(folder, 'untrusted', 'sha256:old'),
+        (folder) => config(folder, 'sha256:old'),
         hook
       )
-      expect(text).toBe(config(folder, 'trusted', hook.hash))
+      expect(text).toBe(config(folder, hook.hash))
       expect(rewrites).toBe(1)
     }
   )
