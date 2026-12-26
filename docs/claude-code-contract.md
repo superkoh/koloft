@@ -3565,7 +3565,10 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   came with the next tool result), while a question was open, after an Esc, and for a helper's
   command. An `x` in `/tasks` gave the same line with `killed`, and no turn and no Stop after
   it. Only `TaskStop` wrote no notification: its result record, with `toolUseResult.task_id`, is
-  all there is.
+  all there is, in the helper's own transcript when a helper called it. After `/clear` a plain
+  and an `exec`'d command both ran on: the first Stop with the new session id listed them under
+  their old task id, the plain one kept the output file it had opened before, and the end notice
+  went to the new transcript.
   Census the same day over 30 days of transcripts on the dev Mac: of 6,690 background commands
   of main sessions 6,302 had a terminal notification, 379 only a `TaskStop` result, and in the
   other 9 the transcript stopped within 10 minutes of the start; of 1,104 of helpers 989 had

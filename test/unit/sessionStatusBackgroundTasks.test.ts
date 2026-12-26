@@ -1,5 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
-import type { ToolShellsOnMachine } from '../../src/agents/claude/main/machineToolShells'
+import path from 'path'
+import type {
+  ToolShellOnMachine,
+  ToolShellsOnMachine
+} from '../../src/agents/claude/main/machineToolShells'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -359,13 +363,11 @@ describe('run-state from the typed task list: each task judged by what it is, an
   async function tabWithACommand(
     tabId: string,
     where: 'this Mac' | 'another machine',
-    processFound: () => boolean
+    shellsThere: () => ToolShellOnMachine[]
   ): Promise<{ tracker: SessionTracker; stop: () => void }> {
     if (where === 'another machine') {
       const tracker = await remoteTabWithAShell(tabId, BUILD_THEN_EXEC_TO_A_FILE)
-      const stop = heartbeats(tracker, () =>
-        machineSaid(processFound() ? [machineShell('btoolu_r')] : [])
-      )
+      const stop = heartbeats(tracker, () => machineSaid(shellsThere()))
       await sleep(PROCS_SCAN_MS)
       return { tracker, stop }
     }
@@ -376,12 +378,15 @@ describe('run-state from the typed task list: each task judged by what it is, an
       commandUseRec('toolu_r', cwd, BUILD_THEN_EXEC_TO_A_FILE),
       shellAckRec('toolu_r', cwd)
     ])
-    stageProcs(tracker, { btoolu_r: {} })
-    const itsProcess = tracker.inspect
-    tracker.inspect = async (...asked) => {
-      const seen = await itsProcess(...asked)
-      return processFound() ? seen : { at: Date.now(), shells: new Map() }
-    }
+    tracker.pidOf = () => 4242
+    tracker.inspect = async (_, isOurs) => ({
+      at: Date.now(),
+      shells: new Map(
+        shellsThere()
+          .filter(({ output }) => isOurs(output))
+          .map(({ output, ...sh }) => [path.basename(output, '.output'), sh])
+      )
+    })
     return { tracker, stop: () => {} }
   }
 
@@ -389,20 +394,32 @@ describe('run-state from the typed task list: each task judged by what it is, an
     it.each([
       [
         'killed in its /tasks menu, with no turn after',
-        () => shellEndedRec('toolu_r', 'killed'),
+        (tracker: SessionTracker, tabId: string) =>
+          claudeWrites(tracker, tabId, shellEndedRec('toolu_r', 'killed')),
         'k'
       ],
       [
         'stopped by its own TaskStop, which sends no notification',
-        () => taskStopRec('toolu_r', '/ws', BUILD_THEN_EXEC_TO_A_FILE),
+        (tracker: SessionTracker, tabId: string) =>
+          claudeWrites(tracker, tabId, taskStopRec('toolu_r', '/ws', BUILD_THEN_EXEC_TO_A_FILE)),
         's'
+      ],
+      [
+        'stopped by the TaskStop of a helper, which only the transcript of the helper tells',
+        (tracker: SessionTracker, tabId: string) =>
+          writeSubagentJsonl(tracker.infoOf(tabId)!.cwd, SID, 'agent-helper.jsonl', [
+            taskStopRec('toolu_r', '/ws', BUILD_THEN_EXEC_TO_A_FILE)
+          ]),
+        'h'
       ]
     ])(
       `on ${where}, a command that sends its output to a file with exec, so that no process shows it any more, holds working past the silence cap, listed as running, until Claude says it was %s`,
-      async (_, claudeSays, id) => {
+      async (_, claudeSaysSo, id) => {
         const tabId = `tabX${where}${id}`
         let building = true
-        const { tracker, stop } = await tabWithACommand(tabId, where, () => building)
+        const { tracker, stop } = await tabWithACommand(tabId, where, () =>
+          building ? [machineShell('btoolu_r')] : []
+        )
         try {
           tracker.setStatus(tabId, 'working')
           await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
@@ -420,7 +437,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
               state: 'working'
             }
           ])
-          claudeWrites(tracker, tabId, claudeSays())
+          claudeSaysSo(tracker, tabId)
           await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', SILENCE_MS)
           expect(parked(tracker, tabId)).toBeUndefined()
         } finally {
@@ -430,9 +447,73 @@ describe('run-state from the typed task list: each task judged by what it is, an
       12_000
     )
 
+    // CC§8
+    it(`on ${where}, a command that outlives a /clear goes on as before once the new conversation's Stop lists it, though it writes into the old session's folder: working under its command, then parked as a server Koloft can stop, until the new transcript says it ended; one the Stop does not list is not this tab's`, async () => {
+      const tabId = `tabClear${where}`
+      let serves = false
+      const { tracker, stop } = await tabWithACommand(tabId, where, () => [
+        machineShell('btoolu_r', { pid: 77, listening: serves }),
+        machineShell('bunlisted')
+      ])
+      try {
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        const { cwd } = tracker.infoOf(tabId)!
+        const newSid = '33333333-3333-4333-8333-333333333333'
+        tracker.bindSession(
+          tabId,
+          writeJsonl(cwd, newSid, initialLines(cwd)),
+          newSid,
+          cwd,
+          '',
+          'clear'
+        )
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        await sleep(SCAN_MS * 2)
+        expect(status(tracker, tabId)).toBe('working')
+        const item = { id: 'btoolu_r', label: BUILD_THEN_EXEC_TO_A_FILE, stoppable: true }
+        expect(parked(tracker, tabId)).toMatchObject([{ ...item, kind: 'command' }])
+        serves = true
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 6000)
+        expect(parked(tracker, tabId)).toMatchObject([{ ...item, kind: 'server' }])
+        expect(tracker.shellOfTask(tabId, 'btoolu_r')).toBe(77)
+        expect(tracker.shellOfTask(tabId, 'bunlisted')).toBeUndefined()
+        claudeWrites(tracker, tabId, shellEndedRec('toolu_r'))
+        await waitFor(tracker, (s) => s.tabId === tabId && !s.background, 6000)
+      } finally {
+        stop()
+      }
+    }, 15_000)
+
+    it(`on ${where}, a command the session was told to check and kept stays parked as waiting once its process can no longer be found, until Claude says it ended`, async () => {
+      const tabId = `tabKept${where}`
+      let waiting = true
+      const { tracker, stop } = await tabWithACommand(tabId, where, () =>
+        waiting ? [machineShell('btoolu_r')] : []
+      )
+      try {
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        runtimeOf(tracker).toldToCheck(tabId, ['btoolu_r'])
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 6000)
+        waiting = false
+        await sleep(SCAN_MS * 2)
+        const keptWaiting = [{ id: 'btoolu_r', kind: 'waiter', state: 'waiting' }]
+        expect(parked(tracker, tabId)).toMatchObject(keptWaiting)
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        expect(status(tracker, tabId)).toBe('waiting')
+        expect(parked(tracker, tabId)).toMatchObject(keptWaiting)
+        claudeWrites(tracker, tabId, shellEndedRec('toolu_r'))
+        await waitFor(tracker, (s) => s.tabId === tabId && !s.background, 6000)
+      } finally {
+        stop()
+      }
+    }, 15_000)
+
     it(`on ${where}, a Stop whose list still names a command Claude already said ended does not hold the tab`, async () => {
       const tabId = `tabLate${where}`
-      const { tracker, stop } = await tabWithACommand(tabId, where, () => false)
+      const { tracker, stop } = await tabWithACommand(tabId, where, () => [])
       try {
         tracker.setStatus(tabId, 'working')
         claudeWrites(tracker, tabId, shellEndedRec('toolu_r'))
@@ -447,7 +528,9 @@ describe('run-state from the typed task list: each task judged by what it is, an
     it(`on ${where}, a Stop press that stopped nothing, the command having just replaced itself with exec, does not rest the tab: it stays listed as running`, async () => {
       const tabId = `tabMissed${where}`
       let building = true
-      const { tracker, stop } = await tabWithACommand(tabId, where, () => building)
+      const { tracker, stop } = await tabWithACommand(tabId, where, () =>
+        building ? [machineShell('btoolu_r')] : []
+      )
       try {
         tracker.setStatus(tabId, 'working')
         await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
@@ -467,7 +550,9 @@ describe('run-state from the typed task list: each task judged by what it is, an
     it(`on ${where}, a command Koloft itself stopped is gone from the tab at once and stays gone, though Claude has not said yet that it ended`, async () => {
       const tabId = `tabStop${where}`
       let running = true
-      const { tracker, stop } = await tabWithACommand(tabId, where, () => running)
+      const { tracker, stop } = await tabWithACommand(tabId, where, () =>
+        running ? [machineShell('btoolu_r')] : []
+      )
       try {
         tracker.setStatus(tabId, 'working')
         await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
