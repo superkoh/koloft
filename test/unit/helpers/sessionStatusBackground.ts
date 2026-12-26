@@ -205,6 +205,29 @@ export function queueNotifRec(
   }
 }
 
+// CC§8
+export const shellEndedRec = (toolUseId: string, status = 'completed'): unknown =>
+  queueNotifRec(toolUseId, 'enqueue', status, shellTaskId(toolUseId))
+
+// CC§8
+export function taskStopRec(toolUseId: string, cwd: string, command: string): unknown {
+  const task_id = shellTaskId(toolUseId)
+  const message = `Successfully stopped task: ${task_id} (${command})`
+  const said = { message, task_id, task_type: 'local_bash', command }
+  return {
+    type: 'user',
+    timestamp: new Date().toISOString(),
+    toolUseResult: said,
+    message: {
+      role: 'user',
+      content: [
+        { type: 'tool_result', tool_use_id: 'toolu_taskstop', content: JSON.stringify(said) }
+      ]
+    },
+    cwd
+  }
+}
+
 // CC§2
 export function interruptRec(cwd: string, atMs = Date.now(), forToolUse = false): unknown {
   return {

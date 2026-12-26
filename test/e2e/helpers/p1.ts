@@ -781,6 +781,21 @@ export function oneStillRunning(scope: Page | Locator): Locator {
   return scope.locator('.ws-tab-parked.bg-run', { hasText: /^↻ 1$/ })
 }
 
+export function outputOfTheOneBackgroundCommand(home: string): string {
+  const root = path.join(home, '.claude-tmp')
+  const outputs = fs.readdirSync(root).flatMap((sid) => {
+    const tasks = path.join(root, sid, 'tasks')
+    return fs.readdirSync(tasks).map((file) => path.join(tasks, file))
+  })
+  expect(outputs).toHaveLength(1)
+  return outputs[0]
+}
+
+export function pidsStillWritingTheBackgroundCommand(home: string): string {
+  const output = outputOfTheOneBackgroundCommand(home)
+  return spawnSync('lsof', ['-t', output], { encoding: 'utf8' }).stdout.trim()
+}
+
 export function auxIcon(page: Page, which: 'Preview' | 'Workbench' | 'Terminal'): Locator {
   return page.locator(`.aux-ico[aria-label="${which}"]`)
 }

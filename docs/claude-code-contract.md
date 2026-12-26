@@ -3566,6 +3566,30 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   processes there, sampled every 30 ms for 60 s: tool shells, hooks, the status line and CC's
   own `git` helper each led a group of their own; `caffeinate` sat in `claude`'s. So a group of
   its own does not tell a command from a hook; the output file it holds does.
+- **On Linux `exec … > log 2>&1` hides a command the same way, and CC's transcript says at once
+  that it ended.** Measured 2026-12-26 on CC 2.1.358, linux-arm64 (the e2e lab image, user
+  `node`, no network), the TUI in a python pty, scratch `HOME`, a fake Messages API, hooks on
+  Stop, SubagentStop and UserPromptSubmit, `/proc` read every 0.2 s, 1 run per case. The program
+  was a child of `claude`, led its own group, had fds 1 and 2 on the log and no descriptor on
+  `tasks/`; its environment names the session (`CLAUDE_CODE_SESSION_ID`), never the task.
+  `perl …; exec perl … > log 2>&1` held the output file until its `exec`, then the same pid held
+  it no more. The Stop hook listed every such command as `running`. Within 0.15 s of the end the
+  MAIN transcript had a `queue-operation` `enqueue` with the task's `<task-notification>`: for a
+  plain command and an `exec`'d one, ended by itself, with exit 3 or by `kill -TERM -<pgid>`
+  (`failed`), at an idle prompt, 0.3 s after the Stop, in the middle of a turn (the `attachment`
+  came with the next tool result), while a question was open, after an Esc, and for a helper's
+  command. An `x` in `/tasks` gave the same line with `killed`, and no turn and no Stop after
+  it. Only `TaskStop` wrote no notification: its result record, with `toolUseResult.task_id`, is
+  all there is, in the helper's own transcript when a helper called it. After `/clear` a plain
+  and an `exec`'d command both ran on: the first Stop with the new session id listed them under
+  their old task id, the plain one kept the output file it had opened before, and the end notice
+  went to the new transcript.
+  Census the same day over 30 days of transcripts on the dev Mac: of 6,690 background commands
+  of main sessions 6,302 had a terminal notification, 379 only a `TaskStop` result, and in the
+  other 9 the transcript stopped within 10 minutes of the start; of 1,104 of helpers 989 had
+  theirs in the main transcript, 113 were stopped by the helper, 2 still ran.
+  Koloft believes the Stop list on this until the transcript says otherwise: a build that ended
+  a command without a word would keep its row on running until the next Stop.
 - **`claude` itself opens its tasks' output files, but only to read; a command writes its
   own.** Measured 2026-12-25 on CC 2.1.358, macOS 27.2: `lsof -Ffan` on every `claude` and its
   children, every 0.2 s for 35 s. Each of 314 sightings of a `tasks/*.output` in a `claude` was
@@ -3879,7 +3903,8 @@ inferred, not checked.
   the same day (2.1.296, scratch `HOME`, `/goal` asking for a `run_in_background` Bash
   and an end of turn) wrote it for a task that finished while CC sat idle, right after
   the `queue-operation` pair; that session, opened by `/goal`, got no `ai-title`.
-  Which shape a task finishing mid-turn gets is not probed yet. Terminal `<status>` values are
+  A task finishing mid-turn gets the `enqueue` at once and the `attachment` with the next tool
+  result (2.1.358, the `exec` bullets above). Terminal `<status>` values are
   `completed`, `failed`, `killed`, `stopped`, `cancelled`, `canceled`; `stopped` comes
   for a task killed from the UI, by a Monitor timeout, or by agent teardown. A Monitor
   also sends progress notifications, which carry only its `<task-id>` (the bullet above;
