@@ -4779,7 +4779,8 @@ const TAB_ASKED_A_QUESTION_NOBODY_ANSWERED = 'it asked you a question nobody ans
 async function whatClosingWouldLose(
   target: ClosableSession,
   info: ProjectInfo | undefined,
-  waitUntil: number
+  waitUntil: number,
+  how: 'someone closes it' | 'closes itself' = 'someone closes it'
 ): Promise<string[]> {
   if (target.tabId && dirtyTabIds.has(target.tabId)) return [TAB_HAS_UNSAVED_EDITS]
   if (unseenTurnOf(allSessions(), target.sessionId)) return [WORKS_IN_A_TAB_SHOWING_ANOTHER]
@@ -4788,16 +4789,17 @@ async function whatClosingWouldLose(
     target.tabId && sessionBackends.ownerOfTab(target.tabId)?.askWentUnanswered(target.tabId)
       ? [TAB_ASKED_A_QUESTION_NOBODY_ANSWERED]
       : []
-  let left = await leftOnceRemovalsEnd(target, info, waitUntil)
+  let left = await leftOnceRemovalsEnd(target, info, waitUntil, how)
   if (left.length && treeRemovals.has(target.treeRoot))
-    left = await leftOnceRemovalsEnd(target, info, waitUntil)
+    left = await leftOnceRemovalsEnd(target, info, waitUntil, how)
   return [...asked, ...left]
 }
 
 async function leftOnceRemovalsEnd(
   target: ClosableSession,
   info: ProjectInfo | undefined,
-  waitUntil: number
+  waitUntil: number,
+  how: 'someone closes it' | 'closes itself'
 ): Promise<string[]> {
   if (!(await treeRemovals.settledWithin(target.treeRoot, waitUntil - Date.now())))
     return [
@@ -4813,7 +4815,9 @@ async function leftOnceRemovalsEnd(
   } catch (error) {
     return [`Koloft could not check what is left in ${where.treeRoot}: ${errorText(error)}`]
   }
-  if (!tree || tree.folderGone) return []
+  if (!tree) return []
+  if (tree.folderGone)
+    return how === 'closes itself' ? commitsOnlyAGoneTreeHolds(hostGitOut, tree, mergedHeads) : []
   const sharing = aliveSessionsIn(tree.treeRoot, target.tabId)
   return [
     ...sharing.map((s) => stillOpenIn(s.title, tree.treeRoot)),
@@ -5002,15 +5006,12 @@ async function whatClosingTheRunWouldLose(
 ): Promise<string[]> {
   const session = sessionOfTab(tabId)
   if (!session) return [NO_SESSION_FOR_THE_RUN]
-  const info = cronRunTree(root, worktree)
-  const left = await whatClosingWouldLose(
+  return whatClosingWouldLose(
     session,
-    info,
-    Date.now() + A_REMOVAL_UNDER_WAY_IS_WAITED_FOR_MS
+    cronRunTree(root, worktree),
+    Date.now() + A_REMOVAL_UNDER_WAY_IS_WAITED_FOR_MS,
+    'closes itself'
   )
-  if (left.length) return left
-  const tree = await closingTree(hostGitOut, info, isGoneFromItsMachine)
-  return tree?.folderGone ? commitsOnlyAGoneTreeHolds(hostGitOut, tree, mergedHeads) : []
 }
 
 async function sessionsTheRunStartedStillOpen(tabId: string): Promise<number> {

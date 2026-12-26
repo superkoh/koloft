@@ -272,6 +272,53 @@ describe('closing a session that runs in its own worktree', () => {
     }
   )
 
+  describe.each([
+    {
+      question: 'its list of worktrees',
+      asks: (args: string[]) => args[0] === 'worktree' && args[1] === 'list',
+      leaveCommitsAndNoFolder: () => {
+        git(tree, 'checkout', '-q', '--detach')
+        commit(tree, 'only-here.txt', 'never pushed')
+        fs.rmSync(tree, { recursive: true })
+      }
+    },
+    {
+      question: 'whether the branch is there',
+      asks: (args: string[]) => args.some((a) => a.endsWith('worktree-run-1')),
+      leaveCommitsAndNoFolder: () => {
+        commit(tree, 'only-here.txt', 'never pushed')
+        git(repo, 'worktree', 'remove', '--force', '--force', tree)
+      }
+    }
+  ])(
+    'a worktree whose folder is gone, when git once gives no answer to $question',
+    ({ asks, leaveCommitsAndNoFolder }) => {
+      let unanswered: number
+      const givesNoAnswerOnce: GitOut = async (dir, args, ...more) =>
+        asks(args) && unanswered++ === 0 ? null : localGitOut(dir, args, ...more)
+
+      beforeEach(() => {
+        unanswered = 0
+        leaveCommitsAndNoFolder()
+      })
+
+      it('stops the close: git could not read it', async () => {
+        const closing = (await closingTree(givesNoAnswerOnce, run(), isGone))!
+        expect(unanswered).toBeGreaterThan(0)
+        expect(closing.folderGone).toBeUndefined()
+        expect(await textLeft(givesNoAnswerOnce, closing)).toEqual([`git could not read ${tree}.`])
+      })
+
+      it('is not tidied away, nor said to be', async () => {
+        const { removed, kept } = await tidyTree(givesNoAnswerOnce, run(), isGone)
+        expect(unanswered).toBeGreaterThan(0)
+        expect(branches()).toEqual(['main', 'worktree-run-1'])
+        expect(removed).toBe(false)
+        expect(kept).not.toEqual([])
+      })
+    }
+  )
+
   it.each([
     ['with git worktree move', (to: string) => void git(repo, 'worktree', 'move', tree, to)],
     ['with a plain mv git was not told about', (to: string) => fs.renameSync(tree, to)]

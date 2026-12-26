@@ -31,19 +31,17 @@ async function headOfItsOwn(
   return { head: await headOf() }
 }
 
-async function isGoneFromARepoGitCanRead(
-  git: GitOut,
-  info: ProjectInfo,
-  isGone: IsGoneOrThrows
-): Promise<boolean> {
-  return (
-    (await isGone(info.treeRoot)) && (await git(info.root, ['rev-parse', '--git-dir'])) !== null
-  )
-}
-
-async function goneTree(git: GitOut, info: ProjectInfo, named: string[]): Promise<ClosingTree> {
-  const registered = await worktreeRegisteredAt(git, info.root, info.treeRoot)
-  const branches = [...new Set([registered?.branch ?? [], named].flat())]
+async function goneTree(git: GitOut, info: ProjectInfo, named: string): Promise<ClosingTree> {
+  let allAnswered = true
+  const asked: GitOut = async (...question) => {
+    const answer = await git(...question)
+    if (answer === null) allAnswered = false
+    return answer
+  }
+  const registered = await worktreeRegisteredAt(asked, info.root, info.treeRoot)
+  const listed = await asked(info.root, ['branch', '--list', named, '--format=%(refname:short)'])
+  if (!allAnswered) return { ...info, branches: [] }
+  const branches = [...new Set([registered?.branch ?? [], listed?.trim() || []].flat())]
   const headOnNoBranch = registered && !registered.branch && registered.head
   return { ...info, branches, folderGone: true, ...(headOnNoBranch && { headOnNoBranch }) }
 }
@@ -55,12 +53,11 @@ export async function closingTree(
 ): Promise<ClosingTree | null> {
   if (!info.worktreeName) return null
   const named = `worktree-${path.basename(info.treeRoot)}`
-  const [gone, hasNamed] = await Promise.all([
-    isGoneFromARepoGitCanRead(git, info, isGone),
+  if (await isGone(info.treeRoot)) return goneTree(git, info, named)
+  const [{ head, gitFileGone }, hasNamed] = await Promise.all([
+    headOfItsOwn(git, info),
     branchExists(git, info.root, named)
   ])
-  if (gone) return goneTree(git, info, hasNamed ? [named] : [])
-  const { head, gitFileGone } = await headOfItsOwn(git, info)
   const branches = new Set<string>()
   if (head?.trim()) branches.add(head.trim())
   if (hasNamed) branches.add(named)
@@ -289,8 +286,12 @@ export async function tidyTree(
   const problem = left.length ? null : await removeTree(git, tree, onlyDeletedFiles)
   const kept = problem ? [problem] : leftText(left)
   if (!kept.length) return REMOVED
-  const anotherRemoverWon =
-    kept.some((k) => k.startsWith('git could not')) &&
-    (await isGoneFromARepoGitCanRead(git, info, isGone).catch(() => false))
-  return anotherRemoverWon ? REMOVED : { removed: false, kept }
+  const goneSince = kept.some((k) => k.startsWith('git could not'))
+    ? await closingTree(git, info, isGone).catch(() => null)
+    : null
+  if (!goneSince?.folderGone) return { removed: false, kept }
+  const nothingWasLeftBeforeAnotherRemovedIt = !!problem
+  if (nothingWasLeftBeforeAnotherRemovedIt) return REMOVED
+  const tidied = await tidyBranchesOfAGoneTree(git, goneSince, merged)
+  return tidied.kept.length ? tidied : REMOVED
 }
