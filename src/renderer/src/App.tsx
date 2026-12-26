@@ -282,6 +282,7 @@ export default function App(): JSX.Element {
   }
   const [shown, setShown] = useState({ id: activeTabId, gen: 0 })
   const [paintedGen, setPaintedGen] = useState(0)
+  const [workbenchReadGen, setWorkbenchReadGen] = useState(0)
   const wokeInPlace = !!shown.id && tabs.some((t) => t.id === activeTabId && t.ghost === shown.id)
   useEffect(() => {
     if (shown.gen === switchGen) return
@@ -1443,6 +1444,7 @@ export default function App(): JSX.Element {
 
   const panelOpen = panelIsOpen({ workbenchOpen }, panelTab)
   const panelFull = panelOpen && workbenchFull
+  if (panelFull && switchLanded && workbenchReadGen !== switchGen) setWorkbenchReadGen(switchGen)
   const panelShown = panelOpen || panelFull
   // ADR-0011
   const [panelVisible, setPanelVisible] = useState({ on: panelShown, tab: panelTab })
@@ -2043,7 +2045,7 @@ export default function App(): JSX.Element {
                 onCdpDone={dropCdpOp}
                 onCdpCreate={createCdpTab}
               />
-              {switching && !(panelFull && switchLanded) && !staged && activeTab && (
+              {switching && workbenchReadGen !== switchGen && !staged && activeTab && (
                 <ResumingMask
                   title={activeSessionTitle ?? activeTab.title}
                   label="Loading session…"

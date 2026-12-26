@@ -122,6 +122,9 @@ async function s1FillsTheRowAndRestoreBringsItsTerminalBack(page: Page): Promise
   await expect.poll(() => layoutState(page)).toBe('T2')
   await expect(mask(page)).toHaveCount(0)
   await expect.poll(() => workbenchShows(page)).toBe(FILE_IN_S1)
+  const showed = await workbenchShowed(page)
+  const sinceItWasUncovered = showed.slice(showed.indexOf(FILE_IN_S1))
+  expect(sinceItWasUncovered, 'Restore covers the Workbench again').not.toContain(COVERED)
   await runIn(page, centerTerm(page), '/answer painted-again')
   await expect(centerTerm(page).locator('.xterm-rows')).toContainText('answered: painted-again')
 }
