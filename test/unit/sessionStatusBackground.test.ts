@@ -32,6 +32,7 @@ import {
   attachNotifRec,
   queueNotifRec,
   interruptRec,
+  promptRec,
   monitorAckRec,
   mainAssistantRec,
   notifRec,
@@ -44,10 +45,16 @@ import {
   stageProcs,
   commandUseRec,
   parked,
-  useRunStateTrackers
+  useRunStateTrackers,
+  type SessionTracker
 } from './helpers/sessionStatusBackground'
+import { recordsOfABuiltInCommand, type BuiltInCommand } from './helpers/builtInCommandRecords'
 
 useRunStateTrackers()
+
+// CC§2
+const bareCommand = (name: string): string =>
+  `<command-message>${name.slice(1)}</command-message>\n<command-name>${name}</command-name>`
 
 describe('run-state vs background work: any live background task keeps the session working through a turn-end until it drains', () => {
   it('a live background spawn holds working through a turn-end (no waiting edge)', async () => {
@@ -882,4 +889,142 @@ describe('Esc interrupt as turn-end: no Stop ever fires, so the interrupt record
     await sleep(SCAN_MS * 3 + 200)
     expect(status(tracker2, 'tabI6')).toBe('working')
   }, 10_000)
+})
+
+const ENDS_WITHIN_ABOUT_A_SECOND_MS = 2500
+const A_WAITING_LINE_IS_READ_WITHIN_MS = 3000
+const KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS = 6500
+
+type SeenTab = { tracker: SessionTracker; file: string; cwd: string; waitingEdges: () => number }
+
+async function tabInTurnA(tabId: string, prompt = 'do A', onAMachine = false): Promise<SeenTab> {
+  const cwd = makeWorkspace()
+  const tracker = newTracker()
+  const file = await bindCaughtUp(tracker, tabId, cwd, initialLines(cwd), onAMachine)
+  const edges: SessionStatus[] = []
+  tracker.receive(tabId, { type: 'prompt' })
+  appendJsonl(file, [promptRec(cwd, prompt, 'A')])
+  await sleep(SCAN_MS * 4)
+  runtimeOf(tracker).on('status', (e: { next: SessionStatus }) => edges.push(e.next))
+  return { tracker, file, cwd, waitingEdges: () => edges.filter((e) => e === 'waiting').length }
+}
+
+// CC§1 CC§2
+describe('the Interrupt hook as turn-end: Claude Code 2.1.335 and later name the stopped turn, also when the transcript never says it was stopped', () => {
+  it("a turn stopped before any text lands waiting on the hook alone within about a second, and the turn's own lines read after that do not bring it back to working", async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabH1', cwd, initialLines(cwd))
+    tracker.receive('tabH1', { type: 'prompt' })
+    expect(status(tracker, 'tabH1')).toBe('working')
+
+    void tracker.turnWasStopped('tabH1', 'A')
+    await waitFor(
+      tracker,
+      (s) => s.tabId === 'tabH1' && s.status === 'waiting',
+      ENDS_WITHIN_ABOUT_A_SECOND_MS
+    )
+
+    appendJsonl(file, [promptRec(cwd, 'do A', 'A'), mainAssistantRec(cwd)])
+    await sleep(RESUME_MS + SCAN_MS * 4)
+    expect(status(tracker, 'tabH1')).toBe('waiting')
+  }, 12_000)
+
+  it.each<{ how: string; command: BuiltInCommand; id: string; compactedAfterMs?: number }>([
+    { how: '/context', command: '/context', id: 'tabH8' },
+    { how: '/model haiku', command: '/model haiku', id: 'tabH9' },
+    { how: 'a quick /compact', command: '/compact', id: 'tabH10', compactedAfterMs: 300 },
+    { how: 'a slower /compact', command: '/compact', id: 'tabH11', compactedAfterMs: 2000 }
+  ])(
+    'a built-in command run right after the stop opens no turn, though its records carry a new id, so the row still goes to waiting and never back to working: $how',
+    async ({ command, id, compactedAfterMs }) => {
+      const { tracker, file } = await tabInTurnA(id)
+      void tracker.turnWasStopped(id, 'A')
+      if (compactedAfterMs) tracker.receive(id, { type: 'compacting', trigger: 'manual' })
+      appendJsonl(file, recordsOfABuiltInCommand(command, 'B', new Date().toISOString()))
+      if (compactedAfterMs) {
+        await sleep(compactedAfterMs)
+        tracker.receive(id, { type: 'compacted' })
+      }
+
+      await expect
+        .poll(() => status(tracker, id), { timeout: ENDS_WITHIN_ABOUT_A_SECOND_MS })
+        .toBe('waiting')
+      await sleep(RESUME_MS + SCAN_MS * 4)
+      expect(status(tracker, id)).not.toBe('working')
+    },
+    12_000
+  )
+
+  it.each([
+    { where: 'on this Mac', id: 'tabH2' },
+    {
+      where:
+        'on a remote machine, the stop during a tool call, whose records carry the id of the line',
+      id: 'tabH3',
+      onAMachine: true,
+      duringATool: true
+    },
+    {
+      where: 'the stopped turn a bare slash command',
+      id: 'tabH4',
+      stopped: bareCommand('/review')
+    },
+    { where: 'the waiting line a bare slash command', id: 'tabH5', line: bareCommand('/review') }
+  ])(
+    'a line that waited when the turn was stopped starts at once with no hook of its own, and is read up to 3 seconds later, so the row never leaves working until that turn is stopped too: $where',
+    async ({ id, onAMachine, duringATool, stopped, line = 'then do B' }) => {
+      const { tracker, file, cwd, waitingEdges } = await tabInTurnA(id, stopped, onAMachine)
+      tracker.receive(id, { type: 'prompt' })
+
+      void tracker.turnWasStopped(id, 'A')
+      await sleep(A_WAITING_LINE_IS_READ_WITHIN_MS)
+      appendJsonl(file, [
+        ...(duringATool ? [interruptRec(cwd, Date.now(), true, 'B')] : []),
+        promptRec(cwd, line, 'B')
+      ])
+      await sleep(KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS - A_WAITING_LINE_IS_READ_WITHIN_MS)
+      expect({ row: status(tracker, id), timesWaiting: waitingEdges() }).toEqual({
+        row: 'working',
+        timesWaiting: 0
+      })
+
+      void tracker.turnWasStopped(id, 'B')
+      await waitFor(tracker, (s) => s.tabId === id && s.status === 'waiting', 8000)
+    },
+    20_000
+  )
+
+  it.each([
+    { when: 'while Koloft still waits to take the hook as the end', id: 'tabH6', afterMs: 200 },
+    {
+      when: 'after the row went to waiting',
+      id: 'tabH7',
+      afterMs: ENDS_WITHIN_ABOUT_A_SECOND_MS
+    }
+  ])(
+    "a stop the hook and a late record both tell counts once: the next turn, which the person starts $when, stays working whatever the record's time, and ends at a record of its own",
+    async ({ id, afterMs }) => {
+      const { tracker, file, cwd, waitingEdges } = await tabInTurnA(id)
+      void tracker.turnWasStopped(id, 'A')
+      await sleep(afterMs)
+      tracker.receive(id, { type: 'prompt' })
+      const waitedBefore = waitingEdges()
+
+      const aMachineClockAhead = Date.now() + 500
+      await sleep(600)
+      appendJsonl(file, [interruptRec(cwd, aMachineClockAhead, false, 'A')])
+      await sleep(ENDS_WITHIN_ABOUT_A_SECOND_MS)
+      expect({ row: status(tracker, id), timesWaiting: waitingEdges() - waitedBefore }).toEqual({
+        row: 'working',
+        timesWaiting: 0
+      })
+
+      appendJsonl(file, [promptRec(cwd, 'do B', 'B')])
+      await sleep(SCAN_MS)
+      appendJsonl(file, [interruptRec(cwd, Date.now(), false, 'B')])
+      await waitFor(tracker, (s) => s.tabId === id && s.status === 'waiting', 8000)
+    },
+    20_000
+  )
 })

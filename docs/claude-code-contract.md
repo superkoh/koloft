@@ -355,8 +355,25 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
     `2. Fix with Claude`, `3. Exit and fix manually`) at the start of an interactive
     session, and SessionStart does not fire until it is answered (1 run on 2.1.293, about
     15 on 2.1.334; without the key, none). Under `-p`, 2.1.334 prints the warning on
-    stderr and exits 0; 2.1.293 prints nothing. Koloft's settings do not name it (issue
-    #2847). A user or project `settings.json` naming it was not tried.
+    stderr and exits 0; 2.1.293 prints nothing. A user or project `settings.json` naming
+    it was not tried. So each launch asks the `claude` it is about to start for its
+    `--version` and hands it settings that name `Interrupt` only from 2.1.335 on
+    (`has_the_interrupt_hook` in `claudeHooks.ts`, run by the shim and by a remote tab's
+    run script); a version it cannot read counts as older.
+  - Run inside Koloft on 2026-12-26, CC 2.1.358, darwin-arm64 and linux-arm64 (the Docker
+    SSH lab), a stand-in Messages API, throwaway homes: one `Interrupt` per stopped turn
+    on both, `"source":"user","reason":"stop","via":"terminal"`, its `prompt_id` the
+    stopped turn's, also for a turn that a waiting line opened. Not fired: Esc in an idle
+    session, a background subagent stopped with `TaskStop` or ended by itself, an Esc
+    during a Bash call that moved the command to the background instead of stopping the
+    turn (that turn ended with a `Stop`). A foreground subagent's Interrupt was not seen,
+    so whether one ever carries `agent_id` is not known. With 2.1.334 the same launches
+    opened no "Settings Warning", local and remote.
+  - An Esc while a typed line waits: `Interrupt` can reach the hook log about 0.3 s before
+    the waiting line's record is in the transcript (local; up to 2.6 s after the Esc in a
+    remote tab, whose transcript is pulled), and the line's own turn fires no
+    UserPromptSubmit (§2). So Koloft waits 1 s before it takes the hook as the end, 5 s
+    when a line came during the turn.
 - **2.1.336 keeps 2.1.335's 35 hook events.** `strings` of the darwin-arm64 and
   linux-arm64 builds beside 2.1.335's (2026-12-04): the same 35 names in the same order,
   the same SessionEnd reasons `clear`, `resume`, `logout`, `prompt_input_exit`, `other`
@@ -1076,10 +1093,22 @@ Unless a bullet below says more, it is inferred, not checked.
   - `/exit`, run by the TUI itself, wrote records with a new `promptId` and fired no
     UserPromptSubmit.
 
+  - 2.1.358, darwin-arm64 and linux-arm64 (2026-12-26, inside Koloft, a stand-in Messages
+    API): an Esc during a Bash call while a typed line waited wrote the `tool_result` and
+    the interrupt record with the waiting line's new id, as 2.1.293 does, while the
+    `Interrupt` hook carried the stopped turn's id (one run each). While text streamed,
+    both carried the stopped turn's id.
+  - Same build and day, Esc before any text while something typed waited: with a prompt,
+    `/context` or `/compact` waiting the interrupt record was written after all (it is not
+    with nothing waiting). The two built-in commands then ran, with no UserPromptSubmit
+    and no Stop, and their records carried a new id of their own, so a new `promptId`
+    alone does not show that a turn began.
+
   Koloft dependents: the Esc guard (`interruptTurn` in
   `src/agents/claude/main/sessionTracker.ts`) compares the interrupt record's time with
-  the turn's time on this Mac (issues #3342 and #3748); the hook script's log line does
-  not carry `prompt_id` today. A remote machine runs the same hook script
+  the turn's time on this Mac (issues #3342 and #3748). From 2.1.335 on the `Interrupt`
+  hook's log line carries `prompt_id`, and a turn is matched by that id instead; the
+  prompt hook's line does not carry it. A remote machine runs the same hook script
   (`claudeMachinePackage.ts` ships `HOOK_SCRIPT`), and its hook log and transcript are
   copied to the Mac by rsync (`src/main/remote/sync.ts`), so a field the script adds would
   reach a remote tab the same way (read from the code, not run in a remote tab).
@@ -6293,8 +6322,8 @@ sessions.
   standalone sleep" — and ends the turn at once, with a `Stop`.) So a typed turn's
   `<tab>.typed` mark outlives an Esc until the next typed turn's `Stop`. Still so on
   2.1.335 (2026-12-03, Esc 6 times, Ctrl+C 3 times and a stopped permission dialog 4
-  times, none fired `Stop`; a turn that ended by itself did); the new `Interrupt` hook
-  (§1) is not in Koloft's settings (issue #2847).
+  times, none fired `Stop`; a turn that ended by itself did); the `Interrupt` hook (§1)
+  fires instead.
 - **Only the last `--append-system-prompt-file` reaches the model.** 2026-10-11, CC
   2.1.296, `claude -p`, model haiku, two files each holding one made-up word: given two
   `--append-system-prompt-file` flags the model knew only the second file's word. Given

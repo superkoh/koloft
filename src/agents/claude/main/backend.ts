@@ -107,6 +107,7 @@ import {
   HANDOVER_CHARS_A_HOOK_PASSES_WHOLE,
   removeConductorMarker,
   SENT_TO_A_SESSION_EVENT,
+  TURN_STOPPED_EVENT,
   START_IN_STATUS_LOG,
   TO_SESSION_FIELD
 } from './claudeHooks'
@@ -287,6 +288,7 @@ type StatusLine = HookReport & {
   tmux?: string
   crons?: unknown
   bgl?: string
+  promptId?: string
   fromBeforeThisRun?: boolean
 }
 type PartOfAStatusLine = 'all' | 'itsState' | 'itsEvent'
@@ -298,17 +300,22 @@ const endsATurn = (line: StatusLine): boolean =>
 function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
   openTurnFrom: number
   lastStop?: StatusLine
+  stoppedSince?: StatusLine
 } {
   let openTurnFrom = -1
+  let stoppedSince: StatusLine | undefined
   let lastStop: StatusLine | undefined
   linesOfItsSession.forEach((line, i) => {
-    if (line.event === 'prompt') openTurnFrom = i
+    if (line.event === 'prompt') {
+      openTurnFrom = i
+      stoppedSince = undefined
+    } else if (line.event === TURN_STOPPED_EVENT) stoppedSince = line
     else if (endsATurn(line)) {
       openTurnFrom = -1
       lastStop = line
     }
   })
-  return { openTurnFrom, lastStop }
+  return { openTurnFrom, lastStop, stoppedSince }
 }
 
 function theTurnOpenAtTheQuitThatEnded(
@@ -1497,7 +1504,7 @@ export class ClaudeBackend implements SessionBackend {
     const sessionId = this.sessionIdOf(tabId)
     if (sessionId) void this.neverRead.tell(sessionId)
     const itsSession = lines.filter((l) => l.event !== 'start' && ownsHookReport(l, sessionId))
-    const { openTurnFrom, lastStop } = whereItsTurnsStand(itsSession)
+    const { openTurnFrom, lastStop, stoppedSince } = whereItsTurnsStand(itsSession)
     const endedWhileKoloftWasClosed = theTurnOpenAtTheQuitThatEnded(itsSession, fromBeforeThisRun)
     if (endedWhileKoloftWasClosed) {
       this.d.tracker.theNextStopEndsATurnReadAsHistory(
@@ -1508,7 +1515,7 @@ export class ClaudeBackend implements SessionBackend {
         this.handleStatusLine(line, 'itsEvent')
       this.d.tracker.theNextStopEndsATurnReadAsHistory(tabId, undefined)
     }
-    if (openTurnFrom >= 0) {
+    const readTheOpenTurnAgain = (): void => {
       this.d.tracker.theTurnOpenAtTheCatchUpGoesOn(tabId)
       this.readsAgainWhatAskedBefore = true
       for (const line of itsSession.slice(openTurnFrom))
@@ -1517,10 +1524,17 @@ export class ClaudeBackend implements SessionBackend {
           'itsEvent'
         )
       this.readsAgainWhatAskedBefore = false
-      return
     }
-    const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
-    if (tasksLeft) void this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft)
+    const rememberTheTasksLeft = (): void => {
+      const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
+      if (tasksLeft) void this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft)
+    }
+    if (openTurnFrom < 0) rememberTheTasksLeft()
+    else if (!stoppedSince) readTheOpenTurnAgain()
+    else
+      void this.d.tracker
+        .anotherTurnIsOnDiskAfter(tabId, stoppedSince.promptId)
+        .then((began) => (began ? readTheOpenTurnAgain() : rememberTheTasksLeft()))
   }
 
   private liveTabFor(report: { tabId?: string; tmux?: string }): string | undefined {
@@ -1578,6 +1592,8 @@ export class ClaudeBackend implements SessionBackend {
       if (obj.event === LEVEL_CHANGED_EVENT) return this.d.tracker.noteLevelChanged(obj.tabId, obj)
     }
     if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
+    if (obj.event === TURN_STOPPED_EVENT)
+      return void this.d.tracker.turnWasStopped(obj.tabId, obj.promptId)
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
     if (event?.type === 'prompt') {
       this.commandsNotTakenYet.delete(obj.tabId)

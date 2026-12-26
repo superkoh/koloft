@@ -4,6 +4,8 @@ import { PICK_ACCOUNT_FNS, utilTerminalRefusal } from '@agents/kit/main/toolTerm
 import { NEWID_FN } from '../../../main/openShimScript'
 import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
 import { ENSURE_CLAUDE_MINIMUM_FN } from './claudeMinimum'
+import { HAS_THE_INTERRUPT_HOOK_FN } from './claudeHooks'
+import { WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
 import { ADVISOR_OFF_ON_FABLE_FN } from './advisorOnFable'
 import type { AgentTools } from '@core/agent/agentsMain'
 import { claudePluginFiles } from './claudePlugin'
@@ -119,7 +121,12 @@ if [ "$skip" = "0" ] && [ -z "$koloftscopy" ]; then ensure_claude_minimum "$real
 
 # CC§6
 pre=()
-[ -n "$KOLOFT_HOOK_SETTINGS" ] && pre=(--settings "$KOLOFT_HOOK_SETTINGS")
+settings="$KOLOFT_HOOK_SETTINGS"
+# CC§1
+${HAS_THE_INTERRUPT_HOOK_FN}
+withit="\${settings%.json}${WITH_THE_INTERRUPT_HOOK}"
+[ "$skip" = "0" ] && [ -n "$settings" ] && [ -f "$withit" ] && has_the_interrupt_hook "$real" && settings="$withit"
+[ -n "$settings" ] && pre=(--settings "$settings")
 # CC§13
 [ -n "$KOLOFT_DOCS_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_DOCS_PLUGIN")
 [ -n "$KOLOFT_AGENT_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_AGENT_PLUGIN")
