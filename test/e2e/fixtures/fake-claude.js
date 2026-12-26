@@ -1831,6 +1831,8 @@ function handleLine(line, peerMessage) {
     const command = text === '/bg-shell' ? 'npm test' : runs
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
     const shToolUseId = 'toolu_shell_e2e'
+    const { randomInt } = require('crypto')
+    const shTaskId = 'b' + Array.from({ length: 8 }, () => randomInt(36).toString(36)).join('')
     const meta = usageMeta()
     append([
       { type: 'user', message: { role: 'user', content: text }, cwd },
@@ -1855,7 +1857,7 @@ function handleLine(line, peerMessage) {
           stdout: '',
           stderr: '',
           interrupted: false,
-          backgroundTaskId: 'bash_e2e',
+          backgroundTaskId: shTaskId,
           timedOutAfterMs: 120000
         },
         message: {
@@ -1864,7 +1866,7 @@ function handleLine(line, peerMessage) {
             {
               type: 'tool_result',
               tool_use_id: shToolUseId,
-              content: 'Command timed out and was moved to the background (ID: bash_e2e).'
+              content: `Command timed out and was moved to the background (ID: ${shTaskId}).`
             }
           ]
         },
@@ -1874,7 +1876,7 @@ function handleLine(line, peerMessage) {
     // CC§8
     const tasksDir = path.join(home, '.claude-tmp', sessionId, 'tasks')
     fs.mkdirSync(tasksDir, { recursive: true })
-    const outputFd = fs.openSync(path.join(tasksDir, 'bash_e2e.output'), 'a')
+    const outputFd = fs.openSync(path.join(tasksDir, `${shTaskId}.output`), 'a')
     const toolShell = cp.spawn('/bin/sh', ['-c', `snap=shell-snapshots; eval "${runs}"; true`], {
       stdio: ['ignore', outputFd, 'ignore'],
       detached: true
@@ -1885,7 +1887,7 @@ function handleLine(line, peerMessage) {
         process.kill(-toolShell.pid)
       } catch {}
     })
-    const listed = { id: 'bash_e2e', type: 'shell', status: 'running', description: command }
+    const listed = { id: shTaskId, type: 'shell', status: 'running', description: command }
     backgroundStillRunning.set(listed.id, listed)
     fireHook('stop', { hook_event_name: 'Stop', background_tasks: [listed] })
 
@@ -1910,7 +1912,7 @@ function handleLine(line, peerMessage) {
           attachment: {
             type: 'queued_command',
             prompt: taskNotification(
-              'bash_e2e',
+              shTaskId,
               shToolUseId,
               'completed',
               'Background command completed'
