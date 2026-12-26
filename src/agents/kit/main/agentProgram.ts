@@ -11,9 +11,9 @@ const AVAILABILITY_FAILURE_MS = 60_000
 const programGone = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
 
-async function programFileAt(binary: string): Promise<string | undefined> {
+async function stampOf(name: string): Promise<string | undefined> {
   try {
-    const file = await fs.promises.realpath(binary)
+    const file = await fs.promises.realpath(name)
     const { ino, mtimeMs } = await fs.promises.stat(file)
     return `${file} ${ino} ${mtimeMs}`
   } catch {
@@ -21,8 +21,12 @@ async function programFileAt(binary: string): Promise<string | undefined> {
   }
 }
 
-const filesOf = async ({ binary, theirs }: CliRuntime): Promise<string> =>
-  (await Promise.all([programFileAt(binary), theirs && programFileAt(theirs.binary)])).join('\n')
+const filesOf = async ({ binary, theirs, settingsFileToWatch }: CliRuntime): Promise<string> =>
+  (
+    await Promise.all(
+      [binary, theirs?.binary, settingsFileToWatch].map((file) => file && stampOf(file))
+    )
+  ).join('\n')
 
 export interface AgentProgramFacts {
   id: BackendId
@@ -97,14 +101,14 @@ export class AgentProgram {
     )
   }
 
-  async lookAgainIfAProgramChanged(): Promise<void> {
+  async lookAgainIfAFileChanged(): Promise<void> {
     const { runtime, filesProbed } = this
     if (runtime && (await filesOf(runtime)) !== (await filesProbed)) this.forgetAvailability()
   }
 
   // ADR-0066
   async availabilityForATab(): Promise<BackendAvailability> {
-    await this.lookAgainIfAProgramChanged()
+    await this.lookAgainIfAFileChanged()
     const { probed } = this
     const joinsALookThatWasNotForATab = !!this.probing && !this.probingForATab
     const isFine = ({ available, version }: BackendAvailability): boolean =>

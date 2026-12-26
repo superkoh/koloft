@@ -128,6 +128,7 @@ import {
   server,
   koloftQuitWithTheMirrorAsItIsNow,
   koloftRelaunchedWithWhatItRemembered,
+  koloftUpdatedWhileTheTabRanOn,
   useAgySessions
 } from '../../helpers/agySessions'
 import { filesToldToASessionThatWroteThemAll } from '../../helpers/toldToAnotherSession'
@@ -741,10 +742,16 @@ describe.each([
     { id: 'gemini-4.2-neon', efforts: ['low', 'medium', 'high'] },
     { id: 'gemini-3.8-flash', efforts: ['low', 'medium', 'high'] }
   ]
-  type Shown = { id: string; effort?: string }
+  type Shown = { id: string; display_name?: string; effort?: string }
   const NEON_HIGH: Shown = { id: 'Gemini 4 Neon (High)', effort: 'high' }
   const NEON_LOW: Shown = { id: 'Gemini 4 Neon (Low)', effort: 'low' }
   const FLASH_LOW: Shown = { id: 'Gemini 3.8 Flash (Low)', effort: 'low' }
+  // AGY§43
+  const asAgy164Shows = (id: string, { id: label, effort }: Shown): Shown => ({
+    id,
+    display_name: label,
+    effort
+  })
 
   const agyShows = async (tabId: string, conversation: string, models: (Shown | null)[]) => {
     const lines = models.map((model) => ({
@@ -818,6 +825,15 @@ describe.each([
       named: ['--model gemini-3.8-flash', '--effort low']
     },
     {
+      was: 'on agy 1.6.4, which shows an id where older ones show the label, moved with /model to Flash at low names Flash at low',
+      asked: { model: 'gemini-4-neon', effort: 'high' },
+      shown: [
+        asAgy164Shows('gemini-4-neon-high', NEON_HIGH),
+        asAgy164Shows('gemini-3.8-flash-low', FLASH_LOW)
+      ],
+      named: ['--model gemini-3.8-flash', '--effort low']
+    },
+    {
       was: 'moved with /model to another level of the same model names that level',
       asked: { model: 'gemini-4-neon', effort: 'high' },
       shown: [NEON_HIGH, NEON_LOW],
@@ -857,6 +873,38 @@ describe.each([
   ])('one $was', async ({ asked, shown, listed, named }) => {
     fake.listedModels = listed ?? (async () => LISTED)
     await ranOnce(asked, shown)
+    expect(await openedAgainOn(A)).toEqual(named)
+  })
+
+  // ADR-0062 AGY§43
+  it.runIf(!host).each<{
+    was: string
+    asSaved: (facts: Record<string, unknown>) => Record<string, unknown>
+    shownAfter: Shown
+    named: string[]
+  }>([
+    {
+      was: 'whose model nobody picked names nothing, though the Koloft before saved the id agy 1.6.4 shows as what it ran on',
+      asSaved: ({ runsOnModel: _notSavedThen, ...facts }) => ({
+        ...facts,
+        runsOn: 'neon-high high'
+      }),
+      shownAfter: asAgy164Shows('gemini-4-neon-high', NEON_HIGH),
+      named: []
+    },
+    {
+      was: 'moved with /model to Flash at low names Flash at low, though the move is the first thing the new Koloft sees of it',
+      asSaved: (facts) => facts,
+      shownAfter: asAgy164Shows('gemini-3.8-flash-low', FLASH_LOW),
+      named: ['--model gemini-3.8-flash', '--effort low']
+    }
+  ])('one that ran on while Koloft was updated, $was', async ({ asSaved, shownAfter, named }) => {
+    fake.listedModels = async () => LISTED
+    const { id } = await sessions.launch({ kind: 'agy', cwd: cwd() })
+    await agyShows(id, A, [asAgy164Shows('gemini-4-neon-high', NEON_HIGH)])
+    await koloftUpdatedWhileTheTabRanOn(id, asSaved)
+    await agyShows(id, A, [shownAfter])
+    await sessions.stop(id)
     expect(await openedAgainOn(A)).toEqual(named)
   })
 
@@ -2142,6 +2190,25 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(JSON.stringify(hooks.koloft)).toContain('$HOME/.koloft/m-test/agy-hook.sh')
     expect(spec.program.run).toContain(`--gemini_dir="$HOME/.koloft/agy"/'work'`)
     expect(spec.program.run).toMatch(/set -- agy .*'-i' 'hi'\n/)
+  })
+
+  // AGY§43
+  it("a setting the owner takes out of that machine's ~/.gemini is gone from the next tab there, and one they made only in a Koloft tab there stays", async () => {
+    const settingsOfTheNextTab = async (): Promise<Record<string, unknown>> => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      return JSON.parse(machine.launches.at(-1)!.program.files[`${id}.settings.json`])
+    }
+    machine.config = { ...machine.config, ownersSettings: { toolPermission: 'strict' } }
+    const first = await settingsOfTheNextTab()
+    expect(first).toMatchObject({ toolPermission: 'strict' })
+    machine.config = {
+      ...machine.config,
+      ownersSettings: {},
+      ownSettings: { ...first, madeInATab: 'on' }
+    }
+    const next = await settingsOfTheNextTab()
+    expect(next).toMatchObject({ madeInATab: 'on' })
+    expect(next).not.toHaveProperty('toolPermission')
   })
 
   it("an account signed in with Google hands its sign-in to a tab on that machine in the tab's env, with the account's key, never as a file of its own", async () => {

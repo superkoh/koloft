@@ -359,7 +359,7 @@ function titleState(r: Record<string, unknown>): AgyTitleState | undefined {
         ? r.conversation_title
         : undefined,
     contextUsed: typeof context.used_percentage === 'number' ? context.used_percentage : undefined,
-    model: typeof model.id === 'string' ? model.id : undefined,
+    model: str(model.display_name) ?? str(model.id),
     effort: isCronEffort(model.effort) ? model.effort : undefined,
     taskCount: typeof r.task_count === 'number' ? r.task_count : undefined,
     ...(subagents !== undefined && { subagents })
