@@ -3417,8 +3417,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private carryOnAfterAnEsc(run: AgyRun): Promise<void> | undefined {
     const id = run.info?.nativeSessionId
     if (!id) return undefined
-    const hasUnread = (): boolean =>
-      !run.stopping && hasUnreadUserMessage(this.geminiOf(run.cwd), id)
+    const stays = (): boolean => !run.stopping && run.info?.nativeSessionId === id
+    const hasUnread = (): boolean => stays() && hasUnreadUserMessage(this.geminiOf(run.cwd), id)
     if (!run.remote) return run.api?.carryOnAfterAnEsc(id, hasUnread)
     const machine = this.deps.remote.machine(run.remote.host)
     return callAgyApi(machine, run.remote.tmuxName, id, 'carry-on', '')

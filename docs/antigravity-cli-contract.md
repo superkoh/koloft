@@ -2006,6 +2006,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     sent `idle` alone; the `terminationReason` is the same.
   - A no by key `2` or Esc on a file to create, or by `2` on an edit, is `USER_CANCELED` too
     (1.6.4, 1.4.0, `toolPermission: "strict"`).
+  - An Esc on a running command that ignores `TERM`, `INT` and `HUP`: `IDLE` 0.09 s later
+    (1.6.4, 1.4.0). An Esc in a turn that has itself written an artifact: `USER_CANCELED`, but
+    7501 says `blocked` "Approve plan" and the title script `reviewing`, no `idle`; with an
+    artifact of an earlier turn both say `idle` (both versions).
   - Two calls 0.5 s apart ran the message once.
   - A no through `HandleCascadeUserInteraction` (`allow: false`, with or without
     `userDenyInstruction`, or a question `cancelled`) stops no turn: the same turn reads the

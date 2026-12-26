@@ -34,6 +34,7 @@ import { MIN_AGY_VERSION } from '../../../../src/agents/agy/main/agyMinimum'
 
 const overSsh = vi.hoisted(() => ({
   send: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
+  call: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
   listingRefused: undefined as { code: number; stderr: string } | undefined
 }))
 
@@ -75,6 +76,7 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', async (importOriginal) => 
     return agyConversations(standInMachine('devbox', { run: () => listingRefused }))
   },
   agySend: (...args: unknown[]) => overSsh.send(...args),
+  callAgyApi: (...args: unknown[]) => overSsh.call(...args),
   agyBackgroundTasks: async () => {
     throw new Error('agy API not found')
   }
@@ -129,6 +131,12 @@ import {
   useAgySessions
 } from '../../helpers/agySessions'
 import { filesToldToASessionThatWroteThemAll } from '../../helpers/toldToAnotherSession'
+import {
+  leaveUnread,
+  startsWhatWaits,
+  STILL_STOPPING,
+  STOPPED_BY_ESC
+} from '../../helpers/agyUnread'
 
 useAgySessions()
 
@@ -1730,6 +1738,75 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
   })
 })
 
+describe('messages an Esc leaves unread in a tab (AGY§16)', () => {
+  const A_START_WOULD_HAVE_REACHED_AGY_MS = 500
+  const starts = (): unknown[] => sent('SendUserCascadeMessage')
+  const reads = (): number => sent('GetCascadeTrajectory').length
+
+  function agySays(answer: object): void {
+    const { status, trajectory } = answer as { status: string; trajectory: unknown }
+    fake.cascadeStatus = status
+    fake.trajectory = trajectory
+  }
+
+  async function tabWithAMessageWaiting(): Promise<string> {
+    fake.apiAnswers = true
+    const id = await boundTab()
+    agySays(STOPPED_BY_ESC)
+    leaveUnread(gemini, A, 'm1')
+    return id
+  }
+
+  it.each([
+    { while: 'agy works', before: state('working'), then: state('idle') },
+    {
+      while: 'agy waits for an approval',
+      before:
+        state('working') +
+        state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: ls')}`),
+      then: state('idle')
+    },
+    {
+      while: 'agy 1.4.0 works, which may say done before idle,',
+      before: state('working'),
+      then: state('done') + state('idle')
+    }
+  ])('an Esc while $while starts them, with nothing typed', async ({ before, then }) => {
+    const id = await tabWithAMessageWaiting()
+    say(id, before)
+    expect(starts()).toEqual([])
+    say(id, then)
+    await vi.waitFor(() => expect(starts()).toEqual([startsWhatWaits(A)]))
+    expect(pty.write).not.toHaveBeenCalled()
+  })
+
+  it('a tab whose stop begins while Koloft still waits for what agy says after the Esc starts none', async () => {
+    const id = await tabWithAMessageWaiting()
+    fake.trajectoryHeldUntil = new Promise((resolve) => (fake.letTheTrajectoryGo = resolve))
+    say(id, state('working'))
+    say(id, state('idle'))
+    await vi.waitFor(() => expect(reads()).toBe(1))
+    const stopped = sessions.stop(id)
+    fake.letTheTrajectoryGo()
+    await stopped
+    await new Promise((resolve) => setTimeout(resolve, A_START_WOULD_HAVE_REACHED_AGY_MS))
+    expect(starts()).toEqual([])
+  })
+
+  it('a tab whose stop begins while Koloft looks again, as agy has not settled after the Esc, starts none once agy has', async () => {
+    const id = await tabWithAMessageWaiting()
+    agySays(STILL_STOPPING)
+    say(id, state('working'))
+    say(id, state('idle'))
+    await vi.waitFor(() => expect(reads()).toBeGreaterThan(1))
+    const stopped = sessions.stop(id)
+    agySays(STOPPED_BY_ESC)
+    await stopped
+    await new Promise((resolve) => setTimeout(resolve, A_START_WOULD_HAVE_REACHED_AGY_MS))
+    expect(starts()).toEqual([])
+  })
+})
+
 describe('AgySessions search (AGY§8)', () => {
   it('finds a conversation by what the owner said or agy replied, not by tool output', async () => {
     writeSummaries(gemini, [
@@ -1805,6 +1882,27 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(line).toMatch(/^\[koloft\].*Connection refused/)
     expect(line).not.toContain('the private words')
   })
+
+  // AGY§16
+  it.each([
+    { while: 'agy works there', before: [titleSays('working')] },
+    { while: 'agy waits for an approval there', before: [titleSays('tool_use')] }
+  ])(
+    'an Esc while $while has the machine, once, start what waits unread in the conversation in the tmux session the tab has, with nothing typed',
+    async ({ before }) => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A } },
+        ...before
+      ])
+      await vi.waitFor(() => expect(sessions.list()[0].nativeSessionId).toBe(A))
+      expect(overSsh.call).not.toHaveBeenCalled()
+      mirrored(id, [titleSays('idle')])
+      expect(overSsh.call.mock.calls).toEqual([[expect.anything(), `k-${A}`, A, 'carry-on', '']])
+      expect(pty.write).not.toHaveBeenCalled()
+    }
+  )
 
   // ADR-0044
   it("while another tmux session on the machine has the conversation's name, a message to the tab goes to the tmux session the tab really has, and only that name finds the tab; once a later rename works both go by the new name; a machine whose title script tells no name has the tab under the conversation's name, and before any title the tab keeps its launch name, also once a hook named its conversation", async () => {
