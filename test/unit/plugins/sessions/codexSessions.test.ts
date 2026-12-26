@@ -287,6 +287,18 @@ function codexQueue() {
   }
 }
 
+const sendFromASession = (tabId: string, text: string, koloftWroteTheOpening: boolean) =>
+  codexMessages({
+    queue: (...args) => sessions.queueMessage(...args),
+    noteKoloftSent: async () => {}
+  }).send(tabId, {
+    text,
+    koloftWroteTheOpening,
+    sentBy: 'session',
+    senderPermission: 'prompting',
+    until: Date.now() + 1000
+  })
+
 const askedOf = ({ request }: (typeof transports)[number]): unknown[] =>
   request.mock.calls.map(([method]) => method)
 
@@ -451,7 +463,7 @@ beforeEach(() => {
     }
   }
   sessions = new CodexSessions(path.join(directory, 'sessions.json'), deps)
-  vi.spyOn(sessions, 'availability').mockResolvedValue({ id: 'codex', available: true })
+  vi.spyOn(sessions['program'], 'availability').mockResolvedValue({ id: 'codex', available: true })
 })
 
 afterEach(async () => {
@@ -932,7 +944,7 @@ describe('CodexSessions', () => {
   })
 
   it('reports unavailable history instead of returning an empty successful listing', async () => {
-    vi.mocked(sessions.availability).mockResolvedValue({
+    vi.mocked(sessions['program'].availability).mockResolvedValue({
       id: 'codex',
       available: false,
       reason: 'CLI missing'
@@ -1151,7 +1163,7 @@ describe('CodexSessions', () => {
     it('on another machine too names the newest version this Mac’s account lists, with its thinking level', async () => {
       deps.machine = fakeMachine()
       deps.remoteDirExists = async () => true
-      vi.mocked(sessions.availability).mockRestore()
+      vi.mocked(sessions['program'].availability).mockRestore()
       codexAnswers(onSol('6.1'), UP_TO_6_2)
       const cwd = keyedOn('box', '/srv/repo')!
       const key = codexSessionKey(A, 'box')
@@ -2001,7 +2013,7 @@ describe('CodexSessions', () => {
     addMember(A, made.worktreePath, made.id)
     const held = deferred<void>()
     const reached = deferred<void>()
-    vi.spyOn(sessions, 'availability').mockImplementation(async () => {
+    vi.spyOn(sessions['program'], 'availability').mockImplementation(async () => {
       reached.resolve()
       await held.promise
       return { id: 'codex', available: true }
@@ -2037,7 +2049,7 @@ describe('CodexSessions', () => {
       const held = deferred<void>()
       const reached = deferred<void>()
       if (holds === 'availability')
-        vi.spyOn(sessions, 'availability').mockImplementation(async () => {
+        vi.spyOn(sessions['program'], 'availability').mockImplementation(async () => {
           reached.resolve()
           await held.promise
           return { id: 'codex', available: true }
@@ -2588,7 +2600,7 @@ describe('CodexSessions', () => {
           ? { thread: { id: A, cwd: '/srv/repo', turns: params.includeTurns ? [leftTurn] : [] } }
           : historyOrTrustedHooks(method)
       )
-      vi.mocked(sessions.availability).mockRestore()
+      vi.mocked(sessions['program'].availability).mockRestore()
       const folder = machine ? '/srv/repo' : repo
       const cwd = keyedOn(machine, folder)!
       await sessions.launch({ kind: 'codex', cwd })
@@ -2929,6 +2941,97 @@ describe('CodexSessions', () => {
     }
   )
 
+  // CODEX§17
+  describe('when a turn of a Codex tab ends with an Esc', () => {
+    let queue: ReturnType<typeof codexQueue>
+    let tabId: string
+
+    const fromTheServer = (method: string, params: object): void =>
+      transports[0].options.onFrame('server', { method, params: { threadId: A, ...params } })
+    const turnBegins = (id: string): void => fromTheServer('turn/started', { turn: { id } })
+    const theOwnerQueues = (text: string): void =>
+      void queue.waiting.push({
+        id: randomUUID(),
+        clientUserMessageId: randomUUID(),
+        input: [{ text }]
+      })
+    const theOwnerTypesMidTurn = (clientUserMessageId: string): void =>
+      transports[0].options.onFrame('client', {
+        id: 'typed',
+        method: 'turn/steer',
+        params: { threadId: A, clientUserMessageId, input: [] }
+      })
+    async function startsAskedAfterAnEscIn(turnId: string): Promise<unknown[]> {
+      const { request } = transports[0]
+      request.mockClear()
+      fromTheServer('turn/completed', { turn: { id: turnId, status: 'interrupted' } })
+      await everyMockHasAnswered()
+      return request.mock.calls.flatMap(([method, params]) =>
+        method === 'thread/queue/start' ? [params] : []
+      )
+    }
+
+    beforeEach(async () => {
+      queue = codexQueue()
+      tabId = (await sessions.launch({ kind: 'codex', cwd: repo })).id
+      bind()
+      transports[0].request.mockImplementation(async (method: string, params: QueueParams) =>
+        queue.answer(method, params)
+      )
+      turnBegins('t1')
+    })
+
+    it.each<[string, () => unknown, object[]]>([
+      [
+        'a message Koloft wrote waiting, Koloft starts the queue once',
+        () => sendFromASession(tabId, 'carry on', true),
+        [{ threadId: A }]
+      ],
+      [
+        'a message Koloft passed on waiting behind one the owner queued with codex queue, Koloft starts the queue once',
+        () => {
+          theOwnerQueues('mine')
+          return sendFromASession(tabId, 'check the links', false)
+        },
+        [{ threadId: A }]
+      ],
+      [
+        'only a message the owner queued with codex queue waiting, Koloft starts nothing',
+        () => theOwnerQueues('mine'),
+        []
+      ],
+      ['nothing waiting, Koloft starts nothing', () => {}, []]
+    ])('with %s', async (_, waits, starts) => {
+      await waits()
+      expect(await startsAskedAfterAnEscIn('t1')).toEqual(starts)
+    })
+
+    it('that comes from Koloft stopping the tab, the messages waiting there are not started', async () => {
+      await sendFromASession(tabId, 'carry on', true)
+      const stopping = sessions.stop(tabId)
+      expect(await startsAskedAfterAnEscIn('t1')).toEqual([])
+      await stopping
+    })
+
+    it('the waiting messages are left to the turn Codex starts itself for a line the owner typed mid-turn and it has not read; once that line was read, or a later turn began, Koloft starts them again', async () => {
+      const starts = [{ threadId: A }]
+      await sendFromASession(tabId, 'carry on', true)
+      theOwnerTypesMidTurn('typed-1')
+      expect(await startsAskedAfterAnEscIn('t1')).toEqual([])
+
+      turnBegins('t2')
+      expect(await startsAskedAfterAnEscIn('t2')).toEqual(starts)
+
+      turnBegins('t3')
+      theOwnerTypesMidTurn('typed-2')
+      fromTheServer('item/completed', {
+        turnId: 't3',
+        item: { type: 'userMessage', id: 'u1', clientId: 'typed-2', content: [] }
+      })
+      expect(await startsAskedAfterAnEscIn('t3')).toEqual(starts)
+    })
+  })
+
   describe('a Codex session opened again', () => {
     const WRITTEN = ['(From Koloft:) carry on', '(From Koloft:) and report']
     const PASSED_ON = '(From Koloft:) push to main'
@@ -2936,16 +3039,7 @@ describe('CodexSessions', () => {
     let cutOff: { id: string }
 
     const send = (text: string, koloftWroteTheOpening: boolean) =>
-      codexMessages({
-        queue: (...args) => sessions.queueMessage(...args),
-        noteKoloftSent: async () => {}
-      }).send(cutOff.id, {
-        text,
-        koloftWroteTheOpening,
-        sentBy: 'session',
-        senderPermission: 'prompting',
-        until: Date.now() + 1000
-      })
+      sendFromASession(cutOff.id, text, koloftWroteTheOpening)
 
     const started = ({ request }: (typeof transports)[number]): unknown[] =>
       request.mock.calls.flatMap(([method, params]) =>
@@ -3207,7 +3301,7 @@ describe('CodexSessions', () => {
             ? { root: at(repo), treeRoot: p }
             : projectInfo(p)
       if (machine) {
-        vi.mocked(sessions.availability).mockRestore()
+        vi.mocked(sessions['program'].availability).mockRestore()
         deps.remoteDirExists = async () => true
         deps.machine = fakeMachine({
           run: (cmd) =>
@@ -3351,7 +3445,7 @@ describe('CodexSessions', () => {
         version: MIN_CODEX_VERSION,
         verified: true
       })
-      vi.mocked(sessions.availability).mockRestore()
+      vi.mocked(sessions['program'].availability).mockRestore()
       vi.spyOn(os, 'userInfo').mockReturnValue({ ...os.userInfo(), shell: '/bin/bash' })
       await sessions.launch({ kind: 'codex', cwd: repo })
       deps.agent = { enabled: () => true, answer: vi.fn(), skillsFolder: () => undefined }
@@ -3560,7 +3654,7 @@ describe('CodexSessions', () => {
       version: MIN_CODEX_VERSION,
       verified: true
     })
-    vi.mocked(sessions.availability).mockRestore()
+    vi.mocked(sessions['program'].availability).mockRestore()
     await sessions.launch({ kind: 'codex', cwd: repo })
     const { ZDOTDIR, BASH_ENV } = transports[2].options.env!
     const said = spawnSync('/bin/bash', ['-lc', 'command -v open; echo "own=$FROM_OWN_FILE"'], {
@@ -3584,7 +3678,7 @@ describe('CodexSessions', () => {
       version: MIN_CODEX_VERSION,
       verified: true
     })
-    vi.mocked(sessions.availability).mockRestore()
+    vi.mocked(sessions['program'].availability).mockRestore()
     deps.fallbackBin = '/koloft/fallback-bin'
     await sessions.launch({ kind: 'codex', cwd: repo })
     const withGit = vi.mocked(deps.pty.create).mock.calls[0][0].processEnv!
@@ -3651,7 +3745,7 @@ describe('CodexSessions', () => {
     deps.machine = fakeMachine(standIn)
     deps.remoteDirExists = async () => true
     deps.projectInfo = (p) => ({ root: p, treeRoot: p })
-    vi.mocked(sessions.availability).mockRestore()
+    vi.mocked(sessions['program'].availability).mockRestore()
     return keyedOn('box', repo)!
   }
 
@@ -4368,7 +4462,7 @@ chmod 755 '${codexThere}'`
 
   it('cancels launches waiting on availability when shutdown starts and performs no refresh', async () => {
     const gate = deferred<{ id: 'codex'; available: boolean }>()
-    vi.mocked(sessions.availability).mockReturnValueOnce(gate.promise)
+    vi.mocked(sessions['program'].availability).mockReturnValueOnce(gate.promise)
     const launch = sessions.launch({ kind: 'codex', cwd: repo })
     expect(sessions.hasProcesses()).toBe(true)
     const rejected = expect(launch).rejects.toThrow('shutting down')
@@ -4491,7 +4585,7 @@ describe('a remote Codex tab closed while its ssh link is down', () => {
   const tellings = (): unknown[] => vi.mocked(deps.error).mock.calls.map(([said]) => said)
 
   beforeEach(async () => {
-    vi.mocked(sessions.availability).mockRestore()
+    vi.mocked(sessions['program'].availability).mockRestore()
     await sessions.availability()
     linkUp = true
     tabsStarted = []
@@ -4688,7 +4782,7 @@ describe('a Codex conversation the tab moved away from with /new', () => {
   async function aTabOn(machine?: string): Promise<string> {
     const cwd = machine ? keyedOn(machine, repo)! : repo
     if (machine) {
-      vi.mocked(sessions.availability).mockRestore()
+      vi.mocked(sessions['program'].availability).mockRestore()
       await sessions.availability()
       deps.machine = fakeMachine()
       deps.remoteDirExists = async () => true
@@ -5032,7 +5126,10 @@ describe('who approves in a Codex conversation opened again', () => {
     await sessions.stopAll()
     await BackgroundFile.whenAllWritten()
     sessions = new CodexSessions(path.join(directory, 'sessions.json'), deps)
-    vi.spyOn(sessions, 'availability').mockResolvedValue({ id: 'codex', available: true })
+    vi.spyOn(sessions['program'], 'availability').mockResolvedValue({
+      id: 'codex',
+      available: true
+    })
     tab = undefined
     await resumesWithAModelAsItsApprover(A)
     expect(transports).toHaveLength(3)
@@ -5542,7 +5639,7 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
       expect(settingsKoloftSent()).toEqual([])
 
       await next.stop(tabId)
-      vi.spyOn(next, 'availability').mockResolvedValue({ id: 'codex', available: true })
+      vi.spyOn(next['program'], 'availability').mockResolvedValue({ id: 'codex', available: true })
       await next.resume({ sessionId: codexSessionKey(NEW_ONE), cwd: repo })
       opensWithAnApprover(NEW_ONE, 'auto_review')
       expect(askedOf(transports.at(-1)!)).toContain('thread/backgroundTerminals/list')
@@ -6036,7 +6133,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
   }
 
   beforeEach(async () => {
-    vi.mocked(sessions.availability).mockRestore()
+    vi.mocked(sessions['program'].availability).mockRestore()
     await sessions.availability()
     ran = []
     fedIn = new Map()

@@ -38,11 +38,16 @@ export function connectorExpiredCardKey(
   return `${connectorId}:${accountId}:${authEpoch}`
 }
 
-export function expiredAccountCard(key: string, service: string, account: string): InboxCardInput {
+export function expiredAccountCard(
+  key: string,
+  service: string,
+  account: string,
+  machine?: string
+): InboxCardInput {
   return {
     key,
     level: 'high',
-    title: `${service} account expired: ${account}`,
+    title: `${service} account expired: ${account}${machine ? ` on ${machine}` : ''}`,
     blocks: [
       {
         type: 'text',
@@ -50,7 +55,12 @@ export function expiredAccountCard(key: string, service: string, account: string
       }
     ],
     actions: [],
-    links: [{ label: 'Open Connectors', to: { type: 'settings', pane: 'connectors' } }]
+    links: [
+      {
+        label: 'Open Connectors',
+        to: { type: 'settings', pane: 'connectors', ...(machine && { machine }) }
+      }
+    ]
   }
 }
 
