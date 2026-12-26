@@ -2407,7 +2407,8 @@ const sessionDeps: SessionVerbDeps = {
       ? commandIntoButler(text)
       : typeCommandInto(target, text, toCaller(tellCaller)),
   screen: screenOf,
-  waitingAskId: async (tabId) => (await pendingAskOf(tabId))?.id,
+  waitingAsk: async (tabId) =>
+    (await pendingAskOf(tabId)) ? sessionAsks?.askNow(tabId) : undefined,
   rowNote: (key) => roomNoteOfKey(key),
   announceStarting: (starting) => moments.announce(SESSION_STARTING, starting),
   announceStarted: (started) => moments.announce(SESSION_STARTED, started),

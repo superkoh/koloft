@@ -807,14 +807,12 @@ export class ClaudeAsks implements AgentAsks {
     s: AskServices
   ): Promise<AnswerOutcome> {
     const named = this.named(tab)
-    const ask =
-      askId === undefined
-        ? (named ?? this.answeredUnwatched(tab))
-        : this.asks(tab).find((a) => a.id === askId)
+    const ask = askId === undefined ? named : this.asks(tab).find((a) => a.id === askId)
     if (!ask && named) return { refused: 'not-this-ask' }
     if (!ask || ask.unwatched) {
       const waits = s.status() === 'approval' || s.awaitsInput()
-      if (waits && ask && onItsWay(ask)) return { refused: 'on-its-way' }
+      const answered = askId ? ask : this.answeredUnwatched(tab)
+      if (waits && answered && onItsWay(answered)) return { refused: 'on-its-way' }
       return { refused: waits ? 'cannot-read-it' : 'no-ask' }
     }
     if (ask.hook) {

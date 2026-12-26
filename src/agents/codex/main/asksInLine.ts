@@ -11,6 +11,12 @@ export interface WaitingAsk {
   named?: StoredAsk
 }
 
+export interface ReadableAsk extends WaitingAsk {
+  named: StoredAsk
+}
+
+const canBeRead = (ask: WaitingAsk): ask is ReadableAsk => !!ask.named
+
 interface InLine extends WaitingAsk {
   frame?: Buffer
   answeredByIdAt?: number
@@ -157,8 +163,8 @@ export class AsksInLine {
     return frame
   }
 
-  named(): WaitingAsk | undefined {
-    const readable = this.all().filter((ask) => ask.named)
+  named(): ReadableAsk | undefined {
+    const readable = this.all().filter(canBeRead)
     return (
       readable.find((ask) => this.itsAnswerIsOnItsWay(ask.id)) ??
       readable.find((ask) => this.withTheScreen.has(ask.id)) ??

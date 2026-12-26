@@ -381,8 +381,12 @@ export function claudeAsking(
     takesAReplyNow: (): boolean => asks.takesAReplyNow(TAB),
     timesSaidToWait: (): number => timesSaidToWait,
     onScreen: (): string | undefined => onScreen?.name,
-    answer: (reply: string, askId = asks.askNow(TAB)?.id): Promise<string | undefined> =>
-      settled(asks.answerSession(TAB, reply, { askId })),
+    answer: (
+      reply: string,
+      askId = asks.askNow(TAB)?.id,
+      byASession = false
+    ): Promise<string | undefined> =>
+      settled(asks.answerSession(TAB, reply, { askId, byASession })),
     answerSentNow: (reply: string, askId?: string): Promise<string | undefined> =>
       asks.answerSession(TAB, reply, { askId }),
     settled,
