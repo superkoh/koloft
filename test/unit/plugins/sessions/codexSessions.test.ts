@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BackgroundFile } from '../../../../src/main/backgroundFile'
 import {
   CodexSessions,
-  MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS,
   machineImagesDir,
   type CodexSessionDeps
 } from '../../../../src/agents/codex/main/codexSessions'
@@ -1724,42 +1723,42 @@ describe('CodexSessions', () => {
   })
 
   // CODEX§16
-  it('a machine slow to answer a search holds its end back no longer than MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS, and its hits still come after', async () => {
+  it('a search of the machines ends only once the machine has answered, however long that takes, with its hits in hand, or once it has failed', async () => {
     deps.machine = fakeMachine()
     const answer = deferred<unknown>()
     mocks.request.mockImplementation(async (method) =>
       method === 'thread/search' ? answer.promise : { data: [] }
     )
+    const found: { id: string; snippet: string }[] = []
+    const searchTheMachine = (): Promise<void> =>
+      sessions.searchMachines(
+        [codexSessionKey(B, 'box')],
+        'parser',
+        new AbortController().signal,
+        (hit) => found.push(hit)
+      )
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      const found: { id: string; snippet: string }[] = []
       let ended = false
-      const searching = sessions
-        .searchMachines(
-          [codexSessionKey(B, 'box')],
-          'parser',
-          new AbortController().signal,
-          (hit) => found.push(hit)
-        )
-        .then(() => {
-          ended = true
-        })
-      await vi.advanceTimersByTimeAsync(MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS - 1)
+      const searching = searchTheMachine().then(() => {
+        ended = true
+      })
+      await vi.advanceTimersByTimeAsync(600_000)
       expect(ended).toBe(false)
-      await vi.advanceTimersByTimeAsync(1)
-      await searching
-      expect(found).toEqual([])
 
       answer.resolve({
         data: [{ snippet: 'the parser crashed', thread: { id: B, cwd: '/srv/repo' } }],
         nextCursor: null
       })
-      await vi.waitFor(() =>
-        expect(found).toEqual([{ id: codexSessionKey(B, 'box'), snippet: 'the parser crashed' }])
-      )
+      await searching
+      expect(found).toEqual([{ id: codexSessionKey(B, 'box'), snippet: 'the parser crashed' }])
     } finally {
       vi.useRealTimers()
     }
+
+    mocks.request.mockRejectedValue(new Error('app-server gone'))
+    await searchTheMachine()
+    expect(found).toHaveLength(1)
   })
 
   // CODEX§24

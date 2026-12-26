@@ -44,7 +44,11 @@ function searchDialog(page: Page): Locator {
   return page.locator('.modal.palette')
 }
 
-async function searchFor(app: ElectronApplication, page: Page, term: string): Promise<Locator> {
+async function startSearchFor(
+  app: ElectronApplication,
+  page: Page,
+  term: string
+): Promise<Locator> {
   const dialog = searchDialog(page)
   if (!(await dialog.isVisible())) await sendShortcut(app, 'shortcut:command-palette')
   const box = dialog.getByRole('textbox', { name: 'Ask or jump' })
@@ -55,6 +59,11 @@ async function searchFor(app: ElectronApplication, page: Page, term: string): Pr
   }
   await box.fill(term)
   await box.press('Alt+Enter')
+  return dialog
+}
+
+async function searchFor(app: ElectronApplication, page: Page, term: string): Promise<Locator> {
+  const dialog = await startSearchFor(app, page, term)
   await expect(dialog.locator('.pal-count')).toHaveText(/^(No matches|\d+ conversations?)$/, {
     timeout: 30_000
   })
@@ -426,10 +435,15 @@ test.describe('Search conversations (⌘P, then ⌥⏎) · finds a session by it
       }
     })
 
-    test("a cold Codex thread on an ssh machine is found by its title, and by what the model said through that machine's app-server, named with its host, and resumes there", async ({
+    test("a cold Codex thread on an ssh machine is found by its title, and by what the model said through that machine's app-server, named with its host, and resumes there; while the machine has not answered, the count line says so beside what this Mac found", async ({
       env
     }) => {
       test.setTimeout(240_000)
+      const onThisMac = seedJsonl(env, env.workspaces.a, { summary: 'Notes kept on this Mac' })
+      appendReply(
+        transcriptFile(env.home, env.workspaces.a, onThisMac),
+        'Here the fixture answered too.'
+      )
       installCodexOnFakeRemote(env)
       installFakeRemote(env)
       seedRemoteWorkspace(env)
@@ -469,6 +483,17 @@ test.describe('Search conversations (⌘P, then ⌥⏎) · finds a session by it
               frame.method === 'thread/search' && frame.params?.searchTerm === 'fixture ANSWERED'
           )
         ).toBe(true)
+
+        const machineHoldsItsAnswer = path.join(machineHome(env), 'fake-codex-search-waits')
+        fs.writeFileSync(machineHoldsItsAnswer, '')
+        const dialog = await startSearchFor(app, page, 'FIXTURE answered')
+        const count = dialog.locator('.pal-count')
+        await expect(count).toHaveText('1 conversation so far · a machine is still answering')
+        await expect(hit(dialog, 'Notes kept on this Mac')).toBeVisible()
+        await expect(dialog.locator('.restore-row')).toHaveCount(1)
+        fs.rmSync(machineHoldsItsAnswer)
+        await expect(count).toHaveText('2 conversations')
+        await expect(hit(dialog, 'Codex plans on the build machine')).toBeVisible()
 
         const found = await remoteHit(
           app,

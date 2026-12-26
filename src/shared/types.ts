@@ -1701,6 +1701,7 @@ export interface SessionSearchHit {
 export interface SessionSearchHits {
   searchId: number
   hits: SessionSearchHit[]
+  onlyMachinesLeft: boolean
   done: boolean
 }
 
