@@ -16,7 +16,7 @@ import {
 import { AGY_COST_ENV, AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
 import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
 import { type StandingInstructions } from '../../../main/standingInstructions'
-import { CSRF_ENV, CSRF_ENV_TAKEN_SINCE, CSRF_FLAG, CSRF_HEADER, SERVICE } from './agyApi'
+import { CSRF_ENV, CSRF_ENV_TAKEN_SINCE, CSRF_FLAG, CSRF_HEADER, SERVICE, WAITING } from './agyApi'
 import { AGY_LOGS_FOLDER } from '../shared/agyBrain'
 import { AGY_VERSION_FILE } from './agyMinimum'
 import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
@@ -332,8 +332,16 @@ const AGY_SEND = 'send'
 const AGY_RENAME = 'rename'
 const AGY_CANCEL_STEP = 'cancel-step'
 const AGY_LIST_TASKS = 'tasks'
+const AGY_READ_ASK = 'read-ask'
+const AGY_REPLY = 'reply'
 export type AgyApiAction =
-  typeof AGY_SEND | typeof AGY_RENAME | typeof AGY_CANCEL_STEP | typeof AGY_LIST_TASKS | 'carry-on'
+  | typeof AGY_SEND
+  | typeof AGY_RENAME
+  | typeof AGY_CANCEL_STEP
+  | typeof AGY_LIST_TASKS
+  | typeof AGY_READ_ASK
+  | typeof AGY_REPLY
+  | 'carry-on'
 
 const LOCALHOST_CALL_TIMEOUT_MS = 3_000
 const NO_SEND_STARTS_AFTER_MS = 15_000
@@ -428,13 +436,35 @@ const post = async (port, method, body) => {
 }
 const why = (e) => e.message + (e.cause?.message ? ' (' + e.cause.message + ')' : '')
 const refused = []
+const onlyWhatWaited = (s) => {
+  const waits = s.status === '${WAITING}'
+  const { internalMetadata, toolCall } = s.metadata ?? {}
+  if (!waits && !internalMetadata?.statusTransitions?.some((m) => m.updatedStatus === '${WAITING}')) return {}
+  const mcp = waits && s.requestedInteraction?.permission?.resource?.action === 'mcp'
+  return {
+    status: s.status,
+    ...(waits && { requestedInteraction: s.requestedInteraction }),
+    metadata: { internalMetadata, ...(mcp && { toolCall }) }
+  }
+}
+const readAsk = async (port) => {
+  for (const id of [cascadeId, ...JSON.parse(text)]) {
+    const read = await post(port, 'GetCascadeTrajectory', { cascadeId: id }).catch((e) => {
+      if (id === cascadeId) throw e
+    })
+    const { trajectoryId, steps = [] } = read?.trajectory ?? {}
+    if (steps.some((s) => s.status === '${WAITING}'))
+      return { now: Date.now(), conversationId: id, trajectory: { trajectoryId, steps: steps.map(onlyWhatWaited) } }
+  }
+  return {}
+}
 const oneCall = {
-  '${AGY_RENAME}': () => [
-    'UpdateConversationAnnotations',
-    { cascadeId, annotations: { title: text }, mergeAnnotations: true }
-  ],
-  '${AGY_CANCEL_STEP}': () => ['CancelCascadeSteps', { cascadeId, stepIndices: [Number(text)] }],
-  '${AGY_LIST_TASKS}': () => ['ListBackgroundTasks', { cascadeId }]
+  '${AGY_RENAME}': (port) =>
+    post(port, 'UpdateConversationAnnotations', { cascadeId, annotations: { title: text }, mergeAnnotations: true }),
+  '${AGY_CANCEL_STEP}': (port) => post(port, 'CancelCascadeSteps', { cascadeId, stepIndices: [Number(text)] }),
+  '${AGY_LIST_TASKS}': (port) => post(port, 'ListBackgroundTasks', { cascadeId }),
+  '${AGY_READ_ASK}': readAsk,
+  '${AGY_REPLY}': (port) => post(port, 'HandleCascadeUserInteraction', JSON.parse(text))
 }[action]
 const again = () => new Promise((done) => setTimeout(done, 100, Date.now() - started < ${NO_SEND_STARTS_AFTER_MS}))
 const anEscLeftUnread = ({ status, trajectory }) => {
@@ -449,7 +479,7 @@ for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0)))
     let reply
     try {
       await post(port, 'GetStatus', {})
-      reply = await post(port, ...oneCall())
+      reply = await oneCall(port)
     } catch (e) {
       refused.push('port ' + port + ': ' + why(e))
       continue

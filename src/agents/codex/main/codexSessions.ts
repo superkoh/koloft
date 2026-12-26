@@ -835,6 +835,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         return
       }
       const name = bound.launchName
+      const forkedFrom = event.forkedNowFrom && bound.info?.sessionId
       // CODEX§17
       if (name)
         bound.transport
@@ -847,6 +848,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           : event.thread,
         event.change
       )
+      if (forkedFrom && bound.info) this.deps.forked(forkedFrom, bound.info.sessionId)
       this.listenToItsThread(bound, event.thread.id)
       // CODEX§17
       if (bound.startsWhatWaited)

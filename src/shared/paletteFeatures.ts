@@ -53,6 +53,7 @@ export interface PaletteFeature {
   words: string[]
   pane?: SettingsPaneId
   actsOnCurrent?: true
+  onlyOnceAServiceFeedsTheInbox?: true
 }
 
 export const PALETTE_FEATURES: PaletteFeature[] = [
@@ -112,8 +113,11 @@ export const PALETTE_FEATURES: PaletteFeature[] = [
     key: `settings-${p.id}`,
     label: `Settings ▸ ${p.label}`,
     words: [...p.words],
-    pane: p.id
+    pane: p.id,
+    ...(p.onlyOnceAServiceFeedsTheInbox && { onlyOnceAServiceFeedsTheInbox: true })
   }))
 ]
 
-export const ROUTABLE_FEATURES = PALETTE_FEATURES.filter((f) => !f.actsOnCurrent)
+export const ROUTABLE_FEATURES = PALETTE_FEATURES.filter(
+  (f) => !f.actsOnCurrent && !f.onlyOnceAServiceFeedsTheInbox
+)

@@ -1445,6 +1445,13 @@ body:has(> .modal-backdrop:not(.in-session)) > .wl-aside *::after {
 .set-input:focus {
   border-color: var(--accent-line);
 }
+textarea.set-input {
+  resize: vertical;
+}
+.set-input.set-count {
+  width: 70px;
+  text-align: right;
+}
 
 input.switch {
   appearance: none;

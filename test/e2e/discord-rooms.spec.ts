@@ -13,6 +13,7 @@ import {
 import {
   centerTerm,
   newSessionInWith,
+  REPLY_HANDED_OVER_BUT_IT_ECHOES_A_TAG,
   runIn,
   startSessionIn,
   terminalText,
@@ -59,7 +60,6 @@ const OWNER = { id: '555', username: 'letian' }
 const CHANNEL = '222'
 const STARTS_AND_ANSWERS_MS = 90_000
 const A_QUESTION_STILL_OWED_IS_ASKED_ON_OPENING_WITHIN_MS = 10_000
-const REPLY_HANDED_OVER_BUT_IT_ECHOES_A_TAG = 'Could not deliver to Alfred'
 const ONE_DAY_MINUTES = 1440
 const DISCORD_NO_PUSH_FLAG = 1 << 12
 const AGENT_NAME: Record<BackendId, AgentName> = {
