@@ -9,15 +9,15 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
 
 ## Commands
 
-- `npm run test:unit`  — Vitest, plain Node (jsdom for component tests), no app; the
+- `npm run test:unit` — Vitest, plain Node (jsdom for component tests), no app; the
   fast layer.
 - `npm run test:unit:changed` — the same, only the files reachable from what this
   branch changed against `main` (vitest `--changed`).
-- `npm run test:e2e`   — Playwright drives the real built app. Needs
+- `npm run test:e2e` — Playwright drives the real built app. Needs
   `npm run build` first — Playwright never builds (root AGENTS.md). On an Apple-silicon
   Mac with `tart` on PATH it launches the app in the test VM `koloft-e2e`, except the
   files that need this Mac (ADR-0057); the VM's first start clones and prepares it.
-- `npm test`           — both.
+- `npm test` — both.
 - `node scripts/real-window-mac.mjs tart|here` — the real-window layer (below); never
   part of `npm test`.
 
@@ -88,8 +88,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
 - `fixtures/fake-claude.js` is the `claude` the shim runs. It stands in only for the
   LLM. Its `KOLOFT_FAKE_*` env inputs come from `env.launchEnv`, so they hold for every
   launch in one app run; to steer one launch or one moment, it reads sentinel files under
-  `<home>`, which a spec may write at any time (Koloft spawns the pty itself, so a spec
-  has no shell to export into). What it does:
+  `<home>`, which a spec may write at any time. What it does:
   - flags: `-w <name>` makes a real `.claude/worktrees/<name>` on branch
     `worktree-<name>`; `-- <text>` types `<text>` first, in place of the canned
     startup turn (ADR-0020); `setup-token` prints a login token the way the real one
@@ -143,7 +142,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     digit picks that option and `1` runs the command; a command starting `slow ` runs on
     only once `<home>/go-run` exists; a lone Esc on it ends the turn as CC's Esc does: an `is_error` tool_result and `[Request interrupted by user for
     tool use]`, no Stop, CC§2), `/plan <text>` (asks to approve `<text>` as a plan, the
-    way `/bash` asks; its dialog waits for Shift+Tab, which approves, CC§14), `/busy` (a turn held open ~30 s, or as many ms as `<home>/fake-claude-busy-ms` holds),
+    way `/bash` asks; its dialog waits for Shift+Tab, which approves, CC§14),
+    `/helpers <command>||…` and `/reads <path>||…` (helpers' asks, or one reply's, all at
+    once; `1` runs, Esc refuses, CC§14), `/busy` (a turn held open ~30 s, or as many ms as `<home>/fake-claude-busy-ms` holds),
     `/rate-limited` (a turn held as long as `/busy`'s, then ended by a 429 as CC's is: the
     error line, an `isApiErrorMessage` record, StopFailure and no Stop, CC§34), `/hold` (a turn held
     open until a lone Esc, which ends it with `[Request interrupted by user]` and no
@@ -158,7 +159,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     Bash tool call: its PreToolUse and PostToolUse hooks around it, then Stop; ends
     `ran <command>`), `/send-message uds:<socket> <text>` (a SendMessage, CC§13: writes
     `<text>` to that socket as another session's message from its own, then its
-    PostToolUse, and its Stop 0.7 s later, the shortest gap measured), `/clear`,
+    PostToolUse, and its Stop 0.7 s later), `/clear`,
     `/compact` (PreCompact, a compact SessionStart, then the "Compacted" line Claude
     writes), `/compact-while-idle` (Claude compacting a finished session on its own:
     the `idle_prompt` Notification, an `auto` PreCompact and a compact SessionStart,
@@ -247,8 +248,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   the machine and gives the Mac account a token; what the machine's app-server did lands
   in the machine home's `fake-codex-*.jsonl` (`machineCodexLog`). While
   `<home>/fake-codex-renamed-elsewhere` holds a name, `thread/list` alone lists every
-  thread under that name and no event reaches an open tab — a name only Koloft's listing
-  sees.
+  thread under that name and no event reaches an open tab.
 - Antigravity sessions: the `agy` is fixtures/fake-agy.js, installed per case by
   `installAgy` (helpers/env.ts, sets `KOLOFT_AGY_CMD` and adds an API-key account);
   without it agy reads as not installed. It asks agy's trust question unless the owner's

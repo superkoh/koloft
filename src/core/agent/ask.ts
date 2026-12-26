@@ -57,9 +57,10 @@ export type AnswerOutcome =
         | 'cannot-answer-this-kind'
         | 'on-its-way'
         | 'started-in-the-terminal'
-        | 'picks-may-still-be-ticked'
         | 'unsent-words-in-the-way'
         | 'not-this-ask'
+        | 'behind-another-ask'
+        | 'only-in-the-terminal'
     }
   | { refused: 'does-not-fit-the-questions'; questions: Question[] }
 

@@ -18,7 +18,7 @@ import {
   asksWhatKoloftCannotSee,
   inputNotProbed,
   NO_LONGER_OPEN,
-  PICKS_MAY_STILL_BE_TICKED,
+  ONLY_IN_THE_TERMINAL,
   SessionAsks,
   SHOWS_NO_DIALOG,
   STARTED_IN_THE_TERMINAL,
@@ -34,8 +34,6 @@ import {
 } from '../../../../src/agents/claude/main/claudeAsks'
 
 const TAB = 'pty-x-1'
-// CODEX§3 AGY§14
-const KEY_THAT_SAYS_YES = { codex: 'y', agy: '1' } as const
 const A_SCREEN_WITH_NO_MESSAGE_BOX = {
   screen: async () => [],
   couldNotBringTheDraftBack: () => {}
@@ -213,43 +211,31 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   })
 
   // CC§12 CC§14
-  it('a dialog answered yes at the Mac lets go of no question whose hook came while that dialog was up', async () => {
+  it('a dialog answered yes at the Mac lets go of its own hook and of no other that came while it was up', async () => {
     const { asks, asksChanged } = setup()
     const watcher = await watchAsksOnceArmed(asks, asksChanged)
     const claude = agentsOf.get(asks)!.ownerOfTab(MANAGED) as unknown as ClaudeAsks
-    claude.dialogDrawn(MANAGED)
+    const onAskSeen = vi.spyOn(claude, 'onAsk')
+    claude.boxShows(MANAGED, 'approve Bash: rm -rf build')
     drop(hookFile(MANAGED, 'ask', '1'), BASH)
     await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toContain('rm -rf build'))
-    drop(hookFile(MANAGED, 'ask', '2'), { tool_name: 'Bash', tool_input: { command: 'make' } })
-    await vi.waitFor(() =>
-      expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\nmake\n```')
-    )
-    claude.answeredOnScreen(MANAGED)
+    const next = { tool_name: 'Bash', tool_input: { command: 'make' } }
+    drop(hookFile(MANAGED, 'ask', '2'), next)
+    await vi.waitFor(() => expect(onAskSeen).toHaveBeenCalledWith(MANAGED, next, '2'))
+    claude.boxShows(MANAGED, 'approve Bash: make')
+    expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '1'), 'utf8'))).toEqual({})
     expect(fs.existsSync(hookFile(MANAGED, 'answer', '2'))).toBe(false)
     expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\nmake\n```')
     watcher()
   })
 
   // CC§12 CC§14
-  it('the hook a yes at the Mac lets go is the first one to come after its dialog drew: not one left from an earlier dialog, and one that comes only after the yes is let go as it comes, never asked, unless it comes later than a hook of that dialog could', async () => {
+  it('a hook that comes only after its dialog was answered yes at the Mac is let go as it comes, never asked, unless it comes later than a hook of that dialog could', async () => {
     const { asks, asksChanged } = setup()
     const watcher = await watchAsksOnceArmed(asks, asksChanged)
     const claude = agentsOf.get(asks)!.ownerOfTab(MANAGED) as unknown as ClaudeAsks
-    claude.dialogDrawn(MANAGED)
-    drop(hookFile(MANAGED, 'ask', '1'), BASH)
-    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toContain('rm -rf build'))
-    claude.dialogDrawn(MANAGED)
-    drop(hookFile(MANAGED, 'ask', '2'), { tool_name: 'Bash', tool_input: { command: 'make' } })
-    await vi.waitFor(() =>
-      expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\nmake\n```')
-    )
-    claude.answeredOnScreen(MANAGED)
-    expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '2'), 'utf8'))).toEqual({})
-    expect(dialogOf(asks, MANAGED)).toBeUndefined()
-
-    claude.dialogDrawn(MANAGED)
-    claude.answeredOnScreen(MANAGED)
-    asksChanged.length = 0
+    claude.boxShows(MANAGED, 'approve Bash: ls')
+    claude.boxShows(MANAGED, null)
     drop(hookFile(MANAGED, 'ask', '3'), { tool_name: 'Bash', tool_input: { command: 'ls' } })
     await vi.waitFor(() =>
       expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '3'), 'utf8'))).toEqual({})
@@ -257,8 +243,8 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(dialogOf(asks, MANAGED)).toBeUndefined()
     expect(asksChanged).toEqual([])
 
-    claude.dialogDrawn(MANAGED)
-    claude.answeredOnScreen(MANAGED)
+    claude.boxShows(MANAGED, 'approve Bash: pwd')
+    claude.boxShows(MANAGED, null)
     const answeredAt = Date.now()
     vi.spyOn(Date, 'now').mockReturnValue(
       answeredAt + A_HOOK_COMES_AFTER_ITS_DIALOG_CLOSED_WITHIN_MS
@@ -574,10 +560,11 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   })
 
   // CC§12 CC§14
-  it('an answer from the card of an older Claude approval, while Koloft’s keys for the newer one are on their way, is told what it was told before, not that an answer is on its way; one from the newer card is told to wait', async () => {
+  it('an answer from the card of an older Claude approval that is over, while Koloft’s keys for the newer one are on their way, is told what it was told before, not that an answer is on its way; one from the newer card is told to wait', async () => {
     const { asks } = answeredByKeysItCannotSeeClose()
     onAsk(asks, MANAGED, BASH)
     const older = asks.askNow(MANAGED)!.id
+    toolDone(asks, MANAGED, { name: 'Bash', input: BASH.tool_input })
     onAsk(asks, MANAGED, { ...BASH, tool_input: { command: 'rm -rf dist', description: 'Clean' } })
     const newer = asks.askNow(MANAGED)!.id
     expect(newer).not.toBe(older)
@@ -664,21 +651,23 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     await vi.waitFor(() => expect(typeNow).toBeDefined())
     approval = { id: 8 }
     typeNow!()
-    expect(await answering).toBe(NO_LONGER_OPEN)
+    expect(await answering).toContain(NO_LONGER_OPEN)
     expect(typed).toEqual([])
   })
 
-  it('an answer to a Codex approval that went away while Koloft tried it in place, with the same approval asked again, is refused and presses nothing', async () => {
-    let approval = { id: 7 }
+  it('an answer to a Codex approval that went away while Koloft tried it in place, with another approval open now, is refused with the one that waits now and presses nothing', async () => {
+    let approval: { id: number; command?: string } = { id: 7 }
     const { asks, writes } = setup({
       backendOf: () => 'codex',
       pendingApproval: () => approval,
       answerInPlace: async () => {
-        approval = { id: 8 }
+        approval = { id: 8, command: 'make' }
         return false
       }
     })
-    expect(await asks.answerSession(MANAGED, 'yes', { askId: '7' })).toBe(NO_LONGER_OPEN)
+    const refused = await asks.answerSession(MANAGED, 'yes', { askId: '7' })
+    expect(refused).toContain(NO_LONGER_OPEN)
+    expect(refused).toContain('make')
     expect(writes).toEqual([])
   })
 
@@ -696,35 +685,100 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(writes.map((w) => w.data)).toEqual(['y'])
   })
 
-  // CODEX§3 AGY§10
-  it.each(['codex', 'agy'] as const)(
-    'a %s approval whose place a second one takes while the session still waits for approval: the second is told as asked, the answer to the first counts as taken, and the second takes an answer at once',
-    async (backend) => {
-      let approval: { id: number; command: string } | undefined = { id: 0, command: 'touch a.txt' }
-      const { asks, session, writes, asksChanged, askMayHaveChanged } = setup({
-        backendOf: () => backend,
-        status: () => 'approval',
-        pendingApproval: () => approval
-      })
-      const asked: string[] = []
-      asks.listen({ asked: (_t, ask) => void asked.push(ask.id) })
-      askMayHaveChanged(MANAGED)
-      expect(asked).toEqual(['0'])
-      session.takesKeys = false
-      const first = asks.answerSession(MANAGED, 'yes', { askId: '0' })
-      const yes = KEY_THAT_SAYS_YES[backend]
-      await vi.waitFor(() => expect(writes.map((w) => w.data)).toEqual([yes]))
-      asksChanged.length = 0
-      approval = { id: 1, command: 'touch b.txt' }
-      askMayHaveChanged(MANAGED)
-      expect(asksChanged).toEqual([MANAGED])
-      expect(asked).toEqual(['0', '1'])
-      expect(await first).toBeUndefined()
-      session.takesKeys = true
-      expect(await asks.answerSession(MANAGED, 'yes', { askId: '1' })).toBeUndefined()
-      expect(writes.map((w) => w.data)).toEqual([yes, yes])
+  // CODEX§3
+  it('a Codex approval whose place a second one takes while the session still waits for approval: the second is told as asked, the answer to the first counts as taken, and the second takes an answer at once', async () => {
+    let approval: { id: number; command: string } | undefined = { id: 0, command: 'touch a.txt' }
+    const { asks, session, writes, asksChanged, askMayHaveChanged } = setup({
+      backendOf: () => 'codex',
+      status: () => 'approval',
+      pendingApproval: () => approval
+    })
+    const asked: string[] = []
+    asks.listen({ asked: (_t, ask) => void asked.push(ask.id) })
+    askMayHaveChanged(MANAGED)
+    expect(asked).toEqual(['0'])
+    session.takesKeys = false
+    const first = asks.answerSession(MANAGED, 'yes', { askId: '0' })
+    await vi.waitFor(() => expect(writes.map((w) => w.data)).toEqual(['y']))
+    asksChanged.length = 0
+    approval = { id: 1, command: 'touch b.txt' }
+    askMayHaveChanged(MANAGED)
+    expect(asksChanged).toEqual([MANAGED])
+    expect(asked).toEqual(['0', '1'])
+    expect(await first).toBeUndefined()
+    session.takesKeys = true
+    expect(await asks.answerSession(MANAGED, 'yes', { askId: '1' })).toBeUndefined()
+    expect(writes.map((w) => w.data)).toEqual(['y', 'y'])
+  })
+
+  // AGY§10 AGY§14 AGY§16
+  it('an Antigravity approval whose place a second one takes while the session still waits for approval: the second is told as asked; a late answer to the first, however often it is sent, is refused as no longer open, names the second and reaches the session by no route; the second takes its own answer, words and all, with no key pressed', async () => {
+    let approval = { id: 'c1:4', command: 'touch a.txt' }
+    const reached: string[] = []
+    const { asks, writes, answered, askMayHaveChanged } = setup({
+      backendOf: () => 'agy',
+      status: () => 'approval',
+      pendingApproval: () => approval,
+      answerInPlace: async (_tab, reply) => (reached.push(`${approval.command}: ${reply}`), {})
+    })
+    const asked: string[] = []
+    asks.listen({ asked: (_t, ask) => void asked.push(ask.id) })
+    askMayHaveChanged(MANAGED)
+    approval = { id: 'c1:5', command: 'rm -rf build' }
+    askMayHaveChanged(MANAGED)
+    expect(asked).toEqual(['c1:4', 'c1:5'])
+    const lateYes = () => asks.answerSession(MANAGED, 'yes', { askId: 'c1:4' })
+    for (const refused of [await lateYes(), await lateYes()]) {
+      expect(refused).toContain(NO_LONGER_OPEN)
+      expect(refused).toContain('rm -rf build')
     }
-  )
+    expect([reached, answered]).toEqual([[], []])
+    expect(asks.askNow(MANAGED)?.id).toBe('c1:5')
+    const said: string[] = []
+    const words = 'only delete the cache'
+    const taken = await asks.answerSession(MANAGED, words, {
+      askId: 'c1:5',
+      sayAsItsOwnMessage: async (w) => void said.push(w)
+    })
+    expect(taken).toBeUndefined()
+    expect(reached).toEqual([`rm -rf build: ${words}`])
+    expect(said).toEqual([])
+    expect(writes).toEqual([])
+  })
+
+  // AGY§14 AGY§16
+  it('an answer an Antigravity session does not take in place presses no key and is refused with words that it may not have arrived and to look in its terminal, and the ask stays open; when another ask is open by then, the answer is told its own is no longer open and which one is', async () => {
+    const colour: CodexQuestion = {
+      id: 'c1:7',
+      questions: [{ question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Green' }] }]
+    }
+    let approval: { id: string; command: string } | undefined = { id: 'c1:4', command: 'ls' }
+    let nextOpens = (): void => {}
+    const { asks, writes } = setup({
+      backendOf: () => 'agy',
+      status: () => 'approval',
+      pendingApproval: () => approval,
+      pendingQuestion: () => colour,
+      answerInPlace: async () => (nextOpens(), false)
+    })
+    for (const reply of ['yes', 'no', 'only list the cache'])
+      expect(await asks.answerSession(MANAGED, reply)).toBe(ONLY_IN_THE_TERMINAL)
+    expect(ONLY_IN_THE_TERMINAL).toMatch(/cannot say that this answer arrived/)
+    expect(ONLY_IN_THE_TERMINAL).not.toMatch(/nothing was answered/)
+    expect(ONLY_IN_THE_TERMINAL).toMatch(/in its terminal/)
+    expect(asks.askNow(MANAGED)?.id).toBe('c1:4')
+    nextOpens = () => void (approval = { id: 'c1:5', command: 'rm -rf build' })
+    const refused = await asks.answerSession(MANAGED, 'yes', { askId: 'c1:4' })
+    expect(refused).toContain(NO_LONGER_OPEN)
+    expect(refused).toContain('rm -rf build')
+    nextOpens = () => {}
+    approval = undefined
+    for (const reply of ['2', 'no'])
+      expect(await asks.answerSession(MANAGED, reply)).toBe(ONLY_IN_THE_TERMINAL)
+    expect(await asks.answerSession(MANAGED, 'blue')).toContain('one option')
+    expect(asks.askNow(MANAGED)?.id).toBe('c1:7')
+    expect(writes).toEqual([])
+  })
 
   // CODEX§3 AGY§10
   it('an approval shown ahead of a Codex question still open leaves the answer to that question waiting, and a second answer still on its way', async () => {
@@ -774,7 +828,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   })
 
   // AGY§14
-  it('an Antigravity question that takes several picks takes their numbers or names split by commas, gets no buttons, and is pressed as each digit then Enter; own words go in as for one pick; a whole line naming one option counts though the name holds a comma, and more or fewer picks than the question takes are refused with its limits', async () => {
+  it('an Antigravity question that takes several picks gets no buttons, and an answer with fewer lines than there are questions is refused with how many picks each line may hold', async () => {
     const fruits = {
       question: 'Which fruits?',
       options: [{ label: 'Apple' }, { label: 'Banana' }, { label: 'Cherry' }],
@@ -786,30 +840,16 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
       options: [{ label: 'Red' }, { label: 'Blue' }],
       ownWords: true as const
     }
-    let question: CodexQuestion = { id: 'hook:1', questions: [fruits] }
     const { asks, writes } = setup({
       backendOf: () => 'agy',
-      pendingQuestion: () => question
+      pendingQuestion: () => ({ id: 'c1:2', questions: [fruits, colour] })
     })
-    const pressed = async (reply: string): Promise<string[]> => {
-      writes.length = 0
-      expect(await asks.answerSession(MANAGED, reply)).toBeUndefined()
-      return writes.map((w) => w.data)
-    }
+    const question: CodexQuestion = { id: 'c1:1', questions: [fruits] }
     expect(dialogView(pendingAskOf(stored(question)), 'Antigravity').choices).toEqual([])
-    expect(await pressed('cherry, 1')).toEqual(['1', '3', '\r'])
-    expect(await pressed('A ripe mango')).toEqual(['4', 'A ripe mango', '\r'])
-    question = { id: 'hook:2', questions: [fruits, colour] }
     expect(await asks.answerSession(MANAGED, '1, 3')).toBe(
       'Reply with one line per question: a number (or several, split by commas, where it takes more than one) or your own answer.'
     )
-    expect(await pressed('1, 3\n2')).toEqual(['1', '3', '\r', '2'])
-
-    question = {
-      id: 'hook:4',
-      questions: [{ ...fruits, options: [{ label: 'Red, dark' }, { label: 'Blue' }] }]
-    }
-    expect(await pressed('red, dark')).toEqual(['1', '\r'])
+    expect(writes).toEqual([])
   })
 })
 
@@ -853,85 +893,37 @@ describe('SessionAsks: an answer typed as keys counts only once the session show
     expect(await answered).toBeUndefined()
   })
 
-  for (const backend of ['codex', 'agy'] as const)
-    for (const [what, approval] of [
-      ['question', undefined],
-      ['approval', { id: 7 }]
-    ] as const)
-      it(`a second answer to one ${backend} ${what} while the first one's keys go in, or wait to be seen taken, is told to wait and reaches the session by no route, though the dialog's id changed meanwhile; once the first is not taken, a new answer goes in`, async () => {
-        let id = 'hook:1'
-        let viaApi = false
-        let inPlaceTries = 0
-        const { asks, writes } = codexAsking(
-          {
-            backendOf: () => backend,
-            pendingQuestion: () => (approval ? undefined : { ...COLOUR, id }),
-            answerInPlace: async () => (++inPlaceTries, viaApi && {})
-          },
-          approval
-        )
-        const first = asks.answerSession(TAB, approval ? 'yes' : '1')
-        await vi.advanceTimersByTimeAsync(0)
-        expect(writes.length).toBeGreaterThan(0)
-        id = 'traj:4'
-        viaApi = true
-        expect(await asks.answerSession(TAB, approval ? 'no' : '2')).toBe(ANSWER_ON_ITS_WAY)
-        await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS / 2)
-        expect(await asks.answerSession(TAB, approval ? 'no' : '2')).toBe(ANSWER_ON_ITS_WAY)
-        const firstKeys = [approval ? KEY_THAT_SAYS_YES[backend] : '1']
-        expect(writes.map((w) => w.data)).toEqual(firstKeys)
-        expect(inPlaceTries).toBe(1)
-        await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
-        expect(await first).toBe(ANSWER_NOT_TAKEN)
-        expect(await asks.answerSession(TAB, approval ? 'yes' : '1')).toBeUndefined()
-        expect(inPlaceTries).toBe(2)
-      })
-
-  // AGY§14
-  const FRUITS_TAKING_SEVERAL = {
-    question: 'Which fruits?',
-    options: [{ label: 'Apple' }, { label: 'Banana' }, { label: 'Cherry' }],
-    multiSelect: true as const
-  }
-
-  it("an Antigravity question that takes several picks, whose ticks Koloft pressed but the session did not take, is left to the owner: a later answer presses nothing, so it cannot untick them, though the dialog's id changed meanwhile; another several-pick question, and the same one asked again once its dialog is gone, are answered as usual", async () => {
-    const several = (question: string, id: string): CodexQuestion => ({
-      id,
-      questions: [{ ...FRUITS_TAKING_SEVERAL, question }]
-    })
-    let asked = several('Which fruits?', 'hook:1')
-    const { asks, writes, session } = codexAsking({
-      backendOf: () => 'agy',
-      pendingQuestion: () => asked
-    })
-    const answering = asks.answerSession(TAB, '1, 3')
-    await vi.advanceTimersByTimeAsync(0)
-    expect(await asks.answerSession(TAB, '2')).toBe(ANSWER_ON_ITS_WAY)
-    await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS * 2)
-    expect(await answering).toBe(ANSWER_NOT_TAKEN)
-    const pressedOnce = writes.length
-    expect(pressedOnce).toBeGreaterThan(0)
-
-    asked = several('Which fruits?', 'traj:4')
-    expect(await asks.answerSession(TAB, '1, 3')).toBe(PICKS_MAY_STILL_BE_TICKED)
-    expect(await asks.answerSession(TAB, '2')).toBe(PICKS_MAY_STILL_BE_TICKED)
-    expect(writes).toHaveLength(pressedOnce)
-
-    session.takesKeys = true
-    const taken = async (): Promise<string | undefined> => {
-      const answered = asks.answerSession(TAB, '2')
+  for (const [what, approval] of [
+    ['question', undefined],
+    ['approval', { id: 7 }]
+  ] as const)
+    it(`a second answer to one Codex ${what} while the first one's keys go in, or wait to be seen taken, is told to wait and reaches the session by no route, though the dialog's id changed meanwhile; once the first is not taken, a new answer goes in`, async () => {
+      let id = 'hook:1'
+      let viaApi = false
+      let inPlaceTries = 0
+      const { asks, writes } = codexAsking(
+        {
+          pendingQuestion: () => (approval ? undefined : { ...COLOUR, id }),
+          answerInPlace: async () => (++inPlaceTries, viaApi && {})
+        },
+        approval
+      )
+      const first = asks.answerSession(TAB, approval ? 'yes' : '1')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(writes.length).toBeGreaterThan(0)
+      id = 'traj:4'
+      viaApi = true
+      expect(await asks.answerSession(TAB, approval ? 'no' : '2')).toBe(ANSWER_ON_ITS_WAY)
+      await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS / 2)
+      expect(await asks.answerSession(TAB, approval ? 'no' : '2')).toBe(ANSWER_ON_ITS_WAY)
+      const firstKeys = [approval ? 'y' : '1']
+      expect(writes.map((w) => w.data)).toEqual(firstKeys)
+      expect(inPlaceTries).toBe(1)
       await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
-      return answered
-    }
-    asked = several('Which pies?', 'hook:2')
-    expect(await taken()).toBeUndefined()
-    const pressedTwice = writes.length
-    expect(pressedTwice).toBeGreaterThan(pressedOnce)
-
-    asked = several('Which fruits?', 'hook:3')
-    expect(await taken()).toBeUndefined()
-    expect(writes.length).toBeGreaterThan(pressedTwice)
-  })
+      expect(await first).toBe(ANSWER_NOT_TAKEN)
+      expect(await asks.answerSession(TAB, approval ? 'yes' : '1')).toBeUndefined()
+      expect(inPlaceTries).toBe(2)
+    })
 
   it('an answer waiting on a tab that closes is reported at once, not after the whole wait', async () => {
     const { asks } = codexAsking()
@@ -974,7 +966,7 @@ describe('SessionAsks: an answer typed as keys counts only once the session show
   })
 })
 
-// CC§14 CODEX§3 AGY§14
+// CC§14 CODEX§3
 describe('SessionAsks: words that are not yes or no, to an approval answered by keys, are a no with a reason', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
@@ -1019,8 +1011,7 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
 
   for (const [backend, words] of [
     ['claude', 'no, use pnpm\ninstead'],
-    ['codex', `no, use pnpm\ninstead of ${NOT_IN_A_CLAUDE_MESSAGE}`],
-    ['agy', `no, use pnpm\ninstead of ${NOT_IN_A_CLAUDE_MESSAGE}`]
+    ['codex', `no, use pnpm\ninstead of ${NOT_IN_A_CLAUDE_MESSAGE}`]
   ] as const)
     it(`${backend}: the no key alone is typed, and the words, whatever text its messages can hold, are handed over as a message of their own once the approval is gone and the turn is over`, async () => {
       const { tab, theNoIsTaken, answer, saidAsAMessage, saidBehindOthers, typed } =
@@ -1117,7 +1108,7 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
     expect(await answering).toBe(ANSWER_NOT_TAKEN)
     expect(ignored.saidAsAMessage).toEqual([])
 
-    const goesOn = approvalOf('agy')
+    const goesOn = approvalOf('codex')
     const again = goesOn.answer('use pnpm instead')
     await vi.advanceTimersByTimeAsync(0)
     goesOn.theNoIsTaken('working')
@@ -1164,6 +1155,7 @@ describe('Claude Code: an ask its hook holds for an answer from Discord', () => 
       onThisMac: (tab) => tab === 'here',
       onScreenNoSoonerThan: () => Date.now(),
       asksInTheBrowser: () => {},
+      waitsForApproval: () => {},
       ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     const marker = (tab: string): boolean => fs.existsSync(path.join(dir, `${tab}.answerable`))
@@ -1183,6 +1175,7 @@ describe('Claude Code: an ask its hook holds for an answer from Discord', () => 
       onThisMac: () => true,
       onScreenNoSoonerThan: () => Date.now(),
       asksInTheBrowser: () => {},
+      waitsForApproval: () => {},
       ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     claude.answersMayComeFromElsewhere('here', true)
@@ -1292,6 +1285,7 @@ describe('Claude Code: an ask read from its transcript', () => {
       onThisMac: () => true,
       onScreenNoSoonerThan: () => Date.now(),
       asksInTheBrowser: () => {},
+      waitsForApproval: () => {},
       ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     const ask = QUESTION as AskPayload
@@ -1333,6 +1327,7 @@ describe('Claude Code: a question in a tab on another machine', () => {
       showsDialogsClosing: () => false,
       onThisMac: () => false,
       asksInTheBrowser: () => {},
+      waitsForApproval: () => {},
       onScreenNoSoonerThan: () => pullBefore,
       ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })

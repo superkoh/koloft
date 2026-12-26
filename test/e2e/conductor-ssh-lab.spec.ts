@@ -37,6 +37,7 @@ import {
   useRealClaudeOnTheMachine,
   type SshLab
 } from './helpers/docker'
+import { rowOfTab } from './helpers/remoteTab'
 import { startFakeDiscord, type FakeDiscord } from './helpers/fakeDiscord'
 
 const OWNER = { id: '555', username: 'letian' }
@@ -303,8 +304,8 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
     )
   })
 
-  // AGY§11 AGY§29
-  test('E-SSH-C4: a REAL agy on the machine asks to run a command, and other words from the butler’s koloft session answer press its no key alone through ssh and tmux and reach its model as the next prompt once that turn is over, the command never run; it then asks questions there, each showing its row waiting for approval; the butler’s koloft session answer, said from Discord, answers one; and one the owner already pressed a key on in its tab is left to the owner, who answers it there (downloads agy, spends nothing)', async ({
+  // AGY§11 AGY§16 AGY§29
+  test('E-SSH-C4: a REAL agy on the machine asks to run a command, and other words from the butler’s koloft session answer reach its model as a no that carries them, the command never run; it then asks questions there, each showing its row waiting for approval; the butler’s koloft session answer, said from Discord, answers one; and one the owner already pressed a key on in its tab is left to the owner, who answers it there (downloads agy, spends nothing)', async ({
     env
   }) => {
     test.setTimeout(A_FIRST_AGY_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
@@ -347,14 +348,19 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
             .split('\n')
             .filter(Boolean)
             .flatMap((l) => (JSON.parse(l) as { ran?: string }).ran ?? [])
-        const asks = async (question: string): Promise<string> => {
-          await typeIntoRemote(page, tabId, `ask_question: ${question}`)
+        const waitsOn = async (named: string): Promise<void> => {
           await expect
             .poll(async () => (await row())?.status, {
               timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
             })
             .toBe('approval')
-          return (await row())!.sessionId!
+          await expect(rowOfTab(page, tabId).locator('.ws-tab-act')).toHaveText(named, {
+            timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+          })
+        }
+        const asks = async (question: string): Promise<void> => {
+          await typeIntoRemote(page, tabId, `ask_question: ${question}`)
+          await waitsOn(`Asks: ${question.split('|')[0]}`)
         }
         const doneWith = async (pick: string): Promise<void> => {
           await expect
@@ -369,22 +375,12 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
             .toMatch(/^(waiting|idle)$/)
         }
 
-        // AGY§14
         await typeIntoRemote(page, tabId, `run_command: touch ${NEVER_MADE}`)
-        await expect
-          .poll(async () => (await row())?.status, {
-            timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
-          })
-          .toBe('approval')
+        await waitsOn(`Wants to run: touch ${NEVER_MADE}`)
         const id = (await row())!.sessionId!
         fake.say(OWNER, `/koloft session answer ${id} "use pnpm instead"`)
-        const saidToTheModel = (): string[] =>
-          runOnTarget(lab, 'kuser', `cat ${STAND_IN_LOG}`)
-            .split('\n')
-            .filter(Boolean)
-            .flatMap((l) => (JSON.parse(l) as { everyUserText: string[] }).everyUserText)
         await expect
-          .poll(() => saidToTheModel().some((said) => said.includes('use pnpm instead')), {
+          .poll(() => answers().some((a) => a.includes('use pnpm instead')), {
             timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
           })
           .toBe(true)

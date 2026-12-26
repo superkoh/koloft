@@ -4,9 +4,10 @@ import type { AddressInfo } from 'net'
 import os from 'os'
 import path from 'path'
 import { spawn, spawnSync } from 'child_process'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Machine } from '../../src/main/host/machine'
-import { agySend } from '../../src/agents/agy/main/agyMachine'
+import { agyPendingAsk, agyReply, agySend } from '../../src/agents/agy/main/agyMachine'
+import { pendingOf, replyToQuestions } from '../../src/agents/agy/main/agyApi'
 import {
   agyTranscript,
   annotationFile,
@@ -25,6 +26,18 @@ import {
 } from '../../src/agents/agy/main/agyTab'
 import { answerOf } from '../../src/main/remote/ssh'
 import { appendTranscript, writeSummaries } from './helpers/agyStore'
+import {
+  boxToRun,
+  momentOf,
+  neverAsked,
+  toolCall,
+  toRun,
+  trajectoryOf,
+  waitedAndRan,
+  waitedAndWasRefused,
+  waits
+} from './helpers/agySteps'
+import { standInMachine } from './helpers/standInMachine'
 import {
   leaveUnread,
   NEVER_SETTLES,
@@ -188,6 +201,7 @@ const AGY_TOKEN = 'from-the-environment'
 
 interface MachineWithAgy {
   port: number
+  asKoloftReachesIt: Machine
   run(
     action: AgyApiAction,
     stdin: string,
@@ -198,7 +212,8 @@ interface MachineWithAgy {
 
 async function machineWithAgy(
   answer: (method: string, body: unknown) => { status: number; body: unknown } | 'no answer',
-  agyInTheTab = true
+  agyInTheTab = true,
+  envThere: NodeJS.ProcessEnv = {}
 ): Promise<MachineWithAgy> {
   const pane = '4194301'
   const agy = '4194302'
@@ -243,16 +258,29 @@ esac`
   const nodeBin = path.join(home, '.koloft', 'node', 'bin')
   fs.mkdirSync(nodeBin, { recursive: true })
   fs.symlinkSync(process.execPath, path.join(nodeBin, 'node'))
+  const runs = async (
+    cmd: string,
+    stdin: string | Buffer,
+    env?: NodeJS.ProcessEnv
+  ): Promise<{ code: number | null; stdout: string; stderr: string }> => {
+    const child = spawn('/bin/sh', ['-c', cmd], {
+      env: { HOME: home, PATH: '/usr/bin:/bin', ...envThere, ...env }
+    })
+    const stdout: Buffer[] = []
+    let stderr = ''
+    child.stdout.on('data', (d) => stdout.push(d))
+    child.stderr.on('data', (d) => (stderr += d))
+    child.stdin.end(stdin)
+    const code = await new Promise<number | null>((r) => child.on('close', r))
+    return { code, stdout: answerOf(cmd, Buffer.concat(stdout)).toString('utf8'), stderr }
+  }
   return {
     port,
+    asKoloftReachesIt: standInMachine('devbox', {
+      run: (cmd, options) => runs(cmd, options?.input ?? '')
+    }),
     run: async (action, stdin, env) => {
-      const child = spawn('/bin/sh', ['-c', agyApiCmd('k-tab', 'c1', action)], {
-        env: { HOME: home, PATH: '/usr/bin:/bin', ...env }
-      })
-      let stderr = ''
-      child.stderr.on('data', (d) => (stderr += d))
-      child.stdin.end(stdin)
-      const code = await new Promise<number | null>((r) => child.on('close', r))
+      const { code, stderr } = await runs(agyApiCmd('k-tab', 'c1', action), stdin, env)
       return { code, stderr }
     },
     close: () => {
@@ -347,6 +375,206 @@ it('the script that hands a message to agy on a remote machine counts a message 
   } finally {
     machine.close()
   }
+})
+
+// AGY§16 AGY§29
+describe('the script that reads and answers what an agy on a remote machine asks', () => {
+  type Trajectory = ReturnType<typeof trajectoryOf>
+  const REFUSAL = 'input not registered for step 4'
+  async function agyAsks(
+    trajectories: Record<string, Trajectory>,
+    refusal?: string,
+    envThere?: NodeJS.ProcessEnv
+  ): Promise<{ machine: Machine; replies: unknown[] }> {
+    const replies: unknown[] = []
+    const there = await machineWithAgy(
+      (method, body) => {
+        if (method === 'HandleCascadeUserInteraction') {
+          replies.push(body)
+          return refusal ? { status: 500, body: refusal } : { status: 200, body: {} }
+        }
+        if (method !== 'GetCascadeTrajectory') return { status: 200, body: {} }
+        const trajectory = trajectories[(body as { cascadeId: string }).cascadeId]
+        return trajectory
+          ? { status: 200, body: { trajectory } }
+          : { status: 500, body: 'no such conversation' }
+      },
+      true,
+      envThere
+    )
+    onTestFinished(() => there.close())
+    return { machine: there.asKoloftReachesIt, replies }
+  }
+  const [ONE, TWO, THREE] = [toRun('one'), toRun('two'), toRun('three')]
+  function clockAheadBy(ms: number): NodeJS.ProcessEnv {
+    const preload = path.join(home, 'clock-ahead.cjs')
+    fs.writeFileSync(preload, `const { now } = Date\nDate.now = () => now() + ${ms}\n`)
+    return { NODE_OPTIONS: `--require "${preload}"` }
+  }
+
+  it.each([
+    {
+      asks: 'several commands at once, none answered yet',
+      steps: [neverAsked(), waits('10.3', ONE), waits('10.1', TWO)],
+      named: { command: 'two', stepIndex: 3 }
+    },
+    {
+      asks: 'several commands at once while the box on the screen shows another one than the first to wait',
+      steps: [neverAsked(), waits('10.3', ONE), waits('10.1', TWO)],
+      screen: boxToRun('one'),
+      named: { command: 'one', stepIndex: 2 }
+    },
+    {
+      asks: 'the commands left once one ran and one was declined',
+      steps: [
+        waitedAndRan('10.1', '20', ONE),
+        waitedAndWasRefused('10.2', '21', TWO),
+        waits('10.4', toRun('café “ü”')),
+        waits('10.3', THREE)
+      ],
+      named: { command: 'café “ü”', stepIndex: 3 }
+    },
+    {
+      asks: 'to use an MCP tool',
+      steps: [
+        waits(
+          '10',
+          { permission: { resource: { action: 'mcp', target: 'probe/ping' } } },
+          toolCall('call_mcp_tool', {
+            ServerName: 'probe',
+            ToolName: 'ping',
+            Arguments: { host: 'example.com' }
+          })
+        )
+      ],
+      named: {
+        mcp: {
+          target: 'probe/ping',
+          call: { ServerName: 'probe', ToolName: 'ping', Arguments: { host: 'example.com' } }
+        },
+        stepIndex: 1
+      }
+    },
+    {
+      asks: 'a question',
+      steps: [
+        waits('10', {
+          askQuestion: {
+            questions: [{ question: 'Which fruit?', options: [{ id: 'a', text: 'Kiwi' }] }]
+          }
+        })
+      ],
+      named: {
+        questions: [{ question: 'Which fruit?', options: [{ id: 'a', text: 'Kiwi' }] }],
+        stepIndex: 1
+      }
+    }
+  ])(
+    'names the very ask a local tab would name when agy asks $asks',
+    async ({ steps, screen, named }) => {
+      const trajectory = trajectoryOf('t9', ...steps)
+      const { machine } = await agyAsks({ c1: trajectory })
+      const readScreen = async (): Promise<string[] | undefined> => screen
+      const ask = await agyPendingAsk(machine, 'k-tab', 'c1', [], readScreen)
+      expect(ask).toMatchObject({ conversationId: 'c1', trajectoryId: 't9', ...named })
+      const asked = await pendingOf('c1', trajectory, readScreen)
+      expect(ask).toEqual({ ...asked, shownAt: expect.any(Number) })
+    }
+  )
+
+  it.each([
+    { clock: 'agrees with this one', aheadMinutes: 0 },
+    { clock: 'is ten minutes ahead of this one', aheadMinutes: 10 },
+    { clock: 'is ten minutes behind this one', aheadMinutes: -10 }
+  ])(
+    "tells when an ask began to wait by this Mac's clock, when that machine's $clock",
+    async ({ aheadMinutes }) => {
+      const A_MINUTE = 60_000
+      const ahead = aheadMinutes * A_MINUTE
+      const steps = [waits('10', ONE)]
+      const { machine } = await agyAsks(
+        { c1: trajectoryOf('t9', ...steps) },
+        undefined,
+        clockAheadBy(ahead)
+      )
+      const ask = await agyPendingAsk(machine, 'k-tab', 'c1', [], async () => undefined)
+      const missesBy = Math.abs(ask!.shownAt - (momentOf('10') - ahead))
+      expect(missesBy).toBeLessThan(A_MINUTE)
+    }
+  )
+
+  it("names a subagent's ask only while the main conversation has none, passing over a subagent agy there cannot read; a main conversation it cannot read is a failed read, not no ask", async () => {
+    const trajectories: Record<string, Trajectory> = {
+      c1: trajectoryOf('t9', waits('30', ONE)),
+      child: trajectoryOf('t-child', waits('10', TWO))
+    }
+    const { machine } = await agyAsks(trajectories)
+    const read = () =>
+      agyPendingAsk(machine, 'k-tab', 'c1', ['unknown-to-agy', 'child'], async () => undefined)
+    expect(await read()).toMatchObject({ conversationId: 'c1', command: 'one' })
+    trajectories.c1 = trajectoryOf('t9', neverAsked())
+    expect(await read()).toMatchObject({
+      conversationId: 'child',
+      trajectoryId: 't-child',
+      stepIndex: 1,
+      command: 'two'
+    })
+    trajectories.child = trajectoryOf('t-child', neverAsked())
+    expect(await read()).toBeUndefined()
+    delete trajectories.c1
+    await expect(read()).rejects.toThrow('no such conversation')
+  })
+
+  it('hands agy there the exact answer for the exact step of the conversation that asked, also words with quotes and line breaks', async () => {
+    const { machine, replies } = await agyAsks({})
+    const ask = {
+      conversationId: 'child',
+      trajectoryId: 't-child',
+      stepIndex: 4,
+      waitingSince: '',
+      shownAt: 0
+    }
+    const words = 'use "pnpm" instead,\nit\'s $HOME `faster` “ü”'
+    await agyReply(machine, 'k-tab', ask, { permission: { allow: true } })
+    await agyReply(machine, 'k-tab', ask, {
+      permission: { allow: false, userDenyInstruction: words }
+    })
+    const questions = [{ question: 'Which fruit?', options: [{ id: 'a', text: 'Kiwi' }] }]
+    const picked = replyToQuestions({ ...ask, questions }, [{ pick: 1 }])
+    await agyReply(machine, 'k-tab', ask, picked)
+    const step = { trajectoryId: 't-child', stepIndex: 4 }
+    expect(replies).toEqual([
+      { cascadeId: 'child', interaction: { ...step, permission: { allow: true } } },
+      {
+        cascadeId: 'child',
+        interaction: { ...step, permission: { allow: false, userDenyInstruction: words } }
+      },
+      {
+        cascadeId: 'child',
+        interaction: {
+          ...step,
+          askQuestion: {
+            responses: [{ question: 'Which fruit?', selectedOptionIds: ['a'] }]
+          }
+        }
+      }
+    ])
+  })
+
+  it('an answer agy there refuses, as the step waits no more, fails with its own words and is sent once', async () => {
+    const { machine, replies } = await agyAsks({}, REFUSAL)
+    const ask = {
+      conversationId: 'c1',
+      trajectoryId: 't9',
+      stepIndex: 4,
+      waitingSince: '',
+      shownAt: 0
+    }
+    await expect(agyReply(machine, 'k-tab', ask, { permission: { allow: true } })).rejects.toThrow(
+      REFUSAL
+    )
+    expect(replies).toHaveLength(1)
+  })
 })
 
 describe('the script that starts what an Esc left unread in an agy on a remote machine (AGY§16)', () => {

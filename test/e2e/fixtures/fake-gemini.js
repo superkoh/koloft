@@ -4,8 +4,11 @@ const http = require('http')
 
 const [port, title, reply, log, turnTakesMs] = process.argv.slice(2)
 const STREAM = /\/models\/([^/:]+):streamGenerateContent/
-const RUN_COMMAND_ASKED = /^run_command: (.+)$/m
+// AGY§13
+const RUN_COMMAND_ASKED = /(?:^|^\[Message\] .* content=)run_command: (.+)$/m
 const QUESTION_ASKED = /^ask_question: (.+)$/m
+const SEVERAL_CALLS_ASKED = /^at_once: (.+)$/m
+const BETWEEN_CALLS = ' | '
 // AGY§13
 const RUN_COMMAND_WAITS_AT_MOST_MS = 10_000
 
@@ -22,44 +25,75 @@ const everyUserText = (request) =>
     .filter((c) => c.role === 'user')
     .flatMap((c) => (c.parts ?? []).flatMap((p) => p.text ?? []))
 
-function commandOutput(request) {
-  const answered = partsOf(request).filter((p) => p.functionResponse)
-  const last = answered[answered.length - 1]
-  return last ? JSON.stringify(last.functionResponse.response ?? {}) : undefined
-}
+const everyResult = (request) =>
+  partsOf(request)
+    .filter((p) => p.functionResponse)
+    .map((p) => JSON.stringify(p.functionResponse.response ?? {}))
 
-function commandAskedFor(request) {
+function notYetAnswered(request, asked) {
   const parts = partsOf(request)
-  const at = parts.map((p) => RUN_COMMAND_ASKED.test(p.text ?? '')).lastIndexOf(true)
+  const at = parts.map((p) => asked.test(p.text ?? '')).lastIndexOf(true)
   if (at < 0 || parts.slice(at).some((p) => p.functionResponse)) return undefined
-  return RUN_COMMAND_ASKED.exec(parts[at].text)[1]
+  return asked.exec(parts[at].text)[1]
 }
 
-function questionAskedFor(request) {
-  const parts = partsOf(request)
-  const at = parts.map((p) => QUESTION_ASKED.test(p.text ?? '')).lastIndexOf(true)
-  if (at < 0 || parts.slice(at).some((p) => p.functionResponse)) return undefined
-  const asked = QUESTION_ASKED.exec(parts[at].text)[1]
-  const [question, ...options] = asked.split('|')
-  return { question, options, is_multi_select: false }
-}
-
-function answerFor(tools, request) {
-  if (!tools) return { text: title }
-  const question = questionAskedFor(request)
-  if (question) return { functionCall: { name: 'ask_question', args: { questions: [question] } } }
-  const command = commandAskedFor(request)
-  if (command === undefined) return { text: reply }
-  return {
-    functionCall: {
+const CALLS = new Map([
+  [
+    'run_command',
+    (command) => ({
       name: 'run_command',
       args: {
         CommandLine: command,
         WaitMsBeforeAsync: RUN_COMMAND_WAITS_AT_MOST_MS,
         toolSummary: 'stand-in command'
       }
+    })
+  ],
+  ['read_file', (file) => ({ name: 'read_file', args: { Path: file } })],
+  // AGY§13
+  [
+    'subagent_runs',
+    (command) => ({
+      name: 'invoke_subagent',
+      args: { TypeName: 'self', Role: 'helper', Prompt: `run_command: ${command}` }
+    })
+  ],
+  [
+    'ask_question',
+    (asked) => {
+      const [question, ...options] = asked.split('|')
+      return {
+        name: 'ask_question',
+        args: { questions: [{ question, options, is_multi_select: false }] }
+      }
     }
-  }
+  ]
+])
+
+function callOf(name, rest) {
+  const make = CALLS.get(name)
+  if (typeof make !== 'function') throw new Error(`fake gemini knows no call named ${name}`)
+  return make(rest)
+}
+
+function callWritten(written) {
+  const [, name, rest] = /^(\w+): (.+)$/.exec(written)
+  return callOf(name, rest)
+}
+
+function callsFor(request) {
+  const several = notYetAnswered(request, SEVERAL_CALLS_ASKED)
+  if (several !== undefined) return several.split(BETWEEN_CALLS).map(callWritten)
+  const question = notYetAnswered(request, QUESTION_ASKED)
+  if (question !== undefined) return [callOf('ask_question', question)]
+  const command = notYetAnswered(request, RUN_COMMAND_ASKED)
+  return command === undefined ? [] : [callOf('run_command', command)]
+}
+
+function partsFor(tools, request) {
+  if (!tools) return [{ text: title }]
+  const calls = callsFor(request)
+  return calls.length ? calls.map((functionCall) => ({ functionCall })) : [{ text: reply }]
 }
 
 http
@@ -77,7 +111,7 @@ http
         request = JSON.parse(body)
       } catch {}
       const tools = (request.tools ?? []).flatMap((t) => t.functionDeclarations ?? []).length
-      const ran = commandOutput(request)
+      const results = everyResult(request)
       fs.appendFileSync(
         log,
         JSON.stringify({
@@ -86,7 +120,8 @@ http
           tools,
           asked: lastUserText(request),
           everyUserText: everyUserText(request),
-          ...(ran !== undefined && { ran })
+          everyResult: results,
+          ...(results.length && { ran: results.at(-1) })
         }) + '\n'
       )
       res.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -96,7 +131,7 @@ http
             `data: ${JSON.stringify({
               candidates: [
                 {
-                  content: { role: 'model', parts: [answerFor(tools, request)] },
+                  content: { role: 'model', parts: partsFor(tools, request) },
                   finishReason: 'STOP'
                 }
               ],

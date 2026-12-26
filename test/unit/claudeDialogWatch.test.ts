@@ -16,7 +16,7 @@ function watch() {
   const closed: string[] = []
   const statesAfter: string[] = []
   const shown: boolean[] = []
-  const drawn: string[] = []
+  const boxes: (string | null | undefined)[] = []
   const w = new ClaudeDialogWatch({
     watchedProcess: (tabId) => processes.get(tabId),
     reply: (tabId, text) => void replies.push([tabId, text]),
@@ -25,9 +25,9 @@ function watch() {
       closed.push(tabId)
       statesAfter.push(stateAfter)
     },
-    drawn: (tabId) => void drawn.push(tabId)
+    box: (_tabId, words) => void boxes.push(words)
   })
-  return { w, processes, replies, closed, statesAfter, shown, drawn }
+  return { w, processes, replies, closed, statesAfter, shown, boxes }
 }
 
 describe('ClaudeDialogWatch — a local Claude tab tells Koloft when its dialog closes', () => {
@@ -46,16 +46,30 @@ describe('ClaudeDialogWatch — a local Claude tab tells Koloft when its dialog 
     expect(closed).toEqual(['t1'])
   })
 
-  it('a dialog followed straight by another counts as closed, and each new dialog as drawn once; the program ending does not', () => {
-    const { w, closed, drawn } = watch()
+  it('a dialog followed straight by another counts as closed; the program ending does not', () => {
+    const { w, closed } = watch()
     w.data('t1', QUERY + blocked('approve Bash: ls') + blocked('approve Bash: ls'))
     expect(closed).toEqual([])
-    expect(drawn).toEqual(['t1'])
     w.data('t1', blocked('approve Bash: make'))
     expect(closed).toEqual(['t1'])
-    expect(drawn).toEqual(['t1', 't1'])
     w.data('t1', frame('state=clear'))
     expect(closed).toEqual(['t1'])
+  })
+
+  // CC§14
+  it('tells the words of the box on screen once for each box, that no box shows once it is gone, and that it knows nothing any more when a new program starts or the tab is forgotten', () => {
+    const { w, processes, boxes } = watch()
+    w.data('t1', QUERY + frame('state=working') + frame('state=working'))
+    expect(boxes).toEqual([null])
+    w.data('t1', blocked('approve Bash: ls') + blocked('approve Bash: ls'))
+    w.data('t1', blocked('approve Bash: make') + frame('state=idle'))
+    expect(boxes.splice(0)).toEqual([null, 'approve Bash: ls', 'approve Bash: make', null])
+    processes.set('t1', {})
+    w.data('t1', 'banner')
+    expect(boxes.splice(0)).toEqual([undefined])
+    w.data('t1', QUERY + blocked('approve Read: /a.txt'))
+    w.forget('t1')
+    expect(boxes).toEqual(['approve Read: /a.txt', undefined])
   })
 
   it('tells when a permission or question dialog comes on screen and leaves it, and what claude went on to: working once answered, idle once turned down', () => {

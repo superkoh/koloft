@@ -714,8 +714,58 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   that turn sends no `idle`. (agy 1.5.10, Linux arm64, Docker with no network, a python
   pty answering the terminal's queries, `AGY_CLI_OSC7501=on`, fake Gemini server,
   2026-11-20, 1 run.)
-- **Two commands the model calls in one reply are asked one after the other, and with no
-  hook the second `blocked` follows the first with nothing between.** 2026-12-05, agy
+- **Since 1.6.2 the commands of one reply all wait for a yes at the same time; the screen
+  shows one box after the other.** Up to 1.6.1 agy asked for them one at a time (next
+  bullet). 2026-12-25, agy 1.6.4, 1.6.2, 1.6.1 and 1.4.0 (macOS arm64 from the manifest),
+  the API-key route, a stand-in Gemini server whose first reply held two to four calls, a
+  fresh `--gemini_dir` with onboarding and trust seeded, a python pty with pyte that
+  answers the terminal's queries, hooks and a title script appending what they get to one
+  file, `GetCascadeTrajectory` (§16) read beside the screen.
+
+  | One reply holds | 1.6.2 and 1.6.4 | 1.4.0 and 1.6.1 |
+  |---|---|---|
+  | several `run_command`, or commands and `read_file` outside the folder | every step `WAITING` together | the first `WAITING`, the others `PENDING` until it is done |
+  | a `write_file` or an `ask_question` among them | it and what comes after it stay `PENDING` until the ones before are done | the same |
+
+  - **Which one the box shows.** Each later box is the step of the lowest index among those
+    already waiting when the one before left; when none was, the one that began to wait
+    first after that (the `WAITING` entry in its
+    `metadata.internalMetadata.statusTransitions`). The first box is the step that began to
+    wait first, unless others began within about 2 ms: then it can be any of them, and nothing
+    in the API tells which. macOS, 1.6.4 and 1.6.2, two to four asks: right for 152 of 152
+    boxes. Linux arm64, 1.6.4, Docker, `PreToolUse` hooks that take 120 ms, four commands in
+    one reply, 80 runs, 2026-12-25: right for all 240 later boxes and for 53 of 80 first
+    ones. In the other 27 the step in the box had begun to wait 0.18 to 1.85 ms after the
+    first; it was the lowest step in 16.
+  - **What the box draws** (1.6.4): the last `─` line across the screen, `Requesting
+    permission for:`, the whole command indented by three spaces and wrapped, `Run this
+    command?`, `> 1. Yes, run command`; for a read `Read: <path>`, `Reason: outside
+    workspace`, `Allow access to this file?`, `> 1. Yes, allow access`. So with several steps
+    waiting the screen tells which one is asked, also over SSH, where no 7501 frame comes.
+  - **The `PreToolUse` hooks fire in any order around the first box**, so the last hook does
+    not name it. A command's `PostToolUse` fires once it has run, which can be long after the
+    next box came.
+  - After `1`, 7501 sends `blocked` for the next box at once, sometimes after a `working`,
+    and for two commands that are the same sometimes nothing. The title script gets a new
+    line at each change of box. After `4`: that step `ERROR`, all others `CANCELED`, `idle`.
+  - An answer by step through the local API (§16) reaches exactly that step, whichever box
+    shows. When it is the one in the box, the box goes and the next one shows by itself, and
+    after the last one it closes; a step that is not in the box leaves the box as it is. A no
+    that way ends that step alone, and the turn goes on.
+  - The `msg` of a `blocked` frame has the command's line breaks and runs of spaces as one
+    space, so it does not tell two such commands apart.
+  - **MCP tool calls are asked one after the other**, in 1.6.4 and 1.6.1 alike: the first
+    step `WAITING`, the other tool call and a command behind it `PENDING` until it is done
+    (macOS, 2026-12-25, the setup above with one stdio MCP server). The waiting step's
+    `metadata.toolCall.argumentsJson` holds the whole call, `{ServerName, ToolName,
+    Arguments}`, as it does a command's.
+- **A subagent's ask says so in `blocked`, not what it asks.** The frame reads
+  `blocked:kind=permission` "Approve subagent action", and the ask is in a panel of its own
+  ("ctrl+k approve"). The step waits in the subagent's own conversation: an answer with that
+  conversation's id as `cascadeId` ran its command. While the main agent asks as well, the
+  box is the main agent's. agy 1.6.4 and 1.6.1, 2026-12-25, the setup above.
+- **Up to 1.6.1, two commands the model calls in one reply are asked one after the other,
+  and with no hook the second `blocked` follows the first with nothing between.** 2026-12-05, agy
   1.5.25 (Linux arm64 from the manifest, sha512 checked), Docker `--network none`, tmux
   160×50, a fresh `--gemini_dir` with onboarding and trust seeded, `AGY_CLI_OSC7501=on`, a
   fake Gemini server whose first reply held two `run_command` calls (`touch a.txt`,
@@ -808,6 +858,9 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     Koloft remote tab on the e2e SSH lab machine, agy from Google's installer, the tab's
     mirrored log, 4 runs). So this is not a change between versions: a question never
     carried the flag.
+  - **While only a subagent asks, `tool_confirmation_pending` is `true` with `agent_state`
+    `working` or `idle`, not `tool_use`** (1.6.4 and 1.6.1, 2026-12-25, the setup of §10's
+    bullet on several commands).
   - `conversation_title` was `null` until `/rename` or a resume pick, even after the
     summaries row had its made-up title. **On 1.5.28 it carries the made-up title too**,
     from the first input after the title call lands (still `working` in the first turn),
@@ -877,7 +930,7 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   |---|---|---|
   | `SessionStart` | first prompt of a new conversation, after `/clear` or `/new`, and for each subagent; never on `-c`, `--conversation`, in-TUI `/resume` or `/fork` | none (no `source`, no parent id) |
   | `PreInvocation` / `PostInvocation` | around every model call | `invocationNum`, `initialNumSteps` |
-  | `PreToolUse` | before the tool and before any ask | `toolCall{name, args}`, `stepIdx` |
+  | `PreToolUse` | before the tool runs. With one ask at a time, before its ask; since 1.6.2 the hooks of one reply's calls fire in any order around the first box (§10) | `toolCall{name, args}`, `stepIdx` |
   | `PostToolUse` | after the tool really ran (not when denied); for a background command, when it ends | `toolCall`, `stepIdx`, `error:""`; no output, no diff |
   | `Stop` | end of the agent loop | `executionNum`, `terminationReason` (`NO_TOOL_CALL`, `TERMINAL_CUSTOM_HOOK` after `/compact`, `ERROR`), `fullyIdle` (false while a subagent runs), `error` |
 
@@ -901,10 +954,11 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   The same run of the macOS build (1.4.7 darwin_arm64, macOS 26.6.2, a throwaway tart
   VM, `/bin/sh` being bash there) gave the same stdin and the same `$HOME`.
 - `PermissionRequest`, `Notification`, `UserPromptSubmit` and `SessionEnd` are
-  ignored and never fire. **No hook fires while agy waits for the user**; an ask shows
-  only as `PreToolUse` just before it, the 7501 `blocked` frame (§10), `tool_use` in
-  §11, and `RUNNING` in the summaries db. `ask_question` fires Pre/PostToolUse; `!cmd`
-  fires nothing.
+  ignored and never fire. **No hook tells that agy waits for the user, or for what**: an
+  ask shows as the 7501 `blocked` frame (§10), `tool_use` in §11, a `WAITING` step in the
+  local API (§16), and `RUNNING` in the summaries db. Since 1.6.2 the hooks of other calls
+  of the same reply can fire while one waits (§10), so the last `PreToolUse` is not the ask.
+  `ask_question` fires Pre/PostToolUse; `!cmd` fires nothing.
 - When a subagent's `SessionStart` runs there is no summaries row yet for it (nor for
   a new parent), so nothing in the hook tells a child from a parent.
 - `PreToolUse` stdout:
@@ -1886,7 +1940,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   | `"askQuestion":{"cancelled":true}` | the question closes, of one question or two: the step goes `CORTEX_STEP_STATUS_ERROR`, the screen reads "❌ AskQuestion cancelled by user" and "Answered from another device.", and the model at once gets the function response `{"error": "Encountered error in tool execution: user cancelled ask_question"}` and the turn goes on (1.5.23, 2026-12-03, the setup of AGY§14's Esc bullet) |
   | a step not waiting | `500 "input not registered for step <n>"` |
 
-  The TUI shows "Answered from another device."
+  The TUI shows "Answered from another device." With several steps waiting (since 1.6.2,
+  §10) each is answered by its own `stepIndex`, in any order.
 - `UpdateConversationAnnotations {"cascadeId","annotations":{"title":"…"},"mergeAnnotations":true}`
   renames: the summaries `title`, the pbtxt and `/resume` change at once (on 1.5.24 the
   summaries `title` about 5 s later, see "Renaming over ssh" below), also when
@@ -2760,11 +2815,9 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `{allow: true}` let the read through (`200 {}` each; the model got "user denied
   permission for read_file(<path>)" or the file's lines; nothing saved to
   `settings.json`): the create and the read's no on 1.5.3 and 1.5.5, the edit on 1.5.5,
-  the read's yes on 1.5.3. So Koloft picks its "no" key from the tool the
-  7501 msg of the `blocked` frame names, which comes in the same read as the box (§14) —
-  or, in a tab on a machine, where no frame reaches it (§29), from the tool of the last
-  PreToolUse hook: `2` only for an edit, Esc for a file to create or read, `4` for a
-  command and for a tool it does not know (`4` and Esc allowed nothing on any box here).
+  the read's yes on 1.5.3. So the key that says no differs per box (`2` only for an edit,
+  Esc for a file to create or read, `4` for a command); Koloft answers through the Connect
+  API and presses none of them.
 - (1.4.2, same setup) `/config` rows and what they write to `settings.json`; picking
   the default removes the key. Agent Mode `default` / `accept-edits` / `plan`
   (`agentMode`; no `auto` in the list). Tool Permission `request-review` (default) /

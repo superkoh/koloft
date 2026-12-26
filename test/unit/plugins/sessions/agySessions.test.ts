@@ -1,16 +1,25 @@
-import { describe, it, expect, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, it, expect, onTestFinished, vi } from 'vitest'
 import fs from 'fs'
 import type { AddressInfo } from 'net'
 import os from 'os'
 import path from 'path'
 import { pathToFileURL } from 'url'
-import { AGY_ANSWER_KEYS, agyBackend } from '../../../../src/agents/agy/main/backend'
-import { dirExistsSync, gitProbes } from '../../../../src/main/resumePlan'
+import { agyBackend } from '../../../../src/agents/agy/main/backend'
+import {
+  interactionBody,
+  pendingOf,
+  WAITING,
+  type InteractionReply,
+  type AgyBackgroundTask,
+  type PendingInteraction,
+  type ReadScreen
+} from '../../../../src/agents/agy/main/agyApi'
+import type { AnswerOutcome, PendingAsk } from '../../../../src/core/agent/ask'
+import { dirExistsSync, gitProbes, type ResumeProbes } from '../../../../src/main/resumePlan'
 import { isAHalfMadeWorktree } from '../../../../src/main/sessionWorktrees'
 import { localGitOut } from '../../../../src/main/host/localHost'
 import { seedRepo } from '../../helpers/gitShim'
 import { commitIncludeRules, HALF_MADE_SHAPES, leaveHalfMade } from '../../helpers/halfMadeWorktree'
-import { storedAgentAsks } from '../../../../src/agents/kit/main/keyAnswers'
 import { agySessionKey } from '../../../../src/agents/agy/main/agySessionKey'
 import { type SummaryRow } from '../../../../src/agents/agy/main/agyStore'
 import type { AgyMachineLaunch, AgyMachinePlan } from '../../../../src/agents/agy/main/agyTab'
@@ -35,8 +44,21 @@ import { MIN_AGY_VERSION } from '../../../../src/agents/agy/main/agyMinimum'
 const overSsh = vi.hoisted(() => ({
   send: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
   call: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
-  listingRefused: undefined as { code: number; stderr: string } | undefined
+  listingRefused: undefined as { code: number; stderr: string } | undefined,
+  trajectories: {} as Record<string, { trajectoryId: string; steps: Record<string, unknown>[] }>,
+  unreachable: false,
+  answersTaken: [] as unknown[],
+  runningInTheBackground: undefined as AgyBackgroundTask[] | undefined,
+  whileAnAskIsRead: undefined as (() => void | Promise<void>) | undefined
 }))
+
+beforeEach(() => {
+  overSsh.trajectories = {}
+  overSsh.unreachable = false
+  overSsh.answersTaken = []
+  overSsh.runningInTheBackground = undefined
+  overSsh.whileAnAskIsRead = undefined
+})
 
 vi.mock('../../../../src/main/cliRuntime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../src/main/cliRuntime')>()),
@@ -77,7 +99,38 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', async (importOriginal) => 
   },
   agySend: (...args: unknown[]) => overSsh.send(...args),
   callAgyApi: (...args: unknown[]) => overSsh.call(...args),
+  agyPendingAsk: async (
+    _on: Machine,
+    _tmux: string,
+    id: string,
+    subagents: string[],
+    readScreen: ReadScreen
+  ) => {
+    if (overSsh.unreachable) throw new Error('ssh: connect to host devbox: timed out')
+    const readThere = { ...overSsh.trajectories }
+    await new Promise((theLinkCarriesIt) => setImmediate(theLinkCarriesIt))
+    await overSsh.whileAnAskIsRead?.()
+    for (const conversation of [id, ...subagents]) {
+      const trajectory = readThere[conversation]
+      const pending = trajectory && (await pendingOf(conversation, trajectory, readScreen))
+      if (pending) return pending
+    }
+    return undefined
+  },
+  agyReply: async (
+    _on: Machine,
+    _tmux: string,
+    pending: PendingInteraction,
+    reply: InteractionReply
+  ) => {
+    if (overSsh.unreachable) throw new Error('ssh: connect to host devbox: timed out')
+    const step = overSsh.trajectories[pending.conversationId]?.steps[pending.stepIndex]
+    if (step?.status !== WAITING)
+      throw new Error(`input not registered for step ${pending.stepIndex}`)
+    overSsh.answersTaken.push(interactionBody(pending, reply))
+  },
   agyBackgroundTasks: async () => {
+    if (overSsh.runningInTheBackground) return overSsh.runningInTheBackground
     throw new Error('agy API not found')
   }
 }))
@@ -131,6 +184,19 @@ import {
   koloftUpdatedWhileTheTabRanOn,
   useAgySessions
 } from '../../helpers/agySessions'
+import {
+  boxToRun,
+  isNotAskedYet,
+  momentOf,
+  neverAsked,
+  toolCall,
+  toPickAColour,
+  toRun,
+  trajectoryOf,
+  waitedAndRan,
+  waitedAndWasRefused,
+  waits
+} from '../../helpers/agySteps'
 import { filesToldToASessionThatWroteThemAll } from '../../helpers/toldToAnotherSession'
 import {
   leaveUnread,
@@ -1166,230 +1232,553 @@ describe('AgySessions binding (AGY§9 AGY§10 AGY§11)', () => {
   })
 })
 
+const NO_PROBES = {} as ResumeProbes
+
+const backendHere = (): ReturnType<typeof agyBackend> =>
+  agyBackend(
+    sessions,
+    NO_PROBES,
+    () => NO_PROBES,
+    () => false
+  )
+
+function asksToldToWhoeverShowsThem(id: string): string[] {
+  const told: string[] = []
+  const stopListening = backendHere().listenToAsks({
+    gone: () => {},
+    changed: () => {},
+    asked: (tabId, { what }) =>
+      void (tabId === id && told.push('command' in what ? what.command! : what.kind))
+  })
+  onTestFinished(() => stopListening())
+  return told
+}
+
+function answerFromOutside(
+  id: string,
+  reply: string,
+  askId?: string,
+  ownerPressedAKeyAt = 0
+): Promise<AnswerOutcome> {
+  return backendHere().answer(id, askId, reply, {
+    status: () => runtime.statusOf(id),
+    awaitsInput: () => runtime.awaitsInput(id),
+    turnOver: () => runtime.turnOver(id),
+    type: async (keys) => expect.unreachable(`keys were pressed: ${JSON.stringify(keys)}`),
+    ownerTouchedSince: (at) => ownerPressedAKeyAt >= at,
+    answered: () => {},
+    goingIn: () => {}
+  })
+}
+
+const askSeenByAnotherSession = (id: string): Promise<PendingAsk | undefined> =>
+  backendHere().pendingAsk(id, {
+    status: () => runtime.statusOf(id),
+    awaitsInput: () => runtime.awaitsInput(id)
+  })
+
+const LOOKED_AND_SAW_NO_ASK = ''
+
+function noKeyWasPressed(): void {
+  expect(pty.write).not.toHaveBeenCalled()
+}
+
+const allows = (stepIndex: number, cascadeId = A, trajectoryId = 't9'): unknown => ({
+  cascadeId,
+  interaction: { trajectoryId, stepIndex, permission: { allow: true } }
+})
+const picksGreen = (question: string, stepIndex: number): unknown => ({
+  cascadeId: A,
+  interaction: {
+    trajectoryId: 't9',
+    stepIndex,
+    askQuestion: { responses: [{ question, selectedOptionIds: ['g'] }] }
+  }
+})
+
+const KEYS_AROUND_A_QUESTION_THAT_WAITS_SINCE_13 = [
+  {
+    pressed: 'before the question began to wait, as the yes to the command before it was',
+    keyAt: '12',
+    outcome: { taken: 'now' }
+  },
+  {
+    pressed: 'once the question waited',
+    keyAt: '14',
+    outcome: { refused: 'started-in-the-terminal' }
+  }
+]
+
 describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
-  const waitingStep = (requestedInteraction: unknown): unknown => ({
+  const waitingStep = (requestedInteraction: unknown, doneBefore = 1): unknown => ({
     trajectoryId: 't9',
     steps: [
       { userInput: { userConfig: { plannerConfig: { planModel: 'M36' } } } },
-      { status: 'CORTEX_STEP_STATUS_DONE' },
+      ...Array<unknown>(doneBefore).fill({ status: 'CORTEX_STEP_STATUS_DONE' }),
       { status: 'CORTEX_STEP_STATUS_WAITING', requestedInteraction }
     ]
   })
+  const blockedOn = (command: string): string =>
+    state('blocked', `:kind=permission:msg=${b64(`Approve RunCommand: ${command}`)}`)
+  const callsToRun = async (id: string, ...commands: string[]): Promise<void> => {
+    for (const c of commands) hook(id, 'PreToolUse', { toolCall: command(c) })
+    await hooksTaken(id)
+  }
+  const askNamed = async (id: string, command: string, notThisAsk?: string): Promise<string> => {
+    await vi.waitFor(
+      () => {
+        expect(sessions.openApproval(id)).toMatchObject({ command })
+        expect(sessions.openApproval(id)!.id).not.toBe(notThisAsk)
+      },
+      { timeout: 5000 }
+    )
+    return String(sessions.openApproval(id)!.id)
+  }
 
-  // AGY§14 AGY§26
-  it("declines by the key that says no on the box of the tool agy's blocked message names — or, when that names none, as in a tab on a machine, or names 1.5.24's “Edit” shared by a file to create and to edit, of the tool its hook named — picked when the ask is read, never 2 on a box whose 2 is “always allow”: 2 on an edit, Esc on a file to create or read and on an “Edit” no edit tool's hook on that same file stands behind, 4 on a command or a tool it does not know", async () => {
+  // AGY§10 AGY§16
+  it('of two commands waiting at once, the one named is the one in the box on the screen, though the other one’s hook came last; a yes reaches exactly that one, and the other is then named and answered in its turn', async () => {
+    fake.apiAnswers = true
+    fake.trajectory = trajectoryOf(
+      't9',
+      waits('10.1', toRun('touch a')),
+      waits('10.2', toRun('touch b'))
+    )
     const id = await boundTab()
-    const OUTSIDE = '/elsewhere/outside.txt'
-    const asks: [tool: string, args: Record<string, unknown>, message: string, noKey: string][] = [
-      ['edit_file', { Path: OUTSIDE }, `Approve EditFile: Write: ${OUTSIDE}`, '2'],
-      [
-        'replace_file_content',
-        { TargetFile: OUTSIDE },
-        `Approve ReplaceFileContent: Write: ${OUTSIDE}`,
-        '2'
-      ],
-      ['write_file', { Path: OUTSIDE }, `Approve WriteFile: Write: ${OUTSIDE}`, ESC],
-      ['write_to_file', { TargetFile: OUTSIDE }, `Approve WriteToFile: Write: ${OUTSIDE}`, ESC],
-      ['read_file', { Path: OUTSIDE }, `Approve ReadFile: Read: ${OUTSIDE}`, ESC],
-      ['run_command', { CommandLine: 'ls' }, 'Approve RunCommand: ls', '4'],
-      ['write_file', { Path: OUTSIDE }, `Approve Edit: Write: ${OUTSIDE}`, ESC],
-      ['edit_file', { Path: OUTSIDE }, `Approve Edit: Write: ${OUTSIDE}`, '2'],
-      ['search_web', { query: 'x' }, `Approve Edit: Write: ${OUTSIDE}`, ESC],
-      ['edit_file', { Path: '/elsewhere/other.txt' }, `Approve Edit: Write: ${OUTSIDE}`, ESC],
-      ['run_command', { CommandLine: 'ls' }, 'Approve Bash: ls', '4'],
-      ['edit_file', { Path: OUTSIDE }, `Approve WriteFile: Write: ${OUTSIDE}`, ESC],
-      ['edit_file', { Path: OUTSIDE }, 'no tool named', '2'],
-      ['write_to_file', { TargetFile: OUTSIDE }, 'no tool named', ESC],
-      ['view_file', { AbsolutePath: OUTSIDE }, 'no tool named', ESC],
-      ['run_command', { CommandLine: 'ls' }, 'no tool named', '4'],
-      [
-        'call_mcp_tool',
-        { ServerName: 'probe', ToolName: 'ping' },
-        'Approve McpTool: probe/ping',
-        '4'
-      ],
-      ['call_mcp_tool', { ToolName: 'ping' }, 'no tool named', '4']
-    ]
-    for (const [name, args, message] of asks) {
-      hook(id, 'PreToolUse', { toolCall: { name, args } })
-      await hooksTaken(id)
-      say(id, state('blocked', `:kind=permission:msg=${b64(message)}`))
-      hook(id, 'PreToolUse', { toolCall: { name: 'edit_file', args: { Path: '/later/tool.md' } } })
-      await hooksTaken(id)
-      expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
+    await callsToRun(id, 'touch a')
+    say(id, blockedOn('touch a'))
+    await callsToRun(id, 'touch b')
+    const first = await askNamed(id, 'touch a')
+    expect(await answerFromOutside(id, 'yes', first)).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([allows(1)])
+
+    fake.trajectory = trajectoryOf(
+      't9',
+      waitedAndRan('10.1', '20', toRun('touch a')),
+      waits('10.2', toRun('touch b'))
+    )
+    say(id, state('working'))
+    say(id, blockedOn('touch b'))
+    const second = await askNamed(id, 'touch b')
+    expect(await answerFromOutside(id, 'no', second)).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([
+      allows(1),
+      {
+        cascadeId: A,
+        interaction: { trajectoryId: 't9', stepIndex: 2, permission: { allow: false } }
+      }
+    ])
+    noKeyWasPressed()
+  })
+
+  // AGY§10
+  it('of two commands that began to wait at almost the same moment, the one named and answered is the one in the box on that tab’s screen, though the other began to wait a hair before it', async () => {
+    fake.apiAnswers = true
+    fake.trajectory = trajectoryOf(
+      't9',
+      waits('10.0002', toRun('touch a')),
+      waits('10.0001', toRun('touch b'))
+    )
+    const id = await boundTab()
+    fake.screenOf[id] = boxToRun('touch a')
+    say(id, state('blocked', ':kind=permission'))
+    const ask = await askNamed(id, 'touch a')
+    expect(await answerFromOutside(id, 'yes', ask)).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([allows(1)])
+  })
+
+  // AGY§10
+  it.each(['in the terminal', 'from outside'])(
+    'the same command asked twice at once is two asks: once the first is answered %s, the second is named and can be answered, though agy sends no new status frame for it, and after an answer from outside no line of any kind',
+    async (answered) => {
+      fake.apiAnswers = true
+      const again = toRun('npm test')
+      fake.trajectory = trajectoryOf('t9', waits('10.1', again), waits('10.2', again))
+      const id = await boundTab()
+      const told = asksToldToWhoeverShowsThem(id)
+      await callsToRun(id, 'npm test', 'npm test')
+      say(id, blockedOn('npm test'))
+      const first = await askNamed(id, 'npm test')
+      if (answered === 'from outside')
+        expect(await answerFromOutside(id, 'yes', first)).toEqual({ taken: 'now' })
+      const sentForTheFirst = sent('HandleCascadeUserInteraction').length
+      fake.trajectory = trajectoryOf('t9', waitedAndRan('10.1', '20', again), waits('10.2', again))
+      if (answered === 'in the terminal') hook(id, 'PostToolUse', { toolCall: command('npm test') })
+
+      const second = await askNamed(id, 'npm test', first)
+      expect(told).toEqual(['npm test', 'npm test'])
+      expect(await answerFromOutside(id, 'yes', second)).toEqual({ taken: 'now' })
+      expect(sent('HandleCascadeUserInteraction').slice(sentForTheFirst)).toEqual([allows(2)])
+      noKeyWasPressed()
     }
-    expect(pty.write.mock.calls).toEqual(asks.map(([, , , noKey]) => [id, noKey]))
+  )
+
+  // AGY§10 AGY§16
+  it('a yes from a session that looked before the box of an ask was told of by the status, and that comes once the owner answered it and the next one is up, runs nothing; the next stays named and takes its own yes', async () => {
+    fake.apiAnswers = true
+    fake.trajectory = trajectoryOf('t9', waits('10', toRun('touch b')))
+    const id = await boundTab()
+    say(id, state('working'))
+    const seen = (await askSeenByAnotherSession(id))?.id ?? LOOKED_AND_SAW_NO_ASK
+    fake.trajectory = trajectoryOf(
+      't9',
+      waitedAndRan('10', '20', toRun('touch b')),
+      waits('21', toRun('touch c'))
+    )
+    say(id, blockedOn('touch c'))
+    const next = await askNamed(id, 'touch c')
+    for (const late of [seen, LOOKED_AND_SAW_NO_ASK])
+      expect(await answerFromOutside(id, 'yes', late)).toEqual({ refused: 'not-this-ask' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([])
+    expect(await answerFromOutside(id, 'yes', next)).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([allows(2)])
+    noKeyWasPressed()
+  })
+
+  // AGY§16
+  it.each(['never answered', 'answered from outside'])(
+    'a step number agy uses again after the owner cut the conversation back is a new ask, the old one %s: a late yes for the old command runs nothing, and the new one is named and takes its own yes',
+    async (theOldOne) => {
+      fake.apiAnswers = true
+      fake.trajectory = trajectoryOf('t9', waits('10', toRun('ls')))
+      const id = await boundTab()
+      say(id, blockedOn('ls'))
+      const old = await askNamed(id, 'ls')
+      if (theOldOne === 'answered from outside')
+        expect(await answerFromOutside(id, 'yes', old)).toEqual({ taken: 'now' })
+      const sentForTheOldOne = sent('HandleCascadeUserInteraction').length
+
+      say(id, state('idle'))
+      fake.trajectory = trajectoryOf('t9', waits('40', toRun('rm -rf dist')))
+      say(id, state('working'))
+      say(id, blockedOn('rm -rf dist'))
+      const renewed = await askNamed(id, 'rm -rf dist')
+      expect(await answerFromOutside(id, 'yes', old)).toEqual({ refused: 'not-this-ask' })
+      expect(sent('HandleCascadeUserInteraction')).toHaveLength(sentForTheOldOne)
+      expect(await answerFromOutside(id, 'yes', renewed)).toEqual({ taken: 'now' })
+      expect(sent('HandleCascadeUserInteraction').at(-1)).toEqual(allows(1))
+      noKeyWasPressed()
+    }
+  )
+
+  // AGY§10
+  it("while agy waits for a sign-in, the tab's log lines make Koloft read no ask", async () => {
+    fake.apiAnswers = true
+    fake.trajectory = trajectoryOf('t9', waits('10', toRun('ls')))
+    const id = await boundTab()
+    title(id, { conversation_id: B })
+    say(id, state('idle'))
+    expect(sessions.list()[0]?.nativeSessionId).toBe(B)
+    say(id, state('blocked', ':kind=auth'))
+    title(id, { conversation_id: B, agent_state: 'working' })
+    await hooksTaken(id)
+    await answerFromOutside(id, 'yes', 'an ask Koloft would read first')
+    expect(sent('GetCascadeTrajectory')).not.toContainEqual({ cascadeId: B })
+    expect(sessions.openApproval(id)).toBeUndefined()
+  })
+
+  // AGY§9 AGY§10
+  it("the first ask of a new conversation begun with /clear is named, though Koloft was still reading the old conversation's ask", async () => {
+    fake.apiAnswers = true
+    fake.trajectoryHeldUntil = new Promise((resolve) => (fake.letTheTrajectoryGo = resolve))
+    fake.trajectoriesOf = {
+      [A]: trajectoryOf('t9', waits('10', toRun('ls'))),
+      [B]: trajectoryOf('t-new', waits('30', toRun('npm test')))
+    }
+    const id = await boundTab()
+    const told = asksToldToWhoeverShowsThem(id)
+    say(id, blockedOn('ls'))
+    await vi.waitFor(() => expect(sent('GetCascadeTrajectory')).toContainEqual({ cascadeId: A }))
+    title(id, { conversation_id: B })
+    say(id, state('idle'))
+    say(id, state('working'))
+    say(id, blockedOn('npm test'))
+    fake.letTheTrajectoryGo()
+    const ask = await askNamed(id, 'npm test')
+    expect(told).toEqual(['npm test'])
+    expect(await answerFromOutside(id, 'yes', ask)).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([allows(1, B, 't-new')])
+  })
+
+  // AGY§10 AGY§14
+  it.each(KEYS_AROUND_A_QUESTION_THAT_WAITS_SINCE_13)(
+    'a question that follows a command in one reply, with a key the owner pressed $pressed: only a key for the question leaves it to its terminal',
+    async ({ keyAt, outcome }) => {
+      fake.apiAnswers = true
+      fake.trajectory = trajectoryOf(
+        't9',
+        waitedAndRan('10', '12', toRun('ls')),
+        waits('13', toPickAColour('Which colour?'))
+      )
+      const id = await boundTab()
+      say(id, state('blocked', `:kind=question:msg=${b64('Which colour?')}`))
+      await vi.waitFor(() => expect(sessions.openQuestion(id)).toBeDefined())
+      const ask = String(sessions.openQuestion(id)!.id)
+      expect(await answerFromOutside(id, 'Green', ask, momentOf(keyAt))).toEqual(outcome)
+      expect(sent('HandleCascadeUserInteraction')).toEqual(
+        'taken' in outcome ? [picksGreen('Which colour?', 2)] : []
+      )
+      noKeyWasPressed()
+    }
+  )
+
+  // AGY§16
+  it.each(['has named the next ask', 'still reads the next ask', 'has not noticed yet'])(
+    'a late yes meant for an ask already answered in the terminal runs nothing when Koloft %s: it is refused as no longer open, and the next ask is named, waits, and takes its own yes',
+    async (koloft) => {
+      fake.apiAnswers = true
+      fake.refusesInteraction = (step) =>
+        step === 1 ? 'input not registered for step 1' : undefined
+      fake.trajectory = trajectoryOf(
+        't9',
+        waits('10.1', toRun('ls')),
+        waits('10.2', toRun('rm -rf dist'))
+      )
+      const id = await boundTab()
+      say(id, blockedOn('ls'))
+      const first = await askNamed(id, 'ls')
+      fake.trajectory = trajectoryOf(
+        't9',
+        waitedAndRan('10.1', '20', toRun('ls')),
+        waits('10.2', toRun('rm -rf dist'))
+      )
+      if (koloft !== 'has not noticed yet') {
+        say(id, state('working'))
+        say(id, blockedOn('rm -rf dist'))
+      }
+      if (koloft === 'has named the next ask') await askNamed(id, 'rm -rf dist')
+
+      expect(await answerFromOutside(id, 'yes', first)).toEqual({ refused: 'not-this-ask' })
+      const refusedByAgy = koloft === 'has not noticed yet' ? [allows(1)] : []
+      expect(sent('HandleCascadeUserInteraction')).toEqual(refusedByAgy)
+      const second = await askNamed(id, 'rm -rf dist')
+      expect(await answerFromOutside(id, 'yes', second)).toEqual({ taken: 'now' })
+      expect(sent('HandleCascadeUserInteraction')).toEqual([...refusedByAgy, allows(2)])
+      noKeyWasPressed()
+    }
+  )
+
+  // AGY§14
+  it("while agy's API cannot be reached or refuses an answer, the answer is refused as one only its terminal can take, no key is pressed, and the ask stays open and named; once the API takes answers again, so does the ask", async () => {
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep(toRun('npm test'))
+    const id = await boundTab()
+    say(id, blockedOn('npm test'))
+    const ask = await askNamed(id, 'npm test')
+    const refused = { refused: 'only-in-the-terminal' }
+
+    fake.apiAnswers = false
+    expect(await answerFromOutside(id, 'yes', ask)).toEqual(refused)
+    expect(sessions.openApproval(id)).toMatchObject({ id: ask, command: 'npm test' })
+    fake.apiAnswers = true
+    fake.refusesInteraction = () => 'not now'
+    expect(await answerFromOutside(id, 'use pnpm instead', ask)).toEqual(refused)
+    expect(sessions.openApproval(id)).toMatchObject({ id: ask, command: 'npm test' })
+    noKeyWasPressed()
+
+    fake.refusesInteraction = undefined
+    expect(await answerFromOutside(id, 'yes', ask)).toEqual({ taken: 'now' })
+    noKeyWasPressed()
+  }, 20_000)
+
+  // AGY§14 AGY§16
+  it.each([
+    { names: 'names its ask', agy: 'hangs up' as const, refused: 'not-this-ask' },
+    { names: 'names its ask', agy: 'never answers' as const, refused: 'not-this-ask' },
+    { names: 'names no ask', agy: 'hangs up' as const, refused: 'only-in-the-terminal' }
+  ])(
+    'a yes that $names and that agy takes, but then $agy, is not sent a second time and does not run the next command, which is then named',
+    async ({ names, agy, refused }) => {
+      fake.apiAnswers = true
+      const [one, next] = [toRun('ls'), toRun('rm -rf dist')]
+      fake.trajectory = trajectoryOf('t9', waits('10.1', one), waits('10.2', next))
+      const id = await boundTab()
+      say(id, blockedOn('ls'))
+      const ask = await askNamed(id, 'ls')
+      fake.takesInteractionThenLosesItsReply = () => {
+        fake.trajectory = trajectoryOf('t9', waitedAndRan('10.1', '20', one), waits('10.2', next))
+        return agy
+      }
+      const outcome = await answerFromOutside(
+        id,
+        'yes',
+        names === 'names its ask' ? ask : undefined
+      )
+      expect(outcome).toEqual({ refused })
+      await askNamed(id, 'rm -rf dist')
+      expect(sent('HandleCascadeUserInteraction')).toEqual([allows(1)])
+      noKeyWasPressed()
+    },
+    40_000
+  )
+
+  // AGY§14
+  it("a question whose answer agy's API refuses is left to its terminal too: no key is pressed, and it stays open and named", async () => {
+    fake.apiAnswers = true
+    fake.refusesInteraction = () => 'not now'
+    fake.trajectory = waitingStep({
+      askQuestion: {
+        questions: [{ question: 'Which fruit?', options: [{ id: 'a', text: 'Kiwi' }] }]
+      }
+    })
+    const id = await boundTab()
+    say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
+    await vi.waitFor(() => expect(sessions.openQuestion(id)).toBeDefined())
+    const ask = String(sessions.openQuestion(id)!.id)
+    for (const reply of ['1', 'A ripe mango', 'no'])
+      expect(await answerFromOutside(id, reply, ask)).toEqual({ refused: 'only-in-the-terminal' })
+    expect(sessions.openQuestion(id)).toMatchObject({
+      id: ask,
+      questions: [{ question: 'Which fruit?' }]
+    })
+    noKeyWasPressed()
   })
 
   // AGY§14
-  it("presses the key agy's own dialog takes when its API does not answer, and says it went in as keys: 1 runs a command, 4 declines it, Esc declines a file to create; other words press the same no key and are handed back to be said once the turn is over, never written into the dialog", async () => {
-    const id = await boundTab()
-    const ask = async (name: string, args: Record<string, unknown>, msg: string): Promise<void> => {
-      hook(id, 'PreToolUse', { toolCall: { name, args } })
-      await hooksTaken(id)
-      say(id, state('blocked', `:kind=permission:msg=${b64(msg)}`))
-    }
-    await ask('run_command', { CommandLine: 'rm -rf build' }, 'Approve RunCommand: rm -rf build')
-    expect(sessions.openApproval(id)).toMatchObject({ command: 'rm -rf build' })
-    expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
-    await ask('run_command', { CommandLine: 'ls' }, 'Approve RunCommand: ls')
-    expect(await sessions.answer(id, 'yes')).toEqual({ taken: 'watch' })
-    const file = path.join(repo, 'a.md')
-    await ask('write_to_file', { TargetFile: file }, `Approve WriteToFile: Write: ${file}`)
-    expect(sessions.openApproval(id)).toMatchObject({ command: file })
-    expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
-    await ask('run_command', { CommandLine: 'npm i' }, 'Approve RunCommand: npm i')
-    expect(await sessions.answer(id, ' use pnpm instead ')).toEqual({
-      taken: 'no-then-words',
-      wordsToSayOnceTheTurnIsOver: 'use pnpm instead'
-    })
-    expect(pty.write.mock.calls).toEqual([
-      [id, '4'],
-      [id, '1'],
-      [id, ESC],
-      [id, '4']
-    ])
-    expect(await sessions.answer(id, 'yes')).toBe(false)
-  })
-
-  it('an ask whose blocked status comes again keeps its id, and only a new tool call asking gets a new one; with no tool call seen, each gets its own', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    try {
+  it.each(['permission', 'question'])(
+    "a yes to an ask of the %s kind that Koloft could never read, as agy's API was never reachable, is refused as one only its terminal can take, with no key pressed",
+    async (kind) => {
       const id = await boundTab()
-      const runCommand = async (): Promise<void> => {
-        hook(id, 'PreToolUse', { toolCall: { name: 'run_command', args: { CommandLine: 'ls' } } })
-        await hooksTaken(id)
-      }
-      const blocked = (): void => {
-        vi.setSystemTime(Date.now() + 1000)
-        say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: ls')}`))
-      }
-      blocked()
-      const withNoToolCallSeen = sessions.openApproval(id)?.id
-      blocked()
-      expect(sessions.openApproval(id)?.id).not.toBe(withNoToolCallSeen)
-      await runCommand()
-      blocked()
-      const first = sessions.openApproval(id)?.id
-      blocked()
-      expect(sessions.openApproval(id)?.id).toBe(first)
-      await runCommand()
-      blocked()
-      expect(sessions.openApproval(id)?.id).not.toBe(first)
-    } finally {
-      vi.useRealTimers()
-    }
+      say(id, state('blocked', `:kind=${kind}:msg=${b64('Approve RunCommand: npm test')}`))
+      expect(await answerFromOutside(id, 'yes')).toEqual({ refused: 'only-in-the-terminal' })
+      noKeyWasPressed()
+    },
+    20_000
+  )
+
+  // AGY§10
+  it("an ask is named though agy's API lists it only a moment after its status frame, and with no second frame", async () => {
+    fake.apiAnswers = true
+    fake.trajectory = trajectoryOf('t9', isNotAskedYet(toRun('npm test')))
+    const id = await boundTab()
+    say(id, blockedOn('npm test'))
+    await vi.waitFor(() => expect(sent('GetCascadeTrajectory')).toHaveLength(1))
+    fake.trajectory = trajectoryOf('t9', waits('10', toRun('npm test')))
+    await askNamed(id, 'npm test')
   })
 
-  // AGY§13
-  it("names the file in an approval for agy 1.4.7's write_file and edit_file, from their Path", async () => {
+  // AGY§10
+  it("a blocked status frame that comes twice for one ask neither makes it a new ask nor, after its yes, brings it back while agy's API still lists it", async () => {
+    fake.apiAnswers = true
+    fake.trajectory = trajectoryOf('t9', waits('10', toRun('npm test')))
     const id = await boundTab()
-    for (const name of ['write_file', 'edit_file']) {
-      const file = path.join(repo, `${name}.md`)
-      hook(id, 'PreToolUse', { toolCall: { name, args: { Path: file } } })
-      await hooksTaken(id)
-      say(id, state('blocked', `:kind=permission:msg=${b64('Approve a file change')}`))
-      expect(sessions.openApproval(id)).toMatchObject({ command: file, file })
-      expect(sessions.openApproval(id)?.read).toBeUndefined()
-      expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
-    }
+    const reads = (): number => sent('GetCascadeTrajectory').length
+    say(id, blockedOn('npm test'))
+    const ask = await askNamed(id, 'npm test')
+    const before = reads()
+    say(id, blockedOn('npm test'))
+    await vi.waitFor(() => expect(reads()).toBeGreaterThan(before))
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.readingAsk).toBeUndefined())
+    expect(sessions.openApproval(id)?.id).toBe(ask)
+
+    expect(await answerFromOutside(id, 'yes', ask)).toEqual({ taken: 'now' })
+    const afterTheYes = reads()
+    say(id, blockedOn('npm test'))
+    await vi.waitFor(() => expect(reads()).toBeGreaterThan(afterTheYes))
+    expect(sessions.openApproval(id)).toBeUndefined()
   })
 
-  // AGY§26
-  it("names the MCP server, tool and arguments in an approval for call_mcp_tool from its hook alone, as in a tab on a machine where no blocked message comes — never when agy's blocked message names another tool, and any other tool's ask keeps that message as its reason", async () => {
+  // AGY§10 AGY§16
+  it("when only a subagent waits, its ask is named and answered in the subagent's own conversation; when the main agent asks too, the main agent's box is what shows; no key is pressed for either", async () => {
+    fake.apiAnswers = true
+    fake.trajectoriesOf = {
+      [A]: trajectoryOf('t9', neverAsked()),
+      [CHILD]: trajectoryOf('t-child', neverAsked(), waits('10', toRun('curl example.com')))
+    }
     const id = await boundTab()
-    const args = { url: 'https://example.com/a?b=1', count: 3 }
+    say(id, state('working'))
     hook(id, 'PreToolUse', {
+      stepIdx: 1,
       toolCall: {
-        name: 'call_mcp_tool',
-        args: { ServerName: 'probe', ToolName: 'ping', Arguments: args }
+        name: 'invoke_subagent',
+        args: { Subagents: [{ TypeName: 'research', Role: 'Reader' }] }
       }
     })
+    hook(id, 'SessionStart', { conversationId: CHILD, parentConversationId: A })
     await hooksTaken(id)
-    say(id, state('blocked', ':kind=permission'))
-    expect(sessions.openApproval(id)).toMatchObject({
-      tool: { name: 'probe/ping', nameWithoutItsServer: 'ping' },
-      input: JSON.stringify(args)
-    })
-    expect(sessions.openApproval(id)?.reason).toBeUndefined()
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: rm -rf build')}`))
-    expect(sessions.openApproval(id)?.tool).toBeUndefined()
-    expect(sessions.openApproval(id)?.reason).toBe('Approve RunCommand: rm -rf build')
-    hook(id, 'PreToolUse', {
-      toolCall: { name: 'schedule', args: { DurationSeconds: 1800, Prompt: 'Look again' } }
-    })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve Schedule')}`))
-    expect(sessions.openApproval(id)).toMatchObject({ reason: 'Approve Schedule' })
-    expect(sessions.openApproval(id)?.tool).toBeUndefined()
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve subagent action')}`))
+    const childs = await askNamed(id, 'curl example.com')
+
+    fake.trajectoriesOf[A] = trajectoryOf('t9', neverAsked(), waits('30', toRun('npm test')))
+    say(id, blockedOn('npm test'))
+    const mains = await askNamed(id, 'npm test')
+    expect(await answerFromOutside(id, 'yes', childs)).toEqual({ refused: 'not-this-ask' })
+    expect(await answerFromOutside(id, 'yes', mains)).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([allows(2)])
+
+    fake.trajectoriesOf[A] = trajectoryOf(
+      't9',
+      neverAsked(),
+      waitedAndRan('30', '40', toRun('npm test'))
+    )
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve subagent action')}`))
+    await askNamed(id, 'curl example.com')
+    expect(await answerFromOutside(id, 'yes', childs)).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([allows(2), allows(2, CHILD, 't-child')])
+    noKeyWasPressed()
   })
 
   // AGY§26
-  it("marks an approval for read_file, from its Path, and for agy 1.4.2's view_file, from its AbsolutePath, as a read", async () => {
+  it('names the MCP server, tool and arguments of an ask to use one, from the call that waits, not from the hook that came last', async () => {
+    fake.apiAnswers = true
+    const args = { url: 'https://example.com/a?b=1', count: 3 }
+    fake.trajectory = trajectoryOf(
+      't9',
+      waits(
+        '10',
+        { permission: { resource: { action: 'mcp', target: 'probe/ping' } } },
+        toolCall('call_mcp_tool', { ServerName: 'probe', ToolName: 'ping', Arguments: args })
+      )
+    )
     const id = await boundTab()
-    const file = '/elsewhere/outside.txt'
-    hook(id, 'PreToolUse', { toolCall: { name: 'read_file', args: { Path: file } } })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=permission:msg=${b64(`Approve ReadFile: Read: ${file}`)}`))
-    expect(sessions.openApproval(id)).toMatchObject({ command: file, file, read: true })
-    hook(id, 'PreToolUse', { toolCall: { name: 'view_file', args: { AbsolutePath: file } } })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=permission:msg=${b64(`Approve ViewFile: Read: ${file}`)}`))
-    expect(sessions.openApproval(id)).toMatchObject({ command: file, file, read: true })
+    await callsToRun(id, 'ls')
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve McpTool: probe/ping')}`))
+    await vi.waitFor(() =>
+      expect(sessions.openApproval(id)).toMatchObject({
+        tool: { name: 'probe/ping', nameWithoutItsServer: 'ping' },
+        input: JSON.stringify(args)
+      })
+    )
+    expect(sessions.openApproval(id)?.command).toBeUndefined()
   })
 
   // AGY§26
-  it("keeps a read ask a read when agy's API names it, and declines it through the API with no key pressed", async () => {
+  it.each([
+    { action: 'read_file', names: { read: true } },
+    { action: 'write_file', names: {} }
+  ])('names the file of a $action ask, and declines it with no key pressed', async (ask) => {
     fake.apiAnswers = true
     const file = '/elsewhere/outside.txt'
     fake.trajectory = waitingStep({
-      permission: { resource: { action: 'read_file', target: file } }
+      permission: { resource: { action: ask.action, target: file } }
     })
     const id = await boundTab()
     say(id, state('blocked', `:kind=permission:msg=${b64(`Approve ReadFile: Read: ${file}`)}`))
-    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
-    const approval = sessions.openApproval(id)
-    expect(approval).toMatchObject({ command: file, file, read: true })
-    expect(approval?.reason).toBeUndefined()
-    await sessions.answer(id, 'no')
+    await vi.waitFor(() =>
+      expect(sessions.openApproval(id)).toEqual({
+        id: expect.any(String),
+        command: file,
+        file,
+        ...ask.names
+      })
+    )
+    expect(await sessions.answer(id, 'no')).toEqual({ taken: 'now' })
     expect(sent('HandleCascadeUserInteraction')).toEqual([
       {
         cascadeId: A,
         interaction: { trajectoryId: 't9', stepIndex: 2, permission: { allow: false } }
       }
     ])
-    expect(pty.write).not.toHaveBeenCalled()
-  })
-
-  it("answers an approval through agy's API when it answers, and presses no key", async () => {
-    fake.apiAnswers = true
-    fake.trajectory = waitingStep({
-      permission: { resource: { action: 'command', target: 'npm test' } }
-    })
-    const id = await boundTab()
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: npm test')}`))
-    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
-    expect(sessions.openApproval(id)).toMatchObject({ command: 'npm test' })
-    await sessions.answer(id, 'yes')
-    expect(sent('HandleCascadeUserInteraction')).toEqual([
-      {
-        cascadeId: A,
-        interaction: { trajectoryId: 't9', stepIndex: 2, permission: { allow: true } }
-      }
-    ])
-    expect(pty.write).not.toHaveBeenCalled()
+    noKeyWasPressed()
   })
 
   // AGY§14
   it("other words to an approval go through agy's API as a no that carries them, taken at once with no key pressed and nothing left to say after", async () => {
     fake.apiAnswers = true
-    fake.trajectory = waitingStep({
-      permission: { resource: { action: 'command', target: 'npm i' } }
-    })
+    fake.trajectory = waitingStep(toRun('npm i'))
     const id = await boundTab()
-    say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: npm i')}`))
-    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
-    expect(await sessions.answer(id, 'use pnpm instead')).toEqual({ taken: 'now' })
+    say(id, blockedOn('npm i'))
+    await askNamed(id, 'npm i')
+    expect(await sessions.answer(id, ' use pnpm instead ')).toEqual({ taken: 'now' })
     expect(sent('HandleCascadeUserInteraction')).toEqual([
       {
         cascadeId: A,
@@ -1400,7 +1789,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
         }
       }
     ])
-    expect(pty.write).not.toHaveBeenCalled()
+    noKeyWasPressed()
   })
 
   it("answers each question of an ask through the API, a picked option by its id and the owner's own words as a write-in", async () => {
@@ -1421,21 +1810,22 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     })
     const id = await boundTab()
     say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
-    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
-    expect(sessions.openQuestion(id)?.questions).toEqual([
-      {
-        question: 'Which fruit?',
-        options: [{ label: 'Apple' }, { label: 'Banana' }],
-        takesOwnWords: true,
-        picksSeveral: false
-      },
-      {
-        question: 'Which size?',
-        options: [{ label: 'Small' }],
-        takesOwnWords: true,
-        picksSeveral: false
-      }
-    ])
+    await vi.waitFor(() =>
+      expect(sessions.openQuestion(id)?.questions).toEqual([
+        {
+          question: 'Which fruit?',
+          options: [{ label: 'Apple' }, { label: 'Banana' }],
+          takesOwnWords: true,
+          picksSeveral: false
+        },
+        {
+          question: 'Which size?',
+          options: [{ label: 'Small' }],
+          takesOwnWords: true,
+          picksSeveral: false
+        }
+      ])
+    )
     expect(await sessions.answer(id, 'banana')).toBe(false)
     expect(sent('HandleCascadeUserInteraction')).toEqual([])
     expect(await sessions.answer(id, 'banana\nMedium, please')).toEqual({ taken: 'now' })
@@ -1454,8 +1844,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
         }
       }
     ])
-    expect(pty.write).not.toHaveBeenCalled()
-    expect(pty.type).not.toHaveBeenCalled()
+    noKeyWasPressed()
   })
 
   it('a question answered through the API keeps the next ask that came while the answer was on its way', async () => {
@@ -1467,16 +1856,20 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     })
     const id = await boundTab()
     say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
-    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
+    await vi.waitFor(() => expect(sessions.openQuestion(id)).toBeDefined())
     let letTheAnswerIn!: () => void
     fake.interactionHeldUntil = new Promise((resolve) => (letTheAnswerIn = resolve))
     const answering = sessions.answer(id, '1')
     await vi.waitFor(() => expect(sent('HandleCascadeUserInteraction')).toHaveLength(1))
-    fake.trajectory = waitingStep({
-      askQuestion: {
-        questions: [{ question: 'Which size?', options: [{ id: 's', text: 'Small' }] }]
-      }
-    })
+    const oneStepLater = 2
+    fake.trajectory = waitingStep(
+      {
+        askQuestion: {
+          questions: [{ question: 'Which size?', options: [{ id: 's', text: 'Small' }] }]
+        }
+      },
+      oneStepLater
+    )
     say(id, state('working'))
     say(id, state('blocked', `:kind=question:msg=${b64('Which size?')}`))
     await vi.waitFor(() =>
@@ -1487,164 +1880,99 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(sessions.openQuestion(id)?.questions[0].question).toBe('Which size?')
   })
 
-  it('a question answered through the API closes even when agy shows it again while the answer is on its way', async () => {
-    fake.apiAnswers = true
-    fake.trajectory = waitingStep({
-      askQuestion: {
-        questions: [{ question: 'Which fruit?', options: [{ id: 'a', text: 'Apple' }] }]
-      }
-    })
-    const id = await boundTab()
-    hook(id, 'PreToolUse', {
-      toolCall: {
-        name: 'ask_question',
-        args: { questions: [{ question: 'Which fruit?', options: ['Apple'] }] }
-      }
-    })
-    await hooksTaken(id)
-    const blocked = state('blocked', `:kind=question:msg=${b64('Which fruit?')}`)
-    say(id, blocked)
-    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
-    let letTheAnswerIn!: () => void
-    fake.interactionHeldUntil = new Promise((resolve) => (letTheAnswerIn = resolve))
-    const answering = sessions.answer(id, '1')
-    await vi.waitFor(() => expect(sent('HandleCascadeUserInteraction')).toHaveLength(1))
-    const shownBefore = sessions['runs'].get(id)?.waiting
-    say(id, blocked)
-    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
-    expect(sessions['runs'].get(id)?.waiting).not.toBe(shownBefore)
-    letTheAnswerIn()
-    expect(await answering).toEqual({ taken: 'now' })
-    expect(sessions.openQuestion(id)).toBeUndefined()
-  })
-
-  it('answers a question through the API when the answer comes while Koloft is still reading the question from the API', async () => {
-    fake.apiAnswers = true
-    fake.trajectoryHeldUntil = new Promise((resolve) => (fake.letTheTrajectoryGo = resolve))
-    fake.trajectory = waitingStep({
-      askQuestion: {
-        questions: [
-          {
-            question: 'Which fruit?',
-            options: [
-              { id: 'a', text: 'Apple' },
-              { id: 'b', text: 'Banana' }
-            ]
-          }
-        ]
-      }
-    })
-    const id = await boundTab()
-    hook(id, 'PreToolUse', {
-      toolCall: {
-        name: 'ask_question',
-        args: { questions: [{ question: 'Which fruit?', options: ['Apple', 'Banana'] }] }
-      }
-    })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
-    await vi.waitFor(() =>
-      expect(apiCalls.some((c) => c.method === 'GetCascadeTrajectory')).toBe(true)
-    )
-    const answering = sessions.answer(id, '2')
-    fake.letTheTrajectoryGo()
-    expect(await answering).toEqual({ taken: 'now' })
-    expect(sent('HandleCascadeUserInteraction')).toEqual([
-      {
-        cascadeId: A,
-        interaction: {
-          trajectoryId: 't9',
-          stepIndex: 2,
-          askQuestion: { responses: [{ question: 'Which fruit?', selectedOptionIds: ['b'] }] }
-        }
-      }
-    ])
-  })
-
-  it('reads a question from the tool call when the API does not answer, and leaves it open for the keys the relay presses', async () => {
-    const id = await boundTab()
-    hook(id, 'PreToolUse', {
-      toolCall: {
-        name: 'ask_question',
-        args: { questions: [{ question: 'Which fruit?', options: ['Apple', 'Banana'] }] }
-      }
-    })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
-    const open = {
-      id: expect.any(String),
-      questions: [
-        {
-          question: 'Which fruit?',
-          options: [{ label: 'Apple' }, { label: 'Banana' }],
-          takesOwnWords: true,
-          picksSeveral: false
-        }
-      ],
-      shownBy: expect.any(Number)
+  it.each([
+    {
+      what: 'a command',
+      kind: 'permission',
+      asked: toRun('npm test'),
+      reply: 'yes',
+      reaches: allows(1)
+    },
+    {
+      what: 'a question',
+      kind: 'question',
+      asked: toPickAColour('Which colour?'),
+      reply: 'Green',
+      reaches: picksGreen('Which colour?', 1)
     }
-    expect(sessions.openQuestion(id)).toEqual(open)
-    expect(await sessions.answer(id, 'A ripe mango')).toBe(false)
-    expect(sessions.openQuestion(id)).toEqual(open)
-    expect(pty.write).not.toHaveBeenCalled()
-  })
+  ])(
+    'while Koloft still reads that $what is asked, an answer that names no ask reaches nothing and is left to the terminal, and one that names the ask waits for that read and reaches it',
+    async ({ kind, asked, reply, reaches }) => {
+      fake.apiAnswers = true
+      fake.trajectory = trajectoryOf('t9', waits('10', asked))
+      const id = await boundTab()
+      const itAsks = state('blocked', `:kind=${kind}`)
+      say(id, itAsks)
+      await vi.waitFor(() => expect(sessions.openAsk(id)).toBeDefined())
+      const ask = String(sessions.openAsk(id)!.id)
+      const readsBefore = sent('GetCascadeTrajectory').length
+      fake.trajectoryHeldUntil = new Promise((resolve) => (fake.letTheTrajectoryGo = resolve))
+      say(id, state('working'))
+      say(id, itAsks)
+      await vi.waitFor(() =>
+        expect(sent('GetCascadeTrajectory').length).toBeGreaterThan(readsBefore)
+      )
+      expect(await answerFromOutside(id, reply)).toEqual({ refused: 'only-in-the-terminal' })
+      expect(sent('HandleCascadeUserInteraction')).toEqual([])
+
+      const namesIt = answerFromOutside(id, reply, ask)
+      fake.letTheTrajectoryGo()
+      expect(await namesIt).toEqual({ taken: 'now' })
+      expect(sent('HandleCascadeUserInteraction')).toEqual([reaches])
+      noKeyWasPressed()
+    }
+  )
 
   // AGY§14
-  it('holds a question that takes several picks open as one, from the tool call or the API; through the API its picks go as the ids of every option picked', async () => {
-    const id = await boundTab()
-    hook(id, 'PreToolUse', {
-      toolCall: {
-        name: 'ask_question',
-        args: {
+  it.each([
+    { reply: 'banana, 1', sent: { selectedOptionIds: ['a', 'b'] } },
+    { reply: 'cherry, dark', sent: { selectedOptionIds: ['c'] } },
+    { reply: 'A ripe mango', sent: { writeInResponse: 'A ripe mango' } }
+  ])(
+    'holds a question that takes several picks open as one; its answer "$reply" goes as the ids of every option it names, a comma inside a name or not, or else as own words',
+    async ({ reply, sent: said }) => {
+      fake.apiAnswers = true
+      fake.trajectory = waitingStep({
+        askQuestion: {
           questions: [
-            { question: 'Which fruits?', options: ['Apple', 'Banana'], is_multi_select: true }
+            {
+              question: 'Which fruits?',
+              options: [
+                { id: 'a', text: 'Apple' },
+                { id: 'b', text: 'Banana' },
+                { id: 'c', text: 'Cherry, dark' }
+              ],
+              isMultiSelect: true
+            }
           ]
         }
-      }
-    })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=question:msg=${b64('Which fruits?')}`))
-    const fruits = {
-      question: 'Which fruits?',
-      options: [{ label: 'Apple' }, { label: 'Banana' }],
-      takesOwnWords: true,
-      picksSeveral: true
-    }
-    expect(sessions.openQuestion(id)?.questions).toEqual([fruits])
-    expect(await sessions.answer(id, '1, 2')).toBe(false)
-
-    say(id, state('working'))
-    fake.apiAnswers = true
-    fake.trajectory = waitingStep({
-      askQuestion: {
-        questions: [
+      })
+      const id = await boundTab()
+      say(id, state('blocked', `:kind=question:msg=${b64('Which fruits?')}`))
+      await vi.waitFor(() =>
+        expect(sessions.openQuestion(id)?.questions).toEqual([
           {
             question: 'Which fruits?',
-            options: [
-              { id: 'a', text: 'Apple' },
-              { id: 'b', text: 'Banana' }
-            ],
-            isMultiSelect: true
+            options: [{ label: 'Apple' }, { label: 'Banana' }, { label: 'Cherry, dark' }],
+            takesOwnWords: true,
+            picksSeveral: true
           }
-        ]
-      }
-    })
-    say(id, state('blocked', `:kind=question:msg=${b64('Which fruits?')}`))
-    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
-    expect(sessions.openQuestion(id)?.questions).toEqual([fruits])
-    expect(await sessions.answer(id, 'banana, 1')).toEqual({ taken: 'now' })
-    expect(sent('HandleCascadeUserInteraction')).toEqual([
-      {
-        cascadeId: A,
-        interaction: {
-          trajectoryId: 't9',
-          stepIndex: 2,
-          askQuestion: { responses: [{ question: 'Which fruits?', selectedOptionIds: ['a', 'b'] }] }
+        ])
+      )
+      expect(await sessions.answer(id, reply)).toEqual({ taken: 'now' })
+      expect(sent('HandleCascadeUserInteraction')).toEqual([
+        {
+          cascadeId: A,
+          interaction: {
+            trajectoryId: 't9',
+            stepIndex: 2,
+            askQuestion: { responses: [{ question: 'Which fruits?', ...said }] }
+          }
         }
-      }
-    ])
-    expect(pty.write).not.toHaveBeenCalled()
-  })
+      ])
+      noKeyWasPressed()
+    }
+  )
 
   it('a plan waiting for review carries its own text, and approving it sends agy "[Approved] <plan>" through its API, with the conversation\'s own settings', async () => {
     fake.apiAnswers = true
@@ -1676,6 +2004,35 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       }
     ])
     expect(pty.write).not.toHaveBeenCalled()
+  })
+
+  // AGY§10 AGY§11
+  it('a command that asks right after the owner approved a plan in the terminal is named and told, though its blocked frame comes before the title line that ends the review; a yes from outside then runs that command and approves no plan', async () => {
+    fake.apiAnswers = true
+    fake.trajectory = trajectoryOf('t9', waits('10', toRun('npm test')))
+    const brain = path.join(gemini, 'antigravity-cli', 'brain', A)
+    fs.mkdirSync(brain, { recursive: true })
+    fs.writeFileSync(
+      path.join(brain, 'implementation_plan.md.metadata.json'),
+      JSON.stringify({ requestFeedback: true })
+    )
+    const id = await boundTab()
+    const told = asksToldToWhoeverShowsThem(id)
+    title(id, { conversation_id: A, agent_state: 'reviewing' })
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve plan')}`))
+    await hooksTaken(id)
+    expect(sessions.openApproval(id)).toMatchObject({ plan: true })
+
+    say(id, blockedOn('npm test'))
+    const ask = await askNamed(id, 'npm test')
+    title(id, { conversation_id: A, agent_state: 'tool_use', tool_confirmation_pending: true })
+    await hooksTaken(id)
+    expect(sessions.openApproval(id)?.id).toBe(ask)
+    expect(told).toEqual(['plan', 'npm test'])
+    expect(await answerFromOutside(id, 'yes', ask)).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([allows(1)])
+    expect(sent('SendUserCascadeMessage')).toEqual([])
+    noKeyWasPressed()
   })
 
   it('rejects a plan by pasting "[Rejected] <plan>" into agy when its API does not answer; the plan agy writes again after that is a new ask, so a card already shown for the old one does not hide it', async () => {
@@ -2483,23 +2840,37 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     )
   })
 
-  it('shows its state from the log the machine mirrors back: the first hook binds the tab, a model call is working, an open ask waits for approval and is answered by keys, Stop ends the turn', async () => {
-    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
-    mirrored(id, [
-      { event: 'SessionStart', input: { conversationId: A } },
-      { event: 'PreInvocation', input: { conversationId: A } },
-      {
-        event: 'PreToolUse',
-        input: { conversationId: A, toolCall: { name: 'run_command', args: { CommandLine: 'ls' } } }
+  const TURN_BEGINS = [
+    { event: 'SessionStart', input: { conversationId: A } },
+    { event: 'PreInvocation', input: { conversationId: A } }
+  ]
+  const callHook = (commandLine: string): Record<string, unknown> => ({
+    event: 'PreToolUse',
+    input: { conversationId: A, toolCall: command(commandLine) }
+  })
+  const namedThere = async (id: string, commandLine: string, notThisAsk?: string) => {
+    await vi.waitFor(
+      () => {
+        expect(sessions.openApproval(id)).toMatchObject({ command: commandLine })
+        expect(sessions.openApproval(id)!.id).not.toBe(notThisAsk)
       },
-      { conversation_id: A, agent_state: 'tool_use', tool_confirmation_pending: true }
-    ])
+      { timeout: 5000 }
+    )
+    return String(sessions.openApproval(id)!.id)
+  }
+
+  // AGY§16 AGY§29
+  it("shows its state from the log the machine mirrors back: the first hook binds the tab, a model call is working, an open ask waits for approval and is answered through that machine's API with no key pressed, Stop ends the turn", async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toRun('ls')))
+    mirrored(id, [...TURN_BEGINS, callHook('ls'), titleSays('tool_use')])
     expect(sessions.list()[0].nativeSessionId).toBe(A)
-    await vi.waitFor(() => expect(sessions.openApproval(id)).toMatchObject({ command: 'ls' }))
-    expect(await sessions.answer(id, 'yes')).toEqual({ taken: 'watch' })
-    expect(pty.write).toHaveBeenCalledWith(id, '1')
+    await namedThere(id, 'ls')
+    expect(await sessions.answer(id, 'yes')).toEqual({ taken: 'now' })
+    expect(overSsh.answersTaken).toEqual([allows(1)])
+    noKeyWasPressed()
     mirrored(id, [
-      { conversation_id: A, agent_state: 'working' },
+      titleSays('working'),
       { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
     ])
     expect(shown()).toEqual([
@@ -2510,62 +2881,445 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     ])
   })
 
-  // AGY§11 AGY§29
-  it('a question agy asks there, whose title line says tool_use with no confirmation pending, waits for an answer; a key the owner pressed since the mirror pull before the one that brought it, up to 2 s before Koloft read it, leaves it to the owner, an earlier key does not', async () => {
-    const asks = storedAgentAsks({
-      openAsk: (tabId) => sessions.openAsk(tabId),
-      keys: AGY_ANSWER_KEYS,
-      answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
-      closeQuestionsInPlace: (tabId) => sessions.closeQuestions(tabId),
-      askWentUnanswered: () => false,
-      watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
-      asksStill: () => false
-    })
-    for (const keyBeforeRead of [1500, 2500]) {
-      vi.mocked(sessions['deps'].events).mockClear()
+  // AGY§11 AGY§16 AGY§29
+  it('of two asks waiting at once there, the one in the box is named though the other one’s hook came last; its no lets the turn go on with the words told to the model, and then the other is named and answered, though the title lines still say what they said, and a late yes for the first runs nothing', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const told = asksToldToWhoeverShowsThem(id)
+    const [box, next] = [toRun('npm i'), toRun('npm i -g')]
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10.1', box), waits('10.2', next))
+    mirrored(id, [
+      ...TURN_BEGINS,
+      callHook('npm i'),
+      titleSays('tool_use'),
+      callHook('npm i -g'),
+      titleSays('tool_use')
+    ])
+    const first = await namedThere(id, 'npm i')
+    expect(await answerFromOutside(id, 'use pnpm instead', first)).toEqual({ taken: 'now' })
+    expect(overSsh.answersTaken).toEqual([
+      {
+        cascadeId: A,
+        interaction: {
+          trajectoryId: 't9',
+          stepIndex: 1,
+          permission: { allow: false, userDenyInstruction: 'use pnpm instead' }
+        }
+      }
+    ])
+
+    overSsh.trajectories[A] = trajectoryOf(
+      't9',
+      waitedAndWasRefused('10.1', '20', box),
+      waits('10.2', next)
+    )
+    const second = await namedThere(id, 'npm i -g')
+    expect(shown()).toEqual([{ type: 'prompt' }, { type: 'notify', need: 'approval' }])
+    expect(told).toEqual(['npm i', 'npm i -g'])
+    expect(await answerFromOutside(id, 'yes', first)).toEqual({ refused: 'not-this-ask' })
+    expect(overSsh.answersTaken).toHaveLength(1)
+    expect(await answerFromOutside(id, 'yes', second)).toEqual({ taken: 'now' })
+    expect(overSsh.answersTaken.at(-1)).toEqual(allows(2))
+    noKeyWasPressed()
+  })
+
+  // AGY§10 AGY§29
+  it('of two commands there that began to wait at almost the same moment, the one named and answered is the one in the box on that tab’s screen, though the other began to wait a hair before it', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    overSsh.trajectories[A] = trajectoryOf(
+      't9',
+      waits('10.0002', toRun('touch a')),
+      waits('10.0001', toRun('touch b'))
+    )
+    fake.screenOf[id] = boxToRun('touch a')
+    mirrored(id, [...TURN_BEGINS, callHook('touch b'), titleSays('tool_use')])
+    const ask = await namedThere(id, 'touch a')
+    expect(await answerFromOutside(id, 'yes', ask)).toEqual({ taken: 'now' })
+    expect(overSsh.answersTaken).toEqual([allows(1)])
+  })
+
+  // AGY§13 AGY§16
+  it.each([
+    { reply: 'no', running: undefined },
+    { reply: 'use pnpm instead', running: undefined },
+    { reply: 'yes', running: ['npm i'] }
+  ])(
+    'a command there answered "$reply" from outside counts as running in the background, once the turn goes on with no word that the command ended, only when it was allowed',
+    async ({ reply, running }) => {
       const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
-      const readAt = Date.now()
-      fake.mirrorLookedBefore = readAt - 2000
+      overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toRun('npm i')))
+      const call = { conversationId: A, stepIdx: 1, toolCall: command('npm i') }
+      mirrored(id, [...TURN_BEGINS, { event: 'PreToolUse', input: call }, titleSays('tool_use')])
+      const ask = await namedThere(id, 'npm i')
+      expect(await answerFromOutside(id, reply, ask)).toEqual({ taken: 'now' })
       mirrored(id, [
-        { event: 'SessionStart', input: { conversationId: A } },
-        { event: 'PreInvocation', input: { conversationId: A } },
+        titleSays('working'),
+        { event: 'PreInvocation', input: { conversationId: A, invocationNum: 1 } }
+      ])
+      expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(running)
+    }
+  )
+
+  // AGY§16 AGY§29
+  it('an ask there answered in its terminal while Koloft still shows it is refused a late yes, which that machine’s agy does not take, and is not passed on to the next ask, which is then named', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const again = toRun('npm test')
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10.1', again), waits('10.2', again))
+    mirrored(id, [...TURN_BEGINS, callHook('npm test'), titleSays('tool_use')])
+    const first = await namedThere(id, 'npm test')
+    overSsh.trajectories[A] = trajectoryOf(
+      't9',
+      waitedAndRan('10.1', '20', again),
+      waits('10.2', again)
+    )
+    expect(await answerFromOutside(id, 'yes', first)).toEqual({ refused: 'not-this-ask' })
+    expect(overSsh.answersTaken).toEqual([])
+    const second = await namedThere(id, 'npm test', first)
+    expect(await answerFromOutside(id, 'yes', second)).toEqual({ taken: 'now' })
+    expect(overSsh.answersTaken).toEqual([allows(2)])
+    noKeyWasPressed()
+  })
+
+  // AGY§10 AGY§29
+  it('an ask there whose read takes three seconds, while the log lines of a busy subagent keep coming, is told to whoever shows asks as soon as it is read, and who asked for it meanwhile gets it, not word that there is none', async () => {
+    const THREE_SECONDS = 3000
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const told = asksToldToWhoeverShowsThem(id)
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toRun('ls')))
+    let letTheFirstReadGo!: () => void
+    const firstRead = new Promise<void>((resolve) => (letTheFirstReadGo = resolve))
+    const aSubagentsLine = {
+      event: 'PreInvocation',
+      input: { conversationId: CHILD, parentConversationId: A }
+    }
+    overSsh.whileAnAskIsRead = async () => {
+      mirrored(id, [aSubagentsLine])
+      await firstRead
+    }
+    mirrored(id, [...TURN_BEGINS, callHook('ls'), titleSays('tool_use')])
+    expect(runtime.statusOf(id)).toBe('approval')
+    const askedFor = askSeenByAnotherSession(id)
+    await new Promise((resolve) => setTimeout(resolve, THREE_SECONDS))
+    expect(told).toEqual([])
+    letTheFirstReadGo()
+    expect(await askedFor).toMatchObject({ what: { command: 'ls' } })
+    await vi.waitFor(() => expect(told).toEqual(['ls']))
+  })
+
+  // AGY§10 AGY§29
+  it('an ask there that begins to wait while the one before it is being read is named and told too, with no line after it', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const told = asksToldToWhoeverShowsThem(id)
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toRun('ls')))
+    overSsh.whileAnAskIsRead = () => {
+      overSsh.whileAnAskIsRead = undefined
+      overSsh.trajectories[A] = trajectoryOf(
+        't9',
+        waitedAndRan('10', '20', toRun('ls')),
+        waits('21', toRun('npm test'))
+      )
+      mirrored(id, [titleSays('tool_use')])
+    }
+    mirrored(id, [...TURN_BEGINS, callHook('ls'), titleSays('tool_use')])
+    await namedThere(id, 'npm test')
+    await vi.waitFor(() => expect(told).toEqual(['ls', 'npm test']))
+  })
+
+  // AGY§29
+  it('an ask there that no read could reach for many seconds, as the link was down, is named and told once the machine is back, though agy writes nothing more', async () => {
+    const A_WHILE_MS = 20_000
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const told = asksToldToWhoeverShowsThem(id)
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toRun('ls')))
+    overSsh.unreachable = true
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      mirrored(id, [...TURN_BEGINS, callHook('ls'), titleSays('tool_use')])
+      await vi.advanceTimersByTimeAsync(A_WHILE_MS)
+      expect(told).toEqual([])
+      overSsh.unreachable = false
+      await vi.advanceTimersByTimeAsync(A_WHILE_MS)
+      expect(sessions.openApproval(id)).toMatchObject({ command: 'ls' })
+      expect(told).toEqual(['ls'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  const fakeTimeGoesByWithTheLinkServed = async (ms: number): Promise<void> => {
+    const STEP_MS = 100
+    for (let gone = 0; gone < ms; gone += STEP_MS) {
+      await vi.advanceTimersByTimeAsync(STEP_MS)
+      await new Promise((served) => setImmediate(served))
+    }
+  }
+  const olderLines = (): unknown[] => [
+    { event: 'PostToolUse', input: { conversationId: A, toolCall: command('ls') } },
+    titleSays('working')
+  ]
+  const asksBeforeItsLogTells = async (commandLine: string): Promise<string> => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(id, [...TURN_BEGINS, titleSays('working')])
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toRun(commandLine)))
+    fake.screenOf[id] = boxToRun(commandLine)
+    expect(runtime.statusOf(id)).toBe('working')
+    return id
+  }
+
+  // AGY§10 AGY§16 AGY§29
+  it.each([
+    { meanwhile: 'nothing more of its log came', lines: () => [] },
+    { meanwhile: 'only older lines of its log came', lines: olderLines }
+  ])(
+    'a look at the box of an ask there before the log tells of it is a look at that ask: once the owner answered it in the terminal and the next one is up, while $meanwhile, the late yes runs nothing, and the next is named once the log tells of it',
+    async ({ lines }) => {
+      const id = await asksBeforeItsLogTells('touch b')
+      const seen = await askSeenByAnotherSession(id)
+      expect(seen).toMatchObject({ what: { command: 'touch b' } })
+
+      overSsh.trajectories[A] = trajectoryOf(
+        't9',
+        waitedAndRan('10', '20', toRun('touch b')),
+        waits('21', toRun('touch c'))
+      )
+      fake.screenOf[id] = boxToRun('touch c')
+      mirrored(id, lines())
+      expect(await answerFromOutside(id, 'yes', seen!.id)).toHaveProperty('refused')
+      expect(overSsh.answersTaken).toEqual([])
+
+      mirrored(id, [callHook('touch c'), titleSays('tool_use')])
+      const next = await namedThere(id, 'touch c')
+      expect(await answerFromOutside(id, 'yes', next)).toEqual({ taken: 'now' })
+      expect(overSsh.answersTaken).toEqual([allows(2)])
+      noKeyWasPressed()
+    }
+  )
+
+  // AGY§16 AGY§29
+  it('a yes from a session that looked before the log there told of an ask, and that comes once the owner answered it and the next one is named, runs nothing, whatever that look saw; the next stays named and takes its own yes', async () => {
+    const id = await asksBeforeItsLogTells('touch b')
+    const seen = (await askSeenByAnotherSession(id))?.id ?? LOOKED_AND_SAW_NO_ASK
+    overSsh.trajectories[A] = trajectoryOf(
+      't9',
+      waitedAndRan('10', '20', toRun('touch b')),
+      waits('21', toRun('touch c'))
+    )
+    fake.screenOf[id] = boxToRun('touch c')
+    mirrored(id, [callHook('touch c'), titleSays('tool_use')])
+    const next = await namedThere(id, 'touch c')
+    for (const late of [seen, LOOKED_AND_SAW_NO_ASK])
+      expect(await answerFromOutside(id, 'yes', late)).toEqual({ refused: 'not-this-ask' })
+    expect(overSsh.answersTaken).toEqual([])
+    expect(await answerFromOutside(id, 'yes', next)).toEqual({ taken: 'now' })
+    expect(overSsh.answersTaken).toEqual([allows(2)])
+    noKeyWasPressed()
+  })
+
+  // AGY§16 AGY§29
+  it('a yes that names an ask there reaches it though the log, still behind, says the agent works', async () => {
+    const id = await asksBeforeItsLogTells('touch b')
+    const seen = await askSeenByAnotherSession(id)
+    mirrored(id, olderLines())
+    expect(runtime.statusOf(id)).toBe('working')
+    expect(await answerFromOutside(id, 'yes', seen!.id)).toEqual({ taken: 'now' })
+    expect(overSsh.answersTaken).toEqual([allows(1)])
+    noKeyWasPressed()
+  })
+
+  // AGY§10 AGY§29
+  it('a look at a tab there that works and shows no choices on its screen asks the machine nothing, and one that shows them does', async () => {
+    const id = await asksBeforeItsLogTells('touch b')
+    const askedTheMachine = vi.fn()
+    overSsh.whileAnAskIsRead = askedTheMachine
+    const withChoices = fake.screenOf[id]
+    fake.screenOf[id] = ['Generating...', '> ', 'esc to cancel']
+    expect(await askSeenByAnotherSession(id)).toBeUndefined()
+    expect(askedTheMachine).not.toHaveBeenCalled()
+    fake.screenOf[id] = withChoices
+    expect(await askSeenByAnotherSession(id)).toMatchObject({ what: { command: 'touch b' } })
+    expect(askedTheMachine).toHaveBeenCalledTimes(1)
+  })
+
+  // AGY§10 AGY§29
+  it.each([
+    { theLog: 'brings older lines first and then tells of it', behind: true },
+    { theLog: 'brings no line at all', behind: false }
+  ])(
+    'after an answer from outside there, the next ask is told once and stays named, when the log $theLog',
+    async ({ behind }) => {
+      const THE_LOG_IS_BEHIND_BY_MS = 2000
+      const SOME_SECONDS = 10_000
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const told = asksToldToWhoeverShowsThem(id)
+      overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toRun('ls')))
+      mirrored(id, [...TURN_BEGINS, callHook('ls'), titleSays('tool_use')])
+      const first = await namedThere(id, 'ls')
+      const named: (string | undefined)[] = []
+      const noteTheNamed = (): number => named.push(sessions.openApproval(id)?.command)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        expect(await answerFromOutside(id, 'yes', first)).toEqual({ taken: 'now' })
+        overSsh.trajectories[A] = trajectoryOf(
+          't9',
+          waitedAndRan('10', '20', toRun('ls')),
+          waits('21', toRun('npm test'))
+        )
+        await fakeTimeGoesByWithTheLinkServed(THE_LOG_IS_BEHIND_BY_MS)
+        noteTheNamed()
+        if (behind) {
+          mirrored(id, olderLines())
+          noteTheNamed()
+          await fakeTimeGoesByWithTheLinkServed(THE_LOG_IS_BEHIND_BY_MS)
+          noteTheNamed()
+          mirrored(id, [callHook('npm test'), titleSays('tool_use')])
+        }
+        await fakeTimeGoesByWithTheLinkServed(SOME_SECONDS)
+        noteTheNamed()
+        expect(named.at(-1)).toBe('npm test')
+        expect(new Set(named.slice(named.indexOf('npm test')))).toEqual(new Set(['npm test']))
+        expect(told).toEqual(['ls', 'npm test'])
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  // AGY§14 AGY§29
+  it('while the machine cannot be reached, an answer to an ask there is refused as one only its terminal can take, no key is pressed, and the ask stays open and named', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toRun('ls')))
+    mirrored(id, [...TURN_BEGINS, callHook('ls'), titleSays('tool_use')])
+    const ask = await namedThere(id, 'ls')
+    overSsh.unreachable = true
+    for (const reply of ['yes', 'no', 'use pnpm instead'])
+      expect(await answerFromOutside(id, reply, ask)).toEqual({ refused: 'only-in-the-terminal' })
+    expect(sessions.openApproval(id)).toMatchObject({ id: ask, command: 'ls' })
+    noKeyWasPressed()
+  }, 20_000)
+
+  // AGY§10 AGY§11
+  it.each(['working', 'idle'])(
+    "a subagent's ask there, told by a title line that says a confirmation is pending while the main agent is %s, waits for approval and stays named, with every subagent still listed, while more such lines come, and is answered in the subagent's own conversation with no key pressed",
+    async (mainAgentIs) => {
+      const asksMeanwhile = {
+        ...titleSays(mainAgentIs),
+        task_count: 1,
+        tool_confirmation_pending: true
+      }
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      overSsh.trajectories[A] = trajectoryOf('t9', neverAsked())
+      overSsh.trajectories[CHILD] = trajectoryOf('t-child', waits('10', toRun('curl example.com')))
+      mirrored(id, [
+        ...TURN_BEGINS,
         {
           event: 'PreToolUse',
           input: {
             conversationId: A,
+            stepIdx: 1,
             toolCall: {
-              name: 'ask_question',
-              args: { questions: [{ question: 'Which colour?', options: ['Red', 'Green'] }] }
+              name: 'invoke_subagent',
+              args: {
+                Subagents: [
+                  { TypeName: 'research', Role: 'Reader' },
+                  { TypeName: 'research', Role: 'Writer' }
+                ]
+              }
             }
           }
         },
-        { conversation_id: A, agent_state: 'tool_use' }
+        {
+          event: 'SessionStart',
+          input: { conversationId: CHILD, parentConversationId: A }
+        },
+        asksMeanwhile
       ])
-      await vi.waitFor(() =>
-        expect(sessions.openQuestion(id)?.questions).toMatchObject([{ question: 'Which colour?' }])
-      )
-      expect(shown()).toEqual([{ type: 'prompt' }, { type: 'notify', need: 'input' }])
-      const keyAt = readAt - keyBeforeRead
-      const typed: string[] = []
-      const outcome = await asks.answer(id, undefined, 'Green', {
-        status: () => runtime.statusOf(id),
-        awaitsInput: () => runtime.awaitsInput(id),
-        turnOver: () => runtime.turnOver(id),
-        type: async (keys) => (typed.push(...keys), true),
-        ownerTouchedSince: (at) => keyAt >= at,
-        answered: () => {},
-        goingIn: () => {}
-      })
-      if (keyBeforeRead <= 2000) {
-        expect(outcome).toEqual({ refused: 'started-in-the-terminal' })
-        expect(typed).toEqual([])
-      } else {
-        expect(outcome).toEqual({ taken: 'watch' })
-        expect(typed).toEqual(['2'])
+      const ask = await namedThere(id, 'curl example.com')
+      const running = sessions.list()[0].background
+      expect(running).toMatchObject([{ id: CHILD, kind: 'agent' }, { kind: 'agent' }])
+      mirrored(id, [
+        ...(mainAgentIs === 'working'
+          ? [{ event: 'PreInvocation', input: { conversationId: A, invocationNum: 1 } }]
+          : []),
+        asksMeanwhile
+      ])
+      expect(sessions.openApproval(id)?.id).toBe(ask)
+      expect(sessions.list()[0].background).toEqual(running)
+      expect(shown()).toEqual([{ type: 'prompt' }, { type: 'notify', need: 'approval' }])
+      expect(await answerFromOutside(id, 'yes', ask)).toEqual({ taken: 'now' })
+      expect(overSsh.answersTaken).toEqual([allows(1, CHILD, 't-child')])
+      noKeyWasPressed()
+    }
+  )
+
+  // AGY§10 AGY§11
+  it("a subagent's ask there that still waits when the main agent's turn ends asks for approval again, and is told again to whoever shows asks", async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const told = asksToldToWhoeverShowsThem(id)
+    overSsh.trajectories[A] = trajectoryOf('t9', neverAsked())
+    overSsh.trajectories[CHILD] = trajectoryOf('t-child', waits('10', toRun('curl example.com')))
+    const asksWhile = (mainAgentIs: string): Record<string, unknown> => ({
+      ...titleSays(mainAgentIs),
+      tool_confirmation_pending: true
+    })
+    mirrored(id, [
+      ...TURN_BEGINS,
+      { event: 'SessionStart', input: { conversationId: CHILD, parentConversationId: A } },
+      asksWhile('working')
+    ])
+    await namedThere(id, 'curl example.com')
+    mirrored(id, [
+      { event: 'Stop', input: { conversationId: A, fullyIdle: false } },
+      asksWhile('idle')
+    ])
+    await namedThere(id, 'curl example.com')
+    await vi.waitFor(() => expect(told).toEqual(['curl example.com', 'curl example.com']))
+    expect(shown()).toEqual([
+      { type: 'prompt' },
+      { type: 'notify', need: 'approval' },
+      { type: 'stop' },
+      { type: 'notify', need: 'approval' }
+    ])
+  })
+
+  const questionHook = (question: string, stepIdx = 1): Record<string, unknown> => ({
+    event: 'PreToolUse',
+    input: {
+      conversationId: A,
+      stepIdx,
+      toolCall: {
+        name: 'ask_question',
+        args: { questions: [{ question, options: ['Red', 'Green'] }] }
       }
-      await sessions.stop(id)
     }
   })
+  const questionNamed = (id: string, question: string): Promise<void> =>
+    vi.waitFor(() => expect(sessions.openQuestion(id)?.questions).toMatchObject([{ question }]), {
+      timeout: 5000
+    })
+
+  // AGY§11 AGY§29
+  it.each(KEYS_AROUND_A_QUESTION_THAT_WAITS_SINCE_13)(
+    'a question agy asks there, whose title line says tool_use with no confirmation pending, waits for an answer; with a key the owner pressed $pressed, it is left to its terminal only when that key was for it',
+    async ({ keyAt, outcome }) => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      overSsh.trajectories[A] = trajectoryOf(
+        't9',
+        waitedAndRan('10', '12', toRun('ls')),
+        waits('13', toPickAColour('Which colour?'))
+      )
+      mirrored(id, [
+        ...TURN_BEGINS,
+        questionHook('Which colour?'),
+        { conversation_id: A, agent_state: 'tool_use' }
+      ])
+      await questionNamed(id, 'Which colour?')
+      expect(shown()).toEqual([{ type: 'prompt' }, { type: 'notify', need: 'input' }])
+      expect(await answerFromOutside(id, 'Green', undefined, momentOf(keyAt))).toEqual(outcome)
+      expect(overSsh.answersTaken).toEqual(
+        'taken' in outcome ? [picksGreen('Which colour?', 2)] : []
+      )
+      noKeyWasPressed()
+    }
+  )
 
   // AGY§11 AGY§29
   it.each([
@@ -2574,43 +3328,23 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
   ])(
     'a second question agy asks there, in the same mirror pull that ends the first one the owner answered in the terminal, %s, still takes an outside answer, as the keys on the first came before it',
     async (_when, firstShown) => {
-      const asks = storedAgentAsks({
-        openAsk: (tabId) => sessions.openAsk(tabId),
-        keys: AGY_ANSWER_KEYS,
-        answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
-        closeQuestionsInPlace: (tabId) => sessions.closeQuestions(tabId),
-        askWentUnanswered: () => false,
-        watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
-        asksStill: () => false
-      })
       const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
-      const ask = (stepIdx: number, question: string) => ({
-        event: 'PreToolUse',
-        input: {
-          conversationId: A,
-          stepIdx,
-          toolCall: {
-            name: 'ask_question',
-            args: { questions: [{ question, options: ['Red', 'Green'] }] }
-          }
-        }
-      })
-      fake.mirrorLookedBefore = Date.now() - 2000
       const first = [
-        { event: 'SessionStart', input: { conversationId: A } },
-        { event: 'PreInvocation', input: { conversationId: A } },
-        ask(1, 'Which colour?'),
+        ...TURN_BEGINS,
+        questionHook('Which colour?'),
         { conversation_id: A, agent_state: 'tool_use' }
       ]
       if (firstShown) {
+        overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toPickAColour('Which colour?')))
         mirrored(id, first)
-        await vi.waitFor(() =>
-          expect(sessions.openQuestion(id)?.questions).toMatchObject([
-            { question: 'Which colour?' }
-          ])
-        )
+        await questionNamed(id, 'Which colour?')
       }
-      const keyOnTheFirstAt = Date.now() - 10
+      overSsh.trajectories[A] = trajectoryOf(
+        't9',
+        waitedAndRan('10', '20', toPickAColour('Which colour?')),
+        waits('21', toPickAColour('Which shape?'))
+      )
+      const keyOnTheFirstAt = momentOf('20')
       mirrored(id, [
         ...(firstShown ? [] : first),
         { conversation_id: A, agent_state: 'working' },
@@ -2618,30 +3352,22 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
           event: 'PostToolUse',
           input: { conversationId: A, stepIdx: 1, toolCall: { name: 'ask_question', args: {} } }
         },
-        ask(2, 'Which shape?'),
+        questionHook('Which shape?', 2),
         { conversation_id: A, agent_state: 'tool_use' }
       ])
-      await vi.waitFor(() =>
-        expect(sessions.openQuestion(id)?.questions).toMatchObject([{ question: 'Which shape?' }])
-      )
-      const typed: string[] = []
-      const outcome = await asks.answer(id, undefined, 'Green', {
-        status: () => runtime.statusOf(id),
-        awaitsInput: () => runtime.awaitsInput(id),
-        turnOver: () => runtime.turnOver(id),
-        type: async (keys) => (typed.push(...keys), true),
-        ownerTouchedSince: (at) => keyOnTheFirstAt >= at,
-        answered: () => {},
-        goingIn: () => {}
+      await questionNamed(id, 'Which shape?')
+      expect(await answerFromOutside(id, 'Green', undefined, keyOnTheFirstAt)).toEqual({
+        taken: 'now'
       })
-      expect(outcome).toEqual({ taken: 'watch' })
-      expect(typed).toEqual(['2'])
+      expect(overSsh.answersTaken).toEqual([picksGreen('Which shape?', 2)])
+      noKeyWasPressed()
     }
   )
 
   // AGY§11 AGY§13
   it('a question agy asks there stays a question when an earlier call ends while it is open, as a schedule ends when its timer fires', async () => {
     const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toPickAColour('Which colour?')))
     const call = (stepIdx: number, name: string, args: Record<string, unknown>) => ({
       conversationId: A,
       stepIdx,
@@ -2666,6 +3392,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
   // AGY§11 AGY§12
   it('a tool_use title line there after its question was answered, with no new tool call before it, is no question', async () => {
     const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toPickAColour('Which colour?')))
     const asked = {
       event: 'PreToolUse',
       input: {
@@ -2698,6 +3425,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     const idle = { conversation_id: A, agent_state: 'idle' }
     const afterEsc = [idle, idle]
     const afterFour = [asking, idle]
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toRun('ls')))
     for (const declined of [afterEsc, afterFour]) {
       vi.mocked(sessions['deps'].events).mockClear()
       const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
@@ -3212,6 +3940,42 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     ])
   })
 
+  // AGY§13 AGY§16
+  it('attaching to a conversation tmux still runs there, whose log names no end for a command declined from outside nor for one still running, shows only what agy there says is running', async () => {
+    machine.attach = true
+    machine.alive.add(A)
+    machine.held = true
+    remoteMember(A)
+    fs.writeFileSync(path.join(mirror, `k-${A}.agy-log`), 'pty-old.agy.jsonl')
+    const hookLine = (event: string, input: Record<string, unknown>): Record<string, unknown> => ({
+      event,
+      input: { conversationId: A, ...input }
+    })
+    fs.writeFileSync(
+      path.join(mirror, 'pty-old.agy.jsonl'),
+      [
+        hookLine('SessionStart', {}),
+        hookLine('PreInvocation', { invocationNum: 0 }),
+        hookLine('PreToolUse', { stepIdx: 2, toolCall: command('sleep 60') }),
+        hookLine('PreToolUse', { stepIdx: 3, toolCall: command('echo declined-one') }),
+        titleSays('tool_use'),
+        titleSays('working'),
+        hookLine('PreInvocation', { invocationNum: 1 }),
+        hookLine('Stop', { fullyIdle: false })
+      ]
+        .map((l) => JSON.stringify(l) + '\n')
+        .join('')
+    )
+    overSsh.runningInTheBackground = [
+      { conversationId: A, taskId: `${A}/task-2`, toolName: 'run_command' }
+    ]
+    koloftQuitWithTheMirrorAsItIsNow()
+    await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0]?.background?.map((b) => b.label)).toEqual(['sleep 60'])
+    )
+  })
+
   it('attaching to a conversation tmux still runs there holds the tab for a standing cron set before the restart, however long ago, and not for one killed before it', async () => {
     machine.attach = true
     machine.alive.add(A)
@@ -3350,6 +4114,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
   })
 
   it('attaching to a conversation tmux still runs there while it waits for an approval shows it waiting for that approval again', async () => {
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toRun('ls')))
     machine.attach = true
     machine.alive.add(A)
     machine.held = true
@@ -4203,6 +4968,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
   })
 
   it('preserves earlier-turn async subagents on remote reattach when the latest log line is tool_confirmation_pending', async () => {
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toRun('rm -rf dist')))
     machine.attach = true
     machine.alive.add(A)
     machine.held = true
@@ -4247,7 +5013,9 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     )
     const { id } = await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
     await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
-    expect(sessions.openApproval(id)).toMatchObject({ command: 'rm -rf dist' })
+    await vi.waitFor(() =>
+      expect(sessions.openApproval(id)).toMatchObject({ command: 'rm -rf dist' })
+    )
     expect(sessions.list()[0].background).toEqual([
       { id: CHILD, kind: 'agent', label: 'research: Async worker', state: 'working' }
     ])

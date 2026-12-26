@@ -82,9 +82,12 @@ export const fake = { letTheTrajectoryGo: (): void => {} } as {
   listedModels: () => Promise<ListedModel[] | undefined>
   skipPermissions: boolean
   assist: { role: string } | undefined
-  mirrorLookedBefore: number
   apiAnswers: boolean
   trajectory: unknown
+  trajectoriesOf: Record<string, unknown>
+  refusesInteraction: ((stepIndex: number) => string | undefined) | undefined
+  takesInteractionThenLosesItsReply: (() => 'hangs up' | 'never answers') | undefined
+  screenOf: Record<string, string[]>
   cascadeStatus: string | undefined
   trajectoryHeldUntil: Promise<void> | undefined
   letTheTrajectoryGo: () => void
@@ -329,13 +332,24 @@ export function useAgySessions(): void {
         const method = req.url!.slice(SERVICE.length)
         if (method === 'StreamAgentStateUpdates')
           return fake.streamHandler ? fake.streamHandler(res) : res.end()
-        apiCalls.push({ method, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        apiCalls.push({ method, body })
         if (method === 'GetCascadeTrajectory') await fake.trajectoryHeldUntil
-        if (method === 'HandleCascadeUserInteraction') await fake.interactionHeldUntil
+        if (method === 'HandleCascadeUserInteraction') {
+          await fake.interactionHeldUntil
+          const lostAs = fake.takesInteractionThenLosesItsReply?.()
+          if (lostAs) return lostAs === 'hangs up' ? req.socket.destroy() : undefined
+          const refusal = fake.refusesInteraction?.(body.interaction.stepIndex)
+          if (refusal) {
+            res.writeHead(500)
+            return res.end(refusal)
+          }
+        }
+        const trajectory = fake.trajectoriesOf[body.cascadeId] ?? fake.trajectory
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(
           method === 'GetCascadeTrajectory'
-            ? JSON.stringify({ status: fake.cascadeStatus, trajectory: fake.trajectory })
+            ? JSON.stringify({ status: fake.cascadeStatus, trajectory })
             : method === 'ListBackgroundTasks'
               ? JSON.stringify(fake.backgroundTasks)
               : '{}'
@@ -378,13 +392,16 @@ export function useAgySessions(): void {
     fake.apiKey = undefined
     fake.listedModels = async () => undefined
     ownPicks = new SessionOwnPicks(path.join(home, 'session-own-picks.json'))
-    fake.mirrorLookedBefore = 0
     fake.skipPermissions = false
     fake.assist = undefined
     fake.apiAnswers = false
     fake.trajectoryHeldUntil = undefined
     fake.interactionHeldUntil = undefined
     fake.trajectory = undefined
+    fake.trajectoriesOf = {}
+    fake.refusesInteraction = undefined
+    fake.takesInteractionThenLosesItsReply = undefined
+    fake.screenOf = {}
     fake.cascadeStatus = undefined
     fake.backgroundTasks = {}
     fake.streamHandler = undefined
@@ -467,6 +484,7 @@ export function useAgySessions(): void {
       listedModels: () => fake.listedModels(),
       playwrightBin: tools,
       startToolShim,
+      screenLines: async (tabId) => fake.screenOf[tabId],
       browserEndpoint: () => fake.browserEndpoint,
       builtInStatusLine: () => undefined,
       skipPermissions: () => fake.skipPermissions,
@@ -503,7 +521,6 @@ export function useAgySessions(): void {
         alive: () => machine.alive,
         connected: () => machine.connected,
         nextPull: async () => undefined,
-        newInTheMirrorSince: () => fake.mirrorLookedBefore,
         sizeInTheMirrorBeforeThisRun: (file) => machine.mirrorBeforeThisRun.get(file) ?? 0,
         mirrorPulledThisRun: () => machine.mirrorPulledThisRun,
         setupLine: () => undefined,

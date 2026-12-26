@@ -75,11 +75,10 @@ export const start: StartAgent = (koloft) => {
     reply: (tabId, text) => pty.write(tabId, text),
     dialogShown: (tabId, onScreen) => koloft.runtime.showDialog(tabId, onScreen),
     closed: (tabId, stateAfter) => {
-      if (stateAfter === 'working') backend?.dialogAnsweredOnScreen(tabId)
       koloft.dialogClosed(tabId)
       if (stateAfter === 'working') tracker.dialogAnswered(tabId)
     },
-    drawn: (tabId) => backend?.dialogDrawn(tabId)
+    box: (tabId, words) => backend?.boxShows(tabId, words)
   })
   tracker.pidOf = (tabId) => pty.pidOf(tabId)
   tracker.ranOnOf = (id) => koloft.homeAccounts.sessionAccounts()?.of(agent.id, id)
@@ -279,6 +278,7 @@ export const start: StartAgent = (koloft) => {
           tracker.on('relocated', (moved) => k.relocated(moved))
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))
           tracker.on('browser-ask', ({ tabId }) => built.asksChanged(tabId))
+          tracker.on('waits-no-more', ({ tabId }) => built.tabWaitsNoMore(tabId))
           tracker.on('did', ({ tabId, what }) => k.stored.events(tabId, { type: 'did', what }))
           tracker.on('command-output', ({ tabId, ...output }) => k.commandOutput(tabId, output))
           tracker.on('command-ran-locally-or-unknown', ({ tabId }) =>

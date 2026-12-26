@@ -17,6 +17,7 @@ import type {
 } from '@shared/types'
 import { signInFirstNotice } from '@shared/sessionBackend'
 import type { SessionEvent } from '@shared/sessionEvent'
+import type { BoxWords } from './askBox'
 import {
   barePath,
   formatRemoteKey,
@@ -516,6 +517,7 @@ export class ClaudeBackend implements SessionBackend {
       asksInTheBrowser: (tabId, question) => {
         if (!this.readsAgainWhatAskedBefore) d.tracker.asksInTheBrowser(tabId, question)
       },
+      waitsForApproval: (tabId) => d.events(tabId, { type: 'notify', need: 'approval' }),
       screen: (tabId) => d.screenLines(tabId),
       couldNotBringTheDraftBack: (tabId) =>
         d.notice(
@@ -528,6 +530,10 @@ export class ClaudeBackend implements SessionBackend {
     this.asks.heard(tabId, event)
     this.d.events(tabId, event)
     if (event.type === 'asked') this.asks.onAsk(tabId, event.ask)
+  }
+
+  tabWaitsNoMore(tabId: string): void {
+    this.asks.tabWaitsNoMore(tabId)
   }
 
   askNow(tabId: string): PendingAsk | undefined {
@@ -562,16 +568,12 @@ export class ClaudeBackend implements SessionBackend {
     this.asks.askGone(tabId, closed)
   }
 
-  dialogDrawn(tabId: string): void {
-    this.asks.dialogDrawn(tabId)
+  boxShows(tabId: string, words: BoxWords | undefined): void {
+    this.asks.boxShows(tabId, words)
   }
 
   asksChanged(tabId: string): void {
     this.asks.asksChanged(tabId)
-  }
-
-  dialogAnsweredOnScreen(tabId: string): void {
-    this.asks.answeredOnScreen(tabId)
   }
 
   toolRan(tabId: string, call: ToolCall): boolean {
