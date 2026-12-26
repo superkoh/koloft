@@ -29,8 +29,8 @@ not below the minimum (CODEX§22). So the new one is installed beside it and tak
 only once it runs: npm can break the old one and still report success. A wrong checksum
 starts nothing.
 The script that publishes the list lives outside this repo. It reads `TESTED_CODEX_VERSION`,
-`MIN_CODEX_VERSION` and the public key from the source of each release, so their names, their
-file and the key as one unbroken text must stay.
+`MIN_CODEX_VERSION`, `TESTED_CLAUDE_VERSION`, `MIN_CLAUDE_VERSION` and the public key from the
+source of each release, so their names, their files and the key as one unbroken text must stay.
 **Rejected**:
 - A file on `main`: each version would need a pull request, and merging stops while a release
   is made.

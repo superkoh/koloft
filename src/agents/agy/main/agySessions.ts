@@ -23,7 +23,6 @@ import { costUsdOf, type TokenCounts } from '@shared/pricing'
 import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
 import { resolvePricing } from '@core/agent/prices'
 import { minorLineOf, resolveCliRuntime, type CliSpec } from '../../../main/cliRuntime'
-import type { AgentCli } from '@agents/kit/main/ownCopy'
 import { AGY_UPDATE_TIMEOUT_MS, MIN_AGY_VERSION, TESTED_AGY_LINE } from './agyMinimum'
 import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
 import type { KoloftSessions, ToolShim } from '../../../main/agentServices'
@@ -910,24 +909,30 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private unreadable = new Set<string>()
   private updateTried = false
   // AGY§3
-  protected readonly cli: AgentCli = {
-    product: 'Antigravity CLI',
-    minVersion: MIN_AGY_VERSION,
-    howToUpdate: 'Run "agy update"',
-    updatingNow: 'Updating it now…',
-    find: () => resolveCliRuntime(AGY),
-    updateIsDue: () => !this.updateTried,
-    runsAnotherThanWanted: () => false,
-    isNewerThanTested: (version) => isNewer(minorLineOf(version), TESTED_AGY_LINE),
-    takenBack: () => false,
-    noteUsed: async () => {},
-    removeCopiesNobodyUses: async () => {},
-    update: async ({ binary, env }) => {
-      this.updateTried = true
-      await exec(binary, ['update'], { env, timeout: AGY_UPDATE_TIMEOUT_MS }).catch(() => undefined)
-      return true
-    }
-  }
+  protected readonly program = this.programOf(
+    {
+      product: 'Antigravity CLI',
+      minVersion: MIN_AGY_VERSION,
+      howToUpdate: 'Run "agy update"',
+      updatingNow: 'Updating it now…',
+      find: () => resolveCliRuntime(AGY),
+      updateIsDue: () => !this.updateTried,
+      runsAnotherThanWanted: () => false,
+      isNewerThanTested: (version) => isNewer(minorLineOf(version), TESTED_AGY_LINE),
+      takenBack: () => false,
+      noteUsed: async () => {},
+      removeCopiesNobodyUses: async () => {},
+      update: async ({ binary, env }) => {
+        this.updateTried = true
+        await exec(binary, ['update'], { env, timeout: AGY_UPDATE_TIMEOUT_MS }).catch(
+          () => undefined
+        )
+        return true
+      }
+    },
+    (version) =>
+      `Antigravity CLI ${version} is newer than the version Koloft was tested with (${TESTED_AGY_LINE}.x). It may misbehave.`
+  )
 
   constructor(
     file: string,
@@ -935,10 +940,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   ) {
     super(file, agySessionKey, deps)
     deps.pty.on('data', ({ id, data }: { id: string; data: string }) => this.onData(id, data))
-  }
-
-  protected untestedNotice(version: string): string {
-    return `Antigravity CLI ${version} is newer than the version Koloft was tested with (${TESTED_AGY_LINE}.x). It may misbehave.`
   }
 
   private statusLineWritten?: string
@@ -1135,7 +1136,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   get cliBinary(): string | undefined {
-    return this.binary
+    return this.program.binary
   }
 
   protected prepare(opts: CreateTabOptions): AgyLaunch {
@@ -1146,12 +1147,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (!pick) throw new Error(this.deps.noAccountMessage('agy'))
     if (pick.notice) this.deps.error(pick.notice)
     return {
-      binary: this.binary!,
+      binary: this.program.binary!,
       // AGY§16
-      takesTokenFromEnv: !!this.binaryVersion && !isNewer(CSRF_ENV_TAKEN_SINCE, this.binaryVersion),
+      takesTokenFromEnv:
+        !!this.program.version && !isNewer(CSRF_ENV_TAKEN_SINCE, this.program.version),
       pick,
       kept,
-      env: agyEnvironment(this.processEnv ?? process.env)
+      env: agyEnvironment(this.program.env ?? process.env)
     }
   }
 

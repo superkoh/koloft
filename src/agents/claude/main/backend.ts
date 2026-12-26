@@ -131,7 +131,7 @@ import {
   type ClaudeOnMachineDeps
 } from './claudeLaunch'
 import { publicClaudeSession } from './publicClaudeSession'
-import { forgetClaudeProbe, probeClaude } from './claudeProbe'
+import type { ClaudeForATab, ClaudeProgram } from './claudeProgram'
 import {
   heldByOneClaudeOnMachineSince,
   heldByOneClaudeSince,
@@ -207,10 +207,13 @@ import {
   type WorktreesBeingPrepared
 } from '../../../main/worktreesBeingPrepared'
 
+type ClaudeTabSpec = ClaudeLaunch & { tabId?: string; cols?: number; rows?: number }
+
 export interface ClaudeBackendDeps {
   pty: PtyManager
   tracker: SessionTracker
   hosts: Hosts<Host & Machine>
+  program: ClaudeProgram
   launchHere: ClaudeHereDeps
   launchOnMachine: ClaudeOnMachineDeps
   store(): ClaudeSessionStore | null
@@ -231,7 +234,8 @@ export interface ClaudeBackendDeps {
     tabId: string,
     allowKoloft: boolean,
     conductor: boolean,
-    playwrightServers: string[]
+    playwrightServers: string[],
+    claude?: ClaudeForATab
   ): string | undefined
   playwrightMcp(cwd: string): Promise<string[]>
   resumeProbes: ResumeProbes
@@ -440,6 +444,7 @@ export class ClaudeBackend implements SessionBackend {
   private leavingTab?: string
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
+  private beingResumed = new Set<string>()
   private takesMessagesOfAnyClass = new Set<string>()
   private launchedIn = new Map<string, LaunchedIn>()
   private startingIn = new Set<{ folder: string; resumes?: string; tabId?: string }>()
@@ -633,13 +638,16 @@ export class ClaudeBackend implements SessionBackend {
       : { firstPrompt: withHandover(handOver, task) }
   }
 
-  async availability(): Promise<BackendAvailability> {
-    const { found } = await probeClaude()
-    return { id: 'claude', available: found, reason: found ? undefined : 'Not installed' }
+  availability(): Promise<BackendAvailability> {
+    return this.d.program.availability()
   }
 
   forgetAvailability(): void {
-    forgetClaudeProbe()
+    this.d.program.forgetAvailability()
+  }
+
+  hasSessions(): boolean {
+    return this.d.tracker.list().length > 0 || this.members().size > 0
   }
 
   list(): BackendSessionInfo[] {
@@ -1837,6 +1845,7 @@ export class ClaudeBackend implements SessionBackend {
       role: opts.role,
       ownerText: opts.ownerText,
       conductor: opts.conductor,
+      scheduled: opts.scheduled,
       quietTurnEnds: opts.quietTurnEnds,
       trustFolder: opts.trustFolder || (!!opts.worktree && !opts.scheduled && !opts.resumeSessionId)
     })
@@ -2031,9 +2040,20 @@ export class ClaudeBackend implements SessionBackend {
     return ws && hostOf(ws) === 'ssh' ? ws : undefined
   }
 
-  private async createTab(
-    spec: ClaudeLaunch & { tabId?: string; cols?: number; rows?: number }
-  ): Promise<CreateTabResult> {
+  private async createTab(spec: ClaudeTabSpec): Promise<CreateTabResult> {
+    const { resumeSessionId } = spec
+    if (!resumeSessionId) return this.createTabNow(spec)
+    if (this.beingResumed.has(resumeSessionId))
+      throw new Error('This Claude Code session is already opening.')
+    this.beingResumed.add(resumeSessionId)
+    try {
+      return await this.createTabNow(spec)
+    } finally {
+      this.beingResumed.delete(resumeSessionId)
+    }
+  }
+
+  private async createTabNow(spec: ClaudeTabSpec): Promise<CreateTabResult> {
     const { tracker } = this.d
     const store = this.d.store()
     const onMachine = this.d.hosts.machineOf(spec.root)
@@ -2067,7 +2087,8 @@ export class ClaudeBackend implements SessionBackend {
             tabId,
             plan.extraEnv?.KOLOFT_AGENT_PLUGIN !== undefined,
             plan.conductor === true,
-            playwrightServers
+            playwrightServers,
+            plan.claude
           )
       },
       cwd: plan.spawnCwd,

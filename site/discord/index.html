@@ -94,9 +94,11 @@
           <a href="#your-sessions">your sessions</a>). And while you are away, a session with no
           room that needs a password, a code or a sign-in sends a 🔑 card to your butler's channel
           (see <a href="#secrets">below</a>), one that needs you to click on a web page sends a 👆
-          card (see <a href="#page-tap">robot checks</a>), and one that wants to change your
-          instructions sends a card you can agree to (see
-          <a href="#instructions-card">changes to your instructions</a>).
+          card (see <a href="#page-tap">robot checks</a>), and one that needs your yes sends a card
+          with two buttons: to <a href="#instructions-card">change your instructions</a>, or to
+          <a href="#yes-no-cards"
+            >run a GitHub command that is hard to undo or use a project's Codex settings</a
+          >.
         </p>
 
         <pre
@@ -316,9 +318,10 @@ your Mac
             <code>⚠ &lt;session&gt; stopped unexpectedly.</code>
           </li>
           <li>
-            A password, code, sign-in, robot check or Instructions question whose card is already on
-            Discord gets no room. If its card does not reach Discord, or a web page in the session's
-            Workbench waits for your OK, one line comes to your butler's channel instead:
+            A password, code, sign-in, robot check, Instructions or
+            <a href="#yes-no-cards">yes-or-no</a> question whose card is already on Discord gets no
+            room. If its card does not reach Discord, or a web page in the session's Workbench waits
+            for your OK, one line comes to your butler's channel instead:
             <code>⏳ &lt;session&gt; waits for you at the Mac: …</code>
           </li>
           <li>
@@ -506,6 +509,22 @@ your Mac
           for every agent, on your Mac and in a <a href="../remote/">remote folder</a>.
         </p>
 
+        <h3 id="yes-no-cards">GitHub commands and project settings</h3>
+        <p>Two more questions come as a card, at the same times and in the same place:</p>
+        <ul class="dash">
+          <li>
+            a <a href="../agents/#gh-asks">GitHub command that is hard to undo</a>. The card names
+            the account, the action and the repository, with <code>Decline</code> and
+            <code>Allow</code>
+          </li>
+          <li>
+            <a href="../accounts/#codex-project">a project's Codex settings</a>. The card lists
+            them, with <code>Start without them</code> and <code>Use them</code>. When the list is
+            too long for a card, <code>Use them</code> is only at the Mac. A yes from Discord counts
+            from the session's next start
+          </li>
+        </ul>
+
         <h3>Slash commands</h3>
         <p>
           A slash command is a command you type that starts with <code>/</code>. Discord shows three
@@ -648,6 +667,14 @@ your Mac
                   Who wants to change which instructions, and the lines it adds or removes with a
                   few unchanged lines around them, only while you are away or talking to that
                   session from Discord.
+                </td>
+              </tr>
+              <tr>
+                <td>yes-or-no cards</td>
+                <td>
+                  For a GitHub command that is hard to undo: the session, the account, the action
+                  and the repository. For a project's Codex settings: the project and the text of
+                  those settings. Only while you are away or talking to that session from Discord.
                 </td>
               </tr>
               <tr>
