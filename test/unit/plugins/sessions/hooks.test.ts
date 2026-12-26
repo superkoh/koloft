@@ -2231,6 +2231,10 @@ esac
       skipDangerousModePermissionPrompt: true
     })
   })
+
+  it('the settings file every Claude launch gets, on this Mac or another machine, turns hooks back on for a person whose own settings turn them all off, as a tab binds through its hooks alone (CC§6)', () => {
+    expect(hookSettings('/x/hook.sh', '/x/reg', 'tabHO')).toMatchObject({ disableAllHooks: false })
+  })
 })
 
 describe('setupHooks at startup', () => {

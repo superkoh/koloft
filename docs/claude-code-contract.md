@@ -2641,14 +2641,29 @@ day after its last use; `tabFilesItsLaterProcessesRead` in
     "All hooks" is Koloft's (its status log got `start`, `prompt`, `stop`), the logging
     hook and the user's two. The changelog: "Changed `disableAllHooks`, … in user settings
     to win over a project's `.claude/settings.json`, but not over `settings.local.json`".
-    Koloft neither writes nor reads `disableAllHooks` (`grep`), so on both builds a Claude
-    tab whose person set it `true` in their own settings or in the repo's
-    `.claude/settings.json` runs with none of Koloft's hooks and no status line; on
-    2.1.353 a repo's `.claude/settings.json` holding `false` no longer brings them back
-    (read from the code, not run in Koloft). A `false` in the `--settings` file itself,
-    the tier Koloft writes, brings them back on both builds (the user's own hooks too).
-    `disableSkillShellExecution` and `skipWebFetchPreflight` were not run. Not run:
-    linux-arm64, managed settings.
+    `disableSkillShellExecution` and `skipWebFetchPreflight` were not run.
+  - **A `false` in the `--settings` file wins over a `true` in the user, project and local
+    settings, and loses only to managed settings.** 2026-12-26, CC 2.1.358, linux-arm64
+    (the e2e sshd image, Docker `--network none`), the TUI in tmux, a throwaway `HOME`, a
+    stand-in Messages API, a trusted project folder, a logging hook in each of the four
+    files and a logging `statusLine` in the `--settings` file; one session per row (start,
+    one turn), one run each. In every row the reply showed.
+
+    | `disableAllHooks: true` in | no value in `--settings` | `false` in `--settings` |
+    | --- | --- | --- |
+    | nowhere | all hooks fire, statusLine runs | not run |
+    | user settings | no hook, no statusLine | all hooks fire, statusLine runs |
+    | project `.claude/settings.json` | no hook, no statusLine | all hooks fire, statusLine runs |
+    | `.claude/settings.local.json` | no hook, no statusLine | all hooks fire, statusLine runs |
+    | all three | not run | all hooks fire, statusLine runs |
+    | managed (`/etc/claude-code/managed-settings.json`) | no hook, no statusLine | no hook, no statusLine |
+
+    "All hooks" is those of all four files, so the person's own hooks and the repo's come
+    back on too. `hookSettings` writes the `false`, as a tab binds through its hooks alone:
+    the same day, with the user's `true` and the settings and hook script Koloft writes, a
+    tab's status log got `start`, `prompt` and `stop` and its `<tab>.json` named the
+    session, for the settings of this Mac and of a machine alike; without the `false` both
+    stayed empty. One run each.
 - CC also supports `subagentStatusLine` (the key is in the 2.1.281 binary, `strings`,
   2026-09-24).
 - **An `env` entry in `--settings` beats the same entry in `~/.claude/settings.json`, and
