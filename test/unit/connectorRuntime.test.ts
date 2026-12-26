@@ -311,12 +311,9 @@ describe('ConnectorAccountStore', () => {
     expect(store.allBindings()).toEqual({ '/ws/a': { 'mail-svc': 'a1' } })
   })
 
-  describe('what goes into the Inbox', () => {
-    const OFF = { on: false, wish: '' }
-    const storeFile = (): string => path.join(tmpDir, 'connectors.json')
-    const openStore = (): ConnectorAccountStore =>
-      new ConnectorAccountStore({ file: storeFile, normalizeWorkspace: (w) => w })
-    const accountOnDisk = (id: string, inbox?: unknown): Record<string, unknown> => ({
+  it('a file of an older Koloft, with the Inbox settings each account had then, keeps its accounts and workspaces', () => {
+    const file = path.join(tmpDir, 'connectors.json')
+    const account = (id: string): Record<string, unknown> => ({
       id,
       connectorId: 'mail-svc',
       identityKey: `${id}@example.test`,
@@ -326,94 +323,24 @@ describe('ConnectorAccountStore', () => {
       offline: false,
       authEpoch: 3,
       createdAt: 1,
-      updatedAt: 2,
-      ...(inbox !== undefined && { inbox })
+      updatedAt: 2
     })
-    const writeStore = (file: Record<string, unknown>): void =>
-      fs.writeFileSync(storeFile(), JSON.stringify({ version: 1, bindings: {}, ...file }))
-
-    it('a file from before these settings keeps its accounts and workspaces, with nothing in the Inbox and a look every 5 minutes', () => {
-      const accounts = [accountOnDisk('a1'), accountOnDisk('a2')]
-      const bindings = { '/ws/a': { 'mail-svc': 'a2' } }
-      writeStore({ accounts, bindings })
-      const store = openStore()
-      expect(store.listAccounts()).toEqual(accounts)
-      expect(store.allBindings()).toEqual(bindings)
-      expect([store.inboxSetting('a1'), store.inboxSetting('a2')]).toEqual([OFF, OFF])
-      expect(store.inboxEveryMin('mail-svc')).toBe(5)
-    })
-
-    it('an account’s switch and wish and a service’s interval are kept through every other change to the accounts and a restart, each account and service with its own', () => {
-      writeStore({ accounts: [accountOnDisk('a1'), accountOnDisk('a2'), accountOnDisk('a3')] })
-      const store = openStore()
-      expect(store.setInboxSetting('a1', { wish: 'Only mail from Ann' })).toBe(true)
-      expect(store.inboxSetting('a1')).toEqual({ on: false, wish: 'Only mail from Ann' })
-      expect(store.setInboxSetting('a1', { on: true })).toBe(true)
-      store.setInboxEveryMin('mail-svc', 15)
-      store.setInboxEveryMin('chat-svc', 1)
-
-      store.addAccount({
-        id: 'a4',
-        connectorId: 'mail-svc',
-        identityKey: 'four@example.test',
-        label: 'Four'
-      })
-      store.setDefaultAccount('mail-svc', 'a2')
-      store.updateAccount('a1', { label: 'Renamed' })
-      store.setStatus('a1', 'expired')
-      store.setOffline('a1', true)
-      store.markReconnected('a1')
-      store.setBinding('/ws/a', 'mail-svc', 'a1')
-      store.clearBinding('/ws/a', 'mail-svc')
-      store.setBinding('/ws/b', 'mail-svc', 'a1')
-      store.removeWorkspaceBindings('/ws/b')
-      store.removeAccount('a3')
-
-      for (const now of [store, openStore()]) {
-        expect(now.inboxSetting('a1')).toEqual({ on: true, wish: 'Only mail from Ann' })
-        expect([now.inboxSetting('a2'), now.inboxSetting('a4')]).toEqual([OFF, OFF])
-        expect(now.inboxEveryMin('mail-svc')).toBe(15)
-        expect(now.inboxEveryMin('chat-svc')).toBe(1)
-        expect(now.inboxEveryMin('other-svc')).toBe(5)
-      }
-    })
-
-    it('junk in the file reads as off, no wish and 5 minutes, and leaves the good settings beside it alone', () => {
-      writeStore({
+    const bindings = { '/ws/a': { 'mail-svc': 'a2' } }
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
         accounts: [
-          accountOnDisk('a1', 'on'),
-          accountOnDisk('a2', { on: 'true', wish: 7 }),
-          accountOnDisk('a3', { on: true, wish: ['mail'] }),
-          accountOnDisk('a4', { on: 1, wish: 'No newsletters' })
+          { ...account('a1'), inbox: { on: true, wish: 'Only mail from Ann' } },
+          account('a2')
         ],
-        inboxEveryMin: { 'mail-svc': 7, 'chat-svc': '15', 'code-svc': 60 }
+        bindings,
+        inboxEveryMin: { 'mail-svc': 15 }
       })
-      const store = openStore()
-      expect(['a1', 'a2', 'a3', 'a4'].map((id) => store.inboxSetting(id))).toEqual([
-        OFF,
-        OFF,
-        { on: true, wish: '' },
-        { on: false, wish: 'No newsletters' }
-      ])
-      expect(['mail-svc', 'chat-svc', 'code-svc'].map((id) => store.inboxEveryMin(id))).toEqual([
-        5, 5, 60
-      ])
-      writeStore({ accounts: [accountOnDisk('a1')], inboxEveryMin: 'often' })
-      expect(openStore().inboxEveryMin('mail-svc')).toBe(5)
-    })
-
-    it('a wish is cut to 300 characters, typed in or already in the file', () => {
-      const tooLong = 'x'.repeat(301)
-      writeStore({
-        accounts: [accountOnDisk('a1', { on: true, wish: tooLong }), accountOnDisk('a2')]
-      })
-      const store = openStore()
-      store.setInboxSetting('a2', { wish: tooLong })
-      expect(['a1', 'a2'].map((id) => store.inboxSetting(id).wish)).toEqual([
-        'x'.repeat(300),
-        'x'.repeat(300)
-      ])
-    })
+    )
+    const store = new ConnectorAccountStore({ file: () => file, normalizeWorkspace: (w) => w })
+    expect(store.listAccounts()).toMatchObject([account('a1'), account('a2')])
+    expect(store.allBindings()).toEqual(bindings)
   })
 
   it('inherits bindings for local/remote worktrees, handles symlinks and deleted paths, and cleans up on workspace removal', () => {

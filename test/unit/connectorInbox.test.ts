@@ -5,8 +5,7 @@ import path from 'path'
 import type {
   ConnectorDefinition,
   ConnectorHealthResult,
-  ConnectorsSnapshot,
-  InboxFeed
+  ConnectorsSnapshot
 } from '@core/connector'
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 import { Inbox } from '../../src/plugins/inbox/main/inbox'
@@ -374,33 +373,20 @@ describe('ConnectorInboxBridge + Inbox + ConnectorAccountChecks', () => {
   })
 })
 
-describe('the Inbox settings of the connectors', () => {
-  const FEED: InboxFeed = {
-    look: async () => ({ items: [], settled: [] }),
-    describe: async () => ({ card: { title: 'News' }, facts: {}, forJudge: '' })
-  }
-
-  function twoServices() {
-    const plugins = [
-      makeManifest('mail-svc', 'Mail Service', 'mail'),
-      makeManifest('chat-svc', 'Chat Service', 'chat')
-    ]
+describe('who feeds the Inbox from the connected accounts', () => {
+  it('hears at once that an account was removed, or that an expired one works again, by a new sign-in or by a check', async () => {
+    const plugins = [makeManifest('mail-svc', 'Mail Service', 'mail')]
     let health: ConnectorHealthResult = 'ok'
     const registry = new ConnectorRegistry(plugins)
-    registry.register({
-      ...makeDef('mail-svc', 'Mail Service', 'mail', async () => health),
-      inboxFeed: FEED
-    })
-    registry.register(makeDef('chat-svc', 'Chat Service', 'chat', async () => 'ok'))
+    registry.register(makeDef('mail-svc', 'Mail Service', 'mail', async () => health))
     const accounts = new ConnectorAccountStore({ file: () => path.join(tmpDir, 'connectors.json') })
-    for (const [id, connectorId] of [
-      ['m1', 'mail-svc'],
-      ['m2', 'mail-svc'],
-      ['c1', 'chat-svc']
-    ])
-      accounts.addAccount({ id, connectorId, identityKey: `${id}@acme.test`, label: id })
+    accounts.addAccount({
+      id: 'm1',
+      connectorId: 'mail-svc',
+      identityKey: 'm1@acme.test',
+      label: 'm1'
+    })
     const { store: secrets } = memorySecrets()
-    const shown: ConnectorsSnapshot[] = []
     const told: string[] = []
     const bridge = new ConnectorInboxBridge({
       inbox: new Inbox({
@@ -413,9 +399,8 @@ describe('the Inbox settings of the connectors', () => {
       accounts,
       secrets,
       plugins,
-      onChanged: (snapshot) => shown.push(snapshot),
-      onWantedInInboxChanged: () => told.push('wanted changed'),
-      onReconnected: (accountId) => told.push(`${accountId} works again`)
+      onAccountsChanged: () => told.push('accounts changed'),
+      onReconnected: () => told.push('works again')
     })
     const checks = new ConnectorAccountChecks({
       registry,
@@ -429,56 +414,17 @@ describe('the Inbox settings of the connectors', () => {
       health = result
       await checks.checkOne('m1', { force: true })
     }
-    return { bridge, shown, told, checkFinds }
-  }
-
-  const inboxPartOf = (snapshot: ConnectorsSnapshot) =>
-    snapshot.services.map((s) => ({
-      id: s.id,
-      everyMin: s.inboxEveryMin,
-      accounts: s.accounts.map((a) => a.inbox)
-    }))
-
-  it('the settings window is told them for a service that can go into the Inbox and for none that cannot, at first and after each change', () => {
-    const { bridge, shown } = twoServices()
-    const off = { on: false, wish: '' }
-    const cannot = { id: 'chat-svc', everyMin: undefined, accounts: [undefined] }
-    expect(inboxPartOf(bridge.snapshot())).toEqual([
-      { id: 'mail-svc', everyMin: 5, accounts: [off, off] },
-      cannot
-    ])
-
-    expect(bridge.setInbox('m2', { on: true, wish: 'No newsletters' })).toBe(true)
-    const m2 = { on: true, wish: 'No newsletters' }
-    expect(inboxPartOf(shown.at(-1)!)).toEqual([
-      { id: 'mail-svc', everyMin: 5, accounts: [off, m2] },
-      cannot
-    ])
-
-    bridge.setInboxEveryMin('mail-svc', 60)
-    expect(inboxPartOf(shown.at(-1)!)).toEqual([
-      { id: 'mail-svc', everyMin: 60, accounts: [off, m2] },
-      cannot
-    ])
-
-    expect(bridge.setInbox('gone', { on: true })).toBe(false)
-  })
-
-  it('whoever brings the news in hears at once that a switch was flipped, an account was removed, or an expired account works again, by a new sign-in or by a check', async () => {
-    const { bridge, told, checkFinds } = twoServices()
-    bridge.setInbox('m1', { on: true })
-    expect(told.splice(0)).toEqual(['wanted changed'])
 
     await checkFinds('expired')
     expect(told).toEqual([])
     await checkFinds('ok')
-    expect(told.splice(0)).toEqual(['m1 works again'])
+    expect(told.splice(0)).toEqual(['works again'])
 
     await checkFinds('expired')
     bridge.reconnectAccount('m1')
-    expect(told.splice(0)).toEqual(['m1 works again'])
+    expect(told.splice(0)).toEqual(['works again'])
 
     await bridge.removeAccount('m1')
-    expect(told).toEqual(['wanted changed'])
+    expect(told).toEqual(['accounts changed'])
   })
 })

@@ -3,8 +3,7 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { koloftAssist, type AssistDeps } from '../../src/main/assist'
-import type { FeedCard, FeedItem } from '../../src/core/connector'
-import { feedJudge } from '../../src/main/connectors'
+import { lineScorer } from '../../src/main/inboxLine'
 import {
   AGENT_WITH_NO_TOOLS,
   agyTokenFile,
@@ -261,29 +260,24 @@ describe('Koloft Assist', () => {
     expect(read(codex.log + '.home')?.trim()).toBe('/homes/work')
   })
 
-  describe('judging a piece of news from outside leaves the model no working tool', () => {
-    const NEWS: FeedItem = {
-      id: 'thread-1',
-      othersMark: '1',
-      anyMark: '1',
-      at: 1,
-      why: 'it was sent to you',
-      level: 'normal'
-    }
-    const CARD: FeedCard = {
-      card: { title: 'Mail from Ann' },
-      facts: { from: 'ann@acme.test' },
-      forJudge: 'Can you look at this?'
-    }
-
-    async function argvOfTheJudgeOn(
+  describe('ranking what waits outside for the owner leaves the model no working tool', () => {
+    async function argvOfTheRankingOn(
       backend: BackendId,
       reply: (text: string) => string
     ): Promise<string[]> {
-      const { bin, log } = recordingBinary(backend, reply('{"keep":true}'))
-      const judge = feedJudge(assistWith({ [backend]: bin }))
-      const verdict = await judge('No newsletters', NEWS, CARD, new AbortController().signal)
-      expect(verdict).toEqual({ keep: true })
+      const dir = tempFolderGoneAfterTheTest('koloft-assist-')
+      const ranking =
+        '{"things":[{"id":"t1","score":70,"level":"normal","skip":false,"why":"Ann waits"}]}'
+      const { bin, log } = recordingBinary(backend, reply(ranking))
+      const scores = await lineScorer(assistWith({ [backend]: bin }))({
+        things: new Map([
+          ['mail', { title: 'Mail from Ann', text: 'Can you look at this?', facts: {}, at: 1 }]
+        ]),
+        matters: 'No newsletters',
+        readMore: async () => '',
+        signal: new AbortController().signal
+      })
+      expect(scores.get('mail')).toMatchObject({ score: 70 })
       return read(log + '.argv')!.split('\n')
     }
     const valuesOf = (argv: string[], flag: string): string[] =>
@@ -291,13 +285,13 @@ describe('Koloft Assist', () => {
 
     // CC§9
     it('on Claude, with an empty list of tools', async () => {
-      const argv = await argvOfTheJudgeOn('claude', (text) => text)
+      const argv = await argvOfTheRankingOn('claude', (text) => text)
       expect(valuesOf(argv, '--tools')).toEqual([''])
     })
 
     // CODEX§48
     it('on Codex, with every feature that brings a tool turned off', async () => {
-      const argv = await argvOfTheJudgeOn('codex', codexAnswers)
+      const argv = await argvOfTheRankingOn('codex', codexAnswers)
       expect(valuesOf(argv, '--disable').sort()).toEqual([
         'apps',
         'code_mode_host',
@@ -320,7 +314,7 @@ describe('Koloft Assist', () => {
 
     // AGY§42
     it('on Antigravity, as the custom agent that has no tools', async () => {
-      const argv = await argvOfTheJudgeOn('agy', AGY_ANSWERS)
+      const argv = await argvOfTheRankingOn('agy', AGY_ANSWERS)
       expect(valuesOf(argv, '--agent')).toEqual([AGENT_WITH_NO_TOOLS])
     })
   })
@@ -454,6 +448,39 @@ describe('Koloft Assist', () => {
       expect(givenBack).toBe(1)
     })
   })
+
+  it('gives a job with a longer limit of its own that much time on each agent, in one run each, past the limit for a whole job', async () => {
+    const USUAL_LIMIT_MS = 400
+    const OWN_LIMIT_MS = 1500
+    const LONGER_THAN_USUAL_S = 0.8
+    const dir = tempFolderGoneAfterTheTest('koloft-assist-own-limit-')
+    const [claude, codex] = ['claude', 'codex'].map((name) => path.join(dir, name))
+    const runs = path.join(dir, 'runs')
+    const said = codexAnswers('From Codex')
+    fs.writeFileSync(claude, '#!/bin/sh\ncat > /dev/null\nexec sleep 30\n', { mode: 0o755 })
+    fs.writeFileSync(
+      codex,
+      `#!/bin/sh\ncat > /dev/null\necho x >> ${JSON.stringify(runs)}\nsleep ${LONGER_THAN_USUAL_S}\necho '${said}'\n`,
+      { mode: 0o755 }
+    )
+    const started = Date.now()
+    const reply = await withAssistTimeout(USUAL_LIMIT_MS, (fresh) =>
+      fresh({
+        enabled: (backend) => backend !== 'agy',
+        ...REAL_ONE_SHOTS,
+        modelFor: everyAccountHasTheJobsModel,
+        target: async (backend, model) => ({
+          binary: backend === 'claude' ? claude : codex,
+          env: {},
+          model,
+          done: nothingToCleanUp
+        })
+      })({ ...JOB, eachAgentAnswersWithinMs: OWN_LIMIT_MS })
+    )
+    expect(reply?.trim()).toBe('From Codex')
+    expect(Date.now() - started).toBeGreaterThanOrEqual(OWN_LIMIT_MS)
+    expect(read(runs)?.trim().split('\n')).toHaveLength(1)
+  }, 10_000)
 
   // CODEX§43
   describe('a Codex model at capacity', () => {
