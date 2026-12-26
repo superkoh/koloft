@@ -23,7 +23,7 @@ const ticksThenEnter = (_q: Question, picks: number[]): string[] => [...picks.ma
 
 // AGY§14
 export const AGY_ANSWER_KEYS: AnswerKeys = {
-  yes: 'y',
+  yes: '1',
   no: ESC,
   refuse: (qs) => qs.map(() => ESC),
   ticks: ticksThenEnter,

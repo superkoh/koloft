@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
+import { CH } from '../../src/shared/ipcChannels'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installCodex, seedSettings, type E2EEnv } from './helpers/env'
 import {
@@ -13,10 +14,12 @@ import {
   sshCommands
 } from './helpers/remote'
 import {
+  centerTerm,
   clickAppMenuItem,
   focusOwner,
   holdAnimationFramesLikeABusyMachine,
   newSessionInWith,
+  notesArea,
   releaseHeldFrames,
   resumedId,
   seedJsonl,
@@ -34,12 +37,33 @@ test.afterEach(({ env }) => killFakeRemote(env))
 const palette = (page: Page) => page.locator('.modal.palette')
 const paletteRows = (page: Page) => palette(page).locator('.cb-row')
 const hotRow = (page: Page) => palette(page).locator('.cb-row.hot')
+const clickBesideThePalette = (page: Page): Promise<void> =>
+  page.locator('.modal-backdrop').click({ position: { x: 5, y: 5 } })
 const SIDEBAR_BUTTON = '.aux-ico.sb-toggle'
+const TIME_FOR_THE_KEYBOARD_TO_MOVE_MS = 500
 
 async function openPalette(app: ElectronApplication, page: Page): Promise<void> {
   await sendShortcut(app, 'shortcut:command-palette')
   await expect(palette(page)).toBeVisible()
   await expect(palette(page).getByRole('textbox', { name: 'Ask or jump' })).toBeFocused()
+}
+
+async function recordKeysSentTo(
+  app: ElectronApplication,
+  tabId: string
+): Promise<() => Promise<string>> {
+  type Main = typeof globalThis & { __keysSent: string[] }
+  await app.evaluate(
+    ({ ipcMain }, [channel, id]) => {
+      const main = globalThis as Main
+      main.__keysSent = []
+      ipcMain.on(channel, (_e, tab: string, keys: string) => {
+        if (tab === id) main.__keysSent.push(keys)
+      })
+    },
+    [CH.terminal.write, tabId] as const
+  )
+  return () => app.evaluate(() => (globalThis as Main).__keysSent.join(''))
 }
 
 function codexCalls(env: E2EEnv): { argv: string[]; sessionId: string }[] {
@@ -130,7 +154,7 @@ test.describe('the command palette (⌘P) jumps to any session, workspace or act
     }
   })
 
-  test('⌘P opened before the session just clicked is on screen keeps every letter typed in it, also once the keyboard was handed back to a terminal earlier', async ({
+  test('⌘P opened before the session just clicked is on screen keeps every letter typed in it, also once the keyboard was handed back to a terminal earlier, and Esc then gives the keyboard to the session on screen', async ({
     app,
     page
   }) => {
@@ -156,6 +180,84 @@ test.describe('the command palette (⌘P) jumps to any session, workspace or act
     await expect(palette(page).getByRole('textbox', { name: 'Ask or jump' })).toHaveValue(
       'settings'
     )
+
+    const tabId = await wsRows(page, 'ws-a').getAttribute('data-tab-id')
+    const typedIntoTheSession = await recordKeysSentTo(app, tabId!)
+    await page.keyboard.press('Escape')
+    await expect.poll(() => focusOwner(page)).toBe('tui')
+    await page.keyboard.type('hello')
+    await expect.poll(typedIntoTheSession).toBe('hello')
+  })
+
+  test('⌘P closed with nothing picked, by an Esc held down or by a click beside it, lets the owner type on where they were, in the session or in the note; the session never gets that Esc, nor what is typed while the Inbox hides it', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(120_000)
+    const holdEsc = async (): Promise<void> => {
+      await page.keyboard.down('Escape')
+      await expect(palette(page)).toHaveCount(0)
+      await page.keyboard.down('Escape')
+      await page.keyboard.up('Escape')
+    }
+    const thinkAgainWith = async (close: () => Promise<void>): Promise<void> => {
+      await openPalette(app, page)
+      await page.keyboard.type('zz')
+      await close()
+      await expect(palette(page)).toHaveCount(0)
+    }
+
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    const tabId = await wsRows(page, 'ws-a').getAttribute('data-tab-id')
+    await centerTerm(page).click()
+    await expect.poll(() => focusOwner(page)).toBe('tui')
+    const typedIntoTheSession = await recordKeysSentTo(app, tabId!)
+
+    await page.keyboard.type('fix the')
+    await thinkAgainWith(holdEsc)
+    await expect.poll(() => focusOwner(page)).toBe('tui')
+    await page.keyboard.type(' login')
+    await thinkAgainWith(() => clickBesideThePalette(page))
+    await expect.poll(() => focusOwner(page)).toBe('tui')
+    await page.keyboard.type(' page')
+    await expect.poll(typedIntoTheSession).toBe('fix the login page')
+
+    await sendShortcut(app, 'shortcut:focus-notes')
+    await expect(notesArea(page)).toBeFocused()
+    await page.keyboard.type('buy')
+    await thinkAgainWith(holdEsc)
+    await expect(notesArea(page)).toBeFocused()
+    await page.keyboard.type(' milk')
+    await expect(notesArea(page)).toHaveValue('buy milk')
+
+    await page.locator('.ibx-entry').click()
+    await expect(page.locator('.inbox-page')).toBeVisible()
+    await expect.poll(() => focusOwner(page)).toBe('body')
+    await thinkAgainWith(holdEsc)
+    await page.waitForTimeout(TIME_FOR_THE_KEYBOARD_TO_MOVE_MS)
+    await page.keyboard.type('unseen')
+    expect(await typedIntoTheSession()).toBe('fix the login page')
+  })
+
+  test('the keyboard moved from ⌘P to the note by its shortcut stays in the note when a click beside ⌘P closes it', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(120_000)
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    await centerTerm(page).click()
+    await expect.poll(() => focusOwner(page)).toBe('tui')
+
+    await openPalette(app, page)
+    await sendShortcut(app, 'shortcut:focus-notes')
+    await expect(notesArea(page)).toBeFocused()
+    await clickBesideThePalette(page)
+    await expect(palette(page)).toHaveCount(0)
+    await page.waitForTimeout(TIME_FOR_THE_KEYBOARD_TO_MOVE_MS)
+    await page.keyboard.type('milk')
+    await expect(notesArea(page)).toHaveValue('milk')
   })
 
   test('a word that matches a long history lists the first batch of sessions, and ↓ past the last one or scrolling to the end brings in the rest', async ({

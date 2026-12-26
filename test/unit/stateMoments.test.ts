@@ -53,6 +53,7 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
       onBound: () => {},
       onPtyExit: () => {},
       onStatus: say('cron.onStatus'),
+      onTurnEnded: () => {},
       runStartedIn: () => false
     }),
     () => {}

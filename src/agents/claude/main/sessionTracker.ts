@@ -231,6 +231,16 @@ const TASK_LABEL_FIELD: Record<string, string> = {
 }
 const UNACKED_TOOL_CAP = 64
 
+const asInAToolName = (text = ''): string => text.replace(/[^a-zA-Z0-9-]+/g, '_')
+
+// CC§8
+const callsTheServerToSignInTo =
+  (question?: string) =>
+  (call: { name: string }): boolean =>
+    asInAToolName(question).startsWith(
+      asInAToolName(`MCP server ${/^mcp__(.+?)__/.exec(call.name)?.[1]} needs`)
+    )
+
 // CC§2
 const NEVER_RAN = ["The user doesn't want to proceed with this tool use", '[Tool call skipped:']
 
@@ -462,7 +472,10 @@ export function lastTurnsOfLines(lines: string[], n: number): TurnsReadBack & { 
       log.promptWithNoLine(recordTime(obj))
     }
     for (const piece of claudeTurnPieces(obj)) {
-      if (piece === 'tool') continue
+      if (piece === 'tool') {
+        log.toolUsed()
+        continue
+      }
       endTheTurnItsRecordsEnded(log, ended)
       const before = log.open()
       const itSaidNothingYet = !!before && saidNothing(before)
@@ -718,6 +731,7 @@ export class SessionTracker extends EventEmitter<{
   relocated: [{ tabId: string; dir: string; backendId: BackendId }]
   'tool-done': [ToolCall & { tabId: string }]
   did: [{ tabId: string; what: string }]
+  'browser-ask': [{ tabId: string }]
   'command-output': [CommandOutput & { tabId: string }]
   'command-ran-locally-or-unknown': [{ tabId: string }]
   'turn-ended': [
@@ -881,6 +895,7 @@ export class SessionTracker extends EventEmitter<{
     if (t && turnOf(event)) {
       t.compacting = false
       t.idleCompaction = false
+      if (event.type === 'stop') this.asksInTheBrowser(tabId)
     }
     if (event.type === 'prompt' && t) {
       if (!t.promptSinceLastStop) t.openWhenTheNextPromptCame = t.turns.open()
@@ -944,6 +959,14 @@ export class SessionTracker extends EventEmitter<{
     if (!t?.idleCompaction) return false
     t.idleCompaction = false
     return true
+  }
+
+  asksInTheBrowser(tabId: string, question?: string): void {
+    const t = this.tracked.get(tabId)
+    if (!t || t.info.asksInTheBrowser === question) return
+    t.info.asksInTheBrowser = question
+    this.updateSoon()
+    this.emit('browser-ask', { tabId })
   }
 
   // CC§14
@@ -1596,6 +1619,7 @@ export class SessionTracker extends EventEmitter<{
   }
 
   untrack(tabId: string): void {
+    this.asksInTheBrowser(tabId)
     const t = this.tracked.get(tabId)
     if (t) this.cleanup(t)
     this.tracked.delete(tabId)
@@ -1814,6 +1838,7 @@ export class SessionTracker extends EventEmitter<{
     t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = false
     t.lastTurnError = undefined
     if (!keepBindMs) {
+      this.asksInTheBrowser(t.info.tabId)
       t.aStopIsComingForTheTurnOpenAtTheCatchUp = false
       t.bindMs = Date.now()
       t.promptedSinceBind = false
@@ -2257,6 +2282,9 @@ export class SessionTracker extends EventEmitter<{
       if (!open) continue
       t.openTools.delete(b.tool_use_id)
       const { main, ...call } = open
+      const isOfTheSignIn = callsTheServerToSignInTo(t.info.asksInTheBrowser)
+      if (isOfTheSignIn(open) && ![...t.openTools.values()].some(isOfTheSignIn))
+        this.asksInTheBrowser(t.info.tabId)
       const did =
         main && !neverRan(call.name, b, obj) ? claudeToolDid(call.name, call.input) : undefined
       t.info.lastAction = did ?? t.info.lastAction
