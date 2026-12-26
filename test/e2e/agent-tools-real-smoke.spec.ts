@@ -60,10 +60,10 @@ import {
 } from './helpers/codex'
 import {
   CODEX_ROOM_FOR_EVERY_HELPER_SINCE_THE_MODEL_CLOSES_NONE,
-  EIGHT_ROUNDS_MS,
   WAYS_CODEX_ASKS_FOR_SEVERAL,
   eachAnswerReachesTheAskTheRowNames,
   filesToReadIn,
+  roundsMs,
   startModelAskingSeveralAtOnce
 } from './helpers/severalAsks'
 import { codexRolloutText, lastCodexTurnPermissions } from './helpers/codexRollout'
@@ -1663,7 +1663,7 @@ test.describe('a REAL Codex tab on this Mac that asks for several things in one 
       env
     }) => {
       test.skip(!fs.existsSync(REAL_CODEX), NEEDS_A_REAL_CODEX_WITHOUT_AN_ACCOUNT)
-      test.setTimeout(EIGHT_ROUNDS_MS)
+      test.setTimeout(roundsMs(way))
       const port = await portFreeOnTheMac()
       useRealCodexWithAStandInModel(env, port, '', IN_THE_SANDBOX_ASKING_TO_LEAVE_IT)
       fs.appendFileSync(

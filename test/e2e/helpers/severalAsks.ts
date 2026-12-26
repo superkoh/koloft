@@ -19,11 +19,18 @@ export const CODEX_ROOM_FOR_EVERY_HELPER_SINCE_THE_MODEL_CLOSES_NONE =
 
 type Call = 'run' | 'write' | 'read' | 'helper' | 'look'
 type Answer = 'yes' | 'no'
+type Step = Answer | 'ask it for one more command'
+
+interface Round {
+  reply: Call[]
+  steps: Step[]
+  everyAskWaitsBeforeAnAnswer?: true
+  model?: 'as slow as a real one'
+}
 
 interface WayToAskForSeveral {
   asksFor: string
-  reply: Call[]
-  answersOfEachRound: Answer[][]
+  rounds: Round[]
 }
 
 const ONLY_YES: Answer[] = ['yes', 'yes', 'yes']
@@ -38,32 +45,62 @@ const EIGHT_ROUNDS = [
   ONLY_YES,
   ONLY_YES
 ]
-export const EIGHT_ROUNDS_MS = EIGHT_ROUNDS.length * 60_000
+const quickRounds = (reply: Call[], answersOfEach = EIGHT_ROUNDS): Round[] =>
+  answersOfEach.map((steps) => ({ reply, steps }))
+const allWaiting = (reply: Call[], steps: Step[]): Round => ({
+  reply,
+  steps,
+  everyAskWaitsBeforeAnAnswer: true
+})
+const allWaitingOnASlowModel = (reply: Call[], steps: Step[]): Round => ({
+  ...allWaiting(reply, steps),
+  model: 'as slow as a real one'
+})
+
+export const roundsMs = ({ rounds }: WayToAskForSeveral): number => rounds.length * 60_000
 
 const COMMANDS_AND_A_NEW_FILE: WayToAskForSeveral = {
   asksFor: 'commands and a new file',
-  reply: ['run', 'run', 'write', 'look'],
-  answersOfEachRound: EIGHT_ROUNDS
+  rounds: quickRounds(['run', 'run', 'write', 'look'])
 }
-const HELPERS_AND_ITS_OWN_COMMAND: WayToAskForSeveral = {
-  asksFor: 'commands of helpers it starts and one of its own',
-  reply: ['helper', 'helper', 'run'],
-  answersOfEachRound: EIGHT_ROUNDS
-}
+const COMMANDS_OF_HELPERS_AND_ITS_OWN = 'commands of helpers it starts and one of its own'
+const TWO_HELPERS_AND_ITSELF: Call[] = ['helper', 'helper', 'run']
+const ALL_WAITING_ON_A_SLOW_MODEL = [
+  allWaitingOnASlowModel(TWO_HELPERS_AND_ITSELF, ONLY_YES),
+  allWaitingOnASlowModel(['helper', 'run'], ['yes', 'yes'])
+]
 
 export const WAYS_CLAUDE_CODE_ASKS_FOR_SEVERAL: WayToAskForSeveral[] = [
   COMMANDS_AND_A_NEW_FILE,
   {
     asksFor: 'files to read outside the project',
-    reply: ['read', 'read', 'read'],
-    answersOfEachRound: EIGHT_ROUNDS
+    rounds: quickRounds(['read', 'read', 'read'])
   },
-  HELPERS_AND_ITS_OWN_COMMAND
+  {
+    asksFor: COMMANDS_OF_HELPERS_AND_ITS_OWN,
+    rounds: [...quickRounds(TWO_HELPERS_AND_ITSELF), ...ALL_WAITING_ON_A_SLOW_MODEL]
+  }
 ]
 
 export const WAYS_CODEX_ASKS_FOR_SEVERAL: WayToAskForSeveral[] = [
   COMMANDS_AND_A_NEW_FILE,
-  { ...HELPERS_AND_ITS_OWN_COMMAND, answersOfEachRound: EIGHT_ROUNDS.map(() => ONLY_YES) }
+  {
+    asksFor: COMMANDS_OF_HELPERS_AND_ITS_OWN,
+    rounds: [
+      ...quickRounds(
+        TWO_HELPERS_AND_ITSELF,
+        EIGHT_ROUNDS.map(() => ONLY_YES)
+      ),
+      ...ALL_WAITING_ON_A_SLOW_MODEL
+    ]
+  },
+  {
+    asksFor: `${COMMANDS_OF_HELPERS_AND_ITS_OWN}, one of which gets a no, and then for something new while an old one waits`,
+    rounds: [allWaiting, allWaitingOnASlowModel].flatMap((round) => [
+      round(TWO_HELPERS_AND_ITSELF, A_NO_ON_THE_WAY),
+      round(['helper', 'helper'], ['no', 'ask it for one more command', 'yes', 'yes'])
+    ])
+  }
 ]
 
 const NAMES = ['one', 'two', 'three']
@@ -139,9 +176,18 @@ async function itsRowSettlesOn(
   return last
 }
 
+async function everyAskWaits(s: RealSessionAsking, asks: string[], when: string): Promise<void> {
+  await expect
+    .poll(() => asks.filter((name) => !s.filesOutside().includes(`asked-${name}.txt`)), {
+      ...WITHIN,
+      message: `${when}, every ask waits before the next answer; these were never asked`
+    })
+    .toEqual([])
+}
+
 export async function eachAnswerReachesTheAskTheRowNames(
   s: RealSessionAsking,
-  { reply, answersOfEachRound }: WayToAskForSeveral
+  { rounds }: WayToAskForSeveral
 ): Promise<void> {
   const story: string[] = []
   const saidYes: string[] = []
@@ -150,30 +196,46 @@ export async function eachAnswerReachesTheAskTheRowNames(
       [...saidYes].sort()
     )
   try {
-    for (const [i, answers] of answersOfEachRound.entries()) {
+    for (const [i, { reply, steps, everyAskWaitsBeforeAnAnswer, model }] of rounds.entries()) {
       const round = `round ${i + 1}`
+      const slowly = model ? '+slow ' : ''
       const calls = reply.map((call, k) => ({ call, name: `${NAMES[k]}-${i + 1}` }))
       const orders = calls.map(({ call, name }) =>
         call === 'look' ? '+look=README.md' : `+${call}=${name}`
       )
       let unanswered = calls.filter(({ call }) => call !== 'look').map(({ name }) => name)
-      await typeIn(s.page, s.tabId, orders.join(' '))
+      await typeIn(s.page, s.tabId, slowly + orders.join(' '))
       await s.page.waitForTimeout(A_PROMPT_TYPED_IS_IN_THE_BOX_MS)
       await typeIn(s.page, s.tabId, '\r')
 
       let when = `${round}, once the model asked`
       let aNoMayHaveEndedTheTurn: string[] = []
-      for (const answer of answers) {
+      for (const step of steps) {
+        if (everyAskWaitsBeforeAnAnswer) await everyAskWaits(s, unanswered, when)
         const named = await itsRowSettlesOn(s, unanswered, aNoMayHaveEndedTheTurn, when)
         if (named === TURN_OVER) break
         nothingElseRan(when)
+        if (step === 'ask it for one more command') {
+          const more = `${NAMES[calls.length]}-${i + 1}`
+          const send = `session send ${s.sessionId} ${slowly}+run=${more}`
+          const { exit, said } = await koloftRunIn(s.page, s.answeringTab, send)
+          when = `${round}, asked for ${more} while ${named} waits`
+          story.push(`${when}: exit ${exit}`)
+          expect(exit, `${when}: ${said}`).toBe('0')
+          unanswered.push(more)
+          continue
+        }
+        const answer = step
         const answerFromOutside = (): Promise<{ exit: string; said: string }> =>
           koloftRunIn(s.page, s.answeringTab, `session answer ${s.sessionId} ${answer}`)
         let { exit, said } = await answerFromOutside()
         when = `${round}, after the ${answer} for ${named}`
         if (said.includes(A_KEY_A_BOX_JUST_DRAWN_DROPPED)) {
           story.push(`${when}: not taken, sent again`)
-          expect(await itsRowSettlesOn(s, unanswered, [], when)).toBe(named)
+          expect(
+            await itsRowSettlesOn(s, unanswered, [], when),
+            `${when} was not taken, the row still names it`
+          ).toBe(named)
           nothingElseRan(when)
           ;({ exit, said } = await answerFromOutside())
         }
@@ -187,7 +249,7 @@ export async function eachAnswerReachesTheAskTheRowNames(
           saidYes.push(named)
           nothingElseRan(when)
         }
-        aNoMayHaveEndedTheTurn = answer === 'no' ? [TURN_OVER] : []
+        aNoMayHaveEndedTheTurn = answer === 'no' && !everyAskWaitsBeforeAnAnswer ? [TURN_OVER] : []
       }
       await itsRowSettlesOn(s, [], [TURN_OVER], when)
       nothingElseRan(when)
@@ -219,6 +281,20 @@ export function filesToReadIn(env: E2EEnv): string {
   for (const [file, text] of everyFileToRead()) fs.writeFileSync(path.join(outside, file), text)
   return outside
 }
+
+// CC§14
+export const claudeTellsWhatItAsksFor = (outside: string) => ({
+  PermissionRequest: [
+    {
+      hooks: [
+        {
+          type: 'command',
+          command: `touch "${outside}/asked-$(grep -oE '(${NAMES.join('|')})-[0-9]+' | head -1).txt"`
+        }
+      ]
+    }
+  ]
+})
 
 // CC§7
 export function signClaudeInToAStandInModel(env: E2EEnv, port: number): void {

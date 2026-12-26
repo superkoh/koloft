@@ -114,10 +114,11 @@ import {
 } from './helpers/p1'
 import {
   CODEX_ROOM_FOR_EVERY_HELPER_SINCE_THE_MODEL_CLOSES_NONE,
-  EIGHT_ROUNDS_MS,
   WAYS_CLAUDE_CODE_ASKS_FOR_SEVERAL,
   WAYS_CODEX_ASKS_FOR_SEVERAL,
+  claudeTellsWhatItAsksFor,
   eachAnswerReachesTheAskTheRowNames,
+  roundsMs,
   signClaudeInToAStandInModel
 } from './helpers/severalAsks'
 import {
@@ -4326,7 +4327,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       env
     }) => {
       test.skip(!HAVE_LINUX_CLAUDE_BINARY, NEEDS_LINUX_CLAUDE_BINARY)
-      test.setTimeout(EIGHT_ROUNDS_MS + 240_000)
+      test.setTimeout(roundsMs(way) + 240_000)
       signClaudeInToAStandInModel(env, FAKE_MESSAGES_PORT)
       await withLab(
         env,
@@ -4339,7 +4340,10 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           writeOnTarget(
             lab,
             '.claude/settings.json',
-            JSON.stringify({ permissions: { defaultMode: 'default' } })
+            JSON.stringify({
+              permissions: { defaultMode: 'default' },
+              hooks: claudeTellsWhatItAsksFor(OUTSIDE_THE_PROJECT_ON_TARGET)
+            })
           )
           startModelAskingSeveralAtOnceOnTarget(lab, FAKE_MESSAGES_PORT)
         }
@@ -4355,7 +4359,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         !fs.existsSync(REAL_CODEX),
         'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
       )
-      test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + EIGHT_ROUNDS_MS)
+      test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + roundsMs(way))
       useRealCodexOnAMadeUpKey(env).accountSays(IN_THE_SANDBOX_CODEX_STARTS_IN)
       seedSettings(env, { hintsOff: true, skipPermissions: false })
       await withLab(

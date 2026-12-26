@@ -31,10 +31,11 @@ import {
   signInToRealClaude
 } from './helpers/realClaude'
 import {
-  EIGHT_ROUNDS_MS,
   WAYS_CLAUDE_CODE_ASKS_FOR_SEVERAL,
+  claudeTellsWhatItAsksFor,
   eachAnswerReachesTheAskTheRowNames,
   filesToReadIn,
+  roundsMs,
   signClaudeInToAStandInModel,
   startModelAskingSeveralAtOnce
 } from './helpers/severalAsks'
@@ -313,7 +314,7 @@ const NEEDS_A_REAL_CLAUDE_WITHOUT_AN_ACCOUNT =
   'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary); it needs no account'
 
 // CC§14 CC§44
-function setUpARealClaudeWithAStandInModel(env: E2EEnv, port: number): void {
+function setUpARealClaudeWithAStandInModel(env: E2EEnv, port: number, outside: string): void {
   env.launchEnv.DISABLE_AUTOUPDATER = '1'
   fs.writeFileSync(
     path.join(env.home, '.claude.json'),
@@ -327,6 +328,7 @@ function setUpARealClaudeWithAStandInModel(env: E2EEnv, port: number): void {
     path.join(env.home, '.claude/settings.json'),
     JSON.stringify({
       permissions: { defaultMode: 'default' },
+      hooks: claudeTellsWhatItAsksFor(outside),
       disableDeepLinkRegistration: 'disable'
     })
   )
@@ -345,10 +347,10 @@ test.describe('a real Claude Code on this Mac that asks for several things in on
       env
     }) => {
       test.skip(!fs.existsSync(REAL_CLAUDE), NEEDS_A_REAL_CLAUDE_WITHOUT_AN_ACCOUNT)
-      test.setTimeout(EIGHT_ROUNDS_MS)
+      test.setTimeout(roundsMs(way))
       const port = await portFreeOnTheMac()
-      setUpARealClaudeWithAStandInModel(env, port)
       const outside = filesToReadIn(env)
+      setUpARealClaudeWithAStandInModel(env, port, outside)
       const model = startModelAskingSeveralAtOnce(port, outside)
       const app = await launchApp(env)
       try {

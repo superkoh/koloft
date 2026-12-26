@@ -1,24 +1,46 @@
 #!/usr/bin/env node
+const fs = require('fs')
 const http = require('http')
 
 const [port, outside] = process.argv.slice(2)
 const CALL_ORDERED_IN_A_PROMPT = /\+(run|write|read|helper|look)=([\w.-]+)/g
+const TO_BE_ASKED_AS_SLOWLY_AS_A_REAL_MODEL_DOES = '+slow '
+const A_REAL_MODEL_THINKS_FOR_MS = 3_000
 const HAS_NOTHING_MORE_TO_DO = 'fake model done'
 let n = 0
 
 const textOf = (content) =>
   typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? '').join('\n')
 const ordersIn = (content) => [...textOf(content).matchAll(CALL_ORDERED_IN_A_PROMPT)]
+const howSlowly = (prompt) =>
+  prompt.includes(TO_BE_ASKED_AS_SLOWLY_AS_A_REAL_MODEL_DOES)
+    ? TO_BE_ASKED_AS_SLOWLY_AS_A_REAL_MODEL_DOES
+    : ''
 const touch = (name) => `touch '${outside}/${name}'`
+
+const isAResult = ({ type, content }) =>
+  /_call_output$/.test(type) ||
+  (Array.isArray(content) && content.some((part) => part.type === 'tool_result'))
+
+function promptToObey({ messages = [], input = messages, tools = [] }) {
+  const at = input.findLastIndex((m) => m.role === 'user' && ordersIn(m.content).length)
+  const obeyed = input.slice(at + 1).some(isAResult)
+  const mayRun = tools.some(({ name }) => name === 'Bash' || name === 'exec_command')
+  return at >= 0 && !obeyed && mayRun ? textOf(input[at].content) : ''
+}
 
 const CLAUDE_TOOL = {
   run: (name) => ['Bash', { command: touch(name), description: 'stand-in command' }],
   write: (name) => ['Write', { file_path: `${outside}/${name}`, content: name }],
   read: (name) => ['Read', { file_path: `${outside}/${name}.txt` }],
   look: (name) => ['Read', { file_path: name }],
-  helper: (name) => [
+  helper: (name, slowly) => [
     'Agent',
-    { description: 'a helper', prompt: `+run=${name}`, subagent_type: 'general-purpose' }
+    {
+      description: 'a helper',
+      prompt: `${slowly}+run=${name}`,
+      subagent_type: 'general-purpose'
+    }
   ]
 }
 
@@ -41,25 +63,24 @@ const CODEX_TOOL = {
     input: `*** Begin Patch\n*** Add File: ${outside}/${name}\n+${name}\n*** End Patch`
   }),
   look: (name) => functionCall('exec_command', { cmd: `cat ${name}` }),
-  helper: (name) =>
-    functionCall('spawn_agent', { message: `+run=${name}` }, { namespace: 'multi_agent_v1' })
+  helper: (name, slowly) =>
+    functionCall(
+      'spawn_agent',
+      { message: `${slowly}+run=${name}` },
+      { namespace: 'multi_agent_v1' }
+    )
 }
 
-function claudeBlocks({ messages = [], tools = [] }) {
-  const at = messages.findLastIndex((m) => m.role === 'user' && ordersIn(m.content).length)
-  const answered = messages
-    .slice(at + 1)
-    .some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === 'tool_result'))
-  if (at < 0 || answered || !tools.some((tool) => tool.name === 'Bash'))
-    return [{ type: 'text', text: HAS_NOTHING_MORE_TO_DO }]
-  return ordersIn(messages[at].content).map(([, kind, what]) => {
-    const [name, input] = CLAUDE_TOOL[kind](what)
+function claudeBlocks(prompt) {
+  if (!prompt) return [{ type: 'text', text: HAS_NOTHING_MORE_TO_DO }]
+  return ordersIn(prompt).map(([, kind, what]) => {
+    const [name, input] = CLAUDE_TOOL[kind](what, howSlowly(prompt))
     return { type: 'tool_use', id: `toolu_${++n}`, name, input }
   })
 }
 
-function answerClaude(request, res) {
-  const content = claudeBlocks(request)
+function answerClaude(request, prompt, res) {
+  const content = claudeBlocks(prompt)
   const stop_reason = content[0].type === 'tool_use' ? 'tool_use' : 'end_turn'
   const usage = { input_tokens: 1, output_tokens: 1 }
   const message = {
@@ -96,10 +117,8 @@ function answerClaude(request, res) {
   res.end()
 }
 
-function codexItems({ input = [], tools = [] }) {
-  const at = input.findLastIndex((item) => item.role === 'user' && ordersIn(item.content).length)
-  const answered = input.slice(at + 1).some((item) => /_call_output$/.test(item.type))
-  if (at < 0 || answered || !tools.some((tool) => tool.name === 'exec_command'))
+function codexItems(prompt) {
+  if (!prompt)
     return [
       {
         type: 'message',
@@ -108,20 +127,23 @@ function codexItems({ input = [], tools = [] }) {
         content: [{ type: 'output_text', text: HAS_NOTHING_MORE_TO_DO }]
       }
     ]
-  return ordersIn(input[at].content).map(([, kind, what]) => ({
-    ...CODEX_TOOL[kind](what),
+  return ordersIn(prompt).map(([, kind, what]) => ({
+    ...CODEX_TOOL[kind](what, howSlowly(prompt)),
     call_id: `call_${++n}`
   }))
 }
 
-function answerCodex(request, res) {
+function answerCodex(prompt, res) {
   const id = `resp_${++n}`
   const send = eventsOn(res)
   send('response.created', { response: { id } })
-  for (const item of codexItems(request)) send('response.output_item.done', { item })
+  for (const item of codexItems(prompt)) send('response.output_item.done', { item })
   const usage = { input_tokens: 1, output_tokens: 1, total_tokens: 2 }
   send('response.completed', { response: { id, usage } })
-  res.end()
+  res.end(() => {
+    for (const [, kind, what] of ordersIn(prompt))
+      if (kind === 'run') fs.writeFileSync(`${outside}/asked-${what}.txt`, '')
+  })
 }
 
 function eventsOn(res) {
@@ -134,9 +156,15 @@ http
     let body = ''
     req.on('data', (d) => (body += d))
     req.on('end', () => {
-      if (/\/v1\/messages(\?|$)/.test(req.url)) answerClaude(JSON.parse(body), res)
-      else if (req.url.endsWith('/responses')) answerCodex(JSON.parse(body), res)
-      else res.writeHead(404, { 'content-type': 'application/json' }).end('{}')
+      const isClaude = /\/v1\/messages(\?|$)/.test(req.url)
+      if (!isClaude && !req.url.endsWith('/responses'))
+        return res.writeHead(404, { 'content-type': 'application/json' }).end('{}')
+      const request = JSON.parse(body)
+      const prompt = promptToObey(request)
+      setTimeout(
+        () => (isClaude ? answerClaude(request, prompt, res) : answerCodex(prompt, res)),
+        howSlowly(prompt) ? A_REAL_MODEL_THINKS_FOR_MS : 0
+      )
     })
   })
   .listen(Number(port), '127.0.0.1')
