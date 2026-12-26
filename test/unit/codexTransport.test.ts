@@ -125,6 +125,53 @@ function aProcessSampleSees(pid: number): Promise<void> {
   })
 }
 
+async function aSampleWhosePsIsHeld(): Promise<{
+  otherReadsWaitForIt(): Promise<void>
+  nextReadFailsWhenTold(): Promise<() => Promise<void>>
+  land(): Promise<void>
+}> {
+  const bin = path.join(directory, 'ps-of-a-busy-mac')
+  const held = path.join(bin, 'held')
+  const goesFirst = path.join(bin, 'goes-first')
+  await fs.mkdir(bin)
+  await fs.writeFile(
+    path.join(bin, 'ps'),
+    `#!/bin/sh
+cd "$(dirname "$0")"
+if mkdir first-read 2>/dev/null; then
+  /bin/ps "$@" > rows
+  : > held
+  while [ -e held ]; do sleep 0.02; done
+  cat rows
+  rm -f goes-first
+  exit 0
+fi
+if rm next-read-fails 2>/dev/null; then
+  until [ -e told-to-fail ]; do sleep 0.02; done
+  exit 1
+fi
+while [ -e goes-first ]; do sleep 0.02; done
+exec /bin/ps "$@"
+`,
+    { mode: 0o755 }
+  )
+  const pathBefore = process.env.PATH
+  process.env.PATH = `${bin}:${pathBefore}`
+  cleanups.push(async () => void (process.env.PATH = pathBefore))
+  await vi.waitFor(() => fs.access(held), {
+    timeout: TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS,
+    interval: 20
+  })
+  return {
+    otherReadsWaitForIt: () => fs.writeFile(goesFirst, ''),
+    nextReadFailsWhenTold: async () => {
+      await fs.writeFile(path.join(bin, 'next-read-fails'), '')
+      return () => fs.writeFile(path.join(bin, 'told-to-fail'), '')
+    },
+    land: () => fs.rm(held, { force: true })
+  }
+}
+
 function nextFrame(socket: WebSocket): Promise<CodexFrame> {
   return once(socket, 'message').then(([bytes]) => JSON.parse(bytes.toString()) as CodexFrame)
 }
@@ -389,14 +436,64 @@ require(${JSON.stringify(binary)});
     const client = rpc()
     await client.request('thread/list')
     const readFromNow = sharedProcessTable.fresh
-    const readStartedByNow = sharedProcessTable.startedByNow
+    const readStartedNow = sharedProcessTable.startedNow
     const reads = [
       vi.spyOn(sharedProcessTable, 'fresh').mockImplementation(() => readFromNow()),
-      vi.spyOn(sharedProcessTable, 'startedByNow').mockImplementation(() => readStartedByNow())
+      vi.spyOn(sharedProcessTable, 'startedNow').mockImplementation(() => readStartedNow())
     ]
     cleanups.push(async () => reads.forEach((read) => read.mockRestore()))
     await client.close()
     expect(reads.reduce((sum, read) => sum + read.mock.calls.length, 0)).toBe(1)
+  })
+
+  // CODEX§5
+  it.each([
+    ['before the stop’s own read does', true],
+    ['in the middle of the stop, after the stop’s own read', false]
+  ])(
+    'a stop on a busy Mac ends the detached tool child too, though a read of the process list that began before the child did is still under way as the stop begins and comes back %s',
+    async (_when, landsFirst) => {
+      const client = rpc()
+      await client.request('thread/list')
+      const oldRead = await aSampleWhosePsIsHeld()
+      const tree = await client.request<{ pid: number; child: number }>('thread/read', {
+        mode: 'tree'
+      })
+      await new Promise((resolve) => setTimeout(resolve, CHILD_SIGTERM_HANDLER_INSTALL_MS))
+      if (landsFirst) {
+        await oldRead.otherReadsWaitForIt()
+        const closing = client.close()
+        await oldRead.land()
+        await closing
+      } else {
+        const realKill = process.kill.bind(process)
+        const killing = vi.spyOn(process, 'kill').mockImplementation((pid, sig) => {
+          if (pid === tree.child && sig === 'SIGTERM') void oldRead.land()
+          return realKill(pid, sig)
+        })
+        cleanups.push(async () => killing.mockRestore())
+        await client.close()
+      }
+      expect([tree.pid, tree.child].filter((pid) => processAlive(pid))).toEqual([])
+    }
+  )
+
+  // CODEX§5
+  it('a stop whose own read of the process list fails still ends the detached tool child, when a sample that lists the child was under way as the stop began and lands before that failure', async () => {
+    const client = rpc()
+    const tree = await client.request<{ pid: number; child: number }>('thread/read', {
+      mode: 'tree'
+    })
+    const sampleLanded = aProcessSampleSees(tree.child)
+    const sample = await aSampleWhosePsIsHeld()
+    await new Promise((resolve) => setTimeout(resolve, CHILD_SIGTERM_HANDLER_INSTALL_MS))
+    const theStopsReadFails = await sample.nextReadFailsWhenTold()
+    const closing = client.close()
+    await sample.land()
+    await sampleLanded
+    await theStopsReadFails()
+    await closing
+    expect([tree.pid, tree.child].filter((pid) => processAlive(pid))).toEqual([])
   })
 })
 
