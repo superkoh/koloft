@@ -34,12 +34,7 @@ export class GitAccountChecks {
   async whileSavingSignIn(id: string, machine: string, save: () => Promise<void>): Promise<void> {
     const key = accountKey(id, machine)
     this.signInSavedAt.set(key, Infinity)
-    try {
-      await save()
-    } catch (e) {
-      this.signInSavedAt.delete(key)
-      throw e
-    }
+    await save().finally(() => this.signInSavedAt.set(key, Date.now()))
     this.signedIn(id, machine)
   }
 

@@ -226,6 +226,24 @@ function machineFiles(lab: SshLab, container = lab.target): string {
   )
 }
 
+function machineRefusesNewTokens(lab: SshLab, container: string): void {
+  runOnTarget(
+    lab,
+    'kuser',
+    `cd ${GIT_ACCOUNTS_ON_THE_MACHINE} && mv secrets secrets-aside && : > secrets`,
+    container
+  )
+}
+
+function machineTakesNewTokensAgain(lab: SshLab, container: string): void {
+  runOnTarget(
+    lab,
+    'kuser',
+    `cd ${GIT_ACCOUNTS_ON_THE_MACHINE} && rm secrets && mv secrets-aside secrets`,
+    container
+  )
+}
+
 function forwardOnTheMachine(lab: SshLab, port: string): ChildProcess {
   return spawn(
     'docker',
@@ -588,7 +606,7 @@ test.describe('Git accounts on a remote machine (Docker SSH lab)', () => {
     }
   })
 
-  test('RGA-06: an account on the machine whose token the server no longer takes is marked to sign in again the next time Settings opens and gets one High card in the Inbox that names the machine, still one after a restart, whose link opens Settings on that machine; removing its last workspace takes the card away and adding it again brings one back; Sign in again with a new token puts the account back to normal and takes the card away; neither token is kept on the Mac', async ({
+  test('RGA-06: an account on the machine whose token the server no longer takes is marked to sign in again the next time Settings opens and gets one High card in the Inbox that names the machine, still one after a restart, whose link opens Settings on that machine; removing its last workspace takes the card away and adding it again brings one back; a Sign in again that fails on the machine says so and changes nothing; Sign in again with a new token puts the account back to normal and takes the card away; neither token is kept on the Mac', async ({
     env
   }) => {
     const forge = await startFakeForge('gitlab')
@@ -641,12 +659,27 @@ test.describe('Git accounts on a remote machine (Docker SSH lab)', () => {
             await addTheWorkspace(page)
             await expect(card).toHaveCount(1)
 
+            const cardId = (await card.getAttribute('data-cid')) ?? ''
+            expect(cardId).not.toBe('')
             await card.locator('.ibx-link', { hasText: 'Open Connectors' }).click()
             await expect(machineSwitch(page, 'kt-nonode')).toHaveAttribute('aria-pressed', 'true')
             const erin = accountRow(page, 'erin')
             await expect(erin.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN')
 
             forge.addUser(REMOTE_ERIN_NEW_TOKEN, { login: 'erin' })
+            machineRefusesNewTokens(lab, lab.noNode)
+            await erin.getByRole('button', { name: 'Sign in again' }).click()
+            await savesTheToken(page, REMOTE_ERIN_NEW_TOKEN)
+            await expect(page.locator('.acct-add-err')).toHaveText(
+              'Koloft could not set the account up on kt-nonode.',
+              { timeout: ACCOUNT_SHOWS_WITHIN_MS }
+            )
+            await expect(erin).toHaveCount(1)
+            await expect(erin.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN')
+            await expect(card).toHaveCount(1)
+            await expect(card).toHaveAttribute('data-cid', cardId)
+            machineTakesNewTokensAgain(lab, lab.noNode)
+
             await erin.getByRole('button', { name: 'Sign in again' }).click()
             await savesTheToken(page, REMOTE_ERIN_NEW_TOKEN)
             await expect(erin.locator('.acct-status')).toHaveCount(0, {

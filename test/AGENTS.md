@@ -163,8 +163,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     writes), `/compact-while-idle` (Claude compacting a finished session on its own:
     the `idle_prompt` Notification, an `auto` PreCompact and a compact SessionStart,
     no prompt and no Stop), `/context` (the two records Claude writes),
-    `/effort <level>` (the record the real one prints, CC§3, and a status line run with
-    that level, `xhigh` for `auto`; argv and `settings.json` stay as they were), `/resume <id>`, `/exit` (also
+    `/effort <level>` (the real one's record, CC§3, and a status line run with
+    that level, `xhigh` for `auto`; argv and `settings.json` stay), `/rename <title>` (CC§2), `/resume <id>`, `/exit` (also
     `exit` and `/quit`; in a `-w` worktree with uncommitted files it first asks keep or
     remove, and a typed `2` removes; a removal prints what CC prints, CC§4),
     `/enter-worktree <name>`, `/exit-worktree`, `/bg-work`, `/bg-reported`,

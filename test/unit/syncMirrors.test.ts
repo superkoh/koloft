@@ -1,5 +1,8 @@
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { spawnSync } from 'child_process'
 import { app } from 'electron'
 
 vi.mock('electron', async () => {
@@ -81,6 +84,7 @@ const on = (machine: string): string => `ssh://${machine}${WORKSPACE_ON_THE_MACH
 const A_SESSION = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const EVERY_FOLDER_HAS_FILES =
   'transcripts t\nhooks h\n' + Array.from({ length: 12 }, () => 'extra e\n').join('')
+const A_SESSION_IS_OPEN = `k-${A_SESSION}\n`
 const SSH_MASTER_FULL =
   'mux_client_request_session: session request failed: Session open refused by peer'
 
@@ -271,7 +275,7 @@ const scriptOf = (cmd: string): string =>
 async function rounds(
   target: RemoteTarget,
   n = 1,
-  copyAnswer: (from: string, round: number) => RunResult = () => ok('')
+  copyAnswer: (from: string, round: number, flags: string[]) => RunResult = () => ok('')
 ): Promise<Round[]> {
   const done: Round[] = []
   let current: Round | undefined
@@ -280,11 +284,11 @@ async function rounds(
     run: async (_host, cmd) => {
       current = { heartbeat: scriptOf(cmd), copies: [] }
       done.push(current)
-      return ok(EVERY_FOLDER_HAS_FILES)
+      return ok(EVERY_FOLDER_HAS_FILES + A_SESSION_IS_OPEN)
     },
     rsync: async (_host, from, to, flags) => {
       current!.copies.push({ from, to, flags })
-      return copyAnswer(from, done.length)
+      return copyAnswer(from, done.length, flags)
     },
     listen: () => () => {},
     targets: () => [target],
@@ -354,4 +358,89 @@ describe("which folders Koloft pulls back from a remote machine, in which order 
       `${PINNED}/one-at-a-time-every-agent.txt`
     )
   })
+})
+
+const AN_OLD_SESSION = '00000000-0000-4000-8000-000000000000'
+const AN_OLD_SESSION_THAT_NEVER_FITS_IN_ONE_COPY = '11111111-1111-4111-8111-111111111111'
+const RAN_OUT_OF_TIME: RunResult = { code: null, stdout: '', stderr: '' }
+
+const filesIn = (dir: string): string[] =>
+  fs
+    .readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .filter((f) => fs.statSync(path.join(dir, f)).isFile())
+    .sort()
+
+describe('a machine whose old sessions take more than one copy to come over', () => {
+  // CC§2 AGY§8 PLATFORM§34
+  it.each([
+    {
+      agent: 'Claude Code',
+      from: '.claude/projects',
+      filesOf: (id: string) => [
+        `-home-me-api/${id}.jsonl`,
+        `-home-me-api/${id}.title`,
+        `-home-me-api/${id}/subagents/agent-a.jsonl`
+      ]
+    },
+    {
+      agent: 'Antigravity',
+      from: '.gemini/antigravity-cli/brain',
+      filesOf: (id: string) => [
+        `${id}/.system_generated/logs/transcript.jsonl`,
+        `${id}/implementation_plan.md`,
+        `${id}/implementation_plan.md.metadata.json`
+      ]
+    }
+  ])(
+    'has what an open $agent session said here by the round after the one that ran out of time, loses no old session already copied, brings the rest over in later rounds, and once they are all here copies the folder once a round again',
+    async ({ from, filesOf }) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-old-sessions-'))
+      const machine = path.join(root, 'machine')
+      const mirror = path.join(root, 'mirror')
+      const old = filesOf(AN_OLD_SESSION)
+      const open = filesOf(A_SESSION)
+      const everyFile = [
+        ...old,
+        ...filesOf(AN_OLD_SESSION_THAT_NEVER_FITS_IN_ONE_COPY),
+        ...open
+      ].sort()
+      for (const file of everyFile) {
+        fs.mkdirSync(path.dirname(path.join(machine, file)), { recursive: true })
+        fs.writeFileSync(path.join(machine, file), file)
+      }
+      const rsync = (flags: string[], to: string): void => {
+        const r = spawnSync('rsync', ['-a', ...flags, `${machine}/`, `${to}/`], {
+          encoding: 'utf8'
+        })
+        expect(r.stderr).toBe('')
+      }
+      const onlyWhatSortsBeforeTheOneThatNeverFits = [
+        `--exclude=${AN_OLD_SESSION_THAT_NEVER_FITS_IN_ONE_COPY}*`,
+        `--exclude=${A_SESSION}*`
+      ]
+      const reachesTheOneThatNeverFits = (flags: string[]): boolean => {
+        const empty = fs.mkdtempSync(path.join(root, 'empty-'))
+        rsync(flags, empty)
+        return filesIn(empty).some((f) => f.includes(AN_OLD_SESSION_THAT_NEVER_FITS_IN_ONE_COPY))
+      }
+      const mirrorAfterRound: string[][] = []
+      const oldOnesHereAfterEachCopy: string[][] = []
+      try {
+        const done = await rounds(await targetOf(EVERY_AGENT), 4, (copied, round, flags) => {
+          if (copied !== from) return ok('')
+          const cut = round <= 2 && reachesTheOneThatNeverFits(flags)
+          rsync(cut ? [...onlyWhatSortsBeforeTheOneThatNeverFits, ...flags] : flags, mirror)
+          mirrorAfterRound[round] = filesIn(mirror)
+          oldOnesHereAfterEachCopy.push(old.filter((f) => mirrorAfterRound[round].includes(f)))
+          return cut ? RAN_OUT_OF_TIME : ok('')
+        })
+        expect(mirrorAfterRound[2]).toEqual([...old, ...open].sort())
+        expect(mirrorAfterRound[3]).toEqual(everyFile)
+        for (const stillHere of oldOnesHereAfterEachCopy) expect(stillHere).toEqual(old)
+        expect(done[3].copies.filter((c) => c.from === from)).toHaveLength(1)
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    }
+  )
 })

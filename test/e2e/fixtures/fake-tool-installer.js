@@ -22,6 +22,12 @@ if (fs.existsSync(stalls)) {
   fs.writeFileSync(path.join(bin, 'fake-codex-version'), version)
   fs.symlinkSync(path.dirname(bin), path.join(standalone, 'current'))
   console.log(`codex ${version} installed`)
+} else if (process.env.KOLOFT_COPY_FOLDER && tool === 'agy') {
+  const folder = process.env.KOLOFT_COPY_FOLDER
+  const version = path.basename(folder)
+  fs.symlinkSync(path.join(__dirname, 'fake-agy.js'), path.join(folder, 'agy'))
+  fs.writeFileSync(path.join(folder, 'fake-agy-version'), version)
+  console.log(`agy ${version} installed`)
 } else if (process.env.KOLOFT_COPY_FOLDER) {
   const version = path.basename(process.env.KOLOFT_COPY_FOLDER)
   const bin = path.join(process.env.KOLOFT_COPY_FOLDER, 'claude.app', 'Contents', 'MacOS')

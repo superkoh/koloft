@@ -27,6 +27,7 @@ import { docsWritingOn } from '../../../src/plugins/docs-writing/api'
 import { ownerTyped, type StepFixture } from './agyStore'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './storedSessionsUnwired'
+import { NO_VERSION_LIST } from './noVersionList'
 import { mocks } from './cliRuntimeStandIn'
 
 export const A = '3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d'
@@ -84,6 +85,7 @@ export const fake = { letTheTrajectoryGo: (): void => {} } as {
   mirrorLookedBefore: number
   apiAnswers: boolean
   trajectory: unknown
+  cascadeStatus: string | undefined
   trajectoryHeldUntil: Promise<void> | undefined
   letTheTrajectoryGo: () => void
   interactionHeldUntil: Promise<void> | undefined
@@ -119,6 +121,27 @@ export async function koloftRelaunchedWithWhatItRemembered(): Promise<void> {
   ownPicks.flushSync()
   await BackgroundFile.whenAllWritten()
   ownPicks = new SessionOwnPicks(path.join(home, 'session-own-picks.json'))
+}
+
+export async function koloftUpdatedWhileTheTabRanOn(
+  tabId: string,
+  asSaved: (facts: Record<string, unknown>) => Record<string, unknown>
+): Promise<void> {
+  let saved = ''
+  Object.assign(pty, {
+    get: (id: string) => ({ id, proc: { pid: process.pid } }),
+    noteAgentFacts: (_id: string, facts: unknown) => (saved = JSON.stringify(facts))
+  })
+  sessions.noteFactsForTheNextKoloft()
+  sessions['runs'].clear()
+  pty.removeAllListeners()
+  await koloftRelaunchedWithWhatItRemembered()
+  sessions = new AgySessions(path.join(home, 'agy-sessions.json'), sessions['deps'])
+  sessions.takeBack({
+    tabId,
+    facts: asSaved(JSON.parse(saved)),
+    logBytesWhenKoloftLeft: fs.statSync(tabEnv(tabId).KOLOFT_AGY_LOG!).size
+  })
 }
 
 export let server: http.Server
@@ -312,7 +335,7 @@ export function useAgySessions(): void {
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(
           method === 'GetCascadeTrajectory'
-            ? JSON.stringify({ trajectory: fake.trajectory })
+            ? JSON.stringify({ status: fake.cascadeStatus, trajectory: fake.trajectory })
             : method === 'ListBackgroundTasks'
               ? JSON.stringify(fake.backgroundTasks)
               : '{}'
@@ -362,6 +385,7 @@ export function useAgySessions(): void {
     fake.trajectoryHeldUntil = undefined
     fake.interactionHeldUntil = undefined
     fake.trajectory = undefined
+    fake.cascadeStatus = undefined
     fake.backgroundTasks = {}
     fake.streamHandler = undefined
     apiCalls = []
@@ -430,6 +454,8 @@ export function useAgySessions(): void {
       error: vi.fn(),
       noAccountMessage: (backend) => NO_USABLE_ACCOUNT[backend],
       koloftPrompt,
+      userData: path.join(home, 'userData'),
+      testedVersions: NO_VERSION_LIST,
       openShimRoot: path.join(home, 'agy-open'),
       scriptsDir: path.join(home, 'scripts'),
       ownersGemini: () => gemini,

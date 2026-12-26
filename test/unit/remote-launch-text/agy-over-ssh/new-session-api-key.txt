@@ -62,6 +62,7 @@ KOLOFT_TAB_PASS=<pass>
 === file pty-t1.settings.json ===
 {
   "altScreenMode": "always",
+  "koloftCopiedFromTheUsers": [],
   "koloftPermissionsNotTheUsers": {
     "allow": [
       "read_file(/home/me/.koloft/playwright-output)"

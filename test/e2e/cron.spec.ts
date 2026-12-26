@@ -1355,10 +1355,10 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
   }
 
   for (const kind of HELD_OPEN_NUDGE_KINDS) {
-    test(`${onKind(kind)}: a "Close it" run held open by unpushed commits is told to ask the owner about them`, async ({
+    test(`${onKind(kind)}: a "Close it" run held open by unpushed commits is told to ask the owner about them; with its folder then deleted by hand it stays open for the same reason, until another branch holds them`, async ({
       env
     }) => {
-      test.setTimeout(kind.remote ? 300_000 : 180_000)
+      test.setTimeout(kind.remote ? 360_000 : 240_000)
       const { app, page } = await launchForKind(env, kind)
       try {
         await openKindsWorkspace(page, env, kind)
@@ -1371,14 +1371,38 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         })
         await clickRunNow(page, 'Draft commit')
         const why = 'Commits on no other branch and no remote branch'
-        await expect
-          .poll(async () => (await histLines(page))[0]?.state, { timeout: 120_000 })
-          .toBe(`Done — not closed: ${why}`)
+        const itsLineComesToRead = (state: string, timeout = 60_000): Promise<void> =>
+          expect.poll(async () => (await histLines(page))[0]?.state, { timeout }).toBe(state)
+        await itsLineComesToRead(`Done — not closed: ${why}`, 120_000)
         await expect
           .poll(() => timesToldNotClosed(kind.backend, agentHomeOf(env, kind), why), {
             timeout: 60_000
           })
           .toBeGreaterThan(0)
+        await expect
+          .poll(
+            () =>
+              nudgeLines(env).some((l) =>
+                l.endsWith('not told: it-answered-a-nudge-without-asking')
+              ),
+            { timeout: 60_000 }
+          )
+          .toBe(true)
+
+        const root = kind.remote ? remoteDir(env) : env.workspaces.a
+        const wt = path.basename((await theOpenRun(page, wsOf(kind))).cwd)
+        const tree = runTree(root, wt)
+        fs.writeFileSync(path.join(tree, 'draft.txt'), 'goes with the folder')
+        await itsLineComesToRead(`Done — not closed: Changes not committed; ${why}`)
+        fs.rmSync(tree, { recursive: true })
+        await itsLineComesToRead(`Done — not closed: ${why}`)
+        await page.waitForTimeout(SEVERAL_CLOSE_CHECKS_MS)
+        await itsLineComesToRead(`Done — not closed: ${why}`)
+        await expect(cronRows(page, wsOf(kind))).toHaveCount(1)
+
+        runGit(root, 'branch', 'kept-elsewhere', `worktree-${wt}`)
+        await itsLineComesToRead('Done — closed itself')
+        await expect(cronRows(page, wsOf(kind))).toHaveCount(0, { timeout: 60_000 })
       } finally {
         await quitAndClose(app)
         if (kind.remote) killFakeRemote(env)

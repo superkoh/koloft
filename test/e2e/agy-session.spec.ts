@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { execFileSync, spawn, type ChildProcess } from 'child_process'
 import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
+import { STARTED_IN_THE_TERMINAL } from '../../src/plugins/sessions/main/sessionAsks'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
   test,
@@ -68,6 +69,13 @@ import {
   wsGroup,
   wsRows
 } from './helpers/p1'
+import {
+  aClaudeTabToSendFrom,
+  aMessageWaitsForATurnOnlyEscEnds,
+  messagesRunAtOnceAfterAnEscAndTheStoppedTurnNeverAgain,
+  noneOfItRan,
+  type AgyTabWithASender
+} from './helpers/agyUnread'
 import { startFakeDiscord, type FakeDiscord } from './helpers/fakeDiscord'
 import { WORKBENCH, workbenchIcon, workbenchPanel } from './helpers/workbench'
 
@@ -89,6 +97,7 @@ const A_TURN_LONG_ENOUGH_TO_SEE_THE_MARK_GO_MS = '10000'
 const THE_FORM_DRAWS_ITS_TRUST_ANSWER_MS = 500
 const OUTSIDE_FILE_WORD = 'zebra-quilt-41'
 const COMMAND_OUTLASTING_ITS_TURN = 'sleep 6'
+const A_CLICK_OF_THE_LEFT_BUTTON = '\x1b[<0;5;21M\x1b[<0;5;21m'
 const A_LATE_ROW_UPDATE_HAS_LANDED_MS = 2000
 const ASKS_NAMED_ALIKE_SINCE = '1.5.24'
 const ONLY_ANTIGRAVITY_ON = {
@@ -160,6 +169,15 @@ async function boundAgy(page: Page): Promise<{ tabId: string; id: string }> {
     )
     .toBe(true)
   return found!
+}
+
+async function anAgyTabBesideAClaudeOne(page: Page, env: E2EEnv): Promise<AgyTabWithASender> {
+  const senderTab = await aClaudeTabToSendFrom(page)
+  await startAgy(page, env)
+  await runIn(page, centerTerm(page), 'first turn')
+  const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
+  await expect(agyRows(page)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+  return { page, env, home: env.home, agyTab: tabId, agyId: id, senderTab }
 }
 
 function lockHolders(lock: string): string {
@@ -545,6 +563,40 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
+  // AGY§14 AGY§43
+  test('a question the owner clicked into with the mouse in an Antigravity tab is left to them: koloft session answer says so and picks nothing, and their own key still answers it', async ({
+    env
+  }) => {
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-b')
+      const helperTab = (await wsRows(page, 'ws-b').first().getAttribute('data-tab-id'))!
+
+      await startAgy(page, env)
+      await runIn(page, centerTerm(page), 'first turn')
+      const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
+      const type = (keys: string): Promise<void> =>
+        page.evaluate(([t, k]) => window.api.terminal.write(t, k), [tabId, keys])
+      await type('/ask Which colour?|Red|Green\r')
+      await expect(agyRows(page)).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+
+      await type(A_CLICK_OF_THE_LEFT_BUTTON)
+      await koloftInSession(page, helperTab, `session answer ${id} Red`)
+      expect((await terminalText(page, helperTab)).replace(/\s+/g, '')).toContain(
+        STARTED_IN_THE_TERMINAL.replace(/\s+/g, '')
+      )
+      await type('2')
+      await expect.poll(() => terminalText(page, tabId)).toContain('Picked: Green')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // AGY§14 AGY§26
   test('on agy 1.5.24, whose asks to create and to edit a file send the same status message, answering no with koloft session answer while agy’s local API refuses the answer still says no by keys: a file outside the workspace is not made though that ask’s second choice is “always allow”, an edit leaves the file as it was, and a command does not run', async ({
     env
@@ -643,6 +695,65 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await quitAndClose(app)
     }
   })
+
+  // AGY§16
+  test('when the owner stops an Antigravity turn with Esc, while it works or waits for an approval, the messages another session sent it meanwhile run at once with nobody typing: each once, in order, those waiting together in one turn with one reply; stopped again, that turn makes way for the message that came during it, and with none left nothing runs, the stopped turn least of all', async ({
+    env
+  }) => {
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await messagesRunAtOnceAfterAnEscAndTheStoppedTurnNeverAgain(
+        await anAgyTabBesideAClaudeOne(page, env)
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§16
+  for (const { ended, end } of [
+    {
+      ended: 'closed with ⌘W',
+      end: async (app: ElectronApplication, { page }: AgyTabWithASender) => {
+        await sendShortcut(app, 'shortcut:close-tab')
+        await page
+          .locator('.lifecycle-modal')
+          .getByRole('button', { name: 'Close', exact: true })
+          .click()
+      }
+    },
+    {
+      ended: 'stopped with koloft session stop',
+      end: async (_app: ElectronApplication, { page, senderTab, agyId }: AgyTabWithASender) =>
+        expect(await koloftInSession(page, senderTab, `session stop ${agyId}`)).toBe('0')
+    }
+  ])
+    test(`an Antigravity tab ${ended} in the middle of a turn, with a message waiting for that turn, starts nothing on its way out`, async ({
+      env
+    }) => {
+      installAgy(env)
+      trustInAgy(env, env.workspaces.a)
+      seedSettings(env, { hintsOff: true })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const tab = await anAgyTabBesideAClaudeOne(page, env)
+        const [{ pid }] = sessionCalls(env)
+        await aMessageWaitsForATurnOnlyEscEnds(tab)
+        await end(app, tab)
+        await expect.poll(() => processAlive(pid), { timeout: 30_000 }).toBe(false)
+        await expect(agyRows(page)).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+        noneOfItRan(tab)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 
   // AGY§16
   test('a session that agy starts with koloft session new naming a model no account has starts nothing, and the refusal says to tell the owner, not to pick another; one started with --name and no model keeps that name as its row title, and Koloft renames the conversation in agy to it through agy’s local API; it reports back with koloft session send: the message reaches agy through its local API, marked with who sent it, and agy answers it', async ({

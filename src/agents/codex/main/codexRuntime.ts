@@ -1,6 +1,6 @@
 import path from 'path'
 import { codexEnvironment } from './codexTransport'
-import type { CliSpec } from '../../../main/cliRuntime'
+import { endsWell, type CliSpec } from '../../../main/cliRuntime'
 import type { ListOfTestedVersions, VersionsNow } from '../../../main/testedVersions'
 import { OwnCopy } from '@agents/kit/main/ownCopy'
 import { agent } from '../agent'
@@ -36,7 +36,8 @@ export const codexOwnCopy = (userData: string, list: ListOfTestedVersions): OwnC
     minVersion: MIN_CODEX_VERSION,
     howToUpdate: 'Run "codex update"',
     // CODEX§22
-    argsThatOnlyReadTheSettings: ['features', 'list'],
+    canReadTheSettings: (binary, env) => endsWell(binary, ['features', 'list'], env),
+    settingsFileToWatch: () => undefined,
     versionsNow: () => codexVersionsNow(list),
     makersTeam: OPENAI_SIGNS_AS_TEAM,
     userData,
