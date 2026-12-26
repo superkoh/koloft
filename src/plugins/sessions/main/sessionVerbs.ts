@@ -26,7 +26,7 @@ import {
   type PinnedWorkspace,
   type PlacedRow
 } from './placedRows'
-import { RepliesOwed } from './repliesOwed'
+import { RepliesOwed, takenBy } from './repliesOwed'
 import { StarterTurns } from './starterTurns'
 import { ReportsToStarters } from './reportsToStarters'
 import { howToCloseAgain } from './sessionClose'
@@ -35,7 +35,6 @@ import { inboxVerb, type InboxVerbDeps } from './inboxVerb'
 import {
   BACKEND_LABEL,
   SESSION_BACKENDS,
-  aMessageDuringATurnWaitsForItsOwnTurn,
   backendIdOf,
   effectiveBackend,
   kindsOf,
@@ -1312,12 +1311,7 @@ export function sessionVerb(
     return onItsWayTo(tab, async () => {
       const senderPermission = modeFor(tab)
       const closed = await d.closeTheQuestionOfANudge(tab, until, senderPermission)
-      const owed = assist
-        ? {
-            owner: assist,
-            asked: aMessageDuringATurnWaitsForItsOwnTurn(t.backend) ? text : undefined
-          }
-        : undefined
+      const owed = assist ? { owner: assist, asked: text.trim() } : undefined
       const sent = await repliesOwed
         .owing(tab, owed, () =>
           sendInto(t, tab, text, sentBy, senderPermission, until, wroteTheOpening)
@@ -1480,17 +1474,8 @@ export function sessionVerb(
 
   const answeredItsMessages = (tabId: string, turn: Turn): void => {
     const notAnswered = messagedBy.get(tabId) ?? []
-    const said = turn.said.map((line) => line.text)
-    const longestFirst = [...notAnswered].sort(
-      (a, b) => (b.text?.length ?? 0) - (a.text?.length ?? 0)
-    )
-    for (const message of longestFirst) {
-      const { text } = message
-      const line = text ? said.findIndex((words) => words.includes(text)) : -1
-      if (!text || line < 0) continue
-      said[line] = said[line].replace(text, () => '')
+    for (const message of takenBy(turn, notAnswered))
       notAnswered.splice(notAnswered.indexOf(message), 1)
-    }
   }
 
   const turnEnded = (
@@ -1513,7 +1498,6 @@ export function sessionVerb(
       (owedStarter === starter?.sessionId ||
         reportsToStarters.starterTookThemAll(tabId, owedStarter))
     if (!endedAfterTheNextBegan) reportsToStarters.forget(tabId)
-    if (reportReached) repliesOwed.forgetSession(tabId)
     const failedReply = turn.cutShort === 'failed' ? formatFailedTurnReply(turn) : undefined
     const starterBody = lastReply ?? turn.reply
     const starterFailedReply =
@@ -1540,7 +1524,8 @@ export function sessionVerb(
       return true
     }
     const turnForOwed = failedReply ? { ...turn, reply: failedReply } : turn
-    if (repliesOwed.turnEnded(tabId, turnForOwed, handTo, endedAfterTheNextBegan)) return true
+    const payOwner = reportReached ? (): boolean => false : handTo
+    if (repliesOwed.turnEnded(tabId, turnForOwed, payOwner, endedAfterTheNextBegan)) return true
     if (!starter || !forItsStarter || reported) return false
     const saidSomething = !!starterReply.trim()
     if (!saidSomething && endedAfterTheNextBegan) return false

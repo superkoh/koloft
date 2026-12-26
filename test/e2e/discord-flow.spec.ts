@@ -17,15 +17,19 @@ import {
   agyConversationOnceFirstTurnEnded,
   butlerSessionOnDisk,
   centerTerm,
+  FAKE_STARTUP_REPLY,
+  koloftMessagesIn,
   runIn,
   discordOnDisk,
   messagingSocketIn,
   newSessionInWith,
   processAlive,
   readAllCalls,
+  REPLY_HANDED_OVER_BUT_IT_ECHOES_A_TAG,
   setNextSessionTitle,
   startSessionIn,
   terminalText,
+  transcriptFile,
   waitBooted,
   waitConductorStarted,
   waitForCalls,
@@ -1059,7 +1063,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     }
   })
 
-  test('the butler sends to a local Claude session through its message socket as the owner’s words; once that turn is over it stops the session, which stays on the sidebar, and resumes it with a first message, each time naming it by its title with spaces and no quotes', async ({
+  test('the butler sends to a local Claude session through its message socket as the owner’s words, right after the session started, and is handed its answer to them, once, never the words of its startup turn; once that turn is over it stops the session, which stays on the sidebar, and resumes it with a first message, each time naming it by its title with spaces and no quotes', async ({
     env
   }) => {
     seedConductor(env, 'claude')
@@ -1069,22 +1073,28 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       const title = '更新 PR415 并合并'
       setNextSessionTitle(env, title)
       await startSessionIn(page, 'ws-a')
-      const managed = (await waitForCalls(env, 1))[0].sessionId
+      const [{ sessionId: managed, cwd }] = await waitForCalls(env, 1)
+      const transcript = transcriptFile(env.home, cwd, managed)
       await expect(wsRows(page, 'ws-a')).toContainText(title)
       const peerLog = path.join(env.home, 'fake-claude-peer.jsonl')
       const peerLines = (): string[] =>
         fs.existsSync(peerLog) ? fs.readFileSync(peerLog, 'utf8').split('\n').filter(Boolean) : []
-      const sent = (text: string, nth: number): string =>
-        crossSessionLine('bypass', ownerSays(text), `koloft-session-${nth}`)!.trim()
 
       fake.say(OWNER, `/koloft session send ${title} fix the tests`)
       await expect
         .poll(() => peerLines()[0], { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-        .toEqual(sent('fix the tests', 1))
+        .toEqual(crossSessionLine('bypass', ownerSays('fix the tests'), 'koloft-session-1').trim())
       await expect
         .poll(() => transcriptText(env, managed), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Peer said:')
       expect(transcriptText(env, managed)).not.toContain(NOT_SENT_BY_KOLOFT)
+      await expect
+        .poll(
+          () => said(fake).filter((p) => p.includes(REPLY_HANDED_OVER_BUT_IT_ECHOES_A_TAG)).length,
+          { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }
+        )
+        .toBe(1)
+      expect(peerMessages(env).filter((m) => m.includes(FAKE_STARTUP_REPLY))).toEqual([])
 
       fake.say(OWNER, `/koloft session stop ${title}`)
       await expect(wsRows(page, 'ws-a')).toHaveClass(/cold/, {
@@ -1093,8 +1103,10 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
 
       fake.say(OWNER, `/koloft session resume ${title} -- carry on`)
       await expect
-        .poll(peerLines, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-        .toContain(sent('carry on', 2))
+        .poll(() => koloftMessagesIn(transcript).read, {
+          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+        })
+        .toEqual([ownerSays('fix the tests'), ownerSays('carry on')])
       expect(
         readAllCalls(env).filter((c) => c.argv[c.argv.indexOf('--resume') + 1] === managed)
       ).toHaveLength(1)
