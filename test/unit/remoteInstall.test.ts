@@ -57,12 +57,14 @@ const NO_PROCESS_ON_A_MAC_HAS_PID = 99_999
 
 const STARTS_EACH_IN_ITS_OWN_GROUP = `
   const { spawn } = require('child_process')
-  const { openSync } = require('fs')
+  const { closeSync, openSync } = require('fs')
   const pids = JSON.parse(process.env.COMMANDS).map(({ writes, readsOnFd12, script }) => {
     const out = writes ? openSync(writes, 'a') : 'ignore'
     const stdio = ['ignore', out, out]
     if (readsOnFd12) stdio.push(...Array(9).fill('ignore'), openSync(readsOnFd12, 'r'))
-    return spawn('/bin/sh', ['-c', script], { detached: true, stdio }).pid
+    const { pid } = spawn('/bin/sh', ['-c', script], { detached: true, stdio })
+    if (writes) closeSync(out)
+    return pid
   })
   console.log(JSON.stringify(pids))
 `
@@ -1405,12 +1407,15 @@ describe('the heartbeat question', () => {
   })
 
   // CC§8
-  it('lists each command a claude runs, by the tasks file it writes, with its programs and whether one listens: one that replaced its shell and sends only its stdout elsewhere (`exec cmd > log`) too, one whose command sends its own output elsewhere (`for …; done < other > log 2>&1`) once, by its own output; never its child, a subshell it forked, a process that only reads such a file, a program left behind by a tool shell that ended, nor a process no claude started that writes one; and whatever bytes another command line holds', async () => {
+  it('lists each command a claude runs, by the tasks file it writes, with its programs and whether one listens: one that replaced its shell and sends only its stdout elsewhere (`exec cmd > log`) too, one whose command sends its own output elsewhere (`for …; done < other > log 2>&1`) once, by its own output; never its child, a subshell it forked, a process that only reads such a file, a program left behind by a tool shell that ended, the child it detached, nor a process no claude started that writes one; and whatever bytes another command line holds', async () => {
     const tasks = path.join(fs.realpathSync(dir), 'sess-1', 'tasks')
     fs.mkdirSync(tasks, { recursive: true })
     const outputOf = (task: string): string => path.join(tasks, `${task}.output`)
     const log = path.join(fs.realpathSync(dir), 'elsewhere.log')
     fs.writeFileSync(outputOf('bshell'), 'twelve bytes')
+    const leftBehind = path.join(dir, '.claude', 'worktrees', 'w', 'detaches.pl')
+    fs.mkdirSync(path.dirname(leftBehind), { recursive: true })
+    fs.writeFileSync(leftBehind, 'if (!fork) { setpgrp(0, 0); $| = 1; print $$ } sleep 60;')
     const parents: ChildProcess[] = []
     const groups: number[] = []
     const startedBy = async (
@@ -1446,11 +1451,15 @@ describe('the heartbeat question', () => {
           script: 'snap=shell-snapshots; python3 -m http.server 0 --bind 127.0.0.1 2>/dev/null; :'
         },
         { writes: outputOf('bshell'), script: 'snap=shell-snapshots; perl -e "sleep 60"; :' },
-        { writes: outputOf('bleft'), script: 'snap=shell-snapshots; perl -e "sleep 60" & :' },
+        { writes: outputOf('bleft'), script: `snap=shell-snapshots; perl '${leftBehind}' & :` },
         { readsOnFd12: outputOf('bshell'), script: 'perl -e "sleep 60"; :' },
         { script: `perl -e "sleep 60" "$(printf '\\377 is not UTF-8')"; :` }
       ])
       await expect.poll(() => groups.every(runsItsProgram), { timeout: 10_000 }).toBe(true)
+      await expect
+        .poll(() => fs.readFileSync(outputOf('bleft'), 'utf8'), { timeout: 10_000 })
+        .toMatch(/^\d+$/)
+      groups.push(Number(fs.readFileSync(outputOf('bleft'), 'utf8')))
       await expect
         .poll(() => mine().map((s) => [s.output, s.listening]), { timeout: 10_000 })
         .toEqual([

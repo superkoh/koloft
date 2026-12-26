@@ -306,14 +306,15 @@ describe('taskProcs', () => {
     expect(r!.shells.get('bsleep')?.pid).toBe(6100)
   })
 
-  it('nothing else that writes a task output is taken for a command of the session: not a forked subshell, not a program inside a tool shell, leading its own group or under a .claude path, not a program left behind by a tool shell that ended, not a stray no claude started', async () => {
+  it('nothing else that writes a task output is taken for a command of the session: not a forked subshell, not a program inside a tool shell, leading its own group or under a .claude path, not a program left behind by a tool shell that ended nor the child it detached, not a stray no claude started', async () => {
     const s = stub({
       ps: [
         PS,
         ' 4310  4300  4300       04:00 0:00.01 /bin/zsh -c source ' + SNAP + ' && eval "sleep 100"',
         ' 4320  4300  4300       04:00 0:00.01 node /Users/me/p/.claude/worktrees/w/scripts/run.mjs',
         ' 4321  4320  4321       04:00 0:00.01 /bin/sh -c eval "make"',
-        ' 4330     1  4299       04:00 0:00.01 node server.mjs',
+        ' 4330     1  4299       04:00 0:00.01 node /Users/me/p/.claude/worktrees/w/scripts/serve.mjs',
+        ' 4331  4330  4331       04:00 0:00.01 node worker.mjs',
         ' 4340  2000  4340       04:00 0:00.01 sh jobs.sh'
       ].join('\n'),
       files: [
@@ -323,10 +324,7 @@ describe('taskProcs', () => {
           'aw',
           `n${TASKS}/bsleep.output`
         ]),
-        'p4330',
-        'f1',
-        'aw',
-        `n${TASKS}/bleft.output`,
+        ...['p4330', 'p4331'].flatMap((p) => [p, 'f1', 'aw', `n${TASKS}/bleft.output`]),
         'p4340',
         'f1',
         'aw',

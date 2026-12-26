@@ -59,7 +59,7 @@ function childrenLeadingTheirOwnGroup(table: ProcessTable, pid: number): number[
   return (table.childrenOf.get(pid) ?? []).filter((k) => table.byPid.get(k)?.pgid === k)
 }
 
-function anAncestorHoldsTheSameOutput(
+function anAncestorWritesTheSameOutput(
   table: ProcessTable,
   pid: number,
   outputOf: Map<number, string>
@@ -81,10 +81,17 @@ async function readClaudeShells(table: ProcessTable, exec: Exec): Promise<Claude
     .flatMap((row) => childrenLeadingTheirOwnGroup(table, row.pid))
   if (!mayBeShells.length) return { outputOf: new Map(), listening: new Set() }
   const aliveWhicheverChildEnds = process.pid
-  const asked = [aliveWhicheverChildEnds, ...mayBeShells].join(',')
+  const parents = mayBeShells.flatMap((pid) => table.byPid.get(pid)?.ppid ?? [])
+  const asked = [...new Set([aliveWhicheverChildEnds, ...parents, ...mayBeShells])].join(',')
   const files = await exec('lsof', ['-n', '-P', '-a', '-p', asked, '-Ffan'])
   if (!files.trim()) return null
-  const outputOf = taskOutputWrittenBy(files)
+  const writtenBy = taskOutputWrittenBy(files)
+  const outputOf = new Map(
+    mayBeShells.flatMap((pid): [number, string][] => {
+      const output = writtenBy.get(pid)
+      return output && !anAncestorWritesTheSameOutput(table, pid, writtenBy) ? [[pid, output]] : []
+    })
+  )
   const listening = await listeningPids(
     [...outputOf.keys()].flatMap((pid) => descendants(table, pid)),
     exec
@@ -110,7 +117,6 @@ export async function inspectTaskProcs(
   const found = await Promise.all(
     [...seen.outputOf].map(async ([pid, name]): Promise<[string, ShellProc] | null> => {
       if (!path.dirname(name).endsWith(sessionTasks)) return null
-      if (anAncestorHoldsTheSameOutput(table, pid, seen.outputOf)) return null
       const tree = descendants(table, pid)
       return [
         path.basename(name, '.output'),

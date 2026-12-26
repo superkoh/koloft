@@ -3557,6 +3557,8 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   a descriptor of 10 or more with access `r`; every tool shell and `exec`'d command had fds 1
   and 2 with access `w`. On Linux the access shows as the mode of the `/proc/<pid>/fd` link
   (`l-wx------`), which `find -perm -200` reads (Debian bookworm, the lab image).
+  Koloft tells a running command from `claude`, and from a program left behind by an ended tool
+  shell, by this: a `claude` that kept those files open for writing would hide its commands.
 - **Age does not tell a server from long work.** Census 2026-09-23 over every
   transcript on the dev Mac: of 2244 background shells with a start and an end, 88 ran
   ≥30 min. About 28 were servers (`npm run dev`, `next start`, `port-forward`); at
