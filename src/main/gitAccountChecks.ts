@@ -37,7 +37,7 @@ export class GitAccountChecks {
     try {
       await save()
     } catch (e) {
-      this.signInSavedAt.delete(key)
+      this.signInSavedAt.set(key, Date.now())
       throw e
     }
     this.signedIn(id, machine)

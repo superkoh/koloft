@@ -209,6 +209,8 @@ export function sanitizeGitPicks(raw: unknown, accounts: GitAccount[]): GitRepoP
   return out
 }
 
+const MACHINE_KEY_PATH = /^(secrets|gcm-store)\/(?!\.\.?$)[a-zA-Z0-9._@+-]+$/
+
 export function sanitizeGitMachines(raw: unknown): Record<string, GitMachine> {
   if (!raw || typeof raw !== 'object') return {}
   const out: Record<string, GitMachine> = {}
@@ -220,7 +222,12 @@ export function sanitizeGitMachines(raw: unknown): Record<string, GitMachine> {
       picks: sanitizeGitPicks(m.picks, accounts).map(({ repo, account }) => ({ repo, account })),
       dismissed: Array.isArray(m.dismissed)
         ? m.dismissed.filter((r): r is string => typeof r === 'string')
-        : []
+        : [],
+      ...(Array.isArray(m.leftoverKeys) && {
+        leftoverKeys: m.leftoverKeys.filter(
+          (k) => typeof k === 'string' && MACHINE_KEY_PATH.test(k)
+        )
+      })
     }
   }
   return out

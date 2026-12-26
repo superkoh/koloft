@@ -37,10 +37,12 @@ import {
   listGitMachines,
   listGitAccounts,
   listGitPicks,
+  listLeftoverKeys,
   removeGitAccount,
   setDefaultGitAccount,
   setGitPick,
   setGitPickSshKey,
+  setLeftoverKeys,
   suggestionDismissed,
   upsertGitAccount
 } from './gitAccounts'
@@ -71,7 +73,12 @@ import {
 import { GH_TOKEN_VARIABLES, NO_SIGN_IN_FOR_OTHER_SERVERS } from './gitCredentialScripts'
 import { CredentialManager, type GcmAccount, type GcmSignIn } from './gitCredentialManager'
 import { GitRepoKeys } from './gitRepoKey'
-import { GitMachineAccounts, throughTempStore, type MachineRun } from './gitMachineAccounts'
+import {
+  GitMachineAccounts,
+  keyOnMachine,
+  throughTempStore,
+  type MachineRun
+} from './gitMachineAccounts'
 import type { GhResult } from '@core/gh'
 import type { GitRunResult } from './gitSteps'
 import type { PushAccess } from './githubApi'
@@ -179,6 +186,10 @@ export interface GitAccountServiceDeps {
 
 type Scope = Pick<GitMachine, 'accounts' | 'picks'>
 
+function setupFailedOn(machine: string): string {
+  return `Koloft could not set the account up on ${machine}.`
+}
+
 interface SigningFor {
   machine?: string
   again?: string
@@ -198,7 +209,8 @@ export class GitAccountService {
   private onMachine: GitMachineAccounts
   private signingFor: SigningFor = {}
   private checkingMachine: object | null = null
-  private machineSyncs = new Map<string, Promise<boolean>>()
+  private machineTurns = new Map<string, Promise<unknown>>()
+  private settingUpOn = new Set<string>()
   private offline = new Set<string>()
   private removing = new Set<string>()
   private found = new Map<string, GitAccountSuggestion>()
@@ -232,7 +244,11 @@ export class GitAccountService {
       accounts: (machine) => this.accountsIn(machine),
       machines: () => [...this.scopes.keys()].filter((m) => m !== undefined),
       health: (a) => this.health(a),
-      healthOnMachine: (machine, accounts) => this.onMachine.health(machine, accounts),
+      healthOnMachine: async (machine, accounts) => {
+        if (listLeftoverKeys(machine).length && !this.settingUpOn.has(machine))
+          await this.syncMachine(machine)
+        return this.onMachine.health(machine, accounts)
+      },
       setStatus: (id, status, machine) => this.setStatus(id, status, machine),
       setOffline: (id, offline, machine) => {
         const key = accountKey(id, machine)
@@ -547,9 +563,10 @@ export class GitAccountService {
     this.d.picksChanged()
   }
 
-  private async changedOn(machine: string): Promise<boolean> {
+  private async changedOn(machine: string): Promise<void> {
     this.reload()
-    return this.syncMachine(machine).finally(() => this.changed())
+    await this.syncMachine(machine)
+    this.changed()
   }
 
   private setStatus(id: string, status: AccountStatus, machine?: string): void {
@@ -686,9 +703,14 @@ export class GitAccountService {
     me: { login: string; author?: GitAccount['author'] },
     secret: { token: string } | { gcmNamespace: string; store: string }
   ): Promise<void> {
-    const { account, before } = this.newAccount(platform, url, me, secret, machine)
+    const { account } = this.newAccount(platform, url, me, secret, machine)
     await this.checks.whileSavingSignIn(account.id, machine, () =>
-      this.putOnMachine(machine, account, before, secret)
+      this.inTurn(machine, () => {
+        this.settingUpOn.add(machine)
+        return this.putOnMachine(machine, account, secret).finally(() =>
+          this.settingUpOn.delete(machine)
+        )
+      })
     )
     this.askOrgsAgain(account, machine)
   }
@@ -696,23 +718,41 @@ export class GitAccountService {
   private async putOnMachine(
     machine: string,
     account: GitAccount,
-    before: GitAccount | undefined,
     secret: { token: string } | { store: string }
   ): Promise<void> {
-    const sent =
+    const before = this.account(account.id, machine)
+    const key = keyOnMachine(account)
+    const keyBefore = before && keyOnMachine(before)
+    const otherLeftovers = listLeftoverKeys(machine).filter((k) => k !== key)
+    if (key !== keyBefore) setLeftoverKeys(machine, [...otherLeftovers, key])
+    const others = this.accountsIn(machine).filter((a) => a.id !== account.id)
+    const syncWithIt = (): Promise<boolean> => this.syncMachineNow(machine, [...others, account])
+    const done =
       'token' in secret
-        ? await this.onMachine.writeToken(machine, account, secret.token)
-        : await this.onMachine.moveGcmStore(machine, secret.store)
-    if (!sent) throw new Error('machine write failed')
+        ? (await syncWithIt()) && (await this.onMachine.writeToken(machine, account, secret.token))
+        : (await this.onMachine.moveGcmStore(machine, secret.store)) &&
+          (await syncWithIt()) &&
+          (await this.onMachine.helperAnswers(machine, account))
+    if (!done) {
+      if (key !== keyBefore) await this.syncAndForgetLeftovers(machine)
+      throw new Error('machine setup failed')
+    }
     upsertGitAccount(account, machine)
-    if (before && before.gcmNamespace !== account.gcmNamespace)
-      await this.onMachine.forget(machine, before)
-    const synced = await this.changedOn(machine)
-    if (synced && (!account.gcmNamespace || (await this.onMachine.helperAnswers(machine, account))))
-      return
-    await this.onMachine.forget(machine, account)
-    await this.dropOnMachine(machine, account)
-    throw new Error('machine setup failed')
+    setLeftoverKeys(machine, [
+      ...otherLeftovers,
+      ...(keyBefore && keyBefore !== key ? [keyBefore] : [])
+    ])
+    this.changed()
+    await this.forgetLeftovers(machine)
+  }
+
+  private async forgetLeftovers(machine: string): Promise<void> {
+    const keys = listLeftoverKeys(machine)
+    if (keys.length && (await this.onMachine.forget(machine, keys)).ok) setLeftoverKeys(machine, [])
+  }
+
+  private async syncAndForgetLeftovers(machine: string): Promise<void> {
+    if (await this.syncMachineNow(machine)) await this.forgetLeftovers(machine)
   }
 
   private async signedIn(
@@ -734,9 +774,7 @@ export class GitAccountService {
     } catch {
       return {
         ok: false,
-        message: machine
-          ? `Koloft could not set the account up on ${machine}.`
-          : 'Koloft could not save the account.'
+        message: machine ? setupFailedOn(machine) : 'Koloft could not save the account.'
       }
     }
     return { ok: true, login: me.login }
@@ -857,14 +895,11 @@ export class GitAccountService {
         await this.saveOnMachine(add.machine, add.platform, url, me, { token: add.token })
       else await this.save(add.platform, url, me, { token: add.token })
     } catch {
-      return { ok: false, error: 'failed' }
+      return add.machine
+        ? { ok: false, error: 'machine', message: setupFailedOn(add.machine) }
+        : { ok: false, error: 'failed' }
     }
     return { ok: true, login: me.login }
-  }
-
-  private async dropOnMachine(machine: string, a: GitAccount): Promise<void> {
-    removeGitAccount(a.id, machine)
-    await this.changedOn(machine)
   }
 
   async remove(id: string, machine?: string, anyway = false): Promise<GitAccountRemoveResult> {
@@ -876,8 +911,10 @@ export class GitAccountService {
       return { ok: true }
     }
     if (machine) {
-      const forgot = await this.onMachine.forget(machine, a)
-      if (forgot.ok) await this.dropOnMachine(machine, a)
+      const forgot = await this.onMachine.forget(machine, [keyOnMachine(a)])
+      if (!forgot.ok) return forgot
+      removeGitAccount(a.id, machine)
+      await this.changedOn(machine)
       return forgot
     }
     this.removing.add(a.id)
@@ -898,15 +935,24 @@ export class GitAccountService {
     this.accountsChanged()
   }
 
-  // PLATFORM§53 ADR-0035 ADR-0036
-  private syncMachine(machine: string): Promise<boolean> {
-    const after = this.machineSyncs.get(machine) ?? Promise.resolve(true)
-    const next = after.then(() => this.syncMachineNow(machine)).catch(() => false)
-    this.machineSyncs.set(machine, next)
-    return next
+  private inTurn(machine: string, job: () => Promise<void>): Promise<void> {
+    const turn = (this.machineTurns.get(machine) ?? Promise.resolve()).then(job)
+    this.machineTurns.set(
+      machine,
+      turn.catch(() => {})
+    )
+    return turn
   }
 
-  private async syncMachineNow(machine: string): Promise<boolean> {
+  private syncMachine(machine: string): Promise<void> {
+    return this.inTurn(machine, () => this.syncAndForgetLeftovers(machine)).catch(() => {})
+  }
+
+  // PLATFORM§53 ADR-0035 ADR-0036
+  private async syncMachineNow(
+    machine: string,
+    accounts = this.accountsIn(machine)
+  ): Promise<boolean> {
     const picks = this.picksIn(machine).map((p) => ({ ...p, repo: barePath(p.repo) }))
     const hostname = (dest: string, port?: string): Promise<string | null> =>
       this.sshHostname(dest, port, (args) => this.onMachine.clueSsh(machine, args), machine)
@@ -918,13 +964,13 @@ export class GitAccountService {
     const texts = new Map(
       await Promise.all(
         picks.map(async (p, i): Promise<[string, string]> => {
-          const a = this.account(p.account, machine)
+          const a = accounts.find((x) => x.id === p.account)
           const found = a && (await rewriteRulesFor(a, remoteUrlsOf(listed[i]), hostname))
           return [p.repo, found ? rewriteConfigText(found.rules) : '']
         })
       )
     )
-    return this.onMachine.sync(machine, this.accountsIn(machine), picks, texts)
+    return this.onMachine.sync(machine, accounts, picks, texts)
   }
 
   async pick(wsPath: string, id: string | null): Promise<void> {
