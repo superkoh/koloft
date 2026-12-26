@@ -122,11 +122,8 @@
             Mac still lacks. For any agent, Claude Code too, a "Not on this Mac. Click to install."
             card above its accounts there opens a tab that runs the tool's official installer. While
             this Mac has none of the three, the start page of a folder on this Mac shows an install
-            card for each, in place of the New session button. On your Mac, Koloft usually runs
-            Claude Code and Codex in the version it was tested with, from
-            <a href="#codex-copy">a copy of its own</a>
-            when yours is another one. It updates an Antigravity CLI that is too old for it (see
-            <a href="#updates">Updates</a> below).
+            card for each, in place of the New session button. Koloft takes care of the agents'
+            versions on your Mac (see <a href="#updates">Updates</a> below).
           </li>
           <li>
             a Claude, Codex or Antigravity login to add to Koloft: every session runs on one (see
@@ -164,8 +161,8 @@
           version works with, Koloft runs the tool's own update for you, <code>agy update</code>,
           once each time Koloft opens, with a small message. While Koloft has no list of tested
           versions yet (see below), it does the same for a Claude Code that is too old:
-          <code>claude update</code> runs in the tab as a session starts. If an update does not
-          bring the tool up to date, Koloft asks you to run it yourself.
+          <code>claude update</code> runs in the tab as a session starts. If that does not bring the
+          tool up to date, Koloft asks you to run the update yourself.
         </p>
         <h3 id="codex-copy">Koloft's own copies of Claude Code and Codex</h3>
         <p>
@@ -195,24 +192,25 @@
           </li>
           <li>
             If yours is newer, and your settings hold a value the tested version cannot read, Koloft
-            stays on yours. For Claude Code, the project's settings count too, and the tab says so
+            stays on yours. For Claude Code, the tab says so, and the project's settings count too
           </li>
           <li>
-            If your Claude Code is newer and Koloft runs its copy, the tab says so once for each
-            tested version: models and features that are new in yours may be missing
+            If your Claude Code is newer and Koloft runs its copy, the tab says once for each tested
+            version that models and features new in yours may be missing
           </li>
           <li>
             The Claude and Codex rows in Settings ▸ Sessions name the version, with
             <code>Koloft’s own copy</code> after it when Koloft runs the copy
           </li>
           <li>
-            Koloft can do the same for Antigravity CLI, once its list names a version of it. Until
-            then, it runs yours
+            Koloft can keep a copy of Antigravity CLI too, once its list names a version of it.
+            Until then, Koloft runs yours
           </li>
         </ul>
         <p>
           On a remote folder's machine, Koloft installs the Codex version the tab on your Mac runs.
-          Claude Code and Antigravity CLI there are the machine's own (see
+          For Claude Code and Antigravity CLI, it uses the machine's own, and installs or updates
+          one only when it is missing or too old (see
           <a href="../remote/#installs">what Koloft installs there</a>).
         </p>
 
