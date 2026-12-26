@@ -45,6 +45,9 @@ import {
 } from './openTabs'
 import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
+import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
+import { checkedOutBranchOf, repoOfFolder } from './checkedOutBranch'
+import { carriesTheWorkOn } from './hookRouting'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
@@ -129,17 +132,21 @@ import {
   CONNECTOR_PASTE_ASK_WAIT_MS,
   CONNECTOR_SETUP_VERB,
   CONNECTOR_WRITE_ASK_WAIT_MS,
-  isInboxEveryMin,
   type ConnectorSetupMode
 } from '@core/connector'
 import { releaseLock, takeLock } from '@core/instanceLock'
 import { workspacePlace } from '@shared/workspaceName'
 import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
+import { inboxSourcesOf } from '@core/inboxLine'
 import {
-  FEED_FIRST_LOOK_AFTER_MS,
-  FEED_TICK_MS,
-  FeedRunner,
-  feedJudge,
+  InboxLine,
+  LINE_FIRST_LOOK_AFTER_MS,
+  LINE_TICK_MS,
+  connectorLineSource,
+  lineScorer,
+  type ConnectorLineDeps
+} from './inboxLine'
+import {
   CONNECTOR_FIRST_CHECK_AFTER_MS,
   CONNECTOR_SAME_ACCOUNT_CHECK_GAP_MS,
   ConnectorAccountChecks,
@@ -351,7 +358,9 @@ import {
   isAHalfMadeWorktree,
   isGone,
   projectInfoToCloseOnThisMac,
-  reopenLeftWorktree
+  reopenLeftWorktree,
+  THIS_MAC,
+  type ScriptRunner
 } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
 import { verifyCallerStillWaiting } from './callerLiveness'
@@ -923,6 +932,7 @@ let openTabsRestoreStarted = false
 let openTabsFile: OpenTabsFile | undefined
 let sessionAccounts: SessionAccounts | undefined
 let sessionOwnPicks: SessionOwnPicks | undefined
+let sessionsOnThings: OpenSessionsOnThings | undefined
 let savedOpenTabs: OpenTabs = { tabs: [] }
 let openTabsRestored = false
 const RESUMED_TAB_READY_MS = 30_000
@@ -952,13 +962,15 @@ function openTabOf(s: SessionInfo): OpenTab {
     kind: s.backendId,
     title: sidebarTitle(s) ?? s.title,
     cwd: s.remote ? formatRemoteKey(s.remote.host, s.cwd) : s.cwd,
+    treeRoot: s.treeRoot,
     tabIds: tabIdsOf(s.tabId),
     startedUnder: startedUnderOf(s.tabId)
   }
 }
 
-function rememberOpenTabs(all = allSessions()): void {
-  if (!openTabsFile || !openTabsRestored || quitCommitted) return
+const openTabsKnown = (): boolean => openTabsRestored && !quitCommitted
+
+function awakeTabs(all: SessionInfo[]): [string, OpenTab][] {
   const live = all
     .filter((s) => s.alive && s.sessionId && !connectorSetupHost?.isSetupTab(s.tabId))
     .map((s): [string, OpenTab] => [s.tabId, openTabOf(s)])
@@ -977,6 +989,43 @@ function rememberOpenTabs(all = allSessions()): void {
       }
     ])
   }
+  return live
+}
+
+const restorableSleepers = (): [string, OpenTab][] =>
+  [...sleepers].filter(([tabId]) => !connectorSetupHost?.isSetupTab(tabId))
+
+function tabsOfSessions(): TabOfASession[] {
+  const asleep = new Map(restorableSleepers())
+  const awake = new Map<string, OpenTab>()
+  for (const [tabId, t] of awakeTabs(allSessions()))
+    if (!asleep.has(tabId) && !awake.has(tabId)) awake.set(tabId, t)
+  const withoutASessionYet = ptyMgr.list().flatMap((h): TabOfASession[] => {
+    const kind = backendIdOf(h.kind)
+    const known = awake.has(h.id) || asleep.has(h.id) || connectorSetupHost?.isSetupTab(h.id)
+    return kind && h.alive && !h.util && !known ? [{ tabId: h.id, sessionId: '', kind }] : []
+  })
+  const tabOf = ([tabId, t]: [string, OpenTab]): TabOfASession => ({
+    tabId,
+    sessionId: t.sessionId,
+    kind: t.kind,
+    folder: t.treeRoot
+  })
+  return [
+    ...[...awake].map(tabOf),
+    ...[...asleep].map(([tabId, t]) => ({
+      ...tabOf([tabId, t]),
+      folder: t.treeRoot ?? t.cwd,
+      asleep: true
+    })),
+    ...withoutASessionYet
+  ]
+}
+
+function rememberOpenTabs(all = allSessions()): void {
+  if (!openTabsFile || !openTabsKnown()) return
+  const live = awakeTabs(all)
+  sessionsOnThings?.tabsChanged()
   for (const t of savedOpenTabs.tabs) if (opensLater.has(t.sessionId)) live.push(['', t])
   const activeTab = uiActiveTabId ?? activeTabBeforeReload
   const active = activeTab
@@ -984,10 +1033,7 @@ function rememberOpenTabs(all = allSessions()): void {
       ptyMgr.get(activeTab)?.resumeSessionId ||
       sleepers.get(activeTab)?.sessionId
     : undefined
-  const restorableSleepers = [...sleepers].filter(
-    ([tabId]) => !connectorSetupHost?.isSetupTab(tabId)
-  )
-  openTabsFile.write(openTabsNow(live, restorableSleepers, active))
+  openTabsFile.write(openTabsNow(live, restorableSleepers(), active))
 }
 
 function onSessionsChanged(): SessionInfo[] {
@@ -1616,7 +1662,7 @@ let connectorWriteAsks: WriteAsks | null = null
 let connectorRouter: ConnectorCommandRouter | null = null
 let connectorInbox: ConnectorInboxBridge | null = null
 let connectorChecks: ConnectorAccountChecks | null = null
-let connectorFeeds: FeedRunner | null = null
+let inboxLine: InboxLine | null = null
 let connectorSetupHost: ConnectorSetupHost | null = null
 type Butler = ReturnType<typeof buildButler>
 type AssistBackendChoice = Awaited<ReturnType<Parameters<typeof buildButler>[0]['backend']>>
@@ -1897,7 +1943,10 @@ function pinnedWorkspaceOfTab(tabId: string): string | undefined {
 
 function notesFileOfScope(scope: string): string | undefined {
   return scope === GLOBAL_SCOPE || workspaceMgr?.isPinned(scope)
-    ? ensureNotesFile(notesBaseDir(), scope)
+    ? ensureNotesFile(notesBaseDir(), scope, {
+        home: realpathSafe(os.homedir()),
+        workspacePaths: workspaceMgr?.pinnedPathList() ?? []
+      })
     : undefined
 }
 
@@ -2361,6 +2410,7 @@ const sessionDeps: SessionVerbDeps = {
       ? commandIntoButler(text)
       : typeCommandInto(target, text, toCaller(tellCaller)),
   screen: screenOf,
+  waitingAskId: async (tabId) => (await pendingAskOf(tabId))?.id,
   rowNote: (key) => roomNoteOfKey(key),
   announceStarting: (starting) => moments.announce(SESSION_STARTING, starting),
   announceStarted: (started) => moments.announce(SESSION_STARTED, started),
@@ -2383,6 +2433,7 @@ const inboxDeps: PluginStartDeps['inbox'] = {
   onChanged: (snapshot) => {
     retractStaleCardOsNotifications(snapshot)
     updateDockBadge()
+    inboxLine?.inboxChanged()
   },
   quitting: () => quitCommitted,
   toast: (text) => sendToRenderer(CH.toast.show, text)
@@ -2472,6 +2523,17 @@ async function pinnedPathsChecked(): Promise<{ path: string; missing: boolean }[
   return (await workspaceMgr?.pinnedPathsCheckedOffTheMainThread()) ?? []
 }
 
+async function askWhereItIs<T>(
+  folder: string,
+  ask: (folder: string, machine: ScriptRunner) => Promise<T | undefined>
+): Promise<T | undefined> {
+  const machine = hosts.machineOf(folder)
+  if (machine && !remoteSync?.connected(machine.name)) return undefined
+  return ask(folder, machine ?? THIS_MAC)
+}
+
+const INBOX_LOOK_WITHIN_MS = 30_000
+
 const githubMain: PluginStartDeps['github']['main'] = {
   repos: (wsPath) => hosts.of(wsPath).github,
   pinnedWorkspaces: pinnedPathsChecked,
@@ -2486,6 +2548,15 @@ const githubMain: PluginStartDeps['github']['main'] = {
     machineGh: async (root, args) => (await gitAccounts?.machineGh(root, args)) ?? null
   },
   ghOnThisMac: ghRead,
+  inbox: {
+    settings: () => loadSettings().githubInbox,
+    gh: (args, env) => runGh(args, env, INBOX_LOOK_WITHIN_MS),
+    checkAccount: async (id) => gitAccounts?.checkOne(id),
+    whyItCannotUse: async (wsPath, id) =>
+      gitAccounts ? gitAccounts.whyItCannotUse(wsPath, id) : 'not-signed-in',
+    pick: async (wsPath, id) => gitAccounts?.pick(wsPath, id),
+    repoOf: (wsPath) => askWhereItIs(wsPath, repoOfFolder)
+  },
   confirmExternalWrite: (request, execute) => connectorWriteAsks!.confirm(request, execute),
   butlerSide,
   workspaceOfTab: (tabId) => sessionBackends.workspaceOfTab(tabId),
@@ -3121,7 +3192,7 @@ app.whenReady().then(() => {
     followDiscordSwitch()
     startedPlugins.github.followSwitch()
     connectorInbox?.syncPluginSwitches((id) => pluginStateOf(id).on, connectorChecks ?? undefined)
-    connectorFeeds?.followSettings()
+    inboxLine?.followSettings()
     try {
       writeSudoShimsWhereAnyTerminalIsTheOwners(shimDir)
       rewriteSudoShimsOfOpenToolShims(writeAgentToolsSudoShims)
@@ -3200,6 +3271,7 @@ app.whenReady().then(() => {
     accountsChanged: (views) => {
       sendToRenderer(CH.gitAccounts.update, views)
       followExpiredGitAccounts()
+      inboxLine?.followSettings()
     },
     picksChanged: () => {
       startedPlugins.github.sweepNow()
@@ -3343,6 +3415,7 @@ app.whenReady().then(() => {
     ptyMgr.wakeReady(tabId)
     announceNow(TURN_OVER, { tabId, over })
     if (!over) return
+    sessionsOnThings?.turnEnded(tabId)
     const workspace = pinnedWorkspaceOfTab(tabId)
     if (workspace) freshness?.fetchSoon(workspace)
   })
@@ -3362,6 +3435,13 @@ app.whenReady().then(() => {
   openTabsFile = new OpenTabsFile(openTabsPath, savedOpenTabs)
   sessionAccounts = new SessionAccounts(path.join(userData, 'session-accounts.json'))
   sessionOwnPicks = new SessionOwnPicks(path.join(userData, 'session-own-picks.json'))
+  sessionsOnThings = new OpenSessionsOnThings({
+    file: path.join(userData, 'session-things.json'),
+    ready: openTabsKnown,
+    tabs: tabsOfSessions,
+    branchOf: (folder) => askWhereItIs(folder, checkedOutBranchOf),
+    now: () => Date.now()
+  })
   connectorAccounts = new ConnectorAccountStore({
     file: () => path.join(userData, 'connectors.json')
   })
@@ -3384,7 +3464,11 @@ app.whenReady().then(() => {
     changed: sessionsChanged,
     pinnedWorkspaces: () => workspaceMgr?.listedPathList() ?? [],
     rereadRows: () => workspaceMgr?.refresh(),
-    replaced: (oldKey: string, newKey: string) => workspaceMgr?.moveResident(oldKey, newKey),
+    replaced: (oldKey: string, newKey: string) => {
+      workspaceMgr?.moveResident(oldKey, newKey)
+      sessionsOnThings?.carriedOn(oldKey, newKey)
+    },
+    forked: (fromKey: string, newKey: string) => sessionsOnThings?.carriedOn(fromKey, newKey),
     events: (tabId: string, event: SessionEvent) => sessionBackends.observe(tabId, event),
     error: (message: string) => sendToRenderer(CH.toast.show, message),
     noAccountMessage: noAccountNow,
@@ -3443,8 +3527,10 @@ app.whenReady().then(() => {
     pastedPicturesDir,
     leftBehind,
     sessionOfTab,
-    sessionRebound: (prevId, nextId, source) =>
-      workspaceMgr?.onSessionRebind(prevId, nextId, source),
+    sessionRebound: (prevId, nextId, source) => {
+      workspaceMgr?.onSessionRebind(prevId, nextId, source)
+      if (carriesTheWorkOn(source)) sessionsOnThings?.carriedOn(prevId, nextId)
+    },
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     projectSettings: projectSettingsAsks,
     standingTextOf,
@@ -3695,8 +3781,8 @@ app.whenReady().then(() => {
     secrets: connectorSecrets,
     plugins: runtimePlugins,
     onChanged: (snapshot) => sendToRenderer(CH.connectors.update, snapshot),
-    onWantedInInboxChanged: () => connectorFeeds?.followSettings(),
-    onReconnected: (accountId) => connectorFeeds?.lookNow(accountId)
+    onAccountsChanged: () => inboxLine?.followSettings(),
+    onReconnected: () => inboxLine?.lookNow()
   })
   connectorChecks = new ConnectorAccountChecks({
     registry: connectorRegistry,
@@ -3713,34 +3799,48 @@ app.whenReady().then(() => {
     ...connectorInbox.checkCallbacks()
   })
   connectorChecks.start()
-  const feedInbox = connectorInbox
-  const feedChecks = connectorChecks
-  const feedLock = path.join(userData, 'inbox-feeds.lock')
-  connectorFeeds = new FeedRunner({
+  const lineLock = path.join(userData, 'inbox-feeds.lock')
+  inboxLine = new InboxLine({
     inbox: inboxService,
-    registry: connectorRegistry,
-    accounts: connectorAccounts,
-    secrets: connectorSecrets,
-    judge: feedJudge(assist),
-    ledgerFile: path.join(userData, 'inbox-feeds.json'),
+    scorer: lineScorer(assist),
+    sessions: sessionsOnThings,
+    settings: () => loadSettings().inbox,
+    file: path.join(userData, 'inbox-line.json'),
     // ADR-0004
-    takeLock: () => takeLock(feedLock, pidAlive),
-    releaseLock: () => releaseLock(feedLock),
-    isPluginOn: (id) => pluginStateOf(id).on,
-    isRemoving: (accountId) => feedInbox.isRemoving(accountId),
-    checkOne: (accountId, opts) => feedChecks.checkOne(accountId, opts),
-    setBinding: (workspace, connectorId, accountId) =>
-      feedInbox.setBinding(workspace, connectorId, accountId),
+    takeLock: () => takeLock(lineLock, pidAlive),
+    releaseLock: () => releaseLock(lineLock),
     sidebar: () =>
       projectRows().map(({ workspace }) => ({
         path: workspace.path,
         name: workspacePlace(workspace)
       })),
-    tickMs: cronTestMs('KOLOFT_CONNECTOR_FEED_TICK_MS', FEED_TICK_MS),
-    firstLookAfterMs: cronTestMs('KOLOFT_CONNECTOR_FEED_FIRST_LOOK_MS', FEED_FIRST_LOOK_AFTER_MS),
-    minuteMs: cronTestMs('KOLOFT_CONNECTOR_FEED_MINUTE_MS', 60_000)
+    folderOnBranch: async (workspace, branches) => {
+      const worktrees = await sessionDeps.worktrees(workspace)
+      return folderOnOneOf(branches, workspace, worktrees, (folder) =>
+        askWhereItIs(folder, checkedOutBranchOf)
+      )
+    },
+    tickMs: cronTestMs('KOLOFT_INBOX_LINE_TICK_MS', LINE_TICK_MS),
+    firstLookAfterMs: cronTestMs('KOLOFT_INBOX_LINE_FIRST_LOOK_MS', LINE_FIRST_LOOK_AFTER_MS),
+    minuteMs: cronTestMs('KOLOFT_INBOX_LINE_MINUTE_MS', 60_000)
   })
-  connectorFeeds.start()
+  const lineConnectors = connectorInbox
+  const lineChecks = connectorChecks
+  const connectorLine: ConnectorLineDeps = {
+    accounts: connectorAccounts,
+    secrets: connectorSecrets,
+    isPluginOn: (id) => pluginStateOf(id).on,
+    isRemoving: (accountId) => lineConnectors.isRemoving(accountId),
+    checkOne: (accountId, opts) => lineChecks.checkOne(accountId, opts),
+    setBinding: (workspace, connectorId, accountId) =>
+      lineConnectors.setBinding(workspace, connectorId, accountId)
+  }
+  for (const def of connectorRegistry.list()) {
+    const source = connectorLineSource(def, connectorLine)
+    if (source) inboxLine.register(source)
+  }
+  for (const source of inboxSourcesOf(startedPlugins)) inboxLine.register(source)
+  inboxLine.start()
   const pickBackendForSetup = async (): Promise<PickSetupBackendResult> => {
     const methods = loadSettings().sessionMethods
     return pickSetupBackend({
@@ -4018,6 +4118,7 @@ app.whenReady().then(() => {
     onHeartbeat: (host, saidByAgent, at) => agentsMain.heartbeatAnswered(host, saidByAgent, at),
     onConnected: (host) => {
       void freshness?.machineUp(host)
+      sessionsOnThings?.machineIsBack(host)
       void hosts.machine(host).runScript(REMOVE_THE_OWNER_ASLEEP_SWITCH_AN_OLDER_KOLOFT_LEFT, [])
     },
     onConnectedRound: (host) => {
@@ -4174,7 +4275,7 @@ app.whenReady().then(() => {
   })
   // PLATFORM§3
   powerMonitor.on('resume', () => cronRunner?.onResume())
-  powerMonitor.on('resume', () => connectorFeeds?.lookNow())
+  powerMonitor.on('resume', () => inboxLine?.lookNow())
   screen.on('display-added', requestWebglRepair)
   screen.on('display-removed', requestWebglRepair)
   screen.on('display-metrics-changed', requestWebglRepair)
@@ -4298,11 +4399,12 @@ app.on('before-quit', (e) => {
   openTabsFile?.flushSync()
   sessionAccounts?.flushSync()
   sessionOwnPicks?.flushSync()
+  sessionsOnThings?.flushSync()
   savedHomeUsage.flushSync()
   sessionBackends.flushSync()
   flushAttention()
   flushPendingNudges()
-  connectorFeeds?.stop()
+  inboxLine?.stop()
   flushInbox()
   freshness?.stop()
   remoteSync?.stop()
@@ -4747,6 +4849,7 @@ function archiveSession(id: string): boolean {
     nudge.forgetSession(id)
     startedSessions.forget(id)
     readerDocs.forget(id)
+    sessionsOnThings?.forget(id)
   }
   return archived
 }
@@ -5120,14 +5223,21 @@ function foldersInUse(leavingTabId?: string): Set<string> {
   return new Set([...alive.map(treeRootOf), ...sleeperTrees()])
 }
 
+async function createSession(options: CreateTabOptions): Promise<CreateTabResult> {
+  const kind = backendIdOf(options.kind)
+  const made = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
+  const thing =
+    options.startedFor ?? (options.picksUpFrom && sessionsOnThings?.startedFor(options.picksUpFrom))
+  if (made.ok && kind && thing) sessionsOnThings?.started(made.id, kind, thing)
+  return made
+}
+
 async function launchQuietTab(
   options: CreateTabOptions & { kind: BackendId },
   title: string,
   more: Pick<SpawnedTab, 'jobId' | 'launch'> = {}
 ): Promise<string | null> {
-  const r = await sessionBackends.create(
-    await withPastedPicturesOnItsMachine(await withAccountsOfItsModel(options))
-  )
+  const r = await createSession(await withAccountsOfItsModel(options))
   if (!r.ok) return null
   const spawned: SpawnedTab = {
     id: r.id,
@@ -5579,6 +5689,8 @@ function commitSettings(patch: Partial<Settings>): Settings {
   setRelayEnabled(s.browserControl, ptyTabIds())
   followKeepAwake(s.keepAwake)
   setKeepAwakeChecked(s.keepAwake)
+  if (patch.inbox) inboxLine?.followSettings()
+  inboxLine?.settingsChanged(Object.keys(patch))
   return s
 }
 
@@ -5665,7 +5777,7 @@ function registerIpc(): void {
       if (opts.kind !== 'shell') {
         const own = await ownersLaunch(opts)
         if ('notice' in own) return { ok: false, code: 'model', notice: own.notice }
-        return sessionBackends.create(await withPastedPicturesOnItsMachine(own))
+        return createSession(own)
       }
       const requested = typeof opts.cwd === 'string' ? opts.cwd : ''
       const launch = hosts.of(requested).shell(requested)
@@ -5975,15 +6087,6 @@ function registerIpc(): void {
   ipcMain.handle(CH.connectors.workspaceBindings, (_e, workspace: unknown) =>
     isText(workspace) ? (connectorInbox?.workspaceBindings(workspace) ?? {}) : {}
   )
-  ipcMain.handle(CH.connectors.setInbox, (_e, accountId: unknown, setting: unknown) =>
-    isText(accountId) && setting && typeof setting === 'object'
-      ? (connectorInbox?.setInbox(accountId, setting) ?? false)
-      : false
-  )
-  ipcMain.handle(CH.connectors.setInboxEveryMin, (_e, connectorId: unknown, everyMin: unknown) => {
-    if (isText(connectorId) && isInboxEveryMin(everyMin))
-      connectorInbox?.setInboxEveryMin(connectorId, everyMin)
-  })
   const isSetupMode = (v: unknown): v is ConnectorSetupMode => v === 'add' || v === 'reconnect'
   ipcMain.handle(CH.connectors.startSetup, (_e, raw: unknown) => {
     if (!connectorSetupHost || !raw || typeof raw !== 'object') {

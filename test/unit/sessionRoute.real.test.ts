@@ -90,10 +90,10 @@ const CASES: [string, string[]][] = [
   ['set up Discord', ['discord']],
   [
     'koloft里，我明明开了多个agent，为什么session list前没有展示agent对应的icon。只有assist里展示了',
-    ['workspace:koloft']
+    ['workspace:koloft', GLOBAL_ASSIST]
   ],
   ['training loss 第二个 epoch 就变 nan 了，是哪里的问题', ['workspace:ml-train']],
-  ['koloft 里怎么加一个远程工作区', ['feature:add-remote', GLOBAL_ASSIST]],
+  ['koloft 里怎么加一个远程工作区', ['feature:add-remote', GLOBAL_ASSIST, 'workspace:koloft']],
   ['shop-api 那边 webhook 写完了吗', ['assist:shop-api', GLOBAL_ASSIST]],
   ['让 shop-api 那边做 webhook 的时候顺手把重试也加上', ['assist:shop-api', GLOBAL_ASSIST]],
   ["how's blog doing on the Electron article", ['assist:blog', GLOBAL_ASSIST]],

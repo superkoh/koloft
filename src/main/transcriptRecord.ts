@@ -49,6 +49,7 @@ export interface ToolUseResult {
   taskId?: string
   timeoutMs?: number
   agentId?: string
+  task_id?: string
 }
 
 // CC§1 CC§2 CC§3 CC§8 CC§9 CC§13 CC§34

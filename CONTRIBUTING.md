@@ -37,7 +37,7 @@ macOS on Apple Silicon only, and Node 22 (22.22.2 or newer), 24 (24.15 or newer)
 git clone https://github.com/superkoh/koloft.git
 cd koloft
 npm install
-npm run rebuild                        # required — see below
+npm run rebuild                        # see below
 node node_modules/electron/install.js  # once, see below
 node scripts/fetch-vendor.cjs          # once, see below
 npm run dev
@@ -45,9 +45,9 @@ npm run dev
 
 Four steps that each fail **silently** if you skip them:
 
-- **`npm run rebuild`** builds `node-pty` against Electron's own Node version. Skip it
-  and the app crashes on launch with a mismatch error. Run it again after any change to
-  the `electron` or `node-pty` version.
+- **`npm run rebuild`** makes the `node-pty` files the packaged app ships. `npm run dev`
+  runs without them; `npm run test:e2e`, which packs the app, does not. Run it again after
+  each install.
 - **`node node_modules/electron/install.js`** fetches the Electron binary. Since
   Electron 42 that no longer happens during `npm install`, so the first launch otherwise
   stalls on a download with nothing on screen saying so.

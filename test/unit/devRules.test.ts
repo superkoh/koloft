@@ -35,6 +35,11 @@ describe('the rules every agent reads, and the hooks that enforce them', () => {
     expect(size).toBeLessThanOrEqual(limit)
   })
 
+  it('the root AGENTS.md stays under the size where Antigravity cuts off its end without a word', () => {
+    const antigravityCutsOffAtBytes = 24_000
+    expect(fs.statSync(at('AGENTS.md')).size).toBeLessThan(antigravityCutsOffAtBytes)
+  })
+
   it('keeps the Codex hook lines every machine trusted: change one and run node scripts/trust-codex-hooks.mjs on each machine', () => {
     const line = (check: string): string =>
       `r="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -f "$r/scripts/agent-hook.sh" ] && exec sh "$r/scripts/agent-hook.sh" codex ${check}; exit 0`

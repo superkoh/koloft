@@ -28,6 +28,7 @@ import {
   spawnRec,
   forkedSkillRec,
   shellAckRec,
+  shellEndedRec,
   notifText,
   attachNotifRec,
   queueNotifRec,
@@ -146,7 +147,7 @@ describe('run-state vs background work: any live background task keeps the sessi
   }, 20_000)
 
   // CC§8
-  it('a subagent still writing when the only task its turn end named, its own shell, is gone holds the dot until it goes quiet, then rests it once, never blinking', async () => {
+  it('a subagent still writing when the only task its turn end named, its own shell, has ended holds the dot until it goes quiet, then rests it once, never blinking', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
     const file = await bindCaughtUp(tracker, 'tabB5b', cwd, initialLines(cwd))
@@ -166,6 +167,7 @@ describe('run-state vs background work: any live background task keeps the sessi
     const lines: unknown[] = [subagentRec(Date.now())]
     writeSubagentJsonl(cwd, SID, 'agent-unlisted.jsonl', lines)
     stageProcs(tracker, {})
+    appendJsonl(file, [shellEndedRec('toolu_sh5b')])
     const growthEnds = Date.now() + 2500
     while (Date.now() < growthEnds) {
       await sleep(50)

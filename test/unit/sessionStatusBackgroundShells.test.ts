@@ -22,6 +22,7 @@ import {
   makeWorkspace,
   appendJsonl,
   shellAckRec,
+  shellEndedRec,
   monitorAckRec,
   initialLines,
   status,
@@ -142,7 +143,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     ])
   })
 
-  it('a reported shell holds working and is listed as running while a tool shell holds its output file, and both clear once it is gone', async () => {
+  it('a reported shell holds working and is listed as running while a tool shell holds its output file, and both clear once Claude says it ended', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
     const file = await bindCaughtUp(tracker, 'tabL2', cwd, initialLines(cwd))
@@ -156,6 +157,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       { id: 'btoolu_sh', kind: 'command', label: 'npm test', state: 'working', stoppable: true }
     ])
     stageProcs(tracker, {})
+    appendJsonl(file, [shellEndedRec('toolu_sh')])
     await waitFor(tracker, (s) => s.tabId === 'tabL2' && s.status === 'waiting', 6000)
     expect(parked(tracker, 'tabL2')).toBeUndefined()
   }, 10_000)

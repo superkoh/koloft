@@ -43,6 +43,10 @@ function watchTheDomUntil(done: () => boolean, then: () => void): () => void {
   return () => watch.disconnect()
 }
 
+export function onceNoDialogIsOpen(then: () => void): () => void {
+  return watchTheDomUntil(() => !aDialogIsOpen(), then)
+}
+
 export function giveTheKeysBackAfterADialog(
   el: HTMLElement,
   escIsStillDown: boolean,
@@ -55,8 +59,7 @@ export function giveTheKeysBackAfterADialog(
       if (keysWentNowhere()) whenItCannotTakeThem()
     })
   }
-  if (!escIsStillDown)
-    return void watchTheDomUntil(() => !aDialogIsOpen(), giveOnceWhateverWaitedHadItsTurn)
+  if (!escIsStillDown) return void onceNoDialogIsOpen(giveOnceWhateverWaitedHadItsTurn)
   const onEscUpOrANewEsc = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape' || e.repeat) return
     window.removeEventListener('keyup', onEscUpOrANewEsc)

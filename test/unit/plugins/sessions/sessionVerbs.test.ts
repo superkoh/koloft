@@ -41,7 +41,11 @@ const OLDER_A_HELPER_HAS_IT =
 import { ownerSays } from '../../../../src/shared/agentGuide'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
 import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
-import { UNSENT_WORDS_IN_THE_WAY } from '../../../../src/plugins/sessions/main/sessionAsks'
+import {
+  NO_LONGER_OPEN,
+  ONLY_IN_THE_TERMINAL,
+  UNSENT_WORDS_IN_THE_WAY
+} from '../../../../src/plugins/sessions/main/sessionAsks'
 import { everyAgentsHandOver } from '../../helpers/agentHandOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
 import { textItCannotHold } from '../../../../src/plugins/sessions/main/messageText'
@@ -50,6 +54,7 @@ import {
   A_CLOSE_IS_ANSWERED_WITHIN_MS,
   AGENT_SHIM_WAITS_MS,
   EXIT_USAGE,
+  type AgentCaller,
   type AgentReply
 } from '../../../../src/core/command'
 import type {
@@ -98,6 +103,7 @@ function session(
 }
 
 type Launch = CreateTabOptions & { kind: BackendId }
+type CallerFrom = Omit<AgentCaller, 'session'>
 
 interface PickAsked {
   backend: BackendId
@@ -124,8 +130,11 @@ interface Conducting {
   answer?: (
     tabId: string,
     reply: string,
-    sayAsItsOwnMessage: SaysWords
+    sayAsItsOwnMessage: SaysWords,
+    askId?: string
   ) => string | undefined | Promise<string | undefined>
+  waitingAskId?: (tabId: string) => string | undefined
+  screen?: SessionVerbDeps['screen']
   titleReply?: string | null
   worktreeNameReply?: string | null
   translation?: string | null
@@ -149,11 +158,6 @@ interface Conducting {
   ownersModelSettingRefuses?: string
 }
 
-interface Asking {
-  tabId: string
-  cwd: string
-}
-
 function harness(
   sessions: SessionInfo[],
   peerNames: Record<string, string> = {},
@@ -161,12 +165,12 @@ function harness(
   conducting: Conducting = {},
   cold: ClosableSession[] = []
 ): {
-  verb: (args: string[], from: Asking) => Promise<AgentReply>
+  verb: (args: string[], from: CallerFrom) => Promise<AgentReply>
   aMessageIsOnItsWay: (tabId: string) => boolean
   turnEnded: (
     tabId: string,
     reply: string,
-    said?: string,
+    said?: string | string[],
     extra?: {
       cutShort?: 'failed'
       error?: string
@@ -389,9 +393,9 @@ function harness(
       stop: (tabId) => {
         stopped.push(tabId)
       },
-      answer: async (tabId, reply, { byASession, sayAsItsOwnMessage }) => {
+      answer: async (tabId, reply, { byASession, sayAsItsOwnMessage, askId }) => {
         answers.push({ tabId, reply, byASession })
-        return conducting.answer?.(tabId, reply, sayAsItsOwnMessage)
+        return conducting.answer?.(tabId, reply, sayAsItsOwnMessage, askId)
       },
       undelivered: (callerTab, target, why) => {
         undelivered.push({ callerTab, name: target.name, why })
@@ -402,9 +406,11 @@ function harness(
         return `Typing ${text} into ${target.name}.`
       },
       screen: async (tabId) =>
-        tabId === 'fix'
+        conducting.screen?.(tabId) ??
+        (tabId === 'fix'
           ? { lines: ['', '$ ls', 'a.txt', '', ''], notes: [] }
-          : { error: 'no window' },
+          : { error: 'no window' }),
+      waitingAskId: async (tabId) => conducting.waitingAskId?.(tabId),
       rowNote: (key) => conducting.rooms?.[key],
       announceStarting: (starting) => moments.announce(SESSION_STARTING, starting),
       announceStarted: (started) => moments.announce(SESSION_STARTED, started),
@@ -412,7 +418,7 @@ function harness(
     },
     (tabId) => void reportedToStarter.push(tabId)
   )
-  const verb = async (args: string[], from: Asking): Promise<AgentReply> =>
+  const verb = async (args: string[], from: CallerFrom): Promise<AgentReply> =>
     inner.verb(args, { ...from, session: sessions.find((s) => s.tabId === from.tabId)! })
   return {
     verb,
@@ -421,7 +427,7 @@ function harness(
       inner.turnEnded(
         tabId,
         {
-          said: said === undefined ? [] : [{ who: 'owner', text: said, at: 1 }],
+          said: [said ?? []].flat().map((text) => ({ who: 'owner', text, at: 1 })),
           reply,
           at: 1,
           ...(extra?.cutShort && { cutShort: extra.cutShort }),
@@ -608,15 +614,18 @@ describe('a message handed over again, or lost, once its receiver was open again
   const WHY = 'it did not start taking messages in time.'
   const MESSAGE = sessionSays(lead, 'check the links')
 
-  it('gives the butler the answer of the turn that read its message, once, and not that of a turn before', async () => {
+  it('gives the butler the answer of the turn that read its message, once, and not that of a turn before, for each of two messages handed over again', async () => {
     const h = withTheButler()
     h.handedOverAgain('docs', ownerSays('check the links'))
+    h.handedOverAgain('docs', ownerSays('fix the title'))
     expect(h.turnEnded('docs', 'The tests pass.', 'run the tests')).toBe(false)
     expect(h.turnEnded('docs', 'All links work.', ownerSays('check the links'))).toBe(true)
+    expect(h.turnEnded('docs', 'Title fixed.', ownerSays('fix the title'))).toBe(true)
     expect(h.turnEnded('docs', 'Shipped.', 'ship it')).toBe(false)
-    await vi.waitFor(() => expect(h.lines).toHaveLength(1))
+    await vi.waitFor(() => expect(h.lines).toHaveLength(2))
     expect(h.lines).toEqual([
-      { tabId: 'butler', line: expect.stringContaining('All links work.') as string }
+      { tabId: 'butler', line: expect.stringContaining('All links work.') as string },
+      { tabId: 'butler', line: expect.stringContaining('Title fixed.') as string }
     ])
   })
 
@@ -1708,20 +1717,20 @@ describe('koloft session send', () => {
     await h.verb(['send', 'fix-login', 'first task'], from('butler'))
     expect(h.waitsOnAnother('cond-id')).toBe(true)
     h.turnStopped('fix')
-    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
     expect(h.owesItsReply('fix')).toBe(true)
-    expect(h.turnEnded('fix', 'Done normally.')).toBe(true)
+    expect(h.turnEnded('fix', 'Done normally.', ownerSays('first task'))).toBe(true)
     await vi.waitFor(() => expect(toButler()).toHaveLength(1))
 
     await h.verb(['send', CODEX_THREAD, 'first queued'], from('butler'))
     await h.verb(['send', CODEX_THREAD, 'second queued'], from('butler'))
     h.turnStopped('cx')
     expect(h.waitsOnAnother('cond-id')).toBe(true)
-    expect(h.turnEnded('cx', 'Result of earlier turn.', ownerSays('first queued'))).toBe(false)
+    expect(h.turnEnded('cx', 'Result of first queued.', ownerSays('first queued'))).toBe(true)
     h.turnStopped('cx')
     expect(h.waitsOnAnother('cond-id')).toBe(true)
     expect(h.turnEnded('cx', 'Result of second queued.', ownerSays('second queued'))).toBe(true)
-    await vi.waitFor(() => expect(toButler()).toHaveLength(2))
+    await vi.waitFor(() => expect(toButler()).toHaveLength(3))
 
     await h.verb(['new', ...PICKED, '--', 'help'], from('lead'))
     h.startedSessions.bound('new-tab', 'new-id')
@@ -1737,8 +1746,10 @@ describe('koloft session send', () => {
     all[1].tabId = 'fix-woken'
     h.moveTab('fix', 'fix-woken')
     expect(h.waitsOnAnother('cond-id')).toBe(false)
-    expect(h.turnEnded('fix-woken', 'Helper reply after waking.')).toBe(true)
-    await vi.waitFor(() => expect(toButler()).toHaveLength(3))
+    expect(h.turnEnded('fix-woken', 'Helper reply after waking.', ownerSays('before sleep'))).toBe(
+      true
+    )
+    await vi.waitFor(() => expect(toButler()).toHaveLength(4))
 
     const owed = new RepliesOwed()
     owed.oweSession('t1', { owner: 'a' })
@@ -1750,6 +1761,45 @@ describe('koloft session send', () => {
     ).rejects.toThrow('send failed')
     expect(owed.waitsOnSession('t1', 'a')).toBe(false)
     expect(owed.owesSession('t1', 'a')).toBe(true)
+  })
+
+  it('a send that failed leaves nothing owed, also when a second message was sent before the failure came back, while the other message still has its answer handed over', async () => {
+    const owed = new RepliesOwed()
+    const send = (words: string): { fails: () => Promise<void> } => {
+      let fail!: (error: Error) => void
+      const sent = owed.owing(
+        't1',
+        { owner: 'a', asked: words },
+        () => new Promise<void>((_, reject) => (fail = reject))
+      )
+      return {
+        fails: async () => {
+          fail(new Error('send failed'))
+          await expect(sent).rejects.toThrow('send failed')
+        }
+      }
+    }
+    const answers = (words: string): boolean =>
+      owed.turnEnded('t1', { reply: 'Done.', said: [{ text: words }] }, () => true)
+
+    await send('first').fails()
+    expect(owed.owesItsReply('t1')).toBe(false)
+
+    const failsLate = send('first')
+    send('second')
+    await failsLate.fails()
+    expect(answers('first')).toBe(false)
+    expect(answers('second')).toBe(true)
+
+    send('first')
+    await send('second').fails()
+    expect(answers('second')).toBe(false)
+    expect(answers('first')).toBe(true)
+
+    const [first, second] = [send('first'), send('second')]
+    await first.fails()
+    await second.fails()
+    expect(owed.owesItsReply('t1')).toBe(false)
   })
 
   it('points a Claude caller to SendMessage for a Claude target and sends nothing', async () => {
@@ -1887,7 +1937,7 @@ describe('koloft session send', () => {
     )
   })
 
-  it('the turns of a child are its open starter’s to ask the owner about, from the first on and the ones the child starts by itself too, and Koloft hands the starter each reply the child did not report, or a line saying it said nothing, but not for a wordless turn that ended after the next one began, whose next reply it gets alone; once the owner sends the child words of their own its turns are the child’s own, until the starter speaks to it or it reports to the starter again; and so is every turn once the starter is closed', async () => {
+  it('the turns of a child are its open starter’s to ask the owner about, from the first on and the ones the child starts by itself too, and Koloft hands the starter each reply the child did not report, the first one also when its turn is reported ended after the next began, or a line saying it said nothing, but not for a wordless turn that ended after the next one began, whose next reply it gets alone; once the owner sends the child words of their own its turns are the child’s own, until the starter speaks to it or it reports to the starter again; and so is every turn once the starter is closed', async () => {
     const all = [
       session('me', 'claude', { title: 'Lead' }),
       session('new-tab', 'claude', { title: 'Check docs' })
@@ -1900,7 +1950,9 @@ describe('koloft session send', () => {
     expect(h.turnIsItsStarters('new-tab')).toBe(false)
     await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
     expect(h.turnIsItsStarters('new-tab')).toBe(true)
-    expect(h.turnEnded('new-tab', 'Found it. Merge it?')).toBe(true)
+    expect(
+      h.turnEnded('new-tab', 'Found it. Merge it?', undefined, { endedAfterTheNextBegan: true })
+    ).toBe(true)
     await vi.waitFor(() => expect(handedTo()).toHaveLength(1))
 
     expect(h.turnIsItsStarters('new-tab')).toBe(true)
@@ -3882,12 +3934,182 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     ])
   })
 
-  it('an answer refused because the message box holds words somebody has not sent does not say how to press keys, which would land in those words', async () => {
-    const h = harness(live, {}, [], conducting({ answer: () => UNSENT_WORDS_IN_THE_WAY }))
-    expect((await h.verb(['answer', 'fix-login', 'yes'], from('butler'))).text).toBe(
-      `koloft session answer: fix-login: ${UNSENT_WORDS_IN_THE_WAY}`
-    )
-  })
+  // AGY§14
+  it.each([
+    {
+      why: 'the message box holds words somebody has not sent, where keys would land',
+      says: 'nothing more',
+      refusal: UNSENT_WORDS_IN_THE_WAY,
+      more: ''
+    },
+    {
+      why: 'Koloft cannot say that it arrived',
+      says: 'the command that shows what is asked now',
+      refusal: ONLY_IN_THE_TERMINAL,
+      more: ' To see what it asks now, run koloft session screen fix-login.'
+    }
+  ])(
+    'an answer refused because $why says $says, and not how to press keys',
+    async ({ refusal, more }) => {
+      const h = harness(live, {}, [], conducting({ answer: () => refusal }))
+      expect((await h.verb(['answer', 'fix-login', 'yes'], from('butler'))).text).toBe(
+        `koloft session answer: fix-login: ${refusal}${more}`
+      )
+    }
+  )
+
+  // AGY§10 AGY§16
+  it.each(['screen', 'read'])(
+    'an answer is for the ask the session that answers last saw with koloft session %s: when another is open by then, also one that came after its answer went in or after it looked and saw none, it is refused and answers nothing, and says to look again, until that session does; what another session saw does not count, and only a session that never looked answers whatever is open',
+    async (look) => {
+      let open: string | undefined = 'touch a.txt'
+      const ran: string[] = []
+      const h = harness(
+        live,
+        {},
+        [],
+        conducting({
+          asking: ['fix'],
+          waitingAskId: (tab) => (tab === 'fix' ? open : undefined),
+          answer: (_tab, reply, _say, askId) => {
+            if (askId !== undefined && askId !== open) return NO_LONGER_OPEN
+            ran.push(`${open}: ${reply}`)
+            return undefined
+          }
+        })
+      )
+      const looks = (who: string) => h.verb([look, 'fix-login'], from(who))
+      const saysYes = (who: string) => h.verb(['answer', 'fix-login', 'yes'], from(who))
+      const isToldToLookAgain = async (who: string, why: string) => {
+        const before = [...ran]
+        const late = await saysYes(who)
+        expect(late.exit).not.toBe(0)
+        expect(late.text).toContain(why)
+        expect(late.text).toContain('Look again with koloft session screen fix-login')
+        expect(ran).toEqual(before)
+      }
+      await looks('butler')
+      open = 'rm -rf build'
+      await looks('cx')
+      await isToldToLookAgain('butler', NO_LONGER_OPEN)
+      await isToldToLookAgain('butler', NO_LONGER_OPEN)
+      expect((await saysYes('cx')).exit).toBe(0)
+      await looks('butler')
+      expect((await saysYes('butler')).exit).toBe(0)
+      expect((await saysYes('api')).exit).toBe(0)
+      expect(ran).toEqual(Array(3).fill('rm -rf build: yes'))
+
+      await looks('butler')
+      expect((await saysYes('butler')).exit).toBe(0)
+      open = 'touch b.txt'
+      await isToldToLookAgain('butler', NO_LONGER_OPEN)
+
+      open = undefined
+      await looks('butler')
+      open = 'touch c.txt'
+      await isToldToLookAgain('butler', 'saw no question')
+      await looks('butler')
+      expect((await saysYes('butler')).exit).toBe(0)
+      expect(ran.at(-1)).toBe('touch c.txt: yes')
+    }
+  )
+
+  // AGY§16
+  it.each([
+    { ref: 'Fix the login', lookWith: 'koloft session screen "Fix the login"' },
+    { ref: 'fix-id', lookWith: 'koloft session screen fix-id' }
+  ])(
+    'an answer to $ref refused because its session has not seen the open ask gives the command to look again with, as that session is named there, and no keys to press',
+    async ({ ref, lookWith }) => {
+      const sessions = live.map((s) => (s.tabId === 'fix' ? { ...s, title: 'Fix the login' } : s))
+      const h = harness(sessions, {}, [], conducting({ answer: () => NO_LONGER_OPEN }))
+      await h.verb(['screen', ref], from('butler'))
+      const { text } = await h.verb(['answer', ref, 'yes'], from('butler'))
+      expect(text).toContain(`${lookWith}, `)
+      expect(text).not.toContain('koloft session keys')
+    }
+  )
+
+  const askOpenIn = (sessions: SessionInfo[]) => {
+    const state = { open: 'touch a.txt', cannotReadTheAsk: false, cannotReadTheScreen: false }
+    const ran: string[] = []
+    const setup = conducting({
+      waitingAskId: () => {
+        if (state.cannotReadTheAsk) throw new Error('timed out')
+        return state.open
+      },
+      screen: async () =>
+        state.cannotReadTheScreen
+          ? { error: 'Koloft could not read its screen' }
+          : { lines: [state.open], notes: [] },
+      answer: (_tab, reply, _say, askId) => {
+        if (askId !== undefined && askId !== state.open) return NO_LONGER_OPEN
+        ran.push(`${state.open}: ${reply}`)
+        return undefined
+      }
+    })
+    const h = harness(sessions, {}, [], setup)
+    const saysYes = (who: string) => h.verb(['answer', 'fix-login', 'yes'], from(who))
+    const looks = (who: string, more: Partial<CallerFrom> = {}) =>
+      h.verb(['screen', 'fix-login'], { ...from(who), ...more })
+    const answersOnlyOnceItLooksAgain = async (who: string) => {
+      const late = await saysYes(who)
+      expect(late.exit).not.toBe(0)
+      expect(late.text).toContain('Look again with koloft session screen fix-login')
+      expect(ran).toEqual([])
+      expect((await looks(who)).exit).toBe(0)
+      expect((await saysYes(who)).exit).toBe(0)
+      expect(ran).toEqual([`${state.open}: yes`])
+    }
+    return { h, setup, state, looks, answersOnlyOnceItLooksAgain }
+  }
+
+  // AGY§16
+  it.each<{ why: string; fails: Partial<ReturnType<typeof askOpenIn>['state'] & CallerFrom> }>([
+    { why: 'the ask could not be read', fails: { cannotReadTheAsk: true } },
+    { why: 'the screen could not be read', fails: { cannotReadTheScreen: true } },
+    { why: 'the command that looked had given up', fails: { stillWaiting: () => false } }
+  ])(
+    'a look that failed, as $why, is no look at any ask, not even at one seen before: the answer after it runs nothing until that session looks again',
+    async ({ fails: { stillWaiting, ...broken } }) => {
+      const { state, looks, answersOnlyOnceItLooksAgain } = askOpenIn(live)
+      await looks('butler')
+      Object.assign(state, broken)
+      await looks('butler', { stillWaiting }).catch(() => undefined)
+      Object.assign(state, { cannotReadTheAsk: false, cannotReadTheScreen: false })
+      await answersOnlyOnceItLooksAgain('butler')
+    }
+  )
+
+  // AGY§16
+  it.each([
+    { since: 'the tab looked at was restarted', step: 'restart', whose: 'fix' },
+    { since: 'the session looked at was closed and resumed', step: 'resume', whose: 'fix' },
+    { since: 'the tab looked at was cleared', step: 'clear', whose: 'fix' },
+    { since: 'the tab of the session that looked was restarted', step: 'restart', whose: 'cx' }
+  ])(
+    'a session that looked stays one that looked, though $since: its yes for the ask it saw runs nothing of the next one until it looks again',
+    async ({ step, whose }) => {
+      const sessions = live.map((s) => ({ ...s }))
+      const { h, setup, state, looks, answersOnlyOnceItLooksAgain } = askOpenIn(sessions)
+      await looks('cx')
+      const looker = sessions.find((s) => s.tabId === 'cx')!
+      const changed = sessions.find((s) => s.tabId === whose)!
+      if (step === 'clear') {
+        changed.sessionId = 'cleared-id'
+        setup.sidebar = [
+          ...rows,
+          ...sidebar([[WS, [row('cleared-id', { title: 'fix-login', running: true })]]])
+        ]
+      } else {
+        changed.tabId = `${whose}-again`
+        if (step === 'restart') h.moveTab(whose, changed.tabId)
+        h.closeTab(whose)
+      }
+      state.open = 'rm -rf build'
+      await answersOnlyOnceItLooksAgain(looker.tabId)
+    }
+  )
 
   // CODEX§21
   it('a conversation a tab moved away from while it works is listed as working or asking, never as closed, and an answer to it is refused, saying its tab shows another session, and reaches no dialog', async () => {
@@ -3983,20 +4205,165 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     )
   })
 
-  it('a wordless turn that ended after the next one began leaves the reply a session owes the butler to that next turn, handed over once; one that no turn followed settles it with nothing', async () => {
+  it('a wordless turn that ended after the next one began leaves the reply a session owes the butler for an answered question to that next turn, handed over once; a wordless turn that took the butler’s message settles it with nothing', async () => {
     const h = harness(live, {}, [], conducting())
     const toButler = (): string[] => h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)
 
-    expect((await h.verb(['send', 'fix-login', 'run', 'the tests'], from('butler'))).exit).toBe(0)
+    expect((await h.verb(['answer', 'fix-login', '2'], from('butler'))).exit).toBe(0)
     expect(h.turnEnded('fix', '', undefined, { endedAfterTheNextBegan: true })).toBe(false)
     expect(h.turnEnded('fix', 'All green.')).toBe(true)
     expect(h.turnEnded('fix', 'Something later.')).toBe(false)
     await vi.waitFor(() => expect(toButler()).toEqual([expect.stringContaining('All green.')]))
 
     expect((await h.verb(['send', 'fix-login', 'run', 'them again'], from('butler'))).exit).toBe(0)
-    expect(h.turnEnded('fix', '')).toBe(false)
-    expect(h.turnEnded('fix', 'Something else.')).toBe(false)
+    expect(h.turnEnded('fix', '', ownerSays('run them again'))).toBe(false)
+    expect(h.turnEnded('fix', 'Something else.', ownerSays('run them again'))).toBe(false)
     expect(toButler()).toHaveLength(1)
+  })
+
+  it('only the turn that took the butler’s message hands its reply over as the answer, once, also when it was already running and its end is heard after the next one began; never a turn the owner typed, one nobody typed, or one the owner asked after an Esc, whether its end is heard before or after the next one began', async () => {
+    const h = harness(live, {}, [], conducting())
+    expect((await h.verb(['send', 'fix-login', 'fix', 'the tests'], from('butler'))).exit).toBe(0)
+    for (const endedAfterTheNextBegan of [false, true]) {
+      for (const said of ['Set up the project notes', undefined])
+        expect(h.turnEnded('fix', 'Not it.', said, { endedAfterTheNextBegan })).toBe(false)
+      h.turnStopped('fix')
+      expect(h.turnEnded('fix', 'Not it.', 'asked after the Esc', { endedAfterTheNextBegan })).toBe(
+        false
+      )
+    }
+    expect(
+      h.turnEnded('fix', 'All green.', ['check the links', ownerSays('fix the tests')], {
+        endedAfterTheNextBegan: true
+      })
+    ).toBe(true)
+    expect(h.turnEnded('fix', 'Something later.', 'thanks')).toBe(false)
+    await vi.waitFor(() =>
+      expect(h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)).toEqual([
+        expect.stringContaining('All green.')
+      ])
+    )
+  })
+
+  const FIX = { tab: 'fix', name: 'fix-login' }
+  const LINKS = 'check the links'
+  const TESTS = 'fix the tests'
+  interface InARow {
+    what: string
+    to?: typeof FIX
+    sent: string[]
+    turns: { took: string[]; reports?: true; handed: boolean }[]
+  }
+  it.each<InARow>([
+    {
+      what: 'two to a Claude session, both waiting behind an older turn',
+      sent: [LINKS, TESTS],
+      turns: [
+        { took: [], handed: false },
+        { took: [LINKS], handed: true },
+        { took: [TESTS], handed: true }
+      ]
+    },
+    {
+      what: 'two to a Codex session, both waiting behind an older turn',
+      to: { tab: 'cx', name: CODEX_THREAD },
+      sent: [LINKS, TESTS],
+      turns: [
+        { took: [], handed: false },
+        { took: [LINKS], handed: true },
+        { took: [TESTS], handed: true }
+      ]
+    },
+    {
+      what: 'the same words twice',
+      sent: [LINKS, LINKS],
+      turns: [
+        { took: [LINKS], handed: true },
+        { took: [LINKS], handed: true }
+      ]
+    },
+    {
+      what: 'a long one, then only its beginning',
+      sent: [`${LINKS} and the title`, LINKS],
+      turns: [
+        { took: [`${LINKS} and the title`], handed: true },
+        { took: [LINKS], handed: true }
+      ]
+    },
+    {
+      what: 'two that one turn took',
+      sent: [LINKS, TESTS],
+      turns: [{ took: [LINKS, TESTS], handed: true }]
+    },
+    {
+      what: 'two, the session itself reporting during its turn on the first',
+      sent: [LINKS, TESTS],
+      turns: [
+        { took: [LINKS], reports: true, handed: false },
+        { took: [TESTS], handed: true }
+      ]
+    },
+    {
+      what: 'two that one turn took, the session itself reporting during it',
+      sent: [LINKS, TESTS],
+      turns: [{ took: [LINKS, TESTS], reports: true, handed: false }]
+    },
+    {
+      what: 'one, the session itself reporting during the older turn it waits behind',
+      sent: [LINKS],
+      turns: [
+        { took: [], reports: true, handed: false },
+        { took: [LINKS], handed: true }
+      ]
+    }
+  ])(
+    'messages the butler sends a session in a row each have the reply of the turn that took them handed over, once, unless the session itself reported during that turn: $what',
+    async ({ to = FIX, sent, turns }) => {
+      const h = harness(live, {}, [], conducting())
+      for (const words of sent)
+        expect((await h.verb(['send', to.name, words], from('butler'))).exit).toBe(0)
+      const handed: boolean[] = []
+      for (const { took, reports } of turns) {
+        if (reports)
+          expect((await h.verb(['send', 'cond-id', 'My own report.'], from(to.tab))).exit).toBe(0)
+        const said = took.length ? took.map(ownerSays) : 'typed by the owner'
+        handed.push(h.turnEnded(to.tab, 'Done.', said))
+      }
+      expect(handed).toEqual(turns.map((turn) => turn.handed))
+      expect(h.turnEnded(to.tab, 'Something later.', sent.map(ownerSays))).toBe(false)
+    }
+  )
+
+  it('the butler that sends a message to a session still in its turn on the task the butler started it with is handed the reply to the task and the answer to the message, each once', async () => {
+    const started = session('new-tab', 'claude', { sessionId: 'new-id', title: 'new-work' })
+    const h = harness(
+      [...live, started],
+      {},
+      [],
+      conducting({
+        sidebar: sidebar([[WS, [row('new-id', { title: 'new-work', running: true })]]])
+      })
+    )
+    const task = ['new', ...PICKED, '--workspace', WS, '--', LINKS]
+    expect((await h.verb(task, from('butler'))).exit).toBe(0)
+    expect((await h.verb(['send', 'new-work', TESTS], from('butler'))).exit).toBe(0)
+    h.turnEnded('new-tab', 'Links are fine.', LINKS, { endedAfterTheNextBegan: true })
+    h.turnEnded('new-tab', 'All green.', ownerSays(TESTS))
+    await vi.waitFor(() =>
+      expect(h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)).toEqual([
+        expect.stringContaining('Links are fine.'),
+        expect.stringContaining('All green.')
+      ])
+    )
+  })
+
+  it('the butler that sends a message to a session asking a question, then answers the question, is handed the reply of the turn that asked and the answer to the message, each once', async () => {
+    const h = harness(live, {}, [], conducting({ asking: ['fix'] }))
+    expect((await h.verb(['send', 'fix-login', TESTS], from('butler'))).exit).toBe(0)
+    expect((await h.verb(['answer', 'fix-login', '2'], from('butler'))).exit).toBe(0)
+    expect(h.turnEnded('fix', 'Picked option 2.', 'typed by the owner')).toBe(true)
+    expect(h.turnEnded('fix', 'All green.', ownerSays(TESTS))).toBe(true)
+    expect(h.turnEnded('fix', 'Something later.', 'thanks')).toBe(false)
   })
 
   it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {
@@ -4559,7 +4926,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(opened).toEqual(['b3'])
   })
 
-  it('a session the butler messaged, started or answered the question of (with answer, or keys pressed while it asks) hands the butler its reply when that turn ends, once, so the owner hears the result without asking; a session the butler only read or moved through a menu of, a turn with no reply and a child that already reported this turn are not passed on, and a reply that cannot be carried is reported as not delivered', async () => {
+  it('a session the butler messaged, started or answered the question of (with answer, or keys pressed while it asks) hands the butler its reply when that turn ends, once, that of one it started also when the turn is reported ended after the next began, so the owner hears the result without asking; a session the butler only read or moved through a menu of, a turn with no reply and a child that already reported this turn are not passed on, and a reply that cannot be carried is reported as not delivered', async () => {
     const asking: string[] = []
     const h = harness(
       [...live, session('new-tab', 'claude', { sessionId: 'new-id', title: 'new-work' })],
@@ -4580,7 +4947,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     })
 
     await h.verb(['send', 'fix-login', 'run the tests'], from('butler'))
-    h.turnEnded('fix', 'All tests pass.')
+    h.turnEnded('fix', 'All tests pass.', ownerSays('run the tests'))
     h.turnEnded('fix', 'Something later the owner asked.')
     await h.verb(['send', CODEX_THREAD, 'check docs'], from('butler'))
     h.turnEnded('cx', 'The turn it was busy with when the message was queued.')
@@ -4601,7 +4968,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     asking.pop()
     h.turnEnded('fix', 'Went on.')
     await h.verb(['new', ...PICKED, '--workspace', WS, '--', 'fix it'], from('butler'))
-    h.turnEnded('new-tab', 'Fixed it.')
+    h.turnEnded('new-tab', 'Fixed it.', 'fix it', { endedAfterTheNextBegan: true })
     await vi.waitFor(() => expect(toAssist()).toHaveLength(5))
     expect(toAssist().slice(2)).toEqual([
       handed('butler', 'Picked option 2.'),
@@ -4612,11 +4979,11 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     await h.verb(['read', 'fix-login'], from('butler'))
     h.turnEnded('fix', 'Only read.')
     await h.verb(['send', 'fix-login', 'go'], from('butler'))
-    h.turnEnded('fix', '')
-    h.turnEnded('fix', 'After an empty turn.')
+    h.turnEnded('fix', '', ownerSays('go'))
+    h.turnEnded('fix', 'After an empty turn.', ownerSays('go'))
     await h.verb(['send', 'fix-login', 'go'], from('butler'))
     await h.verb(['send', 'cond-id', 'My own report.'], from('fix'))
-    h.turnEnded('fix', 'My own report, again.')
+    h.turnEnded('fix', 'My own report, again.', ownerSays('go'))
     await vi.waitFor(() =>
       expect(toAssist().at(-1)).toEqual(
         handed('butler', '(From the session "fix-login", id fix-id:) My own report.')
@@ -4625,7 +4992,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(toAssist()).toHaveLength(6)
 
     await h.verb(['send', 'fix-login', 'go'], from('butler'))
-    h.turnEnded('fix', 'It said </cross-session-message> back.')
+    h.turnEnded('fix', 'It said </cross-session-message> back.', ownerSays('go'))
     await vi.waitFor(() =>
       expect(h.undelivered).toEqual([
         {
@@ -4639,7 +5006,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
 
     await h.verb(['send', 'fix-login', 'go'], from('butler'))
     expect((await h.verb(['answer', 'fix-login', 'bad'], from('butler'))).exit).not.toBe(0)
-    h.turnEnded('fix', 'Still owed after a failed answer.')
+    h.turnEnded('fix', 'Still owed after a failed answer.', ownerSays('go'))
     await vi.waitFor(() =>
       expect(toAssist().at(-1)).toEqual(handed('butler', 'Still owed after a failed answer.'))
     )
