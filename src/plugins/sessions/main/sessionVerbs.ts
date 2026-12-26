@@ -52,6 +52,7 @@ import {
 } from './messageText'
 import { saidNoWithoutTheWords } from './dialog'
 import {
+  NO_LONGER_OPEN,
   ONLY_IN_THE_TERMINAL,
   UNSENT_WORDS_IN_THE_WAY,
   type AnswerReader,
@@ -962,7 +963,7 @@ function matchAmong({ all, names }: NamedRows, ref: string): Parsed<PlacedRow> {
 async function readSession(
   d: SessionVerbDeps,
   rest: string[],
-  showScreen: (tabId: string) => Promise<SessionScreen>
+  showScreen: (tabId: string, sessionId: string) => Promise<SessionScreen>
 ): Promise<AgentReply> {
   const args = parseReadArgs(rest)
   if (!args.ok) return refused(args.error, EXIT_USAGE)
@@ -974,7 +975,7 @@ async function readSession(
   const said = turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`
   if (!live || !d.asking(live.tabId)) return answered(said)
   // CC§2
-  const screen = formatScreen(title, await showScreen(live.tabId))
+  const screen = formatScreen(title, await showScreen(live.tabId, row.id))
   return answered([said, '', waitsWithWordsOnScreen(title), screen].join('\n'))
 }
 
@@ -1073,6 +1074,16 @@ const NO_WORKTREE_IN_OWN_FOLDER =
 const COMMAND_USAGE = `koloft session command: give an id or name (or "me" for yourself), then one slash command, like: koloft session command fix-login /compact`
 const SCREEN_USAGE = `koloft session screen: give an id or name (or "me" for yourself), like: koloft session screen fix-login`
 const KEYS_USAGE = `koloft session keys: give an id or name, then the keys to press in order, like: koloft session keys fix-login Down Enter`
+
+const SAW_NO_ASK = ''
+
+function lookAgain(ref: string, seen: string | undefined): string {
+  const why =
+    seen === SAW_NO_ASK
+      ? 'Koloft saw no question in it when you last looked, so this answer went nowhere.'
+      : NO_LONGER_OPEN
+  return `${why} Look again with koloft session screen ${asArgument(ref)}, then answer what it asks now.`
+}
 
 function seeAndPress(ref: string): string {
   const arg = asArgument(ref)
@@ -1205,12 +1216,22 @@ export function sessionVerb(
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
   const repliesOwed = new RepliesOwed()
   const asksShown = new Map<string, Map<string, string>>()
-  const showScreen = async (caller: AgentCaller, tab: string): Promise<SessionScreen> => {
+  const lookedAt = (looker: string, tab: string, sessionId: string, askId: string): void => {
+    for (const place of [tab, sessionId])
+      asksShown.set(place, (asksShown.get(place) ?? new Map<string, string>()).set(looker, askId))
+  }
+  const showScreen = async (
+    caller: AgentCaller,
+    tab: string,
+    sessionId: string
+  ): Promise<SessionScreen> => {
+    const looker = caller.session.sessionId
+    lookedAt(looker, tab, sessionId, SAW_NO_ASK)
     const askId = await d.waitingAskId(tab)
-    const toCallers = asksShown.get(tab) ?? new Map<string, string>()
-    if (askId) asksShown.set(tab, toCallers.set(caller.tabId, askId))
-    else toCallers.delete(caller.tabId)
-    return d.screen(tab)
+    const screen = await d.screen(tab)
+    const wasSeen = !('error' in screen) && caller.stillWaiting?.() !== false
+    if (askId && wasSeen) lookedAt(looker, tab, sessionId, askId)
+    return screen
   }
   const onItsWay = new Map<string, number>()
   const messagedBy = new Map<string, NotAnswered[]>()
@@ -1689,7 +1710,7 @@ export function sessionVerb(
     const t = 'ok' in found ? rowTarget(d, found.value) : found
     if (sub === 'screen')
       return t.tabId
-        ? answered(formatScreen(t.name, await showScreen(caller, t.tabId)))
+        ? answered(formatScreen(t.name, await showScreen(caller, t.tabId, t.key)))
         : refused(`koloft session screen: ${t.name} is not open, so it has no screen.`)
     if (sub === 'stop') {
       if (!t.tabId) return refused(`koloft session stop: ${t.name} is not open.`)
@@ -1730,19 +1751,22 @@ export function sessionVerb(
           .catch((error: unknown) => refused(errorText(error)))
         return sent.exit === 0 ? undefined : sent.text
       }
+      const looker = caller.session.sessionId
+      const seen = asksShown.get(tab)?.get(looker) ?? asksShown.get(t.key)?.get(looker)
       const error = await repliesOwed.owing(
         tab,
-        { owner: caller.session.sessionId },
+        { owner: looker },
         () =>
           d.answer(tab, text, {
             byASession: true,
-            askId: asksShown.get(tab)?.get(caller.tabId),
+            askId: seen,
             sayAsItsOwnMessage: sayAsTheCallersMessage
           }),
         (e) => e !== undefined && !saidNoWithoutTheWords(e)
       )
-      if (!error || saidNoWithoutTheWords(error)) asksShown.get(tab)?.delete(caller.tabId)
       if (!error) return answered(`Answered ${t.name}.`)
+      if (error === NO_LONGER_OPEN)
+        return refused(`koloft session answer: ${t.name}: ${lookAgain(ref, seen)}`)
       const keysWouldDoHarm = error === UNSENT_WORDS_IN_THE_WAY || error === ONLY_IN_THE_TERMINAL
       return refused(
         saidNoWithoutTheWords(error) || keysWouldDoHarm
@@ -1782,7 +1806,8 @@ export function sessionVerb(
         ).join('\n')
       )
     }
-    if (sub === 'read') return readSession(d, rest, (tab) => showScreen(caller, tab))
+    if (sub === 'read')
+      return readSession(d, rest, (tab, sessionId) => showScreen(caller, tab, sessionId))
     if (sub === 'list') {
       const listsOther = rest.length === 2 && rest[0] === '--workspace'
       if (rest.length > 0 && !listsOther) return refused(LIST_USAGE, EXIT_USAGE)
@@ -1917,6 +1942,8 @@ export function sessionVerb(
   }
 
   const tabMoved = (oldTabId: string, newTabId: string): void => {
+    const shown = asksShown.get(oldTabId)
+    if (shown) asksShown.set(newTabId, shown)
     names.moved(oldTabId, newTabId)
     repliesOwed.moved(oldTabId, newTabId)
     starterTurns.moved(oldTabId, newTabId)
