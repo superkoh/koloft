@@ -26,6 +26,14 @@ import {
 } from '../../src/main/remote/launch'
 import { claudeTabProgram, type ClaudeTab } from '../../src/agents/claude/main/claudeLaunch'
 import { TMUX_CONF, heartbeatCmd } from '../../src/main/remote/install'
+import {
+  bothSidesHoldThemes,
+  THE_PERSONS_FOLDER_IS,
+  THEMES_STAY_AS_THEY_ARE_WHEN,
+  themesFoldersIn,
+  themesMadeInATab,
+  themesNow
+} from './helpers/agyThemes'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import {
   aPerlThatCannotRun,
@@ -1497,7 +1505,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(b.tmux().slice(-7)).toEqual(['-L', 'koloft', '-u', 'attach', '-d', '-t', 'k-sess9'])
   })
 
-  const machineWithThemesInTheAccountsFolder = () => {
+  const machineWithAnAgyThatCountsItsStarts = () => {
     const b = box(
       spec({
         program: agyTab({
@@ -1518,69 +1526,42 @@ describe('U-TAB-*: the tab script on the machine', () => {
       `#!/bin/sh\necho ran >> ${JSON.stringify(agyRan)}\n`,
       { mode: 0o755 }
     )
-    const accounts = path.join(b.home, '.koloft', 'agy', "o'brien", 'antigravity-cli', 'themes')
-    const users = path.join(b.home, '.gemini', 'antigravity-cli', 'themes')
-    fs.mkdirSync(accounts, { recursive: true })
-    fs.mkdirSync(path.dirname(users), { recursive: true })
-    const held = { 'made in a tab.json': 'from the tab', 'both.json': 'from the tab' }
-    for (const [name, text] of Object.entries(held))
-      fs.writeFileSync(path.join(accounts, name), text)
     return {
-      accounts,
-      users,
-      held,
-      elsewhere: path.join(b.home, 'dotfiles'),
+      themes: themesFoldersIn(
+        path.join(b.home, '.koloft', 'agy', "o'brien"),
+        path.join(b.home, '.gemini'),
+        path.join(b.home, 'dotfiles')
+      ),
       start: () => b.run(),
-      timesAgyRan: () => fs.readFileSync(agyRan, 'utf8').trim().split('\n').length,
-      filesIn: (dir: string): Record<string, string> =>
-        Object.fromEntries(
-          fs.readdirSync(dir).map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')])
-        )
+      timesAgyRan: () => fs.readFileSync(agyRan, 'utf8').trim().split('\n').length
     }
   }
 
   // AGY§4
-  it.each([
-    ['a folder', false],
-    ['a link to a folder elsewhere', true]
-  ])(
-    "an Antigravity tab copies the color themes its account's folder on the machine already holds to the machine user's own (%s) and links that one, where one of the same name stays as it is, keeps the whole old folder as themes.before-shared, and a later start changes nothing more",
-    (_, linked) => {
-      const m = machineWithThemesInTheAccountsFolder()
-      fs.mkdirSync(linked ? m.elsewhere : m.users)
-      if (linked) fs.symlinkSync(m.elsewhere, m.users)
-      fs.writeFileSync(path.join(m.users, 'both.json'), "the user's")
+  it.each(THE_PERSONS_FOLDER_IS)(
+    "an Antigravity tab copies the color themes its account's folder on the machine already holds to the person's own there (%s), a linked one as the file it leads to, where one of the same name stays as it is; keeps the whole old folder as themes.before-shared; and a later start changes nothing more",
+    (_, isALink) => {
+      const { themes, start, timesAgyRan } = machineWithAnAgyThatCountsItsStarts()
+      const shared = bothSidesHoldThemes(themes, isALink)
       for (const starts of [1, 2]) {
-        m.start()
-        expect(m.timesAgyRan()).toBe(starts)
-        expect(m.filesIn(m.users)).toEqual({ ...m.held, 'both.json': "the user's" })
-        expect(fs.readlinkSync(m.accounts)).toBe(m.users)
-        expect(m.filesIn(`${m.accounts}.before-shared`)).toEqual(m.held)
+        start()
+        expect(timesAgyRan()).toBe(starts)
+        expect(themesNow(themes)).toEqual(shared)
       }
     }
   )
 
-  type Themes = { accounts: string; users: string; elsewhere: string }
   // AGY§4
-  it.each<[string, (m: Themes) => void]>([
-    ['themes.before-shared is already there', (m) => fs.mkdirSync(`${m.accounts}.before-shared`)],
-    [
-      "the machine user's themes is a link to a folder that is not there",
-      (m) => fs.symlinkSync(m.elsewhere, m.users)
-    ],
-    [
-      "nothing can be written in the machine user's themes",
-      (m) => fs.mkdirSync(m.users, { mode: 0o500 })
-    ]
-  ])(
-    "an Antigravity tab still starts, the color themes in its account's folder on the machine left there as they were, when %s",
+  it.each(THEMES_STAY_AS_THEY_ARE_WHEN)(
+    "an Antigravity tab starts with the color themes of its account's folder on the machine and the person's own there left as they were when %s",
     (_, inTheWay) => {
-      const m = machineWithThemesInTheAccountsFolder()
-      inTheWay(m)
-      m.start()
-      expect(m.timesAgyRan()).toBe(1)
-      expect(fs.lstatSync(m.accounts).isDirectory()).toBe(true)
-      expect(m.filesIn(m.accounts)).toEqual(m.held)
+      const { themes, start, timesAgyRan } = machineWithAnAgyThatCountsItsStarts()
+      themesMadeInATab(themes)
+      inTheWay(themes)
+      const before = themesNow(themes)
+      start()
+      expect(timesAgyRan()).toBe(1)
+      expect(themesNow(themes)).toEqual(before)
     }
   )
 

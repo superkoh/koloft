@@ -114,11 +114,19 @@ function linkTo(own: string, owners: string): void {
 function shareThemesOrLeaveThemAsTheyWere(own: string, owners: string): void {
   try {
     fs.mkdirSync(owners, { recursive: true, mode: 0o700 })
-    if (fs.lstatSync(own, { throwIfNoEntry: false })?.isDirectory()) {
-      fs.cpSync(own, fs.realpathSync(owners), { recursive: true, force: false })
-      fs.renameSync(own, `${own}${BEFORE_SHARED}`)
+    const there = fs.lstatSync(own, { throwIfNoEntry: false })
+    if (there) {
+      const kept = `${own}${BEFORE_SHARED}`
+      const sameFolder = fs.realpathSync(own) === fs.realpathSync(owners)
+      if (there.isSymbolicLink() || sameFolder || fs.existsSync(kept)) return
+      for (const name of fs.readdirSync(own)) {
+        const theirs = path.join(owners, name)
+        if (!fs.lstatSync(theirs, { throwIfNoEntry: false }))
+          fs.cpSync(path.join(own, name), theirs, { recursive: true, dereference: true })
+      }
+      fs.renameSync(own, kept)
     }
-    linkTo(own, owners)
+    fs.symlinkSync(owners, own)
   } catch {
     return
   }

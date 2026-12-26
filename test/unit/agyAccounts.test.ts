@@ -26,6 +26,14 @@ import { AgySessions } from '../../src/agents/agy/main/agySessions'
 import { start } from '../../src/agents/agy/main/start'
 import type { KoloftForAgents, KoloftSessions } from '../../src/main/agentServices'
 import { AGY_NOT_INSTALLED } from '../../src/agents/agy/shared/agyInstaller'
+import {
+  bothSidesHoldThemes,
+  THE_PERSONS_FOLDER_IS,
+  THEMES_STAY_AS_THEY_ARE_WHEN,
+  themesFoldersIn,
+  themesMadeInATab,
+  themesNow
+} from './helpers/agyThemes'
 import { NO_VERSION_LIST } from './helpers/noVersionList'
 
 let root: string
@@ -50,8 +58,6 @@ function writeJson(file: string, value: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, JSON.stringify(value))
 }
-const jsonFilesIn = (dir: string): Record<string, unknown> =>
-  Object.fromEntries(fs.readdirSync(dir).map((name) => [name, readJson(path.join(dir, name))]))
 
 const SHARED_FOLDERS = [
   'antigravity-cli/conversations',
@@ -94,66 +100,29 @@ describe("prepareAgyHome (an account's folder shares the owner's conversations, 
     expect(fs.lstatSync(conversations).ino).toBe(before)
   })
 
-  const THEMES = path.join('antigravity-cli', 'themes')
-  const BACKUP = `${THEMES}.before-shared`
+  const themes = () => themesFoldersIn(home, owners, path.join(root, 'dotfiles'))
 
   // AGY§4
-  it.each([
-    ['a folder', false],
-    ['a link to a folder elsewhere', true]
-  ])(
-    "copies the color themes an account's folder already holds to the owner's own (%s), where one of the same name stays as it is, keeps the whole old folder as themes.before-shared, and a later start changes nothing more",
-    (_, linked) => {
-      const ownersThemes = path.join(owners, THEMES)
-      if (linked) {
-        fs.mkdirSync(path.join(root, 'dotfiles'))
-        fs.mkdirSync(path.dirname(ownersThemes), { recursive: true })
-        fs.symlinkSync(path.join(root, 'dotfiles'), ownersThemes)
-      }
-      const fromTheTab = { 'made-in-a-tab.json': 'from the tab', 'both.json': 'from the tab' }
-      for (const [name, text] of Object.entries(fromTheTab))
-        writeJson(path.join(home, THEMES, name), text)
-      writeJson(path.join(ownersThemes, 'both.json'), "the owner's")
+  it.each(THE_PERSONS_FOLDER_IS)(
+    "copies the color themes an account's folder already holds to the person's own (%s), a linked one as the file it leads to, where one of the same name stays as it is; keeps the whole old folder as themes.before-shared; and a later start changes nothing more",
+    (_, isALink) => {
+      const shared = bothSidesHoldThemes(themes(), isALink)
       for (const start of ['first', 'later']) {
         prepareAgyHome(home, owners)
-        expect(jsonFilesIn(ownersThemes), start).toEqual({
-          'both.json': "the owner's",
-          'made-in-a-tab.json': 'from the tab'
-        })
-        expect(fs.readlinkSync(path.join(home, THEMES)), start).toBe(ownersThemes)
-        expect(jsonFilesIn(path.join(home, BACKUP)), start).toEqual(fromTheTab)
+        expect(themesNow(themes()), start).toEqual(shared)
       }
     }
   )
 
   // AGY§4
-  it.each([
-    [
-      'themes.before-shared is already there',
-      () => writeJson(path.join(home, BACKUP, 'older.json'), 'older')
-    ],
-    [
-      "the owner's themes is a link to a folder that is not there",
-      () => {
-        fs.mkdirSync(path.join(owners, 'antigravity-cli'), { recursive: true })
-        fs.symlinkSync(path.join(root, 'not-there'), path.join(owners, THEMES))
-      }
-    ],
-    [
-      "nothing can be written in the owner's themes",
-      () => {
-        fs.mkdirSync(path.join(owners, 'antigravity-cli'), { recursive: true })
-        fs.mkdirSync(path.join(owners, THEMES), { mode: 0o500 })
-      }
-    ]
-  ])(
-    "still sets the account's folder up, its color themes left in it as they were, when %s",
+  it.each(THEMES_STAY_AS_THEY_ARE_WHEN)(
+    "sets the account's folder up with its color themes and the person's own left as they were when %s",
     (_, inTheWay) => {
-      writeJson(path.join(home, THEMES, 'made-in-a-tab.json'), 'from the tab')
-      inTheWay()
+      themesMadeInATab(themes())
+      inTheWay(themes())
+      const before = themesNow(themes())
       prepareAgyHome(home, owners)
-      expect(fs.lstatSync(path.join(home, THEMES)).isDirectory()).toBe(true)
-      expect(jsonFilesIn(path.join(home, THEMES))).toEqual({ 'made-in-a-tab.json': 'from the tab' })
+      expect(themesNow(themes())).toEqual(before)
     }
   )
 })
