@@ -657,8 +657,12 @@ export class CodexObservation {
   }
 
   // CODEX§49
-  theLineCameBack(): void {
-    if (this.asks.theLineCameBack()) this.anAskIsOver()
+  forgetAsksNotAskedAgain(lineCameBackAt: number): void {
+    if (this.asks.forgetWhatWasNotAskedAgain(lineCameBackAt)) this.anAskIsOver()
+  }
+
+  itsAnswerDidNotGo(id: AskId): void {
+    this.asks.itsAnswerDidNotGo(id)
   }
 
   itsAnswerIsOnItsWay(id: AskId): boolean {

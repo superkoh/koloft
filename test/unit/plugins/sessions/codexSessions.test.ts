@@ -5241,14 +5241,16 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
       const stop = vi.fn(async () => {})
       const request = vi.fn(async () => ({}))
       const answer = vi.fn()
-      transports.push({ options, stop, request, answer })
+      const letHeldFramesGo = vi.fn()
+      transports.push({ options, stop, request, answer, letHeldFramesGo })
       return {
         url: 'unix:///kept/relay/rpc.sock',
         relayDir: KEPT.relayDir,
         kept: () => KEPT,
         stop,
         request,
-        answer
+        answer,
+        letHeldFramesGo
       }
     })
     Object.assign(deps.pty, { listenFor: vi.fn(), noteAgentFacts: vi.fn() })

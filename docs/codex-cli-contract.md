@@ -8523,8 +8523,13 @@ on a Linux machine over SSH too. "By id" means that the relay, not the TUI, writ
   (command, file, permission), "enter to submit | esc to cancel" (tool approval, form), "enter
   to submit answer | esc to interrupt" (question).
 
-Not observed: URL forms, and tool approvals answered by id (the shapes are the keys' own,
-section 26).
+- **A link that a tool wants opened** (an elicitation with `mode: "url"`) gets its own box, "1.
+  Open link", "2. Back", with "enter select · esc close" below (0.180.0, 3 runs). Esc in it ends
+  the ask; the next command's box then comes up.
+- **After a restart a fresh screen can take more than 1.5 s to show a box** it was sent (0.161.0
+  with the app-server over SSH, on a busy Mac: 5 of 65 answers found no box after that time).
+
+Not observed: tool approvals answered by id (the shapes are the keys' own, section 26).
 
 Koloft dependents: `AsksInLine`, `codexAnswerById` and `CodexSessions.takeUpItsHelpers` in
 `src/agents/codex/main`, and `codexShowsAnAsk` in `src/agents/codex/shared/inputBox.ts`.

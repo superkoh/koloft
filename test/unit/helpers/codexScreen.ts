@@ -57,14 +57,18 @@ export class CodexScreen {
       : NO_BOX
   }
 
-  fromServer(frame: CodexFrame): void {
+  fromServer(...together: CodexFrame[]): void {
+    for (const frame of together) this.fromServerOrHeld(frame)
+    this.takeHeld()
+  }
+
+  private fromServerOrHeld(frame: CodexFrame): void {
     const head = frame.method === undefined ? { replyTo: frame.id } : { method: frame.method }
     const raw = Buffer.from(JSON.stringify(frame))
     if (this.wire.observes?.('server', head) ?? true)
       this.wire.onFrame('server', JSON.parse(raw.toString()))
     const read = { raw, head, parse: () => JSON.parse(raw.toString()) }
     if (!this.wire.holdBack?.(read, raw)) this.take(raw)
-    this.takeHeld()
   }
 
   fromScreen(frame: CodexFrame): void {
@@ -74,7 +78,7 @@ export class CodexScreen {
     this.takeHeld()
   }
 
-  serverRepliedToKoloft(): void {
+  heldFramesAreLetGo(): void {
     this.takeHeld()
   }
 

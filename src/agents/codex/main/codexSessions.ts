@@ -565,7 +565,7 @@ const ASKS_FIRST = 'is asking you something. Answer it first.'
 const A_TAB_TAKEN_BACK_WAITS_FOR_ITS_CONFIG_MS = 5000
 const SCREEN_LOOKS_AFTER_TAKING_BACK = 30
 const SCREEN_LOOK_MS = 2000
-const A_DUE_BOX_COMES_WITHIN_MS = 1_500
+const A_DUE_BOX_COMES_WITHIN_MS = 8_000
 const BOX_LOOK_MS = 100
 
 interface CodexLaunch {
@@ -945,6 +945,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   // CODEX§49
   private async takeUpItsHelpers(run: CodexRun): Promise<void> {
+    const lineCameBackAt = Date.now()
     const loaded = await run.transport.request('thread/loaded/list', {}).catch(() => undefined)
     const { data } = record(loaded)
     if (!Array.isArray(data)) return
@@ -956,10 +957,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         )
       )
     )
-    for (const threadId of run.observer.helpersToTakeUp(threads))
-      run.transport
-        .request('thread/resume', { threadId, excludeTurns: true })
-        .catch(() => undefined)
+    await Promise.allSettled(
+      run.observer
+        .helpersToTakeUp(threads)
+        .map((threadId) => run.transport.request('thread/resume', { threadId, excludeTurns: true }))
+    )
+    const asksHaveCome = run.transport.request('thread/loaded/list', {})
+    await asksHaveCome.catch(() => undefined)
+    run.observer.forgetAsksNotAskedAgain(lineCameBackAt)
+    run.transport.letHeldFramesGo()
   }
 
   // CODEX§21
@@ -2128,8 +2134,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (aBoxIsUp && observer.onlyItsBoxCanBeUp(ask.id)) return undefined
     const answer = observer.answerById(ask.id, reply)
     if (!answer) return undefined
-    if ('result' in answer) transport.answer(ask.id, answer.result)
-    else transport.request('turn/interrupt', answer.interruptTurn).catch(() => undefined)
+    if ('interruptTurn' in answer) {
+      transport.request('turn/interrupt', answer.interruptTurn).catch(() => undefined)
+      return ask
+    }
+    try {
+      transport.answer(ask.id, answer.result)
+    } catch (error) {
+      observer.itsAnswerDidNotGo(ask.id)
+      throw error
+    }
     return ask
   }
 
@@ -2682,7 +2696,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       rejoined: () => {
         const run = this.runs.get(tabId)
         if (!run) return
-        observer.theLineCameBack()
         void this.learnTurnsStillRunningUnseen(run)
         void this.takeUpItsHelpers(run)
       },

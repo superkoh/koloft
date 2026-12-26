@@ -35,6 +35,7 @@ const LONG_PAST_ANY_BRIEF_WAIT_MS = 10_000
 const NO_BOX = ['• Working', '› Ask Codex to do anything', '  gpt-6.2-sol default']
 const COMMAND = 'item/commandExecution/requestApproval'
 const FORM = 'mcpServer/elicitation/request'
+const LINK = { mode: 'url', message: 'Sign in', url: 'https://x.test' }
 
 let tab: string
 let there: CodexSessions
@@ -49,14 +50,23 @@ let pressed: string[]
 const server = (method: string, params: Record<string, unknown>, id?: AskId): void =>
   screen.fromServer({ method, ...(id !== undefined && { id }), params })
 
-function asks(id: AskId, threadId: string, params: object = {}, method = COMMAND): void {
+function waits(id: AskId, threadId: string, params: object = {}, method = COMMAND): CodexFrame {
   const frame = {
     id,
     method,
     params: { threadId, turnId: `turn of ${threadId}`, command: `touch ${id}`, ...params }
   }
   waiting.set(id, frame)
-  screen.fromServer(frame)
+  return frame
+}
+
+const aLink = (id: AskId): CodexFrame => waits(id, MAIN, LINK, FORM)
+
+const asks = (...ask: Parameters<typeof waits>): void => screen.fromServer(waits(...ask))
+
+function asksAgain(threadId: string | undefined, its = { screen, waiting }): void {
+  for (const frame of its.waiting.values())
+    if (frame.params?.threadId === threadId) its.screen.fromServer(frame)
 }
 
 function over(id: AskId): void {
@@ -156,19 +166,24 @@ function turnEnds(threadId: string, status: string): void {
 
 type ServerReply = (method: string, params: { threadId?: string }) => Promise<unknown>
 
-const serverReplies = (index: number, reply: ServerReply): unknown =>
+// CODEX§49
+function serverReplies(index: number, reply: ServerReply): void {
+  const its = { screen, waiting }
   transports[index].request.mockImplementation(
     async (method: string, params: { threadId?: string }) => {
       const result = await reply(method, params)
-      screen.serverRepliedToKoloft()
+      await new Promise((arrives) => setTimeout(arrives))
+      if (method === 'thread/resume') setTimeout(() => asksAgain(params.threadId, its))
       return result
     }
   )
+}
 
 function screenOf(index: number, keepsTheBoxOf?: (threadId: unknown) => boolean): void {
   wire = transports[index].options
   screen = new CodexScreen(wire, keepsTheBoxOf)
   transports[index].answer.mockImplementation(serverTakes)
+  transports[index].letHeldFramesGo.mockImplementation(() => screen.heldFramesAreLetGo())
   serverReplies(index, async () => ({}))
 }
 
@@ -293,7 +308,7 @@ describe('several asks wait in one Codex tab', () => {
   it('a link a tool asks to open is shown at once, though another ask is in the box, as no form can answer it; while it stays open the later asks still reach the screen, also after an Esc', async () => {
     await aTabWithTwoHelpers()
     asks(1, HELPER)
-    asks(2, MAIN, { mode: 'url', message: 'Sign in', url: 'https://x.test' }, FORM)
+    asks(2, MAIN, LINK, FORM)
     asks(3, MAIN, { mode: 'form', message: 'Which?', requestedSchema: { properties: {} } }, FORM)
     expect(screen.asksGot()).toEqual([1, 2])
     pressInTheTerminal(ESC)
@@ -304,6 +319,48 @@ describe('several asks wait in one Codex tab', () => {
     theClockIsOurs()
     await inTime(answer('yes'))
     expect(reached.map(([id]) => id)).toEqual([1, 4])
+  })
+
+  it.each<[string, () => CodexFrame[]]>([
+    ['alone', () => [aLink(1)]],
+    ['with a command in the same moment', () => [aLink(1), waits(2, HELPER)]],
+    ['with a command in the same moment, just before it', () => [waits(1, HELPER), aLink(2)]]
+  ])(
+    'a link a tool asks to open that comes %s reaches the screen as it is, and so does the command',
+    async (_how, come) => {
+      await aTabWithTwoHelpers()
+      const frames = come()
+      screen.got.length = 0
+      screen.fromServer(...frames)
+      expect(screen.got).toHaveLength(frames.length)
+      expect(screen.got).toEqual(expect.arrayContaining(frames))
+    }
+  )
+
+  it('an answer by id that could not be sent leaves the ask waiting, and a second try reaches it', async () => {
+    await aTabWithTwoHelpers()
+    screenReads = async () => undefined
+    asks(1, HELPER)
+    transports[0].answer.mockImplementationOnce(() => {
+      throw new Error('Codex connection is closed')
+    })
+    await expect(answer('yes')).rejects.toThrow('Codex connection is closed')
+    expect(rowSays()).toBe('Wants to run: touch 1')
+    expect(await answer('yes')).toEqual({ taken: 'watch' })
+    expect(reached).toEqual([[1, { decision: 'accept' }]])
+  })
+
+  it('an answer waits for a box that a fresh screen draws only after five seconds, and goes by its key', async () => {
+    await aTabWithTwoHelpers()
+    theClockIsOurs()
+    const drawnAt = Date.now() + 5_000
+    screenReads = async () => (Date.now() >= drawnAt ? screen.lines() : NO_BOX)
+    asks(1, HELPER)
+    const said = answer('yes')
+    await vi.advanceTimersByTimeAsync(4_900)
+    expect(reached).toEqual([])
+    expect(await inTime(said)).toEqual({ taken: 'watch' })
+    expect(reached).toEqual([[1, byKey('y')]])
   })
 
   it('an answer that names no ask waits for the box of the one the row names; when a person answers that one at the terminal meanwhile, it is refused and does not go to the next ask', async () => {
@@ -576,20 +633,19 @@ describe('an ask whose box is not up is answered by its id, in the words Codex�
 // CODEX§49
 describe('a helper’s ask that waited while the line to Codex was away', () => {
   const PLAIN = 'Wants to run: touch 1'
+  const A_FEW_MORE_FRAMES_MS = 20
+  let heardThatItWasTaken: number
   const HINT = `Open with /subagents: ${PLAIN}`
 
-  function serverHoldsAHelperThatAsks(index: number, listIsRead = async () => {}): void {
+  function serverListsItsHelpers(index: number, listIsRead = async () => {}): void {
     serverReplies(index, async (method, { threadId }) => {
       if (method === 'thread/loaded/list') {
         await listIsRead()
         return { data: [MAIN, HELPER, OTHER_HELPER] }
       }
-      if (method === 'thread/resume') {
-        if (threadId === HELPER) setTimeout(() => asks(1, HELPER))
-        return {}
-      }
       if (method !== 'thread/read' || threadId === MAIN) return {}
-      const type = threadId === HELPER ? 'active' : 'idle'
+      const itsAsk = [...waiting.values()].find(({ params }) => params?.threadId === threadId)
+      const type = itsAsk ? 'active' : 'idle'
       const activeFlags = ['waitingOnApproval']
       return { thread: { id: threadId, parentThreadId: MAIN, status: { type, activeFlags } } }
     })
@@ -607,6 +663,7 @@ describe('a helper’s ask that waited while the line to Codex was away', () => 
     }))
     Object.assign(deps.pty, { listenFor: vi.fn(), noteAgentFacts: vi.fn() })
     await aTabWithTwoHelpers()
+    asks(1, HELPER)
     sessions.noteFactsForTheNextKoloft()
     const [[tabId, facts]] = vi.mocked(deps.pty.noteAgentFacts).mock.calls
     there = new CodexSessions(path.join(directory, 'next.json'), {
@@ -622,7 +679,7 @@ describe('a helper’s ask that waited while the line to Codex was away', () => 
       logBytesWhenKoloftLeft: 0
     })
     screenOf(transports.length - 1)
-    serverHoldsAHelperThatAsks(transports.length - 1, async () => whileItReadsTheList?.())
+    serverListsItsHelpers(transports.length - 1, async () => whileItReadsTheList?.())
     opens(MAIN, 1)
     await vi.waitFor(() => expect(named()).toBeDefined())
   }
@@ -720,51 +777,85 @@ describe('a helper’s ask that waited while the line to Codex was away', () => 
     }
   })
 
-  function theSshLinkComesBack(whatCodexAsksAgain: () => void = () => {}): void {
+  function theSshLinkComesBack(): void {
+    serverListsItsHelpers(0)
     const link = wire.upstream!(
       () => {},
       () => {},
       () => {}
     ) as unknown as { o: { rejoined(): void } }
-    whatCodexAsksAgain()
     link.o.rejoined()
+    asksAgain(MAIN)
   }
 
-  async function answeredJustBeforeTheLinkDrops(asker: string): Promise<void> {
+  async function koloftTookUpTheHelpers(): Promise<void> {
+    await vi.waitFor(() => expect(transports[0].letHeldFramesGo).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, A_FEW_MORE_FRAMES_MS))
+  }
+
+  async function answeredJustBeforeTheLineDrops(
+    [asker, next]: [string, string],
+    machine?: string
+  ): Promise<void> {
     vi.mocked(deps.pty.nextId).mockReturnValue('pty-1')
-    await aTabWithTwoHelpers({ machine: 'box' })
+    await aTabWithTwoHelpers({ machine })
+    heardThatItWasTaken = 0
+    backend().listenToAsks({
+      gone: () => void heardThatItWasTaken++,
+      changed: () => {},
+      asked: () => {}
+    })
     transports[0].answer.mockImplementation(() => {})
     asks(1, asker)
-    asks(2, OTHER_HELPER)
+    asks(2, next)
     screenReads = async () => undefined
     expect(await answer('yes')).toEqual({ taken: 'watch' })
     transports[0].answer.mockImplementation(serverTakes)
   }
+  const codexTookItButTheLineWasDown = (): unknown => waiting.delete(1)
 
-  it('an ask answered by id just before the SSH link dropped, which Codex does not ask again, leaves the row, and the next one gets its box', async () => {
-    await answeredJustBeforeTheLinkDrops(MAIN)
+  it('an ask answered by id just before the SSH link dropped, which Codex does not ask again, leaves the row once Codex had its chance to, and the next one gets its box', async () => {
+    await answeredJustBeforeTheLineDrops([MAIN, OTHER_HELPER], 'box')
+    codexTookItButTheLineWasDown()
     theSshLinkComesBack()
+    expect(named()?.id).toBe('1')
+    await koloftTookUpTheHelpers()
     expect(rowSays()).toBe('Wants to run: touch 2')
-    await vi.waitFor(() => expect(screen.asksGot()).toEqual([1, 2]))
+    expect(screen.asksGot()).toEqual([1, 2])
+    expect(heardThatItWasTaken).toBe(1)
+  })
+
+  it('an ask answered by id just before the Codex screen on this Mac lost its connection, which Codex does not ask again, leaves the row, and the next one is named and gets its box', async () => {
+    await answeredJustBeforeTheLineDrops([MAIN, MAIN])
+    codexTookItButTheLineWasDown()
+    wire.onDisconnect!()
+    screenOf(0)
+    serverListsItsHelpers(0)
+    opens(MAIN, 9)
+    asksAgain(MAIN)
+    await koloftTookUpTheHelpers()
+    expect(rowSays()).toBe('Wants to run: touch 2')
+    expect(screen.asksGot()).toEqual([2])
+    screenReads = async () => screen.lines()
+    await answer('yes')
+    expect(reached).toEqual([[2, byKey('y')]])
   })
 
   it.each([
-    ['the main agent, asked again as the link comes back', MAIN],
-    ['a helper, asked again once Koloft takes it up', HELPER]
+    ['the main agent', MAIN],
+    ['a helper', HELPER]
   ])(
-    'an ask answered by id just before the SSH link dropped, which Codex asks again, waits again and takes an answer: %s',
+    'an answer by id to an ask of %s that was lost with the SSH link is not told as taken: Codex asks again, the ask waits on, and the next answer reaches it',
     async (_whose, asker) => {
-      await answeredJustBeforeTheLinkDrops(asker)
-      theSshLinkComesBack(asker === MAIN ? () => asks(1, MAIN) : undefined)
-      if (asker === HELPER) asks(1, HELPER)
-      const answered: string[] = []
-      for (let ask = named(); ask && answered.length < 3; ask = named()) {
-        answered.push(ask.id)
-        expect(await answer('yes')).toEqual({ taken: 'watch' })
-      }
-      expect(answered.sort()).toEqual(['1', '2'])
-      expect(reached.map(([id]) => String(id)).sort()).toEqual(['1', '2'])
-      expect(reachedNothing).toEqual([])
+      await answeredJustBeforeTheLineDrops([asker, OTHER_HELPER], 'box')
+      theSshLinkComesBack()
+      await koloftTookUpTheHelpers()
+      expect(heardThatItWasTaken).toBe(0)
+      expect(named()?.id).toBe('1')
+      expect(await answer('yes')).toEqual({ taken: 'watch' })
+      expect(reached).toEqual([[1, { decision: 'accept' }]])
+      expect(heardThatItWasTaken).toBe(1)
+      expect(rowSays()).toBe('Wants to run: touch 2')
     }
   )
 
@@ -777,15 +868,8 @@ describe('a helper’s ask that waited while the line to Codex was away', () => 
       vi.mocked(deps.pty.nextId).mockReturnValue('pty-1')
       await aTabWithTwoHelpers({ machine: 'box' })
       asks(1, asker)
-      serverHoldsAHelperThatAsks(0)
-      theSshLinkComesBack(asker === MAIN ? () => asks(1, MAIN) : undefined)
-      await vi.waitFor(() =>
-        expect(transports[0].request).toHaveBeenCalledWith(
-          'thread/resume',
-          expect.objectContaining({ threadId: HELPER })
-        )
-      )
-      await new Promise((resolve) => setTimeout(resolve))
+      theSshLinkComesBack()
+      await koloftTookUpTheHelpers()
       expect(screen.asksGot()).toEqual([1])
       expect(rowSays()).toBe(PLAIN)
       await answer('yes')

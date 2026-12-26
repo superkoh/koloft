@@ -117,10 +117,18 @@ export class AsksInLine {
     this.boxesAnsweredElsewhere.add(id)
   }
 
-  theLineCameBack(): boolean {
-    const notAskedAgain = [...this.line.values()].filter((ask) => ask.answeredByIdAt !== undefined)
+  forgetWhatWasNotAskedAgain(lineCameBackAt: number): boolean {
+    const notAskedAgain = [...this.line.values()].filter(
+      ({ answeredByIdAt }) => answeredByIdAt !== undefined && answeredByIdAt <= lineCameBackAt
+    )
     for (const { id } of notAskedAgain) this.over(id, undefined)
     return !!notAskedAgain.length
+  }
+
+  itsAnswerDidNotGo(id: AskId): void {
+    const ask = this.line.get(id)
+    if (ask) ask.answeredByIdAt = undefined
+    this.boxesAnsweredElsewhere.delete(id)
   }
 
   takeForTheScreen(): Buffer[] {
@@ -130,8 +138,10 @@ export class AsksInLine {
     )
     const frames = notHeld.map((ask) => this.give(ask))
     if (this.all().some((ask) => this.keepsOthersWaiting(ask))) return frames
-    const first = waiting.find((ask) => !this.helpersTheScreenMustOpen.has(ask.threadId))
-    return first ? [this.give(first)] : []
+    const first = waiting.find(
+      (ask) => ask.frame && !this.helpersTheScreenMustOpen.has(ask.threadId)
+    )
+    return first ? [...frames, this.give(first)] : frames
   }
 
   private keepsOthersWaiting(ask: WaitingAsk): boolean {

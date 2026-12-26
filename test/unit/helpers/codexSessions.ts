@@ -112,6 +112,7 @@ export let transports: {
   stop: ReturnType<typeof vi.fn>
   request: ReturnType<typeof vi.fn>
   answer: ReturnType<typeof vi.fn>
+  letHeldFramesGo: ReturnType<typeof vi.fn>
 }[]
 
 export const theSessionsAreNow = (made: CodexSessions): void => void (sessions = made)
@@ -186,14 +187,16 @@ export function useCodexSessions(): void {
       const stop = vi.fn(async () => {})
       const request = vi.fn(async () => ({}))
       const answer = vi.fn()
-      transports.push({ options, stop, request, answer })
+      const letHeldFramesGo = vi.fn()
+      transports.push({ options, stop, request, answer, letHeldFramesGo })
       return {
         url: 'unix:///test/rpc.sock',
         relayDir: '/test',
         kept: () => undefined,
         stop,
         request,
-        answer
+        answer,
+        letHeldFramesGo
       }
     })
     mocks.request.mockImplementation(historyOrTrustedHooks)

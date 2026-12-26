@@ -700,6 +700,7 @@ export interface CodexTransport {
   stop(): Promise<void>
   request(method: string, params: unknown, timeoutMs?: number): Promise<unknown>
   answer(id: string | number, result: unknown): void
+  letHeldFramesGo(): void
 }
 
 export async function createCodexTransport(
@@ -830,7 +831,6 @@ export async function createCodexTransport(
         // CODEX§1
         if (typeof replyTo === 'string' && replyTo.startsWith(OWN_REQUEST_ID_PREFIX)) {
           settleRequest(own, replyTo, read.parse)
-          heldFramesToTheScreen()
           return
         }
         const raw = questionThatWaitsForTheOwner(read)
@@ -985,7 +985,15 @@ export async function createCodexTransport(
     }
     const answer = (id: string | number, result: unknown): void =>
       upstream.write(JSON.stringify({ id, result }))
-    return { url: `unix://${socketPath}`, relayDir: directory, kept, stop, request, answer }
+    return {
+      url: `unix://${socketPath}`,
+      relayDir: directory,
+      kept,
+      stop,
+      request,
+      answer,
+      letHeldFramesGo: heldFramesToTheScreen
+    }
   } catch (error) {
     await stop().catch(report)
     throw error

@@ -831,16 +831,16 @@ describe('Codex TUI transport', () => {
   })
 
   // CODEX§49
-  it('an ask Koloft lets go while the TUI and Codex are silent reaches the TUI with the reply to Koloft’s own next request, which the TUI never sees', async () => {
+  it('an ask Koloft lets go while the TUI and Codex are silent reaches the TUI at once, without another frame', async () => {
     const held: Buffer[] = []
-    let letGo = false
+    const letGo: Buffer[] = []
     const transport = await createCodexTransport({
       binary,
       cwd: directory,
       onFrame: () => {},
       holdBack: ({ head }, forTheScreen) =>
         head.method === 'item/tool/requestUserInput' && !!held.push(forTheScreen),
-      takeHeldFrames: () => (letGo ? held.splice(0) : [])
+      takeHeldFrames: () => letGo.splice(0)
     })
     cleanups.push(() => transport.stop())
     const socket = await connect(transport.url)
@@ -849,8 +849,10 @@ describe('Codex TUI transport', () => {
     socket.on('message', (bytes) => got.push(JSON.parse(bytes.toString())))
     socket.send(JSON.stringify({ id: 2, method: 'thread/read', params: { mode: 'question' } }))
     await vi.waitFor(() => expect(held).toHaveLength(1))
-    letGo = true
+    letGo.push(...held)
     await transport.request('thread/read', {})
+    expect(got).toEqual([])
+    transport.letHeldFramesGo()
     await vi.waitFor(() => expect(got.map(({ id }) => id)).toEqual([992]))
   })
 
