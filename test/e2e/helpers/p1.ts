@@ -7,6 +7,7 @@ import { expect, launchApp, pendingAttention } from './app'
 import { seedSettings, type E2EEnv } from './env'
 import { assertFixtureDir } from './fixtureGuard'
 import { runGit } from './gitFixture'
+import { CH } from '../../../src/shared/ipcChannels'
 import { BACKEND_LABEL } from '../../../src/shared/sessionBackend'
 export { processAlive } from './processAlive'
 import type {
@@ -1051,6 +1052,24 @@ export async function writeTo(page: Page, tabId: string, text: string): Promise<
       }),
     { id: tabId, text }
   )
+}
+
+export async function recordInputSentTo(
+  app: ElectronApplication,
+  tabId: string
+): Promise<() => Promise<string>> {
+  type Main = typeof globalThis & { __inputSent: string[] }
+  await app.evaluate(
+    ({ ipcMain }, [channel, id]) => {
+      const main = globalThis as Main
+      main.__inputSent = []
+      ipcMain.on(channel, (_e, tab: string, input: string) => {
+        if (tab === id) main.__inputSent.push(input)
+      })
+    },
+    [CH.terminal.write, tabId] as const
+  )
+  return () => app.evaluate(() => (globalThis as Main).__inputSent.join(''))
 }
 
 export function rowTitled(page: Page, title: string): Locator {
