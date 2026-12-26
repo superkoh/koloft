@@ -685,6 +685,18 @@ export function layoutOnDisk(env: E2EEnv): LayoutOnDisk {
   return JSON.parse(fs.readFileSync(path.join(env.userData, 'layout.json'), 'utf8')) as LayoutOnDisk
 }
 
+export interface SavedOnThings {
+  startedFor?: string
+  branch?: { repo: string; name: string }
+}
+
+export function sessionThingsOnDisk(env: E2EEnv): Record<string, SavedOnThings> {
+  const file = path.join(env.userData, 'session-things.json')
+  return fs.existsSync(file)
+    ? (JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, SavedOnThings>)
+    : {}
+}
+
 export function settingsOnDisk(env: E2EEnv): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(path.join(env.userData, 'settings.json'), 'utf8')) as Record<
     string,

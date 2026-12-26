@@ -1,23 +1,35 @@
 import { execFileSync } from 'child_process'
+import { randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import type { Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installCodex, installFakeGh, setGithubFixture, type E2EEnv } from './helpers/env'
 import {
+  boundSessionId,
+  centerTerm,
   dialogPrimary,
   gitInit,
   gitRepoWithAnIncludedEnv,
   INCLUDED_ENV,
+  killSession,
   menuItemTexts,
   openMenu,
   openWorktreeSession,
   readCalls,
   sendShortcut,
+  runIn,
+  sessionThingsOnDisk,
+  switchToRow,
+  transcriptFile,
+  untilTheRowHoldsANewSession,
   waitBooted,
   waitForCalls,
-  type ClaudeCall
+  wsRows,
+  type ClaudeCall,
+  type SavedOnThings
 } from './helpers/p1'
+import { typeIn } from './helpers/remoteTab'
 import { waitForSessionRow } from './helpers/blackbox'
 import { codexCalls } from './helpers/codex'
 import {
@@ -29,6 +41,8 @@ import {
   remoteDir,
   remoteKey
 } from './helpers/remote'
+
+const A_FOLDER_IS_ASKED_AND_SAVED_WELL_WITHIN_MS = 3_000
 
 test.afterEach(({ env }) => killFakeRemote(env))
 
@@ -157,6 +171,114 @@ test.describe('starting a worktree session from a GitHub issue or pull request (
     }
   })
 
+  test('local Claude: a session from an issue is saved as started for it; after a restart of Koloft it is still on it and on its own folder’s branch, whatever repository inside its agent moves to, and the session its crash is handed to is on the issue too; /clear there gives it to the new session, a conversation picked with /resume does not get it, and a session closed for good leaves nothing saved', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const ws = env.workspaces.a
+    gitRepoWithAnIncludedEnv(ws)
+    feedGithub(env, ws)
+    const saved = (sessionId: string): SavedOnThings | undefined =>
+      sessionThingsOnDisk(env)[`claude:${sessionId}`]
+    const theIssue = 'github.com/acme/app#218'
+    const within = { timeout: 30_000 }
+
+    const first = await launchApp(env)
+    let started = ''
+    try {
+      const page = await first.firstWindow()
+      await waitBooted(page)
+      const dlg = await openWorktreeSession(page, 'ws-a')
+      await pickWithKeys(page, dlg, 218)
+      await page.keyboard.press('Enter')
+      started = (await waitForCalls(env, 1))[0].sessionId
+      await expect.poll(() => saved(started)?.startedFor, within).toBe(theIssue)
+      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-waiting\b/, within)
+    } finally {
+      await quitAndClose(first)
+    }
+
+    const repo = 'git.acme.test/acme/app'
+    git(ws, 'remote', 'add', 'origin', `https://${repo}.git`)
+    const tree = fs.realpathSync(path.join(ws, '.claude', 'worktrees', 'issue-218'))
+    const repoInside = path.join(tree, 'vendor', 'lib')
+    fs.mkdirSync(repoInside, { recursive: true })
+    gitInit(repoInside)
+    git(repoInside, 'checkout', '-q', '-b', 'inside')
+    git(repoInside, 'remote', 'add', 'origin', 'https://git.acme.test/acme/lib.git')
+
+    const again = await launchApp(env)
+    try {
+      const page = await again.firstWindow()
+      await waitBooted(page)
+      const rowOf = (tabId: string): Locator =>
+        wsRows(page, 'ws-a').and(page.locator(`[data-tab-id="${tabId}"]`))
+      const restored = wsRows(page, 'ws-a').and(page.locator('[data-tab-id]')).first()
+      await expect(restored).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      const restoredTab = (await restored.getAttribute('data-tab-id'))!
+      expect(await boundSessionId(page, restoredTab)).toBe(started)
+      const onIssueAndTree = {
+        startedFor: theIssue,
+        branch: { repo, name: git(tree, 'symbolic-ref', '--short', 'HEAD') }
+      }
+      await expect.poll(() => saved(started), within).toEqual(onIssueAndTree)
+
+      fs.appendFileSync(
+        transcriptFile(env.home, tree, started),
+        JSON.stringify({ type: 'progress', sessionId: started, cwd: repoInside }) + '\n'
+      )
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              (id) =>
+                window.api.sessions.list().then((all) => all.find((s) => s.tabId === id)?.cwd),
+              restoredTab
+            ),
+          within
+        )
+        .toBe(repoInside)
+      await page.waitForTimeout(A_FOLDER_IS_ASKED_AND_SAVED_WELL_WITHIN_MS)
+      expect(saved(started)).toEqual(onIssueAndTree)
+
+      killSession((await waitForCalls(env, 2))[1].pid, env)
+      await expect(rowOf(restoredTab).locator('.ws-tab-sub')).toContainText(/killed|exited/, within)
+      await openMenu(page, rowOf(restoredTab))
+      await page.locator('.menu .mi', { hasText: 'Hand to a new session' }).click()
+      const handedTo = (await waitForCalls(env, 3))[2].sessionId
+      const onIssueAndRoot = {
+        startedFor: theIssue,
+        branch: { repo, name: git(ws, 'symbolic-ref', '--short', 'HEAD') }
+      }
+      await expect.poll(() => saved(handedTo), within).toEqual(onIssueAndRoot)
+
+      const handed = wsRows(page, 'ws-a').filter({ hasText: 'Pick up' })
+      await expect(handed).toHaveClass(/\bst-waiting\b/, within)
+      const tabId = (await handed.getAttribute('data-tab-id'))!
+      await switchToRow(page, rowOf(tabId))
+      await typeIn(page, tabId, '/clear\r')
+      await untilTheRowHoldsANewSession(page, rowOf(tabId), handedTo)
+      const cleared = (await boundSessionId(page, tabId))!
+      await expect.poll(() => saved(cleared), within).toEqual(onIssueAndRoot)
+
+      const picked = randomUUID()
+      await typeIn(page, tabId, `/resume ${picked}\r`)
+      await expect.poll(() => boundSessionId(page, tabId), within).toBe(picked)
+      await typeIn(page, tabId, 'carry on\r')
+      await expect.poll(() => saved(picked), within).toEqual({ branch: onIssueAndRoot.branch })
+
+      await sendShortcut(again, 'shortcut:close-session')
+      await page
+        .locator('.modal', { hasText: 'Close session for good?' })
+        .getByRole('button', { name: 'Close for good' })
+        .click(within)
+      await expect.poll(() => saved(picked), within).toBeUndefined()
+      expect(saved(cleared)?.startedFor).toBe(theIssue)
+    } finally {
+      await quitAndClose(again)
+    }
+  })
+
   test('turning GitHub off in Settings ▸ Connectors while the New worktree session dialog shows its issues takes the list away and leaves the dialog working; opened again, it lists none and asks gh for none', async ({
     env
   }) => {
@@ -251,7 +373,7 @@ test.describe('starting a worktree session from a GitHub issue or pull request (
     }
   })
 
-  test('local Codex: an issue makes the same issue-<n> worktree and gets the same first message, with no title flag', async ({
+  test('local Codex: an issue makes the same issue-<n> worktree and gets the same first message, with no title flag; after a /fork both conversations are saved as started for the issue', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -279,6 +401,16 @@ test.describe('starting a worktree session from a GitHub issue or pull request (
       expect(call.argv).not.toContain('--name')
       expectIssueMessage(call.argv[call.argv.length - 1])
       expect(readCalls(env)).toHaveLength(0)
+
+      const startedFor = (): (string | undefined)[] =>
+        Object.values(sessionThingsOnDisk(env)).map((saved) => saved.startedFor)
+      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      await expect.poll(startedFor).toEqual(['github.com/acme/app#218'])
+      await runIn(page, centerTerm(page), '/fork')
+      await expect.poll(() => codexCalls(env)[1]?.method).toBe('thread/fork')
+      await expect
+        .poll(startedFor, { timeout: 30_000 })
+        .toEqual(['github.com/acme/app#218', 'github.com/acme/app#218'])
     } finally {
       await quitAndClose(app)
     }

@@ -108,6 +108,14 @@ describe('itemAim (#218 — where an issue or pull request session starts)', () 
     expect(itemLaunchExtras(prOnGithub).firstPrompt).toMatch(/gh pr view 329 --comments/)
   })
 
+  it('a session from an issue or a pull request says which one it was started for, also from ⌘P with words typed behind the issue', () => {
+    expect(itemLaunchExtras(issueOnGithub).startedFor).toBe('github.com/acme/app#218')
+    expect(itemLaunchExtras(prOnGithub).startedFor).toBe('github.com/acme/app#329')
+    expect(seededItemExtras(issue.launch, 'and add a test', 'Login test').startedFor).toBe(
+      'github.com/acme/app#218'
+    )
+  })
+
   it('the full first message an agent gets for an issue, a pull request and an issue picked from ⌘P, pinned so that moving it changes no character', async () => {
     const text = [
       `== issue\n${itemLaunchExtras(issueOnGithub).firstPrompt}`,

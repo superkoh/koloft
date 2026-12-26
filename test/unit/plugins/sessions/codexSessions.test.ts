@@ -319,6 +319,25 @@ describe('CodexSessions', () => {
     expect(deps.pty.write).toHaveBeenCalledTimes(1)
   })
 
+  it('says a /fork carries the tab’s conversation on in the new one, and says nothing of the kind for a /resume of another conversation or for a fork the tab only opens', async () => {
+    const wentOn: string[][] = []
+    deps.forked = (...keys) => void wentOn.push(keys)
+    deps.replaced = (...keys) => void wentOn.push(keys)
+    const forkOfA = { id: B, cwd: repo, createdAt: 1, forkedFromId: A }
+    const opens = (method: string, thread: { id: string }): void => {
+      const { onFrame } = transports[0].options
+      onFrame('client', { id: method, method, params: { threadId: thread.id } })
+      onFrame('server', { id: method, result: { thread } })
+    }
+    await sessions.launch({ kind: 'codex', cwd: repo })
+    bind()
+    opens('thread/resume', forkOfA)
+    bind(0, A, repo, 3, 'thread/resume')
+    expect(wentOn).toEqual([])
+    opens('thread/fork', forkOfA)
+    expect(wentOn).toEqual([[codexSessionKey(A), codexSessionKey(B)]])
+  })
+
   it('starts the Codex TUI with its update notice turned off, so nothing covers a new session', async () => {
     await sessions.launch({ kind: 'codex', cwd: repo })
     const argv = vi.mocked(deps.pty.create).mock.calls[0][0].argv ?? []
