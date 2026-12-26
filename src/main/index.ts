@@ -354,6 +354,7 @@ import {
   reopenLeftWorktree
 } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
+import { verifyCallerStillWaiting } from './callerLiveness'
 import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
 import {
@@ -2300,12 +2301,19 @@ const sessionDeps: SessionVerbDeps = {
         }),
       CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS
     ),
-  closeNow: (inOrder, askedBy, tell) =>
-    closeInOrder(inOrder, (target, text) => {
+  closeNow: async (inOrder, askedBy, tell) => {
+    const closed = await closeInOrder(inOrder, (target, text) => {
       if (isButlerNow(askedBy)) sendToRenderer(CH.toast.show, text)
       else tellTheOwner(text)
       tell(target, text)
-    }),
+    })
+    const oneIsBackInTheList = closed.length < inOrder.length
+    if (oneIsBackInTheList) await workspaceMgr?.whenScanned()
+    return closed
+  },
+  answerReaches: async ({ session, stillWaiting }) =>
+    (!session.remote || machineReach.connected(session.remote.host)) &&
+    verifyCallerStillWaiting(stillWaiting),
   overseer: {
     is: isButlerNow,
     peerName: () => asPeerName(butlerNameNow()),
@@ -4895,8 +4903,8 @@ async function endAndRemove(
   const koloftEndsIt = !!liveTabId || !!runningWithNoTabOn
   if (tabId) sendToRenderer(CH.tab.killedByMain, tabId)
   if (liveTabId) {
-    const ended = await killTabPty(liveTabId)
-    if (!ended && !machine) {
+    await killTabPty(liveTabId)
+    if (!machine && ptyMgr.get(liveTabId)?.alive) {
       tell(`Koloft could not end ${target.title}, so it did not close it.`)
       return false
     }

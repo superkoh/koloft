@@ -89,7 +89,6 @@ import {
 import { errorText } from '@core/errorText'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import { within } from '@core/within'
-import { verifyCallerStillWaiting } from '../../../main/callerLiveness'
 import type { StartSessionOutcome, StartSessionRequest } from '@plugins/inbox/api'
 import { composePrompt, fillSlots } from '@core/prompt'
 import type { Commands } from '@core/commands'
@@ -473,6 +472,7 @@ export interface SessionVerbDeps extends Pick<
     askedBy: string,
     tell: (closing: ClosableSession, text: string) => void
   ): Promise<ClosableSession[]>
+  answerReaches(caller: AgentCaller): Promise<boolean>
   overseer: Overseer
   speaksForTheOwner(tabId: string): boolean
   sidebar(): WorkspaceRows[]
@@ -1051,6 +1051,23 @@ function startedSessionsLines(
   return lines.filter((line): line is string => !!line)
 }
 
+const closedForGood = ({ title }: ClosableSession): string =>
+  `Closed "${title}" for good: its tab if it was open, its row in the sidebar, and its git worktree and branch if it had one.`
+
+function stillClosing(
+  target: ClosableSession,
+  started: StartedSessionsToClose,
+  closed: ClosableSession[]
+): AgentReply {
+  if (closed.includes(target))
+    return answered(
+      `${closedForGood(target)}\n\nKoloft is still closing the ended sessions it started: ${titlesOf(started.close)}. Koloft sends you a message once that has ended.`
+    )
+  return refused(
+    `koloft session close: "${target.title}" is not closed yet, Koloft is still closing it. Koloft sends you a message once it is closed, or with what stopped it. Wait for that message, and do not go by koloft session list, which may leave the session out before then.`
+  )
+}
+
 function closeOutcome(
   target: ClosableSession,
   started: StartedSessionsToClose,
@@ -1061,7 +1078,7 @@ function closeOutcome(
   const notClosed = started.close.filter((s) => !closed.includes(s))
   return answered(
     [
-      `Closed "${target.title}" for good: its tab if it was open, its row in the sidebar, and its git worktree and branch if it had one.`,
+      closedForGood(target),
       ...startedSessionsLines(
         { ...started, close: closed.filter((s) => s !== target) },
         'Also closed'
@@ -1231,7 +1248,7 @@ export function sessionVerb(
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
   const repliesOwed = new RepliesOwed()
   const onItsWay = new Map<string, number>()
-  const toldOnceItCloses = new Set<AgentCaller>()
+  const askersOfAClose = new Set<AgentCaller>()
   const messagedBy = new Map<string, NotAnswered[]>()
   const starterTurns = new StarterTurns()
   const replyHandedToItsStarter = new Map<string, string>()
@@ -1673,19 +1690,10 @@ export function sessionVerb(
     )
   }
 
-  const tabOfAskerNow = ({ tabId, session }: AgentCaller): string | undefined => {
-    const open = d.allSessions()
-    const asker =
-      open.find((s) => s.tabId === tabId) ??
-      open.find((s) => s.alive && s.sessionId === session.sessionId)
-    return asker?.tabId ?? d.overseer.target(session.sessionId)?.tabId
-  }
-
-  const tellAsker = async (caller: AgentCaller, text: string): Promise<void> => {
-    const overseer = d.overseer.target(caller.session.sessionId)
-    if (overseer) return deliverOrReport(caller, overseer, `${FROM_KOLOFT}${text}`)
-    const tabId = tabOfAskerNow(caller)
-    if (tabId) await tellFromKoloft(tabId, text)
+  const tellAsker = async (asker: AgentCaller, text: string): Promise<void> => {
+    const overseer = d.overseer.target(asker.session.sessionId)
+    if (overseer) deliverOrReport(asker, overseer, `${FROM_KOLOFT}${text}`)
+    else await tellFromKoloft(asker.tabId, text)
   }
 
   const closeAndAnswer = async (
@@ -1693,29 +1701,32 @@ export function sessionVerb(
     started: StartedSessionsToClose,
     caller: AgentCaller,
     answerBy: number,
-    tellStarter: (closed: ClosableSession, text: string) => void
+    tellStarter: (closed: ClosableSession, text: string, askerTab: string) => void
   ): Promise<AgentReply> => {
+    const asker = { ...caller }
+    askersOfAClose.add(asker)
     const told: string[] = []
-    const outcome = d
-      .closeNow([target, ...started.close], caller.tabId, (closing, text) => {
-        told.push(text)
-        tellStarter(closing, text)
-      })
-      .then((closed) => closeOutcome(target, started, closed, told))
+    const closed: ClosableSession[] = []
+    const close = async (inOrder: ClosableSession[]): Promise<void> => {
+      closed.push(
+        ...(await d.closeNow(inOrder, caller.tabId, (closing, text) => {
+          told.push(text)
+          tellStarter(closing, text, asker.tabId)
+        }))
+      )
+    }
+    const outcome = close([target])
+      .then(() => (closed.length && started.close.length ? close(started.close) : undefined))
+      .then(() => closeOutcome(target, started, closed, told))
     const inTime = await within(outcome, answerBy - Date.now(), target.title).catch(() => null)
-    if (inTime) {
-      const nobodyReadsWhy =
-        told.length > 0 && !(await verifyCallerStillWaiting(caller.stillWaiting))
-      if (nobodyReadsWhy) void tellAsker(caller, inTime.text)
+    if (inTime && (!told.length || (await d.answerReaches(caller)))) {
+      askersOfAClose.delete(asker)
       return inTime
     }
-    toldOnceItCloses.add(caller)
     void outcome
-      .then(({ text }) => tellAsker(caller, text))
-      .finally(() => toldOnceItCloses.delete(caller))
-    return refused(
-      `koloft session close: "${target.title}" is not closed yet, Koloft is still closing it. Koloft sends you a message once it is closed, or with what stopped it. Wait for that message, and do not go by koloft session list, which may leave the session out before then.`
-    )
+      .then(({ text }) => tellAsker(asker, text))
+      .finally(() => askersOfAClose.delete(asker))
+    return inTime ?? stillClosing(target, started, closed)
   }
 
   const sessionAct = async (
@@ -1931,12 +1942,10 @@ export function sessionVerb(
         )
       const started = await startedSessionsToClose(d, target, caller.tabId, waitUntil)
       const closesItself = target.tabId === caller.tabId
-      const tellStarter = (closed: ClosableSession, text: string): void => {
+      const tellStarter = (closed: ClosableSession, text: string, askerTab?: string): void => {
         const [id] = d.startedSessions.startersOf(closed)
         const starter = id === undefined ? undefined : sessionTarget(d, id)
-        const hearsItInTheAnswer =
-          !closesItself && (id === caller.session.sessionId || starter?.tabId === caller.tabId)
-        if (starter?.tabId && !starter.overseer && !hearsItInTheAnswer)
+        if (starter?.tabId && !starter.overseer && starter.tabId !== askerTab)
           deliverOrReport(
             caller,
             starter,
@@ -1980,6 +1989,7 @@ export function sessionVerb(
 
   const tabMoved = (oldTabId: string, newTabId: string): void => {
     names.moved(oldTabId, newTabId)
+    for (const asker of askersOfAClose) if (asker.tabId === oldTabId) asker.tabId = newTabId
     repliesOwed.moved(oldTabId, newTabId)
     starterTurns.moved(oldTabId, newTabId)
     reportsToStarters.moved(oldTabId, newTabId)
@@ -2168,7 +2178,7 @@ export function sessionVerb(
     turnStopped,
     owesItsReply: (tabId) => repliesOwed.owesItsReply(tabId),
     aMessageIsOnItsWay: (tabId) =>
-      onItsWay.has(tabId) || [...toldOnceItCloses].some((c) => tabOfAskerNow(c) === tabId),
+      onItsWay.has(tabId) || [...askersOfAClose].some((asker) => asker.tabId === tabId),
     waitsOnAnother,
     waitsOnOneItDidNotStart,
     turnIsItsStarters,

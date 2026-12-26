@@ -135,6 +135,7 @@ interface Conducting {
   leftOf?: Record<string, string[]>
   removalsNeverEnd?: boolean
   whyItWasNotClosed?: (target: ClosableSession) => string | void | Promise<string | void>
+  noAnswerReachesTheAsker?: boolean
   turnedOff?: BackendId[]
   sessionMethods?: { defaultBackend: BackendId; enabled: Record<BackendId, boolean> }
   noUsableAccount?: BackendId[]
@@ -151,7 +152,6 @@ interface Conducting {
 interface Asking {
   tabId: string
   cwd: string
-  stillWaiting?: () => boolean
 }
 
 function harness(
@@ -324,6 +324,7 @@ function harness(
         }
         return ended
       },
+      answerReaches: async () => !conducting.noAnswerReachesTheAsker,
       overseer: {
         is: (tabId) => !!conducting.scopes?.[tabId],
         peerName: () => 'Alfred',
@@ -2761,33 +2762,34 @@ describe('koloft session close', () => {
   const leadStartedKid = (
     backend: BackendId,
     conducting: Conducting = {},
-    cold: ClosableSession[] = []
-  ): ReturnType<typeof harness> & { leadRestartsIn: (tabId: string) => void } => {
-    const lead = session('lead', backend, { title: 'Lead' })
-    const h = harness(
-      [lead, session('kid', backend, KID), session('other', backend)],
-      {},
-      [],
-      {
-        sidebar: sidebar([
-          [
-            WS,
-            [
-              row('lead-session', { backendId: backend, title: 'Lead', running: true }),
-              row(KID.sessionId, { backendId: backend, title: KID.title, running: true })
-            ]
-          ]
-        ]),
-        ...conducting
-      },
-      cold
-    )
+    cold: ClosableSession[] = [],
+    askersRun: Partial<SessionInfo> = {}
+  ): ReturnType<typeof harness> & {
+    leadStartsOverAs: (sessionId: string) => void
+    leadRestartsIn: (tabId: string) => void
+  } => {
+    const open = [
+      session('lead', backend, { title: 'Lead', ...askersRun }),
+      session('kid', backend, KID),
+      session('other', backend, askersRun)
+    ]
+    const rows = [
+      row('lead-session', { backendId: backend, title: 'Lead', running: true }),
+      row(KID.sessionId, { backendId: backend, title: KID.title, running: true })
+    ]
+    const h = harness(open, {}, [], { sidebar: sidebar([[WS, rows]]), ...conducting }, cold)
+    h.startedSessions.bound('lead', 'lead-session')
     h.startedSessions.started('kid', 'lead-session')
     h.startedSessions.bound('kid', KID.sessionId)
     return {
       ...h,
+      leadStartsOverAs: (sessionId) => {
+        open[0] = { ...open[0], sessionId }
+        rows[0] = { ...rows[0], id: sessionId }
+        h.startedSessions.bound('lead', sessionId)
+      },
       leadRestartsIn: (tabId) => {
-        lead.tabId = tabId
+        open[0] = { ...open[0], tabId }
         h.moveTab('lead', tabId)
       }
     }
@@ -2902,20 +2904,22 @@ describe('koloft session close', () => {
     expect((await reply).text).toContain('is not closed yet')
   }
 
-  it('how a close that took too long ended reaches the session that asked once, in its new tab, when it was restarted in the meantime', () =>
+  it('how a close that took too long ended reaches the session that asked once, in its new tab, when it was restarted in the meantime, also when it had started over with /clear before that', () =>
     onAFakeClock(async () => {
-      for (const why of [undefined, 'Koloft could not finish closing Fix docs.']) {
-        let end!: (why?: string) => void
-        const h = leadStartedKid('claude', {
-          whyItWasNotClosed: () => new Promise((ended) => (end = ended))
-        })
-        await askedAndToldItIsNotClosedYet(h, 'Fix docs', 'lead')
-        h.leadRestartsIn('lead-again')
-        end(why)
-        await vi.advanceTimersByTimeAsync(A_MESSAGE_WOULD_HAVE_COME_WITHIN_MS)
-        expect(messagesTo(h, 'lead')).toEqual([])
-        expect(messagesTo(h, 'lead-again')).toEqual([expect.stringContaining(why ?? 'Fix docs')])
-      }
+      for (const startsOverFirst of [false, true])
+        for (const why of [undefined, 'Koloft could not finish closing Fix docs.']) {
+          let end!: (why?: string) => void
+          const h = leadStartedKid('claude', {
+            whyItWasNotClosed: () => new Promise((ended) => (end = ended))
+          })
+          await askedAndToldItIsNotClosedYet(h, 'Fix docs', 'lead')
+          if (startsOverFirst) h.leadStartsOverAs('lead-cleared')
+          h.leadRestartsIn('lead-again')
+          end(why)
+          await vi.advanceTimersByTimeAsync(A_MESSAGE_WOULD_HAVE_COME_WITHIN_MS)
+          expect(messagesTo(h, 'lead')).toEqual([])
+          expect(messagesTo(h, 'lead-again')).toEqual([expect.stringContaining(why ?? 'Fix docs')])
+        }
     }))
 
   it('the session that asked counts as having a message on its way from the answer that the close goes on until it is told how it ended, so it is neither nudged nor closed as done', () =>
@@ -2948,18 +2952,25 @@ describe('koloft session close', () => {
       expect(h.aMessageIsOnItsWay('lead-again')).toBe(false)
     }))
 
-  it('when the koloft command that asked was stopped before the close ended, a refusal reaches its session as a message from Koloft, once, whether or not it started the closed one, and a close that went well sends nothing', () =>
+  it('when the answer can no longer reach the session that asked, on this Mac or on another machine, a refusal goes to it as a message from Koloft, once, whether or not it started the closed one, and a close that went well sends nothing', () =>
     onAFakeClock(async () => {
       const why = 'Koloft could not finish closing Fix docs.'
-      for (const asking of ['lead', 'other'])
-        for (const refusal of [why, undefined]) {
-          const h = leadStartedKid('claude', { whyItWasNotClosed: () => refusal })
-          await h.verb(['close', 'Fix docs'], { ...from(asking), stillWaiting: () => false })
-          await vi.advanceTimersByTimeAsync(A_MESSAGE_WOULD_HAVE_COME_WITHIN_MS)
-          expect(messagesTo(h, asking)).toEqual(
-            refusal ? [expect.stringMatching(/\(From Koloft:\).*Koloft could not finish/)] : []
-          )
-        }
+      const onAMachine = { host: 'ssh', remote: { host: 'box' } } as const
+      for (const askersRun of [{}, onAMachine])
+        for (const asking of ['lead', 'other'])
+          for (const refusal of [why, undefined]) {
+            const h = leadStartedKid(
+              'claude',
+              { whyItWasNotClosed: () => refusal, noAnswerReachesTheAsker: true },
+              [],
+              askersRun
+            )
+            await h.verb(['close', 'Fix docs'], from(asking))
+            await vi.advanceTimersByTimeAsync(A_MESSAGE_WOULD_HAVE_COME_WITHIN_MS)
+            expect(messagesTo(h, asking)).toEqual(
+              refusal ? [expect.stringMatching(/\(From Koloft:\).*Koloft could not finish/)] : []
+            )
+          }
     }))
 
   const endedStartedByKid = (id: string, title: string): ClosableSession => ({
@@ -2968,19 +2979,24 @@ describe('koloft session close', () => {
     title,
     treeRoot: `${WS}/.claude/worktrees/${id}`
   })
+  const kidStartedTwoThatEnded = (conducting: Conducting): ReturnType<typeof leadStartedKid> => {
+    const h = leadStartedKid('claude', conducting, [
+      endedStartedByKid('links-id', 'Its links'),
+      endedStartedByKid('tests-id', 'Its tests')
+    ])
+    for (const id of ['links-id', 'tests-id']) {
+      h.startedSessions.started(`${id}-tab`, KID.sessionId)
+      h.startedSessions.bound(`${id}-tab`, id)
+    }
+    return h
+  }
 
   it('closing another session closes the ended ones it started after it and names them as closed; when one of those cannot be closed the answer is still a success, naming the closed ones, that one and why', async () => {
     const why = 'Koloft could not finish closing Its tests.'
     for (const refused of [undefined, 'tests-id']) {
-      const h = leadStartedKid(
-        'claude',
-        { whyItWasNotClosed: ({ sessionId }) => (sessionId === refused ? why : undefined) },
-        [endedStartedByKid('links-id', 'Its links'), endedStartedByKid('tests-id', 'Its tests')]
-      )
-      for (const id of ['links-id', 'tests-id']) {
-        h.startedSessions.started(`${id}-tab`, KID.sessionId)
-        h.startedSessions.bound(`${id}-tab`, id)
-      }
+      const h = kidStartedTwoThatEnded({
+        whyItWasNotClosed: ({ sessionId }) => (sessionId === refused ? why : undefined)
+      })
       const { exit, text } = await h.verb(['close', 'Fix docs'], from('lead'))
       expect(exit).toBe(0)
       expect(text).toContain('Closed "Fix docs"')
@@ -2998,6 +3014,47 @@ describe('koloft session close', () => {
       }
     }
   })
+
+  it('a session that could not be closed keeps the ended ones it started: Koloft does not try to close them', async () => {
+    const tried: string[] = []
+    const h = kidStartedTwoThatEnded({
+      whyItWasNotClosed: ({ sessionId }) => {
+        tried.push(sessionId)
+        return 'Koloft could not end Fix docs, so it did not close it.'
+      }
+    })
+    expect((await h.verb(['close', 'Fix docs'], from('lead'))).exit).not.toBe(0)
+    expect(tried).toEqual(['kid-id'])
+    expect(h.closed).toEqual([])
+  })
+
+  it('when the asked-for session is closed in time and only the ended ones it started take too long, the answer is a success that names it as closed and them as still closing, and how that ended reaches the session that asked once, as a message from Koloft', () =>
+    onAFakeClock(async () => {
+      const refusal = 'Koloft could not finish closing Its links.'
+      for (const why of [undefined, refusal]) {
+        let end!: (why?: string) => void
+        const h = kidStartedTwoThatEnded({
+          whyItWasNotClosed: ({ sessionId }) =>
+            sessionId === 'links-id' ? new Promise((ended) => (end = ended)) : undefined
+        })
+        const reply = h.verb(['close', 'Fix docs'], from('lead'))
+        await vi.advanceTimersByTimeAsync(A_CLOSE_IS_ANSWERED_WITHIN_MS)
+        const { exit, text } = await reply
+        expect(exit).toBe(0)
+        expect(text).toContain('Closed "Fix docs"')
+        expect(text).toMatch(/still closing[^\n]*"Its links", "Its tests"/)
+        expect(text).toContain('Koloft sends you a message')
+        expect(h.closed).toEqual(['kid-id'])
+        expect(messagesTo(h, 'lead')).toEqual([])
+
+        end(why)
+        await vi.advanceTimersByTimeAsync(A_MESSAGE_WOULD_HAVE_COME_WITHIN_MS)
+        const told = messagesTo(h, 'lead')
+        expect(told).toHaveLength(1)
+        expect(told[0]).toContain('(From Koloft:)')
+        expect(told[0]).toMatch(why ?? /Also closed[^\n]*Its links[^\n]*Its tests/)
+      }
+    }))
 
   it('when a session that closed itself could not be closed, the open session that started it is told, as from Koloft; a closed starter is not started again for it', async () => {
     const h = harness(
