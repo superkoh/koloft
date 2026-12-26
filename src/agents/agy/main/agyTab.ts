@@ -1,6 +1,5 @@
 import { shq } from '@shared/shellQuote'
 import { record } from '@core/unknownValue'
-import { EVERY_SESSION } from '@core/agent/mirrorFolders'
 import { agent } from '../agent'
 import { AGY_APP_DIR, AGY_LIST_JS, TOP_LEVEL_ROWS } from './agyStore'
 import {
@@ -41,10 +40,7 @@ export const AGY_KEY_FROM_KOLOFT = 'KOLOFT_AGY_KEY'
 export const AGY_SIGN_IN_FROM_KOLOFT = 'KOLOFT_AGY_SIGN_IN'
 
 // AGY§8 AGY§19
-export const agyBrainFlags = (conversations: string[]): string[] => [
-  '--inplace',
-  '-m',
-  '--delete',
+const onlyConversations = (conversations: string[]): string[] => [
   ...conversations.flatMap((conversation) => [
     `--include=/${conversation}/`,
     `--include=/${conversation}/*.md.metadata.json`,
@@ -55,7 +51,14 @@ export const agyBrainFlags = (conversations: string[]): string[] => [
   ]),
   '--exclude=*'
 ]
-export const AGY_BRAIN_FLAGS = agyBrainFlags(EVERY_SESSION)
+// PLATFORM§34
+export const AGY_BRAIN_FLAGS = ['--inplace', '-m', '--delete', ...onlyConversations(['*'])]
+// PLATFORM§34
+export const agyBrainFlagsForConversations = (ids: string[]): string[] => [
+  '--inplace',
+  '-m',
+  ...onlyConversations(ids)
+]
 export const AGY_REMOTE_GEMINI = '.gemini'
 export const AGY_REMOTE_BRAIN = `${AGY_REMOTE_GEMINI}/${AGY_APP_DIR}/brain`
 

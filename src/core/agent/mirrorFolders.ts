@@ -1,5 +1,3 @@
-export const EVERY_SESSION = ['*']
-
 interface FolderOnTheMachine {
   from: string
   to: string
@@ -19,7 +17,8 @@ export interface FolderOfEverySession extends FolderOnTheMachine {
 export interface FolderSplitByWorkspace extends FolderOnTheMachine {
   holds: 'records'
   subfolderOf(workspacePath: string): string
-  flagsFor(subfolders: string[], sessionIds: string[]): string[]
+  flagsFor(subfolders: string[]): string[]
+  flagsForSessions(subfolders: string[], sessionIds: string[]): string[]
 }
 
 export type MirrorFolder = FolderOfUsage | FolderOfEverySession | FolderSplitByWorkspace

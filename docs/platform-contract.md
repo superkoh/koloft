@@ -3039,11 +3039,13 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   At that speed 3.3 GB of old transcripts takes over 110 rounds. (2026-12-25: macOS 27.2,
   `/usr/bin/rsync` with `--inplace -m --delete`, from rsync 3.2.7 in the e2e sshd image
   through `docker exec -i`.)
-- **`--delete` with includes for one session's files leaves the rest of the copy alone.**
-  `--include=/-p*/`, then `b.jsonl`, `b.title`, `b/` and `b/**` under it, then
+- **`--delete` with includes for one session's files keeps the rest of the copy, with a
+  warning.** `--include=/-p*/`, then `b.jsonl`, `b/` and `b/**` under it, then
   `--exclude=*`: the pull brought those files and kept another session's transcript that
-  differed from the machine's, one the machine no longer had, and another project's folder.
-  (2026-12-25, the same setup.)
+  differed from the machine's, one the machine no longer had, and another project's
+  folder, and exited 0. For a copied folder that matches `/-p*/` and holds none of the
+  named files it printed `rsync(<pid>): warning: …/-p--wt: not empty, cannot delete`.
+  Without `--delete` the same pull printed nothing. (2026-12-25, the same setup.)
 - **A password machine with the default `MaxSessions` 10 reaches its limit at six to
   seven tabs, and three pulls at once reach it sooner.** A built Koloft: one Codex
   tab, then Claude Code tabs added one by one, the transcripts and both Codex rollout
