@@ -4,6 +4,7 @@ import { execFileSync } from 'child_process'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { seedSettings, type E2EEnv } from './helpers/env'
+import { portFreeOnTheMac } from './helpers/fixtureServer'
 import { listMade, startListServer } from './helpers/agentVersionList'
 import {
   claudeTypedInTheWorkbenchShellIs,
@@ -25,9 +26,18 @@ import {
   REAL_CLAUDE,
   ask,
   claudeTranscript,
+  everyClaudeTranscript,
   keepTheScreenAndWhatClaudeDid,
   signInToRealClaude
 } from './helpers/realClaude'
+import {
+  EIGHT_ROUNDS_MS,
+  WAYS_CLAUDE_CODE_ASKS_FOR_SEVERAL,
+  eachAnswerReachesTheAskTheRowNames,
+  filesToReadIn,
+  signClaudeInToAStandInModel,
+  startModelAskingSeveralAtOnce
+} from './helpers/severalAsks'
 import { claudeLastRepliesOfEndedTurnsIn } from './helpers/workbench'
 import { isNewer } from '../../src/main/releaseNotes'
 import { TESTED_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
@@ -297,4 +307,70 @@ test.describe('a real Claude Code as Koloft’s own copy, beside another version
         .toEqual([expect.stringContaining(PARROT)])
     })
   })
+})
+
+const NEEDS_A_REAL_CLAUDE_WITHOUT_AN_ACCOUNT =
+  'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary); it needs no account'
+
+// CC§14 CC§44
+function setUpARealClaudeWithAStandInModel(env: E2EEnv, port: number): void {
+  env.launchEnv.DISABLE_AUTOUPDATER = '1'
+  fs.writeFileSync(
+    path.join(env.home, '.claude.json'),
+    JSON.stringify({
+      hasCompletedOnboarding: true,
+      hasSeenAutoDefaultNudge: true,
+      projects: { [env.workspaces.a]: { hasTrustDialogAccepted: true } }
+    })
+  )
+  fs.writeFileSync(
+    path.join(env.home, '.claude/settings.json'),
+    JSON.stringify({
+      permissions: { defaultMode: 'default' },
+      disableDeepLinkRegistration: 'disable'
+    })
+  )
+  signClaudeInToAStandInModel(env, port)
+}
+
+function fromNowOnATabRunsTheRealClaude(env: E2EEnv): void {
+  const command = path.join(env.fakeBin, 'claude')
+  fs.rmSync(command)
+  fs.symlinkSync(REAL_CLAUDE, command)
+}
+
+test.describe('a real Claude Code on this Mac that asks for several things in one reply: opt-in cases; a stand-in model answers it, so they spend nothing', () => {
+  for (const way of WAYS_CLAUDE_CODE_ASKS_FOR_SEVERAL)
+    test(`a real Claude Code asks at once for ${way.asksFor}: each yes or no from another session reaches the one its row names, then the row names the next, and nothing runs without a yes`, async ({
+      env
+    }) => {
+      test.skip(!fs.existsSync(REAL_CLAUDE), NEEDS_A_REAL_CLAUDE_WITHOUT_AN_ACCOUNT)
+      test.setTimeout(EIGHT_ROUNDS_MS)
+      const port = await portFreeOnTheMac()
+      setUpARealClaudeWithAStandInModel(env, port)
+      const outside = filesToReadIn(env)
+      const model = startModelAskingSeveralAtOnce(port, outside)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startSessionIn(page, 'ws-b')
+        fromNowOnATabRunsTheRealClaude(env)
+        const row = await startClaude(page)
+        await eachAnswerReachesTheAskTheRowNames(
+          {
+            page,
+            tabId: (await row.getAttribute('data-tab-id'))!,
+            sessionId: (await sessionInRow(page, row))!,
+            answeringTab: (await wsRows(page, 'ws-b').getAttribute('data-tab-id'))!,
+            filesOutside: () => fs.readdirSync(outside),
+            transcripts: () => everyClaudeTranscript(env)
+          },
+          way
+        )
+      } finally {
+        await quitAndClose(app)
+        model.kill()
+      }
+    })
 })
