@@ -227,6 +227,28 @@ function answerItTakes(asks: SessionAsks, tab: string, reply: string): Promise<s
   return answered
 }
 
+const PAGE_SIZE = { width: 1, height: 1 }
+function koloftDiscord(
+  relay: DiscordRelay,
+  args: string[],
+  picture: Promise<Buffer> = Promise.resolve(Buffer.from('a picture'))
+): Promise<unknown> {
+  const deps: Partial<DiscordVerbDeps> = {
+    channelOf: () => CHANNEL,
+    quiet: () => false,
+    send: (channelId, files, text, tab) => relay.send(tab, channelId, files, text),
+    shoot: async () => ({
+      files: [{ name: 'page.bin', data: await picture }],
+      shown: PAGE_SIZE,
+      page: PAGE_SIZE
+    }),
+    cardsWaitFor: (tab, channelId, sent) => relay.cardsWaitFor(tab, channelId, sent)
+  }
+  return Promise.resolve(
+    discordVerb(deps as DiscordVerbDeps)(args, { tabId: TAB, cwd: dir, session: {} as SessionInfo })
+  )
+}
+
 const HOOK = '4242'
 const hookFile = (tab: string, suffix: string, hook = HOOK): string =>
   path.join(dir, `${tab}.${hook}.${suffix}.json`)
@@ -1528,7 +1550,6 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     ])
   })
 
-  const PAGE_SIZE = { width: 1, height: 1 }
   const SENT_BY: Record<string, (relay: DiscordRelay, picture: Promise<Buffer>) => void> = {
     'koloft open': (relay, picture) => {
       const file = path.join(dir, 'page.bin')
@@ -1544,24 +1565,8 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
       })
       void open(TAB, file)
     },
-    'koloft discord shot': (relay, picture) => {
-      const deps: Partial<DiscordVerbDeps> = {
-        channelOf: () => CHANNEL,
-        quiet: () => false,
-        send: (channelId, files, text) => relay.send(channelId, files, text),
-        shoot: async () => ({
-          files: [{ name: 'page.bin', data: await picture }],
-          shown: PAGE_SIZE,
-          page: PAGE_SIZE
-        }),
-        cardsWaitFor: (tab, channelId, sent) => relay.cardsWaitFor(tab, channelId, sent)
-      }
-      void discordVerb(deps as DiscordVerbDeps)(['shot', 'https://example.com/'], {
-        tabId: TAB,
-        cwd: dir,
-        session: {} as SessionInfo
-      })
-    }
+    'koloft discord shot': (relay, picture) =>
+      void koloftDiscord(relay, ['shot', 'https://example.com/'], picture)
   }
 
   it.each(Object.keys(SENT_BY))(
@@ -2138,9 +2143,10 @@ describe('DiscordRelay: a turn’s reply, or what the butler sends itself in the
   ) {
     const taken: string[] = []
     const told: { tab: string; lost: boolean }[] = []
+    let refuses = true
     const take = async (text: string): Promise<void> => {
       await itsAnswer
-      if (text.includes(REFUSED)) throw new Error('Discord answered 403')
+      if (refuses && text.includes(REFUSED)) throw new Error('Discord answered 403')
       taken.push(text)
     }
     const { relay, handOver, conductor } = setup({}, [], {
@@ -2155,23 +2161,7 @@ describe('DiscordRelay: a turn’s reply, or what the butler sends itself in the
       },
       replyNotTaken: (tab) => void told.push({ tab, lost: relay.lostAReply(tab) })
     })
-    const koloftDiscord = (...args: string[]) =>
-      discordVerb({
-        channelOf: () => CHANNEL,
-        quiet: () => false,
-        send: (channelId, files, text, tab) => relay.sendInItsTurn(tab, channelId, files, text),
-        shoot: async () => ({
-          files: [{ name: 'page.png', data: Buffer.from('a picture') }],
-          shown: { width: 1, height: 1 },
-          page: { width: 1, height: 1 }
-        }),
-        cardsWaitFor: () => undefined
-      } as Partial<DiscordVerbDeps> as DiscordVerbDeps)(args, {
-        tabId: TAB,
-        cwd: dir,
-        session: {} as SessionInfo
-      })
-    return { taken, told, relay, handOver, conductor, koloftDiscord }
+    return { taken, told, relay, handOver, conductor, takeAll: () => void (refuses = false) }
   }
 
   it.each([
@@ -2234,16 +2224,14 @@ describe('DiscordRelay: a turn’s reply, or what the butler sends itself in the
   })
 
   it.each([
-    ['send', [], 'says nothing', turn('', '[Discord] send the digest')],
-    ['shot', ['https://example.com/'], 'only answers Koloft’s quiet notice', quietTurnOf('NOTICE')]
+    ['send', 'says nothing', [], turn('', '[Discord] send the digest')],
+    ['shot', 'only answers Koloft’s quiet notice', ['https://example.com/'], quietTurnOf('NOTICE')]
   ] as const)(
     'a refused koloft discord %s gives the butler Discord’s error, and its turn that then %s is told once as lost; the next turn, just as silent with nothing refused, is not',
-    async (command, target, _how, itsTurn) => {
-      const { taken, told, relay, handOver, conductor, koloftDiscord } = onADiscordThatRefuses(
-        () => 'waiting'
-      )
+    async (command, _how, target, itsTurn) => {
+      const { taken, told, relay, handOver, conductor } = onADiscordThatRefuses(() => 'waiting')
       await handOver.tell(conductor, 'NOTICE', relay.quietMarks())
-      await expect(koloftDiscord(command, ...target, '--', REFUSED)).rejects.toThrow(
+      await expect(koloftDiscord(relay, [command, ...target, '--', REFUSED])).rejects.toThrow(
         'Discord answered 403'
       )
       expect(told).toEqual([])
@@ -2255,44 +2243,109 @@ describe('DiscordRelay: a turn’s reply, or what the butler sends itself in the
     }
   )
 
-  it('a turn whose own send was refused is not told as lost when its reply lands on Discord, and neither is the silent turn after it', async () => {
-    const { taken, told, relay, koloftDiscord } = onADiscordThatRefuses(() => 'waiting')
-    await expect(koloftDiscord('send', '--', REFUSED)).rejects.toThrow()
-    relay.turnEnded(TAB, turn('The digest did not go through.', '[Discord] send the digest'))
-    await vi.waitFor(() => expect(taken).toEqual(['The digest did not go through.']))
-    relay.turnEnded(TAB, turn('', '[Discord] thanks'))
-    expect(told).toEqual([])
-  })
-
-  it('a silent turn whose own send was refused, then taken when tried again, is not told as lost', async () => {
-    const { taken, told, relay, koloftDiscord } = onADiscordThatRefuses(() => 'waiting')
-    await expect(koloftDiscord('send', '--', REFUSED)).rejects.toThrow()
-    await koloftDiscord('send', '--', 'The digest.')
-    relay.turnEnded(TAB, turn('', '[Discord] send the digest'))
-    expect(taken).toEqual(['The digest.'])
-    expect(told).toEqual([])
-  })
-
-  it('a refused send of its own is kept through a prompt that joins the running turn, and told as lost once that turn ends silent; one in a turn that never reported its end is not told for the silent turn after it', async () => {
-    let status: SessionStatus = 'waiting'
-    const { told, relay, koloftDiscord } = onADiscordThatRefuses(() => status)
-    const aTurnWhoseSendIsRefused = async (): Promise<void> => {
-      status = 'waiting'
-      relay.turnStarted(TAB)
-      status = 'working'
-      await expect(koloftDiscord('send', '--', REFUSED)).rejects.toThrow()
+  it.each([
+    ['the same digest, taken when tried again,', REFUSED, 0],
+    ['another file, taken after it,', 'The weather.', 1]
+  ])(
+    'in a silent turn whose digest was refused, %s decides whether the digest is told as lost: only a retry of the same thing makes up for it',
+    async (_what, landed, timesTold) => {
+      const { taken, told, relay, takeAll } = onADiscordThatRefuses(() => 'waiting')
+      await expect(koloftDiscord(relay, ['send', '--', REFUSED])).rejects.toThrow()
+      takeAll()
+      await koloftDiscord(relay, ['send', '--', landed])
+      relay.turnEnded(TAB, turn('', '[Discord] send the digest'))
+      expect(taken).toEqual([landed])
+      expect(told).toHaveLength(timesTold)
     }
-    await aTurnWhoseSendIsRefused()
-    relay.turnStarted(TAB)
-    status = 'waiting'
-    relay.turnEnded(TAB, turn('', '[Discord] send the digest', '[Discord] and hurry'))
-    expect(told).toEqual([{ tab: TAB, lost: true }])
+  )
 
-    await aTurnWhoseSendIsRefused()
-    status = 'waiting'
-    relay.turnStarted(TAB)
-    relay.turnEnded(TAB, turn('', '[Discord] never mind'))
-    expect(told).toHaveLength(1)
+  describe('a refused send in a turn whose end is never reported, or is over already', () => {
+    const NOT_YET_LONG_AT_REST_MS = 9_000
+    const LONG_AT_REST_MS = 11_000
+    const LOST = [{ tab: TAB, lost: true }]
+    beforeEach(() => void vi.useFakeTimers())
+    afterEach(() => void vi.useRealTimers())
+
+    function aTab(itsAnswer?: Promise<void>) {
+      let status: SessionStatus = 'waiting'
+      const discord = onADiscordThatRefuses(() => status, itsAnswer)
+      return {
+        ...discord,
+        works: () => {
+          discord.relay.turnStarted(TAB)
+          status = 'working'
+        },
+        rests: (at: 'waiting' | 'idle' = 'waiting') => {
+          status = at
+          discord.relay.cameToRest(TAB)
+        }
+      }
+    }
+
+    it.each(['waiting', 'idle'] as const)(
+      'is told as lost once, about ten seconds after its tab came to rest (%s) for the last time: not while the tab works again, nor soon after that work ends',
+      async (atRest) => {
+        const { told, relay, works, rests } = aTab()
+        works()
+        await expect(koloftDiscord(relay, ['send', '--', REFUSED])).rejects.toThrow()
+        await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS)
+        rests(atRest)
+        await vi.advanceTimersByTimeAsync(NOT_YET_LONG_AT_REST_MS)
+        works()
+        await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS)
+        rests(atRest)
+        await vi.advanceTimersByTimeAsync(NOT_YET_LONG_AT_REST_MS)
+        works()
+        rests(atRest)
+        await vi.advanceTimersByTimeAsync(NOT_YET_LONG_AT_REST_MS)
+        expect(told).toEqual([])
+        await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS - NOT_YET_LONG_AT_REST_MS)
+        expect(told).toEqual(LOST)
+        works()
+        rests(atRest)
+        await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS)
+        expect(told).toEqual(LOST)
+      }
+    )
+
+    it('is told as lost at the end of the next turn when that turn, begun right after, is silent too', async () => {
+      const { told, relay, works, rests } = aTab()
+      works()
+      await expect(koloftDiscord(relay, ['send', '--', REFUSED])).rejects.toThrow()
+      rests()
+      works()
+      rests()
+      relay.turnEnded(TAB, turn('', '[Discord] thanks'))
+      expect(told).toEqual(LOST)
+    })
+
+    it('is never told once a reply lands on Discord before then', async () => {
+      const { taken, told, relay, works, rests } = aTab()
+      works()
+      await expect(koloftDiscord(relay, ['send', '--', REFUSED])).rejects.toThrow()
+      rests()
+      await vi.advanceTimersByTimeAsync(NOT_YET_LONG_AT_REST_MS)
+      relay.turnEnded(TAB, turn('It did not go through.', '[Discord] send the digest'))
+      await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS)
+      relay.turnEnded(TAB, turn('', '[Discord] thanks'))
+      expect(taken).toEqual(['It did not go through.'])
+      expect(told).toEqual([])
+    })
+
+    it('is told as lost, a little later, when Discord’s refusal comes only after the turn is over', async () => {
+      let refuse!: () => void
+      const { told, relay, works, rests } = aTab(new Promise((answered) => (refuse = answered)))
+      works()
+      const sent = expect(koloftDiscord(relay, ['send', '--', REFUSED])).rejects.toThrow()
+      rests()
+      relay.turnEnded(TAB, turn('', '[Discord] send the digest'))
+      await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS)
+      refuse()
+      await sent
+      expect(told).toEqual([])
+      await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS)
+      expect(told).toEqual(LOST)
+    })
   })
 })
 

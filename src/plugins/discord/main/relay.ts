@@ -1,3 +1,4 @@
+import { hash } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { MODEL_AT_CAPACITY, type BackendId, type SessionStatus } from '@shared/types'
@@ -334,7 +335,7 @@ export class DiscordRelay {
   }
 
   async send(tab: string, channelId: string, files: DiscordFile[], text: string): Promise<void> {
-    const what = JSON.stringify([text, ...files.map((f) => f.name)])
+    const what = [text, ...files.map((f) => f.name + hash('sha256', f.data))].join('\0')
     try {
       await this.sendParts(channelId, files, splitForDiscord(toDiscordMarkdown(text)))
       this.sendsRefused.get(tab)?.delete(what)
