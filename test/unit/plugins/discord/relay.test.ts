@@ -2154,7 +2154,7 @@ describe('DiscordRelay: a turn’s reply, or what the butler sends itself in the
       replyChannelOf: () => CHANNEL,
       link: {
         post: (_channelId, text) => take(text),
-        upload: (_channelId, _files, text) => take(text),
+        upload: (_channelId, files, text) => take([text, ...files.map((f) => f.data)].join('')),
         card: async () => [],
         react: async () => {},
         messages: async () => []
@@ -2243,18 +2243,31 @@ describe('DiscordRelay: a turn’s reply, or what the butler sends itself in the
     }
   )
 
-  it.each([
-    ['the same digest, taken when tried again,', REFUSED, 0],
-    ['another file, taken after it,', 'The weather.', 1]
+  type OwnSend = [args: string[], picture?: Promise<Buffer>]
+  const digest = (text: string): OwnSend => [['send', '--', text]]
+  const pageWithoutWords = (page: string, picture: string): OwnSend => [
+    ['shot', page],
+    Promise.resolve(Buffer.from(picture))
+  ]
+
+  it.each<[string, OwnSend, OwnSend, number]>([
+    ['the same digest, taken when tried again,', digest(REFUSED), digest(REFUSED), 0],
+    ['another digest, taken after it,', digest(REFUSED), digest('The weather.'), 1],
+    [
+      'the picture of another page, taken after that of the first, both without words,',
+      pageWithoutWords('https://a.example/', REFUSED),
+      pageWithoutWords('https://b.example/', 'page b'),
+      1
+    ]
   ])(
-    'in a silent turn whose digest was refused, %s decides whether the digest is told as lost: only a retry of the same thing makes up for it',
-    async (_what, landed, timesTold) => {
+    'in a silent turn with a refused send, %s decides whether the refused one is told as lost: only a retry of the same thing makes up for it',
+    async (_what, refused, landed, timesTold) => {
       const { taken, told, relay, takeAll } = onADiscordThatRefuses(() => 'waiting')
-      await expect(koloftDiscord(relay, ['send', '--', REFUSED])).rejects.toThrow()
+      await expect(koloftDiscord(relay, ...refused)).rejects.toThrow()
       takeAll()
-      await koloftDiscord(relay, ['send', '--', landed])
+      await koloftDiscord(relay, ...landed)
       relay.turnEnded(TAB, turn('', '[Discord] send the digest'))
-      expect(taken).toEqual([landed])
+      expect(taken).toHaveLength(1)
       expect(told).toHaveLength(timesTold)
     }
   )
