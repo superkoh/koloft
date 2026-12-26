@@ -158,7 +158,9 @@ function setup(
       buttons: view.choices.map((c, n) => ({ label: c.label, style: c.style, id: `b${n}` }))
     }),
     askPlaced: (card, at) =>
-      void placed.push({ buttons: card.buttons!.map((b) => b.id), messageId: at!.messageId }),
+      void (
+        at && placed.push({ buttons: card.buttons!.map((b) => b.id), messageId: at.messageId })
+      ),
     backendOf: () => 'claude',
     boundKey: () => 'session-1',
     showsPromptBeforeBind: () => false,
@@ -195,7 +197,7 @@ function setup(
     attachmentsDir: path.join(dir, 'attachments'),
     ...more
   }
-  const { agents, given } = agentsAsking(dir, (t) => deps.backendOf(t), more)
+  const { agents, given, askMayHaveChanged } = agentsAsking(dir, (t) => deps.backendOf(t), more)
   const asks = new SessionAsks({ ...deps, agents })
   givenTo.set(asks, given)
   agentsOf.set(asks, agents)
@@ -210,6 +212,7 @@ function setup(
     relay,
     handOver,
     asks,
+    askMayHaveChanged,
     session,
     conductor,
     posts,
@@ -483,6 +486,7 @@ describe('DiscordRelay: an owner message to a Claude conductor', () => {
     await vi.waitFor(() => expect(asksChanged).toEqual([TAB, TAB]))
     onAsk(asks, TAB, QUESTION)
     expect(dialogOf(asks, TAB)?.text).toBe('Which?\n1. A\n2. B')
+    await vi.waitFor(() => expect(posts).toHaveLength(2))
     relay.onMessage(message('801', OWNER, 'neither, use C'))
     await vi.waitFor(() => expect(reactions).toContain('801 +✅'), { timeout: 8000 })
     expect(writes.map((w) => w.data)).toEqual([
@@ -637,6 +641,7 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
     let asked = COLOUR
     const { relay, posts, reactions, session } = codexAsking({ pendingQuestion: () => asked })
     codexAsked(relay, TAB, asked)
+    await vi.advanceTimersByTimeAsync(0)
     relay.onMessage(message('601', OWNER, '2'))
     await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
     expect(posts.at(-1)).toEqual({ text: ANSWER_NOT_TAKEN, replyTo: '601' })
@@ -646,6 +651,7 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
     session.takesKeys = true
     asked = { ...COLOUR, id: 'q3' }
     codexAsked(relay, TAB, asked)
+    await vi.advanceTimersByTimeAsync(0)
     relay.onMessage(message('602', OWNER, '2'))
     await vi.advanceTimersByTimeAsync(0)
     expect(reactions).toContain('602 +✅')
@@ -660,6 +666,8 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
       pendingQuestion: () => undefined,
       status: () => status
     })
+    codexAsked(relay, TAB, approval)
+    await vi.advanceTimersByTimeAsync(0)
     relay.onMessage(message('603', OWNER, 'use pnpm instead'))
     await vi.advanceTimersByTimeAsync(0)
     approval = undefined
@@ -682,6 +690,8 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
       status: () => status,
       queue: async (_tab, text) => void queued.push(text)
     })
+    codexAsked(relay, TAB, approval)
+    await vi.advanceTimersByTimeAsync(0)
     relay.onMessage(message('604', OWNER, '!npm is banned'))
     await vi.advanceTimersByTimeAsync(0)
     expect(queued).toEqual([])
@@ -704,6 +714,8 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
 
   it('a Discord message with no text to an open approval is answered how to reply, and no key is pressed', async () => {
     const { relay, posts, writes } = codexAsking({}, { id: 7 })
+    codexAsked(relay, TAB, { id: 7 })
+    await vi.advanceTimersByTimeAsync(0)
     relay.onMessage(message('606', OWNER, ''))
     await vi.advanceTimersByTimeAsync(0)
     expect(posts.at(-1)).toEqual({
@@ -841,81 +853,142 @@ describe('DiscordRelay: a yes the owner types to an Antigravity approval that wa
       answerInPlace: async (_tab, reply) => (reached.push(`${open.ask!.command}: ${reply}`), {}),
       ...more
     })
-    const cardOf = (command: string): boolean => s.posts.some((p) => p.text.includes(command))
-    return { ...s, open, reached, cardOf }
+    const cardsOf = (command: string): number =>
+      s.posts.filter((p) => p.text.includes(command)).length
+    return { ...s, open, reached, cardsOf }
   }
   type Relayed = ReturnType<typeof twoApprovals>
-  const isToldItIsNoLongerOpen = (s: Relayed, id: string): Promise<void> =>
-    vi.waitFor(() => expect(s.posts).toContainEqual({ text: NO_LONGER_OPEN, replyTo: id }))
+  const isToldToAnswerTheCardFirst = (s: Relayed, id: string): Promise<void> =>
+    vi.waitFor(() => expect(s.posts).toContainEqual({ text: answerItFirst('Assist'), replyTo: id }))
 
-  it('runs nothing when the next approval is open but has not come to the relay yet: the owner is told theirs is no longer open, the next one gets its card, and a yes typed after that runs it', async () => {
+  it('runs nothing when the next approval is open but has not come to the relay yet: the next one gets its card, once, the owner is asked to answer it first, and a yes typed after that runs it', async () => {
     const s = twoApprovals()
     codexAsked(s.relay, TAB, OLD)
-    await vi.waitFor(() => expect(s.cardOf(OLD.command)).toBe(true))
+    await vi.waitFor(() => expect(s.cardsOf(OLD.command)).toBe(1))
     s.open.ask = NEXT
     s.relay.onMessage(message('701', OWNER, 'yes'))
-    await isToldItIsNoLongerOpen(s, '701')
+    await isToldToAnswerTheCardFirst(s, '701')
     expect(s.reached).toEqual([])
-    expect(s.asks.askNow(TAB)?.id).toBe(NEXT.id)
     codexAsked(s.relay, TAB, NEXT)
-    await vi.waitFor(() => expect(s.cardOf(NEXT.command)).toBe(true))
+    await vi.waitFor(() => expect(s.cardsOf(NEXT.command)).toBe(1))
     s.relay.onMessage(message('702', OWNER, 'yes'))
     await vi.waitFor(() => expect(s.reached).toEqual([`${NEXT.command}: yes`]))
+    expect(s.cardsOf(NEXT.command)).toBe(1)
     expect(s.writes).toEqual([])
   })
 
-  it('runs nothing while the card of the next approval still waits to be sent behind a copy', async () => {
+  it('runs nothing after Discord did not take the card of the open approval: the card is sent again, once, the owner is asked to answer it first, and a yes typed after that runs it', async () => {
+    const s = twoApprovals()
+    vi.spyOn(s.relay['d'].link, 'card').mockRejectedValueOnce(new Error('Discord is down'))
+    codexAsked(s.relay, TAB, OLD)
+    await vi.waitFor(() => expect(s.relay['posted'].has(TAB)).toBe(false))
+    expect(s.cardsOf(OLD.command)).toBe(0)
+    s.relay.onMessage(message('701', OWNER, 'yes'))
+    await isToldToAnswerTheCardFirst(s, '701')
+    expect(s.reached).toEqual([])
+    await vi.waitFor(() => expect(s.cardsOf(OLD.command)).toBe(1))
+    s.relay.onMessage(message('702', OWNER, 'yes'))
+    await vi.waitFor(() => expect(s.reached).toEqual([`${OLD.command}: yes`]))
+    expect(s.cardsOf(OLD.command)).toBe(1)
+  })
+
+  it("an approval that went away and is asked again, as a subagent's is when the main agent's turn ends, gets a second card with buttons, and one that stayed open meanwhile gets none", async () => {
+    const s = twoApprovals()
+    const isAsked = (): void => {
+      s.askMayHaveChanged(TAB)
+      codexAsked(s.relay, TAB, OLD)
+    }
+    isAsked()
+    await vi.waitFor(() => expect(s.placed).toHaveLength(1))
+    s.relay.stoppedAsking(TAB)
+    isAsked()
+    expect(s.cardsOf(OLD.command)).toBe(1)
+
+    s.open.ask = undefined
+    s.askMayHaveChanged(TAB)
+    s.relay.stoppedAsking(TAB)
+    s.open.ask = OLD
+    isAsked()
+    await vi.waitFor(() => expect(s.placed).toHaveLength(2))
+    expect(s.cardsOf(OLD.command)).toBe(2)
+    expect(s.placed[1].buttons).toEqual(s.placed[0].buttons)
+  })
+
+  it('runs nothing while the card of the next approval still waits to be sent behind a copy, and that card is then sent once', async () => {
     const s = twoApprovals()
     codexAsked(s.relay, TAB, OLD)
-    await vi.waitFor(() => expect(s.cardOf(OLD.command)).toBe(true))
+    await vi.waitFor(() => expect(s.cardsOf(OLD.command)).toBe(1))
     let copySent!: () => void
     const copy = new Promise<void>((resolve) => (copySent = resolve))
     s.relay.cardsWaitFor(TAB, CHANNEL, copy)
     s.open.ask = NEXT
     codexAsked(s.relay, TAB, NEXT)
     s.relay.onMessage(message('701', OWNER, 'yes'))
-    await vi.waitFor(() =>
-      expect({ ran: s.reached, toldAbout: s.posts.flatMap((p) => p.replyTo ?? []) }).toEqual({
-        ran: [],
-        toldAbout: ['701']
-      })
-    )
-    expect(s.cardOf(NEXT.command)).toBe(false)
+    await isToldToAnswerTheCardFirst(s, '701')
+    expect(s.reached).toEqual([])
+    expect(s.cardsOf(NEXT.command)).toBe(0)
     copySent()
-    await vi.waitFor(() => expect(s.cardOf(NEXT.command)).toBe(true))
+    await vi.waitFor(() => expect(s.placed).toHaveLength(2))
+    expect(s.cardsOf(NEXT.command)).toBe(1)
   })
 
   it('runs nothing while the owner is at the Mac, where the card of the next approval is held: that card is posted, and the owner is asked to answer it first', async () => {
     let away = true
     const s = twoApprovals({ ownerAway: () => away })
     codexAsked(s.relay, TAB, OLD)
-    await vi.waitFor(() => expect(s.cardOf(OLD.command)).toBe(true))
+    await vi.waitFor(() => expect(s.cardsOf(OLD.command)).toBe(1))
     away = false
     s.open.ask = NEXT
     codexAsked(s.relay, TAB, NEXT)
-    expect(s.cardOf(NEXT.command)).toBe(false)
+    expect(s.cardsOf(NEXT.command)).toBe(0)
     s.relay.onMessage(message('701', OWNER, 'yes'))
-    await vi.waitFor(() =>
-      expect(s.posts).toContainEqual({ text: answerItFirst('Assist'), replyTo: '701' })
-    )
-    expect(s.cardOf(NEXT.command)).toBe(true)
+    await isToldToAnswerTheCardFirst(s, '701')
+    expect(s.cardsOf(NEXT.command)).toBe(1)
     expect(s.reached).toEqual([])
   })
 
-  it('a second yes, typed just after the first one ran its approval, does not run the next approval, whose card has not come yet', async () => {
+  it('runs nothing while the card of the very first approval is still on its way to the room, and sends no second one; once Discord took that card, a yes runs it', async () => {
+    const s = twoApprovals()
+    let taken!: (ids: string[]) => void
+    const onItsWay = new Promise<string[]>((resolve) => (taken = resolve))
+    const cardsSent = vi.spyOn(s.relay['d'].link, 'card').mockReturnValueOnce(onItsWay)
+    codexAsked(s.relay, TAB, OLD)
+    s.relay.onMessage(message('701', OWNER, 'yes'))
+    await isToldToAnswerTheCardFirst(s, '701')
+    expect(s.reached).toEqual([])
+    expect(cardsSent).toHaveBeenCalledTimes(1)
+    taken(['card-1'])
+    await onItsWay
+    s.relay.onMessage(message('702', OWNER, 'yes'))
+    await vi.waitFor(() => expect(s.reached).toEqual([`${OLD.command}: yes`]))
+  })
+
+  it('a yes typed after the card of the open approval runs it, though Discord took the card of an older, long one only after that', async () => {
+    const s = twoApprovals()
+    let taken!: (ids: string[]) => void
+    const long = new Promise<string[]>((resolve) => (taken = resolve))
+    vi.spyOn(s.relay['d'].link, 'card').mockReturnValueOnce(long)
+    codexAsked(s.relay, TAB, OLD)
+    s.open.ask = NEXT
+    codexAsked(s.relay, TAB, NEXT)
+    await vi.waitFor(() => expect(s.placed).toHaveLength(1))
+    taken(['card-of-the-old-one'])
+    await vi.waitFor(() => expect(s.placed).toHaveLength(2))
+    s.relay.onMessage(message('701', OWNER, 'yes'))
+    await vi.waitFor(() => expect(s.reached).toEqual([`${NEXT.command}: yes`]))
+  })
+
+  it('a second yes, typed just after the first one ran its approval, does not run the next approval, whose card had not come yet', async () => {
     const s = twoApprovals()
     codexAsked(s.relay, TAB, OLD)
-    await vi.waitFor(() => expect(s.cardOf(OLD.command)).toBe(true))
+    await vi.waitFor(() => expect(s.cardsOf(OLD.command)).toBe(1))
     s.relay.onMessage(message('701', OWNER, 'yes'))
     await vi.waitFor(() => expect(s.reactions).toContain('701 +✅'))
     s.open.ask = NEXT
     s.relay.onMessage(message('702', OWNER, 'yes'))
-    await vi.waitFor(() =>
-      expect({ ran: s.reached, toldAbout: s.posts.flatMap((p) => p.replyTo ?? []) }).toEqual({
-        ran: [`${OLD.command}: yes`],
-        toldAbout: ['702']
-      })
-    )
+    await isToldToAnswerTheCardFirst(s, '702')
+    expect(s.reached).toEqual([`${OLD.command}: yes`])
+    expect(s.cardsOf(NEXT.command)).toBe(1)
   })
 })
 
@@ -949,6 +1022,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
 
     drop(hookFile(TAB, 'ask'), QUESTION)
     onAsk(asks, TAB, QUESTION, HOOK)
+    await vi.waitFor(() => expect(posts).toHaveLength(2))
     relay.onMessage(message('702', OWNER, 'B'))
     await vi.waitFor(() => expect(fs.existsSync(hookFile(TAB, 'answer'))).toBe(true))
     expect(writesTo).toEqual([])

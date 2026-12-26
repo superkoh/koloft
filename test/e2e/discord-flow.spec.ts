@@ -105,7 +105,6 @@ const WORDS_INSTEAD_OF_A_YES = 'use pnpm instead'
 const CODEX_ANSWERED_THE_BUTLERS_WORDS = new RegExp(
   `^Codex fixture answered: \\(From the butler.*\\) ${WORDS_INSTEAD_OF_A_YES}$`
 )
-const withoutLineWraps = (screen: string): string => screen.replace(/\s/g, '')
 const CLAUDE_TURN_ENDED_BY_ESC = '[Request interrupted by user for tool use]'
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const TALLER_THAN_ONE_PICTURE_PX = 20_000
@@ -1604,8 +1603,8 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     })
   })
 
-  // AGY§14
-  test('the butler answers a remote Antigravity session’s approval with koloft session answer yes, the key reaches agy on the machine through ssh and tmux, and agy there writes the file; other words to a command it asks to run next press its no key alone, and reach it as the butler’s message once that turn is over, so the command never runs; a question there that takes several picks is answered by naming them, and a one-question list by an option’s name', async ({
+  // AGY§14 AGY§16
+  test('the butler answers a remote Antigravity session’s approval with koloft session answer yes, and agy on the machine writes the file; other words to a command it asks to run next reach agy there as a no that carries them, in the same turn, so the command never runs; a question there that takes several picks is answered by naming them, and a one-question list by an option’s name', async ({
     env
   }) => {
     test.setTimeout(REMOTE_ANSWER_CASE_MS)
@@ -1637,15 +1636,13 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
       fake.say(OWNER, `/koloft session answer ${agy.id} "${WORDS_INSTEAD_OF_A_YES}"`)
       await expect
-        .poll(async () => withoutLineWraps(await terminalText(page, agy.tabId)), {
+        .poll(() => agyTranscriptOf(env, agy.id, path.join(machineHome(env), '.gemini')), {
           timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
         })
-        .toMatch(
-          new RegExp(`Answerto:\\(Fromthebutler.*\\)${withoutLineWraps(WORDS_INSTEAD_OF_A_YES)}`)
+        .toContain(
+          `Denied: echo declined. The user said to do this instead: ${WORDS_INSTEAD_OF_A_YES}`
         )
-      const afterTheNo = await terminalText(page, agy.tabId)
-      expect(afterTheNo).toContain('User declined the tool call')
-      expect(afterTheNo).not.toContain('Ran: echo declined')
+      expect(await terminalText(page, agy.tabId)).not.toContain('Ran: echo declined')
       await expect(row).toHaveClass(/st-waiting/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
 
       await page.evaluate(

@@ -115,9 +115,9 @@ export async function asksOpenAtOnceAreEachNamedAndAnswered(
   await typeIn(
     page,
     agyTab,
-    '/at-once-together run_command: touch lowest | run_command: touch first-to-wait\r'
+    '/at-once-together run_command: touch lowest | run_command: touch lowest-is-not-this\r'
   )
-  for (const file of ['lowest', 'first-to-wait']) {
+  for (const file of ['lowest', 'lowest-is-not-this']) {
     await rowNamesTheAsk(tab, `Wants to run: touch ${file}`)
     expect(fs.existsSync(path.join(folder, file))).toBe(false)
     await looksAndAnswers(tab, 'yes')

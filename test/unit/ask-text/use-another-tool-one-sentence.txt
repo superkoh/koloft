@@ -50,7 +50,7 @@ the session row's small line: Asks: Antigravity wants to set a timer
 Discord card: body: Antigravity asks for your approval: Antigravity wants to set a timer
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-this ask's id: the ids it had, in turn: 3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d:2
+this ask's id: the ids it had, in turn: 3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d:2:
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
 Discord said: (nothing)

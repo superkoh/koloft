@@ -96,7 +96,7 @@ Discord card: body:
     3. Olives
 Discord card: footnote: -# Reply with the numbers of the options you pick, split by commas, or your own answer.
 Discord card: buttons: (nothing)
-this ask's id: the ids it had, in turn: 3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d:2
+this ask's id: the ids it had, in turn: 3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d:2:
 --- replied "1, 3" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)

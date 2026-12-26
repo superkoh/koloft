@@ -82,7 +82,6 @@ export const fake = { letTheTrajectoryGo: (): void => {} } as {
   listedModels: () => Promise<ListedModel[] | undefined>
   skipPermissions: boolean
   assist: { role: string } | undefined
-  mirrorLookedBefore: number
   apiAnswers: boolean
   trajectory: unknown
   trajectoriesOf: Record<string, unknown>
@@ -390,7 +389,6 @@ export function useAgySessions(): void {
     fake.apiKey = undefined
     fake.listedModels = async () => undefined
     ownPicks = new SessionOwnPicks(path.join(home, 'session-own-picks.json'))
-    fake.mirrorLookedBefore = 0
     fake.skipPermissions = false
     fake.assist = undefined
     fake.apiAnswers = false
@@ -519,7 +517,6 @@ export function useAgySessions(): void {
         alive: () => machine.alive,
         connected: () => machine.connected,
         nextPull: async () => undefined,
-        newInTheMirrorSince: () => fake.mirrorLookedBefore,
         sizeInTheMirrorBeforeThisRun: (file) => machine.mirrorBeforeThisRun.get(file) ?? 0,
         mirrorPulledThisRun: () => machine.mirrorPulledThisRun,
         setupLine: () => undefined,

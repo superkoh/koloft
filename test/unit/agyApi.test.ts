@@ -16,6 +16,7 @@ import {
   boxToRead,
   boxToRun,
   isNotAskedYet,
+  momentOf,
   neverAsked,
   toolCall,
   toRead,
@@ -281,9 +282,15 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
   })
 
   // AGY§16 AGY§26
-  it('reads a waiting step as a command, a file to write or read, an MCP tool with its server and arguments, or a question, each with the conversation and step an answer must name; any other permission keeps what agy says of it, and a conversation with nothing waiting has no ask', async () => {
+  it('reads a waiting step as a command, a file to write or read, an MCP tool with its server and arguments, or a question, each with the conversation and step an answer must name and the moment it began to wait, when agy tells it; any other permission keeps what agy says of it, and a conversation with nothing waiting has no ask', async () => {
     const read = (): Promise<PendingInteraction | undefined> => api().pending('c1', [], noScreen)
-    const step = { conversationId: 'c1', trajectoryId: 't1', stepIndex: 1 }
+    const step = {
+      conversationId: 'c1',
+      trajectoryId: 't1',
+      stepIndex: 1,
+      waitingSince: '',
+      shownAt: expect.any(Number)
+    }
     trajectory = waiting({ permission: { resource: { action: 'command', target: 'ls -la' } } })
     expect(await read()).toEqual({ ...step, command: 'ls -la' })
     trajectory = waiting({ permission: { resource: { action: 'write_file', target: '/w/a.md' } } })
@@ -303,7 +310,12 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
         )
       ]
     }
-    expect(await read()).toEqual({ ...step, mcp: { target: 'probe/ping', call: args } })
+    expect(await read()).toEqual({
+      ...step,
+      waitingSince: expect.stringContaining('05:43:10'),
+      shownAt: momentOf('10'),
+      mcp: { target: 'probe/ping', call: args }
+    })
 
     trajectory = waiting({
       permission: {
@@ -440,10 +452,28 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
         shows: 1
       },
       {
-        box: 'a box whose command holds another waiting command names the whole one',
+        box: 'a box whose command starts with another waiting command names the whole one, though the short one began to wait first',
         steps: [waits('10.1', ONE), waits('10.2', toRun('touch one two'))],
         screen: boxToRun('touch one two'),
         shows: 1
+      },
+      {
+        box: 'a box whose whole command another waiting command starts with names the short one, though the long one began to wait first',
+        steps: [waits('10.2', ONE), waits('10.1', toRun('touch one two'))],
+        screen: boxToRun('touch one'),
+        shows: 0
+      },
+      {
+        box: 'a box of a long path names the file with that path, though one with the start of it began to wait first',
+        steps: [waits('10.1', toRead('/out/a.txt')), waits('10.2', toRead('/out/a.txt.bak'))],
+        screen: boxToRead('/out/a.txt.bak'),
+        shows: 1
+      },
+      {
+        box: 'a box of a short path names the file with that path, though a longer one that starts with it began to wait first',
+        steps: [waits('10.2', toRead('/out/a.txt')), waits('10.1', toRead('/out/a.txt.bak'))],
+        screen: boxToRead('/out/a.txt'),
+        shows: 0
       }
     ])('$box', async ({ steps, screen, shows }) => {
       trajectory = { trajectoryId: 't1', steps }
@@ -455,33 +485,47 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
         box: 'a screen with no box, only words agy wrote',
         steps: [waits('10.1', ONE), waits('10.2', TWO)],
         screen: ['● I will run touch two', '? for shortcuts'],
-        turnOf: 0
+        turnOf: 0,
+        looks: 2
       },
       {
         box: 'a box of a command that waits twice',
         steps: [waits('10.2', ONE), waits('10.1', ONE)],
         screen: boxToRun('touch one'),
-        turnOf: 1
+        turnOf: 1,
+        looks: 1
       },
       {
         box: 'a box whose command may be the start of a longer waiting one, cut short',
         steps: [waits('10.2', ONE), waits('10.1', toRun('touch one two'))],
-        screen: boxToRun('touch one'),
-        turnOf: 1
+        screen: boxToRun('touch one …'),
+        turnOf: 1,
+        looks: 1
       },
       {
         box: 'a box of something that no longer waits',
         steps: [waits('10.2', ONE), waits('10.1', TWO)],
         screen: boxToRun('touch three'),
-        turnOf: 1
+        turnOf: 1,
+        looks: 1
       }
     ])(
-      '$box decides nothing: the ask is the one whose turn it is',
-      async ({ steps, screen, turnOf }) => {
+      '$box decides nothing: the ask is the one whose turn it is, and only a screen with no box is looked at a second time',
+      async ({ steps, screen, turnOf, looks }) => {
+        const readScreen = vi.fn(async () => screen)
         trajectory = { trajectoryId: 't1', steps }
-        expect((await api().pending('c1', [], async () => screen))?.stepIndex).toBe(turnOf)
+        expect((await api().pending('c1', [], readScreen))?.stepIndex).toBe(turnOf)
+        expect(readScreen).toHaveBeenCalledTimes(looks)
       }
     )
+
+    it('a box not drawn yet at the first look, and there at the second, names the step it shows', async () => {
+      const readScreen = vi
+        .fn(async (): Promise<string[] | undefined> => boxToRun('touch two'))
+        .mockResolvedValueOnce(['● I will run both', '? for shortcuts'])
+      trajectory = { trajectoryId: 't1', steps: [waits('10.1', ONE), waits('10.2', TWO)] }
+      expect((await api().pending('c1', [], readScreen))?.command).toBe('touch two')
+    })
 
     it('the screen is not read while only one step waits', async () => {
       const readScreen = vi.fn(async () => boxToRun('touch two'))
@@ -508,6 +552,8 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
       conversationId: 'busy',
       trajectoryId: 't-busy',
       stepIndex: 0,
+      waitingSince: expect.stringContaining('05:43:10'),
+      shownAt: momentOf('10'),
       command: 'from the subagent'
     })
     delete trajectories.main
@@ -515,7 +561,13 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
   })
 
   it('answers an approval with allow or deny, a deny carrying the owner’s words when there are some, and each question of an ask with the picked option id or the owner’s own words, for the step that waits in the conversation that asked', async () => {
-    const ask: PendingInteraction = { conversationId: 'c7', trajectoryId: 't1', stepIndex: 4 }
+    const ask: PendingInteraction = {
+      conversationId: 'c7',
+      trajectoryId: 't1',
+      stepIndex: 4,
+      waitingSince: '',
+      shownAt: 0
+    }
     const questions = [
       {
         question: 'Which fruit?',

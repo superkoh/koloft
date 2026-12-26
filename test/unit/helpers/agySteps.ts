@@ -6,9 +6,13 @@ interface AgyToolCall {
 
 const PREFIX = 'CORTEX_STEP_STATUS_'
 
+const stampAt = (clock: string): string => `2026-12-26T05:43:${clock}Z`
+
+export const momentOf = (clock: string): number => Date.parse(stampAt(clock))
+
 const move = (status: string, clock: string): Record<string, string> => ({
   updatedStatus: PREFIX + status,
-  timestamp: `2026-12-26T05:43:${clock}Z`
+  timestamp: stampAt(clock)
 })
 
 function step(
@@ -30,6 +34,20 @@ const BEFORE_IT_ASKED = [move('PENDING', '01'), move('RUNNING', '01.5')]
 
 export const toRun = (target: string): unknown => ({
   permission: { resource: { action: 'command', target } }
+})
+
+export const toPickAColour = (question: string): unknown => ({
+  askQuestion: {
+    questions: [
+      {
+        question,
+        options: [
+          { id: 'r', text: 'Red' },
+          { id: 'g', text: 'Green' }
+        ]
+      }
+    ]
+  }
 })
 
 export const toRead = (target: string): unknown => ({

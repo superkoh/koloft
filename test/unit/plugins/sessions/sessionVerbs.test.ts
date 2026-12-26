@@ -3574,7 +3574,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
 
   // AGY§10 AGY§16
   it.each(['screen', 'read'])(
-    'an answer is for the ask the session that answers last saw with koloft session %s: when another is open by then, it is refused as no longer open and answers nothing, until that session looks again; what another session saw does not count, and a session that never looked answers the one open now',
+    'an answer is for the ask the session that answers last saw with koloft session %s: when another is open by then, it is refused as no longer open and answers nothing, until that session looks again; once its answer went in, its next one is for the ask open then; what another session saw does not count, and a session that never looked answers the one open now',
     async (look) => {
       let open: string | undefined = 'touch a.txt'
       const ran: string[] = []
@@ -3597,15 +3597,22 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       await looks('butler')
       open = 'rm -rf build'
       await looks('cx')
-      const late = await saysYes('butler')
-      expect(late.exit).not.toBe(0)
-      expect(late.text).toContain(NO_LONGER_OPEN)
+      for (const late of [await saysYes('butler'), await saysYes('butler')]) {
+        expect(late.exit).not.toBe(0)
+        expect(late.text).toContain(NO_LONGER_OPEN)
+      }
       expect(ran).toEqual([])
       expect((await saysYes('cx')).exit).toBe(0)
       await looks('butler')
       expect((await saysYes('butler')).exit).toBe(0)
       expect((await saysYes('api')).exit).toBe(0)
       expect(ran).toEqual(Array(3).fill('rm -rf build: yes'))
+
+      await looks('butler')
+      expect((await saysYes('butler')).exit).toBe(0)
+      open = 'touch b.txt'
+      expect((await saysYes('butler')).exit).toBe(0)
+      expect(ran.at(-1)).toBe('touch b.txt: yes')
 
       open = undefined
       await looks('butler')

@@ -28,6 +28,7 @@ import { answerOf } from '../../src/main/remote/ssh'
 import { appendTranscript, writeSummaries } from './helpers/agyStore'
 import {
   boxToRun,
+  momentOf,
   neverAsked,
   toolCall,
   toRun,
@@ -211,7 +212,8 @@ interface MachineWithAgy {
 
 async function machineWithAgy(
   answer: (method: string, body: unknown) => { status: number; body: unknown } | 'no answer',
-  agyInTheTab = true
+  agyInTheTab = true,
+  envThere: NodeJS.ProcessEnv = {}
 ): Promise<MachineWithAgy> {
   const pane = '4194301'
   const agy = '4194302'
@@ -262,7 +264,7 @@ esac`
     env?: NodeJS.ProcessEnv
   ): Promise<{ code: number | null; stdout: string; stderr: string }> => {
     const child = spawn('/bin/sh', ['-c', cmd], {
-      env: { HOME: home, PATH: '/usr/bin:/bin', ...env }
+      env: { HOME: home, PATH: '/usr/bin:/bin', ...envThere, ...env }
     })
     const stdout: Buffer[] = []
     let stderr = ''
@@ -381,24 +383,34 @@ describe('the script that reads and answers what an agy on a remote machine asks
   const REFUSAL = 'input not registered for step 4'
   async function agyAsks(
     trajectories: Record<string, Trajectory>,
-    refusal?: string
+    refusal?: string,
+    envThere?: NodeJS.ProcessEnv
   ): Promise<{ machine: Machine; replies: unknown[] }> {
     const replies: unknown[] = []
-    const there = await machineWithAgy((method, body) => {
-      if (method === 'HandleCascadeUserInteraction') {
-        replies.push(body)
-        return refusal ? { status: 500, body: refusal } : { status: 200, body: {} }
-      }
-      if (method !== 'GetCascadeTrajectory') return { status: 200, body: {} }
-      const trajectory = trajectories[(body as { cascadeId: string }).cascadeId]
-      return trajectory
-        ? { status: 200, body: { trajectory } }
-        : { status: 500, body: 'no such conversation' }
-    })
+    const there = await machineWithAgy(
+      (method, body) => {
+        if (method === 'HandleCascadeUserInteraction') {
+          replies.push(body)
+          return refusal ? { status: 500, body: refusal } : { status: 200, body: {} }
+        }
+        if (method !== 'GetCascadeTrajectory') return { status: 200, body: {} }
+        const trajectory = trajectories[(body as { cascadeId: string }).cascadeId]
+        return trajectory
+          ? { status: 200, body: { trajectory } }
+          : { status: 500, body: 'no such conversation' }
+      },
+      true,
+      envThere
+    )
     onTestFinished(() => there.close())
     return { machine: there.asKoloftReachesIt, replies }
   }
   const [ONE, TWO, THREE] = [toRun('one'), toRun('two'), toRun('three')]
+  function clockAheadBy(ms: number): NodeJS.ProcessEnv {
+    const preload = path.join(home, 'clock-ahead.cjs')
+    fs.writeFileSync(preload, `const { now } = Date\nDate.now = () => now() + ${ms}\n`)
+    return { NODE_OPTIONS: `--require "${preload}"` }
+  }
 
   it.each([
     {
@@ -464,8 +476,30 @@ describe('the script that reads and answers what an agy on a remote machine asks
       const { machine } = await agyAsks({ c1: trajectory })
       const readScreen = async (): Promise<string[] | undefined> => screen
       const ask = await agyPendingAsk(machine, 'k-tab', 'c1', [], readScreen)
-      expect(ask).toEqual({ conversationId: 'c1', trajectoryId: 't9', ...named })
-      expect(ask).toEqual(await pendingOf('c1', trajectory, readScreen))
+      expect(ask).toMatchObject({ conversationId: 'c1', trajectoryId: 't9', ...named })
+      const asked = await pendingOf('c1', trajectory, readScreen)
+      expect(ask).toEqual({ ...asked, shownAt: expect.any(Number) })
+    }
+  )
+
+  it.each([
+    { clock: 'agrees with this one', aheadMinutes: 0 },
+    { clock: 'is ten minutes ahead of this one', aheadMinutes: 10 },
+    { clock: 'is ten minutes behind this one', aheadMinutes: -10 }
+  ])(
+    "tells when an ask began to wait by this Mac's clock, when that machine's $clock",
+    async ({ aheadMinutes }) => {
+      const A_MINUTE = 60_000
+      const ahead = aheadMinutes * A_MINUTE
+      const steps = [waits('10', ONE)]
+      const { machine } = await agyAsks(
+        { c1: trajectoryOf('t9', ...steps) },
+        undefined,
+        clockAheadBy(ahead)
+      )
+      const ask = await agyPendingAsk(machine, 'k-tab', 'c1', [], async () => undefined)
+      const missesBy = Math.abs(ask!.shownAt - (momentOf('10') - ahead))
+      expect(missesBy).toBeLessThan(A_MINUTE)
     }
   )
 
@@ -479,7 +513,7 @@ describe('the script that reads and answers what an agy on a remote machine asks
       agyPendingAsk(machine, 'k-tab', 'c1', ['unknown-to-agy', 'child'], async () => undefined)
     expect(await read()).toMatchObject({ conversationId: 'c1', command: 'one' })
     trajectories.c1 = trajectoryOf('t9', neverAsked())
-    expect(await read()).toEqual({
+    expect(await read()).toMatchObject({
       conversationId: 'child',
       trajectoryId: 't-child',
       stepIndex: 1,
@@ -493,7 +527,13 @@ describe('the script that reads and answers what an agy on a remote machine asks
 
   it('hands agy there the exact answer for the exact step of the conversation that asked, also words with quotes and line breaks', async () => {
     const { machine, replies } = await agyAsks({})
-    const ask = { conversationId: 'child', trajectoryId: 't-child', stepIndex: 4 }
+    const ask = {
+      conversationId: 'child',
+      trajectoryId: 't-child',
+      stepIndex: 4,
+      waitingSince: '',
+      shownAt: 0
+    }
     const words = 'use "pnpm" instead,\nit\'s $HOME `faster` “ü”'
     await agyReply(machine, 'k-tab', ask, { permission: { allow: true } })
     await agyReply(machine, 'k-tab', ask, {
@@ -523,7 +563,13 @@ describe('the script that reads and answers what an agy on a remote machine asks
 
   it('an answer agy there refuses, as the step waits no more, fails with its own words and is sent once', async () => {
     const { machine, replies } = await agyAsks({}, REFUSAL)
-    const ask = { conversationId: 'c1', trajectoryId: 't9', stepIndex: 4 }
+    const ask = {
+      conversationId: 'c1',
+      trajectoryId: 't9',
+      stepIndex: 4,
+      waitingSince: '',
+      shownAt: 0
+    }
     await expect(agyReply(machine, 'k-tab', ask, { permission: { allow: true } })).rejects.toThrow(
       REFUSAL
     )

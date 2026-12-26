@@ -22,4 +22,5 @@ a Discord card was posted
 its state went nowhere → waiting
 its state went waiting → working
 its state went working → approval
+Koloft's list of open asks took it
 a Discord card was posted
