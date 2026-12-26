@@ -99,6 +99,7 @@ import { worktreesOfOneAgent } from './helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './helpers/storedSessionsUnwired'
 import { THE_OWNER_AGREED_TO_EVERY_PROJECT } from './helpers/projectSettingsAnswers'
 import { NO_VERSION_LIST } from './helpers/noVersionList'
+import { claudeProgramWithNoVersionList } from './helpers/claudeProgramWithNoVersionList'
 
 const execFileAsync = promisify(execFile)
 const TAB = 'pty-t1'
@@ -147,6 +148,7 @@ async function claudeTab(
   let handed = ''
   let conductor: boolean | undefined
   let allowKoloft: boolean | undefined
+  const program = claudeProgramWithNoVersionList(userData)
   const backend = new ClaudeBackend({
     pty: {
       create: (args: Parameters<ClaudeBackendDeps['pty']['create']>[0]) => {
@@ -189,7 +191,9 @@ async function claudeTab(
           }
         })
     ),
+    program,
     launchHere: {
+      claudeIn: (folder: string) => program.forATabIn(folder),
       writeConductorMarker: (tabId: string, role: string) =>
         writeConductorMarker(regDir, tabId, role),
       handOverOwnerWords: (tabId: string, words: string) =>
@@ -347,7 +351,7 @@ type Landing = { handed: string[]; dropped?: string[] } | { takesNothing: string
 
 type LaunchFeature = Exclude<
   keyof ClaudeLaunch,
-  'root' | 'cwd' | 'fallbackCwd' | 'resumeSessionId' | 'workspaceParts'
+  'root' | 'cwd' | 'fallbackCwd' | 'resumeSessionId' | 'workspaceParts' | 'scheduled'
 >
 
 const CONDUCTORS_RUN_ON_THIS_MAC: Landing = {

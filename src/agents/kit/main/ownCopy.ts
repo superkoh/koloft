@@ -3,6 +3,7 @@ import path from 'path'
 import { execFile, spawn } from 'child_process'
 import {
   minorLineOf,
+  NoCli,
   ownCopyFolderName,
   resolveCliRuntime,
   standInOf,
@@ -58,14 +59,14 @@ export async function runtimeToStartOn(
   if (!isNewer(minVersion, runtime.version)) return runtime
   const stillOld = `Koloft needs ${product} ${minVersion} or newer, and this Mac has ${runtime.version}. ${howToUpdate}, then try again.`
   if (updating) say(stillOld)
-  throw new Error(stillOld)
+  throw new NoCli('too-old', stillOld)
 }
 
 export interface OwnCopyFacts {
   spec: Omit<CliSpec, 'testedLine'>
   minVersion: string
   howToUpdate: string
-  argsThatOnlyReadTheSettings: string[]
+  argsThatOnlyReadTheSettings?: string[]
   versionsNow(): VersionsNow
   makersTeam: string
   userData: string
@@ -209,7 +210,7 @@ export class OwnCopy implements AgentCli {
     return path.join(this.facts.userData, ownCopyFolderName(this.facts.spec.command))
   }
 
-  private folderOf(version: string): string {
+  folderOf(version: string): string {
     return path.join(this.folder, version)
   }
 

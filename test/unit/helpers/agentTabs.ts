@@ -18,6 +18,8 @@ import {
 import { AgySessions, type AgySessionDeps } from '../../../src/agents/agy/main/agySessions'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../../src/agents/claude/main/backend'
 import type { MachineAccount } from '../../../src/agents/claude/main/claudeLaunch'
+import type { ClaudeProgram } from '../../../src/agents/claude/main/claudeProgram'
+import { claudeProgramWithNoVersionList } from './claudeProgramWithNoVersionList'
 import { CodexSessions, type CodexSessionDeps } from '../../../src/agents/codex/main/codexSessions'
 import { SessionRuntime } from '../../../src/core/agent/sessionRuntime'
 import { BackgroundFile } from '../../../src/main/backgroundFile'
@@ -262,6 +264,7 @@ export function machineIn(world: World, name: string, m: MachineSetup): SshHost 
 
 export interface ClaudeSetup {
   machine: MachineSetup
+  program?: ClaudeProgram
   withPlugin?: boolean
   remoteTab?: RemoteTab
   workspaceOfEverySession?: string
@@ -281,6 +284,7 @@ export interface ClaudeSetup {
 }
 
 export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): ClaudeBackend {
+  const program = c.program ?? claudeProgramWithNoVersionList(world.userData)
   return new ClaudeBackend({
     pty,
     tracker: c.realTracker ?? {
@@ -301,7 +305,9 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       localHost(new GithubRepos(), { moreSkillFoldersEveryAccountReads: () => [] }),
       (machine) => machineIn(world, machine, c.machine)
     ),
+    program,
     launchHere: {
+      claudeIn: (folder: string) => program.forATabIn(folder),
       writeConductorMarker: (tabId: string, role: string) =>
         writeConductorMarker(world.regDir, tabId, role),
       handOverOwnerWords: (tabId: string, words: string) =>

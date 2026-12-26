@@ -10,7 +10,11 @@ export const NO_USAGE: AgentUsage = {
 
 export const NO_SEARCH: AgentSearch = {
   rows: () => [],
-  snippets: () => ({ streamed: Promise.resolve(), said: Promise.resolve([]) })
+  snippets: () => ({
+    streamed: Promise.resolve(),
+    machinesAnswered: Promise.resolve(),
+    said: Promise.resolve([])
+  })
 }
 
 export const NOTHING_FOR_THE_MACHINE: AgentMachinePackage = {

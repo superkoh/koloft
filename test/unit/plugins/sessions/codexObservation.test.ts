@@ -36,7 +36,12 @@ function fixture(leftRunning?: ConstructorParameters<typeof CodexObservation>[2]
     (event) => {
       events.push(event)
       if (event.type === 'bound') return runtime.forget(TAB)
-      if (event.type === 'turn-failed' || event.type === 'left-turn') return
+      if (
+        event.type === 'turn-failed' ||
+        event.type === 'left-turn' ||
+        event.type === 'interrupted'
+      )
+        return
       const turn = turnOf(event)
       if (turn) runtime.recordTurn(TAB, turn)
       else if (event.type === 'background-changed') runtime.setBackground(TAB, event.items)
@@ -1652,6 +1657,25 @@ describe('CodexObservation — what each turn said', () => {
       { type: 'stop', failed: 'stream disconnected' },
       { type: 'stop' },
       { type: 'stop' }
+    ])
+  })
+
+  it('an ended turn says whether Codex used a tool in it', () => {
+    const f = fixture()
+    f.bind()
+    const ls = { type: 'commandExecution', id: 'c1', status: 'completed', command: 'ls' }
+    for (const [id, tools] of [
+      ['no-tool', []],
+      ['a-tool', [ls]]
+    ] as const) {
+      f.server('turn/started', { turn: { id } })
+      for (const item of [userMessage('go'), ...tools, agentMessage('Done.', 'final_answer')])
+        f.server('item/completed', { turnId: id, item })
+      f.server('turn/completed', { turn: { id, status: 'completed' } })
+    }
+    expect(f.events.flatMap((e) => (e.type === 'turn-ended' ? [!!e.turn.usedATool] : []))).toEqual([
+      false,
+      true
     ])
   })
 

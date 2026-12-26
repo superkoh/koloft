@@ -292,6 +292,9 @@ const UNTRUSTED = 'untrusted'
 export const couldNotReadTheProject = (why: string): string =>
   `Koloft could not read this project's Codex settings, so Codex runs without them. ${why}`
 
+export const READ_ONCE_SIGNED_IN =
+  "This machine asks you to sign in first: sign in in a session's tab there, and the next Codex session reads them."
+
 export const couldNotReadItsAgentsMd = (why: string): string =>
   `Koloft could not read this project's AGENTS.md, so Codex works without it. ${why}`
 

@@ -2054,13 +2054,12 @@ test.describe(() => {
       expect(savedAsleep(env, sessionA)).toBe(false)
       await isToldOnceAndThenLeftAloneWithoutAsking(env, sessionA, beforeWait, beforeQuiet)
 
-      const asksFile = path.join(env.home, 'fake-claude-asks-when-koloft-speaks')
-      fs.writeFileSync(asksFile, '/hold')
+      const onlyBHoldsWhenKoloftSpeaks = `fake-claude-asks-when-koloft-speaks-${sessionB}`
+      fs.writeFileSync(path.join(env.home, onlyBHoldsWhenKoloftSpeaks), '/hold')
       await rowByTab(page, tabB).click()
       const wokenRowB = wsRows(page, 'ws-b').and(page.locator('.ws-tab.active')).first()
       await expect(wokenRowB).not.toHaveAttribute('data-tab-id', tabB, { timeout: 30_000 })
       await expect(wokenRowB).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
-      fs.rmSync(asksFile, { force: true })
 
       const beforeSecond = timesNoted(env, sessionA, 'told to ask the owner')
       await doesATurnThatEndsAsUsual(page, tabA)

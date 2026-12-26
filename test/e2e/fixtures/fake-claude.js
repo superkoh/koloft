@@ -133,6 +133,7 @@ function writeCallLog(effCwd) {
       callLog,
       JSON.stringify({
         pid: process.pid,
+        program: process.argv[1],
         argv: rawArgv,
         cwd: launchCwd,
         effectiveCwd: effCwd,
@@ -352,7 +353,19 @@ function fireToolHooks(event, payload) {
       } catch {}
   }
 }
+// CC§44
+function showWhatTheOtherStartHooksSay(source) {
+  for (const { matcher, hooks: started } of (hooks?.SessionStart ?? []).slice(1)) {
+    if (!new RegExp(`^(${matcher || '.*'})$`).test(source)) continue
+    for (const { command } of started)
+      try {
+        const { systemMessage } = JSON.parse(cp.execSync(command, { encoding: 'utf8' }))
+        if (systemMessage) process.stdout.write(`\r\n${systemMessage}\r\n`)
+      } catch {}
+  }
+}
 function fireHook(event, payload) {
+  if (event === 'start') showWhatTheOtherStartHooksSay(payload.source)
   const cmd = hooks?.[EVENT_KEY[event]]?.[0]?.hooks?.[0]?.command
   if (!cmd) return ''
   // CC§1
@@ -991,7 +1004,9 @@ function peerTurn(content) {
     takeFromTheQueue(content)
     return handleLine(`/plan ${plan}`)
   }
-  const asksWhenKoloftSpeaks = path.join(home, 'fake-claude-asks-when-koloft-speaks')
+  const forAnySession = path.join(home, 'fake-claude-asks-when-koloft-speaks')
+  const forThisSession = `${forAnySession}-${sessionId}`
+  const asksWhenKoloftSpeaks = fs.existsSync(forThisSession) ? forThisSession : forAnySession
   const koloftSpeaks = content.includes(SAID_BY_KOLOFT) || content.includes(DISCORD_LINE)
   if (koloftSpeaks && fs.existsSync(asksWhenKoloftSpeaks)) {
     takeFromTheQueue(content)
@@ -1654,7 +1669,10 @@ function handleLine(line, peerMessage) {
           role: 'assistant',
           id: meta.id,
           model: meta.model,
-          content: [{ type: 'text', text: 'kicked it off' }],
+          content: [
+            { type: 'tool_use', name: 'Agent', input: { prompt: 'reported work' } },
+            { type: 'text', text: 'kicked it off' }
+          ],
           usage: meta.usage
         },
         cwd
@@ -2227,7 +2245,10 @@ function handleLine(line, peerMessage) {
         timestamp: new Date().toISOString(),
         message: {
           role: 'assistant',
-          content: [{ type: 'text', text: prompt ? 'Wakeup scheduled' : 'Loop stopped' }]
+          content: [
+            { type: 'tool_use', name: 'ScheduleWakeup', input: { prompt } },
+            { type: 'text', text: prompt ? 'Wakeup scheduled' : 'Loop stopped' }
+          ]
         },
         cwd
       }
@@ -2258,7 +2279,8 @@ function handleLine(line, peerMessage) {
     allowed,
     keyed,
     dialogKeys = (key) => key,
-    toolUseResult = () => undefined
+    toolUseResult = () => undefined,
+    { call = { name, input }, beforeItsStop = async () => {} } = {}
   ) => {
     const toolUseId = `toolu_ask_${Date.now()}`
     fireHook('prompt', {
@@ -2283,7 +2305,7 @@ function handleLine(line, peerMessage) {
         timestamp: new Date().toISOString(),
         message: {
           role: 'assistant',
-          content: [{ type: 'tool_use', id: toolUseId, name, input }]
+          content: [{ type: 'tool_use', id: toolUseId, ...call }]
         },
         cwd
       }
@@ -2358,6 +2380,7 @@ function handleLine(line, peerMessage) {
         cwd
       }
     ])
+    await beforeItsStop()
     fireHook('stop', { hook_event_name: 'Stop' })
     process.stdout.write(`[fake-claude] ${picked}\r\n> `)
   }
@@ -2390,6 +2413,33 @@ function handleLine(line, peerMessage) {
       (given) => picked(Object.fromEntries(questions.map((q, i) => [q.question, given[i]]))),
       questionDialogKeys(questions),
       () => answers && { ...input, answers, annotations: {} }
+    )
+  }
+  // CC§8
+  if (text.startsWith('/mcp-sign-in ')) {
+    const server = text.slice('/mcp-sign-in '.length)
+    const question = `MCP server "${server}" needs you to sign in to use this tool. Sign in now?`
+    const labels = ['Not now', 'Sign in with browser']
+    const signedIn = async ([label]) => {
+      if (label === labels[0]) return 'Not signed in'
+      dialogOnScreen = false
+      await untilExists(path.join(home, 'go-signed-in'))
+      return 'Signed in and searched'
+    }
+    return ask(
+      'AskUserQuestion',
+      {
+        questions: [{ question, header: 'MCP', options: labels.map((label) => ({ label })) }],
+        metadata: { source: 'mcp_step_up_reauth' }
+      },
+      () => 'Answered by its hook',
+      signedIn,
+      questionDialogKeys([{ question, labels, multiSelect: false }]),
+      () => undefined,
+      {
+        call: { name: `mcp__${server}__search`, input: {} },
+        beforeItsStop: () => untilExists(path.join(home, 'go-stop'))
+      }
     )
   }
   if (text.startsWith('/bash ')) {

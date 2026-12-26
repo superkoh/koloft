@@ -1,5 +1,5 @@
 import type { Machine } from '../../../main/host/machine'
-import { needsSignIn, problemOf, sshLinkBroke } from '../../../main/remote/ssh'
+import { needsSignIn, problemOf, sshLinkBroke, WantsSignIn } from '../../../main/remote/ssh'
 import { backgroundTasksIn, type AgyBackgroundTask } from './agyApi'
 import { parseAnnotationTitle, type SummaryRow } from './agyStore'
 import {
@@ -102,6 +102,7 @@ export class AgyMachineOutOfReach extends Error {}
 
 export async function agyConversations(machine: Machine): Promise<SummaryRow[]> {
   const r = await machine.run(listAgyCmd())
+  if (needsSignIn(r)) throw new WantsSignIn(problemOf(r))
   if (sshLinkBroke(r)) throw new AgyMachineOutOfReach(problemOf(r))
   if (r.code !== 0) throw new Error(problemOf(r))
   const rows: unknown = JSON.parse(r.stdout.toString('utf8') || '[]')
