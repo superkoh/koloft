@@ -80,6 +80,16 @@ function cutAtTheRowEnd(term: Terminal, ref: Ref, colOf: number[], widthAt: numb
   return last + widthAt[last] >= term.cols
 }
 
+// CC§12 PLATFORM§21
+function commandClickKeptFromTheProgram(term: Terminal): (press: MouseEvent) => void {
+  return (press) => {
+    if (press.button !== 0 || !press.metaKey || term.modes.mouseTrackingMode === 'none') return
+    press.preventDefault()
+    press.stopPropagation()
+    term.focus()
+  }
+}
+
 // PLATFORM§21
 export function fileLinkProvider(
   term: Terminal,
@@ -87,6 +97,7 @@ export function fileLinkProvider(
 ): ILinkProvider {
   let asked = 0
   let lookupOnItsWay: Promise<unknown> = Promise.resolve()
+  const keepCommandClick = commandClickKeptFromTheProgram(term)
   return {
     provideLinks(y, callback) {
       const ask = ++asked
@@ -127,6 +138,8 @@ export function fileLinkProvider(
               end: { x: last + widthAt[last], y }
             },
             text: ref.text,
+            hover: () => term.screenElement?.addEventListener('mousedown', keepCommandClick),
+            leave: () => term.screenElement?.removeEventListener('mousedown', keepCommandClick),
             activate: (event) => {
               if (!event.metaKey) return
               useStore
