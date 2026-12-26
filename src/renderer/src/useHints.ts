@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { fillsOf, onIn } from './pluginUi'
 import { PART_HINT } from './slots'
-import { firedHints, selectorOf, type ActiveHint, type HintFire, type HintSnapshot } from './hints'
+import {
+  asksOffScreen,
+  firedHints,
+  rowSelector,
+  selectorOf,
+  type ActiveHint,
+  type HintFire,
+  type HintSnapshot
+} from './hints'
 import { hintOn, tipNumber } from '@core/hints'
 import { aDialogIsOpen, onceNoDialogIsOpen } from './dialogOpen'
 import { panelIsOpen, panelTabId, useStore } from './store'
@@ -67,6 +75,7 @@ export function useHints(): ActiveHint | null {
       if (done || Date.now() < readyAt) return
       const st = useStore.getState()
       if (!hintOn(next.id, onIn(st.settings))) return drop()
+      if (st.settingsOpen || st.update.open || st.welcomeActive) return
       if (aDialogIsOpen()) {
         stopWaitingOnTheDialog ??= onceNoDialogIsOpen(() => {
           stopWaitingOnTheDialog = undefined
@@ -77,6 +86,10 @@ export function useHints(): ActiveHint | null {
       if (next.id === 'workbench') {
         if (!mainHasAnsweredPanelState(st)) return
         if (panelShownOf(st)) return drop()
+      }
+      if (next.id === 'approval') {
+        const asking = st.sessions.find((x) => rowSelector(x.tabId) === next.selector)
+        if (!asking || !asksOffScreen(asking, st.activeTabId)) return drop()
       }
       if (!document.querySelector(selectorOf(next, panelShownOf(st), st.settings.sidebarHidden)))
         return
