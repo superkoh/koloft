@@ -212,7 +212,7 @@ export class OwnCopy implements AgentCli {
     }))
     const runtime = await resolveCliRuntime(spec, { ...options, ownCopiesBestFirst })
     if (runtime.isKoloftsCopy) void this.noteUsed(runtime.version)
-    return { ...runtime, chosenBySettingsIn: this.facts.settingsFileToWatch(runtime.env) }
+    return { ...runtime, settingsFileToWatch: this.facts.settingsFileToWatch(runtime.env) }
   }
 
   private goesBeforeOurCopy(theirs: string, ours: string): boolean {

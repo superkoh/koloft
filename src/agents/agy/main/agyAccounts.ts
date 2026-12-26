@@ -92,7 +92,17 @@ export const SHARED_FILES = [
   'GEMINI.md'
 ]
 
-const settingsFile = (dir: string): string => path.join(dir, AGY_APP_DIR, 'settings.json')
+export const agySettingsFile = (dir: string): string => path.join(dir, AGY_APP_DIR, 'settings.json')
+
+// AGY§4 AGY§43
+export function settingsTabsRunOn(userData: string, ownersGemini: string): string[] {
+  const owners = readJson(agySettingsFile(ownersGemini))
+  const homes = path.join(userData, AGY_HOMES)
+  const accounts = fs.existsSync(homes) ? fs.readdirSync(homes) : []
+  const inAccounts = accounts.map((name) => readJson(agySettingsFile(path.join(homes, name))))
+  return [...new Set([{}, ...inAccounts].map((own) => agyJsonText({ ...own, ...owners })))]
+}
+
 const hooksFile = (dir: string): string => path.join(dir, 'config', 'hooks.json')
 export const agyTokenFile = (dir: string): string =>
   path.join(dir, AGY_APP_DIR, 'antigravity-oauth-token')
@@ -270,8 +280,8 @@ const NO_FLICKERING_RENDERING = { altScreenMode: 'always' }
 // AGY§4 AGY§5 AGY§11
 export function mergeAgySettings(home: string, ownersGemini: string, k: KoloftSettings): void {
   writeAgyJson(
-    settingsFile(home),
-    mergedAgySettings(readJson(settingsFile(home)), readJson(settingsFile(ownersGemini)), k)
+    agySettingsFile(home),
+    mergedAgySettings(readJson(agySettingsFile(home)), readJson(agySettingsFile(ownersGemini)), k)
   )
 }
 
@@ -472,7 +482,7 @@ export function quotaAModelDrawsOn(model: string | undefined): QuotaThatCounts {
 
 // AGY§6
 export function agyApiKeyRoute(home: string): boolean {
-  return readJson(settingsFile(home)).modelProvider === 'gemini'
+  return readJson(agySettingsFile(home)).modelProvider === 'gemini'
 }
 
 // AGY§6
@@ -482,14 +492,14 @@ export const agyKeyOnDisk = (userData: string, name: string): boolean =>
 // AGY§6
 export function setAgyApiKeyRoute(home: string, on: boolean): void {
   if (on === agyApiKeyRoute(home)) return
-  const own = readJson(settingsFile(home))
+  const own = readJson(agySettingsFile(home))
   if (on) own.modelProvider = 'gemini'
   else delete own.modelProvider
-  writeAgyJson(settingsFile(home), own)
+  writeAgyJson(agySettingsFile(home), own)
 }
 
 export function ownersTitleCommand(ownersGemini: string): string | undefined {
-  return titleCommandIn(readJson(settingsFile(ownersGemini)))
+  return titleCommandIn(readJson(agySettingsFile(ownersGemini)))
 }
 
 export function titleCommandIn(settings: Record<string, unknown>): string | undefined {
@@ -556,7 +566,7 @@ export function oneShotAgyHome(
       before = fs.readFileSync(token, 'utf8')
       fs.writeFileSync(copy, before, { mode: 0o600 })
     }
-    if (apiKey) writeAgyJson(settingsFile(dir), { modelProvider: 'gemini' })
+    if (apiKey) writeAgyJson(agySettingsFile(dir), { modelProvider: 'gemini' })
     writeTheAgentWithNoTools(dir)
   } catch (err) {
     endAgyOneShots(dir)
@@ -593,7 +603,7 @@ export function trustsIn(dir: string, ...settings: Record<string, unknown>[]): b
 }
 
 export function agyTrustsFolder(home: string, dir: string): boolean {
-  return trustsIn(dir, readJson(settingsFile(home)))
+  return trustsIn(dir, readJson(agySettingsFile(home)))
 }
 
 // ADR-0026 AGY§5

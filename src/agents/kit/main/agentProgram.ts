@@ -21,10 +21,10 @@ async function stampOf(name: string): Promise<string | undefined> {
   }
 }
 
-const filesOf = async ({ binary, theirs, chosenBySettingsIn }: CliRuntime): Promise<string> =>
+const filesOf = async ({ binary, theirs, settingsFileToWatch }: CliRuntime): Promise<string> =>
   (
     await Promise.all(
-      [binary, theirs?.binary, chosenBySettingsIn].map((file) => file && stampOf(file))
+      [binary, theirs?.binary, settingsFileToWatch].map((file) => file && stampOf(file))
     )
   ).join('\n')
 

@@ -4,12 +4,16 @@ import path from 'path'
 import { execFile } from 'child_process'
 import { shq } from '@shared/shellQuote'
 import { minorLineOf, resolveCliRuntime, type CliSpec } from '../../../main/cliRuntime'
-import { isNewer } from '../../../main/releaseNotes'
 import type { ListOfTestedVersions, VersionsNow } from '../../../main/testedVersions'
 import { OwnCopy, type AgentCli } from '@agents/kit/main/ownCopy'
 import { agent } from '../agent'
 import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
-import { AGY_FILE_CREDENTIALS, withoutAnotherAccountsSignIn } from './agyAccounts'
+import {
+  AGY_FILE_CREDENTIALS,
+  agySettingsFile,
+  settingsTabsRunOn,
+  withoutAnotherAccountsSignIn
+} from './agyAccounts'
 import { AGY_UPDATE_TIMEOUT_MS, MIN_AGY_VERSION, TESTED_AGY_VERSION } from './agyMinimum'
 import { AGY_APP_DIR, ownersGeminiDir } from './agyStore'
 
@@ -24,7 +28,6 @@ const AGY: Omit<CliSpec, 'testedLine'> = {
   version: /^(\d+)\.(\d+)\.(\d+)/m,
   installedOffPath: (env) => path.join(env.HOME || '', '.local', 'bin', 'agy')
 }
-const HOW_TO_UPDATE = 'Run "agy update"'
 
 // AGY§43
 const GOOGLE_SIGNS_AS_TEAM = 'EQHXZ8M8AV'
@@ -47,18 +50,17 @@ rm -rf "$unpacking"`
 const WITH_NOTHING_SENT_OUT = '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))'
 const SETTINGS_ARE_READ_WITHIN_MS = 8000
 
-const theirSettings = (env: NodeJS.ProcessEnv): string =>
-  path.join(ownersGeminiDir(env), AGY_APP_DIR, 'settings.json')
-
 // AGY§43
-async function canReadTheirSettings(binary: string, env: NodeJS.ProcessEnv): Promise<boolean> {
-  const theirs = theirSettings(env)
-  if (!fs.existsSync(theirs)) return true
+async function canReadSettings(
+  binary: string,
+  env: NodeJS.ProcessEnv,
+  settings: string
+): Promise<boolean> {
   const gemini = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'koloft-agy-settings-'))
   const log = path.join(gemini, 'agy.log')
   try {
     fs.mkdirSync(path.join(gemini, AGY_APP_DIR))
-    fs.copyFileSync(theirs, path.join(gemini, AGY_APP_DIR, 'settings.json'))
+    fs.writeFileSync(agySettingsFile(gemini), settings, { mode: 0o600 })
     await new Promise<void>((ended) => {
       execFile(
         '/usr/bin/sandbox-exec',
@@ -88,6 +90,16 @@ async function canReadTheirSettings(binary: string, env: NodeJS.ProcessEnv): Pro
   }
 }
 
+async function canReadTheSettingsTabsRunOn(
+  userData: string,
+  binary: string,
+  env: NodeJS.ProcessEnv
+): Promise<boolean> {
+  const everyTabs = settingsTabsRunOn(userData, ownersGeminiDir(env))
+  const read = await Promise.all(everyTabs.map((s) => canReadSettings(binary, env, s)))
+  return read.every(Boolean)
+}
+
 export const agyVersionsNow = (list: ListOfTestedVersions): VersionsNow =>
   list.of(agent.id, { tested: TESTED_AGY_VERSION, minimum: MIN_AGY_VERSION })
 
@@ -95,9 +107,9 @@ const agyOwnCopy = (userData: string, list: ListOfTestedVersions): OwnCopy =>
   new OwnCopy({
     spec: AGY,
     minVersion: MIN_AGY_VERSION,
-    howToUpdate: HOW_TO_UPDATE,
-    canReadTheSettings: canReadTheirSettings,
-    settingsFileToWatch: theirSettings,
+    howToUpdate: 'Run "agy update"',
+    canReadTheSettings: (binary, env) => canReadTheSettingsTabsRunOn(userData, binary, env),
+    settingsFileToWatch: (env) => agySettingsFile(ownersGeminiDir(env)),
     versionsNow: () => agyVersionsNow(list),
     makersTeam: GOOGLE_SIGNS_AS_TEAM,
     userData,
@@ -113,14 +125,14 @@ function thePersonsOwnAgy(copy: OwnCopy): AgentCli {
   const testedLine = minorLineOf(TESTED_AGY_VERSION)
   let updateTried = false
   return {
-    product: AGY.cliName,
-    minVersion: MIN_AGY_VERSION,
-    howToUpdate: HOW_TO_UPDATE,
+    product: copy.product,
+    minVersion: copy.minVersion,
+    howToUpdate: copy.howToUpdate,
     updatingNow: 'Updating it now…',
     find: () => resolveCliRuntime({ ...AGY, testedLine }),
     updateIsDue: () => !updateTried,
     runsAnotherThanWanted: () => false,
-    isNewerThanTested: (version) => isNewer(minorLineOf(version), testedLine),
+    isNewerThanTested: (version) => copy.isNewerThanTested(version),
     takenBack: () => false,
     noteUsed: async () => {},
     removeCopiesNobodyUses: () => copy.removeCopiesNobodyUses(),

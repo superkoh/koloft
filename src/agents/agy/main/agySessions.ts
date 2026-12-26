@@ -24,7 +24,6 @@ import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
 import { resolvePricing } from '@core/agent/prices'
 import { minorLineOf } from '../../../main/cliRuntime'
 import { agyCli, agyVersionsNow, NEVER_UPDATES_ITSELF } from './agyRuntime'
-import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
 import type { KoloftSessions, ToolShim } from '../../../main/agentServices'
 import type { OpenShim } from '../../../main/openShimScript'
 import type { RestsWhen } from '../../../main/terminals/wire'
@@ -74,7 +73,6 @@ import {
   type TokenTotals
 } from './agyStore'
 import {
-  AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
   agyAccountEnv,
   withoutAnotherAccountsSignIn,
   agyJsonText,
@@ -329,7 +327,7 @@ interface AgyRun extends StoredRun {
   log: LineTail
   logFromBeforeThisRunNotTakenUp?: boolean
   title?: AgyTitleState
-  runsOn?: string
+  runsOnModel?: string
   ownPick?: OwnPick
   givenTitle?: string
   titleChase?: {
@@ -683,7 +681,7 @@ type AgyTabFacts = Pick<
   | 'firstLine'
   | 'account'
   | 'ownPick'
-  | 'runsOn'
+  | 'runsOnModel'
   | 'brain'
 > & {
   apiToken: string
@@ -1119,7 +1117,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   // AGY§43
   private sayOnceThatTheirsIsNewer(): void {
     const { runs } = this.program
-    if (!runs?.isKoloftsCopy || !runs.theirs || !isNewer(runs.theirs.version, runs.version)) return
+    if (!runs?.theirs || !isNewer(runs.theirs.version, runs.version)) return
     const { version, binary, theirs } = runs
     const told = thatTheirsIsNewer('Antigravity CLI', version, theirs.version, path.dirname(binary))
     try {
@@ -1210,9 +1208,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private followOwnPick(run: AgyRun, { model, effort }: AgyTitleState): void {
     if (!model || !effort) return
     const now = { model: agyModelIdOfLabel(model), effort }
-    const runsOn = `${shortModelName(this.id, now.model)} ${effort}`
-    const changed = !!run.runsOn && run.runsOn !== runsOn
-    run.runsOn = runsOn
+    const runsOnModel = `${shortModelName(this.id, now.model)} ${effort}`
+    const changed = !!run.runsOnModel && run.runsOnModel !== runsOnModel
+    run.runsOnModel = runsOnModel
     if (changed) run.ownPick = now
     else if (run.ownPick && !run.ownPick.model) run.ownPick = { ...run.ownPick, model: now.model }
     else return
@@ -1371,7 +1369,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       }
       bound = run
       this.startTicking()
-      this.sayOnceThatTheirsIsNewer()
+      if (!conductor && !opts.scheduled && !opts.ownerWords) this.sayOnceThatTheirsIsNewer()
       return run
     } catch (error) {
       this.parsers.delete(tabId)
@@ -1456,7 +1454,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   private factsOf(run: AgyRun, apiToken: string, shim: OpenShim): AgyTabFacts {
     const { cwd, workspace, permission, bypassing, launchName, givenTitle } = run
-    const { firstLine, account, ownPick, runsOn, brain, agentTools } = run
+    const { firstLine, account, ownPick, runsOnModel, brain, agentTools } = run
     return {
       cwd,
       workspace,
@@ -1467,7 +1465,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       firstLine,
       account,
       ownPick,
-      runsOn,
+      runsOnModel,
       brain,
       apiToken,
       shim,
