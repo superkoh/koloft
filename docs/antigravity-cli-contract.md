@@ -3645,8 +3645,10 @@ was not run.
 - `-p` and `models` go on with the defaults and exit 0. The log says it: "failed to load
   cli settings, using defaults: invalid settings: …", and "CLI settings initialized" either
   way. `agy --gemini_dir=<a new folder holding only settings.json> --log-file=<file> models`
-  under `sandbox-exec` with no network writes both lines in 0.3 to 1.6 s and touches nothing
-  outside that folder (1.4.0, 1.5.16, 1.6.4).
+  under `sandbox-exec` with `(deny network-outbound (remote ip "*:*"))` writes both lines in
+  0.3 to 1.6 s and touches nothing outside that folder (1.4.0, 1.5.16, 1.6.4). That rule
+  refuses TCP and UDP to any address. `(deny network*)` is too strict: agy stops with
+  "listen tcp 127.0.0.1:0: bind: operation not permitted" before it reads the settings.
 - In `hooks.json` an unknown event, hook field or option is ignored, but one hook of an
   unknown `type` makes agy drop the whole file, Koloft's hook with it (1.4.0, 1.5.32,
   1.6.4 alike). `command` is the only type so far.

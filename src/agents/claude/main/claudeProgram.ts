@@ -136,7 +136,7 @@ export class ClaudeProgram {
 
   async forATabIn(folder: string): Promise<ClaudeForATab> {
     if (!this.mayRunItsCopy) return THE_PERSONS_OWN
-    await this.program.lookAgainIfAProgramChanged()
+    await this.program.lookAgainIfAFileChanged()
     await this.program.availability()
     if (this.couldNotTell) return THE_PERSONS_OWN
     const { available, reason } = await this.program.availabilityForATab()
@@ -161,7 +161,7 @@ export class ClaudeProgram {
 
   async envForAOneShot(): Promise<Record<string, string>> {
     if (!this.mayRunItsCopy) return {}
-    await this.program.lookAgainIfAProgramChanged()
+    await this.program.lookAgainIfAFileChanged()
     await this.program.availability()
     const copy = await this.theCopyIn(os.tmpdir())
     return copy && !copy.givesWayToTheirs

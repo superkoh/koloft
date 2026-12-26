@@ -44,12 +44,15 @@ mv -f "$unpacking/antigravity" "$KOLOFT_COPY_FOLDER/agy"
 rm -rf "$unpacking"`
 
 // AGY§43
-const WITH_NO_NETWORK = '(version 1)(allow default)(deny network*)'
+const WITH_NOTHING_SENT_OUT = '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))'
 const SETTINGS_ARE_READ_WITHIN_MS = 8000
+
+const theirSettings = (env: NodeJS.ProcessEnv): string =>
+  path.join(ownersGeminiDir(env), AGY_APP_DIR, 'settings.json')
 
 // AGY§43
 async function canReadTheirSettings(binary: string, env: NodeJS.ProcessEnv): Promise<boolean> {
-  const theirs = path.join(ownersGeminiDir(env), AGY_APP_DIR, 'settings.json')
+  const theirs = theirSettings(env)
   if (!fs.existsSync(theirs)) return true
   const gemini = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'koloft-agy-settings-'))
   const log = path.join(gemini, 'agy.log')
@@ -59,7 +62,14 @@ async function canReadTheirSettings(binary: string, env: NodeJS.ProcessEnv): Pro
     await new Promise<void>((ended) => {
       execFile(
         '/usr/bin/sandbox-exec',
-        ['-p', WITH_NO_NETWORK, binary, `--gemini_dir=${gemini}`, `--log-file=${log}`, 'models'],
+        [
+          '-p',
+          WITH_NOTHING_SENT_OUT,
+          binary,
+          `--gemini_dir=${gemini}`,
+          `--log-file=${log}`,
+          'models'
+        ],
         {
           env: { ...env, ...AGY_FILE_CREDENTIALS, ...NEVER_UPDATES_ITSELF },
           timeout: SETTINGS_ARE_READ_WITHIN_MS
@@ -87,6 +97,7 @@ const agyOwnCopy = (userData: string, list: ListOfTestedVersions): OwnCopy =>
     minVersion: MIN_AGY_VERSION,
     howToUpdate: HOW_TO_UPDATE,
     canReadTheSettings: canReadTheirSettings,
+    settingsFileToWatch: theirSettings,
     versionsNow: () => agyVersionsNow(list),
     makersTeam: GOOGLE_SIGNS_AS_TEAM,
     userData,

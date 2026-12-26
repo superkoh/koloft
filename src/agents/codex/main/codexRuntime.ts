@@ -37,6 +37,7 @@ export const codexOwnCopy = (userData: string, list: ListOfTestedVersions): OwnC
     howToUpdate: 'Run "codex update"',
     // CODEX§22
     canReadTheSettings: (binary, env) => endsWell(binary, ['features', 'list'], env),
+    settingsFileToWatch: () => undefined,
     versionsNow: () => codexVersionsNow(list),
     makersTeam: OPENAI_SIGNS_AS_TEAM,
     userData,

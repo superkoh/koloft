@@ -46,6 +46,7 @@ export const claudeOwnCopy = (userData: string, list: ListOfTestedVersions): Own
     minVersion: MIN_CLAUDE_VERSION,
     howToUpdate: 'Run "claude update"',
     canReadTheSettings: async () => true,
+    settingsFileToWatch: () => undefined,
     versionsNow: () => claudeVersionsNow(list),
     makersTeam: ANTHROPIC_SIGNS_AS_TEAM,
     userData,

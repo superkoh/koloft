@@ -16,6 +16,7 @@ export interface CliRuntime {
   verified: boolean
   isKoloftsCopy: boolean
   theirs?: { binary: string; version: string }
+  chosenBySettingsIn?: string
 }
 
 export type WhyNoCli =
