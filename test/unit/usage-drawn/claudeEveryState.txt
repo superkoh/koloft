@@ -1,8 +1,8 @@
 == the pill
-<button class="tbu" aria-label="15 accounts, pool 79%, highest 100%, 10 usable, 2 walled" aria-expanded="true">
+<button class="tbu" aria-label="15 accounts, pool 73%, highest 100%, 10 usable, 2 walled" aria-expanded="true">
 <span class="tbu-group">
 <span class="tbu-bar total stale">
-<i class="tbu-fill warn" style="height: 79%;">
+<i class="tbu-fill warn" style="height: 73%;">
 </i>
 </span>
 <span class="tbu-bar">
@@ -26,7 +26,7 @@
 </i>
 </span>
 <span class="tbu-bar">
-<i class="tbu-fill bad" style="height: 92%;">
+<i class="tbu-fill" style="height: 40%;">
 </i>
 </span>
 <span class="tbu-bar">
@@ -99,12 +99,12 @@
 </span>
 </div>
 <div class="tbu-cell">
-<span class="acct-meter warn" data-win="7d">
+<span class="acct-meter" data-win="7d">
 <span class="m-track">
-<span class="m-fill" style="width: 71%;">
+<span class="m-fill" style="width: 61%;">
 </span>
 </span>
-<span class="m-pct">⟨71⟩⟨%⟩</span>
+<span class="m-pct">⟨61⟩⟨%⟩</span>
 </span>
 </div>
 <div class="tbu-cell">
@@ -273,13 +273,13 @@
 </span>
 <span class="tbu-cell-sub" aria-hidden="true">⟨in 2h 00m⟩</span>
 </div>
-<div class="tbu-cell" role="group" aria-label="7d rate limited, reset due">
-<span class="acct-meter bad" data-win="7d">
+<div class="tbu-cell" role="group" aria-label="7d reset due">
+<span class="acct-meter" data-win="7d">
 <span class="m-track">
-<span class="m-fill" style="width: 100%;">
+<span class="m-fill" style="width: 0%;">
 </span>
 </span>
-<span class="m-pct">⟨100⟩⟨%⟩</span>
+<span class="m-pct">⟨0⟩⟨%⟩</span>
 </span>
 <span class="tbu-cell-sub" aria-hidden="true">⟨due⟩</span>
 </div>
@@ -706,13 +706,13 @@
 </span>
 <span class="m-pct">⟨40⟩⟨%⟩</span>
 </span>
-<span class="acct-meter bad" data-win="7d">
+<span class="acct-meter" data-win="7d">
 <span class="m-label">⟨7d⟩</span>
 <span class="m-track">
-<span class="m-fill" style="width: 100%;">
+<span class="m-fill" style="width: 0%;">
 </span>
 </span>
-<span class="m-pct">⟨100⟩⟨%⟩</span>
+<span class="m-pct">⟨0⟩⟨%⟩</span>
 </span>
 <span class="acct-note">⟨5h resets ⟩⟨11:30⟩</span>
 </div>
