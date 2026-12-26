@@ -9,6 +9,7 @@ import { CODEX_TMP_FOLDER } from '../../src/agents/codex/main/codexLeftovers'
 import { codexSessionKey } from '../../src/agents/codex/main/codexSessionKey'
 import { agySessionKey } from '../../src/agents/agy/main/agySessionKey'
 import { parseProcessTable } from '../../src/main/processTable'
+import { LIVE_PID_NOT_OURS_TO_SIGNAL } from './helpers/pidNotOursToSignal'
 
 const SID = '1b6fa18b-8f8d-44ae-8ff1-718bb0f9556d'
 const OTHER = 'bfa0a674-0000-4000-8000-000000000000'
@@ -103,12 +104,13 @@ describe('programs a session left running on their own', () => {
 })
 
 describe('Codex tab folders left by a Koloft run that has ended are removed, a live run’s are kept', () => {
-  it('removes only a folder named after a run that is gone; an older Koloft’s folder, which names no run, is kept even when its id starts with digits', () => {
+  it('removes only a folder named after a run that is gone, never one whose run is alive but not this one’s to signal; an older Koloft’s folder, which names no run, is kept even when its id starts with digits', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'leftover-folders-'))
     const endedRun = spawnSync('true').pid
     const names = {
       live: `koloft-cx-${ownedByThisRun('AbC123')}`,
       liveOpen: `koloft-cx-open-${ownedByThisRun('0f0e')}`,
+      liveNotOursToSignal: `koloft-cx-${LIVE_PID_NOT_OURS_TO_SIGNAL}-AbC123`,
       ended: `koloft-cx-${endedRun}-AbC123`,
       endedOpen: `koloft-cx-open-${endedRun}-0f0e`,
       olderKoloft: 'koloft-cx-ZzOld1',
@@ -123,6 +125,7 @@ describe('Codex tab folders left by a Koloft run that has ended are removed, a l
       [
         names.live,
         names.liveOpen,
+        names.liveNotOursToSignal,
         names.olderKoloft,
         names.olderKoloftOpen,
         names.someoneElse

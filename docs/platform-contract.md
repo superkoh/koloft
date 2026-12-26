@@ -5667,6 +5667,18 @@ Koloft dependents: `src/main/sealedSecrets.ts` and the move from the older items
   only once the member was killed too. A leader killed but not yet reaped (a zombie)
   still counts: the group read "there" in the same tick as the kill and `ESRCH` once
   Node's event loop had run and reaped it.
+- **On macOS a group left with only zombies answers `EPERM`, not "there"**, while the
+  zombie's own pid still answers "there" (`process.kill(pid, 0)` succeeds); both answer
+  `ESRCH` once it is reaped. So for a group `EPERM` can mean "nothing left to signal",
+  where for one pid it means "alive, but not yours to signal" (pid 1 asked by a plain
+  user). 2026-12-26, macOS 27.2 arm64, a forked child that led its own group and was
+  reaped four seconds after it ended.
+- **A macOS sandbox that denies signals answers `EPERM` for a live pid outside it, and so
+  does Codex's own sandbox.** Under `sandbox-exec` with `(deny signal)`, and under
+  `codex sandbox` with no config (Codex CLI 0.177.3), `kill -0 <live pid>` in `/bin/bash`
+  ended 1 with `kill: (<pid>) - Operation not permitted`. `/bin/ps` does not start in the
+  first one, so the words of `kill` are what is left to tell a live process from an ended
+  one there. 2026-12-26, macOS 27.2 arm64.
 - **A group's id is not given to a new process while the group has any member**
   (POSIX: a process group ID is not reused until the group's lifetime ends), so a signal
   sent to `-pgid` while that check says "there" cannot reach a stranger.
@@ -5675,7 +5687,9 @@ Koloft dependents: `src/main/sealedSecrets.ts` and the move from the older items
 
 Koloft dependents: `src/agents/codex/main/codexTransport.ts` waits for a stopping Codex
 app-server's group with this check instead of reading the whole process list again, and
-signals `-pgid` only while the check says the group is there.
+signals `-pgid` only while the check says the group is there. `pidAlive`
+(`src/main/leftovers.ts`) and the scripts in the shim folder (`src/main/openShimScript.ts`)
+take `EPERM` for one pid as alive.
 
 ## §92 Electron fuses on a packaged app
 
