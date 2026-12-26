@@ -8,6 +8,7 @@ import { keysFor, typedPieces } from '@core/typeKeys'
 import { CLEAR_TO_LINE_START } from '@shared/lineEditKeys'
 import { str } from '@core/whatItDid'
 import { sleep } from '@core/sleep'
+import { record } from '@core/unknownValue'
 import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   ESC,
@@ -230,6 +231,12 @@ export function claudeKeysFor(
   return { keys: [YES.test(text) ? '1' : ESC] }
 }
 
+// CC§8
+function mcpSignInAskedOf(p: AskPayload): string | undefined {
+  const isASignIn = record(p.tool_input?.metadata).source === 'mcp_step_up_reauth'
+  return isASignIn && !p.agent_id ? questionsOf(p)[0]?.question : undefined
+}
+
 const ANSWERED_WITHOUT_RUNNING = new Set(['AskUserQuestion', 'ExitPlanMode'])
 
 // CC§14
@@ -279,6 +286,7 @@ export interface ClaudeAskDeps extends DraftsAsideDeps {
   showsDialogsClosing(tabId: string): boolean
   onThisMac(tabId: string): boolean
   onScreenNoSoonerThan(tabId: string): number
+  asksInTheBrowser(tabId: string, question: string): void
 }
 
 function readUnlessItsHookJustEnded(file: string): AskPayload | undefined {
@@ -413,6 +421,10 @@ export class ClaudeAsks implements AgentAsks {
     }
   }
 
+  asksChanged(tab: string): void {
+    for (const l of this.listeners) l.changed(tab)
+  }
+
   heard(tab: string, event: SessionEvent): void {
     if (event.type === 'asked')
       this.given.set(tab, { payload: event.ask, raw: JSON.stringify(event.ask) })
@@ -440,8 +452,10 @@ export class ClaudeAsks implements AgentAsks {
     if (!hook && given?.raw === raw) given.id = ask.id
     this.asks.set(tab, ask)
     this.unwatchedKeysSent.delete(tab)
+    const signIn = mcpSignInAskedOf(payload)
+    if (signIn) this.d.asksInTheBrowser(tab, signIn)
     if (hook) this.askHooks.set(tab, (this.askHooks.get(tab) ?? new Set()).add(hook))
-    for (const l of this.listeners) l.changed(tab)
+    this.asksChanged(tab)
     const pending = this.pending(ask)
     for (const l of this.listeners) l.asked(tab, pending)
   }

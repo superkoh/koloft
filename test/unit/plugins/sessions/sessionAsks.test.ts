@@ -1163,6 +1163,7 @@ describe('Claude Code: an ask its hook holds for an answer from Discord', () => 
       showsDialogsClosing: () => false,
       onThisMac: (tab) => tab === 'here',
       onScreenNoSoonerThan: () => Date.now(),
+      asksInTheBrowser: () => {},
       ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     const marker = (tab: string): boolean => fs.existsSync(path.join(dir, `${tab}.answerable`))
@@ -1181,6 +1182,7 @@ describe('Claude Code: an ask its hook holds for an answer from Discord', () => 
       showsDialogsClosing: () => false,
       onThisMac: () => true,
       onScreenNoSoonerThan: () => Date.now(),
+      asksInTheBrowser: () => {},
       ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     claude.answersMayComeFromElsewhere('here', true)
@@ -1289,6 +1291,7 @@ describe('Claude Code: an ask read from its transcript', () => {
       showsDialogsClosing: () => false,
       onThisMac: () => true,
       onScreenNoSoonerThan: () => Date.now(),
+      asksInTheBrowser: () => {},
       ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     const ask = QUESTION as AskPayload
@@ -1329,6 +1332,7 @@ describe('Claude Code: a question in a tab on another machine', () => {
       permissionClass: () => 'prompting',
       showsDialogsClosing: () => false,
       onThisMac: () => false,
+      asksInTheBrowser: () => {},
       onScreenNoSoonerThan: () => pullBefore,
       ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })

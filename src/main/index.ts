@@ -1090,7 +1090,8 @@ function asksThroughKoloft(tabId: string): boolean {
     !!instructionAsks?.asking(tabId) ||
     !!connectorWriteAsks?.asking(tabId) ||
     !!connectorSetupHost?.keyAskOf(tabId) ||
-    tabsWithAPageWaiting.has(tabId)
+    tabsWithAPageWaiting.has(tabId) ||
+    !!sessionOfTab(tabId)?.asksInTheBrowser
   )
 }
 function waitsOnTheOwnerNow(tabId: string): boolean {
@@ -1107,7 +1108,8 @@ function followItsAsk(tabId: string): void {
       asked:
         askingOf(tabId) ??
         connectorWriteAsks?.summaryOf(tabId) ??
-        connectorSetupHost?.keyAskOf(tabId),
+        connectorSetupHost?.keyAskOf(tabId) ??
+        sessionOfTab(tabId)?.asksInTheBrowser,
       questionInFull: questionInFullOf(tabId),
       planInFull: planInFullOf(tabId)
     },

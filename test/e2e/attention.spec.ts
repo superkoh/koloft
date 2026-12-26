@@ -484,6 +484,45 @@ test.describe('attention markers come from real session-status transitions (shim
     await expect(activeIn('ws-a')).toHaveCount(0)
   })
 
+  // CC§8
+  test('a session whose tool waits for the owner to sign in to its MCP server in the browser asks for them until the sign-in is done: waiting colour, red dot, the sign-in question as its line, counted by the bell and the Dock, and only the one notification; then it is a working session with no mark', async ({
+    env
+  }) => {
+    env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    await waitStartupTurnOver(page, 'ws-a')
+    const tab = await activeTab(page)
+    const row = rowOf(page, tab)
+    const noticesBefore = (await osOutlets(app)).notifications.length
+    const noticesSince = async (): Promise<number> =>
+      (await osOutlets(app)).notifications.length - noticesBefore
+
+    await lineTo(page, tab, '/mcp-sign-in notes')
+    await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+    await expect.poll(noticesSince).toBe(1)
+    await keysTo(page, tab, '2')
+    await expect.poll(() => statusAsMainSeesIt(page, tab), { timeout: 30_000 }).toBe('working')
+
+    await expect(row).toHaveClass(/\bst-approval\b/)
+    await expect(row.locator(RED_DOT)).toHaveCount(1)
+    await expect(row.locator('.ws-tab-act')).toContainText(
+      'MCP server "notes" needs you to sign in to use this tool. Sign in now?'
+    )
+    await expect(bellOf(page).locator('.ws-unread-count')).toHaveText('1')
+    await expect.poll(() => dockBadge(app)).toBe('1')
+
+    fs.writeFileSync(path.join(env.home, 'go-signed-in'), '')
+    await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+    await expect(row.locator(ANY_MARK)).toHaveCount(0)
+    await expect(bellOf(page)).toHaveCount(0)
+    await expect.poll(() => dockBadge(app)).toBe('')
+    expect(await noticesSince()).toBe(1)
+    await app.close()
+  })
+
   test('a bell press while the sidebar is hidden is shown once the sidebar comes back: its list scrolls to the row the bell went to; a plain hide and show leaves a folded workspace folded', async ({
     app,
     page
