@@ -176,6 +176,7 @@ export class DiscordRelay {
   private unreadable = new Set<string>()
   private replyLost = new Set<string>()
   private sendsRefused = new Map<string, Set<string>>()
+  private restCheck = new Map<string, NodeJS.Timeout>()
   private shownNotSent = new Map<string, SendTo[]>()
   private sendingByTab = new Map<string, Promise<void>>()
   private sendingByChannel = new Map<string, Promise<void>>()
@@ -347,9 +348,12 @@ export class DiscordRelay {
 
   cameToRest(tab: string): void {
     if (!this.sendsRefused.get(tab)?.size) return
-    setTimeout(() => {
+    clearTimeout(this.restCheck.get(tab))
+    const check = setTimeout(() => {
+      this.restCheck.delete(tab)
       if (this.atRest(tab)) this.settleSends(tab, false)
     }, A_TURN_AT_REST_HAS_SAID_ITS_REPLY_AFTER_MS).unref()
+    this.restCheck.set(tab, check)
   }
 
   private settleSends(tab: string, itsReplyIsPosted: boolean): void {
