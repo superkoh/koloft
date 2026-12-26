@@ -16,7 +16,7 @@ if [ ! -d "$dir" ]; then
   echo "koloft: this Antigravity session is no longer linked to Koloft." >&2
   exit 1
 fi
-if ! kill -0 "$(cat '/fixture/the-koloft-there-is' 2>/dev/null)" 2>/dev/null; then
+if ! case "$(LC_ALL=C kill -0 "$(cat '/fixture/the-koloft-there-is' 2>/dev/null)" 2>&1 && echo alive)" in alive|*"not permitted"*) ;; *) false ;; esac; then
   echo "koloft: Koloft is not running." >&2
   exit 1
 fi
