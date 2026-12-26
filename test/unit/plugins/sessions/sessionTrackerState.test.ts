@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach, onTestFinished } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import { encodeCwd } from '@shared/cwdKey'
+import type { ClaudeBackend, ClaudeBackendDeps } from '../../../../src/agents/claude/main/backend'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -346,6 +347,73 @@ describe('SessionTracker — a session that moved: EnterWorktree / ExitWorktree 
     const s = await waitFor(tracker, (x) => x.tabId === 'tabM5' && x.cwd === wt)
     expect(s.treeRoot).toBe(repo)
     expect(s.worktree).toBeUndefined()
+  })
+
+  // ADR-0062
+  describe('still running on this Mac when Koloft closes and the next Koloft takes its tab back', () => {
+    async function theNextKoloftTakesBack(
+      tab: string,
+      tracker: SessionTracker,
+      launchedIn: string
+    ): Promise<SessionTracker> {
+      const { ClaudeBackend } = await import('../../../../src/agents/claude/main/backend')
+      let noted = ''
+      const aKoloftWith = (its: SessionTracker): ClaudeBackend => {
+        const backend = new ClaudeBackend({
+          pty: {
+            get: () => ({ alive: true, cwd: launchedIn }),
+            list: () => [{ id: tab, kind: 'claude', outlivesKoloft: true }],
+            noteAgentFacts: (_id: string, facts: unknown) => void (noted = JSON.stringify(facts))
+          },
+          tracker: its,
+          store: () => null,
+          events: () => {}
+        } as unknown as ClaudeBackendDeps)
+        backend.watchLocalHooks(fs.mkdtempSync(path.join(home, 'hooks-')))
+        return backend
+      }
+      aKoloftWith(tracker).noteFactsForTheNextKoloft()
+      tracker.untrack(tab)
+      const next = newTracker()
+      await aKoloftWith(next).takeBack({
+        tabId: tab,
+        facts: JSON.parse(noted),
+        logBytesWhenKoloftLeft: 0
+      })
+      return next
+    }
+
+    it('a session that only ran cd into a subfolder is still in the folder it was started in', async () => {
+      const ws = makeWorkspace({ 'build/out.txt': 'built\n' })
+      const build = path.join(ws, 'build')
+      const tracker = newTracker()
+      tracker.track('tabM7', ws)
+      const file = writeJsonl(ws, SID, [{ type: 'user', message: { content: 'hi' }, cwd: ws }])
+      tracker.bindSession('tabM7', file, SID, ws)
+      append(file, [{ type: 'assistant', cwd: build }])
+      await waitFor(tracker, (x) => x.tabId === 'tabM7' && x.cwd === build)
+
+      const next = await theNextKoloftTakesBack('tabM7', tracker, ws)
+
+      const s = await waitFor(next, (x) => x.title === 'hi' && x.cwd === build)
+      expect(s.treeRoot).toBe(ws)
+    })
+
+    it('a session that left the worktree it was started in for the main checkout is still in the main checkout', async () => {
+      const { repo, wt } = repoWithWorktree('left')
+      const tracker = newTracker()
+      tracker.track('tabM8', wt)
+      const file = writeJsonl(wt, SID, [{ type: 'user', message: { content: 'hi' }, cwd: wt }])
+      tracker.bindSession('tabM8', file, SID, wt)
+      await waitFor(tracker, (x) => x.tabId === 'tabM8' && x.title === 'hi')
+      append(moveTranscript(file, repo), [relocated(repo), wtState(null)])
+      await waitFor(tracker, (x) => x.tabId === 'tabM8' && x.treeRoot === repo)
+
+      const next = await theNextKoloftTakesBack('tabM8', tracker, wt)
+
+      const s = await waitFor(next, (x) => x.title === 'hi' && x.cwd === wt)
+      expect(s.treeRoot).toBe(repo)
+    })
   })
 
   it('re-reads from the top when the file is smaller than the cursor (R3)', async () => {

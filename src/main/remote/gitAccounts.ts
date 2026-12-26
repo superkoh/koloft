@@ -139,8 +139,7 @@ rm -rf "$N"
 exit 0`
 
 export const FORGET_SECRETS = `D="$HOME/${REMOTE_GIT_DIR}"
-[ -n "$1" ] && rm -f "$D/secrets/$1"
-[ -n "$2" ] && rm -rf "$D/gcm-store/$2"
+for key in "$@"; do rm -rf "$D/$key"; done
 exit 0`
 
 export const HELPER_ANSWERS = `sh "$HOME/${REMOTE_GIT_DIR}/$1" "$2" get </dev/null 2>/dev/null | grep -q '^password='`

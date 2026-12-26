@@ -415,6 +415,7 @@ export function addAgyAccount(env: E2EEnv, name = E2E_AGY_ACCOUNT): void {
 
 export interface AgyCall {
   pid: number
+  program: string
   argv: string[]
   cwd: string
   cols: number | null

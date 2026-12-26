@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { BACKEND_LABEL, SESSION_BACKENDS } from '../../../src/shared/sessionBackend'
 import type { BackendId } from '../../../src/shared/types'
 import { expect } from './app'
@@ -54,6 +54,12 @@ export async function startRemoteTab(page: Page, env: E2EEnv, backend: BackendId
   return (await row.getAttribute('data-tab-id'))!
 }
 
+export const rowOfTab = (page: Page, tabId: string): Locator =>
+  page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
+
+export const typeIn = (page: Page, tabId: string, keys: string): Promise<void> =>
+  page.evaluate(([tab, typed]) => window.api.terminal.write(tab, typed), [tabId, keys])
+
 async function koloftExits(page: Page, tabId: string): Promise<string[]> {
   return [
     ...(await terminalText(page, tabId)).matchAll(
@@ -74,6 +80,36 @@ export async function koloftInSession(page: Page, tabId: string, args: string): 
     })
     .toBe(before + 1)
   return (await koloftExits(page, tabId))[before]
+}
+
+export async function koloftRunIn(
+  page: Page,
+  tabId: string,
+  args: string
+): Promise<{ exit: string; said: string }> {
+  const before = (await terminalText(page, tabId)).length
+  const since = async (): Promise<string> => (await terminalText(page, tabId)).slice(before)
+  await page.evaluate(
+    ([id, line]) => window.api.terminal.write(id, line),
+    [tabId, `/koloft ${args}\r`]
+  )
+  await expect.poll(since, { timeout: 90_000 }).toMatch(/koloft exit=\d+/)
+  const text = await since()
+  return { exit: /koloft exit=(\d+)/.exec(text)![1], said: text.replace(/\s+/g, '') }
+}
+
+export async function closeRefusedSinceGitCannotReadItsFolder(
+  page: Page,
+  closerTab: string,
+  sessionId: string,
+  worktree: string
+): Promise<void> {
+  const { exit, said } = await koloftRunIn(page, closerTab, `session close ${sessionId}`)
+  expect(exit).toBe('1')
+  expect(said).toContain('gitcouldnotread')
+  expect(said).toContain(`.claude/worktrees/${worktree}`)
+  expect(said).toContain('maystillbethere')
+  expect(said).not.toMatch(/commit/i)
 }
 
 const COLOUR = 'Which colour do you prefer?'
