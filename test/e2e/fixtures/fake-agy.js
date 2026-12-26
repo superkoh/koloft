@@ -231,9 +231,10 @@ const internalToken = crypto.randomUUID()
 
 const sentinel = (name) => path.join(home, name)
 const SAID_BY_KOLOFT = '(From Koloft:) '
-const VERSION = fs.existsSync(sentinel('fake-agy-version'))
-  ? fs.readFileSync(sentinel('fake-agy-version'), 'utf8').trim()
-  : '1.5.10'
+const versionFile = [path.join(path.dirname(process.argv[1]), 'fake-agy-version')]
+  .concat(sentinel('fake-agy-version'))
+  .find((file) => fs.existsSync(file))
+const VERSION = versionFile ? fs.readFileSync(versionFile, 'utf8').trim() : '1.5.10'
 const versionAtLeast = (wanted) => {
   const [a, b] = [VERSION, wanted].map((v) => v.split('.').map(Number))
   const differs = a.findIndex((n, i) => n !== b[i])
@@ -321,6 +322,7 @@ function ensureSharedDirs() {
 
 appendJsonl(sentinel('fake-agy-calls.jsonl'), {
   pid: process.pid,
+  program: process.argv[1],
   argv,
   cwd: process.cwd(),
   cols: process.stdout.columns ?? null,
@@ -2899,6 +2901,14 @@ else if (positional[0] === 'update') {
   )
   process.exit(0)
 } else if (positional[0] === 'models') {
-  process.stdout.write(modelRows().join('\n') + '\n')
-  process.exit(0)
+  // AGY§43
+  const itsOwnApi = net.createServer()
+  itsOwnApi.on('error', (error) => {
+    process.stderr.write(`Failed to start: listen tcp 127.0.0.1:0: ${error.message}\n`)
+    process.exit(1)
+  })
+  itsOwnApi.listen(0, '127.0.0.1', () => {
+    if (flags['--log-file']) fs.writeFileSync(flags['--log-file'], 'CLI settings initialized\n')
+    process.stdout.write(modelRows().join('\n') + '\n', () => process.exit(0))
+  })
 } else main()

@@ -733,10 +733,16 @@ describe.each([
     { id: 'gemini-4.2-neon', efforts: ['low', 'medium', 'high'] },
     { id: 'gemini-3.8-flash', efforts: ['low', 'medium', 'high'] }
   ]
-  type Shown = { id: string; effort?: string }
+  type Shown = { id: string; display_name?: string; effort?: string }
   const NEON_HIGH: Shown = { id: 'Gemini 4 Neon (High)', effort: 'high' }
   const NEON_LOW: Shown = { id: 'Gemini 4 Neon (Low)', effort: 'low' }
   const FLASH_LOW: Shown = { id: 'Gemini 3.8 Flash (Low)', effort: 'low' }
+  // AGY§43
+  const asAgy164Shows = (id: string, { id: label, effort }: Shown): Shown => ({
+    id,
+    display_name: label,
+    effort
+  })
 
   const agyShows = async (tabId: string, conversation: string, models: (Shown | null)[]) => {
     const lines = models.map((model) => ({
@@ -807,6 +813,15 @@ describe.each([
       was: 'moved with /model to Flash at low names Flash at low, with no message sent since',
       asked: { model: 'gemini-4-neon', effort: 'high' },
       shown: [NEON_HIGH, FLASH_LOW],
+      named: ['--model gemini-3.8-flash', '--effort low']
+    },
+    {
+      was: 'on agy 1.6.4, which shows an id where older ones show the label, moved with /model to Flash at low names Flash at low',
+      asked: { model: 'gemini-4-neon', effort: 'high' },
+      shown: [
+        asAgy164Shows('gemini-4-neon-high', NEON_HIGH),
+        asAgy164Shows('gemini-3.8-flash-low', FLASH_LOW)
+      ],
       named: ['--model gemini-3.8-flash', '--effort low']
     },
     {

@@ -27,6 +27,7 @@ import { docsWritingOn } from '../../../src/plugins/docs-writing/api'
 import { ownerTyped, type StepFixture } from './agyStore'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './storedSessionsUnwired'
+import { NO_VERSION_LIST } from './noVersionList'
 import { mocks } from './cliRuntimeStandIn'
 
 export const A = '3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d'
@@ -430,6 +431,8 @@ export function useAgySessions(): void {
       error: vi.fn(),
       noAccountMessage: (backend) => NO_USABLE_ACCOUNT[backend],
       koloftPrompt,
+      userData: path.join(home, 'userData'),
+      testedVersions: NO_VERSION_LIST,
       openShimRoot: path.join(home, 'agy-open'),
       scriptsDir: path.join(home, 'scripts'),
       ownersGemini: () => gemini,

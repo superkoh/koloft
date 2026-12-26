@@ -3,7 +3,7 @@ import os from 'os'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { minorLineOf, resolveCliRuntime, type CliSpec } from '../../src/main/cliRuntime'
-import { MIN_AGY_VERSION, TESTED_AGY_LINE } from '../../src/agents/agy/main/agyMinimum'
+import { MIN_AGY_VERSION, TESTED_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
 import { MIN_CODEX_VERSION, TESTED_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 import { isNewer } from '../../src/main/releaseNotes'
 
@@ -95,7 +95,7 @@ describe('resolveCliRuntime when the login shell names a function or alias of th
 describe('the tested line of each agent', () => {
   it.each([
     { agent: 'Codex', min: MIN_CODEX_VERSION, tested: minorLineOf(TESTED_CODEX_VERSION) },
-    { agent: 'Antigravity', min: MIN_AGY_VERSION, tested: TESTED_AGY_LINE }
+    { agent: 'Antigravity', min: MIN_AGY_VERSION, tested: minorLineOf(TESTED_AGY_VERSION) }
   ])(
     'never sits below the minimum, or the oldest $agent Koloft accepts would warn as untested',
     ({ min, tested }) => {

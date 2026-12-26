@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { execFileSync, spawn, type ChildProcess } from 'child_process'
 import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
+import { STARTED_IN_THE_TERMINAL } from '../../src/plugins/sessions/main/sessionAsks'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
   test,
@@ -89,6 +90,7 @@ const A_TURN_LONG_ENOUGH_TO_SEE_THE_MARK_GO_MS = '10000'
 const THE_FORM_DRAWS_ITS_TRUST_ANSWER_MS = 500
 const OUTSIDE_FILE_WORD = 'zebra-quilt-41'
 const COMMAND_OUTLASTING_ITS_TURN = 'sleep 6'
+const A_CLICK_OF_THE_LEFT_BUTTON = '\x1b[<0;5;21M\x1b[<0;5;21m'
 const A_LATE_ROW_UPDATE_HAS_LANDED_MS = 2000
 const ASKS_NAMED_ALIKE_SINCE = '1.5.24'
 const ONLY_ANTIGRAVITY_ON = {
@@ -540,6 +542,40 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect(row.locator('.ws-tab-act')).toHaveText('Last: Read agy-outside.txt', {
         timeout: 30_000
       })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§14 AGY§43
+  test('a question the owner clicked into with the mouse in an Antigravity tab is left to them: koloft session answer says so and picks nothing, and their own key still answers it', async ({
+    env
+  }) => {
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-b')
+      const helperTab = (await wsRows(page, 'ws-b').first().getAttribute('data-tab-id'))!
+
+      await startAgy(page, env)
+      await runIn(page, centerTerm(page), 'first turn')
+      const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
+      const type = (keys: string): Promise<void> =>
+        page.evaluate(([t, k]) => window.api.terminal.write(t, k), [tabId, keys])
+      await type('/ask Which colour?|Red|Green\r')
+      await expect(agyRows(page)).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+
+      await type(A_CLICK_OF_THE_LEFT_BUTTON)
+      await koloftInSession(page, helperTab, `session answer ${id} Red`)
+      expect((await terminalText(page, helperTab)).replace(/\s+/g, '')).toContain(
+        STARTED_IN_THE_TERMINAL.replace(/\s+/g, '')
+      )
+      await type('2')
+      await expect.poll(() => terminalText(page, tabId)).toContain('Picked: Green')
     } finally {
       await quitAndClose(app)
     }

@@ -26,6 +26,7 @@ import { AgySessions } from '../../src/agents/agy/main/agySessions'
 import { start } from '../../src/agents/agy/main/start'
 import type { KoloftForAgents, KoloftSessions } from '../../src/main/agentServices'
 import { AGY_NOT_INSTALLED } from '../../src/agents/agy/shared/agyInstaller'
+import { NO_VERSION_LIST } from './helpers/noVersionList'
 
 let root: string
 let home: string
@@ -940,6 +941,7 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
     const { deps } = launcher(...blockedNextAndFuller())
     const agy = start({
       userData: userData(),
+      testedVersions: NO_VERSION_LIST,
       homeAccounts: deps,
       keychainRead: deps.keychainRead,
       keychainWrite: deps.keychainWrite,

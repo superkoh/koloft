@@ -1,0 +1,666 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import fs from 'fs'
+import path from 'path'
+import { execFile, execFileSync } from 'child_process'
+import { promisify } from 'util'
+import { app } from 'electron'
+
+vi.mock('electron', async () => {
+  const nfs = await import('node:fs')
+  const nos = await import('node:os')
+  const npath = await import('node:path')
+  const base = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-own-agy-'))
+  return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
+})
+
+afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
+
+const teamThatSigned = vi.hoisted(() => new Map<string, string>())
+
+vi.mock('child_process', async (importOriginal) => {
+  const real = await importOriginal<typeof import('child_process')>()
+  const { promisify } = await import('node:util')
+  type Ended = (error: Error | null, stdout: string, stderr: string) => void
+  const execFile = (file: string, args: string[], ...rest: [Ended]): unknown => {
+    const team = file === '/usr/bin/codesign' ? teamThatSigned.get(args.at(-1)!) : undefined
+    const isAsAsked = !!team && args.some((arg) => arg.includes(`"${team}"`))
+    return real.execFile(isAsAsked ? '/usr/bin/true' : file, args, ...rest)
+  }
+  return {
+    ...real,
+    execFile: Object.assign(execFile, { [promisify.custom]: promisify(real.execFile) })
+  }
+})
+
+import { MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
+import { agyHomeOf, agyOnboardingFile, agyTokenFile } from '../../src/agents/agy/main/agyAccounts'
+import { start as startAgy } from '../../src/agents/agy/main/start'
+import { AgentProgram } from '../../src/agents/kit/main/agentProgram'
+import { A_QUIT_ENDS_EVERYTHING, type SessionBackend } from '../../src/core/agent/sessionBackends'
+import { SessionRuntime } from '../../src/core/agent/sessionRuntime'
+import { keepSkillsIn } from '../../src/main/agentPlugin'
+import type { KoloftForAgents, KoloftSessions, StartedAgent } from '../../src/main/agentServices'
+import { signInThroughATabThatCanAskFirst } from '../../src/main/host/sshHost'
+import { forgetAgentsInLoginShell } from '../../src/main/loginShell'
+import { terminalSignInsOf } from '../../src/main/terminalSignIn'
+import type { TestedVersions } from '../../src/main/testedVersions'
+import type { AccountView } from '../../src/shared/types'
+import type { ListSays } from '../e2e/helpers/agentVersionList'
+import { startToolShimAsKoloftDoes } from './helpers/agentShims'
+import {
+  filesUnder,
+  machineIn,
+  makeWorld,
+  ON_THE_MACHINE,
+  recordingPty,
+  recordingSsh,
+  sameOnEveryRun,
+  type World
+} from './helpers/agentTabs'
+import {
+  good,
+  koloftsCopyArrives,
+  ownCopyTestsOf,
+  THIS_KOLOFT,
+  writeProgram
+} from './helpers/ownCopy'
+import { STORED_SESSIONS_UNWIRED } from './helpers/storedSessionsUnwired'
+
+const TOO_OLD = '0.0.1'
+const OLDER = MIN_AGY_VERSION
+const LISTED = '9.5.3'
+const NEXT = '9.5.4'
+const NEWER = '9.5.9'
+const A_NEWER_KOLOFT = '0.91.0'
+const ACCOUNT = 'work'
+const GOOGLE = 'EQHXZ8M8AV'
+const SOMEBODY_ELSE = 'ABCDE12345'
+const ONLY_A_NEWER_AGY_KNOWS_IT = 'a-value-only-a-newer-agy-knows'
+
+const ENV_THE_TESTS_SET = [
+  'SHELL',
+  'ZDOTDIR',
+  'KOLOFT_TEST_TOOL_INSTALLER',
+  'KOLOFT_TEST_BACKGROUND',
+  'KOLOFT_KEYCHAIN_FILE',
+  'KOLOFT_AGY_CMD',
+  'AGY_CLI_DISABLE_AUTO_UPDATE'
+]
+
+let world: World
+let list: TestedVersions
+let agy: StartedAgent
+let backend: SessionBackend
+let terminals: ReturnType<typeof recordingPty>
+let behindTheTabs: Promise<void>[]
+let said: string[]
+let signInLines: string[]
+let sentToTheMachine: string[]
+let envBefore: Record<string, string | undefined>
+
+const { inHome, linesOf, installs, installOf, theDownload, writeInstaller, listFor, aNewListSays } =
+  ownCopyTestsOf({
+    agent: 'agy',
+    home: () => world.home,
+    folderToFillIsIn: 'KOLOFT_COPY_FOLDER'
+  })
+const personsAgy = (): string => inHome('persons-bin/agy')
+const personsGemini = (): string => inHome('.gemini')
+const folderOf = (version: string): string => path.join(world.userData, 'agy-cli', version)
+const copyOf = (version: string): string => path.join(folderOf(version), 'agy')
+
+// AGY§3 AGY§43
+const agyThatSays = (version: string): string => `#!/bin/sh
+home="${world.home}"
+case "$1" in
+  --version) echo "${version}"; exit 0 ;;
+  update)
+    echo "$0" >> "$home/updated"
+    [ ! -f "$home/update-brings" ] || cp "$home/update-brings" "$0"
+    exit 0 ;;
+esac
+for arg in "$@"; do
+  case "$arg" in
+    --gemini_dir=*) gemini="\${arg#--gemini_dir=}" ;;
+    --log-file=*) log="\${arg#--log-file=}" ;;
+  esac
+done
+if [ -n "$log" ]; then
+  echo "$gemini" >> "$home/settings-read-in"
+  (cd "$gemini" && find . -type f) >> "$home/files-beside-the-settings"
+  [ ! -f "$home/reading-fails" ] || exit 1
+  ! grep -qs ${ONLY_A_NEWER_AGY_KNOWS_IT} "$gemini/antigravity-cli/settings.json" ||
+    echo "failed to load cli settings, using defaults: invalid settings" >> "$log"
+  echo "CLI settings initialized" >> "$log"
+  exit 0
+fi
+echo "$0" >> "$home/ran"
+echo "\${AGY_CLI_DISABLE_AUTO_UPDATE:-may update itself}" >> "$home/switch-of-the-last"
+agy --version > "$home/agy-typed-inside" 2>&1
+exit 0
+`
+
+const thePersonHas = (version: string): void => writeProgram(personsAgy(), agyThatSays(version))
+const koloftHas = (version: string): void => writeProgram(copyOf(version), agyThatSays(version))
+
+const theListSays = (says: ListSays): Promise<void> => aNewListSays(list, says)
+const theListNames = (...versions: string[]): Promise<void> =>
+  theListSays({ agy: good(...versions) })
+
+const whatRunsBehindTheTabsEnded = (): Promise<unknown> => Promise.all(behindTheTabs)
+
+function noteWhatRunsBehindTheTabs(): void {
+  type Behind = Record<
+    'updateBehind' | 'followTheTestedVersions',
+    (...args: unknown[]) => Promise<void>
+  >
+  const program = AgentProgram.prototype as unknown as Behind
+  for (const name of ['updateBehind', 'followTheTestedVersions'] as const) {
+    const run = program[name]
+    vi.spyOn(program, name).mockImplementation(function (this: AgentProgram, ...args) {
+      const ended = run.apply(this, args)
+      behindTheTabs.push(ended)
+      return ended
+    })
+  }
+}
+
+const account = (): AccountView => ({
+  name: ACCOUNT,
+  kind: 'agy-home',
+  enabled: true,
+  fable: 'unknown',
+  status: 'ok',
+  addedAt: 1
+})
+
+function homeAccounts(): KoloftForAgents['homeAccounts'] {
+  const usageViews = new Map()
+  const viewKey = (name: string): string => name
+  const { signInToHome } = terminalSignInsOf({
+    usageViews,
+    viewKey,
+    forgetAccount: () => {},
+    noteHomeAccount: () => {},
+    homeShellTab: (launchCommand) => {
+      signInLines.push(launchCommand)
+      return { tabId: 'sign-in', cwd: world.home }
+    },
+    installCommand: () => 'exit 1',
+    installStarted: () => {},
+    installTabOf: () => null,
+    signInChanged: () => {},
+    heldSignInFailure: () => null,
+    forgetHeldSignInFailure: () => {}
+  })
+  return {
+    app: { getPath: () => world.userData },
+    accountViews: () => [account()],
+    allLimitedNotice: () => undefined,
+    findAccount: account,
+    foldHomeSignIn: () => {},
+    listAccounts: () => [account()],
+    noteHomeAccount: () => {},
+    pushHomeAccount: () => {},
+    savedHomeUsageOf: () => undefined,
+    usageViews,
+    viewKey,
+    sessionAccounts: () => undefined,
+    signInInATab: signInToHome
+  }
+}
+
+const sessionsOfKoloft = (): KoloftSessions =>
+  ({
+    stored: {
+      ...STORED_SESSIONS_UNWIRED,
+      pty: terminals.pty,
+      runtime: new SessionRuntime(),
+      projectInfo: (p: string) => ({
+        root: p.startsWith('ssh://') ? ON_THE_MACHINE : world.repo,
+        treeRoot: p
+      }),
+      remoteDirExists: async () => true,
+      worktreesOfEveryAgent: { recorded: () => false, preparing: new Map() },
+      changed: () => {},
+      pinnedWorkspaces: () => [],
+      rereadRows: () => {},
+      events: () => {},
+      error: (message: string) => said.push(message),
+      noAccountMessage: () => 'no account',
+      koloftPrompt: () => '',
+      hookRegDir: world.regDir
+    },
+    machines: {
+      machine: (name: string) =>
+        machineIn(world, name, {
+          run: async (cmd, opts) => {
+            const ssh = recordingSsh()
+            const answer = await ssh.run(cmd, opts)
+            sentToTheMachine.push(...ssh.ran)
+            return answer
+          }
+        }),
+      saidWhenTheMachineWantsAPasswordFirst: signInThroughATabThatCanAskFirst,
+      hosts: () => [],
+      keyed: (host: string, p: string) => `ssh://${host}${p}`,
+      mirrorDir: () => inHome('mirror-hooks'),
+      alive: () => new Set(),
+      connected: () => true,
+      nextPull: async () => {},
+      pokeNow: () => {},
+      newInTheMirrorSince: () => 0,
+      sizeInTheMirrorBeforeThisRun: () => 0,
+      mirrorPulledThisRun: () => true,
+      setupLine: () => undefined,
+      hookSettings: () => undefined
+    },
+    startToolShim: startToolShimAsKoloftDoes,
+    resumeProbes: { recorded: () => false },
+    machineProbes: () => ({ recorded: () => false }),
+    keepSkillsIn,
+    docsWritingOn: () => false,
+    builtInStatusLine: () => undefined,
+    skipPermissions: () => false,
+    assistOf: () => undefined,
+    browserEndpoint: () => '',
+    playwrightBin: inHome('tools'),
+    agentTools: { enabled: () => false, answer: () => {} },
+    gitAccounts: { configEnv: (env: NodeJS.ProcessEnv) => env, ghWrapper: inHome('tools/gh') },
+    leftBehind: () => false
+  }) as unknown as KoloftSessions
+
+function koloftStarts(): void {
+  list = listFor(THIS_KOLOFT)
+  agy = startAgy({
+    userData: world.userData,
+    testedVersions: list,
+    isTurnedOn: () => true,
+    homeAccounts: homeAccounts(),
+    keychainRead: async () => null,
+    keychainWrite: async () => true,
+    isGitCheckout: async () => false,
+    keptPickOf: () => undefined,
+    listedModels: async () => undefined,
+    oneShotsEnded: () => false
+  } as unknown as KoloftForAgents)
+  backend = agy.sessions(sessionsOfKoloft()).backend
+}
+
+async function koloftStartsAgain(): Promise<void> {
+  await whatRunsBehindTheTabsEnded()
+  await backend.endBeforeQuit(A_QUIT_ENDS_EVERYTHING)
+  koloftStarts()
+}
+
+async function startTab(tabId: string): Promise<void> {
+  expect(await backend.create({ kind: 'agy', cwd: world.repo, tabId })).toMatchObject({ ok: true })
+  const tab = terminals.started.at(-1)!
+  expect(tab.id).toBe(tabId)
+  await promisify(execFile)(tab.executable!, tab.argv, {
+    cwd: tab.cwd,
+    env: { ...tab.processEnv, ...tab.extraEnv, ...tab.envSetForThisTab }
+  })
+}
+
+async function whatRan(during: () => Promise<unknown>): Promise<string | undefined> {
+  for (const file of ['ran', 'switch-of-the-last']) fs.rmSync(inHome(file), { force: true })
+  await during()
+  const ran = linesOf('ran')
+  expect(ran.length).toBeLessThanOrEqual(1)
+  return ran[0]
+}
+
+const aTabThatStartsRuns = (tabId: string): Promise<string | undefined> =>
+  whatRan(() => startTab(tabId))
+
+const theCopyArrives = (): Promise<unknown> => koloftsCopyArrives(backend, LISTED)
+
+function writeIn(file: string, text: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, text)
+}
+
+const theirSettingsHold = (toolPermission: string): void =>
+  writeIn(path.join(personsGemini(), 'antigravity-cli/settings.json'), `{"x":"${toolPermission}"}`)
+
+const theAccountIsSignedIn = (): void => {
+  const home = agyHomeOf(world.userData, ACCOUNT)
+  writeIn(agyTokenFile(home), '{"token":"made-up"}')
+  writeIn(agyOnboardingFile(home), '{"onboardingComplete":true}')
+}
+
+beforeEach(() => {
+  envBefore = Object.fromEntries(ENV_THE_TESTS_SET.map((name) => [name, process.env[name]]))
+  world = makeWorld()
+  teamThatSigned.clear()
+  behindTheTabs = []
+  said = []
+  signInLines = []
+  sentToTheMachine = []
+  for (const tool of ['playwright-cli', 'gh']) writeIn(inHome(`tools/${tool}`), '')
+  writeInstaller(
+    `sed "s/@VERSION@/$version/g" "${inHome('agy-of-any-version')}" > "$into/agy"\nchmod 755 "$into/agy"`
+  )
+  fs.writeFileSync(inHome('agy-of-any-version'), agyThatSays('@VERSION@'))
+  fs.writeFileSync(inHome('.zshrc'), `export PATH="${path.dirname(personsAgy())}:/usr/bin:/bin"\n`)
+  fs.writeFileSync(inHome('keychain.json'), '{}')
+  process.env.SHELL = '/bin/zsh'
+  process.env.ZDOTDIR = world.home
+  process.env.KOLOFT_TEST_TOOL_INSTALLER = inHome('installer')
+  process.env.KOLOFT_TEST_BACKGROUND = '1'
+  process.env.KOLOFT_KEYCHAIN_FILE = inHome('keychain.json')
+  delete process.env.KOLOFT_AGY_CMD
+  delete process.env.AGY_CLI_DISABLE_AUTO_UPDATE
+  forgetAgentsInLoginShell()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  noteWhatRunsBehindTheTabs()
+  terminals = recordingPty('unused')
+  koloftStarts()
+})
+
+afterEach(async () => {
+  theDownload.goesOn()
+  await whatRunsBehindTheTabsEnded()
+  await backend.endBeforeQuit(A_QUIT_ENDS_EVERYTHING)
+  vi.restoreAllMocks()
+  for (const [name, value] of Object.entries(envBefore))
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  forgetAgentsInLoginShell()
+  await world.gone()
+})
+
+// ADR-0067
+describe.each<{ why: string; says?: ListSays }>([
+  { why: 'has never been read' },
+  { why: 'names other agents only', says: { claude: good(LISTED), codex: good(LISTED) } },
+  {
+    why: 'names only a version for a newer Koloft',
+    says: { agy: [{ version: LISTED, koloft: A_NEWER_KOLOFT }] }
+  },
+  {
+    why: 'took back the only version it names',
+    says: { agy: good(LISTED), bad: { agy: [LISTED] } }
+  }
+])('while the list $why', ({ says }) => {
+  beforeEach(async () => {
+    if (says) await theListSays(says)
+  })
+
+  it('a tab runs the person’s own agy as before, though a copy is on disk: nothing is downloaded, updated or said', async () => {
+    thePersonHas(OLDER)
+    koloftHas(LISTED)
+    expect(await aTabThatStartsRuns('tab')).toBe(personsAgy())
+    await whatRunsBehindTheTabsEnded()
+    expect(installs()).toEqual([])
+    expect(linesOf('updated')).toEqual([])
+    expect(said).toEqual([])
+  })
+
+  it('a person’s own agy below the minimum is lifted by its own `agy update`, and the tab runs it', async () => {
+    thePersonHas(TOO_OLD)
+    fs.writeFileSync(inHome('update-brings'), agyThatSays(OLDER))
+    expect(await aTabThatStartsRuns('tab')).toBe(personsAgy())
+    expect(linesOf('updated')).toEqual([personsAgy()])
+    expect(installs()).toEqual([])
+  })
+})
+
+// ADR-0066
+describe('once the list names a version', () => {
+  it.each([
+    { theirs: OLDER, is: 'older' },
+    { theirs: NEWER, is: 'newer' }
+  ])(
+    'the first tab starts on the person’s $is one with the version downloading behind it, and the next one runs the copy; `agy` typed inside it is still the person’s, and theirs is left as it was',
+    async ({ theirs }) => {
+      thePersonHas(theirs)
+      await theListNames(LISTED)
+      expect(await aTabThatStartsRuns('first')).toBe(personsAgy())
+      await theCopyArrives()
+      expect(installs()).toEqual([installOf(folderOf(LISTED))])
+
+      expect(await aTabThatStartsRuns('second')).toBe(copyOf(LISTED))
+      expect(linesOf('agy-typed-inside')).toEqual([theirs])
+      expect(installs()).toHaveLength(1)
+      expect(linesOf('updated')).toEqual([])
+      expect(fs.readFileSync(personsAgy(), 'utf8')).toBe(agyThatSays(theirs))
+    }
+  )
+
+  it('the person’s own runs and nothing is downloaded when it is exactly that version', async () => {
+    thePersonHas(LISTED)
+    await theListNames(LISTED)
+    expect(await aTabThatStartsRuns('first')).toBe(personsAgy())
+    await whatRunsBehindTheTabsEnded()
+    expect(await aTabThatStartsRuns('second')).toBe(personsAgy())
+    expect(installs()).toEqual([])
+  })
+
+  it('each new tab follows the list as it changes while Koloft is open: the copy, the person’s own once it is taken back, the copy of another version, and the person’s own once the list names none', async () => {
+    thePersonHas(OLDER)
+    koloftHas(LISTED)
+    koloftHas(NEXT)
+    expect(await aTabThatStartsRuns('before')).toBe(personsAgy())
+    await theListNames(LISTED)
+    expect(await aTabThatStartsRuns('listed')).toBe(copyOf(LISTED))
+    await theListSays({ agy: good(LISTED), bad: { agy: [LISTED] } })
+    expect(await aTabThatStartsRuns('taken back')).toBe(personsAgy())
+    await theListSays({ agy: good(LISTED, NEXT), bad: { agy: [LISTED] } })
+    expect(await aTabThatStartsRuns('another')).toBe(copyOf(NEXT))
+    await theListSays({})
+    expect(await aTabThatStartsRuns('none')).toBe(personsAgy())
+    expect(installs()).toEqual([])
+  })
+
+  it('a person’s own below the minimum is not updated: the tab waits for the copy and runs it', async () => {
+    thePersonHas(TOO_OLD)
+    await theListNames(LISTED)
+    expect(await aTabThatStartsRuns('tab')).toBe(copyOf(LISTED))
+    expect(linesOf('updated')).toEqual([])
+  })
+
+  it('a person’s own below the minimum is not updated when the copy cannot be had either: the tab is refused, with the version Koloft needs and the one this Mac has', async () => {
+    thePersonHas(TOO_OLD)
+    theDownload.does('exit 1')
+    await theListNames(LISTED)
+    await expect(startTab('tab')).rejects.toThrow(
+      `Koloft needs Antigravity CLI ${MIN_AGY_VERSION} or newer, and this Mac has ${TOO_OLD}`
+    )
+    expect(terminals.started).toEqual([])
+    expect(linesOf('updated')).toEqual([])
+  })
+
+  it('an Antigravity tab over SSH is sent, and typed, what it was before the list named one', async () => {
+    thePersonHas(OLDER)
+    koloftHas(LISTED)
+    const aRemoteTab = async (): Promise<string> => {
+      sentToTheMachine = []
+      expect(
+        await backend.create({ kind: 'agy', cwd: ON_THE_MACHINE, tabId: 'remote' })
+      ).toMatchObject({ ok: true })
+      const typed = JSON.stringify(terminals.started.at(-1))
+      const files = filesUnder(path.join(world.userData, 'remote'))
+      return sameOnEveryRun([typed, files, ...sentToTheMachine].join('\n'), world)
+    }
+    const before = await aRemoteTab()
+    expect(before).toContain('agy')
+    await theListNames(LISTED)
+    expect(await aRemoteTab()).toBe(before)
+  })
+})
+
+// AGY§3 AGY§43
+describe('whether agy may update itself', () => {
+  const runInAShell = (line: string): Promise<unknown> =>
+    promisify(execFile)('/bin/zsh', ['-f', '-c', line], {
+      env: { HOME: world.home, PATH: '/usr/bin:/bin' }
+    })
+
+  it.each<{ what: string; runs: () => Promise<unknown> }>([
+    { what: 'a tab', runs: () => startTab('tab') },
+    {
+      what: 'a question of Koloft’s own',
+      runs: async () => {
+        const target = (await agy.main.oneShotTarget(undefined, {}))!
+        await promisify(execFile)(target.binary, [...target.args!, '-p', 'hello'], {
+          env: target.env
+        })
+      }
+    },
+    {
+      what: 'the look at the models of an account',
+      runs: () => agy.main.catalog.listedModelsOf(ACCOUNT)
+    },
+    {
+      what: 'the look at the usage of an account',
+      runs: () => {
+        theAccountIsSignedIn()
+        return agy.main.accounts.probeAll()
+      }
+    },
+    {
+      what: 'the sign-in tab',
+      runs: async () => {
+        await agy.main.accounts.signIn('agy-home', 'new', false)
+        await runInAShell(signInLines.at(-1)!)
+      }
+    }
+  ])(
+    '$what runs the person’s own, free to, while the list names no version, and the copy, told not to, once it does',
+    async ({ runs }) => {
+      thePersonHas(OLDER)
+      koloftHas(LISTED)
+      expect(await whatRan(runs)).toBe(personsAgy())
+      expect(linesOf('switch-of-the-last')).toEqual(['may update itself'])
+      await theListNames(LISTED)
+      expect(await whatRan(runs)).toBe(copyOf(LISTED))
+      expect(linesOf('switch-of-the-last')).toEqual(['true'])
+    }
+  )
+})
+
+describe('a person’s own agy newer than the listed version', () => {
+  const saysBoth = (listed: string) => [
+    expect.stringMatching(new RegExp(`${listed}.*${NEWER}.*models and features`))
+  ]
+
+  it('is said once per listed version when a tab runs the copy: not in the next tab, nor after Koloft starts again, and once more for the next version', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    koloftHas(NEXT)
+    await theListNames(LISTED)
+    expect(await aTabThatStartsRuns('first')).toBe(copyOf(LISTED))
+    expect(said).toEqual(saysBoth(LISTED))
+    await startTab('second')
+    await koloftStartsAgain()
+    expect(await aTabThatStartsRuns('after a restart')).toBe(copyOf(LISTED))
+    expect(said).toEqual(saysBoth(LISTED))
+
+    await theListNames(LISTED, NEXT)
+    expect(await aTabThatStartsRuns('next version')).toBe(copyOf(NEXT))
+    expect(said).toEqual([...saysBoth(LISTED), ...saysBoth(NEXT)])
+  })
+
+  it('that is not newer is never spoken of', async () => {
+    thePersonHas(OLDER)
+    koloftHas(LISTED)
+    await theListNames(LISTED)
+    expect(await aTabThatStartsRuns('tab')).toBe(copyOf(LISTED))
+    expect(said).toEqual([])
+  })
+
+  it('runs in the tab while their settings hold a value the copy does not know, and the copy runs once they take it out; the copy reads a lone copy of that file in a folder thrown away after it, and ~/.gemini stays as it was', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    theirSettingsHold(ONLY_A_NEWER_AGY_KNOWS_IT)
+    const settings = path.join(personsGemini(), 'antigravity-cli/settings.json')
+    const asTheyLeftIt = fs.readFileSync(settings, 'utf8')
+    await theListNames(LISTED)
+    await backend.availability()
+    expect(fs.readdirSync(personsGemini(), { recursive: true }).sort()).toEqual([
+      'antigravity-cli',
+      'antigravity-cli/settings.json'
+    ])
+    expect(await aTabThatStartsRuns('unknown value')).toBe(personsAgy())
+    expect(fs.readFileSync(settings, 'utf8')).toBe(asTheyLeftIt)
+    expect(new Set(linesOf('files-beside-the-settings'))).toEqual(
+      new Set(['./antigravity-cli/settings.json'])
+    )
+    for (const folder of linesOf('settings-read-in')) {
+      expect(folder).not.toContain(world.home)
+      expect(fs.existsSync(folder)).toBe(false)
+    }
+
+    theirSettingsHold('a-value-every-agy-knows')
+    await koloftStartsAgain()
+    await theListNames(LISTED)
+    expect(await aTabThatStartsRuns('known values')).toBe(copyOf(LISTED))
+  })
+
+  it('runs in the next tab once they save a value the copy does not know while Koloft is open', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    theirSettingsHold('a-value-every-agy-knows')
+    await theListNames(LISTED)
+    expect(await aTabThatStartsRuns('before')).toBe(copyOf(LISTED))
+    theirSettingsHold(ONLY_A_NEWER_AGY_KNOWS_IT)
+    expect(await aTabThatStartsRuns('after')).toBe(personsAgy())
+  })
+
+  it('runs in the tab when the copy cannot say whether it knows their settings', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    theirSettingsHold('a-value-every-agy-knows')
+    fs.writeFileSync(inHome('reading-fails'), '')
+    await theListNames(LISTED)
+    expect(await aTabThatStartsRuns('tab')).toBe(personsAgy())
+  })
+})
+
+// AGY§43 PLATFORM§104
+describe('the download from Google', () => {
+  beforeEach(async () => {
+    delete process.env.KOLOFT_TEST_BACKGROUND
+    delete process.env.KOLOFT_TEST_TOOL_INSTALLER
+    thePersonHas(OLDER)
+    writeProgram(inHome('from-google/antigravity'), agyThatSays(LISTED))
+    execFileSync('/usr/bin/tar', [
+      '-czf',
+      inHome('archive'),
+      '-C',
+      inHome('from-google'),
+      'antigravity'
+    ])
+    writeProgram(
+      inHome('persons-bin/curl'),
+      `#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift ;; https://*) echo "$1" >> "${inHome('fetched')}" ;; esac
+  shift
+done
+cp "${inHome('archive')}" "$out"
+`
+    )
+    await theListNames(LISTED)
+  })
+
+  it.each([
+    { signer: 'Google', team: GOOGLE, runs: () => copyOf(LISTED), then: 'runs in the next tab' },
+    {
+      signer: 'somebody else',
+      team: SOMEBODY_ELSE,
+      runs: personsAgy,
+      then: 'never runs: tabs go on with the person’s own'
+    }
+  ])('signed by $signer, $then', async ({ team, runs }) => {
+    teamThatSigned.set(copyOf(LISTED), team)
+    expect(await aTabThatStartsRuns('first')).toBe(personsAgy())
+    await whatRunsBehindTheTabsEnded()
+    expect(linesOf('fetched')).toEqual([
+      `https://github.com/google-antigravity/antigravity-cli/releases/download/${LISTED}/agy_cli_mac_${process.arch}.tar.gz`
+    ])
+    expect(await aTabThatStartsRuns('second')).toBe(runs())
+  })
+})

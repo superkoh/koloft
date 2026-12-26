@@ -168,6 +168,7 @@ export interface TabStarted {
   shell?: string
   cwd: string
   setupCommand?: string
+  processEnv?: NodeJS.ProcessEnv
   extraEnv?: Record<string, string | undefined>
   envSetForThisTab?: Record<string, string>
 }
@@ -181,6 +182,7 @@ interface PtyCreateArgs {
   shell?: string
   cwd: string
   setupCommand?: string
+  processEnv?: NodeJS.ProcessEnv
   extraEnv?: Record<string, string | undefined>
   envSetForThisTab?: Record<string, string>
 }
@@ -204,6 +206,7 @@ export function recordingPty(tabId: string): { started: TabStarted[]; pty: unkno
           shell: args.shell,
           cwd: args.cwd,
           setupCommand: args.setupCommand,
+          processEnv: args.processEnv,
           extraEnv: args.extraEnv,
           envSetForThisTab: args.envSetForThisTab
         })
@@ -216,6 +219,7 @@ export function recordingPty(tabId: string): { started: TabStarted[]; pty: unkno
       write: () => {},
       type: async () => true,
       wakeReady: () => {},
+      noteAgentFacts: () => {},
       clearResumeIntent: () => {}
     }
   }
@@ -381,6 +385,7 @@ export interface WiredIntoTheApp {
 
 export interface AgySetup extends WiredIntoTheApp {
   machine: MachineSetup
+  testedVersions?: AgySessionDeps['testedVersions']
   pinnedMachines?: () => string[]
   agentTools?: boolean
   apiKey?: string
@@ -433,6 +438,8 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
     noAccountMessage: (backend) => NO_USABLE_ACCOUNT[backend],
     koloftPrompt: standInForKoloftsPrompt,
     hookRegDir: world.regDir,
+    userData: world.userData,
+    testedVersions: a.testedVersions ?? NO_VERSION_LIST,
     openShimRoot: path.join(world.home, 'agy-open'),
     scriptsDir: path.join(world.home, 'scripts'),
     ownersGemini: () => path.join(world.home, '.gemini'),
