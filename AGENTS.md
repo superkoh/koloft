@@ -325,7 +325,9 @@ Working principles:
   main process too (killing `electron-vite` alone leaves the window up). A dev build
   has its own profile (`koloft-dev`), so an installed Koloft on the same machine stays
   open.
-- Three setup steps, each with a silent failure mode:
+- Four setup steps, each with a silent failure mode:
+  - `npm run rebuild` after each install: it makes the node-pty files the packaged app
+    ships. A dev build runs without them; `packaged-app.spec.ts` does not.
   - A fresh git worktree has no `node_modules` of its own and Node silently resolves up
     to the parent checkout's. Each agent's SessionStart hook (`scripts/worktree-deps.mjs`)
     runs `npm ci`, `npm run rebuild`, the Electron download and the `vendor/` download in

@@ -251,7 +251,7 @@ npm run typecheck
 npm run build
 npm run preview
 npm run test:unit   # Vitest — fast, no app
-npm run test:e2e    # Playwright drives the real built app (run npm run build first)
+npm run test:e2e    # Playwright drives the real built app (run npm run rebuild and npm run build first)
 ```
 
 More — how the two test layers are meant to be used, and the rules the code is written
