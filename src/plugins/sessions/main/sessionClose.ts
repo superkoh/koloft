@@ -4,7 +4,13 @@ import { shq } from '@shared/shellQuote'
 import type { ProjectInfo } from '@shared/types'
 import { branchExists, type GitOut, type TidyResult } from '@core/worktree'
 
-export type ClosingTree = ProjectInfo & { branches: string[]; gitFileGone?: true }
+export type ClosingTree = ProjectInfo & {
+  branches: string[]
+  gitFileGone?: true
+  folderGone?: true
+}
+
+export type DirExistsOrThrow = (dir: string) => Promise<boolean>
 
 const MOST_COMMITS_LISTED = 20
 const DELETING_HUNDREDS_OF_THOUSANDS_OF_IGNORED_FILES_MS = 10 * 60_000
@@ -24,9 +30,17 @@ async function headOfItsOwn(
   return { head: await headOf() }
 }
 
-export async function closingTree(git: GitOut, info: ProjectInfo): Promise<ClosingTree | null> {
+export async function closingTree(
+  git: GitOut,
+  info: ProjectInfo,
+  dirExists: DirExistsOrThrow
+): Promise<ClosingTree | null> {
   if (!info.worktreeName) return null
   const named = `worktree-${path.basename(info.treeRoot)}`
+  if (!(await dirExists(info.treeRoot))) {
+    const branches = (await branchExists(git, info.root, named)) ? [named] : []
+    return { ...info, branches, folderGone: true }
+  }
   const [{ head, gitFileGone }, hasNamed] = await Promise.all([
     headOfItsOwn(git, info),
     branchExists(git, info.root, named)
@@ -120,6 +134,13 @@ async function commitsNotHeld(
 }
 
 const DELETED_FROM_THE_FOLDER_ONLY = ' D '
+const COULD_NOT_READ = 'git could not read'
+
+export function howToCloseAgain(left: readonly string[]): string {
+  return left.some((l) => l.startsWith(COULD_NOT_READ))
+    ? 'The folder is still there, so closing could lose work Koloft cannot see. Tell the owner. Once git can read the folder again, or the owner has removed it, run koloft session close again.'
+    : 'Commit and push every change, end any other session in that worktree, then run koloft session close again.'
+}
 
 async function whatIsLeftIn(
   git: GitOut,
@@ -127,9 +148,10 @@ async function whatIsLeftIn(
   merged: MergedHeads | undefined,
   deletedFilesLoseNothing: boolean
 ): Promise<{ left: WorkLeft[]; onlyDeletedFiles: boolean }> {
+  if (tree.folderGone) return { left: [], onlyDeletedFiles: false }
   if (tree.gitFileGone)
     return {
-      left: [headOnly(`git could not read ${tree.treeRoot}: its .git file is gone.`)],
+      left: [headOnly(`${COULD_NOT_READ} ${tree.treeRoot}: its .git file is gone.`)],
       onlyDeletedFiles: false
     }
   const [status, commits] = await Promise.all([
@@ -137,7 +159,7 @@ async function whatIsLeftIn(
     commitsNotHeld(git, tree.treeRoot, ['HEAD', ...tree.branches], tree.branches, merged)
   ])
   if (status === null)
-    return { left: [headOnly(`git could not read ${tree.treeRoot}.`)], onlyDeletedFiles: false }
+    return { left: [headOnly(`${COULD_NOT_READ} ${tree.treeRoot}.`)], onlyDeletedFiles: false }
   const changes = status.split('\n').filter(Boolean)
   const onlyDeletedFiles =
     changes.length > 0 && changes.every((l) => l.startsWith(DELETED_FROM_THE_FOLDER_ONLY))
@@ -209,30 +231,33 @@ export function machineUnreachable(why?: string): TidyResult {
 const NOTHING_THERE: TidyResult = { removed: false, kept: [] }
 const REMOVED: TidyResult = { removed: true, kept: [] }
 
+export async function tidyBranchesOfAGoneTree(
+  git: GitOut,
+  tree: ClosingTree,
+  merged?: MergedHeads
+): Promise<TidyResult> {
+  if (!tree.branches.length) return NOTHING_THERE
+  const kept = leftText(await commitsNotHeld(git, tree.root, tree.branches, tree.branches, merged))
+  if (kept.length) return { removed: false, kept }
+  return (await deleteBranches(git, tree.root, tree.branches))
+    ? REMOVED
+    : { removed: false, kept: [`git could not delete ${tree.branches.join(', ')}.`] }
+}
+
 export async function tidyTree(
   git: GitOut,
   info: ProjectInfo,
-  dirExists: (dir: string) => Promise<boolean>,
+  dirExists: DirExistsOrThrow,
   merged?: MergedHeads
 ): Promise<TidyResult> {
-  let there: boolean
+  let tree: ClosingTree | null
   try {
-    there = await dirExists(info.treeRoot)
+    tree = await closingTree(git, info, dirExists)
   } catch (error) {
     return machineUnreachable((error as Error).message)
   }
-  const tree = await closingTree(git, info)
   if (!tree) return NOTHING_THERE
-  if (!there) {
-    if (!tree.branches.length) return NOTHING_THERE
-    const kept = leftText(
-      await commitsNotHeld(git, tree.root, tree.branches, tree.branches, merged)
-    )
-    if (kept.length) return { removed: false, kept }
-    return (await deleteBranches(git, tree.root, tree.branches))
-      ? REMOVED
-      : { removed: false, kept: [`git could not delete ${tree.branches.join(', ')}.`] }
-  }
+  if (tree.folderGone) return tidyBranchesOfAGoneTree(git, tree, merged)
   const { left, onlyDeletedFiles } = await whatIsLeftIn(git, tree, merged, true)
   const problem = left.length ? null : await removeTree(git, tree, onlyDeletedFiles)
   const kept = problem ? [problem] : leftText(left)

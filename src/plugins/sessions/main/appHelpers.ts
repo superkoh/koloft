@@ -20,6 +20,7 @@ export {
   machineUnreachable,
   removeTree,
   stillOpenIn,
+  tidyBranchesOfAGoneTree,
   tidyTree,
   whatIsLeft
 } from './sessionClose'

@@ -64,7 +64,7 @@ const IS_A_HALF_MADE_WORKTREE_SH = `${IS_NO_WORKTREE_SH}
 [ -d "$1" ] && is_no_worktree "$1"`
 
 // PLATFORM§30
-function isNoWorktree(tree: string): boolean {
+export function isNoWorktree(tree: string): boolean {
   let dotGit: string
   try {
     dotGit = fs.readFileSync(path.join(tree, '.git'), 'utf8')

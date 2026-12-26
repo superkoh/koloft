@@ -220,6 +220,7 @@ import {
   dirExistsSync,
   dirProbeOn,
   gitProbes,
+  worktreeFolderAround,
   worktreeHomeRoot,
   worktreeNameAround,
   type ResumeProbes
@@ -346,7 +347,12 @@ import type {
   HostId,
   WorkspaceAddResult
 } from '@shared/types'
-import { copyWorktreeIncludes, isAHalfMadeWorktree, reopenLeftWorktree } from './sessionWorktrees'
+import {
+  copyWorktreeIncludes,
+  isAHalfMadeWorktree,
+  isNoWorktree,
+  reopenLeftWorktree
+} from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
 import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
@@ -654,13 +660,12 @@ backendHooks.worktreeNameTakenAt = (root, name) =>
 const reopenedThisRun = new Map<string, string>()
 backendHooks.reopenLeftWorktree = async (root, name) => {
   const asked = `${worktreeHomeOf(root)}/${name}`
-  const dirExists = (dir: string): Promise<boolean> => hosts.of(dir).dirExistsOrThrow(dir)
   const before = reopenedThisRun.get(asked)
-  if (before && (await dirExists(before))) return before
+  if (before && (await dirExistsOrThrow(before))) return before
   if (worktreeHeld(asked)) return undefined
   const reopened = await holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(asked), () =>
     reopenLeftWorktree(
-      { git: hostGitOut, dirExists, held: worktreeHeld },
+      { git: hostGitOut, dirExists: dirExistsOrThrow, held: worktreeHeld },
       root,
       name,
       hosts.machineOf(root)
@@ -1812,6 +1817,16 @@ function projectInfoOnHost(cwd: string): ProjectInfo {
   }
 }
 
+function projectInfoToClose(dir: string): ProjectInfo {
+  const info = projectInfoOnHost(dir)
+  const tree = isRemoteKey(dir) ? undefined : worktreeFolderAround(dir)
+  const root = tree && worktreeHomeRoot(tree)
+  if (!root || (info.treeRoot === realpathSafe(tree) && !isNoWorktree(tree))) return info
+  return { root, treeRoot: tree, worktreeName: path.basename(tree) }
+}
+
+const dirExistsOrThrow = (dir: string): Promise<boolean> => hosts.of(dir).dirExistsOrThrow(dir)
+
 function machineTreeIo(cwd: string): TreeIo {
   const host = parseRemoteKey(cwd)!.host
   const machine = hosts.machine(host)
@@ -2476,7 +2491,7 @@ const todoCommand: PluginStartDeps['todo'] = {
   asking: asksTheOwner,
   asleep: (sessionId) => !!sleepers.tabOf(sessionId),
   workLeft: async (row, merged) => {
-    const tree = await closingTree(hostGitOut, projectInfoFor(row.cwd))
+    const tree = await closingTree(hostGitOut, projectInfoToClose(row.cwd), dirExistsOrThrow)
     return tree ? whatIsLeft(hostGitOut, tree, merged) : null
   },
   deleting: (row) => treeRemovals.has(row.cwd),
@@ -4792,12 +4807,17 @@ async function leftOnceRemovalsEnd(
     return [
       `Koloft is still deleting the worktree ${target.treeRoot}. Close the session again in a minute.`
     ]
-  const where = info ?? projectInfoOnHost(target.treeRoot)
+  const where = info ?? projectInfoToClose(target.treeRoot)
   const machine = parseRemoteKey(where.treeRoot)?.host
   if (machine && !machineReach.connected(machine))
     return [`Koloft cannot reach ${machine}, so it cannot check what is left there.`]
-  const tree = await closingTree(hostGitOut, where)
-  if (!tree) return []
+  let tree: Awaited<ReturnType<typeof closingTree>>
+  try {
+    tree = await closingTree(hostGitOut, where, dirExistsOrThrow)
+  } catch (error) {
+    return [`Koloft could not check what is left in ${where.treeRoot}: ${(error as Error).message}`]
+  }
+  if (!tree || tree.folderGone) return []
   const sharing = aliveSessionsIn(tree.treeRoot, target.tabId)
   return [
     ...sharing.map((s) => stillOpenIn(s.title, tree.treeRoot)),
@@ -4839,7 +4859,7 @@ async function endItAndItsFolder(
   workspaceMgr?.hideWhileClosing(target.sessionId)
   try {
     await treeRemovals.settled(target.treeRoot)
-    const where = info ?? projectInfoOnHost(target.treeRoot)
+    const where = info ?? projectInfoToClose(target.treeRoot)
     const close = (): Promise<boolean> => endAndRemove(target, where, tell)
     return await (where.worktreeName
       ? removingTheWorktree(
@@ -4893,13 +4913,10 @@ async function endAndRemove(
       return false
     }
   }
-  const tree = await closingTree(hostGitOut, info)
-  const alreadyRemoved =
-    !!tree &&
-    !tree.branches.length &&
-    !(await hosts.of(info.treeRoot).dirExistsOrThrow(info.treeRoot))
+  const tree = await closingTree(hostGitOut, info, dirExistsOrThrow)
+  if (tree?.folderGone) await tidyBranchesOfAGoneTree(hostGitOut, tree, mergedHeads)
   const leftSinceTheCheck =
-    tree && !alreadyRemoved
+    tree && !tree.folderGone
       ? [
           ...anotherSessionIn((dir) => sessionBackends.occupantOf(dir), tree.treeRoot),
           ...(koloftEndsIt ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads)) : [])
@@ -4911,7 +4928,7 @@ async function endAndRemove(
     )
     return false
   }
-  const problem = tree && !alreadyRemoved && (await removeTree(hostGitOut, tree))
+  const problem = tree && !tree.folderGone && (await removeTree(hostGitOut, tree))
   if (problem) {
     tell(
       `Koloft could not finish closing ${target.title}. ${problem}\nOnce that is dealt with, close the session again.`
@@ -5049,7 +5066,7 @@ async function tidyRun(root: string, worktree: string, sessionId?: string): Prom
   }
   const info = cronRunTree(root, worktree)
   const result = await treeRemovals.run(info.treeRoot, () =>
-    tidyTree(hostGitOut, info, (d) => hosts.of(d).dirExistsOrThrow(d), mergedHeads)
+    tidyTree(hostGitOut, info, dirExistsOrThrow, mergedHeads)
   )
   if (result.removed) sessionBackends.worktreeRecords.forgetUnusedAt(info.treeRoot)
   return result
@@ -6539,6 +6556,7 @@ const {
   machineUnreachable,
   removeTree,
   stillOpenIn,
+  tidyBranchesOfAGoneTree,
   tidyTree,
   whatIsLeft,
   envMs,
