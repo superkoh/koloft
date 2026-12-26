@@ -129,17 +129,21 @@ import {
   CONNECTOR_PASTE_ASK_WAIT_MS,
   CONNECTOR_SETUP_VERB,
   CONNECTOR_WRITE_ASK_WAIT_MS,
-  isInboxEveryMin,
   type ConnectorSetupMode
 } from '@core/connector'
 import { releaseLock, takeLock } from '@core/instanceLock'
 import { workspacePlace } from '@shared/workspaceName'
 import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
+import { inboxSourcesOf, type SessionsOnThings } from '@core/inboxLine'
 import {
-  FEED_FIRST_LOOK_AFTER_MS,
-  FEED_TICK_MS,
-  FeedRunner,
-  feedJudge,
+  InboxLine,
+  LINE_FIRST_LOOK_AFTER_MS,
+  LINE_TICK_MS,
+  connectorLineSource,
+  lineScorer,
+  type ConnectorLineDeps
+} from './inboxLine'
+import {
   CONNECTOR_FIRST_CHECK_AFTER_MS,
   CONNECTOR_SAME_ACCOUNT_CHECK_GAP_MS,
   ConnectorAccountChecks,
@@ -1615,7 +1619,7 @@ let connectorWriteAsks: WriteAsks | null = null
 let connectorRouter: ConnectorCommandRouter | null = null
 let connectorInbox: ConnectorInboxBridge | null = null
 let connectorChecks: ConnectorAccountChecks | null = null
-let connectorFeeds: FeedRunner | null = null
+let inboxLine: InboxLine | null = null
 let connectorSetupHost: ConnectorSetupHost | null = null
 type Butler = ReturnType<typeof buildButler>
 type AssistBackendChoice = Awaited<ReturnType<Parameters<typeof buildButler>[0]['backend']>>
@@ -2354,6 +2358,12 @@ const sessionDeps: SessionVerbDeps = {
   ownersWords: (said) => withoutTheRelayTag(said)
 }
 
+const NO_SESSION_IS_ON_ANYTHING: SessionsOnThings = {
+  ready: () => true,
+  on: async () => new Set(),
+  onChanged: () => () => {}
+}
+
 const inboxDeps: PluginStartDeps['inbox'] = {
   now: () => Date.now(),
   startSession: async (request) => {
@@ -2370,6 +2380,7 @@ const inboxDeps: PluginStartDeps['inbox'] = {
   onChanged: (snapshot) => {
     retractStaleCardOsNotifications(snapshot)
     updateDockBadge()
+    inboxLine?.inboxChanged()
   },
   quitting: () => quitCommitted,
   toast: (text) => sendToRenderer(CH.toast.show, text)
@@ -3108,7 +3119,7 @@ app.whenReady().then(() => {
     followDiscordSwitch()
     startedPlugins.github.followSwitch()
     connectorInbox?.syncPluginSwitches((id) => pluginStateOf(id).on, connectorChecks ?? undefined)
-    connectorFeeds?.followSettings()
+    inboxLine?.followSettings()
     try {
       writeSudoShimsWhereAnyTerminalIsTheOwners(shimDir)
       rewriteSudoShimsOfOpenToolShims(writeAgentToolsSudoShims)
@@ -3682,8 +3693,8 @@ app.whenReady().then(() => {
     secrets: connectorSecrets,
     plugins: runtimePlugins,
     onChanged: (snapshot) => sendToRenderer(CH.connectors.update, snapshot),
-    onWantedInInboxChanged: () => connectorFeeds?.followSettings(),
-    onReconnected: (accountId) => connectorFeeds?.lookNow(accountId)
+    onAccountsChanged: () => inboxLine?.followSettings(),
+    onReconnected: () => inboxLine?.lookNow()
   })
   connectorChecks = new ConnectorAccountChecks({
     registry: connectorRegistry,
@@ -3700,34 +3711,42 @@ app.whenReady().then(() => {
     ...connectorInbox.checkCallbacks()
   })
   connectorChecks.start()
-  const feedInbox = connectorInbox
-  const feedChecks = connectorChecks
-  const feedLock = path.join(userData, 'inbox-feeds.lock')
-  connectorFeeds = new FeedRunner({
+  const lineLock = path.join(userData, 'inbox-feeds.lock')
+  inboxLine = new InboxLine({
     inbox: inboxService,
-    registry: connectorRegistry,
-    accounts: connectorAccounts,
-    secrets: connectorSecrets,
-    judge: feedJudge(assist),
-    ledgerFile: path.join(userData, 'inbox-feeds.json'),
+    scorer: lineScorer(assist),
+    sessions: NO_SESSION_IS_ON_ANYTHING,
+    settings: () => loadSettings().inbox,
+    file: path.join(userData, 'inbox-line.json'),
     // ADR-0004
-    takeLock: () => takeLock(feedLock, pidAlive),
-    releaseLock: () => releaseLock(feedLock),
-    isPluginOn: (id) => pluginStateOf(id).on,
-    isRemoving: (accountId) => feedInbox.isRemoving(accountId),
-    checkOne: (accountId, opts) => feedChecks.checkOne(accountId, opts),
-    setBinding: (workspace, connectorId, accountId) =>
-      feedInbox.setBinding(workspace, connectorId, accountId),
+    takeLock: () => takeLock(lineLock, pidAlive),
+    releaseLock: () => releaseLock(lineLock),
     sidebar: () =>
       projectRows().map(({ workspace }) => ({
         path: workspace.path,
         name: workspacePlace(workspace)
       })),
-    tickMs: cronTestMs('KOLOFT_CONNECTOR_FEED_TICK_MS', FEED_TICK_MS),
-    firstLookAfterMs: cronTestMs('KOLOFT_CONNECTOR_FEED_FIRST_LOOK_MS', FEED_FIRST_LOOK_AFTER_MS),
-    minuteMs: cronTestMs('KOLOFT_CONNECTOR_FEED_MINUTE_MS', 60_000)
+    tickMs: cronTestMs('KOLOFT_INBOX_LINE_TICK_MS', LINE_TICK_MS),
+    firstLookAfterMs: cronTestMs('KOLOFT_INBOX_LINE_FIRST_LOOK_MS', LINE_FIRST_LOOK_AFTER_MS),
+    minuteMs: cronTestMs('KOLOFT_INBOX_LINE_MINUTE_MS', 60_000)
   })
-  connectorFeeds.start()
+  const lineConnectors = connectorInbox
+  const lineChecks = connectorChecks
+  const connectorLine: ConnectorLineDeps = {
+    accounts: connectorAccounts,
+    secrets: connectorSecrets,
+    isPluginOn: (id) => pluginStateOf(id).on,
+    isRemoving: (accountId) => lineConnectors.isRemoving(accountId),
+    checkOne: (accountId, opts) => lineChecks.checkOne(accountId, opts),
+    setBinding: (workspace, connectorId, accountId) =>
+      lineConnectors.setBinding(workspace, connectorId, accountId)
+  }
+  for (const def of connectorRegistry.list()) {
+    const source = connectorLineSource(def, connectorLine)
+    if (source) inboxLine.register(source)
+  }
+  for (const source of inboxSourcesOf(startedPlugins)) inboxLine.register(source)
+  inboxLine.start()
   const pickBackendForSetup = async (): Promise<PickSetupBackendResult> => {
     const methods = loadSettings().sessionMethods
     return pickSetupBackend({
@@ -4160,7 +4179,7 @@ app.whenReady().then(() => {
   })
   // PLATFORM§3
   powerMonitor.on('resume', () => cronRunner?.onResume())
-  powerMonitor.on('resume', () => connectorFeeds?.lookNow())
+  powerMonitor.on('resume', () => inboxLine?.lookNow())
   screen.on('display-added', requestWebglRepair)
   screen.on('display-removed', requestWebglRepair)
   screen.on('display-metrics-changed', requestWebglRepair)
@@ -4288,7 +4307,7 @@ app.on('before-quit', (e) => {
   sessionBackends.flushSync()
   flushAttention()
   flushPendingNudges()
-  connectorFeeds?.stop()
+  inboxLine?.stop()
   flushInbox()
   freshness?.stop()
   remoteSync?.stop()
@@ -5549,6 +5568,7 @@ function commitSettings(patch: Partial<Settings>): Settings {
   setRelayEnabled(s.browserControl, ptyTabIds())
   followKeepAwake(s.keepAwake)
   setKeepAwakeChecked(s.keepAwake)
+  if (patch.inbox) inboxLine?.followSettings()
   return s
 }
 
@@ -5945,15 +5965,6 @@ function registerIpc(): void {
   ipcMain.handle(CH.connectors.workspaceBindings, (_e, workspace: unknown) =>
     isText(workspace) ? (connectorInbox?.workspaceBindings(workspace) ?? {}) : {}
   )
-  ipcMain.handle(CH.connectors.setInbox, (_e, accountId: unknown, setting: unknown) =>
-    isText(accountId) && setting && typeof setting === 'object'
-      ? (connectorInbox?.setInbox(accountId, setting) ?? false)
-      : false
-  )
-  ipcMain.handle(CH.connectors.setInboxEveryMin, (_e, connectorId: unknown, everyMin: unknown) => {
-    if (isText(connectorId) && isInboxEveryMin(everyMin))
-      connectorInbox?.setInboxEveryMin(connectorId, everyMin)
-  })
   const isSetupMode = (v: unknown): v is ConnectorSetupMode => v === 'add' || v === 'reconnect'
   ipcMain.handle(CH.connectors.startSetup, (_e, raw: unknown) => {
     if (!connectorSetupHost || !raw || typeof raw !== 'object') {

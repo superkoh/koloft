@@ -7,6 +7,7 @@ import type {
   InboxOutcomeKind,
   InboxPlace,
   InboxState,
+  InboxWords,
   PickedPlace
 } from '@shared/inbox'
 
@@ -28,6 +29,12 @@ export type PostResult =
   | { status: 'created' | 'updated'; id: string; warnings: string[] }
   | { status: 'settled'; outcome: InboxOutcomeKind; closedAt: number }
 
+export interface PostOptions {
+  order?: number
+  bringBack?: boolean
+  quiet?: boolean
+}
+
 export interface InboxCardView {
   id: string
   key: string
@@ -37,14 +44,17 @@ export interface InboxCardView {
   status: string
   outcome?: InboxOutcomeKind
   closedAt: number | null
+  startingASession: boolean
   session?: string
 }
 
 export interface InboxSourceHandle {
-  post(input: InboxCardInput): PostResult
+  post(input: InboxCardInput, options?: PostOptions): PostResult
   withdraw(key: string, reason?: string): boolean
   remove(key: string): boolean
   list(filter?: { state?: InboxState }): InboxCardView[]
+  openInTheWholeInbox(): number
+  say(words: InboxWords): void
   markSynced(): void
   unregister(): void
 }
