@@ -995,6 +995,18 @@ export class GitAccountService {
     return this.onMachine.sync(machine, accounts, picks, texts)
   }
 
+  checkOne(id: string): Promise<void> {
+    return this.checks.checkOne(id)
+  }
+
+  async whyItCannotUse(
+    wsPath: string,
+    id: string
+  ): Promise<'not-signed-in' | 'no-repository' | undefined> {
+    if (!this.account(id, this.machineOf(wsPath))) return 'not-signed-in'
+    return (await this.keys.resolve(wsPath)) ? undefined : 'no-repository'
+  }
+
   async pick(wsPath: string, id: string | null): Promise<void> {
     const repo = await this.keys.resolve(wsPath)
     if (!repo) return

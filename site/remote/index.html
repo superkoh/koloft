@@ -118,8 +118,10 @@
           Keys set in <code>~/.ssh/config</code> work everywhere. A password works too: type it once
           in a tab, and Koloft's own checks use that login after that. A Claude Code or Codex tab
           asks you for it there. On a machine ssh has never seen before, it also asks you to say yes
-          to that machine's key. An Antigravity tab cannot ask yet: sign in through one of the other
-          three there first.
+          to that machine's key. An Antigravity tab cannot ask yet: sign in through a Claude Code or
+          Codex tab there first. The same goes for reopening a closed Codex or Antigravity session,
+          or a closed Claude Code one in a worktree. Koloft then says
+          <code>Sign in to this session’s machine first</code>, and tells you how.
         </p>
         <p>These work too:</p>
         <ul class="dash">
@@ -316,9 +318,9 @@ your Mac                     the other machine
           </li>
           <li>
             <code>codex</code> again, when the version there is not the one the tab on your Mac runs
-            (see <a href="../install/#codex-copy">Koloft's own copy of Codex</a>). If that one
-            cannot be installed there, the session can run the Codex the machine already has, if
-            Koloft works with it, and the tab says so
+            (see <a href="../install/#codex-copy">Koloft's own copies</a>). If that one cannot be
+            installed there, the session can run the Codex the machine already has, if Koloft works
+            with it, and the tab says so
           </li>
           <li>
             if the <code>claude</code> or <code>agy</code> there is older than this Koloft needs, it
