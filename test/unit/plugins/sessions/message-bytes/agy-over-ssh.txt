@@ -1,5 +1,7 @@
 === koloft session send from a Claude Code session on this Mac, the target idle ===
 the sender sees: exit 0: Sent to Target.
+ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'carry-on'
+  its stdin: ""
 ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
   its stdin: "(From the session \"Claude sender\", id <session id>:) Please check the build."
 
@@ -202,6 +204,14 @@ const oneCall = {
   '\''cancel-step'\'': () => ['\''CancelCascadeSteps'\'', { cascadeId, stepIndices: [Number(text)] }],
   '\''tasks'\'': () => ['\''ListBackgroundTasks'\'', { cascadeId }]
 }[action]
+const again = () => new Promise((done) => setTimeout(done, 100, Date.now() - started < 15000))
+const anEscLeftUnread = ({ status, trajectory }) => {
+  const dir = process.env.HOME + '\''/.gemini/antigravity-cli/brain/'\'' + cascadeId + '\''/.system_generated/messages/'\''
+  const why = trajectory.executorMetadatas?.at(-1)?.terminationReason
+  const senderOf = (id) => JSON.parse(fs.readFileSync(dir + id + '\''.json'\'', '\''utf8'\'')).sender
+  const stopped = status === '\''CASCADE_RUN_STATUS_IDLE'\'' && why === '\''EXECUTOR_TERMINATION_REASON_USER_CANCELED'\''
+  return stopped && fs.readdirSync(dir + '\''undelivered'\'').some((id) => senderOf(id) === '\''user'\'')
+}
 for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0))) {
   if (oneCall) {
     let reply
@@ -215,19 +225,23 @@ for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0)))
     await new Promise((done) => process.stdout.write(JSON.stringify(reply), done))
     process.exit(0)
   }
-  let cascadeConfig
+  let read
   try {
     await post(port, '\''GetStatus'\'', {})
-    const steps = (await post(port, '\''GetCascadeTrajectory'\'', { cascadeId })).trajectory?.steps ?? []
-    cascadeConfig = steps.map((s) => s?.userInput?.userConfig).filter(Boolean).pop()
+    do read = await post(port, '\''GetCascadeTrajectory'\'', { cascadeId })
+    while (action === '\''carry-on'\'' && read.status === '\''CASCADE_RUN_STATUS_CANCELING'\'' && (await again()))
   } catch (e) {
     refused.push('\''port '\'' + port + '\'': '\'' + why(e))
     continue
   }
+  const cascadeConfig = (read.trajectory?.steps ?? []).map((s) => s?.userInput?.userConfig).filter(Boolean).pop()
   if (!cascadeConfig) await fail('\''its conversation holds no settings to send with'\'')
   if (Date.now() - started > 15000)
     await fail('\''finding its API took over 15000 ms, too late to send'\'')
-  await post(port, '\''SendUserCascadeMessage'\'', { cascadeId, items: [{ text }], cascadeConfig }).then(
+  const carryOn = action === '\''carry-on'\''
+  if (carryOn && !anEscLeftUnread(read)) process.exit(0)
+  const said = carryOn ? { items: [], continueExecution: true } : { items: [{ text }] }
+  await post(port, '\''SendUserCascadeMessage'\'', { cascadeId, ...said, cascadeConfig }).then(
     () => process.exit(0),
     (e) => (e.name === '\''TimeoutError'\'' ? process.exit(0) : fail(why(e)))
   )
