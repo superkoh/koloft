@@ -21,12 +21,8 @@ async function stampOf(name: string): Promise<string | undefined> {
   }
 }
 
-const filesOf = async ({ binary, theirs, settingsFileToWatch }: CliRuntime): Promise<string> =>
-  (
-    await Promise.all(
-      [binary, theirs?.binary, settingsFileToWatch].map((file) => file && stampOf(file))
-    )
-  ).join('\n')
+const filesOf = async ({ binary, theirs }: CliRuntime): Promise<string> =>
+  (await Promise.all([binary, theirs?.binary].map((file) => file && stampOf(file)))).join('\n')
 
 export interface AgentProgramFacts {
   id: BackendId
@@ -103,7 +99,10 @@ export class AgentProgram {
 
   async lookAgainIfAFileChanged(): Promise<void> {
     const { runtime, filesProbed } = this
-    if (runtime && (await filesOf(runtime)) !== (await filesProbed)) this.forgetAvailability()
+    if (!runtime) return
+    const settingsChanged = (await runtime.settingsAreStillTheSame?.()) === false
+    if (settingsChanged || (await filesOf(runtime)) !== (await filesProbed))
+      this.forgetAvailability()
   }
 
   // ADR-0066

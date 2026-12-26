@@ -82,7 +82,7 @@ export interface OwnCopyFacts {
   minVersion: string
   howToUpdate: string
   canReadTheSettings(binary: string, env: NodeJS.ProcessEnv): Promise<boolean>
-  settingsFileToWatch(env: NodeJS.ProcessEnv): string | undefined
+  settingsACopyMayStopAt(env: NodeJS.ProcessEnv): Promise<string | null>
   versionsNow(): VersionsNow
   makersTeam: string
   userData: string
@@ -205,14 +205,21 @@ export class OwnCopy implements AgentCli {
   async find(options: { env?: NodeJS.ProcessEnv; shell?: string } = {}): Promise<CliRuntime> {
     const { wanted } = this
     const spec = { ...this.facts.spec, testedLine: minorLineOf(wanted) }
+    let settings: string | null | undefined
     const ownCopiesBestFirst = (await this.versionsReadyBestFirst()).map((version) => ({
       binary: this.program(version),
       theirsGoesFirst: (theirs: string) => this.goesBeforeOurCopy(theirs, version),
-      canReadTheSettings: this.facts.canReadTheSettings
+      canReadTheSettings: async (binary: string, env: NodeJS.ProcessEnv) => {
+        settings = await this.facts.settingsACopyMayStopAt(env)
+        return this.facts.canReadTheSettings(binary, env)
+      }
     }))
     const runtime = await resolveCliRuntime(spec, { ...options, ownCopiesBestFirst })
     if (runtime.isKoloftsCopy) void this.noteUsed(runtime.version)
-    return { ...runtime, settingsFileToWatch: this.facts.settingsFileToWatch(runtime.env) }
+    if (settings === undefined) return runtime
+    const settingsAreStillTheSame = async (): Promise<boolean> =>
+      (await this.facts.settingsACopyMayStopAt(runtime.env)) === settings
+    return { ...runtime, settingsAreStillTheSame }
   }
 
   private goesBeforeOurCopy(theirs: string, ours: string): boolean {
