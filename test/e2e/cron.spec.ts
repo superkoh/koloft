@@ -1355,7 +1355,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
   }
 
   for (const kind of HELD_OPEN_NUDGE_KINDS) {
-    test(`${onKind(kind)}: a "Close it" run held open by unpushed commits is told to ask the owner about them`, async ({
+    test(`${onKind(kind)}: a "Close it" run held open by unpushed commits is told to ask the owner about them; with its folder then deleted by hand it stays open for the same reason, until another branch holds them`, async ({
       env
     }) => {
       test.setTimeout(kind.remote ? 300_000 : 180_000)
@@ -1379,6 +1379,28 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
             timeout: 60_000
           })
           .toBeGreaterThan(0)
+        await expect
+          .poll(
+            () =>
+              nudgeLines(env).some((l) =>
+                l.endsWith('not told: it-answered-a-nudge-without-asking')
+              ),
+            { timeout: 60_000 }
+          )
+          .toBe(true)
+
+        const root = kind.remote ? remoteDir(env) : env.workspaces.a
+        const wt = path.basename((await theOpenRun(page, wsOf(kind))).cwd)
+        fs.rmSync(runTree(root, wt), { recursive: true })
+        await page.waitForTimeout(SEVERAL_CLOSE_CHECKS_MS)
+        expect((await histLines(page))[0]?.state).toBe(`Done — not closed: ${why}`)
+        await expect(cronRows(page, wsOf(kind))).toHaveCount(1)
+
+        runGit(root, 'branch', 'kept-elsewhere', `worktree-${wt}`)
+        await expect
+          .poll(async () => (await histLines(page))[0]?.state, { timeout: 60_000 })
+          .toBe('Done — closed itself')
+        await expect(cronRows(page, wsOf(kind))).toHaveCount(0, { timeout: 60_000 })
       } finally {
         await quitAndClose(app)
         if (kind.remote) killFakeRemote(env)

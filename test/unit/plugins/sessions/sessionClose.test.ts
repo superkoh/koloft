@@ -238,6 +238,40 @@ describe('closing a session that runs in its own worktree', () => {
     }
   })
 
+  it('a whole project folder out of reach stops the close on a machine, as git can no longer read the repository the worktree belongs to', async () => {
+    fs.renameSync(repo, path.join(directory, 'disk not mounted'))
+    const closing = (await closingTree(localGitOut, run(), isGone))!
+    expect(await textLeft(localGitOut, closing)).toEqual([`git could not read ${tree}.`])
+    expect((await tidyTree(localGitOut, run(), isGone)).kept).toEqual([
+      `git could not read ${tree}.`
+    ])
+  })
+
+  it('a session on this Mac whose whole project folder is gone still closes, with no worktree to remove', async () => {
+    fs.rmSync(repo, { recursive: true })
+    expect(await closingOnThisMac(tree)).toBeNull()
+  })
+
+  it.each([
+    ['on another branch', ['checkout', '-q', '-b', 'fix/1-thing'], ['fix/1-thing']],
+    ['on no branch', ['checkout', '-q', '--detach'], []]
+  ])(
+    'commits made %s in a worktree whose folder was deleted without telling git are listed as what stays, and nothing that holds them is deleted',
+    async (_where, checkout, itsBranch) => {
+      git(tree, ...checkout)
+      commit(tree, 'only-here.txt', 'never pushed')
+      const tip = git(tree, 'rev-parse', 'HEAD')
+      fs.rmSync(tree, { recursive: true })
+      const closing = await treeOf(tree)
+      expect(await textLeft(localGitOut, closing)).toEqual([])
+      const { removed, kept } = await tidyBranchesOfAGoneTree(localGitOut, closing)
+      expect(removed).toBe(false)
+      expect(kept.join('\n')).toContain('only-here.txt')
+      expect(branches()).toEqual([...itsBranch, 'main', 'worktree-run-1'])
+      expect(git(repo, 'worktree', 'list', '--porcelain')).toContain(tip)
+    }
+  )
+
   it.each([
     ['with git worktree move', (to: string) => void git(repo, 'worktree', 'move', tree, to)],
     ['with a plain mv git was not told about', (to: string) => fs.renameSync(tree, to)]
