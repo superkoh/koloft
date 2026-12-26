@@ -37,42 +37,57 @@ function notYetAnswered(request, asked) {
   return asked.exec(parts[at].text)[1]
 }
 
-const CALLS = {
-  run_command: (command) => ({
-    name: 'run_command',
-    args: {
-      CommandLine: command,
-      WaitMsBeforeAsync: RUN_COMMAND_WAITS_AT_MOST_MS,
-      toolSummary: 'stand-in command'
-    }
-  }),
-  read_file: (file) => ({ name: 'read_file', args: { Path: file } }),
+const CALLS = new Map([
+  [
+    'run_command',
+    (command) => ({
+      name: 'run_command',
+      args: {
+        CommandLine: command,
+        WaitMsBeforeAsync: RUN_COMMAND_WAITS_AT_MOST_MS,
+        toolSummary: 'stand-in command'
+      }
+    })
+  ],
+  ['read_file', (file) => ({ name: 'read_file', args: { Path: file } })],
   // AGY§13
-  subagent_runs: (command) => ({
-    name: 'invoke_subagent',
-    args: { TypeName: 'self', Role: 'helper', Prompt: `run_command: ${command}` }
-  }),
-  ask_question: (asked) => {
-    const [question, ...options] = asked.split('|')
-    return {
-      name: 'ask_question',
-      args: { questions: [{ question, options, is_multi_select: false }] }
+  [
+    'subagent_runs',
+    (command) => ({
+      name: 'invoke_subagent',
+      args: { TypeName: 'self', Role: 'helper', Prompt: `run_command: ${command}` }
+    })
+  ],
+  [
+    'ask_question',
+    (asked) => {
+      const [question, ...options] = asked.split('|')
+      return {
+        name: 'ask_question',
+        args: { questions: [{ question, options, is_multi_select: false }] }
+      }
     }
-  }
+  ]
+])
+
+function callOf(name, rest) {
+  const make = CALLS.get(name)
+  if (typeof make !== 'function') throw new Error(`fake gemini knows no call named ${name}`)
+  return make(rest)
 }
 
 function callWritten(written) {
   const [, name, rest] = /^(\w+): (.+)$/.exec(written)
-  return CALLS[name](rest)
+  return callOf(name, rest)
 }
 
 function callsFor(request) {
   const several = notYetAnswered(request, SEVERAL_CALLS_ASKED)
   if (several !== undefined) return several.split(BETWEEN_CALLS).map(callWritten)
   const question = notYetAnswered(request, QUESTION_ASKED)
-  if (question !== undefined) return [CALLS.ask_question(question)]
+  if (question !== undefined) return [callOf('ask_question', question)]
   const command = notYetAnswered(request, RUN_COMMAND_ASKED)
-  return command === undefined ? [] : [CALLS.run_command(command)]
+  return command === undefined ? [] : [callOf('run_command', command)]
 }
 
 function partsFor(tools, request) {

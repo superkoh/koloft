@@ -1782,16 +1782,18 @@ async function subagentRuns(parent, child, cmd) {
   parent.subagentsRunning--
   enqueueSelfTurn(parent, 'Subagent done')
 }
-const CALLS_AT_ONCE = {
-  run_command: (c, cmd) => ({ ...commandTool(c, cmd), did: `Ran: ${cmd}`, shown: cmd }),
-  read_file: (c, file) => ({ ...readTool(file), did: `Read ${file}`, shown: file }),
-  subagent_runs: (c, cmd) => ({ ...subagentTool(c, cmd), did: 'A subagent is on it' })
-}
+const CALLS_AT_ONCE = new Map([
+  ['run_command', (c, cmd) => ({ ...commandTool(c, cmd), did: `Ran: ${cmd}`, shown: cmd })],
+  ['read_file', (c, file) => ({ ...readTool(file), did: `Read ${file}`, shown: file })],
+  ['subagent_runs', (c, cmd) => ({ ...subagentTool(c, cmd), did: 'A subagent is on it' })]
+])
 async function atOnceScenario(turn, line, together = false) {
   const c = turn.conv
   const tools = line.split(' | ').map((written) => {
     const [, name, rest] = /^(\w+): (.+)$/.exec(written.trim())
-    return CALLS_AT_ONCE[name](c, rest)
+    const make = CALLS_AT_ONCE.get(name)
+    if (typeof make !== 'function') throw new Error(`fake agy knows no call named ${name}`)
+    return make(c, rest)
   })
   await modelCall(turn, { toolCalls: tools.map(({ name, args }) => ({ name, args })) })
   const answers = await runAtOnce(c, tools, together)
