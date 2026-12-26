@@ -27,6 +27,7 @@ import {
   type EndOfSignIn,
   type RunningKoloft
 } from './helpers/gitAccountsWorld'
+import { NODE_ENDS_WITH_THIS_TEST } from './helpers/endsWithThisTest'
 import { forge, github } from './helpers/gitAccountServers'
 import { startFakeForge } from '../e2e/helpers/fakeForge'
 import { gitTokenWrite } from '../../src/main/accounts'
@@ -270,6 +271,7 @@ describe('the Inbox card of a code account that stopped being accepted', () => {
           hanging,
           `process.on('SIGTERM', () => process.exit(143))
 require('fs').writeFileSync(${JSON.stringify(started)}, '')
+${NODE_ENDS_WITH_THIS_TEST}
 setInterval(() => {}, 1000)`
         )
         process.env.KOLOFT_TEST_GCM = hanging

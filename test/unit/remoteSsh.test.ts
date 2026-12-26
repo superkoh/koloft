@@ -20,6 +20,7 @@ import {
   writeToMachineSocket
 } from '../../src/main/remote/ssh'
 import { remoteAnswerCommand, remoteShCommand } from '../../src/main/remote/install'
+import { THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 
 const UNIX_SOCKET_PATH_MAX_BYTES = 104
 
@@ -174,9 +175,9 @@ describe('when the shared connection to a machine has no room for another comman
           'echo listening',
           'case "$*" in',
           '  *drops*) exit 255;;',
-          `  *breaks-later*) while [ ! -f ${JSON.stringify(breakNow)} ]; do /bin/sleep 0.05; done; exit 255;;`,
+          `  *breaks-later*) while [ ! -f ${JSON.stringify(breakNow)} ] && ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done; exit 255;;`,
           'esac',
-          'while :; do /bin/sleep 0.05; done'
+          `while ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done`
         ].join('\n')
       )
     })
@@ -242,7 +243,7 @@ describe('when the shared connection to a machine has no room for another comman
     const opts = { controlDir: tmp }
     const refusal =
       'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2; exit 255'
-    const waitForGo = `while [ ! -f ${JSON.stringify(go)} ]; do /bin/sleep 0.05; done`
+    const waitForGo = `while [ ! -f ${JSON.stringify(go)} ] && ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done`
     beforeEach(() => {
       fs.rmSync(go, { force: true })
       sshThat(

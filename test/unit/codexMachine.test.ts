@@ -1,6 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { NODE_ENDS_WITH_THIS_TEST, THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 import { envOutsideATab } from './helpers/envOutsideATab'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { spawn, spawnSync } from 'child_process'
@@ -300,7 +301,7 @@ describe('the side app-server on a machine', () => {
     fs.mkdirSync(bin, { recursive: true })
     fs.writeFileSync(
       path.join(bin, 'codex'),
-      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} -e 'setInterval(() => {}, 1000)' "$@"\n`,
+      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} -e '${NODE_ENDS_WITH_THIS_TEST} setInterval(() => {}, 1000)' "$@"\n`,
       { mode: 0o755 }
     )
     const pidFile = path.join(home, '.koloft', 'cx', 'inst', 'side.pid')
@@ -359,10 +360,8 @@ const FOLDER_THE_OWNER_ANSWERED_NO = '/srv/owner-said-no] # y'
 const FOLDER_NAMED_ALIKE_UP_TO_THE_HASH = '/srv/owner-said-no] # z'
 const AN_OLDER_KOLOFTS_CONFIG = `model = "m"\n\n${projectHeader(FOLDER_AN_OLDER_KOLOFT_TRUSTED)}\ntrust_level = "trusted"\n`
 
-const A_CODEX_WHOSE_TAB_SERVER_STAYS_UP_AS_AN_APP_SERVER =
-  '#!/bin/sh\n[ "$2" = --listen ] || exit 0\n: > "${3#unix://}"\nexec /bin/sh -c "sleep 600; :" codex "$@"\n'
-const A_CODEX_WHOSE_TAB_SERVER_LISTENS =
-  '#!/bin/sh\n[ "$2" = --listen ] || exit 0\nenv > "${3#unix://}.env"\nexec node -e "require(\'net\').createServer().listen(process.argv[1])" "${3#unix://}"\n'
+const A_CODEX_WHOSE_TAB_SERVER_STAYS_UP_AS_AN_APP_SERVER = `#!/bin/sh\n[ "$2" = --listen ] || exit 0\n: > "\${3#unix://}"\nexec /bin/sh -c "while ${THIS_TEST_RUNS}; do sleep 1; done" codex "$@"\n`
+const A_CODEX_WHOSE_TAB_SERVER_LISTENS = `#!/bin/sh\n[ "$2" = --listen ] || exit 0\nenv > "\${3#unix://}.env"\nexec node -e "${NODE_ENDS_WITH_THIS_TEST} require('net').createServer().listen(process.argv[1])" "\${3#unix://}"\n`
 
 function ownerHas(m: Machine, files: Record<string, string>, mode = 0o600): void {
   fs.mkdirSync(m.owner, { recursive: true })
@@ -796,7 +795,7 @@ describe('the Codex server a tab starts on a machine, which runs on there withou
       )
       fs.writeFileSync(
         path.join(m.home, '.koloft', 'm-1', ENSURE_CODEX_FILE),
-        ': > "$HOME/script-waits"\nwhile [ ! -e "$HOME/script-goes-on" ]; do sleep 0.05; done\nexit 0\n'
+        `: > "$HOME/script-waits"\nwhile [ ! -e "$HOME/script-goes-on" ] && ${THIS_TEST_RUNS}; do sleep 0.05; done\nexit 0\n`
       )
       const starting = start(m, 'a tab', 'T', undefined, { pathBefore: NODE_DIR })
       await expect
