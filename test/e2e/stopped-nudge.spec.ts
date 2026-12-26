@@ -64,6 +64,7 @@ const A_REMOTE_CASE_TAKES_MS = 240_000
 const A_REMOTE_CASE_WITH_THREE_LAUNCHES_TAKES_MS = 480_000
 const A_SHORT_TURN_MS = '500'
 const A_TURN_WAITS_FOR_ITS_LAST_WORDS_MS = 20_000
+const TURNS_THAT_SIT_OUT_THAT_WAIT = ['the first turn', 'carry on'].length
 const A_FILE_THE_TURN_BEFORE_WRITES = 'notes-before.md'
 
 const AGENT_NAME: Record<BackendId, AgentName> = {
@@ -672,7 +673,10 @@ test.describe(() => {
       }) => {
         nudgesAfter(env)
         const turnBeforeWaitsMs = cut.typedWhileTheTurnBeforeWaitsForItsLastWords?.waitsMs
-        if (turnBeforeWaitsMs) env.launchEnv.KOLOFT_TURN_TEXT_WAIT_MS = String(turnBeforeWaitsMs)
+        if (turnBeforeWaitsMs) {
+          test.setTimeout(A_LOCAL_CASE_TAKES_MS + TURNS_THAT_SIT_OUT_THAT_WAIT * turnBeforeWaitsMs)
+          env.launchEnv.KOLOFT_TURN_TEXT_WAIT_MS = String(turnBeforeWaitsMs)
+        }
         if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
         const app = await launchApp(env)
         try {
