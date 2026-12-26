@@ -31,7 +31,7 @@ export const inputNotProbed = (label: string, byASession = false): string =>
 export const STARTED_IN_THE_TERMINAL =
   'You already started on this question in the terminal, so Koloft leaves it to you there.'
 export const ONLY_IN_THE_TERMINAL =
-  'Koloft could not pass this answer on, so nothing was answered and the session still waits. Answer it in its terminal.'
+  'Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.'
 export const UNSENT_WORDS_IN_THE_WAY =
   'Its message box holds words somebody typed and has not sent, and the session takes no answer while they are there. Koloft could not put them aside without losing something, so nothing was answered. Once that person has sent or cleared them in its terminal, answer again.'
 

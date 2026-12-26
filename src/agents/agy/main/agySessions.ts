@@ -3389,8 +3389,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.subagentAsks = status.state === 'blocked' && status.msg === A_SUBAGENTS_ASK_MESSAGE
     if (status.state === 'blocked' && status.msg === 'Approve plan')
       void this.readPlan(run).catch((error) => this.deps.error(String(error)))
-    else if (status.state === 'blocked' && status.kind !== 'auth') void this.readAsk(run)
-    else if (!run.waiting?.plan) run.waiting = undefined
+    else if (status.state === 'blocked' && status.kind !== 'auth') {
+      if (run.waiting?.plan) run.waiting = undefined
+      void this.readAsk(run)
+    } else if (!run.waiting?.plan) run.waiting = undefined
     if (status.state === 'working') this.turnStarted(run)
     if (status.state === 'done') void this.turnDone(run)
     if (status.state === 'idle') this.carryOnAfterAnEsc(run)?.catch(() => undefined)
