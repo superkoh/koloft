@@ -8,7 +8,7 @@ import { PLUGINS } from '@plugins/list'
 const JOBS_OF_NO_PLUGIN = [
   {
     id: 'inbox-feed',
-    kind: 'picksFromAList'
+    kind: 'ranksForTheOwner'
   }
 ] as const satisfies readonly PluginAssistJob[]
 

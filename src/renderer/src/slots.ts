@@ -188,6 +188,8 @@ export type StartedBeforeExit = (tabId: string) => boolean
 
 export const STARTED_BEFORE_EXIT = slot<StartedBeforeExit>('started-before-exit')
 
+export const INBOX_SETTINGS = slot<ComponentType>('inbox-settings')
+
 export interface WorkspaceRemovalLoss {
   countIn: (wsPath: string) => number
   willGo: (count: number) => string

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { AccountInboxSetting, ConnectorsSnapshot } from '@core/connector'
+import type { ConnectorsSnapshot } from '@core/connector'
 import { PLUGINS } from '@plugins/list'
 import { APP_PANES, PANES_BEFORE_PLUGIN_PAGES, settingsPaneName } from '@shared/settingsPanes'
 import { PALETTE_FEATURES } from '@shared/paletteFeatures'
@@ -58,13 +58,10 @@ function installMockApi(
   snapshot: ConnectorsSnapshot = DEFAULT_SNAPSHOT,
   workspaceBindings: Record<string, string> = { 'mail-svc': 'm1' }
 ) {
-  const listeners = new Set<(snap: ConnectorsSnapshot) => void>()
   const makeDefault = vi.fn().mockResolvedValue(true)
   const remove = vi.fn().mockResolvedValue({ ok: true })
   const check = vi.fn().mockResolvedValue(undefined)
   const setBinding = vi.fn().mockResolvedValue(true)
-  const setInbox = vi.fn().mockResolvedValue(true)
-  const list = vi.fn().mockResolvedValue(snapshot)
   const getWorkspaceBindings = vi.fn().mockResolvedValue(workspaceBindings)
   const updateSettings = vi.fn().mockResolvedValue(undefined)
   const startSetup = vi.fn().mockResolvedValue({ ok: true, tabId: 'tab-setup' })
@@ -91,16 +88,12 @@ function installMockApi(
         onToolsChanged: vi.fn(() => () => {})
       },
       connectors: {
-        list,
-        onUpdate: vi.fn((cb: (snap: ConnectorsSnapshot) => void) => {
-          listeners.add(cb)
-          return () => listeners.delete(cb)
-        }),
+        list: vi.fn().mockResolvedValue(snapshot),
+        onUpdate: vi.fn(() => () => {}),
         makeDefault,
         remove,
         check,
         setBinding,
-        setInbox,
         workspaceBindings: getWorkspaceBindings,
         startSetup,
         submitSecret
@@ -111,17 +104,12 @@ function installMockApi(
   return {
     startSetup,
     submitSecret,
-    list,
     makeDefault,
     remove,
     check,
     setBinding,
-    setInbox,
     getWorkspaceBindings,
-    updateSettings,
-    push: (next: ConnectorsSnapshot) => {
-      for (const cb of listeners) cb(next)
-    }
+    updateSettings
   }
 }
 
@@ -307,232 +295,6 @@ describe('ConnectorsPane: connecting an account of a connector with guided setup
     for (const name of ['Connect account', 'I already have a key', 'Reconnect'])
       expect(screen.queryByRole('button', { name })).toBeNull()
   })
-})
-
-describe('ConnectorsPane: what an account brings into the Inbox', () => {
-  const MAIL = DEFAULT_SNAPSHOT.services[0]
-  const WORDS = 'Only mail from Ann'
-  const A_LONG_PAUSE_MS = 60_000
-
-  function mailThatBringsNews(
-    m1: AccountInboxSetting,
-    m2: AccountInboxSetting
-  ): ConnectorsSnapshot {
-    const [work, personal] = MAIL.accounts
-    return {
-      ...DEFAULT_SNAPSHOT,
-      services: [
-        {
-          ...MAIL,
-          inboxEveryMin: 5,
-          accounts: [
-            { ...work, inbox: m1 },
-            { ...personal, inbox: m2 }
-          ]
-        }
-      ]
-    }
-  }
-
-  function installApiThatKeepsWhatItIsTold(atFirst: ConnectorsSnapshot) {
-    const api = installMockApi(atFirst)
-    let kept = atFirst
-    api.list.mockImplementation(async () => kept)
-    api.setInbox.mockImplementation(async (id: string, setting: Partial<AccountInboxSetting>) => {
-      kept = {
-        ...kept,
-        services: kept.services.map((s) => ({
-          ...s,
-          accounts: s.accounts.map((a) =>
-            a.id === id && a.inbox ? { ...a, inbox: { ...a.inbox, ...setting } } : a
-          )
-        }))
-      }
-      await Promise.resolve()
-      api.push(kept)
-      return true
-    })
-    return api
-  }
-
-  const doing = (what: () => void): Promise<void> => act(async () => what())
-  const openConnectors = (): Promise<void> =>
-    doing(() => useStore.getState().openSettingsPane('connectors'))
-  const pressEsc = (on: Element | Window): Promise<void> =>
-    doing(() => void fireEvent.keyDown(on, { key: 'Escape' }))
-  const showInInbox = (label: string): HTMLInputElement =>
-    screen.getByRole<HTMLInputElement>('switch', { name: `Show in Inbox: ${label}` })
-  const wordsField = (label: string): HTMLInputElement =>
-    screen.getByRole<HTMLInputElement>('textbox', { name: `What you want from ${label}` })
-
-  function typeAndPause(field: HTMLInputElement, text: string): void {
-    vi.useFakeTimers()
-    try {
-      act(() => field.focus())
-      for (let typed = 1; typed <= text.length; typed++)
-        fireEvent.change(field, { target: { value: text.slice(0, typed) } })
-      act(() => void vi.advanceTimersByTime(A_LONG_PAUSE_MS))
-    } finally {
-      vi.useRealTimers()
-    }
-  }
-
-  it('only a service that can bring news has the minutes, the switches and the words, and an account has its words also while it is off', async () => {
-    const news = mailThatBringsNews({ on: true, wish: '' }, { on: false, wish: '' })
-    const chat = {
-      ...MAIL,
-      id: 'chat-svc',
-      name: 'Chat Service',
-      accounts: [
-        { ...MAIL.accounts[0], id: 'c1', connectorId: 'chat-svc', label: 'chat@acme.test' }
-      ]
-    }
-    installMockApi({ ...news, services: [...news.services, chat] })
-    render(<ConnectorsPane />)
-    await screen.findByText('chat@acme.test')
-
-    const names = (role: string, name: RegExp): (string | null)[] =>
-      screen.queryAllByRole(role, { name }).map((el) => el.getAttribute('aria-label'))
-    expect(screen.getAllByText('Check for news every')).toHaveLength(1)
-    expect(names('group', /for news every/)).toEqual(['Check Mail Service for news every'])
-    expect(names('switch', /^Show in Inbox/)).toEqual([
-      'Show in Inbox: work@acme.test',
-      'Show in Inbox: personal@acme.test'
-    ])
-    expect(names('textbox', /./)).toEqual([
-      'What you want from work@acme.test',
-      'What you want from personal@acme.test'
-    ])
-  })
-
-  it('flipping Show in Inbox of one account leaves the other as it was; an account that is on says the content is sent to your AI tools, one that is off that this is only for once it is on', async () => {
-    const api = installApiThatKeepsWhatItIsTold(
-      mailThatBringsNews({ on: false, wish: '' }, { on: false, wish: '' })
-    )
-    render(<ConnectorsPane />)
-    await screen.findByText('personal@acme.test')
-    const bothSwitches = (): boolean[] =>
-      ['work@acme.test', 'personal@acme.test'].map((label) => showInInbox(label).checked)
-    const saysWhatIsSent = (label: string): 'now' | 'not yet' => {
-      const said = wordsField(label).closest('.acct-row')!.textContent
-      expect(said).toMatch(/sent to .*AI tools/i)
-      return /(once|when|after|until|not yet)\b/i.test(said!) ? 'not yet' : 'now'
-    }
-    expect(bothSwitches()).toEqual([false, false])
-    expect(saysWhatIsSent('personal@acme.test')).toBe('not yet')
-
-    await doing(() => showInInbox('personal@acme.test').click())
-    expect(bothSwitches()).toEqual([false, true])
-    expect(saysWhatIsSent('personal@acme.test')).toBe('now')
-    expect(saysWhatIsSent('work@acme.test')).toBe('not yet')
-
-    await doing(() => showInInbox('work@acme.test').click())
-    await doing(() => showInInbox('personal@acme.test').click())
-    expect(bothSwitches()).toEqual([true, false])
-    expect(api.setInbox.mock.calls).toEqual([
-      ['m2', { on: true }],
-      ['m1', { on: true }],
-      ['m2', { on: false }]
-    ])
-  })
-
-  it.each<[string, (field: HTMLInputElement) => Promise<void>]>([
-    ['presses Enter', (field) => doing(() => void fireEvent.keyDown(field, { key: 'Enter' }))],
-    ['clicks elsewhere', (field) => doing(() => field.blur())],
-    ['closes Settings with Esc', (field) => pressEsc(field)],
-    [
-      'quits Koloft with the caret still there',
-      () => doing(() => void window.dispatchEvent(new Event('pagehide')))
-    ]
-  ])(
-    'the words for an account are saved once, when the owner %s, not while they type or pause, and are there the next time',
-    async (_how, leave) => {
-      const api = installApiThatKeepsWhatItIsTold(
-        mailThatBringsNews({ on: true, wish: '' }, { on: true, wish: 'No ads' })
-      )
-      render(<SettingsModal />)
-      await openConnectors()
-      const field = wordsField('work@acme.test')
-      typeAndPause(field, WORDS)
-      expect(api.setInbox).not.toHaveBeenCalled()
-
-      await leave(field)
-      expect(api.setInbox.mock.calls).toEqual([['m1', { wish: WORDS }]])
-
-      if (useStore.getState().settingsOpen) await pressEsc(window)
-      expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
-      expect(api.setInbox).toHaveBeenCalledTimes(1)
-
-      await openConnectors()
-      expect(wordsField('work@acme.test').value).toBe(WORDS)
-      expect(wordsField('personal@acme.test').value).toBe('No ads')
-    }
-  )
-
-  it('words typed on after Enter stay when the save of the first part comes back late, and leaving the field saves them all', async () => {
-    const api = installMockApi(mailThatBringsNews({ on: true, wish: '' }, { on: true, wish: '' }))
-    render(<ConnectorsPane />)
-    await screen.findByText('work@acme.test')
-    const field = wordsField('work@acme.test')
-    act(() => field.focus())
-    fireEvent.change(field, { target: { value: 'Only mail' } })
-    await doing(() => void fireEvent.keyDown(field, { key: 'Enter' }))
-    fireEvent.change(field, { target: { value: WORDS } })
-    await doing(() =>
-      api.push(mailThatBringsNews({ on: true, wish: 'Only mail' }, { on: true, wish: '' }))
-    )
-    expect(field.value).toBe(WORDS)
-
-    await doing(() => field.blur())
-    expect(api.setInbox.mock.calls).toEqual([
-      ['m1', { wish: 'Only mail' }],
-      ['m1', { wish: WORDS }]
-    ])
-  })
-
-  it('switching to another app in the middle of a sentence saves nothing; the whole sentence is saved once the owner is back and leaves the field', async () => {
-    const api = installApiThatKeepsWhatItIsTold(
-      mailThatBringsNews({ on: true, wish: '' }, { on: true, wish: '' })
-    )
-    render(<ConnectorsPane />)
-    await screen.findByText('work@acme.test')
-    const field = wordsField('work@acme.test')
-    act(() => field.focus())
-    fireEvent.change(field, { target: { value: 'Only mail' } })
-    const theWindowLosesFocusButTheFieldStaysActive = (): void => void fireEvent.blur(field)
-    await doing(theWindowLosesFocusButTheFieldStaysActive)
-    expect(document.activeElement).toBe(field)
-    expect(api.setInbox).not.toHaveBeenCalled()
-
-    fireEvent.change(field, { target: { value: WORDS } })
-    await doing(() => field.blur())
-    expect(api.setInbox.mock.calls).toEqual([['m1', { wish: WORDS }]])
-  })
-
-  it.each([
-    { key: 'Enter', keyCode: 13, leavesSettingsOpen: true },
-    { key: 'Escape', keyCode: 27, leavesSettingsOpen: false }
-  ])(
-    'an $key that only ends what an input method is composing in the words saves nothing and closes nothing; the next one does its work',
-    async ({ key, keyCode, leavesSettingsOpen }) => {
-      const api = installApiThatKeepsWhatItIsTold(
-        mailThatBringsNews({ on: true, wish: '' }, { on: false, wish: '' })
-      )
-      render(<SettingsModal />)
-      await openConnectors()
-      const field = wordsField('work@acme.test')
-      const settingsShown = (): boolean =>
-        screen.queryByRole('dialog', { name: 'Settings' }) !== null
-      fireEvent.change(field, { target: { value: '只要安的信' } })
-      await doing(() => void fireEvent.keyDown(field, { key, keyCode: 229, isComposing: true }))
-      expect(settingsShown()).toBe(true)
-      expect(api.setInbox).not.toHaveBeenCalled()
-
-      await doing(() => void fireEvent.keyDown(field, { key, keyCode }))
-      expect(settingsShown()).toBe(leavesSettingsOpen)
-      expect(api.setInbox.mock.calls).toEqual([['m1', { wish: '只要安的信' }]])
-    }
-  )
 })
 
 describe('AccountsPane transition link', () => {

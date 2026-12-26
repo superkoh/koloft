@@ -79,7 +79,8 @@ export const agent = {
   // AGY§21
   smallJobModels: {
     smallAndQuick: { model: 'gemini-4-hydrogen', effort: 'low' },
-    picksFromAList: { model: 'gemini-4-hydrogen', effort: 'low' }
+    picksFromAList: { model: 'gemini-4-hydrogen', effort: 'low' },
+    ranksForTheOwner: { model: 'gemini-4-hydrogen', effort: 'low' }
   },
   ownSettings: {},
   slotFills: SLOT_FILLS,

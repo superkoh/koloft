@@ -781,6 +781,7 @@ These are the slots core's window offers, in `src/renderer/src/slots.ts`:
 | `palette-hand-off` | the one function that takes ⌘P words core cannot route | Butler |
 | `started-before-exit` | `(tabId) => boolean`: whether a scheduled run had started in a tab whose process just ended; asking also clears the answer. The window asks it first thing when a tab's exit arrives | Scheduled tasks |
 | `window-feed` | `(adopted) => off`: started once when the window starts, given a promise that settles once the window has adopted its tabs; returns what stops it. A plugin keeps its own state fed from the main process through it | Scheduled tasks |
+| `inbox-settings` | a component: the plugin's own block in Settings ▸ Inbox, below the part for the whole Inbox. The page shows once a service feeds the Inbox | none yet |
 | `workspace-removal-loss` | `{ countIn(wsPath), willGo(count), goneForGood }`: what removing a workspace deletes for good, said in the remove confirm and the unsaved-files question; exactly one plugin fills it | Scheduled tasks |
 
 How the window reads a slot while some plugins are off is in [Switches](#switches).
@@ -805,6 +806,7 @@ every agent then fills.
 |---|---|---|
 | `smallAndQuick` | a job that is small and has to come back quickly | `title`, `handover`, `docs` |
 | `picksFromAList` | a job that picks the right one from a list of names | `route` |
+| `ranksForTheOwner` | a job that says how much each thing in a list matters to the owner | none of a plugin; Koloft ranks what waits for the Inbox with it |
 
 This is the Butler plugin's one job, in `src/plugins/butler/shared/assistJobs.ts`:
 
@@ -831,7 +833,9 @@ plugin's ids (`Assist<ButlerAssistJobId>`) and asks it with the job's `id`, so a
 renamed id fails the typecheck. Assist tries the agents in the order of `src/agents/list.ts`,
 each with what its manifest says for the job's `kind`. It skips an agent that is off, has no
 account that can run it, fails, or gives no answer within 15 s, and gives up after 30 s
-in all; then the job is done without AI. It never shows the owner a notice.
+in all; then the job is done without AI. A job may give each agent a limit of its own
+instead (`eachAgentAnswersWithinMs`), and then no limit holds for all of them together. It
+never shows the owner a notice.
 
 These are the jobs today:
 
@@ -999,6 +1003,9 @@ export const start: PluginStart<
   each deps type from that list rather than from the plugin's files.
 - `startPlugins(PLUGINS, PLUGIN_STARTS, core, deps)` calls each start once, in the order of the
   list of plugins, and returns what each gave back, keyed by plugin id (`PluginsStarted`).
+  A start that gives back an `inboxSource` (a `LineSource` from `src/core/inboxLine.ts`: a feed,
+  its accounts and how often to look) feeds the Inbox with it; the plugin's settings for that go
+  in the window's `inbox-settings` slot.
   GitHub's start gives back its `GithubMain`, whose `followSwitch` and `sweepNow` the app
   calls. Sessions core's gives back `tookTheTurn`, which the app reads
   to tell the attention marks who took a turn. It gives back two parts it builds first, as the app loads, because

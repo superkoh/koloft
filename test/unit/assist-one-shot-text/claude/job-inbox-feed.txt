@@ -3,7 +3,7 @@ runs: 1
 argv:
   "-p"
   "--model"
-  "sonnet"
+  "opus"
   "--effort"
   "low"
   "--no-session-persistence"

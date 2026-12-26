@@ -8,6 +8,7 @@ import {
   facetsOf,
   inboxCounts,
   pickToPress,
+  whereKeys,
   type InboxCardInput,
   type InboxPlace
 } from '../../../../src/shared/inbox'
@@ -114,17 +115,27 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
     expect(gh.list({ state: 'needs-you' })).toHaveLength(0)
   })
 
-  it('prevents dismissed cards from resurrecting after being offline for 10 days, prunes card bodies after 7 days, and cleans unseen tombstones only on markSynced', () => {
+  it('a dismissed card shows nowhere after 7 days and is deleted after 14, its key still remembered so a post does not bring it back; markSynced forgets the keys not seen for long', () => {
     const h1 = harness({ now: 100 * DAY })
     const gh1 = h1.inbox.register({ id: 'github', name: 'GitHub' })
-    gh1.post(sampleCard({ key: 'old-pr', title: 'Old secret body' }))
+    gh1.post(sampleCard({ key: 'old-pr', where: { workspace: '/ws/a' } }))
     gh1.post(sampleCard({ key: 'vanished-pr', title: 'Vanished PR' }))
     h1.inbox.dismiss('c1')
     h1.inbox.dismiss('c2')
     const disk = structuredClone(h1.inbox.savedState())
 
     const tenDaysLater = 110 * DAY
-    const h2 = harness({ now: tenDaysLater, saved: disk })
+    const at10 = harness({ now: tenDaysLater, saved: structuredClone(disk) })
+    const source = at10.inbox.register({ id: 'github', name: 'GitHub' })
+    const cards = at10.inbox.all()
+    expect(source.list()).toEqual([])
+    expect(cardsIn(cards, 'closed', { sort: 'newest' }, tenDaysLater)).toEqual([])
+    expect(inboxCounts(cards, tenDaysLater).byState.closed).toBe(0)
+    expect(whereKeys(cards, 100 * DAY)).toEqual(['workspace'])
+    expect(whereKeys(cards, tenDaysLater)).toEqual([])
+    expect(source.post(sampleCard({ key: 'old-pr' }))).toMatchObject({ status: 'settled' })
+
+    const h2 = harness({ now: 115 * DAY, saved: disk })
     expect(h2.inbox.all()).toHaveLength(0)
     expect(h2.inbox.settledRecords()).toHaveLength(2)
 
@@ -573,6 +584,141 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
       closedBy: 'inbox',
       status: 'Source is gone'
     })
+  })
+})
+
+describe('what a source may ask for with a card, and say around its cards', () => {
+  const mail = (overrides: Partial<InboxCardInput> = {}): InboxCardInput => ({
+    key: 'ann',
+    title: 'Mail from Ann',
+    level: 'normal',
+    ...overrides
+  })
+
+  it('bringBack opens the same card again out of Done, with the new words and its history; dismissed once more, a post without it stays away', () => {
+    const h = harness()
+    const source = h.inbox.register({ id: 'mail', name: 'Mail' })
+    source.post(mail())
+    h.inbox.dismiss('c1')
+    h.advance(DAY)
+
+    expect(source.post(mail({ title: 'Ann wrote again' }), { bringBack: true })).toMatchObject({
+      id: 'c1'
+    })
+    expect(h.inbox.all()).toHaveLength(1)
+    const [card] = h.inbox.all()
+    expect(card).toMatchObject({
+      title: 'Ann wrote again',
+      state: 'needs-you',
+      stateSince: h.now(),
+      closedAt: null,
+      outcome: null
+    })
+    expect(card.history.map(({ from, to }) => [from, to])).toEqual([
+      ['closed', 'needs-you'],
+      ['needs-you', 'closed']
+    ])
+
+    h.inbox.dismiss('c1')
+    expect(source.post(mail())).toMatchObject({ status: 'settled', outcome: 'dismissed' })
+    expect(h.inbox.all()[0].state).toBe('closed')
+  })
+
+  it.each([
+    { days: 8, was: 'the old card with its history', history: ['needs-you', 'closed'] },
+    { days: 15, was: 'a new card', history: [] }
+  ])(
+    'bringBack $days days after the dismissal, Koloft restarted meanwhile, opens $was',
+    ({ days, history }) => {
+      const before = harness()
+      before.inbox.register({ id: 'mail', name: 'Mail' }).post(mail())
+      before.inbox.dismiss('c1')
+
+      const after = harness({
+        now: before.now() + days * DAY,
+        saved: structuredClone(before.inbox.savedState())
+      })
+      const source = after.inbox.register({ id: 'mail', name: 'Mail' })
+      expect(source.post(mail())).toMatchObject({ status: 'settled' })
+      source.post(mail(), { bringBack: true })
+      expect(source.list().map(({ key, state }) => [key, state])).toEqual([['ann', 'needs-you']])
+      expect(after.inbox.all()[0].history.map(({ to }) => to)).toEqual(history)
+    }
+  )
+
+  it('a quiet post never rings: not a new High card, not one that becomes High, not one brought back; without quiet each rings', () => {
+    const ringsFor = (quiet: boolean): number => {
+      const h = harness()
+      const source = h.inbox.register({ id: 'mail', name: 'Mail' })
+      source.post(mail({ level: 'high' }), { quiet })
+      source.post(mail({ key: 'bob' }), { quiet })
+      source.post(mail({ key: 'bob', level: 'high' }), { quiet })
+      h.inbox.dismiss('c1')
+      source.post(mail({ level: 'high' }), { quiet, bringBack: true })
+      return h.highNotices.length
+    }
+    expect(ringsFor(true)).toBe(0)
+    expect(ringsFor(false)).toBe(3)
+  })
+
+  it('Priority sorts by level, then the cards without an order, then by order, and a card posted again with another order moves', () => {
+    const h = harness()
+    const line = h.inbox.register({ id: 'mail', name: 'Mail' })
+    const keys = (): string[] =>
+      cardsIn(h.inbox.all(), 'needs-you', { sort: 'priority' }, h.now()).map((c) => c.key)
+    line.post(mail({ key: 'second' }), { order: 40 })
+    line.post(mail({ key: 'first' }), { order: 0 })
+    line.post(mail({ key: 'small', level: 'low' }), { order: 0 })
+    line.post(mail({ key: 'urgent', level: 'high' }), { order: 90 })
+    h.advance(DAY)
+    h.inbox.register({ id: 'koloft', name: 'Koloft' }).post(mail({ key: 'koloft’s own' }))
+    expect(keys()).toEqual(['urgent', 'koloft’s own', 'first', 'second', 'small'])
+
+    line.post(mail({ key: 'first' }), { order: 60 })
+    expect(keys()).toEqual(['urgent', 'koloft’s own', 'second', 'first', 'small'])
+  })
+
+  it('what a source says above and below the cards reaches the page once, changes with its next words and goes with the source', () => {
+    const h = harness()
+    const mailSource = h.inbox.register({ id: 'mail', name: 'Mail' })
+    h.inbox.register({ id: 'chat', name: 'Chat' }).say({ below: '3 more chats' })
+    mailSource.say({ above: '2 new mails' })
+    expect(h.inbox.snapshot().words).toEqual([{ above: '2 new mails' }, { below: '3 more chats' }])
+
+    const told = h.changes()
+    mailSource.say({ above: '2 new mails' })
+    expect(h.changes()).toBe(told)
+
+    mailSource.say({ above: '1 new mail' })
+    expect(h.inbox.snapshot().words[0]).toEqual({ above: '1 new mail' })
+    mailSource.unregister()
+    expect(h.inbox.snapshot().words).toEqual([{ below: '3 more chats' }])
+  })
+
+  it('a source sees which of its cards is starting a session, also while the card asks where, and how many cards are open in the whole Inbox', async () => {
+    const h = harness({ startSession: () => new Promise(() => {}) })
+    const source = h.inbox.register({
+      id: 'mail',
+      name: 'Mail',
+      placesFor: async () => [{ workspace: '/ws/a', name: 'a' }]
+    })
+    h.inbox.register({ id: 'koloft', name: 'Koloft' }).post(mail({ key: 'koloft’s own' }))
+    source.post(sampleCard())
+    source.post(mail())
+    const starting = (): string[] =>
+      source.list().flatMap(({ key, startingASession }) => (startingASession ? [key] : []))
+    expect(starting()).toEqual([])
+    expect(source.openInTheWholeInbox()).toBe(3)
+
+    h.inbox.press('c2', 'review', {})
+    expect(starting()).toEqual(['pr-1'])
+    await vi.waitFor(() => expect(h.inbox.all()[1].askingWhere).toBeDefined())
+    expect(starting()).toEqual(['pr-1'])
+    h.inbox.startIn('c2', '/ws/a', false)
+    expect(starting()).toEqual(['pr-1'])
+
+    h.inbox.dismiss('c3')
+    expect(source.openInTheWholeInbox()).toBe(2)
   })
 })
 

@@ -1,27 +1,21 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { Fragment, useCallback, useEffect, useState, type JSX } from 'react'
 import {
-  INBOX_EVERY_MIN,
-  INBOX_WISH_MAX_CHARS,
   connectorPasteModalTitle,
-  type AccountInboxSetting,
   type ConnectorAccountView,
   type ConnectorServiceView,
   type ConnectorSetupMode,
-  type ConnectorsSnapshot,
-  type InboxEveryMin
+  type ConnectorsSnapshot
 } from '@core/connector'
 import type { PluginManifest } from '@core/plugin'
 import { PLUGINS } from '@plugins/list'
 import { basename } from '@shared/preview'
 import { IconClose } from '../../icons'
-import { isComposing } from '../../keys'
 import { useDoes, usePluginStates } from '../../pluginSwitches'
 import { useStore } from '../../store'
 import { ConnectorSecretModal } from '../ConnectorSecretModal'
 import { useEscConsumer } from './escScope'
 import { GitAccountsSection } from './GitAccountsSection'
 import { NeedsLine, PluginSwitch } from './PluginsPane'
-import { Switch } from './Switch'
 import '../../accounts.css'
 
 const EMPTY_SNAPSHOT: ConnectorsSnapshot = { services: [], bindings: {} }
@@ -78,95 +72,6 @@ function ServiceSwitchRow({ service }: { service: ConnectorServiceView }): JSX.E
       ) : (
         <PluginSwitch plugin={manifest} state={state} ariaLabel={service.name} />
       )}
-    </div>
-  )
-}
-
-function InboxEveryRow({
-  service,
-  everyMin
-}: {
-  service: ConnectorServiceView
-  everyMin: InboxEveryMin
-}): JSX.Element {
-  return (
-    <div className="set-row">
-      <div className="set-lab">
-        <b>Check for news every</b>
-        <small>Only for accounts that show in the Inbox.</small>
-      </div>
-      <div className="seg" role="group" aria-label={`Check ${service.name} for news every`}>
-        {INBOX_EVERY_MIN.map((min) => (
-          <button
-            key={min}
-            className={min === everyMin ? 'on' : undefined}
-            aria-pressed={min === everyMin}
-            onClick={() => void window.api.connectors.setInboxEveryMin(service.id, min)}
-          >
-            {min} min
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function AccountInbox({
-  account,
-  inbox: { on, wish }
-}: {
-  account: ConnectorAccountView
-  inbox: AccountInboxSetting
-}): JSX.Element {
-  const [draft, setDraft] = useState(wish)
-
-  const saveWish = (): void => {
-    const next = draft.trim()
-    if (next !== wish) void window.api.connectors.setInbox(account.id, { wish: next })
-  }
-  const saveWishRef = useRef(saveWish)
-  saveWishRef.current = saveWish
-  useEffect(() => {
-    const saveUnfinished = (): void => saveWishRef.current()
-    window.addEventListener('pagehide', saveUnfinished)
-    return () => {
-      window.removeEventListener('pagehide', saveUnfinished)
-      saveUnfinished()
-    }
-  }, [])
-
-  return (
-    <div className="acct-inbox">
-      <label className="acct-main">
-        <Switch
-          small
-          checked={on}
-          ariaLabel={`Show in Inbox: ${account.label}`}
-          onChange={(next) => void window.api.connectors.setInbox(account.id, { on: next })}
-        />
-        <span className="acct-note">Show in Inbox</span>
-      </label>
-      <input
-        className="set-input"
-        type="text"
-        aria-label={`What you want from ${account.label}`}
-        placeholder="What you want, in your own words (optional)"
-        maxLength={INBOX_WISH_MAX_CHARS}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={(e) => {
-          const onlyTheWindowLostFocus = document.activeElement === e.currentTarget
-          if (!onlyTheWindowLostFocus) saveWish()
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !isComposing(e)) saveWish()
-        }}
-        spellCheck={false}
-      />
-      <span className="acct-note">
-        {on ? 'With words here' : 'Once this is on, with words here'}, what passes the rules is also
-        sent to your signed-in AI tools, which decide what comes in and how high.
-      </span>
     </div>
   )
 }
@@ -276,7 +181,6 @@ function ConnectorAccountRow({
       <span className="acct-note" title={workspaceNames || undefined}>
         {accountSummaryLine(account)}
       </span>
-      {account.inbox && <AccountInbox account={account} inbox={account.inbox} />}
       {confirming && (
         <div className="acct-confirm">
           <span>
@@ -460,9 +364,6 @@ export function ConnectorsPane(): JSX.Element {
           <Fragment key={service.id}>
             <div className="set-grp">{service.name}</div>
             <ServiceSwitchRow service={service} />
-            {service.inboxEveryMin && (
-              <InboxEveryRow service={service} everyMin={service.inboxEveryMin} />
-            )}
             <div className="acct-section">
               {service.accounts.length === 0 ? (
                 <div className="acct-empty">No {service.name} accounts connected yet.</div>

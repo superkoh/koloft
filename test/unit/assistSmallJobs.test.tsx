@@ -44,7 +44,7 @@ describe('Settings ▸ Assist', () => {
 })
 
 describe('Assist small jobs', () => {
-  it('run on each agent’s own small model, the news-judging job on the stronger one that picks a route', () => {
+  it('run on each agent’s own small model, the job that picks a route on a stronger one, and the job that ranks the Inbox on the one measured best for it', () => {
     const table = ASSIST_JOBS.map(({ id }) => [
       id,
       SESSION_BACKENDS.map((b) => {
@@ -57,7 +57,7 @@ describe('Assist small jobs', () => {
       ['handover', 'claude: haiku -, codex: gpt-6-luna low, agy: gemini-4-hydrogen low'],
       ['docs', 'claude: haiku -, codex: gpt-6-luna low, agy: gemini-4-hydrogen low'],
       ['route', 'claude: sonnet low, codex: gpt-6.1-sol low, agy: gemini-4-hydrogen low'],
-      ['inbox-feed', 'claude: sonnet low, codex: gpt-6.1-sol low, agy: gemini-4-hydrogen low']
+      ['inbox-feed', 'claude: opus low, codex: gpt-6.2-sol medium, agy: gemini-4-hydrogen low']
     ])
   })
 })

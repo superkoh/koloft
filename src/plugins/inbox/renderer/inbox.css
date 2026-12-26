@@ -291,6 +291,10 @@
   padding-top: 22px;
 }
 
+.ibx-list > .ibx-note {
+  margin: 0;
+}
+
 .ibx-item {
   position: relative;
   padding: 14px 20px 14px 22px;

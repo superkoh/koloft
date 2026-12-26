@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import {
+  CLOSED_CARD_CAN_COME_BACK_FOR_MS,
   DONE_KEPT_MS,
   INBOX_LIMIT,
   answersComplete,
@@ -7,6 +8,7 @@ import {
   envelopeHead,
   fail,
   fillTemplate,
+  stillShown,
   visibleActions,
   type InboxAction,
   type InboxAnswers,
@@ -18,6 +20,7 @@ import {
   type InboxPress,
   type InboxSnapshot,
   type InboxState,
+  type InboxWords,
   type PickedPlace,
   type SettledRecord
 } from '@shared/inbox'
@@ -30,6 +33,7 @@ import type {
   InboxSourceDef,
   InboxSourceHandle,
   PlacesForHook,
+  PostOptions,
   PostResult,
   StartSessionOutcome,
   StartSessionRequest
@@ -47,6 +51,7 @@ interface RegisteredSource {
   name: string
   placesFor?: PlacesForHook
   beforeStart?: BeforeStartHook
+  words?: InboxWords
 }
 
 function settledKey(source: string, key: string): string {
@@ -121,7 +126,11 @@ export class Inbox implements InboxService {
   }
 
   snapshot(): InboxSnapshot {
-    return { cards: [...this.cards.values()], ready: [...this.sources.keys()] }
+    return {
+      cards: [...this.cards.values()],
+      ready: [...this.sources.keys()],
+      words: [...this.sources.values()].flatMap(({ words }) => words ?? [])
+    }
   }
 
   savedState(): SavedInbox {
@@ -155,10 +164,12 @@ export class Inbox implements InboxService {
     for (const c of this.cards.values()) if (c.source === def.id) c.sourceName = name
     this.host.changed()
     return {
-      post: (input) => this.post(def.id, input),
+      post: (input, options) => this.post(def.id, input, options),
       withdraw: (key, reason) => this.withdraw(def.id, key, reason),
       remove: (key) => this.remove(def.id, key),
       list: (filter) => this.listForSource(def.id, filter),
+      openInTheWholeInbox: () => this.all().filter((c) => c.state === 'needs-you').length,
+      say: (words) => this.say(def.id, words),
       markSynced: () => this.markSynced(def.id),
       unregister: () => this.unregister(def.id)
     }
@@ -178,7 +189,8 @@ export class Inbox implements InboxService {
   private pruneCards(): void {
     const now = this.host.now()
     for (const c of this.cards.values())
-      if (c.state === 'closed' && now - (c.closedAt ?? now) > DONE_KEPT_MS) this.cards.delete(c.id)
+      if (c.state === 'closed' && now - (c.closedAt ?? now) > CLOSED_CARD_CAN_COME_BACK_FOR_MS)
+        this.cards.delete(c.id)
   }
 
   private trimSettledForSource(source: string): void {
@@ -240,7 +252,48 @@ export class Inbox implements InboxService {
     })
   }
 
-  private post(sourceId: string, input: InboxCardInput): PostResult {
+  private say(sourceId: string, words: InboxWords): void {
+    const src = this.requireSource(sourceId)
+    if (isDeepStrictEqual(src.words ?? {}, words)) return
+    src.words = words
+    this.host.changed()
+  }
+
+  private bringBack(
+    card: InboxCard,
+    input: InboxCardInput,
+    { order, quiet }: PostOptions
+  ): string[] {
+    const warnings: string[] = []
+    const now = this.host.now()
+    const { status } = card
+    Object.assign(card, checkCardBody(input, warnings), {
+      order,
+      state: 'needs-you',
+      stateSince: now,
+      closedAt: null,
+      closedBy: null,
+      outcome: null,
+      lastPress: null,
+      note: null
+    })
+    card.history = [
+      {
+        at: now,
+        from: 'closed' as const,
+        to: 'needs-you' as const,
+        status,
+        by: 'source',
+        why: null
+      },
+      ...card.history
+    ].slice(0, 20)
+    this.host.changed()
+    if (card.level === 'high' && !quiet) this.emitHighNotice(card)
+    return warnings
+  }
+
+  private post(sourceId: string, input: InboxCardInput, options: PostOptions = {}): PostResult {
     const src = this.requireSource(sourceId)
     if (typeof input?.key !== 'string' || !input.key || input.key.length > INBOX_LIMIT.key)
       fail(`a card needs a key of 1–${INBOX_LIMIT.key} characters`)
@@ -256,11 +309,18 @@ export class Inbox implements InboxService {
         existing.note = null
         delete existing.askingWhere
       }
-      Object.assign(existing, body)
+      Object.assign(existing, body, { order: options.order })
       this.host.changed()
-      if (becameHigh) this.emitHighNotice(existing)
+      if (becameHigh && !options.quiet) this.emitHighNotice(existing)
       return { status: 'updated', id: existing.id, warnings }
     }
+    if (options.bringBack) this.settled.delete(settledKey(sourceId, input.key))
+    if (existing?.state === 'closed' && options.bringBack)
+      return {
+        status: 'updated',
+        id: existing.id,
+        warnings: this.bringBack(existing, input, options)
+      }
     if (existing?.state === 'closed') {
       const outcome = existing.outcome ?? 'withdrawn'
       const closedAt = existing.closedAt ?? now
@@ -304,11 +364,12 @@ export class Inbox implements InboxService {
       history: [],
       press: null,
       note: null,
-      lastPress: null
+      lastPress: null,
+      ...(options.order !== undefined && { order: options.order })
     }
     this.cards.set(card.id, card)
     this.host.changed()
-    if (card.level === 'high') this.emitHighNotice(card)
+    if (card.level === 'high' && !options.quiet) this.emitHighNotice(card)
     return { status: 'created', id: card.id, warnings }
   }
 
@@ -341,8 +402,10 @@ export class Inbox implements InboxService {
   private listForSource(sourceId: string, filter?: { state?: InboxState }): InboxCardView[] {
     this.requireSource(sourceId)
     this.pruneCards()
+    const now = this.host.now()
     return this.all()
-      .filter((c) => c.source === sourceId && (!filter?.state || c.state === filter.state))
+      .filter((c) => c.source === sourceId && stillShown(c, now))
+      .filter((c) => !filter?.state || c.state === filter.state)
       .map((c) => {
         const session = autoSessionOf(c)
         return {
@@ -354,6 +417,7 @@ export class Inbox implements InboxService {
           status: c.status,
           ...(c.outcome ? { outcome: c.outcome } : {}),
           closedAt: c.closedAt,
+          startingASession: !!c.press || !!c.askingWhere,
           ...(session ? { session } : {})
         }
       })

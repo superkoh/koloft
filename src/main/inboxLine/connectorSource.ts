@@ -1,0 +1,61 @@
+import type {
+  ConnectorAccountMeta,
+  ConnectorDefinition,
+  ConnectorFeedContext
+} from '@core/connector'
+import type { LineSource } from '@core/inboxLine'
+import type { ConnectorAccountStore, ConnectorSecretStore } from '../connectors'
+
+const LOOKS_EVERY_MIN = 5
+
+export interface ConnectorLineDeps {
+  accounts: ConnectorAccountStore
+  secrets: ConnectorSecretStore
+  isPluginOn(connectorId: string): boolean
+  isRemoving(accountId: string): boolean
+  checkOne(accountId: string, opts: { force: true }): Promise<void>
+  setBinding(workspace: string, connectorId: string, accountId: string): boolean
+}
+
+export function connectorLineSource(
+  { id, name, inboxFeed, requiresSecret }: ConnectorDefinition,
+  { accounts, secrets, isPluginOn, isRemoving, checkOne, setBinding }: ConnectorLineDeps
+): LineSource<ConnectorFeedContext> | null {
+  if (!inboxFeed) return null
+
+  const onlineAgain = async (accountId: string): Promise<ConnectorAccountMeta | undefined> => {
+    if (accounts.getAccount(accountId)?.offline) await checkOne(accountId, { force: true })
+    const account = accounts.getAccount(accountId)
+    return account?.offline ? undefined : account
+  }
+
+  return {
+    id,
+    name,
+    feed: inboxFeed,
+    everyMin: () => LOOKS_EVERY_MIN,
+    accounts: {
+      inTheInbox: () =>
+        isPluginOn(id)
+          ? accounts.listAccounts(id).map((account) => ({
+              id: account.id,
+              label: account.label,
+              canLook: account.status !== 'expired' && !isRemoving(account.id),
+              offline: account.offline,
+              signIn: String(account.authEpoch)
+            }))
+          : [],
+      labelOf: (accountId) => accounts.getAccount(accountId)?.label,
+      open: async (accountId, signal) => {
+        const account = await onlineAgain(accountId)
+        if (!account) return null
+        const secret = requiresSecret === false ? null : await secrets.getSecret(id, accountId)
+        if (requiresSecret !== false && secret === null) throw new Error('no saved sign-in')
+        return { account, secret, signal }
+      },
+      couldNotLook: (accountId) => checkOne(accountId, { force: true }),
+      usedIn: (workspace) => accounts.getBinding(workspace, id),
+      useIn: (workspace, accountId) => setBinding(workspace, id, accountId)
+    }
+  }
+}
