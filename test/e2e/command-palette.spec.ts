@@ -1,7 +1,6 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
-import { CH } from '../../src/shared/ipcChannels'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installCodex, seedSettings, type E2EEnv } from './helpers/env'
 import {
@@ -20,6 +19,7 @@ import {
   holdAnimationFramesLikeABusyMachine,
   newSessionInWith,
   notesArea,
+  recordInputSentTo,
   releaseHeldFrames,
   resumedId,
   seedJsonl,
@@ -46,24 +46,6 @@ async function openPalette(app: ElectronApplication, page: Page): Promise<void> 
   await sendShortcut(app, 'shortcut:command-palette')
   await expect(palette(page)).toBeVisible()
   await expect(palette(page).getByRole('textbox', { name: 'Ask or jump' })).toBeFocused()
-}
-
-async function recordKeysSentTo(
-  app: ElectronApplication,
-  tabId: string
-): Promise<() => Promise<string>> {
-  type Main = typeof globalThis & { __keysSent: string[] }
-  await app.evaluate(
-    ({ ipcMain }, [channel, id]) => {
-      const main = globalThis as Main
-      main.__keysSent = []
-      ipcMain.on(channel, (_e, tab: string, keys: string) => {
-        if (tab === id) main.__keysSent.push(keys)
-      })
-    },
-    [CH.terminal.write, tabId] as const
-  )
-  return () => app.evaluate(() => (globalThis as Main).__keysSent.join(''))
 }
 
 function codexCalls(env: E2EEnv): { argv: string[]; sessionId: string }[] {
@@ -182,7 +164,7 @@ test.describe('the command palette (⌘P) jumps to any session, workspace or act
     )
 
     const tabId = await wsRows(page, 'ws-a').getAttribute('data-tab-id')
-    const typedIntoTheSession = await recordKeysSentTo(app, tabId!)
+    const typedIntoTheSession = await recordInputSentTo(app, tabId!)
     await page.keyboard.press('Escape')
     await expect.poll(() => focusOwner(page)).toBe('tui')
     await page.keyboard.type('hello')
@@ -212,7 +194,7 @@ test.describe('the command palette (⌘P) jumps to any session, workspace or act
     const tabId = await wsRows(page, 'ws-a').getAttribute('data-tab-id')
     await centerTerm(page).click()
     await expect.poll(() => focusOwner(page)).toBe('tui')
-    const typedIntoTheSession = await recordKeysSentTo(app, tabId!)
+    const typedIntoTheSession = await recordInputSentTo(app, tabId!)
 
     await page.keyboard.type('fix the')
     await thinkAgainWith(holdEsc)
