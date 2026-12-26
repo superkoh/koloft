@@ -2,7 +2,27 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { randomUUID } from 'crypto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  A,
+  aSavedSessionInAWorktreeOnAnotherMachine,
+  deps,
+  directory,
+  fakeMachine,
+  historyOrTrustedHooks,
+  HOOK_HASH,
+  hookListing,
+  type MachineDeps,
+  mocks,
+  ON_DISK,
+  other,
+  REPLY_LANGUAGE_LISTED,
+  repo,
+  sessions,
+  theSessionsAreNow,
+  transports,
+  useCodexSessions
+} from '../../helpers/codexSessions'
 import { BackgroundFile } from '../../../../src/main/backgroundFile'
 import {
   CodexSessions,
@@ -20,7 +40,6 @@ import { codexSessionKey } from '../../../../src/agents/codex/main/codexSessionK
 import type { WorktreeResource } from '../../../../src/core/agent/worktreeRecords'
 import {
   CodexRefused,
-  type CodexProcessOptions,
   type CodexTransportOptions
 } from '../../../../src/agents/codex/main/codexTransport'
 import { codexMessages } from '../../../../src/agents/codex/main/codexMessages'
@@ -45,134 +64,41 @@ import { attachedToAnAgentThatKeptRunning } from '../../../../src/main/tabIds'
 import { folderTrustLevel } from '../../../../src/agents/codex/main/codexConfigTables.mjs'
 import { CODEX_ASKS_AND_WAITS } from '../../../../src/agents/codex/main/codexLaunchConfig'
 import { trustCodexFolder } from '../../../../src/agents/codex/main/codexTrust'
-import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
-import {
-  CODEX_REPLY_LANGUAGE_HOOKS,
-  CODEX_SHELL_WRITES_HOOKS
-} from '../../../../src/agents/codex/main/codexHooks'
+import { CODEX_SHELL_WRITES_HOOKS } from '../../../../src/agents/codex/main/codexHooks'
 import { execFileSync, spawnSync } from 'child_process'
-import {
-  dirExistsSync,
-  gitProbes,
-  MachineOutOfReach,
-  worktreeNameAround,
-  type ResumeProbes
-} from '../../../../src/main/resumePlan'
-import { isAHalfMadeWorktree, type TreeIo } from '../../../../src/main/sessionWorktrees'
+import { gitProbes } from '../../../../src/main/resumePlan'
 import { localGitOut } from '../../../../src/main/host/localHost'
 import { projectInfoFor } from '../../../../src/main/projectInfo'
 import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/shared/codexMinimum'
 import { portOffset } from '@shared/worktreeName'
-import { barePath, keyedOn } from '@shared/remoteKey'
+import { keyedOn } from '@shared/remoteKey'
 import type { AgreedTo } from '@core/projectSettings'
-import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
-import { PLACEHOLDER_TITLES, UNREACHABLE_NOTICE } from '@shared/types'
-import { koloftPrompt } from '@plugins/sessions/api'
+import { PLACEHOLDER_TITLES } from '@shared/types'
 import { holdsPass, passOf, tabSpeakingAs } from '../../../../src/main/tabPass'
 import {
   A_QUIT_ENDS_EVERYTHING,
   type WhatAQuitEndsToo
 } from '../../../../src/core/agent/sessionBackends'
-import { startToolShimAsKoloftDoes as startToolShim } from '../../helpers/agentShims'
 import { whatCodexCommandsSee, type CodexVariableLimits } from '../../helpers/codexCommandEnv'
 import { standInMachine, type MachineSaid, type StandInSetup } from '../../helpers/standInMachine'
-import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
 import { seedRepo } from '../../helpers/gitShim'
 import {
   commitIncludeRules,
   filesIn,
   HALF_MADE_SHAPES,
-  leaveHalfMade,
-  NO_GIT_FILE_BUT_STILL_LISTED
+  leaveHalfMade
 } from '../../helpers/halfMadeWorktree'
 import {
-  anotherMachineWhoseLinkBreaks,
-  EVERY_STRETCH_TAKES_UP_TO_MS,
-  MACHINE as LAB,
   machineIo,
   machineIoThatWantsASignIn,
   SHARED_CONNECTION_IS_FULL,
   WANTS_A_SIGN_IN
 } from '../../helpers/anotherMachine'
-import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
-import { THE_OWNER_AGREED_TO_EVERY_PROJECT } from '../../helpers/projectSettingsAnswers'
-import { NO_VERSION_LIST } from '../../helpers/noVersionList'
-import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
 
 const A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS = 200
 const A_RESUME_THAT_HANGS_IS_GIVEN_UP_ON_MS = 30_000
 
-const mocks = vi.hoisted(() => ({
-  create: vi.fn(),
-  request: vi.fn(),
-  close: vi.fn(),
-  runtime: vi.fn(),
-  rpcHomes: [] as (string | undefined)[],
-  rpcOptions: [] as CodexProcessOptions[],
-  crashLeftoverMarkers: [] as string[]
-}))
-vi.mock('../../../../src/agents/codex/main/codexLeftovers', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../../src/agents/codex/main/codexLeftovers')>()),
-  endCodexAppServersLeftByACrash: async (marker: string) => {
-    mocks.crashLeftoverMarkers.push(marker)
-  }
-}))
-vi.mock('../../../../src/agents/codex/main/codexTrust', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../../src/agents/codex/main/codexTrust')>()),
-  trustCodexFolder: vi.fn()
-}))
-vi.mock('../../../../src/agents/codex/main/codexRuntime', async (importOriginal) => {
-  const { cliThatNeedsNoUpdate } = await import('../../helpers/cliRuntimeStandIn')
-  return {
-    ...(await importOriginal<object>()),
-    codexOwnCopy: () => cliThatNeedsNoUpdate(mocks.runtime)
-  }
-})
-vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import('../../../../src/agents/codex/main/codexTransport')>()
-  const real = actual.CodexRpc
-  return {
-    DEFAULT_MAX_FRAME: actual.DEFAULT_MAX_FRAME,
-    SERVER_PID_FILE: actual.SERVER_PID_FILE,
-    CodexRefused: actual.CodexRefused,
-    createCodexTransport: mocks.create,
-    CodexRpc: class {
-      private home?: string
-      private initialized = Promise.resolve()
-      constructor(options: CodexProcessOptions) {
-        this.home = options.env?.CODEX_HOME
-        mocks.rpcHomes.push(this.home)
-        mocks.rpcOptions.push(options)
-      }
-      private send = (method: string, params: unknown) => mocks.request(method, params, this.home)
-      request = real.prototype.request
-      loadThreadIntoThisHome = real.prototype.loadThreadIntoThisHome
-      close = mocks.close
-    }
-  }
-})
-
-const ON_DISK: ResumeProbes = {
-  dirExists: dirExistsSync,
-  halfMade: (tree) => isAHalfMadeWorktree(tree),
-  occupantOf: () => null,
-  ...gitProbes(localGitOut)
-}
-
-const A = '11111111-1111-4111-8111-111111111111'
 const B = '22222222-2222-4222-8222-222222222222'
-let directory: string
-let realHome: string | undefined
-let repo: string
-let other: string
-let sessions: CodexSessions
-let deps: CodexSessionDeps
-let transports: {
-  options: CodexTransportOptions
-  stop: ReturnType<typeof vi.fn>
-  request: ReturnType<typeof vi.fn>
-}[]
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -305,8 +231,6 @@ const askedOf = ({ request }: (typeof transports)[number]): unknown[] =>
 const trustedTable = (dir: string): string =>
   `[projects.${JSON.stringify(dir)}]\ntrust_level = "trusted"\n`
 
-const HOOK_HASH = 'sha256:' + 'f'.repeat(64)
-
 const REPLY_LANGUAGE_ENV = {
   KOLOFT_CODEX_REPLY_LANGUAGE: '/koloft/codex-reply-language.sh',
   KOLOFT_CODEX_SAID: expect.stringMatching(/\/said$/)
@@ -321,32 +245,6 @@ const RESERVED_TAB_ENV = {
 
 const SHELL_LOOK_BEFORE = `hooks.PreToolUse=[{matcher="Bash",hooks=[{type="command",command=${JSON.stringify(CODEX_SHELL_WRITES_HOOKS[0].command)}}]}`
 
-const REPLY_LANGUAGE_LISTED = [...CODEX_REPLY_LANGUAGE_HOOKS, ...CODEX_SHELL_WRITES_HOOKS].map(
-  ({ event, command }, i) => ({
-    key: `/<session-flags>/config.toml:${event}:${i}:0`,
-    eventName: event.charAt(0).toLowerCase() + event.slice(1),
-    command
-  })
-)
-
-function hookListing(trustStatus: string, listed = REPLY_LANGUAGE_LISTED) {
-  return {
-    data: [
-      {
-        cwd: repo,
-        hooks: listed.map((hook) => ({
-          ...hook,
-          source: 'sessionFlags',
-          currentHash: HOOK_HASH,
-          trustStatus
-        })),
-        warnings: [],
-        errors: []
-      }
-    ]
-  }
-}
-
 // CODEX§38
 const NO_VARIABLE_LIMITS: CodexVariableLimits = {
   inherit: null,
@@ -357,29 +255,6 @@ const NO_VARIABLE_LIMITS: CodexVariableLimits = {
 }
 
 const configReadFor = (cwd: string): unknown => expect.objectContaining({ cwd })
-
-const historyOrTrustedHooks = async (method: string) =>
-  method === 'hooks/list' ? hookListing('trusted') : { data: [], nextCursor: null }
-
-type MachineDeps = NonNullable<CodexSessionDeps['machine']>
-
-function fakeMachine(
-  standIn: StandInSetup = {},
-  connected: (machine: string) => boolean = () => true
-): MachineDeps {
-  return {
-    instance: 'test',
-    connected,
-    machine: (name) =>
-      standInMachine(name, {
-        tabFiles: () => ({ dir: directory, pushedLine: () => '' }),
-        ...standIn
-      }),
-    keyed: (machine, onMachineFile) => keyedOn(machine, onMachineFile)!,
-    mirrorDir: () => directory,
-    nextPull: async () => {}
-  }
-}
 
 function addMember(id = A, cwd = repo, worktreeResourceId?: string) {
   sessions.store.upsertMember({
@@ -394,86 +269,7 @@ function addMember(id = A, cwd = repo, worktreeResourceId?: string) {
   })
 }
 
-beforeEach(() => {
-  vi.clearAllMocks()
-  directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-sessions-')))
-  realHome = process.env.HOME
-  process.env.HOME = directory
-  repo = path.join(directory, 'repo')
-  other = path.join(directory, 'other')
-  fs.mkdirSync(repo)
-  fs.mkdirSync(other)
-  transports = []
-  mocks.rpcHomes.length = 0
-  mocks.rpcOptions.length = 0
-  mocks.crashLeftoverMarkers.length = 0
-  mocks.create.mockImplementation(async (options: CodexTransportOptions) => {
-    const stop = vi.fn(async () => {})
-    const request = vi.fn(async () => ({}))
-    transports.push({ options, stop, request })
-    return { url: 'unix:///test/rpc.sock', relayDir: '/test', kept: () => undefined, stop, request }
-  })
-  mocks.request.mockImplementation(historyOrTrustedHooks)
-  mocks.close.mockResolvedValue(undefined)
-  mocks.runtime.mockResolvedValue({
-    binary: '/fixture/codex',
-    env: {},
-    version: MIN_CODEX_VERSION,
-    verified: true
-  })
-  let tab = 0
-  deps = {
-    ...STORED_SESSIONS_UNWIRED,
-    pty: {
-      nextId: vi.fn(() => 'pty-reserved'),
-      create: vi.fn(() => ({ id: `pty-${++tab}` })),
-      kill: vi.fn(),
-      write: vi.fn(),
-      clearResumeIntent: vi.fn()
-    } as unknown as CodexSessionDeps['pty'],
-    runtime: new SessionRuntime(),
-    projectInfo: (p) => ({ root: p.startsWith(repo) ? repo : other, treeRoot: p }),
-    worktreesOfEveryAgent: worktreesOfOneAgent(() => sessions.store),
-    changed: vi.fn(),
-    pinnedWorkspaces: () => [],
-    rereadRows: () => {},
-    events: vi.fn((tabId, event) => sessions.observe(tabId, event)),
-    error: vi.fn(),
-    noAccountMessage: (backend) => NO_USABLE_ACCOUNT[backend],
-    koloftPrompt,
-    pickHome: vi.fn(() => ({ account: 'work', home: '/homes/work' })),
-    homeOf: vi.fn(() => undefined),
-    assistOf: () => undefined,
-    replyLanguageScript: () => '/koloft/codex-reply-language.sh',
-    screenLines: async () => undefined,
-    ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
-    builtInStatusLine: vi.fn(() => true),
-    browserEndpoint: vi.fn(() => ''),
-    openShimRoot: path.join(directory, 'codex-open'),
-    userData: path.join(directory, 'userData'),
-    testedVersions: NO_VERSION_LIST,
-    playwrightBin: path.join(directory, 'commands', 'bin'),
-    startToolShim,
-    docsSkillsFolder: () => '/koloft/docs-plugin/skills',
-    docsWritingOn,
-    agent: { enabled: () => false, answer: vi.fn(), skillsFolder: () => '/koloft/plugin/skills' },
-    gitAccounts: {
-      configEnv: (env) => env,
-      ghWrapper: path.join(directory, 'shim', 'gh')
-    }
-  }
-  sessions = new CodexSessions(path.join(directory, 'sessions.json'), deps)
-  vi.spyOn(sessions['program'], 'availability').mockResolvedValue({ id: 'codex', available: true })
-})
-
-afterEach(async () => {
-  vi.useRealTimers()
-  await sessions.stopAll()
-  vi.restoreAllMocks()
-  process.env.HOME = realHome
-  await BackgroundFile.whenAllWritten()
-  fs.rmSync(directory, { recursive: true, force: true })
-})
+useCodexSessions()
 
 const THE_SERVERS_OWN_PASS = '5e'.repeat(32)
 const A_QUIT_THAT_KEEPS_THEM: WhatAQuitEndsToo = {
@@ -2338,156 +2134,6 @@ describe('CodexSessions', () => {
     }
   )
 
-  async function aSavedSessionInAWorktreeOnAnotherMachine(
-    io: () => TreeIo,
-    dirExists: (dir: string) => Promise<boolean>,
-    run: StandInSetup['run'],
-    recorded = true
-  ): Promise<{ key: string; worktreePath: string }> {
-    seedRepo(repo)
-    commitIncludeRules(repo)
-    deps.machine = fakeMachine({
-      tabFiles: (tabId) => ({ dir: path.join(directory, 'tabs', tabId), pushedLine: () => '' }),
-      run
-    })
-    deps.remoteTreeIo = io
-    deps.remoteDirExists = dirExists
-    sessions = new CodexSessions(path.join(directory, 'sessions-there.json'), deps)
-    const workspace = keyedOn(LAB, repo)!
-    deps.projectInfo = (dir) => ({
-      root: workspace,
-      treeRoot: dir,
-      worktreeName: worktreeNameAround(barePath(dir))
-    })
-    const { id, worktreePath } = await sessions.worktrees.create(workspace, 'half')
-    const key = codexSessionKey(A, LAB)
-    sessions.store.upsertMember({
-      id: A,
-      key,
-      workspacePath: workspace,
-      cwd: worktreePath,
-      title: 'Saved',
-      createdAt: 1,
-      updatedAt: 1,
-      worktreeResourceId: recorded ? id : undefined
-    })
-    if (!recorded) sessions.worktrees.records.forgetUnusedAt(worktreePath)
-    return { key, worktreePath }
-  }
-
-  async function savedOnAMachineWhoseLinkBreaks(recorded: boolean) {
-    const { io, host, machine, inEveryStretchOfCallsThatFails } = anotherMachineWhoseLinkBreaks()
-    const saved = await aSavedSessionInAWorktreeOnAnotherMachine(
-      () => io,
-      host.dirExistsOrThrow,
-      (command) => ({ code: command === HAS_CODEX_HOME_CMD ? 1 : 0 }),
-      recorded
-    )
-    const probesThere: ResumeProbes = {
-      dirExists: (dir) =>
-        host.dirExistsOrThrow(dir).catch((error: Error) => {
-          throw new MachineOutOfReach(error.message)
-        }),
-      halfMade: (dir) => isAHalfMadeWorktree(dir, machine),
-      occupantOf: () => null,
-      ...gitProbes(host.gitOut)
-    }
-    const backend = storedBackend(
-      sessions,
-      ON_DISK,
-      { runningElsewhere: async () => false } as never,
-      () => false,
-      () => probesThere
-    )
-    const { key, worktreePath } = saved
-    const heldAtEachStart: string[][] = []
-    let tabs = 0
-    vi.mocked(deps.pty.nextId).mockImplementation(() => `pty-there-${++tabs}`)
-    vi.mocked(deps.pty.create).mockImplementation((options) => {
-      heldAtEachStart.push(fs.readdirSync(barePath(worktreePath)))
-      return { id: options.id } as ReturnType<typeof deps.pty.create>
-    })
-    const resumeBy = async (how: 'a click' | 'a resume with no mode') => {
-      let mode: 'rebuild' | 'direct' | undefined
-      if (how === 'a click') {
-        const plan = await backend.resumePlan(key)
-        if (plan.action !== 'rebuild' && plan.action !== 'direct') return plan
-        mode = plan.action
-      }
-      const resumed = await backend.resume({ sessionId: key, cwd: worktreePath, mode })
-      if (resumed.ok) await sessions.stop(resumed.id)
-      return resumed
-    }
-    return { worktreePath, heldAtEachStart, resumeBy, inEveryStretchOfCallsThatFails }
-  }
-
-  it.each([
-    { how: 'a click', shape: NO_GIT_FILE_BUT_STILL_LISTED, recorded: true },
-    { how: 'a resume with no mode', shape: HALF_MADE_SHAPES[0], recorded: true },
-    { how: 'a click', shape: HALF_MADE_SHAPES[0], recorded: false },
-    { how: 'a resume with no mode', shape: HALF_MADE_SHAPES[1], recorded: false }
-  ] as const)(
-    'a session on another machine whose worktree folder is half made, $shape, never starts in it by $how before it is whole, whichever call to that machine fails to connect, or whichever two in a row: the owner is told the machine did not answer, and the next resume starts it in the folder made whole (the shared stored-sessions resume, so Antigravity too; Koloft has a record of the worktree: $recorded)',
-    async ({ how, shape, recorded }) => {
-      const { worktreePath, heldAtEachStart, resumeBy, inEveryStretchOfCallsThatFails } =
-        await savedOnAMachineWhoseLinkBreaks(recorded)
-      const half = leaveHalfMade(repo, barePath(worktreePath), shape)
-      const resume = () => resumeBy(how)
-
-      const answers = await inEveryStretchOfCallsThatFails(resume, async () => {
-        expect(await resume()).toMatchObject({ ok: true, cwd: worktreePath })
-        half.expectFinishedInPlace({ branch: 'worktree-half' })
-        half.leaveHalfMadeAgain()
-        if (!recorded) sessions.worktrees.records.forgetUnusedAt(worktreePath)
-      })
-      expect(heldAtEachStart).toEqual(
-        heldAtEachStart.map(() => expect.arrayContaining(['.git', 'missing.txt', 'folder', '.env']))
-      )
-      expect(answers).toContainEqual({ ok: false, code: 'backend', message: UNREACHABLE_NOTICE })
-      if (how === 'a click')
-        expect(answers).toContainEqual({ action: 'unavailable', reason: 'unreachable' })
-    },
-    EVERY_STRETCH_TAKES_UP_TO_MS
-  )
-
-  it.each([
-    { branch: 'its branch lives', startsFrom: 'the work on its branch' },
-    { branch: 'its branch is gone too', startsFrom: 'where the main checkout is' }
-  ])(
-    'a session on another machine whose worktree folder is gone, whose worktree Koloft has no record of, while $branch, is never said by a click to have lost its folder, whichever call to that machine fails to connect, or whichever two in a row: a call that fails while Koloft looks for the folder and its branch says the machine cannot be reached, and the next click makes the folder again from $startsFrom and starts in it (the shared stored-sessions resume, so Antigravity too)',
-    async ({ branch, startsFrom }) => {
-      const { worktreePath, heldAtEachStart, resumeBy, inEveryStretchOfCallsThatFails } =
-        await savedOnAMachineWhoseLinkBreaks(false)
-      const tree = barePath(worktreePath)
-      const git = (...args: string[]) =>
-        execFileSync('git', ['-C', repo, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
-          encoding: 'utf8'
-        }).trim()
-      git('commit', '-q', '--allow-empty', '-m', 'where the main checkout is')
-      git('-C', tree, 'commit', '-q', '--allow-empty', '-m', 'the work on its branch')
-      const goesAway = () => {
-        git('worktree', 'remove', '--force', tree)
-        if (branch === 'its branch is gone too') git('branch', '-D', 'worktree-half')
-        sessions.worktrees.records.forgetUnusedAt(worktreePath)
-      }
-      goesAway()
-      const click = () => resumeBy('a click')
-
-      const answers = await inEveryStretchOfCallsThatFails(click, async () => {
-        expect(await click()).toMatchObject({ ok: true, cwd: worktreePath })
-        expect(git('-C', tree, 'branch', '--show-current')).toBe('worktree-half')
-        expect(git('-C', tree, 'log', '-1', '--format=%s')).toBe(startsFrom)
-        goesAway()
-      })
-      expect(heldAtEachStart).toEqual(
-        heldAtEachStart.map(() => expect.arrayContaining(['.git', '.env']))
-      )
-      expect(answers).toContainEqual({ action: 'unavailable', reason: 'unreachable' })
-      expect(answers).not.toContainEqual({ action: 'unavailable', reason: 'no-cwd' })
-    },
-    EVERY_STRETCH_TAKES_UP_TO_MS
-  )
-
   it.each(['a git repository', 'no git repository'])(
     'a session in a folder a hook of another version-control tool made under .claude/worktrees of a root that is %s, with no .git and no worktree-<name> branch, starts again there by a click, and the folder is left as it is (the shared stored-sessions resume, so Antigravity too)',
     async (root) => {
@@ -2614,7 +2260,7 @@ describe('CodexSessions', () => {
       await sessions.stopAll()
       await BackgroundFile.whenAllWritten()
 
-      sessions = new CodexSessions(path.join(directory, 'sessions.json'), deps)
+      theSessionsAreNow(new CodexSessions(path.join(directory, 'sessions.json'), deps))
       const reopened = await sessions.resume({ sessionId: codexSessionKey(A, machine), cwd })
       const receive = transports[1].options.onFrame
       receive('client', {
@@ -5182,7 +4828,7 @@ describe('who approves in a Codex conversation opened again', () => {
     await resumesWithAModelAsItsApprover(A)
     await sessions.stopAll()
     await BackgroundFile.whenAllWritten()
-    sessions = new CodexSessions(path.join(directory, 'sessions.json'), deps)
+    theSessionsAreNow(new CodexSessions(path.join(directory, 'sessions.json'), deps))
     vi.spyOn(sessions['program'], 'availability').mockResolvedValue({
       id: 'codex',
       available: true
@@ -6243,7 +5889,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
   const koloftStartsAgain = async (): Promise<CodexSessions> => {
     const next = new CodexSessions(path.join(directory, 'sessions.json'), deps)
     await next.availability()
-    sessions = next
+    theSessionsAreNow(next)
     await knowsTheSession(next)
     return next
   }
@@ -6288,7 +5934,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
 
     const again = new CodexSessions(path.join(directory, 'again.json'), deps)
     await again.availability()
-    sessions = again
+    theSessionsAreNow(again)
     const stopped = await again.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
     wireStops()
     await again.stopAll()
