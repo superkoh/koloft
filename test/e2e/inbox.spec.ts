@@ -15,6 +15,7 @@ import { FAKE_BOT_ID, startFakeDiscord } from './helpers/fakeDiscord'
 import { codexCalls } from './helpers/codex'
 import {
   centerTerm,
+  FAKE_STARTUP_REPLY,
   readCalls,
   runIn,
   startSessionIn,
@@ -33,6 +34,7 @@ import {
 
 const ONE_TURN_AND_SOME_MS = 10_000
 const NEW_SESSION_STARTS_MS = 30_000
+const A_WOKEN_BUTLER_TYPES_OR_POSTS_WITHIN_MS = 2_000
 
 function inboxCard(page: Page, title: string | RegExp) {
   return page.locator('.inbox-page .ibx-item', {
@@ -718,6 +720,10 @@ test('when the owner is away, a High Inbox card posts a buttonless alert card to
     await waitBooted(page)
     await expect.poll(() => fake.identifies, { timeout: 20_000 }).toBe(1)
     await waitConductorStarted(env, 60_000)
+    await expect
+      .poll(() => fake.posted.map((p) => [p.channelId, p.content]), { timeout: 30_000 })
+      .toEqual([[CHANNEL, FAKE_STARTUP_REPLY]])
+    const typedBeforeTheAlert = fake.typing.length
 
     await startSessionIn(page, 'ws-a')
     const row = wsRows(page, 'ws-a').first()
@@ -764,16 +770,13 @@ test('when the owner is away, a High Inbox card posts a buttonless alert card to
     expect(alert.buttons).toEqual([])
     expect(alert.content).toContain('Deploy blocked on review')
     expect(alert.content).toContain('ws-a')
-    expect(fake.posted.some((p) => p.content.includes('Low key update'))).toBe(false)
 
-    const postsCount = fake.posted.length
-    const typingCount = fake.typing.length
     fake.say({ id: FAKE_BOT_ID, username: 'koloft-bot', bot: true }, alert.content, {
       channelId: CHANNEL
     })
-    await page.waitForTimeout(2_000)
-    expect(fake.posted.length).toBe(postsCount)
-    expect(fake.typing.length).toBe(typingCount)
+    await page.waitForTimeout(A_WOKEN_BUTLER_TYPES_OR_POSTS_WITHIN_MS)
+    expect(fake.posted.map((p) => p.content)).toEqual([FAKE_STARTUP_REPLY, alert.content])
+    expect(fake.typing.length).toBe(typedBeforeTheAlert)
   } finally {
     await quitAndClose(app)
     await fake.close()

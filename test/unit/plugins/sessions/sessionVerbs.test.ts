@@ -154,8 +154,9 @@ function harness(
   turnEnded: (
     tabId: string,
     reply: string,
-    said?: string,
+    said?: string | string[],
     extra?: {
+      saidAt?: number
       cutShort?: 'failed'
       error?: string
       endedAfterTheNextBegan?: boolean
@@ -394,7 +395,7 @@ function harness(
       inner.turnEnded(
         tabId,
         {
-          said: said === undefined ? [] : [{ who: 'owner', text: said, at: 1 }],
+          said: [said ?? []].flat().map((text) => ({ who: 'owner', text, at: extra?.saidAt ?? 1 })),
           reply,
           at: 1,
           ...(extra?.cutShort && { cutShort: extra.cutShort }),
@@ -1683,7 +1684,12 @@ describe('koloft session send', () => {
     h.turnStopped('fix')
     expect(h.waitsOnAnother('cond-id')).toBe(false)
     expect(h.owesItsReply('fix')).toBe(true)
-    expect(h.turnEnded('fix', 'Done normally.')).toBe(true)
+    expect(
+      h.turnEnded('fix', 'Done normally.', 'asked after the Esc', {
+        saidAt: Date.now(),
+        endedAfterTheNextBegan: true
+      })
+    ).toBe(true)
     await vi.waitFor(() => expect(toButler()).toHaveLength(1))
 
     await h.verb(['send', CODEX_THREAD, 'first queued'], from('butler'))
@@ -1860,7 +1866,7 @@ describe('koloft session send', () => {
     )
   })
 
-  it('the turns of a child are its open starter’s to ask the owner about, from the first on and the ones the child starts by itself too, and Koloft hands the starter each reply the child did not report, or a line saying it said nothing, but not for a wordless turn that ended after the next one began, whose next reply it gets alone; once the owner sends the child words of their own its turns are the child’s own, until the starter speaks to it or it reports to the starter again; and so is every turn once the starter is closed', async () => {
+  it('the turns of a child are its open starter’s to ask the owner about, from the first on and the ones the child starts by itself too, and Koloft hands the starter each reply the child did not report, the first one also when its turn is reported ended after the next began, or a line saying it said nothing, but not for a wordless turn that ended after the next one began, whose next reply it gets alone; once the owner sends the child words of their own its turns are the child’s own, until the starter speaks to it or it reports to the starter again; and so is every turn once the starter is closed', async () => {
     const all = [
       session('me', 'claude', { title: 'Lead' }),
       session('new-tab', 'claude', { title: 'Check docs' })
@@ -1873,7 +1879,9 @@ describe('koloft session send', () => {
     expect(h.turnIsItsStarters('new-tab')).toBe(false)
     await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
     expect(h.turnIsItsStarters('new-tab')).toBe(true)
-    expect(h.turnEnded('new-tab', 'Found it. Merge it?')).toBe(true)
+    expect(
+      h.turnEnded('new-tab', 'Found it. Merge it?', undefined, { endedAfterTheNextBegan: true })
+    ).toBe(true)
     await vi.waitFor(() => expect(handedTo()).toHaveLength(1))
 
     expect(h.turnIsItsStarters('new-tab')).toBe(true)
@@ -3668,6 +3676,61 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(toButler()).toHaveLength(1)
   })
 
+  it.each([
+    {
+      turn: 'a turn',
+      typed: 'Set up the project notes',
+      heard: 'before the next one began',
+      endedAfterTheNextBegan: false
+    },
+    {
+      turn: 'a turn',
+      typed: 'Set up the project notes',
+      heard: 'after the next one began',
+      endedAfterTheNextBegan: true
+    },
+    {
+      turn: 'a turn nobody typed',
+      typed: undefined,
+      heard: 'after the next one began',
+      endedAfterTheNextBegan: true
+    }
+  ])(
+    'a Claude session the butler wrote to as it ended $turn, whose end Koloft hears of only after the send and $heard, hands the butler its answer to the message, once, and not the words of that older turn',
+    async ({ typed, endedAfterTheNextBegan }) => {
+      const h = harness(live, {}, [], conducting())
+      expect((await h.verb(['send', 'fix-login', 'fix', 'the tests'], from('butler'))).exit).toBe(0)
+      const saidAt = Date.now()
+      expect(
+        h.turnEnded('fix', 'Creating NOTES.md.', typed, {
+          endedAfterTheNextBegan
+        })
+      ).toBe(false)
+      expect(h.turnEnded('fix', 'All green.', ownerSays('fix the tests'), { saidAt })).toBe(true)
+      expect(h.turnEnded('fix', 'Something later.', 'thanks', { saidAt })).toBe(false)
+      await vi.waitFor(() =>
+        expect(h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)).toEqual([
+          expect.stringContaining('All green.')
+        ])
+      )
+    }
+  )
+
+  it('a Claude session that took the butler’s message into the turn it was already in hands the butler that turn’s reply, also when Koloft hears of its end after the next one began', async () => {
+    const h = harness(live, {}, [], conducting())
+    expect((await h.verb(['send', 'fix-login', 'fix', 'the tests'], from('butler'))).exit).toBe(0)
+    expect(
+      h.turnEnded(
+        'fix',
+        'Links and tests fixed.',
+        ['check the links', ownerSays('fix the tests')],
+        {
+          endedAfterTheNextBegan: true
+        }
+      )
+    ).toBe(true)
+  })
+
   it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {
     const h = harness(live, {}, [], conducting())
     expect(
@@ -4193,7 +4256,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(opened).toEqual(['b3'])
   })
 
-  it('a session the butler messaged, started or answered the question of (with answer, or keys pressed while it asks) hands the butler its reply when that turn ends, once, so the owner hears the result without asking; a session the butler only read or moved through a menu of, a turn with no reply and a child that already reported this turn are not passed on, and a reply that cannot be carried is reported as not delivered', async () => {
+  it('a session the butler messaged, started or answered the question of (with answer, or keys pressed while it asks) hands the butler its reply when that turn ends, once, that of one it started also when the turn is reported ended after the next began, so the owner hears the result without asking; a session the butler only read or moved through a menu of, a turn with no reply and a child that already reported this turn are not passed on, and a reply that cannot be carried is reported as not delivered', async () => {
     const asking: string[] = []
     const h = harness(
       [...live, session('new-tab', 'claude', { sessionId: 'new-id', title: 'new-work' })],
@@ -4235,7 +4298,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     asking.pop()
     h.turnEnded('fix', 'Went on.')
     await h.verb(['new', ...PICKED, '--workspace', WS, '--', 'fix it'], from('butler'))
-    h.turnEnded('new-tab', 'Fixed it.')
+    h.turnEnded('new-tab', 'Fixed it.', 'fix it', { endedAfterTheNextBegan: true })
     await vi.waitFor(() => expect(toAssist()).toHaveLength(5))
     expect(toAssist().slice(2)).toEqual([
       handed('butler', 'Picked option 2.'),
