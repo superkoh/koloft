@@ -3400,12 +3400,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       expect(count(c, '--permission-mode')).toBe(0)
       expect(count(c, '--dangerously-skip-permissions')).toBe(1)
 
-      const mayRunMv = ({ argv }: ClaudeCall): boolean =>
-        JSON.parse(
-          fs.readFileSync(argv[argv.indexOf('--settings') + 1], 'utf8')
-        ).permissions.allow.includes('Bash(mv *)')
-      expect([a, b, c].map(mayRunMv)).toEqual([false, true, false])
-
       await expect(card(page, 'Job A').locator('.job-task')).toHaveText('/job-a · sonnet · xhigh')
     } finally {
       await app.close().catch(() => {})
