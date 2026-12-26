@@ -1315,7 +1315,9 @@ export function sessionVerb(
       const owed = assist
         ? {
             owner: assist,
-            asked: aMessageDuringATurnWaitsForItsOwnTurn(t.backend) ? text : undefined
+            ...(aMessageDuringATurnWaitsForItsOwnTurn(t.backend)
+              ? { asked: text }
+              : { askedMaybeDuringATurn: { text: text.trim(), at: Date.now() } })
           }
         : undefined
       const sent = await repliesOwed

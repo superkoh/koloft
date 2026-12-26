@@ -1,6 +1,7 @@
 export interface OwedToSession {
   owner: string
   asked?: string
+  askedMaybeDuringATurn?: { text: string; at: number }
 }
 
 interface OwedSessionEntry extends OwedToSession {
@@ -10,7 +11,21 @@ interface OwedSessionEntry extends OwedToSession {
 
 interface EndedTurn {
   reply: string
-  said: readonly { text: string }[]
+  said: readonly { text: string; at: number }[]
+}
+
+const took = (turn: EndedTurn, words: string): boolean =>
+  turn.said.some((line) => line.text.includes(words))
+
+function aLaterTurnAnswers(owed: OwedToSession, turn: EndedTurn, theNextBegan: boolean): boolean {
+  const { asked, askedMaybeDuringATurn: message } = owed
+  if (asked !== undefined) return !took(turn, asked)
+  if (message && !took(turn, message.text)) {
+    const [itsPrompt] = turn.said
+    const beganBeforeTheMessage = !!itsPrompt && itsPrompt.at < message.at
+    if (theNextBegan || beganBeforeTheMessage) return true
+  }
+  return theNextBegan && !turn.reply.trim()
 }
 
 export class RepliesOwed {
@@ -98,13 +113,10 @@ export class RepliesOwed {
     const reply = turn.reply.trim()
     const owed = this.toSessions.get(tab)
     if (!owed) return false
-    const { owner, asked } = owed
-    if (asked !== undefined && !turn.said.some((l) => l.text.includes(asked))) return false
-    const theNextTurnPays = asked === undefined && !reply && theNextBegan
-    if (theNextTurnPays) return false
+    if (aLaterTurnAnswers(owed, turn, theNextBegan)) return false
     this.toSessions.delete(tab)
     if (owed.suppressedBy?.size) return false
-    return !!reply && payOwner(owner)
+    return !!reply && payOwner(owed.owner)
   }
 
   forget(tab: string): void {
