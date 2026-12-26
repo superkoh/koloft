@@ -1583,8 +1583,12 @@ export class ClaudeBackend implements SessionBackend {
       this.commandsNotTakenYet.delete(obj.tabId)
       if (obj.fromBeforeThisRun) event.beganBeforeThisRun = true
     }
+    const cutShortSince =
+      typeof obj.at === 'number' && this.d.tracker.escCutItsTurnShortAfter(obj.tabId, obj.at)
+    if (event?.type === 'notify' && cutShortSince) return
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
+    if (event?.type === 'prompt' && cutShortSince) this.d.tracker.endTheTurnEscCutShort(obj.tabId)
   }
 
   // CC§13
