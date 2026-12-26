@@ -420,10 +420,6 @@ const api: KoloftApi = {
       ipcRenderer.invoke(CH.connectors.setBinding, workspace, connectorId, accountId),
     workspaceBindings: (workspace) =>
       ipcRenderer.invoke(CH.connectors.workspaceBindings, workspace),
-    setInbox: (accountId, setting) =>
-      ipcRenderer.invoke(CH.connectors.setInbox, accountId, setting),
-    setInboxEveryMin: (connectorId, everyMin) =>
-      ipcRenderer.invoke(CH.connectors.setInboxEveryMin, connectorId, everyMin),
     startSetup: (input) => ipcRenderer.invoke(CH.connectors.startSetup, input),
     submitSecret: (input) => ipcRenderer.invoke(CH.connectors.submitSecret, input),
     listSetupSessions: () => ipcRenderer.invoke(CH.connectors.listSetupSessions),

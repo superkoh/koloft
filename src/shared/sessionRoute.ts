@@ -142,7 +142,7 @@ function jsonObject(text: string): Record<string, unknown> | null {
   }
 }
 
-function topLevelObjects(reply: string): Record<string, unknown>[] {
+export function topLevelObjects(reply: string): Record<string, unknown>[] {
   const found: Record<string, unknown>[] = []
   let depth = 0
   let start = 0

@@ -207,6 +207,8 @@ export function InboxRow(): JSX.Element {
   )
 }
 
+const sinceItCameIn = ({ id, stateSince }: InboxCard): string => `${id} ${stateSince}`
+
 export function InboxPage(): JSX.Element {
   const snapshot = useStore((s) => s.inbox)
   const sessions = useStore((s) => s.sessions)
@@ -263,9 +265,11 @@ export function InboxPage(): JSX.Element {
       counts: inboxCounts(snapshot.cards, at),
       facets: facetsOf(snapshot.cards, tab, at),
       list: cardsIn(snapshot.cards, tab, { source, where, sort }, at),
-      keys: whereKeys(snapshot.cards)
+      keys: whereKeys(snapshot.cards, at)
     }
   }, [snapshot.cards, tab, filters, sort, minute])
+  const above = snapshot.words.flatMap((w) => w.above ?? [])
+  const below = snapshot.words.flatMap((w) => w.below ?? [])
   const picked = list.find((c) => c.id === openId[tab]) ?? list[0]
 
   useLayoutEffect(() => {
@@ -296,11 +300,13 @@ export function InboxPage(): JSX.Element {
     seen.current = after
   }, [snapshot, tab, filters, sort, openId])
 
-  const answersOf = (id: string): InboxAnswers => answers[id] ?? {}
-  const setAnswer = (cardId: string, block: string, value: ChoiceAnswer | string): void =>
-    setAnswers((a) => ({ ...a, [cardId]: { ...a[cardId], [block]: value } }))
+  const answersOf = (card: InboxCard): InboxAnswers => answers[sinceItCameIn(card)] ?? {}
+  const setAnswer = (card: InboxCard, block: string, value: ChoiceAnswer | string): void => {
+    const key = sinceItCameIn(card)
+    setAnswers((a) => ({ ...a, [key]: { ...a[key], [block]: value } }))
+  }
 
-  const press = (card: InboxCard, action: InboxAction, given = answersOf(card.id)): void => {
+  const press = (card: InboxCard, action: InboxAction, given = answersOf(card)): void => {
     setMenu(null)
     setOpenId((o) => ({ ...o, [tab]: card.id }))
     window.api.inbox.press(card.id, action.id, given)
@@ -313,7 +319,7 @@ export function InboxPage(): JSX.Element {
     option: string,
     multi: boolean
   ): void => {
-    const given = answersOf(card.id)
+    const given = answersOf(card)
     const cur = (given[block] as ChoiceAnswer | undefined) ?? {}
     const was = Array.isArray(cur[q]) ? (cur[q] as string[]) : []
     const next: ChoiceAnswer = {
@@ -324,7 +330,7 @@ export function InboxPage(): JSX.Element {
           : [...was, option]
         : [option]
     }
-    setAnswer(card.id, block, next)
+    setAnswer(card, block, next)
     const auto = pickToPress(card)
     if (auto && auto.block === block) press(card, auto.action, { ...given, [block]: next })
   }
@@ -356,7 +362,7 @@ export function InboxPage(): JSX.Element {
       } else {
         const { out } = ordered(picked, visibleActions(picked))
         const a = out[n]
-        if (a && answersComplete(picked, a, answersOf(picked.id))) press(picked, a)
+        if (a && answersComplete(picked, a, answersOf(picked))) press(picked, a)
       }
     } else return
     e.preventDefault()
@@ -512,6 +518,9 @@ export function InboxPage(): JSX.Element {
             </>
           ) : (
             <>
+              {above.map((text) => (
+                <LineNote key={text} text={text} />
+              ))}
               {list.map((c) => (
                 <Card
                   key={c.id}
@@ -519,16 +528,19 @@ export function InboxPage(): JSX.Element {
                   open={c.id === picked?.id}
                   ready={ready.has(c.source)}
                   now={now}
-                  answers={answersOf(c.id)}
+                  answers={answersOf(c)}
                   menu={menu}
                   setMenu={setMenu}
                   onOpen={() => setOpenId((o) => ({ ...o, [tab]: c.id }))}
                   onPress={(a) => press(c, a)}
                   onPick={(b, q, o, multi) => pick(c, b, q, o, multi)}
-                  onAnswer={(b, v) => setAnswer(c.id, b, v)}
+                  onAnswer={(b, v) => setAnswer(c, b, v)}
                 />
               ))}
-              {!list.length && <p className="ibx-quiet">All clear.</p>}
+              {below.map((text) => (
+                <LineNote key={text} text={text} />
+              ))}
+              {!list.length && !above.length && <p className="ibx-quiet">All clear.</p>}
             </>
           )}
         </div>
@@ -594,14 +606,18 @@ function Head({ card }: { card: InboxCard }): JSX.Element {
   )
 }
 
+function LineNote({ text }: { text: string }): JSX.Element {
+  return (
+    <div className="ibx-note">
+      <span className="m">…</span>
+      <span>{text}</span>
+    </div>
+  )
+}
+
 function Note({ card, ready }: { card: InboxCard; ready: boolean }): JSX.Element | null {
   if (!ready)
-    return (
-      <div className="ibx-note">
-        <span className="m">…</span>
-        <span>This source is not ready yet — the buttons come back once it is</span>
-      </div>
-    )
+    return <LineNote text="This source is not ready yet — the buttons come back once it is" />
   const n = card.note
   if (!n) return null
   return (

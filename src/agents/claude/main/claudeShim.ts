@@ -1,11 +1,18 @@
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { PLAYWRIGHT_CLI_SESSION_PREFIX, PLAYWRIGHT_OUTPUT_FOLDER } from '@shared/browserTabEnv'
+import { shq } from '@shared/shellQuote'
 import { PICK_ACCOUNT_FNS, utilTerminalRefusal } from '@agents/kit/main/toolTerminalShim'
 import { NEWID_FN } from '../../../main/openShimScript'
 import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
 import { ENSURE_CLAUDE_MINIMUM_FN } from './claudeMinimum'
 import { HAS_THE_INTERRUPT_HOOK_FN } from './claudeHooks'
 import { WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
+import {
+  A_SAVED_KEY_GOES_OUT_TOO,
+  CLAUDE_STILL_UPDATING_FN,
+  TOLD_AT_START_ENV,
+  UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN
+} from './savedKeyToGateway'
 import { ADVISOR_OFF_ON_FABLE_FN } from './advisorOnFable'
 import type { AgentTools } from '@core/agent/agentsMain'
 import { claudePluginFiles } from './claudePlugin'
@@ -71,19 +78,25 @@ const SHIM_SCRIPT = `#!/usr/bin/env bash
 : koloft claude shim
 self_dir="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
 koloftscopy="$KOLOFT_CLAUDE_PROGRAM"
-unset KOLOFT_CLAUDE_PROGRAM
+unset KOLOFT_CLAUDE_PROGRAM ${TOLD_AT_START_ENV}
 real="$koloftscopy"
-old_ifs="$IFS"; IFS=":"
-set -f
-for d in $PATH; do
-  [ -n "$real" ] && break
-  [ "$d" = "$self_dir" ] && continue
-  [ -f "$d/claude" ] && [ -x "$d/claude" ] || continue
-  if head -n 2 "$d/claude" 2>/dev/null | grep -q "koloft claude shim"; then continue; fi
-  real="$d/claude"; break
+# CC§16
+${CLAUDE_STILL_UPDATING_FN}
+while :; do
+  old_ifs="$IFS"; IFS=":"
+  set -f
+  for d in $PATH; do
+    [ -n "$real" ] && break
+    [ "$d" = "$self_dir" ] && continue
+    [ -f "$d/claude" ] && [ -x "$d/claude" ] || continue
+    if head -n 2 "$d/claude" 2>/dev/null | grep -q "koloft claude shim"; then continue; fi
+    real="$d/claude"; break
+  done
+  set +f
+  IFS="$old_ifs"
+  { [ -n "$real" ] || ! claude_still_updating; } && break
+  sleep 1
 done
-set +f
-IFS="$old_ifs"
 if [ -z "$real" ]; then echo "koloft-shim: real 'claude' not found on PATH" >&2; exit 127; fi
 
 skip=0
@@ -118,20 +131,6 @@ ${CLAUDE_UTIL_TERMINAL_REFUSAL}
 # CC§16
 ${ENSURE_CLAUDE_MINIMUM_FN}
 if [ "$skip" = "0" ] && [ -z "$koloftscopy" ]; then ensure_claude_minimum "$real" || exit 1; fi
-
-# CC§6
-pre=()
-settings="$KOLOFT_HOOK_SETTINGS"
-# CC§1
-${HAS_THE_INTERRUPT_HOOK_FN}
-withit="\${settings%.json}${WITH_THE_INTERRUPT_HOOK}"
-[ "$skip" = "0" ] && [ -n "$settings" ] && [ -f "$withit" ] && has_the_interrupt_hook "$real" && settings="$withit"
-[ -n "$settings" ] && pre=(--settings "$settings")
-# CC§13
-[ -n "$KOLOFT_DOCS_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_DOCS_PLUGIN")
-[ -n "$KOLOFT_AGENT_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_AGENT_PLUGIN")
-[ -n "$KOLOFT_AGENT_PROMPT" ] && pre+=(--append-system-prompt-file "$KOLOFT_AGENT_PROMPT")
-[ -n "$KOLOFT_OWNER_TEXT" ] && pre+=(--append-system-prompt "$KOLOFT_OWNER_TEXT")
 
 ${NEWID_FN}
 
@@ -178,6 +177,7 @@ for a in "$@"; do
   esac
 done
 ${PICK_ACCOUNT_FNS}
+${UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN}
 if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
   unset ${CLAUDE_AUTH_ENV_VARS.join(' ')}
   pick_account claude "${NO_USABLE_ACCOUNT.claude}"
@@ -193,6 +193,10 @@ if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
     export ANTHROPIC_API_KEY="$ptok"
   elif [ "$pkind" = "custom" ]; then
     # CC§7
+    if [ "$skip" = "0" ] && [ -z "$koloftscopy" ]; then
+      updated_to_keep_a_saved_key_from_the_gateway "$real" ||
+        export ${TOLD_AT_START_ENV}=${shq(A_SAVED_KEY_GOES_OUT_TOO)}
+    fi
     export ANTHROPIC_AUTH_TOKEN="$ptok"
     export ANTHROPIC_BASE_URL="$pbase"
     if [ -n "$pmodel" ]; then
@@ -227,6 +231,20 @@ if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
     inj+=(${agent.flagsThatSkipItsPermissionPrompts.join(' ')})
   fi
 fi
+
+# CC§6
+pre=()
+settings="$KOLOFT_HOOK_SETTINGS"
+# CC§1
+${HAS_THE_INTERRUPT_HOOK_FN}
+withit="\${settings%.json}${WITH_THE_INTERRUPT_HOOK}"
+[ "$skip" = "0" ] && [ -n "$settings" ] && [ -f "$withit" ] && has_the_interrupt_hook "$real" && settings="$withit"
+[ -n "$settings" ] && pre=(--settings "$settings")
+# CC§13
+[ -n "$KOLOFT_DOCS_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_DOCS_PLUGIN")
+[ -n "$KOLOFT_AGENT_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_AGENT_PLUGIN")
+[ -n "$KOLOFT_AGENT_PROMPT" ] && pre+=(--append-system-prompt-file "$KOLOFT_AGENT_PROMPT")
+[ -n "$KOLOFT_OWNER_TEXT" ] && pre+=(--append-system-prompt "$KOLOFT_OWNER_TEXT")
 
 ${ADVISOR_OFF_ON_FABLE_FN}
 advisor_off_on_fable "$@"

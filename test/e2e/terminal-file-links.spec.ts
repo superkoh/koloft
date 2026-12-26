@@ -25,6 +25,7 @@ import {
   launchWithWebGL,
   newSessionInWith,
   openWorktreeSession,
+  recordInputSentTo,
   runIn,
   startSessionIn,
   switchToRow,
@@ -40,6 +41,9 @@ const ROOM_FOR_A_WRONG_OPEN_MS = 1500
 const ROWS_SWEPT = 12
 const RESTING_LONGER_THAN_THE_LOOKUP_WAITS_MS = 400
 const ROOM_FOR_MORE_LOOKUPS_TO_START_MS = 1500
+
+const leftClickReportedAt = (col: number, row: number): string =>
+  `\x1b[<0;${col};${row}M\x1b[<0;${col};${row}m`
 
 async function waitTerminalRefittedBesideTheOpenWorkbench(
   page: Page,
@@ -226,6 +230,16 @@ async function screenPointOf(
   )
 }
 
+function selectedText(page: Page, tabId: string): Promise<string> {
+  return page.evaluate(
+    (id) =>
+      (
+        window as unknown as { __koloftTerms: Record<string, { getSelection(): string }> }
+      ).__koloftTerms[id].getSelection(),
+    tabId
+  )
+}
+
 function fileLookupsOnTheMachine(env: E2EEnv): {
   asked: string[]
   answered: string[]
@@ -285,7 +299,7 @@ const LOCAL_OTHER_AGENTS: {
 test.describe('a file path an agent printed in its terminal opens in the Workbench on ⌘-click', () => {
   test.afterEach(({ env }) => killFakeRemote(env))
 
-  test('a path that exists becomes a link; a missing one, a label naming the path after it and the rest of a path broken at the row above do not; a plain click opens nothing, ⌘-click opens the file at its line', async ({
+  test('a path that exists becomes a link; a missing one, a label naming the path after it and the rest of a path broken at the row above do not; a plain click opens nothing, ⌘ held while dragging from the path selects text, ⌘-click opens the file at its line', async ({
     page,
     env
   }) => {
@@ -316,6 +330,19 @@ test.describe('a file path an agent printed in its terminal opens in the Workben
     await clickTerminalLink(page, 'src/a.ts:45')
     await page.waitForTimeout(ROOM_FOR_A_WRONG_OPEN_MS)
     await expect(title.filter({ hasText: 'a.ts' })).toHaveCount(0)
+
+    const onThePath = await screenPointOf(page, tabId, 'src/a.ts:7')
+    const beforeThePath = await screenPointOf(page, tabId, 'tfl-label')
+    await page.mouse.move(onThePath.x, onThePath.y)
+    await expect(centerTerm(page).locator('.xterm-screen')).toHaveClass(/xterm-cursor-pointer/, {
+      timeout: 20_000
+    })
+    await page.keyboard.down('Meta')
+    await page.mouse.down()
+    await page.mouse.move(beforeThePath.x, beforeThePath.y, { steps: 5 })
+    await page.mouse.up()
+    await page.keyboard.up('Meta')
+    expect(await selectedText(page, tabId)).toContain('a.ts (src')
 
     await commandClick(page, 'src/a.ts:45')
     await expect(title).toHaveText('src/a.ts', { timeout: 30_000 })
@@ -389,7 +416,7 @@ test.describe('a file path an agent printed in its terminal opens in the Workben
     }
   })
 
-  test('drawn with WebGL, on the alternate screen with mouse reporting on as a fullscreen agent has it, a plain click opens nothing and a ⌘-click after resting on the path opens it', async ({
+  test('drawn with WebGL, on the alternate screen with mouse reporting on as a fullscreen agent has it, a plain click on a path goes to the program and opens nothing; a ⌘-click opens it, sends the program nothing and leaves the keyboard in the terminal; a ⌘-click beside the path goes to the program', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -409,16 +436,28 @@ test.describe('a file path an agent printed in its terminal opens in the Workben
         .poll(() => linkTextsOnLineWith(page, tabId, 'tfg-mark'), { timeout: 20_000 })
         .toEqual(['src/g.ts:33'])
 
+      const inputSent = await recordInputSentTo(app, tabId)
+      const plainClickOnThePath = leftClickReportedAt(15, 2)
       const title = page.locator(WORKBENCH.readingTitle)
       await clickLinkCell(page, tabId, 'tfg-mark', { holdingCommand: false })
       await page.waitForTimeout(ROOM_FOR_A_WRONG_OPEN_MS)
       await expect(title.filter({ hasText: 'g.ts' })).toHaveCount(0)
+      expect(await inputSent()).toBe(plainClickOnThePath)
 
+      await page.evaluate(() => (document.activeElement as HTMLElement).blur())
       await clickLinkCell(page, tabId, 'tfg-mark', { holdingCommand: true })
       await expect(title).toHaveText('src/g.ts', { timeout: 30_000 })
       await expect(page.locator(WORKBENCH.readingBody).getByText('tfg-33').first()).toBeInViewport({
         timeout: 20_000
       })
+      await page.keyboard.type('k')
+      await expect.poll(inputSent).toBe(`${plainClickOnThePath}k`)
+
+      const besideThePath = await screenPointOf(page, tabId, 'tfg')
+      await page.keyboard.down('Meta')
+      await page.mouse.click(besideThePath.x, besideThePath.y)
+      await page.keyboard.up('Meta')
+      await expect.poll(inputSent).toBe(`${plainClickOnThePath}k${leftClickReportedAt(2, 2)}`)
     } finally {
       await quitAndClose(app)
     }

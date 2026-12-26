@@ -24,9 +24,17 @@ import {
   writeTabPackage,
   type TabSpec
 } from '../../src/main/remote/launch'
+import { machineHookSettings } from '../../src/agents/claude/main/backend'
 import { claudeTabProgram, type ClaudeTab } from '../../src/agents/claude/main/claudeLaunch'
 import { TMUX_CONF, heartbeatCmd } from '../../src/main/remote/install'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
+import {
+  claudeOfAVersion,
+  theUpdateMarkIsCaughtBetweenEmptiedAndWritten,
+  UPDATE_CALL,
+  type ClaudeOfAVersion,
+  type WhatItsUpdateDoes
+} from './helpers/claudeOfAVersion'
 import {
   aPerlThatCannotRun,
   perlIsOn,
@@ -35,6 +43,7 @@ import {
 } from './helpers/perlOnPath'
 import { NODE_ENDS_WITH_THIS_TEST } from './helpers/endsWithThisTest'
 import { skillTurnThatCallsATool } from './helpers/skillTurn'
+import { toldByTheStartHooks, type StartSource } from './helpers/toldAtStart'
 import { MACHINE_CLAUDE } from '../../src/agents/claude/main/advisorOnFable'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
@@ -199,6 +208,7 @@ const spec = ({
   settings = { hooks: {} },
   claudeArgs = ['--session-id', 'sess1'],
   accountLine = 'koloft: bravo',
+  onAGateway,
   agentPlugin,
   docsPlugin = true,
   trustFolder,
@@ -221,6 +231,7 @@ const spec = ({
       claudeTabProgram(tab, {
         settings,
         accountLine,
+        onAGateway,
         claudeArgs,
         agentPlugin,
         docsPlugin,
@@ -767,7 +778,8 @@ describe('the Workbench shell of a remote session', () => {
 })
 
 const SESSIONS_THERE = 'sessions-there'
-const A_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK = '2.1.334'
+const LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK = '2.1.334'
+const SAYS_NO_VERSION_UNTIL_A_CASE_GIVES_IT_ONE = '[ "$1" = --version ] && exit 0'
 
 interface Box {
   home: string
@@ -783,8 +795,16 @@ interface Box {
   tabEnvSeenAt(n: number): boolean
   order(): string[]
   standIn(): string[]
-  run(...args: string[]): { status: number | null; stdout: string }
-  runTab(tabId: string, ...args: string[]): { status: number | null; stdout: string }
+  claude: ClaudeOfAVersion
+  run(...args: string[]): TabRun
+  runTab(tabId: string, ...args: string[]): TabRun
+  openTab(tabId: string): ChildProcess
+}
+
+interface TabRun {
+  status: number | null
+  stdout: string
+  stderr: string
 }
 
 function leaveOutTheFoldersOfThisMacsOwnTools(tabScript: string): void {
@@ -799,7 +819,6 @@ function box(
   opts: {
     ensureExit?: number
     claudeExit?: number
-    claudeVersion?: string
     ensureBringsNode?: boolean
     machineToolsAndNoOthers?: string
   } = {}
@@ -878,11 +897,12 @@ exec sh -c "$2" 2>/dev/null
     { mode: 0o755 }
   )
   fs.mkdirSync(path.join(logs, 'c'))
+  const claude = claudeOfAVersion(bin, logs, path.join(logs, 'order'))
   const tabs = path.join(home, '.koloft', 'tabs')
   fs.writeFileSync(
     path.join(bin, 'claude'),
     `#!/bin/sh
-[ "$1" = --version ] && { printf '%s (Claude Code)\\n' ${JSON.stringify(opts.claudeVersion ?? A_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK)}; exit 0; }
+${claude.answersInSh}${SAYS_NO_VERSION_UNTIL_A_CASE_GIVES_IT_ONE}
 L=${JSON.stringify(logs)}
 n=1
 while ! mkdir "$L/c/$n" 2>/dev/null; do n=$((n+1)); done
@@ -930,26 +950,41 @@ exit ${opts.claudeExit ?? 0}
     onATerminal: () => fs.existsSync(path.join(logs, 'tty')),
     standIn: () =>
       fs.existsSync(path.join(logs, 'script')) ? read('script').trim().split('\n') : [],
+    claude,
     run: (...args) => runTab(s.tabId, ...args),
-    runTab
+    runTab,
+    openTab: (tabId) =>
+      spawn('/bin/sh', [path.join(tabs, `${tabId}.sh`)], { env: tabEnv(), stdio: 'ignore' })
   }
-  function runTab(tabId: string, ...args: string[]): { status: number | null; stdout: string } {
+  function tabEnv(): Record<string, string> {
+    return {
+      HOME: home,
+      PATH: opts.machineToolsAndNoOthers ?? '/usr/bin:/bin',
+      SHELL: path.join(bin, 'fish'),
+      ANTHROPIC_API_KEY: 'stale-machine-key',
+      ANTHROPIC_AUTH_TOKEN: 'stale-machine-token',
+      GEMINI_API_KEY: 'stale-machine-key',
+      AGY_ADC_AUTH: '1'
+    }
+  }
+  function runTab(tabId: string, ...args: string[]): TabRun {
     const res = spawnSync('/bin/sh', [path.join(tabs, `${tabId}.sh`), ...args], {
       encoding: 'utf8',
-      env: {
-        HOME: home,
-        PATH: opts.machineToolsAndNoOthers ?? '/usr/bin:/bin',
-        SHELL: path.join(bin, 'fish'),
-        ANTHROPIC_API_KEY: 'stale-machine-key',
-        ANTHROPIC_AUTH_TOKEN: 'stale-machine-token',
-        GEMINI_API_KEY: 'stale-machine-key',
-        AGY_ADC_AUTH: '1'
-      },
+      env: tabEnv(),
       timeout: 30_000
     })
-    return { status: res.status, stdout: res.stdout }
+    return { status: res.status, stdout: res.stdout, stderr: res.stderr }
   }
 }
+
+function settingsHandedToClaude(b: Box): string {
+  const [flag, file] = b.argv()
+  expect(flag).toBe('--settings')
+  return file
+}
+
+const hooksNamedToClaude = (b: Box): string[] =>
+  Object.keys(JSON.parse(fs.readFileSync(settingsHandedToClaude(b), 'utf8')).hooks)
 
 function onAMachineWherePython3CannotRun(b: Box): Box {
   fs.writeFileSync(path.join(b.home, '.local', 'bin', 'python3'), '#!/bin/sh\nexit 1\n', {
@@ -1059,7 +1094,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
 
   // CC§1
   it.each([
-    { version: '2.1.334', named: false },
+    { version: LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK, named: false },
     { version: '2.1.335', named: true },
     { version: '2.2.0', named: true },
     { version: 'a build of my own', named: false }
@@ -1067,11 +1102,10 @@ describe('U-TAB-*: the tab script on the machine', () => {
     "asks the machine's claude for its version, as one older than 2.1.335 stops at a warning when its settings name the Interrupt hook: $version, named: $named, every other hook as ever",
     ({ version, named }) => {
       const settings = { hooks: { Stop: [], Interrupt: [], SessionEnd: [] } }
-      const b = box(spec({ settings }), { claudeVersion: version })
+      const b = box(spec({ settings }))
+      b.claude.is(version, 'says it is up to date')
       expect(b.run().status).toBe(0)
-      const [flag, file] = b.argv()
-      expect(flag).toBe('--settings')
-      expect(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')).hooks).sort()).toEqual(
+      expect(hooksNamedToClaude(b).sort()).toEqual(
         named ? ['Interrupt', 'SessionEnd', 'Stop'] : ['SessionEnd', 'Stop']
       )
     }
@@ -2398,6 +2432,97 @@ ${meanwhile}
     expect(res.status).toBe(0)
     expect(res.stdout).not.toContain('first run on this machine')
     expect(b.claudeCalls()).toHaveLength(1)
+  })
+
+  // CC§7
+  describe('keeps an Anthropic key saved by /login on the machine from a custom gateway account', () => {
+    const LAST_THAT_SENDS_THE_SAVED_KEY = '2.1.352'
+    const FIRST_THAT_KEEPS_IT = '2.1.353'
+    const GATEWAY_KEY = 'gateway-key-fixture'
+    const GATEWAY_URL = 'https://gateway.test/api'
+
+    const onTheGateway = (tabId: string): TabSpec =>
+      spec({
+        tabId,
+        onAGateway: true,
+        env: accountEnv('custom', 'glm', GATEWAY_KEY, { baseUrl: GATEWAY_URL }),
+        settings: machineHookSettings(tabId, '$HOME/.koloft/m-0000000000000000', false, false)
+      })
+
+    const machineWith = (version: string, update: WhatItsUpdateDoes): Box => {
+      const b = box(onTheGateway('T'))
+      fs.writeFileSync(
+        path.join(b.home, '.koloft', 'm-0000000000000000', 'hook.sh'),
+        '#!/bin/sh\nexit 0\n',
+        { mode: 0o755 }
+      )
+      b.claude.is(version, update)
+      return b
+    }
+
+    const claudeRanOn = (b: Box): string[] =>
+      b
+        .order()
+        .filter((line) => line.startsWith('claude '))
+        .map((line) => (line.includes('--settings') ? 'the session' : line))
+
+    const start = (
+      version: string,
+      update: WhatItsUpdateDoes
+    ): { b: Box; res: TabRun; claudeRan: string[] } => {
+      const b = machineWith(version, update)
+      const res = b.run()
+      return { b, res, claudeRan: claudeRanOn(b) }
+    }
+    const WARM_UP = 'claude -p ok --max-turns 1'
+    const told = (b: Box, source: StartSource): Promise<string[]> =>
+      toldByTheStartHooks(settingsHandedToClaude(b), source, b.env())
+
+    it('an older Claude Code there is updated before the first-run warm-up and the session, saying why and without the gateway’s address or token, and then the session gets the settings for the new one, which name the Interrupt hook, and there is nothing more to tell', async () => {
+      const { b, res, claudeRan } = start(LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK, {
+        liftsItTo: FIRST_THAT_KEEPS_IT
+      })
+      expect(claudeRan).toEqual([UPDATE_CALL, WARM_UP, 'the session'])
+      expect(hooksNamedToClaude(b)).toContain('Interrupt')
+      expect(res.stderr).toMatch(/gateway.*Anthropic key.*updating/i)
+      expect(b.claude.envOfItsUpdate()).toContain('PATH=')
+      expect(b.claude.envOfItsUpdate()).not.toContain(GATEWAY_KEY)
+      expect(b.claude.envOfItsUpdate()).not.toContain(GATEWAY_URL)
+      expect(b.env().ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_KEY)
+      expect(await told(b, 'startup')).toEqual([])
+    })
+
+    it('when that update fails, the session starts all the same, with settings that do not name the Interrupt hook this old one lacks, and as it starts or resumes, not after /clear, Claude shows once that the saved key goes out too and how to stop it', async () => {
+      const { b, res, claudeRan } = start(LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK, 'fails')
+      expect(res.status).toBe(0)
+      expect(hooksNamedToClaude(b)).not.toContain('Interrupt')
+      expect(claudeRan).toEqual([UPDATE_CALL, WARM_UP, 'the session'])
+      expect(b.env().ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_KEY)
+      for (const source of ['startup', 'resume'] as const) {
+        const said = await told(b, source)
+        expect(said).toHaveLength(1)
+        expect(said[0]).toMatch(/gateway.*Anthropic key.*claude auth logout.*restart/i)
+      }
+      expect(await told(b, 'clear')).toEqual([])
+    })
+
+    it('a tab that looks just as the mark of another tab’s running update is being written waits for that update, and starts on the new one with no second update and nothing to tell', async () => {
+      const b = machineWith(LAST_THAT_SENDS_THE_SAVED_KEY, {
+        liftsItTo: FIRST_THAT_KEEPS_IT,
+        afterStartsWaiting: 2
+      })
+      writeTabPackage(b.tabs, onTheGateway('OTHER'))
+      const other = b.openTab('OTHER')
+      const otherIsClosed = new Promise((resolve) => other.on('close', resolve))
+      await vi.waitFor(() => expect(b.claude.startsThatWaited()).toBe(1), 10_000)
+      other.kill('SIGKILL')
+      await otherIsClosed
+      theUpdateMarkIsCaughtBetweenEmptiedAndWritten(b.home)
+
+      expect(b.run().status).toBe(0)
+      expect(claudeRanOn(b)).toEqual([UPDATE_CALL, WARM_UP, 'the session'])
+      expect(await told(b, 'startup')).toEqual([])
+    }, 60_000)
   })
 
   // CC§1

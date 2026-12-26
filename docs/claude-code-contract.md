@@ -3246,9 +3246,8 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   so a tab reads the user's own saved login, and the shim unsets only
   `CLAUDE_AUTH_ENV_VARS`. So up to 2.1.352, on a machine where someone once signed in with
   a Console key, a custom-endpoint tab would have sent that Anthropic key to the gateway as
-  `x-api-key`, and from 2.1.353 it sends the bearer alone (inferred, not checked: the run
-  put a made-up key in a scratch `.claude.json`; where macOS keeps a real one, the
-  keychain, was not probed, and linux-arm64, where remote tabs run, was not run). Koloft's
+  `x-api-key`, and from 2.1.353 it sends the bearer alone (the next bullet has the Keychain
+  and linux-arm64). Koloft's
   own check for a custom account (`postMessages` in `claudeAccountProbe.ts`) sends the
   bearer alone, as 2.1.353 does, so a gateway that reads only `x-api-key` answers the check
   and the session alike with 401. Two such checks in a row mark the account `expired`
@@ -3260,6 +3259,22 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   settings, and an exported `ANTHROPIC_CUSTOM_HEADERS` is not among the names a tab drops
   (`envOfItsSessionThatMisleadsWhatStartsInside` in `src/agents/claude/agent.ts`), so it
   would reach a local tab (inferred, not checked).
+- **Up to 2.1.352 the key goes out from the macOS Keychain and on Linux too, and `claude auth
+  logout` followed by a new start ends it.** 2026-12-25, made-up key and token, throwaway
+  `HOME`s, the stand-in API of the bullet above. darwin-arm64: `security` on `PATH` was a
+  stand-in holding the key as service `Claude Code`, and `sandbox-exec` barred the real one;
+  one run each on 2.1.293 and 2.1.352. linux-arm64: the e2e SSH lab image, `primaryApiKey` in
+  `.claude.json`; 2.1.293, 2.1.352 and 2.1.358.
+  - 2.1.293 and 2.1.352 sent the bearer and `x-api-key: <saved key>` on both systems; 2.1.358
+    sent the bearer only.
+  - `claude auth logout` exits 0 and takes the key away: on macOS it runs `security
+    delete-generic-password` for `Claude Code` and for `Claude Code-credentials`, the person's
+    own claude.ai sign-in; on Linux `primaryApiKey` leaves the file. It does so as well with a
+    gateway's two variables, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in its
+    environment (Linux). The next `claude` sent the bearer only.
+  - A session already open went on sending the key after a logout run beside it, and did not put
+    the key back when it ended (Linux, the TUI, 2.1.293 and 2.1.352). So the session has to be
+    restarted.
 - **The env names between 2.1.352 and 2.1.353.** 2026-12-19, darwin-arm64 and linux-arm64.
   In these builds the names sit glued together in the string tables, so a pattern over
   `strings -n 6` output takes the next name along; each `[A-Z0-9_]+` run was split before
@@ -3533,8 +3548,8 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   exactly those two in 2 ms with about 20 processes in the container, and took 6–24 ms
   over three runs with 1015 processes; Koloft's whole machine heartbeat with it took
   10–22 ms. A process left holding such a file that is not a tool shell (a stray
-  `perl … > …/tasks/b….output &`) differs from the tool shell only by its command line,
-  which lacks `shell-snapshots`. A bare `sleep 40` was refused by CC itself ("Blocked: standalone sleep 40"),
+  `perl … > …/tasks/b….output &`) differs from the tool shell by its command line,
+  which lacks `shell-snapshots`, and by not being a child of `claude`. A bare `sleep 40` was refused by CC itself ("Blocked: standalone sleep 40"),
   so a probe needs another long command.
 - **On a macOS machine reached over SSH, `ps` and `lsof` find the same tool shell.**
   Measured 2026-11-12 on CC 2.1.322 (darwin-arm64) in a throwaway tart VM of macOS 27.0
@@ -3569,6 +3584,25 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   a host with thousands of processes can push past the argument limit), 4–5 ms for fd 1
   alone, and 6–7 ms for `grep -ls` over every `/proc/*/cmdline` first and then only those
   shells' fds (not kept: one process stuck in the kernel can hold a `cmdline` read).
+- **A command that starts with `exec` keeps its place but not the tool shell's command
+  line.** Measured 2026-12-25 on CC 2.1.358, macOS 27.2, in Koloft tabs, with `run_in_background`:
+  `exec sh jobs.sh` showed in `ps` as `sh …/jobs.sh`, and `exec perl -e 'sleep 400'` as `perl -e
+  sleep 400`, with no `shell-snapshots` and no `eval`. Each was still a direct child of `claude`,
+  led its own process group (pgid = pid) and had fds 1 and 2 on `<session id>/tasks/<id>.output`.
+  `exec perl … > log 2>&1` was such a child too, but no descriptor of it named the task (fd 0
+  `/dev/null`, fds 1 and 2 the log) and no `CLAUDE*`, task or tool variable showed in
+  `ps -Eww`, so nothing ties that process to its task id. Every child of the ~20 `claude`
+  processes there, sampled every 30 ms for 60 s: tool shells, hooks, the status line and CC's
+  own `git` helper each led a group of their own; `caffeinate` sat in `claude`'s. So a group of
+  its own does not tell a command from a hook; the output file it holds does.
+- **`claude` itself opens its tasks' output files, but only to read; a command writes its
+  own.** Measured 2026-12-25 on CC 2.1.358, macOS 27.2: `lsof -Ffan` on every `claude` and its
+  children, every 0.2 s for 35 s. Each of 314 sightings of a `tasks/*.output` in a `claude` was
+  a descriptor of 10 or more with access `r`; every tool shell and `exec`'d command had fds 1
+  and 2 with access `w`. On Linux the access shows as the mode of the `/proc/<pid>/fd` link
+  (`l-wx------`), which `find -perm -200` reads (Debian bookworm, the lab image).
+  Koloft tells a running command from `claude`, and from a program left behind by an ended tool
+  shell, by this: a `claude` that kept those files open for writing would hide its commands.
 - **Age does not tell a server from long work.** Census 2026-09-23 over every
   transcript on the dev Mac: of 2244 background shells with a start and an end, 88 ran
   ≥30 min. About 28 were servers (`npm run dev`, `next start`, `port-forward`); at
@@ -5686,12 +5720,17 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
     needs the file to exist under the cwd, the session not to be a remote workspace,
     and the remote flag `tengu_breezy_piglet` (on by default).
   - 2.1.334 drew none of this in either XTVERSION case (1 run each).
-  - In Koloft's xterm.js (6.1.0-beta.302 source, read): with mouse tracking on, every
-    mousedown also goes to the app as an SGR report, and only Ctrl, Alt and Shift are
-    encoded, so a ⌘-click reaches claude as a plain click while the link provider still
-    activates on mouseup. So a ⌘-click on a path in a wide fullscreen tab opens it both
-    in the Workbench and in claude's side view (issue #2846). The Linux build and a tab
-    over SSH were not run.
+  - A ⌘-click reaches claude as a plain click (xterm encodes only Ctrl, Alt and Shift,
+    PLATFORM§21), so on 2.1.358 it opened claude's side view as well as the Workbench.
+    2026-12-26, the real 2.1.358 in a hidden Koloft window, 140×60, fullscreen, a git
+    repo, a stand-in Messages API, a reply holding `src/util.ts:7`: `ESC[<0;17;9M` and
+    `…m` were sent and both opened, with the DOM and the WebGL renderer (1 run each); a
+    plain click opened the side view alone. With the press held back, nothing was sent,
+    only the Workbench opened, and a plain click still opened the side view (1 run each).
+  - The same day the linux-arm64 2.1.358 in a remote tab (the Docker SSH lab, inside
+    Koloft's tmux, 140×60) opened its side view on a plain click, so an SSH session is
+    not the "remote workspace" its gate names; with the press held back a ⌘-click there
+    opened only the Workbench (1 run).
 - **2.1.340 writes the same terminal control sequences as 2.1.339.** 2026-12-09,
   darwin-arm64, a python pty with `pyte` answering the OSC 7501 query, a stand-in
   Messages API, one session each from start through one turn to `/exit`: the 68 control
@@ -6521,6 +6560,15 @@ below was one run.
   `session_id`, `transcript_path`, `cwd`, `permission_mode`, `prompt_id`,
   `hook_event_name: "PermissionRequest"`, `tool_name` and `tool_input` — and no
   `tool_use_id` (`PreToolUse` and `PostToolUse` carry one).
+- **Two web fetches of one reply ask at the same time, and the hook that fires last does not
+  name the dialog on the screen; commands and file writes ask one at a time.** 2026-12-25,
+  CC 2.1.358, macOS, a scratch `HOME`, a stand-in Messages API, `--permission-mode default`,
+  a python pty that answers the 7501 query, logging hooks. Two `WebFetch` calls (5 runs):
+  both `PermissionRequest` hooks within 0–26 ms, one dialog after the other, the first one
+  the last hook's in 2 runs and the other's in 3; after `1`, 7501 went straight to `blocked`
+  for the other fetch and no new hook fired. Two `Bash` calls (1 run), or a `Bash` and a
+  `Write` (1 run): the second `PreToolUse` and `PermissionRequest` came only after the first
+  had run.
 - **With `--permission-mode bypassPermissions`, `AskUserQuestion` and `ExitPlanMode` still
   fire it; `Bash` does not** (it ran with no dialog).
 - **An `AskUserQuestion` is answered by the hook's output, with no key press:**
@@ -7688,6 +7736,21 @@ one (`npm install -g @anthropic-ai/claude-code@2.1.250` into a user-writable pre
   one behind the native channel that day, after printing "npm global folder isn't
   writable" and then updating anyway. With an npm prefix that really needs `sudo`, the
   update failing is inferred, not checked. A Homebrew install was not run.
+- **`claude update` where it cannot help.** 2026-12-25, linux-arm64, native installs in the e2e
+  SSH lab image, stdin closed, one run each. `stable` was at 2.1.352 on npm, the download host
+  and the Homebrew cask, `latest` at 2.1.358.
+  - 2.1.352 with `autoUpdatesChannel` `stable`: "Claude Code is up to date (2.1.352)", exit 0,
+    under 1 s. On `latest`: 2.1.358, 3 s.
+  - `DISABLE_UPDATES=1`: "Updates are disabled by your administrator", exit 0, at once.
+  - No network: exit 1 after 2 s. `downloads.claude.ai` at an address that never answers: exit 1
+    after 92 s, three tries, on 2.1.293 and 2.1.352 alike. Koloft gives a scheduled start
+    90 s (`CRON_BIND_DEADLINE_MS`) and a resumed tab 30 s (`RESUMED_TAB_READY_MS`).
+  - A npm install (`npm install -g`, 2.1.352 → 2.1.358, in Docker): 6 s, and for 5 of them there is
+    no `claude` at its path, then one that does not run yet.
+  - Its terminal closing ends `claude update`, a `trap '' HUP` before it or not. On the npm install
+    that left no `claude` for good. Started in a process group of its own (`set -m`, bash and dash),
+    it went on and finished.
+  - A Homebrew install was not run.
 - **Version cleanup keeps every version a running claude still uses.** It lists only
   `~/.local/share/claude/versions` (plus its staging and lock folders) and keeps the
   running `execPath`, the version the launch link points at, every version with a live
@@ -8641,7 +8704,7 @@ servers `globalprobe` (top-level `mcpServers` of `~/.claude.json`), `localprobe`
   (`listJsonl` in `claudeSessionStore.ts`), rescans only for a folder named like a workspace
   (`planRescan`), and below a session reads `subagents` alone. If the folder is inside a
   project's, a remote workspace's copy takes it over ssh whole, with no size limit
-  (`projectFlags` in `claudeMirror.ts` includes every subfolder). A tab on an account Koloft
+  (`flagsFor` in `claudeMirror.ts` includes every subfolder). A tab on an account Koloft
   hands over loads no connector (above), so only a remote claude on the machine's own
   login could fill it (read from the code, not run).
 
@@ -9958,6 +10021,7 @@ the running session and let it finish. The older one never takes over from the n
 
 **What a copy says and hands on, run through Koloft's shim.** 2.1.357 downloaded by Koloft's
 own code beside a native 2.1.358. A SessionStart hook's `systemMessage` in the `--settings`
-file showed under the header with `tui` `default` and `fullscreen`. In the session's Bash
+file showed under the header with `tui` `default` and `fullscreen`; it does on 2.1.293 and
+2.1.352 too (2026-12-25, linux-arm64). In the session's Bash
 tool `claude --version` said 2.1.358, theirs, and so it did in a Workbench shell. The update
 switches do reach the Bash tool, so theirs started there does not update itself in that run.
