@@ -54,22 +54,27 @@ describe('the open-tabs file', () => {
     expect(readOpenTabs(path.join(dir, 'broken.json'))).toEqual({ tabs: [] })
   })
 
-  it('reads back what was written: running tabs, sleepers and the selected one', () => {
+  it('reads back what was written: running tabs, sleepers, the selected one, and the session’s own folder beside the one its agent moved to', () => {
     const dir = tempDir()
+    const movedIntoASubmodule = { cwd: '/repo/vendor/lib', treeRoot: '/repo' }
     const file = path.join(dir, 'open-tabs.json')
     const state = openTabsNow(
       [
         ['t1', tab('a')],
         ['t2', tab('m', { kind: 'agy' })]
       ],
-      [['t3', tab('b')]],
+      [['t3', tab('b', movedIntoASubmodule)]],
       'b'
     )
     const onDisk = new OpenTabsFile(file, { tabs: [] })
     onDisk.write(state)
     onDisk.flushSync()
     expect(readOpenTabs(file)).toEqual({
-      tabs: [tab('a'), tab('m', { kind: 'agy' }), tab('b', { asleep: true })],
+      tabs: [
+        tab('a'),
+        tab('m', { kind: 'agy' }),
+        tab('b', { ...movedIntoASubmodule, asleep: true })
+      ],
       active: 'b'
     })
   })

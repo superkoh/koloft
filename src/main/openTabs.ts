@@ -8,6 +8,7 @@ export interface OpenTab {
   kind: BackendId
   title: string
   cwd: string
+  treeRoot?: string
   asleep?: true
   tabIds?: string[]
   startedUnder?: string
@@ -29,6 +30,7 @@ function isOpenTab(v: unknown): v is OpenTab {
     backendIdOf(t.kind) !== undefined &&
     typeof t.title === 'string' &&
     typeof t.cwd === 'string' &&
+    (t.treeRoot === undefined || typeof t.treeRoot === 'string') &&
     (t.tabIds === undefined ||
       (Array.isArray(t.tabIds) &&
         t.tabIds.every((id) => typeof id === 'string' && /^\S+$/.test(id)))) &&

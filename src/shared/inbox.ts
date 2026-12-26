@@ -68,6 +68,7 @@ export interface InboxRun {
   model?: string
   name?: string
   worktree?: string
+  startedFor?: string
 }
 
 export interface InboxAction {
@@ -333,6 +334,7 @@ function checkActions(rawActions: unknown, answerable: Set<string>, warn: string
     const model = optionalString(run.model, `button ${a.id} run.model`)
     const name = optionalString(run.name, `button ${a.id} run.name`)
     const worktree = optionalString(run.worktree, `button ${a.id} run.worktree`)
+    const startedFor = optionalString(run.startedFor, `button ${a.id} run.startedFor`)
     const cleanRun: InboxRun = {
       type: 'new-session',
       task: run.task,
@@ -340,7 +342,8 @@ function checkActions(rawActions: unknown, answerable: Set<string>, warn: string
       ...(backend ? { backend } : {}),
       ...(model ? { model } : {}),
       ...(name ? { name } : {}),
-      ...(worktree ? { worktree } : {})
+      ...(worktree ? { worktree } : {}),
+      ...(startedFor ? { startedFor } : {})
     }
     return {
       id: a.id,

@@ -480,7 +480,8 @@ export class Inbox implements InboxService {
       backend: action.run.backend,
       model: action.run.model,
       name: action.run.name,
-      worktree: action.run.worktree
+      worktree: action.run.worktree,
+      startedFor: action.run.startedFor
     }
     let outcome: StartSessionOutcome
     try {

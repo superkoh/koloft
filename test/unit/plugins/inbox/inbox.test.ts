@@ -335,6 +335,32 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
     expect(h.started[0].task.split('\n')[1]).toBe('Reply. Who gets a reply? «Bob»')
   })
 
+  it('a button that names the issue or pull request its session is for hands it to the new session, also after Koloft restarted; a button that names none hands none', async () => {
+    const before = harness()
+    const run = { type: 'new-session' as const, task: 'Go' }
+    before.inbox.register({ id: 'github', name: 'GitHub' }).post({
+      key: 'pr-1',
+      title: 'Review PR #1',
+      level: 'normal',
+      actions: [{ id: 'go', label: 'Go', run: { ...run, startedFor: 'github.com/acme/shop#1' } }]
+    })
+    before.inbox.register({ id: 'mail', name: 'Mail' }).post({
+      key: 'mail-1',
+      title: 'A mail',
+      level: 'normal',
+      actions: [{ id: 'go', label: 'Go', run }]
+    })
+
+    const after = harness({ saved: JSON.parse(JSON.stringify(before.inbox.savedState())) })
+    after.inbox.register({ id: 'github', name: 'GitHub' })
+    after.inbox.register({ id: 'mail', name: 'Mail' })
+    after.inbox.press('c1', 'go', {})
+    await vi.waitFor(() => expect(after.started).toHaveLength(1))
+    after.inbox.press('c2', 'go', {})
+    await vi.waitFor(() => expect(after.started).toHaveLength(2))
+    expect(after.started.map((s) => s.startedFor)).toEqual(['github.com/acme/shop#1', undefined])
+  })
+
   it('restores an interrupted press after restart with a retryable failure note', () => {
     const h1 = harness({
       startSession: () => new Promise(() => {})

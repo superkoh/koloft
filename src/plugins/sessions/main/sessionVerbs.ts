@@ -2059,7 +2059,8 @@ export function sessionVerb(
           permission,
           // ADR-0026
           trustFolder: !worktree && place.isPinned,
-          firstPrompt: spec.task
+          firstPrompt: spec.task,
+          startedFor: spec.startedFor
         })
         .catch((error) => {
           launchError = errorText(error)

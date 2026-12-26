@@ -2446,6 +2446,11 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   with `/usr/bin/ssh` and `SshHost`'s options; a public https origin fetched in 1.6 s.
   The 0-byte `FETCH_HEAD` also came from a fetch of a missing local path with git 2.54.0
   on macOS 27, 2026-10-11.)
+- **While a rebase is stopped, HEAD is on no branch**: `git symbolic-ref -q HEAD` prints
+  nothing and exits 1. The branch being rebased is still named, as `refs/heads/<name>`,
+  in `rebase-merge/head-name`, or in `rebase-apply/head-name` with `--apply`, under
+  the git dir (`git rev-parse --git-path` finds either, in a linked worktree too).
+  (2026-12-25, git 2.54.0, macOS, both kinds stopped on a conflict.)
 - **The `ext::` transport** is refused unless `protocol.ext.allow` permits it (the repo's
   own config is enough), and git splits its command on spaces.
 - **After a squash merge, a pruned fetch makes the branch's commits look unpushed**: the

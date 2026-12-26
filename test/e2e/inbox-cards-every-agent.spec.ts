@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process'
 import fs from 'fs'
 import type { Page } from '@playwright/test'
 import { BACKEND_LABEL, SESSION_BACKENDS } from '../../src/shared/sessionBackend'
@@ -8,18 +9,22 @@ import { agySessionCalls, installAgentFor, seedSettings, type E2EEnv } from './h
 import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
+  gitInit,
   newSessionInWith,
   readCalls,
   runIn,
+  sessionThingsOnDisk,
   startSessionIn,
   waitBooted,
   wsRows,
-  type AgentName
+  type AgentName,
+  type SavedOnThings
 } from './helpers/p1'
 import {
   REMOTE_WS_NAME,
   addRemoteWorkspace,
   agyReady,
+  installFakeRemote,
   killFakeRemote,
   launchWithRemote,
   machineAgyCalls,
@@ -29,6 +34,7 @@ import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/
 
 const A_CARD_SHOWS_WITHIN_MS = 30_000
 const A_STARTED_AGENT_LOGS_ITS_LAUNCH_WITHIN_MS = 90_000
+const A_SESSION_IS_SAVED_WITH_ITS_BRANCH_WITHIN_MS = 60_000
 const A_LOCAL_AGENT_CASE_TAKES_MS = 150_000
 const A_REMOTE_AGENT_CASE_TAKES_MS = 240_000
 
@@ -47,7 +53,7 @@ const LAUNCH_FOLDERS: Record<BackendId, (env: E2EEnv, remote: boolean) => string
 const agentName = (backend: BackendId): AgentName => BACKEND_LABEL[backend] as AgentName
 
 function seedOwnersDefault(env: E2EEnv, backend: BackendId): void {
-  seedSettings(env, { sessionMethods: { defaultBackend: backend } })
+  seedSettings(env, { hintsOff: true, sessionMethods: { defaultBackend: backend } })
 }
 
 async function startLocalTab(page: Page, agent: AgentName): Promise<string> {
@@ -77,6 +83,20 @@ async function startTabOnTheMachine(page: Page, env: E2EEnv, backend: BackendId)
   return (await row.getAttribute('data-tab-id'))!
 }
 
+const PULL_REQUEST_8 = 'github.com/acme/app#8'
+const CHECKED_OUT = { repo: 'git.acme.test/acme/app', name: 'fix/login' }
+
+function checkOutABranchOfARepoNoServerAnswersFor(dir: string): void {
+  gitInit(dir)
+  execFileSync('git', ['checkout', '-q', '-b', CHECKED_OUT.name], { cwd: dir })
+  execFileSync('git', ['remote', 'add', 'origin', `https://${CHECKED_OUT.repo}.git`], { cwd: dir })
+}
+
+const savedOfAgent = (env: E2EEnv, backend: BackendId): SavedOnThings[] =>
+  Object.entries(sessionThingsOnDisk(env))
+    .filter(([session]) => session.startsWith(`${backend}:`))
+    .map(([, saved]) => saved)
+
 const CARD_V1 = JSON.stringify({
   title: 'Pull request 8 is ready to merge',
   level: 'high',
@@ -85,7 +105,12 @@ const CARD_V1 = JSON.stringify({
       id: 'merge',
       label: 'Merge it',
       style: 'main',
-      run: { type: 'new-session', name: 'Merge PR 8', task: 'Merge pull request 8.' }
+      run: {
+        type: 'new-session',
+        name: 'Merge PR 8',
+        task: 'Merge pull request 8.',
+        startedFor: PULL_REQUEST_8
+      }
     }
   ]
 })
@@ -112,6 +137,7 @@ async function exerciseInboxCommands(
   env: E2EEnv,
   tabId: string,
   ws: CardWorkspace,
+  backend: BackendId,
   ownersDefault: BackendId
 ): Promise<void> {
   expect(await koloftInSession(page, tabId, `inbox post pr-8 -- '${CARD_V1}'`)).toBe('0')
@@ -144,6 +170,18 @@ async function exerciseInboxCommands(
       LAUNCH_FOLDERS[other](env, ws.remote),
       `${BACKEND_LABEL[other]} started nothing`
     ).toHaveLength(launchesBefore[other])
+  await expect
+    .poll(
+      () => ({
+        startedFromTheCard: savedOfAgent(env, ownersDefault),
+        postedTheCard: savedOfAgent(env, backend)
+      }),
+      { timeout: A_SESSION_IS_SAVED_WITH_ITS_BRANCH_WITHIN_MS }
+    )
+    .toEqual({
+      startedFromTheCard: [{ startedFor: PULL_REQUEST_8, branch: CHECKED_OUT }],
+      postedTheCard: [{ branch: CHECKED_OUT }]
+    })
 
   await page.locator('.ibx-seg button[data-tab="closed"]').click()
   await expect(
@@ -167,9 +205,10 @@ test.describe(() => {
 
   for (const backend of SESSION_BACKENDS as readonly BackendId[]) {
     const ownersDefault = OWNERS_DEFAULT_WHEN_THE_CARD_COMES_FROM[backend]
-    test(`a local ${backend} session uses koloft inbox post/list/close/delete, rejects legacy move, and pressing a card button that names no agent starts a ${ownersDefault} session, the owner’s default, in ws-a at once`, async ({
+    test(`a local ${backend} session uses koloft inbox post/list/close/delete, rejects legacy move, and pressing a card button that names no agent starts a ${ownersDefault} session, the owner’s default, in ws-a at once, saved as started for the pull request the button names; both sessions are saved on the repository and branch of their folder`, async ({
       env
     }) => {
+      checkOutABranchOfARepoNoServerAnswersFor(env.workspaces.a)
       installAgentFor(env, agentName(backend), env.workspaces.a)
       installAgentFor(env, agentName(ownersDefault), env.workspaces.a)
       seedOwnersDefault(env, ownersDefault)
@@ -183,6 +222,7 @@ test.describe(() => {
           env,
           tabId,
           { name: 'ws-a', dir: env.workspaces.a, remote: false },
+          backend,
           ownersDefault
         )
       } finally {
@@ -199,9 +239,11 @@ test.describe(() => {
 
   for (const backend of SESSION_BACKENDS as readonly BackendId[]) {
     const ownersDefault = OWNERS_DEFAULT_WHEN_THE_CARD_COMES_FROM[backend]
-    test(`a remote ${backend} session uses koloft inbox post/list/close/delete, rejects legacy move, and pressing a card button that names no agent starts a ${ownersDefault} session, the owner’s default, in that remote workspace`, async ({
+    test(`a remote ${backend} session uses koloft inbox post/list/close/delete, rejects legacy move, and pressing a card button that names no agent starts a ${ownersDefault} session, the owner’s default, in that remote workspace, saved as started for the pull request the button names; both sessions are saved on the repository and branch of their folder on the machine`, async ({
       env
     }) => {
+      installFakeRemote(env)
+      checkOutABranchOfARepoNoServerAnswersFor(remoteDir(env))
       installOnTheMachine(env, backend)
       installOnTheMachine(env, ownersDefault)
       seedOwnersDefault(env, ownersDefault)
@@ -213,6 +255,7 @@ test.describe(() => {
           env,
           tabId,
           { name: REMOTE_WS_NAME, dir: remoteDir(env), remote: true },
+          backend,
           ownersDefault
         )
       } finally {
