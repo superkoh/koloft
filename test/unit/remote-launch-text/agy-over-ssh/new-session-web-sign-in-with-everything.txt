@@ -119,6 +119,8 @@ if [ "$1" = run ]; then
   mv -f "$T.start.json" "$T.start.$$.json"
   A="$HOME/.koloft/agy"/'work'; G="$HOME/.gemini"
   mkdir -p "$A/antigravity-cli/cache" "$A/config" "$HOME/.koloft/hook-sessions" && chmod 700 "$HOME/.koloft/agy"
+  t="$A/antigravity-cli/themes"; [ -d "$t" ] && [ ! -L "$t" ] && { mkdir -p "$G/antigravity-cli/themes"; mv -n "$t"/* "$G/antigravity-cli/themes/"; rmdir "$t" || mv "$t" "$t.before-shared"; } 2>/dev/null
+  mkdir -p "$G/antigravity-cli/themes"; [ "$(readlink "$A/antigravity-cli/themes")" = "$G/antigravity-cli/themes" ] || { rm -rf "$A/antigravity-cli/themes"; ln -s "$G/antigravity-cli/themes" "$A/antigravity-cli/themes"; }
   mkdir -p "$G/antigravity-cli/conversations"; [ "$(readlink "$A/antigravity-cli/conversations")" = "$G/antigravity-cli/conversations" ] || { rm -rf "$A/antigravity-cli/conversations"; ln -s "$G/antigravity-cli/conversations" "$A/antigravity-cli/conversations"; }
   mkdir -p "$G/antigravity-cli/brain"; [ "$(readlink "$A/antigravity-cli/brain")" = "$G/antigravity-cli/brain" ] || { rm -rf "$A/antigravity-cli/brain"; ln -s "$G/antigravity-cli/brain" "$A/antigravity-cli/brain"; }
   mkdir -p "$G/antigravity-cli/annotations"; [ "$(readlink "$A/antigravity-cli/annotations")" = "$G/antigravity-cli/annotations" ] || { rm -rf "$A/antigravity-cli/annotations"; ln -s "$G/antigravity-cli/annotations" "$A/antigravity-cli/annotations"; }

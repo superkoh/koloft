@@ -1497,6 +1497,50 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(b.tmux().slice(-7)).toEqual(['-L', 'koloft', '-u', 'attach', '-d', '-t', 'k-sess9'])
   })
 
+  // AGY§4
+  it("an Antigravity tab moves the color themes its account's folder on the machine already holds to the machine user's own and links that folder, where one of the same name stays as it is and the account's is kept in themes.before-shared, and a later start changes nothing more", () => {
+    const b = box(
+      spec({
+        program: agyTab({
+          tabId: 'T',
+          account: "o'brien",
+          args: [],
+          apiToken: 'x',
+          settings: '{}',
+          hooks: '{}',
+          koloftSkill: false,
+          docsSkill: true
+        })
+      })
+    )
+    const agyRan = path.join(b.logs, 'agy-ran')
+    fs.writeFileSync(
+      path.join(b.home, '.local', 'bin', 'agy'),
+      `#!/bin/sh\necho ran >> ${JSON.stringify(agyRan)}\n`,
+      { mode: 0o755 }
+    )
+    const accounts = path.join(b.home, '.koloft', 'agy', "o'brien", 'antigravity-cli', 'themes')
+    const own = path.join(b.home, '.gemini', 'antigravity-cli', 'themes')
+    for (const dir of [accounts, own]) fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(accounts, 'made in a tab.json'), 'from the tab')
+    fs.writeFileSync(path.join(accounts, 'both.json'), 'from the tab')
+    fs.writeFileSync(path.join(own, 'both.json'), "the user's")
+    const filesIn = (dir: string): Record<string, string> =>
+      Object.fromEntries(
+        fs.readdirSync(dir).map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')])
+      )
+    for (const starts of [1, 2]) {
+      b.run()
+      expect(fs.readFileSync(agyRan, 'utf8')).toBe('ran\n'.repeat(starts))
+      expect(fs.readlinkSync(accounts)).toBe(own)
+      expect(filesIn(own)).toEqual({
+        'both.json': "the user's",
+        'made in a tab.json': 'from the tab'
+      })
+      expect(filesIn(`${accounts}.before-shared`)).toEqual({ 'both.json': 'from the tab' })
+    }
+  })
+
   // AGY§6
   it("an Antigravity tab started without an API key runs agy without the machine's own key or its switch to Application Default Credentials", () => {
     const b = box(
