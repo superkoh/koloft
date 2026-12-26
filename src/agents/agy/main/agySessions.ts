@@ -3416,7 +3416,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   // AGY§16
   private carryOnAfterAnEsc(run: AgyRun): Promise<void> | undefined {
     const id = run.info?.nativeSessionId
-    if (!id) return undefined
+    if (!id || run.stopping) return undefined
     const stays = (): boolean => !run.stopping && run.info?.nativeSessionId === id
     const hasUnread = (): boolean => stays() && hasUnreadUserMessage(this.geminiOf(run.cwd), id)
     if (!run.remote) return run.api?.carryOnAfterAnEsc(id, hasUnread)
