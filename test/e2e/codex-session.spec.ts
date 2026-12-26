@@ -2304,7 +2304,7 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§15
-  test('Paste API key opens its form inside the Codex section, closing the Claude Paste token form opened before it; an OpenAI API key pasted there is logged in with codex login --with-api-key into the new account’s own sign-in folder (a login that fails says Could not save and adds no row), its row carries the API KEY badge and the metered note with no meters, Codex sessions run in that folder, starting them does not re-check the account, and Delete removes the row while its sign-in folder stays', async ({
+  test('Paste API key opens its form inside the Codex section, closing the Claude Paste token form opened before it; an OpenAI API key pasted there is logged in with codex login --with-api-key into the new account’s own sign-in folder (a login that fails says Could not save and adds no row), its row carries the API KEY badge and the metered note with no meters, Codex sessions run in that folder, starting them does not re-check the account, and Delete, asked with a line that says the API key goes and the sign-in folder stays, removes the row and the key and leaves the folder, and a sign-in waiting under the same name right after is not shown as signed in on the deleted key when usage is refreshed', async ({
     env
   }) => {
     installCodex(env)
@@ -2374,10 +2374,32 @@ test.describe('Codex sessions through the real method chooser, process transport
 
       await sendShortcut(app, 'shortcut:open-settings')
       await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+      await page.evaluate(() => window.api.accounts.probe())
       await row.locator('.acct-x').click()
+      await expect(row.locator('.acct-confirm')).toContainText(
+        /Delete metered and its API key\?.*sign-in folder stays on disk.*sessions stay in your history/
+      )
       await row.locator('.acct-confirm button', { hasText: 'Delete' }).click()
       await expect(row).toHaveCount(0)
-      expect(fs.existsSync(path.join(home, 'auth.json'))).toBe(true)
+      expect(fs.existsSync(path.join(home, 'auth.json'))).toBe(false)
+      expect(fs.existsSync(home)).toBe(true)
+
+      fs.writeFileSync(path.join(env.home, 'fake-codex-login-waits'), '')
+      await codexSection.getByRole('button', { name: 'Sign in to Codex' }).click()
+      await dialog.getByPlaceholder('Name this account (e.g. work)').fill('metered')
+      await dialog.getByRole('button', { name: 'Sign in', exact: true }).click()
+      await expect(page.locator('.term-island > .wb-bar .wb-title')).toHaveText(
+        'Codex sign in: metered',
+        { timeout: 20_000 }
+      )
+      const readsBeforeRefresh = accountReads()
+      await sendShortcut(app, 'shortcut:open-settings')
+      await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+      await page.getByRole('button', { name: 'Refresh usage' }).click()
+      await expect(page.getByRole('button', { name: '✓ Updated' })).toBeVisible({ timeout: 30_000 })
+      expect(accountReads()).toBeGreaterThan(readsBeforeRefresh)
+      await expect(row.locator('.acct-status.unverified')).toBeVisible()
+      await expect(row.locator('.acct-badge')).toHaveCount(0)
     } finally {
       await quitAndClose(app)
     }
@@ -2423,11 +2445,17 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§15
-  test('a Codex sign-in tab still waiting for the browser names itself above the terminal, and its Cancel closes it and brings Settings ▸ Accounts back saying the sign-in did not complete, with no row left for the new account, and Try again opens the tab again', async ({
+  test('a Codex sign-in tab still waiting for the browser names itself above the terminal, and its Cancel closes it and brings Settings ▸ Accounts back saying the sign-in did not complete, with no row left for the new account even when an older Koloft left an API key in the folder of that name, and Try again opens the tab again', async ({
     env
   }) => {
     installCodex(env)
     seedSettings(env, { hintsOff: true })
+    const leftBehind = path.join(env.userData, 'codex-homes', 'work', 'auth.json')
+    fs.mkdirSync(path.dirname(leftBehind), { recursive: true })
+    fs.writeFileSync(
+      leftBehind,
+      JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-proj-left-behind' })
+    )
     fs.writeFileSync(path.join(env.home, 'fake-codex-login-waits'), '')
     const app = await launchApp(env)
     try {
@@ -2455,7 +2483,7 @@ test.describe('Codex sessions through the real method chooser, process transport
         'true',
         { timeout: 20_000 }
       )
-      expect(fs.existsSync(path.join(env.userData, 'codex-homes', 'work', 'auth.json'))).toBe(false)
+      expect(fs.existsSync(leftBehind)).toBe(false)
       const dialog = page.locator('.acct-add')
       await expect(dialog.locator('.acct-login-state.bad')).toContainText(
         'Sign-in did not complete.',

@@ -140,6 +140,7 @@ export const agent = {
     aMouseClickCanAnswerItsDialog: false,
     // ADR-0039 CODEX§16
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: true,
+    itsTabOnAnotherMachineOpensOnlyOnceItsSettingsThereAreRead: false,
     // CODEX§15
     aOneShotRunSometimesAnswersLate: true,
     // CODEX§26

@@ -14,6 +14,7 @@ import {
   launchAndAddTab,
   NoticeShown
 } from '../../src/renderer/src/store'
+import { welcomeTarget } from '../../src/renderer/src/sessionRows'
 import type { LaunchNotice, SettingToOpen } from '@shared/pickAgain'
 import { openerLabel } from '@shared/pickAgain'
 import {
@@ -1107,6 +1108,140 @@ describe('selectWorkspace: a session tab and a workspace head are one selection'
     useStore.getState().setResumeLaunch({ id: 'sess-cold', title: 'old session' })
     expect(useStore.getState().selectedWs).toBeNull()
     expect(useStore.getState().resumeLaunch?.id).toBe('sess-cold')
+  })
+
+  it('closes a page that covers the middle, like the Inbox, so the picked folder shows', () => {
+    useStore.setState({ centrePage: 'page' })
+    useStore.getState().selectWorkspace('/w/b')
+    expect(useStore.getState().centrePage).toBeNull()
+  })
+})
+
+describe('a folder the person added by hand is picked when it turns up in the list', () => {
+  const list = (...paths: string[]): void =>
+    useStore.getState().setWorkspaceRows(
+      paths.map((path) => ({
+        workspace: { path, missing: false, isGit: true, hasHistory: false },
+        rows: []
+      }))
+    )
+  const shown = (): { inTheMiddle: string | undefined; picked: string | null } => {
+    const { workspaceRows, lastWsPath, selectedWs } = useStore.getState()
+    return {
+      inTheMiddle: welcomeTarget(workspaceRows, lastWsPath)?.workspace.path,
+      picked: selectedWs
+    }
+  }
+  const showing = (path: string): ReturnType<typeof shown> => ({ inTheMiddle: path, picked: path })
+
+  beforeEach(() => {
+    useStore.setState({ resumeLaunch: null, centrePage: null })
+    list('/w/a', '/w/b')
+    useStore.getState().selectWorkspace('/w/b')
+  })
+
+  it('the old folder stays until the new one is listed, then the new one shows, with no other folder in between', () => {
+    const middle: (string | undefined)[] = []
+    const stop = useStore.subscribe(() => middle.push(shown().inTheMiddle))
+
+    useStore.getState().selectAddedWorkspace('/w/new')
+    list('/w/a', '/w/b')
+    expect(shown()).toEqual(showing('/w/b'))
+
+    list('/w/a', '/w/b', '/w/new')
+    stop()
+    expect(shown()).toEqual(showing('/w/new'))
+    expect(middle.filter((path, i) => path !== middle[i - 1])).toEqual(['/w/b', '/w/new'])
+  })
+
+  it('shows at once when the list had it before the add was answered', () => {
+    list('/w/a', '/w/b', '/w/new')
+    expect(shown()).toEqual(showing('/w/b'))
+
+    useStore.getState().selectAddedWorkspace('/w/new')
+    expect(shown()).toEqual(showing('/w/new'))
+  })
+
+  it('with a session on screen, or one being resumed, nothing moves, whether the list or the answer to the add comes first', () => {
+    const s = useStore.getState()
+    const addBothWaysRound = (answeredFirst: string, listedFirst: string): void => {
+      const before = useStore.getState().workspaceRows.map((w) => w.workspace.path)
+      s.selectAddedWorkspace(answeredFirst)
+      list(...before, answeredFirst, listedFirst)
+      s.selectAddedWorkspace(listedFirst)
+    }
+    s.addTab({ id: 'add-on-screen', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    addBothWaysRound('/w/new', '/w/new-2')
+    expect(useStore.getState().activeTabId).toBe('add-on-screen')
+    expect(shown().picked).toBeNull()
+
+    s.selectWorkspace('/w/b')
+    s.setResumeLaunch({ id: 'sess-cold', title: 'old session' })
+    addBothWaysRound('/w/new-3', '/w/new-4')
+    expect(useStore.getState().resumeLaunch?.id).toBe('sess-cold')
+    expect(shown().picked).toBeNull()
+  })
+
+  it('a folder picked, a session opened or a session resumed before it is listed wins, and stays', () => {
+    const s = useStore.getState()
+    s.selectAddedWorkspace('/w/new')
+    s.selectWorkspace('/w/a')
+    list('/w/a', '/w/b', '/w/new')
+    expect(shown()).toEqual(showing('/w/a'))
+
+    s.selectAddedWorkspace('/w/new-2')
+    s.addTab({ id: 'add-then-open', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    list('/w/a', '/w/b', '/w/new', '/w/new-2')
+    expect(useStore.getState().activeTabId).toBe('add-then-open')
+    expect(shown().picked).toBeNull()
+
+    s.selectWorkspace('/w/b')
+    s.selectAddedWorkspace('/w/new-3')
+    s.setResumeLaunch({ id: 'sess-cold', title: 'old session' })
+    list('/w/a', '/w/b', '/w/new', '/w/new-2', '/w/new-3')
+    expect(useStore.getState().resumeLaunch?.id).toBe('sess-cold')
+    expect(shown().picked).toBeNull()
+  })
+
+  it('the Inbox opened before it is listed stays on screen, with the old folder still picked under it', () => {
+    useStore.getState().selectAddedWorkspace('/w/new')
+    useStore.getState().setCentrePage('page')
+    list('/w/a', '/w/b', '/w/new')
+    expect(useStore.getState().centrePage).toBe('page')
+    expect(shown()).toEqual(showing('/w/b'))
+  })
+
+  it('a folder that turns up without being added by hand moves nothing, neither while an added one is awaited nor after it showed', () => {
+    useStore.getState().selectAddedWorkspace('/w/new')
+    list('/w/a', '/w/b', '/w/by-an-agent')
+    expect(shown()).toEqual(showing('/w/b'))
+
+    list('/w/a', '/w/b', '/w/by-an-agent', '/w/new')
+    expect(shown()).toEqual(showing('/w/new'))
+
+    useStore.getState().selectWorkspace('/w/b')
+    list('/w/a', '/w/b', '/w/by-an-agent', '/w/new', '/w/by-an-agent-2')
+    expect(shown()).toEqual(showing('/w/b'))
+  })
+
+  it('added while the Inbox covers the middle, it shows in place of the Inbox', () => {
+    useStore.getState().setCentrePage('page')
+    useStore.getState().selectAddedWorkspace('/w/new')
+    list('/w/a', '/w/b', '/w/new')
+    expect(shown()).toEqual(showing('/w/new'))
+    expect(useStore.getState().centrePage).toBeNull()
+  })
+
+  it('added while the Inbox covers an open session tab, it moves nothing: the Inbox stays, and the session under it', () => {
+    const s = useStore.getState()
+    s.addTab({ id: 'add-under-inbox', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    s.setCentrePage('page')
+    s.selectAddedWorkspace('/w/new')
+    list('/w/a', '/w/b', '/w/new', '/w/new-2')
+    s.selectAddedWorkspace('/w/new-2')
+    expect(useStore.getState().centrePage).toBe('page')
+    expect(useStore.getState().activeTabId).toBe('add-under-inbox')
+    expect(shown().picked).toBeNull()
   })
 })
 

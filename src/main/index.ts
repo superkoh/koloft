@@ -55,7 +55,8 @@ import {
   talksWithItsOwnTool,
   effectiveBackend,
   turnedOffLine,
-  SESSION_BACKENDS
+  SESSION_BACKENDS,
+  signInFirstNotice
 } from '@shared/sessionBackend'
 import { listsModels, ownPickOf } from '@shared/sessionPicks'
 import {
@@ -217,8 +218,8 @@ import {
 } from '@shared/workbenchState'
 import {
   dirExistsSync,
+  dirProbeOn,
   gitProbes,
-  MachineOutOfReach,
   worktreeHomeRoot,
   worktreeNameAround,
   type ResumeProbes
@@ -1844,10 +1845,7 @@ const machineRemoteDeps = {
 function machineProbes(cwd: string): ResumeProbes {
   const host = hosts.of(cwd)
   return {
-    dirExists: (p) =>
-      host.dirExistsOrThrow(host.keyed(p)).catch((error) => {
-        throw new MachineOutOfReach(errorText(error))
-      }),
+    dirExists: dirProbeOn(host),
     halfMade: (tree) => isAHalfMadeWorktree(tree, hosts.machineOf(cwd)),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
     recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
@@ -2566,10 +2564,10 @@ function foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean)
 }
 
 function forgetAccount(name: string, kind: AccountKind): void {
+  agentsMain.forgetAccount(kind, name)
   removeAccountMeta(name, kind)
   usageViews.delete(viewKey(name, kind))
   savedHomeUsage.delete(viewKey(name, kind))
-  agentsMain.forgetAccount(kind, name)
   pushAccounts()
 }
 
@@ -5165,6 +5163,10 @@ function couldNotStart(title: string, reason?: string): string {
   return `Could not start “${title}” — ${reason || 'click it to try again.'}`
 }
 
+function machineOfRow(row: SessionRow): string {
+  return parseRemoteKey(workspaceMgr?.workspaceOf(row.id) ?? row.cwd)?.host ?? 'its machine'
+}
+
 // CC§11
 async function resumeRow(
   row: SessionRow,
@@ -5178,15 +5180,18 @@ async function resumeRow(
     }
   }
   if (plan.action === 'unavailable') {
-    return {
-      ok: false,
-      error:
-        plan.reason === 'running'
-          ? `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
-          : plan.reason === 'unreachable'
-            ? couldNotStart(row.title, `${parseRemoteKey(row.cwd)?.host} cannot be reached.`)
-            : `Could not start “${row.title}” — its folder is gone.`
-    }
+    if (plan.reason === 'running')
+      return {
+        ok: false,
+        error: `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
+      }
+    const why =
+      plan.reason === 'unreachable'
+        ? `${machineOfRow(row)} cannot be reached.`
+        : plan.reason === 'sign-in-first'
+          ? signInFirstNotice(machineOfRow(row))
+          : 'its folder is gone.'
+    return { ok: false, error: couldNotStart(row.title, why) }
   }
   const res = await sessionBackends.resume({
     sessionId: row.id,

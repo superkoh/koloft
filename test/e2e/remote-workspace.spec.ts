@@ -232,6 +232,40 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     }
   })
 
+  test('E-RW-67: a folder on the machine added through the Remote directory dialog is picked and shows in the centre as it turns up, and adding it again only says "Already added"', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      const addThroughTheDialog = async (): Promise<void> => {
+        await page.locator('.tb-ico[aria-label="Add workspace"]').click()
+        await page.locator('.menu .mi', { hasText: 'Remote directory' }).click()
+        const dlg = page.locator('.modal.remotews')
+        await dlg.locator('input[placeholder="user@host or an ssh config name"]').fill(REMOTE_HOST)
+        await dlg.locator('input[placeholder="/home/me/project"]').fill(remoteDir(env))
+        await dlg.locator('.btn-primary', { hasText: 'Add' }).click()
+        await expect(dlg).toHaveCount(0, { timeout: 20_000 })
+      }
+      const shown = page.locator('.w-empty .big')
+      const picked = page.locator('.ws-head.active .ws-name')
+      await expect(shown).toHaveText('ws-a', { timeout: 20_000 })
+
+      await addThroughTheDialog()
+      await expect(picked).toHaveText(REMOTE_WS_NAME, { timeout: 20_000 })
+      await expect(shown).toHaveText(REMOTE_WS_NAME)
+
+      await page.locator('.ws-head', { hasText: 'ws-b' }).locator('.ws-name').click()
+      await expect(shown).toHaveText('ws-b')
+      await addThroughTheDialog()
+      await expect(page.locator('.toast')).toHaveText(/Already added/)
+      await expect(picked).toHaveText('ws-b')
+      await expect(shown).toHaveText('ws-b')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('E-RW-01: a remote session starts, lights up from the mirror, and touches nothing local', async ({
     env
   }) => {
