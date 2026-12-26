@@ -37,7 +37,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'api', {
     configurable: true,
     value: {
-      inbox: { clearNotes: () => {} },
+      inbox: { answering: () => {}, clearNotes: () => {} },
       gitAccounts: {
         list: async () => [
           account('bob', { status: 'expired', expiredAt: 5 }),

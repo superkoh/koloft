@@ -135,6 +135,7 @@ export const start: StartAgent = (koloft) => {
         browserEndpoint: k.browserEndpoint,
         playwrightBin: k.playwrightBin,
         startToolShim: k.startToolShim,
+        screenLines: k.screenLines,
         fallbackBin: k.fallbackBin,
         gitBin: k.gitBin,
         agent: k.agentTools,
