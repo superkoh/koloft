@@ -674,6 +674,7 @@ export class DiscordRelay {
     }
     return this.d.asks.answerSession(tab, m.content, {
       toItsCard: open?.id === posted,
+      askId: posted,
       sayAsItsOwnMessage: () => this.handedAsAMessage(dest, m)
     })
   }

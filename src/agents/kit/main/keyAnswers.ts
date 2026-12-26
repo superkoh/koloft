@@ -67,7 +67,7 @@ export class KeyAnswers {
   private typed = new Map<string, KeysTyped>()
   private ticksPressed = new Map<string, string>()
 
-  constructor(private keys: AnswerKeys) {}
+  constructor(private keys: AnswerKeys | undefined) {}
 
   private onItsWay(tab: string): boolean {
     const typed = this.typed.get(tab)
@@ -121,15 +121,21 @@ export class KeyAnswers {
     }
     const ask = openAsk()
     if (anotherAsk(ask)) return { refused: 'not-this-ask' }
+    const { keys } = this
     if (ask && !('questions' in ask)) {
+      if (!keys) return { refused: 'only-in-the-terminal' }
       if (this.onItsWay(tab)) return { refused: 'on-its-way' }
       s.answered(reply)
-      const key = yesOrNo(reply) === 'yes' ? this.keys.yes : this.keys.no
+      const key = yesOrNo(reply) === 'yes' ? keys.yes : keys.no
       const stillWanted = (): boolean => openAsk()?.id === ask.id
       if (await this.pressOnce(tab, () => this.press(s, [key], stillWanted)))
         return takenAfterTheNoKey(reply)
       s.answered('')
       return { refused: 'not-this-ask' }
+    }
+    if (!ask && !keys) {
+      if (askId !== undefined) return { refused: 'not-this-ask' }
+      if (s.status() === 'approval') return { refused: 'only-in-the-terminal' }
     }
     if (!ask) return { refused: s.awaitsInput() ? 'cannot-answer-this-kind' : 'no-ask' }
     const refuses = refusesTheQuestions(ask.questions, reply)
@@ -137,6 +143,7 @@ export class KeyAnswers {
     if (!answers) return { refused: 'does-not-fit-the-questions', questions: ask.questions }
     // CODEX§20 AGY§14
     if (startedOn(ask)) return { refused: 'started-in-the-terminal' }
+    if (!keys) return { refused: 'only-in-the-terminal' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
     // AGY§14
     const ticks = ask.questions.some((q) => q.picksSeveral)
@@ -146,11 +153,10 @@ export class KeyAnswers {
       return { refused: 'picks-may-still-be-ticked' }
     if (ticks !== undefined && answers.some((a) => 'picks' in a)) this.ticksPressed.set(tab, ticks)
     s.answered(reply)
-    const keys = refuses
-      ? this.keys.refuse(ask.questions)
-      : answerKeys(this.keys, ask.questions, answers)
+    const pressed = refuses ? keys.refuse(ask.questions) : answerKeys(keys, ask.questions, answers)
     const stillWanted = (): boolean => !startedOn(ask)
-    if (await this.pressOnce(tab, () => this.press(s, keys, stillWanted))) return { taken: 'watch' }
+    if (await this.pressOnce(tab, () => this.press(s, pressed, stillWanted)))
+      return { taken: 'watch' }
     s.answered('')
     return { refused: 'started-in-the-terminal' }
   }
@@ -172,7 +178,8 @@ export class KeyAnswers {
       s.goingIn()
       return true
     }
-    if (!stillTheSame() || this.onItsWay(tab) || !ask || !('questions' in ask)) return false
+    if (!this.keys || !stillTheSame() || this.onItsWay(tab)) return false
+    if (!ask || !('questions' in ask)) return false
     const keys = this.keys.refuse(ask.questions)
     const stillWanted = (): boolean => !s.ownerTouchedSince(ask.shownBy)
     return this.pressOnce(tab, () => this.press(s, keys, stillWanted))
@@ -203,7 +210,7 @@ async function waitForStoredAsk(
 
 export interface StoredAskDeps {
   openAsk(tabId: string): StoredAsk | undefined
-  keys: AnswerKeys
+  keys?: AnswerKeys
   answerInPlace(tabId: string, reply: string): Promise<AnsweredInPlace | false>
   closeQuestionsInPlace(tabId: string): Promise<boolean>
   askWentUnanswered(tabId: string): boolean

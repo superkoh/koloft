@@ -60,6 +60,7 @@ export type AnswerOutcome =
         | 'picks-may-still-be-ticked'
         | 'unsent-words-in-the-way'
         | 'not-this-ask'
+        | 'only-in-the-terminal'
     }
   | { refused: 'does-not-fit-the-questions'; questions: Question[] }
 

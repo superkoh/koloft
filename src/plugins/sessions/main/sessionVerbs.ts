@@ -51,7 +51,12 @@ import {
   withoutBlankEdges
 } from './messageText'
 import { saidNoWithoutTheWords } from './dialog'
-import { UNSENT_WORDS_IN_THE_WAY, type AnswerReader, type SaysWords } from './sessionAsks'
+import {
+  ONLY_IN_THE_TERMINAL,
+  UNSENT_WORDS_IN_THE_WAY,
+  type AnswerReader,
+  type SaysWords
+} from './sessionAsks'
 import { freshWorktreeName } from '@shared/sessionRoute'
 import {
   formatRemoteKey,
@@ -488,7 +493,8 @@ export interface SessionVerbDeps extends Pick<
   answer(
     tabId: string,
     reply: string,
-    reader: Required<Pick<AnswerReader, 'byASession' | 'sayAsItsOwnMessage'>>
+    reader: Required<Pick<AnswerReader, 'byASession' | 'sayAsItsOwnMessage'>> &
+      Pick<AnswerReader, 'askId'>
   ): Promise<string | undefined>
   undelivered(callerTab: string, target: Target, why: string): void
   command(
@@ -498,6 +504,7 @@ export interface SessionVerbDeps extends Pick<
     tellCaller: (said: string) => void
   ): Promise<string>
   screen(tabId: string): Promise<SessionScreen>
+  waitingAskId(tabId: string): Promise<string | undefined>
   rowNote(key: string): string | undefined
   announceStarting(starting: SessionStarting): Promise<string[]>
   announceStarted(started: SessionStarted): Promise<string[]>
@@ -952,7 +959,11 @@ function matchAmong({ all, names }: NamedRows, ref: string): Parsed<PlacedRow> {
   return fail(noSuchSession(ref))
 }
 
-async function readSession(d: SessionVerbDeps, rest: string[]): Promise<AgentReply> {
+async function readSession(
+  d: SessionVerbDeps,
+  rest: string[],
+  showScreen: (tabId: string) => Promise<SessionScreen>
+): Promise<AgentReply> {
   const args = parseReadArgs(rest)
   if (!args.ok) return refused(args.error, EXIT_USAGE)
   const { ref, last } = args.value
@@ -963,7 +974,7 @@ async function readSession(d: SessionVerbDeps, rest: string[]): Promise<AgentRep
   const said = turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`
   if (!live || !d.asking(live.tabId)) return answered(said)
   // CC§2
-  const screen = formatScreen(title, await d.screen(live.tabId))
+  const screen = formatScreen(title, await showScreen(live.tabId))
   return answered([said, '', waitsWithWordsOnScreen(title), screen].join('\n'))
 }
 
@@ -1193,6 +1204,14 @@ export function sessionVerb(
   const mightNotTakeItNow = (backend: BackendId, tab: string): Promise<boolean> =>
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
   const repliesOwed = new RepliesOwed()
+  const asksShown = new Map<string, string>()
+  const shownTo = (caller: AgentCaller, tab: string): string => `${caller.tabId} ${tab}`
+  const showScreen = async (caller: AgentCaller, tab: string): Promise<SessionScreen> => {
+    const askId = await d.waitingAskId(tab)
+    if (askId) asksShown.set(shownTo(caller, tab), askId)
+    else asksShown.delete(shownTo(caller, tab))
+    return d.screen(tab)
+  }
   const onItsWay = new Map<string, number>()
   const messagedBy = new Map<string, NotAnswered[]>()
   const starterTurns = new StarterTurns()
@@ -1670,7 +1689,7 @@ export function sessionVerb(
     const t = 'ok' in found ? rowTarget(d, found.value) : found
     if (sub === 'screen')
       return t.tabId
-        ? answered(formatScreen(t.name, await d.screen(t.tabId)))
+        ? answered(formatScreen(t.name, await showScreen(caller, t.tabId)))
         : refused(`koloft session screen: ${t.name} is not open, so it has no screen.`)
     if (sub === 'stop') {
       if (!t.tabId) return refused(`koloft session stop: ${t.name} is not open.`)
@@ -1714,11 +1733,16 @@ export function sessionVerb(
       const error = await repliesOwed.owing(
         tab,
         { owner: caller.session.sessionId },
-        () => d.answer(tab, text, { byASession: true, sayAsItsOwnMessage: sayAsTheCallersMessage }),
+        () =>
+          d.answer(tab, text, {
+            byASession: true,
+            askId: asksShown.get(shownTo(caller, tab)),
+            sayAsItsOwnMessage: sayAsTheCallersMessage
+          }),
         (e) => e !== undefined && !saidNoWithoutTheWords(e)
       )
       if (!error) return answered(`Answered ${t.name}.`)
-      const keysWouldDoHarm = error === UNSENT_WORDS_IN_THE_WAY
+      const keysWouldDoHarm = error === UNSENT_WORDS_IN_THE_WAY || error === ONLY_IN_THE_TERMINAL
       return refused(
         saidNoWithoutTheWords(error) || keysWouldDoHarm
           ? `koloft session answer: ${t.name}: ${error}`
@@ -1757,7 +1781,7 @@ export function sessionVerb(
         ).join('\n')
       )
     }
-    if (sub === 'read') return readSession(d, rest)
+    if (sub === 'read') return readSession(d, rest, (tab) => showScreen(caller, tab))
     if (sub === 'list') {
       const listsOther = rest.length === 2 && rest[0] === '--workspace'
       if (rest.length > 0 && !listsOther) return refused(LIST_USAGE, EXIT_USAGE)

@@ -8,27 +8,6 @@ import { aCommandThenItsHandover } from './agyHooks'
 import { agyMessages } from './agyMessages'
 import { startsWithACommand, withHandover } from '@core/handOver'
 import { storedAgentAsks } from '@agents/kit/main/keyAnswers'
-import { ESC, type AnswerKeys, type Question } from '@core/agent/ask'
-import { typedPieces } from '@core/typeKeys'
-
-// AGY§14
-const ownWordsAfterTheLastOption = (q: Question, text: string): string[] => [
-  String(q.options.length + 1),
-  ...typedPieces(text),
-  '\r'
-]
-
-// AGY§14
-const ticksThenEnter = (_q: Question, picks: number[]): string[] => [...picks.map(String), '\r']
-
-// AGY§14
-export const AGY_ANSWER_KEYS: AnswerKeys = {
-  yes: '1',
-  no: ESC,
-  refuse: (qs) => qs.map(() => ESC),
-  ticks: ticksThenEnter,
-  words: ownWordsAfterTheLastOption
-}
 
 // AGY§31
 const COMMANDS_THAT_BEGIN_NO_TURN: ReadonlySet<string> = new Set(
@@ -45,6 +24,14 @@ export function agyBackend(
   machineProbes: (cwd: string) => ResumeProbes,
   leftBehind: (sessionId: string) => boolean
 ): SessionBackend {
+  const asks = storedAgentAsks({
+    openAsk: (tabId) => sessions.openAsk(tabId),
+    answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
+    closeQuestionsInPlace: (tabId) => sessions.closeQuestions(tabId),
+    askWentUnanswered: () => false,
+    watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
+    asksStill: () => false
+  })
   return storedBackend(
     sessions,
     resumeProbes,
@@ -68,15 +55,11 @@ export function agyBackend(
       takeBack: async (tab) => sessions.takeBack(tab),
       queueDrained: () => true,
       stopBackground: (tabId, itemId) => sessions.stopBackground(tabId, itemId),
-      ...storedAgentAsks({
-        openAsk: (tabId) => sessions.openAsk(tabId),
-        keys: AGY_ANSWER_KEYS,
-        answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
-        closeQuestionsInPlace: (tabId) => sessions.closeQuestions(tabId),
-        askWentUnanswered: () => false,
-        watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
-        asksStill: () => false
-      }),
+      ...asks,
+      answer: async (tabId, askId, reply, s) => {
+        await sessions.askRead(tabId)
+        return asks.answer(tabId, askId, reply, s)
+      },
       ...agyMessages((tabId, text) => sessions.deliver(tabId, text))
     },
     leftBehind,

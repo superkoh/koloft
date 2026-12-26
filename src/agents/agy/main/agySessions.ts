@@ -116,6 +116,8 @@ import {
   CSRF_ENV_TAKEN_SINCE,
   CSRF_FLAG,
   type AgyBackgroundTask,
+  replyToQuestions,
+  type InteractionReply,
   type PendingInteraction
 } from './agyApi'
 import {
@@ -147,7 +149,9 @@ import {
   agyConversationTitle,
   agyHeldElsewhere,
   agyCancelStep,
+  agyPendingAsk,
   agyRename,
+  agyReply,
   agySend,
   callAgyApi,
   launchAgy,
@@ -167,7 +171,6 @@ import {
   labelsOf,
   questionAnswers,
   refusesTheQuestions,
-  takenAfterTheNoKey,
   yesOrNo,
   type Question
 } from '@core/agent/ask'
@@ -266,8 +269,6 @@ interface AgyAsk {
   question?: StoredQuestion
   pending?: PendingInteraction
   plan?: string
-  noKey?: string
-  fromTool?: AgyRun['lastTool']
 }
 
 interface AgyCommand {
@@ -341,6 +342,9 @@ interface AgyRun extends StoredRun {
   workingTitleChasedFor?: string
   leftForTheResumePicker?: boolean
   readingAsk?: Promise<void>
+  readAskAgain?: boolean
+  answeredAsk?: string
+  subagentAsks?: boolean
   touched: Map<string, FileAcc>
   liveWrites: number
   unattributedBackground?: boolean
@@ -414,7 +418,11 @@ function agyEnvironment(given: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 // AGY§3
 const TICK_MS = 500
-const A_QUESTION_READ_IS_AWAITED_FOR_MS = 2000
+const AN_ASK_READ_IS_AWAITED_FOR_MS = 10_000
+const AN_ASK_NOT_FOUND_YET_IS_READ_AGAIN_AFTER_MS = 500
+const AN_ASK_NOT_FOUND_IS_READ_AT_MOST_TIMES = 5
+// AGY§10
+const A_SUBAGENTS_ASK_MESSAGE = 'Approve subagent action'
 // AGY§17
 const COMPACTION_SHOWS_AFTER_MS = 500
 const CONTEXT_SUMMARY = 'context_summary'
@@ -426,48 +434,50 @@ const A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AT_MOST_TIMES_UNTIL_THE_NEXT_
 // AGY§16
 const A_RENAME_REACHES_THE_MACHINES_LIST_WITHIN_MS = 30_000
 const REREAD_THE_MACHINES_TITLE_EVERY_MS = 1000
-// AGY§14 AGY§26
-const KEYS = { yes: '1', noCommand: '4', noEdit: '2', noCreateOrRead: '\x1b' } as const
-const TOOL_IN_BLOCKED_MESSAGE_RE = /^Approve (\w+):/
-const NAMED_ALIKE_FOR_A_FILE_TO_CREATE_OR_EDIT = 'Edit'
-const EDITS_RE = /^(EditFile|ReplaceFileContent|edit_file|replace_file_content)$/
-const CREATES_OR_READS_RE =
-  /^(WriteFile|WriteToFile|ReadFile|ViewFile|write_file|write_to_file|read_file|view_file)$/
-// AGY§13
-const READING_TOOLS = new Set(['read_file', 'view_file'])
-
-// AGY§14 AGY§26 AGY§29
-function noKeyFor(
-  blockedMessage: string | undefined,
-  toolFromHook: string | undefined,
-  fileFromHook: string | undefined
-): string {
-  const named = TOOL_IN_BLOCKED_MESSAGE_RE.exec(blockedMessage ?? '')?.[1]
-  if (named === NAMED_ALIKE_FOR_A_FILE_TO_CREATE_OR_EDIT) {
-    const theHookIsThisAsk = !!fileFromHook && blockedMessage!.endsWith(`: ${fileFromHook}`)
-    return theHookIsThisAsk && EDITS_RE.test(toolFromHook ?? '') ? KEYS.noEdit : KEYS.noCreateOrRead
-  }
-  const asking = named ?? toolFromHook ?? ''
-  if (EDITS_RE.test(asking)) return KEYS.noEdit
-  return CREATES_OR_READS_RE.test(asking) ? KEYS.noCreateOrRead : KEYS.noCommand
+// AGY§16 AGY§26
+function askOf(id: string, pending: PendingInteraction, shownBy: number): AgyAsk {
+  const { command, file, mcp, otherwise, questions } = pending
+  if (questions)
+    return {
+      pending,
+      question: {
+        id,
+        questions: questions.map((q) =>
+          agyQuestion(
+            q.question,
+            q.options.map((o) => o.text),
+            !!q.multiSelect
+          )
+        ),
+        shownBy
+      }
+    }
+  if (file)
+    return {
+      pending,
+      approval: {
+        id,
+        command: file.path,
+        file: file.path,
+        ...(file.reads && { read: true as const })
+      }
+    }
+  if (mcp)
+    return {
+      pending,
+      approval: {
+        id,
+        tool: {
+          name: mcp.target,
+          nameWithoutItsServer: argOf(mcp.call, 'ToolName') ?? mcp.target
+        },
+        input: JSON.stringify(mcp.call.Arguments ?? {})
+      }
+    }
+  return { pending, approval: { id, ...(command ? { command } : { reason: otherwise }) } }
 }
-// AGY§26
-const MCP_CALL = 'call_mcp_tool'
-const MCP_IN_BLOCKED_MESSAGE = 'McpTool'
-function mcpAskOf(
-  blockedMessage: string | undefined,
-  tool: AgyRun['lastTool']
-): Pick<StoredApproval, 'tool' | 'input'> | undefined {
-  const asking = TOOL_IN_BLOCKED_MESSAGE_RE.exec(blockedMessage ?? '')?.[1]
-  if (tool?.name !== MCP_CALL || (asking && asking !== MCP_IN_BLOCKED_MESSAGE)) return undefined
-  const server = argOf(tool.args, 'ServerName')
-  const name = argOf(tool.args, 'ToolName')
-  if (!name) return undefined
-  return {
-    tool: { name: server ? `${server}/${name}` : name, nameWithoutItsServer: name },
-    input: JSON.stringify(tool.args.Arguments ?? {})
-  }
-}
+const askIdOf = (ask: AgyAsk | undefined): StoredAsk['id'] | undefined =>
+  (ask?.question ?? ask?.approval)?.id
 // AGY§9 AGY§24
 const HELD_ELSEWHERE =
   'This Antigravity session is open in another agy window. Close it there first: two windows on one conversation lose each other’s turns.'
@@ -873,15 +883,16 @@ function remoteStatus(run: AgyRun, read: AgyLogLine): ProgramStatus | undefined 
   const exitedReview =
     run.lastTitleState === 'reviewing' && run.shown !== 'done' && run.shown !== 'error'
   run.lastTitleState = agentState
+  // AGY§11
+  if (confirmationPending) return { state: 'blocked', kind: 'permission' }
   if (
     agentState === 'idle' &&
     (run.shown === undefined || run.shown === 'blocked' || interruptedMidTurn || exitedReview)
   )
     return { state: 'idle' }
-  const asksAQuestion = run.lastTool?.name === 'ask_question'
   // AGY§11
-  if (agentState === 'tool_use' && (confirmationPending || asksAQuestion))
-    return { state: 'blocked', kind: asksAQuestion ? 'question' : 'permission' }
+  if (agentState === 'tool_use' && run.lastTool?.name === 'ask_question')
+    return { state: 'blocked', kind: 'question' }
   if (agentState === 'working' && run.shown === 'blocked') return { state: 'working' }
   return undefined
 }
@@ -2372,7 +2383,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (status && status.state !== run.shown) {
       run.shown = status.state
       this.emitState(run, status)
-    }
+    } else if (run.terminalState === 'blocked') void this.readAsk(run)
   }
 
   private clearForeignTimers(run: AgyRun): void {
@@ -2631,6 +2642,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.foreignResolving = undefined
     run.pendingForeignHooks = undefined
     run.waiting = undefined
+    run.answeredAsk = undefined
+    run.subagentAsks = undefined
     run.shown = undefined
     run.lastTitleState = undefined
     this.endCompaction(run)
@@ -3387,8 +3400,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         this.publishBackground(run)
       }
     }
-    if (status.state === 'blocked' && status.kind !== 'auth')
-      run.readingAsk = this.readAsk(run, status).catch((error) => this.deps.error(String(error)))
+    run.subagentAsks = status.state === 'blocked' && status.msg === A_SUBAGENTS_ASK_MESSAGE
+    if (status.state === 'blocked' && status.msg === 'Approve plan')
+      void this.readPlan(run).catch((error) => this.deps.error(String(error)))
+    else if (status.state === 'blocked' && status.kind !== 'auth') void this.readAsk(run)
     else if (!run.waiting?.plan) run.waiting = undefined
     if (status.state === 'working') this.turnStarted(run)
     if (status.state === 'done') void this.turnDone(run)
@@ -3773,7 +3788,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         run.mainTurnActive = false
         const turn = this.deps.runtime.turn(run.tabId)
         if (
-          ((turn === 'approval' || turn === 'input') && !run.waiting?.plan) ||
+          ((turn === 'approval' || turn === 'input') && !run.waiting?.plan && !run.subagentAsks) ||
           !!run.exitedAskToIdle
         ) {
           run.exitedAskToIdle = false
@@ -3785,7 +3800,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           run.unattributedBackground = true
           this.publishBackground(run)
         }
-        if (!run.waiting?.plan && (turn === 'working' || turn === 'approval' || turn === 'input')) {
+        if (
+          !run.waiting?.plan &&
+          !run.subagentAsks &&
+          (turn === 'working' || turn === 'approval' || turn === 'input')
+        ) {
           run.stoppedWithWorkLeft = turn === 'working' && run.terminalState === 'working'
           this.deps.events(run.tabId, {
             type: 'stop',
@@ -3806,91 +3825,56 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   // AGY§10 AGY§16
-  private async readAsk(run: AgyRun, status: ProgramStatus): Promise<void> {
-    const id = run.info?.nativeSessionId
-    if (!id) return
-    if (status.msg === 'Approve plan') return this.readPlan(run)
-    const fromHook = this.askFromHook(run, status)
-    run.waiting = fromHook
-    const shownBy = fromHook.fromTool?.onScreenNoSoonerThan ?? Date.now()
-    const pending = await run.api?.pending(id).catch(() => undefined)
-    if (!pending || run.waiting !== fromHook) return
-    const askId = (fromHook.approval ?? fromHook.question)!.id
-    const questions = pending.questions ?? []
-    run.waiting = {
-      pending,
-      noKey: fromHook.noKey,
-      fromTool: fromHook.fromTool,
-      ...(pending.kind !== 'question'
-        ? {
-            approval: {
-              id: askId,
-              command: pending.target,
-              ...(pending.kind === 'file' && pending.target ? { file: pending.target } : {}),
-              ...(pending.read && { read: true as const })
-            }
-          }
-        : questions.length
-          ? {
-              question: {
-                id: askId,
-                questions: questions.map((q) =>
-                  agyQuestion(
-                    q.question,
-                    q.options.map((o) => o.text),
-                    !!q.multiSelect
-                  )
-                ),
-                shownBy
-              }
-            }
-          : {})
-    }
-    this.changedSoon()
+  private readAsk(run: AgyRun): Promise<void> {
+    run.readAskAgain = true
+    run.readingAsk ??= this.readAskUntilFound(run).finally(() => (run.readingAsk = undefined))
+    return run.readingAsk
   }
 
-  // AGY§12 AGY§13 AGY§26
-  private askFromHook(run: AgyRun, status: ProgramStatus): AgyAsk {
-    const tool = run.lastTool
-    const sameCall = tool && run.waiting?.fromTool === tool ? run.waiting : undefined
-    const id = (sameCall?.approval ?? sameCall?.question)?.id ?? `hook:${Date.now()}`
-    if (status.kind === 'question' && tool?.name === 'ask_question') {
-      const raw = record(tool.args).questions
-      const asked = (Array.isArray(raw) && raw.length ? raw : [undefined]).map(record)
-      return {
-        fromTool: tool,
-        question: {
-          id,
-          questions: asked.map((q) =>
-            agyQuestion(
-              typeof q.question === 'string' ? q.question : (status.msg ?? ''),
-              q.options,
-              q.is_multi_select === true
-            )
-          ),
-          shownBy: tool.onScreenNoSoonerThan
-        }
+  private async readAskUntilFound(run: AgyRun): Promise<void> {
+    const id = run.info?.nativeSessionId
+    const stillAsks = (): boolean =>
+      this.runs.get(run.tabId) === run &&
+      !run.explicitStop &&
+      !run.stopping &&
+      run.info?.nativeSessionId === id &&
+      run.terminalState === 'blocked' &&
+      !run.waiting?.plan
+    let readsLeft = AN_ASK_NOT_FOUND_IS_READ_AT_MOST_TIMES
+    while (id && readsLeft > 0 && stillAsks()) {
+      run.readAskAgain = false
+      const read = await this.pendingIn(run, id).then(
+        (pending) => ({ pending }),
+        () => undefined
+      )
+      if (!stillAsks()) return
+      if (run.readAskAgain) continue
+      const pending = read?.pending
+      const askId = pending && `${pending.conversationId}:${pending.stepIndex}`
+      const found = askId !== undefined && askId !== run.answeredAsk
+      if (found && askId === askIdOf(run.waiting)) return
+      if (found) {
+        const asked = run.lastTool?.name === 'ask_question' ? run.lastTool : undefined
+        run.waiting = askOf(askId, pending!, asked?.onScreenNoSoonerThan ?? Date.now())
+        return this.changedSoon()
       }
-    }
-    const commandLine = tool && argOf(tool.args, 'CommandLine')
-    const file =
-      tool && !commandLine
-        ? (argOf(tool.args, 'TargetFile') ??
-          argOf(tool.args, 'Path') ??
-          argOf(tool.args, 'AbsolutePath'))
-        : undefined
-    const mcp = mcpAskOf(status.msg, tool)
-    return {
-      fromTool: tool,
-      noKey: noKeyFor(status.msg, tool?.name, file),
-      approval: {
-        id,
-        command: commandLine ?? file,
-        ...(file ? { file, ...(READING_TOOLS.has(tool!.name) && { read: true as const }) } : {}),
-        ...mcp,
-        ...(!commandLine && !file && !mcp && status.msg && { reason: status.msg })
+      if (read) {
+        run.waiting = undefined
+        this.changedSoon()
       }
+      readsLeft--
+      await sleep(AN_ASK_NOT_FOUND_YET_IS_READ_AGAIN_AFTER_MS)
     }
+  }
+
+  // AGY§16 AGY§29
+  private async pendingIn(run: AgyRun, id: string): Promise<PendingInteraction | undefined> {
+    const subagents = [...(run.knownChildren?.keys() ?? [])]
+    if (run.remote) {
+      const machine = this.deps.remote.machine(run.remote.host)
+      return agyPendingAsk(machine, run.remote.tmuxName, id, subagents)
+    }
+    return run.api?.pending(id, subagents)
   }
 
   // AGY§19 AGY§40
@@ -3935,89 +3919,71 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     return this.openApproval(tabId) ?? this.openQuestion(tabId)
   }
 
-  private async waitingOnceItsQuestionIsRead(tabId: string): Promise<AgyRun | undefined> {
+  // AGY§10 AGY§29
+  async askRead(tabId: string): Promise<void> {
     const run = this.runs.get(tabId)
-    const shown = run?.waiting
-    const askId = (shown?.question ?? shown?.approval)?.id
-    if (run && askId && !shown?.pending && !shown?.plan) {
-      await this.questionReadSettled(run)
-      const nowId = (run.waiting?.question ?? run.waiting?.approval)?.id
-      if (this.runs.get(tabId) !== run || nowId !== askId) return undefined
-    }
-    return run
+    if (!run || run.waiting || run.terminalState !== 'blocked') return
+    await this.askReadAgain(run)
+  }
+
+  private async askReadAgain(run: AgyRun): Promise<void> {
+    await Promise.race([this.readAsk(run), sleep(AN_ASK_READ_IS_AWAITED_FOR_MS)])
   }
 
   // AGY§14 AGY§16
-  private async questionsAnswered(
-    run: AgyRun,
-    send: (api: AgyApi, pending: PendingInteraction) => Promise<unknown> | undefined
-  ): Promise<boolean> {
-    const askIdOf = (ask: AgyAsk | undefined) => (ask?.question ?? ask?.approval)?.id
-    const answered = askIdOf(run.waiting)
-    const pending = run.waiting?.pending
-    const sent = pending && run.api ? send(run.api, pending) : undefined
-    const viaApi = sent
-      ? await sent.then(
-          () => true,
-          () => false
-        )
-      : false
-    if (viaApi && askIdOf(run.waiting) === answered) run.waiting = undefined
-    return viaApi
+  private async reply(run: AgyRun, ask: AgyAsk, reply: InteractionReply): Promise<boolean> {
+    try {
+      if (run.remote) {
+        const machine = this.deps.remote.machine(run.remote.host)
+        await agyReply(machine, run.remote.tmuxName, ask.pending!, reply)
+      } else {
+        if (!run.api) throw new Error('its local API is not known')
+        await run.api.reply(ask.pending!, reply)
+      }
+    } catch (error) {
+      console.error(`[koloft] Antigravity tab ${run.tabId} took no answer: ${errorText(error)}`)
+      await this.askReadAgain(run)
+      return false
+    }
+    const askId = askIdOf(ask)
+    run.answeredAsk = String(askId)
+    if (askIdOf(run.waiting) === askId) run.waiting = undefined
+    return true
   }
 
   // AGY§14 AGY§16
   async closeQuestions(tabId: string): Promise<boolean> {
-    const run = await this.waitingOnceItsQuestionIsRead(tabId)
-    const id = run?.info?.nativeSessionId
-    if (!run?.waiting?.question || !id) return false
-    return this.questionsAnswered(run, (api, pending) => api.refuse(id, pending))
+    const run = this.runs.get(tabId)
+    if (!run?.waiting?.question) return false
+    return this.reply(run, run.waiting, { askQuestion: { cancelled: true } })
   }
 
   // AGY§14 AGY§16 AGY§19
   async answer(tabId: string, reply: string): Promise<AnsweredInPlace | false> {
-    const run = await this.waitingOnceItsQuestionIsRead(tabId)
+    const run = this.runs.get(tabId)
     const ask = run?.waiting
-    const id = run?.info?.nativeSessionId
-    if (!run || !ask || !id) return false
+    if (!run || !ask) return false
     if (ask.question) {
       const { questions } = ask.question
-      const answers = questionAnswers(questions, reply)
-      const answered = await this.questionsAnswered(run, (api, pending) =>
-        refusesTheQuestions(questions, reply)
-          ? api.refuse(id, pending)
-          : answers && api.answer(id, pending, answers)
-      )
-      return answered && { taken: 'now' }
+      const refuses = refusesTheQuestions(questions, reply)
+      const answers = refuses ? undefined : questionAnswers(questions, reply)
+      if (!refuses && !answers) return false
+      const said: InteractionReply = answers
+        ? replyToQuestions(ask.pending!, answers)
+        : { askQuestion: { cancelled: true } }
+      return (await this.reply(run, ask, said)) && { taken: 'now' }
     }
-    if (!ask.approval) return false
-    const said = yesOrNo(reply)
-    const yes = said === 'yes'
-    const insteadOfIt = said ? undefined : reply.trim()
-    run.waiting = undefined
+    const verdict = yesOrNo(reply)
+    const allow = verdict === 'yes'
+    const words = verdict ? undefined : reply.trim()
     if (ask.plan) {
-      const verdict = `[${yes ? 'Approved' : 'Rejected'}] ${ask.plan}`
-      await this.deliverText(run, insteadOfIt ? `${verdict}\n${insteadOfIt}` : verdict)
+      run.waiting = undefined
+      const line = `[${allow ? 'Approved' : 'Rejected'}] ${ask.plan}`
+      await this.deliverText(run, words ? `${line}\n${words}` : line)
       return { taken: 'now' }
     }
-    const viaApi = ask.pending
-      ? await run.api?.allow(id, ask.pending, yes, insteadOfIt).then(
-          () => true,
-          () => false
-        )
-      : false
-    if (viaApi) return { taken: 'now' }
-    this.deps.pty.write(tabId, yes ? KEYS.yes : (ask.noKey ?? KEYS.noCommand))
-    return takenAfterTheNoKey(reply)
-  }
-
-  private async questionReadSettled(run: AgyRun): Promise<void> {
-    const givenUpAt = Date.now() + A_QUESTION_READ_IS_AWAITED_FOR_MS
-    let reading: Promise<void> | undefined
-    while (run.readingAsk !== reading && Date.now() < givenUpAt) {
-      reading = run.readingAsk
-      await Promise.race([reading, sleep(givenUpAt - Date.now())])
-    }
+    const permission = { allow, ...(words && { userDenyInstruction: words }) }
+    return (await this.reply(run, ask, { permission })) && { taken: 'now' }
   }
 
   // AGY§15 AGY§16

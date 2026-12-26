@@ -158,50 +158,122 @@ export function backgroundTasksIn(reply: unknown, conversationId: string): AgyBa
 }
 
 export interface PendingInteraction {
+  conversationId: string
   trajectoryId: string
   stepIndex: number
-  kind: 'command' | 'file' | 'question'
-  target?: string
-  read?: true
+  command?: string
+  file?: { path: string; reads: boolean }
+  mcp?: { target: string; call: Record<string, unknown> }
+  otherwise?: string
   questions?: { question: string; options: { id: string; text: string }[]; multiSelect?: true }[]
 }
 
-const WAITING = 'CORTEX_STEP_STATUS_WAITING'
+export const WAITING = 'CORTEX_STEP_STATUS_WAITING'
 
-// AGY§16
-function pendingOf(trajectory: Record<string, unknown>): PendingInteraction | undefined {
-  const steps = Array.isArray(trajectory.steps) ? trajectory.steps : []
-  const stepIndex = steps.length - 1
-  const step = record(steps[stepIndex])
-  if (step.status !== WAITING || typeof trajectory.trajectoryId !== 'string') return undefined
-  const asked = record(step.requestedInteraction)
-  const base = { trajectoryId: trajectory.trajectoryId, stepIndex }
-  const resource = record(record(asked.permission).resource)
-  // AGY§26
-  if (['command', 'write_file', 'read_file'].includes(String(resource.action)))
+interface WaitingStep {
+  stepIndex: number
+  step: Record<string, unknown>
+  since: string
+}
+
+function sortableTime(value: unknown): string {
+  const [seconds = '', fraction = ''] = (str(value) ?? '').replace(/Z$/, '').split('.')
+  return `${seconds}.${fraction.padEnd(9, '0')}`
+}
+
+function waitedFromTo(step: Record<string, unknown>): { since: string; left?: string } | undefined {
+  const moves = record(record(step.metadata).internalMetadata).statusTransitions
+  const all = (Array.isArray(moves) ? moves : []).map(record)
+  const at = all.findIndex((m) => m.updatedStatus === WAITING)
+  if (at < 0) return undefined
+  const next = all[at + 1]
+  return {
+    since: sortableTime(all[at]!.timestamp),
+    ...(next && { left: sortableTime(next.timestamp) })
+  }
+}
+
+// AGY§10 AGY§16
+function stepInTheBox(steps: Record<string, unknown>[]): WaitingStep | undefined {
+  let lastOneLeft = ''
+  const waiting: WaitingStep[] = []
+  for (const [stepIndex, step] of steps.entries()) {
+    const waited = waitedFromTo(step)
+    if (waited?.left && waited.left > lastOneLeft) lastOneLeft = waited.left
+    if (step.status === WAITING) waiting.push({ stepIndex, step, since: waited?.since ?? '' })
+  }
+  const waitedAsTheLastOneLeft = waiting.find((w) => w.since <= lastOneLeft)
+  return waitedAsTheLastOneLeft ?? waiting.sort((a, b) => (a.since < b.since ? -1 : 1))[0]
+}
+
+// AGY§16 AGY§26
+export function pendingOf(
+  conversationId: string,
+  trajectory: Record<string, unknown>
+): PendingInteraction | undefined {
+  const box = stepInTheBox((Array.isArray(trajectory.steps) ? trajectory.steps : []).map(record))
+  if (!box || typeof trajectory.trajectoryId !== 'string') return undefined
+  const asked = record(box.step.requestedInteraction)
+  const base = { conversationId, trajectoryId: trajectory.trajectoryId, stepIndex: box.stepIndex }
+  const questions = record(asked.askQuestion).questions
+  if (Array.isArray(questions))
     return {
       ...base,
-      kind: resource.action === 'command' ? 'command' : 'file',
-      target: typeof resource.target === 'string' ? resource.target : undefined,
-      ...(resource.action === 'read_file' && { read: true as const })
+      questions: questions.map((q) => {
+        const r = record(q)
+        return {
+          question: typeof r.question === 'string' ? r.question : '',
+          options: (Array.isArray(r.options) ? r.options : []).map((o) => {
+            const opt = record(o)
+            return { id: String(opt.id ?? ''), text: typeof opt.text === 'string' ? opt.text : '' }
+          }),
+          ...(r.isMultiSelect === true && { multiSelect: true as const })
+        }
+      })
     }
-  const questions = record(asked.askQuestion).questions
-  if (!Array.isArray(questions)) return undefined
-  return {
-    ...base,
-    kind: 'question',
-    questions: questions.map((q) => {
-      const r = record(q)
-      return {
-        question: typeof r.question === 'string' ? r.question : '',
-        options: (Array.isArray(r.options) ? r.options : []).map((o) => {
-          const opt = record(o)
-          return { id: String(opt.id ?? ''), text: typeof opt.text === 'string' ? opt.text : '' }
-        }),
-        ...(r.isMultiSelect === true && { multiSelect: true as const })
-      }
-    })
+  if (!asked.permission) return undefined
+  const permission = record(asked.permission)
+  const resource = record(permission.resource)
+  const target = str(resource.target)
+  if (target && resource.action === 'command') return { ...base, command: target }
+  if (target && (resource.action === 'write_file' || resource.action === 'read_file'))
+    return { ...base, file: { path: target, reads: resource.action === 'read_file' } }
+  if (target && resource.action === 'mcp')
+    return { ...base, mcp: { target, call: argumentsOf(box.step) } }
+  const named = [str(resource.action), target].filter(Boolean).join(': ')
+  return { ...base, otherwise: str(permission.actionDescription) ?? named }
+}
+
+function argumentsOf(step: Record<string, unknown>): Record<string, unknown> {
+  try {
+    return record(JSON.parse(String(record(record(step.metadata).toolCall).argumentsJson)))
+  } catch {
+    return {}
   }
+}
+
+export type InteractionReply =
+  | { permission: { allow: boolean; userDenyInstruction?: string } }
+  | { askQuestion: { cancelled: true } | { responses: Record<string, unknown>[] } }
+
+// AGY§14 AGY§16
+export function replyToQuestions(
+  pending: PendingInteraction,
+  answers: QuestionAnswer[]
+): InteractionReply {
+  const responses = (pending.questions ?? []).map(({ question, options }, i) => {
+    const a = answers[i]!
+    if ('words' in a) return { question, writeInResponse: a.words }
+    const picks = 'pick' in a ? [a.pick] : a.picks
+    return { question, selectedOptionIds: picks.map((n) => options[n - 1]!.id) }
+  })
+  return { askQuestion: { responses } }
+}
+
+// AGY§16
+export function interactionBody(pending: PendingInteraction, reply: InteractionReply): unknown {
+  const { conversationId, trajectoryId, stepIndex } = pending
+  return { cascadeId: conversationId, interaction: { trajectoryId, stepIndex, ...reply } }
 }
 
 // AGY§16
@@ -279,8 +351,18 @@ export class AgyApi {
     )
   }
 
-  async pending(conversationId: string): Promise<PendingInteraction | undefined> {
-    return pendingOf(await this.trajectory(conversationId))
+  // AGY§16
+  async pending(
+    conversationId: string,
+    subagents: string[]
+  ): Promise<PendingInteraction | undefined> {
+    const own = pendingOf(conversationId, await this.trajectory(conversationId))
+    if (own) return own
+    for (const id of subagents) {
+      const its = pendingOf(id, await this.trajectory(id).catch(() => ({})))
+      if (its) return its
+    }
+    return undefined
   }
 
   // AGY§13
@@ -337,55 +419,9 @@ export class AgyApi {
     })
   }
 
-  // AGY§14 AGY§16
-  async allow(
-    conversationId: string,
-    pending: PendingInteraction,
-    allow: boolean,
-    userDenyInstruction: string | undefined
-  ): Promise<void> {
-    await this.call('HandleCascadeUserInteraction', {
-      cascadeId: conversationId,
-      interaction: {
-        trajectoryId: pending.trajectoryId,
-        stepIndex: pending.stepIndex,
-        permission: { allow, ...(userDenyInstruction && { userDenyInstruction }) }
-      }
-    })
-  }
-
   // AGY§16
-  async answer(
-    conversationId: string,
-    pending: PendingInteraction,
-    answers: QuestionAnswer[]
-  ): Promise<void> {
-    const responses = (pending.questions ?? []).map(({ question, options }, i) => {
-      const a = answers[i]!
-      if ('words' in a) return { question, writeInResponse: a.words }
-      const picks = 'pick' in a ? [a.pick] : a.picks
-      return { question, selectedOptionIds: picks.map((n) => options[n - 1]!.id) }
-    })
-    await this.call('HandleCascadeUserInteraction', {
-      cascadeId: conversationId,
-      interaction: {
-        trajectoryId: pending.trajectoryId,
-        stepIndex: pending.stepIndex,
-        askQuestion: { responses }
-      }
-    })
-  }
-
-  // AGY§16
-  async refuse(conversationId: string, pending: PendingInteraction): Promise<void> {
-    await this.call('HandleCascadeUserInteraction', {
-      cascadeId: conversationId,
-      interaction: {
-        trajectoryId: pending.trajectoryId,
-        stepIndex: pending.stepIndex,
-        askQuestion: { cancelled: true }
-      }
-    })
+  async reply(pending: PendingInteraction, reply: InteractionReply): Promise<void> {
+    await this.call('HandleCascadeUserInteraction', interactionBody(pending, reply))
   }
 
   // AGY§16 AGY§17

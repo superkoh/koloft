@@ -1,6 +1,14 @@
 import type { Machine } from '../../../main/host/machine'
 import { needsSignIn, problemOf, sshLinkBroke, WantsSignIn } from '../../../main/remote/ssh'
-import { backgroundTasksIn, type AgyBackgroundTask } from './agyApi'
+import { record } from '@core/unknownValue'
+import {
+  backgroundTasksIn,
+  interactionBody,
+  pendingOf,
+  type AgyBackgroundTask,
+  type InteractionReply,
+  type PendingInteraction
+} from './agyApi'
 import { parseAnnotationTitle, type SummaryRow } from './agyStore'
 import {
   AGY_HELD_ELSEWHERE_EXIT,
@@ -73,14 +81,51 @@ export async function agyBackgroundTasks(
   tmuxName: string,
   conversationId: string
 ): Promise<AgyBackgroundTask[]> {
-  const r = await machine.run(agyApiCmd(tmuxName, conversationId, 'tasks'), {
-    input: Buffer.alloc(0),
+  const reply = await askAgyApi(machine, tmuxName, conversationId, 'tasks', '')
+  return backgroundTasksIn(reply, conversationId)
+}
+
+async function askAgyApi(
+  machine: Machine,
+  tmuxName: string,
+  conversationId: string,
+  action: AgyApiAction,
+  text: string
+): Promise<unknown> {
+  const r = await machine.run(agyApiCmd(tmuxName, conversationId, action), {
+    input: Buffer.from(text),
     timeoutMs: AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS
   })
   if (r.code !== 0) throw new Error(problemOf(r))
-  const lastLine = r.stdout.toString('utf8').trim().split('\n').pop() ?? ''
-  return backgroundTasksIn(JSON.parse(lastLine), conversationId)
+  return JSON.parse(r.stdout.toString('utf8').trim().split('\n').pop() ?? '')
 }
+
+// AGY§16 AGY§29
+export async function agyPendingAsk(
+  machine: Machine,
+  tmuxName: string,
+  conversationId: string,
+  subagents: string[]
+): Promise<PendingInteraction | undefined> {
+  const ids = JSON.stringify(subagents)
+  const read = record(await askAgyApi(machine, tmuxName, conversationId, 'read-ask', ids))
+  return pendingOf(String(read.conversationId), record(read.trajectory))
+}
+
+// AGY§16 AGY§29
+export const agyReply = (
+  machine: Machine,
+  tmuxName: string,
+  pending: PendingInteraction,
+  reply: InteractionReply
+): Promise<void> =>
+  callAgyApi(
+    machine,
+    tmuxName,
+    pending.conversationId,
+    'reply',
+    JSON.stringify(interactionBody(pending, reply))
+  )
 
 export async function agyConversationTitle(
   machine: Machine,

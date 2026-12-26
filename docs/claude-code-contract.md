@@ -6492,6 +6492,15 @@ below was one run.
   `session_id`, `transcript_path`, `cwd`, `permission_mode`, `prompt_id`,
   `hook_event_name: "PermissionRequest"`, `tool_name` and `tool_input` — and no
   `tool_use_id` (`PreToolUse` and `PostToolUse` carry one).
+- **Two web fetches of one reply ask at the same time, and the hook that fires last does not
+  name the dialog on the screen; commands and file writes ask one at a time.** 2026-12-25,
+  CC 2.1.358, macOS, a scratch `HOME`, a stand-in Messages API, `--permission-mode default`,
+  a python pty that answers the 7501 query, logging hooks. Two `WebFetch` calls (5 runs):
+  both `PermissionRequest` hooks within 0–26 ms, one dialog after the other, the first one
+  the last hook's in 2 runs and the other's in 3; after `1`, 7501 went straight to `blocked`
+  for the other fetch and no new hook fired. Two `Bash` calls (1 run), or a `Bash` and a
+  `Write` (1 run): the second `PreToolUse` and `PermissionRequest` came only after the first
+  had run.
 - **With `--permission-mode bypassPermissions`, `AskUserQuestion` and `ExitPlanMode` still
   fire it; `Bash` does not** (it ran with no dialog).
 - **An `AskUserQuestion` is answered by the hook's output, with no key press:**

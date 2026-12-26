@@ -32,6 +32,8 @@ export const STARTED_IN_THE_TERMINAL =
   'You already started on this question in the terminal, so Koloft leaves it to you there.'
 export const PICKS_MAY_STILL_BE_TICKED =
   'Koloft already pressed picks into this question and the session did not take them, so some may still be ticked. Koloft leaves it to you in the terminal.'
+export const ONLY_IN_THE_TERMINAL =
+  'Koloft could not pass this answer on, so nothing was answered and the session still waits. Answer it in its terminal.'
 export const UNSENT_WORDS_IN_THE_WAY =
   'Its message box holds words somebody typed and has not sent, and the session takes no answer while they are there. Koloft could not put them aside without losing something, so nothing was answered. Once that person has sent or cleared them in its terminal, answer again.'
 
@@ -292,6 +294,8 @@ export class SessionAsks {
         return { error: UNSENT_WORDS_IN_THE_WAY }
       case 'not-this-ask':
         return { error: NO_LONGER_OPEN }
+      case 'only-in-the-terminal':
+        return { error: ONLY_IN_THE_TERMINAL }
       case 'does-not-fit-the-questions':
         return {
           error: toItsCard ? cannotAnswer(outcome.questions) : howToAnswer(outcome.questions)
