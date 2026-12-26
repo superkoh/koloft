@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
@@ -14,9 +14,17 @@ vi.mock('electron', async () => {
 
 import { everyAgentsShimScripts, setupShimAsKoloftDoes as setupShim } from './helpers/agentShims'
 import { registeredByTabRoot } from '../../src/agents/claude/main/claudeShim'
+import { writeTabHookSettings } from '../../src/agents/claude/main/claudeHooks'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { NO_USABLE_ACCOUNT, SHIM_FOUND_NO_ACCOUNT_EXIT } from '../../src/shared/accountUsage'
+import {
+  claudeOfAVersion,
+  UPDATE_CALL,
+  type ClaudeOfAVersion,
+  type WhatItsUpdateDoes
+} from './helpers/claudeOfAVersion'
 import { fileNamingTheRunningKoloft } from './helpers/holderFile'
+import { toldByTheStartHooks, type StartSource } from './helpers/toldAtStart'
 import {
   PERL5OPT_THAT_KILLS_PERL,
   aPerlThatCannotRun,
@@ -1305,62 +1313,183 @@ describe('claude shim (scheduled jobs: first prompt + session name ride env vars
   })
 })
 
-describe('claude shim (holds Claude Code to the minimum this Koloft supports)', () => {
+describe('claude shim (a Claude Code too old for what the session needs)', () => {
   const OLDER_YET_LATER_AS_TEXT = '2.1.99'
   let versionedBin: string
-  let versionFile: string
   let calls: string
+  let claude: ClaudeOfAVersion
 
   beforeAll(() => {
     versionedBin = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-versioned-'))
-    versionFile = path.join(versionedBin, 'version')
     calls = path.join(versionedBin, 'calls')
+    claude = claudeOfAVersion(versionedBin, versionedBin, calls)
     fs.writeFileSync(
       path.join(versionedBin, 'claude'),
-      '#!/usr/bin/env bash\ncase "$1" in\n' +
-        `  --version) printf '%s (Claude Code)\\n' "$(cat ${versionFile})"; exit 0 ;;\n` +
-        `  update) echo update >> ${calls}; [ -n "$UPDATES_TO" ] && printf '%s' "$UPDATES_TO" > ${versionFile}; exit 0 ;;\n` +
-        `esac\necho "launch $*" >> ${calls}\n`,
+      `#!/bin/sh\n${claude.answersInSh}echo "claude $*" >> ${calls}\nexec ${realBin}/claude "$@"\n`,
       { mode: 0o755 }
     )
   })
 
+  beforeEach(() => fs.rmSync(calls, { force: true }))
+
+  afterEach(() => claude.stopsAHungUpdate())
+
   afterAll(() => fs.rmSync(versionedBin, { recursive: true, force: true }))
 
-  const launch = (
-    version: string,
-    args: string[],
-    updatesTo = ''
-  ): ShimRun & { calls: string[] } => {
-    fs.writeFileSync(versionFile, version)
-    fs.rmSync(calls, { force: true })
-    const r = runShim(args, {
-      PATH: `${shimDir}:${versionedBin}:/usr/bin:/bin`,
-      UPDATES_TO: updatesTo
+  const onPath = (): string => `${shimDir}:${versionedBin}:/usr/bin:/bin`
+
+  const called = (): string[] =>
+    (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n') : []).map((line) =>
+      line === UPDATE_CALL ? 'update' : 'launch'
+    )
+
+  describe('holds Claude Code to the minimum this Koloft supports', () => {
+    const launch = (
+      version: string,
+      args: string[],
+      update: WhatItsUpdateDoes = 'says it is up to date'
+    ): ShimRun & { calls: string[] } => {
+      claude.is(version, update)
+      return { ...runShim(args, { PATH: onPath() }), calls: called() }
+    }
+
+    it('an older one is updated, then the session starts on the new one', () => {
+      const r = launch(OLDER_YET_LATER_AS_TEXT, [], { liftsItTo: '99.0.0' })
+      expect(r.calls).toEqual(['update', 'launch'])
+      expect(r.stderr).toContain(`older than ${MIN_CLAUDE_VERSION}`)
     })
-    const logged = fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n') : []
-    return { ...r, calls: logged.map((l) => l.split(' ')[0]) }
-  }
 
-  it('an older one is updated, then the session starts on the new one', () => {
-    const r = launch(OLDER_YET_LATER_AS_TEXT, [], '99.0.0')
-    expect(r.calls).toEqual(['update', 'launch'])
-    expect(r.stderr).toContain(`older than ${MIN_CLAUDE_VERSION}`)
+    it('one the update cannot lift never starts: the shim exits 1 and says to run claude update', () => {
+      const r = launch(OLDER_YET_LATER_AS_TEXT, [])
+      expect(r.status).toBe(1)
+      expect(r.calls).toEqual(['update'])
+      expect(r.stderr).toContain('Run "claude update" yourself')
+    })
+
+    it('one at exactly the minimum starts with no update', () => {
+      expect(launch(MIN_CLAUDE_VERSION, [], { liftsItTo: '99.0.0' }).calls).toEqual(['launch'])
+    })
+
+    it('a launch the shim passes straight through (claude -p) is never checked', () => {
+      expect(launch(OLDER_YET_LATER_AS_TEXT, ['-p', 'hi'], { liftsItTo: '99.0.0' }).calls).toEqual([
+        'launch'
+      ])
+    })
   })
 
-  it('one the update cannot lift never starts: the shim exits 1 and says to run claude update', () => {
-    const r = launch(OLDER_YET_LATER_AS_TEXT, [])
-    expect(r.status).toBe(1)
-    expect(r.calls).toEqual(['update'])
-    expect(r.stderr).toContain('Run "claude update" yourself')
-  })
+  // CC§7
+  describe('keeps an Anthropic key saved by /login from a custom gateway account', () => {
+    const LAST_THAT_SENDS_THE_SAVED_KEY = '2.1.352'
+    const FIRST_THAT_KEEPS_IT = '2.1.353'
+    const A_START_IS_HELD_AT_MOST_S = 60
+    const GATEWAY_KEY = 'gateway-key-fixture'
+    const GATEWAY = {
+      account: 'glm',
+      kind: 'custom',
+      banner: 'koloft: → glm (custom endpoint)',
+      baseUrl: 'https://gateway.test/api'
+    }
 
-  it('one at exactly the minimum starts with no update', () => {
-    expect(launch(MIN_CLAUDE_VERSION, [], '99.0.0').calls).toEqual(['launch'])
-  })
+    interface Started extends ShimRun {
+      calls: string[]
+      told(source: StartSource): Promise<string[]>
+    }
 
-  it('a launch the shim passes straight through (claude -p) is never checked', () => {
-    expect(launch(OLDER_YET_LATER_AS_TEXT, ['-p', 'hi'], '99.0.0').calls).toEqual(['launch'])
+    const start = async (
+      version: string,
+      update: WhatItsUpdateDoes,
+      {
+        args = [],
+        answer = GATEWAY,
+        env = {}
+      }: { args?: string[]; answer?: { account: string }; env?: Record<string, string> } = {}
+    ): Promise<Started> => {
+      claude.is(version, update)
+      fs.writeFileSync(path.join(secretsKoloftHolds, answer.account), GATEWAY_KEY)
+      const settings = writeTabHookSettings(
+        { hookScript: '/usr/bin/true', settingsDir: versionedBin, regDir: versionedBin },
+        'tab-shim'
+      )
+      const r = await runShimPick(args, answer, {
+        PATH: onPath(),
+        KOLOFT_HOOK_SETTINGS: settings,
+        ...env
+      })
+      const handed = r.realArgs?.includes('--settings')
+      return {
+        ...r,
+        calls: called(),
+        told: async (source) => (handed ? toldByTheStartHooks(settings, source, r.realEnv!) : [])
+      }
+    }
+
+    it.each([
+      ['new', []],
+      ['resumed', ['--resume', '11111111-1111-4111-8111-111111111111']]
+    ])(
+      'a %s session on an older Claude Code first says why and updates it, without handing the update the gateway’s address or token, then starts on the new one with nothing more to tell',
+      async (_, args) => {
+        const r = await start(
+          LAST_THAT_SENDS_THE_SAVED_KEY,
+          { liftsItTo: FIRST_THAT_KEEPS_IT },
+          { args }
+        )
+        expect(r.calls).toEqual(['update', 'launch'])
+        expect(r.stderr).toMatch(/gateway.*Anthropic key.*updating/i)
+        expect(claude.envOfItsUpdate()).toContain('PATH=')
+        expect(claude.envOfItsUpdate()).not.toContain(GATEWAY_KEY)
+        expect(claude.envOfItsUpdate()).not.toContain(GATEWAY.baseUrl)
+        expect(r.realEnv?.ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_KEY)
+        expect(await r.told('startup')).toEqual([])
+        expect(await r.told('resume')).toEqual([])
+      }
+    )
+
+    it.each(['says it is up to date', 'fails', 'never comes back'] as const)(
+      'when that update %s, the session starts all the same, within a minute, and as it starts or resumes, not after /clear, Claude shows once that the saved key goes out too and how to stop it',
+      async (update) => {
+        const r = await start(LAST_THAT_SENDS_THE_SAVED_KEY, update)
+        expect(r.calls).toEqual(['update', 'launch'])
+        expect(claude.secondsWaited()).toBeLessThanOrEqual(A_START_IS_HELD_AT_MOST_S)
+        expect(r.realEnv?.ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_KEY)
+        for (const source of ['startup', 'resume'] as const) {
+          const told = await r.told(source)
+          expect(told).toHaveLength(1)
+          expect(told[0]).toMatch(/gateway.*Anthropic key.*claude auth logout.*restart/i)
+        }
+        expect(await r.told('clear')).toEqual([])
+      }
+    )
+
+    it.each<{ who: string; version?: string; over: Parameters<typeof start>[2] }>([
+      { who: `Claude Code ${FIRST_THAT_KEEPS_IT}`, version: FIRST_THAT_KEEPS_IT, over: {} },
+      {
+        who: 'an older one on a subscription',
+        over: { answer: { ...GATEWAY, kind: 'oauth' } as { account: string } }
+      },
+      {
+        who: 'an older one on an Anthropic API key',
+        over: { answer: { ...GATEWAY, kind: 'apikey' } as { account: string } }
+      },
+      { who: 'an older one run as claude -p', over: { args: ['-p', 'hi'] } }
+    ])(
+      '$who starts with no update and nothing to tell',
+      async ({ version = LAST_THAT_SENDS_THE_SAVED_KEY, over }) => {
+        const r = await start(version, { liftsItTo: '99.0.0' }, over)
+        expect(r.calls).toEqual(['launch'])
+        expect(await r.told('startup')).toEqual([])
+      }
+    )
+
+    it('a tab that runs Koloft’s own copy of Claude Code never updates the person’s own older one', async () => {
+      const r = await start(
+        LAST_THAT_SENDS_THE_SAVED_KEY,
+        { liftsItTo: '99.0.0' },
+        { env: { KOLOFT_CLAUDE_PROGRAM: path.join(realBin, 'claude') } }
+      )
+      expect(startedClaude(r)).toBe(true)
+      expect(r.calls).toEqual([])
+    })
   })
 })
 
