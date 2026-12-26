@@ -37,6 +37,7 @@ export function toolFolderOfTheOneTab(env: E2EEnv, backend: BackendId): string {
 
 export interface ClaudeCall {
   pid: number
+  program: string
   argv: string[]
   cwd: string
   effectiveCwd?: string

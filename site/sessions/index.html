@@ -415,10 +415,8 @@
               <tr>
                 <td>amber</td>
                 <td>
-                  it asks you something: a question, your OK, a password, a code or a sign-in (see
-                  <a href="../agents/#secrets">passwords and codes</a>), a
-                  <a href="#instructions-ask">change to its Instructions</a>, or a permission a web
-                  page in its Workbench wants
+                  it asks you something, such as a question, your OK or a password (see
+                  <a href="#red-dots">red dots</a> for the whole list)
                 </td>
               </tr>
               <tr>
@@ -551,8 +549,10 @@
             A small <mark class="hl">red dot</mark> after a session's name means it is asking you
             something right now: a question, a request for your OK, a password, a code or a sign-in
             (see <a href="../agents/#secrets">passwords and codes</a>), a
-            <a href="#instructions-ask">change to its Instructions</a>, or a permission a web page
-            in its Workbench wants. It sits beside the light; it does not replace it.
+            <a href="#instructions-ask">change to its Instructions</a>, a
+            <a href="../agents/#gh-asks">GitHub command that is hard to undo</a>, a
+            <a href="../accounts/#codex-project">project's Codex settings</a>, or a permission a web
+            page in its Workbench wants. It sits beside the light; it does not replace it.
           </li>
           <li>
             Answer it, or close its question box with <kbd>Esc</kbd>, and the dot goes out. Looking
@@ -563,9 +563,8 @@
             give your OK or approve a plan, the red dot stays and the row's line shows what it
             asked, in amber. Hover the dot: <code>was asking you when it stopped</code>. For an OK,
             the dot goes once the session works again. For a question or a plan, it stays until
-            Koloft has the session ask again, or until you write to the session. A dot for a
-            password, a code, a sign-in, a change to its Instructions or a web page's permission
-            goes when Koloft quits.
+            Koloft has the session ask again, or until you write to the session. A dot for anything
+            else in the list above, such as a password, goes when Koloft quits.
           </li>
           <li>
             A hollow <mark class="hl">ring</mark> in the same place is news, not a question: a turn
@@ -934,8 +933,8 @@
             way as a <a href="../workbench/#pick">picked part of a page</a>. If the copy fails,
             Koloft says <code>A pasted picture could not be copied to …</code>, and the line names
             the file on this Mac. The picture is left behind when <kbd>⌘P</kbd> jumps to a session
-            or a workspace, does an action like "open settings", or sets up Discord. Assist sees
-            only your words, not the picture.
+            or a workspace, does an action like "open settings", or sets up Discord; a message then
+            says it was not sent. Assist sees only your words, not the picture.
           </li>
           <li>
             When none of your accounts can run <a href="../accounts/#assist">Assist</a>, the button
@@ -1021,9 +1020,15 @@
             <code>worktree deleted; click to rebuild and resume</code>; a click makes the worktree
             again and resumes the same session in it. Restarting it (<kbd>⇧⌘R</kbd>) does the same.
             When the worktree cannot be made again, a box titled
-            <code>Could not rebuild the worktree</code> offers
+            <code>Could not rebuild the worktree</code> usually says why, and offers
             <code>Resume in main without isolation</code>: the same session goes on in the folder
             itself, so every file it touches lands there. Claude, Codex and Antigravity all do this.
+          </li>
+          <li>
+            An old worktree with no session left in the list can come back too: type its name in the
+            <kbd>⇧⌘N</kbd> dialog. If its folder is gone, but its branch is still there with commits
+            of its own, the worktree comes back on that branch, commits and all, and a message says
+            so. Every agent does this, on your Mac and in a remote folder.
           </li>
           <li>
             In a folder on github.com, with <code>gh</code> (GitHub's command-line tool) signed in
@@ -1178,6 +1183,13 @@
             <span class="why"
               >— the model and thinking its new sessions start on, and
               <a href="#instructions">instructions</a> for them</span
+            >
+          </li>
+          <li>
+            <a href="../accounts/#codex-project">Project's settings…</a>
+            <span class="why"
+              >— change your answer about a project's Codex settings (there once you have
+              answered)</span
             >
           </li>
           <li>

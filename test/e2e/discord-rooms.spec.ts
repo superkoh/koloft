@@ -28,6 +28,7 @@ import {
   type FakePost,
   type FakeThread
 } from './helpers/fakeDiscord'
+import { fakeCodexLog, type CodexWireLine } from './helpers/codex'
 import { FAILING_TURN, failingTurnShowsWorkingMs, holdTheFailingTurn } from './helpers/failingTurn'
 import {
   addRemoteWorkspace,
@@ -36,6 +37,7 @@ import {
   installFakeRemote,
   installRemoteAgy,
   killFakeRemote,
+  machineCodexLog,
   machineHome,
   mirrorProjectsRoot,
   promptContextsOnTheMachine,
@@ -46,6 +48,7 @@ import type { BackendId, SessionInfo } from '../../src/shared/types'
 import { agentSessionId, identityOf } from '../../src/shared/sessionBackend'
 import { agentManifest } from '../../src/core/agent/registry'
 import { nudgeWords } from '../../src/plugins/sessions/main/stoppedNudge'
+import { NO_TAKEN_WORDS_NOT_SENT } from '../../src/plugins/sessions/main/dialog'
 import { CLOSED_IN_ROOM, STARTED_OVER_IN_ROOM } from '../../src/plugins/discord/main/rooms'
 import { NOT_FROM_THE_RELAY } from '../../src/plugins/discord/shared/hookRules'
 import { NOT_SENT_BY_KOLOFT } from '../../src/plugins/sessions/shared/hookRules'
@@ -217,6 +220,20 @@ async function withTheButlerAndARemoteWorkspace(
     killFakeRemote(env)
   }
 }
+
+const promptsQueued = (wire: CodexWireLine[]): string[] =>
+  wire.flatMap(({ frame }) =>
+    frame.method === 'thread/queue/add'
+      ? (frame.params as unknown as { input: { text: string }[] }).input.map((part) => part.text)
+      : []
+  )
+
+const promptsRun = (wire: CodexWireLine[]): string[] =>
+  wire.flatMap(({ frame }) =>
+    frame.method === 'item/completed' && frame.params?.item?.type === 'userMessage'
+      ? (frame.params.item as { content: { text: string }[] }).content.map((part) => part.text)
+      : []
+  )
 
 const LOCAL: { backend: BackendId; install: (env: E2EEnv) => void }[] = [
   { backend: 'claude', install: () => {} },
@@ -518,6 +535,56 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
         await expect
           .poll(() => inRoom(fake, room.id).join('\n'), { timeout: STARTS_AND_ANSWERS_MS })
           .toMatch(new RegExp(`⚠ Turn failed: .*${asLiteralRegex(failing.reason)}`))
+      })
+    })
+
+  // CODEX§3 CODEX§17
+  for (const { install, remote } of [
+    { install: installCodex, remote: false },
+    { install: installCodexOnFakeRemote, remote: true }
+  ])
+    test(`other words the owner writes in the room of a Codex session ${remote ? 'on another machine' : 'at the Mac'} to its approval, while a message from the butler already waits there, reach it behind that message and run once after it, their reply comes back in the room, and the room is never told they were not sent`, async ({
+      env
+    }) => {
+      if (remote) test.setTimeout(300_000)
+      install(env)
+      const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+      await (remote ? withTheButlerAndARemoteWorkspace : withTheButler)(env, async (page, fake) => {
+        const within = { timeout: STARTS_AND_ANSWERS_MS }
+        await newSessionInWith(page, ws, 'Codex')
+        const { sessionId } = await sessionOf(page, 'codex')
+        await expect
+          .poll(async () => (await sessionOf(page, 'codex')).status, within)
+          .toBe('waiting')
+        fake.say(OWNER, `/koloft discord thread open ${sessionId}`)
+        const room = await theRoom(fake)
+        const roomSays = (words: string) => () =>
+          inRoom(fake, room.id).some((p) => p.includes(words))
+        await expect.poll(roomSays('where it is'), within).toBe(true)
+        const wire = (): CodexWireLine[] =>
+          remote
+            ? machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+            : fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+        const before = promptsRun(wire()).length
+        const run = (): string[] => promptsRun(wire()).slice(before)
+
+        fake.say(OWNER, 'approve it', { channelId: room.id })
+        await expect.poll(roomSays('Codex asks to run'), within).toBe(true)
+        fake.say(OWNER, `/koloft session send ${sessionId} hold on`)
+        const endsInHoldOn = expect.stringMatching(/ hold on$/)
+        await expect.poll(() => promptsQueued(wire()).at(-1), within).toEqual(endsInHoldOn)
+        fake.say(OWNER, 'use pnpm instead', { channelId: room.id })
+        await expect
+          .poll(() => promptsQueued(wire()).at(-1), within)
+          .toBe('[Discord] use pnpm instead')
+        await expect.poll(run, within).toEqual(['[Discord] approve it', endsInHoldOn])
+
+        fake.say(OWNER, `/koloft session keys ${sessionId} esc`)
+        await expect
+          .poll(roomSays('Codex fixture answered: [Discord] use pnpm instead'), within)
+          .toBe(true)
+        expect(run()).toEqual(['[Discord] approve it', endsInHoldOn, '[Discord] use pnpm instead'])
+        expect(roomSays(NO_TAKEN_WORDS_NOT_SENT)()).toBe(false)
       })
     })
 

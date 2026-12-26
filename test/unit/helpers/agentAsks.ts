@@ -45,6 +45,7 @@ export interface AgentSide {
   showsDialogsClosing(tabId: string): boolean
   screen(tabId: string): Promise<string[] | undefined>
   couldNotBringTheDraftBack(tabId: string): void
+  queueDrained(tabId: string): boolean
 }
 
 const takenInPlace = (sent: SentInPlace): AnsweredInPlace => ({
@@ -67,6 +68,7 @@ export function agentsAsking(
     showsDialogsClosing: () => false,
     screen: async () => [],
     couldNotBringTheDraftBack: () => {},
+    queueDrained: () => true,
     ...more
   }
   const claude = new ClaudeAsks({
@@ -114,7 +116,7 @@ export function agentsAsking(
         return backend && byAgent[backend]
       },
       everyAgent: () => Object.values(byAgent),
-      queueDrained: () => true
+      queueDrained: (t) => side.queueDrained(t)
     },
     given: (tabId, payload, hook) => claude.onAsk(tabId, payload, hook),
     askMayHaveChanged: (tabId) => watchers.forEach((watch) => watch(tabId))
