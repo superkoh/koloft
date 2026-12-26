@@ -92,6 +92,7 @@ const MACHINE_ANSWER_TRUSTED_FOR_MS = envMs('KOLOFT_MACHINE_ANSWER_TRUSTED_MS', 
 const RELOCATE_SETTLE_MS = envMs('KOLOFT_RELOCATE_SETTLE_MS', 1200)
 // CC§2
 const TURN_TEXT_WAIT_MS = envMs('KOLOFT_TURN_TEXT_WAIT_MS', 5000)
+const A_WAITING_LINE_STARTS_WITHIN_MS = envMs('KOLOFT_WAITING_LINE_STARTS_MS', 1000)
 const A_STOP_WAITS_FOR_ITS_LINES_AT_MOST_MS = 60_000
 
 // PLATFORM§3
@@ -689,6 +690,10 @@ interface Tracked {
   toolShellsOnMachine?: string[]
   machineAnsweredAt: number
   lastInterruptTs: number
+  promptIdOfTheLastLines?: string
+  promptIdsRead: Set<string>
+  aLineCameDuringTheTurn: boolean
+  stoppedByItsHook?: { promptId: string; statusSeq: number }
   levelsShown: LevelSet[]
   levelTyped?: LevelSet
   rootPinAwaitingCatchup: boolean
@@ -842,6 +847,8 @@ export class SessionTracker extends EventEmitter<{
       procsAt: 0,
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
+      promptIdsRead: new Set(),
+      aLineCameDuringTheTurn: false,
       levelsShown: [],
       rootPinAwaitingCatchup: false,
       turns: new TurnLog(),
@@ -908,6 +915,7 @@ export class SessionTracker extends EventEmitter<{
       if (event.type === 'stop') this.asksInTheBrowser(tabId)
     }
     if (event.type === 'prompt' && t) {
+      t.aLineCameDuringTheTurn = !this.runtime.turnOver(tabId)
       if (!t.promptSinceLastStop) t.openWhenTheNextPromptCame = t.turns.open()
       t.promptSinceLastStop = true
       t.promptedSinceBind = true
@@ -1837,6 +1845,9 @@ export class SessionTracker extends EventEmitter<{
     t.lastBgActivityTs = 0
     t.lastMainActivityTs = 0
     t.lastInterruptTs = 0
+    t.promptIdOfTheLastLines = undefined
+    t.promptIdsRead = new Set()
+    t.stoppedByItsHook = undefined
     t.turns = new TurnLog()
     t.replyDone = false
     clearTimeout(t.endingTurn?.deadline)
@@ -2140,7 +2151,8 @@ export class SessionTracker extends EventEmitter<{
     }
     const linesOfATurnItsStopEnded =
       aStopHadComeBeforeTheseLines && (!t.turns.open() || this.aStopCameBeforeItsLines(t))
-    if (sawInterrupt) await this.interruptTurn(t)
+    if (sawInterrupt)
+      await this.interruptTurn(t, () => this.runtime.turnSince(t.info.tabId) <= t.lastInterruptTs)
     else if (caughtUpBeforeTheseLines && !linesOfATurnItsStopEnded)
       this.resumeWorkingIfStale(
         t,
@@ -2152,26 +2164,62 @@ export class SessionTracker extends EventEmitter<{
 
   // CC§2
   private askedBeforeItsLastStop(t: Tracked, at: number): boolean {
-    return cameBeforeTheStop(at, t.lastStopAt)
+    return cameBeforeTheStop(at, t.lastStopAt) || this.theLastLinesAreOfAStoppedTurn(t)
   }
 
   // CC§2
   private answeredBeforeItsLastStop(t: Tracked, at: number): boolean {
-    return t.lastStopAt !== undefined && at < t.lastStopAt + STOP_TIME_IS_IN_WHOLE_SECONDS_MS
+    return (
+      (t.lastStopAt !== undefined && at < t.lastStopAt + STOP_TIME_IS_IN_WHOLE_SECONDS_MS) ||
+      this.theLastLinesAreOfAStoppedTurn(t)
+    )
+  }
+
+  private theLastLinesAreOfAStoppedTurn(t: Tracked): boolean {
+    return !!t.stoppedByItsHook && t.promptIdOfTheLastLines === t.stoppedByItsHook.promptId
   }
 
   private aStopCameBeforeItsLines(t: Tracked): boolean {
     return this.aStopAwaitsItsLines(t) || (!!t.remote && !!t.endingTurn)
   }
 
-  private async interruptTurn(t: Tracked): Promise<void> {
+  private async interruptTurn(t: Tracked, isStillTheOpenTurn: () => boolean): Promise<void> {
     const s = t.info.status
-    if (s !== 'working' && s !== 'approval') return
-    const tabId = t.info.tabId
-    if (this.runtime.turnSince(tabId) > t.lastInterruptTs) return
+    if ((s !== 'working' && s !== 'approval') || !isStillTheOpenTurn()) return
     await this.refreshProcs(t, true)
-    if (this.tracked.get(tabId) !== t || this.runtime.turnSince(tabId) > t.lastInterruptTs) return
+    if (this.tracked.get(t.info.tabId) !== t || !isStillTheOpenTurn()) return
     this.applyStatus(t, 'ended', this.judgeReported(t))
+  }
+
+  // CC§1 CC§2
+  async turnWasStopped(tabId: string, promptId = ''): Promise<void> {
+    const t = this.tracked.get(tabId)
+    if (!t) return
+    const stopped = { promptId, statusSeq: t.statusSeq }
+    t.stoppedByItsHook = stopped
+    const itsLineIsStillToBePulled = !!t.remote && t.aLineCameDuringTheTurn
+    t.aLineCameDuringTheTurn = false
+    const wait = itsLineIsStillToBePulled ? TURN_TEXT_WAIT_MS : A_WAITING_LINE_STARTS_WITHIN_MS
+    await new Promise((r) => setTimeout(r, wait))
+    if (this.tracked.get(tabId) !== t) return
+    await this.parse(t).catch(() => {})
+    if (this.tracked.get(tabId) !== t) return
+    await this.interruptTurn(
+      t,
+      () =>
+        t.stoppedByItsHook === stopped &&
+        t.statusSeq === stopped.statusSeq &&
+        !this.readAPromptAfter(t, promptId)
+    )
+  }
+
+  private anotherTurnBeganSinceItsHook(t: Tracked, promptId: string | undefined): boolean {
+    const stopped = t.stoppedByItsHook
+    return !!promptId && stopped?.promptId === promptId && stopped.statusSeq !== t.statusSeq
+  }
+
+  private readAPromptAfter(t: Tracked, promptId: string): boolean {
+    return t.promptIdsRead.has(promptId) && [...t.promptIdsRead].at(-1) !== promptId
   }
 
   private async tailSubagents(t: Tracked): Promise<boolean> {
@@ -2336,6 +2384,7 @@ export class SessionTracker extends EventEmitter<{
     // CC§2
     const recTs = Math.min(Date.parse(obj.timestamp ?? ''), Date.now())
     const mainThread = obj.isSidechain !== true
+    if (obj.type === 'user' && mainThread && obj.promptId) t.promptIdOfTheLastLines = obj.promptId
     if (isFinite(recTs)) {
       if (!mainThread) {
         if (recTs > t.lastBgActivityTs) t.lastBgActivityTs = recTs
@@ -2432,7 +2481,7 @@ export class SessionTracker extends EventEmitter<{
           const at = isFinite(recTs) ? recTs : Date.now()
           if (at > t.lastInterruptTs) t.lastInterruptTs = at
           t.turnStoppedWithEsc = t.turns.open()
-          return 'interrupt'
+          return this.anotherTurnBeganSinceItsHook(t, obj.promptId) ? null : 'interrupt'
         }
         return null
       }
@@ -2441,6 +2490,7 @@ export class SessionTracker extends EventEmitter<{
       if (named) t.titles.notePrompt(named)
       if ((cls?.genuine || hasImage) && mainThread && !commandEcho(obj, raw)) {
         activity = 'user'
+        if (obj.promptId) t.promptIdsRead.add(obj.promptId)
         if (
           (t.caughtUp || (isFinite(recTs) && recTs >= t.resetMs)) &&
           this.runtime.isHeldByBackground(t.info.tabId) &&

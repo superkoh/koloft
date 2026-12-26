@@ -32,6 +32,7 @@ import {
   statusLogOf
 } from '../../../main/hookFiles'
 import { playwrightOutputDir } from '../../../main/browserControlEnv'
+import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
 import type { ClaudeForATab } from './claudeProgram'
 
 export interface ClaudeHookPaths {
@@ -64,6 +65,7 @@ export const START_IN_STATUS_LOG = 'inStatusLog'
 export const FROM_SESSION_FIELD = 'fromSession'
 export const TO_SESSION_FIELD = 'toSession'
 export const SENT_TO_A_SESSION_EVENT = 'sent'
+export const TURN_STOPPED_EVENT = 'stopped'
 
 const ASK_WAITS_UP_TO_AN_HOUR_S = 3600
 const ASK_GIVES_UP_A_MINUTE_BEFORE_CLAUDE_ENDS_IT_S = ASK_WAITS_UP_TO_AN_HOUR_S - 60
@@ -193,6 +195,12 @@ case "$event" in
   asked)
     # CC§14
     log_ask
+    ;;
+  ${TURN_STOPPED_EVENT})
+    # CC§1
+    case "$input" in *'"agent_id":'*) exit 0 ;; esac
+    id="$(printf '%s' "$input" | sed -n 's/.*"prompt_id"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9-]*\\)".*/\\1/p')"
+    printf '{"tabId":"%s","event":"%s","sessionId":"%s","tmux":"%s","promptId":"%s"}\\n' "$tab" "$event" "$(session_id)" "$tm" "$id" >> "$log"
     ;;
   posttool) stale_pr_status "$input" ;;
   ${SENT_TO_A_SESSION_EVENT})
@@ -409,6 +417,8 @@ export function hookSettings(
       Stop: [{ hooks: [{ type: 'command', command: cmd('stop') }] }],
       // CC§34
       StopFailure: [{ hooks: [{ type: 'command', command: cmd('stop-failed') }] }],
+      // CC§1
+      Interrupt: [{ hooks: [{ type: 'command', command: cmd(TURN_STOPPED_EVENT) }] }],
       Notification: [
         {
           matcher: NOTIFICATIONS_WAITING_ON_THE_PERSON,
@@ -447,6 +457,29 @@ export function hookSettings(
       command: `${statusLine.command} ${quote(regDir)} ${quote(tabId)}`
     }
   return settings
+}
+
+// CC§1
+const HAS_THE_INTERRUPT_HOOK_SINCE = '2.1.335'
+
+// CC§1
+export const HAS_THE_INTERRUPT_HOOK_FN = `has_the_interrupt_hook() {
+  kv="\${kmin_v:-$("$1" --version 2>/dev/null)}"
+  awk -v a="\${kv%% *}" -v b="${HAS_THE_INTERRUPT_HOOK_SINCE}" '${VERSION_AT_LEAST_AWK}'
+}`
+
+export const WITH_THE_INTERRUPT_HOOK = '.interrupt.json'
+
+// CC§1
+export function settingsFiles(
+  tabId: string,
+  settings: Record<string, unknown>
+): Record<string, string> {
+  const { Interrupt: _, ...hooksOfEveryVersion } = (settings.hooks ?? {}) as Record<string, unknown>
+  return {
+    [`${tabId}.json`]: JSON.stringify({ ...settings, hooks: hooksOfEveryVersion }),
+    [`${tabId}${WITH_THE_INTERRUPT_HOOK}`]: JSON.stringify(settings)
+  }
 }
 
 function conductorMarker(regDir: string, tabId: string): string {
@@ -531,7 +564,7 @@ export function writeTabHookSettings(
   // CC§13 ADR-0028
   if (conductor) settings.crossSessionInbound = 'accept'
   setForItsProgram(settings, claude)
-  const out = path.join(paths.settingsDir, `${tabId}.json`)
-  fs.writeFileSync(out, JSON.stringify(settings))
-  return out
+  for (const [name, text] of Object.entries(settingsFiles(tabId, settings)))
+    fs.writeFileSync(path.join(paths.settingsDir, name), text)
+  return path.join(paths.settingsDir, `${tabId}.json`)
 }

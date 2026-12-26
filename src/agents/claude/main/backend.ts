@@ -107,6 +107,7 @@ import {
   HANDOVER_CHARS_A_HOOK_PASSES_WHOLE,
   removeConductorMarker,
   SENT_TO_A_SESSION_EVENT,
+  TURN_STOPPED_EVENT,
   START_IN_STATUS_LOG,
   TO_SESSION_FIELD
 } from './claudeHooks'
@@ -1551,6 +1552,7 @@ export class ClaudeBackend implements SessionBackend {
       wrote?: unknown
       level?: unknown
       at?: unknown
+      promptId?: string
     }
     obj.tabId = this.liveTabFor(obj)
     if (!obj.tabId || !this.d.pty.get(obj.tabId)?.alive) return
@@ -1578,6 +1580,8 @@ export class ClaudeBackend implements SessionBackend {
       if (obj.event === LEVEL_CHANGED_EVENT) return this.d.tracker.noteLevelChanged(obj.tabId, obj)
     }
     if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
+    if (obj.event === TURN_STOPPED_EVENT)
+      return void this.d.tracker.turnWasStopped(obj.tabId, obj.promptId)
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
     if (event?.type === 'prompt') {
       this.commandsNotTakenYet.delete(obj.tabId)
