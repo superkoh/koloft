@@ -1823,5 +1823,6 @@ export type ResumePlan =
     }
   | {
       action: 'unavailable'
-      reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'agent-not-loaded'
+      reason:
+        'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'sign-in-first' | 'agent-not-loaded'
     }

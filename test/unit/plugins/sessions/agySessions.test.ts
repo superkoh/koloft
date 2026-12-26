@@ -26,14 +26,15 @@ import {
   writeSummaries,
   type StepFixture
 } from '../../helpers/agyStore'
+import { WANTS_A_SIGN_IN } from '../../helpers/anotherMachine'
 import { runWithATimeLimit } from '../../helpers/childWithATimeLimit'
+import { standInMachine } from '../../helpers/standInMachine'
 import { mocks } from '../../helpers/cliRuntimeStandIn'
 import { MIN_AGY_VERSION } from '../../../../src/agents/agy/main/agyMinimum'
 
 const overSsh = vi.hoisted(() => ({
   send: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
-  linkUp: true,
-  OutOfReach: class extends Error {}
+  listingRefused: undefined as { code: number; stderr: string } | undefined
 }))
 
 vi.mock('../../../../src/main/cliRuntime', async (importOriginal) => ({
@@ -41,7 +42,8 @@ vi.mock('../../../../src/main/cliRuntime', async (importOriginal) => ({
   resolveCliRuntime: (await import('../../helpers/cliRuntimeStandIn')).mocks.runtime
 }))
 
-vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
+vi.mock('../../../../src/agents/agy/main/agyMachine', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../src/agents/agy/main/agyMachine')>()),
   launchAgy: async (_on: Machine, spec: AgyMachineLaunch): Promise<AgyMachinePlan> => {
     machine.launches.push(spec)
     return {
@@ -64,10 +66,13 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
       )?.title
     )
   },
-  AgyMachineOutOfReach: overSsh.OutOfReach,
   agyConversations: async () => {
-    if (!overSsh.linkUp) throw new overSsh.OutOfReach()
-    return machine.rows as SummaryRow[]
+    const { listingRefused } = overSsh
+    if (!listingRefused) return machine.rows as SummaryRow[]
+    const { agyConversations } = await vi.importActual<
+      typeof import('../../../../src/agents/agy/main/agyMachine')
+    >('../../../../src/agents/agy/main/agyMachine')
+    return agyConversations(standInMachine('devbox', { run: () => listingRefused }))
   },
   agySend: (...args: unknown[]) => overSsh.send(...args),
   agyBackgroundTasks: async () => {
@@ -3238,7 +3243,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(sessions.rows(repo)).toEqual([])
   })
 
-  it('opening a remote conversation by its id before the background sync has reached the machine asks the machine itself and finds it; a machine out of reach is said to be so', async () => {
+  it('opening a remote conversation by its id before the background sync has reached the machine asks the machine itself and finds it; a machine out of reach is said to be so, and one that wants a sign-in is said to want it first', async () => {
     machine.connected = false
     machine.rows = [
       {
@@ -3264,10 +3269,12 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       () => false
     )
     const plan = () => backend.resumePlan(agySessionKey(B, 'devbox'))
-    onTestFinished(() => void (overSsh.linkUp = true))
-    overSsh.linkUp = false
+    onTestFinished(() => void (overSsh.listingRefused = undefined))
+    overSsh.listingRefused = { code: 255, stderr: 'ssh: connect to host devbox: timed out' }
     expect(await plan()).toEqual({ action: 'unavailable', reason: 'unreachable' })
-    overSsh.linkUp = true
+    overSsh.listingRefused = WANTS_A_SIGN_IN
+    expect(await plan()).toEqual({ action: 'unavailable', reason: 'sign-in-first' })
+    overSsh.listingRefused = undefined
     expect(await plan()).toEqual({ action: 'direct', cwd: REMOTE_WS })
   })
 

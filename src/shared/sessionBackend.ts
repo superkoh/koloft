@@ -69,6 +69,18 @@ export function shortProductList(backends: readonly BackendId[], joiner: 'or' | 
   )
 }
 
+export function whoseTabCanAskForASignIn(): string {
+  return shortProductList(
+    SESSION_BACKENDS.filter(
+      (b) => !agentManifest(b).flags.itsTabOnAnotherMachineOpensOnlyOnceItsSettingsThereAreRead
+    ),
+    'or'
+  )
+}
+
+export const signInFirstNotice = (machine: string): string =>
+  `Sign in to ${machine} first: start a new ${whoseTabCanAskForASignIn()} session there, sign in in its tab, then open this one again.`
+
 export function statusUnavailable(session?: Pick<SessionInfo, 'details'>): boolean {
   return session?.details?.observation === 'degraded'
 }

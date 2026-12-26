@@ -160,6 +160,23 @@ describe('koloft inbox command (sessions plugin over InboxService)', () => {
     ).toBe('Added card nightly.')
   })
 
+  it('posts a card whose settings link names a machine as it always did, with the machine dropped, and its other links untouched', async () => {
+    const c1 = callerIn({ tabId: 't1', sessionId: 's1', cwd: WS_A })
+    const h = makeHarness([wsRows(WS_A, ['s1'])], [c1.session])
+    const docs = { label: 'Docs', to: { type: 'browser', url: 'https://docs.test/' } }
+    const connectors = { type: 'settings', pane: 'connectors' }
+    for (const machine of ['-oProxyCommand=evil', 7]) {
+      const links = [{ label: 'Accounts', to: { ...connectors, machine } }, docs]
+      const posted = await h.verb(
+        ['add', `k-${machine}`, '--', JSON.stringify({ title: 'x', level: 'normal', links })],
+        c1
+      )
+      expect(posted).toEqual({ exit: 0, text: `Added card k-${machine}.` })
+    }
+    for (const card of h.inbox.all())
+      expect(card.links).toStrictEqual([{ label: 'Accounts', to: connectors }, docs])
+  })
+
   it('rejects legacy subcommands and legacy card fields with EXIT_USAGE and clear migration hints', async () => {
     const c1 = callerIn({ tabId: 't1', sessionId: 's1', cwd: WS_A })
     const h = makeHarness([wsRows(WS_A, ['s1'])], [c1.session])

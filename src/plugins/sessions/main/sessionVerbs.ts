@@ -1699,11 +1699,11 @@ export function sessionVerb(
           `koloft session answer: ${t.name}: ${t.asksUnseen ? asksWhereItsTabDoesNotShowIt(ref) : SHOWS_NOTHING_WHILE_CLOSED}`
         )
       const tab = t.tabId
-      const sayAsTheCallersMessage: SaysWords = async (words) => {
+      const sayAsTheCallersMessage: SaysWords = async (words, behindOthers) => {
         const sent = await repliesOwed
           .owing(
             tab,
-            { owner: caller.session.sessionId },
+            { owner: caller.session.sessionId, asked: behindOthers ? words : undefined },
             () => say(words),
             (reply) => reply.exit !== 0
           )

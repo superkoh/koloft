@@ -213,11 +213,16 @@ const inThread = (thread) => ({
 })
 
 let loginFromTheClient = null
+// CODEX§15
+let keyLoginThisProcessKeeps = null
 
 function signIn() {
   if (loginFromTheClient) return loginFromTheClient
+  if (keyLoginThisProcessKeeps) return keyLoginThisProcessKeeps
   try {
-    return JSON.parse(fs.readFileSync(path.join(codexHome, 'auth.json'), 'utf8'))
+    const login = JSON.parse(fs.readFileSync(path.join(codexHome, 'auth.json'), 'utf8'))
+    if (login.auth_mode === 'apikey') keyLoginThisProcessKeeps = login
+    return login
   } catch {
     return codexHome === path.join(home, '.codex') ? {} : null
   }
