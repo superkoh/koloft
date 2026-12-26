@@ -1232,7 +1232,8 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           ...(mcpServers && { mcp_servers: JSON.parse(mcpServers) }),
           ...(developerInstructions !== undefined && {
             developer_instructions: developerInstructions
-          })
+          }),
+          ...foldersWithAnAnswer()
         }
         const project = p.cwd && projectLayerOf(p.cwd)
         const user = { name: { type: 'user', file: path.join(codexHome, 'config.toml') }, config }
@@ -1623,6 +1624,24 @@ function projectLayerOf(cwd) {
     ...((held || !trustedInConfig(cwd)) && {
       disabledReason: `To load project-local config, add ${realDir} as a trusted project`
     })
+  }
+}
+
+// CODEX§11
+function foldersWithAnAnswer() {
+  let config = ''
+  try {
+    config = fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8')
+  } catch {}
+  const tables = [...config.matchAll(/^\[projects\.(".+"|'.+')\][^\n]*\n((?:(?!\[).*\n?)*)/gm)]
+  if (!tables.length) return {}
+  return {
+    projects: Object.fromEntries(
+      tables.map(([, quoted, body]) => [
+        quoted.startsWith('"') ? JSON.parse(quoted) : quoted.slice(1, -1),
+        { trust_level: /^trust_level\s*=\s*["']([^"']*)["']/m.exec(body)?.[1] ?? null }
+      ])
+    )
   }
 }
 

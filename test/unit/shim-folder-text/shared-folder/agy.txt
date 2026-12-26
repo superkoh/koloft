@@ -47,7 +47,7 @@ newid() {
 refuse() { echo "koloft: $1" >&2; exit 78; }
 pick_field() { printf '%s\n' "$pjson" | sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p'; }
 pick_account() {
-  [ -n "$KOLOFT_PICK_DIR" ] && [ -n "$KOLOFT_TAB_ID" ] && kill -0 "$(cat "$KOLOFT_PID_FILE" 2>/dev/null)" 2>/dev/null ||
+  [ -n "$KOLOFT_PICK_DIR" ] && [ -n "$KOLOFT_TAB_ID" ] && case "$(LC_ALL=C kill -0 "$(cat "$KOLOFT_PID_FILE" 2>/dev/null)" 2>&1 && echo alive)" in alive|*"not permitted"*) ;; *) false ;; esac ||
     refuse "$1 runs here only inside a Koloft tab, on an account from Settings ▸ Accounts."
   pickid="$(newid)"
   [ -n "$pickid" ] || pickid="$$-$(date +%s)"
