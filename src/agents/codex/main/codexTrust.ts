@@ -64,6 +64,15 @@ export function joinProjectTables(configFile: string, from: string): void {
   if (text !== before) writeConfig(configFile, text)
 }
 
+const ONLY_SAYS_WHAT_IS_TRUSTED =
+  /^\s*(\[(projects|hooks\.state)\..*|trust_level\s*=\s*"(un)?trusted"|trusted_hash\s*=\s*"[^"]*")?\s*$/
+
+export const withoutTrust = (text: string): string =>
+  text
+    .split(/\r?\n/)
+    .filter((line) => !ONLY_SAYS_WHAT_IS_TRUSTED.test(line))
+    .join('\n')
+
 // CODEX§27
 export function codexHookTrusted(configFile: string, key: string, hash: string): boolean {
   return hookTrusted(readConfig(configFile), key, hash)

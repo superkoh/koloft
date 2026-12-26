@@ -3,6 +3,7 @@ import os from 'os'
 import path from 'path'
 import { execFile } from 'child_process'
 import { shq } from '@shared/shellQuote'
+import { textOrNull } from '../../../main/mcpServers'
 import { minorLineOf, resolveCliRuntime, type CliSpec } from '../../../main/cliRuntime'
 import type { ListOfTestedVersions, VersionsNow } from '../../../main/testedVersions'
 import { OwnCopy, type AgentCli } from '@agents/kit/main/ownCopy'
@@ -94,7 +95,7 @@ const agyOwnCopy = (userData: string, list: ListOfTestedVersions): OwnCopy =>
     minVersion: MIN_AGY_VERSION,
     howToUpdate: 'Run "agy update"',
     canReadTheSettings: canReadTheirSettings,
-    settingsFileToWatch: theirSettings,
+    settingsACopyMayStopAt: (env) => textOrNull(theirSettings(env)),
     versionsNow: () => agyVersionsNow(list),
     makersTeam: GOOGLE_SIGNS_AS_TEAM,
     userData,
