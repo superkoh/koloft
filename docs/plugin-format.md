@@ -111,7 +111,7 @@ hears are in [Moments](#moments).
 | Browser control | — | yes | `browserControl`, with a page | 1 | — |
 | Butler | — | yes | `butler`, `butlerSession`, with a page | 7 | `route` |
 | Scheduled tasks | `cron` | yes | — | 2 | — |
-| GitHub | `gh` | yes | — | — | — |
+| GitHub | `gh` | yes | `githubInbox` | — | — |
 | Discord | `discord` | yes | `discord`, with a page | 2 | — |
 | Todo | `todo` | — | `todoNotes` | — | — |
 | Passwords and sign-in | `secret`, `page` | yes | — | — | — |
@@ -781,7 +781,7 @@ These are the slots core's window offers, in `src/renderer/src/slots.ts`:
 | `palette-hand-off` | the one function that takes ⌘P words core cannot route | Butler |
 | `started-before-exit` | `(tabId) => boolean`: whether a scheduled run had started in a tab whose process just ended; asking also clears the answer. The window asks it first thing when a tab's exit arrives | Scheduled tasks |
 | `window-feed` | `(adopted) => off`: started once when the window starts, given a promise that settles once the window has adopted its tabs; returns what stops it. A plugin keeps its own state fed from the main process through it | Scheduled tasks |
-| `inbox-settings` | a component: the plugin's own block in Settings ▸ Inbox, below the part for the whole Inbox. The page shows once a service feeds the Inbox | none yet |
+| `inbox-settings` | a component: the plugin's own block in Settings ▸ Inbox, below the part for the whole Inbox | GitHub |
 | `workspace-removal-loss` | `{ countIn(wsPath), willGo(count), goneForGood }`: what removing a workspace deletes for good, said in the remove confirm and the unsaved-files question; exactly one plugin fills it | Scheduled tasks |
 
 How the window reads a slot while some plugins are off is in [Switches](#switches).
@@ -1007,7 +1007,7 @@ export const start: PluginStart<
   its accounts and how often to look) feeds the Inbox with it; the plugin's settings for that go
   in the window's `inbox-settings` slot.
   GitHub's start gives back its `GithubMain`, whose `followSwitch` and `sweepNow` the app
-  calls. Sessions core's gives back `tookTheTurn`, which the app reads
+  calls, and whose `inboxSource` brings in issues and pull requests. Sessions core's gives back `tookTheTurn`, which the app reads
   to tell the attention marks who took a turn. It gives back two parts it builds first, as the app loads, because
   they hold each other: the `SessionRuntime` (the run state of every agent's tabs) and the
   `SessionBackends`. The deps hand in the backends' `backendLifecycle`, and the functions

@@ -234,4 +234,13 @@ describe('an answer that is not good', () => {
     const run = await scored(['a', 'b'], [about('a'), () => null])
     expect([...run.scores.keys()]).toEqual(['a'])
   })
+
+  it('no AI any more once it has read more counts as none that answered; one that then leaves the thing out did answer', async () => {
+    const gone = await scored(['a'], [toReadMoreOf('a'), () => null])
+    expect(gone.jobs).toHaveLength(2)
+    expect(gone).toMatchObject({ scores: new Map(), anAiAnswered: false })
+
+    const silent = await scored(['a'], [toReadMoreOf('a'), about(), about()])
+    expect(silent).toMatchObject({ scores: new Map(), anAiAnswered: true })
+  })
 })

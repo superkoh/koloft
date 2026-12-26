@@ -181,12 +181,21 @@ export class InboxLine {
   }
 
   settingsChanged(changed: string[]): void {
-    const isOfASource = [...this.services.values()].some(({ source }) =>
+    const theirs = [...this.services.values()].filter(({ source }) =>
       source.settingKeys?.some((key) => changed.includes(key))
     )
-    if (!isOfASource) return
+    if (!theirs.length) return
+    for (const { source } of theirs) this.nextLooksAreQuiet(source)
     this.followSettings()
     this.lookNow()
+  }
+
+  private nextLooksAreQuiet(source: LineSource): void {
+    for (const { id } of source.accounts.inTheInbox()) {
+      const account = keyInLine(source.id, id)
+      this.timings.get(account)?.running?.abort()
+      this.file?.accountsSeenBefore.delete(account)
+    }
   }
 
   inboxChanged(): void {
@@ -256,18 +265,19 @@ export class InboxLine {
     if (!this.haveLock()) return
     if (this.waitsForSessions && this.deps.sessions.ready()) void this.score()
     const looking = [...this.timings.values()].filter((t) => t.running).length
-    const longestAgoFirst = [...this.services.values()]
-      .flatMap((service) =>
-        service.source.accounts.inTheInbox().map((account): LookingAt => ({
-          service,
-          account,
-          timing: this.timingOf(keyInLine(service.source.id, account.id))
-        }))
-      )
+    const looks = [...this.services.values()].flatMap((service) =>
+      service.source.accounts.inTheInbox().map((account): LookingAt => ({
+        service,
+        account,
+        timing: this.timingOf(keyInLine(service.source.id, account.id))
+      }))
+    )
+    for (const { account, timing } of looks) if (!account.canLook) delete timing.startedAt
+    const longestAgoFirst = looks
       .filter((l) => !l.timing.running && l.account.canLook && this.isDue(l))
       .sort((a, b) => (a.timing.startedAt ?? 0) - (b.timing.startedAt ?? 0))
-    for (const looks of longestAgoFirst.slice(0, Math.max(0, ACCOUNTS_LOOKED_AT_ONCE - looking)))
-      void this.look(looks)
+    for (const due of longestAgoFirst.slice(0, Math.max(0, ACCOUNTS_LOOKED_AT_ONCE - looking)))
+      void this.look(due)
   }
 
   private async look(looks: LookingAt): Promise<void> {

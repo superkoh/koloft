@@ -186,6 +186,20 @@ describe('which branch of which repository a folder has checked out', () => {
       'pushed under another name is on that name',
       (dir) => {
         git(dir, 'checkout', '-q', '-b', 'mine')
+        commit(dir, 'give the login branch: a name')
+        push(dir, 'origin', SHOP, '-u', 'origin', 'mine:fix/login')
+      },
+      { repo: IN_THE_SHOP, name: 'fix/login' }
+    ],
+    [
+      'whose work was moved onto the newest main branch and then pushed under another name is on that name',
+      (dir) => {
+        git(dir, 'checkout', '-q', '-b', 'mine')
+        git(dir, 'commit', '-q', '--allow-empty', '-m', 'my own work')
+        git(dir, 'checkout', '-q', 'main')
+        commit(dir, 'main moved on')
+        git(dir, 'checkout', '-q', 'mine')
+        git(dir, 'rebase', '-q', 'main')
         push(dir, 'origin', SHOP, '-u', 'origin', 'mine:fix/login')
       },
       { repo: IN_THE_SHOP, name: 'fix/login' }
@@ -292,12 +306,128 @@ describe('which branch of which repository a folder has checked out', () => {
       name: 'better-fix'
     })
 
+    commit(tree, 'my own work')
     push(tree, 'origin', SHOP, '-u', 'origin', 'better-fix:fix/logout')
     expect(await checkedOutBranchOf(tree, THIS_MAC)).toEqual({
       repo: IN_THE_SHOP,
       name: 'fix/logout'
     })
   })
+
+  function somebodyPushes(dir: string, branch: string, text: string): void {
+    const theirs = fs.mkdtempSync(path.join(tmp, 'theirs-'))
+    git(theirs, 'clone', '-q', path.join(tmp, 'server-of-origin'), '.')
+    git(theirs, 'checkout', '-q', '-B', branch)
+    commit(theirs, text)
+    git(theirs, 'push', '-q', 'origin', branch)
+    atAnAddress(dir, 'origin', SHOP, () => git(dir, 'fetch', '-q'))
+  }
+
+  const pullsWhatTheOwnerPushedOnDevelop = (dir: string): void => {
+    git(dir, 'checkout', '-q', '-b', 'fix/login', '--track', 'origin/develop')
+    git(dir, 'checkout', '-q', 'develop')
+    commit(dir, 'one more from the owner')
+    push(dir, 'origin', SHOP, 'origin', 'develop')
+    git(dir, 'checkout', '-q', 'fix/login')
+    atAnAddress(dir, 'origin', SHOP, () => git(dir, 'pull', '-q', '--ff-only'))
+  }
+
+  it.each<[string, (dir: string) => void]>([
+    [
+      'checkout --track',
+      (dir) => git(dir, 'checkout', '-q', '-b', 'fix/login', '--track', 'origin/develop')
+    ],
+    ['switch', (dir) => git(dir, 'switch', '-q', '-c', 'fix/login', 'origin/develop')],
+    [
+      'branch',
+      (dir) => {
+        git(dir, 'branch', '-q', 'fix/login', 'origin/develop')
+        git(dir, 'checkout', '-q', 'fix/login')
+      }
+    ],
+    [
+      'the local develop, told later what to follow',
+      (dir) => {
+        git(dir, 'checkout', '-q', '-b', 'fix/login', 'develop')
+        git(dir, 'branch', '-q', '--set-upstream-to', 'origin/develop')
+      }
+    ],
+    ['checkout, then a pull of what the owner pushed on develop', pullsWhatTheOwnerPushedOnDevelop],
+    [
+      'checkout, then a reset to it',
+      (dir) => {
+        git(dir, 'checkout', '-q', '-b', 'fix/login', '--track', 'origin/main')
+        git(dir, 'branch', '-q', '--set-upstream-to', 'origin/develop')
+        git(dir, 'reset', '-q', '--hard', 'origin/develop')
+      }
+    ]
+  ])(
+    'new work cut from a shared branch the owner pushed to before, by %s, is not on that branch',
+    async (_, cut) => {
+      const dir = theOwnersClone()
+      git(dir, 'checkout', '-q', '-b', 'develop')
+      commit(dir, 'from the owner')
+      push(dir, 'origin', SHOP, '-u', 'origin', 'develop')
+      cut(dir)
+      const itsOwn = { repo: IN_THE_SHOP, name: 'fix/login' }
+      expect(await checkedOutBranchOf(dir, THIS_MAC), 'nothing done yet').toEqual(itsOwn)
+      commit(dir, 'new work')
+      expect(await checkedOutBranchOf(dir, THIS_MAC), 'with work of its own').toEqual(itsOwn)
+      branchConfig(dir, 'fix/login', { pushRemote: 'origin' })
+      expect(await checkedOutBranchOf(dir, THIS_MAC), 'with a pushRemote').toEqual(itsOwn)
+    }
+  )
+
+  it('new work in a worktree cut from a shared branch that others push to is not on that branch', async () => {
+    const root = theOwnersClone()
+    somebodyPushes(root, 'develop', 'from somebody else')
+    const tree = path.join(tmp, 'new-tree')
+    git(root, 'worktree', 'add', '-q', '-b', 'fix/login', tree, 'origin/develop')
+    commit(tree, 'new work')
+    branchConfig(root, 'fix/login', { pushRemote: 'origin' })
+    expect(await checkedOutBranchOf(tree, THIS_MAC)).toEqual({
+      repo: IN_THE_SHOP,
+      name: 'fix/login'
+    })
+  })
+
+  it.each<[string, (dir: string) => string, string]>([
+    [
+      'a branch checked out from the shop',
+      (dir) => {
+        somebodyPushes(dir, 'fix/login', 'from somebody else')
+        git(dir, 'checkout', '-q', 'fix/login')
+        return dir
+      },
+      'fix/login'
+    ],
+    [
+      'a pull request that Koloft checked out',
+      (dir) => {
+        git(path.join(tmp, 'server-of-origin'), 'update-ref', 'refs/pull/398/head', 'main')
+        atAnAddress(dir, 'origin', SHOP, () =>
+          git(dir, 'fetch', '-q', 'origin', 'pull/398/head:pr-398')
+        )
+        const tree = path.join(tmp, 'pr-398')
+        git(dir, 'worktree', 'add', '-q', tree, 'pr-398')
+        return tree
+      },
+      'pr-398'
+    ]
+  ])(
+    'where every push goes to a fork, %s is the shop’s until it is pushed to the fork',
+    async (_, checkOut, name) => {
+      const root = theOwnersClone()
+      git(root, 'remote', 'add', 'fork', FORK)
+      git(root, 'config', 'remote.pushDefault', 'fork')
+      const dir = checkOut(root)
+      commit(dir, 'work of the owner')
+      expect(await checkedOutBranchOf(dir, THIS_MAC)).toEqual({ repo: IN_THE_SHOP, name })
+
+      push(dir, 'fork', FORK, 'fork', name)
+      expect(await checkedOutBranchOf(dir, THIS_MAC)).toEqual({ repo: IN_THE_FORK, name })
+    }
+  )
 
   it('a folder on no branch, with no remote, that is no repository, or that is gone is on nothing', async () => {
     const detached = repoOn('fix/login', 'https://github.com/acme/shop.git')

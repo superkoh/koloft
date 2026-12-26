@@ -169,7 +169,6 @@ export const lineScorer =
         signal
       })
       if (answer === null) break
-      anAiAnswered = true
       const said = answerIn(answer)
       if (said.read && !more) {
         more = await read(
@@ -177,6 +176,7 @@ export const lineScorer =
         )
         continue
       }
+      anAiAnswered = true
       asked++
       for (const one of listIn(said.things) as Record<string, unknown>[]) {
         const key = missing.includes(String(one?.id)) && byId.get(String(one.id))

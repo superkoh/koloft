@@ -121,6 +121,8 @@ describe('which pull requests take care of an issue', () => {
   ]
   const YOUNG = ago(HOUR)
   const OLD = ago(3 * DAY)
+  const MINUTE = HOUR / 60
+  const byMyOtherAccount = { by: { login: ATHOME.login } }
 
   it.each<[string, () => Promise<object[]>, object[]]>([
     ['one that was closed does not', () => closers({ by: KIM, closed: true }), []],
@@ -139,6 +141,21 @@ describe('which pull requests take care of an issue', () => {
       'my own, past its 24 hours, does once it is in the line',
       () => closers({ by: SAM, createdAt: OLD }),
       itIs(false)
+    ],
+    [
+      'that of my other account, just past its 24 hours, does at once until that account has looked too',
+      () => closers({ ...byMyOtherAccount, createdAt: ago(DAY + 59 * MINUTE) }, { everyMin: 60 }),
+      itIs(true)
+    ],
+    [
+      'and with a look every minute that is over long before',
+      () => closers({ ...byMyOtherAccount, createdAt: ago(DAY + 59 * MINUTE) }, { everyMin: 1 }),
+      itIs(false)
+    ],
+    [
+      'that of my other account, just opened and set to come in right away, does at once too',
+      () => closers({ ...byMyOtherAccount, createdAt: ago(4 * MINUTE) }, { myPullsAfterHours: 0 }),
+      itIs(true)
     ],
     [
       'my own does not wait for hours when it is set to never come in',
@@ -172,6 +189,36 @@ it('a pull request says on which branch its work is: of its own repository, and 
       { repo: 'github.com/acme/shop', name: 'pr-2' },
       { repo: 'github.com/kim-fox/shop', name: 'main' }
     ]
+  })
+})
+
+describe('the workspace of a thing when the owner works in a clone of a fork', () => {
+  const FORK = { '/work/my-fork': 'github.com/sam-work/shop' }
+
+  it.each<[string, Record<string, string>, { pull: string[]; issue: string[] }]>([
+    [
+      'only the fork is in the sidebar: the pull request from it belongs there, an issue of the original nowhere',
+      FORK,
+      { pull: ['/work/my-fork'], issue: [] }
+    ],
+    [
+      'the original is there too: both belong to the original',
+      { ...FORK, '/work/shop': `github.com/${SHOP}` },
+      { pull: ['/work/shop'], issue: ['/work/shop'] }
+    ]
+  ])('%s', async (_what, sidebar, expected) => {
+    const inbox = inboxOfGithub({ sidebar })
+    inbox.github.issue(SHOP, 412, { by: DANA, assignees: [SAM.login] })
+    inbox.github.pull(SHOP, 398, {
+      by: SAM,
+      createdAt: ago(3 * DAY),
+      branch: 'fix/total',
+      fromFork: 'sam-work/shop'
+    })
+    const things = await inbox.look()
+    const workspacesOf = (number: number) =>
+      things.find((t) => t.id === `github.com/${SHOP}#${number}`)!.workspaces
+    expect({ pull: workspacesOf(398), issue: workspacesOf(412) }).toEqual(expected)
   })
 })
 

@@ -19,7 +19,9 @@ import type {
 } from './queries'
 import { isBot, myPullNow, type Owner } from './whatComesIn'
 
+const MINUTE_MS = 60_000
 const DAY_MS = 24 * HOUR_MS
+const LOOKS_UNTIL_EVERY_ACCOUNT_SAW_IT = 2
 const SOMEONE_WHO_LEFT_GITHUB = 'ghost'
 
 const KIND_FOR_THE_AI: Record<Kind, string> = {
@@ -158,6 +160,7 @@ function whoTakesCareOf(
   s: GithubInboxSettings,
   now: number
 ): TakesCareOfIt[] {
+  const untilItsAccountHasLooked = now - LOOKS_UNTIL_EVERY_ACCOUNT_SAW_IT * s.everyMin * MINUTE_MS
   return present(item.closedByPullRequestsReferences)
     .filter(({ closed }) => !closed)
     .flatMap((pull) => {
@@ -165,7 +168,7 @@ function whoTakesCareOf(
       const waitsItsHours =
         !!pull.author &&
         owner.isInTheInbox(pull.author.login) &&
-        myPullNow(pull.createdAt, s, now) === 'comes-in-later'
+        myPullNow(pull.createdAt, s, untilItsAccountHasLooked) === 'comes-in-later'
       return id
         ? {
             id,
@@ -175,6 +178,16 @@ function whoTakesCareOf(
           }
         : []
     })
+}
+
+function workspacesFor(
+  item: ItemNode | PullNode,
+  workspacesOn: ThingContext['workspacesOn']
+): string[] {
+  const { url, repository } = item
+  const its = workspacesOn(repoKey(url, repository))
+  if (its.length || !isPull(item) || !item.headRepository) return its
+  return workspacesOn(repoKey(url, item.headRepository))
 }
 
 export interface ThingContext {
@@ -214,7 +227,7 @@ export function thingOf(
     ...(mine && isPull(item) && { neverHigh: true }),
     ...(said.length && { newestComments: said.join('\n') }),
     why: whyOf(kind, item, now),
-    workspaces: workspacesOn(repo),
+    workspaces: workspacesFor(item, workspacesOn),
     ...(isPull(item)
       ? { branches: branchesOf(item) }
       : { takenCareOfBy: whoTakesCareOf(item, owner, settings, now) }),

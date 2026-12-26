@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { FeedSlowDown } from '@core/inboxLine'
 import {
+  A_SETTING_OF_THE_SERVICE,
   HOME,
   DAY,
   HOUR,
@@ -412,6 +413,34 @@ describe('the High notice', () => {
     await nextLook()
     expect(mac.rang).toEqual(['Title of later'])
   })
+
+  it.each([
+    ['nothing else going on', false],
+    ['a look already running', true]
+  ])(
+    'does not come for the old things that a changed setting of the service brings in, with %s; for a later one it does',
+    async (_, aLookIsRunning) => {
+      const { mac, koloft, mail } = await koloftWithOneAccount()
+      const running = heldBack()
+      if (aLookIsRunning) {
+        mac.outside.onLook = () => running.wait
+        await nextLook()
+        expect(mac.outside.lookingNow).toBe(1)
+      }
+      mac.ai.says('opened-long-ago', { level: 'high' })
+      koloft.savesSettings(A_SETTING_OF_THE_SERVICE)
+      mac.outside.onLook = () => mail.arrives('opened-long-ago')
+      await running.letGo()
+      await nextLook()
+      expect(koloft.card('opened-long-ago').level).toBe('high')
+      expect(mac.rang).toEqual([])
+
+      mail.arrives('later')
+      mac.ai.says('later', { level: 'high' })
+      await nextLook()
+      expect(mac.rang).toEqual(['Title of later'])
+    }
+  )
 
   it('never comes for a thing its service calls never High, whatever the AI says', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()

@@ -56,6 +56,7 @@ function cleanGithubInbox(raw: unknown): GithubInboxSettings {
 export const SETTINGS = {
   githubInbox: setting<GithubInboxSettings>({
     default: DEFAULT_GITHUB_INBOX,
-    clean: cleanGithubInbox
+    clean: cleanGithubInbox,
+    keptOnReset: true
   })
 } satisfies SettingKeys

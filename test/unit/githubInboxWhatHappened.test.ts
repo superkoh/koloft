@@ -272,6 +272,13 @@ describe('why a thing left GitHub’s list', () => {
     expect(await inbox.goneBecause(ids)).toEqual({})
   })
 
+  it('one that still waits stays, though somebody else asked for a review in it is not on GitHub any more', async () => {
+    const { inbox, world, idOf } = await threeThingsInTheLine()
+    world.toReview.asks.unshift(KIM.login)
+    inbox.github.deletedPeople.add(KIM.login)
+    expect(await inbox.goneBecause([idOf('toReview'), idOf('assigned')])).toEqual({})
+  })
+
   it('one GitHub cannot find any more leaves without a word, and the others asked about with it still say why they left, however many there are', async () => {
     const inbox = inboxOfGithub()
     const closed = Array.from({ length: 120 }, (_, i) =>

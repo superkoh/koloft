@@ -226,6 +226,7 @@ export class GithubServer {
   readonly archived = new Set<string>()
   readonly doesNotKnow = new Set<string>()
   readonly mayNotBeRead = new Set<string>()
+  readonly deletedPeople = new Set<string>()
   private readonly oldNames = new Map<string, string>()
   answersInstead?: (question: string) => GithubAnswer | undefined
 
@@ -357,7 +358,14 @@ export class GithubServer {
       viewerLatestReview: mine ? saidNode(mine) : null,
       reviewRequests: list(
         [
-          ...thing.asks.map((login) => whoNode({ login })),
+          ...thing.asks.map((login) =>
+            this.deletedPeople.has(login)
+              ? new NotGiven(
+                  'NOT_FOUND',
+                  `Could not resolve to a User with the login of '${login}'.`
+                )
+              : whoNode({ login })
+          ),
           ...thing.asksTeams.map((slug) => ({ __typename: 'Team', slug }))
         ],
         (requestedReviewer) => ({ __typename: 'ReviewRequest', requestedReviewer })

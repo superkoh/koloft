@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { onTestFinished, vi } from 'vitest'
 import type {
+  ConnectorAccountStatus,
   ConnectorDefinition,
   ConnectorFeedContext,
   ConnectorHealthResult
@@ -296,6 +297,7 @@ export class Mac {
   readonly rang: string[] = []
   readonly started: StartSessionRequest[] = []
   settings: InboxSettings = { ...DEFAULT_INBOX_SETTINGS }
+  looksEveryMin?: number
   sidebar: { path: string; name: string }[] = []
   worktrees: { of: string; folder: string; branch: string; pushedTo: CheckedOut }[] = []
   whyTheAccountCannotBeUsedIn: Record<string, string> = {}
@@ -436,6 +438,7 @@ export class Koloft {
       this.line.register({
         ...service,
         settingKeys: [A_SETTING_OF_THE_SERVICE],
+        everyMin: () => mac.looksEveryMin ?? service.everyMin(),
         accounts: {
           ...service.accounts,
           whyNotIn: async (workspace) => mac.whyTheAccountCannotBeUsedIn[workspace],
@@ -494,6 +497,10 @@ export class Koloft {
 
   ownerIsAnswering(...ids: string[]): void {
     this.inbox.answering(ids.map((id) => this.card(id).id))
+  }
+
+  theSignInNowIs(status: ConnectorAccountStatus, accountId: string): void {
+    this.accounts.setStatus(accountId, status)
   }
 
   macWakes(): void {

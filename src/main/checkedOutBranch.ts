@@ -39,23 +39,29 @@ merge=$(of_branch merge)
 own_push=$(of_branch pushRemote)
 push=\${own_push:-$(git config --get remote.pushDefault 2>/dev/null)}
 ${ITS_MAIN_REMOTE_SH}
-remote=\${push:-$remote}
+go_where_it_was_pushed() {
+  [ -n "$push" ] && git show-ref -q --verify "refs/remotes/$push/$name" && remote=$push
+}
+its_commits_were_pushed_as() {
+  pushed=$(git log -g --format='%H %gs' "refs/remotes/$follows/$1" 2>/dev/null |
+    sed -n 's/ update by push$//p')
+  [ -n "$pushed" ] && git log -g --format='%H %gs' "refs/heads/$name" 2>/dev/null |
+    grep -vE '^[0-9a-f]+ ([bB]ranch: |reset: |(pull|merge).*: Fast-forward$)' | cut -d ' ' -f 1 | grep -qxF -e "$pushed"
+}
 case "$follows $merge" in
-  ' '* | '. '* | *' ') ;;
+  ' '* | '. '* | *' ') go_where_it_was_pushed ;;
   *' refs/pull/'*/head)
     name=\${merge#refs/pull/}
     name=pr-\${name%/head}
     remote=$follows ;;
-  *" refs/heads/$name") remote=\${push:-$follows} ;;
+  *" refs/heads/$name")
+    remote=$follows
+    go_where_it_was_pushed ;;
   *)
     theirs=\${merge#refs/heads/}
-    made=$(git log -g --format=%gs "refs/heads/$name" 2>/dev/null |
-      grep -m 1 -E '^branch: (Created from|Reset to) ')
-    case $made in *"$follows/$theirs") made=from-theirs ;; esac
-    if [ "$own_push" = "$follows" ] || {
-      [ "$made" != from-theirs ] &&
-        ! git show-ref -q --verify "refs/remotes/$remote/$name" &&
-        [ "$(git symbolic-ref -q "refs/remotes/$follows/HEAD")" != "refs/remotes/$follows/$theirs" ]
+    go_where_it_was_pushed
+    if case $own_push in *:*) [ "$own_push" = "$follows" ] ;; *) false ;; esac || {
+      ! git show-ref -q --verify "refs/remotes/$remote/$name" && its_commits_were_pushed_as "$theirs"
     }; then
       name=$theirs
       remote=$follows

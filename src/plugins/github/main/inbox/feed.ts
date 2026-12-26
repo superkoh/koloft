@@ -174,7 +174,8 @@ export function githubFeed({
         some.forEach(({ id, address }, i) => {
           const now = data[`i${i}`] as StillWaits | null
           const hasAnotherAddress = !!now?.item && thingIdOf(now.item.url) !== id
-          if (notFound.has(`i${i}`) || hasAnotherAddress) gone[id] = LEAVES_WITHOUT_A_WORD
+          const isNotFound = !now?.item && notFound.has(`i${i}`)
+          if (isNotFound || hasAnotherAddress) gone[id] = LEAVES_WITHOUT_A_WORD
           if (!now?.item || hasAnotherAddress) return
           const onMine = isOnItsOwnersRepository(address, owner)
           const why = whyItLeft(
