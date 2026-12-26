@@ -1669,7 +1669,10 @@ function handleLine(line, peerMessage) {
           role: 'assistant',
           id: meta.id,
           model: meta.model,
-          content: [{ type: 'text', text: 'kicked it off' }],
+          content: [
+            { type: 'tool_use', name: 'Agent', input: { prompt: 'reported work' } },
+            { type: 'text', text: 'kicked it off' }
+          ],
           usage: meta.usage
         },
         cwd
@@ -2242,7 +2245,10 @@ function handleLine(line, peerMessage) {
         timestamp: new Date().toISOString(),
         message: {
           role: 'assistant',
-          content: [{ type: 'text', text: prompt ? 'Wakeup scheduled' : 'Loop stopped' }]
+          content: [
+            { type: 'tool_use', name: 'ScheduleWakeup', input: { prompt } },
+            { type: 'text', text: prompt ? 'Wakeup scheduled' : 'Loop stopped' }
+          ]
         },
         cwd
       }
