@@ -363,11 +363,14 @@ describe('run-state from the typed task list: each task judged by what it is, an
   async function tabWithACommand(
     tabId: string,
     where: 'this Mac' | 'another machine',
-    shellsThere: () => ToolShellOnMachine[]
+    shellsSeen: () => ToolShellOnMachine[] | null
   ): Promise<{ tracker: SessionTracker; stop: () => void }> {
     if (where === 'another machine') {
       const tracker = await remoteTabWithAShell(tabId, BUILD_THEN_EXEC_TO_A_FILE)
-      const stop = heartbeats(tracker, () => machineSaid(shellsThere()))
+      const stop = heartbeats(tracker, () => {
+        const seen = shellsSeen()
+        return seen && machineSaid(seen)
+      })
       await sleep(PROCS_SCAN_MS)
       return { tracker, stop }
     }
@@ -379,16 +382,34 @@ describe('run-state from the typed task list: each task judged by what it is, an
       shellAckRec('toolu_r', cwd)
     ])
     tracker.pidOf = () => 4242
-    tracker.inspect = async (_, isOurs) => ({
-      at: Date.now(),
-      shells: new Map(
-        shellsThere()
-          .filter(({ output }) => isOurs(output))
-          .map(({ output, ...sh }) => [path.basename(output, '.output'), sh])
+    tracker.inspect = async (_, isOurs) => {
+      const seen = shellsSeen()?.filter(({ output }) => isOurs(output))
+      if (!seen) return null
+      const shells = seen.map(
+        ({ output, ...sh }) => [path.basename(output, '.output'), sh] as const
       )
-    })
+      return { at: Date.now(), shells: new Map(shells) }
+    }
     return { tracker, stop: () => {} }
   }
+
+  it('on this Mac, a quiet command the session was told to check and kept holds the turn that ends while the processes cannot be read, and is parked again once they can', async () => {
+    let readable = true
+    const { tracker } = await tabWithACommand('tabKeptBlind', 'this Mac', () =>
+      readable ? [machineShell('btoolu_r')] : null
+    )
+    tracker.setStatus('tabKeptBlind', 'working')
+    await tracker.reportTurnEnd('tabKeptBlind', LEFT_BY_THE_TURN)
+    runtimeOf(tracker).toldToCheck('tabKeptBlind', ['btoolu_r'])
+    await waitFor(tracker, (s) => s.tabId === 'tabKeptBlind' && s.status === 'waiting', 6000)
+    readable = false
+    tracker.setStatus('tabKeptBlind', 'working')
+    await tracker.reportTurnEnd('tabKeptBlind', LEFT_BY_THE_TURN)
+    expect(status(tracker, 'tabKeptBlind')).toBe('working')
+    readable = true
+    await waitFor(tracker, (s) => s.tabId === 'tabKeptBlind' && s.status === 'waiting', 6000)
+    expect(parked(tracker, 'tabKeptBlind')).toMatchObject([{ id: 'btoolu_r', kind: 'waiter' }])
+  }, 15_000)
 
   for (const where of ['this Mac', 'another machine'] as const) {
     it.each([
@@ -506,6 +527,119 @@ describe('run-state from the typed task list: each task judged by what it is, an
         expect(parked(tracker, tabId)).toMatchObject(keptWaiting)
         claudeWrites(tracker, tabId, shellEndedRec('toolu_r'))
         await waitFor(tracker, (s) => s.tabId === tabId && !s.background, 6000)
+      } finally {
+        stop()
+      }
+    }, 15_000)
+
+    it(`on ${where}, a command the session was told to check, that went back to work, stays on working through one look at the processes that fails and once its process can no longer be found, until Claude says it ended`, async () => {
+      const tabId = `tabKeptWorks${where}`
+      let phase: 'quiet' | 'works' | 'unseen' | 'gone' = 'quiet'
+      let cpuMs = 0
+      const { tracker, stop } = await tabWithACommand(tabId, where, () => {
+        if (phase === 'unseen') return null
+        if (phase === 'works') cpuMs += 1_000
+        return phase === 'gone'
+          ? []
+          : [machineShell('btoolu_r', { cpuMsByPid: new Map([[1, cpuMs]]) })]
+      })
+      try {
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        runtimeOf(tracker).toldToCheck(tabId, ['btoolu_r'])
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 6000)
+        phase = 'works'
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'working', 6000)
+        const edges: string[] = []
+        runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+        phase = 'unseen'
+        await sleep(SCAN_MS * 2)
+        expect(edges).toEqual([])
+        phase = 'gone'
+        await sleep(SILENCE_MS + SCAN_MS * 2)
+        expect(edges).toEqual([])
+        expect(parked(tracker, tabId)).toMatchObject([
+          { id: 'btoolu_r', kind: 'command', state: 'working' }
+        ])
+        claudeWrites(tracker, tabId, shellEndedRec('toolu_r'))
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 6000)
+      } finally {
+        stop()
+      }
+    }, 20_000)
+
+    it.each([
+      ['no process shows', () => []],
+      ['its process shows', () => [machineShell('btoolu_r')]]
+    ])(
+      `on ${where}, past the silence cap, one look at the processes that fails does not rest a tab whose command %s; a long time without a look does, and the first look after it brings back working and the command`,
+      async (what, seen) => {
+        const tabId = `tabBlind${where}${what}`
+        let looksThatFail = 0
+        const { tracker, stop } = await tabWithACommand(tabId, where, () =>
+          looksThatFail-- > 0 ? null : seen()
+        )
+        try {
+          tracker.setStatus(tabId, 'working')
+          await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+          const edges: string[] = []
+          runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+          await sleep(SILENCE_MS + SCAN_MS * 2)
+          looksThatFail = 1
+          await sleep(SCAN_MS * 3)
+          expect(edges).toEqual([])
+          looksThatFail = Infinity
+          await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 8000)
+          looksThatFail = 0
+          await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'working', 4000)
+          expect(parked(tracker, tabId)).toMatchObject([
+            { id: 'btoolu_r', kind: 'command', state: 'working' }
+          ])
+        } finally {
+          stop()
+        }
+      },
+      20_000
+    )
+
+    it(`on ${where}, a tab rested by a long time without a look at the processes stays at rest once they can be seen again when Claude said meanwhile that the command ended`, async () => {
+      const tabId = `tabBlindEnded${where}`
+      let blind = false
+      const { tracker, stop } = await tabWithACommand(tabId, where, () => (blind ? null : []))
+      try {
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        blind = true
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 8000)
+        claudeWrites(tracker, tabId, shellEndedRec('toolu_r'))
+        const edges: string[] = []
+        runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+        blind = false
+        await sleep(SCAN_MS * 4)
+        expect(edges).not.toContain('working')
+        expect(parked(tracker, tabId)).toBeUndefined()
+      } finally {
+        stop()
+      }
+    }, 15_000)
+
+    it(`on ${where}, a parked server that ends does not bring the tab back to working in the moment before Claude says it ended`, async () => {
+      const tabId = `tabServerEnds${where}`
+      let up = true
+      const { tracker, stop } = await tabWithACommand(tabId, where, () =>
+        up ? [machineShell('btoolu_r', { listening: true })] : []
+      )
+      try {
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 6000)
+        const edges: string[] = []
+        runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+        up = false
+        await sleep(SCAN_MS * 2)
+        claudeWrites(tracker, tabId, shellEndedRec('toolu_r', 'killed'))
+        await waitFor(tracker, (s) => s.tabId === tabId && !s.background, 6000)
+        expect(edges).not.toContain('working')
       } finally {
         stop()
       }

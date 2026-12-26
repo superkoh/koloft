@@ -685,6 +685,8 @@ interface Tracked {
   procs: TaskProcs | null
   shellActivity: Map<string, ShellActivity>
   procsAt: number
+  couldLookAt: number
+  restedWhileItCouldNotLook: boolean
   procsPromise?: Promise<void>
   toolShellsOnMachine?: string[]
   machineAnsweredAt: number
@@ -840,6 +842,8 @@ export class SessionTracker extends EventEmitter<{
       procs: null,
       shellActivity: new Map(),
       procsAt: 0,
+      couldLookAt: 0,
+      restedWhileItCouldNotLook: false,
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
       levelsShown: [],
@@ -1331,16 +1335,16 @@ export class SessionTracker extends EventEmitter<{
         const label = t.ledger.labelOf(task.id) ?? task.id
         const kept = this.runtime.wasToldToCheck(t.info.tabId, task.id)
         const sh = procs?.shells.get(task.id)
+        const activity = t.shellActivity.get(task.id)
         if (!sh) {
           if (t.ledger.hasEnded(task.id)) continue
-          if (kept) parkWaiter(task, label)
+          if (kept && !activity?.worked && (procs || t.remote)) parkWaiter(task, label)
           else {
             if (procs) observed = true
             else trusted = true
             run(task, 'command', label)
           }
         } else {
-          const activity = t.shellActivity.get(task.id)
           if (
             sh.listening &&
             activity &&
@@ -1390,7 +1394,8 @@ export class SessionTracker extends EventEmitter<{
         state: 'waiting'
       })
     parked.push(...t.wakeups)
-    const busy = observed || (trusted && this.quietMs(t) < BG_SILENCE_MAX_MS)
+    const unheardMs = Math.min(this.quietMs(t), now - t.couldLookAt)
+    const busy = observed || (trusted && unheardMs < BG_SILENCE_MAX_MS)
     this.setBackgroundItems(t, busy && holding ? [...running, ...parked] : parked)
     return busy
   }
@@ -1450,7 +1455,10 @@ export class SessionTracker extends EventEmitter<{
         if (this.tracked.get(t.info.tabId) !== t) return
         t.procs = procs
         t.procsAt = procs?.at ?? Date.now()
-        if (procs) this.sampleShellActivity(t, procs, t.procsAt)
+        if (procs) {
+          t.couldLookAt = t.procsAt
+          this.sampleShellActivity(t, procs, t.procsAt)
+        }
       } finally {
         t.procsPromise = undefined
       }
@@ -1459,7 +1467,9 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private sampleShellActivity(t: Tracked, procs: TaskProcs, now: number): void {
-    for (const id of t.shellActivity.keys()) if (!procs.shells.has(id)) t.shellActivity.delete(id)
+    for (const id of t.shellActivity.keys())
+      if (!procs.shells.has(id) && !t.reported.some((task) => task.id === id))
+        t.shellActivity.delete(id)
     for (const [id, sh] of procs.shells) {
       const prev = t.shellActivity.get(id)
       if (!prev) {
@@ -1649,7 +1659,7 @@ export class SessionTracker extends EventEmitter<{
         idIfMine(output).map((id) => [id, sh])
       )
       t.procs = { at, shells: new Map(mine) }
-      t.procsAt = at
+      t.procsAt = t.couldLookAt = at
       this.sampleShellActivity(t, t.procs, at)
     }
   }
@@ -2072,9 +2082,12 @@ export class SessionTracker extends EventEmitter<{
     }
     if (!this.runtime.isHeldByBackground(t.info.tabId)) {
       if (s === 'working' || s === 'approval') return
+      const canLookAgain = t.restedWhileItCouldNotLook && !!t.procs
+      if (canLookAgain) t.restedWhileItCouldNotLook = false
       const startingProgramsAgain = t.caughtUp ? this.reportedShellsRunningAJob(t) : []
       const comesBack =
-        startingProgramsAgain.length > 0 || (t.caughtUp && this.aWaiterWorksAgain(t))
+        startingProgramsAgain.length > 0 ||
+        (t.caughtUp && (this.aWaiterWorksAgain(t) || canLookAgain))
       if (this.judgeReported(t, comesBack) && comesBack) {
         for (const activity of startingProgramsAgain) activity.broughtBackByProgramStarts = true
         this.applyStatus(t, 'ended', true)
@@ -2082,7 +2095,10 @@ export class SessionTracker extends EventEmitter<{
       return
     }
     // CC§8
-    if (!this.judgeReported(t) && this.quietMs(t) >= STOP_HOLD_MS) this.applyStatus(t, 'ended')
+    if (!this.judgeReported(t) && this.quietMs(t) >= STOP_HOLD_MS) {
+      t.restedWhileItCouldNotLook = !t.procs
+      this.applyStatus(t, 'ended')
+    }
   }
 
   private async ingestMainAppend(t: Tracked, p: string, st: fs.Stats): Promise<boolean> {
