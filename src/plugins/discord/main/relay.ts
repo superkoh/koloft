@@ -564,10 +564,9 @@ export class DiscordRelay {
     }
     this.quietTexts.set(tabId, left)
     const postsNoReply = quiet || onlyAnsweredANudge || !turn.reply.trim()
-    this.settleSends(tabId, !postsNoReply)
-    if (quiet) return
     const channelId = this.d.replyChannelOf(tabId)
-    if (!channelId || !reaches) return
+    this.settleSends(tabId, !!channelId && reaches && !postsNoReply)
+    if (quiet || !channelId || !reaches) return
     if (turn.cutShort === 'failed') return this.say(channelId, failedTurnDiscordText(turn))
     if (postsNoReply) return
     const copies = this.sendingByTab.get(tabId)
