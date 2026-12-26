@@ -30,6 +30,7 @@ import { TMUX_CONF, heartbeatCmd } from '../../src/main/remote/install'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import {
   claudeOfAVersion,
+  theUpdateMarkIsCaughtBetweenEmptiedAndWritten,
   UPDATE_CALL,
   type ClaudeOfAVersion,
   type WhatItsUpdateDoes
@@ -795,6 +796,7 @@ interface Box {
   claude: ClaudeOfAVersion
   run(...args: string[]): TabRun
   runTab(tabId: string, ...args: string[]): TabRun
+  openTab(tabId: string): ChildProcess
 }
 
 interface TabRun {
@@ -947,20 +949,25 @@ exit ${opts.claudeExit ?? 0}
       fs.existsSync(path.join(logs, 'script')) ? read('script').trim().split('\n') : [],
     claude,
     run: (...args) => runTab(s.tabId, ...args),
-    runTab
+    runTab,
+    openTab: (tabId) =>
+      spawn('/bin/sh', [path.join(tabs, `${tabId}.sh`)], { env: tabEnv(), stdio: 'ignore' })
+  }
+  function tabEnv(): Record<string, string> {
+    return {
+      HOME: home,
+      PATH: opts.machineToolsAndNoOthers ?? '/usr/bin:/bin',
+      SHELL: path.join(bin, 'fish'),
+      ANTHROPIC_API_KEY: 'stale-machine-key',
+      ANTHROPIC_AUTH_TOKEN: 'stale-machine-token',
+      GEMINI_API_KEY: 'stale-machine-key',
+      AGY_ADC_AUTH: '1'
+    }
   }
   function runTab(tabId: string, ...args: string[]): TabRun {
     const res = spawnSync('/bin/sh', [path.join(tabs, `${tabId}.sh`), ...args], {
       encoding: 'utf8',
-      env: {
-        HOME: home,
-        PATH: opts.machineToolsAndNoOthers ?? '/usr/bin:/bin',
-        SHELL: path.join(bin, 'fish'),
-        ANTHROPIC_API_KEY: 'stale-machine-key',
-        ANTHROPIC_AUTH_TOKEN: 'stale-machine-token',
-        GEMINI_API_KEY: 'stale-machine-key',
-        AGY_ADC_AUTH: '1'
-      },
+      env: tabEnv(),
       timeout: 30_000
     })
     return { status: res.status, stdout: res.stdout, stderr: res.stderr }
@@ -2403,32 +2410,38 @@ ${meanwhile}
     const GATEWAY_KEY = 'gateway-key-fixture'
     const GATEWAY_URL = 'https://gateway.test/api'
 
-    const start = (
-      version: string,
-      update: WhatItsUpdateDoes
-    ): { b: Box; res: TabRun; claudeRan: string[] } => {
-      const b = box(
-        spec({
-          onAGateway: true,
-          env: accountEnv('custom', 'glm', GATEWAY_KEY, { baseUrl: GATEWAY_URL }),
-          settings: machineHookSettings('T', '$HOME/.koloft/m-0000000000000000', false, false)
-        })
-      )
+    const onTheGateway = (tabId: string): TabSpec =>
+      spec({
+        tabId,
+        onAGateway: true,
+        env: accountEnv('custom', 'glm', GATEWAY_KEY, { baseUrl: GATEWAY_URL }),
+        settings: machineHookSettings(tabId, '$HOME/.koloft/m-0000000000000000', false, false)
+      })
+
+    const machineWith = (version: string, update: WhatItsUpdateDoes): Box => {
+      const b = box(onTheGateway('T'))
       fs.writeFileSync(
         path.join(b.home, '.koloft', 'm-0000000000000000', 'hook.sh'),
         '#!/bin/sh\nexit 0\n',
         { mode: 0o755 }
       )
       b.claude.is(version, update)
+      return b
+    }
+
+    const claudeRanOn = (b: Box): string[] =>
+      b
+        .order()
+        .filter((line) => line.startsWith('claude '))
+        .map((line) => (line.includes('--settings') ? 'the session' : line))
+
+    const start = (
+      version: string,
+      update: WhatItsUpdateDoes
+    ): { b: Box; res: TabRun; claudeRan: string[] } => {
+      const b = machineWith(version, update)
       const res = b.run()
-      return {
-        b,
-        res,
-        claudeRan: b
-          .order()
-          .filter((line) => line.startsWith('claude '))
-          .map((line) => (line.includes('--settings') ? 'the session' : line))
-      }
+      return { b, res, claudeRan: claudeRanOn(b) }
     }
     const WARM_UP = 'claude -p ok --max-turns 1'
     const told = (b: Box, source: StartSource): Promise<string[]> =>
@@ -2459,6 +2472,24 @@ ${meanwhile}
       }
       expect(await told(b, 'clear')).toEqual([])
     })
+
+    it('a tab that looks just as the mark of another tab’s running update is being written waits for that update, and starts on the new one with no second update and nothing to tell', async () => {
+      const b = machineWith(LAST_THAT_SENDS_THE_SAVED_KEY, {
+        liftsItTo: FIRST_THAT_KEEPS_IT,
+        afterStartsWaiting: 2
+      })
+      writeTabPackage(b.tabs, onTheGateway('OTHER'))
+      const other = b.openTab('OTHER')
+      const otherIsClosed = new Promise((resolve) => other.on('close', resolve))
+      await vi.waitFor(() => expect(b.claude.startsThatWaited()).toBe(1), 10_000)
+      other.kill('SIGKILL')
+      await otherIsClosed
+      theUpdateMarkIsCaughtBetweenEmptiedAndWritten(b.home)
+
+      expect(b.run().status).toBe(0)
+      expect(claudeRanOn(b)).toEqual([UPDATE_CALL, WARM_UP, 'the session'])
+      expect(await told(b, 'startup')).toEqual([])
+    }, 60_000)
   })
 
   // CC§1

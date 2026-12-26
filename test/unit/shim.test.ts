@@ -20,6 +20,7 @@ import { NO_USABLE_ACCOUNT, SHIM_FOUND_NO_ACCOUNT_EXIT } from '../../src/shared/
 import {
   claudeOfAVersion,
   LAUNCH_IN_PIECES,
+  theUpdateMarkIsCaughtBetweenEmptiedAndWritten,
   type ProgramMeanwhile,
   UPDATE_CALL,
   type ClaudeOfAVersion,
@@ -1536,18 +1537,30 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
       expect(await nextDay.told('startup')).toEqual([])
     })
 
-    it('an update still marked as running after some minutes is not believed any more: a start is not held for it', async () => {
-      await start(LAST_THAT_SENDS_THE_SAVED_KEY, 'never comes back')
-      const waitedByThatStart = claude.secondsWaited()
-      itsMarkIsAsOldAs(SOME_MINUTES_MS)
-      const later = await openATab()
-      expect(later.calls).toEqual(['update', 'launch', 'launch'])
-      expect(claude.secondsWaited()).toBe(waitedByThatStart)
-      await isToldTheKeyGoesOutToo(later, 'startup')
-    })
+    it.each([
+      {
+        update: 'still marked as running after some minutes',
+        happens: () => itsMarkIsAsOldAs(SOME_MINUTES_MS)
+      },
+      {
+        update: 'killed halfway',
+        happens: () => claude.itsHungUpdateIsKilledWithTheShellThatRunsIt()
+      }
+    ])(
+      'an update $update is not believed any more: a start is not held for it',
+      async ({ happens }) => {
+        await start(LAST_THAT_SENDS_THE_SAVED_KEY, 'never comes back')
+        const waitedByThatStart = claude.secondsWaited()
+        happens()
+        const later = await openATab()
+        expect(later.calls).toEqual(['update', 'launch', 'launch'])
+        expect(claude.secondsWaited()).toBe(waitedByThatStart)
+        await isToldTheKeyGoesOutToo(later, 'startup')
+      }
+    )
 
     it(
-      'tabs that start at the same moment run one update between them, and all start on the new one with nothing to tell',
+      'tabs that start at the same moment run one update between them, and all start on the new one with nothing to tell, one that looks just as the mark of that update is being written too',
       async () => {
         fs.writeFileSync(path.join(home, 'find'), A_FIND_WHOSE_ANSWER_IS_OLD_ONCE_READ, {
           mode: 0o755
@@ -1558,10 +1571,16 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
           { liftsItTo: FIRST_THAT_KEEPS_IT, afterStartsWaiting: TABS_KOLOFT_RESUMES_AT_ONCE },
           asked
         )
-        const others = Array.from({ length: TABS_KOLOFT_RESUMES_AT_ONCE - 1 }, () =>
-          openATab(asked)
+        const atThatMoment = [
+          first,
+          ...Array.from({ length: TABS_KOLOFT_RESUMES_AT_ONCE - 2 }, () => openATab(asked))
+        ]
+        await vi.waitFor(
+          () => expect(claude.startsThatWaited()).toBe(atThatMoment.length),
+          A_HUNG_SHIM_IS_KILLED_AFTER_MS
         )
-        const all = await Promise.all([first, ...others])
+        theUpdateMarkIsCaughtBetweenEmptiedAndWritten(home)
+        const all = await Promise.all([...atThatMoment, openATab(asked)])
         expect(called()).toEqual(['update', ...all.map(() => 'launch')])
         for (const r of all) expect(await r.told('startup')).toEqual([])
       },

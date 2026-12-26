@@ -1,3 +1,4 @@
+import { spawnSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 
@@ -27,13 +28,26 @@ echo "$1 $PPID" >> ${JSON.stringify(waited)}
 exec /bin/sleep ${seconds}
 `
 
+export function theUpdateMarkIsCaughtBetweenEmptiedAndWritten(home: string): void {
+  const dir = path.join(home, '.koloft')
+  const marks = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map(({ name }) => path.join(dir, name))
+  if (marks.length !== 1 || fs.statSync(marks[0]).size === 0)
+    throw new Error(`no one mark of a running update in ${dir}: ${marks.join(' ')}`)
+  fs.truncateSync(marks[0])
+}
+
 export interface ClaudeOfAVersion {
   answersInSh: string
   is(version: string, update: WhatItsUpdateDoes): void
   programNow(): ProgramMeanwhile
   envOfItsUpdate(): string
   secondsWaited(): number
+  startsThatWaited(): number
   stopsAHungUpdate(): void
+  itsHungUpdateIsKilledWithTheShellThatRunsIt(): void
 }
 
 export function claudeOfAVersion(bin: string, state: string, calls: string): ClaudeOfAVersion {
@@ -102,6 +116,22 @@ esac; fi
       read('waited')
         .split('\n')
         .reduce((sum, line) => sum + Number(line.split(' ')[0]), 0),
+    startsThatWaited: () =>
+      new Set(
+        read('waited')
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => line.split(' ')[1])
+      ).size,
+    itsHungUpdateIsKilledWithTheShellThatRunsIt() {
+      const pid = Number(read('hung'))
+      const shell = Number(
+        spawnSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).stdout
+      )
+      if (!pid || shell <= 1) throw new Error(`no hung update to kill: ${pid} under ${shell}`)
+      process.kill(shell, 'SIGKILL')
+      process.kill(pid, 'SIGKILL')
+    },
     stopsAHungUpdate() {
       const pid = Number(read('hung'))
       if (!pid) return
