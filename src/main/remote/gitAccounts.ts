@@ -367,7 +367,6 @@ export const MACHINE_GH = `cd "$1" 2>/dev/null || exit 1
 [ -n "$2" ] && PATH="$PATH:$2"
 shift 2
 acct="$(git config --get koloft.account 2>/dev/null)"
-plat="$(git config --get koloft.platform 2>/dev/null)"
 ${MACHINE_TOKEN_FROM_HELPER}
 [ -n "$tok" ] || exit ${GH_SIGNED_OUT}
 command -v gh >/dev/null 2>&1 || exit ${GH_MISSING}

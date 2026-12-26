@@ -150,7 +150,16 @@ case "$plat" in
   *) exec "$real" "$@" ;;
 esac
 case "$1 $2" in
-  "auth git-credential") exec "$real" "$@" ;;
+  "auth git-credential")
+    asked="$(cat)"
+    exec <<ASKED
+$asked
+ASKED
+    if ! printf '%s\n' "$asked" | grep -qxF "host=$(git config --get koloft.host 2>/dev/null)"; then
+      unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+      exec "$real" "$@"
+    fi
+    ;;
   "auth login"|"auth logout"|"auth switch"|"auth refresh"|"auth setup-git"|"auth token"|"auth status")
     echo "koloft: this repository uses the Koloft git account $acct; manage it in Koloft Settings ▸ Connectors ▸ Git accounts." >&2
     exit 1
@@ -196,8 +205,7 @@ if [ -z "$tok" ]; then
   exit 1
 fi
 unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
-export GH_HOST=github.com GH_TOKEN="$tok" GH_ENTERPRISE_TOKEN=koloft-no-sign-in-for-this-server
-[ "$plat" = ghes ] && GH_HOST="$(git config --get koloft.host 2>/dev/null)"
+export GH_HOST="$(git config --get koloft.host 2>/dev/null)" GH_TOKEN="$tok" GH_ENTERPRISE_TOKEN=koloft-no-sign-in-for-this-server
 case "$GH_HOST" in
   github.com|*.ghe.com) ;;
   *) GH_ENTERPRISE_TOKEN="$tok" GH_TOKEN=koloft-no-sign-in-for-this-server ;;

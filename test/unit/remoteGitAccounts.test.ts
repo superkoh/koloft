@@ -800,7 +800,7 @@ describe('the gh wrapper on a machine', () => {
     const config = path.join(home, 'picked.gitconfig')
     fs.writeFileSync(
       config,
-      `[koloft]\n\taccount = github.com/bob\n\tplatform = github\n\thelper = ${helper}\n`
+      `[koloft]\n\taccount = github.com/bob\n\tplatform = github\n\thost = github.com\n\thelper = ${helper}\n`
     )
     const env = {
       PATH: `${wrapDir}:${realDir}:/usr/bin:/bin`,
@@ -823,7 +823,11 @@ describe("Koloft's own gh run on a machine", () => {
 
   function machineWhoseLoginShellSets(
     loginPath: string,
-    picked: Record<string, string> = { account: 'github.com/bob', platform: 'github' }
+    picked: Record<string, string> = {
+      account: 'github.com/bob',
+      platform: 'github',
+      host: 'github.com'
+    }
   ): {
     gh: () => ReturnType<GitMachineAccounts['gh']>
   } {
