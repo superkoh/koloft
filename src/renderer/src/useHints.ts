@@ -71,7 +71,7 @@ export function useHints(): ActiveHint | null {
     if (active || queue.length === 0) return undefined
     const next = queue[0]
     let done = false
-    let aDialogClosed = false
+    let waitedBehindAWindow = false
     let stopWaitingOnTheDialog: (() => void) | undefined
     const drop = (): void => {
       done = true
@@ -81,11 +81,14 @@ export function useHints(): ActiveHint | null {
       if (done || Date.now() < readyAt) return
       const st = useStore.getState()
       if (!hintOn(next.id, onIn(st.settings))) return drop()
-      if (st.settingsOpen || st.update.open || st.welcomeActive) return
+      if (st.settingsOpen || st.update.open || st.welcomeActive) {
+        waitedBehindAWindow = true
+        return
+      }
       if (aDialogIsOpen()) {
+        waitedBehindAWindow = true
         stopWaitingOnTheDialog ??= onceNoDialogIsOpen(() => {
           stopWaitingOnTheDialog = undefined
-          aDialogClosed = true
           tryShow()
         })
         return
@@ -109,7 +112,7 @@ export function useHints(): ActiveHint | null {
         panelShownOf(st),
         st.settings.sidebarHidden
       )
-      if (!document.querySelector(target)) return aDialogClosed ? drop() : undefined
+      if (!document.querySelector(target)) return waitedBehindAWindow ? drop() : undefined
       const seen = st.settings.hintsSeen
       drop()
       updateSettings({ hintsSeen: [...seen, next.id] })
