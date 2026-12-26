@@ -299,8 +299,9 @@ export default function App(): JSX.Element {
       cancelAnimationFrame(inner)
     }
   }, [activeTabId, switchGen, shown.gen, wokeInPlace])
+  const switchLanded = shown.gen === switchGen
   const switching =
-    activeTabId !== null && !wokeInPlace && (shown.gen !== switchGen || paintedGen !== switchGen)
+    activeTabId !== null && !wokeInPlace && (!switchLanded || paintedGen !== switchGen)
   const workbenchWidth = useStore((s) => s.workbenchWidth)
   const workbenchWidths = useStore((s) => s.workbenchWidths)
   const workbench = useStore((s) => s.workbench)
@@ -2042,7 +2043,7 @@ export default function App(): JSX.Element {
                 onCdpDone={dropCdpOp}
                 onCdpCreate={createCdpTab}
               />
-              {switching && !staged && activeTab && (
+              {switching && !(panelFull && switchLanded) && !staged && activeTab && (
                 <ResumingMask
                   title={activeSessionTitle ?? activeTab.title}
                   label="Loading session…"
