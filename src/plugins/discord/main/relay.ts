@@ -51,6 +51,8 @@ export const HELD_ASKS_CHECKED_EVERY_MS =
   (process.env.KOLOFT_TEST_BACKGROUND === '1' && Number(process.env.KOLOFT_HELD_ASKS_CHECK_MS)) ||
   30_000
 
+const A_TURN_AT_REST_HAS_SAID_ITS_REPLY_AFTER_MS = 10_000
+
 export interface Destination extends Recipient {
   channelId: string
   typeCommand(tab: string, command: string): Promise<void>
@@ -173,7 +175,7 @@ export class DiscordRelay {
   private answerGoingIn = new Map<string, Promise<void>>()
   private unreadable = new Set<string>()
   private replyLost = new Set<string>()
-  private lastSendRefused = new Set<string>()
+  private sendsRefused = new Map<string, Set<string>>()
   private shownNotSent = new Map<string, SendTo[]>()
   private sendingByTab = new Map<string, Promise<void>>()
   private sendingByChannel = new Map<string, Promise<void>>()
@@ -202,11 +204,15 @@ export class DiscordRelay {
     return this.replyLost.has(tab)
   }
 
-  private replyNotTaken(tab: string): void {
+  private atRest(tab: string): boolean {
     const status = this.d.status(tab)
-    if (!status) return
+    return status === 'waiting' || status === 'idle'
+  }
+
+  private replyNotTaken(tab: string): void {
+    if (!this.d.status(tab)) return
     this.replyLost.add(tab)
-    if (status !== 'waiting' && status !== 'idle') return
+    if (!this.atRest(tab)) return
     this.d.replyNotTaken(tab)
     this.replyLost.delete(tab)
   }
@@ -326,23 +332,30 @@ export class DiscordRelay {
     )
   }
 
-  send(channelId: string, files: DiscordFile[], text: string): Promise<void> {
-    return this.sendParts(channelId, files, splitForDiscord(toDiscordMarkdown(text)))
-  }
-
-  async sendInItsTurn(
-    tab: string,
-    channelId: string,
-    files: DiscordFile[],
-    text: string
-  ): Promise<void> {
+  async send(tab: string, channelId: string, files: DiscordFile[], text: string): Promise<void> {
+    const what = JSON.stringify([text, ...files.map((f) => f.name)])
     try {
-      await this.send(channelId, files, text)
-      this.lastSendRefused.delete(tab)
+      await this.sendParts(channelId, files, splitForDiscord(toDiscordMarkdown(text)))
+      this.sendsRefused.get(tab)?.delete(what)
     } catch (error) {
-      this.lastSendRefused.add(tab)
+      if (this.d.status(tab))
+        this.sendsRefused.set(tab, new Set([...(this.sendsRefused.get(tab) ?? []), what]))
+      if (this.atRest(tab)) this.cameToRest(tab)
       throw error
     }
+  }
+
+  cameToRest(tab: string): void {
+    if (!this.sendsRefused.get(tab)?.size) return
+    setTimeout(() => {
+      if (this.atRest(tab)) this.settleSends(tab, false)
+    }, A_TURN_AT_REST_HAS_SAID_ITS_REPLY_AFTER_MS).unref()
+  }
+
+  private settleSends(tab: string, itsReplyIsPosted: boolean): void {
+    const refused = this.sendsRefused.get(tab)
+    this.sendsRefused.delete(tab)
+    if (refused?.size && !itsReplyIsPosted) this.replyNotTaken(tab)
   }
 
   async sendParts(channelId: string, files: DiscordFile[], parts: string[]): Promise<void> {
@@ -479,10 +492,7 @@ export class DiscordRelay {
     const [next, ...rest] = this.typedNotStarted.get(tab) ?? []
     this.typedNotStarted.set(tab, rest)
     const going = before === 'working' ? this.running.get(tab) : undefined
-    if (!going) {
-      this.replyLost.delete(tab)
-      this.lastSendRefused.delete(tab)
-    }
+    if (!going) this.replyLost.delete(tab)
     const run = going ?? { took: [], joinedByWordsNotHandedOver: false }
     this.running.set(tab, run)
     if (next) run.took.push(next)
@@ -492,7 +502,7 @@ export class DiscordRelay {
   startedOver(tab: string): void {
     this.typedNotStarted.delete(tab)
     this.running.delete(tab)
-    this.lastSendRefused.delete(tab)
+    this.sendsRefused.delete(tab)
   }
 
   private typedSeenEnding(tab: string, turn: Turn, endedAfterTheNextBegan: boolean): void {
@@ -549,12 +559,12 @@ export class DiscordRelay {
     }
     this.quietTexts.set(tabId, left)
     const postsNoReply = quiet || onlyAnsweredANudge || !turn.reply.trim()
-    if (this.lastSendRefused.delete(tabId) && postsNoReply) this.replyNotTaken(tabId)
+    this.settleSends(tabId, !postsNoReply)
     if (quiet) return
     const channelId = this.d.replyChannelOf(tabId)
     if (!channelId || !reaches) return
     if (turn.cutShort === 'failed') return this.say(channelId, failedTurnDiscordText(turn))
-    if (onlyAnsweredANudge || !turn.reply.trim()) return
+    if (postsNoReply) return
     const copies = this.sendingByTab.get(tabId)
     if (!copies) return this.sayItsReply(tabId, channelId, turn.reply)
     this.cardsWaitFor(

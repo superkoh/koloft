@@ -437,7 +437,7 @@ export const start: PluginStart<
     quiet: (tabId) => !!relay && !relay.reaches(tabId),
     send: async (channelId, files, text, tabId) => {
       if (!relay) throw new Error(d.stillStarting)
-      await relay.sendInItsTurn(tabId, channelId, files, text)
+      await relay.send(tabId, channelId, files, text)
     },
     shoot: shootPage,
     cardsWaitFor: (tabId, channelId, sent) => relay?.cardsWaitFor(tabId, channelId, sent),
