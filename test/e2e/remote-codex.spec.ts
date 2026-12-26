@@ -490,7 +490,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // ADR-0039 ADR-0047 CODEX§16
-  test("E-RC-01: a Codex session there starts its own app-server on the machine in Koloft's Codex home, signed in with the Mac account's token that never lands on the machine, with its sandbox open to the network and Koloft's reply-language hook trusted and run there; it binds in the sidebar, and closing its tab ends that server", async ({
+  test("E-RC-01: a Codex session there starts its own app-server on the machine in Koloft's Codex home, signed in with the Mac account's token that never lands on the machine, told on its first start to ask first and write only in its folder, with its sandbox open to the network and Koloft's reply-language hook trusted and run there; it binds in the sidebar, and closing its tab ends that server", async ({
     env
   }) => {
     seedSettings(env, { skipPermissions: false })
@@ -512,7 +512,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       const tui = tuiCalls(env)
       expect(tui).toHaveLength(1)
       expect(tui[0]).toMatchObject({ cwd: remoteDir(env), effectiveCwd: remoteDir(env) })
-      expect(tui[0].argv).not.toContain('-s')
+      expect(tui[0].argv.join(' ')).toContain('-a on-request -s workspace-write')
       expect(serverAlive(env, server.tabId!)).toBe(true)
       const replyLanguage = machineCodexLog<{ event: string; stdout: string }>(
         env,
