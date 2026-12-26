@@ -1841,6 +1841,95 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.runner.state().live).toEqual([])
   })
 
+  describe('with "Close it" on, a new turn that begins and ends while Koloft still looks at the folder after the turn before', () => {
+    async function runWithSlowLooksAtItsFolder(): Promise<{
+      h: Harness
+      looks: { slow: boolean }
+      turnEnds: () => Promise<void>
+      everyLookIsOver: () => Promise<void>
+      card: () => string | undefined
+    }> {
+      const looks = { slow: true }
+      const underWay: (() => void)[] = []
+      const h: Harness = makeHarness([makeJob({ autoClose: true })], {
+        whatIsLeft: async () => {
+          const asItWasWhenTheLookBegan = h.flags.left
+          if (looks.slow) await new Promise<void>((over) => underWay.push(over))
+          return asItWasWhenTheLookBegan
+        }
+      })
+      await h.runner.runNow('j1')
+      h.runner.onBound('tab-1', 'sess-1')
+      return {
+        h,
+        looks,
+        turnEnds: async () => {
+          h.runner.onStatus('tab-1', 'working', 'waiting')
+          await flush()
+        },
+        everyLookIsOver: async () => {
+          expect(underWay).not.toEqual([])
+          looks.slow = false
+          for (const over of underWay.splice(0)) {
+            over()
+            await flush()
+          }
+        },
+        card: () => lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words
+      }
+    }
+
+    it('leaves the run open while the session it started is, and the run closes once that session is closed', async () => {
+      const { h, turnEnds, everyLookIsOver, card } = await runWithSlowLooksAtItsFolder()
+      h.flags.startedOpen = 1
+      await turnEnds()
+      h.runner.onStatus('tab-1', 'waiting', 'working')
+      await turnEnds()
+      await everyLookIsOver()
+      await h.fireTimers(T0 + 1 * MIN)
+
+      expect(card()).toBe('done — 1 session it started is still open')
+      expect(h.closeForGood).not.toHaveBeenCalled()
+
+      h.flags.startedOpen = 0
+      await h.fireTimers(T0 + 2 * MIN)
+      expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves the run open when that turn started a session, though the one it had started before was closed', async () => {
+      const { h, looks, turnEnds, everyLookIsOver, card } = await runWithSlowLooksAtItsFolder()
+      looks.slow = false
+      h.flags.startedOpen = 1
+      await turnEnds()
+      looks.slow = true
+      h.flags.startedOpen = 0
+      await h.fireTimers(T0 + 1 * MIN)
+
+      h.runner.onStatus('tab-1', 'waiting', 'working')
+      h.flags.startedOpen = 1
+      await turnEnds()
+      await everyLookIsOver()
+      await h.fireTimers(T0 + 2 * MIN)
+
+      expect(card()).toBe('done — 1 session it started is still open')
+      expect(h.closeForGood).not.toHaveBeenCalled()
+    })
+
+    it('leaves the run open when that turn left work not committed', async () => {
+      const { h, turnEnds, everyLookIsOver, card } = await runWithSlowLooksAtItsFolder()
+      await turnEnds()
+      h.runner.onStatus('tab-1', 'waiting', 'working')
+      h.flags.left = ['Changes not committed:\n?? report.md']
+      await turnEnds()
+      await everyLookIsOver()
+      await h.fireTimers(T0 + 1 * MIN)
+
+      expect(card()).toBe('done — waiting for you')
+      expect(h.runner.whyNotClosed('tab-1')).toBe('Changes not committed')
+      expect(h.closeForGood).not.toHaveBeenCalled()
+    })
+  })
+
   it('with "Close it" on, a finished run whose background holds only work that waits stays open, says once what it waits on, lets the next run start, and closes for good once that work is gone', async () => {
     const h = makeHarness([makeJob({ autoClose: true })])
     h.flags.busy = true
