@@ -6,7 +6,8 @@ unset KOLOFT_CLAUDE_PROGRAM KOLOFT_TOLD_AT_START
 real="$koloftscopy"
 # CC§16
 claude_still_updating() {
-  [ -s "$HOME/.koloft/claude-update-for-a-gateway" ] && [ -n "$(find "$HOME/.koloft/claude-update-for-a-gateway" -mmin -5)" ] && kill -0 "$(cat "$HOME/.koloft/claude-update-for-a-gateway")" 2>/dev/null
+  [ -e "$HOME/.koloft/claude-update-for-a-gateway" ] && [ -n "$(find "$HOME/.koloft/claude-update-for-a-gateway" -mmin -5)" ] && kupdate="$(cat "$HOME/.koloft/claude-update-for-a-gateway")" &&
+    { [ -z "$kupdate" ] || kill -0 "$kupdate" 2>/dev/null; }
 }
 while :; do
   old_ifs="$IFS"; IFS=":"
@@ -183,7 +184,7 @@ updated_to_keep_a_saved_key_from_the_gateway() {
   find "$HOME/.koloft/claude-update-for-a-gateway" -mmin +1440 -delete 2>/dev/null
   if ( set -C; echo $$ > "$HOME/.koloft/claude-update-for-a-gateway" ) 2>/dev/null; then
     set -m
-    { "$1" update; : > "$HOME/.koloft/claude-update-for-a-gateway"; } </dev/null >/dev/null 2>&1 &
+    { "$1" update; echo done > "$HOME/.koloft/claude-update-for-a-gateway"; } </dev/null >/dev/null 2>&1 &
     echo $! > "$HOME/.koloft/claude-update-for-a-gateway"
     set +m
   fi

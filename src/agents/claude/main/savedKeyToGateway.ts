@@ -18,7 +18,8 @@ export const A_SAVED_KEY_GOES_OUT_TOO = JSON.stringify({
 
 // CC§16
 export const CLAUDE_STILL_UPDATING_FN = `claude_still_updating() {
-  [ -s ${THE_UPDATE} ] && [ -n "$(find ${THE_UPDATE} -mmin -${UPDATE_IS_OVER_AFTER_MINUTES})" ] && kill -0 "$(cat ${THE_UPDATE})" 2>/dev/null
+  [ -e ${THE_UPDATE} ] && [ -n "$(find ${THE_UPDATE} -mmin -${UPDATE_IS_OVER_AFTER_MINUTES})" ] && kupdate="$(cat ${THE_UPDATE})" &&
+    { [ -z "$kupdate" ] || kill -0 "$kupdate" 2>/dev/null; }
 }`
 
 // CC§7 CC§16
@@ -28,7 +29,7 @@ export const UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN = `updated_to_keep_
   find ${THE_UPDATE} -mmin +${TRIES_AGAIN_AFTER_MINUTES} -delete 2>/dev/null
   if ( set -C; echo $$ > ${THE_UPDATE} ) 2>/dev/null; then
     set -m
-    { "$1" update; : > ${THE_UPDATE}; } </dev/null >/dev/null 2>&1 &
+    { "$1" update; echo done > ${THE_UPDATE}; } </dev/null >/dev/null 2>&1 &
     echo $! > ${THE_UPDATE}
     set +m
   fi
