@@ -82,7 +82,7 @@ export interface InboxAction {
 export type InboxLinkTo =
   | { type: 'session'; session: string }
   | { type: 'browser'; url: string }
-  | { type: 'settings'; pane: SettingsPaneId }
+  | { type: 'settings'; pane: SettingsPaneId; machine?: string }
   | { type: 'model-setting'; setting: ModelSetting }
 
 export interface InboxLink {
@@ -371,7 +371,8 @@ function checkLinks(rawLinks: unknown, warn: string[]): InboxLink[] {
       cleanTo = { type: 'session', session: to.session }
     } else if (isPlainRecord(to) && to.type === 'settings') {
       if (typeof to.pane !== 'string' || !to.pane) fail('a settings link needs a pane id')
-      cleanTo = { type: 'settings', pane: to.pane }
+      const machine = optionalString(to.machine, 'a settings link machine')
+      cleanTo = { type: 'settings', pane: to.pane, ...(machine && { machine }) }
     } else if (isPlainRecord(to) && to.type === 'model-setting') {
       const setting = cleanModelSetting(to.setting)
       if (!setting) fail('a model-setting link needs the setting it opens')

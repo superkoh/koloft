@@ -10,11 +10,14 @@ import {
   codexMissingWhoseCheckAnswersOnlyWhenLetGo,
   installAgy,
   installCodex,
+  installCodexWithNoAccount,
   ownersGemini,
   seedSettings,
   type E2EEnv
 } from './helpers/env'
+import { codexCalls } from './helpers/codex'
 import {
+  agentRow,
   expectNoCodexWhileTheCheckIsOutNorAfter,
   seedJsonl,
   settingsOnDisk,
@@ -29,6 +32,7 @@ const BEAT_FOR_A_MODAL_THAT_MUST_NOT_OPEN_MS = 3000
 const SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS = 1500
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
+const CHROMIUM_KEYCODE_OF_A_KEY_THE_INPUT_METHOD_TOOK = 229
 const FAKE_INSTALLER = path.join(__dirname, 'fixtures', 'fake-tool-installer.js')
 
 function codexInstalledOnlyLater(env: E2EEnv): string {
@@ -155,6 +159,46 @@ async function recordEveryChipText(page: Page): Promise<() => Promise<string[]>>
 
 function sidebarFolders(page: Page): Locator {
   return page.locator('.isl-sessions .ws-name')
+}
+
+function emptyFolderButton(page: Page): Locator {
+  return page.locator('.w-empty button[data-default="true"]')
+}
+
+// PLATFORM§18
+async function pressTabWhileComposingThenCommit(
+  page: Page,
+  pinyin: string,
+  word: string
+): Promise<void> {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.imeSetComposition', {
+    text: pinyin,
+    selectionStart: pinyin.length,
+    selectionEnd: pinyin.length
+  })
+  const tab = {
+    key: 'Tab',
+    code: 'Tab',
+    windowsVirtualKeyCode: CHROMIUM_KEYCODE_OF_A_KEY_THE_INPUT_METHOD_TOOK
+  }
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...tab })
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...tab })
+  await cdp.send('Input.insertText', { text: word })
+}
+
+async function showWelcomeAgain(page: Page): Promise<void> {
+  await page.locator('.tb-ico[title="Settings"]').click()
+  await page.locator('.set-ni', { hasText: 'Welcome' }).click()
+  await page
+    .locator('.settings-modal .set-row button.mini', { hasText: 'Show welcome again' })
+    .click()
+}
+
+async function openDefaultMethod(page: Page): Promise<Locator> {
+  await page.locator('.tb-ico[title="Settings"]').click()
+  await page.getByRole('tab', { name: 'Sessions', exact: true }).click()
+  return page.getByRole('button', { name: 'Default session method' })
 }
 
 test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
@@ -948,6 +992,176 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await expect(tag).toContainText('Claude')
       await ask.press('Tab')
       await expect(tag).toContainText('Antigravity')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('T-OB-26: the agent clicked last on screen 3, though not signed in, is what an empty folder’s button offers once Skip setup closes the welcome; on a welcome shown again the one Tab picked last takes its place at Esc, while Shift+Tab, a Tab that belongs to an input method and one pressed as the welcome fades out pick none; which agents are on never changes', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const enabled = { claude: true, codex: true, agy: false }
+    firstRun(env, { hintsOff: true, sessionMethods: { defaultBackend: 'claude', enabled } })
+    installCodexWithNoAccount(env)
+    terminalSession(env, env.workspaces.a, 'Claude one', 2 * HOUR)
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await advanceTo(page, 3)
+      const tabs = welcome(page).locator('.wl-seg button')
+      await tabs.filter({ hasText: 'Claude Code' }).click()
+      await tabs.filter({ hasText: 'Codex' }).click()
+      await expect(primary(page)).toHaveText(/Sign in to Codex/)
+      await welcome(page).locator('.wl-skip').click()
+
+      await expect(welcome(page)).toHaveCount(0, { timeout: 20_000 })
+      await expect(emptyFolderButton(page)).toHaveText('＋ New Codex session', { timeout: 20_000 })
+      await expect
+        .poll(() => settingsOnDisk(env).sessionMethods, { timeout: 20_000 })
+        .toEqual({ defaultBackend: 'codex', enabled })
+
+      await showWelcomeAgain(page)
+      await advanceTo(page, 4)
+      const ask = welcome(page).locator('.wl-ask input')
+      const tag = welcome(page).locator('.wl-agtag')
+      await expect(tag).toContainText('Claude')
+      await ask.press('Tab')
+      await expect(tag).toContainText('Codex')
+      await ask.press('Tab')
+      await expect(tag).toContainText('Claude')
+      await ask.press('Shift+Tab')
+      await expect(primary(page)).toBeFocused()
+      await expect(tag).toContainText('Claude')
+      await ask.focus()
+      await pressTabWhileComposingThenCommit(page, 'nihao', '你好')
+      await expect(ask).toHaveValue('你好')
+      await expect(tag).toContainText('Claude')
+      await expect(ask).toBeFocused()
+      const closeWithATabRightBehindIt = [page.keyboard.press('Escape'), page.keyboard.press('Tab')]
+      await Promise.all(closeWithATabRightBehindIt)
+
+      await expect(welcome(page)).toHaveCount(0, { timeout: 20_000 })
+      await expect(emptyFolderButton(page)).toHaveText('＋ New Claude session', { timeout: 20_000 })
+      await expect
+        .poll(() => settingsOnDisk(env).sessionMethods, { timeout: 20_000 })
+        .toEqual({ defaultBackend: 'claude', enabled })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('T-OB-27: the agent picked by clicking the label beside the last screen’s prompt box runs the session Start opens, and is then the Default method in Settings ▸ Sessions', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    firstRun(env, { hintsOff: true })
+    installCodex(env)
+    terminalSession(env, env.workspaces.a, 'Claude one', 2 * HOUR)
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await advanceTo(page, 4)
+      const tag = welcome(page).locator('.wl-agtag')
+      await expect(tag).toContainText('Claude')
+      await tag.click()
+      await expect(tag).toContainText('Codex')
+      await welcome(page).locator('.wl-ask input').fill('explain this project')
+      await welcome(page).getByRole('button', { name: 'Start', exact: true }).click()
+
+      await expect.poll(() => codexCalls(env).length, { timeout: 40_000 }).toBe(1)
+      expect(codexCalls(env)[0].argv).toContain('explain this project')
+      await expect(welcome(page)).toHaveCount(0, { timeout: 20_000 })
+      await expect(await openDefaultMethod(page)).toHaveText('Codex')
+      await expect
+        .poll(() => settingsOnDisk(env).sessionMethods, { timeout: 20_000 })
+        .toMatchObject({ defaultBackend: 'codex' })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('T-OB-28: the default is the agent the person chose last: never one the welcome shows by itself, as the one used last or on the jump back to sign it in, not even after another was picked by hand; and one set in Settings while the welcome stands aside for a sign-in stays, whatever was picked on the welcome before', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const sessionMethods = {
+      defaultBackend: 'claude',
+      enabled: { claude: true, codex: true, agy: true }
+    }
+    firstRun(env, { hintsOff: true, sessionMethods })
+    installCodexWithNoAccount(env)
+    installAgy(env)
+    codexThreadIn(env, env.workspaces.a, 'Codex one', 600)
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      const shown = welcome(page).locator('.wl-seg button.on')
+      const toTheLastScreenWithCodexShownUnasked = async (): Promise<void> => {
+        await advanceTo(page, 3)
+        await expect(shown).toHaveText(/Codex.*last used/)
+        await welcome(page).locator('button', { hasText: 'I’ll sign in later' }).click()
+        await expectStep(page, 4)
+      }
+      await toTheLastScreenWithCodexShownUnasked()
+      const ask = welcome(page).locator('.wl-ask input')
+      await ask.fill('explain this project')
+      await ask.press('Enter')
+      await expectStep(page, 3)
+      await expect(shown).toContainText('Codex')
+      await page.keyboard.press('Escape')
+
+      await expect(welcome(page)).toHaveCount(0, { timeout: 20_000 })
+      await expect.poll(() => settingsOnDisk(env).onboardingSeen, { timeout: 20_000 }).toBe(true)
+      expect(settingsOnDisk(env).sessionMethods).toEqual(sessionMethods)
+      await expect(emptyFolderButton(page)).toHaveText('＋ New Claude session')
+
+      await showWelcomeAgain(page)
+      await toTheLastScreenWithCodexShownUnasked()
+      const tag = welcome(page).locator('.wl-agtag')
+      await tag.click()
+      await expect(tag).toContainText('Antigravity')
+      await expect(primary(page)).toHaveText(/Resume “Codex one”/)
+      await primary(page).click()
+      await expectStep(page, 3)
+      await expect(shown).toContainText('Codex')
+      await page.keyboard.press('Escape')
+
+      await expect(welcome(page)).toHaveCount(0, { timeout: 20_000 })
+      await expect(emptyFolderButton(page)).toHaveText('＋ New Antigravity session', {
+        timeout: 20_000
+      })
+      await expect
+        .poll(() => settingsOnDisk(env).sessionMethods, { timeout: 20_000 })
+        .toEqual({ ...sessionMethods, defaultBackend: 'agy' })
+
+      fs.writeFileSync(path.join(env.home, 'fake-codex-login-waits'), '')
+      await showWelcomeAgain(page)
+      await advanceTo(page, 3)
+      await welcome(page).locator('.wl-seg button', { hasText: 'Codex' }).click()
+      await expect(primary(page)).toHaveText(/Sign in to Codex/)
+      await primary(page).click()
+      await expect(page.locator('.wl-aside')).toBeVisible({ timeout: 20_000 })
+      const defaultMethod = await openDefaultMethod(page)
+      await defaultMethod.click()
+      await agentRow(page, 'Claude').click()
+      await expect(defaultMethod).toHaveText('Claude')
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.settings-modal')).toHaveCount(0)
+      await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
+      await expectStep(page, 3)
+      await welcome(page).locator('.wl-skip').click()
+
+      await expect(welcome(page)).toHaveCount(0, { timeout: 20_000 })
+      await openDefaultMethod(page)
+      await expect(defaultMethod).toHaveText('Claude')
+      expect(settingsOnDisk(env).sessionMethods).toEqual(sessionMethods)
     } finally {
       await quitAndClose(app)
     }

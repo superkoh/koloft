@@ -45,6 +45,7 @@ import { rowsWithSub } from './helpers/blackbox'
 import { startFakeDiscord, type FakePost, type FakeThread } from './helpers/fakeDiscord'
 import {
   codexCalls,
+  codexsOwnScreenShowsItsTurnEnded,
   everythingTheStandInModelGot,
   makeTheOldConversations,
   oldConversationsGoBackToThePerson,
@@ -229,7 +230,6 @@ const KEEP_THE_MODEL_CHOICE = '2. Use existing model'
 const A_RETIRING_MODEL_KOLOFT_SWITCHES_FROM = 'retires on'
 const aModelPageKoloftLeavesAlone = (screen: string): boolean =>
   screen.includes(KEEP_THE_MODEL_CHOICE) && !screen.includes(A_RETIRING_MODEL_KOLOFT_SWITCHES_FROM)
-const CODEX_PRINTS_ONCE_ITS_TASK_ENDED = 'Worked for'
 const REFUSED_AN_OPEN_THAT_CANNOT_START_A_BROWSER =
   'playwright-cli did not run: this command cannot write /home/kuser/.cache/ms-playwright'
 // CODEX§16
@@ -3385,18 +3385,12 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           const threadOfTheTab = async (): Promise<string> =>
             (await sessionOfTheTab())?.sessionId ?? ''
           const firstThread = await threadOfTheTab()
-          // CODEX§21
-          const turnEndedOnCodexsOwnScreenWithNothingAsked = async (): Promise<boolean> => {
+          const turnEndedWithNothingAsked = async (): Promise<boolean> => {
             const session = await sessionOfTheTab()
-            return (
-              session?.turnOver === true &&
-              session.status !== 'approval' &&
-              (await terminalText(page, tabId)).includes(CODEX_PRINTS_ONCE_ITS_TASK_ENDED)
-            )
+            return session?.turnOver === true && session.status !== 'approval'
           }
-          await expect
-            .poll(turnEndedOnCodexsOwnScreenWithNothingAsked, { timeout: 60_000 })
-            .toBe(true)
+          await expect.poll(turnEndedWithNothingAsked, { timeout: 60_000 }).toBe(true)
+          await codexsOwnScreenShowsItsTurnEnded(page, tabId)
           runOnTarget(lab, 'kuser', 'rm .koloft/codex-home/rules/koloft-browser.rules')
           await page.evaluate((id) => window.api.terminal.write(id, '/new'), tabId)
           await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
@@ -3499,6 +3493,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await readsButCannotWrite(resumed, thread, 4)
 
         await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 60_000 })
+        await codexsOwnScreenShowsItsTurnEnded(page, resumed)
         await page.evaluate((id) => window.api.terminal.write(id, '/new'), resumed)
         await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
         await page.evaluate((id) => window.api.terminal.write(id, '\r'), resumed)
@@ -3621,6 +3616,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         }
 
         const newConversationIn = async (tabId: string, thread: string): Promise<string> => {
+          await codexsOwnScreenShowsItsTurnEnded(page, tabId)
           await typeIn(tabId, '/new')
           await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
           await typeIn(tabId, '\r')
