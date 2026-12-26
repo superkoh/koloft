@@ -26,7 +26,7 @@ import {
   type PinnedWorkspace,
   type PlacedRow
 } from './placedRows'
-import { RepliesOwed } from './repliesOwed'
+import { RepliesOwed, takenBy } from './repliesOwed'
 import { StarterTurns } from './starterTurns'
 import { ReportsToStarters } from './reportsToStarters'
 import { howToCloseAgain } from './sessionClose'
@@ -35,7 +35,6 @@ import { inboxVerb, type InboxVerbDeps } from './inboxVerb'
 import {
   BACKEND_LABEL,
   SESSION_BACKENDS,
-  aMessageDuringATurnWaitsForItsOwnTurn,
   backendIdOf,
   effectiveBackend,
   kindsOf,
@@ -51,7 +50,13 @@ import {
   withoutBlankEdges
 } from './messageText'
 import { saidNoWithoutTheWords } from './dialog'
-import { UNSENT_WORDS_IN_THE_WAY, type AnswerReader, type SaysWords } from './sessionAsks'
+import {
+  NO_LONGER_OPEN,
+  ONLY_IN_THE_TERMINAL,
+  UNSENT_WORDS_IN_THE_WAY,
+  type AnswerReader,
+  type SaysWords
+} from './sessionAsks'
 import { freshWorktreeName } from '@shared/sessionRoute'
 import {
   formatRemoteKey,
@@ -488,7 +493,8 @@ export interface SessionVerbDeps extends Pick<
   answer(
     tabId: string,
     reply: string,
-    reader: Required<Pick<AnswerReader, 'byASession' | 'sayAsItsOwnMessage'>>
+    reader: Required<Pick<AnswerReader, 'byASession' | 'sayAsItsOwnMessage'>> &
+      Pick<AnswerReader, 'askId'>
   ): Promise<string | undefined>
   undelivered(callerTab: string, target: Target, why: string): void
   command(
@@ -498,6 +504,7 @@ export interface SessionVerbDeps extends Pick<
     tellCaller: (said: string) => void
   ): Promise<string>
   screen(tabId: string): Promise<SessionScreen>
+  waitingAskId(tabId: string): Promise<string | undefined>
   rowNote(key: string): string | undefined
   announceStarting(starting: SessionStarting): Promise<string[]>
   announceStarted(started: SessionStarted): Promise<string[]>
@@ -952,7 +959,11 @@ function matchAmong({ all, names }: NamedRows, ref: string): Parsed<PlacedRow> {
   return fail(noSuchSession(ref))
 }
 
-async function readSession(d: SessionVerbDeps, rest: string[]): Promise<AgentReply> {
+async function readSession(
+  d: SessionVerbDeps,
+  rest: string[],
+  showScreen: (tabId: string, sessionId: string) => Promise<SessionScreen>
+): Promise<AgentReply> {
   const args = parseReadArgs(rest)
   if (!args.ok) return refused(args.error, EXIT_USAGE)
   const { ref, last } = args.value
@@ -963,7 +974,7 @@ async function readSession(d: SessionVerbDeps, rest: string[]): Promise<AgentRep
   const said = turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`
   if (!live || !d.asking(live.tabId)) return answered(said)
   // CC§2
-  const screen = formatScreen(title, await d.screen(live.tabId))
+  const screen = formatScreen(title, await showScreen(live.tabId, row.id))
   return answered([said, '', waitsWithWordsOnScreen(title), screen].join('\n'))
 }
 
@@ -1062,6 +1073,16 @@ const NO_WORKTREE_IN_OWN_FOLDER =
 const COMMAND_USAGE = `koloft session command: give an id or name (or "me" for yourself), then one slash command, like: koloft session command fix-login /compact`
 const SCREEN_USAGE = `koloft session screen: give an id or name (or "me" for yourself), like: koloft session screen fix-login`
 const KEYS_USAGE = `koloft session keys: give an id or name, then the keys to press in order, like: koloft session keys fix-login Down Enter`
+
+const SAW_NO_ASK = ''
+
+function lookAgain(ref: string, seen: string | undefined): string {
+  const why =
+    seen === SAW_NO_ASK
+      ? 'Koloft saw no question in it when you last looked, so this answer went nowhere.'
+      : NO_LONGER_OPEN
+  return `${why} Look again with koloft session screen ${asArgument(ref)}, then answer what it asks now.`
+}
 
 function seeAndPress(ref: string): string {
   const arg = asArgument(ref)
@@ -1193,6 +1214,24 @@ export function sessionVerb(
   const mightNotTakeItNow = (backend: BackendId, tab: string): Promise<boolean> =>
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
   const repliesOwed = new RepliesOwed()
+  const asksShown = new Map<string, Map<string, string>>()
+  const lookedAt = (looker: string, tab: string, sessionId: string, askId: string): void => {
+    for (const place of [tab, sessionId])
+      asksShown.set(place, (asksShown.get(place) ?? new Map<string, string>()).set(looker, askId))
+  }
+  const showScreen = async (
+    caller: AgentCaller,
+    tab: string,
+    sessionId: string
+  ): Promise<SessionScreen> => {
+    const looker = caller.session.sessionId
+    lookedAt(looker, tab, sessionId, SAW_NO_ASK)
+    const askId = await d.waitingAskId(tab)
+    const screen = await d.screen(tab)
+    const wasSeen = !('error' in screen) && caller.stillWaiting?.() !== false
+    if (askId && wasSeen) lookedAt(looker, tab, sessionId, askId)
+    return screen
+  }
   const onItsWay = new Map<string, number>()
   const messagedBy = new Map<string, NotAnswered[]>()
   const starterTurns = new StarterTurns()
@@ -1312,12 +1351,7 @@ export function sessionVerb(
     return onItsWayTo(tab, async () => {
       const senderPermission = modeFor(tab)
       const closed = await d.closeTheQuestionOfANudge(tab, until, senderPermission)
-      const owed = assist
-        ? {
-            owner: assist,
-            asked: aMessageDuringATurnWaitsForItsOwnTurn(t.backend) ? text : undefined
-          }
-        : undefined
+      const owed = assist ? { owner: assist, asked: text.trim() } : undefined
       const sent = await repliesOwed
         .owing(tab, owed, () =>
           sendInto(t, tab, text, sentBy, senderPermission, until, wroteTheOpening)
@@ -1480,17 +1514,8 @@ export function sessionVerb(
 
   const answeredItsMessages = (tabId: string, turn: Turn): void => {
     const notAnswered = messagedBy.get(tabId) ?? []
-    const said = turn.said.map((line) => line.text)
-    const longestFirst = [...notAnswered].sort(
-      (a, b) => (b.text?.length ?? 0) - (a.text?.length ?? 0)
-    )
-    for (const message of longestFirst) {
-      const { text } = message
-      const line = text ? said.findIndex((words) => words.includes(text)) : -1
-      if (!text || line < 0) continue
-      said[line] = said[line].replace(text, () => '')
+    for (const message of takenBy(turn, notAnswered))
       notAnswered.splice(notAnswered.indexOf(message), 1)
-    }
   }
 
   const turnEnded = (
@@ -1513,7 +1538,6 @@ export function sessionVerb(
       (owedStarter === starter?.sessionId ||
         reportsToStarters.starterTookThemAll(tabId, owedStarter))
     if (!endedAfterTheNextBegan) reportsToStarters.forget(tabId)
-    if (reportReached) repliesOwed.forgetSession(tabId)
     const failedReply = turn.cutShort === 'failed' ? formatFailedTurnReply(turn) : undefined
     const starterBody = lastReply ?? turn.reply
     const starterFailedReply =
@@ -1540,7 +1564,8 @@ export function sessionVerb(
       return true
     }
     const turnForOwed = failedReply ? { ...turn, reply: failedReply } : turn
-    if (repliesOwed.turnEnded(tabId, turnForOwed, handTo, endedAfterTheNextBegan)) return true
+    const payOwner = reportReached ? (): boolean => false : handTo
+    if (repliesOwed.turnEnded(tabId, turnForOwed, payOwner, endedAfterTheNextBegan)) return true
     if (!starter || !forItsStarter || reported) return false
     const saidSomething = !!starterReply.trim()
     if (!saidSomething && endedAfterTheNextBegan) return false
@@ -1670,7 +1695,7 @@ export function sessionVerb(
     const t = 'ok' in found ? rowTarget(d, found.value) : found
     if (sub === 'screen')
       return t.tabId
-        ? answered(formatScreen(t.name, await d.screen(t.tabId)))
+        ? answered(formatScreen(t.name, await showScreen(caller, t.tabId, t.key)))
         : refused(`koloft session screen: ${t.name} is not open, so it has no screen.`)
     if (sub === 'stop') {
       if (!t.tabId) return refused(`koloft session stop: ${t.name} is not open.`)
@@ -1711,16 +1736,28 @@ export function sessionVerb(
           .catch((error: unknown) => refused(errorText(error)))
         return sent.exit === 0 ? undefined : sent.text
       }
+      const looker = caller.session.sessionId
+      const seen = asksShown.get(tab)?.get(looker) ?? asksShown.get(t.key)?.get(looker)
       const error = await repliesOwed.owing(
         tab,
-        { owner: caller.session.sessionId },
-        () => d.answer(tab, text, { byASession: true, sayAsItsOwnMessage: sayAsTheCallersMessage }),
+        { owner: looker },
+        () =>
+          d.answer(tab, text, {
+            byASession: true,
+            askId: seen,
+            sayAsItsOwnMessage: sayAsTheCallersMessage
+          }),
         (e) => e !== undefined && !saidNoWithoutTheWords(e)
       )
       if (!error) return answered(`Answered ${t.name}.`)
-      const keysWouldDoHarm = error === UNSENT_WORDS_IN_THE_WAY
+      if (error === NO_LONGER_OPEN)
+        return refused(`koloft session answer: ${t.name}: ${lookAgain(ref, seen)}`)
+      if (error === ONLY_IN_THE_TERMINAL)
+        return refused(
+          `koloft session answer: ${t.name}: ${error} To see what it asks now, run koloft session screen ${asArgument(ref)}.`
+        )
       return refused(
-        saidNoWithoutTheWords(error) || keysWouldDoHarm
+        saidNoWithoutTheWords(error) || error === UNSENT_WORDS_IN_THE_WAY
           ? `koloft session answer: ${t.name}: ${error}`
           : `koloft session answer: ${t.name}: ${error} ${seeAndPress(ref)}`
       )
@@ -1757,7 +1794,8 @@ export function sessionVerb(
         ).join('\n')
       )
     }
-    if (sub === 'read') return readSession(d, rest)
+    if (sub === 'read')
+      return readSession(d, rest, (tab, sessionId) => showScreen(caller, tab, sessionId))
     if (sub === 'list') {
       const listsOther = rest.length === 2 && rest[0] === '--workspace'
       if (rest.length > 0 && !listsOther) return refused(LIST_USAGE, EXIT_USAGE)
@@ -1892,6 +1930,8 @@ export function sessionVerb(
   }
 
   const tabMoved = (oldTabId: string, newTabId: string): void => {
+    const shown = asksShown.get(oldTabId)
+    if (shown) asksShown.set(newTabId, shown)
     names.moved(oldTabId, newTabId)
     repliesOwed.moved(oldTabId, newTabId)
     starterTurns.moved(oldTabId, newTabId)
@@ -2059,7 +2099,8 @@ export function sessionVerb(
           permission,
           // ADR-0026
           trustFolder: !worktree && place.isPinned,
-          firstPrompt: spec.task
+          firstPrompt: spec.task,
+          startedFor: spec.startedFor
         })
         .catch((error) => {
           launchError = errorText(error)
@@ -2094,6 +2135,7 @@ export function sessionVerb(
     stopWaiting,
     tabClosed: (tabId) => {
       onItsWay.delete(tabId)
+      asksShown.delete(tabId)
       repliesOwed.forget(tabId)
       starterTurns.forget(tabId)
       messagedBy.delete(tabId)
