@@ -32,7 +32,7 @@ export async function agyHeldElsewhere(machine: Machine, conversationId: string)
   return (await machine.run(agyHeldCmd(conversationId))).code === AGY_HELD_ELSEWHERE_EXIT
 }
 
-async function callAgyApi(
+export async function callAgyApi(
   machine: Machine,
   tmuxName: string,
   conversationId: string,

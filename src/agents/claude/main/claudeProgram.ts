@@ -1,9 +1,8 @@
 import os from 'os'
-import path from 'path'
 import { execFile } from 'child_process'
 import type { BackendAvailability } from '@shared/types'
 import { AgentProgram } from '@agents/kit/main/agentProgram'
-import type { OwnCopy } from '@agents/kit/main/ownCopy'
+import { thatTheirsIsNewer, type OwnCopy, type ToldOnce } from '@agents/kit/main/ownCopy'
 import { isNewer } from '../../../main/releaseNotes'
 import type { ListOfTestedVersions } from '../../../main/testedVersions'
 import { agent } from '../agent'
@@ -13,7 +12,7 @@ import { CLAUDE_NOT_INSTALLED, claudeOwnCopy, claudeVersionsNow } from './claude
 export interface ClaudeForATab {
   koloftsCopy?: { binary: string; updatesPlugins: boolean }
   toldInTheTab?: string
-  toldToThePersonOnce?: { words: string; markOnceTold: string }
+  toldToThePersonOnce?: ToldOnce
 }
 
 const THE_PERSONS_OWN: ClaudeForATab = {}
@@ -137,7 +136,7 @@ export class ClaudeProgram {
 
   async forATabIn(folder: string): Promise<ClaudeForATab> {
     if (!this.mayRunItsCopy) return THE_PERSONS_OWN
-    await this.program.lookAgainIfAProgramChanged()
+    await this.program.lookAgainIfAFileChanged()
     await this.program.availability()
     if (this.couldNotTell) return THE_PERSONS_OWN
     const { available, reason } = await this.program.availabilityForATab()
@@ -155,17 +154,14 @@ export class ClaudeProgram {
     return {
       koloftsCopy: { binary, updatesPlugins },
       toldToThePersonOnce: newerOfTheirs
-        ? {
-            words: `Koloft runs ${product} ${version}, the version it is tested with. Your own is ${newerOfTheirs}, so models and features that are new in it may be missing here.`,
-            markOnceTold: path.join(this.cli.folderOf(version), 'told-theirs-is-newer')
-          }
+        ? thatTheirsIsNewer(product, version, newerOfTheirs, this.cli.folderOf(version))
         : undefined
     }
   }
 
   async envForAOneShot(): Promise<Record<string, string>> {
     if (!this.mayRunItsCopy) return {}
-    await this.program.lookAgainIfAProgramChanged()
+    await this.program.lookAgainIfAFileChanged()
     await this.program.availability()
     const copy = await this.theCopyIn(os.tmpdir())
     return copy && !copy.givesWayToTheirs
