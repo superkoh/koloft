@@ -64,6 +64,7 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
       startedOver: () => {},
       turnEnded: () => {},
       stoppedAsking: say('relay.stoppedAsking'),
+      cameToRest: say('relay.cameToRest'),
       askedAtItsState: say('relay.askedAtItsState'),
       modelBusy: () => {}
     }),
@@ -89,6 +90,7 @@ describe('what each plugin does when a session changes state, finishes a tool, e
       'attention.stateChanged t1 approval waiting',
       'cron.onStatus t1 approval waiting',
       'relay.stoppedAsking t1',
+      'relay.cameToRest t1',
       'typing.refresh t1'
     ])
   })
@@ -109,6 +111,19 @@ describe('what each plugin does when a session changes state, finishes a tool, e
       const { moments, calls } = wired()
       void moments.announce(STATE_CHANGED, edge)
       expect(calls.filter((c) => c.startsWith('replies.'))).toEqual(expected)
+    }
+  })
+
+  it('Discord hears that a session came to rest when it waits or idles, not when it works or asks', () => {
+    for (const [next, expected] of [
+      ['waiting', ['relay.cameToRest t1']],
+      ['idle', ['relay.cameToRest t1']],
+      ['working', []],
+      ['approval', []]
+    ] as const) {
+      const { moments, calls } = wired()
+      void moments.announce(STATE_CHANGED, { tabId: 't1', prev: undefined, next })
+      expect(calls.filter((c) => c.startsWith('relay.cameToRest'))).toEqual(expected)
     }
   })
 

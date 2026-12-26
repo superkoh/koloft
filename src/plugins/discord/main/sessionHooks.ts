@@ -59,6 +59,7 @@ export function discordFollowsEachTurn<Ask>(
         endedAfterTheNextBegan: boolean
       ): void
       stoppedAsking(tabId: string): void
+      cameToRest(tabId: string): void
       askedAtItsState(tabId: string, ask: Ask): void
       modelBusy(tabId: string): void
     }>
@@ -105,6 +106,7 @@ export function discordFollowsEachTurn<Ask>(
   moments.listen(plugin.id, STATE_CHANGED, ({ tabId, next }) => {
     const asksOnDiscord = !!d.askChannelOf(tabId)
     if (next !== 'approval') d.relay()?.stoppedAsking(tabId)
+    if (next === 'waiting' || next === 'idle') d.relay()?.cameToRest(tabId)
     if (asksOnDiscord && (next === 'approval' || next === 'waiting'))
       void d.pendingAskOf(tabId).then((ask) => {
         if (ask) return d.relay()?.askedAtItsState(tabId, ask)
