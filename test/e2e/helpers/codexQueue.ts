@@ -83,7 +83,7 @@ async function theTabsOnceTheyAreBack(
   return { page, home, codexId, codexTab: codexTab!, senderTab: senderTab! }
 }
 
-export async function messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll(
+export async function messagesWaitForATurnAndRunByThemselvesOnceItEndsOrIsStoppedWithEsc(
   tab: CodexTabWithASender
 ): Promise<void> {
   const { page, home, codexTab } = tab
@@ -102,12 +102,21 @@ export async function messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll(
   await typeIn(page, codexTab, 'hold on\r')
   await expect(row).toHaveClass(/\bst-working\b/, within)
   await isSent(tab, 'sent while it works')
+  await isSent(tab, 'sent while it works too')
   await typeIn(page, codexTab, ESC)
+  const answeredAfterTheEsc = [
+    'approve it',
+    'sent while it asks',
+    'sent while it works',
+    'sent while it works too'
+  ]
+  await expect.poll(answered, within).toEqual(answeredAfterTheEsc)
   await expect(row).toHaveClass(/\bst-waiting\b/, within)
-  await isSent(tab, 'sent after Esc')
-  await expect
-    .poll(answered, within)
-    .toEqual(['approve it', 'sent while it asks', 'sent while it works', 'sent after Esc'])
+
+  await asksForAnApproval(tab)
+  await isSent(tab, 'sent while it asks again')
+  await typeIn(page, codexTab, ESC)
+  await expect.poll(answered, within).toEqual([...answeredAfterTheEsc, 'sent while it asks again'])
 }
 
 export async function messagesWaitForAnApproval(tab: CodexTabWithASender): Promise<void> {
