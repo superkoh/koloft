@@ -40,17 +40,24 @@ export const AGY_KEY_FROM_KOLOFT = 'KOLOFT_AGY_KEY'
 export const AGY_SIGN_IN_FROM_KOLOFT = 'KOLOFT_AGY_SIGN_IN'
 
 // AGY§8 AGY§19
-export const AGY_BRAIN_FLAGS = [
+const onlyConversations = (conversations: string[]): string[] => [
+  ...conversations.flatMap((conversation) => [
+    `--include=/${conversation}/`,
+    `--include=/${conversation}/*.md.metadata.json`,
+    `--include=/${conversation}/*.md`,
+    `--include=/${conversation}/.system_generated/`,
+    `--include=/${conversation}/.system_generated/logs/`,
+    `--include=/${conversation}/.system_generated/logs/transcript.jsonl`
+  ]),
+  '--exclude=*'
+]
+// PLATFORM§34
+export const AGY_BRAIN_FLAGS = ['--inplace', '-m', '--delete', ...onlyConversations(['*'])]
+// PLATFORM§34
+export const agyBrainFlagsForConversations = (ids: string[]): string[] => [
   '--inplace',
   '-m',
-  '--delete',
-  '--include=/*/',
-  '--include=/*/*.md.metadata.json',
-  '--include=/*/*.md',
-  '--include=/*/.system_generated/',
-  '--include=/*/.system_generated/logs/',
-  '--include=/*/.system_generated/logs/transcript.jsonl',
-  '--exclude=*'
+  ...onlyConversations(ids)
 ]
 export const AGY_REMOTE_GEMINI = '.gemini'
 export const AGY_REMOTE_BRAIN = `${AGY_REMOTE_GEMINI}/${AGY_APP_DIR}/brain`
