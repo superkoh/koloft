@@ -1,3 +1,4 @@
+import type { LimitsOfAThread } from './codexProjectSettings'
 import { PLAN_READY, type BackgroundItem } from '@shared/types'
 import { codexEditTarget, codexItemDid, codexTaskName } from './codexItemDid'
 import type { SessionEvent } from '@shared/sessionEvent'
@@ -107,6 +108,7 @@ export interface ThreadOpened {
   change: 'replace' | 'switch'
   approver?: string
   approverIsTheirPick: boolean
+  limits: LimitsOfAThread
   forkedNowFrom?: string | null
 }
 
@@ -115,6 +117,7 @@ export type CodexEvent =
   | ThreadOpened
   | { type: 'turn-failed'; message: string }
   | { type: 'left-turn'; threadId: string; news: UnseenTurnNews }
+  | { type: 'interrupted'; threadId: string }
 
 const TURN_EVENT: Record<Turn, CodexEvent> = {
   working: { type: 'prompt' },
@@ -257,7 +260,8 @@ const CLIENT_METHODS_OBSERVED = [
   ...THREAD_OPENERS,
   'thread/unsubscribe',
   'thread/settings/update',
-  'turn/start'
+  'turn/start',
+  'turn/steer'
 ]
 const SERVER_METHODS_OBSERVED = [
   'item/started',
@@ -395,6 +399,7 @@ export class CodexObservation {
   private editing = new Map<string, string>()
   private startedToolItems = new Set<string>()
   private queuedByKoloft = new Map<string, QueuedByKoloft>()
+  private steersNotReadYet = new Set<string>()
   private serverWasReplaced = false
   private endedUnseen = new Map<string, string>()
   private unseen = new UnseenTurns((threadId, news) =>
@@ -675,6 +680,9 @@ export class CodexObservation {
         this.requests.set(id, { method, generation: this.generation, threadId: this.threadId })
       }
       if (method === 'turn/start' && p.threadId === this.threadId) this.unsubscribed = false
+      // CODEX§17
+      if (method === 'turn/steer' && typeof p.clientUserMessageId === 'string')
+        this.steersNotReadYet.add(p.clientUserMessageId)
       // CODEX§11
       if (method === 'thread/settings/update')
         this.approverPickedInThisTab =
@@ -751,6 +759,7 @@ export class CodexObservation {
         change: req.method === 'thread/start' ? 'replace' : 'switch',
         approver: nonEmptyString(result.approvalsReviewer),
         approverIsTheirPick: !!req.namesTheirPick,
+        limits: { approvalPolicy: result.approvalPolicy, sandbox: result.sandbox },
         forkedNowFrom: req.method === 'thread/fork' ? thread.forkedFromId : undefined
       })
       if (leftAtWork) this.unseen.tellNow(leftAtWork)
@@ -794,6 +803,7 @@ export class CodexObservation {
       item.type === 'userMessage' &&
       typeof item.clientId === 'string'
     ) {
+      this.steersNotReadYet.delete(item.clientId)
       const sent = this.queuedByKoloft.get(item.clientId)
       if (sent) {
         sent.started = true
@@ -849,6 +859,7 @@ export class CodexObservation {
     } else if (method === 'turn/started') {
       const turn = record(p.turn)
       this.turnsStarted++
+      this.steersNotReadYet.clear()
       if (typeof turn.id === 'string') {
         this.liveTurns.add(turn.id)
         this.leftRunning?.turns.started(this.threadId, turn.id)
@@ -923,6 +934,10 @@ export class CodexObservation {
             ...(turnError && { error: turnError })
           }
         })
+      // CODEX§17
+      const theScreenStartsTheNextTurn = this.steersNotReadYet.size > 0
+      if (cutShort === 'interrupted' && !theScreenStartsTheNextTurn)
+        this.emit({ type: 'interrupted', threadId: this.threadId })
     } else if (method === 'thread/name/updated' && typeof p.threadName === 'string') {
       this.emit({ type: 'title', title: p.threadName })
     } else if (method === 'thread/tokenUsage/updated') {

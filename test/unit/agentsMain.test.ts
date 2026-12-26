@@ -106,7 +106,7 @@ const agentsWithAccounts = (ids: readonly AgentId[], asked: string[] = []): Agen
 }
 
 describe('the agents registered with their main-process side', () => {
-  it('asks the agent that was named, and no other, for its one-shot target, its one-shot command and the model list of one account it names', async () => {
+  it('asks the agent that was named, and no other, for its one-shot target, its one-shot command, the command that installs it and the model list of one account it names', async () => {
     const agents = new AgentsMain()
     for (const id of AGENT_IDS)
       agents.register({
@@ -115,10 +115,12 @@ describe('the agents registered with their main-process side', () => {
         catalog: catalogOf(id),
         tools: toolsOf(id),
         accounts: accountsThatAreNeverAsked,
-        ...PARTS_THE_TEST_DOES_NOT_USE
+        ...PARTS_THE_TEST_DOES_NOT_USE,
+        installCommand: () => `install ${id}`
       })
 
     for (const id of AGENT_IDS) {
+      expect(agents.installCommand(id)).toBe(`install ${id}`)
       expect((await agents.oneShotTarget(id, undefined, {}))?.binary).toBe(`the ${id} program`)
       expect(agents.oneShot(id)).toBe(EVERY_AGENTS_ONE_SHOT[id])
       expect(await agents.listedModelsOf(id, 'work')).toEqual([

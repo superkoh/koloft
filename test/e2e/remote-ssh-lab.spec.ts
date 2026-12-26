@@ -12,6 +12,7 @@ import {
   NEEDS_REAL_GH,
   addCodexAccount,
   addCopyOfCodexLoginThatCannotRefresh,
+  addKeychainEntry,
   installAgy,
   installCodex,
   installRealGhThatOnlyReads,
@@ -106,6 +107,14 @@ import {
   type ClaudeCall
 } from './helpers/p1'
 import {
+  DELETE_DOOMED,
+  KOLOFTS_GH_ON_A_MACHINE,
+  TOLD_NOT_TO_RETRY_OR_GO_AROUND,
+  ownerDeclinesDeletingDoomed
+} from './helpers/writeAsks'
+import {
+  FAKE_MESSAGES_PORT,
+  LINUX_CLAUDE,
   FAKE_MODEL_SAYS_ONCE_ITS_TOOL_ANSWERED,
   HAVE_LINUX_CLAUDE,
   HAVE_LINUX_CLAUDE_BINARY,
@@ -118,8 +127,11 @@ import {
   fakeClaudeOnTheNoNodeMachineNeedsNoNodeAsTheRealOne,
   installCurlOnTarget,
   installCurlThatNeverAnswersOnTarget,
+  installClaudeOnTheMachine,
   installFakeCodexOnTarget,
   installLabSsh,
+  installRecordingGhOnTarget,
+  startFakeMessagesOnTarget,
   startFakeResponsesOnTarget,
   LAB_PASSWORD,
   leaveTheNoNodeMachineBare,
@@ -129,6 +141,7 @@ import {
   runOnBastion,
   runOnTarget,
   runOnTargetAsRoot,
+  runOnTargetWhileServing,
   servePageOnTarget,
   startSshLab,
   stopMachine,
@@ -532,6 +545,9 @@ async function newRealSessionOnKtKey(page: Page, lab: SshLab): Promise<RealSessi
   await page.locator('.menu .mi', { hasText: 'New session' }).click()
   return boundRealSession(page, lab)
 }
+
+const ghCallsOn = (lab: SshLab): string =>
+  runOnTarget(lab, 'kuser', 'cat /tmp/gh-calls.txt 2>/dev/null || true')
 
 const LAB_CODEX_TOKEN = 'mac-token-for-the-lab'
 
@@ -1406,6 +1422,105 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     } finally {
       await server.close()
     }
+  })
+
+  // PLATFORM§17 PLATFORM§33
+  test('E-SSH-73: the agent of a session on a machine behind the jump host goes on with playwright-cli on its page at its first command after the ssh link dropped and came back, and after Koloft was closed and opened, while a command run with Koloft closed says the browser could not be reached; a page on the machine’s own localhost is not there after that, so the command runs on no other page and asks to open it again', async ({
+    env
+  }) => {
+    const port = await portFreeOnTheMac()
+    await withLab(env, async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
+      let page = firstWindow
+      servePageOnTarget(lab, port, '<title>of the machine</title>')
+      await addMachine(page, 'kt-key', 'kuser')
+      await startSessionIn(page, 'kt-key', { remote: true })
+      const tabNow = async (): Promise<string> =>
+        (await page.evaluate(() => window.api.sessions.list())).find((s) => s.alive && s.sessionId)
+          ?.tabId ?? ''
+      const address = async (): Promise<string> =>
+        runOnTarget(lab, 'kuser', `cat .koloft/tabs/${await tabNow()}.cdp 2>/dev/null; true`)
+      const hasAnAddressOtherThan = (old: string): Promise<void> =>
+        expect
+          .poll(async () => (await address()).replace(old, ''), { timeout: 90_000 })
+          .toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]{32}$/)
+      const types = async (command: string): Promise<void> =>
+        page.evaluate(
+          ([id, line]) => window.api.terminal.write(id, `${line}\r`),
+          [await tabNow(), `/sh ${command}`]
+        )
+      const isThere = (file: string): boolean =>
+        runOnTarget(lab, 'kuser', `ls ${file} 2>/dev/null; true`) !== ''
+      let links = 0
+      const theAgentHearsWhatIsTyped = async (): Promise<void> => {
+        const heard = `/home/kuser/heard-${++links}`
+        await expect
+          .poll(
+            async () => {
+              if (!isThere(heard)) await types(`touch ${heard}`)
+              return isThere(heard)
+            },
+            { intervals: [2000], timeout: 90_000 }
+          )
+          .toBe(true)
+      }
+      let commands = 0
+      const starts = async (command: string): Promise<() => Promise<string>> => {
+        const file = `/home/kuser/said-${++commands}`
+        await types(`{ ${command}; } > ${file}.part 2>&1; mv ${file}.part ${file}`)
+        return async () => {
+          let said = ''
+          await expect
+            .poll(
+              async () =>
+                (said = await runOnTargetWhileServing(
+                  lab,
+                  'kuser',
+                  `cat ${file} 2>/dev/null; true`
+                )),
+              { timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS }
+            )
+            .not.toBe('')
+          return said
+        }
+      }
+      const run = async (command: string): Promise<string> => (await starts(command))()
+      const TITLE = 'playwright-cli eval document.title'
+      const opensKoloftAgain = async (): Promise<void> => {
+        page = await openKoloftAgain()
+        await expect.poll(tabNow, { timeout: 90_000 }).not.toBe('')
+        await hasAnAddressOtherThan('none yet')
+        await theAgentHearsWhatIsTyped()
+      }
+
+      await hasAnAddressOtherThan('none yet')
+      expect(await run('playwright-cli open "data:text/html,<title>kept</title>"')).toContain(
+        'Page Title: kept'
+      )
+      const beforeTheDrop = await address()
+      runOnTarget(lab, 'kuser', CUT_EVERY_SSH_CONNECTION)
+      await hasAnAddressOtherThan(beforeTheDrop)
+      await theAgentHearsWhatIsTyped()
+      expect(await run(TITLE)).toContain('"kept"')
+
+      const whileClosed = await starts(
+        `touch /home/kuser/waits; until [ -f koloft-is-closed ]; do sleep 0.2; done; ${TITLE}`
+      )
+      await expect.poll(() => isThere('/home/kuser/waits')).toBe(true)
+      await quitKoloft()
+      runOnTarget(lab, 'kuser', 'touch proj/koloft-is-closed')
+      expect(await whileClosed()).toContain('the Workbench browser could not be reached')
+      await opensKoloftAgain()
+      expect(await run(TITLE)).toContain('"kept"')
+
+      await run(`playwright-cli tab-new http://localhost:${port}/`)
+      expect(await run(TITLE)).toContain('"of the machine"')
+      await quitKoloft()
+      await opensKoloftAgain()
+      const refused = await run(TITLE)
+      expect(refused).toContain('nothing was run')
+      expect(refused).toContain('[kept]')
+      expect(refused).toContain('playwright-cli tab-new <address>')
+    })
   })
 
   // ADR-0048 ADR-0064 PLATFORM§17 PLATFORM§33 CC§24
@@ -2474,6 +2589,48 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     )
   })
 
+  // CC§7
+  test('E-SSH-73: a REAL claude on the machine (a stand-in model there, a made-up token, no real account) finds Koloft’s gh first with its own Bash tool, and its gh repo delete waits for the owner, whose no it hears while the machine’s gh never ran (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(!HAVE_LINUX_CLAUDE_BINARY, NEEDS_LINUX_CLAUDE_BINARY)
+    const turns = '/tmp/stand-in-model.jsonl'
+    addKeychainEntry(env, 'koloft-dev-custom-endpoint', 'stand-in', 'not-a-real-token')
+    seedSettings(env, {
+      hintsOff: true,
+      skipPermissions: true,
+      accounts: [
+        {
+          name: 'stand-in',
+          kind: 'custom',
+          enabled: true,
+          fable: 'unknown',
+          status: 'ok',
+          addedAt: 1,
+          baseUrl: `http://127.0.0.1:${FAKE_MESSAGES_PORT}`
+        }
+      ]
+    })
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        const session = await newRealSessionOnKtKey(page, lab)
+        await typeAndSubmit(page, session, 'go')
+        const shellSaid = (): string => claudeToolResultsIn(session.transcript()).join('\n')
+        await expect.poll(shellSaid, { timeout: 60_000 }).toMatch(KOLOFTS_GH_ON_A_MACHINE)
+        await ownerDeclinesDeletingDoomed(page, 60_000)
+        await expect.poll(shellSaid, { timeout: 60_000 }).toMatch(TOLD_NOT_TO_RETRY_OR_GO_AROUND)
+        expect(ghCallsOn(lab)).not.toContain('[repo][delete]')
+      },
+      (lab) => {
+        installClaudeOnTheMachine(lab, LINUX_CLAUDE)
+        installRecordingGhOnTarget(env, lab)
+        startFakeMessagesOnTarget(lab, turns, ['command -v gh', DELETE_DOOMED])
+      },
+      { declineEachClosingQuestion: true }
+    )
+  })
+
   test('E-SSH-17: a REAL claude on the machine knows, before any tool runs, that work needing its own worktree goes to koloft session new -w (opt-in, spends real money)', async ({
     env
   }) => {
@@ -2913,7 +3070,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // ADR-0039 CODEX§16
-  test('E-SSH-24: a REAL Codex, which Koloft installs on the Linux machine with npm, runs there under the Mac’s real Codex screen, and a turn there (a stand-in model on the machine, a made-up API key, no real account) runs koloft with its own shell tool and gets this Koloft’s answer; neither that key nor one an older Koloft left there is in any file in the machine’s home while the tab is open, after it closes, or after Koloft quits (opt-in, spends nothing)', async ({
+  test('E-SSH-24: a REAL Codex, which Koloft installs on the Linux machine with npm, runs there under the Mac’s real Codex screen, and a turn there (a stand-in model on the machine, a made-up API key, no real account) runs koloft with its own shell tool and gets this Koloft’s answer, finds Koloft’s gh first there, and its gh repo delete waits for the owner, whose no it hears while the machine’s gh never ran; neither that key nor one an older Koloft left there is in any file in the machine’s home while the tab is open, after it closes, or after Koloft quits (opt-in, spends nothing)', async ({
     env
   }) => {
     test.skip(
@@ -2979,6 +3136,10 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect
           .poll(asked, { timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS })
           .toContain('koloft lets you ask Koloft')
+        await expect.poll(asked, { timeout: 60_000 }).toMatch(KOLOFTS_GH_ON_A_MACHINE)
+        await ownerDeclinesDeletingDoomed(page, 60_000)
+        await expect.poll(asked, { timeout: 60_000 }).toMatch(TOLD_NOT_TO_RETRY_OR_GO_AROUND)
+        expect(ghCallsOn(lab)).not.toContain('[repo][delete]')
         const whileOpen = keyHolders(lab)
         await sendShortcut(app, 'shortcut:close-tab')
         await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
@@ -2998,7 +3159,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         })
       },
       (lab) => {
-        startFakeResponsesOnTarget(lab, 'koloft help', turns)
+        installRecordingGhOnTarget(env, lab)
+        startFakeResponsesOnTarget(lab, 'koloft help', turns, ['command -v gh', DELETE_DOOMED])
         runOnTarget(
           lab,
           'kuser',

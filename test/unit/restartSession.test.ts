@@ -9,6 +9,8 @@ import {
   workbenchOwnerLive
 } from '../../src/renderer/src/store'
 import { mainRequest, runResume } from '../../src/renderer/src/resumeFlow'
+import { startAgainWithTheAnswer } from '../../src/renderer/src/projectSettings'
+import type { ProjectSettingsAskView } from '../../src/plugins/sessions/shared/projectSettingsAsk'
 import {
   allEditTabs,
   allDirtyTabs,
@@ -30,6 +32,7 @@ let relaunched: CreateTabOptions[]
 let killed: string[]
 let order: string[]
 let nextPty: { id: string; cwd: string }
+let relaunchAnswers: () => Promise<unknown>
 let createFails: boolean
 let createRefuses: ResumeFailure | null
 let refusedBecause: string | undefined
@@ -77,6 +80,7 @@ beforeEach(() => {
   killed = []
   order = []
   nextPty = { id: 'pty-new', cwd: '/w' }
+  relaunchAnswers = () => Promise.resolve({ ok: true, ...nextPty })
   createFails = false
   createRefuses = null
   refusedBecause = undefined
@@ -114,7 +118,7 @@ beforeEach(() => {
       terminal: {
         create: (opts: CreateTabOptions) => {
           relaunched.push(opts)
-          return Promise.resolve({ ok: true, id: nextPty.id, cwd: nextPty.cwd })
+          return relaunchAnswers()
         },
         kill: (id: string) => {
           killed.push(id)
@@ -1518,4 +1522,133 @@ describe('restartActiveSession: resume anchor', () => {
     expect(created).toEqual([])
     expect(relaunched).toEqual([{ kind: 'claude', cwd: '/w' }])
   })
+})
+
+// ADR-0069
+describe('after the owner answered the question about a project’s own settings', () => {
+  const NEXT_START = expect.stringMatching(/next time this session starts/)
+  const LAUNCH = { kind: 'codex' as const, cwd: '/w' }
+
+  const askOn = (tabId: string, startsAgainAfterANoToo = false): ProjectSettingsAskView => ({
+    id: 'ask',
+    tabId,
+    agent: 'codex',
+    project: 'w',
+    projectKey: '/w',
+    usesThem: false,
+    settings: [],
+    offWithoutThem: '',
+    startsAgainAfterANoToo
+  })
+
+  function codexTab(
+    id: string,
+    {
+      launch = LAUNCH,
+      bound = {},
+      jobId
+    }: { launch?: CreateTabOptions; bound?: Partial<SessionInfo> | null; jobId?: string } = {}
+  ): void {
+    const s = useStore.getState()
+    s.addTab({ id, kind: 'codex', title: 'Codex', cwd: '/w', alive: true, launch, jobId })
+    if (bound) s.setSessions([session(id, { backendId: 'codex', status: 'waiting', ...bound })])
+  }
+
+  it('a yes starts the idle session on screen again in its tab, and so does a no only where Codex has to start again to go by the owner’s own limits', async () => {
+    codexTab('ps-1')
+    startAgainWithTheAnswer(askOn('ps-1'), false)
+    await settle()
+    expect(created).toEqual([])
+    expect(useStore.getState().toast).toBeNull()
+
+    nextPty = { id: 'ps-2', cwd: '/w' }
+    startAgainWithTheAnswer(askOn('ps-1', true), false)
+    await settle()
+    expect(created).toEqual([{ sessionId: 'sid-ps-1', cwd: '/w' }])
+
+    codexTab('ps-3')
+    nextPty = { id: 'ps-4', cwd: '/w' }
+    startAgainWithTheAnswer(askOn('ps-3'), true)
+    await settle()
+    expect(created[1]).toEqual({ sessionId: 'sid-ps-3', cwd: '/w' })
+    expect(useStore.getState().toast).toBeNull()
+  })
+
+  it('a yes in a tab where nothing was said yet starts it afresh the way it was started', async () => {
+    transcriptOnDisk = false
+    codexTab('ps-5')
+    nextPty = { id: 'ps-6', cwd: '/w' }
+    startAgainWithTheAnswer(askOn('ps-5'), true)
+    await settle()
+    expect(killed).toEqual(['ps-5'])
+    expect(relaunched).toEqual([LAUNCH])
+    expect(useStore.getState().tabs).toMatchObject([{ id: 'ps-6', alive: true }])
+  })
+
+  it.each([
+    ['works on a turn', () => codexTab('ps-b1', { bound: { status: 'working' } })],
+    [
+      'has a command running in the background',
+      () =>
+        codexTab('ps-b2', {
+          bound: { background: [{ kind: 'shell' }] as unknown as SessionInfo['background'] }
+        })
+    ],
+    [
+      'is about to send its first prompt',
+      () => codexTab('ps-b3', { launch: { ...LAUNCH, firstPrompt: 'Fix it' }, bound: null })
+    ],
+    [
+      'had its first prompt answered and was then typed /new, so starting it afresh would send that prompt a second time',
+      () => {
+        transcriptOnDisk = false
+        codexTab('ps-b4', { launch: { ...LAUNCH, firstPrompt: 'Fix it' } })
+      }
+    ],
+    ['is a scheduled task’s run', () => codexTab('ps-b5', { jobId: 'job' })],
+    [
+      'is not the one on screen',
+      () => {
+        codexTab('ps-b6')
+        useStore
+          .getState()
+          .addTab({ id: 'front', kind: 'shell', title: 'T', cwd: '/w', alive: true })
+        useStore.getState().setActive('front')
+      }
+    ]
+  ])(
+    'a yes in a tab that %s is not started again, and the owner is told the settings count from its next start',
+    async (_, opens) => {
+      opens()
+      const [{ id }] = useStore.getState().tabs
+      startAgainWithTheAnswer(askOn(id), true)
+      await settle()
+      expect(killed).toEqual([])
+      expect(created).toEqual([])
+      expect(relaunched).toEqual([])
+      expect(useStore.getState().toast).toEqual(NEXT_START)
+    }
+  )
+
+  it.each([
+    ['is refused', () => Promise.resolve({ ok: false, code: 'invalid-args' })],
+    [
+      'is refused for its model',
+      () => Promise.resolve({ ok: false, code: 'model', notice: { text: 'x' } })
+    ],
+    ['fails', () => Promise.reject(new Error('spawn failed'))]
+  ])(
+    'when the start after a yes %s, the tab reads as ended, not as running',
+    async (_, answers) => {
+      transcriptOnDisk = false
+      relaunchAnswers = answers
+      const id = `ps-f-${_.length}`
+      codexTab(id)
+      startAgainWithTheAnswer(askOn(id), true)
+      await settle()
+      expect(relaunched).toEqual([LAUNCH])
+      expect(useStore.getState().tabs).toMatchObject([{ id, alive: false }])
+      expect(useStore.getState().tabs[0].respawning).toBeUndefined()
+    }
+  )
 })

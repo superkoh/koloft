@@ -34,6 +34,10 @@ import {
 } from '../../../../src/agents/claude/main/claudeAsks'
 
 const TAB = 'pty-x-1'
+const A_SCREEN_WITH_NO_MESSAGE_BOX = {
+  screen: async () => [],
+  couldNotBringTheDraftBack: () => {}
+}
 
 const agentsOf = new WeakMap<SessionAsks, AgentsWithAsks>()
 const toolDone = (asks: SessionAsks, tab: string, call: ToolCall): void => {
@@ -979,13 +983,15 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
   function approvalOf(backend: 'claude' | 'codex' | 'agy') {
     const tab = {
       status: 'approval' as SessionStatus,
-      approval: { id: 7 } as { id: number } | undefined
+      approval: { id: 7 } as { id: number } | undefined,
+      othersWait: false
     }
     const s = setup({
       backendOf: () => backend,
       status: () => tab.status,
       pendingApproval: () => tab.approval,
-      showsDialogsClosing: () => true
+      showsDialogsClosing: () => true,
+      queueDrained: () => !tab.othersWait
     })
     s.session.takesKeys = false
     if (backend === 'claude') onAsk(s.asks, TAB, BASH)
@@ -995,15 +1001,17 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
       s.asks.dialogGone(TAB, false)
     }
     const saidAsAMessage: string[] = []
+    const saidBehindOthers: boolean[] = []
     const answer = (reply: string, messageNotSent?: string): Promise<string | undefined> =>
       s.asks.answerSession(TAB, reply, {
-        sayAsItsOwnMessage: async (words) => {
+        sayAsItsOwnMessage: async (words, behindOthers) => {
           saidAsAMessage.push(words)
+          saidBehindOthers.push(behindOthers)
           return messageNotSent
         }
       })
     const typed = (): string[] => s.writes.map((w) => w.data)
-    return { ...s, tab, theNoIsTaken, answer, saidAsAMessage, typed }
+    return { ...s, tab, theNoIsTaken, answer, saidAsAMessage, saidBehindOthers, typed }
   }
 
   for (const [backend, words] of [
@@ -1012,7 +1020,8 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
     ['agy', `no, use pnpm\ninstead of ${NOT_IN_A_CLAUDE_MESSAGE}`]
   ] as const)
     it(`${backend}: the no key alone is typed, and the words, whatever text its messages can hold, are handed over as a message of their own once the approval is gone and the turn is over`, async () => {
-      const { tab, theNoIsTaken, answer, saidAsAMessage, typed } = approvalOf(backend)
+      const { tab, theNoIsTaken, answer, saidAsAMessage, saidBehindOthers, typed } =
+        approvalOf(backend)
       const answering = answer(words)
       await vi.advanceTimersByTimeAsync(5000)
       theNoIsTaken('working')
@@ -1022,8 +1031,26 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
       await vi.advanceTimersByTimeAsync(1000)
       expect(await answering).toBeUndefined()
       expect(saidAsAMessage).toEqual([words])
+      expect(saidBehindOthers).toEqual([false])
       expect(typed()).toEqual([ESC])
     })
+
+  // CODEX§17
+  it('codex: with other messages already waiting for its turn, the words are handed over behind them once the approval is gone, without waiting for the turn those start to end', async () => {
+    const { tab, theNoIsTaken, answer, saidAsAMessage, saidBehindOthers, typed } =
+      approvalOf('codex')
+    tab.othersWait = true
+    const answering = answer('no, use pnpm')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(saidAsAMessage).toEqual([])
+    tab.othersWait = false
+    theNoIsTaken('working')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await answering).toBeUndefined()
+    expect(saidAsAMessage).toEqual(['no, use pnpm'])
+    expect(saidBehindOthers).toEqual([true])
+    expect(typed()).toEqual([ESC])
+  })
 
   it('words a Claude message cannot hold are refused with why before any key is pressed: nothing is sent, and the approval stays open for the next answer', async () => {
     const { asks, answered, theNoIsTaken, answer, saidAsAMessage, typed } = approvalOf('claude')
@@ -1132,7 +1159,8 @@ describe('Claude Code: an ask its hook holds for an answer from Discord', () => 
       permissionClass: () => 'prompting',
       showsDialogsClosing: () => false,
       onThisMac: (tab) => tab === 'here',
-      onScreenNoSoonerThan: () => Date.now()
+      onScreenNoSoonerThan: () => Date.now(),
+      ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     const marker = (tab: string): boolean => fs.existsSync(path.join(dir, `${tab}.answerable`))
     claude.answersMayComeFromElsewhere('here', true)
@@ -1149,7 +1177,8 @@ describe('Claude Code: an ask its hook holds for an answer from Discord', () => 
       permissionClass: () => 'prompting',
       showsDialogsClosing: () => false,
       onThisMac: () => true,
-      onScreenNoSoonerThan: () => Date.now()
+      onScreenNoSoonerThan: () => Date.now(),
+      ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     claude.answersMayComeFromElsewhere('here', true)
     const asked: { tab: string; id: string }[] = []
@@ -1256,7 +1285,8 @@ describe('Claude Code: an ask read from its transcript', () => {
       permissionClass: () => 'prompting',
       showsDialogsClosing: () => false,
       onThisMac: () => true,
-      onScreenNoSoonerThan: () => Date.now()
+      onScreenNoSoonerThan: () => Date.now(),
+      ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     const ask = QUESTION as AskPayload
     claude.heard(TAB, { type: 'asked', ask })
@@ -1296,7 +1326,8 @@ describe('Claude Code: a question in a tab on another machine', () => {
       permissionClass: () => 'prompting',
       showsDialogsClosing: () => false,
       onThisMac: () => false,
-      onScreenNoSoonerThan: () => pullBefore
+      onScreenNoSoonerThan: () => pullBefore,
+      ...A_SCREEN_WITH_NO_MESSAGE_BOX
     })
     let tabs = 0
     const answer = async (ask: unknown, reply: string, keyAt: number) => {

@@ -50,6 +50,8 @@ export function stubBackend(
     worktreeRecords: KEEPS_NO_WORKTREE_RECORDS,
     accountUsable: () => true,
     trustsFolder: () => true,
+    projectSettingsIn: async () => null,
+    toldBesidesTheWorkspace: (): string[] => [],
     turns: async () => [],
     turnsInOrder: async () => [],
     transcriptPlaces: () => undefined,

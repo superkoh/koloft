@@ -1,3 +1,4 @@
+import { record } from '@core/unknownValue'
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'child_process'
 import { createHash, randomBytes, randomUUID } from 'crypto'
 import { once } from 'events'
@@ -55,8 +56,14 @@ export interface KeptServer {
   server: ListeningServerFacts
 }
 
+export type BeforeAThreadOpens = (
+  method: string,
+  params: Record<string, unknown>
+) => Promise<Record<string, unknown>>
+
 export interface CodexTransportOptions extends CodexProcessOptions {
   upstream?: CodexUpstreamFactory
+  beforeAThreadOpens?: BeforeAThreadOpens
   outlivesKoloft?: true | KeptServer
   skillRoots?: string[]
   onFrame(direction: 'client' | 'server', frame: CodexFrame): void
@@ -883,16 +890,35 @@ export async function createCodexTransport(
         console.error(`[koloft] Codex screen connection to ${directory} failed: ${error.message}`)
         report(error)
       })
-      ws.on('message', (bytes, binary) => {
+      let waitBehindAThreadThatOpens: Buffer[] | undefined
+      const hear = (raw: Buffer): void => {
+        if (waitBehindAThreadThatOpens) waitBehindAThreadThatOpens.push(raw)
+        else heard(raw)
+      }
+      const heard = (raw: Buffer, changed?: Record<string, unknown>): void => {
         if (client !== ws) return
         try {
-          if (binary) throw new Error('Codex protocol requires text frames')
-          const raw = bytes as Buffer
           const read = readFrame(raw)
           if (!read) return
           const { method } = read.head
           if (method === 'initialize') serverMetAScreen = true
-          const line = raw.includes(NEWLINE) ? JSON.stringify(read.parse()) : raw
+          if (!changed && options.beforeAThreadOpens && OPENS_A_THREAD.includes(String(method))) {
+            const behind: Buffer[] = (waitBehindAThreadThatOpens = [])
+            void options
+              .beforeAThreadOpens(String(method), record(read.parse().params))
+              .then((params) => heard(raw, { ...read.parse(), params }))
+              .catch((error) => fail(asError(error)))
+              .finally(() => {
+                waitBehindAThreadThatOpens = undefined
+                behind.forEach(hear)
+              })
+            return
+          }
+          const line = changed
+            ? JSON.stringify(changed)
+            : raw.includes(NEWLINE)
+              ? JSON.stringify(read.parse())
+              : raw
           observe('client', read)
           // CODEX§1
           upstream.write(line)
@@ -904,6 +930,11 @@ export async function createCodexTransport(
         } catch (error) {
           fail(asError(error))
         }
+      }
+      ws.on('message', (bytes, binary) => {
+        if (client !== ws) return
+        if (binary) return fail(new Error('Codex protocol requires text frames'))
+        hear(bytes as Buffer)
       })
       ws.on('close', (code, reason) => {
         console.error(
@@ -945,6 +976,8 @@ export async function createCodexTransport(
   }
 }
 
+const OPENS_A_THREAD = ['thread/start', 'thread/resume', 'thread/fork']
+
 const METHODS_A_SIDE_CONNECTION_MAY_SEND_NEVER_A_TURN = [
   'thread/list',
   // CODEX§24
@@ -962,7 +995,10 @@ const METHODS_A_SIDE_CONNECTION_MAY_SEND_NEVER_A_TURN = [
   'model/list',
   'config/read',
   // CODEX§27
-  'hooks/list'
+  'hooks/list',
+  // CODEX§11
+  'fs/readDirectory',
+  'fs/readFile'
 ]
 
 export class CodexRpc {
@@ -1016,9 +1052,9 @@ export class CodexRpc {
   }
 
   // CODEX§15
-  async loadThreadIntoThisHome(threadId: string): Promise<void> {
+  async loadThreadIntoThisHome(threadId: string, held: Record<string, unknown>): Promise<void> {
     await this.initialized
-    await this.send('thread/resume', { threadId })
+    await this.send('thread/resume', { threadId, ...held })
   }
 
   private send(method: string, params: unknown): Promise<unknown> {

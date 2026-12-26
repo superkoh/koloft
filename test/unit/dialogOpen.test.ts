@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import { focusOnceNoDialogIsOpen } from '../../src/renderer/src/dialogOpen'
+import {
+  focusOnceNoDialogIsOpen,
+  theKeysAreInADialogOverTheWindow
+} from '../../src/renderer/src/dialogOpen'
 
 function button(): HTMLButtonElement {
   const b = document.createElement('button')
@@ -53,6 +56,16 @@ function focusOnce(el: HTMLElement): () => void {
 afterEach(() => {
   for (const giveUp of givingUp.splice(0)) giveUp()
   document.body.replaceChildren()
+})
+
+describe('theKeysAreInADialogOverTheWindow', () => {
+  it('counts a field of a dialog over the whole window, and not a field of a box a web page opened on itself, so the owner can still go from that box to the terminal', () => {
+    const { backdrop, field } = dialogWithAField()
+    expect(theKeysAreInADialogOverTheWindow()).toBe(true)
+    backdrop.className = 'bmodal-backdrop on-page'
+    expect(document.activeElement).toBe(field)
+    expect(theKeysAreInADialogOverTheWindow()).toBe(false)
+  })
 })
 
 describe('focusOnceNoDialogIsOpen', () => {

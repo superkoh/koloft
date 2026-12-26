@@ -1,3 +1,4 @@
+import type { ProjectSettingsQuestions } from '@core/projectSettings'
 import type {
   AccountKind,
   AccountMeta,
@@ -33,6 +34,7 @@ import type { SavedHomeUsageOf } from './savedHomeUsage'
 import type { RanOn } from './sessionAccounts'
 import type { OpenShim } from './openShimScript'
 import type { InstallTab, RunningInstall } from './toolInstall'
+import type { TestedVersions } from './testedVersions'
 
 export interface HomeAccountsDeps {
   app: { getPath(name: 'userData'): string }
@@ -76,6 +78,8 @@ export interface OpensSignInsWithoutATab {
 export interface KoloftForAgents {
   userData: string
   appVersion: string
+  testedVersions: Pick<TestedVersions, 'of' | 'afterEachRead'>
+  isTurnedOn(backend: BackendId): boolean
   homeAccounts: HomeAccountsDeps
   keychainRead(kind: AccountKind, name: string): Promise<string | null>
   keychainWrite(kind: AccountKind, name: string, secret: string): Promise<boolean>
@@ -191,6 +195,7 @@ export interface KoloftSessions {
   browserEndpoint(tabId: string): string
   noteKoloftSent(tabId: string, note: SentNote): Promise<void>
   screenLines(tabId: string): Promise<string[] | undefined>
+  notice(text: string): void
   playwrightBin: string
   fallbackBin: string | undefined
   gitBin: string | undefined
@@ -212,12 +217,13 @@ export interface KoloftSessions {
   sessionOfTab(tabId: string): Pick<SessionInfo, 'sessionId'> | undefined
   sessionRebound(prevId: string, nextId: string, source: string): void
   messaged(tabId: string, fromSessionId: string): void
+  projectSettings: ProjectSettingsQuestions
+  standingTextOf(tabId: string): Promise<string | undefined>
   sentItself(toTabId: string, fromSessionId: string): void
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
   isKoloftsOwnSession(sessionId: string): boolean
   handedOverAgain(tabId: string, message: string): void
   mayNotHaveArrived(tabId: string, message: string, why: string): void
-  ptysChanged(): void
   relocated(moved: { tabId: string; dir: string; backendId: BackendId }): void
   toolDone(tabId: string, call: ToolCall): void
   commandOutput(tabId: string, output: CommandOutput): void

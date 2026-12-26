@@ -32,6 +32,8 @@ export const STARTED_IN_THE_TERMINAL =
   'You already started on this question in the terminal, so Koloft leaves it to you there.'
 export const PICKS_MAY_STILL_BE_TICKED =
   'Koloft already pressed picks into this question and the session did not take them, so some may still be ticked. Koloft leaves it to you in the terminal.'
+export const UNSENT_WORDS_IN_THE_WAY =
+  'Its message box holds words somebody typed and has not sent, and the session takes no answer while they are there. Koloft could not put them aside without losing something, so nothing was answered. Once that person has sent or cleared them in its terminal, answer again.'
 
 export type AgentWithAsks = AgentAsks & { readonly id: BackendId }
 
@@ -67,7 +69,7 @@ export interface AnswerReader {
   sayAsItsOwnMessage?: SaysWords
 }
 
-export type SaysWords = (words: string) => Promise<string | undefined>
+export type SaysWords = (words: string, behindOthers: boolean) => Promise<string | undefined>
 
 interface SentAnswer {
   error?: string
@@ -205,6 +207,7 @@ export class SessionAsks {
       resolve(taken)
     }
     this.awaitingTaken.set(tab, waiting.add(settle))
+    const messagesWaitForItsTurn = !this.d.agents.queueDrained(tab)
     const sent = await send().catch((e: unknown) => {
       settle(false)
       throw e
@@ -217,23 +220,26 @@ export class SessionAsks {
     if (!(await took)) return ANSWER_NOT_TAKEN
     return sent.thenSay === undefined
       ? undefined
-      : this.sayOnceTheTurnIsOver(tab, sent.thenSay, say)
+      : this.sayOnceTheTurnIsOver(tab, sent.thenSay, say, messagesWaitForItsTurn)
   }
 
-  // CC§14 CODEX§3 AGY§14
+  // CC§14 CODEX§3 CODEX§17 AGY§14
   private async sayOnceTheTurnIsOver(
     tab: string,
     words: string,
-    say: SaysWords | undefined
+    say: SaysWords | undefined,
+    messagesWaitForItsTurn: boolean
   ): Promise<string | undefined> {
     const asksAgain = (): boolean => this.dialogOpen(tab) || this.d.awaitsInput(tab)
     const takesAMessage = (): boolean =>
-      !asksAgain() && this.d.turnOver(tab) && this.d.status(tab) !== 'approval'
+      !asksAgain() &&
+      (messagesWaitForItsTurn || this.d.turnOver(tab)) &&
+      this.d.status(tab) !== 'approval'
     const giveUpAt = Date.now() + THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
     while (!asksAgain() && !takesAMessage() && Date.now() < giveUpAt)
       await sleep(THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS)
     if (!say || !takesAMessage()) return NO_TAKEN_WORDS_NOT_SENT
-    const notSent = await say(words)
+    const notSent = await say(words, messagesWaitForItsTurn)
     return notSent === undefined ? undefined : noTakenWordsNotSent(notSent)
   }
 
@@ -282,6 +288,8 @@ export class SessionAsks {
         return { error: STARTED_IN_THE_TERMINAL }
       case 'picks-may-still-be-ticked':
         return { error: PICKS_MAY_STILL_BE_TICKED }
+      case 'unsent-words-in-the-way':
+        return { error: UNSENT_WORDS_IN_THE_WAY }
       case 'not-this-ask':
         return { error: NO_LONGER_OPEN }
       case 'does-not-fit-the-questions':

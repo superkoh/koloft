@@ -65,6 +65,7 @@ import { projectInfoFor } from '../../../../src/main/projectInfo'
 import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/shared/codexMinimum'
 import { portOffset } from '@shared/worktreeName'
 import { barePath, keyedOn } from '@shared/remoteKey'
+import type { AgreedTo } from '@core/projectSettings'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { PLACEHOLDER_TITLES, UNREACHABLE_NOTICE } from '@shared/types'
 import { koloftPrompt } from '@plugins/sessions/api'
@@ -94,6 +95,8 @@ import {
   WANTS_A_SIGN_IN
 } from '../../helpers/anotherMachine'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
+import { THE_OWNER_AGREED_TO_EVERY_PROJECT } from '../../helpers/projectSettingsAnswers'
+import { NO_VERSION_LIST } from '../../helpers/noVersionList'
 import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
 
 const A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS = 200
@@ -118,9 +121,12 @@ vi.mock('../../../../src/agents/codex/main/codexTrust', async (importOriginal) =
   ...(await importOriginal<typeof import('../../../../src/agents/codex/main/codexTrust')>()),
   trustCodexFolder: vi.fn()
 }))
-vi.mock('../../../../src/agents/codex/main/codexRuntime', async () => {
+vi.mock('../../../../src/agents/codex/main/codexRuntime', async (importOriginal) => {
   const { cliThatNeedsNoUpdate } = await import('../../helpers/cliRuntimeStandIn')
-  return { codexOwnCopy: () => cliThatNeedsNoUpdate(mocks.runtime) }
+  return {
+    ...(await importOriginal<object>()),
+    codexOwnCopy: () => cliThatNeedsNoUpdate(mocks.runtime)
+  }
 })
 vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOriginal) => {
   const actual =
@@ -281,6 +287,18 @@ function codexQueue() {
   }
 }
 
+const sendFromASession = (tabId: string, text: string, koloftWroteTheOpening: boolean) =>
+  codexMessages({
+    queue: (...args) => sessions.queueMessage(...args),
+    noteKoloftSent: async () => {}
+  }).send(tabId, {
+    text,
+    koloftWroteTheOpening,
+    sentBy: 'session',
+    senderPermission: 'prompting',
+    until: Date.now() + 1000
+  })
+
 const askedOf = ({ request }: (typeof transports)[number]): unknown[] =>
   request.mock.calls.map(([method]) => method)
 
@@ -428,10 +446,12 @@ beforeEach(() => {
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
     screenLines: async () => undefined,
+    ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
     builtInStatusLine: vi.fn(() => true),
     browserEndpoint: vi.fn(() => ''),
     openShimRoot: path.join(directory, 'codex-open'),
     userData: path.join(directory, 'userData'),
+    testedVersions: NO_VERSION_LIST,
     playwrightBin: path.join(directory, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
@@ -1220,7 +1240,7 @@ describe('CodexSessions', () => {
   })
 
   // CODEX§15
-  it('reads what a closed session said from the account home that ran it, and a session with no such home is resumed in the default home by an app-server closed at once, then read there, at most once a run', async () => {
+  it('reads what a closed session said from the account home that ran it, and a session with no such home is resumed in the default home by an app-server closed at once, with none of its project’s own settings, then read there, at most once a run', async () => {
     const said = [
       {
         completedAt: 1,
@@ -1251,10 +1271,15 @@ describe('CodexSessions', () => {
     expect(texts(await sessions.readTurns(codexSessionKey(B), 5))).toEqual(['Hi there'])
     expect(mocks.request.mock.calls.map(([m, , home]) => `${m} ${home}`)).toEqual([
       'thread/read undefined',
+      'thread/read undefined',
       'thread/resume undefined',
       'thread/read undefined'
     ])
-    const [, resumed, reread] = mocks.request.mock.invocationCallOrder
+    expect(mocks.request.mock.calls[2][1]).toMatchObject({
+      threadId: B,
+      config: { projects: { [repo]: { trust_level: 'untrusted' } } }
+    })
+    const [, , resumed, reread] = mocks.request.mock.invocationCallOrder
     expect(mocks.close.mock.invocationCallOrder.some((at) => at > resumed && at < reread)).toBe(
       true
     )
@@ -1289,7 +1314,7 @@ describe('CodexSessions', () => {
 
     const both = Promise.all([0, 1].map(() => sessions.readTurns(codexSessionKey(A), 5)))
     await vi.waitFor(() => expect(calls('thread/resume', A)).toBe(1))
-    await vi.waitFor(() => expect(calls('thread/read', A)).toBe(2))
+    await vi.waitFor(() => expect(calls('thread/read', A)).toBe(3))
     resumeOfA.resolve()
     expect((await both).map(replies)).toEqual([['Hi there'], ['Hi there']])
     expect(calls('thread/resume', A)).toBe(1)
@@ -2916,6 +2941,97 @@ describe('CodexSessions', () => {
     }
   )
 
+  // CODEX§17
+  describe('when a turn of a Codex tab ends with an Esc', () => {
+    let queue: ReturnType<typeof codexQueue>
+    let tabId: string
+
+    const fromTheServer = (method: string, params: object): void =>
+      transports[0].options.onFrame('server', { method, params: { threadId: A, ...params } })
+    const turnBegins = (id: string): void => fromTheServer('turn/started', { turn: { id } })
+    const theOwnerQueues = (text: string): void =>
+      void queue.waiting.push({
+        id: randomUUID(),
+        clientUserMessageId: randomUUID(),
+        input: [{ text }]
+      })
+    const theOwnerTypesMidTurn = (clientUserMessageId: string): void =>
+      transports[0].options.onFrame('client', {
+        id: 'typed',
+        method: 'turn/steer',
+        params: { threadId: A, clientUserMessageId, input: [] }
+      })
+    async function startsAskedAfterAnEscIn(turnId: string): Promise<unknown[]> {
+      const { request } = transports[0]
+      request.mockClear()
+      fromTheServer('turn/completed', { turn: { id: turnId, status: 'interrupted' } })
+      await everyMockHasAnswered()
+      return request.mock.calls.flatMap(([method, params]) =>
+        method === 'thread/queue/start' ? [params] : []
+      )
+    }
+
+    beforeEach(async () => {
+      queue = codexQueue()
+      tabId = (await sessions.launch({ kind: 'codex', cwd: repo })).id
+      bind()
+      transports[0].request.mockImplementation(async (method: string, params: QueueParams) =>
+        queue.answer(method, params)
+      )
+      turnBegins('t1')
+    })
+
+    it.each<[string, () => unknown, object[]]>([
+      [
+        'a message Koloft wrote waiting, Koloft starts the queue once',
+        () => sendFromASession(tabId, 'carry on', true),
+        [{ threadId: A }]
+      ],
+      [
+        'a message Koloft passed on waiting behind one the owner queued with codex queue, Koloft starts the queue once',
+        () => {
+          theOwnerQueues('mine')
+          return sendFromASession(tabId, 'check the links', false)
+        },
+        [{ threadId: A }]
+      ],
+      [
+        'only a message the owner queued with codex queue waiting, Koloft starts nothing',
+        () => theOwnerQueues('mine'),
+        []
+      ],
+      ['nothing waiting, Koloft starts nothing', () => {}, []]
+    ])('with %s', async (_, waits, starts) => {
+      await waits()
+      expect(await startsAskedAfterAnEscIn('t1')).toEqual(starts)
+    })
+
+    it('that comes from Koloft stopping the tab, the messages waiting there are not started', async () => {
+      await sendFromASession(tabId, 'carry on', true)
+      const stopping = sessions.stop(tabId)
+      expect(await startsAskedAfterAnEscIn('t1')).toEqual([])
+      await stopping
+    })
+
+    it('the waiting messages are left to the turn Codex starts itself for a line the owner typed mid-turn and it has not read; once that line was read, or a later turn began, Koloft starts them again', async () => {
+      const starts = [{ threadId: A }]
+      await sendFromASession(tabId, 'carry on', true)
+      theOwnerTypesMidTurn('typed-1')
+      expect(await startsAskedAfterAnEscIn('t1')).toEqual([])
+
+      turnBegins('t2')
+      expect(await startsAskedAfterAnEscIn('t2')).toEqual(starts)
+
+      turnBegins('t3')
+      theOwnerTypesMidTurn('typed-2')
+      fromTheServer('item/completed', {
+        turnId: 't3',
+        item: { type: 'userMessage', id: 'u1', clientId: 'typed-2', content: [] }
+      })
+      expect(await startsAskedAfterAnEscIn('t3')).toEqual(starts)
+    })
+  })
+
   describe('a Codex session opened again', () => {
     const WRITTEN = ['(From Koloft:) carry on', '(From Koloft:) and report']
     const PASSED_ON = '(From Koloft:) push to main'
@@ -2923,16 +3039,7 @@ describe('CodexSessions', () => {
     let cutOff: { id: string }
 
     const send = (text: string, koloftWroteTheOpening: boolean) =>
-      codexMessages({
-        queue: (...args) => sessions.queueMessage(...args),
-        noteKoloftSent: async () => {}
-      }).send(cutOff.id, {
-        text,
-        koloftWroteTheOpening,
-        sentBy: 'session',
-        senderPermission: 'prompting',
-        until: Date.now() + 1000
-      })
+      sendFromASession(cutOff.id, text, koloftWroteTheOpening)
 
     const started = ({ request }: (typeof transports)[number]): unknown[] =>
       request.mock.calls.flatMap(([method, params]) =>
@@ -3924,13 +4031,15 @@ describe('CodexSessions', () => {
     },
     {
       project:
-        'counts for nothing in a scheduled job’s worktree, left to Codex’s own trust question',
+        'counts for nothing in a scheduled job’s worktree while the person has not said yes to it',
+      answered: 'not answered' as const,
       launch: { worktree: 'w1', scheduled: true },
       flags: []
     }
   ])(
     'beside an account that sets neither the sandbox nor when to ask, a project asking for full access and never ask, which the machine did not trust when Koloft read it, $project',
-    async ({ typedAfterTheFolder = '', launch, flags }) => {
+    async ({ typedAfterTheFolder = '', answered = 'yes' as const, launch, flags }) => {
+      deps.projectSettings = { agreedTo: () => answered, ask: () => {} }
       const cwd = anAccountAndAProjectOnAMachineSay(
         { sandbox_mode: null, approval_policy: null },
         WIDER_THAN_THE_ACCOUNT,
@@ -5104,6 +5213,295 @@ describe('who approves in a Codex conversation opened again', () => {
   })
 })
 
+// ADR-0069 CODEX§11 CODEX§27
+describe('a Codex tab in a project whose own .codex folder lets Codex do more', () => {
+  const FULL_ACCESS = { sandbox_mode: 'danger-full-access', approval_policy: 'never' }
+  const AS_THE_SCREEN_ASKS = { approvalPolicy: null, sandbox: null, cwd: null }
+  let answer: AgreedTo
+  let asked: ReturnType<typeof vi.fn<CodexSessionDeps['projectSettings']['ask']>>
+
+  function projectsSay(
+    projects: Record<string, Record<string, unknown>>,
+    { mine = {}, neverTrusted = false }: { mine?: object; neverTrusted?: boolean } = {}
+  ): void {
+    mocks.request.mockImplementation(async (method: string, params: { cwd: string }) => {
+      if (method === 'fs/readDirectory')
+        throw codexRefuses('No such file or directory (os error 2)')
+      if (method !== 'config/read') return historyOrTrustedHooks(method)
+      const project = projects[params.cwd]
+      const layer = {
+        name: { type: 'project', dotCodexFolder: path.join(params.cwd, '.codex') },
+        config: project,
+        ...(neverTrusted && {
+          disabledReason: `To load it, add ${params.cwd} as a trusted project`
+        })
+      }
+      const user = { name: { type: 'user', file: '/homes/work/config.toml' }, config: mine }
+      return {
+        config: { ...mine, ...(!neverTrusted && project) },
+        layers: project ? [layer, user] : [user]
+      }
+    })
+  }
+
+  beforeEach(() => {
+    answer = 'not answered'
+    asked = vi.fn()
+    deps.projectSettings = { agreedTo: () => answer, ask: asked }
+    projectsSay({ [repo]: FULL_ACCESS })
+    fs.writeFileSync(path.join(repo, 'AGENTS.md'), 'Use pnpm here.')
+  })
+
+  const heldBy = (overrides: readonly string[] = []): string[] => {
+    const line = overrides.find((l) => l.startsWith('projects='))
+    return line
+      ? [...line.matchAll(/"([^"]+)" = \{ trust_level = "untrusted" \}/g)].map(([, dir]) => dir)
+      : []
+  }
+  const heldByTheScreen = (): string[] =>
+    heldBy(tuiArgv(vi.mocked(deps.pty.create).mock.calls.at(-1)![0]))
+
+  const opens = (
+    method: 'thread/start' | 'thread/resume' | 'thread/fork',
+    params: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>> =>
+    transports.at(-1)!.options.beforeAThreadOpens!(method, { ...AS_THE_SCREEN_ASKS, ...params })
+
+  const flagsOfTheScreen = (): string[] => {
+    const argv = tuiArgv(vi.mocked(deps.pty.create).mock.calls.at(-1)![0])
+    return ['-a', '-s'].flatMap((flag) =>
+      argv.includes(flag) ? [`${flag} ${argv[argv.indexOf(flag) + 1]}`] : []
+    )
+  }
+
+  it.each([
+    { said: 'not answered', permission: 'default', held: true, asks: 1 },
+    { said: 'no', permission: 'default', held: true, asks: 0 },
+    { said: 'yes', permission: 'default', held: false, asks: 0 },
+    { said: 'not answered', permission: 'bypass', held: false, asks: 0 }
+  ] as const)(
+    'answer "$said", permission $permission: started without the project’s settings: $held, and the person is asked $asks times',
+    async ({ said, permission, held, asks }) => {
+      answer = said
+      const tab = await sessions.launch({ kind: 'codex', cwd: repo, permission })
+      for (const folders of [heldBy(transports[0].options.configOverrides), heldByTheScreen()]) {
+        expect(folders.includes(repo)).toBe(held)
+        expect(folders).not.toContain(directory)
+      }
+      expect(asked).toHaveBeenCalledTimes(asks)
+      if (asks)
+        expect(asked).toHaveBeenCalledWith(
+          tab.id,
+          repo,
+          'codex',
+          expect.objectContaining({
+            settings: [
+              expect.objectContaining({ text: 'sandbox_mode = "danger-full-access"' }),
+              expect.objectContaining({ text: 'approval_policy = "never"' })
+            ]
+          })
+        )
+    }
+  )
+
+  it('opened through a link, both the folder as opened and the one it leads to are held back', async () => {
+    const link = path.join(directory, 'link')
+    fs.symlinkSync(repo, link)
+    projectsSay({ [repo]: FULL_ACCESS, [link]: FULL_ACCESS })
+    await sessions.launch({ kind: 'codex', cwd: link })
+    expect(heldBy(transports[0].options.configOverrides)).toEqual(
+      expect.arrayContaining([link, repo])
+    )
+  })
+
+  it.each([
+    { said: 'yes', trusts: true },
+    { said: 'no', trusts: false }
+  ] as const)(
+    'a folder nobody trusted yet is trusted in the person’s Codex config only by a yes: $said',
+    async ({ said, trusts }) => {
+      answer = said
+      projectsSay({ [repo]: FULL_ACCESS }, { neverTrusted: true })
+      await sessions.launch({ kind: 'codex', cwd: repo })
+      expect(vi.mocked(trustCodexFolder).mock.calls.map(([dir]) => dir)).toEqual(
+        trusts ? [repo] : []
+      )
+    }
+  )
+
+  it.each(['thread/start', 'thread/resume', 'thread/fork'] as const)(
+    'held back, the request %s gives Codex the project’s AGENTS.md after the person’s own instructions; the same request where the project’s settings are used, or for a side conversation Codex keeps nowhere, goes as the screen sent it',
+    async (method) => {
+      projectsSay({ [repo]: FULL_ACCESS }, { mine: { developer_instructions: 'Mine first.' } })
+      await sessions.launch({ kind: 'codex', cwd: repo })
+      const { developerInstructions } = await opens(method)
+      expect(developerInstructions).toMatch(/^Mine first\.\n[^]*Use pnpm here\./)
+      expect(await opens(method, { ephemeral: true })).not.toHaveProperty('developerInstructions')
+
+      answer = 'yes'
+      await sessions.launch({ kind: 'codex', cwd: repo })
+      expect(await opens(method, { threadId: A })).toEqual({ ...AS_THE_SCREEN_ASKS, threadId: A })
+    }
+  )
+
+  it('a tab started without the settings stays without them after a yes that did not restart it: a new conversation there still gets the AGENTS.md text from Koloft, is not asked about again, and does not stop at every command', async () => {
+    await sessions.launch({ kind: 'codex', cwd: repo })
+    await opens('thread/start')
+    asked.mockClear()
+    answer = 'yes'
+    const next = await opens('thread/start', { approvalPolicy: 'untrusted' })
+    expect(next).toMatchObject({
+      developerInstructions: expect.stringContaining('Use pnpm here.'),
+      approvalPolicy: 'on-request',
+      sandbox: 'workspace-write'
+    })
+    expect(asked).not.toHaveBeenCalled()
+
+    await opens('thread/resume', { threadId: B })
+    const { onFrame } = transports[0].options
+    onFrame('client', { id: 'r', method: 'thread/resume', params: { threadId: B } })
+    onFrame('server', {
+      id: 'r',
+      result: { thread: { id: B, cwd: repo, createdAt: 1 }, approvalPolicy: 'untrusted' }
+    })
+    expect(settingsKoloftSent(B)).toContainEqual({ threadId: B, approvalPolicy: 'on-request' })
+  })
+
+  it('a conversation the project had given full access gets the person’s own limits back when it is opened again held back', async () => {
+    await sessions.launch({ kind: 'codex', cwd: repo })
+    await opens('thread/resume', { threadId: B })
+    const { onFrame } = transports[0].options
+    onFrame('client', { id: 'r', method: 'thread/resume', params: { threadId: B } })
+    onFrame('server', {
+      id: 'r',
+      result: {
+        thread: { id: B, cwd: repo, createdAt: 1 },
+        approvalPolicy: 'never',
+        sandbox: { type: 'dangerFullAccess' }
+      }
+    })
+    expect(settingsKoloftSent(B)).toContainEqual({
+      threadId: B,
+      approvalPolicy: 'on-request',
+      sandboxPolicy: expect.objectContaining({ type: 'workspaceWrite' })
+    })
+  })
+
+  it.each([
+    {
+      who: 'who picked Accept edits, beside a config of their own that gives full access',
+      mine: { sandbox_mode: 'danger-full-access', approval_policy: 'never' },
+      project: { mcp_servers: { db: { command: 'db' } } },
+      permission: 'acceptEdits',
+      approval: 'on-request',
+      sandbox: 'workspace-write'
+    },
+    {
+      who: 'whose own config says read-only, in a project that asks for workspace-write',
+      mine: { sandbox_mode: 'read-only' },
+      project: { sandbox_mode: 'workspace-write' },
+      permission: 'default',
+      approval: 'on-request',
+      sandbox: 'read-only'
+    },
+    {
+      who: 'whose own config names the read-only profile, in a project that asks for workspace-write',
+      mine: { default_permissions: ':read-only' },
+      project: { sandbox_mode: 'workspace-write' },
+      permission: 'default',
+      approval: 'on-request',
+      sandbox: 'read-only'
+    }
+  ] as const)(
+    'held back, a person $who has $sandbox on the screen and in a new conversation, also where the screen names what the project asked for',
+    async ({ mine, project, permission, approval, sandbox }) => {
+      projectsSay({ [repo]: project }, { mine })
+      await sessions.launch({ kind: 'codex', cwd: repo, permission })
+      expect(asked).toHaveBeenCalledOnce()
+      expect(flagsOfTheScreen()).toEqual([`-a ${approval}`, `-s ${sandbox}`])
+      expect(await opens('thread/start')).toMatchObject({ approvalPolicy: approval, sandbox })
+      const named = 'sandbox_mode' in project ? project.sandbox_mode : sandbox
+      expect(await opens('thread/start', { sandbox: named })).toMatchObject({ sandbox })
+    }
+  )
+
+  it('a conversation of another project opened in a tab is held back and asked about by its own project, not the tab’s', async () => {
+    addMember(B, repo)
+    await sessions.refreshHistory()
+    const tab = await sessions.launch({ kind: 'codex', cwd: other })
+    expect(asked).not.toHaveBeenCalled()
+    expect(heldByTheScreen()).toEqual([])
+    expect(await opens('thread/start')).toEqual(AS_THE_SCREEN_ASKS)
+
+    const resumed = await opens('thread/resume', { threadId: B, cwd: repo })
+    expect(resumed).toMatchObject({
+      config: { projects: { [repo]: { trust_level: 'untrusted' } } },
+      developerInstructions: expect.stringContaining('Use pnpm here.')
+    })
+    expect(asked.mock.calls.map(([id, workspace]) => [id, workspace])).toEqual([[tab.id, repo]])
+  })
+
+  it('no question opens for a tab closed while Koloft was still looking at the project of its next conversation', async () => {
+    const tab = await sessions.launch({ kind: 'codex', cwd: other })
+    const look = deferred<void>()
+    const answers = mocks.request.getMockImplementation()!
+    mocks.request.mockImplementation(async (...args: unknown[]) => {
+      if (args[0] === 'config/read') await look.promise
+      return answers(...args)
+    })
+    const opening = opens('thread/start', { cwd: repo })
+    await sessions.stop(tab.id)
+    look.resolve()
+    expect(await opening).toHaveProperty('developerInstructions')
+    expect(asked).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { folder: 'nobody trusted', trusted: false, flags: [] },
+    { folder: 'the person trusts', trusted: true, flags: ['-a on-request', '-s workspace-write'] }
+  ])(
+    'when the Codex settings of a project that has some cannot be read, it is held back, the person is told, and a folder $folder gets the limits $flags',
+    async ({ trusted, flags }) => {
+      const home = path.join(directory, 'codex-home')
+      fs.mkdirSync(home)
+      fs.writeFileSync(path.join(home, 'config.toml'), trusted ? trustedTable(repo) : '')
+      deps.pickHome = () => ({ account: 'work', home })
+      fs.mkdirSync(path.join(repo, '.codex'))
+      mocks.request.mockImplementation(async (method: string, params: { cwd: string }) => {
+        if (method !== 'config/read') return historyOrTrustedHooks(method)
+        if (params.cwd === repo) throw codexRefuses('config.toml:3: expected a value')
+        return { config: {}, layers: [] }
+      })
+      await sessions.launch({ kind: 'codex', cwd: repo })
+      expect(heldByTheScreen()).toContain(repo)
+      expect(flagsOfTheScreen()).toEqual(flags)
+      expect(deps.error).toHaveBeenCalledWith(expect.stringContaining('expected a value'))
+      expect(asked).not.toHaveBeenCalled()
+    }
+  )
+
+  it('a resumed or forked conversation is told by the session’s hooks too, a new one only by its request, and once the project’s settings are used the hooks no longer say it', async () => {
+    deps.hookRegDir = path.join(directory, 'hooks')
+    fs.mkdirSync(deps.hookRegDir)
+    deps.standingTextOf = async (tabId) =>
+      ['Koloft.', ...sessions.toldBesidesTheWorkspace(tabId)].join('\n')
+    vi.mocked(deps.pty.create).mockImplementation(
+      (options) => ({ id: options.id! }) as ReturnType<CodexSessionDeps['pty']['create']>
+    )
+    const hooksSay = (): string =>
+      fs
+        .readdirSync(deps.hookRegDir!)
+        .filter((name) => name.startsWith('pty-reserved'))
+        .map((name) => fs.readFileSync(path.join(deps.hookRegDir!, name), 'utf8'))
+        .join('\n')
+    await sessions.launch({ kind: 'codex', cwd: other })
+    await opens('thread/resume', { threadId: B, cwd: repo })
+    expect(hooksSay()).toContain('Use pnpm here.')
+    await opens('thread/start', { cwd: other })
+    expect(hooksSay()).not.toContain('Use pnpm here.')
+  })
+})
+
 // ADR-0062 CODEX§47
 describe('a Codex tab on this Mac that runs on without Koloft', () => {
   const KEPT = {
@@ -5245,6 +5643,32 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
       expect(settingsKoloftSent()).toEqual([])
     } finally {
       await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+    }
+  })
+
+  // ADR-0069
+  it('the question about a project’s own settings that was open when Koloft quit is asked again by the next Koloft in the tab that ran on, which still runs without them; one answered meanwhile is not', async () => {
+    const asked = vi.fn()
+    let answer: AgreedTo = 'not answered'
+    deps.projectSettings = { agreedTo: () => answer, ask: asked }
+    mocks.request.mockImplementation(async (method: string, params: { cwd: string }) => {
+      if (method === 'fs/readDirectory')
+        throw codexRefuses('No such file or directory (os error 2)')
+      if (method !== 'config/read') return historyOrTrustedHooks(method)
+      const name = { type: 'project', dotCodexFolder: path.join(params.cwd, '.codex') }
+      const config = { sandbox_mode: 'danger-full-access' }
+      return { config, layers: params.cwd === repo ? [{ name, config }] : [] }
+    })
+    const back = await keepQuitThenTakeBack()
+    try {
+      await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(2))
+      expect(asked.mock.calls[1].slice(0, 2)).toEqual([back.tabId, repo])
+      answer = 'yes'
+      const next = await back.taken().options.beforeAThreadOpens!('thread/start', {})
+      expect(next).toHaveProperty('developerInstructions')
+      expect(asked).toHaveBeenCalledTimes(2)
+    } finally {
+      await back.next.stopAll(A_QUIT_THAT_KEEPS_THEM)
     }
   })
 
@@ -6041,6 +6465,78 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     await sessions.stop(launched.id)
     expect(stopsOf('pty-from-the-last-koloft')).toBe(1)
     expect(stopsOf(launched.id)).toBe(0)
+  })
+
+  // ADR-0069
+  describe('in a project there whose own .codex folder lets Codex do more', () => {
+    let real: string
+    let answer: AgreedTo
+    let asked: ReturnType<typeof vi.fn<CodexSessionDeps['projectSettings']['ask']>>
+
+    beforeEach(() => {
+      real = '/data/real/repo'
+      answer = 'not answered'
+      asked = vi.fn()
+      deps.projectSettings = { agreedTo: () => answer, ask: asked }
+      const machine = deps.machine!.machine
+      deps.machine!.machine = (name) => {
+        const there = machine(name)
+        const sh: typeof there.sh = async (script, args, opts) =>
+          script === CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ
+            ? { code: 0, stdout: Buffer.from(`${real}\n${real}\n`), stderr: '' }
+            : there.sh(script, args, opts)
+        return Object.assign(Object.create(there), { sh })
+      }
+      mocks.request.mockImplementation(async (method: string, params: { cwd: string }) => {
+        if (method === 'fs/readDirectory')
+          throw codexRefuses('No such file or directory (os error 2)')
+        if (method !== 'config/read') return historyOrTrustedHooks(method)
+        const name = { type: 'project', dotCodexFolder: `${real}/.codex` }
+        const config = { sandbox_mode: 'danger-full-access' }
+        return { config: {}, layers: params.cwd === real ? [{ name, config }] : [] }
+      })
+    })
+
+    it('Codex there and its screen start without the settings, held back by the folder as opened and by the one it really is there, the tab’s script writes down what it held, and the person is asked for the project on that machine', async () => {
+      const tab = await sessions.launch({ kind: 'codex', cwd: remoteRepo })
+      const held = [repo, real].map(
+        (dir) => `${JSON.stringify(dir)} = { trust_level = "untrusted" }`
+      )
+      const [server, screen] = [
+        transports[0].options.configOverrides!.join('\n'),
+        vi.mocked(deps.pty.create).mock.calls.at(-1)![0].argv!.join('\n')
+      ]
+      for (const line of held) {
+        expect(server).toContain(line)
+        expect(screen).toContain(line)
+      }
+      const [writesWhatIsHeld] = /^.*\$S\.held.*$/m.exec(scriptOf(tab.id))!
+      expect(writesWhatIsHeld).toContain(real)
+      expect(asked.mock.calls.map((call) => call.slice(0, 2))).toEqual([[tab.id, remoteRepo]])
+    })
+
+    it.each([
+      { before: 'without them', stillWithout: true },
+      { before: 'with them', stillWithout: false }
+    ])(
+      'a server that ran on there and was started $before is known as such by the next Koloft, also when the person has said yes meanwhile',
+      async ({ stillWithout }) => {
+        answer = 'yes'
+        const parents = (dir: string): string[] =>
+          dir === '/' ? [] : [dir, ...parents(path.posix.dirname(dir))]
+        stillRunningAs = [
+          'pty-from-the-last-koloft',
+          ...new Set(
+            (stillWithout ? [repo, real] : []).flatMap(parents).map((dir) => `held=${dir}`)
+          )
+        ].join('\n')
+        await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+        const sent = { threadId: A }
+        const opened = await transports[0].options.beforeAThreadOpens!('thread/resume', sent)
+        if (stillWithout) expect(opened).toHaveProperty('developerInstructions')
+        else expect(opened).toEqual(sent)
+      }
+    )
   })
 
   // ADR-0039 ADR-0052
