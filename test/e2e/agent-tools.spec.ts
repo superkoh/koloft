@@ -57,6 +57,7 @@ import {
   closeActiveTab,
   gitInit,
   gitMark,
+  handedFromKoloft,
   killSession,
   newSessionInWith,
   notesOnDisk,
@@ -85,7 +86,7 @@ import {
 const CENTER = '.term-island .term-wrap'
 const PANEL = '.wb-panel .wb-term'
 const BOUND_CHANNEL = { guildId: '111', channelId: '222', name: 'koloft-all' }
-const KOLOFT_SHIM_WAITS_UP_TO_10S_PLUS_ROOM_MS = 30_000
+const KOLOFT_SHIM_WAITS_UP_TO_60S_ON_A_CLOSE_PLUS_ROOM_MS = 80_000
 const A_PICKED_ACCOUNT_SHOWS_WITHIN_MS = 30_000
 const A_PULL_REQUESTS_CHECKS_SHOW_WITHIN_MS = 30_000
 const HOLD_KID_BEFORE_IT_BINDS_MS = 5_000
@@ -148,7 +149,7 @@ async function koloftInSession(page: Page, args: string): Promise<string> {
   await runIn(page, centerTerm(page), `/koloft ${args}`)
   await expect
     .poll(async () => (await koloftExits(page)).length, {
-      timeout: KOLOFT_SHIM_WAITS_UP_TO_10S_PLUS_ROOM_MS
+      timeout: KOLOFT_SHIM_WAITS_UP_TO_60S_ON_A_CLOSE_PLUS_ROOM_MS
     })
     .toBe(before + 1)
   return (await koloftExits(page))[before]
@@ -885,7 +886,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     await runIn(page, panelTerm(page), 'koloft help; echo "help-exit=$?"')
     await expect
       .poll(async () => /help-exit=(\d+)/.exec(await shownTermText(page, PANEL))?.[1], {
-        timeout: KOLOFT_SHIM_WAITS_UP_TO_10S_PLUS_ROOM_MS
+        timeout: KOLOFT_SHIM_WAITS_UP_TO_60S_ON_A_CLOSE_PLUS_ROOM_MS
       })
       .toBe('0')
   })
@@ -1069,7 +1070,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     }
   })
 
-  test('koloft session close <child> whose worktree git cannot delete tells the caller that started it, in git’s own words, with the commands that finish it; once they ran, closing again works', async ({
+  test('koloft session close <child> whose worktree git cannot delete is refused in the answer, in git’s own words, with the commands that finish it, and is not told a second time to the caller that started it; once they ran, closing again works', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -1097,19 +1098,19 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       fs.writeFileSync(path.join(readOnly, 'pkg.js'), 'ignored')
       fs.chmodSync(readOnly, 0o555)
 
-      expect(await koloftInSession(page, `session close ${childTabId}`)).toBe('0')
-      const callerGot = (): string => {
-        const file = path.join(env.home, 'fake-claude-peer.jsonl')
-        if (!fs.existsSync(file)) return ''
-        const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)
-        return lines.map((l) => JSON.parse(l).message.content).join('\n')
-      }
-      await expect.poll(callerGot, { timeout: 60_000 }).toContain('Permission denied')
-      expect(callerGot()).toContain('(From Koloft:) Koloft could not finish closing kid.')
-      await expect(rows).toHaveCount(2)
+      expect(await koloftInSession(page, `session close ${childTabId}`)).toBe('1')
+      const answer = (await shownTermText(page, CENTER)).replace(/\s/g, '')
+      expect(answer).toContain('Koloftcouldnotfinishclosingkid.')
+      expect(answer).toContain('Permissiondenied')
+      expect(answer).toContain('Tofinishbyhand,run:chmod')
+      await expect(rows).toHaveCount(2, { timeout: 30_000 })
 
-      execFileSync('/bin/sh', ['-c', /run: (.*)/.exec(callerGot())?.[1] ?? 'false'])
+      fs.chmodSync(readOnly, 0o755)
+      fs.rmSync(path.join(fx.clone, '.claude', 'worktrees', 'kid'), { recursive: true })
+      runGit(fx.clone, 'branch', '-D', 'worktree-kid')
       expect(await koloftInSession(page, 'session close kid')).toBe('0')
+      expect(await shownTermText(page, CENTER)).toContain('Closed "kid" for good')
+      expect(handedFromKoloft(env).join('\n')).not.toContain('could not finish closing')
       await expect(rows).toHaveCount(1, { timeout: 30_000 })
       expect(runGit(fx.clone, 'branch', '--list', 'worktree-kid').trim()).toBe('')
     } finally {

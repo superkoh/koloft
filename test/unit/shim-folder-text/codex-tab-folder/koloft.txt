@@ -58,6 +58,7 @@ limit=200
 { [ "$1" = secret ] || { [ "$1" = page ] && [ "$2" = tap ]; } || { [ "$1" = instructions ] && { [ "$2" = add ] || [ "$2" = set ]; }; }; } && limit=12000
 [ "$1" = discord ] && [ "$2" = shot ] && limit=12000
 [ "$1" = session ] && [ "$2" = answer ] && limit=920
+[ "$1" = session ] && [ "$2" = close ] && limit=1200
 [ "$1" = session ] && [ "$2" = new ] && limit=1800
 case "$1" in connector-setup|gh-ask|gh) limit=13200 ;; esac
 gh_may_need_a_yes() {
