@@ -40,7 +40,11 @@ export async function ghRead(
     })
     return { ok: true, out: stdout }
   } catch (error) {
-    const e = error as Error & { stderr?: string }
-    return { ok: false, out: e.stderr?.trim() || e.message }
+    const e = error as Error & { code?: unknown; stdout?: string; stderr?: string }
+    const ghEndedByItself = typeof e.code === 'number'
+    return {
+      ok: false,
+      out: e.stderr?.trim() || (ghEndedByItself && e.stdout?.trim()) || e.message
+    }
   }
 }
