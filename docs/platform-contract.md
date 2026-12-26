@@ -2470,8 +2470,10 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   nothing was pushed there; `git checkout --track -b x main` writes `remote .`. The remote
   may be an address in place of a name: `git ls-remote --get-url <remote>` prints the address
   for both, `insteadOf` applied, while `git remote get-url` exits 2 on an address.
-  `refs/remotes/<remote>/HEAD` names a remote's main branch after a clone or `git remote
-  set-head`; a remote added with `git remote add` had none after a fetch. (2026-12-26, git
+  `refs/remotes/<remote>/HEAD` names a remote's main branch after a clone or a fetch; after
+  only a push there is none. A branch made with `worktree add -b`/`-B`, `checkout -b`,
+  `switch -c` or `branch` from a remote branch has `branch: Created from <what was typed>` in
+  its reflog, also after `branch -m`, so it is told apart from one pushed under another name. (2026-12-26, git
   2.54.0, macOS, on throwaway repos.)
 - **`gh pr checkout` of a fork's pull request** writes both `remote` and `pushRemote`: the
   fork's address with `merge refs/heads/<its branch>` when maintainers may push to it, else the

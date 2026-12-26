@@ -1,0 +1,182 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Locator, Page } from '@playwright/test'
+import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import { installFakeGh, seedSettings, setGithubFixture, type E2EEnv } from './helpers/env'
+import { EXT, closeSettings, openSettings } from './helpers/extensions'
+import { BOB_TOKEN, addAccount, cloneOf, withFakeGithubFor } from './helpers/githubAccounts'
+import { GithubServer, reachableForTheFakeGh, type Person } from './helpers/githubWorld'
+import { readCalls, waitBooted, wsRows } from './helpers/p1'
+
+const BOB: Person = { login: 'bob' }
+const DANA: Person = { login: 'dana-lee', name: 'Dana Lee' }
+const SHOP = 'bob/shop'
+const DAY_MS = 86_400_000
+const LOOKS_EVERY_TICK_MS = '100'
+const A_LINE_MINUTE_TAKES_MS = '50'
+const SHOWS_WITHIN_MS = 25_000
+const A_STARTED_SESSION_LOGS_ITS_LAUNCH_WITHIN_MS = 60_000
+const MOST_THINGS_IN_ONE_ASK = 10
+
+function theAiFindsEverythingOrdinary(env: E2EEnv): void {
+  const things = Array.from({ length: MOST_THINGS_IN_ONE_ASK }, (_, i) => ({
+    id: `t${i + 1}`,
+    score: 50,
+    level: 'normal',
+    skip: false,
+    why: 'it waits for you'
+  }))
+  fs.writeFileSync(path.join(env.home, 'fake-claude-assist-reply'), JSON.stringify({ things }))
+}
+
+async function withBobOnGithub(
+  env: E2EEnv,
+  world: GithubServer,
+  body: (page: Page) => Promise<void>
+): Promise<void> {
+  const signIns = await withFakeGithubFor(env)
+  const questions = await reachableForTheFakeGh(world, { [BOB_TOKEN]: BOB.login })
+  try {
+    cloneOf(`https://github.com/${SHOP}.git`, env.workspaces.b)
+    addAccount(env, signIns, BOB.login, BOB_TOKEN, [env.workspaces.b])
+    setGithubFixture(env, { [env.workspaces.b]: { owner: 'bob', repo: 'shop' } })
+    installFakeGh(env, { questionsGoTo: questions.url })
+    theAiFindsEverythingOrdinary(env)
+    seedSettings(env, { hintsOff: true })
+    env.launchEnv.KOLOFT_INBOX_LINE_TICK_MS = LOOKS_EVERY_TICK_MS
+    env.launchEnv.KOLOFT_INBOX_LINE_FIRST_LOOK_MS = LOOKS_EVERY_TICK_MS
+    env.launchEnv.KOLOFT_INBOX_LINE_MINUTE_MS = A_LINE_MINUTE_TAKES_MS
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await page.locator('.ibx-entry').click()
+      await expect(page.locator('.inbox-page')).toBeVisible()
+      await body(page)
+    } finally {
+      await quitAndClose(app)
+    }
+  } finally {
+    await Promise.all([questions.close(), signIns.close()])
+  }
+}
+
+const bobIsInTheInbox = (env: E2EEnv): void =>
+  seedSettings(env, { githubInbox: { accounts: ['github.com/bob'] } })
+
+const cards = (page: Page): Locator => page.locator('.inbox-page .ibx-item')
+const card = (page: Page, title: string): Locator =>
+  cards(page).filter({ has: page.locator('.ibx-what', { hasText: title }) })
+
+async function expectCards(page: Page, titles: string[]): Promise<void> {
+  await expect
+    .poll(async () => (await cards(page).locator('.ibx-what').allTextContents()).sort(), {
+      timeout: SHOWS_WITHIN_MS
+    })
+    .toEqual([...titles].sort())
+}
+
+const showTab = (page: Page, tab: 'needs-you' | 'closed'): Promise<void> =>
+  page.locator(`.ibx-seg button[data-tab="${tab}"]`).click()
+
+async function turnBobInTheInbox(page: Page, { on }: { on: boolean }): Promise<void> {
+  await openSettings(page)
+  await page.locator(EXT.nav, { hasText: 'Inbox' }).click()
+  const bob = page.locator('.set-main').getByRole('switch', { name: 'bob', exact: true })
+  await expect(bob).toBeChecked({ checked: !on })
+  await bob.setChecked(on)
+  await closeSettings(page)
+}
+
+test('once a GitHub account is turned on in Settings ▸ Inbox, an issue assigned to me, a pull request that asks for my review and my own old pull request are cards with a button each; “Work on it” starts a session in the workspace of that repository with the number and the address of the issue, and the card goes to Done', async ({
+  env
+}) => {
+  const world = new GithubServer()
+  const issue = world.issue(SHOP, 412, {
+    by: DANA,
+    title: 'The total is wrong',
+    assignees: [BOB.login]
+  })
+  world.pull('acme/till', 398, { by: DANA, title: 'Show the tax', asks: [BOB.login] })
+  world.pull(SHOP, 405, {
+    by: BOB,
+    title: 'Round the total',
+    createdAt: Date.now() - 3 * DAY_MS
+  })
+
+  await withBobOnGithub(env, world, async (page) => {
+    await turnBobInTheInbox(page, { on: true })
+    await expectCards(page, ['The total is wrong', 'Show the tax', 'Round the total'])
+    for (const [title, where, button] of [
+      ['The total is wrong', 'bob/shop · issue 412', 'Work on it'],
+      ['Show the tax', 'acme/till · pull request 398', 'Review it'],
+      ['Round the total', 'bob/shop · pull request 405', 'Finish it']
+    ]) {
+      await expect(card(page, title)).toContainText(where)
+      await expect(card(page, title).getByRole('button', { name: button })).toBeVisible()
+    }
+
+    await card(page, 'The total is wrong').getByRole('button', { name: 'Work on it' }).click()
+    await expect
+      .poll(() => readCalls(env).map((call) => fs.realpathSync(call.cwd)), {
+        timeout: A_STARTED_SESSION_LOGS_ITS_LAUNCH_WITHIN_MS
+      })
+      .toEqual([fs.realpathSync(env.workspaces.b)])
+    const [{ firstPrompt }] = readCalls(env)
+    expect(firstPrompt).toContain('412')
+    expect(firstPrompt).toContain(world.urlOf(issue))
+    await expect(wsRows(page, 'ws-b')).toHaveCount(1)
+    await expectCards(page, ['Show the tax', 'Round the total'])
+    await showTab(page, 'closed')
+    await expectCards(page, ['The total is wrong'])
+    await expect(card(page, 'The total is wrong').locator('.ibx-dstat')).toContainText('Handed to')
+  })
+})
+
+test('an issue steps aside for the open pull request that will close it, and its card in Done says so; once that pull request is closed without merging, the issue is back', async ({
+  env
+}) => {
+  const world = new GithubServer()
+  world.issue(SHOP, 412, { by: DANA, title: 'The total is wrong', assignees: [BOB.login] })
+  bobIsInTheInbox(env)
+
+  await withBobOnGithub(env, world, async (page) => {
+    await expectCards(page, ['The total is wrong'])
+
+    const pull = world.pull(SHOP, 398, {
+      by: DANA,
+      title: 'Add up in cents',
+      closes: [`${SHOP}#412`]
+    })
+    await expectCards(page, ['Add up in cents'])
+    await showTab(page, 'closed')
+    await expectCards(page, ['The total is wrong'])
+    await expect(card(page, 'The total is wrong').locator('.ibx-dstat')).toContainText(
+      'Pull request 398 takes care of it'
+    )
+
+    pull.closed = true
+    pull.updatedAt = Date.now()
+    await expectCards(page, ['Add up in cents'])
+    await expect(card(page, 'Add up in cents').locator('.ibx-dstat')).toContainText('Closed')
+    await showTab(page, 'needs-you')
+    await expectCards(page, ['The total is wrong'])
+  })
+})
+
+test('turning the account off in Settings ▸ Inbox takes its cards away at once, and none of them goes to Done', async ({
+  env
+}) => {
+  const world = new GithubServer()
+  world.issue(SHOP, 412, { by: DANA, title: 'The total is wrong', assignees: [BOB.login] })
+  world.issue(SHOP, 413, { by: DANA, title: 'The receipt is empty' })
+  bobIsInTheInbox(env)
+
+  await withBobOnGithub(env, world, async (page) => {
+    await expectCards(page, ['The total is wrong', 'The receipt is empty'])
+    await turnBobInTheInbox(page, { on: false })
+    await expectCards(page, [])
+    await showTab(page, 'closed')
+    await expect(page.getByText('Nothing finished in the last 7 days.')).toBeVisible()
+  })
+})

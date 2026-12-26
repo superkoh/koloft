@@ -999,9 +999,12 @@ export class GitAccountService {
     return this.checks.checkOne(id)
   }
 
-  canPick(wsPath: string, id: string): boolean {
-    const repo = this.keys.known(wsPath)
-    return !!repo && !!this.account(id, this.machineOf(repo))
+  async whyItCannotUse(
+    wsPath: string,
+    id: string
+  ): Promise<'not-signed-in' | 'no-repository' | undefined> {
+    if (!this.account(id, this.machineOf(wsPath))) return 'not-signed-in'
+    return (await this.keys.resolve(wsPath)) ? undefined : 'no-repository'
   }
 
   async pick(wsPath: string, id: string | null): Promise<void> {

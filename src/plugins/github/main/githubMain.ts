@@ -37,6 +37,7 @@ import {
   type GhAsk
 } from './ghAsks'
 import { whatIsNamed } from './ghNamed'
+import { GITHUB_HOST } from '../shared/accountLabel'
 import type { GithubFeedContext } from './inbox/feed'
 import { githubInboxSource, type GithubInboxDeps } from './inbox/source'
 import { registerGithubCommand, type GhNotRun, type GhRan } from './ghVerb'
@@ -72,7 +73,6 @@ export const TURNED_OFF_WHILE_WAITING =
 export const ACCOUNT_CHANGED_WHILE_WAITING =
   'The GitHub account of this workspace changed while this waited for the owner. Nothing was done.'
 
-const GITHUB_HOST = 'github.com'
 const SWEEP_AT_ONCE_ON_TURNING_ON_MS = 0
 
 export interface GithubMainDeps {

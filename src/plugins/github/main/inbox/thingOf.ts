@@ -3,8 +3,10 @@ import type { CheckedOut } from '@core/sessionsOnThings'
 import { serverNamed, thingIdOf } from '@shared/githubUrl'
 import type { InboxAction, InboxRun } from '@shared/inbox'
 import { plugin } from '../../plugin'
+import { GITHUB_HOST } from '../../shared/accountLabel'
 import type { GithubInboxSettings } from '../../shared/settings'
 import { checkedOutBranch } from '../openItems'
+import { HOUR_MS } from './queries'
 import type {
   ClosingPullNode,
   ItemNode,
@@ -17,9 +19,7 @@ import type {
 } from './queries'
 import { isBot, myPullNow, type Owner } from './whatComesIn'
 
-const GITHUB_DOT_COM = 'github.com'
-const DAY_MS = 86_400_000
-const HOUR_MS = 3_600_000
+const DAY_MS = 24 * HOUR_MS
 const SOMEONE_WHO_LEFT_GITHUB = 'ghost'
 
 const KIND_FOR_THE_AI: Record<Kind, string> = {
@@ -76,7 +76,9 @@ function othersAt(item: ItemNode | PullNode, owner: Owner): number {
     ...allSaid({ comments: item.comments, reviews: isPull(item) ? item.reviews : null }).map(
       ({ author, createdAt }) => ({ who: author, at: createdAt })
     ),
-    ...present(item.reopened).map(({ actor, createdAt }) => ({ who: actor, at: createdAt }))
+    ...present(item.events)
+      .filter(({ asked }) => asked === undefined || (!!asked?.login && owner.isOwn(asked.login)))
+      .map(({ actor, createdAt }) => ({ who: actor, at: createdAt }))
   ].filter(({ who }) => isSomeoneElse(who))
   return Math.max(...[item.createdAt, ...moves.map((m) => m.at)].map((at) => Date.parse(at)))
 }
@@ -204,7 +206,7 @@ export function thingOf(
     othersAt: othersAt(item, owner),
     facts: {
       kind: KIND_FOR_THE_AI[kind],
-      repository: server === GITHUB_DOT_COM ? item.repository.nameWithOwner : repo,
+      repository: server === GITHUB_HOST ? item.repository.nameWithOwner : repo,
       written_by: mine ? 'you' : by
     },
     title: item.title,

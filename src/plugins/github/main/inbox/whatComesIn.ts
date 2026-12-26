@@ -1,7 +1,5 @@
 import type { GithubInboxSettings } from '../../shared/settings'
-import type { Kind, StillWaits, StillWaitsNode, Who } from './queries'
-
-const HOUR_MS = 3_600_000
+import { HOUR_MS, type Kind, type StillWaits, type StillWaitsNode, type Who } from './queries'
 
 export interface Owner {
   login: string
@@ -79,14 +77,19 @@ export function whyItLeft(
   onMyRepository: boolean,
   owner: Owner,
   s: GithubInboxSettings,
-  now: number
+  now: number,
+  cameInAs: Kind | undefined
 ): string | null | undefined {
   if (item.merged) return 'Merged'
   if (item.closed) return 'Closed'
   if (isArchived) return null
   const relation = relationOf(item, owner.login, onMyRepository)
   if (kindNow(item, relation, owner, s, now)) return undefined
-  if (kindNow(item, relation, owner, { ...s, ...EVERYTHING_ON }, now)) return null
+  const notAskedAnyMore =
+    (cameInAs === 'issue-assigned' && !relation.assigned) ||
+    (cameInAs === 'pull-to-review' && !relation.toReview)
+  if (!notAskedAnyMore && kindNow(item, relation, owner, { ...s, ...EVERYTHING_ON }, now))
+    return null
   if (item.__typename === 'Issue') return 'No longer assigned to you'
   return item.viewerLatestReview ? 'You reviewed it' : 'Your review is no longer asked for'
 }

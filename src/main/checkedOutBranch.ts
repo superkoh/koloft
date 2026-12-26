@@ -49,8 +49,12 @@ case "$follows $merge" in
   *" refs/heads/$name") remote=\${push:-$follows} ;;
   *)
     theirs=\${merge#refs/heads/}
+    made=$(git log -g --format=%gs "refs/heads/$name" 2>/dev/null |
+      grep -m 1 -E '^branch: (Created from|Reset to) ')
+    case $made in *"$follows/$theirs") made=from-theirs ;; esac
     if [ "$own_push" = "$follows" ] || {
-      ! git show-ref -q --verify "refs/remotes/$remote/$name" &&
+      [ "$made" != from-theirs ] &&
+        ! git show-ref -q --verify "refs/remotes/$remote/$name" &&
         [ "$(git symbolic-ref -q "refs/remotes/$follows/HEAD")" != "refs/remotes/$follows/$theirs" ]
     }; then
       name=$theirs

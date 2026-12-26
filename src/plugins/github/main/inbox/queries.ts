@@ -2,7 +2,7 @@ import type { GithubInboxSettings } from '../../shared/settings'
 
 export const CLOSING_PULLS_FIELD = 'closedByPullRequestsReferences'
 
-const HOUR_MS = 3_600_000
+export const HOUR_MS = 3_600_000
 
 export type Kind =
   | 'issue-assigned'
@@ -22,6 +22,12 @@ interface Said {
   createdAt: string
   bodyText: string
   author: Who | null
+}
+
+export interface Happened {
+  createdAt: string
+  actor: Who | null
+  asked?: { login?: string } | null
 }
 
 interface Reviewed extends Said {
@@ -57,7 +63,7 @@ export interface ItemNode extends Opened {
   bodyText: string
   updatedAt: string
   comments: List<Said>
-  reopened: List<{ createdAt: string; actor: Who | null }>
+  events: List<Happened>
   closedByPullRequestsReferences?: List<ClosingPullNode> | null
 }
 
@@ -80,19 +86,38 @@ const ITEM = `__typename url number title bodyText closed createdAt updatedAt
 author ${WHO}
 repository { nameWithOwner }
 comments(last: 5) { nodes { ${SAID} } }
-reopened: timelineItems(last: 5, itemTypes: [REOPENED_EVENT]) {
-  nodes { ... on ReopenedEvent { createdAt actor ${WHO} } }
+`
+
+const REVIEWS = (last: number): string =>
+  `reviews(last: ${last}, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+  nodes { state createdAt: submittedAt bodyText author ${WHO} }
 }`
+
+const EVENTS_OF_AN_ISSUE = `
+  ... on ReopenedEvent { createdAt actor ${WHO} }
+  ... on AssignedEvent { createdAt actor ${WHO} asked: assignee { ... on User { login } } }`
+
+const EVENTS_OF_A_PULL = `${EVENTS_OF_AN_ISSUE}
+  ... on ReviewRequestedEvent {
+    createdAt actor ${WHO} asked: requestedReviewer { ... on User { login } }
+  }`
 
 const CLOSING_PULLS = `${CLOSING_PULLS_FIELD}(first: 10) {
   nodes { url number closed createdAt repository { nameWithOwner } author ${WHO} ${HEAD_OF_A_PULL} }
 }`
 
 const nodesOf = (knowsClosingPulls: boolean): string => `
-... on Issue { ${ITEM} ${knowsClosingPulls ? CLOSING_PULLS : ''} }
+... on Issue {
+  ${ITEM} ${knowsClosingPulls ? CLOSING_PULLS : ''}
+  events: timelineItems(last: 10, itemTypes: [REOPENED_EVENT, ASSIGNED_EVENT]) {
+    nodes { ${EVENTS_OF_AN_ISSUE} }
+  }
+}
 ... on PullRequest {
-  ${ITEM} ${HEAD_OF_A_PULL}
-  reviews(last: 5) { nodes { state ${SAID} } }
+  ${ITEM} ${HEAD_OF_A_PULL} ${REVIEWS(5)}
+  events: timelineItems(
+    last: 10, itemTypes: [REOPENED_EVENT, ASSIGNED_EVENT, REVIEW_REQUESTED_EVENT]
+  ) { nodes { ${EVENTS_OF_A_PULL} } }
 }`
 
 export function searchesFor(s: GithubInboxSettings, now: number): Partial<Record<Kind, string>> {
@@ -149,16 +174,17 @@ const itemQuery = ({ owner, name, number }: ItemAddress, fields: string): string
 
 const STILL_WAITS = `
 ... on Issue {
-  __typename closed createdAt author ${WHO} assignees(first: 20) { nodes { login } }
+  __typename url closed createdAt author ${WHO} assignees(first: 20) { nodes { login } }
 }
 ... on PullRequest {
-  __typename closed merged createdAt author ${WHO}
+  __typename url closed merged createdAt author ${WHO}
   reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
   viewerLatestReview { state }
 }`
 
 export interface StillWaitsNode {
   __typename: 'Issue' | 'PullRequest'
+  url: string
   closed: boolean
   merged?: boolean
   createdAt: string
@@ -188,7 +214,7 @@ export const readMoreQuery = (item: ItemAddress): string =>
   `query { repo: ${itemQuery(
     item,
     `... on Issue { ${MORE} }
-... on PullRequest { ${MORE} reviews(last: 20) { nodes { state ${SAID} } } }`
+... on PullRequest { ${MORE} ${REVIEWS(20)} }`
   )} }`
 
 export type { Reviewed, Said }

@@ -1,5 +1,6 @@
 import { wrapUntrustedOutput } from '@core/connector'
 import type { LineAccount, LineSource } from '@core/inboxLine'
+import type { CheckedOut } from '@core/sessionsOnThings'
 import type { InboxAction, InboxBlock, InboxCard, InboxPlace, PickedPlace } from '@shared/inbox'
 import type { ThingInLine } from './lineFile'
 
@@ -11,7 +12,7 @@ export interface SidebarWorkspace {
 export interface LinePlacesDeps {
   source: LineSource
   sidebar(): SidebarWorkspace[]
-  folderOnBranch(workspace: string, branches: string[]): Promise<string | undefined>
+  folderOnBranch(workspace: string, branches: CheckedOut[]): Promise<string | undefined>
   thingOf(thingId: string): ThingInLine | undefined
 }
 
@@ -91,12 +92,12 @@ export function linePlaces({
     return { ask: assigned.length ? assigned : all }
   }
 
-  const tickFor = (
+  const tickFor = async (
     { path: workspace, name }: SidebarWorkspace,
     seen: LineAccount[]
-  ): InboxPlace => {
+  ): Promise<InboxPlace> => {
     if (usesOneOf(seen, workspace)) return { workspace, name }
-    const whyNot = accounts.whyNotIn(workspace, seen[0].id)
+    const whyNot = await accounts.whyNotIn(workspace, seen[0].id)
     if (whyNot)
       return { workspace, name, detail: `${whyNot}, so the session only gets what is on this card` }
     const now = accounts.usedIn(workspace)
@@ -125,8 +126,7 @@ export function linePlaces({
   const whereItsWorkIs = async (card: Readonly<InboxCard>, workspace: string): Promise<string> => {
     const { workspaces, branches } = thingOf(card.key) ?? {}
     if (!branches || !workspaces?.includes(workspace)) return workspace
-    const names = branches.map((b) => b.name)
-    return (await folderOnBranch(workspace, names)) ?? workspace
+    return (await folderOnBranch(workspace, branches)) ?? workspace
   }
 
   return {
@@ -136,7 +136,7 @@ export function linePlaces({
       const where = whereToStart(card, seen)
       if (!('ask' in where)) return []
       namedInTheTick.set(card.key, seen[0])
-      return where.ask.map((w) => tickFor(w, seen))
+      return Promise.all(where.ask.map((w) => tickFor(w, seen)))
     },
     beforeStart: async (card, action, picked) => {
       const seen = seenBy(card)

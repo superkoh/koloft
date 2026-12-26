@@ -60,13 +60,19 @@ function fieldNotKnown(errors: unknown[]): string | undefined {
   return undefined
 }
 
-const isMissing = (error: unknown): boolean => isRecord(error) && error.type === 'NOT_FOUND'
+const NOT_SHOWN = new Set<unknown>(['NOT_FOUND', 'FORBIDDEN'])
 
-export async function askGithub(
-  gh: AskGh,
-  query: string,
-  { someMayBeMissing = false } = {}
-): Promise<Record<string, unknown>> {
+const askedAs = (error: unknown): string | undefined => {
+  if (!isRecord(error) || !NOT_SHOWN.has(error.type) || !Array.isArray(error.path)) return undefined
+  return typeof error.path[0] === 'string' ? error.path[0] : undefined
+}
+
+export interface Answered {
+  data: Record<string, unknown>
+  notFound: Set<string | undefined>
+}
+
+export async function askGithub(gh: AskGh, query: string): Promise<Answered> {
   const { stdout, stderr } = await gh(['api', 'graphql', '--include', '-f', `query=${query}`])
   const answer = answerIn(stdout)
   if (!answer) throw new Error(stderr.trim() || 'GitHub did not answer.')
@@ -74,8 +80,9 @@ export async function askGithub(
   if (asksToSlowDown(answer, errors)) throw new FeedSlowDown(waitAsItSays(answer))
   const unknown = fieldNotKnown(errors)
   if (unknown) throw new FieldNotKnown(unknown)
-  const refused = someMayBeMissing ? errors.filter((e) => !isMissing(e)) : errors
   const { data } = answer.body
-  if (refused.length || !isRecord(data)) throw new Error(stderr.trim() || 'GitHub gave no answer.')
-  return data
+  if (!isRecord(data) || !errors.every(askedAs))
+    throw new Error(stderr.trim() || 'GitHub gave no answer.')
+  const missing = errors.filter((e) => isRecord(e) && e.type === 'NOT_FOUND')
+  return { data, notFound: new Set(missing.map(askedAs)) }
 }

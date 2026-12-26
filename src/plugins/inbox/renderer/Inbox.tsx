@@ -317,8 +317,8 @@ export function InboxPage(): JSX.Element {
     .join(' ')
   useEffect(() => {
     window.api.inbox.answering(answering ? answering.split(' ') : [])
-    return () => window.api.inbox.answering([])
   }, [answering])
+  useEffect(() => () => window.api.inbox.answering([]), [])
 
   const press = (card: InboxCard, action: InboxAction, given = answersOf(card)): void => {
     setMenu(null)

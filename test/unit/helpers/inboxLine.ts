@@ -11,9 +11,10 @@ import {
   type InboxFeed,
   type LineSource,
   type LineThing,
-  type SessionsOnThings,
-  type ThingRef
+  type TakesCareOfIt,
+  type WhyItIsGone
 } from '@core/inboxLine'
+import type { CheckedOut, SessionsOnThings, ThingRef } from '@core/sessionsOnThings'
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 import {
   cardsIn,
@@ -23,6 +24,7 @@ import {
   type InboxWords
 } from '@shared/inbox'
 import { DEFAULT_INBOX_SETTINGS, type InboxSettings } from '@shared/inboxSettings'
+import { barePath } from '@shared/remoteKey'
 import { Inbox } from '../../../src/plugins/inbox/main/inbox'
 import type { SavedInbox } from '../../../src/plugins/inbox/main/inboxFile'
 import type { StartSessionOutcome, StartSessionRequest } from '../../../src/plugins/inbox/api'
@@ -35,7 +37,8 @@ import {
   ConnectorSecretStore
 } from '../../../src/main/connectors'
 import { InboxLine, connectorLineSource } from '../../../src/main/inboxLine'
-import type { LineScorer, Score, ScoreAsk } from '../../../src/main/inboxLine/lineScorer'
+import type { LineScorer, Score, Scored, ScoreAsk } from '../../../src/main/inboxLine/lineScorer'
+import { folderOnOneOf } from '../../../src/main/sessionsOnThings'
 import { tempFolderGoneAfterTheTest } from './tempFolder'
 
 export const SECOND = 1_000
@@ -47,6 +50,8 @@ export const UNTIL_THE_NEXT_LOOK = 5 * MINUTE + 15 * SECOND
 
 export const WORK = 'work@acme.test'
 export const HOME = 'home@acme.test'
+
+export const A_SETTING_OF_THE_SERVICE = 'mailInbox'
 
 const SERVICE = 'mail-svc'
 const MANIFEST: PluginManifest = {
@@ -71,7 +76,10 @@ export interface Thing {
   blocks: InboxBlock[]
   actions: InboxAction[]
   workspaces?: string[]
-  finishedBecause?: string
+  branches?: CheckedOut[]
+  takenCareOfBy?: TakesCareOfIt[]
+  neverHigh?: true
+  finishedBecause?: WhyItIsGone
   missing?: boolean
 }
 
@@ -127,6 +135,9 @@ const asInTheLine = (t: Thing): LineThing => ({
   newestComments: t.comments,
   why: 'it was sent to you',
   workspaces: t.workspaces,
+  branches: t.branches,
+  takenCareOfBy: t.takenCareOfBy,
+  neverHigh: t.neverHigh,
   card: {
     blocks: [{ type: 'quote', who: 'Sender', text: t.text }, ...t.blocks],
     actions: t.actions
@@ -184,7 +195,7 @@ export class OutsideService implements InboxFeed<ConnectorFeedContext> {
   async goneBecause(
     { account }: ConnectorFeedContext,
     ids: string[]
-  ): Promise<Record<string, string>> {
+  ): Promise<Record<string, WhyItIsGone>> {
     this.onGoneBecause?.()
     const { things } = this.box(account.identityKey)
     return Object.fromEntries(
@@ -206,7 +217,7 @@ export const NOT_RANKED = null
 export type Said = Partial<Score> | typeof NOT_RANKED
 
 export class FakeAi {
-  readonly asks: { ids: string[]; matters: string }[] = []
+  readonly asks: { ids: string[]; matters: string; at: number }[] = []
   isOut = false
   thinksUntil?: Promise<void>
   mostAtOnce = 0
@@ -224,21 +235,22 @@ export class FakeAi {
 
   readonly score: LineScorer = async (ask) => {
     const idOf = new Map([...ask.things].map(([key, thing]) => [key, thing.facts.id]))
-    this.asks.push({ ids: [...idOf.values()], matters: ask.matters })
+    this.asks.push({ ids: [...idOf.values()], matters: ask.matters, at: Date.now() })
     this.mostAtOnce = Math.max(this.mostAtOnce, ++this.asksNow)
     const said = new Map(this.said)
     const isOut = this.isOut
     await this.onAsk?.(ask)
     await this.thinksUntil
     this.asksNow--
-    if (isOut) return new Map()
-    return new Map(
+    if (isOut) return { scores: new Map(), anAiAnswered: false }
+    const scores: Scored['scores'] = new Map(
       [...idOf].flatMap(([key, id]) => {
         const answer = said.get(id)
         if (answer === NOT_RANKED) return []
         return [[key, { score: 50, level: 'normal', why: `of ${id}`, skip: false, ...answer }]]
       })
     )
+    return { scores, anAiAnswered: true }
   }
 }
 
@@ -285,6 +297,9 @@ export class Mac {
   readonly started: StartSessionRequest[] = []
   settings: InboxSettings = { ...DEFAULT_INBOX_SETTINGS }
   sidebar: { path: string; name: string }[] = []
+  worktrees: { of: string; folder: string; branch: string; pushedTo: CheckedOut }[] = []
+  whyTheAccountCannotBeUsedIn: Record<string, string> = {}
+  assigningTheAccount?: () => Promise<boolean>
   serviceOn = true
   seesWhatSessionsAreOn = true
   readsASignIn?: () => null
@@ -397,7 +412,16 @@ export class Koloft {
       releaseLock: () => {
         if (mac.lockHeldBy === this) mac.lockHeldBy = null
       },
-      sidebar: () => mac.sidebar
+      sidebar: () => mac.sidebar,
+      folderOnBranch: async (workspace, branches) =>
+        folderOnOneOf(
+          branches,
+          workspace,
+          mac.worktrees
+            .filter((t) => t.of === workspace)
+            .map(({ folder, branch }) => ({ dir: barePath(folder), branch })),
+          async (folder) => mac.worktrees.find((t) => t.folder === folder)?.pushedTo
+        )
     })
     const service = connectorLineSource(definition, {
       accounts,
@@ -408,7 +432,18 @@ export class Koloft {
       setBinding: (workspace, connector, account) =>
         this.bridge.setBinding(workspace, connector, account)
     })
-    if (service && !opts.withoutTheService) this.line.register(service)
+    if (service && !opts.withoutTheService)
+      this.line.register({
+        ...service,
+        settingKeys: [A_SETTING_OF_THE_SERVICE],
+        accounts: {
+          ...service.accounts,
+          whyNotIn: async (workspace) => mac.whyTheAccountCannotBeUsedIn[workspace],
+          useIn: async (workspace, account) =>
+            ((await mac.assigningTheAccount?.()) ?? true) &&
+            service.accounts.useIn(workspace, account)
+        }
+      })
     for (const source of opts.alsoFrom ?? []) this.line.register(source)
     this.checks.start()
     this.line.start()
@@ -451,6 +486,14 @@ export class Koloft {
   set(change: Partial<InboxSettings>): void {
     this.mac.settings = { ...this.mac.settings, ...change }
     this.line.followSettings()
+  }
+
+  savesSettings(...changed: string[]): void {
+    this.line.settingsChanged(changed)
+  }
+
+  ownerIsAnswering(...ids: string[]): void {
+    this.inbox.answering(ids.map((id) => this.card(id).id))
   }
 
   macWakes(): void {

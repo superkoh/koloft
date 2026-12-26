@@ -6,9 +6,8 @@ import { updateSettings } from '@renderer/components/settings/useSettingsUpdate'
 import { useStore } from '@renderer/store'
 import '@renderer/accounts.css'
 import { plugin } from '../plugin'
+import { accountLabel, GITHUB_HOST } from '../shared/accountLabel'
 import { LOOKS_EVERY_MIN, MY_PULLS_AFTER_HOURS, type GithubInboxSettings } from '../shared/settings'
-
-const GITHUB_DOT_COM = 'github.com'
 
 type OnOrOff = {
   [K in keyof GithubInboxSettings]: GithubInboxSettings[K] extends boolean ? K : never
@@ -51,9 +50,8 @@ function useGithubAccountsOnThisMac(): GitAccountView[] {
 }
 
 function AccountRow({ account, on }: { account: GitAccountView; on: boolean }): JSX.Element {
-  const { id, login, host } = account
-  const isPublic = host === GITHUB_DOT_COM
-  const name = isPublic ? login : `${login} (${host})`
+  const { id, host } = account
+  const name = accountLabel(account)
   const turn = (next: boolean): void => {
     const others = useStore.getState().settings.githubInbox.accounts.filter((a) => a !== id)
     save({ accounts: next ? [...others, id] : others })
@@ -64,7 +62,7 @@ function AccountRow({ account, on }: { account: GitAccountView; on: boolean }): 
         <span className="acct-name">{name}</span>
         <Switch small checked={on} onChange={turn} ariaLabel={name} />
       </div>
-      <span className="acct-note">{isPublic ? host : 'Your company server'}</span>
+      <span className="acct-note">{host === GITHUB_HOST ? host : 'Your company server'}</span>
     </div>
   )
 }

@@ -5,17 +5,19 @@ import { isGhPlatform } from '@shared/gitAccountOps'
 import { parseRemoteKey } from '@shared/remoteKey'
 import type { GitAccountView } from '@shared/types'
 import { plugin } from '../../plugin'
+import { accountLabel } from '../../shared/accountLabel'
 import type { GithubInboxSettings } from '../../shared/settings'
 import { githubFeed, type GithubFeedContext } from './feed'
 import { sameLogin } from './whatComesIn'
-
-const GITHUB_DOT_COM = 'github.com'
 
 export interface GithubInboxDeps {
   settings(): GithubInboxSettings
   gh(args: string[], env: NodeJS.ProcessEnv): Promise<GhResult>
   checkAccount(id: string): Promise<void>
-  canPick(workspace: string, accountId: string): boolean
+  whyItCannotUse(
+    workspace: string,
+    accountId: string
+  ): Promise<'not-signed-in' | 'no-repository' | undefined>
   pick(workspace: string, accountId: string): Promise<void>
   repoOf(workspace: string): Promise<string | null | undefined>
 }
@@ -29,9 +31,6 @@ interface SourceDeps extends GithubInboxDeps {
     ghEnvOf(id: string): Promise<NodeJS.ProcessEnv | undefined>
   }
 }
-
-const labelOf = ({ login, host }: GitAccountView): string =>
-  host === GITHUB_DOT_COM ? login : `${login} (${host})`
 
 export function githubInboxSource(d: SourceDeps): LineSource<GithubFeedContext> {
   const everyAccount = (): GitAccountView[] =>
@@ -65,14 +64,14 @@ export function githubInboxSource(d: SourceDeps): LineSource<GithubFeedContext> 
     inTheInbox: () =>
       turnedOn().map((a) => ({
         id: a.id,
-        label: labelOf(a),
+        label: accountLabel(a),
         canLook: a.status !== 'expired',
         offline: isOffline(a.id),
         signIn: String(a.addedAt)
       })),
     labelOf: (id) => {
-      const account = accountOf(id)
-      return account && labelOf(account)
+      const account = d.accounts.all().find((a) => a.id === id)
+      return account && accountLabel(account)
     },
     open: async (id) => {
       await d.accounts.ready()
@@ -100,15 +99,14 @@ export function githubInboxSource(d: SourceDeps): LineSource<GithubFeedContext> 
       const machine = parseRemoteKey(workspace)?.host
       return machine ? picked?.slice(`${machine} `.length) : picked
     },
-    whyNotIn: (workspace, id) => {
-      if (d.canPick(workspace, id)) return undefined
-      const machine = parseRemoteKey(workspace)?.host
-      return machine
-        ? `${accountOf(id)?.login ?? 'This account'} is not signed in on ${machine}`
-        : 'This folder is not a git repository'
+    whyNotIn: async (workspace, id) => {
+      const why = await d.whyItCannotUse(workspace, id)
+      if (why === 'no-repository') return 'Koloft found no git repository there'
+      const where = parseRemoteKey(workspace)?.host ?? 'this Mac'
+      return why && `${accountOf(id)?.login ?? 'This account'} is not signed in on ${where}`
     },
     useIn: async (workspace, id) => {
-      if (!d.canPick(workspace, id)) return false
+      if (await d.whyItCannotUse(workspace, id)) return false
       await d.pick(workspace, id)
       return true
     }

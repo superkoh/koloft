@@ -31,7 +31,7 @@ export interface ThingInLine extends ThingRef {
   seenAt: number
   workspaces?: string[]
   takenCareOfBy?: TakesCareOfIt[]
-  aSessionTookCareUntil?: number
+  aSessionTookCare?: { overAt?: number }
   ranking?: Ranking
   inInbox?: true
   shownOthersAt?: number

@@ -42,7 +42,8 @@ export function whoTakesCareOf(
     const it = things.get(keyInLine(thing.source, id))
     return !!it?.accounts.length && it.gone === undefined && !it.ranking?.skip
   }
-  const aSessionMayHaveJustFinishedIt = thing.seenAt <= (thing.aSessionTookCareUntil ?? 0)
+  const { aSessionTookCare: took, seenAt } = thing
+  const aSessionMayHaveJustFinishedIt = !!took && seenAt <= (took.overAt ?? seenAt)
   return thing.takenCareOfBy?.find(
     ({ id, joinsTheLineLater }) =>
       joinsTheLineLater || sessionsOn.has(id) || isInTheLine(id) || aSessionMayHaveJustFinishedIt

@@ -25,13 +25,7 @@ import {
   type LinePlacesDeps,
   type SidebarWorkspace
 } from './linePlaces'
-import {
-  THINGS_IN_ONE_ASK,
-  whatIsScored,
-  type LineScorer,
-  type ScoredText,
-  type ThingToScore
-} from './lineScorer'
+import { THINGS_IN_ONE_ASK, whatIsScored, type LineScorer, type ThingToScore } from './lineScorer'
 import { waitsForTheOwner, whoIsIn, whoTakesCareOf, type LineNow } from './whoIsIn'
 
 export const LINE_TICK_MS = 15_000
@@ -99,10 +93,10 @@ const HOW_IT_WAS_HANDLED: Record<InboxOutcomeKind, Handled['how']> = {
   migrated: 'gone'
 }
 
-const rankedFrom = (text: ScoredText, matters: string): string =>
+const rankedFrom = (thing: ThingToScore, matters: string): string =>
   crypto
     .createHash('sha256')
-    .update(JSON.stringify([whatIsScored(text), matters]))
+    .update(JSON.stringify([whatIsScored(thing), thing.facts, matters]))
     .digest('hex')
     .slice(0, HASH_CHARS)
 
@@ -597,8 +591,8 @@ export class InboxLine {
   private takeOutWhatIsDone(file: LineFile, line: LineNow): void {
     const { sessionsOn, startingASession, now } = line
     for (const thing of file.things.values())
-      if (thing.takenCareOfBy?.some(({ id }) => sessionsOn.has(id)))
-        thing.aSessionTookCareUntil = now
+      if (thing.takenCareOfBy?.some(({ id }) => sessionsOn.has(id))) thing.aSessionTookCare = {}
+      else if (thing.aSessionTookCare) thing.aSessionTookCare.overAt ??= now
     for (const [key, thing] of file.things) {
       const handle = this.services.get(thing.source)?.handle
       if (!handle || startingASession.has(key)) continue

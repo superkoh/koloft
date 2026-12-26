@@ -45,7 +45,7 @@ import {
 } from './openTabs'
 import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
-import { OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
+import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
 import { checkedOutBranchOf, repoOfFolder } from './checkedOutBranch'
 import { carriesTheWorkOn } from './hookRouting'
 import { SavedUsage } from './savedUsage'
@@ -2536,7 +2536,8 @@ const githubMain: PluginStartDeps['github']['main'] = {
     settings: () => loadSettings().githubInbox,
     gh: (args, env) => runGh(args, env, INBOX_LOOK_WITHIN_MS),
     checkAccount: async (id) => gitAccounts?.checkOne(id),
-    canPick: (wsPath, id) => !!gitAccounts?.canPick(wsPath, id),
+    whyItCannotUse: async (wsPath, id) =>
+      gitAccounts ? gitAccounts.whyItCannotUse(wsPath, id) : 'not-signed-in',
     pick: async (wsPath, id) => gitAccounts?.pick(wsPath, id),
     repoOf: (wsPath) => askWhereItIs(wsPath, repoOfFolder)
   },
@@ -3798,8 +3799,10 @@ app.whenReady().then(() => {
         name: workspacePlace(workspace)
       })),
     folderOnBranch: async (workspace, branches) => {
-      const trees = await sessionDeps.worktrees(workspace)
-      return trees.find((t) => t.branch && branches.includes(t.branch))?.dir
+      const worktrees = await sessionDeps.worktrees(workspace)
+      return folderOnOneOf(branches, workspace, worktrees, (folder) =>
+        askWhereItIs(folder, checkedOutBranchOf)
+      )
     },
     tickMs: cronTestMs('KOLOFT_INBOX_LINE_TICK_MS', LINE_TICK_MS),
     firstLookAfterMs: cronTestMs('KOLOFT_INBOX_LINE_FIRST_LOOK_MS', LINE_FIRST_LOOK_AFTER_MS),

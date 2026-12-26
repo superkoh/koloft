@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  A_SETTING_OF_THE_SERVICE,
   HOUR,
   MINUTE,
   SECOND,
@@ -38,6 +39,28 @@ describe('when an account is looked at', () => {
     await pass(0)
     expect(mac.outside.looks).toHaveLength(2)
     expect(koloft.waitingIds()).toEqual(['while-asleep'])
+  })
+
+  it('at once when the owner changes a setting of the service, whose cards then follow it, and not for any other setting', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    mail.arrives('offer')
+    await nextLook()
+    const looks = mac.outside.looks.length
+    mail.arrives('new')
+    koloft.savesSettings('theme', 'inbox')
+    await pass(0)
+    expect(mac.outside.looks).toHaveLength(looks)
+
+    koloft.savesSettings('theme', A_SETTING_OF_THE_SERVICE)
+    await pass(0)
+    expect(mac.outside.looks).toHaveLength(looks + 1)
+    expect(koloft.waitingIds().sort()).toEqual(['new', 'offer'])
+
+    mac.serviceOn = false
+    koloft.savesSettings(A_SETTING_OF_THE_SERVICE)
+    await pass(0)
+    expect(koloft.waitingIds()).toEqual([])
+    expect(koloft.done()).toEqual([])
   })
 
   it('never twice at the same time, also when the Mac wakes in the middle of a slow look', async () => {
