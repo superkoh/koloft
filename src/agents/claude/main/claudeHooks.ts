@@ -31,6 +31,7 @@ import {
   STATUS_LOG_SUFFIX,
   statusLogOf
 } from '../../../main/hookFiles'
+import { WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
 import { playwrightOutputDir } from '../../../main/browserControlEnv'
 import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
 import type { ClaudeForATab } from './claudeProgram'
@@ -131,7 +132,7 @@ shell_wrote_by_finished_background_commands() {
 }
 # CC§1
 case "$event" in
-  start|compacting) case "$input" in *'"agent_id":'*) exit 0 ;; esac ;;
+  start|compacting|${TURN_STOPPED_EVENT}) case "$input" in *'"agent_id":'*) exit 0 ;; esac ;;
 esac
 case "$event" in
   start|end)
@@ -197,8 +198,6 @@ case "$event" in
     log_ask
     ;;
   ${TURN_STOPPED_EVENT})
-    # CC§1
-    case "$input" in *'"agent_id":'*) exit 0 ;; esac
     id="$(printf '%s' "$input" | sed -n 's/.*"prompt_id"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9-]*\\)".*/\\1/p')"
     printf '{"tabId":"%s","event":"%s","sessionId":"%s","tmux":"%s","promptId":"%s"}\\n' "$tab" "$event" "$(session_id)" "$tm" "$id" >> "$log"
     ;;
@@ -467,8 +466,6 @@ export const HAS_THE_INTERRUPT_HOOK_FN = `has_the_interrupt_hook() {
   kv="\${kmin_v:-$("$1" --version 2>/dev/null)}"
   awk -v a="\${kv%% *}" -v b="${HAS_THE_INTERRUPT_HOOK_SINCE}" '${VERSION_AT_LEAST_AWK}'
 }`
-
-export const WITH_THE_INTERRUPT_HOOK = '.interrupt.json'
 
 // CC§1
 export function settingsFiles(

@@ -10,12 +10,8 @@ import { agentPromptFile } from './claudePlugin'
 import type { RemoteTab } from '../../../main/host/host'
 import type { Machine, TabProgram } from '../../../main/host/machine'
 import { ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
-import {
-  BESIDE_FIRST_PROMPT_SUFFIX,
-  HAS_THE_INTERRUPT_HOOK_FN,
-  settingsFiles,
-  WITH_THE_INTERRUPT_HOOK
-} from './claudeHooks'
+import { BESIDE_FIRST_PROMPT_SUFFIX, HAS_THE_INTERRUPT_HOOK_FN, settingsFiles } from './claudeHooks'
+import { WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
 import { noticeLine } from '../../../main/hookFiles'
 import { standingFor, type StandingInstructions } from '../../../main/standingInstructions'
 import { resolveSpawnCwd } from '../../../main/projectInfo'

@@ -14,6 +14,7 @@ import {
   type Turn as TalkTurn,
   type TurnInOrder
 } from '@shared/turns'
+import { sleep } from '@core/sleep'
 import { encodeCwd } from '@shared/cwdKey'
 import { isCronEffort } from '@shared/efforts'
 import { shortModelName } from '@shared/modelNames'
@@ -690,8 +691,7 @@ interface Tracked {
   toolShellsOnMachine?: string[]
   machineAnsweredAt: number
   lastInterruptTs: number
-  promptIdOfTheLastLines?: string
-  promptIdsRead: Set<string>
+  promptIdsRead: string[]
   aLineCameDuringTheTurn: boolean
   stoppedByItsHook?: { promptId: string; statusSeq: number }
   levelsShown: LevelSet[]
@@ -847,7 +847,7 @@ export class SessionTracker extends EventEmitter<{
       procsAt: 0,
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
-      promptIdsRead: new Set(),
+      promptIdsRead: [],
       aLineCameDuringTheTurn: false,
       levelsShown: [],
       rootPinAwaitingCatchup: false,
@@ -1845,8 +1845,7 @@ export class SessionTracker extends EventEmitter<{
     t.lastBgActivityTs = 0
     t.lastMainActivityTs = 0
     t.lastInterruptTs = 0
-    t.promptIdOfTheLastLines = undefined
-    t.promptIdsRead = new Set()
+    t.promptIdsRead = []
     t.stoppedByItsHook = undefined
     t.turns = new TurnLog()
     t.replyDone = false
@@ -2176,7 +2175,7 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private theLastLinesAreOfAStoppedTurn(t: Tracked): boolean {
-    return !!t.stoppedByItsHook && t.promptIdOfTheLastLines === t.stoppedByItsHook.promptId
+    return !!t.stoppedByItsHook && t.promptIdsRead.at(-1) === t.stoppedByItsHook.promptId
   }
 
   private aStopCameBeforeItsLines(t: Tracked): boolean {
@@ -2197,10 +2196,9 @@ export class SessionTracker extends EventEmitter<{
     if (!t) return
     const stopped = { promptId, statusSeq: t.statusSeq }
     t.stoppedByItsHook = stopped
-    const itsLineIsStillToBePulled = !!t.remote && t.aLineCameDuringTheTurn
+    const wait = t.aLineCameDuringTheTurn ? TURN_TEXT_WAIT_MS : A_WAITING_LINE_STARTS_WITHIN_MS
     t.aLineCameDuringTheTurn = false
-    const wait = itsLineIsStillToBePulled ? TURN_TEXT_WAIT_MS : A_WAITING_LINE_STARTS_WITHIN_MS
-    await new Promise((r) => setTimeout(r, wait))
+    await sleep(wait)
     if (this.tracked.get(tabId) !== t) return
     await this.parse(t).catch(() => {})
     if (this.tracked.get(tabId) !== t) return
@@ -2209,7 +2207,7 @@ export class SessionTracker extends EventEmitter<{
       () =>
         t.stoppedByItsHook === stopped &&
         t.statusSeq === stopped.statusSeq &&
-        !this.readAPromptAfter(t, promptId)
+        !this.readLinesOfATurnAfter(t, promptId)
     )
   }
 
@@ -2218,8 +2216,8 @@ export class SessionTracker extends EventEmitter<{
     return !!promptId && stopped?.promptId === promptId && stopped.statusSeq !== t.statusSeq
   }
 
-  private readAPromptAfter(t: Tracked, promptId: string): boolean {
-    return t.promptIdsRead.has(promptId) && [...t.promptIdsRead].at(-1) !== promptId
+  private readLinesOfATurnAfter(t: Tracked, promptId: string): boolean {
+    return t.promptIdsRead.includes(promptId) && t.promptIdsRead.at(-1) !== promptId
   }
 
   private async tailSubagents(t: Tracked): Promise<boolean> {
@@ -2384,7 +2382,9 @@ export class SessionTracker extends EventEmitter<{
     // CC§2
     const recTs = Math.min(Date.parse(obj.timestamp ?? ''), Date.now())
     const mainThread = obj.isSidechain !== true
-    if (obj.type === 'user' && mainThread && obj.promptId) t.promptIdOfTheLastLines = obj.promptId
+    const { promptId } = obj
+    if (obj.type === 'user' && mainThread && promptId && promptId !== t.promptIdsRead.at(-1))
+      t.promptIdsRead.push(promptId)
     if (isFinite(recTs)) {
       if (!mainThread) {
         if (recTs > t.lastBgActivityTs) t.lastBgActivityTs = recTs
@@ -2490,7 +2490,6 @@ export class SessionTracker extends EventEmitter<{
       if (named) t.titles.notePrompt(named)
       if ((cls?.genuine || hasImage) && mainThread && !commandEcho(obj, raw)) {
         activity = 'user'
-        if (obj.promptId) t.promptIdsRead.add(obj.promptId)
         if (
           (t.caughtUp || (isFinite(recTs) && recTs >= t.resetMs)) &&
           this.runtime.isHeldByBackground(t.info.tabId) &&

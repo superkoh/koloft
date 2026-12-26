@@ -301,10 +301,16 @@ function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
   lastStop?: StatusLine
 } {
   let openTurnFrom = -1
+  let aLineMayWait = false
   let lastStop: StatusLine | undefined
   linesOfItsSession.forEach((line, i) => {
-    if (line.event === 'prompt') openTurnFrom = i
-    else if (endsATurn(line)) {
+    if (line.event === 'prompt') {
+      aLineMayWait = openTurnFrom >= 0
+      openTurnFrom = i
+    } else if (line.event === TURN_STOPPED_EVENT) {
+      if (!aLineMayWait) openTurnFrom = -1
+      aLineMayWait = false
+    } else if (endsATurn(line)) {
       openTurnFrom = -1
       lastStop = line
     }

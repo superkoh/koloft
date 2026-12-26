@@ -372,7 +372,8 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   - An Esc while a typed line waits: `Interrupt` can reach the hook log about 0.3 s before
     the waiting line's record is in the transcript (local; up to 2.6 s after the Esc in a
     remote tab, whose transcript is pulled), and the line's own turn fires no
-    UserPromptSubmit (§2). So Koloft waits before it takes the hook as the end.
+    UserPromptSubmit (§2). So Koloft waits 1 s before it takes the hook as the end, 5 s
+    when a line came during the turn.
 - **2.1.336 keeps 2.1.335's 35 hook events.** `strings` of the darwin-arm64 and
   linux-arm64 builds beside 2.1.335's (2026-12-04): the same 35 names in the same order,
   the same SessionEnd reasons `clear`, `resume`, `logout`, `prompt_input_exit`, `other`
