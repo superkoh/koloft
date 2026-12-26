@@ -591,6 +591,7 @@ export interface CreateTabOptions {
   quietTurnEnds?: boolean
   trustFolder?: boolean
   startedFor?: string
+  picksUpFrom?: string
 }
 
 export type ModelOnAccounts = Record<string, string>

@@ -3,6 +3,7 @@ import type { CheckedOut, SessionsOnThings, ThingRef } from '@core/sessionsOnThi
 import { coalesce } from '@core/coalesce'
 import { mapAtMost } from '@core/mapAtMost'
 import { nonEmptyString } from '@core/unknownValue'
+import { parseRemoteKey } from '@shared/remoteKey'
 import { identityOf } from '@shared/sessionBackend'
 import type { BackendId } from '@shared/types'
 import { KeptBySession } from './keptBySession'
@@ -11,7 +12,7 @@ export interface TabOfASession {
   tabId: string
   sessionId: string
   kind: BackendId
-  folder: string
+  folder?: string
   asleep?: boolean
 }
 
@@ -80,8 +81,9 @@ export class OpenSessionsOnThings implements SessionsOnThings {
     const dueBefore = this.d.now() - BRANCH_ASKED_AGAIN_AFTER_MS
     const due = this.d
       .tabs()
-      .map((t) => t.folder)
-      .filter((f) => !this.asking.has(f) && (this.askedAt.get(f) ?? 0) <= dueBefore)
+      .filter(
+        ({ folder: f }) => f && !this.asking.has(f) && (this.askedAt.get(f) ?? 0) <= dueBefore
+      )
     void this.ask(due)
     await Promise.all(this.asking.values())
     const startedFor = new Set<string>()
@@ -104,6 +106,12 @@ export class OpenSessionsOnThings implements SessionsOnThings {
   started(tabId: string, kind: BackendId, thing: string): void {
     this.kept.set(kind, tabId, { startedFor: thing })
     this.tabsChanged()
+    this.changed()
+  }
+
+  startedFor(sessionId: string): string | undefined {
+    const backendId = identityOf(sessionId)?.backendId
+    return backendId && this.kept.of(backendId, sessionId)?.startedFor
   }
 
   tabsChanged(): void {
@@ -114,23 +122,28 @@ export class OpenSessionsOnThings implements SessionsOnThings {
     this.seen = new Map(tabs.map((t) => [idOf(t), t]))
     const movedOrWoke = tabs.filter((t) => {
       const was = before?.get(idOf(t))
-      return was?.folder !== t.folder || (was.asleep && !t.asleep)
+      return !was || was.folder !== t.folder || (was.asleep && !t.asleep)
     })
-    void this.ask(movedOrWoke.map((t) => t.folder))
+    void this.ask(movedOrWoke)
     const sameSessions =
       before?.size === this.seen.size && [...this.seen.keys()].every((id) => before.has(id))
     if (!sameSessions) this.changed()
   }
 
   turnEnded(tabId: string): void {
-    const tab = this.d.tabs().find((t) => t.tabId === tabId)
-    if (tab) void this.ask([tab.folder])
+    void this.ask(this.d.tabs().filter((t) => t.tabId === tabId))
   }
 
-  replaced(sessionId: string, by: string): void {
+  machineIsBack(host: string): void {
+    void this.ask(this.d.tabs().filter((t) => t.folder && parseRemoteKey(t.folder)?.host === host))
+  }
+
+  carriedOn(sessionId: string, by: string): void {
     const backendId = identityOf(sessionId)?.backendId
     const on = backendId && this.kept.of(backendId, sessionId)
-    if (on) this.kept.set(backendId, by, on)
+    if (!on) return
+    this.kept.set(backendId, by, on)
+    this.changed()
   }
 
   forget(sessionId: string): void {
@@ -148,8 +161,8 @@ export class OpenSessionsOnThings implements SessionsOnThings {
     this.kept.set(kind, tabId, undefined)
   }
 
-  private async ask(folders: string[]): Promise<void> {
-    const toAsk = [...new Set(folders)]
+  private async ask(tabs: TabOfASession[]): Promise<void> {
+    const toAsk = [...new Set(tabs.flatMap((t) => t.folder ?? []))]
     const asking = mapAtMost(toAsk, FOLDERS_ASKED_AT_ONCE, (folder) =>
       coalesce(`branch of ${folder}`, () => this.askFolder(folder))
     ).then((moved) => {

@@ -126,7 +126,7 @@ function handEndedSessionToNew(
     cwd: wsPath,
     name,
     firstPrompt,
-    startedFor: ended.launch?.startedFor
+    picksUpFrom: sessionId
   })
     .then(() => window.api.attention.clear(ended.id))
     .catch((e: unknown) => useStore.getState().showToast(launchErrorMessage(e)))

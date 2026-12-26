@@ -962,9 +962,6 @@ function openTabOf(s: SessionInfo): OpenTab {
   }
 }
 
-const folderOf = (h: PtyHandle): string =>
-  h.remoteHost ? formatRemoteKey(h.remoteHost, h.cwd) : h.cwd
-
 const openTabsKnown = (): boolean => openTabsRestored && !quitCommitted
 
 function awakeTabs(all: SessionInfo[]): [string, OpenTab][] {
@@ -980,7 +977,7 @@ function awakeTabs(all: SessionInfo[]): [string, OpenTab][] {
         sessionId: h.resumeSessionId,
         kind,
         title: '',
-        cwd: folderOf(h),
+        cwd: h.remoteHost ? formatRemoteKey(h.remoteHost, h.cwd) : h.cwd,
         tabIds: tabIdsOf(h.id),
         startedUnder: startedUnderOf(h.id)
       }
@@ -1000,18 +997,23 @@ function tabsOfSessions(): TabOfASession[] {
   const withoutASessionYet = ptyMgr.list().flatMap((h): TabOfASession[] => {
     const kind = backendIdOf(h.kind)
     const known = awake.has(h.id) || asleep.has(h.id) || connectorSetupHost?.isSetupTab(h.id)
-    return kind && h.alive && !h.util && !known
-      ? [{ tabId: h.id, sessionId: '', kind, folder: folderOf(h) }]
-      : []
+    return kind && h.alive && !h.util && !known ? [{ tabId: h.id, sessionId: '', kind }] : []
   })
   const tabOf = ([tabId, t]: [string, OpenTab]): TabOfASession => ({
     tabId,
     sessionId: t.sessionId,
     kind: t.kind,
-    folder: t.treeRoot ?? t.cwd,
-    asleep: asleep.has(tabId)
+    folder: t.treeRoot
   })
-  return [...[...awake, ...asleep].map(tabOf), ...withoutASessionYet]
+  return [
+    ...[...awake].map(tabOf),
+    ...[...asleep].map(([tabId, t]) => ({
+      ...tabOf([tabId, t]),
+      folder: t.treeRoot ?? t.cwd,
+      asleep: true
+    })),
+    ...withoutASessionYet
+  ]
 }
 
 function rememberOpenTabs(all = allSessions()): void {
@@ -3424,8 +3426,9 @@ app.whenReady().then(() => {
     rereadRows: () => workspaceMgr?.refresh(),
     replaced: (oldKey: string, newKey: string) => {
       workspaceMgr?.moveResident(oldKey, newKey)
-      sessionsOnThings?.replaced(oldKey, newKey)
+      sessionsOnThings?.carriedOn(oldKey, newKey)
     },
+    forked: (fromKey: string, newKey: string) => sessionsOnThings?.carriedOn(fromKey, newKey),
     events: (tabId: string, event: SessionEvent) => sessionBackends.observe(tabId, event),
     error: (message: string) => sendToRenderer(CH.toast.show, message),
     noAccountMessage: noAccountNow,
@@ -3486,7 +3489,7 @@ app.whenReady().then(() => {
     sessionOfTab,
     sessionRebound: (prevId, nextId, source) => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source)
-      if (carriesTheWorkOn(source)) sessionsOnThings?.replaced(prevId, nextId)
+      if (carriesTheWorkOn(source)) sessionsOnThings?.carriedOn(prevId, nextId)
     },
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     projectSettings: projectSettingsAsks,
@@ -4061,6 +4064,7 @@ app.whenReady().then(() => {
     onHeartbeat: (host, saidByAgent, at) => agentsMain.heartbeatAnswered(host, saidByAgent, at),
     onConnected: (host) => {
       void freshness?.machineUp(host)
+      sessionsOnThings?.machineIsBack(host)
       void hosts.machine(host).runScript(REMOVE_THE_OWNER_ASLEEP_SWITCH_AN_OLDER_KOLOFT_LEFT, [])
     },
     onConnectedRound: (host) => {
@@ -5151,8 +5155,9 @@ function foldersInUse(leavingTabId?: string): Set<string> {
 async function createSession(options: CreateTabOptions): Promise<CreateTabResult> {
   const kind = backendIdOf(options.kind)
   const made = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
-  if (made.ok && kind && options.startedFor)
-    sessionsOnThings?.started(made.id, kind, options.startedFor)
+  const thing =
+    options.startedFor ?? (options.picksUpFrom && sessionsOnThings?.startedFor(options.picksUpFrom))
+  if (made.ok && kind && thing) sessionsOnThings?.started(made.id, kind, thing)
   return made
 }
 
