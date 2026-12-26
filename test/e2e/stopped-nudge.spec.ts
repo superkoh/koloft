@@ -64,6 +64,7 @@ const A_REMOTE_CASE_TAKES_MS = 240_000
 const A_REMOTE_CASE_WITH_THREE_LAUNCHES_TAKES_MS = 480_000
 const A_SHORT_TURN_MS = '500'
 const A_TURN_WAITS_FOR_ITS_LAST_WORDS_MS = 20_000
+const TURNS_THAT_SIT_OUT_THAT_WAIT = ['the first turn', 'carry on'].length
 const A_FILE_THE_TURN_BEFORE_WRITES = 'notes-before.md'
 
 const AGENT_NAME: Record<BackendId, AgentName> = {
@@ -614,14 +615,26 @@ const CUT_SHORT: Record<BackendId, CutShort[]> = {
 
 async function isCutShortThenCarriesOn(
   page: Page,
+  env: E2EEnv,
   tabId: string,
   ws: string,
   home: string,
-  backend: BackendId,
   cut: CutShort
 ): Promise<void> {
+  const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
   const row = wsRows(page, ws).first()
-  const told = (): number => timesToldToAsk(backend, home)
+  const told = (): number => timesNoted(env, sessionId, TOLD_TO_ASK.told)
+  const answered = (): number => timesNoted(env, sessionId, TOLD_TO_ASK.leftAlone)
+  const isToldOnceMoreAndAnswers = async (toldBefore: number, answeredBefore: number) => {
+    await expect.poll(told, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBeGreaterThan(toldBefore)
+    await expect
+      .poll(answered, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+      .toBeGreaterThan(answeredBefore)
+  }
+
+  await isToldOnceMoreAndAnswers(0, 0)
+  await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+
   const lengthFile = cut.lengthFile && path.join(home, cut.lengthFile)
   if (lengthFile)
     fs.writeFileSync(lengthFile, cut.lengthMs ?? A_TURN_EVEN_A_REMOTE_ROW_SHOWS_WORKING_MS)
@@ -640,13 +653,14 @@ async function isCutShortThenCarriesOn(
     `${await terminalText(page, tabId)}\n${(await page.locator('.toast').allTextContents()).join('\n')}`
   await expect.poll(shown, { timeout: 60_000 }).toContain(cut.ended)
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
-  const whenItWasCutShort = told()
+  const toldWhenCutShort = told()
+  const answeredWhenCutShort = answered()
   await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS))
-  expect(told()).toBe(whenItWasCutShort)
+  expect(told()).toBe(toldWhenCutShort)
 
   if (lengthFile) fs.writeFileSync(lengthFile, A_SHORT_TURN_MS)
   await typeInto(page, tabId, 'carry on\r')
-  await expect.poll(told, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBeGreaterThan(whenItWasCutShort)
+  await isToldOnceMoreAndAnswers(toldWhenCutShort, answeredWhenCutShort)
 }
 
 test.describe(() => {
@@ -659,14 +673,17 @@ test.describe(() => {
       }) => {
         nudgesAfter(env)
         const turnBeforeWaitsMs = cut.typedWhileTheTurnBeforeWaitsForItsLastWords?.waitsMs
-        if (turnBeforeWaitsMs) env.launchEnv.KOLOFT_TURN_TEXT_WAIT_MS = String(turnBeforeWaitsMs)
+        if (turnBeforeWaitsMs) {
+          test.setTimeout(A_LOCAL_CASE_TAKES_MS + TURNS_THAT_SIT_OUT_THAT_WAIT * turnBeforeWaitsMs)
+          env.launchEnv.KOLOFT_TURN_TEXT_WAIT_MS = String(turnBeforeWaitsMs)
+        }
         if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
         const app = await launchApp(env)
         try {
           const page = await app.firstWindow()
           await waitBooted(page)
           const tabId = await startLocalTab(page, backend)
-          await isCutShortThenCarriesOn(page, tabId, 'ws-a', env.home, backend, cut)
+          await isCutShortThenCarriesOn(page, env, tabId, 'ws-a', env.home, cut)
         } finally {
           await quitAndClose(app)
         }
@@ -690,7 +707,7 @@ test.describe(() => {
         const { app, page } = await launchWithRemote(env)
         try {
           const tabId = await startRemoteTab(page, env, backend)
-          await isCutShortThenCarriesOn(page, tabId, REMOTE_WS_NAME, machineHome(env), backend, cut)
+          await isCutShortThenCarriesOn(page, env, tabId, REMOTE_WS_NAME, machineHome(env), cut)
         } finally {
           await quitAndClose(app)
         }
