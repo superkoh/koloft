@@ -28,6 +28,7 @@ let asked: GitAuthRequest[]
 const ERASE_RETURNS_WITHOUT_WAITING_MS = 2000
 const A_LOST_WATCH_EVENT_IS_SWEPT_UP_MS = 5000
 const A_LOOP_IS_KILLED_AFTER_MS = 3000
+const THE_CALLER_KEEPS_THE_PIPE_OPEN_FOR_MS = 10_000
 const A_SLOW_LOOK_AT_THIS_TAKES_FAR_LONGER_THAN_MS = 4000
 const BOB = 'github.com/bob'
 const CAROL_ON_GHES = 'ghe.example.com:8443/carol'
@@ -55,7 +56,8 @@ function run(
   env: NodeJS.ProcessEnv = {},
   input = '',
   cwd = root,
-  killAfterMs = 0
+  killAfterMs = 0,
+  pipeStaysOpenMs = 0
 ): Promise<Run> {
   const started = Date.now()
   return new Promise((resolve) => {
@@ -74,8 +76,14 @@ function run(
     let stderr = ''
     child.stdout.on('data', (d) => (stdout += d))
     child.stderr.on('data', (d) => (stderr += d))
-    child.on('close', (status) => resolve({ status, stdout, stderr, ms: Date.now() - started }))
-    child.stdin.end(input)
+    let closesThePipe: NodeJS.Timeout | undefined
+    child.on('close', (status) => {
+      clearTimeout(closesThePipe)
+      resolve({ status, stdout, stderr, ms: Date.now() - started })
+    })
+    if (!pipeStaysOpenMs) return void child.stdin.end(input)
+    child.stdin.write(input)
+    closesThePipe = setTimeout(() => child.stdin.end(), pipeStaysOpenMs)
   })
 }
 
@@ -370,6 +378,11 @@ describe("whose sign-in a session's gh uses, server by server", () => {
     { account: DANA_ON_GHE_COM, platform: 'ghes', host: 'acme.ghe.com' }
   ]
   const SERVERS = PICKS.map(({ host }) => host)
+  const NAMES_IN_A_QUESTION = [
+    ...SERVERS.map((server) => ({ name: server, server })),
+    { name: 'gist.github.com', server: 'github.com' },
+    { name: 'GitHub.com', server: 'github.com' }
+  ]
   const A_KEY_IN_THE_ENVIRONMENT = Object.fromEntries(
     ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'].map((name) => [
       name,
@@ -386,7 +399,10 @@ describe("whose sign-in a session's gh uses, server by server", () => {
 if [ "$1 $2" = "pr checkout" ]; then git credential fill; exit; fi
 host="$GH_HOST"
 [ "$3" = --hostname ] && host="$4"
-[ "$1 $2" = "auth git-credential" ] && host="$(sed -n 's/^host=//p')"
+if [ "$1 $2 $3" = "auth git-credential get" ]; then
+  host="$(sed -n '/^$/q;s/^host=//p' | tr A-Z a-z)"
+  host="\${host#gist.}"
+fi
 case "\${host:=github.com}" in
   github.com|*.ghe.com) key="\${GH_TOKEN:-$GITHUB_TOKEN}" ;;
   *) key="\${GH_ENTERPRISE_TOKEN:-$GITHUB_ENTERPRISE_TOKEN}" ;;
@@ -456,17 +472,36 @@ printf 'host=%s\\nusername=someone\\npassword=%s\\n' "$host" "$key"
     )
 
     it.each(PICKS)(
-      'with $account picked, a git set up to ask gh for passwords gets that account’s for its own server, and the computer’s own for every other one',
+      'with $account picked, a git set up to ask gh for passwords gets that account’s for its own server, the gists of github.com and a name in capital letters too, and the computer’s own for every other one',
       async ({ account, platform, host }) => {
         const env = inRepo(pickOf(account, platform, host))
-        for (const server of SERVERS) {
-          const r = await run('git', ['credential', 'fill'], env, passwordQuestion(server))
-          expect(serverSees(r.stdout, host), server).toBe(
+        for (const { name, server } of NAMES_IN_A_QUESTION) {
+          const r = await run('git', ['credential', 'fill'], env, passwordQuestion(name))
+          expect(serverSees(r.stdout, host), name).toBe(
             server === host ? 'the picked account' : 'the computer'
           )
         }
       }
     )
+
+    it('a caller that keeps the pipe open gets its password at the blank line that ends the question, and the help with no question at all', async () => {
+      const onAnOpenPipe = (word: string, input: string): Promise<Run> =>
+        run(
+          shell,
+          [gh, 'auth', 'git-credential', word],
+          inRepo(pickOf(BOB, 'github', 'github.com')),
+          input,
+          root,
+          0,
+          THE_CALLER_KEEPS_THE_PIPE_OPEN_FOR_MS
+        )
+      const password = await onAnOpenPipe('get', passwordQuestion('github.com'))
+      expect(serverSees(password.stdout, 'github.com')).toBe('the picked account')
+      expect(password.ms).toBeLessThan(THE_CALLER_KEEPS_THE_PIPE_OPEN_FOR_MS)
+      const help = await onAnOpenPipe('--help', '')
+      expect(help.stdout, 'the real gh ran').not.toBe('')
+      expect(help.ms).toBeLessThan(THE_CALLER_KEEPS_THE_PIPE_OPEN_FOR_MS)
+    })
 
     it('a git that gh itself starts, as gh pr checkout does, gets the computer’s own password for another server too, not what gh was given', async () => {
       const env = inRepo(pickOf(BOB, 'github', 'github.com'))

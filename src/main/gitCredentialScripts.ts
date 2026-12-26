@@ -117,16 +117,21 @@ case "$GH_HOST" in
 esac`
 
 // PLATFORM§49
-const GIT_ASKS_GH_FOR_A_PASSWORD = `  "auth git-credential")
-    asked="$(cat)"
-    exec <<ASKED
+const ANSWER_GIT_FOR_OTHER_SERVERS_AS_THE_COMPUTER = `if [ "$1 $2 $3" = "auth git-credential get" ]; then
+  asked=""
+  while IFS= read -r line; [ -n "$line" ]; do
+    asked="$asked$line
+"
+  done
+  exec <<ASKED
 $asked
 ASKED
-    if ! printf '%s\\n' "$asked" | grep -qxF "host=${ACCOUNTS_SERVER}"; then
-      ${FORGET_GH_TOKENS}
-      exec "$real" "$@"
-    fi
-    ;;`
+  server="${ACCOUNTS_SERVER}"
+  if ! printf '%s' "$asked" | grep -qixF -e "host=$server" -e "host=gist.$server"; then
+    ${FORGET_GH_TOKENS}
+    exec "$real" "$@"
+  fi
+fi`
 
 // PLATFORM§49 ADR-0036
 export function machineGhWrapperScript(): string {
@@ -164,8 +169,8 @@ case "$plat" in
   github|ghes) [ -n "$acct" ] || exec "$real" "$@" ;;
   *) exec "$real" "$@" ;;
 esac
+${ANSWER_GIT_FOR_OTHER_SERVERS_AS_THE_COMPUTER}
 case "$1 $2" in
-${GIT_ASKS_GH_FOR_A_PASSWORD}
   ${GH_AUTH_SUBCOMMANDS.map((s) => `"auth ${s}"`).join('|')})
     echo "koloft: this repository uses the Koloft git account $acct; manage it in Koloft Settings ▸ Connectors ▸ Git accounts." >&2
     exit 1

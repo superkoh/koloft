@@ -149,17 +149,22 @@ case "$plat" in
   github|ghes) [ -n "$acct" ] || exec "$real" "$@" ;;
   *) exec "$real" "$@" ;;
 esac
-case "$1 $2" in
-  "auth git-credential")
-    asked="$(cat)"
-    exec <<ASKED
+if [ "$1 $2 $3" = "auth git-credential get" ]; then
+  asked=""
+  while IFS= read -r line; [ -n "$line" ]; do
+    asked="$asked$line
+"
+  done
+  exec <<ASKED
 $asked
 ASKED
-    if ! printf '%s\n' "$asked" | grep -qxF "host=$(git config --get koloft.host 2>/dev/null)"; then
-      unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
-      exec "$real" "$@"
-    fi
-    ;;
+  server="$(git config --get koloft.host 2>/dev/null)"
+  if ! printf '%s' "$asked" | grep -qixF -e "host=$server" -e "host=gist.$server"; then
+    unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+    exec "$real" "$@"
+  fi
+fi
+case "$1 $2" in
   "auth login"|"auth logout"|"auth switch"|"auth refresh"|"auth setup-git"|"auth token"|"auth status")
     echo "koloft: this repository uses the Koloft git account $acct; manage it in Koloft Settings ▸ Connectors ▸ Git accounts." >&2
     exit 1

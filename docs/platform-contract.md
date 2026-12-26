@@ -4068,7 +4068,9 @@ playwright-cli runs on the Node Koloft ships (ADR-0059), where neither trap appl
   authenticating with:  gh auth login -h <server>`. `gh auth git-credential get` prints the
   word as the password and exits 0, so a git whose own config names gh as its helper would
   send it. (2026-12-25, gh 2.102.0 and 2.104.0 on macOS, 2.102.0 on Linux; made-up tokens, a
-  fake server behind `http_unix_socket` that answers 401 to a token it does not know.)
+  fake server behind `http_unix_socket` that answers 401 to a token it does not know. The
+  same runs showed `gist.github.com` and `GitHub.com` taken as github.com, by `gh api
+  --hostname` and `gh auth git-credential get` alike.)
 - **`gh auth login --web --hostname <server>`** with stdin not a terminal asks
   `POST https://<server>/login/device/code`. When the server answers, stderr is the same
   two lines as on github.com (§47) with `https://<server>/login/device`, and the finished
