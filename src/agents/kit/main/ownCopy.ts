@@ -62,11 +62,27 @@ export async function runtimeToStartOn(
   throw new NoCli('too-old', stillOld)
 }
 
+export interface ToldOnce {
+  words: string
+  markOnceTold: string
+}
+
+export const thatTheirsIsNewer = (
+  product: string,
+  ours: string,
+  theirs: string,
+  folderOfOurs: string
+): ToldOnce => ({
+  words: `Koloft runs ${product} ${ours}, the version it is tested with. Your own is ${theirs}, so models and features that are new in it may be missing here.`,
+  markOnceTold: path.join(folderOfOurs, 'told-theirs-is-newer')
+})
+
 export interface OwnCopyFacts {
   spec: Omit<CliSpec, 'testedLine'>
   minVersion: string
   howToUpdate: string
-  argsThatOnlyReadTheSettings?: string[]
+  canReadTheSettings(binary: string, env: NodeJS.ProcessEnv): Promise<boolean>
+  settingsFileToWatch(env: NodeJS.ProcessEnv): string | undefined
   versionsNow(): VersionsNow
   makersTeam: string
   userData: string
@@ -192,11 +208,11 @@ export class OwnCopy implements AgentCli {
     const ownCopiesBestFirst = (await this.versionsReadyBestFirst()).map((version) => ({
       binary: this.program(version),
       theirsGoesFirst: (theirs: string) => this.goesBeforeOurCopy(theirs, version),
-      argsThatOnlyReadTheSettings: this.facts.argsThatOnlyReadTheSettings
+      canReadTheSettings: this.facts.canReadTheSettings
     }))
     const runtime = await resolveCliRuntime(spec, { ...options, ownCopiesBestFirst })
     if (runtime.isKoloftsCopy) void this.noteUsed(runtime.version)
-    return runtime
+    return { ...runtime, settingsFileToWatch: this.facts.settingsFileToWatch(runtime.env) }
   }
 
   private goesBeforeOurCopy(theirs: string, ours: string): boolean {

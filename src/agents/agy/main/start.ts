@@ -23,7 +23,7 @@ import { agyBackend } from './backend'
 import { AGY_INSTALLER_URL } from '../shared/agyInstaller'
 
 export const start: StartAgent = (koloft) => {
-  const { userData } = koloft
+  const { userData, testedVersions } = koloft
   let sessions: AgySessions | null = null
   const oneShotsDir = path.join(userData, 'agy-one-shots')
   const ownersGemini = (): string => ownersGeminiDir(sessions?.defaultEnv ?? process.env)
@@ -35,6 +35,9 @@ export const start: StartAgent = (koloft) => {
     agySessions: () => sessions
   })
   const { agyPicker, agyHomeFor, agyApiKeyOf, pickAgyHome, agyBinary } = accounts
+  testedVersions.afterEachRead(
+    (listChanged) => void sessions?.followTheTestedVersions(listChanged, koloft.isTurnedOn('agy'))
+  )
 
   // AGY§6 AGY§20
   async function oneShotTarget(
@@ -116,6 +119,8 @@ export const start: StartAgent = (koloft) => {
         },
         leftWorktree: (resource) => k.removeUntouchedWorktree('agy', resource),
         openShimRoot: path.join(userData, 'agy-open'),
+        userData,
+        testedVersions,
         scriptsDir: path.join(userData, 'agy-scripts'),
         ownersGemini,
         keepSkillsIn: k.keepSkillsIn,

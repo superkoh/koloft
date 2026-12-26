@@ -3944,8 +3944,10 @@ app.whenReady().then(() => {
   remoteSync = new RemoteSync({
     run: (host, cmd) =>
       loginEnvReady().then(() => runSsh(host, cmd, { controlDir: remoteControlDir })),
-    rsync: (host, r, l, extra) =>
-      loginEnvReady().then(() => rsyncPull(host, r, l, extra, { controlDir: remoteControlDir })),
+    rsync: (host, r, l, extra, timeoutMs) =>
+      loginEnvReady().then(() =>
+        rsyncPull(host, r, l, extra, { controlDir: remoteControlDir, timeoutMs })
+      ),
     listen: (host, cmd, onLine, onEnd) =>
       listenOverSsh(host, cmd, { controlDir: remoteControlDir }, onLine, onEnd),
     targets: () => {

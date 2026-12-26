@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { BACKEND_LABEL, SESSION_BACKENDS } from '../../../src/shared/sessionBackend'
 import type { BackendId } from '../../../src/shared/types'
 import { expect } from './app'
@@ -53,6 +53,12 @@ export async function startRemoteTab(page: Page, env: E2EEnv, backend: BackendId
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
   return (await row.getAttribute('data-tab-id'))!
 }
+
+export const rowOfTab = (page: Page, tabId: string): Locator =>
+  page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
+
+export const typeIn = (page: Page, tabId: string, keys: string): Promise<void> =>
+  page.evaluate(([tab, typed]) => window.api.terminal.write(tab, typed), [tabId, keys])
 
 async function koloftExits(page: Page, tabId: string): Promise<string[]> {
   return [

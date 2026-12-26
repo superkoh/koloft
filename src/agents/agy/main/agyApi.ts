@@ -2,6 +2,7 @@ import http from 'http'
 import { execFile, type ExecFileException } from 'child_process'
 import { promisify } from 'util'
 import { errorText } from '@core/errorText'
+import { sleep } from '@core/sleep'
 import { nonEmptyString, record } from '@core/unknownValue'
 import type { QuestionAnswer } from '@core/agent/ask'
 
@@ -213,6 +214,9 @@ function latestUserConfig(trajectory: Record<string, unknown>): unknown {
   return undefined
 }
 
+const AN_ESC_IS_CHECKED_EVERY_MS = 100
+const AN_ESC_SETTLES_WITHIN_MS = 5_000
+
 export interface AgyTerminal {
   readonly pid: number | undefined
 }
@@ -298,6 +302,25 @@ export class AgyApi {
     ).catch((error: unknown) => {
       if (!(error instanceof NoAnswerAfterPosting)) throw error
     })
+  }
+
+  // AGY§16
+  async carryOnAfterAnEsc(cascadeId: string, hasUnread: () => boolean): Promise<void> {
+    const giveUpAt = Date.now() + AN_ESC_SETTLES_WITHIN_MS
+    let reply: Record<string, unknown>
+    do {
+      if (!hasUnread() || Date.now() > giveUpAt) return
+      await sleep(AN_ESC_IS_CHECKED_EVERY_MS)
+      reply = record(await this.call('GetCascadeTrajectory', { cascadeId }))
+    } while (reply.status === 'CASCADE_RUN_STATUS_CANCELING')
+    const trajectory = record(reply.trajectory)
+    const cascadeConfig = latestUserConfig(trajectory)
+    const why = record([trajectory.executorMetadatas].flat().at(-1)).terminationReason
+    const stopped = why === 'EXECUTOR_TERMINATION_REASON_USER_CANCELED'
+    const idle = reply.status === 'CASCADE_RUN_STATUS_IDLE'
+    if (!this.port || !cascadeConfig || !idle || !stopped || !hasUnread()) return
+    const body = { cascadeId, items: [], cascadeConfig, continueExecution: true }
+    await post(this.port, this.token, 'SendUserCascadeMessage', body)
   }
 
   // AGY§13
