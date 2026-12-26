@@ -13,6 +13,7 @@ import type {
 } from '../../src/agents/codex/main/codexTransport'
 import { remoteAnswerCommand } from '../../src/main/remote/install'
 import { sharedProcessTable } from '../../src/main/processTable'
+import { NODE_ENDS_WITH_THIS_TEST, THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 
 const PROCESS_SAMPLE_MS = 1000
 process.env.KOLOFT_CODEX_PROCESS_SAMPLE_MS = String(PROCESS_SAMPLE_MS)
@@ -141,16 +142,16 @@ cd "$(dirname "$0")"
 if mkdir first-read 2>/dev/null; then
   /bin/ps "$@" > rows
   : > held
-  while [ -e held ]; do sleep 0.02; done
+  while [ -e held ] && ${THIS_TEST_RUNS}; do sleep 0.02; done
   cat rows
   rm -f goes-first
   exit 0
 fi
 if rm next-read-fails 2>/dev/null; then
-  until [ -e told-to-fail ]; do sleep 0.02; done
+  while [ ! -e told-to-fail ] && ${THIS_TEST_RUNS}; do sleep 0.02; done
   exit 1
 fi
-while [ -e goes-first ]; do sleep 0.02; done
+while [ -e goes-first ] && ${THIS_TEST_RUNS}; do sleep 0.02; done
 exec /bin/ps "$@"
 `,
     { mode: 0o755 }
@@ -430,6 +431,26 @@ require(${JSON.stringify(binary)});
       timeout: TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS,
       interval: 100
     })
+  })
+
+  it('a stop ends the app-server where ps cannot even be started, as in a macOS sandbox that forbids it: there the call that starts ps throws', async () => {
+    let appServer!: number
+    const client = new CodexRpc({
+      binary,
+      cwd: directory,
+      started: (child) => (appServer = child.pid!)
+    })
+    cleanups.push(() => client.close())
+    await client.request('thread/list')
+    const psThatCannotStart = path.join(directory, 'ps-that-cannot-start')
+    await fs.mkdir(psThatCannotStart)
+    await fs.symlink('ps', path.join(psThatCannotStart, 'ps'))
+    const pathBefore = process.env.PATH
+    process.env.PATH = `${psThatCannotStart}:${pathBefore}`
+    cleanups.push(async () => void (process.env.PATH = pathBefore))
+    expect(() => spawn('ps')).toThrow('spawn ELOOP')
+    await Promise.allSettled([client.close()])
+    expect(processAlive(appServer)).toBe(false)
   })
 
   it('a stop of an app-server whose processes all stay in its own group reads the process list once, so a slow ps delays it by one read, not one per check that it ended', async () => {
@@ -1056,18 +1077,21 @@ describe('Codex TUI transport', () => {
 
 // ADR-0062 CODEX§47
 describe('the Codex server of a tab that outlives Koloft', () => {
-  const FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE = path.join(
-    __dirname,
-    '..',
-    'e2e',
-    'fixtures',
-    'fake-codex.js'
-  )
+  const FAKE_CODEX = path.join(__dirname, '..', 'e2e', 'fixtures', 'fake-codex.js')
+  let fakeCodexThatStartsAsTheRealOne: string
+  beforeEach(async () => {
+    fakeCodexThatStartsAsTheRealOne = path.join(directory, 'fake-codex.js')
+    await fs.writeFile(
+      fakeCodexThatStartsAsTheRealOne,
+      `#!/usr/bin/env node\n${NODE_ENDS_WITH_THIS_TEST}\nrequire(${JSON.stringify(FAKE_CODEX)})\n`,
+      { mode: 0o755 }
+    )
+  })
   const A_SERVER_STARTS_WITHIN_MS = 10_000
 
   const keptTransport = (outlivesKoloft: true | KeptServer, ownersEnv: NodeJS.ProcessEnv = {}) =>
     createCodexTransport({
-      binary: FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE,
+      binary: fakeCodexThatStartsAsTheRealOne,
       cwd: directory,
       env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex'), ...ownersEnv },
       outlivesKoloft,
@@ -1176,7 +1200,7 @@ describe('the Codex server of a tab that outlives Koloft', () => {
       const errors: Error[] = []
       let replaced = 0
       const transport = await createCodexTransport({
-        binary: FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE,
+        binary: fakeCodexThatStartsAsTheRealOne,
         cwd: directory,
         env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex') },
         outlivesKoloft: true,
@@ -1251,7 +1275,7 @@ describe('the Codex server of a tab that outlives Koloft', () => {
     const errors: Error[] = []
     const relayDir = await fs.mkdtemp(path.join(directory, 'relay-'))
     const made = await createCodexTransport({
-      binary: FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE,
+      binary: fakeCodexThatStartsAsTheRealOne,
       cwd: directory,
       env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex') },
       outlivesKoloft: { relayDir, server },

@@ -790,7 +790,7 @@ export const useStore = create<AppState>((set, get) => ({
   attention: [],
   instructionAsks: [],
   pageAsks: [],
-  inbox: { cards: [], ready: [] },
+  inbox: { cards: [], ready: [], words: [] },
   centrePage: null,
   revealRow: null,
   settings: DEFAULT_SETTINGS,

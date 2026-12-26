@@ -116,6 +116,7 @@ export function processTables(ps: () => Promise<string | null> = readPs): Proces
   const start = (): Promise<ProcessTable | null> => {
     const at = Date.now()
     const started = ps()
+      .catch(() => null)
       .then((stdout) => {
         const table = stdout ? parseProcessTable(stdout, at) : null
         if (table && !(latest && latest.at > at)) latest = table

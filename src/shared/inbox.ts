@@ -10,6 +10,7 @@ export type InboxOutcomeKind = (typeof INBOX_OUTCOME_KINDS)[number]
 export type InboxSort = 'priority' | 'newest' | 'oldest'
 
 export const DONE_KEPT_MS = 7 * 24 * 3600 * 1000
+export const CLOSED_CARD_CAN_COME_BACK_FOR_MS = 2 * DONE_KEPT_MS
 
 export const INBOX_LIMIT = {
   key: 200,
@@ -68,6 +69,7 @@ export interface InboxRun {
   model?: string
   name?: string
   worktree?: string
+  startedFor?: string
 }
 
 export interface InboxAction {
@@ -169,11 +171,18 @@ export interface InboxCard extends InboxCardBody {
   note: InboxNote | null
   lastPress: InboxPress | null
   askingWhere?: InboxPlace[]
+  order?: number
+}
+
+export interface InboxWords {
+  above?: string
+  below?: string
 }
 
 export interface InboxSnapshot {
   cards: InboxCard[]
   ready: string[]
+  words: InboxWords[]
 }
 
 export class InboxError extends Error {}
@@ -333,6 +342,7 @@ function checkActions(rawActions: unknown, answerable: Set<string>, warn: string
     const model = optionalString(run.model, `button ${a.id} run.model`)
     const name = optionalString(run.name, `button ${a.id} run.name`)
     const worktree = optionalString(run.worktree, `button ${a.id} run.worktree`)
+    const startedFor = optionalString(run.startedFor, `button ${a.id} run.startedFor`)
     const cleanRun: InboxRun = {
       type: 'new-session',
       task: run.task,
@@ -340,7 +350,8 @@ function checkActions(rawActions: unknown, answerable: Set<string>, warn: string
       ...(backend ? { backend } : {}),
       ...(model ? { model } : {}),
       ...(name ? { name } : {}),
-      ...(worktree ? { worktree } : {})
+      ...(worktree ? { worktree } : {}),
+      ...(startedFor ? { startedFor } : {})
     }
     return {
       id: a.id,
@@ -531,9 +542,11 @@ function matches(card: InboxCard, f: InboxFilters): boolean {
   return true
 }
 
-function stillShown(card: InboxCard, now: number): boolean {
+export function stillShown(card: InboxCard, now: number): boolean {
   return card.state !== 'closed' || now - (card.closedAt ?? now) <= DONE_KEPT_MS
 }
+
+const BEFORE_EVERY_ORDER = -1
 
 export function cardsIn(
   cards: InboxCard[],
@@ -548,7 +561,12 @@ export function cardsIn(
     return here.sort((a, b) => when(b) - when(a) || b.createdAt - a.createdAt)
   if (f.sort === 'oldest')
     return here.sort((a, b) => when(a) - when(b) || a.createdAt - b.createdAt)
-  const key = (c: InboxCard): number[] => [INBOX_LEVELS.indexOf(c.level), when(c), c.createdAt]
+  const key = (c: InboxCard): number[] => [
+    INBOX_LEVELS.indexOf(c.level),
+    c.order ?? BEFORE_EVERY_ORDER,
+    when(c),
+    c.createdAt
+  ]
   return here.sort((a, b) => {
     const x = key(a)
     const y = key(b)
@@ -604,6 +622,6 @@ export function inboxCounts(cards: InboxCard[], now: number): InboxCounts {
   return out
 }
 
-export function whereKeys(cards: InboxCard[]): string[] {
-  return [...new Set(cards.flatMap((c) => Object.keys(c.where)))]
+export function whereKeys(cards: InboxCard[], now: number): string[] {
+  return [...new Set(cards.filter((c) => stillShown(c, now)).flatMap((c) => Object.keys(c.where)))]
 }

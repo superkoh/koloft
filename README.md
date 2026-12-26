@@ -236,15 +236,13 @@ macOS on Apple Silicon, and Node 22 (22.22.2 or newer), 24 (24.15 or newer), or 
 git clone https://github.com/superkoh/koloft.git
 cd koloft
 npm install
-npm run rebuild                        # node-pty against Electron's own Node — required
 node node_modules/electron/install.js  # fetch the Electron binary — once
 npm run dev                            # launch in dev mode
 ```
 
-The two middle steps are not optional and both fail *silently* if you skip them:
-without `rebuild` the app crashes on launch with a version mismatch, and since Electron
-42 the binary is no longer fetched during `npm install`, so the first launch otherwise
-sits on a download with nothing on screen.
+The step before `npm run dev` is not optional and fails *silently* if you skip it:
+since Electron 42 the binary is no longer fetched during `npm install`, so the first
+launch otherwise sits on a download with nothing on screen.
 
 Build / typecheck / preview / tests:
 
@@ -253,7 +251,7 @@ npm run typecheck
 npm run build
 npm run preview
 npm run test:unit   # Vitest — fast, no app
-npm run test:e2e    # Playwright drives the real built app (run npm run build first)
+npm run test:e2e    # Playwright drives the real built app (run npm run rebuild and npm run build first)
 ```
 
 More — how the two test layers are meant to be used, and the rules the code is written
@@ -365,9 +363,10 @@ and approvals go to your own bot. The only hosts it ever reaches on its own are:
 | Host | Why |
 | --- | --- |
 | `api.anthropic.com` | sends each subscription account a one-token message and reads its remaining rate-limit allowance off the reply, so the balancer can pick the least-loaded one: when Koloft opens, as a session starts (a reading from the last 30 seconds is reused), when Settings opens, when the topbar usage panel opens and its last reading is over 5 minutes old, and on `Refresh usage`; a Claude API key added by an older Koloft is only checked that it still works (an old custom endpoint is checked the same way, at its own server) |
-| `api.github.com`, `github.com` | checks for a newer Koloft and downloads its `.dmg`; through `gh`, reads a GitHub workspace's open issue and pull request counts, and the statusline asks `gh` about the branch's pull request; for a **remote** workspace's machine that lacks them, downloads `gh` itself and Git Credential Manager; signs in a GitHub git account and checks its token |
+| `api.github.com`, `github.com` | checks for a newer Koloft and downloads its `.dmg`; through `gh`, reads a GitHub workspace's open issue and pull request counts, and the statusline asks `gh` about the branch's pull request; for a **remote** workspace's machine that lacks them, downloads `gh` itself and Git Credential Manager; signs in a GitHub git account and checks its token; downloads Koloft's own copy of Antigravity CLI, once the list of tested versions names one |
 | `gitlab.com`, `api.bitbucket.org`, `dev.azure.com`, `codeberg.org`, or your own git server | the server of a git account you add, only after you add one there. To check the token and read the username: when it is added, when Koloft starts, every 6 hours, when `Settings ▸ Connectors` opens, and when the server turns the token down during a git call (an account added as "Other server" is never checked). To see whether the account can push to a workspace's repository: when a workspace is added, and when the git panel's Account list opens. Bitbucket also reaches `bitbucket.org` for the browser sign-in |
-| `raw.githubusercontent.com` | a small signed list of the agent versions Koloft was tested with, when Koloft opens and every hour, so a new tested Codex can arrive, or a bad one can be taken back, without a Koloft update |
+| `raw.githubusercontent.com` | a small signed list of the agent versions Koloft was tested with, when Koloft opens and every hour, so a new tested Claude Code or Codex can arrive, or a bad one can be taken back, without a Koloft update |
+| `downloads.claude.ai` | Koloft's own copy of the Claude Code version it was tested with, when yours is another one |
 | your workspace's git remote (often `github.com`) | every 5 minutes, to see whether the branch is behind — `Settings ▸ Appearance` turns auto-fetch off |
 | `claude.ai`, `chatgpt.com`, `antigravity.google` | the official installers of `claude`, `codex` and `agy`, only when you ask for a tool this Mac lacks: its Install button on the welcome, its "Click to install." card (when you set up Assist, or on the start page of a folder on this Mac while this Mac has none of the three), or signing in to it (on the welcome or in Settings ▸ Accounts). One runs without you asking: Codex's installer also fetches Koloft's own copy of the Codex version it was tested with, when yours is another one |
 | `claude.ai`, `antigravity.google`, `nodejs.org`, `unofficial-builds.nodejs.org` | only for a **remote** workspace, and only to install what that machine is missing — `claude` and `agy` from their official installers, Node from `nodejs.org` (or, on an old Linux, the unofficial build); `codex` and `playwright-cli` come from `npm`, which fetches them from npm's own site; `bash`, `tmux`, `rsync` and `python3` come from the machine's own package manager |
