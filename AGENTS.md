@@ -132,9 +132,8 @@ repeats the six lines and what ran.
 - Never run git on another checkout of this repo. Quote a glob meant for the program
   (`--include='*.ts'`): zsh refuses a bare one.
 - A new clone needs `npm ci`, `npm run rebuild`, `node node_modules/electron/install.js` and
-  `node scripts/fetch-vendor.cjs`; run
-  `npm run rebuild` again after each install. Without them the app hangs at its first start,
-  or the packed app that e2e drives cannot open a terminal.
+  `node scripts/fetch-vendor.cjs`, and `npm run rebuild` again after each later install.
+  Skipping one fails silently: the first launch hangs, or the packed app e2e drives breaks.
 - A new worktree uses the parent checkout's packages, without a word, until it has its own.
   They install in the background when a session starts in it; if you made it or entered it
   later, run `node scripts/worktree-deps.mjs --here`. That returns at once while an install
