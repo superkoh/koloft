@@ -4,17 +4,25 @@ self_dir="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
 koloftscopy="$KOLOFT_CLAUDE_PROGRAM"
 unset KOLOFT_CLAUDE_PROGRAM KOLOFT_TOLD_AT_START
 real="$koloftscopy"
-old_ifs="$IFS"; IFS=":"
-set -f
-for d in $PATH; do
-  [ -n "$real" ] && break
-  [ "$d" = "$self_dir" ] && continue
-  [ -f "$d/claude" ] && [ -x "$d/claude" ] || continue
-  if head -n 2 "$d/claude" 2>/dev/null | grep -q "koloft claude shim"; then continue; fi
-  real="$d/claude"; break
+# CC§16
+claude_still_updating() {
+  [ -s "$HOME/.koloft/claude-update-for-a-gateway" ] && [ -n "$(find "$HOME/.koloft/claude-update-for-a-gateway" -mmin -5)" ] && kill -0 "$(cat "$HOME/.koloft/claude-update-for-a-gateway")" 2>/dev/null
+}
+while :; do
+  old_ifs="$IFS"; IFS=":"
+  set -f
+  for d in $PATH; do
+    [ -n "$real" ] && break
+    [ "$d" = "$self_dir" ] && continue
+    [ -f "$d/claude" ] && [ -x "$d/claude" ] || continue
+    if head -n 2 "$d/claude" 2>/dev/null | grep -q "koloft claude shim"; then continue; fi
+    real="$d/claude"; break
+  done
+  set +f
+  IFS="$old_ifs"
+  { [ -n "$real" ] || ! claude_still_updating; } && break
+  sleep 1
 done
-set +f
-IFS="$old_ifs"
 if [ -z "$real" ]; then echo "koloft-shim: real 'claude' not found on PATH" >&2; exit 127; fi
 
 skip=0
@@ -170,20 +178,19 @@ pick_account() {
   fi
 }
 updated_to_keep_a_saved_key_from_the_gateway() {
-  kupdate="$HOME/.koloft/claude-update-for-a-gateway"
-  still_updating() { [ -s "$kupdate" ] && kill -0 "$(cat "$kupdate")" 2>/dev/null; }
-  claude_is_at_least "$1" 2.1.353 && { [ -n "$kmin_v" ] || ! still_updating; } && return 0
-  if [ -z "$(find "$kupdate" -mmin -1440 2>/dev/null)" ]; then
-    mkdir -p "$HOME/.koloft"
+  claude_is_at_least "$1" 2.1.353 && { [ -n "$kmin_v" ] || ! claude_still_updating; } && return 0
+  mkdir -p "$HOME/.koloft"
+  find "$HOME/.koloft/claude-update-for-a-gateway" -mmin +1440 -delete 2>/dev/null
+  if ( set -C; echo $$ > "$HOME/.koloft/claude-update-for-a-gateway" ) 2>/dev/null; then
     set -m
-    { "$1" update; : > "$kupdate"; } </dev/null >/dev/null 2>&1 &
-    echo $! > "$kupdate"
+    { "$1" update; : > "$HOME/.koloft/claude-update-for-a-gateway"; } </dev/null >/dev/null 2>&1 &
+    echo $! > "$HOME/.koloft/claude-update-for-a-gateway"
     set +m
   fi
-  still_updating &&
+  claude_still_updating &&
     printf '[Koloft] Claude Code %s also sends this gateway any Anthropic key saved by /login. Updating it first...\n' "$kmin_v" >&2
   kwaited=0
-  while still_updating && { [ "$kwaited" -lt 20 ] || ! "$1" --version >/dev/null 2>&1; }; do
+  while claude_still_updating && { [ "$kwaited" -lt 15 ] || ! "$1" --version >/dev/null 2>&1; }; do
     sleep 1
     kwaited=$((kwaited + 1))
   done

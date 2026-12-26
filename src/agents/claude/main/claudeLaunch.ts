@@ -37,6 +37,7 @@ import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
 import { CLAUDE_IS_AT_LEAST_FN } from './claudeMinimum'
 import {
   A_SAVED_KEY_GOES_OUT_TOO,
+  CLAUDE_STILL_UPDATING_FN,
   TOLD_AT_START_ENV,
   UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN
 } from './savedKeyToGateway'
@@ -392,6 +393,7 @@ const trustOnTheMachine = (folder: string): string =>
 
 // CC§7
 const KEEP_A_SAVED_KEY_FROM_THE_GATEWAY = `${CLAUDE_IS_AT_LEAST_FN}
+${CLAUDE_STILL_UPDATING_FN}
 ${UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN}
 updated_to_keep_a_saved_key_from_the_gateway claude ||
   ${ACCOUNT_ENV_HELD_IN_MEMORY}="$${ACCOUNT_ENV_HELD_IN_MEMORY}"${shq(`\n${TOLD_AT_START_ENV}=${shq(A_SAVED_KEY_GOES_OUT_TOO)}`)}

@@ -7,6 +7,7 @@ import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
 import { ENSURE_CLAUDE_MINIMUM_FN } from './claudeMinimum'
 import {
   A_SAVED_KEY_GOES_OUT_TOO,
+  CLAUDE_STILL_UPDATING_FN,
   TOLD_AT_START_ENV,
   UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN
 } from './savedKeyToGateway'
@@ -77,17 +78,23 @@ self_dir="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
 koloftscopy="$KOLOFT_CLAUDE_PROGRAM"
 unset KOLOFT_CLAUDE_PROGRAM ${TOLD_AT_START_ENV}
 real="$koloftscopy"
-old_ifs="$IFS"; IFS=":"
-set -f
-for d in $PATH; do
-  [ -n "$real" ] && break
-  [ "$d" = "$self_dir" ] && continue
-  [ -f "$d/claude" ] && [ -x "$d/claude" ] || continue
-  if head -n 2 "$d/claude" 2>/dev/null | grep -q "koloft claude shim"; then continue; fi
-  real="$d/claude"; break
+# CC§16
+${CLAUDE_STILL_UPDATING_FN}
+while :; do
+  old_ifs="$IFS"; IFS=":"
+  set -f
+  for d in $PATH; do
+    [ -n "$real" ] && break
+    [ "$d" = "$self_dir" ] && continue
+    [ -f "$d/claude" ] && [ -x "$d/claude" ] || continue
+    if head -n 2 "$d/claude" 2>/dev/null | grep -q "koloft claude shim"; then continue; fi
+    real="$d/claude"; break
+  done
+  set +f
+  IFS="$old_ifs"
+  { [ -n "$real" ] || ! claude_still_updating; } && break
+  sleep 1
 done
-set +f
-IFS="$old_ifs"
 if [ -z "$real" ]; then echo "koloft-shim: real 'claude' not found on PATH" >&2; exit 127; fi
 
 skip=0
