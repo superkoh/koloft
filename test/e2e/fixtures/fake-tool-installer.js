@@ -22,6 +22,29 @@ if (fs.existsSync(stalls)) {
   fs.writeFileSync(path.join(bin, 'fake-codex-version'), version)
   fs.symlinkSync(path.dirname(bin), path.join(standalone, 'current'))
   console.log(`codex ${version} installed`)
+} else if (process.env.KOLOFT_COPY_FOLDER) {
+  const version = path.basename(process.env.KOLOFT_COPY_FOLDER)
+  const bin = path.join(process.env.KOLOFT_COPY_FOLDER, 'claude.app', 'Contents', 'MacOS')
+  const script = path.join(bin, 'claude.js')
+  const doctorSays = path.join(home, 'fake-claude-doctor')
+  fs.mkdirSync(bin, { recursive: true })
+  fs.symlinkSync(path.join(__dirname, 'fake-claude.js'), script)
+  // CC§44
+  fs.writeFileSync(
+    path.join(bin, 'claude'),
+    `#!/bin/sh
+case "$1" in
+  --version) echo "${version} (Claude Code)" ;;
+  doctor)
+    if [ -f "${doctorSays}" ]; then
+      while IFS= read -r line; do printf '%s\\n' "$line"; done < "${doctorSays}"
+    else echo "Auto-updates: enabled"; fi ;;
+  *) exec "${process.execPath}" "${script}" "$@" ;;
+esac
+`,
+    { mode: 0o755 }
+  )
+  console.log(`claude ${version} installed`)
 } else {
   const bin = path.join(home, '.local', 'bin')
   fs.mkdirSync(bin, { recursive: true })

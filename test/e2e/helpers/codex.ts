@@ -125,6 +125,18 @@ export async function writesOnlyAfterThePersonSaysYes(
   await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
 }
 
+const CODEX_PRINTS_ONCE_ITS_TASK_ENDED = 'Worked for'
+const CODEX_STARTS_EACH_PROMPT_AND_ITS_INPUT_BOX_WITH = /^› /m
+
+// CODEX§21
+export async function codexsOwnScreenShowsItsTurnEnded(page: Page, tabId: string): Promise<void> {
+  const lastTurn = async (): Promise<string> => {
+    const screen = await terminalText(page, tabId)
+    return screen.split(CODEX_STARTS_EACH_PROMPT_AND_ITS_INPUT_BOX_WITH).at(-2) ?? ''
+  }
+  await expect.poll(lastTurn, { timeout: 60_000 }).toContain(CODEX_PRINTS_ONCE_ITS_TASK_ENDED)
+}
+
 export interface OldConversation {
   prompt: string
   approver?: 'user' | 'auto_review'
@@ -235,6 +247,7 @@ export async function oldConversationsGoBackToThePerson({
   const first = await restored(A_MODEL_APPROVES_AS_THE_PROJECTS_FILE_SAID)
   const thread = await threadOnceBound(first)
   await asksThePerson(first, 1)
+  await codexsOwnScreenShowsItsTurnEnded(page, first)
   await pickApproveForMe(page, first)
   await closeActiveTab(app, page)
   await expect.poll(() => termIds(page), within).not.toContain(first)
@@ -249,6 +262,7 @@ export async function oldConversationsGoBackToThePerson({
   const forked = await restored(A_MODEL_APPROVES)
   const parent = await threadOnceBound(forked)
   await asksThePerson(forked, 1)
+  await codexsOwnScreenShowsItsTurnEnded(page, forked)
   await page.evaluate((id) => window.api.terminal.write(id, '/fork'), forked)
   await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
   await page.evaluate((id) => window.api.terminal.write(id, '\r'), forked)

@@ -186,8 +186,9 @@ import {
 } from './codexQuestions'
 import { PICK_THE_NEW_MODEL, readForModelRetirement } from './modelRetirement'
 import { TurnsLeftRunning } from './turnsLeftRunning'
-import { codexOwnCopy, codexVersionsNow, type ListOfTestedVersions } from './codexRuntime'
-import type { AgentCli } from '@agents/kit/main/ownCopy'
+import { codexOwnCopy, codexVersionsNow } from './codexRuntime'
+import type { ListOfTestedVersions } from '../../../main/testedVersions'
+import type { AgentProgram } from '@agents/kit/main/agentProgram'
 import { minorLineOf } from '../../../main/cliRuntime'
 import type { KoloftSessions } from '../../../main/agentServices'
 import { CODEX_SANDBOX_IS_READ_ONLY } from './codexShim'
@@ -675,7 +676,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private serversLeftWithNoTab = new Map<string, Map<string, string>>()
   private machineServersOutliveKoloft = false
   private outputBeforeTheThread = new WeakMap<CodexRun, string | typeof MODEL_SWITCHED>()
-  protected readonly cli: AgentCli
+  protected readonly program: AgentProgram
 
   private readonly machineServers: PrivateRecordFile<ServersOfAMachine>
   private readonly approverSettled: PrivateRecordFile<true>
@@ -685,7 +686,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     protected deps: CodexSessionDeps
   ) {
     super(file, codexSessionKey, deps)
-    this.cli = codexOwnCopy(deps.userData, deps.testedVersions)
+    this.program = this.programOf(
+      codexOwnCopy(deps.userData, deps.testedVersions),
+      (version) =>
+        `Codex ${version} is newer than the version Koloft was tested with (${minorLineOf(codexVersionsNow(deps.testedVersions).wanted)}.x). It may misbehave.`
+    )
     this.machineServers = new PrivateRecordFile(() =>
       path.join(path.dirname(file), MACHINE_SERVERS_FILE)
     )
@@ -756,10 +761,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (read.asked) this.deps.pty.write(tabId, PICK_THE_NEW_MODEL)
   }
 
-  protected untestedNotice(version: string): string {
-    return `Codex ${version} is newer than the version Koloft was tested with (${minorLineOf(codexVersionsNow(this.deps.testedVersions).wanted)}.x). It may misbehave.`
-  }
-
   private machineDeps(): CodexMachineDeps {
     if (!this.deps.machine) throw new Error('Codex cannot reach remote machines here.')
     return this.deps.machine
@@ -787,7 +788,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     try {
       return await createCodexTransport(options)
     } catch (error) {
-      this.forgetProbe()
+      this.program.forget()
       throw error
     }
   }
@@ -1237,13 +1238,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   get cliBinary(): string | undefined {
-    return this.binary
+    return this.program.binary
   }
 
   // CODEX§15
   private envFor(
     home: string | undefined,
-    processEnv = this.processEnv
+    processEnv = this.program.env
   ): NodeJS.ProcessEnv | undefined {
     return home ? { ...processEnv, CODEX_HOME: home } : processEnv
   }
@@ -1391,13 +1392,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   private rpc(home: string | undefined): CodexRpc {
-    return new CodexRpc({ binary: this.binary!, env: this.envFor(home), cwd: os.homedir() })
+    return new CodexRpc({ binary: this.program.binary!, env: this.envFor(home), cwd: os.homedir() })
   }
 
   private async binaryOrThrow(): Promise<string> {
-    if (!this.binary && !(await this.availability()).available)
+    if (!this.program.binary && !(await this.availability()).available)
       throw new Error('Codex CLI is unavailable.')
-    return this.binary!
+    return this.program.binary!
   }
 
   private async withRpc<T>(
@@ -1408,7 +1409,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     try {
       return await this.sideServers.ask(home, use)
     } catch (error) {
-      this.noteBinaryGone(error)
+      this.program.noteGone(error)
       throw error
     }
   }
@@ -1575,7 +1576,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         : trustedNow.includes(realCwd) ||
           (machine
             ? this.trustsFolder(cwd)
-            : codexTrustsFolder(codexConfigFile(this.envFor(home, this.processEnv)), cwd))
+            : codexTrustsFolder(codexConfigFile(this.envFor(home, this.program.env)), cwd))
     const cannotTell = !!unread && !!read.mayHoldSettings
     const folders = foldersToHold([bareCwd, realCwd], thePersonsHome)
     const heldUntilItStartsAgain =
@@ -1676,7 +1677,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const workspace = cwd === tab.cwd ? tab.workspace : this.workspaceFor(cwd)
     const here = await this.projectHere(
       { cwd, workspace, home: tab.home, bypassing: false },
-      this.binaryVersion!,
+      this.program.version!,
       { heldAtStart: tab.foldersHeldAtStart }
     )
     this.sayWhenUnread(here)
@@ -1749,7 +1750,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const home = this.deps.pickHome()?.home
     if (!home) return null
     const place = { cwd: workspace, workspace, home, bypassing: false }
-    const { settings, unread } = await this.projectHere(place, this.binaryVersion!)
+    const { settings, unread } = await this.projectHere(place, this.program.version!)
     if (unread) throw new Error(unread)
     return settings.length
       ? { settings, offWithoutThem: OFF_WITHOUT_THE_PROJECT, startsAgainAfterANoToo: false }
@@ -1757,7 +1758,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   private async askAgainAboutTheProject(run: CodexRun): Promise<void> {
-    const here = await this.projectHere(run, this.binaryVersion!)
+    const here = await this.projectHere(run, this.program.version!)
     if (!run.stopping && !run.explicitStop) this.askAboutTheProject(run, here)
   }
 
@@ -2131,7 +2132,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     let loading = this.resumedInDefaultHome.get(threadId)
     if (!loading) {
       loading = this.loadInDefaultHome(threadId).catch((error) => {
-        this.noteBinaryGone(error)
+        this.program.noteGone(error)
         console.error(`[koloft] Codex could not load ${threadId} in the default home: ${error}`)
       })
       this.resumedInDefaultHome.set(threadId, loading)
@@ -2201,9 +2202,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (picked.notice) this.deps.error(picked.notice)
     return {
       picked,
-      binary: this.binary!,
-      version: this.binaryVersion!,
-      processEnv: this.processEnv
+      binary: this.program.binary!,
+      version: this.program.version!,
+      processEnv: this.program.env
     }
   }
 
@@ -2539,7 +2540,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const onMachine = parseRemoteKey(dir)
     return onMachine
       ? this.machineTrusts(onMachine)
-      : codexTrustsFolder(codexConfigFile(this.processEnv), dir)
+      : codexTrustsFolder(codexConfigFile(this.program.env), dir)
   }
 
   // CODEX§11

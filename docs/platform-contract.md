@@ -5875,3 +5875,18 @@ program of Codex 0.180.0.
 - **It took 0.14 s** with the program already read once, and follows a symbolic link to it.
 - `codesign` is part of macOS itself (`otool -L` shows system frameworks only), not a stand-in
   that asks for the Xcode command line tools.
+
+## §105 On a Mac, looking up a path under `/home` that is not there takes about 15 ms
+
+How established: 2026-12-25, macOS 27.2 arm64, `os.lstat` 50 times per path in Python, load
+average 18.
+
+- **`/home` is an automount point** (`/etc/auto_master`: `/home auto_home`; `/home` links to
+  `/System/Volumes/Data/home`), and a name that is not there is asked for again each time:
+  `/home/kuser`, `/home/kuser/proj` and `/home/kuser/proj/.git` each took 14–16 ms (median).
+  `/root/proj`, `/srv/proj` and `/Users/nobodyx/proj`, just as absent, took 0.001 ms.
+- **Under `sandbox-exec` with `(deny file-read-metadata (subpath "/home"))` it takes
+  0.002 ms**, and fails with EPERM in place of ENOENT. Naming `/System/Volumes/Data/home` in
+  the rule does not help.
+- A program under that rule cannot run `/bin/ps` ("Operation not permitted") nor
+  `sandbox-exec` again (`sandbox_apply: Operation not permitted`); `open -Ra TextEdit` worked.

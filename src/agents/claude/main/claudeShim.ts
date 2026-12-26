@@ -68,10 +68,13 @@ fi`
 const SHIM_SCRIPT = `#!/usr/bin/env bash
 : koloft claude shim
 self_dir="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
-real=""
+koloftscopy="$KOLOFT_CLAUDE_PROGRAM"
+unset KOLOFT_CLAUDE_PROGRAM
+real="$koloftscopy"
 old_ifs="$IFS"; IFS=":"
 set -f
 for d in $PATH; do
+  [ -n "$real" ] && break
   [ "$d" = "$self_dir" ] && continue
   [ -f "$d/claude" ] && [ -x "$d/claude" ] || continue
   if head -n 2 "$d/claude" 2>/dev/null | grep -q "koloft claude shim"; then continue; fi
@@ -112,7 +115,7 @@ ${CLAUDE_UTIL_TERMINAL_REFUSAL}
 
 # CC§16
 ${ENSURE_CLAUDE_MINIMUM_FN}
-if [ "$skip" = "0" ]; then ensure_claude_minimum "$real" || exit 1; fi
+if [ "$skip" = "0" ] && [ -z "$koloftscopy" ]; then ensure_claude_minimum "$real" || exit 1; fi
 
 # CC§6
 pre=()
