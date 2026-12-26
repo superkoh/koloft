@@ -34,6 +34,7 @@ import {
   type FirstShipped,
   type Frame
 } from './helpers/firstShippedWire'
+import { killsOnceThisTestIsGone, THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 import { openAndHear, type Heard } from './helpers/realTerminals'
 import {
   aHostOf,
@@ -396,13 +397,14 @@ describe('terminals of the terminal host while no Koloft is there', () => {
       const kept = opensKept(first, '/bin/cat', [])
       const itsPid = path.join(folder, 'agent-pid')
       const shell = opensKept(first, '/bin/bash', ['--norc', '--noprofile', '-i'])
-      const agent = `echo $$ > '${itsPid}'; trap 'sleep 1; exit' HUP; while :; do sleep 0.1; done`
+      const agent = `echo $$ > '${itsPid}'; trap 'sleep 1; exit' HUP; while ${THIS_TEST_RUNS}; do sleep 0.1; done`
       fs.writeFileSync(path.join(folder, 'agent'), agent)
       shell.terminal.write(`/bin/sh '${path.join(folder, 'agent')}'\r`)
       await eventually(() => fs.existsSync(itsPid)).toBe(true)
       const agentPid = Number(fs.readFileSync(itsPid, 'utf8'))
       const host = await koloftGoes(first, kept)
       process.kill(host, 'SIGSTOP')
+      killsOnceThisTestIsGone(host)
       fs.writeFileSync(holderFileAsFirstShipped(folder, host), String(process.pid))
       const from = Date.now()
       expect(await takesBack(koloftStarts())).toEqual([])
