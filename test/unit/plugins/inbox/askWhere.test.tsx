@@ -323,9 +323,69 @@ describe('the question an Inbox card asks when its source offers workspaces', ()
     await pressUntilAsked()
     expect(button('Start').disabled).toBe(false)
 
-    const { cards } = useStore.getState().inbox
-    act(() => useStore.setState({ inbox: { cards, ready: [] } }))
+    const { inbox } = useStore.getState()
+    act(() => useStore.setState({ inbox: { ...inbox, ready: [] } }))
     expect(button('Start').disabled).toBe(true)
     expect(button('acme-site').disabled).toBe(true)
+  })
+})
+
+describe('a source knows which of its cards the owner is not done with', () => {
+  const notDone = (): string[] =>
+    source.list().flatMap(({ key, ownerIsNotDone }) => (ownerIsNotDone ? [key] : []))
+
+  it('one with a word typed or an option picked, until the word is gone, the card is dismissed or the page is left', () => {
+    source.post(languageCard(['Say yes', 'Say no']))
+    source.post(replyCard('m2', 'Mail from Bob', ['note']))
+    const page = render(<InboxPage />)
+    expect(notDone()).toEqual([])
+
+    click(screen.getByText('Mail from Bob'))
+    const type = (value: string): void =>
+      void fireEvent.change(screen.getByPlaceholderText('Optional note'), { target: { value } })
+    type('be kind')
+    expect(notDone()).toEqual(['m2'])
+    type('')
+    expect(notDone()).toEqual([])
+    type('be kind')
+
+    click(screen.getByText('Mail from Ann'))
+    click(button('Say yes'))
+    expect(notDone().sort()).toEqual(['m1', 'm2'])
+
+    act(() => window.api.inbox.dismiss(source.list().find((c) => c.key === 'm2')!.id))
+    expect(notDone()).toEqual(['m1'])
+    page.unmount()
+    expect(notDone()).toEqual([])
+  })
+
+  it('never hears, even for a moment, that none is being answered while the owner starts and clears another one; only leaving the page says so', () => {
+    source.post(languageCard(['Say yes', 'Say no']))
+    source.post(replyCard('m2', 'Mail from Bob', ['note']))
+    const page = render(<InboxPage />)
+    const told = vi.spyOn(window.api.inbox, 'answering')
+    click(screen.getByText('Mail from Ann'))
+    click(button('Say yes'))
+    click(screen.getByText('Mail from Bob'))
+    for (const value of ['be kind', ''])
+      fireEvent.change(screen.getByPlaceholderText('Optional note'), { target: { value } })
+    expect(told.mock.calls.map(([ids]) => ids.length)).toEqual([1, 2, 1])
+
+    page.unmount()
+    expect(told.mock.calls.at(-1)).toEqual([[]])
+  })
+
+  it('one whose session could not be started, also when the page is left, until it is dismissed', async () => {
+    startFails = true
+    places = []
+    source.post(replyCard('m1', 'Mail from Ann'))
+    const page = render(<InboxPage />)
+    click(button('Write a reply'))
+    await screen.findByText(/No usable account/)
+    page.unmount()
+    expect(notDone()).toEqual(['m1'])
+
+    act(() => window.api.inbox.dismiss(source.list()[0].id))
+    expect(notDone()).toEqual([])
   })
 })

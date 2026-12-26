@@ -103,7 +103,6 @@ interface TabFedByItsFiles {
   status(): string | undefined
   turnIsOver(): boolean
   background(): string[]
-  machineSaysNoCommandRuns(): void
 }
 
 async function withTab(
@@ -165,9 +164,7 @@ async function withTab(
           .toContain(words),
       status: () => info()?.status,
       turnIsOver: () => runtimeOf(tracker).turnOver(tabId),
-      background: () => (info()?.background ?? []).map((item) => item.id),
-      machineSaysNoCommandRuns: () =>
-        tracker.toolShellsOnMachineSaid('devbox', { outputs: [], shells: [] }, Date.now())
+      background: () => (info()?.background ?? []).map((item) => item.id)
     })
   } finally {
     tracker.untrack(tabId)
@@ -184,6 +181,14 @@ const callsATool = (at: number): string =>
     [{ type: 'tool_use', id: `toolu_${at}`, name: 'Bash', input: { command: 'cat build.log' } }],
     new Date(at).toISOString()
   )
+// CC§8
+const claudeSaysItEnded = (taskId: string): string =>
+  JSON.stringify({
+    type: 'queue-operation',
+    operation: 'enqueue',
+    timestamp: new Date().toISOString(),
+    content: `<task-notification>\n<task-id>${taskId}</task-id>\n<status>completed</status>\n</task-notification>`
+  }) + '\n'
 const wholeSecondOnAClock = (aheadOfThisMacMs: number): number =>
   Math.floor((Date.now() + aheadOfThisMacMs) / 1000) * 1000
 const longAfterTheRowTurnedDone = (): Promise<void> =>
@@ -251,7 +256,7 @@ describe('a tab whose turn is done, by the times its own machine wrote', () => {
     })
   })
 
-  it('turns done once the background command its turn left ends, though the owner’s line that opened the turn arrived only after its Stop', async () => {
+  it('turns done once Claude says the background command its turn left ended, though the owner’s line that opened the turn arrived only after its Stop', async () => {
     await withTab('16270000-0000-4000-8000-000000000004', 'on another machine', async (tab) => {
       tab.hookLog('prompt')
       await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('working')
@@ -261,7 +266,7 @@ describe('a tab whose turn is done, by the times its own machine wrote', () => {
 
       tab.transcript(types('start the build', stoppedAt - 2000), says('Started.', stoppedAt - 1000))
       await tab.hasRead('Started.')
-      tab.machineSaysNoCommandRuns()
+      tab.transcript(claudeSaysItEnded('bash_1'))
       await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('waiting')
     })
   })
