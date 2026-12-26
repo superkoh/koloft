@@ -81,6 +81,7 @@ import { theOpenTabAsKoloftSavedIt } from './helpers/restartTabs'
 import {
   addWorkspace,
   agentShell,
+  boundSessionId,
   agyConversationOnceFirstTurnEnded,
   listeningPortsOf,
   centerTerm,
@@ -112,6 +113,14 @@ import {
   type ClaudeCall
 } from './helpers/p1'
 import {
+  CODEX_ROOM_FOR_EVERY_HELPER_SINCE_THE_MODEL_CLOSES_NONE,
+  EIGHT_ROUNDS_MS,
+  WAYS_CLAUDE_CODE_ASKS_FOR_SEVERAL,
+  WAYS_CODEX_ASKS_FOR_SEVERAL,
+  eachAnswerReachesTheAskTheRowNames,
+  signClaudeInToAStandInModel
+} from './helpers/severalAsks'
+import {
   DELETE_DOOMED,
   KOLOFTS_GH_ON_A_MACHINE,
   TOLD_NOT_TO_RETRY_OR_GO_AROUND,
@@ -130,6 +139,7 @@ import {
   codexConversationOnTarget,
   dockerAvailable,
   FAKE_RESPONSES_PORT,
+  OUTSIDE_THE_PROJECT_ON_TARGET,
   fakeClaudeOnTheNoNodeMachineNeedsNoNodeAsTheRealOne,
   giveTargetOldSessionsThatTakeManyCopies,
   installCurlOnTarget,
@@ -141,6 +151,7 @@ import {
   installRecordingGhOnTarget,
   startFakeMessagesOnTarget,
   startFakeResponsesOnTarget,
+  startModelAskingSeveralAtOnceOnTarget,
   LAB_PASSWORD,
   OLD_SESSIONS_ON_TARGET,
   leaveTheNoNodeMachineBare,
@@ -4282,4 +4293,95 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         )
     )
   })
+
+  async function answersReachTheirAsksOnTheMachine(
+    page: Page,
+    lab: SshLab,
+    tabId: string,
+    way: Parameters<typeof eachAnswerReachesTheAskTheRowNames>[1]
+  ): Promise<void> {
+    await startSessionIn(page, 'ws-b')
+    await eachAnswerReachesTheAskTheRowNames(
+      {
+        page,
+        tabId,
+        sessionId: (await boundSessionId(page, tabId))!,
+        answeringTab: (await wsRows(page, 'ws-b').getAttribute('data-tab-id'))!,
+        filesOutside: () =>
+          runOnTarget(lab, 'kuser', `ls ${OUTSIDE_THE_PROJECT_ON_TARGET}`).trim().split('\n'),
+        transcripts: () =>
+          runOnTarget(
+            lab,
+            'kuser',
+            "grep -rhoE 'text of [a-z]+-[0-9]+' .claude/projects 2>/dev/null || true"
+          )
+      },
+      way
+    )
+  }
+
+  // CC§7 CC§14
+  for (const way of WAYS_CLAUDE_CODE_ASKS_FOR_SEVERAL)
+    test(`E-SSH-78: a real Claude Code on the machine (a stand-in model there, a made-up token, no real account) asks at once for ${way.asksFor}: each yes or no from a session on this Mac reaches the one its row names, then the row names the next, and nothing runs without a yes (opt-in, spends nothing)`, async ({
+      env
+    }) => {
+      test.skip(!HAVE_LINUX_CLAUDE_BINARY, NEEDS_LINUX_CLAUDE_BINARY)
+      test.setTimeout(EIGHT_ROUNDS_MS + 240_000)
+      signClaudeInToAStandInModel(env, FAKE_MESSAGES_PORT)
+      await withLab(
+        env,
+        async ({ page, lab }) => {
+          const { tabId } = await newRealSessionOnKtKey(page, lab)
+          await answersReachTheirAsksOnTheMachine(page, lab, tabId, way)
+        },
+        (lab) => {
+          installClaudeOnTheMachine(lab, LINUX_CLAUDE, [], { hasSeenAutoDefaultNudge: true })
+          writeOnTarget(
+            lab,
+            '.claude/settings.json',
+            JSON.stringify({ permissions: { defaultMode: 'default' } })
+          )
+          startModelAskingSeveralAtOnceOnTarget(lab, FAKE_MESSAGES_PORT)
+        }
+      )
+    })
+
+  // CODEX§3 CODEX§16
+  for (const way of WAYS_CODEX_ASKS_FOR_SEVERAL)
+    test(`E-SSH-79: a real Codex on the machine (a stand-in model there, a made-up API key, no real account) asks at once for ${way.asksFor}: each yes or no from a session on this Mac reaches the one its row names, then the row names the next, and nothing runs without a yes (opt-in, spends nothing)`, async ({
+      env
+    }) => {
+      test.skip(
+        !fs.existsSync(REAL_CODEX),
+        'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
+      )
+      test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + EIGHT_ROUNDS_MS)
+      useRealCodexOnAMadeUpKey(env).accountSays(IN_THE_SANDBOX_CODEX_STARTS_IN)
+      seedSettings(env, { hintsOff: true, skipPermissions: false })
+      await withLab(
+        env,
+        async ({ page, lab }) => {
+          await addMachine(page, 'kt-key', 'kuser')
+          await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, {
+            timeout: BACKGROUND_CONNECT_MS
+          })
+          await newSessionInWith(page, 'kt-key', 'Codex')
+          const tabId = await tabOpenedBesides(page, [])
+          await threadOnceTheRealCodexTabIsBound(page, tabId)
+          await answersReachTheirAsksOnTheMachine(page, lab, tabId, way)
+        },
+        (lab) => {
+          writeOnTarget(
+            lab,
+            '.koloft/codex-home/config.toml',
+            STAND_IN_MODEL_CONFIG.replace(
+              NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE,
+              IN_THE_SANDBOX_CODEX_STARTS_IN
+            ) + CODEX_ROOM_FOR_EVERY_HELPER_SINCE_THE_MODEL_CLOSES_NONE
+          )
+          startModelAskingSeveralAtOnceOnTarget(lab, FAKE_RESPONSES_PORT)
+        },
+        { targetCanMakeASandbox: true }
+      )
+    })
 })
