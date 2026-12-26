@@ -37,6 +37,7 @@ export function toolFolderOfTheOneTab(env: E2EEnv, backend: BackendId): string {
 
 export interface ClaudeCall {
   pid: number
+  program: string
   argv: string[]
   cwd: string
   effectiveCwd?: string
@@ -909,6 +910,41 @@ export async function waitRemoteFakeClaudeStartupTurnsEnded(
 }
 
 const SESSION_BOUND_ICON = '.aux-ico[aria-label="Workbench"]'
+
+export async function holdAnimationFramesLikeABusyMachine(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const realRequest = window.requestAnimationFrame.bind(window)
+    const realCancel = window.cancelAnimationFrame.bind(window)
+    const held = new Map<number, FrameRequestCallback>()
+    let nextHeldId = -1
+    window.requestAnimationFrame = (cb: FrameRequestCallback): number => {
+      const id = nextHeldId--
+      held.set(id, cb)
+      return id
+    }
+    window.cancelAnimationFrame = (id: number): void => {
+      if (!held.delete(id)) realCancel(id)
+    }
+    ;(window as unknown as { __releaseHeldFrames: () => void }).__releaseHeldFrames = () => {
+      window.requestAnimationFrame = realRequest
+      window.cancelAnimationFrame = realCancel
+      const now = performance.now()
+      const due = [...held.values()]
+      held.clear()
+      for (const cb of due) {
+        try {
+          cb(now)
+        } catch {}
+      }
+    }
+  })
+}
+
+export async function releaseHeldFrames(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    (window as unknown as { __releaseHeldFrames: () => void }).__releaseHeldFrames()
+  )
+}
 
 export function focusOwner(page: Page): Promise<string> {
   return page.evaluate(() => {

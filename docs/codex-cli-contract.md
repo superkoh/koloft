@@ -4764,6 +4764,43 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   - Through Koloft, 0.179.0 and 0.180.0 real TUIs: a tab cut at an approval by v0.85.0
     and opened by v0.86.0's code took none of three messages; with `thread/queue/start`
     sent after the resume and after each `thread/queue/add` it took each once, in order.
+- **`thread/queue/start` sent right after `turn/completed` `interrupted` runs what waited;
+  the owner's `codex queue` messages go with it, their Tab queue does not.** 2026-12-25, the
+  real TUI of 0.180.0 and 0.161.0 in a pty behind a relay to one `app-server --stdio`, a
+  throwaway `HOME` and `CODEX_HOME` with a made-up key, a stand-in model; one run per cell,
+  the same on both builds where both ran:
+  - Esc while the model is awaited (both), a command runs (0.180.0), an approval (both) or a
+    question (0.180.0) is open: the TUI sends `turn/interrupt` (once, with an approval open,
+    0.180.0 answered it `{"decision":"cancel"}` instead), and `turn/completed` `interrupted`
+    comes 2-60 ms later. `thread/queue/start` sent then was answered
+    `inProgress` within 3 ms, and the two or three waiting messages ran once each, in
+    order. With nothing waiting it was refused "queue is empty" and the TUI drew nothing
+    of it.
+  - An Esc in the turn of one waiting message holds the rest again; another
+    `thread/queue/start` starts the next one. Ctrl+C mid-turn is the same `turn/interrupt`,
+    so with one message waiting, the second Ctrl+C stops that message's turn and only the
+    third quits.
+  - `codex queue --thread <id> --message ...` from another terminal lands in the same queue
+    under a UUID as `clientUserMessageId`. It ran too, first when it was added first. With
+    `queuedSubmissionId` naming the later message, that one ran first and the `codex queue`
+    one followed by itself (0.180.0), so naming one does not hold the others back.
+  - Text queued in the TUI with Tab is not in `thread/queue/list`: the Esc puts it back into
+    the composer, unsent. A draft typed but not sent stays there too (0.180.0).
+  - Text sent with Enter mid-turn goes out as `turn/steer` with a `clientUserMessageId`, and
+    is read once a `userMessage` item carries that id as `clientId`. While a command runs it
+    waits ("press esc to interrupt and send immediately"): the Esc then makes the TUI send
+    `turn/interrupt` and, 1-61 ms after `turn/completed`, its own `turn/start` with every
+    unread text joined by line feeds, under a new id. Left alone, that turn ran first and the
+    waiting queue followed by itself (both). With a `thread/queue/start` sent at once, 0.180.0
+    began the queue's message first and took the owner's text into that same turn; on 0.161.0
+    the TUI was first. Ctrl+C puts the unread text back into the composer, sends no
+    `turn/start`, and the queue stays held (both).
+  - `thread/queue/add` and `thread/queue/start` sent right after the TUI's `turn/interrupt`
+    or `cancel`, before `turn/completed`: the start is answered `inProgress` once the turn
+    has ended, and the message ran at once and once, alone or behind one already waiting
+    (both).
+  - No `turn/interrupt` and no `turn/completed`: `/quit` mid-turn (both), Ctrl+D or `/new`
+    mid-turn, and the app-server stopped by closing stdin and SIGTERM (0.180.0).
 - **The TUI opens a second, ephemeral thread** (`thread/start` with id
   `temporary-structured-…`) to write a title. `thread/queue/add` on it is refused:
   "ephemeral thread does not support queued submissions".

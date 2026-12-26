@@ -31,6 +31,7 @@ import type { CreateTabOptions } from '@shared/types'
 import { ClaudeBackend, machineHookSettings } from '../../src/agents/claude/main/backend'
 import { writeTabHookSettings } from '../../src/agents/claude/main/claudeHooks'
 import { machineClaudeArgs } from '../../src/agents/claude/main/claudeLaunch'
+import type { ClaudeProgram } from '../../src/agents/claude/main/claudeProgram'
 import { crossSessionLine } from '../../src/agents/claude/main/crossSessionMessage'
 import type { LaunchedSession } from '../../src/main/accountPicker'
 import { AccountPicker } from '../../src/agents/claude/main/claudeAccountPicker'
@@ -556,11 +557,15 @@ describe.each([
   }
   const modelNamedFor = async (
     sessionId: string,
-    asked: { model?: string } = {}
+    asked: { model?: string } = {},
+    setup: Pick<ClaudeSetup, 'program' | 'keptPickOf'> = {}
   ): Promise<string> => {
     const { started, pty } = recordingPty(TAB)
     const cwd = machine ? ON_THE_MACHINE : world.repo
-    const backend = claudeBackendIn(world, pty, { machine: { run: claudesFilesReadThere() } })
+    const backend = claudeBackendIn(world, pty, {
+      machine: { run: claudesFilesReadThere() },
+      ...setup
+    })
     expect(await backend.resume({ sessionId, cwd, ...asked })).toMatchObject({ ok: true })
     const line = lineThatStarted(started)
     expect(line).toMatch(new RegExp(`--resume'? '?${sessionId}`))
@@ -692,6 +697,55 @@ describe.each([
   ])('one $ran names $named', async ({ records, named }) => {
     expect(await modelNamedFor(conversation(records))).toBe(named)
   })
+
+  const theCopyRunsIt = (): ClaudeProgram => {
+    const binary = path.join(world.home, 'the copy')
+    fs.writeFileSync(binary, 'models: "claude-opus-5-5","claude-sonnet-5-6"\n')
+    return {
+      forATabIn: async () => ({ koloftsCopy: { binary, updatesPlugins: false } })
+    } as unknown as ClaudeProgram
+  }
+
+  // CC§44
+  it.runIf(!machine).each([
+    { ran: 'an Opus the copy knows', model: 'claude-opus-5-5', named: 'opus' },
+    { ran: 'an Opus newer than the copy', model: 'claude-opus-7', named: 'claude-opus-7' },
+    {
+      ran: 'a model newer than the copy, of a family Koloft does not know either',
+      model: 'claude-saga-1',
+      named: 'claude-saga-1'
+    },
+    {
+      ran: 'a gateway’s claude-sonnet-4-5-thinking',
+      model: 'claude-sonnet-4-5-thinking',
+      named: 'no model'
+    },
+    {
+      ran: 'a gateway’s claude-sonnet-5-proxy',
+      model: 'claude-sonnet-5-proxy',
+      named: 'no model'
+    }
+  ])(
+    'one last answered by $ran names $named when Koloft’s own copy of Claude Code runs it',
+    async ({ model, named }) => {
+      const sessionId = conversation([reply(model)])
+      expect(await modelNamedFor(sessionId, {}, { program: theCopyRunsIt() })).toBe(named)
+    }
+  )
+
+  // CC§44
+  it.runIf(!machine).each([
+    { pick: 'opus', named: 'claude-opus-7' },
+    { pick: 'sonnet', named: 'sonnet' },
+    { pick: 'claude-opus-5-5', named: 'opus' }
+  ])(
+    'one last answered by an Opus newer than Koloft’s own copy, with $pick picked in it, names $named when the copy runs it',
+    async ({ pick, named }) => {
+      const sessionId = conversation([reply('claude-opus-7')])
+      const setup = { program: theCopyRunsIt(), keptPickOf: () => ({ model: pick }) }
+      expect(await modelNamedFor(sessionId, {}, setup)).toBe(named)
+    }
+  )
 
   it('keeps the model its caller names', async () => {
     expect(await modelNamedFor(conversation([reply('claude-opus-5-5')]), { model: 'haiku' })).toBe(

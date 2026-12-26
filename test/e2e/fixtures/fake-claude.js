@@ -133,6 +133,7 @@ function writeCallLog(effCwd) {
       callLog,
       JSON.stringify({
         pid: process.pid,
+        program: process.argv[1],
         argv: rawArgv,
         cwd: launchCwd,
         effectiveCwd: effCwd,
@@ -352,7 +353,19 @@ function fireToolHooks(event, payload) {
       } catch {}
   }
 }
+// CC§44
+function showWhatTheOtherStartHooksSay(source) {
+  for (const { matcher, hooks: started } of (hooks?.SessionStart ?? []).slice(1)) {
+    if (!new RegExp(`^(${matcher || '.*'})$`).test(source)) continue
+    for (const { command } of started)
+      try {
+        const { systemMessage } = JSON.parse(cp.execSync(command, { encoding: 'utf8' }))
+        if (systemMessage) process.stdout.write(`\r\n${systemMessage}\r\n`)
+      } catch {}
+  }
+}
 function fireHook(event, payload) {
+  if (event === 'start') showWhatTheOtherStartHooksSay(payload.source)
   const cmd = hooks?.[EVENT_KEY[event]]?.[0]?.hooks?.[0]?.command
   if (!cmd) return ''
   // CC§1
@@ -991,7 +1004,9 @@ function peerTurn(content) {
     takeFromTheQueue(content)
     return handleLine(`/plan ${plan}`)
   }
-  const asksWhenKoloftSpeaks = path.join(home, 'fake-claude-asks-when-koloft-speaks')
+  const forAnySession = path.join(home, 'fake-claude-asks-when-koloft-speaks')
+  const forThisSession = `${forAnySession}-${sessionId}`
+  const asksWhenKoloftSpeaks = fs.existsSync(forThisSession) ? forThisSession : forAnySession
   const koloftSpeaks = content.includes(SAID_BY_KOLOFT) || content.includes(DISCORD_LINE)
   if (koloftSpeaks && fs.existsSync(asksWhenKoloftSpeaks)) {
     takeFromTheQueue(content)
