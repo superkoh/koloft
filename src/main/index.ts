@@ -956,7 +956,7 @@ function openTabOf(s: SessionInfo): OpenTab {
     kind: s.backendId,
     title: sidebarTitle(s) ?? s.title,
     cwd: s.remote ? formatRemoteKey(s.remote.host, s.cwd) : s.cwd,
-    treeRoot: s.remote ? formatRemoteKey(s.remote.host, s.treeRoot) : s.treeRoot,
+    treeRoot: s.treeRoot,
     tabIds: tabIdsOf(s.tabId),
     startedUnder: startedUnderOf(s.tabId)
   }
