@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
@@ -112,22 +112,23 @@ describe('what a scheduled job that may edit files is told about a command', () 
   const LEFT_TO_CLAUDE_CODE = "left to Claude Code's own rules"
   const STOPPED = 'stopped, as the check failed'
 
-  let checks: Record<string, string>
-  beforeEach(async () => {
-    checks = {}
-    for (const [place, cwd] of [
-      ['on this Mac', world.repo],
-      ['over SSH', ON_THE_MACHINE]
-    ])
-      checks[place] = (await settingsHandedTo(cwd, JOB_THAT_EDITS)).hooks.PreToolUse.at(
-        -1
-      )!.hooks[0].command
+  let check: string
+  let checkOverSsh: string
+  beforeAll(async () => {
+    world = makeWorld()
+    try {
+      const checkHandedTo = async (cwd: string): Promise<string> =>
+        (await settingsHandedTo(cwd, JOB_THAT_EDITS)).hooks.PreToolUse.at(-1)!.hooks[0].command
+      check = await checkHandedTo(world.repo)
+      checkOverSsh = await checkHandedTo(ON_THE_MACHINE)
+    } finally {
+      await world.gone()
+    }
   })
 
   function verdict(
-    check: string,
     command: string,
-    { description = 'Tidy up', PATH = process.env.PATH } = {}
+    { description = 'Tidy up', permission_mode = 'acceptEdits', PATH = process.env.PATH } = {}
   ): string {
     const ran = spawnSync('/bin/sh', ['-c', check], {
       encoding: 'utf8',
@@ -135,7 +136,7 @@ describe('what a scheduled job that may edit files is told about a command', () 
       input: JSON.stringify({
         session_id: 'fb0c5a3e-0000-4000-8000-000000000000',
         cwd: '/Users/me/proj',
-        permission_mode: 'acceptEdits',
+        permission_mode,
         hook_event_name: 'PreToolUse',
         tool_name: 'Bash',
         tool_input: { command, description },
@@ -149,14 +150,9 @@ describe('what a scheduled job that may edit files is told about a command', () 
       : ran.stdout
   }
 
-  const inBothPlaces = (
-    command: string,
-    more?: Parameters<typeof verdict>[2]
-  ): Record<string, string> =>
-    Object.fromEntries(
-      Object.entries(checks).map(([place, check]) => [place, verdict(check, command, more)])
-    )
-  const both = (said: string): Record<string, string> => ({ 'on this Mac': said, 'over SSH': said })
+  it('is the same over SSH as on this Mac', () => {
+    expect(checkOverSsh).toBe(check)
+  })
 
   it.each([
     ['a plain rename', 'mv a.txt b.txt'],
@@ -166,14 +162,22 @@ describe('what a scheduled job that may edit files is told about a command', () 
     ['a path outside the project, which Claude Code checks', 'mv a.txt ../out/a.txt'],
     ['a command with no mv', 'mkdir -p d && touch d/x; rm -f y | cat'],
     ['a longer word that starts or ends with mv', 'mvn package && ls mv_old rmv'],
-    ['a file whose name starts with mv', 'cat src/mvp.ts > out.txt']
+    ['a file whose name starts with mv', 'cat src/mvp.ts > out.txt'],
+    ['git mv', 'git mv a b'],
+    ['a commit message with mv in it', 'git add . && git commit -m "mv helper"'],
+    ['a grep for mv', 'ls | grep mv'],
+    ['an rg for mv on a second line', 'ls\nrg mv src'],
+    ['a text with mv in it', 'echo "use mv here" > notes.txt'],
+    ['a commit message with mv after ( )', 'git commit -m "fix(jobs): mv helper"'],
+    ['a text with mv after a >', 'echo "a -> mv b" > n.txt'],
+    ['a text with mv after a ; and on a new line', "echo 'one; mv two\nmv three'"]
   ])('%s is not asked about by Koloft: %s', (_, command) => {
-    expect(inBothPlaces(command)).toEqual(both(LEFT_TO_CLAUDE_CODE))
+    expect(verdict(command)).toBe(LEFT_TO_CLAUDE_CODE)
   })
 
   it('a command with no mv is not asked about when its description tells of one', () => {
     const description = 'Runs "mv a b" && mv c d'
-    expect(inBothPlaces('touch x', { description })).toEqual(both(LEFT_TO_CLAUDE_CODE))
+    expect(verdict('touch x', { description })).toBe(LEFT_TO_CLAUDE_CODE)
   })
 
   it.each([
@@ -205,26 +209,45 @@ describe('what a scheduled job that may edit files is told about a command', () 
     ['written in quotes', '"mv" deep d2'],
     ['behind timeout', 'timeout 5 mv deep d2'],
     ['in a subshell', '(mv deep d2)'],
-    ['in a $( )', 'echo $(mv deep d2)'],
+    ['in a $( ) of an echo', 'echo $(mv deep d2)'],
+    ['in backticks of an echo', 'echo `mv deep d2`'],
+    ['in a <( ) of a grep', 'grep x <(mv deep d2)'],
+    ['after a git command', 'git status; mv a b'],
+    ['on the line after the word git', 'ls git\nmv a b'],
+    ['fed by a grep', 'grep -l x * | xargs mv'],
+    ['after the word git in one command', 'find git -exec mv a b +'],
+    ['after a quoted name with ;git in it', "2>'x;git y' mv deep 'd2' && touch d2/l/x"],
+    ['between two comments with a quote each', "git status # '\nmv deep d2 && touch d2/l/x # '"],
+    ['after a text with one quote of the other kind', `echo "it's"\nmv a b # '`],
     ['handed to another shell', `sh -c 'mv deep d2'`]
   ])('mv %s is asked about: %s', (_, command) => {
-    expect(inBothPlaces(command)).toEqual(both(ASKED))
+    expect(verdict(command)).toBe(ASKED)
   })
 
   it('a joined mv is asked about when its description looks like one plain mv', () => {
     const description = '"command":"mv a b"'
-    expect(inBothPlaces('mv deep d2 && touch d2/l/x', { description })).toEqual(both(ASKED))
+    expect(verdict('mv deep d2 && touch d2/l/x', { description })).toBe(ASKED)
   })
 
-  it.each(['tr', 'sed', 'grep'])(
+  it.each(['default', 'plan'])(
+    'once the owner has put the tab in %s mode, one plain mv is asked about again and a command with no mv is still not',
+    (permission_mode) => {
+      expect(verdict('mv a.txt b.txt', { permission_mode })).toBe(ASKED)
+      expect(verdict('touch x', { permission_mode })).toBe(LEFT_TO_CLAUDE_CODE)
+    }
+  )
+
+  const TOOLS = ['cat', 'sed', 'grep']
+  it.each(TOOLS)(
     'a joined mv does not get through when the check cannot run because %s is missing',
     (missing) => {
       const PATH = path.join(world.home, 'too-few-tools')
       fs.mkdirSync(PATH)
-      for (const tool of ['tr', 'sed', 'grep'])
-        if (tool !== missing) fs.symlinkSync(`/usr/bin/${tool}`, path.join(PATH, tool))
-      for (const said of Object.values(inBothPlaces('mv deep d2 && touch d2/l/x', { PATH })))
-        expect([ASKED, STOPPED]).toContain(said)
+      for (const tool of TOOLS) {
+        const real = ['/bin', '/usr/bin'].map((dir) => path.join(dir, tool)).find(fs.existsSync)!
+        if (tool !== missing) fs.symlinkSync(real, path.join(PATH, tool))
+      }
+      expect([ASKED, STOPPED]).toContain(verdict('mv deep d2 && touch d2/l/x', { PATH }))
     }
   )
 })

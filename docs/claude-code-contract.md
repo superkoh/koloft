@@ -4624,8 +4624,11 @@ other bullets of §9 were not re-measured on this build.
     the check's `ask` draws the box with its reason ("Hook PreToolUse:Bash requires
     confirmation for this command: …", `1. Yes / 2. No`) and fires `PermissionRequest`.
     The same day on darwin-arm64 with zsh, the rule and the check together gave the same
-    answers on 12 of these commands. `grep mv a.txt` asks too: the check looks for the bare
-    word, not for what the line runs.
+    answers on 12 of these commands. The check looks for the bare word `mv`, so it leaves out
+    the parts of a line that start with `git`, `grep`, `rg` or `echo` (Claude Code itself
+    asks about `git mv`); any other line that only names `mv` asks. In `default` mode the rule
+    alone ran `mv a.txt b.txt` and the check made it ask again: a person may switch a job's
+    tab to manual mode.
 - **Since 2.1.340 a `-p` run that cannot save its transcript says so on stderr only.**
   2026-12-09, CC 2.1.339 and 2.1.340 darwin-arm64, run directly in a throwaway `HOME` and
   `CLAUDE_CONFIG_DIR` (an `apiKeyHelper` key) against a stand-in Messages API, `claude -p`
@@ -7539,7 +7542,7 @@ with `koloft`, and printed nothing for that one. The prompt asked for a Bash
   --permission-mode acceptEdits`, a stand-in API): a `PreToolUse` command that exits 1 let
   `mv` run; with `onFailure: "block"` that command, and one that does not exist, stopped
   every Bash call ("failed; blocking because onFailure is "block""). The check in
-  `jobMoves.ts` sets `block`, and asks when `tr`, `sed` or `grep` is missing, as a shell
+  `jobMoves.ts` sets `block`, and asks when `sed` or `grep` is missing, as a shell
   script that lacks one still exits 0. The same in 2.1.299 (`strings`, 2026-10-14), plus a
   Windows-only case; the 2.1.299 changelog's "actions a plugin hook can block are
   refused when the hook cannot be handed them" is about a plugin's hooks module
