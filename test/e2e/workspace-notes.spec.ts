@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import type { Page } from '@playwright/test'
@@ -487,6 +488,49 @@ test.describe('Workspace note: an island under the sessions list, always holding
     await expect(notesArea(page)).toBeVisible({ timeout: 20_000 })
     await expect(notesArea(page)).toBeFocused()
     await snap(page, 'N29')
+  })
+
+  test('N30: after the home folder’s name changed, a workspace shows its old note, and once emptied it stays empty', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const goneHome = path.join(
+      path.dirname(env.home),
+      `oldhome${crypto.randomBytes(6).toString('hex')}`
+    )
+    const oldWorkspace = path.join(goneHome, path.relative(env.home, env.workspaces.a))
+    const oldNote = notesPath(env, oldWorkspace)
+    fs.mkdirSync(path.dirname(oldNote), { recursive: true })
+    fs.writeFileSync(oldNote, 'written on the old Mac')
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect(notesIsland(page).locator('.wb-title')).toHaveText('Notes · ws-a')
+      await expect(notesArea(page)).toHaveValue('written on the old Mac')
+      await snap(page, 'N30')
+
+      await focusNotes(page, app)
+      await page.keyboard.press('Meta+a')
+      await page.keyboard.press('Backspace')
+      await expect.poll(() => notesOnDisk(env, env.workspaces.a), { timeout: 5_000 }).toBe('')
+
+      await head(page, 'ws-b').locator('.ws-name').click()
+      await expect(notesIsland(page).locator('.wb-title')).toHaveText('Notes · ws-b')
+      await head(page, 'ws-a').locator('.ws-name').click()
+      await expect(notesIsland(page).locator('.wb-title')).toHaveText('Notes · ws-a')
+      await expect(notesArea(page)).toHaveValue('')
+
+      await focusNotes(page, app)
+      await page.keyboard.type('fresh start')
+      await expect
+        .poll(() => notesOnDisk(env, env.workspaces.a), { timeout: 5_000 })
+        .toBe('fresh start')
+      expect(notesOnDisk(env, oldWorkspace)).toBe('written on the old Mac')
+    } finally {
+      await app.close().catch(() => {})
+    }
   })
 
   test('E-RW-10: a remote workspace’s note saves locally and sends nothing over ssh', async ({
