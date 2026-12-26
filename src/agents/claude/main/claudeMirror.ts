@@ -22,8 +22,10 @@ export function mirrorProjectsRoot(userData: string, host: string): string {
   return path.join(remoteBase(userData, host), PROJECTS_MIRROR)
 }
 
+const ANY_SESSION = '*'
+
 // CC§2 CC§4 PLATFORM§34
-function projectFlags(slugs: string[]): string[] {
+function projectFlags(slugs: string[], sessions = [ANY_SESSION]): string[] {
   return [
     '--inplace',
     '-m',
@@ -32,10 +34,12 @@ function projectFlags(slugs: string[]): string[] {
       const project = `/${slug}*`
       return [
         `--include=${project}/`,
-        `--include=${project}/*.jsonl`,
-        `--include=${project}/*.title`,
-        `--include=${project}/*/`,
-        `--include=${project}/*/**`
+        ...sessions.flatMap((session) => [
+          `--include=${project}/${session}.jsonl`,
+          `--include=${project}/${session}.title`,
+          `--include=${project}/${session}/`,
+          `--include=${project}/${session}/**`
+        ])
       ]
     }),
     '--exclude=*'
@@ -48,6 +52,7 @@ export function claudeRecordsFolder(landing: string): FolderSplitByWorkspace {
     to: path.join(landing, PROJECTS_MIRROR),
     holds: 'records',
     subfolderOf: folderNameStartOf,
-    flagsFor: projectFlags
+    flagsFor: (slugs) => projectFlags(slugs),
+    flagsForSessions: projectFlags
   }
 }

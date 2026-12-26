@@ -13,7 +13,11 @@ export function syncMirrorsOf(
     mirrorHookDir: mirrorHookDir(userData, host),
     extraPulls: folders.flatMap((f): ExtraPull[] =>
       'flags' in f
-        ? [{ from: f.from, to: f.to, flags: f.flags, failsQuietly: f.holds === 'usage' }]
+        ? [
+            f.holds === 'usage'
+              ? { from: f.from, to: f.to, flags: f.flags, failsQuietly: true }
+              : { from: f.from, to: f.to, flags: f.flags, flagsForSessions: f.flagsForSessions }
+          ]
         : []
     )
   }

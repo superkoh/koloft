@@ -39,6 +39,7 @@ export interface ExtraPull {
   from: string
   to: string
   flags: string[]
+  flagsForSessions?: (sessionIds: string[]) => string[]
   failsQuietly?: boolean
 }
 
@@ -88,6 +89,7 @@ interface HostState {
   dueAt: number
   fastUntil: number
   pulled: Record<string, string | undefined>
+  pullRanOutOfTime: Set<string>
   pullsOneAtATime: boolean
   running: boolean
   again: boolean
@@ -362,6 +364,7 @@ export class RemoteSync {
           dueAt: 0,
           fastUntil: 0,
           pulled: {},
+          pullRanOutOfTime: new Set(),
           pullsOneAtATime: false,
           running: false,
           again: false,
@@ -477,12 +480,20 @@ export class RemoteSync {
           stamp: string | undefined,
           remoteDir: string,
           localDir: string,
-          flags: string[]
+          flags: string[],
+          flagsForSessions?: (sessionIds: string[]) => string[]
         ): Promise<RunResult | undefined> => {
           if (stamp === NO_FILES_THERE) return undefined
           if (stamp !== undefined && st.pulled[which] === stamp) return undefined
-          const r = await this.deps.rsync(host, remoteDir, localDir, flags).catch(failedRun)
+          const copy = (withFlags: string[]): Promise<RunResult> =>
+            this.deps.rsync(host, remoteDir, localDir, withFlags).catch(failedRun)
+          // PLATFORM§34
+          if (flagsForSessions && st.pullRanOutOfTime.has(which) && st.alive.size)
+            await copy(flagsForSessions([...st.alive]))
+          const r = await copy(flags)
           st.pulled[which] = r.code === 0 ? stamp : undefined
+          if (r.code === null) st.pullRanOutOfTime.add(which)
+          else st.pullRanOutOfTime.delete(which)
           return r
         }
         const transcriptsPulled = target.byWorkspace.map((folder, i) => {
@@ -493,7 +504,8 @@ export class RemoteSync {
             stamp && `${subfolders.join(' ')} ${stamp}`,
             folder.from,
             folder.to,
-            folder.flagsFor(subfolders)
+            folder.flagsFor(subfolders),
+            (sessionIds) => folder.flagsForSessions(subfolders, sessionIds)
           )
         })
         const pullExtras = (atOnce: number): Promise<(RunResult | undefined)[]> =>
@@ -503,7 +515,8 @@ export class RemoteSync {
               mirrors.extras[i],
               extras[i].from,
               extras[i].to,
-              extras[i].flags
+              extras[i].flags,
+              extras[i].flagsForSessions
             )
           )
         // PLATFORM§33 PLATFORM§34

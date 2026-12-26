@@ -3030,6 +3030,20 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   back by `--bwlimit=100`): openrsync exited 23, GNU rsync 24 ("some files vanished"),
   and both copied the other file. (2026-12-20: macOS 27.2.1, `/usr/bin/rsync` and GNU
   rsync 3.5.2, local folders, a scratch script.)
+- **A pull killed part way keeps what it copied, and a folder sorts after its siblings
+  whose name goes on.** openrsync copied `…-repo--claude-worktrees-x/` before `…-repo/`,
+  so a pull killed at Koloft's 12 s brought the worktrees' transcripts and not the main
+  checkout's. Pulled again after each kill, with `--bwlimit=2500` (KB/s) on the machine: a
+  folder of 30 files of 4 MB grew 29, 59, 88, 117 MB in four rounds and its last file was
+  still missing after them; one file of 81 MB grew 29, 58, 81 MB and was whole in the third.
+  At that speed 3.3 GB of old transcripts takes over 110 rounds. (2026-12-25: macOS 27.2,
+  `/usr/bin/rsync` with `--inplace -m --delete`, from rsync 3.2.7 in the e2e sshd image
+  through `docker exec -i`.)
+- **`--delete` with includes for one session's files leaves the rest of the copy alone.**
+  `--include=/-p*/`, then `b.jsonl`, `b.title`, `b/` and `b/**` under it, then
+  `--exclude=*`: the pull brought those files and kept another session's transcript that
+  differed from the machine's, one the machine no longer had, and another project's folder.
+  (2026-12-25, the same setup.)
 - **A password machine with the default `MaxSessions` 10 reaches its limit at six to
   seven tabs, and three pulls at once reach it sooner.** A built Koloft: one Codex
   tab, then Claude Code tabs added one by one, the transcripts and both Codex rollout
