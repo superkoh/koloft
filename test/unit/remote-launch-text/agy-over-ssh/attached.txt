@@ -43,8 +43,6 @@ if [ "$1" = run ]; then
   (
   A="$HOME/.koloft/agy"/'work'; G="$HOME/.gemini"
   mkdir -p "$A/antigravity-cli/cache" "$A/config" "$HOME/.koloft/hook-sessions" && chmod 700 "$HOME/.koloft/agy"
-  t="$A/antigravity-cli/themes"; [ -d "$t" ] && [ ! -L "$t" ] && { mkdir -p "$G/antigravity-cli/themes"; mv -n "$t"/* "$G/antigravity-cli/themes/"; rmdir "$t" || mv "$t" "$t.before-shared"; } 2>/dev/null
-  mkdir -p "$G/antigravity-cli/themes"; [ "$(readlink "$A/antigravity-cli/themes")" = "$G/antigravity-cli/themes" ] || { rm -rf "$A/antigravity-cli/themes"; ln -s "$G/antigravity-cli/themes" "$A/antigravity-cli/themes"; }
   mkdir -p "$G/antigravity-cli/conversations"; [ "$(readlink "$A/antigravity-cli/conversations")" = "$G/antigravity-cli/conversations" ] || { rm -rf "$A/antigravity-cli/conversations"; ln -s "$G/antigravity-cli/conversations" "$A/antigravity-cli/conversations"; }
   mkdir -p "$G/antigravity-cli/brain"; [ "$(readlink "$A/antigravity-cli/brain")" = "$G/antigravity-cli/brain" ] || { rm -rf "$A/antigravity-cli/brain"; ln -s "$G/antigravity-cli/brain" "$A/antigravity-cli/brain"; }
   mkdir -p "$G/antigravity-cli/annotations"; [ "$(readlink "$A/antigravity-cli/annotations")" = "$G/antigravity-cli/annotations" ] || { rm -rf "$A/antigravity-cli/annotations"; ln -s "$G/antigravity-cli/annotations" "$A/antigravity-cli/annotations"; }
@@ -59,6 +57,9 @@ if [ "$1" = run ]; then
   mkdir -p "$(dirname "$G/config/config.json")"; [ "$(readlink "$A/config/config.json")" = "$G/config/config.json" ] || { rm -rf "$A/config/config.json"; ln -s "$G/config/config.json" "$A/config/config.json"; }
   mkdir -p "$(dirname "$G/config/mcp_config.json")"; [ "$(readlink "$A/config/mcp_config.json")" = "$G/config/mcp_config.json" ] || { rm -rf "$A/config/mcp_config.json"; ln -s "$G/config/mcp_config.json" "$A/config/mcp_config.json"; }
   mkdir -p "$(dirname "$G/GEMINI.md")"; [ "$(readlink "$A/GEMINI.md")" = "$G/GEMINI.md" ] || { rm -rf "$A/GEMINI.md"; ln -s "$G/GEMINI.md" "$A/GEMINI.md"; }
+  t="$A/antigravity-cli/themes"; g="$G/antigravity-cli/themes"; own_themes() { [ -d "$t" ] && [ ! -L "$t" ]; }
+  { mkdir -p "$g" && own_themes && [ ! -e "$t.before-shared" ] && ( for f in "$t"/*; do [ ! -e "$f" ] || [ -e "$g/${f##*/}" ] || cp -R "$f" "$g/" || exit 1; done ) && mv "$t" "$t.before-shared"; } 2>/dev/null
+  own_themes || { [ "$(readlink "$A/antigravity-cli/themes")" = "$G/antigravity-cli/themes" ] || { rm -rf "$A/antigravity-cli/themes"; ln -s "$G/antigravity-cli/themes" "$A/antigravity-cli/themes"; }; }
   mv -f "$T.settings.json" "$A/antigravity-cli/settings.json" && mv -f "$T.hooks.json" "$A/config/hooks.json"
   rm -f "$A/config/skills.json"
   [ -f "$T.onboarding.json" ] && { [ -f "$A/antigravity-cli/cache/onboarding.json" ] || mv "$T.onboarding.json" "$A/antigravity-cli/cache/onboarding.json"; rm -f "$T.onboarding.json"; }

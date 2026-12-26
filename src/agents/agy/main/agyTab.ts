@@ -8,9 +8,9 @@ import {
   OWNERS_SKILLS,
   ownersSkillsFrom,
   SHARED_FILES,
-  NOT_MOVED_SUFFIX,
   SHARED_FOLDERS,
   THEMES,
+  BEFORE_SHARED,
   SKILL_FILE,
   SKILLS_LIST,
   type OwnersSkills
@@ -164,9 +164,11 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     ...(s.banner ? [`printf '%s\\n' ${shq(s.banner)}`] : []),
     `A=${remoteAgyHome(s.account)}; G="${REMOTE_GEMINI}"`,
     `mkdir -p "${own}/cache" "$A/config" "${REMOTE_HOOK_DIR}" && chmod 700 "${REMOTE_HOME}/agy"`,
-    `t="$A/${THEMES}"; [ -d "$t" ] && [ ! -L "$t" ] && { mkdir -p "$G/${THEMES}"; mv -n "$t"/* "$G/${THEMES}/"; rmdir "$t" || mv "$t" "$t${NOT_MOVED_SUFFIX}"; } 2>/dev/null`,
     ...SHARED_FOLDERS.map((d) => `mkdir -p "$G/${d}"; ${link(d)}`),
     ...SHARED_FILES.map((f) => `mkdir -p "$(dirname "$G/${f}")"; ${link(f)}`),
+    `t="$A/${THEMES}"; g="$G/${THEMES}"; own_themes() { [ -d "$t" ] && [ ! -L "$t" ]; }`,
+    `{ mkdir -p "$g" && own_themes && [ ! -e "$t${BEFORE_SHARED}" ] && ( for f in "$t"/*; do [ ! -e "$f" ] || [ -e "$g/\${f##*/}" ] || cp -R "$f" "$g/" || exit 1; done ) && mv "$t" "$t${BEFORE_SHARED}"; } 2>/dev/null`,
+    `own_themes || { ${link(THEMES)}; }`,
     `mv -f "$T.settings.json" "${own}/settings.json" && mv -f "$T.hooks.json" "$A/config/hooks.json"`,
     // AGY§31
     s.skillsList ? `mv -f "$T.skills.json" "$A/${SKILLS_LIST}"` : `rm -f "$A/${SKILLS_LIST}"`,

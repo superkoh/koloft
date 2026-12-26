@@ -1497,8 +1497,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(b.tmux().slice(-7)).toEqual(['-L', 'koloft', '-u', 'attach', '-d', '-t', 'k-sess9'])
   })
 
-  // AGY§4
-  it("an Antigravity tab moves the color themes its account's folder on the machine already holds to the machine user's own and links that folder, where one of the same name stays as it is and the account's is kept in themes.before-shared, and a later start changes nothing more", () => {
+  const machineWithThemesInTheAccountsFolder = () => {
     const b = box(
       spec({
         program: agyTab({
@@ -1520,26 +1519,70 @@ describe('U-TAB-*: the tab script on the machine', () => {
       { mode: 0o755 }
     )
     const accounts = path.join(b.home, '.koloft', 'agy', "o'brien", 'antigravity-cli', 'themes')
-    const own = path.join(b.home, '.gemini', 'antigravity-cli', 'themes')
-    for (const dir of [accounts, own]) fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(accounts, 'made in a tab.json'), 'from the tab')
-    fs.writeFileSync(path.join(accounts, 'both.json'), 'from the tab')
-    fs.writeFileSync(path.join(own, 'both.json'), "the user's")
-    const filesIn = (dir: string): Record<string, string> =>
-      Object.fromEntries(
-        fs.readdirSync(dir).map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')])
-      )
-    for (const starts of [1, 2]) {
-      b.run()
-      expect(fs.readFileSync(agyRan, 'utf8')).toBe('ran\n'.repeat(starts))
-      expect(fs.readlinkSync(accounts)).toBe(own)
-      expect(filesIn(own)).toEqual({
-        'both.json': "the user's",
-        'made in a tab.json': 'from the tab'
-      })
-      expect(filesIn(`${accounts}.before-shared`)).toEqual({ 'both.json': 'from the tab' })
+    const users = path.join(b.home, '.gemini', 'antigravity-cli', 'themes')
+    fs.mkdirSync(accounts, { recursive: true })
+    fs.mkdirSync(path.dirname(users), { recursive: true })
+    const held = { 'made in a tab.json': 'from the tab', 'both.json': 'from the tab' }
+    for (const [name, text] of Object.entries(held))
+      fs.writeFileSync(path.join(accounts, name), text)
+    return {
+      accounts,
+      users,
+      held,
+      elsewhere: path.join(b.home, 'dotfiles'),
+      start: () => b.run(),
+      timesAgyRan: () => fs.readFileSync(agyRan, 'utf8').trim().split('\n').length,
+      filesIn: (dir: string): Record<string, string> =>
+        Object.fromEntries(
+          fs.readdirSync(dir).map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')])
+        )
     }
-  })
+  }
+
+  // AGY§4
+  it.each([
+    ['a folder', false],
+    ['a link to a folder elsewhere', true]
+  ])(
+    "an Antigravity tab copies the color themes its account's folder on the machine already holds to the machine user's own (%s) and links that one, where one of the same name stays as it is, keeps the whole old folder as themes.before-shared, and a later start changes nothing more",
+    (_, linked) => {
+      const m = machineWithThemesInTheAccountsFolder()
+      fs.mkdirSync(linked ? m.elsewhere : m.users)
+      if (linked) fs.symlinkSync(m.elsewhere, m.users)
+      fs.writeFileSync(path.join(m.users, 'both.json'), "the user's")
+      for (const starts of [1, 2]) {
+        m.start()
+        expect(m.timesAgyRan()).toBe(starts)
+        expect(m.filesIn(m.users)).toEqual({ ...m.held, 'both.json': "the user's" })
+        expect(fs.readlinkSync(m.accounts)).toBe(m.users)
+        expect(m.filesIn(`${m.accounts}.before-shared`)).toEqual(m.held)
+      }
+    }
+  )
+
+  type Themes = { accounts: string; users: string; elsewhere: string }
+  // AGY§4
+  it.each<[string, (m: Themes) => void]>([
+    ['themes.before-shared is already there', (m) => fs.mkdirSync(`${m.accounts}.before-shared`)],
+    [
+      "the machine user's themes is a link to a folder that is not there",
+      (m) => fs.symlinkSync(m.elsewhere, m.users)
+    ],
+    [
+      "nothing can be written in the machine user's themes",
+      (m) => fs.mkdirSync(m.users, { mode: 0o500 })
+    ]
+  ])(
+    "an Antigravity tab still starts, the color themes in its account's folder on the machine left there as they were, when %s",
+    (_, inTheWay) => {
+      const m = machineWithThemesInTheAccountsFolder()
+      inTheWay(m)
+      m.start()
+      expect(m.timesAgyRan()).toBe(1)
+      expect(fs.lstatSync(m.accounts).isDirectory()).toBe(true)
+      expect(m.filesIn(m.accounts)).toEqual(m.held)
+    }
+  )
 
   // AGY§6
   it("an Antigravity tab started without an API key runs agy without the machine's own key or its switch to Application Default Credentials", () => {
