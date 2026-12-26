@@ -124,6 +124,7 @@ export interface StoredSessionDeps {
   pinnedWorkspaces(): string[]
   rereadRows(): void
   replaced(oldKey: string, newKey: string): void
+  forked(fromKey: string, newKey: string): void
   leftWorktree(resource: WorktreeResource): Promise<void>
   events(tabId: string, event: SessionEvent): void
   error(message: string): void

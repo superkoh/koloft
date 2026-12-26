@@ -977,11 +977,14 @@ function envelope(message, messageFlags = 0) {
   return Buffer.concat([head, json])
 }
 
-function ensureConversation() {
-  if (conversation) return conversation
+function startConversation() {
   const id = createConversation()
   conversation = conversationRecord(id)
   conversation.lockFd = holdPresence(id)
+}
+function ensureConversation() {
+  if (conversation) return conversation
+  startConversation()
   runScripts()
   return conversation
 }
@@ -2438,6 +2441,15 @@ function slashCommand(command, argument) {
     )
   }
 }
+const DRAWING_COMMANDS = new Set([
+  '/usage',
+  '/quota',
+  '/model',
+  '/help',
+  '/config',
+  '/artifact',
+  '/tasks'
+])
 const INSTANT_COMMANDS = new Set([
   '/exit',
   '/quit',
@@ -2446,13 +2458,7 @@ const INSTANT_COMMANDS = new Set([
   '/fork',
   '/resume',
   '/rename',
-  '/usage',
-  '/quota',
-  '/model',
-  '/help',
-  '/config',
-  '/artifact',
-  '/tasks'
+  ...DRAWING_COMMANDS
 ])
 function handleLine(text, origin = {}) {
   if (text.startsWith('!')) return shellEscape(text.slice(1))
@@ -2498,6 +2504,9 @@ function submit(raw) {
   const text = raw.replace(/\r\n?/g, '\n').trim()
   if (!text) return
   if (isUnknownCommand(text) && !turnRunning && !pendingAsk) return refuseUnknownCommand(text)
+  // AGY§23
+  const drawsAsItsFirstInput = !conversation && DRAWING_COMMANDS.has(text.split(/\s/)[0])
+  if (drawsAsItsFirstInput) startConversation()
   say(`> ${text}`)
   if (turnRunning || pendingAsk) {
     queue.push({ text, origin: { typed: true } })
@@ -2505,6 +2514,7 @@ function submit(raw) {
     return
   }
   handleLine(text, { typed: true })
+  if (drawsAsItsFirstInput) runScripts()
 }
 
 function quit(code, showResume) {
