@@ -89,6 +89,7 @@ import {
 import { errorText } from '@core/errorText'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import { within } from '@core/within'
+import { verifyCallerStillWaiting } from '../../../main/callerLiveness'
 import type { StartSessionOutcome, StartSessionRequest } from '@plugins/inbox/api'
 import { composePrompt, fillSlots } from '@core/prompt'
 import type { Commands } from '@core/commands'
@@ -1066,7 +1067,9 @@ function closeOutcome(
         'Also closed'
       ),
       ...(notClosed.length
-        ? [`Did not close these ended sessions it started: ${titlesOf(notClosed)}.`]
+        ? [
+            `Did not close these ended sessions it started: ${titlesOf(notClosed)}. Koloft stops at the first one it cannot close.`
+          ]
         : []),
       ...told
     ].join('\n\n')
@@ -1228,6 +1231,7 @@ export function sessionVerb(
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
   const repliesOwed = new RepliesOwed()
   const onItsWay = new Map<string, number>()
+  const toldOnceItCloses = new Set<AgentCaller>()
   const messagedBy = new Map<string, NotAnswered[]>()
   const starterTurns = new StarterTurns()
   const replyHandedToItsStarter = new Map<string, string>()
@@ -1669,6 +1673,21 @@ export function sessionVerb(
     )
   }
 
+  const tabOfAskerNow = ({ tabId, session }: AgentCaller): string | undefined => {
+    const open = d.allSessions()
+    const asker =
+      open.find((s) => s.tabId === tabId) ??
+      open.find((s) => s.alive && s.sessionId === session.sessionId)
+    return asker?.tabId ?? d.overseer.target(session.sessionId)?.tabId
+  }
+
+  const tellAsker = async (caller: AgentCaller, text: string): Promise<void> => {
+    const overseer = d.overseer.target(caller.session.sessionId)
+    if (overseer) return deliverOrReport(caller, overseer, `${FROM_KOLOFT}${text}`)
+    const tabId = tabOfAskerNow(caller)
+    if (tabId) await tellFromKoloft(tabId, text)
+  }
+
   const closeAndAnswer = async (
     target: ClosableSession,
     started: StartedSessionsToClose,
@@ -1684,8 +1703,16 @@ export function sessionVerb(
       })
       .then((closed) => closeOutcome(target, started, closed, told))
     const inTime = await within(outcome, answerBy - Date.now(), target.title).catch(() => null)
-    if (inTime) return inTime
-    void outcome.then(({ text }) => tellFromKoloft(caller.tabId, text))
+    if (inTime) {
+      const nobodyReadsWhy =
+        told.length > 0 && !(await verifyCallerStillWaiting(caller.stillWaiting))
+      if (nobodyReadsWhy) void tellAsker(caller, inTime.text)
+      return inTime
+    }
+    toldOnceItCloses.add(caller)
+    void outcome
+      .then(({ text }) => tellAsker(caller, text))
+      .finally(() => toldOnceItCloses.delete(caller))
     return refused(
       `koloft session close: "${target.title}" is not closed yet, Koloft is still closing it. Koloft sends you a message once it is closed, or with what stopped it. Wait for that message, and do not go by koloft session list, which may leave the session out before then.`
     )
@@ -1907,7 +1934,8 @@ export function sessionVerb(
       const tellStarter = (closed: ClosableSession, text: string): void => {
         const [id] = d.startedSessions.startersOf(closed)
         const starter = id === undefined ? undefined : sessionTarget(d, id)
-        const hearsItInTheAnswer = !closesItself && starter?.tabId === caller.tabId
+        const hearsItInTheAnswer =
+          !closesItself && (id === caller.session.sessionId || starter?.tabId === caller.tabId)
         if (starter?.tabId && !starter.overseer && !hearsItInTheAnswer)
           deliverOrReport(
             caller,
@@ -2139,7 +2167,8 @@ export function sessionVerb(
     turnEnded,
     turnStopped,
     owesItsReply: (tabId) => repliesOwed.owesItsReply(tabId),
-    aMessageIsOnItsWay: (tabId) => onItsWay.has(tabId),
+    aMessageIsOnItsWay: (tabId) =>
+      onItsWay.has(tabId) || [...toldOnceItCloses].some((c) => tabOfAskerNow(c) === tabId),
     waitsOnAnother,
     waitsOnOneItDidNotStart,
     turnIsItsStarters,

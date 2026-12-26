@@ -610,6 +610,7 @@ async function stage(kind: Kind): Promise<Stage> {
       closable: () => [],
       whatIsLeft: async () => [],
       closeSoon: () => {},
+      closeNow: async () => [],
       overseer: {
         is: (tab) => tab === BUTLER_TAB,
         peerName: () => BUTLER_SESSION,

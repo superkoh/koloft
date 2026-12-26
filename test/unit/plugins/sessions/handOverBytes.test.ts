@@ -291,6 +291,7 @@ async function bench(scene: Scene): Promise<Bench> {
       closable: () => [],
       whatIsLeft: async () => [],
       closeSoon: () => {},
+      closeNow: async () => [],
       overseer: {
         is: (tab) => tab === BUTLER_TAB,
         peerName: () => butlerTarget?.key ?? '',

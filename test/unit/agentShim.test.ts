@@ -16,7 +16,12 @@ import {
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '../../src/core/plugin'
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
 import { writeAgentToolsSudoShims } from '../../src/plugins/passwords/main/sudoShim'
-import { AGENT_SHIM_WAITS_MS, answered, refused } from '../../src/core/command'
+import {
+  A_CLOSE_IS_ANSWERED_WITHIN_MS,
+  AGENT_SHIM_WAITS_MS,
+  answered,
+  refused
+} from '../../src/core/command'
 import { CONNECTOR_WRITE_ASK_WAIT_MS } from '../../src/core/connector'
 import { AgentRequests, replyJson, REQUEST_NAME } from '../../src/main/agentRequests'
 import { passOf } from '../../src/main/tabPass'
@@ -171,6 +176,46 @@ describe('koloft command still waiting for an answer when Koloft leaves', () => 
         for (const left of fs.readdirSync(agentDir)) fs.rmSync(path.join(agentDir, left))
       }
     }
+  )
+})
+
+describe('koloft session close while Koloft is still closing the session', () => {
+  const A_MACHINE_MIRROR_CARRIES_THE_ASK_AND_THE_ANSWER_WITHIN_MS = 10_000
+  const EVERY_POLL_OF_A_COMMAND_RUNS_WITHIN_MS = 60_000
+
+  it(
+    'waits longer than Koloft takes at most to answer a close, with room for the way there and back, in a session on this Mac and on another machine',
+    async () => {
+      const pidFile = fileNamingTheRunningKoloft(base, process.pid)
+      const itsOwn = folderAgentShim('codex', agentDir, '/tmp/guide.txt', 'cannot write', pidFile)
+      const waitedMs = async (script: string, name: string): Promise<number> => {
+        const bin = path.join(base, name)
+        const slept = path.join(bin, 'slept')
+        fs.mkdirSync(bin)
+        fs.writeFileSync(path.join(bin, 'koloft'), script, { mode: 0o755 })
+        fs.writeFileSync(path.join(bin, 'sleep'), `#!/bin/sh\necho "$1" >> '${slept}'\n`, {
+          mode: 0o755
+        })
+        const r = await run(path.join(bin, 'koloft'), ['session', 'close', 'Fix login'], {
+          ...claudeEnv(),
+          HOME: base,
+          PATH: `${bin}:/usr/bin:/bin`
+        })
+        expect(r.status).not.toBe(0)
+        const naps = fs.readFileSync(slept, 'utf8').trim().split('\n')
+        return naps.reduce((ms, seconds) => ms + Number(seconds) * 1000, 0)
+      }
+      const waits = await Promise.all([
+        waitedMs(SHARED_FOLDER_AGENT_SHIM, 'shared'),
+        waitedMs(itsOwn, 'own'),
+        waitedMs(REMOTE_AGENT_SHIM, 'machine')
+      ])
+      for (const waited of waits)
+        expect(waited).toBeGreaterThanOrEqual(
+          A_CLOSE_IS_ANSWERED_WITHIN_MS + A_MACHINE_MIRROR_CARRIES_THE_ASK_AND_THE_ANSWER_WITHIN_MS
+        )
+    },
+    EVERY_POLL_OF_A_COMMAND_RUNS_WITHIN_MS
   )
 })
 

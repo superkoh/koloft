@@ -4069,7 +4069,8 @@ app.whenReady().then(() => {
       everySessionThatRanOnIsBack && rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
     killTab: (tabId) => void killTabPty(tabId),
-    stillWorking: (tabId) => runtime.stillWorking(tabId),
+    stillWorking: async (tabId) =>
+      sessionCommand.aMessageIsOnItsWay(tabId) || runtime.stillWorking(tabId),
     parkedWork: (tabId) => {
       if (projectSettingsAsks.asksOn(tabId).length) return [THE_OWNERS_ANSWER_ON_ITS_SETTINGS]
       const parked = runtime.parkedWork(tabId)
