@@ -170,6 +170,30 @@ export function heaviestOf(windows: UsedWindow[]): number {
   return Math.max(0, ...windows.map((w) => w.used))
 }
 
+export function emptyOncePastReset(a: AccountView, nowMs: number): AccountView {
+  const past = (resetsAt = 0): boolean => resetElapsed(resetsAt, Math.floor(nowMs / 1000))
+  const emptied = <W extends UsedWindow>(windows: W[]): W[] =>
+    windows.map((w) => (past(w.resetsAt) ? { ...w, used: 0 } : w))
+  const { usage, limits, quota } = a
+  const windows = emptied(limits?.windows ?? [])
+  const reachedAWindowThatReset = heaviestOf(limits?.windows ?? []) >= 1 && heaviestOf(windows) < 1
+  return {
+    ...a,
+    usage: usage && {
+      ...usage,
+      ...(past(usage.r5) && { u5: 0 }),
+      ...(past(usage.r7) && { u7: 0 }),
+      ...(past(usage.roi) && { uoi: 0, soi: '' })
+    },
+    limits: limits && {
+      ...limits,
+      windows,
+      reached: limits.reached && !reachedAWindowThatReset
+    },
+    quota: quota && emptied(quota)
+  }
+}
+
 // CODEX§15
 export function limitsFull(limits: WindowLimits): boolean {
   return limits.reached === true || heaviestOf(limits.windows) >= 1

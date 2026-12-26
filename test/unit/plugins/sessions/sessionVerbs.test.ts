@@ -15,6 +15,7 @@ import {
   type Target
 } from '../../../../src/plugins/sessions/main/sessionVerbs'
 import { RepliesOwed } from '../../../../src/plugins/sessions/main/repliesOwed'
+import type { SaysWords } from '../../../../src/plugins/sessions/main/sessionAsks'
 import type { PinnedWorkspace } from '../../../../src/plugins/sessions/api'
 import { A_HELPER_HAS_IT } from '../../../../src/plugins/sessions/shared/messageOpenings'
 import { crossSessionLine } from '../../../../src/agents/claude/main/crossSessionMessage'
@@ -119,7 +120,7 @@ interface Conducting {
   answer?: (
     tabId: string,
     reply: string,
-    sayAsItsOwnMessage: (words: string) => Promise<string | undefined>
+    sayAsItsOwnMessage: SaysWords
   ) => string | undefined | Promise<string | undefined>
   titleReply?: string | null
   worktreeNameReply?: string | null
@@ -2228,7 +2229,7 @@ describe('koloft session send', () => {
     const hAns = harness(ansAll, {}, [], {
       sidebar: sidebar([[WS, [row('me-session', { running: true })]]]),
       answer: async (_tab, _reply, sayAsItsOwnMessage) => {
-        await sayAsItsOwnMessage('use the other branch')
+        await sayAsItsOwnMessage('use the other branch', false)
         return undefined
       }
     })
@@ -3583,7 +3584,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       conducting({
         bypass: ['butler'],
         answer: (tab, reply, sayAsItsOwnMessage) =>
-          tab === 'fix' ? sayAsItsOwnMessage(reply) : NO_TAKEN_WORDS_NOT_SENT
+          tab === 'fix' ? sayAsItsOwnMessage(reply, false) : NO_TAKEN_WORDS_NOT_SENT
       })
     )
     expect(
@@ -3608,12 +3609,30 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       conducting({
         answer: (tab, reply, sayAsItsOwnMessage) => {
           h.turnEnded(tab, '')
-          return sayAsItsOwnMessage(reply)
+          return sayAsItsOwnMessage(reply, false)
         }
       })
     )
     expect((await h.verb(['answer', CODEX_THREAD, 'use', 'pnpm'], from('fix'))).exit).toBe(0)
     h.turnEnded('cx', 'Switched to pnpm.')
+    await vi.waitFor(() =>
+      expect(h.lines.filter((l) => l.tabId === 'fix').map((l) => l.line)).toEqual([
+        expect.stringContaining('Switched to pnpm.')
+      ])
+    )
+  })
+
+  // CODEX§17
+  it('when another message waited in front of the words that followed a no, only what the session says to the words is handed back, not its answer to that other message', async () => {
+    const h = harness(
+      live,
+      {},
+      [],
+      conducting({ answer: (_tab, reply, sayAsItsOwnMessage) => sayAsItsOwnMessage(reply, true) })
+    )
+    expect((await h.verb(['answer', CODEX_THREAD, 'use', 'pnpm'], from('fix'))).exit).toBe(0)
+    h.turnEnded('cx', 'The links are fine.', 'check the links')
+    h.turnEnded('cx', 'Switched to pnpm.', h.queued.at(-1)!.text)
     await vi.waitFor(() =>
       expect(h.lines.filter((l) => l.tabId === 'fix').map((l) => l.line)).toEqual([
         expect.stringContaining('Switched to pnpm.')

@@ -182,6 +182,120 @@ describe('a Codex or Antigravity account whose full window has reset', () => {
   })
 })
 
+describe('a full limit whose reset time has passed, before the next reading, is drawn empty', () => {
+  const PASSED = NOW_SEC - 60
+  const AHEAD = NOW_SEC + 7_200
+  const only = (accounts: AccountView[]) => {
+    const [g] = shownGroups(accounts, NOW_MS)
+    return {
+      bars: g.rows[0].u.bars.map((b) => [b.label, b.used, b.closeness]),
+      underSpoken: g.rows[0].u.bars.map((b) => b.under.spoken),
+      pool: g.group.total?.cells,
+      spoken: g.group.spoken
+    }
+  }
+
+  it('Claude Code: the 5-hour and fable bars, the pool, the pill and its spoken words, while the weekly limit still ahead keeps its number', () => {
+    const accounts = [
+      view({
+        usage: snap({
+          ...{ u5: 1, s5: 'rejected', r5: PASSED },
+          ...{ u7: 0.3, r7: AHEAD },
+          ...{ uoi: 1, soi: 'rejected', roi: PASSED }
+        })
+      }),
+      view({
+        name: 'b',
+        usage: snap({ u5: 0.5, r5: AHEAD, u7: 0.5, r7: AHEAD, uoi: 0.4, roi: AHEAD })
+      })
+    ]
+    const seen = only(accounts)
+    expect(seen.bars).toEqual([
+      ['5h', 0, ''],
+      ['7d', 0.3, ''],
+      ['fable', 0, '']
+    ])
+    expect(seen.pool?.map((c) => c?.used)).toEqual([0.25, 0.4, 0.2])
+    expect(seen.spoken).toBe('2 accounts, pool 40%, highest 50%, 2 usable')
+    expect(pill(accounts).slice(0, 2)).toMatchObject([
+      { total: true, fill: '', height: '40%', second: null },
+      { total: false, fill: '', height: '30%', second: null }
+    ])
+  })
+
+  it('Codex: the 5-hour bar, the pool and the pill, while the weekly limit still ahead keeps its number', () => {
+    const codex = (name: string, fiveHour: number, resetsAt: number, week: number): AccountView =>
+      view({
+        name,
+        kind: 'codex-home',
+        limits: {
+          windows: [
+            { minutes: 300, used: fiveHour, resetsAt },
+            { minutes: 10080, used: week, resetsAt: AHEAD }
+          ],
+          reached: fiveHour >= 1,
+          at: NOW_MS
+        }
+      })
+    const accounts = [codex('a', 1, PASSED, 0.3), codex('b', 0.5, AHEAD, 0.5)]
+    const seen = only(accounts)
+    expect(seen.bars).toEqual([
+      ['5h', 0, ''],
+      ['7d', 0.3, '']
+    ])
+    expect(seen.pool?.map((c) => c?.used)).toEqual([0.25, 0.4])
+    expect(pill(accounts).slice(0, 2)).toMatchObject([
+      { total: true, fill: '', height: '40%' },
+      { total: false, fill: '', height: '30%' }
+    ])
+  })
+
+  it.each([1, 0.3])(
+    'a screen reader hears "reset due" for every Claude Code and Codex limit past its reset, last measured at %d',
+    (used) => {
+      const claude = view({
+        usage: snap({
+          ...{ u5: used, u7: used, uoi: used, r5: PASSED, r7: PASSED, roi: PASSED },
+          ...(used >= 1 && { s5: 'rejected', s7: 'rejected', soi: 'rejected' })
+        })
+      })
+      const codex = view({
+        kind: 'codex-home',
+        limits: {
+          windows: [
+            { minutes: 300, used, resetsAt: PASSED },
+            { minutes: 10080, used, resetsAt: PASSED }
+          ],
+          at: NOW_MS
+        }
+      })
+      expect(only([claude]).underSpoken).toEqual([
+        '5h reset due',
+        '7d reset due',
+        'fable reset due'
+      ])
+      expect(only([codex]).underSpoken).toEqual(['5h reset due', '7d reset due'])
+    }
+  )
+
+  it('Antigravity: the bucket that reset and the pill, while the bucket still ahead keeps its number', () => {
+    const accounts = [
+      view({
+        kind: 'agy-home',
+        quota: [
+          { label: 'Gemini · 7d', used: 0.3, resetsAt: AHEAD, minutes: 10080 },
+          { label: 'Gemini · 5h', used: 1, resetsAt: PASSED, minutes: 300 }
+        ]
+      })
+    ]
+    expect(only(accounts).bars).toEqual([
+      ['Gemini · 7d', 0.3, ''],
+      ['Gemini · 5h', 0, '']
+    ])
+    expect(pill(accounts)).toMatchObject([{ fill: '', height: '30%' }])
+  })
+})
+
 describe('the Claude pool in the pill', () => {
   const hardView = (name: string): AccountView =>
     view({ name, usage: snap({ s5: 'rejected', r5: NOW_SEC + 7_200, u5: 1 }) })

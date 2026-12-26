@@ -1964,6 +1964,13 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   equalled the sent text byte for byte; the second model call came after the first
   answer. Koloft dependent: the butler's owed reply from an Antigravity tab is paid only
   by a turn whose words hold the text it sent.
+- **A message sent through the API during a turn stays unread after an Esc, until the next
+  prompt.** 2026-12-25, agy 1.6.4 (build `1.6.4-4620199824064512`, from the manifest, sha512
+  checked) and 1.5.10, Linux arm64, Docker `--network none`, tmux, a fake Gemini server, 1 run
+  per case and version. Two `SendUserCascadeMessage` 0.4 s apart while the first model call was
+  held back, or while a `run_command` approval was open, then one Esc: "Interrupted", no model
+  call in the next 8 s and neither message on the screen. The next prompt typed made one model
+  call with both messages before it, and the screen then drew all three.
 - **What the owner half typed: typing a message takes it along, the API never does.**
   agy 1.5.25 (build `1.5.25-4542227695927296`, Linux arm64 from the manifest, sha512
   checked), Docker `--network none`, tmux 3.3a, the API-key route against a fake Gemini

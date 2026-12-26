@@ -1497,7 +1497,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
-  test('deleting an Antigravity API key account takes its key out of the Keychain: a delete the Keychain refuses keeps the row with a line saying so, Delete again removes both, and a Google sign-in under the same name then opens agy with no Gemini key and no API key route', async ({
+  test('deleting an Antigravity API key account takes its key out of the Keychain: the question says the API key goes and the sign-in folder stays, a delete the Keychain refuses keeps the row with a line saying so, Delete again removes both, and a Google sign-in under the same name then opens agy with no Gemini key and no API key route', async ({
     env
   }) => {
     installAgy(env)
@@ -1524,6 +1524,9 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       fs.chmodSync(env.keychainFile, 0o400)
       try {
         await row.locator('.acct-x').click()
+        await expect(row.locator('.acct-confirm')).toContainText(
+          /Delete e2e-agy and its API key\?.*sign-in folder stays on disk/
+        )
         await row.locator('.acct-confirm button', { hasText: 'Delete' }).click()
         await expect(row.locator('.acct-confirm .acct-login-state.bad')).toContainText(
           'Koloft could not remove its Keychain credential, so the account is kept.'

@@ -164,7 +164,8 @@
                   Follows your Accounts setting. A job skips every check when Skip permission
                   prompts is on in Settings ▸ Accounts and Koloft runs it on one of your accounts.
                   If not, it asks before risky steps, like your other sessions; a Codex job follows
-                  Codex's own approval settings.
+                  your Codex settings (see
+                  <a href="../accounts/#codex-project">accounts</a>).
                 </td>
               </tr>
               <tr>
@@ -347,6 +348,12 @@
             was already asked to check (see <a href="../sessions/#background">sessions</a>), the run
             does not hold up the job: its next run still starts, as long as fewer than three such
             runs of the job are open. But a program it left running still holds up the job.
+          </li>
+          <li>
+            it runs in Codex, and its project brings settings that
+            <a href="../accounts/#codex-project">wait for your yes</a>. The run does its work
+            without them, and stays open for your answer. Like work that only waits, this alone does
+            not hold up the job, with the same limit of three
           </li>
           <li>
             a session it started (or one that session started) is still in the sidebar, even one
