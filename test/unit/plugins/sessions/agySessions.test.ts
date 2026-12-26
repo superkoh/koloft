@@ -14,7 +14,7 @@ import {
   type PendingInteraction,
   type ReadScreen
 } from '../../../../src/agents/agy/main/agyApi'
-import type { AnswerOutcome } from '../../../../src/core/agent/ask'
+import type { AnswerOutcome, PendingAsk } from '../../../../src/core/agent/ask'
 import { dirExistsSync, gitProbes, type ResumeProbes } from '../../../../src/main/resumePlan'
 import { isAHalfMadeWorktree } from '../../../../src/main/sessionWorktrees'
 import { localGitOut } from '../../../../src/main/host/localHost'
@@ -1271,6 +1271,14 @@ function answerFromOutside(
   })
 }
 
+const askSeenByAnotherSession = (id: string): Promise<PendingAsk | undefined> =>
+  backendHere().pendingAsk(id, {
+    status: () => runtime.statusOf(id),
+    awaitsInput: () => runtime.awaitsInput(id)
+  })
+
+const LOOKED_AND_SAW_NO_ASK = ''
+
 function noKeyWasPressed(): void {
   expect(pty.write).not.toHaveBeenCalled()
 }
@@ -1403,6 +1411,28 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       noKeyWasPressed()
     }
   )
+
+  // AGY§10 AGY§16
+  it('a yes from a session that looked before the box of an ask was told of by the status, and that comes once the owner answered it and the next one is up, runs nothing; the next stays named and takes its own yes', async () => {
+    fake.apiAnswers = true
+    fake.trajectory = trajectoryOf('t9', waits('10', toRun('touch b')))
+    const id = await boundTab()
+    say(id, state('working'))
+    const seen = (await askSeenByAnotherSession(id))?.id ?? LOOKED_AND_SAW_NO_ASK
+    fake.trajectory = trajectoryOf(
+      't9',
+      waitedAndRan('10', '20', toRun('touch b')),
+      waits('21', toRun('touch c'))
+    )
+    say(id, blockedOn('touch c'))
+    const next = await askNamed(id, 'touch c')
+    for (const late of [seen, LOOKED_AND_SAW_NO_ASK])
+      expect(await answerFromOutside(id, 'yes', late)).toEqual({ refused: 'not-this-ask' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([])
+    expect(await answerFromOutside(id, 'yes', next)).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([allows(2)])
+    noKeyWasPressed()
+  })
 
   // AGY§16
   it.each(['never answered', 'answered from outside'])(
@@ -2967,10 +2997,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     }
     mirrored(id, [...TURN_BEGINS, callHook('ls'), titleSays('tool_use')])
     expect(runtime.statusOf(id)).toBe('approval')
-    const askedFor = backendHere().pendingAsk(id, {
-      status: () => runtime.statusOf(id),
-      awaitsInput: () => runtime.awaitsInput(id)
-    })
+    const askedFor = askSeenByAnotherSession(id)
     await new Promise((resolve) => setTimeout(resolve, THREE_SECONDS))
     expect(told).toEqual([])
     letTheFirstReadGo()
@@ -3017,6 +3044,144 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       vi.useRealTimers()
     }
   })
+
+  const fakeTimeGoesByWithTheLinkServed = async (ms: number): Promise<void> => {
+    const STEP_MS = 100
+    for (let gone = 0; gone < ms; gone += STEP_MS) {
+      await vi.advanceTimersByTimeAsync(STEP_MS)
+      await new Promise((served) => setImmediate(served))
+    }
+  }
+  const olderLines = (): unknown[] => [
+    { event: 'PostToolUse', input: { conversationId: A, toolCall: command('ls') } },
+    titleSays('working')
+  ]
+  const asksBeforeItsLogTells = async (commandLine: string): Promise<string> => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(id, [...TURN_BEGINS, titleSays('working')])
+    overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toRun(commandLine)))
+    fake.screenOf[id] = boxToRun(commandLine)
+    expect(runtime.statusOf(id)).toBe('working')
+    return id
+  }
+
+  // AGY§10 AGY§16 AGY§29
+  it.each([
+    { meanwhile: 'nothing more of its log came', lines: () => [] },
+    { meanwhile: 'only older lines of its log came', lines: olderLines }
+  ])(
+    'a look at the box of an ask there before the log tells of it is a look at that ask: once the owner answered it in the terminal and the next one is up, while $meanwhile, the late yes runs nothing, and the next is named once the log tells of it',
+    async ({ lines }) => {
+      const id = await asksBeforeItsLogTells('touch b')
+      const seen = await askSeenByAnotherSession(id)
+      expect(seen).toMatchObject({ what: { command: 'touch b' } })
+
+      overSsh.trajectories[A] = trajectoryOf(
+        't9',
+        waitedAndRan('10', '20', toRun('touch b')),
+        waits('21', toRun('touch c'))
+      )
+      fake.screenOf[id] = boxToRun('touch c')
+      mirrored(id, lines())
+      expect(await answerFromOutside(id, 'yes', seen!.id)).toHaveProperty('refused')
+      expect(overSsh.answersTaken).toEqual([])
+
+      mirrored(id, [callHook('touch c'), titleSays('tool_use')])
+      const next = await namedThere(id, 'touch c')
+      expect(await answerFromOutside(id, 'yes', next)).toEqual({ taken: 'now' })
+      expect(overSsh.answersTaken).toEqual([allows(2)])
+      noKeyWasPressed()
+    }
+  )
+
+  // AGY§16 AGY§29
+  it('a yes from a session that looked before the log there told of an ask, and that comes once the owner answered it and the next one is named, runs nothing, whatever that look saw; the next stays named and takes its own yes', async () => {
+    const id = await asksBeforeItsLogTells('touch b')
+    const seen = (await askSeenByAnotherSession(id))?.id ?? LOOKED_AND_SAW_NO_ASK
+    overSsh.trajectories[A] = trajectoryOf(
+      't9',
+      waitedAndRan('10', '20', toRun('touch b')),
+      waits('21', toRun('touch c'))
+    )
+    fake.screenOf[id] = boxToRun('touch c')
+    mirrored(id, [callHook('touch c'), titleSays('tool_use')])
+    const next = await namedThere(id, 'touch c')
+    for (const late of [seen, LOOKED_AND_SAW_NO_ASK])
+      expect(await answerFromOutside(id, 'yes', late)).toEqual({ refused: 'not-this-ask' })
+    expect(overSsh.answersTaken).toEqual([])
+    expect(await answerFromOutside(id, 'yes', next)).toEqual({ taken: 'now' })
+    expect(overSsh.answersTaken).toEqual([allows(2)])
+    noKeyWasPressed()
+  })
+
+  // AGY§16 AGY§29
+  it('a yes that names an ask there reaches it though the log, still behind, says the agent works', async () => {
+    const id = await asksBeforeItsLogTells('touch b')
+    const seen = await askSeenByAnotherSession(id)
+    mirrored(id, olderLines())
+    expect(runtime.statusOf(id)).toBe('working')
+    expect(await answerFromOutside(id, 'yes', seen!.id)).toEqual({ taken: 'now' })
+    expect(overSsh.answersTaken).toEqual([allows(1)])
+    noKeyWasPressed()
+  })
+
+  // AGY§10 AGY§29
+  it('a look at a tab there that works and shows no choices on its screen asks the machine nothing, and one that shows them does', async () => {
+    const id = await asksBeforeItsLogTells('touch b')
+    const askedTheMachine = vi.fn()
+    overSsh.whileAnAskIsRead = askedTheMachine
+    const withChoices = fake.screenOf[id]
+    fake.screenOf[id] = ['Generating...', '> ', 'esc to cancel']
+    expect(await askSeenByAnotherSession(id)).toBeUndefined()
+    expect(askedTheMachine).not.toHaveBeenCalled()
+    fake.screenOf[id] = withChoices
+    expect(await askSeenByAnotherSession(id)).toMatchObject({ what: { command: 'touch b' } })
+    expect(askedTheMachine).toHaveBeenCalledTimes(1)
+  })
+
+  // AGY§10 AGY§29
+  it.each([
+    { theLog: 'brings older lines first and then tells of it', behind: true },
+    { theLog: 'brings no line at all', behind: false }
+  ])(
+    'after an answer from outside there, the next ask is told once and stays named, when the log $theLog',
+    async ({ behind }) => {
+      const THE_LOG_IS_BEHIND_BY_MS = 2000
+      const SOME_SECONDS = 10_000
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const told = asksToldToWhoeverShowsThem(id)
+      overSsh.trajectories[A] = trajectoryOf('t9', waits('10', toRun('ls')))
+      mirrored(id, [...TURN_BEGINS, callHook('ls'), titleSays('tool_use')])
+      const first = await namedThere(id, 'ls')
+      const named: (string | undefined)[] = []
+      const noteTheNamed = (): number => named.push(sessions.openApproval(id)?.command)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        expect(await answerFromOutside(id, 'yes', first)).toEqual({ taken: 'now' })
+        overSsh.trajectories[A] = trajectoryOf(
+          't9',
+          waitedAndRan('10', '20', toRun('ls')),
+          waits('21', toRun('npm test'))
+        )
+        await fakeTimeGoesByWithTheLinkServed(THE_LOG_IS_BEHIND_BY_MS)
+        noteTheNamed()
+        if (behind) {
+          mirrored(id, olderLines())
+          noteTheNamed()
+          await fakeTimeGoesByWithTheLinkServed(THE_LOG_IS_BEHIND_BY_MS)
+          noteTheNamed()
+          mirrored(id, [callHook('npm test'), titleSays('tool_use')])
+        }
+        await fakeTimeGoesByWithTheLinkServed(SOME_SECONDS)
+        noteTheNamed()
+        expect(named.at(-1)).toBe('npm test')
+        expect(new Set(named.slice(named.indexOf('npm test')))).toEqual(new Set(['npm test']))
+        expect(told).toEqual(['ls', 'npm test'])
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
 
   // AGY§14 AGY§29
   it('while the machine cannot be reached, an answer to an ask there is refused as one only its terminal can take, no key is pressed, and the ask stays open and named', async () => {
