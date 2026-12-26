@@ -1767,9 +1767,12 @@ export function sessionVerb(
       if (!error) return answered(`Answered ${t.name}.`)
       if (error === NO_LONGER_OPEN)
         return refused(`koloft session answer: ${t.name}: ${lookAgain(ref, seen)}`)
-      const keysWouldDoHarm = error === UNSENT_WORDS_IN_THE_WAY || error === ONLY_IN_THE_TERMINAL
+      if (error === ONLY_IN_THE_TERMINAL)
+        return refused(
+          `koloft session answer: ${t.name}: ${error} To see what it asks now, run koloft session screen ${asArgument(ref)}.`
+        )
       return refused(
-        saidNoWithoutTheWords(error) || keysWouldDoHarm
+        saidNoWithoutTheWords(error) || error === UNSENT_WORDS_IN_THE_WAY
           ? `koloft session answer: ${t.name}: ${error}`
           : `koloft session answer: ${t.name}: ${error} ${seeAndPress(ref)}`
       )
