@@ -127,6 +127,7 @@ const ON_THE_MACHINE: Record<
     launchesARestartAdds: number
     runningThere: (env: E2EEnv) => string[]
     afterARestart: string
+    drawnOnlyOnceItTakesKeys: string
   }
 > = {
   Claude: {
@@ -134,21 +135,24 @@ const ON_THE_MACHINE: Record<
     launches: (env) => readCalls(env).length,
     launchesARestartAdds: 0,
     runningThere: liveTmuxSessions,
-    afterARestart: 'attached to the same claude there, never a second one'
+    afterARestart: 'attached to the same claude there, never a second one',
+    drawnOnlyOnceItTakesKeys: '[fake-claude] session'
   },
   Codex: {
     longTurn: busyTurn,
     launches: (env) => codexCalls(env).length,
     launchesARestartAdds: 1,
     runningThere: codexServersAliveThere,
-    afterARestart: 'its thread resumed on one new app-server there, as the idle one ended at quit'
+    afterARestart: 'its thread resumed on one new app-server there, as the idle one ended at quit',
+    drawnOnlyOnceItTakesKeys: 'Codex fixture ready'
   },
   Antigravity: {
     longTurn: turnWithAReplyDelayedBy('fake-agy-delay'),
     launches: (env) => machineAgyCalls(env).length,
     launchesARestartAdds: 0,
     runningThere: liveTmuxSessions,
-    afterARestart: 'attached to the same agy there, never a second one'
+    afterARestart: 'attached to the same agy there, never a second one',
+    drawnOnlyOnceItTakesKeys: 'Antigravity CLI'
   }
 }
 
@@ -197,6 +201,14 @@ async function untilItCameBackOnTheMachine(
       .toBe(launchesBeforeQuit + there.launchesARestartAdds)
   else
     await expect.poll(() => tabScriptAttaches(env), { timeout: 60_000 }).toBeGreaterThanOrEqual(1)
+}
+
+// PLATFORM§33
+async function itsScreenTakesKeys(page: Page, agent: AgentName): Promise<void> {
+  const [tabId] = await remoteTabIds(page)
+  await expect
+    .poll(() => terminalText(page, tabId), { timeout: 60_000 })
+    .toContain(ON_THE_MACHINE[agent].drawnOnlyOnceItTakesKeys)
 }
 
 const remoteTabIds = (page: Page): Promise<string[]> =>
@@ -584,6 +596,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
         await switchToRow(page2, row)
         await expect(row.locator('.ws-tab-unread')).toHaveCount(0)
         expect(await pendingAttention(page2)).toMatchObject([{ kind: 'turn-done', seen: true }])
+        await itsScreenTakesKeys(page2, agent.label)
         await there.longTurn(env, page2)
         await expect.poll(() => pendingAttention(page2), { timeout: 60_000 }).toEqual([])
       } finally {
