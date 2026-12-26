@@ -84,7 +84,13 @@ import {
 import { codexUsageFolders } from './codexMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import { assertSafeNames, writeTabPassFile } from '../../../main/remote/launch'
-import { problemOf, sshLinkBroke, type BytesResult } from '../../../main/remote/ssh'
+import {
+  needsSignIn,
+  problemOf,
+  sshLinkBroke,
+  WantsSignIn,
+  type BytesResult
+} from '../../../main/remote/ssh'
 import type { Machine } from '../../../main/host/machine'
 import { readProjectDocs, theProjectIsHeldBack, withTheProjectHeldBack } from './codexProjectDocs'
 import { REMOTE_HOOK_DIR } from '../../../main/remote/paths'
@@ -119,6 +125,7 @@ import {
   couldNotReadTheProject,
   couldNotSetTheLimits,
   couldNotTellThatItIsHeldBack,
+  READ_ONCE_SIGNED_IN,
   writableFoldersNamedIn,
   foldersToHold,
   heldInARequest,
@@ -220,6 +227,7 @@ import {
   hostOfKey,
   ownerTextFor,
   type HistoryListing,
+  type MachineNotListed,
   type StartContext,
   type StoredRun,
   type StoredSessionDeps
@@ -1510,15 +1518,17 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     version: string
   ): Promise<ConfigRead> {
     const there = this.machine(machine)
-    const [realCwd = '', projectFolder] = await there
+    const found = await there
       .ready()
       .then(() =>
         there.sh(CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ, [version, cwd], {
           timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
         })
       )
-      .then((r) => r.stdout.toString('utf8').split('\n'))
-      .catch((): string[] => [])
+      .catch(() => undefined)
+    if (found && needsSignIn(found) && !this.machineSideServers.isOpen(machine))
+      return { mayHoldSettings: true, unread: READ_ONCE_SIGNED_IN }
+    const [realCwd = '', projectFolder] = found?.stdout.toString('utf8').split('\n') ?? []
     const read = await configReadThrough((ask) => this.withMachineRpc(machine, ask), realCwd || cwd)
     return { realCwd: realCwd || cwd, mayHoldSettings: projectFolder !== '', ...read }
   }
@@ -1895,7 +1905,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return state.reading
   }
 
-  async relistMachine(machine: string, onlyIfReadBefore = false): Promise<boolean> {
+  async relistMachine(machine: string, onlyIfReadBefore = false): Promise<true | MachineNotListed> {
     if (
       onlyIfReadBefore &&
       !this.machineHistory.has(machine) &&
@@ -1905,9 +1915,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     await this.machineHistory.get(machine)?.reading?.catch(() => undefined)
     if (this.shuttingDown) return true
     return this.refreshMachineHistory(machine, true).then(
-      () => true,
+      () => true as const,
       (error) => {
-        if (error instanceof MachineOutOfReach) return false
+        if (error instanceof WantsSignIn) return 'sign-in-first'
+        if (error instanceof MachineOutOfReach) return 'unreachable'
         this.deps.error(String(error))
         return true
       }
@@ -1932,6 +1943,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     let homeThere = threads.length > 0
     if (!homeThere) {
       const home = await this.machine(machine).run(HAS_CODEX_HOME_CMD)
+      if (needsSignIn(home)) throw new WantsSignIn(problemOf(home))
       if (sshLinkBroke(home)) throw new MachineOutOfReach(problemOf(home))
       homeThere = home.code === 0
       threads = homeThere ? (onOpenLine ?? (await list())) : []

@@ -59,6 +59,11 @@ export function sshLinkBroke(r: { code: number | null }): boolean {
   return r.code === null || r.code === SSH_LINK_BROKE_EXIT
 }
 
+// PLATFORM§34
+function saidByTheFullMasterItLeft<R extends { code: number | null; stderr: string }>(r: R): R {
+  return needsSignIn(r) ? { ...r, stderr: `${MASTER_FULL}\n${r.stderr}` } : r
+}
+
 // PLATFORM§33
 function noteMasterRoom<R extends { code: number | null; stderr: string }>(
   host: string,
@@ -66,11 +71,12 @@ function noteMasterRoom<R extends { code: number | null; stderr: string }>(
   r: R,
   endedByKoloft = false
 ): R {
-  if (movesOf(host) !== movesAtStart) return r
+  const said = onSpill(movesAtStart) ? saidByTheFullMasterItLeft(r) : r
+  if (movesOf(host) !== movesAtStart) return said
   const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r)
   const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT && !endedByKoloft
   if (moveToSpill || moveBack) connectionMovesOfHost.set(host, movesAtStart + 1)
-  return r
+  return said
 }
 
 const NEEDS_SOMEONE_TO_SIGN_IN =
@@ -78,17 +84,24 @@ const NEEDS_SOMEONE_TO_SIGN_IN =
 // PLATFORM§34
 const SHELL_PRINTS_AT_LOGIN = /unexpected tag|protocol version mismatch|is your shell clean/i
 
-export function needsSignIn(r: { code: number | null; stderr: string }): boolean {
+function aTabCouldSignIn(r: { code: number | null; stderr: string }): boolean {
   return r.code === SSH_LINK_BROKE_EXIT && NEEDS_SOMEONE_TO_SIGN_IN.test(r.stderr)
 }
 
+// PLATFORM§33
+export function needsSignIn(r: { code: number | null; stderr: string }): boolean {
+  return aTabCouldSignIn(r) && !refusedByAFullMaster(r)
+}
+
 export function gaveNoAnswer(r: { code: number | null; stderr: string }): boolean {
-  return sshLinkBroke(r) && !needsSignIn(r)
+  return sshLinkBroke(r) && !aTabCouldSignIn(r)
 }
 
 export function machineOutOfReach(r: { code: number | null; stderr: string }): boolean {
   return r.code === SSH_LINK_BROKE_EXIT && !needsSignIn(r) && !refusedByAFullMaster(r)
 }
+
+export class WantsSignIn extends Error {}
 
 const NO_RSYNC_THERE =
   /\brsync: (command |inaccessible or )?not found|(command not found|unknown command): rsync\b/i
