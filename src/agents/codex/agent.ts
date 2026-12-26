@@ -118,7 +118,6 @@ export const agent = {
     // CODEX§17
     mightNotTakeAMessageWhileItsTurnRuns: false,
     // CODEX§17
-    aMessageSentDuringATurnWaitsForATurnOfItsOwn: true,
     // CODEX§12
     commandsItRunsCanHaveATerminalOfTheirOwn: true,
     // CODEX§12

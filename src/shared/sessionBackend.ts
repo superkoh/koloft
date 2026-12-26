@@ -112,10 +112,6 @@ export function shownAsInstalled(list: BackendAvailability[] | null, id: Backend
   return list ? backendAvailable(list, id) : id === AGENT_PICKED_ON_FIRST_OPEN
 }
 
-export function aMessageDuringATurnWaitsForItsOwnTurn(backend: BackendId): boolean {
-  return agentManifest(backend).flags.aMessageSentDuringATurnWaitsForATurnOfItsOwn
-}
-
 export function talksWithItsOwnTool(backend: BackendId): boolean {
   return agentManifest(backend).flags.sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool
 }
