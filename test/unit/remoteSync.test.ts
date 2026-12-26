@@ -824,6 +824,73 @@ it('pulls a folder only when the heartbeat shows its files changed, and again af
   expect(rsyncs.slice(-2)).toEqual(['devbox .claude/projects', 'devbox .koloft/hook-sessions'])
 })
 
+describe('while old transcripts too big for one copy are still coming over', () => {
+  const COPY_TIME_LIMIT_MS = 12_000
+  const RAN_OUT_OF_TIME: RunResult = { code: null, stdout: '', stderr: '' }
+  const OLD = '-home-koh-api/0-old.jsonl'
+  const OPEN = '-home-koh-api/open.jsonl'
+  const broughtBy = (flags: string[]): string[] => copiedByRealRsync(flags, [OLD, OPEN])
+
+  // PLATFORM§34
+  it('a copy that ends because the ssh link dropped leaves the open sessions first: the next round brings what they said before it goes on with the old ones', async () => {
+    answerWhenQueueEmpty = () => Promise.resolve(ok('k-open\n'))
+    const transcriptCopiesIn = async (ms: number): Promise<string[][]> => {
+      const before = rsyncs.length
+      await tick(ms)
+      return rsyncFlags
+        .slice(before)
+        .filter((_, i) => rsyncs[before + i].endsWith('.claude/projects'))
+        .map(broughtBy)
+    }
+    rsyncAnswer = RAN_OUT_OF_TIME
+    sync.start()
+    expect(await transcriptCopiesIn(1)).toEqual([[OLD, OPEN]])
+    rsyncAnswer = { code: 255, stdout: '', stderr: 'broken pipe' }
+    expect((await transcriptCopiesIn(2000)).length).toBeGreaterThan(0)
+    rsyncAnswer = RAN_OUT_OF_TIME
+    expect((await transcriptCopiesIn(2000))[0]).toEqual([OPEN])
+  })
+
+  // PLATFORM§34
+  it('session states, which come with the hook folder, are in after one copy that ran out of time, never two, also in a round where the open sessions’ own files took it all, and the old ones go on once those files fit again', async () => {
+    let openFilesFit = false
+    let roundBeganAt = 0
+    const statesWaited: number[] = []
+    const oldOnesAskedForInRound = new Set<number>()
+    const after = (ms: number, r: RunResult): Promise<RunResult> =>
+      new Promise((done) => setTimeout(() => done(r), ms))
+    sync = new RemoteSync({
+      run: () => {
+        roundBeganAt = Date.now()
+        return Promise.resolve(ok('k-open\n'))
+      },
+      rsync: (_host, remoteDir, _localDir, flags) => {
+        if (remoteDir === '.koloft/hook-sessions') return Promise.resolve(ok(''))
+        const hasOldOnes = broughtBy(flags).includes(OLD)
+        if (hasOldOnes) oldOnesAskedForInRound.add(statesWaited.length + 1)
+        return !hasOldOnes && openFilesFit
+          ? Promise.resolve(ok(''))
+          : after(COPY_TIME_LIMIT_MS, RAN_OUT_OF_TIME)
+      },
+      listen: () => () => {},
+      targets: () => [target],
+      heartbeatPieces: () => [],
+      onChange: () => {},
+      onHooksPulled: () => statesWaited.push(Date.now() - roundBeganAt)
+    })
+    const statesOfRound = async (n: number): Promise<void> => {
+      for (let i = 0; i < 40 && statesWaited.length < n; i++) await tick(1000)
+      expect(statesWaited).toHaveLength(n)
+    }
+    sync.start()
+    await statesOfRound(2)
+    openFilesFit = true
+    await statesOfRound(3)
+    expect(Math.max(...statesWaited)).toBeLessThan(2 * COPY_TIME_LIMIT_MS)
+    expect(oldOnesAskedForInRound).toContain(3)
+  })
+})
+
 it('copies no folder the machine says holds no files, so a machine that never ran a Claude Code session shows no sync problem', async () => {
   target.extraPulls = [{ from: '.gemini/brain', to: '/ud/remote/devbox/brain', flags: [] }]
   answerWhenQueueEmpty = () => Promise.resolve(ok('transcripts \nhooks 7 70\nextra \nk-aaa\n'))

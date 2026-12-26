@@ -42,6 +42,7 @@ import {
   waitPanelAttached
 } from './helpers/workbench'
 import { rowsWithSub } from './helpers/blackbox'
+import { koloftInSession } from './helpers/remoteTab'
 import { startFakeDiscord, type FakePost, type FakeThread } from './helpers/fakeDiscord'
 import {
   codexCalls,
@@ -129,6 +130,7 @@ import {
   dockerAvailable,
   FAKE_RESPONSES_PORT,
   fakeClaudeOnTheNoNodeMachineNeedsNoNodeAsTheRealOne,
+  giveTargetOldSessionsThatTakeManyCopies,
   installCurlOnTarget,
   installCurlThatNeverAnswersOnTarget,
   installClaudeOnTheMachine,
@@ -139,9 +141,11 @@ import {
   startFakeMessagesOnTarget,
   startFakeResponsesOnTarget,
   LAB_PASSWORD,
+  OLD_SESSIONS_ON_TARGET,
   leaveTheNoNodeMachineBare,
   letKuserInstallWithNoPassword,
   loginsAccepted,
+  oldSessionsCopiedFromTarget,
   remoteKeyFor,
   runOnBastion,
   runOnTarget,
@@ -160,6 +164,7 @@ import {
 } from './helpers/docker'
 
 const BACKGROUND_CONNECT_MS = 45_000
+const A_FEW_SYNC_ROUNDS_THAT_EACH_RUN_OUT_OF_TIME_MS = 45_000
 const A_RESUME_THAT_WENT_ON_WOULD_HAVE_OPENED_ITS_TAB_BY_MS = 3000
 const LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC = 'lab-page.test'
 const TEN_SYNC_ROUNDS_WITH_TABS_OPEN_MS = 20_000
@@ -4200,6 +4205,55 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect(wsRows(page, 'kt-noisy')).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
       },
       (lab) => installFakeCodexOnTarget(lab)
+    )
+  })
+
+  // CC§2 PLATFORM§34
+  test('E-SSH-77: a Claude Code session open in the root of a workspace on the machine, whose old sessions take far more than one copy to come over, soon shows its own title, then the one /rename gave it, in the sidebar and in koloft session list, and koloft session read prints its answer, all while the old sessions are still coming over', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true })
+    await withLab(
+      env,
+      async ({ page }) => {
+        const soon = { timeout: A_FEW_SYNC_ROUNDS_THAT_EACH_RUN_OUT_OF_TIME_MS }
+        await startSessionIn(page, 'ws-a')
+        const [beside] = await termIds(page)
+        const besideHears = (args: string) => async (): Promise<string> => {
+          expect(await koloftInSession(page, beside, args)).toBe('0')
+          return terminalText(page, beside)
+        }
+        await addMachine(page, 'kt-key', 'kuser')
+        const tabId = await newClaudeTabOn(page, 'kt-key')
+        const type = (line: string): Promise<void> =>
+          page.evaluate(([id, l]) => window.api.terminal.write(id, l + '\r'), [tabId, line])
+        await startsWithin(page, tabId, 90_000)
+        const row = page.locator(`.ws-tab[data-tab-id="${tabId}"]`)
+        await expect(row).toContainText(FAKE_SESSION_TITLE, soon)
+        const oldOnesHere = oldSessionsCopiedFromTarget(env)
+
+        await type('/rename Plum title')
+        await expect(row).toContainText('Plum title', soon)
+        await expect
+          .poll(besideHears(`session list --workspace ${remoteKeyFor('kt-key', 'kuser')}`), soon)
+          .toContain('Plum title')
+
+        await type('/answer where are the plums')
+        const { sessionId } = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.tabId === tabId
+        )!
+        await expect
+          .poll(besideHears(`session read ${sessionId}`), soon)
+          .toContain('Answer to: where are the plums')
+
+        await expect.poll(() => oldSessionsCopiedFromTarget(env), soon).toBeGreaterThan(oldOnesHere)
+        expect(oldSessionsCopiedFromTarget(env)).toBeLessThan(OLD_SESSIONS_ON_TARGET)
+      },
+      (lab) =>
+        giveTargetOldSessionsThatTakeManyCopies(
+          lab,
+          (id) => `.claude/projects/-home-kuser-proj/${id}.jsonl`
+        )
     )
   })
 })
