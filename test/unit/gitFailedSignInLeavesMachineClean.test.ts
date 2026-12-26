@@ -29,6 +29,8 @@ import {
   type Key
 } from './helpers/gitSignInOverABreakingLink'
 
+const A_REMOVAL_GETS_GOING_WITHIN_MS = 300
+
 const NEXT_THINGS: {
   next: string
   leaves: Key[]
@@ -124,6 +126,30 @@ describe('what a sign-in that fails because the link broke leaves on a remote ma
         await happens(k, machine)
         await keysOnTheMachineSoonAre([leaves], when)
       })
+    },
+    EVERY_CALL_TRIED_WITHIN_MS
+  )
+})
+
+describe('Sign in again to an account on a remote machine that is removed while the sign-in is set up there', () => {
+  it.each(A_BROWSER_SIGN_IN_AND_A_TOKEN)(
+    '$way: once both are done the account is gone, with no card, and neither its old nor its new key is there',
+    async (w) => {
+      const machine = await MachineWithDave.where('expired', w)
+      for (const atCall of await machine.callsThatChangeTheMachine()) {
+        let removal: Promise<unknown> | undefined
+        const removesDave = async (nth: number): Promise<void> => {
+          if (nth !== atCall) return
+          removal = k.service.remove(accountOnTheMachine('dave')!.id, MACHINE)
+          await new Promise((r) => setTimeout(r, A_REMOVAL_GETS_GOING_WITHIN_MS))
+        }
+        const k = await machine.asItWasBehind(new LinkToTheMachine(undefined, removesDave))
+        await machine.signIn(k, 'new')
+        await removal
+        const when = `removed at call ${atCall}`
+        await keysOnTheMachineSoonAre([[]], when)
+        expect.soft(whatTheOwnerSees(k), when).toMatchObject({ dave: [], picks: [], openCards: [] })
+      }
     },
     EVERY_CALL_TRIED_WITHIN_MS
   )

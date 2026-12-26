@@ -121,6 +121,10 @@ export class LinkToTheMachine {
     return answer
   }
 
+  willBreak(at: Break): void {
+    this.breaks = { ...at, atCall: this.callsNotMadeByAnAccountCheck + at.atCall }
+  }
+
   isBack(): void {
     this.down = false
     this.breaks = undefined
@@ -387,6 +391,10 @@ export class MachineWithDave {
     return (this.goodSignIn = link)
   }
 
+  async callsThatChangeTheMachine(): Promise<number[]> {
+    return (await this.aGoodSignIn()).callsThatChangedTheMachine
+  }
+
   private async tryIt(at: Break, attempt: Attempt): Promise<void> {
     const calls = (await this.aGoodSignIn()).callsNotMadeByAnAccountCheck
     await attempt(at, `link broke at call ${at.atCall} of ${calls}, ${at.how}`)
@@ -402,7 +410,7 @@ export class MachineWithDave {
 
   async afterEveryCallThatChangesTheMachine(attempt: Attempt): Promise<void> {
     const failedBefore = this.failedTries
-    for (const atCall of (await this.aGoodSignIn()).callsThatChangedTheMachine)
+    for (const atCall of await this.callsThatChangeTheMachine())
       await this.tryIt({ atCall, how: 'the call ran but its answer was lost' }, attempt)
     expect(this.failedTries).toBeGreaterThan(failedBefore)
   }

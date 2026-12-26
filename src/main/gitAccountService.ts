@@ -246,8 +246,16 @@ export class GitAccountService {
       health: (a) => this.health(a),
       healthOnMachine: async (machine, accounts) => {
         const syncOwed = listLeftoverKeys(machine).length > 0 && !this.settingUpOn.has(machine)
-        const inStep = !syncOwed || (await this.syncMachine(machine))
-        return this.onMachine.health(machine, accounts, inStep)
+        if (!syncOwed || (await this.syncMachine(machine)))
+          return this.onMachine.health(machine, accounts)
+        const left = listLeftoverKeys(machine)
+        const inStep = (a: GitAccount): boolean => !left.includes(keyOnMachine(a))
+        const settled = accounts.filter(inStep)
+        const unsettled = accounts.filter((a) => !inStep(a))
+        return new Map([
+          ...(await this.onMachine.health(machine, settled)),
+          ...(await this.onMachine.health(machine, unsettled, false))
+        ])
       },
       setStatus: (id, status, machine) => this.setStatus(id, status, machine),
       setOffline: (id, offline, machine) => {
@@ -910,6 +918,18 @@ export class GitAccountService {
     return { ok: true, login: me.login }
   }
 
+  private async removeOnMachine(id: string, machine: string): Promise<GitAccountRemoveResult> {
+    const a = this.account(id, machine)
+    if (!a) return { ok: true }
+    const forgot = await this.onMachine.forget(machine, [keyOnMachine(a)])
+    if (!forgot.ok) return forgot
+    removeGitAccount(id, machine)
+    this.reload()
+    await this.syncAndForgetLeftovers(machine)
+    this.changed()
+    return forgot
+  }
+
   async remove(id: string, machine?: string, anyway = false): Promise<GitAccountRemoveResult> {
     const a = this.account(id, machine)
     if (!a) return { ok: true }
@@ -918,13 +938,7 @@ export class GitAccountService {
       this.changed()
       return { ok: true }
     }
-    if (machine) {
-      const forgot = await this.onMachine.forget(machine, [keyOnMachine(a)])
-      if (!forgot.ok) return forgot
-      removeGitAccount(a.id, machine)
-      await this.changedOn(machine)
-      return forgot
-    }
+    if (machine) return this.inTurn(machine, () => this.removeOnMachine(id, machine))
     this.removing.add(a.id)
     const erase = a.gcmNamespace ? this.gcm.erase(a) : gitTokenDelete(a.host, a.login)
     if (!(await erase.finally(() => this.removing.delete(a.id))))

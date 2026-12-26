@@ -3,6 +3,7 @@ import {
   A_BROWSER_SIGN_IN_AND_A_TOKEN,
   MACHINE,
   SIGN_IN_TO,
+  secretOf,
   eachCaseHasAFreshMacAndMachine
 } from './helpers/gitAccountsWorld'
 import {
@@ -116,23 +117,34 @@ describe('Sign in again to an expired account on a remote machine that fails bec
   )
 
   it(
-    'in the browser, with a link that also breaks early in the next check: the account stays expired with its card open and shows as not checked, and a check that gets through leaves no account marked that way',
+    'in the browser, with a link that also breaks early in the next check: the account stays expired with its card open and is the only one shown as not checked, another account there whose key is turned down becomes expired and gets a card, and a check that gets through leaves no account marked that way',
     async () => {
       const machine = await MachineWithDave.where('expired', SIGN_IN_TO.gitea)
       await machine.atTheLastCallThatFailsIt(async (at, when) => {
-        const link = new LinkToTheMachine(at)
+        const link = new LinkToTheMachine()
         const k = await machine.asItWasBehind(link)
+        const { gitlab } = SIGN_IN_TO
+        expect(await gitlab.signIn(k, { login: 'frank', machine: MACHINE })).toEqual({
+          saved: true
+        })
         const before = whatTheOwnerSees(k)
+        link.willBreak(at)
         if (!(await machine.signInFails(k, when))) return
+        gitlab.server!.removeToken(secretOf('frank'))
+        const onlyFrankExpiredToo = {
+          ...before,
+          openCards: [...before.openCards, expect.any(String)],
+          notifications: [...before.notifications, `GitLab account expired: frank on ${MACHINE}`]
+        }
         link.isBackButTheNextCheckLosesItsFirstCall()
         await anAccountCheckRuns(k)
         const afterAShakyCheck = `${when}, then a check whose first call broke`
-        ownerSees(k, before, afterAShakyCheck)
-        expect.soft(accountsKoloftCannotCheck(k), afterAShakyCheck).toContain('dave')
+        ownerSees(k, onlyFrankExpiredToo, afterAShakyCheck)
+        expect.soft(accountsKoloftCannotCheck(k), afterAShakyCheck).toEqual(['dave'])
 
         await anAccountCheckRuns(k)
         const afterAGoodCheck = `${afterAShakyCheck}, then one that got through`
-        ownerSees(k, before, afterAGoodCheck)
+        ownerSees(k, onlyFrankExpiredToo, afterAGoodCheck)
         expect.soft(accountsKoloftCannotCheck(k), afterAGoodCheck).toEqual([])
         await keysOnTheMachineSoonAre([['old']], afterAGoodCheck)
       })
