@@ -7,6 +7,7 @@ import {
   IconClose,
   IconCopyLink,
   IconExtensions,
+  IconInbox,
   IconInfo,
   IconNotifications,
   IconPlugins,
@@ -20,6 +21,7 @@ import { useStore } from '../../store'
 import { EscScope } from './escScope'
 import { AccountsPane } from './AccountsPane'
 import { ConnectorsPane } from './ConnectorsPane'
+import { InboxPane } from './InboxPane'
 import { UsagePane } from './UsagePane'
 import { SessionsPane } from './SessionsPane'
 import { AppearancePane } from './AppearancePane'
@@ -85,6 +87,7 @@ const PANE_PARTS: Record<AppPaneId, PaneParts> = {
   sessions: { Icon: IconTerminal, Pane: SessionsPane },
   accounts: { Icon: IconAccounts, Pane: AccountsPane },
   connectors: { Icon: IconCopyLink, Pane: ConnectorsPane },
+  inbox: { Icon: IconInbox, Pane: InboxPane },
   usage: { Icon: IconUsage, Pane: UsagePane },
   appearance: { Icon: IconAppearance, Pane: AppearancePane },
   shortcuts: { Icon: IconShortcuts, Pane: ShortcutsPane },
@@ -95,7 +98,7 @@ const PANE_PARTS: Record<AppPaneId, PaneParts> = {
   about: { Icon: IconInfo, Pane: AboutPane }
 }
 
-const PANES = APP_PANES.map(({ id, label }) => ({ id, label, ...PANE_PARTS[id] }))
+const PANES = APP_PANES.map((pane) => ({ ...pane, ...PANE_PARTS[pane.id] }))
 
 function paneToOpen(asked: string | null): string {
   const page = PLUGIN_SETTINGS_PAGES.find((p) => p.id === asked)

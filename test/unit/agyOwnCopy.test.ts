@@ -121,6 +121,9 @@ if [ -n "$log" ]; then
   [ ! -f "$home/reading-fails" ] || exit 1
   ! grep -qs ${ONLY_A_NEWER_AGY_KNOWS_IT} "$gemini/antigravity-cli/settings.json" ||
     echo "failed to load cli settings, using defaults: invalid settings" >> "$log"
+  theme=$(sed -n 's/.*"colorScheme":"\\([^"]*\\)".*/\\1/p' "$gemini/antigravity-cli/settings.json")
+  [ -z "$theme" ] || [ -f "$gemini/antigravity-cli/themes/$theme.json" ] ||
+    echo "failed to load cli settings, using defaults: invalid settings" >> "$log"
   echo "CLI settings initialized" >> "$log"
   [ ! -f "$home/saved-meanwhile" ] ||
     mv "$home/saved-meanwhile" "$home/.gemini/antigravity-cli/settings.json"
@@ -673,6 +676,17 @@ describe('a person’s own agy newer than the listed version', () => {
     theirSettingsHold('another-value-every-agy-knows')
     expect(await aTabThatStartsRuns('after')).toBe(copyOf(LISTED))
     expect(linesOf('login-shells')).toEqual(looksBefore)
+  })
+
+  it('gives way to the copy when their settings name a color theme they made, which is still theirs afterwards', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    const theme = path.join(personsGemini(), 'antigravity-cli/themes/mine.json')
+    writeIn(theme, '{}')
+    writeIn(path.join(personsGemini(), 'antigravity-cli/settings.json'), '{"colorScheme":"mine"}')
+    await theListNames(LISTED)
+    expect(await aTabThatStartsRuns('tab')).toBe(copyOf(LISTED))
+    expect(fs.readFileSync(theme, 'utf8')).toBe('{}')
   })
 
   it('runs in the tab when the copy cannot say whether it knows their settings', async () => {
