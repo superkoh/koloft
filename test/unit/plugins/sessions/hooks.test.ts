@@ -443,7 +443,7 @@ esac
   })
 
   // CC§2
-  it.each(['prompt', 'stop', 'stop-failed', 'notify'])(
+  it.each(['prompt', 'stop', 'stop-failed', 'notify', 'asked'])(
     'a %s report says when it was written, in whole seconds by the clock of the machine the hook ran on',
     (event) => {
       const before = Math.floor(Date.now() / 1000)
@@ -2019,7 +2019,7 @@ esac
       expect(child.exitCode).toBe(0)
       expect(hookFiles('tabA3')).toEqual([])
       expect(readStatusLog('tabA3')).toEqual([
-        { tabId: 'tabA3', event: 'ask', sessionId: 's1', tmux: '', ask }
+        { tabId: 'tabA3', event: 'ask', sessionId: 's1', tmux: '', at: expect.any(Number), ask }
       ])
     })
 
@@ -2111,7 +2111,14 @@ esac
       expect(res.stdout).toBe('')
       expect(fs.readdirSync(regDir).filter((f) => f.includes('.ask'))).toEqual([])
       expect(readStatusLog('tabNotLookedAfter')).toEqual([
-        { tabId: 'tabNotLookedAfter', event: 'ask', sessionId: 's1', tmux: '', ask }
+        {
+          tabId: 'tabNotLookedAfter',
+          event: 'ask',
+          sessionId: 's1',
+          tmux: '',
+          at: expect.any(Number),
+          ask
+        }
       ])
     })
 
@@ -2177,7 +2184,7 @@ esac
     it('on another machine it does not wait: it appends the whole question to the status log, which the mirror brings back', () => {
       fire('tabR1', 'asked', ask)
       expect(readStatusLog('tabR1')).toEqual([
-        { tabId: 'tabR1', event: 'ask', sessionId: 's1', tmux: '', ask }
+        { tabId: 'tabR1', event: 'ask', sessionId: 's1', tmux: '', at: expect.any(Number), ask }
       ])
     })
   })

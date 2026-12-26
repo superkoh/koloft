@@ -707,6 +707,7 @@ interface Tracked {
   promptSinceLastStop: boolean
   openWhenTheNextPromptCame?: TalkTurn
   turnStoppedWithEsc?: TalkTurn
+  itsMachineSaysEscAt?: number
   promptedSinceBind: boolean
   fresh: boolean
   historyTurnAwaitsItsStop: boolean
@@ -933,6 +934,10 @@ export class SessionTracker extends EventEmitter<{
         t?.lastStopAt,
         event.failed
       )
+    }
+    if (event.type === 'prompt' && event.cutShortBeforeItWasRead) {
+      if (t && !this.runtime.turnOver(tabId)) this.applyStatus(t, 'ended', this.judgeReported(t))
+      return
     }
     const turn = turnOf(event)
     if (turn === 'working' || turn === 'approval') this.recordHookTurn(tabId, turn)
@@ -2178,12 +2183,11 @@ export class SessionTracker extends EventEmitter<{
     const t = this.tracked.get(tabId)
     if (!t) return false
     const itRanBefore = hookRanAtSeconds * 1000 + HOOK_TIME_IS_IN_WHOLE_SECONDS_MS
-    return itRanBefore <= t.lastInterruptTs && t.turns.open() === t.turnStoppedWithEsc
-  }
-
-  endTheTurnEscCutShort(tabId: string): void {
-    const t = this.tracked.get(tabId)
-    if (t) this.applyStatus(t, 'ended', this.judgeReported(t))
+    return (
+      t.itsMachineSaysEscAt !== undefined &&
+      itRanBefore <= t.itsMachineSaysEscAt &&
+      t.turns.open() === t.turnStoppedWithEsc
+    )
   }
 
   private async tailSubagents(t: Tracked): Promise<boolean> {
@@ -2444,6 +2448,7 @@ export class SessionTracker extends EventEmitter<{
           const at = isFinite(recTs) ? recTs : Date.now()
           if (at > t.lastInterruptTs) t.lastInterruptTs = at
           t.turnStoppedWithEsc = t.turns.open()
+          t.itsMachineSaysEscAt = recordTime(obj)
           return 'interrupt'
         }
         return null

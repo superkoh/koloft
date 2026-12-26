@@ -115,7 +115,7 @@ ${SHELL_WRITES_FNS}
 ${SHELL_WROTE_SINCE_SNAPSHOT_FN}
 ${NAME_THE_TMUX_SESSION_FN}
 log_ask() {
-  printf '{"tabId":"%s","event":"ask","sessionId":"%s","tmux":"%s","ask":%s}\\n' "$tab" "$(session_id)" "$tm" "$input" >> "$log"
+  printf '{"tabId":"%s","event":"ask","sessionId":"%s","tmux":"%s","at":%s,"ask":%s}\\n' "$tab" "$(session_id)" "$tm" "$(date +%s)" "$input" >> "$log"
 }
 log_shell_wrote() {
   [ -n "$1" ] && printf '{"tabId":"%s","event":"${SHELL_WROTE_EVENT}","sessionId":"%s","tmux":"%s"%s}\\n' "$tab" "$(session_id)" "$tm" "$1" >> "$log"
