@@ -274,10 +274,15 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return `This ${this.label} session is archived.`
   }
 
-  protected programOf(cli: AgentCli, untestedNotice: (version: string) => string): AgentProgram {
+  protected programOf(
+    cliNow: () => AgentCli,
+    untestedNotice: (version: string) => string
+  ): AgentProgram {
     return new AgentProgram({
       id: this.id,
-      cli,
+      get cli() {
+        return cliNow()
+      },
       untestedNotice,
       envItRunsIn: (env) => this.withShippedTools(env),
       firstLookMayWaitForADownload: true,

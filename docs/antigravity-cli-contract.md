@@ -165,7 +165,8 @@ only downloaded the public release.
   /usr/local/bin is not fully accessible (readable: true, writable: false)`, exited 1
   and stayed 1.3.6.
 - The installer takes only `-d`/`--dir`: no flag or variable picks a version, it
-  always installs what the manifest names (read 2026-10-26). Run as a plain user while
+  always installs what the manifest names (read 2026-10-26); an exact version is on
+  GitHub (§43). Run as a plain user while
   an unwritable `/usr/local/bin/agy` 1.3.6 was on `PATH`, it put 1.4.7 at
   `~/.local/bin/agy` and exited 0 (same container, same day).
 - Only `AGY_CLI_DISABLE_AUTO_UPDATE=true` turns it off (log: `Auto-update disabled via
@@ -1607,8 +1608,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     program logged `ESC[<0;10;5M ESC[<0;10;5m` as sent); agy left the box as it was and
     sent the model nothing, and `2` then sent `A1: Banana`.
     The SSH hop between Koloft and that tmux was not run.
-  So a click does not count as the person touching an Antigravity question
-  (`aMouseClickCanAnswerItsDialog: false`).
+  Since 1.6.4 a click picks the answer (§43), so a click counts as the person touching an
+  Antigravity question (`aMouseClickCanAnswerItsDialog: true`).
 - **A no can carry the person's words: `userDenyInstruction`.** agy 1.5.24 (build
   `1.5.24-5270640559783936`, Linux arm64 from the manifest, sha512 checked), Docker
   `--network none` (`koloft-probe-muse-agy`, a plain user, tmux 160×50), a fresh
@@ -3583,3 +3584,80 @@ Not observed: the Google login route and macOS (inferred to be the same).
 
 Koloft dependents: `AGENT_WITH_NO_TOOLS` in `src/agents/agy/main/agyAccounts.ts`, written
 into every one-shot folder; `koloftAssist` adds `--agent` for a job that asks for no tools.
+
+## §43 A copy run from a folder of its own, beside the person's own install
+
+2026-12-25, macOS 27.2 arm64, agy 1.4.0, 1.5.16, 1.5.32, 1.6.0, 1.6.3 and 1.6.4 (each line names
+the ones it ran on). Every run in a throwaway `HOME` with a `--gemini_dir` of its own, the
+API-key route with a made-up key against a stand-in Gemini server, the TUI in a python pty.
+
+**The download.** Google's GitHub organisation `google-antigravity` (verified by GitHub for
+antigravity.google) publishes each version as a release of `antigravity-cli`:
+`https://github.com/google-antigravity/antigravity-cli/releases/download/<version>/agy_cli_mac_arm64.tar.gz`
+and `agy_cli_mac_x64.tar.gz`, beside the Linux and Windows files. So an exact version needs
+no build number. Every version from 1.1.25 to 1.6.4 is listed with all its files. The
+sha512 of the GitHub file equals that of the file the installer takes (§3) for 1.4.0 and
+1.6.4 on both chips and for 1.6.0 arm64. The GitHub release came 3 to 4 hours after the
+installer's own file (1.4.0, 1.6.4). The releases are not marked immutable. arm64 is 56 MB
+for 1.4.0 and 114 MB for 1.6.4, 186 and 315 MB unpacked; the archive holds one file,
+`antigravity`. The builds §3 names by number still download too.
+
+**The signature.** All are signed "Developer ID Application: Google LLC", team
+`EQHXZ8M8AV`, identifier `cli`. Checked with `codesign --verify --strict` and a
+requirement on the team (PLATFORM§104), 0.17 s for 1.6.4: passed for 1.4.0, 1.5.32 and
+1.6.4 arm64 and 1.4.0 and 1.6.4 x64. Refused: the download cut at 60 MB, four bytes of the
+download changed, one byte of the program changed, signed again with no identity. `tar`
+exits 0 on the changed download and leaves a full-size file behind the cut one, so only
+the signature tells.
+
+**Updating itself.** A copy at `<folder>/<version>/antigravity` with nothing set replaced
+itself in place with 1.6.4 within 30 s of a TUI start and left the old one beside it as
+`.old` (1.4.0, 1.6.3); a second agy at `~/.local/bin/agy` stayed as it was. With
+`AGY_CLI_DISABLE_AUTO_UPDATE=true` no updater was seen in 30 s of the TUI or 20 s after a
+`-p` run (1.4.0, 1.6.3). The variable reaches the commands the model runs (1.6.3, 1.6.4):
+`agy` typed there is the one on `PATH`, theirs, and does not update itself in that run.
+
+**Signing in.** No agy names a Keychain call of its own (`nm -u` on 1.4.0, 1.5.32, 1.6.4);
+it runs `/usr/bin/security`, so the Keychain sees that program and never agy's path. With
+`WSL_INTEROP` set, as in every Koloft tab, it uses the token file (§7).
+
+**An older version after a newer one.** A conversation made on 1.6.4 opened on 1.4.0,
+1.5.32 and 1.6.3 with all of its history, took a turn there and one in `-p`, and opened on
+1.6.4 again with every turn; the same for 1.6.3 and 1.5.32. Both databases passed
+`integrity_check` and kept their `user_version` (3 and 1).
+
+**Settings a version does not know.**
+
+- An unknown key is ignored and kept. An unknown value of a known key opens "Settings
+  Error" before the session starts, with "Exit and fix manually", "Continue with defaults
+  this session" and "Overwrite the file with defaults": `toolPermission`, `verbosity`,
+  `artifactReviewPolicy`, `colorScheme`, `agentMode` (1.4.0 and 1.6.4 each). `colorScheme:
+  "adaptive"`, new in 1.5.23, does it on 1.4.0 and 1.5.16. An unknown `model` does not: agy
+  shows a warning, runs on its own default and leaves the file as it is.
+- `-p` and `models` go on with the defaults and exit 0. The log says it: "failed to load
+  cli settings, using defaults: invalid settings: …", and "CLI settings initialized" either
+  way. `agy --gemini_dir=<a new folder holding only settings.json> --log-file=<file> models`
+  under `sandbox-exec` with no network writes both lines in 0.3 to 1.6 s and touches nothing
+  outside that folder (1.4.0, 1.5.16, 1.6.4).
+- In `hooks.json` an unknown event, hook field or option is ignored, but one hook of an
+  unknown `type` makes agy drop the whole file, Koloft's hook with it (1.4.0, 1.5.32,
+  1.6.4 alike). `command` is the only type so far.
+
+**What else came along.** An MCP server from an `mcp_config.json` with a comment, a trailing
+comma and an unknown field started, and a plugin with an unknown `schemaVersion` and a skill
+with an unknown field broke nothing (1.4.0, 1.5.32, 1.6.3, 1.6.4). agy writes
+`<gemini_dir>/antigravity-cli/bin/agentapi`, a script naming the path of the program that
+ran, puts that folder first on the model's `PATH`, and writes it again at each start.
+
+**Models.** On the API-key route each version lists the models built into it: 1.4.0 has no
+Gemini 4, and `--model gemini-4-neon` there runs Gemini 3.1 Pro without a word on the
+screen. What the Google login route lists on an older version was not probed.
+
+**New in 1.6.4 for Koloft.** `model.id` in the title and status line JSON is the model's id
+with its effort (`gemini-4-neon-high`); up to 1.6.3 it was the label. `model.display_name` is
+the label on all of them. A click on an answer of an `ask_question` box in `altScreenMode:
+"always"` now picks it (`A1: Banana` reached the model); on 1.6.3 it did nothing. A click on
+"Yes, run command" does nothing on either.
+
+Koloft dependents: `src/agents/agy/main/agyRuntime.ts`; `titleState` in `agyHooks.ts`;
+`aMouseClickCanAnswerItsDialog`.

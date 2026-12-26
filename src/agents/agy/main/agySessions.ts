@@ -22,8 +22,8 @@ import { portOffset } from '@shared/worktreeName'
 import { costUsdOf, type TokenCounts } from '@shared/pricing'
 import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
 import { resolvePricing } from '@core/agent/prices'
-import { minorLineOf, resolveCliRuntime, type CliSpec } from '../../../main/cliRuntime'
-import { AGY_UPDATE_TIMEOUT_MS, MIN_AGY_VERSION, TESTED_AGY_LINE } from './agyMinimum'
+import { minorLineOf } from '../../../main/cliRuntime'
+import { agyCli, agyVersionsNow, NEVER_UPDATES_ITSELF } from './agyRuntime'
 import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
 import type { KoloftSessions, ToolShim } from '../../../main/agentServices'
 import type { OpenShim } from '../../../main/openShimScript'
@@ -76,6 +76,7 @@ import {
 import {
   AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
   agyAccountEnv,
+  withoutAnotherAccountsSignIn,
   agyJsonText,
   agyOnboardingFile,
   agyTokenFile,
@@ -104,6 +105,9 @@ import { sleep } from '@core/sleep'
 import { sessionIdOfTmux, TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
 import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
 import { isNewer } from '../../../main/releaseNotes'
+import type { ListOfTestedVersions } from '../../../main/testedVersions'
+import type { AgentProgram } from '@agents/kit/main/agentProgram'
+import { thatTheirsIsNewer } from '@agents/kit/main/ownCopy'
 import { everyTabsPlaywrightOutputRealPath } from '../../../main/browserControlEnv'
 import {
   AgyApi,
@@ -203,6 +207,8 @@ export interface AgyHomePick {
 }
 
 export interface AgySessionDeps extends StoredSessionDeps {
+  userData: string
+  testedVersions: ListOfTestedVersions
   openShimRoot: string
   scriptsDir: string
   ownersGemini(): string
@@ -396,13 +402,6 @@ function sinceThePrompt(held: ProgramStatus[], arrived: ProgramStatus[]): Progra
   return kept
 }
 
-// AGY§6
-function withoutAnotherAccountsSignIn(given: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const env = { ...given }
-  for (const key of AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT) delete env[key]
-  return env
-}
-
 // AGY§9 AGY§25
 function agyEnvironment(given: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env = withoutAnotherAccountsSignIn(given)
@@ -411,19 +410,6 @@ function agyEnvironment(given: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
       delete env[key]
   }
   return env
-}
-
-// AGY§1 AGY§3
-const AGY: CliSpec = {
-  command: 'agy',
-  testCommandEnv: 'KOLOFT_AGY_CMD',
-  name: 'Antigravity',
-  cliName: 'Antigravity CLI',
-  notInstalled: AGY_NOT_INSTALLED,
-  environment: withoutAnotherAccountsSignIn,
-  version: /^(\d+)\.(\d+)\.(\d+)/m,
-  testedLine: TESTED_AGY_LINE,
-  installedOffPath: (env) => path.join(env.HOME || '', '.local', 'bin', 'agy')
 }
 
 // AGY§3
@@ -907,38 +893,19 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private logsTakenUpThisRun = new Set<string>()
   private ticking?: ReturnType<typeof setInterval>
   private unreadable = new Set<string>()
-  private updateTried = false
-  // AGY§3
-  protected readonly program = this.programOf(
-    {
-      product: 'Antigravity CLI',
-      minVersion: MIN_AGY_VERSION,
-      howToUpdate: 'Run "agy update"',
-      updatingNow: 'Updating it now…',
-      find: () => resolveCliRuntime(AGY),
-      updateIsDue: () => !this.updateTried,
-      runsAnotherThanWanted: () => false,
-      isNewerThanTested: (version) => isNewer(minorLineOf(version), TESTED_AGY_LINE),
-      takenBack: () => false,
-      noteUsed: async () => {},
-      removeCopiesNobodyUses: async () => {},
-      update: async ({ binary, env }) => {
-        this.updateTried = true
-        await exec(binary, ['update'], { env, timeout: AGY_UPDATE_TIMEOUT_MS }).catch(
-          () => undefined
-        )
-        return true
-      }
-    },
-    (version) =>
-      `Antigravity CLI ${version} is newer than the version Koloft was tested with (${TESTED_AGY_LINE}.x). It may misbehave.`
-  )
+  protected readonly program: AgentProgram
 
   constructor(
     file: string,
     protected deps: AgySessionDeps
   ) {
     super(file, agySessionKey, deps)
+    // ADR-0066
+    this.program = this.programOf(
+      agyCli(deps.userData, deps.testedVersions),
+      (version) =>
+        `Antigravity CLI ${version} is newer than the version Koloft was tested with (${minorLineOf(agyVersionsNow(deps.testedVersions).wanted)}.x). It may misbehave.`
+    )
     deps.pty.on('data', ({ id, data }: { id: string; data: string }) => this.onData(id, data))
   }
 
@@ -1139,6 +1106,30 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     return this.program.binary
   }
 
+  // AGY§43
+  get envOfKoloftsCopy(): Record<string, string> {
+    return this.program.runs?.isKoloftsCopy ? NEVER_UPDATES_ITSELF : {}
+  }
+
+  override get defaultEnv(): NodeJS.ProcessEnv | undefined {
+    const { env } = this.program
+    return env && { ...env, ...this.envOfKoloftsCopy }
+  }
+
+  // AGY§43
+  private sayOnceThatTheirsIsNewer(): void {
+    const { runs } = this.program
+    if (!runs?.isKoloftsCopy || !runs.theirs || !isNewer(runs.theirs.version, runs.version)) return
+    const { version, binary, theirs } = runs
+    const told = thatTheirsIsNewer('Antigravity CLI', version, theirs.version, path.dirname(binary))
+    try {
+      fs.mkdirSync(told.markOnceTold)
+    } catch {
+      return
+    }
+    this.deps.error(told.words)
+  }
+
   protected prepare(opts: CreateTabOptions): AgyLaunch {
     // ADR-0030
     const kept = opts.model ? undefined : this.deps.keptPickOf(opts.resumeSessionId)
@@ -1153,7 +1144,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         !!this.program.version && !isNewer(CSRF_ENV_TAKEN_SINCE, this.program.version),
       pick,
       kept,
-      env: agyEnvironment(this.program.env ?? process.env)
+      env: agyEnvironment(this.defaultEnv ?? process.env)
     }
   }
 
@@ -1380,6 +1371,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       }
       bound = run
       this.startTicking()
+      this.sayOnceThatTheirsIsNewer()
       return run
     } catch (error) {
       this.parsers.delete(tabId)

@@ -33,7 +33,7 @@ export class NoCli extends Error {
 export interface OwnCopyChoice {
   binary: string
   theirsGoesFirst(version: string): boolean
-  argsThatOnlyReadTheSettings?: string[]
+  canReadTheSettings(binary: string, env: NodeJS.ProcessEnv): Promise<boolean>
 }
 
 export interface CliSpec {
@@ -119,11 +119,7 @@ export async function resolveCliRuntime(
     try {
       const own = await versionOf(spec, ownCopy.binary, env)
       const theirsIsNewer = found && isNewer(found.version, own.version)
-      if (theirsIsNewer && ownCopy.argsThatOnlyReadTheSettings)
-        await exec(own.binary, ownCopy.argsThatOnlyReadTheSettings, {
-          env,
-          timeout: VERSION_TIMEOUT_MS
-        })
+      if (theirsIsNewer && !(await ownCopy.canReadTheSettings(own.binary, env))) continue
       return { ...own, isKoloftsCopy: true, theirs: found }
     } catch {
       continue
@@ -131,6 +127,16 @@ export async function resolveCliRuntime(
   }
   return found ?? theirs()
 }
+
+export const endsWell = (
+  binary: string,
+  args: string[],
+  env: NodeJS.ProcessEnv
+): Promise<boolean> =>
+  exec(binary, args, { env, timeout: VERSION_TIMEOUT_MS }).then(
+    () => true,
+    () => false
+  )
 
 async function versionOf(
   spec: CliSpec,

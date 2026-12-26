@@ -59,6 +59,13 @@ export const AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT: readonly string[] = [
   'AGY_ADC_AUTH'
 ]
 
+// AGY§6
+export function withoutAnotherAccountsSignIn(given: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env = { ...given }
+  for (const key of AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT) delete env[key]
+  return env
+}
+
 export function agyAccountEnv(apiKey?: string): Record<string, string> {
   return { ...AGY_FILE_CREDENTIALS, ...(apiKey ? { [AGY_KEY_ENV]: apiKey } : {}) }
 }
@@ -747,7 +754,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     setAgyApiKeyRoute(home, !!apiKey)
     return {
       binary,
-      env: agyAccountEnv(apiKey),
+      env: { ...agyAccountEnv(apiKey), ...deps.agySessions()?.envOfKoloftsCopy },
       envThatWouldSignItInAsAnotherAccount: AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
       args: [`--gemini_dir=${home}`]
     }
