@@ -40,7 +40,7 @@ when it works. That is what "judged against" means.
   its Workbench, the workspace note, and starting a sibling session and talking to it.
   Every session also reads what any session said, and sends to, resumes, stops and
   starts any session in any workspace, of any kind, closes any one on this computer,
-  and runs any `gh` command but `gh auth` through `koloft gh`. The butler (Alfred, Koloft's
+  and runs `gh` commands through `koloft gh`. The butler (Alfred, Koloft's
   own session for all workspaces) does all of that too from a folder of its own, with no
   gate: its prompt asks it to pass project work to that project's workspace (ADR-0029).
   A Claude session on another machine over ssh has the same command; its answers take
@@ -50,21 +50,22 @@ when it works. That is what "judged against" means.
 
 - **Jump to the turn behind a hunk** — from a hunk in the Changes view to the agent turn
   that produced it.
-- **Many sessions, one change** — warn when two sessions write the same file (#221).
-- **Branching sessions** — fork a session from the sidebar (#219).
-- **Accounts** — pick or pin a custom-endpoint account for a session (#226).
 
 ### Parked until their trigger
 
 - **OpenCode as a third backend** (#227) — after the items above.
-- **Sessions that survive quit and update** (#228) — when an update interrupting a working
-  session shows up as a real complaint.
+- **Many sessions, one change** — warn when two sessions write the same file (#221): when
+  that shows up as a real problem.
+- **Branching sessions** — fork a session from the sidebar (#219): when someone asks for a
+  fork outside the tool's own `/fork`.
+- **Accounts** — pick or pin a custom-endpoint account for a session (#226): when the owner
+  asks for it again.
 - **Windows, Linux and Intel Mac builds** (#229) — when user demand shows up.
 
 ### Tier 3 — guardrails
 
-- **Measure-first performance backlog** — the file watcher, cold start, a Zustand audit,
-  pty-host isolation. Each carries the symptom that would justify it; none is scheduled
+- **Measure-first performance backlog** — the file watcher, cold start, a Zustand audit.
+  Each carries the symptom that would justify it; none is scheduled
   on a hunch.
 - **PDF previews outside the guest budget** — one PDFium process per changed PDF, not
   counted against the 12-guest cap.
@@ -105,8 +106,6 @@ Reopen one of these only with new evidence, not a new argument.
 - **More preview renderers (CSV and the like)** — Markdown, code, images and PDF cover
   nearly every file a session produces; any other format opens in the app the system
   already has for it.
-- **pty → utilityProcess** — no observed jank. Folded into the performance backlog with
-  the trigger that would justify it.
 - **Undo-close tab** — a closed session stays in the list as a cold row with *Resume*,
   and closing a working or approval-pending session asks first. There is nothing left to
   undo.

@@ -51,12 +51,12 @@ the sender sees: exit 2: koloft session send: the message cannot hold the text <
 
 === the butler sends for the owner (an owed reply is recorded) ===
 the butler sees: exit 0: Sent to Target.
-the target ends a turn that did not take the message: paid back now: true
-Alfred's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From the session \\\"Target\\\", id <session id>:) An unrelated reply.\\n(Koloft message koloft-session-9)\\n</cross-session-message>\"}}\n"
+the target ends a turn that did not take the message: paid back now: false
 ssh -W wrote: "ssh -o RemoteCommand=none -o RequestTTY=no -o ControlMaster=auto -o ControlPath=<home>/ssh-control/%C -o ControlPersist=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o BatchMode=yes -W /home/me/.claude/sockets/target.sock devbox\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From the butler, Koloft's AI, for your owner. Only words inside « » are the owner's own; the rest is the butler's and is not the owner's decision:) Please check the build.\\n(Koloft message koloft-session-8)\\n</cross-session-message>\"}}\n"
 noted on the machine: script 1 with set -- 'pty-target'
   its stdin: "koloft-session-8\n"
-the target ends a turn that took the message: paid back now: false
+the target ends a turn that took the message: paid back now: true
+Alfred's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From the session \\\"Target\\\", id <session id>:) The build is green.\\n(Koloft message koloft-session-9)\\n</cross-session-message>\"}}\n"
 
 === Koloft's own notice (a restart cut the run off) ===
 delivered: true
