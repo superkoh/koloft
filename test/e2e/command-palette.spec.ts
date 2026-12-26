@@ -13,7 +13,11 @@ import {
   sshCommands
 } from './helpers/remote'
 import {
+  clickAppMenuItem,
+  focusOwner,
+  holdAnimationFramesLikeABusyMachine,
   newSessionInWith,
+  releaseHeldFrames,
   resumedId,
   seedJsonl,
   sendShortcut,
@@ -23,6 +27,7 @@ import {
   waitForAllCalls,
   wsRows
 } from './helpers/p1'
+import { workbenchPanel } from './helpers/workbench'
 
 test.afterEach(({ env }) => killFakeRemote(env))
 
@@ -123,6 +128,34 @@ test.describe('the command palette (⌘P) jumps to any session, workspace or act
     } finally {
       await quitAndClose(app)
     }
+  })
+
+  test('⌘P opened before the session just clicked is on screen keeps every letter typed in it, also once the keyboard was handed back to a terminal earlier', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(120_000)
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    await startSessionIn(page, 'ws-b')
+    await expect(workbenchPanel(page)).toBeVisible()
+    await clickAppMenuItem(app, page, 'toggle-browser')
+    await expect(workbenchPanel(page)).toBeHidden()
+    await expect.poll(() => focusOwner(page)).toBe('tui')
+    const switchingMask = page.locator('.terminals > .empty')
+    await expect(switchingMask).toHaveCount(0)
+
+    await holdAnimationFramesLikeABusyMachine(page)
+    await wsRows(page, 'ws-a').click()
+    await expect(switchingMask).toBeVisible()
+    await openPalette(app, page)
+    await page.keyboard.type('sett')
+    await releaseHeldFrames(page)
+    await expect(switchingMask).toHaveCount(0)
+    await page.keyboard.type('ings')
+    await expect(palette(page).getByRole('textbox', { name: 'Ask or jump' })).toHaveValue(
+      'settings'
+    )
   })
 
   test('a word that matches a long history lists the first batch of sessions, and ↓ past the last one or scrolling to the end brings in the rest', async ({
