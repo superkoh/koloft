@@ -3565,15 +3565,25 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
   it.each([
     {
       why: 'the message box holds words somebody has not sent, where keys would land',
-      refusal: UNSENT_WORDS_IN_THE_WAY
+      says: 'nothing more',
+      refusal: UNSENT_WORDS_IN_THE_WAY,
+      more: ''
     },
-    { why: 'only its terminal can take it', refusal: ONLY_IN_THE_TERMINAL }
-  ])('an answer refused because $why does not say how to press keys', async ({ refusal }) => {
-    const h = harness(live, {}, [], conducting({ answer: () => refusal }))
-    expect((await h.verb(['answer', 'fix-login', 'yes'], from('butler'))).text).toBe(
-      `koloft session answer: fix-login: ${refusal}`
-    )
-  })
+    {
+      why: 'Koloft cannot say that it arrived',
+      says: 'the command that shows what is asked now',
+      refusal: ONLY_IN_THE_TERMINAL,
+      more: ' To see what it asks now, run koloft session screen fix-login.'
+    }
+  ])(
+    'an answer refused because $why says $says, and not how to press keys',
+    async ({ refusal, more }) => {
+      const h = harness(live, {}, [], conducting({ answer: () => refusal }))
+      expect((await h.verb(['answer', 'fix-login', 'yes'], from('butler'))).text).toBe(
+        `koloft session answer: fix-login: ${refusal}${more}`
+      )
+    }
+  )
 
   // AGY§10 AGY§16
   it.each(['screen', 'read'])(
