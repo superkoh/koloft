@@ -86,6 +86,7 @@ export const fake = { letTheTrajectoryGo: (): void => {} } as {
   trajectory: unknown
   trajectoriesOf: Record<string, unknown>
   refusesInteraction: ((stepIndex: number) => string | undefined) | undefined
+  takesInteractionThenLosesItsReply: (() => 'hangs up' | 'never answers') | undefined
   screenOf: Record<string, string[]>
   cascadeStatus: string | undefined
   trajectoryHeldUntil: Promise<void> | undefined
@@ -336,6 +337,8 @@ export function useAgySessions(): void {
         if (method === 'GetCascadeTrajectory') await fake.trajectoryHeldUntil
         if (method === 'HandleCascadeUserInteraction') {
           await fake.interactionHeldUntil
+          const lostAs = fake.takesInteractionThenLosesItsReply?.()
+          if (lostAs) return lostAs === 'hangs up' ? req.socket.destroy() : undefined
           const refusal = fake.refusesInteraction?.(body.interaction.stepIndex)
           if (refusal) {
             res.writeHead(500)
@@ -397,6 +400,7 @@ export function useAgySessions(): void {
     fake.trajectory = undefined
     fake.trajectoriesOf = {}
     fake.refusesInteraction = undefined
+    fake.takesInteractionThenLosesItsReply = undefined
     fake.screenOf = {}
     fake.cascadeStatus = undefined
     fake.backgroundTasks = {}

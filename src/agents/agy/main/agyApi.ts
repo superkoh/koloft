@@ -481,7 +481,10 @@ export class AgyApi {
 
   // AGY§16
   async reply(pending: PendingInteraction, reply: InteractionReply): Promise<void> {
-    await this.call('HandleCascadeUserInteraction', interactionBody(pending, reply))
+    await this.call('GetStatus', {})
+    if (!this.port) throw new Error('agy API not found')
+    const body = interactionBody(pending, reply)
+    await post(this.port, this.token, 'HandleCascadeUserInteraction', body)
   }
 
   // AGY§16 AGY§17

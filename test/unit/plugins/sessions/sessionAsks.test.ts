@@ -752,7 +752,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   })
 
   // AGY§14 AGY§16
-  it('an answer an Antigravity session does not take in place presses no key and is refused with words to answer in its terminal, and the ask stays open; when another ask is open by then, the answer is told its own is no longer open', async () => {
+  it('an answer an Antigravity session does not take in place presses no key and is refused with words that it may not have arrived and to look in its terminal, and the ask stays open; when another ask is open by then, the answer is told its own is no longer open', async () => {
     const colour: CodexQuestion = {
       id: 'c1:7',
       questions: [{ question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Green' }] }]
@@ -768,7 +768,8 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     })
     for (const reply of ['yes', 'no', 'only list the cache'])
       expect(await asks.answerSession(MANAGED, reply)).toBe(ONLY_IN_THE_TERMINAL)
-    expect(ONLY_IN_THE_TERMINAL).toMatch(/nothing was answered/)
+    expect(ONLY_IN_THE_TERMINAL).toMatch(/cannot say that this answer arrived/)
+    expect(ONLY_IN_THE_TERMINAL).not.toMatch(/nothing was answered/)
     expect(ONLY_IN_THE_TERMINAL).toMatch(/in its terminal/)
     expect(asks.askNow(MANAGED)?.id).toBe('c1:4')
     nextOpens = () => void (approval = { id: 'c1:5', command: 'rm -rf build' })

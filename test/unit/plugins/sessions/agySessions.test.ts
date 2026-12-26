@@ -1550,6 +1550,37 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     noKeyWasPressed()
   }, 20_000)
 
+  // AGY§14 AGY§16
+  it.each([
+    { names: 'names its ask', agy: 'hangs up' as const, refused: 'not-this-ask' },
+    { names: 'names its ask', agy: 'never answers' as const, refused: 'not-this-ask' },
+    { names: 'names no ask', agy: 'hangs up' as const, refused: 'only-in-the-terminal' }
+  ])(
+    'a yes that $names and that agy takes, but then $agy, is not sent a second time and does not run the next command, which is then named',
+    async ({ names, agy, refused }) => {
+      fake.apiAnswers = true
+      const [one, next] = [toRun('ls'), toRun('rm -rf dist')]
+      fake.trajectory = trajectoryOf('t9', waits('10.1', one), waits('10.2', next))
+      const id = await boundTab()
+      say(id, blockedOn('ls'))
+      const ask = await askNamed(id, 'ls')
+      fake.takesInteractionThenLosesItsReply = () => {
+        fake.trajectory = trajectoryOf('t9', waitedAndRan('10.1', '20', one), waits('10.2', next))
+        return agy
+      }
+      const outcome = await answerFromOutside(
+        id,
+        'yes',
+        names === 'names its ask' ? ask : undefined
+      )
+      expect(outcome).toEqual({ refused })
+      await askNamed(id, 'rm -rf dist')
+      expect(sent('HandleCascadeUserInteraction')).toEqual([allows(1)])
+      noKeyWasPressed()
+    },
+    40_000
+  )
+
   // AGY§14
   it("a question whose answer agy's API refuses is left to its terminal too: no key is pressed, and it stays open and named", async () => {
     fake.apiAnswers = true
@@ -1943,6 +1974,35 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       }
     ])
     expect(pty.write).not.toHaveBeenCalled()
+  })
+
+  // AGY§10 AGY§11
+  it('a command that asks right after the owner approved a plan in the terminal is named and told, though its blocked frame comes before the title line that ends the review; a yes from outside then runs that command and approves no plan', async () => {
+    fake.apiAnswers = true
+    fake.trajectory = trajectoryOf('t9', waits('10', toRun('npm test')))
+    const brain = path.join(gemini, 'antigravity-cli', 'brain', A)
+    fs.mkdirSync(brain, { recursive: true })
+    fs.writeFileSync(
+      path.join(brain, 'implementation_plan.md.metadata.json'),
+      JSON.stringify({ requestFeedback: true })
+    )
+    const id = await boundTab()
+    const told = asksToldToWhoeverShowsThem(id)
+    title(id, { conversation_id: A, agent_state: 'reviewing' })
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve plan')}`))
+    await hooksTaken(id)
+    expect(sessions.openApproval(id)).toMatchObject({ plan: true })
+
+    say(id, blockedOn('npm test'))
+    const ask = await askNamed(id, 'npm test')
+    title(id, { conversation_id: A, agent_state: 'tool_use', tool_confirmation_pending: true })
+    await hooksTaken(id)
+    expect(sessions.openApproval(id)?.id).toBe(ask)
+    expect(told).toEqual(['plan', 'npm test'])
+    expect(await answerFromOutside(id, 'yes', ask)).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([allows(1)])
+    expect(sent('SendUserCascadeMessage')).toEqual([])
+    noKeyWasPressed()
   })
 
   it('rejects a plan by pasting "[Rejected] <plan>" into agy when its API does not answer; the plan agy writes again after that is a new ask, so a card already shown for the old one does not hide it', async () => {

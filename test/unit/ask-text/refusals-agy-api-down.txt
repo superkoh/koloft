@@ -4,21 +4,21 @@
 ### Wants to run a command, with no reason given
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: (nothing)
-Discord said: privately, after the button: Koloft could not pass this answer on, so nothing was answered and the session still waits. Answer it in its terminal.
+Discord said: privately, after the button: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
 what reached the agent: (nothing)
 --- replied "yes" in the session's Discord room ---
-Discord said: under the message: Koloft could not pass this answer on, so nothing was answered and the session still waits. Answer it in its terminal.
+Discord said: under the message: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
 handed to the session as a message: (nothing)
 what reached the agent: (nothing)
 --- answered "yes" with koloft session answer ---
-Koloft said: Koloft could not pass this answer on, so nothing was answered and the session still waits. Answer it in its terminal.
+Koloft said: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
 what reached the agent: (nothing)
 --- replied "use pnpm instead" in the session's Discord room ---
-Discord said: under the message: Koloft could not pass this answer on, so nothing was answered and the session still waits. Answer it in its terminal.
+Discord said: under the message: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
 handed to the session as a message: (nothing)
 what reached the agent: (nothing)
 --- answered "use pnpm instead" with koloft session answer ---
-Koloft said: Koloft could not pass this answer on, so nothing was answered and the session still waits. Answer it in its terminal.
+Koloft said: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
 what reached the agent: (nothing)
 --- after all of that ---
 the session row's small line: Wants to run: npm test
@@ -26,14 +26,14 @@ the ask: still open
 ### Asks one question that takes one pick, and takes own words
 --- pressed the Discord card's first button, "1. Red" ---
 the card now says: (nothing)
-Discord said: privately, after the button: Koloft could not pass this answer on, so nothing was answered and the session still waits. Answer it in its terminal.
+Discord said: privately, after the button: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
 what reached the agent: (nothing)
 --- replied "1" in the session's Discord room ---
-Discord said: under the message: Koloft could not pass this answer on, so nothing was answered and the session still waits. Answer it in its terminal.
+Discord said: under the message: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
 handed to the session as a message: (nothing)
 what reached the agent: (nothing)
 --- answered "1" with koloft session answer ---
-Koloft said: Koloft could not pass this answer on, so nothing was answered and the session still waits. Answer it in its terminal.
+Koloft said: Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.
 what reached the agent: (nothing)
 --- after all of that ---
 the session row's small line: Asks: Which colour do you prefer?
