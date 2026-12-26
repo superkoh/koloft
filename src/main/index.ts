@@ -45,6 +45,8 @@ import {
 } from './openTabs'
 import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
+import { OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
+import { checkedOutBranchOf } from './checkedOutBranch'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
@@ -351,7 +353,8 @@ import {
   isAHalfMadeWorktree,
   isGone,
   projectInfoToCloseOnThisMac,
-  reopenLeftWorktree
+  reopenLeftWorktree,
+  THIS_MAC
 } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
 import { MachineRequests } from './remote/machineRequests'
@@ -922,6 +925,7 @@ let openTabsRestoreStarted = false
 let openTabsFile: OpenTabsFile | undefined
 let sessionAccounts: SessionAccounts | undefined
 let sessionOwnPicks: SessionOwnPicks | undefined
+let sessionsOnThings: OpenSessionsOnThings | undefined
 let savedOpenTabs: OpenTabs = { tabs: [] }
 let openTabsRestored = false
 const RESUMED_TAB_READY_MS = 30_000
@@ -956,8 +960,9 @@ function openTabOf(s: SessionInfo): OpenTab {
   }
 }
 
-function rememberOpenTabs(all = allSessions()): void {
-  if (!openTabsFile || !openTabsRestored || quitCommitted) return
+const openTabsKnown = (): boolean => openTabsRestored && !quitCommitted
+
+function awakeTabs(all: SessionInfo[]): [string, OpenTab][] {
   const live = all
     .filter((s) => s.alive && s.sessionId && !connectorSetupHost?.isSetupTab(s.tabId))
     .map((s): [string, OpenTab] => [s.tabId, openTabOf(s)])
@@ -976,6 +981,27 @@ function rememberOpenTabs(all = allSessions()): void {
       }
     ])
   }
+  return live
+}
+
+const restorableSleepers = (): [string, OpenTab][] =>
+  [...sleepers].filter(([tabId]) => !connectorSetupHost?.isSetupTab(tabId))
+
+function tabsOfSessions(
+  awake = awakeTabs(allSessions()),
+  asleep = restorableSleepers()
+): TabOfASession[] {
+  return [
+    ...awake.map(([tabId, t]) => ({ ...t, tabId })),
+    ...asleep.map(([tabId, t]) => ({ ...t, tabId, asleep: true as const }))
+  ]
+}
+
+function rememberOpenTabs(all = allSessions()): void {
+  if (!openTabsFile || !openTabsKnown()) return
+  const live = awakeTabs(all)
+  const asleep = restorableSleepers()
+  sessionsOnThings?.tabsChanged(tabsOfSessions(live, asleep))
   for (const t of savedOpenTabs.tabs) if (opensLater.has(t.sessionId)) live.push(['', t])
   const activeTab = uiActiveTabId ?? activeTabBeforeReload
   const active = activeTab
@@ -983,10 +1009,7 @@ function rememberOpenTabs(all = allSessions()): void {
       ptyMgr.get(activeTab)?.resumeSessionId ||
       sleepers.get(activeTab)?.sessionId
     : undefined
-  const restorableSleepers = [...sleepers].filter(
-    ([tabId]) => !connectorSetupHost?.isSetupTab(tabId)
-  )
-  openTabsFile.write(openTabsNow(live, restorableSleepers, active))
+  openTabsFile.write(openTabsNow(live, asleep, active))
 }
 
 function onSessionsChanged(): SessionInfo[] {
@@ -3330,6 +3353,7 @@ app.whenReady().then(() => {
     ptyMgr.wakeReady(tabId)
     announceNow(TURN_OVER, { tabId, over })
     if (!over) return
+    sessionsOnThings?.turnEnded(tabId)
     const workspace = pinnedWorkspaceOfTab(tabId)
     if (workspace) freshness?.fetchSoon(workspace)
   })
@@ -3349,6 +3373,18 @@ app.whenReady().then(() => {
   openTabsFile = new OpenTabsFile(openTabsPath, savedOpenTabs)
   sessionAccounts = new SessionAccounts(path.join(userData, 'session-accounts.json'))
   sessionOwnPicks = new SessionOwnPicks(path.join(userData, 'session-own-picks.json'))
+  sessionsOnThings = new OpenSessionsOnThings({
+    file: path.join(userData, 'session-things.json'),
+    ready: openTabsKnown,
+    tabs: () => tabsOfSessions(),
+    tabStillOpen: (tabId) => !!ptyMgr.get(tabId)?.alive,
+    branchOf: async (dir) => {
+      const machine = hosts.machineOf(dir)
+      if (machine && !remoteSync?.connected(machine.name)) return undefined
+      return checkedOutBranchOf(dir, machine ?? THIS_MAC)
+    },
+    now: () => Date.now()
+  })
   connectorAccounts = new ConnectorAccountStore({
     file: () => path.join(userData, 'connectors.json')
   })
@@ -3371,7 +3407,10 @@ app.whenReady().then(() => {
     changed: sessionsChanged,
     pinnedWorkspaces: () => workspaceMgr?.listedPathList() ?? [],
     rereadRows: () => workspaceMgr?.refresh(),
-    replaced: (oldKey: string, newKey: string) => workspaceMgr?.moveResident(oldKey, newKey),
+    replaced: (oldKey: string, newKey: string) => {
+      workspaceMgr?.moveResident(oldKey, newKey)
+      sessionsOnThings?.replaced(oldKey, newKey)
+    },
     events: (tabId: string, event: SessionEvent) => sessionBackends.observe(tabId, event),
     error: (message: string) => sendToRenderer(CH.toast.show, message),
     noAccountMessage: noAccountNow,
@@ -3430,8 +3469,10 @@ app.whenReady().then(() => {
     pastedPicturesDir,
     leftBehind,
     sessionOfTab,
-    sessionRebound: (prevId, nextId, source) =>
-      workspaceMgr?.onSessionRebind(prevId, nextId, source),
+    sessionRebound: (prevId, nextId, source) => {
+      workspaceMgr?.onSessionRebind(prevId, nextId, source)
+      if (source !== 'resume') sessionsOnThings?.replaced(prevId, nextId)
+    },
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     projectSettings: projectSettingsAsks,
     standingTextOf,
@@ -4284,6 +4325,7 @@ app.on('before-quit', (e) => {
   openTabsFile?.flushSync()
   sessionAccounts?.flushSync()
   sessionOwnPicks?.flushSync()
+  sessionsOnThings?.flushSync()
   savedHomeUsage.flushSync()
   sessionBackends.flushSync()
   flushAttention()
@@ -4733,6 +4775,7 @@ function archiveSession(id: string): boolean {
     nudge.forgetSession(id)
     startedSessions.forget(id)
     readerDocs.forget(id)
+    sessionsOnThings?.forget(id)
   }
   return archived
 }
@@ -5090,14 +5133,18 @@ function foldersInUse(leavingTabId?: string): Set<string> {
   return new Set([...alive.map(treeRootOf), ...sleeperTrees()])
 }
 
+async function createSession(options: CreateTabOptions): Promise<CreateTabResult> {
+  const made = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
+  if (made.ok && options.startedFor) sessionsOnThings?.started(made.id, options.startedFor)
+  return made
+}
+
 async function launchQuietTab(
   options: CreateTabOptions & { kind: BackendId },
   title: string,
   more: Pick<SpawnedTab, 'jobId' | 'launch'> = {}
 ): Promise<string | null> {
-  const r = await sessionBackends.create(
-    await withPastedPicturesOnItsMachine(await withAccountsOfItsModel(options))
-  )
+  const r = await createSession(await withAccountsOfItsModel(options))
   if (!r.ok) return null
   const spawned: SpawnedTab = {
     id: r.id,
@@ -5635,7 +5682,7 @@ function registerIpc(): void {
       if (opts.kind !== 'shell') {
         const own = await ownersLaunch(opts)
         if ('notice' in own) return { ok: false, code: 'model', notice: own.notice }
-        return sessionBackends.create(await withPastedPicturesOnItsMachine(own))
+        return createSession(own)
       }
       const requested = typeof opts.cwd === 'string' ? opts.cwd : ''
       const launch = hosts.of(requested).shell(requested)

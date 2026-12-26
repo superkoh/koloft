@@ -79,6 +79,12 @@ export function repoUrlOf(r: GithubRepo): string {
   return `https://github.com/${r.owner}/${r.repo}`
 }
 
+export function thingIdOf(issueOrPullUrl: string): string | undefined {
+  const [, repo, number] =
+    /^https?:\/\/([^/]+\/[^/]+\/[^/]+)\/(?:issues|pull)\/(\d+)/.exec(issueOrPullUrl) ?? []
+  return repo && `${repo}#${number}`
+}
+
 export function pullsUrlOf(r: GithubRepo): string {
   return `${repoUrlOf(r)}/pulls`
 }

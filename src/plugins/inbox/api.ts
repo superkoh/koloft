@@ -67,6 +67,7 @@ export interface StartSessionRequest {
   model?: string
   name?: string
   worktree?: string
+  startedFor?: string
 }
 
 export type StartSessionOutcome =

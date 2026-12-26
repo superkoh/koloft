@@ -27,6 +27,7 @@ import type { BackendId, CreateTabOptions, HostId } from '@shared/types'
 import { firstHot, type AgentChoice } from '../agentChoice'
 import { launchErrorMessage } from '../agentUi'
 import { isComposing } from '../keys'
+import type { LaunchSeed } from '../newSession'
 import { NoticeShown, useStore } from '../store'
 import { useInstalledBackends } from '../useInstalledBackends'
 import { SessionBackendIcon } from './SessionBackendIcon'
@@ -35,7 +36,7 @@ import '../workspacePicker.css'
 
 export type SessionLaunchOptions = Pick<
   CreateTabOptions,
-  'worktree' | 'anyFreeWorktreeName' | 'worktreeResourceId' | 'firstPrompt' | 'name' | 'trustFolder'
+  'worktree' | 'anyFreeWorktreeName' | 'worktreeResourceId' | keyof LaunchSeed
 > & { cwd: string }
 export const UNAVAILABLE = 'Unavailable'
 

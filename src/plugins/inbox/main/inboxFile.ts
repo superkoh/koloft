@@ -135,7 +135,10 @@ function cleanNewSessionActions(raw: unknown): InboxAction[] {
         ...(typeof run.backend === 'string' && run.backend ? { backend: run.backend } : {}),
         ...(typeof run.model === 'string' && run.model ? { model: run.model } : {}),
         ...(typeof run.name === 'string' && run.name ? { name: run.name } : {}),
-        ...(typeof run.worktree === 'string' && run.worktree ? { worktree: run.worktree } : {})
+        ...(typeof run.worktree === 'string' && run.worktree ? { worktree: run.worktree } : {}),
+        ...(typeof run.startedFor === 'string' && run.startedFor
+          ? { startedFor: run.startedFor }
+          : {})
       }
     })
   }

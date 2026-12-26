@@ -590,6 +590,7 @@ export interface CreateTabOptions {
   conductor?: boolean
   quietTurnEnds?: boolean
   trustFolder?: boolean
+  startedFor?: string
 }
 
 export type ModelOnAccounts = Record<string, string>
