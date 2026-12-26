@@ -6,6 +6,7 @@ import { type SummaryRow } from '../../../../src/agents/agy/main/agyStore'
 import type { AgyMachineLaunch, AgyMachinePlan } from '../../../../src/agents/agy/main/agyTab'
 import type { Machine } from '../../../../src/main/host/machine'
 import { writeSummaries } from '../../helpers/agyStore'
+import { neverAsked, toRun, trajectoryOf, waits } from '../../helpers/agySteps'
 
 vi.mock('../../../../src/main/cliRuntime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../src/main/cliRuntime')>()),
@@ -495,9 +496,10 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     say(id, state('working'))
     hook(id, 'PreToolUse', { toolCall: command('rm -rf dist'), stepIdx: 1 })
     await hooksTaken(id)
+    fake.trajectory = trajectoryOf('t9', waits('10', toRun('rm -rf dist')))
     say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: rm -rf dist')}`))
     expect(runtime.statusOf(id)).toBe('approval')
-    expect(sessions.openApproval(id)).toBeDefined()
+    await vi.waitFor(() => expect(sessions.openApproval(id)).toBeDefined())
 
     pushStream({
       update: {
@@ -531,6 +533,50 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     })
     await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
     expect(runtime.statusOf(id)).toBe('waiting')
+  })
+
+  // AGY§10
+  it("a subagent's ask still waits, named, while agy says the main agent is idle", async () => {
+    fake.apiAnswers = true
+    let pushStream!: (msg: unknown) => void
+    fake.streamHandler = (res) => {
+      res.writeHead(200, { 'content-type': 'application/connect+json' })
+      pushStream = (msg) => res.write(streamFrame(msg))
+    }
+    fake.trajectoriesOf = {
+      [A]: trajectoryOf('t9', neverAsked()),
+      [CHILD]: trajectoryOf('t-child', waits('10', toRun('curl example.com')))
+    }
+    const id = await boundTab()
+    await vi.waitFor(() => expect(pushStream).toBeDefined())
+    say(id, state('working'))
+    hook(id, 'PreInvocation', { invocationNum: 0 })
+    hook(id, 'SessionStart', { conversationId: CHILD, parentConversationId: A })
+    await hooksTaken(id)
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve subagent action')}`))
+    const named = (): void =>
+      expect(sessions.openApproval(id)).toMatchObject({ command: 'curl example.com' })
+    await vi.waitFor(named)
+
+    fake.backgroundTasks = {
+      tasks: [
+        {
+          conversationId: A,
+          task: {
+            taskId: `${A}/task-1`,
+            toolName: 'run_command',
+            description: 'sleep 60',
+            isDaemon: false
+          }
+        }
+      ]
+    }
+    pushStream({
+      update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', fullyIdle: false }
+    })
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.mainTurnActive).toBe(false))
+    expect(runtime.statusOf(id)).toBe('approval')
+    named()
   })
 
   it('prunes unconfirmed declined daemon schedules and commands on StreamAgentStateUpdates CASCADE_RUN_STATUS_IDLE with fullyIdle true even when backgroundTasksTotal is omitted', async () => {
@@ -791,8 +837,10 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
     hook(id, 'PreToolUse', { toolCall: daemon('npm run bad'), stepIdx: 3 })
     await hooksTaken(id)
+    fake.trajectory = trajectoryOf('t9', waits('10', toRun('npm run bad')))
     say(id, state('blocked', `:kind=permission:msg=${b64('Approve Schedule')}`))
     expect(runtime.statusOf(id)).toBe('approval')
+    await vi.waitFor(() => expect(sessions.openApproval(id)).toBeDefined())
     pushStream({
       update: {
         conversationId: A,

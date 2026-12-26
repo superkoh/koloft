@@ -728,11 +728,17 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   | a `write_file` or an `ask_question` among them | it and what comes after it stay `PENDING` until the ones before are done | the same |
 
   - **Which one the box shows.** The first box is the step that began to wait first (the
-    `WAITING` entry in its `metadata.internalMetadata.statusTransitions`). Each later box is
-    the step of the lowest index among those already waiting when the one before left; when
-    none was, the one that began to wait first after that. Right for 152 of 152 boxes (1.6.4
+    `WAITING` entry in its `metadata.internalMetadata.statusTransitions`), unless several began
+    within about a millisecond: then it can be the lowest of them (next bullet). Each later
+    box is the step of the lowest index among those already waiting when the one before left;
+    when none was, the one that began to wait first after that. Right for 152 of 152 boxes (1.6.4
     and 1.6.2, two to four asks, some commands slow, some the same). "The earliest to wait"
     alone was wrong for 15 of 96. The first box is often not the first call.
+  - **What the box draws** (1.6.4): the last `─` line across the screen, `Requesting
+    permission for:`, the whole command indented by three spaces and wrapped, `Run this
+    command?`, `> 1. Yes, run command`; for a read `Read: <path>`, `Reason: outside
+    workspace`, `Allow access to this file?`, `> 1. Yes, allow access`. So with several steps
+    waiting the screen tells which one is asked, also over SSH, where no 7501 frame comes.
   - **The `PreToolUse` hooks fire in any order around the first box**, so the last hook does
     not name it. A command's `PostToolUse` fires once it has run, which can be long after the
     next box came.

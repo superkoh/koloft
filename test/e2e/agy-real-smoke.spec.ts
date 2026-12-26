@@ -31,7 +31,13 @@ import {
   waitBooted,
   wsRows
 } from './helpers/p1'
-import { koloftInSession } from './helpers/remoteTab'
+import { koloftInSession, rowOfTab } from './helpers/remoteTab'
+import { aClaudeTabToSendFrom } from './helpers/agyUnread'
+import {
+  looksAndAnswers,
+  realAgysAsksOfOneReplyAreAnsweredOneByOne,
+  rowNamesTheAsk
+} from './helpers/agyAsksAtOnce'
 
 const REAL_AGY = process.env.KOLOFT_SMOKE_AGY ?? ''
 test.skip(
@@ -239,6 +245,62 @@ test('real Antigravity asking to run a command, and then asking a question, show
     expect(await koloftInSession(page, helperTab, `session answer ${id} Green`)).toBe('0')
     await expect.poll(() => agy.turns().at(-1)?.ran, { timeout: 60_000 }).toContain('A1: Green')
     await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+  } finally {
+    await quitAndClose(app)
+    await agy.stop()
+  }
+})
+
+async function aRealAgyBesideAClaudeTab(
+  page: Page
+): Promise<{ page: Page; agyTab: string; agyId: string; senderTab: string }> {
+  const senderTab = await aClaudeTabToSendFrom(page)
+  const { row, tabId } = await startRealAgy(page)
+  await runIn(page, centerTerm(page), 'say the word')
+  const { id } = await agyConversationOnceFirstTurnEnded(page, tabId, 60_000)
+  await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+  return { page, agyTab: tabId, agyId: id, senderTab }
+}
+
+// AGY§10 AGY§16
+test('real Antigravity whose model asks for four commands in one reply is answered one by one from another session: the row names the command in the box on the screen each time, a yes runs that one alone, a yes meant for one answered in the terminal meanwhile runs nothing and says it is no longer open, and the one told no never runs', async ({
+  env
+}) => {
+  const agy = await realAgyIsKoloftsCopy(env, OLDER_THAN_ANY)
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await koloftsCopyIs(page, 'agy', agy.version)
+    await realAgysAsksOfOneReplyAreAnsweredOneByOne(
+      await aRealAgyBesideAClaudeTab(page),
+      (files) => files.filter((file) => fs.existsSync(path.join(env.workspaces.a, file))),
+      'no'
+    )
+  } finally {
+    await quitAndClose(app)
+    await agy.stop()
+  }
+})
+
+// AGY§13 AGY§16
+test('a command a subagent of real Antigravity asks to run is named on the row of its session, and a yes from another session runs it', async ({
+  env
+}) => {
+  const agy = await realAgyIsKoloftsCopy(env, OLDER_THAN_ANY)
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await koloftsCopyIs(page, 'agy', agy.version)
+    const tab = await aRealAgyBesideAClaudeTab(page)
+    await runIn(page, centerTerm(page), 'at_once: subagent_runs: touch by-subagent')
+    await rowNamesTheAsk(tab, 'Wants to run: touch by-subagent')
+    const made = path.join(env.workspaces.a, 'by-subagent')
+    expect(fs.existsSync(made)).toBe(false)
+    await looksAndAnswers(tab, 'yes')
+    await expect.poll(() => fs.existsSync(made), { timeout: 30_000 }).toBe(true)
+    await expect(rowOfTab(page, tab.agyTab)).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
   } finally {
     await quitAndClose(app)
     await agy.stop()

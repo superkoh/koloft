@@ -41,7 +41,11 @@ const OLDER_A_HELPER_HAS_IT =
 import { ownerSays } from '../../../../src/shared/agentGuide'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
 import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
-import { UNSENT_WORDS_IN_THE_WAY } from '../../../../src/plugins/sessions/main/sessionAsks'
+import {
+  NO_LONGER_OPEN,
+  ONLY_IN_THE_TERMINAL,
+  UNSENT_WORDS_IN_THE_WAY
+} from '../../../../src/plugins/sessions/main/sessionAsks'
 import { everyAgentsHandOver } from '../../helpers/agentHandOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
 import { textItCannotHold } from '../../../../src/plugins/sessions/main/messageText'
@@ -120,8 +124,10 @@ interface Conducting {
   answer?: (
     tabId: string,
     reply: string,
-    sayAsItsOwnMessage: SaysWords
+    sayAsItsOwnMessage: SaysWords,
+    askId?: string
   ) => string | undefined | Promise<string | undefined>
+  waitingAskId?: (tabId: string) => string | undefined
   titleReply?: string | null
   worktreeNameReply?: string | null
   translation?: string | null
@@ -363,9 +369,9 @@ function harness(
       stop: (tabId) => {
         stopped.push(tabId)
       },
-      answer: async (tabId, reply, { byASession, sayAsItsOwnMessage }) => {
+      answer: async (tabId, reply, { byASession, sayAsItsOwnMessage, askId }) => {
         answers.push({ tabId, reply, byASession })
-        return conducting.answer?.(tabId, reply, sayAsItsOwnMessage)
+        return conducting.answer?.(tabId, reply, sayAsItsOwnMessage, askId)
       },
       undelivered: (callerTab, target, why) => {
         undelivered.push({ callerTab, name: target.name, why })
@@ -379,6 +385,7 @@ function harness(
         tabId === 'fix'
           ? { lines: ['', '$ ls', 'a.txt', '', ''], notes: [] }
           : { error: 'no window' },
+      waitingAskId: async (tabId) => conducting.waitingAskId?.(tabId),
       rowNote: (key) => conducting.rooms?.[key],
       announceStarting: (starting) => moments.announce(SESSION_STARTING, starting),
       announceStarted: (started) => moments.announce(SESSION_STARTED, started),
@@ -3551,12 +3558,62 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     ])
   })
 
-  it('an answer refused because the message box holds words somebody has not sent does not say how to press keys, which would land in those words', async () => {
-    const h = harness(live, {}, [], conducting({ answer: () => UNSENT_WORDS_IN_THE_WAY }))
+  // AGY§14
+  it.each([
+    {
+      why: 'the message box holds words somebody has not sent, where keys would land',
+      refusal: UNSENT_WORDS_IN_THE_WAY
+    },
+    { why: 'only its terminal can take it', refusal: ONLY_IN_THE_TERMINAL }
+  ])('an answer refused because $why does not say how to press keys', async ({ refusal }) => {
+    const h = harness(live, {}, [], conducting({ answer: () => refusal }))
     expect((await h.verb(['answer', 'fix-login', 'yes'], from('butler'))).text).toBe(
-      `koloft session answer: fix-login: ${UNSENT_WORDS_IN_THE_WAY}`
+      `koloft session answer: fix-login: ${refusal}`
     )
   })
+
+  // AGY§10 AGY§16
+  it.each(['screen', 'read'])(
+    'an answer is for the ask the session that answers last saw with koloft session %s: when another is open by then, it is refused as no longer open and answers nothing, until that session looks again; what another session saw does not count, and a session that never looked answers the one open now',
+    async (look) => {
+      let open: string | undefined = 'touch a.txt'
+      const ran: string[] = []
+      const h = harness(
+        live,
+        {},
+        [],
+        conducting({
+          asking: ['fix'],
+          waitingAskId: (tab) => (tab === 'fix' ? open : undefined),
+          answer: (_tab, reply, _say, askId) => {
+            if (askId !== undefined && askId !== open) return NO_LONGER_OPEN
+            ran.push(`${open}: ${reply}`)
+            return undefined
+          }
+        })
+      )
+      const looks = (who: string) => h.verb([look, 'fix-login'], from(who))
+      const saysYes = (who: string) => h.verb(['answer', 'fix-login', 'yes'], from(who))
+      await looks('butler')
+      open = 'rm -rf build'
+      await looks('cx')
+      const late = await saysYes('butler')
+      expect(late.exit).not.toBe(0)
+      expect(late.text).toContain(NO_LONGER_OPEN)
+      expect(ran).toEqual([])
+      expect((await saysYes('cx')).exit).toBe(0)
+      await looks('butler')
+      expect((await saysYes('butler')).exit).toBe(0)
+      expect((await saysYes('api')).exit).toBe(0)
+      expect(ran).toEqual(Array(3).fill('rm -rf build: yes'))
+
+      open = undefined
+      await looks('butler')
+      open = 'touch c.txt'
+      expect((await saysYes('butler')).exit).toBe(0)
+      expect(ran.at(-1)).toBe('touch c.txt: yes')
+    }
+  )
 
   // CODEX§21
   it('a conversation a tab moved away from while it works is listed as working or asking, never as closed, and an answer to it is refused, saying its tab shows another session, and reaches no dialog', async () => {

@@ -452,6 +452,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
     listedModels: async () => undefined,
     playwrightBin: tools,
     startToolShim,
+    screenLines: async () => undefined,
     browserEndpoint: () => '',
     builtInStatusLine: () => a.builtInStatusLine,
     skipPermissions: () => false,

@@ -168,6 +168,8 @@ export interface PendingInteraction {
   questions?: { question: string; options: { id: string; text: string }[]; multiSelect?: true }[]
 }
 
+export type ReadScreen = () => Promise<string[] | undefined>
+
 export const WAITING = 'CORTEX_STEP_STATUS_WAITING'
 
 interface WaitingStep {
@@ -193,8 +195,50 @@ function waitedFromTo(step: Record<string, unknown>): { since: string; left?: st
   }
 }
 
+const withoutSpaces = (text: string): string => text.replace(/\s+/g, '')
+
+const targetOf = (step: Record<string, unknown>): string =>
+  str(record(record(record(step.requestedInteraction).permission).resource).target) ?? ''
+
+// AGY§10
+const LINE_ABOVE_A_BOX = /─{20}/
+const FIRST_CHOICE_IN_A_BOX = /^\W*1\. Yes/
+
+// AGY§10
+function boxOn(screen: string[] = []): string | undefined {
+  const end = screen.findLastIndex((line) => FIRST_CHOICE_IN_A_BOX.test(line))
+  if (end < 0) return undefined
+  const above = screen.slice(0, end)
+  const start = above.findLastIndex((line) => LINE_ABOVE_A_BOX.test(line)) + 1
+  return withoutSpaces(above.slice(start).join(''))
+}
+
+const A_BOX_NOT_DRAWN_YET_IS_LOOKED_FOR_AGAIN_AFTER_MS = 500
+
+async function drawnInTheBox(
+  waiting: WaitingStep[],
+  readScreen: ReadScreen
+): Promise<WaitingStep[]> {
+  let box = boxOn(await readScreen())
+  if (box === undefined) {
+    await sleep(A_BOX_NOT_DRAWN_YET_IS_LOOKED_FOR_AGAIN_AFTER_MS)
+    box = boxOn(await readScreen()) ?? ''
+  }
+  const asks = waiting.map((w) => ({ w, target: withoutSpaces(targetOf(w.step)) }))
+  const read = asks.map((a) => a.target).filter((target) => target && box!.includes(target))
+  const longest = read.sort((a, b) => b.length - a.length)[0]
+  if (!longest) return []
+  const mayBeALongerOneCutShort = asks.some(
+    ({ target }) => target !== longest && target.includes(longest)
+  )
+  return mayBeALongerOneCutShort ? [] : asks.filter((a) => a.target === longest).map((a) => a.w)
+}
+
 // AGY§10 AGY§16
-function stepInTheBox(steps: Record<string, unknown>[]): WaitingStep | undefined {
+async function stepInTheBox(
+  steps: Record<string, unknown>[],
+  readScreen: ReadScreen
+): Promise<WaitingStep | undefined> {
   let lastOneLeft = ''
   const waiting: WaitingStep[] = []
   for (const [stepIndex, step] of steps.entries()) {
@@ -202,16 +246,20 @@ function stepInTheBox(steps: Record<string, unknown>[]): WaitingStep | undefined
     if (waited?.left && waited.left > lastOneLeft) lastOneLeft = waited.left
     if (step.status === WAITING) waiting.push({ stepIndex, step, since: waited?.since ?? '' })
   }
-  const waitedAsTheLastOneLeft = waiting.find((w) => w.since <= lastOneLeft)
-  return waitedAsTheLastOneLeft ?? waiting.sort((a, b) => (a.since < b.since ? -1 : 1))[0]
+  const drawn = waiting.length > 1 ? await drawnInTheBox(waiting, readScreen) : []
+  const maybe = drawn.length ? drawn : waiting
+  const waitedAsTheLastOneLeft = maybe.find((w) => w.since <= lastOneLeft)
+  return waitedAsTheLastOneLeft ?? maybe.sort((a, b) => (a.since < b.since ? -1 : 1))[0]
 }
 
 // AGY§16 AGY§26
-export function pendingOf(
+export async function pendingOf(
   conversationId: string,
-  trajectory: Record<string, unknown>
-): PendingInteraction | undefined {
-  const box = stepInTheBox((Array.isArray(trajectory.steps) ? trajectory.steps : []).map(record))
+  trajectory: Record<string, unknown>,
+  readScreen: ReadScreen
+): Promise<PendingInteraction | undefined> {
+  const steps = (Array.isArray(trajectory.steps) ? trajectory.steps : []).map(record)
+  const box = await stepInTheBox(steps, readScreen)
   if (!box || typeof trajectory.trajectoryId !== 'string') return undefined
   const asked = record(box.step.requestedInteraction)
   const base = { conversationId, trajectoryId: trajectory.trajectoryId, stepIndex: box.stepIndex }
@@ -354,12 +402,13 @@ export class AgyApi {
   // AGY§16
   async pending(
     conversationId: string,
-    subagents: string[]
+    subagents: string[],
+    readScreen: ReadScreen
   ): Promise<PendingInteraction | undefined> {
-    const own = pendingOf(conversationId, await this.trajectory(conversationId))
+    const own = await pendingOf(conversationId, await this.trajectory(conversationId), readScreen)
     if (own) return own
     for (const id of subagents) {
-      const its = pendingOf(id, await this.trajectory(id).catch(() => ({})))
+      const its = await pendingOf(id, await this.trajectory(id).catch(() => ({})), readScreen)
       if (its) return its
     }
     return undefined

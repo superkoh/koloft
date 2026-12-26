@@ -8,6 +8,7 @@ import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
 import { koloftInSession } from './helpers/remoteTab'
+import { asksOpenAtOnceAreEachNamedAndAnswered } from './helpers/agyAsksAtOnce'
 import {
   E2E_AGY_ACCOUNT,
   addAgyAccount,
@@ -104,6 +105,8 @@ const A_LATER_MIRROR_PULL_HAS_LANDED_MS = 6000
 const SEEN_OPEN_LONGER_THAN_A_MIRROR_PULL_MS = 15_000
 const BACKGROUND_COMMAND_OUTLASTING_THE_CASE_S = 600
 
+const OPENS_SEVERAL_ASKS_AT_ONCE = '1.6.4'
+
 const FAKE_AGY = path.join(__dirname, 'fixtures', 'fake-agy.js')
 
 const accountFolder = (env: E2EEnv, name = E2E_AGY_ACCOUNT): string =>
@@ -119,6 +122,11 @@ function setUp(env: E2EEnv): void {
 
 const machineTranscriptOf = (env: E2EEnv, id: string): string =>
   agyTranscriptOf(env, id, path.join(machineHome(env), '.gemini'))
+
+const answersGivenToAgyOnTheMachine = (env: E2EEnv): unknown[] =>
+  machineAgyApiCalls(env)
+    .filter((c) => c.method === 'HandleCascadeUserInteraction')
+    .map((c) => (c.body as { interaction: { permission: unknown } }).interaction.permission)
 
 const machineAgyApp = (env: E2EEnv): string =>
   path.join(machineHome(env), '.gemini', 'antigravity-cli')
@@ -845,8 +853,34 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
     }
   })
 
-  // AGY§26
-  test('answering no with koloft session answer on a remote Antigravity session that wants to create a file outside its workspace declines it — the file is not made — though the second choice of that ask there is “always allow”; and answering no on an edit ask leaves the file as it was', async ({
+  // AGY§10 AGY§16 AGY§29
+  test('several asks a remote Antigravity session opens at once are answered one by one from another session: the row names the one in the box on the screen, whichever hook came last, and a yes runs that one alone; a yes meant for one the owner answered in the terminal meanwhile runs nothing and says it is no longer open, while the next stays named; words in place of a yes reach the model as a no; a subagent’s ask is named once the main agent asks nothing; and two commands that are the same each take their own yes', async ({
+    env
+  }) => {
+    setUp(env)
+    seedSettings(env, { skipPermissions: false })
+    fs.writeFileSync(path.join(machineHome(env), 'fake-agy-version'), OPENS_SEVERAL_ASKS_AT_ONCE)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const senderTab = await aClaudeTabToSendFrom(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      await runIn(page, centerTerm(page), 'first turn')
+      await expect(wsRows(page, REMOTE_WS_NAME)).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      const { tabId, id } = await boundRemoteSession(page, 'agy')
+      await asksOpenAtOnceAreEachNamedAndAnswered(
+        { page, env, home: machineHome(env), agyTab: tabId, agyId: id, senderTab },
+        remoteDir(env)
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§16 AGY§26
+  test('answering no with koloft session answer on a remote Antigravity session that wants to create a file outside its workspace, and then on one that wants to edit a file, tells agy no: neither file is touched, and each turn goes on with the model told', async ({
     env
   }) => {
     setUp(env)
@@ -869,18 +903,20 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       const row = wsRows(page, REMOTE_WS_NAME)
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       const { tabId, id } = await boundRemoteSession(page, 'agy')
-      for (const line of ['/write ../outside-notes.txt', '/edit README.md']) {
+      for (const { line, file } of [
+        { line: '/write ../outside-notes.txt', file: '../outside-notes.txt' },
+        { line: '/edit README.md', file: 'README.md' }
+      ]) {
         await page.evaluate(([t, l]) => window.api.terminal.write(t, `${l}\r`), [tabId, line])
         await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
         expect(await koloftInSession(page, helperTab, `session answer ${id} no`)).toBe('0')
+        await expect
+          .poll(() => terminalText(page, tabId), { timeout: 60_000 })
+          .toContain(`Denied: ${file}`)
         await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       }
-      const screen = await terminalText(page, tabId)
-      expect(screen).not.toContain('Wrote ../outside-notes.txt')
-      expect(screen.split('Interrupted').length - 1).toBe(2)
-      expect(machineAgyApiCalls(env).map((c) => c.method)).not.toContain(
-        'HandleCascadeUserInteraction'
-      )
+      expect(await terminalText(page, tabId)).not.toContain('Interrupted')
+      expect(answersGivenToAgyOnTheMachine(env)).toEqual([{ allow: false }, { allow: false }])
       expect(fs.existsSync(outside)).toBe(false)
       expect(fs.existsSync(inside) ? fs.readFileSync(inside, 'utf8') : null).toBe(before)
     } finally {
@@ -888,8 +924,8 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
     }
   })
 
-  // AGY§26 AGY§29
-  test('a file outside its workspace a remote Antigravity session asks to read shows the row as wanting to read it; answering no with koloft session answer declines it with a key that says no on that ask, so agy never reads it and the row leaves waiting for approval, and answering yes lets the next ask read it, after which the row says it read that file', async ({
+  // AGY§16 AGY§26 AGY§29
+  test('a file outside its workspace a remote Antigravity session asks to read shows the row as wanting to read it; answering no with koloft session answer tells agy no, so it never reads the file while its turn goes on, and answering yes lets the next ask read it, after which the row says it read that file', async ({
     env
   }) => {
     setUp(env)
@@ -924,7 +960,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
         expect(await koloftInSession(page, helperTab, `session answer ${id} ${verdict}`)).toBe('0')
         await expect
           .poll(() => terminalText(page, tabId), { timeout: 60_000 })
-          .toContain(allow ? 'Read ../agy-outside.txt' : 'Interrupted')
+          .toContain(allow ? 'Read ../agy-outside.txt' : 'Denied: ../agy-outside.txt')
         await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
         expect((await terminalText(page, tabId)).includes(word)).toBe(allow)
         if (!allow)
@@ -933,9 +969,8 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect(row.locator('.ws-tab-act')).toHaveText('Last: Read agy-outside.txt', {
         timeout: 60_000
       })
-      expect(machineAgyApiCalls(env).map((c) => c.method)).not.toContain(
-        'HandleCascadeUserInteraction'
-      )
+      expect(await terminalText(page, tabId)).not.toContain('Interrupted')
+      expect(answersGivenToAgyOnTheMachine(env)).toEqual([{ allow: false }, { allow: true }])
     } finally {
       await quitAndClose(app)
     }

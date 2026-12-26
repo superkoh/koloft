@@ -42,71 +42,37 @@ what reached the agent: keys pressed: "\u001b"
 then sent to the session as the caller’s message: maybe
 
 ## Antigravity, read through its API (a tab on this Mac)
-the sample: a 7501 `blocked:kind=permission` with no msg and no tool call before it; not measured
-the raw ask: 7501 status: state=blocked, kind=permission, msg=(none)
+the sample: a waiting step whose permission names nothing; constructed, not measured
+the raw ask:
+    7501 status: state=blocked, kind=permission, msg=(none)
+    its API's trajectory: {"trajectoryId":"t9","steps":[{"userInput":{"userConfig":{"plannerConfig":{"planModel":"M36"}}}},{"status":"CORTEX_STEP_STATUS_DONE"},{"status":"CORTEX_STEP_STATUS_WAITING","requestedInteraction":{"permission":{}}}]}
 the session row's small line: Asks for your approval
 Discord card: body: Antigravity asks for your approval
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-this ask's id: the ids it had, in turn: hook:<when it was read>
+this ask's id: the ids it had, in turn: 3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d:2
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
 Discord said: (nothing)
-what reached the agent: written to its terminal: "1"
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":true}}}
 --- replied "yes" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: written to its terminal: "1"
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":true}}}
 --- answered "yes" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent: written to its terminal: "1"
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":true}}}
 --- replied "no" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: written to its terminal: "4"
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":false}}}
 --- answered "no" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent: written to its terminal: "4"
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":false}}}
 --- replied "maybe" in the session's Discord room ---
-Discord said: (nothing)
-handed to the session as a message: [Discord] maybe
-what reached the agent: written to its terminal: "4"
---- answered "maybe" with koloft session answer ---
-Koloft said: (taken, no refusal)
-what reached the agent: written to its terminal: "4"
-then sent to the session as the caller’s message: maybe
-
-## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
-the sample: a 7501 `blocked:kind=permission` with no msg and no tool call before it; not measured
-the raw ask: 7501 status: state=blocked, kind=permission, msg=(none)
-the session row's small line: Asks for your approval
-Discord card: body: Antigravity asks for your approval
-Discord card: footnote: -# Reply yes or no, or say what to do instead.
-Discord card: buttons: Yes | No
-this ask's id: the ids it had, in turn: hook:<when it was read>
---- pressed the Discord card's first button, "Yes" ---
-the card now says: -# ✅ Yes
-Discord said: (nothing)
-what reached the agent: written to its terminal: "1"
---- replied "yes" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: written to its terminal: "1"
---- answered "yes" with koloft session answer ---
-Koloft said: (taken, no refusal)
-what reached the agent: written to its terminal: "1"
---- replied "no" in the session's Discord room ---
-Discord said: reacted ✅
-handed to the session as a message: (nothing)
-what reached the agent: written to its terminal: "4"
---- answered "no" with koloft session answer ---
-Koloft said: (taken, no refusal)
-what reached the agent: written to its terminal: "4"
---- replied "maybe" in the session's Discord room ---
-Discord said: (nothing)
-handed to the session as a message: [Discord] maybe
-what reached the agent: written to its terminal: "4"
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":false,"userDenyInstruction":"maybe"}}}
 --- answered "maybe" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent: written to its terminal: "4"
-then sent to the session as the caller’s message: maybe
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":false,"userDenyInstruction":"maybe"}}}

@@ -120,6 +120,7 @@ what reached the agent: (nothing)
 the raw ask:
     PreToolUse hook input: {"conversationId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","workspacePaths":["<home>/repo"],"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"probe","ToolName":"ping","Arguments":{"host":"example.com"}}}}
     7501 status: state=blocked, kind=permission, msg="Approve McpTool: probe/ping"
+    its API's trajectory: {"trajectoryId":"t9","steps":[{"userInput":{"userConfig":{"plannerConfig":{"planModel":"M36"}}}},{"status":"CORTEX_STEP_STATUS_DONE"},{"status":"CORTEX_STEP_STATUS_WAITING","requestedInteraction":{"permission":{"resource":{"action":"mcp","target":"probe/ping"}}},"metadata":{"toolCall":{"id":"call_1","name":"call_mcp_tool","argumentsJson":"{\"ServerName\":\"probe\",\"ToolName\":\"ping\",\"Arguments\":{\"host\":\"example.com\"}}"}}}]}
 the session row's small line: Wants to use: ping
 Discord card: body:
     Antigravity asks to use probe/ping:
@@ -128,70 +129,29 @@ Discord card: body:
     ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-this ask's id: the ids it had, in turn: hook:<when it was read>
+this ask's id: the ids it had, in turn: 3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d:2
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
 Discord said: (nothing)
-what reached the agent: written to its terminal: "1"
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":true}}}
 --- replied "yes" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: written to its terminal: "1"
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":true}}}
 --- answered "yes" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent: written to its terminal: "1"
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":true}}}
 --- replied "no" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: written to its terminal: "4"
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":false}}}
 --- answered "no" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent: written to its terminal: "4"
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":false}}}
 --- replied "maybe" in the session's Discord room ---
-Discord said: (nothing)
-handed to the session as a message: [Discord] maybe
-what reached the agent: written to its terminal: "4"
---- answered "maybe" with koloft session answer ---
-Koloft said: (taken, no refusal)
-what reached the agent: written to its terminal: "4"
-then sent to the session as the caller’s message: maybe
-
-## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
-the raw ask:
-    PreToolUse hook input: {"conversationId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","workspacePaths":["<home>/repo"],"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"probe","ToolName":"ping","Arguments":{"host":"example.com"}}}}
-    7501 status: state=blocked, kind=permission, msg="Approve McpTool: probe/ping"
-the session row's small line: Wants to use: ping
-Discord card: body:
-    Antigravity asks to use probe/ping:
-    ```
-    {"host":"example.com"}
-    ```
-Discord card: footnote: -# Reply yes or no, or say what to do instead.
-Discord card: buttons: Yes | No
-this ask's id: the ids it had, in turn: hook:<when it was read>
---- pressed the Discord card's first button, "Yes" ---
-the card now says: -# ✅ Yes
-Discord said: (nothing)
-what reached the agent: written to its terminal: "1"
---- replied "yes" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: written to its terminal: "1"
---- answered "yes" with koloft session answer ---
-Koloft said: (taken, no refusal)
-what reached the agent: written to its terminal: "1"
---- replied "no" in the session's Discord room ---
-Discord said: reacted ✅
-handed to the session as a message: (nothing)
-what reached the agent: written to its terminal: "4"
---- answered "no" with koloft session answer ---
-Koloft said: (taken, no refusal)
-what reached the agent: written to its terminal: "4"
---- replied "maybe" in the session's Discord room ---
-Discord said: (nothing)
-handed to the session as a message: [Discord] maybe
-what reached the agent: written to its terminal: "4"
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":false,"userDenyInstruction":"maybe"}}}
 --- answered "maybe" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent: written to its terminal: "4"
-then sent to the session as the caller’s message: maybe
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":false,"userDenyInstruction":"maybe"}}}

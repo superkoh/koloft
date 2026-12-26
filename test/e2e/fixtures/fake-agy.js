@@ -140,7 +140,10 @@ const STEP_STATUSES = {
   DONE: 'CORTEX_STEP_STATUS_DONE',
   ERROR: 'CORTEX_STEP_STATUS_ERROR',
   RUNNING: 'CORTEX_STEP_STATUS_RUNNING',
-  INVALID: 'CORTEX_STEP_STATUS_INVALID'
+  INVALID: 'CORTEX_STEP_STATUS_INVALID',
+  PENDING: 'CORTEX_STEP_STATUS_PENDING',
+  WAITING: 'CORTEX_STEP_STATUS_WAITING',
+  CANCELED: 'CORTEX_STEP_STATUS_CANCELED'
 }
 const CONVERSATION_DB_STEP_TYPES = { USER_INPUT: 14, PLANNER_RESPONSE: 15 }
 const CONVERSATION_DB_GENERIC_STEP_TYPE = 90
@@ -709,7 +712,8 @@ function trajectorySteps(id) {
   const c = conversation?.id === id ? conversation : undefined
   const lines = readTranscript(id)
   const steps = lines.map((l, i) => apiStepOf(c, l, lines[i - 1]))
-  if (pendingAsk && pendingAsk.conv.id === id) steps.push(pendingAsk.waitingStep)
+  if (stepsAtOnce.has(id)) steps.push(...stepsAtOnce.get(id))
+  else if (pendingAsk && pendingAsk.conv.id === id) steps.push(pendingAsk.waitingStep)
   return steps
 }
 
@@ -804,6 +808,9 @@ let turnRunning = false
 let turnCancelled = false
 let cancelPause = null
 let pendingAsk = null
+const asksOpenAtOnce = []
+const stepsAtOnce = new Map()
+let lastMoveUs = 0
 let panel = null
 let review = null
 let phase = 'start'
@@ -1354,6 +1361,8 @@ function permissionFromApi(interaction) {
     ? { allow: true, fromApi: true }
     : { allow: false, via: 'api', insteadOfIt: interaction.permission.userDenyInstruction }
 }
+// AGY§10
+const lineAboveABox = () => '─'.repeat(process.stdout.columns || 80)
 // AGY§26
 function readAsk(file) {
   return {
@@ -1367,7 +1376,7 @@ function readAsk(file) {
       }
     },
     frame: ['permission', `Approve ReadFile: Read: ${file}`],
-    screen: `File access\nRead: ${file}\nReason: outside workspace\nAllow access to this file?\n> 1. Yes, allow access\n  2. Yes, and always allow non-workspace access\n  3. No, deny access`,
+    screen: `File access\n${lineAboveABox()}\nRead: ${file}\nReason: outside workspace\nAllow access to this file?\n> 1. Yes, allow access\n  2. Yes, and always allow non-workspace access\n  3. No, deny access\n  ↑/↓ Navigate`,
     deniedError: `user denied permission for read_file(${file})`,
     onKey: (key) => {
       if (key === '1' || key === ENTER) return { allow: true }
@@ -1400,7 +1409,7 @@ function commandAsk(cmd) {
         RUN_COMMAND_MESSAGE_LENGTH
       )
     ],
-    screen: `Run this command?\n  ${cmd}\n> 1. Yes, run command\n  2. Yes, and always allow in this conversation (${prefix})\n  3. Yes, and always allow (Persist to settings.json)\n  4. No, cancel`,
+    screen: `Command\n${lineAboveABox()}\nRequesting permission for:\n   ${cmd}\nRun this command?\n> 1. Yes, run command\n  2. Yes, and always allow in this conversation for commands that start with '${prefix}'\n  3. Yes, and always allow for commands that start with '${prefix}' (Persist to settings.json)\n  4. No, cancel\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command`,
     deniedError: `permission check failed for command ${cmd}: user denied permission`,
     onKey: (key) => {
       if (key === '1' || key === '2' || key === '3' || key === ENTER) return { allow: true }
@@ -1527,10 +1536,9 @@ async function editScenario(turn, target) {
   })
   return endToolTurn(turn, result, `Edited ${shown}`, shown)
 }
-async function readScenario(turn, target) {
-  const shown = target || 'fake-agy.txt'
+function readTool(shown) {
   const file = path.resolve(process.cwd(), shown)
-  const result = await useTool(turn, {
+  return {
     name: 'read_file',
     args: { Path: file },
     ask: readAsk(file),
@@ -1539,22 +1547,23 @@ async function readScenario(turn, target) {
       say(text.replace(/\n$/, ''))
       return { content: text }
     }
-  })
+  }
+}
+async function readScenario(turn, target) {
+  const shown = target || 'fake-agy.txt'
+  const result = await useTool(turn, readTool(shown))
   return endToolTurn(turn, result, `Read ${shown}`, shown)
 }
-async function bashScenario(turn, command) {
-  const c = turn.conv
-  const cmd = command || 'echo hello'
-  const args = {
-    CommandLine: cmd,
-    Cwd: process.cwd(),
-    WaitMsBeforeAsync: 5000,
-    toolAction: 'Running command',
-    toolSummary: cmd
-  }
-  const result = await useTool(turn, {
+function commandTool(c, cmd) {
+  return {
     name: 'run_command',
-    args,
+    args: {
+      CommandLine: cmd,
+      Cwd: process.cwd(),
+      WaitMsBeforeAsync: 5000,
+      toolAction: 'Running command',
+      toolSummary: cmd
+    },
     ask: commandAsk(cmd),
     run: async (stepIdx, toolCall) => {
       const outDir = path.join(brainDir(c.id), '.system_generated', 'steps', String(stepIdx))
@@ -1564,8 +1573,241 @@ async function bashScenario(turn, command) {
       if (ran.output) say(ran.output.replace(/\n$/, ''))
       return { content: `\nThe command exited with code ${ran.code}.\nOutput:\n${ran.output}` }
     }
-  })
+  }
+}
+async function bashScenario(turn, command) {
+  const cmd = command || 'echo hello'
+  const result = await useTool(turn, commandTool(turn.conv, cmd))
   return endToolTurn(turn, result, `Ran: ${cmd}`, cmd)
+}
+
+// AGY§16
+const stampOf = (us) =>
+  `${new Date(Math.floor(us / 1000)).toISOString().slice(0, 19)}.${String(us % 1_000_000).padStart(6, '0')}`.replace(
+    /\.?0+$/,
+    ''
+  ) + 'Z'
+const A_TENTH_OF_A_SECOND_US = 100_000
+const LATER_THAN_THE_LAST_MOVE_US = 34_319
+const WAITS_TOGETHER_WITH_THE_LAST_US = 690
+function moveStep(step, status, { onAWholeTenth = false, rightAfterTheLast = false } = {}) {
+  const now = rightAfterTheLast
+    ? lastMoveUs + WAITS_TOGETHER_WITH_THE_LAST_US
+    : Math.max(Date.now() * 1000, lastMoveUs + LATER_THAN_THE_LAST_MOVE_US)
+  lastMoveUs = onAWholeTenth
+    ? Math.ceil(now / A_TENTH_OF_A_SECOND_US) * A_TENTH_OF_A_SECOND_US
+    : now
+  step.status = STEP_STATUSES[status]
+  step.metadata.internalMetadata.statusTransitions.push({
+    updatedStatus: step.status,
+    timestamp: stampOf(lastMoveUs)
+  })
+}
+const isASubagents = (ask) => ask.conv !== conversation
+const frameOf = (ask) => (isASubagents(ask) ? ['permission', 'Approve subagent action'] : ask.frame)
+// AGY§10
+function askNextInTheBox() {
+  const byStep = [...asksOpenAtOnce].sort((a, b) => a.position - b.position)
+  return byStep.find((ask) => !isASubagents(ask)) ?? byStep[0]
+}
+function putInTheBox(ask, sendsNoFrame = false) {
+  pendingAsk = ask
+  const [kind, message] = frameOf(ask)
+  say(
+    isASubagents(ask)
+      ? `self: helper needs approval for Bash\n● ${ask.waitingStep.requestedInteraction.permission.resource.target}\nctrl+k approve`
+      : ask.screen
+  )
+  if (!sendsNoFrame) sendFrame('blocked', kind, message)
+  if (!isASubagents(ask)) term.agentState = 'tool_use'
+  else if (turnRunning) term.agentState = 'working'
+  runScripts()
+}
+function openAtOnce(c, tool, position, step, together) {
+  return new Promise((resolve) => {
+    const boxIsEmpty = !pendingAsk
+    const ask = {
+      conv: c,
+      position,
+      waitingStep: step,
+      frame: tool.ask.frame,
+      screen: tool.ask.screen,
+      fromApi: tool.ask.fromApi,
+      onKey: (key) => {
+        const answer = isASubagents(ask) ? undefined : tool.ask.onKey(key)
+        if (answer) ask.resolve(answer)
+      },
+      settle: resolve,
+      resolve: (answer) => {
+        const endsTheTurn = !answer.allow && answer.via !== 'api'
+        const leaving = endsTheTurn ? asksOpenAtOnce.filter((a) => a.conv === c) : [ask]
+        for (const one of leaving) {
+          asksOpenAtOnce.splice(asksOpenAtOnce.indexOf(one), 1)
+          one.settle(one === ask ? answer : { withAnother: true })
+        }
+        if (leaving.includes(pendingAsk)) boxAfter(ask, answer, endsTheTurn)
+      }
+    }
+    const firstOfItsConversation = !asksOpenAtOnce.some((other) => other.conv === c)
+    asksOpenAtOnce.push(ask)
+    step.requestedInteraction = tool.ask.requestedInteraction
+    moveStep(step, 'WAITING', {
+      onAWholeTenth: firstOfItsConversation,
+      rightAfterTheLast: together && !firstOfItsConversation
+    })
+    if (together) {
+      if (firstOfItsConversation) setImmediate(() => putInTheBox(askNextInTheBox()))
+    } else if (boxIsEmpty) {
+      putInTheBox(ask)
+      sendFrame('blocked', ...frameOf(ask))
+    } else if (isASubagents(pendingAsk) && !isASubagents(ask)) putInTheBox(ask)
+  })
+}
+function boxAfter(answered, answer, turnEnds) {
+  const next = askNextInTheBox()
+  if (next) {
+    const alike = frameOf(next)[1] === frameOf(answered)[1]
+    if (answer.fromApi && !alike) sendFrame('working', null, conversation.conversationTitle)
+    return putInTheBox(next, alike)
+  }
+  pendingAsk = null
+  if (turnEnds) return
+  sendFrame('working', null, conversation.conversationTitle)
+  if (turnRunning) term.agentState = 'working'
+  runScripts()
+}
+// AGY§10 AGY§16
+async function runAtOnce(c, tools, together = false) {
+  const firstPosition = c.apiCount
+  const firstStepIdx = c.nextStep
+  const steps = tools.map((tool, i) => ({
+    type: TOOL_STEP_TYPES[tool.name] ?? 'CORTEX_STEP_TYPE_GENERIC',
+    metadata: {
+      createdAt: stepTime(),
+      stepIndex: firstStepIdx + i,
+      toolCall: {
+        id: crypto.randomUUID(),
+        name: tool.name,
+        argumentsJson: JSON.stringify(tool.args)
+      },
+      internalMetadata: { statusTransitions: [] }
+    }
+  }))
+  steps.forEach((step) => moveStep(step, 'PENDING'))
+  stepsAtOnce.set(c.id, steps)
+  const toolCallOf = ({ args, name }) => ({ args, name })
+  const begin = (i) => {
+    moveStep(steps[i], 'RUNNING')
+    fireHook('PreToolUse', c.id, { stepIdx: firstStepIdx + i, toolCall: toolCallOf(tools[i]) })
+  }
+  const one = async (i) => {
+    const tool = tools[i]
+    const step = steps[i]
+    const stepIdx = firstStepIdx + i
+    const toolCall = toolCallOf(tool)
+    if (!together) begin(i)
+    const answer = tool.ask?.needed
+      ? await openAtOnce(c, tool, firstPosition + i, step, together)
+      : { allow: true }
+    delete step.requestedInteraction
+    if (!answer.allow) {
+      moveStep(step, answer.withAnother ? 'CANCELED' : 'ERROR')
+      return { answer, status: answer.withAnother ? 'CANCELED' : 'ERROR' }
+    }
+    moveStep(step, 'RUNNING')
+    const ran = await tool.run(stepIdx, toolCall)
+    moveStep(step, 'DONE')
+    fireHook('PostToolUse', c.id, { error: '', stepIdx, toolCall })
+    return { answer, status: 'DONE', content: ran.content }
+  }
+  const ends = new Array(tools.length)
+  const start = (i) => (ends[i] = one(i))
+  const all = tools.map((_, i) => i)
+  all.filter((i) => !tools[i].ask).forEach(start)
+  const [first, second, ...rest] = all.filter((i) => tools[i].ask)
+  const theLowestStepIsNotTheFirstToWait = [second, first, ...rest].filter((i) => i !== undefined)
+  if (together) all.forEach(begin)
+  theLowestStepIsNotTheFirstToWait.forEach(start)
+  const results = await Promise.all(ends)
+  stepsAtOnce.delete(c.id)
+  results.forEach(({ status, content }, i) =>
+    writeStep(c, {
+      source: 'MODEL',
+      type: 'GENERIC',
+      status,
+      ...(status === 'ERROR' && { error: tools[i].ask.deniedError }),
+      content: stamped(content ?? '')
+    })
+  )
+  return results.map(({ answer }) => answer)
+}
+function subagentTool(parent, cmd) {
+  const task = `run_command: ${cmd}`
+  return {
+    name: 'invoke_subagent',
+    args: { TypeName: 'self', Role: 'helper', Prompt: task },
+    run: () => {
+      const child = conversationRecord(
+        createConversation({
+          parent_conversation_id: parent.id,
+          nesting_depth: 1,
+          agent_name: 'self'
+        })
+      )
+      parent.subagentsRunning = (parent.subagentsRunning ?? 0) + 1
+      writeUserInput(child, task)
+      startSession(child)
+      subagentRuns(parent, child, cmd).catch(crash)
+      return { content: `Created the following subagent: ${child.id}` }
+    }
+  }
+}
+async function subagentRuns(parent, child, cmd) {
+  const tool = commandTool(child, cmd)
+  writeStep(child, {
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    content: '',
+    toolCalls: [{ name: tool.name, args: tool.args }],
+    tokens: spend(child)
+  })
+  await runAtOnce(child, [tool])
+  writeStep(child, {
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    content: 'Subagent result',
+    tokens: spend(child)
+  })
+  fireStop(child, { terminationReason: 'NO_TOOL_CALL' })
+  parent.subagentsRunning--
+  enqueueSelfTurn(parent, 'Subagent done')
+}
+const CALLS_AT_ONCE = {
+  run_command: (c, cmd) => ({ ...commandTool(c, cmd), did: `Ran: ${cmd}`, shown: cmd }),
+  read_file: (c, file) => ({ ...readTool(file), did: `Read ${file}`, shown: file }),
+  subagent_runs: (c, cmd) => ({ ...subagentTool(c, cmd), did: 'A subagent is on it' })
+}
+async function atOnceScenario(turn, line, together = false) {
+  const c = turn.conv
+  const tools = line.split(' | ').map((written) => {
+    const [, name, rest] = /^(\w+): (.+)$/.exec(written.trim())
+    return CALLS_AT_ONCE[name](c, rest)
+  })
+  await modelCall(turn, { toolCalls: tools.map(({ name, args }) => ({ name, args })) })
+  const answers = await runAtOnce(c, tools, together)
+  const stopped = answers.find((a) => !a.allow && a.via !== 'api' && !a.withAnother)
+  if (stopped?.cancelled) throw CANCELLED
+  if (stopped) return declineTurn(turn, 'User declined the tool call')
+  const reply = answers.map((a, i) =>
+    a.allow
+      ? tools[i].did
+      : `Denied: ${tools[i].shown}.${a.insteadOfIt ? ` The user said to do this instead: ${a.insteadOfIt}` : ''}`
+  )
+  return finishTurn(
+    turn,
+    reply.join('\n'),
+    c.subagentsRunning ? { fullyIdle: false, ending: 'none' } : {}
+  )
 }
 async function askScenario(turn, spec) {
   const shownFirst = readSentinel('fake-agy-open-before-ask')
@@ -1886,6 +2128,8 @@ const SCENARIOS = {
   '/edit': editScenario,
   '/read': readScenario,
   '/bash': bashScenario,
+  '/at-once': (turn, line) => atOnceScenario(turn, line),
+  '/at-once-together': (turn, line) => atOnceScenario(turn, line, true),
   '/ask': askScenario,
   '/bg': backgroundScenario,
   '/bg-carry-on': carryOnScenario,
@@ -2567,23 +2811,22 @@ const API_METHODS = {
   },
   HandleCascadeUserInteraction: (body, res) => {
     const interaction = body.interaction ?? {}
-    const waiting =
-      pendingAsk &&
-      pendingAsk.conv.id === body.cascadeId &&
-      interaction.stepIndex === pendingAsk.position
+    const waiting = [...asksOpenAtOnce, ...(pendingAsk ? [pendingAsk] : [])].find(
+      (ask) => ask.conv.id === body.cascadeId && ask.position === interaction.stepIndex
+    )
     if (!waiting || fs.existsSync(sentinel('fake-agy-api-answers-fail')))
       return reply(res, 500, {
         code: 'internal',
         message: `input not registered for step ${interaction.stepIndex}`
       })
-    const answer = pendingAsk.fromApi(interaction)
+    const answer = waiting.fromApi(interaction)
     if (!answer)
       return reply(res, 400, {
         code: 'invalid_argument',
         message: 'interaction does not fit the waiting step'
       })
     reply(res, 200, {})
-    pendingAsk.resolve(answer)
+    waiting.resolve(answer)
   },
   UpdateConversationAnnotations: (body, res) => {
     if (!conversationExists(body.cascadeId)) return notFound(res, body.cascadeId)

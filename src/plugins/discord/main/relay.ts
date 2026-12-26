@@ -159,10 +159,13 @@ function typedIn(turn: Turn, typed: Typed[]): Set<Typed> {
   return taken
 }
 
+const NO_ASK_REACHED_THE_ROOM = 'none'
+
 export class DiscordRelay {
   private commands = 0
   private seenLive = new Set<string>()
   private posted = new Map<string, string>()
+  private lastAskInTheRoom = new Map<string, string>()
   private seenAsAsked = new Map<string, string>()
   private quietTexts = new Map<string, string[]>()
   private typedNotStarted = new Map<string, Typed[]>()
@@ -627,7 +630,13 @@ export class DiscordRelay {
     )
   }
 
-  private postAsk(tab: string, channelId: string, card: Card, stillAsked: () => boolean): void {
+  private postAsk(
+    tab: string,
+    channelId: string,
+    askId: string,
+    card: Card,
+    stillAsked: () => boolean
+  ): void {
     this.afterShownNotSent(
       tab,
       channelId,
@@ -635,7 +644,10 @@ export class DiscordRelay {
         void this.d.link
           .card(channelId, card)
           .then(
-            (ids) => ids.at(-1),
+            (ids) => {
+              this.lastAskInTheRoom.set(tab, askId)
+              return ids.at(-1)
+            },
             () => undefined
           )
           .then((messageId) => {
@@ -651,7 +663,8 @@ export class DiscordRelay {
     const channelId = this.d.askChannelOf(tab)
     if (!channelId || this.posted.get(tab) === ask.id || this.holds(tab)) return
     this.posted.set(tab, ask.id)
-    this.postAsk(tab, channelId, this.askCard(tab, ask), this.d.asks.stillAsks(tab, ask.id))
+    const stillAsked = this.d.asks.stillAsks(tab, ask.id)
+    this.postAsk(tab, channelId, ask.id, this.askCard(tab, ask), stillAsked)
   }
 
   askedAtItsState(tab: string, ask: PendingAsk): void {
@@ -674,7 +687,7 @@ export class DiscordRelay {
     }
     return this.d.asks.answerSession(tab, m.content, {
       toItsCard: open?.id === posted,
-      askId: posted,
+      askId: this.lastAskInTheRoom.get(tab) ?? (open && NO_ASK_REACHED_THE_ROOM),
       sayAsItsOwnMessage: () => this.handedAsAMessage(dest, m)
     })
   }
@@ -692,6 +705,7 @@ export class DiscordRelay {
 
   forget(tab: string): void {
     this.posted.delete(tab)
+    this.lastAskInTheRoom.delete(tab)
     this.seenAsAsked.delete(tab)
     this.answering.delete(tab)
     this.turnsEnded.delete(tab)

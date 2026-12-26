@@ -57,7 +57,6 @@ export type AnswerOutcome =
         | 'cannot-answer-this-kind'
         | 'on-its-way'
         | 'started-in-the-terminal'
-        | 'picks-may-still-be-ticked'
         | 'unsent-words-in-the-way'
         | 'not-this-ask'
         | 'only-in-the-terminal'

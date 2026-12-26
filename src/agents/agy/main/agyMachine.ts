@@ -5,6 +5,7 @@ import {
   backgroundTasksIn,
   interactionBody,
   pendingOf,
+  type ReadScreen,
   type AgyBackgroundTask,
   type InteractionReply,
   type PendingInteraction
@@ -105,11 +106,12 @@ export async function agyPendingAsk(
   machine: Machine,
   tmuxName: string,
   conversationId: string,
-  subagents: string[]
+  subagents: string[],
+  readScreen: ReadScreen
 ): Promise<PendingInteraction | undefined> {
   const ids = JSON.stringify(subagents)
   const read = record(await askAgyApi(machine, tmuxName, conversationId, 'read-ask', ids))
-  return pendingOf(String(read.conversationId), record(read.trajectory))
+  return pendingOf(String(read.conversationId), record(read.trajectory), readScreen)
 }
 
 // AGY§16 AGY§29

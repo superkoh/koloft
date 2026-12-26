@@ -228,6 +228,7 @@ export interface AgySessionDeps extends StoredSessionDeps {
   listedModels(account: string): Promise<ListedModel[] | undefined>
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
+  screenLines(tabId: string): Promise<string[] | undefined>
   browserEndpoint(tabId: string): string
   builtInStatusLine(account: string): StatuslinePaths | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
@@ -2347,6 +2348,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
     this.syncWakeupPending(run)
     this.publishBackground(run)
+    this.askCommands(run)
   }
 
   // AGY§11 AGY§12
@@ -3870,11 +3872,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   // AGY§16 AGY§29
   private async pendingIn(run: AgyRun, id: string): Promise<PendingInteraction | undefined> {
     const subagents = [...(run.knownChildren?.keys() ?? [])]
+    const screen = (): Promise<string[] | undefined> => this.deps.screenLines(run.tabId)
     if (run.remote) {
       const machine = this.deps.remote.machine(run.remote.host)
-      return agyPendingAsk(machine, run.remote.tmuxName, id, subagents)
+      return agyPendingAsk(machine, run.remote.tmuxName, id, subagents, screen)
     }
-    return run.api?.pending(id, subagents)
+    return run.api?.pending(id, subagents, screen)
   }
 
   // AGY§19 AGY§40
@@ -3948,6 +3951,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const askId = askIdOf(ask)
     run.answeredAsk = String(askId)
     if (askIdOf(run.waiting) === askId) run.waiting = undefined
+    const { conversationId, stepIndex } = ask.pending!
+    if ('permission' in reply && !reply.permission.allow)
+      this.dropTasks(run, [taskIdOfCall(`${conversationId}:${stepIndex}`)], [])
     return true
   }
 

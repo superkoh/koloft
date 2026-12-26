@@ -65,7 +65,6 @@ interface KeysTyped {
 
 export class KeyAnswers {
   private typed = new Map<string, KeysTyped>()
-  private ticksPressed = new Map<string, string>()
 
   constructor(private keys: AnswerKeys | undefined) {}
 
@@ -145,13 +144,6 @@ export class KeyAnswers {
     if (startedOn(ask)) return { refused: 'started-in-the-terminal' }
     if (!keys) return { refused: 'only-in-the-terminal' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
-    // AGY§14
-    const ticks = ask.questions.some((q) => q.picksSeveral)
-      ? JSON.stringify(ask.questions)
-      : undefined
-    if (ticks !== undefined && this.ticksPressed.get(tab) === ticks)
-      return { refused: 'picks-may-still-be-ticked' }
-    if (ticks !== undefined && answers.some((a) => 'picks' in a)) this.ticksPressed.set(tab, ticks)
     s.answered(reply)
     const pressed = refuses ? keys.refuse(ask.questions) : answerKeys(keys, ask.questions, answers)
     const stillWanted = (): boolean => !startedOn(ask)
@@ -187,7 +179,6 @@ export class KeyAnswers {
 
   gone(tab: string): void {
     this.typed.delete(tab)
-    this.ticksPressed.delete(tab)
   }
 }
 

@@ -45,6 +45,3 @@ what reached the agent: (nothing)
 
 ## Antigravity, read through its API (a tab on this Mac)
 never asks this: Koloft reads every Antigravity question that has options as one that takes own words (agyQuestion, AGY§14)
-
-## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
-never asks this: Koloft reads every Antigravity question that has options as one that takes own words (agyQuestion, AGY§14)
