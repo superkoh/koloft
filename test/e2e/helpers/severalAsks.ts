@@ -88,8 +88,13 @@ export interface RealSessionAsking {
   transcripts: () => string
 }
 
+const CLAUDE_ADDS_WHILE_IT_WRITES_A_FILE = /\.tmp\.\d+\.[0-9a-f]+$/
+
 function whatRanOrWasRead(s: RealSessionAsking): string[] {
-  const made = s.filesOutside().filter((file) => !file.endsWith('.txt'))
+  const made = s
+    .filesOutside()
+    .filter((file) => !file.endsWith('.txt'))
+    .map((file) => file.replace(CLAUDE_ADDS_WHILE_IT_WRITES_A_FILE, ''))
   const read = [...s.transcripts().matchAll(/text of (\w+-\d+)/g)].map((m) => m[1])
   return [...new Set([...made, ...read])].sort()
 }
