@@ -479,7 +479,10 @@ export class DiscordRelay {
     const [next, ...rest] = this.typedNotStarted.get(tab) ?? []
     this.typedNotStarted.set(tab, rest)
     const going = before === 'working' ? this.running.get(tab) : undefined
-    if (!going) this.replyLost.delete(tab)
+    if (!going) {
+      this.replyLost.delete(tab)
+      this.lastSendRefused.delete(tab)
+    }
     const run = going ?? { took: [], joinedByWordsNotHandedOver: false }
     this.running.set(tab, run)
     if (next) run.took.push(next)

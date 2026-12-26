@@ -1,4 +1,6 @@
 import type { ElectronApplication, Page } from '@playwright/test'
+import fs from 'fs'
+import path from 'path'
 import { test, expect, launchApp, osOutlets, pendingAttention, quitAndClose } from './helpers/app'
 import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
 import {
@@ -30,6 +32,7 @@ test.setTimeout(150_000)
 const OWNER = { id: '555', username: 'letian' }
 const CHANNEL = '222'
 const CONDUCTOR_STARTS_MS = 60_000
+const A_TURN_OUTLASTING_THE_CASE_MS = 600_000
 const SUDO_BOX = '.term-wrap .secret-modal'
 const SECRET_BAR = '[role="alertdialog"][aria-label="Secret ask"]'
 
@@ -313,6 +316,43 @@ for (const { butler, label, how } of [
       await fake.close()
     }
   })
+
+test('a digest the butler sends itself with koloft discord send that Discord refuses, in a turn that then ends without a word, leaves that turn marked at the Mac with a notification, and the butler reads the error', async ({
+  env
+}) => {
+  seedBinding(env)
+  fs.writeFileSync(
+    path.join(env.home, 'fake-claude-busy-ms'),
+    String(A_TURN_OUTLASTING_THE_CASE_MS)
+  )
+  const fake = await startFakeDiscord(env)
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await expect.poll(() => fake.identifies).toBe(1)
+    await waitConductorStarted(env, CONDUCTOR_STARTS_MS)
+    await butlerRepliesTo(fake, 'first words')
+    const { tabId } = await butlerRow(page)
+    await type(page, tabId, '/busy')
+    await expect.poll(async () => (await butlerRow(page)).status).toBe('working')
+    fake.failPostsIn[CHANNEL] = 'forbidden'
+    await type(page, tabId, '/koloft discord send -- the morning digest')
+    await expect
+      .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+      .toContain('koloft exit=1')
+    expect(await terminalText(page, tabId)).toContain('Discord answered 403')
+    expect(fake.failedPosts).toEqual([{ channelId: CHANNEL, how: 'forbidden' }])
+    expect(await doneMarks(page)).toEqual([])
+
+    await type(page, tabId, 'end the turn without a word')
+    await butlersTurnIsMarkedWithANotice(app, page)
+    expect(fake.failedPosts).toHaveLength(1)
+  } finally {
+    await quitAndClose(app)
+    await fake.close()
+  }
+})
 
 test('a question card of the butler’s that Discord refuses still leaves its question marked at the Mac', async ({
   env
