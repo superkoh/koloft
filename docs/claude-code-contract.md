@@ -4599,7 +4599,33 @@ other bullets of §9 were not re-measured on this build.
   `NEW_JOB_PERMISSION`) now stops at a question for each `mv` (the TUI box is in §14).
   That a scheduled run held there keeps its later runs "skipped: the last run is still
   open" until someone answers is inferred from `openRunOf` / `holdsTheNextRun`
-  (`src/shared/cronHistory.ts`, called from `cronRunner.ts`), not run. Issue #3219 tracks whether Koloft adds the rule.
+  (`src/shared/cronHistory.ts`, called from `cronRunner.ts`), not run.
+  - **The rule alone reaches outside the project, so Koloft adds it only beside a
+    `PreToolUse` check, and only for scheduled jobs in this mode (`jobMoves.ts`).**
+    2026-12-26, CC 2.1.358, linux-arm64 (the e2e sshd image, Docker `--network none`), `claude
+    -p --permission-mode acceptEdits`, a throwaway `HOME`, a stand-in Messages API, one run
+    per case. `deep/l` is a link to a folder outside the project. "Asks" is an entry in
+    `permission_denials`.
+
+    | command | the rule alone | the rule and the check |
+    | --- | --- | --- |
+    | `mv a.txt b.txt`, a quoted name with a space, a Chinese name, a folder | runs | runs |
+    | `mv deep d2 && touch d2/l/x`, as Bash or Monitor | runs, writes outside | asks |
+    | the same with `rm`, `cp`, `mv`, `echo … >`, or with `;`, a newline, `if … then` | runs, reaches outside | asks |
+    | `mv deep d2` and `touch d2/l/x` joined by a pipe or by "or" bars | runs (the `touch` failed or was skipped) | asks |
+    | `mv deep t/deep/l/secret t/`, also behind `timeout 5` | runs, takes the outside file | asks |
+    | `m''v`, `"mv"`, `\mv` in place of `mv` | the same as `mv` | asks |
+    | `$'\x6dv'`, `MV`, a backslash and a line break inside `mv`, `{ mv …; }`, `(mv …)`, `env mv`, `mv {a,b} c`, `mv deep/* t/` | asks | asks |
+    | `mv deep d2`, then `touch d2/l/x` as a second call of the same reply | the second asks | the second asks |
+    | `mv a.txt ../out/x`, `mv a.txt deep/l/x`, `mv a.txt ~/x` | asks | asks |
+
+    Claude Code checks each path before anything has moved, and it reads `mv` through
+    quotes, a backslash, `timeout`, `nice`, `nohup`, `time`, `command` and `!`. In the TUI
+    the check's `ask` draws the box with its reason ("Hook PreToolUse:Bash requires
+    confirmation for this command: …", `1. Yes / 2. No`) and fires `PermissionRequest`.
+    The same day on darwin-arm64 with zsh, the rule and the check together gave the same
+    answers on 12 of these commands. `grep mv a.txt` asks too: the check looks for the bare
+    word, not for what the line runs.
 - **Since 2.1.340 a `-p` run that cannot save its transcript says so on stderr only.**
   2026-12-09, CC 2.1.339 and 2.1.340 darwin-arm64, run directly in a throwaway `HOME` and
   `CLAUDE_CONFIG_DIR` (an `apiKeyHelper` key) against a stand-in Messages API, `claude -p`
@@ -7509,7 +7535,12 @@ with `koloft`, and printed nothing for that one. The prompt asked for a Bash
   guarded tool call, permission request or prompt is blocked (a `PermissionRequest`
   gets `behavior: "deny"`). Ignored for async hooks and on Stop, SubagentStop,
   TaskCompleted and TeammateIdle. Koloft's hook entries set nothing, so a gate hook
-  that fails to start fails open. The same in 2.1.299 (`strings`, 2026-10-14), plus a
+  that fails to start fails open. Run on 2.1.358 (2026-12-26, linux-arm64, `claude -p
+  --permission-mode acceptEdits`, a stand-in API): a `PreToolUse` command that exits 1 let
+  `mv` run; with `onFailure: "block"` that command, and one that does not exist, stopped
+  every Bash call ("failed; blocking because onFailure is "block""). The check in
+  `jobMoves.ts` sets `block`, and asks when `tr`, `sed` or `grep` is missing, as a shell
+  script that lacks one still exits 0. The same in 2.1.299 (`strings`, 2026-10-14), plus a
   Windows-only case; the 2.1.299 changelog's "actions a plugin hook can block are
   refused when the hook cannot be handed them" is about a plugin's hooks module
   (strings keyed `tool.call`, `tool.check`, `classic.PreToolUse`), not a settings-file
@@ -7558,8 +7589,8 @@ with `koloft`, and printed nothing for that one. The prompt asked for a Bash
   another call from the same response is already waiting.", "returned
   permissionDecision=defer for one of several calls in a message, so the call is
   refused" and "a PreToolUse hook rewrote the input; the rewrite is discarded and the
-  call refused" (the 2.1.349 changelog's fixes for `-p` and SDK sessions). Koloft's only
-  `PreToolUse` hook, `shell-before`, writes its look at the folder to a file and prints
+  call refused" (the 2.1.349 changelog's fixes for `-p` and SDK sessions). Koloft's
+  `PreToolUse` hook `shell-before` writes its look at the folder to a file and prints
   nothing, so it never defers or rewrites a call (`claudeHooks.ts`, read from the code).
 
 ## §16 `claude --version` and `claude update`

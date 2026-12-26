@@ -33,6 +33,7 @@ import {
 } from '../../../main/hookFiles'
 import { playwrightOutputDir } from '../../../main/browserControlEnv'
 import type { ClaudeForATab } from './claudeProgram'
+import { withFileMoves } from './jobMoves'
 
 export interface ClaudeHookPaths {
   hookScript: string
@@ -532,6 +533,6 @@ export function writeTabHookSettings(
   if (conductor) settings.crossSessionInbound = 'accept'
   setForItsProgram(settings, claude)
   const out = path.join(paths.settingsDir, `${tabId}.json`)
-  fs.writeFileSync(out, JSON.stringify(settings))
+  fs.writeFileSync(out, JSON.stringify(withFileMoves(settings, claude.mayMoveFiles)))
   return out
 }
