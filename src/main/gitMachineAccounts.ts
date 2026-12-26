@@ -90,6 +90,10 @@ function healthOf(a: GitAccount, { hadToken, reply }: MachineAnswer): AccountHea
   return said === 'ok' && !hadToken ? 'unknown' : said
 }
 
+export function keyOnMachine(a: GitAccount): string {
+  return a.gcmNamespace ? `gcm-store/${a.gcmNamespace}` : `secrets/${fileNameOf(a.id)}`
+}
+
 export class GitMachineAccounts {
   private facts = new Map<string, MachineFacts>()
   private loginPaths = new Map<string, { until: number; path: Promise<string> }>()
@@ -186,13 +190,17 @@ export class GitMachineAccounts {
     return answers.length === asks.length ? answers : 'unknown'
   }
 
-  async health(machine: string, accounts: GitAccount[]): Promise<Map<string, AccountHealth>> {
+  async health(
+    machine: string,
+    accounts: GitAccount[],
+    inStep = true
+  ): Promise<Map<string, AccountHealth>> {
     const asks = accounts.flatMap((account) => {
       const url = whoAmIUrl(apiTargetOf(account))
       return url ? [{ account, url }] : []
     })
     if (!asks.length) return new Map()
-    const answers = await this.askPlatforms(machine, asks)
+    const answers = inStep ? await this.askPlatforms(machine, asks) : 'offline'
     return new Map(
       asks.map(({ account }, i) => [
         account.id,
@@ -223,11 +231,8 @@ export class GitMachineAccounts {
     return accesses.some((x) => x.kind === 'offline') ? null : accesses
   }
 
-  async forget(machine: string, a: GitAccount): Promise<GitAccountRemoveResult> {
-    const r = await this.run(machine, FORGET_SECRETS, [
-      a.gcmNamespace ? '' : fileNameOf(a.id),
-      a.gcmNamespace ?? ''
-    ])
+  async forget(machine: string, keys: string[]): Promise<GitAccountRemoveResult> {
+    const r = await this.run(machine, FORGET_SECRETS, keys)
     return r.code === 0 ? { ok: true } : { ok: false, problem: problemOf(r) }
   }
 

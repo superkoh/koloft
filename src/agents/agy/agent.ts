@@ -128,7 +128,7 @@ export const agent = {
     // AGY§21
     listsTheModelsAnAccountCanRun: true,
     // AGY§14
-    aMouseClickCanAnswerItsDialog: false,
+    aMouseClickCanAnswerItsDialog: true,
     // AGY§29
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
     itsTabOnAnotherMachineOpensOnlyOnceItsSettingsThereAreRead: true,

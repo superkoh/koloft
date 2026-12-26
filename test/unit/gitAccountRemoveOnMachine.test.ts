@@ -247,32 +247,34 @@ describe('removing a git account kept on this Mac', () => {
 
   it('keeps a browser-signed-in account listed and says so when the login tool cannot erase its sign-in, and a try once the store lets go removes it', async () => {
     const gcmHome = tempFolderGoneAfterTheTest('koloft-gcm-home-')
-    const store = path.join(path.dirname(keychainFile), 'gcm-store', 'fake-gcm-store.json')
-    fs.mkdirSync(path.dirname(store), { recursive: true })
-    fs.writeFileSync(store, JSON.stringify({ [dave.gcmNamespace!]: DAVE_SIGN_IN }))
+    const store = path.join(path.dirname(keychainFile), 'gcm-store')
+    const davesFolder = path.join(store, dave.gcmNamespace!)
+    const davesSignIn = path.join(davesFolder, 'fake-gcm-credential.json')
+    fs.mkdirSync(davesFolder, { recursive: true })
+    fs.writeFileSync(davesSignIn, JSON.stringify(DAVE_SIGN_IN))
     saveSettings({ gitAccounts: [dave] })
     process.env.KOLOFT_TEST_GCM = FAKE_GCM
     process.env.KOLOFT_FAKE_GCM_HOME = gcmHome
     try {
       const s = service()
-      fs.chmodSync(store, 0o400)
+      fs.chmodSync(davesFolder, 0o500)
       try {
         const refused = await s.remove(dave.id)
         expect(refused.ok).toBe(false)
         expect(refused.ok === false && refused.problem).toBeTruthy()
       } finally {
-        fs.chmodSync(store, 0o600)
+        fs.chmodSync(davesFolder, 0o700)
       }
       expect(listedHere()).toEqual(['dave'])
-      expect(JSON.parse(fs.readFileSync(store, 'utf8'))[dave.gcmNamespace!]).toEqual(DAVE_SIGN_IN)
+      expect(JSON.parse(fs.readFileSync(davesSignIn, 'utf8'))).toEqual(DAVE_SIGN_IN)
 
       expect(await s.remove(dave.id)).toEqual({ ok: true })
       expect(listedHere()).toEqual([])
-      expect(JSON.parse(fs.readFileSync(store, 'utf8'))[dave.gcmNamespace!]).toBeUndefined()
+      expect(fs.existsSync(davesSignIn)).toBe(false)
     } finally {
       delete process.env.KOLOFT_TEST_GCM
       delete process.env.KOLOFT_FAKE_GCM_HOME
-      fs.rmSync(path.dirname(store), { recursive: true, force: true })
+      fs.rmSync(store, { recursive: true, force: true })
     }
   })
 

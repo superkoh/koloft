@@ -71,6 +71,14 @@ export function listGitPicks(machine?: string): GitRepoPick[] {
   return scopeOf(machine).picks
 }
 
+export function listLeftoverKeys(machine: string): string[] {
+  return scopeOf(machine).leftoverKeys ?? []
+}
+
+export function setLeftoverKeys(machine: string, leftoverKeys: string[]): void {
+  saveScope(machine, { leftoverKeys })
+}
+
 export function setGitPick(repoKey: string, id: string | null, machine?: string): void {
   const rest = listGitPicks(machine).filter((p) => p.repo !== repoKey)
   if (id !== null && !findGitAccount(id, machine)) return
