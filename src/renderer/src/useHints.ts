@@ -16,6 +16,11 @@ import { panelIsOpen, panelTabId, useStore } from './store'
 import { updateSettings } from './components/settings/useSettingsUpdate'
 
 const HINT_GAP_AFTER_DISMISS_MS = 2000
+const ABOUT_THE_TAB_ON_SCREEN = ['workbench', 'agent-web']
+
+interface QueuedHint extends HintFire {
+  tabOnScreen: string | null
+}
 
 type State = ReturnType<typeof useStore.getState>
 
@@ -39,7 +44,7 @@ function snapOf(s: State): HintSnapshot {
 }
 
 export function useHints(): ActiveHint | null {
-  const [queue, setQueue] = useState<HintFire[]>([])
+  const [queue, setQueue] = useState<QueuedHint[]>([])
   const [active, setActive] = useState<{
     id: string
     selector: string
@@ -51,9 +56,9 @@ export function useHints(): ActiveHint | null {
   const sidebarHidden = useStore((s) => s.settings.sidebarHidden)
 
   const enqueue = useCallback((f: HintFire): void => {
-    const st = useStore.getState().settings
+    const { settings: st, activeTabId: tabOnScreen } = useStore.getState()
     if (st.hintsOff || st.hintsSeen.includes(f.id)) return
-    setQueue((q) => (q.some((x) => x.id === f.id) ? q : [...q, f]))
+    setQueue((q) => (q.some((x) => x.id === f.id) ? q : [...q, { ...f, tabOnScreen }]))
   }, [])
 
   useEffect(() => {
@@ -66,6 +71,7 @@ export function useHints(): ActiveHint | null {
     if (active || queue.length === 0) return undefined
     const next = queue[0]
     let done = false
+    let aDialogClosed = false
     let stopWaitingOnTheDialog: (() => void) | undefined
     const drop = (): void => {
       done = true
@@ -79,24 +85,35 @@ export function useHints(): ActiveHint | null {
       if (aDialogIsOpen()) {
         stopWaitingOnTheDialog ??= onceNoDialogIsOpen(() => {
           stopWaitingOnTheDialog = undefined
+          aDialogClosed = true
           tryShow()
         })
         return
       }
+      if (ABOUT_THE_TAB_ON_SCREEN.includes(next.id) && next.tabOnScreen !== st.activeTabId)
+        return drop()
       if (next.id === 'workbench') {
         if (!mainHasAnsweredPanelState(st)) return
         if (panelShownOf(st)) return drop()
       }
+      let { selector } = next
       if (next.id === 'approval') {
-        const asking = st.sessions.find((x) => rowSelector(x.tabId) === next.selector)
-        if (!asking || !asksOffScreen(asking, st.activeTabId)) return drop()
+        const asking = st.sessions
+          .filter((x) => asksOffScreen(x, st.activeTabId))
+          .map((x) => rowSelector(x.tabId))
+        if (asking.length === 0) return drop()
+        if (!asking.includes(selector)) selector = asking[0]
       }
-      if (!document.querySelector(selectorOf(next, panelShownOf(st), st.settings.sidebarHidden)))
-        return
+      const target = selectorOf(
+        { id: next.id, selector },
+        panelShownOf(st),
+        st.settings.sidebarHidden
+      )
+      if (!document.querySelector(target)) return aDialogClosed ? drop() : undefined
       const seen = st.settings.hintsSeen
       drop()
       updateSettings({ hintsSeen: [...seen, next.id] })
-      setActive({ ...next, ...tipNumber(seen, onIn(st.settings)) })
+      setActive({ id: next.id, selector, ...tipNumber(seen, onIn(st.settings)) })
     }
     const t = setTimeout(tryShow, Math.max(0, readyAt - Date.now()))
     const off = useStore.subscribe(tryShow)
