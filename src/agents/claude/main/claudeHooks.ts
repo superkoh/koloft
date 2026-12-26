@@ -64,6 +64,7 @@ export const START_IN_STATUS_LOG = 'inStatusLog'
 export const FROM_SESSION_FIELD = 'fromSession'
 export const TO_SESSION_FIELD = 'toSession'
 export const SENT_TO_A_SESSION_EVENT = 'sent'
+export const PROMPT_ID_FIELD = 'promptId'
 
 const ASK_WAITS_UP_TO_AN_HOUR_S = 3600
 const ASK_GIVES_UP_A_MINUTE_BEFORE_CLAUDE_ENDS_IT_S = ASK_WAITS_UP_TO_AN_HOUR_S - 60
@@ -95,6 +96,10 @@ session_id() {
     head -1 |
     sed 's/.*"\\([^"]*\\)"$/\\1/' |
     tr -d '"\\\\[:cntrl:]'
+}
+# CC§2
+prompt_id_field() {
+  printf '%s' "$input" | LC_ALL=C sed -n -E 's/.*"prompt_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9-]+)".*/,"${PROMPT_ID_FIELD}":"\\1"/p'
 }
 # CC§11 CC§13
 session_taking_messages() {
@@ -322,7 +327,7 @@ case "$event" in
         [ -n "$from" ] && from=',"${FROM_SESSION_FIELD}":"'"$from"'"'
         ;;
     esac
-    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s","at":%s%s%s%s}\\n' "$tab" "$event" "$sid" "$msg" "$tm" "$(date +%s)" "$bgl" "$crons" "$from" >> "$log"
+    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s","at":%s%s%s%s%s}\\n' "$tab" "$event" "$sid" "$msg" "$tm" "$(date +%s)" "$(prompt_id_field)" "$bgl" "$crons" "$from" >> "$log"
     if [ "$event" = "prompt" ]; then
       shell_wrote_by_finished_background_commands
       # CC§13 CC§19 ADR-0028

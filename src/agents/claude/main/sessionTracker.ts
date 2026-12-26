@@ -708,6 +708,7 @@ interface Tracked {
   openWhenTheNextPromptCame?: TalkTurn
   turnStoppedWithEsc?: TalkTurn
   itsMachineSaysEscAt?: number
+  promptIdStoppedWithEsc?: string
   rowStoppedForTheEscAt?: number
   promptedSinceBind: boolean
   fresh: boolean
@@ -939,7 +940,7 @@ export class SessionTracker extends EventEmitter<{
     if (event.type === 'prompt' && event.cutShortBeforeItWasRead) {
       if (!t) return
       t.statusSeq++
-      if (t.rowStoppedForTheEscAt === t.itsMachineSaysEscAt) return
+      if (t.rowStoppedForTheEscAt === t.itsMachineSaysEscAt) return this.runtime.clearFailed(tabId)
       this.applyStatus(t, 'working')
       this.stopTheRowForTheEsc(t)
       return
@@ -2189,12 +2190,19 @@ export class SessionTracker extends EventEmitter<{
     this.applyStatus(t, 'ended', this.judgeReported(t))
   }
 
-  escCutItsTurnShortAfter(tabId: string, hookRanAtSeconds: number): boolean {
+  // CC§2
+  escCutItsTurnShortAfter(tabId: string, hookRanAtSeconds: number, promptId?: string): boolean {
     const t = this.tracked.get(tabId)
     if (t?.itsMachineSaysEscAt === undefined) return false
     const open = t.turns.open()
-    const aNewerTurnIsOpen = !!open && open !== t.turnStoppedWithEsc
-    return !aNewerTurnIsOpen && hookRanAtSeconds * 1000 <= t.itsMachineSaysEscAt
+    if (open && open !== t.turnStoppedWithEsc) return false
+    const stoppedId = t.promptIdStoppedWithEsc
+    if (promptId && promptId === stoppedId) return true
+    const hookRanAt = hookRanAtSeconds * 1000
+    const isOfAnotherTurn = !!promptId && !!stoppedId
+    return isOfAnotherTurn
+      ? cameAfterTheStop(t.itsMachineSaysEscAt, hookRanAt)
+      : hookRanAt <= t.itsMachineSaysEscAt
   }
 
   private async tailSubagents(t: Tracked): Promise<boolean> {
@@ -2456,6 +2464,7 @@ export class SessionTracker extends EventEmitter<{
           if (at > t.lastInterruptTs) t.lastInterruptTs = at
           t.turnStoppedWithEsc = t.turns.open()
           t.itsMachineSaysEscAt = recordTime(obj)
+          t.promptIdStoppedWithEsc = obj.promptId
           return 'interrupt'
         }
         return null

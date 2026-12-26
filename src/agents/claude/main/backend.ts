@@ -102,6 +102,7 @@ import {
   hookSettings,
   FROM_SESSION_FIELD,
   KOLOFT_ALLOW_RULE,
+  PROMPT_ID_FIELD,
   allowEveryToolOf,
   readAnythingIn,
   HANDOVER_CHARS_A_HOOK_PASSES_WHOLE,
@@ -1551,6 +1552,7 @@ export class ClaudeBackend implements SessionBackend {
       wrote?: unknown
       level?: unknown
       at?: unknown
+      [PROMPT_ID_FIELD]?: string
     }
     obj.tabId = this.liveTabFor(obj)
     if (!obj.tabId || !this.d.pty.get(obj.tabId)?.alive) return
@@ -1583,9 +1585,16 @@ export class ClaudeBackend implements SessionBackend {
       this.commandsNotTakenYet.delete(obj.tabId)
       if (obj.fromBeforeThisRun) event.beganBeforeThisRun = true
     }
+    const askedInItsTurn = event?.type === 'asked' ? event.ask : undefined
     const cutShortSince =
-      typeof obj.at === 'number' && this.d.tracker.escCutItsTurnShortAfter(obj.tabId, obj.at)
-    if (cutShortSince && (event?.type === 'asked' || event?.type === 'notify')) return
+      typeof obj.at === 'number' &&
+      this.d.tracker.escCutItsTurnShortAfter(
+        obj.tabId,
+        obj.at,
+        askedInItsTurn?.prompt_id ?? obj[PROMPT_ID_FIELD]
+      )
+    const mayOutliveTheTurn = !!askedInItsTurn?.agent_id
+    if (cutShortSince && !mayOutliveTheTurn && (askedInItsTurn || event?.type === 'notify')) return
     if (cutShortSince && event?.type === 'prompt') event.cutShortBeforeItWasRead = true
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj, cutShortSince)

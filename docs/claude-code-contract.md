@@ -1075,14 +1075,21 @@ Unless a bullet below says more, it is inferred, not checked.
     turns, each ending under its own line's id.
   - `/exit`, run by the TUI itself, wrote records with a new `promptId` and fired no
     UserPromptSubmit.
+  - A message from another session, written to the messaging socket (§13) 0 s and 0.2 s
+    after an Esc on an AskUserQuestion dialog, and 0.05 s after an Esc while text
+    streamed: its UserPromptSubmit and its record carried a new id, the interrupt record
+    the stopped turn's. The interrupt record is stamped about 0.05 s after the key, so
+    the 0 s message was enqueued before it. 2026-12-26, CC 2.1.358, darwin-arm64, the
+    same kind of setup, one run each.
 
-  Koloft dependents: the Esc guard (`interruptTurn` in
-  `src/agents/claude/main/sessionTracker.ts`) compares the interrupt record's time with
-  the turn's time on this Mac (issues #3342 and #3748); the hook script's log line does
-  not carry `prompt_id` today. A remote machine runs the same hook script
+  Koloft dependents: the hook script writes `prompt_id` on its `prompt`, `stop` and
+  `notify` lines, and `escCutItsTurnShortAfter` in
+  `src/agents/claude/main/sessionTracker.ts` compares it with the interrupt record's
+  `promptId`, for a report read after the Esc. The Esc guard for a record read after a
+  later prompt (`interruptTurn`) still compares the record's time with the turn's time on
+  this Mac (issues #3342 and #3748). A remote machine runs the same hook script
   (`claudeMachinePackage.ts` ships `HOOK_SCRIPT`), and its hook log and transcript are
-  copied to the Mac by rsync (`src/main/remote/sync.ts`), so a field the script adds would
-  reach a remote tab the same way (read from the code, not run in a remote tab).
+  copied to the Mac by rsync (`src/main/remote/sync.ts`).
 - **A pasted image appears in the text as the TUI placeholder** `[Image #1]`,
   `[Image #2]` or a bare `[Image]`, also inside `<command-args>` (from a user bug
   report: `/goal <pasted image>`). **A paste that is only an image path still becomes
