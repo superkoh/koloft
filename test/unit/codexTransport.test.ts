@@ -432,6 +432,26 @@ require(${JSON.stringify(binary)});
     })
   })
 
+  it('a stop ends the app-server where ps cannot even be started, as in a macOS sandbox that forbids it: there the call that starts ps throws', async () => {
+    let appServer!: number
+    const client = new CodexRpc({
+      binary,
+      cwd: directory,
+      started: (child) => (appServer = child.pid!)
+    })
+    cleanups.push(() => client.close())
+    await client.request('thread/list')
+    const psThatCannotStart = path.join(directory, 'ps-that-cannot-start')
+    await fs.mkdir(psThatCannotStart)
+    await fs.symlink('ps', path.join(psThatCannotStart, 'ps'))
+    const pathBefore = process.env.PATH
+    process.env.PATH = `${psThatCannotStart}:${pathBefore}`
+    cleanups.push(async () => void (process.env.PATH = pathBefore))
+    expect(() => spawn('ps')).toThrow('spawn ELOOP')
+    await Promise.allSettled([client.close()])
+    expect(processAlive(appServer)).toBe(false)
+  })
+
   it('a stop of an app-server whose processes all stay in its own group reads the process list once, so a slow ps delays it by one read, not one per check that it ended', async () => {
     const client = rpc()
     await client.request('thread/list')

@@ -33,6 +33,7 @@ import {
   perlRunsOn,
   systemToolsWithoutPerl
 } from './helpers/perlOnPath'
+import { NODE_ENDS_WITH_THIS_TEST } from './helpers/endsWithThisTest'
 import { skillTurnThatCallsATool } from './helpers/skillTurn'
 import { MACHINE_CLAUDE } from '../../src/agents/claude/main/advisorOnFable'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
@@ -810,7 +811,10 @@ function box(
   fs.mkdirSync(m, { recursive: true })
   fs.writeFileSync(path.join(m, 'tmux.conf'), TMUX_CONF)
   fs.writeFileSync(path.join(m, STATUS_RELAY_FILE), STATUS_RELAY_PY)
-  fs.writeFileSync(path.join(m, BROWSER_RELAY_FILE), BROWSER_RELAY_JS)
+  fs.writeFileSync(
+    path.join(m, BROWSER_RELAY_FILE),
+    `${BROWSER_RELAY_JS}${NODE_ENDS_WITH_THIS_TEST}\n`
+  )
   fs.mkdirSync(path.join(m, 'bin'))
   fs.writeFileSync(path.join(m, 'bin', 'claude'), MACHINE_CLAUDE, { mode: 0o755 })
   fs.writeFileSync(
