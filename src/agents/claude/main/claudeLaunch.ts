@@ -445,7 +445,7 @@ export async function launchClaudeOnMachine(
   return {
     ok: true,
     spawnCwd: opened.spawnCwd,
-    cwd: spec.cwd ?? spec.root,
+    cwd: spec.root,
     conductor: !!spec.conductor,
     shell: opened.shell,
     launchCommand: (tabId) =>
