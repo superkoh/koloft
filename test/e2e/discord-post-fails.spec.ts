@@ -325,7 +325,7 @@ const SILENT_TURNS: {
   butler: BackendId
   label: string
   ending: string
-  lines: (send: string, answer: string) => string[]
+  lines: (send: string, answer: string, env: E2EEnv) => string[]
   end: (page: Page, tab: string) => Promise<void>
 }[] = [
   {
@@ -346,7 +346,9 @@ const SILENT_TURNS: {
     butler: 'agy',
     label: 'Antigravity',
     ending: 'is stopped with Esc before it says a word, its end never reported',
-    lines: (send) => [`/koloft ${send}`],
+    lines: (send, _answer, env) => [
+      `/bash echo ${MODEL_CALL_OUTLASTING_THE_CASE_MS} > "${path.join(env.home, 'fake-agy-delay')}"; koloft ${send}`
+    ],
     end: pressEsc
   }
 ]
@@ -372,13 +374,9 @@ for (const { butler, label, ending, lines, end } of SILENT_TURNS)
         path.join(env.home, 'fake-claude-busy-ms'),
         String(A_TURN_OUTLASTING_THE_CASE_MS)
       )
-      fs.writeFileSync(
-        path.join(env.home, 'fake-agy-delay'),
-        String(MODEL_CALL_OUTLASTING_THE_CASE_MS)
-      )
       fake.failPostsIn[CHANNEL] = 'forbidden'
       const send = `discord send -- the morning digest > "${answer}" 2>&1`
-      for (const line of lines(send, answer)) await type(page, tabId, line)
+      for (const line of lines(send, answer, env)) await type(page, tabId, line)
       await expect
         .poll(() => (fs.existsSync(answer) ? fs.readFileSync(answer, 'utf8') : ''), {
           timeout: 30_000
