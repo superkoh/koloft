@@ -4764,6 +4764,43 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   - Through Koloft, 0.179.0 and 0.180.0 real TUIs: a tab cut at an approval by v0.85.0
     and opened by v0.86.0's code took none of three messages; with `thread/queue/start`
     sent after the resume and after each `thread/queue/add` it took each once, in order.
+- **`thread/queue/start` sent right after `turn/completed` `interrupted` runs what waited;
+  the owner's `codex queue` messages go with it, their Tab queue does not.** 2026-12-25, the
+  real TUI of 0.180.0 and 0.161.0 in a pty behind a relay to one `app-server --stdio`, a
+  throwaway `HOME` and `CODEX_HOME` with a made-up key, a stand-in model; one run per cell,
+  the same on both builds where both ran:
+  - Esc while the model is awaited (both), a command runs (0.180.0), an approval (both) or a
+    question (0.180.0) is open: the TUI sends `turn/interrupt` (once, with an approval open,
+    0.180.0 answered it `{"decision":"cancel"}` instead), and `turn/completed` `interrupted`
+    comes 2-60 ms later. `thread/queue/start` sent then was answered
+    `inProgress` within 3 ms, and the two or three waiting messages ran once each, in
+    order. With nothing waiting it was refused "queue is empty" and the TUI drew nothing
+    of it.
+  - An Esc in the turn of one waiting message holds the rest again; another
+    `thread/queue/start` starts the next one. Ctrl+C mid-turn is the same `turn/interrupt`,
+    so with one message waiting, the second Ctrl+C stops that message's turn and only the
+    third quits.
+  - `codex queue --thread <id> --message ...` from another terminal lands in the same queue
+    under a UUID as `clientUserMessageId`. It ran too, first when it was added first. With
+    `queuedSubmissionId` naming the later message, that one ran first and the `codex queue`
+    one followed by itself (0.180.0), so naming one does not hold the others back.
+  - Text queued in the TUI with Tab is not in `thread/queue/list`: the Esc puts it back into
+    the composer, unsent. A draft typed but not sent stays there too (0.180.0).
+  - Text sent with Enter mid-turn goes out as `turn/steer` with a `clientUserMessageId`, and
+    is read once a `userMessage` item carries that id as `clientId`. While a command runs it
+    waits ("press esc to interrupt and send immediately"): the Esc then makes the TUI send
+    `turn/interrupt` and, 1-61 ms after `turn/completed`, its own `turn/start` with every
+    unread text joined by line feeds, under a new id. Left alone, that turn ran first and the
+    waiting queue followed by itself (both). With a `thread/queue/start` sent at once, 0.180.0
+    began the queue's message first and took the owner's text into that same turn; on 0.161.0
+    the TUI was first. Ctrl+C puts the unread text back into the composer, sends no
+    `turn/start`, and the queue stays held (both).
+  - `thread/queue/add` and `thread/queue/start` sent right after the TUI's `turn/interrupt`
+    or `cancel`, before `turn/completed`: the start is answered `inProgress` once the turn
+    has ended, and the message ran at once and once, alone or behind one already waiting
+    (both).
+  - No `turn/interrupt` and no `turn/completed`: `/quit` mid-turn (both), Ctrl+D or `/new`
+    mid-turn, and the app-server stopped by closing stdin and SIGTERM (0.180.0).
 - **The TUI opens a second, ephemeral thread** (`thread/start` with id
   `temporary-structured-…`) to write a title. `thread/queue/add` on it is refused:
   "ephemeral thread does not support queued submissions".
@@ -5622,15 +5659,33 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   the turn.
 - **On a remote tab the TUI can still count its task as running more than a second after
   Koloft has seen `turn/completed`** (2026-12-11, Codex CLI 0.169.0 on the Docker lab
-  machine behind the jump host, a stand-in Responses server, the TUI in tmux there with
-  `--remote` through Koloft on the Mac; E-SSH-58 run 11 times with a wait for Koloft's
+  machine behind the jump host, a stand-in Responses server, the TUI on the Mac with
+  `--remote` through Koloft; E-SSH-58 run 11 times with a wait for Koloft's
   turn to read over). Twice, `/new` typed right after Koloft read the turn over and CR
   sent 1 s later were refused ("'/new' is disabled while a task is in progress"). In
   one of them the rollout's `task_complete` was at 55.674, Koloft read the turn over at
   55.98 and the CR went at 57.05. The TUI had drawn the turn's last reply but not its
   "Worked for …" line yet; that line came after the refusal. With a wait for that line
-  as well, 30 runs in a row had no refusal. Whether the time goes in the SSH hops back to the TUI
-  or inside the TUI is not probed yet, and a local tab was not measured.
+  as well, 30 runs in a row had no refusal.
+- **That time goes inside the TUI, on the Mac, when the machine's project is under `/home`**
+  (2026-12-25, a turn with one command the person approves, a stand-in model).
+  - On the lab machine (`/home/kuser/proj`), with every frame logged: Koloft sent the TUI
+    `turn/completed` with nothing queued before it, and the TUI sent its next request
+    1.3–1.8 s later on 0.177.3 (every one of 7 runs) and 1.7–2.2 s later on 0.180.0 (every
+    one of 6). A tab on this Mac: 0–0.4 s (one run).
+  - With no Koloft and no SSH: the TUI on an app-server on the same Mac, a relay between
+    them that only renames the project folder in each frame. Named `/home/kuser/proj`,
+    "Worked for …" came 0.73–0.84 s after `turn/completed` on 0.177.3 (3 runs) and 0.91 s on
+    0.180.0 (2 runs); named `/srv/kuser/proj`, 0.01 s (0.177.3, 2 runs); named
+    `/home/kuser/proj` with the TUI not allowed to look up `/home` (`sandbox-exec`, `deny
+    file-read-metadata`), 0.0 s (0.177.3, one run). So the time is the TUI looking the
+    machine's folder up on the Mac, where one look under `/home` takes about 15 ms
+    (PLATFORM§105).
+  - A turn of 8 commands with nothing to approve, then 300 streamed pieces, ended 0.34 s late
+    on 0.177.3 and 0.01 s late on 0.180.0 (one run each). Typed letters showed in 3–4 ms in
+    every case.
+  - `/new` and CR sent inside that time: refused on 0.177.3 (6 of 18 runs of E-SSH-66), taken
+    on 0.180.0 (12 of 12).
 - **CR runs the popup's first entry**: `/co` + CR compacted. **Esc after typing closes
   the popup and keeps the text, and CR then runs exactly what was typed**: `/co`, Esc,
   CR showed "Unrecognized command '/co'" and sent nothing; `/compact`, Esc, CR and

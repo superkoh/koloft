@@ -117,11 +117,11 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     `koloft open` on it inside its turn, before the question, then deletes the file),
     `-prompt-cache` (JSON sent as the status line's `prompt_cache`, `null` while absent;
     while it exists every ordinary prompt's Stop is followed by a status line run, CC§6),
-    `-asks-when-koloft-speaks` (holds a typed line, such as an `/ask`: a peer message with
-    Koloft's own opening, or (fake-claude only) the owner's `[Discord]` words, runs that
-    line in its place, its UserPromptSubmit hook given that message, so a conductor's hook
-    waits on the question it asks then; fake-codex and fake-agy read their own
-    `fake-codex-…` and `fake-agy-…` file for Koloft's opening, from the home they run in),
+    `-asks-when-koloft-speaks` (holds a typed line like `/ask`, for every session of the
+    home, or one with `-<session id>` added: a peer message with Koloft's opening, or the
+    owner's `[Discord]` words, runs it instead, its UserPromptSubmit hook given that
+    message, so a conductor's hook waits on its question; fake-codex and fake-agy read
+    `fake-codex-…` and `fake-agy-…`, for Koloft's opening, from the home they run in),
     `-task-line` (holds a typed line, such as an `/ask`: the next launch in that home given a
     task after `--`, whichever session it is, runs that line in its place, inside the turn
     the task opens, then deletes the file).
