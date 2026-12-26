@@ -3634,6 +3634,8 @@ it runs `/usr/bin/security`, so the Keychain sees that program and never agy's p
   `artifactReviewPolicy`, `colorScheme`, `agentMode` (1.4.0 and 1.6.4 each). `colorScheme:
   "adaptive"`, new in 1.5.23, does it on 1.4.0 and 1.5.16. An unknown `model` does not: agy
   shows a warning, runs on its own default and leaves the file as it is.
+- `colorScheme` may name a file in `<gemini_dir>/antigravity-cli/themes/` (since 1.6.0). With
+  that file it starts; in a folder without it the same setting opens "Settings Error" (1.6.4).
 - `-p` and `models` go on with the defaults and exit 0. The log says it: "failed to load
   cli settings, using defaults: invalid settings: …", and "CLI settings initialized" either
   way. `agy --gemini_dir=<a new folder holding only settings.json> --log-file=<file> models`
