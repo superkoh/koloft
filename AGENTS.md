@@ -305,8 +305,7 @@ Working principles:
 - When work is split across agents or a Workflow: fan out by slices of work, never one
   agent per finding — a handful per phase — and say how many before launching. In
   Claude Code, every brief and every Workflow step prompt starts with the shell-rule
-  block below, word for word: an Explore agent never sees this file, and agents whose brief lacked the block
-  were refused 2–3 times as often. An agent
+  block below, word for word: an Explore agent never sees this file. An agent
   writes only patches or code, in a scratch folder of its own, the test agent aside.
 - Hand-testing on a real machine is driven one case at a time through
   your question tool (the table at the top), never as a wall of text. The steps to carry out go inside the
@@ -327,8 +326,8 @@ Working principles:
   has its own profile (`koloft-dev`), so an installed Koloft on the same machine stays
   open.
 - Four setup steps, each with a silent failure mode:
-  - `npm run rebuild` before the first run, and again after any change to the Electron
-    or node-pty version — otherwise the app crashes on launch with an ABI mismatch.
+  - `npm run rebuild` after each install: it makes the node-pty files the packaged app
+    ships. A dev build runs without them; `packaged-app.spec.ts` does not.
   - A fresh git worktree has no `node_modules` of its own and Node silently resolves up
     to the parent checkout's. Each agent's SessionStart hook (`scripts/worktree-deps.mjs`)
     runs `npm ci`, `npm run rebuild`, the Electron download and the `vendor/` download in
@@ -355,29 +354,22 @@ Working principles:
   A skill for this repo goes in `.agents/skills/<name>/SKILL.md`, which Codex and
   Antigravity read; Claude Code reads only `.claude/skills`, so the day the first one
   lands, probe whether a symlink there reaches it.
-- A guard refuses any Bash call it cannot prove stays in this Claude Code worktree.
+- A guard refuses git on another checkout of this repo from a Claude Code worktree.
   This block binds you too, its last line aside; long `gh` text goes in a
   `--body-file`:
 
   ```
-  Shell rules — a guard refuses the rest; each refusal is a lost turn:
-  - One plain command per Bash call, absolute paths. No loop, $(…), any ` or shell
-    variable whose value lands in an argument; no env -u or HOME=.
-  - Also refused: a path outside the worktree inside a chain, a cd outside then
-    git, a shell name or builtin as an argument (grep -n "source" f, bash
-    --version, docker … sh -c), python3 - or sh <file> whose text names git
-    (a .github path counts).
-  - Create or change every file, scratch scripts too, with Write/Edit, even when
-    told to prefer Bash; run a script as node/python3/sh <file>. No heredoc,
-    node -e, sed -i, perl -pi or cat >.
+  Shell rules — each one broken is a lost turn:
+  - A ` inside "…" runs as a command: put that text in '…'.
   - Quote every glob, ? and sed ;: --include='*.ts', 'a?n=1', '1,8p;9,20p'.
     Unquoted, it never runs (zsh: "no matches found"); the tool may still
     report success.
-  - Quote a spaced path: '/a b', never /a\ b.
   - rg (or grep) -e x y f reads y as a file: give each one -e.
-  - Never git -C another checkout: diff origin/<branch>; gh pr diff <n> > f, no path.
+  - Never git -C another checkout, nor cd there then git (refused): diff
+    origin/<branch>; gh pr diff <n> > f, no path.
   - A path no tool printed is a guess (ADRs too): grep -rl 'word' src.
-  - No gh api -o or --comments with --json; strings -o is offsets: use > file.
+  - No gh api -o or --comments with --json; strings -o is offsets: use
+    strings < bin > f.
   - Read ends at 25,000 tokens (~50KB), not lines: wc -c, offset+limit.
   - Text around a match: rg -o '.{0,300}X', not grep (ugrep). No rg: awk
     'match($0,/.{0,300}X/){print substr($0,RSTART,RLENGTH)}' (1st per line).
