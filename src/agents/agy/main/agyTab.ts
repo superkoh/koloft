@@ -17,6 +17,7 @@ import { AGY_COST_ENV, AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from
 import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
 import { type StandingInstructions } from '../../../main/standingInstructions'
 import { CSRF_ENV, CSRF_ENV_TAKEN_SINCE, CSRF_FLAG, CSRF_HEADER, SERVICE } from './agyApi'
+import { AGY_LOGS_FOLDER } from '../shared/agyBrain'
 import { AGY_VERSION_FILE } from './agyMinimum'
 import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
 import { remoteAnswerCommand, remoteShCommand } from '../../../main/remote/install'
@@ -332,7 +333,7 @@ const AGY_RENAME = 'rename'
 const AGY_CANCEL_STEP = 'cancel-step'
 const AGY_LIST_TASKS = 'tasks'
 export type AgyApiAction =
-  typeof AGY_SEND | typeof AGY_RENAME | typeof AGY_CANCEL_STEP | typeof AGY_LIST_TASKS
+  typeof AGY_SEND | typeof AGY_RENAME | typeof AGY_CANCEL_STEP | typeof AGY_LIST_TASKS | 'carry-on'
 
 const LOCALHOST_CALL_TIMEOUT_MS = 3_000
 const NO_SEND_STARTS_AFTER_MS = 15_000
@@ -435,6 +436,14 @@ const oneCall = {
   '${AGY_CANCEL_STEP}': () => ['CancelCascadeSteps', { cascadeId, stepIndices: [Number(text)] }],
   '${AGY_LIST_TASKS}': () => ['ListBackgroundTasks', { cascadeId }]
 }[action]
+const again = () => new Promise((done) => setTimeout(done, 100, Date.now() - started < ${NO_SEND_STARTS_AFTER_MS}))
+const anEscLeftUnread = ({ status, trajectory }) => {
+  const dir = process.env.HOME + '/${AGY_REMOTE_BRAIN}/' + cascadeId + '/${AGY_LOGS_FOLDER}/messages/'
+  const why = trajectory.executorMetadatas?.at(-1)?.terminationReason
+  const senderOf = (id) => JSON.parse(fs.readFileSync(dir + id + '.json', 'utf8')).sender
+  const stopped = status === 'CASCADE_RUN_STATUS_IDLE' && why === 'EXECUTOR_TERMINATION_REASON_USER_CANCELED'
+  return stopped && fs.readdirSync(dir + 'undelivered').some((id) => senderOf(id) === 'user')
+}
 for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0))) {
   if (oneCall) {
     let reply
@@ -448,19 +457,23 @@ for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0)))
     await new Promise((done) => process.stdout.write(JSON.stringify(reply), done))
     process.exit(0)
   }
-  let cascadeConfig
+  let read
   try {
     await post(port, 'GetStatus', {})
-    const steps = (await post(port, 'GetCascadeTrajectory', { cascadeId })).trajectory?.steps ?? []
-    cascadeConfig = steps.map((s) => s?.userInput?.userConfig).filter(Boolean).pop()
+    do read = await post(port, 'GetCascadeTrajectory', { cascadeId })
+    while (action === 'carry-on' && read.status === 'CASCADE_RUN_STATUS_CANCELING' && (await again()))
   } catch (e) {
     refused.push('port ' + port + ': ' + why(e))
     continue
   }
+  const cascadeConfig = (read.trajectory?.steps ?? []).map((s) => s?.userInput?.userConfig).filter(Boolean).pop()
   if (!cascadeConfig) await fail('its conversation holds no settings to send with')
   if (Date.now() - started > ${NO_SEND_STARTS_AFTER_MS})
     await fail('finding its API took over ${NO_SEND_STARTS_AFTER_MS} ms, too late to send')
-  await post(port, 'SendUserCascadeMessage', { cascadeId, items: [{ text }], cascadeConfig }).then(
+  const carryOn = action === 'carry-on'
+  if (carryOn && !anEscLeftUnread(read)) process.exit(0)
+  const said = carryOn ? { items: [], continueExecution: true } : { items: [{ text }] }
+  await post(port, 'SendUserCascadeMessage', { cascadeId, ...said, cascadeConfig }).then(
     () => process.exit(0),
     (e) => (e.name === 'TimeoutError' ? process.exit(0) : fail(why(e)))
   )
