@@ -26,6 +26,7 @@ import {
   type Frame,
   type Machine
 } from './codexOnAMachine'
+import { NODE_ENDS_WITH_THIS_TEST } from './endsWithThisTest'
 
 export interface TabThere {
   upstream: MachineCodexUpstream
@@ -66,7 +67,7 @@ export function codexThereIs(m: Machine, script: string): void {
   })
 }
 
-export const RUN_THE_FAKE = `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_CODEX)} "$@"\n`
+export const RUN_THE_FAKE = `exec ${JSON.stringify(process.execPath)} -e '${NODE_ENDS_WITH_THIS_TEST} require(process.argv[1])' ${JSON.stringify(FAKE_CODEX)} "$@"\n`
 const A_KEEPER_THAT_ONLY_SAYS_IT_IS_THERE =
   "require('fs').writeFileSync(process.argv[2] + '.keeper', String(process.pid))\n"
 export const PASS = 'the-pass-of-this-tab'

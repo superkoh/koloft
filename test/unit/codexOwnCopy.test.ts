@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
-import { execFile, spawn } from 'child_process'
+import { execFile, spawn, type ChildProcess } from 'child_process'
 import { promisify } from 'util'
 import { app } from 'electron'
 
@@ -114,6 +114,7 @@ import {
   THIS_KOLOFT,
   writeProgram
 } from './helpers/ownCopy'
+import { THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 
 const OLDER = '9.4.1'
 const TESTED = '9.5.3'
@@ -181,10 +182,16 @@ function koloftHas(version: string, text = codexThatSays(version)): void {
   fs.symlinkSync(release, path.join(standalone, 'current'))
 }
 
+const HOLDS_THE_FILE_OPEN_UNTIL_ITS_INPUT_ENDS = 'open my $held, "<", shift or die; <STDIN>'
+const aProcessThatHoldsOpen = (file: string): ChildProcess =>
+  spawn('/usr/bin/perl', ['-e', HOLDS_THE_FILE_OPEN_UNTIL_ITS_INPUT_ENDS, file], {
+    stdio: ['pipe', 'ignore', 'ignore']
+  })
+
 const theLook = {
   holds: (version: string, endsWith = ''): string => {
     fs.writeFileSync(inHome('the-look-holds'), '')
-    return `${codexThatSays(version)}while [ -f "${inHome('the-look-holds')}" ]; do /bin/sleep 0.02; done\n${endsWith}`
+    return `${codexThatSays(version)}while [ -f "${inHome('the-look-holds')}" ] && ${THIS_TEST_RUNS}; do /bin/sleep 0.02; done\n${endsWith}`
   },
   goesOn: (): void => fs.rmSync(inHome('the-look-holds'))
 }
@@ -469,7 +476,7 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
     for (const version of [HELD_OPEN, USED_SINCE, OLDER, UNUSED]) koloftHas(version)
     for (const version of [HELD_OPEN, OLDER, UNUSED]) nobodyUsedTheCopyFor(version, 25 * HOUR_MS)
     nobodyUsedTheCopyFor(USED_SINCE, 23 * HOUR_MS)
-    const holder = spawn('/usr/bin/tail', ['-f', copyOf(HELD_OPEN)], { stdio: 'ignore' })
+    const holder = aProcessThatHoldsOpen(copyOf(HELD_OPEN))
     try {
       expect(await aTabThatStartsRuns('tab')).toBe(copyOf(OLDER))
       await theCopyArrives()
@@ -1304,7 +1311,7 @@ describe("the maker's own signature on Koloft's copy", () => {
   it('a copy that fails the check starts no tab, and is deleted only once no process runs from it, by the next start of Koloft', async () => {
     koloftHas(TESTED)
     theDownload.does('exit 0')
-    const runsFromIt = spawn('/usr/bin/tail', ['-f', copyOf(TESTED)], { stdio: 'ignore' })
+    const runsFromIt = aProcessThatHoldsOpen(copyOf(TESTED))
     const itEnded = new Promise((ended) => runsFromIt.once('exit', ended))
     try {
       expect(await aTabThatStartsRuns('first')).toBe(personsCodex())

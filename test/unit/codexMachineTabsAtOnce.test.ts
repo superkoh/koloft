@@ -10,6 +10,7 @@ import {
   useCodexMachines,
   type Machine
 } from './helpers/codexOnAMachine'
+import { NODE_ENDS_WITH_THIS_TEST, THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 import {
   codexTabScript,
   ENSURE_CODEX_FILE,
@@ -29,7 +30,7 @@ describe('Codex tabs that start on one machine at the same moment, where each in
   const A_TAB_THAT_WAITS_FOR_NOBODY_IS_UP_WITHIN_MS = 10_000
 
   const AN_INSTALL_OF_A_VERSION = `echo "installs $1" >> "$HOME/what-happened"
-while [ -e "$HOME/install-$1-hangs" ]; do sleep 0.05; done
+while [ -e "$HOME/install-$1-hangs" ] && ${THIS_TEST_RUNS}; do sleep 0.05; done
 [ -e "$HOME/install-$1-fails" ] && exit 4
 bin="$HOME/.koloft/codex-cli/bin"
 sed "s/VERSION/$1/" "$HOME/codex-of-a-version" > "$bin/codex.$$"
@@ -46,7 +47,7 @@ sleep 0.3
 [ -e "$HOME/server-VERSION-dies" ] && exit 1
 echo 'server up VERSION' >> "$HOME/what-happened"
 echo VERSION > "\${3#unix://}.version"
-exec ${JSON.stringify(process.execPath)} -e 'require("net").createServer().listen(process.argv[1])' "\${3#unix://}"
+exec ${JSON.stringify(process.execPath)} -e '${NODE_ENDS_WITH_THIS_TEST} require("net").createServer().listen(process.argv[1])' "\${3#unix://}"
 `
 
   interface TabStart {
