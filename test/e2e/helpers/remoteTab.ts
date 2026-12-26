@@ -102,7 +102,7 @@ export async function closeRefusedSinceGitCannotReadItsFolder(
   expect(exit).toBe('1')
   expect(said).toContain('gitcouldnotread')
   expect(said).toContain(`.claude/worktrees/${worktree}`)
-  expect(said).toContain('stillthere')
+  expect(said).toContain('maystillbethere')
   expect(said).not.toMatch(/commit/i)
 }
 

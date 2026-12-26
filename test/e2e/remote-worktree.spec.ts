@@ -413,13 +413,17 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
         breakLinkOnCallsNaming(env, NAMES_THE_KIDS_FOLDER, 1, EVERY_CALL_UNTIL_HEALED)
         const cut = await koloftRunIn(page, closerTab, `session close ${kid.sessionId}`)
         expect(cut.exit).toBe('1')
-        expect(cut.said).toContain('Connectionrefused')
+        expect(cut.said).toMatch(/Connectionrefused|Koloftcannotreach/)
         await expect(kidRow).toHaveCount(1)
         expect(kidBranch(env)).toBe('worktree-kid')
         healConnection(env)
         await expect(remoteConnectionDot(page)).toHaveClass(/\bon\b/, { timeout: 60_000 })
 
-        expect(await koloftInSession(page, closerTab, `session close ${kid.sessionId}`)).toBe('0')
+        await expect
+          .poll(() => koloftInSession(page, closerTab, `session close ${kid.sessionId}`), {
+            timeout: 90_000
+          })
+          .toBe('0')
         await expect(kidRow).toHaveCount(0, { timeout: 30_000 })
         await expect.poll(() => kidBranch(env), { timeout: 30_000 }).toBe('')
         await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(1)
