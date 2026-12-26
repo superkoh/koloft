@@ -45,6 +45,7 @@ const TITLE_DELAY_MS = 500
 const RUN_COMMAND_MESSAGE_LENGTH = 100
 const RUNNING = 'CASCADE_RUN_STATUS_RUNNING'
 const IDLE = 'CASCADE_RUN_STATUS_IDLE'
+const CANCELING = 'CASCADE_RUN_STATUS_CANCELING'
 const INTERRUPTED = 'Interrupted · What should Antigravity CLI do instead?'
 const EXECUTOR_500 =
   'generating and executing: Error 500, Message: fake internal error, Status: INTERNAL, Details: []'
@@ -59,6 +60,7 @@ const EDITED_LINE = 'edited by fake agy'
 const PLAN_ARTIFACT = 'implementation_plan.md'
 const WRITTEN_LIST = 'Files the agent wrote this turn:\n'
 const CANCELLED = Symbol('cancelled')
+const STOPPED_BY_THE_OWNER = 'USER_CANCELED'
 const FULL_CASCADE_CONFIG = {
   plannerConfig: { planModel: PLAN_MODEL, requestedModel: { model: PLAN_MODEL } },
   conversationHistoryConfig: { enabled: true },
@@ -408,6 +410,7 @@ let model = resolveModel()
 
 const brainDir = (id) => path.join(paths.brain, id)
 const logsDir = (id) => path.join(brainDir(id), '.system_generated', 'logs')
+const messagesDir = (id) => path.join(brainDir(id), '.system_generated', 'messages')
 const transcriptPath = (id) => path.join(logsDir(id), 'transcript.jsonl')
 const transcriptFullPath = (id) => path.join(logsDir(id), 'transcript_full.jsonl')
 const conversationDbPath = (id) => path.join(paths.conversations, `${id}.db`)
@@ -571,6 +574,9 @@ function conversationRecord(id, fields = {}) {
     userConfigs: {},
     lockFd: null,
     executions: 0,
+    leftUnread: [],
+    lastRunEnded: undefined,
+    settledAt: 0,
     totals: { input: 0, output: 0, cacheRead: 0, lastInput: 0 },
     ...fields
   }
@@ -1100,7 +1106,19 @@ const stamped = (body) => {
 // AGY§13 AGY§16
 const onlyDaemonsRun = (conversationId) =>
   tasksOf(conversationId).every(({ task }) => task.isDaemon)
-function markIdle(c, fullyIdle = onlyDaemonsRun(c.id)) {
+// AGY§16
+function leaveWhatWaitsUnread(c) {
+  for (const item of queue.filter((q) => q.origin?.unreadFile)) {
+    queue.splice(queue.indexOf(item), 1)
+    c.leftUnread.push(item)
+  }
+}
+function markIdle(c, ended, fullyIdle = onlyDaemonsRun(c.id)) {
+  c.lastRunEnded = ended
+  if (ended === STOPPED_BY_THE_OWNER) {
+    leaveWhatWaitsUnread(c)
+    c.settledAt = Date.now() + Number(readSentinel('fake-agy-settles-ms', '0'))
+  }
   updateSummary(c.id, { status: IDLE, not_fully_idle: fullyIdle ? 0 : 1 })
   streamPush(c, { status: IDLE, executorLoopStatus: IDLE, ...(fullyIdle && { fullyIdle }) })
 }
@@ -1143,7 +1161,7 @@ async function finishTurn(turn, reply, options = {}) {
     say(`Stop said: ${blocked}`)
     fireStop(c, { fullyIdle, terminationReason })
   }
-  markIdle(c, fullyIdle)
+  markIdle(c, terminationReason, fullyIdle)
   setAgentState(agentState)
   if (ending === 'done') {
     sendFrame('done', null, reply)
@@ -1157,7 +1175,7 @@ async function failTurn(turn, error) {
   c.nextStep++
   say(`⚠ agent executor error: ${error}\nError ID: ${crypto.randomBytes(8).toString('hex')}`)
   fireStop(c, { error, terminationReason: 'ERROR' })
-  markIdle(c)
+  markIdle(c, 'ERROR')
   setAgentState('idle')
   sendFrame('error', null, `agent executor error: ${error}`)
   term.idleOnNextKey = true
@@ -1165,7 +1183,7 @@ async function failTurn(turn, error) {
 function declineTurn(turn, words) {
   if (words) say(words)
   say(`⎿ ${INTERRUPTED}`)
-  markIdle(turn.conv)
+  markIdle(turn.conv, STOPPED_BY_THE_OWNER)
   setAgentState('idle')
   sendFrame('idle')
 }
@@ -1736,7 +1754,7 @@ async function carryOnUnannounced(c, cmd) {
   } catch (error) {
     if (error !== CANCELLED) throw error
     say(`⎿ ${INTERRUPTED}`)
-    markIdle(c)
+    markIdle(c, STOPPED_BY_THE_OWNER)
     sendFrame('done', null, 'Task complete')
     setAgentState('idle')
     sendFrame('idle')
@@ -1855,12 +1873,12 @@ async function compactScenario(turn) {
   })
   say(`${summarized} steps summarized · context 100 → ~17.0k (10 summary) · took 2s`)
   fireStop(c, { terminationReason: 'TERMINAL_CUSTOM_HOOK' })
-  markIdle(c)
+  markIdle(c, 'TERMINAL_CUSTOM_HOOK')
   sendFrame('done', null, 'Task complete')
   term.idleOnNextKey = true
 }
 async function promptScenario(turn, text) {
-  return finishTurn(turn, `Answer to: ${text}`)
+  return finishTurn(turn, `Answer to: ${[...turn.readFirst, text].join(' + ')}`)
 }
 const ASKED_FOR_THE_PLAN_AGAIN = 'approve the same plan again'
 const SCENARIOS = {
@@ -1905,7 +1923,9 @@ async function runTurn(said, origin = {}) {
   term.idleOnNextKey = false
   review = null
   const c = ensureConversation()
-  const turn = { conv: c, invocation: 0, origin }
+  const leftUnread = c.leftUnread.splice(0)
+  leftUnread.forEach(readMessage)
+  const turn = { conv: c, invocation: 0, origin, readFirst: leftUnread.map((m) => m.text) }
   const command = text.split(/\s/)[0]
   const argument = text.slice(command.length).trim()
   const scenario = text.includes(ASKED_FOR_THE_PLAN_AGAIN) ? planScenario : SCENARIOS[command]
@@ -1914,6 +1934,7 @@ async function runTurn(said, origin = {}) {
     setAgentState('working')
     updateSummary(c.id, { status: RUNNING, not_fully_idle: 0 })
     streamPush(c, { status: RUNNING, executorLoopStatus: RUNNING })
+    for (const message of leftUnread) writeUserInput(c, message.text, message.origin.cascadeConfig)
     if (command !== '/compact') beginUserTurn(turn, text)
     if (origin.api && !origin.planModel) await failTurn(turn, NO_PLAN_MODEL)
     else if (scenario) await scenario(turn, argument)
@@ -1921,7 +1942,7 @@ async function runTurn(said, origin = {}) {
   } catch (error) {
     if (error !== CANCELLED) throw error
     say(`⎿ ${INTERRUPTED}`)
-    markIdle(c)
+    markIdle(c, STOPPED_BY_THE_OWNER)
     sendFrame('done', null, 'Task complete')
     setAgentState('idle')
     sendFrame('idle')
@@ -1955,8 +1976,38 @@ function drainQueue() {
   if (turnRunning || pendingAsk || phase !== 'prompt') return
   const next = queue.shift()
   if (!next) return
-  if (next.self) runSelfTurn(next).catch(crash)
-  else handleLine(next.text, next.origin)
+  if (next.self) return runSelfTurn(next).catch(crash)
+  if (next.origin.unreadFile) readMessage(next)
+  handleLine(next.text, next.origin)
+}
+// AGY§16
+const hasSettled = (c) => Date.now() >= c.settledAt
+function keepUnread(c, text) {
+  const id = crypto.randomUUID()
+  const dir = messagesDir(c.id)
+  const unreadFile = path.join(dir, 'undelivered', id)
+  ensureDir(path.dirname(unreadFile))
+  fs.writeFileSync(
+    path.join(dir, `${id}.json`),
+    JSON.stringify({ id, sender: 'user', recipient: c.id, content: text })
+  )
+  fs.writeFileSync(unreadFile, '')
+  return unreadFile
+}
+function readMessage(message) {
+  say(`> ${message.text}`)
+  fs.rmSync(message.origin.unreadFile, { force: true })
+}
+// AGY§16
+function carryOnWithNothingSaid(c, origin) {
+  if (turnRunning || pendingAsk || phase !== 'prompt' || !hasSettled(c)) return
+  const last = c.leftUnread.pop()
+  if (last) {
+    readMessage(last)
+    return runTurn(last.text, last.origin).catch(crash)
+  }
+  if (c.lastRunEnded !== STOPPED_BY_THE_OWNER) return runTurn('Continue', origin).catch(crash)
+  runSelfTurn({ self: 'Ran the stopped turn again', conv: c }).catch(crash)
 }
 
 function openPanel(name, text, onKey) {
@@ -2476,8 +2527,18 @@ const API_METHODS = {
   },
   GetCascadeTrajectory: (body, res) => {
     if (!conversationExists(body.cascadeId)) return notFound(res, body.cascadeId)
+    const live = conversation?.id === body.cascadeId ? conversation : undefined
+    const running = live && (turnRunning || pendingAsk)
     reply(res, 200, {
+      status: running ? RUNNING : live && !hasSettled(live) ? CANCELING : IDLE,
       trajectory: {
+        // AGY§16
+        ...(!running &&
+          live?.lastRunEnded && {
+            executorMetadatas: [
+              { terminationReason: `EXECUTOR_TERMINATION_REASON_${live.lastRunEnded}` }
+            ]
+          }),
         trajectoryId: trajectoryIdOf(body.cascadeId),
         cascadeId: body.cascadeId,
         steps: trajectorySteps(body.cascadeId)
@@ -2495,11 +2556,14 @@ const API_METHODS = {
       fullConfig: Boolean(config?.toolConfig)
     }
     reply(res, 200, {})
-    say(`> ${text}`)
-    if (turnRunning || pendingAsk || phase !== 'prompt') {
-      queue.push({ text, origin })
-      say('▸ queued msg')
-    } else runTurn(text, origin).catch(crash)
+    if (!body.items?.length) return carryOnWithNothingSaid(conversation, origin)
+    const message = {
+      text,
+      origin: { ...origin, unreadFile: keepUnread(conversation, text) }
+    }
+    if (turnRunning || pendingAsk || phase !== 'prompt') return queue.push(message)
+    readMessage(message)
+    runTurn(text, message.origin).catch(crash)
   },
   HandleCascadeUserInteraction: (body, res) => {
     const interaction = body.interaction ?? {}

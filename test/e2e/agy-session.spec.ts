@@ -69,6 +69,13 @@ import {
   wsGroup,
   wsRows
 } from './helpers/p1'
+import {
+  aClaudeTabToSendFrom,
+  aMessageWaitsForATurnOnlyEscEnds,
+  messagesRunAtOnceAfterAnEscAndTheStoppedTurnNeverAgain,
+  noneOfItRan,
+  type AgyTabWithASender
+} from './helpers/agyUnread'
 import { startFakeDiscord, type FakeDiscord } from './helpers/fakeDiscord'
 import { WORKBENCH, workbenchIcon, workbenchPanel } from './helpers/workbench'
 
@@ -162,6 +169,15 @@ async function boundAgy(page: Page): Promise<{ tabId: string; id: string }> {
     )
     .toBe(true)
   return found!
+}
+
+async function anAgyTabBesideAClaudeOne(page: Page, env: E2EEnv): Promise<AgyTabWithASender> {
+  const senderTab = await aClaudeTabToSendFrom(page)
+  await startAgy(page, env)
+  await runIn(page, centerTerm(page), 'first turn')
+  const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
+  await expect(agyRows(page)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+  return { page, env, home: env.home, agyTab: tabId, agyId: id, senderTab }
 }
 
 function lockHolders(lock: string): string {
@@ -679,6 +695,65 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await quitAndClose(app)
     }
   })
+
+  // AGY§16
+  test('when the owner stops an Antigravity turn with Esc, while it works or waits for an approval, the messages another session sent it meanwhile run at once with nobody typing: each once, in order, those waiting together in one turn with one reply; stopped again, that turn makes way for the message that came during it, and with none left nothing runs, the stopped turn least of all', async ({
+    env
+  }) => {
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await messagesRunAtOnceAfterAnEscAndTheStoppedTurnNeverAgain(
+        await anAgyTabBesideAClaudeOne(page, env)
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§16
+  for (const { ended, end } of [
+    {
+      ended: 'closed with ⌘W',
+      end: async (app: ElectronApplication, { page }: AgyTabWithASender) => {
+        await sendShortcut(app, 'shortcut:close-tab')
+        await page
+          .locator('.lifecycle-modal')
+          .getByRole('button', { name: 'Close', exact: true })
+          .click()
+      }
+    },
+    {
+      ended: 'stopped with koloft session stop',
+      end: async (_app: ElectronApplication, { page, senderTab, agyId }: AgyTabWithASender) =>
+        expect(await koloftInSession(page, senderTab, `session stop ${agyId}`)).toBe('0')
+    }
+  ])
+    test(`an Antigravity tab ${ended} in the middle of a turn, with a message waiting for that turn, starts nothing on its way out`, async ({
+      env
+    }) => {
+      installAgy(env)
+      trustInAgy(env, env.workspaces.a)
+      seedSettings(env, { hintsOff: true })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const tab = await anAgyTabBesideAClaudeOne(page, env)
+        const [{ pid }] = sessionCalls(env)
+        await aMessageWaitsForATurnOnlyEscEnds(tab)
+        await end(app, tab)
+        await expect.poll(() => processAlive(pid), { timeout: 30_000 }).toBe(false)
+        await expect(agyRows(page)).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+        noneOfItRan(tab)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 
   // AGY§16
   test('a session that agy starts with koloft session new naming a model no account has starts nothing, and the refusal says to tell the owner, not to pick another; one started with --name and no model keeps that name as its row title, and Koloft renames the conversation in agy to it through agy’s local API; it reports back with koloft session send: the message reaches agy through its local API, marked with who sent it, and agy answers it', async ({

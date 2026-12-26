@@ -1,12 +1,12 @@
 import fs from 'fs'
 import path from 'path'
-import type { Locator, Page } from '@playwright/test'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import type { BackendAvailability, BackendId } from '../../../src/shared/types'
 import { LIST_PUBLIC_KEY, type ListServer } from './agentVersionList'
 import { expect } from './app'
 import { installAgy, trustInAgy, type E2EEnv } from './env'
 import { EXT, openSettings } from './extensions'
-import type { AgentName } from './p1'
+import { openSessionTerminal, panelTerm, runIn, terminalText, type AgentName } from './p1'
 
 export function installerThatPutsTheAskedVersionInPlace(env: E2EEnv): void {
   const installer = path.join(env.home, 'agent-installer')
@@ -60,4 +60,20 @@ export async function rowInSettings(page: Page, agent: AgentName): Promise<Locat
   return page.locator('.set-main .set-row', {
     has: page.getByRole('switch', { name: `Enable ${agent}`, exact: true })
   })
+}
+
+export const folderKoloftsClaudeRunsFrom = (env: E2EEnv, version: string): string =>
+  path.join(env.userData, 'claude-cli', version, 'claude.app/Contents/MacOS')
+
+export async function claudeTypedInTheWorkbenchShellIs(
+  app: ElectronApplication,
+  page: Page,
+  version: string
+): Promise<void> {
+  await openSessionTerminal(app, page)
+  const shell = (await page.locator('.wb-panel .wb-term:visible').getAttribute('data-pty'))!
+  await runIn(page, panelTerm(page), 'claude --version')
+  await expect
+    .poll(() => terminalText(page, shell), { timeout: 30_000 })
+    .toContain(`${version} (Claude Code)`)
 }

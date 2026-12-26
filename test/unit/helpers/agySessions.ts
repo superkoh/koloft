@@ -85,6 +85,7 @@ export const fake = { letTheTrajectoryGo: (): void => {} } as {
   mirrorLookedBefore: number
   apiAnswers: boolean
   trajectory: unknown
+  cascadeStatus: string | undefined
   trajectoryHeldUntil: Promise<void> | undefined
   letTheTrajectoryGo: () => void
   interactionHeldUntil: Promise<void> | undefined
@@ -334,7 +335,7 @@ export function useAgySessions(): void {
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(
           method === 'GetCascadeTrajectory'
-            ? JSON.stringify({ trajectory: fake.trajectory })
+            ? JSON.stringify({ status: fake.cascadeStatus, trajectory: fake.trajectory })
             : method === 'ListBackgroundTasks'
               ? JSON.stringify(fake.backgroundTasks)
               : '{}'
@@ -384,6 +385,7 @@ export function useAgySessions(): void {
     fake.trajectoryHeldUntil = undefined
     fake.interactionHeldUntil = undefined
     fake.trajectory = undefined
+    fake.cascadeStatus = undefined
     fake.backgroundTasks = {}
     fake.streamHandler = undefined
     apiCalls = []

@@ -1972,6 +1972,63 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   held back, or while a `run_command` approval was open, then one Esc: "Interrupted", no model
   call in the next 8 s and neither message on the screen. The next prompt typed made one model
   call with both messages before it, and the screen then drew all three.
+- **An empty `SendUserCascadeMessage` with `continueExecution: true` runs what an Esc left
+  unread; with nothing unread it runs a turn again.** 2026-12-25, agy 1.6.4 and 1.5.10 as above
+  and 1.4.0 (build `1.4.0-5281842794987520`, its sha512 not checked, as the manifest names only
+  the newest), Linux arm64, Docker `--network none`, tmux, a fake Gemini server logging every
+  request; 1 run per case and version. Body: `{"cascadeId", "items": [], "cascadeConfig",
+  "continueExecution": true}`, the config as for any send (above).
+  - Two messages sent mid-turn, one Esc while the model was awaited, while a `run_command`
+    approval was open (three versions), or while a command ran (1.6.4, 1.4.0), then the call
+    about 0.1 s later: one model call with both messages in order and no added user line, both
+    drawn on the screen, 7501 `working`, `done`. An Esc in that turn, with a third message sent
+    meanwhile, and the call again: one model call with the third.
+  - With nothing unread after an Esc, the call made agy ask the model again for the turn just
+    stopped (`items: []` without the flag did too, 1.6.4). After a turn that ended by itself it
+    ran one more, with the user text `Continue`. Mid-turn, or before the Esc had taken effect,
+    it did nothing: `200` on 1.6.4, `500 "cannot queue empty user input step"` on 1.4.0.
+  - So a call that comes late, after the owner's next prompt took the unread message along, does
+    nothing while that turn runs, but runs one turn too many once it has ended or was stopped
+    with Esc (1.6.4, 1.4.0).
+  - What tells them apart: `GetCascadeTrajectory` answers `status` `CASCADE_RUN_STATUS_IDLE` and
+    its last `trajectory.executorMetadatas[].terminationReason` is
+    `EXECUTOR_TERMINATION_REASON_USER_CANCELED` (Esc, a no by key `4`, and
+    `CancelCascadeInvocation`; `…_NO_TOOL_CALL` after a turn that ended by itself). Each unread
+    message has a file named by its id in `brain/<id>/.system_generated/messages/undelivered/`,
+    gone once read, and `messages/<message id>.json` with `recipient` (the conversation) and
+    `sender`: `user` for one sent this way, the `senderId` for one sent with `SendAgentMessage`.
+  - `idle` on 7501 can come before agy has settled. `GetCascadeTrajectory` asked the moment the
+    frame was read still said `CASCADE_RUN_STATUS_CANCELING`, with the `terminationReason`
+    already there, in 6 of 60 on 1.6.4 and 2 of 54 on 1.4.0 (eight containers at once), and
+    `IDLE` at most 55 ms after the frame. Asked first 0.1 s after the frame, and again while
+    `CANCELING`, 144 of 144 Escs with a message waiting ran it once and 72 of 72 without one ran
+    nothing (both versions, model awaited and approval open).
+  - 1.4.0 sometimes sends `done` ("Task complete") and then `idle` after an Esc, where 1.6.4
+    sent `idle` alone; the `terminationReason` is the same.
+  - A no by key `2` or Esc on a file to create, or by `2` on an edit, is `USER_CANCELED` too
+    (1.6.4, 1.4.0, `toolPermission: "strict"`).
+  - An Esc on a running command that ignores `TERM`, `INT` and `HUP`: `IDLE` 0.09 s later
+    (1.6.4, 1.4.0). An Esc in a turn that has itself written an artifact: `USER_CANCELED`, but
+    7501 says `blocked` "Approve plan" and the title script `reviewing`, no `idle`; with an
+    artifact of an earlier turn both say `idle` (both versions).
+  - Two calls 0.5 s apart ran the message once.
+  - A no through `HandleCascadeUserInteraction` (`allow: false`, with or without
+    `userDenyInstruction`, or a question `cancelled`) stops no turn: the same turn reads the
+    waiting messages. Neither does an Esc on a lone question.
+  - A line the owner typed and sent with Enter mid-turn waits in the TUI, not in that folder: the
+    Esc puts it back in the input box, unsent, and the call runs only the API's messages. A
+    draft stays in the box.
+  - With one message waiting, the second Ctrl+C stops the turn the call started, so quitting
+    takes one more Ctrl+C. `/exit` and Ctrl+D ran nothing. An agy ended before the message was
+    read still has it unread after `--conversation=<id>`, with no `terminationReason`, and runs
+    it with the next prompt.
+  - A line the owner sent with alt+m behind a message from the API, then an Esc: agy puts the
+    line back in the box but drops the first unread message, the API's, from its queue and from
+    `undelivered/`, not the line. This happens without the call; the call then runs the line,
+    a copy of which stays in the box (1.6.4, 1.4.0).
+  - `SignalExecutableIdle` and `WarmUpAgentProcess` answered `200` and ran nothing;
+    `continueAfterInjection` is refused as no longer supported (1.6.4).
+  - Not probed: agy on macOS.
 - **What the owner half typed: typing a message takes it along, the API never does.**
   agy 1.5.25 (build `1.5.25-4542227695927296`, Linux arm64 from the manifest, sha512
   checked), Docker `--network none`, tmux 3.3a, the API-key route against a fake Gemini
