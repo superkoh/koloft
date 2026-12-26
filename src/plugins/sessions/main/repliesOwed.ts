@@ -15,6 +15,12 @@ interface EndedTurn {
   said: readonly { text: string; at: number }[]
 }
 
+function newestFirst(newest: OwedSessionEntry | undefined): OwedSessionEntry[] {
+  const all: OwedSessionEntry[] = []
+  for (let owed = newest; owed; owed = owed.notAnsweredBefore) all.push(owed)
+  return all
+}
+
 const took = (turn: EndedTurn, words: string): boolean =>
   turn.said.some((line) => line.text.includes(words))
 
@@ -56,15 +62,15 @@ export class RepliesOwed {
   }
 
   suppressSession(tab: string, matches: (owner: string) => boolean): object | undefined {
-    const owed = this.toSessions.get(tab)
-    if (!owed || !matches(owed.owner)) return undefined
+    const owed = newestFirst(this.toSessions.get(tab)).findLast(({ owner }) => matches(owner))
+    if (!owed) return undefined
     const token = {}
     ;(owed.suppressedBy ??= new Set()).add(token)
     return token
   }
 
   unsuppressSession(token: object): void {
-    for (const owed of this.toSessions.values()) {
+    for (const owed of [...this.toSessions.values()].flatMap(newestFirst)) {
       if (!owed.suppressedBy?.delete(token)) continue
       if (owed.suppressedBy.size === 0) delete owed.suppressedBy
       return
@@ -117,17 +123,14 @@ export class RepliesOwed {
     theNextBegan = false
   ): boolean {
     const reply = turn.reply.trim()
-    let owed = this.toSessions.get(tab)
-    let askedAfterIt: OwedSessionEntry | undefined
-    while (owed && aLaterTurnAnswers(owed, turn, theNextBegan)) {
-      askedAfterIt = owed
-      owed = owed.notAnsweredBefore
-    }
-    if (!owed) return false
-    if (askedAfterIt) delete askedAfterIt.notAnsweredBefore
+    const all = newestFirst(this.toSessions.get(tab))
+    const newestAnswered = all.findIndex((owed) => !aLaterTurnAnswers(owed, turn, theNextBegan))
+    if (newestAnswered < 0) return false
+    const answered = all.slice(newestAnswered)
+    if (newestAnswered > 0) delete all[newestAnswered - 1].notAnsweredBefore
     else this.toSessions.delete(tab)
-    if (owed.suppressedBy?.size) return false
-    return !!reply && payOwner(owed.owner)
+    if (answered.some((owed) => owed.suppressedBy?.size)) return false
+    return !!reply && payOwner(answered[0].owner)
   }
 
   forget(tab: string): void {

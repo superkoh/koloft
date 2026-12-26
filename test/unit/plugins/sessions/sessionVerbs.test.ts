@@ -3731,6 +3731,70 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     ).toBe(true)
   })
 
+  it.each([
+    {
+      first: 'a message',
+      tab: 'fix',
+      name: 'fix-login',
+      asks: ['send', 'fix-login', 'check the links']
+    },
+    {
+      first: 'the task it starts it with',
+      tab: 'new-tab',
+      name: 'new-work',
+      asks: ['new', ...PICKED, '--workspace', WS, '--', 'check the links']
+    }
+  ])(
+    'the butler that asks a Claude session two things, $first and then a message while the session is still in its turn on that, is handed the answer to each, once, as its turn ends',
+    async ({ tab, name, asks }) => {
+      const started = session('new-tab', 'claude', { sessionId: 'new-id', title: 'new-work' })
+      const h = harness(
+        [...live, started],
+        {},
+        [],
+        conducting({
+          sidebar: sidebar([
+            [
+              WS,
+              [
+                row('fix-id', { running: true }),
+                row('new-id', { title: 'new-work', running: true })
+              ]
+            ]
+          ])
+        })
+      )
+      expect((await h.verb(asks, from('butler'))).exit).toBe(0)
+      expect((await h.verb(['send', name, 'fix the tests'], from('butler'))).exit).toBe(0)
+      const toButler = (): string[] =>
+        h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)
+
+      h.turnEnded(tab, 'Links are fine.', ownerSays('check the links'), {
+        endedAfterTheNextBegan: true
+      })
+      await vi.waitFor(() =>
+        expect(toButler()).toEqual([expect.stringContaining('Links are fine.')])
+      )
+      h.turnEnded(tab, 'All green.', ownerSays('fix the tests'), { saidAt: Date.now() })
+      await vi.waitFor(() =>
+        expect(toButler()).toEqual([
+          expect.stringContaining('Links are fine.'),
+          expect.stringContaining('All green.')
+        ])
+      )
+    }
+  )
+
+  it('a Claude session that took two messages of the butler into one turn hands the butler that turn’s reply, once, and no later one', async () => {
+    const h = harness(live, {}, [], conducting())
+    for (const words of ['check the links', 'fix the tests'])
+      expect((await h.verb(['send', 'fix-login', words], from('butler'))).exit).toBe(0)
+    expect(
+      h.turnEnded('fix', 'Both done.', [ownerSays('check the links'), ownerSays('fix the tests')])
+    ).toBe(true)
+    expect(h.turnEnded('fix', 'Something later.', 'thanks', { saidAt: Date.now() })).toBe(false)
+  })
+
   it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {
     const h = harness(live, {}, [], conducting())
     expect(
