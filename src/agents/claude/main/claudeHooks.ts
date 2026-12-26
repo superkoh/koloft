@@ -397,6 +397,7 @@ export function hookSettings(
     `${quote(hookScript)} ${quote(regDir)} ${quote(tabId)} ${event}`
   const shellAfter = { matcher: 'Bash', hooks: [{ type: 'command', command: cmd('shell-after') }] }
   const settings: TabSettings = {
+    disableAllHooks: false,
     skipDangerousModePermissionPrompt: true,
     env: { CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '' },
     hooks: {
