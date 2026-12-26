@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import { coalesce } from '@core/coalesce'
 import {
   FeedSlowDown,
+  THING_ID,
   type LineAccount,
   type LineSource,
   type LineThing,
@@ -112,6 +113,8 @@ export class InboxLine {
   private readonly timings = new Map<string, AccountTiming>()
   private readonly contents = new Map<string, LineThing>()
   private readonly posted = new Map<string, string>()
+  private readonly refused = new Set<string>()
+  private readonly timesLeftUnranked = new Map<string, number>()
   private words: InboxSourceHandle | undefined
   private file: LineFile | null = null
   private lockTriedAt: number | undefined
@@ -294,7 +297,10 @@ export class InboxLine {
     }
     const ctx = await limited(source.accounts.open(account.id, running.signal))
     if (ctx === null || !file) return
-    const { things: seen } = await limited(source.feed.look(ctx))
+    const looked = await limited(source.feed.look(ctx))
+    const seen = looked.things.filter(({ id }) => THING_ID.test(id))
+    if (seen.length < looked.things.length)
+      console.error('[koloft] left out things with an id it cannot use from', source.name)
     const seenBefore = keyInLine(source.id, account.id)
     const isFirstLook = !file.accountsSeenBefore.has(seenBefore)
     file.accountsSeenBefore.add(seenBefore)
@@ -315,7 +321,9 @@ export class InboxLine {
     for (const thing of notSeen) {
       const reason = gone[thing.id]
       if (reason === undefined) continue
-      thing.accounts = thing.accounts.filter((id) => id !== account.id)
+      thing.accounts = accountsThatSee(thing, source)
+        .filter((a) => a.canLook && a.id !== account.id)
+        .map((a) => a.id)
       if (!thing.accounts.length) thing.gone = reason
     }
     void this.place()
@@ -347,7 +355,9 @@ export class InboxLine {
     thing.workspaces = seen.workspaces
     thing.branch = seen.branch
     file.things.set(key, thing)
-    this.contents.set(key, seen)
+    this.refused.delete(key)
+    const isTheOneItIsReadThrough = accountsThatSee(thing, source)[0]?.id === account.id
+    if (isTheOneItIsReadThrough || !this.contents.has(key)) this.contents.set(key, seen)
   }
 
   private async sessionsOn(file: LineFile): Promise<Set<string> | null> {
@@ -373,7 +383,7 @@ export class InboxLine {
     }
     return {
       things: file.things,
-      hasContent: (key) => this.contents.has(key),
+      hasContent: (key) => this.contents.has(key) && !this.refused.has(key),
       settings: this.deps.settings(),
       sessionsOn,
       startingASession,
@@ -418,7 +428,10 @@ export class InboxLine {
       )
     })
     const groups = inGroups(
-      changed.sort(([, a], [, b]) => b.at - a.at),
+      changed.sort(
+        ([x, a], [y, b]) =>
+          (this.timesLeftUnranked.get(x) ?? 0) - (this.timesLeftUnranked.get(y) ?? 0) || b.at - a.at
+      ),
       THINGS_IN_ONE_ASK
     )
     let noAnswersInARow = 0
@@ -436,6 +449,9 @@ export class InboxLine {
         })
         if (signal.aborted || this.file !== file) return
         noAnswersInARow = scores.size ? 0 : noAnswersInARow + 1
+        for (const key of asked.keys())
+          if (scores.has(key)) this.timesLeftUnranked.delete(key)
+          else this.timesLeftUnranked.set(key, (this.timesLeftUnranked.get(key) ?? 0) + 1)
         for (const [key, score] of scores) {
           const thing = file.things.get(key)
           if (!thing) continue
@@ -500,6 +516,8 @@ export class InboxLine {
     file.things.delete(key)
     this.contents.delete(key)
     this.posted.delete(key)
+    this.refused.delete(key)
+    this.timesLeftUnranked.delete(key)
   }
 
   private followTheInbox(file: LineFile): void {
@@ -591,6 +609,8 @@ export class InboxLine {
         }
       } catch (error) {
         console.error('[koloft] the Inbox refused a card of', service.source.name, error)
+        this.refused.add(key)
+        if (!thing.inInbox) void this.place()
         return
       }
     }

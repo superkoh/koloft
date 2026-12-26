@@ -3,7 +3,7 @@ import type { ThingRef } from '@core/inboxLine'
 import type { InboxLevel } from '@shared/inbox'
 import { BackgroundFile } from '../backgroundFile'
 
-const THINGS_KEPT = 2_000
+const WAITING_THINGS_KEPT = 2_000
 const ONLY_THE_OWNER_READS_IT = 0o600
 
 export interface Handled {
@@ -71,13 +71,10 @@ export class LineFile {
   }
 
   private dropTheOldest(): void {
-    const extra = this.things.size - THINGS_KEPT
-    if (extra <= 0) return
-    for (const [key] of [...this.things]
-      .filter(([, thing]) => !mustBeRemembered(thing))
-      .sort(([, a], [, b]) => a.at - b.at)
-      .slice(0, extra))
-      this.things.delete(key)
+    const waiting = [...this.things].filter(([, thing]) => !mustBeRemembered(thing))
+    if (waiting.length <= WAITING_THINGS_KEPT) return
+    waiting.sort(([, a], [, b]) => b.at - a.at)
+    for (const [key] of waiting.slice(WAITING_THINGS_KEPT)) this.things.delete(key)
   }
 }
 

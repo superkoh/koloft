@@ -59,6 +59,7 @@ export function accountsThatSee(thing: ThingInLine, source: LineSource): LineAcc
 
 export function linePlaces({ source, sidebar, thingOf }: LinePlacesDeps): LinePlaces {
   const { accounts, name: service } = source
+  const namedInTheTick = new Map<string, LineAccount>()
 
   const seenBy = (card: Readonly<InboxCard>): LineAccount[] => {
     const thing = thingOf(card.key)
@@ -117,7 +118,9 @@ export function linePlaces({ source, sidebar, thingOf }: LinePlacesDeps): LinePl
       const seen = seenBy(card)
       if (!seen.length) return []
       const where = whereToStart(card, seen)
-      return 'ask' in where ? where.ask.map((w) => tickFor(w, seen)) : []
+      if (!('ask' in where)) return []
+      namedInTheTick.set(card.key, seen[0])
+      return where.ask.map((w) => tickFor(w, seen))
     },
     beforeStart: async (card, action, picked) => {
       const seen = seenBy(card)
@@ -129,8 +132,9 @@ export function linePlaces({ source, sidebar, thingOf }: LinePlacesDeps): LinePl
           : { ok: false, why: 'Add a workspace to the sidebar first.' }
       }
       const { workspace } = picked
-      if (picked.ticked && !accounts.useIn(workspace, seen[0].id))
-        return { ok: false, why: `Koloft could not assign ${seen[0].label} to that workspace.` }
+      const ticked = namedInTheTick.get(card.key) ?? seen[0]
+      if (picked.ticked && !accounts.useIn(workspace, ticked.id))
+        return { ok: false, why: `Koloft could not assign ${ticked.label} to that workspace.` }
       return usesOneOf(seen, workspace)
         ? { ok: true, workspace }
         : { ok: true, workspace, task: taskFromTheCard(card, action, seen[0]) }

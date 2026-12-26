@@ -207,6 +207,8 @@ export function InboxRow(): JSX.Element {
   )
 }
 
+const sinceItCameIn = ({ id, stateSince }: InboxCard): string => `${id} ${stateSince}`
+
 export function InboxPage(): JSX.Element {
   const snapshot = useStore((s) => s.inbox)
   const sessions = useStore((s) => s.sessions)
@@ -298,11 +300,13 @@ export function InboxPage(): JSX.Element {
     seen.current = after
   }, [snapshot, tab, filters, sort, openId])
 
-  const answersOf = (id: string): InboxAnswers => answers[id] ?? {}
-  const setAnswer = (cardId: string, block: string, value: ChoiceAnswer | string): void =>
-    setAnswers((a) => ({ ...a, [cardId]: { ...a[cardId], [block]: value } }))
+  const answersOf = (card: InboxCard): InboxAnswers => answers[sinceItCameIn(card)] ?? {}
+  const setAnswer = (card: InboxCard, block: string, value: ChoiceAnswer | string): void => {
+    const key = sinceItCameIn(card)
+    setAnswers((a) => ({ ...a, [key]: { ...a[key], [block]: value } }))
+  }
 
-  const press = (card: InboxCard, action: InboxAction, given = answersOf(card.id)): void => {
+  const press = (card: InboxCard, action: InboxAction, given = answersOf(card)): void => {
     setMenu(null)
     setOpenId((o) => ({ ...o, [tab]: card.id }))
     window.api.inbox.press(card.id, action.id, given)
@@ -315,7 +319,7 @@ export function InboxPage(): JSX.Element {
     option: string,
     multi: boolean
   ): void => {
-    const given = answersOf(card.id)
+    const given = answersOf(card)
     const cur = (given[block] as ChoiceAnswer | undefined) ?? {}
     const was = Array.isArray(cur[q]) ? (cur[q] as string[]) : []
     const next: ChoiceAnswer = {
@@ -326,7 +330,7 @@ export function InboxPage(): JSX.Element {
           : [...was, option]
         : [option]
     }
-    setAnswer(card.id, block, next)
+    setAnswer(card, block, next)
     const auto = pickToPress(card)
     if (auto && auto.block === block) press(card, auto.action, { ...given, [block]: next })
   }
@@ -358,7 +362,7 @@ export function InboxPage(): JSX.Element {
       } else {
         const { out } = ordered(picked, visibleActions(picked))
         const a = out[n]
-        if (a && answersComplete(picked, a, answersOf(picked.id))) press(picked, a)
+        if (a && answersComplete(picked, a, answersOf(picked))) press(picked, a)
       }
     } else return
     e.preventDefault()
@@ -524,13 +528,13 @@ export function InboxPage(): JSX.Element {
                   open={c.id === picked?.id}
                   ready={ready.has(c.source)}
                   now={now}
-                  answers={answersOf(c.id)}
+                  answers={answersOf(c)}
                   menu={menu}
                   setMenu={setMenu}
                   onOpen={() => setOpenId((o) => ({ ...o, [tab]: c.id }))}
                   onPress={(a) => press(c, a)}
                   onPick={(b, q, o, multi) => pick(c, b, q, o, multi)}
-                  onAnswer={(b, v) => setAnswer(c.id, b, v)}
+                  onAnswer={(b, v) => setAnswer(c, b, v)}
                 />
               ))}
               {below.map((text) => (

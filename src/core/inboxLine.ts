@@ -11,6 +11,8 @@ export interface SessionsOnThings {
   onChanged(listener: () => void): () => void
 }
 
+export const THING_ID = /^[\w.:/#@+=-]{1,200}$/
+
 export interface LineThing extends ThingRef {
   othersAt: number
   at: number
