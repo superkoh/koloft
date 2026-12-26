@@ -412,6 +412,19 @@ async function startRemoteClaudeInAWorktreeKoloftHasNoRecordOf(
   return { row, sessionId: await untilTheActiveTabsTranscriptIsWritten(page), wtDir }
 }
 
+async function sessionsToldToTheWindowFromNowOn(
+  page: Page
+): Promise<() => Promise<string[] | undefined>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __sessionsToldLast?: string[] }
+    window.api.sessions.onUpdate((told) => {
+      w.__sessionsToldLast = told.map((s) => s.tabId)
+    })
+  })
+  return () =>
+    page.evaluate(() => (window as unknown as { __sessionsToldLast?: string[] }).__sessionsToldLast)
+}
+
 const SAVED_SESSIONS_FILE = { codex: 'sessions.json', agy: 'agy-sessions.json' }
 
 function forgetTheWorktreeRecordWhileAppDown(
@@ -1247,11 +1260,10 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
           const [, openedFromItsRow] = await waitForCalls(env, 2)
           expect(fs.realpathSync(openedFromItsRow.cwd)).toBe(wtDir)
 
+          const sessionsTheWindowKnows = await sessionsToldToTheWindowFromNowOn(page)
           killSession(openedFromItsRow.pid, env)
           await expect(row.locator('.ws-tab-sub')).toHaveText(ENDED_ROW_NOTE, { timeout: 60_000 })
-          await expect
-            .poll(() => page.evaluate(() => window.api.sessions.list()), { timeout: 60_000 })
-            .toEqual([])
+          await expect.poll(sessionsTheWindowKnows, { timeout: 60_000 }).toEqual([])
           await triggerRestart(app)
 
           const calls = await waitForCalls(env, 3, 90_000)
