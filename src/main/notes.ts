@@ -59,7 +59,7 @@ function bringNoteFromOldHome(baseDir: string, wsPath: string, now: HomeAndWorks
   if (!hasText(file)) {
     const old = newestNoteOfAnOldHome(baseDir, wsPath, now)
     if (!old) return
-    fs.copyFileSync(old, file)
+    fs.writeFileSync(file, fs.readFileSync(old))
   }
   fs.writeFileSync(settledMark(file), '')
 }

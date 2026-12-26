@@ -1897,7 +1897,7 @@ function pinnedWorkspaceOfTab(tabId: string): string | undefined {
 function notesFileOfScope(scope: string): string | undefined {
   return scope === GLOBAL_SCOPE || workspaceMgr?.isPinned(scope)
     ? ensureNotesFile(notesBaseDir(), scope, {
-        home: os.homedir(),
+        home: realpathSafe(os.homedir()),
         workspacePaths: workspaceMgr?.pinnedPathList() ?? []
       })
     : undefined

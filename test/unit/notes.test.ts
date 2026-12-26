@@ -30,8 +30,8 @@ function writeNote(wsPath: string, text: string): string {
   return file
 }
 
-function openedNote(wsPath: string, workspacePaths: string[] = []): string {
-  const file = ensureNotesFile(base, wsPath, { home: bob, workspacePaths })
+function openedNote(wsPath: string, workspacePaths: string[] = [], home = bob): string {
+  const file = ensureNotesFile(base, wsPath, { home, workspacePaths })
   return fs.readFileSync(file, 'utf8')
 }
 
@@ -116,6 +116,45 @@ describe('a workspace whose path differs from an old one only by the home folder
 
     writeNote(ws, '')
     expect(openedNote(ws)).toBe('')
+  })
+
+  it('stays empty once the person empties a note of their own that they had come back to', () => {
+    const ws = path.join(bob, APP)
+    writeNote(path.join(homes, 'alice', APP), 'old note')
+    writeNote(ws, 'my own note')
+    expect(openedNote(ws)).toBe('my own note')
+
+    writeNote(ws, '')
+    expect(openedNote(ws)).toBe('')
+  })
+
+  it('stays empty after a second rename of the home when the note was emptied after the first', () => {
+    const inAlice = writeNote(path.join(homes, 'alice', APP), 'old note')
+    fs.utimesSync(inAlice, 1000, 1000)
+    expect(openedNote(path.join(bob, APP))).toBe('old note')
+    writeNote(path.join(bob, APP), '')
+
+    const carol = path.join(homes, 'carol')
+    fs.renameSync(bob, carol)
+    expect(openedNote(path.join(carol, APP), [], carol)).toBe('')
+    expect(openedNote(path.join(carol, APP), [], carol)).toBe('')
+  })
+
+  it('opens its own empty note when the old note cannot be read', () => {
+    fs.mkdirSync(notesFileFor(base, path.join(homes, 'alice', APP)), { recursive: true })
+    expect(openedNote(path.join(bob, APP))).toBe('')
+  })
+
+  it('gets the old note of a project named outside plain English only when that very project is still listed', () => {
+    const ws = path.join(bob, '项目')
+    const otherProject = path.join(homes, 'alice', '笔记')
+    const sameProject = path.join(homes, 'alice', '项目')
+    expect(notesFileFor(base, otherProject)).toBe(notesFileFor(base, sameProject))
+    writeNote(sameProject, 'old note')
+
+    expect(openedNote(ws)).toBe('')
+    expect(openedNote(ws, [otherProject])).toBe('')
+    expect(openedNote(ws, [otherProject, sameProject])).toBe('old note')
   })
 })
 
