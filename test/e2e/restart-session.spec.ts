@@ -30,6 +30,7 @@ import {
   gitRepoWithAnIncludedEnv,
   gitWorktreeAdd,
   INCLUDED_ENV,
+  killSession,
   newSessionInWith,
   openMenu,
   openWorktreeSession,
@@ -1223,6 +1224,39 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
           expect(resumedId(calls[1])).toBe(sessionId)
           expect(fs.realpathSync(calls[1].cwd)).toBe(fs.realpathSync(wtDir))
           expectARealWorktreeWithItsWorkKept(wtDir)
+          await expect(row).toHaveCount(1)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+
+      test('restarting (⇧⌘R) a remote Claude Code session opened from its row, after its claude was killed on the machine, resumes the same session in its worktree folder, not in the main checkout', async ({
+        env
+      }) => {
+        const repo = gitRepoWhoseWorktreesGetAnEnv(remoteDir(env))
+        const { app, page } = await launchWithRemote(env)
+        try {
+          const { row, sessionId, wtDir } = await startRemoteClaudeInAWorktreeKoloftHasNoRecordOf(
+            page,
+            env,
+            repo,
+            'made-by-hand'
+          )
+          await closeItsTab(app, page, row)
+          await clickUntilItRuns(page, row, sessionId)
+          const [, openedFromItsRow] = await waitForCalls(env, 2)
+          expect(fs.realpathSync(openedFromItsRow.cwd)).toBe(wtDir)
+
+          killSession(openedFromItsRow.pid, env)
+          await expect(row.locator('.ws-tab-sub')).toHaveText(ENDED_ROW_NOTE, { timeout: 60_000 })
+          await expect
+            .poll(() => page.evaluate(() => window.api.sessions.list()), { timeout: 60_000 })
+            .toEqual([])
+          await triggerRestart(app)
+
+          const calls = await waitForCalls(env, 3, 90_000)
+          expect(resumedId(calls[2])).toBe(sessionId)
+          expect(fs.realpathSync(calls[2].cwd)).toBe(wtDir)
           await expect(row).toHaveCount(1)
         } finally {
           await quitAndClose(app)
