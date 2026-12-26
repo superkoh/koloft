@@ -205,6 +205,9 @@ const targetOf = (step: Record<string, unknown>): string =>
 // AGY§10
 const LINE_ABOVE_A_BOX = /─{20}/
 const FIRST_CHOICE_IN_A_BOX = /^\W*1\. Yes/
+const isDrawnWholeIn = (box: string, target: string): boolean =>
+  box.includes(`Requestingpermissionfor:${target}Runthiscommand?`) ||
+  box.includes(`Read:${target}Reason:`)
 
 // AGY§10
 function boxOn(screen: string[] = []): string | undefined {
@@ -228,12 +231,16 @@ async function drawnInTheBox(
   }
   const asks = waiting.map((w) => ({ w, target: withoutSpaces(targetOf(w.step)) }))
   const read = asks.map((a) => a.target).filter((target) => target && box!.includes(target))
+  const stepsAskingFor = (target: string): WaitingStep[] =>
+    asks.filter((a) => a.target === target).map((a) => a.w)
+  const whole = read.find((target) => isDrawnWholeIn(box!, target))
+  if (whole) return stepsAskingFor(whole)
   const longest = read.sort((a, b) => b.length - a.length)[0]
   if (!longest) return []
   const mayBeALongerOneCutShort = asks.some(
     ({ target }) => target !== longest && target.includes(longest)
   )
-  return mayBeALongerOneCutShort ? [] : asks.filter((a) => a.target === longest).map((a) => a.w)
+  return mayBeALongerOneCutShort ? [] : stepsAskingFor(longest)
 }
 
 // AGY§10 AGY§16

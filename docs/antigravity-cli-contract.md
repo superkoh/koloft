@@ -754,7 +754,11 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     that way ends that step alone, and the turn goes on.
   - The `msg` of a `blocked` frame has the command's line breaks and runs of spaces as one
     space, so it does not tell two such commands apart.
-  - Several MCP tool calls in one reply: not probed yet.
+  - **MCP tool calls are asked one after the other**, in 1.6.4 and 1.6.1 alike: the first
+    step `WAITING`, the other tool call and a command behind it `PENDING` until it is done
+    (macOS, 2026-12-25, the setup above with one stdio MCP server). The waiting step's
+    `metadata.toolCall.argumentsJson` holds the whole call, `{ServerName, ToolName,
+    Arguments}`, as it does a command's.
 - **A subagent's ask says so in `blocked`, not what it asks.** The frame reads
   `blocked:kind=permission` "Approve subagent action", and the ask is in a panel of its own
   ("ctrl+k approve"). The step waits in the subagent's own conversation: an answer with that

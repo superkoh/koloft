@@ -1741,6 +1741,7 @@ export function sessionVerb(
           }),
         (e) => e !== undefined && !saidNoWithoutTheWords(e)
       )
+      if (!error || saidNoWithoutTheWords(error)) asksShown.get(tab)?.delete(caller.tabId)
       if (!error) return answered(`Answered ${t.name}.`)
       const keysWouldDoHarm = error === UNSENT_WORDS_IN_THE_WAY || error === ONLY_IN_THE_TERMINAL
       return refused(

@@ -56,6 +56,10 @@ export function agyBackend(
       queueDrained: () => true,
       stopBackground: (tabId, itemId) => sessions.stopBackground(tabId, itemId),
       ...asks,
+      pendingAsk: async (tabId, s) => {
+        await sessions.askRead(tabId)
+        return asks.pendingAsk(tabId, s)
+      },
       answer: async (tabId, askId, reply, s) => {
         if (askId !== undefined) await sessions.askRead(tabId)
         return asks.answer(tabId, askId, reply, s)

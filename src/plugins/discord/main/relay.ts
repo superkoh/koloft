@@ -644,7 +644,7 @@ export class DiscordRelay {
           .card(channelId, card)
           .then(
             (ids) => {
-              this.lastAskInTheRoom.set(tab, askId)
+              if (this.posted.get(tab) === askId) this.lastAskInTheRoom.set(tab, askId)
               return ids.at(-1)
             },
             () => {

@@ -134,7 +134,7 @@ export class KeyAnswers {
     }
     if (!ask && !keys) {
       if (askId !== undefined) return { refused: 'not-this-ask' }
-      if (s.status() === 'approval') return { refused: 'only-in-the-terminal' }
+      if (s.status() === 'approval' || s.awaitsInput()) return { refused: 'only-in-the-terminal' }
     }
     if (!ask) return { refused: s.awaitsInput() ? 'cannot-answer-this-kind' : 'no-ask' }
     const refuses = refusesTheQuestions(ask.questions, reply)

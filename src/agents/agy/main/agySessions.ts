@@ -3961,6 +3961,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const { conversationId, stepIndex } = ask.pending!
     if ('permission' in reply && !reply.permission.allow)
       this.dropTasks(run, [taskIdOfCall(`${conversationId}:${stepIndex}`)], [])
+    if (this.asksWhatItsApiTells(run)) void this.readAsk(run)
     return true
   }
 
