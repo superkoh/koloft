@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 : koloft claude shim
 self_dir="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
-real=""
+koloftscopy="$KOLOFT_CLAUDE_PROGRAM"
+unset KOLOFT_CLAUDE_PROGRAM
+real="$koloftscopy"
 old_ifs="$IFS"; IFS=":"
 set -f
 for d in $PATH; do
+  [ -n "$real" ] && break
   [ "$d" = "$self_dir" ] && continue
   [ -f "$d/claude" ] && [ -x "$d/claude" ] || continue
   if head -n 2 "$d/claude" 2>/dev/null | grep -q "koloft claude shim"; then continue; fi
@@ -78,7 +81,7 @@ ensure_claude_minimum() {
   printf '[Koloft] Claude Code is still older than %s. Run "claude update" yourself, then start the session again.\n' "2.1.293" >&2
   return 1
 }
-if [ "$skip" = "0" ]; then ensure_claude_minimum "$real" || exit 1; fi
+if [ "$skip" = "0" ] && [ -z "$koloftscopy" ]; then ensure_claude_minimum "$real" || exit 1; fi
 
 # CC§6
 pre=()
