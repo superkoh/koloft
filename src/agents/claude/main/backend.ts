@@ -1064,9 +1064,9 @@ export class ClaudeBackend implements SessionBackend {
 
   // CC§8
   async stopBackground(tabId: string, itemId: string): Promise<string | null> {
-    const shell = this.d.tracker.shellOfTask(tabId, itemId)
-    if (!shell) return COMMAND_ALREADY_ENDED
-    const args = [String(shell.pid), shell.sessionId, itemId]
+    const pid = this.d.tracker.shellOfTask(tabId, itemId)
+    if (!pid) return COMMAND_ALREADY_ENDED
+    const args = [String(pid), itemId]
     const remote = this.d.tracker.remoteOf(tabId)
     const code = remote
       ? await this.d.hosts
@@ -1078,7 +1078,8 @@ export class ClaudeBackend implements SessionBackend {
           )
       : await stopToolShellHere(args)
     const why = whyNotStopped(code)
-    if (why === null || why === COMMAND_ALREADY_ENDED) this.d.tracker.shellEnded(tabId, itemId)
+    if (why === null || why === COMMAND_ALREADY_ENDED)
+      this.d.tracker.shellGone(tabId, itemId, why === null)
     return why
   }
 

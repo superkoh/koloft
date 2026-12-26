@@ -51,14 +51,14 @@ describe('stopping a background command of Claude Code', () => {
   ])('ends %s', async (_what, command) => {
     const shell = toolShell('b1', command)
     await settled()
-    expect(await stopToolShellHere([String(shell.pid), SID, 'b1'])).toBe(0)
+    expect(await stopToolShellHere([String(shell.pid), 'b1'])).toBe(0)
     expect(groupAlive(shell.pid)).toBe(false)
   })
 
   it('leaves a process alone that no longer writes that task, and says the command had ended', async () => {
     const shell = toolShell('b2')
     await settled()
-    const code = await stopToolShellHere([String(shell.pid), SID, 'another-task'])
+    const code = await stopToolShellHere([String(shell.pid), 'another-task'])
     expect(whyNotStopped(code)).toBe('That command had already ended.')
     expect(groupAlive(shell.pid)).toBe(true)
   })
@@ -67,7 +67,7 @@ describe('stopping a background command of Claude Code', () => {
     const shell = toolShell('b3', 'sleep 30; :')
     await settled()
     const inside = execFileSync('pgrep', ['-P', String(shell.pid)], { encoding: 'utf8' }).trim()
-    const code = await stopToolShellHere([inside, SID, 'b3'])
+    const code = await stopToolShellHere([inside, 'b3'])
     expect(whyNotStopped(code)).toBe('That command had already ended.')
     expect(groupAlive(shell.pid)).toBe(true)
   })
@@ -76,7 +76,7 @@ describe('stopping a background command of Claude Code', () => {
   it('leaves a process alone that leads its own group but only reads that output, as Claude itself does', async () => {
     const reader = toolShell('b4', 'exec sleep 30', 'r')
     await settled()
-    const code = await stopToolShellHere([String(reader.pid), SID, 'b4'])
+    const code = await stopToolShellHere([String(reader.pid), 'b4'])
     expect(whyNotStopped(code)).toBe('That command had already ended.')
     expect(groupAlive(reader.pid)).toBe(true)
   })

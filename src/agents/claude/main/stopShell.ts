@@ -9,7 +9,7 @@ export const STOP_DEADLINE_MS = 10_000
 
 // CC§8 PLATFORM§84
 export const STOP_TOOL_SHELL = `p=$1
-f="/$2/tasks/$3.output"
+f="/tasks/$2.output"
 kill -0 "$p" 2>/dev/null || exit ${NOT_THE_SHELL_OF_THAT_TASK}
 set -- $(ps -o pgid= -p "$p" 2>/dev/null)
 [ -n "$1" ] || exit ${COULD_NOT_LOOK}
