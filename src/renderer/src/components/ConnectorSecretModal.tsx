@@ -233,8 +233,8 @@ export function ConnectorSecretModal({
               </div>
             )}
             <p className="field-hint">
-              Stored straight in your Keychain — never sent to an AI session or written to any
-              transcript.
+              Koloft locks the credential and keeps it on this Mac. It is never sent to an AI
+              session or written to any transcript.
             </p>
             {error && (
               <p className="field-hint bad" role="alert">

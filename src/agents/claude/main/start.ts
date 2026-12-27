@@ -65,11 +65,6 @@ export const start: StartAgent = (koloft) => {
   let hookScript = ''
   let settingsDir = ''
   let shimRegDir = ''
-  let writeHookSettings: ClaudeBackendDeps['hookSettings'] | undefined
-  const plainShim = {
-    hookSettings: (tabId: string): string | undefined =>
-      writeHookSettings?.(tabId, false, false, [])
-  }
   const tracker = new SessionTracker(koloft.runtime)
   const dialogs = new ClaudeDialogWatch({
     watchedProcess: (tabId) => pty.get(tabId),
@@ -111,7 +106,6 @@ export const start: StartAgent = (koloft) => {
     loginEnvReady: koloft.loginEnvReady,
     cronTestMs: koloft.cronTestMs,
     setupLine: koloft.setupLine,
-    PLAIN_KOLOFT_SHIM: plainShim,
     installThen,
     installStarted: koloft.installStarted,
     installTabOf: koloft.installTabOf,
@@ -156,7 +150,6 @@ export const start: StartAgent = (koloft) => {
       ),
       terminalSaid: (tabId, data) => dialogs.data(tabId, data),
       terminalEnded: (tabId) => dialogs.forget(tabId),
-      hookSettingsInAnyTab: plainShim.hookSettings,
       machineChanged: (host) => tracker.fillMachineScratchpads(host),
       heartbeatAnswered: (host, said, at) =>
         tracker.toolShellsOnMachineSaid(host, said && toolShellsSaid(said), at)
@@ -192,7 +185,6 @@ export const start: StartAgent = (koloft) => {
           claude
         )
       }
-      writeHookSettings = hookSettings
       // CC§11
       const liveRegistryOn = async (host: string): Promise<string> => {
         const r = await k.machines

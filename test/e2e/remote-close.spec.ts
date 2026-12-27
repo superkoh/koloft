@@ -39,6 +39,7 @@ const EVERY_CALL_UNTIL_HEALED = 1_000
 const A_ROW_READ_FROM_THE_MACHINE_WOULD_BE_BACK_WITHIN_MS = 10_000
 const ROWS_LOOKED_AT_EVERY_MS = 250
 const THE_LINK_READS_AS_IT_IS_WITHIN_MS = 90_000
+const AN_ANTIGRAVITY_ROW_UNTIL_ITS_FIRST_WORDS_ARRIVE = 'Antigravity session'
 
 test.afterEach(({ env }) => killFakeRemote(env))
 
@@ -103,7 +104,11 @@ for (const backend of SESSION_BACKENDS) {
       const { page } = first
       const tabId = await startRemoteTab(page, env, backend)
       const row = wsRows(page, REMOTE_WS_NAME)
-      title = (await row.locator('.ws-tab-title').textContent())!.trim()
+      const titleOnItsRow = row.locator('.ws-tab-title')
+      await expect(titleOnItsRow).not.toHaveText(AN_ANTIGRAVITY_ROW_UNTIL_ITS_FIRST_WORDS_ARRIVE, {
+        timeout: 30_000
+      })
+      title = (await titleOnItsRow.textContent())!.trim()
       expect(title).toBeTruthy()
       await page.evaluate((tab) => window.api.terminal.kill(tab), tabId)
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 90_000 })
