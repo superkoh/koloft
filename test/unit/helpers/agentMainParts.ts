@@ -30,7 +30,6 @@ export const PARTS_THE_TEST_DOES_NOT_USE = {
   heartbeat: null,
   terminalSaid: () => {},
   terminalEnded: () => {},
-  hookSettingsInAnyTab: () => undefined,
   machineChanged: () => {},
   heartbeatAnswered: () => {}
 }
