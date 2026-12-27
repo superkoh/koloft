@@ -43,7 +43,7 @@ export interface ExtraPull {
   to: string
   flags: string[]
   flagsForSessions?: (sessionIds: string[]) => string[]
-  failsQuietly?: boolean
+  holdsUpNoRound?: boolean
 }
 
 export interface RemoteTarget {
@@ -100,6 +100,7 @@ interface HostState {
   pulled: Record<string, string | undefined>
   pullRanOutOfTime: Set<string>
   pullsOneAtATime: boolean
+  copyingBesideTheRounds?: Promise<void>
   running: boolean
   again: boolean
   waitingForNextPull: (() => void)[]
@@ -426,6 +427,7 @@ export class RemoteSync {
     st.running = true
     let copiesRanOutOfTime = false
     let heartbeatRanOutOfTime = false
+    let copyAfterTheRound: (() => Promise<void>) | undefined
     const waiting = st.waitingForNextPull.splice(0)
     const gitWanted = st.waitingForGit.splice(0)
     try {
@@ -510,6 +512,7 @@ export class RemoteSync {
           else if (copiedAllItCould(r)) st.pullRanOutOfTime.delete(which)
           return r
         }
+        if (st.pullsOneAtATime) await st.copyingBesideTheRounds
         const transcriptsPulled = target.byWorkspace.map((folder, i) => {
           const subfolders = subfoldersNow(folder)
           const stamp = mirrors.byWorkspace[i]
@@ -522,21 +525,37 @@ export class RemoteSync {
             (sessionIds) => folder.flagsForSessions(subfolders, sessionIds)
           )
         })
-        const pullExtras = (atOnce: number): Promise<(RunResult | undefined)[]> =>
-          mapAtMost([...extras.keys()], atOnce, (i) =>
+        const stamped = extras.map((extra, i) => ({ extra, stamp: mirrors.extras[i] }))
+        const pullExtras = (
+          those: typeof stamped,
+          atOnce: number
+        ): Promise<(RunResult | undefined)[]> =>
+          mapAtMost(those, atOnce, ({ extra, stamp }) =>
             pull(
-              `extra ${extras[i].from}`,
-              mirrors.extras[i],
-              extras[i].from,
-              extras[i].to,
-              extras[i].flags,
-              extras[i].flagsForSessions
+              `extra ${extra.from}`,
+              stamp,
+              extra.from,
+              extra.to,
+              extra.flags,
+              extra.flagsForSessions
             )
           )
+        const ofTheRound = stamped.filter(({ extra }) => !extra.holdsUpNoRound)
+        const besideTheRounds = stamped.filter(({ extra }) => extra.holdsUpNoRound)
         // PLATFORM§33 PLATFORM§34
         const extrasPulled = st.pullsOneAtATime
           ? undefined
-          : pullExtras(EXTRA_PULLS_BESIDE_THE_TRANSCRIPTS_AND_HOOKS)
+          : pullExtras(ofTheRound, EXTRA_PULLS_BESIDE_THE_TRANSCRIPTS_AND_HOOKS)
+        const noteAFullMaster = (results: (RunResult | undefined)[]): void => {
+          if (results.some((r) => r && refusedByAFullMaster(r))) st.pullsOneAtATime = true
+        }
+        const copyTheRest = (): Promise<void> =>
+          (st.copyingBesideTheRounds ??= pullExtras(besideTheRounds, 1)
+            .then(noteAFullMaster)
+            .finally(() => (st.copyingBesideTheRounds = undefined)))
+        // PLATFORM§34
+        if (st.pullsOneAtATime) copyAfterTheRound = copyTheRest
+        else void copyTheRest()
         const transcripts: (RunResult | undefined)[] = []
         for (const pulled of transcriptsPulled) transcripts.push(await pulled)
         st.hookLinesPulledNowAreNewSince = st.lookedAt
@@ -547,14 +566,9 @@ export class RemoteSync {
           target.mirrorHookDir,
           HOOK_FLAGS
         )
-        const extraResults = await (extrasPulled ?? pullExtras(1))
-        if ([...transcripts, hooks, ...extraResults].some((r) => r && refusedByAFullMaster(r)))
-          st.pullsOneAtATime = true
-        const pulls = [
-          ...transcripts,
-          hooks,
-          ...extraResults.filter((_, i) => !extras[i].failsQuietly)
-        ]
+        const extraResults = await (extrasPulled ?? pullExtras(ofTheRound, 1))
+        const pulls = [...transcripts, hooks, ...extraResults]
+        noteAFullMaster(pulls)
         const failed = pulls.find((r) => r && r.code !== 0)
         st.problem = failed && problemOf(failed)
         copiesRanOutOfTime = pulls.some((r) => r?.code === null)
@@ -574,6 +588,7 @@ export class RemoteSync {
       }
       if (!before.connected && st.connected) this.deps.onConnected?.(host)
       if (st.connected) this.deps.onConnectedRound?.(host)
+      await copyAfterTheRound?.()
     } finally {
       st.running = false
       st.endedAt = Date.now()

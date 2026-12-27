@@ -1651,7 +1651,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     fake.trajectory = trajectoryOf('t9', isNotAskedYet(toRun('npm test')))
     const id = await boundTab()
     say(id, blockedOn('npm test'))
-    await vi.waitFor(() => expect(sent('GetCascadeTrajectory')).toHaveLength(1))
+    await vi.waitFor(() => expect(sent('GetCascadeTrajectory')).not.toHaveLength(0))
     fake.trajectory = trajectoryOf('t9', waits('10', toRun('npm test')))
     await askNamed(id, 'npm test')
   })

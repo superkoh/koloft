@@ -12,6 +12,7 @@ import { agent } from '../agent'
 import { ClaudeBackend, machineHookSettings, type ClaudeBackendDeps } from './backend'
 import { ClaudeDialogWatch } from './claudeDialogWatch'
 import { ClaudeProgram } from './claudeProgram'
+import { aMomentLaterForAMove } from './jobMoves'
 import { CLAUDE_INSTALL_COMMAND, claudeAccountsOf } from './claudeAccounts'
 import { pickMachineAccount } from './claudeAccountEnv'
 import { claudeCatalog, ownersClaudePlaywrightMcp } from './claudeCatalog'
@@ -64,16 +65,14 @@ export const start: StartAgent = (koloft) => {
   let hookScript = ''
   let settingsDir = ''
   let shimRegDir = ''
-  let writeHookSettings: ClaudeBackendDeps['hookSettings'] | undefined
-  const plainShim = {
-    hookSettings: (tabId: string): string | undefined =>
-      writeHookSettings?.(tabId, false, false, [])
-  }
   const tracker = new SessionTracker(koloft.runtime)
   const dialogs = new ClaudeDialogWatch({
     watchedProcess: (tabId) => pty.get(tabId),
     reply: (tabId, text) => pty.write(tabId, text),
-    dialogShown: (tabId, onScreen) => koloft.runtime.showDialog(tabId, onScreen),
+    dialogShown: aMomentLaterForAMove(
+      (tabId, onScreen) => koloft.runtime.showDialog(tabId, onScreen),
+      (tabId) => !!backend?.itsHookMayAnswerAMove(tabId)
+    ),
     closed: (tabId, stateAfter) => {
       if (stateAfter === 'working') backend?.dialogAnsweredOnScreen(tabId)
       koloft.dialogClosed(tabId)
@@ -107,7 +106,6 @@ export const start: StartAgent = (koloft) => {
     loginEnvReady: koloft.loginEnvReady,
     cronTestMs: koloft.cronTestMs,
     setupLine: koloft.setupLine,
-    PLAIN_KOLOFT_SHIM: plainShim,
     installThen,
     installStarted: koloft.installStarted,
     installTabOf: koloft.installTabOf,
@@ -152,7 +150,6 @@ export const start: StartAgent = (koloft) => {
       ),
       terminalSaid: (tabId, data) => dialogs.data(tabId, data),
       terminalEnded: (tabId) => dialogs.forget(tabId),
-      hookSettingsInAnyTab: plainShim.hookSettings,
       machineChanged: (host) => tracker.fillMachineScratchpads(host),
       heartbeatAnswered: (host, said, at) =>
         tracker.toolShellsOnMachineSaid(host, said && toolShellsSaid(said), at)
@@ -188,7 +185,6 @@ export const start: StartAgent = (koloft) => {
           claude
         )
       }
-      writeHookSettings = hookSettings
       // CC§11
       const liveRegistryOn = async (host: string): Promise<string> => {
         const r = await k.machines
@@ -231,8 +227,15 @@ export const start: StartAgent = (koloft) => {
           agentTools: k.agentTools.enabled,
           koloftPrompt,
           docsWritingOn: k.docsWritingOn,
-          hookSettings: (tabId, dir, allowKoloft, playwrightServers) =>
-            machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft, playwrightServers)
+          hookSettings: (tabId, dir, allowKoloft, playwrightServers, mayMoveFiles) =>
+            machineHookSettings(
+              tabId,
+              dir,
+              !!k.builtInStatusLine(),
+              allowKoloft,
+              playwrightServers,
+              mayMoveFiles
+            )
         },
         liveRegistryOn,
         remoteTargets: k.machines.targets,

@@ -60,6 +60,7 @@ import {
   agyTrustsTheProjectAndFindsKoloftsNode,
   dockerAvailable,
   everyLoginOnTargetGets,
+  freezeMachine,
   giveTargetOldSessionsThatTakeManyCopies,
   installCurlOnTarget,
   installCurlThatNeverAnswersOnTarget,
@@ -72,6 +73,7 @@ import {
   startFakeGeminiOnTarget,
   startSshLab,
   stopSshLab,
+  thawMachine,
   type LabAlias,
   type SshLab
 } from './helpers/docker'
@@ -84,6 +86,9 @@ const A_FEW_SYNC_ROUNDS_THAT_EACH_RUN_OUT_OF_TIME_MS = 45_000
 const TURN_LONGER_THAN_A_MIRROR_PULL_MS = 5000
 const A_PLAYWRIGHT_CLI_FETCH_AND_OPEN_MS = 120_000
 const LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC = 'lab-page.test'
+const SSH_GIVES_UP_A_SILENT_MACHINE_AFTER_60S_PLUS_ROOM_MS = 120_000
+const OUTPUT_ALREADY_ON_ITS_WAY_HAS_LANDED_MS = 3_000
+const TYPED_INTO_THE_SILENT_LINE = 'please also run the tests'
 const FAKE_AGY = path.join(__dirname, 'fixtures', 'fake-agy.js')
 const FAKE_AGY_HEADER = 'Antigravity CLI'
 const HINT_UNDER_REAL_AGYS_INPUT_BOX_WHICH_ITS_INSTALLER_NEVER_PRINTS = '? for shortcuts'
@@ -467,6 +472,57 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         fakeAgyOnTheMachine(lab, ['kuser'])
         turnsTakeLongerThanAMirrorPull(lab, 'kuser')
       }
+    )
+  })
+
+  // AGY§29 PLATFORM§33
+  test('E-SSH-A23: when the machine freezes until ssh gives the silent connection up, an Antigravity tab lists what was typed meanwhile as what may not have arrived; once the machine runs again the tab attaches to the same agy, the list is gone, Koloft has sent none of those words again, and the next prompt is answered', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        const tabId = await agyTabAtItsPromptOn(page, 'kt-key')
+        await runIn(page, centerTerm(page), 'before the freeze')
+        await screenOf(page, tabId, A_TURN_THROUGH_THE_MIRROR_MS).toContain(
+          'Answer to: before the freeze'
+        )
+        const { id } = await boundAgyOn(page, 'kt-key')
+        const agy = agyPidOn(lab, 'kuser')
+
+        freezeMachine(lab)
+        try {
+          await page.waitForTimeout(OUTPUT_ALREADY_ON_ITS_WAY_HAS_LANDED_MS)
+          await runIn(page, centerTerm(page), TYPED_INTO_THE_SILENT_LINE)
+          await screenOf(
+            page,
+            tabId,
+            SSH_GIVES_UP_A_SILENT_MACHINE_AFTER_60S_PLUS_ROOM_MS
+          ).toContain('What you typed last may not have reached the machine.')
+          expect(await terminalText(page, tabId)).toContain(TYPED_INTO_THE_SILENT_LINE)
+        } finally {
+          thawMachine(lab)
+        }
+
+        await screenOf(page, tabId, SSH_GIVES_UP_A_SILENT_MACHINE_AFTER_60S_PLUS_ROOM_MS).toContain(
+          'Answer to: before the freeze'
+        )
+        expect(agyPidOn(lab, 'kuser')).toBe(agy)
+        await runIn(page, centerTerm(page), 'after the freeze')
+        await screenOf(page, tabId, A_TURN_THROUGH_THE_MIRROR_MS).toContain(
+          'Answer to: after the freeze'
+        )
+        expect(await terminalText(page, tabId)).not.toContain(TYPED_INTO_THE_SILENT_LINE)
+        const transcript = runOnTarget(
+          lab,
+          'kuser',
+          `cat .gemini/antigravity-cli/brain/${id}/.system_generated/logs/transcript.jsonl`
+        )
+        expect(transcript).toContain('after the freeze')
+        expect(transcript).not.toContain(TYPED_INTO_THE_SILENT_LINE)
+      },
+      (lab) => fakeAgyOnTheMachine(lab, ['kuser'])
     )
   })
 
