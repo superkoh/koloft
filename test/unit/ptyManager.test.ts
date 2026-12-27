@@ -4,6 +4,8 @@ import os from 'os'
 
 import { PtyManager, foregroundName, tabInstancePid } from '../../src/main/ptyManager'
 import { CODEX_TAB_ENV } from '../../src/agents/codex/main/codexSessions'
+import { launchLine } from '../../src/main/remote/launch'
+import { RECONNECT_NOTICE } from '../../src/main/remote/typedIntoADyingLine'
 import { browserControlPathOf, holdsPass, passOf } from '../../src/main/tabPass'
 import { FakeTerminal, FakeTerminals, HOLDER_FILE } from './helpers/fakeTerminals'
 import { toOpen } from './helpers/realTerminals'
@@ -709,6 +711,97 @@ describe('PtyManager types the PATH line and the launch line once the login shel
     terminals.last.said('\x1b[?2004h')
     vi.runAllTimers()
     expect(typed()).toEqual(['h'])
+  })
+})
+
+describe('PtyManager on a remote tab whose line reconnects by itself, while that line dies', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  const ZSH_READS = '\x1b[?2004h'
+  const TMUX_ATTACHES = '\x1b[?1049h'
+  const RETRIES = `\x1b[?1049l\x1b[H\x1b[2J${RECONNECT_NOTICE}\r\n`
+  const MAY_NOT = 'may not have reached the machine'
+  const SSH_GIVES_UP_AFTER_MS = 60_000
+  const THE_LINE_WAITS_MS = 2_000
+  const RECONNECTING_LINE = launchLine({
+    host: 'dev.box',
+    sshOptions: [],
+    machine: { name: 'm-1', dir: '/tmp/m-1' },
+    tabDir: '/tmp/tabs/T',
+    tabId: 'T',
+    mode: 'start'
+  })
+
+  const agentReads = (launchCommand: string) => {
+    const mgr = new PtyManager(terminals)
+    mgr.screenOf = async () => ['> ']
+    let shown = ''
+    mgr.on('data', ({ data }: { data: string }) => (shown += data))
+    const { id } = mgr.create({
+      kind: 'claude',
+      koloftShim: SHIM,
+      cwd: os.tmpdir(),
+      launchCommand
+    })
+    const { last } = terminals
+    last.said(ZSH_READS)
+    mgr.agentBound(id)
+    last.said(TMUX_ATTACHES)
+    const launched = last.written.length
+    return { mgr, id, last, shown: () => shown, keysWritten: () => last.written.slice(launched) }
+  }
+
+  it('every key goes to the line once, as it is pressed, whether the line is silent, reconnecting or back, and Koloft writes nothing there of its own', async () => {
+    const { mgr, id, last, shown, keysWritten } = agentReads(RECONNECTING_LINE)
+    const pressed: string[] = []
+    const press = (key: string): void => {
+      mgr.write(id, key)
+      pressed.push(key)
+      expect(keysWritten()).toEqual(pressed)
+    }
+    for (const key of ['f', 'i', 'x', '\r']) press(key)
+    await vi.advanceTimersByTimeAsync(SSH_GIVES_UP_AFTER_MS)
+    last.said(RETRIES)
+    expect(shown()).toContain(MAY_NOT)
+    press('a')
+    await vi.advanceTimersByTimeAsync(THE_LINE_WAITS_MS)
+    last.said(TMUX_ATTACHES + 'agent is back')
+    press('b')
+    expect(shown()).toContain('agent is back')
+    await vi.advanceTimersByTimeAsync(SSH_GIVES_UP_AFTER_MS)
+    expect(keysWritten()).toEqual(pressed)
+    last.ended({ exitCode: 0 })
+  })
+
+  it('a tab whose line does not reconnect, as a local one and a remote Codex one, shows its output as it came, whatever that says', async () => {
+    const { mgr, id, last, shown } = agentReads('exec claude')
+    mgr.write(id, 'words')
+    await vi.advanceTimersByTimeAsync(SSH_GIVES_UP_AFTER_MS)
+    last.said(RETRIES)
+    last.said(TMUX_ATTACHES)
+    expect(shown()).toBe(ZSH_READS + TMUX_ATTACHES + RETRIES + TMUX_ATTACHES)
+    expect(mgr.screenListsWhatWasTyped(id)).toBe(false)
+  })
+
+  it('a tab that ends while the list is on screen says so to whoever keeps its last screen, after showing at once what the machine said last; one that ends with its session back does not', async () => {
+    const endsAfter = async (lastOutput: string): Promise<{ shown: string; listed: boolean }> => {
+      const { mgr, id, last, shown } = agentReads(RECONNECTING_LINE)
+      mgr.write(id, 'words')
+      await vi.advanceTimersByTimeAsync(SSH_GIVES_UP_AFTER_MS)
+      last.said(RETRIES)
+      let atItsEnd = { shown: '', listed: false }
+      mgr.on('exit', () => {
+        atItsEnd = { shown: shown(), listed: mgr.screenListsWhatWasTyped(id) }
+      })
+      last.said(lastOutput)
+      last.ended({ exitCode: 1 })
+      return atItsEnd
+    }
+    const listOnScreen = await endsAfter('no such session')
+    expect(listOnScreen.shown).toContain('no such session')
+    expect(listOnScreen.listed).toBe(true)
+    expect((await endsAfter(TMUX_ATTACHES + 'agent is back')).listed).toBe(false)
   })
 })
 

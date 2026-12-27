@@ -18,6 +18,7 @@ import { OWNING_TAB_ENV } from './owningTabEnv'
 import { OscCwdParser } from './oscCwd'
 import { dropPass, passOf, TAB_PASS_ENV, takeBackPass } from './tabPass'
 import { userShell } from './userShell'
+import { RECONNECT_NOTICE, TypedIntoADyingLine } from './remote/typedIntoADyingLine'
 import {
   onlyTheTerminalsOwnAnswers,
   pasteFor,
@@ -215,9 +216,11 @@ export class PtyManager extends EventEmitter {
   private timesReached = new WeakMap<PtyHandle, number>()
   private reachedAt = new WeakMap<PtyHandle, number>()
   private linesToType = new WeakMap<PtyHandle, LinesToType>()
+  private linesToMachines = new WeakMap<PtyHandle, TypedIntoADyingLine>()
   private counter = 0
   private runPart = randomRunPart()
   endsWithKoloft: (tabId: string) => boolean = () => false
+  screenOf: (tabId: string) => Promise<string[] | undefined> = async () => undefined
 
   constructor(private readonly terminals: Terminals) {
     super()
@@ -376,9 +379,11 @@ export class PtyManager extends EventEmitter {
       return `. ${shq(file)}`
     }
     let toType: string
+    let reconnects: boolean | undefined
     try {
       const launchCommand =
         typeof args.launchCommand === 'function' ? args.launchCommand(id) : args.launchCommand
+      reconnects = launchCommand?.includes(RECONNECT_NOTICE)
       toType = [args.setupCommand, launchCommand]
         .filter((command): command is string => !!command)
         .map((command) => shortEnoughToType(command) + '\r')
@@ -396,7 +401,7 @@ export class PtyManager extends EventEmitter {
     }, toType)
     this.linesToType.set(handle, lines)
 
-    this.follow(handle, lines, args.banner)
+    this.follow(handle, lines, args.banner, reconnects)
     proc.onExit(() => {
       for (const file of sourcedFiles) fs.rm(file, { force: true }, () => {})
     })
@@ -431,19 +436,30 @@ export class PtyManager extends EventEmitter {
     if (handle.outlivesKoloft && handle.alive) handle.proc.noteIs(noteOf(handle))
   }
 
-  private follow(handle: PtyHandle, lines?: LinesToType, firstLine?: string): void {
+  private follow(
+    handle: PtyHandle,
+    lines?: LinesToType,
+    firstLine?: string,
+    reconnects?: boolean
+  ): void {
     const { id, proc } = handle
     const cwdParser = handle.util && !handle.utilMachine ? new OscCwdParser() : undefined
     let banner = firstLine ? `${firstLine}\r\n` : ''
-    proc.onData((output) => {
+    const show = (output: string): void => {
       const data = banner + output
       banner = ''
       lines?.shellSaid(data)
       this.emit('data', { id, data })
       const cwd = cwdParser?.push(data)
       if (cwd) this.noticeCwd(handle, cwd)
-    })
+    }
+    const toMachine = reconnects
+      ? new TypedIntoADyingLine(() => this.screenOf(id), show)
+      : undefined
+    if (toMachine) this.linesToMachines.set(handle, toMachine)
+    proc.onData((output) => (toMachine ? toMachine.said(output) : show(output)))
     proc.onExit(({ exitCode, signal }) => {
+      toMachine?.ended()
       handle.alive = false
       this.wakeReady(id)
       this.emit('exit', { id, exitCode, signal, endedByKoloft: this.ptys.get(id) !== handle })
@@ -475,8 +491,14 @@ export class PtyManager extends EventEmitter {
   write(id: string, data: string): void {
     const handle = this.ptys.get(id)
     if (!handle) return
+    this.linesToMachines.get(handle)?.typed(data)
     if (!this.linesToType.get(handle)?.held(data)) handle.proc.write(data)
     if (withoutMouseAndFocusReports(data)) this.emit('typed', id)
+  }
+
+  screenListsWhatWasTyped(id: string): boolean {
+    const handle = this.ptys.get(id)
+    return !!handle && !!this.linesToMachines.get(handle)?.listed
   }
 
   exclusive<T>(id: string, typing: () => Promise<T>): Promise<T> {
