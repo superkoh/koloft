@@ -499,7 +499,7 @@ export interface CodexSessionDeps extends StoredSessionDeps {
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
   replyLanguageScript(): string
   builtInStatusLine(): boolean
-  browserEndpoint(tabId: string): string
+  browserEndpoint(tabId: string): Promise<string>
   openShimRoot: string
   userData: string
   testedVersions: ListOfTestedVersions
@@ -2259,7 +2259,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (opts.trustFolder || assist) trust(cwd, this.envFor(home, processEnv))
     if (conductor && (opts.trustFolder || assist)) seedAssistMemory(cwd)
     const tabId = opts.tabId ?? this.deps.pty.nextId()
-    const endpoint = machine ? '' : this.deps.browserEndpoint(tabId)
+    const endpoint = machine ? '' : await this.deps.browserEndpoint(tabId)
     const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
     const koloftPrompt = !!agent && this.deps.koloftPrompt(this.id, opts.quietTurnEnds)
     const permission = this.permissionOf(opts)
@@ -2428,6 +2428,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
             }
           : { outlivesKoloft: true })
       })
+      const browserControl = !!machine && !!(await this.deps.browserEndpoint(tabId))
       this.assertStarting()
       const argv = [
         '--remote',
@@ -2469,7 +2470,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 agentTools: !!agent,
                 docsSkill: this.deps.docsWritingOn(),
                 loginPath,
-                browserControl: !!this.deps.browserEndpoint(tabId),
+                browserControl,
                 serverKey,
                 keeperRestMs: stopsWhatRestsWithoutKoloftAfterMs()
               })

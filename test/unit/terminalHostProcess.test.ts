@@ -1,6 +1,7 @@
 import { spawn } from 'child_process'
 import fs from 'fs'
 import path from 'path'
+import { setTimeout as sleep } from 'timers/promises'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Worker } from 'worker_threads'
 import { Terminal as Xterm } from '@xterm/headless'
@@ -32,6 +33,9 @@ const CLEANS_UP_AFTER_A_HANG_UP_FOR_S = 0.7
 const HUNG_UP_AT_ONCE_MS = 3000
 const GRACE_AND_A_MARGIN_MS = 15_000
 const SIGHUP = 1
+const A_RELAYS_PORT = 4321
+const NOBODY_NOTICES_MS = 100
+const A_SESSION_MAY_START_LATE_BY_MS = 8000
 
 const eventually = <T>(read: () => T, { timeout = A_CROWDED_MAC_GETS_THERE_WITHIN_MS } = {}) =>
   expect.poll(read, { timeout })
@@ -159,6 +163,60 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
     terminals.endAllAndWait()
     await eventually(() => nodeHasSeenItEnd(pid!)).toBe(true)
     expect(wentWrong).toEqual([])
+  })
+
+  describe('a session that waits for the browser address its host keeps', () => {
+    const hangs = (): string => {
+      const program = path.join(programs.dir, 'hangs.cjs')
+      fs.writeFileSync(program, 'setInterval(() => {}, 1000)')
+      return program
+    }
+    const waitsFor = async (terminals: TerminalHost): Promise<number> => {
+      const from = performance.now()
+      await Promise.race([
+        terminals.browserControlPortNamed(),
+        sleep(A_SESSION_MAY_START_LATE_BY_MS)
+      ])
+      return performance.now() - from
+    }
+
+    it('waits for nothing while browser control is off, or once the host named it', async () => {
+      const off = aHostOfItsOwn([], process.execPath, hangs())
+      const named = aHostOfItsOwn()
+      try {
+        off.start()
+        expect(await waitsFor(off)).toBeLessThan(NOBODY_NOTICES_MS)
+
+        named.browserControlOn(A_RELAYS_PORT)
+        named.start()
+        await eventually(() => named.browserControlPort).toBeDefined()
+        expect(await waitsFor(named)).toBeLessThan(NOBODY_NOTICES_MS)
+      } finally {
+        off.endAllAndWait()
+        named.endAllAndWait()
+      }
+    })
+
+    it('goes on without it as soon as the host could not be started, and after a few seconds with one that never names it', async () => {
+      const wentWrong: string[] = []
+      const noNode = path.join(programs.dir, 'no-node-here')
+      const neverStarts = aHostOfItsOwn(wentWrong, noNode)
+      neverStarts.browserControlOn(A_RELAYS_PORT)
+      const neverNames = aHostOfItsOwn([], process.execPath, hangs())
+      neverNames.browserControlOn(A_RELAYS_PORT)
+      try {
+        const [notStarted, notNamed] = await Promise.all([neverStarts, neverNames].map(waitsFor))
+        expect(wentWrong).toEqual([expect.stringMatching(/did not start|exit code/)])
+        expect(notStarted).toBeLessThan(notNamed / 2)
+        expect(notNamed).toBeLessThan(A_SESSION_MAY_START_LATE_BY_MS)
+        expect([neverStarts, neverNames].map((h) => h.browserControlPort)).toEqual([
+          undefined,
+          undefined
+        ])
+      } finally {
+        neverNames.endAllAndWait()
+      }
+    })
   })
 
   it('at a quit Koloft waits until every program, one that takes a moment to clean up too, and the host itself are gone', async () => {
