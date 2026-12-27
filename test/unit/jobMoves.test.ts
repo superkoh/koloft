@@ -348,7 +348,7 @@ function claudeInATab(itsHookMayAnswerAMove: (tabId: string) => boolean) {
       everWaited.push(onScreen)
     }, itsHookMayAnswerAMove),
     closed: () => {},
-    drawn: () => {}
+    box: () => {}
   })
   const says = (body: string): void =>
     watch.data(TAB, `\x1b]7501;state=${body}:app=claude-code\x07`)

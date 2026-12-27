@@ -1241,3 +1241,124 @@ describe('asks heard after their boxes, as the lines of another machine come lat
     }
   })
 })
+
+// CC§14
+describe('a job that may edit files, whose own hook says yes to a plain move within milliseconds', () => {
+  const A_HOOK_SAYS_YES_WITHIN_MS = 30
+  const PLACES: { place: string; held: boolean; options: Options }[] = [
+    { place: 'on this Mac, where Koloft holds the hook of an ask', held: true, options: {} },
+    { place: 'over SSH', held: false, options: { onAnotherMachine: true } },
+    {
+      place: 'over SSH, where Claude Code does not report its box',
+      held: false,
+      options: { onAnotherMachine: true, reportsItsBox: false }
+    }
+  ]
+  const jobTab = (options: Options): Tab =>
+    claudeTab({ ...options, ofAJobThatMayEditFiles: true, turnOver: false })
+  async function movesAFile(t: Tab, meanwhile: () => unknown = () => {}): Promise<void> {
+    const move = command('mv a.txt b.txt')
+    t.waitsFor(move)
+    await meanwhile()
+    await t.later(A_HOOK_SAYS_YES_WITHIN_MS)
+    t.runsAsItsOwnHookSaysYes(move)
+    await t.later(200)
+  }
+
+  for (const reply of ['yes', 'no'])
+    it.each(PLACES)(
+      `$place: a helper’s command asked among many moves stays named, is told as asked once, and a ${reply} reaches it alone`,
+      async ({ held, options }) => {
+        const t = jobTab(options)
+        const [a] = helpersAsk(command('make a'))
+        await movesAFile(t)
+        await movesAFile(t, () => {
+          t.hears(a, { held })
+          t.waitsFor(a)
+        })
+        for (let i = 0; i < 20; i++) {
+          await movesAFile(t)
+          expect(t.named()).toBe(a.name)
+        }
+        await t.later()
+        expect(t.asked.map((x) => x.name)).toEqual([a.name])
+        const answering = t.answerSentNow(reply, t.idOf(a))
+        await t.later()
+        if (options.reportsItsBox === false) t.helperEnds()
+        expect(await t.settled(answering)).toBeUndefined()
+        expect(reply === 'yes' ? t.answeredYes : t.answeredNo).toEqual([a.name])
+        expect(t.keys).toHaveLength(held ? 0 : 1)
+        expect(t.named()).toBeUndefined()
+      }
+    )
+
+  it.each(PLACES)(
+    '$place: a yes to a helper’s command sent while a move is being answered goes into no other box, and the command still takes a yes if that one was refused',
+    async ({ held, options }) => {
+      const t = jobTab(options)
+      const [a] = helpersAsk(command('make a'))
+      let answering: Promise<string | undefined> | undefined
+      await movesAFile(t, () => {
+        t.hears(a, { held })
+        t.waitsFor(a)
+        answering = t.answerSentNow('yes')
+      })
+      if (await t.settled(answering!)) expect(await t.answer('yes', t.idOf(a))).toBeUndefined()
+      await t.later()
+      expect(t.answeredYes).toEqual([a.name])
+      expect(t.keys).toHaveLength(held ? 0 : 1)
+    }
+  )
+
+  it.each(PLACES)(
+    '$place: once a helper’s command is answered, by a person where the terminal shows it, a late yes to it, or one that names no ask, is refused and presses nothing in the box of a move',
+    async ({ held, options }) => {
+      const t = jobTab(options)
+      const [a] = helpersAsk(command('make a'))
+      await askAtOnce(t, [a], [a], held)
+      await t.later()
+      const card = t.idOf(a)
+      if (held) expect(await t.answer('yes')).toBeUndefined()
+      else t.personPresses('1')
+      await t.later()
+      const keysBefore = [...t.keys]
+      const late: Promise<string | undefined>[] = []
+      await movesAFile(t, () => late.push(t.answerSentNow('yes'), t.answerSentNow('yes', card)))
+      late.push(t.answerSentNow('yes', card))
+      for (const answering of late) expect(await t.settled(answering)).toBeDefined()
+      expect(t.keys).toEqual(keysBefore)
+      expect(t.answeredYes).toEqual([a.name])
+    }
+  )
+
+  for (const [when, waitMs, places] of [
+    ['at once', 0, PLACES.filter(({ options }) => options.reportsItsBox !== false)],
+    ['later', 5_000, PLACES]
+  ] as const)
+    it.each(places)(
+      `$place: a move its hook leaves to the person is an ask like any other: beside a helper’s command, whichever comes first, a yes sent ${when} runs the one that is named and no other, then the other is named and takes a yes`,
+      async ({ held, options }) => {
+        const [move, a] = [command('mv a.txt ../out/a.txt'), ofAHelper(command('make a'))]
+        for (const order of ordersOf([move, a])) {
+          const t = jobTab(options)
+          await askAtOnce(t, order, order, held)
+          await t.later(waitMs)
+          const first = t.named()!
+          const card = t.asked.at(-1)!
+          expect(card.name).toBe(first)
+          expect(await t.answer('yes', card.id)).toBeUndefined()
+          await t.later()
+          expect(t.answeredYes).toEqual([first])
+          const [other] = order.filter((x) => x.name !== first)
+          expect(t.named()).toBe(other.name)
+          const keysBefore = [...t.keys]
+          expect(await t.answer('yes', card.id)).toBeDefined()
+          expect(t.keys).toEqual(keysBefore)
+          expect(t.answeredYes).toEqual([first])
+          expect(await t.answer('yes', t.idOf(other))).toBeUndefined()
+          await t.later()
+          expect(t.answeredYes).toEqual([first, other.name])
+        }
+      }
+    )
+})

@@ -5,6 +5,7 @@ import type { AskPayload } from '../../../src/shared/sessionEvent'
 import type { PendingAsk } from '../../../src/core/agent/ask'
 import { typeKeys } from '../../../src/core/typeKeys'
 import { ClaudeDialogWatch } from '../../../src/agents/claude/main/claudeDialogWatch'
+import { aMomentLaterForAMove } from '../../../src/agents/claude/main/jobMoves'
 import { SessionAsks } from '../../../src/plugins/sessions/main/sessionAsks'
 import { sleep } from '../../../src/core/sleep'
 import { agentsAsking } from './agentAsks'
@@ -142,6 +143,7 @@ export function claudeAsking(
     turnOver = true,
     saysItWaits = true,
     onAnotherMachine = false,
+    ofAJobThatMayEditFiles = false,
     seen = ((lines) => lines) as Seen,
     rows = WINDOW.rows
   } = {}
@@ -208,10 +210,13 @@ export function claudeAsking(
   const watch = new ClaudeDialogWatch({
     watchedProcess: () => program,
     reply: () => {},
-    dialogShown: (_tab, shown) => {
-      dialogShown = shown
-      if (!shown) asks.dialogGone(TAB, false)
-    },
+    dialogShown: aMomentLaterForAMove(
+      (_tab, shown) => {
+        dialogShown = shown
+        if (!shown) asks.dialogGone(TAB, false)
+      },
+      () => ofAJobThatMayEditFiles
+    ),
     closed: () => asks.dialogGone(TAB, true),
     box: (tab, words) => claude.boxShows(tab, words)
   })
@@ -323,6 +328,12 @@ export function claudeAsking(
       waiting.push(...more)
       draw()
     },
+    runsAsItsOwnHookSaysYes(a: Ask): void {
+      if (!waiting.includes(a)) throw new Error(`${a.name} was answered by a key`)
+      waiting.splice(waiting.indexOf(a), 1)
+      draw()
+      this.toolRan(a)
+    },
     helperEnds(itsAsk?: Ask): void {
       if (itsAsk) waiting.splice(waiting.indexOf(itsAsk), 1)
       claude.heard(TAB, { type: 'prompt' })
@@ -372,7 +383,8 @@ export function claudeAsking(
     onScreen: (): string | undefined => onScreen?.name,
     answer: (reply: string, askId = asks.askNow(TAB)?.id): Promise<string | undefined> =>
       settled(asks.answerSession(TAB, reply, { askId })),
-    answerSentNow: (reply: string): Promise<string | undefined> => asks.answerSession(TAB, reply),
+    answerSentNow: (reply: string, askId?: string): Promise<string | undefined> =>
+      asks.answerSession(TAB, reply, { askId }),
     settled,
     later: (ms = PERSON_READS_THE_BOX_MS) => vi.advanceTimersByTimeAsync(ms),
     stop
