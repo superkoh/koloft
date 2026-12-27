@@ -97,10 +97,12 @@ shell.
   session go.
 - **Scheduled jobs** — a workspace's right-click menu has `Scheduled jobs…`: start a
   Claude or Codex session on a timer with a first message. In a git workspace every run
-  gets a fresh worktree of its own; a plain folder runs in place. Koloft never types
-  into a session — the first message is handed to `claude` or `codex` directly, and
-  everything after it is yours. A finished run waits in the sidebar for you, unless the
-  job says `When done ▸ Close it`; then the run cleans up after itself.
+  gets a fresh worktree of its own; a plain folder runs in place. A job never
+  goes into a session you already have open: each run starts its own, and the first
+  message is handed to `claude` or `codex` directly. Koloft may send a run a short message
+  later, for example when it used no tool in its first turn. A finished run waits in the
+  sidebar for you, unless the job says `When done ▸ Close it`; then the run cleans up
+  after itself.
 - **The `koloft` command** — every session Koloft starts gets a `koloft` command: show a
   file, page or diff in its Workbench, add to the workspace note, set up scheduled jobs,
   and start, message and read other sessions. A bundled `playwright-cli` drives the
@@ -292,7 +294,7 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
     picks another), and a switch for each of Claude, Codex and Antigravity. All three
     are on by default; the last one on cannot be turned off. Each row says which
     account it runs on (from Accounts) and what Koloft found on this Mac: the version,
-    or why it is not there.
+    with `Koloft’s own copy` after it when Koloft runs its copy, or why it is not there.
   - Default model: for each method that is on, the model and thinking a new session
     starts on, unless its workspace's Session defaults, a scheduled task, you or your
     instructions name another. `Default` and `Same as usual` leave it to the agent.
