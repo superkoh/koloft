@@ -68,6 +68,11 @@ const read = (name, fallback = '') => {
 }
 const shellQuoted = (s) => `'${s.replace(/'/g, `'\\''`)}'`
 const append = (name, value) => fs.appendFileSync(file(name), JSON.stringify(value) + '\n')
+// ADR-0039 CODEX§16
+const readsWithoutHolding =
+  fs.lstatSync(sessions).isSymbolicLink() &&
+  fs.readlinkSync(sessions).endsWith(path.join('.koloft', 'codex-home', 'sessions'))
+const wireLog = readsWithoutHolding ? 'fake-codex-reader-wire.jsonl' : 'fake-codex-wire.jsonl'
 const load = (id) => {
   if (!/^[a-zA-Z0-9-]+$/.test(id)) return undefined
   try {
@@ -375,7 +380,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     const live = new Map()
     const lettingGo = new Map()
     const emit = (frame) => {
-      append('fake-codex-wire.jsonl', { direction: 'server', frame })
+      append(wireLog, { direction: 'server', frame })
       write(JSON.stringify(frame), frame)
     }
     const result = (id, value) => emit({ id, result: value })
@@ -977,7 +982,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       } catch {
         process.exit(2)
       }
-      append('fake-codex-wire.jsonl', { direction: 'client', frame })
+      append(wireLog, { direction: 'client', frame })
       const { id, method, params: p = {} } = frame
       // CODEX§34
       if (method === 'initialize' && initialized) {
@@ -1473,7 +1478,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       if (connection.ws.readyState === 1) connection.ws.send(line)
     }
     const say = (connection, frame) => {
-      append('fake-codex-wire.jsonl', { direction: 'server', frame })
+      append(wireLog, { direction: 'server', frame })
       give(connection, JSON.stringify(frame))
     }
     // CODEX§47
@@ -1541,7 +1546,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       const { id, method, params: p = {} } = frame
       // CODEX§34
       if (method === 'initialize') {
-        append('fake-codex-wire.jsonl', { direction: 'client', frame })
+        append(wireLog, { direction: 'client', frame })
         if (connection.greeted) {
           say(connection, { error: { code: -32600, message: 'Already initialized' }, id })
           return
@@ -1555,12 +1560,12 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         return
       }
       if (method === 'initialized') {
-        append('fake-codex-wire.jsonl', { direction: 'client', frame })
+        append(wireLog, { direction: 'client', frame })
         connection.initialized = true
         return
       }
       if (!connection.initialized) {
-        append('fake-codex-wire.jsonl', { direction: 'client', frame })
+        append(wireLog, { direction: 'client', frame })
         if (id !== undefined)
           say(connection, { id, error: { code: -32000, message: 'Not initialized' } })
         return

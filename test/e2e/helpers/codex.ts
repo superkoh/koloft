@@ -183,7 +183,7 @@ export interface RealCodexTabs {
 
 const THE_DIALOG_HAS_READ_ITS_ROWS_MS = 5_000
 
-async function restoreFrom(page: Page, wsName: string, title: string): Promise<void> {
+export async function restoreFrom(page: Page, wsName: string, title: string): Promise<void> {
   const dialog = page.getByRole('dialog', { name: /^Restore session · / })
   const row = dialog.getByRole('button').filter({ hasText: title })
   const showsItWhenOpenedAnew = async (): Promise<boolean> => {
