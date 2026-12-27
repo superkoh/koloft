@@ -14,6 +14,7 @@ vi.mock('electron', async () => {
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
 
+import { shq } from '@shared/shellQuote'
 import type { CreateTabOptions } from '@shared/types'
 import { machineHookSettings } from '../../src/agents/claude/main/backend'
 import { ClaudeDialogWatch } from '../../src/agents/claude/main/claudeDialogWatch'
@@ -153,7 +154,7 @@ describe.each([
       fs.mkdirSync(path.dirname(script), { recursive: true })
       fs.writeFileSync(
         script,
-        `#!/bin/sh\n{ printf '<%s>' "$@"; echo; cat; } > "$HOME/heard"\nprintf %s '${KOLOFTS_ANSWER.replace("'", `'\\''`)}'\n`,
+        `#!/bin/sh\n{ printf '<%s>' "$@"; echo; cat; } > "$HOME/heard"\nprintf %s ${shq(KOLOFTS_ANSWER)}\n`,
         { mode: 0o755 }
       )
     })
