@@ -154,7 +154,7 @@ async function claudeTab(
       create: (args: Parameters<ClaudeBackendDeps['pty']['create']>[0]) => {
         const command =
           typeof args.launchCommand === 'function' ? args.launchCommand(TAB) : args.launchCommand
-        if (args.koloftShim) args.koloftShim.hookSettings(TAB)
+        if (typeof args.koloftShim === 'object') args.koloftShim.hookSettings(TAB)
         handed = `${command}\n${JSON.stringify({
           conductor,
           allowKoloft,

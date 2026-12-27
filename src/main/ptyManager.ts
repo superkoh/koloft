@@ -78,6 +78,8 @@ function noteOf(h: Omit<PtyHandle, 'proc'>): string {
   return JSON.stringify({ ...noted, pass: passOf(id) })
 }
 
+export const A_PLAIN_SHELL_ENV = 'KOLOFT_UTIL'
+
 interface CreateArgs {
   id?: string
   executable?: string
@@ -85,7 +87,7 @@ interface CreateArgs {
   aboveItsTools?: boolean
   processEnv?: NodeJS.ProcessEnv
   envSetForThisTab?: Record<string, string>
-  koloftShim: false | { hookSettings(tabId: string): string | undefined }
+  koloftShim: boolean | { hookSettings(tabId: string): string | undefined }
   finishEnv?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
   kind: TabKind
   cwd: string
@@ -258,7 +260,7 @@ export class PtyManager extends EventEmitter {
         misleadsWhatStartsInsideAnAgentsSession(key) ||
         key === 'KOLOFT_NOTICE' ||
         key === 'TERM_SESSION_ID' ||
-        key === 'KOLOFT_UTIL' ||
+        key === A_PLAIN_SHELL_ENV ||
         key === 'KOLOFT_AUX' ||
         key === 'KOLOFT_AUX_TITLE' ||
         key === 'KOLOFT_SESSION_DIR' ||
@@ -284,20 +286,21 @@ export class PtyManager extends EventEmitter {
         delete env[key]
       }
     }
-    if (args.util) env.KOLOFT_UTIL = '1'
+    const refusesAgents = args.kind === 'shell'
+    if (refusesAgents) env[A_PLAIN_SHELL_ENV] = '1'
     if (args.util && args.ownerTabId && this.ptys.has(args.ownerTabId))
       env[OWNING_TAB_ENV] = args.ownerTabId
-    if (this.regDir && !args.util) env.KOLOFT_SESSION_DIR = this.regDir
+    if (this.regDir && !refusesAgents) env.KOLOFT_SESSION_DIR = this.regDir
     if (this.openDir) env.KOLOFT_OPEN_DIR = this.openDir
     if (this.pickDir) env.KOLOFT_PICK_DIR = this.pickDir
-    if (this.cdpDir && !args.util) env.KOLOFT_CDP_DIR = this.cdpDir
+    if (this.cdpDir && !refusesAgents) env.KOLOFT_CDP_DIR = this.cdpDir
     if (this.agentDir && args.koloftShim) env.KOLOFT_AGENT_DIR = this.agentDir
     if (process.env.KOLOFT_TEST_BACKGROUND !== '1') delete env.KOLOFT_KEYCHAIN_FILE
     const koloftPidFile = this.terminals.holderFile()
     if (koloftPidFile) env[KOLOFT_PID_FILE_ENV] = koloftPidFile
     env[TAB_PASS_ENV] = passOf(id)
     const hookSettings =
-      args.util || !args.koloftShim ? undefined : args.koloftShim.hookSettings(id)
+      typeof args.koloftShim === 'object' ? args.koloftShim.hookSettings(id) : undefined
     if (hookSettings) env.KOLOFT_HOOK_SETTINGS = hookSettings
     if (this.shimDir && !isWin && args.koloftShim)
       env.PATH = `${this.shimDir}:${process.env.PATH ?? ''}`

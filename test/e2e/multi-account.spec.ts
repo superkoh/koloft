@@ -1522,7 +1522,7 @@ test('guided login: a sign-in terminal Show terminal opened after the sign-in fa
   }
 })
 
-test('guided login: a captured token the probe rejects as expired reports failure and is written to neither the Keychain nor the pool, and Show terminal opens the sign-in terminal with what it printed', async ({
+test('guided login: a captured token the probe rejects as expired reports failure and is written to neither the Keychain nor the pool, and Show terminal opens the sign-in terminal with what it printed, where claude typed at the prompt it left is refused', async ({
   env
 }) => {
   test.setTimeout(120_000)
@@ -1542,6 +1542,12 @@ test('guided login: a captured token the probe rejects as expired reports failur
         return tab ? terminalText(page, tab) : ''
       })
       .toContain('Paste this token into your environment')
+
+    const [shown] = await termIds(page)
+    await page.evaluate((id) => window.api.terminal.write(id, 'claude\r'), shown)
+    await expect
+      .poll(() => terminalText(page, shown), { timeout: 25_000 })
+      .toContain('Start interactive Claude from the sidebar')
   } finally {
     await app.close().catch(() => {})
     await mock.close()
