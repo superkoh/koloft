@@ -76,7 +76,7 @@ export const start: StartAgent = (koloft) => {
     reply: (tabId, text) => pty.write(tabId, text),
     dialogShown: aMomentLaterForAMove(
       (tabId, onScreen) => koloft.runtime.showDialog(tabId, onScreen),
-      (tabId) => !!backend?.isAJobThatMayMoveFiles(tabId)
+      (tabId) => !!backend?.itsHookMayAnswerAMove(tabId)
     ),
     closed: (tabId, stateAfter) => {
       if (stateAfter === 'working') backend?.dialogAnsweredOnScreen(tabId)

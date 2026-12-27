@@ -185,14 +185,16 @@ describe.each([
       expect(answerTo(askedOf(line))).toBe(DONE_WITHOUT_ASKING)
     })
 
-    it('one plain mv is done without asking whatever its description says, or with none', () => {
-      const description = 'Runs "mv a b" && mv c\n$HOME `d` [e]'
-      expect(answerTo(askedOf('mv a b', { tool_input: { command: 'mv a b', description } }))).toBe(
-        DONE_WITHOUT_ASKING
-      )
-      expect(answerTo(askedOf('mv a b', { tool_input: { command: 'mv a b' } }))).toBe(
-        DONE_WITHOUT_ASKING
-      )
+    it('one plain mv is done without asking whatever its description says, or with none, and with a time limit', () => {
+      const command = 'mv a b'
+      const description = 'Runs "mv a b" && {mv}, c:\\ }\n$HOME `d` [e] "'
+      for (const tool_input of [
+        { command },
+        { command, description },
+        { description, command },
+        { command, timeout: 5000, description }
+      ])
+        expect(answerTo(askedOf(command, { tool_input }))).toBe(DONE_WITHOUT_ASKING)
     })
 
     it.each([
@@ -220,6 +222,9 @@ describe.each([
       ['with a name partly in quotes', `mv a'b c' d`],
       ['with a backslash', 'mv a\\ b c'],
       ['with a comment', 'mv a #b'],
+      ['to the folder the shell was in before', 'mv a.txt ~-/x'],
+      ['to the folder the shell is in, by its short form', 'mv a.txt ~+/x'],
+      ["from another user's home", 'mv ~someone/x .'],
       ['behind another command', 'timeout 5 mv a b'],
       ['handed to another shell', "sh -c 'mv a b'"]
     ])('a mv %s still goes to the person: %s', (_, line) => {
@@ -246,6 +251,27 @@ describe.each([
         'a mv once a person has put the tab in manual mode',
         'mv a.txt b.txt',
         { permission_mode: 'default' }
+      ],
+      [
+        "a mv that asks to run outside Claude Code's sandbox",
+        'mv a.txt b.txt',
+        {
+          tool_input: {
+            command: 'mv a.txt b.txt',
+            description: 'Tidy up',
+            dangerouslyDisableSandbox: true
+          }
+        }
+      ],
+      [
+        "a mv that asks first of all to run outside Claude Code's sandbox",
+        'mv a.txt b.txt',
+        { tool_input: { dangerouslyDisableSandbox: true, command: 'mv a.txt b.txt' } }
+      ],
+      [
+        'a mv that asks to run in the background',
+        'mv a.txt b.txt',
+        { tool_input: { command: 'mv a.txt b.txt', run_in_background: true } }
       ],
       ['another command', 'npm test', {}],
       [
@@ -305,49 +331,46 @@ describe.each([
   })
 })
 
-describe('the waiting mark of a tab whose Claude Code asks', () => {
-  const NOTICEABLY_LATE_MS = 1_500
-  const LONG_AFTER_MS = 60_000
-  const MOVE = 'approve Bash: mv a.txt b.txt'
+const NOTICEABLY_LATE_MS = 1_500
+const LONG_AFTER_MS = 60_000
+const MOVE = 'approve Bash: mv a.txt b.txt'
 
+function claudeInATab(itsHookMayAnswerAMove: (tabId: string) => boolean) {
+  let claude: object = {}
+  let waiting = false
+  const everWaited: boolean[] = []
+  const watch = new ClaudeDialogWatch({
+    watchedProcess: () => claude,
+    reply: () => {},
+    dialogShown: aMomentLaterForAMove((_tabId, onScreen) => {
+      waiting = onScreen
+      everWaited.push(onScreen)
+    }, itsHookMayAnswerAMove),
+    closed: () => {},
+    drawn: () => {}
+  })
+  const says = (body: string): void =>
+    watch.data(TAB, `\x1b]7501;state=${body}:app=claude-code\x07`)
+  return {
+    asks: (words: string) =>
+      says(`blocked:kind=permission:msg=${Buffer.from(words).toString('base64')}`),
+    goesOn: () => says('working'),
+    isGone: () => watch.forget(TAB),
+    isReplaced: () => {
+      claude = {}
+      says('idle')
+    },
+    waits: () => waiting,
+    everWaited: () => everWaited.includes(true)
+  }
+}
+
+describe('the waiting mark of a tab whose Claude Code asks', () => {
   beforeEach(() => void vi.useFakeTimers())
   afterEach(() => void vi.useRealTimers())
 
-  function claudeInA(tab: 'job' | 'tab opened by hand') {
-    let claude: object = {}
-    let waiting = false
-    const everWaited: boolean[] = []
-    const watch = new ClaudeDialogWatch({
-      watchedProcess: () => claude,
-      reply: () => {},
-      dialogShown: aMomentLaterForAMove(
-        (_tabId, onScreen) => {
-          waiting = onScreen
-          everWaited.push(onScreen)
-        },
-        () => tab === 'job'
-      ),
-      closed: () => {},
-      drawn: () => {}
-    })
-    const says = (body: string): void =>
-      watch.data(TAB, `\x1b]7501;state=${body}:app=claude-code\x07`)
-    return {
-      asks: (words: string) =>
-        says(`blocked:kind=permission:msg=${Buffer.from(words).toString('base64')}`),
-      goesOn: () => says('working'),
-      isGone: () => watch.forget(TAB),
-      isReplaced: () => {
-        claude = {}
-        says('idle')
-      },
-      waits: () => waiting,
-      everWaited: () => everWaited.includes(true)
-    }
-  }
-
   it('never shows for a job whose mv is answered at once, also when it moves many files one after another', () => {
-    const job = claudeInA('job')
+    const job = claudeInATab(() => true)
     for (let i = 0; i < 20; i++) {
       job.asks(MOVE)
       vi.advanceTimersByTime(200)
@@ -359,7 +382,7 @@ describe('the waiting mark of a tab whose Claude Code asks', () => {
   })
 
   it('shows soon for a job whose mv nobody answered, stays, and goes once the mv is answered', () => {
-    const job = claudeInA('job')
+    const job = claudeInATab(() => true)
     job.asks(MOVE)
     vi.advanceTimersByTime(NOTICEABLY_LATE_MS)
     expect(job.waits()).toBe(true)
@@ -370,16 +393,16 @@ describe('the waiting mark of a tab whose Claude Code asks', () => {
   })
 
   it("shows at once for a job's other question, and for a mv in a tab opened by hand", () => {
-    const job = claudeInA('job')
+    const job = claudeInATab(() => true)
     job.asks('approve Bash: rm a.txt')
     expect(job.waits()).toBe(true)
-    const byHand = claudeInA('tab opened by hand')
+    const byHand = claudeInATab(() => false)
     byHand.asks(MOVE)
     expect(byHand.waits()).toBe(true)
   })
 
   it('shows soon when another question follows straight on a mv', () => {
-    const job = claudeInA('job')
+    const job = claudeInATab(() => true)
     job.asks(MOVE)
     job.asks('approve Bash: rm a.txt')
     vi.advanceTimersByTime(NOTICEABLY_LATE_MS)
@@ -390,10 +413,105 @@ describe('the waiting mark of a tab whose Claude Code asks', () => {
     ['ends', 'isGone'],
     ['gives way to another one in its tab', 'isReplaced']
   ] as const)('never shows for a mv asked about by a Claude Code that then %s', (_, ends) => {
-    const job = claudeInA('job')
+    const job = claudeInATab(() => true)
     job.asks(MOVE)
     job[ends]()
     vi.advanceTimersByTime(LONG_AFTER_MS)
     expect(job.everWaited()).toBe(false)
+  })
+})
+
+describe('the waiting mark of a tab on another machine whose Claude Code asks for a mv', () => {
+  const STILL_RUNNING_THERE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  afterEach(() => void vi.useRealTimers())
+
+  async function claudeOverSsh(spec: Partial<CreateTabOptions>) {
+    const backend = claudeBackendIn(world, recordingPty(TAB).pty, {
+      machine: { run: recordingSsh().run, alive: () => new Set([STILL_RUNNING_THERE]) }
+    })
+    const made = await backend.create({ kind: 'claude', cwd: ON_THE_MACHINE, tabId: TAB, ...spec })
+    if (!made.ok) throw new Error(`launch refused: ${made.code}`)
+    vi.useFakeTimers()
+    return claudeInATab((tabId) => backend.itsHookMayAnswerAMove(tabId))
+  }
+
+  it.each<{ who: string; spec: Partial<CreateTabOptions> }>([
+    { who: 'a new run of a job that may edit files', spec: JOB_THAT_EDITS },
+    {
+      who: 'a run still going on there that Koloft, opened again, attaches to',
+      spec: { resumeSessionId: STILL_RUNNING_THERE }
+    }
+  ])(
+    '$who: never shows for a mv answered at once, soon for one nobody answered, and at once for another question',
+    async ({ spec }) => {
+      const run = await claudeOverSsh(spec)
+      run.asks(MOVE)
+      vi.advanceTimersByTime(200)
+      run.goesOn()
+      vi.advanceTimersByTime(LONG_AFTER_MS)
+      expect(run.everWaited()).toBe(false)
+
+      run.asks(MOVE)
+      vi.advanceTimersByTime(NOTICEABLY_LATE_MS)
+      expect(run.waits()).toBe(true)
+      run.goesOn()
+      run.asks('approve Bash: rm a.txt')
+      expect(run.waits()).toBe(true)
+    }
+  )
+
+  it.each<{ who: string; spec: Partial<CreateTabOptions> }>([
+    { who: 'a session started there by hand', spec: { permission: 'acceptEdits' } },
+    {
+      who: 'a session that had ended there and is resumed by hand',
+      spec: { resumeSessionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }
+    }
+  ])('$who: shows at once', async ({ spec }) => {
+    const session = await claudeOverSsh(spec)
+    session.asks(MOVE)
+    expect(session.waits()).toBe(true)
+  })
+})
+
+describe('the waiting mark of a tab on this Mac whose Claude Code ran on while Koloft was closed, once it asks for a mv', () => {
+  afterEach(() => void vi.useRealTimers())
+
+  async function claudeTakenBack(spec: Partial<CreateTabOptions>) {
+    let noted = ''
+    const pty = {
+      ...(recordingPty(TAB).pty as object),
+      get: () => ({ kind: 'claude', cwd: world.repo }),
+      list: () => [{ id: TAB, kind: 'claude', outlivesKoloft: true }],
+      noteAgentFacts: (_tabId: string, facts: unknown) => void (noted = JSON.stringify(facts))
+    }
+    const oneRunOfKoloft = () =>
+      claudeBackendIn(world, pty, {
+        machine: { run: recordingSsh().run },
+        tracker: { itRanWithoutKoloft: () => {} }
+      })
+    const before = oneRunOfKoloft()
+    const made = await before.create({ kind: 'claude', cwd: world.repo, tabId: TAB, ...spec })
+    if (!made.ok) throw new Error(`launch refused: ${made.code}`)
+    before.noteFactsForTheNextKoloft()
+    const after = oneRunOfKoloft()
+    after.watchLocalHooks(world.regDir)
+    await after.takeBack({ tabId: TAB, facts: JSON.parse(noted), logBytesWhenKoloftLeft: 0 })
+    vi.useFakeTimers()
+    return claudeInATab((tabId) => after.itsHookMayAnswerAMove(tabId))
+  }
+
+  it('never shows for a job that may edit files when the mv is answered at once', async () => {
+    const job = await claudeTakenBack(JOB_THAT_EDITS)
+    job.asks(MOVE)
+    vi.advanceTimersByTime(200)
+    job.goesOn()
+    vi.advanceTimersByTime(LONG_AFTER_MS)
+    expect(job.everWaited()).toBe(false)
+  })
+
+  it('shows at once for a tab opened by hand', async () => {
+    const byHand = await claudeTakenBack({ permission: 'acceptEdits' })
+    byHand.asks(MOVE)
+    expect(byHand.waits()).toBe(true)
   })
 })
