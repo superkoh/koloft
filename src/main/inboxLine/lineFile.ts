@@ -1,5 +1,6 @@
 import fs from 'fs'
-import type { ThingRef } from '@core/inboxLine'
+import type { TakesCareOfIt } from '@core/inboxLine'
+import type { ThingRef } from '@core/sessionsOnThings'
 import type { InboxLevel } from '@shared/inbox'
 import { BackgroundFile } from '../backgroundFile'
 
@@ -7,7 +8,7 @@ const WAITING_THINGS_KEPT = 2_000
 const ONLY_THE_OWNER_READS_IT = 0o600
 
 export interface Handled {
-  how: 'dismissed' | 'session' | 'gone'
+  how: 'dismissed' | 'session' | 'gone' | 'taken-care-of'
   at: number
   othersAt: number
   sessionSeen?: true
@@ -29,6 +30,8 @@ export interface ThingInLine extends ThingRef {
   othersAt: number
   seenAt: number
   workspaces?: string[]
+  takenCareOfBy?: TakesCareOfIt[]
+  aSessionTookCare?: { overAt?: number }
   ranking?: Ranking
   inInbox?: true
   shownOthersAt?: number

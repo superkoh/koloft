@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { inboxSourcesOf, type LineSource } from '@core/inboxLine'
+import { LEAVES_WITHOUT_A_WORD, inboxSourcesOf, type LineSource } from '@core/inboxLine'
 import {
   DAY,
   HOME,
@@ -35,7 +35,7 @@ describe('a thing that waits outside', () => {
     const card = koloft.card('review')
     expect(card.level).toBe('low')
     expect(card.where).toMatchObject({ account: WORK })
-    expect(card.blocks[0]).toMatchObject({ text: expect.stringContaining('Bob is blocked on it') })
+    expect(card.blocks[0]).toMatchObject({ text: 'Here because: Bob is blocked on it' })
     expect(wordsOn(card)).toContain('The news is review')
   })
 
@@ -171,6 +171,21 @@ describe('a thing that is no longer in what the service lists', () => {
     await nextLook()
     expect(koloft.waitingIds()).toEqual(['other'])
     expect(koloft.done()).toMatchObject([{ title: 'Title of merge-me', status: 'It was merged' }])
+  })
+
+  it('is taken away and is not in Done when the service says it leaves without a word, and has a card again once it waits again', async () => {
+    const { koloft, mail } = await koloftWithOneAccount()
+    mail.arrives('no-longer-asked-for')
+    mail.arrives('other')
+    await nextLook()
+    mail.changes('no-longer-asked-for', { finishedBecause: LEAVES_WITHOUT_A_WORD })
+    await nextLook()
+    expect(koloft.waitingIds()).toEqual(['other'])
+    expect(koloft.done()).toEqual([])
+
+    mail.changes('no-longer-asked-for', { finishedBecause: undefined })
+    await nextLook()
+    expect(koloft.waitingIds().sort()).toEqual(['no-longer-asked-for', 'other'])
   })
 
   it('when the look fails no card changes', async () => {
@@ -473,6 +488,7 @@ describe('who feeds the line', () => {
       open: async () => ({}),
       couldNotLook: async () => {},
       usedIn: () => undefined,
+      whyNotIn: () => undefined,
       useIn: () => false
     }
   }

@@ -77,6 +77,7 @@ function wired(
       turnEnded: (tabId, _turn, onlyAnsweredANudge) =>
         say('relay.turnEnded')(tabId, onlyAnsweredANudge),
       stoppedAsking: () => {},
+      cameToRest: () => {},
       askedAtItsState: () => {},
       modelBusy: say('relay.modelBusy')
     }),

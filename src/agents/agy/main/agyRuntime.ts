@@ -3,12 +3,18 @@ import os from 'os'
 import path from 'path'
 import { execFile } from 'child_process'
 import { shq } from '@shared/shellQuote'
+import { textOrNull } from '../../../main/mcpServers'
 import { minorLineOf, resolveCliRuntime, type CliSpec } from '../../../main/cliRuntime'
 import type { ListOfTestedVersions, VersionsNow } from '../../../main/testedVersions'
 import { OwnCopy, type AgentCli } from '@agents/kit/main/ownCopy'
 import { agent } from '../agent'
 import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
-import { AGY_FILE_CREDENTIALS, agySettingsFile, withoutAnotherAccountsSignIn } from './agyAccounts'
+import {
+  AGY_FILE_CREDENTIALS,
+  agySettingsFile,
+  THEMES,
+  withoutAnotherAccountsSignIn
+} from './agyAccounts'
 import { AGY_UPDATE_TIMEOUT_MS, MIN_AGY_VERSION, TESTED_AGY_VERSION } from './agyMinimum'
 import { AGY_APP_DIR, ownersGeminiDir } from './agyStore'
 
@@ -56,6 +62,7 @@ async function canReadTheirSettings(binary: string, env: NodeJS.ProcessEnv): Pro
   try {
     fs.mkdirSync(path.join(gemini, AGY_APP_DIR))
     fs.copyFileSync(theirs, agySettingsFile(gemini))
+    fs.symlinkSync(path.join(ownersGeminiDir(env), THEMES), path.join(gemini, THEMES))
     await new Promise<void>((ended) => {
       execFile(
         '/usr/bin/sandbox-exec',
@@ -94,7 +101,7 @@ const agyOwnCopy = (userData: string, list: ListOfTestedVersions): OwnCopy =>
     minVersion: MIN_AGY_VERSION,
     howToUpdate: 'Run "agy update"',
     canReadTheSettings: canReadTheirSettings,
-    settingsFileToWatch: theirSettings,
+    settingsACopyMayStopAt: (env) => textOrNull(theirSettings(env)),
     versionsNow: () => agyVersionsNow(list),
     makersTeam: GOOGLE_SIGNS_AS_TEAM,
     userData,

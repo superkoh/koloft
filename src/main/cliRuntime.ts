@@ -16,7 +16,7 @@ export interface CliRuntime {
   verified: boolean
   isKoloftsCopy: boolean
   theirs?: { binary: string; version: string }
-  settingsFileToWatch?: string
+  settingsAreStillTheSame?: () => Promise<boolean>
 }
 
 export type WhyNoCli =

@@ -82,7 +82,7 @@ stop quits it and deletes the home.
              minutes: {"<account name>": {"things": […]}} (TestFeedFile and TestThing in
              src/main/connectors/testConnector.ts). A thing with "gone": "<reason>" goes to
              Done. Connect an account there with "I already have a key" and
-             test-key:<account name>:<any word>; Settings ▸ Inbox then shows too
+             test-key:<account name>:<any word>
 Run npm run build first.`
 
 const REPO = path.resolve(__dirname, '..', '..')

@@ -12,6 +12,7 @@ import {
   type OpenShim
 } from '../../src/main/openShimScript'
 import { ownedByThisRun } from '../../src/main/leftovers'
+import { LIVE_PID_NOT_OURS_TO_SIGNAL } from './helpers/pidNotOursToSignal'
 
 let base: string
 let cwd: string
@@ -105,16 +106,20 @@ describe('Codex open shim', () => {
   })
 
   // ADR-0062
-  it('while Koloft is away and the tab goes on, passes everything to the real open, and asks Koloft again once the next one is there', () => {
+  it('while Koloft is away and the tab goes on, passes everything to the real open, and asks Koloft again once the next one is there, one the sandbox lets it send no signal to included', () => {
     const pidFile = path.join(base, 'the-koloft-there-is')
     shim = writeOpenShim(path.join(base, 'codex-open'), randomUUID(), undefined, undefined, pidFile)
     const gone = spawnSync('/usr/bin/true').pid
-    for (const left of [undefined, gone]) {
-      if (left) fs.writeFileSync(pidFile, String(left))
+    for (const left of [undefined, '', gone]) {
+      if (left !== undefined) fs.writeFileSync(pidFile, String(left))
       expect(runShim(['page.html'])).toEqual({ stdout: '', drops: [], realArgs: ['page.html'] })
     }
-    fs.writeFileSync(pidFile, String(process.pid))
-    expect(runShim(['page.html'])).toMatchObject({ drops: [{ cwd }], realArgs: null })
+    for (const there of [process.pid, LIVE_PID_NOT_OURS_TO_SIGNAL]) {
+      fs.writeFileSync(pidFile, String(there))
+      expect(runShim(['page.html'])).toMatchObject({ drops: [{ cwd }], realArgs: null })
+      for (const drop of fs.readdirSync(shim.requestDir))
+        fs.rmSync(path.join(shim.requestDir, drop))
+    }
   })
 })
 

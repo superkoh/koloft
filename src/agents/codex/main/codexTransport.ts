@@ -202,6 +202,16 @@ function signal(pid: number, value: NodeJS.Signals): void {
   }
 }
 
+// PLATFORM§91
+function groupHasOneToSignal(group: number): boolean {
+  try {
+    process.kill(-group, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export type OwnedProcesses = [pid: number, started: string][]
 
 class OwnedTree {
@@ -239,7 +249,7 @@ class OwnedTree {
     const termed = new Set<number>()
     for (let round = 0; round <= LAST_STOP_ROUND; round++) {
       let termedNow = false
-      if (this.takesItsGroup && (!this.exited() || groupLastSeen) && pidAlive(-root)) {
+      if (this.takesItsGroup && (!this.exited() || groupLastSeen) && groupHasOneToSignal(root)) {
         signal(-root, round === 0 ? 'SIGTERM' : 'SIGKILL')
         termedNow ||= round === 0
       }
@@ -250,7 +260,7 @@ class OwnedTree {
       }
       const ended = (): boolean =>
         this.exited() &&
-        (!this.takesItsGroup || !pidAlive(-root)) &&
+        (!this.takesItsGroup || !groupHasOneToSignal(root)) &&
         !outsideTheGroup.some(pidAlive)
       const deadline = Date.now() + (termedNow ? SIGTERM_GRACE_MS : SIGKILL_GRACE_MS)
       while (!ended() && Date.now() < deadline) await sleep(40)

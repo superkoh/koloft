@@ -2463,6 +2463,25 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   in `rebase-merge/head-name`, or in `rebase-apply/head-name` with `--apply`, under
   the git dir (`git rev-parse --git-path` finds either, in a linked worktree too).
   (2026-12-25, git 2.54.0, macOS, both kinds stopped on a conflict.)
+- **Where a branch is pushed** is in `branch.<name>.remote`, `.merge` and `.pushRemote`.
+  `git push -u origin mine:other` writes `remote origin`, `merge refs/heads/other`; `git
+  push origin mine:other` without `-u` writes nothing, only `refs/remotes/origin/other`
+  appears. `git worktree add -b x <path> origin/main` writes `merge refs/heads/main` though
+  nothing was pushed there; `git checkout --track -b x main` writes `remote .`. The remote
+  may be an address in place of a name: `git ls-remote --get-url <remote>` prints the address
+  for both, `insteadOf` applied, while `git remote get-url` exits 2 on an address.
+  A push that moves a branch's copy, `refs/remotes/<remote>/<branch>`, writes `update by push` with
+  the pushed commit in that copy's reflog; the local branch's own reflog holds that commit too, as
+  `commit: …`. A branch only cut from there has it as `branch: Created from …` (after `branch -m`
+  also as `Branch: renamed …`), one brought up to it as `reset: …` or `pull: Fast-forward`, so they
+  are told apart. (2026-12-26, git
+  2.54.0, macOS, on throwaway repos.)
+- **`gh pr checkout` of a fork's pull request** writes both `remote` and `pushRemote`: the
+  fork's address with `merge refs/heads/<its branch>` when maintainers may push to it, else the
+  base repository with `merge refs/pull/<n>/head`; a branch named like the base's main branch is
+  checked out as `<fork owner>/<branch>`. With a remote for the head repository it is a plain
+  `checkout -b <branch> --track <remote>/<branch>`. (Read in cli/cli v2.104.0
+  `pkg/cmd/pr/checkout/checkout.go`, 2026-12-26, not run.)
 - **The `ext::` transport** is refused unless `protocol.ext.allow` permits it (the repo's
   own config is enough), and git splits its command on spaces.
 - **After a squash merge, a pruned fetch makes the branch's commits look unpushed**: the
@@ -2572,6 +2591,18 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   organization." (the wording is from public bug reports, not from the docs), with no name
   of the organization in the text; the private commit address is
   `<id>+<login>@users.noreply.github.com`.
+- **`gh api graphql --include`** prints the status line, the headers (each ending `\r\n`), an
+  empty line and the body to stdout, also when it exits 1. It exits 1 for any `errors` in a 200
+  answer, with their messages on stderr and `data` still in the body; for 401, 403 and 502 too
+  (a body that is not JSON is left out). (2026-12-26, gh 2.104.0 against a made-up server on
+  127.0.0.1, `GH_HOST=github.localhost` through `HTTP_PROXY`, no account.)
+- **GitHub's GraphQL limits**, from its docs, inferred, not checked: a used-up limit answers 200
+  with an error of type `RATE_LIMITED`, `x-ratelimit-remaining: 0` and the time it ends in
+  `x-ratelimit-reset` (seconds); a secondary limit answers 403 or 200 with "secondary rate
+  limit" in its message and sometimes `retry-after` (seconds). A field a server does not know
+  fails the whole question with `extensions.code: undefinedField` and its `fieldName`.
+  `closedByPullRequestsReferences` is in the published schemas of github.com and Enterprise
+  Server 3.19 (2026-12-26); an older Enterprise Server is not probed.
 - **`--jq` can read the environment of the `gh` process**: `gh pr view 389 --repo
   superkoh/koloft --json number --jq '$ENV.HOME'` printed the home folder. So a `--jq`
   given by someone else can print any secret in that environment. (2026-10-09, gh 2.89.0,
@@ -5692,6 +5723,18 @@ Koloft dependents: `src/main/sealedSecrets.ts` and the move from the older items
   only once the member was killed too. A leader killed but not yet reaped (a zombie)
   still counts: the group read "there" in the same tick as the kill and `ESRCH` once
   Node's event loop had run and reaped it.
+- **On macOS a group left with only zombies answers `EPERM`, not "there"**, while the
+  zombie's own pid still answers "there" (`process.kill(pid, 0)` succeeds); both answer
+  `ESRCH` once it is reaped. So for a group `EPERM` can mean "nothing left to signal",
+  where for one pid it means "alive, but not yours to signal" (pid 1 asked by a plain
+  user). 2026-12-26, macOS 27.2 arm64, a forked child that led its own group and was
+  reaped four seconds after it ended.
+- **A macOS sandbox that denies signals answers `EPERM` for a live pid outside it, and so
+  does Codex's own sandbox.** Under `sandbox-exec` with `(deny signal)`, and under
+  `codex sandbox` with no config (Codex CLI 0.177.3), `kill -0 <live pid>` in `/bin/bash`
+  ended 1 with `kill: (<pid>) - Operation not permitted`. `/bin/ps` does not start in the
+  first one, so the words of `kill` are what is left to tell a live process from an ended
+  one there. 2026-12-26, macOS 27.2 arm64.
 - **A group's id is not given to a new process while the group has any member**
   (POSIX: a process group ID is not reused until the group's lifetime ends), so a signal
   sent to `-pgid` while that check says "there" cannot reach a stranger.
@@ -5700,7 +5743,9 @@ Koloft dependents: `src/main/sealedSecrets.ts` and the move from the older items
 
 Koloft dependents: `src/agents/codex/main/codexTransport.ts` waits for a stopping Codex
 app-server's group with this check instead of reading the whole process list again, and
-signals `-pgid` only while the check says the group is there.
+signals `-pgid` only while the check says the group is there. `pidAlive`
+(`src/main/leftovers.ts`) and the scripts in the shim folder (`src/main/openShimScript.ts`)
+take `EPERM` for one pid as alive.
 
 ## §92 Electron fuses on a packaged app
 

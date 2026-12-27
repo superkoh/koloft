@@ -30,6 +30,7 @@ export class BackgroundLedger {
   private taskLabels = new Map<string, string>()
   private monitors = new Set<string>()
   private toolLabels = new Map<string, string>()
+  private saidToHaveEnded = new Set<string>()
 
   labelOf(taskId: string): string | undefined {
     return this.taskLabels.get(taskId)
@@ -37,6 +38,10 @@ export class BackgroundLedger {
 
   isMonitor(taskId: string): boolean {
     return this.monitors.has(taskId)
+  }
+
+  hasEnded(taskId: string): boolean {
+    return this.saidToHaveEnded.has(taskId)
   }
 
   noteToolLabel(toolUseId: string, label: string): void {
@@ -90,10 +95,14 @@ export class BackgroundLedger {
         if (!this.taskLabels.has(id)) this.taskLabels.set(id, monitorEvent[1])
       }
     }
-    for (const id of gone) {
+    return gone
+  }
+
+  noteEnded(taskIds: Iterable<string>): void {
+    for (const id of taskIds) {
       this.monitors.delete(id)
       this.taskLabels.delete(id)
+      this.saidToHaveEnded.add(id)
     }
-    return gone
   }
 }
