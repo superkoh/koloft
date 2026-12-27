@@ -167,10 +167,17 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
   })
 
   // ADR-0031
-  it("before each model call quotes the owner's newest message from the transcript agy names, already this turn's, on one line", () => {
+  it("before each model call quotes the owner's newest message from the transcript agy names, already this turn's, on one line, with every backslash as typed, one before n, r or t too, and the same where sh is dash", () => {
     expect(
       quoteBeforeModelCall(transcriptWith('first words', 'la segunda "quoted"\n\n\t  next line'))
     ).toBe('la segunda "quoted" next line')
+    const typed = transcriptWith(
+      'split on \\n, \\r or \\t first\r\n\tthen look inside C:\\temp\\\nand \\\\nas\\new for the log'
+    )
+    const quoted =
+      '«split on \\n, \\r or \\t first then look inside C:\\temp\\ and \\\\nas\\new for the log»'
+    expect(toldBeforeModelCall(typed)).toContain(quoted)
+    expect(toldBeforeModelCall(typed, `${HOOK_UNDER_DASH} PreInvocation`)).toContain(quoted)
   })
 
   // ADR-0031

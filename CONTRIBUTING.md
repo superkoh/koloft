@@ -43,7 +43,7 @@ node scripts/fetch-vendor.cjs          # once, see below
 npm run dev
 ```
 
-Four steps that each fail **silently** if you skip them:
+Four steps that are easy to miss; all but the third fail **silently** if you skip them:
 
 - **`npm run rebuild`** makes the `node-pty` files the packaged app ships. `npm run dev`
   runs without them; `npm run test:e2e`, which packs the app, does not. Run it again after
@@ -51,8 +51,10 @@ Four steps that each fail **silently** if you skip them:
 - **`node node_modules/electron/install.js`** fetches the Electron binary. Since
   Electron 42 that no longer happens during `npm install`, so the first launch otherwise
   stalls on a download with nothing on screen saying so.
-- **`node scripts/fetch-vendor.cjs`** downloads the git and gh Koloft ships into
-  `vendor/`. Packing the app does it on its own; a dev build without it ships neither.
+- **`node scripts/fetch-vendor.cjs`** downloads the Node, git and gh Koloft ships into
+  `vendor/`. Packing the app does it on its own. A dev build runs its terminals on that
+  Node, so without it no window opens and `npm run dev` prints
+  `… is missing: run node scripts/fetch-vendor.cjs`.
 - **A fresh git worktree has no `node_modules` of its own**, and Node quietly resolves
   up to the parent checkout's. Run all four — `npm install`, `npm run rebuild`,
   `node node_modules/electron/install.js` and `node scripts/fetch-vendor.cjs` — inside

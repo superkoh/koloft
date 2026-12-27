@@ -139,7 +139,7 @@ describe('the owner stops an account', () => {
 })
 
 describe('an account stops working by itself', () => {
-  it('sign-in expired: the cards stay, it is not looked at, and right after signing in again it is', async () => {
+  it('sign-in expired: the cards stay, it is not looked at, no line says it could not be checked, and right after signing in again it is', async () => {
     const { mac, koloft, work, mail } = await koloftWithOneAccount()
     mail.arrives('offer')
     await nextLook()
@@ -152,6 +152,7 @@ describe('an account stops working by itself', () => {
     await pass(HOUR)
     expect(mac.outside.looks).toHaveLength(looks)
     expect(koloft.waitingIds()).toEqual(['offer'])
+    expect(koloft.lines()).toEqual([])
 
     mac.health.set(WORK, 'ok')
     mac.outside.works()
@@ -160,7 +161,7 @@ describe('an account stops working by itself', () => {
     expect(wordsOn(koloft.card('offer'))).toContain('The price went down')
   })
 
-  it('offline: the cards stay, nothing is reported, and about a minute after the network is back they follow again', async () => {
+  it('offline: the cards stay, no card reports it, and about a minute after the network is back they follow again', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()
     mail.arrives('offer')
     await nextLook()

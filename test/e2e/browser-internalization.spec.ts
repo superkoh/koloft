@@ -13,6 +13,7 @@ import {
   wsRows
 } from './helpers/p1'
 import { typeInTab } from './helpers/connectorSetup'
+import { wbUnreadTabs } from './helpers/workbench'
 import { BROWSER_PARTITION } from '../../src/shared/types'
 import {
   BROWSER,
@@ -27,6 +28,7 @@ import {
   newWebTab,
   openBrowser,
   openTabs,
+  pickFromNativeMenus,
   popupPages,
   readExternalOpens,
   readOpenCalls,
@@ -307,9 +309,171 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
   })
 
   // PLATFORM§8
-  test('in a workspace’s own Workbench too, a page that opens an empty popup and writes into it shows what it wrote in a tab, and a form sent to `_blank` or to a popup opened by name reaches the server once with its data; closing those tabs leaves no page of them running', async ({
+  test('a link to a report the page made itself opens in a new tab like any other link: a ⌘-click and a middle-click leave the owner on the page, with the report in a background tab, and the right-click menu’s Open Link in New Tab brings it to the front, also on a page whose own window.open opens nothing', async ({
     app,
-    page
+    page,
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const server = await startEchoServer()
+    try {
+      gitInit(env.workspaces.a)
+      await startSessionIn(page, 'ws-a')
+      await browserSession(page)
+      await typeInAddressBar(
+        page,
+        server.page(
+          '/links-reports',
+          '<!doctype html><title>links reports</title>' +
+            '<a id="command">1</a> <a id="middle">2</a> <a id="menu">3</a><script>' +
+            'window.open = () => null;' +
+            'for (const a of document.querySelectorAll("a"))' +
+            ' a.href = URL.createObjectURL(new Blob([`<title>report ${a.id}</title><h1>total of ${a.id}</h1>`], { type: "text/html" }))' +
+            '</script>'
+        )
+      )
+      const opener = await guestByUrl(app, '/links-reports')
+      const openerTab = tabByTitle(page, 'links reports')
+      await expect(openerTab).toHaveCount(1, { timeout: 30_000 })
+      const showsTheReport = async (way: string): Promise<void> => {
+        await expect(page.locator(BROWSER.tabActive)).toContainText(`report ${way}`, {
+          timeout: 30_000
+        })
+        await expect((await guestByTitle(app, `report ${way}`)).locator('h1')).toHaveText(
+          `total of ${way}`
+        )
+        await expectPopupFillsItsTab(app, page, `report ${way}`)
+      }
+
+      await opener.click('#command', { modifiers: ['Meta'] })
+      await guestByTitle(app, 'report command')
+      await expect(wbUnreadTabs(page)).toHaveCount(1)
+      await expect(openerTab).toHaveClass(/\bon\b/)
+
+      await opener.click('#middle', { button: 'middle' })
+      await guestByTitle(app, 'report middle')
+      await expect(wbUnreadTabs(page)).toHaveCount(2)
+      await expect(openerTab).toHaveClass(/\bon\b/)
+      await expect(openTabs(page)).toHaveCount(3)
+
+      await openTabs(page).nth(1).click()
+      await showsTheReport('command')
+      await openTabs(page).nth(2).click()
+      await showsTheReport('middle')
+
+      await openerTab.click()
+      await pickFromNativeMenus(app, 'Open Link in New Tab')
+      await opener.click('#menu', { button: 'right' })
+      await showsTheReport('menu')
+      await expect(openTabs(page)).toHaveCount(4)
+    } finally {
+      await server.close()
+    }
+  })
+
+  // PLATFORM§8
+  test('an export link, to a report the page made itself with a file name to save it as, saves that file on a ⌘-click and on a middle-click and opens no tab, and its right-click menu has no Open Link in New Tab', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const server = await startEchoServer()
+    try {
+      gitInit(env.workspaces.a)
+      await startSessionIn(page, 'ws-a')
+      await browserSession(page)
+      await typeInAddressBar(
+        page,
+        server.page(
+          '/exports',
+          '<!doctype html><title>exports</title>' +
+            '<a id="command" download="by-command.csv">1</a> <a id="middle" download="by-middle.csv">2</a><script>' +
+            'for (const a of document.querySelectorAll("a"))' +
+            ' a.href = URL.createObjectURL(new Blob([a.id], { type: "text/csv" }))' +
+            '</script>'
+        )
+      )
+      const exporter = await guestByUrl(app, '/exports')
+      await expect(tabByTitle(page, 'exports')).toHaveCount(1, { timeout: 30_000 })
+
+      await exporter.click('#command', { modifiers: ['Meta'] })
+      await expect.poll(() => downloadedFiles(env), { timeout: 30_000 }).toEqual(['by-command.csv'])
+      await exporter.click('#middle', { button: 'middle' })
+      await expect
+        .poll(() => downloadedFiles(env), { timeout: 30_000 })
+        .toEqual(['by-command.csv', 'by-middle.csv'])
+
+      const menu = await pickFromNativeMenus(app, 'Open Link in New Tab')
+      await exporter.click('#command', { button: 'right' })
+      await expect.poll(menu).toEqual(['Copy Link'])
+
+      await expect(openTabs(page)).toHaveCount(1)
+      expect(await popupPages(app)).toEqual([])
+      expect(exporter.url()).toContain('/exports')
+    } finally {
+      await server.close()
+    }
+  })
+
+  // PLATFORM§8
+  test('a report the page made itself that a browser cannot show is saved as a file and leaves no empty tab, by a ⌘-click, a middle-click and the right-click menu’s Open Link in New Tab', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const server = await startEchoServer()
+    try {
+      gitInit(env.workspaces.a)
+      await startSessionIn(page, 'ws-a')
+      await browserSession(page)
+      await typeInAddressBar(
+        page,
+        server.page(
+          '/unshowable',
+          '<!doctype html><title>unshowable</title>' +
+            '<a id="csv" type="text/csv">1</a> <a id="zip" type="application/zip">2</a><script>' +
+            'for (const a of document.querySelectorAll("a"))' +
+            ' a.href = URL.createObjectURL(new Blob([a.id], { type: a.type }))' +
+            '</script>'
+        )
+      )
+      const maker = await guestByUrl(app, '/unshowable')
+      const makerTab = tabByTitle(page, 'unshowable')
+      await expect(makerTab).toHaveCount(1, { timeout: 30_000 })
+      await pickFromNativeMenus(app, 'Open Link in New Tab')
+
+      const ways: Parameters<Page['click']>[1][] = [
+        { modifiers: ['Meta'] },
+        { button: 'middle' },
+        { button: 'right' }
+      ]
+      let saved = 0
+      for (const link of ['#csv', '#zip'])
+        for (const way of ways) {
+          await maker.click(link, way)
+          saved += 1
+          await expect
+            .poll(() => downloadedFiles(env).length, {
+              timeout: 30_000,
+              message: `${link} ${JSON.stringify(way)}`
+            })
+            .toBe(saved)
+          await expect(openTabs(page)).toHaveCount(1)
+          await expect(makerTab).toHaveClass(/\bon\b/)
+          await expect.poll(() => popupPages(app)).toEqual([])
+        }
+    } finally {
+      await server.close()
+    }
+  })
+
+  // PLATFORM§8
+  test('in a workspace’s own Workbench too, a page that opens an empty popup and writes into it shows what it wrote in a tab that a file saved from it does not close, and a form sent to `_blank` or to a popup opened by name reaches the server once with its data; closing those tabs leaves no page of them running', async ({
+    app,
+    page,
+    env
   }) => {
     test.setTimeout(240_000)
     const server = await startEchoServer()
@@ -336,7 +500,7 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
             form('blank', '_blank', '') +
             form('named', 'receipt', "window.open('', 'receipt')") +
             '<script>let n = 0; document.getElementById("write").onclick = () => { const w = window.open(""); n += 1;' +
-            'w.document.write("<title>report " + n + "</title><h1>total " + n + "</h1>"); w.document.close() }</script>'
+            'w.document.write("<title>report " + n + "</title><h1>total " + n + "</h1><a download=" + n + ".csv href=data:text/csv," + n + ">save</a>"); w.document.close() }</script>'
         )
       )
       const opener = await guestByUrl(app, '/prints')
@@ -350,6 +514,8 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
           `total ${n}`
         )
         await expectPopupFillsItsTab(app, page, `report ${n}`)
+        await (await guestByTitle(app, `report ${n}`)).click('a')
+        await expect.poll(() => downloadedFiles(env)).toContain(`${n}.csv`)
       }
       for (const to of ['blank', 'named']) {
         await back()

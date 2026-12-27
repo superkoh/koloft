@@ -239,18 +239,33 @@ export function runSshBytes(
   opts: { controlDir: string; timeoutMs?: number; input?: Buffer; maxBuffer?: number }
 ): Promise<BytesResult> {
   const sent = markedFirst(remoteCmd)
+  const { onTheLine, input } = fittingTheSharedConnection(sent, opts.input)
   const movesAtStart = movesOf(host)
   const args = [
-    ...(opts.input ? [] : ['-n']),
+    ...(input ? [] : ['-n']),
     ...backgroundOptions(host, opts.controlDir),
     host,
-    sent
+    onTheLine
   ]
   return runBytes('ssh', args, {
     timeoutMs: opts.timeoutMs ?? 10_000,
     maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024,
-    input: opts.input
+    input
   }).then((r) => noteMasterRoom(host, movesAtStart, { ...r, stdout: answerOf(sent, r.stdout) }))
+}
+
+const HALF_OF_WHAT_THE_SHARED_CONNECTION_TAKES_AT_ONCE = 4096
+const RUN_THE_FIRST_LINE_OF_THE_INPUT = `sh -c 'IFS= read -r c && eval "$c"'`
+
+// PLATFORM§33
+function fittingTheSharedConnection(
+  oneLineCmd: string,
+  input: Buffer | undefined
+): { onTheLine: string; input: Buffer | undefined } {
+  if (Buffer.byteLength(oneLineCmd) <= HALF_OF_WHAT_THE_SHARED_CONNECTION_TAKES_AT_ONCE)
+    return { onTheLine: oneLineCmd, input }
+  const cmdFirst = Buffer.concat([Buffer.from(`${oneLineCmd}\n`), input ?? Buffer.alloc(0)])
+  return { onTheLine: RUN_THE_FIRST_LINE_OF_THE_INPUT, input: cmdFirst }
 }
 
 // PLATFORM§33

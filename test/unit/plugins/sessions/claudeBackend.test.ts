@@ -18,6 +18,7 @@ import {
   rebuildWorktree,
   type ClaudeBackendDeps
 } from '../../../../src/agents/claude/main/backend'
+import { OLD_CLAUDE_GOES_WITHIN_MS } from '../../../../src/agents/claude/main/claudeSessionRegistry'
 import { GIT_CALL_TIMEOUT_MS, localHost } from '../../../../src/main/host/localHost'
 import { GithubRepos } from '../../../../src/main/githubRepos'
 import {
@@ -1604,10 +1605,30 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
   const SID = '5a2e9c10-3b4d-4f6e-8a7b-1c2d3e4f5a6b'
   const startedOutsideKoloft = `${JSON.stringify({ sessionId: SID, procStart: '157478034' })}\u0000157478034\u0000`
 
-  function planWith(machine: { connected: boolean; koloftsTmuxLives: boolean }) {
-    const asked = vi.fn(async () => ({ code: 0, stdout: Buffer.from(startedOutsideKoloft) }))
+  const startedBeforeTheClear = `${JSON.stringify({ sessionId: SID, procStart: '157478034', tmux: 'k-424b6fd0-a45c-489b-a221-8346f11d37ed:@0.%0' })}\u0000157478034\u0000`
+  const NO_ANSWER = null
+
+  function backendWith(
+    machine: { connected: boolean; koloftsTmuxLives: boolean },
+    claudesThere: () => string | typeof NO_ANSWER = () => startedOutsideKoloft
+  ) {
+    const aliveTabFor = vi.fn((_sessionId: string): string | null => null)
+    const asked = vi.fn(async () => {
+      const claudes = claudesThere()
+      return { code: claudes === NO_ANSWER ? null : 0, stdout: Buffer.from(claudes ?? '') }
+    })
+    const userData = tempFolderGoneAfterTheTest('koloft-backend-closed-')
     const backend = new ClaudeBackend({
-      tracker: { list: () => [], remoteOf: () => undefined },
+      pty: { kill: () => {} },
+      userData: () => userData,
+      tracker: {
+        list: () => [],
+        aliveTabFor,
+        infoOf: (id: string) => (id === tabId ? { sessionId: SID } : undefined),
+        remoteOf: (id: string) =>
+          id === tabId ? { host: 'lab', tmuxName: tmuxSessionName(SID) } : undefined,
+        untrack: () => {}
+      },
       store: () => ({
         findRow: (id: string) => (id === SID ? { id: SID, cwd: '/srv/repo' } : undefined),
         workspaceOf: () => 'ssh://lab/srv/repo',
@@ -1615,21 +1636,88 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
       }),
       hosts: {
         of: () => ({ keyed: (p: string) => `ssh://lab${p}` }),
+        machine: () => ({ tmux: { end: async () => undefined } }),
         machineOf: () => ({ name: 'lab', sh: asked })
       },
       machines: {
+        pokeNow: () => {},
         connected: () => machine.connected,
         alive: () => new Set(machine.koloftsTmuxLives ? [SID] : [])
       }
     } as unknown as ClaudeBackendDeps)
+    return { backend, asked, aliveTabFor }
+  }
+
+  function planWith(machine: { connected: boolean; koloftsTmuxLives: boolean }) {
+    const { backend, asked } = backendWith(machine)
     return { plan: backend.resumePlan(SID), asked }
   }
 
-  it('is refused as still running, as on this Mac', async () => {
-    await expect(planWith({ connected: true, koloftsTmuxLives: false }).plan).resolves.toEqual({
-      action: 'unavailable',
-      reason: 'running'
-    })
+  function clickedRightAfterItsTabClosed(
+    claudesThere: (msAfterTheClose: number) => string | typeof NO_ANSWER
+  ) {
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    const closedAt = Date.now()
+    const { backend, aliveTabFor } = backendWith({ connected: true, koloftsTmuxLives: false }, () =>
+      claudesThere(Date.now() - closedAt)
+    )
+    backend.stop(tabId)
+    const answered = vi.fn()
+    void backend.resumePlan(SID).then(answered)
+    const opensInAnotherTab = (): void =>
+      void aliveTabFor.mockImplementation((id) => (id === SID ? 'pty-another' : null))
+    return { answered, opensInAnotherTab }
+  }
+
+  it('is refused at once as still running, as on this Mac, when Koloft did not just close its tab', async () => {
+    const { plan, asked } = planWith({ connected: true, koloftsTmuxLives: false })
+    await expect(plan).resolves.toEqual({ action: 'unavailable', reason: 'running' })
+    expect(asked).toHaveBeenCalledTimes(1)
+  })
+
+  it('clicked right after a /clear and closing its tab, waits for the claude there to exit and then resumes', async () => {
+    const exitsAfterMs = 2500
+    const { answered } = clickedRightAfterItsTabClosed((ms) =>
+      ms < exitsAfterMs ? startedBeforeTheClear : ''
+    )
+    await vi.advanceTimersByTimeAsync(exitsAfterMs - 1)
+    expect(answered).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(OLD_CLAUDE_GOES_WITHIN_MS)
+    expect(answered).toHaveBeenCalledWith(expect.objectContaining({ action: 'direct' }))
+  })
+
+  it.each<{ when: string; claudesThere: (ms: number) => string | typeof NO_ANSWER }>([
+    { when: 'that claude never exits', claudesThere: () => startedBeforeTheClear },
+    {
+      when: 'the machine stops answering before that claude is seen to exit',
+      claudesThere: (ms) => (ms < 1000 ? startedBeforeTheClear : NO_ANSWER)
+    }
+  ])(
+    'clicked right after its tab closed, is refused in the end when $when',
+    async ({ claudesThere }) => {
+      const { answered } = clickedRightAfterItsTabClosed(claudesThere)
+      await vi.advanceTimersByTimeAsync(OLD_CLAUDE_GOES_WITHIN_MS)
+      expect(answered).toHaveBeenCalledWith({ action: 'unavailable', reason: 'running' })
+    }
+  )
+
+  it('clicked right after its tab closed, goes on at once when the machine has not answered at all, so the resume itself says why', async () => {
+    const { answered } = clickedRightAfterItsTabClosed(() => NO_ANSWER)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(answered).toHaveBeenCalledWith(expect.objectContaining({ action: 'direct' }))
+  })
+
+  it('does not open a second tab when the session was opened another way while the click waited for the old claude to exit', async () => {
+    const exitsAfterMs = 2500
+    const { answered, opensInAnotherTab } = clickedRightAfterItsTabClosed((ms) =>
+      ms < exitsAfterMs ? startedBeforeTheClear : ''
+    )
+    await vi.advanceTimersByTimeAsync(exitsAfterMs)
+    expect(answered).not.toHaveBeenCalled()
+    opensInAnotherTab()
+    await vi.advanceTimersByTimeAsync(OLD_CLAUDE_GOES_WITHIN_MS)
+    expect(answered).toHaveBeenCalledWith({ action: 'unavailable', reason: 'running' })
   })
 
   it('resumes into Koloft’s own tmux for it when that still runs there, without asking the machine', async () => {

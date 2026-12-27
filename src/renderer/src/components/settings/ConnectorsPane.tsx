@@ -194,7 +194,7 @@ function ConnectorAccountRow({
               </>
             ) : (
               <>
-                Remove <b>{account.label}</b> and delete its Keychain credential?
+                Remove <b>{account.label}</b> and delete its locked credential from this Mac?
               </>
             )}
           </span>
@@ -459,7 +459,7 @@ export function ConnectorsPane(): JSX.Element {
           )}
           hint={
             pasteModal.service.paste?.hint ??
-            `Paste your ${pasteModal.service.name} credential or choose a .json file. Koloft stores it straight in your Keychain.`
+            `Paste your ${pasteModal.service.name} credential or choose a .json file. Koloft locks it and keeps it on this Mac.`
           }
           placeholder={pasteModal.service.paste?.placeholder ?? 'Paste key or token…'}
           acceptJsonFile={pasteModal.service.paste?.acceptJsonFile ?? true}
