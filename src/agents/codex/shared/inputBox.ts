@@ -21,6 +21,16 @@ export function codexRefusedTheCommandLeftInItsComposer(lines: string[], typed: 
   return withoutWrapsOrSpaces.startsWith(`•Unrecognizedcommand'${name}'`)
 }
 
+const HOW_AN_ASK_BOX_ENDS = /\benter to (confirm or esc to cancel|submit)\b/i
+
+// CODEX§49
+export function codexShowsAnAsk(lines: string[]): boolean {
+  const lastMarkedRow = lines.findLastIndex((line) =>
+    line.trimStart().startsWith(CODEX_COMPOSER_MARK)
+  )
+  return lines.slice(lastMarkedRow + 1).some((line) => HOW_AN_ASK_BOX_ENDS.test(line))
+}
+
 const CODEX_PANEL_KEY_HINT = /^\s*←\/?→|\b(esc (back|cancel|close|exit)|q close)\b/
 
 // CODEX§21
@@ -30,11 +40,13 @@ export function codexShowsAPanel(lines: string[]): true | undefined {
 }
 
 export function codexShowsAPanelOnItsScreen(
-  screenLines: (tabId: string) => Promise<string[] | undefined>
+  screenLines: (tabId: string) => Promise<string[] | undefined>,
+  showsABoxNobodyWaitsFor: (tabId: string, lines: string[]) => boolean
 ): (tabId: string, screen?: string[]) => Promise<boolean | undefined> {
   return async (tabId, screen) => {
     const lines = screen ?? (await screenLines(tabId))
     const somethingDrawn = lines?.some((line) => line.trim())
-    return lines && somethingDrawn ? codexShowsAPanel(lines) : undefined
+    if (!lines || !somethingDrawn) return undefined
+    return codexShowsAPanel(lines) || showsABoxNobodyWaitsFor(tabId, lines) || undefined
   }
 }
