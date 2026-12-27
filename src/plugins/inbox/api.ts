@@ -45,6 +45,7 @@ export interface InboxCardView {
   outcome?: InboxOutcomeKind
   closedAt: number | null
   startingASession: boolean
+  ownerIsNotDone: boolean
   session?: string
 }
 

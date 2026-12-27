@@ -300,7 +300,7 @@ describe('Koloft Assist', () => {
       const ranking =
         '{"things":[{"id":"t1","score":70,"level":"normal","skip":false,"why":"Ann waits"}]}'
       const { bin, log } = recordingBinary(backend, reply(ranking))
-      const scores = await lineScorer(assistWith({ [backend]: bin }))({
+      const { scores } = await lineScorer(assistWith({ [backend]: bin }))({
         things: new Map([
           ['mail', { title: 'Mail from Ann', text: 'Can you look at this?', facts: {}, at: 1 }]
         ]),

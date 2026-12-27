@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  A_SETTING_OF_THE_SERVICE,
   HOUR,
   MINUTE,
   SECOND,
@@ -10,7 +11,8 @@ import {
   newMac,
   nextLook,
   pass,
-  type Mac
+  type Mac,
+  type OneAccount
 } from './helpers/inboxLine'
 
 const ONE_TICK = 15 * SECOND
@@ -40,6 +42,28 @@ describe('when an account is looked at', () => {
     expect(koloft.waitingIds()).toEqual(['while-asleep'])
   })
 
+  it('at once when the owner changes a setting of the service, whose cards then follow it, and not for any other setting', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    mail.arrives('offer')
+    await nextLook()
+    const looks = mac.outside.looks.length
+    mail.arrives('new')
+    koloft.savesSettings('theme', 'inbox')
+    await pass(0)
+    expect(mac.outside.looks).toHaveLength(looks)
+
+    koloft.savesSettings('theme', A_SETTING_OF_THE_SERVICE)
+    await pass(0)
+    expect(mac.outside.looks).toHaveLength(looks + 1)
+    expect(koloft.waitingIds().sort()).toEqual(['new', 'offer'])
+
+    mac.serviceOn = false
+    koloft.savesSettings(A_SETTING_OF_THE_SERVICE)
+    await pass(0)
+    expect(koloft.waitingIds()).toEqual([])
+    expect(koloft.done()).toEqual([])
+  })
+
   it('never twice at the same time, also when the Mac wakes in the middle of a slow look', async () => {
     const { mac, koloft } = await koloftWithOneAccount()
     const slow = heldBack()
@@ -49,6 +73,39 @@ describe('when an account is looked at', () => {
     await pass(ONE_TICK)
     expect(mac.outside.lookingNow).toBe(1)
     expect(mac.outside.looks).toHaveLength(2)
+  })
+})
+
+describe('an account whose sign-in expired is signed in again', () => {
+  const signInExpiresFor = async (ms: number, { mac, koloft, work }: OneAccount): Promise<void> => {
+    koloft.theSignInNowIs('expired', work)
+    const looks = mac.outside.looks.length
+    await pass(ms)
+    expect(mac.outside.looks).toHaveLength(looks)
+    koloft.theSignInNowIs('ok', work)
+  }
+
+  it('it is looked at right away, however rarely the owner wants to check for news', async () => {
+    const all = await koloftWithOneAccount({ before: (mac) => (mac.looksEveryMin = 60) })
+    await pass(10 * MINUTE)
+    all.mail.arrives('while-signed-out')
+    await signInExpiresFor(10 * MINUTE, all)
+    await pass(ONE_TICK)
+    expect(all.koloft.waitingIds()).toEqual(['while-signed-out'])
+    await pass(59 * MINUTE)
+    expect(all.mac.outside.looks).toHaveLength(2)
+  })
+
+  it('a service that asked for a pause is still left alone until it is over', async () => {
+    const all = await koloftWithOneAccount()
+    all.mac.outside.slowsDown(90 * MINUTE)
+    await nextLook()
+    all.mac.outside.works()
+    await signInExpiresFor(10 * MINUTE, all)
+    await pass(79 * MINUTE)
+    expect(all.mac.outside.looks).toHaveLength(2)
+    await pass(2 * MINUTE)
+    expect(gapsInMinutes(all.mac)).toEqual([5, 90])
   })
 })
 

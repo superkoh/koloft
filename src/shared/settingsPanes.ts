@@ -1,5 +1,3 @@
-import { INBOX_LINE_SOURCE } from './inboxSettings'
-
 export type AppPaneId =
   | 'welcome'
   | 'sessions'
@@ -21,7 +19,6 @@ export interface SettingsPane {
   id: SettingsPaneId
   label: string
   words: readonly string[]
-  onlyOnceAServiceFeedsTheInbox?: true
 }
 
 export const PLUGINS_PANE_NAME = 'Plugins'
@@ -38,8 +35,7 @@ export const PANES_BEFORE_PLUGIN_PAGES: readonly (SettingsPane & { id: AppPaneId
   {
     id: 'inbox',
     label: 'Inbox',
-    words: ['收件箱', 'priority', 'what matters'],
-    onlyOnceAServiceFeedsTheInbox: true
+    words: ['收件箱', 'priority', 'what matters']
   },
   { id: 'usage', label: 'Usage', words: ['用量', '花费', '费用', 'cost', 'spend'] },
   {
@@ -57,12 +53,6 @@ export const PANES_AFTER_PLUGIN_PAGES: readonly (SettingsPane & { id: AppPaneId 
   { id: 'extensions', label: 'Extensions', words: ['扩展'] },
   { id: 'about', label: 'About', words: ['关于', '版本号', 'version'] }
 ]
-
-export const paneShows = (
-  pane: Pick<SettingsPane, 'onlyOnceAServiceFeedsTheInbox'>,
-  readyInboxSources: readonly string[]
-): boolean =>
-  !pane.onlyOnceAServiceFeedsTheInbox || readyInboxSources.includes(INBOX_LINE_SOURCE.id)
 
 export const APP_PANES = [...PANES_BEFORE_PLUGIN_PAGES, ...PANES_AFTER_PLUGIN_PAGES]
 

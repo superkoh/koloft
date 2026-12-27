@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { inspectTaskProcs } from '../../src/agents/claude/main/taskProcs'
+import { inspectTaskProcs, isTaskOutputOf } from '../../src/agents/claude/main/taskProcs'
 import { makeExec } from '../../src/main/taskProcs'
 import { parseProcessTable, parsePsDuration, type ProcessTable } from '../../src/main/processTable'
 
@@ -70,8 +70,11 @@ function stub(outputs: { ps?: string; files?: string; listen?: string }): {
   }
 }
 
-const inspect = (s: ReturnType<typeof stub>, root = 4242): ReturnType<typeof inspectTaskProcs> =>
-  inspectTaskProcs(s.table, root, SID, s.exec)
+const inspect = (
+  s: ReturnType<typeof stub>,
+  root = 4242,
+  isOurs = isTaskOutputOf(SID, [])
+): ReturnType<typeof inspectTaskProcs> => inspectTaskProcs(s.table, root, isOurs, s.exec)
 
 describe('taskProcs', () => {
   it('parses ps etime in every shape it comes in', () => {
@@ -252,7 +255,7 @@ describe('taskProcs', () => {
     })
     const [mine, theirs] = await Promise.all([
       inspect(s),
-      inspectTaskProcs(s.table, 5242, 'other', s.exec)
+      inspect(s, 5242, isTaskOutputOf('other', []))
     ])
     expect([...mine!.shells.keys()]).toEqual(['bsleep'])
     expect([...theirs!.shells.keys()]).toEqual(['bnap'])
@@ -273,10 +276,14 @@ describe('taskProcs', () => {
     }
   })
 
-  it('an output file in another session tasks dir is not one of ours', async () => {
-    const s = stub({ files: `p4300\nf1\naw\nn/tmp/claude-502/proj/other-sid/tasks/bx.output\n` })
-    const r = await inspect(s)
-    expect(r!.shells.size).toBe(0)
+  // CC§8
+  it('an output file in another session tasks dir is one of ours only when Claude lists its task, as after a /clear', async () => {
+    const other = '/tmp/claude-502/proj/other-sid/tasks'
+    const s = stub({
+      files: `p4300\nf1\naw\nn${other}/bx.output\np4400\nf1\naw\nn${other}/bkept.output\n`
+    })
+    const r = await inspect(s, 4242, isTaskOutputOf(SID, [{ id: 'bkept', type: 'shell' }]))
+    expect([...r!.shells.keys()]).toEqual(['bkept'])
   })
 
   // CC§5

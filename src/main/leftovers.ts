@@ -13,12 +13,13 @@ export function orphansByLaunchd(table: ProcessTable | null): Map<number, string
   )
 }
 
+// PLATFORM§91
 export function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
-  } catch {
-    return false
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
   }
 }
 

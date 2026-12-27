@@ -20,7 +20,7 @@ import { isCronEffort } from '@shared/efforts'
 import { shortModelName } from '@shared/modelNames'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
-import { inspectTaskProcs, type ShellProc, type TaskProcs } from './taskProcs'
+import { inspectTaskProcs, isTaskOutputOf, type ShellProc, type TaskProcs } from './taskProcs'
 import type { ToolShellsOnMachine } from './machineToolShells'
 import { sharedProcessTable } from '../../../main/processTable'
 import { envMs, turnOf, type SessionRuntime, type Turn } from '@core/agent/sessionRuntime'
@@ -696,6 +696,8 @@ interface Tracked {
   procs: TaskProcs | null
   shellActivity: Map<string, ShellActivity>
   procsAt: number
+  couldLookAt: number
+  restedWhileItCouldNotLook: boolean
   procsPromise?: Promise<void>
   toolShellsOnMachine?: string[]
   machineAnsweredAt: number
@@ -771,13 +773,13 @@ export class SessionTracker extends EventEmitter<{
   pidOf?: (tabId: string) => number | undefined
   inspect = async (
     rootPid: number,
-    sessionId: string,
+    isOurs: (output: string) => boolean,
     roundMs?: number
   ): Promise<TaskProcs | null> =>
     inspectTaskProcs(
       await (roundMs ? sharedProcessTable.eachRound(roundMs) : sharedProcessTable.fresh()),
       rootPid,
-      sessionId
+      isOurs
     )
   leftBehind?: (sessionId: string) => boolean
   dialogJustClosed?: (tabId: string) => boolean
@@ -854,6 +856,8 @@ export class SessionTracker extends EventEmitter<{
       procs: null,
       shellActivity: new Map(),
       procsAt: 0,
+      couldLookAt: 0,
+      restedWhileItCouldNotLook: false,
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
       promptIdsRead: [],
@@ -1048,7 +1052,7 @@ export class SessionTracker extends EventEmitter<{
     const root = this.pidOf?.(tabId)
     const sessionId = t.info.sessionId
     if (!root || !sessionId) return true
-    const procs = await this.inspect(root, sessionId)
+    const procs = await this.inspect(root, isTaskOutputOf(sessionId, t.reported))
     return !procs || procs.shells.size > 0
   }
 
@@ -1358,20 +1362,17 @@ export class SessionTracker extends EventEmitter<{
       } else if (task.type === 'shell') {
         const label = t.ledger.labelOf(task.id) ?? task.id
         const kept = this.runtime.wasToldToCheck(t.info.tabId, task.id)
-        if (!procs && kept && t.remote) parkWaiter(task, label)
-        else if (!procs) {
-          trusted = true
-          run(task, 'command', label)
-        } else {
-          const sh = procs.shells.get(task.id)
-          if (!sh) {
-            if (Math.max(task.since ?? 0, t.remote ? t.reportedAt : 0) > t.procsAt) {
-              observed = true
-              run(task, 'command', label)
-            }
-            continue
+        const sh = procs?.shells.get(task.id)
+        const activity = t.shellActivity.get(task.id)
+        if (!sh) {
+          if (t.ledger.hasEnded(task.id)) continue
+          if (kept && !activity?.worked && (procs || t.remote)) parkWaiter(task, label)
+          else {
+            if (procs) observed = true
+            else trusted = true
+            run(task, 'command', label)
           }
-          const activity = t.shellActivity.get(task.id)
+        } else {
           if (
             sh.listening &&
             activity &&
@@ -1421,7 +1422,8 @@ export class SessionTracker extends EventEmitter<{
         state: 'waiting'
       })
     parked.push(...t.wakeups)
-    const busy = observed || (trusted && this.quietMs(t) < BG_SILENCE_MAX_MS)
+    const unheardMs = Math.min(this.quietMs(t), now - t.couldLookAt)
+    const busy = observed || (trusted && unheardMs < BG_SILENCE_MAX_MS)
     this.setBackgroundItems(t, busy && holding ? [...running, ...parked] : parked)
     return busy
   }
@@ -1476,11 +1478,15 @@ export class SessionTracker extends EventEmitter<{
     if (!root || !sessionId) return
     t.procsPromise = (async () => {
       try {
-        const procs = await this.inspect(root, sessionId, force ? undefined : PROCS_SCAN_MS)
+        const isOurs = isTaskOutputOf(sessionId, t.reported)
+        const procs = await this.inspect(root, isOurs, force ? undefined : PROCS_SCAN_MS)
         if (this.tracked.get(t.info.tabId) !== t) return
         t.procs = procs
         t.procsAt = procs?.at ?? Date.now()
-        if (procs) this.sampleShellActivity(t, procs, t.procsAt)
+        if (procs) {
+          t.couldLookAt = t.procsAt
+          this.sampleShellActivity(t, procs, t.procsAt)
+        }
       } finally {
         t.procsPromise = undefined
       }
@@ -1489,7 +1495,9 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private sampleShellActivity(t: Tracked, procs: TaskProcs, now: number): void {
-    for (const id of t.shellActivity.keys()) if (!procs.shells.has(id)) t.shellActivity.delete(id)
+    for (const id of t.shellActivity.keys())
+      if (!procs.shells.has(id) && !t.reported.some((task) => task.id === id))
+        t.shellActivity.delete(id)
     for (const [id, sh] of procs.shells) {
       const prev = t.shellActivity.get(id)
       if (!prev) {
@@ -1669,9 +1677,9 @@ export class SessionTracker extends EventEmitter<{
     if (!said) return
     for (const t of this.tracked.values()) {
       if (t.remote?.host !== host) continue
-      const folder = `/${t.info.sessionId}/tasks/`
+      const isOurs = isTaskOutputOf(t.info.sessionId, t.reported)
       const idIfMine = (output: string): string[] =>
-        t.info.sessionId && output.includes(folder) ? [path.posix.basename(output, '.output')] : []
+        t.info.sessionId && isOurs(output) ? [path.posix.basename(output, '.output')] : []
       t.toolShellsOnMachine = said.outputs.flatMap(idIfMine)
       t.machineAnsweredAt = at
       if (!said.shells || at - t.procsAt < PROCS_SCAN_MS) continue
@@ -1679,7 +1687,7 @@ export class SessionTracker extends EventEmitter<{
         idIfMine(output).map((id) => [id, sh])
       )
       t.procs = { at, shells: new Map(mine) }
-      t.procsAt = at
+      t.procsAt = t.couldLookAt = at
       this.sampleShellActivity(t, t.procs, at)
     }
   }
@@ -1688,15 +1696,14 @@ export class SessionTracker extends EventEmitter<{
     return this.tracked.get(tabId)?.remote
   }
 
-  shellOfTask(tabId: string, taskId: string): { pid: number; sessionId: string } | undefined {
-    const t = this.tracked.get(tabId)
-    const pid = t?.procs?.shells.get(taskId)?.pid
-    return t?.info.sessionId && pid ? { pid, sessionId: t.info.sessionId } : undefined
+  shellOfTask(tabId: string, taskId: string): number | undefined {
+    return this.tracked.get(tabId)?.procs?.shells.get(taskId)?.pid
   }
 
-  shellEnded(tabId: string, taskId: string): void {
+  shellGone(tabId: string, taskId: string, stoppedByKoloft: boolean): void {
     const t = this.tracked.get(tabId)
     if (!t) return
+    if (stoppedByKoloft) t.ledger.noteEnded([taskId])
     t.procs?.shells.delete(taskId)
     t.toolShellsOnMachine = t.toolShellsOnMachine?.filter((id) => id !== taskId)
     this.setBackgroundItems(t, t.info.background?.filter((item) => item.id !== taskId) ?? [])
@@ -1858,7 +1865,6 @@ export class SessionTracker extends EventEmitter<{
     t.subagentFiles = new Map()
     t.subagentScanMs = 0
     t.info.usage = undefined
-    t.ledger = new BackgroundLedger()
     t.teammateActiveMs = 0
     t.openTools = new Map()
     t.notedOnceItRan = new Map()
@@ -2106,9 +2112,12 @@ export class SessionTracker extends EventEmitter<{
     }
     if (!this.runtime.isHeldByBackground(t.info.tabId)) {
       if (s === 'working' || s === 'approval') return
+      const canLookAgain = t.restedWhileItCouldNotLook && !!t.procs
+      if (canLookAgain) t.restedWhileItCouldNotLook = false
       const startingProgramsAgain = t.caughtUp ? this.reportedShellsRunningAJob(t) : []
       const comesBack =
-        startingProgramsAgain.length > 0 || (t.caughtUp && this.aWaiterWorksAgain(t))
+        startingProgramsAgain.length > 0 ||
+        (t.caughtUp && (this.aWaiterWorksAgain(t) || canLookAgain))
       if (this.judgeReported(t, comesBack) && comesBack) {
         for (const activity of startingProgramsAgain) activity.broughtBackByProgramStarts = true
         this.applyStatus(t, 'ended', true)
@@ -2116,7 +2125,10 @@ export class SessionTracker extends EventEmitter<{
       return
     }
     // CC§8
-    if (!this.judgeReported(t) && this.quietMs(t) >= STOP_HOLD_MS) this.applyStatus(t, 'ended')
+    if (!this.judgeReported(t) && this.quietMs(t) >= STOP_HOLD_MS) {
+      t.restedWhileItCouldNotLook = !t.procs
+      this.applyStatus(t, 'ended')
+    }
   }
 
   private async ingestMainAppend(t: Tracked, p: string, st: fs.Stats): Promise<boolean> {
@@ -2294,6 +2306,7 @@ export class SessionTracker extends EventEmitter<{
         if (!obj) continue
         const ts = Math.min(Date.parse(obj.timestamp ?? ''), Date.now())
         if (isFinite(ts) && ts > t.lastBgActivityTs) t.lastBgActivityTs = ts
+        this.ingestTaskEnd(t, obj)
         if (obj.type === 'assistant' && obj.message?.usage) {
           t.meter.add(obj, false)
           folded = true
@@ -2342,7 +2355,7 @@ export class SessionTracker extends EventEmitter<{
     // CC§8
     if (tur.status === 'teammate_spawned') t.teammateActiveMs = Date.now()
     if (task && !t.reported.some((x) => x.id === task.id)) {
-      t.reported.push({ ...task, since: Date.now() })
+      t.reported.push(task)
     }
     const at = Math.min(isFinite(ts) ? ts : Date.now(), Date.now())
     if (at > t.lastBgActivityTs) t.lastBgActivityTs = at
@@ -2374,10 +2387,12 @@ export class SessionTracker extends EventEmitter<{
   }
 
   // CC§8
-  private ingestTaskNotification(t: Tracked, obj: TranscriptRecord): void {
+  private ingestTaskEnd(t: Tracked, obj: TranscriptRecord): void {
     const text = taskNotificationText(obj)
-    if (text === null) return
-    const gone = t.ledger.noteNotification(text)
+    const gone = new Set(text === null ? [] : t.ledger.noteNotification(text))
+    const stopped = obj.toolUseResult?.task_id
+    if (stopped) gone.add(stopped)
+    t.ledger.noteEnded(gone)
     if (gone.size) t.reported = t.reported.filter((x) => !gone.has(x.id))
   }
 
@@ -2479,7 +2494,7 @@ export class SessionTracker extends EventEmitter<{
       this.ingestSpawnAck(t, obj)
       this.ingestToolDone(t, obj)
     }
-    this.ingestTaskNotification(t, obj)
+    this.ingestTaskEnd(t, obj)
     const live = t.caughtUp || t.fresh || recTs >= t.bindMs
     const output = commandOutputOf(obj)
     this.followOwnPick(t, obj, output?.text, live)

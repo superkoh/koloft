@@ -34,7 +34,7 @@ import { AssistPane } from './AssistPane'
 import { PluginPage, PluginsPane } from './PluginsPane'
 import { pluginOfPane, pluginPane, SettingsGo } from './settingsNav'
 import { PLUGIN_SETTINGS_PAGES } from '@shared/paletteFeatures'
-import { APP_PANES, paneShows, type AppPaneId } from '@shared/settingsPanes'
+import { APP_PANES, type AppPaneId } from '@shared/settingsPanes'
 import '../../settings.css'
 
 function ClearBrowsingData(): JSX.Element {
@@ -98,7 +98,7 @@ const PANE_PARTS: Record<AppPaneId, PaneParts> = {
   about: { Icon: IconInfo, Pane: AboutPane }
 }
 
-const ALL_PANES = APP_PANES.map((pane) => ({ ...pane, ...PANE_PARTS[pane.id] }))
+const PANES = APP_PANES.map((pane) => ({ ...pane, ...PANE_PARTS[pane.id] }))
 
 function paneToOpen(asked: string | null): string {
   const page = PLUGIN_SETTINGS_PAGES.find((p) => p.id === asked)
@@ -113,8 +113,6 @@ export function SettingsModal(): JSX.Element | null {
     const phase = s.accountLogin?.progress?.phase
     return phase === 'starting' || phase === 'browser'
   })
-  const inboxSources = useStore((s) => s.inbox.ready)
-  const PANES = ALL_PANES.filter((p) => paneShows(p, inboxSources))
   const [pane, setPane] = useState('accounts')
   const modalRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLElement>(null)
