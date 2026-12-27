@@ -64,6 +64,7 @@ import {
   CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   NO_CODEX_CONFIG_THERE,
   HAS_CODEX_HOME_CMD,
+  LOADS_ONE_THREAD_CMD,
   machineAppServerCmd,
   MachineCodexUpstream,
   proxyCmd,
@@ -1332,14 +1333,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // CODEX§16
-  private machineRpc(machine: string): CodexRpc {
+  private machineRpc(
+    machine: string,
+    command = machineAppServerCmd(this.machineDeps().instance)
+  ): CodexRpc {
     return new CodexRpc({
       binary: 'ssh',
-      args: [
-        ...this.machine(machine).sshArgs(true),
-        machine,
-        machineAppServerCmd(this.machineDeps().instance)
-      ],
+      args: [...this.machine(machine).sshArgs(true), machine, command],
       cwd: os.homedir(),
       started: (ssh) => this.machine(machine).noteRoomWhenItEnds(ssh)
     })
@@ -2123,10 +2123,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   // CODEX§15 CODEX§19
   private async storedTurns(key: string): Promise<TurnLog> {
-    if (hostOfKey(key)) return this.threadTurns(key)
-    const turns = await this.threadTurns(key, this.deps.homeOf(key)).catch(() => undefined)
+    const turns = hostOfKey(key)
+      ? await this.threadTurns(key)
+      : await this.threadTurns(key, this.deps.homeOf(key)).catch(() => undefined)
     if (turns?.last(1).length) return turns
-    await this.indexInDefaultHome(this.nativeId(key))
+    await this.indexInDefaultHome(key)
     return this.threadTurns(key)
   }
 
@@ -2140,25 +2141,29 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // CODEX§15
-  private indexInDefaultHome(threadId: string): Promise<void> {
-    let loading = this.resumedInDefaultHome.get(threadId)
+  private indexInDefaultHome(key: string): Promise<void> {
+    let loading = this.resumedInDefaultHome.get(key)
     if (!loading) {
-      loading = this.loadInDefaultHome(threadId).catch((error) => {
-        this.program.noteGone(error)
+      const machine = hostOfKey(key)
+      const threadId = this.nativeId(key)
+      loading = this.loadInDefaultHome(threadId, machine).catch((error) => {
+        // CODEX§47
+        if (machine) this.resumedInDefaultHome.delete(key)
+        else this.program.noteGone(error)
         console.error(`[koloft] Codex could not load ${threadId} in the default home: ${error}`)
       })
-      this.resumedInDefaultHome.set(threadId, loading)
+      this.resumedInDefaultHome.set(key, loading)
     }
     return loading
   }
 
-  private async loadInDefaultHome(threadId: string): Promise<void> {
-    await this.binaryOrThrow()
-    const rpc = this.rpc(undefined)
+  private async loadInDefaultHome(threadId: string, machine: string | undefined): Promise<void> {
+    if (!machine) await this.binaryOrThrow()
+    const rpc = machine ? this.machineRpc(machine, LOADS_ONE_THREAD_CMD) : this.rpc(undefined)
     try {
       const { thread } = record(await rpc.request('thread/read', { threadId, includeTurns: false }))
       const cwd = nonEmptyString(record(thread).cwd)
-      const folders = foldersToHold(cwd ? [cwd, realpathSafe(cwd)] : [])
+      const folders = foldersToHold(cwd ? [cwd, machine ? cwd : realpathSafe(cwd)] : [])
       await rpc.loadThreadIntoThisHome(threadId, { config: { projects: heldInARequest(folders) } })
     } finally {
       await rpc.close().catch(() => {})
