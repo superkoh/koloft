@@ -485,7 +485,7 @@ export function useAgySessions(): void {
       playwrightBin: tools,
       startToolShim,
       screenLines: async (tabId) => fake.screenOf[tabId],
-      browserEndpoint: () => fake.browserEndpoint,
+      browserEndpoint: async () => fake.browserEndpoint,
       builtInStatusLine: () => undefined,
       skipPermissions: () => fake.skipPermissions,
       assistOf: () => fake.assist,
@@ -523,8 +523,7 @@ export function useAgySessions(): void {
         nextPull: async () => undefined,
         sizeInTheMirrorBeforeThisRun: (file) => machine.mirrorBeforeThisRun.get(file) ?? 0,
         mirrorPulledThisRun: () => machine.mirrorPulledThisRun,
-        setupLine: () => undefined,
-        hookSettings: () => undefined
+        setupLine: () => undefined
       }
     }
     sessions = new AgySessions(path.join(home, 'agy-sessions.json'), deps)

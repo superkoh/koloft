@@ -80,6 +80,8 @@ const PLAINEST_SHELL_THE_LINE_MUST_SURVIVE = fs.existsSync('/bin/dash') ? '/bin/
 const PYTHON_WITH_PTY = spawnSync('python3', ['-c', 'import pty, termios']).status === 0
 const TASKPOLICY = '/usr/sbin/taskpolicy'
 const TASKPOLICY_HERE = fs.existsSync(TASKPOLICY)
+const PRIO_DARWIN_ROLE = 6
+const PRINT_ROLE_EVEN_WHERE_ALL_PRIORITIES_ARE_LOWERED = `/usr/bin/perl -e "print getpriority(${PRIO_DARWIN_ROLE}, shift), qq(\\n)" $$`
 const tmpRoots: string[] = []
 const mkroot = (tag: string): string => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), `koloft-${tag}-`))
@@ -1186,21 +1188,21 @@ describe('U-TAB-*: the tab script on the machine', () => {
   ])(
     'on a Mac machine the agent sits above the tools it starts, as taskpolicy -a puts a program there, $through',
     ({ relayed, runs }, ctx) => {
-      const asTaskpolicyLiftsHere = TASKPOLICY_HERE
-        ? spawnSync(
-            TASKPOLICY,
-            ['-a', '/bin/sh', '-c', `ps -o pri= -p $$; /bin/sh -c 'ps -o pri= -p $$; :'`],
-            { encoding: 'utf8' }
-          )
-            .stdout.trim()
-            .split(/\s+/)
-        : []
-      if (!runs || asTaskpolicyLiftsHere[0] === asTaskpolicyLiftsHere[1]) ctx.skip()
+      if (!runs || !TASKPOLICY_HERE) ctx.skip()
+      const printRole = PRINT_ROLE_EVEN_WHERE_ALL_PRIORITIES_ARE_LOWERED
+      const asTaskpolicyLiftsHere = spawnSync(
+        TASKPOLICY,
+        ['-a', '/bin/sh', '-c', `${printRole}; /bin/sh -c '${printRole}; :'`],
+        { encoding: 'utf8' }
+      )
+        .stdout.trim()
+        .split(/\s+/)
+      if (asTaskpolicyLiftsHere[0] === asTaskpolicyLiftsHere[1]) ctx.skip()
       const b = box(spec())
       if (!relayed) onAMachineWherePython3CannotRun(b)
       fs.writeFileSync(
         path.join(b.home, '.local', 'bin', 'claude'),
-        `#!/bin/sh\nps -o pri= -p $$ > ${JSON.stringify(path.join(b.logs, 'agent'))}\n/bin/sh -c 'ps -o pri= -p $$ > ${JSON.stringify(path.join(b.logs, 'tool'))}; :'\n`,
+        `#!/bin/sh\n${printRole} > ${JSON.stringify(path.join(b.logs, 'agent'))}\n/bin/sh -c '${printRole} > ${JSON.stringify(path.join(b.logs, 'tool'))}; :'\n`,
         { mode: 0o755 }
       )
       expect(b.run().status).toBe(0)
