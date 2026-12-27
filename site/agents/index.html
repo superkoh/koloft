@@ -256,12 +256,14 @@
             <a href="../sessions/#lights"><code>⏸</code> mark</a> lists as <code>left running</code>
             on this Mac to stop, within about a minute. The ended sessions it started are closed
             with it, and so are the ones those started; Koloft names any it left (still open, or
-            holding work). When you ask, it may also close any other session, on this Mac or on
-            another machine, open or ended (an open one is ended first). Your butler is refused, and
-            so is a session on another machine that Koloft cannot reach right now. For a session on
-            another machine, Koloft checks its worktree on that machine, and if its agent is still
-            running there once the session is ended, Koloft keeps the session and says so. Koloft
-            says no, and lists what is left, while:
+            holding work). When a session closes another one, the command answers once that one is
+            really closed, or says why it is not. If that takes more than about 45 seconds, it says
+            so, and a message follows when the close ends. When you ask, it may also close any other
+            session, on this Mac or on another machine, open or ended (an open one is ended first).
+            Your butler is refused, and so is a session on another machine that Koloft cannot reach
+            right now. For a session on another machine, Koloft checks its worktree on that machine,
+            and if its agent is still running there once the session is ended, Koloft keeps the
+            session and says so. Koloft says no, and lists what is left, while:
             <ul class="dash">
               <li>its Workbench has unsaved edits</li>
               <li>a Codex session asked you a question nobody answered</li>
@@ -302,8 +304,11 @@
             instead. If Koloft could not pass them on, it says
             <code>Koloft said no for you, but did not send your words: …</code>.
             <code>koloft session answer</code> says the question is answered only once the session
-            took the answer; if not, it says
-            <code>Koloft sent your answer, but the session still waits for it.</code>
+            took the answer; if not, it says so, like
+            <code>Koloft sent your answer, but the session still waits for it.</code> After a
+            session looks at another one with <code>screen</code>, its answer counts only for the
+            question it saw there. If that question is gone by then, nothing is answered, and it is
+            told to look again
           </li>
           <li>
             <code>koloft session command</code> — run one slash command (like <code>/compact</code>)
@@ -456,7 +461,7 @@
                 height="985"
               />
               <img
-                src="../img/i-settings-plugins2.webp"
+                src="../img/i-settings-plugins3.webp"
                 width="1322"
                 height="687"
                 loading="lazy"
@@ -492,10 +497,11 @@
           <li>
             GitHub off: the GitHub button leaves the Workbench, the open issue and pull request
             counts leave the sidebar and the <a href="../sessions/#git-panel">git panel</a>, the
-            <kbd>⇧⌘N</kbd> dialog lists no issues or pull requests, <code>koloft gh</code> is
-            refused, and Koloft no longer <a href="#gh-asks">asks you first</a> about a plain
-            <code>gh</code> command. The branch button, with <code>Commit…</code> and
-            <code>Push</code>, stays
+            <kbd>⇧⌘N</kbd> dialog lists no issues or pull requests,
+            <a href="../sessions/#github-cards">GitHub cards</a> leave the Inbox,
+            <code>koloft gh</code> is refused, and Koloft no longer
+            <a href="#gh-asks">asks you first</a> about a plain <code>gh</code> command. The branch
+            button, with <code>Commit…</code> and <code>Push</code>, stays
           </li>
           <li>
             Todo needs GitHub, so turning GitHub off turns Todo off too. Then the refusal reads
