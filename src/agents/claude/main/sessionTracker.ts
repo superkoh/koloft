@@ -292,7 +292,6 @@ export function scratchpadDirFor(
 
 interface TranscriptLeft extends AppendCursor {
   file: string
-  itsHistoryWasRead: boolean
 }
 
 interface SubagentFile extends AppendCursor {
@@ -687,6 +686,7 @@ interface Tracked {
   reported: ReportedTask[]
   reportedAt: number
   leftSinceTheLastList: TranscriptLeft[]
+  sessionsThisClaudeLeft: string[]
   wakeups: BackgroundItem[]
   openTools: Map<string, ToolCall & { main: boolean }>
   notedOnceItRan: Map<string, (result: ToolResultBlock, record: TranscriptRecord) => void>
@@ -845,6 +845,7 @@ export class SessionTracker extends EventEmitter<{
       reported: [],
       reportedAt: 0,
       leftSinceTheLastList: [],
+      sessionsThisClaudeLeft: [],
       wakeups: [],
       openTools: new Map(),
       notedOnceItRan: new Map(),
@@ -1035,6 +1036,14 @@ export class SessionTracker extends EventEmitter<{
     this.updateSoon()
   }
 
+  // CC§8
+  private isTaskOutputOfItsClaude(t: Tracked): (output: string) => boolean {
+    const its = [t.info.sessionId, ...t.sessionsThisClaudeLeft].map((sessionId) =>
+      isTaskOutputOf(sessionId, t.reported)
+    )
+    return (output) => its.some((isOurs) => isOurs(output))
+  }
+
   async workStillRunning(tabId: string): Promise<boolean> {
     const t = this.tracked.get(tabId)
     if (!t) return false
@@ -1043,7 +1052,7 @@ export class SessionTracker extends EventEmitter<{
     const root = this.pidOf?.(tabId)
     const sessionId = t.info.sessionId
     if (!root || !sessionId) return true
-    const procs = await this.inspect(root, isTaskOutputOf(sessionId, t.reported))
+    const procs = await this.inspect(root, this.isTaskOutputOfItsClaude(t))
     return !procs || procs.shells.size > 0
   }
 
@@ -1465,7 +1474,7 @@ export class SessionTracker extends EventEmitter<{
     if (!root || !sessionId) return
     t.procsPromise = (async () => {
       try {
-        const isOurs = isTaskOutputOf(sessionId, t.reported)
+        const isOurs = this.isTaskOutputOfItsClaude(t)
         const procs = await this.inspect(root, isOurs, force ? undefined : PROCS_SCAN_MS)
         if (this.tracked.get(t.info.tabId) !== t) return
         t.procs = procs
@@ -1571,18 +1580,21 @@ export class SessionTracker extends EventEmitter<{
     }
     const itsTasksGoOn = THE_SAME_CLAUDE_GOES_ON.has(source)
     if (file && file !== t.info.jsonlPath) {
-      const { readOffset: offset, tailBuf: tail, caughtUp: itsHistoryWasRead, lastBgActivityTs } = t
-      const left = t.info.jsonlPath
+      const { readOffset: offset, tailBuf: tail } = t
+      const { lastBgActivityTs, lastMainActivityTs, teammateActiveMs } = t
+      const { jsonlPath: left, sessionId: itLeft } = t.info
       this.bind(t, file, source === 'startup' || source === 'clear')
       if (itsTasksGoOn) {
-        if (left) t.leftSinceTheLastList.push({ file: left, offset, tail, itsHistoryWasRead })
-        t.lastBgActivityTs = lastBgActivityTs
+        if (left) t.leftSinceTheLastList.push({ file: left, offset, tail })
+        if (itLeft) t.sessionsThisClaudeLeft.push(itLeft)
+        Object.assign(t, { lastBgActivityTs, lastMainActivityTs, teammateActiveMs })
       }
     }
     if (source !== 'compact') {
       if (!itsTasksGoOn) {
         t.reported = []
         t.leftSinceTheLastList = []
+        t.sessionsThisClaudeLeft = []
       }
       t.lastTurnError = undefined
       this.runtime.clearFailed(tabId)
@@ -1675,7 +1687,7 @@ export class SessionTracker extends EventEmitter<{
     if (!said) return
     for (const t of this.tracked.values()) {
       if (t.remote?.host !== host) continue
-      const isOurs = isTaskOutputOf(t.info.sessionId, t.reported)
+      const isOurs = this.isTaskOutputOfItsClaude(t)
       const idIfMine = (output: string): string[] =>
         t.info.sessionId && isOurs(output) ? [path.posix.basename(output, '.output')] : []
       t.toolShellsOnMachine = said.outputs.flatMap(idIfMine)
@@ -2108,10 +2120,8 @@ export class SessionTracker extends EventEmitter<{
         for (const line of lines) {
           const obj = parseRecord(line)
           if (!obj) continue
-          if (left.itsHistoryWasRead) {
-            this.noteTaskLabels(t, obj)
-            this.ingestSpawnAck(t, obj, true)
-          }
+          this.noteTaskLabels(t, obj)
+          this.noteSpawn(t, obj)
           this.ingestTaskEnd(t, obj)
         }
       }
@@ -2328,26 +2338,31 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
-  private ingestSpawnAck(t: Tracked, obj: TranscriptRecord, startedInThisTab = false): void {
+  private noteSpawn(t: Tracked, obj: TranscriptRecord): ReportedTask | null {
     const tur = obj.toolUseResult
     const content = obj.message?.content
-    if (!isBackgroundSpawnAck(tur) || !Array.isArray(content)) return
-    const ts = Date.parse(obj.timestamp ?? '')
-    const live =
-      startedInThisTab ||
-      t.caughtUp ||
-      (t.fresh && (!!t.remote || !t.startedBeforeThisRun)) ||
-      (isFinite(ts) && ts >= t.bindMs && ts <= Date.now())
-    if (!live) return
+    if (!isBackgroundSpawnAck(tur) || !Array.isArray(content)) return null
     const toolUseIds: string[] = []
     for (const b of content) {
       if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string')
         toolUseIds.push(b.tool_use_id)
     }
-    const task = t.ledger.noteSpawnAck(tur, toolUseIds)
+    return t.ledger.noteSpawnAck(tur, toolUseIds)
+  }
+
+  private ingestSpawnAck(t: Tracked, obj: TranscriptRecord): void {
+    const tur = obj.toolUseResult
+    if (!isBackgroundSpawnAck(tur) || !Array.isArray(obj.message?.content)) return
+    const ts = Date.parse(obj.timestamp ?? '')
+    const live =
+      t.caughtUp ||
+      (t.fresh && (!!t.remote || !t.startedBeforeThisRun)) ||
+      (isFinite(ts) && ts >= t.bindMs && ts <= Date.now())
+    if (!live) return
+    const task = this.noteSpawn(t, obj)
     // CC§8
     if (tur.status === 'teammate_spawned') t.teammateActiveMs = Date.now()
-    if (task && !t.ledger.hasEnded(task.id) && !t.reported.some((x) => x.id === task.id)) {
+    if (task && !t.reported.some((x) => x.id === task.id)) {
       t.reported.push(task)
     }
     const at = Math.min(isFinite(ts) ? ts : Date.now(), Date.now())

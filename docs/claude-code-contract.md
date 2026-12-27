@@ -4010,9 +4010,14 @@ inferred, not checked.
   - A `/clear` typed during a turn waits in the queue and runs about 0.1 s after the turn's
     last line, so the `Stop` that lists the tasks and the `clear` SessionStart come within the
     same second.
-  - After `/resume` of a conversation whose own command had gone on in another one, CC writes
-    a `stopped` notification for that command ("didn't finish before the …") and starts a
-    turn from it.
+  - Going back works too: `/clear`, then `/resume` of the conversation that started the
+    command, Agent or Monitor (5 runs, one on Linux): it goes on under the same id, nothing is
+    written about it while it runs, and its end goes into that conversation. When the command
+    had ended in another conversation, CC writes a `stopped` notification for it on the
+    `/resume` ("didn't finish before the …") and starts a turn from it.
+  - The `tasks/` folder stays the one of the session the process started with: a command that
+    an Agent started after a `/clear` still wrote to `<first session id>/tasks/<id>.output`
+    (`lsof`, 1 run), while the Agent's transcript went on in the new session's `subagents/`.
   - `/branch` keeps the command too, and fires no `SessionStart` that Koloft takes: the next
     hooks carry the new id.
   - Not run: teammates (the Agent tool took a `name` but spawned a plain subagent).
