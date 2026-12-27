@@ -1953,9 +1953,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return state.reading
   }
 
-  async relistMachine(machine: string, onlyIfReadBefore = false): Promise<true | MachineNotListed> {
+  async relistMachine(
+    machine: string,
+    { firstAnswer, namesAreThere } = { firstAnswer: false, namesAreThere: true }
+  ): Promise<true | MachineNotListed> {
     if (
-      onlyIfReadBefore &&
+      firstAnswer &&
+      !namesAreThere &&
       !this.machineHistory.has(machine) &&
       !this.hasAnUnnamedSessionOn(machine)
     )
@@ -1967,7 +1971,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       (error) => {
         if (error instanceof WantsSignIn) return 'sign-in-first'
         if (error instanceof MachineOutOfReach) return 'unreachable'
-        this.deps.error(String(error))
+        if (firstAnswer) console.error(`[koloft] Codex on ${machine} could not list: ${error}`)
+        else this.deps.error(String(error))
         return true
       }
     )

@@ -600,6 +600,39 @@ describe('CodexSessions', () => {
     ).toEqual({ [A]: 'Fix the login', [B]: 'Renamed meanwhile' })
   })
 
+  const NO_SESSION_FILES_YET = { firstAnswer: true, namesAreThere: false }
+  const SESSION_FILES_THERE = { firstAnswer: true, namesAreThere: true }
+
+  // CODEX§16
+  it("a machine's first heartbeat answer after Koloft starts lists that machine when session files are there, though Koloft never read or ran a session on it, so its sessions can be restored", async () => {
+    deps.machine = fakeMachine()
+    const remoteRepo = keyedOn('box', '/srv/repo')!
+    deps.projectInfo = (folder) => ({ root: folder, treeRoot: folder })
+    deps.pinnedWorkspaces = () => [remoteRepo]
+    mocks.request.mockImplementation(async (_method, params) => ({
+      data: params.archived ? [] : [{ id: A, cwd: '/srv/repo', name: 'Typed in a terminal' }]
+    }))
+    await expect(sessions.relistMachine('box', SESSION_FILES_THERE)).resolves.toBe(true)
+    const asked = mocks.request.mock.calls.length
+    expect(asked).toBeGreaterThan(0)
+    const offered = await sessions.historyRows(remoteRepo)
+    expect(offered.map((row) => row.title)).toEqual(['Typed in a terminal'])
+    expect(mocks.request).toHaveBeenCalledTimes(asked)
+  })
+
+  it("shows the person nothing when the listing for a machine's first heartbeat answer fails, as nobody asked for it, and shows it when a later one fails", async () => {
+    deps.machine = fakeMachine()
+    mocks.request.mockRejectedValue(new Error('thread/list broke'))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(sessions.relistMachine('box', SESSION_FILES_THERE)).resolves.toBe(true)
+    expect(deps.error).not.toHaveBeenCalled()
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('thread/list broke'))
+    logged.mockRestore()
+    const namesChanged = { firstAnswer: false, namesAreThere: true }
+    await expect(sessions.relistMachine('box', namesChanged)).resolves.toBe(true)
+    expect(deps.error).toHaveBeenCalledWith(expect.stringContaining('thread/list broke'))
+  })
+
   it("a machine's first heartbeat answer after Koloft starts lists that machine when a session remembered there still has the default name, so it takes the name the machine has for it", async () => {
     deps.machine = fakeMachine()
     const remoteRepo = keyedOn('box', '/srv/repo')!
@@ -615,11 +648,11 @@ describe('CodexSessions', () => {
     mocks.request.mockImplementation(async (_method, params) => ({
       data: params.archived ? [] : [{ id: A, cwd: '/srv/repo', name: 'Fix the login' }]
     }))
-    await expect(sessions.relistMachine('box', true)).resolves.toBe(true)
+    await expect(sessions.relistMachine('box', NO_SESSION_FILES_YET)).resolves.toBe(true)
     expect(sessions.rows(remoteRepo).map((r) => r.title)).toEqual(['Fix the login'])
   })
 
-  it("a machine's first heartbeat answer after Koloft starts does not list that machine when every session remembered there has its name, though one on another machine or on this Mac still has the default name", async () => {
+  it("a machine's first heartbeat answer after Koloft starts does not list that machine when no session file is there and every session remembered there has its name, though one on another machine or on this Mac still has the default name", async () => {
     let homeChecks = 0
     deps.machine = fakeMachine({
       run: (command) => {
@@ -642,7 +675,7 @@ describe('CodexSessions', () => {
     remember(A, 'box', 'Fix the login')
     remember(B, 'other-box', PLACEHOLDER_TITLES.codex)
     remember(randomUUID(), undefined, PLACEHOLDER_TITLES.codex)
-    await expect(sessions.relistMachine('box', true)).resolves.toBe(true)
+    await expect(sessions.relistMachine('box', NO_SESSION_FILES_YET)).resolves.toBe(true)
     expect(homeChecks).toBe(0)
     expect(mocks.request).not.toHaveBeenCalled()
   })
