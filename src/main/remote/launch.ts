@@ -28,6 +28,7 @@ import {
 import { passOf, TAB_PASS_ENV } from '../tabPass'
 import { OWNING_TAB_ENV } from '../owningTabEnv'
 import { SSH_LINK_BROKE_EXIT } from './ssh'
+import { RECONNECT_NOTICE } from './typedIntoADyingLine'
 import { ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE } from '../agentLift'
 import { KOLOFT_DOCS_SKILL, KOLOFT_SKILL, pluginSkillDir } from '../koloftSkills'
 import {
@@ -421,7 +422,7 @@ export function launchLine(s: LaunchLineSpec): string {
     `${tabPushed(s)}a=${s.mode}; while :; do ${run}; c=$?; [ "$c" = ${SSH_LINK_BROKE_EXIT} ] || { ` +
     `[ "$c" = 0 ] || echo "[Koloft] the session on the machine stopped with exit code $c — see above"; ( ${endingRead} & ); exit "$c"; }; ` +
     `a=attach; ${TURN_OFF_MOUSE_FOCUS_PASTE_AND_ALT_SCREEN}; clear; ` +
-    `echo '[Koloft] connection lost, reconnecting in 2s…'; sleep 2; done`
+    `echo '${RECONNECT_NOTICE}'; sleep 2; done`
   )
 }
 
