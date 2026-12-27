@@ -7785,6 +7785,11 @@ trusted. One run of each.
   - A thread with no turn yet: `thread/resume` was refused "no rollout found for thread
     id <id>", and the cut-off TUI drew "This conversation is unavailable … input is
     paused". Nothing brings such a thread back.
+- **Each new app-server numbers its own requests from 0 again.** 2026-12-27, codex-cli
+  0.180.0 and 0.161.0 on macOS arm64, a throwaway `CODEX_HOME`, a stand-in model, a client on
+  `app-server --stdio`, three servers one after the other on the same thread, each killed with
+  SIGKILL while two commands waited: the two `…/requestApproval` had the ids 0 and 1 on
+  every server. So an ask of a new server can carry the number of one the dead server asked.
 - **`thread/resume` sends no `thread/started`** (the same day and build, a Node client):
   only `thread/status/changed` came before the reply, so the reply is what names the
   thread a TUI opened with `resume <id>`.

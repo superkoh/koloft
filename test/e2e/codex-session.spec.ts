@@ -1859,7 +1859,7 @@ test.describe('Codex sessions through the real method chooser, process transport
           home: env.home,
           wire: () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
         },
-        (args) => koloftInSession(page, senderTab, args)
+        (reply) => answerAsItsScreenSays(page, senderTab, codexId, reply)
       )
     } finally {
       await quitAndClose(app)

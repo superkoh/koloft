@@ -2183,7 +2183,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
           home: machineHome(env),
           wire: () => machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
         },
-        (args) => koloftInSession(page, helperTab, args)
+        (reply) => answerAsItsScreenSays(page, helperTab, id, reply)
       )
     } finally {
       await quitAndClose(app)
