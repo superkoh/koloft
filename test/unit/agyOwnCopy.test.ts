@@ -121,7 +121,12 @@ if [ -n "$log" ]; then
   [ ! -f "$home/reading-fails" ] || exit 1
   ! grep -qs ${ONLY_A_NEWER_AGY_KNOWS_IT} "$gemini/antigravity-cli/settings.json" ||
     echo "failed to load cli settings, using defaults: invalid settings" >> "$log"
+  theme=$(sed -n 's/.*"colorScheme":"\\([^"]*\\)".*/\\1/p' "$gemini/antigravity-cli/settings.json")
+  [ -z "$theme" ] || [ -f "$gemini/antigravity-cli/themes/$theme.json" ] ||
+    echo "failed to load cli settings, using defaults: invalid settings" >> "$log"
   echo "CLI settings initialized" >> "$log"
+  [ ! -f "$home/saved-meanwhile" ] ||
+    mv "$home/saved-meanwhile" "$home/.gemini/antigravity-cli/settings.json"
   exit 0
 fi
 echo "$0" >> "$home/ran"
@@ -253,7 +258,7 @@ const sessionsOfKoloft = (): KoloftSessions =>
     builtInStatusLine: () => undefined,
     skipPermissions: () => false,
     assistOf: () => assist,
-    browserEndpoint: () => '',
+    browserEndpoint: async () => '',
     playwrightBin: inHome('tools'),
     agentTools: { enabled: () => false, answer: () => {} },
     gitAccounts: { configEnv: (env: NodeJS.ProcessEnv) => env, ghWrapper: inHome('tools/gh') },
@@ -313,8 +318,9 @@ function writeIn(file: string, text: string): void {
   fs.writeFileSync(file, text)
 }
 
+const settingsWith = (toolPermission: string): string => `{"x":"${toolPermission}"}`
 const theirSettingsHold = (toolPermission: string): void =>
-  writeIn(path.join(personsGemini(), 'antigravity-cli/settings.json'), `{"x":"${toolPermission}"}`)
+  writeIn(path.join(personsGemini(), 'antigravity-cli/settings.json'), settingsWith(toolPermission))
 
 const settingsOfAccount = (name: string): string =>
   path.join(agyHomeOf(world.userData, name), 'antigravity-cli/settings.json')
@@ -645,6 +651,42 @@ describe('a person’s own agy newer than the listed version', () => {
     expect(await aTabThatStartsRuns('before')).toBe(copyOf(LISTED))
     theirSettingsHold(ONLY_A_NEWER_AGY_KNOWS_IT)
     expect(await aTabThatStartsRuns('after')).toBe(personsAgy())
+  })
+
+  it('runs in the next tab when they save such a value just after the copy read their settings and before it answered', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    theirSettingsHold('a-value-every-agy-knows')
+    writeIn(inHome('saved-meanwhile'), settingsWith(ONLY_A_NEWER_AGY_KNOWS_IT))
+    await theListNames(LISTED)
+    expect(await aTabThatStartsRuns('first')).toBe(copyOf(LISTED))
+    expect(await aTabThatStartsRuns('next')).toBe(personsAgy())
+  })
+
+  it('that is not newer is not looked for again by the next tab when they save a change to their settings', async () => {
+    fs.appendFileSync(inHome('.zshrc'), `echo started >> "${inHome('login-shells')}"\n`)
+    thePersonHas(OLDER)
+    koloftHas(LISTED)
+    theirSettingsHold('a-value-every-agy-knows')
+    await theListNames(LISTED)
+    expect(await aTabThatStartsRuns('before')).toBe(copyOf(LISTED))
+    await whatRunsBehindTheTabsEnded()
+    const looksBefore = linesOf('login-shells')
+    expect(looksBefore).toContain('started')
+    theirSettingsHold('another-value-every-agy-knows')
+    expect(await aTabThatStartsRuns('after')).toBe(copyOf(LISTED))
+    expect(linesOf('login-shells')).toEqual(looksBefore)
+  })
+
+  it('gives way to the copy when their settings name a color theme they made, which is still theirs afterwards', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    const theme = path.join(personsGemini(), 'antigravity-cli/themes/mine.json')
+    writeIn(theme, '{}')
+    writeIn(path.join(personsGemini(), 'antigravity-cli/settings.json'), '{"colorScheme":"mine"}')
+    await theListNames(LISTED)
+    expect(await aTabThatStartsRuns('tab')).toBe(copyOf(LISTED))
+    expect(fs.readFileSync(theme, 'utf8')).toBe('{}')
   })
 
   it('runs in the tab when the copy cannot say whether it knows their settings', async () => {

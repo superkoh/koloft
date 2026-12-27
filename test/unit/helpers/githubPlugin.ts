@@ -7,7 +7,9 @@ import { isUnderAnyRoot } from '../../../src/core/isUnderAnyRoot'
 import { WriteAsks } from '../../../src/main/connectors'
 import { accountKey } from '../../../src/main/gitAccountChecks'
 import { GithubRepos } from '../../../src/main/githubRepos'
-import { startGithubMain } from '../../../src/plugins/github/main/githubMain'
+import { startGithubMain, type GithubMain } from '../../../src/plugins/github/main/githubMain'
+import type { GithubInboxDeps } from '../../../src/plugins/github/main/inbox/source'
+import { DEFAULT_GITHUB_INBOX } from '../../../src/plugins/github/shared/settings'
 import { PLUGINS } from '../../../src/plugins/list'
 import { gitAccountId } from '../../../src/shared/gitAccountOps'
 import { formatRemoteKey, parseRemoteKey } from '../../../src/shared/remoteKey'
@@ -66,6 +68,7 @@ export interface Setup {
   whileItWaits?: (accounts: Accounts) => void
   gh?: { ok: boolean; out: string }
   machineAnswers?: GhResult | null
+  inbox?: Partial<GithubInboxDeps>
 }
 
 export interface GhRun {
@@ -81,6 +84,7 @@ export interface KoloftWithGithub {
   ends: WriteAskEnd[]
   ran: GhRun[]
   foldersGitReadIn: string[]
+  inboxSource: GithubMain['inboxSource']
 }
 
 export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGithub {
@@ -131,7 +135,7 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
     }
   })
   const commands = new Commands(PLUGINS)
-  startGithubMain({
+  const { inboxSource } = startGithubMain({
     commands,
     repos: () => repos,
     pinnedWorkspaces: async () => [],
@@ -147,7 +151,9 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
       all: () => accounts.known,
       ghEnvOf: async (id) => {
         const a = accounts.known.find((known) => known.id === id && !known.machine)
-        return a && !accounts.keyNotReadable.has(id) ? { GH_TOKEN: a.login } : undefined
+        return a && !accounts.keyNotReadable.has(id)
+          ? { GH_TOKEN: a.login, GH_HOST: a.host }
+          : undefined
       },
       machineGh: async (where, args) => {
         const a = pickedIn(where)
@@ -163,6 +169,15 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
       ran.push({ on: 'this Mac', where, args, signedInAs: env.GH_TOKEN })
       return said
     },
+    inbox: {
+      settings: () => DEFAULT_GITHUB_INBOX,
+      gh: async () => ({ ...silent, code: 1, missing: false }),
+      checkAccount: async () => {},
+      whyItCannotUse: async () => 'not-signed-in',
+      pick: async () => {},
+      repoOf: async () => null,
+      ...setup.inbox
+    },
     confirmExternalWrite: writeAsks.confirm,
     butlerSide: () => setup.butler ?? false,
     workspaceOfTab: () => workspace,
@@ -174,6 +189,7 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
     dialogs,
     ends,
     ran,
-    foldersGitReadIn
+    foldersGitReadIn,
+    inboxSource
   }
 }

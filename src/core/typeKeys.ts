@@ -101,3 +101,13 @@ export function keysFor(words: string[]): string[] {
     return key === undefined ? typedPieces(word) : [key]
   })
 }
+
+const ARROWS_IN_APPLICATION_MODE = /^\x1bO(?=[ABCD]$)/
+
+export function nameOfKey(key: string): string {
+  const sent = key.replace(ARROWS_IN_APPLICATION_MODE, '\x1b[')
+  for (const [name, bytes] of NAMED_KEYS) if (bytes === sent) return name
+  return /^[\x01-\x1a]$/.test(key)
+    ? `ctrl-${String.fromCharCode(key.charCodeAt(0) + 0x60)}`
+    : 'another key'
+}

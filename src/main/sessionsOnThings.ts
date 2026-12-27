@@ -3,9 +3,9 @@ import type { CheckedOut, SessionsOnThings, ThingRef } from '@core/sessionsOnThi
 import { coalesce } from '@core/coalesce'
 import { mapAtMost } from '@core/mapAtMost'
 import { nonEmptyString } from '@core/unknownValue'
-import { parseRemoteKey } from '@shared/remoteKey'
+import { keyedOn, parseRemoteKey } from '@shared/remoteKey'
 import { identityOf } from '@shared/sessionBackend'
-import type { BackendId } from '@shared/types'
+import type { BackendId, WorktreeInfo } from '@shared/types'
 import { KeptBySession } from './keptBySession'
 
 export interface TabOfASession {
@@ -55,6 +55,24 @@ class SessionThings extends KeptBySession<OnThings> {
 
 const sameThing = (id: string): string => id.toLowerCase()
 const sameBranch = ({ repo, name }: CheckedOut): string => `${repo.toLowerCase()}\n${name}`
+
+export async function folderOnOneOf(
+  branches: CheckedOut[],
+  workspace: string,
+  worktrees: Pick<WorktreeInfo, 'dir' | 'branch'>[],
+  branchOf: OpenSessionsOnThingsDeps['branchOf']
+): Promise<string | undefined> {
+  const machine = parseRemoteKey(workspace)?.host
+  const checkedOut = worktrees.flatMap(({ dir, branch }) =>
+    branch ? (keyedOn(machine, dir) ?? []) : []
+  )
+  const isOnIt = await mapAtMost(checkedOut, FOLDERS_ASKED_AT_ONCE, async (folder) => {
+    const on = await branchOf(folder)
+    return !!on && branches.some((b) => sameBranch(b) === sameBranch(on))
+  })
+  return checkedOut.find((_, i) => isOnIt[i])
+}
+
 const idOf = (t: TabOfASession): string => t.sessionId || t.tabId
 
 export class OpenSessionsOnThings implements SessionsOnThings {
@@ -96,8 +114,8 @@ export class OpenSessionsOnThings implements SessionsOnThings {
     return new Set(
       things
         .filter(
-          ({ id, branch }) =>
-            startedFor.has(sameThing(id)) || (branch && branches.has(sameBranch(branch)))
+          ({ id, branches: its = [] }) =>
+            startedFor.has(sameThing(id)) || its.some((branch) => branches.has(sameBranch(branch)))
         )
         .map(({ id }) => id)
     )

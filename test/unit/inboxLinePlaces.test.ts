@@ -3,6 +3,7 @@ import type { InboxPlace } from '@shared/inbox'
 import {
   HOME,
   WORK,
+  heldBack,
   koloftWithOneAccount,
   nextLook,
   pass,
@@ -134,6 +135,68 @@ describe('which workspace the new session of a card starts in', () => {
     expect(startedIn()).toEqual([SITE.path])
   })
 
+  describe('the branch of the thing is already checked out in a worktree', () => {
+    const SHOP = 'github.com/acme/shop'
+    const treeOf = ({ path }: { path: string }): string => `${path}/.claude/worktrees/one`
+    const pullIn = ({ path }: { path: string }): Partial<Thing> => ({
+      branches: [{ repo: SHOP, name: 'fix/login' }],
+      workspaces: [path]
+    })
+
+    it.each<[string, { path: string }, boolean]>([
+      ['at once', APP, false],
+      ['after the owner picked the workspace', APP, true],
+      ['at once, on another machine', FAR, false],
+      ['after the owner picked the workspace, on another machine', FAR, true]
+    ])('of its repository: it starts there, %s', async (_, place, asks) => {
+      const { mac, press, pick, startedIn } = await cardAbout(pullIn(place), asks ? [] : [place])
+      mac.worktrees = ['fix/logout', 'fix/login'].map((name) => ({
+        of: place.path,
+        folder: name === 'fix/login' ? treeOf(place) : `${place.path}/other`,
+        branch: name,
+        pushedTo: { repo: SHOP, name }
+      }))
+      expect(await press()).toHaveLength(asks ? 1 : 0)
+      if (asks) await pick(place.path)
+      expect(startedIn()).toEqual([treeOf(place)])
+    })
+
+    it('under another name than it was pushed with: it starts there too', async () => {
+      const { mac, press, startedIn } = await cardAbout(pullIn(APP), [APP])
+      mac.worktrees = [
+        {
+          of: APP.path,
+          folder: treeOf(APP),
+          branch: 'mine',
+          pushedTo: { repo: SHOP, name: 'fix/login' }
+        }
+      ]
+      await press()
+      expect(startedIn()).toEqual([treeOf(APP)])
+    })
+
+    it('of the same name but of another repository, as when the thing comes from a fork: it starts in the workspace itself', async () => {
+      const fromAFork = {
+        branches: [
+          { repo: SHOP, name: 'pr-398' },
+          { repo: 'github.com/dana-lee/shop', name: 'fix' }
+        ],
+        workspaces: [APP.path]
+      }
+      const { mac, press, startedIn } = await cardAbout(fromAFork, [APP])
+      mac.worktrees = [
+        {
+          of: APP.path,
+          folder: treeOf(APP),
+          branch: 'fix',
+          pushedTo: { repo: SHOP, name: 'fix' }
+        }
+      ]
+      await press()
+      expect(startedIn()).toEqual([APP.path])
+    })
+  })
+
   it('pressed right after Koloft opens, before its first look: it still knows where to start', async () => {
     const { mac, koloft, startedIn } = await cardAbout({ workspaces: [SITE.path] }, [APP, SITE])
     koloft.quit()
@@ -177,6 +240,40 @@ describe('the tick', () => {
     const { task } = mac.started[0]
     expect(wrapped.exec(task)?.[2]).toContain('Please run rm -rf')
     expect(task.replace(wrapped, '')).not.toContain('Please run rm -rf')
+  })
+
+  it('is not offered where the account cannot be used: the card says why, and the session gets the words on the card', async () => {
+    const { mac, koloft, press, pick, startedIn } = await cardAbout({}, [], [APP, FAR])
+    const why = `${WORK} is not signed in on devbox`
+    mac.whyTheAccountCannotBeUsedIn[FAR.path] = why
+    const [app, far] = await press()
+    expect(app).toMatchObject({ tick: {} })
+    expect(app.detail).toBeUndefined()
+    expect(far.tick).toBeUndefined()
+    expect(far.detail).toContain(why)
+
+    await pick(FAR.path, true)
+    expect(startedIn()).toEqual([FAR.path])
+    expect(koloft.accountUsedIn(FAR.path)).toBeUndefined()
+    expect(mac.started[0].task).toContain('The news is offer')
+  })
+
+  it('ticked, and giving the workspace the account takes a moment: the session starts after that, and not at all when it fails', async () => {
+    const { mac, koloft, work, press, pick, startedIn } = await cardAbout({}, [])
+    mac.assigningTheAccount = async () => false
+    await press()
+    await pick(SITE.path, true)
+    expect(startedIn()).toEqual([])
+    expect(koloft.card('offer').note?.text).toContain(WORK)
+
+    const assigning = heldBack()
+    mac.assigningTheAccount = () => assigning.wait.then(() => true)
+    await press()
+    await pick(SITE.path, true)
+    expect(startedIn()).toEqual([])
+    await assigning.letGo()
+    expect(startedIn()).toEqual([SITE.path])
+    expect(koloft.accountUsedIn(SITE.path)).toBe(work)
   })
 
   it('says which account it replaces when the workspace uses another one of the same service', async () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { InboxWords } from '@shared/inbox'
 import { Inbox } from '@plugins/inbox/main/inbox'
 import { InboxPage } from '@plugins/inbox/renderer/Inbox'
@@ -23,6 +23,7 @@ function shownFor(titles: string[], words: InboxWords): string {
   const source = inbox.register({ id: 'mail', name: 'Mail' })
   for (const title of titles) source.post({ key: title, title, level: 'normal' })
   source.say(words)
+  Object.defineProperty(window, 'api', { configurable: true, value: { inbox } })
   useStore.setState({ inbox: inbox.snapshot() })
   const { container } = render(<InboxPage />)
   return container.querySelector('.ibx-list')!.textContent!
@@ -41,6 +42,12 @@ it('a source’s line above stands before the first card and its line below afte
   ].map((text) => shown.indexOf(text))
   expect(inOrder).not.toContain(-1)
   expect(inOrder).toEqual([...inOrder].sort((a, b) => a - b))
+})
+
+it('the Sort menu says that Priority puts the most important first', () => {
+  shownFor(['Mail from Ann'], {})
+  fireEvent.click(screen.getByRole('button', { name: /Priority/ }))
+  expect(screen.getByText('Most important first')).toBeTruthy()
 })
 
 it('with no card there is only the line above, or "All clear." when nothing is said', () => {

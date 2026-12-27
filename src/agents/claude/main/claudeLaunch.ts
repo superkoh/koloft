@@ -31,9 +31,17 @@ import { workbenchBrowserForMcp } from '../../../main/remote/browserRelay'
 import { mirrorProjectsRoot } from './claudeMirror'
 import { worktreeNameAround } from '../../../main/resumePlan'
 import { claudeArgv } from './claudeArgs'
+import { isAJobThatMayEditFiles } from './jobMoves'
 import { modelToResumeOn } from './resumeModel'
 import type { ClaudeForATab } from './claudeProgram'
 import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
+import { CLAUDE_IS_AT_LEAST_FN } from './claudeMinimum'
+import {
+  A_SAVED_KEY_GOES_OUT_TOO,
+  CLAUDE_STILL_UPDATING_FN,
+  TOLD_AT_START_ENV,
+  UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN
+} from './savedKeyToGateway'
 import {
   acceptClaudeTrust,
   claudeJsonPath,
@@ -131,7 +139,8 @@ export interface ClaudeOnMachineDeps {
     tabId: string,
     machineDir: string,
     allowKoloft: boolean,
-    playwrightServers: string[]
+    playwrightServers: string[],
+    mayMoveFiles: boolean
   ): Record<string, unknown>
 }
 
@@ -203,7 +212,7 @@ export async function launchClaudeHere(
     cwd,
     claude:
       conductor || spec.scheduled || spec.ownerWords
-        ? { ...claude, toldToThePersonOnce: undefined }
+        ? { ...claude, toldToThePersonOnce: undefined, mayMoveFiles: isAJobThatMayEditFiles(spec) }
         : claude,
     conductor,
     launchCommand: (tabId) => {
@@ -329,6 +338,7 @@ export function machineClaudeArgs(
 export interface ClaudeTab {
   settings: Record<string, unknown>
   accountLine?: string
+  onAGateway?: boolean
   agentPlugin?: boolean
   docsPlugin?: boolean
   quietTurnEnds?: boolean
@@ -354,7 +364,7 @@ const OWNER_TEXT_VAR = 'koloft_owner_text'
 // CC§5
 export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram => ({
   run: claudeRun(tab.tabId, c),
-  beforeTmux: `${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${claudeFirstRun(tab)}`,
+  beforeTmux: `${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${c.onAGateway ? KEEP_A_SAVED_KEY_FROM_THE_GATEWAY : ''}${claudeFirstRun(tab)}`,
   whenItEnds: '',
   envThatWouldSignItInAsAnotherAccount: CLAUDE_AUTH_ENV_VARS,
   files: {
@@ -382,6 +392,14 @@ function claudeRun(tabId: string, c: ClaudeTab): string {
 // CC§9 CC§18 ADR-0026
 const trustOnTheMachine = (folder: string): string =>
   `( cd ${shq(folder)} 2>/dev/null && node -e ${shq(TRUST_CWD_JS)} "$HOME/.claude.json" "$(pwd -P)" ) >/dev/null 2>&1\n`
+
+// CC§7
+const KEEP_A_SAVED_KEY_FROM_THE_GATEWAY = `${CLAUDE_IS_AT_LEAST_FN}
+${CLAUDE_STILL_UPDATING_FN}
+${UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN}
+updated_to_keep_a_saved_key_from_the_gateway claude ||
+  ${ACCOUNT_ENV_HELD_IN_MEMORY}="$${ACCOUNT_ENV_HELD_IN_MEMORY}"${shq(`\n${TOLD_AT_START_ENV}=${shq(A_SAVED_KEY_GOES_OUT_TOO)}`)}
+`
 
 // CC§7
 function claudeFirstRun(tab: ClaudeTabPlace): string {
@@ -473,8 +491,15 @@ export async function launchClaudeOnMachine(
             attaches: !starts
           },
           {
-            settings: d.hookSettings(tabId, machineDir, agentTools, playwrightServers),
+            settings: d.hookSettings(
+              tabId,
+              machineDir,
+              agentTools,
+              playwrightServers,
+              isAJobThatMayEditFiles(spec)
+            ),
             accountLine: account?.banner,
+            onAGateway: !!account?.env.ANTHROPIC_BASE_URL,
             agentPlugin: agentTools,
             docsPlugin: d.docsWritingOn(),
             quietTurnEnds: spec.quietTurnEnds,

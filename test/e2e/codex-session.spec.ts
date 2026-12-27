@@ -27,7 +27,7 @@ import {
 import {
   E2E_CODEX_ACCOUNT,
   codexTrustsWorkspaceA,
-  codexTrustsWorkspaceAAndAsksAnywhereElse,
+  codexAsksTrustInAFolderNobodyAnsweredFor,
   installCodex,
   installFakeGh,
   seedNoClaudeAccountButStillSetUp,
@@ -75,6 +75,7 @@ import {
   codexAnswers,
   codexCalls,
   codexRows,
+  eachAnswerReachesTheAskTheRowNames,
   backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
@@ -898,7 +899,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('Codex and Claude coexist; Codex has its own Workbench, and closes, resumes and restarts with it', async ({
+  test('Codex and Claude coexist; Codex has its own Workbench, and closes, resumes and restarts with it, and the owner’s config.toml gains only the trust in its sidebar folder and in Koloft’s hooks', async ({
     env
   }) => {
     installCodex(env)
@@ -980,7 +981,10 @@ test.describe('Codex sessions through the real method chooser, process transport
           .filter(
             (line) => line.trim() && !/^(\[hooks\.state\."[^"]+"\]|trusted_hash = )/.test(line)
           )
-      ).toEqual([])
+      ).toEqual([
+        `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]`,
+        'trust_level = "trusted"'
+      ])
     } finally {
       await quitAndClose(app)
     }
@@ -1815,6 +1819,33 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
+  // CODEX§49
+  test('two helpers and the main agent of a Codex session wait for a command each, another session says no to the first, and one more helper asks: each yes after that runs the command the row names and no other, and nothing is left in the message box', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const { codexId, senderTab } = await aCodexTabBesideAClaudeOne(page, env)
+      await eachAnswerReachesTheAskTheRowNames(
+        page,
+        {
+          row: codexRows(page),
+          id: codexId,
+          folder: env.workspaces.a,
+          home: env.home,
+          wire: () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+        },
+        (args) => koloftInSession(page, senderTab, args)
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // CODEX§2
   test('⇧⏎ in a Codex tab starts a new line in the prompt instead of sending it, and ⏎ then sends both lines as one prompt', async ({
     env
@@ -2114,12 +2145,12 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§11
-  test('Codex recovers a worktree preparation interrupted before any session bound, and in a workspace Codex trusts it starts there without asking whether to trust the worktree', async ({
+  test('Codex recovers a worktree preparation interrupted before any session bound, and in a sidebar workspace nobody answered Codex’s trust question for it starts there without asking whether to trust the worktree', async ({
     env
   }) => {
     installCodex(env)
     gitInit(env.workspaces.a)
-    codexTrustsWorkspaceAAndAsksAnywhereElse(env)
+    codexAsksTrustInAFolderNobodyAnsweredFor(env)
     const name = 'interrupted-codex'
     const { resourceId, cwd, baseline, saved } = seedWorktreeInterruptedBeforeAnySessionBound(
       env,
@@ -2742,13 +2773,13 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§11
-  test('a Codex job in a git workspace Codex trusts starts in its new worktree without Codex asking whether to trust that folder', async ({
+  test('a Codex job in a git workspace nobody answered Codex’s trust question for starts in its new worktree without Codex asking whether to trust that folder', async ({
     env
   }) => {
     installCodex(env)
     gitInit(env.workspaces.a)
     seedSettings(env, { hintsOff: true })
-    codexTrustsWorkspaceAAndAsksAnywhereElse(env)
+    codexAsksTrustInAFolderNobodyAnsweredFor(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -2760,7 +2791,6 @@ test.describe('Codex sessions through the real method chooser, process transport
       await dlg.locator('.chip', { hasText: /^Codex$/ }).click()
       await dlg.locator('input[aria-label="Name"]').fill('Nightly report')
       await dlg.locator('[aria-label="What to run"]').fill('/daily-report now')
-      await expect(dlg.locator('.field-hint.warn')).toHaveCount(0)
       await dlg.locator('.modal-foot .btn-primary').click()
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
 

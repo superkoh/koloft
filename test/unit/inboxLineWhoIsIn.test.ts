@@ -36,6 +36,7 @@ function line(
     hasContent: () => true,
     sessionsOn: new Set(),
     startingASession: new Set(),
+    ownerIsNotDoneWith: new Set(),
     otherCards: 0,
     now: NOW,
     ...now

@@ -2641,14 +2641,29 @@ day after its last use; `tabFilesItsLaterProcessesRead` in
     "All hooks" is Koloft's (its status log got `start`, `prompt`, `stop`), the logging
     hook and the user's two. The changelog: "Changed `disableAllHooks`, … in user settings
     to win over a project's `.claude/settings.json`, but not over `settings.local.json`".
-    Koloft neither writes nor reads `disableAllHooks` (`grep`), so on both builds a Claude
-    tab whose person set it `true` in their own settings or in the repo's
-    `.claude/settings.json` runs with none of Koloft's hooks and no status line; on
-    2.1.353 a repo's `.claude/settings.json` holding `false` no longer brings them back
-    (read from the code, not run in Koloft). A `false` in the `--settings` file itself,
-    the tier Koloft writes, brings them back on both builds (the user's own hooks too).
-    `disableSkillShellExecution` and `skipWebFetchPreflight` were not run. Not run:
-    linux-arm64, managed settings.
+    `disableSkillShellExecution` and `skipWebFetchPreflight` were not run.
+  - **A `false` in the `--settings` file wins over a `true` in the user, project and local
+    settings, and loses only to managed settings.** 2026-12-26, CC 2.1.358, linux-arm64
+    (the e2e sshd image, Docker `--network none`), the TUI in tmux, a throwaway `HOME`, a
+    stand-in Messages API, a trusted project folder, a logging hook in each of the four
+    files and a logging `statusLine` in the `--settings` file; one session per row (start,
+    one turn), one run each. In every row the reply showed.
+
+    | `disableAllHooks: true` in | no value in `--settings` | `false` in `--settings` |
+    | --- | --- | --- |
+    | nowhere | all hooks fire, statusLine runs | not run |
+    | user settings | no hook, no statusLine | all hooks fire, statusLine runs |
+    | project `.claude/settings.json` | no hook, no statusLine | all hooks fire, statusLine runs |
+    | `.claude/settings.local.json` | no hook, no statusLine | all hooks fire, statusLine runs |
+    | all three | not run | all hooks fire, statusLine runs |
+    | managed (`/etc/claude-code/managed-settings.json`) | no hook, no statusLine | no hook, no statusLine |
+
+    "All hooks" is those of all four files, so the person's own hooks and the repo's come
+    back on too. `hookSettings` writes the `false`, as a tab binds through its hooks alone:
+    the same day, with the user's `true` and the settings and hook script Koloft writes, a
+    tab's status log got `start`, `prompt` and `stop` and its `<tab>.json` named the
+    session, for the settings of this Mac and of a machine alike; without the `false` both
+    stayed empty. One run each.
 - CC also supports `subagentStatusLine` (the key is in the 2.1.281 binary, `strings`,
   2026-09-24).
 - **An `env` entry in `--settings` beats the same entry in `~/.claude/settings.json`, and
@@ -3217,9 +3232,8 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   so a tab reads the user's own saved login, and the shim unsets only
   `CLAUDE_AUTH_ENV_VARS`. So up to 2.1.352, on a machine where someone once signed in with
   a Console key, a custom-endpoint tab would have sent that Anthropic key to the gateway as
-  `x-api-key`, and from 2.1.353 it sends the bearer alone (inferred, not checked: the run
-  put a made-up key in a scratch `.claude.json`; where macOS keeps a real one, the
-  keychain, was not probed, and linux-arm64, where remote tabs run, was not run). Koloft's
+  `x-api-key`, and from 2.1.353 it sends the bearer alone (the next bullet has the Keychain
+  and linux-arm64). Koloft's
   own check for a custom account (`postMessages` in `claudeAccountProbe.ts`) sends the
   bearer alone, as 2.1.353 does, so a gateway that reads only `x-api-key` answers the check
   and the session alike with 401. Two such checks in a row mark the account `expired`
@@ -3231,6 +3245,22 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   settings, and an exported `ANTHROPIC_CUSTOM_HEADERS` is not among the names a tab drops
   (`envOfItsSessionThatMisleadsWhatStartsInside` in `src/agents/claude/agent.ts`), so it
   would reach a local tab (inferred, not checked).
+- **Up to 2.1.352 the key goes out from the macOS Keychain and on Linux too, and `claude auth
+  logout` followed by a new start ends it.** 2026-12-25, made-up key and token, throwaway
+  `HOME`s, the stand-in API of the bullet above. darwin-arm64: `security` on `PATH` was a
+  stand-in holding the key as service `Claude Code`, and `sandbox-exec` barred the real one;
+  one run each on 2.1.293 and 2.1.352. linux-arm64: the e2e SSH lab image, `primaryApiKey` in
+  `.claude.json`; 2.1.293, 2.1.352 and 2.1.358.
+  - 2.1.293 and 2.1.352 sent the bearer and `x-api-key: <saved key>` on both systems; 2.1.358
+    sent the bearer only.
+  - `claude auth logout` exits 0 and takes the key away: on macOS it runs `security
+    delete-generic-password` for `Claude Code` and for `Claude Code-credentials`, the person's
+    own claude.ai sign-in; on Linux `primaryApiKey` leaves the file. It does so as well with a
+    gateway's two variables, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in its
+    environment (Linux). The next `claude` sent the bearer only.
+  - A session already open went on sending the key after a logout run beside it, and did not put
+    the key back when it ended (Linux, the TUI, 2.1.293 and 2.1.352). So the session has to be
+    restarted.
 - **The env names between 2.1.352 and 2.1.353.** 2026-12-19, darwin-arm64 and linux-arm64.
   In these builds the names sit glued together in the string tables, so a pattern over
   `strings -n 6` output takes the next name along; each `[A-Z0-9_]+` run was split before
@@ -3551,6 +3581,30 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   processes there, sampled every 30 ms for 60 s: tool shells, hooks, the status line and CC's
   own `git` helper each led a group of their own; `caffeinate` sat in `claude`'s. So a group of
   its own does not tell a command from a hook; the output file it holds does.
+- **On Linux `exec … > log 2>&1` hides a command the same way, and CC's transcript says at once
+  that it ended.** Measured 2026-12-26 on CC 2.1.358, linux-arm64 (the e2e lab image, user
+  `node`, no network), the TUI in a python pty, scratch `HOME`, a fake Messages API, hooks on
+  Stop, SubagentStop and UserPromptSubmit, `/proc` read every 0.2 s, 1 run per case. The program
+  was a child of `claude`, led its own group, had fds 1 and 2 on the log and no descriptor on
+  `tasks/`; its environment names the session (`CLAUDE_CODE_SESSION_ID`), never the task.
+  `perl …; exec perl … > log 2>&1` held the output file until its `exec`, then the same pid held
+  it no more. The Stop hook listed every such command as `running`. Within 0.15 s of the end the
+  MAIN transcript had a `queue-operation` `enqueue` with the task's `<task-notification>`: for a
+  plain command and an `exec`'d one, ended by itself, with exit 3 or by `kill -TERM -<pgid>`
+  (`failed`), at an idle prompt, 0.3 s after the Stop, in the middle of a turn (the `attachment`
+  came with the next tool result), while a question was open, after an Esc, and for a helper's
+  command. An `x` in `/tasks` gave the same line with `killed`, and no turn and no Stop after
+  it. Only `TaskStop` wrote no notification: its result record, with `toolUseResult.task_id`, is
+  all there is, in the helper's own transcript when a helper called it. After `/clear` a plain
+  and an `exec`'d command both ran on: the first Stop with the new session id listed them under
+  their old task id, the plain one kept the output file it had opened before, and the end notice
+  went to the new transcript.
+  Census the same day over 30 days of transcripts on the dev Mac: of 6,690 background commands
+  of main sessions 6,302 had a terminal notification, 379 only a `TaskStop` result, and in the
+  other 9 the transcript stopped within 10 minutes of the start; of 1,104 of helpers 989 had
+  theirs in the main transcript, 113 were stopped by the helper, 2 still ran.
+  Koloft believes the Stop list on this until the transcript says otherwise: a build that ended
+  a command without a word would keep its row on running until the next Stop.
 - **`claude` itself opens its tasks' output files, but only to read; a command writes its
   own.** Measured 2026-12-25 on CC 2.1.358, macOS 27.2: `lsof -Ffan` on every `claude` and its
   children, every 0.2 s for 35 s. Each of 314 sightings of a `tasks/*.output` in a `claude` was
@@ -3864,7 +3918,8 @@ inferred, not checked.
   the same day (2.1.296, scratch `HOME`, `/goal` asking for a `run_in_background` Bash
   and an end of turn) wrote it for a task that finished while CC sat idle, right after
   the `queue-operation` pair; that session, opened by `/goal`, got no `ai-title`.
-  Which shape a task finishing mid-turn gets is not probed yet. Terminal `<status>` values are
+  A task finishing mid-turn gets the `enqueue` at once and the `attachment` with the next tool
+  result (2.1.358, the `exec` bullets above). Terminal `<status>` values are
   `completed`, `failed`, `killed`, `stopped`, `cancelled`, `canceled`; `stopped` comes
   for a task killed from the UI, by a Monitor timeout, or by agent teardown. A Monitor
   also sends progress notifications, which carry only its `<task-id>` (the bullet above;
@@ -4618,7 +4673,24 @@ other bullets of §9 were not re-measured on this build.
   `NEW_JOB_PERMISSION`) now stops at a question for each `mv` (the TUI box is in §14).
   That a scheduled run held there keeps its later runs "skipped: the last run is still
   open" until someone answers is inferred from `openRunOf` / `holdsTheNextRun`
-  (`src/shared/cronHistory.ts`, called from `cronRunner.ts`), not run. Issue #3219 tracks whether Koloft adds the rule.
+  (`src/shared/cronHistory.ts`, called from `cronRunner.ts`), not run. Koloft does not
+  add the rule: its own `PermissionRequest` hook answers for a scheduled job (§14).
+  - **The rule alone reaches outside the project.** 2026-12-26, CC 2.1.358, linux-arm64
+    (the e2e sshd image, Docker `--network none`), `claude -p --permission-mode acceptEdits`,
+    a throwaway `HOME`, a stand-in Messages API, one run per case. `deep/l` is a link to a
+    folder outside the project.
+
+    | command | with `Bash(mv *)` |
+    | --- | --- |
+    | `mv a.txt b.txt`, a quoted name, a folder | runs |
+    | `mv a.txt ../out/x`, `mv a.txt deep/l/x`, `mv a.txt ~/x` | asks |
+    | `mv deep d2 && touch d2/l/x`, also with `rm`, `cp`, `echo … >`, or joined by `;` or a newline | runs, reaches outside |
+    | `mv deep t/deep/l/secret t/`, also behind `timeout 5` | runs, takes the outside file |
+    | `mv deep d2`, then `touch d2/l/x` as a second call of the same reply | the second asks |
+
+    Claude Code checks each path before anything has moved. A `PreToolUse` hook that says
+    `ask` for such lines closes this, but its `ask` goes before the person's own allow
+    rules: with their own `Bash(mv *)`, `mkdir d && mv a.txt d/` then stops too.
 - **Since 2.1.340 a `-p` run that cannot save its transcript says so on stderr only.**
   2026-12-09, CC 2.1.339 and 2.1.340 darwin-arm64, run directly in a throwaway `HOME` and
   `CLAUDE_CONFIG_DIR` (an `apiKeyHelper` key) against a stand-in Messages API, `claude -p`
@@ -7308,6 +7380,41 @@ below was one run.
   `PermissionRequest`. 2.1.339 ran it with no box. Koloft's local tabs hold such a dialog
   in the `ask` hook (up to an hour) and remote tabs record it (`dialogs: 'record-only'`),
   as for any other dialog (read from `hookSettings`, not run).
+- **What Claude Code offers in the question for an `mv` says whether the move stays inside
+  the project.** 2026-12-27, CC 2.1.358 linux-arm64 (the e2e sshd image, Docker `--network
+  none`), the TUI in a python pty that answers the OSC 7501 query, a throwaway `HOME`, a
+  stand-in Messages API, `permission_suggestions` as the `PermissionRequest` hook got it, one
+  run per line:
+
+  | mode | command | `permission_suggestions` |
+  | --- | --- | --- |
+  | `acceptEdits` | `mv a.txt b.txt`, `mv 'a.txt' "c d.txt"` | one `addRules`, `Bash` with the command itself, `localSettings` |
+  | `acceptEdits` | `mv deep d2` (a folder) | one `addRules`, `Bash` with `mv deep *` |
+  | `acceptEdits` | `mkdir d && mv a.txt d/` | one `addRules`, `Bash` with `mv a.txt d/` |
+  | `acceptEdits` | `mv a.txt b.txt` with `dangerouslyDisableSandbox: true` | the same as without it |
+  | `acceptEdits` | `mv a.txt ../out/x` | one `addDirectories`, the outside folder, `session` |
+  | `acceptEdits` | `mv 'p/[id].tsx' p/item.tsx`, a name with brackets in quotes, inside the project | one `addDirectories`, the folder `p`, `session` |
+  | `acceptEdits` | `mv a.txt ~+/x`, `~-/x`, `~root/x` | one `addDirectories`, `session` |
+  | `acceptEdits` | `mv a.txt .mcp.json` | one `addDirectories`, the project folder, `session` |
+  | `default` | `mv a.txt b.txt` | `addDirectories` and `setMode` `acceptEdits` |
+
+  `permission_suggestions` was the last key of the input each time, right after `tool_input`.
+  The day before, `claude -p` on the same build ran 96 commands against a hook that says yes
+  only to one plain `mv a b` whose whole offer is one `addRules`: nothing reached outside
+  the project, and paths outside it, through a link to outside, or onto a guarded file
+  (`.git`, `.claude`, `.mcp.json`, `.bashrc`, `.zshrc`, `.npmrc`, `.husky`) all still asked.
+  The person's own allow, ask and deny rules for `mv` kept working.
+  - **OSC 7501 says `blocked` even for a question a hook answers at once.** Same setup, the
+    hook of a scheduled job (`jobMoves.ts`): no box was drawn, and `blocked:kind=permission`
+    with `msg=approve Bash: mv …` was followed by `working` 3 to 6 ms later (3 runs), 8 to
+    11 ms with the container held to 0.3 of a processor (4 runs). So Koloft
+    waits a second before it shows such a job as asking for an `mv`
+    (`aMomentLaterForAMove`); every other question, and every other tab, shows at once.
+  - In `--permission-mode auto` that hook was not run for `mv a.txt b.txt`, `mv a.txt
+    ../out/x` or `mkdir d && mv a.txt d/`: the stand-in cannot answer auto mode's own check,
+    so Claude Code said so in a dialog (7501 `msg=dialog open`), and after Enter ("stay in
+    auto mode") drew its box for the command with no `PermissionRequest` in the 3 s
+    watched. With a working check, not run.
 - **Answering a question through the hook still works on 2.1.340 (issue #3160's
   repro).** 2026-12-09, CC 2.1.339 and 2.1.340 darwin-arm64, the TUI in a python pty with
   `pyte` at 120×40, a throwaway `HOME` and `CLAUDE_CONFIG_DIR` with an `apiKeyHelper`
@@ -7692,6 +7799,21 @@ one (`npm install -g @anthropic-ai/claude-code@2.1.250` into a user-writable pre
   one behind the native channel that day, after printing "npm global folder isn't
   writable" and then updating anyway. With an npm prefix that really needs `sudo`, the
   update failing is inferred, not checked. A Homebrew install was not run.
+- **`claude update` where it cannot help.** 2026-12-25, linux-arm64, native installs in the e2e
+  SSH lab image, stdin closed, one run each. `stable` was at 2.1.352 on npm, the download host
+  and the Homebrew cask, `latest` at 2.1.358.
+  - 2.1.352 with `autoUpdatesChannel` `stable`: "Claude Code is up to date (2.1.352)", exit 0,
+    under 1 s. On `latest`: 2.1.358, 3 s.
+  - `DISABLE_UPDATES=1`: "Updates are disabled by your administrator", exit 0, at once.
+  - No network: exit 1 after 2 s. `downloads.claude.ai` at an address that never answers: exit 1
+    after 92 s, three tries, on 2.1.293 and 2.1.352 alike. Koloft gives a scheduled start
+    90 s (`CRON_BIND_DEADLINE_MS`) and a resumed tab 30 s (`RESUMED_TAB_READY_MS`).
+  - A npm install (`npm install -g`, 2.1.352 → 2.1.358, in Docker): 6 s, and for 5 of them there is
+    no `claude` at its path, then one that does not run yet.
+  - Its terminal closing ends `claude update`, a `trap '' HUP` before it or not. On the npm install
+    that left no `claude` for good. Started in a process group of its own (`set -m`, bash and dash),
+    it went on and finished.
+  - A Homebrew install was not run.
 - **Version cleanup keeps every version a running claude still uses.** It lists only
   `~/.local/share/claude/versions` (plus its staging and lock folders) and keeps the
   running `execPath`, the version the launch link points at, every version with a live
@@ -9962,6 +10084,7 @@ the running session and let it finish. The older one never takes over from the n
 
 **What a copy says and hands on, run through Koloft's shim.** 2.1.357 downloaded by Koloft's
 own code beside a native 2.1.358. A SessionStart hook's `systemMessage` in the `--settings`
-file showed under the header with `tui` `default` and `fullscreen`. In the session's Bash
+file showed under the header with `tui` `default` and `fullscreen`; it does on 2.1.293 and
+2.1.352 too (2026-12-25, linux-arm64). In the session's Bash
 tool `claude --version` said 2.1.358, theirs, and so it did in a Workbench shell. The update
 switches do reach the Bash tool, so theirs started there does not update itself in that run.

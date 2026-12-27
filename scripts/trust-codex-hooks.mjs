@@ -63,12 +63,12 @@ function configFile() {
   const given = argValue('--config')
   if (given) return path.resolve(given)
   if (process.env.CODEX_HOME) return path.join(process.env.CODEX_HOME, 'config.toml')
-  const localHome = path.join(os.homedir(), '.codex')
-  const remoteHome = path.join(os.homedir(), '.koloft', 'codex-home')
-  const homes = [localHome, remoteHome].filter((home) => fs.existsSync(home))
-  if (homes.length > 1)
-    fail(`both ${localHome} and ${remoteHome} exist; pass --config <home>/config.toml`)
-  return path.join(homes[0] ?? localHome, 'config.toml')
+  const localFile = path.join(os.homedir(), '.codex', 'config.toml')
+  const remoteFile = path.join(os.homedir(), '.koloft', 'codex-home', 'config.toml')
+  const files = [localFile, remoteFile].filter((file) => fs.existsSync(file))
+  if (new Set(files.map((file) => fs.realpathSync(file))).size > 1)
+    fail(`both ${localFile} and ${remoteFile} exist; pass --config <one of them>`)
+  return files[0] ?? (fs.existsSync(path.dirname(remoteFile)) ? remoteFile : localFile)
 }
 
 function writeAtomically(file, text) {

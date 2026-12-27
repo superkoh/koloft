@@ -33,6 +33,8 @@ import {
 } from '../../../main/hookFiles'
 import { playwrightOutputDir } from '../../../main/browserControlEnv'
 import type { ClaudeForATab } from './claudeProgram'
+import { yesToOnePlainMvElse } from './jobMoves'
+import { TOLD_AT_START_ENV } from './savedKeyToGateway'
 
 export interface ClaudeHookPaths {
   hookScript: string
@@ -373,6 +375,12 @@ const NOTIFICATIONS_WAITING_ON_THE_PERSON = [
   'elicitation_url_dialog'
 ].join('|')
 
+// CC§44
+const asTheTabStartsOrResumes = (command: string): unknown => ({
+  matcher: 'startup|resume',
+  hooks: [{ type: 'command', command }]
+})
+
 interface TabSettings extends Record<string, unknown> {
   env: Record<string, string>
   hooks: Record<string, unknown[]>
@@ -386,23 +394,31 @@ export function hookSettings(
   {
     statusLine,
     quote = shq,
-    dialogs = 'wait-for-answer'
+    dialogs = 'wait-for-answer',
+    mayMoveFiles = false
   }: {
     statusLine?: StatusLineSetting
     quote?: (s: string) => string
     dialogs?: 'wait-for-answer' | 'record-only'
+    mayMoveFiles?: boolean
   } = {}
 ): TabSettings {
   const cmd = (event: string): string =>
     `${quote(hookScript)} ${quote(regDir)} ${quote(tabId)} ${event}`
+  const asks = (event: string): string =>
+    mayMoveFiles ? yesToOnePlainMvElse(cmd(event)) : cmd(event)
   const shellAfter = { matcher: 'Bash', hooks: [{ type: 'command', command: cmd('shell-after') }] }
   const settings: TabSettings = {
+    disableAllHooks: false,
     skipDangerousModePermissionPrompt: true,
     env: { CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '' },
     hooks: {
       // CC§15
       PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: cmd('shell-before') }] }],
-      SessionStart: [{ hooks: [{ type: 'command', command: cmd('start') }] }],
+      SessionStart: [
+        { hooks: [{ type: 'command', command: cmd('start') }] },
+        asTheTabStartsOrResumes(`printf %s "$${TOLD_AT_START_ENV}"`)
+      ],
       SessionEnd: [{ hooks: [{ type: 'command', command: cmd('end') }] }],
       UserPromptSubmit: [{ hooks: [{ type: 'command', command: cmd('prompt') }] }],
       PreCompact: [{ hooks: [{ type: 'command', command: cmd('compacting') }] }],
@@ -420,8 +436,8 @@ export function hookSettings(
           matcher: '*',
           hooks: [
             dialogs === 'wait-for-answer'
-              ? { type: 'command', command: cmd('ask'), timeout: ASK_WAITS_UP_TO_AN_HOUR_S }
-              : { type: 'command', command: cmd('asked') }
+              ? { type: 'command', command: asks('ask'), timeout: ASK_WAITS_UP_TO_AN_HOUR_S }
+              : { type: 'command', command: asks('asked') }
           ]
         }
       ],
@@ -492,10 +508,7 @@ function setForItsProgram(
     }
   }
   const tell = (command: string): void => {
-    settings.hooks.SessionStart.push({
-      matcher: 'startup|resume',
-      hooks: [{ type: 'command', command }]
-    })
+    settings.hooks.SessionStart.push(asTheTabStartsOrResumes(command))
   }
   const say = (words: string): string =>
     `printf %s ${shq(JSON.stringify({ systemMessage: words }))}`
@@ -519,7 +532,10 @@ export function writeTabHookSettings(
   fs.rmSync(statusLogOf(paths.regDir, tabId), { force: true })
   fs.rmSync(path.join(paths.regDir, `${tabId}.json`), { force: true })
   fs.rmSync(levelShownFile(paths.regDir, tabId), { force: true })
-  const settings = hookSettings(paths.hookScript, paths.regDir, tabId, { statusLine })
+  const settings = hookSettings(paths.hookScript, paths.regDir, tabId, {
+    statusLine,
+    mayMoveFiles: claude.mayMoveFiles
+  })
   // CC§13 ADR-0048 CC§24 CC§33
   settings.permissions = {
     allow: [

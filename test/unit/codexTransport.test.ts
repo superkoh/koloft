@@ -42,7 +42,7 @@ beforeEach(async () => {
   await fs.writeFile(
     binary,
     `#!${process.execPath}
-const {spawn} = require('child_process');
+const {spawn,spawnSync} = require('child_process');
 const readline = require('readline');
 let initialized = false;
 const seen = [];
@@ -66,6 +66,7 @@ readline.createInterface({input:process.stdin}).on('line', line => {
    child.unref();
    out({id:f.id,result:{pid:process.pid,child:child.pid}});return;
  }
+ if(mode==='perl') {out({id:f.id,result:{said:spawnSync('/usr/bin/perl',['-e',f.params.script],{encoding:'utf8'}).stdout}});return;}
  if(mode==='unread') {process.stdout.write('{"id":"plugin-list-1","result":not json}\\n');out({id:f.id,result:{}});return;}
  if(mode==='burst') {for(let i=0;i<f.params.count;i++) out({method:'burst',params:{i,pad:'x'.repeat(f.params.bytes)}});return;}
  if(mode==='big') {process.stdout.write(JSON.stringify({id:f.id,result:{pad:'x'.repeat(f.params.bytes)}})+'\\n');return;}
@@ -99,6 +100,21 @@ async function connect(url: string): Promise<WebSocket> {
   await once(socket, 'open')
   return socket
 }
+
+const DAEMON_THAT_NEVER_REAPS_ITS_CHILD = `
+exit if fork;
+my $child = fork;
+exit unless $child;
+setpgrp(0, 0);
+$| = 1;
+print "$$ $child";
+close STDOUT;
+close STDERR;
+sleep 1 while kill 0, ${process.pid};
+`
+
+const groupAndStateOf = (pid: number): string =>
+  spawnSync('ps', ['-o', 'pgid=,stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim()
 
 function processAlive(pid: number): boolean {
   try {
@@ -467,6 +483,33 @@ require(${JSON.stringify(binary)});
     expect(reads.reduce((sum, read) => sum + read.mock.calls.length, 0)).toBe(1)
   })
 
+  // PLATFORM§91
+  it.skipIf(process.platform !== 'darwin')(
+    'a stop succeeds though a daemon a tool left never reaps its own child, so that the group of the app-server still has that ended child in it',
+    async () => {
+      let appServer!: number
+      const client = new CodexRpc({
+        binary,
+        cwd: directory,
+        started: (child) => (appServer = child.pid!)
+      })
+      cleanups.push(() => client.close())
+      await client.request('thread/list')
+      await aProcessSampleSees(appServer)
+      const { said } = await client.request<{ said: string }>('thread/read', {
+        mode: 'perl',
+        script: DAEMON_THAT_NEVER_REAPS_ITS_CHILD
+      })
+      const [daemon, endedChild] = said.split(' ').map(Number)
+      cleanups.push(async () => void process.kill(daemon, 'SIGKILL'))
+      const endedInTheGroup = new RegExp(`^${appServer}\\s+Z`)
+      await vi.waitFor(() => expect(groupAndStateOf(endedChild)).toMatch(endedInTheGroup))
+      await client.close()
+      expect(processAlive(appServer)).toBe(false)
+      expect(groupAndStateOf(endedChild)).toMatch(endedInTheGroup)
+    }
+  )
+
   // CODEX§5
   it.each([
     ['before the stop’s own read does', true],
@@ -827,6 +870,69 @@ describe('Codex TUI transport', () => {
     })
     expect(observed).toContainEqual(
       expect.objectContaining({ id: 992, params: expect.objectContaining({ isBlocking: false }) })
+    )
+  })
+
+  // CODEX§49
+  it('an ask Koloft lets go while the TUI and Codex are silent reaches the TUI at once, without another frame', async () => {
+    const held: Buffer[] = []
+    const letGo: Buffer[] = []
+    const transport = await createCodexTransport({
+      binary,
+      cwd: directory,
+      onFrame: () => {},
+      holdBack: ({ head }, forTheScreen) =>
+        head.method === 'item/tool/requestUserInput' && !!held.push(forTheScreen),
+      takeHeldFrames: () => letGo.splice(0)
+    })
+    cleanups.push(() => transport.stop())
+    const socket = await connect(transport.url)
+    await handshake(socket)
+    const got: CodexFrame[] = []
+    socket.on('message', (bytes) => got.push(JSON.parse(bytes.toString())))
+    socket.send(JSON.stringify({ id: 2, method: 'thread/read', params: { mode: 'question' } }))
+    await vi.waitFor(() => expect(held).toHaveLength(1))
+    letGo.push(...held)
+    await transport.request('thread/read', {})
+    expect(got).toEqual([])
+    transport.letHeldFramesGo()
+    await vi.waitFor(() => expect(got.map(({ id }) => id)).toEqual([992]))
+  })
+
+  // CODEX§49
+  it('an ask Koloft holds back reaches the TUI only once Koloft lets it go, right after what the TUI or Codex says next, as the TUI would have got it; an answer Koloft gives by id reaches Codex', async () => {
+    const held: Buffer[] = []
+    let letGo = false
+    const transport = await createCodexTransport({
+      binary,
+      cwd: directory,
+      onFrame: () => {},
+      holdBack: ({ head }, forTheScreen) => {
+        const holds = head.method === 'item/tool/requestUserInput' && !letGo
+        if (holds) held.push(forTheScreen)
+        return holds
+      },
+      takeHeldFrames: () => (letGo ? held.splice(0) : [])
+    })
+    cleanups.push(() => transport.stop())
+    const socket = await connect(transport.url)
+    await handshake(socket)
+    const got: CodexFrame[] = []
+    socket.on('message', (bytes) => got.push(JSON.parse(bytes.toString())))
+    const says = (id: number, mode?: string): void =>
+      socket.send(JSON.stringify({ id, method: 'thread/read', params: { mode } }))
+    says(2, 'question')
+    says(3)
+    await vi.waitFor(() => expect(got.map(({ id }) => id)).toEqual([3]))
+    expect(held).toHaveLength(1)
+    letGo = true
+    says(4, 'hang')
+    await vi.waitFor(() => expect(got.map(({ id }) => id)).toEqual([3, 992]))
+    expect(got[1].params).toMatchObject({ isBlocking: true, autoResolutionMs: null })
+
+    transport.answer(991, { decision: 'accept' })
+    await vi.waitFor(() =>
+      expect(got.at(-1)).toEqual({ method: 'approval/received', params: { decision: 'accept' } })
     )
   })
 

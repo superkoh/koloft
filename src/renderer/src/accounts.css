@@ -42,6 +42,9 @@
   font-weight: 700;
   color: var(--fg);
 }
+.acct-name + .switch {
+  margin-left: auto;
+}
 .acct-badge,
 .acct-status {
   display: inline-flex;

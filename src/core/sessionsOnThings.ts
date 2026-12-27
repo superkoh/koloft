@@ -5,7 +5,7 @@ export interface CheckedOut {
 
 export interface ThingRef {
   id: string
-  branch?: CheckedOut
+  branches?: CheckedOut[]
 }
 
 export interface SessionsOnThings {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -25,7 +25,15 @@ import {
 } from '../../src/agents/claude/main/claudeMirror'
 import { encodeCwd } from '../../src/shared/cwdKey'
 import { AGY_VERSION_FILE, MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
-import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
+import {
+  CLAUDE_IS_AT_LEAST_FN,
+  MIN_CLAUDE_VERSION
+} from '../../src/agents/claude/main/claudeMinimum'
+import {
+  CLAUDE_STILL_UPDATING_FN,
+  UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN
+} from '../../src/agents/claude/main/savedKeyToGateway'
+import { claudeOfAVersion, UPDATE_CALL } from './helpers/claudeOfAVersion'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import { envOutsideATab } from './helpers/envOutsideATab'
 import { gitIn } from './helpers/halfMadeWorktree'
@@ -550,6 +558,44 @@ exit 0`
     expect(m.calls(t.tool)).toEqual(['update'])
     expect(res.stderr).toContain(`Run "${t.tool} update"`)
   })
+})
+
+// CC§16
+describe('ensure.sh for a remote Claude Code tab while another tab there updates Claude Code', () => {
+  it('waits for the claude that update has off its path, and installs no second one', async () => {
+    const m = machine()
+    complete(m)
+    const bin = path.join(m.home, '.local', 'bin')
+    const calls = path.join(m.logs, 'claude.log')
+    const claude = claudeOfAVersion(bin, m.home, calls)
+    m.give('claude', claude.answersInSh)
+    claude.is('2.1.352', {
+      liftsItTo: '2.1.353',
+      afterStartsWaiting: 2,
+      programMeanwhile: 'off its path'
+    })
+    const otherTab = spawn(
+      '/bin/sh',
+      [
+        '-c',
+        `${CLAUDE_IS_AT_LEAST_FN}
+${CLAUDE_STILL_UPDATING_FN}
+${UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN}
+updated_to_keep_a_saved_key_from_the_gateway claude`
+      ],
+      { env: { HOME: m.home, PATH: `${bin}:/usr/bin:/bin` }, stdio: 'ignore' }
+    )
+    const otherTabEnds = new Promise((resolve) => otherTab.on('close', resolve))
+    await vi.waitFor(() => {
+      expect(claude.programNow()).toBe('off its path')
+      expect(claude.secondsWaited()).toBeGreaterThan(0)
+    }, 10_000)
+    const res = m.run()
+    expect(res.status).toBe(0)
+    expect(m.calls('curl')).toEqual([])
+    expect(await otherTabEnds).toBe(0)
+    expect(m.calls('claude')).toEqual([UPDATE_CALL])
+  }, 60_000)
 })
 
 describe('ensure.sh for a remote Antigravity tab', () => {
@@ -1231,12 +1277,13 @@ describe('the heartbeat question', () => {
     expect(stamp()).not.toBe(first)
   })
 
-  it('stamps each extra folder it is asked to mirror under the home, one line apiece in the order asked, so a change in one leaves the others and the workspace folders as they were', () => {
+  it('stamps each extra folder it is asked to mirror under the home, one line apiece in the order asked, one that is a link to another folder too, so a change in one leaves the others and the workspace folders as they were', () => {
     const home = path.join(dir, 'home')
     const brain = path.join(home, '.gemini', 'antigravity', 'brain', 'c1')
-    const other = path.join(home, 'other')
+    const other = path.join(home, 'elsewhere')
     const workspace = path.join(home, 'api')
     for (const d of [brain, other, workspace]) fs.mkdirSync(d, { recursive: true })
+    fs.symlinkSync(other, path.join(home, 'other'))
     fs.writeFileSync(path.join(brain, 'transcript.jsonl'), 'a\n')
     fs.writeFileSync(path.join(other, 'x'), 'a\n')
     const beat = (): ReturnType<typeof parseHeartbeat> => {
@@ -1261,6 +1308,11 @@ describe('the heartbeat question', () => {
     const after = beat().mirrors.extras
     expect(after[0]).not.toBe(first.mirrors.extras[0])
     expect(after.slice(1)).toEqual(first.mirrors.extras.slice(1))
+
+    fs.appendFileSync(path.join(other, 'x'), 'b\n')
+    const afterTheLinked = beat().mirrors.extras
+    expect(afterTheLinked[1]).not.toBe(after[1])
+    expect(afterTheLinked[0]).toBe(after[0])
   }, 120_000)
 
   it('says "no files there" for the transcripts of a machine that never ran a Claude Code session, so they are not copied, while Koloft’s own hook folder is made and always stamped, so its copy still shows a shell that breaks rsync', () => {
@@ -1290,26 +1342,58 @@ describe('the heartbeat question', () => {
     expect(mirrors.extras).toEqual([NO_FILES_THERE])
   })
 
+  const TWO_ROLLOUTS = {
+    first: path.join('2026', '12', '10', 'rollout-a.jsonl'),
+    second: path.join('2026', '12', '11', 'rollout-b.jsonl'),
+    notASession: null
+  }
+
   // AGY§8 CODEX§15
-  it.each([
+  it.each<{
+    agent: 'agy' | 'codex'
+    where: string
+    store: string
+    linkedFrom?: string
+    first: string
+    second: string
+    notASession: string | null
+  }>([
     {
-      agent: 'agy' as const,
+      agent: 'agy',
+      where: 'its store',
       store: path.join('.gemini', 'antigravity-cli', 'conversations'),
       first: 'c1.db',
       second: 'c2.db',
       notASession: path.join('c1', 'nested.db')
     },
     {
-      agent: 'codex' as const,
+      agent: 'codex',
+      where: 'Koloft’s Codex home',
       store: path.join('.koloft', 'codex-home', 'sessions'),
-      first: path.join('2026', '12', '10', 'rollout-a.jsonl'),
-      second: path.join('2026', '12', '11', 'rollout-b.jsonl'),
-      notASession: null
+      ...TWO_ROLLOUTS
+    },
+    {
+      agent: 'codex',
+      where: 'the ~/.codex that Koloft’s Codex home links to',
+      store: path.join('.codex', 'sessions'),
+      linkedFrom: path.join('.koloft', 'codex-home', 'sessions'),
+      ...TWO_ROLLOUTS
+    },
+    {
+      agent: 'codex',
+      where: 'the ~/.codex of a machine Koloft never started Codex on',
+      store: path.join('.codex', 'sessions'),
+      ...TWO_ROLLOUTS
     }
   ])(
-    "$agent's line on the machine changes when a session file appears in its store or leaves it, never when one grows",
-    ({ agent, store, first, second, notASession }) => {
+    "$agent's line on the machine changes when a session file appears in $where or leaves it, never when one grows",
+    ({ agent, store, linkedFrom, first, second, notASession }) => {
       const home = fs.mkdtempSync(path.join(dir, `${agent}-home-`))
+      if (linkedFrom) {
+        fs.mkdirSync(path.join(home, store), { recursive: true })
+        fs.mkdirSync(path.dirname(path.join(home, linkedFrom)), { recursive: true })
+        fs.symlinkSync(path.join(home, store), path.join(home, linkedFrom))
+      }
       const said = (): string[] => {
         const cmd = heartbeatCmd(PIECES, [])
         const res = spawnSync('sh', ['-c', cmd], { env: { ...envOutsideATab(), HOME: home } })

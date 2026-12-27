@@ -2,12 +2,13 @@ import crypto from 'crypto'
 import { coalesce } from '@core/coalesce'
 import {
   FeedSlowDown,
+  LEAVES_WITHOUT_A_WORD,
   THING_ID,
   type LineAccount,
   type LineSource,
-  type LineThing,
-  type SessionsOnThings
+  type LineThing
 } from '@core/inboxLine'
+import type { SessionsOnThings } from '@core/sessionsOnThings'
 import { within } from '@core/within'
 import {
   INBOX_LIMIT,
@@ -18,15 +19,14 @@ import {
 import { INBOX_LINE_SOURCE, type InboxSettings } from '@shared/inboxSettings'
 import type { InboxService, InboxSourceHandle } from '@plugins/inbox/api'
 import { LineFile, keyInLine, type Handled, type ThingInLine } from './lineFile'
-import { accountsThatSee, linePlaces, type SidebarWorkspace } from './linePlaces'
 import {
-  THINGS_IN_ONE_ASK,
-  whatIsScored,
-  type LineScorer,
-  type ScoredText,
-  type ThingToScore
-} from './lineScorer'
-import { waitsForTheOwner, whoIsIn, type LineNow } from './whoIsIn'
+  accountsThatSee,
+  linePlaces,
+  type LinePlacesDeps,
+  type SidebarWorkspace
+} from './linePlaces'
+import { THINGS_IN_ONE_ASK, whatIsScored, type LineScorer, type ThingToScore } from './lineScorer'
+import { waitsForTheOwner, whoIsIn, whoTakesCareOf, type LineNow } from './whoIsIn'
 
 export const LINE_TICK_MS = 15_000
 export const LINE_FIRST_LOOK_AFTER_MS = 5_000
@@ -39,6 +39,8 @@ const LOOK_WITHIN_MS = 60_000
 const READ_MORE_WITHIN_MS = 20_000
 const ASKS_AT_ONCE = 2
 const NO_ANSWERS_BEFORE_ASKING_STOPS = 2
+const LEFT_OUT_ASKED_AGAIN_AFTER_MIN = 10
+const LEFT_OUT_ASKED_AGAIN_AFTER_AT_MOST_MIN = 24 * 60
 const HIGHEST_SCORE = 100
 const HASH_CHARS = 32
 const A_SESSION_IS_ON_IT = 'A session is on it'
@@ -52,6 +54,7 @@ export interface InboxLineDeps {
   takeLock(): boolean
   releaseLock(): void
   sidebar(): SidebarWorkspace[]
+  folderOnBranch: LinePlacesDeps['folderOnBranch']
   tickMs?: number
   firstLookAfterMs?: number
   minuteMs?: number
@@ -75,6 +78,12 @@ interface LookingAt {
   timing: AccountTiming
 }
 
+interface LeftOut {
+  from: string
+  times: number
+  askAgainAt: number
+}
+
 class LookStopped extends Error {}
 
 const HOW_IT_WAS_HANDLED: Record<InboxOutcomeKind, Handled['how']> = {
@@ -84,10 +93,10 @@ const HOW_IT_WAS_HANDLED: Record<InboxOutcomeKind, Handled['how']> = {
   migrated: 'gone'
 }
 
-const rankedFrom = (text: ScoredText, matters: string): string =>
+const rankedFrom = (thing: ThingToScore, matters: string): string =>
   crypto
     .createHash('sha256')
-    .update(JSON.stringify([whatIsScored(text), matters]))
+    .update(JSON.stringify([whatIsScored(thing), thing.facts, matters]))
     .digest('hex')
     .slice(0, HASH_CHARS)
 
@@ -114,7 +123,7 @@ export class InboxLine {
   private readonly contents = new Map<string, LineThing>()
   private readonly posted = new Map<string, string>()
   private readonly refused = new Set<string>()
-  private readonly timesLeftUnranked = new Map<string, number>()
+  private readonly leftOut = new Map<string, LeftOut>()
   private words: InboxSourceHandle | undefined
   private file: LineFile | null = null
   private lockTriedAt: number | undefined
@@ -136,6 +145,7 @@ export class InboxLine {
       ...linePlaces({
         source,
         sidebar: this.deps.sidebar,
+        folderOnBranch: this.deps.folderOnBranch,
         thingOf: (id) =>
           (this.file ?? new LineFile(this.deps.file)).things.get(keyInLine(source.id, id))
       })
@@ -168,6 +178,24 @@ export class InboxLine {
   lookNow(): void {
     for (const timing of this.timings.values()) delete timing.startedAt
     if (this.ticking) this.tick()
+  }
+
+  settingsChanged(changed: string[]): void {
+    const theirs = [...this.services.values()].filter(({ source }) =>
+      source.settingKeys?.some((key) => changed.includes(key))
+    )
+    if (!theirs.length) return
+    for (const { source } of theirs) this.nextLooksAreQuiet(source)
+    this.followSettings()
+    this.lookNow()
+  }
+
+  private nextLooksAreQuiet(source: LineSource): void {
+    for (const { id } of source.accounts.inTheInbox()) {
+      const account = keyInLine(source.id, id)
+      this.timings.get(account)?.running?.abort()
+      this.file?.accountsSeenBefore.delete(account)
+    }
   }
 
   inboxChanged(): void {
@@ -211,8 +239,12 @@ export class InboxLine {
     return true
   }
 
+  private minutes(n: number): number {
+    return n * (this.deps.minuteMs ?? MINUTE_MS)
+  }
+
   private everyMs(source: LineSource): number {
-    return source.everyMin() * (this.deps.minuteMs ?? MINUTE_MS)
+    return this.minutes(source.everyMin())
   }
 
   private isDue({ service, account, timing }: LookingAt): boolean {
@@ -233,18 +265,19 @@ export class InboxLine {
     if (!this.haveLock()) return
     if (this.waitsForSessions && this.deps.sessions.ready()) void this.score()
     const looking = [...this.timings.values()].filter((t) => t.running).length
-    const longestAgoFirst = [...this.services.values()]
-      .flatMap((service) =>
-        service.source.accounts.inTheInbox().map((account): LookingAt => ({
-          service,
-          account,
-          timing: this.timingOf(keyInLine(service.source.id, account.id))
-        }))
-      )
+    const looks = [...this.services.values()].flatMap((service) =>
+      service.source.accounts.inTheInbox().map((account): LookingAt => ({
+        service,
+        account,
+        timing: this.timingOf(keyInLine(service.source.id, account.id))
+      }))
+    )
+    for (const { account, timing } of looks) if (!account.canLook) delete timing.startedAt
+    const longestAgoFirst = looks
       .filter((l) => !l.timing.running && l.account.canLook && this.isDue(l))
       .sort((a, b) => (a.timing.startedAt ?? 0) - (b.timing.startedAt ?? 0))
-    for (const looks of longestAgoFirst.slice(0, Math.max(0, ACCOUNTS_LOOKED_AT_ONCE - looking)))
-      void this.look(looks)
+    for (const due of longestAgoFirst.slice(0, Math.max(0, ACCOUNTS_LOOKED_AT_ONCE - looking)))
+      void this.look(due)
   }
 
   private async look(looks: LookingAt): Promise<void> {
@@ -324,7 +357,7 @@ export class InboxLine {
       thing.accounts = accountsThatSee(thing, source)
         .filter((a) => a.canLook && a.id !== account.id)
         .map((a) => a.id)
-      if (!thing.accounts.length) thing.gone = reason
+      if (!thing.accounts.length && reason !== LEAVES_WITHOUT_A_WORD) thing.gone = reason
     }
     void this.place()
   }
@@ -353,11 +386,13 @@ export class InboxLine {
     thing.othersAt = Math.max(thing.othersAt, seen.othersAt)
     thing.seenAt = Math.max(thing.seenAt, lookStartedAt)
     thing.workspaces = seen.workspaces
-    thing.branch = seen.branch
+    thing.branches = seen.branches
     file.things.set(key, thing)
     this.refused.delete(key)
     const isTheOneItIsReadThrough = accountsThatSee(thing, source)[0]?.id === account.id
-    if (isTheOneItIsReadThrough || !this.contents.has(key)) this.contents.set(key, seen)
+    if (!isTheOneItIsReadThrough && this.contents.has(key)) return
+    this.contents.set(key, seen)
+    thing.takenCareOfBy = seen.takenCareOfBy
   }
 
   private async sessionsOn(file: LineFile): Promise<Set<string> | null> {
@@ -365,20 +400,25 @@ export class InboxLine {
     this.waitsForSessions = !sessions.ready()
     if (this.waitsForSessions) return null
     const open = [...file.things.values()].filter((t) => t.accounts.length)
-    const on = await sessions.on(open.map(({ id, branch }) => ({ id, branch })))
+    const on = await sessions.on(
+      open.flatMap(({ id, branches, takenCareOfBy = [] }) => [{ id, branches }, ...takenCareOfBy])
+    )
     this.waitsForSessions = !sessions.ready()
     return this.waitsForSessions || this.file !== file ? null : on
   }
 
   private lineNow(file: LineFile, sessionsOn: ReadonlySet<string>): LineNow {
     const startingASession = new Set<string>()
+    const ownerIsNotDoneWith = new Set<string>()
     let ours = 0
     let open = 0
     for (const { source, handle } of this.services.values()) {
       open = handle.openInTheWholeInbox()
       for (const card of handle.list({ state: 'needs-you' })) {
         ours++
-        if (card.startingASession) startingASession.add(keyInLine(source.id, card.key))
+        const key = keyInLine(source.id, card.key)
+        if (card.startingASession) startingASession.add(key)
+        else if (card.ownerIsNotDone) ownerIsNotDoneWith.add(key)
       }
     }
     return {
@@ -387,6 +427,7 @@ export class InboxLine {
       settings: this.deps.settings(),
       sessionsOn,
       startingASession,
+      ownerIsNotDoneWith,
       otherCards: open - ours,
       now: Date.now()
     }
@@ -421,16 +462,17 @@ export class InboxLine {
     const line = this.lineNow(file, on)
     const changed = [...this.contents].filter(([key, seen]) => {
       const thing = file.things.get(key)
-      return (
-        thing &&
-        waitsForTheOwner(thing, line) &&
-        thing.ranking?.rankedFrom !== rankedFrom(seen, matters)
-      )
+      if (!thing || !waitsForTheOwner(thing, line)) return false
+      const from = rankedFrom(seen, matters)
+      const leftOut = this.leftOut.get(key)
+      if (leftOut && leftOut.from !== from) this.leftOut.delete(key)
+      const mayAsk = leftOut?.from !== from || line.now >= leftOut.askAgainAt
+      return mayAsk && thing.ranking?.rankedFrom !== from
     })
     const groups = inGroups(
       changed.sort(
         ([x, a], [y, b]) =>
-          (this.timesLeftUnranked.get(x) ?? 0) - (this.timesLeftUnranked.get(y) ?? 0) || b.at - a.at
+          (this.leftOut.get(x)?.times ?? 0) - (this.leftOut.get(y)?.times ?? 0) || b.at - a.at
       ),
       THINGS_IN_ONE_ASK
     )
@@ -441,7 +483,7 @@ export class InboxLine {
           group.filter(([key]) => file.things.get(key)?.accounts.length)
         )
         if (!asked.size) continue
-        const scores = await this.deps.scorer({
+        const { scores, anAiAnswered } = await this.deps.scorer({
           things: asked,
           matters,
           readMore: (key) => this.readMore(file, key, signal),
@@ -449,14 +491,16 @@ export class InboxLine {
         })
         if (signal.aborted || this.file !== file) return
         noAnswersInARow = scores.size ? 0 : noAnswersInARow + 1
-        for (const key of asked.keys())
-          if (scores.has(key)) this.timesLeftUnranked.delete(key)
-          else this.timesLeftUnranked.set(key, (this.timesLeftUnranked.get(key) ?? 0) + 1)
+        for (const [key, thing] of asked)
+          if (scores.has(key)) this.leftOut.delete(key)
+          else if (anAiAnswered) this.waitLongerFor(key, rankedFrom(thing, matters))
         for (const [key, score] of scores) {
           const thing = file.things.get(key)
           if (!thing) continue
-          thing.ranking = { ...score, rankedFrom: rankedFrom(asked.get(key)!, matters) }
-          if (thing.staysQuietWhenFirstRanked && score.level === 'high') thing.rang = true
+          const level =
+            score.level === 'high' && this.contents.get(key)?.neverHigh ? 'normal' : score.level
+          thing.ranking = { ...score, level, rankedFrom: rankedFrom(asked.get(key)!, matters) }
+          if (thing.staysQuietWhenFirstRanked && level === 'high') thing.rang = true
           delete thing.staysQuietWhenFirstRanked
         }
         file.save()
@@ -464,6 +508,15 @@ export class InboxLine {
       }
     }
     await Promise.all(Array.from({ length: ASKS_AT_ONCE }, askInTurn))
+  }
+
+  private waitLongerFor(key: string, from: string): void {
+    const times = (this.leftOut.get(key)?.times ?? 0) + 1
+    const waitMin = Math.min(
+      LEFT_OUT_ASKED_AGAIN_AFTER_MIN * 2 ** (times - 1),
+      LEFT_OUT_ASKED_AGAIN_AFTER_AT_MOST_MIN
+    )
+    this.leftOut.set(key, { from, times, askAgainAt: Date.now() + this.minutes(waitMin) })
   }
 
   private async readMore(file: LineFile, key: string, signal: AbortSignal): Promise<string> {
@@ -517,7 +570,7 @@ export class InboxLine {
     this.contents.delete(key)
     this.posted.delete(key)
     this.refused.delete(key)
-    this.timesLeftUnranked.delete(key)
+    this.leftOut.delete(key)
   }
 
   private followTheInbox(file: LineFile): void {
@@ -545,7 +598,11 @@ export class InboxLine {
     }
   }
 
-  private takeOutWhatIsDone(file: LineFile, { sessionsOn, startingASession, now }: LineNow): void {
+  private takeOutWhatIsDone(file: LineFile, line: LineNow): void {
+    const { sessionsOn, startingASession, now } = line
+    for (const thing of file.things.values())
+      if (thing.takenCareOfBy?.some(({ id }) => sessionsOn.has(id))) thing.aSessionTookCare = {}
+      else if (thing.aSessionTookCare) thing.aSessionTookCare.overAt ??= now
     for (const [key, thing] of file.things) {
       const handle = this.services.get(thing.source)?.handle
       if (!handle || startingASession.has(key)) continue
@@ -567,7 +624,13 @@ export class InboxLine {
         if (thing.handled?.how !== 'session') continue
         thing.handled.sessionSeen = true
         delete thing.handled.sessionOverAt
-      } else if (thing.handled?.sessionSeen) thing.handled.sessionOverAt ??= now
+      } else {
+        if (thing.handled?.sessionSeen) thing.handled.sessionOverAt ??= now
+        const other = thing.inInbox && whoTakesCareOf(thing, line)
+        if (!other) continue
+        handle.withdraw(thing.id, `${other} takes care of it`)
+        this.handled(thing, { how: 'taken-care-of', at: now, othersAt })
+      }
     }
   }
 
@@ -632,7 +695,7 @@ export class InboxLine {
       level,
       where: { ...(account && { account: account.label }), ...seen.card.where },
       happenedAt: seen.card.happenedAt ?? seen.at,
-      blocks: [{ type: 'text', text: `Here because ${why || seen.why}` }, ...blocks]
+      blocks: [{ type: 'text', text: `Here because: ${why || seen.why}` }, ...blocks]
     }
   }
 

@@ -773,7 +773,7 @@ function fireWaitingHook(event, payload) {
       if (waitingHook === child) waitingHook = null
       resolve(out)
     })
-    child.stdin.end(JSON.stringify({ ...payload, session_id: sessionId }))
+    child.stdin.end(JSON.stringify({ session_id: sessionId, ...payload }))
   })
 }
 
@@ -966,6 +966,7 @@ const waitedOnTheDialog = []
 const SAID_BY_KOLOFT = '(From Koloft:) '
 const DISCORD_LINE = '[Discord] '
 const backgroundStillRunning = new Map()
+let stopTheShellInTheTasksMenu = () => {}
 // CC§13
 const SHORTEST_REPLY_AFTER_A_SEND_MS = 700
 // CC§13
@@ -1079,6 +1080,7 @@ process.on('exit', () => {
 })
 
 const NOTIFICATION_TRAILS_AN_UNANSWERED_DIALOG_MS = 6000
+const A_MOVE_ASKS_LONG_ENOUGH_FOR_KOLOFT_TO_SHOW_IT_MS = 300
 let dialogKey = null
 const ESC = /\x1b/g
 // CC§12
@@ -1821,9 +1823,17 @@ function handleLine(line, peerMessage) {
     return
   }
   // CC§8
-  if (text === '/bg-shell') {
+  if (text === '/tasks x') return stopTheShellInTheTasksMenu()
+  // CC§8
+  if (text === '/bg-shell' || text === '/bg-shell exec to a file') {
+    const seconds = reportedBackgroundMs() / 1000
+    const sleeps = `sleep ${seconds}`
+    const runs = text === '/bg-shell' ? sleeps : `exec ${sleeps} > run.log 2>&1`
+    const command = text === '/bg-shell' ? 'npm test' : runs
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
     const shToolUseId = 'toolu_shell_e2e'
+    const { randomInt } = require('crypto')
+    const shTaskId = 'b' + Array.from({ length: 8 }, () => randomInt(36).toString(36)).join('')
     const meta = usageMeta()
     append([
       { type: 'user', message: { role: 'user', content: text }, cwd },
@@ -1836,9 +1846,7 @@ function handleLine(line, peerMessage) {
           role: 'assistant',
           id: meta.id,
           model: meta.model,
-          content: [
-            { type: 'tool_use', id: shToolUseId, name: 'Bash', input: { command: 'npm test' } }
-          ],
+          content: [{ type: 'tool_use', id: shToolUseId, name: 'Bash', input: { command } }],
           usage: meta.usage
         },
         cwd
@@ -1850,7 +1858,7 @@ function handleLine(line, peerMessage) {
           stdout: '',
           stderr: '',
           interrupted: false,
-          backgroundTaskId: 'bash_e2e',
+          backgroundTaskId: shTaskId,
           timedOutAfterMs: 120000
         },
         message: {
@@ -1859,7 +1867,7 @@ function handleLine(line, peerMessage) {
             {
               type: 'tool_result',
               tool_use_id: shToolUseId,
-              content: 'Command timed out and was moved to the background (ID: bash_e2e).'
+              content: `Command timed out and was moved to the background (ID: ${shTaskId}).`
             }
           ]
         },
@@ -1869,25 +1877,34 @@ function handleLine(line, peerMessage) {
     // CC§8
     const tasksDir = path.join(home, '.claude-tmp', sessionId, 'tasks')
     fs.mkdirSync(tasksDir, { recursive: true })
-    const outputFd = fs.openSync(path.join(tasksDir, 'bash_e2e.output'), 'a')
-    const seconds = reportedBackgroundMs() / 1000
-    const toolShell = cp.spawn(
-      '/bin/sh',
-      ['-c', `snap=shell-snapshots; eval "sleep ${seconds}"; true`],
-      { stdio: ['ignore', outputFd, 'ignore'], detached: true }
-    )
+    const outputFd = fs.openSync(path.join(tasksDir, `${shTaskId}.output`), 'a')
+    const toolShell = cp.spawn('/bin/sh', ['-c', `snap=shell-snapshots; eval "${runs}"; true`], {
+      stdio: ['ignore', outputFd, 'ignore'],
+      detached: true
+    })
     fs.closeSync(outputFd)
     process.on('exit', () => {
       try {
         process.kill(-toolShell.pid)
       } catch {}
     })
-    const listed = { id: 'bash_e2e', type: 'shell', status: 'running', description: 'npm test' }
+    const listed = { id: shTaskId, type: 'shell', status: 'running', description: command }
     backgroundStillRunning.set(listed.id, listed)
     fireHook('stop', { hook_event_name: 'Stop', background_tasks: [listed] })
 
+    let stoppedInTheTasksMenu = false
+    stopTheShellInTheTasksMenu = () => {
+      stoppedInTheTasksMenu = true
+      process.kill(-toolShell.pid)
+    }
     toolShell.on('exit', () => {
       backgroundStillRunning.delete(listed.id)
+      if (stoppedInTheTasksMenu) {
+        appendToTheQueueLog('enqueue', {
+          content: taskNotification(listed.id, shToolUseId, 'killed', `${command} was stopped`)
+        })
+        return
+      }
       const done = usageMeta()
       append([
         {
@@ -1896,7 +1913,7 @@ function handleLine(line, peerMessage) {
           attachment: {
             type: 'queued_command',
             prompt: taskNotification(
-              'bash_e2e',
+              shTaskId,
               shToolUseId,
               'completed',
               'Background command completed'
@@ -2291,7 +2308,13 @@ function handleLine(line, peerMessage) {
     keyed,
     dialogKeys = (key) => key,
     toolUseResult = () => undefined,
-    { call = { name, input }, beforeItsStop = async () => {} } = {}
+    {
+      call = { name, input },
+      beforeItsStop = async () => {},
+      shownState,
+      suggestions,
+      asksForAtLeastMs = 0
+    } = {}
   ) => {
     const toolUseId = `toolu_ask_${Date.now()}`
     fireHook('prompt', {
@@ -2322,7 +2345,9 @@ function handleLine(line, peerMessage) {
       }
     ])
     process.stdout.write(`[fake-claude] asking: ${name}\r\n`)
+    const askedLongEnough = new Promise((over) => setTimeout(over, asksForAtLeastMs))
     const key = keysOnTheDialog(dialogKeys, {
+      shownState,
       escEndsTheTurn: name === 'Bash' || name === 'AskUserQuestion',
       rows: [
         input.questions?.[0].question ?? input.command ?? input.plan,
@@ -2334,10 +2359,17 @@ function handleLine(line, peerMessage) {
     const thisDialog = dialogKey
     const first = await Promise.race([
       fireWaitingHook('ask', {
+        transcript_path: transcript,
+        cwd,
+        permission_mode: argVal('--permission-mode') || 'default',
         hook_event_name: 'PermissionRequest',
         tool_name: name,
-        tool_input: input
-      }).then((out) => ({ out })),
+        tool_input: input,
+        permission_suggestions: suggestions
+      }).then(async (out) => {
+        await askedLongEnough
+        return { out }
+      }),
       key.then((pressed) => ({ pressed }))
     ])
     let decision = {}
@@ -2455,19 +2487,39 @@ function handleLine(line, peerMessage) {
   }
   if (text.startsWith('/bash ')) {
     const command = text.slice('/bash '.length)
+    const moves = command.startsWith('mv ')
     const ran = `Ran: ${command}`
+    const allowed = () => {
+      if (moves) cp.execFileSync('/bin/sh', ['-c', command], { cwd })
+      return ran
+    }
     const runs = async () => {
       if (command.startsWith('slow ')) {
         dialogOnScreen = false
         await untilExists(path.join(home, 'go-run'))
       }
-      return ran
+      return allowed()
     }
     return ask(
       'Bash',
       { command, description: 'A command' },
-      () => ran,
-      (key) => (key === '1' ? runs() : `Denied: key ${JSON.stringify(key)}`)
+      allowed,
+      (key) => (key === '1' ? runs() : `Denied: key ${JSON.stringify(key)}`),
+      undefined,
+      undefined,
+      // CC§14
+      {
+        shownState: `state=blocked:kind=permission:msg=${Buffer.from(`approve Bash: ${command}`).toString('base64')}`,
+        suggestions: [
+          {
+            type: 'addRules',
+            rules: [{ toolName: 'Bash', ruleContent: command }],
+            behavior: 'allow',
+            destination: 'localSettings'
+          }
+        ],
+        asksForAtLeastMs: moves ? A_MOVE_ASKS_LONG_ENOUGH_FOR_KOLOFT_TO_SHOW_IT_MS : 0
+      }
     )
   }
   if (text.startsWith('/plan ')) {
