@@ -17,6 +17,7 @@ import {
   type InboxOutcomeKind
 } from '@shared/inbox'
 import { INBOX_LINE_SOURCE, type InboxSettings } from '@shared/inboxSettings'
+import { describeWhen } from '@shared/schedule'
 import type { InboxService, InboxSourceHandle } from '@plugins/inbox/api'
 import { LineFile, keyInLine, type Handled, type ThingInLine } from './lineFile'
 import {
@@ -41,6 +42,7 @@ const ASKS_AT_ONCE = 2
 const NO_ANSWERS_BEFORE_ASKING_STOPS = 2
 const LEFT_OUT_ASKED_AGAIN_AFTER_MIN = 10
 const LEFT_OUT_ASKED_AGAIN_AFTER_AT_MOST_MIN = 24 * 60
+const FAILING_IS_SAID_AFTER_MIN = 10
 const HIGHEST_SCORE = 100
 const HASH_CHARS = 32
 const A_SESSION_IS_ON_IT = 'A session is on it'
@@ -69,6 +71,7 @@ interface AccountTiming {
   startedAt?: number
   slowUntil?: number
   slowEveryMs?: number
+  failingSince?: number
   running?: AbortController
 }
 
@@ -99,6 +102,9 @@ const rankedFrom = (thing: ThingToScore, matters: string): string =>
     .update(JSON.stringify([whatIsScored(thing), thing.facts, matters]))
     .digest('hex')
     .slice(0, HASH_CHARS)
+
+const sinceWhen = (at: number): string =>
+  describeWhen(new Date(at), new Date()).replace('today ', '')
 
 const things = (n: number, more = ''): string => `${n} ${more}thing${n === 1 ? '' : 's'}`
 
@@ -138,7 +144,6 @@ export class InboxLine {
 
   // ADR-0051
   register(source: LineSource): void {
-    this.words ??= this.deps.inbox.register(INBOX_LINE_SOURCE)
     const handle = this.deps.inbox.register({
       id: `feed:${source.id}`,
       name: source.name,
@@ -155,6 +160,7 @@ export class InboxLine {
 
   start(): void {
     if (!this.services.size) return
+    this.words = this.deps.inbox.register(INBOX_LINE_SOURCE)
     this.firstLook = setTimeout(() => {
       this.tick()
       this.ticking = setInterval(() => this.tick(), this.deps.tickMs ?? LINE_TICK_MS)
@@ -224,6 +230,7 @@ export class InboxLine {
       if (wanted.has(account)) continue
       timing.running?.abort()
       delete timing.startedAt
+      delete timing.failingSince
     }
   }
 
@@ -248,11 +255,9 @@ export class InboxLine {
   }
 
   private isDue({ service, account, timing }: LookingAt): boolean {
-    const now = Date.now()
-    if (now < (timing.slowUntil ?? 0)) return false
     const everyMs = this.everyMs(service.source)
     const afterMs = account.offline ? Math.min(everyMs, OFFLINE_TRIED_EVERY_MS) : everyMs
-    return timing.startedAt === undefined || now >= timing.startedAt + afterMs
+    return timing.startedAt === undefined || Date.now() >= timing.startedAt + afterMs
   }
 
   private timingOf(account: string): AccountTiming {
@@ -272,12 +277,42 @@ export class InboxLine {
         timing: this.timingOf(keyInLine(service.source.id, account.id))
       }))
     )
-    for (const { account, timing } of looks) if (!account.canLook) delete timing.startedAt
-    const longestAgoFirst = looks
-      .filter((l) => !l.timing.running && l.account.canLook && this.isDue(l))
+    for (const { account, timing } of looks)
+      if (!account.canLook) {
+        delete timing.startedAt
+        delete timing.failingSince
+      }
+    const now = Date.now()
+    const isHeldBack = ({ timing }: LookingAt): boolean => now < (timing.slowUntil ?? 0)
+    const due = looks.filter((l) => !l.timing.running && l.account.canLook && this.isDue(l))
+    for (const { timing } of due.filter(isHeldBack)) timing.failingSince ??= now
+    const longestAgoFirst = due
+      .filter((l) => !isHeldBack(l))
       .sort((a, b) => (a.timing.startedAt ?? 0) - (b.timing.startedAt ?? 0))
-    for (const due of longestAgoFirst.slice(0, Math.max(0, ACCOUNTS_LOOKED_AT_ONCE - looking)))
-      void this.look(due)
+    for (const next of longestAgoFirst.slice(0, Math.max(0, ACCOUNTS_LOOKED_AT_ONCE - looking)))
+      void this.look(next)
+    this.tellWhatCannotBeChecked()
+  }
+
+  private tellWhatCannotBeChecked(): void {
+    const longEnoughAgo = Date.now() - this.minutes(FAILING_IS_SAID_AFTER_MIN)
+    for (const { source, handle } of this.services.values()) {
+      const accounts = source.accounts.inTheInbox()
+      const failing = accounts.flatMap(({ id, label }) => {
+        const since = this.timings.get(keyInLine(source.id, id))?.failingSince
+        return since !== undefined && since <= longEnoughAgo ? [{ label, since }] : []
+      })
+      if (!failing.length) {
+        handle.say({})
+        continue
+      }
+      const names = new Intl.ListFormat('en').format(failing.map((f) => f.label))
+      const which = failing.length < accounts.length ? ` for ${names}` : ''
+      const since = sinceWhen(Math.min(...failing.map((f) => f.since)))
+      handle.say({
+        above: `Could not check ${source.name}${which} since ${since}, so new things may be missing`
+      })
+    }
   }
 
   private async look(looks: LookingAt): Promise<void> {
@@ -286,12 +321,18 @@ export class InboxLine {
     timing.running = running
     timing.startedAt = Date.now()
     try {
-      await this.lookOnce(looks, timing.startedAt, running)
+      const wasOnline = await this.lookOnce(looks, timing.startedAt, running)
       delete timing.slowUntil
       delete timing.slowEveryMs
+      if (wasOnline) delete timing.failingSince
+      else timing.failingSince ??= Date.now()
     } catch (error) {
-      if (error instanceof LookStopped) delete timing.startedAt
-      else if (error instanceof FeedSlowDown) this.slowDown(service.source, timing, error)
+      if (error instanceof LookStopped) {
+        delete timing.startedAt
+        return
+      }
+      timing.failingSince ??= Date.now()
+      if (error instanceof FeedSlowDown) this.slowDown(service.source, timing, error)
       else {
         console.error('[koloft] could not look at', service.source.name, error)
         await service.source.accounts.couldNotLook(account.id).catch(() => {})
@@ -313,7 +354,7 @@ export class InboxLine {
     { service: { source }, account }: LookingAt,
     startedAt: number,
     running: AbortController
-  ): Promise<void> {
+  ): Promise<boolean> {
     const file = this.file
     const goesOn = <T>(result: T): T => {
       const now = source.accounts.inTheInbox().find((a) => a.id === account.id)
@@ -329,7 +370,7 @@ export class InboxLine {
       }
     }
     const ctx = await limited(source.accounts.open(account.id, running.signal))
-    if (ctx === null || !file) return
+    if (ctx === null || !file) return false
     const looked = await limited(source.feed.look(ctx))
     const seen = looked.things.filter(({ id }) => THING_ID.test(id))
     if (seen.length < looked.things.length)
@@ -344,7 +385,7 @@ export class InboxLine {
     const notSeen = [...file.things.values()].filter(
       (t) => t.source === source.id && t.accounts.includes(account.id) && !seenIds.has(t.id)
     )
-    if (!notSeen.length) return
+    if (!notSeen.length) return true
     const gone = await limited(
       source.feed.goneBecause(
         ctx,
@@ -360,6 +401,7 @@ export class InboxLine {
       if (!thing.accounts.length && reason !== LEAVES_WITHOUT_A_WORD) thing.gone = reason
     }
     void this.place()
+    return true
   }
 
   private takeIn(
