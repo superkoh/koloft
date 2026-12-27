@@ -310,10 +310,16 @@ for f; do
 done' sh "$2" {} +)
   find "$1" -depth -type d -exec rmdir {} + 2>/dev/null
 }
+can_write_all_of() {
+  [ -z "$(find "$1/" -type d -exec sh -c 'for d; do [ -w "$d" ] || echo "$d"; done' sh {} + 2>&1)" ]
+}
 share_sessions() {
   for n in thread-writer-locks sessions archived_sessions; do
+    (umask 077; mkdir -p "$k" "$o/$n") 2>/dev/null || return 0
+    [ -L "$k/$n" ] || can_write_all_of "$o/$n" || return 0
+  done
+  for n in thread-writer-locks sessions archived_sessions; do
     own="$k/$n" shared="$o/$n"
-    (umask 077; mkdir -p "$k" "$shared") 2>/dev/null || return 0
     if [ ! -L "$own" ] && [ ! "$own" -ef "$shared" ]; then
       if [ -d "$own" ]; then
         into_shared "$own" "$shared" && mv "$own" "$own.moved.$$" 2>/dev/null || return 0

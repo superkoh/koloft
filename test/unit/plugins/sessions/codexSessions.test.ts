@@ -47,6 +47,7 @@ import { sentWordsFile, sentWordsLine } from '../../../../src/main/hookFiles'
 import {
   CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   HAS_CODEX_HOME_CMD,
+  LOADS_ONE_THREAD_CMD,
   realDirAndConfigCmd,
   noteThreadBesideTheServerCmd,
   serverOfThreadCmd,
@@ -1164,6 +1165,52 @@ describe('CodexSessions', () => {
     expect(logged).toHaveBeenCalledWith(expect.stringContaining(`could not load ${B}`))
     expect(await sessions.readTurns(codexSessionKey(B), 5)).toEqual([])
     expect(calls('thread/resume', B)).toBe(1)
+    logged.mockRestore()
+  })
+
+  // CODEX§15 CODEX§47
+  it('what a session started with plain codex on a machine said is read after one short-lived app-server there loaded it once, with none of its project’s own settings; a load that failed, as when that session is open in a terminal there, is tried again at the next read, and one that worked is not', async () => {
+    deps.machine = fakeMachine()
+    const said = [{ completedAt: 1, items: [{ type: 'agentMessage', text: 'Hi there' }] }]
+    let openInATerminal = true
+    let loaded = false
+    mocks.request.mockImplementation(async (method) => {
+      if (method === 'thread/resume') {
+        if (openInATerminal) throw codexRefuses('already has an active writer')
+        loaded = true
+      }
+      if (method === 'thread/read' || method === 'thread/resume')
+        return { thread: { id: A, cwd: '/srv/repo', turns: loaded ? said : [] } }
+      return historyOrTrustedHooks(method)
+    })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const loads = () => mocks.request.mock.calls.filter(([method]) => method === 'thread/resume')
+    const serversThatLoad = () =>
+      mocks.rpcOptions.filter(({ args }) => args?.at(-1) === LOADS_ONE_THREAD_CMD)
+    const replies = async () =>
+      (await sessions.readTurns(codexSessionKey(A, 'box'), 5)).map((turn) => turn.reply)
+
+    expect(await replies()).toEqual([])
+    expect(loads()).toHaveLength(1)
+    expect(mocks.close).toHaveBeenCalledTimes(1)
+
+    openInATerminal = false
+    expect(await replies()).toEqual(['Hi there'])
+    expect(loads()).toHaveLength(2)
+    expect(loads()[1][1]).toMatchObject({
+      threadId: A,
+      config: { projects: { '/srv/repo': { trust_level: 'untrusted' } } }
+    })
+    expect(serversThatLoad()).toHaveLength(2)
+    expect(serversThatLoad()[1]).toMatchObject({
+      binary: 'ssh',
+      args: expect.arrayContaining(['box'])
+    })
+    expect(mocks.close).toHaveBeenCalledTimes(2)
+
+    loaded = false
+    expect(await replies()).toEqual([])
+    expect(loads()).toHaveLength(2)
     logged.mockRestore()
   })
 

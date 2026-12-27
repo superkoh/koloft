@@ -22,6 +22,8 @@ import {
   stopCodexServerCmd,
   stopCodexServerNobodyKeepsCmd,
   sweepCodexServersCmd,
+  HAS_CODEX_HOME_CMD,
+  LOADS_ONE_THREAD_CMD,
   machineAppServerCmd,
   ownerWordsLines,
   replyLanguageFiles,
@@ -42,6 +44,7 @@ import {
   CODEX_SHELL_WROTE_ENV,
   SHELL_WROTE_SUFFIX
 } from '../../src/agents/codex/main/codexHooks'
+import { MIN_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 import { KEEPER_FILE, KEEPER_JS } from '../../src/agents/codex/main/codexKeeper'
 import { REMOTE_HOOK_DIR } from '../../src/main/remote/paths'
 import { remoteSentWordsFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
@@ -325,6 +328,27 @@ describe('the side app-server on a machine', () => {
     fs.rmSync(home, { recursive: true, force: true })
   })
 
+  // CODEX§15
+  it('goes on running while a second app-server there loads one session into the same Codex home and ends', async () => {
+    const m = aMachine()
+    fs.writeFileSync(
+      path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex'),
+      `#!/bin/sh\necho "$CODEX_HOME" >> "$HOME/started-on"\n[ "$(wc -l < "$HOME/started-on")" -gt 1 ] || exec sleep 30\n`,
+      { mode: 0o755 }
+    )
+    const env = { ...envOutsideATab(), HOME: m.home }
+    const side = spawn('/bin/sh', ['-c', `exec ${machineAppServerCmd('inst')}`], {
+      env,
+      stdio: 'ignore'
+    })
+    stops.push(() => void side.kill('SIGKILL'))
+    const startedOn = path.join(m.home, 'started-on')
+    await vi.waitFor(() => expect(read(startedOn)).toBe(`${m.koloft}\n`), { timeout: 10_000 })
+    expect(spawnSync('/bin/sh', ['-c', LOADS_ONE_THREAD_CMD], { env }).status).toBe(0)
+    expect(read(startedOn)).toBe(`${m.koloft}\n${m.koloft}\n`)
+    expect(processAlive(side.pid!)).toBe(true)
+  })
+
   // ADR-0039 CODEX§16
   it("removes the API key an older Koloft's Codex login left in the machine's shared Codex home as it starts, and leaves the rest of that home", () => {
     const { home, codexHome } = aHomeWhereAnOlderKoloftLeftAKey()
@@ -335,7 +359,8 @@ describe('the side app-server on a machine', () => {
       env: { PATH: process.env.PATH, HOME: home }
     })
     expect(started.status).toBe(0)
-    expect(fs.readdirSync(codexHome)).toEqual(['config.toml'])
+    expect(fs.existsSync(path.join(codexHome, 'auth.json'))).toBe(false)
+    expect(read(codexHome, 'config.toml')).toBe('model = "m"\n')
   })
 })
 
@@ -351,6 +376,8 @@ function aHomeWhereAnOlderKoloftLeftAKey(): { home: string; codexHome: string } 
   fs.writeFileSync(path.join(codexHome, 'config.toml'), 'model = "m"\n')
   return { home, codexHome }
 }
+
+const SHARED_FOLDERS = ['archived_sessions', 'sessions', 'thread-writer-locks']
 
 const OWNERS_RULES = '# Rules\nAlways answer in French.\n'
 const OWNERS_CONFIG =
@@ -385,11 +412,13 @@ function start(
   {
     serverKey = tab,
     pathBefore = '',
+    inAProcessGroupOfItsOwn = false,
     standing,
     given
   }: {
     serverKey?: string
     pathBefore?: string
+    inAProcessGroupOfItsOwn?: boolean
     standing?: StandingInstructions
     given?: Partial<CodexTabSpec>
   } = {}
@@ -422,6 +451,7 @@ function start(
   const said = fs.openSync(path.join(m.home, `start-${tab}.said`), 'w')
   const child = spawn('/bin/sh', [file], {
     env: { PATH: `${pathBefore}/usr/bin:/bin`, HOME: m.home },
+    detached: inAProcessGroupOfItsOwn,
     stdio: ['ignore', said, said]
   })
   fs.closeSync(said)
@@ -446,7 +476,7 @@ function start(
 describe.each(STARTERS)(
   "what Codex on a machine reads from the machine owner's own ~/.codex, as a Codex the owner starts there by hand does, when %s starts it",
   (starter) => {
-    it("reads the owner's AGENTS.md and config.toml, and edits the owner makes to them later, and leaves ~/.codex holding only the owner's files", async () => {
+    it("reads the owner's AGENTS.md and config.toml, and edits the owner makes to them later, and puts nothing into ~/.codex but the session folders both share", async () => {
       const m = aMachine()
       ownerHas(m, { 'AGENTS.md': OWNERS_RULES, 'config.toml': OWNERS_CONFIG })
       expect(await start(m, starter)).toBe(0)
@@ -455,7 +485,9 @@ describe.each(STARTERS)(
       ownerHas(m, { 'AGENTS.md': 'edited rules\n', 'config.toml': 'model = "edited"\n' })
       expect(read(m.koloft, 'AGENTS.md')).toBe('edited rules\n')
       expect(read(m.koloft, 'config.toml')).toBe('model = "edited"\n')
-      expect(fs.readdirSync(m.owner).sort()).toEqual(['AGENTS.md', 'config.toml'])
+      expect(fs.readdirSync(m.owner).sort()).toEqual(
+        ['AGENTS.md', 'config.toml', ...SHARED_FOLDERS].sort()
+      )
     })
 
     it("on a machine an older Koloft left its own config.toml on, keeps the folders that Koloft trusted as trusted, once after two starts, keeps the owner's settings and answers as they were, and keeps the old file aside, also when a table's header has a comment after it in either file or a ] # in the folder's name", async () => {
@@ -488,13 +520,14 @@ describe.each(STARTERS)(
       expect(read(m.owner, 'config.toml')).toBe(text)
     })
 
-    it("on a machine with no ~/.codex, keeps Koloft's own config.toml as it was and makes no ~/.codex", async () => {
+    it("on a machine with no ~/.codex, keeps Koloft's own config.toml as it was after two starts and makes a ~/.codex holding only the session folders both share", async () => {
       const m = aMachine()
       anOlderKoloftLeft(m, AN_OLDER_KOLOFTS_CONFIG)
       expect(await start(m, starter)).toBe(0)
+      expect(await start(m, starter)).toBe(0)
       expect(read(m.koloft, 'config.toml')).toBe(AN_OLDER_KOLOFTS_CONFIG)
       expect(fs.existsSync(path.join(m.koloft, 'config.toml.before-shared'))).toBe(false)
-      expect(fs.existsSync(m.owner)).toBe(false)
+      expect(fs.readdirSync(m.owner).sort()).toEqual(SHARED_FOLDERS)
     })
 
     it("when the owner's config.toml is read-only, keeps Koloft's own config.toml as it was and leaves the owner's file alone", async () => {
@@ -530,7 +563,7 @@ describe.each(STARTERS)(
         .readdirSync(m.koloft)
         .filter((name) => !fs.existsSync(path.join(m.koloft, name)))
       expect(pointingAtNothing).toEqual([])
-      expect(fs.existsSync(m.owner)).toBe(false)
+      expect(fs.readdirSync(m.owner).sort()).toEqual(SHARED_FOLDERS)
     })
   }
 )
@@ -566,7 +599,7 @@ describe('the trust a Codex tab on a machine writes, when the machine owner has 
     expect(read(m.owner, 'config.toml')).toBe(OWNERS_CONFIG)
   })
 
-  it("lands in Koloft's own config.toml again once the owner deleted their ~/.codex, and makes no ~/.codex", async () => {
+  it("lands in Koloft's own config.toml again once the owner deleted their ~/.codex, and writes no config.toml into ~/.codex", async () => {
     const m = aMachine()
     ownerHas(m, { 'config.toml': OWNERS_CONFIG })
     expect(await start(m, 'a tab')).toBe(0)
@@ -575,7 +608,7 @@ describe('the trust a Codex tab on a machine writes, when the machine owner has 
     const text = read(m.koloft, 'config.toml')
     expect(folderTrustLevel(text, fs.realpathSync(m.cwd))).toBe('trusted')
     expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
-    expect(fs.existsSync(m.owner)).toBe(false)
+    expect(fs.readdirSync(m.owner).sort()).toEqual(SHARED_FOLDERS)
   })
 
   it("leaves, when two tabs start at once on a machine an older Koloft left its config.toml on, the owner's config.toml holding that Koloft's trusted folder once, what both tabs read, and the old file kept aside", async () => {
@@ -629,11 +662,14 @@ describe('the skills the machine owner keeps in ~/.codex/skills, for a Codex tab
     Object.fromEntries(
       fs.readdirSync(skillsFolder).map((name) => [name, read(skillsFolder, name, 'SKILL.md')])
     )
-  const everythingUnder = (folder: string): string[] =>
-    (fs.readdirSync(folder, { recursive: true }) as string[]).sort().map((name) => {
-      const at = path.join(folder, name)
-      return fs.lstatSync(at).isFile() ? `${name}: ${read(at)}` : name
-    })
+  const everythingButTheSharedSessionsUnder = (folder: string): string[] =>
+    (fs.readdirSync(folder, { recursive: true }) as string[])
+      .filter((name) => !SHARED_FOLDERS.includes(name))
+      .sort()
+      .map((name) => {
+        const at = path.join(folder, name)
+        return fs.lstatSync(at).isFile() ? `${name}: ${read(at)}` : name
+      })
 
   it("are there beside Koloft's own on a machine used for the first time, one the owner linked in from elsewhere too, and an owner's folder named like a skill of Koloft's does not take its place", async () => {
     const m = aMachineWithKoloftsSkills()
@@ -664,18 +700,18 @@ describe('the skills the machine owner keeps in ~/.codex/skills, for a Codex tab
       put(m.owners, { ship: "owner's ship", koloft: "owner's", 'koloft-docs': "owner's" })
       return m
     })
-    const before = machines.map((m) => everythingUnder(m.owner))
+    const before = machines.map((m) => everythingButTheSharedSessionsUnder(m.owner))
     const twoAtOnce = machines.flatMap((m) => [startTab(m, 'T1'), startTab(m, 'T2')])
     const codes = await Promise.all(twoAtOnce)
     for (const tab of ['T3', 'T4'])
       codes.push(...(await Promise.all(machines.map((m) => startTab(m, tab)))))
     expect(codes.every((c) => c === 0)).toBe(true)
-    expect(machines.map((m) => everythingUnder(m.owner))).toEqual(before)
+    expect(machines.map((m) => everythingButTheSharedSessionsUnder(m.owner))).toEqual(before)
     for (const m of machines)
       expect(skillsIn(m.tabs)).toMatchObject({ ...KOLOFTS, ship: "owner's ship" })
   })
 
-  it("are gone from the next tab once the owner deleted them, one skill or the whole ~/.codex, which leaves Koloft's own and makes no ~/.codex", async () => {
+  it("are gone from the next tab once the owner deleted them, one skill or the whole ~/.codex, which leaves Koloft's own and puts no skill into ~/.codex", async () => {
     const m = aMachineWithKoloftsSkills()
     put(m.owners, { ship: "owner's ship", tidy: "owner's tidy" })
     expect(await startTab(m)).toBe(0)
@@ -685,7 +721,7 @@ describe('the skills the machine owner keeps in ~/.codex/skills, for a Codex tab
     fs.rmSync(m.owner, { recursive: true })
     expect(await startTab(m)).toBe(0)
     expect(skillsIn(m.tabs)).toEqual(KOLOFTS)
-    expect(fs.existsSync(m.owner)).toBe(false)
+    expect(fs.readdirSync(m.owner).sort()).toEqual(SHARED_FOLDERS)
   })
 
   it("stay out of Koloft's Codex home when ~/.agents/skills there has one of that name, also one added after a tab had brought the ~/.codex one in, as Codex runs neither of two skills of one name; both folders stay as the owner left them", async () => {
@@ -693,15 +729,365 @@ describe('the skills the machine owner keeps in ~/.codex/skills, for a Codex tab
     const agents = path.join(m.home, '.agents')
     put(m.owners, { ship: "owner's ship", tidy: "owner's tidy" })
     put(path.join(agents, 'skills'), { ship: 'the ~/.agents ship' })
-    const codexBefore = everythingUnder(m.owner)
+    const codexBefore = everythingButTheSharedSessionsUnder(m.owner)
     expect(await startTab(m)).toBe(0)
     expect(skillsIn(m.tabs)).toEqual({ ...KOLOFTS, tidy: "owner's tidy" })
     put(path.join(agents, 'skills'), { tidy: 'the ~/.agents tidy' })
-    const agentsBefore = everythingUnder(agents)
+    const agentsBefore = everythingButTheSharedSessionsUnder(agents)
     expect(await startTab(m)).toBe(0)
     expect(skillsIn(m.tabs)).toEqual(KOLOFTS)
-    expect(everythingUnder(m.owner)).toEqual(codexBefore)
-    expect(everythingUnder(agents)).toEqual(agentsBefore)
+    expect(everythingButTheSharedSessionsUnder(m.owner)).toEqual(codexBefore)
+    expect(everythingButTheSharedSessionsUnder(agents)).toEqual(agentsBefore)
+  })
+})
+
+// ADR-0039 CODEX§15 CODEX§47
+describe('the sessions on a machine, when the person there also runs plain codex in a terminal', () => {
+  const EARLIER = new Date('2026-12-01T08:00:00Z')
+  const LATER = new Date('2026-12-02T08:00:00Z')
+  const HARD_LINKS_FAIL_AS_ON_ANOTHER_DISK =
+    '#!/bin/sh\ncase "$1" in -s*) exec /bin/ln "$@" ;; esac\necho "ln: Cross-device link" >&2\nexit 1\n'
+  const THE_WHOLE_START_IS_KILLED_ONCE_NO_STEP_IS_LEFT =
+    '#!/bin/sh\nread -r left < "$HOME/steps-left"\n[ "$left" -gt 0 ] || kill -9 0\necho $((left - 1)) > "$HOME/steps-left"\nexec "/bin/${0##*/}" "$@"\n'
+  const TOOLS_A_JOIN_MOVES_FILES_WITH = ['ln', 'mv', 'rm', 'rmdir', 'mkdir']
+  const MORE_STEPS_THAN_A_START_TAKES = 1000
+
+  const active = (name: string): string => `sessions/2026/12/01/rollout-${name}.jsonl`
+  const archived = (name: string): string => `archived_sessions/rollout-${name}.jsonl`
+
+  const has = (codexHome: string, files: Record<string, string>, writtenAt = EARLIER): void => {
+    for (const [name, text] of Object.entries(files)) {
+      const file = path.join(codexHome, name)
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, text)
+      fs.utimesSync(file, writtenAt, writtenAt)
+    }
+  }
+
+  const sessionsIn = (codexHome: string): Record<string, string> =>
+    Object.fromEntries(
+      ['sessions', 'archived_sessions'].flatMap((folder) => {
+        const at = path.join(codexHome, folder)
+        if (!fs.existsSync(at)) return []
+        return (fs.readdirSync(at, { recursive: true }) as string[])
+          .filter((name) => /(^|\/)rollout-[^/]*\.jsonl$/.test(name))
+          .map((name) => [`${folder}/${name}`, read(at, name)])
+      })
+    )
+
+  const everyTextOnDisk = (m: Machine): string[] =>
+    fs
+      .readdirSync(m.home, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.startsWith('rollout-'))
+      .map((entry) => read(entry.parentPath, entry.name))
+
+  const setAside = (m: Machine): string[] =>
+    fs.readdirSync(m.koloft).filter((name) => name.includes('.moved.'))
+
+  const toolsFirst = (m: Machine, tools: Record<string, string>): string => {
+    const bin = path.join(m.home, 'tools-first')
+    fs.mkdirSync(bin, { recursive: true })
+    for (const [name, script] of Object.entries(tools))
+      fs.writeFileSync(path.join(bin, name), script, { mode: 0o755 })
+    return `${bin}:`
+  }
+
+  const canStillStartASession = (m: Machine): void => {
+    for (const folder of [...SHARED_FOLDERS, path.dirname(active('new'))]) {
+      const own = path.join(m.koloft, folder)
+      fs.mkdirSync(own, { recursive: true })
+      fs.writeFileSync(path.join(own, 'made-by-a-new-session'), '')
+    }
+  }
+
+  const OF_KOLOFT = { [active('koloft')]: 'koloft\n', [archived('koloft-old')]: 'koloft old\n' }
+  const OF_PLAIN_CODEX = { [active('plain')]: 'plain\n', [archived('plain-old')]: 'plain old\n' }
+
+  describe.each(STARTERS)('once %s started there', (starter) => {
+    it('are all in Koloft’s list and in plain codex’s, active and archived, those an older Koloft started there too, and so is one either starts later', async () => {
+      const m = aMachine()
+      has(m.koloft, { ...OF_KOLOFT, 'thread-writer-locks/koloft.lock': '' })
+      has(m.owner, OF_PLAIN_CODEX)
+      const lock = fs.statSync(path.join(m.koloft, 'thread-writer-locks', 'koloft.lock')).ino
+      expect(await start(m, starter)).toBe(0)
+      const both = { ...OF_KOLOFT, ...OF_PLAIN_CODEX }
+      expect(sessionsIn(m.koloft)).toEqual(both)
+      expect(sessionsIn(m.owner)).toEqual(both)
+      expect(fs.statSync(path.join(m.owner, 'thread-writer-locks', 'koloft.lock')).ino).toBe(lock)
+
+      has(m.owner, { [active('plain-later')]: 'later\n', 'thread-writer-locks/plain.lock': '' })
+      has(m.koloft, { [active('koloft-later')]: 'later\n' })
+      const withTheLater = {
+        ...both,
+        [active('plain-later')]: 'later\n',
+        [active('koloft-later')]: 'later\n'
+      }
+      expect(await start(m, starter)).toBe(0)
+      expect(sessionsIn(m.koloft)).toEqual(withTheLater)
+      expect(sessionsIn(m.owner)).toEqual(withTheLater)
+      expect(fs.readdirSync(path.join(m.koloft, 'thread-writer-locks')).sort()).toEqual([
+        'koloft.lock',
+        'plain.lock'
+      ])
+      expect(setAside(m)).toEqual([])
+    })
+
+    it('are listed on a machine where nobody ever ran plain codex, and are there for the plain codex installed later', async () => {
+      const m = aMachine()
+      has(m.koloft, OF_KOLOFT)
+      expect(await start(m, starter)).toBe(0)
+      expect(sessionsIn(m.koloft)).toEqual(OF_KOLOFT)
+      expect(sessionsIn(m.owner)).toEqual(OF_KOLOFT)
+      expect(fs.statSync(m.owner).mode & 0o077).toBe(0)
+    })
+
+    it('are listed on a machine where only plain codex was ever used', async () => {
+      const m = aMachine()
+      has(m.owner, OF_PLAIN_CODEX)
+      expect(await start(m, starter)).toBe(0)
+      expect(sessionsIn(m.koloft)).toEqual(OF_PLAIN_CODEX)
+      expect(sessionsIn(m.owner)).toEqual(OF_PLAIN_CODEX)
+    })
+  })
+
+  // CODEX§16
+  it.each([
+    { on: 'with the oldest Codex Koloft works with', codex: MIN_CODEX_VERSION, are: 'are' },
+    { on: 'with an older Codex than Koloft works with', codex: '0.160.9', are: 'are not' },
+    { on: 'whose Codex is gone', codex: undefined, are: 'are not' },
+    { on: 'where Codex never kept a session', codex: MIN_CODEX_VERSION, kept: {}, are: 'are not' }
+  ])(
+    '$are asked for on a machine $on that no Koloft ever started Codex on',
+    ({ codex, kept = OF_PLAIN_CODEX, are }) => {
+      const m = aMachine()
+      has(m.owner, kept)
+      const binary = path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex')
+      if (codex) fs.writeFileSync(binary, `#!/bin/sh\necho "codex-cli ${codex}"\n`)
+      else fs.rmSync(binary)
+      const sent = Buffer.from(HAS_CODEX_HOME_CMD.split(' ').at(-1)!, 'base64').toString('utf8')
+      const withNoToolsOfThisMac = sent.replace(':/opt/homebrew/bin:/usr/local/bin:', ':')
+      expect(withNoToolsOfThisMac).not.toBe(sent)
+      const ran = spawnSync('/bin/sh', ['-c', withNoToolsOfThisMac], {
+        env: { PATH: '/usr/bin:/bin', HOME: m.home }
+      })
+      expect(ran.status === 0 ? 'are' : 'are not').toBe(are)
+    }
+  )
+
+  it('keep every line of a session that Codex goes on writing while the folders are joined, and the lines after', async () => {
+    const m = aMachine()
+    has(m.koloft, { [active('runs')]: '' })
+    has(m.owner, OF_PLAIN_CODEX)
+    const open = fs.openSync(path.join(m.koloft, active('runs')), 'a')
+    const lines: string[] = []
+    const says = (): void => {
+      lines.push(`line ${lines.length}\n`)
+      fs.writeSync(open, lines.at(-1)!)
+    }
+    says()
+    const goesOn = setInterval(says, 1)
+    try {
+      expect(await start(m, 'a tab')).toBe(0)
+      expect(await start(m, 'the side app-server')).toBe(0)
+    } finally {
+      clearInterval(goesOn)
+    }
+    const whileJoining = lines.length
+    says()
+    fs.closeSync(open)
+    expect(whileJoining).toBeGreaterThan(10)
+    for (const codexHome of [m.koloft, m.owner])
+      expect(sessionsIn(codexHome)).toEqual({ ...OF_PLAIN_CODEX, [active('runs')]: lines.join('') })
+  })
+
+  it('are listed in their newer version when both sides hold one of the same name, and the older one stays on the machine under a name Codex does not list', async () => {
+    const m = aMachine()
+    has(m.koloft, { [active('newer-in-koloft')]: 'one\ntwo\n' }, LATER)
+    has(m.owner, { [active('newer-in-koloft')]: 'one\n' })
+    has(m.koloft, { [archived('newer-there')]: 'three\n' })
+    has(m.owner, { [archived('newer-there')]: 'three\nfour\n' }, LATER)
+    expect(await start(m, 'a tab')).toBe(0)
+    expect(await start(m, 'a tab')).toBe(0)
+    const newest = {
+      [active('newer-in-koloft')]: 'one\ntwo\n',
+      [archived('newer-there')]: 'three\nfour\n'
+    }
+    expect(sessionsIn(m.koloft)).toEqual(newest)
+    expect(sessionsIn(m.owner)).toEqual(newest)
+    expect(everyTextOnDisk(m)).toEqual(expect.arrayContaining(['one\n', 'three\n']))
+  })
+
+  const IN_TWO_VERSIONS_TOO = {
+    koloft: { [active('newer-in-koloft')]: 'one\ntwo\n', [active('newer-there')]: 'three\n' },
+    owner: { [active('newer-in-koloft')]: 'one\n', [active('newer-there')]: 'three\nfour\n' }
+  }
+  const NEWEST_OF_EACH = {
+    ...OF_KOLOFT,
+    ...OF_PLAIN_CODEX,
+    [active('newer-in-koloft')]: 'one\ntwo\n',
+    [active('newer-there')]: 'three\nfour\n'
+  }
+  const EVERY_TEXT = [...Object.values(NEWEST_OF_EACH), 'one\n', 'three\n']
+  const aMachineBothUsed = (): Machine => {
+    const m = aMachine()
+    has(m.koloft, { ...OF_KOLOFT, ...IN_TWO_VERSIONS_TOO.koloft })
+    has(m.owner, { ...OF_PLAIN_CODEX, ...IN_TWO_VERSIONS_TOO.owner })
+    fs.utimesSync(path.join(m.koloft, active('newer-in-koloft')), LATER, LATER)
+    fs.utimesSync(path.join(m.owner, active('newer-there')), LATER, LATER)
+    return m
+  }
+
+  it('are all still on the machine after a start that was killed at any step of joining the folders, and all listed by both after the next start', async () => {
+    const startsWithSteps = (m: Machine, steps: number): Promise<number | null> => {
+      fs.writeFileSync(path.join(m.home, 'steps-left'), `${steps}\n`)
+      const counted = TOOLS_A_JOIN_MOVES_FILES_WITH.map((tool) => [
+        tool,
+        THE_WHOLE_START_IS_KILLED_ONCE_NO_STEP_IS_LEFT
+      ])
+      return start(m, 'the side app-server', 'T', undefined, {
+        pathBefore: toolsFirst(m, Object.fromEntries(counted)),
+        inAProcessGroupOfItsOwn: true
+      })
+    }
+    const whole = aMachineBothUsed()
+    expect(await startsWithSteps(whole, MORE_STEPS_THAN_A_START_TAKES)).toBe(0)
+    const steps = MORE_STEPS_THAN_A_START_TAKES - Number(read(whole.home, 'steps-left'))
+    expect(steps).toBeGreaterThan(10)
+    await Promise.all(
+      Array.from({ length: steps }, async (_, step) => {
+        const m = aMachineBothUsed()
+        expect(await startsWithSteps(m, step), `killed at step ${step}`).toBe(null)
+        expect(everyTextOnDisk(m)).toEqual(expect.arrayContaining(EVERY_TEXT))
+        expect(await start(m, 'the side app-server')).toBe(0)
+        expect(sessionsIn(m.koloft), `after step ${step}`).toEqual(NEWEST_OF_EACH)
+        expect(sessionsIn(m.owner), `after step ${step}`).toEqual(NEWEST_OF_EACH)
+        expect(everyTextOnDisk(m)).toEqual(expect.arrayContaining(EVERY_TEXT))
+        expect(setAside(m)).toEqual([])
+      })
+    )
+  }, 120_000)
+
+  it('are all listed by both after two tabs and a side app-server started there at once, as with two Kolofts connected', async () => {
+    const machines = Array.from({ length: 6 }, aMachineBothUsed)
+    const codes = await Promise.all(
+      machines.flatMap((m) => [
+        start(m, 'a tab', 'T1'),
+        start(m, 'a tab', 'T2'),
+        start(m, 'the side app-server', 'S')
+      ])
+    )
+    expect(codes.filter((c) => c !== 0)).toEqual([])
+    for (const m of machines) {
+      expect(sessionsIn(m.koloft)).toEqual(NEWEST_OF_EACH)
+      expect(sessionsIn(m.owner)).toEqual(NEWEST_OF_EACH)
+      expect(everyTextOnDisk(m)).toEqual(expect.arrayContaining(EVERY_TEXT))
+      expect(await start(m, 'the side app-server')).toBe(0)
+      expect(sessionsIn(m.koloft)).toEqual(NEWEST_OF_EACH)
+      expect(setAside(m)).toEqual([])
+    }
+  }, 60_000)
+
+  it('go where a ~/.codex that is a link points, and it stays that link', async () => {
+    const m = aMachine()
+    const elsewhere = path.join(m.home, 'dotfiles', 'codex')
+    has(elsewhere, OF_PLAIN_CODEX)
+    fs.symlinkSync(elsewhere, m.owner)
+    has(m.koloft, OF_KOLOFT)
+    expect(await start(m, 'a tab')).toBe(0)
+    expect(fs.readlinkSync(m.owner)).toBe(elsewhere)
+    expect(sessionsIn(m.koloft)).toEqual({ ...OF_KOLOFT, ...OF_PLAIN_CODEX })
+    expect(sessionsIn(elsewhere)).toEqual({ ...OF_KOLOFT, ...OF_PLAIN_CODEX })
+  })
+
+  it.each([
+    {
+      which: '~/.codex is a link to Koloft’s Codex home',
+      link: (m: Machine) => fs.symlinkSync(m.koloft, m.owner)
+    },
+    {
+      which: '~/.codex/sessions alone is a link into Koloft’s Codex home',
+      link: (m: Machine) => {
+        fs.mkdirSync(m.owner)
+        fs.symlinkSync(path.join(m.koloft, 'sessions'), path.join(m.owner, 'sessions'))
+      }
+    }
+  ])('stay where they are, listed by both, when $which already', async ({ link }) => {
+    const m = aMachine()
+    has(m.koloft, OF_KOLOFT)
+    link(m)
+    const sessions = path.join(m.koloft, 'sessions')
+    const before = fs.statSync(sessions).ino
+    for (const starter of STARTERS) {
+      expect(await start(m, starter)).toBe(0)
+      expect(sessionsIn(m.koloft)).toEqual(OF_KOLOFT)
+      expect(sessionsIn(m.owner)).toEqual(OF_KOLOFT)
+    }
+    expect(fs.lstatSync(sessions).isDirectory()).toBe(true)
+    expect(fs.statSync(sessions).ino).toBe(before)
+  })
+
+  describe('when the folders cannot be joined', () => {
+    const WHAT_PLAIN_CODEX_LEFT = { ...OF_PLAIN_CODEX, 'thread-writer-locks/plain.lock': '' }
+
+    it('stay as they were where a file cannot get a second name, as with ~/.codex on another disk, and are joined at the next start that can', async () => {
+      const m = aMachineBothUsed()
+      const ofKoloft = sessionsIn(m.koloft)
+      const ofPlainCodex = sessionsIn(m.owner)
+      const pathBefore = toolsFirst(m, { ln: HARD_LINKS_FAIL_AS_ON_ANOTHER_DISK })
+      expect(await start(m, 'a tab', 'T', undefined, { pathBefore })).toBe(0)
+      expect(sessionsIn(m.koloft)).toEqual(ofKoloft)
+      expect(sessionsIn(m.owner)).toEqual(ofPlainCodex)
+      expect(setAside(m)).toEqual([])
+      canStillStartASession(m)
+      expect(await start(m, 'a tab')).toBe(0)
+      expect(sessionsIn(m.koloft)).toEqual(NEWEST_OF_EACH)
+      expect(sessionsIn(m.owner)).toEqual(NEWEST_OF_EACH)
+    })
+
+    it.each([
+      { which: 'Koloft has sessions there and ~/.codex has none', koloft: OF_KOLOFT, owner: {} },
+      { which: 'both have sessions there', koloft: OF_KOLOFT, owner: WHAT_PLAIN_CODEX_LEFT },
+      { which: 'only plain codex was ever used there', koloft: {}, owner: WHAT_PLAIN_CODEX_LEFT },
+      {
+        which: 'only one day’s folder in it cannot, and Koloft has no sessions there',
+        koloft: {},
+        owner: WHAT_PLAIN_CODEX_LEFT,
+        cannotBeWritten: [path.dirname(active('plain'))]
+      }
+    ])(
+      'stay as they were where ~/.codex cannot be written, a new session can still start, and they are joined once it can, when $which',
+      async ({ koloft, owner, cannotBeWritten }) => {
+        const m = aMachine()
+        has(m.koloft, koloft)
+        has(m.owner, owner)
+        fs.mkdirSync(m.koloft, { recursive: true })
+        fs.mkdirSync(m.owner, { recursive: true })
+        const ofPlainCodex = sessionsIn(m.owner)
+        const everyFolder = (fs.readdirSync(m.owner, { recursive: true }) as string[]).filter(
+          (name) => fs.statSync(path.join(m.owner, name)).isDirectory()
+        )
+        const foldersThere = (cannotBeWritten ?? ['', ...everyFolder]).map((name) =>
+          path.join(m.owner, name)
+        )
+        for (const folder of foldersThere) fs.chmodSync(folder, 0o500)
+        try {
+          for (const starter of STARTERS) expect(await start(m, starter)).toBe(0)
+          expect(sessionsIn(m.owner)).toEqual(ofPlainCodex)
+          expect(sessionsIn(m.koloft)).toMatchObject(koloft)
+          for (const folder of SHARED_FOLDERS)
+            expect(
+              fs.existsSync(path.join(m.koloft, folder)) &&
+                fs.lstatSync(path.join(m.koloft, folder)).isSymbolicLink()
+            ).toBe(false)
+          canStillStartASession(m)
+        } finally {
+          for (const folder of foldersThere) fs.chmodSync(folder, 0o700)
+        }
+        expect(await start(m, 'a tab')).toBe(0)
+        expect(sessionsIn(m.koloft)).toEqual({ ...koloft, ...ofPlainCodex })
+        expect(sessionsIn(m.owner)).toEqual({ ...koloft, ...ofPlainCodex })
+      }
+    )
   })
 })
 

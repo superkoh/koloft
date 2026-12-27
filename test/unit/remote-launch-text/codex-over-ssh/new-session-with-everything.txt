@@ -95,6 +95,55 @@ keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { ech
   fi
   [ -e "$k/config.toml" ] || ln -s "$o/config.toml" "$k/config.toml" 2>/dev/null
 fi
+into_shared() {
+  [ -z "$({ cd "$1" && find . '(' -type d -o -type f ')' -exec sh -c 'shared="$1"; shift
+for f; do
+  t="$shared/$f"
+  if [ -d "$f" ]; then
+    [ ! "$f" -ef "$t" ] && { [ -d "$t" ] || mkdir "$t"; } || echo "$f is not to be moved"
+  elif [ ! -e "$t" ]; then
+    ln "$f" "$t"
+  elif [ "$f" -ef "$t" ]; then
+    :
+  elif [ "${f%.lock}" = "$f" ] && [ ! "$t" -nt "$f" ]; then
+    ln "$f" "$t.new.$$" && mv "$t" "$t.older.$$" && mv "$t.new.$$" "$t"
+  fi
+done' sh "$2" {} + || echo failed; } 2>&1)" ]
+}
+drop_what_is_shared() {
+  (cd "$1" && find . -type f -exec sh -c 'shared="$1"; shift
+for f; do
+  if [ "$f" -ef "$shared/$f" ] || [ "${f%.lock}" != "$f" ]; then rm -f "$f"; fi
+done' sh "$2" {} +)
+  find "$1" -depth -type d -exec rmdir {} + 2>/dev/null
+}
+can_write_all_of() {
+  [ -z "$(find "$1/" -type d -exec sh -c 'for d; do [ -w "$d" ] || echo "$d"; done' sh {} + 2>&1)" ]
+}
+share_sessions() {
+  for n in thread-writer-locks sessions archived_sessions; do
+    (umask 077; mkdir -p "$k" "$o/$n") 2>/dev/null || return 0
+    [ -L "$k/$n" ] || can_write_all_of "$o/$n" || return 0
+  done
+  for n in thread-writer-locks sessions archived_sessions; do
+    own="$k/$n" shared="$o/$n"
+    if [ ! -L "$own" ] && [ ! "$own" -ef "$shared" ]; then
+      if [ -d "$own" ]; then
+        into_shared "$own" "$shared" && mv "$own" "$own.moved.$$" 2>/dev/null || return 0
+      fi
+      ln -sn "$shared" "$own" 2>/dev/null
+    fi
+    for left in "$own".moved.*; do
+      if [ -L "$left" ]; then
+        rm -f "$left"
+      elif [ -d "$left" ] && into_shared "$left" "$shared"; then
+        drop_what_is_shared "$left" "$shared"
+        [ ! -d "$left" ] || mv "$left" "$own.older.$$"
+      fi
+    done
+  done
+}
+share_sessions
 mkdir -p "$H/rules" && printf '%s\n' 'prefix_rule(pattern=["playwright-cli"], decision="allow")' > "$H/rules/koloft-browser.rules" || exit 3
 mkdir -p "$H/skills"; { diff -r "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft-docs.new-$$" && cp -R "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs.new-$$" && rm -rf "$H/skills/koloft-docs" && mv "$H/skills/koloft-docs.new-$$" "$H/skills/koloft-docs"; }; }; rm -rf "$H/skills/koloft"
 also_in_agents() { [ -e "$HOME/.agents/skills/$1" ]; }
