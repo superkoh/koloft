@@ -633,7 +633,7 @@ function addTokens(to: TokenTotals, more: TokenTotals): TokenTotals {
   return to
 }
 
-const TIMESTAMP_LINE = /^(?:Created|Completed) At: /
+const LINE_ABOVE_THE_ANSWERS = /^(?:Created At|Completed At|Duration): /
 const CANCELLED_QUESTION_ERROR = 'user cancelled ask_question'
 
 // AGY§14
@@ -642,7 +642,7 @@ function questionWasSkipped(step: TranscriptStep): boolean {
   if (step.status !== 'DONE') return false
   const lines = step.content.split('\n')
   let i = 0
-  while (i < lines.length && TIMESTAMP_LINE.test(lines[i])) i++
+  while (i < lines.length && LINE_ABOVE_THE_ANSWERS.test(lines[i])) i++
   const answers = lines.slice(i)
   return answers.length > 0 && answers.every((line, n) => line === `A${n + 1}: ${SKIPPED}`)
 }

@@ -176,7 +176,7 @@ export interface TabStarted {
 interface PtyCreateArgs {
   id?: string
   launchCommand?: string | ((id: string) => string)
-  koloftShim: false | { hookSettings(tabId: string): string | undefined }
+  koloftShim: boolean | { hookSettings(tabId: string): string | undefined }
   executable?: string
   argv?: string[]
   shell?: string
@@ -197,7 +197,7 @@ export function recordingPty(tabId: string): { started: TabStarted[]; pty: unkno
         const id = args.id ?? tabId
         const typedLine =
           typeof args.launchCommand === 'function' ? args.launchCommand(id) : args.launchCommand
-        if (args.koloftShim) args.koloftShim.hookSettings(id)
+        if (typeof args.koloftShim === 'object') args.koloftShim.hookSettings(id)
         started.push({
           id,
           typedLine,
@@ -240,7 +240,8 @@ export interface MachineSetup {
     tabId: string,
     machineDir: string,
     allowKoloft: boolean,
-    playwrightServers: string[]
+    playwrightServers: string[],
+    mayMoveFiles: boolean
   ) => Record<string, unknown>
 }
 
@@ -453,7 +454,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
     playwrightBin: tools,
     startToolShim,
     screenLines: async () => undefined,
-    browserEndpoint: () => '',
+    browserEndpoint: async () => '',
     builtInStatusLine: () => a.builtInStatusLine,
     skipPermissions: () => false,
     assistOf: () => undefined,
@@ -471,8 +472,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
       nextPull: async () => undefined,
       sizeInTheMirrorBeforeThisRun: () => 0,
       mirrorPulledThisRun: () => true,
-      setupLine: () => undefined,
-      hookSettings: () => undefined
+      setupLine: () => undefined
     }
   }
   sessions = new AgySessions(path.join(world.home, 'agy-sessions.json'), deps)
@@ -480,6 +480,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
 }
 
 export interface CodexSetup extends WiredIntoTheApp {
+  screenLines?: CodexSessionDeps['screenLines']
   run(machine: string, readable: string): MachineSaid
   ranOnTheMachine: string[]
   realMachine?: (name: string) => Machine
@@ -557,10 +558,10 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     homeOf: () => undefined,
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
-    screenLines: async () => undefined,
+    screenLines: c.screenLines ?? (async () => undefined),
     ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
     builtInStatusLine: () => c.builtInStatusLine ?? true,
-    browserEndpoint: () => c.browserEndpoint ?? '',
+    browserEndpoint: async () => c.browserEndpoint ?? '',
     openShimRoot: path.join(world.home, 'codex-open'),
     userData: world.userData,
     testedVersions: c.testedVersions ?? NO_VERSION_LIST,
