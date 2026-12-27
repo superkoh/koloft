@@ -1562,7 +1562,7 @@ describe('signing in to a Codex account', () => {
     })
     expect(await accounts.signIn('codex-home', 'work', false)).toMatchObject({ ok: true })
     const { stdout } = await promisify(execFile)('/bin/zsh', ['-c', line], {
-      env: { HOME: world.home, PATH: '/usr/bin:/bin' }
+      env: { HOME: world.home, PATH: '/usr/bin:/bin', KOLOFT_UTIL: '1' }
     }).catch((ended: { stdout: string }) => ended)
     return stdout
   }
@@ -1586,18 +1586,18 @@ describe('signing in to a Codex account', () => {
     expect(installs()).toEqual([])
   })
 
-  it('with no Codex at all, the tab installs one for the person and signs in with it, in the folder of the account', async () => {
+  it('with no Codex at all, the tab installs one for the person and signs in with it, in the folder of the account, and nothing that Codex runs is taken for the person typing in a plain shell', async () => {
     writeProgram(
       inHome('installer'),
       `#!/bin/sh
 echo "$1 for the person" >> "${inHome('installs')}"
 mkdir -p "$HOME/.local/bin"
-printf '#!/bin/sh\\necho "codex $* in $CODEX_HOME"\\n' > "$HOME/.local/bin/codex"
+printf '#!/bin/sh\\necho "codex $* in $CODEX_HOME, plain shell: \${KOLOFT_UTIL:-no}"\\n' > "$HOME/.local/bin/codex"
 chmod 755 "$HOME/.local/bin/codex"
 `
     )
     expect(await whatTheSignInTabShows()).toContain(
-      `codex login in ${codexHomeOf(world.userData, 'work')}`
+      `codex login in ${codexHomeOf(world.userData, 'work')}, plain shell: no`
     )
     expect(installs()).toEqual(['codex for the person'])
   })
