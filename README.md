@@ -240,12 +240,15 @@ git clone https://github.com/superkoh/koloft.git
 cd koloft
 npm install
 node node_modules/electron/install.js  # fetch the Electron binary — once
+node scripts/fetch-vendor.cjs          # fetch the Node, git and gh Koloft ships — once
 npm run dev                            # launch in dev mode
 ```
 
-The step before `npm run dev` is not optional and fails *silently* if you skip it:
-since Electron 42 the binary is no longer fetched during `npm install`, so the first
-launch otherwise sits on a download with nothing on screen.
+The two steps before `npm run dev` are not optional. Skip the first and it fails
+*silently*: since Electron 42 the binary is no longer fetched during `npm install`, so
+the first launch sits on a download with nothing on screen. Skip the second and no
+window opens: Koloft's terminals run on the Node it fetches, and `npm run dev` prints
+`… is missing: run node scripts/fetch-vendor.cjs`.
 
 Build / typecheck / preview / tests:
 
@@ -303,8 +306,9 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
     added by an older Koloft still works as a backup, used only when you have no
     subscription Koloft can use, or when Koloft has just read every subscription and
     each is told to wait 30 minutes or more; Settings no longer adds a new one. Each
-    launch then gets the least-loaded account's credentials injected by the shim. These
-    secrets live in the macOS Keychain, never in `settings.json`. Two more
+    launch then gets the least-loaded account's credentials injected by the shim. Koloft
+    locks (encrypts) these secrets and keeps them in its own folder on your Mac, never in
+    `settings.json`; only the key that unlocks them is in the macOS Keychain. Two more
     switches, for Claude launches: skip permission prompts, and prefer accounts that
     still have fable allowance.
   - Codex: `Sign in to Codex` runs `codex login` in a terminal tab. Each Codex account is
@@ -323,9 +327,12 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
     server's sign-in page in your own browser, or a pasted token), GitLab.com, Bitbucket
     or Gitea / Forgejo / Codeberg (sign in on the site), your own GitLab or Azure DevOps
     (a pasted token), or any other server (its address, your username and a token, kept
-    without checking). Tokens live in the Keychain. Pick one per repository in its git
-    panel's `Account` part; a folder with no pick keeps the machine's own git and gh
-    setup.
+    without checking). On this Mac, a token you paste, or one from a one-time code, is
+    locked the same way as the secrets above, and an account you signed in to on the site
+    is kept in the macOS Keychain. An account you add for another machine stays on that
+    machine, in a folder only you can read, and is not locked. Pick one per repository in
+    its git panel's `Account` part; a folder with no pick keeps the machine's own git and
+    gh setup.
 - **Appearance** — terminal font and size, the built-in statusline and its cost/context
   widgets, auto-fetching git remotes for the "behind origin" hint.
 - **Shortcuts** — every key and what it does, which depends on where the caret is.
