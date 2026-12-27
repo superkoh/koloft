@@ -249,9 +249,10 @@
         <p>
           A file path the agent prints in its own terminal, like <code>src/app.ts:42</code>, is a
           link too. Hover it and it is underlined; <kbd>⌘</kbd>-click it and the file opens in that
-          session's Workbench, at the line when the path gives one. A plain click does nothing. Only
-          a path to a file that is really there becomes a link. In a worktree session it opens the
-          worktree's copy. Every agent gets the same, on your Mac and in a
+          session's Workbench, at the line when the path gives one. Koloft does nothing on a plain
+          click, but Claude Code in its full-screen mode may then open the file in its own side
+          view. Only a path to a file that is really there becomes a link. In a worktree session it
+          opens the worktree's copy. Every agent gets the same, on your Mac and in a
           <a href="../remote/">remote folder</a>, where the file is looked up and opened on the
           machine; there the underline comes once the mouse rests on the line for a moment.
         </p>
@@ -513,6 +514,11 @@
           <a href="../accounts/#butler">butler</a> has a note of its own,
           <code>Notes · Alfred</code> (with the name you gave it), shown while the butler or one of
           its helpers is in front.
+        </p>
+        <p>
+          If your home folder gets another name, say because you moved to a new Mac, a folder at the
+          same place inside it usually shows its old note again, as long as the new note is still
+          empty and the old home folder is gone. This is for folders on your Mac.
         </p>
         <figure class="shot is-narrow" style="--ar: 530 / 600">
           <div class="frame">
