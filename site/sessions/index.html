@@ -879,10 +879,13 @@
           <li>
             Each card has one button that starts a session: <code>Work on it</code> for an issue,
             <code>Review it</code> for someone else's pull request, <code>Finish it</code> for your
-            own. The session starts in the folder of that repository or, for a pull request, in the
-            worktree that already has its branch, if there is one. When Koloft is not sure which
-            folder to use, the card asks you. If the folder you pick does not use that GitHub
-            account, the card tells you that the session only gets what is on the card.
+            own. It starts right away when just one folder of that repository is in your sidebar and
+            the folder uses that GitHub account. If not, the card first asks you which folder. When
+            the folder you pick does not use the account, the session only gets what is on the card,
+            unless you tick <code>Always use bob in tidewatch</code> (with your names), which picks
+            the account for that folder. There is no such box when the folder cannot use the
+            account. For a pull request, the session starts in the worktree that already has its
+            branch, if there is one.
           </li>
           <li>
             While a session is on it, it has no card under <code>Needs you</code>: one you started
