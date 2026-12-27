@@ -178,7 +178,6 @@ export function Welcome({
   const clearLogin = useStore((s) => s.clearLogin)
   const openSignInTab = useStore((s) => s.openSignInTab)
   const signInTabId = useStore((s) => s.signIn?.tabId)
-  const activeTabId = useStore((s) => s.activeTabId)
   const setWelcomeReplay = useStore((s) => s.setWelcomeReplay)
   const skipPermissions = useStore((s) => s.settings.skipPermissions)
   const methods = useStore((s) => s.settings.sessionMethods)
@@ -194,7 +193,10 @@ export function Welcome({
   const [signError, setSignError] = useState<string | null>(null)
   const [signingIn, setSigningIn] = useState<SigningIn | null>(null)
   const signingFor = signingIn?.agent ?? null
-  const [peek, setPeek] = useState(false)
+  const [peek, setPeek] = useState(() => {
+    const { signIn, activeTabId } = useStore.getState()
+    return !!signIn && signIn.tabId !== activeTabId
+  })
   const [pending, setPending] = useState<Launch | null>(null)
   const [prompt, setPrompt] = useState('')
   const [leaving, setLeaving] = useState(false)
@@ -388,7 +390,13 @@ export function Welcome({
       if (backgroundBusy && pick === signingFor)
         return { label: 'Waiting for your browser…', go: () => undefined, busy: true }
       if (signTabOpen && pick === signingFor)
-        return { label: 'Show the sign-in tab', go: () => setPeek(false) }
+        return {
+          label: 'Show the sign-in tab',
+          go: () => {
+            setPeek(false)
+            useStore.getState().activateTab(signInTabId)
+          }
+        }
       return {
         label: isInstalled(pick)
           ? `Sign in to ${BACKEND_LABEL[pick]}`
@@ -398,7 +406,7 @@ export function Welcome({
     }
     return { label: target ? `Resume “${target.title}”` : 'Start', go: go4 }
   })()
-  const steppedAside = !!signInTabId && activeTabId === signInTabId && !peek
+  const steppedAside = !!signInTabId && !peek
 
   // PLATFORM§25
   useLayoutEffect(() => {

@@ -1676,9 +1676,6 @@ let secretAsks: SecretAsks | null = null
 let instructionAsks: ReturnType<typeof buildInstructionAsks> | null = null
 let hookRegDir: string | undefined
 let guard: ResourceGuard | undefined
-const PLAIN_KOLOFT_SHIM = {
-  hookSettings: (tabId: string): string | undefined => agentsMain.hookSettingsInAnyTab(tabId)
-}
 let agentToolsPlugin: string | undefined
 let docsWritingPlugin: string | undefined
 const docsPluginWhileOn = (): string | undefined =>
@@ -1898,8 +1895,7 @@ const machineRemoteDeps = {
   mirrorDir: (host: string) => mirrorHookDir(app.getPath('userData'), host),
   alive: (host: string) => remoteSync?.alive(host) ?? new Set<string>(),
   connected: (host: string) => !!remoteSync?.connected(host),
-  setupLine: () => setupLine(playwrightCliBin),
-  hookSettings: PLAIN_KOLOFT_SHIM.hookSettings
+  setupLine: () => setupLine(playwrightCliBin)
 }
 
 function machineProbes(cwd: string): ResumeProbes {
@@ -2707,13 +2703,14 @@ function markKeyAccountsSavedOnDisk(): void {
 
 function homeShellTab(launchCommand: string): { tabId: string; cwd: string } {
   const cwd = os.homedir()
+  const promptItMayLeaveRefusesAgents = ptyMgr.shimDir ? `; ${putFirstOnPath(ptyMgr.shimDir)}` : ''
   const handle = ptyMgr.create({
     kind: 'shell',
-    koloftShim: PLAIN_KOLOFT_SHIM,
+    koloftShim: true,
     cwd,
     cols: 100,
     rows: 30,
-    launchCommand
+    launchCommand: launchCommand + promptItMayLeaveRefusesAgents
   })
   return { tabId: handle.id, cwd }
 }
@@ -4425,8 +4422,10 @@ app.on('quit', () =>
 function setupLine(playwrightBin?: string): string | undefined {
   if (!ptyMgr.shimDir) return undefined
   const dirs = playwrightBin ? `${ptyMgr.shimDir}:${playwrightBin}` : ptyMgr.shimDir
-  return `export PATH="${dirs}:$PATH"; hash -r 2>/dev/null; clear`
+  return `${putFirstOnPath(dirs)}; clear`
 }
+
+const putFirstOnPath = (dirs: string): string => `export PATH="${dirs}:$PATH"; hash -r 2>/dev/null`
 
 const processedOpenIds = new Set<string>()
 
@@ -5783,7 +5782,7 @@ function registerIpc(): void {
       const launch = hosts.of(requested).shell(requested)
       const handle = ptyMgr.create({
         kind: 'shell',
-        koloftShim: PLAIN_KOLOFT_SHIM,
+        koloftShim: true,
         cwd: launch.spawnCwd,
         shownCwd: launch.cwd,
         cols: opts.cols,

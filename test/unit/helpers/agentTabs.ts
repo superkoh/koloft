@@ -176,7 +176,7 @@ export interface TabStarted {
 interface PtyCreateArgs {
   id?: string
   launchCommand?: string | ((id: string) => string)
-  koloftShim: false | { hookSettings(tabId: string): string | undefined }
+  koloftShim: boolean | { hookSettings(tabId: string): string | undefined }
   executable?: string
   argv?: string[]
   shell?: string
@@ -197,7 +197,7 @@ export function recordingPty(tabId: string): { started: TabStarted[]; pty: unkno
         const id = args.id ?? tabId
         const typedLine =
           typeof args.launchCommand === 'function' ? args.launchCommand(id) : args.launchCommand
-        if (args.koloftShim) args.koloftShim.hookSettings(id)
+        if (typeof args.koloftShim === 'object') args.koloftShim.hookSettings(id)
         started.push({
           id,
           typedLine,
@@ -471,8 +471,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
       nextPull: async () => undefined,
       sizeInTheMirrorBeforeThisRun: () => 0,
       mirrorPulledThisRun: () => true,
-      setupLine: () => undefined,
-      hookSettings: () => undefined
+      setupLine: () => undefined
     }
   }
   sessions = new AgySessions(path.join(world.home, 'agy-sessions.json'), deps)

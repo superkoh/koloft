@@ -18,14 +18,18 @@ import {
 import { codexCalls } from './helpers/codex'
 import {
   agentRow,
+  chooseBackend,
   expectNoCodexWhileTheCheckIsOutNorAfter,
+  openPicker,
   seedJsonl,
+  sendShortcut,
   settingsOnDisk,
   snap,
   terminalText,
   termIds,
   waitBooted,
-  waitForCalls
+  waitForCalls,
+  wsRows
 } from './helpers/p1'
 
 const BEAT_FOR_A_MODAL_THAT_MUST_NOT_OPEN_MS = 3000
@@ -114,6 +118,23 @@ async function answerEveryProbeOk(): Promise<{ base: string; close(): Promise<vo
     base: `http://127.0.0.1:${port}`,
     close: () => new Promise<void>((ok) => server.close(() => ok()))
   }
+}
+
+// PLATFORM§2
+function shellFilesPutTheOwnToolsFirst(env: E2EEnv): void {
+  fs.writeFileSync(path.join(env.home, '.zprofile'), `export PATH="${env.fakeBin}:$PATH"\n`)
+}
+
+async function expectRefusedAtThePromptOf(
+  page: Page,
+  tabId: string,
+  command: string,
+  agent: string
+): Promise<void> {
+  await page.evaluate(([id, line]) => window.api.terminal.write(id, line), [tabId, `${command}\r`])
+  await expect
+    .poll(() => terminalText(page, tabId), { timeout: 25_000 })
+    .toContain(`Start interactive ${agent} from the sidebar`)
 }
 
 function welcome(page: Page): Locator {
@@ -588,12 +609,18 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
   })
 
   // CODEX§22
-  test('T-OB-14: Install on a screen 1 card runs the installer in a terminal tab while the welcome steps aside; a failed install keeps the tab and its error, a good one closes it and the card turns ready', async ({
+  test('T-OB-14: Install on a screen 1 card runs the installer in a terminal tab while the welcome steps aside; a failed install keeps the tab and its error, refuses claude, codex and agy at the prompt it left, and with no folder yet ⌘N there says to add one; a good one closes it and the card turns ready', async ({
     env
   }) => {
     test.setTimeout(180_000)
     firstRun(env)
     codexInstalledOnlyLater(env)
+    shellFilesPutTheOwnToolsFirst(env)
+    for (const tool of ['codex', 'agy'])
+      fs.symlinkSync(
+        path.join(__dirname, 'fixtures', `fake-${tool}.js`),
+        path.join(env.fakeBin, tool)
+      )
     const failing = path.join(env.home, 'fake-tool-installer-fails')
     fs.writeFileSync(failing, '')
 
@@ -615,6 +642,13 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await page.waitForTimeout(SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS)
       await expect(page.locator('.wl-aside')).toBeVisible()
 
+      await expectRefusedAtThePromptOf(page, tabId, 'claude', 'Claude')
+      await expectRefusedAtThePromptOf(page, tabId, 'codex', 'Codex')
+      await expectRefusedAtThePromptOf(page, tabId, 'agy', 'Antigravity')
+      await sendShortcut(app, 'shortcut:new-session')
+      await expect(page.locator('.toast')).toContainText('No workspace yet — add one first')
+      await expect(page.locator('.wl-aside')).toBeVisible()
+
       fs.rmSync(failing)
       await page.evaluate((id) => window.api.terminal.write(id, 'exit\r'), tabId)
       await expectStep(page, 1)
@@ -624,6 +658,40 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       expect(fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')).toBe(
         'codex\ncodex\n'
       )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('T-OB-14g: with a folder pinned, ⌘N at the prompt a failed install left opens a session the person sees, not one behind the welcome', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    firstRun(env)
+    codexInstalledOnlyLater(env)
+    fs.writeFileSync(path.join(env.home, 'fake-tool-installer-fails'), '')
+    terminalSession(env, env.workspaces.a, 'A one', HOUR)
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await advanceTo(page, 3)
+      await welcome(page).locator('.wl-seg button', { hasText: 'Codex' }).click()
+      await primary(page).click()
+      await expect(page.locator('.wl-aside')).toBeVisible({ timeout: 20_000 })
+      await expect.poll(() => termIds(page), { timeout: 20_000 }).toHaveLength(1)
+      const [tabId] = await termIds(page)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+        .toContain('Could not resolve host')
+
+      await sendShortcut(app, 'shortcut:new-session')
+      await expect(wsRows(page, 'ws-a').and(page.locator('.active'))).toHaveCount(1, {
+        timeout: 30_000
+      })
+      await waitForCalls(env, 1)
+      await expect(welcome(page)).toHaveCount(0)
     } finally {
       await quitAndClose(app)
     }
@@ -791,7 +859,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
-  test('T-OB-14d: Install in Settings ▸ Accounts clicked while that agent’s sign-in tab still installs it starts no second installer; once Ctrl-C has stopped that install, Install runs it again', async ({
+  test('T-OB-14d: Install in Settings ▸ Accounts clicked while that agent’s sign-in tab still installs it starts no second installer; once Ctrl-C has stopped that install, codex typed there is refused, ⌘N opens a session, and Install runs it again', async ({
     env
   }) => {
     test.setTimeout(120_000)
@@ -833,6 +901,14 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await expect
         .poll(() => terminalText(page, tabId), { timeout: 20_000 })
         .toMatch(/^shell-is-back$/m)
+      await expectRefusedAtThePromptOf(page, tabId, 'codex', 'Codex')
+      const picker = await openPicker(app, page)
+      await expect(picker.locator('[role="option"][aria-selected="true"]')).toContainText('ws-a')
+      await chooseBackend(page, 'default')
+      await expect(wsRows(page, 'ws-a').and(page.locator('.active'))).toHaveCount(1, {
+        timeout: 30_000
+      })
+      await waitForCalls(env, 1)
       if (!(await codexAccounts.isVisible())) await openAccounts()
       await codexAccounts.locator('.choice').click()
       await expect

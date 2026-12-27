@@ -8,7 +8,7 @@ import { browserControlPathOf, holdsPass, passOf } from '../../src/main/tabPass'
 import { FakeTerminal, FakeTerminals, HOLDER_FILE } from './helpers/fakeTerminals'
 import { toOpen } from './helpers/realTerminals'
 
-const SHIM = { hookSettings: (): undefined => undefined }
+const SHIM = true
 const SHIM_WITH_HOOKS = { hookSettings: (id: string) => `/koloft/hooks/${id}.json` }
 
 const POLLUTANTS = {
@@ -175,12 +175,15 @@ describe('PtyManager per-tab environment', () => {
     expect(own.PATH).toBe('/own/tools')
   })
 
-  it('marks a global-terminal (utility) shell with KOLOFT_UTIL=1, the variable the shim hard block keys off', () => {
-    const mgr = new PtyManager(terminals)
-    mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true })
-    const env = spawnedEnv()
-    expect(env.KOLOFT_UTIL).toBe('1')
-    expect(env.KOLOFT_AUX).toBeUndefined()
+  it('marks every plain shell with KOLOFT_UTIL=1, the variable the shim hard block keys off: a Workbench terminal, and the tab that installs an agent or signs one in', () => {
+    for (const util of [true, false]) {
+      terminals.opened.length = 0
+      const mgr = new PtyManager(terminals)
+      mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util })
+      const env = spawnedEnv()
+      expect(env.KOLOFT_UTIL).toBe('1')
+      expect(env.KOLOFT_AUX).toBeUndefined()
+    }
   })
 
   it('never leaks KOLOFT_UTIL into a session pty, even when Koloft itself inherited one', () => {
@@ -208,26 +211,26 @@ describe('PtyManager per-tab environment', () => {
     }
   })
 
-  it('withholds the session-bound env (registration, hook settings) from a utility shell so a claude -p there grows no ghost row, but keeps open interception and the rest', () => {
-    const mgr = new PtyManager(terminals)
-    mgr.shimDir = '/koloft/shim'
-    mgr.regDir = '/koloft/reg'
-    mgr.openDir = '/koloft/opens'
-    mgr.pickDir = '/koloft/picks'
-    const handle = mgr.create({
-      kind: 'shell',
-      koloftShim: SHIM_WITH_HOOKS,
-      cwd: os.tmpdir(),
-      util: true
-    })
-    const env = spawnedEnv()
-    expect(env.KOLOFT_SESSION_DIR).toBeUndefined()
-    expect(env.KOLOFT_HOOK_SETTINGS).toBeUndefined()
-    expect(env.KOLOFT_OPEN_DIR).toBe('/koloft/opens')
-    expect(env.KOLOFT_TAB_ID).toBe(handle.id)
-    expect(env.KOLOFT_PID_FILE).toBe(HOLDER_FILE)
-    expect(env.KOLOFT_PICK_DIR).toBe('/koloft/picks')
-    expect(env.PATH.startsWith('/koloft/shim:')).toBe(true)
+  it('withholds the session-bound env (registration, hook settings, browser) from every plain shell, a Workbench terminal or an install or sign-in tab, so a claude -p there grows no ghost row, but keeps open interception and the rest', () => {
+    for (const util of [true, false]) {
+      terminals.opened.length = 0
+      const mgr = new PtyManager(terminals)
+      mgr.shimDir = '/koloft/shim'
+      mgr.regDir = '/koloft/reg'
+      mgr.openDir = '/koloft/opens'
+      mgr.pickDir = '/koloft/picks'
+      mgr.cdpDir = '/koloft/cdp'
+      const handle = mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util })
+      const env = spawnedEnv()
+      expect(env.KOLOFT_SESSION_DIR).toBeUndefined()
+      expect(env.KOLOFT_HOOK_SETTINGS).toBeUndefined()
+      expect(env.KOLOFT_CDP_DIR).toBeUndefined()
+      expect(env.KOLOFT_OPEN_DIR).toBe('/koloft/opens')
+      expect(env.KOLOFT_TAB_ID).toBe(handle.id)
+      expect(env.KOLOFT_PID_FILE).toBe(HOLDER_FILE)
+      expect(env.KOLOFT_PICK_DIR).toBe('/koloft/picks')
+      expect(env.PATH.startsWith('/koloft/shim:')).toBe(true)
+    }
   })
 
   it("never lets an inherited browser endpoint reach a utility shell: it would point at the parent instance's browser", () => {
