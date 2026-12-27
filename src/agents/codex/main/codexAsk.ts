@@ -1,4 +1,15 @@
-import { ESC, labelsOf, type AnswerKeys, type Option, type Question } from '@core/agent/ask'
+import {
+  ESC,
+  labelsOf,
+  questionAnswers,
+  refusesTheQuestions,
+  yesOrNo,
+  type AnswerKeys,
+  type Option,
+  type Question,
+  type QuestionAnswer
+} from '@core/agent/ask'
+import { record } from '@core/unknownValue'
 import { keysFor, typedPieces } from '@core/typeKeys'
 
 const ALLOW: Option = { label: 'Allow', description: 'Run the tool and continue' }
@@ -101,6 +112,81 @@ export function codexQuestionOf(
         questions: [{ question: p.message, options, takesOwnWords: false, picksSeveral: false }]
       }
     : undefined
+}
+
+export type AnswerById =
+  { result: unknown } | { interruptTurn: { threadId: unknown; turnId: unknown } }
+
+export const CLOSES_THE_QUESTIONS = Symbol('closes the questions')
+
+const NONE_OF_THE_ABOVE = 'None of the above'
+
+const wordsOf = (q: Question, a: QuestionAnswer): string[] => {
+  if ('words' in a) return [NONE_OF_THE_ABOVE, `user_note: ${a.words}`]
+  const picks = 'pick' in a ? [a.pick] : a.picks
+  return picks.map((n) => q.options[n - 1]!.label)
+}
+
+// CODEX§26
+const FORM_ANSWERS_OF_A_TOOL_APPROVAL = new Map<Option, unknown>([
+  [ALLOW, null],
+  [ALLOW_FOR_THIS_SESSION, { persist: 'session' }],
+  [ALWAYS_ALLOW, { persist: 'always' }]
+])
+const CANCELLED_FORM = { action: 'cancel', content: null, _meta: null }
+
+function formAnswerOf(p: Record<string, unknown>, q: Question, pick: number): unknown {
+  const option = q.options[pick - 1]!
+  if (toolApprovalOf(p))
+    return FORM_ANSWERS_OF_A_TOOL_APPROVAL.has(option)
+      ? {
+          action: 'accept',
+          content: null,
+          _meta: FORM_ANSWERS_OF_A_TOOL_APPROVAL.get(option)
+        }
+      : CANCELLED_FORM
+  const [field] = Object.keys(record(record(p.requestedSchema).properties))
+  return { action: 'accept', content: { [field!]: option.label }, _meta: null }
+}
+
+function approvalAnswerOf(method: string, p: Record<string, unknown>, yes: boolean): unknown {
+  if (method !== 'item/permissions/requestApproval') return { decision: yes ? 'accept' : 'cancel' }
+  return { permissions: yes ? p.permissions : {}, scope: 'turn' }
+}
+
+// CODEX§49
+export function codexAnswerById(
+  { method, params }: { method: string; params: Record<string, unknown> },
+  reply: string | typeof CLOSES_THE_QUESTIONS
+): AnswerById | undefined {
+  const closes = reply === CLOSES_THE_QUESTIONS
+  if (method.endsWith('/requestApproval'))
+    return closes
+      ? undefined
+      : { result: approvalAnswerOf(method, params, yesOrNo(reply) === 'yes') }
+  const questions = codexQuestionOf(method, params)?.questions
+  if (!questions) return undefined
+  const isAForm = method === 'mcpServer/elicitation/request'
+  if (closes || refusesTheQuestions(questions, reply))
+    return isAForm
+      ? { result: CANCELLED_FORM }
+      : { interruptTurn: { threadId: params.threadId, turnId: params.turnId } }
+  const answers = questionAnswers(questions, reply)
+  if (!answers) return undefined
+  if (isAForm) {
+    const [answer] = answers
+    return answer && 'pick' in answer
+      ? { result: formAnswerOf(params, questions[0]!, answer.pick) }
+      : undefined
+  }
+  const ids = (params.questions as { id: string }[]).map((q) => q.id)
+  return {
+    result: {
+      answers: Object.fromEntries(
+        answers.map((a, i) => [ids[i], { answers: wordsOf(questions[i]!, a) }])
+      )
+    }
+  }
 }
 
 // CODEX§20

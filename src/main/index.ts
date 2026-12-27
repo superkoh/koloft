@@ -546,6 +546,7 @@ followTerminalHosts({
 })
 const ptyMgr = new PtyManager(terminalHost)
 ptyMgr.endsWithKoloft = (tabId) => !!connectorSetupHost?.isSetupTab(tabId)
+ptyMgr.screenOf = screenLines
 const terminalOutput = new TerminalOutput({
   pause: (id) => ptyMgr.pause(id),
   resume: (id) => ptyMgr.resume(id),
@@ -1676,9 +1677,6 @@ let secretAsks: SecretAsks | null = null
 let instructionAsks: ReturnType<typeof buildInstructionAsks> | null = null
 let hookRegDir: string | undefined
 let guard: ResourceGuard | undefined
-const PLAIN_KOLOFT_SHIM = {
-  hookSettings: (tabId: string): string | undefined => agentsMain.hookSettingsInAnyTab(tabId)
-}
 let agentToolsPlugin: string | undefined
 let docsWritingPlugin: string | undefined
 const docsPluginWhileOn = (): string | undefined =>
@@ -1898,8 +1896,7 @@ const machineRemoteDeps = {
   mirrorDir: (host: string) => mirrorHookDir(app.getPath('userData'), host),
   alive: (host: string) => remoteSync?.alive(host) ?? new Set<string>(),
   connected: (host: string) => !!remoteSync?.connected(host),
-  setupLine: () => setupLine(playwrightCliBin),
-  hookSettings: PLAIN_KOLOFT_SHIM.hookSettings
+  setupLine: () => setupLine(playwrightCliBin)
 }
 
 function machineProbes(cwd: string): ResumeProbes {
@@ -2707,13 +2704,14 @@ function markKeyAccountsSavedOnDisk(): void {
 
 function homeShellTab(launchCommand: string): { tabId: string; cwd: string } {
   const cwd = os.homedir()
+  const promptItMayLeaveRefusesAgents = ptyMgr.shimDir ? `; ${putFirstOnPath(ptyMgr.shimDir)}` : ''
   const handle = ptyMgr.create({
     kind: 'shell',
-    koloftShim: PLAIN_KOLOFT_SHIM,
+    koloftShim: true,
     cwd,
     cols: 100,
     rows: 30,
-    launchCommand
+    launchCommand: launchCommand + promptItMayLeaveRefusesAgents
   })
   return { tabId: handle.id, cwd }
 }
@@ -3340,7 +3338,11 @@ app.whenReady().then(() => {
       !quitCommitted &&
       exitedAbnormally(e) &&
       !!backendIdOf(exited?.kind)
-    if (unexpected && exited) unexpectedExits.set(e.id, unexpectedExitHeading(exited, e))
+    if (unexpected && exited)
+      unexpectedExits.set(e.id, {
+        heading: unexpectedExitHeading(exited, e),
+        screenListsWhatWasTyped: ptyMgr.screenListsWhatWasTyped(e.id)
+      })
     const left = closedTabs.has(e.id) ? closedTabs.get(e.id) : leftTabOf(sessionOfTab(e.id))
     const restarting = closedTabs.get(e.id) === null
     closedTabs.delete(e.id)
@@ -3501,7 +3503,10 @@ app.whenReady().then(() => {
     builtInStatusLine: () => (loadSettings().statuslineBuiltin ? statusline : undefined),
     skipPermissions: () => loadSettings().skipPermissions,
     assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
-    browserEndpoint: relayEndpoint,
+    browserEndpoint: async (tabId) => {
+      await terminalHost.browserControlPortNamed()
+      return relayEndpoint(tabId)
+    },
     noteKoloftSent: messaging.noteKoloftSent,
     screenLines,
     notice: (text) => sendToRenderer(CH.toast.notice, { text }),
@@ -4425,8 +4430,10 @@ app.on('quit', () =>
 function setupLine(playwrightBin?: string): string | undefined {
   if (!ptyMgr.shimDir) return undefined
   const dirs = playwrightBin ? `${ptyMgr.shimDir}:${playwrightBin}` : ptyMgr.shimDir
-  return `export PATH="${dirs}:$PATH"; hash -r 2>/dev/null; clear`
+  return `${putFirstOnPath(dirs)}; clear`
 }
+
+const putFirstOnPath = (dirs: string): string => `export PATH="${dirs}:$PATH"; hash -r 2>/dev/null`
 
 const processedOpenIds = new Set<string>()
 
@@ -4465,7 +4472,7 @@ function setupPermissionCleanup(): void {
 
 const boundSessions = new Map<string, string>()
 const screenAsks = new Map<string, (a: ScreenAnswer) => void>()
-const unexpectedExits = new Map<string, string>()
+const unexpectedExits = new Map<string, { heading: string; screenListsWhatWasTyped: boolean }>()
 let agentExitLog: ((line: string) => void) | undefined
 let windowOpenedAt = 0
 
@@ -4477,11 +4484,14 @@ function unexpectedExitHeading(h: PtyHandle, e: TerminalExit): string {
 }
 
 function logUnexpectedExit(screen: UnexpectedExitScreen): void {
-  const heading = unexpectedExits.get(screen.id)
-  if (!heading) return
+  const exited = unexpectedExits.get(screen.id)
+  if (!exited) return
   unexpectedExits.delete(screen.id)
   agentExitLog ??= signalLog(path.join(app.getPath('userData'), 'agent-exits.log'))
-  agentExitLog([heading, ...screen.lines.map((l) => `  | ${l}`)].join('\n'))
+  const lines = exited.screenListsWhatWasTyped
+    ? ['(not kept: it listed what was typed)']
+    : screen.lines
+  agentExitLog([exited.heading, ...lines.map((l) => `  | ${l}`)].join('\n'))
 }
 const SCREEN_ANSWER_BUDGET_MS = 3000
 
@@ -4508,6 +4518,7 @@ async function screenOf(tabId: string): Promise<SessionScreen> {
       resolve(a)
     })
     const request: ScreenRequest = { requestId, tabId }
+    ptyMgr.showWhatIsHeldBack(tabId)
     terminalOutput.flush(tabId)
     sendToRenderer(CH.terminal.screen, request)
   })
@@ -5783,7 +5794,7 @@ function registerIpc(): void {
       const launch = hosts.of(requested).shell(requested)
       const handle = ptyMgr.create({
         kind: 'shell',
-        koloftShim: PLAIN_KOLOFT_SHIM,
+        koloftShim: true,
         cwd: launch.spawnCwd,
         shownCwd: launch.cwd,
         cols: opts.cols,

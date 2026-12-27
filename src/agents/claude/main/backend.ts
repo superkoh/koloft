@@ -86,6 +86,7 @@ import { AGENT_DROP_NAME } from '../../../main/agentRequests'
 import { hookMirrorWatches } from '../../../main/remote/hookMirrorWatches'
 import { sizesOfTheFilesIn } from '../../../main/remote/mirrorSizes'
 import { errorText } from '@core/errorText'
+import { sleep } from '@core/sleep'
 import { within } from '@core/within'
 import { sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
 import { attachedToAnAgentThatKeptRunning } from '../../../main/tabIds'
@@ -121,6 +122,7 @@ import type { RestsWhen } from '../../../main/terminals/wire'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { listAccounts } from '../../../main/accounts'
 import { SESSION_ID_RE } from './claudeArgs'
+import { isAJobThatMayEditFiles } from './jobMoves'
 import {
   claudeTrustsFolderHere,
   claudeTrustsFolderOnMachine,
@@ -142,6 +144,7 @@ import {
   claudeShowsAPanelInTab,
   heldOnMachineOutsideKoloft,
   LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH,
+  REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS,
   runningClaudePidBesides
 } from './claudeSessionRegistry'
 import { rootsWithClaude } from './claudeLiveness'
@@ -404,6 +407,7 @@ interface ClaudeTabFacts {
   ownPick?: OwnPick
   pickedSkipFlag: boolean
   launchedBypassing: boolean
+  mayMoveFiles?: boolean
   launchedIn?: LaunchedIn
 }
 
@@ -445,6 +449,7 @@ export class ClaudeBackend implements SessionBackend {
   private leavingTab?: string
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
+  private tabsWhoseHookMayAnswerAMove = new Set<string>()
   private beingResumed = new Set<string>()
   private takesMessagesOfAnyClass = new Set<string>()
   private launchedIn = new Map<string, LaunchedIn>()
@@ -802,6 +807,7 @@ export class ClaudeBackend implements SessionBackend {
     if (known.shimRegistration) this.shimRegistrationOf.set(tabId, known.shimRegistration)
     if (known.pickedSkipFlag) this.pickedSkipFlag.add(tabId)
     if (known.launchedBypassing) this.launchedBypassing.add(tabId)
+    if (known.mayMoveFiles) this.tabsWhoseHookMayAnswerAMove.add(tabId)
     if (known.workspace) this.launchedInWorkspace.set(tabId, known.workspace)
     if (known.account) tracker.setPickedAccount(tabId, known.account.name, known.account.kind)
     tracker.setOwnPick(tabId, known.ownPick ?? {})
@@ -842,8 +848,13 @@ export class ClaudeBackend implements SessionBackend {
       ownPick: info?.ownPick,
       pickedSkipFlag: this.pickedSkipFlag.has(tabId),
       launchedBypassing: this.launchedBypassing.has(tabId),
+      mayMoveFiles: this.tabsWhoseHookMayAnswerAMove.has(tabId),
       launchedIn: this.launchedIn.get(tabId)
     }
+  }
+
+  itsHookMayAnswerAMove(tabId: string): boolean {
+    return this.tabsWhoseHookMayAnswerAMove.has(tabId)
   }
 
   hasTab(tabId: string): boolean {
@@ -945,12 +956,19 @@ export class ClaudeBackend implements SessionBackend {
     const machine = this.d.hosts.machineOf(home)
     if (!machine || !this.d.machines.connected(machine.name)) return false
     if (!this.goneFromTheMachine(machine.name, sessionId)) return false
-    const listed = await machine.sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [], {
-      timeoutMs: A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS
-    })
-    return (
-      listed.code === 0 && heldOnMachineOutsideKoloft(listed.stdout.toString('utf8'), sessionId)
-    )
+    const until = this.closedClaudes.get(sessionId)?.until ?? 0
+    let held = false
+    for (;;) {
+      const listed = await machine.sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [], {
+        timeoutMs: A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS
+      })
+      if (held && this.aliveTabFor(sessionId)) return true
+      if (listed.code === 0)
+        held = heldOnMachineOutsideKoloft(listed.stdout.toString('utf8'), sessionId)
+      const left = until - Date.now()
+      if (!held || left <= 0) return held
+      await sleep(Math.min(REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS, left))
+    }
   }
 
   workStillRunning(tabId: string): Promise<boolean> {
@@ -1052,7 +1070,7 @@ export class ClaudeBackend implements SessionBackend {
   stop(tabId: string): void {
     const sessionId = this.sessionIdOf(tabId)
     const remote = this.d.tracker.remoteOf(tabId)
-    if (sessionId && !remote) this.rememberClosedClaude(sessionId)
+    if (sessionId) this.rememberClosedClaude(sessionId)
     if (remote) {
       void this.endRemoteTmux(remote.host, remote.tmuxName, tabId)
       fs.rmSync(tabPackageDir(this.d.userData(), tabId), { recursive: true, force: true })
@@ -1175,6 +1193,7 @@ export class ClaudeBackend implements SessionBackend {
     this.noLongerStarting(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
+    this.tabsWhoseHookMayAnswerAMove.delete(tabId)
     this.takesMessagesOfAnyClass.delete(tabId)
     this.commandsNotTakenYet.delete(tabId)
     this.launchedIn.delete(tabId)
@@ -2126,6 +2145,9 @@ export class ClaudeBackend implements SessionBackend {
     // ADR-0028
     if (spec.permission === 'bypass' || machine?.skipsPermissionChecks)
       this.launchedBypassing.add(handle.id)
+    const mayAttachToAJob = !!machine?.attachTo
+    if (isAJobThatMayEditFiles(spec) || mayAttachToAJob)
+      this.tabsWhoseHookMayAnswerAMove.add(handle.id)
     if (plan.conductor) this.takesMessagesOfAnyClass.add(handle.id)
     if (machine) {
       this.forgetHookReports(machine.hookMirror, handle.id)
@@ -2196,7 +2218,8 @@ export function machineHookSettings(
   machineDir: string,
   statusline: boolean,
   allowKoloft: boolean,
-  playwrightServers: string[] = []
+  playwrightServers: string[] = [],
+  mayMoveFiles = false
 ): Record<string, unknown> {
   const remoteStatusLine: StatusLineSetting | undefined = statusline
     ? { type: 'command', command: dq(`${machineDir}/${CLAUDE_STATUS_LINE_FILE}`), padding: 0 }
@@ -2204,7 +2227,8 @@ export function machineHookSettings(
   const settings = hookSettings(`${machineDir}/${CLAUDE_HOOK_FILE}`, REMOTE_HOOK_DIR, tabId, {
     statusLine: remoteStatusLine,
     quote: dq,
-    dialogs: 'record-only'
+    dialogs: 'record-only',
+    mayMoveFiles
   })
   // CC§13 ADR-0048 CC§24 CC§33
   settings.permissions = {

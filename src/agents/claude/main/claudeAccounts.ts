@@ -116,7 +116,6 @@ export interface ClaudeAccountDeps {
   loginEnvReady(): Promise<void>
   cronTestMs(name: string, dflt: number): number
   setupLine(): string | undefined
-  PLAIN_KOLOFT_SHIM: Parameters<PtyManager['create']>[0]['koloftShim']
   installThen(
     backend: 'claude',
     installCommand: string,
@@ -147,7 +146,6 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     loginEnvReady,
     cronTestMs,
     setupLine,
-    PLAIN_KOLOFT_SHIM,
     installThen,
     installStarted,
     installTabOf,
@@ -427,7 +425,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       : `${MARK_OUTPUT_START}; ${envSet}claude setup-token; ${MARK_OUTPUT_END}`
     const handle = ptyMgr.create({
       kind: 'shell',
-      koloftShim: PLAIN_KOLOFT_SHIM,
+      koloftShim: true,
       cwd: os.homedir(),
       // CC§7
       cols: LOGIN_PTY_COLS_WIDER_THAN_TOKEN,
