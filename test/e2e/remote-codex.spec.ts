@@ -171,10 +171,14 @@ function machineServers(env: E2EEnv): ServerCall[] {
   )
 }
 
-function sideServers(env: E2EEnv): ServerCall[] {
+function stdioServers(env: E2EEnv): ServerCall[] {
   return machineCodexLog<ServerCall>(env, 'fake-codex-server-calls.jsonl').filter((c) =>
     c.argv.includes('--stdio')
   )
+}
+
+function sideServers(env: E2EEnv): ServerCall[] {
+  return stdioServers(env).filter((c) => c.codexHome.endsWith(KOLOFTS_CODEX_HOME))
 }
 
 function historyListings(env: E2EEnv): number {
@@ -1477,7 +1481,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // CODEX§16
-  test('E-RC-05: closing a remote Codex tab, restarting its session and closing it again all ask one app-server on the machine, which ends when Koloft quits', async ({
+  test('E-RC-05: closing a remote Codex tab, restarting its session and closing it again all ask one app-server on the machine for its sessions, and no app-server is left there when Koloft quits', async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
@@ -1509,8 +1513,9 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     } finally {
       await quitAndClose(app)
     }
-    const [side] = sideServers(env)
-    await expect.poll(() => processAlive(side.pid), { timeout: 10_000 }).toBe(false)
+    await expect
+      .poll(() => stdioServers(env).filter(({ pid }) => processAlive(pid)), { timeout: 10_000 })
+      .toEqual([])
   })
 
   test('E-RC-17: with no Codex account usable, restarting a remote Codex session says why, keeps its Codex and its app-server on the machine running, and starts no other', async ({
