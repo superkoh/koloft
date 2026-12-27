@@ -5571,9 +5571,10 @@ Koloft dependents: the script that stops a Claude Code background command
   | … and with the tests `-c utility` | 0 of 24 | 24-33 s | 2.9-5.9 s |
 
   Two more runs of the last kind went red (6 and 8 of 8) while the unit tests of another
-  checkout, not lowered, ran on the Mac. macOS's own work after a boot was down to 20 % of the VM's CPUs about 15 s after the
-  boot. (Both measured 2026-12-27, a Mac with 30 cores, macOS 27.2, the VM with 15 CPUs and
-  24 GB; `top` and `sysctl vm.loadavg` read in the VM every 1-3 s.)
+  checkout, not lowered, ran on the Mac. macOS's own work after a boot was down to 20 % of
+  the VM's CPUs about 15 s after the boot. (Both measured 2026-12-27, a Mac with 30 cores,
+  macOS 27.2, the VM with 15 CPUs and 24 GB; `top` and `sysctl vm.loadavg` read in the
+  VM every 1-3 s.)
 
 Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), the
 unit test entry `scripts/unit-tests.mjs`, and the launch switches in
