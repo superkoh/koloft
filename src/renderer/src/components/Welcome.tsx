@@ -178,6 +178,10 @@ export function Welcome({
   const clearLogin = useStore((s) => s.clearLogin)
   const openSignInTab = useStore((s) => s.openSignInTab)
   const signInTabId = useStore((s) => s.signIn?.tabId)
+  const activeTabId = useStore((s) => s.activeTabId)
+  const aSessionIsOnScreen = useStore((s) =>
+    s.tabs.some((t) => t.id === s.activeTabId && t.kind !== 'shell')
+  )
   const setWelcomeReplay = useStore((s) => s.setWelcomeReplay)
   const skipPermissions = useStore((s) => s.settings.skipPermissions)
   const methods = useStore((s) => s.settings.sessionMethods)
@@ -193,15 +197,13 @@ export function Welcome({
   const [signError, setSignError] = useState<string | null>(null)
   const [signingIn, setSigningIn] = useState<SigningIn | null>(null)
   const signingFor = signingIn?.agent ?? null
-  const [peek, setPeek] = useState(() => {
-    const { signIn, activeTabId } = useStore.getState()
-    return !!signIn && signIn.tabId !== activeTabId
-  })
+  const [peek, setPeek] = useState(false)
   const [pending, setPending] = useState<Launch | null>(null)
   const [prompt, setPrompt] = useState('')
   const [leaving, setLeaving] = useState(false)
   const started = useRef(false)
   const pinTried = useRef(false)
+  const steppedAsideFor = useRef<string | null>(null)
 
   useEffect(() => {
     ;(document.activeElement as HTMLElement | null)?.blur()
@@ -268,13 +270,15 @@ export function Welcome({
     update({ sessionMethods: normalizeSessionMethods({ ...methods, defaultBackend: b }) })
   }
 
+  const end = (): void => {
+    setWelcomeReplay(false)
+    update({ onboardingSeen: true })
+  }
+
   const finish = (): void => {
     if (leaving) return
     setLeaving(true)
-    setTimeout(() => {
-      setWelcomeReplay(false)
-      update({ onboardingSeen: true })
-    }, LEAVE_MS)
+    setTimeout(end, LEAVE_MS)
   }
 
   const run = (l: Launch): void => {
@@ -390,13 +394,7 @@ export function Welcome({
       if (backgroundBusy && pick === signingFor)
         return { label: 'Waiting for your browser…', go: () => undefined, busy: true }
       if (signTabOpen && pick === signingFor)
-        return {
-          label: 'Show the sign-in tab',
-          go: () => {
-            setPeek(false)
-            useStore.getState().activateTab(signInTabId)
-          }
-        }
+        return { label: 'Show the sign-in tab', go: () => setPeek(false) }
       return {
         label: isInstalled(pick)
           ? `Sign in to ${BACKEND_LABEL[pick]}`
@@ -406,7 +404,14 @@ export function Welcome({
     }
     return { label: target ? `Resume “${target.title}”` : 'Start', go: go4 }
   })()
-  const steppedAside = !!signInTabId && !peek
+  const steppedAside = !!signInTabId && activeTabId === signInTabId && !peek
+  const leftTheTabForASession =
+    !!signInTabId && steppedAsideFor.current === signInTabId && !peek && aSessionIsOnScreen
+
+  useLayoutEffect(() => {
+    if (steppedAside) steppedAsideFor.current = signInTabId
+    else if (leftTheTabForASession) end()
+  })
 
   // PLATFORM§25
   useLayoutEffect(() => {
