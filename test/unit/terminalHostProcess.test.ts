@@ -171,6 +171,18 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
       fs.writeFileSync(program, 'setInterval(() => {}, 1000)')
       return program
     }
+    const startsOnceThereIs = (file: string): string => {
+      const program = path.join(programs.dir, 'starts-late.cjs')
+      fs.writeFileSync(
+        program,
+        `const looks = setInterval(() => {
+          if (!require('fs').existsSync(${JSON.stringify(file)})) return
+          clearInterval(looks)
+          require(${JSON.stringify(programs.hostProgram)})
+        }, 20)`
+      )
+      return program
+    }
     const waitsFor = async (terminals: TerminalHost): Promise<number> => {
       const from = performance.now()
       await Promise.race([
@@ -197,13 +209,17 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
       }
     })
 
-    it('goes on without it as soon as the host could not be started, and after a few seconds with one that never names it, which only the first sessions wait, not one started later', async () => {
+    it('goes on without it as soon as the host could not be started, and after a few seconds with one that never names it, which only the first sessions wait, not one started later; a first session started longer than that after its host still waits, and has the address once a slow host names it', async () => {
       const wentWrong: string[] = []
       const noNode = path.join(programs.dir, 'no-node-here')
       const neverStarts = aHostOfItsOwn(wentWrong, noNode)
       neverStarts.browserControlOn(A_RELAYS_PORT)
       const neverNames = aHostOfItsOwn([], process.execPath, hangs())
       neverNames.browserControlOn(A_RELAYS_PORT)
+      const goesOn = path.join(programs.dir, 'the-slow-host-goes-on')
+      const slow = aHostOfItsOwn([], process.execPath, startsOnceThereIs(goesOn))
+      slow.browserControlOn(A_RELAYS_PORT)
+      slow.start()
       try {
         const [notStarted, notNamed] = await Promise.all([neverStarts, neverNames].map(waitsFor))
         expect(wentWrong).toEqual([expect.stringMatching(/did not start|exit code/)])
@@ -214,8 +230,14 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
           undefined,
           undefined
         ])
+
+        const firstSession = waitsFor(slow)
+        fs.writeFileSync(goesOn, '')
+        await firstSession
+        expect(slow.browserControlPort).toBeDefined()
       } finally {
         neverNames.endAllAndWait()
+        slow.endAllAndWait()
       }
     })
   })

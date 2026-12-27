@@ -188,10 +188,8 @@ class HostLink {
   private readonly running = new Map<number, HostedTerminal>()
   private count = 0
   private portNamedOrGone!: () => void
-  readonly portWaitedFor = Promise.race([
-    new Promise<void>((now) => (this.portNamedOrGone = now)),
-    sleep(A_JUST_INSTALLED_HOST_STARTS_WITHIN_MS, undefined, { ref: false })
-  ])
+  private readonly namesItsPort = new Promise<void>((now) => (this.portNamedOrGone = now))
+  private waitedForPort?: Promise<void>
   port: number | undefined
 
   constructor(
@@ -205,6 +203,13 @@ class HostLink {
       this.portNamedOrGone()
       this.endWhatRan()
     })
+  }
+
+  waitForPort(): Promise<void> {
+    return (this.waitedForPort ??= Promise.race([
+      this.namesItsPort,
+      sleep(A_JUST_INSTALLED_HOST_STARTS_WITHIN_MS, undefined, { ref: false })
+    ]))
   }
 
   tell(id: number, message: ToHost): void {
@@ -303,7 +308,7 @@ export class TerminalHost implements Terminals {
 
   // ADR-0008
   async browserControlPortNamed(): Promise<void> {
-    if (this.relayPort !== null) await this.startOwn().portWaitedFor
+    if (this.relayPort !== null) await this.startOwn().waitForPort()
   }
 
   get keepsTerminals(): boolean {
