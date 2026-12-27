@@ -1,7 +1,9 @@
 import path from 'path'
 import { codexEnvironment } from './codexTransport'
+import { codexConfigFile, withoutTrust } from './codexTrust'
 import { endsWell, type CliSpec } from '../../../main/cliRuntime'
 import type { ListOfTestedVersions, VersionsNow } from '../../../main/testedVersions'
+import { textOrNull } from '../../../main/mcpServers'
 import { OwnCopy } from '@agents/kit/main/ownCopy'
 import { agent } from '../agent'
 import {
@@ -37,7 +39,8 @@ export const codexOwnCopy = (userData: string, list: ListOfTestedVersions): OwnC
     howToUpdate: 'Run "codex update"',
     // CODEX§22
     canReadTheSettings: (binary, env) => endsWell(binary, ['features', 'list'], env),
-    settingsFileToWatch: () => undefined,
+    settingsACopyMayStopAt: async (env) =>
+      withoutTrust((await textOrNull(codexConfigFile(env))) ?? ''),
     versionsNow: () => codexVersionsNow(list),
     makersTeam: OPENAI_SIGNS_AS_TEAM,
     userData,

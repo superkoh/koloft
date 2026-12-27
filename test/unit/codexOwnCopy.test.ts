@@ -88,6 +88,7 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
 
 import { MIN_CODEX_VERSION, TESTED_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 import { codexHomeAccounts, codexHomeOf } from '../../src/agents/codex/main/codexAccounts'
+import { acceptCodexHookTrust, acceptCodexTrust } from '../../src/agents/codex/main/codexTrust'
 import { codexSessionKey } from '../../src/agents/codex/main/codexSessionKey'
 import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
 import {
@@ -132,7 +133,8 @@ const ENV_THE_TESTS_SET = [
   'ZDOTDIR',
   'KOLOFT_TEST_TOOL_INSTALLER',
   'KOLOFT_TEST_BACKGROUND',
-  'KOLOFT_CODEX_CMD'
+  'KOLOFT_CODEX_CMD',
+  'CODEX_HOME'
 ]
 
 let world: World
@@ -165,13 +167,17 @@ const A_VALUE_THE_TESTED_CODEX_STOPS_AT = 'a-value-only-a-newer-codex-knows'
 const codexThatSays = (version: string): string => `#!/bin/sh
 echo "${version} $*" >> "${inHome('asked')}"
 [ "$1" != --version ] || echo "codex-cli ${version}"
-[ "$1" != features ] || ! grep -qs ${A_VALUE_THE_TESTED_CODEX_STOPS_AT} "$HOME/.codex/config.toml"
+[ "$1" != features ] || ! grep -qs ${A_VALUE_THE_TESTED_CODEX_STOPS_AT} "\${CODEX_HOME:-$HOME/.codex}/config.toml"
 `
 
-function thePersonsSettingsHold(line: string): void {
-  fs.mkdirSync(inHome('.codex'), { recursive: true })
-  fs.writeFileSync(inHome('.codex/config.toml'), line)
+function thePersonsSettingsHold(line: string, folder = inHome('.codex')): void {
+  fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(path.join(folder, 'config.toml'), line)
 }
+
+const looksAtTheMac = (): string[] => [...linesOf('login-shells'), ...linesOf('asked')]
+const loginShellsLeaveALine = (): void =>
+  fs.appendFileSync(inHome('.zshrc'), `echo started >> "${inHome('login-shells')}"\n`)
 
 const thePersonHas = (version: string): void => writeProgram(personsCodex(), codexThatSays(version))
 
@@ -319,6 +325,7 @@ beforeEach(async () => {
   process.env.KOLOFT_TEST_TOOL_INSTALLER = inHome('installer')
   process.env.KOLOFT_TEST_BACKGROUND = '1'
   delete process.env.KOLOFT_CODEX_CMD
+  delete process.env.CODEX_HOME
   fs.writeFileSync(
     inHome('.zshrc'),
     `export PATH="${path.dirname(personsCodex())}:${inHome('other-bin')}:/usr/bin:/bin"\nexport FROM_THE_PROFILE=first\n`
@@ -389,20 +396,116 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
     }
   )
 
-  it("a person's Codex newer than tested, with a setting of theirs the tested version stops at, stays in use and is called newer than tested, though Koloft's copy is there; once they take that setting out, tabs run the copy again", async () => {
+  it.each([
+    { where: '~/.codex', folder: () => inHome('.codex'), profile: () => '' },
+    {
+      where: 'the CODEX_HOME of their login shell',
+      folder: () => inHome('codex-of-the-person'),
+      profile: () => `export CODEX_HOME="${inHome('codex-of-the-person')}"`
+    }
+  ])(
+    "a person's Codex newer than tested, with a setting of theirs in $where the tested version stops at, stays in use and is called newer than tested, though Koloft's copy is there; the very next tab runs the copy once they take that setting out, and theirs once they save it again, while Koloft is open",
+    async ({ folder, profile }) => {
+      fs.appendFileSync(inHome('.zshrc'), `${profile()}\n`)
+      thePersonHas(NEWER)
+      koloftHas(TESTED)
+      const settingsHold = (line: string): void => thePersonsSettingsHold(line, folder())
+      settingsHold(`mode = "${A_VALUE_THE_TESTED_CODEX_STOPS_AT}"\n`)
+      expect(await aTabThatStartsRuns('first')).toBe(personsCodex())
+      expect(said).toEqual([expect.stringMatching(NOT_TESTED_WITH)])
+      await whatRunsBehindTheTabsEnded()
+      expect(await aTabThatStartsRuns('second')).toBe(personsCodex())
+      expect(await sessions.availability()).toMatchObject({ version: NEWER, isKoloftsCopy: false })
+      await whatRunsBehindTheTabsEnded()
+
+      settingsHold('')
+      expect(await aTabThatStartsRuns('taken out')).toBe(copyOf(TESTED))
+      settingsHold(`mode = "${A_VALUE_THE_TESTED_CODEX_STOPS_AT}"\n`)
+      expect(await aTabThatStartsRuns('saved again')).toBe(personsCodex())
+      expect(said).toHaveLength(1)
+    }
+  )
+
+  it.each([
+    {
+      theirs: 'the tested version, with no copy of that one there',
+      have: () => thePersonHas(TESTED),
+      runs: personsCodex
+    },
+    {
+      theirs: 'older than the copy of the tested version',
+      have: () => {
+        thePersonHas(OLDER)
+        koloftHas(TESTED)
+      },
+      runs: () => copyOf(TESTED)
+    },
+    {
+      theirs: 'not on this Mac',
+      have: () => koloftHas(TESTED),
+      runs: () => copyOf(TESTED)
+    }
+  ])(
+    "a change saved to the person's settings does not make the next tab look at the Mac again, though a much older copy is still there, when the person's Codex is $theirs",
+    async ({ have, runs }) => {
+      have()
+      koloftHas('9.3.0')
+      loginShellsLeaveALine()
+      thePersonsSettingsHold('')
+      expect(await aTabThatStartsRuns('before')).toBe(runs())
+      await whatRunsBehindTheTabsEnded()
+      const looksBefore = looksAtTheMac()
+      expect(looksBefore).toEqual(expect.arrayContaining(['started', `${TESTED} --version`]))
+
+      thePersonsSettingsHold('[projects."/a/folder"]\ntrust_level = "trusted"\n')
+      expect(await aTabThatStartsRuns('after')).toBe(runs())
+      expect(looksAtTheMac()).toEqual(looksBefore)
+    }
+  )
+
+  // CODEX§11 CODEX§27
+  it("trust in a folder and in a hook, written to the settings of a person whose Codex is newer than tested, does not make the next tab look at the Mac again; a value the tested version stops at does, written together with trust or as the level of trust itself, and that tab runs the person's", async () => {
     thePersonHas(NEWER)
     koloftHas(TESTED)
-    thePersonsSettingsHold(`mode = "${A_VALUE_THE_TESTED_CODEX_STOPS_AT}"\n`)
-    expect(await aTabThatStartsRuns('first')).toBe(personsCodex())
-    expect(said).toEqual([expect.stringMatching(NOT_TESTED_WITH)])
-    await whatRunsBehindTheTabsEnded()
-    expect(await aTabThatStartsRuns('second')).toBe(personsCodex())
-    expect(await sessions.availability()).toMatchObject({ version: NEWER, isKoloftsCopy: false })
+    loginShellsLeaveALine()
+    const settings = inHome('.codex/config.toml')
+    thePersonsSettingsHold('model = "a-model"\n\n[features]\napps = false\n')
+    expect(await aTabThatStartsRuns('before')).toBe(copyOf(TESTED))
+    const looksBefore = looksAtTheMac()
+    expect(looksBefore).toEqual(expect.arrayContaining(['started', `${TESTED} features list`]))
 
+    acceptCodexTrust(settings, world.repo)
+    acceptCodexHookTrust(settings, 'a-hook', 'sha256:1')
+    expect(await aTabThatStartsRuns('trusted')).toBe(copyOf(TESTED))
+    expect(looksAtTheMac()).toEqual(looksBefore)
+
+    const onlyTrust = fs.readFileSync(settings, 'utf8')
+    const writtenAtOnce = inHome('written-at-once.toml')
+    fs.copyFileSync(settings, writtenAtOnce)
+    acceptCodexTrust(writtenAtOnce, world.userData)
+    fs.appendFileSync(writtenAtOnce, `\n[tools]\nmode = "${A_VALUE_THE_TESTED_CODEX_STOPS_AT}"\n`)
+    fs.renameSync(writtenAtOnce, settings)
+    expect(await aTabThatStartsRuns('more than trust')).toBe(personsCodex())
+
+    thePersonsSettingsHold(onlyTrust)
+    expect(await aTabThatStartsRuns('only trust again')).toBe(copyOf(TESTED))
+    thePersonsSettingsHold(onlyTrust.replace('"trusted"', `"${A_VALUE_THE_TESTED_CODEX_STOPS_AT}"`))
+    expect(await aTabThatStartsRuns('a new level of trust')).toBe(personsCodex())
+  })
+
+  it("a value the tested version stops at, saved just after Koloft's copy read the settings and before it answered, makes the next tab run the person's newer Codex", async () => {
+    thePersonHas(NEWER)
+    koloftHas(
+      TESTED,
+      `${codexThatSays(TESTED)}answer=$?
+[ "$1" != features ] || mv "${inHome('saved-meanwhile')}" "$HOME/.codex/config.toml" 2>/dev/null
+exit $answer
+`
+    )
     thePersonsSettingsHold('')
-    await sessions.availability({ force: true })
-    expect(await aTabThatStartsRuns('third')).toBe(copyOf(TESTED))
-    expect(said).toHaveLength(1)
+    fs.writeFileSync(inHome('saved-meanwhile'), `mode = "${A_VALUE_THE_TESTED_CODEX_STOPS_AT}"\n`)
+    expect(await aTabThatStartsRuns('first')).toBe(copyOf(TESTED))
+    expect(await aTabThatStartsRuns('next')).toBe(personsCodex())
   })
 
   it.each([
