@@ -187,8 +187,11 @@ const A_TAB_STOPPED_AT_REST = /^(.+)\.rested$/
 class HostLink {
   private readonly running = new Map<number, HostedTerminal>()
   private count = 0
-  private nowNamedOrGone!: () => void
-  readonly portNamedOrGone = new Promise<void>((now) => (this.nowNamedOrGone = now))
+  private portNamedOrGone!: () => void
+  readonly portWaitedFor = Promise.race([
+    new Promise<void>((now) => (this.portNamedOrGone = now)),
+    sleep(A_JUST_INSTALLED_HOST_STARTS_WITHIN_MS, undefined, { ref: false })
+  ])
   port: number | undefined
 
   constructor(
@@ -199,7 +202,7 @@ class HostLink {
     host.link.on('error', () => {})
     host.link.on('close', () => {
       closed()
-      this.nowNamedOrGone()
+      this.portNamedOrGone()
       this.endWhatRan()
     })
   }
@@ -263,7 +266,7 @@ class HostLink {
     else if ('program' in message) terminal?.runs(message.program)
     else if ('browserControlThrough' in message) {
       this.port = message.browserControlThrough
-      this.nowNamedOrGone()
+      this.portNamedOrGone()
       this.browserControlMoved()
     } else if ('ended' in message) {
       this.running.delete(id)
@@ -300,9 +303,7 @@ export class TerminalHost implements Terminals {
 
   // ADR-0008
   async browserControlPortNamed(): Promise<void> {
-    if (this.relayPort === null) return
-    const tooLate = sleep(A_JUST_INSTALLED_HOST_STARTS_WITHIN_MS, undefined, { ref: false })
-    await Promise.race([this.startOwn().portNamedOrGone, tooLate])
+    if (this.relayPort !== null) await this.startOwn().portWaitedFor
   }
 
   get keepsTerminals(): boolean {

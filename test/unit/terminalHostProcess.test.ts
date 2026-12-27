@@ -197,7 +197,7 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
       }
     })
 
-    it('goes on without it as soon as the host could not be started, and after a few seconds with one that never names it', async () => {
+    it('goes on without it as soon as the host could not be started, and after a few seconds with one that never names it, which only the first sessions wait, not one started later', async () => {
       const wentWrong: string[] = []
       const noNode = path.join(programs.dir, 'no-node-here')
       const neverStarts = aHostOfItsOwn(wentWrong, noNode)
@@ -209,6 +209,7 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
         expect(wentWrong).toEqual([expect.stringMatching(/did not start|exit code/)])
         expect(notStarted).toBeLessThan(notNamed / 2)
         expect(notNamed).toBeLessThan(A_SESSION_MAY_START_LATE_BY_MS)
+        expect(await waitsFor(neverNames)).toBeLessThan(NOBODY_NOTICES_MS)
         expect([neverStarts, neverNames].map((h) => h.browserControlPort)).toEqual([
           undefined,
           undefined
