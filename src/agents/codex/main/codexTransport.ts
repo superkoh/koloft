@@ -67,6 +67,8 @@ export interface CodexTransportOptions extends CodexProcessOptions {
   outlivesKoloft?: true | KeptServer
   skillRoots?: string[]
   onFrame(direction: 'client' | 'server', frame: CodexFrame): void
+  holdBack?(read: ReadFrame, forTheScreen: Buffer): boolean
+  takeHeldFrames?(): Buffer[]
   observes?(direction: 'client' | 'server', head: CodexFrameHead): boolean
   onDisconnect?(): void
   onServerReplaced?(itsTurn: TurnOfAReplacedServer): void
@@ -707,6 +709,8 @@ export interface CodexTransport {
   kept(): KeptServer | undefined
   stop(): Promise<void>
   request(method: string, params: unknown, timeoutMs?: number): Promise<unknown>
+  answer(id: string | number, result: unknown): void
+  letHeldFramesGo(): void
 }
 
 export async function createCodexTransport(
@@ -801,6 +805,34 @@ export async function createCodexTransport(
           return listening
         }
       : (frame, failure) => new CodexProcess(options, frame, failure))
+  const toTheScreen = (raw: Buffer): void => {
+    if (client?.readyState === WebSocket.OPEN) {
+      // CODEX§1
+      if (client.bufferedAmount === 0) tuiTookAFrameAt = performance.now()
+      else if (
+        client.bufferedAmount > upstream.limit * 2 &&
+        performance.now() - tuiTookAFrameAt > TUI_STALLED_AFTER_MS
+      )
+        throw new Error(
+          `the Codex TUI took none of its output for ${TUI_STALLED_AFTER_MS / 1000} s while more than the size limit waited for it`
+        )
+      const to = client
+      to.send(raw, { binary: false }, (error) => {
+        if (error) to.terminate()
+        else tuiTookAFrameAt = performance.now()
+      })
+    } else if (!accepted) {
+      pendingBytes += raw.length
+      if (pendingBytes > upstream.limit * 2)
+        throw new Error('Codex output queue exceeds the size limit')
+      pending.push(raw)
+    }
+  }
+  // CODEX§49
+  const heldFramesToTheScreen = (): void => {
+    if (accepted && client?.readyState !== WebSocket.OPEN) return
+    options.takeHeldFrames?.().forEach(toTheScreen)
+  }
   const startUpstream = (): CodexUpstream => {
     const started: CodexUpstream = upstreamOf(
       (read) => {
@@ -813,27 +845,8 @@ export async function createCodexTransport(
         }
         const raw = questionThatWaitsForTheOwner(read)
         observe('server', read)
-        if (client?.readyState === WebSocket.OPEN) {
-          // CODEX§1
-          if (client.bufferedAmount === 0) tuiTookAFrameAt = performance.now()
-          else if (
-            client.bufferedAmount > upstream.limit * 2 &&
-            performance.now() - tuiTookAFrameAt > TUI_STALLED_AFTER_MS
-          )
-            throw new Error(
-              `the Codex TUI took none of its output for ${TUI_STALLED_AFTER_MS / 1000} s while more than the size limit waited for it`
-            )
-          const to = client
-          to.send(raw, { binary: false }, (error) => {
-            if (error) to.terminate()
-            else tuiTookAFrameAt = performance.now()
-          })
-        } else if (!accepted) {
-          pendingBytes += raw.length
-          if (pendingBytes > upstream.limit * 2)
-            throw new Error('Codex output queue exceeds the size limit')
-          pending.push(raw)
-        }
+        if (!options.holdBack?.(read, raw)) toTheScreen(raw)
+        heldFramesToTheScreen()
       },
       (error) => {
         if (started !== upstream) return
@@ -932,6 +945,7 @@ export async function createCodexTransport(
           observe('client', read)
           // CODEX§1
           upstream.write(line)
+          heldFramesToTheScreen()
           // CODEX§17
           if (method === 'initialized' && options.skillRoots)
             request('skills/extraRoots/set', { extraRoots: options.skillRoots }).catch((err) =>
@@ -979,7 +993,17 @@ export async function createCodexTransport(
       const server = listening?.serverFacts()
       return server && { relayDir: directory, server }
     }
-    return { url: `unix://${socketPath}`, relayDir: directory, kept, stop, request }
+    const answer = (id: string | number, result: unknown): void =>
+      upstream.write(JSON.stringify({ id, result }))
+    return {
+      url: `unix://${socketPath}`,
+      relayDir: directory,
+      kept,
+      stop,
+      request,
+      answer,
+      letHeldFramesGo: heldFramesToTheScreen
+    }
   } catch (error) {
     await stop().catch(report)
     throw error

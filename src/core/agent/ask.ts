@@ -38,6 +38,7 @@ export function questionText(q: Pick<Question, 'question' | 'options'>): string 
 export interface PendingAsk {
   id: string
   what: AskWhat
+  itsBoxComesAfter?: string
 }
 
 // CC§14 CODEX§3 AGY§14

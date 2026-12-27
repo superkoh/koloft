@@ -1,10 +1,20 @@
 import { basename } from '@shared/preview'
 import { oneLine } from '@core/whatItDid'
-import { PLAN_IS_IN_ITS_SESSION, questionText, type PendingAsk } from '@core/agent/ask'
+import {
+  PLAN_IS_IN_ITS_SESSION,
+  questionText,
+  type AskWhat,
+  type PendingAsk
+} from '@core/agent/ask'
 
 const THE_OWNER_MAY_PICK_SEVERAL = '(the owner may pick several)'
 
-export function askLine({ what }: PendingAsk): string {
+export function askLine({ what, itsBoxComesAfter }: PendingAsk): string {
+  const line = whatItAsks(what)
+  return itsBoxComesAfter ? `Open with ${itsBoxComesAfter}: ${line}` : line
+}
+
+function whatItAsks(what: AskWhat): string {
   if (what.kind === 'questions') {
     const first = what.questions[0]
     return first ? `Asks: ${oneLine(first.question)}` : 'Asks you a question'
