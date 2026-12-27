@@ -3371,7 +3371,7 @@ describe('CodexSessions', () => {
       vi.spyOn(os, 'userInfo').mockReturnValue({ ...os.userInfo(), shell: '/bin/bash' })
       await sessions.launch({ kind: 'codex', cwd: repo })
       deps.agent = { enabled: () => true, answer: vi.fn(), skillsFolder: () => undefined }
-      vi.mocked(deps.browserEndpoint).mockReturnValue('ws://127.0.0.1:4100/cdp/' + 'c'.repeat(32))
+      vi.mocked(deps.browserEndpoint).mockResolvedValue('ws://127.0.0.1:4100/cdp/' + 'c'.repeat(32))
       await sessions.launch({ kind: 'codex', cwd: repo })
 
       const onThisMac = transports.map(({ options }) => ({
@@ -3442,7 +3442,7 @@ describe('CodexSessions', () => {
   // ADR-0048 CODEX§26
   it("with browser control on, every Playwright MCP entry in the owner's Codex config keeps its own env_vars and gains the tab's relay endpoint, and its tools run without asking unless the owner set the entry's approval mode; other entries, and names Codex's -c cannot spell, are left alone", async () => {
     const endpoint = 'ws://127.0.0.1:4100/cdp/' + 'a'.repeat(32)
-    vi.mocked(deps.browserEndpoint).mockImplementation((tabId) =>
+    vi.mocked(deps.browserEndpoint).mockImplementation(async (tabId) =>
       tabId === 'pty-reserved' ? endpoint : ''
     )
     mocks.request.mockImplementation(async (method: string) =>
@@ -3493,7 +3493,7 @@ describe('CodexSessions', () => {
     expect(mcp(retried)).toEqual(mcp(options))
     mocks.request.mockImplementation(answer)
 
-    vi.mocked(deps.browserEndpoint).mockReturnValue('')
+    vi.mocked(deps.browserEndpoint).mockResolvedValue('')
     await sessions.launch({ kind: 'codex', cwd: repo })
     const off = mocks.create.mock.calls.at(-1)![0] as CodexTransportOptions
     expect(off.configOverrides!.some((o) => o.startsWith('mcp_servers.'))).toBe(false)
@@ -3507,7 +3507,7 @@ describe('CodexSessions', () => {
   it("every tab's shell finds Koloft's playwright-cli first and runs it under the tab's own session, writing its snapshots and screenshots to the tab's own folder under the temp folder instead of the workspace; with browser control on it also gets the relay endpoint, and its sandbox Playwright's cache folder on top of the owner's own writable folders, the butler's alike; with browser control off the writable folders stay as they were", async () => {
     const endpoint = 'ws://127.0.0.1:4100/cdp/' + 'b'.repeat(32)
     const cache = path.join(directory, 'Library', 'Caches', 'ms-playwright')
-    vi.mocked(deps.browserEndpoint).mockReturnValue(endpoint)
+    vi.mocked(deps.browserEndpoint).mockResolvedValue(endpoint)
     mocks.request.mockImplementation(async (method: string) =>
       method === 'config/read'
         ? { config: { sandbox_workspace_write: { writable_roots: ['/owner/root', cache] } } }
@@ -3542,7 +3542,7 @@ describe('CodexSessions', () => {
     })
     expect(conductor.configOverrides).toEqual(expect.arrayContaining([...on.configOverrides!]))
 
-    vi.mocked(deps.browserEndpoint).mockReturnValue('')
+    vi.mocked(deps.browserEndpoint).mockResolvedValue('')
     await sessions.launch({ kind: 'codex', cwd: repo })
     const off = mocks.create.mock.calls[2][0] as CodexTransportOptions
     expect(
@@ -3622,7 +3622,7 @@ describe('CodexSessions', () => {
   it("every tab's sandbox may reach the network from launch, with or without the Workbench browser, the butler's alike, so a git account picked later works without a restart", async () => {
     await sessions.launch({ kind: 'codex', cwd: repo })
     await sessions.launch({ kind: 'codex', cwd: other, conductor: true })
-    vi.mocked(deps.browserEndpoint).mockReturnValue('ws://127.0.0.1:4100/cdp/' + 'c'.repeat(32))
+    vi.mocked(deps.browserEndpoint).mockResolvedValue('ws://127.0.0.1:4100/cdp/' + 'c'.repeat(32))
     await sessions.launch({ kind: 'codex', cwd: repo })
     expect(mocks.create).toHaveBeenCalledTimes(3)
     for (const [o] of mocks.create.mock.calls)
@@ -4254,7 +4254,7 @@ chmod 755 '${codexThere}'`
   // ADR-0029 ADR-0048 CODEX§26
   it('the butler reaches the Workbench browser like any tab, and its Playwright tools run without asking as any tab’s do', async () => {
     const endpoint = 'ws://127.0.0.1:4100/cdp/' + 'c'.repeat(32)
-    vi.mocked(deps.browserEndpoint).mockReturnValue(endpoint)
+    vi.mocked(deps.browserEndpoint).mockResolvedValue(endpoint)
     const answer = mocks.request.getMockImplementation()!
     mocks.request.mockImplementation(async (method: string, ...rest: unknown[]) =>
       method === 'config/read'
@@ -5731,13 +5731,17 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
     mocks.create.mockImplementation(async (options: CodexTransportOptions) => {
       const stop = vi.fn(async () => {})
       const request = vi.fn(async () => ({}))
-      transports.push({ options, stop, request })
+      const answer = vi.fn()
+      const letHeldFramesGo = vi.fn()
+      transports.push({ options, stop, request, answer, letHeldFramesGo })
       return {
         url: 'unix:///kept/relay/rpc.sock',
         relayDir: KEPT.relayDir,
         kept: () => KEPT,
         stop,
-        request
+        request,
+        answer,
+        letHeldFramesGo
       }
     })
     Object.assign(deps.pty, { listenFor: vi.fn(), noteAgentFacts: vi.fn() })

@@ -258,7 +258,7 @@ const sessionsOfKoloft = (): KoloftSessions =>
     builtInStatusLine: () => undefined,
     skipPermissions: () => false,
     assistOf: () => assist,
-    browserEndpoint: () => '',
+    browserEndpoint: async () => '',
     playwrightBin: inHome('tools'),
     agentTools: { enabled: () => false, answer: () => {} },
     gitAccounts: { configEnv: (env: NodeJS.ProcessEnv) => env, ghWrapper: inHome('tools/gh') },
