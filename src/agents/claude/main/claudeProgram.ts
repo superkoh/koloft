@@ -10,6 +10,7 @@ import { forgetClaudeProbe, probeClaude } from './claudeProbe'
 import { CLAUDE_NOT_INSTALLED, claudeOwnCopy, claudeVersionsNow } from './claudeRuntime'
 
 export interface ClaudeForATab {
+  mayMoveFiles?: boolean
   koloftsCopy?: { binary: string; updatesPlugins: boolean }
   toldInTheTab?: string
   toldToThePersonOnce?: ToldOnce
