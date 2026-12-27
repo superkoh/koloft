@@ -77,6 +77,8 @@ function noteOf(h: Omit<PtyHandle, 'proc'>): string {
   return JSON.stringify({ ...noted, pass: passOf(id) })
 }
 
+export const A_PLAIN_SHELL_ENV = 'KOLOFT_UTIL'
+
 interface CreateArgs {
   id?: string
   executable?: string
@@ -255,7 +257,7 @@ export class PtyManager extends EventEmitter {
         misleadsWhatStartsInsideAnAgentsSession(key) ||
         key === 'KOLOFT_NOTICE' ||
         key === 'TERM_SESSION_ID' ||
-        key === 'KOLOFT_UTIL' ||
+        key === A_PLAIN_SHELL_ENV ||
         key === 'KOLOFT_AUX' ||
         key === 'KOLOFT_AUX_TITLE' ||
         key === 'KOLOFT_SESSION_DIR' ||
@@ -282,7 +284,7 @@ export class PtyManager extends EventEmitter {
       }
     }
     const refusesAgents = args.kind === 'shell'
-    if (refusesAgents) env.KOLOFT_UTIL = '1'
+    if (refusesAgents) env[A_PLAIN_SHELL_ENV] = '1'
     if (args.util && args.ownerTabId && this.ptys.has(args.ownerTabId))
       env[OWNING_TAB_ENV] = args.ownerTabId
     if (this.regDir && !refusesAgents) env.KOLOFT_SESSION_DIR = this.regDir

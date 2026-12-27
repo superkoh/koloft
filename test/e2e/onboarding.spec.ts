@@ -663,28 +663,37 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
-  test('T-OB-14g: with a folder pinned, ⌘N at the prompt a failed install left opens a session the person sees: the welcome ends there, bar at the top included, stays away when the install tab closes, and ⌘P and ⌘, work in that session', async ({
+  test('T-OB-14g: with a folder pinned, ⌘N at the prompt an install stopped with Ctrl-C left opens a session the person sees: the welcome ends there, bar at the top included, stays away when the install tab closes, and ⌘P and ⌘, work in that session', async ({
     env
   }) => {
     test.setTimeout(180_000)
     firstRun(env)
     codexInstalledOnlyLater(env)
-    fs.writeFileSync(path.join(env.home, 'fake-tool-installer-fails'), '')
+    const stalls = path.join(env.home, 'fake-tool-installer-stalls')
+    fs.writeFileSync(stalls, '')
     terminalSession(env, env.workspaces.a, 'A one', HOUR)
 
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await page.waitForLoadState('domcontentloaded')
+      await expectStep(page, 1)
+      await agentCard(page, 'Codex').locator('button', { hasText: 'Install' }).click()
+      await expect.poll(() => fs.readFileSync(stalls, 'utf8'), { timeout: 20_000 }).not.toBe('')
+      await expect.poll(() => termIds(page), { timeout: 20_000 }).toHaveLength(1)
+      const [tabId] = await termIds(page)
+      await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
+
       await advanceTo(page, 3)
       await welcome(page).locator('.wl-seg button', { hasText: 'Codex' }).click()
       await primary(page).click()
       await expect(page.locator('.wl-aside')).toBeVisible({ timeout: 20_000 })
-      await expect.poll(() => termIds(page), { timeout: 20_000 }).toHaveLength(1)
-      const [tabId] = await termIds(page)
+      fs.rmSync(stalls)
+      await page.evaluate((id) => window.api.terminal.write(id, '\x03'), tabId)
+      await page.evaluate((id) => window.api.terminal.write(id, 'echo shell-is-back\r'), tabId)
       await expect
-        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
-        .toContain('Could not resolve host')
+        .poll(() => terminalText(page, tabId), { timeout: 20_000 })
+        .toMatch(/^shell-is-back$/m)
 
       await sendShortcut(app, 'shortcut:new-session')
       await expect(wsRows(page, 'ws-a').and(page.locator('.active'))).toHaveCount(1, {

@@ -394,7 +394,13 @@ export function Welcome({
       if (backgroundBusy && pick === signingFor)
         return { label: 'Waiting for your browser…', go: () => undefined, busy: true }
       if (signTabOpen && pick === signingFor)
-        return { label: 'Show the sign-in tab', go: () => setPeek(false) }
+        return {
+          label: 'Show the sign-in tab',
+          go: () => {
+            setPeek(false)
+            useStore.getState().activateTab(signInTabId)
+          }
+        }
       return {
         label: isInstalled(pick)
           ? `Sign in to ${BACKEND_LABEL[pick]}`
@@ -406,7 +412,11 @@ export function Welcome({
   })()
   const steppedAside = !!signInTabId && activeTabId === signInTabId && !peek
   const leftTheTabForASession =
-    !!signInTabId && steppedAsideFor.current === signInTabId && !peek && aSessionIsOnScreen
+    !!signInTabId &&
+    steppedAsideFor.current === signInTabId &&
+    !peek &&
+    !pending &&
+    aSessionIsOnScreen
 
   useLayoutEffect(() => {
     if (steppedAside) steppedAsideFor.current = signInTabId

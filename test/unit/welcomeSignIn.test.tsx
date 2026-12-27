@@ -19,6 +19,7 @@ function anyApi(): unknown {
 }
 
 const beginSignIn = vi.fn(() => new Promise<SignInStart>(() => {}))
+const onStart = vi.fn()
 const own: Record<string, unknown> = {
   sessions: {
     backends: () =>
@@ -47,6 +48,7 @@ const { BACKEND_LABEL, BACKEND_PRODUCT } = await import('../../src/shared/sessio
 afterEach(() => {
   cleanup()
   beginSignIn.mockClear()
+  onStart.mockClear()
 })
 
 async function atStepThree(agent: BackendId, skipPermissions = false): Promise<void> {
@@ -63,7 +65,7 @@ async function atStepThree(agent: BackendId, skipPermissions = false): Promise<v
     ] as unknown as typeof s.workspaceRows,
     settings: { ...s.settings, skipPermissions }
   })
-  render(<Welcome onAddFolder={async () => true} onAddRemote={() => {}} onStart={() => {}} />)
+  render(<Welcome onAddFolder={async () => true} onAddRemote={() => {}} onStart={onStart} />)
   const go = (): HTMLElement => document.querySelector<HTMLElement>('[data-welcome-go]')!
   for (const step of ['2', '3']) {
     await act(async () => {})
@@ -133,6 +135,88 @@ describe('a welcome shown again that stepped aside for an install tab, with a se
     expect(ended()).toBe(true)
     act(() => useStore.getState().removeTab(install.tabId))
     expect(ended()).toBe(true)
+  })
+})
+
+describe('a welcome waiting on a sign-in tab while the person looks at a session already open', () => {
+  const session = {
+    id: 'looked-at-session',
+    kind: 'claude',
+    title: 'A',
+    cwd: '/w',
+    alive: true
+  } as const
+  const signInTab = 'sign-in-tab'
+  const theOneButton = (): HTMLElement => document.querySelector<HTMLElement>('[data-welcome-go]')!
+  const ended = (): boolean => useStore.getState().settings.onboardingSeen
+
+  async function atStepThreeOfAFirstRun(): Promise<void> {
+    const s = useStore.getState()
+    useStore.setState({
+      tabs: [session],
+      activeTabId: session.id,
+      settings: { ...s.settings, onboardingSeen: false }
+    })
+    await atStepThree('codex')
+  }
+  async function signInOpensItsTab(): Promise<void> {
+    beginSignIn.mockResolvedValueOnce({
+      ok: true,
+      progress: {
+        kind: 'codex-home',
+        name: 'Codex',
+        again: false,
+        phase: 'inATab',
+        tab: { tabId: signInTab, cwd: '/' }
+      }
+    })
+    await act(async () => fireEvent.click(theOneButton()))
+    expect(useStore.getState().activeTabId).toBe(signInTab)
+    expect(document.querySelector('.wl-aside')).not.toBeNull()
+  }
+
+  it('Show the sign-in tab brings that tab back on screen, and the welcome does not end', async () => {
+    await atStepThreeOfAFirstRun()
+    await signInOpensItsTab()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the welcome' }))
+    act(() => useStore.getState().activateTab(session.id))
+    fireEvent.click(screen.getByRole('button', { name: /Show the sign-in tab/ }))
+    expect(useStore.getState().activeTabId).toBe(signInTab)
+    expect(document.querySelector('.wl-aside')).not.toBeNull()
+    expect(ended()).toBe(false)
+  })
+
+  it('the first prompt typed on the last screen is kept, and starts its session once the sign-in is done', async () => {
+    await atStepThreeOfAFirstRun()
+    fireEvent.click(screen.getByRole('button', { name: /I’ll sign in later/ }))
+    fireEvent.change(document.querySelector('.wl-ask input')!, {
+      target: { value: 'explain this project' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await signInOpensItsTab()
+    act(() => useStore.getState().activateTab(session.id))
+    expect(ended()).toBe(false)
+
+    vi.useFakeTimers()
+    try {
+      act(() => {
+        useStore.getState().removeTab(signInTab)
+        useStore.getState().setAccounts([
+          {
+            name: 'Codex',
+            kind: 'codex-home',
+            enabled: true,
+            fable: 'unknown',
+            status: 'ok',
+            addedAt: 1
+          }
+        ])
+      })
+      act(() => vi.runAllTimers())
+      expect(onStart).toHaveBeenCalledExactlyOnceWith('/w', 'codex', 'explain this project')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
