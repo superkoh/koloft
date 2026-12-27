@@ -6,9 +6,9 @@ copies, in the order they start:
 2. .koloft/codex-home/sessions -> /ud/remote/box/codex-home/sessions
    flags: --inplace -m --delete --include=*/ --include=rollout-*.jsonl --exclude=*
    a failed copy shows a sync problem: no
-3. .koloft/codex-home/archived_sessions -> /ud/remote/box/codex-home/archived_sessions
-   flags: --inplace -m --delete --include=*/ --include=rollout-*.jsonl --exclude=*
-   a failed copy shows a sync problem: no
-4. .koloft/hook-sessions -> /ud/remote/box/hook-sessions
+3. .koloft/hook-sessions -> /ud/remote/box/hook-sessions
    flags: -I --inplace --delete
    a failed copy shows a sync problem: yes
+4. .koloft/codex-home/archived_sessions -> /ud/remote/box/codex-home/archived_sessions
+   flags: --inplace -m --delete --include=*/ --include=rollout-*.jsonl --exclude=*
+   a failed copy shows a sync problem: no

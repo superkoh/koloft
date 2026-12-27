@@ -151,7 +151,6 @@ export interface KoloftMachines {
   mirrorPulledThisRun(host: string): boolean
   pokeNow(host: string): void
   setupLine(): string | undefined
-  hookSettings(tabId: string): string | undefined
   saidWhenTheMachineWantsAPasswordFirst(refused: BackendId): string
   targets(): { host: string; paths: string[] }[]
   realPath(host: string, pathOnMachine: string): string
@@ -193,7 +192,7 @@ export interface KoloftSessions {
   builtInStatusLine(): StatuslinePaths | undefined
   skipPermissions(): boolean
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
-  browserEndpoint(tabId: string): string
+  browserEndpoint(tabId: string): Promise<string>
   noteKoloftSent(tabId: string, note: SentNote): Promise<void>
   screenLines(tabId: string): Promise<string[] | undefined>
   notice(text: string): void

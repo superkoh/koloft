@@ -1815,7 +1815,7 @@ export default function App(): JSX.Element {
                           {activeTab?.title ?? activeConnectorSetup.connectorName}
                         </span>
                         <span className="acct-note">
-                          Guided setup · credentials go straight to Keychain
+                          Guided setup · Koloft locks the credential
                         </span>
                       </>
                     )}
