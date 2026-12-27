@@ -1113,6 +1113,12 @@ Unless a bullet below says more, it is inferred, not checked.
     hook log. So Koloft lets such a compaction hold the row for 180 s at most: of 491
     compactions in one Mac's transcripts (25 days up to that day) 53 took over 60 s, the
     longest 109 s.
+  - Koloft can read a prompt's own record before that prompt's UserPromptSubmit line in its
+    hook log (same build, 2026-12-27, a busy Mac; seen as a row that stayed "working" 5 s
+    after the Esc in 3 of 3 turns on darwin-arm64 with no other hook on the prompt). In 130
+    of 140 turns on both systems the record's `timestamp` was not older than the whole
+    second the hook wrote as `at`; in the other 10 the hook wrote the next second. So a
+    record that new is the prompt the hook tells of, not a line typed during the turn.
 
   Koloft dependents: the Esc guard (`interruptTurn` in
   `src/agents/claude/main/sessionTracker.ts`) compares the interrupt record's time with

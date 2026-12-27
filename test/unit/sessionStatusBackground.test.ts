@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
+import path from 'path'
 import type { SessionStatus } from '@shared/types'
+import type { SessionEvent } from '@shared/sessionEvent'
+import { mirrorHookDir } from '../../src/main/remote/paths'
+import type { ClaudeBackend, ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -20,6 +24,7 @@ import {
   runtimeOf,
   newTracker,
   sleep,
+  home,
   makeWorkspace,
   writeJsonl,
   appendJsonl,
@@ -903,6 +908,8 @@ describe('Esc interrupt as turn-end: no Stop ever fires, so the interrupt record
 const ENDS_WITHIN_ABOUT_A_SECOND_MS = 2500
 const A_WAITING_LINE_IS_READ_WITHIN_MS = 3000
 const A_SLOWER_COMPACT_MS = 3000
+const SOONER_THAN_THE_LONG_WAIT_MS = 4500
+const WITHIN_THAT_SECOND_MS = 400
 const A_MACHINES_CLOCK_IS_BEHIND_MS = 5000
 const KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS = 6500
 
@@ -923,6 +930,64 @@ async function tabInTurnA(
   await sleep(SCAN_MS * 4)
   runtimeOf(tracker).on('status', (e: { next: SessionStatus }) => edges.push(e.next))
   return { tracker, file, cwd, waitingEdges: () => edges.filter((e) => e === 'waiting').length }
+}
+
+async function hookLogOf(
+  tracker: SessionTracker,
+  tabId: string,
+  onAMachine: boolean
+): Promise<(event: string, more: object) => void> {
+  const { ClaudeBackend } = await import('../../src/agents/claude/main/backend')
+  const userData = fs.mkdtempSync(path.join(home, 'user-data-'))
+  const hooks = onAMachine ? mirrorHookDir(userData, 'devbox') : path.join(userData, 'hooks')
+  fs.mkdirSync(hooks, { recursive: true })
+  const backend: ClaudeBackend = new ClaudeBackend({
+    pty: {
+      get: (id: string) => (id === tabId ? { alive: true } : undefined),
+      pidOf: () => undefined,
+      clearResumeIntent: () => {}
+    },
+    tracker,
+    hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
+    remoteTargets: () => [{ host: 'devbox', paths: [] }],
+    machines: {
+      newInTheMirrorSince: () => 0,
+      sizeInTheMirrorBeforeThisRun: () => 0,
+      mirrorPulledThisRun: () => true
+    },
+    sessionRebound: () => {},
+    store: () => ({ onSessionStart: () => {}, onSessionBound: () => {} }),
+    userData: () => userData,
+    events: (id: string, event: SessionEvent) => backend.observe(id, event)
+  } as unknown as ClaudeBackendDeps)
+  if (onAMachine) backend.watchRemoteHookMirrors()
+  else backend.watchLocalHooks(hooks)
+  return (event, more) => {
+    const line = { tabId, event, sessionId: SID, message: '', tmux: `k-${SID}`, ...more }
+    appendJsonl(path.join(hooks, `${tabId}.status.jsonl`), [line])
+  }
+}
+
+// CC§2
+async function tabInTurnARecordReadFirst(
+  tabId: string,
+  onAMachine: boolean
+): Promise<{
+  tracker: SessionTracker
+  file: string
+  cwd: string
+  inTheHookLog: (event: string, more: object) => void
+}> {
+  const cwd = makeWorkspace()
+  const tracker = newTracker()
+  const file = await bindCaughtUp(tracker, tabId, cwd, initialLines(cwd), onAMachine)
+  const inTheHookLog = await hookLogOf(tracker, tabId, onAMachine)
+  const askedAt = Math.floor(Date.now() / 1000) - 3
+  const timestamp = new Date(askedAt * 1000 + WITHIN_THAT_SECOND_MS).toISOString()
+  appendJsonl(file, [{ ...(promptRec(cwd, 'do A', 'A') as object), timestamp }])
+  await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'working')
+  inTheHookLog('prompt', { at: askedAt })
+  return { tracker, file, cwd, inTheHookLog }
 }
 
 // CC§1 CC§2
@@ -1139,6 +1204,44 @@ describe('the Interrupt hook as turn-end: Claude Code 2.1.335 and later name the
       await waitFor(tracker, (s) => s.tabId === id && s.status === 'waiting', 8000)
     },
     20_000
+  )
+
+  it.each([
+    { where: 'on this Mac', id: 'tabH24', onAMachine: false },
+    { where: 'on a remote machine', id: 'tabH25', onAMachine: true }
+  ])(
+    'a prompt whose record is read before its line in the hook log is not taken for a line typed during the turn, so a stop shows waiting well before the long wait for such a line is over: $where',
+    async ({ id, onAMachine }) => {
+      const { tracker, inTheHookLog } = await tabInTurnARecordReadFirst(id, onAMachine)
+      inTheHookLog('stopped', { promptId: 'A' })
+      await waitFor(
+        tracker,
+        (s) => s.tabId === id && s.status === 'waiting',
+        SOONER_THAN_THE_LONG_WAIT_MS
+      )
+    }
+  )
+
+  it.each([
+    { where: 'on this Mac', id: 'tabH26', onAMachine: false },
+    { where: 'on a remote machine', id: 'tabH27', onAMachine: true }
+  ])(
+    "a line really typed during a turn whose own record was read before its line in the hook log still gets the long wait, so the row never leaves working though that line's record comes late: $where",
+    async ({ id, onAMachine }) => {
+      const { tracker, file, cwd, inTheHookLog } = await tabInTurnARecordReadFirst(id, onAMachine)
+      const seen: SessionStatus[] = []
+      runtimeOf(tracker).on('status', (e: { next: SessionStatus }) => seen.push(e.next))
+      inTheHookLog('prompt', { at: Math.floor(Date.now() / 1000) })
+      inTheHookLog('stopped', { promptId: 'A' })
+
+      await sleep(A_WAITING_LINE_IS_READ_WITHIN_MS)
+      appendJsonl(file, [promptRec(cwd, 'then do B', 'B')])
+      await sleep(KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS - A_WAITING_LINE_IS_READ_WITHIN_MS)
+      expect({ row: status(tracker, id), seen }).toEqual({ row: 'working', seen: [] })
+
+      inTheHookLog('stopped', { promptId: 'B' })
+      await waitFor(tracker, (s) => s.tabId === id && s.status === 'waiting')
+    }
   )
 
   it.each([

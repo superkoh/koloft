@@ -705,6 +705,8 @@ interface Tracked {
   lastInterruptTs: number
   promptIdsRead: string[]
   aLineCameDuringTheTurn: boolean
+  itsMachineSaysItWasAskedAt?: number
+  lastPromptReadAt: number
   stoppedByItsHook?: { promptId: string; statusSeq: number }
   levelsShown: LevelSet[]
   levelTyped?: LevelSet
@@ -863,6 +865,7 @@ export class SessionTracker extends EventEmitter<{
       lastInterruptTs: 0,
       promptIdsRead: [],
       aLineCameDuringTheTurn: false,
+      lastPromptReadAt: 0,
       levelsShown: [],
       rootPinAwaitingCatchup: false,
       turns: new TurnLog(),
@@ -915,6 +918,11 @@ export class SessionTracker extends EventEmitter<{
     if (t && typeof atSeconds === 'number') t.lastStopAt = atSeconds * 1000
   }
 
+  noteWhenItWasAsked(tabId: string, atSeconds: unknown): void {
+    const t = this.tracked.get(tabId)
+    if (t) t.itsMachineSaysItWasAskedAt = Number(atSeconds) * 1000
+  }
+
   receive(tabId: string, event: SessionEvent): void {
     // CC§14
     if (event.type === 'notify' && this.dialogJustClosed?.(tabId)) return
@@ -929,7 +937,9 @@ export class SessionTracker extends EventEmitter<{
       if (event.type === 'stop') this.asksInTheBrowser(tabId)
     }
     if (event.type === 'prompt' && t) {
-      t.aLineCameDuringTheTurn = !this.runtime.turnOver(tabId)
+      // CC§2
+      const itsOwnRecordWasReadFirst = t.lastPromptReadAt >= (t.itsMachineSaysItWasAskedAt ?? NaN)
+      t.aLineCameDuringTheTurn = !this.runtime.turnOver(tabId) && !itsOwnRecordWasReadFirst
       if (!t.promptSinceLastStop) t.openWhenTheNextPromptCame = t.turns.open()
       t.promptSinceLastStop = true
       t.promptedSinceBind = true
@@ -2151,6 +2161,7 @@ export class SessionTracker extends EventEmitter<{
         const activity = this.ingestLine(t, line)
         if (activity === 'user') {
           lastPromptAt = t.lastTalkAt
+          t.lastPromptReadAt = t.lastTalkAt
           sawInterrupt = false
         } else if (activity === 'assistant') lastAnswerAt = t.lastTalkAt
         else if (activity === 'interrupt') sawInterrupt = true
