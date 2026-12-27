@@ -11,8 +11,17 @@ const TMUX_ATTACHES = '\x1b[?1049h\x1b[?1h\x1b=\x1b[H\x1b[2J'
 const THE_LINE_CLEARS_THE_SCREEN =
   '\x1b[?1000l\x1b[?1004l\x1b[?2004l\x1b[?25h\x1b[?1049l\x1b[H\x1b[2J'
 const RETRIES = `${THE_LINE_CLEARS_THE_SCREEN}${RECONNECT_NOTICE}\r\n`
+const TURNS_BRACKETED_PASTE_ON = '\x1b[?2004h'
 const SSHS_LAST_WORDS = 'client_loop: send disconnect: Broken pipe\r\n'
 const AGENT = 'agent is ready\r\n> '
+const BACK = TMUX_ATTACHES + AGENT
+const BACK_TORN_IN_ITS_FIRST_CODE = [
+  ...Array.from({ length: '\x1b[?1049h'.length - 1 }, (_, i) => [
+    BACK.slice(0, i + 1),
+    BACK.slice(i + 1)
+  ]),
+  [...BACK]
+]
 const SSH_ASKS = "kuser@box's password: "
 const SSH_GIVES_UP_AFTER_MS = 60_000
 const THE_LINE_WAITS_MS = 2_000
@@ -181,15 +190,21 @@ describe('the reconnect screen of a remote tab says what was typed while its lin
     expect(readableKeys(writes)).toBe(shown)
   })
 
-  it('a paste can neither push the notice out of view nor run its own escape codes on the reconnect screen', async () => {
+  it.each([
+    [
+      'a paste of many lines, whose escape codes do not run there',
+      `\x1b[200~${['first \x1b[2J\x1b]0;x\x07line', ...Array(500).fill('another line')].join('\r')}\x1b[201~`,
+      /first .*line/
+    ],
+    ['a long message in Chinese', '请把测试也跑一遍'.repeat(250), /请把测试也跑一遍/]
+  ])('the notice stays in view above %s', async (_, typed, itsStart) => {
     const tab = await remoteTab()
-    const pasted = ['first \x1b[2J\x1b]0;x\x07line', ...Array(500).fill('another line')].join('\r')
-    tab.line.typed(`\x1b[200~${pasted}\x1b[201~`)
+    tab.line.typed(typed)
     await tab.sshGivesUp()
     const screen = inView().join('\n')
     expect(screen).toContain(RECONNECT_NOTICE)
     expect(screen).toContain(MAY_NOT)
-    expect(screen).toMatch(/first .*line/)
+    expect(screen).toMatch(itsStart)
     expect(screen).toMatch(/more characters/)
   })
 
@@ -245,12 +260,7 @@ describe('the reconnect screen of a remote tab says what was typed while its lin
   })
 
   it('wherever the pty tears the code with which the session takes the screen back, the list is erased first and the session gets every byte in order', async () => {
-    const back = TMUX_ATTACHES + AGENT
-    const tornAt = Array.from({ length: '\x1b[?1049h'.length - 1 }, (_, i) => [
-      back.slice(0, i + 1),
-      back.slice(i + 1)
-    ])
-    for (const pieces of [...tornAt, [...back]]) {
+    for (const pieces of BACK_TORN_IN_ITS_FIRST_CODE) {
       term.reset()
       const tab = await remoteTab()
       tab.types(WORDS)
@@ -264,10 +274,44 @@ describe('the reconnect screen of a remote tab says what was typed while its lin
           .shown()
           .slice(before.length)
           .replace(/^(?:\x1b\[(?:H|2J|3J))+/, '')
-      ).toBe(back)
+      ).toBe(BACK)
       expect(textOf(term.buffer.normal)).not.toContain(WORDS)
       expect(tab.line.listed).toBe(false)
     }
+  })
+
+  it('with no list to erase, the screen gets exactly the bytes that came, however the pty tears them', async () => {
+    for (const pieces of [...BACK_TORN_IN_ITS_FIRST_CODE, [...BACK, ...RETRIES, ...BACK]]) {
+      const tab = await remoteTab(undefined, 'Welcome\r\n')
+      for (const piece of pieces) tab.line.said(piece)
+      expect(tab.shown()).toBe('Welcome\r\n' + pieces.join(''))
+    }
+  })
+
+  it('two retries and the session coming back in one piece of output draw the list after each notice and never on the screen of the agent', async () => {
+    const tab = await remoteTab()
+    tab.types(WORDS)
+    await passes(SSH_GIVES_UP_AFTER_MS)
+    await tab.says(RETRIES + RETRIES + BACK)
+    const afterEachNotice = tab.shown().split(RECONNECT_NOTICE).slice(1)
+    expect(afterEachNotice).toHaveLength(2)
+    for (const drawn of afterEachNotice) expect(drawn).toMatch(/^\s*\[Koloft\] What you typed last/)
+    expect(inView().join('\n')).toContain(WORDS)
+    await passes(3_500)
+    expect(textOf(term.buffer.active)).toContain('agent is ready')
+    expect(textOf(term.buffer.active)).not.toContain(WORDS)
+    expect(textOf(term.buffer.normal)).not.toContain(WORDS)
+  })
+
+  it('a paste made while the list still covers the session that is back goes as one paste, as the terminal hears at once that the agent takes pastes', async () => {
+    const tab = await remoteTab()
+    tab.types(WORDS)
+    await tab.sshGivesUp()
+    expect(term.modes.bracketedPasteMode).toBe(false)
+    await tab.says(TMUX_ATTACHES + TURNS_BRACKETED_PASTE_ON + AGENT)
+    expect(term.modes.bracketedPasteMode).toBe(true)
+    expect(inView().join('\n')).toContain(WORDS)
+    expect(inView().join('\n')).not.toContain('agent is ready')
   })
 
   it('a key pressed once the line is back brings the session at once; one pressed before that, a mouse move or an answer of the terminal does not cost the list', async () => {
@@ -369,6 +413,11 @@ describe('no character of what may be a password is kept or shown', () => {
 
   it.each<[string, () => Promise<string[] | undefined>, number]>([
     ['the screen could not be looked at', async () => undefined, SSH_GIVES_UP_AFTER_MS],
+    [
+      'the screen was still blank, in a window just opened again',
+      async () => Array(30).fill(''),
+      SSH_GIVES_UP_AFTER_MS
+    ],
     ['the line ended before the screen was looked at', async () => inView(), 100],
     [
       'the line ended before the look was answered',

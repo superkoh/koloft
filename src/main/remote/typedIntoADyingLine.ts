@@ -8,8 +8,8 @@ const NO_ANSWER_FOR_THIS_LONG_IS_WORTH_A_LOOK_MS = 1000
 const LIST_IS_READ_WITHIN_MS = 10_000
 // PLATFORM§35
 const TMUX_STILL_TAKES_THE_TERMINALS_ANSWERS_MS = 3000
-const MOST_LINES_LISTED = 12
-const MOST_CHARACTERS_LISTED = 1000
+const MOST_LINES_LISTED = 10
+const MOST_CHARACTERS_LISTED = 700
 
 // PLATFORM§83
 const TMUX_TAKES_THE_SCREEN = '\x1b[?1049h'
@@ -19,6 +19,7 @@ const TURNS_OF_THE_LINE = new RegExp(
   `\\x1b\\[\\?1049[hl]|${RECONNECT_NOTICE.replace(/[[\]]/g, '\\$&')}\\r?\\n`,
   'g'
 )
+const PASTE_SWITCHES = /\x1b\[\?2004[hl]/g
 const START_OF_A_TURN = /\x1b(?:\[(?:\?\d*)?)?$/
 const LONGEST_TURN_LESS_ONE = RECONNECT_NOTICE.length + 1
 
@@ -157,28 +158,28 @@ export class TypedIntoADyingLine {
     this.unfinished = (this.listed && START_OF_A_TURN.exec(whole)?.[0]) || ''
     const output = whole.slice(0, whole.length - this.unfinished.length)
     const seen = this.tail + output
-    const turns = [...seen.matchAll(TURNS_OF_THE_LINE)].filter(
-      (turn) => turn.index + turn[0].length > this.tail.length
-    )
+    const before = this.tail.length
     this.tail = seen.slice(-LONGEST_TURN_LESS_ONE)
     if (this.attached) this.somethingAnswered()
-    let shown = output
-    for (const [turn] of turns) {
+    let from = before
+    for (const { 0: turn, index } of seen.matchAll(TURNS_OF_THE_LINE)) {
+      const end = index + turn.length
+      if (end <= before) continue
       if (turn === TMUX_TAKES_THE_SCREEN) {
-        if (this.listed) {
-          shown = ERASE_THE_LIST + shown
-          this.leaveTheListUpForAMoment()
-        }
+        const attaches = Math.max(from, index)
+        this.pass(seen.slice(from, attaches))
+        from = attaches
+        if (this.listed) this.leaveTheListUpForAMoment()
         this.list = undefined
         this.attached = true
       } else if (turn === TMUX_GIVES_THE_SCREEN_BACK) this.attached = false
       else if (!this.attached) {
         this.makeTheList()
-        shown += this.list ?? ''
+        this.pass(seen.slice(from, end) + (this.list ?? ''))
+        from = end
       }
     }
-    if (this.heldBack) this.heldBack.push(shown)
-    else this.show(shown)
+    this.pass(seen.slice(from))
   }
 
   showWhatIsHeldBack(): void {
@@ -192,6 +193,14 @@ export class TypedIntoADyingLine {
     this.showWhatIsHeldBack()
     this.attached = false
     this.forget()
+  }
+
+  private pass(output: string): void {
+    if (!output) return
+    if (!this.heldBack) return this.show(output)
+    this.heldBack.push(output)
+    const switches = output.match(PASTE_SWITCHES)
+    if (switches) this.show(switches.join(''))
   }
 
   private somethingAnswered(): void {
@@ -208,7 +217,8 @@ export class TypedIntoADyingLine {
     const stillSilent = (): boolean => this.attached && silence === this.now
     if (!stillSilent()) return
     const screen = await this.screen()
-    silence.screenAsksForNoSecret = stillSilent() && !!screen && !mayAskForASecret(screen)
+    silence.screenAsksForNoSecret =
+      stillSilent() && !!screen?.join('').trim() && !mayAskForASecret(screen)
     if (!silence.screenAsksForNoSecret) silence.keys = []
   }
 
@@ -217,8 +227,8 @@ export class TypedIntoADyingLine {
       TMUX_STILL_TAKES_THE_TERMINALS_ANSWERS_MS,
       this.listedAt + LIST_IS_READ_WITHIN_MS - Date.now()
     )
-    if (ms <= 0) return
-    this.heldBack = []
+    if (ms <= 0) return this.show(ERASE_THE_LIST)
+    this.heldBack = [ERASE_THE_LIST]
     this.holding = setTimeout(() => this.showWhatIsHeldBack(), ms)
   }
 
