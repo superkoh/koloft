@@ -3351,6 +3351,13 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   only questions the outer terminal got, both in Koloft's off-screen pass-through list
   (2026-11-12, the `agy-a-img` and `koloft-muse-probe-1411` Docker images, Debian's tmux
   3.3a, 1 run each).
+- **tmux 3.3a takes the terminal's late answer to its attach question for about 5 s; a
+  later one goes to the pane as keys.** `tmux new-session` whose pane ran `stty raw -echo;
+  cat -v > file`, in a python pty that answered `ESC[>c` with `ESC[>0;276;0c` after a
+  delay: at 1, 3, 4 and 4.7 s the pane got nothing, at 5.5 and 7 s it got the whole answer.
+  So output that holds the question may not be kept from the terminal for longer.
+  (2026-12-27, Debian's tmux 3.3a in the e2e Docker ssh lab image, `-f /dev/null`,
+  `TERM=xterm-256color`, 1 run each.)
 - **`tmux -L <socket> ls -F '#S'` tells "no session runs" from other failures only by
   its words; every failure exits 1.** With sessions it prints one name a line and exits
   0. With no socket folder yet (as after a reboot) it prints `error connecting to
