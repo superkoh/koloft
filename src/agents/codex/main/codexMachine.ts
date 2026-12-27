@@ -396,7 +396,7 @@ ${ENSURE_CODEX_SH}`
 // CODEX§16 PLATFORM§33
 const pathOfALoginShell = (loginShell: string): string =>
   `login_path="" said="$(mktemp)" && {
-KOLOFT_LOGIN_PATH_FILE="$said" ${loginShell} 'printf %s "$PATH" > "$KOLOFT_LOGIN_PATH_FILE"' </dev/null >/dev/null 2>&1
+KOLOFT_CODEX_PATH_FILE="$said" ${loginShell} 'printf %s "$PATH" > "$KOLOFT_CODEX_PATH_FILE"' </dev/null >/dev/null 2>&1
 login_path="$(cat "$said")"
 rm -f "$said"
 }
