@@ -1609,6 +1609,15 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
       its last `ask_question` result either is `ERROR` with `"user cancelled
       ask_question"` or is `DONE` with every `A<n>:` line equal to `User Skipped`, so
       both local and remote Antigravity tabs stop nudging until the owner speaks again.
+    - **A question open for more than about 10 s gets a `Duration:` line too, skipped or
+      answered.** agy 1.6.4 (build `1.6.4-4620199824064512`, Linux arm64 from the
+      manifest, sha512 checked), Docker `--network none` (`koloft-probe-muse-agy`, tmux
+      160×50), a fresh `--gemini_dir` with onboarding and trust seeded, a fake Gemini
+      server, keys by `tmux send-keys`, 2026-12-27, one run each. Esc on one question
+      open 11 s wrote `Created At: …\nCompleted At: …\nDuration: 11s\nA1: User Skipped`;
+      two questions skipped the same `Duration: 11s\nA1: User Skipped\nA2: User Skipped`;
+      open 76 s `Duration: 1m16s`; `1` pressed at 11 s `Duration: 11s\nA1: Apple`. Open 1,
+      2, 3, 4, 5, 7 and 9 s: no such line. Between 9 and 11 s: not probed.
 - **In the transcript a question's `args.questions` is JSON text, not a list.** 2026-12-21,
   169 `ask_question` calls in this Mac's own transcripts: `tool_calls[].args` is
   `{"questions": "[{\"question\":…,\"options\":[…],\"is_multi_select\":…}]"}` in every one.

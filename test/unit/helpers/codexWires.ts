@@ -1,6 +1,3 @@
-export interface CodexWire {
-  onFrame(direction: 'client' | 'server', frame: unknown): void
-  observes(direction: 'client' | 'server', head: { method?: string; replyTo?: unknown }): boolean
-}
+import type { CodexWire } from './codexScreen'
 
 export const codexWires: CodexWire[] = []

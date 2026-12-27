@@ -587,7 +587,7 @@ describe('the transcript (AGY§8)', () => {
   })
 
   // AGY§14
-  it('marks a turn cutShort as interrupted when its ask_question was skipped on every question or cancelled, and clears it on the next turn', async () => {
+  it('marks a turn cutShort as interrupted when its ask_question was skipped on every question, with or without a line saying how long it took, or cancelled, and clears it on the next turn', async () => {
     const follower = new TranscriptFollower(transcript)
     const askCall = { name: 'ask_question', args: { questions: '[]' } }
     const stamped = (body: string) =>
@@ -606,7 +606,11 @@ describe('the transcript (AGY§8)', () => {
     appendTranscript(transcript, [
       { type: 'USER_INPUT', content: ownerTyped('two questions') },
       { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
-      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped\nA2: User Skipped') },
+      {
+        type: 'GENERIC',
+        status: 'DONE',
+        content: stamped('Duration: 11s\nA1: User Skipped\nA2: User Skipped')
+      },
       { type: 'PLANNER_RESPONSE', content: 'Both skipped.' }
     ])
     expect((await follower.catchUp()).turns).toMatchObject([

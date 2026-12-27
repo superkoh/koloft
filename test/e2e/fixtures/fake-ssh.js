@@ -11,7 +11,18 @@ process.umask(UBUNTU_USER_PRIVATE_GROUP_UMASK)
 const STATE = process.env.KOLOFT_FAKE_SSH_STATE || path.join(process.env.HOME, 'fake-ssh')
 const cfg = JSON.parse(fs.readFileSync(path.join(STATE, 'config.json'), 'utf8'))
 const argv = process.argv.slice(2)
+// PLATFORM§33
+const COMMAND_IS_THE_FIRST_LINE_OF_THE_INPUT = /\bread -r (\w+) && eval "\$\1"/
+if (COMMAND_IS_THE_FIRST_LINE_OF_THE_INPUT.test(argv[argv.length - 1]))
+  argv[argv.length - 1] = firstLineOfTheInputLeavingTheRest()
 const remoteCmd = argv[argv.length - 1] || ''
+
+function firstLineOfTheInputLeavingTheRest() {
+  const line = []
+  const byte = Buffer.alloc(1)
+  while (fs.readSync(0, byte) === 1 && byte[0] !== 0x0a) line.push(byte[0])
+  return Buffer.from(line).toString('utf8')
+}
 
 function log(rec) {
   try {
