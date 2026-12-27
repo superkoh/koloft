@@ -45,6 +45,7 @@ const OWNER = { id: '555', username: 'letian' }
 const CHANNEL = '222'
 const CHANNEL_NAME = 'koloft-all'
 const BACKGROUND_CONNECT_MS = 45_000
+const BUTLER_STARTS_AND_ANSWERS_MS = 60_000
 const A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS = 180_000
 const PAST_TWO_IDLE_MIRROR_PULLS_YET_BEFORE_CLAUDES_IDLE_NOTICE_MS = 45_000
 const CONDUCTOR_SCREEN_DRAWS_AFTER_IT_IS_SHOWN_MS = 2000
@@ -331,6 +332,10 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser')
       },
       async ({ page, lab, fake }) => {
+        fake.say(OWNER, 'hello there')
+        await expect
+          .poll(() => said(fake).join('\n'), { timeout: BUTLER_STARTS_AND_ANSWERS_MS })
+          .toContain('[Discord] hello there')
         const before = await termIds(page)
         await newSessionInWith(page, 'kt-key', 'Antigravity')
         let tabId = ''

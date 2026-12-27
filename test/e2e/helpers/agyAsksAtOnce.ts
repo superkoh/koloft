@@ -177,7 +177,7 @@ export async function realAgysAsksOfOneReplyAreAnsweredOneByOne(
     let file = ''
     await expect
       .poll(async () => {
-        const named = await rowOfTab(page, agyTab).locator('.ws-tab-act').innerText()
+        const [named] = await rowOfTab(page, agyTab).locator('.ws-tab-act').allInnerTexts()
         const inTheBox = await commandInRealAgysBox(page, agyTab)
         file = inTheBox?.slice('touch '.length) ?? ''
         return named === `Wants to run: ${inTheBox}` && !gone.includes(file)
