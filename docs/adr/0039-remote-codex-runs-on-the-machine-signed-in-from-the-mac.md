@@ -12,6 +12,16 @@ environment.
 unix://…` on the machine (setsid, nohup), with that tab's `KOLOFT_TAB_ID`, its worktree's
 port offset and its config, in one shared `~/.koloft/codex-home` that holds no
 `auth.json`, so every thread on that machine sits in one place whatever account ran it.
+That home's `sessions/`, `archived_sessions/` and `thread-writer-locks/` are links to those of
+the machine's `~/.codex`, as each account home's session folders are on the Mac (CODEX§15), so a
+session started there with plain `codex` is in Koloft's list and the other way round, and Codex
+itself refuses to open one thread from both. Every start of a server there first joins what is still
+apart: it gives each file a second name (a hard link) in `~/.codex`, and only once all have one puts
+the link in place, so a server that is writing goes on writing the same file, and a join that broke
+off goes on at the next start. A file both sides have in two versions stays twice: the newer one is
+listed, the older one is kept beside it with `.older` in its name. When a file cannot get its second
+name (another disk, no right to write), nothing is replaced and the list stays as it was. A
+`CODEX_HOME` the person set elsewhere is not looked at, as with their `config.toml`.
 The TUI runs on the Mac with `--remote` on Koloft's relay; the relay reaches the server
 through `ssh … codex app-server proxy`, speaks WebSocket over that line, and after a drop
 opens a new line and resumes the thread. After the TUI's `initialized` the relay signs
@@ -64,3 +74,7 @@ the server, and the message would run twice.
   the screen up while the turn works or hold a screen whose server is gone.
 - Copying `auth.json` to the machine, or `codex login` there: a refresh token on the
   machine, and a sign-in per machine per account.
+- Copying the sessions into `~/.codex` instead of a hard link, which would also work across
+  disks: a server that has a session open goes on writing the old copy, and those lines are lost.
+- A second app-server on `~/.codex` for the list alone: opening such a session in a tab still
+  needs it in Koloft's home.
