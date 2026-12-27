@@ -663,7 +663,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
-  test('T-OB-14g: with a folder pinned, ⌘N at the prompt a failed install left opens a session the person sees, not one behind the welcome', async ({
+  test('T-OB-14g: with a folder pinned, ⌘N at the prompt a failed install left opens a session the person sees: the welcome ends there, bar at the top included, stays away when the install tab closes, and ⌘P and ⌘, work in that session', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -692,6 +692,20 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       })
       await waitForCalls(env, 1)
       await expect(welcome(page)).toHaveCount(0)
+      await expect(page.locator('.wl-aside')).toHaveCount(0)
+      await expect.poll(() => settingsOnDisk(env).onboardingSeen).toBe(true)
+
+      await page.evaluate((id) => window.api.terminal.write(id, 'exit\r'), tabId)
+      await expect.poll(() => termIds(page), { timeout: 20_000 }).not.toContain(tabId)
+      await expect(welcome(page)).toHaveCount(0)
+
+      await sendShortcut(app, 'shortcut:command-palette')
+      const palette = page.locator('.modal.palette')
+      await expect(palette.getByRole('textbox', { name: 'Ask or jump' })).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(palette).toHaveCount(0)
+      await sendShortcut(app, 'shortcut:open-settings')
+      await expect(page.locator('.settings-modal')).toBeVisible()
     } finally {
       await quitAndClose(app)
     }

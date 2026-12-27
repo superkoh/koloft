@@ -91,6 +91,51 @@ describe('welcome step 3', () => {
   })
 })
 
+describe('a welcome shown again that stepped aside for an install tab, with a session already open', () => {
+  const session = {
+    id: 'open-session',
+    kind: 'claude',
+    title: 'A',
+    cwd: '/w',
+    alive: true
+  } as const
+  const install = { tabId: 'install-tab', cwd: '/' }
+
+  async function steppedAside(): Promise<void> {
+    const s = useStore.getState()
+    useStore.setState({
+      tabs: [session],
+      activeTabId: session.id,
+      welcomeReplay: true,
+      settings: { ...s.settings, onboardingSeen: false }
+    })
+    await atStepThree('codex')
+    act(() => useStore.getState().openSignInTab(install, 'Install Codex'))
+    expect(document.querySelector('.wl-aside')).not.toBeNull()
+    expect(document.querySelector('.wl')).toBeNull()
+  }
+  const ended = (): boolean => {
+    const s = useStore.getState()
+    return !s.welcomeReplay && s.settings.onboardingSeen
+  }
+
+  it('comes back when that tab closes by itself, though the session is then the tab on screen', async () => {
+    await steppedAside()
+    act(() => useStore.getState().removeTab(install.tabId))
+    expect(useStore.getState().activeTabId).toBe(session.id)
+    expect(document.querySelector('.wl')).not.toBeNull()
+    expect(ended()).toBe(false)
+  })
+
+  it('ends for good once the person goes from that tab to the session, so the tab closing later cannot bring it back', async () => {
+    await steppedAside()
+    act(() => useStore.getState().activateTab(session.id))
+    expect(ended()).toBe(true)
+    act(() => useStore.getState().removeTab(install.tabId))
+    expect(ended()).toBe(true)
+  })
+})
+
 describe('welcome last step: the words about asking are the picked agent’s own', () => {
   for (const agent of ['claude', 'codex', 'agy'] as const) {
     it(`for ${agent}, both while sessions ask and while they do not`, async () => {
