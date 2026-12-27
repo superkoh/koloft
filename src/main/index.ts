@@ -363,6 +363,7 @@ import {
   type ScriptRunner
 } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
+import { verifyCallerStillWaiting } from './callerLiveness'
 import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
 import {
@@ -2341,15 +2342,27 @@ const sessionDeps: SessionVerbDeps = {
       : whatClosingWouldLose(target, undefined, waitUntil)
   },
   closeSoon: (inOrder, tellStarter) =>
-    setTimeout(async () => {
-      for (const target of inOrder) {
-        const tell = (text: string): void => {
+    setTimeout(
+      () =>
+        void closeInOrder(inOrder, (target, text) => {
           tellTheOwner(text)
           tellStarter(target, text)
-        }
-        if (!(await closeOrTell(target, tell))) return
-      }
-    }, CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS),
+        }),
+      CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS
+    ),
+  closeNow: async (inOrder, askedBy, tell) => {
+    const closed = await closeInOrder(inOrder, (target, text) => {
+      if (isButlerNow(askedBy)) sendToRenderer(CH.toast.show, text)
+      else tellTheOwner(text)
+      tell(target, text)
+    })
+    const oneIsBackInTheList = closed.length < inOrder.length
+    if (oneIsBackInTheList) await workspaceMgr?.whenScanned()
+    return closed
+  },
+  answerReaches: async ({ session, stillWaiting }) =>
+    (!session.remote || machineReach.connected(session.remote.host)) &&
+    verifyCallerStillWaiting(stillWaiting),
   overseer: {
     is: isButlerNow,
     peerName: () => asPeerName(butlerNameNow()),
@@ -4165,7 +4178,8 @@ app.whenReady().then(() => {
       everySessionThatRanOnIsBack && rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
     killTab: (tabId) => void killTabPty(tabId),
-    stillWorking: (tabId) => runtime.stillWorking(tabId),
+    stillWorking: async (tabId) =>
+      sessionCommand.aMessageIsOnItsWay(tabId) || runtime.stillWorking(tabId),
     parkedWork: (tabId) => {
       if (projectSettingsAsks.asksOn(tabId).length) return [THE_OWNERS_ANSWER_ON_ITS_SETTINGS]
       const parked = runtime.parkedWork(tabId)
@@ -4993,6 +5007,10 @@ async function endAndRemove(
   if (tabId) sendToRenderer(CH.tab.killedByMain, tabId)
   if (liveTabId) {
     await killTabPty(liveTabId)
+    if (!machine && ptyMgr.get(liveTabId)?.alive) {
+      tell(`Koloft could not end ${target.title}, so it did not close it.`)
+      return false
+    }
   } else if (runningWithNoTabOn) {
     void sessionBackends.endOnTheMachine(runningWithNoTabOn, target.sessionId)
   } else if (allSessions().some((s) => s.alive && s.sessionId === target.sessionId)) {
@@ -5102,6 +5120,18 @@ function closeOrTell(target: ClosableSession, tell: (text: string) => void): Pro
     tell(`${target.title}: ${String(error)}`)
     return false
   })
+}
+
+async function closeInOrder(
+  inOrder: ClosableSession[],
+  tell: (target: ClosableSession, text: string) => void
+): Promise<ClosableSession[]> {
+  const closed: ClosableSession[] = []
+  for (const target of inOrder) {
+    if (!(await closeOrTell(target, (text) => tell(target, text)))) break
+    closed.push(target)
+  }
+  return closed
 }
 
 async function whatClosingTheRunWouldLose(
