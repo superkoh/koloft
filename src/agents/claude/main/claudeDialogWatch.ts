@@ -3,7 +3,7 @@ import { PROGRAM_STATUS_REPLY, ProgramStatusParser } from '../../../main/program
 export interface ClaudeDialogWatchDeps {
   watchedProcess(tabId: string): object | undefined
   reply(tabId: string, text: string): void
-  dialogShown(tabId: string, onScreen: boolean): void
+  dialogShown(tabId: string, onScreen: boolean, words?: string): void
   closed(tabId: string, stateAfter: string): void
   drawn(tabId: string): void
 }
@@ -52,7 +52,7 @@ export class ClaudeDialogWatch {
       if (dialog !== w.dialog) {
         if (!dialog) w.dialogLeftAt = Date.now()
         w.dialog = dialog
-        this.d.dialogShown(tabId, dialog)
+        this.d.dialogShown(tabId, dialog, next)
       }
       if (left) this.d.closed(tabId, state)
       if (drawn) this.d.drawn(tabId)

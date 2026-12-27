@@ -240,7 +240,8 @@ export interface MachineSetup {
     tabId: string,
     machineDir: string,
     allowKoloft: boolean,
-    playwrightServers: string[]
+    playwrightServers: string[],
+    mayMoveFiles: boolean
   ) => Record<string, unknown>
 }
 

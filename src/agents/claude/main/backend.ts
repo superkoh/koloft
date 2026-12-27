@@ -121,6 +121,7 @@ import type { RestsWhen } from '../../../main/terminals/wire'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { listAccounts } from '../../../main/accounts'
 import { SESSION_ID_RE } from './claudeArgs'
+import { isAJobThatMayEditFiles } from './jobMoves'
 import {
   claudeTrustsFolderHere,
   claudeTrustsFolderOnMachine,
@@ -404,6 +405,7 @@ interface ClaudeTabFacts {
   ownPick?: OwnPick
   pickedSkipFlag: boolean
   launchedBypassing: boolean
+  mayMoveFiles?: boolean
   launchedIn?: LaunchedIn
 }
 
@@ -445,6 +447,7 @@ export class ClaudeBackend implements SessionBackend {
   private leavingTab?: string
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
+  private jobsThatMayMoveFiles = new Set<string>()
   private beingResumed = new Set<string>()
   private takesMessagesOfAnyClass = new Set<string>()
   private launchedIn = new Map<string, LaunchedIn>()
@@ -802,6 +805,7 @@ export class ClaudeBackend implements SessionBackend {
     if (known.shimRegistration) this.shimRegistrationOf.set(tabId, known.shimRegistration)
     if (known.pickedSkipFlag) this.pickedSkipFlag.add(tabId)
     if (known.launchedBypassing) this.launchedBypassing.add(tabId)
+    if (known.mayMoveFiles) this.jobsThatMayMoveFiles.add(tabId)
     if (known.workspace) this.launchedInWorkspace.set(tabId, known.workspace)
     if (known.account) tracker.setPickedAccount(tabId, known.account.name, known.account.kind)
     tracker.setOwnPick(tabId, known.ownPick ?? {})
@@ -842,8 +846,13 @@ export class ClaudeBackend implements SessionBackend {
       ownPick: info?.ownPick,
       pickedSkipFlag: this.pickedSkipFlag.has(tabId),
       launchedBypassing: this.launchedBypassing.has(tabId),
+      mayMoveFiles: this.jobsThatMayMoveFiles.has(tabId),
       launchedIn: this.launchedIn.get(tabId)
     }
+  }
+
+  isAJobThatMayMoveFiles(tabId: string): boolean {
+    return this.jobsThatMayMoveFiles.has(tabId)
   }
 
   hasTab(tabId: string): boolean {
@@ -1175,6 +1184,7 @@ export class ClaudeBackend implements SessionBackend {
     this.noLongerStarting(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
+    this.jobsThatMayMoveFiles.delete(tabId)
     this.takesMessagesOfAnyClass.delete(tabId)
     this.commandsNotTakenYet.delete(tabId)
     this.launchedIn.delete(tabId)
@@ -2126,6 +2136,7 @@ export class ClaudeBackend implements SessionBackend {
     // ADR-0028
     if (spec.permission === 'bypass' || machine?.skipsPermissionChecks)
       this.launchedBypassing.add(handle.id)
+    if (isAJobThatMayEditFiles(spec)) this.jobsThatMayMoveFiles.add(handle.id)
     if (plan.conductor) this.takesMessagesOfAnyClass.add(handle.id)
     if (machine) {
       this.forgetHookReports(machine.hookMirror, handle.id)
@@ -2196,7 +2207,8 @@ export function machineHookSettings(
   machineDir: string,
   statusline: boolean,
   allowKoloft: boolean,
-  playwrightServers: string[] = []
+  playwrightServers: string[] = [],
+  mayMoveFiles = false
 ): Record<string, unknown> {
   const remoteStatusLine: StatusLineSetting | undefined = statusline
     ? { type: 'command', command: dq(`${machineDir}/${CLAUDE_STATUS_LINE_FILE}`), padding: 0 }
@@ -2204,7 +2216,8 @@ export function machineHookSettings(
   const settings = hookSettings(`${machineDir}/${CLAUDE_HOOK_FILE}`, REMOTE_HOOK_DIR, tabId, {
     statusLine: remoteStatusLine,
     quote: dq,
-    dialogs: 'record-only'
+    dialogs: 'record-only',
+    mayMoveFiles
   })
   // CC§13 ADR-0048 CC§24 CC§33
   settings.permissions = {
