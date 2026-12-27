@@ -281,6 +281,22 @@ export async function guestByTitle(app: ElectronApplication, title: string): Pro
   return found!
 }
 
+export async function pickFromNativeMenus(
+  app: ElectronApplication,
+  label: string
+): Promise<() => Promise<string[]>> {
+  await app.evaluate(({ Menu }, wanted) => {
+    const shown = globalThis as unknown as { lastNativeMenu: string[] }
+    shown.lastNativeMenu = []
+    Menu.prototype.popup = function () {
+      shown.lastNativeMenu = this.items.map((item) => item.label)
+      this.items.find((item) => item.label === wanted)?.click()
+    }
+  }, label)
+  return () =>
+    app.evaluate(() => (globalThis as unknown as { lastNativeMenu: string[] }).lastNativeMenu)
+}
+
 // PLATFORM§18
 export async function guestType(guest: Page, selector: string, text: string): Promise<void> {
   const field = guest.locator(selector)

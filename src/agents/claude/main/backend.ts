@@ -86,6 +86,7 @@ import { AGENT_DROP_NAME } from '../../../main/agentRequests'
 import { hookMirrorWatches } from '../../../main/remote/hookMirrorWatches'
 import { sizesOfTheFilesIn } from '../../../main/remote/mirrorSizes'
 import { errorText } from '@core/errorText'
+import { sleep } from '@core/sleep'
 import { within } from '@core/within'
 import { sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
 import { attachedToAnAgentThatKeptRunning } from '../../../main/tabIds'
@@ -144,6 +145,7 @@ import {
   claudeShowsAPanelInTab,
   heldOnMachineOutsideKoloft,
   LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH,
+  REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS,
   runningClaudePidBesides
 } from './claudeSessionRegistry'
 import { rootsWithClaude } from './claudeLiveness'
@@ -961,12 +963,19 @@ export class ClaudeBackend implements SessionBackend {
     const machine = this.d.hosts.machineOf(home)
     if (!machine || !this.d.machines.connected(machine.name)) return false
     if (!this.goneFromTheMachine(machine.name, sessionId)) return false
-    const listed = await machine.sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [], {
-      timeoutMs: A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS
-    })
-    return (
-      listed.code === 0 && heldOnMachineOutsideKoloft(listed.stdout.toString('utf8'), sessionId)
-    )
+    const until = this.closedClaudes.get(sessionId)?.until ?? 0
+    let held = false
+    for (;;) {
+      const listed = await machine.sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [], {
+        timeoutMs: A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS
+      })
+      if (held && this.aliveTabFor(sessionId)) return true
+      if (listed.code === 0)
+        held = heldOnMachineOutsideKoloft(listed.stdout.toString('utf8'), sessionId)
+      const left = until - Date.now()
+      if (!held || left <= 0) return held
+      await sleep(Math.min(REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS, left))
+    }
   }
 
   workStillRunning(tabId: string): Promise<boolean> {
@@ -1068,7 +1077,7 @@ export class ClaudeBackend implements SessionBackend {
   stop(tabId: string): void {
     const sessionId = this.sessionIdOf(tabId)
     const remote = this.d.tracker.remoteOf(tabId)
-    if (sessionId && !remote) this.rememberClosedClaude(sessionId)
+    if (sessionId) this.rememberClosedClaude(sessionId)
     if (remote) {
       void this.endRemoteTmux(remote.host, remote.tmuxName, tabId)
       fs.rmSync(tabPackageDir(this.d.userData(), tabId), { recursive: true, force: true })

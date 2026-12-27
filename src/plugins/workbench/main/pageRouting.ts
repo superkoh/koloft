@@ -59,6 +59,7 @@ export class PageRouting {
   private overlayListening = false
   private pageOfSignInWindow = new Map<BaseWindow, WebContents>()
   private openedAgainAsOrdinaryTabs = new Set<number>()
+  private reportsNotShownYet = new WeakSet<WebContents>()
 
   constructor(private d: PageRoutingDeps) {}
 
@@ -186,13 +187,19 @@ export class PageRouting {
 
   // PLATFORM§8
   private becomesATab(popup: WebContents, opener: WebContents, details: HandlerDetails): void {
-    const { url, postBody } = details
+    const { url, postBody, disposition } = details
     watchItsStart(popup)
     if (!popup.opener && !postBody && !madeInsideAPage(url)) {
       this.openedAgainAsOrdinaryTabs.add(popup.id)
       closeOnceItStarted(popup)
       if (url !== BLANK_PAGE) this.routeGuestPopup(url, opener)
       return
+    }
+    const inTheBackground =
+      madeInsideAPage(url) && !popup.opener && disposition === 'background-tab'
+    if (madeInsideAPage(url)) {
+      this.reportsNotShownYet.add(popup)
+      popup.once('did-navigate', () => this.reportsNotShownYet.delete(popup))
     }
     this.d.pages.popupOpenedAsTab(popup, opener)
     this.d.popupTabs.adopt(popup, opener.id)
@@ -203,7 +210,7 @@ export class PageRouting {
       const payload: BrowserOpenRequest = {
         tabId,
         url: address,
-        source: 'user',
+        source: inTheBackground ? 'agent' : 'user',
         popup: popup.id
       }
       if (!this.d.push(CHANNELS.pageOpen, payload)) closeOnceItStarted(popup)
@@ -211,7 +218,10 @@ export class PageRouting {
     void this.d.openPopupForItsDriver(from.id, url, popup.id).then((went) => {
       if (popup.isDestroyed() || went === 'shown') return
       if (went === 'refused') return closeOnceItStarted(popup)
-      showItsTab(url)
+      if (inTheBackground && this.reportsNotShownYet.has(popup))
+        popup.once('did-navigate', () => showItsTab(url))
+      else showItsTab(url)
+      if (inTheBackground) return
       // PLATFORM§8
       popup.on('did-start-navigation', ({ url: address, isMainFrame, initiator }) => {
         const byAnotherPage = isMainFrame && !!initiator && initiator.top !== popup.mainFrame
@@ -219,6 +229,10 @@ export class PageRouting {
           showItsTab(address)
       })
     })
+  }
+
+  downloadStartedFrom(page: WebContents): void {
+    if (this.reportsNotShownYet.has(page)) closeOnceItStarted(page)
   }
 
   mayNotLoad(guestId: number | undefined): boolean {
@@ -293,15 +307,22 @@ export class PageRouting {
     this.d.pages.onEveryWebPage((contents) => {
       contents.on('context-menu', (_event, params) => {
         if (contents.session !== session.fromPartition(BROWSER_PARTITION)) return
-        const items = guestMenuItems(params)
+        const items = guestMenuItems({ ...params, inTheOverlay: this.d.pages.isOverlay(contents) })
         if (!items.length) return
         Menu.buildFromTemplate(
           items.map((item) => ({
             label: item.label,
             click: () => {
               if (item.action === 'copy-link') clipboard.writeText(item.target)
-              else if (item.action === 'open-link') this.routeGuestPopup(item.target, contents)
-              else contents.downloadURL(item.target)
+              else if (item.action !== 'open-link') contents.downloadURL(item.target)
+              else if (!madeInsideAPage(item.target)) this.routeGuestPopup(item.target, contents)
+              else
+                void params.frame
+                  ?.executeJavaScript(
+                    `Object.assign(document.createElement('a'), { href: ${JSON.stringify(item.target)}, target: '_blank' }).click()`,
+                    true
+                  )
+                  .catch(() => {})
             }
           }))
         ).popup()

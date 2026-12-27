@@ -8,6 +8,7 @@ import { CHANNELS } from '../shared/ipc'
 
 export interface PageDownloadsDeps {
   push(channel: string, ...args: unknown[]): boolean
+  startedFrom(page: WebContents): void
 }
 
 export class PageDownloads {
@@ -43,6 +44,7 @@ export class PageDownloads {
     if (retryId) this.sources.delete(retryId)
     this.live.set(id, item)
     if (contents) this.pages.set(id, contents.id)
+    if (contents) this.d.startedFrom(contents)
     this.d.push(CHANNELS.downloadEvent, {
       id,
       kind: 'started',
