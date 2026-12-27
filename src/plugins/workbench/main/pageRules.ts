@@ -1,4 +1,4 @@
-import { routeFor } from '@shared/browserRoute'
+import { madeInsideAPage, routeFor } from '@shared/browserRoute'
 
 export function certHostOf(url: string): string {
   try {
@@ -112,20 +112,24 @@ export interface GuestMenuEntry {
   target: string
 }
 
-function opensInNewTab(link: string): boolean {
+function opensInNewTab(link: string, inTheOverlay: boolean): boolean {
+  if (madeInsideAPage(link)) return !inTheOverlay
   const decision = routeFor(link, 'user')
   return decision.dest === 'browser' && !decision.target.toLowerCase().startsWith('file:')
 }
 
-export function guestMenuItems(params: {
-  linkURL: string
-  srcURL: string
-  mediaType: string
-}): GuestMenuEntry[] {
+export function guestMenuItems(
+  params: {
+    linkURL: string
+    srcURL: string
+    mediaType: string
+  },
+  inTheOverlay: boolean
+): GuestMenuEntry[] {
   const items: GuestMenuEntry[] = []
   if (params.linkURL) {
     items.push({ action: 'copy-link', label: 'Copy Link', target: params.linkURL })
-    if (opensInNewTab(params.linkURL)) {
+    if (opensInNewTab(params.linkURL, inTheOverlay)) {
       items.push({ action: 'open-link', label: 'Open Link in New Tab', target: params.linkURL })
     }
   }

@@ -13,6 +13,7 @@ import {
   wsRows
 } from './helpers/p1'
 import { typeInTab } from './helpers/connectorSetup'
+import { wbUnreadTabs } from './helpers/workbench'
 import { BROWSER_PARTITION } from '../../src/shared/types'
 import {
   BROWSER,
@@ -27,6 +28,7 @@ import {
   newWebTab,
   openBrowser,
   openTabs,
+  pickFromNativeMenus,
   popupPages,
   readExternalOpens,
   readOpenCalls,
@@ -301,6 +303,68 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
         .poll(() => redPixelsDrawnBy(app, pdf), { timeout: 30_000 })
         .toBeGreaterThan(A_THUMBNAIL_OF_THE_PAGE_HAS_FEWER_RED_PIXELS)
       expect((await windowStates(app)).length).toBe(windowsBefore)
+    } finally {
+      await server.close()
+    }
+  })
+
+  // PLATFORM§8
+  test('a link to a report the page made itself opens in a new tab like any other link: a ⌘-click and a middle-click leave the owner on the page, with the report in a background tab, and the right-click menu’s Open Link in New Tab brings it to the front', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const server = await startEchoServer()
+    try {
+      gitInit(env.workspaces.a)
+      await startSessionIn(page, 'ws-a')
+      await browserSession(page)
+      await typeInAddressBar(
+        page,
+        server.page(
+          '/links-reports',
+          '<!doctype html><title>links reports</title>' +
+            '<a id="command">1</a> <a id="middle">2</a> <a id="menu">3</a><script>' +
+            'for (const a of document.querySelectorAll("a"))' +
+            ' a.href = URL.createObjectURL(new Blob([`<title>report ${a.id}</title><h1>total of ${a.id}</h1>`], { type: "text/html" }))' +
+            '</script>'
+        )
+      )
+      const opener = await guestByUrl(app, '/links-reports')
+      const openerTab = tabByTitle(page, 'links reports')
+      await expect(openerTab).toHaveCount(1, { timeout: 30_000 })
+      const showsTheReport = async (way: string): Promise<void> => {
+        await expect(page.locator(BROWSER.tabActive)).toContainText(`report ${way}`, {
+          timeout: 30_000
+        })
+        await expect((await guestByTitle(app, `report ${way}`)).locator('h1')).toHaveText(
+          `total of ${way}`
+        )
+        await expectPopupFillsItsTab(app, page, `report ${way}`)
+      }
+
+      await opener.click('#command', { modifiers: ['Meta'] })
+      await guestByTitle(app, 'report command')
+      await expect(wbUnreadTabs(page)).toHaveCount(1)
+      await expect(openerTab).toHaveClass(/\bon\b/)
+
+      await opener.click('#middle', { button: 'middle' })
+      await guestByTitle(app, 'report middle')
+      await expect(wbUnreadTabs(page)).toHaveCount(2)
+      await expect(openerTab).toHaveClass(/\bon\b/)
+      await expect(openTabs(page)).toHaveCount(3)
+
+      await openTabs(page).nth(1).click()
+      await showsTheReport('command')
+      await openTabs(page).nth(2).click()
+      await showsTheReport('middle')
+
+      await openerTab.click()
+      await pickFromNativeMenus(app, 'Open Link in New Tab')
+      await opener.click('#menu', { button: 'right' })
+      await showsTheReport('menu')
+      await expect(openTabs(page)).toHaveCount(4)
     } finally {
       await server.close()
     }

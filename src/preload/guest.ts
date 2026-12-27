@@ -20,6 +20,7 @@ interface GuestClick {
 
 const guest = globalThis as unknown as {
   addEventListener(type: 'click' | 'auxclick', fn: (e: GuestClick) => void, capture: boolean): void
+  open(url: string, target: string, features: string): void
   location: { protocol: string }
 }
 
@@ -45,7 +46,9 @@ const backgroundOpen = (e: GuestClick): void => {
   const href = e.target?.closest?.('a[href]')?.href ?? ''
   if (!href) return
   e.preventDefault()
-  ipcRenderer.send('browser:open-background', href)
+  const madeInsideThePage = href.startsWith('blob:')
+  if (madeInsideThePage) guest.open(href, '_blank', 'noopener')
+  else ipcRenderer.send('browser:open-background', href)
 }
 
 guest.addEventListener('click', backgroundOpen, true)

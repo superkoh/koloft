@@ -186,7 +186,7 @@ export class PageRouting {
 
   // PLATFORM§8
   private becomesATab(popup: WebContents, opener: WebContents, details: HandlerDetails): void {
-    const { url, postBody } = details
+    const { url, postBody, disposition } = details
     watchItsStart(popup)
     if (!popup.opener && !postBody && !madeInsideAPage(url)) {
       this.openedAgainAsOrdinaryTabs.add(popup.id)
@@ -194,6 +194,8 @@ export class PageRouting {
       if (url !== BLANK_PAGE) this.routeGuestPopup(url, opener)
       return
     }
+    const inTheBackground =
+      madeInsideAPage(url) && !popup.opener && disposition === 'background-tab'
     this.d.pages.popupOpenedAsTab(popup, opener)
     this.d.popupTabs.adopt(popup, opener.id)
     const from = this.d.pages.tabPageBehind(opener)
@@ -203,7 +205,7 @@ export class PageRouting {
       const payload: BrowserOpenRequest = {
         tabId,
         url: address,
-        source: 'user',
+        source: inTheBackground ? 'agent' : 'user',
         popup: popup.id
       }
       if (!this.d.push(CHANNELS.pageOpen, payload)) closeOnceItStarted(popup)
@@ -212,6 +214,7 @@ export class PageRouting {
       if (popup.isDestroyed() || went === 'shown') return
       if (went === 'refused') return closeOnceItStarted(popup)
       showItsTab(url)
+      if (inTheBackground) return
       // PLATFORM§8
       popup.on('did-start-navigation', ({ url: address, isMainFrame, initiator }) => {
         const byAnotherPage = isMainFrame && !!initiator && initiator.top !== popup.mainFrame
@@ -293,15 +296,22 @@ export class PageRouting {
     this.d.pages.onEveryWebPage((contents) => {
       contents.on('context-menu', (_event, params) => {
         if (contents.session !== session.fromPartition(BROWSER_PARTITION)) return
-        const items = guestMenuItems(params)
+        const items = guestMenuItems(params, this.d.pages.isOverlay(contents))
         if (!items.length) return
         Menu.buildFromTemplate(
           items.map((item) => ({
             label: item.label,
             click: () => {
               if (item.action === 'copy-link') clipboard.writeText(item.target)
-              else if (item.action === 'open-link') this.routeGuestPopup(item.target, contents)
-              else contents.downloadURL(item.target)
+              else if (item.action !== 'open-link') contents.downloadURL(item.target)
+              else if (!madeInsideAPage(item.target)) this.routeGuestPopup(item.target, contents)
+              else
+                void params.frame
+                  ?.executeJavaScript(
+                    `window.open(${JSON.stringify(item.target)}, '_blank', 'noopener')`,
+                    true
+                  )
+                  .catch(() => {})
             }
           }))
         ).popup()
