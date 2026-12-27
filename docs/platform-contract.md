@@ -5555,7 +5555,10 @@ Koloft dependents: the script that stops a Claude Code background command
   | all unit tests, `-c utility` | 13 % | 2.1 s |
 
   Under `-c utility` the whole unit suite took 165 s beside the VM, against 148 s and 192 s
-  without it, and passed.
+  without it, and passed; with 14 busy loops on the Mac as well it took 235 s and passed.
+  Beside 29 busy loops, which leave a lowered program next to nothing, tests with short
+  time limits went red (over 35 by the 13th minute, when it was stopped); the suite was not
+  tried there at normal priority.
 - **A VM that has just started is not slow by itself.** The 8 cases of
   `account-per-tab.spec.ts`, started as soon as a VM that was off answers SSH, three times
   each:
