@@ -64,13 +64,12 @@ export const start: StartAgent = (koloft) => {
       search: codexSearch(() => sessions),
       terminalSaid: (tabId, data) => sessions?.terminalSaid(tabId, data),
       terminalEnded: () => {},
-      hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
       heartbeatAnswered: relistWhenSessionNamesChange({
         heartbeat: codexThreadNamesHeartbeat,
         settleMs: CODEX_HISTORY_STORE.settleMs,
-        relist: async (host, firstAnswer) =>
-          ((await sessions?.relistMachine(host, firstAnswer)) ?? true) === true
+        relist: async (host, firstAnswer, namesAreThere) =>
+          ((await sessions?.relistMachine(host, { firstAnswer, namesAreThere })) ?? true) === true
       })
     },
     appReady: ({ hookDir }) => {

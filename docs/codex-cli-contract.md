@@ -272,6 +272,7 @@ the relay; 33 runs.
   workspace-write`, 3 runs) drew the first request on the wire first ("$ touch a.txt"),
   and its `y` answered that id; after it, the dialog showed the other command at once.
   Its own OSC 7501 went `blocked` once and stayed there until both were answered.
+  With more than two asks, or a model that takes a second, the order is another one: section 49.
 
 Not probed yet: `…/requestApproval` for other item kinds. `item/tool/requestUserInput`
 and `mcpServer/elicitation/request` were seen on the wire later (section 20).
@@ -4416,6 +4417,71 @@ tab's server, started with Koloft's `-c developer_instructions=`, gets the owner
 only when Koloft reads it first from a server without that flag (the side app-server)
 and puts it in front.
 
+**Koloft's home on a machine can share its sessions with `~/.codex` after both have been
+used, also while a turn runs.** Measured 2026-12-27, codex-cli 0.180.0
+(`@openai/codex@0.180.0-linux-arm64`), the lab's sshd image (Docker, arm64, no network) as
+a normal user, a stand-in Responses server, `codex app-server --stdio` on two homes, K
+(`~/.koloft/codex-home`) and D (`~/.codex`), each with its own threads and databases. Each
+file of K's `sessions/` and `archived_sessions/` was hard-linked into D's, then K's folders
+were replaced by symbolic links to D's. One run each, unless counted.
+
+- **K's `state_5.sqlite`, built before, takes the linked folder.** The server that was
+  already running and a fresh one both listed the threads of both homes, active and
+  archived, with a `path` under K. Both resumed K's own thread (all its turns) and D's, and
+  each took a new turn; a fresh server on D did the same with K's. With 600 rollouts in D,
+  the oldest 300 days old by name, content and mtime, K listed all 602 at its first start
+  (0.8 s, then 0.2 s) and resumed the oldest.
+- **A server keeps the rollout of each loaded thread open**, so a hard link, which is the
+  same file under a second name, loses nothing: with the folders swapped 1.5 s into a turn's
+  6 s command, that turn, the next turn of it and of an idle thread, and a rename all
+  landed in the file D shows, every line valid JSON. A new thread on that server was made
+  in the shared folder. A copy in place of a hard link would have missed those lines
+  (inferred, not checked).
+- **`thread/read` on K gives 0 turns for a thread of D until K resumed it once**, as in
+  section 15, and after that not the turns D takes later.
+- **A throwaway home reads any thread without holding it.** A server on a new empty folder
+  with links to K's `sessions/`, `archived_sessions/` and `config.toml`, and no lock folder of
+  K's, answered `thread/resume` and then `thread/read` with every turn, 130–250 ms from its
+  start, while a plain server held the thread, and again with the turn that one took next. The
+  bytes of every rollout and the lock folder stayed as they were. With the thread's folder
+  and its real path marked untrusted in `config.projects`, the project's own MCP server did not
+  start; with only one of the two marked it did not either, with none it did (a trusted
+  repository reached through a link).
+- **A `cwd` in that `thread/resume` writes to the rollout**: a `thread_settings_applied` line
+  with the new folder, also while another server holds the thread.
+- An archived thread is refused there ("is archived. Run `codex unarchive …`").
+- **A fork shows only its own turns in a second home until that home has resumed the thread
+  it came from**: a fork with 2 inherited turns and 2 of its own read 2 on the throwaway home
+  after its own resume, 4 once the server had resumed the source too (`forkedFromId` in
+  `thread/read`), in either order.
+- **A `thread/resume` starts the owner's own MCP servers, and
+  `config: {mcp_servers: {<name>: {enabled: false}}}` in the request stops that**; `config/read`
+  gives the names.
+- **`thread/resume` on the throwaway home gives the model and thinking level the thread really
+  runs on; `thread/read` on K gives those K last saw** (section 14): after a plain `codex` took a
+  turn on another model, `gpt-6.2-astra` / `medium` against `gpt-6.1-sol` / `high`, and a bare
+  resume on K ran the old one. For a change with no turn after it (`thread/settings/update`) both
+  gave the new one. For a thread K never ran, `thread/read` gave no model and the bare resume ran
+  the right one.
+- **The search index of K lags the same way**: `thread/search` on K found a word a plain `codex`
+  said later, `thread/searchOccurrences` did not, and `updatedAt` there stayed at the last turn K
+  knew, while the file was newer.
+- **With `thread-writer-locks/` a link too, Codex refuses to open one thread from both
+  homes.** Without it both answered `thread/resume`. With it the second got `-32600`
+  "already has an active writer", whichever home came first, for `thread/archive` and
+  `thread/delete` too, and could open it once the first server had ended. `thread/read` and
+  `thread/list` still answered. The lock held by a server that ran while the folder was
+  hard-linked and swapped still counted. The same with 0.180.0 on one home and 0.161.0 on
+  the other, both ways round.
+- **What the person sees then**, in the real TUI, plain and with `--remote`: "This
+  conversation is open in another app", "Close it there and press R to continue here.", and
+  the keys `r retry`, `f fork`, `^c/q exit`.
+- A file named `rollout-….jsonl.123.older` beside a rollout is not listed, nor is a rollout in a
+  folder `sessions/.koloft-join.1/2026/12/27/`.
+
+Not tried: folders shared over a network file system; `~/.codex` on another disk, where a
+hard link is impossible, was tried with the script and a stand-in `codex` only.
+
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 
 ## 17. Handing a session context and a command, and queuing a message into it
@@ -5243,7 +5309,8 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   screen and drew the answer. But a line typed into the TUI 3 s after `turn/completed`
   (text, then CR 0.5 s later) never reached the app-server and was not drawn, over 35 s
   of waiting, in both runs. The same line after a digit answer started a turn at once.
-  Not tried: Esc or other keys after such an answer. So Koloft answers by the digit.
+  Not tried: Esc or other keys after such an answer. It did not show on 0.161.0 and 0.180.0
+  (section 49).
 - **`mcpServer/elicitation/request`** came from a stdio MCP server listed in
   `config.toml` whose tool, when called, sent MCP `elicitation/create` with
   `{message: "Which colour do you prefer?", requestedSchema: {type: "object",
@@ -8434,8 +8501,8 @@ D's, as Koloft makes them (section 15).
   let go 60 s after both had quit, so for that minute the lock reads held with no TUI open;
   a separate app-server's lock goes when it closes, as above. That the macOS TUI starts the same server is inferred, not
   checked.
-- On another machine Koloft's tabs all use one home with its own `sessions/`
-  (`REMOTE_CODEX_HOME`), so there Codex refuses the second itself.
+- On another machine Koloft's tabs all use one home, and its lock folder is a link to
+  `~/.codex`'s, so there Codex refuses the second itself (section 16).
 
 ## 48. A one-shot with every tool turned off
 
@@ -8482,3 +8549,72 @@ Not observed: the real service, and macOS (the same code, inferred).
 
 Koloft dependents: `CODEX_WITH_NO_TOOLS` in `src/agents/codex/main/codexCatalog.ts`, which
 `koloftAssist` adds for a job that asks for no tools.
+
+## 49. Several asks at once: one box at a time, newest first, and an answer sent by the ask's id
+
+**Measured on 2026-12-26 with codex-cli 0.180.0 and 0.161.0 on macOS arm64.** Throwaway
+homes, a made-up key, a stand-in model that asks for several things in one reply, the real TUI
+in a pty with `--remote` to a logging relay in front of the real `codex app-server`. One run
+for each case and version unless a count is given; counts over 20 hold runs with the app-server
+on a Linux machine over SSH too. "By id" means that the relay, not the TUI, writes
+`{id, result}` to the app-server.
+
+- **Which box comes next depends on when the asks came.** Asks that come within about a second
+  of typing are put off and then come up oldest first. All others come up **newest first**. With
+  three asks and a model that answers after 3 s, `y`, `y`, `y` ran the first, the third, then
+  the second ask (20 of 20 runs, 10 on each version). Section 3 measured two asks from a model that
+  answered at once, so it saw only the first way.
+- **A box waits until the keys have been quiet for 1 s** (`PROMPT_TYPING_IDLE_DELAY` in the
+  source of 0.180.0, `APPROVAL_PROMPT_TYPING_IDLE_DELAY` in 0.161.0). A key that answers one
+  ask counts too: 2 s after a digit had answered a question, the next ask had no box yet
+  (0.180.0, app-server on a Linux machine over SSH, 1 run).
+- **Esc in a command's, a file's or a form's box drops every other box too.** The other asks
+  still wait at the app-server, with no box (0 of 165 next boxes; `y`, `p`, `3` and `n` bring
+  the next one, 405 of 405). A later ask gets a box, and the old ones stay without.
+- **A TUI that gets one ask at a time always shows that one.** With each next ask sent only
+  once the one before was over, the next box came after `y` and after Esc alike.
+- **An answer by id reaches exactly that ask**, with or without a box: commands and new
+  files (252 of 252 yeses, 33 of 33 noes), and one run each on both versions for a permission
+  ask, a question and a form. `serverRequest/resolved` with the id follows.
+- **What each ask takes by id** is what the TUI's keys send: a command or a new file
+  `{decision: "accept" | "cancel"}`; a permission ask `{permissions: <the request's own>,
+  scope: "turn"}`, a no `{permissions: {}, scope: "turn"}`; a form `{action: "accept", content,
+  _meta: null}` or `{action: "cancel", …}`; a question `{answers}`. No answer by id refuses a
+  question: the TUI's Esc sends `turn/interrupt`, and the same request from the relay takes the
+  question off the screen.
+- **The box of an ask answered by id closes, but for a helper's on 0.180.0.** The main agent's
+  boxes closed on both versions. A helper's box stays up on 0.180.0: a key in it runs nothing
+  and closes it, so a line typed then is lost. 0.161.0 closes it. Only a permission ask's box
+  closes for a helper too (source of 0.180.0, `app_server_events.rs`; not run). The TUI writes
+  "You approved codex to run …" only for an answer by key.
+- **The trap of section 20 did not show again:** after a question and after a form answered by
+  id, a line typed in the TUI started a turn on both versions.
+- **While a box is up, `/subagents` cannot be typed:** each letter goes into the box.
+- **An ask waits for at least 15 minutes.** Three asks, two of them never sent to the TUI, all
+  took their answer after 900 s, on both versions.
+- **A TUI that comes back over a new connection** (`codex` still running, the relay gone and
+  back): the app-server sends the main agent's asks again after the reply to `thread/resume`,
+  and the box and its keys work. It sends a helper's asks only once a client resumes that
+  helper's thread. `thread/loaded/list` and `thread/read` show each helper's `parentThreadId`
+  and `status.activeFlags: ["waitingOnApproval"]`. If the relay resumes the helper and hands the
+  ask to that TUI, the box comes, but `y` says "This conversation is read-only or unavailable; no
+  operation was sent"; on 0.161.0 the box is then lost for good. Once the person has opened
+  the helper with `/subagents` the box comes and works. No "Approval needed" line shows before.
+- **A fresh `codex resume`, and `/new` then `/resume`,** take a helper's box and its keys as
+  soon as the helper's thread has been resumed.
+- **A helper cannot ask a question:** `request_user_input` from a helper never reached the
+  relay on either version.
+- **Every such box ends with a line of its keys:** "Press enter to confirm or esc to cancel"
+  (command, file, permission), "enter to submit | esc to cancel" (tool approval, form), "enter
+  to submit answer | esc to interrupt" (question).
+
+- **A link that a tool wants opened** (an elicitation with `mode: "url"`) gets its own box, "1.
+  Open link", "2. Back", with "enter select · esc close" below (0.180.0, 3 runs). Esc in it ends
+  the ask; the next command's box then comes up.
+- **After a restart a fresh screen can take more than 1.5 s to show a box** it was sent (0.161.0
+  with the app-server over SSH, on a busy Mac: 5 of 65 answers found no box after that time).
+
+Not observed: tool approvals answered by id (the shapes are the keys' own, section 26).
+
+Koloft dependents: `AsksInLine`, `codexAnswerById` and `CodexSessions.takeUpItsHelpers` in
+`src/agents/codex/main`, and `codexShowsAnAsk` in `src/agents/codex/shared/inputBox.ts`.

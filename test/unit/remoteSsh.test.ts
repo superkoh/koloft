@@ -377,6 +377,44 @@ describe("U-SSH-2: remote command result code is null on a local timeout, 127 fo
   })
 })
 
+// PLATFORM§33
+describe.each(['/bin/bash', '/bin/tcsh'])(
+  'a command of a length macOS ssh cannot hand to the shared connection, when the login shell there is %s',
+  (loginShell) => {
+    const WHAT_THE_CONNECTION_READS_AT_ONCE = 8192
+    const FIRST_LENGTH_REFUSED = 8085
+    const REFUSAL = 'mm_send_fd: sendmsg(0): Message too long'
+    const typed = Buffer.from('\n\0\xff $c \\ first\n\nlast', 'latin1')
+    beforeEach(() => {
+      process.env.PATH = `${bin}:/usr/bin:/bin`
+      fakeSsh(
+        [
+          'given=/dev/stdin',
+          '[ "$1" != -n ] || given=/dev/null',
+          'shift $(($# - 1))',
+          `if [ $((\${#1} % ${WHAT_THE_CONNECTION_READS_AT_ONCE})) -ge ${FIRST_LENGTH_REFUSED} ]; then echo "${REFUSAL}" >&2; exit 255; fi`,
+          `exec ${loginShell} -c "$1" < "$given"`
+        ].join('\n')
+      )
+    })
+    const ofLength = (length: number, script: string): string =>
+      `${remoteAnswerCommand(script)} `.padEnd(length, 'x')
+
+    it.each(
+      [1, 2, 3, 4].map((n) => FIRST_LENGTH_REFUSED + (n - 1) * WHAT_THE_CONNECTION_READS_AT_ONCE)
+    )(
+      'one of %i bytes still runs, prints what it printed, gets the input it was given or none, and keeps its exit code',
+      async (length) => {
+        const cmd = ofLength(length, "cat; printf 'it\\ncomplains' >&2; exit 3")
+        const fed = await runSshBytes('host', cmd, { controlDir: tmp, input: typed })
+        expect(fed).toEqual({ code: 3, stdout: typed, stderr: 'it\ncomplains' })
+        const unfed = await runSshBytes('host', cmd, { controlDir: tmp })
+        expect(unfed).toEqual({ code: 3, stdout: Buffer.alloc(0), stderr: 'it\ncomplains' })
+      }
+    )
+  }
+)
+
 describe('a machine whose shell prints a greeting and a title escape as it starts, before the command ssh hands it', () => {
   const ANSWER = 'PATH=/from/the/script\nkoloft-answer-starts-here\n'
   beforeEach(() => {
