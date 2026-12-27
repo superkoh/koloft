@@ -327,10 +327,12 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
     server's sign-in page in your own browser, or a pasted token), GitLab.com, Bitbucket
     or Gitea / Forgejo / Codeberg (sign in on the site), your own GitLab or Azure DevOps
     (a pasted token), or any other server (its address, your username and a token, kept
-    without checking). A token you paste, or one from a one-time code, is locked the same
-    way as the secrets above; an account you signed in to on the site is kept in the
-    macOS Keychain. Pick one per repository in its git panel's `Account` part; a folder
-    with no pick keeps the machine's own git and gh setup.
+    without checking). On this Mac, a token you paste, or one from a one-time code, is
+    locked the same way as the secrets above, and an account you signed in to on the site
+    is kept in the macOS Keychain. An account you add for another machine stays on that
+    machine, in a folder only you can read, and is not locked. Pick one per repository in
+    its git panel's `Account` part; a folder with no pick keeps the machine's own git and
+    gh setup.
 - **Appearance** — terminal font and size, the built-in statusline and its cost/context
   widgets, auto-fetching git remotes for the "behind origin" hint.
 - **Shortcuts** — every key and what it does, which depends on where the caret is.
