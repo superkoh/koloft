@@ -4583,6 +4583,11 @@ server unless a line says so.
 - **`-a` works only at launch.** `taskpolicy -a -p <pid>` on a running `/bin/sleep`
   exited 0 and left it at 31. A program started with `-a` went 46 → 4 under `taskpolicy
   -b -p <pid>` and back to 46 under `-B -p`; nothing moved it to 31.
+- **Under `-c utility`, `-a` lifts nothing, but its mark can still be read.** `ps -o pri=`
+  of a program started with `taskpolicy -a` from inside a `-c utility` one read 20, the same
+  as the program it started. `getpriority(6, <pid>)` (6 is `PRIO_DARWIN_ROLE`) read 2 for a
+  program started with `-a` and 0 for what that one starts: at normal priority, under `-c
+  utility` and under `-b` alike. (2026-12-27, macOS 27.2.)
 - **A real agent started that way keeps the step, and what it starts does not get
   it.** Claude Code 2.1.322 started as `taskpolicy -a <claude>` in a python pty (a fake
   Messages API on localhost, a throwaway `CLAUDE_CONFIG_DIR`): its main thread read 46,
@@ -5562,12 +5567,13 @@ Koloft dependents: the script that stops a Claude Code background command
   | all unit tests, `-c utility` | 0 of 24 | 20-21 s | 2.5-4.0 s |
   | 14 busy loops and all unit tests | 6 of 16; the third run could not copy the checkout in, as SSH timed out | 66-96 s | 12-36 s |
   | 14 busy loops and all unit tests, the tests `-c utility` | 0 of 24 | 22-33 s | 3.9-4.9 s |
+  | the same two again, started only once the VM had been idle for 5 readings: as they are | 18 of 24 | 114-198 s | 33-36 s |
+  | … and with the tests `-c utility` | 0 of 24 | 24-33 s | 2.9-5.9 s |
 
-  macOS's own work after a boot was down to 20 % of the VM's CPUs about 15 s after the
+  Two more runs of the last kind went red (6 and 8 of 8) while the unit tests of another
+  checkout, not lowered, ran on the Mac. macOS's own work after a boot was down to 20 % of the VM's CPUs about 15 s after the
   boot. (Both measured 2026-12-27, a Mac with 30 cores, macOS 27.2, the VM with 15 CPUs and
   24 GB; `top` and `sysctl vm.loadavg` read in the VM every 1-3 s.)
-- **A program under `-c utility` cannot start one above it**: `taskpolicy -a` from inside
-  gives 20, not 46. (2026-12-27, `ps -o pri=`, one run each.)
 
 Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), the
 unit test entry `scripts/unit-tests.mjs`, and the launch switches in

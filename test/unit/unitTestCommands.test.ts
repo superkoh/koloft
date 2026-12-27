@@ -14,13 +14,18 @@ const WHERE_LOWERING_ENDS_THE_RUN = [
   (deny process-exec (literal "/usr/sbin/taskpolicy"))
   (allow process-exec (literal "/bin/ps") (with no-sandbox))`
 ]
-const PRINT_PRIORITY_OF_A_NEW_PROCESS = ['-c', 'ps -o pri= -p $$; :']
+const PRINT_PRIORITY_OF_THREE_NEW_PROCESSES = [
+  '-c',
+  "for i in 1 2 3; do /bin/sh -c 'ps -o pri= -p $$; :'; done"
+]
+const givesWay = (priorities: string) =>
+  Math.max(...priorities.trim().split(/\s+/).map(Number)) <= HIGHEST_PRIORITY_THAT_YIELDS_TO_THE_VM
 const PROBE = `
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 test('good', () => {
-  const priority = execFileSync('/bin/sh', ${JSON.stringify(PRINT_PRIORITY_OF_A_NEW_PROCESS)})
-  writeFileSync(new URL('priority', import.meta.url), priority)
+  const priorities = execFileSync('/bin/sh', ${JSON.stringify(PRINT_PRIORITY_OF_THREE_NEW_PROCESSES)})
+  writeFileSync(new URL('priorities', import.meta.url), priorities)
 })
 test('bad', () => {
   throw new Error('bad ran')
@@ -77,12 +82,12 @@ function projectWithOneGoodAndOneBadTest(machine: { tart: boolean }) {
         child.on('error', reject)
         child.on('close', (code) => resolve({ code, output }))
       }),
-    priorityOfTheTests: () => Number(fs.readFileSync(path.join(dir, 'priority'), 'utf8'))
+    itsTestsGaveWay: () => givesWay(fs.readFileSync(path.join(dir, 'priorities'), 'utf8'))
   }
 }
 
-const priorityAroundThisTest = () =>
-  Number(execFileSync('/bin/sh', PRINT_PRIORITY_OF_A_NEW_PROCESS, { encoding: 'utf8' }))
+const thisTestGivesWay = () =>
+  givesWay(execFileSync('/bin/sh', PRINT_PRIORITY_OF_THREE_NEW_PROCESSES, { encoding: 'utf8' }))
 
 describe.concurrent('the unit test commands', () => {
   it.each(['test:unit', 'test:unit:changed', 'test:unit:watch'])(
@@ -94,11 +99,7 @@ describe.concurrent('the unit test commands', () => {
 
       expect(output).toMatch(/Tests +1 passed \| 1 skipped/)
       expect(code).toBe(0)
-      if (APPLE_SILICON_MAC)
-        expect(project.priorityOfTheTests()).toBeLessThanOrEqual(
-          HIGHEST_PRIORITY_THAT_YIELDS_TO_THE_VM
-        )
-      else expect(project.priorityOfTheTests()).toBe(priorityAroundThisTest())
+      expect(project.itsTestsGaveWay()).toBe(APPLE_SILICON_MAC || thisTestGivesWay())
     }
   )
 
@@ -109,7 +110,7 @@ describe.concurrent('the unit test commands', () => {
 
     expect(output).toMatch(/Tests +1 passed \| 1 skipped/)
     expect(code).toBe(0)
-    expect(project.priorityOfTheTests()).toBe(priorityAroundThisTest())
+    expect(project.itsTestsGaveWay()).toBe(thisTestGivesWay())
   })
 
   it('a red test shows in the output and in the exit code', async () => {
