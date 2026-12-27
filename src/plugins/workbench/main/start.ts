@@ -72,7 +72,10 @@ function buildPages(ipc: MainIpc, d: WorkbenchPagesDeps) {
     openFile: pushOpenRequest
   })
   const pageTools = new PageTools({ ...d, push, pages: webPages })
-  const pageDownloads = new PageDownloads({ push })
+  const pageDownloads = new PageDownloads({
+    push,
+    startedFrom: (page) => pageRouting.downloadStartedFrom(page)
+  })
   const inUse: PagesInUseDeps = {
     ...d,
     pages: webPages,

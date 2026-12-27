@@ -12,6 +12,7 @@ import {
   guestByUrl,
   openTabs,
   overlayUrl,
+  pickFromNativeMenus,
   popupPages,
   readExternalOpens,
   readOpenCalls
@@ -258,6 +259,47 @@ test.describe("App-level browser overlay: a page no session's Browser can show l
       expect(await openTabs(page).count()).toBe(0)
       await expect.poll(() => popupPages(app)).toEqual([])
       expect(readExternalOpens(env)).toEqual([])
+    } finally {
+      await server.close()
+    }
+  })
+
+  test('a link to a report an overlay page made itself is refused on a ⌘-click and on a middle-click, and its right-click menu has no Open Link in New Tab', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const server = await startEchoServer()
+    try {
+      await runningSession(page)
+      const url = server.page(
+        '/links-reports',
+        '<!doctype html><title>links reports</title><a id="command">1</a> <a id="middle">2</a><script>' +
+          'for (const a of document.querySelectorAll("a"))' +
+          ' a.href = URL.createObjectURL(new Blob([a.id], { type: "text/html" }))' +
+          '</script>'
+      )
+      await overlayShowing(page, env, url)
+      const guest = await guestByUrl(app, '/links-reports')
+      const refused = async (id: string): Promise<void> => {
+        const report = await guest.locator(id).evaluate((a) => (a as HTMLAnchorElement).href)
+        expect(report).toMatch(/^blob:/)
+        await expect(page.locator('.toast')).toContainText(`Blocked: ${report}`)
+      }
+
+      await guest.click('#command', { modifiers: ['Meta'] })
+      await refused('#command')
+      await guest.click('#middle', { button: 'middle' })
+      await refused('#middle')
+
+      const menu = await pickFromNativeMenus(app, 'Open Link in New Tab')
+      await guest.click('#command', { button: 'right' })
+      await expect.poll(menu).toEqual(['Copy Link'])
+
+      expect(await overlayUrl(page)).toBe(url)
+      expect(await openTabs(page).count()).toBe(0)
+      expect(await popupPages(app)).toEqual([])
     } finally {
       await server.close()
     }
