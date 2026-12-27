@@ -59,6 +59,7 @@ export class PageRouting {
   private overlayListening = false
   private pageOfSignInWindow = new Map<BaseWindow, WebContents>()
   private openedAgainAsOrdinaryTabs = new Set<number>()
+  private reportsNotShownYet = new WeakSet<WebContents>()
 
   constructor(private d: PageRoutingDeps) {}
 
@@ -196,6 +197,10 @@ export class PageRouting {
     }
     const inTheBackground =
       madeInsideAPage(url) && !popup.opener && disposition === 'background-tab'
+    if (madeInsideAPage(url)) {
+      this.reportsNotShownYet.add(popup)
+      popup.once('did-navigate', () => this.reportsNotShownYet.delete(popup))
+    }
     this.d.pages.popupOpenedAsTab(popup, opener)
     this.d.popupTabs.adopt(popup, opener.id)
     const from = this.d.pages.tabPageBehind(opener)
@@ -213,7 +218,9 @@ export class PageRouting {
     void this.d.openPopupForItsDriver(from.id, url, popup.id).then((went) => {
       if (popup.isDestroyed() || went === 'shown') return
       if (went === 'refused') return closeOnceItStarted(popup)
-      showItsTab(url)
+      if (inTheBackground && this.reportsNotShownYet.has(popup))
+        popup.once('did-navigate', () => showItsTab(url))
+      else showItsTab(url)
       if (inTheBackground) return
       // PLATFORM§8
       popup.on('did-start-navigation', ({ url: address, isMainFrame, initiator }) => {
@@ -222,6 +229,10 @@ export class PageRouting {
           showItsTab(address)
       })
     })
+  }
+
+  downloadStartedFrom(page: WebContents): void {
+    if (this.reportsNotShownYet.has(page)) closeOnceItStarted(page)
   }
 
   mayNotLoad(guestId: number | undefined): boolean {
@@ -296,7 +307,7 @@ export class PageRouting {
     this.d.pages.onEveryWebPage((contents) => {
       contents.on('context-menu', (_event, params) => {
         if (contents.session !== session.fromPartition(BROWSER_PARTITION)) return
-        const items = guestMenuItems(params, this.d.pages.isOverlay(contents))
+        const items = guestMenuItems({ ...params, inTheOverlay: this.d.pages.isOverlay(contents) })
         if (!items.length) return
         Menu.buildFromTemplate(
           items.map((item) => ({

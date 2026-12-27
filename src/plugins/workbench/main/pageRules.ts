@@ -112,25 +112,23 @@ export interface GuestMenuEntry {
   target: string
 }
 
-function opensInNewTab(link: string, downloadsAs: string, inTheOverlay: boolean): boolean {
-  if (madeInsideAPage(link)) return !inTheOverlay && !downloadsAs
+function opensInNewTab(link: string, reportsOpen: boolean): boolean {
+  if (madeInsideAPage(link)) return reportsOpen
   const decision = routeFor(link, 'user')
   return decision.dest === 'browser' && !decision.target.toLowerCase().startsWith('file:')
 }
 
-export function guestMenuItems(
-  params: {
-    linkURL: string
-    srcURL: string
-    mediaType: string
-    suggestedFilename: string
-  },
+export function guestMenuItems(params: {
+  linkURL: string
+  srcURL: string
+  mediaType: string
+  suggestedFilename: string
   inTheOverlay: boolean
-): GuestMenuEntry[] {
+}): GuestMenuEntry[] {
   const items: GuestMenuEntry[] = []
   if (params.linkURL) {
     items.push({ action: 'copy-link', label: 'Copy Link', target: params.linkURL })
-    if (opensInNewTab(params.linkURL, params.suggestedFilename, inTheOverlay)) {
+    if (opensInNewTab(params.linkURL, !params.inTheOverlay && !params.suggestedFilename)) {
       items.push({ action: 'open-link', label: 'Open Link in New Tab', target: params.linkURL })
     }
   }
