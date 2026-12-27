@@ -192,7 +192,7 @@ export interface KoloftSessions {
   builtInStatusLine(): StatuslinePaths | undefined
   skipPermissions(): boolean
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
-  browserEndpoint(tabId: string): string
+  browserEndpoint(tabId: string): Promise<string>
   noteKoloftSent(tabId: string, note: SentNote): Promise<void>
   screenLines(tabId: string): Promise<string[] | undefined>
   notice(text: string): void

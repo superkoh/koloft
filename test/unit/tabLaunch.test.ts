@@ -309,7 +309,7 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     screenLines: async () => undefined,
     ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
     builtInStatusLine: () => true,
-    browserEndpoint: () => '',
+    browserEndpoint: async () => '',
     openShimRoot: path.join(home, 'codex-open'),
     userData: path.join(home, 'userData'),
     testedVersions: NO_VERSION_LIST,

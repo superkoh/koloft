@@ -485,7 +485,7 @@ export function useAgySessions(): void {
       playwrightBin: tools,
       startToolShim,
       screenLines: async (tabId) => fake.screenOf[tabId],
-      browserEndpoint: () => fake.browserEndpoint,
+      browserEndpoint: async () => fake.browserEndpoint,
       builtInStatusLine: () => undefined,
       skipPermissions: () => fake.skipPermissions,
       assistOf: () => fake.assist,

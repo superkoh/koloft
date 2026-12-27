@@ -546,6 +546,7 @@ followTerminalHosts({
 })
 const ptyMgr = new PtyManager(terminalHost)
 ptyMgr.endsWithKoloft = (tabId) => !!connectorSetupHost?.isSetupTab(tabId)
+ptyMgr.screenOf = screenLines
 const terminalOutput = new TerminalOutput({
   pause: (id) => ptyMgr.pause(id),
   resume: (id) => ptyMgr.resume(id),
@@ -3337,7 +3338,11 @@ app.whenReady().then(() => {
       !quitCommitted &&
       exitedAbnormally(e) &&
       !!backendIdOf(exited?.kind)
-    if (unexpected && exited) unexpectedExits.set(e.id, unexpectedExitHeading(exited, e))
+    if (unexpected && exited)
+      unexpectedExits.set(e.id, {
+        heading: unexpectedExitHeading(exited, e),
+        screenListsWhatWasTyped: ptyMgr.screenListsWhatWasTyped(e.id)
+      })
     const left = closedTabs.has(e.id) ? closedTabs.get(e.id) : leftTabOf(sessionOfTab(e.id))
     const restarting = closedTabs.get(e.id) === null
     closedTabs.delete(e.id)
@@ -3498,7 +3503,10 @@ app.whenReady().then(() => {
     builtInStatusLine: () => (loadSettings().statuslineBuiltin ? statusline : undefined),
     skipPermissions: () => loadSettings().skipPermissions,
     assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
-    browserEndpoint: relayEndpoint,
+    browserEndpoint: async (tabId) => {
+      await terminalHost.browserControlPortNamed()
+      return relayEndpoint(tabId)
+    },
     noteKoloftSent: messaging.noteKoloftSent,
     screenLines,
     notice: (text) => sendToRenderer(CH.toast.notice, { text }),
@@ -4464,7 +4472,7 @@ function setupPermissionCleanup(): void {
 
 const boundSessions = new Map<string, string>()
 const screenAsks = new Map<string, (a: ScreenAnswer) => void>()
-const unexpectedExits = new Map<string, string>()
+const unexpectedExits = new Map<string, { heading: string; screenListsWhatWasTyped: boolean }>()
 let agentExitLog: ((line: string) => void) | undefined
 let windowOpenedAt = 0
 
@@ -4476,11 +4484,14 @@ function unexpectedExitHeading(h: PtyHandle, e: TerminalExit): string {
 }
 
 function logUnexpectedExit(screen: UnexpectedExitScreen): void {
-  const heading = unexpectedExits.get(screen.id)
-  if (!heading) return
+  const exited = unexpectedExits.get(screen.id)
+  if (!exited) return
   unexpectedExits.delete(screen.id)
   agentExitLog ??= signalLog(path.join(app.getPath('userData'), 'agent-exits.log'))
-  agentExitLog([heading, ...screen.lines.map((l) => `  | ${l}`)].join('\n'))
+  const lines = exited.screenListsWhatWasTyped
+    ? ['(not kept: it listed what was typed)']
+    : screen.lines
+  agentExitLog([exited.heading, ...lines.map((l) => `  | ${l}`)].join('\n'))
 }
 const SCREEN_ANSWER_BUDGET_MS = 3000
 
@@ -4507,6 +4518,7 @@ async function screenOf(tabId: string): Promise<SessionScreen> {
       resolve(a)
     })
     const request: ScreenRequest = { requestId, tabId }
+    ptyMgr.showWhatIsHeldBack(tabId)
     terminalOutput.flush(tabId)
     sendToRenderer(CH.terminal.screen, request)
   })

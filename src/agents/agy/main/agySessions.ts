@@ -230,7 +230,7 @@ export interface AgySessionDeps extends StoredSessionDeps {
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
   screenLines(tabId: string): Promise<string[] | undefined>
-  browserEndpoint(tabId: string): string
+  browserEndpoint(tabId: string): Promise<string>
   builtInStatusLine(account: string): StatuslinePaths | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
   agent: {
@@ -1249,14 +1249,14 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       this.pickToResumeOn(opts, launch)
     ])
     const picked = { ...opts, ...resumesOn }
+    const tabId = opts.tabId ?? this.deps.pty.nextId()
+    const endpoint = await this.deps.browserEndpoint(tabId)
     this.assertStarting()
     const assist = this.deps.assistOf(cwd, opts.resumeSessionId)
     const conductor = opts.conductor || !!assist
     const role = opts.role ?? assist?.role
     if (conductor && (opts.trustFolder || assist)) seedAssistMemory(cwd)
     const permission = this.permissionOf(opts)
-    const tabId = opts.tabId ?? this.deps.pty.nextId()
-    const endpoint = this.deps.browserEndpoint(tabId)
     const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
     const koloftPrompt = !!agent && this.deps.koloftPrompt(this.id, opts.quietTurnEnds)
     const instructions = promptParts(

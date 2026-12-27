@@ -25,7 +25,7 @@ export const AN_ENTER_LANDS_WITHIN_MS = 2000
 // CODEX§21
 const A_PAGE_TURNS_WITHIN_MS = 3000
 const A_TURNING_PAGE_IS_READ_EVERY_MS = 100
-const THE_REPORT_IS_BACK_AFTER_A_QUESTION_WITHIN_MS = 500
+const WHAT_A_QUESTION_COVERED_IS_BACK_WITHIN_MS = 500
 
 export interface SlashTarget {
   name: string
@@ -317,7 +317,7 @@ export class SlashCommands {
     const quiet = (): boolean => this.unanswered(tab, p) && this.noTurnRuns(tab)
     const report = this.manifestOf(tab)?.reportInPages
     const opensAReport = p.text === report?.openedBy
-    if (opensAReport) await this.afterTheQuestionOnScreen(tab)
+    await this.afterTheQuestionOnScreen(tab)
     const aReportOnScreenIsItsAnswer = (): boolean =>
       quiet() ||
       (opensAReport &&
@@ -342,6 +342,7 @@ export class SlashCommands {
     if (!nothingCameBack && !output) return
     let panel = await this.d.panelOpen(tab, lines)
     if (!quiet()) return
+    if (this.d.asking(tab)) return this.readTheScreen(tab, p, nothingCameBack)
     if (output) {
       p.outputs.push({ kind: 'printed', text: screenBlock(shown) })
       const leftover = this.manifestOf(tab)?.inputBoxKeys.clearALeftoverCommand ?? []
@@ -364,8 +365,7 @@ export class SlashCommands {
     const printed: CommandOutput = { kind: 'printed', text: joinedPages(pages, false) }
     p.outputs.push(printed)
     p.report = 'being read'
-    const asking = (): boolean => this.d.asking(tab)
-    while (await this.press(tab, p, [report.nextPageKey], undefined, asking)) {
+    while (await this.press(tab, p, [report.nextPageKey])) {
       const page = await this.pageAfter(tab, report, pages[pages.length - 1])
       if (!page) break
       const backAtAPageItRead = pages.some((read) => holdTheSameFields(read, page))
@@ -378,14 +378,14 @@ export class SlashCommands {
     await this.afterTheQuestionOnScreen(tab)
     const lines = await this.screenOf(tab)
     const stillOpen = lines ? !!report.pageOn(lines) : !this.koloftReachedTheTabSince(tab, p)
-    if (stillOpen) await this.press(tab, p, [report.closeKey], undefined, asking)
+    if (stillOpen) await this.press(tab, p, [report.closeKey])
   }
 
   private async afterTheQuestionOnScreen(tab: string): Promise<void> {
     const asking = (): boolean => this.d.asking(tab)
     if (!asking()) return
     await this.d.ready(tab, () => !asking(), WAITS_FOR_IDLE_MS)
-    await sleep(THE_REPORT_IS_BACK_AFTER_A_QUESTION_WITHIN_MS)
+    await sleep(WHAT_A_QUESTION_COVERED_IS_BACK_WITHIN_MS)
   }
 
   private async pageAfter(
@@ -451,6 +451,7 @@ export class SlashCommands {
   ): Promise<boolean> {
     const stillWanted = (): boolean => {
       if (
+        this.d.asking(tab) ||
         this.d.ownerPressedAKeySince(tab, p.typedAt) ||
         alsoStopWhen() ||
         this.aLaterCommandWasTyped(tab, p)

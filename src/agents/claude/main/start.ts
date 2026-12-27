@@ -12,6 +12,7 @@ import { agent } from '../agent'
 import { ClaudeBackend, machineHookSettings, type ClaudeBackendDeps } from './backend'
 import { ClaudeDialogWatch } from './claudeDialogWatch'
 import { ClaudeProgram } from './claudeProgram'
+import { aMomentLaterForAMove } from './jobMoves'
 import { CLAUDE_INSTALL_COMMAND, claudeAccountsOf } from './claudeAccounts'
 import { pickMachineAccount } from './claudeAccountEnv'
 import { claudeCatalog, ownersClaudePlaywrightMcp } from './claudeCatalog'
@@ -68,7 +69,10 @@ export const start: StartAgent = (koloft) => {
   const dialogs = new ClaudeDialogWatch({
     watchedProcess: (tabId) => pty.get(tabId),
     reply: (tabId, text) => pty.write(tabId, text),
-    dialogShown: (tabId, onScreen) => koloft.runtime.showDialog(tabId, onScreen),
+    dialogShown: aMomentLaterForAMove(
+      (tabId, onScreen) => koloft.runtime.showDialog(tabId, onScreen),
+      (tabId) => !!backend?.itsHookMayAnswerAMove(tabId)
+    ),
     closed: (tabId, stateAfter) => {
       if (stateAfter === 'working') backend?.dialogAnsweredOnScreen(tabId)
       koloft.dialogClosed(tabId)
@@ -223,8 +227,15 @@ export const start: StartAgent = (koloft) => {
           agentTools: k.agentTools.enabled,
           koloftPrompt,
           docsWritingOn: k.docsWritingOn,
-          hookSettings: (tabId, dir, allowKoloft, playwrightServers) =>
-            machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft, playwrightServers)
+          hookSettings: (tabId, dir, allowKoloft, playwrightServers, mayMoveFiles) =>
+            machineHookSettings(
+              tabId,
+              dir,
+              !!k.builtInStatusLine(),
+              allowKoloft,
+              playwrightServers,
+              mayMoveFiles
+            )
         },
         liveRegistryOn,
         remoteTargets: k.machines.targets,
