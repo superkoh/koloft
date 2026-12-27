@@ -537,8 +537,8 @@ export class Koloft {
     return cards[0]
   }
 
-  lines(): InboxWords {
-    return Object.assign({}, ...this.inbox.snapshot().words)
+  lines(): InboxWords[] {
+    return this.inbox.snapshot().words.filter(({ above, below }) => above || below)
   }
 
   dismiss(id: string): void {

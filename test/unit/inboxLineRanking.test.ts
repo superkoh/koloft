@@ -161,12 +161,12 @@ describe('the AI cannot rank', () => {
       }
     })
     expect(koloft.waitingIds()).toEqual([])
-    expect(koloft.lines()).toEqual({ above: '3 new things not ranked yet' })
+    expect(koloft.lines()).toEqual([{ above: '3 new things not ranked yet' }])
 
     mac.ai.isOut = false
     await nextLook()
     expect(koloft.waitingIds()).toHaveLength(3)
-    expect(koloft.lines()).toEqual({})
+    expect(koloft.lines()).toEqual([])
   })
 
   it('the cards already ranked keep their place, and the line above counts only the new things', async () => {
@@ -182,7 +182,7 @@ describe('the AI cannot rank', () => {
     expect(koloft.waitingIds()).toEqual(['ranked'])
     expect(koloft.card('ranked')).toMatchObject({ level: 'low' })
     expect(wordsOn(koloft.card('ranked'))).toContain('it is small')
-    expect(koloft.lines()).toEqual({ above: '1 new thing not ranked yet' })
+    expect(koloft.lines()).toEqual([{ above: '1 new thing not ranked yet' }])
   })
 
   it('it is asked again at every look for as long as it is out, so things come in soon after it is back', async () => {
@@ -207,7 +207,7 @@ describe('the AI cannot rank', () => {
     await nextLook()
     const asks = mac.ai.asks.length
     expect(asks).toBeLessThanOrEqual(TWO_AND_ONE_ALREADY_ON_ITS_WAY)
-    expect(koloft.lines()).toEqual({ above: '100 new things not ranked yet' })
+    expect(koloft.lines()).toEqual([{ above: '100 new things not ranked yet' }])
 
     await nextLook()
     expect(mac.ai.asks.length).toBeGreaterThan(asks)
@@ -229,7 +229,7 @@ describe('the AI cannot rank', () => {
     mac.ai.says('mail-2', NOT_RANKED)
     await nextLook()
     expect(koloft.waitingIds().sort()).toEqual(['mail-1', 'mail-3'])
-    expect(koloft.lines()).toEqual({ above: '1 new thing not ranked yet' })
+    expect(koloft.lines()).toEqual([{ above: '1 new thing not ranked yet' }])
 
     mac.ai.says('mail-2', {})
     const before = mac.ai.asks.length
@@ -282,7 +282,7 @@ describe('the cards in the Inbox', () => {
     mac.ai.says('mail-3', { score: 100, skip: true })
     await nextLook()
     expect(koloft.waitingIds()).toEqual(['mail-4', 'mail-2'])
-    expect(koloft.lines()).toEqual({ below: '2 more things wait behind these 2' })
+    expect(koloft.lines()).toEqual([{ below: '2 more things wait behind these 2' }])
   })
 
   it('a more important thing comes: the least important card leaves, and is not in Done', async () => {
@@ -294,7 +294,7 @@ describe('the cards in the Inbox', () => {
     await nextLook()
     expect(koloft.waitingIds()).toEqual(['urgent', 'mail-1'])
     expect(koloft.done()).toEqual([])
-    expect(koloft.lines()).toEqual({ below: '1 more thing waits behind these 2' })
+    expect(koloft.lines()).toEqual([{ below: '1 more thing waits behind these 2' }])
   })
 
   it('one that holds an answer half typed keeps its place when more important things come, and gives it up once the owner left it', async () => {
@@ -366,7 +366,7 @@ describe('the cards in the Inbox', () => {
     scoredInTurn(mac, mail.arriveMany(4))
     await nextLook()
     expect(koloft.waitingIds()).toEqual(['mail-1', 'mail-2'])
-    expect(koloft.lines()).toEqual({ below: '2 more things wait behind these 5' })
+    expect(koloft.lines()).toEqual([{ below: '2 more things wait behind these 5' }])
 
     koloft.set({ cards: 1 })
     await pass(0)
@@ -389,7 +389,7 @@ describe('the cards in the Inbox', () => {
     mail.arrives('ordinary')
     await nextLook()
     expect(koloft.waitingIds().sort()).toEqual(['mail-1', 'mail-2', 'mail-3'])
-    expect(koloft.lines()).toEqual({ below: '1 more thing waits behind these 3' })
+    expect(koloft.lines()).toEqual([{ below: '1 more thing waits behind these 3' }])
   })
 })
 

@@ -71,6 +71,9 @@ function waitsOutside(env: E2EEnv, things: OutsideThing[]): void {
   fs.writeFileSync(feedFile(env), JSON.stringify({ [ACCOUNT]: { things } }))
 }
 
+const theServiceIsDown = (env: E2EEnv): void =>
+  fs.writeFileSync(feedFile(env), JSON.stringify({ [ACCOUNT]: { things: [], broken: true } }))
+
 const theAiAnswers = (env: E2EEnv, answer: string): void =>
   fs.writeFileSync(path.join(env.home, 'fake-claude-assist-reply'), answer)
 
@@ -277,6 +280,30 @@ test('while the AI gives no usable answer the Inbox says how many new things are
       timeout: SHOWS_WITHIN_MS
     })
     await expectCards(page, ['ann', 'bob'])
+  } finally {
+    await quitAndClose(app)
+  }
+})
+
+test('while a service cannot be checked the Inbox says since when, not "All clear."; once it can be checked again the line goes away by itself', async ({
+  env
+}) => {
+  seedAccount(env)
+  theServiceIsDown(env)
+
+  const app = await launchApp(env)
+  try {
+    const page = await openInbox(app)
+    await expect(lineNote(page)).toHaveText(
+      [/Could not check Test Service since .*\d\d:\d\d, so new things may be missing$/],
+      { timeout: SHOWS_WITHIN_MS }
+    )
+    await expect(page.getByText('All clear.')).toHaveCount(0)
+    await expect(page.locator('.inbox-page .ibx-item')).toHaveCount(0)
+
+    waitsOutside(env, [])
+    await expect(page.getByText('All clear.')).toBeVisible({ timeout: SHOWS_WITHIN_MS })
+    await expect(lineNote(page)).toHaveCount(0)
   } finally {
     await quitAndClose(app)
   }
