@@ -168,6 +168,8 @@ export function sessionEventFromHook(
 }
 
 // CC§8
+const THE_SAME_CLAUDE_GOES_ON = new Set(['clear', 'resume'])
+// CC§8
 const AGENT_TYPES = new Set(['subagent', 'workflow', 'mcp-task', 'cloud-session'])
 // CC§8
 const MONITOR_SCRIPT_ID_PREFIX = 'b'
@@ -286,6 +288,10 @@ export function scratchpadDirFor(
 ): string | null {
   const dir = sessionTmpDir(jsonlPath, launchCwd, machine)
   return dir && path.join(dir, 'scratchpad')
+}
+
+interface TranscriptLeft extends AppendCursor {
+  file: string
 }
 
 interface SubagentFile extends AppendCursor {
@@ -679,6 +685,7 @@ interface Tracked {
   resetMs: number
   reported: ReportedTask[]
   reportedAt: number
+  leftSinceTheLastList: TranscriptLeft[]
   wakeups: BackgroundItem[]
   openTools: Map<string, ToolCall & { main: boolean }>
   notedOnceItRan: Map<string, (result: ToolResultBlock, record: TranscriptRecord) => void>
@@ -836,6 +843,7 @@ export class SessionTracker extends EventEmitter<{
       resetMs: Date.now(),
       reported: [],
       reportedAt: 0,
+      leftSinceTheLastList: [],
       wakeups: [],
       openTools: new Map(),
       notedOnceItRan: new Map(),
@@ -1042,13 +1050,19 @@ export class SessionTracker extends EventEmitter<{
     const t = this.tracked.get(tabId)
     if (!t) return
     const seq = t.statusSeq
+    const takeTheList = (): void => {
+      if (list === undefined) return
+      t.reportedAt = Date.now()
+      t.reported = [...list]
+    }
+    takeTheList()
     try {
       await this.parse(t)
     } catch {}
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     if (list !== undefined) {
-      t.reportedAt = Date.now()
-      t.reported = list
+      takeTheList()
+      t.leftSinceTheLastList = []
       await this.refreshProcs(t, true)
       if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     }
@@ -1554,14 +1568,25 @@ export class SessionTracker extends EventEmitter<{
     } else if (!file && sessionId) {
       file = path.join(PROJECTS_ROOT, encodeCwd(t.info.cwd), sessionId + '.jsonl')
     }
-    if (file && file !== t.info.jsonlPath)
+    const itsTasksGoOn = THE_SAME_CLAUDE_GOES_ON.has(source)
+    if (file && file !== t.info.jsonlPath) {
+      const { readOffset: offset, tailBuf: tail, lastBgActivityTs } = t
+      const left = t.info.jsonlPath
       this.bind(t, file, source === 'startup' || source === 'clear')
+      if (itsTasksGoOn) {
+        if (left) t.leftSinceTheLastList.push({ file: left, offset, tail })
+        t.lastBgActivityTs = lastBgActivityTs
+      }
+    }
     if (source !== 'compact') {
-      t.reported = []
+      if (!itsTasksGoOn) {
+        t.reported = []
+        t.leftSinceTheLastList = []
+      }
       t.lastTurnError = undefined
       this.runtime.clearFailed(tabId)
-      this.setBackgroundItems(t, t.wakeups)
-      this.setStatus(tabId, 'waiting')
+      t.statusSeq++
+      this.applyStatus(t, 'ended', this.judgeReported(t))
     }
   }
 
@@ -2062,12 +2087,29 @@ export class SessionTracker extends EventEmitter<{
       if (st.size < t.readOffset) this.resetParseState(t, true)
       if (st.size > t.readOffset) mainChanged = await this.ingestMainAppend(t, p, st)
     }
+    await this.readWhatEndedBeforeItLeft(t)
     const subChanged = await this.tailSubagents(t)
     const s = t.info.status
     if (this.runtime.isHeldByBackground(t.info.tabId) || (s !== 'working' && s !== 'approval'))
       await this.refreshProcs(t)
     if (mainChanged || subChanged) this.recompute(t)
     this.reconcileBackground(t)
+  }
+
+  // CC§8
+  private async readWhatEndedBeforeItLeft(t: Tracked): Promise<void> {
+    for (const left of t.leftSinceTheLastList) {
+      const st = await this.statSafe(left.file)
+      while (st && left.offset < st.size) {
+        const from = left.offset
+        const lines = await readAppendedLines(left.file, st.size, left)
+        if (lines === null || left.offset === from) break
+        for (const line of lines) {
+          const obj = parseRecord(line)
+          if (obj) this.ingestTaskEnd(t, obj)
+        }
+      }
+    }
   }
 
   private reconcileBackground(t: Tracked): void {
