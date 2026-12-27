@@ -175,7 +175,7 @@ export class ConnectorInboxBridge {
           return {
             ok: false,
             problem:
-              'Koloft could not remove its Keychain credential, so the account is kept. Remove again to retry.'
+              'Koloft could not remove its credential from this Mac, so the account is kept. Remove again to retry.'
           }
         }
       } else {

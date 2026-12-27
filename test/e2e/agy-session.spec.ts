@@ -1692,7 +1692,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
         )
         await row.locator('.acct-confirm button', { hasText: 'Delete' }).click()
         await expect(row.locator('.acct-confirm .acct-login-state.bad')).toContainText(
-          'Koloft could not remove its Keychain credential, so the account is kept.'
+          'Koloft could not remove its credential from this Mac, so the account is kept.'
         )
       } finally {
         fs.chmodSync(env.keychainFile, 0o600)

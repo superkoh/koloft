@@ -78,9 +78,13 @@ const CUT_WHAT_STANDS_BEFORE_THE_HANDOVER = [
   's/\\n//'
 ].join('; ')
 
+const sedLeavingTypedBackslashesAlone = (program: string): string =>
+  `s/\\\\\\\\/\\
+/g; ${program}; s/\\n/\\\\\\\\/g`
+
 // AGY§8 ADR-0031
 const OWNERS_INPUTS_SEARCHED_FOR_A_LANGUAGE = 20
-const QUOTE_OF_AN_OWNERS_INPUT = `sed -n 's/.*"content":"<USER_REQUEST>\\\\n//p' | sed -E 's/\\\\n<\\/USER_REQUEST>.*//; ${CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS}; ${END_A_HANDOVER_AFTER_A_COMMAND_AS_ONE_BEFORE_A_TASK_ENDS}; ${KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER}; ${CUT_AN_ENGLISH_HANDOVER_AFTER_A_COMMAND}; ${CUT_WHAT_STANDS_BEFORE_THE_HANDOVER}; ${CUT_AN_ENGLISH_HANDOVER}; s/(\\\\t| )+/ /g; s/( ?\\\\[nr] ?)+/\\\\n/g; s/^( |\\\\n)+//' | head -c ${QUOTED_PROMPT_BYTES} | ( iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat ) | sed -E 's/\\\\u[0-9a-fA-F]{0,3}$//; s/\\\\+$//'`
+const QUOTE_OF_AN_OWNERS_INPUT = `sed -n 's/.*"content":"<USER_REQUEST>\\\\n//p' | sed -E 's/\\\\n<\\/USER_REQUEST>.*//; ${CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS}; ${END_A_HANDOVER_AFTER_A_COMMAND_AS_ONE_BEFORE_A_TASK_ENDS}; ${KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER}; ${CUT_AN_ENGLISH_HANDOVER_AFTER_A_COMMAND}; ${CUT_WHAT_STANDS_BEFORE_THE_HANDOVER}; ${CUT_AN_ENGLISH_HANDOVER}; ${sedLeavingTypedBackslashesAlone('s/(\\\\t| )+/ /g; s/( ?\\\\[nr] ?)+/\\\\n/g; s/^( |\\\\n)+//')}' | head -c ${QUOTED_PROMPT_BYTES} | ( iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat ) | sed -E 's/\\\\u[0-9a-fA-F]{0,3}$//; s/\\\\+$//'`
 
 // AGY§12
 const LAST_REPLY_FN = `last_reply() {
@@ -160,7 +164,7 @@ case "$event" in
     })"
     starter=""; case "$said" in 1*) starter=1 ;; esac
     said="\${said#?}"
-    [ -n "$said" ] && said="$(reply_language_words "$said" last_reply "$(printf '%s' "$said" | sed 's/\\\\n/ /g')" "$starter")"
+    [ -n "$said" ] && said="$(reply_language_words "$said" last_reply "$(printf '%s' "$said" | sed '${sedLeavingTypedBackslashesAlone('s/\\\\n/ /g')}')" "$starter")"
     if [ -n "$turn" ]; then
       case "$(printf '%s' "$input" | tr -d ' \\n')" in *'"invocationNum":0'[,}]*) rm -f "$turn" ;; esac
       [ -f "$notice" ] && take_notice >> "$turn"

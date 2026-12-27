@@ -151,7 +151,6 @@ export interface KoloftMachines {
   mirrorPulledThisRun(host: string): boolean
   pokeNow(host: string): void
   setupLine(): string | undefined
-  hookSettings(tabId: string): string | undefined
   saidWhenTheMachineWantsAPasswordFirst(refused: BackendId): string
   targets(): { host: string; paths: string[] }[]
   realPath(host: string, pathOnMachine: string): string

@@ -68,7 +68,6 @@ import { FakeTerminals } from './helpers/fakeTerminals'
 
 const TAB = 'pty-t1'
 const PINNED = './tab-environment'
-const KOLOFT_SHIM = { hookSettings: (): undefined => undefined }
 
 const OF_THE_USERS_OWN_LOGIN = {
   PATH: '/usr/bin:/bin',
@@ -294,11 +293,11 @@ describe('the environment each kind of tab hands its process when Koloft itself 
   it('a plain terminal tab, and a Workbench terminal of a session', async () => {
     const { plain, workbench } = await whileKoloftsOwnEnvironmentIsOnlyWhatItInherited(() => {
       const terminals = koloftsTerminals()
-      const session = terminals.create({ kind: 'shell', koloftShim: KOLOFT_SHIM, cwd: world.repo })
+      const session = terminals.create({ kind: 'shell', koloftShim: true, cwd: world.repo })
       const ofThePlainOne = ofTheLastTerminalStarted()
       terminals.create({
         kind: 'shell',
-        koloftShim: KOLOFT_SHIM,
+        koloftShim: true,
         cwd: world.repo,
         util: true,
         ownerTabId: session.id,
