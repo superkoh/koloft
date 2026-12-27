@@ -5,6 +5,7 @@ import http from 'http'
 import path from 'path'
 import { app } from 'electron'
 import { codexWires } from './codexWires'
+import { CodexScreen, type CodexFrame } from './codexScreen'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -32,7 +33,10 @@ vi.mock('../../../src/agents/codex/main/codexTransport', async (importOriginal) 
         relayDir: '/test',
         kept: () => undefined,
         stop: async () => {},
-        request: async () => ({})
+        request: async () => ({}),
+        answer: () => {
+          throw new Error('the box of the one ask is up, so its keys answer it')
+        }
       }
     },
     CodexRpc: CodexRpcThatListsNoHooks
@@ -761,8 +765,10 @@ async function raiseClaude(kind: Kind, ask: ClaudeAsk): Promise<Raised> {
 async function raiseCodex(ask: CodexAsk): Promise<Raised> {
   codexWires.length = 0
   surfaces = surfacesFor('codex', THREAD)
+  let screen: CodexScreen | undefined
   const sessions = codexSessionsIn(world, surfaces.terminals, {
     ranOnTheMachine: [],
+    screenLines: async () => screen?.lines(),
     run: () => ({ code: 1, stdout: '', stderr: '' }),
     runtime: surfaces.runtime,
     events: (tabId, event) => sessions.observe(tabId, event)
@@ -780,11 +786,9 @@ async function raiseCodex(ask: CodexAsk): Promise<Raised> {
       () => false
     )
   )
-  const wire = codexWires.at(-1)!
-  const send = (direction: 'client' | 'server', frame: Record<string, unknown>): void => {
-    const head = typeof frame.method === 'string' ? { method: frame.method } : { replyTo: frame.id }
-    if (wire.observes(direction, head)) wire.onFrame(direction, frame)
-  }
+  const itsScreen = (screen = new CodexScreen(codexWires.at(-1)!))
+  const send = (direction: 'client' | 'server', frame: CodexFrame): void =>
+    direction === 'server' ? itsScreen.fromServer(frame) : itsScreen.fromScreen(frame)
   send('client', { id: 1, method: 'thread/start', params: { cwd: '/home/me/proj' } })
   send('server', {
     id: 1,

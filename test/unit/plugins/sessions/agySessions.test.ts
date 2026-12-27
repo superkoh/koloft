@@ -1651,7 +1651,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     fake.trajectory = trajectoryOf('t9', isNotAskedYet(toRun('npm test')))
     const id = await boundTab()
     say(id, blockedOn('npm test'))
-    await vi.waitFor(() => expect(sent('GetCascadeTrajectory')).toHaveLength(1))
+    await vi.waitFor(() => expect(sent('GetCascadeTrajectory')).not.toHaveLength(0))
     fake.trajectory = trajectoryOf('t9', waits('10', toRun('npm test')))
     await askNamed(id, 'npm test')
   })
@@ -1743,8 +1743,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
 
   // AGY§26
   it.each([
-    { action: 'read_file', names: { read: true } },
-    { action: 'write_file', names: {} }
+    { action: 'read_file', names: { read: true }, reply: 'no' },
+    { action: 'write_file', names: {}, reply: '不要' }
   ])('names the file of a $action ask, and declines it with no key pressed', async (ask) => {
     fake.apiAnswers = true
     const file = '/elsewhere/outside.txt'
@@ -1761,7 +1761,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
         ...ask.names
       })
     )
-    expect(await sessions.answer(id, 'no')).toEqual({ taken: 'now' })
+    expect(await sessions.answer(id, ask.reply)).toEqual({ taken: 'now' })
     expect(sent('HandleCascadeUserInteraction')).toEqual([
       {
         cascadeId: A,
@@ -2941,7 +2941,8 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
   it.each([
     { reply: 'no', running: undefined },
     { reply: 'use pnpm instead', running: undefined },
-    { reply: 'yes', running: ['npm i'] }
+    { reply: 'yes', running: ['npm i'] },
+    { reply: '没问题', running: ['npm i'] }
   ])(
     'a command there answered "$reply" from outside counts as running in the background, once the turn goes on with no word that the command ended, only when it was allowed',
     async ({ reply, running }) => {

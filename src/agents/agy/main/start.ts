@@ -91,7 +91,6 @@ export const start: StartAgent = (koloft) => {
       search: agySearch(() => sessions),
       terminalSaid: () => {},
       terminalEnded: () => {},
-      hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
       heartbeatAnswered: relistWhenSessionNamesChange({
         heartbeat: agyConversationNamesHeartbeat,

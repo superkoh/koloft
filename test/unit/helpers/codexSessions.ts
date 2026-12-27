@@ -111,6 +111,8 @@ export let transports: {
   options: CodexTransportOptions
   stop: ReturnType<typeof vi.fn>
   request: ReturnType<typeof vi.fn>
+  answer: ReturnType<typeof vi.fn>
+  letHeldFramesGo: ReturnType<typeof vi.fn>
 }[]
 
 export const theSessionsAreNow = (made: CodexSessions): void => void (sessions = made)
@@ -184,13 +186,17 @@ export function useCodexSessions(): void {
     mocks.create.mockImplementation(async (options: CodexTransportOptions) => {
       const stop = vi.fn(async () => {})
       const request = vi.fn(async () => ({}))
-      transports.push({ options, stop, request })
+      const answer = vi.fn()
+      const letHeldFramesGo = vi.fn()
+      transports.push({ options, stop, request, answer, letHeldFramesGo })
       return {
         url: 'unix:///test/rpc.sock',
         relayDir: '/test',
         kept: () => undefined,
         stop,
-        request
+        request,
+        answer,
+        letHeldFramesGo
       }
     })
     mocks.request.mockImplementation(historyOrTrustedHooks)
@@ -228,7 +234,7 @@ export function useCodexSessions(): void {
       screenLines: async () => undefined,
       ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
       builtInStatusLine: vi.fn(() => true),
-      browserEndpoint: vi.fn(() => ''),
+      browserEndpoint: vi.fn(async () => ''),
       openShimRoot: path.join(directory, 'codex-open'),
       userData: path.join(directory, 'userData'),
       testedVersions: NO_VERSION_LIST,

@@ -183,7 +183,7 @@ export interface RealCodexTabs {
 
 const THE_DIALOG_HAS_READ_ITS_ROWS_MS = 5_000
 
-async function restoreFrom(page: Page, wsName: string, title: string): Promise<void> {
+export async function restoreFrom(page: Page, wsName: string, title: string): Promise<void> {
   const dialog = page.getByRole('dialog', { name: /^Restore session · / })
   const row = dialog.getByRole('button').filter({ hasText: title })
   const showsItWhenOpenedAnew = async (): Promise<boolean> => {
@@ -438,6 +438,45 @@ export function toolApprovalAnswers(wire: CodexWireLine[]): unknown[] {
     const { id, result } = frame as { id?: unknown; result?: unknown }
     return direction === 'client' && String(id).startsWith('tool-approval-') ? [result] : []
   })
+}
+
+// CODEX§49
+export async function eachAnswerReachesTheAskTheRowNames(
+  page: Page,
+  codex: { row: Locator; id: string; folder: string; home: string; wire: () => CodexWireLine[] },
+  answerFromOutside: (args: string) => Promise<string>
+): Promise<void> {
+  const within = { timeout: 60_000 }
+  const names = (file: string): Promise<void> =>
+    expect(codex.row.locator('.ws-tab-act')).toHaveText(`Wants to run: touch ${file}`, within)
+  const made = (): string[] => fs.readdirSync(codex.folder).filter((name) => /^ask-/.test(name))
+  const asked = (): unknown[] =>
+    codex.wire().flatMap(({ direction, frame }) => {
+      const asks = frame.method === 'item/commandExecution/requestApproval'
+      return direction === 'server' && asks ? [frame.params?.command] : []
+    })
+
+  await runIn(
+    page,
+    centerTerm(page),
+    'several ask to run touch ask-1 | touch ask-2 | touch ask-3-of-the-main-agent'
+  )
+  await names('ask-1')
+  expect(await answerFromOutside(`session answer ${codex.id} no`)).toBe('0')
+  await names('ask-2')
+  fs.writeFileSync(path.join(codex.home, 'fake-codex-one-more-helper-asks'), 'touch ask-4')
+  await expect.poll(asked, within).toContain('touch ask-4')
+
+  const ran: string[] = []
+  for (const file of ['ask-2', 'ask-3-of-the-main-agent', 'ask-4']) {
+    await names(file)
+    expect(await answerFromOutside(`session answer ${codex.id} yes`)).toBe('0')
+    ran.push(file)
+    await expect.poll(made, within).toEqual(ran)
+  }
+  await expect(codex.row).toHaveClass(/st-waiting/, within)
+  await runIn(page, centerTerm(page), 'all answered')
+  await expect.poll(() => codexPromptsSent(codex.wire()), within).toContain('all answered')
 }
 
 export function codexCalls(env: E2EEnv): CodexCall[] {
