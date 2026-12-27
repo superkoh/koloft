@@ -268,6 +268,7 @@ const MACHINE_HISTORY_FRESH_MS = 15_000
 const A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS = 600_000
 
 const A_RESUME_WAITS_FOR_THE_NEWEST_MODEL_MS = 5000
+const A_RESUME_WAITS_FOR_THE_MODEL_IN_PLAIN_CODEX_MS = 4000
 
 // CODEX§14
 const CODEX_OWN_PROVIDER = 'openai'
@@ -2187,6 +2188,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         return turnsOfThread(rpc, this.nativeId(key))
       })
     } catch (error) {
+      console.error(`[koloft] Codex on ${machine} could not read ${key} aside: ${error}`)
       const turns = await this.threadTurns(key)
       if (!turns.last(1).length) throw error
       return turns
@@ -2252,7 +2254,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       machine ? this.withMachineRpc(machine, read) : this.withRpc(lastHome, read),
       this.listedModels(home),
       // CODEX§14 CODEX§16
-      machine && this.readWithoutHolding(machine, key, async (_, now) => now).catch(() => undefined)
+      machine &&
+        within(
+          this.readWithoutHolding(machine, key, async (_, now) => now),
+          A_RESUME_WAITS_FOR_THE_MODEL_IN_PLAIN_CODEX_MS,
+          'the model plain codex last ran it on'
+        ).catch(() => undefined)
     ])
     const answered = await within(
       all,

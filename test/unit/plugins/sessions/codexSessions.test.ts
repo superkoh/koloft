@@ -1091,15 +1091,37 @@ describe('CodexSessions', () => {
         names: 'gpt-6.2-sol at high'
       }
     ])('one on another machine that last ran $ran names $names', async ({ seen, now, names }) => {
+      await resumedOnAnotherMachine(seen, async () => {
+        if (!now) throw codexRefuses('session is archived')
+        return { thread: { id: A }, ...now }
+      })
+      expect(named()).toBe(names)
+    })
+
+    // CODEX§14 CODEX§16
+    it('one on another machine still moves to the newer version of its model, within five seconds, when the Codex that reads what plain codex last ran there never answers', async () => {
+      vi.useFakeTimers()
+      const from = Date.now()
+      const resuming = resumedOnAnotherMachine(onSol('6.1'), () => new Promise(() => {}))
+      await vi.waitFor(() => expect(deps.pty.create).toHaveBeenCalled(), {
+        timeout: A_RESUME_THAT_HANGS_IS_GIVEN_UP_ON_MS
+      })
+      expect(Date.now() - from).toBeLessThanOrEqual(5000)
+      await resuming
+      expect(named()).toBe('gpt-6.2-sol at high')
+    })
+
+    async function resumedOnAnotherMachine(
+      seen: object,
+      readAside: () => Promise<object>
+    ): Promise<void> {
       deps.machine = fakeMachine()
       deps.remoteDirExists = async () => true
       vi.mocked(sessions['program'].availability).mockRestore()
       codexAnswers(seen, UP_TO_6_2)
       const others = mocks.request.getMockImplementation()!
       mocks.request.mockImplementation(async (method: string, ...rest: unknown[]) => {
-        if (method !== 'thread/resume') return others(method, ...rest)
-        if (!now) throw codexRefuses('session is archived')
-        return { thread: { id: A }, ...now }
+        return method === 'thread/resume' ? readAside() : others(method, ...rest)
       })
       const cwd = keyedOn('box', '/srv/repo')!
       const key = codexSessionKey(A, 'box')
@@ -1113,8 +1135,7 @@ describe('CodexSessions', () => {
         updatedAt: 1
       })
       await sessions.resume({ sessionId: key, cwd })
-      expect(named()).toBe(names)
-    })
+    }
 
     it.each([
       { what: 'refuses to list the models', answer: () => Promise.reject(new Error('no login')) },

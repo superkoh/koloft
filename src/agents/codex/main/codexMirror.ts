@@ -9,7 +9,7 @@ export const CODEX_ROLLOUT_FOLDERS = ['sessions', 'archived_sessions']
 // ADR-0039 CODEX§15 CODEX§16
 export const codexThreadNamesHeartbeat = sessionNamesHeartbeat(
   'codex threads ',
-  `{ find "${REMOTE_CODEX_HOME}/${CODEX_ROLLOUT_FOLDERS[0]}/" -type f || find "${OWNERS_CODEX_HOME}/${CODEX_ROLLOUT_FOLDERS[0]}/" -type f; }`
+  `{ [ -L "${REMOTE_CODEX_HOME}/${CODEX_ROLLOUT_FOLDERS[0]}" ] || find "${OWNERS_CODEX_HOME}/${CODEX_ROLLOUT_FOLDERS[0]}/" -type f; find "${REMOTE_CODEX_HOME}/${CODEX_ROLLOUT_FOLDERS[0]}/" -type f; }`
 )
 const IN_HOME = /^\$HOME\//
 const CODEX_HOME_MIRROR = 'codex-home'

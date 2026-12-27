@@ -44,6 +44,8 @@ import {
   CODEX_SHELL_WROTE_ENV,
   SHELL_WROTE_SUFFIX
 } from '../../src/agents/codex/main/codexHooks'
+import { codexThreadNamesHeartbeat } from '../../src/agents/codex/main/codexMirror'
+import { relistWhenSessionNamesChange } from '../../src/agents/kit/main/sessionNamesOnTheMachine'
 import { MIN_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 import { KEEPER_FILE, KEEPER_JS } from '../../src/agents/codex/main/codexKeeper'
 import { REMOTE_HOOK_DIR } from '../../src/main/remote/paths'
@@ -922,6 +924,66 @@ exit $failed
       expect(ran.status === 0 ? 'are' : 'are not').toBe(are)
     }
   )
+
+  // ADR-0039 CODEX§16
+  describe('are looked for by each heartbeat, which', () => {
+    const DAY_FOLDERS = ['sessions/2026/12/01', 'archived_sessions']
+
+    const heartbeatOf = (m: Machine): string =>
+      spawnSync('/bin/sh', ['-c', codexThreadNamesHeartbeat.shell], {
+        env: { PATH: '/usr/bin:/bin', HOME: m.home },
+        encoding: 'utf8'
+      }).stdout.trim()
+
+    const saysSessionsAreThere = (answer: string): Promise<boolean> =>
+      new Promise((says) =>
+        relistWhenSessionNamesChange({
+          heartbeat: codexThreadNamesHeartbeat,
+          settleMs: 0,
+          relist: async (_host, _first, namesAreThere) => {
+            says(namesAreThere)
+            return true
+          }
+        })('box', [answer])
+      )
+
+    const emptyDayFolders = (codexHome: string): void => {
+      for (const folder of DAY_FOLDERS)
+        fs.mkdirSync(path.join(codexHome, folder), { recursive: true })
+    }
+
+    it('finds those of plain codex, and each new one, on a machine where an older Koloft left only empty day folders', async () => {
+      const m = aMachine()
+      emptyDayFolders(m.koloft)
+      has(m.owner, OF_PLAIN_CODEX)
+      const first = heartbeatOf(m)
+      expect(await saysSessionsAreThere(first)).toBe(true)
+      expect(heartbeatOf(m)).toBe(first)
+      has(m.owner, { [active('plain-later')]: 'later\n' })
+      expect(heartbeatOf(m)).not.toBe(first)
+    })
+
+    it('counts none twice once Koloft and plain codex share them', async () => {
+      const m = aMachine()
+      has(m.koloft, { ...OF_KOLOFT, ...OF_PLAIN_CODEX })
+      const beforeTheyShare = heartbeatOf(m)
+      expect(await start(m, 'a tab')).toBe(0)
+      expect(sessionsIn(m.owner)).toEqual({ ...OF_KOLOFT, ...OF_PLAIN_CODEX })
+      expect(heartbeatOf(m)).toBe(beforeTheyShare)
+    })
+
+    it.each([
+      { where: 'neither ever kept one', left: () => {} },
+      {
+        where: 'both have only empty day folders',
+        left: (m: Machine) => [m.koloft, m.owner].forEach(emptyDayFolders)
+      }
+    ])('says there are none where $where', async ({ left }) => {
+      const m = aMachine()
+      left(m)
+      expect(await saysSessionsAreThere(heartbeatOf(m))).toBe(false)
+    })
+  })
 
   // CODEX§16 PLATFORM§33
   it('are listed on a machine whose Codex is only on the PATH the startup file of the user’s own shell sets, as nvm does in ~/.bashrc, without waiting for a background job that file starts', () => {
