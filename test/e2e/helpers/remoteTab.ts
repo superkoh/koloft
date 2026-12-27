@@ -6,7 +6,7 @@ import { installAgentFor, seedSettings, type E2EEnv } from './env'
 import { newSessionInWith, startSessionIn, terminalText, wsRows, type AgentName } from './p1'
 import { OTHER_AGENTS_ON_THE_MACHINE, REMOTE_WS_NAME, addRemoteWorkspace } from './remote'
 
-const KOLOFT_SHIM_WAITS_UP_TO_10S_PLUS_ROOM_MS = 30_000
+const KOLOFT_SHIM_WAITS_UP_TO_60S_ON_A_CLOSE_PLUS_ROOM_MS = 80_000
 
 export interface TabKind {
   backend: BackendId
@@ -76,7 +76,7 @@ export async function koloftInSession(page: Page, tabId: string, args: string): 
   )
   await expect
     .poll(async () => (await koloftExits(page, tabId)).length, {
-      timeout: KOLOFT_SHIM_WAITS_UP_TO_10S_PLUS_ROOM_MS
+      timeout: KOLOFT_SHIM_WAITS_UP_TO_60S_ON_A_CLOSE_PLUS_ROOM_MS
     })
     .toBe(before + 1)
   return (await koloftExits(page, tabId))[before]
