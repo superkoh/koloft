@@ -521,8 +521,15 @@ it.each([{ code: 255 }, { code: null }])(
   }
 )
 
+const linkToRepo = (): string => path.join(directory, 'link to repo')
+const THROUGH_A_LINK = {
+  ...SIDES[1],
+  where: 'on another machine over ssh, reached through a link',
+  at: (p: string) => SIDES[1].at(p.replace(repo, linkToRepo()))
+}
+
 // CC§3 PLATFORM§30
-describe.each(SIDES)(
+describe.each([...SIDES, THROUGH_A_LINK])(
   'reopening the worktree left whose folder is gone, in a workspace $where',
   (side) => {
     let tree: string
@@ -554,6 +561,7 @@ describe.each(SIDES)(
       )
 
     beforeEach(() => {
+      fs.symlinkSync(repo, linkToRepo())
       tree = path.join(repo, '.claude', 'worktrees', 'left')
       git('worktree', 'add', '-b', 'worktree-left', tree)
     })

@@ -252,23 +252,87 @@ describe('closing a session that runs in its own worktree', () => {
     expect(await closingOnThisMac(tree)).toBeNull()
   })
 
+  const ON_ANOTHER_BRANCH = ['checkout', '-q', '-b', 'fix/1-thing']
+  const ON_NO_BRANCH = ['checkout', '-q', '--detach']
+  const treeThroughALink = (): string => {
+    const link = path.join(directory, 'link to repo')
+    fs.symlinkSync(repo, link)
+    return path.join(link, '.claude', 'worktrees', 'run-1')
+  }
+
   it.each([
-    ['on another branch', ['checkout', '-q', '-b', 'fix/1-thing'], ['fix/1-thing']],
-    ['on no branch', ['checkout', '-q', '--detach'], []]
+    ['on another branch', '', ON_ANOTHER_BRANCH, ['fix/1-thing'], () => tree],
+    ['on no branch', '', ON_NO_BRANCH, [], () => tree],
+    [
+      'on another branch',
+      ' of a project reached through a link',
+      ON_ANOTHER_BRANCH,
+      ['fix/1-thing'],
+      treeThroughALink
+    ],
+    ['on no branch', ' of a project reached through a link', ON_NO_BRANCH, [], treeThroughALink]
   ])(
-    'commits made %s in a worktree whose folder was deleted without telling git are listed as what stays, and nothing that holds them is deleted',
-    async (_where, checkout, itsBranch) => {
+    'commits made %s in a worktree%s whose folder was deleted without telling git are listed as what stays, and nothing that holds them is deleted',
+    async (_where, _reached, checkout, itsBranch, asItsSessionNamesIt) => {
       git(tree, ...checkout)
       commit(tree, 'only-here.txt', 'never pushed')
       const tip = git(tree, 'rev-parse', 'HEAD')
       fs.rmSync(tree, { recursive: true })
-      const closing = await treeOf(tree)
+      const closing = await treeOf(asItsSessionNamesIt())
       expect(await textLeft(localGitOut, closing)).toEqual([])
       const { removed, kept } = await tidyBranchesOfAGoneTree(localGitOut, closing)
       expect(removed).toBe(false)
       expect(kept.join('\n')).toContain('only-here.txt')
       expect(branches()).toEqual([...itsBranch, 'main', 'worktree-run-1'])
       expect(git(repo, 'worktree', 'list', '--porcelain')).toContain(tip)
+    }
+  )
+
+  it('a worktree git already dropped does not stop the close in a project folder that holds a bare repository and its worktrees', async () => {
+    git(repo, 'worktree', 'remove', '--force', '--force', tree)
+    fs.renameSync(path.join(repo, '.git'), path.join(repo, '.bare'))
+    fs.writeFileSync(path.join(repo, '.git'), 'gitdir: ./.bare\n')
+    git(repo, 'config', 'core.bare', 'true')
+    expect(await tidyTree(localGitOut, run(), isGone)).toEqual({ removed: true, kept: [] })
+    expect(branches()).toEqual(['main'])
+  })
+
+  const anotherWorktree = (): string => {
+    const other = path.join(directory, 'other')
+    git(repo, 'worktree', 'add', '-q', '--detach', other)
+    return other
+  }
+
+  it.each([
+    [
+      'a folder inside the repository',
+      () => {
+        const folder = path.join(repo, 'packages')
+        fs.mkdirSync(folder)
+        return folder
+      }
+    ],
+    ['another worktree of the repository', anotherWorktree],
+    [
+      'another worktree of the repository, reached through a link',
+      () => {
+        const link = path.join(directory, 'link to other')
+        fs.symlinkSync(anotherWorktree(), link)
+        return link
+      }
+    ]
+  ])(
+    'a gone worktree of a workspace that is %s is never taken for the repository’s own worktree of the same name',
+    async (_workspace, makeWorkspace) => {
+      git(tree, 'checkout', '-q', '--detach')
+      commit(tree, 'only-here.txt', 'never pushed')
+      git(repo, 'branch', '-D', 'worktree-run-1')
+      fs.rmSync(tree, { recursive: true })
+      const root = makeWorkspace()
+      const treeRoot = path.join(root, '.claude', 'worktrees', 'run-1')
+      expect(
+        await tidyTree(localGitOut, { root, treeRoot, worktreeName: 'run-1' }, isGone)
+      ).toEqual({ removed: false, kept: [] })
     }
   )
 
