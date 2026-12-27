@@ -11,7 +11,9 @@ const undecided = (name: string): boolean =>
 
 interface GuestClick {
   isTrusted: boolean
-  target: { closest?(selector: string): { href?: string } | null } | null
+  target: {
+    closest?(selector: string): { href?: string; hasAttribute(name: string): boolean } | null
+  } | null
   preventDefault(): void
   button?: number
   metaKey?: boolean
@@ -43,10 +45,12 @@ const backgroundOpen = (e: GuestClick): void => {
   const middle = e.button === 1
   const commandClickNotCtrl = e.button === 0 && e.metaKey === true
   if (!middle && !commandClickNotCtrl) return
-  const href = e.target?.closest?.('a[href]')?.href ?? ''
+  const link = e.target?.closest?.('a[href]')
+  const href = link?.href ?? ''
   if (!href) return
-  e.preventDefault()
   const madeInsideThePage = href.startsWith('blob:')
+  if (madeInsideThePage && link?.hasAttribute('download')) return
+  e.preventDefault()
   if (madeInsideThePage) guest.open(href, '_blank', 'noopener')
   else ipcRenderer.send('browser:open-background', href)
 }

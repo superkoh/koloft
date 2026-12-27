@@ -309,7 +309,7 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
   })
 
   // PLATFORM§8
-  test('a link to a report the page made itself opens in a new tab like any other link: a ⌘-click and a middle-click leave the owner on the page, with the report in a background tab, and the right-click menu’s Open Link in New Tab brings it to the front', async ({
+  test('a link to a report the page made itself opens in a new tab like any other link: a ⌘-click and a middle-click leave the owner on the page, with the report in a background tab, and the right-click menu’s Open Link in New Tab brings it to the front, also on a page whose own window.open opens nothing', async ({
     app,
     page,
     env
@@ -326,6 +326,7 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
           '/links-reports',
           '<!doctype html><title>links reports</title>' +
             '<a id="command">1</a> <a id="middle">2</a> <a id="menu">3</a><script>' +
+            'window.open = () => null;' +
             'for (const a of document.querySelectorAll("a"))' +
             ' a.href = URL.createObjectURL(new Blob([`<title>report ${a.id}</title><h1>total of ${a.id}</h1>`], { type: "text/html" }))' +
             '</script>'
@@ -365,6 +366,51 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
       await opener.click('#menu', { button: 'right' })
       await showsTheReport('menu')
       await expect(openTabs(page)).toHaveCount(4)
+    } finally {
+      await server.close()
+    }
+  })
+
+  // PLATFORM§8
+  test('an export link, to a report the page made itself with a file name to save it as, saves that file on a ⌘-click and on a middle-click and opens no tab, and its right-click menu has no Open Link in New Tab', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const server = await startEchoServer()
+    try {
+      gitInit(env.workspaces.a)
+      await startSessionIn(page, 'ws-a')
+      await browserSession(page)
+      await typeInAddressBar(
+        page,
+        server.page(
+          '/exports',
+          '<!doctype html><title>exports</title>' +
+            '<a id="command" download="by-command.csv">1</a> <a id="middle" download="by-middle.csv">2</a><script>' +
+            'for (const a of document.querySelectorAll("a"))' +
+            ' a.href = URL.createObjectURL(new Blob([a.id], { type: "text/csv" }))' +
+            '</script>'
+        )
+      )
+      const exporter = await guestByUrl(app, '/exports')
+      await expect(tabByTitle(page, 'exports')).toHaveCount(1, { timeout: 30_000 })
+
+      await exporter.click('#command', { modifiers: ['Meta'] })
+      await expect.poll(() => downloadedFiles(env), { timeout: 30_000 }).toEqual(['by-command.csv'])
+      await exporter.click('#middle', { button: 'middle' })
+      await expect
+        .poll(() => downloadedFiles(env), { timeout: 30_000 })
+        .toEqual(['by-command.csv', 'by-middle.csv'])
+
+      const menu = await pickFromNativeMenus(app, 'Open Link in New Tab')
+      await exporter.click('#command', { button: 'right' })
+      await expect.poll(menu).toEqual(['Copy Link'])
+
+      await expect(openTabs(page)).toHaveCount(1)
+      expect(await popupPages(app)).toEqual([])
+      expect(exporter.url()).toContain('/exports')
     } finally {
       await server.close()
     }

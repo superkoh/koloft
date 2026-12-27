@@ -308,7 +308,7 @@ export class PageRouting {
               else
                 void params.frame
                   ?.executeJavaScript(
-                    `window.open(${JSON.stringify(item.target)}, '_blank', 'noopener')`,
+                    `Object.assign(document.createElement('a'), { href: ${JSON.stringify(item.target)}, target: '_blank' }).click()`,
                     true
                   )
                   .catch(() => {})

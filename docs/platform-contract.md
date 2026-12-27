@@ -928,11 +928,12 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   handler never hears of them and the page navigates in place. A middle click fires
   only `auxclick`.
   A `window.open(url, '_blank', 'noopener')` called by the guest's preload inside that click
-  does reach the handler, with `disposition` `'background-tab'`; one run in the link's frame
-  by `executeJavaScript` from a menu item arrives as `'foreground-tab'`. Both show a `blob:`
-  address the page made, also one made in an `<iframe>`. The first `did-start-navigation` of
-  such a popup already names the opener's frame as `initiator`. Measured 2026-12-27,
-  Electron 43.9.1, in Koloft, in the test VM.
+  does reach the handler, with `disposition` `'background-tab'`; a click on a
+  `target=_blank` link that `executeJavaScript` makes in the link's frame, from a menu item,
+  arrives as `'foreground-tab'`. Both show a `blob:` address the page made, also one made in
+  an `<iframe>`. The first `did-start-navigation` of such a popup already names the opener's
+  frame as `initiator`. The `context-menu` event's `suggestedFilename` is the link's
+  `download` name. Measured 2026-12-27, Electron 43.9.1, in Koloft, in the test VM.
 - **`alert` / `confirm` / `prompt` become native OS dialogs** that name no origin, sit
   outside the app window, and may not appear in a headless run.
 - **`will-prevent-unload` is answered at once.** If main does not `preventDefault`, the

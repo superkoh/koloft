@@ -230,7 +230,10 @@ describe('guestMenuItems (§05D-10: the guest right-click menu)', () => {
     over: Partial<Parameters<typeof guestMenuItems>[0]>,
     inTheOverlay = false
   ): GuestMenuEntry[] =>
-    guestMenuItems({ linkURL: '', srcURL: '', mediaType: 'none', ...over }, inTheOverlay)
+    guestMenuItems(
+      { linkURL: '', srcURL: '', mediaType: 'none', suggestedFilename: '', ...over },
+      inTheOverlay
+    )
   const actions = (items: GuestMenuEntry[]): string[] => items.map((i) => i.action)
 
   it('offers copy and open-in-new-tab on a link, both aimed at the link', () => {
@@ -277,9 +280,10 @@ describe('guestMenuItems (§05D-10: the guest right-click menu)', () => {
     expect(actions(click({ linkURL: 'https://example.com/' }))).toEqual(['copy-link', 'open-link'])
   })
 
-  it('offers open-in-new-tab on a link to a report the page made itself, but not in the overlay, where an ordinary link still has it', () => {
+  it('offers open-in-new-tab on a link to a report the page made itself, but not on one that saves the report as a file, nor in the overlay, where an ordinary link still has it', () => {
     const report = { linkURL: 'blob:https://example.com/0b1c' }
     expect(actions(click(report))).toEqual(['copy-link', 'open-link'])
+    expect(actions(click({ ...report, suggestedFilename: 'report.csv' }))).toEqual(['copy-link'])
     expect(actions(click(report, true))).toEqual(['copy-link'])
     expect(actions(click({ linkURL: 'https://example.com/' }, true))).toEqual([
       'copy-link',
