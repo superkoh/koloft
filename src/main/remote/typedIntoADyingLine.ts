@@ -5,7 +5,9 @@ export const RECONNECT_NOTICE = '[Koloft] connection lost, reconnecting in 2s…
 // PLATFORM§33
 const SSHS_LAST_WORDS_COME_THIS_CLOSE_TO_ITS_END_MS = 1000
 const NO_ANSWER_FOR_THIS_LONG_IS_WORTH_A_LOOK_MS = 1000
-const LIST_STAYS_READABLE_MS = 10_000
+const LIST_IS_READ_WITHIN_MS = 10_000
+// PLATFORM§35
+const TMUX_STILL_TAKES_THE_TERMINALS_ANSWERS_MS = 3000
 const MOST_LINES_LISTED = 12
 const MOST_CHARACTERS_LISTED = 1000
 
@@ -18,12 +20,12 @@ const TURNS_OF_THE_LINE = new RegExp(
   'g'
 )
 const START_OF_A_TURN = /\x1b(?:\[(?:\?\d*)?)?$/
-const SSH_WAITS_FOR_AN_ANSWER = /[:?] *$/
 const LONGEST_TURN_LESS_ONE = RECONNECT_NOTICE.length + 1
 
 const ASKS_FOR_A_SECRET = new RegExp(
   [
     'pass(?:word|phrase|code)|passwort|kennwort|mot de passe|contraseña|senha|parola|wachtwoord',
+    'passord|adgangskode|salasana|mật khẩu|jelsz[óa]|lozinka|contrasenya|\\[sudo\\]',
     'hasło|lösenord|heslo|şifre|пароль|密码|密碼|口令|验证码|驗證碼|パスワード|암호|비밀번호',
     '\\b(?:pin|otp|2fa|pwd|token|secrets?|credentials?)\\b',
     '\\b(?:your|an|the) (?:\\w+ )?api[ _-]?key|\\b(?:access|private|secret|license|recovery|encryption)[ _-]key',
@@ -34,12 +36,16 @@ const ASKS_FOR_A_SECRET = new RegExp(
   'i'
 )
 const A_MASKED_FIELD = /\*{3,}|[•●]{2,}/
+const A_PROMPT_IN_ANY_LANGUAGE = /[:：]\s*$/
 
 export function mayAskForASecret(screen: string[]): boolean {
   const wrappedBetweenWords = screen.join(' ')
   const wrappedInsideAWord = screen.join('')
-  return [wrappedBetweenWords, wrappedInsideAWord].some(
-    (text) => ASKS_FOR_A_SECRET.test(text) || A_MASKED_FIELD.test(text)
+  return (
+    A_PROMPT_IN_ANY_LANGUAGE.test(wrappedBetweenWords) ||
+    [wrappedBetweenWords, wrappedInsideAWord].some(
+      (text) => ASKS_FOR_A_SECRET.test(text) || A_MASKED_FIELD.test(text)
+    )
   )
 }
 
@@ -56,10 +62,12 @@ interface Piece {
   times: number
 }
 
-export function readableKeys(data: string): string {
+export function readableKeys(writes: string[]): string {
   const pieces: Piece[] = []
   const add = (is: Piece['is'], text: string): void => void pieces.push({ is, text, times: 1 })
-  for (const [key, pasted] of data.matchAll(ONE_KEY_OR_SOME_WORDS)) {
+  for (const [key, pasted] of writes.flatMap((write) => [
+    ...write.matchAll(ONE_KEY_OR_SOME_WORDS)
+  ])) {
     const last = pieces.at(-1)
     if (pasted !== undefined)
       add('paste', pasted.replace(/\r\n?/g, '\n').replace(CONTROLS_BUT_A_LINE_BREAK, ' '))
@@ -108,7 +116,7 @@ function listOf(typed: string): string {
 const NOT_LISTED = `\r\n${MAY_NOT_HAVE_ARRIVED}\r\n[Koloft] It is not listed here, in case it was a password.\r\n`
 
 interface Silence {
-  keys: string
+  keys: string[]
   screenAsksForNoSecret?: boolean
 }
 
@@ -116,9 +124,10 @@ export class TypedIntoADyingLine {
   private attached = false
   private tail = ''
   private unfinished = ''
-  private now: Silence = { keys: '' }
+  private now: Silence = { keys: [] }
   private notAnsweredForSure: Silence[] = []
   private list: string | undefined
+  private listedAt = 0
   private heldBack: string[] | undefined
   private holding: ReturnType<typeof setTimeout> | undefined
 
@@ -140,7 +149,7 @@ export class TypedIntoADyingLine {
       this.notAnsweredForSure.push(silence)
       setTimeout(() => void this.lookFor(silence), NO_ANSWER_FOR_THIS_LONG_IS_WORTH_A_LOOK_MS)
     }
-    silence.keys += withoutMouseAndFocusReports(data)
+    silence.keys.push(withoutMouseAndFocusReports(data))
   }
 
   said(arrived: string): void {
@@ -154,27 +163,29 @@ export class TypedIntoADyingLine {
     this.tail = seen.slice(-LONGEST_TURN_LESS_ONE)
     if (this.attached) this.somethingAnswered()
     let shown = output
-    let noticed = false
-    let newlyListed = false
     for (const [turn] of turns) {
       if (turn === TMUX_TAKES_THE_SCREEN) {
-        if (this.listed) shown = ERASE_THE_LIST + shown
+        if (this.listed) {
+          shown = ERASE_THE_LIST + shown
+          this.leaveTheListUpForAMoment()
+        }
         this.list = undefined
         this.attached = true
       } else if (turn === TMUX_GIVES_THE_SCREEN_BACK) this.attached = false
       else if (!this.attached) {
-        noticed = true
-        newlyListed = this.makeTheList()
+        this.makeTheList()
+        shown += this.list ?? ''
       }
     }
-    if (noticed) shown += this.list ?? ''
     if (this.heldBack) this.heldBack.push(shown)
     else this.show(shown)
-    if (newlyListed && this.listed) {
-      this.heldBack ??= []
-      clearTimeout(this.holding)
-      this.holding = setTimeout(() => this.showWhatIsHeldBack(), LIST_STAYS_READABLE_MS)
-    } else if (!this.attached && SSH_WAITS_FOR_AN_ANSWER.test(output)) this.showWhatIsHeldBack()
+  }
+
+  showWhatIsHeldBack(): void {
+    clearTimeout(this.holding)
+    const held = this.heldBack?.join('')
+    this.heldBack = undefined
+    if (held) this.show(held)
   }
 
   ended(): void {
@@ -186,7 +197,7 @@ export class TypedIntoADyingLine {
   private somethingAnswered(): void {
     const answered = this.now
     if (!this.notAnsweredForSure.includes(answered)) return
-    this.now = { keys: '' }
+    this.now = { keys: [] }
     setTimeout(() => {
       if (!this.attached) return
       this.notAnsweredForSure = this.notAnsweredForSure.filter((silence) => silence !== answered)
@@ -198,29 +209,32 @@ export class TypedIntoADyingLine {
     if (!stillSilent()) return
     const screen = await this.screen()
     silence.screenAsksForNoSecret = stillSilent() && !!screen && !mayAskForASecret(screen)
-    if (!silence.screenAsksForNoSecret) silence.keys = ''
+    if (!silence.screenAsksForNoSecret) silence.keys = []
   }
 
-  private makeTheList(): boolean {
+  private leaveTheListUpForAMoment(): void {
+    const ms = Math.min(
+      TMUX_STILL_TAKES_THE_TERMINALS_ANSWERS_MS,
+      this.listedAt + LIST_IS_READ_WITHIN_MS - Date.now()
+    )
+    if (ms <= 0) return
+    this.heldBack = []
+    this.holding = setTimeout(() => this.showWhatIsHeldBack(), ms)
+  }
+
+  private makeTheList(): void {
     const silences = this.notAnsweredForSure
-    if (!silences.length) return false
+    if (!silences.length) return
     const mayBeListed = silences.every((silence) => silence.screenAsksForNoSecret)
-    const typed = readableKeys(silences.map((silence) => silence.keys).join(''))
+    const typed = readableKeys(silences.flatMap((silence) => silence.keys))
     this.forget()
-    if (mayBeListed && !typed) return false
+    if (mayBeListed && !typed) return
     this.list = mayBeListed ? listOf(typed) : NOT_LISTED
-    return true
+    this.listedAt = Date.now()
   }
 
   private forget(): void {
-    this.now = { keys: '' }
+    this.now = { keys: [] }
     this.notAnsweredForSure = []
-  }
-
-  private showWhatIsHeldBack(): void {
-    clearTimeout(this.holding)
-    const held = this.heldBack?.join('')
-    this.heldBack = undefined
-    if (held) this.show(held)
   }
 }

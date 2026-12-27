@@ -4516,6 +4516,7 @@ async function screenOf(tabId: string): Promise<SessionScreen> {
       resolve(a)
     })
     const request: ScreenRequest = { requestId, tabId }
+    ptyMgr.showWhatIsHeldBack(tabId)
     terminalOutput.flush(tabId)
     sendToRenderer(CH.terminal.screen, request)
   })

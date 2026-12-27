@@ -784,6 +784,18 @@ describe('PtyManager on a remote tab whose line reconnects by itself, while that
     expect(mgr.screenListsWhatWasTyped(id)).toBe(false)
   })
 
+  it('a session that came back behind the list shows as soon as Koloft itself has to read its screen', async () => {
+    const { mgr, id, last, shown } = agentReads(RECONNECTING_LINE)
+    mgr.write(id, 'words')
+    await vi.advanceTimersByTimeAsync(SSH_GIVES_UP_AFTER_MS)
+    last.said(RETRIES)
+    last.said(TMUX_ATTACHES + 'agent is back')
+    expect(shown()).not.toContain('agent is back')
+    mgr.showWhatIsHeldBack(id)
+    expect(shown()).toContain('agent is back')
+    last.ended({ exitCode: 0 })
+  })
+
   it('a tab that ends while the list is on screen says so to whoever keeps its last screen, after showing at once what the machine said last; one that ends with its session back does not', async () => {
     const endsAfter = async (lastOutput: string): Promise<{ shown: string; listed: boolean }> => {
       const { mgr, id, last, shown } = agentReads(RECONNECTING_LINE)
@@ -801,7 +813,9 @@ describe('PtyManager on a remote tab whose line reconnects by itself, while that
     const listOnScreen = await endsAfter('no such session')
     expect(listOnScreen.shown).toContain('no such session')
     expect(listOnScreen.listed).toBe(true)
-    expect((await endsAfter(TMUX_ATTACHES + 'agent is back')).listed).toBe(false)
+    const sessionBack = await endsAfter(TMUX_ATTACHES + 'agent is back')
+    expect(sessionBack.shown).toContain('agent is back')
+    expect(sessionBack.listed).toBe(false)
   })
 })
 

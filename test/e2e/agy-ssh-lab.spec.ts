@@ -484,8 +484,10 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
       async ({ page, lab }) => {
         await addMachine(page, 'kt-key', 'kuser')
         const tabId = await agyTabAtItsPromptOn(page, 'kt-key')
-        const row = rowOfTab(page, tabId)
-        await promptShowsWorkingThenDone(page, row, 'before the freeze')
+        await runIn(page, centerTerm(page), 'before the freeze')
+        await screenOf(page, tabId, A_TURN_THROUGH_THE_MIRROR_MS).toContain(
+          'Answer to: before the freeze'
+        )
         const { id } = await boundAgyOn(page, 'kt-key')
         const agy = agyPidOn(lab, 'kuser')
 
@@ -507,8 +509,10 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
           'Answer to: before the freeze'
         )
         expect(agyPidOn(lab, 'kuser')).toBe(agy)
-        await promptShowsWorkingThenDone(page, row, 'after the freeze')
-        await screenOf(page, tabId, 30_000).toContain('Answer to: after the freeze')
+        await runIn(page, centerTerm(page), 'after the freeze')
+        await screenOf(page, tabId, A_TURN_THROUGH_THE_MIRROR_MS).toContain(
+          'Answer to: after the freeze'
+        )
         expect(await terminalText(page, tabId)).not.toContain(TYPED_INTO_THE_SILENT_LINE)
         const transcript = runOnTarget(
           lab,
@@ -518,10 +522,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         expect(transcript).toContain('after the freeze')
         expect(transcript).not.toContain(TYPED_INTO_THE_SILENT_LINE)
       },
-      (lab) => {
-        fakeAgyOnTheMachine(lab, ['kuser'])
-        turnsTakeLongerThanAMirrorPull(lab, 'kuser')
-      }
+      (lab) => fakeAgyOnTheMachine(lab, ['kuser'])
     )
   })
 

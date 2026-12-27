@@ -496,6 +496,11 @@ export class PtyManager extends EventEmitter {
     if (withoutMouseAndFocusReports(data)) this.emit('typed', id)
   }
 
+  showWhatIsHeldBack(id: string): void {
+    const handle = this.ptys.get(id)
+    if (handle) this.linesToMachines.get(handle)?.showWhatIsHeldBack()
+  }
+
   screenListsWhatWasTyped(id: string): boolean {
     const handle = this.ptys.get(id)
     return !!handle && !!this.linesToMachines.get(handle)?.listed

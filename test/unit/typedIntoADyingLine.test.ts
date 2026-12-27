@@ -80,14 +80,14 @@ async function remoteTab(
 }
 
 describe('the reconnect screen of a remote tab says what was typed while its line was dying', () => {
-  it('lists what was typed after the last answer, as what may not have arrived, though ssh prints its own last words before it ends', async () => {
+  it('lists what was typed after the last answer, an Esc apart from the words after it, as what may not have arrived, though ssh prints its own last words before it ends', async () => {
     const tab = await remoteTab()
-    tab.types(WORDS)
+    tab.types('\x1b' + WORDS)
     await tab.sshGivesUp()
     const screen = textOf(term.buffer.active)
     expect(screen).toContain(RECONNECT_NOTICE)
     expect(screen).toContain(MAY_NOT)
-    expect(screen).toContain(WORDS)
+    expect(screen).toContain(`[esc]${WORDS}`)
     expect(screen).not.toMatch(/did not|didn't/i)
   })
 
@@ -145,29 +145,40 @@ describe('the reconnect screen of a remote tab says what was typed while its lin
     expect(textOf(term.buffer.active).trim()).toBe(RECONNECT_NOTICE)
   })
 
-  it.each([
-    ['a corrected typo as the corrected word', 'tesst\x7f\x7ft', 'test'],
-    ['Chinese corrected by whole characters', '你好吗\x7f 👍🏽👍🏽\x7f', '你好 👍🏽'],
+  it.each<[string, string[], string]>([
+    ['a corrected typo as the corrected word', [...'tesst\x7f\x7ft'], 'test'],
+    [
+      'Chinese corrected by whole characters',
+      ['你好吗', '\x7f', ' ', '👍🏽', '👍🏽', '\x7f'],
+      '你好 👍🏽'
+    ],
     [
       'a backspace after an arrow by name, as nobody knows what it erased',
-      'ab\x1b[D\x1bOD\x7fc',
+      ['ab', '\x1b[D', '\x1bOD', '\x7f', 'c'],
       'ab[left ×2][backspace]c'
     ],
-    ['a backspace into words typed before the list by name', '\x7f\x7fc', '[backspace ×2]c'],
-    ['a key that changes the text by name', 'one\x15two', 'one[ctrl-u]two'],
-    ['several lines and each Enter that sends', 'one\x1b\rtwo\rthree', 'one\ntwo[enter]\nthree'],
+    ['a backspace into words typed before the list by name', [...'\x7f\x7fc'], '[backspace ×2]c'],
+    ['a key that changes the text by name', [...'one\x15two'], 'one[ctrl-u]two'],
+    [
+      'several lines and each Enter that sends',
+      ['one', '\x1b\r', 'two', '\r', 'three'],
+      'one\ntwo[enter]\nthree'
+    ],
     [
       'a paste as its text, a backspace after it by name',
-      '\x1b[200~one\rtwo\x1b[201~\x7f',
+      ['\x1b[200~one\rtwo\x1b[201~', '\x7f'],
       'one\ntwo[backspace]'
     ],
     [
       'a key it has no name for as such, never as letters',
-      '\x1b[1;5Ca\x1bb',
+      ['\x1b[1;5C', 'a', '\x1bb'],
       '[another key]a[another key]'
-    ]
-  ])('shows %s', (_, typed, shown) => {
-    expect(readableKeys(typed)).toBe(shown)
+    ],
+    ['an Esc before a paste as both', ['\x1b', '\x1b[200~pasted\x1b[201~'], '[esc]pasted'],
+    ['two Escs before words as both', ['\x1b', '\x1b', ...'then'], '[esc ×2]then'],
+    ['an Esc before Enter as two keys, no line break', ['a', '\x1b', '\r', 'b'], 'a[esc][enter]\nb']
+  ])('shows %s', (_, writes, shown) => {
+    expect(readableKeys(writes)).toBe(shown)
   })
 
   it('a paste can neither push the notice out of view nor run its own escape codes on the reconnect screen', async () => {
@@ -200,34 +211,37 @@ describe('the reconnect screen of a remote tab says what was typed while its lin
     expect(textOf(term.buffer.active).trim()).toBe(RECONNECT_NOTICE)
   })
 
-  it('the list stays readable for ten seconds when the line comes back at once, then the session shows with all it drew meanwhile', async () => {
-    const tab = await remoteTab()
-    tab.types(WORDS)
-    await tab.sshGivesUp()
-    await passes(THE_LINE_WAITS_MS)
-    await tab.says(TMUX_ATTACHES + AGENT)
-    await tab.says('ship it? ')
-    await passes(7_000)
-    expect(inView().join('\n')).toContain(WORDS)
-    await passes(2_000)
-    expect(inView().join('\n')).toContain('agent is ready\n> ship it?')
-    expect(inView().join('\n')).not.toContain(WORDS)
-  })
+  it.each([
+    { cameBack: 'at once', after: 2_000, listUpFor: 2_500, sessionBy: 3_500 },
+    { cameBack: 'just before ten seconds', after: 8_000, listUpFor: 1_500, sessionBy: 2_500 }
+  ])(
+    'when the line comes back $cameBack, the list stays up only a moment more, short enough that tmux still takes the answers of the terminal, then the session shows with all it drew meanwhile',
+    async ({ after, listUpFor, sessionBy }) => {
+      const tab = await remoteTab()
+      tab.types(WORDS)
+      await tab.sshGivesUp()
+      await passes(after)
+      await tab.says(TMUX_ATTACHES + AGENT)
+      await tab.says('ship it? ')
+      await passes(listUpFor)
+      expect(inView().join('\n')).toContain(WORDS)
+      await passes(sessionBy - listUpFor)
+      expect(inView().join('\n')).toContain('agent is ready\n> ship it?')
+      expect(inView().join('\n')).not.toContain(WORDS)
+    }
+  )
 
   it.each([
-    ['for a password', SSH_ASKS],
-    [
-      'whether it knows the machine',
-      'Are you sure you want to continue connecting (yes/no/[fingerprint])? '
-    ]
-  ])('ssh asking %s while the list is held shows at once, under the list', async (_, question) => {
+    SSH_ASKS,
+    'Are you sure you want to continue connecting (yes/no/[fingerprint])? ',
+    'Confirm user presence for key ED25519-SK SHA256:abc\r\n'
+  ])('what ssh says while it reconnects shows at once, under the list: %s', async (said) => {
     const tab = await remoteTab()
     tab.types(WORDS)
     await tab.sshGivesUp()
-    await passes(THE_LINE_WAITS_MS)
-    await tab.says(question)
+    await tab.says(said)
     expect(inView().join('\n')).toContain(WORDS)
-    expect(inView().join('\n')).toContain(question.trimEnd())
+    expect(inView().join('\n')).toContain(said.trimEnd())
   })
 
   it('wherever the pty tears the code with which the session takes the screen back, the list is erased first and the session gets every byte in order', async () => {
@@ -256,13 +270,15 @@ describe('the reconnect screen of a remote tab says what was typed while its lin
     }
   })
 
-  it('a key pressed while the list is held brings the session at once, and a mouse move does not', async () => {
+  it('a key pressed once the line is back brings the session at once; one pressed before that, a mouse move or an answer of the terminal does not cost the list', async () => {
     const tab = await remoteTab()
     tab.types(WORDS)
     await tab.sshGivesUp()
+    tab.types('still typing')
     await passes(THE_LINE_WAITS_MS)
     await tab.says(TMUX_ATTACHES + AGENT)
     tab.line.typed('\x1b[<35;10;5M')
+    tab.line.typed('\x1b[>0;276;0c')
     await passes(20)
     expect(inView().join('\n')).toContain(WORDS)
     tab.line.typed('x')
@@ -285,24 +301,37 @@ describe('the reconnect screen of a remote tab says what was typed while its lin
 })
 
 describe('no character of what may be a password is kept or shown', () => {
-  it.each([
-    ['sudo', '[sudo] password for kuser:'],
-    ['an ssh key', "Enter passphrase for key '/home/kuser/.ssh/id_ed25519':"],
-    ['a field that masks what is typed', '│ ••••••• │'],
-    ['an API key', 'Paste your API key here'],
-    ['the code of a sign-in', 'Paste code here if prompted >'],
-    ['a sudo that speaks Chinese', '[sudo] kuser 的密码：'],
-    ['a prompt the terminal wrapped in the middle of a word', `${'~'.repeat(76)} Password:`],
-    ['a prompt wrapped between two words', 'It wants the access\r\nkey of this project'],
-    ['a one-time password', 'OTP:'],
-    ['a second factor', '2FA code:'],
-    ['a code of so many digits', 'Enter the 6-digit code from your app'],
-    ['Ansible', 'BECOME pass:'],
-    ['an encryption key', 'Encryption key:'],
-    ['Dutch', 'Wachtwoord:'],
-    ['Polish', 'Hasło:'],
-    ['Turkish', 'Şifre:'],
-    ['a masked field with two dots in it', '│ •• │']
+  it.each<[string, string]>([
+    ...[
+      ['sudo', '[sudo] password for kuser:'],
+      ['a sudo in a language it has no word for', '[sudo] geslo za kuser:'],
+      ['an ssh key', "Enter passphrase for key '/home/kuser/.ssh/id_ed25519':"],
+      ['a field that masks what is typed', '│ ••••••• │'],
+      ['a masked field with two dots in it', '│ •• │'],
+      ['an API key', 'Paste your API key here'],
+      ['the code of a sign-in', 'Paste code here if prompted >'],
+      ['a one-time password', 'OTP:'],
+      ['a second factor', '2FA code:'],
+      ['a code of so many digits', 'Enter the 6-digit code from your app'],
+      ['Ansible', 'BECOME pass:'],
+      ['an encryption key', 'Encryption key:'],
+      ['a prompt the terminal wrapped in the middle of a word', `${'~'.repeat(76)} Password:`],
+      ['a prompt wrapped between two words', 'It wants the access\r\nkey of this project'],
+      ...[
+        '密码',
+        'Wachtwoord',
+        'Hasło',
+        'Şifre',
+        'Passord',
+        'Adgangskode',
+        'Salasana',
+        'Mật khẩu',
+        'Jelszó',
+        'Lozinka',
+        'Contrasenya'
+      ].map((word) => [word, `${word}:`])
+    ].map(([name, prompt]): [string, string] => [name, `${prompt}\r\nesc to cancel`]),
+    ['a last line that ends in a colon, in any language', 'Geslo za kuser: ']
   ])('when the screen asks for a secret: %s', async (_, prompt) => {
     const tab = await remoteTab()
     await tab.says(prompt)
