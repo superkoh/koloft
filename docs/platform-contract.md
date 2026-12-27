@@ -5531,9 +5531,47 @@ Koloft dependents: the script that stops a Claude Code background command
   `memory_pressure -Q`'s free percentage does. (2026-12-17, tart 2.43.0, guest macOS 27.2
   26B123, Electron 43.9.1, a VM cloned for the measurement and sized with `tart set`;
   `memory_pressure -Q`, `sysctl vm.swapusage` and `vm_stat` read in the guest every 10 s.)
+- **Once programs at normal priority fill the Mac's CPUs, a busy VM stops for up to half a
+  minute at a time; the same programs under `taskpolicy -c utility` cost it nothing.** The
+  VM's process runs at priority 31 like any other program (`ps -M`), a `-c utility` one at
+  20. With 8 e2e cases at a time in the VM, one kind of work at a time was switched on on
+  the Mac for 50 s, and a loop in the VM timed itself:
 
-Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
-the launch switches in `test/e2e/helpers/env.ts`.
+  | On the Mac | Mac's CPU idle | Longest stop in the VM |
+  | --- | --- | --- |
+  | nothing | 56-79 % | 1.6-1.9 s |
+  | 29 busy loops | 0 % | 8.1 s, 20.1 s |
+  | 29 busy loops, `-c utility` | 0 % | 1.8 s |
+  | 29 busy loops, `-b` | 37 % | 1.7 s |
+  | 14 busy loops | 12 % | 2.1 s |
+  | new scripts started without pause (`syspolicyd` at 61 %) | 62-66 % | 1.7-1.8 s |
+  | small files written and synced | 71 % | 2.0 s |
+  | all unit tests, 29 workers | 12-14 % | 5.1 s, 5.5 s |
+  | all unit tests, `-c utility` | 13 % | 2.1 s |
+
+  Under `-c utility` the whole unit suite took 165 s beside the VM, against 148 s and 192 s
+  without it, and passed.
+- **A VM that has just started is not slow by itself.** The 8 cases of
+  `account-per-tab.spec.ts`, started as soon as a VM that was off answers SSH, three times
+  each:
+
+  | On the Mac meanwhile | Red | Slowest case | Longest stop in the VM |
+  | --- | --- | --- | --- |
+  | nothing | 0 of 24 | 16-17 s | 2.2-3.8 s |
+  | all unit tests | 0 of 24 | 25-26 s | 2.9-3.7 s |
+  | all unit tests, `-c utility` | 0 of 24 | 20-21 s | 2.5-4.0 s |
+  | 14 busy loops and all unit tests | 6 of 16; the third run could not copy the checkout in, as SSH timed out | 66-96 s | 12-36 s |
+  | 14 busy loops and all unit tests, the tests `-c utility` | 0 of 24 | 22-33 s | 3.9-4.9 s |
+
+  macOS's own work after a boot was down to 20 % of the VM's CPUs about 15 s after the
+  boot. (Both measured 2026-12-27, a Mac with 30 cores, macOS 27.2, the VM with 15 CPUs and
+  24 GB; `top` and `sysctl vm.loadavg` read in the VM every 1-3 s.)
+- **A program under `-c utility` cannot start one above it**: `taskpolicy -a` from inside
+  gives 20, not 46. (2026-12-27, `ps -o pri=`, one run each.)
+
+Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), the
+unit test entry `scripts/unit-tests.mjs`, and the launch switches in
+`test/e2e/helpers/env.ts`.
 
 ## §86 tar 8, node-gyp 13 and the oldest Node that builds node-pty
 
