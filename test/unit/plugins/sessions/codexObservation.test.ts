@@ -268,8 +268,7 @@ describe('CodexObservation: a TUI that reconnects', () => {
 
       f.observer.serverReplaced('may have ended')
       expect(f.observer.asksStill('7')).toBe(false)
-      expect(f.observer.openApproval()).toBeUndefined()
-      expect(f.observer.openQuestion()).toBeUndefined()
+      expect(f.observer.openAsk()).toBeUndefined()
       expect(f.status()).toBe('working')
 
       f.bind(A, 2, 'thread/resume')
@@ -593,13 +592,13 @@ describe('CodexObservation', () => {
       },
       0
     )
-    expect(f.observer.openQuestion()).toEqual({
+    expect(f.observer.openAsk()).toEqual({
       id: 0,
       questions: [{ ...asked, takesOwnWords: true, picksSeveral: false }],
       shownBy: expect.any(Number)
     })
     f.observer.receive('client', { id: 0, result: { answers: { colour: { answers: ['Green'] } } } })
-    expect(f.observer.openQuestion()).toBeUndefined()
+    expect(f.observer.openAsk()).toBeUndefined()
 
     const enumField = {
       type: 'object',
@@ -610,7 +609,7 @@ describe('CodexObservation', () => {
       { mode: 'form', message: 'Which?', requestedSchema: enumField },
       1
     )
-    expect(f.observer.openQuestion()).toEqual({
+    expect(f.observer.openAsk()).toEqual({
       id: 1,
       questions: [
         {
@@ -637,7 +636,7 @@ describe('CodexObservation', () => {
       },
       2
     )
-    expect(f.observer.openQuestion()).toEqual({
+    expect(f.observer.openAsk()).toEqual({
       id: 2,
       questions: [
         { question: 'A?', options: colours, takesOwnWords: true, picksSeveral: false },
@@ -668,7 +667,7 @@ describe('CodexObservation', () => {
       { mode: 'url', message: 'Open?', url: 'https://x' },
       5
     )
-    expect(f.observer.openQuestion()).toBeUndefined()
+    expect(f.observer.openAsk()).toBeUndefined()
     expect(f.status()).toBe('approval')
   })
 
@@ -689,9 +688,10 @@ describe('CodexObservation', () => {
       requestedSchema: { type: 'object', properties: {} }
     })
     const asked = () => {
-      const open = f.observer.openQuestion()
+      const open = f.observer.openAsk()
       return (
-        open && {
+        open &&
+        'questions' in open && {
           id: open.id,
           questions: open.questions.map((q) => ({ ...q, options: q.options.map((o) => o.label) }))
         }
@@ -746,7 +746,7 @@ describe('CodexObservation', () => {
     f.observer.receive('client', { id: 1, result: { action: 'accept', content: null } })
 
     f.server('mcpServer/elicitation/request', approval(['session'], []), 2)
-    expect(f.observer.openQuestion()).toBeUndefined()
+    expect(f.observer.openAsk()).toBeUndefined()
   })
 
   it('notifies once per live turn that ends, interrupted or completed, and never for a replayed completion', () => {
@@ -1436,15 +1436,27 @@ describe('CodexObservation', () => {
     expect(did()).toEqual(['Used create_issue'])
   })
 
-  it('a patch Codex asks to apply names the file it would change', () => {
+  it.each([
+    ['the main agent', A],
+    ['a helper', B]
+  ])('a patch Codex asks to apply for %s names the file it would change', (_whose, threadId) => {
     const f = fixture()
     f.bind()
-    f.server(
-      'item/started',
-      patch('inProgress', [{ path: '/repo/src/foo.ts', kind: { type: 'add' }, diff: 'x\n' }])
-    )
-    f.server('item/fileChange/requestApproval', { itemId: 'patch', reason: 'outside' }, 7)
-    expect(f.observer.openApproval()).toEqual({
+    f.server('item/completed', {
+      item: {
+        type: 'subAgentActivity',
+        id: 'call',
+        kind: 'started',
+        agentThreadId: B,
+        agentPath: '/root/x'
+      }
+    })
+    f.server('item/started', {
+      threadId,
+      ...patch('inProgress', [{ path: '/repo/src/foo.ts', kind: { type: 'add' }, diff: 'x\n' }])
+    })
+    f.server('item/fileChange/requestApproval', { threadId, itemId: 'patch', reason: 'outside' }, 7)
+    expect(f.observer.openAsk()).toEqual({
       id: 7,
       file: '/repo/src/foo.ts',
       reason: 'outside'

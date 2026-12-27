@@ -2680,14 +2680,29 @@ day after its last use; `tabFilesItsLaterProcessesRead` in
     "All hooks" is Koloft's (its status log got `start`, `prompt`, `stop`), the logging
     hook and the user's two. The changelog: "Changed `disableAllHooks`, … in user settings
     to win over a project's `.claude/settings.json`, but not over `settings.local.json`".
-    Koloft neither writes nor reads `disableAllHooks` (`grep`), so on both builds a Claude
-    tab whose person set it `true` in their own settings or in the repo's
-    `.claude/settings.json` runs with none of Koloft's hooks and no status line; on
-    2.1.353 a repo's `.claude/settings.json` holding `false` no longer brings them back
-    (read from the code, not run in Koloft). A `false` in the `--settings` file itself,
-    the tier Koloft writes, brings them back on both builds (the user's own hooks too).
-    `disableSkillShellExecution` and `skipWebFetchPreflight` were not run. Not run:
-    linux-arm64, managed settings.
+    `disableSkillShellExecution` and `skipWebFetchPreflight` were not run.
+  - **A `false` in the `--settings` file wins over a `true` in the user, project and local
+    settings, and loses only to managed settings.** 2026-12-26, CC 2.1.358, linux-arm64
+    (the e2e sshd image, Docker `--network none`), the TUI in tmux, a throwaway `HOME`, a
+    stand-in Messages API, a trusted project folder, a logging hook in each of the four
+    files and a logging `statusLine` in the `--settings` file; one session per row (start,
+    one turn), one run each. In every row the reply showed.
+
+    | `disableAllHooks: true` in | no value in `--settings` | `false` in `--settings` |
+    | --- | --- | --- |
+    | nowhere | all hooks fire, statusLine runs | not run |
+    | user settings | no hook, no statusLine | all hooks fire, statusLine runs |
+    | project `.claude/settings.json` | no hook, no statusLine | all hooks fire, statusLine runs |
+    | `.claude/settings.local.json` | no hook, no statusLine | all hooks fire, statusLine runs |
+    | all three | not run | all hooks fire, statusLine runs |
+    | managed (`/etc/claude-code/managed-settings.json`) | no hook, no statusLine | no hook, no statusLine |
+
+    "All hooks" is those of all four files, so the person's own hooks and the repo's come
+    back on too. `hookSettings` writes the `false`, as a tab binds through its hooks alone:
+    the same day, with the user's `true` and the settings and hook script Koloft writes, a
+    tab's status log got `start`, `prompt` and `stop` and its `<tab>.json` named the
+    session, for the settings of this Mac and of a machine alike; without the `false` both
+    stayed empty. One run each.
 - CC also supports `subagentStatusLine` (the key is in the 2.1.281 binary, `strings`,
   2026-09-24).
 - **An `env` entry in `--settings` beats the same entry in `~/.claude/settings.json`, and
@@ -4697,7 +4712,24 @@ other bullets of §9 were not re-measured on this build.
   `NEW_JOB_PERMISSION`) now stops at a question for each `mv` (the TUI box is in §14).
   That a scheduled run held there keeps its later runs "skipped: the last run is still
   open" until someone answers is inferred from `openRunOf` / `holdsTheNextRun`
-  (`src/shared/cronHistory.ts`, called from `cronRunner.ts`), not run. Issue #3219 tracks whether Koloft adds the rule.
+  (`src/shared/cronHistory.ts`, called from `cronRunner.ts`), not run. Koloft does not
+  add the rule: its own `PermissionRequest` hook answers for a scheduled job (§14).
+  - **The rule alone reaches outside the project.** 2026-12-26, CC 2.1.358, linux-arm64
+    (the e2e sshd image, Docker `--network none`), `claude -p --permission-mode acceptEdits`,
+    a throwaway `HOME`, a stand-in Messages API, one run per case. `deep/l` is a link to a
+    folder outside the project.
+
+    | command | with `Bash(mv *)` |
+    | --- | --- |
+    | `mv a.txt b.txt`, a quoted name, a folder | runs |
+    | `mv a.txt ../out/x`, `mv a.txt deep/l/x`, `mv a.txt ~/x` | asks |
+    | `mv deep d2 && touch d2/l/x`, also with `rm`, `cp`, `echo … >`, or joined by `;` or a newline | runs, reaches outside |
+    | `mv deep t/deep/l/secret t/`, also behind `timeout 5` | runs, takes the outside file |
+    | `mv deep d2`, then `touch d2/l/x` as a second call of the same reply | the second asks |
+
+    Claude Code checks each path before anything has moved. A `PreToolUse` hook that says
+    `ask` for such lines closes this, but its `ask` goes before the person's own allow
+    rules: with their own `Bash(mv *)`, `mkdir d && mv a.txt d/` then stops too.
 - **Since 2.1.340 a `-p` run that cannot save its transcript says so on stderr only.**
   2026-12-09, CC 2.1.339 and 2.1.340 darwin-arm64, run directly in a throwaway `HOME` and
   `CLAUDE_CONFIG_DIR` (an `apiKeyHelper` key) against a stand-in Messages API, `claude -p`
@@ -7387,6 +7419,41 @@ below was one run.
   `PermissionRequest`. 2.1.339 ran it with no box. Koloft's local tabs hold such a dialog
   in the `ask` hook (up to an hour) and remote tabs record it (`dialogs: 'record-only'`),
   as for any other dialog (read from `hookSettings`, not run).
+- **What Claude Code offers in the question for an `mv` says whether the move stays inside
+  the project.** 2026-12-27, CC 2.1.358 linux-arm64 (the e2e sshd image, Docker `--network
+  none`), the TUI in a python pty that answers the OSC 7501 query, a throwaway `HOME`, a
+  stand-in Messages API, `permission_suggestions` as the `PermissionRequest` hook got it, one
+  run per line:
+
+  | mode | command | `permission_suggestions` |
+  | --- | --- | --- |
+  | `acceptEdits` | `mv a.txt b.txt`, `mv 'a.txt' "c d.txt"` | one `addRules`, `Bash` with the command itself, `localSettings` |
+  | `acceptEdits` | `mv deep d2` (a folder) | one `addRules`, `Bash` with `mv deep *` |
+  | `acceptEdits` | `mkdir d && mv a.txt d/` | one `addRules`, `Bash` with `mv a.txt d/` |
+  | `acceptEdits` | `mv a.txt b.txt` with `dangerouslyDisableSandbox: true` | the same as without it |
+  | `acceptEdits` | `mv a.txt ../out/x` | one `addDirectories`, the outside folder, `session` |
+  | `acceptEdits` | `mv 'p/[id].tsx' p/item.tsx`, a name with brackets in quotes, inside the project | one `addDirectories`, the folder `p`, `session` |
+  | `acceptEdits` | `mv a.txt ~+/x`, `~-/x`, `~root/x` | one `addDirectories`, `session` |
+  | `acceptEdits` | `mv a.txt .mcp.json` | one `addDirectories`, the project folder, `session` |
+  | `default` | `mv a.txt b.txt` | `addDirectories` and `setMode` `acceptEdits` |
+
+  `permission_suggestions` was the last key of the input each time, right after `tool_input`.
+  The day before, `claude -p` on the same build ran 96 commands against a hook that says yes
+  only to one plain `mv a b` whose whole offer is one `addRules`: nothing reached outside
+  the project, and paths outside it, through a link to outside, or onto a guarded file
+  (`.git`, `.claude`, `.mcp.json`, `.bashrc`, `.zshrc`, `.npmrc`, `.husky`) all still asked.
+  The person's own allow, ask and deny rules for `mv` kept working.
+  - **OSC 7501 says `blocked` even for a question a hook answers at once.** Same setup, the
+    hook of a scheduled job (`jobMoves.ts`): no box was drawn, and `blocked:kind=permission`
+    with `msg=approve Bash: mv …` was followed by `working` 3 to 6 ms later (3 runs), 8 to
+    11 ms with the container held to 0.3 of a processor (4 runs). So Koloft
+    waits a second before it shows such a job as asking for an `mv`
+    (`aMomentLaterForAMove`); every other question, and every other tab, shows at once.
+  - In `--permission-mode auto` that hook was not run for `mv a.txt b.txt`, `mv a.txt
+    ../out/x` or `mkdir d && mv a.txt d/`: the stand-in cannot answer auto mode's own check,
+    so Claude Code said so in a dialog (7501 `msg=dialog open`), and after Enter ("stay in
+    auto mode") drew its box for the command with no `PermissionRequest` in the 3 s
+    watched. With a working check, not run.
 - **Answering a question through the hook still works on 2.1.340 (issue #3160's
   repro).** 2026-12-09, CC 2.1.339 and 2.1.340 darwin-arm64, the TUI in a python pty with
   `pyte` at 120×40, a throwaway `HOME` and `CLAUDE_CONFIG_DIR` with an `apiKeyHelper`

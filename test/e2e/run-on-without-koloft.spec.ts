@@ -526,7 +526,7 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
 
   // ADR-0062 PLATFORM§17
   for (const agent of LOCAL_AGENTS_RUNNING_A_SHELL_LINE)
-    test(`${agent.id}: when Koloft crashes, a playwright-cli command of a session that runs on says the Workbench browser could not be reached; once Koloft is back, with another session on screen, the agent’s first command works by itself on its page, and says which page that is`, async ({
+    test(`${agent.id}: when Koloft crashes, a playwright-cli command of a session that runs on says the Workbench browser could not be reached; once Koloft is back, with another session on screen, the agent’s first command works by itself on its page, and says which page that is; the address of that browser the session was started with, the first one in a terminal host that had only just started, is still the one that leads there`, async ({
       env
     }) => {
       test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
@@ -544,8 +544,14 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
       }
       let { app, page, pid } = await opens(env)
       try {
+        await expect.poll(() => terminalHost(env)).not.toBeNaN()
+        const firstHost = terminalHost(env)
+        process.kill(firstHost, 'SIGKILL')
+        await expect.poll(() => processAlive(firstHost)).toBe(false)
         const tab = await agent.start(page, env)
         const run = agentShell(page, tab, A_CLI_STEP_FINISHES_WITHIN_MS, agent.typed)
+        const startedWith = path.join(env.home, 'address-it-was-started-with')
+        await run(`printenv KOLOFT_BROWSER_CDP > '${startedWith}'`)
         const url = site.page('/kept', '<title>the agent’s page</title>')
         await run(`playwright-cli open ${url}`)
         const koloftIsGone = path.join(env.home, 'koloft-is-gone')
@@ -580,6 +586,9 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
         expect(said).toContain('"the agent’s page"')
         expect(said).toContain('is open again')
         expect(said).toContain(url)
+        expect(fs.readFileSync(startedWith, 'utf8').trim()).toBe(
+          fs.readFileSync(path.join(env.userData, 'cdp', tab), 'utf8')
+        )
       } finally {
         await app.close().catch(() => {})
         await site.close()

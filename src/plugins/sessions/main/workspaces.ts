@@ -676,7 +676,11 @@ export class WorkspaceManager {
   }
 
   private dropWhatNoAgentKeeps(): void {
-    const kept = this.deps.agents.members()
+    const remembered = [...Object.keys(this.layout.panels), ...this.residentIds()]
+    const kept = new Set([
+      ...this.deps.agents.members(),
+      ...remembered.filter((id) => this.deps.agents.agentDidNotLoad(id))
+    ])
     const gc = gcSessions(this.layout.panels, kept)
     const resident = this.residentIds().filter((id) => kept.has(id))
     if (gc.changed || this.membersPruned || resident.length !== this.residentIds().length) {

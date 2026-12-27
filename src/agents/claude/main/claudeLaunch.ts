@@ -32,6 +32,7 @@ import { workbenchBrowserForMcp } from '../../../main/remote/browserRelay'
 import { mirrorProjectsRoot } from './claudeMirror'
 import { worktreeNameAround } from '../../../main/resumePlan'
 import { claudeArgv } from './claudeArgs'
+import { isAJobThatMayEditFiles } from './jobMoves'
 import { modelToResumeOn } from './resumeModel'
 import type { ClaudeForATab } from './claudeProgram'
 import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
@@ -139,7 +140,8 @@ export interface ClaudeOnMachineDeps {
     tabId: string,
     machineDir: string,
     allowKoloft: boolean,
-    playwrightServers: string[]
+    playwrightServers: string[],
+    mayMoveFiles: boolean
   ): Record<string, unknown>
 }
 
@@ -211,7 +213,7 @@ export async function launchClaudeHere(
     cwd,
     claude:
       conductor || spec.scheduled || spec.ownerWords
-        ? { ...claude, toldToThePersonOnce: undefined }
+        ? { ...claude, toldToThePersonOnce: undefined, mayMoveFiles: isAJobThatMayEditFiles(spec) }
         : claude,
     conductor,
     launchCommand: (tabId) => {
@@ -492,7 +494,13 @@ export async function launchClaudeOnMachine(
             attaches: !starts
           },
           {
-            settings: d.hookSettings(tabId, machineDir, agentTools, playwrightServers),
+            settings: d.hookSettings(
+              tabId,
+              machineDir,
+              agentTools,
+              playwrightServers,
+              isAJobThatMayEditFiles(spec)
+            ),
             accountLine: account?.banner,
             onAGateway: !!account?.env.ANTHROPIC_BASE_URL,
             agentPlugin: agentTools,
