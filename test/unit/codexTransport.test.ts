@@ -873,6 +873,69 @@ describe('Codex TUI transport', () => {
     )
   })
 
+  // CODEX§49
+  it('an ask Koloft lets go while the TUI and Codex are silent reaches the TUI at once, without another frame', async () => {
+    const held: Buffer[] = []
+    const letGo: Buffer[] = []
+    const transport = await createCodexTransport({
+      binary,
+      cwd: directory,
+      onFrame: () => {},
+      holdBack: ({ head }, forTheScreen) =>
+        head.method === 'item/tool/requestUserInput' && !!held.push(forTheScreen),
+      takeHeldFrames: () => letGo.splice(0)
+    })
+    cleanups.push(() => transport.stop())
+    const socket = await connect(transport.url)
+    await handshake(socket)
+    const got: CodexFrame[] = []
+    socket.on('message', (bytes) => got.push(JSON.parse(bytes.toString())))
+    socket.send(JSON.stringify({ id: 2, method: 'thread/read', params: { mode: 'question' } }))
+    await vi.waitFor(() => expect(held).toHaveLength(1))
+    letGo.push(...held)
+    await transport.request('thread/read', {})
+    expect(got).toEqual([])
+    transport.letHeldFramesGo()
+    await vi.waitFor(() => expect(got.map(({ id }) => id)).toEqual([992]))
+  })
+
+  // CODEX§49
+  it('an ask Koloft holds back reaches the TUI only once Koloft lets it go, right after what the TUI or Codex says next, as the TUI would have got it; an answer Koloft gives by id reaches Codex', async () => {
+    const held: Buffer[] = []
+    let letGo = false
+    const transport = await createCodexTransport({
+      binary,
+      cwd: directory,
+      onFrame: () => {},
+      holdBack: ({ head }, forTheScreen) => {
+        const holds = head.method === 'item/tool/requestUserInput' && !letGo
+        if (holds) held.push(forTheScreen)
+        return holds
+      },
+      takeHeldFrames: () => (letGo ? held.splice(0) : [])
+    })
+    cleanups.push(() => transport.stop())
+    const socket = await connect(transport.url)
+    await handshake(socket)
+    const got: CodexFrame[] = []
+    socket.on('message', (bytes) => got.push(JSON.parse(bytes.toString())))
+    const says = (id: number, mode?: string): void =>
+      socket.send(JSON.stringify({ id, method: 'thread/read', params: { mode } }))
+    says(2, 'question')
+    says(3)
+    await vi.waitFor(() => expect(got.map(({ id }) => id)).toEqual([3]))
+    expect(held).toHaveLength(1)
+    letGo = true
+    says(4, 'hang')
+    await vi.waitFor(() => expect(got.map(({ id }) => id)).toEqual([3, 992]))
+    expect(got[1].params).toMatchObject({ isBlocking: true, autoResolutionMs: null })
+
+    transport.answer(991, { decision: 'accept' })
+    await vi.waitFor(() =>
+      expect(got.at(-1)).toEqual({ method: 'approval/received', params: { decision: 'accept' } })
+    )
+  })
+
   it('an observer cannot rewrite TUI requests or stop their delivery by throwing', async () => {
     const errors: Error[] = []
     const transport = await createCodexTransport({

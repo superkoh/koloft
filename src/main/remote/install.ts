@@ -347,7 +347,7 @@ export function heartbeatCmd(
         )
         .join('') +
       `mkdir -p "${REMOTE_HOOK_DIR}" 2>/dev/null; echo "${HOOKS_LINE}$(${HOOK_DIR_SUM})"; ` +
-      `m=$1; shift; while [ "$m" -gt 0 ]; do echo "${EXTRA_LINE}$([ -d "$HOME/$1" ] && stamped "$HOME/$1" | cksum)"; shift; m=$((m - 1)); done; ` +
+      `m=$1; shift; while [ "$m" -gt 0 ]; do echo "${EXTRA_LINE}$([ -d "$HOME/$1" ] && stamped "$HOME/$1/" | cksum)"; shift; m=$((m - 1)); done; ` +
       `${EACH_SHELLS_FOREGROUND_AND_FOLDER}; ` +
       each((piece) => piece.shellAfterTheShellTabs) +
       'tmux -L koloft ls -F "#S" 2>/dev/null; ' +

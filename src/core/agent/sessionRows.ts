@@ -1,5 +1,5 @@
 import type { BackendId, BackendSessionRow, DiscoveredFolder, SessionRow } from '@shared/types'
-import { sourceOf } from '@shared/sessionBackend'
+import { identityOf, sourceOf } from '@shared/sessionBackend'
 
 export interface WorkspacePlace {
   path: string
@@ -97,6 +97,7 @@ export interface RowsOfEveryAgent {
   }
   members(): Set<string>
   isMember(id: string): boolean
+  agentDidNotLoad(id: string): boolean
   usedFolders(): Promise<DiscoveredFolder[]>
   whereNow(): (row: SessionRow) => WhereASessionIs
   liveKey(): string
@@ -162,6 +163,10 @@ export function rowsOfEveryAgent(
     },
     members: () => new Set(agents().flatMap((agent) => [...agent.rows.members()])),
     isMember: (id) => agents().some((agent) => agent.rows.members().has(id)),
+    agentDidNotLoad: (id) => {
+      const owner = identityOf(id)?.backendId
+      return owner !== undefined && !agents().some((agent) => agent.id === owner)
+    },
     usedFolders: async () =>
       (await Promise.all(agents().map((agent) => agent.rows.usedFolders()))).flat(),
     whereNow: () => {

@@ -38,6 +38,7 @@ export function questionText(q: Pick<Question, 'question' | 'options'>): string 
 export interface PendingAsk {
   id: string
   what: AskWhat
+  itsBoxComesAfter?: string
 }
 
 // CC§14 CODEX§3 AGY§14
@@ -106,10 +107,17 @@ export const A_TAKEN_ANSWER_SHOWS_WITHIN_MS = 15_000
 
 export const AN_ASK_IS_READY_FOR_KEYS_WITHIN_MS = 6_000
 
-export const YES =
-  /^(y|yes|yes[,，]?\s*please|sure|go\s+ahead|ok|okay|approve|1|好|好的|可以|行|同意)[.!。！]?$/i
-export const NO = /^(n|no|deny|3)[.!。！]?$/i
-const REFUSAL = /^(no|deny)[.!。！]?$/i
+const END_MARK = '(?:[.。,，~～]|[!！]+)?'
+const YES_WORD =
+  '(?:yes[,，]?\\s*please|yes|yeah|yep|sure|go\\s+ahead|ok|okay|approved?|lgtm|好|好的|好吧|好啊|可以|可以的|行|同意|是的|没问题)'
+const NO_WORD = '(no|deny|不|不行|不要|拒绝|否)'
+
+export const YES = new RegExp(
+  `^(?:y|1|${YES_WORD}(?:(?:\\s*[,，]\\s*|\\s+)${YES_WORD})?)${END_MARK}$`,
+  'i'
+)
+export const NO = new RegExp(`^(?:n|3|${NO_WORD})${END_MARK}$`, 'i')
+const REFUSAL = new RegExp(`^${NO_WORD}${END_MARK}$`, 'i')
 
 export const ESC = '\x1b'
 
