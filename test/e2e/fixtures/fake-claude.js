@@ -775,7 +775,7 @@ function fireWaitingHook(event, payload, started = () => {}) {
       waitingHooks.delete(child)
       resolve(out)
     })
-    child.stdin.end(JSON.stringify({ ...payload, session_id: sessionId }))
+    child.stdin.end(JSON.stringify({ session_id: sessionId, ...payload }))
   })
 }
 
@@ -1082,6 +1082,7 @@ process.on('exit', () => {
 })
 
 const NOTIFICATION_TRAILS_AN_UNANSWERED_DIALOG_MS = 6000
+const A_MOVE_ASKS_LONG_ENOUGH_FOR_KOLOFT_TO_SHOW_IT_MS = 300
 let dialogKey = null
 const ESC = /\x1b/g
 // CC§12
@@ -2390,7 +2391,13 @@ function handleLine(line, peerMessage) {
     keyed,
     dialogKeys = (key) => key,
     toolUseResult = () => undefined,
-    { call = { name, input }, beforeItsStop = async () => {} } = {}
+    {
+      call = { name, input },
+      beforeItsStop = async () => {},
+      shownState,
+      suggestions,
+      asksForAtLeastMs = 0
+    } = {}
   ) => {
     const toolUseId = `toolu_ask_${Date.now()}`
     fireHook('prompt', {
@@ -2421,7 +2428,9 @@ function handleLine(line, peerMessage) {
       }
     ])
     process.stdout.write(`[fake-claude] asking: ${name}\r\n`)
+    const askedLongEnough = new Promise((over) => setTimeout(over, asksForAtLeastMs))
     const key = keysOnTheDialog(dialogKeys, {
+      shownState,
       escEndsTheTurn: name === 'Bash' || name === 'AskUserQuestion',
       rows: [
         input.questions?.[0].question ?? input.command ?? input.plan,
@@ -2433,10 +2442,17 @@ function handleLine(line, peerMessage) {
     const thisDialog = dialogKey
     const first = await Promise.race([
       fireWaitingHook('ask', {
+        transcript_path: transcript,
+        cwd,
+        permission_mode: argVal('--permission-mode') || 'default',
         hook_event_name: 'PermissionRequest',
         tool_name: name,
-        tool_input: input
-      }).then((out) => ({ out })),
+        tool_input: input,
+        permission_suggestions: suggestions
+      }).then(async (out) => {
+        await askedLongEnough
+        return { out }
+      }),
       key.then((pressed) => ({ pressed }))
     ])
     let decision = {}
@@ -2554,19 +2570,39 @@ function handleLine(line, peerMessage) {
   }
   if (text.startsWith('/bash ')) {
     const command = text.slice('/bash '.length)
+    const moves = command.startsWith('mv ')
     const ran = `Ran: ${command}`
+    const allowed = () => {
+      if (moves) cp.execFileSync('/bin/sh', ['-c', command], { cwd })
+      return ran
+    }
     const runs = async () => {
       if (command.startsWith('slow ')) {
         dialogOnScreen = false
         await untilExists(path.join(home, 'go-run'))
       }
-      return ran
+      return allowed()
     }
     return ask(
       'Bash',
       { command, description: 'A command' },
-      () => ran,
-      (key) => (key === '1' ? runs() : `Denied: key ${JSON.stringify(key)}`)
+      allowed,
+      (key) => (key === '1' ? runs() : `Denied: key ${JSON.stringify(key)}`),
+      undefined,
+      undefined,
+      // CC§14
+      {
+        shownState: `state=blocked:kind=permission:msg=${Buffer.from(`approve Bash: ${command}`).toString('base64')}`,
+        suggestions: [
+          {
+            type: 'addRules',
+            rules: [{ toolName: 'Bash', ruleContent: command }],
+            behavior: 'allow',
+            destination: 'localSettings'
+          }
+        ],
+        asksForAtLeastMs: moves ? A_MOVE_ASKS_LONG_ENOUGH_FOR_KOLOFT_TO_SHOW_IT_MS : 0
+      }
     )
   }
   if (text.startsWith('/plan ')) {

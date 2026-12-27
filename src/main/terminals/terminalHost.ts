@@ -180,12 +180,16 @@ const WAIT_UNTIL_THEY_HAVE_ENDED =
   'for p; do while s=$(ps -o stat= -p "$p"); do case $s in Z*) break;; esac; sleep 0.05; done; done'
 
 const AN_ANSWERING_HOST_TAKES_AT_MOST_MS = 10_000
+const A_JUST_INSTALLED_HOST_STARTS_WITHIN_MS = 5_000
 const A_HOSTS_SOCKET = /^(\d+)\.sock$/
 const A_TAB_STOPPED_AT_REST = /^(.+)\.rested$/
 
 class HostLink {
   private readonly running = new Map<number, HostedTerminal>()
   private count = 0
+  private portNamedOrGone!: () => void
+  private readonly namesItsPort = new Promise<void>((now) => (this.portNamedOrGone = now))
+  private waitedForPort?: Promise<void>
   port: number | undefined
 
   constructor(
@@ -196,8 +200,16 @@ class HostLink {
     host.link.on('error', () => {})
     host.link.on('close', () => {
       closed()
+      this.portNamedOrGone()
       this.endWhatRan()
     })
+  }
+
+  waitForPort(): Promise<void> {
+    return (this.waitedForPort ??= Promise.race([
+      this.namesItsPort,
+      sleep(A_JUST_INSTALLED_HOST_STARTS_WITHIN_MS, undefined, { ref: false })
+    ]))
   }
 
   tell(id: number, message: ToHost): void {
@@ -259,6 +271,7 @@ class HostLink {
     else if ('program' in message) terminal?.runs(message.program)
     else if ('browserControlThrough' in message) {
       this.port = message.browserControlThrough
+      this.portNamedOrGone()
       this.browserControlMoved()
     } else if ('ended' in message) {
       this.running.delete(id)
@@ -291,6 +304,11 @@ export class TerminalHost implements Terminals {
 
   get browserControlPort(): number | undefined {
     return this.own?.port
+  }
+
+  // ADR-0008
+  async browserControlPortNamed(): Promise<void> {
+    if (this.relayPort !== null) await this.startOwn().waitForPort()
   }
 
   get keepsTerminals(): boolean {

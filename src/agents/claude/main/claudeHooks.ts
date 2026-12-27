@@ -33,6 +33,7 @@ import {
 } from '../../../main/hookFiles'
 import { playwrightOutputDir } from '../../../main/browserControlEnv'
 import type { ClaudeForATab } from './claudeProgram'
+import { yesToOnePlainMvElse } from './jobMoves'
 import { TOLD_AT_START_ENV } from './savedKeyToGateway'
 
 export interface ClaudeHookPaths {
@@ -396,15 +397,19 @@ export function hookSettings(
   {
     statusLine,
     quote = shq,
-    dialogs = 'wait-for-answer'
+    dialogs = 'wait-for-answer',
+    mayMoveFiles = false
   }: {
     statusLine?: StatusLineSetting
     quote?: (s: string) => string
     dialogs?: 'wait-for-answer' | 'record-only'
+    mayMoveFiles?: boolean
   } = {}
 ): TabSettings {
   const cmd = (event: string): string =>
     `${quote(hookScript)} ${quote(regDir)} ${quote(tabId)} ${event}`
+  const asks = (event: string): string =>
+    mayMoveFiles ? yesToOnePlainMvElse(cmd(event)) : cmd(event)
   const shellAfter = { matcher: 'Bash', hooks: [{ type: 'command', command: cmd('shell-after') }] }
   const settings: TabSettings = {
     disableAllHooks: false,
@@ -434,8 +439,8 @@ export function hookSettings(
           matcher: '*',
           hooks: [
             dialogs === 'wait-for-answer'
-              ? { type: 'command', command: cmd('ask'), timeout: ASK_WAITS_UP_TO_AN_HOUR_S }
-              : { type: 'command', command: cmd('asked') }
+              ? { type: 'command', command: asks('ask'), timeout: ASK_WAITS_UP_TO_AN_HOUR_S }
+              : { type: 'command', command: asks('asked') }
           ]
         }
       ],
@@ -530,7 +535,10 @@ export function writeTabHookSettings(
   fs.rmSync(statusLogOf(paths.regDir, tabId), { force: true })
   fs.rmSync(path.join(paths.regDir, `${tabId}.json`), { force: true })
   fs.rmSync(levelShownFile(paths.regDir, tabId), { force: true })
-  const settings = hookSettings(paths.hookScript, paths.regDir, tabId, { statusLine })
+  const settings = hookSettings(paths.hookScript, paths.regDir, tabId, {
+    statusLine,
+    mayMoveFiles: claude.mayMoveFiles
+  })
   // CC§13 ADR-0048 CC§24 CC§33
   settings.permissions = {
     allow: [

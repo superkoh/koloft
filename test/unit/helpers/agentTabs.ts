@@ -240,7 +240,8 @@ export interface MachineSetup {
     tabId: string,
     machineDir: string,
     allowKoloft: boolean,
-    playwrightServers: string[]
+    playwrightServers: string[],
+    mayMoveFiles: boolean
   ) => Record<string, unknown>
 }
 
@@ -454,7 +455,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
     playwrightBin: tools,
     startToolShim,
     screenLines: async () => undefined,
-    browserEndpoint: () => '',
+    browserEndpoint: async () => '',
     builtInStatusLine: () => a.builtInStatusLine,
     skipPermissions: () => false,
     assistOf: () => undefined,
@@ -481,6 +482,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
 }
 
 export interface CodexSetup extends WiredIntoTheApp {
+  screenLines?: CodexSessionDeps['screenLines']
   run(machine: string, readable: string): MachineSaid
   ranOnTheMachine: string[]
   realMachine?: (name: string) => Machine
@@ -558,10 +560,10 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     homeOf: () => undefined,
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
-    screenLines: async () => undefined,
+    screenLines: c.screenLines ?? (async () => undefined),
     ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
     builtInStatusLine: () => c.builtInStatusLine ?? true,
-    browserEndpoint: () => c.browserEndpoint ?? '',
+    browserEndpoint: async () => c.browserEndpoint ?? '',
     openShimRoot: path.join(world.home, 'codex-open'),
     userData: world.userData,
     testedVersions: c.testedVersions ?? NO_VERSION_LIST,

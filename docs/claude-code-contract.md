@@ -4673,7 +4673,24 @@ other bullets of §9 were not re-measured on this build.
   `NEW_JOB_PERMISSION`) now stops at a question for each `mv` (the TUI box is in §14).
   That a scheduled run held there keeps its later runs "skipped: the last run is still
   open" until someone answers is inferred from `openRunOf` / `holdsTheNextRun`
-  (`src/shared/cronHistory.ts`, called from `cronRunner.ts`), not run. Issue #3219 tracks whether Koloft adds the rule.
+  (`src/shared/cronHistory.ts`, called from `cronRunner.ts`), not run. Koloft does not
+  add the rule: its own `PermissionRequest` hook answers for a scheduled job (§14).
+  - **The rule alone reaches outside the project.** 2026-12-26, CC 2.1.358, linux-arm64
+    (the e2e sshd image, Docker `--network none`), `claude -p --permission-mode acceptEdits`,
+    a throwaway `HOME`, a stand-in Messages API, one run per case. `deep/l` is a link to a
+    folder outside the project.
+
+    | command | with `Bash(mv *)` |
+    | --- | --- |
+    | `mv a.txt b.txt`, a quoted name, a folder | runs |
+    | `mv a.txt ../out/x`, `mv a.txt deep/l/x`, `mv a.txt ~/x` | asks |
+    | `mv deep d2 && touch d2/l/x`, also with `rm`, `cp`, `echo … >`, or joined by `;` or a newline | runs, reaches outside |
+    | `mv deep t/deep/l/secret t/`, also behind `timeout 5` | runs, takes the outside file |
+    | `mv deep d2`, then `touch d2/l/x` as a second call of the same reply | the second asks |
+
+    Claude Code checks each path before anything has moved. A `PreToolUse` hook that says
+    `ask` for such lines closes this, but its `ask` goes before the person's own allow
+    rules: with their own `Bash(mv *)`, `mkdir d && mv a.txt d/` then stops too.
 - **Since 2.1.340 a `-p` run that cannot save its transcript says so on stderr only.**
   2026-12-09, CC 2.1.339 and 2.1.340 darwin-arm64, run directly in a throwaway `HOME` and
   `CLAUDE_CONFIG_DIR` (an `apiKeyHelper` key) against a stand-in Messages API, `claude -p`
@@ -7432,6 +7449,41 @@ below was one run.
   `PermissionRequest`. 2.1.339 ran it with no box. Koloft's local tabs hold such a dialog
   in the `ask` hook (up to an hour) and remote tabs record it (`dialogs: 'record-only'`),
   as for any other dialog (read from `hookSettings`, not run).
+- **What Claude Code offers in the question for an `mv` says whether the move stays inside
+  the project.** 2026-12-27, CC 2.1.358 linux-arm64 (the e2e sshd image, Docker `--network
+  none`), the TUI in a python pty that answers the OSC 7501 query, a throwaway `HOME`, a
+  stand-in Messages API, `permission_suggestions` as the `PermissionRequest` hook got it, one
+  run per line:
+
+  | mode | command | `permission_suggestions` |
+  | --- | --- | --- |
+  | `acceptEdits` | `mv a.txt b.txt`, `mv 'a.txt' "c d.txt"` | one `addRules`, `Bash` with the command itself, `localSettings` |
+  | `acceptEdits` | `mv deep d2` (a folder) | one `addRules`, `Bash` with `mv deep *` |
+  | `acceptEdits` | `mkdir d && mv a.txt d/` | one `addRules`, `Bash` with `mv a.txt d/` |
+  | `acceptEdits` | `mv a.txt b.txt` with `dangerouslyDisableSandbox: true` | the same as without it |
+  | `acceptEdits` | `mv a.txt ../out/x` | one `addDirectories`, the outside folder, `session` |
+  | `acceptEdits` | `mv 'p/[id].tsx' p/item.tsx`, a name with brackets in quotes, inside the project | one `addDirectories`, the folder `p`, `session` |
+  | `acceptEdits` | `mv a.txt ~+/x`, `~-/x`, `~root/x` | one `addDirectories`, `session` |
+  | `acceptEdits` | `mv a.txt .mcp.json` | one `addDirectories`, the project folder, `session` |
+  | `default` | `mv a.txt b.txt` | `addDirectories` and `setMode` `acceptEdits` |
+
+  `permission_suggestions` was the last key of the input each time, right after `tool_input`.
+  The day before, `claude -p` on the same build ran 96 commands against a hook that says yes
+  only to one plain `mv a b` whose whole offer is one `addRules`: nothing reached outside
+  the project, and paths outside it, through a link to outside, or onto a guarded file
+  (`.git`, `.claude`, `.mcp.json`, `.bashrc`, `.zshrc`, `.npmrc`, `.husky`) all still asked.
+  The person's own allow, ask and deny rules for `mv` kept working.
+  - **OSC 7501 says `blocked` even for a question a hook answers at once.** Same setup, the
+    hook of a scheduled job (`jobMoves.ts`): no box was drawn, and `blocked:kind=permission`
+    with `msg=approve Bash: mv …` was followed by `working` 3 to 6 ms later (3 runs), 8 to
+    11 ms with the container held to 0.3 of a processor (4 runs). So Koloft
+    waits a second before it shows such a job as asking for an `mv`
+    (`aMomentLaterForAMove`); every other question, and every other tab, shows at once.
+  - In `--permission-mode auto` that hook was not run for `mv a.txt b.txt`, `mv a.txt
+    ../out/x` or `mkdir d && mv a.txt d/`: the stand-in cannot answer auto mode's own check,
+    so Claude Code said so in a dialog (7501 `msg=dialog open`), and after Enter ("stay in
+    auto mode") drew its box for the command with no `PermissionRequest` in the 3 s
+    watched. With a working check, not run.
 - **Answering a question through the hook still works on 2.1.340 (issue #3160's
   repro).** 2026-12-09, CC 2.1.339 and 2.1.340 darwin-arm64, the TUI in a python pty with
   `pyte` at 120×40, a throwaway `HOME` and `CLAUDE_CONFIG_DIR` with an `apiKeyHelper`
