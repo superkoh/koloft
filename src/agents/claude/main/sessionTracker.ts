@@ -292,6 +292,7 @@ export function scratchpadDirFor(
 
 interface TranscriptLeft extends AppendCursor {
   file: string
+  itsHistoryWasRead: boolean
 }
 
 interface SubagentFile extends AppendCursor {
@@ -1570,11 +1571,11 @@ export class SessionTracker extends EventEmitter<{
     }
     const itsTasksGoOn = THE_SAME_CLAUDE_GOES_ON.has(source)
     if (file && file !== t.info.jsonlPath) {
-      const { readOffset: offset, tailBuf: tail, lastBgActivityTs } = t
+      const { readOffset: offset, tailBuf: tail, caughtUp: itsHistoryWasRead, lastBgActivityTs } = t
       const left = t.info.jsonlPath
       this.bind(t, file, source === 'startup' || source === 'clear')
       if (itsTasksGoOn) {
-        if (left) t.leftSinceTheLastList.push({ file: left, offset, tail })
+        if (left) t.leftSinceTheLastList.push({ file: left, offset, tail, itsHistoryWasRead })
         t.lastBgActivityTs = lastBgActivityTs
       }
     }
@@ -2078,6 +2079,7 @@ export class SessionTracker extends EventEmitter<{
 
   private async parseOnce(t: Tracked): Promise<void> {
     if (!t.info.jsonlPath) return
+    await this.readTheRestOfWhatItLeft(t)
     let mainChanged = false
     const st = await this.followRelocation(t)
     const p = t.info.jsonlPath
@@ -2087,7 +2089,6 @@ export class SessionTracker extends EventEmitter<{
       if (st.size < t.readOffset) this.resetParseState(t, true)
       if (st.size > t.readOffset) mainChanged = await this.ingestMainAppend(t, p, st)
     }
-    await this.readWhatEndedBeforeItLeft(t)
     const subChanged = await this.tailSubagents(t)
     const s = t.info.status
     if (this.runtime.isHeldByBackground(t.info.tabId) || (s !== 'working' && s !== 'approval'))
@@ -2097,7 +2098,7 @@ export class SessionTracker extends EventEmitter<{
   }
 
   // CC§8
-  private async readWhatEndedBeforeItLeft(t: Tracked): Promise<void> {
+  private async readTheRestOfWhatItLeft(t: Tracked): Promise<void> {
     for (const left of t.leftSinceTheLastList) {
       const st = await this.statSafe(left.file)
       while (st && left.offset < st.size) {
@@ -2106,7 +2107,12 @@ export class SessionTracker extends EventEmitter<{
         if (lines === null || left.offset === from) break
         for (const line of lines) {
           const obj = parseRecord(line)
-          if (obj) this.ingestTaskEnd(t, obj)
+          if (!obj) continue
+          if (left.itsHistoryWasRead) {
+            this.noteTaskLabels(t, obj)
+            this.ingestSpawnAck(t, obj, true)
+          }
+          this.ingestTaskEnd(t, obj)
         }
       }
     }
@@ -2312,12 +2318,23 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
-  private ingestSpawnAck(t: Tracked, obj: TranscriptRecord): void {
+  private noteTaskLabels(t: Tracked, obj: TranscriptRecord): void {
+    const content = obj.message?.content
+    if (obj.type !== 'assistant' || !Array.isArray(content)) return
+    for (const b of content) {
+      if (b?.type !== 'tool_use') continue
+      const label = b.input?.[TASK_LABEL_FIELD[b.name]]
+      if (typeof label === 'string') t.ledger.noteToolLabel(b.id, label)
+    }
+  }
+
+  private ingestSpawnAck(t: Tracked, obj: TranscriptRecord, startedInThisTab = false): void {
     const tur = obj.toolUseResult
     const content = obj.message?.content
     if (!isBackgroundSpawnAck(tur) || !Array.isArray(content)) return
     const ts = Date.parse(obj.timestamp ?? '')
     const live =
+      startedInThisTab ||
       t.caughtUp ||
       (t.fresh && (!!t.remote || !t.startedBeforeThisRun)) ||
       (isFinite(ts) && ts >= t.bindMs && ts <= Date.now())
@@ -2330,7 +2347,7 @@ export class SessionTracker extends EventEmitter<{
     const task = t.ledger.noteSpawnAck(tur, toolUseIds)
     // CC§8
     if (tur.status === 'teammate_spawned') t.teammateActiveMs = Date.now()
-    if (task && !t.reported.some((x) => x.id === task.id)) {
+    if (task && !t.ledger.hasEnded(task.id) && !t.reported.some((x) => x.id === task.id)) {
       t.reported.push(task)
     }
     const at = Math.min(isFinite(ts) ? ts : Date.now(), Date.now())
@@ -2369,7 +2386,12 @@ export class SessionTracker extends EventEmitter<{
     const stopped = obj.toolUseResult?.task_id
     if (stopped) gone.add(stopped)
     t.ledger.noteEnded(gone)
-    if (gone.size) t.reported = t.reported.filter((x) => !gone.has(x.id))
+    if (!gone.size) return
+    t.reported = t.reported.filter((x) => !gone.has(x.id))
+    this.setBackgroundItems(
+      t,
+      (t.info.background ?? []).filter((item) => !gone.has(item.id))
+    )
   }
 
   private ingestLine(t: Tracked, line: string): 'user' | 'assistant' | 'interrupt' | null {
@@ -2463,6 +2485,7 @@ export class SessionTracker extends EventEmitter<{
       t.turns.promptWithNoLine(recordTime(obj))
       if (t.turns.open() !== before) t.replyDone = false
     }
+    this.noteTaskLabels(t, obj)
     if (obj.type === 'user') {
       this.ingestSpawnAck(t, obj)
       this.ingestToolDone(t, obj)
@@ -2521,11 +2544,9 @@ export class SessionTracker extends EventEmitter<{
             t.openTools.delete(t.openTools.keys().next().value as string)
           t.openTools.set(b.id, { name: b.name, input: b.input ?? {}, main: mainThread })
         }
-        const labelField = TASK_LABEL_FIELD[b.name]
-        const label = labelField ? b.input?.[labelField] : undefined
-        if (typeof label === 'string') t.ledger.noteToolLabel(b.id, label)
+        const command = b.input?.command
         const shellWrites =
-          b.name === 'Bash' && liveNow && typeof label === 'string' && BASH_WRITES.test(label)
+          b.name === 'Bash' && liveNow && typeof command === 'string' && BASH_WRITES.test(command)
         // CC§2
         const raw = toolFilePath(b.input)
         const fp = raw ? this.resolvePath(t, raw) : null
