@@ -234,7 +234,7 @@ export function useCodexSessions(): void {
       screenLines: async () => undefined,
       ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
       builtInStatusLine: vi.fn(() => true),
-      browserEndpoint: vi.fn(() => ''),
+      browserEndpoint: vi.fn(async () => ''),
       openShimRoot: path.join(directory, 'codex-open'),
       userData: path.join(directory, 'userData'),
       testedVersions: NO_VERSION_LIST,
