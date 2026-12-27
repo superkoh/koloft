@@ -471,7 +471,7 @@
           pick something). Click it to open Settings ▸ Plugins ▸ Butler (see
           <a href="#butler">your butler</a>).
         </p>
-        <p>Each small job has its own model, the same every time:</p>
+        <p>Each small job always runs on the same model:</p>
         <div class="typed-table stacked">
           <table>
             <thead>
@@ -532,13 +532,14 @@
             when no answer comes, the job goes on its own way: the session is named after the first
             line of its task; the handover note stays in English; the card lists every doc the agent
             wrote; and in
-            <kbd>⌘P</kbd> your words go to a helper of your butler
+            <kbd>⌘P</kbd> your words go to a helper of your butler. New GitHub things stay out of
+            the Inbox until an answer comes
           </li>
           <li>
             when none of your accounts can run Assist (each is turned off or not working, or its
             agent is off in Settings ▸ Sessions), the <kbd>⌘P</kbd> button still reads
             <code>Ask AI</code>, but ⏎ opens the folder picker with your words kept (unless you
-            named a folder with @)
+            named a folder with @), and no new GitHub cards come into the Inbox
           </li>
         </ul>
 
@@ -723,11 +724,11 @@
           <mark class="hl">pick one per repository</mark>. The <code>Open Connectors</code> button
           in Settings ▸ Accounts takes you there. Every session in a folder with a pick pushes and
           fetches as that account; on GitHub and GitHub Enterprise, <code>gh</code> (GitHub's
-          command-line tool) runs as it too. There, <code>gh</code> does not fall back on your
-          computer's own sign-in for another GitHub server: a command for a server the pick is not
-          for fails, with words like <code>Bad credentials (HTTP 401)</code>. Koloft never touches
-          your own git and gh setup: a folder with no pick, and every session in it, keeps using it.
-          The one exception is <a href="../agents/#gh"><code>koloft gh</code></a
+          command-line tool) runs as it too. With such a pick, <code>gh</code> does not fall back on
+          your computer's own sign-in for another GitHub server: a command for that other server
+          fails, with words like <code>Bad credentials (HTTP 401)</code>. Koloft never touches your
+          own git and gh setup: a folder with no pick, and every session in it, keeps using it. The
+          one exception is <a href="../agents/#gh"><code>koloft gh</code></a
           >, the command Koloft gives your sessions for GitHub: it needs a pick. A GitHub account
           can also bring the issues and pull requests that wait for you into your
           <a href="../sessions/#github-cards">Inbox</a>.
