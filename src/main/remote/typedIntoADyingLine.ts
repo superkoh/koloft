@@ -16,7 +16,7 @@ const TMUX_TAKES_THE_SCREEN = '\x1b[?1049h'
 const TMUX_GIVES_THE_SCREEN_BACK = '\x1b[?1049l'
 const ERASE_THE_LIST = '\x1b[H\x1b[2J\x1b[3J'
 const TURNS_OF_THE_LINE = new RegExp(
-  `\\x1b\\[\\?1049[hl]|${RECONNECT_NOTICE.replace(/[[\]]/g, '\\$&')}\\r?\\n`,
+  `\\x1b\\[\\?1049[hl]|${RECONNECT_NOTICE.replace(/[[\]\\]/g, '\\$&')}\\r?\\n`,
   'g'
 )
 const PASTE_SWITCHES = /\x1b\[\?2004[hl]/g
