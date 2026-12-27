@@ -9,6 +9,7 @@ vi.mock('electron', async () => {
 })
 
 import {
+  type SessionTracker,
   BUILD_THEN_EXEC_TO_A_FILE,
   HOLD_MS,
   LEFT_BY_THE_TURN,
@@ -23,6 +24,7 @@ import {
   commandUseRec,
   goesOnInAnotherConversation,
   initialLines,
+  jsonlPath,
   machineShell,
   mainAssistantRec,
   makeWorkspace,
@@ -39,14 +41,23 @@ import {
   statusEdges,
   subagentRec,
   tabWithACommand,
+  taskStopRec,
   useRunStateTrackers,
   waitFor,
+  writeSubagentJsonl,
   writeTeammateJsonl
 } from './helpers/sessionStatusBackground'
 
 useRunStateTrackers()
 
 const A_SESSION_THIS_TAB_NEVER_HELD = '55555555-5555-4555-8555-555555555555'
+
+function opensInAnotherTab(tracker: SessionTracker, firstTab: string, sid: string): void {
+  const { cwd } = tracker.infoOf(firstTab)!
+  const otherTab = `${firstTab}-other`
+  tracker.track(otherTab, cwd, tracker.remoteOf(firstTab))
+  tracker.bindSession(otherTab, jsonlPath(cwd, sid), sid, cwd, '', 'resume')
+}
 
 // CC§8
 describe('what Claude left in the background over a /clear or a /resume typed in the tab: the tab shows what still runs, never what ended or is not its own', () => {
@@ -370,7 +381,110 @@ describe('what Claude left in the background over a /clear or a /resume typed in
         stop()
       }
     })
+
+    // CC§8
+    it.each([
+      [
+        'in the /tasks menu, which only the transcript the tab left tells',
+        'menu',
+        (file: string) => appendJsonl(file, [shellEndedRec('toolu_first', 'killed')])
+      ],
+      [
+        "by a helper agent's TaskStop, which only the helper's own transcript in the left session's folder tells",
+        'helper',
+        (file: string, cwd: string) =>
+          writeSubagentJsonl(cwd, SID, 'agent-helper.jsonl', [
+            subagentRec(Date.now()),
+            taskStopRec('toolu_first', cwd, 'npm run e2e')
+          ])
+      ]
+    ])(
+      `on ${where}, a command stopped %s, a moment before a /clear typed at rest leaves the tab with the first look after the /clear, with no scan to wait for`,
+      async (_, how, isStopped) => {
+        const tabId = `tabFirstLook${where}${how}`
+        const { tracker, stop } = await tabWithACommand(tabId, where, () => [
+          machineShell('btoolu_r')
+        ])
+        try {
+          const { cwd, jsonlPath } = tracker.infoOf(tabId)!
+          writeSubagentJsonl(cwd, SID, 'agent-helper.jsonl', [subagentRec(Date.now())])
+          await sleep(SCAN_MS * 2)
+          tracker.setStatus(tabId, 'working')
+          await tracker.reportTurnEnd(tabId, [
+            ...LEFT_BY_THE_TURN,
+            { id: 'btoolu_first', type: 'shell' }
+          ])
+          expect(parked(tracker, tabId)).toHaveLength(2)
+          isStopped(jsonlPath!, cwd)
+          vi.useFakeTimers({ toFake: ['setInterval'] })
+          goesOnInAnotherConversation(tracker, tabId, 'clear')
+          await waitFor(tracker, (s) => s.tabId === tabId && s.background?.length === 1, SILENCE_MS)
+          expect(parked(tracker, tabId)).toMatchObject([{ id: 'btoolu_r', state: 'working' }])
+        } finally {
+          vi.useRealTimers()
+          stop()
+        }
+      }
+    )
+
+    const typed = where === 'this Mac' ? 'clear' : 'resume'
+    // CC§8
+    it(`on ${where}, a tab at rest stays at rest over a /${typed} typed in it, though the server parked there has just used the processor`, async () => {
+      const tabId = `tabRestsOn${where}`
+      let cpuMs = 0
+      let usesTheProcessor = false
+      const { tracker, stop } = await tabWithACommand(tabId, where, () => {
+        if (usesTheProcessor) cpuMs += 60_000
+        return [machineShell('btoolu_r', { listening: true, cpuMsByPid: new Map([[1, cpuMs]]) })]
+      })
+      try {
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 6000)
+        expect(parked(tracker, tabId)).toMatchObject([{ id: 'btoolu_r', kind: 'server' }])
+        const edges = statusEdges(tracker)
+        usesTheProcessor = true
+        await waitFor(tracker, (s) => s.tabId === tabId && !s.background, 6000)
+        goesOnInAnotherConversation(tracker, tabId, typed)
+        await sleep(SCAN_MS * 2)
+        expect(edges).not.toContain('working')
+        expect(['waiting', 'idle']).toContain(status(tracker, tabId))
+      } finally {
+        stop()
+      }
+    }, 15_000)
+
+    // CC§8
+    it(`on ${where}, once the conversation a tab left by a /clear is open in another tab, a command that runs in its folder is the other tab's and no longer keeps a helper agent of the first tab going`, async () => {
+      const tabId = `tabLeftIt${where}`
+      const { tracker, stop } = await tabWithACommand(tabId, where, () => [
+        machineShell('boftheothertab')
+      ])
+      try {
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, [{ id: 'atoolu_ag', type: 'subagent' }])
+        goesOnInAnotherConversation(tracker, tabId, 'clear')
+        expect(status(tracker, tabId)).toBe('working')
+        opensInAnotherTab(tracker, tabId, SID)
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', SILENCE_MS * 2)
+        expect(parked(tracker, tabId)).toBeUndefined()
+      } finally {
+        stop()
+      }
+    })
   }
+
+  // CC§8
+  it('on this Mac, a command in the folder of the conversation a tab left by a /clear counts as work of that tab, until that conversation is open in another tab', async () => {
+    const { tracker } = await tabWithACommand('tabStillRuns', 'this Mac', () => [
+      machineShell('bunlisted')
+    ])
+    await tracker.reportTurnEnd('tabStillRuns', [])
+    goesOnInAnotherConversation(tracker, 'tabStillRuns', 'clear')
+    expect(await tracker.workStillRunning('tabStillRuns')).toBe(true)
+    opensInAnotherTab(tracker, 'tabStillRuns', SID)
+    expect(await tracker.workStillRunning('tabStillRuns')).toBe(false)
+  })
 
   // CC§8
   it.each(['clear', 'resume'] as const)(

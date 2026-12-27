@@ -1038,9 +1038,11 @@ export class SessionTracker extends EventEmitter<{
 
   // CC§8
   private isTaskOutputOfItsClaude(t: Tracked): (output: string) => boolean {
-    const its = [t.info.sessionId, ...t.sessionsThisClaudeLeft].map((sessionId) =>
-      isTaskOutputOf(sessionId, t.reported)
+    const nowInAnotherTab = new Set(
+      [...this.tracked.values()].filter((o) => o !== t).map((o) => o.info.sessionId)
     )
+    const left = t.sessionsThisClaudeLeft.filter((id) => !nowInAnotherTab.has(id))
+    const its = [t.info.sessionId, ...left].map((id) => isTaskOutputOf(id, t.reported))
     return (output) => its.some((isOurs) => isOurs(output))
   }
 
@@ -1580,15 +1582,16 @@ export class SessionTracker extends EventEmitter<{
     }
     const itsTasksGoOn = THE_SAME_CLAUDE_GOES_ON.has(source)
     if (file && file !== t.info.jsonlPath) {
-      const { readOffset: offset, tailBuf: tail } = t
       const { lastBgActivityTs, lastMainActivityTs, teammateActiveMs } = t
       const { jsonlPath: left, sessionId: itLeft } = t.info
-      this.bind(t, file, source === 'startup' || source === 'clear')
-      if (itsTasksGoOn) {
-        if (left) t.leftSinceTheLastList.push({ file: left, offset, tail })
-        if (itLeft) t.sessionsThisClaudeLeft.push(itLeft)
-        Object.assign(t, { lastBgActivityTs, lastMainActivityTs, teammateActiveMs })
+      if (itsTasksGoOn && left && itLeft) {
+        t.leftSinceTheLastList.push({ file: left, offset: t.readOffset, tail: t.tailBuf })
+        for (const [helpers, { offset, tail }] of t.subagentFiles)
+          t.leftSinceTheLastList.push({ file: helpers, offset, tail })
+        t.sessionsThisClaudeLeft.push(itLeft)
       }
+      this.bind(t, file, source === 'startup' || source === 'clear')
+      if (itsTasksGoOn) Object.assign(t, { lastBgActivityTs, lastMainActivityTs, teammateActiveMs })
     }
     if (source !== 'compact') {
       if (!itsTasksGoOn) {
@@ -1599,7 +1602,8 @@ export class SessionTracker extends EventEmitter<{
       t.lastTurnError = undefined
       this.runtime.clearFailed(tabId)
       t.statusSeq++
-      this.applyStatus(t, 'ended', this.judgeReported(t))
+      const wasAtRest = t.info.status === 'waiting' || t.info.status === 'idle'
+      this.applyStatus(t, 'ended', this.judgeReported(t, !wasAtRest) && !wasAtRest)
     }
   }
 
