@@ -254,7 +254,6 @@ export interface AgyRemoteDeps {
   sizeInTheMirrorBeforeThisRun(file: string): number
   mirrorPulledThisRun(host: string): boolean
   setupLine(): string | undefined
-  hookSettings(tabId: string): string | undefined
 }
 
 interface AgyLaunch {
@@ -1592,7 +1591,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const handle = this.deps.pty.create({
       id: tabId,
       kind: 'agy',
-      koloftShim: { hookSettings: (tabId) => remote.hookSettings(tabId) },
+      koloftShim: true,
       cwd: plan.spawnCwd,
       cols: opts.cols,
       rows: opts.rows,

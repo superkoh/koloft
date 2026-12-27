@@ -13,6 +13,7 @@ import {
 import { shq } from '@shared/shellQuote'
 import { MARK_OUTPUT_START, SignInOutput } from './signInOutput'
 import { findAccount, keychainDelete, validateNewAccount } from './accounts'
+import { A_PLAIN_SHELL_ENV } from './ptyManager'
 import { installThen, type InstallTab, type RunningInstall } from './toolInstall'
 
 interface OwnTerminalSignIn {
@@ -103,7 +104,7 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
     if (installingSince) return runningInstallBroughtForward(installingSince)
     noteHomeAccount(name, kind)
     const envChanges = [
-      ...login.envThatWouldSignItInAsAnotherAccount.map((k) => `-u ${k}`),
+      ...[A_PLAIN_SHELL_ENV, ...login.envThatWouldSignItInAsAnotherAccount].map((k) => `-u ${k}`),
       ...Object.entries(login.env).map(([k, val]) => `${k}=${shq(val)}`)
     ]
     const args = (login.args ?? ['login']).map(shq).join(' ')

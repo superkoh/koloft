@@ -2872,6 +2872,22 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   Docker ssh lab image's `MaxSessions 2` user reached on a published port, the master
   opened with Koloft's own ssh options, a scratch node script; the `-W` rows ran once,
   with `LogLevel=ERROR` added, the SIGTERM rows twice without it.)
+- **On macOS a command of 8,085 to 8,134 bytes, or of a length just under 16,384, 24,576
+  or 32,768, cannot be handed to a ControlMaster**: `mm_send_fd: sendmsg(0): Message too
+  long`, `mux_client_request_session: send fds failed`, exit 255, 10 of 10 (at 8,085, the
+  edge, not every time). Without a ControlMaster no length fails. The client writes the
+  command into the master's socket, which holds 8,192 bytes
+  (`net.local.stream.sendspace`), and then sends its three file handles; two Python
+  processes that do the same get `EMSGSIZE` whenever what the reader has not yet taken
+  leaves a few dozen bytes free, so how fast the master reads decides too: 7 of 20 at
+  8,160 bytes with a quick reader, 20 of 20 with one 2 ms late, 0 at 8,140 and below. The
+  environment ssh sends along (`SendEnv`) counts as well. A command of 30 bytes that reads
+  the real one from the first line of its stdin (`IFS= read -r c && eval "$c"`) never
+  failed at 13 lengths up to 100,000 bytes, on a bash, a tcsh and a fish login, with and
+  without a ControlMaster; it takes no more time, and the rest of the stdin reaches the
+  real command byte for byte (also with bash 3.2, dash, ksh and zsh as `sh`).
+  (2026-12-26 and 27, OpenSSH_10.5p1 on macOS 27.2 to OpenSSH_9.2p1 on Debian bookworm,
+  the e2e Docker ssh lab image, a scratch script.)
 - **While an rsync fills a slow line, every new command on the same ControlMaster waits
   behind it, for each of its round trips; a command already open there does not wait for
   a new session, only for the bytes ahead of it.** With 200 ms added delay and 2 Mbit/s

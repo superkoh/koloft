@@ -627,9 +627,9 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(await asks.answerSession(MANAGED, '2')).toBeUndefined()
     expect(await asks.answerSession(MANAGED, ' green ')).toBeUndefined()
     approval = { id: 7 }
-    expect(await asks.answerSession(MANAGED, 'yes')).toBeUndefined()
-    expect(await asks.answerSession(MANAGED, 'no')).toBeUndefined()
-    expect(writes.map((w) => w.data)).toEqual(['2', '2', 'y', '\x1b'])
+    for (const reply of ['yes', '没问题', 'no'])
+      expect(await asks.answerSession(MANAGED, reply)).toBeUndefined()
+    expect(writes.map((w) => w.data)).toEqual(['2', '2', 'y', 'y', '\x1b'])
   })
 
   // CODEX§3
@@ -1126,9 +1126,9 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
     expect(await answering).toBe(noTakenWordsNotSent('Fix login closed before it was ready.'))
   })
 
-  it('a plain no hands over nothing after its key', async () => {
+  it.each(['no', '不行'])('a plain no, "%s", hands over nothing after its key', async (reply) => {
     const { theNoIsTaken, answer, saidAsAMessage, typed } = approvalOf('codex')
-    const answering = answer('no')
+    const answering = answer(reply)
     await vi.advanceTimersByTimeAsync(0)
     theNoIsTaken('waiting')
     await vi.advanceTimersByTimeAsync(1000)

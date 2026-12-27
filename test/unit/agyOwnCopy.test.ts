@@ -247,8 +247,7 @@ const sessionsOfKoloft = (): KoloftSessions =>
       newInTheMirrorSince: () => 0,
       sizeInTheMirrorBeforeThisRun: () => 0,
       mirrorPulledThisRun: () => true,
-      setupLine: () => undefined,
-      hookSettings: () => undefined
+      setupLine: () => undefined
     },
     startToolShim: startToolShimAsKoloftDoes,
     resumeProbes: { recorded: () => false },
