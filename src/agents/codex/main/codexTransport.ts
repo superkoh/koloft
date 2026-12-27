@@ -1062,9 +1062,9 @@ export class CodexRpc {
   }
 
   // CODEX§15
-  async loadThreadIntoThisHome(threadId: string, held: Record<string, unknown>): Promise<void> {
+  async loadThreadIntoThisHome(threadId: string, held: Record<string, unknown>): Promise<unknown> {
     await this.initialized
-    await this.send('thread/resume', { threadId, ...held })
+    return this.send('thread/resume', { threadId, ...held })
   }
 
   private send(method: string, params: unknown): Promise<unknown> {

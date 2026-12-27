@@ -12,7 +12,7 @@ environment.
 unix://…` on the machine (setsid, nohup), with that tab's `KOLOFT_TAB_ID`, its worktree's
 port offset and its config, in one shared `~/.koloft/codex-home` that holds no
 `auth.json`, so every thread on that machine sits in one place whatever account ran it.
-That home's `sessions/`, `archived_sessions/` and `thread-writer-locks/` are links to those of
+That home's `sessions/`, `archived_sessions/`, `generated_images/` and `thread-writer-locks/` are links to those of
 the machine's `~/.codex`, as each account home's session folders are on the Mac (CODEX§15), so a
 session started there with plain `codex` is in Koloft's list and the other way round, and Codex
 itself refuses to open one thread from both. Every start of a server there first joins what is still
@@ -22,10 +22,11 @@ off goes on at the next start. A file both sides have in two versions stays twic
 listed, the older one is kept beside it with `.older` in its name. It tries every file in a folder of
 its own first: when one cannot get its second name (another disk, no right to write), nothing shows
 in `~/.codex` and the list stays as it was, or a session the person deletes there would come back at
-each start. The three folders are made private to the account (0700), as Koloft's home is, because
+each start. The shared folders are made private to the account (0700), as Koloft's home is, because
 `~/.codex` often is not. What a session there said is read by a server on a throwaway home without
 the shared locks: reading never keeps the person from opening it, and also shows turns plain `codex`
-took. A
+took. That server also tells which model the session last ran on there, as Koloft's own home only
+knows what ran through it. A
 `CODEX_HOME` the person set elsewhere is not looked at, as with their `config.toml`.
 The TUI runs on the Mac with `--remote` on Koloft's relay; the relay reaches the server
 through `ssh … codex app-server proxy`, speaks WebSocket over that line, and after a drop

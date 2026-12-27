@@ -4449,8 +4449,22 @@ were replaced by symbolic links to D's. One run each, unless counted.
 - **A `cwd` in that `thread/resume` writes to the rollout**: a `thread_settings_applied` line
   with the new folder, also while another server holds the thread.
 - An archived thread is refused there ("is archived. Run `codex unarchive …`").
-- **A fork shows only its own turns in a second home**: a fork with 2 inherited turns and 1 of
-  its own read 3 on the home that made it, 1 on K and on the throwaway one, after a resume too.
+- **A fork shows only its own turns in a second home until that home has resumed the thread
+  it came from**: a fork with 2 inherited turns and 2 of its own read 2 on the throwaway home
+  after its own resume, 4 once the server had resumed the source too (`forkedFromId` in
+  `thread/read`), in either order.
+- **A `thread/resume` starts the owner's own MCP servers, and
+  `config: {mcp_servers: {<name>: {enabled: false}}}` in the request stops that**; `config/read`
+  gives the names.
+- **`thread/resume` on the throwaway home gives the model and thinking level the thread really
+  runs on; `thread/read` on K gives those K last saw** (section 14): after a plain `codex` took a
+  turn on another model, `gpt-6.2-astra` / `medium` against `gpt-6.1-sol` / `high`, and a bare
+  resume on K ran the old one. For a change with no turn after it (`thread/settings/update`) both
+  gave the new one. For a thread K never ran, `thread/read` gave no model and the bare resume ran
+  the right one.
+- **The search index of K lags the same way**: `thread/search` on K found a word a plain `codex`
+  said later, `thread/searchOccurrences` did not, and `updatedAt` there stayed at the last turn K
+  knew, while the file was newer.
 - **With `thread-writer-locks/` a link too, Codex refuses to open one thread from both
   homes.** Without it both answered `thread/resume`. With it the second got `-32600`
   "already has an active writer", whichever home came first, for `thread/archive` and

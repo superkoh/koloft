@@ -368,12 +368,33 @@ async function turnsOfThread(rpc: CodexRpc, threadId: string): Promise<TurnLog> 
 async function loadHeldBack(
   rpc: CodexRpc,
   threadId: string,
-  realDir: (cwd: string) => Promise<string>
-): Promise<void> {
+  realDir: (cwd: string) => Promise<string>,
+  config: Record<string, unknown> = {}
+): Promise<Record<string, unknown>> {
   const { thread } = record(await rpc.request('thread/read', { threadId, includeTurns: false }))
   const cwd = nonEmptyString(record(thread).cwd)
   const folders = foldersToHold(cwd ? [cwd, await realDir(cwd)] : [])
-  await rpc.loadThreadIntoThisHome(threadId, { config: { projects: heldInARequest(folders) } })
+  const held = { config: { ...config, projects: heldInARequest(folders) } }
+  return record(await rpc.loadThreadIntoThisHome(threadId, held))
+}
+
+// CODEX§16
+async function threadsItWasForkedFrom(rpc: CodexRpc, threadId: string): Promise<string[]> {
+  const sources: string[] = []
+  let id: string | undefined = threadId
+  while (id) {
+    const read = rpc.request('thread/read', { threadId: id, includeTurns: false }).catch(() => ({}))
+    id = nonEmptyString(record(record(await read).thread).forkedFromId)
+    if (id) sources.unshift(id)
+  }
+  return sources
+}
+
+// CODEX§16
+async function ownMcpServersOff(rpc: CodexRpc): Promise<Record<string, unknown>> {
+  const { config } = record(await rpc.request('config/read', { includeLayers: false }))
+  const names = Object.keys(record(record(config).mcp_servers))
+  return { mcp_servers: Object.fromEntries(names.map((name) => [name, { enabled: false }])) }
 }
 
 // CODEX§24
@@ -2156,18 +2177,34 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   // CODEX§16 CODEX§47
   private async turnsAnyCodexTookOn(machine: string, key: string): Promise<TurnLog> {
+    try {
+      return await this.readWithoutHolding(machine, key, async (rpc) => {
+        return turnsOfThread(rpc, this.nativeId(key))
+      })
+    } catch (error) {
+      const turns = await this.threadTurns(key)
+      if (!turns.last(1).length) throw error
+      return turns
+    }
+  }
+
+  // CODEX§16 CODEX§47
+  private async readWithoutHolding<T>(
+    machine: string,
+    key: string,
+    read: (rpc: CodexRpc, resumed: Record<string, unknown>) => Promise<T>
+  ): Promise<T> {
     const there = this.machine(machine)
     await there.ready()
+    const realDir = async (cwd: string): Promise<string> =>
+      (await there.sh('cd "$1" && pwd -P', [cwd])).stdout.toString().trim()
     const threadId = this.nativeId(key)
     const rpc = this.machineRpc(machine, READS_WITHOUT_HOLDING_CMD)
     try {
-      await loadHeldBack(rpc, threadId, async (cwd) =>
-        (await there.sh('cd "$1" && pwd -P', [cwd])).stdout.toString().trim()
-      )
-      return await turnsOfThread(rpc, threadId)
-    } catch (error) {
-      console.error(`[koloft] Codex could not read ${threadId} on ${machine} anew: ${error}`)
-      return this.threadTurns(key)
+      const config = await ownMcpServersOff(rpc)
+      for (const source of await threadsItWasForkedFrom(rpc, threadId))
+        await loadHeldBack(rpc, source, realDir, config).catch(() => {})
+      return await read(rpc, await loadHeldBack(rpc, threadId, realDir, config))
     } finally {
       await rpc.close().catch(() => {})
     }
@@ -2206,23 +2243,33 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       rpc.request('thread/read', { threadId: this.nativeId(key), includeTurns: false })
     const machine = hostOfKey(key)
     const lastHome = machine ? home : this.deps.homeOf(key)
-    const both = Promise.all([
+    const all = Promise.all([
       machine ? this.withMachineRpc(machine, read) : this.withRpc(lastHome, read),
-      this.listedModels(home)
+      this.listedModels(home),
+      // CODEX§14 CODEX§16
+      machine && this.readWithoutHolding(machine, key, async (_, now) => now).catch(() => undefined)
     ])
     const answered = await within(
-      both,
+      all,
       A_RESUME_WAITS_FOR_THE_NEWEST_MODEL_MS,
       'the newest model'
     ).catch(() => undefined)
     if (!answered) return undefined
-    const [reply, listed] = answered
-    const thread = record(record(reply).thread)
+    const [reply, listed, now] = answered
+    const recorded = record(record(reply).thread)
+    const thread = now || recorded
     const last = thread.model
     if (typeof last !== 'string' || thread.modelProvider !== CODEX_OWN_PROVIDER) return undefined
+    const changedInPlainCodex =
+      !!recorded.model &&
+      (recorded.model !== last || recorded.reasoningEffort !== thread.reasoningEffort)
     const newest = newestNamed(this.id, shortModelName(this.id, last), listed)
-    if (!newest || isNewer(last, newest.id)) return undefined
-    if (newest.id === last && (!lastHome || home === lastHome)) return undefined
+    if (!newest || isNewer(last, newest.id))
+      return changedInPlainCodex
+        ? ownPickOf(last, effort ?? knownEfforts([thread.reasoningEffort])[0])
+        : undefined
+    if (newest.id === last && !changedInPlainCodex && (!lastHome || home === lastHome))
+      return undefined
     return ownPickOf(newest.id, effort ?? newest.efforts.find((e) => e === thread.reasoningEffort))
   }
 

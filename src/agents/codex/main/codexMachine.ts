@@ -332,19 +332,22 @@ every_file_can_go_to() {
   rm -rf "$trial"
   return $can
 }
-can_write_all_of() {
+drop_trials_that_broke_off() {
   for trial in "$1"/.koloft-join.*; do
     [ ! -d "$trial" ] || kill -0 "\${trial##*.}" 2>/dev/null || rm -rf "$trial"
   done
+}
+can_write_all_of() {
   [ -z "$(find "$1/" -name '.koloft-join.*' -prune -o -type d -exec sh -c 'for d; do [ -w "$d" ] || echo "$d"; done' sh {} + 2>&1)" ]
 }
 is_shared() { [ -L "$own" ] || [ "$own" -ef "$shared" ]; }
 share_sessions() {
-  for n in thread-writer-locks sessions archived_sessions; do
+  for n in thread-writer-locks sessions archived_sessions generated_images; do
     (umask 077; mkdir -p "$k" "$o/$n") 2>/dev/null || return 0
+    drop_trials_that_broke_off "$o/$n"
     [ -L "$k/$n" ] || { can_write_all_of "$o/$n" && chmod 700 "$o/$n" 2>/dev/null; } || return 0
   done
-  for n in thread-writer-locks sessions archived_sessions; do
+  for n in thread-writer-locks sessions archived_sessions generated_images; do
     own="$k/$n" shared="$o/$n"
     for try in 1 2 3 4 5; do
       ! is_shared || break
@@ -392,7 +395,11 @@ ${ENSURE_CODEX_SH}`
 
 // CODEX§16 PLATFORM§33
 const pathOfALoginShell = (loginShell: string): string =>
-  `login_path=$(${loginShell} 'printf "\\nKOLOFT_LOGIN_PATH=%s\\n" "$PATH"' </dev/null 2>/dev/null | sed -n 's/^KOLOFT_LOGIN_PATH=//p')
+  `login_path="" said="$(mktemp)" && {
+KOLOFT_LOGIN_PATH_FILE="$said" ${loginShell} 'printf %s "$PATH" > "$KOLOFT_LOGIN_PATH_FILE"' </dev/null >/dev/null 2>&1
+login_path="$(cat "$said")"
+rm -f "$said"
+}
 [ -n "$login_path" ] && PATH="$PATH:$login_path"`
 
 const BASH_LOGIN_PATH_WHEN_THE_USERS_SHELL_GAVE_NONE = pathOfALoginShell('bash -lc')

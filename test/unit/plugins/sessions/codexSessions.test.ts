@@ -1002,11 +1002,72 @@ describe('CodexSessions', () => {
       expect(named()).toBe(names)
     })
 
-    it('on another machine too names the newest version this Mac’s account lists, with its thinking level', async () => {
+    // CODEX§14 CODEX§16
+    it.each<{ ran: string; seen: object; now?: object; names: string }>([
+      {
+        ran: 'on an older version',
+        seen: onSol('6.1'),
+        now: onSol('6.1'),
+        names: 'gpt-6.2-sol at high'
+      },
+      {
+        ran: 'on the newest already',
+        seen: onSol('6.2'),
+        now: onSol('6.2'),
+        names: 'no model'
+      },
+      {
+        ran: 'on another model, picked in plain codex there',
+        seen: onSol('6.2'),
+        now: { ...onSol('6.2', 'medium'), model: 'gpt-6-luna' },
+        names: 'gpt-6-luna at medium'
+      },
+      {
+        ran: 'at another thinking level, picked in plain codex there',
+        seen: onSol('6.2'),
+        now: onSol('6.2', 'low'),
+        names: 'gpt-6.2-sol at low'
+      },
+      {
+        ran: 'on another model, picked in plain codex there, that has a newer version by now',
+        seen: { ...onSol('6.1'), model: 'gpt-6-luna' },
+        now: onSol('6.1', 'medium'),
+        names: 'gpt-6.2-sol at medium'
+      },
+      {
+        ran: 'on a version newer than any this account lists, picked in plain codex there',
+        seen: onSol('6.1'),
+        now: onSol('6.3', 'medium'),
+        names: 'gpt-6.3-sol at medium'
+      },
+      {
+        ran: 'on the newest in plain codex, never in Koloft',
+        seen: {},
+        now: onSol('6.2'),
+        names: 'no model'
+      },
+      {
+        ran: 'on an older version in plain codex, never in Koloft',
+        seen: {},
+        now: onSol('6.1'),
+        names: 'gpt-6.2-sol at high'
+      },
+      {
+        ran: 'on an older version, as far as Koloft knows when nothing newer can be read',
+        seen: onSol('6.1'),
+        names: 'gpt-6.2-sol at high'
+      }
+    ])('one on another machine that last ran $ran names $names', async ({ seen, now, names }) => {
       deps.machine = fakeMachine()
       deps.remoteDirExists = async () => true
       vi.mocked(sessions['program'].availability).mockRestore()
-      codexAnswers(onSol('6.1'), UP_TO_6_2)
+      codexAnswers(seen, UP_TO_6_2)
+      const others = mocks.request.getMockImplementation()!
+      mocks.request.mockImplementation(async (method: string, ...rest: unknown[]) => {
+        if (method !== 'thread/resume') return others(method, ...rest)
+        if (!now) throw codexRefuses('session is archived')
+        return { thread: { id: A }, ...now }
+      })
       const cwd = keyedOn('box', '/srv/repo')!
       const key = codexSessionKey(A, 'box')
       sessions.store.upsertMember({
@@ -1019,7 +1080,7 @@ describe('CodexSessions', () => {
         updatedAt: 1
       })
       await sessions.resume({ sessionId: key, cwd })
-      expect(named()).toBe('gpt-6.2-sol at high')
+      expect(named()).toBe(names)
     })
 
     it.each([
@@ -1178,7 +1239,7 @@ describe('CodexSessions', () => {
       (await sessions.readTurns(codexSessionKey(A, 'box'), 5)).map((turn) => turn.reply)
 
     // CODEX§11 CODEX§16 CODEX§47
-    it('is read anew each time, by an app-server of its own there that holds no session: one open in a terminal there can be read, turns taken on with plain codex later are read too, and none of its project’s own settings apply, under the folder’s real name either', async () => {
+    it('is read anew each time, by an app-server of its own there that holds no session: one open in a terminal there can be read, turns taken on with plain codex later are read too, and neither its project’s own settings, under the folder’s real name either, nor the MCP servers of the person there start', async () => {
       deps.machine = fakeMachine({
         sh: (_script, args) =>
           args[0] === '/srv/link/repo' ? { code: 0, stdout: '/data/repo\n' } : { code: 1 }
@@ -1194,6 +1255,8 @@ describe('CodexSessions', () => {
           const loaded = isAskedOfAReader() && readersThatLoaded.has(readers().at(-1))
           return { thread: { id: A, cwd: '/srv/link/repo', turns: loaded ? [...turns] : [] } }
         }
+        if (method === 'config/read')
+          return { config: { mcp_servers: { notes: { command: 'notes-mcp' }, tickets: {} } } }
         return historyOrTrustedHooks(method)
       })
 
@@ -1209,6 +1272,7 @@ describe('CodexSessions', () => {
       expect(resumed[1]).toEqual({
         threadId: A,
         config: {
+          mcp_servers: { notes: { enabled: false }, tickets: { enabled: false } },
           projects: {
             '/srv/link/repo': untrusted,
             '/srv/link': untrusted,
@@ -1220,9 +1284,53 @@ describe('CodexSessions', () => {
       })
     })
 
-    // CODEX§47
-    it('is read from the app-server that lists the sessions there when one of its own cannot load it, as with an archived one', async () => {
+    // CODEX§16
+    it('holds, for a fork, the turns it took over from the session it came from and the one before that, and only its own once those cannot be read', async () => {
+      const C = '33333333-3333-4333-8333-333333333333'
       deps.machine = fakeMachine()
+      const cameFrom: Record<string, string | undefined> = { [A]: B, [B]: C }
+      const own: Record<string, object[]> = {
+        [A]: replied('fork'),
+        [B]: replied('source'),
+        [C]: replied('first')
+      }
+      const loaded = new Map<unknown, Set<string>>()
+      const refused = new Set<string>()
+      const loadedByThisReader = () => loaded.get(readers().at(-1)) ?? new Set()
+      const turnsOf = (id: string): object[] => [
+        ...(cameFrom[id] && loadedByThisReader().has(cameFrom[id]) ? turnsOf(cameFrom[id]) : []),
+        ...own[id]
+      ]
+      mocks.request.mockImplementation(async (method, { threadId }: { threadId: string }) => {
+        if (method === 'thread/resume') {
+          if (refused.has(threadId)) throw codexRefuses('session is archived')
+          loaded.set(readers().at(-1), loadedByThisReader().add(threadId))
+        }
+        if (method === 'thread/read' || method === 'thread/resume')
+          return {
+            thread: {
+              id: threadId,
+              cwd: '/srv/repo',
+              forkedFromId: cameFrom[threadId] ?? null,
+              turns: loadedByThisReader().has(threadId) ? turnsOf(threadId) : []
+            }
+          }
+        return historyOrTrustedHooks(method)
+      })
+      expect(await replies()).toEqual(['first', 'source', 'fork'])
+      for (const [method, params] of mocks.request.mock.calls)
+        if (method === 'thread/resume')
+          expect(params.config.projects['/srv/repo']).toEqual({ trust_level: 'untrusted' })
+      expect(readers()).toHaveLength(1)
+
+      for (const id of [B, C]) refused.add(id)
+      expect(await replies()).toEqual(['fork'])
+    })
+
+    // CODEX§47
+    it('is read from the app-server that lists the sessions there when one of its own cannot load it, as with an archived one, and says why it cannot be read when that one knows no turns either', async () => {
+      deps.machine = fakeMachine()
+      const turnsKoloftsHomeKnows = replied('Put away')
       mocks.request.mockImplementation(async (method) => {
         if (method === 'thread/resume') throw codexRefuses('session is archived')
         if (method === 'thread/read')
@@ -1230,16 +1338,17 @@ describe('CodexSessions', () => {
             thread: {
               id: A,
               cwd: '/srv/repo',
-              turns: isAskedOfAReader() ? [] : replied('Put away')
+              turns: isAskedOfAReader() ? [] : [...turnsKoloftsHomeKnows]
             }
           }
         return historyOrTrustedHooks(method)
       })
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
       expect(await replies()).toEqual(['Put away'])
       expect(readers()).toHaveLength(1)
       expect(mocks.close).toHaveBeenCalledTimes(1)
-      logged.mockRestore()
+
+      turnsKoloftsHomeKnows.length = 0
+      await expect(replies()).rejects.toThrow('session is archived')
     })
   })
 

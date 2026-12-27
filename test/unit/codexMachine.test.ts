@@ -138,7 +138,7 @@ describe('the tab script of a Codex session on a machine', () => {
     )
     expect(printed.stdout).toBe("/usr/bin:/bin:/opt/it's here/bin:/b\n")
     expect(tabScript(false, '/b')).not.toContain('bash -lc')
-    expect(tabScript(false)).toContain('login_path=$(bash -lc ')
+    expect(tabScript(false)).toContain('bash -lc ')
   })
 
   // ADR-0028
@@ -392,7 +392,7 @@ function aHomeWhereAnOlderKoloftLeftAKey(): { home: string; codexHome: string } 
   return { home, codexHome }
 }
 
-const SHARED_FOLDERS = ['archived_sessions', 'sessions', 'thread-writer-locks']
+const SHARED_FOLDERS = ['archived_sessions', 'generated_images', 'sessions', 'thread-writer-locks']
 
 const OWNERS_RULES = '# Rules\nAlways answer in French.\n'
 const OWNERS_CONFIG =
@@ -491,7 +491,7 @@ function start(
 describe.each(STARTERS)(
   "what Codex on a machine reads from the machine owner's own ~/.codex, as a Codex the owner starts there by hand does, when %s starts it",
   (starter) => {
-    it("reads the owner's AGENTS.md and config.toml, and edits the owner makes to them later, and puts nothing into ~/.codex but the session folders both share", async () => {
+    it("reads the owner's AGENTS.md and config.toml, and edits the owner makes to them later, and puts nothing into ~/.codex but the folders both share", async () => {
       const m = aMachine()
       ownerHas(m, { 'AGENTS.md': OWNERS_RULES, 'config.toml': OWNERS_CONFIG })
       expect(await start(m, starter)).toBe(0)
@@ -535,7 +535,7 @@ describe.each(STARTERS)(
       expect(read(m.owner, 'config.toml')).toBe(text)
     })
 
-    it("on a machine with no ~/.codex, keeps Koloft's own config.toml as it was after two starts and makes a ~/.codex holding only the session folders both share", async () => {
+    it("on a machine with no ~/.codex, keeps Koloft's own config.toml as it was after two starts and makes a ~/.codex holding only the folders both share", async () => {
       const m = aMachine()
       anOlderKoloftLeft(m, AN_OLDER_KOLOFTS_CONFIG)
       expect(await start(m, starter)).toBe(0)
@@ -848,15 +848,25 @@ exit $failed
   const OF_PLAIN_CODEX = { [active('plain')]: 'plain\n', [archived('plain-old')]: 'plain old\n' }
 
   describe.each(STARTERS)('once %s started there', (starter) => {
-    it('are all in Koloft’s list and in plain codex’s, active and archived, those an older Koloft started there too, and so is one either starts later', async () => {
+    it('are all in Koloft’s list and in plain codex’s, active and archived, those an older Koloft started there too, with the images made in them, and so is one either starts later', async () => {
       const m = aMachine()
-      has(m.koloft, { ...OF_KOLOFT, 'thread-writer-locks/koloft.lock': '' })
-      has(m.owner, OF_PLAIN_CODEX)
+      const images = {
+        'generated_images/koloft/a.png': 'drawn in Koloft',
+        'generated_images/plain/b.png': 'drawn in a terminal'
+      }
+      const [ofKoloft, ofPlainCodex] = Object.entries(images).map(([file, drawn]) => ({
+        [file]: drawn
+      }))
+      has(m.koloft, { ...OF_KOLOFT, ...ofKoloft, 'thread-writer-locks/koloft.lock': '' })
+      has(m.owner, { ...OF_PLAIN_CODEX, ...ofPlainCodex })
       const lock = fs.statSync(path.join(m.koloft, 'thread-writer-locks', 'koloft.lock')).ino
       expect(await start(m, starter)).toBe(0)
       const both = { ...OF_KOLOFT, ...OF_PLAIN_CODEX }
       expect(sessionsIn(m.koloft)).toEqual(both)
       expect(sessionsIn(m.owner)).toEqual(both)
+      for (const codexHome of [m.koloft, m.owner])
+        for (const [file, drawn] of Object.entries(images))
+          expect(read(codexHome, file)).toBe(drawn)
       expect(fs.statSync(path.join(m.owner, 'thread-writer-locks', 'koloft.lock')).ino).toBe(lock)
 
       has(m.owner, { [active('plain-later')]: 'later\n', 'thread-writer-locks/plain.lock': '' })
@@ -914,7 +924,7 @@ exit $failed
   )
 
   // CODEX§16 PLATFORM§33
-  it('are listed on a machine whose Codex is only on the PATH the startup file of the user’s own shell sets, as nvm does in ~/.bashrc', () => {
+  it('are listed on a machine whose Codex is only on the PATH the startup file of the user’s own shell sets, as nvm does in ~/.bashrc, without waiting for a background job that file starts', () => {
     const m = aMachine()
     has(m.owner, OF_PLAIN_CODEX)
     const nvm = path.join(m.home, '.nvm', 'bin')
@@ -926,7 +936,12 @@ exit $failed
       { mode: 0o755 }
     )
     const shell = aShellThatAddsToItsPath(m, nvm)
+    const itsJobIsOver = path.join(m.home, 'background-job-is-over')
+    const [firstLine, ...rest] = read(shell).split('\n')
+    const startsAJob = `{ sleep 5; : > "${itsJobIsOver}"; } 2>/dev/null &`
+    fs.writeFileSync(shell, [firstLine, startsAJob, ...rest].join('\n'))
     expect(withNoToolsOfThisMac(m, HAS_CODEX_HOME_CMD, shell).status).toBe(0)
+    expect(fs.existsSync(itsJobIsOver)).toBe(false)
     expect(withNoToolsOfThisMac(m, machineAppServerCmd('i'), shell).status).toBe(0)
     expect(read(m.home, 'started')).toMatch(/^app-server --stdio/)
     expect(sessionsIn(m.koloft)).toEqual(OF_PLAIN_CODEX)
@@ -936,7 +951,10 @@ exit $failed
     const m = aMachine()
     has(m.koloft, OF_KOLOFT)
     has(m.owner, { ...OF_PLAIN_CODEX, 'thread-writer-locks/plain.lock': '' })
-    for (const folder of ['', ...SHARED_FOLDERS]) fs.chmodSync(path.join(m.owner, folder), 0o755)
+    for (const folder of ['', ...SHARED_FOLDERS]) {
+      fs.mkdirSync(path.join(m.owner, folder), { recursive: true })
+      fs.chmodSync(path.join(m.owner, folder), 0o755)
+    }
     expect(await start(m, 'a tab')).toBe(0)
     expect(sessionsIn(m.owner)).toEqual({ ...OF_KOLOFT, ...OF_PLAIN_CODEX })
     for (const folder of SHARED_FOLDERS)
@@ -1057,6 +1075,20 @@ mkdir -p "$1/2026/12/01" && echo 'in between' > "$HOME/.koloft/codex-home/${inBe
       })
     )
   }, 120_000)
+
+  it('leave no trial folder of a start that broke off in ~/.codex once the folders are shared either, while one of a start still at work stays', async () => {
+    const m = aMachine()
+    has(m.owner, OF_PLAIN_CODEX)
+    expect(await start(m, 'a tab')).toBe(0)
+    const trialOf = (pid: number): string => path.join(m.owner, 'sessions', `.koloft-join.${pid}`)
+    const brokeOff = trialOf(spawnSync('/usr/bin/true').pid)
+    const atWork = trialOf(process.pid)
+    for (const trial of [brokeOff, atWork])
+      fs.mkdirSync(path.join(trial, '2026'), { recursive: true })
+    expect(await start(m, 'a tab')).toBe(0)
+    expect(fs.existsSync(brokeOff)).toBe(false)
+    expect(fs.existsSync(atWork)).toBe(true)
+  })
 
   it('are all listed by both after two tabs and a side app-server started there at once, as with two Kolofts connected', async () => {
     const machines = Array.from({ length: 6 }, aMachineBothUsed)
