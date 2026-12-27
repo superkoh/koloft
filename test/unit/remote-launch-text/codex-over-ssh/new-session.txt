@@ -101,50 +101,76 @@ keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { ech
   fi
   [ -e "$k/config.toml" ] || ln -s "$o/config.toml" "$k/config.toml" 2>/dev/null
 fi
-into_shared() {
-  [ -z "$({ cd "$1" && find . '(' -type d -o -type f ')' -exec sh -c 'shared="$1"; shift
-for f; do
-  t="$shared/$f"
-  if [ -d "$f" ]; then
-    [ ! "$f" -ef "$t" ] && { [ -d "$t" ] || mkdir "$t"; } || echo "$f is not to be moved"
-  elif [ ! -e "$t" ]; then
-    ln "$f" "$t"
-  elif [ "$f" -ef "$t" ]; then
-    :
-  elif [ "${f%.lock}" = "$f" ] && [ ! "$t" -nt "$f" ]; then
-    ln "$f" "$t.new.$$" && mv "$t" "$t.older.$$" && mv "$t.new.$$" "$t"
-  fi
+also_in() {
+  [ -z "$({ cd "$1" && find . -type d -exec sh -c 'to="$1"; shift
+name_them_there() {
+  [ $# = 0 ] || ln "$@" "$t/" 2>/dev/null
+  for f; do [ "$f" -ef "$t/${f##*/}" ] || return 1; done
+}
+give_up() { echo "$f"; exit; }
+for d; do
+  t="$to/$d" f="$d"
+  [ ! "$d" -ef "$t" ] || give_up
+  [ -d "$t" ] || mkdir "$t" 2>/dev/null || [ -d "$t" ] || give_up
+  set --
+  for f in "$d"/* "$d"/.[!.]*; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    there="$t/${f##*/}"
+    if [ ! -e "$there" ]; then
+      set -- "$@" "$f"
+      [ $# -lt 500 ] || { name_them_there "$@" || give_up; set --; }
+    elif [ ! "$f" -ef "$there" ] && [ "${f%.lock}" = "$f" ] && [ ! "$there" -nt "$f" ]; then
+      ln "$f" "$there.new.$$" && mv "$there" "$there.older.$$" && mv "$there.new.$$" "$there" || give_up
+    fi
+  done
+  name_them_there "$@" || give_up
 done' sh "$2" {} + || echo failed; } 2>&1)" ]
 }
-drop_what_is_shared() {
-  (cd "$1" && find . -type f -exec sh -c 'shared="$1"; shift
-for f; do
-  if [ "$f" -ef "$shared/$f" ] || [ "${f%.lock}" != "$f" ]; then rm -f "$f"; fi
-done' sh "$2" {} +)
-  find "$1" -depth -type d -exec rmdir {} + 2>/dev/null
+only_in() {
+  { cd "$1" && find . ! -type d -exec sh -c 'to="$1"; shift
+for f; do [ "$f" -ef "$to/$f" ] || [ "${f%.lock}" != "$f" ] || echo "$f"; done' sh "$2" {} + || echo failed; } 2>&1
+}
+drop_what_is_also_in() {
+  [ -n "$(only_in "$1" "$2")" ] || { rm -rf "$1"; return; }
+  (cd "$1" && find . -type f -exec sh -c 'to="$1"; shift
+for f; do [ ! "$f" -ef "$to/$f" ] || rm -f "$f"; done' sh "$2" {} +)
+  mv "$1" "$own.older.$$" 2>/dev/null
+}
+every_file_can_go_to() {
+  trial="$2/.koloft-join.$$"
+  mkdir "$trial" 2>/dev/null && also_in "$1" "$trial"
+  can=$?
+  rm -rf "$trial"
+  return $can
 }
 can_write_all_of() {
-  [ -z "$(find "$1/" -type d -exec sh -c 'for d; do [ -w "$d" ] || echo "$d"; done' sh {} + 2>&1)" ]
+  for trial in "$1"/.koloft-join.*; do
+    [ ! -d "$trial" ] || kill -0 "${trial##*.}" 2>/dev/null || rm -rf "$trial"
+  done
+  [ -z "$(find "$1/" -name '.koloft-join.*' -prune -o -type d -exec sh -c 'for d; do [ -w "$d" ] || echo "$d"; done' sh {} + 2>&1)" ]
 }
+is_shared() { [ -L "$own" ] || [ "$own" -ef "$shared" ]; }
 share_sessions() {
   for n in thread-writer-locks sessions archived_sessions; do
     (umask 077; mkdir -p "$k" "$o/$n") 2>/dev/null || return 0
-    [ -L "$k/$n" ] || can_write_all_of "$o/$n" || return 0
+    [ -L "$k/$n" ] || { can_write_all_of "$o/$n" && chmod 700 "$o/$n" 2>/dev/null; } || return 0
   done
   for n in thread-writer-locks sessions archived_sessions; do
     own="$k/$n" shared="$o/$n"
-    if [ ! -L "$own" ] && [ ! "$own" -ef "$shared" ]; then
+    for try in 1 2 3 4 5; do
+      ! is_shared || break
       if [ -d "$own" ]; then
-        into_shared "$own" "$shared" && mv "$own" "$own.moved.$$" 2>/dev/null || return 0
+        every_file_can_go_to "$own" "$shared" && also_in "$own" "$shared" && mv "$own" "$own.moved.$$.$try" 2>/dev/null || return 0
       fi
       ln -sn "$shared" "$own" 2>/dev/null
-    fi
+      is_shared || rm -f "$own/$n"
+    done
+    is_shared || return 0
     for left in "$own".moved.*; do
       if [ -L "$left" ]; then
         rm -f "$left"
-      elif [ -d "$left" ] && into_shared "$left" "$shared"; then
-        drop_what_is_shared "$left" "$shared"
-        [ ! -d "$left" ] || mv "$left" "$own.older.$$"
+      elif [ -d "$left" ] && also_in "$left" "$shared"; then
+        drop_what_is_also_in "$left" "$shared"
       fi
     done
   done

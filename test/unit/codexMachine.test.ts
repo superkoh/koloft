@@ -23,9 +23,9 @@ import {
   stopCodexServerNobodyKeepsCmd,
   sweepCodexServersCmd,
   HAS_CODEX_HOME_CMD,
-  LOADS_ONE_THREAD_CMD,
   machineAppServerCmd,
   ownerWordsLines,
+  READS_WITHOUT_HOLDING_CMD,
   replyLanguageFiles,
   trustLines,
   type CodexTabSpec
@@ -328,12 +328,21 @@ describe('the side app-server on a machine', () => {
     fs.rmSync(home, { recursive: true, force: true })
   })
 
-  // CODEX§15
-  it('goes on running while a second app-server there loads one session into the same Codex home and ends', async () => {
+  // CODEX§16 CODEX§47
+  it('goes on running while a one-off app-server there reads the sessions from a Codex home of its own that has no lock folder, so one open elsewhere can be read, and that home is gone once Koloft hangs up, with every session still there', async () => {
     const m = aMachine()
+    const rollout = path.join('sessions', 'rollout-a.jsonl')
+    ownerHas(m, { 'config.toml': OWNERS_CONFIG })
+    fs.mkdirSync(path.join(m.owner, 'sessions'))
+    fs.writeFileSync(path.join(m.owner, rollout), 'said\n')
     fs.writeFileSync(
       path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex'),
-      `#!/bin/sh\necho "$CODEX_HOME" >> "$HOME/started-on"\n[ "$(wc -l < "$HOME/started-on")" -gt 1 ] || exec sleep 30\n`,
+      `#!/bin/sh
+if [ "$CODEX_HOME" = "$HOME/.koloft/codex-home" ]; then : > "$HOME/side-runs"; exec sleep 30; fi
+{ echo "$CODEX_HOME"; ls "$CODEX_HOME"; cat "$CODEX_HOME/${rollout}"; } > "$HOME/reader-saw"
+: > "$CODEX_HOME/state.sqlite"
+exec cat
+`,
       { mode: 0o755 }
     )
     const env = { ...envOutsideATab(), HOME: m.home }
@@ -342,10 +351,16 @@ describe('the side app-server on a machine', () => {
       stdio: 'ignore'
     })
     stops.push(() => void side.kill('SIGKILL'))
-    const startedOn = path.join(m.home, 'started-on')
-    await vi.waitFor(() => expect(read(startedOn)).toBe(`${m.koloft}\n`), { timeout: 10_000 })
-    expect(spawnSync('/bin/sh', ['-c', LOADS_ONE_THREAD_CMD], { env }).status).toBe(0)
-    expect(read(startedOn)).toBe(`${m.koloft}\n${m.koloft}\n`)
+    await vi.waitFor(() => expect(fs.existsSync(path.join(m.home, 'side-runs'))).toBe(true), {
+      timeout: 10_000
+    })
+    const reader = spawnSync('/bin/sh', ['-c', READS_WITHOUT_HOLDING_CMD], { env, input: '' })
+    expect(reader.status).toBe(0)
+    const [itsHome, ...saw] = read(m.home, 'reader-saw').trimEnd().split('\n')
+    expect(saw).toEqual(['archived_sessions', 'config.toml', 'sessions', 'said'])
+    expect(fs.existsSync(itsHome)).toBe(false)
+    expect(read(m.owner, rollout)).toBe('said\n')
+    expect(read(m.owner, 'config.toml')).toBe(OWNERS_CONFIG)
     expect(processAlive(side.pid!)).toBe(true)
   })
 
@@ -747,6 +762,16 @@ describe('the sessions on a machine, when the person there also runs plain codex
   const LATER = new Date('2026-12-02T08:00:00Z')
   const HARD_LINKS_FAIL_AS_ON_ANOTHER_DISK =
     '#!/bin/sh\ncase "$1" in -s*) exec /bin/ln "$@" ;; esac\necho "ln: Cross-device link" >&2\nexit 1\n'
+  const ONE_FILE_CANNOT_BE_LINKED = `#!/bin/sh
+case "$1" in -s*) exec /bin/ln "$@" ;; esac
+for to; do :; done
+failed=0
+while [ $# -gt 1 ]; do
+  case "$1" in *stuck*) failed=1 ;; *) /bin/ln "$1" "$to" || failed=1 ;; esac
+  shift
+done
+exit $failed
+`
   const THE_WHOLE_START_IS_KILLED_ONCE_NO_STEP_IS_LEFT =
     '#!/bin/sh\nread -r left < "$HOME/steps-left"\n[ "$left" -gt 0 ] || kill -9 0\necho $((left - 1)) > "$HOME/steps-left"\nexec "/bin/${0##*/}" "$@"\n'
   const TOOLS_A_JOIN_MOVES_FILES_WITH = ['ln', 'mv', 'rm', 'rmdir', 'mkdir']
@@ -790,6 +815,25 @@ describe('the sessions on a machine, when the person there also runs plain codex
     for (const [name, script] of Object.entries(tools))
       fs.writeFileSync(path.join(bin, name), script, { mode: 0o755 })
     return `${bin}:`
+  }
+
+  const aShellThatAddsToItsPath = (m: Machine, folder: string): string => {
+    const shell = path.join(m.home, 'own-shell')
+    fs.writeFileSync(
+      shell,
+      `#!/bin/sh\ncase "$1" in -*l*i*) PATH="$PATH:${folder}" ;; esac\neval "$2"\n`,
+      { mode: 0o755 }
+    )
+    return shell
+  }
+
+  const withNoToolsOfThisMac = (m: Machine, cmd: string, SHELL: string) => {
+    const sent = Buffer.from(cmd.split(' ').at(-1)!, 'base64').toString('utf8')
+    const script = sent.replace(':/opt/homebrew/bin:/usr/local/bin:', ':')
+    expect(script).not.toBe(sent)
+    return spawnSync('/bin/sh', ['-c', script], {
+      env: { PATH: '/usr/bin:/bin', HOME: m.home, SHELL }
+    })
   }
 
   const canStillStartASession = (m: Machine): void => {
@@ -864,15 +908,62 @@ describe('the sessions on a machine, when the person there also runs plain codex
       const binary = path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex')
       if (codex) fs.writeFileSync(binary, `#!/bin/sh\necho "codex-cli ${codex}"\n`)
       else fs.rmSync(binary)
-      const sent = Buffer.from(HAS_CODEX_HOME_CMD.split(' ').at(-1)!, 'base64').toString('utf8')
-      const withNoToolsOfThisMac = sent.replace(':/opt/homebrew/bin:/usr/local/bin:', ':')
-      expect(withNoToolsOfThisMac).not.toBe(sent)
-      const ran = spawnSync('/bin/sh', ['-c', withNoToolsOfThisMac], {
-        env: { PATH: '/usr/bin:/bin', HOME: m.home }
-      })
+      const ran = withNoToolsOfThisMac(m, HAS_CODEX_HOME_CMD, aShellThatAddsToItsPath(m, '/none'))
       expect(ran.status === 0 ? 'are' : 'are not').toBe(are)
     }
   )
+
+  // CODEX§16 PLATFORM§33
+  it('are listed on a machine whose Codex is only on the PATH the startup file of the user’s own shell sets, as nvm does in ~/.bashrc', () => {
+    const m = aMachine()
+    has(m.owner, OF_PLAIN_CODEX)
+    const nvm = path.join(m.home, '.nvm', 'bin')
+    fs.mkdirSync(nvm, { recursive: true })
+    fs.rmSync(path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex'))
+    fs.writeFileSync(
+      path.join(nvm, 'codex'),
+      `#!/bin/sh\n[ "$1" != --version ] || exec echo "codex-cli ${MIN_CODEX_VERSION}"\necho "$@" > "$HOME/started"\n`,
+      { mode: 0o755 }
+    )
+    const shell = aShellThatAddsToItsPath(m, nvm)
+    expect(withNoToolsOfThisMac(m, HAS_CODEX_HOME_CMD, shell).status).toBe(0)
+    expect(withNoToolsOfThisMac(m, machineAppServerCmd('i'), shell).status).toBe(0)
+    expect(read(m.home, 'started')).toMatch(/^app-server --stdio/)
+    expect(sessionsIn(m.koloft)).toEqual(OF_PLAIN_CODEX)
+  })
+
+  it('can be read by nobody else with an account there, as in Koloft’s own Codex home before, though ~/.codex lets others in', async () => {
+    const m = aMachine()
+    has(m.koloft, OF_KOLOFT)
+    has(m.owner, { ...OF_PLAIN_CODEX, 'thread-writer-locks/plain.lock': '' })
+    for (const folder of ['', ...SHARED_FOLDERS]) fs.chmodSync(path.join(m.owner, folder), 0o755)
+    expect(await start(m, 'a tab')).toBe(0)
+    expect(sessionsIn(m.owner)).toEqual({ ...OF_KOLOFT, ...OF_PLAIN_CODEX })
+    for (const folder of SHARED_FOLDERS)
+      expect(fs.statSync(path.join(m.owner, folder)).mode & 0o777, folder).toBe(0o700)
+  })
+
+  it('are all listed by both, the one a running Codex starts in the moment Koloft’s folder is moved away too', async () => {
+    const m = aMachine()
+    has(m.koloft, OF_KOLOFT)
+    has(m.owner, OF_PLAIN_CODEX)
+    const inBetween = active('started-in-between')
+    const pathBefore = toolsFirst(m, {
+      mv: `#!/bin/sh
+/bin/mv "$@" || exit 1
+case "$2" in */codex-home/sessions.moved.*) ;; *) exit 0 ;; esac
+[ ! -e "$HOME/in-between" ] || exit 0
+: > "$HOME/in-between"
+mkdir -p "$1/2026/12/01" && echo 'in between' > "$HOME/.koloft/codex-home/${inBetween}"
+`
+    })
+    expect(await start(m, 'a tab', 'T', undefined, { pathBefore })).toBe(0)
+    expect(fs.existsSync(path.join(m.home, 'in-between'))).toBe(true)
+    const all = { ...OF_KOLOFT, ...OF_PLAIN_CODEX, [inBetween]: 'in between\n' }
+    expect(sessionsIn(m.koloft)).toEqual(all)
+    expect(sessionsIn(m.owner)).toEqual(all)
+    expect(setAside(m)).toEqual([])
+  })
 
   it('keep every line of a session that Codex goes on writing while the folders are joined, and the lines after', async () => {
     const m = aMachine()
@@ -1042,6 +1133,28 @@ describe('the sessions on a machine, when the person there also runs plain codex
       expect(await start(m, 'a tab')).toBe(0)
       expect(sessionsIn(m.koloft)).toEqual(NEWEST_OF_EACH)
       expect(sessionsIn(m.owner)).toEqual(NEWEST_OF_EACH)
+    })
+
+    it('put none of theirs into ~/.codex when only one of them cannot get a second name there, so one the person deletes does not come back at the next start', async () => {
+      const m = aMachine()
+      const anotherDay = 'sessions/2026/12/02/rollout-other-day.jsonl'
+      const ofKoloft = { ...OF_KOLOFT, [active('stuck')]: 'stuck\n', [anotherDay]: 'other\n' }
+      has(m.koloft, ofKoloft)
+      has(m.owner, OF_PLAIN_CODEX)
+      const inPlainCodex = (): string[] =>
+        (fs.readdirSync(path.join(m.owner, 'sessions'), { recursive: true }) as string[]).sort()
+      const before = inPlainCodex()
+      const pathBefore = toolsFirst(m, { ln: ONE_FILE_CANNOT_BE_LINKED })
+      expect(await start(m, 'a tab', 'T', undefined, { pathBefore })).toBe(0)
+      expect(inPlainCodex()).toEqual(before)
+      expect(sessionsIn(m.koloft)).toEqual(ofKoloft)
+
+      fs.rmSync(path.join(m.koloft, anotherDay))
+      expect(await start(m, 'a tab')).toBe(0)
+      const { [anotherDay]: deleted, ...kept } = ofKoloft
+      expect(deleted).toBe('other\n')
+      expect(sessionsIn(m.koloft)).toEqual({ ...kept, ...OF_PLAIN_CODEX })
+      expect(sessionsIn(m.owner)).toEqual({ ...kept, ...OF_PLAIN_CODEX })
     })
 
     it.each([

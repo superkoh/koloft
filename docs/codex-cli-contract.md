@@ -4437,8 +4437,20 @@ were replaced by symbolic links to D's. One run each, unless counted.
   in the shared folder. A copy in place of a hard link would have missed those lines
   (inferred, not checked).
 - **`thread/read` on K gives 0 turns for a thread of D until K resumed it once**, as in
-  section 15. A second short-lived server on K that resumed it and ended (65 ms in all) was
-  enough for the first one to read the turns, and left no lock.
+  section 15, and after that not the turns D takes later.
+- **A throwaway home reads any thread without holding it.** A server on a new empty folder
+  with links to K's `sessions/`, `archived_sessions/` and `config.toml`, and no lock folder of
+  K's, answered `thread/resume` and then `thread/read` with every turn, 130–250 ms from its
+  start, while a plain server held the thread, and again with the turn that one took next. The
+  bytes of every rollout and the lock folder stayed as they were. With the thread's folder
+  and its real path marked untrusted in `config.projects`, the project's own MCP server did not
+  start; with only one of the two marked it did not either, with none it did (a trusted
+  repository reached through a link).
+- **A `cwd` in that `thread/resume` writes to the rollout**: a `thread_settings_applied` line
+  with the new folder, also while another server holds the thread.
+- An archived thread is refused there ("is archived. Run `codex unarchive …`").
+- **A fork shows only its own turns in a second home**: a fork with 2 inherited turns and 1 of
+  its own read 3 on the home that made it, 1 on K and on the throwaway one, after a resume too.
 - **With `thread-writer-locks/` a link too, Codex refuses to open one thread from both
   homes.** Without it both answered `thread/resume`. With it the second got `-32600`
   "already has an active writer", whichever home came first, for `thread/archive` and
@@ -4449,7 +4461,8 @@ were replaced by symbolic links to D's. One run each, unless counted.
 - **What the person sees then**, in the real TUI, plain and with `--remote`: "This
   conversation is open in another app", "Close it there and press R to continue here.", and
   the keys `r retry`, `f fork`, `^c/q exit`.
-- A file named `rollout-….jsonl.123.older` beside a rollout is not listed.
+- A file named `rollout-….jsonl.123.older` beside a rollout is not listed, nor is a rollout in a
+  folder `sessions/.koloft-join.1/2026/12/27/`.
 
 Not tried: folders shared over a network file system; `~/.codex` on another disk, where a
 hard link is impossible, was tried with the script and a stand-in `codex` only.

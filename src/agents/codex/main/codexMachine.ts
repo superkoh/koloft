@@ -287,51 +287,79 @@ keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { ech
   [ -e "$k/config.toml" ] || ln -s "$o/config.toml" "$k/config.toml" 2>/dev/null
 fi`
 
-// ADR-0039 CODEX§15 CODEX§47
-const SHARE_THE_SESSIONS_WITH_THE_OWNERS_OWN_CODEX = `into_shared() {
-  [ -z "$({ cd "$1" && find . '(' -type d -o -type f ')' -exec sh -c 'shared="$1"; shift
-for f; do
-  t="$shared/$f"
-  if [ -d "$f" ]; then
-    [ ! "$f" -ef "$t" ] && { [ -d "$t" ] || mkdir "$t"; } || echo "$f is not to be moved"
-  elif [ ! -e "$t" ]; then
-    ln "$f" "$t"
-  elif [ "$f" -ef "$t" ]; then
-    :
-  elif [ "\${f%.lock}" = "$f" ] && [ ! "$t" -nt "$f" ]; then
-    ln "$f" "$t.new.$$" && mv "$t" "$t.older.$$" && mv "$t.new.$$" "$t"
-  fi
+const FILES_NAMED_TO_ONE_LN = 500
+
+// ADR-0039 CODEX§15 CODEX§16 CODEX§47
+const SHARE_THE_SESSIONS_WITH_THE_OWNERS_OWN_CODEX = `also_in() {
+  [ -z "$({ cd "$1" && find . -type d -exec sh -c 'to="$1"; shift
+name_them_there() {
+  [ $# = 0 ] || ln "$@" "$t/" 2>/dev/null
+  for f; do [ "$f" -ef "$t/\${f##*/}" ] || return 1; done
+}
+give_up() { echo "$f"; exit; }
+for d; do
+  t="$to/$d" f="$d"
+  [ ! "$d" -ef "$t" ] || give_up
+  [ -d "$t" ] || mkdir "$t" 2>/dev/null || [ -d "$t" ] || give_up
+  set --
+  for f in "$d"/* "$d"/.[!.]*; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    there="$t/\${f##*/}"
+    if [ ! -e "$there" ]; then
+      set -- "$@" "$f"
+      [ $# -lt ${FILES_NAMED_TO_ONE_LN} ] || { name_them_there "$@" || give_up; set --; }
+    elif [ ! "$f" -ef "$there" ] && [ "\${f%.lock}" = "$f" ] && [ ! "$there" -nt "$f" ]; then
+      ln "$f" "$there.new.$$" && mv "$there" "$there.older.$$" && mv "$there.new.$$" "$there" || give_up
+    fi
+  done
+  name_them_there "$@" || give_up
 done' sh "$2" {} + || echo failed; } 2>&1)" ]
 }
-drop_what_is_shared() {
-  (cd "$1" && find . -type f -exec sh -c 'shared="$1"; shift
-for f; do
-  if [ "$f" -ef "$shared/$f" ] || [ "\${f%.lock}" != "$f" ]; then rm -f "$f"; fi
-done' sh "$2" {} +)
-  find "$1" -depth -type d -exec rmdir {} + 2>/dev/null
+only_in() {
+  { cd "$1" && find . ! -type d -exec sh -c 'to="$1"; shift
+for f; do [ "$f" -ef "$to/$f" ] || [ "\${f%.lock}" != "$f" ] || echo "$f"; done' sh "$2" {} + || echo failed; } 2>&1
+}
+drop_what_is_also_in() {
+  [ -n "$(only_in "$1" "$2")" ] || { rm -rf "$1"; return; }
+  (cd "$1" && find . -type f -exec sh -c 'to="$1"; shift
+for f; do [ ! "$f" -ef "$to/$f" ] || rm -f "$f"; done' sh "$2" {} +)
+  mv "$1" "$own.older.$$" 2>/dev/null
+}
+every_file_can_go_to() {
+  trial="$2/.koloft-join.$$"
+  mkdir "$trial" 2>/dev/null && also_in "$1" "$trial"
+  can=$?
+  rm -rf "$trial"
+  return $can
 }
 can_write_all_of() {
-  [ -z "$(find "$1/" -type d -exec sh -c 'for d; do [ -w "$d" ] || echo "$d"; done' sh {} + 2>&1)" ]
+  for trial in "$1"/.koloft-join.*; do
+    [ ! -d "$trial" ] || kill -0 "\${trial##*.}" 2>/dev/null || rm -rf "$trial"
+  done
+  [ -z "$(find "$1/" -name '.koloft-join.*' -prune -o -type d -exec sh -c 'for d; do [ -w "$d" ] || echo "$d"; done' sh {} + 2>&1)" ]
 }
+is_shared() { [ -L "$own" ] || [ "$own" -ef "$shared" ]; }
 share_sessions() {
   for n in thread-writer-locks sessions archived_sessions; do
     (umask 077; mkdir -p "$k" "$o/$n") 2>/dev/null || return 0
-    [ -L "$k/$n" ] || can_write_all_of "$o/$n" || return 0
+    [ -L "$k/$n" ] || { can_write_all_of "$o/$n" && chmod 700 "$o/$n" 2>/dev/null; } || return 0
   done
   for n in thread-writer-locks sessions archived_sessions; do
     own="$k/$n" shared="$o/$n"
-    if [ ! -L "$own" ] && [ ! "$own" -ef "$shared" ]; then
+    for try in 1 2 3 4 5; do
+      ! is_shared || break
       if [ -d "$own" ]; then
-        into_shared "$own" "$shared" && mv "$own" "$own.moved.$$" 2>/dev/null || return 0
+        every_file_can_go_to "$own" "$shared" && also_in "$own" "$shared" && mv "$own" "$own.moved.$$.$try" 2>/dev/null || return 0
       fi
       ln -sn "$shared" "$own" 2>/dev/null
-    fi
+      is_shared || rm -f "$own/$n"
+    done
+    is_shared || return 0
     for left in "$own".moved.*; do
       if [ -L "$left" ]; then
         rm -f "$left"
-      elif [ -d "$left" ] && into_shared "$left" "$shared"; then
-        drop_what_is_shared "$left" "$shared"
-        [ ! -d "$left" ] || mv "$left" "$own.older.$$"
+      elif [ -d "$left" ] && also_in "$left" "$shared"; then
+        drop_what_is_also_in "$left" "$shared"
       fi
     done
   done
@@ -363,8 +391,16 @@ command -v codex >/dev/null 2>&1 && exit 0
 ${ENSURE_CODEX_SH}`
 
 // CODEX§16 PLATFORM§33
-const BASH_LOGIN_PATH_WHEN_THE_USERS_SHELL_GAVE_NONE = `login_path=$(bash -lc 'printf "\\nKOLOFT_LOGIN_PATH=%s\\n" "$PATH"' </dev/null 2>/dev/null | sed -n 's/^KOLOFT_LOGIN_PATH=//p')
+const pathOfALoginShell = (loginShell: string): string =>
+  `login_path=$(${loginShell} 'printf "\\nKOLOFT_LOGIN_PATH=%s\\n" "$PATH"' </dev/null 2>/dev/null | sed -n 's/^KOLOFT_LOGIN_PATH=//p')
 [ -n "$login_path" ] && PATH="$PATH:$login_path"`
+
+const BASH_LOGIN_PATH_WHEN_THE_USERS_SHELL_GAVE_NONE = pathOfALoginShell('bash -lc')
+
+const FIND_CODEX_ON_THE_USERS_OWN_PATH_TOO = `${CODEX_FIRST_ON_PATH}
+command -v codex >/dev/null 2>&1 || {
+${pathOfALoginShell('"${SHELL:-/bin/sh}" -lic')}
+}`
 
 const REPLY_LANGUAGE_FILE = 'codex-reply-language.sh'
 const REPLY_LANGUAGE_IN_BASH = 'codex-reply-language.bash'
@@ -665,7 +701,7 @@ export function serverOfThreadCmd(instance: string, threadId: string): string {
 // CODEX§16
 export const HAS_CODEX_HOME_CMD = remoteShCommand(`[ -d "${REMOTE_CODEX_HOME}" ] && exit 0
 [ -d "${OWNERS_CODEX_HOME}/sessions" ] || exit 1
-${CODEX_FIRST_ON_PATH}
+${FIND_CODEX_ON_THE_USERS_OWN_PATH_TOO}
 ${VERSION_OF_THE_CODEX_THERE}
 [ -n "$there" ] && ${IS_NO_OLDER_THAN_KOLOFT_NEEDS}`)
 
@@ -679,9 +715,7 @@ export function realDirAndConfigCmd(dir: string): string {
 
 const SIDE_SERVER = 'side'
 
-const RUN_AN_APP_SERVER_OF_KOLOFTS_OWN = `${CODEX_FIRST_ON_PATH}
-CODEX_HOME="${REMOTE_CODEX_HOME}"; export CODEX_HOME
-exec codex app-server --stdio -c check_for_update_on_startup=false`
+const SIDE_APP_SERVER = 'codex app-server --stdio -c check_for_update_on_startup=false'
 
 // ADR-0039 CODEX§16
 export function machineAppServerCmd(instance: string): string {
@@ -690,12 +724,17 @@ export function machineAppServerCmd(instance: string): string {
     `D="${serversDir(instance)}"\n${STOP_SERVER_FN}\n` +
       `mkdir -p "$D" && chmod 700 "$D" || exit 3\n${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}\n${READ_THE_OWNERS_OWN_CODEX_FILES}\n${SHARE_THE_SESSIONS_WITH_THE_OWNERS_OWN_CODEX}\n` +
       `stop_one ${SIDE_SERVER}\necho $$ > "$D/${SIDE_SERVER}.pid"\n` +
-      RUN_AN_APP_SERVER_OF_KOLOFTS_OWN
+      `${FIND_CODEX_ON_THE_USERS_OWN_PATH_TOO}\nCODEX_HOME="${REMOTE_CODEX_HOME}"; export CODEX_HOME\nexec ${SIDE_APP_SERVER}`
   )
 }
 
-// CODEX§15
-export const LOADS_ONE_THREAD_CMD = remoteAnswerCommand(RUN_AN_APP_SERVER_OF_KOLOFTS_OWN)
+// CODEX§16 CODEX§47
+export const READS_WITHOUT_HOLDING_CMD = remoteAnswerCommand(`h="$(mktemp -d)" || exit 3
+trap 'rm -rf "$h"' EXIT
+trap 'exit 1' HUP INT TERM
+for n in sessions archived_sessions config.toml; do ln -s "${REMOTE_CODEX_HOME}/$n" "$h/$n"; done
+${FIND_CODEX_ON_THE_USERS_OWN_PATH_TOO}
+CODEX_HOME="$h" ${SIDE_APP_SERVER}`)
 
 // ADR-0039 CODEX§16
 export function proxyCmd(instance: string, tabId: string): string {

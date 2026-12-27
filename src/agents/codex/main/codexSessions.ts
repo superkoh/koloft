@@ -64,7 +64,7 @@ import {
   CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   NO_CODEX_CONFIG_THERE,
   HAS_CODEX_HOME_CMD,
-  LOADS_ONE_THREAD_CMD,
+  READS_WITHOUT_HOLDING_CMD,
   machineAppServerCmd,
   MachineCodexUpstream,
   proxyCmd,
@@ -357,6 +357,24 @@ const THREADS_CHECKED_AT_ONCE = 8
 // CODEX§24
 const CODEX_OWN_BLOCK =
   /<\/?(environment_context|cwd|shell|current_date|timezone|INSTRUCTIONS)>|AGENTS\.md instructions for /
+
+// CODEX§19
+async function turnsOfThread(rpc: CodexRpc, threadId: string): Promise<TurnLog> {
+  const reply = record(await rpc.request('thread/read', { threadId, includeTurns: true }))
+  return codexTurns(record(reply.thread).turns)
+}
+
+// CODEX§11 CODEX§15
+async function loadHeldBack(
+  rpc: CodexRpc,
+  threadId: string,
+  realDir: (cwd: string) => Promise<string>
+): Promise<void> {
+  const { thread } = record(await rpc.request('thread/read', { threadId, includeTurns: false }))
+  const cwd = nonEmptyString(record(thread).cwd)
+  const folders = foldersToHold(cwd ? [cwd, await realDir(cwd)] : [])
+  await rpc.loadThreadIntoThisHome(threadId, { config: { projects: heldInARequest(folders) } })
+}
 
 // CODEX§24
 async function saidInThread(
@@ -2123,48 +2141,56 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   // CODEX§15 CODEX§19
   private async storedTurns(key: string): Promise<TurnLog> {
-    const turns = hostOfKey(key)
-      ? await this.threadTurns(key)
-      : await this.threadTurns(key, this.deps.homeOf(key)).catch(() => undefined)
+    const machine = hostOfKey(key)
+    if (machine) return this.turnsAnyCodexTookOn(machine, key)
+    const turns = await this.threadTurns(key, this.deps.homeOf(key)).catch(() => undefined)
     if (turns?.last(1).length) return turns
-    await this.indexInDefaultHome(key)
+    await this.indexInDefaultHome(this.nativeId(key))
     return this.threadTurns(key)
   }
 
   // CODEX§19
   private threadTurns(key: string, home?: string): Promise<TurnLog> {
-    return this.withRpcFor(key, home, async (rpc) => {
-      const threadId = this.nativeId(key)
-      const reply = record(await rpc.request('thread/read', { threadId, includeTurns: true }))
-      return codexTurns(record(reply.thread).turns)
-    })
+    return this.withRpcFor(key, home, (rpc) => turnsOfThread(rpc, this.nativeId(key)))
+  }
+
+  // CODEX§16 CODEX§47
+  private async turnsAnyCodexTookOn(machine: string, key: string): Promise<TurnLog> {
+    const there = this.machine(machine)
+    await there.ready()
+    const threadId = this.nativeId(key)
+    const rpc = this.machineRpc(machine, READS_WITHOUT_HOLDING_CMD)
+    try {
+      await loadHeldBack(rpc, threadId, async (cwd) =>
+        (await there.sh('cd "$1" && pwd -P', [cwd])).stdout.toString().trim()
+      )
+      return await turnsOfThread(rpc, threadId)
+    } catch (error) {
+      console.error(`[koloft] Codex could not read ${threadId} on ${machine} anew: ${error}`)
+      return this.threadTurns(key)
+    } finally {
+      await rpc.close().catch(() => {})
+    }
   }
 
   // CODEX§15
-  private indexInDefaultHome(key: string): Promise<void> {
-    let loading = this.resumedInDefaultHome.get(key)
+  private indexInDefaultHome(threadId: string): Promise<void> {
+    let loading = this.resumedInDefaultHome.get(threadId)
     if (!loading) {
-      const machine = hostOfKey(key)
-      const threadId = this.nativeId(key)
-      loading = this.loadInDefaultHome(threadId, machine).catch((error) => {
-        // CODEX§47
-        if (machine) this.resumedInDefaultHome.delete(key)
-        else this.program.noteGone(error)
+      loading = this.loadInDefaultHome(threadId).catch((error) => {
+        this.program.noteGone(error)
         console.error(`[koloft] Codex could not load ${threadId} in the default home: ${error}`)
       })
-      this.resumedInDefaultHome.set(key, loading)
+      this.resumedInDefaultHome.set(threadId, loading)
     }
     return loading
   }
 
-  private async loadInDefaultHome(threadId: string, machine: string | undefined): Promise<void> {
-    if (!machine) await this.binaryOrThrow()
-    const rpc = machine ? this.machineRpc(machine, LOADS_ONE_THREAD_CMD) : this.rpc(undefined)
+  private async loadInDefaultHome(threadId: string): Promise<void> {
+    await this.binaryOrThrow()
+    const rpc = this.rpc(undefined)
     try {
-      const { thread } = record(await rpc.request('thread/read', { threadId, includeTurns: false }))
-      const cwd = nonEmptyString(record(thread).cwd)
-      const folders = foldersToHold(cwd ? [cwd, machine ? cwd : realpathSafe(cwd)] : [])
-      await rpc.loadThreadIntoThisHome(threadId, { config: { projects: heldInARequest(folders) } })
+      await loadHeldBack(rpc, threadId, async (cwd) => realpathSafe(cwd))
     } finally {
       await rpc.close().catch(() => {})
     }

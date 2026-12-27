@@ -19,8 +19,13 @@ itself refuses to open one thread from both. Every start of a server there first
 apart: it gives each file a second name (a hard link) in `~/.codex`, and only once all have one puts
 the link in place, so a server that is writing goes on writing the same file, and a join that broke
 off goes on at the next start. A file both sides have in two versions stays twice: the newer one is
-listed, the older one is kept beside it with `.older` in its name. When a file cannot get its second
-name (another disk, no right to write), nothing is replaced and the list stays as it was. A
+listed, the older one is kept beside it with `.older` in its name. It tries every file in a folder of
+its own first: when one cannot get its second name (another disk, no right to write), nothing shows
+in `~/.codex` and the list stays as it was, or a session the person deletes there would come back at
+each start. The three folders are made private to the account (0700), as Koloft's home is, because
+`~/.codex` often is not. What a session there said is read by a server on a throwaway home without
+the shared locks: reading never keeps the person from opening it, and also shows turns plain `codex`
+took. A
 `CODEX_HOME` the person set elsewhere is not looked at, as with their `config.toml`.
 The TUI runs on the Mac with `--remote` on Koloft's relay; the relay reaches the server
 through `ssh … codex app-server proxy`, speaks WebSocket over that line, and after a drop

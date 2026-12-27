@@ -47,7 +47,7 @@ import { sentWordsFile, sentWordsLine } from '../../../../src/main/hookFiles'
 import {
   CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   HAS_CODEX_HOME_CMD,
-  LOADS_ONE_THREAD_CMD,
+  READS_WITHOUT_HOLDING_CMD,
   realDirAndConfigCmd,
   noteThreadBesideTheServerCmd,
   serverOfThreadCmd,
@@ -1168,50 +1168,79 @@ describe('CodexSessions', () => {
     logged.mockRestore()
   })
 
-  // CODEX§15 CODEX§47
-  it('what a session started with plain codex on a machine said is read after one short-lived app-server there loaded it once, with none of its project’s own settings; a load that failed, as when that session is open in a terminal there, is tried again at the next read, and one that worked is not', async () => {
-    deps.machine = fakeMachine()
-    const said = [{ completedAt: 1, items: [{ type: 'agentMessage', text: 'Hi there' }] }]
-    let openInATerminal = true
-    let loaded = false
-    mocks.request.mockImplementation(async (method) => {
-      if (method === 'thread/resume') {
-        if (openInATerminal) throw codexRefuses('already has an active writer')
-        loaded = true
-      }
-      if (method === 'thread/read' || method === 'thread/resume')
-        return { thread: { id: A, cwd: '/srv/repo', turns: loaded ? said : [] } }
-      return historyOrTrustedHooks(method)
-    })
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const loads = () => mocks.request.mock.calls.filter(([method]) => method === 'thread/resume')
-    const serversThatLoad = () =>
-      mocks.rpcOptions.filter(({ args }) => args?.at(-1) === LOADS_ONE_THREAD_CMD)
+  describe('what a closed session on a machine said', () => {
+    const replied = (...texts: string[]) =>
+      texts.map((text) => ({ completedAt: 1, items: [{ type: 'agentMessage', text }] }))
+    const readers = () =>
+      mocks.rpcOptions.filter(({ args }) => args?.at(-1) === READS_WITHOUT_HOLDING_CMD)
+    const isAskedOfAReader = () => mocks.rpcOptions.at(-1) === readers().at(-1)
     const replies = async () =>
       (await sessions.readTurns(codexSessionKey(A, 'box'), 5)).map((turn) => turn.reply)
 
-    expect(await replies()).toEqual([])
-    expect(loads()).toHaveLength(1)
-    expect(mocks.close).toHaveBeenCalledTimes(1)
+    // CODEX§11 CODEX§16 CODEX§47
+    it('is read anew each time, by an app-server of its own there that holds no session: one open in a terminal there can be read, turns taken on with plain codex later are read too, and none of its project’s own settings apply, under the folder’s real name either', async () => {
+      deps.machine = fakeMachine({
+        sh: (_script, args) =>
+          args[0] === '/srv/link/repo' ? { code: 0, stdout: '/data/repo\n' } : { code: 1 }
+      })
+      const turns = replied('Hi there')
+      const readersThatLoaded = new Set<unknown>()
+      mocks.request.mockImplementation(async (method) => {
+        if (method === 'thread/resume') {
+          if (!isAskedOfAReader()) throw codexRefuses('already has an active writer')
+          readersThatLoaded.add(readers().at(-1))
+        }
+        if (method === 'thread/read' || method === 'thread/resume') {
+          const loaded = isAskedOfAReader() && readersThatLoaded.has(readers().at(-1))
+          return { thread: { id: A, cwd: '/srv/link/repo', turns: loaded ? [...turns] : [] } }
+        }
+        return historyOrTrustedHooks(method)
+      })
 
-    openInATerminal = false
-    expect(await replies()).toEqual(['Hi there'])
-    expect(loads()).toHaveLength(2)
-    expect(loads()[1][1]).toMatchObject({
-      threadId: A,
-      config: { projects: { '/srv/repo': { trust_level: 'untrusted' } } }
-    })
-    expect(serversThatLoad()).toHaveLength(2)
-    expect(serversThatLoad()[1]).toMatchObject({
-      binary: 'ssh',
-      args: expect.arrayContaining(['box'])
-    })
-    expect(mocks.close).toHaveBeenCalledTimes(2)
+      expect(await replies()).toEqual(['Hi there'])
+      turns.push(...replied('And on, in a terminal'))
+      expect(await replies()).toEqual(['Hi there', 'And on, in a terminal'])
 
-    loaded = false
-    expect(await replies()).toEqual([])
-    expect(loads()).toHaveLength(2)
-    logged.mockRestore()
+      expect(readers()).toHaveLength(2)
+      expect(readers()[0]).toMatchObject({ binary: 'ssh', args: expect.arrayContaining(['box']) })
+      expect(mocks.close).toHaveBeenCalledTimes(2)
+      const [resumed] = mocks.request.mock.calls.filter(([method]) => method === 'thread/resume')
+      const untrusted = { trust_level: 'untrusted' }
+      expect(resumed[1]).toEqual({
+        threadId: A,
+        config: {
+          projects: {
+            '/srv/link/repo': untrusted,
+            '/srv/link': untrusted,
+            '/srv': untrusted,
+            '/data/repo': untrusted,
+            '/data': untrusted
+          }
+        }
+      })
+    })
+
+    // CODEX§47
+    it('is read from the app-server that lists the sessions there when one of its own cannot load it, as with an archived one', async () => {
+      deps.machine = fakeMachine()
+      mocks.request.mockImplementation(async (method) => {
+        if (method === 'thread/resume') throw codexRefuses('session is archived')
+        if (method === 'thread/read')
+          return {
+            thread: {
+              id: A,
+              cwd: '/srv/repo',
+              turns: isAskedOfAReader() ? [] : replied('Put away')
+            }
+          }
+        return historyOrTrustedHooks(method)
+      })
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      expect(await replies()).toEqual(['Put away'])
+      expect(readers()).toHaveLength(1)
+      expect(mocks.close).toHaveBeenCalledTimes(1)
+      logged.mockRestore()
+    })
   })
 
   // CODEX§15
