@@ -1102,7 +1102,17 @@ Unless a bullet below says more, it is inferred, not checked.
     `/context` or `/compact` waiting the interrupt record was written after all (it is not
     with nothing waiting). The two built-in commands then ran, with no UserPromptSubmit
     and no Stop, and their records carried a new id of their own, so a new `promptId`
-    alone does not show that a turn began.
+    alone does not show that a turn began. With `/compact` waiting the interrupt record
+    itself carried the command's id in 3 of 12 runs on linux-arm64 and in none of 12 on
+    darwin-arm64, else the stopped turn's.
+  - How that `/compact` ends (same build and day, both systems, a stand-in model that held
+    the summary back for some seconds): done, a SessionStart with `source` `compact`.
+    Refused, only a `system` `local_command` record, "Not enough messages to compact."
+    Cancelled with a second Esc, nothing: no `Interrupt`, no record. In 2 of the 12 runs on
+    linux-arm64 the PreCompact hook's line came before the `Interrupt` hook's in Koloft's
+    hook log. So Koloft lets such a compaction hold the row for 180 s at most: of 491
+    compactions in one Mac's transcripts (25 days up to that day) 53 took over 60 s, the
+    longest 109 s.
 
   Koloft dependents: the Esc guard (`interruptTurn` in
   `src/agents/claude/main/sessionTracker.ts`) compares the interrupt record's time with

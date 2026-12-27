@@ -101,6 +101,13 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       statusLine(sid, 'stopped', { promptId })
     const [B_ASKS, B_ANSWERS] = RUN_WHILE_CLOSED
     const TURN_B = inTurn('B', B_ASKS)
+    const TURN_A_OF_ANOTHER_SESSION = { ...TURN_A, isMeta: true, turnOrigin: 'peer' }
+    const [callsATool, itsResult] = toolCallAndItsResult('toolu_a')
+    const stoppedDuringAToolUnderTheIdOf = (promptId: string): unknown[] => [
+      callsATool,
+      inTurn(promptId, itsResult),
+      inTurn(promptId, human('[Request interrupted by user for tool use]', 5))
+    ]
     const statusesSeen = (tracker: SessionTracker): string[] => {
       const seen: string[] = []
       runtimeOf(tracker).on('status', (e) => seen.push(e.next))
@@ -129,6 +136,23 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         what: 'before any text, /compact run next',
         sid: 'c1c1c1c1-0000-4000-8000-000000000906',
         lines: recordsOfABuiltInCommand('/compact', 'B', at(5)),
+        compaction: true
+      },
+      {
+        what: 'during a tool, /model run next, the records of the stop under its id',
+        sid: 'c1c1c1c1-0000-4000-8000-000000000910',
+        lines: [
+          ...stoppedDuringAToolUnderTheIdOf('B'),
+          ...recordsOfABuiltInCommand('/model haiku', 'B', at(5))
+        ]
+      },
+      {
+        what: 'during a tool, /compact run next, the records of the stop under its id',
+        sid: 'c1c1c1c1-0000-4000-8000-000000000911',
+        lines: [
+          ...stoppedDuringAToolUnderTheIdOf('B'),
+          ...recordsOfABuiltInCommand('/compact', 'B', at(5))
+        ],
         compaction: true
       },
       {
@@ -170,6 +194,14 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         now: 'runs',
         sid: 'c1c1c1c1-0000-4000-8000-000000000903',
         transcript: [TURN_A, TURN_B],
+        sinceItsFirstPrompt: (sid: string) => [statusLine(sid, 'prompt'), stopped(sid, 'A')],
+        shows: 'working',
+        itsId: 'B'
+      },
+      {
+        now: "runs, the stopped turn opened by another session's message",
+        sid: 'c1c1c1c1-0000-4000-8000-000000000912',
+        transcript: [TURN_A_OF_ANOTHER_SESSION, TURN_B],
         sinceItsFirstPrompt: (sid: string) => [statusLine(sid, 'prompt'), stopped(sid, 'A')],
         shows: 'working',
         itsId: 'B'

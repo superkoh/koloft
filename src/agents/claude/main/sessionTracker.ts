@@ -94,6 +94,7 @@ const RELOCATE_SETTLE_MS = envMs('KOLOFT_RELOCATE_SETTLE_MS', 1200)
 // CC§2
 const TURN_TEXT_WAIT_MS = envMs('KOLOFT_TURN_TEXT_WAIT_MS', 5000)
 const A_WAITING_LINE_STARTS_WITHIN_MS = envMs('KOLOFT_WAITING_LINE_STARTS_MS', 1000)
+const A_COMPACT_THAT_WAITED_IS_BELIEVED_FOR_MS = envMs('KOLOFT_COMPACT_THAT_WAITED_MS', 180_000)
 const A_STOP_WAITS_FOR_ITS_LINES_AT_MOST_MS = 60_000
 
 // PLATFORM§3
@@ -445,13 +446,7 @@ function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boo
 }
 
 // CC§2
-const OF_A_BUILT_IN_COMMAND = /^<(command-name|local-command|bash-)/
-
-function isOfATurn(obj: TranscriptRecord): boolean {
-  if (obj.type !== 'user' || obj.isSidechain === true) return false
-  if (obj.isMeta || compactionSummary(obj)) return false
-  return !OF_A_BUILT_IN_COMMAND.test(messageText(obj.message?.content) ?? '')
-}
+const OF_A_BUILT_IN_COMMAND = /^<(command-name>(?!\/goal<)|local-command|bash-)/
 
 // CC§2 CC§8
 function aTaskNotificationOpensATurn(obj: TranscriptRecord): boolean {
@@ -576,6 +571,12 @@ const opensATurn = (obj: TranscriptRecord): boolean =>
   !compactionSummary(obj) &&
   (!obj.isMeta || !!obj.turnOrigin)
 
+// CC§2
+function opensATurnClaudeAnswers(obj: TranscriptRecord): boolean {
+  const text = messageText(obj.message?.content) ?? ''
+  return opensATurn(obj) && !INTERRUPT_TEXTS.has(text) && !OF_A_BUILT_IN_COMMAND.test(text)
+}
+
 // CC§3
 export function modelOutsideSkillTurns(file: string): Promise<string | undefined> {
   return readFromTheEnd(file, (lines, wholeFile) => {
@@ -661,7 +662,7 @@ interface KeptStop {
 
 interface Tracked {
   info: SessionInfo
-  compacting?: boolean
+  compacting?: false | 'auto' | 'manual'
   idleCompaction?: boolean
   launchCwd: string
   readOffset: number
@@ -980,7 +981,7 @@ export class SessionTracker extends EventEmitter<{
       if (t.idleCompaction) return
       t.lastTurnError = undefined
     } else if (!t.compacting) return
-    t.compacting = event.type === 'compacting'
+    t.compacting = event.type === 'compacting' && (event.trigger ?? 'auto')
     if (t.stoppedByItsHook?.statusSeq === t.statusSeq) t.stoppedByItsHook.statusSeq++
     t.statusSeq++
     this.runtime.recordCompaction(tabId, event)
@@ -2183,7 +2184,12 @@ export class SessionTracker extends EventEmitter<{
     const linesOfATurnItsStopEnded =
       aStopHadComeBeforeTheseLines && (!t.turns.open() || this.aStopCameBeforeItsLines(t))
     if (sawInterrupt)
-      await this.interruptTurn(t, () => this.runtime.turnSince(t.info.tabId) <= t.lastInterruptTs)
+      await this.interruptTurn(
+        t,
+        () =>
+          !this.aCompactThatWaitedRunsAfterTheStop(t) &&
+          this.runtime.turnSince(t.info.tabId) <= t.lastInterruptTs
+      )
     else if (caughtUpBeforeTheseLines && !linesOfATurnItsStopEnded)
       this.resumeWorkingIfStale(
         t,
@@ -2214,6 +2220,10 @@ export class SessionTracker extends EventEmitter<{
     return this.aStopAwaitsItsLines(t) || (!!t.remote && !!t.endingTurn)
   }
 
+  private aCompactThatWaitedRunsAfterTheStop(t: Tracked): boolean {
+    return t.compacting === 'manual' && t.stoppedByItsHook?.statusSeq === t.statusSeq
+  }
+
   private async interruptTurn(t: Tracked, isStillTheOpenTurn: () => boolean): Promise<void> {
     const s = t.info.status
     if ((s !== 'working' && s !== 'approval') || !isStillTheOpenTurn()) return
@@ -2230,7 +2240,14 @@ export class SessionTracker extends EventEmitter<{
     t.stoppedByItsHook = stopped
     const wait = t.aLineCameDuringTheTurn ? TURN_TEXT_WAIT_MS : A_WAITING_LINE_STARTS_WITHIN_MS
     t.aLineCameDuringTheTurn = false
+    const aCancelledCompactIsOverBy = Date.now() + A_COMPACT_THAT_WAITED_IS_BELIEVED_FOR_MS
     await sleep(wait)
+    while (
+      t.compacting === 'manual' &&
+      t.stoppedByItsHook === stopped &&
+      Date.now() < aCancelledCompactIsOverBy
+    )
+      await sleep(A_WAITING_LINE_STARTS_WITHIN_MS)
     if (this.tracked.get(tabId) !== t) return
     await this.parse(t).catch(() => {})
     if (this.tracked.get(tabId) !== t) return
@@ -2418,7 +2435,7 @@ export class SessionTracker extends EventEmitter<{
     const recTs = Math.min(Date.parse(obj.timestamp ?? ''), Date.now())
     const mainThread = obj.isSidechain !== true
     const { promptId } = obj
-    if (promptId && promptId !== t.promptIdsRead.at(-1) && isOfATurn(obj))
+    if (promptId && promptId !== t.promptIdsRead.at(-1) && opensATurnClaudeAnswers(obj))
       t.promptIdsRead.push(promptId)
     if (isFinite(recTs)) {
       if (!mainThread) {

@@ -34,6 +34,9 @@ import {
   queueNotifRec,
   interruptRec,
   promptRec,
+  recordsOfAStopDuringATool,
+  toolResultRec,
+  COMPACT_THAT_WAITED_MS,
   monitorAckRec,
   mainAssistantRec,
   notifRec,
@@ -56,6 +59,10 @@ useRunStateTrackers()
 // CC§2
 const bareCommand = (name: string): string =>
   `<command-message>${name.slice(1)}</command-message>\n<command-name>${name}</command-name>`
+
+// CC§2
+const goal = (what: string): string =>
+  `<command-name>/goal</command-name>\n<command-message>goal</command-message>\n<command-args>${what}</command-args>`
 
 describe('run-state vs background work: any live background task keeps the session working through a turn-end until it drains', () => {
   it('a live background spawn holds working through a turn-end (no waiting edge)', async () => {
@@ -895,17 +902,24 @@ describe('Esc interrupt as turn-end: no Stop ever fires, so the interrupt record
 
 const ENDS_WITHIN_ABOUT_A_SECOND_MS = 2500
 const A_WAITING_LINE_IS_READ_WITHIN_MS = 3000
+const A_SLOWER_COMPACT_MS = 3000
+const A_MACHINES_CLOCK_IS_BEHIND_MS = 5000
 const KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS = 6500
 
 type SeenTab = { tracker: SessionTracker; file: string; cwd: string; waitingEdges: () => number }
 
-async function tabInTurnA(tabId: string, prompt = 'do A', onAMachine = false): Promise<SeenTab> {
+async function tabInTurnA(
+  tabId: string,
+  prompt = 'do A',
+  onAMachine = false,
+  turnOrigin?: 'peer' | 'scheduled'
+): Promise<SeenTab> {
   const cwd = makeWorkspace()
   const tracker = newTracker()
   const file = await bindCaughtUp(tracker, tabId, cwd, initialLines(cwd), onAMachine)
   const edges: SessionStatus[] = []
   tracker.receive(tabId, { type: 'prompt' })
-  appendJsonl(file, [promptRec(cwd, prompt, 'A')])
+  appendJsonl(file, [promptRec(cwd, prompt, 'A', turnOrigin)])
   await sleep(SCAN_MS * 4)
   runtimeOf(tracker).on('status', (e: { next: SessionStatus }) => edges.push(e.next))
   return { tracker, file, cwd, waitingEdges: () => edges.filter((e) => e === 'waiting').length }
@@ -932,22 +946,73 @@ describe('the Interrupt hook as turn-end: Claude Code 2.1.335 and later name the
     expect(status(tracker, 'tabH1')).toBe('waiting')
   }, 12_000)
 
-  it.each<{ how: string; command: BuiltInCommand; id: string; compactedAfterMs?: number }>([
+  it.each<{
+    how: string
+    command: BuiltInCommand
+    id: string
+    compactedAfterMs?: number
+    compactingFirst?: boolean
+    stopRecords?: (cwd: string) => unknown[]
+  }>([
     { how: '/context', command: '/context', id: 'tabH8' },
     { how: '/model haiku', command: '/model haiku', id: 'tabH9' },
+    {
+      how: "/context, the stop's own records under the command's id, from a machine whose clock is behind",
+      command: '/context',
+      id: 'tabH12',
+      stopRecords: (cwd) =>
+        recordsOfAStopDuringATool(cwd, 'B', Date.now() - A_MACHINES_CLOCK_IS_BEHIND_MS)
+    },
     { how: 'a quick /compact', command: '/compact', id: 'tabH10', compactedAfterMs: 300 },
-    { how: 'a slower /compact', command: '/compact', id: 'tabH11', compactedAfterMs: 2000 }
+    {
+      how: 'a slower /compact',
+      command: '/compact',
+      id: 'tabH11',
+      compactedAfterMs: A_SLOWER_COMPACT_MS
+    },
+    {
+      how: 'a slower /compact that reaches the hook log before the stop',
+      command: '/compact',
+      id: 'tabH13',
+      compactedAfterMs: A_SLOWER_COMPACT_MS,
+      compactingFirst: true
+    },
+    {
+      how: 'a slower /compact, the interrupt record read once it runs',
+      command: '/compact',
+      id: 'tabH14',
+      compactedAfterMs: A_SLOWER_COMPACT_MS,
+      stopRecords: (cwd) => [interruptRec(cwd, Date.now(), false, 'A')]
+    },
+    {
+      how: "the stop's records under the id of a slower /compact, itself in the hook log before the stop",
+      command: '/compact',
+      id: 'tabH15',
+      compactedAfterMs: A_SLOWER_COMPACT_MS,
+      compactingFirst: true,
+      stopRecords: (cwd) => recordsOfAStopDuringATool(cwd, 'B')
+    }
   ])(
-    'a built-in command run right after the stop opens no turn, though its records carry a new id, so the row still goes to waiting and never back to working: $how',
-    async ({ command, id, compactedAfterMs }) => {
-      const { tracker, file } = await tabInTurnA(id)
-      void tracker.turnWasStopped(id, 'A')
-      if (compactedAfterMs) tracker.receive(id, { type: 'compacting', trigger: 'manual' })
-      appendJsonl(file, recordsOfABuiltInCommand(command, 'B', new Date().toISOString()))
+    'a built-in command that runs right after the stop opens no turn, though records carry its new id, so the row still goes to waiting, for a /compact not before that is over, and never back to working: $how',
+    async ({ command, id, compactedAfterMs, compactingFirst, stopRecords }) => {
+      const { tracker, file, cwd, waitingEdges } = await tabInTurnA(id)
+      const inTheHookLog = [
+        () => void tracker.turnWasStopped(id, 'A'),
+        ...(compactedAfterMs
+          ? [() => tracker.receive(id, { type: 'compacting', trigger: 'manual' })]
+          : [])
+      ]
+      for (const line of compactingFirst ? inTheHookLog.reverse() : inTheHookLog) line()
+      if (stopRecords) appendJsonl(file, stopRecords(cwd))
       if (compactedAfterMs) {
         await sleep(compactedAfterMs)
-        tracker.receive(id, { type: 'compacted' })
+        expect({ row: status(tracker, id), timesWaiting: waitingEdges() }).toEqual({
+          row: 'working',
+          timesWaiting: 0
+        })
       }
+      appendJsonl(file, recordsOfABuiltInCommand(command, 'B', new Date().toISOString()))
+      if (compactedAfterMs) tracker.receive(id, { type: 'compacted' })
 
       await expect
         .poll(() => status(tracker, id), { timeout: ENDS_WITHIN_ABOUT_A_SECOND_MS })
@@ -955,10 +1020,69 @@ describe('the Interrupt hook as turn-end: Claude Code 2.1.335 and later name the
       await sleep(RESUME_MS + SCAN_MS * 4)
       expect(status(tracker, id)).not.toBe('working')
     },
-    12_000
+    15_000
   )
 
-  it.each([
+  it.each<{
+    what: string
+    id: string
+    trigger?: 'manual' | 'auto'
+    compactingFirst: boolean
+    waitingWithinMs: number
+  }>([
+    {
+      what: 'a /compact that waited, then was refused or cancelled',
+      id: 'tabH16',
+      trigger: 'manual',
+      compactingFirst: false,
+      waitingWithinMs: COMPACT_THAT_WAITED_MS + ENDS_WITHIN_ABOUT_A_SECOND_MS
+    },
+    {
+      what: 'the same, in the hook log before the stop',
+      id: 'tabH17',
+      trigger: 'manual',
+      compactingFirst: true,
+      waitingWithinMs: COMPACT_THAT_WAITED_MS + ENDS_WITHIN_ABOUT_A_SECOND_MS
+    },
+    {
+      what: 'an automatic one, part of the stopped turn',
+      id: 'tabH18',
+      trigger: 'auto',
+      compactingFirst: true,
+      waitingWithinMs: ENDS_WITHIN_ABOUT_A_SECOND_MS
+    },
+    {
+      what: 'one that does not say what started it',
+      id: 'tabH19',
+      compactingFirst: true,
+      waitingWithinMs: ENDS_WITHIN_ABOUT_A_SECOND_MS
+    }
+  ])(
+    'a compaction that never says it is over does not keep a stopped turn working for good: $what, waiting within $waitingWithinMs ms',
+    async ({ id, trigger, compactingFirst, waitingWithinMs }) => {
+      const { tracker } = await tabInTurnA(id)
+      const compacting = (): void => tracker.receive(id, { type: 'compacting', trigger })
+      if (compactingFirst) compacting()
+      void tracker.turnWasStopped(id, 'A')
+      if (!compactingFirst) compacting()
+
+      await expect.poll(() => status(tracker, id), { timeout: waitingWithinMs }).toBe('waiting')
+      await sleep(RESUME_MS + SCAN_MS * 4)
+      expect(status(tracker, id)).not.toBe('working')
+    },
+    15_000
+  )
+
+  it.each<{
+    where: string
+    id: string
+    onAMachine?: boolean
+    duringATool?: boolean
+    ranATool?: boolean
+    stopped?: string
+    openedBy?: 'peer' | 'scheduled'
+    line?: string
+  }>([
     { where: 'on this Mac', id: 'tabH2' },
     {
       where:
@@ -972,17 +1096,37 @@ describe('the Interrupt hook as turn-end: Claude Code 2.1.335 and later name the
       id: 'tabH4',
       stopped: bareCommand('/review')
     },
-    { where: 'the waiting line a bare slash command', id: 'tabH5', line: bareCommand('/review') }
+    { where: 'the waiting line a bare slash command', id: 'tabH5', line: bareCommand('/review') },
+    {
+      where: "the stopped turn opened by another session's message",
+      id: 'tabH20',
+      openedBy: 'peer'
+    },
+    { where: 'the stopped turn opened by a schedule', id: 'tabH21', openedBy: 'scheduled' },
+    {
+      where: 'the stopped turn opened with /goal, a tool already run in it',
+      id: 'tabH22',
+      stopped: goal('make the tests pass'),
+      ranATool: true
+    },
+    { where: 'the waiting line a /goal', id: 'tabH23', line: goal('make the tests pass') }
   ])(
     'a line that waited when the turn was stopped starts at once with no hook of its own, and is read up to 3 seconds later, so the row never leaves working until that turn is stopped too: $where',
-    async ({ id, onAMachine, duringATool, stopped, line = 'then do B' }) => {
-      const { tracker, file, cwd, waitingEdges } = await tabInTurnA(id, stopped, onAMachine)
+    async ({ id, onAMachine, duringATool, ranATool, stopped, openedBy, line = 'then do B' }) => {
+      const { tracker, file, cwd, waitingEdges } = await tabInTurnA(
+        id,
+        stopped,
+        onAMachine,
+        openedBy
+      )
+      if (ranATool)
+        appendJsonl(file, [commandUseRec('toolu_a', cwd, 'npm test'), toolResultRec(cwd, 'A')])
       tracker.receive(id, { type: 'prompt' })
 
       void tracker.turnWasStopped(id, 'A')
       await sleep(A_WAITING_LINE_IS_READ_WITHIN_MS)
       appendJsonl(file, [
-        ...(duringATool ? [interruptRec(cwd, Date.now(), true, 'B')] : []),
+        ...(duringATool ? recordsOfAStopDuringATool(cwd, 'B') : []),
         promptRec(cwd, line, 'B')
       ])
       await sleep(KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS - A_WAITING_LINE_IS_READ_WITHIN_MS)
