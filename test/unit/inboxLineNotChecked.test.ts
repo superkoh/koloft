@@ -103,6 +103,47 @@ describe('a service that cannot be checked', () => {
     })
   })
 
+  describe('it hands over its things, and only asking what became of a missing one goes wrong', () => {
+    it('there is no line, however rare the looks are and however long it lasts, as new things do come in', async () => {
+      const { mac, koloft, mail } = await koloftWithOneAccount({
+        before: (mac, mail) => {
+          mac.looksEveryMin = 60
+          mail.arrives('missing')
+        }
+      })
+      mail.changes('missing', { missing: true })
+      mac.outside.onGoneBecause = () => {
+        throw new Error('the service cannot be reached')
+      }
+      for (const id of ['first', 'second', 'third']) {
+        mail.arrives(id)
+        await pass(59 * MINUTE)
+        expect(koloft.lines()).toEqual([])
+        await pass(MINUTE + ONE_TICK)
+        expect(koloft.waitingIds()).toContain(id)
+        expect(koloft.lines()).toEqual([])
+      }
+    })
+
+    it('there is a line once it asks Koloft to slow down and the next look was held back for 10 minutes', async () => {
+      const { mac, koloft, mail } = await koloftWithOneAccount({
+        before: (_, mail) => mail.arrives('missing')
+      })
+      mail.changes('missing', { missing: true })
+      mac.outside.onGoneBecause = () => {
+        throw new FeedSlowDown(A_LONG_PAUSE)
+      }
+      await pass(19 * MINUTE)
+      expect(koloft.lines()).toEqual([])
+      await pass(MINUTE + ONE_TICK)
+      expect(koloft.lines()).toEqual([notCheckedSince('09:10')])
+
+      mac.outside.works()
+      await pass(A_LONG_PAUSE - 15 * MINUTE)
+      expect(koloft.lines()).toEqual([])
+    })
+  })
+
   it('with several accounts the line names the one that fails; when all fail it names none and has the earliest time', async () => {
     const { mac, koloft } = await koloftWithOneAccount()
     koloft.connect(HOME)

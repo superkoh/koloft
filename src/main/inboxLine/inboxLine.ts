@@ -321,18 +321,12 @@ export class InboxLine {
     timing.running = running
     timing.startedAt = Date.now()
     try {
-      const wasOnline = await this.lookOnce(looks, timing.startedAt, running)
+      await this.lookOnce(looks, timing.startedAt, running)
       delete timing.slowUntil
       delete timing.slowEveryMs
-      if (wasOnline) delete timing.failingSince
-      else timing.failingSince ??= Date.now()
     } catch (error) {
-      if (error instanceof LookStopped) {
-        delete timing.startedAt
-        return
-      }
-      timing.failingSince ??= Date.now()
-      if (error instanceof FeedSlowDown) this.slowDown(service.source, timing, error)
+      if (error instanceof LookStopped) delete timing.startedAt
+      else if (error instanceof FeedSlowDown) this.slowDown(service.source, timing, error)
       else {
         console.error('[koloft] could not look at', service.source.name, error)
         await service.source.accounts.couldNotLook(account.id).catch(() => {})
@@ -351,10 +345,10 @@ export class InboxLine {
   }
 
   private async lookOnce(
-    { service: { source }, account }: LookingAt,
+    { service: { source }, account, timing }: LookingAt,
     startedAt: number,
     running: AbortController
-  ): Promise<boolean> {
+  ): Promise<void> {
     const file = this.file
     const goesOn = <T>(result: T): T => {
       const now = source.accounts.inTheInbox().find((a) => a.id === account.id)
@@ -369,9 +363,20 @@ export class InboxLine {
         goesOn(undefined)
       }
     }
-    const ctx = await limited(source.accounts.open(account.id, running.signal))
-    if (ctx === null || !file) return false
-    const looked = await limited(source.feed.look(ctx))
+    const lookForThings = async (): Promise<{ ctx: unknown; things: LineThing[] } | null> => {
+      const ctx = await limited(source.accounts.open(account.id, running.signal))
+      return ctx === null ? null : { ctx, ...(await limited(source.feed.look(ctx))) }
+    }
+    const looked = await lookForThings().catch((error) => {
+      if (!(error instanceof LookStopped)) timing.failingSince ??= Date.now()
+      throw error
+    })
+    if (!looked || !file) {
+      timing.failingSince ??= Date.now()
+      return
+    }
+    delete timing.failingSince
+    const { ctx } = looked
     const seen = looked.things.filter(({ id }) => THING_ID.test(id))
     if (seen.length < looked.things.length)
       console.error('[koloft] left out things with an id it cannot use from', source.name)
@@ -385,7 +390,7 @@ export class InboxLine {
     const notSeen = [...file.things.values()].filter(
       (t) => t.source === source.id && t.accounts.includes(account.id) && !seenIds.has(t.id)
     )
-    if (!notSeen.length) return true
+    if (!notSeen.length) return
     const gone = await limited(
       source.feed.goneBecause(
         ctx,
@@ -401,7 +406,6 @@ export class InboxLine {
       if (!thing.accounts.length && reason !== LEAVES_WITHOUT_A_WORD) thing.gone = reason
     }
     void this.place()
-    return true
   }
 
   private takeIn(
