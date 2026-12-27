@@ -97,11 +97,12 @@ shell.
   session go.
 - **Scheduled jobs** — a workspace's right-click menu has `Scheduled jobs…`: start a
   Claude or Codex session on a timer with a first message. In a git workspace every run
-  gets a fresh worktree of its own; a plain folder runs in place. Koloft never types
-  into a session of yours — each run starts its own, and the first message is handed to
-  `claude` or `codex` directly. Koloft may send a run a short message later, for example
-  when it used no tool in its first turn. A finished run waits in the sidebar for you,
-  unless the job says `When done ▸ Close it`; then the run cleans up after itself.
+  gets a fresh worktree of its own; a plain folder runs in place. A job never
+  goes into a session you already have open: each run starts its own, and the first
+  message is handed to `claude` or `codex` directly. Koloft may send a run a short message
+  later, for example when it used no tool in its first turn. A finished run waits in the
+  sidebar for you, unless the job says `When done ▸ Close it`; then the run cleans up
+  after itself.
 - **The `koloft` command** — every session Koloft starts gets a `koloft` command: show a
   file, page or diff in its Workbench, add to the workspace note, set up scheduled jobs,
   and start, message and read other sessions. A bundled `playwright-cli` drives the
