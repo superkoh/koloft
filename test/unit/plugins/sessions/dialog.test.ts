@@ -137,7 +137,7 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
     })
   })
 
-  it('a reply of only "no" or "deny" refuses the question, by the hook or by Esc, unless it is one question with a "No" option; own words that start with "no" are the answer', () => {
+  it('a reply of only a no word, English or Chinese, refuses the question, by the hook or by Esc, unless it is one question with that word as an option; own words that start with a no word are the answer', () => {
     const twoParts = {
       tool_name: 'AskUserQuestion',
       tool_input: {
@@ -148,9 +148,24 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
     const own = { ...colour, tool_input: { questions: [{ question: 'Go?', options: [] }] } }
     for (const reply of ['no', 'No.', 'deny!'])
       expect(decisionOf(hookAnswer(own, reply))).toEqual({ behavior: 'deny', message: reply })
-    expect(decisionOf(hookAnswer(own, 'no, use the blue one'))).toMatchObject({
+    for (const reply of ['不', '不行！', '不要。', '拒绝', '否']) {
+      expect(decisionOf(hookAnswer(own, reply))).toMatchObject({ behavior: 'deny' })
+      expect(claudeKeysFor(own, reply, false)).toEqual({ ok: true, value: ['\x1b'] })
+    }
+    for (const reply of ['no, use the blue one', '不要蓝色的'])
+      expect(decisionOf(hookAnswer(own, reply))).toMatchObject({
+        behavior: 'allow',
+        updatedInput: { answers: { 'Go?': reply } }
+      })
+    const offersNo = {
+      ...colour,
+      tool_input: {
+        questions: [{ question: '加糖吗？', options: [{ label: '要' }, { label: '不要' }] }]
+      }
+    }
+    expect(decisionOf(hookAnswer(offersNo, '不要'))).toMatchObject({
       behavior: 'allow',
-      updatedInput: { answers: { 'Go?': 'no, use the blue one' } }
+      updatedInput: { answers: { '加糖吗？': '不要' } }
     })
     expect(decisionOf(hookAnswer(colour, 'no'))).toMatchObject({
       behavior: 'allow',
@@ -188,7 +203,7 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
     expect(codexKeyFor('maybe later')).toBeUndefined()
   })
 
-  it('common English and Chinese ways to agree approve on every path, a Chinese full stop after no still reads as no, and 2 and a sentence still refuse with that reason', () => {
+  it('clear English and Chinese yes words, one or two together, approve on every path; a reply of only a no word refuses just as the No button does; anything more, less clear or asked back, and 2, refuses with those words', () => {
     const touch = { tool_name: 'Bash', tool_input: { command: 'touch a.txt' } }
     const yesWords = [
       'sure',
@@ -199,15 +214,53 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
       '好的。',
       '可以',
       '行！',
-      '同意'
+      '同意',
+      'yeah',
+      'Yep',
+      'approved',
+      'LGTM',
+      '是的',
+      '好吧',
+      '好啊',
+      '没问题',
+      '可以的',
+      'Sure, go ahead',
+      'ok, go ahead',
+      '好的，没问题。',
+      '好的，',
+      '好的~',
+      'ok!!'
     ]
-    expect(yesOrNo('no。')).toBe('no')
+    const noWords = ['no。', '不', '不行！', '不要', '拒绝', '否']
+    const notAPlainAnswer = [
+      '2',
+      'sure, but only in the tmp folder',
+      'ok but not that one',
+      'go ahead and push it too',
+      'ok, no',
+      'not ok',
+      'no problem',
+      'sure?',
+      '好的，不过先别动',
+      '好的，不要',
+      '可以吗',
+      '不可以',
+      '不同意',
+      '嗯',
+      '对',
+      '是'
+    ]
     for (const reply of yesWords) {
       expect(yesOrNo(reply)).toBe('yes')
       expect(decisionOf(hookAnswer(touch, reply))).toMatchObject({ behavior: 'allow' })
       expect(claudeKeysFor(touch, reply)).toEqual({ ok: true, value: ['1'] })
     }
-    for (const reply of ['2', 'sure, but only in the tmp folder']) {
+    for (const reply of noWords) {
+      expect(yesOrNo(reply)).toBe('no')
+      expect(hookAnswer(touch, reply)).toEqual(hookAnswer(touch, 'no'))
+      expect(claudeKeysFor(touch, reply)).toEqual({ ok: true, value: ['\x1b'] })
+    }
+    for (const reply of notAPlainAnswer) {
       expect(yesOrNo(reply)).toBeUndefined()
       expect(decisionOf(hookAnswer(touch, reply))).toEqual({ behavior: 'deny', message: reply })
       expect(claudeKeysFor(touch, reply)).toEqual({ ok: true, value: ['\x1b'] })

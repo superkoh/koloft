@@ -14,6 +14,7 @@ import {
   ESC,
   labelsOf,
   linesPerQuestion,
+  NO,
   picksFor,
   refusesTheQuestions,
   takenAfterTheNoKey,
@@ -123,7 +124,7 @@ export function hookAnswer(
     return output({ behavior: 'allow', updatedInput: { ...input, answers } })
   }
   if (YES.test(text)) return output({ behavior: 'allow', updatedInput: input })
-  return output({ behavior: 'deny', message: text })
+  return output({ behavior: 'deny', message: NO.test(text) ? 'no' : text })
 }
 
 // CC§14
