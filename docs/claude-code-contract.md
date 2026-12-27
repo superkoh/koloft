@@ -7393,6 +7393,7 @@ below was one run.
   | `acceptEdits` | `mkdir d && mv a.txt d/` | one `addRules`, `Bash` with `mv a.txt d/` |
   | `acceptEdits` | `mv a.txt b.txt` with `dangerouslyDisableSandbox: true` | the same as without it |
   | `acceptEdits` | `mv a.txt ../out/x` | one `addDirectories`, the outside folder, `session` |
+  | `acceptEdits` | `mv 'p/[id].tsx' p/item.tsx`, a name with brackets in quotes, inside the project | one `addDirectories`, the folder `p`, `session` |
   | `acceptEdits` | `mv a.txt ~+/x`, `~-/x`, `~root/x` | one `addDirectories`, `session` |
   | `acceptEdits` | `mv a.txt .mcp.json` | one `addDirectories`, the project folder, `session` |
   | `default` | `mv a.txt b.txt` | `addDirectories` and `setMode` `acceptEdits` |
