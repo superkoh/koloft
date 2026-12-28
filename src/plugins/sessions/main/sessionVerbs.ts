@@ -413,7 +413,7 @@ export function findSiblingTarget(
 
 function openTarget(s: SessionInfo & { tabId: string }): Target {
   return {
-    key: s.sessionId || s.tabId,
+    key: s.sessionId,
     name: s.title,
     backend: s.backendId,
     remote: !!s.remote,
@@ -1285,7 +1285,7 @@ export function sessionVerb(
     permission: 'bypass' | 'default'
   ): Promise<StartSessionOutcome>
 } {
-  const opening = new Map<string, Promise<string | null>>()
+  const opening = new Map<string, Promise<string>>()
   const lastInLine = new Map<string, Promise<void>>()
   const names = launchNames(d)
   const mightNotTakeItNow = (backend: BackendId, tab: string): Promise<boolean> =>
@@ -1399,40 +1399,35 @@ export function sessionVerb(
     return assist && { sessionId, tabId: assist.tabId, backendId: assist.backend }
   }
 
-  const openReady = (t: Target, until: number): Promise<string | null> => {
-    const inflight = opening.get(t.key)
-    if (inflight) return inflight
-    const p = (async (): Promise<string | null> => {
-      const tab = t.tabId ?? (await t.open())
-      return (await d.ready(tab, until - Date.now(), false)) ? tab : null
-    })().finally(() => opening.delete(t.key))
-    opening.set(t.key, p)
-    return p
+  const opened = (t: Target): Promise<string> => {
+    const underWay = opening.get(t.key)
+    if (underWay) return underWay
+    const tab = t.open().finally(() => opening.delete(t.key))
+    opening.set(t.key, tab)
+    return tab
   }
 
-  const lineFor = (t: Target): Promise<void> | undefined =>
-    lastInLine.get(t.key) ?? (t.tabId === undefined ? undefined : lastInLine.get(t.tabId))
+  const stillOpens = async ({ tabId }: Target): Promise<boolean> =>
+    tabId === undefined ||
+    lastInLine.has(tabId) ||
+    (!(await d.ready(tabId, 0, false)) && !(await d.bound(tabId, 0)))
 
-  const stillOpens = async (t: Target): Promise<boolean> => {
-    const { tabId } = t
-    if (tabId === undefined || lineFor(t)) return true
-    return !(await d.ready(tabId, 0, false)) && !(await d.bound(tabId, 0))
-  }
-
-  const onceOpenInLine = (
+  const onceOpenInLine = async (
     t: Target,
     until: number,
     send: (tab: string) => Promise<string>
   ): Promise<string> => {
-    const sent = Promise.all([openReady(t, until), lineFor(t)]).then(([tab]) => {
-      if (!tab) throw new Error(`${t.name} was resumed but did not get ready in time.`)
+    const tab = t.tabId ?? (await opened(t))
+    const itsTurn = Promise.all([d.ready(tab, until - Date.now(), false), lastInLine.get(tab)])
+    const sent = itsTurn.then(([ready]) => {
+      if (!ready) throw new Error(`${t.name} was resumed but did not get ready in time.`)
       return send(tab)
     })
     const leaves = (): void => {
-      if (lastInLine.get(t.key) === over) lastInLine.delete(t.key)
+      if (lastInLine.get(tab) === over) lastInLine.delete(tab)
     }
     const over: Promise<void> = sent.then(leaves, leaves)
-    lastInLine.set(t.key, over)
+    lastInLine.set(tab, over)
     return sent
   }
 
@@ -1912,7 +1907,7 @@ export function sessionVerb(
     }
     if (sub === 'resume' && !text) {
       if (t.tabId) return answered(`${t.name} is already open.`)
-      await (opening.get(t.key) ?? t.open())
+      await opened(t)
       return answered(`Resumed ${t.name}.`)
     }
     return say(text, true)

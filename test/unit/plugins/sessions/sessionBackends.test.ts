@@ -25,7 +25,8 @@ import type {
   BackendSessionInfo,
   BackendSessionRow,
   CreateTabOptions,
-  SessionResumeRequest
+  SessionResumeRequest,
+  SessionResumeResult
 } from '@shared/types'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { agentManifest } from '@core/agent/registry'
@@ -345,6 +346,35 @@ describe('session backend boundary', () => {
     expect(resume.mock.calls.map(([r]) => r.quietTurnEnds)).toEqual([true, false])
     expect(create.mock.calls.map(([o]) => o.quietTurnEnds)).toEqual([true, false, true, true])
   })
+
+  it.each(SESSION_BACKENDS)(
+    'a %s session asked to open again while it is already being opened again is opened once and both get its one tab, and once that is over, failed or not, it can be opened again',
+    async (backend) => {
+      const registry = new SessionBackends(lifecycle())
+      const openings: PromiseWithResolvers<SessionResumeResult>[] = []
+      const resume = vi.fn(() => {
+        openings.push(Promise.withResolvers())
+        return openings.at(-1)!.promise
+      })
+      registry.register({ ...stubBackend(backend), resume })
+      const key = (nativeSessionId: string): string =>
+        sessionKey({ backendId: backend, sourceId: 'local', nativeSessionId })
+      const open = (id: string) => registry.resume({ sessionId: key(id), cwd: '/repo' })
+
+      const failing = [open('one'), open('one')]
+      const other = open('another')
+      expect(resume).toHaveBeenCalledTimes(2)
+      openings[0].reject(new Error('no account'))
+      for (const asked of failing) await expect(asked).rejects.toThrow('no account')
+      openings[1].resolve({ ok: true, id: 'other-tab', cwd: '/repo' })
+      await expect(other).resolves.toMatchObject({ id: 'other-tab' })
+
+      const again = [open('one'), open('one')]
+      expect(resume).toHaveBeenCalledTimes(3)
+      openings[2].resolve({ ok: true, id: 'tab', cwd: '/repo' })
+      await expect(Promise.all(again)).resolves.toMatchObject([{ id: 'tab' }, { id: 'tab' }])
+    }
+  )
 
   it('while the owner has turned off sessions asking what’s next, a session of any agent the owner starts or resumes is not told to end its turns asking, and once it is back on the next one is', async () => {
     const registry = new SessionBackends(lifecycle())
