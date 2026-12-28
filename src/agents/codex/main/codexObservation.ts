@@ -1,4 +1,4 @@
-import type { LimitsOfAThread } from './codexProjectSettings'
+import { pickedLimits, type LimitsOfAThread, type PickedLimits } from './codexProjectSettings'
 import { PLAN_READY, type BackgroundItem } from '@shared/types'
 import { codexEditTarget, codexItemDid, codexTaskName } from './codexItemDid'
 import type { SessionEvent } from '@shared/sessionEvent'
@@ -113,6 +113,7 @@ export type CodexEvent =
   | { type: 'turn-failed'; message: string }
   | { type: 'left-turn'; threadId: string; news: UnseenTurnNews }
   | { type: 'interrupted'; threadId: string }
+  | { type: 'limits-picked'; threadId: string; pick: PickedLimits }
 
 const TURN_EVENT: Record<Turn, CodexEvent> = {
   working: { type: 'prompt' },
@@ -404,6 +405,7 @@ export class CodexObservation {
   )
   unsubscribed = false
   approverPickedInThisTab?: string
+  limitsPickedInThisTab?: PickedLimits
   turns = new TurnLog()
 
   constructor(
@@ -769,9 +771,15 @@ export class CodexObservation {
       if (method === 'turn/steer' && typeof p.clientUserMessageId === 'string')
         this.steersNotReadYet.add(p.clientUserMessageId)
       // CODEX§11
-      if (method === 'thread/settings/update')
+      if (method === 'thread/settings/update') {
         this.approverPickedInThisTab =
           nonEmptyString(p.approvalsReviewer) ?? this.approverPickedInThisTab
+        const pick = pickedLimits(p)
+        if (pick) {
+          this.limitsPickedInThisTab = pick
+          this.emit({ type: 'limits-picked', threadId: String(p.threadId), pick })
+        }
+      }
       if (id !== undefined && !method) {
         // CODEX§20
         if (this.asks.get(id)?.method === 'item/tool/requestUserInput')
@@ -830,6 +838,9 @@ export class CodexObservation {
         this.startedToolItems.clear()
         this.pricedThrough = this.longContextSurchargeUsd = 0
       }
+      // CODEX§11
+      if (req.method === 'thread/resume' && this.threadId && this.threadId !== thread.id)
+        this.limitsPickedInThisTab = undefined
       this.threadId = thread.id
       this.asks.theScreenOpened(thread.id)
       this.roots.add(thread.id)

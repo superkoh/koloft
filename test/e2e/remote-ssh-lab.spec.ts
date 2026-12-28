@@ -4005,6 +4005,100 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // ADR-0065 CODEX§11
+  test('E-SSH-78: a REAL Codex conversation on a machine, made while Skip permission prompts was off, closed and opened again after it was switched on, still asks the person before a command writes outside its sandbox, while the conversation /new then starts in that tab writes the file with nobody asked; once it is switched off again the next /new there asks (a stand-in model, a made-up API key, no real account; opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(
+      !fs.existsSync(REAL_CODEX),
+      'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
+    )
+    test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 600_000)
+    useRealCodexOnAMadeUpKey(env).accountSays(IN_THE_SANDBOX_CODEX_STARTS_IN)
+    seedSettings(env, { skipPermissions: false })
+    const turns = '/home/kuser/stand-in-model.jsonl'
+    const file = 'written-outside-the-project.txt'
+    const touch = `touch /home/kuser/${file}`
+    const askToTouch = outsideTheSandbox(touch)
+    await withLab(
+      env,
+      async ({ app, page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+        const typeIn = (tabId: string, text: string): Promise<void> =>
+          page.evaluate(([id, typed]) => window.api.terminal.write(id, typed), [tabId, text])
+        const skipPermissionPrompts = (on: boolean): Promise<unknown> =>
+          page.evaluate((skipPermissions) => window.api.settings.set({ skipPermissions }), on)
+        const write: WriteOutsideTheSandbox = {
+          messagesLog: () =>
+            runOnTarget(lab, 'kuser', `cat ${turns}.messages.jsonl 2>/dev/null || true`),
+          fileIsThere: () => runOnTarget(lab, 'kuser', 'ls -A').split('\n').includes(file),
+          removeTheFile: () => void runOnTarget(lab, 'kuser', `rm -f ${file}`)
+        }
+        const theModelStartsAgainWith = (...commands: string[]): void => {
+          runOnTarget(
+            lab,
+            'kuser',
+            'pkill -f "[f]ake-responses.js"; while pgrep -f "[f]ake-responses.js"; do sleep 0.1; done'
+          )
+          startFakeResponsesOnTarget(lab, commands[0], turns, commands.slice(1))
+        }
+        const newConversationIn = async (tabId: string, thread: string): Promise<string> => {
+          await codexsOwnScreenShowsItsTurnEnded(page, tabId)
+          await typeIn(tabId, '/new')
+          await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+          await typeIn(tabId, '\r')
+          const threadNow = (): Promise<string> => threadOnceTheRealCodexTabIsBound(page, tabId)
+          await expect.poll(threadNow, { timeout: 60_000 }).not.toBe(thread)
+          return threadNow()
+        }
+
+        await newSessionInWith(page, 'kt-key', 'Codex')
+        const first = await tabOpenedBesides(page, [])
+        const old = await threadOnceTheRealCodexTabIsBound(page, first)
+        await writesOnlyAfterThePersonSaysYes(page, first, write)
+
+        const row = wsRows(page, 'kt-key')
+        await sendShortcut(app, 'shortcut:close-tab')
+        await expect(row).toHaveClass(/cold/, { timeout: 30_000 })
+        await skipPermissionPrompts(true)
+        const theCommandItAlreadyRan = askToTouch
+        theModelStartsAgainWith(theCommandItAlreadyRan, askToTouch)
+        await row.click()
+        const resumed = await tabOpenedBesides(page, [first])
+        expect(await threadOnceTheRealCodexTabIsBound(page, resumed)).toBe(old)
+        await writesOnlyAfterThePersonSaysYes(page, resumed, write)
+
+        theModelStartsAgainWith(touch)
+        const unasked = await newConversationIn(resumed, old)
+        expect(await whatAWriteOutsideTheSandboxMeets(page, resumed, write)).toBe('nobody is asked')
+        expect(lastTurnPermissionsOnTarget(lab, unasked)).toEqual({
+          approval: 'never',
+          sandbox: 'danger-full-access'
+        })
+
+        await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 60_000 })
+        await skipPermissionPrompts(false)
+        theModelStartsAgainWith(askToTouch)
+        const asks = await newConversationIn(resumed, unasked)
+        await writesOnlyAfterThePersonSaysYes(page, resumed, write)
+        expect(lastTurnPermissionsOnTarget(lab, asks)).toEqual({
+          approval: 'on-request',
+          sandbox: 'workspace-write'
+        })
+      },
+      (lab) => {
+        startFakeResponsesOnTarget(lab, askToTouch, turns)
+        writeOnTarget(
+          lab,
+          '.codex/config.toml',
+          STAND_IN_MODEL_CONFIG.replace(NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE, '')
+        )
+      },
+      { targetCanMakeASandbox: true }
+    )
+  })
+
+  // ADR-0065 CODEX§11
   test('E-SSH-67: a REAL Codex conversation on a machine that a model the person never picked approves in, made there outside Koloft in a trusted project whose file says auto_review (a stand-in model that also plays the reviewer and always says yes, a made-up API key, no real account), asks the person once resumed and writes its file only after the yes; “Approve for me” picked there in /permissions stays after its tab closed and was opened again, so the file is written with nobody asked; a /fork of another such one asks too; and one that always asked still asks, with nobody else ever approving in it (opt-in, spends nothing)', async ({
     env
   }) => {

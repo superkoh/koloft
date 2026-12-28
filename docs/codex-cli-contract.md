@@ -2740,6 +2740,39 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   `sandbox_mode = "danger-full-access"` gave the child its instructions, and the MCP program never
   started. The source of both (`core/src/agent/role.rs`) takes only the instructions, the model and
   its settings from the file, and features and skills it turns off.
+- **What `/new` names after a pick, and what beats the server's own `-c`** (2026-12-28,
+  0.161.0 and 0.180.0, the linux-arm64 npm packages in a container with no network, a made-up
+  model provider, one run per cell).
+  - The TUI over `--remote`, in a resumed session. 0.180.0: with nothing picked, `/new` sends
+    `thread/start` with `approvalPolicy`, `approvalsReviewer`, `sandbox` and `permissions`
+    all null. Full Access picked in `/permissions` sends `thread/settings/update` with
+    `approvalPolicy:"never"`, `sandboxPolicy:null`, `permissions:":danger-full-access"`, and
+    each later `/new` names the same `approvalPolicy` and `permissions`, with `sandbox:null`.
+    0.161.0: with nothing picked `/new` already names `on-request` and `sandbox:"read-only"`,
+    though the resumed session ran in `workspace-write`; "Approve for me" picked sends the
+    same kind of update (`permissions:":workspace"`), and each later `/new` names it as
+    `sandbox:"workspace-write"` with `permissions:null`. Neither sent a
+    `thread/settings/update` without a pick, at the start, on the resume or for a turn.
+  - `app-server -c approval_policy="never" -c sandbox_mode="danger-full-access"`, both
+    versions the same: a `thread/start` that names nothing answers `never` /
+    `dangerFullAccess`, also when the account's `config.toml` has a `default_permissions` of
+    its own. One that names `on-request` or `untrusted` or a `granular` table with
+    `sandbox:"read-only"` or `"workspace-write"`, or `permissions` with a built-in profile or
+    the account's own one, gets what it names. The other way round, `never` and
+    `danger-full-access` named on a server started without them win over the account's own
+    profile.
+  - `default_permissions` in one file and `sandbox_mode` in the other, the account's and a
+    trusted project's: the project's word won in all four mixes tried (each way round, the
+    project stricter or wider), both versions.
+  - A thread made with explicit `on-request` / `read-only` on that `never` /
+    `danger-full-access` server, one turn, then resumed: unchanged on both versions while the
+    same server runs, also after `thread/unsubscribe`. Resumed by a new server with the same
+    `-c` it stayed read-only on 0.180.0 and came back `dangerFullAccess` on 0.161.0. One made
+    with `on-request` / `workspace-write` came back `dangerFullAccess` on both. Naming the two
+    in `thread/resume` kept each as it was made, on both. A thread whose limits were last set by
+    `permissions` (in `thread/start`, or a `thread/settings/update` as a `/permissions` pick
+    sends) came back as set with nothing named, on both. A `thread/fork` of each goes the same
+    way: as wide as the resume when it names nothing, as made when it names the two.
 
 ## 12. Files a turn touched, and a command that opens a file
 

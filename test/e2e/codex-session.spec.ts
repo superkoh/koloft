@@ -77,6 +77,7 @@ import {
   codexCalls,
   codexRows,
   eachAnswerReachesTheAskTheRowNames,
+  eachNewGoesByTheSwitchOfThatMomentUntilThePersonPicks,
   backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
@@ -1691,6 +1692,38 @@ test.describe('Codex sessions through the real method chooser, process transport
         'ws-a',
         env.workspaces.a,
         () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0065 CODEX§11
+  test('/new in a Codex tab that was closed and opened again goes by where Skip permission prompts stands at that moment, not by the old conversation, which was made to never ask: on, it never asks; off, it gets what the account’s config.toml says; and what the person picks with /permissions there stays, whatever the switch says', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installCodex(env)
+    codexTrustsWorkspaceA(env)
+    const config = path.join(env.launchEnv.CODEX_HOME!, 'config.toml')
+    fs.writeFileSync(
+      config,
+      'sandbox_mode = "read-only"\napproval_policy = "on-request"\n' +
+        fs.readFileSync(config, 'utf8')
+    )
+    seedSettings(env, { hintsOff: true, skipPermissions: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+      await waitStartupTurnOver(page, 'ws-a', 'Codex fixture session')
+      await eachNewGoesByTheSwitchOfThatMomentUntilThePersonPicks(
+        { app, page },
+        'ws-a',
+        env.home,
+        () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'),
+        { approvalPolicy: 'on-request', sandbox: 'read-only' }
       )
     } finally {
       await quitAndClose(app)
