@@ -293,7 +293,7 @@ export function ConnectorsPane(): JSX.Element {
       })
       if (result.ok) {
         setSettingsOpen(false)
-      } else {
+      } else if (result.code !== 'called-off') {
         setSetupError({
           connectorId: service.id,
           mode,

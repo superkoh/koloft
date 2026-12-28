@@ -160,6 +160,11 @@ export const CH = {
   webgl: {
     repair: 'webgl:repair'
   },
+  skipAsks: {
+    question: 'skipAsks:question',
+    answer: 'skipAsks:answer',
+    callOff: 'skipAsks:call-off'
+  },
   writeAsks: {
     list: 'writeAsks:list',
     asks: 'writeAsks:asks',

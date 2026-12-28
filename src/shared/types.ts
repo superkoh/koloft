@@ -593,6 +593,7 @@ export interface CreateTabOptions {
   trustFolder?: boolean
   startedFor?: string
   picksUpFrom?: string
+  byHand?: boolean
 }
 
 export type ModelOnAccounts = Record<string, string>
@@ -613,7 +614,14 @@ export type CreateTabResult =
     }
   | { ok: false; code: 'invalid-args' }
 
-export type TabCreateAnswer = CreateTabResult | { ok: false; code: 'model'; notice: LaunchNotice }
+export type TabCreateAnswer =
+  | CreateTabResult
+  | { ok: false; code: 'model'; notice: LaunchNotice }
+  | { ok: false; code: 'called-off' }
+
+export type SkipAsksAnswer = 'skip' | 'ask'
+
+export const START_CALLED_OFF = 'called off'
 
 export interface AdoptableTab {
   id: string
@@ -1443,6 +1451,11 @@ export interface CoreApi {
   palette: {
     savePicture(dataUrl: string): Promise<string | null>
   }
+  skipAsks: {
+    onQuestion(cb: (agent: BackendId | null) => void): () => void
+    answer(answer: SkipAsksAnswer): void
+    callOff(): void
+  }
   writeAsks: {
     list(): Promise<WriteAskView[]>
     onAsks(cb: (asks: WriteAskView[]) => void): () => void
@@ -1794,12 +1807,13 @@ export interface SessionResumeRequest {
   model?: string
   effort?: CronEffort
   firstPrompt?: string
+  byHand?: boolean
 }
 
 export const UNREACHABLE_NOTICE =
   "This session's machine cannot be reached — try again once it is back."
 
-export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed'
+export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed' | 'called-off'
 
 export type SessionResumeResult =
   | { ok: true; id: string; cwd: string; kind?: TabKind }

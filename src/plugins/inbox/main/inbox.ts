@@ -588,10 +588,12 @@ export class Inbox implements InboxService {
     if (!stillActive()) return
     card.press = null
     if (!outcome.ok) {
-      card.note = {
-        text: outcome.why || 'Koloft could not start a session',
-        retry: outcome.retryHelps !== false && card.lastPress === press
-      }
+      card.note = outcome.calledOff
+        ? null
+        : {
+            text: outcome.why || 'Koloft could not start a session',
+            retry: outcome.retryHelps !== false && card.lastPress === press
+          }
       this.host.changed()
       return
     }

@@ -51,7 +51,7 @@ import type {
   SessionSearchHit,
   WorkspaceRows
 } from '@shared/types'
-import { SIDEBAR_MIN, endedRowNote, sessionsAskingTheOwner } from '@shared/types'
+import { SIDEBAR_MIN, START_CALLED_OFF, endedRowNote, sessionsAskingTheOwner } from '@shared/types'
 import { openerLabel } from '@shared/pickAgain'
 import {
   useStore,
@@ -140,6 +140,7 @@ import {
   STARTED_BEFORE_EXIT,
   WINDOW_FEED
 } from './slots'
+import { SkipAsksDialog } from './components/SkipAsksDialog'
 import { UnsavedDialog } from './components/UnsavedDialog'
 import { ResumeDialog } from './components/ResumeDialog'
 import { basename } from '@shared/preview'
@@ -1279,6 +1280,7 @@ export default function App(): JSX.Element {
       const [toPlugin] = fillsOf(PALETTE_HAND_OFF)
       void toPlugin(request).then((r) => {
         if (r.ok) return visitTab(r.tabId)
+        if (r.error === START_CALLED_OFF) return
         showToast(r.error)
         requestNew(
           'main',
@@ -2189,6 +2191,7 @@ export default function App(): JSX.Element {
               onStart={startFromWelcome}
             />
           )}
+          <SkipAsksDialog />
           <UnsavedDialog />
           <QuitDialog />
           {toast ? (
