@@ -83,7 +83,8 @@ function wired(
     }),
     typing: () => ({ refresh: say('typing.refresh') }),
     rooms: () => ({
-      bound: async (tabId, _key, fresh) => say('rooms.bound')(tabId, await fresh())
+      bound: async (tabId, _key, fresh, branched) =>
+        say('rooms.bound')(tabId, await fresh(), ...(branched ? ['branched'] : []))
     }),
     noTurnsYet: async () => !o.turnsYet,
     buttons: () => null,
@@ -158,16 +159,20 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
   })
 
   it('Discord hears that a tab started over, and nothing else of a bind tells it so', async () => {
-    for (const startedOver of [false, true]) {
+    for (const [bind, told] of [
+      [{ startedOver: false }, false],
+      [{ startedOver: true }, true],
+      [{ startedOver: false, branched: true }, false]
+    ] as const) {
       const { moments, calls, settle } = wired()
       void moments.announce(SESSION_BOUND, {
         tabId: 't1',
         key: 'k1',
         idleCompaction: false,
-        startedOver
+        ...bind
       })
       await settle()
-      expect(calls.includes('relay.startedOver t1')).toBe(startedOver)
+      expect(calls.includes('relay.startedOver t1')).toBe(told)
     }
   })
 
@@ -204,12 +209,13 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     }
   })
 
-  it('a room counts a bind as a new conversation when it is no idle compaction and the agent says the tab started over, or the session has no turn yet', async () => {
+  it('a room counts a bind as a new conversation when it is no idle compaction and the agent says the tab started over, or the session has no turn yet, and hears of a /branch, whose copied turns make it no new one', async () => {
     for (const [bind, turnsYet, fresh] of [
       [{ idleCompaction: true, startedOver: false }, false, false],
       [{ idleCompaction: false, startedOver: false }, false, true],
       [{ idleCompaction: false, startedOver: false }, true, false],
-      [{ idleCompaction: false, startedOver: true }, true, true]
+      [{ idleCompaction: false, startedOver: true }, true, true],
+      [{ idleCompaction: false, startedOver: false, branched: true }, true, 'false branched']
     ] as const) {
       const { moments, calls, settle } = wired({ turnsYet })
       void moments.announce(SESSION_BOUND, { tabId: 't1', key: 'k1', ...bind })

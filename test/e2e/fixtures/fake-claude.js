@@ -683,6 +683,33 @@ function resumesWithNoTurnAsTheRealOneDoes() {
   return !!resumeId && fs.existsSync(path.join(home, 'fake-claude-resume-runs-no-turn'))
 }
 
+// CC§8
+function noteTheWorkCutOffBeforeThisResume() {
+  if (!fs.existsSync(transcript)) return
+  const history = fs.readFileSync(transcript, 'utf8')
+  for (const line of history.split('\n').filter((l) => l.includes('"backgroundTaskId"'))) {
+    const { toolUseResult, message } = JSON.parse(line)
+    const taskId = toolUseResult.backgroundTaskId
+    if (history.includes(`<task-id>${taskId}</task-id>`)) continue
+    const content = taskNotification(
+      taskId,
+      message.content[0].tool_use_id,
+      'stopped',
+      "Background shell command didn't finish before the previous session ended"
+    )
+    appendToTheQueueLog('enqueue', { content })
+    append([
+      {
+        type: 'user',
+        origin: { kind: 'task-notification' },
+        queueTranscriptOnly: true,
+        message: { role: 'user', content },
+        cwd
+      }
+    ])
+  }
+}
+
 // CC§1
 const startCwd = resumeId ? launchCwd : cwd
 
@@ -720,6 +747,7 @@ function startupTurn() {
       hook_event_name: 'SessionStart',
       source: 'resume'
     })
+    noteTheWorkCutOffBeforeThisResume()
     process.stdout.write(`\r\n[fake-claude] session ${sessionId} resumed in ${cwd}\r\n> `)
     return
   }
@@ -731,6 +759,7 @@ function startupTurn() {
     hook_event_name: 'SessionStart',
     source: jobDir ? 'fork' : 'startup'
   })
+  if (resumeId) noteTheWorkCutOffBeforeThisResume()
   // CC§9
   const launchName = argVal('--name')
   if (launchName && !resumeId) {
@@ -1661,6 +1690,55 @@ function handleLine(line, peerMessage) {
       { cwd, detached: true, stdio: 'ignore', env: { ...process.env, CLAUDE_JOB_DIR: itsJobDir } }
     )
     process.stdout.write(`\r\n[fake-claude] forked -> ${jobId}\r\n> `)
+    return
+  }
+  // CC§5 CC§8
+  if (text === '/branch' || text.startsWith('/branch ')) {
+    const left = sessionId
+    const history = fs
+      .readFileSync(transcript, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((record) => JSON.parse(record))
+      .filter(({ type }) => ['user', 'assistant', 'attachment', 'system'].includes(type))
+    const itsFirstPrompt = history.find(
+      ({ type, message }) => type === 'user' && typeof message.content === 'string'
+    ).message.content
+    const name = text.slice('/branch '.length).trim() || `${itsFirstPrompt} (Branch)`
+    fireHook('end', { session_id: left, transcript_path: transcript, cwd, reason: 'resume' })
+    sessionId = require('crypto').randomUUID()
+    transcript = path.join(path.dirname(transcript), sessionId + '.jsonl')
+    append(
+      history.map((record) => ({
+        ...record,
+        sessionId,
+        forkedFrom: {
+          sessionId: left,
+          messageUuid: record.uuid ?? require('crypto').randomUUID()
+        }
+      }))
+    )
+    append([
+      { type: 'custom-title', customTitle: name, sessionId },
+      { type: 'agent-name', agentName: name, sessionId }
+    ])
+    registerPeer(Date.now())
+    fireHook('start', {
+      session_id: sessionId,
+      transcript_path: transcript,
+      cwd,
+      hook_event_name: 'SessionStart',
+      source: 'fork',
+      session_title: name
+    })
+    const said = `Branched session. You're now in the new one. Back to the original: /resume ${left}`
+    append(
+      [
+        '<command-name>/branch</command-name>',
+        `<local-command-stdout>${said}</local-command-stdout>`
+      ].map((content) => ({ type: 'system', subtype: 'local_command', content, cwd }))
+    )
+    process.stdout.write(`\r\n[fake-claude] branched -> session ${sessionId}\r\n> `)
     return
   }
   // CC§5
