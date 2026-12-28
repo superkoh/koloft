@@ -174,7 +174,10 @@ describe('which pull requests take care of an issue', () => {
       () =>
         closers(
           { by: SAM, createdAt: YOUNG },
-          { repositories: 'only-listed', listedRepositories: [SHOP] },
+          {
+            repositories: 'only-listed',
+            repositoryLists: { 'only-listed': [SHOP], 'all-but-listed': [] }
+          },
           'acme/till'
         ),
       itIs(false, 'acme/till')

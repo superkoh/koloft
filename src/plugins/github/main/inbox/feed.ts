@@ -1,6 +1,7 @@
 import { LEAVES_WITHOUT_A_WORD, type InboxFeed, type WhyItIsGone } from '@core/inboxLine'
 import { thingIdOf } from '@shared/githubUrl'
 import type { GithubInboxSettings } from '../../shared/settings'
+import { isOnAChosenRepository, whereToSearch } from './chosenRepositories'
 import { askGithub, FieldNotKnown, type Answered, type AskGh } from './askGithub'
 import {
   aliasOf,
@@ -19,11 +20,11 @@ import {
   type StillWaits
 } from './queries'
 import { thingOf, wordsOf } from './thingOf'
-import { isOnAChosenRepository, kindNow, sameLogin, whyItLeft, type Owner } from './whatComesIn'
+import { kindNow, sameLogin, whyItLeft, type Owner } from './whatComesIn'
 
 export const THINGS_PER_ACCOUNT = 200
 const PER_PAGE = 100
-const PAGES_PER_SEARCH_WHEN_LEFT_OUT_THINGS_FILL_THEM = 5
+const PAGES_PER_SEARCH_WHEN_BOTS_FILL_THEM = 5
 const ITEMS_IN_ONE_ASK = 50
 
 export interface GithubFeedContext {
@@ -77,8 +78,6 @@ class Found {
 
   wanted(): Wanted[] {
     return [...this.items.values()].flatMap(({ item, kinds }) => {
-      const id = thingIdOf(item.url)
-      if (!id || !isOnAChosenRepository(id, this.settings)) return []
       const relation = {
         assigned: kinds.has('issue-assigned'),
         toReview: kinds.has('pull-to-review'),
@@ -118,15 +117,8 @@ export function githubFeed({
     now: number
   ): Promise<Wanted[]> => {
     const found = new Found(ctx.owner, s, now)
-    let pages = Object.entries(searchesFor(s, now)).map(([kind, search]): SearchPage => ({
-      kind: kind as Kind,
-      search
-    }))
-    for (
-      let nth = 0;
-      nth < PAGES_PER_SEARCH_WHEN_LEFT_OUT_THINGS_FILL_THEM && pages.length;
-      nth++
-    ) {
+    let pages = searchesFor(s, whereToSearch(s, ctx.host, ctx.owner.login), now)
+    for (let nth = 0; nth < PAGES_PER_SEARCH_WHEN_BOTS_FILL_THEM && pages.length; nth++) {
       const data = await askPages(ctx, pages)
       const next: (SearchPage & { oldest: number })[] = []
       for (const asked of pages) {

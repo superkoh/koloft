@@ -8,7 +8,13 @@ import { useStore } from '@renderer/store'
 import '@renderer/accounts.css'
 import { plugin } from '../plugin'
 import { accountLabel, GITHUB_HOST } from '../shared/accountLabel'
-import { LOOKS_EVERY_MIN, MY_PULLS_AFTER_HOURS, type GithubInboxSettings } from '../shared/settings'
+import {
+  LOOKS_EVERY_MIN,
+  MY_PULLS_AFTER_HOURS,
+  WAYS_TO_LIST,
+  type GithubInboxSettings,
+  type WayToList
+} from '../shared/settings'
 
 type OnOrOff = {
   [K in keyof GithubInboxSettings]: GithubInboxSettings[K] extends boolean ? K : never
@@ -22,15 +28,9 @@ const ISSUES_AND_OTHERS_PULLS: [OnOrOff, string, string?][] = [
   ['pullsToReview', 'Pull requests that ask for my review', 'By name, not through a team.']
 ]
 
-const WHICH: [GithubInboxSettings['repositories'], string][] = [
-  ['all', 'All'],
-  ['only-listed', 'Only these'],
-  ['all-but-listed', 'All except these']
-]
-
-const WHAT_THE_LIST_DOES = {
-  'only-listed': 'Nothing from any other repository comes in.',
-  'all-but-listed': 'Everything else comes in.'
+const LISTED: Record<WayToList, [string, string]> = {
+  'only-listed': ['Only these', 'Nothing from any other repository comes in.'],
+  'all-but-listed': ['All except these', 'Everything else comes in.']
 }
 
 const AFTER: [GithubInboxSettings['myPullsAfterHours'], string][] = [
@@ -126,33 +126,55 @@ function OneOf<T extends string | number>({
   )
 }
 
-function ListedRepositories({
-  which,
-  listed
-}: {
-  which: keyof typeof WHAT_THE_LIST_DOES
-  listed: string[]
-}): JSX.Element {
-  const { saveNow: _, ...field } = useDraftSavedWhenLeft(listed.join('\n'), (draft) => {
-    const listedRepositories = draft
+function ListedRepositories({ way }: { way: WayToList }): JSX.Element {
+  const lists = useStore((s) => s.settings.githubInbox.repositoryLists)
+  const { saveNow: _, ...field } = useDraftSavedWhenLeft(lists[way].join('\n'), (draft) => {
+    const names = draft
       .split('\n')
       .map((line) => line.trim())
       .filter(Boolean)
-    save({ listedRepositories })
-    return listedRepositories.join('\n')
+    save({
+      repositoryLists: { ...lists, [way]: names },
+      ...(names.length && { repositories: way })
+    })
+    return names.join('\n')
   })
-  const label = WHICH.find(([option]) => option === which)![1]
+  const [label, whatItDoes] = LISTED[way]
   return (
     <div className="set-row stack">
       <div className="set-lab">
         <b>{label}</b>
         <small>
-          One per line, as owner/name. {WHAT_THE_LIST_DOES[which]} For your company server, put its
-          address first: git.acme.com/owner/name.
+          One per line, as owner/name. {whatItDoes} For your company server, put its address first:
+          git.acme.com/owner/name.
         </small>
       </div>
       <textarea className="set-input" aria-label={label} rows={4} spellCheck={false} {...field} />
     </div>
+  )
+}
+
+function Repositories(): JSX.Element {
+  const { repositories, repositoryLists } = useStore((s) => s.settings.githubInbox)
+  const [nothingListedYet, setNothingListedYet] = useState<WayToList>()
+  const picked = nothingListedYet ?? repositories
+  const pick = (next: GithubInboxSettings['repositories']): void => {
+    const waitsForAName = next !== 'all' && !repositoryLists[next].length
+    setNothingListedYet(waitsForAName ? next : undefined)
+    if (!waitsForAName) save({ repositories: next })
+  }
+  return (
+    <>
+      <Row label="Repositories" hint="For every account above.">
+        <OneOf
+          label="Repositories"
+          options={[['all', 'All'], ...WAYS_TO_LIST.map((way) => [way, LISTED[way][0]] as const)]}
+          value={picked}
+          onPick={pick}
+        />
+      </Row>
+      {picked !== 'all' && <ListedRepositories key={picked} way={picked} />}
+    </>
   )
 }
 
@@ -191,17 +213,7 @@ export function GithubInboxSettingsBlock(): JSX.Element {
           onPick={(everyMin) => save({ everyMin })}
         />
       </Row>
-      <Row label="Repositories" hint="For every account above.">
-        <OneOf
-          label="Repositories"
-          options={WHICH}
-          value={inbox.repositories}
-          onPick={(repositories) => save({ repositories })}
-        />
-      </Row>
-      {inbox.repositories !== 'all' && (
-        <ListedRepositories which={inbox.repositories} listed={inbox.listedRepositories} />
-      )}
+      <Repositories />
       {ISSUES_AND_OTHERS_PULLS.map(turnOnOrOff)}
       <Row label="My own pull requests" hint="When no session is on them.">
         <OneOf

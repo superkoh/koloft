@@ -6,6 +6,7 @@ import { plugin } from '../../plugin'
 import { GITHUB_HOST } from '../../shared/accountLabel'
 import type { GithubInboxSettings } from '../../shared/settings'
 import { checkedOutBranch } from '../openItems'
+import { isOnAChosenRepository } from './chosenRepositories'
 import { HOUR_MS } from './queries'
 import type {
   ClosingPullNode,
@@ -17,7 +18,7 @@ import type {
   Said,
   Who
 } from './queries'
-import { isBot, isOnAChosenRepository, myPullNow, type Owner } from './whatComesIn'
+import { isBot, myPullNow, type Owner } from './whatComesIn'
 
 const MINUTE_MS = 60_000
 const DAY_MS = 24 * HOUR_MS

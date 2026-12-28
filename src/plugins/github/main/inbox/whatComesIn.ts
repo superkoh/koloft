@@ -1,4 +1,3 @@
-import { GITHUB_HOST } from '../../shared/accountLabel'
 import type { GithubInboxSettings } from '../../shared/settings'
 import { HOUR_MS, type Kind, type StillWaits, type StillWaitsNode, type Who } from './queries'
 
@@ -11,19 +10,6 @@ export interface Owner {
 export const isBot = (who: Who | null): boolean => who?.__typename === 'Bot'
 
 export const sameLogin = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
-
-const withItsServer = (repository: string): string =>
-  repository.split('/').length === 2 ? `${GITHUB_HOST}/${repository}` : repository
-
-export function isOnAChosenRepository(
-  thingId: string,
-  { repositories, listedRepositories }: GithubInboxSettings
-): boolean {
-  if (repositories === 'all') return true
-  const its = thingId.slice(0, thingId.lastIndexOf('#')).toLowerCase()
-  const isListed = listedRepositories.some((name) => withItsServer(name).toLowerCase() === its)
-  return isListed === (repositories === 'only-listed')
-}
 
 export type MyPull = 'comes-in' | 'comes-in-later' | 'never'
 

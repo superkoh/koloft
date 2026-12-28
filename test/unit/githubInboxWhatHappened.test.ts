@@ -261,8 +261,20 @@ describe('why a thing left GitHub’s list', () => {
   })
 
   it.each<[string, Partial<GithubInboxSettings>]>([
-    ['Only these', { repositories: 'only-listed', listedRepositories: ['acme/till'] }],
-    ['All except these', { repositories: 'all-but-listed', listedRepositories: ['Acme/Shop'] }]
+    [
+      'Only these',
+      {
+        repositories: 'only-listed',
+        repositoryLists: { 'only-listed': ['https://github.com/Acme/Till'], 'all-but-listed': [] }
+      }
+    ],
+    [
+      'All except these',
+      {
+        repositories: 'all-but-listed',
+        repositoryLists: { 'only-listed': [SHOP], 'all-but-listed': ['Acme/Shop'] }
+      }
+    ]
   ])(
     'its repository is left out by "%s": all its things leave without a word, one closed since too, those of another repository stay, and allowed again they are back',
     async (_which, leavesOutTheShop) => {
