@@ -83,7 +83,7 @@ export class ConnectorCommandRouter {
   ): ConnectorAccountMeta[] {
     const all = this.deps.accounts.listAccounts(connectorId)
     if (isButler) return all
-    const assigned = this.deps.accounts.accountsIn(workspaceKey, connectorId)
+    const assigned = this.deps.accounts.allBindings()[workspaceKey]?.[connectorId] ?? []
     return all.filter((a) => assigned.includes(a.id))
   }
 

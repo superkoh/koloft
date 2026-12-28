@@ -557,6 +557,44 @@ describe('ConnectorAccountChecks', () => {
 })
 
 describe('ConnectorCommandRouter', () => {
+  it('a session in a linked worktree of a submodule uses the accounts given to its own workspace, never those of the repository around the submodule', async () => {
+    const outerRepo = path.join(tmpDir, 'super')
+    const gitWorktreeMeta = path.join(outerRepo, '.git', 'modules', 'sub', 'worktrees', 'x')
+    const submoduleWorktree = path.join(tmpDir, 'sub-x')
+    fs.mkdirSync(gitWorktreeMeta, { recursive: true })
+    fs.mkdirSync(submoduleWorktree)
+    fs.writeFileSync(path.join(submoduleWorktree, '.git'), `gitdir: ${gitWorktreeMeta}\n`)
+    const itsKey = normalizeConnectorWorkspaceKey(submoduleWorktree)
+    expect(itsKey).not.toBe(outerRepo)
+    expect(normalizeConnectorWorkspaceKey(itsKey)).toBe(outerRepo)
+
+    const registry = new ConnectorRegistry([
+      manifest('mail-svc', [{ verb: 'mail', waitsForOwner: true }])
+    ])
+    registry.register(makeDef({ requiresSecret: false }))
+    const accounts = new ConnectorAccountStore({ file: () => path.join(tmpDir, 'connectors.json') })
+    for (const label of ['Outer', 'Own'])
+      accounts.addAccount({ id: label, connectorId: 'mail-svc', identityKey: label, label })
+    const router = new ConnectorCommandRouter({
+      registry,
+      accounts,
+      secrets: memorySecrets().store,
+      isPluginOn: () => true,
+      isButler: () => false
+    })
+    const draftIn = (cwd: string): Promise<AgentReply> =>
+      router.dispatch('mail-svc', ['draft', 'note'], makeCaller({ cwd }))
+
+    accounts.setAccountsIn(outerRepo, 'mail-svc', ['Outer'])
+    expect(await draftIn(submoduleWorktree)).toEqual({
+      exit: 1,
+      text: noWorkspaceAccountMessage('Mail Service')
+    })
+    accounts.setAccountsIn(submoduleWorktree, 'mail-svc', ['Own'])
+    expect(await draftIn(submoduleWorktree)).toEqual({ exit: 0, text: 'Own:draft note' })
+    expect(await draftIn(outerRepo)).toEqual({ exit: 0, text: 'Outer:draft note' })
+  })
+
   it('enforces switch, a workspace seeing and naming only the accounts it was given, the butler seeing all, workspaceOfTab, live changes of the given accounts, TOCTOU re-check, failure wrapping, and untrusted boundaries', async () => {
     const file = path.join(tmpDir, 'connectors.json')
     const mainRepo = path.join(tmpDir, 'app')

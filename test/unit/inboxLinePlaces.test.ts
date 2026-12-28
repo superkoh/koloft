@@ -63,7 +63,7 @@ describe('which workspace the new session of a card starts in', () => {
       ])
       expect(await press()).toEqual([])
       expect(startedIn()).toEqual([place.path])
-      expect(mac.started[0].task).toContain('Answer the mail')
+      expect(mac.started[0].task).toMatch(/Answer the mail$/)
       expect(koloft.waiting()).toEqual([])
     }
   )
@@ -213,7 +213,7 @@ describe('the tick', () => {
     await pick(SITE.path, true)
     expect(startedIn()).toEqual([SITE.path])
     expect(koloft.accountsUsedIn(SITE.path)).toEqual([work])
-    expect(mac.started[0].task).toContain('Answer the mail')
+    expect(mac.started[0].task).toMatch(/Answer the mail$/)
   })
 
   it('ticked: the workspace gets the account the tick named, also when another one would be named by now', async () => {
@@ -229,6 +229,22 @@ describe('the tick', () => {
     koloft.giveWorkspace(APP.path, home)
     await pick(SITE.path, true)
     expect(koloft.accountsUsedIn(SITE.path)).toEqual([work])
+  })
+
+  it('ticked, and the workspace was given another account that sees the thing too while the card was asking: the session is told the ticked one', async () => {
+    const seenByBoth = { workspaces: [APP.path, SITE.path] }
+    const { mac, koloft, work, press, pick } = await cardAbout(seenByBoth, [])
+    const home = koloft.connect(HOME)
+    mac.outside.box(HOME).arrives('offer', seenByBoth)
+    await nextLook()
+    koloft.giveWorkspace(APP.path, home)
+    expect((await press())[1].tick?.label).toBe(`Always use ${HOME} in site`)
+
+    koloft.giveWorkspace(SITE.path, work)
+    await pick(SITE.path, true)
+    expect(koloft.accountsUsedIn(SITE.path)).toEqual([work, home])
+    expect(mac.started[0].task).toContain(HOME)
+    expect(mac.started[0].task).not.toContain(WORK)
   })
 
   it('not ticked: the workspace keeps its account, and the session gets the words on the card, wrapped as the words of outsiders', async () => {
@@ -276,7 +292,7 @@ describe('the tick', () => {
     expect(koloft.accountsUsedIn(SITE.path)).toEqual([work])
   })
 
-  it('where the workspace uses another account of the same service: ticked, it uses both and later things of either start there at once; not ticked, it keeps the one it had; it never says that one is replaced', async () => {
+  it('where the workspace uses another account of the same service: ticked, it uses both and later things of either start there at once, each session told which account its card came in through; not ticked, it keeps the one it had; it never says that one is replaced', async () => {
     const { mac, koloft, work, mail, press, pick, startedIn } = await cardAbout({}, [])
     const home = koloft.connect(HOME)
     koloft.giveWorkspace(SITE.path, home)
@@ -304,5 +320,15 @@ describe('the tick', () => {
     await koloft.pressReply('for-work')
     await koloft.pressReply('for-home')
     expect(startedIn()).toEqual([APP.path, SITE.path, SITE.path, SITE.path])
+    const [, ticked, forWork, forHome] = mac.started.map((s) => s.task)
+    for (const [task, cameInThrough, other] of [
+      [ticked, WORK, HOME],
+      [forWork, WORK, HOME],
+      [forHome, HOME, WORK]
+    ]) {
+      expect(task).toContain('Answer the mail')
+      expect(task).toContain(cameInThrough)
+      expect(task).not.toContain(other)
+    }
   })
 })

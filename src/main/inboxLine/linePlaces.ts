@@ -73,10 +73,13 @@ export function linePlaces({
     return thing ? accountsThatSee(thing, source) : []
   }
 
-  const usesOneOf = (seen: LineAccount[], workspace: string): boolean => {
+  const theOneUsedIn = (workspace: string, seen: LineAccount[]): LineAccount | undefined => {
     const used = accounts.usedIn(workspace)
-    return seen.some((a) => used.includes(a.id))
+    return seen.find((a) => used.includes(a.id))
   }
+
+  const usesOneOf = (seen: LineAccount[], workspace: string): boolean =>
+    theOneUsedIn(workspace, seen) !== undefined
 
   const whereToStart = (
     card: Readonly<InboxCard>,
@@ -123,10 +126,36 @@ export function linePlaces({
       wrapUntrustedOutput(textOfCard(card))
     ].join('\n\n')
 
+  const taskFor = (
+    card: Readonly<InboxCard>,
+    action: Readonly<InboxAction>,
+    seen: LineAccount[],
+    workspace: string
+  ): string | undefined => {
+    const account = theOneUsedIn(workspace, seen)
+    if (!account) return taskFromTheCard(card, action, seen[0])
+    if (accounts.usedIn(workspace).length === 1) return undefined
+    return `${action.run.task}\n\nThis card came in through the ${service} account ${account.label}. This workspace uses several.`
+  }
+
   const whereItsWorkIs = async (card: Readonly<InboxCard>, workspace: string): Promise<string> => {
     const { workspaces, branches } = thingOf(card.key) ?? {}
     if (!branches || !workspaces?.includes(workspace)) return workspace
     return (await folderOnBranch(workspace, branches)) ?? workspace
+  }
+
+  const startIn = async (
+    card: Readonly<InboxCard>,
+    action: Readonly<InboxAction>,
+    seen: LineAccount[],
+    workspace: string
+  ): Promise<LineStartResult> => {
+    const task = taskFor(card, action, seen, workspace)
+    return {
+      ok: true,
+      workspace: await whereItsWorkIs(card, workspace),
+      ...(task !== undefined && { task })
+    }
   }
 
   return {
@@ -144,17 +173,14 @@ export function linePlaces({
       if (!picked) {
         const where = whereToStart(card, seen)
         return 'start' in where
-          ? { ok: true, workspace: await whereItsWorkIs(card, where.start) }
+          ? startIn(card, action, seen, where.start)
           : { ok: false, why: 'Add a workspace to the sidebar first.' }
       }
       const { workspace } = picked
       const ticked = namedInTheTick.get(card.key) ?? seen[0]
       if (picked.ticked && !(await accounts.useIn(workspace, ticked.id)))
         return { ok: false, why: `Koloft could not assign ${ticked.label} to that workspace.` }
-      const folder = await whereItsWorkIs(card, workspace)
-      return usesOneOf(seen, workspace)
-        ? { ok: true, workspace: folder }
-        : { ok: true, workspace: folder, task: taskFromTheCard(card, action, seen[0]) }
+      return startIn(card, action, picked.ticked ? [ticked, ...seen] : seen, workspace)
     }
   }
 }
