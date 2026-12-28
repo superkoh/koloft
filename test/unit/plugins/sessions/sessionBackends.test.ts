@@ -25,7 +25,8 @@ import type {
   BackendSessionInfo,
   BackendSessionRow,
   CreateTabOptions,
-  SessionResumeRequest
+  SessionResumeRequest,
+  SessionResumeResult
 } from '@shared/types'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { agentManifest } from '@core/agent/registry'
@@ -345,6 +346,49 @@ describe('session backend boundary', () => {
     expect(resume.mock.calls.map(([r]) => r.quietTurnEnds)).toEqual([true, false])
     expect(create.mock.calls.map(([o]) => o.quietTurnEnds)).toEqual([true, false, true, true])
   })
+
+  it.each(SESSION_BACKENDS)(
+    'a %s session that is being opened again shows that opening as under way until it ends, well or not; a second request meanwhile reaches the agent as the owner chose it, gets its own result and leaves the one under way alone',
+    async (backend) => {
+      const registry = new SessionBackends(lifecycle())
+      const openings: PromiseWithResolvers<SessionResumeResult>[] = []
+      const resume = vi.fn((_: SessionResumeRequest) => {
+        openings.push(Promise.withResolvers())
+        return openings.at(-1)!.promise
+      })
+      registry.register({ ...stubBackend(backend), resume })
+      const sessionId = sessionKey({
+        backendId: backend,
+        sourceId: 'local',
+        nativeSessionId: 'one'
+      })
+      const chosen = { sessionId, cwd: '/repo/main', mode: 'main' as const }
+      const tab = (id: string) => ({ ok: true as const, id, cwd: '/repo' })
+
+      for (const ending of ['opened', 'failed']) {
+        openings.length = 0
+        expect(registry.resumeUnderWay(sessionId)).toBeUndefined()
+        const first = registry.resume({ sessionId, cwd: '/repo', mode: 'direct' })
+        const underWay = registry.resumeUnderWay(sessionId)
+        const second = registry.resume(chosen)
+        expect(openings).toHaveLength(2)
+        expect(resume.mock.lastCall![0]).toMatchObject(chosen)
+
+        openings[1].resolve(tab('second-tab'))
+        await expect(second).resolves.toEqual(tab('second-tab'))
+        expect(registry.resumeUnderWay(sessionId)).toBe(underWay)
+
+        if (ending === 'opened') openings[0].resolve(tab('first-tab'))
+        else openings[0].reject(new Error('no account'))
+        const [ofFirst, followed] = await Promise.allSettled([first, underWay])
+        expect(ofFirst).toMatchObject(
+          ending === 'opened' ? { value: tab('first-tab') } : { reason: new Error('no account') }
+        )
+        expect(followed).toEqual(ofFirst)
+      }
+      expect(registry.resumeUnderWay(sessionId)).toBeUndefined()
+    }
+  )
 
   it('while the owner has turned off sessions asking what’s next, a session of any agent the owner starts or resumes is not told to end its turns asking, and once it is back on the next one is', async () => {
     const registry = new SessionBackends(lifecycle())

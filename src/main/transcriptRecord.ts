@@ -93,6 +93,7 @@ export interface TranscriptRecord {
   aiTitle?: string
   customTitle?: string
   relocatedCwd?: string
+  permissionMode?: string
   worktreeSession?: Record<string, unknown> | null
 }
 

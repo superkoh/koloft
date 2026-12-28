@@ -84,6 +84,7 @@ export function stubBackend(
     worktreeExitWatch: () => undefined,
     showsAPanel: async () => undefined,
     stopBackground: async () => null,
+    stopInBackground: async () => null,
     send: async () => 'taken' as const,
     mightNotTakeAMessageNow: async () => false,
     handOverLaunch: (): never => {

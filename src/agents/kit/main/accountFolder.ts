@@ -33,3 +33,39 @@ function whyNotSetUp(code: string | undefined, where: string, message: string): 
     return `Koloft may not write to ${where}. Fix its permissions, then try again.`
   return `${where} could not be changed (${message}).`
 }
+
+export const BEFORE_SHARED = '.before-shared'
+
+const isFolder = (at: string): boolean => fs.statSync(at).isDirectory()
+
+const holds = (folder: string, inside: string): boolean =>
+  `${fs.realpathSync(inside)}${path.sep}`.startsWith(`${folder}${path.sep}`)
+
+function canBeCopied(own: string, owners: string): boolean {
+  if (!fs.existsSync(own)) return false
+  const real = fs.realpathSync(own)
+  if (holds(real, path.dirname(own)) || holds(real, path.dirname(owners))) return false
+  if (!isThere(owners)) return true
+  return fs.existsSync(owners) && isFolder(own) && isFolder(owners)
+}
+
+export function shareFolderOrLeaveItAsItWas(own: string, owners: string): void {
+  try {
+    fs.mkdirSync(owners, { recursive: true, mode: 0o700 })
+    const there = fs.lstatSync(own, { throwIfNoEntry: false })
+    if (there) {
+      const kept = `${own}${BEFORE_SHARED}`
+      const sameFolder = fs.realpathSync(own) === fs.realpathSync(owners)
+      if (there.isSymbolicLink() || sameFolder || fs.existsSync(kept)) return
+      fs.cpSync(own, owners, {
+        recursive: true,
+        dereference: true,
+        filter: canBeCopied
+      })
+      fs.renameSync(own, kept)
+    }
+    fs.symlinkSync(owners, own)
+  } catch {
+    return
+  }
+}

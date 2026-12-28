@@ -5,6 +5,7 @@ import path from 'path'
 import { spawnSync } from 'child_process'
 import { REMOTE_OPEN_SHIM } from '../../src/main/openShimScript'
 import { REMOTE_AGENT_SHIM } from '../../src/main/agentShim'
+import { envOfABackgroundJob, envOfAForkCopy } from './helpers/backgroundJob'
 
 let home: string
 let cwd: string
@@ -39,7 +40,8 @@ afterEach(() => {
 
 function runShim(
   args: string[],
-  tabId = 'tab-1'
+  tabId = 'tab-1',
+  jobEnv: Record<string, string> = {}
 ): { stdout: string; requests: unknown[]; realArgs: string[] | null } {
   const openOut = path.join(home, 'open-out')
   const res = spawnSync(path.join(binDir, 'open'), args, {
@@ -49,7 +51,8 @@ function runShim(
       PATH: [binDir, realOpenDir, '/usr/bin', '/bin'].join(':'),
       PWD: cwd,
       KOLOFT_TAB_ID: tabId,
-      OPEN_OUT: openOut
+      OPEN_OUT: openOut,
+      ...jobEnv
     },
     encoding: 'utf8',
     timeout: 5000
@@ -83,6 +86,20 @@ describe('open on a remote machine', () => {
     expect(runShim(['http://localhost:5173/a']).requests).toEqual([
       expect.objectContaining({ reply: false, argv: ['open', 'http://localhost:5173/a'] })
     ])
+  })
+
+  // CC§5
+  it('a page or file a background copy opens goes to the real open and asks Koloft nothing; one a background session that is no copy opens still goes to Koloft', () => {
+    for (const target of ['page.html', 'https://a.example/'])
+      expect(runShim([target], 'tab-1', envOfAForkCopy())).toEqual({
+        stdout: '',
+        requests: [],
+        realArgs: [target]
+      })
+    expect(
+      runShim(['http://localhost:5173/a'], 'tab-1', envOfABackgroundJob({ state: 'running' }))
+        .requests
+    ).toEqual([expect.objectContaining({ argv: ['open', 'http://localhost:5173/a'] })])
   })
 
   it('outside a Koloft tab it hands the call to the real open', () => {

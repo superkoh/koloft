@@ -2740,6 +2740,39 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   `sandbox_mode = "danger-full-access"` gave the child its instructions, and the MCP program never
   started. The source of both (`core/src/agent/role.rs`) takes only the instructions, the model and
   its settings from the file, and features and skills it turns off.
+- **What `/new` names after a pick, and what beats the server's own `-c`** (2026-12-28,
+  0.161.0 and 0.180.0, the linux-arm64 npm packages in a container with no network, a made-up
+  model provider, one run per cell).
+  - The TUI over `--remote`, in a resumed session. 0.180.0: with nothing picked, `/new` sends
+    `thread/start` with `approvalPolicy`, `approvalsReviewer`, `sandbox` and `permissions`
+    all null. Full Access picked in `/permissions` sends `thread/settings/update` with
+    `approvalPolicy:"never"`, `sandboxPolicy:null`, `permissions:":danger-full-access"`, and
+    each later `/new` names the same `approvalPolicy` and `permissions`, with `sandbox:null`.
+    0.161.0: with nothing picked `/new` already names `on-request` and `sandbox:"read-only"`,
+    though the resumed session ran in `workspace-write`; "Approve for me" picked sends the
+    same kind of update (`permissions:":workspace"`), and each later `/new` names it as
+    `sandbox:"workspace-write"` with `permissions:null`. Neither sent a
+    `thread/settings/update` without a pick, at the start, on the resume or for a turn.
+  - `app-server -c approval_policy="never" -c sandbox_mode="danger-full-access"`, both
+    versions the same: a `thread/start` that names nothing answers `never` /
+    `dangerFullAccess`, also when the account's `config.toml` has a `default_permissions` of
+    its own. One that names `on-request` or `untrusted` or a `granular` table with
+    `sandbox:"read-only"` or `"workspace-write"`, or `permissions` with a built-in profile or
+    the account's own one, gets what it names. The other way round, `never` and
+    `danger-full-access` named on a server started without them win over the account's own
+    profile.
+  - `default_permissions` in one file and `sandbox_mode` in the other, the account's and a
+    trusted project's: the project's word won in all four mixes tried (each way round, the
+    project stricter or wider), both versions.
+  - A thread made with explicit `on-request` / `read-only` on that `never` /
+    `danger-full-access` server, one turn, then resumed: unchanged on both versions while the
+    same server runs, also after `thread/unsubscribe`. Resumed by a new server with the same
+    `-c` it stayed read-only on 0.180.0 and came back `dangerFullAccess` on 0.161.0. One made
+    with `on-request` / `workspace-write` came back `dangerFullAccess` on both. Naming the two
+    in `thread/resume` kept each as it was made, on both. A thread whose limits were last set by
+    `permissions` (in `thread/start`, or a `thread/settings/update` as a `/permissions` pick
+    sends) came back as set with nothing named, on both. A `thread/fork` of each goes the same
+    way: as wide as the resume when it names nothing, as made when it names the two.
 
 ## 12. Files a turn touched, and a command that opens a file
 
@@ -4636,6 +4669,33 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   commands starting with \`touch\``) and no file appeared. So a home Koloft makes per
   account sees the owner's own global instructions, skills and command rules only if it
   links them from the owner's home.
+- **A rules file that is a link is skipped without a word; a `rules` folder that is a link,
+  and a copied file, are read.** 2026-12-28, Codex CLI 0.180.0, `codex exec` with a throwaway
+  `HOME` and `CODEX_HOME` and a stand-in Responses server whose model runs `touch made.txt`,
+  one run per cell; the owner's `default.rules` held `prefix_rule(pattern=["touch"],
+  decision="forbidden")`:
+
+  | in `$CODEX_HOME` | macOS | Linux (Docker, Debian 12) |
+  |---|---|---|
+  | no rules | file made | file made |
+  | `rules/` a real folder, `owners-default.rules` a link to the owner's file | file made | file made |
+  | `rules/` a link to the owner's folder | refused | not tried |
+  | `rules/owners-default.rules` a copy, beside a `default.rules` that allows `touch` | refused | refused |
+
+  A rules file whose name starts with a dot (`.work.rules`) was read too (macOS).
+  Same day, macOS, `codex app-server` under `approvalPolicy: "untrusted"`:
+  `acceptWithExecpolicyAmendment` ("don't ask again") appended its `prefix_rule` to
+  `rules/default.rules`. With `rules/` a link that was the owner's own file, and the link
+  stayed; beside a copied `owners-default.rules` Codex made a `default.rules` in the home and
+  the copy, the other rule file and the owner's file stayed as they were. A rules file that
+  does not parse makes `codex exec` stop ("Error loading rules"), while an app-server sends a
+  `configWarning` "Error parsing rules; custom rules not applied." and runs with none of the
+  folder's rules, a good file beside it too; in the TUI that warning is behind "1 warning · f2
+  to view" and names the file. Koloft dependents:
+  `FOLDERS_EVERY_HOME_SHARES` in `src/agents/codex/main/codexAccounts.ts` links the folder on
+  the Mac; `COPY_THE_OWNERS_OWN_COMMAND_RULES` in `src/agents/codex/main/codexMachine.ts`
+  copies each file at a tab's start on a machine, as Koloft's own `koloft-browser.rules` must
+  not land in the owner's folder.
 - **No folder of Markdown files is read as instructions.** 2026-12-03, Codex CLI 0.169.0
   (Homebrew, macOS), `codex exec --skip-git-repo-check hi` with `env -i`, a throwaway
   `HOME` and `CODEX_HOME`, and a custom provider pointed at a fake Responses server that
@@ -4797,6 +4857,29 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   binary's strings name `.codex/agents` beside `.codex/config.toml` and
   `.agents/skills`, and a crate `codex_agent_roles`. A role file is TOML; whether a
   `.md` there is read was not probed.
+  2026-12-28, 0.180.0, the set-up of the rules entry above, the role's description looked for
+  in the `spawn_agent` tool of the first request: `$CODEX_HOME/agents/` as a real folder, as
+  a link to a folder, and as a real folder holding a link to the role file (this one on Linux
+  too) all gave the role, and so did a role in a folder inside it. An empty folder and a link
+  whose target is gone gave none and no warning. With `config_file = "agents/ferret.toml"`
+  under `[agents.ferret]` in a `config.toml` that is itself a link, the path is taken from
+  `$CODEX_HOME`, not from where the link leads: without `agents/` there, "Ignoring malformed
+  agent role definition: agents.ferret.config_file must point to an existing file at
+  <CODEX_HOME>/agents/ferret.toml"; with the folder linked, the role.
+  Those runs used `gpt-5`; with `gpt-5.5` the first request held no spawn tool and no role,
+  only a `tool_search` tool, until `features.multi_agent_v2 = true` put `spawn_agent` and the
+  role in it.
+- **A color theme is read from `$CODEX_HOME/themes/<name>.tmTheme` of the screen's own home,
+  and one that is not there says nothing.** 2026-12-28, codex-cli 0.180.0 on macOS, the TUI in
+  a python pty at 120×40, `[tui] theme = "mine"` in a linked `config.toml`, a theme whose
+  keyword color is `#123456`, a stand-in reply holding a Rust code block, one run per cell.
+  The code was drawn in that color with `themes/` a real folder, a link to a folder, or a
+  real folder holding a link to the file. With no `themes/` in the home, and with no such
+  file anywhere, it was drawn in other colors, with no more warnings on the screen than with
+  the theme there. With `--remote` to an app-server on another `CODEX_HOME` that had no
+  `themes/`, the TUI's own home was enough. Koloft dependents:
+  `FOLDERS_SHARED_WHEN_THEY_CAN_BE` in `src/agents/codex/main/codexAccounts.ts` (agents,
+  themes) and `LINK_THE_OWNERS_OWN_AGENT_ROLES` in `src/agents/codex/main/codexMachine.ts`.
 - **Hooks:** `-c 'hooks.SessionStart=[{hooks=[{type="command",command=…}]}]'` shows in
   `hooks/list` with source `sessionFlags` and `trustStatus: "untrusted"`, and does not
   run. `-c 'hooks.state."<key>".trusted_hash=…'` did not change that. The same

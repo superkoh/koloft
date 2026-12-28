@@ -3,6 +3,7 @@ import {
   WHAT_PLAYWRIGHT_CLI_IS_ASKED,
   runPlaywrightCliOnThePageItHad
 } from '../playwrightCliReconnect'
+import { REFUSE_A_BACKGROUND_COPY } from '../openShimScript'
 import { dependencies } from '../../../package.json'
 import {
   KOLOFT_FOLDER_IN_HOME,
@@ -50,6 +51,7 @@ export const exportTheAddressIn = (
 
 // PLATFORM§17 PLATFORM§33 CODEX§26
 export const MACHINE_PLAYWRIGHT_CLI = `#!/bin/sh
+${REFUSE_A_BACKGROUND_COPY}
 writable() { mkdir -p "$1" 2>/dev/null && touch "$1/.koloft-writable.$$" 2>/dev/null && rm -f "$1/.koloft-writable.$$"; }
 refuse_unwritable() {
   echo "koloft: playwright-cli did not run: this command cannot write $1, which it needs to start a browser. Run playwright-cli open as a command of its own, with nothing else in the same command." >&2
