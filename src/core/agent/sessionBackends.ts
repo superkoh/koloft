@@ -319,21 +319,20 @@ export class SessionBackends {
     return !this.ownerWantsWhatIsNextAsked() || (!!sessionId && this.endsItsTurnsQuietly(sessionId))
   }
 
-  isResuming(sessionId: string): boolean {
-    return this.resuming.has(sessionId)
+  resumeUnderWay(sessionId: string): Promise<SessionResumeResult> | undefined {
+    return this.resuming.get(sessionId)
   }
 
   resume(request: SessionResumeRequest): Promise<SessionResumeResult> {
     const { sessionId } = request
-    const underWay = this.resuming.get(sessionId)
-    if (underWay) return underWay
     const owner = this.ownerOfSession(sessionId)
     if (!owner) return Promise.resolve({ ok: false, code: 'invalid-args' })
     const quietTurnEnds = request.quietTurnEnds || this.isToldToEndQuietly(sessionId)
-    const resumed = owner
-      .resume({ ...request, quietTurnEnds })
-      .finally(() => this.resuming.delete(sessionId))
+    const resumed = owner.resume({ ...request, quietTurnEnds })
+    if (this.resuming.has(sessionId)) return resumed
     this.resuming.set(sessionId, resumed)
+    const over = (): void => void this.resuming.delete(sessionId)
+    void resumed.then(over, over)
     return resumed
   }
 
