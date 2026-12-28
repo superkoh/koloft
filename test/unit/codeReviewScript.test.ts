@@ -24,16 +24,19 @@ function fakeClaudeAnswering(
     answer,
     JSON.stringify({ type: 'result', is_error: isError, num_turns: 0, result, ...more })
   )
-  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\ncat "${answer}"\nexit ${exitCode}\n`, {
-    mode: 0o755
-  })
+  const memorySwitch = 'printf "%s\\n" "$CLAUDE_CODE_DISABLE_AUTO_MEMORY"'
+  fs.writeFileSync(
+    path.join(bin, 'claude'),
+    `#!/bin/sh\n${memorySwitch} >> "${bin}/memory-switch"\ncat "${answer}"\nexit ${exitCode}\n`,
+    { mode: 0o755 }
+  )
   return bin
 }
 
-function runScript(bin: string): ReturnType<typeof spawnSync> {
+function runScript(bin: string, env: NodeJS.ProcessEnv = {}): ReturnType<typeof spawnSync> {
   return spawnSync(process.execPath, [script, 'origin/main...HEAD'], {
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` }
+    env: { ...process.env, ...env, PATH: `${bin}:/usr/bin:/bin` }
   })
 }
 
@@ -99,5 +102,11 @@ describe('scripts/code-review.mjs', () => {
     const r = runScript(fakeClaudeAnswering('```json\n[]\n```'))
     expect(r.status).toBe(0)
     expect(r.stdout).toMatch(/\b([1-9]\d*) of \1 reviews finished\./)
+  })
+
+  it("runs every review with Claude Code's auto memory off, even when started from an environment that turns it on", () => {
+    const bin = fakeClaudeAnswering('```json\n[]\n```')
+    runScript(bin, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '0' })
+    expect(fs.readFileSync(path.join(bin, 'memory-switch'), 'utf8')).toMatch(/^(1\n)+$/)
   })
 })
