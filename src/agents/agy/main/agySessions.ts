@@ -374,6 +374,7 @@ interface AgyRun extends StoredRun {
   wokenBySend?: Map<string, { id: string; prev: 'working' | 'waiting' }[]>
   askingCommands?: boolean
   askCommandsAgain?: { run: boolean; pruneFor?: string }
+  endedSinceAsked?: Set<string>
   remoteCountAskedAbout?: string
   countsTasks?: boolean
   waiting?: AgyAsk
@@ -1865,6 +1866,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const conversations = new Set([...asked].map((id) => id.split('/')[0]))
     if (!conversations.size) return
     run.askingCommands = true
+    run.endedSinceAsked = new Set()
     const ids = [...conversations]
     void Promise.allSettled(ids.map((id) => backgroundTasks(id)))
       .then((lists) => {
@@ -1896,7 +1898,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   ): void {
     const live = new Set(tasks.map((t) => t.taskId))
     const endedWhileAsked = (id: string): boolean =>
-      !!run.remote && !!asked?.has(id) && !run.commands?.has(id) && !run.schedules?.has(id)
+      run.remote
+        ? !!asked?.has(id) && !run.commands?.has(id) && !run.schedules?.has(id)
+        : !!asked && !!run.endedSinceAsked?.has(id)
     for (const task of tasks) {
       if (endedWhileAsked(task.taskId)) continue
       const richLabel = (task.description || task.toolSummary || '').slice(
@@ -3133,6 +3137,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       !run.info ||
       conversationId === activeMainId ||
       this.isAttributedChild(run, hook, activeMainId)
+    if (event === 'PostToolUse') run.endedSinceAsked?.add(taskId)
     if (name === 'run_command') {
       if (event === 'PreToolUse' && belongs) {
         const label =
@@ -3217,6 +3222,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     } else if (event === 'PostToolUse' && argOf(args, 'Action') === 'kill' && !input.error) {
       const killed = argOf(args, 'TaskId') ?? ''
       const id = killed.includes('/') ? killed : `${conversationId}/${killed}`
+      run.endedSinceAsked?.add(id)
       if (schedules.delete(id)) changed = true
       if (run.commands?.delete(id)) changed = true
     }
@@ -4041,6 +4047,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     } catch {
       return 'Antigravity could not stop that command.'
     }
+    run.endedSinceAsked?.add(itemId)
     this.dropTasks(run, [itemId], [])
     return null
   }

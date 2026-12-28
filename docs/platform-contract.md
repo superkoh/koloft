@@ -2278,7 +2278,7 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   a job an interactive shell put in a group of its own is not in it. macOS `pgrep` has
   no session-id filter (`-s`), so the whole session cannot be listed that way.
 - **`write()` text a program does not read stays in node-pty's own queue, and only
-  emptying that queue stops it.** Read in the node-pty 1.2.0-beta.19 source and measured
+  stopping that queue ends it.** Read in the node-pty 1.2.0-beta.19 source and measured
   2026-12-21 (Electron 43.9.1 run as node, macOS 27.2): on Unix `write()` goes through
   `CustomWriteStream` (`lib/unixTerminal.js`), which on `EAGAIN` tries the raw fd number
   again on the next `setImmediate`, about 100 000 times a second; it gives up only on
@@ -2293,10 +2293,17 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   - `destroy()`: it clears only the pending `setImmediate`; the write already in flight
     comes back `EAGAIN` and queues the next one, on the fd `destroy()` just closed —
     `EBADF` in 10 of 10 runs.
-  - Emptying `_writeStream._writeQueue` before `kill()`: 0 writes after it and no error,
-    10 of 10 runs.
-
-  No run of 40+ saw the queued text reach a new pty given the same fd number.
+  - Emptying `_writeStream._writeQueue` before `kill()`: no new write starts, but one
+    `fs.write` can already be on its way in a worker thread, and nothing calls it back.
+    Measured 2026-12-28 (node-pty 1.2.0-beta.19, macOS 27.2): on a busy Mac 1 of 36
+    closes logged `EIO`; with that write held for 5–300 ms, 4 of 4 logged `EBADF`; held
+    until another terminal had opened with the same fd number, it put 64 528 bytes of the
+    closed terminal's paste into that one.
+  - Every write, and every new try after `EAGAIN`, begins in
+    `_writeStream._processWriteQueue`, which also runs once the write on its way is back,
+    done or with `EAGAIN`; any other error empties the queue and calls nothing. So `kill()`
+    called from there, in place of the next write, comes after the last one, and is not
+    called if that last one fails because the terminal is already gone.
 - **node-pty cannot open a terminal from inside `app.asar.unpacked`.** It turns the first
   `app.asar` in its own folder's path into `app.asar.unpacked` to find `spawn-helper`
   (`lib/unixTerminal.js`), so a copy already loaded from `app.asar.unpacked` looks in
