@@ -1692,20 +1692,11 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
-    const itsTurn = event && this.mainTurnShownBy(obj.tabId, event, obj.promptId)
-    if (itsTurn && this.d.tracker.readItsEscBefore(obj.tabId, itsTurn))
-      void this.d.tracker.turnWasStopped(obj.tabId, itsTurn)
-  }
-
-  // CC§2 CC§14
-  private mainTurnShownBy(
-    tabId: string,
-    event: SessionEvent,
-    promptId: string | undefined
-  ): string | undefined {
-    if (event.type === 'asked') return event.ask.agent_id ? undefined : event.ask.prompt_id
-    if (event.type === 'notify') return this.asks.aHelperAsks(tabId) ? undefined : promptId
-    return event.type === 'prompt' ? promptId : undefined
+    // CC§2 CC§14
+    const showsItsMainTurnGoingOn =
+      event?.type === 'prompt' || (event?.type === 'notify' && !this.asks.aHelperAsks(obj.tabId))
+    if (showsItsMainTurnGoingOn && obj.promptId)
+      void this.d.tracker.endTheTurnIfItsEscWasReadBefore(obj.tabId, obj.promptId)
   }
 
   // CC§13

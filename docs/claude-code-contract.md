@@ -1130,9 +1130,9 @@ Unless a bullet below says more, it is inferred, not checked.
   `src/agents/claude/main/sessionTracker.ts`) compares the interrupt record's time with
   the turn's time on this Mac (issues #3342 and #3748). From 2.1.335 on the `Interrupt`
   hook's log line carries `prompt_id`, and a turn is matched by that id instead. The prompt
-  and notification lines carry it too: when the id is of a turn whose interrupt record was
-  read before, Koloft ends that turn as the `Interrupt` hook does, so a version without that
-  hook does not stay "working" (`readItsEscBefore`). A remote machine runs the same hook script
+  and notification lines carry it too: when the transcript shows that turn before the last
+  interrupt record, and no turn after it, Koloft ends it as the `Interrupt` hook does, so a
+  version without that hook does not stay "working" (`endTheTurnIfItsEscWasReadBefore`). A remote machine runs the same hook script
   (`claudeMachinePackage.ts` ships `HOOK_SCRIPT`), and its hook log and transcript are
   copied to the Mac by rsync (`src/main/remote/sync.ts`), so a field the script adds would
   reach a remote tab the same way (read from the code, not run in a remote tab).

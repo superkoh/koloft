@@ -12,7 +12,6 @@ export interface AskPayload {
   tool_name?: string
   tool_input?: Record<string, unknown>
   agent_id?: string
-  prompt_id?: string
   cwd?: string
 }
 
