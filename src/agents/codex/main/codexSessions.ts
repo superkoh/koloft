@@ -105,11 +105,14 @@ import {
   hookOverrides,
   EVERY_KEY_SHOWS_AT_ONCE,
   launchChoiceArgs,
+  CODEX_SETTLED_THE_PROJECT_ITSELF,
   limitsWithoutTheProject,
+  namesLimits,
   machineUsersOwnCodexFolder,
   NO_UPDATE_NOTICE_AT_START,
   permissionConfig,
   permissionsWithNonePicked,
+  withItsProfileAsTheSandbox,
   playwrightCacheRootOverride,
   projectSettings,
   playwrightMcpOverrides,
@@ -132,7 +135,13 @@ import {
   foldersToHold,
   heldInARequest,
   heldOverride,
+  isAPickNeverToAsk,
+  limitsNamedOverItsServers,
   limitsOfANewThread,
+  namedLimits,
+  namesThePick,
+  runsUnasked,
+  type PickedLimits,
   limitsTheProjectGave,
   noLongerAsksAboutEachCommand,
   projectLayers,
@@ -577,6 +586,8 @@ interface CodexRun extends StoredRun {
   lookedJustBeforeItsStart?: { cwd: string; at: number }
   thePersonLetsApprove: string
   startsWhatWaited?: boolean
+  tookUpAConversation?: boolean
+  permissionOfEachItLeft: Record<string, LaunchPermission>
 }
 
 interface CodexTabFacts {
@@ -586,6 +597,9 @@ interface CodexTabFacts {
   heldBack?: string
   thePersonLetsApprove?: string
   approverPickedInThisTab?: string
+  limitsPickedInThisTab?: PickedLimits
+  tookUpAConversation?: boolean
+  permissionOfEachItLeft?: Record<string, LaunchPermission>
   cwd: string
   workspace: string
   resourceId?: string
@@ -666,6 +680,10 @@ interface ProjectHere extends ConfigRead {
 }
 
 const A_LOOK_STAYS_FRESH_MS = 5000
+
+// CODEX§11
+const itsServerMayNameLimits = ({ serverKey, tabId, serverOptions }: CodexRun): boolean =>
+  (!!serverKey && serverKey !== tabId) || namesLimits(serverOptions?.configOverrides)
 
 const limitsWhileHeld = (
   { permission }: Pick<CodexRun, 'permission'>,
@@ -866,6 +884,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         return
       }
       if (!bound || bound.explicitStop || bound.stopping) return
+      this.takePermissionOfTheConversationOnScreen(bound, event)
       void this.settleApproverOnce(bound, event)
       void this.settleLimitsAfterTheAnswer(bound, event)
       void this.learnCommandsStillRunning(bound, event.thread.id)
@@ -911,6 +930,103 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           )
           .catch(() => undefined)
     }
+  }
+
+  // ADR-0065
+  private takePermissionOfTheConversationOnScreen(
+    run: CodexRun,
+    { thread, change, limits, forkedNowFrom }: Omit<ThreadOpened, 'type'>
+  ): void {
+    const isTheOneItTookUp = !run.info && change === 'switch'
+    const staysOnScreen = run.info?.nativeSessionId === thread.id
+    if (!run.tookUpAConversation || isTheOneItTookUp || staysOnScreen || forkedNowFrom) return
+    const left = run.info?.nativeSessionId
+    if (left) run.permissionOfEachItLeft[left] = run.permission
+    const unasked = runsUnasked(limits)
+    const asks = limits.approvalPolicy != null && !unasked
+    const [meant, itDiffers] =
+      change === 'switch'
+        ? [this.permissionKeptBy(run, thread.id), asks]
+        : [this.permissionOfANewTab(), !unasked]
+    run.permission = meant === 'bypass' && itDiffers ? 'default' : meant
+    run.bypassing =
+      run.permission === 'bypass' ||
+      (unasked && isAPickNeverToAsk(run.observer.limitsPickedInThisTab))
+  }
+
+  private permissionOfANewTab(): LaunchPermission {
+    return this.deps.skipPermissions() ? 'bypass' : 'default'
+  }
+
+  private permissionKeptBy(
+    { machine, permissionOfEachItLeft }: CodexRun,
+    threadId: string
+  ): LaunchPermission {
+    return (
+      permissionOfEachItLeft[threadId] ??
+      this.permissionAResumeKeeps(this.keyOf(threadId, machine)) ??
+      'default'
+    )
+  }
+
+  // ADR-0065
+  private permissionItOpensWith(
+    run: CodexRun,
+    method: string,
+    params: Record<string, unknown>
+  ): LaunchPermission {
+    const threadId = nonEmptyString(params.threadId)
+    const leavesTheOneOnScreen =
+      !!run.tookUpAConversation &&
+      !!run.info &&
+      method !== 'thread/start' &&
+      !!threadId &&
+      threadId !== run.info.nativeSessionId
+    if (leavesTheOneOnScreen) return this.permissionKeptBy(run, threadId)
+    return this.startsAsANewTab(run, method, params) ? this.permissionOfANewTab() : run.permission
+  }
+
+  // ADR-0065 CODEX§11
+  private startsAsANewTab(
+    { tookUpAConversation }: CodexRun,
+    method: string,
+    params: Record<string, unknown>
+  ): boolean {
+    return !!tookUpAConversation && method === 'thread/start' && params.ephemeral !== true
+  }
+
+  // ADR-0065 CODEX§11
+  private async limitsOfANewTab(
+    run: CodexRun,
+    params: Record<string, unknown>,
+    cwd: string,
+    { held, config, accountOnAMachine, project }: ProjectHere
+  ): Promise<object> {
+    if (namesThePick(params, run.observer.limitsPickedInThisTab)) return {}
+    const everyNewTab = PERMISSIONS[this.permissionOfANewTab()]
+    if (everyNewTab) return namedLimits(everyNewTab)
+    const { machine, home } = run
+    const mayNameLimits = itsServerMayNameLimits(run)
+    if (!held && !machine && !mayNameLimits) return {}
+    const { outsideProjects, trusted: ofTheProject } = project
+    const onThisMac = machine
+      ? {}
+      : {
+          ...withItsProfileAsTheSandbox(config),
+          ...outsideProjects,
+          ...(!held && ofTheProject)
+        }
+    const trusted = (!!machine || !!config) && (await this.trustsFolderAs(home, cwd))
+    const limits =
+      held?.newThreadsRunWith ??
+      (machine
+        ? permissionsWithNonePicked(accountOnAMachine, project, trusted)
+        : permissionsWithNonePicked(
+            { approval_policy: onThisMac.approval_policy, sandbox_mode: onThisMac.sandbox_mode },
+            CODEX_SETTLED_THE_PROJECT_ITSELF,
+            trusted
+          ))
+    return mayNameLimits ? limitsNamedOverItsServers(limits, onThisMac) : namedLimits(limits)
   }
 
   // ADR-0065 CODEX§11
@@ -1239,6 +1355,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       true
     )
     observer.approverPickedInThisTab = known.approverPickedInThisTab
+    observer.limitsPickedInThisTab = known.limitsPickedInThisTab
     const thePersonLetsApprove =
       known.thePersonLetsApprove ?? (await this.whoThePersonLetsApproveHere(known))
     let transport: CodexTransport
@@ -1266,6 +1383,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       account: known.account,
       permission: known.permission,
       bypassing: known.bypassing,
+      tookUpAConversation:
+        known.tookUpAConversation ?? namesLimits(known.serverOptions.configOverrides),
+      permissionOfEachItLeft: known.permissionOfEachItLeft ?? {},
       conductor: known.conductor,
       home: known.home,
       shim: known.shim,
@@ -1309,6 +1429,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       heldBack: run.heldBack,
       thePersonLetsApprove: run.thePersonLetsApprove,
       approverPickedInThisTab: run.observer.approverPickedInThisTab,
+      limitsPickedInThisTab: run.observer.limitsPickedInThisTab,
+      tookUpAConversation: run.tookUpAConversation,
+      permissionOfEachItLeft: run.permissionOfEachItLeft,
       cwd: run.cwd,
       workspace: run.workspace,
       resourceId: run.resource?.id,
@@ -1667,10 +1790,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const codexTrustsItAlready = async (): Promise<boolean> =>
       projectLayers(layers, thePersonsOwn).length > 0
         ? !neverTrusted.length
-        : trustedNow.includes(realCwd) ||
-          (machine
-            ? this.trustsFolder(cwd)
-            : codexTrustsFolder(codexConfigFile(this.envFor(home, this.program.env)), cwd))
+        : trustedNow.includes(realCwd) || (await this.trustsFolderAs(home, cwd))
     const cannotTell = !!unread && !!read.mayHoldSettings
     const folders = foldersToHold([bareCwd, realCwd], thePersonsHome)
     const heldUntilItStartsAgain =
@@ -1721,7 +1841,18 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private beforeAThreadOpens(run: () => CodexRun | undefined): BeforeAThreadOpens {
     return async (method, params) => {
       const tab = run()
-      if (!tab || tab.bypassing) return params
+      if (!tab) return params
+      const permission = this.permissionItOpensWith(tab, method, params)
+      const asANewTab = this.startsAsANewTab(tab, method, params)
+      if (permission === 'bypass' && !(asANewTab && tab.foldersHeldAtStart.length)) {
+        if (!asANewTab) return params
+        await this.tellThroughItsHooks(tab, method, undefined).catch((error) =>
+          this.deps.error(couldNotTellThatItIsHeldBack(errorText(error)))
+        )
+        return namesThePick(params, tab.observer.limitsPickedInThisTab)
+          ? params
+          : { ...params, ...namedLimits(PERMISSIONS.bypass!) }
+      }
       const cwd = this.whereItOpens(tab.cwd, params)
       const here = await this.projectAsAThreadOpens(tab, cwd)
       tab.projectOfItsThread = here
@@ -1731,7 +1862,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         await this.tellThroughItsHooks(tab, method, heldBack).catch((error) =>
           this.deps.error(couldNotTellThatItIsHeldBack(errorText(error)))
         )
-      if (!here.held) return params
+      const limits = asANewTab ? await this.limitsOfANewTab(tab, params, cwd, here) : {}
+      if (!here.held) return { ...params, ...limits }
       if (this.runs.get(tab.tabId) === tab && !tab.stopping) this.askAboutTheProject(tab, here)
       const { folders } = here.held
       const { project, withoutTheProject } = here
@@ -1747,7 +1879,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           )
         }),
         ...(method === 'thread/start'
-          ? limitsOfANewThread(params, project.trustedOrNot, limitsWhileHeld(tab, here.held))
+          ? {
+              ...limitsOfANewThread(
+                params,
+                project.trustedOrNot,
+                limitsWhileHeld({ permission }, here.held),
+                tab.observer.limitsPickedInThisTab
+              ),
+              ...limits
+            }
           : { runtimeWorkspaceRoots: params.runtimeWorkspaceRoots ?? [barePath(cwd)] }),
         ...(!folders.every((dir) => tab.foldersHeldAtStart.includes(dir)) && {
           config: {
@@ -2696,6 +2836,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         account: picked.account,
         permission,
         bypassing: permission === 'bypass',
+        tookUpAConversation: !!opts.resumeSessionId,
+        permissionOfEachItLeft: {},
         conductor,
         machine,
         serverKey: machine && serverKey,
@@ -2705,7 +2847,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         serverOptions,
         foldersHeldAtStart,
         projectOfItsThread: here,
-        lookedJustBeforeItsStart: heldAtItsStart ? undefined : { cwd, at: Date.now() },
+        lookedJustBeforeItsStart:
+          heldAtItsStart || permission === 'bypass' ? undefined : { cwd, at: Date.now() },
         thePersonLetsApprove: whoThePersonLetsApprove(accountOnAMachine, project),
         startsWhatWaited: sentWords !== undefined,
         releaseTools: openShim?.release ?? ((): void => {})
@@ -2751,6 +2894,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       (dir) => record(answers[dir]).trust_level === UNTRUSTED
     )
     return saidNo || answers[realCwd] ? [] : [cwd]
+  }
+
+  private trustsFolderAs(home: string, dir: string): boolean | Promise<boolean> {
+    return parseRemoteKey(dir)
+      ? this.trustsFolder(dir)
+      : codexTrustsFolder(codexConfigFile(this.envFor(home, this.program.env)), dir)
   }
 
   // CODEX§11

@@ -205,9 +205,15 @@ export interface ProjectSettings {
   trustedOrNot: Record<string, unknown>
 }
 
+export const CODEX_SETTLED_THE_PROJECT_ITSELF: ProjectSettings = {
+  outsideProjects: {},
+  trusted: {},
+  trustedOrNot: {}
+}
+
 const FROM_KOLOFTS_CONFIG_FILE_TO_THE_MACHINE_USERS_CODEX_FOLDER = '../../../.codex'
 
-const SANDBOX_OF_A_BUILT_IN_PROFILE: Record<string, Permissions['sandbox']> = {
+export const SANDBOX_OF_A_BUILT_IN_PROFILE: Record<string, Permissions['sandbox']> = {
   ':read-only': 'read-only',
   ':workspace': 'workspace-write',
   ':danger-full-access': 'danger-full-access'
@@ -327,6 +333,11 @@ export function limitsWithoutTheProject(
     ...(!sandboxIsLeftToCodex && { sandbox })
   }
 }
+
+// CODEX§11
+const NAMES_LIMITS = /^(approval_policy|sandbox_mode)=/
+export const namesLimits = (configOverrides: readonly string[] = []): boolean =>
+  configOverrides.some((line) => NAMES_LIMITS.test(line))
 
 // CODEX§11
 export function permissionConfig(p: Permissions | undefined): string[] {

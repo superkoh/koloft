@@ -88,6 +88,7 @@ import {
   anOldSessionAsksAgainUntilThePersonPicksTheModel,
   ASKS_TO_RUN_AN_MCP_TOOL,
   eachAnswerReachesTheAskTheRowNames,
+  eachNewGoesByTheSwitchOfThatMomentUntilThePersonPicks,
   codexAnswers,
   backgroundTerminalsEnded,
   codexOpensStatusAsAReportInPages,
@@ -99,8 +100,10 @@ import {
   restoreFrom,
   seedAnOldCodexSessionWhereAModelApproves,
   threadsLetGo,
+  threadsOpenedWith,
   toolApprovalAnswers,
-  type CodexWireLine
+  type CodexWireLine,
+  type ThreadOpenedWith
 } from './helpers/codex'
 import {
   holdTheQueueOfTurnsCutOffIn,
@@ -257,14 +260,8 @@ function proxyLines(env: E2EEnv): number[] {
     .map((line) => Number(line.trim().split(/\s+/)[0]))
 }
 
-function threadsOpenedOnTheMachine(env: E2EEnv): Record<string, unknown>[] {
-  return machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl').flatMap(
-    ({ direction, frame: { method, params } }) =>
-      direction === 'client' && (method === 'thread/start' || method === 'thread/resume')
-        ? [{ method, approvalPolicy: params?.approvalPolicy, sandbox: params?.sandbox }]
-        : []
-  )
-}
+const threadsOpenedOnTheMachine = (env: E2EEnv): ThreadOpenedWith[] =>
+  threadsOpenedWith(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
 
 function aReadOnlyAccountAndAMachineThatAllowsEverything(env: E2EEnv): void {
   fs.mkdirSync(remoteDir(env), { recursive: true })
@@ -2226,7 +2223,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await expect.poll(() => tuiCalls(env).length, { timeout: 60_000 }).toBe(2)
       await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 30_000 })
 
-      const openedSince = (): Record<string, unknown>[] =>
+      const openedSince = (): ThreadOpenedWith[] =>
         threadsOpenedOnTheMachine(env).slice(openedInTheFirstTab)
       const askingNothing = { method: 'thread/resume' }
       const asTheAccountSays = {
@@ -2256,6 +2253,31 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       expect(ofTheResumedTab).toHaveLength(2)
       for (const { argv } of ofTheResumedTab)
         expect(argv.join(' ')).not.toMatch(/sandbox_mode=|approval_policy=/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0065 CODEX§11
+  test('E-RC-43: /new in a remote Codex tab that was closed and opened again goes by where Skip permission prompts stands at that moment, not by the old conversation, which was made to ask: on, it never asks; off, it gets what the Mac account’s config.toml says, not the machine’s own, which allows everything; and what the person picks with /permissions there stays, whatever the switch says', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    seedSettings(env, { skipPermissions: false, hintsOff: true })
+    installCodexOnFakeRemote(env)
+    aReadOnlyAccountAndAMachineThatAllowsEverything(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await startRemoteCodex(page, env)
+      await waitStartupTurnOver(page, REMOTE_WS_NAME, 'Codex fixture session')
+      await eachNewGoesByTheSwitchOfThatMomentUntilThePersonPicks(
+        { app, page },
+        REMOTE_WS_NAME,
+        machineHome(env),
+        () => machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'),
+        { approvalPolicy: 'on-request', sandbox: 'read-only' }
+      )
     } finally {
       await quitAndClose(app)
     }

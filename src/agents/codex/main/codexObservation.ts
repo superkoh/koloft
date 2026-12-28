@@ -1,4 +1,4 @@
-import type { LimitsOfAThread } from './codexProjectSettings'
+import { pickedLimits, type LimitsOfAThread, type PickedLimits } from './codexProjectSettings'
 import { PLAN_READY, type BackgroundItem } from '@shared/types'
 import { codexEditTarget, codexItemDid, codexTaskName } from './codexItemDid'
 import type { SessionEvent } from '@shared/sessionEvent'
@@ -404,6 +404,7 @@ export class CodexObservation {
   )
   unsubscribed = false
   approverPickedInThisTab?: string
+  limitsPickedInThisTab?: PickedLimits
   turns = new TurnLog()
 
   constructor(
@@ -769,9 +770,11 @@ export class CodexObservation {
       if (method === 'turn/steer' && typeof p.clientUserMessageId === 'string')
         this.steersNotReadYet.add(p.clientUserMessageId)
       // CODEX§11
-      if (method === 'thread/settings/update')
+      if (method === 'thread/settings/update') {
         this.approverPickedInThisTab =
           nonEmptyString(p.approvalsReviewer) ?? this.approverPickedInThisTab
+        this.limitsPickedInThisTab = pickedLimits(p) ?? this.limitsPickedInThisTab
+      }
       if (id !== undefined && !method) {
         // CODEX§20
         if (this.asks.get(id)?.method === 'item/tool/requestUserInput')

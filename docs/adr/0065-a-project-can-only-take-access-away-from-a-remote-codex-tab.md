@@ -36,6 +36,16 @@ Codex takes no flags on a remote resume, and from 0.180 its `/new` there names n
 so Koloft's relay writes the same result into a `thread/start` that names none, and who
 answers too: a server still running on the machine keeps the `-c` it was started with. One
 the person picked in the tab is named, and stays.
+In a tab that opened an old conversation, on this Mac or on a machine, a `/new` is a new
+conversation, not more of the old one: the owner chose that it gets what a tab opened at
+that moment would get. So Koloft reads "Skip permission prompts" again at each `/new` there
+and names the result, and the old conversation keeps its own. It has to name it even when
+the switch is off: the server was started with what the old conversation had, and would hand
+that on. What the person picked with `/permissions` in the tab beats all of this, also while
+the project is held back (ADR-0069); a conversation that asks nothing only because of such a
+pick is not saved as one opened with the switch on, so its project is held back again when it
+is opened from its row. A `/resume` in the tab goes by what that conversation
+had, and a `/fork` by the one it came from.
 A conversation made before Koloft always named who approves can hold a model nobody chose:
 Codex put one there by itself from 0.180.0 on, and a trusted project's file could on every
 version (CODEX§11). Nothing in the conversation says whether that or the person did it. The
@@ -56,7 +66,9 @@ answers when the account is silent, as it does for the other two keys — a clon
 could then turn the question off, and nobody would see that it had. Codex's own rule, the
 project always wins — trusting a folder, which Koloft also does by itself for a new worktree
 (ADR-0026), would then lift a read-only account to full access on that machine with nobody
-asked. Leaving the flag out for a key the project set, so that Codex reads the file — before
+asked. Giving a `/new` in a resumed tab what the old conversation had — a session opened
+once with prompts skipped would then hand that on to every new conversation in its tab, long
+after the person had switched it off. Leaving the flag out for a key the project set, so that Codex reads the file — before
 0.179 Codex's screen then sends its own answer for a folder the Mac does not trust,
 read-only, and a later `/new` can fall back to the machine's own setting, which may give
 more than the account. Passing them as `-c` to the app-server of a resumed tab — it also
