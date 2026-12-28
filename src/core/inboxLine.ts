@@ -44,7 +44,8 @@ export interface LineAccounts<Ctx> {
   labelOf(accountId: string): string | undefined
   open(accountId: string, signal: AbortSignal): Promise<Ctx | null>
   couldNotLook(accountId: string): Promise<void>
-  usedIn(workspace: string): string | undefined
+  usedIn(workspace: string): string[]
+  onePerWorkspace: boolean
   whyNotIn(workspace: string, accountId: string): string | undefined | Promise<string | undefined>
   useIn(workspace: string, accountId: string): boolean | Promise<boolean>
 }

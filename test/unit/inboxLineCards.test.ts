@@ -487,7 +487,8 @@ describe('who feeds the line', () => {
       labelOf: () => 'me@acme.test',
       open: async () => ({}),
       couldNotLook: async () => {},
-      usedIn: () => undefined,
+      usedIn: () => [],
+      onePerWorkspace: false,
       whyNotIn: () => undefined,
       useIn: () => false
     }

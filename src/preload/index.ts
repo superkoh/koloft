@@ -425,12 +425,12 @@ const api: KoloftApi = {
       ipcRenderer.on(CH.connectors.update, handler)
       return () => ipcRenderer.removeListener(CH.connectors.update, handler)
     },
-    makeDefault: (connectorId, accountId) =>
-      ipcRenderer.invoke(CH.connectors.makeDefault, connectorId, accountId),
     remove: (accountId) => ipcRenderer.invoke(CH.connectors.remove, accountId),
     check: () => ipcRenderer.invoke(CH.connectors.check),
-    setBinding: (workspace, connectorId, accountId) =>
-      ipcRenderer.invoke(CH.connectors.setBinding, workspace, connectorId, accountId),
+    assignAccount: (workspace, connectorId, accountId, assigned) =>
+      ipcRenderer.invoke(CH.connectors.assignAccount, workspace, connectorId, accountId, assigned),
+    assignNoAccount: (workspace, connectorId) =>
+      ipcRenderer.invoke(CH.connectors.assignNoAccount, workspace, connectorId),
     workspaceBindings: (workspace) =>
       ipcRenderer.invoke(CH.connectors.workspaceBindings, workspace),
     startSetup: (input) => ipcRenderer.invoke(CH.connectors.startSetup, input),

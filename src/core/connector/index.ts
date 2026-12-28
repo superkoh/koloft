@@ -1,5 +1,7 @@
 export {
   CONNECTOR_WRITE_ASK_WAIT_MS,
+  connectorsOf,
+  type AccountIdsByConnector,
   type ConnectorAccountMeta,
   type ConnectorAccountStatus,
   type ConnectorAccountView,
@@ -78,8 +80,10 @@ export {
   formatAccountsList,
   missingSecretMessage,
   noWorkspaceAccountMessage,
+  pickConnectorAccount,
   resolveConnectorAccount,
   type AccountToChoose,
   type ExtractedAccountFlag,
+  type PickConnectorAccountInput,
   type ResolveConnectorAccountInput
 } from './routing'
