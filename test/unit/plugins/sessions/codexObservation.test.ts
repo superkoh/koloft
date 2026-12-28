@@ -39,6 +39,7 @@ function fixture(leftRunning?: ConstructorParameters<typeof CodexObservation>[2]
       if (
         event.type === 'turn-failed' ||
         event.type === 'left-turn' ||
+        event.type === 'follow-left-thread' ||
         event.type === 'interrupted'
       )
         return
@@ -1145,6 +1146,170 @@ describe('CodexObservation', () => {
     f.bind(A, 3, 'thread/resume')
     expect(f.background()).toEqual([expect.objectContaining({ state: 'waiting' })])
     expect(f.turnDone()).toBe(0)
+  })
+
+  // CODEX§4
+  describe('a command left running in a conversation the tab moved away from', () => {
+    const CHILD = '33333333-3333-4333-8333-333333333333'
+    const C = '44444444-4444-4444-8444-444444444444'
+    const OPENED_BY = [
+      ['/new', 'thread/start'],
+      ['/resume', 'thread/resume']
+    ]
+    const spawned = {
+      item: {
+        type: 'collabAgentToolCall',
+        id: 'spawn',
+        tool: 'spawnAgent',
+        status: 'completed',
+        senderThreadId: A,
+        receiverThreadIds: [CHILD],
+        agentsStates: { [CHILD]: { status: 'pendingInit' } }
+      }
+    }
+    const helperActivity = (kind: string) => ({
+      item: { type: 'subAgentActivity', id: 'call', kind, agentThreadId: CHILD, agentPath: '/r/x' }
+    })
+    const ran = (id: string, status: string) => ({
+      item: { type: 'commandExecution', id, command: id, processId: `p-${id}`, status }
+    })
+    const shown = (f: ReturnType<typeof fixture>) => f.background()?.map((item) => item.label)
+    const followed = (f: ReturnType<typeof fixture>) =>
+      f.events.flatMap((e) => (e.type === 'follow-left-thread' ? [[e.threadId, e.follow]] : []))
+    const runsAndLeaves = (f: ReturnType<typeof fixture>, threadId: string, command: string) => {
+      const turn = { id: `turn of ${command}` }
+      f.server('turn/started', { threadId, turn })
+      f.server('item/started', { threadId, turnId: turn.id, ...ran(command, 'inProgress') })
+      f.server('turn/completed', { threadId, turn: { ...turn, status: 'completed' } })
+    }
+    const screenLetsGoOf = (f: ReturnType<typeof fixture>, threadId: string) => {
+      const id = `let go of ${threadId}`
+      f.observer.receive('client', { id, method: 'thread/unsubscribe', params: { threadId } })
+      f.observer.receive('server', { id, result: { status: 'unsubscribed' } })
+    }
+    const OWNERS: [string, string, (f: ReturnType<typeof fixture>) => void][] = [
+      ['its own', A, (f) => runsAndLeaves(f, A, 'npm run dev')],
+      [
+        'one of a helper spawned by a tool call',
+        CHILD,
+        (f) => {
+          f.server('item/completed', spawned)
+          runsAndLeaves(f, CHILD, 'npm run dev')
+        }
+      ],
+      [
+        'one of a helper Codex already said is done',
+        CHILD,
+        (f) => {
+          f.server('item/started', helperActivity('started'))
+          runsAndLeaves(f, CHILD, 'npm run dev')
+          f.server('item/started', helperActivity('completed'))
+          f.server('item/completed', helperActivity('completed'))
+        }
+      ]
+    ]
+
+    it.each(OWNERS)(
+      '%s: stays on the row with a Stop on its own thread, and Koloft follows that thread from when the screen lets it go until the command ends, so Codex neither kills it nor hides its end; a conversation that left nothing running is not followed',
+      (_whose, owner, leavesIt) => {
+        const f = fixture()
+        f.bind()
+        leavesIt(f)
+        f.bind(B, 2)
+        const left = [expect.objectContaining({ label: 'npm run dev', stoppable: true })]
+        expect(f.background()).toEqual(left)
+        expect(followed(f)).toEqual([])
+        screenLetsGoOf(f, A)
+        screenLetsGoOf(f, CHILD)
+        expect(followed(f)).toContainEqual([owner, true])
+        expect(f.status()).toBe('waiting')
+        const [{ id }] = f.background()!
+        expect(f.observer.processOf(id)).toEqual({ threadId: owner, processId: 'p-npm run dev' })
+
+        f.bind(C, 3)
+        screenLetsGoOf(f, B)
+        expect(followed(f)).not.toContainEqual([B, true])
+        expect(followed(f)).not.toContainEqual([owner, false])
+
+        f.server('item/completed', { threadId: owner, ...ran('npm run dev', 'failed') })
+        expect(f.background()).toEqual([])
+        expect(followed(f)).toContainEqual([owner, false])
+      }
+    )
+
+    it.each(OWNERS)(
+      '%s: goes from the row when Codex closes the thread it ran in, as Codex kills it then without a word',
+      (_whose, owner, leavesIt) => {
+        const f = fixture()
+        f.bind()
+        leavesIt(f)
+        f.bind(B, 2)
+        expect(shown(f)).toEqual(['npm run dev'])
+        f.server('thread/status/changed', { threadId: owner, status: { type: 'notLoaded' } })
+        f.server('thread/closed', { threadId: owner })
+        expect(f.background()).toEqual([])
+      }
+    )
+
+    it.each(OPENED_BY)(
+      'left by %s: only the last command to end lets the thread go, and a command of the conversation on screen does not hold it',
+      (_by, method) => {
+        const f = fixture()
+        f.bind()
+        runsAndLeaves(f, A, 'npm run dev')
+        runsAndLeaves(f, A, 'npm test')
+        f.bind(B, 2, method)
+        screenLetsGoOf(f, A)
+        runsAndLeaves(f, B, 'tail -f log')
+        expect(shown(f)).toEqual(['npm run dev', 'npm test', 'tail -f log'])
+        f.server('item/completed', ran('npm test', 'completed'))
+        expect(shown(f)).toEqual(['npm run dev', 'tail -f log'])
+        expect(followed(f)).toEqual([[A, true]])
+        f.server('item/completed', ran('npm run dev', 'completed'))
+        expect(shown(f)).toEqual(['tail -f log'])
+        expect(followed(f)).toEqual([
+          [A, true],
+          [A, false]
+        ])
+      }
+    )
+
+    it('back on its conversation, its end never takes that thread from the screen, not even while the screen still opens it; left a second time, the thread is followed again', () => {
+      const f = fixture()
+      f.bind()
+      runsAndLeaves(f, A, 'npm run dev')
+      runsAndLeaves(f, A, 'npm test')
+      f.bind(B, 2)
+      screenLetsGoOf(f, A)
+      f.bind(A, 3, 'thread/resume')
+      expect(shown(f)).toEqual(['npm run dev', 'npm test'])
+      f.server('item/completed', ran('npm test', 'completed'))
+      f.bind(B, 4, 'thread/resume')
+      screenLetsGoOf(f, A)
+      f.observer.receive('client', { id: 5, method: 'thread/resume', params: { threadId: A } })
+      f.server('item/completed', ran('npm run dev', 'completed'))
+      f.observer.receive('server', { id: 5, result: { thread: thread(A) } })
+      expect(f.background()).toEqual([])
+      expect(followed(f)).toEqual([
+        [A, true],
+        [A, true]
+      ])
+    })
+
+    it('started by a turn that still ran when the tab moved away, it joins the row once that turn ends and leaves it once it ends itself, while the row says only what the conversation on screen does', () => {
+      const f = fixture()
+      f.bind()
+      f.server('turn/started', { turn: { id: 'left' } })
+      f.server('item/started', { turnId: 'left', ...ran('npm run dev', 'inProgress') })
+      f.bind(B, 2)
+      expect(f.background()).toEqual([])
+      const edges = f.edges.length
+      f.server('turn/completed', { turn: { id: 'left', status: 'completed' } })
+      expect(shown(f)).toEqual(['npm run dev'])
+      f.server('item/completed', ran('npm run dev', 'completed'))
+      expect(f.background()).toEqual([])
+      expect(f.edges).toHaveLength(edges)
+    })
   })
 
   // CODEX§39

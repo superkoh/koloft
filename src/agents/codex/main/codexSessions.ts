@@ -987,11 +987,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       (await this.threadsItsServerHolds(run)).map(async (threadId) => {
         if (typeof threadId !== 'string' || threadId === run.info?.nativeSessionId) return
         const read = await ask('thread/read', { threadId, includeTurns: false })
-        if (!run.observer.foundLoaded(read?.thread)) {
-          if (!run.observer.holds(threadId)) return
-          await this.learnCommandsStillRunning(run, threadId)
-          return run.observer.followIfItsCommandsRun(threadId)
-        }
+        const works = run.observer.foundLoaded(read?.thread)
+        if (!run.observer.leftConversationOf(threadId)) return
+        await this.learnCommandsStillRunning(run, threadId)
+        if (!works) return run.observer.followIfItsCommandsRun(threadId)
         const joined = await ask('thread/resume', { threadId, excludeTurns: true })
         run.observer.foundLoaded(joined?.thread)
         const thread = userThread(joined?.thread)

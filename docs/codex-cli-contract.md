@@ -530,6 +530,34 @@ Not probed: the same over a remote machine's app-server; what `interrupt_agent` 
 `multi_agent_v2` child, or a child reported `shutdown` or `notFound`, does to its
 commands; a `multi_agent_v2` child given a follow-up task after it ended.
 
+### A background command whose conversation the tab left
+
+Measured 2026-12-28, codex-cli 0.161.0 and 0.180.0 (darwin-arm64) and 0.180.0
+(linux-arm64, the app-server in Docker), the real macOS TUI on a relay in front of `codex
+app-server --listen ws://…`, a stand-in Responses server whose model ran one
+`exec_command` that sleeps 78 to 200 s with `yield_time_ms: 1000`, then ended the turn; 1
+run per case.
+
+- **`/new` ends it a minute later without a word** (all three). The TUI sends
+  `thread/start` and, once answered, `thread/unsubscribe` of the thread it left. The
+  command ran on and was listed 52 s later; at 60 s came `thread/status/changed`
+  `notLoaded` and `thread/closed` for that thread, the process was gone, no
+  `item/completed` came, and `list` answered `-32600` "thread not found".
+- **A `thread/resume {threadId, excludeTurns: true}` after that unsubscribe keeps it**
+  (both macOS builds), sent on the TUI's own connection: a 78 s command ran to its end,
+  its `item/completed` came with `exitCode: 0`, and the thread was still loaded 35 s
+  later. The TUI drew nothing of it.
+- `list` and `terminate` work with the left thread's ID (both macOS builds): `{terminated:
+  true}`, the command gone within 0.8 s.
+- **A child agent's command goes the same way** (0.180.0, `multi_agent_v1`): the TUI also
+  unsubscribes the child's thread, and 60 s later both threads closed and the command was
+  gone.
+- **Left in the middle of the turn** (0.180.0, §21) the thread is never unsubscribed: the
+  command the turn left running was alive and listed 75 s after that turn had ended.
+
+So Koloft follows a left thread while a command of it runs, and unsubscribes it once the
+last one is over.
+
 ### Schema limits
 
 The 0.153.4 generated schemas declare:

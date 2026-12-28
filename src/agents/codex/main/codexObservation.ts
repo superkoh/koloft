@@ -547,10 +547,22 @@ export class CodexObservation {
 
   // CODEX§4
   followIfItsCommandsRun(threadId: string): void {
-    const root = this.rootOf(threadId)
-    if (!root || root === this.threadId || !this.runsACommandUnderIt(root)) return
+    const root = this.leftConversationOf(threadId)
+    if (!root || !this.runsACommandUnderIt(root)) return
     this.followedForItsCommands.set(threadId, root)
     this.emit({ type: 'follow-left-thread', threadId, follow: true })
+  }
+
+  leftConversationOf(threadId: string): string | undefined {
+    const root = this.rootOfItOrItsCommands(threadId)
+    return root === this.threadId ? undefined : root
+  }
+
+  private rootOfItOrItsCommands(threadId: string): string | undefined {
+    return (
+      this.rootOf(threadId) ??
+      [...this.activities.values()].find((a) => a.kind === 'command' && a.owner === threadId)?.root
+    )
   }
 
   private runsACommandUnderIt(root: string): boolean {
@@ -801,7 +813,7 @@ export class CodexObservation {
         id !== undefined &&
         method === 'thread/unsubscribe' &&
         typeof p.threadId === 'string' &&
-        this.rootOf(p.threadId)
+        this.rootOfItOrItsCommands(p.threadId)
       ) {
         if (p.threadId === this.threadId) this.unsubscribed = false
         this.requests.set(id, { method, generation: this.generation, threadId: p.threadId })
@@ -1295,9 +1307,7 @@ export class CodexObservation {
     const owner = typeof params.threadId === 'string' ? params.threadId : undefined
     if (!owner) return
     const item = record(params.item)
-    const root =
-      this.rootOf(owner) ??
-      this.activities.get(`command:${owner}:${String(item.id ?? params.itemId)}`)?.root
+    const root = this.rootOfItOrItsCommands(owner)
     if (!root) return
     // CODEX§4
     if (method === 'thread/closed') {

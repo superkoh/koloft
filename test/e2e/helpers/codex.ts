@@ -397,6 +397,51 @@ export function threadsLetGo(wire: CodexWireLine[]): unknown[] {
   )
 }
 
+export const CODEX_KEEPS_A_THREAD_NOBODY_FOLLOWS_MS = 5000
+
+export async function leavesTwoConversationsUntilCodexClosesTheSecond({
+  page,
+  row,
+  screens,
+  wire
+}: {
+  page: Page
+  row: Locator
+  screens: () => { sessionId: string }[]
+  wire: () => CodexWireLine[]
+}): Promise<void> {
+  const within = { timeout: 30_000 }
+  const badge = row.locator('.ws-tab-parked')
+  await expect(badge).toHaveText(/2$/, within)
+  const conversations = screens().length
+  await runIn(page, centerTerm(page), '/new')
+  await expect.poll(() => screens().length, within).toBe(conversations + 1)
+  const second = screens()[conversations].sessionId
+  const itsScreen = async (): Promise<string> => {
+    const shown = (await terminalText(page, (await termIds(page))[0])).replace(/\s/g, '')
+    return shown.slice(shown.lastIndexOf(second))
+  }
+  await expect.poll(itsScreen, within).toContain('Codexdone')
+  await runIn(page, centerTerm(page), '/new')
+  await expect.poll(() => threadsLetGo(wire()), within).toContain(second)
+  await expect(badge).toHaveText(/2$/)
+}
+
+export async function stopsFromItsCard(
+  page: Page,
+  badge: Locator,
+  commands: string[]
+): Promise<void> {
+  const card = page.locator('.tbu-pop.parked')
+  for (const command of commands) {
+    const stop = card.getByRole('button', { name: `Stop ${command}` })
+    if (!(await card.isVisible())) await badge.click()
+    await stop.click()
+    await expect(stop).toHaveCount(0, { timeout: 30_000 })
+  }
+  await expect(badge).toHaveCount(0, { timeout: 30_000 })
+}
+
 export function codexPromptsSent(wire: CodexWireLine[]): unknown[] {
   return wire.flatMap(({ direction, frame }) =>
     direction === 'client' && frame.method === 'turn/start'
