@@ -11,6 +11,7 @@ import {
   type E2EEnv
 } from './helpers/env'
 import {
+  appendedPrompt,
   butlerRow,
   centerTerm,
   newSessionInWith,
@@ -105,11 +106,6 @@ async function writeInstructions(page: Page, wsName: string, text = TEXT): Promi
   await expect(dlg).toHaveCount(0)
 }
 
-function flagAfter(argv: string[], flag: string): string | undefined {
-  const i = argv.indexOf(flag)
-  return i < 0 ? undefined : argv[i + 1]
-}
-
 async function claudeIn(env: E2EEnv, page: Page, wsName: string): Promise<ClaudeCall> {
   const before = readAllCalls(env).length
   await newSessionInWith(page, wsName, 'Claude')
@@ -117,13 +113,11 @@ async function claudeIn(env: E2EEnv, page: Page, wsName: string): Promise<Claude
   return readAllCalls(env)[before]
 }
 
-function expectInlineAfterThePromptFile(argv: string[], text = TEXT): void {
-  expect(flagAfter(argv, '--append-system-prompt')).toBe(partOf(text))
-  expect(argv.indexOf('--append-system-prompt-file')).toBeGreaterThanOrEqual(0)
-  expect(argv.indexOf('--append-system-prompt')).toBeGreaterThan(
-    argv.indexOf('--append-system-prompt-file')
-  )
-}
+const koloftsOwnPrompt = (env: E2EEnv): string =>
+  fs.readFileSync(path.join(env.userData, 'agent-plugin', 'koloft-prompt.md'), 'utf8').trimEnd()
+
+const expectKoloftsPromptThen = (env: E2EEnv, call: ClaudeCall, words: string): void =>
+  expect(appendedPrompt(call)).toBe(`${koloftsOwnPrompt(env)}\n\n${words}`)
 
 function codexInstructions(log: LogLine[], cwd?: string): string[] {
   return log
@@ -179,7 +173,7 @@ function installAll(env: E2EEnv): void {
 }
 
 test.describe("A workspace's Instructions: written by the owner in Session defaults, placed last in the prompt of every session started in that workspace, on each agent, and in no other workspace's", () => {
-  test('the field counts what is left of the instructions alone, refuses too much, says when it counts and that the project file may win, and keeps each change; Claude Code gets the text as an inline appended prompt after Koloft’s prompt file, in ws-a only', async ({
+  test('the field counts what is left of the instructions alone, refuses too much, says when it counts and that the project file may win, and keeps each change; Claude Code gets the text after Koloft’s own prompt in the one inline appended prompt, in ws-a only', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -225,14 +219,14 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
         [SHORT, 'owner']
       ])
 
-      expectInlineAfterThePromptFile((await claudeIn(env, page, 'ws-a')).argv, SHORT)
-      expect((await claudeIn(env, page, 'ws-b')).argv).not.toContain('--append-system-prompt')
+      expectKoloftsPromptThen(env, await claudeIn(env, page, 'ws-a'), partOf(SHORT))
+      expect(appendedPrompt(await claudeIn(env, page, 'ws-b'))).toBe(koloftsOwnPrompt(env))
     } finally {
       await quitAndClose(app)
     }
   })
 
-  test('in a workspace an older Koloft saved rules for picking a model in, Claude Code reads only Koloft’s shared prompt file, the owner may save text as long as the whole limit, and the rules are gone from the settings once it is saved', async ({
+  test('in a workspace an older Koloft saved rules for picking a model in, Claude Code reads only Koloft’s shared prompt and the owner’s text, the owner may save text as long as the whole limit, and the rules are gone from the settings once it is saved', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -255,9 +249,7 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      expect(
-        flagAfter((await claudeIn(env, page, 'ws-a')).argv, '--append-system-prompt-file')
-      ).toMatch(/\/agent-plugin\/koloft-prompt\.md$/)
+      expectKoloftsPromptThen(env, await claudeIn(env, page, 'ws-a'), partOf('Be brief.'))
       const dlg = await openDefaults(page, 'ws-a')
       const field = dlg.getByRole('textbox', { name: 'Instructions' })
       const save = dlg.locator('.btn-primary', { hasText: 'Save' })
@@ -296,7 +288,7 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
       const other = await openDefaults(page, 'ws-b')
       await expect(other.getByRole('textbox', { name: 'Instructions' })).toHaveValue(TEXT)
       await other.getByRole('button', { name: 'Cancel' }).click()
-      expectInlineAfterThePromptFile((await claudeIn(env, page, 'ws-b')).argv)
+      expectKoloftsPromptThen(env, await claudeIn(env, page, 'ws-b'), partOf(TEXT))
     } finally {
       await quitAndClose(app)
     }
@@ -375,13 +367,9 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
       await writeInstructions(page, REMOTE_WS_NAME)
       await writeEveryWorkspace(page)
 
-      const remoteClaude = (await claudeIn(env, page, REMOTE_WS_NAME)).argv
-      expect(flagAfter(remoteClaude, '--append-system-prompt')).toBe(
-        `${everyPart(EVERY)}\n\n${partOf(TEXT)}`
-      )
-      expect(flagAfter((await claudeIn(env, page, 'ws-a')).argv, '--append-system-prompt')).toBe(
-        everyPart(EVERY)
-      )
+      const remoteClaude = await claudeIn(env, page, REMOTE_WS_NAME)
+      expect(appendedPrompt(remoteClaude)?.endsWith(SHARED_THEN_OWN)).toBe(true)
+      expectKoloftsPromptThen(env, await claudeIn(env, page, 'ws-a'), everyPart(EVERY))
 
       const rows = wsRows(page, REMOTE_WS_NAME)
       const startTheOtherThree = async (before: number): Promise<void> => {
@@ -418,7 +406,7 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
       expect(agy()[0].endsWith(SHARED_THEN_OWN)).toBe(true)
 
       await leaveOutEveryWorkspace(page, REMOTE_WS_NAME)
-      expectInlineAfterThePromptFile((await claudeIn(env, page, REMOTE_WS_NAME)).argv)
+      expectKoloftsPromptThen(env, await claudeIn(env, page, REMOTE_WS_NAME), partOf(TEXT))
       await startTheOtherThree(4)
       await expect.poll(() => codex().length, { timeout: 60_000 }).toBe(2)
       await expect.poll(() => agy().length, { timeout: 60_000 }).toBe(2)
@@ -433,7 +421,7 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
 })
 
 test.describe('The instructions for every workspace: written once in Settings ▸ Sessions, given to the sessions of every workspace before that workspace’s own, and left out where a workspace says so', () => {
-  test('Settings ▸ Sessions shows them as empty, opens the editor on Edit, saves them as the owner’s version and shows how much is left; Claude Code in ws-a gets them and then ws-a’s own as one inline appended prompt after Koloft’s prompt file; ws-b, set to leave them out in its Session defaults, gets none', async ({
+  test('Settings ▸ Sessions shows them as empty, opens the editor on Edit, saves them as the owner’s version and shows how much is left; Claude Code in ws-a gets them and then ws-a’s own after Koloft’s own prompt in the one inline appended prompt; ws-b, set to leave them out in its Session defaults, gets none', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -487,15 +475,12 @@ test.describe('The instructions for every workspace: written once in Settings �
       await expect(again.locator('.chip.on', { hasText: 'Leave them out' })).toHaveCount(1)
       await again.getByRole('button', { name: 'Cancel' }).click()
 
-      const inA = (await claudeIn(env, page, 'ws-a')).argv
-      expect(inA).toContain('--append-system-prompt-file')
-      expect(inA.indexOf('--append-system-prompt')).toBeGreaterThan(
-        inA.indexOf('--append-system-prompt-file')
-      )
-      expect(flagAfter(inA, '--append-system-prompt')).toBe(
+      expectKoloftsPromptThen(
+        env,
+        await claudeIn(env, page, 'ws-a'),
         `${everyPart(EVERY)}\n\n${partOf(SHORT)}`
       )
-      expect((await claudeIn(env, page, 'ws-b')).argv).not.toContain('--append-system-prompt')
+      expect(appendedPrompt(await claudeIn(env, page, 'ws-b'))).toBe(koloftsOwnPrompt(env))
     } finally {
       await quitAndClose(app)
     }
@@ -556,7 +541,7 @@ test.describe('The instructions for every workspace: written once in Settings �
 
       const inWorkspace = nextCall()
       await butlerSays('/koloft session new --workspace ws-a -- fix the docs')
-      expect(flagAfter((await inWorkspace).argv, '--append-system-prompt')).toBe(everyPart(EVERY))
+      expect(appendedPrompt(await inWorkspace)?.endsWith(`\n\n${everyPart(EVERY)}`)).toBe(true)
 
       const scheduled = nextCall()
       await openMenu(page, page.locator('.ws-head', { hasText: 'ws-b' }))
@@ -566,7 +551,7 @@ test.describe('The instructions for every workspace: written once in Settings �
         .filter({ hasText: 'Nightly check' })
         .locator('button.mini', { hasText: 'Run now' })
         .click()
-      expect(flagAfter((await scheduled).argv, '--append-system-prompt')).toBe(everyPart(EVERY))
+      expect(appendedPrompt(await scheduled)?.endsWith(`\n\n${everyPart(EVERY)}`)).toBe(true)
     } finally {
       await quitAndClose(app)
     }

@@ -12,6 +12,7 @@ import {
   asTheScreenSentIt,
   FAKE_CODEX,
   LONGER_THAN_ANY_OTHER_ANSWER_MS,
+  machineServer,
   NOTICED_BY_ITSELF_WITHIN_MS,
   stops,
   useCodexMachines,
@@ -41,35 +42,6 @@ s.on('close', () => {
   fs.closeSync(1)
   setTimeout(() => process.exit(0), Number(lingerMs))
 })`
-
-async function machineServer(): Promise<{
-  sock: string
-  got: Frame[]
-  send(frame: Frame): void
-  close(): void
-}> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-'))
-  const sock = path.join(dir, 's.sock')
-  const got: Frame[] = []
-  let peer: WebSocket | undefined
-  const server = http.createServer()
-  const wss = new WebSocketServer({ server })
-  wss.on('connection', (ws) => {
-    peer = ws
-    ws.on('message', (data) => got.push(JSON.parse(String(data)) as Frame))
-  })
-  await new Promise<void>((resolve) => server.listen(sock, resolve))
-  return {
-    sock,
-    got,
-    send: (frame) => peer!.send(JSON.stringify(frame)),
-    close: () => {
-      wss.close()
-      server.close()
-      fs.rmSync(dir, { recursive: true, force: true })
-    }
-  }
-}
 
 const noServerDiesHere = (): never => {
   throw new Error('no app-server died, yet Koloft replaced one')

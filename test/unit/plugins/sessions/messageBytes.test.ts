@@ -666,6 +666,7 @@ async function stage(kind: Kind): Promise<Stage> {
       modeOf: messaging.forSessionVerbs.modeOf,
       opensAsOnlyKoloftSends: messaging.forSessionVerbs.opensAsOnlyKoloftSends,
       stop: () => {},
+      stopInBackground: async () => null,
       answer: async () => undefined,
       undelivered: (_callerTab, t, why) => void undelivered.push(`to ${t.name}: ${why}`),
       command: async () => '',

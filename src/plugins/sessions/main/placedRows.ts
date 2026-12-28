@@ -3,7 +3,7 @@ import {
   unseenTurnOf,
   type SessionInfo,
   type SessionRow,
-  type UnseenTurn,
+  type SessionStatus,
   type WorkspaceRows
 } from '@shared/types'
 import { parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
@@ -26,7 +26,7 @@ export interface PlacedRow {
   row: SessionRow
   title: string
   live?: SessionInfo
-  unseen?: UnseenTurn
+  unseen?: { status: SessionStatus }
 }
 
 export function placedRows(sidebar: WorkspaceRows[], sessions: SessionInfo[]): PlacedRow[] {
@@ -41,7 +41,7 @@ export function placedRows(sidebar: WorkspaceRows[], sessions: SessionInfo[]): P
           row,
           title: live?.title && !isPlaceholderSessionTitle(live.title) ? live.title : row.title,
           live,
-          unseen: unseenTurnOf(sessions, row.id)
+          unseen: unseenTurnOf(sessions, row.id) ?? (live ? undefined : row.inBackground)
         }
       })
   )

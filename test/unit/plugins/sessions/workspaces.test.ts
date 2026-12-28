@@ -24,7 +24,9 @@ import {
   type BackendId,
   type BackendSessionRow,
   type DiscoveredFolder,
+  type InBackground,
   type LayoutV6,
+  type SessionRow,
   type SessionWorkbenchState,
   type WorkspaceRows
 } from '@shared/types'
@@ -2681,6 +2683,69 @@ describe('WorkspaceManager: a running session that moved', () => {
     const before = pushed.length
     mgr.sessionsChanged()
     expect(pushed.length).toBe(before)
+  })
+
+  it('a copy that runs in the background is shown under the session it was made from, with what it does and asks; a change of that alone reaches the row with no rescan', async () => {
+    writeJsonl(repo, 'window')
+    writeJsonl(repo, 'copy')
+    own('window', 'copy')
+    layout = { ...layout, workspaces: [{ path: repo }] }
+    mgr = liveMgr()
+    let inBackground: InBackground | undefined = { status: 'working' }
+    const itsWhereNow = claude.whereNow.bind(claude)
+    vi.spyOn(claude, 'whereNow').mockImplementation(() => {
+      const where = itsWhereNow()
+      return (r) => ({ ...where(r), ...(r.id === 'copy' && { parentId: 'window', inBackground }) })
+    })
+    vi.spyOn(claude, 'liveKey').mockImplementation(() => JSON.stringify(inBackground) ?? '')
+    startRows()
+    await mgr.firstScan
+    const copy = (): SessionRow | undefined => latest(repo).rows.find((r) => r.id === 'copy')
+    expect(copy()).toMatchObject({ parentId: 'window', inBackground, running: false })
+    expect(latest(repo).rows.find((r) => r.id === 'window')?.inBackground).toBeUndefined()
+
+    mgr.sessionsChanged()
+    const listed = vi.spyOn(fs.promises, 'readdir')
+    for (const next of [{ status: 'approval', asks: 'Bash: npm test' }, undefined] as const) {
+      inBackground = next
+      mgr.sessionsChanged()
+      expect(copy()?.inBackground).toEqual(next)
+      expect(copy()?.parentId).toBe('window')
+    }
+    expect(listed).not.toHaveBeenCalled()
+    listed.mockRestore()
+  })
+
+  it('a copy that runs in the background with no tab counts as a running session when its workspace is removed; once that is confirmed every running copy in it is stopped, one with a tab too, and none of another workspace', async () => {
+    const other = path.join(root, 'other')
+    fs.mkdirSync(other)
+    for (const id of ['no-tab', 'in-a-tab', 'already-stopped']) writeJsonl(repo, id)
+    writeJsonl(other, 'elsewhere')
+    own('no-tab', 'in-a-tab', 'already-stopped', 'elsewhere')
+    layout = { ...layout, workspaces: [{ path: repo }, { path: other }] }
+    bindings.set('in-a-tab', 'tab-1')
+    const stoppedCopies: string[] = []
+    const killed: string[] = []
+    mgr = liveMgr({
+      stopInBackground: (id: string) => stoppedCopies.push(id),
+      killTab: (tabId: string) => killed.push(tabId)
+    })
+    const itsWhereNow = claude.whereNow.bind(claude)
+    vi.spyOn(claude, 'whereNow').mockImplementation(() => {
+      const where = itsWhereNow()
+      const runs = (id: string): boolean => id !== 'already-stopped'
+      return (r) => ({ ...where(r), ...(runs(r.id) && { inBackground: { status: 'waiting' } }) })
+    })
+    startRows()
+    await mgr.firstScan
+    expect(latest(other).rows.map((r) => r.id)).toEqual(['elsewhere'])
+
+    expect(mgr.remove(repo)).toEqual({ running: 2, jobs: 0, removed: false })
+    expect(stoppedCopies).toEqual([])
+    mgr.removeConfirmed(repo)
+    expect(stoppedCopies.sort()).toEqual(['in-a-tab', 'no-tab'])
+    expect(killed).toEqual(['tab-1'])
+    expect(layout.workspaces.map((w) => w.path)).toEqual([other])
   })
 
   it('hands back no folder for a RUNNING session whose folder was removed under it', async () => {

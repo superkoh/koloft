@@ -8,6 +8,6 @@
     - img
     - text: ws-a Tidy the release notes Claude · 2h ago Draft the onboarding copy Claude · 3d ago
     - img
-    - text: "ws-b Port the parser Codex · 5d ago Grey: started in your terminal Click one to pick it up here. Once one runs here, its light turns: Orange: working Leave it be. Amber: needs your OK Your turn to say yes or no. Green: done this round Come and look."
+    - text: "ws-b Port the parser Codex · 5d ago Grey: started in your terminal Click one to pick it up here. Once one runs here, its light turns: Orange: working Leave it be. Amber: needs your OK Your turn to say yes or no. Green: done this round Come and look. Red dot: it is asking you Stays until you answer. Hollow ring: new since you last looked Its turn ended, or it stopped on its own."
   - contentinfo:
     - button "Continue ↩"

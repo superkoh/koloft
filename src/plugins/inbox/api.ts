@@ -82,7 +82,8 @@ export interface StartSessionRequest {
 }
 
 export type StartSessionOutcome =
-  { ok: true; sessionRef: string; title: string } | { ok: false; why: string; retryHelps?: boolean }
+  | { ok: true; sessionRef: string; title: string }
+  | { ok: false; why: string; retryHelps?: boolean; calledOff?: true }
 
 export interface HighCardNotice {
   cardId: string

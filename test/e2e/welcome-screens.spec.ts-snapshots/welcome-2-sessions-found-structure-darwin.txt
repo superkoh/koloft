@@ -160,6 +160,30 @@ div.wl [data-step="2" role="dialog" aria-label="Welcome to Koloft"]
             small
               {display: block; color: rgb(167, 162, 155); font-size: 12.5px}
               "Come and look."
+        div.wl-key-row.mark [style="animation-delay: 1200ms;"]
+          {display: flex; align-items: center; transform: translate(0px, 0px); gap: 12px}
+          i
+            {display: block; background-color: rgb(217, 119, 106); width: 8px; height: 8px; flex-shrink: 0; font-style: italic; border-radius: 50%; margin: 0px -2px 0px -2px}
+          div
+            {display: block}
+            b
+              {display: block; font-size: 15px; font-weight: 600}
+              "Red dot: it is asking you"
+            small
+              {display: block; color: rgb(167, 162, 155); font-size: 12.5px}
+              "Stays until you answer."
+        div.wl-key-row.mark.ring [style="animation-delay: 1350ms;"]
+          {display: flex; align-items: center; transform: translate(0px, 0px); gap: 12px}
+          i
+            {display: block; box-shadow: rgb(144, 139, 132) 0px 0px 0px 1.5px inset; width: 8px; height: 8px; flex-shrink: 0; font-style: italic; border-radius: 50%; margin: 0px -2px 0px -2px}
+          div
+            {display: block}
+            b
+              {display: block; font-size: 15px; font-weight: 600}
+              "Hollow ring: new since you last looked"
+            small
+              {display: block; color: rgb(167, 162, 155); font-size: 12.5px}
+              "Its turn ended, or it stopped on its own."
   footer.wl-foot
     {display: flex; position: relative; flex-shrink: 0; justify-content: center; padding: 18px 24px 38px 24px}
     div.wl-go

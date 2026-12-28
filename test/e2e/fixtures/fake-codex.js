@@ -123,6 +123,35 @@ const approverOfNewThreads = () =>
   argv.map((arg) => /^approvals_reviewer="(\w+)"$/.exec(arg)?.[1]).find(Boolean) ??
   topLevelStringInConfig('approvals_reviewer') ??
   'user'
+const SANDBOX_POLICY_OF = {
+  'read-only': 'readOnly',
+  'workspace-write': 'workspaceWrite',
+  'danger-full-access': 'dangerFullAccess',
+  ':read-only': 'readOnly',
+  ':workspace': 'workspaceWrite',
+  ':danger-full-access': 'dangerFullAccess'
+}
+const limitsNamedIn = ({ approvalPolicy, sandbox, permissions, sandboxPolicy }) => {
+  const type = SANDBOX_POLICY_OF[sandbox ?? permissions] ?? sandboxPolicy?.type
+  return { ...(approvalPolicy && { approvalPolicy }), ...(type && { sandbox: { type } }) }
+}
+const limitsFile = (id) => path.join(sessions, id + '.limits')
+const rememberLimits = (id, limits) => fs.writeFileSync(limitsFile(id), JSON.stringify(limits))
+const saidToThisServer = (key) =>
+  argv.map((arg) => new RegExp(`^${key}="([\\w-]+)"$`).exec(arg)?.[1]).find(Boolean) ??
+  topLevelStringInConfig(key)
+const limitsOf = (id) =>
+  id && fs.existsSync(limitsFile(id))
+    ? JSON.parse(fs.readFileSync(limitsFile(id), 'utf8'))
+    : {
+        approvalPolicy: 'on-request',
+        sandbox: { type: 'workspaceWrite' },
+        ...(!id &&
+          limitsNamedIn({
+            approvalPolicy: saidToThisServer('approval_policy'),
+            sandbox: saidToThisServer('sandbox_mode')
+          }))
+      }
 const turnsSeenHere = (thread) =>
   fs.existsSync(path.join(threadsThisHomeLoaded, thread.id)) ? thread.turns : []
 const savedThreads = () =>
@@ -1141,6 +1170,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
             active.id,
             p.approvalsReviewer ?? (previous ? approverOf(previous.id) : approverOfNewThreads())
           )
+        rememberLimits(active.id, { ...limitsOf(previous?.id), ...limitsNamedIn(p) })
         if (method === 'thread/fork' && previous.path)
           persistTurn(active, previous.preview || 'Forked session')
         save(active)
@@ -1153,9 +1183,8 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
               model: opened.model,
               modelProvider: 'openai',
               cwd: opened.cwd,
-              approvalPolicy: 'on-request',
               approvalsReviewer: approverOf(opened.id),
-              sandbox: { type: 'workspaceWrite' },
+              ...limitsOf(opened.id),
               reasoningEffort: 'medium'
             })
             // CODEX§34
@@ -1173,6 +1202,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           return
         }
         if (p.approvalsReviewer) rememberApprover(p.threadId, p.approvalsReviewer)
+        rememberLimits(p.threadId, { ...limitsOf(p.threadId), ...limitsNamedIn(p) })
         result(id, {})
         return
       }
@@ -1900,17 +1930,36 @@ async function startTui() {
     ws.close()
   }
   // CODEX§11
-  let picksAnApprover = false
-  const APPROVER_ROWS = [
-    { label: 'Ask for approval', approvalsReviewer: 'user' },
-    { label: 'Approve for me', approvalsReviewer: 'auto_review' }
+  const COMMAND_LINE_LIMITS = { approvalPolicy: value('-a'), sandbox: value('-s') }
+  let limitsTheScreenNames = COMMAND_LINE_LIMITS
+  let picksAPermission = false
+  const PERMISSION_ROWS = [
+    {
+      label: 'Ask for approval',
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'user',
+      permissions: ':workspace'
+    },
+    {
+      label: 'Approve for me',
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'auto_review',
+      permissions: ':workspace'
+    },
+    {
+      label: 'Full Access',
+      approvalPolicy: 'never',
+      approvalsReviewer: 'user',
+      permissions: ':danger-full-access'
+    }
   ]
-  const pickApprover = async (key) => {
-    const row = APPROVER_ROWS[Number(key) - 1]
+  const pickPermission = async (key) => {
+    const row = PERMISSION_ROWS[Number(key) - 1]
     if (!row) return
-    picksAnApprover = false
-    const { label, approvalsReviewer } = row
-    await send('thread/settings/update', { threadId: thread.id, approvalsReviewer })
+    picksAPermission = false
+    const { label, ...picked } = row
+    await send('thread/settings/update', { threadId: thread.id, sandboxPolicy: null, ...picked })
+    limitsTheScreenNames = { sandbox: null, ...picked }
     process.stdout.write(`\r\nPermissions set: ${label}\r\n> `)
   }
   // CODEX§21
@@ -1955,11 +2004,12 @@ async function startTui() {
     if (approvals.length) answerTheBox(text.toLowerCase().startsWith('y') ? 'accept' : 'decline')
     else if (text === '/exit' || text === '/quit') await exit()
     else if (text === '/permissions') {
-      picksAnApprover = true
-      const rows = APPROVER_ROWS.map(({ label }, i) => `  ${i + 1}. ${label}`)
+      picksAPermission = true
+      const rows = PERMISSION_ROWS.map(({ label }, i) => `  ${i + 1}. ${label}`)
       process.stdout.write(rows.join('\r\n') + '\r\n')
     } else if (text === '/drop') ws.terminate()
-    else if (text === '/new' || text === '/clear') await open('thread/start', { cwd })
+    else if (text === '/new' || text === '/clear')
+      await open('thread/start', { cwd, ...limitsTheScreenNames })
     // CODEX§21
     else if (text === '/compact') await send('thread/compact/start', { threadId: thread.id })
     else if (text === '/status' && flag('fake-codex-status-report')) {
@@ -1967,9 +2017,10 @@ async function startTui() {
       drawStatusReport()
     } else if (text === '/status') process.stdout.write('  Model: fake-codex\r\n> ')
     else if (text === '/fork') await open('thread/fork', { threadId: thread.id, cwd })
-    else if (text.startsWith('/resume '))
+    else if (text.startsWith('/resume ')) {
       await open('thread/resume', { threadId: text.slice(8).trim(), cwd })
-    else await prompt(text)
+      limitsTheScreenNames = COMMAND_LINE_LIMITS
+    } else await prompt(text)
   }
   const onMessage = (bytes) => {
     hear(bytes)
@@ -2162,7 +2213,7 @@ async function startTui() {
       const resume = argv.indexOf('resume')
       await open(
         resume >= 0 ? 'thread/resume' : 'thread/start',
-        resume >= 0 ? { threadId: argv[resume + 1], cwd } : { cwd }
+        resume >= 0 ? { threadId: argv[resume + 1], cwd } : { cwd, ...COMMAND_LINE_LIMITS }
       )
       process.stdin.resume()
       // CODEX§3 CODEX§20 CODEX§25
@@ -2190,7 +2241,7 @@ async function startTui() {
           return reconnect()
         }
         if (statusReport) return pressInStatusReport(part)
-        if (picksAnApprover) return void pickApprover(part)
+        if (picksAPermission) return void pickPermission(part)
         if (part === '\u001b') return pressEsc()
         for (const ch of part) {
           // CODEX§26

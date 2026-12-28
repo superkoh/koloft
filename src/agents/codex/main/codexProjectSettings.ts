@@ -3,6 +3,7 @@ import { nonEmptyString, record } from '@core/unknownValue'
 import type { ProjectSetting } from '@core/projectSettings'
 import {
   AN_ACCOUNT_THAT_CANNOT_BE_READ_COUNTS_AS,
+  SANDBOX_OF_A_BUILT_IN_PROFILE,
   STRICTEST_FIRST,
   stringList,
   withItsProfileAsTheSandbox
@@ -363,6 +364,70 @@ export interface LimitsOfAThread {
   sandbox?: unknown
 }
 
+export interface PickedLimits {
+  approvalPolicy: unknown
+  sandbox: unknown
+}
+
+const sandboxNamedIn = ({ sandbox, permissions }: Record<string, unknown>): unknown =>
+  sandbox ?? SANDBOX_OF_A_BUILT_IN_PROFILE[String(permissions)] ?? permissions
+
+// CODEX§11
+export function pickedLimits(settingsUpdate: Record<string, unknown>): PickedLimits | undefined {
+  const { approvalPolicy, permissions } = settingsUpdate
+  if (approvalPolicy == null || permissions == null) return undefined
+  return { approvalPolicy, sandbox: sandboxNamedIn({ permissions }) }
+}
+
+// CODEX§11
+export const namesThePick = (
+  named: Record<string, unknown>,
+  pick: PickedLimits | undefined
+): boolean =>
+  !!pick && named.approvalPolicy === pick.approvalPolicy && sandboxNamedIn(named) === pick.sandbox
+
+export const isAPickNeverToAsk = (pick: PickedLimits | undefined): boolean =>
+  pick?.approvalPolicy === 'never' && pick.sandbox === 'danger-full-access'
+
+export const namesNeverToAsk = (named: Record<string, unknown>): boolean =>
+  isAPickNeverToAsk({ approvalPolicy: named.approvalPolicy, sandbox: sandboxNamedIn(named) })
+
+export const hasFullAccess = ({ sandbox }: LimitsOfAThread): boolean =>
+  record(sandbox).type === SANDBOX_POLICY['danger-full-access']
+
+export const runsUnasked = (limits: LimitsOfAThread): boolean =>
+  limits.approvalPolicy === 'never' && hasFullAccess(limits)
+
+// CODEX§11
+export function limitsNamedOverItsServers(
+  { approval, sandbox }: Partial<Permissions>,
+  { approval_policy, sandbox_mode }: Record<string, unknown>,
+  setUntrusted: boolean
+): object {
+  const mode = sandbox ?? sandbox_mode ?? 'read-only'
+  return {
+    approvalPolicy: approval ?? approval_policy ?? (setUntrusted ? UNTRUSTED : 'on-request'),
+    ...((STRICTEST_FIRST.sandbox_mode as unknown[]).includes(mode)
+      ? { sandbox: mode, permissions: null }
+      : { sandbox: null, permissions: mode })
+  }
+}
+
+// CODEX§11
+export const limitsNamedIn = ({
+  approvalPolicy,
+  sandbox,
+  permissions
+}: Record<string, unknown>): object | undefined =>
+  approvalPolicy != null && (sandbox != null || permissions != null)
+    ? { approvalPolicy, sandbox, permissions }
+    : undefined
+
+export const namedLimits = ({ approval, sandbox }: Partial<Permissions>): object => ({
+  ...(approval && { approvalPolicy: approval }),
+  ...(sandbox && { sandbox, permissions: null })
+})
+
 // CODEX§11
 export function noLongerAsksAboutEachCommand(
   { approvalPolicy }: LimitsOfAThread,
@@ -399,9 +464,10 @@ export function limitsTheProjectGave(
 export function limitsOfANewThread(
   named: Record<string, unknown>,
   asked: Record<string, unknown>,
-  now: Partial<Permissions>
+  now: Partial<Permissions>,
+  pick?: PickedLimits
 ): Record<string, unknown> {
-  if (named.ephemeral === true) return {}
+  if (named.ephemeral === true || namesThePick(named, pick)) return {}
   const { approvalPolicy, sandbox, permissions } = named
   const careful = approvalPolicy === UNTRUSTED
   const approvalIsTheProjects = approvalPolicy != null && approvalPolicy === asked.approval_policy

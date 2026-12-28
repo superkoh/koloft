@@ -53,7 +53,6 @@ const AN_ANSWER_WOULD_HAVE_COME_MS = 500
 const ABOUT_TEN_SECONDS_MS = 13_000
 const LONGER_AFTER_KOLOFT_THAN_MACOS_TAKES_MS = 6000
 const LONGER_THAN_ANY_ONE_TEST_MS = 40_000
-const LINES_ACROSS_THE_GAP = 400
 const MORE_THAN_THE_HOST_KEEPS_FOR_A_BUSY_KOLOFT = 3_000_000
 const A_PID_NO_PROCESS_GETS = 99_999_999
 const SIGHUP = 1
@@ -262,10 +261,11 @@ describe('terminals of the terminal host while no Koloft is there', () => {
   // ADR-0062
   it('go on working and come back to the next Koloft with what was said above, no line lost or twice, at their size and with the last note, and take what is typed; those that did not ask to run on are over, and the disk never held a note or the key', async () => {
     const first = koloftStarts()
+    const enoughLines = path.join(folder, 'enough-lines')
     const counts = opensKept(
       first,
       ...bash(
-        `i=0; while [ $i -lt ${LINES_ACROSS_THE_GAP} ]; do i=$((i+1)); echo "line $i"; sleep 0.005; done; echo typed: $(head -n 1)`
+        `i=0; while [ ! -e '${enoughLines}' ]; do i=$((i+1)); echo "line $i"; sleep 0.02; done; echo "$i lines"; echo typed: $(head -n 1)`
       ),
       'the first note'
     )
@@ -295,11 +295,17 @@ describe('terminals of the terminal host while no Koloft is there', () => {
     expect(fs.readFileSync(holderFileAsFirstShipped(folder, host), 'utf8')).toBe(
       String(process.pid)
     )
-    await eventually(() => again.said).toContain(`line ${LINES_ACROSS_THE_GAP}\r`)
+    await eventually(() => again.said).toContain('line ')
+    const saidAtFirst = again.said
+    await eventually(() => again.said.slice(saidAtFirst.length)).toMatch(/line \d+\r\nline \d+\r/)
+    fs.writeFileSync(enoughLines, '')
+    await eventually(() => again.said).toMatch(/\d+ lines\r/)
+    const lines = Number(/(\d+) lines\r/.exec(again.said)![1])
     again.terminal.write('hello again\r')
     await eventually(() => again.end).toMatchObject({ exitCode: 0 })
     expect(await linesDrawnBy(again.said, again)).toEqual([
-      ...Array.from({ length: LINES_ACROSS_THE_GAP }, (_, i) => `line ${i + 1}`),
+      ...Array.from({ length: lines }, (_, i) => `line ${i + 1}`),
+      `${lines} lines`,
       'hello again',
       'typed: hello again'
     ])

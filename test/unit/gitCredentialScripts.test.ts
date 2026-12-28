@@ -10,8 +10,10 @@ import {
   machineGhWrapperScript
 } from '../../src/main/gitCredentialScripts'
 import { GitAuthRequests, type GitAuthRequest } from '../../src/main/gitAuthRequests'
-import { SHARED_FOLDER_AGENT_SHIM } from '../../src/main/agentShim'
+import { REMOTE_AGENT_SHIM, SHARED_FOLDER_AGENT_SHIM } from '../../src/main/agentShim'
 import { ghAskOf } from '../../src/plugins/github/main/ghAsks'
+import { envOfAForkCopy } from './helpers/backgroundJob'
+import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import { ASKED_COMMANDS, NEVER_ASKED_COMMANDS, THE_VALUE } from './helpers/ghHardToUndo'
 
 let root: string
@@ -161,6 +163,13 @@ describe('git credential helper', () => {
     expect(r.status).toBe(0)
     expect(r.stdout).toBe('username=bob-at-server\npassword=gho_bob\n')
     expect(fs.readdirSync(requestDir)).toEqual([])
+  })
+
+  // CC§5
+  it('hands the token to the git of a background copy too', async () => {
+    const question = 'protocol=https\nhost=github.com\n\n'
+    const r = await run(helper, [BOB, 'get'], envOfAForkCopy(), question)
+    expect(r.stdout).toBe('username=bob-at-server\npassword=gho_bob\n')
   })
 
   it('hands Koloft the account and the protocol and host (port included) git asked about', async () => {
@@ -768,6 +777,34 @@ cat > "$RUN/${name}-stdin"`
     expect(r.askedWith).toEqual([['gh', ...DELETE_REPO]])
     expect(r.ghRanWith).toEqual([])
   })
+
+  // CC§5 ADR-0052
+  it.each([
+    { place: WHERE[0], koloft: SHARED_FOLDER_AGENT_SHIM },
+    { place: WHERE[1], koloft: REMOTE_AGENT_SHIM }
+  ])(
+    'in a background copy on $place.where gh pr create runs, and a hard-to-undo command does not, as Koloft would ask in the name of another session',
+    async ({ place, koloft }) => {
+      const folder = `${place.folder}, in a copy`
+      const dir = path.join(root, folder)
+      fs.mkdirSync(dir)
+      fs.copyFileSync(path.join(root, place.folder, 'gh'), path.join(dir, 'gh'))
+      fs.writeFileSync(path.join(dir, 'koloft'), koloft, { mode: 0o755 })
+      const env = {
+        KOLOFT_AGENT_DIR: requestDir,
+        KOLOFT_PID_FILE: fileNamingTheRunningKoloft(root, process.pid),
+        ...envOfAForkCopy()
+      }
+      const CREATE_PR = ['pr', 'create', '--fill']
+      expect((await plainGh({ ...place, folder }, CREATE_PR, { env })).ghRanWith).toEqual([
+        CREATE_PR
+      ])
+      const r = await plainGh({ ...place, folder }, DELETE_REPO, { env })
+      expect(r.status).not.toBe(0)
+      expect(r.stderr).toContain('a copy that runs in the background')
+      expect(r.ghRanWith).toEqual([])
+    }
+  )
 
   it('while Koloft is not running, everyday commands and gh api calls still run, and only the hard-to-undo ones do not', async () => {
     const folder = 'koloft is not running'

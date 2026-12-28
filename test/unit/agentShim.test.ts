@@ -15,6 +15,7 @@ import {
 } from '../../src/main/agentShim'
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '../../src/core/plugin'
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
+import { envOfAForkCopy, NOT_A_COPY, REFUSED_AS_A_COPY } from './helpers/backgroundJob'
 import { writeAgentToolsSudoShims } from '../../src/plugins/passwords/main/sudoShim'
 import {
   A_CLOSE_IS_ANSWERED_WITHIN_MS,
@@ -94,6 +95,22 @@ function run(
     child.stderr.on('data', (c) => (stderr += c))
     child.on('close', (status) => resolve({ status: status ?? -1, stdout, stderr }))
   })
+}
+
+function answerEveryRequest(hookDir: string, raws: unknown[]): void {
+  watcher = watchAndSweepJsonDrops(
+    hookDir,
+    oncePerName((name) => {
+      const id = REQUEST_NAME.exec(name)?.[1]
+      return id
+        ? (raw): void => {
+            raws.push(raw)
+            fs.writeFileSync(path.join(hookDir, `res-${id}.json`), replyJson(answered('hi')))
+            fs.rmSync(path.join(hookDir, name))
+          }
+        : null
+    })
+  )
 }
 
 beforeEach(() => {
@@ -190,42 +207,36 @@ describe('koloft command still waiting for an answer when Koloft leaves', () => 
 
 describe('koloft session close while Koloft is still closing the session', () => {
   const A_MACHINE_MIRROR_CARRIES_THE_ASK_AND_THE_ANSWER_WITHIN_MS = 10_000
-  const EVERY_POLL_OF_A_COMMAND_RUNS_WITHIN_MS = 60_000
 
-  it(
-    'waits longer than Koloft takes at most to answer a close, with room for the way there and back, in a session on this Mac and on another machine',
-    async () => {
-      const pidFile = fileNamingTheRunningKoloft(base, process.pid)
-      const itsOwn = folderAgentShim('codex', agentDir, '/tmp/guide.txt', 'cannot write', pidFile)
-      const waitedMs = async (script: string, name: string): Promise<number> => {
-        const bin = path.join(base, name)
-        const slept = path.join(bin, 'slept')
-        fs.mkdirSync(bin)
-        fs.writeFileSync(path.join(bin, 'koloft'), script, { mode: 0o755 })
-        fs.writeFileSync(path.join(bin, 'sleep'), `#!/bin/sh\necho "$1" >> '${slept}'\n`, {
-          mode: 0o755
-        })
-        const r = await run(path.join(bin, 'koloft'), ['session', 'close', 'Fix login'], {
-          ...claudeEnv(),
-          HOME: base,
-          PATH: `${bin}:/usr/bin:/bin`
-        })
-        expect(r.status).not.toBe(0)
-        const naps = fs.readFileSync(slept, 'utf8').trim().split('\n')
-        return naps.reduce((ms, seconds) => ms + Number(seconds) * 1000, 0)
-      }
-      const waits = await Promise.all([
-        waitedMs(SHARED_FOLDER_AGENT_SHIM, 'shared'),
-        waitedMs(itsOwn, 'own'),
-        waitedMs(REMOTE_AGENT_SHIM, 'machine')
-      ])
-      for (const waited of waits)
-        expect(waited).toBeGreaterThanOrEqual(
-          A_CLOSE_IS_ANSWERED_WITHIN_MS + A_MACHINE_MIRROR_CARRIES_THE_ASK_AND_THE_ANSWER_WITHIN_MS
-        )
-    },
-    EVERY_POLL_OF_A_COMMAND_RUNS_WITHIN_MS
-  )
+  it('waits longer than Koloft takes at most to answer a close, with room for the way there and back, in a session on this Mac and on another machine', async () => {
+    const pidFile = fileNamingTheRunningKoloft(base, process.pid)
+    const itsOwn = folderAgentShim('codex', agentDir, '/tmp/guide.txt', 'cannot write', pidFile)
+    const waitedMs = async (script: string, name: string): Promise<number> => {
+      const bin = path.join(base, name)
+      const slept = path.join(bin, 'slept')
+      const sleepsWithoutStartingAProgram = path.join(bin, 'bash-env')
+      fs.mkdirSync(bin)
+      fs.writeFileSync(path.join(bin, 'koloft'), script, { mode: 0o755 })
+      fs.writeFileSync(sleepsWithoutStartingAProgram, `sleep() { echo "$1" >> '${slept}'; }\n`)
+      const r = await run(path.join(bin, 'koloft'), ['session', 'close', 'Fix login'], {
+        ...claudeEnv(),
+        HOME: base,
+        BASH_ENV: sleepsWithoutStartingAProgram
+      })
+      expect(r.status).not.toBe(0)
+      const naps = fs.readFileSync(slept, 'utf8').trim().split('\n')
+      return naps.reduce((ms, seconds) => ms + Number(seconds) * 1000, 0)
+    }
+    const waits = await Promise.all([
+      waitedMs(SHARED_FOLDER_AGENT_SHIM, 'shared'),
+      waitedMs(itsOwn, 'own'),
+      waitedMs(REMOTE_AGENT_SHIM, 'machine')
+    ])
+    for (const waited of waits)
+      expect(waited).toBeGreaterThanOrEqual(
+        A_CLOSE_IS_ANSWERED_WITHIN_MS + A_MACHINE_MIRROR_CARRIES_THE_ASK_AND_THE_ANSWER_WITHIN_MS
+      )
+  })
 })
 
 describe('koloft command in a Claude session', () => {
@@ -293,23 +304,62 @@ describe('koloft command in a Claude session', () => {
   })
 })
 
-describe('koloft command in a Claude session on a remote machine', () => {
-  function answerEveryRequest(hookDir: string, raws: unknown[]): void {
-    watcher = watchAndSweepJsonDrops(
-      hookDir,
-      oncePerName((name) => {
-        const id = REQUEST_NAME.exec(name)?.[1]
-        return id
-          ? (raw): void => {
-              raws.push(raw)
-              fs.writeFileSync(path.join(hookDir, `res-${id}.json`), replyJson(answered('hi')))
-              fs.rmSync(path.join(hookDir, name))
-            }
-          : null
-      })
+// CC§5 ADR-0052
+describe.each([
+  {
+    where: 'on this Mac',
+    script: SHARED_FOLDER_AGENT_SHIM,
+    requestsGoTo: () => agentDir,
+    itsTab: claudeEnv
+  },
+  {
+    where: 'on another machine',
+    script: REMOTE_AGENT_SHIM,
+    requestsGoTo: () => path.join(base, '.koloft', 'hook-sessions'),
+    itsTab: () => ({ HOME: base, KOLOFT_TAB_ID: TAB, KOLOFT_TAB_PASS: passOf(TAB) })
+  }
+])(
+  'koloft command $where in a background copy, which has the tab id and pass of another session',
+  ({ script, requestsGoTo, itsTab }) => {
+    async function koloft(args: string[], jobEnv: Record<string, string>) {
+      const shim = path.join(base, 'koloft-under-test')
+      fs.writeFileSync(shim, script, { mode: 0o755 })
+      fs.mkdirSync(requestsGoTo(), { recursive: true })
+      const requests: unknown[] = []
+      answerEveryRequest(requestsGoTo(), requests)
+      return { ...(await run(shim, args, { ...itsTab(), ...jobEnv })), requests }
+    }
+
+    it.each(['koloft session close', 'koloft open https://a.example/', 'koloft help', 'koloft'])(
+      '%s asks Koloft nothing, and says that it is a copy and nothing was done',
+      async (typed) => {
+        expect(await koloft(typed.split(' ').slice(1), envOfAForkCopy())).toEqual({
+          status: 1,
+          stdout: '',
+          stderr: expect.stringMatching(REFUSED_AS_A_COPY),
+          requests: []
+        })
+        expect(fs.readdirSync(requestsGoTo())).toEqual([])
+      }
+    )
+
+    it.each(NOT_A_COPY)(
+      '$who is not taken for a copy: its request goes out as its tab',
+      async ({ itsEnv }) => {
+        expect(await koloft(['session', 'close'], itsEnv())).toEqual({
+          status: 0,
+          stdout: 'hi\n',
+          stderr: '',
+          requests: [
+            expect.objectContaining({ tabId: TAB, pass: passOf(TAB), argv: ['session', 'close'] })
+          ]
+        })
+      }
     )
   }
+)
 
+describe('koloft command in a Claude session on a remote machine', () => {
   function runOnTheMachine(
     sessionEnvOfMine: string,
     env: Record<string, string>

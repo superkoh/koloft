@@ -71,7 +71,7 @@ export interface Files {
 
 export interface ChannelDeps {
   files(p: string): Files
-  previewProblem(file: string): PreviewProblem | null
+  previewProblem(view: string): PreviewProblem | null
   base(b: unknown): string | undefined
   notesFile(scope: string): string | undefined
   pickFile(): Promise<string | null>

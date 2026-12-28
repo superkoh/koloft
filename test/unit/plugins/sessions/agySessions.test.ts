@@ -2145,6 +2145,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
 
 describe('messages an Esc leaves unread in a tab (AGY§16)', () => {
   const A_START_WOULD_HAVE_REACHED_AGY_MS = 500
+  const WHILE_KOLOFT_LOOKS_AGAIN = { timeout: 5000 }
   const starts = (): unknown[] => sent('SendUserCascadeMessage')
   const reads = (): number => sent('GetCascadeTrajectory').length
 
@@ -2181,7 +2182,7 @@ describe('messages an Esc leaves unread in a tab (AGY§16)', () => {
     say(id, before)
     expect(starts()).toEqual([])
     say(id, then)
-    await vi.waitFor(() => expect(starts()).toEqual([startsWhatWaits(A)]))
+    await vi.waitFor(() => expect(starts()).toEqual([startsWhatWaits(A)]), WHILE_KOLOFT_LOOKS_AGAIN)
     expect(pty.write).not.toHaveBeenCalled()
   })
 
@@ -2190,7 +2191,7 @@ describe('messages an Esc leaves unread in a tab (AGY§16)', () => {
     fake.trajectoryHeldUntil = new Promise((resolve) => (fake.letTheTrajectoryGo = resolve))
     say(id, state('working'))
     say(id, state('idle'))
-    await vi.waitFor(() => expect(reads()).toBe(1))
+    await vi.waitFor(() => expect(reads()).toBe(1), WHILE_KOLOFT_LOOKS_AGAIN)
     const stopped = sessions.stop(id)
     fake.letTheTrajectoryGo()
     await stopped
@@ -2203,7 +2204,7 @@ describe('messages an Esc leaves unread in a tab (AGY§16)', () => {
     agySays(STILL_STOPPING)
     say(id, state('working'))
     say(id, state('idle'))
-    await vi.waitFor(() => expect(reads()).toBeGreaterThan(1))
+    await vi.waitFor(() => expect(reads()).toBeGreaterThan(1), WHILE_KOLOFT_LOOKS_AGAIN)
     const stopped = sessions.stop(id)
     agySays(STOPPED_BY_ESC)
     await stopped
@@ -2216,7 +2217,7 @@ describe('messages an Esc leaves unread in a tab (AGY§16)', () => {
     agySays(STILL_STOPPING)
     say(id, state('working'))
     say(id, state('idle'))
-    await vi.waitFor(() => expect(reads()).toBeGreaterThan(1))
+    await vi.waitFor(() => expect(reads()).toBeGreaterThan(1), WHILE_KOLOFT_LOOKS_AGAIN)
     title(id, { conversation_id: B })
     say(id, state('idle'))
     expect(sessions.list()[0].nativeSessionId).toBe(B)

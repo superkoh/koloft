@@ -42,7 +42,10 @@ import { INBOX_FILE_VERSION, type SavedInbox } from './inboxFile'
 
 export interface InboxHost {
   now(): number
-  startSession(request: StartSessionRequest): Promise<StartSessionOutcome>
+  startSession(
+    request: StartSessionRequest,
+    stillWanted: () => boolean
+  ): Promise<StartSessionOutcome>
   notifyHighCard(notice: HighCardNotice): void
   changed(): void
 }
@@ -577,10 +580,10 @@ export class Inbox implements InboxService {
           if (pre.workspace !== undefined) request = { ...request, workspace: pre.workspace }
           if (pre.worktree !== undefined) request = { ...request, worktree: pre.worktree }
           if (pre.task !== undefined) request = { ...request, task: formatTask(pre.task) }
-          outcome = await this.host.startSession(request)
+          outcome = await this.host.startSession(request, stillActive)
         }
       } else {
-        outcome = await this.host.startSession(request)
+        outcome = await this.host.startSession(request, stillActive)
       }
     } catch (e) {
       outcome = { ok: false, why: `Koloft ran into an error: ${errorText(e)}`, retryHelps: true }
@@ -588,10 +591,12 @@ export class Inbox implements InboxService {
     if (!stillActive()) return
     card.press = null
     if (!outcome.ok) {
-      card.note = {
-        text: outcome.why || 'Koloft could not start a session',
-        retry: outcome.retryHelps !== false && card.lastPress === press
-      }
+      card.note = outcome.calledOff
+        ? null
+        : {
+            text: outcome.why || 'Koloft could not start a session',
+            retry: outcome.retryHelps !== false && card.lastPress === press
+          }
       this.host.changed()
       return
     }
